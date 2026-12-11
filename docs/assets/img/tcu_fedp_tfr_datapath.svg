@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 1160" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .pe      { fill:#ffffff; stroke:#2e5e82; stroke-width:1.2; }
+    .none    { fill:#fafafa; stroke:#9aa5af; stroke-width:1.2; stroke-dasharray:5 4; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .th      { fill:#1b2733; font-size:13.5px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .lbk     { fill:#44525f; font-size:12px; }
+    .reg     { stroke:#8e4a7e; stroke-width:2; stroke-dasharray:10 4; }
+    .regt    { fill:#8e4a7e; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1560" height="1160" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">TFR fused dot-product unit — d = c + Σ a[k]·b[k] over N words, one rounding</text>
+
+  <!-- neighbours: tensor core operand conditioning -->
+  <rect x="24" y="52" width="1156" height="120" class="grp"/>
+  <text x="40" y="74" class="th">VX_tcu_core — operand select and lane conditioning (tensor core doc §3.6–3.7)</text>
+  <rect x="40" y="86" width="340" height="72" rx="6" class="core"/>
+  <text x="52" y="108" class="th">operand select</text>
+  <text x="52" y="128" class="ts">A row and B column, N words each</text>
+  <text x="52" y="144" class="ts">C element; fmt_s</text>
+  <rect x="410" y="86" width="340" height="72" rx="6" class="core"/>
+  <text x="422" y="108" class="th">MX scale addressing</text>
+  <text x="422" y="128" class="ts">one scale byte of A and one of B</text>
+  <text x="422" y="144" class="ts">per scale slot (SF slots)</text>
+  <rect x="780" y="86" width="380" height="72" rx="6" class="core"/>
+  <text x="792" y="108" class="th">zero-operand mask — VX_tcu_dsm</text>
+  <text x="792" y="128" class="ts">one valid bit per 4-bit element slot</text>
+  <text x="792" y="144" class="ts">TCU_DSM_ENABLE; all ones otherwise</text>
+
+  <!-- oracle note -->
+  <rect x="1210" y="52" width="326" height="190" rx="6" class="none"/>
+  <text x="1222" y="76" class="th">TfrFedp — sw/common/fedp.h</text>
+  <text x="1222" y="98" class="ts">bit-exact C++ model of the datapath</text>
+  <text x="1222" y="118" class="ts">multiply_to_common / multiply_f4</text>
+  <text x="1222" y="134" class="ts">→ alignment → accumulate</text>
+  <text x="1222" y="150" class="ts">→ normalize → rounding</text>
+  <text x="1222" y="174" class="ts">SimX computes every TFR float dot</text>
+  <text x="1222" y="190" class="ts">product with it; the unit tests</text>
+  <text x="1222" y="206" class="ts">check the RTL against it</text>
+  <text x="1222" y="228" class="tt">a model, not a hardware neighbour</text>
+
+  <path d="M 210 158 L 210 218" class="flow"/>
+  <text x="218" y="194" class="lbk">a_row, b_col, c_val, fmt_s</text>
+  <path d="M 580 158 L 580 218" class="flow"/>
+  <text x="588" y="194" class="lbk">sf_a, sf_b [SF × 8]</text>
+  <path d="M 970 158 L 970 218" class="flow"/>
+  <text x="978" y="194" class="lbk">vld_mask [8N]</text>
+
+  <!-- step 1 -->
+  <rect x="40" y="220" width="1120" height="64" rx="6" class="unit"/>
+  <text x="52" y="244" class="tb"><tspan class="num">①</tspan> operand register — VX_tcu_pe</text>
+  <text x="52" y="268" class="ts">registers the operands, scales and mask for one cycle: the + 1 in the grid's FEDP latency + 1; then instantiates the VX_CFG_TCU_TYPE backend</text>
+
+  <!-- FEDP group -->
+  <rect x="24" y="306" width="1156" height="732" class="grp"/>
+  <text x="40" y="328" class="th">VX_tcu_fedp_tfr — hw/rtl/tcu/tfr/ · VX_CFG_TCU_LATENCY = 4 to 8 cycles</text>
+
+  <path d="M 700 284 L 700 356" class="flow"/>
+  <text x="708" y="346" class="lbk">N words of A and B, C, formats, scales, mask</text>
+
+  <!-- step 2 -->
+  <rect x="40" y="358" width="780" height="196" rx="6" class="unit"/>
+  <text x="52" y="382" class="tb"><tspan class="num">②</tspan> multiply — format banks (VX_tcu_tfr_shared_mul)</text>
+  <rect x="52" y="394" width="182" height="108" rx="5" class="pe"/>
+  <text x="62" y="414" class="th">mul_f16</text>
+  <text x="62" y="434" class="ts">tf32, fp16, bf16</text>
+  <text x="62" y="452" class="ts">1 product per lane</text>
+  <text x="62" y="470" class="ts">11 × 11 bits</text>
+  <rect x="244" y="394" width="182" height="108" rx="5" class="pe"/>
+  <text x="254" y="414" class="th">mul_f8</text>
+  <text x="254" y="434" class="ts">fp8, bf8, mxfp8, mxbf8</text>
+  <text x="254" y="452" class="ts">2 products added</text>
+  <text x="254" y="470" class="ts">in the lane; E8M0</text>
+  <text x="254" y="488" class="ts">scales → exponent</text>
+  <rect x="436" y="394" width="182" height="108" rx="5" class="pe"/>
+  <text x="446" y="414" class="th">mul_f4</text>
+  <text x="446" y="434" class="ts">mxfp4, nvfp4</text>
+  <text x="446" y="452" class="ts">integer sum of E2M1</text>
+  <text x="446" y="470" class="ts">products; nvfp4: one</text>
+  <text x="446" y="488" class="ts">UE4M3 multiply per slot</text>
+  <rect x="628" y="394" width="182" height="108" rx="5" class="pe"/>
+  <text x="638" y="414" class="th">mul_int</text>
+  <text x="638" y="434" class="ts">i8, u8: 2 per lane</text>
+  <text x="638" y="452" class="ts">i4, u4: 4 per lane</text>
+  <text x="638" y="470" class="ts">exact integer sum</text>
+  <text x="52" y="524" class="ts">classify (VX_tcu_tfr_classifier) · multiply (VX_tcu_tfr_wmul: Wallace tree, or DSP with USE_DSP)</text>
+  <text x="52" y="542" class="ts">per lane: signed 25-bit significand, biased exponent, NaN / Inf flags · product register when MUL_LATENCY = 2</text>
+
+  <!-- step 3 -->
+  <rect x="900" y="358" width="260" height="196" rx="6" class="unit"/>
+  <text x="912" y="382" class="tb"><tspan class="num">③</tspan> join</text>
+  <text x="912" y="404" class="ts">mul_join: pick the format's</text>
+  <text x="912" y="420" class="ts">lanes; C → 25-bit term</text>
+  <text x="912" y="442" class="ts">exc_reduce: one NaN, Inf, sign</text>
+  <text x="912" y="464" class="ts">lane_mask: valid bit per lane</text>
+  <text x="912" y="486" class="ts">max_exp: one-hot largest of</text>
+  <text x="912" y="502" class="ts">the 2N + 1 exponents</text>
+  <text x="912" y="526" class="tt">zero, masked and cancelled</text>
+  <text x="912" y="542" class="tt">lanes carry exponent 0</text>
+
+  <path d="M 820 456 L 898 456" class="flow"/>
+  <text x="826" y="438" class="lbk">2N lanes:</text>
+  <text x="826" y="474" class="lbk">sig, exp,</text>
+  <text x="826" y="490" class="lbk">flags</text>
+
+  <line x1="40" y1="572" x2="1160" y2="572" class="reg"/>
+  <text x="44" y="566" class="regt">pipe_mul — lane-masked register (VX_tcu_tfr_pipe_register)</text>
+
+  <!-- step 4 -->
+  <path d="M 960 554 L 960 606" class="flow"/>
+  <text x="952" y="596" class="lbk" text-anchor="end">2N + 1 terms, max_exp, lane mask</text>
+  <rect x="40" y="608" width="1000" height="96" rx="6" class="unit"/>
+  <text x="52" y="632" class="tb"><tspan class="num">④</tspan> align — VX_tcu_tfr_align</text>
+  <text x="52" y="654" class="ts">shift each term right by max_exp − its exponent into W + 1 = 26 bits; 26 or more empties it</text>
+  <text x="52" y="672" class="ts">sticky: a set bit shifted out, from the trailing-zero count, in parallel with the shift</text>
+  <text x="52" y="690" class="ts">operand: masked to 0, ones'-complemented if negative (fp_negs), or the sign-extended integer lane</text>
+
+  <line x1="40" y1="722" x2="1160" y2="722" class="reg"/>
+  <text x="44" y="716" class="regt">pipe_aln — lane-masked register</text>
+
+  <!-- step 5 -->
+  <path d="M 540 704 L 540 754" class="flow"/>
+  <text x="548" y="744" class="lbk">2N + 1 operands × ACC_SIG_W bits, sticky bits, fp_negs</text>
+  <rect x="40" y="756" width="1000" height="96" rx="6" class="unit"/>
+  <text x="52" y="780" class="tb"><tspan class="num">⑤</tspan> accumulate — VX_tcu_tfr_acc</text>
+  <text x="52" y="802" class="ts">carry-save tree over the 2N + 1 operands and popcount(fp_negs)</text>
+  <text x="52" y="820" class="ts">two adders in parallel: sum and −sum → sign and magnitude; sticky bits OR into one</text>
+  <text x="52" y="838" class="ts">ACC_SIG_W = W + 2 + clog2(2N + 1): 31 bits at N = 4</text>
+
+  <line x1="40" y1="870" x2="1160" y2="870" class="reg"/>
+  <text x="44" y="864" class="regt">pipe_acc</text>
+
+  <!-- step 6 -->
+  <path d="M 540 852 L 540 902" class="flow"/>
+  <text x="548" y="892" class="lbk">magnitude, sign, sticky, max_exp</text>
+  <rect x="40" y="904" width="1000" height="112" rx="6" class="unit"/>
+  <text x="52" y="928" class="tb"><tspan class="num">⑥</tspan> normalize and round — VX_tcu_tfr_norm_round</text>
+  <text x="52" y="950" class="ts">leading-zero count on the exact magnitude, shift; 24-bit significand + guard + round + sticky</text>
+  <text x="52" y="968" class="ts">round to nearest even as a select between significand and its increment; range checks on both exponents</text>
+  <text x="52" y="986" class="ts">NaN, then ±Inf, then ±0 on underflow, then ±Inf on overflow, else fp32</text>
+  <text x="52" y="1004" class="ts">integer formats: two's-complement sum, plus the high bits of C</text>
+
+  <!-- side path: exceptions and integer controls -->
+  <path d="M 1150 554 L 1150 960 L 1042 960" class="flowb"/>
+  <text x="1048" y="790" class="lbl">exception</text>
+  <text x="1048" y="806" class="lbl">flags, is_int,</text>
+  <text x="1048" y="822" class="lbl">C high bits</text>
+
+  <line x1="40" y1="1030" x2="1160" y2="1030" class="reg"/>
+  <text x="1046" y="1026" class="regt">output register</text>
+
+  <!-- step 7 -->
+  <path d="M 540 1016 L 540 1092" class="flow"/>
+  <text x="552" y="1062" class="lbk"><tspan class="num">⑦</tspan> result: d_val, fp32 or int32, VX_CFG_TCU_LATENCY cycles after the operand register</text>
+  <rect x="40" y="1094" width="1000" height="48" rx="6" class="core"/>
+  <text x="52" y="1124" class="th">VX_tcu_core — landing queue (tensor core doc §3.9)</text>
+
+  <!-- stage depth column -->
+  <text x="1210" y="440" class="th">stage 1 · multiply</text>
+  <text x="1210" y="460" class="ts">multiply and join: 1 cycle, 2 when</text>
+  <text x="1210" y="476" class="ts">VX_CFG_TCU_LATENCY ≥ 5</text>
+  <text x="1210" y="650" class="th">stage 2 · align</text>
+  <text x="1210" y="670" class="ts">1 cycle, 2 at latency 8</text>
+  <text x="1210" y="798" class="th">stage 3 · accumulate</text>
+  <text x="1210" y="818" class="ts">1 cycle, 2 at latency ≥ 7</text>
+  <text x="1210" y="950" class="th">stage 4 · normalize</text>
+  <text x="1210" y="970" class="ts">1 cycle, 2 at latency ≥ 6</text>
+  <text x="1210" y="1062" class="tt">depths per latency: tcu_fedp_stage_map.svg</text>
+</svg>
