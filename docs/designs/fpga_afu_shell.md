@@ -46,6 +46,15 @@ its own flags with [`afu_mem_ports.sh`](../../hw/scripts/afu_mem_ports.sh);
 master count, and the XRT Makefile generates the `--connectivity.sp` lines
 from it.
 
+The Kria KV260 top, [`afu/kria/vortex_afu.v`](../../hw/rtl/afu/kria/vortex_afu.v),
+is a third thin top over the same `VX_afu_wrap`, for the Zynq UltraScale+ SoC:
+its masters are PS slave ports (the memory banks on HP0/HP1, the CP host master
+on the coherent HPC0), it exports the display engine's scanout master
+(`m_axi_disp`) and video port, which `VX_afu_wrap` has only with
+`VX_CFG_DISPLAY_ENABLE`, drives constant AXI cache and protection attributes,
+and holds the interrupt pulse for the GIC. The XRT and AVED tops reject
+`VX_CFG_DISPLAY_ENABLE`. See [kria_port.md §2](kria_port.md#2-the-kria-afu).
+
 ## 3. How does it work
 
 The figure at the top shows one host command and its memory traffic through the shell; the steps below walk it.

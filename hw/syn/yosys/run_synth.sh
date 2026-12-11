@@ -20,6 +20,7 @@
 #   [LIB_TGT=<tech.lib>]
 #   [LIB_ROOT=<dir_with_libs>]
 #   [SDC_FILE=<constraints.sdc>]
+#   [EXTRA_CLOCKS="<port>=<MHz> ..."]   # clocks besides clk, for the SDC
 #   [OUT_DIR=out]
 #   [RPT_DIR=reports]
 #   [RUN_SYNTH=1]
@@ -202,6 +203,17 @@ if [[ -n "$SDC_FILE" && -f "$SDC_FILE" ]]; then
     echo "set target_period      $PERIOD_NS"
     echo "set target_uncertainty $TARGET_UNC"
     echo "set target_io_delay    $TARGET_IO"
+    # The design's other clocks as {port period_ns ...}: project.sdc makes
+    # each one asynchronous to the target clock.
+    printf "set extra_clocks       {"
+    for c in ${EXTRA_CLOCKS:-}; do
+      port="${c%%=*}"; mhz="${c#*=}"
+      [[ -n "$port" && "$port" != "$c" ]] || die "EXTRA_CLOCKS: '$c' is not <port>=<MHz>"
+      python3 -c "import sys; sys.exit(not float('$mhz') > 0)" 2>/dev/null \
+        || die "EXTRA_CLOCKS: '$c' is not <port>=<MHz>"
+      printf " %s %s" "$port" "$(python3 -c "print(1000.0/float('$mhz'))")"
+    done
+    echo " }"
     echo ""
     cat "$SDC_FILE"
   } > "$RESOLVED_SDC"

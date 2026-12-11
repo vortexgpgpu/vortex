@@ -43,6 +43,10 @@ public:
   // own event loop (SST in sim/simx/sst/, gem5 in sim/simx/gem5/).
   bool cycle();
 
+  // Start a launch for cycle() to run, as run() does at its top: the
+  // per-launch reset, the KMU, and the profiling window.
+  void start_launch();
+
   void start_kmu();
 
   bool any_running() const;

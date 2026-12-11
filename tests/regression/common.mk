@@ -134,14 +134,17 @@ HOST_ARCH ?= x86_64
 ifeq ($(HOST_ARCH),x86_64)
     PROJECT_SUFFIX :=
     RT_LIB_DIR := $(VORTEX_RT_LIB)
+    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat/build/Linux-x86_64-GCC/softfloat.a
 else ifeq ($(HOST_ARCH),aarch64)
     CXX := aarch64-linux-gnu-g++
     PROJECT_SUFFIX := -aarch64
     RT_LIB_DIR := $(VORTEX_RT_LIB)/aarch64
+    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat_cross/aarch64/softfloat.a
 else ifeq ($(HOST_ARCH),armhf)
     CXX := arm-linux-gnueabihf-g++
     PROJECT_SUFFIX := -armhf
     RT_LIB_DIR := $(VORTEX_RT_LIB)/armhf
+    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat_cross/armhf/softfloat.a
 else
     $(error HOST_ARCH must be one of: x86_64, aarch64, armhf (got $(HOST_ARCH)))
 endif
@@ -239,6 +242,17 @@ $(RT_LIB_DIR)/libvortex.so:
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/stub HOST_ARCH=$(HOST_ARCH) DESTDIR=$(VORTEX_RT_LIB)
 endif
 
+# A host program that links softfloat (a test's reference arithmetic) links the
+# archive for its own HOST_ARCH; a cross one is built on first use, with CC and
+# AR naming the cross tools (the native one comes with third_party).
+ifneq ($(HOST_ARCH),x86_64)
+ifneq ($(filter $(SOFTFLOAT_LIB),$(LDFLAGS)),)
+$(APP): $(SOFTFLOAT_LIB)
+$(SOFTFLOAT_LIB):
+	$(MAKE) -C $(THIRD_PARTY_DIR) softfloat-$(HOST_ARCH)
+endif
+endif
+
 # The runtime for one driver, built with the CONFIGS this app resolved, so a
 # caller that builds ahead of the run builds the model the run will use.
 runtime-%:
@@ -311,6 +325,17 @@ ifeq ($(filter hw sim, $(TARGET)),)
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=aved ./$(PROJECT) $(OPTS)
 else
 	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json VRT_DEVICE_BDF=$(VRT_DEVICE_BDF) VRT_VBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.vbin LD_LIBRARY_PATH=$(VRT_HOME)/lib:$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=aved ./$(PROJECT) $(OPTS)
+endif
+
+# kria: TARGET=hw runs on the Kria board through its kernel driver
+# (/dev/vortex-kria0, or VORTEX_KRIA_DEV); any other TARGET, kriasim, simulates
+# the Kria AFU in-process.
+run-kria: $(PROJECT) kernel.vxbin
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/kria DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,kriasim)
+ifeq ($(TARGET), hw)
+	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
+else
+	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
 endif
 
 .depend: $(SRCS)

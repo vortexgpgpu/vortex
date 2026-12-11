@@ -84,6 +84,14 @@ typedef struct {
   // at each doorbell, the head/completion lines it manages).
   int (*host_mem_push) (void* dev_ctx, uint64_t cp_addr);
 
+  // ----- Device-address backing (optional) -----
+  // On a platform whose device addresses are translated by an IOMMU (an SoC
+  // sharing system memory with the host), back [addr, addr+size) with memory
+  // before the device touches it, and release it again; unmap is keyed by
+  // addr. NULL on platforms with dedicated, always-backed device memory.
+  int (*dev_mem_map)   (void* dev_ctx, uint64_t addr, uint64_t size);
+  int (*dev_mem_unmap) (void* dev_ctx, uint64_t addr);
+
   // ----- Imported host memory -----
   // Back the device physical range [dev_addr, dev_addr + size) with the
   // caller's page-aligned host memory, so kernels and CP DMA reach those bytes

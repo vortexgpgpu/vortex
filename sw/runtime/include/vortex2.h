@@ -76,6 +76,7 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_VM_PINNED_FREE      0x11  // pinned-region free  size (bytes); 0 if disabled
 #define VX_CAPS_CP_INDIRECT         0x12  // 1 if launches accept vx_launch_indirect_t, else 0
 #define VX_CAPS_RTU_TRACE_DEPTH 0x13      // ray traces a warp may hold open at once; 0 without an RTU
+#define VX_CAPS_DISPLAY             0x14  // 1 if the device has a display engine, else 0
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
@@ -674,6 +675,146 @@ vx_result_t vx_enqueue_wait_value  (vx_queue_h q, vx_event_h ev,
                                     uint32_t n_wait_events,
                                     const vx_event_h* wait_events,
                                     vx_event_h* out_event);
+
+// ============================================================================
+// Display (VX_CAPS_DISPLAY)
+//
+// The display engine scans a framebuffer in device memory out to the video
+// output (a KMS CRTC + primary plane). A mode follows DRM's drm_display_mode;
+// a present is queue-ordered: it takes effect at the first vblank after the
+// queue's prior work (or, flagged immediate, at the next line the engine
+// fetches), so a frame is never shown before it is rendered.
+// ============================================================================
+
+typedef enum {
+    VX_DISPLAY_FORMAT_XRGB8888 = 0,  // 32 bpp, B in the low byte
+    VX_DISPLAY_FORMAT_RGB565   = 1,  // 16 bpp, B in the low bits
+} vx_display_format_e;
+
+#define VX_DISPLAY_FLAG_HSYNC_HIGH  0x1  // hsync is active high
+#define VX_DISPLAY_FLAG_VSYNC_HIGH  0x2  // vsync is active high
+
+typedef struct {
+    uint32_t hdisplay, hsync_start, hsync_end, htotal;
+    uint32_t vdisplay, vsync_start, vsync_end, vtotal;
+    uint32_t flags;   // VX_DISPLAY_FLAG_*
+} vx_display_mode_t;
+
+typedef struct {
+    uint32_t frame_count;   // vblanks since the mode was set
+    uint64_t active_addr;   // device address of the frame being scanned out
+    uint32_t crc;           // CRC-32 of the last complete frame (see vx_display_crc)
+    uint32_t underflow;     // pixels shown as border for lack of data
+    // Timestamps in device cycles (the command processor's cycle counter,
+    // VX_CAPS_CLOCK_RATE MHz), taken when the engine sees the event.
+    uint64_t vblank_cycle;  // the last vblank
+    uint64_t flip_cycle;    // when the frame at active_addr took effect: its
+                            // vblank, or the tear line of an immediate flip;
+                            // 0 before the first flip since the mode was set
+} vx_display_status_t;
+
+// Set the mode and pixel format (mode == NULL turns the output off). The
+// output starts in vblank showing the border colour until the first present.
+vx_result_t vx_display_set_mode   (vx_queue_h q,
+                                   const vx_display_mode_t* mode,
+                                   vx_display_format_e format,
+                                   uint32_t          n_wait_events,
+                                   const vx_event_h* wait_events,
+                                   vx_event_h*       out_event);
+
+// Flip at once, at the next line the engine fetches: the frame on screen
+// tears at a line boundary. The pitch does not change (it changes only with a
+// vblank flip). With no frame being fetched (none shown yet, or the frame's
+// last line already fetched), the flip waits for the next vblank.
+#define VX_PRESENT_FLAG_IMMEDIATE   0x1
+
+// Flip to the framebuffer at `buf` + `offset` (64-byte aligned) with `pitch`
+// bytes per line (a multiple of 64), at the next vblank (see the flags
+// VX_PRESENT_FLAG_*). Device caches are flushed first, so the engine reads what
+// the queue's prior work wrote. A later present replaces one not yet taken.
+vx_result_t vx_enqueue_present    (vx_queue_h q,
+                                   vx_buffer_h buf, uint64_t offset,
+                                   uint32_t    pitch,
+                                   uint32_t    flags,
+                                   uint32_t          n_wait_events,
+                                   const vx_event_h* wait_events,
+                                   vx_event_h*       out_event);
+
+// Read the engine's status, after the queue's prior work.
+vx_result_t vx_display_get_status (vx_queue_h q, vx_display_status_t* out);
+
+// The CRC the engine reports for a frame of `width` x `height` pixels of
+// `format` at `pixels` with `pitch` bytes per line: CRC-32 (polynomial
+// 0x04C11DB7, MSB first, initial value 0xFFFFFFFF, no final XOR) over the R, G
+// and B bytes of each pixel in scan order, RGB565 widened by bit replication.
+uint32_t    vx_display_crc        (const void* pixels, uint32_t width,
+                                   uint32_t height, uint32_t pitch,
+                                   vx_display_format_e format);
+
+// The CEA/VESA 60 Hz timing of a monitor resolution: 640x480, 1280x720 or
+// 1920x1080. VX_ERR_NOT_SUPPORTED for any other size.
+vx_result_t vx_display_standard_mode(uint32_t width, uint32_t height,
+                                     vx_display_mode_t* out);
+
+// ============================================================================
+// Swap chain (VX_CAPS_DISPLAY)
+//
+// A ring of framebuffers the display engine shows in turn, as in a Vulkan
+// swapchain. acquire hands out the next image once it is off screen and
+// present queues it for display; both are queue-ordered and wait on the device
+// (the display engine reports each vblank to memory), never on the host.
+// ============================================================================
+
+typedef struct vx_swapchain* vx_swapchain_h;
+
+typedef enum {
+    // Every presented image is shown for at least one frame, in order.
+    VX_PRESENT_MODE_FIFO    = 0,
+    // A present replaces one not yet shown; the newest image is shown next.
+    VX_PRESENT_MODE_MAILBOX = 1,
+    // A present flips at once (VX_PRESENT_FLAG_IMMEDIATE), possibly tearing:
+    // the frame on screen shows the previous image above the tear line and
+    // the new one below. An image stays held, off limits to acquire, until a
+    // vblank shows another one in full.
+    VX_PRESENT_MODE_IMMEDIATE = 2,
+} vx_present_mode_e;
+
+typedef struct {
+    uint32_t                 image_count;    // 2 or more
+    vx_display_format_e      format;
+    vx_present_mode_e        present_mode;
+    const vx_display_mode_t* mode;           // images are hdisplay x vdisplay
+} vx_swapchain_info_t;
+
+// Allocate the images, set the mode and show the border until the first
+// present. The swap chain owns the display engine until it is released.
+vx_result_t vx_swapchain_create    (vx_queue_h q, const vx_swapchain_info_t* info,
+                                    vx_swapchain_h* out);
+
+// Wait for the swap chain's presents, turn the output off, free the images.
+vx_result_t vx_swapchain_release   (vx_swapchain_h sc);
+
+// The images, owned by the swap chain, and their pitch in bytes. With
+// `images` NULL, *count receives the image count; otherwise up to *count
+// images are written and *count receives the number written.
+vx_result_t vx_swapchain_get_images(vx_swapchain_h sc, uint32_t* count,
+                                    vx_buffer_h* images, uint32_t* pitch);
+
+// Take the next image (round robin) into *index. Work enqueued on the queue
+// after this call runs once the image is no longer on screen; out_event
+// signals then. VX_ERR_TIMEOUT if that image is still held by the caller or
+// was the last one presented, since it could then never leave the screen.
+vx_result_t vx_swapchain_acquire   (vx_swapchain_h sc, uint32_t* index,
+                                    uint32_t          n_wait_events,
+                                    const vx_event_h* wait_events,
+                                    vx_event_h*       out_event);
+
+// Queue an acquired image for display after the queue's prior work (see
+// vx_present_mode_e).
+vx_result_t vx_swapchain_present   (vx_swapchain_h sc, uint32_t index,
+                                    uint32_t          n_wait_events,
+                                    const vx_event_h* wait_events,
+                                    vx_event_h*       out_event);
 
 #ifdef __cplusplus
 } // extern "C"

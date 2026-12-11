@@ -19,7 +19,8 @@ flow names the card the way it already does -- the XRT flow by platform XSA
 and FPGA family, the AVED flow by device part -- and this script resolves the
 descriptor and emits one artifact:
 
-  mk          make fragment for hw/syn/xilinx/{xrt,aved}/Makefile
+  mk          make fragment for hw/syn/xilinx/{xrt,aved,kria}/Makefile and
+              sim/kriasim
   cfg         slashkit linker config (AVED flow)
   firesim-mk  make fragment for hw/syn/firesim and sim/firesim
   scala       the card's FireSim platform config class
@@ -46,10 +47,10 @@ PLATFORM_DIR = os.path.join(_ROOT, "hw", "syn", "xilinx", "platforms")
 sys.path.insert(0, os.path.join(_ROOT, "ci"))
 from gen_config import TinyTOML  # noqa: E402
 
-FLOWS = ("xrt", "aved")
+FLOWS = ("xrt", "aved", "kria")
 
 # The AFU kernel instance name each linker assigns.
-KERNEL_INSTANCE = {"xrt": "vortex_afu_1", "aved": "vortex_afu_0"}
+KERNEL_INSTANCE = {"xrt": "vortex_afu_1", "aved": "vortex_afu_0", "kria": "afu"}
 
 
 # Width of the PLATFORM_MEMORY_OFFSET literal the AFU adds to device addresses.
@@ -85,6 +86,10 @@ class Card:
     host_refuse_why: str
     kernel_mhz: int
     axil_block_bytes: int
+    interleave: bool = True
+    display: bool = False
+    board: str = ""
+    board_connections: str = ""
     firesim: dict = field(default_factory=dict)
 
     def specificity(self) -> int:
@@ -132,6 +137,10 @@ def load_card(path: str) -> Card:
         host_refuse_why=str(host.get("refuse_why", "")),
         kernel_mhz=int(clock.get("kernel_mhz", 300)),
         axil_block_bytes=int(control.get("axil_block_bytes", 0)),
+        interleave=bool(mem.get("interleave", True)),
+        display=bool(t.get("display", {}).get("enable", False)),
+        board=card.get("board", ""),
+        board_connections=card.get("board_connections", ""),
         firesim=dict(t.get("firesim", {})),
     )
     if not 0 <= c.base < (1 << OFFSET_BITS):
@@ -209,8 +218,17 @@ def emit_mk(c: Card) -> str:
                  f"-DVX_CFG_PLATFORM_MEMORY_ADDR_WIDTH={c.addr_width}")
     if c.base:
         lines.append(f"{ov}CONFIGS += -DPLATFORM_MEMORY_OFFSET={verilog_offset(c.base)}")
+    if not c.interleave:
+        lines.append(f"{ov}CONFIGS += -DVX_CFG_PLATFORM_MEMORY_INTERLEAVE=0")
+    if c.display:
+        lines.append(f"{ov}CONFIGS += -DVX_CFG_DISPLAY_ENABLE")
 
-    if c.flow == "xrt":
+    if c.flow == "kria":
+        lines.append(f"DEVICE ?= {c.part}")
+        if c.board:
+            lines.append(f"PLATFORM_BOARD := {c.board}")
+        lines.append(f"PLATFORM_BOARD_CONNECTIONS := {c.board_connections}")
+    elif c.flow == "xrt":
         if c.host_tag:
             lines.append(f"HOST_TAG = {c.host_tag}")
             lines.append(f"VPP_FLAGS += --connectivity.sp {inst}.m_axi_host:$(HOST_TAG)")
@@ -316,7 +334,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="restrict matching to one flow; required unless --card is given")
     ap.add_argument("--xsa", default="", help="XRT platform name (xrt flow)")
     ap.add_argument("--family", default="", help="FPGA family reported by platforminfo (xrt flow)")
-    ap.add_argument("--device", default="", help="device part (aved flow)")
+    ap.add_argument("--device", default="", help="device part (aved and kria flows)")
     ap.add_argument("--card", default="", help="select a card by name instead of matching")
     ap.add_argument("--emit", required=True, choices=("mk", "cfg", "firesim-mk", "scala", "card", "family"))
     ap.add_argument("--mem-tag", default="")

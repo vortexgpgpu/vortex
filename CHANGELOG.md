@@ -34,6 +34,43 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Wide FP loads as one LSU instruction at every XLEN (`VX_CFG_EXT_LDST_WIDE_ENABLE`; on in the NVIDIA and AMD profiles).**
   `vx_flw.d/.q` is one LSU instruction (as `LDS.64/.128`), read in XLEN-bit slots over several passes; no datapath is widened.
   Each slot needs XLEN alignment. See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
+- **AMD Kria KV260 platform (`--driver=kria`).** Vortex runs as a graphics GPU on the Zynq UltraScale+ K26 SOM and drives the
+  board's HDMI/DisplayPort output. The Kria AFU top ([hw/rtl/afu/kria/](hw/rtl/afu/kria/)) puts every master on a PS port (two
+  memory banks on HP0/HP1, scanout on HP2, the CP's host master on HPC0) and feeds the PS DisplayPort controller's
+  live-video input. The `kv260` card descriptor and a `kria` flow in `gen_platform.py` give the Vivado block-design flow
+  ([hw/syn/xilinx/kria/](hw/syn/xilinx/kria/)) and kriasim the same CONFIGS; the flow packages a Kria app
+  (`.bit.bin`, device-tree overlay, `shell.json`) for `xmutil loadapp`. Device addresses are IOVAs translated by the PS SMMU:
+  the runtime HAL gains optional `dev_mem_map`/`dev_mem_unmap` callbacks, called on every allocation, reservation and free and
+  for the IO and stack windows, and the `vortex-kria.ko` driver ([sw/driver/kria/](sw/driver/kria/)) backs them in an IOMMU
+  domain. `libvortex-kria.so` runs the same code in kriasim ([sim/kriasim/](sim/kriasim/): the whole Kria AFU in Verilator,
+  one shared memory, a video sink) and on the board. See [docs/designs/kria_port.md](docs/designs/kria_port.md) and
+  [docs/kria_setup.md](docs/kria_setup.md).
+  The kernel driver is the KMS CRTC of the board's DisplayPort output: it scans out kernel framebuffers (mapped at IOVAs in
+  [5 GiB, 6 GiB)) through the display register window, takes the vblank interrupt and maps DRM async page flips onto
+  immediate flips, so the console runs on the engine. Three
+  images close timing at 200 MHz: `tcu` (sgemm on the tensor core), `gfx` (RASTER + OM, texturing in software) and `gfxtex`
+  (RASTER + OM + TEX with one SFU lane). The demos use the native C++ API only.
+  *Limits:* not yet run on a board. The stock Kria kernel has no SMMUv2 driver, so `arm-smmu.ko` is built out of tree. The RTU
+  does not fit the K26 and is out of the port's scope; so is Mesa.
+- **Display engine (`VX_CFG_DISPLAY_ENABLE`, default off).** A scanout CRTC with one primary plane beside the CP
+  ([hw/rtl/display/](hw/rtl/display/)), programmed through DCRs `0x300`-`0x315` (`VX_types.toml [dcr_disp]`) or the same
+  registers in an AXI-Lite window at `0x2000`: DRM-style mode timing, XRGB8888 and RGB565, 48-bit scanout addresses, a flip
+  armed by `FB_ADDR0` and latched with the pitch at vblank, a 16-byte vblank record {frame count, base on screen} written to
+  memory, a vblank interrupt (`IRQ_MASK`/`IRQ_STATUS`), and a frame CRC and underflow count for testing. Immediate flips
+  (`FLIP_CTRL`) take effect at the next line fetched and tear at a line boundary, as Intel's async flips do; vblanks and
+  flips are timestamped with the CP's `CP_CYCLE` counter (`VBLANK_CYCLE`, `FLIP_CYCLE`), and the vblank record is 32 bytes
+  {frame count, base on screen, vblank cycle, flip cycle}. Line fetch runs on the AFU clock, timing and unpack on the pixel clock,
+  across a Gray-pointer FIFO; frames realign by themselves after an underflow or a modeset. The CP reports it in
+  `CP_DEV_CAPS[30]`. The runtime adds `VX_CAPS_DISPLAY`, `vx_display_set_mode`, `vx_enqueue_present` (a system-scope flush and
+  the flip as one CP batch), `vx_display_get_status` and `vx_display_crc`; simx, rtlsim and gem5 model it with a functional twin
+  ([sim/common/display_engine.cpp](sim/common/display_engine.cpp)). New library modules: `VX_cdc_sync`, `VX_async_ram`,
+  `VX_async_fifo`. Tested by `hw/unittest/display`, `tests/regression/display` and `gfx_draw3d -d`. *Why:* every real GPU scans out its own
+  frames; Beacon puts the engine at 4.5K LUTs and 9 logic levels.
+- **Swap chains.** `vx_swapchain_create`/`_get_images`/`_acquire`/`_present`/`_release` (vortex2.h) give an application a
+  ring of framebuffers the display engine shows in turn, in FIFO, MAILBOX or IMMEDIATE present mode, and `vx_display_standard_mode` the
+  CEA/VESA timing of 640x480, 1280x720 and 1920x1080. Pacing is on the device: acquire and present enqueue `CMD_EVENT_WAIT`s on
+  the engine's vblank record, so the host never polls. `gfx_draw3d -d -n <frames>` renders a rotating scene into a swap chain.
+  See [docs/designs/vortex_runtime_api.md](docs/designs/vortex_runtime_api.md). *Why:* the presentation model of Vulkan and DXGI.
 - **Branch naming types.** Branches are named `<type>/<name>` with one of six types (`feature/`, `fix/`, `perf/`, `refactor/`,
   `ci/`, `docs/`), plus the maintainers' `release/` and `archive/`. See [CONTRIBUTING.md](CONTRIBUTING.md#submitting-changes).
 - **Hardware profiles.** `configure --profile=<name>` or `blackbox.sh --profile=<name>` builds a named machine (`tinygpu`,
@@ -128,6 +165,26 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **CP event slots off the bus word's first lane.** `CMD_EVENT_WAIT` compared, and `CMD_EVENT_SIGNAL` wrote, the low 8 bytes of
+  the 512-bit bus word whatever the slot's address, but AXI carries a narrow transfer on the byte lanes of its address: a wait on a
+  slot at offset 8 of a line compared another word and never matched, and a signal there overwrote the line's first word. The
+  runtime's own event slots were line-aligned, so nothing hit it until swap chains waited on the second word of the display's
+  vblank record (FIFO present hung on kriasim). `VX_cp_event_unit` now selects and strobes the slot's lane, with the polled word
+  registered before the compare. The xrtsim/kriasim AXI memory models, which slid such data down to lane 0, keep byte lanes too.
+  Covered by `hw/unittest/cp_event`.
+- **TEX with fewer lanes than threads.** `VX_lane_gather` rebuilds an instruction from its per-lane packets in issue order, but the
+  texture core completes requests out of order (a cache hit overtakes a miss), so with `VX_CFG_NUM_SFU_LANES` below the thread count
+  some threads received other threads' texels (`gfx_draw3d` rendered black texels on rtlsim). `VX_tex_unit` now restores issue order
+  with a small reorder buffer when its lanes are narrower than the warp; at full width it is unchanged and cycle-identical. Covered by
+  the `box-1core-tex1lane` parity case.
+- **simx under gem5: back-to-back launches.** An event-driven host clocks SimX through `cycle()`, which started only the first launch
+  in full; later launches skipped the per-launch reset (with the last-level cache's launch fence), so every `gfx_draw3d` frame
+  after the first rendered nothing. `Processor::start_launch()` now does what `run()` does.
+- **Cross-built regression programs.** The regression Makefiles linked the host's softfloat archive whatever `HOST_ARCH` was, so an
+  AArch64 build failed to link; each architecture now gets its own archive (`third_party/softfloat_cross/<arch>`).
+- **DUT flow: AFU port probe with extension packages.** The `top` DUT's AFU memory-port probe read `VX_tcu_pkg` (and other
+  extension packages) before `VX_gpu_pkg`, whose types they import, so every TCU build of `top` failed before synthesis. The
+  catalog now lists `VX_gpu_pkg` first.
 - **`vx_wspawn` with a count above the warp count spawns every warp in RTL.** The count's upper bits were dropped, so a count of
   `2 * NUM_WARPS` or more spawned fewer warps, or none; it now clamps to all warps, as SimX does (whose 64-bit clamp is fixed
   too).

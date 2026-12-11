@@ -334,7 +334,7 @@ and without synthesis.
 |---|---|---|---|
 | flow | Vivado synthesis, place and route | Yosys (slang frontend) → ABC → OpenSTA, on ASAP7 | CIRCT → Beacon (`beacon-estimate-timing`) (logic levels as Vivado counts them on `DEVICE`'s family; ASAP7 cell stages with `--tool beacon_asic`) and `foldsim-estimate-area` (its cells, memories and DSPs) |
 | design tree | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` | `hw/syn/xilinx/dut` (`fpga_gate`'s builds) and `hw/syn/yosys/dut` (`asic_gate`'s), target `beacon` |
-| gated | `fmax_mhz` against the target clock, `lut` against `lut_budget` | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2` | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
+| gated | `fmax_mhz` against the target clock, `lut` against `lut_budget`, `aux_wns_ns` ≥ 0 | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2`, `aux_wns_ns` ≥ 0 | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
 | also recorded | `wns_ns`, `lutram`, `ff`, `bram`, `uram`, `dsp`, critical paths, high-fanout nets | `wns_ns`, `tns_ns`, `seq_area_um2`, `sram_area_um2`, `cell_count`, `power_mw` | end point bits at ≥ 12 and ≥ 8 levels, the deepest paths, the calibrated `p_fmax`; ASIC: stages, period, SRAM macros |
 | comparable when | same device, optimization level, xlen | same PDK, VT, corner, xlen | same CIRCT, foldsim, device or PDK, xlen |
 | runner | self-hosted, licensed Vivado | hosted, one job per design | hosted, one `ci.yml` cell for both catalogs, planned with `perf_gate`; the opt-in `gpu` group self-hosted |
@@ -386,8 +386,8 @@ entry points that pin the tool.
 | `ci/testcases/{fpga,asic,logic}_gate.yaml` | a person | per build: a design, a target clock, an area budget (synthesis gates), `CONFIGS`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile` and `opt_in` |
 | `ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the config hash, the tool versions and environment |
 
-Groups are `core`, `tensor`, `graphics`, `dxa` and `vm`, plus `logic_gate`'s
-opt-in `gpu`. `asic_gate` uses the
+Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu` and `vm`,
+plus `logic_gate`'s opt-in `gpu`. `asic_gate` uses the
 same group names and gates a subset of the builds (§4.5), so where the two
 gates share a design, a divergence between the tools on the same module is a
 finding, not noise. `logic_gate` measures exactly `fpga_gate`'s builds, so a
@@ -409,6 +409,14 @@ PDK, VT and corner for Yosys.
 Each flow declares its designs once, in `dut/catalog.mk`. A developer and the
 gate both build through it, so the command CI runs and the command a
 developer runs cannot diverge.
+
+A design with clocks besides `clk` names them there (`<dut>_CLOCKS`, as
+`<port>=<MHz>`: the display's pixel clock is `vid_clk=148.5`). Both flows
+constrain each one at that fixed frequency and asynchronous to `clk` (the
+design crosses through its own synchronizers; Vivado writes `cdc.rpt` to
+review them). `fmax_mhz` and `wns_ns` stay `clk`'s; `aux_wns_ns` is the worst
+slack of the other clocks, and fails below 0, since an interface clock is a
+requirement, not a target to approach.
 
 #### What is asserted
 

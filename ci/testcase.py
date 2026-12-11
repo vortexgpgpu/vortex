@@ -42,9 +42,10 @@ TESTCASES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testca
 
 # Execution driver name (matches blackbox.sh --driver= and `make run-<d>`) ->
 # user-facing marker / slice name (what --drivers="...,xrtsim,opaesim" selects).
-_DRIVER_TO_MARKER = {"xrt": "xrtsim", "opae": "opaesim"}
+_DRIVER_TO_MARKER = {"xrt": "xrtsim", "opae": "opaesim", "kria": "kriasim"}
 # Execution driver name -> its sim source directory under sim/.
-_DRIVER_TO_SIMDIR = {"simx": "simx", "rtlsim": "rtlsim", "xrt": "xrtsim", "opae": "opaesim"}
+_DRIVER_TO_SIMDIR = {"simx": "simx", "rtlsim": "rtlsim", "xrt": "xrtsim", "opae": "opaesim",
+                     "kria": "kriasim"}
 VALID_DRIVERS = set(_DRIVER_TO_SIMDIR)
 DRIVER_MARKERS = sorted({_DRIVER_TO_MARKER.get(d, d) for d in VALID_DRIVERS})
 VALID_VIA = {"blackbox", "make-run", "script"}
@@ -657,11 +658,14 @@ def execute_capture(argv, env_extra=None, cwd=None, timeout=None):
 # with simx-only coverage is effectively untested. rtlsim is the cheapest driver
 # that elaborates the RTL; AFU/host-surface paths additionally need xrt/opae.
 _DRIVER_PATHS = [
-    ("hw/rtl/afu/", ("rtlsim", "xrt", "opae")),
+    ("hw/rtl/afu/", ("rtlsim", "xrt", "opae", "kria")),
+    ("hw/rtl/display/", ("rtlsim", "kria")),
     ("hw/rtl/", ("rtlsim",)),
     ("hw/dpi/", ("rtlsim",)),
     ("sim/rtlsim/", ("rtlsim",)),
-    ("sim/xrtsim/", ("xrt",)),
+    ("sim/xrtsim/", ("xrt", "kria")),
+    ("sim/kriasim/", ("kria",)),
+    ("sim/common/video_sink", ("kria",)),
     ("sim/opaesim/", ("opae",)),
     ("third_party/cvfpu/", ("rtlsim",)),
     ("third_party/hardfloat/", ("rtlsim",)),

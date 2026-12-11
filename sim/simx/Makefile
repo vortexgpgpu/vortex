@@ -185,7 +185,8 @@ DEPS += $(VORTEX_SST_OBJS:.o=.d)
 endif
 
 ifeq ($(USE_GEM5), 1)
-VORTEX_GEM5_OBJS := $(patsubst $(SRC_DIR)/%.cpp,$(OBJ_DIR)/%.o,$(VORTEX_GEM5_SRCS))
+VORTEX_GEM5_OBJS := $(patsubst $(SRC_DIR)/%.cpp,$(OBJ_DIR)/%.o,$(VORTEX_GEM5_SRCS)) \
+                    $(OBJ_DIR)/sim_common/display_engine.o
 DEPS             += $(VORTEX_GEM5_OBJS:.o=.d)
 endif
 

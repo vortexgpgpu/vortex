@@ -8,9 +8,11 @@
 # evaluate at use, not at parse.
 #
 # Add a DUT: append its name to DUTS and define the five variables. No new
-# directory, no dispatcher edit.
+# directory, no dispatcher edit. Optional: <dut>_CLOCKS, its clock ports besides
+# clk as <port>=<MHz>, each constrained asynchronous to clk; <dut>_BEACON_MEM,
+# circt_elaborate.sh's -m for Beacon (default off).
 
-DUTS := cache core cp cp_dma dxa fpu geom gfx gfxvm issue lmem mem_unit tfu om om_unit raster raster_ez raster_geom rtu \
+DUTS := cache core cp cp_dma display dxa fpu geom gfx gfxvm issue lmem mem_unit tfu om om_unit raster raster_ez raster_geom rtu \
         scope tcu tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
@@ -116,6 +118,19 @@ lmem_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache -I$(
 mem_unit_PRJ := VX_mem_unit_top
 mem_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/core -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/mem_unit
 
+display_PRJ := VX_display_top
+display_CFG := -DVX_CFG_DISPLAY_ENABLE
+display_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/display -I$(UNITTEST_DIR)/display
+# BASE_INC pulls in hw/rtl/VX_socket.sv, which imports VX_tlb_pkg.
+display_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
+# The pixel clock, at the fastest mode the Kria platform drives (1080p60).
+display_CLOCKS := vid_clk=148.5
+# The line buffer is a dual-clock block RAM, whose read CIRCT's read-retiming
+# pass rejects (it takes a RAM's clock from its write port): Beacon screens the
+# RAMs as written. Beacon's area still places it in block RAM; its read path
+# is counted as a distributed-RAM read.
+display_BEACON_MEM := none
+
 om_PRJ := VX_om_core_top
 om_CFG := -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
 om_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/om -I$(UNITTEST_DIR)/om_core
@@ -188,6 +203,9 @@ top_EXT := 1
 top_AFU := 1
 top_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache \
            -I$(RTL_DIR)/cp -I$(AFU_DIR) -I$(AFU_COMMON_DIR) $(FPU_INC)
+# The extension packages extensions.mk appends import VX_gpu_pkg types, so the
+# AFU port probe must read VX_gpu_pkg first.
+top_PKG  = $(RTL_DIR)/VX_gpu_pkg.sv
 
 vm_PRJ := VX_vm_top
 vm_CFG := -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_NUM_CORES=2 \
