@@ -659,8 +659,7 @@ public:
   // word at word_addr (its address >> W) must not overtake: a write to that
   // word, or, for a write access, any access to it. A chained entry's replay
   // touches only its own word, so disjoint words and read-after-read carry no
-  // order, as in the RTL's allocate_pending_wr/allocate_pending_ovl probes. A
-  // pending atomic orders the whole sector.
+  // order. A pending atomic orders the whole sector.
   bool has_order_hazard(uint32_t set_id, uint64_t addr_tag, uint32_t sector_id,
                         uint64_t word_addr, uint32_t word_shift, bool is_write) const {
     for (const auto &entry : entries_) {
@@ -1017,7 +1016,7 @@ protected:
     // directly (one per tick), leaving the input slot free for new requests.
     // When a pipe response takes the slot this tick, the head falls back to
     // the replay path; on a full response queue it holds, which keeps replays
-    // and fills out but still admits new requests (the hardware's fwd_head).
+    // and fills out but still admits new requests.
     bool fwd_consumed = false;
     if (fwd_active_ && !pipe_stall) {
         fwd_consumed = this->processForward();
@@ -1367,11 +1366,12 @@ private:
         if (mshr_.lookup(adm_set_id, adm_addr_tag, adm_sector, &chain_root)) {
           bool fill_pending = mshr_.has_pending_fill(adm_set_id, adm_addr_tag, adm_sector, -1);
           // A draining chain captures what the array cannot complete ahead
-          // of it: a miss (a partial or vanished sector), which links like
-          // the RTL's pending tag miss, or a hit to a word the chain orders.
+          // of it: a miss (a partial or vanished sector), which links into
+          // the chain like any miss to a pending line, or a hit to a word the
+          // chain orders.
           // The chain's own fill, accepted but still in the pipe, counts as
-          // installed: the RTL writes a fill's tags at its S0, so a request
-          // behind it finds the line there and hits.
+          // installed: its tags are written before a request behind it looks
+          // them up, so that request finds the line and hits.
           bool must_order = false;
           if (!fill_pending) {
             const bool is_write = (core_req.op == MemOp::ST);

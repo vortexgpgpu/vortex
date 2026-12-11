@@ -1020,8 +1020,9 @@ public:
       }
       auto& operand = operand_ports_.at(iw);
       if (stalled == FUType::Count) {
-        if (operand->empty())
+        if (operand->empty()) {
           continue;
+        }
         auto trace = operand->peek();
         // The collector's output register adds a cycle before the slot queue.
         if (dispatch_out_.at((int)trace->fu_type)->at(iw).try_send(trace, 2)) {

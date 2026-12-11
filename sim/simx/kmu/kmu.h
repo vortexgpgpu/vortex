@@ -142,15 +142,14 @@ private:
   // CTAs sent but not yet admitted by each core's dispatcher.
   std::vector<uint32_t> inflight_;
   // Each dispatcher's last reported idle ready. A message of the grid's tail
-  // binds only to a core that reported it can start a CTA now (late binding),
-  // as the RTL's launch fan-out does.
+  // binds only to a core that reported it can start a CTA now (late binding).
   std::vector<bool> idle_ready_;
-  // The tail: the last CTAs of a grid, as many as the device has warp slots
-  // (VX_kmu's TAIL_CTAS). Earlier ones fill the lanes by room: while CTAs
-  // remain for any core that frees a slot, binding early costs nothing.
+  // The tail: the last CTAs of a grid, as many as the device has warp slots.
+  // Earlier ones fill the lanes by room: while CTAs remain for any core that
+  // frees a slot, binding early costs nothing.
   uint32_t tail_ctas_;
-  // The tail of the CTA presented in the last cycle: what the RTL routers,
-  // which register it, act on now.
+  // Whether the CTA presented in the last cycle was in the tail: steering
+  // decides late binding one cycle behind the CTA it sends.
   bool tail_seen_;
 
   friend class SimObject<Kmu>;

@@ -2324,12 +2324,12 @@ package VX_gpu_pkg;
     localparam ICACHE_L0_BEATS      = ICACHE_LINE_SIZE / 8;
 
     // The L1 side, where it differs from the fetch side: with the L0, the L1
-    // word is a fill beat, and the tag carries the L0's set, the fetch's word
-    // in the line and whether the beat answers the fetch, then the index of the
-    // slice whose L0 shares the port. The iMMU forwards the translated tag
-    // unchanged: ITLB misses are walked by the shared per-core walker, whose
-    // PTE fetches ride the dcache port, so the icache stream carries no MMU
-    // arbitration bit.
+    // word is a fill beat, and the tag carries the L0's set and way, the
+    // fetch's word in the line and whether the beat answers the fetch, then the
+    // index of the slice whose L0 shares the port. The iMMU forwards the
+    // translated tag unchanged: ITLB misses are walked by the shared per-core
+    // walker, whose PTE fetches ride the dcache port, so the icache stream
+    // carries no MMU arbitration bit.
     localparam ICACHE_L1_WORD_SIZE  = (ICACHE_L0_LINES != 0) ? (ICACHE_LINE_SIZE / ICACHE_L0_BEATS) : ICACHE_WORD_SIZE;
     localparam ICACHE_L1_ADDR_WIDTH = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_L1_WORD_SIZE));
     localparam ICACHE_L0_TAG_WIDTH  = (ICACHE_L0_LINES != 0) ? (ICACHE_TAG_WIDTH + `CLOG2(ICACHE_L0_LINES)

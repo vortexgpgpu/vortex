@@ -150,7 +150,7 @@ features with "—" in the summary are always on. The derived defaults:
 | SimX geomean: sgemm, softmax, sgemv, stencil3d, raycast | 16 warps, issue width 4, 4 fetch slices, 16 threads | −17.5% (sgemv −0.4% to softmax −34.4%) |
 | rtlsim perf_gate, 53 entries against the master baselines | each entry's | geomean −15.8%, from −31.4% (`dxa:perf_gate-sgemm2-dxa-mcast-nt4`) to +1.0% (`core:sgemv-nt16`) |
 
-Each mechanism, built and measured on 2026-12-09 (SimX geomean over the same kernels at the default shape unless noted):
+Each mechanism, built and measured on 2026-12-09 unless dated otherwise (SimX geomean over the same kernels at the default shape unless noted):
 - two-way sets against direct-mapped, at the same 32 lines (2026-12-11): printf's 2.7 KB of hot code puts three lines in one direct-mapped set, and the warps thrashed it into one of two regimes, so a cycle of memory latency moved SimX printf from 212.7k to 220k–223k cycles (rtlsim 224.4k). Two ways run it in 196.1k–197.4k cycles at every memory latency from 0 to 3, for Beacon `core` LUT +72, FF +53, deepest path 14 → 14 levels;
 - not kept: dropping fetch's request register in front of the L0 would gain another 3.0% (4.0% at 16 warps), but SimX cannot yet model a unit that takes the scheduler's request in the same cycle, and its approximation missed rtlsim by 5.2% to 7.5% on `dxa:perf_gate-sgemm2-dxa-mcast-nt4`, `-nt16` and `dxa:perf_gate-wgmma-dxa-mcast-nt4`;
 - the ibuffer kept at four entries: with two, rtlsim `tensor:perf_gate-sgemm_tcu-ldm` and `core:sgemv-nt16` ran 6.1% and 2.3% over their baselines;

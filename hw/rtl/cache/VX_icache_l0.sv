@@ -118,8 +118,7 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
         assign l0_pend[i] = ~(&l0_bvalid[i]);
     end
 
-    // both ways are looked up side by side, so a second way adds no level
-    // behind the set's read
+    // both ways are looked up side by side
     wire [1:0] r_match, r_bhit, r_pend;
     for (genvar w = 0; w < 2; ++w) begin : g_way
         wire [NW-1:0] idx = {r_set, 1'(w)};

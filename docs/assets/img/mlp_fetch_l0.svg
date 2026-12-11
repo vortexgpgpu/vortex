@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 270" role="img" aria-label="Each fetch slice has its own L0 of 32 lines in two-way sets behind fetch's request register; a hit answers the cycle after fetch sends it. The slices' L0s share one icache port, round-robin, and the icache has one bank. A miss asks for its line in 8-byte beats: the fetch's beat first, which answers the fetch, then the other seven, one a cycle, wrapping around the line.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 284" role="img" aria-label="Each fetch slice has its own L0 of 32 lines in two-way sets behind fetch's request register; a hit answers the cycle after fetch sends it. The slices' L0s share one icache port, round-robin, and the icache has one bank. A miss asks for its line in 8-byte beats: the fetch's beat first, which answers the fetch, then the other seven, one a cycle, wrapping around the line.">
   <title>Each fetch slice has its own L0 of 32 lines in two-way sets behind fetch's request register; a hit answers the cycle after fetch sends it. The slices' L0s share one icache port, round-robin, and the icache has one bank. A miss asks for its line in 8-byte beats: the fetch's beat first, which answers the fetch, then the other seven, one a cycle, wrapping around the line.</title>
   <defs><marker id="fetl0_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker><marker id="fetl0_g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f7a4d"/></marker></defs>
   <style>
@@ -15,7 +15,7 @@
     .sep { stroke: #c9d1d9; stroke-width: 1; stroke-dasharray: 2 4; }
     text.g-t { fill: #1f7a4d; }
   </style>
-  <rect width="640" height="270" fill="#ffffff"/>
+  <rect width="640" height="284" fill="#ffffff"/>
 <g class="dl">
 <text x="160" y="20" text-anchor="middle" class="dh">An L0 per slice, one icache port</text>
 <text x="480" y="20" text-anchor="middle" class="dh">A miss fills its line in beats</text>
@@ -37,7 +37,7 @@
 <text x="276" y="166" text-anchor="end" class="ds">misses,</text><text x="276" y="179" text-anchor="end" class="ds">8-byte beats</text>
 <text x="20" y="240" class="dm">a fetch that hits is answered the cycle after fetch</text>
 <text x="20" y="254" class="dm">sends it; the icache word is one beat (2 instructions)</text>
-<line x1="320" y1="30" x2="320" y2="255" class="sep"/>
+<line x1="320" y1="30" x2="320" y2="269" class="sep"/>
 <text x="344" y="52" class="dm">64-byte line; the missed word is in beat 5</text>
 <rect x="344" y="62" width="32" height="28" class="didle"/><text x="360" y="80" text-anchor="middle" class="ds">b0</text>
 <rect x="376" y="62" width="32" height="28" class="didle"/><text x="392" y="80" text-anchor="middle" class="ds">b1</text>
@@ -53,8 +53,9 @@
 <text x="344" y="166" class="dm">a sequencer asks for the other 7, one a cycle,</text>
 <text x="344" y="180" class="dm">wrapping; the slice's next miss waits for it</text>
 <text x="344" y="200" class="dm">a fetch hits on any beat already in</text>
-<text x="344" y="220" class="dm">a set with beats in flight is not replaced</text>
-<text x="344" y="240" class="dm">nothing is fetched outside a line a warp</text>
-<text x="344" y="254" class="dm">asked for</text>
+<text x="344" y="220" class="dm">a miss takes its set's LRU way, or the other if</text>
+<text x="344" y="234" class="dm">it is filling; with both filling, it waits</text>
+<text x="344" y="254" class="dm">nothing is fetched outside a line a warp</text>
+<text x="344" y="268" class="dm">asked for</text>
 </g>
 </svg>

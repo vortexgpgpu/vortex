@@ -143,6 +143,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **ALU and FPU dispatch credits past the queue (`VX_CFG_DISPATCH_ALU_CREDITS`, `VX_CFG_DISPATCH_FPU_CREDITS`):** 8 with 8
   or more warps per issue slice. *Why:* at 16 warps, 6.7% fewer cycles on geomean over 18 kernels (madmax -41%, worst
   sgemv +5.3%, rtlsim); ASIC `core` area +0.004%, same clock.
+- **The KMU binds a grid's last CTAs late.** The last CTAs, one per warp slot of the device, go only to a core that can start one
+  now, not to a busy core's launch queue. *Why:* one waited 1,322 cycles behind a busy core, and timing changes elsewhere swung
+  the case several percent (`fp16-mc-nt16` -0.4%). See [cta_dispatch_architecture.md](docs/designs/cta_dispatch_architecture.md).
 - **One operand collector per issue slice (`VX_CFG_NUM_OPCS`, default 1),** not one per 4 warps. *Why:* at 64 warps x 32
   threads, 2.1% faster on geomean (worst +0.8%); Beacon `core` LUTs -12.1%, flip-flops -13.3%, block RAM -70%, same depth.
 - **V80 image reuse across runs.** SLASH skips writing a design the card already holds (by UUID); `VRT_FORCE_PROGRAM=1`

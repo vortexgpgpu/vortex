@@ -118,7 +118,6 @@ import VX_tcu_pkg::*;
         .TAG_WIDTH (ICACHE_L1_TAG_WIDTH)
     ) fetch_icache_if[ICACHE_NUM_REQS]();
 
-
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     localparam TCU_LMEM_BANK_ADDR_W = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_WORD_SIZE) - `CLOG2(`VX_CFG_LMEM_NUM_BANKS);
     VX_mem_bus_if #(
