@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **LNSF4 tensor format (`VX_CFG_TCU_LNSF4_ENABLE`, `VX_CFG_TCU_LNSF4_ANTILOG_BITS`).** NVFP4's E2M1 blocks with an LNS8
+  (Q4.3 log2) scale and an antilog table. *Why:* the scale product becomes an add, −106 LUTs per FEDP against NVFP4 (Beacon).
+  See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md) §4.3.
 - **Fixed-function geometry front end (`VX_CFG_EXT_GEOM_ENABLE`, off by default).** Primitive assembly, clipping, culling and
   triangle setup run in hardware in front of RASTER instead of in shader code. *Why:* 3.3x fewer cycles on 20 geometry tests,
   6.3x on bigdraw (SimX, 2026-11-20). See [geometry_pipeline_architecture.md](docs/designs/geometry_pipeline_architecture.md).

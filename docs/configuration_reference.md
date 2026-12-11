@@ -320,6 +320,8 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_MX_ENABLE` | `false` | Tensor core: block-scaled (MX) formats with per-block scale factors and the metadata path that loads them. |
 | `VX_CFG_TCU_MXFP4_ENABLE` | `false` | Tensor core: MXFP4 format, FP4 elements in 32-element blocks with E8M0 scales; needs MX and FP4. |
 | `VX_CFG_TCU_NVFP4_ENABLE` | `false` | Tensor core: NVFP4 format, FP4 elements in 16-element blocks with UE4M3 scales; needs MX and FP4. |
+| `VX_CFG_TCU_LNSF4_ENABLE` | `false` | Tensor core: LNSF4 format, FP4 elements in 16-element blocks with LNS8 (Q4.3 log2) scales; needs MX and FP4. |
+| `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | `5` | Tensor core: fraction bits of the LNSF4 antilog table (2^(k/8) stored as [1.AL] fixed point), the width of its scale multiply; 2..8. At 5 the worst-case antilog error is about 1%; more bits add area for little accuracy. |
 | `VX_CFG_TCU_SPARSE_ENABLE` | `false` | Tensor core: 2:4 structured sparsity, with metadata selecting which B elements meet each compressed A element. |
 | `VX_CFG_TCU_DSM_ENABLE` | `false` | Tensor core: dynamic sparsity mask that disables dot-product terms whose A or B element is zero (TFR backend). |
 | `VX_CFG_TCU_WGMMA_ENABLE` | `false` | Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the warpgroup lockstep gate. |

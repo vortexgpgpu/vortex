@@ -168,6 +168,7 @@ void init_default_fp_format(uint32_t fmt, int *exp_bits, int *sig_bits) {
       break;
     case 10: // mxfp4 (E2M1, E8M0 block scale)
     case 11: // nvfp4 (E2M1, E4M3 block scale)
+    case 12: // lnsf4 (E2M1, LNS8 block scale)
       *exp_bits = 2;
       *sig_bits = 1;
       break;
@@ -276,6 +277,19 @@ static int float_fmt_width(int exp_bits, int sig_bits) {
 
 // Block-scaled (MX/NV) formats carry the 2nd MSB of the format code.
 static bool is_mx_fmt(uint32_t fmt) { return (fmt & 0x18) == 0x8; }
+
+#ifdef USE_FEDP
+static TfrFedp::Scale mx_scale(uint32_t fmt) {
+  switch (fmt) {
+  case 11:
+    return TfrFedp::Scale::UE4M3;
+  case 12:
+    return TfrFedp::Scale::LNS8;
+  default:
+    return TfrFedp::Scale::E8M0;
+  }
+}
+#endif
 
 #ifndef SF
 #define SF 1
@@ -509,10 +523,16 @@ private:
     return value;
   }
 
-  // A block scale: E8M0 (MX) or UE4M3 (NVFP4, NaN at 0x7F). Half the draws
-  // stay within 2^+-8 of one, the rest span the whole encoding.
+  // A block scale: E8M0 (MX), UE4M3 (NVFP4, NaN at 0x7F) or LNS8 (LNSF4, a
+  // Q4.3 log2). Half the draws stay within 2^+-8 of one, the rest span the
+  // whole encoding.
   uint8_t generate_scale(uint32_t fmt) {
     std::uniform_int_distribution<int> coin(0, 1);
+    if (fmt == 12) {
+      std::uniform_int_distribution<int> any(0, 0xff);
+      std::uniform_int_distribution<int> near(-64, 63);
+      return uint8_t(coin(rng_) ? (near(rng_) & 0x7f) : any(rng_));
+    }
     if (fmt == 11) {
       std::uniform_int_distribution<int> any(0, 0x7f);
       std::uniform_int_distribution<int> near(0x30, 0x48);
@@ -853,8 +873,7 @@ public:
 
 #ifdef USE_FEDP
       float expected = mx ? fedp(a_packed.data(), b_packed.data(), c_value_float, NUM_REGS,
-                                 sf_lane_a.data(), sf_lane_b.data(),
-                                 config_.fmt_s == 11 ? TfrFedp::Scale::UE4M3 : TfrFedp::Scale::E8M0, SF)
+                                 sf_lane_a.data(), sf_lane_b.data(), mx_scale(config_.fmt_s), SF, LNSF4_AL)
                           : fedp(a_packed.data(), b_packed.data(), c_value_float, NUM_REGS);
 #else
       float expected = dot_product(a_value_hex.data(), b_value_hex.data(),

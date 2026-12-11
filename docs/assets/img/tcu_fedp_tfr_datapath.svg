@@ -94,10 +94,10 @@
   <text x="254" y="488" class="ts">scales → exponent</text>
   <rect x="436" y="394" width="182" height="108" rx="5" class="pe"/>
   <text x="446" y="414" class="th">mul_f4</text>
-  <text x="446" y="434" class="ts">mxfp4, nvfp4</text>
+  <text x="446" y="434" class="ts">mxfp4, nvfp4, lnsf4</text>
   <text x="446" y="452" class="ts">integer sum of E2M1</text>
   <text x="446" y="470" class="ts">products; nvfp4: one</text>
-  <text x="446" y="488" class="ts">UE4M3 multiply per slot</text>
+  <text x="446" y="488" class="ts">scale multiply per slot</text>
   <rect x="628" y="394" width="182" height="108" rx="5" class="pe"/>
   <text x="638" y="414" class="th">mul_int</text>
   <text x="638" y="434" class="ts">i8, u8: 2 per lane</text>

@@ -52,7 +52,7 @@ instantiates it:
 
 | backend | implementation | formats | latency at `TC_K = 4` | used for |
 |---|---|---|---|---|
-| `TFR` (default) | fused fixed-point reduction (§3) | tf32, fp16, bf16, fp8, bf8, the 4 MX formats, i8/u8, i4/u4 | 4 simulation, 5 ASIC, 6 FPGA (§4.7) | every target |
+| `TFR` (default) | fused fixed-point reduction (§3) | tf32, fp16, bf16, fp8, bf8, the 5 MX formats, i8/u8, i4/u4 | 4 simulation, 5 ASIC, 6 FPGA (§4.7) | every target |
 | `DPI` | C soft-float through DPI, discrete fp32 multiply and add | as `TFR` | 4 | simulation reference; many `tensor*` CI cases |
 | `BHF` | Berkeley HardFloat multipliers and an adder tree | tf32, fp16, bf16, fp8, bf8 | `4 + 3 × clog2(2·TC_K + 1)` = 16 | comparison design |
 | `DSP` | vendor FP operators after conversion to fp32 | fp16, bf16, i8/u8, i4/u4 | `9 + 11 × clog2(2·TC_K + 1)` = 53 | comparison design |
@@ -97,7 +97,8 @@ For float formats `TFR` computes:
 
 1. **Products are exact.** Subnormal inputs keep their value (exponent 1, no
    hidden bit). MX products also carry their two block scales exactly, as an
-   exponent offset (E8M0) or an integer factor (UE4M3).
+   exponent offset (E8M0) or an integer factor (UE4M3). An LNS8 scale (lnsf4)
+   is exact in its octave and approximate in its fraction (§5).
 2. **Narrow formats pre-add in the lane** (§3.2): fp8 pairs in a 24-bit field
    under the larger product, bits below it dropped without a sticky bit;
    fp4 groups exactly as integers.
@@ -132,7 +133,7 @@ and the same truncation:
 |---|---|
 | `TfrFedp(exp_bits, sig_bits)` | one float format, e.g. `(5, 10)` for fp16 |
 | `operator()(a, b, c, n)` | `n` words of A and B, fp32 C, returns fp32 |
-| `operator()(a, b, c, n, sf_a, sf_b, scale, sf_slots)` | MX: one scale byte per lane, `Scale::E8M0` or `Scale::UE4M3`, `sf_slots` as the datapath |
+| `operator()(a, b, c, n, sf_a, sf_b, scale, sf_slots)` | MX: one scale byte per lane, `Scale::E8M0`, `Scale::UE4M3` or `Scale::LNS8`, `sf_slots` as the datapath, and the LNS8 antilog width |
 
 SimX computes every `TFR` float dot product with it (Appendix A), and the unit
 tests check the RTL against it (§6).
@@ -164,7 +165,7 @@ exception flags.
 |---|---|---|---|
 | [`mul_f16`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_mul_f16.sv) | fp16, bf16, tf32 (even lanes) | one product | one 11 × 11 bit |
 | [`mul_f8`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_mul_f8.sv) | fp8 (E4M3), bf8 (E5M2), mxfp8, mxbf8 | two products added in the lane | two 4 × 4 bit |
-| [`VX_tcu_tfr_mul_f4`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_mul_f4.sv) | mxfp4, nvfp4 | four E2M1 products summed as integers | four 4 × 4 bit (mxfp4), a 128-entry product table (nvfp4) |
+| [`VX_tcu_tfr_mul_f4`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_mul_f4.sv) | mxfp4, nvfp4, lnsf4 | four E2M1 products summed as integers | four 4 × 4 bit (mxfp4), a 128-entry product table (nvfp4, lnsf4) |
 | [`mul_int`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_mul_int.sv) | i8/u8, i4/u4 | two 9 × 9 or four 5 × 5 signed products, summed | exact |
 
 [`VX_tcu_tfr_wmul.sv`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_wmul.sv) is the
@@ -188,10 +189,11 @@ lane `i` uses slot `i × SF ÷ 2N`. `SF` is the largest
 | mxfp8, mxbf8 | E8M0 per 32 elements | `sf_a + sf_b − 254` joins the lane exponent through a carry-save add; a lane pushed below the exponent range sits at exponent 0, where it reaches only the sticky bit |
 | mxfp4 | E8M0 per 32 elements | the lane's four products (units of 1/4, as E2M1 magnitudes are multiples of 1/2) sum to an exact 11-bit integer; the scales set the lane exponent |
 | nvfp4 | UE4M3 per 16 elements | all products of a slot sum to one exact integer, multiplied once by the product of the two scale significands; the scale exponent fields set the exponent. The sum is emitted on the slot's first lane; its other lanes are empty |
+| lnsf4 | LNS8 per 16 elements: bits 6:0 hold log2(scale) as signed Q4.3, worth 2^(e/8) for e in −64..63; bit 7 is padding | grouped as nvfp4; the two scales add as fixed point, the integer octave joins the exponent, and the 3-bit fraction selects 2^(k/8) from an 8-entry table of `TCU_LNSF4_ANTILOG_BITS` fraction bits, which multiplies the slot sum once |
 
 An E8M0 scale of `0xFF` or a UE4M3 scale of `0x7F` makes its lanes NaN, masked
 lanes included. A UE4M3 exponent field of 0 is a subnormal scale (exponent 1,
-no hidden bit).
+no hidden bit). An LNS8 scale has no NaN.
 
 **Integer lanes.** The products of a lane sum exactly (17 bits for int8, 10
 for int4) and are sign- or zero-extended to 25 bits; integer lanes have no
@@ -349,6 +351,16 @@ doc does.
   8, one per lane; counted from the RTL.
 - **Cost:** an nvfp4 slot uses one of its `2N ÷ SF` lanes (4 at `N = 4`,
   `SF = 2`); the others are empty terms.
+- **Log-domain scale (lnsf4).** The same slot sum takes an LNS8 scale
+  instead: the scale product becomes a Q4.3 add and an 8-entry antilog
+  table, and the slot multiply narrows from 12 × 8 to 12 × (`AL` + 1) bits
+  (`AL` = `TCU_LNSF4_ANTILOG_BITS`). Gain, Beacon `tcu` with MX and FP4,
+  lnsf4 alone against nvfp4 alone, LUT multipliers: `VX_tcu_tfr_mul_f4`
+  1,279 → 1,252 LUTs, each FEDP 16,523 → 16,417 (−106), the `tcu` DUT
+  298,700 → 296,875. Cost: the `pipe_fedp` endpoint is one logic level deeper
+  (18 → 19) at the same Beacon p_fmax (282.6 MHz), and the scale is
+  approximate (§5). With `TCU_LNSF4_ENABLE` off the build is identical in
+  depth, LUT, FF and DSP.
 
 ### 4.4 Ready-to-add operands
 
@@ -439,7 +451,7 @@ doc does.
 - **Latency:** `VX_CFG_TCU_LATENCY` cycles plus the operand register (§4.7).
 - **Products per operation** at `N` words:
 
-  | format | tf32 | fp16, bf16 | fp8, bf8, mxfp8, mxbf8, i8, u8 | mxfp4, nvfp4, i4, u4 |
+  | format | tf32 | fp16, bf16 | fp8, bf8, mxfp8, mxbf8, i8, u8 | mxfp4, nvfp4, lnsf4, i4, u4 |
   |---|---|---|---|---|
   | products | `N` | `2N` | `4N` | `8N` |
   | at `N = 4` | 4 | 8 | 16 | 32 |
@@ -461,8 +473,12 @@ doc does.
   while `clog2(ACC_SIG_W) = 5`. A static assertion rejects wider builds.
 - `VX_CFG_TCU_LATENCY` from 4 to 8; the multiply stage keeps `pipe_mul` one
   register deep, because the lane-masked register aligns only at depth 1.
-- fp4 exists only as mxfp4 and nvfp4 (`TCU_FP4_ENABLE` takes effect with
-  `TCU_MX_ENABLE`); there are no MX integer formats.
+- fp4 exists only as mxfp4, nvfp4 and lnsf4 (`TCU_FP4_ENABLE` takes effect
+  with `TCU_MX_ENABLE`); there are no MX integer formats.
+- lnsf4 approximates 2^(k/8) with `TCU_LNSF4_ANTILOG_BITS` fraction bits
+  (2..8): at the default 5 the worst scale error is about 1%. `TfrFedp`
+  models the same table, so `TFR` and SimX agree bit for bit; `DPI` and
+  SimX's per-element path use the exact 2^(e/8).
 - The grid builds the FEDP with `LANE_MASK = 0`, so masked lanes still clock
   their pipeline registers. Only the FEDP unit-test bench
   ([`hw/unittest/tcu_fedp/`](../../hw/unittest/tcu_fedp/)) builds
@@ -479,7 +495,8 @@ doc does.
 | `VX_CFG_TCU_LATENCY` | per backend; `TFR` 4 / 5 / 6 (§4.7) | depth; each backend asserts it |
 | `VX_CFG_TCU_USE_DSP` | 1 on FPGA synthesis, else 0 | DSP-mapped multipliers (§4.6) |
 | `VX_CFG_TCU_{TF32,FP16,FP8,FP4,INT8,INT4}_ENABLE` | FP16 only | which banks of ② exist |
-| `VX_CFG_TCU_MX_ENABLE`, `VX_CFG_TCU_{MXFP4,NVFP4}_ENABLE` | false | scale ports, MX banks, `SF` |
+| `VX_CFG_TCU_MX_ENABLE`, `VX_CFG_TCU_{MXFP4,NVFP4,LNSF4}_ENABLE` | false | scale ports, MX banks, `SF` |
+| `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | 5 | fraction bits of the lnsf4 antilog table (2..8) |
 | `VX_CFG_TCU_DSM_ENABLE` | false | `vld_mask` from the zero-operand mask |
 | `VX_CFG_TCU_FEDP2K` | false | `N = 2 × TC_K` for dense WGMMA |
 
@@ -491,7 +508,7 @@ Elaboration checks: the configured latency against the stage sum, and the
 | `hw-tcu` | the FEDP alone per format: `TFR` against `TfrFedp` (1 ULP tolerance), at latencies 4–8, and integers against an exact reference; `DPI` and a `BHF` bf8 case against discrete references |
 | `hw-tcu-dsp` | the same `TFR` cases with `USE_DSP = 1` |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit for bit against `TfrFedp`; and the fp8 and MX formats on the FEDP bit for bit, with directed zero products, extreme and NaN scales, and every UE4M3 scale checked against its exact value |
-| `tensor*` ([`ci/testcases/`](../../ci/testcases/)) | kernels on SimX and RTL with `TFR` or `DPI` |
+| `tensor*` ([`ci/testcases/`](../../ci/testcases/)) | kernels on SimX and RTL with `TFR` or `DPI`; `model_parity-lnsf4` holds SimX and RTL cycles together for lnsf4 |
 | `fpga_gate`, `asic_gate` `tcu` | timing and area of the unit (§4.6, §4.7) |
 
 ## Appendix A: SimX model
@@ -502,7 +519,7 @@ SimX selects the FEDP model at compile time from `VX_CFG_TCU_TYPE_TFR`
 | inputs, output | under `TFR` | otherwise |
 |---|---|---|
 | tf32, fp16, bf16, fp8, bf8 → fp32 | `TfrFedp(exp_bits, sig_bits)` | fp32 multiply-adds per word, word sums in order, C last (the `DPI` order) |
-| MX → fp32 | `TfrFedp` with one scale byte per lane (taken at the lane's first element) and the build's slot count | per element: decode with scale, multiply-add |
+| MX → fp32 | `TfrFedp` with one scale byte per lane (taken at the lane's first element), the build's slot count and, for lnsf4, the antilog width | per element: decode with scale (lnsf4: exact 2^(e/8)), multiply-add |
 | integer → int32 | exact integer accumulation | the same |
 
 SimX models timing only as `FEDP latency + 1`; the stages are not modelled.
@@ -520,4 +537,6 @@ mismatch to one stage.
 | an exact (window-free) accumulator | `ACC_SIG_W` is capped at 32 bits (§5); an exact sum with an fp32 C would need an adder spanning its whole exponent range, over 256 bits |
 | one align term per element for 8- and 4-bit formats | widens ④ and ⑤ to `8N + 1` terms (§4.2) |
 | a per-element scale multiply for nvfp4 | one multiply per lane instead of per slot (§4.3) |
+| E8M0 scales on 16-element fp4 blocks | power-of-two scales lose accuracy against nvfp4's UE4M3 |
+| lnsf4 with an exact 2^(k/8) | a full-width table and multiply give up the area saved over nvfp4 (§4.3) |
 | a two's-complement sum with an absolute value before ⑥ | a serial negate on the critical path (§4.5) |
