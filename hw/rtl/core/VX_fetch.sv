@@ -30,15 +30,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
     // Icache interface
     VX_mem_bus_if.master    icache_bus_if,
-    // the icache is being invalidated: so is the L0
-    input wire              icache_flush,
-    // decode found a stalling instruction that an L0 run continued past
-    input wire              run_kill,
-    // per warp: its ibuffer has a free slot (registered); a run takes one as
-    // it continues, or gives it back when decode drops its instruction
-    input wire [NUM_WARPS-1:0] ibuf_free,
-    output wire [NUM_WARPS-1:0] run_take,
-    output wire [NUM_WARPS-1:0] run_refund,
 
     // inputs
     VX_schedule_if.slave    schedule_if,
@@ -66,8 +57,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
     wire [ICACHE_FETCH_TAG_WIDTH-1:0] icache_req_tag;
     wire [WID_W-1:0]             icache_req_wid;
     wire [UUID_WIDTH-1:0]        icache_req_uuid;
-    // an L0 prefetch: no warp waits for it
-    wire                         icache_req_pf;
 
     wire [UUID_WIDTH-1:0]   rsp_uuid;
     wire [PC_BITS-1:0]      rsp_PC;
@@ -80,16 +69,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
     assign req_tag = sched_wid;
 
-    wire rsp_pf;
-    wire [`UP(ICACHE_FETCH_PF_BITS)-1:0] rsp_pfb;
-    if (ICACHE_FETCH_PF_BITS != 0) begin : g_rsp_pf
-        assign {rsp_uuid, rsp_pfb, rsp_tag} = icache_bus_if.rsp_data.tag;
-        assign rsp_pf = rsp_pfb[ICACHE_FETCH_PF_BITS-1];
-    end else begin : g_rsp_no_pf
-        assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
-        assign rsp_pfb = '0;
-        assign rsp_pf = 1'b0;
-    end
+    assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
 
     VX_dp_ram #(
         .DATAW (PC_BITS + `VX_CFG_NUM_THREADS + NCTA_WIDTH),
@@ -100,7 +80,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         .clk   (clk),
         .reset (reset),
         .read  (1'b1),
-        .write (icache_req_fire && ~icache_req_pf),
+        .write (icache_req_fire),
         .wren  (1'b1),
         .waddr (req_tag),
         .wdata ({schedule_if.data.PC, schedule_if.data.tmask, schedule_if.data.cta_id}),
@@ -112,15 +92,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
         ("invalid PC=0x%0h, wid=%0d, tmask=%b (#%0d)", to_fullPC(schedule_if.data.PC), schedule_if.data.wid, schedule_if.data.tmask, schedule_if.data.uuid))
 
 `ifdef VX_CFG_EXT_C_ENABLE
-    `STATIC_ASSERT (ICACHE_L0_LINES == 0, ("the fetch L0 serves the fixed-length fetch path"))
-    `UNUSED_VAR (icache_flush)
-    `UNUSED_VAR (run_kill)
-    `UNUSED_VAR (ibuf_free)
-    `UNUSED_VAR (rsp_pf)
-    `UNUSED_VAR (rsp_pfb)
-    assign run_take      = '0;
-    assign run_refund    = '0;
-    assign icache_req_pf = 1'b0;
     // ------------------------------------------------------------------------
     // RVC path: VX_decompressor + follow-up request mux
     // ------------------------------------------------------------------------
@@ -227,397 +198,25 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
 `else // !VX_CFG_EXT_C_ENABLE
     // ------------------------------------------------------------------------
-    // Direct path (no RVC): scheduler PC → L0 or icache request → fetch_if.
+    // Direct path (no RVC): scheduler PC → icache request → fetch_if.
     // ------------------------------------------------------------------------
 
-    localparam PC_LSB = `VX_CFG_XLEN - PC_BITS;
-
-    wire [ICACHE_ADDR_WIDTH-1:0] sched_line = schedule_if.data.PC[`CLOG2(ICACHE_WORD_SIZE)-PC_LSB +: ICACHE_ADDR_WIDTH];
+    assign icache_req_valid = schedule_if.valid;
+    assign icache_req_addr  = schedule_if.data.PC[2-(`VX_CFG_XLEN-PC_BITS) +: ICACHE_ADDR_WIDTH];
     assign icache_req_wid   = sched_wid;
     assign icache_req_uuid  = schedule_if.data.uuid;
+    assign icache_req_tag   = {icache_req_uuid, icache_req_wid};
     assign schedule_if.ibuf_pop = fetch_if.ibuf_pop;
+    assign schedule_if.ready = icache_req_ready;
 
-    if (ICACHE_L0_LINES != 0) begin : g_l0
-        // L0: direct-mapped icache lines, each filled one icache word (beat) at a
-        // time, the fetch's own beat first. Decode reads only a two-entry output
-        // buffer, and every handshake into it is registered: a hit enters when the
-        // buffer holds at most one entry, no fetch response waits and the front
-        // is not running; a response enters while the buffer is not full. Once
-        // delivered, the front entry becomes the warp's next instruction (a run),
-        // into the next line too when the L0 holds it, up to RUN_MAX of them, its
-        // warp kept locked; decode drops the one behind a stalling instruction.
-        // A slice's sequencer requests a line's other beats behind a fetch miss,
-        // or the beats of the line it wants next, in cycles no fetch misses. A
-        // set whose beats are in flight is not replaced, so a beat that returns
-        // installs exactly when its set still waits for it.
-        localparam N        = ICACHE_L0_LINES;
-        localparam NW       = `CLOG2(N);
-        localparam B        = ICACHE_L0_BEATS;
-        localparam BW       = `CLOG2(B);
-        localparam WPB      = ICACHE_WORD_SIZE / 4;
-        localparam WPBW     = `CLOG2(WPB);
-        localparam LWB      = BW + WPBW;
-        localparam LA       = ICACHE_ADDR_WIDTH - BW;
-        localparam TW       = LA - NW;
-        localparam RUN_MAX  = 16;
-        localparam RW       = `CLOG2(RUN_MAX);
-        localparam LINE_LSB = `CLOG2(ICACHE_LINE_SIZE) - PC_LSB;
-        `STATIC_ASSERT ((N >= 4) && (N == (1 << NW)), ("the L0 needs a power of two of at least four lines"))
-        `STATIC_ASSERT ((B >= 2) && (WPB >= 2), ("the L0 fills a line in beats of two or more instructions"))
-
-        typedef struct packed {
-            logic [31:0]                   instr;
-            logic [PC_BITS-1:0]            PC;
-            logic [`VX_CFG_NUM_THREADS-1:0] tmask;
-            logic [NCTA_WIDTH-1:0]         cta_id;
-            logic [WID_W-1:0]              wid;
-            logic [UUID_WIDTH-1:0]         uuid;
-            // its line is still in its set
-            logic                          ok;
-            // the next line is in the next set
-            logic                          nx;
-            logic [RW-1:0]                 run;
-            logic                          cont;
-            // its instruction is on the L0 RAM's output this cycle
-            logic                          late;
-        } l0_entry_t;
-
-        reg [N-1:0]                         l0_valid;
-        reg [N-1:0][TW-1:0]                 l0_tag;
-        // the tags of sets 0 and 1 minus one: a next-line lookup that wraps past
-        // the last set compares its own tag and adds nothing
-        reg [1:0][TW-1:0]                   l0_tagm1;
-        reg [N-1:0][B-1:0]                  l0_beats, l0_pend;
-
-        reg [1:0]                           ob_valid_r;
-        l0_entry_t [1:0]                    ob_r;
-
-        reg                                 pf_want_r;
-        reg [LA-1:0]                        pf_want_line_r;
-        reg                                 seq_valid_r;
-        reg [NW-1:0]                        seq_set_r;
-        reg [LA-1:0]                        seq_line_r;
-        reg [B-1:0]                         seq_mask_r;
-        reg [BW-1:0]                        seq_ptr_r;
-        // a scheduled fetch hit but could not enter the buffer last cycle: a
-        // run yields to it
-        reg                                 hit_waited_r;
-
-        // the scheduled fetch's line, set, tag, beat and instruction
-        wire [LA-1:0]  s_line = sched_line[BW +: LA];
-        wire [BW-1:0]  s_beat = sched_line[BW-1:0];
-        wire [NW-1:0]  s_set  = s_line[NW-1:0];
-        wire [TW-1:0]  s_tag  = s_line[NW +: TW];
-
-        wire s_line_hit = l0_valid[s_set] && (l0_tag[s_set] == s_tag);
-        wire sched_hit  = s_line_hit && l0_beats[s_set][s_beat];
-        // its beat is on its way, or its set waits for another line's beats
-        wire sched_wait = s_line_hit ? l0_pend[s_set][s_beat] : (| l0_pend[s_set]);
-        wire [NW-1:0] s_set1 = s_set + NW'(1);
-        wire next_present = l0_valid[s_set1] && (((s_set == NW'(N-1)) ? l0_tagm1[0] : l0_tag[s_set1]) == s_tag);
-
-        // the front entry: its line, its next instruction, and whether it runs on
-        wire [LA-1:0]  f_line = ob_r[0].PC[LINE_LSB +: LA];
-        wire [NW-1:0]  f_set  = f_line[NW-1:0];
-        wire [TW-1:0]  f_tag  = f_line[NW +: TW];
-        wire [LWB-1:0] f_idx  = ob_r[0].PC[2-PC_LSB +: LWB];
-        wire [LWB:0]   f_next = {1'b0, f_idx} + (LWB+1)'(1);
-        wire           f_cross = f_next[LWB];
-        wire [BW-1:0]  f_nbeat = f_next[WPBW +: BW];
-        wire [NW-1:0]  f_set1 = f_set + NW'(1);
-        wire [NW-1:0]  f_set2 = f_set + NW'(2);
-        wire f_avail = f_cross ? (ob_r[0].nx && l0_beats[f_set1][0]) : (ob_r[0].ok && l0_beats[f_set][f_nbeat]);
-        // a run past the line's end asks for the one after it, as a fetch would
-        wire cross2_present = l0_valid[f_set2] && (((f_set >= NW'(N-2)) ? l0_tagm1[f_set2[0]] : l0_tag[f_set2]) == f_tag);
-        wire front_run  = ob_valid_r[0] && f_avail && (ob_r[0].run != RW'(RUN_MAX-1)) && ibuf_free[ob_r[0].wid] && ~hit_waited_r;
-        wire front_drop = ob_valid_r[0] && ob_r[0].cont && run_kill;
-
-        wire fetch_fire    = fetch_if.valid && fetch_if.ready;
-        wire front_rewrite = fetch_fire && front_run;
-        wire front_pop     = front_drop || (fetch_fire && ~front_run);
-
-        // the returned beat: a fetch's, at its PC, or a fill beat, at its tag
-        wire [LA-1:0]  r_line = rsp_PC[LINE_LSB +: LA];
-        wire [BW-1:0]  r_beat = rsp_PC[`CLOG2(ICACHE_WORD_SIZE)-PC_LSB +: BW];
-        wire [NW-1:0]  i_set  = rsp_pf ? rsp_pfb[BW +: NW] : r_line[NW-1:0];
-        wire [BW-1:0]  i_beat = rsp_pf ? rsp_pfb[BW-1:0] : r_beat;
-        `UNUSED_VAR (r_line[LA-1:NW])
-
-        wire [1:0] ob_count = 2'(ob_valid_r[0]) + 2'(ob_valid_r[1]);
-        wire rsp_demand = icache_bus_if.rsp_valid && ~rsp_pf;
-        wire hit_take   = schedule_if.valid && sched_hit && (ob_count <= 2'd1) && ~rsp_demand && ~front_run;
-        wire rsp_take   = rsp_demand && (ob_count != 2'd2);
-        assign icache_bus_if.rsp_ready = rsp_pf || (ob_count != 2'd2);
-        wire rsp_fire   = icache_bus_if.rsp_valid && icache_bus_if.rsp_ready;
-        wire install    = rsp_fire && l0_valid[i_set] && l0_pend[i_set][i_beat];
-
-        // one L0 read: the front's next instruction while it runs, else the hit.
-        // The data is one beat per row, read into a register: the entry the read
-        // fills takes its instruction from there the next cycle, so a hit still
-        // reaches decode the cycle after it is scheduled. A beat is read only once
-        // installed and written only while pending, so no row is read and written
-        // on the same edge.
-        wire [NW-1:0]  rd_set = front_run ? (f_cross ? f_set1 : f_set) : s_set;
-        wire [BW-1:0]  rd_beat = front_run ? f_nbeat : s_beat;
-        wire           rd_en  = hit_take || front_rewrite;
-        wire [WPB-1:0][31:0] rd_row;
-        VX_dp_ram #(
-            .DATAW    (ICACHE_WORD_SIZE * 8),
-            .SIZE     (N * B),
-            .OUT_REG  (1),
-            .RDW_MODE ("R"),
-            .LUTRAM   (1)
-        ) l0_data (
-            .clk   (clk),
-            .reset (reset),
-            .read  (rd_en),
-            .write (install),
-            .wren  (1'b1),
-            .waddr ({i_set, i_beat}),
-            .wdata (icache_bus_if.rsp_data.data),
-            .raddr ({rd_set, rd_beat}),
-            .rdata (rd_row)
-        );
-        wire [1:0][31:0] late_instr;
-        for (genvar i = 0; i < 2; ++i) begin : g_late
-            assign late_instr[i] = rd_row[ob_r[i].PC[2-PC_LSB +: WPBW]];
-        end
-        wire [31:0] rsp_instr = icache_bus_if.rsp_data.data[rsp_PC[2-PC_LSB +: WPBW] * 32 +: 32];
-
-        // the sequencer's next beat: the first still missing from its pointer on
-        wire [B-1:0] seq_need = seq_mask_r & ~(l0_beats[seq_set_r] | l0_pend[seq_set_r]) & {B{l0_valid[seq_set_r]}};
-        reg [BW-1:0] seq_pick;
-        reg          seq_any;
-        always @(*) begin
-            seq_pick = '0;
-            seq_any  = 1'b0;
-            for (integer i = B-1; i >= 0; --i) begin
-                if (seq_need[seq_ptr_r + BW'(i)]) begin
-                    seq_pick = seq_ptr_r + BW'(i);
-                    seq_any  = 1'b1;
-                end
-            end
-        end
-
-        // a fetch miss asks the icache for its beat; else the sequencer for its next
-        wire demand_req = schedule_if.valid && ~sched_hit && ~sched_wait;
-        wire seq_req    = seq_valid_r && seq_any && ~demand_req;
-        wire [ICACHE_FETCH_PF_BITS-1:0] req_pfb = demand_req ? '0 : {1'b1, seq_set_r, seq_pick};
-        assign icache_req_valid  = demand_req || seq_req;
-        assign icache_req_pf     = ~demand_req;
-        assign icache_req_addr   = demand_req ? sched_line : {seq_line_r, seq_pick};
-        assign icache_req_tag    = {icache_req_uuid, req_pfb, icache_req_wid};
-        assign schedule_if.ready = sched_hit ? hit_take : (demand_req && icache_req_ready);
-        wire demand_fire = icache_req_fire && demand_req;
-        wire seq_fire    = icache_req_fire && ~demand_req;
-
-        // the wanted line's sequence begins when the sequencer is idle and no
-        // fetch misses; a set waiting for another line's beats drops it
-        wire [NW-1:0] w_set = pf_want_line_r[NW-1:0];
-        wire [TW-1:0] w_tag = pf_want_line_r[NW +: TW];
-        wire w_present = l0_valid[w_set] && (l0_tag[w_set] == w_tag);
-        wire pf_start  = pf_want_r && ~seq_valid_r && ~demand_req;
-        wire w_realloc = pf_start && ~w_present && ~(| l0_pend[w_set]);
-        wire w_begin   = pf_start && (w_present || w_realloc);
-
-        wire d_realloc = demand_fire && ~s_line_hit;
-        wire realloc   = d_realloc || w_realloc;
-        wire [NW-1:0] re_set = d_realloc ? s_set : w_set;
-        wire [TW-1:0] re_tag = d_realloc ? s_tag : w_tag;
-
-        // the next line wanted: a scheduled fetch's, else a crossing run's
-        wire sched_want = schedule_if.valid && ~next_present;
-        wire cross_want = front_rewrite && f_cross && ~cross2_present;
-
-        l0_entry_t enq;
-        always @(*) begin
-            enq.instr  = rsp_instr;
-            enq.PC     = rsp_take ? rsp_PC : schedule_if.data.PC;
-            enq.tmask  = rsp_take ? rsp_tmask : schedule_if.data.tmask;
-            enq.cta_id = rsp_take ? rsp_cta_id : schedule_if.data.cta_id;
-            enq.wid    = rsp_take ? rsp_tag : sched_wid;
-            enq.uuid   = rsp_take ? rsp_uuid : schedule_if.data.uuid;
-            enq.ok     = rsp_take ? install : 1'b1;
-            // a returned beat's run stops at its line's end: looking up the line
-            // after it would follow the icache response tag through a tag compare
-            enq.nx     = ~rsp_take && next_present;
-            enq.run    = '0;
-            enq.cont   = 1'b0;
-            enq.late   = ~rsp_take;
-        end
-        wire enq_valid = rsp_take || hit_take;
-
-        reg [1:0] ob_valid_n;
-        l0_entry_t [1:0] ob_n;
-        always @(*) begin
-            ob_valid_n = ob_valid_r;
-            ob_n       = ob_r;
-            for (integer i = 0; i < 2; ++i) begin
-                if (ob_r[i].late) begin
-                    ob_n[i].instr = late_instr[i];
-                    ob_n[i].late  = 1'b0;
-                end
-            end
-            if (front_rewrite) begin
-                ob_n[0].late  = 1'b1;
-                ob_n[0].PC    = ob_r[0].PC + PC_BITS'(4 >> PC_LSB);
-                if (f_cross) begin
-                    ob_n[0].ok = 1'b1;
-                    ob_n[0].nx = cross2_present;
-                end
-                ob_n[0].uuid  = ob_r[0].uuid + UUID_WIDTH'(1);
-                ob_n[0].run   = ob_r[0].run + RW'(1);
-                ob_n[0].cont  = 1'b1;
-            end else if (front_pop) begin
-                ob_valid_n = {1'b0, ob_valid_r[1]};
-                ob_n[0]    = ob_n[1];
-            end
-            if (enq_valid) begin
-                if (~ob_valid_n[0]) begin
-                    ob_valid_n[0] = 1'b1;
-                    ob_n[0]       = enq;
-                end else begin
-                    ob_valid_n[1] = 1'b1;
-                    ob_n[1]       = enq;
-                end
-            end
-            // an entry's line, or the next one, is gone once its set is replaced
-            for (integer i = 0; i < 2; ++i) begin
-                if (icache_flush) begin
-                    ob_n[i].ok = 1'b0;
-                    ob_n[i].nx = 1'b0;
-                end else if (realloc) begin
-                    if (ob_n[i].PC[LINE_LSB +: NW] == re_set) begin
-                        ob_n[i].ok = 1'b0;
-                    end
-                    if ((ob_n[i].PC[LINE_LSB +: NW] + NW'(1)) == re_set) begin
-                        ob_n[i].nx = 1'b0;
-                    end
-                end
-            end
-        end
-
-        always @(posedge clk) begin
-            if (reset) begin
-                ob_valid_r   <= '0;
-                pf_want_r    <= 1'b0;
-                seq_valid_r  <= 1'b0;
-                hit_waited_r <= 1'b0;
-            end else begin
-                ob_valid_r   <= ob_valid_n;
-                hit_waited_r <= schedule_if.valid && sched_hit && ~hit_take;
-                if (icache_flush) begin
-                    pf_want_r <= 1'b0;
-                end else if (sched_want || cross_want) begin
-                    pf_want_r <= 1'b1;
-                end else if (pf_start) begin
-                    pf_want_r <= 1'b0;
-                end
-                if (icache_flush) begin
-                    seq_valid_r <= 1'b0;
-                end else if (demand_fire || w_begin) begin
-                    seq_valid_r <= 1'b1;
-                end else if (~seq_any) begin
-                    seq_valid_r <= 1'b0;
-                end
-            end
-            ob_r <= ob_n;
-            if (sched_want) begin
-                pf_want_line_r <= s_line + LA'(1);
-            end else if (cross_want) begin
-                pf_want_line_r <= f_line + LA'(2);
-            end
-            if (demand_fire) begin
-                seq_set_r  <= s_set;
-                seq_line_r <= s_line;
-                seq_mask_r <= ~(B'(1) << s_beat);
-                seq_ptr_r  <= s_beat + BW'(1);
-            end else if (w_begin) begin
-                seq_set_r  <= w_set;
-                seq_line_r <= pf_want_line_r;
-                seq_mask_r <= '1;
-                seq_ptr_r  <= '0;
-            end else if (seq_fire) begin
-                seq_mask_r[seq_pick] <= 1'b0;
-                seq_ptr_r  <= seq_pick + BW'(1);
-            end
-        end
-
-        always @(posedge clk) begin
-            if (reset) begin
-                l0_pend <= '0;
-            end else begin
-                if (rsp_fire) begin
-                    l0_pend[i_set][i_beat] <= 1'b0;
-                end
-                if (demand_fire) begin
-                    l0_pend[s_set][s_beat] <= 1'b1;
-                end
-                if (seq_fire) begin
-                    l0_pend[seq_set_r][seq_pick] <= 1'b1;
-                end
-            end
-            if (reset || icache_flush) begin
-                l0_valid <= '0;
-                l0_beats <= '0;
-            end else begin
-                if (install) begin
-                    l0_beats[i_set][i_beat] <= 1'b1;
-                end
-                if (realloc) begin
-                    l0_valid[re_set] <= 1'b1;
-                    l0_beats[re_set] <= '0;
-                end
-            end
-            if (realloc) begin
-                l0_tag[re_set] <= re_tag;
-                if (re_set < NW'(2)) begin
-                    l0_tagm1[re_set[0]] <= re_tag - TW'(1);
-                end
-            end
-        end
-
-        `RUNTIME_ASSERT(~(realloc && (| l0_pend[re_set])), ("%t: an L0 set was replaced while its beats were in flight", $time))
-        `RUNTIME_ASSERT(~(demand_fire && l0_pend[s_set][s_beat]), ("%t: an L0 beat was requested twice", $time))
-
-        assign run_take   = NUM_WARPS'(front_rewrite) << ob_r[0].wid;
-        assign run_refund = NUM_WARPS'(front_drop) << ob_r[0].wid;
-
-        assign fetch_if.valid         = ob_valid_r[0] && ~front_drop;
-        assign fetch_if.data.instr    = ob_r[0].late ? late_instr[0] : ob_r[0].instr;
-        assign fetch_if.data.PC       = ob_r[0].PC;
-        assign fetch_if.data.tmask    = ob_r[0].tmask;
-        assign fetch_if.data.cta_id   = ob_r[0].cta_id;
-        assign fetch_if.data.wid      = NW_WIDTH'(ob_r[0].wid);
-        assign fetch_if.data.uuid     = ob_r[0].uuid;
-    `ifdef VX_CFG_ICACHE_L0_ENABLE
-        assign fetch_if.data.run_more = front_run;
-        assign fetch_if.data.run_cont = ob_r[0].cont;
-    `endif
-    end else begin : g_no_l0
-        `UNUSED_VAR (icache_flush)
-        `UNUSED_VAR (run_kill)
-        `UNUSED_VAR (ibuf_free)
-        `UNUSED_VAR (rsp_pf)
-        `UNUSED_VAR (rsp_pfb)
-        assign run_take      = '0;
-        assign run_refund    = '0;
-        assign icache_req_pf = 1'b0;
-
-        assign icache_req_valid  = schedule_if.valid;
-        assign icache_req_addr   = sched_line;
-        assign icache_req_tag    = {icache_req_uuid, icache_req_wid};
-        assign schedule_if.ready = icache_req_ready;
-
-        assign fetch_if.valid       = icache_bus_if.rsp_valid;
-        assign fetch_if.data.tmask  = rsp_tmask;
-        assign fetch_if.data.wid    = NW_WIDTH'(rsp_tag);
-        assign fetch_if.data.cta_id = rsp_cta_id;
-        assign fetch_if.data.PC     = rsp_PC;
-        assign fetch_if.data.instr  = icache_bus_if.rsp_data.data;
-        assign fetch_if.data.uuid   = rsp_uuid;
-        assign icache_bus_if.rsp_ready = fetch_if.ready;
-    end
+    assign fetch_if.valid       = icache_bus_if.rsp_valid;
+    assign fetch_if.data.tmask  = rsp_tmask;
+    assign fetch_if.data.wid    = NW_WIDTH'(rsp_tag);
+    assign fetch_if.data.cta_id = rsp_cta_id;
+    assign fetch_if.data.PC     = rsp_PC;
+    assign fetch_if.data.instr  = icache_bus_if.rsp_data.data;
+    assign fetch_if.data.uuid   = rsp_uuid;
+    assign icache_bus_if.rsp_ready = fetch_if.ready;
 `endif
 
     // ------------------------------------------------------------------------
