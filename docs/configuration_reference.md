@@ -21,6 +21,11 @@ Conventions:
 - Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`;
   a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
+- A knob named after a feature (`VX_CFG_X_*` for `VX_CFG_X_ENABLE`, and `VX_CFG_Y_*` for
+  `VX_CFG_EXT_Y_ENABLE`) has no effect while the feature is off; one whose name does not
+  say so is listed in `VX_config.toml` as `[[part_of]] KNOB = "FEATURE_ENABLE"`. The perf
+  baselines' fingerprint leaves such knobs out
+  ([continuous_integration.md](designs/continuous_integration.md) §3.4).
 - Lowercase keys are private helpers and are not listed.
 - A key whose TOML comment starts with `Derived:` is computed from other knobs and
   must not be overridden; it is not listed. Change the knobs it is derived from.

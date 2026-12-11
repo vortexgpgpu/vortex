@@ -72,6 +72,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **`perf_gate` fingerprints the configuration in effect.** A feature added off, its knobs, a comment or a flag order no longer
+  stale all 53 baselines; a changed fingerprint fails only if instructions or cycles move. See
+  [continuous_integration.md](docs/designs/continuous_integration.md) §3.4.
 - **Descriptor-mode TEX is part of every TEX build** (misa bit 32+22 follows TEX; XLEN 32 and 64, with or without TEX_FMT).
   One texture-state store now holds the DCR stages and the descriptors. *Why:* tex DUT 76,018 -> 71,141 LUTs (Beacon), cycles
   within 0.4 %. See [texture_sampler_architecture.md](docs/designs/texture_sampler_architecture.md).

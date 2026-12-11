@@ -291,7 +291,8 @@ absorbs only benign micro-changes; there is no noise to handle.
 
 | aspect | rule |
 |---|---|
-| staleness guards | a baseline entry carries a `config_hash` of the case and the workload's instruction count; a mismatch of either is an error asking for regeneration, not a comparison |
+| staleness guards | a baseline entry carries a `config_hash` of the case and the workload's instruction count. An instruction mismatch is an error asking for regeneration. A `config_hash` mismatch fails only when the run moved too (instructions differ or cycles fall outside the tolerance); otherwise it passes, noting the change had no effect on that case |
+| `config_hash` | the app, its arguments and the configuration in effect: every resolved knob of `VX_config.toml` and `VX_types.toml`, without a feature that is off (`X_ENABLE = false`), the knobs of a feature that is off (named `X_*`, `VX_CFG_Y_*` for `VX_CFG_EXT_Y_ENABLE`, or listed under `[[part_of]]` in `VX_config.toml`), and the CSR and DCR numbers. A feature added off, a comment or a reordered flag keep it; switching a feature, or changing a knob in effect, moves it ([ci/test_perf_fingerprint.py](../../ci/test_perf_fingerprint.py)) |
 | regression | cycles above the baseline by more than the tolerance — fails |
 | improvement | cycles **below** by more than the tolerance — **also fails**, asking for the baseline to be updated, so that the gain is locked in and a later regression back to the old number is still caught |
 | updating | `pytest ci -m perf_gate --update-baselines`, run by a human or a delegated agent (X-EV-1), reviewed as a diff |

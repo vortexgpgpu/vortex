@@ -95,6 +95,15 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_synth_gate_ref.py"
     touches: [ci/synth_gate.py, ci/test_synth_gate_ref.py]
+  # The perf baselines' configuration fingerprint: an edit with no effect on the
+  # build (a feature added off, a disabled feature's knob, a comment) keeps it,
+  # an edit in effect moves it; and the perf config check fails only when the
+  # run moved too.
+  - id: ci-perf-fingerprint
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_perf_fingerprint.py"
+    touches: [ci/perf_baseline.py, ci/gen_config.py, ci/test_runner.py, ci/test_perf_fingerprint.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
