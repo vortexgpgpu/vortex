@@ -7,12 +7,37 @@ packages it as a Kria app. Usage, outputs and on-board loading are in
 
 | file | |
 |---|---|
-| `Makefile` | the flow: sources, vendor FP cores, block design, bitstream, app |
+| `Makefile` | the flow: sources, vendor FP cores, block design, bitstream, app; the Beacon screen (`beacon`) |
 | `kria_platform.tcl` | block design, synthesis, implementation, reports, XSA |
 | `kria_platform.xdc` | pixel clock and its asynchrony to the kernel clock |
 | `pre_opt_hook.tcl` | hierarchical utilization; removal of output-less black boxes |
 | `package_app.sh` | `.bit.bin` (bootgen), overlay (sdtgen + lopper + AFU fragment), `shell.json` |
 | `merge_overlay.py` | replaces lopper's AFU node with the driver's fragment, checked against the design |
+
+## Beacon before Vivado
+
+`make beacon PLATFORM=kv260 CONFIGS=...` screens the AFU (`vortex_afu`, the
+sources Vivado reads, `sources.txt`) with [Beacon](https://github.com/orcaslab/beacon)
+and its profile of the card's part (`xck26-*`: target `zynquplus`, routing
+terms and die capacity fitted on routed KV260 images), in about a minute:
+
+- `<build>/beacon_summary.csv`, `beacon_paths.txt`, `beacon_area.txt`: the
+  logic levels of every end point and the deep paths by RTL unit, the area;
+- `<build>/beacon/run/timing.txt`: every end point estimated in ns against
+  the kernel clock (`KERNEL_FREQ`), the estimated WNS; advisory (about
+  0.9 ns per path);
+- `<build>/beacon/risk.txt`: the registers most likely near-critical by the
+  KV260's learned calibration (`beacon score`), with predicted slack;
+- `<build>/beacon/capacity.txt`: the AFU's area scaled to what Vivado
+  places, plus the platform shell (about 6,000 LUTs and 10,000 flip-flops),
+  against the die. The goal fails when the AFU does not fit even at the
+  lowest scale seen on routed images (gfxtex with the texture-format
+  extension: 96-112 % of the LUTs predicted, 96.4 % placed, unroutable);
+  it passes and says "at risk" when it fits only at that scale.
+
+`BEACON_GATE=1` makes the bitstream build depend on it. `BEACON_PATH` names
+the Beacon installation (`hw/syn/common.mk`). The calibration and its
+back-test are in Beacon's `docs/beacon.md`, §7.3.
 
 ## What a Kria app does and does not configure
 
