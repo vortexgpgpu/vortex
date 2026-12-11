@@ -69,11 +69,29 @@ $(error cannot resolve the AFU memory port count for this configuration)
 endif
 CFLAGS += -DAFU_MEM_PORTS=$(AFU_MEM_PORTS)
 
+# The PS has two HP ports for device memory; HP2 carries scanout and HP3 is
+# shared with the FPD DMA.
+ifeq ($(filter 1 2,$(AFU_MEM_PORTS)),)
+$(error the Kria platform binds 1 or 2 device-memory masters to HP0/HP1, not AFU_MEM_PORTS=$(AFU_MEM_PORTS))
+endif
+
+# The Vortex AFU in the platform's block design (kria_platform.tcl): host
+# memory on the coherent HPC0, scanout on HP2, device memory on HP0/HP1; the
+# CP's and the display's interrupts; the DisplayPort live video.
+AFU_MASTERS := m_axi_host:HPC0 m_axi_disp:HP2 m_axi_mem_0:HP0 $(if $(filter 2,$(AFU_MEM_PORTS)),m_axi_mem_1:HP1)
+
+# Flow settings for a design near the part's capacity (kria_platform.tcl):
+# SYNTH_ARGS (synth_design), OPT_ARGS (opt_design), PLACE_DIRECTIVE.
+KRIA_FLOW_ENV = $(if $(SYNTH_ARGS),SYNTH_ARGS="$(SYNTH_ARGS)") $(if $(OPT_ARGS),OPT_ARGS="$(OPT_ARGS)") \
+	$(if $(PLACE_DIRECTIVE),PLACE_DIRECTIVE=$(PLACE_DIRECTIVE))
+
 KRIA_ENV := TOOL_DIR=$(SCRIPT_DIR) KRIA_PART=$(PLATFORM_PART) KRIA_BOARD=$(PLATFORM_BOARD) \
 	KRIA_BOARD_CONNECTIONS="$(PLATFORM_BOARD_CONNECTIONS)" KERNEL_FREQ=$(KERNEL_FREQ) \
-	AFU_MEM_PORTS=$(AFU_MEM_PORTS) JOBS=$(JOBS) \
+	AFU_MODULE=vortex_afu AFU_CTRL=s_axi_ctrl AFU_MASTERS="$(AFU_MASTERS)" \
+	AFU_IRQS="interrupt disp_interrupt" AFU_VIDEO=1 APP_NAME=vortex_afu JOBS=$(JOBS) \
 	$(if $(IMPL_STRATEGY),IMPL_STRATEGY=$(IMPL_STRATEGY)) \
-	$(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS))
+	$(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) \
+	$(KRIA_FLOW_ENV)
 
 # Beacon (orcaslab/beacon, $(BEACON)) on the sources Vivado reads, with the
 # device profile of the card's part (its target family, routing terms, clock

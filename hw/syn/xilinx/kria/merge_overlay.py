@@ -19,6 +19,8 @@ firmware, the PL clocks, the AFI port widths and a generic node for the AFU.
 The AFU node Linux binds the Vortex driver to is the driver's own fragment
 (--afu-dtsi): this replaces lopper's node with it, after checking that the
 fragment's registers and interrupt lines are the ones the block design assigned.
+The AFU is the Vortex AFU unless --afu names another module (a Foldsim kernel),
+with --irqs its interrupt outputs (none: the fragment has no interrupts either).
 """
 
 import argparse
@@ -28,9 +30,13 @@ import sys
 
 # The AFU's interrupt outputs in the order the driver indexes them, which is
 # the order the fragment lists them in (lopper lists them by pin name).
-AFU_IRQS = ("interrupt", "disp_interrupt")
+# The Vortex AFU's interrupt outputs, in pl_ps_irq0 order.
+VORTEX_IRQS = "interrupt,disp_interrupt"
 
-AFU_NODE = re.compile(r"(?:[\w-]+\s*:\s*)?vortex_afu@[0-9a-fA-F]+\s*\{")
+
+def afu_node(module: str):
+    """lopper's node of the AFU: named after its module."""
+    return re.compile(r"(?:[\w-]+\s*:\s*)?" + re.escape(module) + r"@[0-9a-fA-F]+\s*\{")
 
 
 def matching_brace(text: str, open_idx: int) -> int:
@@ -61,11 +67,11 @@ def irq_lines(spec):
     return [tuple(spec[i:i + 2]) for i in range(0, len(spec), 3)]
 
 
-def take_afu_node(pl: str):
+def take_afu_node(pl: str, module: str):
     """Remove lopper's AFU node; return (overlay without it, node body)."""
-    m = AFU_NODE.search(pl)
+    m = afu_node(module).search(pl)
     if not m:
-        raise ValueError("lopper's overlay has no vortex_afu node")
+        raise ValueError(f"lopper's overlay has no {module} node")
     close = matching_brace(pl, m.end() - 1)
     end = close + 1
     if pl[end:end + 1] == ";":
@@ -82,29 +88,38 @@ def main() -> int:
     ap.add_argument("--pl", required=True, help="lopper's pl.dtsi")
     ap.add_argument("--afu-dtsi", required=True, help="the driver's AFU fragment")
     ap.add_argument("--firmware", required=True, help="the .bit.bin the overlay loads")
+    ap.add_argument("--afu", default="vortex_afu", help="the AFU's module")
+    ap.add_argument("--irqs", default=VORTEX_IRQS,
+                    help="the AFU's interrupt outputs, comma-separated, in pl_ps_irq0 order")
     ap.add_argument("-o", "--output", required=True)
     a = ap.parse_args()
+    afu_irqs = [n for n in a.irqs.split(",") if n]
 
     with open(a.pl) as f:
         pl = f.read()
     pl = re.sub(r'firmware-name\s*=\s*"[^"]*"', f'firmware-name = "{a.firmware}"', pl)
-    pl, lop_body = take_afu_node(pl)
+    pl, lop_body = take_afu_node(pl, a.afu)
     reg, irq = cells("reg", lop_body), cells("interrupts", lop_body)
     names = re.search(r"interrupt-names\s*=\s*([^;]*);", lop_body)
     if names and irq is not None:
         by_name = dict(zip(re.findall(r'"([^"]*)"', names.group(1)),
                            [irq[i:i + 3] for i in range(0, len(irq), 3)]))
-        if set(by_name) != set(AFU_IRQS):
-            print(f"merge_overlay: the AFU's interrupts are {sorted(by_name)}, expected {list(AFU_IRQS)}",
+        if set(by_name) != set(afu_irqs):
+            print(f"merge_overlay: the AFU's interrupts are {sorted(by_name)}, expected {afu_irqs}",
                   file=sys.stderr)
             return 1
-        irq = [c for n in AFU_IRQS for c in by_name[n]]
+        irq = [c for n in afu_irqs for c in by_name[n]]
+    elif afu_irqs:
+        print(f"merge_overlay: lopper's AFU node has no interrupts, expected {afu_irqs}", file=sys.stderr)
+        return 1
 
     with open(a.afu_dtsi) as f:
         frag = f.read()
     checks = (("reg", reg, cells("reg", frag)),
               ("interrupts", irq_lines(irq), irq_lines(cells("interrupts", frag))))
     for prop, want, got in checks:
+        if prop == "interrupts" and not afu_irqs and want is None and got is None:
+            continue
         if got is None or got != want:
             print(f"merge_overlay: {a.afu_dtsi}: {prop} = {got}, the block design assigns {want}",
                   file=sys.stderr)

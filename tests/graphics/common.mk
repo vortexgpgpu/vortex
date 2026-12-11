@@ -225,6 +225,25 @@ run-rtlsim: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=rtlsim ./$(PROJECT) $(OPTS)
 
+# foldsim: TARGET=hw runs FPGA_BIN_DIR's image (hw/syn/foldsim) on its card
+# (sw/runtime/foldsim/card.mk), TARGET=cpu the Foldsim-CPU build, any other
+# TARGET (avedsim, the default) the same kernel simulated in-process; as in
+# tests/regression/common.mk.
+ifneq ($(filter run-foldsim,$(MAKECMDGOALS)),)
+include $(VORTEX_HOME)/sw/runtime/foldsim/card.mk
+endif
+
+run-foldsim: $(PROJECT) kernel.vxbin
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
+ifeq ($(TARGET), hw)
+ifeq ($(FOLDSIM_CARD_FLOW), aved)
+	$(VORTEX_HOME)/ci/v80_preflight.sh
+endif
+	$(FOLDSIM_RUN_ENV) LD_LIBRARY_PATH=$(FOLDSIM_RUN_LIBS)$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)
+else
+	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)
+endif
+
 run-opae: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/opae DESTDIR=$(VORTEX_RT_LIB)
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json OPAE_DRV_PATHS=$(OPAE_DRV_PATHS) LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=opae ./$(PROJECT) $(OPTS)

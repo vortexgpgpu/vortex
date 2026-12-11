@@ -22,8 +22,10 @@
 // TARGET=hw runs the image on its card (card.mk): on the V80 through VRT
 // (registers over AXI4-Lite, device memory over a QDMA queue), on an XRT card
 // (FOLDSIM_XRT: the U55C, ...) through XRT (xrt::ip registers, the target's
-// memory one xrt::bo). TARGET=avedsim simulates the same kernel in-process
-// (sim/foldsim).
+// memory one xrt::bo), on a Kria SoM (FOLDSIM_KRIA: the KV260) through
+// vortex-kria.ko (registers and device memory mapped into the process, the
+// target's addresses IOVAs the driver backs). TARGET=avedsim simulates the
+// same kernel in-process (sim/foldsim).
 //
 // Every transport gives the device address of target address 0 (mem_base,
 // written to MEM_BASE), moves bytes of the target's memory (mem_read,
@@ -60,6 +62,14 @@
 
 #if defined(FOLDSIM_EMUL)
 #include <foldsim_emul.h>
+#elif defined(FOLDSIM_KRIA)
+#include <cerrno>
+#include <dev_backing.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <vortex_kria_uapi.h>
 #elif defined(FOLDSIM_XRT)
 #include <xrt/experimental/xrt_ip.h>
 #include <xrt/experimental/xrt_xclbin.h>
@@ -124,6 +134,215 @@ public:
 
 private:
   foldsim::foldsim_emul sim_;
+};
+
+#elif defined(FOLDSIM_KRIA)
+
+// A Kria SoM (sw/driver/kria): the kernel is the AFU vortex-kria.ko binds
+// (VORTEX_KRIA_DEV, default /dev/vortex-kria0), its register window mapped
+// into the process. Its masters reach system memory through the SMMU, where
+// the device address is the IOVA: target address 0 is IOVA 0 (MEM_BASE 0),
+// and the runtime backs the target's allocations as the native Kria runtime
+// does (dev_mem_map, dev_backing.h), each backing also mapped into the process
+// (VXK_MMAP_DEV) for mem_read and mem_write, since the kernel has no DMA
+// engine. The virtual memories' region is host memory of the driver's, above
+// the target's 4 GiB. No port snoops the CPU caches: the driver maps every
+// page non-cacheable on both sides, and the register accesses order the
+// process's memory accesses against the kernel's.
+class transport_t {
+public:
+  // The kernel runs in the PL whether or not the host looks.
+  static constexpr bool kRunsOnItsOwn = true;
+  // The driver frees the device's pages when the process closes it: the
+  // kernel must make no access after.
+  static constexpr bool kParkAtExit = true;
+
+  ~transport_t() {
+    for (auto& kv : maps_)
+      munmap(kv.second.ptr, kv.second.size);
+    for (auto& kv : host_)
+      munmap(kv.second.ptr, kv.second.size);
+    if (regs_ != nullptr)
+      munmap((void*)regs_, regs_size_);
+    if (fd_ >= 0)
+      close(fd_);   // the driver releases every range and buffer
+  }
+
+  int init() {
+    const char* path = getenv("VORTEX_KRIA_DEV");
+    if (path == nullptr || path[0] == '\0')
+      path = "/dev/vortex-kria0";
+    fd_ = open(path, O_RDWR | O_CLOEXEC);
+    if (fd_ < 0) {
+      fprintf(stderr, "[VXDRV] cannot open %s: %s\n", path, strerror(errno));
+      return -1;
+    }
+    vxk_info info = {};
+    if (ioctl(fd_, VXK_IOC_INFO, &info) != 0) {
+      fprintf(stderr, "[VXDRV] VXK_IOC_INFO failed: %s\n", strerror(errno));
+      return -1;
+    }
+    if (info.version != VXK_UAPI_VERSION || (info.flags & VXK_INFO_DEV_MMAP) == 0) {
+      fprintf(stderr, "[VXDRV] %s: driver interface version %u, flags 0x%x; this runtime needs version %u "
+              "with VXK_INFO_DEV_MMAP (load this tree's vortex-kria.ko)\n",
+              path, info.version, info.flags, VXK_UAPI_VERSION);
+      return -1;
+    }
+    void* regs = mmap(nullptr, info.regs_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, VXK_MMAP_REGS);
+    if (regs == MAP_FAILED) {
+      fprintf(stderr, "[VXDRV] cannot map the register window: %s\n", strerror(errno));
+      return -1;
+    }
+    regs_ = reinterpret_cast<volatile uint32_t*>(regs);
+    regs_size_ = info.regs_size;
+    printf("[VXDRV] foldsim on %s: registers 0x%lx bytes\n", path, (unsigned long)regs_size_);
+    return 0;
+  }
+
+  uint64_t mem_base() const { return 0; }
+  // Every master reaches the one system memory.
+  int place_windows(uint64_t, uint64_t, uint32_t, const window_writer_t&) { return 0; }
+
+  int reg_write(uint32_t off, uint32_t v) {
+    if (uint64_t(off) + 4 > regs_size_)
+      return -1;
+    // Order earlier stores to device memory before the register write.
+    __asm__ __volatile__("dmb oshst" ::: "memory");
+    regs_[off / 4] = v;
+    return 0;
+  }
+
+  int reg_read(uint32_t off, uint32_t* v) {
+    if (uint64_t(off) + 4 > regs_size_)
+      return -1;
+    *v = regs_[off / 4];
+    // Order the read before later loads of what the kernel wrote.
+    __asm__ __volatile__("dmb oshld" ::: "memory");
+    return 0;
+  }
+
+  int mem_write(uint64_t addr, const void* src, uint64_t n) {
+    return copy(addr, const_cast<void*>(src), n, true);
+  }
+
+  int mem_read(uint64_t addr, void* dst, uint64_t n) {
+    return copy(addr, dst, n, false);
+  }
+
+  // The target's device addresses, backed on demand (the runtime's callbacks).
+  int dev_mem_map(uint64_t addr, uint64_t size) { return backing_.map(addr, size); }
+  int dev_mem_unmap(uint64_t addr) { return backing_.unmap(addr); }
+
+  // Device memory past the target's (the virtual memories' region): host
+  // memory of the driver's, above the target's IOVAs.
+  int dev_alloc(uint64_t n, uint64_t* dev_addr) {
+    vxk_host_alloc req = {};
+    req.size = (n + dev_backing_t::kPageSize - 1) & ~(dev_backing_t::kPageSize - 1);
+    if (ioctl(fd_, VXK_IOC_HOST_ALLOC, &req) != 0) {
+      fprintf(stderr, "[VXDRV] VXK_IOC_HOST_ALLOC(%lu) failed: %s\n", (unsigned long)req.size, strerror(errno));
+      return -1;
+    }
+    void* ptr = mmap(nullptr, req.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, req.mmap_offset);
+    if (ptr == MAP_FAILED) {
+      fprintf(stderr, "[VXDRV] cannot map host memory: %s\n", strerror(errno));
+      ioctl(fd_, VXK_IOC_HOST_FREE, &req.cp_addr);
+      return -1;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    host_[req.cp_addr] = {ptr, req.size};
+    *dev_addr = req.cp_addr;
+    return 0;
+  }
+
+  int dev_write(uint64_t dev_addr, const void* src, uint64_t n) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = host_.upper_bound(dev_addr);
+    if (it == host_.begin() || dev_addr + n > std::prev(it)->first + std::prev(it)->second.size) {
+      fprintf(stderr, "[VXDRV] device memory [0x%lx, +%lu) is in no buffer of this process\n",
+              (unsigned long)dev_addr, (unsigned long)n);
+      return -1;
+    }
+    --it;
+    memcpy(static_cast<uint8_t*>(it->second.ptr) + (dev_addr - it->first), src, n);
+    return 0;
+  }
+
+private:
+  struct mapping_t {
+    void*    ptr;
+    uint64_t size;
+  };
+
+  // A backing range: the driver backs it and maps it into the process.
+  int backing_map(uint64_t addr, uint64_t size) {
+    vxk_map req = {addr, size};
+    if (ioctl(fd_, VXK_IOC_MAP, &req) != 0) {
+      fprintf(stderr, "[VXDRV] VXK_IOC_MAP(0x%lx, 0x%lx) failed: %s\n",
+              (unsigned long)addr, (unsigned long)size, strerror(errno));
+      return -1;
+    }
+    void* ptr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, VXK_MMAP_DEV + addr);
+    if (ptr == MAP_FAILED) {
+      fprintf(stderr, "[VXDRV] cannot map device range 0x%lx: %s\n", (unsigned long)addr, strerror(errno));
+      ioctl(fd_, VXK_IOC_UNMAP, &addr);
+      return -1;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    maps_[addr] = {ptr, size};
+    return 0;
+  }
+
+  int backing_unmap(uint64_t addr) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto it = maps_.find(addr);
+      if (it != maps_.end()) {
+        munmap(it->second.ptr, it->second.size);
+        maps_.erase(it);
+      }
+    }
+    if (ioctl(fd_, VXK_IOC_UNMAP, &addr) != 0) {
+      fprintf(stderr, "[VXDRV] VXK_IOC_UNMAP(0x%lx) failed: %s\n", (unsigned long)addr, strerror(errno));
+      return -1;
+    }
+    return 0;
+  }
+
+  // Copies between the process and target memory, across the backing ranges
+  // that hold [addr, addr + n); every byte must be backed.
+  int copy(uint64_t addr, void* buf, uint64_t n, bool to_device) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto* p = static_cast<uint8_t*>(buf);
+    while (n != 0) {
+      auto it = maps_.upper_bound(addr);
+      if (it == maps_.begin() || addr >= std::prev(it)->first + std::prev(it)->second.size) {
+        fprintf(stderr, "[VXDRV] target memory at 0x%lx is not allocated\n", (unsigned long)addr);
+        return -1;
+      }
+      --it;
+      const uint64_t off = addr - it->first;
+      const uint64_t k = std::min<uint64_t>(n, it->second.size - off);
+      uint8_t* dev = static_cast<uint8_t*>(it->second.ptr) + off;
+      if (to_device)
+        memcpy(dev, p, k);
+      else
+        memcpy(p, dev, k);
+      addr += k;
+      p += k;
+      n -= k;
+    }
+    return 0;
+  }
+
+  int fd_ = -1;
+  volatile uint32_t* regs_ = nullptr;
+  uint64_t regs_size_ = 0;
+  std::mutex mutex_;
+  std::map<uint64_t, mapping_t> maps_;   // backing ranges, by device address
+  std::map<uint64_t, mapping_t> host_;   // host memory, by device address
+  dev_backing_t backing_{
+    [this](uint64_t addr, uint64_t size) { return this->backing_map(addr, size); },
+    [this](uint64_t addr) { return this->backing_unmap(addr); }};
 };
 
 #elif defined(FOLDSIM_XRT)
@@ -908,6 +1127,13 @@ public:
   int host_mem_pull(uint64_t /*cp_addr*/) { return 0; }
   int host_mem_push(uint64_t /*cp_addr*/) { return 0; }
 
+#if defined(FOLDSIM_KRIA)
+  // Device addresses are IOVAs the driver backs on demand, as for the native
+  // Kria runtime (callbacks.inc's dev_mem_map).
+  int dev_mem_map(uint64_t addr, uint64_t size) { return transport_.dev_mem_map(addr, size); }
+  int dev_mem_unmap(uint64_t addr) { return transport_.dev_mem_unmap(addr); }
+#endif
+
 private:
   int reg_write(uint32_t off, uint32_t v) { return transport_.reg_write(off, v); }
 
@@ -1355,20 +1581,16 @@ private:
         command(FOLDSIM_CMD_DCR_WRITE, addr, value);
     };
     h.vortex_dcr_read = [this](uint32_t addr, uint32_t tag) -> uint32_t {
-      uint32_t value = 0;
-      if (failed_ || command(FOLDSIM_CMD_DCR_READ, addr, tag) != 0 ||
-          poll([](uint32_t s) { return (s & FOLDSIM_STATUS_RSP) != 0; }, true,
-               "answered a DCR read") != 0)
-        return 0;
-      if (transport_.reg_read(FOLDSIM_REG_DCR_RSP, &value) != 0) {
-        fail("cannot read a DCR response");
-        return 0;
-      }
-      return value;
+      return this->dcr_read(addr, tag);
     };
     h.vortex_start = [this]() {
-      if (!failed_ && command(FOLDSIM_CMD_START, 0, 0) == 0)
+      if (!failed_ && command(FOLDSIM_CMD_START, 0, 0) == 0) {
         launch_start_ = std::chrono::steady_clock::now();
+        if (cmd_trace_) {
+          trace_start_ = read64(FOLDSIM_REG_TCYCLES_LO);
+          trace_open_ = true;
+        }
+      }
     };
     // A failed device reads idle, so the launch ends (busy_from_start below);
     // the access after it reports the failure.
@@ -1377,6 +1599,8 @@ private:
       if (failed_ || status(&s) != 0 || mem_error(s))
         return false;
       const bool busy = (s & FOLDSIM_STATUS_BUSY) != 0;
+      if (!busy && trace_open_)
+        this->trace_launch();
       if (busy && launch_timeout_s_ > 0 && elapsed_s(launch_start_) > launch_timeout_s_) {
         char msg[128];
         snprintf(msg, sizeof(msg), "launch exceeded VORTEX_FOLDSIM_TIMEOUT_S=%.0f s; "
@@ -1399,6 +1623,52 @@ private:
 #endif
     return h;
   }
+
+  uint32_t dcr_read(uint32_t addr, uint32_t tag) {
+    uint32_t value = 0;
+    if (failed_ || command(FOLDSIM_CMD_DCR_READ, addr, tag) != 0 ||
+        poll([](uint32_t s) { return (s & FOLDSIM_STATUS_RSP) != 0; }, true,
+             "answered a DCR read") != 0)
+      return 0;
+    if (transport_.reg_read(FOLDSIM_REG_DCR_RSP, &value) != 0) {
+      fail("cannot read a DCR response");
+      return 0;
+    }
+    return value;
+  }
+
+  // VORTEX_CMD_TRACE=1: per launch, the target cycle read after its start
+  // command and when the host first sees it idle, the gap since the previous
+  // one, and core 0's MCYCLE and MINSTRET read after it (busy cycles and
+  // retired instructions so far): the rtlsim runtime's line, to find the first
+  // launch two simulators of one configuration disagree on. The reads run the
+  // target (the host's accesses take target cycles).
+  void trace_launch() {
+    trace_open_ = false;
+    const uint64_t end = read64(FOLDSIM_REG_TCYCLES_LO);
+    auto mpm = [this](uint32_t csr) -> uint64_t {
+      const uint32_t id = csr - VX_CSR_MPM_BASE;
+      const uint32_t lo = this->dcr_read(VX_DCR_BASE_MPM_VALUE, id << 16);
+      const uint32_t hi = this->dcr_read(VX_DCR_BASE_MPM_VALUE, (id + 32) << 16);
+      return (uint64_t(hi) << 32) | lo;
+    };
+    const uint64_t mcycle = mpm(VX_CSR_MCYCLE), minstret = mpm(VX_CSR_MINSTRET);
+    printf("[VXCMD] launch=%u start=%llu end=%llu dur=%llu gap=%llu mcycle=%llu minstret=%llu\n",
+           trace_n_, (unsigned long long)trace_start_, (unsigned long long)end,
+           (unsigned long long)(end - trace_start_), (unsigned long long)(trace_start_ - trace_prev_end_),
+           (unsigned long long)mcycle, (unsigned long long)minstret);
+    fflush(stdout);
+    trace_prev_end_ = end;
+    ++trace_n_;
+  }
+  static bool cmd_trace_env() {
+    const char* v = getenv("VORTEX_CMD_TRACE");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }
+  const bool cmd_trace_ = cmd_trace_env();
+  bool trace_open_ = false;
+  uint32_t trace_n_ = 0;
+  uint64_t trace_start_ = 0, trace_prev_end_ = 0;
 
   // Polls back to back before the first sleep: about a millisecond at a PCIe
   // round trip each.

@@ -10,8 +10,8 @@
 // (VXK_IOC_MAP); CP-visible host memory (the command ring and DMA staging) is
 // allocated by the driver at IOVAs in [4 GiB, 5 GiB) and mapped into the
 // process; kernel framebuffers the display scans out sit in [5 GiB, 6 GiB)
-// (vortex_kria_kms.c). mmap offset 0 is the AFU register window. See
-// vortex_kria_uapi.h.
+// (vortex_kria_kms.c). mmap offset 0 is the AFU register window; device
+// ranges map at VXK_MMAP_DEV + their device address. See vortex_kria_uapi.h.
 
 #include <linux/atomic.h>
 #include <linux/dma-mapping.h>
@@ -131,7 +131,7 @@ static void vxk_free_chunks(struct vxk_dev *vdev, struct list_head *chunks, bool
 // port snoops the CPU caches (HPC0 would only with boot-firmware CCI and
 // broadcast settings the Kria firmware does not make), so the pages are
 // cleaned to memory once, here, and mapped non-cacheable for the device; the
-// CPU maps host memory non-cacheable too (vxk_mmap_host).
+// CPU maps host memory non-cacheable too (vxk_mmap_range).
 static int vxk_back_range(struct vxk_dev *vdev, struct vxk_range *r)
 {
 	const int prot = IOMMU_READ | IOMMU_WRITE;
@@ -397,7 +397,7 @@ static long vxk_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case VXK_IOC_INFO: {
 		struct vxk_info info = {
 			.version   = VXK_UAPI_VERSION,
-			.flags     = VXK_INFO_IOMMU,
+			.flags     = VXK_INFO_IOMMU | VXK_INFO_DEV_MMAP,
 			.regs_size = f->vdev->regs_size,
 		};
 		return copy_to_user(uarg, &info, sizeof(info)) ? -EFAULT : 0;
@@ -417,7 +417,10 @@ static long vxk_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	}
 }
 
-static int vxk_mmap_host(struct vxk_file *f, struct vm_area_struct *vma, u64 offset)
+// Maps the range of `list` that starts at `iova` (a device range or a
+// host-memory buffer) into the process.
+static int vxk_mmap_range(struct vxk_file *f, struct vm_area_struct *vma,
+			  struct list_head *list, u64 iova)
 {
 	unsigned long npages = vma_pages(vma);
 	struct vxk_range *r;
@@ -427,7 +430,7 @@ static int vxk_mmap_host(struct vxk_file *f, struct vm_area_struct *vma, u64 off
 	int ret;
 
 	mutex_lock(&f->lock);
-	r = vxk_find(&f->host_bufs, offset);
+	r = vxk_find(list, iova);
 	if (r == NULL || ((u64)npages << PAGE_SHIFT) > r->size) {
 		mutex_unlock(&f->lock);
 		return -EINVAL;
@@ -470,7 +473,10 @@ static int vxk_mmap(struct file *file, struct vm_area_struct *vma)
 		return io_remap_pfn_range(vma, vma->vm_start, vdev->regs_phys >> PAGE_SHIFT,
 					  size, vma->vm_page_prot);
 	}
-	return vxk_mmap_host(f, vma, offset);
+	if (offset >= VXK_MMAP_DEV) {
+		return vxk_mmap_range(f, vma, &f->ranges, offset - VXK_MMAP_DEV);
+	}
+	return vxk_mmap_range(f, vma, &f->host_bufs, offset);
 }
 
 static int vxk_open(struct inode *inode, struct file *file)

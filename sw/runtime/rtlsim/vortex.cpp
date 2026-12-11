@@ -30,6 +30,7 @@
 #include <util.h>
 #include <processor.h>
 #include <cmd_processor.h>
+#include <vector>
 #include <display_engine.h>
 
 #include <stdint.h>
@@ -284,13 +285,29 @@ private:
       return v;
     };
     h.vortex_start = [this]() {
-      future_ = std::async(std::launch::async, [&] { processor_.run(); });
+      // VORTEX_CMD_ALIGN=<c0>,<c1>,...: launch k starts no earlier than
+      // device cycle ck, the idle device clocked up to it (to replay another
+      // simulator's launch schedule).
+      if (launch_k_ < cmd_align_.size() && processor_.cycles() < cmd_align_[launch_k_])
+        processor_.idle(cmd_align_[launch_k_] - processor_.cycles());
+      ++launch_k_;
+      if (cmd_trace_)
+        trace_start_ = processor_.cycles();
+      future_ = std::async(std::launch::async, [&] {
+        processor_.run();
+        if (cmd_trace_)
+          trace_end_ = processor_.cycles();
+      });
+      trace_open_ = cmd_trace_;
     };
     h.vortex_busy = [this]() -> bool {
       if (!future_.valid()) {
         return false;
       }
-      return future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+      const bool busy = future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+      if (!busy && trace_open_)
+        this->trace_launch();
+      return busy;
     };
     // The future is pending from vortex_start until processor_.run()
     // returns, which can be before the CP's next tick.
@@ -306,6 +323,51 @@ private:
 #endif
     return h;
   }
+
+  // VORTEX_CMD_TRACE=1: per launch, the device cycle it started and ended at
+  // (Processor::cycles), the gap since the previous one, and core 0's MCYCLE
+  // and MINSTRET read after it (busy cycles and retired instructions so far):
+  // the same line the foldsim runtime prints, to find the first launch two
+  // simulators of one configuration disagree on. The reads tick the device.
+  void trace_launch() {
+    trace_open_ = false;
+    auto mpm = [this](uint32_t csr) -> uint64_t {
+      uint32_t lo = 0, hi = 0;
+      const uint32_t id = csr - VX_CSR_MPM_BASE;
+      processor_.dcr_read(VX_DCR_BASE_MPM_VALUE, id << 16, &lo);
+      processor_.dcr_read(VX_DCR_BASE_MPM_VALUE, (id + 32) << 16, &hi);
+      return (uint64_t(hi) << 32) | lo;
+    };
+    const uint64_t mcycle = mpm(VX_CSR_MCYCLE), minstret = mpm(VX_CSR_MINSTRET);
+    printf("[VXCMD] launch=%u start=%llu end=%llu dur=%llu gap=%llu mcycle=%llu minstret=%llu\n",
+           trace_n_, (unsigned long long)trace_start_, (unsigned long long)trace_end_,
+           (unsigned long long)(trace_end_ - trace_start_),
+           (unsigned long long)(trace_start_ - trace_prev_end_),
+           (unsigned long long)mcycle, (unsigned long long)minstret);
+    fflush(stdout);
+    trace_prev_end_ = trace_end_;
+    ++trace_n_;
+  }
+  static bool cmd_trace_env() {
+    const char* v = std::getenv("VORTEX_CMD_TRACE");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }
+  const bool cmd_trace_ = cmd_trace_env();
+  static std::vector<uint64_t> cmd_align_env() {
+    std::vector<uint64_t> v;
+    const char* s = std::getenv("VORTEX_CMD_ALIGN");
+    while (s != nullptr && *s != '\0') {
+      char* e = nullptr;
+      v.push_back(std::strtoull(s, &e, 0));
+      s = (e != nullptr && *e == ',') ? e + 1 : nullptr;
+    }
+    return v;
+  }
+  const std::vector<uint64_t> cmd_align_ = cmd_align_env();
+  uint32_t launch_k_ = 0;
+  bool trace_open_ = false;
+  uint32_t trace_n_ = 0;
+  uint64_t trace_start_ = 0, trace_end_ = 0, trace_prev_end_ = 0;
 
   RAM                 ram_;
   Processor           processor_;

@@ -13,6 +13,30 @@ packages it as a Kria app. Usage, outputs and on-board loading are in
 | `pre_opt_hook.tcl` | hierarchical utilization; removal of output-less black boxes |
 | `package_app.sh` | `.bit.bin` (bootgen), overlay (sdtgen + lopper + AFU fragment), `shell.json` |
 | `merge_overlay.py` | replaces lopper's AFU node with the driver's fragment, checked against the design |
+| `verilog_top.py` | a Verilog-2001 top over a SystemVerilog AFU, for the module reference |
+
+## Another AFU
+
+The block design is built around an AFU given by its interface, so a kernel
+other than Vortex's (a Foldsim image, `hw/syn/foldsim` with `PLATFORM=kv260`)
+uses it unchanged. `kria_platform.tcl` takes, from the environment:
+
+| variable | the Vortex AFU (this Makefile) | |
+|---|---|---|
+| `AFU_MODULE` | `vortex_afu` | the module reference |
+| `AFU_CTRL` | `s_axi_ctrl` | the AXI4-Lite control slave, at `0xA000_0000` (64 KB) |
+| `AFU_MASTERS` | `m_axi_host:HPC0 m_axi_disp:HP2 m_axi_mem_0:HP0 [m_axi_mem_1:HP1]` | each master and its PS port (`HPC0`, `HPC1`, `HP0`..`HP3`), one master a port |
+| `AFU_IRQS` | `interrupt disp_interrupt` | the interrupt outputs in `pl_ps_irq0` order; may be empty |
+| `AFU_VIDEO` | `1` | the pixel clock and the DisplayPort live input |
+| `APP_NAME` | `vortex_afu` | the outputs' name |
+
+The display port's QoS, the pixel clock and its constraints come only with
+`AFU_VIDEO=1`; the interrupt concat only with interrupts; HPC0's coherency
+flag only when a master uses HPC0. Every master must still come out of
+interface inference with AxCACHE and AxPROT. `package_app.sh --afu-module
+<module> --afu-irqs "<irqs>"` packages such an AFU with its own overlay
+fragment (`--afu-dtsi`). A SystemVerilog AFU top is wrapped by
+`verilog_top.py` first (next section); the module reference is the wrapper.
 
 ## Beacon before Vivado
 
@@ -100,4 +124,7 @@ of type SystemVerilog. This type is not allowed as the top file in the
 reference"). A SystemVerilog-only construct in it, such as the `'0` fill
 literal, fails the build at `create_bd_cell` ("[HDL 9-1206] Syntax error",
 "[IP_Flow 19-4668] Failed to infer definition from module 'vortex_afu'").
-The modules below it are SystemVerilog as usual.
+The modules below it are SystemVerilog as usual. An AFU whose top is
+SystemVerilog gets a Verilog-2001 top written by `verilog_top.py`: the same
+parameters and ports (after preprocessing, so macro-generated ports come out
+as written), passed through to the AFU.

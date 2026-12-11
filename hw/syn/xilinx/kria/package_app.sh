@@ -23,6 +23,9 @@
 #
 # usage: package_app.sh --xsa <xsa> --app <name> --out <dir> --afu-dtsi <dtsi>
 #                       [--shell-type XRT_FLAT|PL_FLAT] [--work <dir>]
+#                       [--afu-module <module>] [--afu-irqs <irq,...>]
+# --afu-module/--afu-irqs: the AFU's module and interrupt outputs, if not the
+# Vortex AFU's (vortex_afu; interrupt,disp_interrupt). An empty --afu-irqs: none.
 
 set -eo pipefail
 
@@ -35,6 +38,8 @@ while [ $# -gt 0 ]; do
         --afu-dtsi)   AFU_DTSI=$2; shift 2 ;;
         --shell-type) SHELL_TYPE=$2; shift 2 ;;
         --work)       WORK=$2; shift 2 ;;
+        --afu-module) AFU_MODULE=$2; shift 2 ;;
+        --afu-irqs)   AFU_IRQS=$2; AFU_IRQS_SET=1; shift 2 ;;
         *) echo "package_app.sh: unknown argument '$1'" >&2; exit 1 ;;
     esac
 done
@@ -70,7 +75,8 @@ lopper -f --enhanced -O lop -i "$LOPS/lop-a53-imux.dts" sdt/system-top.dts linux
 
 # 3. the overlay: lopper's, with this app's firmware and the driver's AFU node
 python3 "$SCRIPT_DIR/merge_overlay.py" --pl lop/pl.dtsi --afu-dtsi "$AFU_DTSI" \
-    --firmware "$APP.bit.bin" -o "$OUT/$APP.dtsi"
+    --firmware "$APP.bit.bin" ${AFU_MODULE:+--afu "$AFU_MODULE"} ${AFU_IRQS_SET:+--irqs "$AFU_IRQS"} \
+    -o "$OUT/$APP.dtsi"
 dtc -@ -I dts -O dtb -o "$OUT/$APP.dtbo" "$OUT/$APP.dtsi" 2> dtc.log
 
 # 4. the app descriptor
