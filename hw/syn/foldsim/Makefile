@@ -1,7 +1,7 @@
 # foldsim image build, driven as the native flows (hw/syn/xilinx/{aved,xrt}):
 #
 #   make [PLATFORM=<card>] [DEVICE=<part>] [PREFIX=...] [CONFIGS="-DVX_CFG_..."] [PERF=1]
-#        [FOLDSIM_CLASSES="..."] [FOLDSIM_LIFT="..."] [CIRCT_BIN=<dir>] [FOLDSIM=<driver>]
+#        [FOLDSIM_FLAGS="..."] [CIRCT_BIN=<dir>] [FOLDSIM=<driver>]
 #
 # PLATFORM names the card (hw/syn/xilinx/platforms/<card>.toml): v80, the
 # default, links the kernel into the SLASH compute shell (foldsim.vbin); an XRT
@@ -15,7 +15,9 @@
 # $(BUILD_DIR)/bin beside foldsim.card, the card it is for, which the runtime
 # reads.
 #
-# foldsim compiles Vortex into a simulator, on CIRCT: each class threaded
+# foldsim compiles Vortex into a simulator, on CIRCT: the classes and the
+# units to lift found in the design itself (foldsim --discover: no module list
+# here, so the flow follows the RTL as modules come and go), each class threaded
 # through one physical copy (FAME-5), the rest of the target a model of its
 # own, and every channel between them in one token fabric. Foldsim's shell
 # (FOLDSIM_SHELL, part of the Foldsim installation) adds the memory and
@@ -25,35 +27,15 @@
 #   FPGA_BIN_DIR=<that bin> ./ci/blackbox.sh --driver=foldsim --target=hw ...
 # The runtime's avedsim target simulates the same generated design in-process.
 #
-#   make TARGET=cpu [CONFIGS=...] [FOLDSIM_MANIFEST=<toml>]
+#   make TARGET=cpu [CONFIGS=...]
 #
 # builds Vortex for Foldsim's CPU backend instead: the classes' models
 # compiled by foldsim_cpu.py into $(BUILD_DIR)/cpu, which sim/foldsim_cpu links
 # into the runtime's cpu target (--driver=foldsim --target=cpu).
 
 ROOT_DIR := $(realpath ../../..)
-# A foldsim target manifest (manifests/*.toml) holds the whole recipe of a
-# fold: the configuration (its [flow] configs and xlen), the units lifted, the
-# classes and every option of the driver. Given one, the settings below that it
-# covers default to it; given on the command line, they override it.
-FOLDSIM_MANIFEST ?=
-manifest_get = $(shell python3 $(dir $(FOLDSIM))foldsim_manifest.py get $(FOLDSIM_MANIFEST) $(1))
-ifneq ($(FOLDSIM_MANIFEST),)
-FOLDSIM_MANIFEST := $(abspath $(FOLDSIM_MANIFEST))
-CONFIGS ?= $(call manifest_get,flow.configs)
-XLEN ?= $(call manifest_get,flow.xlen)
-endif
 include $(ROOT_DIR)/config.mk
 include $(VORTEX_HOME)/hw/syn/common.mk
-# TARGET=cpu (Foldsim-CPU) folds by the classes of manifests/vortex_cpu.toml
-# unless told otherwise (it sets no configuration: CONFIGS stays the build's).
-# Those classes are the stage-sliced core's, with the TCU and the TFU, as the
-# h100 profile builds it: a configuration without one of its units stops at
-# the lift, which names the unit; FOLDSIM_MANIFEST then names a manifest of
-# that configuration's units.
-ifeq ($(TARGET)$(FOLDSIM_MANIFEST),cpu)
-FOLDSIM_MANIFEST := $(VORTEX_HOME)/hw/syn/foldsim/manifests/vortex_cpu.toml
-endif
 
 SRC_DIR := $(VORTEX_HOME)/hw/syn/foldsim
 RTL_DIR := $(VORTEX_HOME)/hw/rtl
@@ -104,17 +86,12 @@ endif
 BIN_DIR := $(BUILD_DIR)/bin
 GEN_DIR := $(BUILD_DIR)/gen
 
-# The classes threaded by FAME-5, and the units given plain-port boundaries
-# first so they can be classes (Foldsim's foldsim-lift; <unit>[:drop=P,...][;port=P,...]).
-ifneq ($(FOLDSIM_MANIFEST),)
-FOLDSIM_CLASSES ?=
-FOLDSIM_LIFT ?= $(call manifest_get,lift.units)
-FOLDSIM_FLAGS ?=
-FOLDSIM_MAX_GENERATE_STEPS ?= $(call manifest_get,rtl.max_generate_steps)
-FOLDSIM_FREQ ?= $(call manifest_get,platform.clock_mhz)
-endif
-FOLDSIM_CLASSES ?= VX_socket__lift
-FOLDSIM_LIFT ?= VX_socket:drop=INSTANCE_ID
+# The classes threaded by FAME-5 and the units given plain-port boundaries so
+# they can be classes are Foldsim's to find (foldsim --discover runs
+# foldsim-lift --discover on the sources: replicated units with their label
+# parameters dropped; $(BUILD_DIR)/gen/lift/discovery.json says why each group
+# is or is not a class). Nothing here names a module.
+# foldsim-lift elaborates with pyslang: LIFT_PYTHON is a Python that has it.
 # Where circt-verilog, circt-opt and firtool are (hw/syn/common.mk's CIRCT);
 # the foldsim driver is hw/syn/common.mk's FOLDSIM.
 CIRCT_BIN ?= $(CIRCT_PATH)/bin
@@ -206,13 +183,12 @@ endef
 CONFIG_STAMP := $(BUILD_DIR)/cflags.stamp
 CLASSES_STAMP := $(BUILD_DIR)/classes.stamp
 $(call stamp,$(CONFIG_STAMP),$(GEN_CFLAGS))
-$(call stamp,$(CLASSES_STAMP),$(FOLDSIM_CLASSES) | $(FOLDSIM_LIFT)$(if $(FOLDSIM_FLAGS_STAMPED), | $(FOLDSIM_FLAGS_STAMPED))$(if $(FOLDSIM_MAX_GENERATE_STEPS), | steps $(FOLDSIM_MAX_GENERATE_STEPS))$(if $(FOLDSIM_MANIFEST), | manifest $(FOLDSIM_MANIFEST) $(firstword $(shell md5sum $(FOLDSIM_MANIFEST)))))
+$(call stamp,$(CLASSES_STAMP),discover$(if $(FOLDSIM_FLAGS_STAMPED), | $(FOLDSIM_FLAGS_STAMPED))$(if $(FOLDSIM_MAX_GENERATE_STEPS), | steps $(FOLDSIM_MAX_GENERATE_STEPS)))
 
 SRCS_NAME := vortex_srcs
 SRCS_DIR := $(BUILD_DIR)/$(SRCS_NAME)
 SRCS_LIST := $(BUILD_DIR)/$(SRCS_NAME).f
-LIFT_LIST := $(BUILD_DIR)/lift/srcs.f
-TARGET_SRCS := $(if $(strip $(FOLDSIM_LIFT)),$(LIFT_LIST),$(SRCS_LIST))
+TARGET_SRCS := $(SRCS_LIST)
 GEN_SV := $(GEN_DIR)/foldsim_sim.sv
 KERNEL_VH := $(GEN_DIR)/foldsim_kernel.vh
 KERNEL_SRCS := $(BUILD_DIR)/kernel_srcs.f
@@ -281,12 +257,6 @@ endif
 	fi
 	mv $@.tmp $@
 
-$(LIFT_LIST): $(SRCS_LIST) $(FOLDSIM_LIFT_TOOL) $(CLASSES_STAMP)
-	rm -rf $(BUILD_DIR)/lift
-	$(LIFT_PYTHON) $(FOLDSIM_LIFT_TOOL) --srcs $(SRCS_LIST) --top $(TARGET_TOP) \
-		--out $(BUILD_DIR)/lift $(foreach u,$(FOLDSIM_LIFT),--unit '$(u)') \
-		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS))
-
 generate: $(GEN_SV) $(KERNEL_VH)
 
 # The compiler is the driver and the tools it runs: foldsim-opt beside it and
@@ -294,11 +264,11 @@ generate: $(GEN_SV) $(KERNEL_VH)
 FOLDSIM_TOOLS := $(FOLDSIM) $(wildcard $(dir $(FOLDSIM))foldsim-opt \
                  $(addprefix $(CIRCT_BIN)/,circt-verilog circt-opt firtool))
 $(GEN_SV): $(TARGET_SRCS) $(FOLDSIM_TOOLS) $(CLASSES_STAMP)
-	$(FOLDSIM) $(if $(FOLDSIM_MANIFEST),--manifest $(FOLDSIM_MANIFEST) --manifest-var FOLDSIM_WORK_DIR=$(BUILD_DIR)) \
+	$(FOLDSIM) --discover --lift-python $(LIFT_PYTHON) \
 		$(if $(FOLDSIM_REGION),--region $(FOLDSIM_REGION) --slr-region $(FOLDSIM_REGION)) \
 		--srcs $(TARGET_SRCS) --top $(TARGET_TOP) --out $(GEN_DIR) \
 		$(if $(CIRCT_BIN),--circt-bin $(CIRCT_BIN)) \
-		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS)) $(FOLDSIM_FLAGS) $(FOLDSIM_CLASSES)
+		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS)) $(FOLDSIM_FLAGS)
 
 # Foldsim-CPU: the classes' models as foldsim extracts them (--models-only:
 # no schedule, no simulator), compiled by foldsim_cpu.py into the engine
@@ -315,11 +285,11 @@ FOLDSIM_CPU_JOBS ?= $(shell nproc)
 models: $(MODELS)
 cpu: $(CPU_DIR)/engine.cpp
 $(MODELS): $(TARGET_SRCS) $(FOLDSIM_TOOLS) $(CLASSES_STAMP)
-	$(FOLDSIM) $(if $(FOLDSIM_MANIFEST),--manifest $(FOLDSIM_MANIFEST) --manifest-var FOLDSIM_WORK_DIR=$(BUILD_DIR)) \
+	$(FOLDSIM) --discover --lift-python $(LIFT_PYTHON) \
 		--srcs $(TARGET_SRCS) --top $(TARGET_TOP) --out $(GEN_DIR) \
 		$(if $(CIRCT_BIN),--circt-bin $(CIRCT_BIN)) \
 		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS)) \
-		--static --models-only $(FOLDSIM_FLAGS) $(FOLDSIM_CLASSES)
+		--static --models-only $(FOLDSIM_FLAGS)
 FOLDSIM_CPU_TOOLS := $(FOLDSIM_CPU) $(wildcard $(addprefix $(or $(FOLDSIM_CPU_CIRCT_BIN),$(FOLDSIM_PATH)/libexec/foldsim_cpu)/,circt-opt arcilator opt llc))
 $(CPU_DIR)/engine.cpp: $(MODELS) $(FOLDSIM_CPU_TOOLS)
 	python3 $(FOLDSIM_CPU) --models $(MODELS) --top $(TARGET_TOP) --out $(CPU_DIR) \
@@ -327,21 +297,20 @@ $(CPU_DIR)/engine.cpp: $(MODELS) $(FOLDSIM_CPU_TOOLS)
 		--define FSCPU_MEM_CHANNEL_SHIFT=$(MEM_CH_SHIFT)
 
 # The kernel around the simulator comes from Foldsim's design-independent
-# flow (foldsim_flow.py, in the Foldsim installation) and FOLDSIM_MANIFEST: the
+# flow (foldsim_flow.py, in the Foldsim installation): the
 # kernel header (memory ports, their masters, the virtual memories' masters:
 # FOLDSIM_VMEM_MASTERS fewer, shared; FOLDSIM_VMEM_CACHE_ROWS the rows of each
-# controller's host cache), the kernel's top (the control endpoint bound by the
-# manifest's [platform.control]), its source list (the shell, FOLDSIM_RTL_DIR;
+# controller's host cache), the kernel's top (the control endpoint bound by
+# name: the target wrapper's reset, start, busy and dcr_* ports are the
+# endpoint's own names), its source list (the shell, FOLDSIM_RTL_DIR;
 # the threaded endpoint of folded memory ports from FOLDSIM_THREADED, a
-# snapshot of the flow's flow/v80/portfold_gen.sh) and the linker config. Vortex keeps its sources,
-# its manifests and its target wrapper (target/foldsim_target.sv).
+# snapshot of the flow's flow/v80/portfold_gen.sh) and the linker config. Vortex keeps its sources
+# and its target wrapper (target/foldsim_target.sv).
 # The memory ports' count, AXI id width and channel shift are this build's
-# (its CONFIGS), whatever the manifest says; the control binding is the
-# manifest's, else vortex_kernel.toml's (Vortex's target, the endpoint's names).
+# (its CONFIGS).
 # --axi-spec in FOLDSIM_FLAGS sets the endpoint's AXI4 speculation depth.
-KERNEL_MANIFEST := $(or $(FOLDSIM_MANIFEST),$(SRC_DIR)/manifests/vortex_kernel.toml)
 AXI_SPEC := $(if $(findstring --axi-spec,$(FOLDSIM_FLAGS)),$(if $(findstring --axi-spec=2,$(FOLDSIM_FLAGS)),2,1))
-FOLDSIM_FLOW = python3 $(FOLDSIM_PATH)/bin/foldsim_flow.py --manifest $(KERNEL_MANIFEST) \
+FOLDSIM_FLOW = python3 $(FOLDSIM_PATH)/bin/foldsim_flow.py \
                --var FOLDSIM_WORK_DIR=$(BUILD_DIR) --rtl-dir $(FOLDSIM_RTL_DIR) \
                --set platform.mem_ports=$(MEM_PORTS) --set platform.mem_id_width=$(MEM_ID_W) \
                --set platform.mem_channel_shift=$(MEM_CH_SHIFT) $(if $(AXI_SPEC),--set platform.axi_spec=$(AXI_SPEC)) \
@@ -379,8 +348,7 @@ $(IP_DIR)/component.xml: $(KERNEL_SRCS) $(KERNEL_VH) $(OOC_XDC) $(wildcard $(FOL
 
 # foldsim --slr-groups writes a floorplan that keeps each threaded copy whole
 # in one SLR; the implementation applies it before opt_design (floorplan.tcl).
-# The option may be the flags' or the manifest's: the generated floorplan
-# says it was given.
+# The generated floorplan says the option was given.
 FLOORPLAN_ENV = $(if $(or $(findstring --slr-groups,$(FOLDSIM_FLAGS)),$(wildcard $(GEN_DIR)/foldsim_floorplan.tcl)),FOLDSIM_FLOORPLAN=$(GEN_DIR)/foldsim_floorplan.tcl)
 
 # The kernel alone, out of context at FOLDSIM_FREQ: synthesis with global

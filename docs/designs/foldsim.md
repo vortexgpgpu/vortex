@@ -30,11 +30,11 @@ Other Vortex simulators: [simulation.md](../simulation.md),
 
 Foldsim runs Vortex on an FPGA (the Alveo V80; the Alveo U55C and the Kria
 KV260 in §3.4) as a cycle-exact, host-decoupled
-simulator in which every instance of a named module class (sockets, issue
-slices, functional units) is time-multiplexed through one physical copy, so a
-GPU larger than the card fits. Vortex supplies the target, the class list,
-the flow options, the runtime driver and the parity check; everything
-design-independent (compiler, boundary lifting, shell, bank model, host
+simulator in which every instance of a module class (sockets, issue
+slices, cache banks) is time-multiplexed through one physical copy, so a
+GPU larger than the card fits. Vortex supplies the target, the flow options,
+the runtime driver and the parity check; everything design-independent
+(compiler, class discovery, boundary lifting, shell, bank model, host
 emulation) comes from the Foldsim toolchain at `$(TOOLDIR)/foldsim`
 (`FOLDSIM_PATH` in `config.mk`), with CIRCT at `$(TOOLDIR)/circt`. The flow
 uses no Yosys or sv2v. CI checks that a Foldsim run retires the same
@@ -61,22 +61,16 @@ make -C hw/syn/foldsim PLATFORM=u55c CONFIGS="$CONFIGS"                    # fol
 make -C hw/syn/foldsim PLATFORM=kv260 CONFIGS="$CONFIGS"                   # the Kria app (bit + dtbo)
 ```
 
-The default classes thread only the socket. To also thread the cores and
-issue slices:
-
-```bash
-export FOLDSIM_CLASSES="VX_socket__lift VX_core__lift VX_compute_slice__lift"
-export FOLDSIM_LIFT="VX_socket:drop=INSTANCE_ID VX_core:drop=INSTANCE_ID VX_compute_slice:drop=INSTANCE_ID,SLICE_STR"
-```
-
-`FOLDSIM_LIFT` gives an interface-port module a plain-port boundary
-(`<module>__lift`) so it can be a class; `drop=P` removes a parameter that
-only names an instance, so all instances elaborate to one module (instance
-IDs that reach logic are already input ports, such as the socket's
-`socket_id`); `port=P` turns such a parameter into an input port. A class
-`A+B` fuses two sibling modules that exchange bits into one model (the LSU
-slice and its scheduler are such a pair). Make variables and environment
-variables are listed in §6.
+The classes are not listed anywhere: Foldsim finds them in the
+configuration's RTL (`foldsim --discover`, which runs `foldsim-lift
+--discover`), so the flow follows the design as modules are added, renamed or
+removed. Discovery groups the instances of a module that elaborate to the same
+logic once the parameters that only name an instance are dropped (instance and
+bank IDs used only in messages), makes a group a class where it repeats with
+enough logic and state, and gives an interface-port module a plain-port
+boundary (`<module>__lift`) so it can be one. `$(BUILD_DIR)/gen/lift/discovery.json`
+lists every group, its size and why it is or is not a class. Make variables
+and environment variables are listed in §6.
 
 ## 3. How does it work
 
@@ -98,14 +92,15 @@ and, before lifting:
   other state); the script checks each latency against the core's
   generation, the RTL and the configuration. `-DVX_CFG_FPU_TYPE_STD` selects
   the soft FPU instead.
-- **Lift** (`foldsim-lift`, on pyslang, source to source) per `FOLDSIM_LIFT`.
+- **Lift** (`foldsim-lift --discover`, on pyslang, source to source, run by the
+  driver's `--discover` in ②): the units discovery picks.
 
 ### 3.2 ② Compile
 
 The `foldsim` driver compiles `foldsim_target`
 ([`foldsim_target.sv`](../../hw/rtl/afu/foldsim/target/foldsim_target.sv):
 Vortex with its AXI4 memory ports, DCR, start and busy as plain ports) with
-the classes of `FOLDSIM_CLASSES` into `foldsim_sim`, plus `foldsim_sim.json`
+the classes it discovers (`--discover`) into `foldsim_sim`, plus `foldsim_sim.json`
 (ports, threads per class) and `foldsim_sim.vh`. The flow's default
 `FOLDSIM_FLAGS` cut the threaded models' critical paths without changing
 what the target computes:
@@ -158,7 +153,7 @@ and region checks of the card's part (Foldsim's `--region u55c|kv260`):
 | U55C (`xrt`) | Foldsim's `package_xo.tcl`, `v++ -l` with `gen_platform.py --emit xrt-link` and `foldsim_flow.py xrt-cfg` | `foldsim.xclbin` | the card's `kernel_mhz`; v++ lowers it when timing misses |
 | KV260 (`kria`) | `hw/syn/xilinx/kria/kria_platform.tcl` with `foldsim_afu` as the module (through `verilog_top.py`'s Verilog-2001 top, `foldsim_afu_bd`), one HP port a master, no interrupts or video; `package_app.sh` with `foldsim_kria.dtsi` | a Kria app (`foldsim_afu.bit.bin`, `foldsim_afu.dtbo`, `shell.json`) | the card's `kernel_mhz` (200 MHz) |
 
-On the KV260 the manifest also sets `axi_cache = 3`, `axi_prot = 2`: the PS's
+On the KV260 the flow also sets `axi_cache = 3`, `axi_prot = 2`: the PS's
 HP ports take the memory attributes from the master, and a master without
 AxPROT reads as secure, which the SMMU refuses. `sim/foldsim`
 calls the same `generate` target and builds `libfoldsim_emul.so` in
@@ -230,7 +225,7 @@ since; the tinygpu row is dated 2026-10-13.
   the same module, but Vortex modules take an `INSTANCE_ID` string (and
   slices a `SLICE_STR`) that differs per instance.
 - **Mechanism:** the lift in ① (§3.1) drops parameters that only name an
-  instance (`FOLDSIM_LIFT ... drop=`), and gives interface-port modules a
+  instance (discovery finds them: label parameters), and gives interface-port modules a
   plain-port boundary; IDs that reach logic are already input ports, such as
   the socket's `socket_id`.
 - **Gain:** the folded image holds one physical copy per class instead of one
@@ -333,7 +328,6 @@ write stream differently from Ramulator's per-clock scheduler.
   cost.
 - **tFAW** is left to tRRD; memories where four tRRD_S do not span tFAW are
   refused.
-- **Classes are named**, not found: `FOLDSIM_CLASSES` lists them.
 - **Register hole:** the V80 PCIe block answers offsets `0x40`–`0xBF` of the
   first kernel's BAR itself (MSI-X table), so the shell places no register
   there.
@@ -347,8 +341,6 @@ write stream differently from Ramulator's per-clock scheduler.
 
 | Make variable (`hw/syn/foldsim`) | default | meaning |
 |---|---|---|
-| `FOLDSIM_CLASSES` | `VX_socket__lift` | modules threaded as classes |
-| `FOLDSIM_LIFT` | `VX_socket:drop=INSTANCE_ID` | boundary lifting per module |
 | `FOLDSIM_FLAGS` | §3.2 | driver options |
 | `PLATFORM` | `v80` | the card: `v80`, `u55c`, `kv260` (`hw/syn/xilinx/platforms/<card>.toml`) |
 | `FOLDSIM_FREQ` | 250 (V80), the card's `kernel_mhz` otherwise | kernel clock target, MHz |
