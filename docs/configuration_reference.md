@@ -88,7 +88,6 @@ Conventions:
 | `VX_CFG_MAX_BAR_EVENTS` | `32` | Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width. |
 | `VX_CFG_IBUF_SIZE` | `4` | Instruction buffer entries per warp between decode and issue. |
 | `VX_CFG_DISPATCH_QUEUE_SIZE` | `4` | Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds a credit for this queue. |
-| `VX_CFG_DISPATCH_CREDITS` | `$VX_CFG_DISPATCH_QUEUE_SIZE` | Dispatch credits of the ALU and the FPU per issue slice: ops in flight from issue until the unit takes them, through the operand read as well as the queue. More credits than queue entries keep the unit fed through the operand read; an op that then finds its queue full waits at the operand collector's output. The other units keep one credit per queue entry. |
 | `VX_CFG_ISSUE_WIDTH` | `pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))` | A power of two: a warp's issue slice is the low bits of its id. |
 | `VX_CFG_FETCH_WIDTH` | `$VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH` | Fetch slices, each scheduling and fetching its own warps on its own icache port: a power of two that divides ISSUE_WIDTH. One per issue slice by default (the largest power of two dividing ISSUE_WIDTH). |
 | `VX_CFG_SIMD_WIDTH` | `$VX_CFG_NUM_THREADS` | Lanes of an issue slice's datapath; a warp issues in NUM_THREADS / SIMD_WIDTH SIMD slices. |
