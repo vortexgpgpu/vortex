@@ -254,8 +254,10 @@ exponent and the shift distances, before the shifters.
 drops a term whose A or B element is zero. Masking zeroes the term's exponent
 (②) and its operand (④) but not its exception flags, so Inf × 0 and NaN × 0
 still give NaN. With `LANE_MASK = 1`, `pipe_mul` and `pipe_aln` also hold the
-per-lane registers of masked lanes (clock enable low); the grid builds the
-FEDP with `LANE_MASK = 0` (§5).
+per-lane registers of masked lanes (clock enable low) and read them as zero
+through a registered copy of the mask, so a held lane adds nothing rather than
+the operand an earlier product left there; the grid builds the FEDP with
+`LANE_MASK = 0` (§5).
 
 ### 3.5 ⑤ Accumulate
 
@@ -443,7 +445,8 @@ doc does.
 - **Mechanism:** the zero-operand mask clears the term in ② and ④ (§3.4); with
   `LANE_MASK = 1` the lane's pipeline registers also hold.
 - **Gain:** dynamic energy only; not measured (no gate measures power).
-- **Cost:** one register of `8N` mask bits per FEDP; `TFR` only.
+- **Cost:** one register of `8N` mask bits per FEDP; `TFR` only. `LANE_MASK = 1`
+  adds a `2N`-bit mask register and an AND per lane bit to `pipe_mul` and `pipe_aln`.
 
 ### 4.9 Performance model
 
@@ -482,7 +485,8 @@ doc does.
 - The grid builds the FEDP with `LANE_MASK = 0`, so masked lanes still clock
   their pipeline registers. Only the FEDP unit-test bench
   ([`hw/unittest/tcu_fedp/`](../../hw/unittest/tcu_fedp/)) builds
-  `LANE_MASK = 1`, with every lane valid except in its all-masked MX cases.
+  `LANE_MASK = 1`: every lane valid, all lanes masked in its MX cases, and
+  lanes masked at random from one product to the next in an fp16 leg.
 - `BHF`, `DSP` and `FPNEW` cover subsets of the formats (§1) and no MX.
 
 ## 6. How is it checked and configured?
