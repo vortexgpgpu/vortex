@@ -822,6 +822,11 @@ package VX_gpu_pkg;
     localparam TRAP_CAUSE_BITS = 4;
 
     localparam DISPATCH_QSIZE = `VX_CFG_DISPATCH_QUEUE_SIZE;
+    // the ALU's and the FPU's dispatch credits, which may exceed their queue depth
+    localparam DISPATCH_ALU_CREDITS = `VX_CFG_DISPATCH_ALU_CREDITS;
+    localparam DISPATCH_FPU_CREDITS = `VX_CFG_DISPATCH_FPU_CREDITS;
+    `PACKAGE_ASSERT(DISPATCH_ALU_CREDITS >= DISPATCH_QSIZE)
+    `PACKAGE_ASSERT(!`VX_CFG_EXT_F_ENABLED || (DISPATCH_FPU_CREDITS >= DISPATCH_QSIZE))
 
     localparam PER_OPC_WARPS = `CDIV(PER_ISSUE_WARPS, `VX_CFG_NUM_OPCS);
     localparam PER_OPC_NW_BITS = `CLOG2(PER_OPC_WARPS);

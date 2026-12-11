@@ -964,24 +964,47 @@ public:
   void issue() {
     // dispatch operands
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
-      auto& operand = operand_ports_.at(iw);
-      if (operand->empty())
-        continue;
-      auto trace = operand->peek();
-      // The collector's output register adds a cycle before the slot queue.
-      if (dispatch_out_.at((int)trace->fu_type)->at(iw).try_send(trace, 2)) {
-        operand->pop();
-      } else {
-        switch (trace->fu_type) {
-        case FUType::ALU: ++perf_stats_.alu_stalls; break;
-        case FUType::FPU: ++perf_stats_.fpu_stalls; break;
-        case FUType::LSU: ++perf_stats_.lsu_stalls; break;
-        case FUType::SFU: ++perf_stats_.sfu_stalls; break;
-      #ifdef VX_CFG_EXT_TCU_ENABLE
-        case FUType::TCU: ++perf_stats_.tcu_stalls; break;
-      #endif
-        default: assert(false);
+      // The slice has one collector output register: an op waiting there for
+      // its unit's full queue holds the slice's ops for every other unit too.
+      auto stalled = FUType::Count;
+      for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
+        if (dispatch_out_.at(fu)->at(iw).full()) {
+          stalled = (FUType)fu;
+          break;
         }
+      }
+      auto& operand = operand_ports_.at(iw);
+      if (stalled == FUType::Count) {
+        if (operand->empty())
+          continue;
+        auto trace = operand->peek();
+        // The collector's output register adds a cycle before the slot queue.
+        if (dispatch_out_.at((int)trace->fu_type)->at(iw).try_send(trace, 2)) {
+          operand->pop();
+          continue;
+        }
+        stalled = trace->fu_type;
+      }
+      switch (stalled) {
+      case FUType::ALU:
+        ++perf_stats_.alu_stalls;
+        break;
+      case FUType::FPU:
+        ++perf_stats_.fpu_stalls;
+        break;
+      case FUType::LSU:
+        ++perf_stats_.lsu_stalls;
+        break;
+      case FUType::SFU:
+        ++perf_stats_.sfu_stalls;
+        break;
+#ifdef VX_CFG_EXT_TCU_ENABLE
+      case FUType::TCU:
+        ++perf_stats_.tcu_stalls;
+        break;
+#endif
+      default:
+        assert(false);
       }
     }
 
@@ -1176,11 +1199,30 @@ public:
     --ibuf_queued_.at(wid);
   }
 
+  // The ALU and the FPU may hold more credits than queue entries, to cover the
+  // operand read; every other unit holds one per entry.
+  static uint32_t dispatch_credits(FUType fu) {
+    static_assert(VX_CFG_DISPATCH_ALU_CREDITS >= VX_CFG_DISPATCH_QUEUE_SIZE,
+                  "ALU dispatch credits must cover the queue depth");
+#ifdef VX_CFG_EXT_F_ENABLE
+    static_assert(VX_CFG_DISPATCH_FPU_CREDITS >= VX_CFG_DISPATCH_QUEUE_SIZE,
+                  "FPU dispatch credits must cover the queue depth");
+#endif
+    switch (fu) {
+    case FUType::ALU:
+      return VX_CFG_DISPATCH_ALU_CREDITS;
+    case FUType::FPU:
+      return VX_CFG_DISPATCH_FPU_CREDITS;
+    default:
+      return VX_CFG_DISPATCH_QUEUE_SIZE;
+    }
+  }
+
   void update_queue_full() {
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       fu_full_seen_.at(iw) = fu_full_.at(iw);
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
-        bool full = (fu_credits_.at(iw).at(fu) >= VX_CFG_DISPATCH_QUEUE_SIZE - 1);
+        bool full = (fu_credits_.at(iw).at(fu) >= dispatch_credits((FUType)fu) - 1);
         if (full) {
           fu_full_.at(iw).set(fu);
         } else {

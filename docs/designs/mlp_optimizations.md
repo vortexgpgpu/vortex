@@ -91,6 +91,10 @@ features with "—" in the summary are always on. The derived defaults:
 - `CP_LLC_CLIENT` takes effect only when one LLC serves every core.
 - The device-scope launch flush and the fence shortcuts apply whenever a
   single LLC is the point of coherence.
+- `DISPATCH_ALU_CREDITS` and `DISPATCH_FPU_CREDITS` are 8 with 8 or more
+  warps per issue slice, else the dispatch queue depth. Above the depth, the
+  ALU and FPU issue past their queue to cover the operand read; the other
+  units keep one credit per entry ([mechanism](microarchitecture.md#vortex-pipelinedatapath)).
 - The FPGA shell's memory port count follows the GPU's memory ports.
 
 ---
