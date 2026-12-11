@@ -31,7 +31,7 @@ fixed subset of them, selected by the low bits of the warp id:
 
 | Width | Knob | Owner of warp `wid` | Unit of replication |
 |---|---|---|---|
-| FW | `VX_CFG_FETCH_WIDTH` | frontend slice `wid mod FW` | warp scheduler, fetch, decode, one icache port |
+| FW | `VX_CFG_FETCH_WIDTH` | frontend slice `wid mod FW` | warp scheduler, fetch, decode, a fetch L0 (with the L0 off, an icache port) |
 | IW | `VX_CFG_ISSUE_WIDTH` | issue slice `wid mod IW` | ibuffer, scoreboard, operand collector, commit |
 | B  | `VX_CFG_NUM_{ALU,FPU,LSU,SFU,TCU}_BLOCKS` | block `wid mod B` of that unit | one block of the execution unit |
 
@@ -135,7 +135,7 @@ one port per slice or per block, in every structure.
 | barriers, wspawn, warp retirement | [`VX_warp_shared_unit`](../../hw/rtl/core/VX_warp_shared_unit.sv) | a barrier counts warps of every slice |
 | DXA, TEX and RTU buses | [`VX_sfu_shared`](../../hw/rtl/core/VX_sfu_shared.sv) | one accelerator of each kind per core; the SFU blocks are arbitrated onto it |
 | WGMMA tile buffers | [`VX_tcu_shared`](../../hw/rtl/tcu/VX_tcu_shared.sv) | a warpgroup's B operand is common to its TCU blocks |
-| icache, dcache, local memory | [`VX_mem_unit`](../../hw/rtl/core/VX_mem_unit.sv) | one memory system per core; the icache has one request port per frontend slice (`ICACHE_NUM_REQS = FW`) |
+| icache, dcache, local memory | [`VX_mem_unit`](../../hw/rtl/core/VX_mem_unit.sv) | one memory system per core; the icache has one request port, which the frontend slices' fetch L0s share, or with the L0 off one per frontend slice (`ICACHE_NUM_REQS` = 1 or FW) |
 
 `VX_warp_shared_unit` takes one request per cycle, round-robin. Its
 requesters register their requests toward the arbiter; a sole requester is
@@ -160,22 +160,24 @@ stage-sliced structure.
 
 ## 6. Performance and area
 
-**Fetch width.** Each frontend slice schedules and fetches its own warps on its
-own icache port, so FW sets how many instructions the core can fetch per
-cycle. At FW > 1, slices often fetch from the same icache line in the same
-cycle; with `VX_CFG_ICACHE_READ_MERGE` (on by default, no effect at FW = 1)
-those reads share one bank access and each slice gets its own word. The
-merge cut sgemm cycles by 12.1% at IW = FW = 4, and by 25.8% on one
-`rtx5080` core in rtlsim.
+**Fetch width.** Each frontend slice schedules and fetches its own warps, so
+FW sets how many instructions the core can fetch per cycle. With the
+[fetch L0](mlp_optimizations.md#fetch-l0) (on by default) each slice fetches
+from its own L0, and the L0s' misses share one icache port. With the L0 off
+each slice has its own icache port, and at FW > 1 slices often fetch from the
+same icache line in the same cycle; `VX_CFG_ICACHE_READ_MERGE` (on by default)
+then lets those reads share one bank access, each slice getting its own word.
+With the L0 off, the merge cut sgemm cycles by 12.1% at IW = FW = 4, and by
+25.8% on one `rtx5080` core in rtlsim.
 
 **Issue width and blocks.** IW sets how many instructions issue per cycle;
 each issue slice has its own ibuffer, scoreboard, operand collector and
 commit port. A unit with B < IW issues at most B instructions of that unit
 per cycle.
 
-**Area.** A frontend slice replicates the warp scheduler, fetch and decode; a
-backend slice, the issue logic and one block of every unit. The crossbar is
-combinational routing only. Compute slices replicate the most — every unit
+**Area.** A frontend slice replicates the warp scheduler, fetch, decode and
+the fetch L0; a backend slice, the issue logic and one block of every unit.
+The crossbar is combinational routing only. Compute slices replicate the most — every unit
 in every slice — and have the shortest connections, since a slice talks to
 the rest of the core only through the core-wide services. The stage-sliced
 structure shares the units with B < IW at the cost of the dispatch and commit

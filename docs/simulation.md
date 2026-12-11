@@ -99,9 +99,7 @@ it like the native V80 driver does (AXI4-Lite registers, QDMA for memory).
 | `cpu` | Vortex compiled by Foldsim's CPU backend, in-process: each class compiled once, every instance its own state | the run itself: the Foldsim front end, then `foldsim_cpu.py`, for the app's `CONFIGS` (`make -C hw/syn/foldsim TARGET=cpu cpu`) |
 
 ```bash
-# the classes to thread, and the units to give plain-port boundaries first
-export FOLDSIM_CLASSES="VX_socket__lift VX_core__lift VX_compute_slice__lift"
-export FOLDSIM_LIFT="VX_socket:drop=INSTANCE_ID VX_core:drop=INSTANCE_ID VX_compute_slice:drop=INSTANCE_ID,SLICE_STR"
+# the classes are Foldsim's to find in the configuration's RTL (no list)
 CONFIGS="-DVX_CFG_NUM_CORES=2 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_ISSUE_WIDTH=2"
 
 # in Verilator, no image needed
@@ -113,11 +111,8 @@ FPGA_BIN_DIR=$PWD/hw/syn/foldsim/build32_foldsim_hw/bin \
   CONFIGS="$CONFIGS" ./ci/blackbox.sh --driver=foldsim --target=hw --app=sgemm
 ```
 
-`--target=cpu` folds by the classes of
-`hw/syn/foldsim/manifests/vortex_cpu.toml` (the stage-sliced core with the TCU
-and the TFU, as the `h100` profile builds it; `FOLDSIM_MANIFEST` names another,
-and a configuration without one of its units stops at the lift, which names
-the unit) and needs no image. `h100` is an XLEN 64 profile, so this runs from a
+`--target=cpu` folds by the classes Foldsim discovers in the configuration's
+RTL and needs no image. `h100` is an XLEN 64 profile, so this runs from a
 `--xlen=64` build tree:
 
 ```bash

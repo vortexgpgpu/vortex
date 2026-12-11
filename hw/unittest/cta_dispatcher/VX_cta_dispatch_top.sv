@@ -115,6 +115,7 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     assign kmu_bus.valid = task_in_valid;
     assign kmu_bus.kind  = KMU_KIND_COMPUTE;
     assign kmu_bus.dest  = '0;
+    assign kmu_bus.tail  = 1'b1;
 `ifdef KMU_LANE_PAYLOAD_ENABLE
     assign kmu_bus.eop   = in_payload_beat || ~in_has_payload;
     assign kmu_bus.data  = in_payload_beat ? KMU_DATAW'(in_payload) : KMU_DATAW'(kmu_req);

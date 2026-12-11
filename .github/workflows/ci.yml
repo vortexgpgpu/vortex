@@ -198,6 +198,8 @@ jobs:
         run: python3 ci/gen_config_doc.py --check
       - name: The checked-in geometry setup engine matches its generator
         run: bash ci/check_geom_setup_gen.sh
+      - name: Foldsim discovers the classes (no manifest, class or lift list)
+        run: bash ci/check_foldsim_discovery.sh
 
   # ---------------------------------------------------------------------------
   # style — the mechanical style rules (docs/guidelines/verilog/style.md,

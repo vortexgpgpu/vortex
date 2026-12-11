@@ -12,15 +12,16 @@
 
 #ifdef VX_CFG_VM_ENABLE
 
+#include "../types.h"
+#include "mmu_tlb.h"
+#include "tlb_types.h"
 #include <cstdint>
+#include <deque>
+#include <mem.h>
 #include <memory>
 #include <optional>
 #include <queue>
 #include <vector>
-#include <mem.h>
-#include "../types.h"
-#include "mmu_tlb.h"
-#include "tlb_types.h"
 
 namespace vortex {
 
@@ -83,11 +84,19 @@ protected:
   void on_tick();
 
 private:
+  // An entry holds its walk's result once filled and drains one parked
+  // request a cycle; it stays live, and a same-page miss joins it, until its
+  // queue empties.
   struct MshrEntry {
-    bool     valid = false;
-    bool     issued = false;
+    bool valid = false;
+    bool issued = false;
+    bool filled = false;
+    bool fault = false;
     uint64_t vpn = 0;
-    std::vector<std::pair<uint32_t, MemReq>> parked;  // (port, request)
+    uint64_t ppn = 0;
+    uint32_t flags = 0;
+    uint32_t level = 0;
+    std::deque<std::pair<uint32_t, MemReq>> parked; // (port, request)
   };
 
   bool needs_translation(const MemReq& req) const;
@@ -120,6 +129,7 @@ private:
 
   std::vector<MshrEntry>          mshr_;
   uint32_t                        rr_miss_ = 0; // first MSHR entry the next miss issue tries
+  uint32_t rr_drain_ = 0;                       // first MSHR entry the next drain tries
   std::vector<std::queue<MemReq>> replay_;   // per-port, drains before new input
   std::vector<std::queue<MemRsp>> fault_rsp_;// per-port, kills faulted accesses
   // Per-port single slot answering a permission fault on a hit; a lane whose

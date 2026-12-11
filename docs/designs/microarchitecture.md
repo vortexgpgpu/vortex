@@ -49,6 +49,7 @@ Vortex has a 6-stage pipeline:
 - **Fetch**
   - Retrieve instructions from memory
   - Handle I-cache requests/responses
+  - Hit in a per-slice fetch L0 (`VX_CFG_ICACHE_L0_ENABLE`) before the I-cache
 - **Decode**
   - Decode fetched instructions
   - Notify warp scheduler on control instructions
@@ -60,6 +61,26 @@ Vortex has a 6-stage pipeline:
     - Check register use for decoded instructions
   - Operands Collector
     - Fetch the operands for issued instructions from the register file
+  - Dispatch credits
+
+    ![The scoreboard takes a dispatch credit at issue; an ALU op past its 4-entry queue waits in the slice's collector output register, holding the slice's later ops; the unit returns the credit when it takes an op from its queue](../assets/img/dispatch_credits.svg)
+
+    - The scoreboard issues to a unit only while it holds a credit; the unit
+      returns it when it takes the op from its dispatch queue
+      (`VX_CFG_DISPATCH_QUEUE_SIZE` entries). The LSU, SFU and TCU hold one
+      credit per entry.
+    - The ALU and the FPU hold `VX_CFG_DISPATCH_ALU_CREDITS` and
+      `VX_CFG_DISPATCH_FPU_CREDITS`: 8 with 8 or more warps per issue slice,
+      else the queue depth. The credits past the queue cover the operand read
+      between issue and the queue. An op past its queue's depth waits in the
+      slice's one collector output register until its queue frees an entry;
+      the slice's later ops, for every unit, wait behind it.
+    - Snapshot, 2026-12-09 (rtlsim, 1 core, 16 warps, 18 kernels at 4 and 16
+      threads, against credits equal to the queue depth): 6.7% fewer cycles on
+      geomean (madmax -41%, softmax -21%, stencil3d -20%); worst sgemv-nt16
+      +5.3% (+5.4% at `VX_CFG_L1_LINK_LATENCY=1`, -1.2% at 2) and sgemmx-nt16
+      +4.3%. `asic_gate` `core` (8 threads, 8 warps): cell area +0.004%, Fmax
+      988 vs 980 MHz.
 - **Execute**
   - ALU Unit
     - Handle arithmetic and branch operations

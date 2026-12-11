@@ -392,7 +392,8 @@ tests:
     run: "make -C hw/unittest/kmu run"
     touches: [hw/rtl/VX_kmu.sv, hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/rtl/raster/VX_raster_launch_if.sv, hw/unittest/kmu]
   # The launch bus's distribute side against its reference, cycle by cycle:
-  # messages held to their end, compute round-robin over the ready outputs,
+  # messages held to their end, compute round-robin over the outputs that can
+  # bind it (an empty skid, and an idle-ready consumer for a tail CTA),
   # fragments to their own digit of dest, at eight outputs and at six.
   - id: hw-kmu-bus-arb
     via: script

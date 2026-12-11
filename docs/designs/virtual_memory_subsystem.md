@@ -203,8 +203,8 @@ buffers too; see [`graphics_hardware_stack.md`](graphics_hardware_stack.md).
 Translation sits **at the socket, between the cores and the L1 caches**
 ([`VX_socket.sv`](../../hw/rtl/VX_socket.sv)). One dMMU serves
 `SOCKET_SIZE × DCACHE_NUM_REQS` lanes (every core's coalesced dcache
-ports) and feeds `dcache_phys_bus_if`; one iMMU serves `SOCKET_SIZE` fetch
-lanes and feeds `icache_phys_bus_if`. The core emits virtual addresses only:
+ports) and feeds `dcache_phys_bus_if`; one iMMU serves
+`SOCKET_SIZE × ICACHE_NUM_REQS` fetch lanes and feeds `icache_phys_bus_if`. The core emits virtual addresses only:
 `VX_core` passes its dcache / icache buses straight through. A barrier waits
 for this core's own data path only (`dcache_path_drained`: none of its
 requests in its dMMU lanes, the miss-station entries it parked included, or
@@ -356,9 +356,10 @@ stage belongs to its client, which covers it.
 ### 3.7 The instruction side
 
 The iMMU is the same module with `EXEC_SIDE = 1`: `access = EX` for every
-request, one lane per fetch slice of each core (`VX_CFG_FETCH_WIDTH`),
-`ITLB_SIZE` (8) entries. Fetch reaches it through
-`VX_dcr_flush`, which injects the DCR-triggered cache-flush request into the
+request, `ITLB_SIZE` (8) entries, and one lane per core: the fetch slices'
+[fetch L0s](mlp_optimizations.md#fetch-l0) share one icache port (with the L0
+off, one lane per fetch slice; `ICACHE_NUM_REQS`). Fetch reaches it through
+the L0s and `VX_dcr_flush`, which injects the DCR-triggered cache-flush request into the
 icache stream; that request carries the FLUSH attribute and bypasses
 translation.
 
@@ -808,7 +809,7 @@ parity gate:
 
 | aspect | RTL | SimX |
 |---|---|---|
-| L1 placement | one dMMU + one iMMU **per socket**, `SOCKET_SIZE × DCACHE_NUM_REQS` lanes | one `Mmu` pair **per core** (`DCACHE_NUM_REQS` + 1 ports) — identical at `SOCKET_SIZE = 1` |
+| L1 placement | one dMMU + one iMMU **per socket**, `SOCKET_SIZE × DCACHE_NUM_REQS` lanes | one `Mmu` pair **per core** (`DCACHE_NUM_REQS` + `ICACHE_NUM_REQS` ports) — identical at `SOCKET_SIZE = 1` |
 | L1 permission faults | killed locally, **not reported** (the socket boundary carries only the translation fabric) | killed and reported through a `report_only` request the walker latches |
 
 ---
@@ -894,7 +895,7 @@ sizes must be powers of two ≥ 2 (static asserts).
 | `vm-stress` | `vm_stress` | paged and `VX_MEM_PHYS` identity translations contending |
 | `tlb-concurrent`, `mc-l2-amo`, `mc-l3` | 2–4 cores, L2 / L3 | shared cluster TLB and walker across cores and cache levels |
 | `vm-fault` | `vm_fault -t0` | unmapped page → device error and first-fault report |
-| `vm-sparse` | `vm_sparse`, `EXT_A` | null translations: unbound pages read 0 and drop stores and atomics, rebinds, two pages on one, CP copies |
+| `vm-sparse` | `vm_sparse`, `EXT_A` | null translations: unbound pages read 0 and drop stores and atomics, rebinds, two pages on one, CP copies; code at the end of a page before an unmapped one |
 | `parity-vm-sgemm/vecadd/sparse` | `check: model_parity` | exact instret + cycles within tolerance, simx vs rtlsim |
 | `vm-rtu` | `rt_smoke`, `EXT_RTU`, randomized VA | rtcache misses through the socket unit MMU |
 | `vm-dxa` | `sgemm2_dxa`, `EXT_DXA`, randomized VA | DXA gmem reads through the socket unit MMU |

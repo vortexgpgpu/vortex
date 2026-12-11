@@ -36,6 +36,15 @@ tests:
   configs: -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FPU_TYPE_DSP
   xlen:
   - 32
+# The FPnew converter: infinities under every rounding mode, and tininess at the
+# smallest-normal boundary (0x387fe000 rounds up only at subnormal precision).
+- id: zfhmin-fpnew
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: zfhmin
+  args: -n256
+  configs: -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FPU_TYPE_FPNEW
 # Wide warp with a single FPU lane: conversions split into one packet per thread.
 - id: zfhmin-nt16-fpu1
   via: blackbox

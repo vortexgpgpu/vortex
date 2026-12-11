@@ -66,6 +66,7 @@ void Mmu::on_reset() {
   }
   next_park_port_ = 0;
   rr_miss_ = 0;
+  rr_drain_ = 0;
   reserved_port_ = num_ports_;
   reports_ = {};
   // Physical pages move under a virtual address between launches, so
@@ -128,7 +129,8 @@ bool Mmu::needs_translation(const MemReq& req) const {
 
 int Mmu::mshr_find(uint64_t vpn) const {
   for (size_t i = 0; i < mshr_.size(); ++i) {
-    if (mshr_[i].valid && mshr_[i].vpn == vpn) {
+    // A faulted entry is not joined: a new request to its page re-walks.
+    if (mshr_[i].valid && !mshr_[i].fault && mshr_[i].vpn == vpn) {
       return (int)i;
     }
   }
@@ -138,10 +140,9 @@ int Mmu::mshr_find(uint64_t vpn) const {
 int Mmu::mshr_alloc(uint64_t vpn) {
   for (size_t i = 0; i < mshr_.size(); ++i) {
     if (!mshr_[i].valid) {
+      mshr_[i] = MshrEntry();
       mshr_[i].valid = true;
-      mshr_[i].issued = false;
       mshr_[i].vpn = vpn;
-      mshr_[i].parked.clear();
       return (int)i;
     }
   }
@@ -254,12 +255,20 @@ void Mmu::on_tick() {
     RspIn.at(p).pop();
   }
 
-  // 2) Consume fills: install the translation, then move parked
-  // requests to their per-port replay queues in arrival order. A fault
-  // installs nothing and kills its parked accesses instead: memory is
-  // never touched, but every access that owes the pipeline a response
-  // still gets one, so the warp can drain and the launch can be torn
-  // down. The fault itself is reported out of band.
+  // 2) The miss station. A filled entry stays live while requests remain
+  // parked on it, so a same-page miss that arrives meanwhile joins it and
+  // takes its result rather than walking again; it frees the cycle after its
+  // queue empties.
+  for (auto &e : mshr_) {
+    if (e.valid && e.filled && e.parked.empty()) {
+      e = MshrEntry();
+    }
+  }
+  // 2b) Consume a fill: install the translation and mark its entry filled.
+  // A fault installs nothing and kills its parked accesses instead: memory is
+  // never touched, but every access that owes the pipeline a response still
+  // gets one, so the warp can drain and the launch can be torn down. The
+  // fault itself is reported out of band.
   if (!TlbFillIn.empty()) {
     const TlbRsp& rsp = TlbFillIn.peek();
     int id = (int)rsp.slot;
@@ -271,15 +280,32 @@ void Mmu::on_tick() {
     if (!rsp.fault && !tlb_null(rsp.flags)) {
       tlb_.fill(mshr_[id].vpn, rsp.ppn, rsp.flags, rsp.level);
     }
-    for (auto& [port, req] : mshr_[id].parked) {
-      if (rsp.fault) {
-        kill_request(port, req);
-      } else {
-        replay_or_kill(port, req, rsp.ppn, rsp.flags, rsp.level);
-      }
-    }
-    mshr_[id] = MshrEntry();
+    auto &e = mshr_[id];
+    e.filled = true;
+    e.fault = rsp.fault;
+    e.ppn = rsp.ppn;
+    e.flags = rsp.flags;
+    e.level = rsp.level;
     TlbFillIn.pop();
+  }
+
+  // 2c) Drain one parked request a cycle across the filled entries,
+  // round-robin: a translation replays, a fault or an unbound page kills.
+  for (size_t n = 0; n < mshr_.size(); ++n) {
+    size_t i = (rr_drain_ + n) % mshr_.size();
+    auto &e = mshr_[i];
+    if (!e.valid || !e.filled || e.parked.empty()) {
+      continue;
+    }
+    auto [port, req] = e.parked.front();
+    e.parked.pop_front();
+    if (e.fault) {
+      kill_request(port, req);
+    } else {
+      replay_or_kill(port, req, e.ppn, e.flags, e.level);
+    }
+    rr_drain_ = uint32_t((i + 1) % mshr_.size());
+    break;
   }
 
   // 3) Issue pending miss requests (one per tick over the shared link),

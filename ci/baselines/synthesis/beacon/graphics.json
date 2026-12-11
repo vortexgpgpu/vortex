@@ -1058,12 +1058,12 @@
   },
   "tex": {
     "clock_mhz": 300,
-    "config_hash": "4435d54843284e65",
+    "config_hash": "39fb338c05bc0a76",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "tex",
     "result": {
       "bram": 4.0,
-      "build_time_s": 45,
+      "build_time_s": 70,
       "deep_endpoints": 636,
       "deepest_paths": [
         "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
@@ -1078,18 +1078,18 @@
         "16  tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[43]"
       ],
       "dsp": 236,
-      "endpoints": 68503,
+      "endpoints": 67566,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 61211,
+      "ff": 60228,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 75057,
-      "lutram": 5227,
+      "lut": 70175,
+      "lutram": 5880,
       "max_levels": 16,
       "pred_fmax_mhz": 294.0,
       "risk_endpoints": 5,
@@ -1140,7 +1140,7 @@
         "tex_core/tex_sampler/wide_in_reg": 8
       },
       "uram": 0,
-      "watch_endpoints": 6945,
+      "watch_endpoints": 6993,
       "watch_levels": 8
     }
   }

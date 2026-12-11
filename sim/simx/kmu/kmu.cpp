@@ -16,26 +16,28 @@
 
 using namespace vortex;
 
-Kmu::Kmu(const SimContext& ctx, const char* name, uint32_t num_cores, uint32_t num_clusters)
-  : SimObject<Kmu>(ctx, name)
-  , bus_out(this, num_cores)
-  , credit_in(this, num_cores, 2)
+Kmu::Kmu(const SimContext &ctx, const char *name, uint32_t num_cores, uint32_t num_clusters)
+    : SimObject<Kmu>(ctx, name)
+    , bus_out(this, num_cores)
+    , credit_in(this, num_cores, 2)
 #ifdef VX_CFG_EXT_RASTER_ENABLE
-  , kick_out(num_clusters, SimEventLink<FrameKick>(this))
+    , kick_out(num_clusters, SimEventLink<FrameKick>(this))
 #endif
-  , PC_(0)
-  , entry_(0)
-  , param_(0)
-  , lmem_size_(0)
-  , block_size_(0)
-  , running_(false)
-  , cta_id_(0)
-  , rr_ptr_(0)
-  , ctx_id_(0)
-  , cluster_locked_(false)
-  , cluster_core_(0)
-  , inflight_(num_cores, 0)
-{
+    , PC_(0)
+    , entry_(0)
+    , param_(0)
+    , lmem_size_(0)
+    , block_size_(0)
+    , running_(false)
+    , cta_id_(0)
+    , rr_ptr_(0)
+    , ctx_id_(0)
+    , cluster_locked_(false)
+    , cluster_core_(0)
+    , inflight_(num_cores, 0)
+    , idle_ready_(num_cores, true)
+    , tail_ctas_(num_cores * VX_CFG_NUM_WARPS)
+    , tail_seen_(true) {
   block_dim_[0]    = block_dim_[1]    = block_dim_[2]    = 1;
   grid_dim_[0]     = grid_dim_[1]     = grid_dim_[2]     = 1;
   cluster_dim_[0]  = cluster_dim_[1]  = cluster_dim_[2]  = 1;
@@ -65,6 +67,8 @@ void Kmu::on_reset() {
   group_origin_[0] = group_origin_[1] = group_origin_[2] = 0;
   intra_offset_[0] = intra_offset_[1] = intra_offset_[2] = 0;
   inflight_.assign(inflight_.size(), 0);
+  idle_ready_.assign(idle_ready_.size(), true);
+  tail_seen_ = true;
 }
 
 void Kmu::dcr_write(uint32_t addr, uint32_t value) {
@@ -120,55 +124,71 @@ void Kmu::start() {
 }
 
 void Kmu::on_tick() {
-  // Collect credits returned by dispatcher admissions.
+  // Collect the dispatchers' admissions and idle readiness.
   uint32_t num_cores = bus_out.size();
   for (uint32_t c = 0; c < num_cores; ++c) {
     auto& credits = credit_in.at(c);
     while (!credits.empty()) {
-      credits.pop();
-      assert(inflight_[c] != 0);
-      --inflight_[c];
+      auto credit = credits.pop();
+      if (credit.admitted) {
+        assert(inflight_[c] != 0);
+        --inflight_[c];
+      }
+      idle_ready_[c] = credit.idle_ready;
     }
   }
   blocked_ = false;
   if (!running_) {
+    tail_seen_ = true;
     return;
   }
   // Steering: a locked cluster's remaining members stay with the owning core;
-  // otherwise the next cluster goes to the nearest ready lane from the
-  // round-robin pointer, so a core that drains its work sooner takes the next
-  // cluster instead of the launch waiting on a busy neighbour. One CTA per
-  // cycle — the launch bus carries a single beat. A lane is ready when its
-  // transport has room and the core holds fewer than LAUNCH_CREDITS CTAs it
-  // has not yet admitted.
-  auto lane_ready = [&](uint32_t c) {
+  // otherwise the next cluster goes to the nearest lane from the round-robin
+  // pointer that can take it. One CTA per cycle: the launch bus carries a
+  // single beat. A lane has room when its transport has room and the core holds
+  // fewer than LAUNCH_CREDITS launches it has not yet admitted. With several
+  // cores the grid's last tail_ctas_ CTAs bind late: only to a core with
+  // nothing in flight that reported it can start one now, so none of them
+  // waits on a busy core while another has a free slot.
+  // The routers act on the bus's `tail` as registered a cycle earlier: that of
+  // the CTA presented in the previous cycle.
+  bool tail = (grid_dim_[0] * grid_dim_[1] * grid_dim_[2] - cta_id_) <= tail_ctas_;
+  bool late_bind = (num_cores > 1) && tail_seen_;
+  tail_seen_ = tail;
+  auto lane_room = [&](uint32_t c) {
     return !bus_out.at(c).full() && inflight_[c] < LAUNCH_CREDITS;
+  };
+  auto lane_bind = [&](uint32_t c) {
+    return late_bind ? (inflight_[c] == 0 && idle_ready_[c]) : lane_room(c);
   };
   uint32_t target = num_cores;
   if (cluster_locked_) {
-    if (lane_ready(cluster_core_)) {
+    if (lane_room(cluster_core_)) {
       target = cluster_core_;
     }
   } else {
     for (uint32_t k = 0; k < num_cores; ++k) {
       uint32_t c = (rr_ptr_ + k) % num_cores;
-      if (lane_ready(c)) {
+      if (lane_bind(c)) {
         target = c;
         break;
       }
     }
   }
   if (target == num_cores) {
-    // No ready lane: nothing changes until a credit returns or a lane slice
-    // takes a CTA, and both wake the KMU. A lane full only through a slot
-    // freed this cycle under a registered ready reopens next cycle with no
-    // event, so the KMU idles only on lanes out of credits or truly full.
-    auto blocked = [&](uint32_t c) {
+    // No lane can take it: nothing changes until a dispatcher reports or a
+    // lane slice takes a CTA, and both wake the KMU. A lane full only through
+    // a slot freed this cycle under a registered ready reopens next cycle with
+    // no event, so the KMU idles only on lanes out of credits or truly full.
+    auto room_blocked = [&](uint32_t c) {
       return inflight_[c] >= LAUNCH_CREDITS || bus_out.at(c).size() == bus_out.at(c).capacity();
     };
-    blocked_ = cluster_locked_ ? blocked(cluster_core_) : true;
+    auto bind_blocked = [&](uint32_t c) {
+      return late_bind ? (inflight_[c] != 0 || !idle_ready_[c]) : room_blocked(c);
+    };
+    blocked_ = cluster_locked_ ? room_blocked(cluster_core_) : true;
     for (uint32_t c = 0; c < num_cores && blocked_ && !cluster_locked_; ++c) {
-      blocked_ = blocked(c);
+      blocked_ = bind_blocked(c);
     }
     return;
   }

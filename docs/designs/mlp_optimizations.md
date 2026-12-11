@@ -22,8 +22,8 @@ A GPU hides memory latency by keeping many requests in flight: by Little's law, 
 **Reading the numbers.** A gain is the change in total kernel cycles against
 the same configuration with the feature off (−10% = 10% faster), on rtlsim
 unless marked SimX or xrtsim. Gains and area figures are snapshots taken when
-each feature was measured, before commit 5d10a15af (2026-12-06), and not
-re-measured since; the
+each feature was measured and not re-measured since: before commit 5d10a15af
+(2026-12-06), unless the section dates its own; the
 cycle figures CI holds are the perf baselines in
 [`ci/baselines/perf/`](../../ci/baselines/perf/), and area and timing are
 held by the `fpga_gate`/`asic_gate` entries. GPU shapes (`a100`, `h100`,
@@ -34,7 +34,8 @@ No feature needs compiler support.
 
 | Feature | What it does | Knob | Default | Gain (snapshot) | Cost (snapshot) |
 |---|---|---|---|---|---|
-| [Per-slice fetch](#per-slice-fetch) | `FETCH_WIDTH` fetch slices, each with scheduler, fetch, decode and icache port | `VX_CFG_FETCH_WIDTH` | lowest set bit of the issue width | sgemm IW4 −31.6%; SimX profiles −29.7% / −40.7% | n/m |
+| [Per-slice fetch](#per-slice-fetch) | `FETCH_WIDTH` fetch slices, each with scheduler, fetch, decode and icache port (or fetch L0) | `VX_CFG_FETCH_WIDTH` | lowest set bit of the issue width | sgemm IW4 −31.6%; SimX profiles −29.7% / −40.7% | n/m |
+| [Fetch L0](#fetch-l0) | A 32-line two-way instruction cache per fetch slice in front of one shared icache port; one icache bank | `VX_CFG_ICACHE_L0_ENABLE`, `VX_CFG_ICACHE_L0_LINES` | on, 32 lines | SimX geomean −17.6% (4 warps × 4 threads), −17.5% (16 warps, issue width 4); rtlsim perf_gate geomean −15.8% (2026-12-09) | Beacon core LUT +0.6%, FF +0.9%, BRAM 39 → 40; `core:sgemv-nt16` +1.0% (2026-12-09) |
 | [Sectored L2/L3](#sectored-l2-and-l3-caches) | One tag per two bus granules, a valid bit per sector | `VX_CFG_{L2,L3}_SECTOR_SIZE` | one bus granule | LLC tags halved | — |
 | [Dcache banking](#dcache-banks-follow-the-request-count) | Banks follow the dcache request count | `VX_CFG_DCACHE_NUM_BANKS`, `VX_CFG_DCACHE_WORD_SIZE` | derived | banks scale with LSU lanes and blocks | n/m |
 | [Hashed bank select](#hashed-bank-select) | Bank = low line bits XOR an IPOLY fold of the upper bits | `VX_CFG_DCACHE_BANK_HASH`, `VX_CFG_L2_BANK_HASH` | L2 on; dcache on at ≥ 4 banks | sgemv −32.8%, fp16 tensor −13.8%, WGMMA+DXA −13.5% | cache DUT 281.4 vs 278.8 MHz |
@@ -48,7 +49,7 @@ No feature needs compiler support.
 | [Victim advance on a new line](#victim-advance-on-a-new-line-only) | FIFO and random replacement step only on a new line | — | on | 8 same-set lines: 25 → 9 memory reads | 0 LUT |
 | [Request skids](#request-skids-at-the-l2-and-mmu-inputs) | Registered ready at the L2 core-request and MMU inputs | — | on | 0 cycles; tensor 240.6 → 251.6 MHz | +0.03% to +0.2% LUT |
 | [Dcache read merge](#dcache-read-merge) | Same-word reads of one LSU block share one bank access | `VX_CFG_DCACHE_READ_MERGE` | on | sgemm −6.5% to −17.2% | n/m |
-| [Icache same-line merge](#icache-same-line-merge) | Same-line fetches of different slices share one bank access | `VX_CFG_ICACHE_READ_MERGE` | on (no effect at one slice) | IW4 sgemm −12.1%; rtx5080 sgemm −25.8% | n/m |
+| [Icache same-line merge](#icache-same-line-merge) | Same-line fetches of different slices share one bank access | `VX_CFG_ICACHE_READ_MERGE` | on (acts only with the fetch L0 off and more than one slice) | IW4 sgemm −12.1%; rtx5080 sgemm −25.8% | n/m |
 | [Broadcast flush, per-port tokens](#broadcast-flush-and-per-port-flush-tokens) | One flush DCR starts every core; a token down every memory port | — | on | flush per launch 2.76M → 16.5k cycles | n/m |
 | [Device-scope launch flush](#device-scope-flush-between-launches) | The shared LLC answers a launch's device-scope token without a walk | — (topology) | on | chained launches −11% | n/m |
 | [Launch argument slots](#launch-argument-slots) | Arguments and descriptors go to clean pooled slots | — | on | multikernel −7.5% | n/m |
@@ -77,8 +78,8 @@ Knobs are in [`VX_config.toml`](../../VX_config.toml) (see
 features with "—" in the summary are always on. The derived defaults:
 
 - `FETCH_WIDTH` is the lowest set bit of `ISSUE_WIDTH` (the issue width when
-  it is a power of two); `ICACHE_NUM_BANKS` is `FETCH_WIDTH` rounded up to a
-  power of two.
+  it is a power of two); `ICACHE_NUM_BANKS` is 1 with the [fetch L0](#fetch-l0) (on by
+  default), else `FETCH_WIDTH` rounded up to a power of two.
 - `DCACHE_WORD_SIZE` = min(line, bus granule, XLEN/8 · 2^⌊(log2(LSU lanes) + 1)/2⌋);
   `DCACHE_NUM_BANKS` = the dcache request count, capped at 16 and rounded up
   to a power of two; `DCACHE_BANK_HASH` is on at 4 or more banks.
@@ -91,6 +92,10 @@ features with "—" in the summary are always on. The derived defaults:
 - `CP_LLC_CLIENT` takes effect only when one LLC serves every core.
 - The device-scope launch flush and the fence shortcuts apply whenever a
   single LLC is the point of coherence.
+- `DISPATCH_ALU_CREDITS` and `DISPATCH_FPU_CREDITS` are 8 with 8 or more
+  warps per issue slice, else the dispatch queue depth. Above the depth, the
+  ALU and FPU issue past their queue to cover the operand read; the other
+  units keep one credit per entry ([mechanism](microarchitecture.md#vortex-pipelinedatapath)).
 - The FPGA shell's memory port count follows the GPU's memory ports.
 
 ---
@@ -104,21 +109,58 @@ features with "—" in the summary are always on. The derived defaults:
 **Problem.** With an issue width above one and a single front end, every issue slice is fed by one warp scheduler, one fetch and decode path and one icache port: one instruction per cycle for the whole core. Warps on different slices wait for the front end, not for their operands, so a wider core issues little more than a narrow one.
 
 **Mechanism:**
-- The front end is split into `VX_CFG_FETCH_WIDTH` (FW) slices (`VX_frontend_slice`). Each has its own warp scheduler, fetch, decode and icache port, and serves the warps with `wid % FW == f`.
+- The front end is split into `VX_CFG_FETCH_WIDTH` (FW) slices (`VX_frontend_slice`). Each has its own warp scheduler, fetch and decode, and serves the warps with `wid % FW == f`. Each has its own icache port, or with the [fetch L0](#fetch-l0) (the default) its own L0 in front of one icache port that the slices share.
 - CTA dispatch (one launch lane per slice), barriers, wspawn and warp retirement stay core-wide in `VX_scheduler`.
 - The core takes one of three structures from FW, the issue width and the per-unit block counts, with no switch of its own:
   - some unit has fewer blocks than issue slices: the front-end slices feed stage-sliced issue, execute and commit through the `VX_frontend_xbar` crossbar;
   - one block of every unit per issue slice, FW below the issue width: the crossbar feeds one `VX_backend_slice` (issue, one block of every unit, commit) per issue slice;
   - FW equal to the issue width as well: each `VX_compute_slice` joins a front-end slice directly to its back-end slice, with no crossbar. This is the processing-block organization of NVIDIA SMs.
-- The icache has one bank per fetch slice (`VX_CFG_ICACHE_NUM_BANKS`), and the [icache same-line merge](#icache-same-line-merge) keeps the slices from queuing on the same line.
+- With the fetch L0 off, the icache has one bank per fetch slice (`VX_CFG_ICACHE_NUM_BANKS`), and the [icache same-line merge](#icache-same-line-merge) keeps the slices from queuing on the same line. With the L0 it has one port and one bank.
 - FW is a power of two that divides the issue width. It defaults to the lowest set bit of the issue width (the issue width itself when that is a power of two), so a one-wide core keeps one slice.
-- SimX has the same structure: per-slice fetch and decode latches, icache ports and banks, and CTA launch lanes.
+- SimX has the same structure: per-slice fetch and decode latches, L0s or icache ports and banks, and CTA launch lanes.
 
-**Gain:**
+**Gain** (no fetch L0):
 - rtlsim, issue width 4, 16 warps × 16 threads, FW 1 → 2: sgemm 103,793 → 70,957 cycles (−31.6%), raycast 307,307 → 299,006 (−2.7%).
 - SimX, 4 cores, FW 4 against FW 1: sgemm −29.7% on the rtx5080 profile (-n192) and −40.7% on the a100 profile (-n128).
 
-**Cost.** A warp scheduler, fetch and decode path and icache port per slice, and one icache bank per slice; area not measured. At issue width 1 the split structure moves rtlsim by at most +132 cycles (printf).
+**Cost.** A warp scheduler and a fetch and decode path per slice; with the fetch L0 off, an icache port and an icache bank per slice, and with it an L0 per slice ([Fetch L0](#fetch-l0)). Area not measured. At issue width 1 the split structure moves rtlsim by at most +132 cycles (printf).
+
+### Fetch L0
+
+![Fetch L0](../assets/img/mlp_fetch_l0.svg)
+
+**Problem.** A warp fetches again only after its instruction is decoded, so each warp waits out the icache round trip (fetch's request register, the icache's two-stage bank, the response) between two instructions. With few warps per fetch slice nothing hides it, and the round trip, not the operands, bounds issue. Kernels that use many registers per thread leave few warps resident, so they are hit hardest. With many warps the round trip is hidden, but each fetch slice then needs its own icache port and bank.
+
+**Mechanism:**
+- [`VX_icache_l0`](../../hw/rtl/cache/VX_icache_l0.sv) sits in `VX_core`, one per fetch slice, between the slice's fetch and the icache. It keeps `VX_CFG_ICACHE_L0_LINES` (32) icache lines in two-way sets, with a least-recently-used bit per set and a valid bit per 8-byte beat: 2 KB per slice at the default 64-byte line. The data is one block RAM per slice (256 × 64 bits).
+- It takes the fetch from `VX_fetch`'s request register and answers a hit the next cycle from the block RAM's registered read. The shared fetch stage is unchanged.
+- A miss requests the fetch's own beat first, which answers the fetch as it arrives. A sequencer then requests the line's other seven beats, one a cycle, wrapping around the line, and the slice's next miss waits for it. A fetch hits on any beat already in. A miss replaces its set's least recently used way, or the other way while that one has beats in flight; with both in flight it waits.
+- Nothing is fetched outside a line a warp asked for, so under virtual memory no fetch reaches a page the kernel does not run on.
+- With the L0 the icache word is one beat, so the icache's response path and the socket's fetch buses stay two instructions wide.
+- The slices' L0s share one icache port, round-robin, and the icache has one bank (`VX_CFG_ICACHE_NUM_BANKS`). The [icache same-line merge](#icache-same-line-merge) then has nothing to merge.
+- The icache flush invalidates the L0s; a beat that returns after the flush is not installed.
+- The `ifetches` and `ifetch_latency` counters count at the slices, ahead of the L0s.
+- SimX models the L0 in [`sim/simx/icache_l0.cpp`](../../sim/simx/icache_l0.cpp), with the same beats, sequencer and timing. The `parity-l0-*` cases in [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) hold SimX to rtlsim at two warps, two and four fetch slices, four lines and the knob off.
+
+**Gain** (2026-12-09, against the L0 off):
+
+| Run | Shape | Gain |
+|---|---|---|
+| SimX geomean: vecadd, sgemm, softmax, sgemv, sgemmx, stencil3d, raycast (the `core` perf kernels) | 4 warps × 4 threads (default) | −17.6% (sgemmx −11.4% to stencil3d −25.6%) |
+| SimX geomean: sgemm, softmax, sgemv, stencil3d, raycast | 16 warps, issue width 4, 4 fetch slices, 16 threads | −17.5% (sgemv −0.4% to softmax −34.4%) |
+| rtlsim perf_gate, 53 entries against the master baselines | each entry's | geomean −15.8%, from −31.4% (`dxa:perf_gate-sgemm2-dxa-mcast-nt4`) to +1.0% (`core:sgemv-nt16`) |
+
+Each mechanism, built and measured on 2026-12-09 unless dated otherwise (SimX geomean over the same kernels at the default shape unless noted):
+- two-way sets against direct-mapped, at the same 32 lines (2026-12-11): printf's 2.7 KB of hot code puts three lines in one direct-mapped set, and the warps thrashed it into one of two regimes, so a cycle of memory latency moved SimX printf from 212.7k to 220k–223k cycles (rtlsim 224.4k). Two ways run it in 196.1k–197.4k cycles at every memory latency from 0 to 3, for Beacon `core` LUT +72, FF +53, deepest path 14 → 14 levels;
+- not kept: dropping fetch's request register in front of the L0 would gain another 3.0% (4.0% at 16 warps), but SimX cannot yet model a unit that takes the scheduler's request in the same cycle, and its approximation missed rtlsim by 5.2% to 7.5% on `dxa:perf_gate-sgemm2-dxa-mcast-nt4`, `-nt16` and `dxa:perf_gate-wgmma-dxa-mcast-nt4`;
+- the ibuffer kept at four entries: with two, rtlsim `tensor:perf_gate-sgemm_tcu-ldm` and `core:sgemv-nt16` ran 6.1% and 2.3% over their baselines;
+- the data array in block RAM: one block RAM per slice (`core` BRAM 39 → 40) in place of LUTRAM, which left Beacon `top_vortex` LUTRAM +7.8% over the L0 off;
+- measured with a two-entry ibuffer: 8-byte beats against whole-line fills cost +0.9% cycles (raycast +2.3%, softmax +4.1%, the rest equal) for Beacon `top_vortex` LUT −4.8%, FF −5.1%, LUTRAM −20.6%; 16-byte beats leave `top_vortex` LUTRAM +6.5% over the L0 off, and 32-byte beats deepen it from 11 to 12 levels;
+- measured with a two-entry ibuffer: 32 lines against 16 gain 4.7% at the default shape and 8.0% at 16 warps (raycast 17% and 32%);
+- measured with 16-byte beats and a next-line prefetch: one icache bank behind the shared port runs within 0.1% of four banks with private ports at 16 warps and issue width 4 (without the L0, one bank costs +9.2% there);
+- measured with whole-line fills: the L0 ran 0.4% faster without a next-line prefetch (softmax 1.9%), so it does not prefetch.
+
+**Cost** (2026-12-09, against the L0 off, direct-mapped; the two ways add Beacon `core` LUT +72 and FF +53 on 2026-12-11): rtlsim `core:sgemv-nt16` +1.0% and `core:sgemm-mc-nt4` +0.7% over their baselines, the only perf_gate entries that slow down, and the 8-byte beats' +0.9% above. Beacon `core` (16 warps × 16 threads) LUT 128,713 → 129,471 (+0.6%), FF 145,055 → 146,308 (+0.9%), LUTRAM 7,185 → 7,185, BRAM 39 → 40, deepest path 14 → 14 levels; `top_vortex` LUT +1.6%, FF +2.1%, LUTRAM +2.3%, BRAM 81 → 83, 11 → 11 levels. ASIC `core` cells +0.6%, FF +1.2%, SRAM macros 13 → 14; ASIC `top` cells +1.0%, FF +2.2%, SRAM macros 88 → 74.
 
 ---
 
@@ -352,9 +394,9 @@ At 16 threads, dcache reads fall 25% and bank stalls 55%.
 
 **Problem.** With several fetch slices, the front end fetches up to one instruction per slice per cycle. A dense kernel's inner loop often spans only a few cache lines (sgemm: 3). So the slices keep requesting the same line and take turns at its bank, losing 1 to 2 of 4 fetch slots every cycle even with a 100% hit rate. A warp has only one fetch in flight, so each cycle of waiting lowers its fetch rate directly.
 
-**Mechanism.** Reads of the same icache line from different fetch slices in the same cycle become one bank access. The bank returns each slice the word it asked for. This differs from the dcache merge: the slices want different words of one line, not the same word. Controlled by `VX_CFG_ICACHE_READ_MERGE`. It has no effect with one fetch slice.
+**Mechanism.** Reads of the same icache line from different fetch slices in the same cycle become one bank access. The bank returns each slice the word it asked for. This differs from the dcache merge: the slices want different words of one line, not the same word. Controlled by `VX_CFG_ICACHE_READ_MERGE`. It acts only with the [fetch L0](#fetch-l0) off and more than one fetch slice: with the L0 the slices share one icache port, so no two fetches reach the icache in the same cycle.
 
-**Gain (rtlsim / SimX):**
+**Gain (rtlsim / SimX, fetch L0 off):**
 
 | Shape | sgemm | vecadd | conv3 | raycast |
 |---|---|---|---|---|

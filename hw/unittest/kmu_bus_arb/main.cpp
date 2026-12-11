@@ -12,8 +12,8 @@
 // limitations under the License.
 
 // VX_kmu_bus_arb's distribute side against its reference (the round-robin pick as a scan of the rotations), cycle by
-// cycle on random stimulus: random input beats (compute and fragment, multi-beat messages), random output readies
-// (from all-ready to sparse). Fails on the first mismatch; also requires every output to have been granted.
+// cycle on random stimulus: random input beats (compute and fragment, tail and not, multi-beat messages), random
+// output readies (from all-ready to sparse). Fails on the first mismatch; also requires every output to have been granted.
 
 #include "VVX_kmu_bus_arb_top.h"
 #include "verilated.h"
@@ -42,6 +42,7 @@ int main(int argc, char **argv) {
     t->in_valid = (rng() % 4) != 0;
     t->in_kind = (rng() % 4) == 0; // mostly compute (the round-robin path)
     t->in_eop = (rng() % 3) != 0;
+    t->in_tail = (rng() % 2) != 0;
     t->in_dest = rng();
     t->in_seed = (uint32_t)rng();
     auto *w = reinterpret_cast<uint8_t *>(&t->out_ready);

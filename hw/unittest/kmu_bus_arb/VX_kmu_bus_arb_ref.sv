@@ -32,8 +32,9 @@
 //   FRAGMENT — routed by `dest`, this level's digit (dest / DEST_DIV) % NUM_OUTPUTS.
 //              Fragment work is bin->core affine; load-balancing it would break
 //              same-pixel blend order.
-//   COMPUTE  — round-robin over the ready outputs, which is what the plain
-//              stream arbiter did before and what keeps CTAs spread across cores.
+//   COMPUTE  — round-robin over the ready outputs; while the input's `tail`
+//              was set in the last cycle, only over those with an empty skid
+//              whose consumer was ready in the last cycle with nothing presented.
 
 module VX_kmu_bus_arb_ref import VX_gpu_pkg::*; #(
     parameter NUM_INPUTS  = 1,
@@ -62,7 +63,7 @@ module VX_kmu_bus_arb_ref import VX_gpu_pkg::*; #(
         ("VX_kmu_bus_arb is single-stage (N->1 or 1->M); compose two for N->M"))
 
     // packed beat: {kind, eop, dest, data}
-    localparam PW    = 1 + 1 + KMU_DEST_W + KMU_DATAW;
+    localparam PW    = 1 + 1 + 1 + KMU_DEST_W + KMU_DATAW;
     localparam LOG_I = `CLOG2(NUM_INPUTS);
     localparam LOG_O = `CLOG2(NUM_OUTPUTS);
     localparam SEL_I = `UP(LOG_I);
@@ -70,8 +71,9 @@ module VX_kmu_bus_arb_ref import VX_gpu_pkg::*; #(
 
     // field offsets within a packed beat
     localparam PW_DEST = KMU_DATAW;
-    localparam PW_EOP  = KMU_DATAW + KMU_DEST_W;
-    localparam PW_KIND = KMU_DATAW + KMU_DEST_W + 1;
+    localparam PW_TAIL = KMU_DATAW + KMU_DEST_W;
+    localparam PW_EOP  = KMU_DATAW + KMU_DEST_W + 1;
+    localparam PW_KIND = KMU_DATAW + KMU_DEST_W + 2;
 
     wire [NUM_INPUTS-1:0]           bus_valid;
     wire [NUM_INPUTS-1:0][PW-1:0]   bus_data;
@@ -85,6 +87,7 @@ module VX_kmu_bus_arb_ref import VX_gpu_pkg::*; #(
         assign bus_valid[i] = bus_in_if[i].valid;
         assign bus_data[i]  = {bus_in_if[i].kind,
                                bus_in_if[i].eop,
+                               bus_in_if[i].tail,
                                bus_in_if[i].dest,
                                bus_in_if[i].data};
         assign bus_in_if[i].ready = bus_ready[i];
@@ -171,8 +174,31 @@ module VX_kmu_bus_arb_ref import VX_gpu_pkg::*; #(
 
         wire [SEL_O-1:0] dest_sel = SEL_O'((32'(m_data[PW_DEST +: KMU_DEST_W]) / DEST_DIV) % NUM_OUTPUTS);
 
-        // Round-robin over the ready outputs, starting at rr_ptr. Descending
-        // scan so the nearest ready output (smallest step from rr_ptr) is the
+        // A new compute message takes any ready output, and while the input's
+        // tail was set last cycle only one with an empty skid whose consumer was
+        // ready last cycle with nothing presented; a fragment or a locked
+        // message any ready output.
+        reg tail_prev;
+        always @(posedge clk) begin
+            tail_prev <= reset ? 1'b1 : m_data[PW_TAIL];
+        end
+        reg [NUM_OUTPUTS-1:0] idle_ready_r;
+        wire new_compute = ~lock_v && (m_data[PW_KIND] != KMU_KIND_FRAGMENT);
+        wire [NUM_OUTPUTS-1:0] can_take;
+        for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_take
+            assign can_take[o] = out_ready[o]
+                && (~new_compute || ~tail_prev || (~bus_out_if[o].valid && idle_ready_r[o]));
+            always @(posedge clk) begin
+                if (reset) begin
+                    idle_ready_r[o] <= 1'b0;
+                end else begin
+                    idle_ready_r[o] <= ~bus_out_if[o].valid && bus_out_if[o].ready;
+                end
+            end
+        end
+
+        // Round-robin over the outputs that can take it, starting at rr_ptr.
+        // Descending scan so the nearest one (smallest step from rr_ptr) is the
         // last assignment and therefore wins.
         reg [SEL_O-1:0] rr_sel;
         always @(*) begin
@@ -180,7 +206,7 @@ module VX_kmu_bus_arb_ref import VX_gpu_pkg::*; #(
             for (integer k = NUM_OUTPUTS - 1; k >= 0; --k) begin
                 automatic logic [SEL_O-1:0] idx =
                     SEL_O'((32'(rr_ptr) + k) % NUM_OUTPUTS);
-                if (out_ready[idx]) begin
+                if (can_take[idx]) begin
                     rr_sel = idx;
                 end
             end
@@ -191,10 +217,10 @@ module VX_kmu_bus_arb_ref import VX_gpu_pkg::*; #(
         wire [SEL_O-1:0] sel = lock_v ? lock_sel : sel_new;
 
         for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_sel
-            assign out_valid[o] = m_valid && (sel == SEL_O'(o));
+            assign out_valid[o] = m_valid && (sel == SEL_O'(o)) && (~new_compute || can_take[o]);
             assign out_data[o]  = m_data;
         end
-        assign m_ready = out_ready[sel];
+        assign m_ready = can_take[sel];
 
         wire m_fire = m_valid && m_ready;
         wire [SEL_O-1:0] rr_next = (sel == SEL_O'(NUM_OUTPUTS - 1)) ? '0 : (sel + SEL_O'(1));
@@ -245,6 +271,8 @@ module VX_kmu_bus_arb_ref import VX_gpu_pkg::*; #(
 
         assign bus_out_if[o].kind = buf_data[PW_KIND];
         assign bus_out_if[o].eop  = buf_data[PW_EOP];
+        assign bus_out_if[o].tail = (`TO_OUT_BUF_SIZE(OUT_BUF) != 0) ? (buf_data[PW_TAIL] || ~bus_out_if[o].valid)
+                                                                     : buf_data[PW_TAIL];
         assign bus_out_if[o].dest = buf_data[PW_DEST +: KMU_DEST_W];
         assign bus_out_if[o].data = buf_data[KMU_DATAW-1:0];
     end

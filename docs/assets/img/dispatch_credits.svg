@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 270" role="img" aria-label="The scoreboard issues an op only while its unit holds a dispatch credit. The ALU and FPU hold 8 credits over 4-entry queues, so up to 4 more of their ops are in the operand read. An ALU op that finds its queue full waits in the slice's one collector output register, and the slice's later LSU op waits behind it although the LSU queue has room. The unit returns a credit when it takes an op from its queue.">
+  <title>The scoreboard issues an op only while its unit holds a dispatch credit. The ALU and FPU hold 8 credits over 4-entry queues, so up to 4 more of their ops are in the operand read. An ALU op that finds its queue full waits in the slice's one collector output register, and the slice's later LSU op waits behind it although the LSU queue has room. The unit returns a credit when it takes an op from its queue.</title>
+  <defs><marker id="dcred_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker><marker id="dcred_g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f7a4d"/></marker><marker id="dcred_b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b3261e"/></marker></defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; fill: #1b2733; font-size: 11.5px; }
+    .dh { font-size: 13px; font-weight: bold; }
+    .dm { fill: #5a6772; font-size: 11px; }
+    .db { fill: #fbfcfd; stroke: #5a7184; stroke-width: 1.2; }
+    .dbad { fill: #fbe5e3; stroke: #b3261e; stroke-width: 1.2; }
+    .dgood { fill: #e3f3ea; stroke: #1f7a4d; stroke-width: 1.2; }
+    .didle { fill: #f3f5f8; stroke: #c9d1d9; stroke-width: 1.2; }
+    .dwait { fill: #fbe5e3; stroke: #b3261e; stroke-width: 1.2; stroke-dasharray: 4 3; }
+    .ln { stroke: #1b2733; stroke-width: 1.3; fill: none; }
+    .lb { stroke: #b3261e; stroke-width: 1.5; fill: none; }
+    .lg { stroke: #1f7a4d; stroke-width: 1.5; fill: none; }
+    .dash { stroke-dasharray: 4 3; }
+    text.db-t { fill: #b3261e; } text.g-t { fill: #1f7a4d; }
+  </style>
+  <rect width="720" height="270" fill="#ffffff"/>
+  <text x="360" y="20" class="dh" text-anchor="middle">One issue slice, 8 or more warps per slice: ALU and FPU credits 8, queues 4</text>
+
+  <rect x="20" y="60" width="140" height="104" class="db"/>
+  <text x="90" y="78" class="dh" text-anchor="middle">Scoreboard</text>
+  <text x="30" y="98">ALU: 8 credits</text>
+  <text x="30" y="115">FPU: 8 credits</text>
+  <text x="30" y="132">LSU, SFU, TCU:</text>
+  <text x="30" y="149">1 per queue entry</text>
+
+  <path d="M160,112 L208,112" class="ln" marker-end="url(#dcred_a)"/>
+  <text x="184" y="104" class="dm" text-anchor="middle">issue</text>
+  <text x="184" y="128" class="dm" text-anchor="middle">−1 credit</text>
+
+  <rect x="210" y="82" width="130" height="60" class="db"/>
+  <text x="275" y="104" class="dh" text-anchor="middle">Operand read</text>
+  <text x="275" y="122" text-anchor="middle">up to 4 ALU and 4 FPU</text>
+  <text x="275" y="136" text-anchor="middle">ops past their queues</text>
+
+  <path d="M340,112 L378,112" class="ln" marker-end="url(#dcred_a)"/>
+  <text x="359" y="104" class="dm" text-anchor="middle">op</text>
+
+  <rect x="380" y="82" width="130" height="60" class="dwait"/>
+  <text x="445" y="100" class="dh" text-anchor="middle">Collector output</text>
+  <text x="445" y="117" text-anchor="middle">1 register per slice</text>
+  <text x="445" y="134" class="db-t" text-anchor="middle">holds an ALU op</text>
+
+  <path d="M510,100 L568,52" class="lb" marker-end="url(#dcred_b)"/>
+  <text x="530" y="66" class="db-t" text-anchor="end">blocked</text>
+  <path d="M510,112 L568,97" class="ln dash" marker-end="url(#dcred_a)"/>
+  <path d="M510,124 L568,142" class="ln dash" marker-end="url(#dcred_a)"/>
+  <path d="M510,136 L568,187" class="ln dash" marker-end="url(#dcred_a)"/>
+
+  <rect x="570" y="38" width="130" height="28" class="dbad"/>
+  <text x="635" y="56" text-anchor="middle">ALU queue 4/4 full</text>
+  <rect x="570" y="83" width="130" height="28" class="didle"/>
+  <text x="635" y="101" text-anchor="middle">FPU queue</text>
+  <rect x="570" y="128" width="130" height="28" class="dgood"/>
+  <text x="635" y="146" text-anchor="middle">LSU queue 1/4</text>
+  <rect x="570" y="173" width="130" height="28" class="didle"/>
+  <text x="635" y="191" text-anchor="middle">SFU queue</text>
+
+  <text x="445" y="166" class="db-t" text-anchor="middle">The slice's next op (an LSU</text>
+  <text x="445" y="181" class="db-t" text-anchor="middle">load) waits behind it, though</text>
+  <text x="445" y="196" class="db-t" text-anchor="middle">the LSU queue has room.</text>
+
+  <path d="M635,201 L635,236 L90,236 L90,166" class="lg dash" marker-end="url(#dcred_g)"/>
+  <text x="362" y="254" class="g-t" text-anchor="middle">+1 credit when the unit takes an op from its queue</text>
+</svg>

@@ -655,11 +655,13 @@ public:
     return false;
   }
 
-  // True if any matching entry carries ordering weight for a later plain
-  // access: a write must merge before a younger same-line read responds, and
-  // an atomic needs its whole round-trip ordered. Pure-load chains carry no
-  // such constraint — a younger access may complete ahead of their drain.
-  bool has_ordered_reqs(uint32_t set_id, uint64_t addr_tag, uint32_t sector_id) const {
+  // True if the (set,tag,sector) chain holds an entry a younger access to the
+  // word at word_addr (its address >> W) must not overtake: a write to that
+  // word, or, for a write access, any access to it. A chained entry's replay
+  // touches only its own word, so disjoint words and read-after-read carry no
+  // order. A pending atomic orders the whole sector.
+  bool has_order_hazard(uint32_t set_id, uint64_t addr_tag, uint32_t sector_id,
+                        uint64_t word_addr, uint32_t word_shift, bool is_write) const {
     for (const auto &entry : entries_) {
       if (entry.bank_req.type == bank_req_t::None) {
         continue;
@@ -667,7 +669,10 @@ public:
       if (entry.set_id != set_id || entry.addr_tag != addr_tag || entry.sector_id != sector_id) {
         continue;
       }
-      if (entry.bank_req.write || memop_is_atomic(entry.bank_req.op)) {
+      if (memop_is_atomic(entry.bank_req.op)) {
+        return true;
+      }
+      if ((entry.bank_req.addr >> word_shift) == word_addr && (is_write || entry.bank_req.write)) {
         return true;
       }
     }
@@ -1009,7 +1014,9 @@ protected:
 
     // Fill-forward drain: complete the read-prefix of a fill's pending chain
     // directly (one per tick), leaving the input slot free for new requests.
-    // On response backpressure the head falls back to the replay path.
+    // When a pipe response takes the slot this tick, the head falls back to
+    // the replay path; on a full response queue it holds, which keeps replays
+    // and fills out but still admits new requests.
     bool fwd_consumed = false;
     if (fwd_active_ && !pipe_stall) {
         fwd_consumed = this->processForward();
@@ -1341,9 +1348,10 @@ private:
       // this request is still in the pipe. A chain that is merely DRAINING
       // (its fill already installed the line) does not capture new arrivals:
       // the line is resident, so they proceed through the pipe as ordinary
-      // hits, completing ahead of the drain. The exception is a draining
-      // chain that still carries a write or atomic — a younger access must
-      // not overtake those, so it joins the chain and drains in seq order.
+      // hits, completing ahead of the drain. The exception is a chained
+      // entry the access must not overtake (a same-word write, any same-word
+      // entry for a write, an atomic): it joins the chain and drains in seq
+      // order.
       // Write-through stores are exempt: their downstream write must be
       // emitted at the commit stage so same-line stores reach memory in
       // pipeline order (an at-admission emission could overtake an older
@@ -1357,8 +1365,24 @@ private:
         uint32_t chain_root = 0;
         if (mshr_.lookup(adm_set_id, adm_addr_tag, adm_sector, &chain_root)) {
           bool fill_pending = mshr_.has_pending_fill(adm_set_id, adm_addr_tag, adm_sector, -1);
-          bool must_order   = !fill_pending
-                           && mshr_.has_ordered_reqs(adm_set_id, adm_addr_tag, adm_sector);
+          // A draining chain captures what the array cannot complete ahead
+          // of it: a miss (a partial or vanished sector), which links into
+          // the chain like any miss to a pending line, or a hit to a word the
+          // chain orders.
+          // The chain's own fill, accepted but still in the pipe, counts as
+          // installed: its tags are written before a request behind it looks
+          // them up, so that request finds the line and hits.
+          bool must_order = false;
+          if (!fill_pending) {
+            const bool is_write = (core_req.op == MemOp::ST);
+            const auto &adm_set = sets_.at(adm_set_id);
+            int resident_id = adm_set.find_resident(adm_addr_tag);
+            const bool fill_in_pipe = this->pipeFillBusy(adm_set_id) && chain_set_ == adm_set_id && chain_tag_ == adm_addr_tag && chain_sector_ == adm_sector;
+            const bool hit_now = fill_in_pipe || ((resident_id != -1) && sector_hit(adm_set.lines.at(resident_id).sectors.at(adm_sector), !is_write));
+            must_order = !hit_now || mshr_.has_order_hazard(adm_set_id, adm_addr_tag, adm_sector,
+                                                            core_req.addr >> config_.W, config_.W,
+                                                            is_write || memop_is_atomic(core_req.op));
+          }
           if (fill_pending || must_order) {
             bank_req_t coalesced;
             coalesced.reset();
@@ -1621,8 +1645,11 @@ private:
       fwd_data_.reset();
       return false;
     }
-    if (crsp_sent_ || this->core_rsp_out.full()) {
-      return false; // the head falls back to the replay path this tick
+    if (crsp_sent_) {
+      return false; // falls back to the replay path this tick
+    }
+    if (this->core_rsp_out.full()) {
+      return true; // holds the replay slot until the queue drains
     }
     bank_req_t req;
     mshr_.dequeue(&req);
@@ -2078,17 +2105,16 @@ private:
                                  && set.lines.at(present_id).sectors.at(sector_id).valid;
 
       if (hit_id != -1) {
-        // Hit while a same-(set,tag,sector) chain still carries a write or
-        // atomic: proceeding would overtake accesses a younger request must
-        // stay ordered behind. Defer into the replay stream and let seq
-        // order decide. A pure-load chain imposes no such ordering — the
-        // line is resident, so the hit completes ahead of the drain.
+        // Hit while a same-(set,tag,sector) chain holds an entry it must not
+        // overtake (has_order_hazard): defer into the replay stream and let
+        // seq order decide. Disjoint words and read-after-read impose no
+        // order — the line is resident, so the hit completes ahead of the
+        // drain.
         // Write-through stores keep their immediate memory write +
         // response and defer only the line merge.
         uint32_t chain_root = 0;
-        if (mshr_.lookup(set_id, addr_tag, sector_id, &chain_root)
-         && (mshr_.has_ordered_reqs(set_id, addr_tag, sector_id)
-          || bank_req.write || memop_is_atomic(bank_req.op))) {
+        if (mshr_.lookup(set_id, addr_tag, sector_id, &chain_root) && (memop_is_atomic(bank_req.op) || mshr_.has_order_hazard(set_id, addr_tag, sector_id,
+                                                                                                                              bank_req.addr >> config_.W, config_.W, bank_req.write))) {
           if (bank_req.write && !config_.write_back) {
             if (!this->emitWritethrough(set_id, addr_tag, sector_id,
                                         bank_req.addr, bank_req.hart_id, bank_req.uuid,

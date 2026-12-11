@@ -149,13 +149,13 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // Core-side (virtual under VM) and cache-side (physical) icache buses. The
     // socket iMMU translates between them; without VM they pass straight through.
     VX_mem_bus_if #(
-        .DATA_SIZE (ICACHE_WORD_SIZE),
-        .TAG_WIDTH (ICACHE_TAG_WIDTH)
+        .DATA_SIZE (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_L1_TAG_WIDTH)
     ) per_core_icache_bus_if[`VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS]();
 
     VX_mem_bus_if #(
-        .DATA_SIZE (ICACHE_WORD_SIZE),
-        .TAG_WIDTH (ICACHE_TAG_WIDTH)
+        .DATA_SIZE (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_L1_TAG_WIDTH)
     ) icache_phys_bus_if[`VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS]();
 
     VX_mem_bus_if #(
@@ -175,7 +175,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .LINE_SIZE      (ICACHE_LINE_SIZE),
         .NUM_BANKS      (ICACHE_NUM_BANKS),
         .NUM_WAYS       (`VX_CFG_ICACHE_NUM_WAYS),
-        .WORD_SIZE      (ICACHE_WORD_SIZE),
+        .WORD_SIZE      (ICACHE_L1_WORD_SIZE),
         .NUM_REQS       (ICACHE_NUM_REQS),
         .MEM_PORTS      (1),
         .CRSQ_SIZE      (`VX_CFG_ICACHE_CRSQ_SIZE),
@@ -183,7 +183,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .MRSQ_SIZE      (`VX_CFG_ICACHE_MRSQ_SIZE),
         .MREQ_SIZE      (`VX_CFG_ICACHE_MREQ_SIZE),
         .LATENCY        (`VX_CFG_ICACHE_LATENCY),
-        .TAG_WIDTH      (ICACHE_TAG_WIDTH),
+        .TAG_WIDTH      (ICACHE_L1_TAG_WIDTH),
         .WRITE_ENABLE   (0),
         .REPL_POLICY    (`VX_CFG_ICACHE_REPL_POLICY),
         .NC_ENABLE      (0),
@@ -382,8 +382,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .NUM_REQS    (`VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS),
         .TLB_SIZE    (`VX_CFG_ITLB_SIZE),
         .EXEC_SIDE   (1),
-        .DATA_SIZE   (ICACHE_WORD_SIZE),
-        .TAG_WIDTH   (ICACHE_TAG_WIDTH)
+        .DATA_SIZE   (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH   (ICACHE_L1_TAG_WIDTH)
     ) immu (
         .clk         (clk),
         .reset       (reset),

@@ -40,6 +40,10 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     , wid_to_slot_(num_warps_, num_warps_) // num_warps_ = invalid/unassigned
     , tail_slot_(0)
     , win_k_(0)
+    , idle_usable_(VX_CFG_NUM_WARPS)
+    , admitted_(false)
+    , idle_ready_(true)
+    , idle_ready_sent_(true)
     , has_cta_(false)
     , cta_done_(false)
     , cur_slot_(0)
@@ -78,13 +82,18 @@ void CtaDispatcher::on_reset() {
   }
   payload_wait_ = false;
   payload_free_at_ = 0;
+  // Idle with every slot free, as the KMU assumes after its own reset.
+  admitted_ = false;
+  idle_ready_ = true;
+  idle_ready_sent_ = true;
   // slice_rr_ and the cluster window pointer are device state: a device reset
   // clears them, as the RTL reset clears its tail and window registers, and a
   // launch keeps them.
   if (!SimPlatform::instance().launch_resetting()) {
     tail_slot_ = 0;
-    win_k_     = 0;
-    slice_rr_  = 0;
+    win_k_ = 0;
+    slice_rr_ = 0;
+    idle_usable_ = num_warps_;
   }
   // The cached block shape is device state, like warp_init_lanes_.
   // warp_init_lanes_ and cur_ctx_id_ are excluded:
@@ -120,6 +129,25 @@ uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
 }
 
 uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_warp_record_t* recs) {
+  admitted_ = false;
+  uint32_t count = this->launch(active_warps, wids, recs);
+  if (admitted_ || idle_ready_ != idle_ready_sent_) {
+    credit_out.send(kmu_credit_t{admitted_, idle_ready_}, 0);
+    idle_ready_sent_ = idle_ready_;
+  }
+  return count;
+}
+
+bool CtaDispatcher::idle_slot_free() const {
+  for (uint32_t i = 0; i < idle_usable_; ++i) {
+    if (slot_rem_warps_[i] == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta_warp_record_t *recs) {
   // A retirement is registered, reads its slot's count from the table and
   // writes it back: it updates the slot in its fourth cycle, and the write
   // holds admission off for that cycle.
@@ -135,6 +163,10 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     retire_write |= (retiring_[i].second == now);
     retiring_.erase(retiring_.begin() + i);
   }
+
+  // The ready the launch routers sample while no launch is presented: a CTA
+  // alone in its cluster would be admitted now.
+  idle_ready_ = !cta_done_ && !has_cta_ && !retire_write && now >= payload_free_at_ && bus_in.empty() && this->idle_slot_free();
 
   if (cta_done_) {
     cta_done_ = false;
@@ -223,7 +255,8 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     cta_ = next;
     bus_in.pop();
     // the lane's buffer offers the freed entry to the KMU next cycle
-    credit_out.send(1, 0);
+    admitted_ = true;
+    idle_usable_ = max_slots;
 
     cta_size_       = (cta_.block_size + num_threads_ - 1) / num_threads_;
     rank_           = 0;

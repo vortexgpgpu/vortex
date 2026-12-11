@@ -36,12 +36,12 @@
   <text x="42" y="114" class="tb"><tspan class="num">①</tspan> prepare sources</text>
   <text x="52" y="136" class="ts">Vortex tree as native flows;</text>
   <text x="52" y="152" class="ts">ram_fold.py; check_ip_contracts.py;</text>
-  <text x="52" y="168" class="ts">foldsim-lift (FOLDSIM_LIFT)</text>
+  <text x="52" y="168" class="ts">foldsim-lift --discover</text>
 
   <rect x="336" y="90" width="270" height="110" rx="6" class="unit"/>
   <text x="338" y="114" class="tb"><tspan class="num">②</tspan> compile</text>
   <text x="348" y="136" class="ts">foldsim driver on foldsim_target:</text>
-  <text x="348" y="152" class="ts">FOLDSIM_CLASSES, FOLDSIM_FLAGS</text>
+  <text x="348" y="152" class="ts">discovered classes, FOLDSIM_FLAGS</text>
   <text x="348" y="168" class="ts">→ foldsim_sim.sv, .json, .vh</text>
 
   <rect x="632" y="90" width="270" height="110" rx="6" class="unit"/>

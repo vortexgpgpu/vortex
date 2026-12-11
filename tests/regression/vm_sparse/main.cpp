@@ -491,6 +491,47 @@ int main() {
               << std::endl;
   }
 
+  // Phase 9: code at the end of a mapped page whose next page is not mapped.
+  // The fetch of that code must not reach the next page: an instruction fetch
+  // there is torn down without an answer, so a prefetch of the next line that
+  // waited for one would hang every later fetch to its cache set, such as the
+  // head of the page (one thread calls the tail function, then the head).
+  // Sparse pages are not executable, so the code page is a buffer reserved at
+  // the first page of a released two-page buffer's addresses.
+  {
+    vx_buffer_h span = nullptr;
+    uint64_t code_va = 0;
+    RT_CHECK(vx_buffer_create(device, 2 * PAGE_SIZE, VX_MEM_READ_WRITE, &span));
+    RT_CHECK(vx_buffer_address(span, &code_va));
+    RT_CHECK(vx_buffer_release(span));
+    vx_buffer_h code_buffer = nullptr;
+    RT_CHECK(vx_buffer_reserve(device, code_va, PAGE_SIZE, VX_MEM_READ_WRITE, &code_buffer));
+    std::vector<uint32_t> code(WORDS_PER_PAGE, 0x00000013u); // nop
+    code[0] = 0x00250513u;                                   // head: addi a0, a0, 2
+    code[1] = 0x00008067u;                                   //       ret
+    code[WORDS_PER_PAGE - 2] = 0x00150513u;                  // tail: addi a0, a0, 1
+    code[WORDS_PER_PAGE - 1] = 0x00008067u;                  //       ret
+    write_buffer(code_buffer, code);
+    kernel_arg_t arg = {};
+    arg.code_addr = code_va;
+    RT_CHECK(vx_buffer_address(read_buffer, &arg.read_addr));
+    arg.tag = 0x900u;
+    vx_launch_info_t li = {};
+    li.struct_size = sizeof(li);
+    li.kernel = kernel;
+    li.args_host = &arg;
+    li.args_size = sizeof(arg);
+    li.ndim = 1;
+    li.grid_dim[0] = 1;
+    li.block_dim[0] = 1;
+    vx_event_h ev = nullptr;
+    RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &ev));
+    wait(ev);
+    expect("calls into a page before an unmapped one", 0, arg.tag + 3, read_buffer_words(read_buffer, 1)[0]);
+    RT_CHECK(vx_buffer_release(code_buffer));
+    std::cout << "phase 9 (code before an unmapped page): " << (errors ? "errors" : "ok") << std::endl;
+  }
+
   cleanup();
 
   if (errors != 0) {
