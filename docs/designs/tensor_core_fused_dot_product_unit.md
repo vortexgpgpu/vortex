@@ -526,7 +526,7 @@ Elaboration checks: the configured latency against the stage sum, the
 
 | test ([`ci/testcases/unittest.yaml`](../../ci/testcases/unittest.yaml)) | covers |
 |---|---|
-| `hw-tcu` | the FEDP alone per format: `TFR` against `TfrFedp` (1 ULP tolerance), with an `underflow` class of results near fp32's subnormal range, at latencies 4–8, and integers against an exact reference; `DPI` and a `BHF` bf8 case against discrete references |
+| `hw-tcu` | the FEDP alone per format: `TFR` against `TfrFedp` (1 ULP tolerance), with an `underflow` class of results near fp32's subnormal range, at latencies 4–8 and, bit for bit, under `RTZ` with the `h100` windows, and integers against an exact reference; `DPI` and a `BHF` bf8 case against discrete references |
 | `hw-tcu-dsp` | the same `TFR` cases with `USE_DSP = 1` |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit for bit against `TfrFedp`; and the fp8 and MX formats on the FEDP bit for bit, with directed zero products, extreme and NaN scales, and every UE4M3 scale checked against its exact value |
 | `tensor*` ([`ci/testcases/`](../../ci/testcases/)) | kernels on SimX and RTL with `TFR` or `DPI`; `model_parity-lnsf4` holds SimX and RTL cycles together for lnsf4 |
