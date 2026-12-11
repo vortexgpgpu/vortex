@@ -321,7 +321,8 @@ tests:
   args: -n128
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4
 # The a100 profile's front end on one core: 64 warps on four issue and four
-# fetch slices, 8 dispatch credits on a 4-entry dispatch queue,
+# fetch slices, each with a fetch L0 (two ibuffer entries per warp, one icache
+# bank), 8 dispatch credits on a 4-entry dispatch queue,
 # and 16-lane ALU, FPU and LSU units under 32-thread warps (each op two packets,
 # the lane dispatcher taking both back to back). Eight 64x64 CTAs of 8 warps
 # fill the core. The cp.async extension is built in but unused, so every LMEM
@@ -332,7 +333,7 @@ tests:
   app: sgemm_simtq
   args: -m128 -n256 -k64
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=64 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_FPU_LANES=16 -DVX_CFG_NUM_LSU_LANES=16
-    -DVX_CFG_FPU_QUEUE_SIZE=16 -DVX_CFG_DISPATCH_CREDITS=8 -DVX_CFG_EXT_CPA_ENABLE -DVX_CFG_LMEM_LOG_SIZE=17 -DBM=64 -DBN=64 -DIM=1 -DIN=1
+    -DVX_CFG_FPU_QUEUE_SIZE=16 -DVX_CFG_ICACHE_L0_ENABLE -DVX_CFG_DISPATCH_CREDITS=8 -DVX_CFG_EXT_CPA_ENABLE -DVX_CFG_LMEM_LOG_SIZE=17 -DBM=64 -DBN=64 -DIM=1 -DIN=1
 # cp.async: the generated multistage main loop (CUTLASS MmaMultistage) fills
 # its shared-memory stages by 4-byte cp.async copies, which share the LMEM
 # port with the fragment loads (vx_flw.q), and waits on their groups. The

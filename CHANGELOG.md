@@ -122,7 +122,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Logic-depth gate in CI (`logic_gate`).** Beacon ([orcaslab/beacon](https://github.com/orcaslab/beacon);
   `toolchain_install.sh --beacon`) checks every DUT's deepest path and area against baselines in minutes, beside `perf_gate`.
   *Why:* a Fmax regression is named on the change that causes it, not by the nightly FPGA gate.
-- **Fetch L0 instruction cache (`VX_CFG_ICACHE_L0_ENABLE`, off by default).** Each fetch slice keeps 32 icache lines,
+- **Fetch L0 instruction cache (`VX_CFG_ICACHE_L0_ENABLE`, off by default; on in the a100 and h100 profiles).** Each fetch slice keeps 32 icache lines,
   direct-mapped in an SRAM and filled one quarter-line beat at a time, behind a two-entry registered output buffer; a warp keeps
   receiving its next instructions (a run, up to 16) without going back through the scheduler, and each slice prefetches the next
   line. The slices share one icache port, and with the L0 the icache has one bank and the ibuffer two entries per warp. SimX
