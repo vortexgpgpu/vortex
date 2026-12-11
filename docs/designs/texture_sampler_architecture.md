@@ -303,7 +303,9 @@ lanes per cycle (default 4, one quad), so a pass occupies it
    two levels by the lod weight (truncated, as the software sampler does), or
    takes their min/max.
 
-SimX times this path at 14 cycles (`kNarrowSamplerLatency`,
+A lane group leaves this path 11 cycles after it enters: the stage-A register,
+the compare stage's register and the three lerps of 3 registers each (U, V,
+level). SimX times it the same (`kNarrowSamplerLatency`,
 [`tex_core.cpp`](../../sim/simx/tex/tex_core.cpp)).
 
 **⑦b Wide path** ([`VX_tex_wide.sv`](../../hw/rtl/tex/VX_tex_wide.sv), TEX_FMT):
@@ -427,7 +429,7 @@ The single-level datapath run twice per mip-linear sample is a decision of
 
 | where | technique | cost |
 |---|---|---|
-| ⑥ decoder, ⑦b wide filter | `VX_CFG_TEX_DEC_STAGES` = 7 and `VX_CFG_TEX_WIDE_STAGES` = 10 registers: every path at most 32 Beacon levels for ASAP7 at 1 GHz; at 3 and 7 stages the BC6H and BC7 decoders and the wide filter's steps are 44–61 levels deep | latency: decode `1 + DEC_STAGES`, wide filter `3 + WIDE_STAGES` cycles |
+| ⑥ decoder, ⑦b wide filter | `VX_CFG_TEX_DEC_STAGES` = 7 and `VX_CFG_TEX_WIDE_STAGES` = 10 registers: every path at most 32 Beacon levels for ASAP7 at 1 GHz; at 3 and 7 stages the BC6H and BC7 decoders and the wide filter's steps are 44–61 levels deep | latency: decode `1 + DEC_STAGES`, wide filter `2 + WIDE_STAGES` cycles after a pass's last lane group |
 | ⑤ duplicate test | compares the pre-adder operands (offset and level base), not the full address | none |
 | ⑦a hold RAM | read address issued a cycle ahead; a bypass register covers a read right behind its write | none |
 | FPGA only | `VX_CFG_TEX_XCUTS` register cuts for U55C 300 MHz (table below) | up to 1 cycle per cut |
@@ -458,10 +460,15 @@ cycle; a mip-linear sample is 2 passes. Read dropping
 `FILTER_LANES` = 4 lanes per cycle, so the tcache, not the filter, bounds a
 bilinear pass at 1 or 2 banks.
 
-**Latency** (design values, SimX timing model): decode `1 + TEX_DEC_STAGES`
-cycles (TEX_FMT), 8-bit filter 14 cycles, wide filter `3 + TEX_WIDE_STAGES`,
-plus the tcache. The state store adds 1 cycle per request, a fill per
-descriptor miss and a 4-cycle refresh per stage after a state write.
+**Latency** (the RTL's registers; SimX times each stage the same): the SFU's
+request buffer 2 cycles (`VX_tex_unit`), the pipe register 1, the address stage
+6 (`VX_tex_addr`), the memory scheduler 2 and the tcache port's register 1, then
+the tcache (a hit returns 4 cycles after its read enters it), decode
+`1 + TEX_DEC_STAGES` (TEX_FMT), the scheduler's response registers 2, the 8-bit
+filter 11 plus one per further lane group, or the wide filter
+`2 + TEX_WIDE_STAGES` after a pass's last lane group, and the response buffer 2.
+The state store adds 1 cycle per request, a fill per descriptor miss and a
+4-cycle refresh per stage after a state write.
 
 | scaling axis | knob |
 |---|---|
