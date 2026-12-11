@@ -39,9 +39,9 @@ unit, and their multipliers and adders are most of its area.
 |---|---|
 | lane | 16 bits of one input word; `2N` lanes per operation. A lane carries one fp16/bf16 element, two 8-bit or four 4-bit elements; tf32 uses the even lanes only |
 | term | one addend of the final sum: one per lane, plus C, so `2N + 1` terms |
-| window `W` | 25: the significand width each term is aligned into below the largest exponent |
-| sticky bit | the OR of every set bit shifted out of the window; one per operation |
-| `ACC_SIG_W` | the adder width, `W + 2 + clog2(2N + 1)`: 31 bits at `N = 4` |
+| window | 2 integer bits and `A` fraction bits below the largest exponent, into which each term is aligned. `A` is `TCU_ALIGN_BITS_{TF32,FP16,FP8}` per format class, 24 by default (the multipliers' `W − 1`, `W` = 25); `A_MAX`, the largest, sizes the datapath |
+| sticky bit | the OR of every set bit shifted out of the window; one per operation, `RNE` only |
+| `ACC_SIG_W` | the adder width, `A_MAX + 3 + clog2(2N + 1)`: 31 bits at `N = 4` and `A_MAX = 24` |
 | scale slot | `SF` groups of lanes that share one block scale of A and one of B (MX formats) |
 
 **`TFR` rounds once.** It multiplies exactly, aligns every product and C to
@@ -86,7 +86,7 @@ backend has the same ports except `vld_mask` (`TFR` only) and `sf_a`/`sf_b`
 | `vld_mask` | `8N` | one valid bit per 4-bit element slot; 0 drops the term |
 | `d_val` | 32 | the result, `LATENCY` cycles later |
 | `enable` | 1 | advances the pipeline; the grid ties it high |
-| `W` | parameter, 25 | window width |
+| `W` | parameter, 25 | multiplier significand width; a window wider than `W − 1` fraction bits pads zeros below it |
 | `LANE_MASK` | parameter, 0 | 1 holds a masked lane's pipeline registers (§3.4) |
 
 The FEDP accepts one operation per cycle and never stalls.
@@ -102,14 +102,16 @@ For float formats `TFR` computes:
 2. **Narrow formats pre-add in the lane** (§3.2): fp8 pairs in a 24-bit field
    under the larger product, bits below it dropped without a sticky bit;
    fp4 groups exactly as integers.
-3. **Alignment truncates per term.** Each of the `2N + 1` terms keeps the top
-   `W + 1 = 26` bits below the largest exponent; what shifts out sets the
-   sticky bit (alignment figure, §3.4).
+3. **Alignment truncates per term.** Each of the `2N + 1` terms keeps its
+   format's window, 2 integer and `A` fraction bits (26 bits at `A = 24`),
+   below the largest exponent. Under `RNE` what shifts out sets the sticky
+   bit; under `RTZ` it is dropped (alignment figure, §3.4).
 4. **The sum is exact** over the kept bits, in `ACC_SIG_W` bits.
-5. **One rounding**, round to nearest even, to fp32. The rounding mode is
-   fixed.
-6. **Range:** an exponent above fp32's normal range gives ±Inf; one below it
-   gives ±0 (no subnormal results). An exact zero sum is +0.
+5. **One rounding** to fp32, in the build's `TCU_ROUND_MODE`: `RNE`
+   (default), or `RTZ`, NVIDIA's truncation (no sticky bit, no round-up).
+6. **Range:** an exponent above fp32's normal range gives ±Inf under `RNE`
+   and ±`FLT_MAX` under `RTZ`; one below it gives an fp32 subnormal, rounded
+   in the same mode. An exact zero sum is +0.
 7. **Exceptions** (§3.6): NaN if any input is NaN, any product is Inf × 0,
    +Inf and −Inf meet, or an MX scale is NaN; otherwise ±Inf if any product
    or C is infinite. NaN is the canonical `0x7FC00000`.
@@ -236,12 +238,15 @@ that keeps shared fields and per-lane fields in separate registers.
 
 [`VX_tcu_tfr_align.sv`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_align.sv), per term:
 
-1. Shift distance `max_exp − exponent`; a distance of 26 or more empties the
-   term.
-2. Shift the significand right into a `W + 1 = 26`-bit magnitude.
+1. Shift distance `max_exp − exponent`; a distance of `A_MAX + 2` (26) or
+   more empties the term.
+2. Shift the significand right into an `A_MAX + 2`-bit magnitude, then clear
+   the low `A_MAX − A` bits of a format whose window is narrower
+   (`keep_mask`). MX, fp4 and integer formats keep the full window.
 3. Sticky: a set bit shifted out exactly when the distance exceeds the
    magnitude's trailing-zero count, which is known before the shift, so the
-   sticky bit resolves in parallel with it.
+   sticky bit resolves in parallel with it. The bits `keep_mask` clears join
+   it. Under `RTZ` there is no sticky bit.
 4. Form the adder operand in `ACC_SIG_W` bits: masked to 0 if the lane is
    invalid, ones'-complemented if the term is negative (its `+1` is counted in
    `fp_negs`), or for integers the sign-extended lane value, unshifted.
@@ -266,8 +271,8 @@ the operand an earlier product left there; the grid builds the FEDP with
 resolves the sum in sign-magnitude form with two adders in parallel: one adds
 sum and carry; the other adds them with an all-ones row folded in and inverts,
 giving `−(sum + carry)` without an increment. The sign of the first picks the
-magnitude. `ACC_SIG_W = W + 2 + clog2(2N + 1)` holds `2N + 1` terms of 26 bits
-and a sign without overflow:
+magnitude. `ACC_SIG_W = A_MAX + 3 + clog2(2N + 1)` holds `2N + 1` terms of
+`A_MAX + 2` bits and a sign without overflow (at the default `A_MAX = 24`):
 
 | `N` (words) | 1 | 2 | 4 | 8 |
 |---|---|---|---|---|
@@ -280,17 +285,27 @@ carry-save tree and the adders.
 
 [`VX_tcu_tfr_norm_round.sv`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_norm_round.sv):
 
-1. Count leading zeros on the exact magnitude and shift left; the leading one
-   always lands on the top bit (a simulation assertion checks it).
-2. Exponent `max_exp − (lzc + 128)`, computed beside the shift, and that
-   value plus one for a rounding carry.
-3. Take 24 significand bits, a guard bit, a round bit, and a sticky bit (the
-   remaining bits OR the accumulated sticky).
-4. Round to nearest even as a select between the significand and its
-   increment; a carry out picks the `+1` exponent. Overflow and underflow
-   checks run on both exponents beside the rounding, and the carry selects.
-5. Override: NaN, then ±Inf from ③, then zero or underflow (±0), then
-   overflow (±Inf), else the packed fp32.
+1. Count leading zeros on the exact magnitude, ORed with the subnormal
+   marker (step 2), and shift left; the leading one lands on the top bit
+   unless the result is subnormal (a simulation assertion checks it).
+2. Subnormal placement: a result whose exponent would be 0 or less is placed
+   at exponent 1, a net shift of `max_exp − 129` that depends on the largest
+   exponent alone. ⑤ forms it beside the sum and registers it: a marker bit at
+   that position caps the leading-zero count, or, when the shift is negative,
+   a right-shift amount whose lost bits join the sticky bit. ⑥ only selects
+   the left or the right shift.
+3. Exponent `max_exp − (lzc + 128)`, computed beside the shift, and that
+   value plus one for a rounding carry. `lzc < 128`, so the `+ 128` is an OR.
+4. Take 24 significand bits, a guard bit and a sticky bit (the remaining
+   bits OR the accumulated sticky).
+5. Round as a select between the significand and its increment: `RNE` rounds
+   up on guard and (sticky or LSB), `RTZ` never rounds up. A carry out picks
+   the `+1` exponent; a subnormal that rounds into bit 23 becomes the
+   smallest normal. Overflow checks run on both exponents beside the
+   rounding, and the carry selects.
+6. Override: NaN, then ±Inf from ③, then a zero sum (±0), then overflow
+   (±Inf under `RNE`, ±`FLT_MAX` under `RTZ`), else the packed fp32,
+   subnormals included.
 
 For integer formats (`TCU_TFR_INT_ENABLE`, set by `TCU_INT8_ENABLE` or
 `TCU_INT4_ENABLE`) the stage turns the sign-magnitude sum back into two's
@@ -468,12 +483,12 @@ doc does.
 ## 5. What are its limits?
 
 - fp32 (format id 0) is not an input format of any backend.
-- Round to nearest even only; no subnormal results; an exact zero sum is +0
-  whatever the signs of its terms.
+- One rounding mode per build (`TCU_ROUND_MODE`), not per instruction; an
+  exact zero sum is +0 whatever the signs of its terms.
 - Not correctly rounded (§2.2).
-- `N ≤ 8` words: `ACC_SIG_W` must stay within 27–32 bits, because ⑥ encodes
-  its exponent correction as `{1, 00, lzc}`, which yields the +128 bias only
-  while `clog2(ACC_SIG_W) = 5`. A static assertion rejects wider builds.
+- `TCU_ALIGN_BITS_MAX` from 24 to 48, the range of the 64-bit `TfrFedp`
+  model, and `ACC_SIG_W` up to 128 bits, the exponent bias ⑥ ORs in; static
+  assertions in the RTL and SimX reject other builds.
 - `VX_CFG_TCU_LATENCY` from 4 to 8; the multiply stage keeps `pipe_mul` one
   register deep, because the lane-masked register aligns only at depth 1.
 - fp4 exists only as mxfp4, nvfp4 and lnsf4 (`TCU_FP4_ENABLE` takes effect
@@ -503,13 +518,15 @@ doc does.
 | `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | 5 | fraction bits of the lnsf4 antilog table (2..8) |
 | `VX_CFG_TCU_DSM_ENABLE` | false | `vld_mask` from the zero-operand mask |
 | `VX_CFG_TCU_FEDP2K` | false | `N = 2 × TC_K` for dense WGMMA |
+| `VX_CFG_TCU_ROUND_MODE` | `RNE` | final rounding, `RNE` or `RTZ` (§2.2) |
+| `VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}` | 24 | window fraction bits per format class (§3.4); their maximum, at least 24, sizes ④ to ⑥ |
 
-Elaboration checks: the configured latency against the stage sum, and the
-`ACC_SIG_W` range. Simulation check: the normalized leading one in ⑥.
+Elaboration checks: the configured latency against the stage sum, the
+`ACC_SIG_W` range and the per-format window bits. Simulation check: the normalized leading one in ⑥.
 
 | test ([`ci/testcases/unittest.yaml`](../../ci/testcases/unittest.yaml)) | covers |
 |---|---|
-| `hw-tcu` | the FEDP alone per format: `TFR` against `TfrFedp` (1 ULP tolerance), at latencies 4–8, and integers against an exact reference; `DPI` and a `BHF` bf8 case against discrete references |
+| `hw-tcu` | the FEDP alone per format: `TFR` against `TfrFedp` (1 ULP tolerance), with an `underflow` class of results near fp32's subnormal range, at latencies 4–8, and integers against an exact reference; `DPI` and a `BHF` bf8 case against discrete references |
 | `hw-tcu-dsp` | the same `TFR` cases with `USE_DSP = 1` |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit for bit against `TfrFedp`; and the fp8 and MX formats on the FEDP bit for bit, with directed zero products, extreme and NaN scales, and every UE4M3 scale checked against its exact value |
 | `tensor*` ([`ci/testcases/`](../../ci/testcases/)) | kernels on SimX and RTL with `TFR` or `DPI`; `model_parity-lnsf4` holds SimX and RTL cycles together for lnsf4 |
@@ -522,14 +539,14 @@ SimX selects the FEDP model at compile time from `VX_CFG_TCU_TYPE_TFR`
 
 | inputs, output | under `TFR` | otherwise |
 |---|---|---|
-| tf32, fp16, bf16, fp8, bf8 → fp32 | `TfrFedp(exp_bits, sig_bits)` | fp32 multiply-adds per word, word sums in order, C last (the `DPI` order) |
+| tf32, fp16, bf16, fp8, bf8 → fp32 | `TfrFedp` with the build's rounding mode, window and per-format window bits | fp32 multiply-adds per word, word sums in order, C last (the `DPI` order) |
 | MX → fp32 | `TfrFedp` with one scale byte per lane (taken at the lane's first element), the build's slot count and, for lnsf4, the antilog width | per element: decode with scale (lnsf4: exact 2^(e/8)), multiply-add |
 | integer → int32 | exact integer accumulation | the same |
 
 SimX models timing only as `FEDP latency + 1`; the stages are not modelled.
-`TfrFedp` also takes a rounding mode, a renormalize option and a no-window
-option that the RTL does not have; SimX uses the defaults (round to nearest
-even, window on). Built with `FEDP_RTL_WATCH`, it prints each stage's values
+`TfrFedp` also takes the directed rounding modes, a renormalize option and
+a no-window option that the RTL does not have; SimX passes the build's
+`TCU_ROUND_MODE` and keeps the window on. Built with `FEDP_RTL_WATCH`, it prints each stage's values
 for comparison with the RTL's `DBG_TRACE_TCU` stage traces, to locate a
 mismatch to one stage.
 
