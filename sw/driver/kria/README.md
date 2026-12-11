@@ -10,7 +10,7 @@ domain the driver owns, where the IOVA is the device address:
 
 | UAPI (`vortex_kria_uapi.h`) | what the driver does |
 |---|---|
-| `VXK_IOC_INFO` | version, `VXK_INFO_IOMMU`, size of the register window |
+| `VXK_IOC_INFO` | version, `VXK_INFO_IOMMU`, size of the register window, the kernel clock (the AFU node's `clock-frequency`, which the image's build writes from `KERNEL_FREQ`; the runtime reports it as `VX_CAPS_CLOCK_RATE`) |
 | `mmap` offset 0 | the AFU register window, uncached (AFU control at 0x0000, CP regfile at 0x1000) |
 | `VXK_IOC_MAP` / `UNMAP` | backs a page-aligned device range in [0, 4 GiB) with zeroed pages (2 MiB chunks where possible, cleaned from the CPU caches), mapped read/write; unmap by the base a map used |
 | `VXK_IOC_HOST_ALLOC` / `FREE` | host memory at IOVAs in [4 GiB, 5 GiB), non-cacheable for the CPU and the device, mmap'able at the returned offset (the IOVA) |

@@ -24,11 +24,12 @@
 # usage: package_app.sh --xsa <xsa> --app <name> --out <dir> --afu-dtsi <dtsi>
 #                       [--shell-type XRT_FLAT|PL_FLAT] [--work <dir>]
 #                       [--afu-module <module>] [--afu-irqs <irq,...>]
-#                       [--define <NAME>]...
+#                       [--define <NAME>[=<VALUE>]]...
 # --afu-module/--afu-irqs: the AFU's module and interrupt outputs, if not the
 # Vortex AFU's (vortex_afu; interrupt,disp_interrupt). An empty --afu-irqs: none.
 # --define: a macro for the C preprocessor, which the AFU fragment goes through
-# first (e.g. VORTEX_KRIA_DISPLAY for the Vortex AFU with its display engine).
+# first (e.g. VORTEX_KRIA_DISPLAY for the Vortex AFU with its display engine,
+# VORTEX_KRIA_CLOCK_HZ=<Hz> for its kernel clock).
 
 set -eo pipefail
 

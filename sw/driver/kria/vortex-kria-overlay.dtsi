@@ -8,6 +8,8 @@
 // for an image with the display engine (VX_CFG_DISPLAY_ENABLE), adds the
 // display's interrupt, scanout port, QoS and DisplayPort link. Without it the
 // AFU is compute-only and the overlay leaves the DisplayPort alone.
+// VORTEX_KRIA_CLOCK_HZ is the kernel clock the image was built and timed for
+// (KERNEL_FREQ); the driver reports it to the runtime (VX_CAPS_CLOCK_RATE).
 //
 // Requirements on the boot device tree, which an overlay cannot meet
 // (README.md, "Boot device tree"):
@@ -36,6 +38,11 @@
 		// HPM0_FPD window of the AFU register file (AFU control at 0x0000,
 		// CP regfile at 0x1000).
 		reg = <0x0 0xa0000000 0x0 0x10000>;
+#ifdef VORTEX_KRIA_CLOCK_HZ
+		// The kernel clock (ap_clk): the Clocking Wizard's output, which
+		// the PL clocks of this overlay feed.
+		clock-frequency = <VORTEX_KRIA_CLOCK_HZ>;
+#endif
 		// pl_ps_irq0[1:0] = {display, CP}. SPI 89: the CP raises a pulse
 		// per retired command (held 32 cycles, nearby ones coalesced),
 		// rising edge. SPI 90: the display's vblank, a level, high.

@@ -68,6 +68,7 @@ struct vxk_dev {
 	int                  id;
 	phys_addr_t          regs_phys;
 	resource_size_t      regs_size;
+	u32                  clock_hz;
 	void __iomem        *regs;
 	struct iommu_domain *domain;
 	struct gen_pool     *host_iova;
@@ -399,6 +400,7 @@ static long vxk_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			.version   = VXK_UAPI_VERSION,
 			.flags     = VXK_INFO_IOMMU | VXK_INFO_DEV_MMAP,
 			.regs_size = f->vdev->regs_size,
+			.clock_hz  = f->vdev->clock_hz,
 		};
 		return copy_to_user(uarg, &info, sizeof(info)) ? -EFAULT : 0;
 	}
@@ -635,6 +637,12 @@ static int vxk_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 
+	// The kernel clock the image was built for; the PL clocks are set by the
+	// overlay, so the AFU node carries their result. Optional: 0 = unknown.
+	if (of_property_read_u32(dev->of_node, "clock-frequency", &vdev->clock_hz)) {
+		vdev->clock_hz = 0;
+	}
+
 	ret = vxk_set_afi_qos(dev);
 	if (ret) {
 		return ret;
@@ -717,8 +725,9 @@ static int vxk_probe(struct platform_device *pdev)
 		vxk_kms_remove(vdev->kms);
 		return ret;
 	}
-	dev_info(dev, "/dev/%s: registers %pa+0x%llx, irq %d\n", vdev->name,
-		 &vdev->regs_phys, (unsigned long long)vdev->regs_size, irq);
+	dev_info(dev, "/dev/%s: registers %pa+0x%llx, irq %d, clock %u kHz\n", vdev->name,
+		 &vdev->regs_phys, (unsigned long long)vdev->regs_size, irq,
+		 vdev->clock_hz / 1000);
 	return 0;
 }
 

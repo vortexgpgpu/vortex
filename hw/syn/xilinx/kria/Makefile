@@ -161,6 +161,7 @@ $(BIN_DIR)/.packaged: $(XSA) $(AFU_DTSI)
 	mkdir -p $(BIN_DIR)
 	$(SRC_DIR)/package_app.sh --xsa $(XSA) --app vortex_afu --out $(BIN_DIR) \
 		--afu-dtsi $(AFU_DTSI) --afu-irqs "$(subst $(space),$(comma),$(strip $(AFU_IRQS)))" \
+		--define VORTEX_KRIA_CLOCK_HZ=$(shell python3 -c 'print(round($(KERNEL_FREQ) * 1e6))') \
 		$(if $(filter 1,$(AFU_DISPLAY)),--define VORTEX_KRIA_DISPLAY) \
 		--shell-type $(SHELL_TYPE) --work $(BUILD_DIR)/package
 	cp $(XSA) $(BUILD_DIR)/vortex_afu.bit $(BIN_DIR)

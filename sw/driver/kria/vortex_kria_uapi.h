@@ -34,7 +34,7 @@ typedef uint32_t __u32;
 typedef uint64_t __u64;
 #endif
 
-#define VXK_UAPI_VERSION        1
+#define VXK_UAPI_VERSION        2
 
 // IOVA window of CP-visible host memory, above the device address space.
 #define VXK_HOST_IOVA_BASE      0x100000000ull
@@ -51,6 +51,8 @@ struct vxk_info {
     __u32 version;          // VXK_UAPI_VERSION
     __u32 flags;            // VXK_INFO_*
     __u64 regs_size;        // bytes of the AFU register window
+    __u64 clock_hz;         // the AFU's kernel clock (the overlay's
+                            // clock-frequency); 0 if the image does not say
 };
 
 #define VXK_INFO_IOMMU          0x1   // device addresses are translated

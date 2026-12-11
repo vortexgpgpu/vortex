@@ -173,6 +173,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The Kria runtime reports the image's kernel clock.** `VX_CAPS_CLOCK_RATE` returned the configured
+  `VX_CFG_PLATFORM_CLOCK_RATE` (400 MHz) on the KV260, whose images run at `KERNEL_FREQ` (200 MHz). The image's overlay now
+  carries the kernel clock (`clock-frequency`), `vortex-kria.ko` returns it in `VXK_IOC_INFO` (UAPI version 2) and the
+  runtime reports it; simulators keep the configured clock. Reload the driver and runtime together.
 - **CP event slots off the bus word's first lane.** `CMD_EVENT_WAIT` compared, and `CMD_EVENT_SIGNAL` wrote, the low 8 bytes of
   the 512-bit bus word whatever the slot's address, but AXI carries a narrow transfer on the byte lanes of its address: a wait on a
   slot at offset 8 of a line compared another word and never matched, and a signal there overwrote the line's first word. The

@@ -154,6 +154,9 @@ public:
     virtual vx_result_t mem_import(uint64_t dev_addr, void *host_ptr,
                                    uint64_t size) = 0;
     virtual vx_result_t mem_unimport(uint64_t dev_addr, uint64_t size) = 0;
+
+    // The device's clock in MHz, when it can tell (see callbacks.h).
+    virtual vx_result_t clock_rate(uint32_t* /*out_mhz*/) { return VX_ERR_NOT_SUPPORTED; }
 };
 
 // ============================================================================
@@ -227,6 +230,12 @@ public:
         return VX_ERR_NOT_SUPPORTED;
       }
       return r(cb_.mem_unimport(dev_ctx_, dev_addr, size));
+    }
+    vx_result_t clock_rate(uint32_t* out_mhz) override {
+      if (!cb_.clock_rate) {
+        return VX_ERR_NOT_SUPPORTED;
+      }
+      return r(cb_.clock_rate(dev_ctx_, out_mhz));
     }
 
 private:

@@ -103,6 +103,12 @@ typedef struct {
                     uint64_t size);
   int (*mem_unimport)(void *dev_ctx, uint64_t dev_addr, uint64_t size);
 
+  // ----- Device clock (optional) -----
+  // The clock the device runs at, in MHz, when the device can tell (an FPGA
+  // image built for its own kernel clock). NULL, or a nonzero return, leaves
+  // VX_CAPS_CLOCK_RATE at the configured VX_CFG_PLATFORM_CLOCK_RATE.
+  int (*clock_rate)(void* dev_ctx, uint32_t* out_mhz);
+
 } callbacks_t;
 
 // Each backend's vortex.cpp implements this function (typically via the

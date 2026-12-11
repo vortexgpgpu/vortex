@@ -1851,7 +1851,14 @@ vx_result_t Device::query_caps(uint32_t caps_id, uint64_t* out_value) {
     switch (caps_id) {
     case VX_CAPS_CACHE_LINE_SIZE: *out_value = CACHE_BLOCK_SIZE;             break;
     case VX_CAPS_GLOBAL_MEM_SIZE: *out_value = GLOBAL_MEM_SIZE;              break;
-    case VX_CAPS_CLOCK_RATE:      *out_value = VX_CFG_PLATFORM_CLOCK_RATE;   break;
+    case VX_CAPS_CLOCK_RATE: {
+        // The device's own clock when it reports one (an FPGA image), else
+        // the configured platform clock (the simulators' model).
+        uint32_t mhz = 0;
+        *out_value = (platform_->clock_rate(&mhz) == VX_SUCCESS && mhz != 0)
+                   ? mhz : VX_CFG_PLATFORM_CLOCK_RATE;
+        break;
+    }
     case VX_CAPS_PEAK_MEM_BW:     *out_value = VX_CFG_PLATFORM_MEMORY_PEAK_BW; break;
     case VX_CAPS_VM_SUPPORT:      *out_value = vm_enabled_ ? 1 : 0;          break;
     case VX_CAPS_CP_INDIRECT:

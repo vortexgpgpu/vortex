@@ -146,6 +146,7 @@ public:
       return -1;
     }
     regs_size_ = info.regs_size;
+    clock_hz_ = info.clock_hz;
     void* regs = mmap(nullptr, regs_size_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, VXK_MMAP_REGS);
     if (regs == MAP_FAILED) {
       printf("[VXDRV] Error: cannot map the register window: %s\n", strerror(errno));
@@ -317,6 +318,22 @@ public:
     return backing_.unmap(addr);
   }
 
+  // ----- Device clock -----
+  // The kernel clock the loaded image was built for, from its overlay
+  // through the driver. Under kriasim there is no image clock.
+  int clock_rate(uint32_t* mhz) {
+  #ifdef KRIASIM
+    (void)mhz;
+    return -1;
+  #else
+    if (clock_hz_ == 0) {
+      return -1;
+    }
+    *mhz = (uint32_t)((clock_hz_ + 500000) / 1000000);
+    return 0;
+  #endif
+  }
+
 private:
 
   int backing_map(uint64_t addr, uint64_t size) {
@@ -378,6 +395,7 @@ private:
   int                          fd_ = -1;
   volatile uint32_t*           regs_ = nullptr;
   uint64_t                     regs_size_ = 0;
+  uint64_t                     clock_hz_ = 0;
   std::map<uint64_t, host_mem_t> host_mems_;
 #endif
   std::mutex                   mu_;

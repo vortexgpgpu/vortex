@@ -33,6 +33,10 @@
 //   int mem_import  (uint64_t dev_addr, void* host_ptr, uint64_t size);
 //   int mem_unimport(uint64_t dev_addr, uint64_t size);
 //
+// and, when the device knows the clock it runs at:
+//
+//   int clock_rate(uint32_t* mhz);
+//
 // The backend is a pure transport HAL — device memory allocation, DMA and
 // capability decoding all live in the common core (sw/runtime/common). The
 // CP is the sole command + DMA engine; backends only expose the register
@@ -95,6 +99,24 @@ static void vx_dev_init_import(callbacks_t* callbacks) {
   } else {
     callbacks->mem_import   = nullptr;
     callbacks->mem_unimport = nullptr;
+  }
+}
+// A backend whose device knows its clock defines clock_rate.
+template <typename D, typename = void>
+struct vx_has_clock_rate : std::false_type {};
+template <typename D>
+struct vx_has_clock_rate<D, std::void_t<decltype(std::declval<D&>().clock_rate((uint32_t*)nullptr))>>
+    : std::true_type {};
+
+template <typename D>
+static void vx_dev_init_clock(callbacks_t* callbacks) {
+  callbacks->clock_rate = nullptr;
+  if constexpr (vx_has_clock_rate<D>::value) {
+    callbacks->clock_rate = [](void* dev_ctx, uint32_t* out_mhz) -> int {
+      if (nullptr == dev_ctx || nullptr == out_mhz)
+        return -1;
+      return reinterpret_cast<D*>(dev_ctx)->clock_rate(out_mhz);
+    };
   }
 }
 
@@ -172,6 +194,7 @@ extern "C" int vx_dev_init(callbacks_t* callbacks) {
 
   vx_set_dev_mem_map<vx_device>(callbacks);
   vx_dev_init_import<vx_device>(callbacks);
+  vx_dev_init_clock<vx_device>(callbacks);
 
   return 0;
 }
