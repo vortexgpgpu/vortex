@@ -55,7 +55,7 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter IMMU_REQS     = NUM_SOCKETS * `VX_CFG_SOCKET_SIZE,
     parameter IC_MEM_PORTS  = NUM_SOCKETS,
     parameter DC_ADDR_W     = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DCACHE_WORD_SIZE),
-    parameter IC_ADDR_W     = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE),
+    parameter IC_ADDR_W     = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_L1_WORD_SIZE),
     parameter IC_MEM_ADDR_W = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_LINE_SIZE),
     parameter L2_MEM_ADDR_W = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(L2_SECTOR_SIZE)
 ) (
@@ -99,12 +99,12 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // -----------------------------------------------------------------------
     input  wire [IMMU_REQS-1:0]                          immu_req_valid,
     input  wire [IMMU_REQS-1:0][IC_ADDR_W-1:0]           immu_req_addr,
-    input  wire [IMMU_REQS-1:0][ICACHE_TAG_WIDTH-1:0]    immu_req_tag,
+    input  wire [IMMU_REQS-1:0][ICACHE_L1_TAG_WIDTH-1:0]    immu_req_tag,
     output wire [IMMU_REQS-1:0]                          immu_req_ready,
 
     output wire [IMMU_REQS-1:0]                          immu_rsp_valid,
-    output wire [IMMU_REQS-1:0][ICACHE_WORD_SIZE*8-1:0]  immu_rsp_data,
-    output wire [IMMU_REQS-1:0][ICACHE_TAG_WIDTH-1:0]    immu_rsp_tag,
+    output wire [IMMU_REQS-1:0][ICACHE_L1_WORD_SIZE*8-1:0]  immu_rsp_data,
+    output wire [IMMU_REQS-1:0][ICACHE_L1_TAG_WIDTH-1:0]    immu_rsp_tag,
     input  wire [IMMU_REQS-1:0]                          immu_rsp_ready,
 
     // -----------------------------------------------------------------------
@@ -335,22 +335,22 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
 
         if (INCLUDE_IMMU != 0) begin : g_immu
             VX_mem_bus_if #(
-                .DATA_SIZE (ICACHE_WORD_SIZE),
-                .TAG_WIDTH (ICACHE_TAG_WIDTH)
+                .DATA_SIZE (ICACHE_L1_WORD_SIZE),
+                .TAG_WIDTH (ICACHE_L1_TAG_WIDTH)
             ) immu_core_if [I_LANES] ();
 
             VX_mem_bus_if #(
-                .DATA_SIZE (ICACHE_WORD_SIZE),
-                .TAG_WIDTH (ICACHE_TAG_WIDTH)
+                .DATA_SIZE (ICACHE_L1_WORD_SIZE),
+                .TAG_WIDTH (ICACHE_L1_TAG_WIDTH)
             ) immu_phys_if [I_LANES] ();
 
             for (genvar i = 0; i < I_LANES; ++i) begin : g_immu_bind
                 localparam g = s * I_LANES + i;
                 // fetch requests leave a registered buffer too (see g_dmmu_bind)
                 wire [IC_ADDR_W-1:0]        immu_addr;
-                wire [ICACHE_TAG_WIDTH-1:0]  immu_tag;
+                wire [ICACHE_L1_TAG_WIDTH-1:0]  immu_tag;
                 VX_elastic_buffer #(
-                    .DATAW   (IC_ADDR_W + ICACHE_TAG_WIDTH),
+                    .DATAW   (IC_ADDR_W + ICACHE_L1_TAG_WIDTH),
                     .SIZE    (2),
                     .OUT_REG (1)
                 ) req_out_buf (
@@ -363,11 +363,30 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                     .valid_out (immu_core_if[i].req_valid),
                     .ready_out (immu_core_if[i].req_ready)
                 );
-                assign immu_core_if[i].req_data.rw     = 1'b0;
-                assign immu_core_if[i].req_data.byteen = '0;
+                if (ICACHE_L1_WORD_SIZE != ICACHE_WORD_SIZE) begin : g_fetch_req
+                    // a core's fetch port drives an instruction-wide request;
+                    // its L0 widens it to the L1 word
+                    VX_vm_fetch_req #(
+                        .FETCH_SIZE (ICACHE_WORD_SIZE),
+                        .L1_SIZE    (ICACHE_L1_WORD_SIZE),
+                        .ATTR_WIDTH (`UP(MEM_ATTR_WIDTH))
+                    ) fetch_req (
+                        .rw_in      (1'b0),
+                        .data_in    ('0),
+                        .byteen_in  ('0),
+                        .attr_in    ('0),
+                        .rw_out     (immu_core_if[i].req_data.rw),
+                        .data_out   (immu_core_if[i].req_data.data),
+                        .byteen_out (immu_core_if[i].req_data.byteen),
+                        .attr_out   (immu_core_if[i].req_data.attr)
+                    );
+                end else begin : g_no_fetch_req
+                    assign immu_core_if[i].req_data.rw     = 1'b0;
+                    assign immu_core_if[i].req_data.byteen = '0;
+                    assign immu_core_if[i].req_data.attr   = '0;
+                    assign immu_core_if[i].req_data.data   = '0;
+                end
                 assign immu_core_if[i].req_data.addr   = immu_addr;
-                assign immu_core_if[i].req_data.attr   = '0;
-                assign immu_core_if[i].req_data.data   = '0;
                 assign immu_core_if[i].req_data.tag    = immu_tag;
                 assign immu_rsp_valid[g]               = immu_core_if[i].rsp_valid;
                 assign immu_rsp_data[g]                = immu_core_if[i].rsp_data.data;
@@ -400,8 +419,8 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                 .NUM_REQS    (I_LANES),
                 .TLB_SIZE    (`VX_CFG_ITLB_SIZE),
                 .EXEC_SIDE   (1),
-                .DATA_SIZE   (ICACHE_WORD_SIZE),
-                .TAG_WIDTH   (ICACHE_TAG_WIDTH)
+                .DATA_SIZE   (ICACHE_L1_WORD_SIZE),
+                .TAG_WIDTH   (ICACHE_L1_TAG_WIDTH)
             ) immu (
                 .clk         (clk),
                 .reset       (reset),
@@ -429,7 +448,7 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                 .LINE_SIZE      (ICACHE_LINE_SIZE),
                 .NUM_BANKS      (1),
                 .NUM_WAYS       (`VX_CFG_ICACHE_NUM_WAYS),
-                .WORD_SIZE      (ICACHE_WORD_SIZE),
+                .WORD_SIZE      (ICACHE_L1_WORD_SIZE),
                 .NUM_REQS       (1),
                 .MEM_PORTS      (1),
                 .CRSQ_SIZE      (`VX_CFG_ICACHE_CRSQ_SIZE),
@@ -437,7 +456,7 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                 .MRSQ_SIZE      (`VX_CFG_ICACHE_MRSQ_SIZE),
                 .MREQ_SIZE      (`VX_CFG_ICACHE_MREQ_SIZE),
                 .LATENCY        (`VX_CFG_ICACHE_LATENCY),
-                .TAG_WIDTH      (ICACHE_TAG_WIDTH),
+                .TAG_WIDTH      (ICACHE_L1_TAG_WIDTH),
                 .WRITE_ENABLE   (0),
                 .REPL_POLICY    (`VX_CFG_ICACHE_REPL_POLICY),
                 .NC_ENABLE      (0),

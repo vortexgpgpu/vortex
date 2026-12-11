@@ -223,6 +223,40 @@ tests:
   app: madmax
   args: -n16
   configs: -DVX_CFG_NUM_WARPS=16
+# Fetch L0 (on by default, so the perf cases run it at 4 and 16 threads): two
+# warps, where fetch latency bounds issue; two and four fetch slices whose L0s
+# share the icache port; four lines, so softmax's kernel misses and evicts; and
+# the knob off.
+- id: parity-l0-sgemm-2w
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_NUM_WARPS=2
+- id: parity-l0-vecadd-fw2
+  check: model_parity
+  via: blackbox
+  app: vecadd
+  args: -n16384
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2
+- id: parity-l0-sgemm-fw4
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n32
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_WARPS=8
+- id: parity-l0-softmax-4lines
+  check: model_parity
+  via: blackbox
+  app: softmax
+  args: -n16
+  configs: -DVX_CFG_ICACHE_L0_LINES=4
+- id: parity-l0-off
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_ICACHE_L0_DISABLE
 # SGEMV: FPU + streaming matrix-vector.
 - id: parity-sgemv
   check: model_parity
@@ -297,7 +331,7 @@ tests:
   args: -b8192 -w1 -i512
   configs: -DVX_CFG_L1_LINK_LATENCY=20
 # SGEMM on two frontend slices feeding four issue slices: per-slice fetch on a
-# two-port icache, CTAs as wide as the core, a 16-port dcache.
+# two-port icache (the fetch L0 off), CTAs as wide as the core, a 16-port dcache.
 - id: parity-sgemm-fw2
   check: model_parity
   # Tighter than the default: icache port 0, which carries the flush
@@ -306,15 +340,15 @@ tests:
   via: blackbox
   app: sgemm
   args: -n128
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2
-# Four frontend slices on a four-port icache: every slice but the first fetches
-# through two request entries, the first through four.
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_ICACHE_L0_DISABLE
+# Four frontend slices on a four-port icache (the fetch L0 off): every slice but
+# the first fetches through two request entries, the first through four.
 - id: parity-sgemm-fw4
   check: model_parity
   via: blackbox
   app: sgemm
   args: -n128
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_ICACHE_L0_DISABLE
 # Device printf: per-character IO ring stores, each published behind a fence
 # that drains, flushes and invalidates the data cache.
 - id: parity-printf

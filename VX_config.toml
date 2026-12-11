@@ -151,9 +151,10 @@ VX_CFG_IBUF_SIZE = 4
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
 # A power of two: a warp's issue slice is the low bits of its id.
 VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
-# Fetch slices, each scheduling and fetching its own warps on its own icache
-# port: a power of two that divides ISSUE_WIDTH. One per issue slice by
-# default (the largest power of two dividing ISSUE_WIDTH).
+# Fetch slices, each scheduling and fetching its own warps through its own
+# fetch L0, or its own icache port with the L0 off: a power of two that divides
+# ISSUE_WIDTH. One per issue slice by default (the largest power of two
+# dividing ISSUE_WIDTH).
 VX_CFG_FETCH_WIDTH = "expr: $VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH"
 # Dispatch credits of the ALU per issue slice, at least DISPATCH_QUEUE_SIZE: ops in flight from issue until the unit
 # takes them, through the operand read as well as the queue. More credits than queue entries keep the unit fed through
@@ -458,10 +459,20 @@ VX_CFG_ICACHE_MREQ_SIZE = 0
 VX_CFG_ICACHE_CRSQ_SIZE = 0
 # Instruction cache: memory-side ports in the SimX model; the RTL icache always has one.
 VX_CFG_ICACHE_MEM_PORTS = 1
-# banks behind the fetch-slice request ports
-VX_CFG_ICACHE_NUM_BANKS = "expr: pow(2, clog2($VX_CFG_FETCH_WIDTH))"
+# Fetch L0: each fetch slice keeps icache lines, filled in 8-byte beats, and
+# answers a fetch that hits there the cycle after fetch sends it. A warp fetches
+# again only after its instruction is decoded, so with few warps per slice the
+# icache's round trip bounds issue. The slices' L0s share one icache port.
+VX_CFG_ICACHE_L0_ENABLE = true
+# Fetch L0 lines per fetch slice, direct-mapped: a power of two, at least 2.
+VX_CFG_ICACHE_L0_LINES = 32
+# banks behind the fetch-slice request ports; with the fetch L0 the slices share
+# one port, which a bank serves
+VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))"
 # Merge same-line fetches from the core's slices in the same cycle into one
-# bank access; the response goes to every merged slice, each with its word.
+# bank access; the response goes to every merged slice, each with its word. It
+# acts only with the fetch L0 off and more than one fetch slice: with the L0 the
+# slices share one icache port.
 VX_CFG_ICACHE_READ_MERGE = 1
 # Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that,
 # plus one with more than eight banks, whose data-array enables and address spread too far to follow the tag

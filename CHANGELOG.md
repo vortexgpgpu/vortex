@@ -85,6 +85,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Per-partition fetch (`VX_CFG_FETCH_WIDTH`, default 1).** The front end splits into slices with their own scheduler, fetch,
   decode and icache port, serving `wid % FETCH_WIDTH`; with FETCH_WIDTH = ISSUE_WIDTH each slice is an NVIDIA-style processing
   block. *Why:* sgemm at 16 warps x 16 threads, ISSUE_WIDTH 4: -31.6% cycles at FETCH_WIDTH 2.
+- **Fetch L0 instruction cache (`VX_CFG_ICACHE_L0_ENABLE`, on).** 32 lines per fetch slice, filled in 8-byte beats; the slices
+  share one icache port and bank. *Why:* SimX core kernels -17.6%, rtlsim perf_gate geomean -15.8%; Beacon core LUT +0.6%, BRAM
+  39 -> 40 (2026-12-09). See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-l0).
 - **Hashed cache bank select (`VX_CFG_{DCACHE,L2}_BANK_HASH`; on for the L2 and dcaches of 4+ banks).** The bank index XORs a
   hash of the line address, so power-of-two strides spread over the banks. *Why:* rtlsim sgemv 512x512 -32.8%, fp16 TCU SGEMM
   -13.8%, WGMMA with DXA -13.5%.
