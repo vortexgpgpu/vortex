@@ -20,6 +20,11 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
 `ifdef VX_CFG_EXT_C_ENABLE
     wire                is_rvc;
 `endif
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    // the instruction continued an L0 run: the schedule did not count it or
+    // advance the PC past it
+    wire                cont;
+`endif
     wire [NW_WIDTH-1:0] wid;
     // the decoded instruction may write FP state: mstatus.FS becomes Dirty
     wire                fs_dirty;
@@ -32,6 +37,9 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     `ifdef VX_CFG_EXT_C_ENABLE
         output is_rvc,
     `endif
+    `ifdef VX_CFG_ICACHE_L0_ENABLE
+        output cont,
+    `endif
         output wid,
         output fs_dirty,
         input  fs_off
@@ -42,6 +50,9 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         input unlock,
     `ifdef VX_CFG_EXT_C_ENABLE
         input is_rvc,
+    `endif
+    `ifdef VX_CFG_ICACHE_L0_ENABLE
+        input cont,
     `endif
         input wid,
         input fs_dirty,

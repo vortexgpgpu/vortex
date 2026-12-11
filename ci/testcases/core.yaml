@@ -188,6 +188,46 @@ tests:
   parity_counters:
     prefix: "core0: dcache"
     tolerance: [bank_st]
+# Fetch L0: hits, line fills and next-line prefetches, and runs within and
+# across lines, at the default 4 warps and at 2, where fetch latency bounds issue.
+- id: parity-l0-sgemm
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_ICACHE_L0_ENABLE
+- id: parity-l0-sgemm-2w
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_ICACHE_L0_ENABLE -DVX_CFG_NUM_WARPS=2
+# Two fetch slices share the icache port through the L0s' round-robin arbiter.
+- id: parity-l0-vecadd-fw2
+  check: model_parity
+  via: blackbox
+  app: vecadd
+  args: -n16384
+  configs: -DVX_CFG_ICACHE_L0_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2
+- id: parity-l0-sgemm-fw4
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n32
+  configs: -DVX_CFG_ICACHE_L0_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_WARPS=8
+- id: parity-l0-vecadd-vm
+  check: model_parity
+  via: blackbox
+  app: vecadd
+  args: -n4096
+  configs: -DVX_CFG_ICACHE_L0_ENABLE -DVX_CFG_VM_ENABLE
+# Softmax's kernel is larger than the L0: misses, beat fills and evictions.
+- id: parity-l0-softmax
+  check: model_parity
+  via: blackbox
+  app: softmax
+  args: -n16
+  configs: -DVX_CFG_ICACHE_L0_ENABLE
 # SGEMV: FPU + streaming matrix-vector.
 - id: parity-sgemv
   check: model_parity

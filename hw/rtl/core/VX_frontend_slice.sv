@@ -38,6 +38,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
 
     // instruction fetch, tagged with the core's flush select bit (the LSB)
     VX_mem_bus_if.master    icache_bus_if,
+    // the icache is being invalidated: so is the fetch L0
+    input wire              icache_flush,
 
     // decoded instructions
     VX_decode_if.master     decode_if,
@@ -72,6 +74,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     VX_fetch_if         fetch_if();
     VX_decode_if        fe_decode_if();
     VX_decode_sched_if  decode_sched_if();
+    wire                run_kill;
+    wire [SW-1:0]       ibuf_free, run_take, run_refund;
 
     // A response with the select bit set answers the core's cache flush on this
     // port, and the core takes it: it is dropped here, on the cache's registered
@@ -92,7 +96,7 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
 
     assign fetch_bus_if.rsp_valid        = icache_bus_if.rsp_valid && ~icache_bus_if.rsp_data.tag[0];
     assign fetch_bus_if.rsp_data.data    = icache_bus_if.rsp_data.data;
-    assign fetch_bus_if.rsp_data.tag     = icache_bus_if.rsp_data.tag[ICACHE_TAG_WIDTH-1:1];
+    assign fetch_bus_if.rsp_data.tag     = icache_bus_if.rsp_data.tag[ICACHE_SLICE_TAG_WIDTH-1:1];
     assign icache_bus_if.rsp_ready       = fetch_bus_if.rsp_ready;
 
     VX_warp_sched #(
@@ -120,6 +124,9 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .committed        (committed),
         .ibuf_pop         (decode_if.ibuf_pop[SW-1:0]),
         .pending_alm_empty(pending_alm_empty),
+        .run_take         (run_take),
+        .run_refund       (run_refund),
+        .ibuf_free        (ibuf_free),
         .schedule_if      (schedule_if)
     );
 
@@ -134,6 +141,11 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .fetch_perf     (fetch_perf),
     `endif
         .icache_bus_if  (fetch_bus_if),
+        .icache_flush   (icache_flush),
+        .run_kill       (run_kill),
+        .ibuf_free      (ibuf_free),
+        .run_take       (run_take),
+        .run_refund     (run_refund),
         .schedule_if    (schedule_if),
         .fetch_if       (fetch_if)
     );
@@ -145,7 +157,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .reset          (reset),
         .fetch_if       (fetch_if),
         .decode_if      (fe_decode_if),
-        .decode_sched_if(decode_sched_if)
+        .decode_sched_if(decode_sched_if),
+        .run_kill       (run_kill)
     );
 
     // decoded instructions take their core-wide wid
