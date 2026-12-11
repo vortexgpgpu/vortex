@@ -113,6 +113,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `toolchain_install.sh --beacon`) checks every DUT's deepest path and area against baselines in minutes, beside `perf_gate`.
   *Why:* a Fmax regression is named on the change that causes it, not by the nightly FPGA gate.
 
+- **TFR rounding (`VX_CFG_TCU_ROUND_MODE`: `RNE` default, or `RTZ`) and window bits (`VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}`).**
+  *Why:* `a100`/`h100` model those parts' numerics; see [the FEDP doc](docs/designs/tensor_core_fused_dot_product_unit.md).
+
 ### Changed
 
 - **The Kria display engine is optional (`VX_CFG_DISPLAY_ENABLE`, off by default).** A Kria image without it is compute-only:
@@ -182,6 +185,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **TFR dot products below the FP32 normal range come out subnormal.** They were flushed to zero; they now round onto the
+  subnormal grid in the configured mode. Normal results are unchanged.
+- **Profile enums reach RTL.** `--merge-configs` passed a profile's enum as `-D<ENUM>=<value>` only, which defines no
+  `<ENUM>_<value>` for RTL `` `ifdef``s; it now passes both forms.
+- **`tcu_fedp` tests a real C addend.** The testbench took the FP32 C's bit pattern as a number, so every test's C was about
+  1e9 and no result could be small; it now covers C fully, with an `underflow` case for results near FP32's subnormal range.
+- **`tcu_fedp` drives all of a K=8 FEDP's lanes.** The testbench built the valid mask in 32 bits, so 8-register runs dropped
+  lanes 8-15.
 - **The Kria runtime reports the image's kernel clock.** `VX_CAPS_CLOCK_RATE` returned the configured
   `VX_CFG_PLATFORM_CLOCK_RATE` (400 MHz) on the KV260, whose images run at `KERNEL_FREQ` (200 MHz). The image's overlay now
   carries the kernel clock (`clock-frequency`), `vortex-kria.ko` returns it in `VXK_IOC_INFO` (UAPI version 2) and the

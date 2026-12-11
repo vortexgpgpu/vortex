@@ -90,7 +90,7 @@ NVFP4:
   2^(k/8) of the 3-bit fraction with a table of
   `VX_CFG_TCU_LNSF4_ANTILOG_BITS` fraction bits.
 - A NaN scale makes its block NaN. A product scaled below the datapath's
-  exponent range reaches only the sticky bit.
+  exponent range reaches only the sticky bit (and is dropped under RTZ).
 
 ### 2.3 Register and metadata operands
 

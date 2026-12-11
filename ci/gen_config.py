@@ -667,12 +667,17 @@ def validate_profile(prof: Profile, toml_defs: Dict[str, Any], enums: Dict[str, 
       raise ValueError(f"Profile '{prof.name}': {k} must be a literal; expressions belong in VX_config.toml")
 
 
-def profile_defines(prof: Profile) -> List[str]:
+def profile_defines(prof: Profile, enums: Dict[str, EnumSpec]) -> List[str]:
   toks: List[str] = [f"-DVX_PROFILE={prof.name}"]
   for k in sorted(prof.values):
     v = prof.values[k]
     if isinstance(v, bool):
       toks.append(f"-D{k}" if v else f"-D{k[:-len('_ENABLE')]}_DISABLE")
+    elif k in enums:
+      # Both forms: code given raw flags reads the value, and the generated
+      # headers derive -D<ENUM>=<value> from the selector, never the reverse.
+      toks.append(f"-D{k}={v}")
+      toks.append(f"-D{k}_{v}")
     else:
       toks.append(f"-D{k}={v}")
   return toks
@@ -701,7 +706,7 @@ def merge_configs(prof: Optional[Profile], cflags: str, enums: Dict[str, EnumSpe
   knobs = [_canonical_define(t, enums) for t in explicit]
   given = set(knobs)
   given.discard(None)
-  merged = [t for t in profile_defines(prof) if _canonical_define(t, enums) not in given] if prof else []
+  merged = [t for t in profile_defines(prof, enums) if _canonical_define(t, enums) not in given] if prof else []
   # A later flag for a knob replaces an earlier one, as on a compiler command
   # line: a Makefile appends its own flags after an already merged profile.
   last = {k: i for i, k in enumerate(knobs) if k is not None}
