@@ -274,9 +274,12 @@ module VX_fpu_fpnew
         fflags_t lane_ls_status;
         wire [LANE_LS_TAGW-1:0] lane_ls_tag;
 
-        // cvfpu's fpnew_cast_multi routes F2F infinities through rounding (corrupting
-        // ±Inf under RTZ/RDN/RUP and setting NX) and checks underflow after rounding
-        // rather than before rounding as required by RISC-V.
+        // WORKAROUND: cvfpu's fpnew_cast_multi rounds an F2F infinity like an overflow
+        // (finite under RTZ/RDN/RUP, NX set) and takes tininess from the subnormal-rounded
+        // result; ±Inf is rebuilt here, and UF follows RISC-V (tiny after rounding to the
+        // destination precision with an unbounded exponent).
+        // Proper fix: in fpnew_cast_multi, an infinity input is a special result, and
+        // uf_after_round tests the unbounded-exponent rounding.
     `ifdef VX_CFG_XLEN_64
         wire h_boxed = &dataa[i][63:16];
         wire s_boxed = &dataa[i][63:32];
