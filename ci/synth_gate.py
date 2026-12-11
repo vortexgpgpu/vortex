@@ -1215,8 +1215,16 @@ def save_baselines(root, tool, results, env, override=None):
 # ---------------------------------------------------------------------------
 
 def prepare_build_tree(root, build_dir, xlen):
-    """Configure the gate's own out-of-tree build if it is not there yet."""
+    """Configure the gate's own out-of-tree build, or refresh an existing one.
+
+    An existing tree is re-configured with its own config.mk settings, so a
+    VX_config.toml edit regenerates the headers instead of leaving them stale.
+    """
     if os.path.exists(os.path.join(build_dir, "config.mk")):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("TOOLDIR", "XLEN", "OSVERSION", "PREFIX", "PROFILE")}
+        subprocess.run([os.path.join(root, "configure")], cwd=build_dir,
+                       env=env, check=True, stdout=subprocess.DEVNULL)
         return
     tooldir = toolchain_dir()
     os.makedirs(build_dir, exist_ok=True)
