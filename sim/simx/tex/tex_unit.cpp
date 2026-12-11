@@ -21,6 +21,10 @@
 
 using namespace vortex;
 
+namespace {
+constexpr uint32_t kReqBufLatency = 2;
+}
+
 instr_trace_t* TexUnit::process(instr_trace_t* trace, uint32_t block_id) {
   if (req_out_.full()) {
     return nullptr;
@@ -38,7 +42,6 @@ instr_trace_t* TexUnit::process(instr_trace_t* trace, uint32_t block_id) {
   req.stage    = args.stage;
   req.trace    = trace;
   req.block_id = block_id;
-#ifdef VX_SIMX_TEX_DESC
   if (args.desc) {
     req.desc = true;
     req.handle = tex_desc_->at(trace->wid);
@@ -52,7 +55,6 @@ instr_trace_t* TexUnit::process(instr_trace_t* trace, uint32_t block_id) {
                    (unsigned long long)trace->tmask.to_ulong(), (unsigned long long)req.handle);
     }
   }
-#endif
 
   // vx_tex_cmp carries its reference in rs3, so its layer, level and lane
   // filter ride above the coordinates; they are unpacked into the vx_tex lod
@@ -81,9 +83,11 @@ instr_trace_t* TexUnit::process(instr_trace_t* trace, uint32_t block_id) {
   }
   req.tmask_bits = bits;
 
-  // Combinational into the shared arbiter; the arbiter's forward is the
-  // registered boundary.
-  req_out_.send(req, bus_delay_);
+  // VX_tex_unit.sv's req_sbuf (SIZE 2, OUT_REG 2) takes two cycles to the
+  // TEX core, a skid register and an output register, then the SFU blocks'
+  // merge (bus_delay). The TEX core reads its input before the cores tick, so
+  // the latency counts every cycle, the link's own included.
+  req_out_.send(req, kReqBufLatency + bus_delay_);
   DT(3, "tex-unit submit: core=" << core_->id() << ", wid=" << trace->wid
      << ", stage=" << args.stage);
   return trace;

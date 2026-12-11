@@ -393,7 +393,7 @@ subtracts it first.
 |---|---|---|---|
 | `0x000` | `CP_CTRL` | RW | bit0 = enable_global, bit1 = reset_all |
 | `0x004` | `CP_STATUS` | RO | bit0 = busy, bit1 = error |
-| `0x008` | `CP_DEV_CAPS` | RO | `[7:0]` NUM_QUEUES, `[15:8]` RING_SIZE_LOG2_MAX, `[23:16]` AXI_TID_WIDTH — plus feature bits 24-26 on the Emulation CP (§6) |
+| `0x008` | `CP_DEV_CAPS` | RO | `[7:0]` NUM_QUEUES, `[15:8]` RING_SIZE_LOG2_MAX, `[23:16]` AXI_TID_WIDTH — plus feature bits 24-29 (§6) |
 | `0x00C` | `GPU_DEV_CAPS_EXT` | RO | device-config caps extension (§6) |
 | `0x010` | `CP_CYCLE_LO` | RO | free-running cycle counter, low 32 |
 | `0x014` | `CP_CYCLE_HI` | RO | high 32 |
@@ -508,9 +508,12 @@ upper byte of the CP's own caps word is free, and the Emulation CP uses it
 | 27 | `MMU_FAULT_REPORT` | The device answers the MMU fault-report DCRs |
 | 28 | `SUPPORTS_INDIRECT` | The CP decodes `CMD_LAUNCH_INDIRECT` (§2.4) |
 | 29 | `DMA_LLC_CLIENT` | The CP DMA is a client of the last-level cache, the point of coherence for host transfers |
+| 30 | `DISPLAY` | A display engine answers the display DCRs (`VX_CAPS_DISPLAY`; [kria_port.md §3](kria_port.md#3-the-display-engine-vx_display)) |
 
-**The RTL CP sets `VM_ENABLED` from `VX_CFG_VM_ENABLE`, `SUPPORTS_QMD`,
-`SUPPORTS_INDIRECT`, and `DMA_LLC_CLIENT` from its `DMA_LLC_CLIENT` parameter**
+**The RTL CP sets `VM_ENABLED` from `VX_CFG_VM_ENABLE`, sets `SUPPORTS_QMD`
+and `SUPPORTS_INDIRECT`, and takes `DMA_LLC_CLIENT` and `DISPLAY` from its
+`VX_cp_core` parameters of the same names (the AFU passes
+`VX_CFG_DISPLAY_ENABLED`)**
 ([`VX_cp_axil_regfile.sv`](../../hw/rtl/cp/VX_cp_axil_regfile.sv)): on FPGA
 launches replay QMDs and indirect launches run in hardware, and draws stream
 as a ring batch. The runtime consumes the
@@ -593,8 +596,11 @@ plain `VX_pipe_register`s on `start` (a pulse), `dcr_rsp` (valid-only), and
 `busy` (a level).
 
 Because that is the whole interface, everything the CP configures — KMU
-launch geometry, TEX/RASTER/OM/RTU state, cache maintenance — is just DCR
-traffic. The CP knows nothing about what any DCR means; the meanings live
+launch geometry, TEX/RASTER/OM/RTU state, cache maintenance, the display
+engine — is just DCR traffic. With `VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap`
+routes DCRs `0x300–0x319` to the display engine beside the CP instead of to
+Vortex, and ORs its read responses into `dcr_rsp`
+([kria_port.md §2.2](kria_port.md#22-dcr-routing)). The CP knows nothing about what any DCR means; the meanings live
 in `VX_types.toml` and are the GPU's business. A kernel launch is the
 composite shown below.
 
@@ -612,6 +618,14 @@ and ticked by the **simx, rtlsim, and gem5** backends inside their
 [`sw/runtime/rtlsim/vortex.cpp:49,75-82`](../../sw/runtime/rtlsim/vortex.cpp#L49));
 `host_mem_alloc` returns a process allocation whose pointer doubles as the
 CP-visible host address.
+
+The display engine has the same kind of twin,
+[`sim/common/display_engine.{h,cpp}`](../../sim/common/display_engine.cpp):
+with `VX_CFG_DISPLAY_ENABLE`, the simx and rtlsim backends route the display
+DCRs to it, set `Hooks::display` (so `CP_DEV_CAPS[30]` reads 1) and tick it
+once per CP tick ([kria_port.md §6.1](kria_port.md#61-the-functional-twin)).
+Its `Hooks::cp_cycle` reads the CP twin's `cycle()` (what `CP_CYCLE` reads), the
+timebase of the engine's `VBLANK_CYCLE` and `FLIP_CYCLE` stamps.
 
 It reaches the rest of the simulator through hooks
 ([`cmd_processor.h`](../../sim/common/cmd_processor.h)):
@@ -696,7 +710,11 @@ HAL ([`sw/runtime/common/callbacks.h:39-68`](../../sw/runtime/common/callbacks.h
 above that — command encoding, queues, events, buffers, VM — is
 backend-agnostic common code. `host_mem_free` is keyed by the CP-visible
 address, not the host pointer, and there is no explicit sync callback:
-host memory must already be coherent with the CP's `axi_host` view.
+host memory must already be coherent with the CP's `axi_host` view. Two
+optional callbacks, `dev_mem_map` / `dev_mem_unmap`, let a backend whose device
+addresses are translated by an IOMMU back each device range on demand; the
+common core calls them on every allocation, reservation and free, and at open
+for the IO and stack windows ([kria_port.md §4](kria_port.md#4-device-memory-on-an-soc)).
 
 Layout:
 

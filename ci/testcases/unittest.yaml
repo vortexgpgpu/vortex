@@ -95,6 +95,15 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_synth_gate_ref.py"
     touches: [ci/synth_gate.py, ci/test_synth_gate_ref.py]
+  # The perf baselines' configuration fingerprint: an edit with no effect on the
+  # build (a feature added off, a disabled feature's knob, a comment) keeps it,
+  # an edit in effect moves it; and the perf config check fails only when the
+  # run moved too.
+  - id: ci-perf-fingerprint
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_perf_fingerprint.py"
+    touches: [ci/perf_baseline.py, ci/gen_config.py, ci/test_runner.py, ci/test_perf_fingerprint.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
@@ -351,7 +360,7 @@ tests:
   - id: hw-tex-desc
     via: script
     run: "make -C hw/unittest run-tex-desc"
-    xlen: [32]
+    xlen: [32, 64]
     touches: [hw/rtl/tex, hw/unittest/tex_desc, sim/simx/tex/tex_desc.h, sw/common/gfx_tex_desc.h]
   # TFU datapath (VX_tfu_pe) against the golden model SimX and the tests share
   # (sw/common/tfu.cpp): specials, a strided sweep of all FP32 inputs, random.
@@ -359,6 +368,22 @@ tests:
     via: script
     run: "make -C hw/unittest/tfu_unit run"
     touches: [hw/rtl/tfu, hw/unittest/tfu_unit, sw/common/tfu.cpp, sw/common/tfu_tables.h]
+  # The scanout engine (VX_display) across its two unrelated clocks: border,
+  # flips at vblank, CRC/FRAME_COUNT/vblank record, RGB565, modeset, underflow
+  # and recovery, the register window and interrupt, immediate flips. simx and
+  # rtlsim host a C++ twin instead, so only kriasim and this test run the RTL.
+  - id: hw-display
+    via: script
+    run: "make -C hw/unittest/display run"
+    touches: [hw/rtl/display, hw/rtl/libs/VX_async_fifo.sv, hw/rtl/libs/VX_async_ram.sv,
+              hw/rtl/libs/VX_cdc_sync.sv, hw/unittest/display, VX_types.toml]
+  # CMD_EVENT_WAIT/SIGNAL (VX_cp_event_unit) on a word anywhere in a 64-byte
+  # line: the waits present pacing spins on (the vblank record) and the
+  # signals that end them.
+  - id: hw-cp-event
+    via: script
+    run: "make -C hw/unittest/cp_event run"
+    touches: [hw/rtl/cp/VX_cp_event_unit.sv, hw/rtl/cp/VX_cp_pkg.sv, hw/unittest/cp_event]
   # Consecutive launches, compute or draw, take consecutive 8-bit contexts
   # through the wrap, and a draw's kick carries its launch's context even while
   # an engine holds it off: no system test starts the 256 launches of a wrap.

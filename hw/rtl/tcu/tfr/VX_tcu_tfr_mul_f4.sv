@@ -93,6 +93,9 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
 `ifdef VX_CFG_TCU_NVFP4_ENABLE
 `define VX_TCU_TFR_MUL_F4_TERM_ROM
 `endif
+`ifdef VX_CFG_TCU_LNSF4_ENABLE
+`define VX_TCU_TFR_MUL_F4_TERM_ROM
+`endif
 
 `ifdef VX_TCU_TFR_MUL_F4_TERM_ROM
     // Signed e2m1 x e2m1 element product in units of 1/4, indexed by
@@ -421,6 +424,206 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
     end
 `endif  // VX_CFG_TCU_NVFP4_ENABLE
 
+`ifdef VX_CFG_TCU_LNSF4_ENABLE
+    // LNSF4: E2M1 elements with an LNS8 (Q4.3 two's complement) block scale:
+    // log2(scale_a)+log2(scale_b) is a plain fixed-point add instead of an
+    // e4m3 mantissa multiply, followed by an 8-entry antilog lookup for the
+    // summed fractional octave (the integer octave feeds the exponent).
+    localparam F32_BIAS_LNS  = 127;
+    localparam S_FP32_LNS    = 23;
+    localparam S_SUPER_LNS   = 22;
+    localparam BIAS_BASE_LNS = F32_BIAS_LNS + 2*(S_FP32_LNS - S_SUPER_LNS) - W + WA - 1 + 128;
+    // e_int below is already a TRUE (unbiased) combined exponent -- unlike
+    // NVFP4, which sums two e4m3-biased raw codes and folds the 2*SF_EXP_BIAS
+    // un-bias into its residual. NVFP4's own true-exponent-space residual is
+    // +6 (BIAS_BASE + 6 + ea_true + eb_true; matches its implicit 2^13
+    // pre/post-scale from sf_man_prod (2^6) and SIG_SHIFT (2^7), which the
+    // antilog LUT below and SIG_SHIFT_LNS mirror bit-for-bit), so that is
+    // the constant to reuse here directly against e_int.
+    localparam [EXP_W-1:0] EXP_BASE_BIASED_LNS = EXP_W'(BIAS_BASE_LNS + 6);
+
+    // Every lane of a scale slot (lanes [g*LPG, (g+1)*LPG), matching
+    // VX_tcu_tfr_shared_mul's SF_SLOT map) shares one block scale, so the
+    // slot's element products are reduced exactly in the integer domain and
+    // scaled once. The slot's sum is emitted on its first lane; the others
+    // report sig_zero so the downstream max-exponent search skips them.
+    `STATIC_ASSERT ((TCK % SF) == 0, ("VX_tcu_tfr_mul_f4: TCK must be a multiple of SF"))
+    localparam LNS_LPG   = TCK / SF;
+    localparam LNS_LPG_W = $clog2(LNS_LPG);
+    localparam LNS_DOT_W = 11 + LNS_LPG_W;
+    // The antilog 2^(k/8) is stored as [1.AL] fixed point, so scale_mul's
+    // operand is AL+1 bits. SIG_SHIFT_LNS restores NVFP4's 2^13 pre-scale
+    // for any AL and group width, keeping the exponent residual fixed.
+    localparam AL = `VX_CFG_TCU_LNSF4_ANTILOG_BITS;
+    `STATIC_ASSERT ((AL >= 2) && (AL <= 8), ("VX_tcu_tfr_mul_f4: VX_CFG_TCU_LNSF4_ANTILOG_BITS must be 2..8"))
+    localparam SIG_SHIFT_LNS = 13 - AL - LNS_LPG_W;
+    localparam [EXP_W-1:0] EXP_GRP_BIASED_LNS = EXP_BASE_BIASED_LNS + EXP_W'(LNS_LPG_W);
+
+    // round(2**(k/8) * 2**AL), k = 0..7; every entry is < 2**(AL+1).
+    function automatic [8:0] lns8_antilog(input logic [2:0] k);
+        case (AL)
+        2: case (k)
+            3'h0: return 9'd4;  3'h1: return 9'd4;  3'h2: return 9'd5;  3'h3: return 9'd5;
+            3'h4: return 9'd6;  3'h5: return 9'd6;  3'h6: return 9'd7;  default: return 9'd7;
+        endcase
+        3: case (k)
+            3'h0: return 9'd8;  3'h1: return 9'd9;  3'h2: return 9'd10;  3'h3: return 9'd10;
+            3'h4: return 9'd11;  3'h5: return 9'd12;  3'h6: return 9'd13;  default: return 9'd15;
+        endcase
+        4: case (k)
+            3'h0: return 9'd16;  3'h1: return 9'd17;  3'h2: return 9'd19;  3'h3: return 9'd21;
+            3'h4: return 9'd23;  3'h5: return 9'd25;  3'h6: return 9'd27;  default: return 9'd29;
+        endcase
+        5: case (k)
+            3'h0: return 9'd32;  3'h1: return 9'd35;  3'h2: return 9'd38;  3'h3: return 9'd41;
+            3'h4: return 9'd45;  3'h5: return 9'd49;  3'h6: return 9'd54;  default: return 9'd59;
+        endcase
+        6: case (k)
+            3'h0: return 9'd64;  3'h1: return 9'd70;  3'h2: return 9'd76;  3'h3: return 9'd83;
+            3'h4: return 9'd91;  3'h5: return 9'd99;  3'h6: return 9'd108;  default: return 9'd117;
+        endcase
+        7: case (k)
+            3'h0: return 9'd128;  3'h1: return 9'd140;  3'h2: return 9'd152;  3'h3: return 9'd166;
+            3'h4: return 9'd181;  3'h5: return 9'd197;  3'h6: return 9'd215;  default: return 9'd235;
+        endcase
+        default: case (k)
+            3'h0: return 9'd256;  3'h1: return 9'd279;  3'h2: return 9'd304;  3'h3: return 9'd332;
+            3'h4: return 9'd362;  3'h5: return 9'd395;  3'h6: return 9'd431;  default: return 9'd470;
+        endcase
+        endcase
+    endfunction
+
+    // sf_a/sf_b[6:0]: signed two's complement log2(scale), Q4.3 (LSB = 1/8);
+    // sf[7] is padding, not part of the scale.
+    // Manual sign-extension instead of $signed()/N'(...) keeps sv2v from
+    // emitting a cast-helper function for the nested cast.
+    wire signed [7:0] lns_e_a = {sf_a[6], sf_a[6:0]};
+    wire signed [7:0] lns_e_b = {sf_b[6], sf_b[6:0]};
+    wire signed [7:0] lns_e_sum = lns_e_a + lns_e_b;
+    wire signed [4:0] lns_e_int = lns_e_sum[7:3];
+    wire [8:0] lns_scale_full = lns8_antilog(lns_e_sum[2:0]);
+    wire [AL:0] lns_scale = lns_scale_full[AL:0];
+    if (AL < 8) begin : g_lns_scale_unused
+        `UNUSED_VAR (lns_scale_full[8:AL+1])
+    end
+    wire [EXP_W-1:0] lns_result_exp = EXP_W'(lns_e_int) + EXP_GRP_BIASED_LNS;
+
+    wire [TCK-1:0][24:0]      result_sig_lnsf4;
+    wire [TCK-1:0][EXP_W-1:0] result_exp_lnsf4;
+    fedp_excep_t [TCK-1:0]    exceptions_lnsf4;
+    wire [TCK-1:0]            sig_zero_lnsf4;
+
+    `UNUSED_VAR ({sf_a[7], sf_b[7]})
+
+    wire [TCK-1:0][3:0][LNS_DOT_W-1:0] lns_elem_signed;
+
+    for (genvar i = 0; i < TCK; ++i) begin : g_lane_lnsf4
+        localparam K_WORD = i / 2;
+        for (genvar j = 0; j < 4; ++j) begin : g_term
+            localparam OFF = (i % 2) * 16 + j * 4;
+            wire [3:0] raw_a = a_row[K_WORD][OFF +: 4];
+            wire [3:0] raw_b = b_col[K_WORD][OFF +: 4];
+            wire [8:0] term = vld_mask[i * 4 + j] ? E2M1_TERM[{raw_a[3] ^ raw_b[3], raw_a[2:0], raw_b[2:0]}] : 9'd0;
+            assign lns_elem_signed[i][j] = {{(LNS_DOT_W-9){term[8]}}, term};
+        end
+    end
+
+    // Same seam split as NVFP4: reduction pre-seam, scale multiply post-seam.
+    wire [AL:0] lns_scale_r;
+    VX_pipe_register #(
+        .DATAW (AL + 1),
+        .DEPTH (PROD_REG)
+    ) pipe_lns_scale (
+        .clk      (clk),
+        .reset    (1'b0),
+        .enable   (enable),
+        .data_in  (lns_scale),
+        .data_out (lns_scale_r)
+    );
+
+    for (genvar g = 0; g < SF; ++g) begin : g_grp_lnsf4
+        wire [LNS_LPG*4-1:0][LNS_DOT_W-1:0] grp_terms;
+        for (genvar l = 0; l < LNS_LPG; ++l) begin : g_terms
+            for (genvar j = 0; j < 4; ++j) begin : g_term
+                assign grp_terms[l * 4 + j] = lns_elem_signed[g * LNS_LPG + l][j];
+            end
+        end
+
+        wire [LNS_DOT_W-1:0] dot_sum_vec, dot_carry_vec;
+        VX_csa_tree #(
+            .N(LNS_LPG * 4),
+            .W(LNS_DOT_W),
+            .S(LNS_DOT_W)
+        ) dot_csa (
+            .operands(grp_terms),
+            .sum(dot_sum_vec),
+            .carry(dot_carry_vec)
+        );
+
+        wire [LNS_DOT_W-1:0] signed_dot;
+        VX_ks_adder #(
+            .N(LNS_DOT_W),
+            .BYPASS(`FORCE_BUILTIN_ADDER(LNS_DOT_W))
+        ) dot_ksa (
+            .dataa(dot_sum_vec),
+            .datab(dot_carry_vec),
+            .cin(1'b0),
+            .sum(signed_dot),
+            `UNUSED_PIN(cout)
+        );
+
+        wire dot_sign_w = signed_dot[LNS_DOT_W-1];
+        wire [LNS_DOT_W-2:0] dot_ones_w = signed_dot[LNS_DOT_W-2:0] ^ {(LNS_DOT_W-1){dot_sign_w}};
+        wire dot_zero_w = ~|signed_dot;
+
+        wire dot_sign, dot_zero;
+        wire [LNS_DOT_W-2:0] dot_ones;
+        VX_pipe_register #(
+            .DATAW (LNS_DOT_W + 1),
+            .DEPTH (PROD_REG)
+        ) pipe_dot (
+            .clk      (clk),
+            .reset    (1'b0),
+            .enable   (enable),
+            .data_in  ({dot_sign_w, dot_ones_w, dot_zero_w}),
+            .data_out ({dot_sign,   dot_ones,   dot_zero})
+        );
+
+        wire [LNS_DOT_W+AL-1:0] ones_prod;
+        VX_tcu_tfr_wmul #(
+            .N(LNS_DOT_W-1),
+            .M(AL+1),
+            .P(LNS_DOT_W+AL),
+            .USE_DSP(USE_DSP)
+        ) scale_mul (
+            .clk    (clk),
+            .enable (enable),
+            .a(dot_ones),
+            .b(lns_scale_r),
+            .p(ones_prod)
+        );
+        wire [LNS_DOT_W+AL-1:0] scaled_mag = ones_prod + (dot_sign ? (LNS_DOT_W+AL)'(lns_scale_r) : '0);
+        wire [23:0] result_mag = 24'(scaled_mag) << SIG_SHIFT_LNS;
+
+        for (genvar l = 0; l < LNS_LPG; ++l) begin : g_out
+            localparam I = g * LNS_LPG + l;
+            if (l == 0) begin : g_lead
+                assign result_sig_lnsf4[I] = {dot_sign & ~dot_zero, result_mag};
+                assign sig_zero_lnsf4[I]   = dot_zero;
+                assign result_exp_lnsf4[I] = lns_result_exp;
+            end else begin : g_idle
+                assign result_sig_lnsf4[I] = '0;
+                assign sig_zero_lnsf4[I]   = 1'b1;
+                assign result_exp_lnsf4[I] = '0;
+            end
+
+            // The sign field is only consumed for infinity lanes downstream.
+            assign exceptions_lnsf4[I].is_nan = 1'b0;
+            assign exceptions_lnsf4[I].is_inf = 1'b0;
+            assign exceptions_lnsf4[I].sign   = 1'b0;
+        end
+    end
+`endif  // VX_CFG_TCU_LNSF4_ENABLE
     // Exponent/exception outputs join at pre-seam timing; significand and
     // sig_zero outputs join at post-seam timing.
     always_comb begin
@@ -437,6 +640,12 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
             4'(TCU_NVFP4_ID): begin
                 result_exp = result_exp_nvfp4;
                 exceptions = exceptions_nvfp4;
+            end
+        `endif
+        `ifdef VX_CFG_TCU_LNSF4_ENABLE
+            4'(TCU_LNSF4_ID): begin
+                result_exp = result_exp_lnsf4;
+                exceptions = exceptions_lnsf4;
             end
         `endif
             default: begin
@@ -460,6 +669,12 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
             4'(TCU_NVFP4_ID): begin
                 result_sig = result_sig_nvfp4;
                 sig_zero   = sig_zero_nvfp4;
+            end
+        `endif
+        `ifdef VX_CFG_TCU_LNSF4_ENABLE
+            4'(TCU_LNSF4_ID): begin
+                result_sig = result_sig_lnsf4;
+                sig_zero   = sig_zero_lnsf4;
             end
         `endif
             default: begin

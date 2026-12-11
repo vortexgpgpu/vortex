@@ -11,7 +11,9 @@ rules every extension follows are in
 [custom_accelerator_isa_extensions.md](custom_accelerator_isa_extensions.md);
 the copy engine that fills shared memory for WGMMA is in
 [dxa_async_copy_multicast.md](dxa_async_copy_multicast.md); the LSU scheduler
-the metadata loads share is in [lsu_pipeline_design.md](lsu_pipeline_design.md).
+the metadata loads share is in [lsu_pipeline_design.md](lsu_pipeline_design.md);
+the dot-product unit of the grid, its backends and numerics are in
+[tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md).
 Hub: [microarchitecture.md](microarchitecture.md).
 
 ![Tensor core unit architecture](../assets/img/tcu_architecture.svg)
@@ -71,7 +73,7 @@ A format is a 5-bit id ([`VX_tcu_pkg.sv`](../../hw/rtl/tcu/VX_tcu_pkg.sv),
 | class | formats | id |
 |---|---|---|
 | float | fp32, tf32, fp16, bf16, fp8 (e4m3), bf8 (e5m2) | 0–5 |
-| block-scaled (MX) | mxfp8, mxbf8, mxfp4, nvfp4 | 8–11 |
+| block-scaled (MX) | mxfp8, mxbf8, mxfp4, nvfp4, lnsf4 | 8–12 |
 | integer | i32, i8, u8, i4, u4 | 16–20 |
 
 Bit 3 marks an MX format, bit 4 an integer one. Scales follow OCP MX and
@@ -81,6 +83,12 @@ NVFP4:
   0xFF is NaN. A product of two scales spans 2^−254 to 2^254.
 - nvfp4: one UE4M3 scale per 16 elements (bit 7 is padding, 0x7F is NaN). A
   zero exponent field is read as a normal.
+- lnsf4: E2M1 elements with one LNS8 scale per 16 elements. Bits 6:0 hold
+  log2(scale) as signed Q4.3, worth 2^(e/8) for e in −64..63; bit 7 is
+  padding and there is no NaN. The native datapath adds the two scales as
+  fixed point, sends the integer octave to the exponent, and approximates
+  2^(k/8) of the 3-bit fraction with a table of
+  `VX_CFG_TCU_LNSF4_ANTILOG_BITS` fraction bits.
 - A NaN scale makes its block NaN. A product scaled below the datapath's
   exponent range reaches only the sticky bit (and is dropped under RTZ).
 
@@ -295,31 +303,14 @@ its leading slices enter and fires with the last; its result completes
 `FEDP latency + 1` cycles after the fire, and earlier slices wait in one
 register each (`(R − 1) × TC_M × TC_N / R` words).
 
-`TCU_TYPE` selects the dot-product backend:
-
-| backend | implementation | latency (`VX_config.toml`) |
-|---|---|---|
-| `TFR` (default) | fixed-point reduction: multiply, align to the largest exponent, add as integers, normalize and round once | 4; 5 on Vivado, Quartus and ASIC builds |
-| `DPI` | C soft-float through DPI, simulation only | 4 |
-| `BHF` | Berkeley HardFloat | `4 + 3 × clog2(2·TC_K + 1)` |
-| `DSP` | vendor FP operators after conversion to fp32 | `9 + 11 × clog2(2·TC_K + 1)` |
-| `FPNEW` | CVFPU | `14 + 7 × clog2(2·TC_K)` |
-
-Each backend asserts its configured latency. They agree up to rounding: `TFR`
-aligns every term, the C addend included, to the largest exponent in a window
-of 2 integer and `TCU_ALIGN_BITS_{TF32,FP16,FP8}` fraction bits (24 by
-default), adds them as integers and rounds once, so a near-cancellation can
-land a few ULP from the exact sum; the others round every multiply and add.
-`TCU_ROUND_MODE` picks the rounding: `RNE` (default) keeps a sticky bit over
-every bit the window drops and rounds to nearest even; `RTZ` is the NVIDIA
-tensor cores' truncation, dropping those bits and truncating the result (an
-overflow saturates to the largest finite). Results below the normal range
-come out subnormal in both modes: the accumulate stage decides their placement
-from the largest exponent alone, and it caps the norm stage's leading-zero
-count rather than adding a shifter after it. The `a100` and `h100` profiles set the
-parts' window and mode. `TfrFedp` in [`fedp.h`](../../sw/common/fedp.h) models
-`TFR` bit for bit. On FPGA builds `TCU_USE_DSP` maps its multipliers onto DSP
-blocks.
+Each element is one fused dot-product unit (FEDP), fully pipelined with no
+stall input. `TCU_TYPE` selects its backend: the default `TFR` multiplies
+exactly, aligns to the largest exponent, adds as integers and rounds once, in
+`TCU_LATENCY` = 4 cycles in simulation, 5 on ASIC and 5 or 6 on FPGA; `DPI`,
+`BHF`, `DSP` and `FPNEW` round every multiply and add. `TfrFedp` in
+[`fedp.h`](../../sw/common/fedp.h) models `TFR` bit for bit. The backends,
+the `TFR` datapath, its numerics contract and its per-target depth are in
+[tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md).
 
 ### 3.9 ⑨ Landing queue
 
@@ -355,8 +346,9 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   ([`VX_tcu_uops.sv`](../../hw/rtl/tcu/VX_tcu_uops.sv)).
 - **Gain:** not measured as an A/B. Basis: WMMA revisits an accumulator 8
   micro-ops later; the result is due `FEDP latency + 1` = 6 cycles after the
-  fire (`TFR`, hardware builds), so the chain never waits. With `k` innermost,
-  each of the `K_STEPS` dependent micro-ops would wait about 6 cycles.
+  fire on ASIC and 7 on FPGA (`TFR` at `TC_K = 4`), so the chain never waits.
+  With `k` innermost, each of the `K_STEPS` dependent micro-ops would wait
+  about 6 to 7 cycles.
 - **Cost:** none in hardware; software and SimX (`TcuUopGen`) follow the same
   order.
 
@@ -418,16 +410,16 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 
 ### 4.6 One rounding per dot product (`TFR`)
 
-- **Problem:** a tree of IEEE adders rounds and normalizes at every level, so
-  the depth grows with `TC_K`.
-- **Mechanism:** the default `TFR` backend of the FEDP grid (⑧, §3.8) adds the
-  aligned products as integers and rounds once
-  ([`hw/rtl/tcu/tfr/`](../../hw/rtl/tcu/tfr/)).
+- **Problem:** the FEDP latency bounds the accumulator chain of §4.1 and the
+  landing-queue depth; a tree of IEEE adders grows it with `TC_K`.
+- **Mechanism:** the default `TFR` backend of the FEDP grid (⑧, §3.8) rounds
+  once per dot product
+  ([tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md)).
 - **Gain:** FEDP latency at `TC_K = 4`, from the `VX_config.toml` formulas:
-  `TFR` 5 cycles (4 in simulation), `BHF` 16, `FPNEW` 35, `DSP` 53. The latency
-  bounds the accumulator chain of §4.1 and the landing-queue depth.
-- **Cost:** results can differ from per-operation rounding by a few ULP
-  (§3.8); `TfrFedp` in `fedp.h` is the bit-exact reference.
+  `TFR` 4 cycles in simulation, 5 on ASIC, 6 on FPGA; `BHF` 16, `FPNEW` 35,
+  `DSP` 53.
+- **Cost:** results differ from per-operation rounding; `TfrFedp` in
+  `fedp.h` is the bit-exact reference.
 
 ### 4.7 Twice the K per dense WGMMA micro-op (`TCU_FEDP2K`)
 
@@ -439,20 +431,21 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 - **Gain:** half the micro-ops per dense WGMMA (64 → 32 at 32 accumulator
   registers), from the step counts. Throughput per block doubles for dense
   WGMMA.
-- **Cost:** twice the multipliers and a wider reduction per element; the
-  setup micro-op of §4.4 for register-sourced A. Off by default.
+- **Cost:** twice the multipliers and a wider reduction per element (one
+  more adder bit, at most 8 words per element:
+  [FEDP limits](tensor_core_fused_dot_product_unit.md#5-what-are-its-limits));
+  the setup micro-op of §4.4 for register-sourced A. Off by default.
 
 ### 4.8 Multipliers on DSP blocks (`TCU_USE_DSP`)
 
 - **Problem:** `TC_M × TC_N × TC_K` multipliers per block are LUT-heavy on
   FPGA.
 - **Mechanism:** on FPGA synthesis the `TFR` multipliers of the grid (⑧) map
-  onto DSP blocks with a product register; this register is why the hardware
-  latency is 5, not 4 (`VX_config.toml` `tcu_latency_tfr`).
-- **Gain:** the `tcu` `fpga_gate` entry uses 768 DSPs beside 109,539 LUTs
-  (`ci/baselines/synthesis/xilinx/tensor.json`, recorded 2026-11-09). The
-  LUT count without DSP mapping is not measured.
-- **Cost:** one cycle of FEDP latency; the DSP budget of the device.
+  onto DSP blocks, two small products per DSP where they fit
+  ([FEDP §4.6](tensor_core_fused_dot_product_unit.md#46-multipliers-on-dsp-blocks-tcu_use_dsp)).
+- **Gain:** DSP and LUT counts of the `tcu` `fpga_gate` entry are in the FEDP
+  doc; the LUT count without DSP mapping is not measured.
+- **Cost:** the DSP budget of the device.
 
 ### 4.9 Fewer elements, more cycles (`TCU_PE_RATIO`)
 
@@ -469,9 +462,9 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 - **Problem:** activations and pruned weights hold many zeros; their products
   still switch the multipliers and the reduction.
 - **Mechanism:** `VX_tcu_dsm` (⑦, §3.7) flags each element whose A or B is
-  zero, and the `TFR` multipliers zero those terms
+  zero, and the `TFR` datapath drops those terms
   ([`VX_tcu_pe.sv`](../../hw/rtl/tcu/VX_tcu_pe.sv),
-  [`tfr/`](../../hw/rtl/tcu/tfr/)).
+  [FEDP §4.8](tensor_core_fused_dot_product_unit.md#48-masked-lanes-tcu_dsm_enable)).
 - **Gain:** dynamic energy only; not measured (no gate measures power).
   Cycles do not change.
 - **Cost:** zero detectors and one register of `FEDP_K × 8` mask bits per
@@ -537,7 +530,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | knob | default | meaning |
 |---|---|---|
 | `VX_CFG_EXT_TCU_ENABLE` | false | the extension |
-| `VX_CFG_TCU_TYPE` | `TFR` | FEDP backend (§3.8) |
+| `VX_CFG_TCU_TYPE` | `TFR` | FEDP backend ([FEDP doc](tensor_core_fused_dot_product_unit.md)) |
 | `VX_CFG_TCU_USE_DSP` | 1 on FPGA synthesis | multipliers on DSP blocks |
 | `VX_CFG_NUM_TCU_BLOCKS` | `ISSUE_WIDTH` | `Q` |
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |
@@ -548,7 +541,8 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
 | `VX_CFG_TCU_DSM_ENABLE` | false | dynamic sparsity mask |
 | `VX_CFG_TCU_MX_ENABLE` | false | block-scaled formats |
-| `VX_CFG_TCU_{FP16,TF32,FP8,FP4,INT8,INT4,MXFP4,NVFP4}_ENABLE` | FP16 only | per-format datapaths |
+| `VX_CFG_TCU_{FP16,TF32,FP8,FP4,INT8,INT4,MXFP4,NVFP4,LNSF4}_ENABLE` | FP16 only | per-format datapaths |
+| `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | 5 | fraction bits of the LNSF4 antilog table (2..8) |
 
 The metadata path exists when sparsity or MX is enabled (`TCU_META_ENABLE`,
 derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh)).

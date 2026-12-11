@@ -59,6 +59,8 @@ module vortex_afu #(
     output wire                                 interrupt
 );
 
+    `STATIC_ASSERT(`VX_CFG_DISPLAY_ENABLED == 0, ("this platform has no video output for VX_CFG_DISPLAY_ENABLE"))
+
 	// The platform drives ap_rst_n from a synchronizer that may sit on another
 	// die. Registering it once here keeps that crossing on a single flop
 	// instead of on every reset fan-out inside the kernel.

@@ -49,6 +49,10 @@ public:
 
   int register_read(uint32_t offset, uint32_t* value);
 
+  // Level of the AFU's interrupt output `line` (0: the CP's; 1: the
+  // display's), on platforms with a display.
+  int interrupt_level(uint32_t line, uint32_t* level);
+
 private:
 
   class Impl;

@@ -21,7 +21,7 @@ VX_CFLAGS += -I$(VORTEX_HOME)/sw/common -I$(SETUP_DIR) -I$(VORTEX_HOME)/tests/gr
 
 CXXFLAGS += -I$(VORTEX_HOME)/sw/common -I$(SETUP_DIR) -I$(VORTEX_HOME)/tests/graphics/common -I$(THIRD_PARTY_DIR) -ffp-contract=off
 
-LDFLAGS += $(THIRD_PARTY_DIR)/cocogfx/libcocogfx.a -lpng -lz -lboost_serialization
+LDFLAGS += $(COCOGFX_LIB) -lpng -lz -lboost_serialization
 
 KERNEL_LIB := vortex2
 

@@ -29,7 +29,10 @@ LATENCY ?= $(patsubst -DVX_CFG_TCU_LATENCY=%,%,$(filter -DVX_CFG_TCU_LATENCY=%, 
 # Block-scale slots of an MX datapath: the lanes split evenly across them.
 SF ?= 1
 
-CXXFLAGS += -DNUM_REGS=$(NUM_REGS) -DLATENCY=$(LATENCY) -DSF=$(SF)
+# Fraction width of the LNSF4 antilog table, resolved the same way.
+LNSF4_AL := $(patsubst -DVX_CFG_TCU_LNSF4_ANTILOG_BITS=%,%,$(filter -DVX_CFG_TCU_LNSF4_ANTILOG_BITS=%, $(XCONFIGS)))
+
+CXXFLAGS += -DNUM_REGS=$(NUM_REGS) -DLATENCY=$(LATENCY) -DSF=$(SF) -DLNSF4_AL=$(LNSF4_AL)
 PARAMS := -GN=$(NUM_REGS) -GLATENCY=$(LATENCY)
 ifneq (,$(filter -DVX_CFG_TCU_MX_ENABLE, $(XCONFIGS)))
 PARAMS += -GSF=$(SF)

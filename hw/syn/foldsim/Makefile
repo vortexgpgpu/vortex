@@ -1,8 +1,19 @@
-# foldsim image build for the V80, driven as the native aved flow
-# (hw/syn/xilinx/aved):
+# foldsim image build, driven as the native flows (hw/syn/xilinx/{aved,xrt}):
 #
-#   make [DEVICE=<part>] [PREFIX=...] [CONFIGS="-DVX_CFG_..."] [PERF=1]
+#   make [PLATFORM=<card>] [DEVICE=<part>] [PREFIX=...] [CONFIGS="-DVX_CFG_..."] [PERF=1]
 #        [FOLDSIM_CLASSES="..."] [FOLDSIM_LIFT="..."] [CIRCT_BIN=<dir>] [FOLDSIM=<driver>]
+#
+# PLATFORM names the card (hw/syn/xilinx/platforms/<card>.toml): v80, the
+# default, links the kernel into the SLASH compute shell (foldsim.vbin); an XRT
+# card (u55c, ...) packages it as a Vitis RTL kernel (Foldsim's
+# flow/xrt/package_xo.tcl) and links it with v++ into foldsim.xclbin, the
+# connectivity from Foldsim's gen_platform.py --emit xrt-link and the placement
+# and implementation options from foldsim_flow.py xrt-cfg (Foldsim's
+# docs/cards.md); a Kria SoM (kv260) takes the kernel as the AFU of the Kria
+# platform's block design (hw/syn/xilinx/kria) and packages a Kria app
+# (foldsim_afu.bit.bin, .dtbo, shell.json). The image lands in
+# $(BUILD_DIR)/bin beside foldsim.card, the card it is for, which the runtime
+# reads.
 #
 # foldsim compiles Vortex into a simulator, on CIRCT: each class threaded
 # through one physical copy (FAME-5), the rest of the target a model of its
@@ -58,7 +69,24 @@ SLASHKIT_JOBS ?=
 XLEN ?= 32
 PREFIX ?= build$(XLEN)
 TARGET ?= hw
-DEVICE ?= xcv80-lsva4737-2MHP-e-S
+# The card (hw/syn/xilinx/platforms/<card>.toml) and what the flow takes of it:
+# its flow (aved: the SLASH linker; xrt: v++), its part and, for an XRT card,
+# its Vitis platform (the [firesim] device the card names; XSA overrides it).
+PLATFORM ?= v80
+CARD_FACTS := $(shell python3 -c "import sys; sys.path.insert(0, '$(VORTEX_HOME)/hw/scripts'); import gen_platform as g; \
+	c = g.resolve(g.load_all(g.PLATFORM_DIR), '', '', '', '', '$(PLATFORM)'); print(c.flow, c.part, c.firesim.get('device', '-'))" 2>&1)
+ifneq ($(words $(CARD_FACTS)),3)
+$(error PLATFORM=$(PLATFORM): $(CARD_FACTS))
+endif
+CARD_FLOW := $(word 1,$(CARD_FACTS))
+ifeq ($(filter aved xrt kria,$(CARD_FLOW)),)
+$(error PLATFORM=$(PLATFORM) is a $(CARD_FLOW) card: the foldsim image flow builds for aved (v80), xrt and kria cards)
+endif
+DEVICE ?= $(word 2,$(CARD_FACTS))
+XSA ?= $(filter-out -,$(word 3,$(CARD_FACTS)))
+ifeq ($(CARD_FLOW)$(XSA),xrt)
+$(error PLATFORM=$(PLATFORM): the card names no Vitis platform; set XSA=<platform>)
+endif
 
 # hw: the V80 image (the runtime's avedsim target simulates the same design).
 # cpu: Foldsim-CPU, the same front end compiled into a CPU simulator (foldsim_cpu.py):
@@ -67,7 +95,7 @@ ifeq ($(filter hw cpu,$(TARGET)),)
 $(error TARGET must be hw or cpu)
 endif
 
-BUILD_DIR := $(abspath $(PREFIX)_foldsim_$(TARGET))
+BUILD_DIR := $(abspath $(PREFIX)_foldsim$(if $(filter-out v80,$(PLATFORM)),_$(PLATFORM))_$(TARGET))
 # The runtime's in-process simulator generates the design in a directory of
 # its own.
 ifneq ($(FOLDSIM_WORK_DIR),)
@@ -96,6 +124,11 @@ LIFT_PYTHON ?= python3
 # response network's VX_popcount trees).
 FOLDSIM_MAX_GENERATE_STEPS ?=
 # The kernel clock (MHz): the image is timed at it and the shell programs it.
+# A Kria SoM's is its card's (the block design's MMCM makes it).
+ifeq ($(CARD_FLOW),kria)
+FOLDSIM_FREQ ?= $(shell python3 -c "import sys; sys.path.insert(0, '$(VORTEX_HOME)/hw/scripts'); import gen_platform as g; \
+	print(g.resolve(g.load_all(g.PLATFORM_DIR), '', '', '', '', '$(PLATFORM)').kernel_mhz)")
+endif
 FOLDSIM_FREQ ?= 250
 # Options of the foldsim driver: by default the set that times s2w4i2 at
 # 250 MHz (regions of 2048 loads with their own control, registered state
@@ -105,6 +138,14 @@ FOLDSIM_FREQ ?= 250
 # --domains and --relay.
 FOLDSIM_FLAGS ?= --region-loads 2048 --registered-state --commit-select --state-stages 2 \
                  --pipeline-multipliers --staged-ram-writes --staged-tokens --fold-pipelines
+
+# The region the driver checks the simulator against (its SLR check, and the
+# copies' and state's policies): Foldsim's region of the card (--region
+# v80|u55c|kv260); the V80's is the driver's default. Empty for a card Foldsim
+# describes no region of.
+FOLDSIM_REGION ?= $(filter u55c kv260,$(PLATFORM))
+# Its stamp: a change of card regenerates the simulator.
+FOLDSIM_FLAGS_STAMPED = $(FOLDSIM_FLAGS)$(if $(FOLDSIM_REGION), | region $(FOLDSIM_REGION))
 
 # The target: Vortex with its AXI4 port, DCR, start and busy as plain ports.
 TARGET_TOP := foldsim_target
@@ -165,7 +206,7 @@ endef
 CONFIG_STAMP := $(BUILD_DIR)/cflags.stamp
 CLASSES_STAMP := $(BUILD_DIR)/classes.stamp
 $(call stamp,$(CONFIG_STAMP),$(GEN_CFLAGS))
-$(call stamp,$(CLASSES_STAMP),$(FOLDSIM_CLASSES) | $(FOLDSIM_LIFT)$(if $(FOLDSIM_FLAGS), | $(FOLDSIM_FLAGS))$(if $(FOLDSIM_MAX_GENERATE_STEPS), | steps $(FOLDSIM_MAX_GENERATE_STEPS))$(if $(FOLDSIM_MANIFEST), | manifest $(FOLDSIM_MANIFEST) $(firstword $(shell md5sum $(FOLDSIM_MANIFEST)))))
+$(call stamp,$(CLASSES_STAMP),$(FOLDSIM_CLASSES) | $(FOLDSIM_LIFT)$(if $(FOLDSIM_FLAGS_STAMPED), | $(FOLDSIM_FLAGS_STAMPED))$(if $(FOLDSIM_MAX_GENERATE_STEPS), | steps $(FOLDSIM_MAX_GENERATE_STEPS))$(if $(FOLDSIM_MANIFEST), | manifest $(FOLDSIM_MANIFEST) $(firstword $(shell md5sum $(FOLDSIM_MANIFEST)))))
 
 SRCS_NAME := vortex_srcs
 SRCS_DIR := $(BUILD_DIR)/$(SRCS_NAME)
@@ -178,6 +219,11 @@ KERNEL_SRCS := $(BUILD_DIR)/kernel_srcs.f
 IP_DIR := $(BUILD_DIR)/foldsim_afu_ip
 CFG := $(BUILD_DIR)/config.cfg
 VBIN := $(BIN_DIR)/foldsim.vbin
+XCLBIN := $(BIN_DIR)/foldsim.xclbin
+# The image of the card's flow, and beside it the card it is for (the runtime's card.mk reads it).
+KRIA_APP := $(BIN_DIR)/.packaged
+IMAGE := $(if $(filter xrt,$(CARD_FLOW)),$(XCLBIN),$(if $(filter kria,$(CARD_FLOW)),$(KRIA_APP),$(VBIN)))
+CARD_FILE := $(BIN_DIR)/foldsim.card
 
 RTL_SRCS := $(shell find $(RTL_DIR) -name '*.sv' -o -name '*.v' -o -name '*.vh') \
             $(wildcard $(ROOT_DIR)/hw/VX_config.vh) $(wildcard $(ROOT_DIR)/hw/VX_types.vh) \
@@ -185,19 +231,24 @@ RTL_SRCS := $(shell find $(RTL_DIR) -name '*.sv' -o -name '*.v' -o -name '*.vh')
 # The AFU shells of the native flows are second tops.
 SHELL_MODULES := $(notdir $(wildcard $(RTL_DIR)/afu/common/*.sv))
 
-.PHONY: all sources generate kernel-srcs package-ip ooc clean FORCE
+.PHONY: all sources generate kernel-srcs package-ip package-xo ooc clean FORCE
 # TARGET=cpu builds the engine (make cpu) and nothing of the image.
 ifeq ($(TARGET),cpu)
 .DEFAULT_GOAL := cpu
-ifneq ($(filter all kernel-srcs generate package-ip ooc $(VBIN),$(MAKECMDGOALS)),)
-$(error TARGET=cpu builds the CPU engine (make cpu, models or sources), not the image goals $(filter all kernel-srcs generate package-ip ooc $(VBIN),$(MAKECMDGOALS)))
+ifneq ($(filter all kernel-srcs generate package-ip package-xo ooc $(VBIN) $(XCLBIN),$(MAKECMDGOALS)),)
+$(error TARGET=cpu builds the CPU engine (make cpu, models or sources), not the image goals $(filter all kernel-srcs generate package-ip package-xo ooc $(VBIN) $(XCLBIN),$(MAKECMDGOALS)))
 endif
 else ifneq ($(filter cpu models,$(MAKECMDGOALS)),)
 $(error make $(filter cpu models,$(MAKECMDGOALS)) builds the CPU engine: it needs TARGET=cpu)
 endif
 kernel-srcs: $(KERNEL_SRCS)
 
-all: $(VBIN)
+all: $(IMAGE) $(CARD_FILE)
+
+$(CARD_FILE): FORCE
+	@mkdir -p $(@D)
+	@echo $(PLATFORM) > $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
 
 # The Xilinx floating-point cores, declared as black boxes with their pipeline
 # contracts; their contracts agree with the cores' generation and the RTL.
@@ -244,6 +295,7 @@ FOLDSIM_TOOLS := $(FOLDSIM) $(wildcard $(dir $(FOLDSIM))foldsim-opt \
                  $(addprefix $(CIRCT_BIN)/,circt-verilog circt-opt firtool))
 $(GEN_SV): $(TARGET_SRCS) $(FOLDSIM_TOOLS) $(CLASSES_STAMP)
 	$(FOLDSIM) $(if $(FOLDSIM_MANIFEST),--manifest $(FOLDSIM_MANIFEST) --manifest-var FOLDSIM_WORK_DIR=$(BUILD_DIR)) \
+		$(if $(FOLDSIM_REGION),--region $(FOLDSIM_REGION) --slr-region $(FOLDSIM_REGION)) \
 		--srcs $(TARGET_SRCS) --top $(TARGET_TOP) --out $(GEN_DIR) \
 		$(if $(CIRCT_BIN),--circt-bin $(CIRCT_BIN)) \
 		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS)) $(FOLDSIM_FLAGS) $(FOLDSIM_CLASSES)
@@ -292,7 +344,12 @@ AXI_SPEC := $(if $(findstring --axi-spec,$(FOLDSIM_FLAGS)),$(if $(findstring --a
 FOLDSIM_FLOW = python3 $(FOLDSIM_PATH)/bin/foldsim_flow.py --manifest $(KERNEL_MANIFEST) \
                --var FOLDSIM_WORK_DIR=$(BUILD_DIR) --rtl-dir $(FOLDSIM_RTL_DIR) \
                --set platform.mem_ports=$(MEM_PORTS) --set platform.mem_id_width=$(MEM_ID_W) \
-               --set platform.mem_channel_shift=$(MEM_CH_SHIFT) $(if $(AXI_SPEC),--set platform.axi_spec=$(AXI_SPEC))
+               --set platform.mem_channel_shift=$(MEM_CH_SHIFT) $(if $(AXI_SPEC),--set platform.axi_spec=$(AXI_SPEC)) \
+               $(KRIA_AXI_ATTRS)
+# A Kria SoM's PS ports take each master's AxCACHE and AxPROT: the kernel's
+# masters mark device memory normal non-cacheable (no AFU port snoops the CPU
+# caches) and non-secure, as the Vortex AFU does (hw/rtl/afu/kria/vortex_afu.v).
+KRIA_AXI_ATTRS := $(if $(filter kria,$(CARD_FLOW)),--set platform.axi_cache=3 --set platform.axi_prot=2)
 $(KERNEL_VH): $(GEN_SV) FORCE
 	@mkdir -p $(@D)
 	@$(FOLDSIM_FLOW) kernel-vh --gen $(GEN_DIR) $(if $(FOLDSIM_VMEM_CACHE_ROWS),--cache-rows $(FOLDSIM_VMEM_CACHE_ROWS)) \
@@ -351,6 +408,117 @@ $(VBIN): $(IP_DIR)/component.xml $(CFG)
 		--vivado $(VIVADO) $(if $(SLASHKIT_JOBS),--jobs $(SLASHKIT_JOBS)) \
 		--pre-synth-tcls $(SRC_DIR)/pre_synth_hook.tcl
 	@echo "image: $@"
+
+# An XRT card (CARD_FLOW xrt): the kernel as a user-managed Vitis RTL kernel
+# (Foldsim's flow/xrt/package_xo.tcl), with the floating-point cores the
+# simulator instantiates generated for the card's part and listed after the
+# kernel's sources; then v++ links it into the card's platform. The memory
+# ports' masters span the HBM banks that hold the target's memory (2^XLEN
+# bytes, gen_platform.py --target-bytes); each virtual-memory region master
+# gets a pseudo-channel of its own, whose copy of the region the runtime
+# places by the master's window (FOLDSIM_REG_MWIN).
+XO_DIR := $(BUILD_DIR)/xo
+XO := $(XO_DIR)/foldsim_afu.xo
+XO_SRCS := $(XO_DIR)/kernel_srcs.f
+VPP := $(XILINX_VITIS)/bin/v++
+LINK_CFG := $(BUILD_DIR)/link.cfg
+PLACE_CFG := $(BUILD_DIR)/place.cfg
+VPP_JOBS ?= 8
+TARGET_BYTES := $(shell python3 -c 'print(1 << $(XLEN))')
+package-xo: $(XO)
+$(XO_SRCS): $(KERNEL_SRCS) $(SCRIPT_DIR)/xilinx_ip_gen.tcl
+	@mkdir -p $(@D)
+	if grep -qE '^ *xil_f(ma|div|sqrt|mul|add)(64)? ' $(GEN_SV); then \
+		rm -rf $(XO_DIR)/ip && cd $(XO_DIR) && TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -nojournal -log ip_gen.log \
+			-source $(SCRIPT_DIR)/xilinx_ip_gen.tcl -tclargs ip $(DEVICE) && \
+		{ cat $(KERNEL_SRCS); for ip in xil_fdiv xil_fma xil_fsqrt xil_fdiv64 xil_fma64 xil_fsqrt64 xil_fmul xil_fadd; do \
+			grep -qE "^ *$$ip " $(GEN_SV) && echo $(XO_DIR)/ip/$$ip/$$ip.xci; done; true; } > $@.tmp; \
+	else cp $(KERNEL_SRCS) $@.tmp; fi
+	mv -f $@.tmp $@
+$(XO): $(XO_SRCS) $(KERNEL_VH) $(wildcard $(FOLDSIM_RTL_DIR)/*) $(FOLDSIM_PATH)/bin/flow/xrt/package_xo.tcl
+	cd $(XO_DIR) && $(VIVADO) -mode batch -nojournal -log package_xo.log \
+		-source $(FOLDSIM_PATH)/bin/flow/xrt/package_xo.tcl -tclargs $(XO_SRCS) $(XO_DIR) $(DEVICE)
+
+# The connectivity: every m_axi_mem master the kernel has (foldsim_flow.py cfg
+# counts them), the memory ports' first (FOLDSIM_MEM_MASTERS), the virtual
+# memories' region masters after them; a profile ring's master, last, shares
+# the target's banks.
+$(LINK_CFG): $(KERNEL_VH) $(CFG)
+	N=$$(grep -c '\.m_axi_mem_' $(CFG)); P=$$(sed -n 's/^`define FOLDSIM_MEM_MASTERS \([0-9]*\)/\1/p' $(KERNEL_VH)); \
+	HM=$$(sed -n 's/^`define FOLDSIM_HBM_MASTERS \([0-9]*\)/\1/p' $(KERNEL_VH)); \
+	PR=$$(grep -q '^`define FOLDSIM_PROF_RING_PORT' $(KERNEL_VH) && echo 1 || echo 0); \
+	python3 $(FOLDSIM_PATH)/bin/flow/platform/gen_platform.py --card $(PLATFORM) --emit xrt-link --kernel foldsim_afu \
+		--mem-ports $$N --port-masters $$P --region-masters $$((N - P - PR)) --hbm-masters $${HM:-0} \
+		--target-bytes $(TARGET_BYTES) -o $@
+$(PLACE_CFG): FORCE
+	@$(FOLDSIM_FLOW) xrt-cfg -o $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
+
+# v++ times the kernel at FOLDSIM_FREQ and lowers the clock if the routed
+# design misses it: the xclbin carries the clock met (xclbinutil --info).
+$(XCLBIN): $(XO) $(LINK_CFG) $(PLACE_CFG)
+	mkdir -p $(BIN_DIR) $(BUILD_DIR)/link
+	cd $(BUILD_DIR)/link && $(FLOORPLAN_ENV) $(VPP) -l -t hw --platform $(XSA) --kernel_frequency $(FOLDSIM_FREQ) \
+		--config $(LINK_CFG) --config $(PLACE_CFG) --vivado.synth.jobs $(VPP_JOBS) --vivado.impl.jobs $(VPP_JOBS) \
+		--save-temps --report_level 2 -o $@ $(XO)
+	$(XILINX_XRT)/bin/xclbinutil --info -i $@ > $(BIN_DIR)/foldsim.xclbin.info
+	@grep -iE 'frequency|clock' $(BIN_DIR)/foldsim.xclbin.info | head -4
+	@echo "image: $@"
+
+# A Kria SoM (CARD_FLOW kria): the kernel is the AFU of the Kria platform's
+# block design (hw/syn/xilinx/kria/kria_platform.tcl), at the card's part and
+# board: its control port on HPM0 at 0xA000_0000, its masters (every m_axi_mem
+# the kernel has, foldsim_flow.py cfg counts them) one per PS port in
+# KRIA_PORTS' order, no interrupt and no video. HP0/HP1 come first, the ports the
+# Vortex AFU's device memory uses; the masters' addresses are IOVAs the SMMU
+# translates (sw/driver/kria). The block design's module reference is
+# foldsim_afu_bd, a Verilog-2001 top verilog_top.py writes over the
+# SystemVerilog foldsim_afu (Vivado takes a reference's top file only as
+# Verilog). The bitstream is packaged as a Kria app with the overlay KRIA_DTSI,
+# which binds vortex-kria.ko to the kernel.
+KRIA_DIR := $(VORTEX_HOME)/hw/syn/xilinx/kria
+KRIA_WORK := $(BUILD_DIR)/kria
+KRIA_XSA := $(KRIA_WORK)/foldsim_afu.xsa
+KRIA_PORTS := HP0 HP1 HP2 HP3 HPC1 HPC0
+KRIA_TOP := $(KRIA_WORK)/foldsim_afu_bd.v
+KRIA_SRCS := $(KRIA_WORK)/kria_srcs.f
+KRIA_DTSI ?= $(SRC_DIR)/foldsim_kria.dtsi
+KRIA_JOBS ?= 8
+# Flow settings for a design near the part's capacity (kria_platform.tcl):
+# SYNTH_ARGS (synth_design), OPT_ARGS (opt_design), PLACE_DIRECTIVE.
+KRIA_FLOW_ENV = $(if $(SYNTH_ARGS),SYNTH_ARGS="$(SYNTH_ARGS)") $(if $(OPT_ARGS),OPT_ARGS="$(OPT_ARGS)") \
+	$(if $(PLACE_DIRECTIVE),PLACE_DIRECTIVE=$(PLACE_DIRECTIVE))
+KRIA_BOARD_FACT = $(shell python3 -c "import sys; sys.path.insert(0, '$(VORTEX_HOME)/hw/scripts'); import gen_platform as g; \
+	print(g.resolve(g.load_all(g.PLATFORM_DIR), '', '', '', '', '$(PLATFORM)').$(1))")
+$(KRIA_WORK)/ip/.done: $(SCRIPT_DIR)/xilinx_ip_gen.tcl
+	rm -rf $(KRIA_WORK)/ip && mkdir -p $(KRIA_WORK)
+	cd $(KRIA_WORK) && TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -nojournal -log ip_gen.log \
+		-source $(SCRIPT_DIR)/xilinx_ip_gen.tcl -tclargs ip $(DEVICE)
+	touch $@
+$(KRIA_SRCS): $(KERNEL_SRCS) $(KERNEL_VH) $(KRIA_DIR)/verilog_top.py
+	mkdir -p $(KRIA_WORK)
+	python3 $(KRIA_DIR)/verilog_top.py --verilator $(VERILATOR_PATH)/bin/verilator --top foldsim_afu \
+		--name foldsim_afu_bd -f $(KERNEL_SRCS) -o $(KRIA_TOP)
+	{ cat $(KERNEL_SRCS); echo $(KRIA_TOP); } > $@
+$(KRIA_XSA): $(KRIA_SRCS) $(CFG) $(KRIA_WORK)/ip/.done $(KRIA_DIR)/kria_platform.tcl
+	N=$$(grep -c '\.m_axi_mem_' $(CFG)); set -- $(KRIA_PORTS); \
+	if [ $$N -gt $$# ]; then echo "the kernel has $$N masters, the Kria platform $$# ports ($(KRIA_PORTS))" >&2; exit 1; fi; \
+	M=""; i=0; while [ $$i -lt $$N ]; do M="$$M m_axi_mem_$$i:$$1"; shift; i=$$((i + 1)); done; \
+	cd $(KRIA_WORK) && TOOL_DIR=$(SCRIPT_DIR) KRIA_PART=$(DEVICE) KRIA_BOARD="$(call KRIA_BOARD_FACT,board)" \
+		KRIA_BOARD_CONNECTIONS="$(call KRIA_BOARD_FACT,board_connections)" KERNEL_FREQ=$(FOLDSIM_FREQ) \
+		AFU_MODULE=foldsim_afu_bd AFU_CTRL=s_axi_control AFU_MASTERS="$$M" AFU_IRQS= AFU_VIDEO=0 \
+		APP_NAME=foldsim_afu JOBS=$(KRIA_JOBS) $(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) \
+		$(if $(IMPL_STRATEGY),IMPL_STRATEGY="$(IMPL_STRATEGY)") $(KRIA_FLOW_ENV) \
+		$(VIVADO) -mode batch -nojournal -log vivado.log -source $(KRIA_DIR)/kria_platform.tcl \
+		-tclargs impl $(KRIA_SRCS) ip
+$(KRIA_APP): $(KRIA_XSA) $(KRIA_DTSI)
+	mkdir -p $(BIN_DIR)
+	$(KRIA_DIR)/package_app.sh --xsa $(KRIA_XSA) --app foldsim_afu --out $(BIN_DIR) \
+		--afu-dtsi $(KRIA_DTSI) --shell-type XRT_FLAT --work $(KRIA_WORK)/package \
+		--afu-module foldsim_afu_bd --afu-irqs ""
+	cp $(KRIA_WORK)/reports/*.rpt $(KRIA_WORK)/reports/address_map.txt $(BIN_DIR)
+	touch $@
+	@echo "image: $(BIN_DIR)"
 
 clean:
 	rm -rf $(BUILD_DIR)

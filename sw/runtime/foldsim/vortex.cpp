@@ -19,9 +19,21 @@
 // FOLDSIM_REG_MEM_BASE; the target's DCR, start and busy are its command queue
 // and status (Foldsim's shell, include/foldsim_regs.h).
 //
-// TARGET=hw runs the image on a V80 through VRT: registers over AXI4-Lite,
-// device memory over a QDMA queue. TARGET=avedsim simulates the same kernel
-// in-process (sim/foldsim).
+// TARGET=hw runs the image on its card (card.mk): on the V80 through VRT
+// (registers over AXI4-Lite, device memory over a QDMA queue), on an XRT card
+// (FOLDSIM_XRT: the U55C, ...) through XRT (xrt::ip registers, the target's
+// memory one xrt::bo), on a Kria SoM (FOLDSIM_KRIA: the KV260) through
+// vortex-kria.ko (registers and device memory mapped into the process, the
+// target's addresses IOVAs the driver backs). TARGET=avedsim simulates the
+// same kernel in-process (sim/foldsim).
+//
+// Every transport gives the device address of target address 0 (mem_base,
+// written to MEM_BASE), moves bytes of the target's memory (mem_read,
+// mem_write) and of device memory past it (dev_alloc, dev_write), and places
+// copies of the virtual memories' region for masters that reach other banks
+// (place_windows: an XRT card's region masters, each on an HBM pseudo-channel
+// of its own). kParkAtExit: the last drain-then-reset of the process parks
+// the kernel (its masters isolated) for whatever image is loaded next.
 // ============================================================================
 
 #include <VX_types.h>
@@ -46,8 +58,23 @@
 #include <thread>
 #include <vector>
 
-#ifdef FOLDSIM_EMUL
+#include <functional>
+
+#if defined(FOLDSIM_EMUL)
 #include <foldsim_emul.h>
+#elif defined(FOLDSIM_KRIA)
+#include <cerrno>
+#include <dev_backing.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <vortex_kria_uapi.h>
+#elif defined(FOLDSIM_XRT)
+#include <xrt/experimental/xrt_ip.h>
+#include <xrt/experimental/xrt_xclbin.h>
+#include <xrt/xrt_bo.h>
+#include <xrt/xrt_device.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -72,13 +99,20 @@ namespace {
 constexpr uint64_t kMemBase = 0x4000000000ull;
 constexpr uint64_t kTargetBytes = 4ull << 30;
 
-#ifdef FOLDSIM_EMUL
+// A master's window (FOLDSIM_REG_MWIN(i)), for place_windows.
+using window_writer_t = std::function<int(uint32_t master, uint64_t window)>;
+
+#if defined(FOLDSIM_EMUL)
 
 class transport_t {
 public:
   // The kernel advances while it is accessed.
   static constexpr bool kRunsOnItsOwn = false;
+  static constexpr bool kParkAtExit = false;
   int init() { return sim_.init(); }
+  uint64_t mem_base() const { return kMemBase; }
+  // Every master reaches the one device memory.
+  int place_windows(uint64_t, uint64_t, uint32_t, const window_writer_t&) { return 0; }
   int reg_write(uint32_t off, uint32_t v) { return sim_.reg_write(off, v); }
   int reg_read(uint32_t off, uint32_t* v) { return sim_.reg_read(off, v); }
   int mem_write(uint64_t addr, const void* src, uint64_t n) {
@@ -102,6 +136,395 @@ private:
   foldsim::foldsim_emul sim_;
 };
 
+#elif defined(FOLDSIM_KRIA)
+
+// A Kria SoM (sw/driver/kria): the kernel is the AFU vortex-kria.ko binds
+// (VORTEX_KRIA_DEV, default /dev/vortex-kria0), its register window mapped
+// into the process. Its masters reach system memory through the SMMU, where
+// the device address is the IOVA: target address 0 is IOVA 0 (MEM_BASE 0),
+// and the runtime backs the target's allocations as the native Kria runtime
+// does (dev_mem_map, dev_backing.h), each backing also mapped into the process
+// (VXK_MMAP_DEV) for mem_read and mem_write, since the kernel has no DMA
+// engine. The virtual memories' region is host memory of the driver's, above
+// the target's 4 GiB. No port snoops the CPU caches: the driver maps every
+// page non-cacheable on both sides, and the register accesses order the
+// process's memory accesses against the kernel's.
+class transport_t {
+public:
+  // The kernel runs in the PL whether or not the host looks.
+  static constexpr bool kRunsOnItsOwn = true;
+  // The driver frees the device's pages when the process closes it: the
+  // kernel must make no access after.
+  static constexpr bool kParkAtExit = true;
+
+  ~transport_t() {
+    for (auto& kv : maps_)
+      munmap(kv.second.ptr, kv.second.size);
+    for (auto& kv : host_)
+      munmap(kv.second.ptr, kv.second.size);
+    if (regs_ != nullptr)
+      munmap((void*)regs_, regs_size_);
+    if (fd_ >= 0)
+      close(fd_);   // the driver releases every range and buffer
+  }
+
+  int init() {
+    const char* path = getenv("VORTEX_KRIA_DEV");
+    if (path == nullptr || path[0] == '\0')
+      path = "/dev/vortex-kria0";
+    fd_ = open(path, O_RDWR | O_CLOEXEC);
+    if (fd_ < 0) {
+      fprintf(stderr, "[VXDRV] cannot open %s: %s\n", path, strerror(errno));
+      return -1;
+    }
+    vxk_info info = {};
+    if (ioctl(fd_, VXK_IOC_INFO, &info) != 0) {
+      fprintf(stderr, "[VXDRV] VXK_IOC_INFO failed: %s\n", strerror(errno));
+      return -1;
+    }
+    if (info.version != VXK_UAPI_VERSION || (info.flags & VXK_INFO_DEV_MMAP) == 0) {
+      fprintf(stderr, "[VXDRV] %s: driver interface version %u, flags 0x%x; this runtime needs version %u "
+              "with VXK_INFO_DEV_MMAP (load this tree's vortex-kria.ko)\n",
+              path, info.version, info.flags, VXK_UAPI_VERSION);
+      return -1;
+    }
+    void* regs = mmap(nullptr, info.regs_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, VXK_MMAP_REGS);
+    if (regs == MAP_FAILED) {
+      fprintf(stderr, "[VXDRV] cannot map the register window: %s\n", strerror(errno));
+      return -1;
+    }
+    regs_ = reinterpret_cast<volatile uint32_t*>(regs);
+    regs_size_ = info.regs_size;
+    printf("[VXDRV] foldsim on %s: registers 0x%lx bytes\n", path, (unsigned long)regs_size_);
+    return 0;
+  }
+
+  uint64_t mem_base() const { return 0; }
+  // Every master reaches the one system memory.
+  int place_windows(uint64_t, uint64_t, uint32_t, const window_writer_t&) { return 0; }
+
+  int reg_write(uint32_t off, uint32_t v) {
+    if (uint64_t(off) + 4 > regs_size_)
+      return -1;
+    // Order earlier stores to device memory before the register write.
+    __asm__ __volatile__("dmb oshst" ::: "memory");
+    regs_[off / 4] = v;
+    return 0;
+  }
+
+  int reg_read(uint32_t off, uint32_t* v) {
+    if (uint64_t(off) + 4 > regs_size_)
+      return -1;
+    *v = regs_[off / 4];
+    // Order the read before later loads of what the kernel wrote.
+    __asm__ __volatile__("dmb oshld" ::: "memory");
+    return 0;
+  }
+
+  int mem_write(uint64_t addr, const void* src, uint64_t n) {
+    return copy(addr, const_cast<void*>(src), n, true);
+  }
+
+  int mem_read(uint64_t addr, void* dst, uint64_t n) {
+    return copy(addr, dst, n, false);
+  }
+
+  // The target's device addresses, backed on demand (the runtime's callbacks).
+  int dev_mem_map(uint64_t addr, uint64_t size) { return backing_.map(addr, size); }
+  int dev_mem_unmap(uint64_t addr) { return backing_.unmap(addr); }
+
+  // Device memory past the target's (the virtual memories' region): host
+  // memory of the driver's, above the target's IOVAs.
+  int dev_alloc(uint64_t n, uint64_t* dev_addr) {
+    vxk_host_alloc req = {};
+    req.size = (n + dev_backing_t::kPageSize - 1) & ~(dev_backing_t::kPageSize - 1);
+    if (ioctl(fd_, VXK_IOC_HOST_ALLOC, &req) != 0) {
+      fprintf(stderr, "[VXDRV] VXK_IOC_HOST_ALLOC(%lu) failed: %s\n", (unsigned long)req.size, strerror(errno));
+      return -1;
+    }
+    void* ptr = mmap(nullptr, req.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, req.mmap_offset);
+    if (ptr == MAP_FAILED) {
+      fprintf(stderr, "[VXDRV] cannot map host memory: %s\n", strerror(errno));
+      ioctl(fd_, VXK_IOC_HOST_FREE, &req.cp_addr);
+      return -1;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    host_[req.cp_addr] = {ptr, req.size};
+    *dev_addr = req.cp_addr;
+    return 0;
+  }
+
+  int dev_write(uint64_t dev_addr, const void* src, uint64_t n) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = host_.upper_bound(dev_addr);
+    if (it == host_.begin() || dev_addr + n > std::prev(it)->first + std::prev(it)->second.size) {
+      fprintf(stderr, "[VXDRV] device memory [0x%lx, +%lu) is in no buffer of this process\n",
+              (unsigned long)dev_addr, (unsigned long)n);
+      return -1;
+    }
+    --it;
+    memcpy(static_cast<uint8_t*>(it->second.ptr) + (dev_addr - it->first), src, n);
+    return 0;
+  }
+
+private:
+  struct mapping_t {
+    void*    ptr;
+    uint64_t size;
+  };
+
+  // A backing range: the driver backs it and maps it into the process.
+  int backing_map(uint64_t addr, uint64_t size) {
+    vxk_map req = {addr, size};
+    if (ioctl(fd_, VXK_IOC_MAP, &req) != 0) {
+      fprintf(stderr, "[VXDRV] VXK_IOC_MAP(0x%lx, 0x%lx) failed: %s\n",
+              (unsigned long)addr, (unsigned long)size, strerror(errno));
+      return -1;
+    }
+    void* ptr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, VXK_MMAP_DEV + addr);
+    if (ptr == MAP_FAILED) {
+      fprintf(stderr, "[VXDRV] cannot map device range 0x%lx: %s\n", (unsigned long)addr, strerror(errno));
+      ioctl(fd_, VXK_IOC_UNMAP, &addr);
+      return -1;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    maps_[addr] = {ptr, size};
+    return 0;
+  }
+
+  int backing_unmap(uint64_t addr) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto it = maps_.find(addr);
+      if (it != maps_.end()) {
+        munmap(it->second.ptr, it->second.size);
+        maps_.erase(it);
+      }
+    }
+    if (ioctl(fd_, VXK_IOC_UNMAP, &addr) != 0) {
+      fprintf(stderr, "[VXDRV] VXK_IOC_UNMAP(0x%lx) failed: %s\n", (unsigned long)addr, strerror(errno));
+      return -1;
+    }
+    return 0;
+  }
+
+  // Copies between the process and target memory, across the backing ranges
+  // that hold [addr, addr + n); every byte must be backed.
+  int copy(uint64_t addr, void* buf, uint64_t n, bool to_device) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto* p = static_cast<uint8_t*>(buf);
+    while (n != 0) {
+      auto it = maps_.upper_bound(addr);
+      if (it == maps_.begin() || addr >= std::prev(it)->first + std::prev(it)->second.size) {
+        fprintf(stderr, "[VXDRV] target memory at 0x%lx is not allocated\n", (unsigned long)addr);
+        return -1;
+      }
+      --it;
+      const uint64_t off = addr - it->first;
+      const uint64_t k = std::min<uint64_t>(n, it->second.size - off);
+      uint8_t* dev = static_cast<uint8_t*>(it->second.ptr) + off;
+      if (to_device)
+        memcpy(dev, p, k);
+      else
+        memcpy(p, dev, k);
+      addr += k;
+      p += k;
+      n -= k;
+    }
+    return 0;
+  }
+
+  int fd_ = -1;
+  volatile uint32_t* regs_ = nullptr;
+  uint64_t regs_size_ = 0;
+  std::mutex mutex_;
+  std::map<uint64_t, mapping_t> maps_;   // backing ranges, by device address
+  std::map<uint64_t, mapping_t> host_;   // host memory, by device address
+  dev_backing_t backing_{
+    [this](uint64_t addr, uint64_t size) { return this->backing_map(addr, size); },
+    [this](uint64_t addr) { return this->backing_unmap(addr); }};
+};
+
+#elif defined(FOLDSIM_XRT)
+
+// The kernel's compute unit, as Foldsim's xrt-link names it (nk=foldsim_afu:1:foldsim_afu_1).
+#define XRT_CU_NAME "foldsim_afu:foldsim_afu_1"
+
+// XRT throws; nothing may cross the callbacks' C boundary.
+#define XRT_TRY() try {
+#define XRT_CATCH(_ret)                                                        \
+  }                                                                            \
+  catch (const std::exception& _e) {                                           \
+    fprintf(stderr, "[VXDRV] XRT exception: %s\n", _e.what());                 \
+    return _ret;                                                               \
+  }
+
+// An XRT card (Foldsim's docs/cards.md): the image is the xclbin XCLBIN_PATH
+// names, loaded on device XRT_DEVICE_INDEX (default 0), as the native xrt
+// runtime takes them. Its registers are the compute unit's (xrt::ip). Each
+// master m_axi_mem_<i> reaches the memory the link bound it to, which the
+// xclbin lists as the compute unit's argument of that port (package_xo.tcl
+// declares one per master): the memory ports' masters the banks that hold the
+// target's memory, one xrt::bo whose address is MEM_BASE; each region master a
+// bank of its own, where place_windows puts its copy of the region.
+class transport_t {
+public:
+  // The kernel runs on the card whether or not the host looks.
+  static constexpr bool kRunsOnItsOwn = true;
+  static constexpr bool kParkAtExit = true;
+
+  int init() {
+    const char* path = getenv("XCLBIN_PATH");
+    if (path == nullptr || path[0] == '\0') {
+      fprintf(stderr, "[VXDRV] XCLBIN_PATH must name the foldsim .xclbin\n");
+      return -1;
+    }
+    const char* index_s = getenv("XRT_DEVICE_INDEX");
+    const unsigned index = (index_s != nullptr && index_s[0] != '\0') ? unsigned(atoi(index_s)) : 0u;
+    XRT_TRY()
+      device_ = xrt::device(index);
+      const xrt::xclbin xclbin{std::string(path)};
+      const xrt::uuid uuid = device_.load_xclbin(xclbin);
+      ip_ = xrt::ip(device_, uuid, XRT_CU_NAME);
+      for (const auto& ip : xclbin.get_ips()) {
+        if (ip.get_name() != XRT_CU_NAME)
+          continue;
+        for (const auto& arg : ip.get_args()) {
+          const auto mems = arg.get_mems();
+          if (!mems.empty())
+            groups_[arg.get_port()] = mems.front().get_index();
+        }
+      }
+      auto g = groups_.find("m_axi_mem_0");
+      if (g == groups_.end()) {
+        fprintf(stderr, "[VXDRV] %s: no memory bound to %s.m_axi_mem_0\n", path, XRT_CU_NAME);
+        return -1;
+      }
+      // The first region master (MWIN_INFO: after the memory ports'), whose bank holds the region.
+      const uint32_t info = ip_.read_register(FOLDSIM_REG_MWIN_INFO);
+      if (FOLDSIM_MWIN_REGION(info) != 0)
+        region_first_ = FOLDSIM_MWIN_PORTS(info);
+      target_ = xrt::bo(device_, kTargetBytes, xrt::bo::flags::normal, g->second);
+      base_ = target_.address();
+      printf("[VXDRV] foldsim on XRT device %u: %s, target memory at 0x%lx (memory %d)\n", index, path,
+             (unsigned long)base_, g->second);
+    XRT_CATCH(-1)
+    return 0;
+  }
+
+  uint64_t mem_base() const { return base_; }
+
+  int reg_write(uint32_t off, uint32_t v) {
+    XRT_TRY()
+      ip_.write_register(off, v);
+    XRT_CATCH(-1)
+    return 0;
+  }
+
+  int reg_read(uint32_t off, uint32_t* v) {
+    XRT_TRY()
+      *v = ip_.read_register(off);
+    XRT_CATCH(-1)
+    return 0;
+  }
+
+  int mem_write(uint64_t addr, const void* src, uint64_t n) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    XRT_TRY()
+      target_.write(src, n, addr);
+      target_.sync(XCL_BO_SYNC_BO_TO_DEVICE, n, addr);
+    XRT_CATCH(-1)
+    return 0;
+  }
+
+  int mem_read(uint64_t addr, void* dst, uint64_t n) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    XRT_TRY()
+      target_.sync(XCL_BO_SYNC_BO_FROM_DEVICE, n, addr);
+      target_.read(dst, n, addr);
+    XRT_CATCH(-1)
+    return 0;
+  }
+
+  // Device memory past the target's (the virtual memories' region): a buffer
+  // in the bank of the first region master, the master after the memory
+  // ports' (else the target's memory group, when no master has a bank of its
+  // own). Its window then stays 0, and place_windows copies it for the rest.
+  int dev_alloc(uint64_t n, uint64_t* dev_addr) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    XRT_TRY()
+      int group = groups_.at("m_axi_mem_0");
+      auto g = groups_.find("m_axi_mem_" + std::to_string(region_first_));
+      if (region_first_ != 0 && g != groups_.end())
+        group = g->second;
+      own_.emplace_back(device_, n, xrt::bo::flags::normal, group);
+      *dev_addr = own_.back().address();
+    XRT_CATCH(-1)
+    return 0;
+  }
+
+  int dev_write(uint64_t dev_addr, const void* src, uint64_t n) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& bo : own_) {
+      const uint64_t a = bo.address();
+      if (dev_addr >= a && dev_addr + n <= a + bo.size()) {
+        XRT_TRY()
+          bo.write(src, n, dev_addr - a);
+          bo.sync(XCL_BO_SYNC_BO_TO_DEVICE, n, dev_addr - a);
+        XRT_CATCH(-1)
+        return 0;
+      }
+    }
+    fprintf(stderr, "[VXDRV] device memory [0x%lx, +%lu) is in no buffer of this process\n",
+            (unsigned long)dev_addr, (unsigned long)n);
+    return -1;
+  }
+
+  // The region masters (MWIN_INFO: after the memory ports') that the link put
+  // in another bank than the region's get a copy of it there, cleared, and
+  // the window that moves their addresses onto it.
+  int place_windows(uint64_t base, uint64_t bytes, uint32_t info, const window_writer_t& write_window) {
+    const uint32_t first = FOLDSIM_MWIN_PORTS(info), region = FOLDSIM_MWIN_REGION(info);
+    int base_group = -1;
+    for (auto& bo : own_) {
+      if (bo.address() == base)
+        base_group = bo.get_memory_group();
+    }
+    const std::vector<uint8_t> zeros(std::min<uint64_t>(bytes, 1ull << 20), 0);
+    for (uint32_t i = first; i < first + region; ++i) {
+      auto g = groups_.find("m_axi_mem_" + std::to_string(i));
+      if (g == groups_.end() || g->second == base_group)
+        continue;
+      uint64_t copy = 0;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        XRT_TRY()
+          own_.emplace_back(device_, bytes, xrt::bo::flags::normal, g->second);
+          copy = own_.back().address();
+        XRT_CATCH(-1)
+      }
+      for (uint64_t off = 0; off < bytes; off += zeros.size()) {
+        if (dev_write(copy + off, zeros.data(), std::min<uint64_t>(zeros.size(), bytes - off)) != 0)
+          return -1;
+      }
+      if (write_window(i, copy - base) != 0)
+        return -1;
+      printf("[VXDRV] region master %u: its copy at 0x%lx (memory %d)\n", i, (unsigned long)copy, g->second);
+    }
+    return 0;
+  }
+
+private:
+  xrt::device device_;
+  xrt::ip ip_;
+  xrt::bo target_;
+  std::vector<xrt::bo> own_;
+  std::map<std::string, int> groups_;
+  uint64_t base_ = 0;
+  uint32_t region_first_ = 0;
+  std::mutex mutex_;
+};
+
 #else
 
 #define KERNEL_NAME "foldsim_afu_0"
@@ -119,6 +542,12 @@ class transport_t {
 public:
   // The kernel runs on the card whether or not the host looks.
   static constexpr bool kRunsOnItsOwn = true;
+  // (VRT programs the image when the next process opens the card: this one
+  // leaves its kernel reset and running, as it always has.)
+  static constexpr bool kParkAtExit = false;
+  uint64_t mem_base() const { return kMemBase; }
+  // Every master reaches the one 32 GB window.
+  int place_windows(uint64_t, uint64_t, uint32_t, const window_writer_t&) { return 0; }
   int init() {
     const char* vbin = getenv("VRT_VBIN_PATH");
     if (vbin == nullptr || vbin[0] == '\0') {
@@ -466,7 +895,7 @@ public:
     // shell resets it again when vrtd parks the clock on our exit, and the next
     // process loads its design over it.
     if (rst_present_) {
-      drain_reset("close");
+      drain_reset("close", transport_t::kParkAtExit ? FOLDSIM_RST_PARK : FOLDSIM_RST_GO);
     }
     for (auto& kv : host_regions_)
       free(reinterpret_cast<void*>(kv.first));
@@ -535,8 +964,9 @@ public:
         return -1;
       }
     }
-    if (reg_write(FOLDSIM_REG_MEM_BASE_LO, uint32_t(kMemBase)) != 0 ||
-        reg_write(FOLDSIM_REG_MEM_BASE_HI, uint32_t(kMemBase >> 32)) != 0 ||
+    const uint64_t mem_base = transport_.mem_base();
+    if (reg_write(FOLDSIM_REG_MEM_BASE_LO, uint32_t(mem_base)) != 0 ||
+        reg_write(FOLDSIM_REG_MEM_BASE_HI, uint32_t(mem_base >> 32)) != 0 ||
         reg_write(FOLDSIM_REG_CTRL, 1) != 0)
       return -1;
     if (this->setup_vmem() != 0) {
@@ -697,6 +1127,13 @@ public:
   int host_mem_pull(uint64_t /*cp_addr*/) { return 0; }
   int host_mem_push(uint64_t /*cp_addr*/) { return 0; }
 
+#if defined(FOLDSIM_KRIA)
+  // Device addresses are IOVAs the driver backs on demand, as for the native
+  // Kria runtime (callbacks.inc's dev_mem_map).
+  int dev_mem_map(uint64_t addr, uint64_t size) { return transport_.dev_mem_map(addr, size); }
+  int dev_mem_unmap(uint64_t addr) { return transport_.dev_mem_unmap(addr); }
+#endif
+
 private:
   int reg_write(uint32_t off, uint32_t v) { return transport_.reg_write(off, v); }
 
@@ -823,6 +1260,16 @@ private:
     if ((vmem_base_ & 0xfff) != 0) {
       fprintf(stderr, "[VXDRV] the virtual memories' device memory at 0x%lx is not 4 KiB aligned\n",
               (unsigned long)vmem_base_);
+      return -1;
+    }
+    // Masters that reach another bank than the region's get a copy there and
+    // the window onto it, before the region is placed.
+    uint32_t mwin_info = 0;
+    if (transport_.reg_read(FOLDSIM_REG_MWIN_INFO, &mwin_info) != 0 ||
+        transport_.place_windows(vmem_base_, vmem_bytes_, mwin_info, [this](uint32_t i, uint64_t w) {
+          return (reg_write(FOLDSIM_REG_MWIN(i), uint32_t(w)) != 0 ||
+                  reg_write(FOLDSIM_REG_MWIN(i) + 4, uint32_t(w >> 32)) != 0) ? -1 : 0;
+        }) != 0) {
       return -1;
     }
     if (reg_write(FOLDSIM_REG_VMEM_BASE_LO, uint32_t(vmem_base_)) != 0 ||
@@ -959,10 +1406,10 @@ private:
   // The wait is bounded: VORTEX_FOLDSIM_DRAIN_WAIT_S seconds on the card
   // (default 2; a sequence takes milliseconds), a million register reads in
   // the emulator (which advances only as it is accessed).
-  int drain_reset(const char *why) {
+  int drain_reset(const char *why, uint32_t ctrl = FOLDSIM_RST_GO) {
     uint32_t s0 = 0, s = 0;
     if (transport_.reg_read(FOLDSIM_REG_RST_STATUS, &s0) != 0 ||
-        transport_.reg_write(FOLDSIM_REG_RST_CTRL, FOLDSIM_RST_GO) != 0) {
+        transport_.reg_write(FOLDSIM_REG_RST_CTRL, ctrl) != 0) {
       printf("[VXDRV] DRAIN-RESET %s: FAILED (the reset block does not answer)\n", why);
       return -1;
     }
@@ -1134,20 +1581,16 @@ private:
         command(FOLDSIM_CMD_DCR_WRITE, addr, value);
     };
     h.vortex_dcr_read = [this](uint32_t addr, uint32_t tag) -> uint32_t {
-      uint32_t value = 0;
-      if (failed_ || command(FOLDSIM_CMD_DCR_READ, addr, tag) != 0 ||
-          poll([](uint32_t s) { return (s & FOLDSIM_STATUS_RSP) != 0; }, true,
-               "answered a DCR read") != 0)
-        return 0;
-      if (transport_.reg_read(FOLDSIM_REG_DCR_RSP, &value) != 0) {
-        fail("cannot read a DCR response");
-        return 0;
-      }
-      return value;
+      return this->dcr_read(addr, tag);
     };
     h.vortex_start = [this]() {
-      if (!failed_ && command(FOLDSIM_CMD_START, 0, 0) == 0)
+      if (!failed_ && command(FOLDSIM_CMD_START, 0, 0) == 0) {
         launch_start_ = std::chrono::steady_clock::now();
+        if (cmd_trace_) {
+          trace_start_ = read64(FOLDSIM_REG_TCYCLES_LO);
+          trace_open_ = true;
+        }
+      }
     };
     // A failed device reads idle, so the launch ends (busy_from_start below);
     // the access after it reports the failure.
@@ -1156,6 +1599,8 @@ private:
       if (failed_ || status(&s) != 0 || mem_error(s))
         return false;
       const bool busy = (s & FOLDSIM_STATUS_BUSY) != 0;
+      if (!busy && trace_open_)
+        this->trace_launch();
       if (busy && launch_timeout_s_ > 0 && elapsed_s(launch_start_) > launch_timeout_s_) {
         char msg[128];
         snprintf(msg, sizeof(msg), "launch exceeded VORTEX_FOLDSIM_TIMEOUT_S=%.0f s; "
@@ -1178,6 +1623,52 @@ private:
 #endif
     return h;
   }
+
+  uint32_t dcr_read(uint32_t addr, uint32_t tag) {
+    uint32_t value = 0;
+    if (failed_ || command(FOLDSIM_CMD_DCR_READ, addr, tag) != 0 ||
+        poll([](uint32_t s) { return (s & FOLDSIM_STATUS_RSP) != 0; }, true,
+             "answered a DCR read") != 0)
+      return 0;
+    if (transport_.reg_read(FOLDSIM_REG_DCR_RSP, &value) != 0) {
+      fail("cannot read a DCR response");
+      return 0;
+    }
+    return value;
+  }
+
+  // VORTEX_CMD_TRACE=1: per launch, the target cycle read after its start
+  // command and when the host first sees it idle, the gap since the previous
+  // one, and core 0's MCYCLE and MINSTRET read after it (busy cycles and
+  // retired instructions so far): the rtlsim runtime's line, to find the first
+  // launch two simulators of one configuration disagree on. The reads run the
+  // target (the host's accesses take target cycles).
+  void trace_launch() {
+    trace_open_ = false;
+    const uint64_t end = read64(FOLDSIM_REG_TCYCLES_LO);
+    auto mpm = [this](uint32_t csr) -> uint64_t {
+      const uint32_t id = csr - VX_CSR_MPM_BASE;
+      const uint32_t lo = this->dcr_read(VX_DCR_BASE_MPM_VALUE, id << 16);
+      const uint32_t hi = this->dcr_read(VX_DCR_BASE_MPM_VALUE, (id + 32) << 16);
+      return (uint64_t(hi) << 32) | lo;
+    };
+    const uint64_t mcycle = mpm(VX_CSR_MCYCLE), minstret = mpm(VX_CSR_MINSTRET);
+    printf("[VXCMD] launch=%u start=%llu end=%llu dur=%llu gap=%llu mcycle=%llu minstret=%llu\n",
+           trace_n_, (unsigned long long)trace_start_, (unsigned long long)end,
+           (unsigned long long)(end - trace_start_), (unsigned long long)(trace_start_ - trace_prev_end_),
+           (unsigned long long)mcycle, (unsigned long long)minstret);
+    fflush(stdout);
+    trace_prev_end_ = end;
+    ++trace_n_;
+  }
+  static bool cmd_trace_env() {
+    const char* v = getenv("VORTEX_CMD_TRACE");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }
+  const bool cmd_trace_ = cmd_trace_env();
+  bool trace_open_ = false;
+  uint32_t trace_n_ = 0;
+  uint64_t trace_start_ = 0, trace_prev_end_ = 0;
 
   // Polls back to back before the first sleep: about a millisecond at a PCIe
   // round trip each.

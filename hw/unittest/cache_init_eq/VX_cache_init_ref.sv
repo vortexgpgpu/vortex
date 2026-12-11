@@ -175,11 +175,12 @@ module VX_cache_init_ref import VX_gpu_pkg::*; #(
     wire no_inflight_reqs = stage_empty && xbar_drained && ~(| bank_req_held);
 
     wire flush_req_enable = (| flush_req_mask);
-    // Over many inputs the hold of every input on any input's token is
-    // registered: the other inputs close a cycle after a token shows (they are
-    // not ordered against it, and the walk waits for what they sent), while a
-    // token's own input never passes it.
-    localparam HOLD_REG = (NUM_REQS > 4);
+    // Over many inputs with a request stage the hold of every input on any
+    // input's token is registered: the other inputs close a cycle after a
+    // token shows (they are not ordered against it, and the walk waits for
+    // the stage that holds what they sent), while a token's own input never
+    // passes it. Without the stage nothing would wait for them.
+    localparam HOLD_REG = (REQ_STAGE != 0) && (NUM_REQS > 4);
     if (HOLD_REG) begin : g_hold_reg
         reg flush_hold_r;
         always @(posedge clk) begin

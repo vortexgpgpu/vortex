@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 820" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#44525f"/>
+    </marker>
+    <marker id="arrp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8e4a7e"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2e5e82"/>
+    </marker>
+  </defs>
+  <style>
+    .grp  { fill:#fbfcfd; stroke:#5a7184; stroke-width:1.6; }
+    .act  { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.4; }
+    .blank{ fill:#f2f4f6; stroke:#9aa7b3; stroke-width:1.0; }
+    .sync { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.2; }
+    .ev   { fill:#fff4e8; stroke:#c0662b; stroke-width:1.4; }
+    .t    { fill:#1b2733; font-size:19px; font-weight:bold; }
+    .gt   { fill:#33404c; font-size:14px; font-weight:bold; }
+    .th   { fill:#1b2733; font-size:12.5px; font-weight:bold; }
+    .ts   { fill:#44525f; font-size:11px; }
+    .tt   { fill:#5a6772; font-size:10.5px; font-style:italic; }
+    .lbl  { fill:#44525f; font-size:10.5px; }
+    .lblp { fill:#8e4a7e; font-size:10.5px; }
+    .lblo { fill:#c0662b; font-size:11px; font-weight:bold; }
+    .w    { stroke:#44525f; stroke-width:1.2; fill:none; marker-end:url(#arr); marker-start:url(#arr); }
+    .wp   { stroke:#8e4a7e; stroke-width:1.6; fill:none; marker-end:url(#arrp); }
+    .wb   { stroke:#2e5e82; stroke-width:1.6; fill:none; marker-end:url(#arrb); }
+    .tick { stroke:#c0662b; stroke-width:2; }
+    .lane { stroke:#9aa7b3; stroke-width:1; stroke-dasharray:3 3; }
+  </style>
+
+  <rect x="0" y="0" width="1600" height="820" fill="#ffffff"/>
+  <text x="24" y="34" class="t">Display timing — one frame of a DRM mode, and when a flip takes effect</text>
+  <text x="24" y="56" class="tt">Left: a frame as the beam walks it (h across, v down). Right: three frames in time, with the CP commands of one present.</text>
+
+  <!-- ===== frame raster ===== -->
+  <rect x="24" y="76" width="640" height="720" rx="7" class="grp"/>
+  <text x="38" y="100" class="gt">One frame: htotal × vtotal pixel clocks</text>
+
+  <!-- active -->
+  <rect x="80" y="150" width="380" height="380" class="act"/>
+  <text x="200" y="330" class="th">active area</text>
+  <text x="168" y="348" class="ts">hdisplay × vdisplay pixels</text>
+  <text x="152" y="366" class="ts">vid_de = 1, pixels from the line FIFO</text>
+  <!-- h blanking -->
+  <rect x="460" y="150" width="160" height="380" class="blank"/>
+  <rect x="500" y="150" width="50" height="380" class="sync"/>
+  <text x="508" y="350" class="lblp" transform="rotate(-90 528 340)">hsync</text>
+  <!-- v blanking -->
+  <rect x="80" y="530" width="380" height="200" class="blank"/>
+  <rect x="460" y="530" width="160" height="200" class="blank"/>
+  <rect x="80" y="575" width="540" height="45" class="sync"/>
+  <text x="300" y="602" class="lblp">vsync lines [vsync_start, vsync_end)</text>
+  <text x="200" y="560" class="ts">front porch</text>
+  <text x="200" y="660" class="ts">back porch</text>
+  <text x="96" y="700" class="tt">vertical blanking: the fetch restarts here and drops stale words</text>
+
+  <!-- vblank event marker -->
+  <line x1="80" y1="530" x2="96" y2="530" class="tick"/>
+  <circle cx="80" cy="530" r="6" fill="#c0662b"/>
+  <text x="96" y="524" class="lblo">vblank event: h = 0, v = vdisplay</text>
+
+  <!-- dimensions -->
+  <path d="M80,130 L460,130" class="w"/>
+  <text x="230" y="124" class="lbl">hdisplay</text>
+  <path d="M80,112 L620,112" class="w"/>
+  <text x="330" y="108" class="lbl">htotal</text>
+  <path d="M500,140 L550,140" class="w"/>
+  <text x="474" y="146" class="lbl" font-size="9">start</text>
+  <text x="554" y="146" class="lbl" font-size="9">end</text>
+  <path d="M60,150 L60,530" class="w"/>
+  <text x="50" y="350" class="lbl" transform="rotate(-90 50 350)">vdisplay</text>
+  <path d="M40,150 L40,730" class="w"/>
+  <text x="34" y="460" class="lbl" transform="rotate(-90 34 460)">vtotal</text>
+
+  <text x="40" y="762" class="ts">Fields as in drm_display_mode: HTIMING0 = {htotal, hdisplay}, HTIMING1 = {hsync_end, hsync_start},</text>
+  <text x="40" y="778" class="ts">VTIMING0 = {vtotal, vdisplay}, VTIMING1 = {vsync_end, vsync_start}; sync polarity in CTRL[3], CTRL[4].</text>
+
+  <!-- ===== timeline ===== -->
+  <rect x="690" y="76" width="886" height="720" rx="7" class="grp"/>
+  <text x="704" y="100" class="gt">A present, frame by frame</text>
+
+  <!-- lanes -->
+  <text x="704" y="146" class="th">beam</text>
+  <text x="704" y="226" class="th">CP queue</text>
+  <text x="704" y="306" class="th">pending</text>
+  <text x="704" y="356" class="th">active</text>
+  <text x="704" y="406" class="th">on screen</text>
+  <text x="704" y="456" class="th">FRAME_COUNT</text>
+  <text x="704" y="506" class="th">CRC</text>
+  <line x1="800" y1="140" x2="1560" y2="140" class="lane"/>
+
+  <!-- frames N, N+1, N+2 -->
+  <rect x="820" y="124" width="170" height="30" class="act"/><text x="868" y="144" class="ts">frame N</text>
+  <rect x="990" y="124" width="60" height="30" class="blank"/>
+  <rect x="1050" y="124" width="170" height="30" class="act"/><text x="1096" y="144" class="ts">frame N+1</text>
+  <rect x="1220" y="124" width="60" height="30" class="blank"/>
+  <rect x="1280" y="124" width="170" height="30" class="act"/><text x="1326" y="144" class="ts">frame N+2</text>
+  <rect x="1450" y="124" width="60" height="30" class="blank"/>
+
+  <!-- vblank ticks -->
+  <line x1="990" y1="114" x2="990" y2="520" class="tick" stroke-dasharray="4 3"/>
+  <line x1="1220" y1="114" x2="1220" y2="520" class="tick" stroke-dasharray="4 3"/>
+  <line x1="1450" y1="114" x2="1450" y2="520" class="tick" stroke-dasharray="4 3"/>
+  <text x="996" y="174" class="lblo">vblank</text>
+  <text x="1226" y="174" class="lblo">vblank</text>
+  <text x="1456" y="174" class="lblo">vblank</text>
+
+  <!-- CP queue -->
+  <rect x="820" y="206" width="60" height="30" class="ev"/><text x="828" y="226" class="ts">draw B</text>
+  <rect x="884" y="206" width="90" height="30" class="ev"/><text x="890" y="219" class="ts" font-size="9.5">CACHE_FLUSH</text><text x="890" y="231" class="ts" font-size="9.5">system scope</text>
+  <rect x="978" y="206" width="152" height="30" class="ev"/><text x="984" y="219" class="ts" font-size="9.5">DCR_WRITE FB_PITCH,</text><text x="984" y="231" class="ts" font-size="9.5">FB_ADDR1, FB_ADDR0 = B</text>
+  <path d="M1060,236 L1060,286" class="wb"/>
+  <text x="1066" y="270" class="lbl">FB_ADDR0 arms the flip</text>
+
+  <!-- pending -->
+  <rect x="820" y="290" width="240" height="26" class="blank"/><text x="830" y="308" class="ts">A (already active)</text>
+  <rect x="1060" y="290" width="160" height="26" class="ev"/><text x="1070" y="308" class="ts">B, armed</text>
+  <rect x="1220" y="290" width="290" height="26" class="blank"/><text x="1230" y="308" class="ts">B, disarmed</text>
+
+  <!-- active -->
+  <rect x="820" y="340" width="400" height="26" class="act"/><text x="830" y="358" class="ts">A</text>
+  <rect x="1220" y="340" width="290" height="26" class="act"/><text x="1230" y="358" class="ts">B (with B's pitch)</text>
+  <path d="M1170,316 L1218,339" class="wp"/>
+  <text x="1074" y="334" class="lblp">latched at vblank</text>
+
+  <!-- screen -->
+  <rect x="820" y="390" width="170" height="26" class="act"/><text x="830" y="408" class="ts">A</text>
+  <rect x="1050" y="390" width="170" height="26" class="act"/><text x="1060" y="408" class="ts">A — the frame in progress</text>
+  <rect x="1280" y="390" width="170" height="26" class="act"/><text x="1290" y="408" class="ts">B</text>
+
+  <!-- frame count -->
+  <text x="830" y="460" class="ts">n</text>
+  <text x="1000" y="460" class="ts">n+1</text>
+  <text x="1230" y="460" class="ts">n+2</text>
+  <text x="1460" y="460" class="ts">n+3</text>
+
+  <!-- CRC -->
+  <text x="1000" y="510" class="ts">CRC(A)</text>
+  <text x="1230" y="510" class="ts">CRC(A)</text>
+  <text x="1460" y="510" class="ts">CRC(B)</text>
+
+  <!-- notes -->
+  <text x="704" y="566" class="th">Rules</text>
+  <text x="704" y="588" class="ts">• The queue orders the flip after the draw and a system-scope flush, so the engine never scans a frame before it is complete.</text>
+  <text x="704" y="608" class="ts">• FB_ADDR0 arms; the next vblank latches address and pitch together (a KMS atomic commit of one plane) and disarms.</text>
+  <text x="704" y="628" class="ts">• A flip armed mid-frame never tears: the frame in progress finishes from the old buffer.</text>
+  <text x="704" y="648" class="ts">• At each vblank the engine writes FRAME_COUNT to VBLANK_ADDR, so CMD_EVENT_WAIT can pace a queue on vblank.</text>
+  <text x="704" y="668" class="ts">• CRC and UNDERFLOW describe the frame that just ended; the host compares CRC with vx_display_crc().</text>
+  <text x="704" y="688" class="ts">• Enable 0→1 starts the beam at the first blanking line: that vblank is FRAME_COUNT 1 and shows BORDER until a flip.</text>
+  <text x="704" y="708" class="ts">• A mode needs at least one blanking line (vdisplay &lt; vtotal); the runtime rejects one without.</text>
+</svg>

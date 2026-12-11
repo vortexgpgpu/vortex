@@ -100,13 +100,6 @@ constexpr uint8_t  CP_OPCODE_DRAW       = 0x0C;
 constexpr uint8_t  CP_OPCODE_LAUNCH_IND = 0x0D;
 constexpr std::size_t CP_CL_BYTES    = 64;
 
-// CMD_EVENT_WAIT comparison operations (encoded in arg2[1:0]).
-// Mirrors hw/rtl/cp/VX_cp_pkg.sv:wait_op_e.
-constexpr uint8_t  CP_WAIT_OP_EQ = 0;
-constexpr uint8_t  CP_WAIT_OP_GE = 1;
-constexpr uint8_t  CP_WAIT_OP_GT = 2;
-constexpr uint8_t  CP_WAIT_OP_NE = 3;
-
 // The Device on which this thread has an open CP batch, if any.
 //
 // cp_batch_begin holds cp_mu_ for the batch's whole duration, so a submitter
@@ -400,7 +393,7 @@ vx_result_t Device::cp_init() {
         uint32_t dev_caps = 0;
         if (p->cp_reg_read(CP_DEV_CAPS, &dev_caps) != VX_SUCCESS)
             return VX_ERR_DEVICE_LOST;
-        // An all-ones read is never a valid capability word: bits [31:29] are
+        // An all-ones read is never a valid capability word: bit 31 is
         // reserved zero, so 0xFFFFFFFF means the read
         // did not reach the register (AXI DECERR / no response substitutes
         // all-ones on the way back). Decoding it would set every capability
@@ -435,6 +428,8 @@ vx_result_t Device::cp_init() {
         // DMA_LLC_CLIENT (bit 29): the CP DMA is a client of the last-level
         // cache, which is then the point of coherence for host transfers.
         cp_dma_llc_client_ = (dev_caps & (1u << 29)) != 0;
+        // DISPLAY (bit 30): a display engine answers the display DCRs.
+        cp_display_ = (dev_caps & (1u << 30)) != 0;
     }
 
     // Resolve the core count now, while nothing holds cp_mu_. Deferring it to
@@ -467,6 +462,16 @@ vx_result_t Device::cp_init() {
         fprintf(stderr, "[VXDRV] Error: %llu cores x %llu warps x %llu threads: %s\n",
                 (unsigned long long)cp_num_cores_, (unsigned long long)nw,
                 (unsigned long long)nt, why.c_str());
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
+      }
+    }
+
+    // On a platform that backs device addresses on demand, back the two
+    // windows the device uses without allocating them: the IO window (console
+    // rings, exit code) and the stacks with the local-memory window above them.
+    if (p->has_dev_mem_map()) {
+      if (p->dev_mem_map(0, VX_MEM_IO_END_ADDR) != VX_SUCCESS
+       || p->dev_mem_map(sys.stack_lo, sys.lmem_hi - sys.stack_lo) != VX_SUCCESS) {
         return VX_ERR_OUT_OF_DEVICE_MEMORY;
       }
     }
@@ -1085,6 +1090,56 @@ vx_result_t Device::cp_submit_dcr_write(uint32_t addr, uint32_t value) {
     return cp_submit_cl_(cl);
 }
 
+vx_result_t Device::cp_submit_event_wait(const CpWait& wait) {
+    // CMD_EVENT_WAIT on-wire layout (cmd_size=28): header { opcode, flags,
+    // reserved }, arg0 the word's address, arg1 the value, arg2[1:0] the op.
+    uint8_t cl[CP_CL_BYTES] = {0};
+    const uint64_t op = uint64_t(wait.op);
+    cl[0] = CP_OPCODE_EVT_WAIT;
+    std::memcpy(cl + 4,  &wait.addr, sizeof(wait.addr));
+    std::memcpy(cl + 12, &wait.value, sizeof(wait.value));
+    std::memcpy(cl + 20, &op, sizeof(op));
+    return cp_submit_cl_(cl);
+}
+
+vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t flags,
+                                      const CpWait* wait) {
+    // The display engine reads device memory beneath every cache, like a
+    // device-memory transfer, so the frame's writes are flushed to memory
+    // first. A CP DMA that is a client of the last-level cache leaves that
+    // cache untracked, so then every present flushes it.
+    if (!cp_display_) {
+        return VX_ERR_NOT_SUPPORTED;
+    }
+    cp_batch_begin();
+    vx_result_t r = VX_SUCCESS;
+    if (wait != nullptr) {
+        r = cp_submit_event_wait(*wait);
+    }
+    if (r == VX_SUCCESS && (l1_dirty_ || llc_dirty_ || cp_dma_llc_client_)) {
+        uint8_t flush[CP_CL_BYTES];
+        build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+        r = cp_submit_cl_(flush);
+    }
+    // FLIP_CTRL is written on every present: the engine samples it when
+    // FB_ADDR0 arms the flip, so each present states its own kind.
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FLIP_CTRL,
+                                (flags & VX_PRESENT_FLAG_IMMEDIATE) ? 1u : 0u);
+    }
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FB_PITCH, pitch);
+    }
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FB_ADDR1, uint32_t(addr >> 32));
+    }
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FB_ADDR0, uint32_t(addr & 0xFFFFFFFFu));
+    }
+    auto r2 = cp_batch_end();
+    return (r != VX_SUCCESS) ? r : r2;
+}
+
 vx_result_t Device::ensure_mmu_satp() {
     // Device MMU SATP (shared walker complex) — same value the kernel's
     // own csrw satp derives at CTA entry. It cannot be written at open
@@ -1271,14 +1326,15 @@ vx_result_t Device::cp_submit_dcr_read(uint32_t addr, uint32_t tag,
     return platform()->cp_reg_read(CP_Q_LAST_DCR_RSP, out_value);
 }
 
-// CMD_EVENT_SIGNAL / CMD_EVENT_WAIT (opcodes 0x08 / 0x09) are implemented by
-// the RTL CP's VX_cp_event_unit but are intentionally not driven by the host
-// runtime: on a single in-order CP ring shared by every queue, a blocking
-// device-side wait at the ring head stalls all commands behind it — including
-// a producer's signal posted from another queue — so cross-queue
+// CMD_EVENT_SIGNAL / CMD_EVENT_WAIT (opcodes 0x08 / 0x09) are not used for
+// timeline events: on a single in-order CP ring shared by every queue, a
+// blocking device-side wait at the ring head stalls all commands behind it —
+// including a producer's signal posted from another queue — so cross-queue
 // wait-before-signal deadlocks. Timeline events are resolved host-side instead
 // (see Event / Queue::enqueue_wait_value). Device-side semaphores can return
-// once the CP exposes independent rings per queue.
+// once the CP exposes independent rings per queue. The one device-side wait is
+// on the display engine's vblank record (cp_submit_event_wait), which the
+// engine advances on its own.
 
 // ============================================================================
 // CP-driven host<->device DMA (CMD_MEM_*)
@@ -1458,6 +1514,11 @@ vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
         return rc;
       }
     }
+    if (platform_->dev_mem_map(*out_addr, asize) != VX_SUCCESS) {
+        std::lock_guard<std::mutex> g(mu_);
+        (from_pinned ? *pinned_mem_ : global_mem_).release(*out_addr);
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
+    }
     // VM: *out_addr is a PA. VX_MEM_PHYS keeps it (identity-mapped so the
     // kernel reaches it at VA==PA); otherwise mint a fresh VA + install
     // PTEs so the kernel's MMU and the CP DMA both translate it. vm_mgr_ is
@@ -1588,6 +1649,11 @@ vx_result_t Device::mem_reserve(uint64_t addr, uint64_t size, uint32_t flags) {
         auto& alloc = in_pinned ? *pinned_mem_ : global_mem_;
         if (alloc.reserve(addr, asize) != 0)
             return VX_ERR_INVALID_VALUE;
+    }
+    if (platform_->dev_mem_map(addr, asize) != VX_SUCCESS) {
+        std::lock_guard<std::mutex> g(mu_);
+        (in_pinned ? *pinned_mem_ : global_mem_).release(addr);
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
     }
     // VM: a reserved region sits at a caller-chosen PA — identity-map it
     // (VA == PA) so the kernel reaches it at the same address.
@@ -1737,6 +1803,7 @@ vx_result_t Device::mem_free(uint64_t addr) {
             }
         }
     }
+    platform_->dev_mem_unmap(addr);
     // Dispatch by resolved PA to whichever pool owns the range. PHYS
     // buffers are identity-mapped so their PA falls inside the slab;
     // non-PHYS buffers live in global_mem_.
@@ -1784,12 +1851,20 @@ vx_result_t Device::query_caps(uint32_t caps_id, uint64_t* out_value) {
     switch (caps_id) {
     case VX_CAPS_CACHE_LINE_SIZE: *out_value = CACHE_BLOCK_SIZE;             break;
     case VX_CAPS_GLOBAL_MEM_SIZE: *out_value = GLOBAL_MEM_SIZE;              break;
-    case VX_CAPS_CLOCK_RATE:      *out_value = VX_CFG_PLATFORM_CLOCK_RATE;   break;
+    case VX_CAPS_CLOCK_RATE: {
+        // The device's own clock when it reports one (an FPGA image), else
+        // the configured platform clock (the simulators' model).
+        uint32_t mhz = 0;
+        *out_value = (platform_->clock_rate(&mhz) == VX_SUCCESS && mhz != 0)
+                   ? mhz : VX_CFG_PLATFORM_CLOCK_RATE;
+        break;
+    }
     case VX_CAPS_PEAK_MEM_BW:     *out_value = VX_CFG_PLATFORM_MEMORY_PEAK_BW; break;
     case VX_CAPS_VM_SUPPORT:      *out_value = vm_enabled_ ? 1 : 0;          break;
     case VX_CAPS_CP_INDIRECT:
         *out_value = (cp_supports_indirect_ && cp_supports_qmd_) ? 1 : 0;
         break;
+    case VX_CAPS_DISPLAY:         *out_value = cp_display_ ? 1 : 0;          break;
     case VX_CAPS_VM_PINNED_SIZE:  *out_value = pinned_size_;                 break;
     case VX_CAPS_VM_PINNED_FREE: {
         std::lock_guard<std::mutex> g(mu_);

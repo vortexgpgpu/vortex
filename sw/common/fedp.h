@@ -15,15 +15,16 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <unordered_map>
-#include <vector>
 #include <limits>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #ifdef FEDP_TRACE
 #define FEDP_LOG(...) std::fprintf(stderr, __VA_ARGS__);
@@ -58,20 +59,30 @@ public:
     assert(W_ >= 25 && W_ <= 49 && trunc_ >= 0 && trunc_ < W_);
   }
 
-  // Block-scale encodings: E8M0 (MXFP8/MXBF8/MXFP4) or UE4M3 (NVFP4).
-  enum class Scale { E8M0, UE4M3 };
+  // Block-scale encodings: E8M0 (MXFP8/MXBF8/MXFP4), UE4M3 (NVFP4) or LNS8
+  // (LNSF4: a Q4.3 log2 scale).
+  enum class Scale {
+    E8M0,
+    UE4M3,
+    LNS8
+  };
 
   // Block-scaled formats: one scale byte per lane for A and B, two lanes per
   // 32-bit register (a lane is 16 bits of it: two fp8 or four fp4 elements).
   // sf_slots is the datapath's scale-slot count; the lanes split evenly
-  // across the slots, and a UE4M3 slot's lanes are reduced as one term.
+  // across the slots, and a UE4M3 or LNS8 slot's lanes are reduced as one
+  // term. antilog_bits is the LNS8 antilog table's fraction width
+  // (VX_CFG_TCU_LNSF4_ANTILOG_BITS).
   float operator()(const uint32_t *a, const uint32_t *b, float c, uint32_t n,
                    const uint8_t *sf_a, const uint8_t *sf_b,
-                   Scale scale = Scale::E8M0, uint32_t sf_slots = 1) {
+                   Scale scale = Scale::E8M0, uint32_t sf_slots = 1,
+                   int antilog_bits = 5) {
+    assert(antilog_bits >= 2 && antilog_bits <= 8);
     sf_a_ = sf_a;
     sf_b_ = sf_b;
     scale_ = scale;
     sf_slots_ = sf_slots;
+    antilog_bits_ = antilog_bits;
     float d = (*this)(a, b, c, n);
     sf_a_ = sf_b_ = nullptr;
     scale_ = Scale::E8M0;
@@ -182,6 +193,7 @@ private:
   static inline uint32_t bitsFromF32(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
   static inline float f32FromBits(uint32_t u) { float f; std::memcpy(&f, &u, 4); return f; }
   static inline int bias(int eb) { return (1 << (eb - 1)) - 1; }
+  static inline int sext7(uint32_t x) { return int(int8_t(uint8_t(x << 1))) >> 1; }
   static inline int lzcN(uint32_t x, int w) { if (!x) return w; return __builtin_clz(x) - (32 - w); }
   static inline uint64_t sign_ext(uint64_t x, uint32_t width) {
     uint64_t mask = 1ull << (width - 1);
@@ -484,6 +496,9 @@ private:
   //   slot's products are summed and multiplied once by the UE4M3 scales'
   //   mantissa product, their exponent fields joining a 6-bit field; 0x7F is
   //   NaN. The slot's other lanes are empty.
+  //   LNSF4: grouped like NVFP4; the slot's LNS8 scales add as Q4.3 values,
+  //   the integer octave joins the exponent and the fraction k selects
+  //   round(2^(k/8) * 2^AL) for the one multiply. No NaN.
   mul_res_t multiply_f4(const uint32_t *a, const uint32_t *b, uint32_t n, const cterm_t &c_term) {
     assert(sf_a_ && sf_b_ && "fp4 needs block scales");
     const uint32_t lanes = 2 * n;
@@ -522,7 +537,8 @@ private:
           flags |= FL_NAN;
         }
         int dot = lane_dot(lane);
-        if (dot == 0) continue;
+        if (dot == 0)
+          continue;
         const int lane_exp = (exp_adj + bias_base - (2 + 10) + int(sfa) + int(sfb) - 254) & 1023;
         out[lane] = {dot < 0, (std::abs(dot) << 7) & 0xffffff};
         eps[lane] = lane_exp - (WA - 1);
@@ -540,10 +556,24 @@ private:
       for (uint32_t l = 0; l < lpg; ++l) {
         dot += lane_dot(lead + l);
       }
+      if (scale_ == Scale::LNS8) {
+        if (dot == 0)
+          continue;
+        const int AL = antilog_bits_;
+        const int e_sum = sext7(sfa) + sext7(sfb);
+        const uint32_t k = uint32_t(e_sum) & 7;
+        const uint32_t antilog = uint32_t(std::lround(std::exp2(k / 8.0) * (1 << AL)));
+        const uint32_t mag = (uint32_t(std::abs(dot)) * antilog) << (13 - AL - lpg_w);
+        const int lane_exp = ((e_sum >> 3) + bias_base + 6 + lpg_w) & 1023;
+        out[lead] = {dot < 0, int(mag & 0xffffff)};
+        eps[lead] = lane_exp - (WA - 1);
+        continue;
+      }
       if ((sfa & 0x7f) == 0x7f || (sfb & 0x7f) == 0x7f) {
         flags |= FL_NAN;
       }
-      if (dot == 0) continue;
+      if (dot == 0)
+        continue;
       const int exp_comp = -(2 + 2 * (7 + 3));
       // An exponent field of 0 is subnormal: no hidden bit, exponent 1.
       const uint32_t sfa_e = (sfa >> 3) & 15, sfb_e = (sfb >> 3) & 15;
@@ -786,5 +816,6 @@ private:
   const uint8_t *sf_b_ = nullptr;
   Scale scale_ = Scale::E8M0;
   uint32_t sf_slots_ = 1;
+  int antilog_bits_ = 5;
   uint64_t req_id_ = 0;
 };

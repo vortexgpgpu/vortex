@@ -21,6 +21,11 @@ Conventions:
 - Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`;
   a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
+- A knob named after a feature (`VX_CFG_X_*` for `VX_CFG_X_ENABLE`, and `VX_CFG_Y_*` for
+  `VX_CFG_EXT_Y_ENABLE`) has no effect while the feature is off; one whose name does not
+  say so is listed in `VX_config.toml` as `[[part_of]] KNOB = "FEATURE_ENABLE"`. The perf
+  baselines' fingerprint leaves such knobs out
+  ([continuous_integration.md](designs/continuous_integration.md) §3.4).
 - Lowercase keys are private helpers and are not listed.
 - A key whose TOML comment starts with `Derived:` is computed from other knobs and
   must not be overridden; it is not listed. Change the knobs it is derived from.
@@ -38,6 +43,7 @@ Conventions:
 | `VX_CFG_LMEM_ENABLE` | `true` | Builds the per-core local (shared) memory that the LSU routes local-address accesses to; DXA requires it. |
 | `VX_CFG_L2_ENABLE` | `false` | Builds the per-cluster L2 cache shared by the cluster's sockets; when false the L2 is a passthrough. |
 | `VX_CFG_L3_ENABLE` | `false` | Builds the device-wide L3 cache shared by all clusters; when false the L3 is a passthrough. |
+| `VX_CFG_DISPLAY_ENABLE` | `false` | Display engine: a scanout CRTC beside the CP for platforms with a video output. |
 | `VX_CFG_CLOCK_GATING_ENABLE` | `false` | Gates the clock of idle cores and caches through integrated clock-gating cells; ASIC flows only, every other flow refuses it. |
 
 ## `[isa]`
@@ -57,8 +63,8 @@ Conventions:
 | `VX_CFG_EXT_TCU_ENABLE` | `false` | Builds the tensor core unit, which executes warp matrix multiply-accumulate (WMMA) instructions on an FEDP array. |
 | `VX_CFG_EXT_DMA_ENABLE` | `false` | Reserved for a DMA extension: no RTL, SimX or software source reads it yet. |
 | `VX_CFG_EXT_DXA_ENABLE` | `false` | Builds the DXA engine: asynchronous tiled global-to-shared memory copies with multicast, issued through the SFU; requires LMEM_ENABLE. |
-| `VX_CFG_EXT_TEX_ENABLE` | `false` | Builds the texture sampler units (vx_tex instructions) with their texture caches, attached to the cores through the SFU. |
-| `VX_CFG_EXT_TEX_FMT_ENABLE` | `$VX_CFG_EXT_TEX_ENABLE` | TEX format extension (ff_tex): the TEX unit decodes the block-compressed formats BC1-7, the half-float and packed-float formats (R16F, RG16F, RGBA16F, R11G11B10F, RGB9E5), sRGB and snorm 8-bit, and the 8-bit and 16-bit packed colour formats in the canonical (llvmpipe) layout, so they sample in place instead of through the software sampler or an A8R8G8B8 pack. On with TEX (-DVX_CFG_EXT_TEX_FMT_DISABLE builds the unit without it). At XLEN=32 it also brings descriptor-mode TEX (misa bit 32+22): a vx_tex may name a texture by the address of its in-memory descriptor (VX_CSR_TEX_DESC) instead of a DCR stage, so compute, ray-tracing and bindless shaders reach the unit; descriptors come through the tcache into a small descriptor cache. The descriptor uses this extension's FORMAT and LAYOUT encodings, and the handle, VX_CSR_TEX_DESC and the cache tags are 32-bit device addresses, so a 64-bit build has no descriptor mode. |
+| `VX_CFG_EXT_TEX_ENABLE` | `false` | Builds the texture sampler units (vx_tex instructions) with their texture caches, attached to the cores through the SFU. The unit always has descriptor-mode TEX (misa bit 32+22): a vx_tex may name a texture by the address of its in-memory descriptor (VX_CSR_TEX_DESC) instead of a DCR stage, so compute, ray-tracing and bindless shaders reach the unit; descriptors come through the tcache into the unit's texture-state store, which also holds the DCR stages. |
+| `VX_CFG_EXT_TEX_FMT_ENABLE` | `$VX_CFG_EXT_TEX_ENABLE` | TEX format extension (ff_tex): the TEX unit decodes the block-compressed formats BC1-7, the half-float and packed-float formats (R16F, RG16F, RGBA16F, R11G11B10F, RGB9E5), sRGB and snorm 8-bit, and the 8-bit and 16-bit packed colour formats in the canonical (llvmpipe) layout, so they sample in place instead of through the software sampler or an A8R8G8B8 pack. On with TEX (-DVX_CFG_EXT_TEX_FMT_DISABLE builds the unit without it). A descriptor's FORMAT and LAYOUT use this extension's encodings: without it a descriptor samples the fixed-function formats from a packed mip chain. |
 | `VX_CFG_TEX_FMT_BPTC_ENABLE` | `true` | With TEX_FMT, the BC6H and BC7 (BPTC) decoders, the format extension's largest blocks; off, those formats sample in software (misa bit 20 clear). |
 | `VX_CFG_EXT_RASTER_ENABLE` | `false` | Builds the cluster-level rasterizer units that generate fragments and launch them on the cores, with their raster caches. |
 | `VX_CFG_EXT_GEOM_ENABLE` | `false` | Fixed-function geometry front end in the RASTER unit: the engine reads a draw's pipe_arg_t (VX_DCR_GEOM_ARG), assembles, clips, culls and sets up its primitives itself and walks them in API order, in place of the SIMT setup and binning launches. A build option independent of RASTER being on (RASTER without it keeps the SIMT setup path), but it requires RASTER (a [[require]] rule: GEOM without RASTER stops at the generated config header). The driver uses it only when the device reports VX_ISA_EXT_GEOM (misa 32+21) and RASTER. Off by default. |
@@ -315,6 +321,8 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_MX_ENABLE` | `false` | Tensor core: block-scaled (MX) formats with per-block scale factors and the metadata path that loads them. |
 | `VX_CFG_TCU_MXFP4_ENABLE` | `false` | Tensor core: MXFP4 format, FP4 elements in 32-element blocks with E8M0 scales; needs MX and FP4. |
 | `VX_CFG_TCU_NVFP4_ENABLE` | `false` | Tensor core: NVFP4 format, FP4 elements in 16-element blocks with UE4M3 scales; needs MX and FP4. |
+| `VX_CFG_TCU_LNSF4_ENABLE` | `false` | Tensor core: LNSF4 format, FP4 elements in 16-element blocks with LNS8 (Q4.3 log2) scales; needs MX and FP4. |
+| `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | `5` | Tensor core: fraction bits of the LNSF4 antilog table (2^(k/8) stored as [1.AL] fixed point), the width of its scale multiply; 2..8. At 5 the worst-case antilog error is about 1%; more bits add area for little accuracy. |
 | `VX_CFG_TCU_SPARSE_ENABLE` | `false` | Tensor core: 2:4 structured sparsity, with metadata selecting which B elements meet each compressed A element. |
 | `VX_CFG_TCU_DSM_ENABLE` | `false` | Tensor core: dynamic sparsity mask that disables dot-product terms whose A or B element is zero (TFR backend). |
 | `VX_CFG_TCU_WGMMA_ENABLE` | `false` | Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the warpgroup lockstep gate. |

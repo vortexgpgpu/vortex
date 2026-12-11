@@ -143,10 +143,20 @@ public:
     // Called after filling a staging buffer, before submitting its command.
     virtual vx_result_t host_mem_push (uint64_t cp_addr) = 0;
 
+    // Back a device-address range with memory / release it (see callbacks.h).
+    // has_dev_mem_map() is false on platforms whose device memory is always
+    // backed, where both calls do nothing.
+    virtual bool        has_dev_mem_map() const { return false; }
+    virtual vx_result_t dev_mem_map  (uint64_t /*addr*/, uint64_t /*size*/) { return VX_SUCCESS; }
+    virtual vx_result_t dev_mem_unmap(uint64_t /*addr*/) { return VX_SUCCESS; }
+
     // ----- Imported host memory (see callbacks.h) -----
     virtual vx_result_t mem_import(uint64_t dev_addr, void *host_ptr,
                                    uint64_t size) = 0;
     virtual vx_result_t mem_unimport(uint64_t dev_addr, uint64_t size) = 0;
+
+    // The device's clock in MHz, when it can tell (see callbacks.h).
+    virtual vx_result_t clock_rate(uint32_t* /*out_mhz*/) { return VX_ERR_NOT_SUPPORTED; }
 };
 
 // ============================================================================
@@ -196,6 +206,17 @@ public:
         if (!cb_.host_mem_push) return VX_SUCCESS;  // older backend: coherent
         return r(cb_.host_mem_push(dev_ctx_, cp_addr));
     }
+    bool has_dev_mem_map() const override {
+        return cb_.dev_mem_map != nullptr;
+    }
+    vx_result_t dev_mem_map(uint64_t addr, uint64_t size) override {
+        if (!cb_.dev_mem_map) return VX_SUCCESS;
+        return r(cb_.dev_mem_map(dev_ctx_, addr, size));
+    }
+    vx_result_t dev_mem_unmap(uint64_t addr) override {
+        if (!cb_.dev_mem_unmap) return VX_SUCCESS;
+        return r(cb_.dev_mem_unmap(dev_ctx_, addr));
+    }
     vx_result_t mem_import(uint64_t dev_addr, void *host_ptr,
                            uint64_t size) override {
       if (!cb_.mem_import) {
@@ -209,6 +230,12 @@ public:
         return VX_ERR_NOT_SUPPORTED;
       }
       return r(cb_.mem_unimport(dev_ctx_, dev_addr, size));
+    }
+    vx_result_t clock_rate(uint32_t* out_mhz) override {
+      if (!cb_.clock_rate) {
+        return VX_ERR_NOT_SUPPORTED;
+      }
+      return r(cb_.clock_rate(dev_ctx_, out_mhz));
     }
 
 private:
@@ -322,6 +349,26 @@ public:
     // CACHE_FLUSH addressing).
     vx_result_t cp_submit_dcr_read(uint32_t addr, uint32_t tag,
                                    uint32_t* out_value);
+
+    // A CMD_EVENT_WAIT: the ring holds until the 64-bit word at `addr`
+    // compares `op` against `value`. Used only on words the device advances
+    // by itself (the display engine's vblank record), so a wait never needs
+    // a later command of the ring to be satisfied.
+    enum class WaitOp : uint8_t { EQ = 0, GE = 1, GT = 2, NE = 3 };
+    struct CpWait {
+        uint64_t addr;
+        uint64_t value;
+        WaitOp   op;
+    };
+    vx_result_t cp_submit_event_wait(const CpWait& wait);
+
+    // Flip the display to the frame at `addr` (see vx_enqueue_present):
+    // after `wait` when given, flushes the device caches, then writes the
+    // scanout DCRs (FLIP_CTRL from `flags`, then the pitch and base), as one
+    // batch.
+    vx_result_t cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t flags,
+                                  const CpWait* wait);
+    bool        display_supported() const { return cp_display_; }
 
     // ----- CP-driven host<->device DMA (CMD_MEM_*) -----
     // The CP's VX_cp_dma engine performs the transfer; the host only
@@ -593,6 +640,8 @@ private:
     // The CP DMA reaches device memory through the last-level cache (CP
     // DEV_CAPS bit 29), so transfers never need that cache flushed.
     bool                                cp_dma_llc_client_ = false;
+    // A display engine answers the display DCRs (CP DEV_CAPS bit 29).
+    bool                                cp_display_        = false;
     class CpMemIO;
     std::unique_ptr<CpMemIO>            vm_io_;
     std::unique_ptr<vortex::VMManager>  vm_mgr_;
@@ -840,6 +889,17 @@ public:
     vx_result_t enqueue_dcr_read (uint32_t addr, uint32_t* host_dst,
                                   uint32_t nw, const vx_event_h* w,
                                   vx_event_h* out);
+    vx_result_t enqueue_display_mode(const vx_display_mode_t* mode,
+                                     vx_display_format_e format,
+                                     uint32_t nw, const vx_event_h* w,
+                                     vx_event_h* out);
+    vx_result_t enqueue_present  (Buffer* buf, uint64_t offset, uint32_t pitch,
+                                  uint32_t flags, const Device::CpWait* wait,
+                                  uint32_t nw, const vx_event_h* w,
+                                  vx_event_h* out);
+    vx_result_t enqueue_event_wait(const Device::CpWait& wait,
+                                   uint32_t nw, const vx_event_h* w,
+                                   vx_event_h* out);
 
     // Queue-ordered timeline ops. enqueue_signal advances `ev` to `value`
     // when the queue's prior work completes. enqueue_wait_value blocks the

@@ -13,28 +13,40 @@
 
 `include "VX_tex_define.vh"
 
+// VX_tex_dcr -- the TEX DCRs' shadow: one copy of the state per stage, written
+// a field at a time by the DCR bus. Requests never read it: a stage is a pinned
+// row of VX_tex_desc's state store, and the D stage copies the shadow into that
+// row (the refresh) before the first request after a write samples the stage.
+// `wr_valid` names the stage a state write changed; `rd_stage` and `rd_k` are
+// the refresh's reads: the stage's row and, on FPGA, its level offsets four at
+// a time (levels 4k .. 4k+3), from four small banks (level l in bank l mod 4).
 module VX_tex_dcr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
-    parameter NUM_STAGES = 1,
-    parameter NUM_LANES  = 1
+    parameter NUM_STAGES = 1
 ) (
     input wire clk,
     input wire reset,
 
-    // Inputs
     VX_dcr_bus_if.slave                 dcr_bus_if,
 
-    // Output
-    input wire [TEX_STAGE_BITS-1:0] stage,
-    output tex_dcrs_t                   tex_dcrs,
+    // a state write to stage `wr_stage` (a TEX_STAGE write is not one)
+    output wire                         wr_valid,
+    output wire [TEX_STAGE_BITS-1:0]    wr_stage,
 
-    // Mip-offset table reads: per lane, the offsets of its level and of the
-    // level above it (the same level at the top of the chain)
-    input wire [NUM_LANES-1:0][TEX_LOD_BITS-1:0]            mip_level,
-    output wire [NUM_LANES-1:0][1:0][`TEX_MIPOFF_BITS-1:0]  mip_off
+    // the refresh's reads
+    input wire [TEX_STAGE_BITS-1:0]     rd_stage,
+`ifndef ASIC
+    input wire [1:0]                    rd_k,
+    output wire [3:0][`TEX_MIPOFF_BITS-1:0] rd_mipoff,
+`endif
+    output tex_state_t                  rd_state
 );
     `UNUSED_SPARAM (INSTANCE_ID)
+    `STATIC_ASSERT (NUM_STAGES <= (1 << TEX_STAGE_BITS), ("invalid parameter"))
+    `STATIC_ASSERT ((1 << TEX_LOD_BITS) == (`VX_TEX_LOD_MAX + 1), ("invalid parameter"))
+`ifndef VX_CFG_EXT_TEX_FMT_ENABLE
     `UNUSED_VAR (reset)
+`endif
 
     // Decode write strobe + extract addr/data from the new req-style DCR bus
     wire write_valid                    = dcr_bus_if.req_valid && dcr_bus_if.req_data.rw;
@@ -46,17 +58,22 @@ module VX_tex_dcr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     assign dcr_bus_if.rsp_valid = 1'b0;
     assign dcr_bus_if.rsp_data  = '0;
 
+    wire in_range = (write_addr >= VX_DCR_ADDR_WIDTH'(`VX_DCR_TEX_STATE_BEGIN))
+                 && (write_addr <  VX_DCR_ADDR_WIDTH'(`VX_DCR_TEX_STATE_END));
+    wire stage_write = write_valid && (write_addr == VX_DCR_ADDR_WIDTH'(`VX_DCR_TEX_STAGE));
+    wire state_write = write_valid && in_range && ~stage_write;
+
     // DCR registers
 
-    reg [`CLOG2(NUM_STAGES)-1:0] dcr_stage;
-    tex_dcrs_t dcrs [NUM_STAGES-1:0];
-    tex_dcrs_t dcrs_n;
+    reg [TEX_STAGE_BITS-1:0] dcr_stage;
+    tex_state_t dcrs [NUM_STAGES-1:0];
+    tex_state_t dcrs_n;
 
     // DCRs write
 
     always @(*) begin
         dcrs_n = dcrs[dcr_stage];
-        if (write_valid) begin
+        if (state_write) begin
             case (write_addr)
                 `VX_DCR_TEX_ADDR: begin
                     dcrs_n.baseaddr = write_data[`TEX_ADDR_BITS-1:0];
@@ -112,19 +129,23 @@ module VX_tex_dcr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
                     dcrs_n.layer_stride = write_data;
                 end
                 default: begin
+                `ifdef ASIC
+                    // ASIC keeps the level offsets in the row (VX_tex_desc's
+                    // MIP_IN_ROW form), so in these flops as well
                     for (integer j = 0; j <= `VX_TEX_LOD_MAX; ++j) begin
                         if (write_addr == `VX_DCR_TEX_MIPOFF(VX_DCR_ADDR_WIDTH'(j))) begin
                             dcrs_n.mipoff[j] = write_data[`TEX_MIPOFF_BITS-1:0];
                         end
                     end
+                `endif
                 end
             endcase
         end
     end
 
     always @(posedge clk) begin
-        if (write_valid && write_addr == `VX_DCR_TEX_STAGE) begin
-            dcr_stage <= write_data[`CLOG2(NUM_STAGES)-1:0];
+        if (stage_write) begin
+            dcr_stage <= write_data[TEX_STAGE_BITS-1:0];
         end
     end
 
@@ -136,83 +157,50 @@ module VX_tex_dcr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
             for (integer i = 0; i < NUM_STAGES; ++i) begin
                 dcrs[i].layout <= '0;
             end
-        end else if (write_valid) begin
+        end else if (state_write) begin
             dcrs[dcr_stage] <= dcrs_n;
         end
     end
 `else
     always @(posedge clk) begin
-        if (write_valid) begin
+        if (state_write) begin
             dcrs[dcr_stage] <= dcrs_n;
         end
     end
 `endif
 
-    assign tex_dcrs = dcrs[stage];
+    assign wr_valid = state_write;
+    assign wr_stage = dcr_stage;
+    assign rd_state = dcrs[rd_stage];
 
-`ifdef ASIC
-    // ASIC keeps the table in the flops above; VX_tex_core reads them.
-    `UNUSED_VAR (mip_level)
-    assign mip_off = '0;
-`else
-    // Every lane reads two levels of the table in the same cycle: as flops
-    // that is a 16:1 multiplexer per read bit, so on FPGA the table is
-    // distributed RAM instead, written together and read once per copy. The
-    // upper copy holds each entry's next level, so both copies are read at the
-    // lane's own level and no increment sits before the read; at the top of
-    // the chain the lower copy's value is the answer.
-    localparam MIP_ADDRW = TEX_STAGE_BITS + TEX_LOD_BITS;
-    `STATIC_ASSERT ((1 << TEX_LOD_BITS) == (`VX_TEX_LOD_MAX + 1), ("invalid parameter"))
-    `STATIC_ASSERT (NUM_STAGES <= (1 << TEX_STAGE_BITS), ("invalid parameter"))
-
+`ifndef ASIC
+    // The level offsets: bank b holds level l (l mod 4 == b) of stage s at
+    // {s, l / 4}, so the refresh reads one level group per cycle.
+    localparam MIP_AW = TEX_STAGE_BITS + 2;
     wire [VX_DCR_ADDR_WIDTH-1:0] mip_widx = write_addr - VX_DCR_ADDR_WIDTH'(`VX_DCR_TEX_MIPOFF_BASE);
-    wire mip_write = write_valid
+    wire mip_write = state_write
                   && (write_addr >= VX_DCR_ADDR_WIDTH'(`VX_DCR_TEX_MIPOFF(0)))
                   && (write_addr <= VX_DCR_ADDR_WIDTH'(`VX_DCR_TEX_MIPOFF(`VX_TEX_LOD_MAX)));
     wire [TEX_LOD_BITS-1:0] mip_wlod = mip_widx[TEX_LOD_BITS-1:0];
-    wire [MIP_ADDRW-1:0] mip_waddr0 = {TEX_STAGE_BITS'(dcr_stage), mip_wlod};
-    wire [MIP_ADDRW-1:0] mip_waddr1 = {TEX_STAGE_BITS'(dcr_stage), mip_wlod - TEX_LOD_BITS'(1)};
-    wire mip_write1 = mip_write && (mip_wlod != '0);
     `UNUSED_VAR (mip_widx)
 
-    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mip_rd
-        wire [MIP_ADDRW-1:0] mip_raddr = {stage, mip_level[i]};
-        wire [`TEX_MIPOFF_BITS-1:0] off_lo, off_hi;
+    for (genvar b = 0; b < 4; ++b) begin : g_mip_bank
         VX_dp_ram #(
             .DATAW   (`TEX_MIPOFF_BITS),
-            .SIZE    (1 << MIP_ADDRW),
+            .SIZE    (1 << MIP_AW),
             .OUT_REG (0),
             .LUTRAM  (1)
-        ) mip_ram_lo (
+        ) mip_bank (
             .clk   (clk),
             .reset (reset),
             .read  (1'b1),
-            .write (mip_write),
+            .write (mip_write && (mip_wlod[1:0] == 2'(b))),
             .wren  (1'b1),
-            .waddr (mip_waddr0),
+            .waddr ({dcr_stage, mip_wlod[3:2]}),
             .wdata (write_data[`TEX_MIPOFF_BITS-1:0]),
-            .raddr (mip_raddr),
-            .rdata (off_lo)
+            .raddr ({rd_stage, rd_k}),
+            .rdata (rd_mipoff[b])
         );
-        VX_dp_ram #(
-            .DATAW   (`TEX_MIPOFF_BITS),
-            .SIZE    (1 << MIP_ADDRW),
-            .OUT_REG (0),
-            .LUTRAM  (1)
-        ) mip_ram_hi (
-            .clk   (clk),
-            .reset (reset),
-            .read  (1'b1),
-            .write (mip_write1),
-            .wren  (1'b1),
-            .waddr (mip_waddr1),
-            .wdata (write_data[`TEX_MIPOFF_BITS-1:0]),
-            .raddr (mip_raddr),
-            .rdata (off_hi)
-        );
-        wire at_top = (mip_level[i] == TEX_LOD_BITS'(`VX_TEX_LOD_MAX));
-        assign mip_off[i][0] = off_lo;
-        assign mip_off[i][1] = at_top ? off_lo : off_hi;
     end
 `endif
 

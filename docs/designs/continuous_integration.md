@@ -291,7 +291,8 @@ absorbs only benign micro-changes; there is no noise to handle.
 
 | aspect | rule |
 |---|---|
-| staleness guards | a baseline entry carries a `config_hash` of the case and the workload's instruction count; a mismatch of either is an error asking for regeneration, not a comparison |
+| staleness guards | a baseline entry carries a `config_hash` of the case and the workload's instruction count. An instruction mismatch is an error asking for regeneration. A `config_hash` mismatch fails only when the run moved too (instructions differ or cycles fall outside the tolerance); otherwise it passes, noting the change had no effect on that case |
+| `config_hash` | the app, its arguments and the configuration in effect: every resolved knob of `VX_config.toml` and `VX_types.toml`, without a feature that is off (`X_ENABLE = false`), the knobs of a feature that is off (named `X_*`, `VX_CFG_Y_*` for `VX_CFG_EXT_Y_ENABLE`, or listed under `[[part_of]]` in `VX_config.toml`), and the CSR and DCR numbers. A feature added off, a comment or a reordered flag keep it; switching a feature, or changing a knob in effect, moves it ([ci/test_perf_fingerprint.py](../../ci/test_perf_fingerprint.py)) |
 | regression | cycles above the baseline by more than the tolerance — fails |
 | improvement | cycles **below** by more than the tolerance — **also fails**, asking for the baseline to be updated, so that the gain is locked in and a later regression back to the old number is still caught |
 | updating | `pytest ci -m perf_gate --update-baselines`, run by a human or a delegated agent (X-EV-1), reviewed as a diff |
@@ -333,7 +334,7 @@ and without synthesis.
 |---|---|---|---|
 | flow | Vivado synthesis, place and route | Yosys (slang frontend) → ABC → OpenSTA, on ASAP7 | CIRCT → Beacon (`beacon-estimate-timing`) (logic levels as Vivado counts them on `DEVICE`'s family; ASAP7 cell stages with `--tool beacon_asic`) and `foldsim-estimate-area` (its cells, memories and DSPs) |
 | design tree | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` | `hw/syn/xilinx/dut` (`fpga_gate`'s builds) and `hw/syn/yosys/dut` (`asic_gate`'s), target `beacon` |
-| gated | `fmax_mhz` against the target clock, `lut` against `lut_budget` | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2` | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
+| gated | `fmax_mhz` against the target clock, `lut` against `lut_budget`, `aux_wns_ns` ≥ 0 | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2`, `aux_wns_ns` ≥ 0 | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
 | also recorded | `wns_ns`, `lutram`, `ff`, `bram`, `uram`, `dsp`, critical paths, high-fanout nets | `wns_ns`, `tns_ns`, `seq_area_um2`, `sram_area_um2`, `cell_count`, `power_mw` | end point bits at ≥ 12 and ≥ 8 levels, the deepest paths, the calibrated `p_fmax`; ASIC: stages, period, SRAM macros |
 | comparable when | same device, optimization level, xlen | same PDK, VT, corner, xlen | same CIRCT, foldsim, device or PDK, xlen |
 | runner | self-hosted, licensed Vivado | hosted, one job per design | hosted, one `ci.yml` cell for both catalogs, planned with `perf_gate`; the opt-in `gpu` group self-hosted |
@@ -385,8 +386,8 @@ entry points that pin the tool.
 | `ci/testcases/{fpga,asic,logic}_gate.yaml` | a person | per build: a design, a target clock, an area budget (synthesis gates), `CONFIGS`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile` and `opt_in` |
 | `ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the config hash, the tool versions and environment |
 
-Groups are `core`, `tensor`, `graphics`, `dxa` and `vm`, plus `logic_gate`'s
-opt-in `gpu`. `asic_gate` uses the
+Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu` and `vm`,
+plus `logic_gate`'s opt-in `gpu`. `asic_gate` uses the
 same group names and gates a subset of the builds (§4.5), so where the two
 gates share a design, a divergence between the tools on the same module is a
 finding, not noise. `logic_gate` measures exactly `fpga_gate`'s builds, so a
@@ -408,6 +409,14 @@ PDK, VT and corner for Yosys.
 Each flow declares its designs once, in `dut/catalog.mk`. A developer and the
 gate both build through it, so the command CI runs and the command a
 developer runs cannot diverge.
+
+A design with clocks besides `clk` names them there (`<dut>_CLOCKS`, as
+`<port>=<MHz>`: the display's pixel clock is `vid_clk=148.5`). Both flows
+constrain each one at that fixed frequency and asynchronous to `clk` (the
+design crosses through its own synchronizers; Vivado writes `cdc.rpt` to
+review them). `fmax_mhz` and `wns_ns` stay `clk`'s; `aux_wns_ns` is the worst
+slack of the other clocks, and fails below 0, since an interface clock is a
+requirement, not a target to approach.
 
 #### What is asserted
 
@@ -604,7 +613,7 @@ number into a location. They are never gated.
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
-| `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`) into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
+| `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
 
@@ -618,6 +627,18 @@ exists. A sharded cell restores that same entry before `pytest --shard`, so
 the plan and the shards split identically. A cell's pytest is interrupted at
 170 minutes, before the job's 180-minute timeout, so it still writes its junit
 report and a shard that ran too long records what it finished.
+
+A shard compiles a sim once for the cases that share it, in the first of them
+it runs, so the planner weighs a sim build once per shard, not per case. The
+cases of one sim stay in one shard; a group over the budget is cut into pieces
+that each carry the build. The recorder finds the case that paid each build
+from the order its shard ran the cases in, and records the build apart from
+that case's time. The budget is 60 minutes for `model_parity` and `perf_gate`
+and 90 minutes for the other cells: the same cases run up to 1.8 times slower
+on one runner than on another. A case no run has recorded on its XLEN weighs
+its `est_s`, else its time on the other XLEN, else the time of the case an
+`-allfeat` variant derives from (the variant's own estimate is the case's
+`allfeat_est_s`), else 120 seconds.
 
 **A new push supersedes the previous run** on the same pull request or
 branch, which is cancelled. A run on the default branch is keyed by its

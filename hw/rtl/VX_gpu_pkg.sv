@@ -1748,6 +1748,9 @@ package VX_gpu_pkg;
     // TEX stage-select width — used here in the core op-args encoding, so it is
     // owned by the core package (not VX_tex_pkg, which the core cannot import).
     localparam TEX_STAGE_BITS = `CLOG2(`VX_TEX_STAGE_COUNT);
+    // A texture descriptor's address (VX_CSR_TEX_DESC, the request's handle): a
+    // device address, as wide as the memory the tcache reads.
+    localparam TEX_HANDLE_BITS = `VX_CFG_MEM_ADDR_WIDTH;
     // `cmp` is vx_tex_cmp (funct3=1): rs3 carries an f32 depth reference
     // instead of the lod operand, whose fields ride above u and v.
     // `desc` (descriptor mode, funct2[1] of vx_tex): the texture is the warp's
@@ -2412,14 +2415,14 @@ package VX_gpu_pkg;
     localparam TEX_MEM_REQS         = (4 * TEX_NUM_LEVELS * `VX_CFG_NUM_SFU_LANES);
 
     localparam TCACHE_BATCH_SEL_BITS = arb_sel_bits(TEX_MEM_REQS, TCACHE_NUM_REQS);
-    // VX_tex_mem's request ids; descriptor mode adds a top id bit that marks
-    // a descriptor fill's word read (its word index in the low bits)
+    // A descriptor fill reads the texstate's first 100 bytes as tcache words:
+    // 7 of 16 bytes (an 8-byte aligned handle), or 25 of 4 bytes.
+    localparam TEX_DESC_FILL_WORDS  = (TCACHE_WORD_SIZE == 16) ? 7 : 25;
+    localparam TEX_DESC_FILL_K_BITS = `CLOG2(TEX_DESC_FILL_WORDS);
+    // VX_tex_mem's request ids; the tcache tag adds a top id bit that marks a
+    // descriptor fill's word read (its word index in the low bits)
     localparam TEX_MEM_ID_BITS    = (`LOG2UP(`VX_CFG_TEX_MEM_QUEUE_SIZE) + TCACHE_BATCH_SEL_BITS);
-`ifdef EXT_TEX_DESC_ENABLE
-    localparam TCACHE_TAG_ID_BITS    = (TEX_MEM_ID_BITS + 1);
-`else
-    localparam TCACHE_TAG_ID_BITS    = TEX_MEM_ID_BITS;
-`endif
+    localparam TCACHE_TAG_ID_BITS    = (`MAX(TEX_MEM_ID_BITS, TEX_DESC_FILL_K_BITS) + 1);
     // Core-side (tex_core's cache_bus_if) tag width.
     localparam TCACHE_TAG_WIDTH      = (UUID_WIDTH + TCACHE_TAG_ID_BITS);
     // VX_tex_mem's side of the TEX core's tcache port

@@ -82,7 +82,7 @@ caps:
 |---|---|---|
 | `has_raster`, `has_om`, `has_tex` | `VX_ISA_EXT_RASTER/OM/TEX` | a missing unit routes to software (§3.2) |
 | `has_geom` | `VX_ISA_EXT_GEOM` and `has_raster` | the [geometry unit](geometry_pipeline_architecture.md) replaces the SIMT setup and binning kernels |
-| `has_tex_fmt`, `has_tex_desc` | `VX_ISA_EXT_TEX_FMT`, `TEX_DESC` (XLEN 32 only) | wider texture formats and descriptor-mode sampling on the unit |
+| `has_tex_fmt`, `has_tex_desc` | `VX_ISA_EXT_TEX_FMT`; `TEX_DESC` with `has_tex_fmt`, at XLEN 32 only (the device has it at XLEN 64 too) | wider texture formats and descriptor-mode sampling on the unit |
 | `has_om_srgb` | `VX_ISA_EXT_OM_SRGB` | the merger may encode sRGB |
 | `has_rtu`, `hw_rtu_trace_depth` | `VX_ISA_EXT_RTU`, `VX_CAPS_RTU_TRACE_DEPTH` | ray queries lower to the RTU (§3.2) |
 | `has_zacas`, `has_int64_atomics` | `VX_ISA_EXT_ZACAS`, `AMO64` | `-march` suffix `_zacas`; atomics caps |

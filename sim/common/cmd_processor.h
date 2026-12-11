@@ -149,6 +149,9 @@ public:
         // Device-memory accesses go through the last-level cache, so host
         // transfers need no cache flush. Published in DEV_CAPS.
         bool dma_llc_client = false;
+
+        // A display engine answers the display DCRs. Published in DEV_CAPS.
+        bool display = false;
     };
 
     explicit CommandProcessor(const Hooks& hooks);
@@ -172,6 +175,10 @@ public:
     // True iff the engine has commands in flight OR ring has pending
     // entries. Lets the host's wait loop break early when the CP is idle.
     bool busy() const;
+
+    // The free-running cycle counter CP_CYCLE_LO/HI read: one count per
+    // tick(). The display engine timestamps its events with it.
+    uint64_t cycle() const { return cycle_counter_; }
 
 private:
     // Engine FSM states. DrawStep / DrawLaunchWait walk an OP_DRAW bundle.

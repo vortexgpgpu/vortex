@@ -32,6 +32,8 @@ Key features:
   - builtin/param/extern variables are NOT emitted to outputs.
   - Supports "expr:" values in TOML, with $NAME references.
   - supports local/private variables as lowercase definitions to use with expressions.
+  - Supports [[part_of]] KNOB = "FEATURE_ENABLE": a knob with no effect while the feature
+    is off, whose name does not say so; ci/perf_baseline.py reads it (resolve_config).
   - Auto-generates an integer `X_ENABLED` (1/0) mirror for every boolean
     `X_ENABLE` knob (do not hand-author `_ENABLED`); the resolver also derives it
     so expressions may reference `$..._ENABLED`. Derived/internal macros that are
@@ -291,7 +293,7 @@ def _flatten_with_layout(toml_data: Dict[str, Any]) -> Tuple[Dict[str, Any], Lay
 
   root_keys: List[str] = []
   for top_k, top_v in toml_data.items():
-    if top_k in ("enum", "builtin", "param", "extern", "require"):
+    if top_k in ("enum", "builtin", "param", "extern", "require", "part_of"):
       continue
     if isinstance(top_v, dict):
       sec_keys: List[str] = []
@@ -433,6 +435,36 @@ def _check_requires_resolved(cfg: Dict[str, Any], requires: List[Tuple[str, List
     missing = [dep for dep in deps if not _truthy(cfg.get(dep, False))]
     if missing:
       raise ValueError(f"{key} requires {' and '.join(missing)} (VX_config.toml [[require]])")
+
+
+# [[part_of]] KEY = "FEATURE_ENABLE": KEY is a parameter of FEATURE and has no
+# effect while FEATURE is off, though its name does not say so. A knob named
+# after a feature (FEATURE_*) is part of it without an entry. The perf
+# fingerprint (ci/perf_baseline.py) leaves a disabled feature's parameters out.
+
+def _load_part_of(toml_data: Dict[str, Any]) -> Dict[str, str]:
+  arr = toml_data.get("part_of", None)
+  if arr is None:
+    return {}
+  if not isinstance(arr, list):
+    raise ValueError("TOML 'part_of' must be an array of tables (use [[part_of]])")
+  out: Dict[str, str] = {}
+  for i, item in enumerate(arr):
+    if not isinstance(item, dict) or len(item) == 0:
+      raise ValueError(f"part_of[{i}] must be a non-empty table like: [[part_of]] FOO_SIZE=\"BAR_ENABLE\"")
+    for name, feature in item.items():
+      if not isinstance(feature, str) or len(feature.split()) != 1:
+        raise ValueError(f"part_of[{i}].{name} must name one feature knob in a string")
+      out[name] = feature
+  return out
+
+
+def _validate_part_of(part_of: Dict[str, str], toml_defs: Dict[str, Any]) -> None:
+  for key, feature in part_of.items():
+    if key not in toml_defs:
+      raise ValueError(f"[[part_of]] names {key!r}, which is not a knob of the config")
+    if feature not in toml_defs or not feature.endswith("_ENABLE"):
+      raise ValueError(f"[[part_of]] {key} names {feature!r}, which is not a boolean *_ENABLE knob of the config")
 
 
 def _emit_requires_unresolved(lines: List[str], d: "Dialect", requires: List[Tuple[str, List[str]]]) -> None:
@@ -1761,6 +1793,110 @@ def emit_cflags(cfg: Dict[str, Any], layout: Layout, enums: Dict[str, EnumSpec],
   return " ".join(toks) + "\n"
 
 
+@dataclass
+class _Config:
+  """A config toml, loaded and checked."""
+  enums: Dict[str, EnumSpec]
+  builtins: Dict[str, VarSpec]
+  params_tbl: Dict[str, VarSpec]
+  params_set: Set[str]
+  externs_set: Set[str]
+  toml_defs: Dict[str, Any]
+  layout: Layout
+  requires: List[Tuple[str, List[str]]]
+  part_of: Dict[str, str]
+
+
+def _load_config(path: str) -> _Config:
+  toml_data = _load_toml(path)
+  params_tbl = _load_var_table(toml_data, "param")
+  toml_defs, layout = _flatten_with_layout(toml_data)
+  requires = _load_requires(toml_data)
+  _validate_requires(requires, toml_defs)
+  part_of = _load_part_of(toml_data)
+  _validate_part_of(part_of, toml_defs)
+  return _Config(enums=_load_enums(toml_data), builtins=_load_var_table(toml_data, "builtin"),
+                 params_tbl=params_tbl, params_set=set(params_tbl.keys()),
+                 externs_set=set(_load_var_table(toml_data, "extern").keys()),
+                 toml_defs=toml_defs, layout=layout, requires=requires, part_of=part_of)
+
+
+def _load_checked_profile(c: _Config, config_path: str, name: str,
+                          profiles_dir: Optional[str]) -> Optional[Profile]:
+  if not name or name == "none":
+    return None
+  profiles_dir = profiles_dir or os.path.join(os.path.dirname(os.path.abspath(config_path)), "profiles")
+  prof = load_profile(name, profiles_dir)
+  validate_profile(prof, c.toml_defs, c.enums, c.params_set | set(c.builtins.keys()))
+  return prof
+
+
+def _checked_overrides(c: _Config, defs: List[Define]) -> Dict[str, Any]:
+  overrides, _explicit = _apply_overrides(defs, c.enums)
+  # - A name declared under [[param]] / [[builtin]] / [[extern]] is a read-only symbol used only for expression evaluation.
+  ro = c.params_set | set(c.builtins.keys()) | c.externs_set
+  assigned = set(c.toml_defs.keys()) & ro
+  if assigned:
+    names = ", ".join(sorted(assigned))
+    raise ValueError(
+      f"Read-only symbol(s) assigned in config tables: {names}. "
+      "Names declared in [[param]]/[[builtin]] must not appear as regular config keys."
+    )
+
+  illegal = set(overrides.keys()) & ro
+  if illegal:
+    names = ", ".join(sorted(illegal))
+    raise ValueError(
+      f"Illegal -D override(s) for read-only symbol(s): {names}. "
+      "Remove these -D flags; [[param]]/[[builtin]] values are read-only."
+    )
+  return overrides
+
+
+def _resolve_all(c: _Config, overrides: Dict[str, Any]) -> Tuple[Resolver, Dict[str, Any], List[str]]:
+  """Every key's resolved value, in layout order then the enums; the keys that
+  depend on an [[extern]] are returned unresolved, by name."""
+  r = Resolver(base=c.toml_defs, overrides=overrides, enums=c.enums, builtins=c.builtins, params=c.params_tbl,
+               externs=c.externs_set)
+  cfg: Dict[str, Any] = {}
+  deferred_keys: List[str] = []
+  for k in c.layout.ordered_keys:
+    try:
+      cfg[k] = r.resolve(k)
+    except _Deferred:
+      deferred_keys.append(k)
+  for k in c.enums.keys():
+    if k not in cfg:
+      cfg[k] = r.resolve(k)
+  return r, cfg, deferred_keys
+
+
+@dataclass
+class ResolvedConfig:
+  """What resolve_config returns: the public knobs' values, the [[part_of]]
+  table, and the enum knobs (a -D<ENUM>_<value> flag sets one)."""
+  values: Dict[str, Any]
+  part_of: Dict[str, str]
+  enums: List[str]
+
+
+def resolve_config(config_path: str, cflags: str = "", xlen: Optional[int] = None,
+                   profile: str = "") -> ResolvedConfig:
+  """The configuration a build with these CONFIGS gets, as the -f cflags output
+  resolves it: the public knobs' values (booleans as bool), the profile under
+  the -D flags. Keys that depend on an [[extern]] are left out."""
+  c = _load_config(config_path)
+  prof = _load_checked_profile(c, config_path, profile, None)
+  if prof is not None:
+    cflags = merge_configs(prof, cflags, c.enums)
+  if xlen is not None:
+    cflags = f"{cflags} -DVX_CFG_XLEN={xlen} -DVX_CFG_XLEN_{xlen}"
+  _r, cfg, _deferred = _resolve_all(c, _checked_overrides(c, _parse_defines_from_cflags(cflags)))
+  _check_requires_resolved(cfg, c.requires)
+  return ResolvedConfig(values={k: v for k, v in cfg.items() if _has_public_scope(k)}, part_of=c.part_of,
+                        enums=list(c.enums.keys()))
+
+
 # -----------------------------
 # Main
 # -----------------------------
@@ -1786,22 +1922,12 @@ def main(argv: List[str]) -> int:
 
   hex_meta = _scan_hex_literals(args.config)
 
-  toml_data = _load_toml(args.config)
-  enums = _load_enums(toml_data)
-  builtins = _load_var_table(toml_data, "builtin")
-  params_tbl = _load_var_table(toml_data, "param")
-  params_set = set(params_tbl.keys())
-  externs_set = set(_load_var_table(toml_data, "extern").keys())
+  c = _load_config(args.config)
+  enums, builtins, params_tbl = c.enums, c.builtins, c.params_tbl
+  params_set, externs_set = c.params_set, c.externs_set
+  toml_defs, layout, requires = c.toml_defs, c.layout, c.requires
 
-  toml_defs, layout = _flatten_with_layout(toml_data)
-  requires = _load_requires(toml_data)
-  _validate_requires(requires, toml_defs)
-
-  prof: Optional[Profile] = None
-  if args.profile and args.profile != "none":
-    profiles_dir = args.profiles_dir or os.path.join(os.path.dirname(os.path.abspath(args.config)), "profiles")
-    prof = load_profile(args.profile, profiles_dir)
-    validate_profile(prof, toml_defs, enums, params_set | set(builtins.keys()))
+  prof = _load_checked_profile(c, args.config, args.profile, args.profiles_dir)
 
   if args.profile_xlen:
     sys.stdout.write(f"{prof.xlen if prof and prof.xlen else ''}\n")
@@ -1824,43 +1950,12 @@ def main(argv: List[str]) -> int:
       for k, v in prof.values.items():
         toml_defs[k] = v
 
-  defs: List[Define] = []
-  defs += _parse_defines_from_cflags(args.cflags)
-  defs += _parse_defines(unknown)
-  overrides, _explicit = _apply_overrides(defs, enums)
-  # - A name declared under [[param]] / [[builtin]] / [[extern]] is a read-only symbol used only for expression evaluation.
-  ro = params_set | set(builtins.keys()) | externs_set
-  assigned = set(toml_defs.keys()) & ro
-  if assigned:
-    names = ", ".join(sorted(assigned))
-    raise ValueError(
-      f"Read-only symbol(s) assigned in config tables: {names}. "
-      "Names declared in [[param]]/[[builtin]] must not appear as regular config keys."
-    )
-
-  illegal = set(overrides.keys()) & ro
-  if illegal:
-    names = ", ".join(sorted(illegal))
-    raise ValueError(
-      f"Illegal -D override(s) for read-only symbol(s): {names}. "
-      "Remove these -D flags; [[param]]/[[builtin]] values are read-only."
-    )
+  overrides = _checked_overrides(c, _parse_defines_from_cflags(args.cflags) + _parse_defines(unknown))
 
   resolved = True if args.format == "cflags" else args.resolved
 
   if resolved:
-    r = Resolver(base=toml_defs, overrides=overrides, enums=enums, builtins=builtins, params=params_tbl,
-                 externs=externs_set)
-    cfg: Dict[str, Any] = {}
-    deferred_keys: List[str] = []
-    for k in layout.ordered_keys:
-      try:
-        cfg[k] = r.resolve(k)
-      except _Deferred:
-        deferred_keys.append(k)
-    for k in enums.keys():
-      if k not in cfg:
-        cfg[k] = r.resolve(k)
+    r, cfg, deferred_keys = _resolve_all(c, overrides)
     deferred: Dict[str, ast.AST] = {}
     if deferred_keys:
       locals_ast = _build_local_asts(toml_defs)

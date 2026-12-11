@@ -43,6 +43,22 @@ if {![info exists ::env(CLK_FREQ_MHZ)]} {
 }
 puts "Using CLK_FREQ_MHZ=$::env(CLK_FREQ_MHZ)"
 
+# EXTRA_CLOCKS: the DUT's clock ports besides clk, as "<port>=<MHz> ...", as a
+# flat {port MHz ...} list.
+proc extra_clocks {} {
+  set out {}
+  if {[info exists ::env(EXTRA_CLOCKS)]} {
+    foreach item $::env(EXTRA_CLOCKS) {
+      lassign [split $item "="] port mhz
+      if {$port eq "" || ![string is double -strict $mhz] || $mhz <= 0} {
+        error "EXTRA_CLOCKS: '$item' is not <port>=<MHz>"
+      }
+      lappend out $port $mhz
+    }
+  }
+  return $out
+}
+
 # Set the number of jobs based on MAX_JOBS environment variable
 if {[info exists ::env(MAX_JOBS)]} {
   set num_jobs $::env(MAX_JOBS)
@@ -167,6 +183,18 @@ proc run_setup {} {
   set clk_xdc "${project_name}/clock.xdc"
   set fh [open $clk_xdc w]
   puts $fh "create_clock -name core_clock -period $clk_period \[get_ports clk\]"
+  # The DUT's other clocks (catalog <dut>_CLOCKS), each at the fixed frequency
+  # of the interface it drives and unrelated to core_clock and to each other:
+  # the design crosses between them through its own synchronizers.
+  set groups [list "-group \[get_clocks core_clock\]"]
+  foreach {port mhz} [extra_clocks] {
+    puts $fh [format "create_clock -name %s -period %.3f \[get_ports %s\]" $port [expr {1000.0 / $mhz}] $port]
+    lappend groups "-group \[get_clocks $port\]"
+    puts "Clock constraint: $port = $mhz MHz, asynchronous to core_clock"
+  }
+  if {[llength $groups] > 1} {
+    puts $fh "set_clock_groups -asynchronous [join $groups]"
+  }
   close $fh
   read_xdc $clk_xdc
   puts "Clock constraint: core_clock period = ${clk_period} ns ($::env(CLK_FREQ_MHZ) MHz)"
@@ -304,6 +332,12 @@ proc run_report {} {
   # Generate timing report
   report_timing -unique_pins -nworst 100 -delay_type max -sort_by group -file timing.rpt
 
+  # Crossings between unrelated clocks are cut from timing, so they are
+  # reviewed here: every one should go through a synchronizer.
+  if {[llength [extra_clocks]] > 0} {
+    report_cdc -details -file cdc.rpt
+  }
+
   # Every end point's slack at the 300 MHz period: what Beacon's learned
   # calibration trains on (`beacon calibrate`, Beacon's docs/beacon.md 7.1).
   if {[catch {
@@ -345,12 +379,32 @@ proc run_report {} {
     set dsp    [_util_used $u "DSPs"]
     set clk    [get_clocks -quiet core_clock]
     set period [get_property -quiet PERIOD $clk]
-    set wns    [get_property -quiet SLACK [lindex [get_timing_paths -quiet -max_paths 1 -setup] 0]]
+    # Fmax is core_clock's: the other clocks' path groups are left out of it,
+    # and their worst slack, the margin at their fixed frequency, is aux_wns_ns.
+    set aux_names {}
+    foreach {port mhz} [extra_clocks] { lappend aux_names $port }
+    set main_groups {}
+    foreach c [get_clocks -quiet] {
+      set n [get_property NAME $c]
+      if {[lsearch -exact $aux_names $n] < 0} { lappend main_groups $n }
+    }
+    if {[llength $aux_names] > 0} {
+      set wns [get_property -quiet SLACK [lindex [get_timing_paths -quiet -max_paths 1 -setup -group $main_groups] 0]]
+    } else {
+      set wns [get_property -quiet SLACK [lindex [get_timing_paths -quiet -max_paths 1 -setup] 0]]
+    }
     set fmax   [expr {1000.0 / ($period - $wns)}]
+    set aux_wns ""
+    foreach name $aux_names {
+      set s [get_property -quiet SLACK [lindex [get_timing_paths -quiet -max_paths 1 -setup -group $name] 0]]
+      if {$s ne "" && ($aux_wns eq "" || $s < $aux_wns)} { set aux_wns $s }
+      puts [format "INFO: clock %s worst setup slack %s ns" $name $s]
+    }
+    if {$aux_wns ne ""} { set aux_wns [format "%.3f" $aux_wns] }
     set fh [open synth_summary.csv w]
-    puts $fh "design,period_ns,wns_ns,fmax_mhz,lut,lutram,ff,bram,uram,dsp"
-    puts $fh [format "%s,%.3f,%.3f,%.1f,%g,%g,%g,%g,%g,%g" \
-      [current_design] $period $wns $fmax $lut $lutram $ff $bram $uram $dsp]
+    puts $fh "design,period_ns,wns_ns,fmax_mhz,lut,lutram,ff,bram,uram,dsp,aux_wns_ns"
+    puts $fh [format "%s,%.3f,%.3f,%.1f,%g,%g,%g,%g,%g,%g,%s" \
+      [current_design] $period $wns $fmax $lut $lutram $ff $bram $uram $dsp $aux_wns]
     close $fh
     puts [format "INFO: synth_summary.csv  Fmax=%.1f MHz  WNS=%.3f ns  LUT=%g FF=%g BRAM=%g DSP=%g" \
       $fmax $wns $lut $ff $bram $dsp]

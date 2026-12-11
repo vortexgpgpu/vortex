@@ -248,7 +248,7 @@ host costs are in [vortexpipe §4.9](vortexpipe_architecture.md#49-cost-model).
 
 | Knob | Where | Effect |
 |---|---|---|
-| `VX_CFG_EXT_{RASTER,TEX,OM,GEOM,RTU}_ENABLE`, `VX_CFG_EXT_TEX_FMT_ENABLE` (descriptor mode at XLEN 32), `VX_CFG_EXT_OM_SRGB_ENABLE`, `VX_CFG_TEX_FMT_BPTC_ENABLE` | hardware build ([configuration_reference.md](../configuration_reference.md)) | which units and extensions the device reports |
+| `VX_CFG_EXT_{RASTER,TEX,OM,GEOM,RTU}_ENABLE`, `VX_CFG_EXT_TEX_FMT_ENABLE` (TEX brings descriptor mode), `VX_CFG_EXT_OM_SRGB_ENABLE`, `VX_CFG_TEX_FMT_BPTC_ENABLE` | hardware build ([configuration_reference.md](../configuration_reference.md)) | which units and extensions the device reports |
 | `VORTEX_DRIVER` | runtime | backend: `simx`, `rtlsim`, `xrt`, `opae`, and others under [`sw/runtime/`](../../sw/runtime/) |
 | `GALLIUM_DRIVER=vortexpipe` | lavapipe | selects the driver |
 | `MESA_VORTEX_STRICT`, `MESA_VORTEX_XLEN`, `VORTEXPIPE_*` | vortexpipe | [vortexpipe §6](vortexpipe_architecture.md) |

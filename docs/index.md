@@ -7,6 +7,7 @@
 - [Building the Toolchain from Source](building_toolchain.md): maintainer-facing build recipes for Verilator, RISC-V GNU, LLVM (with X86 + lld + SPIR-V), compiler-rt, musl, POCL, Mesa, chipStar, gem5, CIRCT, and Foldsim
 - [FPGA Setup](fpga_setup.md): running Vortex on Altera and Xilinx FPGA cards
 - [SLASH / Alveo V80 Setup](xilinx_slash_setup.md): building the SLASH platform stack, the prerequisite for the `aved` backend
+- [Kria KV260 Setup](kria_setup.md): Vortex on the Kria KV260 with HDMI output — simulation, board images, and the tensor-core and 3D-graphics demos
 
 ## Architecture
 
@@ -54,6 +55,7 @@ Detailed architectural specifications for Vortex subsystems live under
   - [Virtual Memory](designs/virtual_memory_subsystem.md)
 - **Accelerators**
   - [Tensor Core Unit (WMMA, WGMMA)](designs/tensor_core_wgmma_engine.md)
+    - [Fused Dot-Product Unit (FEDP)](designs/tensor_core_fused_dot_product_unit.md)
   - [DXA — Async Copy and Multicast (DMA)](designs/dxa_async_copy_multicast.md)
   - [Ray-Tracing Architecture (RTU)](designs/ray_tracing_architecture.md)
   - [Graphics — Hardware Stack (RASTER/TEX/OM)](designs/graphics_hardware_stack.md)
@@ -66,6 +68,7 @@ Detailed architectural specifications for Vortex subsystems live under
   - [Vortex Runtime API](designs/vortex_runtime_api.md)
   - [FPGA AFU Shell](designs/fpga_afu_shell.md)
   - [`aved` Driver (Alveo V80)](designs/aved_driver_architecture.md)
+  - [Kria KV260 Port and Display Engine](designs/kria_port.md)
   - [Build Configuration System](designs/build_configuration_system.md)
 - **Software stacks**
   - [OpenCL Support (PoCL)](designs/opencl_on_vortex.md)

@@ -468,11 +468,11 @@ module VX_fma_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [ACC_BITS-1:0] sub_cp     = {1'b0, s2_aln_c}    + {1'b1, ~s2_aln_prod} + ACC_BITS'(sub_cin_cp);
 
     // Magnitude comparison: prod - C - tail_c >= 0. On equal kept bits the
-    // operand with the tail is the larger. A comparator beside the adders, not
-    // sub_pc's sign: the sign ends the adder's carry chain, and the select it
-    // drives would put that chain in series with the result mux and the LZC.
-    wire prod_gte_c = (s2_aln_prod > s2_aln_c)
-                   | ((s2_aln_prod == s2_aln_c) & ~tail_c);
+    // operand with the tail is the larger, so tail_c is C's extra low bit and a
+    // single comparator decides. It runs beside the adders, not on sub_pc's
+    // sign: the sign ends the adder's carry chain, and the select it drives
+    // would put that chain in series with the result mux and the LZC.
+    wire prod_gte_c = {s2_aln_prod, 1'b1} > {s2_aln_c, tail_c};
 
     wire [ACC_BITS-1:0] acc_sum;
     wire                acc_sign;

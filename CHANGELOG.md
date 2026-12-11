@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **LNSF4 tensor format (`VX_CFG_TCU_LNSF4_ENABLE`, `VX_CFG_TCU_LNSF4_ANTILOG_BITS`).** NVFP4's E2M1 blocks with an LNS8
+  (Q4.3 log2) scale and an antilog table. *Why:* the scale product becomes an add, −106 LUTs per FEDP against NVFP4 (Beacon).
+  See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md) §4.3.
 - **Fixed-function geometry front end (`VX_CFG_EXT_GEOM_ENABLE`, off by default).** Primitive assembly, clipping, culling and
   triangle setup run in hardware in front of RASTER instead of in shader code. *Why:* 3.3x fewer cycles on 20 geometry tests,
   6.3x on bigdraw (SimX, 2026-11-20). See [geometry_pipeline_architecture.md](docs/designs/geometry_pipeline_architecture.md).
@@ -34,6 +37,43 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Wide FP loads as one LSU instruction at every XLEN (`VX_CFG_EXT_LDST_WIDE_ENABLE`; on in the NVIDIA and AMD profiles).**
   `vx_flw.d/.q` is one LSU instruction (as `LDS.64/.128`), read in XLEN-bit slots over several passes; no datapath is widened.
   Each slot needs XLEN alignment. See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
+- **AMD Kria KV260 platform (`--driver=kria`).** Vortex runs as a graphics GPU on the Zynq UltraScale+ K26 SOM and drives the
+  board's HDMI/DisplayPort output. The Kria AFU top ([hw/rtl/afu/kria/](hw/rtl/afu/kria/)) puts every master on a PS port (two
+  memory banks on HP0/HP1, scanout on HP2, the CP's host master on HPC0) and feeds the PS DisplayPort controller's
+  live-video input. The `kv260` card descriptor and a `kria` flow in `gen_platform.py` give the Vivado block-design flow
+  ([hw/syn/xilinx/kria/](hw/syn/xilinx/kria/)) and kriasim the same CONFIGS; the flow packages a Kria app
+  (`.bit.bin`, device-tree overlay, `shell.json`) for `xmutil loadapp`. Device addresses are IOVAs translated by the PS SMMU:
+  the runtime HAL gains optional `dev_mem_map`/`dev_mem_unmap` callbacks, called on every allocation, reservation and free and
+  for the IO and stack windows, and the `vortex-kria.ko` driver ([sw/driver/kria/](sw/driver/kria/)) backs them in an IOMMU
+  domain. `libvortex-kria.so` runs the same code in kriasim ([sim/kriasim/](sim/kriasim/): the whole Kria AFU in Verilator,
+  one shared memory, a video sink) and on the board. See [docs/designs/kria_port.md](docs/designs/kria_port.md) and
+  [docs/kria_setup.md](docs/kria_setup.md).
+  The kernel driver is the KMS CRTC of the board's DisplayPort output: it scans out kernel framebuffers (mapped at IOVAs in
+  [5 GiB, 6 GiB)) through the display register window, takes the vblank interrupt and maps DRM async page flips onto
+  immediate flips, so the console runs on the engine. Three
+  images close timing at 200 MHz: `tcu` (sgemm on the tensor core), `gfx` (RASTER + OM, texturing in software) and `gfxtex`
+  (RASTER + OM + TEX with one SFU lane). The demos use the native C++ API only.
+  *Limits:* not yet run on a board. The stock Kria kernel has no SMMUv2 driver, so `arm-smmu.ko` is built out of tree. The RTU
+  does not fit the K26 and is out of the port's scope; so is Mesa.
+- **Display engine (`VX_CFG_DISPLAY_ENABLE`, default off).** A scanout CRTC with one primary plane beside the CP
+  ([hw/rtl/display/](hw/rtl/display/)), programmed through DCRs `0x300`-`0x315` (`VX_types.toml [dcr_disp]`) or the same
+  registers in an AXI-Lite window at `0x2000`: DRM-style mode timing, XRGB8888 and RGB565, 48-bit scanout addresses, a flip
+  armed by `FB_ADDR0` and latched with the pitch at vblank, a 16-byte vblank record {frame count, base on screen} written to
+  memory, a vblank interrupt (`IRQ_MASK`/`IRQ_STATUS`), and a frame CRC and underflow count for testing. Immediate flips
+  (`FLIP_CTRL`) take effect at the next line fetched and tear at a line boundary, as Intel's async flips do; vblanks and
+  flips are timestamped with the CP's `CP_CYCLE` counter (`VBLANK_CYCLE`, `FLIP_CYCLE`), and the vblank record is 32 bytes
+  {frame count, base on screen, vblank cycle, flip cycle}. Line fetch runs on the AFU clock, timing and unpack on the pixel clock,
+  across a Gray-pointer FIFO; frames realign by themselves after an underflow or a modeset. The CP reports it in
+  `CP_DEV_CAPS[30]`. The runtime adds `VX_CAPS_DISPLAY`, `vx_display_set_mode`, `vx_enqueue_present` (a system-scope flush and
+  the flip as one CP batch), `vx_display_get_status` and `vx_display_crc`; simx, rtlsim and gem5 model it with a functional twin
+  ([sim/common/display_engine.cpp](sim/common/display_engine.cpp)). New library modules: `VX_cdc_sync`, `VX_async_ram`,
+  `VX_async_fifo`. Tested by `hw/unittest/display`, `tests/regression/display` and `gfx_draw3d -d`. *Why:* every real GPU scans out its own
+  frames; Beacon puts the engine at 4.5K LUTs and 9 logic levels.
+- **Swap chains.** `vx_swapchain_create`/`_get_images`/`_acquire`/`_present`/`_release` (vortex2.h) give an application a
+  ring of framebuffers the display engine shows in turn, in FIFO, MAILBOX or IMMEDIATE present mode, and `vx_display_standard_mode` the
+  CEA/VESA timing of 640x480, 1280x720 and 1920x1080. Pacing is on the device: acquire and present enqueue `CMD_EVENT_WAIT`s on
+  the engine's vblank record, so the host never polls. `gfx_draw3d -d -n <frames>` renders a rotating scene into a swap chain.
+  See [docs/designs/vortex_runtime_api.md](docs/designs/vortex_runtime_api.md). *Why:* the presentation model of Vulkan and DXGI.
 - **Branch naming types.** Branches are named `<type>/<name>` with one of six types (`feature/`, `fix/`, `perf/`, `refactor/`,
   `ci/`, `docs/`), plus the maintainers' `release/` and `archive/`. See [CONTRIBUTING.md](CONTRIBUTING.md#submitting-changes).
 - **Hardware profiles.** `configure --profile=<name>` or `blackbox.sh --profile=<name>` builds a named machine (`tinygpu`,
@@ -72,10 +112,21 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **TFR rounding mode and alignment window (`VX_CFG_TCU_ROUND_MODE`, `VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}`).** `RNE`
   (default) or NVIDIA's `RTZ`, and the product-alignment bits per format; the `a100`/`h100` profiles set those parts' numerics.
-  *Why:* Vortex can model a given tensor core's accuracy. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md).
+  *Why:* Vortex can model a given tensor core's accuracy. See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md).
 
 ### Changed
 
+- **The Kria display engine is optional (`VX_CFG_DISPLAY_ENABLE`, off by default).** A Kria image without it is compute-only:
+  no scanout port, video link or display interrupt, and an overlay that leaves the DisplayPort alone. The `kv260` card now
+  declares a video output (`[display] output`) instead of forcing the engine on; graphics images add `-DVX_CFG_DISPLAY_ENABLE`.
+  *Why:* the engine and its interconnect cost 2,766 LUTs and 7.5 block RAMs of a compute image (`tx8`, routed).
+  See [fpga_setup.md](docs/fpga_setup.md), "Synthesis for AMD Kria".
+- **`perf_gate` fingerprints the configuration in effect.** A feature added off, its knobs, a comment or a flag order no longer
+  stale all 53 baselines; a changed fingerprint fails only if instructions or cycles move. See
+  [continuous_integration.md](docs/designs/continuous_integration.md) §3.4.
+- **Descriptor-mode TEX is part of every TEX build** (misa bit 32+22 follows TEX; XLEN 32 and 64, with or without TEX_FMT).
+  One texture-state store now holds the DCR stages and the descriptors. *Why:* tex DUT 76,018 -> 71,141 LUTs (Beacon), cycles
+  within 0.4 %. See [texture_sampler_architecture.md](docs/designs/texture_sampler_architecture.md).
 - **`VX_CFG_RTU_TLAS_ENABLE` removed.** The flat walker (`VX_CFG_RTU_BVH_WIDTH=0`) always walks a TLAS; drop the define from
   `CONFIGS`. The default walker (BVH4) is unchanged.
 - **Toolchain pinned to v3.0.4** (`TOOLCHAIN_REV`): LLVM f44a6bb2af4c (wide loads/stores and 64-bit atomics only behind
@@ -134,6 +185,30 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   1e9 and no result could be small; it now covers C fully, with an `underflow` case for results near FP32's subnormal range.
 - **`tcu_fedp` drives all of a K=8 FEDP's lanes.** The testbench built the valid mask in 32 bits, so 8-register runs dropped
   lanes 8-15.
+- **The Kria runtime reports the image's kernel clock.** `VX_CAPS_CLOCK_RATE` returned the configured
+  `VX_CFG_PLATFORM_CLOCK_RATE` (400 MHz) on the KV260, whose images run at `KERNEL_FREQ` (200 MHz). The image's overlay now
+  carries the kernel clock (`clock-frequency`), `vortex-kria.ko` returns it in `VXK_IOC_INFO` (UAPI version 2) and the
+  runtime reports it; simulators keep the configured clock. Reload the driver and runtime together.
+- **CP event slots off the bus word's first lane.** `CMD_EVENT_WAIT` compared, and `CMD_EVENT_SIGNAL` wrote, the low 8 bytes of
+  the 512-bit bus word whatever the slot's address, but AXI carries a narrow transfer on the byte lanes of its address: a wait on a
+  slot at offset 8 of a line compared another word and never matched, and a signal there overwrote the line's first word. The
+  runtime's own event slots were line-aligned, so nothing hit it until swap chains waited on the second word of the display's
+  vblank record (FIFO present hung on kriasim). `VX_cp_event_unit` now selects and strobes the slot's lane, with the polled word
+  registered before the compare. The xrtsim/kriasim AXI memory models, which slid such data down to lane 0, keep byte lanes too.
+  Covered by `hw/unittest/cp_event`.
+- **TEX with fewer lanes than threads.** `VX_lane_gather` rebuilds an instruction from its per-lane packets in issue order, but the
+  texture core completes requests out of order (a cache hit overtakes a miss), so with `VX_CFG_NUM_SFU_LANES` below the thread count
+  some threads received other threads' texels (`gfx_draw3d` rendered black texels on rtlsim). `VX_tex_unit` now restores issue order
+  with a small reorder buffer when its lanes are narrower than the warp; at full width it is unchanged and cycle-identical. Covered by
+  the `box-1core-tex1lane` parity case.
+- **simx under gem5: back-to-back launches.** An event-driven host clocks SimX through `cycle()`, which started only the first launch
+  in full; later launches skipped the per-launch reset (with the last-level cache's launch fence), so every `gfx_draw3d` frame
+  after the first rendered nothing. `Processor::start_launch()` now does what `run()` does.
+- **Cross-built regression programs.** The regression Makefiles linked the host's softfloat archive whatever `HOST_ARCH` was, so an
+  AArch64 build failed to link; each architecture now gets its own archive (`third_party/softfloat_cross/<arch>`).
+- **DUT flow: AFU port probe with extension packages.** The `top` DUT's AFU memory-port probe read `VX_tcu_pkg` (and other
+  extension packages) before `VX_gpu_pkg`, whose types they import, so every TCU build of `top` failed before synthesis. The
+  catalog now lists `VX_gpu_pkg` first.
 - **`vx_wspawn` with a count above the warp count spawns every warp in RTL.** The count's upper bits were dropped, so a count of
   `2 * NUM_WARPS` or more spawned fewer warps, or none; it now clamps to all warps, as SimX does (whose 64-bit clamp is fixed
   too).
@@ -226,7 +301,7 @@ The 3.0 release introduces a fixed-function graphics stack (rasterizer, texture 
 - **Vulkan support** via a new Mesa Gallium driver `vortexpipe` selected through the `lavapipe` ICD; `tests/vulkan/` suite (compute, draw3d, depth, textured, raytrace); Mesa shipped via the prebuilt toolchain; rv64 path enabled.
 - **HIP support on rv32 + rv64** via chipStar. chipStar's `hipcc` now accepts `--offload-pointer-width={32,64}` and emits SPIR-V with the matching `OpMemoryModel Physical{32,64}`; a single `libCHIP.so` ships both widths' rtdevlib modules and selects at runtime via `CL_DEVICE_ADDRESS_BITS`. POCL on rv32 Vortex accepts the resulting `Physical32` SPIR-V cleanly. See [docs/designs/hip_on_vortex_chipstar.md](docs/designs/hip_on_vortex_chipstar.md).
 - **OpenCL image support on PoCL-Vortex.** `clCreateImage`, `read_image{f,i,ui}` / `write_image{f,i,ui}`, `get_image_*`, and samplers on the Vortex PoCL device (`CL_DEVICE_IMAGE_SUPPORT`). Sampling is classified per read into two tiers: a **fixed-function TEX fast path** (Tier A) that routes an FF-representable `read_imagef` (2D, power-of-two, 8-bit UNORM RGBA/BGRA, nearest/bilinear, clamp/repeat/mirror) through the existing `vx_tex4` hardware sampler on a host-bound TEX stage — **zero new silicon, ~46 % fewer instructions for nearest and ~4.7× for bilinear** — and a permanent **scalar software sampler** (Tier C) for every other format/mode, chosen by a gated fallback (never a silent wrong result). The TEX-stage binds and the kernel launch are submitted as **one CP command batch** (`vx_enqueue_commands`, a single doorbell), the compute-path analog of `CMD_DRAW`. Image builtins are Vortex-specific scalar (the no-vector backend cannot select the generic vector image builtins). Tier equivalence (hardware vs software across both TEX stages, the software fallback, and every wrap/filter mode) is asserted by [tests/opencl/image_hwsw](tests/opencl/image_hwsw/); see also `tests/opencl/image_{ff,ff_linear,ff_bgra,copy,linear,int,get}`. *Why:* completes the OpenCL 1.2 feature set and moves the compute path onto the FF-reuse + CP-batch posture the graphics stack already holds. The image builtins + driver live in the PoCL-Vortex tree (`vortex_3.x`); the runtime ships in the prebuilt toolchain.
-- **Fix: FF TEX clamp-to-edge for negative coordinates.** [hw/rtl/tex/VX_tex_sat.sv](hw/rtl/tex/VX_tex_sat.sv) mis-saturated a negative texture coordinate to the *high* edge (its sign-extension bits falsely tripped the overflow path); the overflow term is now sign-gated, so negatives clamp to texel 0, matching the SimX `TextureWrap` model. Surfaced by OpenCL `read_imagef` with clamp + out-of-range coordinates (ordinary texture mapping stays in range, so the graphics TEX tests are unaffected).
+- **Fix: FF TEX clamp-to-edge for negative coordinates.** `hw/rtl/tex/VX_tex_sat.sv` mis-saturated a negative texture coordinate to the *high* edge (its sign-extension bits falsely tripped the overflow path); the overflow term is now sign-gated, so negatives clamp to texel 0, matching the SimX `TextureWrap` model. Surfaced by OpenCL `read_imagef` with clamp + out-of-range coordinates (ordinary texture mapping stays in range, so the graphics TEX tests are unaffected).
 - **Hardware atomics.** RISC-V `A`-extension (`LR`/`SC` reservation table + cache-resident `AMO*` RMW), gated by `VX_CFG_EXT_A_ENABLE`. AMOs complete at the LLC while non-LLC banks invalidate the line on passthrough, so atomics are correct across the full L1/L2/L3 cache hierarchy.
 - **In-house IEEE-754 FPU (`VX_fpu_std`), now F32 *and* F64.** Fully RV-compliant scalar FPU built from Vortex-owned blocks, covering both single (`F`) and double (`D`) precision natively — `VX_fma_unit` (separate F32/F64 fused multiply-add cores), merged-format `VX_fdivsqrt_unit` (radix-2 non-restoring FDIV + FSQRT; one carry-save datapath sized for the widest format — 17-cycle F32-only, 32-cycle when `D` is enabled), merged-format `VX_fcvt_unit` (I2F/F2I/F2F incl. `FCVT.S.D` subnormal/overflow), and merged `VX_fncp_unit` (sign-inject/min-max/compare/class/move with F32 NaN-box checking) — selected via `VX_CFG_FPU_TYPE_STD`. Validated against the full `rv64u[fd]-p` riscv-tests ISA suite on the RTL FPU. *Why:* removes the FPNEW dependency entirely — FPNEW is no longer required for `D` support on any flow (ASIC/Yosys/Synopsys and FPGA), only optionally selectable; the native units deliver higher fmax, lower latency, and smaller area, and the in-tree source unblocks block-level tuning that vendoring made impractical.
 - **RISC-V `Zicond` (conditional ops).** `CZERO.EQZ` / `CZERO.NEZ` integrated end-to-end (decode in `VX_decode.sv`, ALU in `VX_alu_int.sv`); gated by `VX_CFG_EXT_ZICOND_ENABLE`. Adds an ISA-level branchless-select primitive used by LLVM 20's codegen.
@@ -274,7 +349,7 @@ The 3.0 release introduces a fixed-function graphics stack (rasterizer, texture 
 - **Profiling counters are host-driven via DCR (device-side dump removed).** Kernel startup ([vx_start.S](sw/kernel/src/vx_start.S)) no longer dumps perf counters at exit; the host reads them on demand via `vx_mpm_query` → `vx_dcr_read`, gated by `VORTEX_PROFILING`. *Why:* drops perf-dump code from every kernel binary.
 - **Source-tree consolidation.** `kernel/` + `runtime/` → `sw/{kernel,runtime,common}`; new `sw/common/` holds code shared by device and host (rvfloats, softfloat_ext, mem_alloc, plus the h/w-internal `gfx_render.{h,cpp}` host hardware model used only by simx). *Why:* removes include-path duplication and mirrors the `sim/{simx,common,...}` layout. Note: ABI types and downstream-visible config (`tensor_cfg.h`, the graphics on-wire types) live in `sw/kernel/include/` so they ship through the install tree; `sw/common/` is vortex-internal and never installed.
 - **Downstream tools consume vortex via `$VORTEX_PATH` + pkg-config.** mesa-vortex, pocl-vortex and chipStar no longer reach into the vortex source tree (`$VORTEX_HOME`) or build tree (`$VORTEX_BUILD_DIR`) for headers or libraries. They link against the install tree produced by `make install` through `vortex-runtime.pc` / `vortex-kernel.pc`. Mesa's `vortex-runtime` option is now `vortex-path`; pocl's `-DVORTEX_PREFIX=` / `-DVORTEX_BUILD_DIR=` are replaced by `pkg_check_modules(VORTEX REQUIRED vortex-runtime)` + `-DVORTEX_PATH_{32,64}` for per-XLEN device-side bitcode builds.
-- **`gfxutil.{h,cpp}` removed.** `Binning()` moved into `graphics.h` + `graphics.cpp` (now part of `libvortex.so`); the `toVX{Format,Compare,StencilOp,BlendFunc}` helpers (CGLTrace-specific test-input translators) inlined into [tests/regression/gfx_draw3d/main.cpp](tests/regression/gfx_draw3d/main.cpp), the only consumer; `ResolveFilePath` (test-asset filesystem resolver) inlined per-test, matching the `resolve_path` pattern raycast already used. *Why:* `gfxutil.h` was leaking cocogfx (`CGLTrace`, `ePixelFormat`) into what should have been vortex's public surface; eliminating it lets `graphics.h` be self-contained as the install tree requires.
+- **`gfxutil.{h,cpp}` removed.** `Binning()` moved into `graphics.h` + `graphics.cpp` (now part of `libvortex.so`); the `toVX{Format,Compare,StencilOp,BlendFunc}` helpers (CGLTrace-specific test-input translators) inlined into `tests/regression/gfx_draw3d/main.cpp`, the only consumer; `ResolveFilePath` (test-asset filesystem resolver) inlined per-test, matching the `resolve_path` pattern raycast already used. *Why:* `gfxutil.h` was leaking cocogfx (`CGLTrace`, `ePixelFormat`) into what should have been vortex's public surface; eliminating it lets `graphics.h` be self-contained as the install tree requires.
 - **riscv-tests `.bin` blobs removed from the source tree.** Pre-built `tests/riscv/isa/*.bin` (`c56562fe`) and `tests/riscv/benchmarks_{32,64}/*.bin` (`cd1656cf`) collapsed into a single on-demand build under [tests/riscv/common.mk](tests/riscv/common.mk) that clones upstream `riscv-tests` at a pinned commit and builds per-XLEN behind a stamp file. *Why:* drops binary blobs from version control and pins behaviour to a single upstream commit instead of stale checked-in artifacts.
 - **Configuration moved to TOML.** [VX_config.toml](VX_config.toml) + [VX_types.toml](VX_types.toml) replace `hw/rtl/VX_config.vh`; [ci/gen_config.py](ci/gen_config.py) emits per-target headers (`build/hw/VX_config.vh`, `build/sw/VX_config.h`) and `-D` overrides from one source, with `expr:` / `[[enum]]` / `[[builtin]]` / `[[param]]` semantics. *Why:* gives the config typed scalars / cross-key expressions / typed enums the flat `\`define` block could not express, and decouples SimX/runtime from the RTL source tree (no more `-I$(ROOT_DIR)/hw`).
 - **Configuration namespace.** All HW config macros now carry the `VX_CFG_` prefix; HW/SW layering split — `VX_config.h` is HW/sim-private. *Why:* resolves preprocessor collisions with LLVM/Clang and Verilator/SV `\`define`s, and stops HW config from leaking into kernel-side toolchain invocations.

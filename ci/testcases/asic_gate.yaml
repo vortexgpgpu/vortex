@@ -256,6 +256,20 @@ builds:
   area_budget_um2: 425693
   configs: "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4"
 
+# --- display -----------------------------------------------------------------
+
+# Scanout engine: register window, burst planner and AXI reader on clk, the
+# CRTC on the pixel clock (the catalog's display_CLOCKS: 148.5 MHz, 1080p60,
+# asynchronous to clk and held to its fixed period: aux_wns_ns >= 0). The
+# 256 x 515-bit line buffer is a dual-clock RAM (VX_async_ram), which has no
+# SRAM macro path, so it is synthesized as flip-flops and dominates the area.
+- id: display
+  group: display
+  dut: display
+  clock_mhz: 1000
+  area_budget_um2: 77575
+  configs: ""
+
 # --- vm ----------------------------------------------------------------------
 
 # Standalone MMU network: dTLB + iTLB, pooled L1 TLB MSHR, L2 TLB, PTW walker

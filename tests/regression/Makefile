@@ -19,6 +19,7 @@ TESTS := \
     async_barrier async_gbarrier gbar_phase bar_slot_phase bar_vis packld wgather wsync vote fmaf quad_lod \
     occupancy multikernel indirect reopen module_reload module_reloc single_cta \
     flush_coherence lazy_fetch sector_merge raw_order cache_ways chase \
+    display                                                           \
     vm_test vm_fault vm_stress vm_sparse trap_illegal cp_host_alias wb_drain
 
 # --- common exclude list ---------------------------------------------

@@ -32,6 +32,8 @@ all:
 	$(MAKE) -C mm_axi_arb
 	$(MAKE) -C cp_axi_path
 	$(MAKE) -C cp_dma
+	$(MAKE) -C cp_event
+	$(MAKE) -C display
 	$(MAKE) -C cp_llc_port
 	$(MAKE) -C stream_arb
 	$(MAKE) -C sticky_arb
@@ -43,12 +45,7 @@ all:
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
 	$(MAKE) -C tex_bc15
-# Descriptor-mode TEX exists at XLEN=32 only (VX_define.vh's EXT_TEX_DESC_ENABLE
-# guard, misa bit 32+22's XLEN term in VX_config.toml): a 64-bit tree has no
-# VX_tex_desc to build.
-ifeq ($(XLEN),32)
 	$(MAKE) -C tex_desc
-endif
 	$(MAKE) -C tex_decode
 	$(MAKE) -C tex_wide
 	$(MAKE) -C tex_bptc
@@ -100,6 +97,8 @@ run:
 	$(MAKE) -C mm_axi_arb run
 	$(MAKE) -C cp_axi_path run
 	$(MAKE) -C cp_dma run
+	$(MAKE) -C cp_event run
+	$(MAKE) -C display run
 	$(MAKE) -C cp_llc_port run
 	$(MAKE) -C stream_arb run
 	$(MAKE) -C sticky_arb run
@@ -111,9 +110,7 @@ run:
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
 	$(MAKE) -C tex_bc15 run
-ifeq ($(XLEN),32)
 	$(MAKE) -C tex_desc run
-endif
 	$(MAKE) -C tex_decode run
 	$(MAKE) -C tex_wide run
 	$(MAKE) -C tex_bptc run
@@ -276,10 +273,13 @@ endef
 # The testbench latency derives from the configured VX_CFG_TCU_LATENCY; the
 # last float cases pin the 2-stage multiply used for synthesis
 # (VX_CFG_TCU_LATENCY=5) and each second stage cycle of the FPGA wide dot
-# product (6: normalize, 7: + accumulate, 8: + align).
+# product (6: normalize, 7: + accumulate, 8: + align). The fp16 build also runs
+# with lanes masked at random from one product to the next (--sparsity=50): a
+# masked lane adds nothing, not what its held register kept from an earlier one.
 define tcu_tfr_suite
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --W=25)
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP,--fmt=2 --W=25)
+	$(MAKE) -C tcu_fedp run NUM_REGS=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP" OPTS="--fmt=2 --W=25 --sparsity=50 --no-trace"
 	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP,--fmt=3 --W=25)
 	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --W=25)
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --W=25)
@@ -341,16 +341,17 @@ run-tcu-unit:
 
 # The native datapath's fp8 and block-scaled formats against the TfrFedp
 # reference model, bit for bit: fp8/bf8, MXFP8/MXBF8 (E8M0 scales), MXFP4 (E8M0)
-# and NVFP4 (E4M3). VX_tcu_unit takes its block scales from the metadata path,
-# so these run on the FEDP. Two shapes: 2 registers on one scale slot, 4 on two.
-# Directed legs pin zero products in an fp8 lane, MXFP4 scales far from one
-# (2^-34), MXFP8/MXBF8 scales so small the lane underflows, and NaN scales.
+# NVFP4 (E4M3) and LNSF4 (LNS8). VX_tcu_unit takes its block scales from the
+# metadata path, so these run on the FEDP. Two shapes: 2 registers on one scale
+# slot, 4 on two. Directed legs pin zero products in an fp8 lane, MXFP4 scales
+# far from one (2^-34), MXFP8/MXBF8 scales so small the lane underflows, NaN
+# scales, and the LNS8 extremes (2^-16 and 2^15.75 together).
 # The NVFP4 scale sweep checks every UE4M3 scale, subnormals and zero included,
 # against its exact value instead of TfrFedp, which shares the decode.
 TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
-          -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
+          -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE
 # format:sf_a:sf_b
-TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38
+TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38 12:0x40:0x40 12:0x3f:0x3f 12:0x47:0x05
 # NaN scales over all-zero A (--sparsity=100 clears every lane's valid bit, as
 # the dynamic sparsity mask does): the masked elements are still NaN.
 TCU_MX_MASKED := 8:0xff:127 10:0xff:127 11:0x7f:0x38
@@ -359,7 +360,7 @@ tcu_mx_opts = --fmt=$(word 1,$(subst :, ,$(1))) --sfa=$(word 2,$(subst :, ,$(1))
 define tcu_mx_suite
 	$(MAKE) -C tcu_fedp clean
 	$(MAKE) -C tcu_fedp NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)"
-	$(foreach f,4 5 8 9 10 11,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --no-trace" &&) true
+	$(foreach f,4 5 8 9 10 11 12,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --no-trace" &&) true
 	$(foreach f,4 8 9,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --features=zeros --tests=20000 --no-trace" &&) true
 	$(foreach o,$(TCU_MX_DIRECTED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --W=25 --ulp=0 --tests=20000 --no-trace" &&) true
 	$(foreach o,$(TCU_MX_MASKED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --sparsity=100 --W=25 --ulp=0 --tests=2000 --no-trace" &&) true
@@ -369,10 +370,11 @@ endef
 # Same native-TFR formats as run-tcu, but with the multipliers mapped onto DSP48
 # (USE_DSP=1). USE_DSP is bit-identical to the LUT path by contract, so the same
 # references apply — a mismatch here is a DSP-packing bug.
-# Descriptor-mode TEX's descriptor cache (VX_tex_desc) against SimX's model:
-# the FPGA and ASIC forms, 1 and 16 slots, then the known-bad controls each
-# must fail (BAD 1 4-bit tag, 2 no invalidation, 3 stale resolve, 4 the aligner
-# ignores handle[3], in both forms).
+# The TEX unit's texture-state store (VX_tex_desc with VX_tex_dcr's shadow)
+# against SimX's model: the FPGA and ASIC forms, 1 and 16 slots, 4-byte fill
+# words (FMT=0), then the known-bad controls each must fail (BAD 1 4-bit tag, 2
+# no invalidation, 3 stale resolve, 4 the aligner ignores handle[3], in both
+# forms).
 run-tex-desc:
 	$(MAKE) -C tex_desc clean
 	$(MAKE) -C tex_desc run
@@ -384,6 +386,10 @@ run-tex-desc:
 	$(MAKE) -C tex_desc run ASIC=1
 	$(MAKE) -C tex_desc clean
 	$(MAKE) -C tex_desc run ASIC=1 SLOTS=1
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run FMT=0
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run FMT=0 ASIC=1
 	$(MAKE) -C tex_desc clean
 	! $(MAKE) -C tex_desc run BAD=1
 	$(MAKE) -C tex_desc clean
@@ -428,6 +434,8 @@ clean:
 	$(MAKE) -C cp_axil_regfile clean
 	$(MAKE) -C cp_axi_path clean
 	$(MAKE) -C cp_dma clean
+	$(MAKE) -C cp_event clean
+	$(MAKE) -C display clean
 	$(MAKE) -C cp_llc_port clean
 	$(MAKE) -C stream_arb clean
 	$(MAKE) -C sticky_arb clean

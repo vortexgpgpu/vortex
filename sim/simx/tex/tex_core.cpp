@@ -50,11 +50,7 @@ constexpr uint32_t kInflight = VX_CFG_TEX_MEM_QUEUE_SIZE;
 
 // Descriptor-mode TEX: requests that name a descriptor resolve it through the
 // descriptor cache (tex_desc.h) before they enter the core.
-#ifdef VX_SIMX_TEX_DESC
 constexpr bool kDescMode = true;
-#else
-constexpr bool kDescMode = false;
-#endif
 // The bytes a fill reads: the LAYOUT form's, as the RTL's.
 constexpr uint32_t kDescFillBytes = GFX_TEX_DESC_LAYOUT_BYTES;
 // Mip-linear pairs in flight (the pair ids), the compare references
@@ -80,23 +76,34 @@ constexpr bool kExtFormats = false;
 constexpr uint32_t kTapWords = 4;
 // The decode latency: with the extension every tap's response passes the
 // decoder slot at the tcache port -- an input register and
-// VX_CFG_TEX_DEC_STAGES decode registers -- whatever its format (a block
+// VX_CFG_TEX_DEC_STAGES decode registers (VX_tex_fetch.sv's st0_reg and
+// VX_tex_decode.sv) -- whatever its format (a block
 // decode and a plain texel decode alike); pipelined, it adds its latency once
 // to a request.
 constexpr uint32_t kDecodeLatency = 1 + VX_CFG_TEX_DEC_STAGES;
-// RTL: a wide request holds the sampler's input from the cycle
-// its taps arrive until it leaves: one cycle to start, one per lane group
-// through the wide filter's input register, its kWideLanes slots, its
-// VX_CFG_TEX_WIDE_STAGES registers and the result register; the 8-bit path
-// takes kNarrowSamplerLatency (its stage-A register, the compare stage, the
-// lerps and the level stage). VX_DBG_TEX_FMT_WIDE_STAGES: SimX alone times the
-// wide filter at that many registers instead (a model_parity known-bad control).
-#if defined(VX_DBG_TEX_FMT_WIDE_STAGES)
-constexpr uint32_t kWideFixedLatency = 3 + VX_DBG_TEX_FMT_WIDE_STAGES;
-#else
-constexpr uint32_t kWideFixedLatency = 3 + VX_CFG_TEX_WIDE_STAGES;
-#endif
-constexpr uint32_t kNarrowSamplerLatency = 14;
+// The 8-bit path (VX_tex_sampler.sv), from the sampler's input to its output:
+// the stage-A register (pipe_rega), pipe_reg0, then the U, V and level lerps of
+// kLerpLatency registers each (LERP_LAT); the level stage, where a pair's
+// second pass frees its pair id, is the V lerp's last register.
+constexpr uint32_t kLerpLatency = 3;
+constexpr uint32_t kNarrowLevelStage = 2 + 2 * kLerpLatency;
+constexpr uint32_t kNarrowSamplerLatency = kNarrowLevelStage + kLerpLatency;
+// The registers between the stages this model times on its own:
+// VX_tex_addr.sv's six (a pass takes one cycle from the front, VX_tex_core.sv's
+// pipe register, to the address stage, then these); the pipe register and the
+// address stage hold their passes outside the memory scheduler's entries.
+constexpr uint32_t kAddrStages = 6;
+constexpr uint32_t kAddrPipeDepth = 1 + kAddrStages;
+// A pass's state: in the address pipeline or in a memory-scheduler entry.
+constexpr uint32_t kSlots = kInflight + kAddrPipeDepth;
+// VX_mem_scheduler.sv (VX_tex_mem.sv's memsched): its request queue's register
+// and its MEM_OUT_BUF register, from a pass's entry to its first tcache read
+// (the tcache port's own register, VX_socket.sv's VX_dcr_flush, is the link's
+// cycle).
+constexpr uint32_t kMemSchedReqRegs = 2;
+// The memory scheduler's CORE_OUT_BUF register and VX_tex_mem.sv's response
+// pipe buffer, from a pass's last tap word to the sampler's input.
+constexpr uint32_t kMemRspRegs = 2;
 // The FPGA cuts (VX_CFG_TEX_XCUTS bits) and their cycles: 1 adds the BC6H
 // product register to the decoder slot, the tcache request register (a cycle
 // on each fill) and the address stage's hold (a cycle after the last pass of a
@@ -107,9 +114,11 @@ constexpr uint32_t kNarrowSamplerLatency = 14;
 constexpr bool kXcutAddrMem = (VX_CFG_TEX_XCUTS & 1) != 0;
 constexpr bool kXcutSb = (VX_CFG_TEX_XCUTS & 2) != 0;
 constexpr bool kXcutIn = (VX_CFG_TEX_XCUTS & 8) != 0;
-// The wide filter's registers to the one after its step 3b, where a pair's
-// second pass takes the held level words; the second pass
-// starts at least kWideMinSep cycles after its pair's first.
+// The wide filter's registers (VX_tex_wide.sv, TEX_WIDE_STAGES);
+// VX_DBG_TEX_FMT_WIDE_STAGES: SimX alone times it at that many instead (a
+// model_parity known-bad control). kWideL3: its registers to the one after its
+// step 3b, where a pair's second pass takes the held level words; the second
+// pass starts at least kWideMinSep cycles after its pair's first.
 #if defined(VX_DBG_TEX_FMT_WIDE_STAGES)
 constexpr uint32_t kWideStages = VX_DBG_TEX_FMT_WIDE_STAGES;
 #else
@@ -158,9 +167,10 @@ constexpr uint32_t kLoffGroup = 1;
 //
 // Reverse-pipeline tick order. An accepted TexReq is a sample; the front (the
 // pipe register's pass replay) issues its passes one a cycle, each into a
-// memory-scheduler entry (a slot), where it flows through:
+// slot, where it flows through:
 //
-//   tex_addr  (the pass's level: per-lane texel addresses + filter params)
+//   tex_addr  (the pass's level: per-lane texel addresses + filter params;
+//      │       kAddrStages registers, then a memory-scheduler entry)
 //      └→ tex_mem   (the scheduler's word walk, gather rsps)
 //           └→ sampler (in order, kFilterGroups cycles a pass; a pair's
 //                       second pass blends with the first)
@@ -239,12 +249,14 @@ public:
     // kLoffGroup: the address stage's extra passes left, once computed
     bool addr_started = false;
     uint32_t addr_wait = 0;
+    uint64_t addr_out = 0; // leaves the address stage's registers (0: not in yet)
+    uint64_t mem_at = 0;   // its first tcache read, at the earliest
   };
 
   explicit Impl(TexCore *simobject)
       : simobject_(simobject)
-      , slots_(kInflight)
-      , samples_(2 * kInflight + 4)
+      , slots_(kSlots)
+      , samples_(2 * kSlots + 4)
       , cycle_(0) {
     sampler_dcrs_.set_ext_formats(kExtFormats);
 #ifdef VX_CFG_TEX_FMT_BPTC_ENABLE
@@ -268,10 +280,13 @@ public:
     next_mem_tag_ = 0;
     issue_q_.clear();
     issue_cur_ = -1;
+    addr_used_ = 0;
+    mem_used_ = 0;
     sampler_free_ = 0;
     wide_slot_free_ = {};
     wide_alloc_ = 0;
     addr_free_ = 0;
+    mem_entry_free_ = 0;
     front_.clear();
     pairs_used_ = 0;
     refs_used_ = 0;
@@ -296,10 +311,12 @@ public:
       desc_.launch_reset();
     } else {
       desc_.reset();
+      stage_ok_ = {};
     }
     d_state_ = DState::IDLE;
     d_fin_at_ = 0;
-    d_slot_ = -1;
+    d_sel_ = 0;
+    d_ref_abort_ = false;
     d_refilled_ = false;
     fill_port_cycle_ = ~uint64_t(0);
     fill_wants_ = false;
@@ -309,6 +326,15 @@ public:
   int dcr_write(uint32_t addr, uint32_t value) {
     sampler_dcrs_.write(addr, value);
     sampler_.configure(sampler_dcrs_);
+    // a state write invalidates its stage's row in the state store; one to the
+    // stage a refresh is copying makes the head refresh again
+    if (addr != VX_DCR_TEX_STAGE) {
+      const uint32_t stage = sampler_dcrs_.read(VX_DCR_TEX_STAGE);
+      stage_ok_[stage] = false;
+      if (d_state_ == DState::REFRESH && d_ref_stage_ == stage) {
+        d_ref_abort_ = true;
+      }
+    }
     return 0;
   }
 
@@ -318,13 +344,19 @@ public:
     ++cycle_;
 
     // pair ids freed by second passes that have passed the level stage
-    while (!pair_release_.empty() && pair_release_.front() <= cycle_) {
-      pair_release_.pop_front();
-      --pairs_used_;
+    for (auto it = pair_release_.begin(); it != pair_release_.end();) {
+      if (*it <= cycle_) {
+        it = pair_release_.erase(it);
+        --pairs_used_;
+      } else {
+        ++it;
+      }
     }
 
     // 1) Drain memory responses → fill per-lane corner buffers.
     drain_mem_rsp();
+
+    this->addr_hold();
 
     // 2) Per-slot state advance, oldest pass first, as the in-order memory
     //    scheduler drains them. A fixed slot-index priority lets the low slots
@@ -332,8 +364,8 @@ public:
     //    starves the high ones.
     //    VX_DBG_TEX_FIXED_SLOT_ORDER restores the index order (a known-bad
     //    timing control, and the before/after parity comparison).
-    std::array<uint32_t, kInflight> order;
-    for (uint32_t i = 0; i < kInflight; ++i) {
+    std::array<uint32_t, kSlots> order;
+    for (uint32_t i = 0; i < kSlots; ++i) {
       order[i] = i;
     }
 #ifndef VX_DBG_TEX_FIXED_SLOT_ORDER
@@ -405,6 +437,9 @@ private:
     if (alloc && pairs_used_ >= kTriPairs) {
       return false;
     }
+    if (addr_used_ >= kAddrPipeDepth) {
+      return false; // the pipe register and the address stage are full
+    }
     uint32_t free_slot = UINT32_MAX;
     for (uint32_t i = 0; i < slots_.size(); ++i) {
       if (!slots_[i].in_use) {
@@ -413,7 +448,7 @@ private:
       }
     }
     if (free_slot == UINT32_MAX) {
-      return false; // no scheduler entry
+      return false;
     }
     if (alloc) {
       ++pairs_used_;
@@ -428,6 +463,8 @@ private:
     s.filled = {};
     s.addr_started = false;
     s.addr_wait = 0;
+    s.addr_out = 0;
+    ++addr_used_;
     front_passes_.pop_front();
     if (front_passes_.empty()) {
       front_.pop_front();
@@ -495,15 +532,17 @@ private:
     return true;
   }
 
-  // ── Stage: tex_desc — the descriptor cache's D stage (tex_desc.h) ─────
-  // In order, at the head of the TEX input: a DCR-stage request enters as
-  // before. A descriptor-mode head takes one cycle of tag compare; a hit
-  // registers its slot (and reads the slot RAM), and the head enters the front
-  // the cycle after, naming the slot as its stage; the next head compares once
-  // it has left. A miss holds the head, and everything behind it, while its
-  // fill runs; after the fill's finalize cycle the head compares again and
-  // hits. `can_enter`: the front is free this cycle (its pipe
-  // register).
+  // ── Stage: tex_desc — the state store's D stage (tex_desc.h) ───────────
+  // In order, at the head of the TEX input, every head takes one compare
+  // cycle. A descriptor head compares its handle against the descriptor rows;
+  // a stage head hits unless a DCR write changed its stage since its row was
+  // last copied. A hit registers the row (d_sel_: the stage, or
+  // VX_TEX_STAGE_COUNT + slot), and the head enters the front the cycle after;
+  // the next head compares once it has left: one request every two cycles at
+  // most. A descriptor miss holds the head, and everything behind it, while
+  // its fill runs; a stage miss while the refresh copies the stage's state
+  // (kRefreshCycles); either way the head then compares again. `can_enter`:
+  // the front is free this cycle (its pipe register).
   template <typename Ch>
   void desc_stage(Ch &ch, bool can_enter) {
     auto &st = desc_.stats();
@@ -513,16 +552,22 @@ private:
         return;
       }
       const TexReq &r = ch.peek();
-      if (!r.desc) { // a DCR-stage request
-        if (can_enter && this->accept(r)) {
-          ch.pop();
+      if (!r.desc) { // a DCR-stage head
+        if (stage_ok_[r.stage]) {
+          d_sel_ = r.stage;
+          d_state_ = DState::RESOLVED;
+        } else {
+          d_ref_stage_ = r.stage;
+          d_ref_abort_ = false;
+          d_ref_at_ = cycle_ + kRefreshCycles;
+          d_state_ = DState::REFRESH;
         }
         return;
       }
 #ifdef VX_DBG_TEX_DESC_LATE_LATCH
-      const uint32_t h = (uint32_t)*r.late_handle;
+      const uint64_t h = *r.late_handle;
 #else
-      const uint32_t h = (uint32_t)r.handle;
+      const uint64_t h = r.handle;
 #endif
       const int i = desc_.lookup(h);
       // a head's lookup counts once (its compare after a fill is not another)
@@ -549,7 +594,7 @@ private:
         if (can_enter) {
           ++st.cmp_free_cycles; // the front was free during the compare
         }
-        d_slot_ = i;
+        d_sel_ = VX_TEX_STAGE_COUNT + (uint32_t)i;
         d_state_ = DState::RESOLVED;
         return;
       }
@@ -564,18 +609,25 @@ private:
         return;
       }
       TexReq r = ch.peek();
-      r.stage = VX_TEX_STAGE_COUNT + (uint32_t)d_slot_;
+      r.stage = d_sel_;
       if (!this->accept(r)) {
         return;
       }
       ch.pop();
-      // known-bad control 3: the resolved slot outlives its request, so the
-      // next descriptor-mode head skips its compare and samples that slot
-      if (VX_DBG_TEX_DESC_BAD != 3 || ch.empty() || !ch.peek().desc) {
+      // known-bad control 3: the resolved row outlives its head, so the next
+      // head skips its compare and samples that row
+      if (VX_DBG_TEX_DESC_BAD != 3 || ch.empty()) {
         d_state_ = DState::IDLE;
       }
       return;
     }
+    case DState::REFRESH:
+      // the last copy cycle; the head compares again the cycle after
+      if (cycle_ >= d_ref_at_) {
+        stage_ok_[d_ref_stage_] = !d_ref_abort_;
+        d_state_ = DState::IDLE;
+      }
+      return;
     case DState::FILL:
     case DState::FIN:
       this->desc_fill_step();
@@ -747,25 +799,75 @@ private:
   }
 
   // ── Stage: tex_addr — the pass enters the scheduler ────────────────────
+  // The address stage stalls this cycle when its oldest pass is out of its
+  // registers and every memory-scheduler entry is taken: each pass in it
+  // leaves a cycle later.
+  void addr_hold() {
+    addr_stall_ = false;
+    if (mem_used_ < kInflight) {
+      return;
+    }
+    for (const auto &s : slots_) {
+      if (s.in_use && s.state == State::ADDR && s.addr_out != 0 && s.addr_out <= cycle_) {
+        addr_stall_ = true;
+        break;
+      }
+    }
+    if (!addr_stall_) {
+      return;
+    }
+    for (auto &s : slots_) {
+      if (s.in_use && s.state == State::ADDR && s.addr_out != 0) {
+        ++s.addr_out;
+      }
+    }
+  }
+
+  // The pass enters the address stage the cycle after the front issued it
+  // (the pipe register), and leaves its kAddrStages registers into a memory
+  // scheduler entry. The stage is one pipeline: while its oldest pass waits
+  // for an entry, every pass in it holds and none enters (addr_hold()).
+  // Passes enter the scheduler at a per-pass pace that matches the RTL: a
+  // new pass can take the scheduler's first entry only kFilterGroups cycles
+  // after the previous one, because the filter downstream issues one lane
+  // group a cycle (NUM_THREADS / kFilterLanes cycles a pass). Without this,
+  // SimX would bunch the first tcache reads of many warps into one cycle
+  // each, ahead of the first fill, where the RTL spaces them.
   void advance_addr(Slot &s) {
-    if (kXcutIn && cycle_ <= samples_[s.sample].issue_cycle) {
-      return; // the request register ahead of the layer multiply
+    if (addr_stall_) {
+      return;
     }
-    if (kLoffGroup > 1) {
-      if (!s.addr_started) {
-        if (cycle_ < addr_free_) {
-          return; // a pass ahead still iterates
+    if (s.addr_out == 0) {
+      if (kXcutIn && cycle_ <= s.issue_cycle + 1) {
+        return; // the request register ahead of the layer multiply
+      }
+      if (kLoffGroup > 1) {
+        if (!s.addr_started) {
+          if (cycle_ < addr_free_) {
+            return; // a pass ahead still iterates
+          }
+          s.addr_started = true;
+          const uint32_t p = loff_passes(samples_[s.sample], s.lv);
+          addr_free_ = cycle_ + p + ((kXcutAddrMem && p > 1) ? 1u : 0u);
+          s.addr_wait = p - 1;
         }
-        s.addr_started = true;
-        const uint32_t p = loff_passes(samples_[s.sample], s.lv);
-        addr_free_ = cycle_ + p + ((kXcutAddrMem && p > 1) ? 1u : 0u);
-        s.addr_wait = p - 1;
+        if (s.addr_wait > 0) {
+          --s.addr_wait;
+          return;
+        }
       }
-      if (s.addr_wait > 0) {
-        --s.addr_wait;
-        return;
+      s.addr_out = cycle_ + kAddrStages;
+      if (s.addr_out < mem_entry_free_) {
+        s.addr_out = mem_entry_free_;
       }
     }
+    if (cycle_ < s.addr_out) {
+      return;
+    }
+    --addr_used_;
+    ++mem_used_;
+    mem_entry_free_ = cycle_ + kFilterGroups;
+    s.mem_at = cycle_ + kMemSchedReqRegs;
     s.state = State::MEM;
     issue_q_.push_back((uint32_t)(&s - &slots_[0]));
   }
@@ -875,8 +977,11 @@ private:
     if (issue_cur_ < 0) {
       while (!issue_q_.empty() && issue_cur_ < 0) {
         const uint32_t i = issue_q_.front();
-        issue_q_.pop_front();
         const Slot &s = slots_[i];
+        if (s.in_use && s.state == State::MEM && cycle_ < s.mem_at) {
+          return; // through the scheduler's request registers (in order)
+        }
+        issue_q_.pop_front();
         if (!s.in_use || s.state != State::MEM) {
           continue;
         }
@@ -1002,11 +1107,12 @@ private:
         }
       }
     }
-    if (!all_filled || s.pending_lines != 0) {
+    if (!all_filled || s.pending_lines != 0 || cycle_ < s.mem_at) {
       return;
     }
     // The pass's taps are in (every tap passed the decoder slot: pipelined,
-    // its latency once). The sampler takes passes in order, one lane group a
+    // its latency once), then the scheduler's response registers
+    // (kMemRspRegs). The sampler takes passes in order, one lane group a
     // cycle (kFilterGroups cycles), or a wide pass for its groups through the
     // shared wide filter and its stages, nothing entering behind it. Its
     // scheduler entry frees once the sampler has taken its last group.
@@ -1014,15 +1120,18 @@ private:
     // on the fill's timeline: a longer port link would hold the cache's input
     // room a cycle more, which the RTL's full-rate register does not) and, with
     // the formats, the decoder's BC6H product register.
-    const uint64_t ready = cycle_ + (kExtFormats ? kDecodeLatency : 0u) + (kXcutAddrMem ? (kExtFormats ? 2u : 1u) : 0u);
+    // `out` is the cycle the pass leaves the sampler, `rel` the one its pair id
+    // is free again (a pair's second pass).
+    const uint64_t ready = cycle_ + (kExtFormats ? kDecodeLatency : 0u) + kMemRspRegs + (kXcutAddrMem ? (kExtFormats ? 2u : 1u) : 0u);
     const uint64_t start = std::max<uint64_t>(ready, sampler_free_);
-    uint64_t out;
+    uint64_t out, rel;
     if (m.fmt_class >= gfx_tex::TEX_FMT_CLASS_WIDE2) {
       // A wide pass takes the input for its groups and owns one of the two
-      // output slots until it leaves; a pair's second pass trails its first
-      // by kWideMinSep at least.
+      // output slots until it leaves: its last group passes the wide filter's
+      // input register, its kWideStages registers and the result register. A
+      // pair's second pass trails its first by kWideMinSep at least and frees
+      // the pair id as it leaves.
       const uint32_t groups = (VX_CFG_NUM_THREADS + kWideLanes - 1) / kWideLanes;
-      const uint32_t wide = groups + kWideFixedLatency;
       uint64_t ws = std::max<uint64_t>(start, wide_slot_free_[wide_alloc_]);
       if (m.tri && m.pair_first) {
         ws = std::max<uint64_t>(ws, m.wide_first_start + kWideMinSep);
@@ -1032,34 +1141,36 @@ private:
       }
       sampler_free_ = ws + groups;
       s.free_at = ws + groups;
-      out = ws + ((wide > kNarrowSamplerLatency) ? (wide - kNarrowSamplerLatency) : 0u);
-      // The slot is held in cycles, not on the response timeline `out` (the
-      // wide filter's excess over the 8-bit path): until the pass's last group
-      // leaves the filter (its input register, then kWideStages registers),
-      // and a response one until the cycle after it leaves; a first pass of a
-      // pair leaves no response.
+      out = ws + groups + kWideStages + 1;
+      rel = out + 1;
+      // The output slot is held until the pass's last group leaves the
+      // filter's stages, and a response one until the cycle after it leaves;
+      // a first pass of a pair leaves no response.
       const bool drops = m.tri && !m.pair_first;
       wide_slot_free_[wide_alloc_] = ws + groups + kWideStages + (drops ? 1u : 2u);
       wide_alloc_ ^= 1u;
     } else {
       sampler_free_ = start + kFilterGroups;
       s.free_at = start + kFilterGroups;
-      // the 8-bit path's stage after the compare (pipe_regb), with the cut
-      out = start + (kFilterGroups - 1) + (kXcutSb ? 1u : 0u);
+      // the last lane group through the 8-bit path, with the cut's stage
+      // after the compare (pipe_regb); the level stage frees the pair id
+      const uint64_t last = start + (kFilterGroups - 1) + (kXcutSb ? 1u : 0u);
+      out = last + kNarrowSamplerLatency;
+      rel = last + kNarrowLevelStage + 1;
     }
     s.state = State::SAMP;
-    this->pass_filtered(s, out);
+    this->pass_filtered(s, out, rel);
   }
 
   // A pass has entered the sampler (in order), leaving at `out`. The first of
-  // a pair leaves no result; the second blends and frees the pair id.
-  void pass_filtered(const Slot &s, uint64_t out) {
+  // a pair leaves no result; the second blends and frees the pair id at `rel`.
+  void pass_filtered(const Slot &s, uint64_t out, uint64_t rel) {
     Sample &m = samples_[s.sample];
     if (m.tri) {
       if (!m.pair_first) {
         m.pair_first = true;
       } else {
-        pair_release_.push_back(out);
+        pair_release_.push_back(rel);
       }
     }
     if (--m.rg_left == 0) {
@@ -1082,6 +1193,7 @@ private:
     s.in_use = false;
     s.state = State::ADDR;
     s.pending_lines = 0;
+    --mem_used_;
     this->retire_sample(m);
   }
 
@@ -1325,16 +1437,29 @@ private:
 #endif
 
   // ── Stage: response — package texels into a TexRsp ──────────────────
-  // In the order the sampler finished the samples, one a cycle, the cycle
-  // after the last colour pass leaves it.
+  // One a cycle, the cycle after the last colour pass leaves the sampler:
+  // the 8-bit path's in order, and a wide one when no 8-bit response leaves
+  // (the wide results leave in order, behind the 8-bit pipeline's).
   void send_responses() {
-    if (rsp_order_.empty()) {
+    auto pick = rsp_order_.end();
+    for (auto it = rsp_order_.begin(); it != rsp_order_.end(); ++it) {
+      const Sample &c = samples_[*it];
+      if (cycle_ <= c.rsp_at) {
+        continue;
+      }
+      const bool wide = c.fmt_class >= gfx_tex::TEX_FMT_CLASS_WIDE2;
+      if (!wide) {
+        pick = it;
+        break;
+      }
+      if (pick == rsp_order_.end()) {
+        pick = it;
+      }
+    }
+    if (pick == rsp_order_.end()) {
       return;
     }
-    Sample &s = samples_[rsp_order_.front()];
-    if (cycle_ <= s.rsp_at) {
-      return;
-    }
+    Sample &s = samples_[*pick];
     auto& rsp_ch = simobject_->tex_rsp_out.at(0);
     if (rsp_ch.full()) return;
 
@@ -1349,7 +1474,7 @@ private:
     rsp_ch.send(rsp);
     DT(4, simobject_->name() << " complete: uuid=" << s.req.uuid
        << ", latency=" << (cycle_ - s.issue_cycle));
-    rsp_order_.pop_front();
+    rsp_order_.erase(pick);
     s.rsp_sent = true;
     this->retire_sample(s);
   }
@@ -1409,15 +1534,23 @@ public:
 private:
   TexDescCache desc_;
   uint64_t stats_printed_ = 0;
-  // The D stage (desc_stage): idle (comparing a descriptor-mode head), its
-  // head resolved to d_slot_, filling, finalizing.
+  // The D stage (desc_stage): idle (comparing the head), its head resolved
+  // to row d_sel_, filling, finalizing, refreshing a stage row.
   enum class DState : uint8_t { IDLE,
                                 RESOLVED,
                                 FILL,
-                                FIN };
+                                FIN,
+                                REFRESH };
+  // a stage row's refresh: one level group (4 mip offsets) a cycle
+  static constexpr uint32_t kRefreshCycles = 4;
   DState d_state_ = DState::IDLE;
   uint64_t d_fin_at_ = 0;
-  int32_t d_slot_ = -1;
+  uint32_t d_sel_ = 0;
+  uint32_t d_ref_stage_ = 0;
+  uint64_t d_ref_at_ = 0;
+  bool d_ref_abort_ = false;
+  // the stage rows that match the DCR state (cleared by its writes)
+  std::array<bool, VX_TEX_STAGE_COUNT> stage_ok_ = {};
   bool d_refilled_ = false;                 // the head's compare after its fill
   uint64_t fill_port_cycle_ = ~uint64_t(0); // a fill took a port
   bool fill_wants_ = false;                 // a fill word wanted the port this cycle
@@ -1435,6 +1568,10 @@ private:
   std::array<uint64_t, 2> wide_slot_free_ = {}; // the wide output slots
   uint32_t wide_alloc_ = 0;
   uint64_t addr_free_ = 0;       // kLoffGroup passes
+  uint64_t mem_entry_free_ = 0;  // next pass can enter the scheduler after this cycle
+  uint32_t addr_used_ = 0;       // passes in the pipe register and the address stage
+  uint32_t mem_used_ = 0;        // memory-scheduler entries taken
+  bool addr_stall_ = false;      // the address stage holds this cycle
   uint64_t port_next_ = 0;       // VX_DBG_TEX_PORT_HALF
   std::deque<uint32_t> issue_q_; // passes waiting for the scheduler
   int32_t issue_cur_ = -1;       // the pass it walks

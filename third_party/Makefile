@@ -12,6 +12,18 @@ softfloat:
 	SPECIALIZE_TYPE=RISCV SOFTFLOAT_OPTS="$(SOFTFLOAT_OPTS)" $(MAKE) -C $(SOFTFLOAT_DIR)
 	@echo '$(SOFTFLOAT_OPTS)' > softfloat.opts
 
+# softfloat for a cross-compiled host program, in softfloat_cross/<arch>
+# (softfloat-aarch64, with CC and AR naming the cross tools): the native
+# build's options and specialization, so a test's reference results do not
+# depend on the host it runs on.
+softfloat-%:
+	mkdir -p softfloat_cross/$*
+	cp $(SOFTFLOAT_DIR)/platform.h softfloat_cross/$*/
+	SPECIALIZE_TYPE=RISCV SOFTFLOAT_OPTS="$(SOFTFLOAT_OPTS)" $(MAKE) -C softfloat_cross/$* \
+	  -f $(CURDIR)/$(SOFTFLOAT_DIR)/Makefile SOURCE_DIR=$(CURDIR)/softfloat/source \
+	  COMPILE_C='$(CC) -c -Werror-implicit-function-declaration -DSOFTFLOAT_FAST_INT64 $$(SOFTFLOAT_OPTS) $$(C_INCLUDES) -O2 -o $$@' \
+	  MAKELIB='$(AR) crs $$@'
+
 ramulator/libramulator.so:
 	cd ramulator && mkdir -p build && cd build && cmake .. && make -j4
 
@@ -36,11 +48,25 @@ cocogfx/libcocogfx.a:
 	$(MAKE) -C cocogfx
 cocogfx: cocogfx/libcocogfx.a
 
+# cocogfx for a cross-compiled host program, in cocogfx_cross/<arch>
+# (cocogfx-aarch64, with CXX and AR naming the cross tools): cocogfx's sources
+# and its own flags, built outside its tree so the native archive is kept.
+COCOGFX_SRCS := $(wildcard cocogfx/src/*.cpp)
+COCOGFX_FLAGS := -std=c++11 -fPIC -Wall -Wextra -Wfatal-errors -O2 -DNDEBUG -Icocogfx/include
+cocogfx-%:
+	mkdir -p cocogfx_cross/$*
+	for s in $(COCOGFX_SRCS); do \
+	  $(CXX) $(COCOGFX_FLAGS) -c $$s -o cocogfx_cross/$*/$$(basename $$s .cpp).o || exit 1; \
+	done
+	rm -f cocogfx_cross/$*/libcocogfx.a
+	$(AR) rcs cocogfx_cross/$*/libcocogfx.a $(patsubst cocogfx/src/%.cpp,cocogfx_cross/$*/%.o,$(COCOGFX_SRCS))
+
 clean:
 	$(MAKE) -C $(SOFTFLOAT_DIR) clean
 	rm -f softfloat.opts
 	rm -rf ramulator/build ramulator/libramulator.so
 	rm -f $(RAMULATOR_EXT_DIR)/*.o $(RAMULATOR_EXT_DIR)/*.so
 	$(MAKE) -C cocogfx clean
+	rm -rf cocogfx_cross
 
 .PHONY: all cvfpu softfloat ramulator cocogfx
