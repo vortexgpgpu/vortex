@@ -40,13 +40,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **DXA idle-first placement and transfer contexts (`VX_CFG_DXA_IDLE_FIRST`, `VX_CFG_DXA_CONTEXTS`, on in the h100 profile).**
   A copy goes to an idle worker first; with 2 contexts a worker reads a row-major copy while the previous one drains. *Why:* SimX
   h100 pingpong sgemm, 1 SM: -2.7%, -23.8%. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
-- **DXA tensor store, shared to global memory (`VX_CFG_EXT_DXA_S2G_ENABLE`, off by default).** The analogue of
-  `cp.async.bulk.tensor` shared::cta to global: `vx_dxa_store_{1..5}d_wg` (funct3 1 on the DXA opcode) reads a tile from local
-  memory through the DXA's LMEM port, a 128-byte row at a time, and writes it to the descriptor's tensor as masked cache-line
-  writes, undoing the descriptor's 128-byte swizzle and clipping at the tensor's bounds. Completion is the read: the issuer's
-  barrier gets one transaction when the last row is read (`wait_group.read`); writes are posted and the launch ends after the
-  last one. `vortex::dxa_store_groups` gives commit and wait groups over barriers. Source and destination must be congruent
-  modulo the cache line. Knob off, the DXA, local memory and socket are unchanged.
+- **DXA tensor store, shared to global memory (`VX_CFG_EXT_DXA_S2G_ENABLE`, off by default).** `vx_dxa_store_{1..5}d_wg`:
+  `cp.async.bulk.tensor` shared::cta to global; rows read via the DXA's LMEM port, written as masked, unswizzled, clipped lines;
+  completion is the read (`wait_group.read`). See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
 - **Wide FP loads as one LSU instruction at every XLEN (`VX_CFG_EXT_LDST_WIDE_ENABLE`; on in the NVIDIA and AMD profiles).**
   `vx_flw.d/.q` is one LSU instruction (as `LDS.64/.128`), read in XLEN-bit slots over several passes; no datapath is widened.
   Each slot needs XLEN alignment. See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
