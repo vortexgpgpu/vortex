@@ -34,6 +34,7 @@ The classifier flags a logic change to a shared stage as `pipeline-stage` (R3).
 - V-HS-1: `valid` does not depend combinationally on `ready`.
 - V-HS-2: data and `valid` hold while stalled. Look for a fire condition that ignores `ready`.
 - V-IF-2: the owner registers its interface; no consumer or routing parent re-registers it.
+- V-IF-3: a new component sits in its owner; flag one placed above it whose per-cycle path leaves a slice and comes back.
 - V-HS-3: arbiters stay fair under a held request, and the grant holds while the winner is stalled.
 - V-HS-4: a response tag covers every outstanding request, on read and write paths.
 - V-CRP-2: every state register that gates `valid` resets; a partial reset is stated and safe.

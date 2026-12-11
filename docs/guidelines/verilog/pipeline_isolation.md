@@ -24,7 +24,7 @@ Hardware extensions and fixes therefore attach at the pipeline's extension point
 
 The interfaces between these stages (`VX_schedule_if`, `VX_dispatch_if`, `VX_commit_if`, the `*_sched_if` family) and the packets they carry in `VX_gpu_pkg` are part of the shared pipeline, including the packet-contiguity contract: an execution unit's dispatch port receives an instruction's packets back to back ([microarchitecture.md](../../designs/microarchitecture.md#vortex-pipelinedatapath)).
 
-[`ci/check_pipeline_isolation.sh`](../../../ci/check_pipeline_isolation.sh) fails when an extension knob, or a flag derived from one, appears in these files; its `HOOKS` list holds the hooks approved under V-ISO-6.
+[`ci/check_pipeline_isolation.sh`](../../../ci/check_pipeline_isolation.sh) fails when an extension knob, or a flag derived from one, appears in these files; its `HOOKS` list holds the hooks approved under V-ISO-6 and the instances hosted under V-ISO-2.
 
 The units every configuration shares behind dispatch (ALU, FPU, LSU, SFU, CSR, warp control, the caches and the memory interconnect) are **shared units**. An extension uses their existing ports. A change to a shared unit made for an extension follows the same rules as a change to a shared stage.
 
@@ -47,6 +47,7 @@ Do not insert a module between two shared stages, and do not add a pipeline regi
 
 ### V-ISO-2 · MUST · No feature or foreign fix inside a shared stage
 A feature, or a fix for a bug that lives in another unit, is implemented at an extension point. Fixing a shared stage's own bug is an ordinary bug fix ([bug_fixes.md](../../bug_fixes.md)).
+A slice-wiring module may host a knob-gated instance of an extension component on one of its existing interfaces if the change edits no stage logic, changes no shared packet, and leaves the module the same hardware with the knob off. V-ISO-1 and V-ISO-4 still apply.
 
 ### V-ISO-3 · MUST · Additive and gated
 Any hook that V-ISO-6 admits is additive, and sits behind the extension's `VX_CFG_*` knob or a parameter that defaults off. With the knob off, the stage is the same hardware ([X-CFG-4](../shared/configuration.md)).
@@ -58,7 +59,7 @@ A signal from an extension into a shared stage is registered at the extension's 
 An extension does not widen the default configuration's dispatch, commit or `*_args_t` packets for its own fields. It encodes them in its own `op_args` space, or widens the packets only under its knob.
 
 ### V-ISO-6 · MUST · The exception bar
-A change to a shared stage or a shared unit that is not a fix of its own bug lands only with this justification in the pull request description:
+A change to a shared stage or a shared unit that is not a fix of its own bug or a hosted instance (V-ISO-2) lands only with this justification in the pull request description:
 
 1. **Goal.** What the change must achieve, and why no extension point can achieve it.
 2. **The isolated alternative.** The best design that respects the extension points, built and measured, not argued: cycles on the relevant `perf_gate` and `model_parity` cases, and Beacon logic depth and area.

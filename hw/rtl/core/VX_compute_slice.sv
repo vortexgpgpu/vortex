@@ -43,6 +43,13 @@ import VX_tcu_pkg::*;
     // core scheduler and icache
     VX_slice_sched_if.slave slice_sched_if,
     VX_mem_bus_if.master    icache_bus_if,
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    input wire              icache_flush,
+`ifdef PERF_ENABLE
+    output wire             perf_icache_req_fire,
+    output wire             perf_icache_rsp_fire,
+`endif
+`endif
     output wire [PER_ISSUE_WARPS-1:0] committed_wis,
 
     // core scheduler state
@@ -202,6 +209,13 @@ import VX_tcu_pkg::*;
     `endif
         .slice_sched_if    (fs_sched_if),
         .icache_bus_if     (icache_bus_if),
+    `ifdef VX_CFG_ICACHE_L0_ENABLE
+        .icache_flush      (icache_flush),
+    `ifdef PERF_ENABLE
+        .perf_icache_req_fire (perf_icache_req_fire),
+        .perf_icache_rsp_fire (perf_icache_rsp_fire),
+    `endif
+    `endif
         .decode_if         (decode_if),
         .branch            (branch),
         .wctl              (wctl),

@@ -14,9 +14,10 @@
 `include "VX_define.vh"
 
 // One frontend slice: warp scheduling, fetch and decode of the warps with
-// wid mod FETCH_WIDTH == slice_id, on the slice's own icache port. The front end
-// names the slice's warps by wfs; decoded instructions leave with their
-// core-wide wid, and ibuffer pops return indexed by wfs.
+// wid mod FETCH_WIDTH == slice_id, and the fetch L0 in front of the slice's own
+// icache port. The front end names the slice's warps by wfs; decoded
+// instructions leave with their core-wide wid, and ibuffer pops return indexed
+// by wfs.
 module VX_frontend_slice import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter `STRING SLICE_STR   = ""
@@ -36,8 +37,17 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     // core scheduler
     VX_slice_sched_if.slave slice_sched_if,
 
-    // instruction fetch, tagged with the core's flush select bit (the LSB)
+    // instruction fetch, tagged with the core's flush select bit (the LSB): the
+    // L0's misses, or with the L0 off fetch's own requests
     VX_mem_bus_if.master    icache_bus_if,
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    input wire              icache_flush,
+`ifdef PERF_ENABLE
+    // fetch's icache transfers, ahead of the L0
+    output wire             perf_icache_req_fire,
+    output wire             perf_icache_rsp_fire,
+`endif
+`endif
 
     // decoded instructions
     VX_decode_if.master     decode_if,
@@ -81,19 +91,54 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .TAG_WIDTH (ICACHE_FETCH_TAG_WIDTH)
     ) fetch_bus_if();
 
-    assign icache_bus_if.req_valid       = fetch_bus_if.req_valid;
-    assign icache_bus_if.req_data.rw     = fetch_bus_if.req_data.rw;
-    assign icache_bus_if.req_data.addr   = fetch_bus_if.req_data.addr;
-    assign icache_bus_if.req_data.data   = fetch_bus_if.req_data.data;
-    assign icache_bus_if.req_data.byteen = fetch_bus_if.req_data.byteen;
-    assign icache_bus_if.req_data.attr   = fetch_bus_if.req_data.attr;
-    assign icache_bus_if.req_data.tag    = {fetch_bus_if.req_data.tag, 1'b0};
-    assign fetch_bus_if.req_ready        = icache_bus_if.req_ready;
+    // fetch's requests with the select bit, ahead of the L0
+    VX_mem_bus_if #(
+        .DATA_SIZE (ICACHE_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_TAG_WIDTH)
+    ) fetch_icache_if();
 
-    assign fetch_bus_if.rsp_valid        = icache_bus_if.rsp_valid && ~icache_bus_if.rsp_data.tag[0];
-    assign fetch_bus_if.rsp_data.data    = icache_bus_if.rsp_data.data;
-    assign fetch_bus_if.rsp_data.tag     = icache_bus_if.rsp_data.tag[ICACHE_TAG_WIDTH-1:1];
-    assign icache_bus_if.rsp_ready       = fetch_bus_if.rsp_ready;
+    assign fetch_icache_if.req_valid       = fetch_bus_if.req_valid;
+    assign fetch_icache_if.req_data.rw     = fetch_bus_if.req_data.rw;
+    assign fetch_icache_if.req_data.addr   = fetch_bus_if.req_data.addr;
+    assign fetch_icache_if.req_data.data   = fetch_bus_if.req_data.data;
+    assign fetch_icache_if.req_data.byteen = fetch_bus_if.req_data.byteen;
+    assign fetch_icache_if.req_data.attr   = fetch_bus_if.req_data.attr;
+    assign fetch_icache_if.req_data.tag    = {fetch_bus_if.req_data.tag, 1'b0};
+    assign fetch_bus_if.req_ready          = fetch_icache_if.req_ready;
+
+    assign fetch_bus_if.rsp_valid          = fetch_icache_if.rsp_valid && ~fetch_icache_if.rsp_data.tag[0];
+    assign fetch_bus_if.rsp_data.data      = fetch_icache_if.rsp_data.data;
+    assign fetch_bus_if.rsp_data.tag       = fetch_icache_if.rsp_data.tag[ICACHE_TAG_WIDTH-1:1];
+    assign fetch_icache_if.rsp_ready       = fetch_bus_if.rsp_ready;
+
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    VX_icache_l0 #(
+        .INSTANCE_ID (`SFORMATF(("%s-icache_l0%s", INSTANCE_ID, SLICE_STR))),
+        .LINES       (ICACHE_L0_LINES),
+        .LINE_SIZE   (ICACHE_LINE_SIZE),
+        .BEATS       (ICACHE_L0_BEATS),
+        .WORD_SIZE   (ICACHE_WORD_SIZE),
+        .TAG_WIDTH   (ICACHE_TAG_WIDTH)
+    ) icache_l0 (
+        .clk         (clk),
+        .reset       (reset),
+        .flush       (icache_flush),
+        .core_bus_if (fetch_icache_if),
+        .mem_bus_if  (icache_bus_if)
+    );
+
+`ifdef PERF_ENABLE
+    assign perf_icache_req_fire = fetch_icache_if.req_valid && fetch_icache_if.req_ready;
+    assign perf_icache_rsp_fire = fetch_icache_if.rsp_valid && fetch_icache_if.rsp_ready;
+`endif
+`else
+    assign icache_bus_if.req_valid   = fetch_icache_if.req_valid;
+    assign icache_bus_if.req_data    = fetch_icache_if.req_data;
+    assign fetch_icache_if.req_ready = icache_bus_if.req_ready;
+    assign fetch_icache_if.rsp_valid = icache_bus_if.rsp_valid;
+    assign fetch_icache_if.rsp_data  = icache_bus_if.rsp_data;
+    assign icache_bus_if.rsp_ready   = fetch_icache_if.rsp_ready;
+`endif
 
     VX_warp_sched #(
         .INSTANCE_ID (`SFORMATF(("%s-scheduler%s", INSTANCE_ID, SLICE_STR)))

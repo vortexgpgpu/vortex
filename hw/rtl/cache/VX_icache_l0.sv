@@ -13,8 +13,8 @@
 
 `include "VX_define.vh"
 
-// A fetch slice's L0 instruction cache, between the slice's icache port and the
-// core's icache: LINES lines in two-way sets, each filled in BEATS L1 reads.
+// A fetch slice's L0 instruction cache, between the slice's fetch and its
+// icache port: LINES lines in two-way sets, each filled in BEATS L1 reads.
 // It takes the fetch from VX_fetch's request register and answers a hit the
 // next cycle from the registered read of the line data. A miss asks the L1 for its line,
 // the fetch's beat first, which answers the fetch as it arrives; a word hits
