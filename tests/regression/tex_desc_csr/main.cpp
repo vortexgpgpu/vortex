@@ -60,7 +60,7 @@ int main() {
   std::vector<uint8_t> ts(HANDLES * stride + 16, 0);
   RT_CHECK(vx_buffer_create(device, ts.size(), VX_MEM_READ, &ts_buf));
   uint64_t ts_addr; RT_CHECK(vx_buffer_address(ts_buf, &ts_addr));
-  std::vector<uint32_t> handles(HANDLES);
+  std::vector<uint64_t> handles(HANDLES);
   for (uint32_t i = 0; i < HANDLES; ++i) {
     gfx_sw_texstate_t t;
     std::memset(&t, 0, sizeof t);
@@ -69,9 +69,9 @@ int main() {
     t.filter = GFX_SW_TEX_FILTER_HW_DESC | (3u << GFX_SW_TEX_FILTER_HW_LAYOUT_SHIFT);
     t.width = 1; t.height = 1; t.levels = 1;
     std::memcpy(ts.data() + i * stride, &t, sizeof t);
-    handles[i] = (uint32_t)(ts_addr + i * stride);
+    handles[i] = ts_addr + i * stride;
   }
-  RT_CHECK(vx_buffer_create(device, HANDLES * 4, VX_MEM_READ, &h_buf));
+  RT_CHECK(vx_buffer_create(device, HANDLES * 8, VX_MEM_READ, &h_buf));
   RT_CHECK(vx_buffer_create(device, nthreads * TRIPS * 4, VX_MEM_WRITE, &dst_buf));
   RT_CHECK(vx_buffer_create(device, nthreads * 4, VX_MEM_WRITE, &wid_buf));
   kernel_arg_t arg = {};
@@ -80,7 +80,7 @@ int main() {
   RT_CHECK(vx_buffer_address(wid_buf, &arg.wid_addr));
   RT_CHECK(vx_enqueue_write(queue, tex_buf, 0, texels.data(), texels.size() * 4, 0, nullptr, nullptr));
   RT_CHECK(vx_enqueue_write(queue, ts_buf, 0, ts.data(), ts.size(), 0, nullptr, nullptr));
-  RT_CHECK(vx_enqueue_write(queue, h_buf, 0, handles.data(), HANDLES * 4, 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_write(queue, h_buf, 0, handles.data(), HANDLES * 8, 0, nullptr, nullptr));
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
   RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
 
