@@ -25,6 +25,7 @@ module VX_kmu_bus_arb_top import VX_gpu_pkg::*; #(
     input  wire                    in_valid,
     input  wire                    in_kind,
     input  wire                    in_eop,
+    input  wire                    in_tail,
     input  wire [KMU_DEST_W-1:0]   in_dest,
     input  wire [31:0]             in_seed,
     input  wire [NUM_OUTPUTS-1:0]  out_ready,
@@ -43,6 +44,7 @@ module VX_kmu_bus_arb_top import VX_gpu_pkg::*; #(
     assign in_if[0].kind  = in_kind;       assign in_ref_if[0].kind  = in_kind;
     assign in_if[0].eop   = in_eop;        assign in_ref_if[0].eop   = in_eop;
     assign in_if[0].dest  = in_dest;       assign in_ref_if[0].dest  = in_dest;
+    assign in_if[0].tail  = in_tail;       assign in_ref_if[0].tail  = in_tail;
     assign in_if[0].data  = data;          assign in_ref_if[0].data  = data;
 
     VX_kmu_bus_arb #(
@@ -63,8 +65,8 @@ module VX_kmu_bus_arb_top import VX_gpu_pkg::*; #(
         assign out_ref_if[o].ready = out_ready[o];
         assign out_valid[o] = out_if[o].valid;
         assign diff[o] = (out_if[o].valid != out_ref_if[o].valid)
-                      || (out_if[o].valid && ({out_if[o].kind, out_if[o].eop, out_if[o].dest, out_if[o].data}
-                          != {out_ref_if[o].kind, out_ref_if[o].eop, out_ref_if[o].dest, out_ref_if[o].data}));
+                      || (out_if[o].valid && ({out_if[o].kind, out_if[o].eop, out_if[o].tail, out_if[o].dest, out_if[o].data}
+                          != {out_ref_if[o].kind, out_ref_if[o].eop, out_ref_if[o].tail, out_ref_if[o].dest, out_ref_if[o].data}));
     end
     assign in_ready = in_if[0].ready;
     assign mismatch = (| diff) || (in_if[0].ready != in_ref_if[0].ready);

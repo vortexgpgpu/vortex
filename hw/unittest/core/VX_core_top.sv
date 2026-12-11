@@ -78,6 +78,7 @@ module VX_core_top import VX_gpu_pkg::*;
     input wire                              kmu_kind,
     input wire                              kmu_eop,
     input wire [KMU_DEST_W-1:0]             kmu_dest,
+    input wire                              kmu_tail,
     input wire [KMU_DATAW-1:0]              kmu_data,
     output wire                             kmu_ready,
 
@@ -149,6 +150,7 @@ module VX_core_top import VX_gpu_pkg::*;
     assign kmu_bus_if.kind  = kmu_kind;
     assign kmu_bus_if.eop   = kmu_eop;
     assign kmu_bus_if.dest  = kmu_dest;
+    assign kmu_bus_if.tail  = kmu_tail;
     assign kmu_bus_if.data  = kmu_data;
     assign kmu_ready        = kmu_bus_if.ready;
 

@@ -206,6 +206,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     assign kmu_req = kmu_req_t'(kmu_bus_if.data[$bits(kmu_req_t)-1:0]);
     `UNUSED_VAR (kmu_bus_if.kind)
     `UNUSED_VAR (kmu_bus_if.dest)
+    `UNUSED_VAR (kmu_bus_if.tail)
     `UNUSED_VAR (kmu_bus_if.eop)
 
     wire [2:0][31:0]       kmu_grid_dim     = kmu_req.args.grid_dim;
@@ -720,11 +721,27 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // follows is always taken and its warp fires the cycle after the header;
     // pipelining the words instead would cost NUM_THREADS x LANE_LAUNCH_BITS per
     // stage.
+    // With no launch presented, ready says whether a CTA alone in its cluster
+    // would be admitted now, against the slot map of the last admitted launch:
+    // the launch routers bind a CTA to this core only then (late binding). It
+    // reads registers only, as the idle data carries arbitrary bits.
+    reg [NUM_CTA_SLOTS-1:0] idle_usable_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            idle_usable_r <= '1;
+        end else if (hdr_fire) begin
+            idle_usable_r <= usable_therm;
+        end
+    end
+    wire idle_ready = (state == IDLE) && ((idle_usable_r & ~slot_valid_r) != '0) && !rem_warps_write_r;
 `ifdef KMU_LANE_PAYLOAD_ENABLE
-    assign kmu_bus_if.ready = ((state == IDLE) && admit_ok && !rem_warps_write_r && !payload_inflight)
-                           || payload_beat;
+    assign kmu_bus_if.ready = kmu_bus_if.valid
+        ? (((state == IDLE) && admit_ok && !rem_warps_write_r && !payload_inflight) || payload_beat)
+        : (idle_ready && !payload_inflight);
 `else
-    assign kmu_bus_if.ready = (state == IDLE) && admit_ok && !rem_warps_write_r;
+    assign kmu_bus_if.ready = kmu_bus_if.valid
+        ? ((state == IDLE) && admit_ok && !rem_warps_write_r)
+        : idle_ready;
     `UNUSED_VAR (payload_inflight)
 `endif
     // A payload launch is one warp: its words are one warp's lanes.

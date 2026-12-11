@@ -46,6 +46,15 @@ struct kmu_req_t {
   std::array<uint32_t, VX_CFG_NUM_THREADS> lane_payload;
 };
 
+// A launch lane's return message from the core's dispatcher, sent when either
+// field changes: `admitted` marks the admission of a launch the lane carried,
+// and `idle_ready` is the dispatcher's ready while no launch is presented to
+// it, whether it would admit a CTA alone in its cluster now.
+struct kmu_credit_t {
+  bool admitted;
+  bool idle_ready;
+};
+
 // Kernel Management Unit. Holds the in-flight kernel descriptor, walks the
 // grid, and pushes one CTA per cycle onto a ready core's launch lane.
 class Kmu : public SimObject<Kmu> {
@@ -55,14 +64,14 @@ public:
   // full() view — the KMU never reads a consumer's state.
   SimPortOutArray<kmu_req_t> bus_out;
 
-  // Per-core credit returns: the dispatcher sends one message per admitted
-  // CTA. Dispatch is additionally gated on the in-flight count so pacing
-  // rests on explicit slot accounting, not on transport back-pressure.
-  SimPortInArray<uint8_t> credit_in;
+  // Per-core returns from the dispatchers: admissions and idle readiness.
+  // Dispatch is gated on the in-flight count so pacing rests on explicit slot
+  // accounting, not on transport back-pressure.
+  SimPortInArray<kmu_credit_t> credit_in;
 
-  // Each core's launch buffer holds two CTAs it has not yet admitted. A
-  // deeper buffer would commit work to a busy core early and keep it from a
-  // core that frees a slot sooner.
+  // Each core's launch buffer holds two launches it has not yet admitted: the
+  // CTAs outside a grid's tail, the members of a cluster after its first, and
+  // the only core's CTAs.
   static constexpr uint32_t LAUNCH_CREDITS = 2;
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
@@ -132,6 +141,17 @@ private:
   uint32_t cluster_core_;
   // CTAs sent but not yet admitted by each core's dispatcher.
   std::vector<uint32_t> inflight_;
+  // Each dispatcher's last reported idle ready. A message of the grid's tail
+  // binds only to a core that reported it can start a CTA now (late binding),
+  // as the RTL's launch fan-out does.
+  std::vector<bool> idle_ready_;
+  // The tail: the last CTAs of a grid, as many as the device has warp slots
+  // (VX_kmu's TAIL_CTAS). Earlier ones fill the lanes by room: while CTAs
+  // remain for any core that frees a slot, binding early costs nothing.
+  uint32_t tail_ctas_;
+  // The tail of the CTA presented in the last cycle: what the RTL routers,
+  // which register it, act on now.
+  bool tail_seen_;
 
   friend class SimObject<Kmu>;
 };

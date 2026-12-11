@@ -118,6 +118,7 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     assign kmu_arb_in_if[0].kind  = kmu_bus_if[0].kind;
     assign kmu_arb_in_if[0].eop   = kmu_bus_if[0].eop;
     assign kmu_arb_in_if[0].dest  = kmu_bus_if[0].dest;
+    assign kmu_arb_in_if[0].tail  = kmu_bus_if[0].tail;
     assign kmu_bus_if[0].ready    = kmu_arb_in_if[0].ready;
 
     assign kmu_arb_in_if[1].valid = raster_kmu_bus_if[0].valid;
@@ -125,6 +126,7 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     assign kmu_arb_in_if[1].kind  = raster_kmu_bus_if[0].kind;
     assign kmu_arb_in_if[1].eop   = raster_kmu_bus_if[0].eop;
     assign kmu_arb_in_if[1].dest  = raster_kmu_bus_if[0].dest;
+    assign kmu_arb_in_if[1].tail  = raster_kmu_bus_if[0].tail;
     assign raster_kmu_bus_if[0].ready = kmu_arb_in_if[1].ready;
 
     // Merge {compute, raster} onto one launch stream (fan-in message lock), then

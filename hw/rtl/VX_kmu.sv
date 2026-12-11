@@ -281,6 +281,78 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     `RUNTIME_ASSERT(~kmu_bus_if_fire || (is_last_r == group_complete),
         ("%t: %s: cluster eop out of step with the grid walk", $time, INSTANCE_ID))
 
+    // Launch tail: the grid's last TAIL_CTAS CTAs, as many as the device has
+    // warp slots, carry `tail`, and the launch fan-out binds them only to a core
+    // that can start them now (VX_kmu_bus_arb). The grid size is the product of
+    // the grid DCRs, built one shift-add per cycle (x*y, then *z, each pass
+    // ending when the multiplier runs out of ones) after every grid-dimension
+    // write, so it is settled a few cycles after the write, long before
+    // `start`. A start that finds it still busy marks the whole launch as tail,
+    // which only binds every CTA late.
+    localparam TAIL_CTAS = `VX_CFG_NUM_CLUSTERS * `VX_CFG_NUM_CORES * `VX_CFG_NUM_WARPS;
+    wire grid_dim_write = dcr_req_valid && dcr_req_rw
+                       && ((dcr_req_addr == `VX_DCR_KMU_GRID_DIM_X)
+                        || (dcr_req_addr == `VX_DCR_KMU_GRID_DIM_Y)
+                        || (dcr_req_addr == `VX_DCR_KMU_GRID_DIM_Z));
+    reg        size_load;   // a grid dimension was written in the last cycle
+    reg        size_busy;
+    reg        size_by_z;   // second pass: (x*y) * z
+    reg [31:0] size_acc, size_mcand, size_mplier;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            size_load   <= 1'b0;
+            size_busy   <= 1'b0;
+            size_by_z   <= 1'b0;
+            size_acc    <= '0;
+            size_mcand  <= '0;
+            size_mplier <= '0;
+        end else begin
+            size_load <= grid_dim_write;
+            if (size_load) begin
+                size_busy   <= 1'b1;
+                size_by_z   <= 1'b0;
+                size_acc    <= '0;
+                size_mcand  <= dcr_grid_dim[0];
+                size_mplier <= dcr_grid_dim[1];
+            end else if (size_busy) begin
+                if (size_mplier == '0) begin
+                    if (~size_by_z) begin
+                        size_by_z   <= 1'b1;
+                        size_acc    <= '0;
+                        size_mcand  <= size_acc;
+                        size_mplier <= dcr_grid_dim[2];
+                    end else begin
+                        size_busy <= 1'b0;
+                    end
+                end else begin
+                    if (size_mplier[0]) begin
+                        size_acc <= size_acc + size_mcand;
+                    end
+                    size_mcand  <= size_mcand << 1;
+                    size_mplier <= size_mplier >> 1;
+                end
+            end
+        end
+    end
+    wire size_ready = ~(size_busy || size_load || grid_dim_write);
+
+    // rem_r counts the CTAs left including the one presented (zero when the
+    // size was not ready), and tail_r is registered like every bus field.
+    reg [31:0] rem_r;
+    reg        tail_r;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            rem_r  <= '0;
+            tail_r <= 1'b1;
+        end else if (start) begin
+            rem_r  <= size_ready ? size_acc : '0;
+            tail_r <= ~size_ready || (size_acc <= 32'(TAIL_CTAS));
+        end else if (kmu_bus_if_fire) begin
+            rem_r  <= (rem_r != '0) ? (rem_r - 32'd1) : '0;
+            tail_r <= (rem_r <= 32'(TAIL_CTAS + 1));
+        end
+    end
+
     // CTA distribution state machine
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -411,6 +483,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     assign kmu_bus_if.kind  = KMU_KIND_COMPUTE;
     assign kmu_bus_if.eop   = is_last_r;
     assign kmu_bus_if.dest  = '0;
+    assign kmu_bus_if.tail  = tail_r;
 
     assign busy = running | raster_start_r;
 

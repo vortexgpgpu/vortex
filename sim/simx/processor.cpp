@@ -133,12 +133,12 @@ ProcessorImpl::ProcessorImpl()
     dispatcher->credit_out.bind(&merge->credit_in);
 #endif
     snprintf(sname, 100, "kmu-credit%d", i);
-    RegSlice<uint8_t>::Ptr cslice;
+    RegSlice<kmu_credit_t>::Ptr cslice;
     {
       // The return slice is owned by the sending core's partition so its
       // output is the registered crossing back into the uncore domain.
       SimPlatform::DomainScope core_scope(core);
-      cslice = RegSlice<uint8_t>::Create(sname, 1);
+      cslice = RegSlice<kmu_credit_t>::Create(sname, 1);
     }
     cslice->Out.bind(&kmu_->credit_in.at(i));
     // latency 0: the credit slice is created after its sender

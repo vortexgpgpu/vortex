@@ -901,6 +901,7 @@ module VX_gfx_top import VX_gpu_pkg::*
     assign kmu_dest  = raster_kmu_bus_if[0].dest;
     assign kmu_data  = raster_kmu_bus_if[0].data;
     assign raster_kmu_bus_if[0].ready = kmu_ready;
+    `UNUSED_VAR (raster_kmu_bus_if[0].tail)
 
     VX_raster_launch_if raster_launch_if[1]();
     assign raster_launch_if[0].valid  = raster_launch_valid;

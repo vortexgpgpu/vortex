@@ -30,8 +30,18 @@
 //   FRAGMENT — routed by `dest`, this level's digit (dest / DEST_DIV) % NUM_OUTPUTS.
 //              Fragment work is bin->core affine; load-balancing it would break
 //              same-pixel blend order.
-//   COMPUTE  — round-robin over the ready outputs, which is what the plain
-//              stream arbiter did before and what keeps CTAs spread across cores.
+//   COMPUTE  — round-robin over the ready outputs. A `tail` message (one of
+//              the grid's last CTAs) binds late: only to an output whose skid is
+//              empty and whose consumer's ready, sampled while nothing was
+//              presented to it, was high. An idle consumer's ready says whether
+//              it would take a new launch, so the last CTAs go to cores with a
+//              free slot and none queues behind a busy core while another idles.
+//              With nothing presented this router's own ready says the same of
+//              its outputs (an idle link reads `tail` set), so the rule holds at
+//              every level. The router acts on `tail` as registered a cycle
+//              earlier, which keeps its ready a function of its own registers;
+//              `tail` only rises within a launch, so the lag moves the boundary
+//              by one CTA.
 
 module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
     parameter NUM_INPUTS  = 1,
@@ -59,8 +69,8 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
     `STATIC_ASSERT((NUM_INPUTS == 1) || (NUM_OUTPUTS == 1),
         ("VX_kmu_bus_arb is single-stage (N->1 or 1->M); compose two for N->M"))
 
-    // packed beat: {kind, eop, dest, data}
-    localparam PW    = 1 + 1 + KMU_DEST_W + KMU_DATAW;
+    // packed beat: {kind, eop, tail, dest, data}
+    localparam PW    = 1 + 1 + 1 + KMU_DEST_W + KMU_DATAW;
     localparam LOG_I = `CLOG2(NUM_INPUTS);
     localparam LOG_O = `CLOG2(NUM_OUTPUTS);
     localparam SEL_I = `UP(LOG_I);
@@ -68,8 +78,9 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
 
     // field offsets within a packed beat
     localparam PW_DEST = KMU_DATAW;
-    localparam PW_EOP  = KMU_DATAW + KMU_DEST_W;
-    localparam PW_KIND = KMU_DATAW + KMU_DEST_W + 1;
+    localparam PW_TAIL = KMU_DATAW + KMU_DEST_W;
+    localparam PW_EOP  = KMU_DATAW + KMU_DEST_W + 1;
+    localparam PW_KIND = KMU_DATAW + KMU_DEST_W + 2;
 
     wire [NUM_INPUTS-1:0]           bus_valid;
     wire [NUM_INPUTS-1:0][PW-1:0]   bus_data;
@@ -83,6 +94,7 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         assign bus_valid[i] = bus_in_if[i].valid;
         assign bus_data[i]  = {bus_in_if[i].kind,
                                bus_in_if[i].eop,
+                               bus_in_if[i].tail,
                                bus_in_if[i].dest,
                                bus_in_if[i].data};
         assign bus_in_if[i].ready = bus_ready[i];
@@ -163,9 +175,33 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
 
     if (NUM_OUTPUTS > 1) begin : g_fanout
 
+        // The bind test reads each output's skid valid: a registered skid
+        // (valid_out a cycle after the push) keeps it off the select path and
+        // shows a pushed CTA before the consumer's next idle sample.
+        `STATIC_ASSERT((`TO_OUT_BUF_SIZE(OUT_BUF) != 0) && (`TO_OUT_BUF_REG(OUT_BUF) <= 1),
+            ("invalid parameter: a fan-out needs a registered output skid, OUT_BUF=%0d", OUT_BUF))
+
         reg             lock_v;
         reg [SEL_O-1:0] lock_sel;
         reg [SEL_O-1:0] rr_ptr;
+
+        // A new COMPUTE message binds to any ready output; in the tail (late
+        // binding) only to one whose skid is empty and whose consumer's ready
+        // was high while its output was idle. The kind is decoded without
+        // `valid`, which keeps the master's valid off this ready, and `tail` is
+        // the registered copy. With nothing presented, ready then reports
+        // whether a tail CTA could bind, unless the idle data reads as a
+        // FRAGMENT: only a raster build's launch data can, and a router above
+        // that samples it then binds one CTA early, which waits.
+        wire is_frag = (m_data[PW_KIND] == KMU_KIND_FRAGMENT);
+        reg  tail_r;
+        reg [NUM_OUTPUTS-1:0] idle_ready_r;
+        wire [NUM_OUTPUTS-1:0] bind_ok;
+        for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_bind_ok
+            assign bind_ok[o] = ~tail_r || (idle_ready_r[o] && ~bus_out_if[o].valid);
+        end
+        wire do_bind = ~lock_v && ~is_frag;
+        wire [NUM_OUTPUTS-1:0] rr_open = out_ready & bind_ok;
 
         wire [SEL_O-1:0] dest_sel = SEL_O'((32'(m_data[PW_DEST +: KMU_DEST_W]) / DEST_DIV) % NUM_OUTPUTS);
 
@@ -177,9 +213,9 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         wire [NUM_OUTPUTS-1:0] rr_upper;
         for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_rr_upper
             if (o == (1 << SEL_O) - 1) begin : g_last  // at or after any rr_base
-                assign rr_upper[o] = out_ready[o];
+                assign rr_upper[o] = rr_open[o];
             end else begin : g_cmp
-                assign rr_upper[o] = out_ready[o] && (rr_base <= SEL_O'(o));
+                assign rr_upper[o] = rr_open[o] && (rr_base <= SEL_O'(o));
             end
         end
         wire [SEL_O-1:0] rr_upper_idx, rr_any_idx;
@@ -197,7 +233,7 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         VX_priority_encoder #(
             .N (NUM_OUTPUTS)
         ) rr_any_pe (
-            .data_in    (out_ready),
+            .data_in    (rr_open),
             `UNUSED_PIN (onehot_out),
             .index_out  (rr_any_idx),
             .valid_out  (rr_any_valid)
@@ -206,15 +242,18 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         wire [SEL_O-1:0] rr_sel = rr_upper_valid ? rr_upper_idx
                                 : (rr_any_valid ? rr_any_idx : rr_ptr);
 
-        wire [SEL_O-1:0] sel_new = (m_data[PW_KIND] == KMU_KIND_FRAGMENT)
-                                 ? dest_sel : rr_sel;
+        wire [SEL_O-1:0] sel_new = is_frag ? dest_sel : rr_sel;
         wire [SEL_O-1:0] sel = lock_v ? lock_sel : sel_new;
 
+        // A binding header enters only a skid that can bind it: with no output
+        // open, sel falls back to rr_ptr and nothing moves.
         for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_sel
-            assign out_valid[o] = m_valid && (sel == SEL_O'(o));
+            assign out_valid[o] = m_valid && (sel == SEL_O'(o)) && (~do_bind || bind_ok[o]);
             assign out_data[o]  = m_data;
+            `RUNTIME_ASSERT(~(out_valid[o] && out_ready[o]) || m_ready,
+                ("%t: launch beat pushed to output %0d without leaving the input", $time, o))
         end
-        assign m_ready = out_ready[sel];
+        assign m_ready = do_bind ? rr_open[sel] : out_ready[sel];
 
         wire m_fire = m_valid && m_ready;
         wire [SEL_O-1:0] rr_next = (sel == SEL_O'(NUM_OUTPUTS - 1)) ? '0 : (sel + SEL_O'(1));
@@ -229,6 +268,27 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
                 lock_sel <= sel;
                 if (m_data[PW_EOP]) begin
                     rr_ptr <= rr_next;
+                end
+            end
+        end
+
+        always @(posedge clk) begin
+            if (reset) begin
+                tail_r <= 1'b1;
+            end else begin
+                tail_r <= m_data[PW_TAIL];
+            end
+        end
+
+        // Sampled only while the output presents nothing: a presented launch's
+        // ready is its own admission, and the cycle after one is taken the
+        // sample shows the consumer busy with it.
+        for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_idle_ready
+            always @(posedge clk) begin
+                if (reset) begin
+                    idle_ready_r[o] <= 1'b0;
+                end else begin
+                    idle_ready_r[o] <= ~bus_out_if[o].valid && bus_out_if[o].ready;
                 end
             end
         end
@@ -266,6 +326,13 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
 
         assign bus_out_if[o].kind = buf_data[PW_KIND];
         assign bus_out_if[o].eop  = buf_data[PW_EOP];
+        // An empty buffer reads `tail` set (see VX_kmu_bus_if). Its valid is a
+        // register; a pass-through output forwards its master's idle `tail`.
+        if (`TO_OUT_BUF_SIZE(OUT_BUF) != 0) begin : g_tail_idle
+            assign bus_out_if[o].tail = buf_data[PW_TAIL] || ~bus_out_if[o].valid;
+        end else begin : g_tail
+            assign bus_out_if[o].tail = buf_data[PW_TAIL];
+        end
         assign bus_out_if[o].dest = buf_data[PW_DEST +: KMU_DEST_W];
         assign bus_out_if[o].data = buf_data[KMU_DATAW-1:0];
     end
