@@ -30,11 +30,11 @@ Other Vortex simulators: [simulation.md](../simulation.md),
 
 Foldsim runs Vortex on an FPGA (the Alveo V80; the Alveo U55C and the Kria
 KV260 in §3.4) as a cycle-exact, host-decoupled
-simulator in which every instance of a named module class (sockets, issue
-slices, functional units) is time-multiplexed through one physical copy, so a
-GPU larger than the card fits. Vortex supplies the target, the class list,
-the flow options, the runtime driver and the parity check; everything
-design-independent (compiler, boundary lifting, shell, bank model, host
+simulator in which every instance of a module class (sockets, issue
+slices, cache banks) is time-multiplexed through one physical copy, so a
+GPU larger than the card fits. Vortex supplies the target, the flow options,
+the runtime driver and the parity check; everything design-independent
+(compiler, class discovery, boundary lifting, shell, bank model, host
 emulation) comes from the Foldsim toolchain at `$(TOOLDIR)/foldsim`
 (`FOLDSIM_PATH` in `config.mk`), with CIRCT at `$(TOOLDIR)/circt`. The flow
 uses no Yosys or sv2v. CI checks that a Foldsim run retires the same
