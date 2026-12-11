@@ -1923,22 +1923,13 @@ package VX_gpu_pkg;
 
     //////////////////////////// Pipeline Data Types //////////////////////////
 
-    // Instruction words one fetch returns: the aligned group decode takes the
-    // warp's following instructions from
-    localparam FETCH_BLOCK = `VX_CFG_FETCH_BLOCK;
-    localparam IBUF_SIZE_W = `CLOG2(`VX_CFG_IBUF_SIZE + 1);
-    `PACKAGE_ASSERT(((FETCH_BLOCK == 1) || (FETCH_BLOCK == 2) || (FETCH_BLOCK == 4)) && (FETCH_BLOCK * 4 <= `VX_CFG_L1_LINE_SIZE))
-`ifdef VX_CFG_EXT_C_ENABLE
-    `PACKAGE_ASSERT(FETCH_BLOCK == 1)
-`endif
-
     typedef struct packed {
         logic [UUID_WIDTH-1:0]  uuid;
         logic [NW_WIDTH-1:0]    wid;
         logic [NCTA_WIDTH-1:0]  cta_id;
         logic [`VX_CFG_NUM_THREADS-1:0] tmask;
         logic [PC_BITS-1:0]     PC;
-        logic [FETCH_BLOCK*32-1:0] instr;
+        logic [31:0]            instr;
     `ifdef VX_CFG_EXT_C_ENABLE
         logic                   is_rvc;
     `endif
@@ -2408,7 +2399,7 @@ package VX_gpu_pkg;
     ////////////////////////// Icache Parameters //////////////////////////////
 
     // Word size in bytes
-    localparam ICACHE_WORD_SIZE     = 4 * FETCH_BLOCK;
+    localparam ICACHE_WORD_SIZE	    = 4;
     localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
     // Block size in bytes

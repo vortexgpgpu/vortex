@@ -165,14 +165,6 @@ VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
 # port: a power of two that divides ISSUE_WIDTH. One per issue slice by
 # default (the largest power of two dividing ISSUE_WIDTH).
 VX_CFG_FETCH_WIDTH = "expr: $VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH"
-# Instructions one fetch can deliver to its warp: 1, 2 or 4 (and at most
-# MEM_BLOCK_SIZE / 4; 1 with the C extension). The icache returns the aligned
-# group of this many words around the fetched one, and decode takes the warp's
-# following words from it, one per cycle, until a stalling instruction, the
-# group's end or the room left in the warp's instruction buffer, before it
-# releases the warp.
-# 1 = one instruction per fetch.
-VX_CFG_FETCH_BLOCK = 1
 # Lanes of an issue slice's datapath; a warp issues in NUM_THREADS / SIMD_WIDTH SIMD slices.
 VX_CFG_SIMD_WIDTH = "expr: $VX_CFG_NUM_THREADS"
 # Operand collectors per issue slice (ISSUE_WIDTH x NUM_OPCS in the core). The

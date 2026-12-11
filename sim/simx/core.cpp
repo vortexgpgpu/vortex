@@ -116,12 +116,6 @@ static uint32_t gather_merge_lanes(uint32_t fu) {
   return (lanes < VX_CFG_SIMD_WIDTH) ? lanes : 0;
 }
 
-static_assert((VX_CFG_FETCH_BLOCK == 1 || VX_CFG_FETCH_BLOCK == 2 || VX_CFG_FETCH_BLOCK == 4) && VX_CFG_FETCH_BLOCK * 4 <= VX_CFG_MEM_BLOCK_SIZE,
-              "FETCH_BLOCK is 1, 2 or 4, at most MEM_BLOCK_SIZE / 4");
-#ifdef VX_CFG_EXT_C_ENABLE
-static_assert(VX_CFG_FETCH_BLOCK == 1, "FETCH_BLOCK groups are 4-byte words: not with the C extension");
-#endif
-
 class Core::Impl {
 public:
   explicit Impl(Core *simobject)
@@ -579,11 +573,6 @@ public:
     std::fill(pending_alm_empty_sent_.begin(), pending_alm_empty_sent_.end(), true);
     pending_total_ = 0;
     pending_ifetches_ = 0;
-    for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
-      fetch_blocks_.at(f).valid = false;
-      fetch_blocks_.at(f).end = false;
-      fetch_groups_.at(f) = {};
-    }
 
     for (auto& holds : gather_holds_) {
       std::fill(holds.begin(), holds.end(), GatherHold());
@@ -596,7 +585,6 @@ public:
     queue_flags_idle_ = false;
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
     std::fill(ibuf_queue_full_r_.begin(), ibuf_queue_full_r_.end(), false);
-    std::fill(ibuf_room_r_.begin(), ibuf_room_r_.end(), 0);
 
     // perf_stats_ deliberately survives: these are the MPM counters, which
     // accumulate from device reset. A kernel launch re-enters reset() here but
@@ -652,11 +640,6 @@ public:
     if (pending_total_ != 0 || pending_ifetches_ != 0 || ibuf_any_full_
      || !scheduler_->settled() || this->running()) {
       return false;
-    }
-    for (auto &blk : fetch_blocks_) {
-      if (blk.valid) {
-        return false;
-      }
     }
     if (simobject_->branch_ctl_in.size() != 0 || simobject_->warp_ctl_in.size() != 0
      || simobject_->bar_unlock_in.size() != 0 || simobject_->sched_unlock_in.size() != 0
@@ -803,11 +786,6 @@ public:
       ibuf_full_r_.at(w) = (ibuf_inflight_.at(w) == VX_CFG_IBUF_SIZE);
       ibuf_any_full_ |= ibuf_full_r_.at(w);
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
-      if constexpr (VX_CFG_FETCH_BLOCK > 1) {
-        uint32_t used = ibuf_inflight_.at(w);
-        ibuf_room_rr_.at(w) = ibuf_room_r_.at(w);
-        ibuf_room_r_.at(w) = (used >= VX_CFG_IBUF_SIZE) ? 0 : std::min<uint32_t>(VX_CFG_IBUF_SIZE - used, VX_CFG_FETCH_BLOCK - 1);
-      }
     }
 
     scheduler_->schedule_end();
@@ -855,22 +833,9 @@ public:
     #else
       bool emit = true;
       bool progressed = false;
-      // FETCH_BLOCK: decode's input is the icache response itself (its ready
-      // is decode's), so while decode holds a group, or its response for the
-      // cycle after an early end, the next response waits in the icache.
-      bool dec_held = (VX_CFG_FETCH_BLOCK > 1) && (fetch_blocks_.at(f).valid || fetch_blocks_.at(f).end);
-      if (!dec_held && ibuf_room && try_stage(decode_latch, trace, 1)) {
+      if (ibuf_room && try_stage(decode_latch, trace, 1)) {
         uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
         std::memcpy(&trace->code, mem_rsp.data->data() + offset, sizeof(uint32_t));
-        if constexpr (VX_CFG_FETCH_BLOCK > 1) {
-          // the aligned group's words from the fetched one on ride to decode with it
-          FetchGroup group;
-          uint32_t first = offset / 4;
-          group.count = ((first | (VX_CFG_FETCH_BLOCK - 1)) + 1) - first;
-          group.next = 1;
-          std::memcpy(group.words.data(), mem_rsp.data->data() + offset, group.count * sizeof(uint32_t));
-          fetch_groups_.at(f).push(group);
-        }
         progressed = true;
       }
 #endif
@@ -950,78 +915,17 @@ public:
 
   void decode() {
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
-      if (fetch_blocks_.at(f).end) {
-        // the group ended before its last word: its response leaves without one
-        fetch_blocks_.at(f).end = false;
-        decode_latch_.at(f)->pop();
-        continue;
-      }
-      if (fetch_blocks_.at(f).valid) {
-        this->decode_block_next(f);
-        continue;
-      }
-      this->decode_slice(f, *decode_latch_.at(f));
-    }
-  }
-
-  // FETCH_BLOCK: the slice's decoder takes the next word of its warp's fetched
-  // group while the warp stays suspended, within the room its buffer had at the
-  // group's first word.
-  void decode_block_next(uint32_t f) {
-    auto &blk = fetch_blocks_.at(f);
-    uint32_t wid = blk.wid;
-    assert(blk.room != 0);
-    --blk.room;
-    auto &warp = scheduler_->warp(wid);
-    uint64_t uuid = 0;
-#ifndef NDEBUG
-    uuid = (uint64_t(simobject_->id() * VX_CFG_NUM_WARPS + wid) << 32) | warp.uuid++;
-#endif
-    auto trace = trace_pool_.allocate(1);
-    new (trace) instr_trace_t(uuid);
-    trace->cid = simobject_->id();
-    trace->wid = wid;
-    trace->cta_id = warp.cta_csrs.cta_id;
-    trace->PC = warp.PC;
-    trace->tmask = warp.tmask;
-    trace->code = blk.group.words.at(blk.group.next++);
-    this->pending_add(wid);
-    ++ibuf_inflight_.at(wid);
-    ++ibuf_queued_.at(wid);
-    perf_stats_.issued_warps += 1;
-    perf_stats_.issued_threads += trace->tmask.count();
-    DT(3, simobject_->name() << " fetch-block: " << *trace);
-    this->decode_trace(f, trace);
-    if (!blk.valid && !blk.end) {
-      decode_latch_.at(f)->pop();
+      this->decode_slice(*decode_latch_.at(f));
     }
   }
 
   // One frontend slice's decoder: it feeds the issue slice of each decoded warp.
-  void decode_slice(uint32_t f, SimPortIn<instr_trace_t *> &decode_latch) {
+  void decode_slice(SimPortIn<instr_trace_t*>& decode_latch) {
     if (decode_latch.empty()) {
       return;
     }
 
     auto trace = decode_latch.peek();
-    if constexpr (VX_CFG_FETCH_BLOCK > 1) {
-      auto &blk = fetch_blocks_.at(f);
-      blk.wid = trace->wid;
-      // The RTL takes the room at the first word from the count registered
-      // the cycle before; its decode cycle is the icache response's, one
-      // before this tick (the response reaches decode through its latch).
-      blk.room = ibuf_room_rr_.at(trace->wid);
-      blk.group = fetch_groups_.at(f).front();
-      fetch_groups_.at(f).pop();
-    }
-    this->decode_trace(f, trace);
-    // the fetched group's response stays at decode until the group ends
-    if (!fetch_blocks_.at(f).valid && !fetch_blocks_.at(f).end) {
-      decode_latch.pop();
-    }
-  }
-
-  void decode_trace(uint32_t f, instr_trace_t *trace) {
 
     // the icache response took the buffer slot this instruction lands in
     auto& ibuffer = ibuffers_.at(trace->wid);
@@ -1070,15 +974,8 @@ public:
     }
 
     // Resume warp for non-stalling instructions (ALU, FPU);
-    // stalling instructions (LSU, SFU, TCU, branches) stay suspended until commit.
-    // A non-stalling instruction with words left in its fetched group, which its
-    // buffer has room for, keeps the warp suspended while decode takes the next.
-    // A group that ends before its last word holds its response one more cycle.
-    auto &blk = fetch_blocks_.at(f);
-    bool blk_last = (blk.group.next >= blk.group.count);
-    blk.valid = !trace->fetch_stall && !blk_last && (blk.room != 0);
-    blk.end = !blk.valid && !blk_last;
-    if (!trace->fetch_stall && !blk.valid) {
+    // stalling instructions (LSU, SFU, TCU, branches) stay suspended until commit
+    if (!trace->fetch_stall) {
       scheduler_->resume(trace->wid);
     }
 
@@ -1087,6 +984,8 @@ public:
     // insert to ibuffer
     trace->ibuf_time = SimPlatform::instance().cycles();
     ibuffer->push(trace, 1);
+
+    decode_latch.pop();
   }
 
   void issue() {
@@ -1927,32 +1826,11 @@ private:
   bool queue_flags_idle_ = false;  // update_queue_full() since the last full tick
   std::vector<uint32_t> ibuf_queued_;      // [wid] instructions past the icache, not yet staged
   std::vector<bool>     ibuf_queue_full_r_; // [wid] full flag from ibuf_queued_, registered
-  // FETCH_BLOCK: [wid] the following words of a fetched group its buffer has
-  // room for (from ibuf_inflight_, at most FETCH_BLOCK - 1), registered
-  std::vector<uint32_t> ibuf_room_r_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
-  std::vector<uint32_t> ibuf_room_rr_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0); // ibuf_room_r_ a cycle earlier
   std::vector<uint64_t> last_issue_;   // [wid] cycle of the warp's last issue
   std::vector<uint64_t> staged_since_; // [wid] cycle the last issued candidate was staged
   std::vector<bool>     head_staged_;  // [wid] the buffer head has left for staging
 
   std::unique_ptr<PcProfTable> pc_prof_;   // SIMX_PCPROF only
-
-  // FETCH_BLOCK, per frontend slice: the fetched groups in step with the decode
-  // latch, and the group decode is taking for one suspended warp
-  struct FetchGroup {
-    std::array<uint32_t, VX_CFG_FETCH_BLOCK> words{};
-    uint32_t count = 0; // words from the fetched one to the group's end
-    uint32_t next = 0;  // the next word decode takes
-  };
-  struct FetchBlock {
-    bool valid = false;
-    uint32_t wid = 0;
-    uint32_t room = 0; // the group's following words its warp's buffer has room for
-    bool end = false;  // the group ended before its last word: its response leaves next cycle
-    FetchGroup group;
-  };
-  std::vector<std::queue<FetchGroup>> fetch_groups_ = std::vector<std::queue<FetchGroup>>(VX_CFG_FETCH_WIDTH);
-  std::vector<FetchBlock> fetch_blocks_ = std::vector<FetchBlock>(VX_CFG_FETCH_WIDTH);
 
   PoolAllocator<instr_trace_t, 64> trace_pool_;
 
