@@ -286,6 +286,7 @@ public:
     wide_slot_free_ = {};
     wide_alloc_ = 0;
     addr_free_ = 0;
+    mem_entry_free_ = 0;
     front_.clear();
     pairs_used_ = 0;
     refs_used_ = 0;
@@ -826,6 +827,12 @@ private:
   // (the pipe register), and leaves its kAddrStages registers into a memory
   // scheduler entry. The stage is one pipeline: while its oldest pass waits
   // for an entry, every pass in it holds and none enters (addr_hold()).
+  // Passes enter the scheduler at a per-pass pace that matches the RTL: a
+  // new pass can take the scheduler's first entry only kFilterGroups cycles
+  // after the previous one, because the filter downstream issues one lane
+  // group a cycle (NUM_THREADS / kFilterLanes cycles a pass). Without this,
+  // SimX would bunch the first tcache reads of many warps into one cycle
+  // each, ahead of the first fill, where the RTL spaces them.
   void advance_addr(Slot &s) {
     if (addr_stall_) {
       return;
@@ -850,12 +857,16 @@ private:
         }
       }
       s.addr_out = cycle_ + kAddrStages;
+      if (s.addr_out < mem_entry_free_) {
+        s.addr_out = mem_entry_free_;
+      }
     }
     if (cycle_ < s.addr_out) {
       return;
     }
     --addr_used_;
     ++mem_used_;
+    mem_entry_free_ = cycle_ + kFilterGroups;
     s.mem_at = cycle_ + kMemSchedReqRegs;
     s.state = State::MEM;
     issue_q_.push_back((uint32_t)(&s - &slots_[0]));
@@ -1557,6 +1568,7 @@ private:
   std::array<uint64_t, 2> wide_slot_free_ = {}; // the wide output slots
   uint32_t wide_alloc_ = 0;
   uint64_t addr_free_ = 0;       // kLoffGroup passes
+  uint64_t mem_entry_free_ = 0;  // next pass can enter the scheduler after this cycle
   uint32_t addr_used_ = 0;       // passes in the pipe register and the address stage
   uint32_t mem_used_ = 0;        // memory-scheduler entries taken
   bool addr_stall_ = false;      // the address stage holds this cycle
