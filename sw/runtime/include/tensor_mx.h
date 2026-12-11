@@ -80,6 +80,9 @@ struct data_accessor_t<nvfp4> {
   }
 };
 
+template <>
+struct data_accessor_t<lnsf4> : data_accessor_t<nvfp4> {};
+
 enum class mx_block_layout_t {
   row_major,
   col_major
@@ -161,6 +164,27 @@ struct mx_format_t<nvfp4> {
 
   static storage_type convert(float v, uint8_t sf) {
     return rv_ftonvfp4_s(bit_cast<uint32_t>(v), sf, 0, nullptr) & 0x0f;
+  }
+};
+
+// The LNS8 scale nearest max_abs / 6 (E2M1's largest magnitude), clamped to
+// the encodable 2^-8 .. 2^(63/8).
+template <>
+struct mx_format_t<lnsf4> {
+  using storage_type = uint8_t;
+  static constexpr bool needs_tensor_scale = true;
+
+  static uint8_t select_scale(float max_abs) {
+    if (!(max_abs > 0.0f) || !std::isfinite(max_abs)) {
+      return 0;
+    }
+    int32_t raw = int32_t(std::lround(std::log2(max_abs / 6.0f) * 8.0f));
+    raw = std::max(-64, std::min(63, raw));
+    return uint8_t(raw & 0x7f);
+  }
+
+  static storage_type convert(float v, uint8_t sf) {
+    return rv_ftolnsf4_s(bit_cast<uint32_t>(v), sf, 0, nullptr) & 0x0f;
   }
 };
 

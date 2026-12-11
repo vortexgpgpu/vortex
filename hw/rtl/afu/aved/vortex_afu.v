@@ -61,6 +61,8 @@ module vortex_afu #(
     output wire                                    interrupt
 );
 
+    `STATIC_ASSERT(`VX_CFG_DISPLAY_ENABLED == 0, ("this platform has no video output for VX_CFG_DISPLAY_ENABLE"))
+
     `AXI_MEM_BUSES (C_M_AXI_MEM_NUM_BANKS)
     `MP_REPEAT (`AFU_MEM_PORTS, AXI_MEM_TO_BUS, MP_SEMI);
 

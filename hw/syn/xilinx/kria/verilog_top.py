@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""A Verilog-2001 top for a SystemVerilog AFU.
+
+The block design instantiates the AFU as a module reference, and Vivado takes
+a reference's top file only as Verilog-2001 (README.md, "The AFU top is a
+module reference"). An AFU whose top is SystemVerilog, such as a Foldsim
+kernel (foldsim_afu.sv), gets this file as its reference instead: a module
+<name> with the AFU's parameters and ports, which instantiates the AFU and
+passes everything through. Its ports are the AFU's after preprocessing
+(Verilator -E with the source list's include directories and defines), so
+ports that macros generate come out as written.
+
+    verilog_top.py --top foldsim_afu --name foldsim_afu_bd -f kernel_srcs.f -o foldsim_afu_bd.v
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+
+def read_list(path):
+    """(files, include dirs, defines) of a VCS-style source list."""
+    files, incs, defs = [], [], []
+    with open(path) as f:
+        for line in f:
+            line = line.split("//", 1)[0].strip()
+            if not line:
+                continue
+            if line.startswith("+incdir+"):
+                incs += [d for d in line[len("+incdir+"):].split("+") if d]
+            elif line.startswith("+define+"):
+                defs += [d for d in line[len("+define+"):].split("+") if d]
+            elif not line.startswith(("+", "-")):
+                files.append(line)
+    return files, incs, defs
+
+
+def strip_comments(text):
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return re.sub(r"//[^\n]*", " ", text)
+
+
+def split_top(text):
+    """Split at the commas outside brackets."""
+    out, depth, cur = [], 0, []
+    for ch in text:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur))
+    return [" ".join(s.split()) for s in out if s.strip()]
+
+
+def group(text, start):
+    """The text inside the parentheses that open at start, and the index after them."""
+    assert text[start] == "("
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:i], i + 1
+    raise ValueError("unbalanced parentheses in the module header")
+
+
+def header(text, top):
+    """(parameter declarations, port declarations) of module top."""
+    m = re.search(r"\bmodule\s+" + re.escape(top) + r"\b\s*", text)
+    if not m:
+        raise ValueError(f"no module {top}")
+    i = m.end()
+    params = []
+    if text[i] == "#":
+        i = text.index("(", i)
+        body, i = group(text, i)
+        params = split_top(body)
+    while text[i].isspace():
+        i += 1
+    body, _ = group(text, i)
+    return params, split_top(body)
+
+
+PORT = re.compile(r"^(input|output|inout)\s+(?:(wire|reg|logic)\s+)?(?:(signed)\s+)?(\[[^\]]+\]\s*)?(\w+)$")
+PARAM = re.compile(r"^parameter\s+(?:integer\s+)?(\w+)\s*=\s*(.+)$")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--top", required=True, help="the AFU's module (SystemVerilog)")
+    ap.add_argument("--name", required=True, help="the Verilog-2001 top's module")
+    ap.add_argument("-f", dest="srcs", required=True, help="the AFU's source list")
+    ap.add_argument("-o", dest="out", required=True)
+    ap.add_argument("--verilator", default=os.environ.get("VERILATOR", "verilator"))
+    a = ap.parse_args()
+
+    files, incs, defs = read_list(a.srcs)
+    decl = re.compile(r"^\s*module\s+" + re.escape(a.top) + r"\b", re.M)
+    src = [f for f in files if os.path.isfile(f) and decl.search(open(f, errors="replace").read())]
+    if len(src) != 1:
+        sys.exit(f"verilog_top: {len(src)} files of {a.srcs} declare module {a.top}")
+    cmd = [a.verilator, "-E", "-P"] + [f"+incdir+{d}" for d in incs] + [f"+define+{d}" for d in defs] + src
+    pre = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+    params, ports = header(strip_comments(pre), a.top)
+
+    pdecl, pmap = [], []
+    for p in params:
+        m = PARAM.match(p)
+        if not m:
+            sys.exit(f"verilog_top: {a.top}: parameter '{p}' is not 'parameter NAME = value'")
+        pdecl.append(f"    parameter {m.group(1)} = {m.group(2)}")
+        pmap.append(f"        .{m.group(1)}({m.group(1)})")
+    qdecl, qmap = [], []
+    for p in ports:
+        m = PORT.match(p)
+        if not m:
+            sys.exit(f"verilog_top: {a.top}: port '{p}' is not an ANSI port declaration")
+        dirn, signed, rng, name = m.group(1), m.group(3), (m.group(4) or "").strip(), m.group(5)
+        qdecl.append(f"    {dirn} wire {signed + ' ' if signed else ''}{rng + ' ' if rng else ''}{name}")
+        qmap.append(f"        .{name}({name})")
+
+    with open(a.out, "w") as f:
+        f.write(f"// Generated by verilog_top.py from {src[0]}: the Verilog-2001 top of {a.top}\n"
+                f"// for the block design's module reference. Do not edit.\n")
+        f.write(f"module {a.name}" + (" #(\n" + ",\n".join(pdecl) + "\n)" if pdecl else "") + " (\n")
+        f.write(",\n".join(qdecl) + "\n);\n\n")
+        f.write(f"    {a.top}" + (" #(\n" + ",\n".join(pmap) + "\n    )" if pmap else "") + " afu (\n")
+        f.write(",\n".join(qmap) + "\n    );\n\nendmodule\n")
+    print(f"verilog_top: {a.out}: {a.name}, {len(pdecl)} parameters, {len(qdecl)} ports")
+
+
+if __name__ == "__main__":
+    main()

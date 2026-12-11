@@ -128,7 +128,7 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   case VX_CSR_FRAG_MASK:
     return frag_stamp::frag_mask(frag_stamp::gather(warp.lane_launch, tid), tid);
 #endif
-#ifdef VX_SIMX_TEX_DESC
+#ifdef VX_CFG_EXT_TEX_ENABLE
   case VX_CSR_TEX_DESC:
     return tex_desc_->at(wid);
 #endif
@@ -394,7 +394,7 @@ void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
   case VX_CSR_MCAUSE:
     sched_csr_wr_out_.send({wid, addr, value}, 1);
     break;
-#ifdef VX_SIMX_TEX_DESC
+#ifdef VX_CFG_EXT_TEX_ENABLE
   case VX_CSR_TEX_DESC: {
     tex_desc_->at(wid) = value;
     static const bool trace_desc = std::getenv("SIMX_TEXDESC_TRACE") != nullptr;

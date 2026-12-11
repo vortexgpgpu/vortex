@@ -15,14 +15,15 @@
   } while (0)
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
-  auto handles = reinterpret_cast<const uint32_t*>(arg->handles_addr);
+  auto handles = reinterpret_cast<const uint64_t*>(arg->handles_addr);
   auto dst = reinterpret_cast<uint32_t*>(arg->dst_addr);
   auto wids = reinterpret_cast<uint32_t*>(arg->wid_addr);
   const uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
   const uint32_t wid = vx_warp_id();
-  uint32_t h[TRIPS], r[TRIPS];
+  uintptr_t h[TRIPS];
+  uint32_t r[TRIPS];
   for (uint32_t i = 0; i < TRIPS; ++i) {
-    h[i] = handles[(wid * 5 + i) % HANDLES];
+    h[i] = (uintptr_t)handles[(wid * 5 + i) % HANDLES];
   }
   TEX_DESC_TRIP(0); TEX_DESC_TRIP(1); TEX_DESC_TRIP(2); TEX_DESC_TRIP(3);
   TEX_DESC_TRIP(4); TEX_DESC_TRIP(5); TEX_DESC_TRIP(6); TEX_DESC_TRIP(7);

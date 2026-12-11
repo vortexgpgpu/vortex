@@ -17,6 +17,7 @@ The entry point for **human contributors and AI coding agents**. It says where t
 - [docs/building_toolchain.md](docs/building_toolchain.md) — building the toolchain components from source
 - [docs/environment_setup.md](docs/environment_setup.md) — environment variables and toolchain layout
 - [docs/fpga_setup.md](docs/fpga_setup.md) — FPGA targets
+- [docs/kria_setup.md](docs/kria_setup.md) — AMD Kria KV260 (SoC) setup: kriasim, board images, demos
 
 ### Codebase orientation
 - [docs/codebase.md](docs/codebase.md) — repo file-tree map

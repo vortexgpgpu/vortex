@@ -12,6 +12,11 @@ the planner splits long cells with (testcase.shard_plan). Cases the run did not
 report keep their recorded time, so a run with a cancelled cell does not erase
 that cell's history.
 
+A shard compiles each sim once, in the first case it runs of the cases that
+share it (testcase.sim_group), so that case's time holds the build. The build
+is recorded apart, under "build", and the case keeps its own time: the planner
+weighs a build once per shard a group runs in, wherever the group's cases land.
+
   ci/record_runtimes.py --run 37241939097 [--repo vortexgpgpu/vortex]
 
 Needs an authenticated `gh` CLI. Inside CI, a master run records its own times
@@ -25,6 +30,7 @@ import io
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -98,6 +104,39 @@ def dir_times(directory):
     return found
 
 
+def split_builds(xlen, reports):
+    """({case id: seconds}, {case id: build seconds}) of one xlen's reports.
+
+    `reports` holds one {case id: seconds} per shard, in the order it ran its
+    cases. The first case of each sim group in a shard paid the group's build:
+    over the run, the build is the median time of those cases less the median
+    of the group's other cases. A group with no other case keeps its builds in
+    its times.
+    """
+    first, rest, paid = {}, {}, set()
+    for times in reports:
+        seen = set()
+        for i, t in times.items():
+            g = tc.sim_group(i, xlen)
+            if g in seen:
+                rest.setdefault(g, []).append(t)
+            else:
+                seen.add(g)
+                paid.add(i)
+                first.setdefault(g, []).append(t)
+    build = {g: max(0, statistics.median(first[g]) - statistics.median(rest[g]))
+             for g in first if g in rest}
+    runs, builds = {}, {}
+    for times in reports:
+        for i, t in times.items():
+            g = tc.sim_group(i, xlen)
+            if i in paid and g in build:
+                runs[i], builds[i] = round(max(0, t - build[g])), round(build[g])
+            else:
+                runs[i] = t
+    return runs, builds
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--run", required=True, help="GitHub Actions run id of a CI run")
@@ -119,9 +158,16 @@ def main():
         table = {}
 
     updated = 0
-    for xlen, times in found:
-        table.setdefault(xlen, {}).update(times)
-        updated += len(times)
+    for xlen in sorted({x for x, _ in found}):
+        runs, builds = split_builds(int(xlen), [t for x, t in found if x == xlen])
+        table.setdefault(xlen, {}).update(runs)
+        recorded = table.setdefault("build", {}).setdefault(xlen, {})
+        for i in runs:
+            if i in builds:
+                recorded[i] = builds[i]
+            else:
+                recorded.pop(i, None)
+        updated += len(runs)
 
     table["source"] = {"run": int(args.run), "sha": sha}
     with open(tc.RUNTIMES_FILE, "w") as fh:

@@ -39,6 +39,11 @@ PREFIX=build_base_1c NUM_CORES=1 TARGET=hw PLATFORM=xilinx_u280_gen3x16_xdma_1_2
 PREFIX=build TARGET=hw_emu PLATFORM=xilinx_vck5000_gen3x16_xdma_1_202120_1 make > build_vck5k_hw_emu.log 2>&1 &
 PREFIX=build TARGET=hw_emu PLATFORM=xilinx_vck5000_gen3x16_xdma_1_202120_1 make > build_vck5k_hw.log 2>&1 &
 
+# build a Kria KV260 app (PS + AFU block design -> .bit.bin, .dtbo, shell.json); see docs/fpga_setup.md
+cd hw/syn/xilinx/kria
+PREFIX=tcu PLATFORM=kv260 TARGET=hw CONFIGS="-DVX_CFG_EXT_TCU_ENABLE" make > build_kv260_tcu.log 2>&1 &
+PREFIX=tcu PLATFORM=kv260 make validate   # block design only
+
 # debug hw_emu using xsim
 xsim --gui xilinx_u50_gen3x16_xdma_5_202210_1-0-vortex_afu.wdb &
 

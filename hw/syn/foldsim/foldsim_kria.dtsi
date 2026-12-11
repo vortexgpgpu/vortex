@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0
+//
+// Device-tree fragment of a Foldsim kernel on a Kria SoM, for the PL overlay
+// hw/syn/foldsim packages (the Makefile's KRIA_DTSI). The kernel is an AFU
+// like Vortex's (sw/driver/kria/vortex-kria-overlay.dtsi): vortex-kria.ko
+// binds it, owns its IOMMU domain and maps its register window, and the
+// runtime reaches its device memory through the driver's device-range mmap
+// (VXK_MMAP_DEV): the kernel has no DMA engine. It has no interrupt (the
+// runtime polls its registers) and no display.
+//
+// The boot device tree must enable the SMMU (sw/driver/kria/README.md); the
+// run-time overlay smmu_on.dtso does it without a reboot.
+//
+// SMMU stream IDs of the PS ports the kernel's masters may use, in the
+// Makefile's KRIA_PORTS order; the mask 0x3f matches every AXI ID of a port.
+// SID[14:10] = TBU, SID[9:0] = master ID (UG1085 ch. 16, "System Masters" and
+// "Master IDs List"; XAPP1353 Appendix A).
+//   port             TBU   master ID   SID
+//   S_AXI_HP0_FPD     3     0x280      0x0e80
+//   S_AXI_HP1_FPD     4     0x2c0      0x12c0
+//   S_AXI_HP2_FPD     4     0x300      0x1300
+//   S_AXI_HP3_FPD     5     0x340      0x1740
+//   S_AXI_HPC1_FPD    0     0x240      0x0240
+//   S_AXI_HPC0_FPD    0     0x200      0x0200
+
+&amba {
+	foldsim_afu: foldsim@a0000000 {
+		compatible = "vortex,kria-afu";
+		// HPM0_FPD window of the kernel's control port (Foldsim's
+		// include/foldsim_regs.h).
+		reg = <0x0 0xa0000000 0x0 0x10000>;
+		// No dma-coherent: the masters mark device memory non-cacheable
+		// and no port snoops the CPU caches; the driver maps the pages
+		// non-cacheable for the CPU too.
+		iommus = <&smmu 0x0e80 0x3f>,
+			 <&smmu 0x12c0 0x3f>,
+			 <&smmu 0x1300 0x3f>,
+			 <&smmu 0x1740 0x3f>,
+			 <&smmu 0x0240 0x3f>,
+			 <&smmu 0x0200 0x3f>;
+	};
+};

@@ -24,7 +24,11 @@
 #     that it maps to a block RAM or an SRAM macro (seq-retime-firmem-reads).
 #     A request that cannot be honored stops the build with the reason. -m
 #     decides for RAMs without a hint: off (the default) leaves them, auto
-#     converts those it can. A report lists every asynchronous-read RAM;
+#     converts those it can. -m none converts no RAM, hinted or not, for a
+#     design with a request the pass cannot honor: a dual-clock RAM, whose
+#     read registers are on another clock than its write (the pass takes a
+#     RAM's clock from its write port). A report lists every
+#     asynchronous-read RAM;
 #   - black-box modules (vendor IP, SRAM macros) stay instances of
 #     themselves, with their parameter values. -x names a file of their
 #     declarations (ports only), read for their interfaces; -b names modules
@@ -83,7 +87,7 @@ while getopts "t:l:o:I:D:b:x:f:m:r:h" arg; do
     x) # file of black-box declarations (vendor IP)
         stubs+=("${OPTARG}")
         ;;
-    m) # RAMs without a hint: off or auto
+    m) # RAMs without a hint: off or auto; none: no RAM at all
         mem_mode=${OPTARG}
         ;;
     r) # memory report (default: next to the output)
@@ -131,6 +135,13 @@ for stub in "${stubs[@]}"; do
     done < <(sed -nE 's/^[[:space:]]*module[[:space:]]+([A-Za-z_][A-Za-z0-9_$]*).*/\1/p' "$stub")
 done
 
+case "$mem_mode" in
+    off|auto) retime="mode=$mem_mode" ;;
+    none) retime="mode=off disable=true" ;;
+    *) echo "circt_elaborate.sh: error: -m $mem_mode: expected off, auto or none" >&2
+       exit 1 ;;
+esac
+
 # Keep the import beside the netlist, and every op's source location: the tools
 # built on the netlist name logic that has no name of its own by its file and
 # line.
@@ -144,7 +155,7 @@ import="${output_file%.*}.import.mlir"
 # module body is a graph region, where CSE cannot replace a duplicate whose
 # users come first; sorting the ops first lets it merge every duplicate.
 "$CIRCT_OPT" "$import" --hw-expand-array-writes \
-    "--seq-retime-firmem-reads=mode=$mem_mode report=$report" \
+    "--seq-retime-firmem-reads=$retime report=$report" \
     --canonicalize --topological-sort --cse --mlir-print-debuginfo -o "$output_file"
 
 # Beacon reads HW/Comb/Seq only. LLHD ops left behind (llhd.sig/drv/prb, or an

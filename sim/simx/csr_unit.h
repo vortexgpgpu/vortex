@@ -71,7 +71,7 @@ public:
   // The SFU's primitive-order merge, whose counters the host reads.
   void set_frag_order(const FragOrder *frag_order) { frag_order_ = frag_order; }
 #endif
-#ifdef VX_SIMX_TEX_DESC
+#ifdef VX_CFG_EXT_TEX_ENABLE
   // The SFU's per-warp VX_CSR_TEX_DESC.
   void set_tex_desc(std::array<Word, VX_CFG_NUM_WARPS> *tex_desc) { tex_desc_ = tex_desc; }
 #endif
@@ -92,7 +92,7 @@ private:
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   const FragOrder *frag_order_ = nullptr;
 #endif
-#ifdef VX_SIMX_TEX_DESC
+#ifdef VX_CFG_EXT_TEX_ENABLE
   std::array<Word, VX_CFG_NUM_WARPS> *tex_desc_ = nullptr;
 #endif
 #ifdef VX_CFG_VM_ENABLE

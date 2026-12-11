@@ -26,6 +26,7 @@
 #error "VCD_OUTPUT and SAIF_OUTPUT cannot both be defined"
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -48,7 +49,9 @@
 #include <mem_alloc.h>
 #include <mp_macros.h>
 
-#include <iostream>
+#ifdef AFU_DISPLAY
+#include <video_sink.h>
+#endif
 
 
 #define CACHE_BLOCK_SIZE  64
@@ -74,6 +77,42 @@
 // into it. RAM is sparsely paged, so a large aperture costs nothing.
 #define HOST_RAM_BASE  (1ull << 44)
 #define HOST_RAM_SIZE  (1ull << 30)   // 1 GiB
+
+// Platform shape switches, set by the build of each platform model:
+//   AFU_UNIFIED_MEMORY: every AXI master (device ports, display, host port)
+//     reaches one memory, as on an SoC whose masters all share the system
+//     DRAM. Device addresses then live in that memory; the host port still
+//     reaches process memory above the device address space.
+//   AFU_DISPLAY: the AFU has a display engine: a read/write master
+//     m_axi_disp_* and a video output clocked by vid_clk.
+//   AFU_CP_INTERRUPT: the top brings the CP's interrupt out as cp_interrupt,
+//     interrupt line 0 (the display's is line 1).
+#if defined(AFU_DISPLAY) && !defined(AFU_UNIFIED_MEMORY)
+#error "AFU_DISPLAY needs AFU_UNIFIED_MEMORY: the display scans out the memory the device ports write"
+#endif
+
+// AXI slaves the model serves on the device side: one per memory port, then
+// the display master.
+#ifdef AFU_DISPLAY
+#define AXI_SLAVE_PORTS (AFU_MEM_PORTS + 1)
+#define DISP_PORT       AFU_MEM_PORTS
+#else
+#define AXI_SLAVE_PORTS AFU_MEM_PORTS
+#endif
+
+#define DEVICE_SPACE_SIZE (1ull << VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH)
+// The display scans out 48-bit bus addresses: device memory, and buffers
+// the platform maps above it (kernel framebuffers), all in the shared memory.
+#define DISP_SPACE_SIZE   (1ull << 48)
+
+// Address of beat `beat` of an INCR burst starting at `addr`. AXI keeps the
+// data of a narrow or unaligned transfer on its address's byte lanes: every
+// beat carries the whole bus word that holds its address, and the master
+// picks its bytes by lane (writes by strobe).
+static inline uint64_t axi_beat_addr(uint64_t addr, uint32_t beat) {
+  return (addr & ~uint64_t(VX_CFG_PLATFORM_MEMORY_DATA_SIZE - 1))
+       + uint64_t(beat) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+}
 
 #if VX_CFG_PLATFORM_MEMORY_DATA_SIZE > 8
   typedef VlWide<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE/4)> Vl_m_data_t;
@@ -105,32 +144,34 @@ bool sim_trace_enabled() {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-#define MP_M_AXI_MEM_EACH(i) \
-  m_axi_mem_[i].awvalid = &device_->m_axi_mem_##i##_awvalid; \
-  m_axi_mem_[i].awready = &device_->m_axi_mem_##i##_awready; \
-  m_axi_mem_[i].awaddr  = &device_->m_axi_mem_##i##_awaddr; \
-  m_axi_mem_[i].awid    = &device_->m_axi_mem_##i##_awid; \
-  m_axi_mem_[i].awlen   = &device_->m_axi_mem_##i##_awlen; \
-  m_axi_mem_[i].wvalid  = &device_->m_axi_mem_##i##_wvalid; \
-  m_axi_mem_[i].wready  = &device_->m_axi_mem_##i##_wready; \
-  m_axi_mem_[i].wdata   = &device_->m_axi_mem_##i##_wdata; \
-  m_axi_mem_[i].wstrb   = &device_->m_axi_mem_##i##_wstrb; \
-  m_axi_mem_[i].wlast   = &device_->m_axi_mem_##i##_wlast; \
-  m_axi_mem_[i].arvalid = &device_->m_axi_mem_##i##_arvalid; \
-  m_axi_mem_[i].arready = &device_->m_axi_mem_##i##_arready; \
-  m_axi_mem_[i].araddr  = &device_->m_axi_mem_##i##_araddr; \
-  m_axi_mem_[i].arid    = &device_->m_axi_mem_##i##_arid; \
-  m_axi_mem_[i].arlen   = &device_->m_axi_mem_##i##_arlen; \
-  m_axi_mem_[i].rvalid  = &device_->m_axi_mem_##i##_rvalid; \
-  m_axi_mem_[i].rready  = &device_->m_axi_mem_##i##_rready; \
-  m_axi_mem_[i].rdata   = &device_->m_axi_mem_##i##_rdata; \
-  m_axi_mem_[i].rlast   = &device_->m_axi_mem_##i##_rlast; \
-  m_axi_mem_[i].rid     = &device_->m_axi_mem_##i##_rid; \
-  m_axi_mem_[i].rresp   = &device_->m_axi_mem_##i##_rresp; \
-  m_axi_mem_[i].bvalid  = &device_->m_axi_mem_##i##_bvalid; \
-  m_axi_mem_[i].bready  = &device_->m_axi_mem_##i##_bready; \
-  m_axi_mem_[i].bresp   = &device_->m_axi_mem_##i##_bresp; \
-  m_axi_mem_[i].bid     = &device_->m_axi_mem_##i##_bid;
+#define M_AXI_BIND(port, name) \
+  port.awvalid = &device_->name##_awvalid; \
+  port.awready = &device_->name##_awready; \
+  port.awaddr  = &device_->name##_awaddr; \
+  port.awid    = &device_->name##_awid; \
+  port.awlen   = &device_->name##_awlen; \
+  port.wvalid  = &device_->name##_wvalid; \
+  port.wready  = &device_->name##_wready; \
+  port.wdata   = &device_->name##_wdata; \
+  port.wstrb   = &device_->name##_wstrb; \
+  port.wlast   = &device_->name##_wlast; \
+  port.arvalid = &device_->name##_arvalid; \
+  port.arready = &device_->name##_arready; \
+  port.araddr  = &device_->name##_araddr; \
+  port.arid    = &device_->name##_arid; \
+  port.arlen   = &device_->name##_arlen; \
+  port.rvalid  = &device_->name##_rvalid; \
+  port.rready  = &device_->name##_rready; \
+  port.rdata   = &device_->name##_rdata; \
+  port.rlast   = &device_->name##_rlast; \
+  port.rid     = &device_->name##_rid; \
+  port.rresp   = &device_->name##_rresp; \
+  port.bvalid  = &device_->name##_bvalid; \
+  port.bready  = &device_->name##_bready; \
+  port.bresp   = &device_->name##_bresp; \
+  port.bid     = &device_->name##_bid;
+
+#define MP_M_AXI_MEM_EACH(i) M_AXI_BIND(m_axi_mem_[i], m_axi_mem_##i)
 
 #define MP_M_AXI_MEM(n) MP_REPEAT(n, MP_M_AXI_MEM_EACH, ;)
 
@@ -164,9 +205,13 @@ public:
     for (int b = 0; b < AFU_MEM_PORTS; ++b) {
       delete mem_alloc_[b];
     }
+  #ifdef AFU_UNIFIED_MEMORY
+    delete ram_[0];
+  #else
     for (auto ram : ram_) {
       delete ram;
     }
+  #endif
     if (host_alloc_) {
       delete host_alloc_;
     }
@@ -220,15 +265,27 @@ public:
     // Each AXI port owns an equal, contiguous share of device memory.
     mem_bank_size_ = (1ull << VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH) / AFU_MEM_PORTS;
 
+  #ifdef AFU_UNIFIED_MEMORY
+    ram_[0] = new RAM(0, RAM_PAGE_SIZE);
+    for (int b = 1; b < AXI_SLAVE_PORTS; ++b) {
+      ram_[b] = ram_[0];
+    }
+  #else
     // One memory per AXI port, as on the platform, where each kernel master
     // is wired to its own memory resource. A request issued on the wrong port
     // then misses its data instead of finding it in a shared image.
     for (int b = 0; b < AFU_MEM_PORTS; ++b) {
       ram_[b] = new RAM(0, RAM_PAGE_SIZE);
     }
+  #endif
 
     // initialize AXI memory interfaces
     MP_M_AXI_MEM(AFU_MEM_PORTS);
+  #ifdef AFU_DISPLAY
+    M_AXI_BIND(m_axi_mem_[DISP_PORT], m_axi_disp);
+    const char* div_s = std::getenv("KRIASIM_PIXEL_DIV");
+    pixel_div_ = (div_s != nullptr) ? std::max(1, atoi(div_s)) : 2;
+  #endif
 
     // initialize memory allocator
     for (int b = 0; b < AFU_MEM_PORTS; ++b) {
@@ -241,31 +298,7 @@ public:
     host_alloc_ = new MemoryAllocator(HOST_RAM_BASE, HOST_RAM_SIZE, 4096, 64);
 
     // bind the m_axi_host AXI slave port
-    m_axi_host_.awvalid = &device_->m_axi_host_awvalid;
-    m_axi_host_.awready = &device_->m_axi_host_awready;
-    m_axi_host_.awaddr  = &device_->m_axi_host_awaddr;
-    m_axi_host_.awid    = &device_->m_axi_host_awid;
-    m_axi_host_.awlen   = &device_->m_axi_host_awlen;
-    m_axi_host_.wvalid  = &device_->m_axi_host_wvalid;
-    m_axi_host_.wready  = &device_->m_axi_host_wready;
-    m_axi_host_.wdata   = &device_->m_axi_host_wdata;
-    m_axi_host_.wstrb   = &device_->m_axi_host_wstrb;
-    m_axi_host_.wlast   = &device_->m_axi_host_wlast;
-    m_axi_host_.arvalid = &device_->m_axi_host_arvalid;
-    m_axi_host_.arready = &device_->m_axi_host_arready;
-    m_axi_host_.araddr  = &device_->m_axi_host_araddr;
-    m_axi_host_.arid    = &device_->m_axi_host_arid;
-    m_axi_host_.arlen   = &device_->m_axi_host_arlen;
-    m_axi_host_.rvalid  = &device_->m_axi_host_rvalid;
-    m_axi_host_.rready  = &device_->m_axi_host_rready;
-    m_axi_host_.rdata   = &device_->m_axi_host_rdata;
-    m_axi_host_.rlast   = &device_->m_axi_host_rlast;
-    m_axi_host_.rid     = &device_->m_axi_host_rid;
-    m_axi_host_.rresp   = &device_->m_axi_host_rresp;
-    m_axi_host_.bvalid  = &device_->m_axi_host_bvalid;
-    m_axi_host_.bready  = &device_->m_axi_host_bready;
-    m_axi_host_.bresp   = &device_->m_axi_host_bresp;
-    m_axi_host_.bid     = &device_->m_axi_host_bid;
+    M_AXI_BIND(m_axi_host_, m_axi_host);
 
     // reset the device
     this->reset();
@@ -468,6 +501,25 @@ public:
     return 0;
   }
 
+  int interrupt_level(uint32_t line, uint32_t* level) {
+    HostLock guard(*this);
+  #ifdef AFU_CP_INTERRUPT
+    if (line == 0) {
+      *level = device_->cp_interrupt;
+      return 0;
+    }
+  #endif
+  #ifdef AFU_DISPLAY
+    if (line == 1) {
+      *level = device_->disp_interrupt;
+      return 0;
+    }
+  #endif
+    (void)line;
+    (void)level;
+    return -1;
+  }
+
 private:
 
   void reset() {
@@ -485,24 +537,28 @@ private:
       st.w_bursts = {};
     }
 
-    for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+    for (int b = 0; b < AXI_SLAVE_PORTS; ++b) {
       std::queue<mem_req_t*> empty;
       std::swap(dram_queues_[b], empty);
     }
 
     device_->ap_rst_n = 0;
+  #ifdef AFU_DISPLAY
+    device_->vid_rst_n = 0;
+  #endif
 
-    for (int i = 0; i < VX_CFG_RESET_DELAY; ++i) {
-      device_->ap_clk = 0;
-      this->eval();
-      device_->ap_clk = 1;
-      this->eval();
+    for (int i = 0; i < VX_CFG_RESET_DELAY * pixel_div_; ++i) {
+      this->clock(0);
+      this->clock(1);
     }
 
     device_->ap_rst_n = 1;
+  #ifdef AFU_DISPLAY
+    device_->vid_rst_n = 1;
+  #endif
 
     // this AXI device is always ready to accept new requests
-    for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+    for (int b = 0; b < AXI_SLAVE_PORTS; ++b) {
       *m_axi_mem_[b].arready = 1;
       *m_axi_mem_[b].awready = 1;
       *m_axi_mem_[b].wready  = 1;
@@ -519,22 +575,41 @@ private:
     }
   }
 
-  void tick() {
-    device_->ap_clk = 0;
+  // One half period of ap_clk. vid_clk runs pixel_div_ times slower, with
+  // its edges on ap_clk's.
+  void clock(bool level) {
+    device_->ap_clk = level;
+  #ifdef AFU_DISPLAY
+    bool vid = ((vid_half_++ / pixel_div_) & 1) != 0;
+    device_->vid_clk = vid;
     this->eval();
+    if (vid && !vid_level_) {
+      uint64_t px = device_->vid_pixel;
+      uint32_t rgb = uint32_t(((px >> 28) & 0xff) << 16)
+                   | uint32_t(((px >> 16) & 0xff) << 8)
+                   | uint32_t((px >> 4) & 0xff);
+      video_sink_.sample(device_->vid_de, device_->vid_hsync, device_->vid_vsync, rgb);
+    }
+    vid_level_ = vid;
+  #else
+    this->eval();
+  #endif
+  }
+
+  void tick() {
+    this->clock(0);
 
     this->axi_mem_bus_eval(0);
     this->axi_host_bus_eval(0);
 
-    device_->ap_clk = 1;
-    this->eval();
+    this->clock(1);
 
     this->axi_mem_bus_eval(1);
     this->axi_host_bus_eval(1);
 
     dram_sim_.tick();
 
-    for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+    for (int b = 0; b < AXI_SLAVE_PORTS; ++b) {
       if (!dram_queues_[b].empty()
        && dram_sim_.can_accept(dram_channel(dram_queues_[b].front()->addr))) {
         auto mem_req = dram_queues_[b].front();
@@ -573,13 +648,22 @@ private:
 
   // A port bound to its own channel group cannot reach outside it on the
   // platform; a request that would is a routing bug, not a slow access.
+  // The display master scans out any device address.
   void check_port_range(int port, const char* what, uint64_t addr, uint32_t len) {
     uint64_t last = addr + uint64_t(len) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
     uint64_t lo = uint64_t(port) * mem_bank_size_;
     uint64_t hi = lo + mem_bank_size_;
+    const char* name = "m_axi_mem";
+  #ifdef AFU_DISPLAY
+    if (port == DISP_PORT) {
+      lo = 0;
+      hi = DISP_SPACE_SIZE;
+      name = "m_axi_disp";
+    }
+  #endif
     if (addr < lo || last >= hi) {
-      fprintf(stderr, "[XRTSIM] Error: %s at 0x%lx on m_axi_mem_%d, outside its range "
-                      "[0x%lx, 0x%lx)\n", what, (unsigned long)addr, port,
+      fprintf(stderr, "[XRTSIM] Error: %s at 0x%lx on %s_%d, outside its range "
+                      "[0x%lx, 0x%lx)\n", what, (unsigned long)addr, name, port,
               (unsigned long)lo, (unsigned long)hi);
       std::abort();
     }
@@ -622,7 +706,7 @@ private:
   }
 
   void axi_mem_bus_reset() {
-    for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+    for (int b = 0; b < AXI_SLAVE_PORTS; ++b) {
       // read request address
       *m_axi_mem_[b].arready = 0;
 
@@ -659,6 +743,40 @@ private:
     host_rd_rsp_ready_ = false;
     host_wr_rsp_ready_ = false;
     std::queue<HostRd>().swap(host_rd_pending_);
+  }
+
+  // Host memory is plain process memory: the runtime's host_mem_alloc hands
+  // the CP a raw pointer as the cp_addr, dereferenced directly. On a
+  // unified-memory platform the port also reaches device addresses, which
+  // live in the shared memory below the host pointers.
+  void host_port_read(uint64_t addr, uint8_t* dst) {
+  #ifdef AFU_UNIFIED_MEMORY
+    if (addr < DEVICE_SPACE_SIZE) {
+      ram_[0]->read(dst, addr, VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+      return;
+    }
+  #endif
+    std::memcpy(dst, reinterpret_cast<const void*>(addr), VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+  }
+
+  template <typename Beat>
+  void host_port_write(uint64_t addr, const Beat& beat) {
+  #ifdef AFU_UNIFIED_MEMORY
+    if (addr < DEVICE_SPACE_SIZE) {
+      for (int i = 0; i < VX_CFG_PLATFORM_MEMORY_DATA_SIZE; ++i) {
+        if ((beat.byteen >> i) & 0x1) {
+          (*ram_[0])[addr + i] = beat.data[i];
+        }
+      }
+      return;
+    }
+  #endif
+    auto dst = reinterpret_cast<uint8_t*>(addr);
+    for (int i = 0; i < VX_CFG_PLATFORM_MEMORY_DATA_SIZE; ++i) {
+      if ((beat.byteen >> i) & 0x1) {
+        dst[i] = beat.data[i];
+      }
+    }
   }
 
   // Burst-capable AXI slave model for the m_axi_host port — the kernel's
@@ -714,12 +832,8 @@ private:
     }
     // Present the next read beat.
     if (host_rd_active_ && !*m_axi_host_.rvalid) {
-      uint64_t a = host_rd_addr_
-                 + uint64_t(host_rd_beat_) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
-      // Host memory is plain process memory (the runtime's host_mem_alloc
-      // hands the CP a raw pointer as the cp_addr) — dereference it directly.
-      std::memcpy(m_axi_host_.rdata->data(), reinterpret_cast<const void*>(a),
-                  VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+      uint64_t a = axi_beat_addr(host_rd_addr_, host_rd_beat_);
+      this->host_port_read(a, reinterpret_cast<uint8_t*>(m_axi_host_.rdata->data()));
       *m_axi_host_.rvalid = 1;
       *m_axi_host_.rid    = host_rd_id_;
       *m_axi_host_.rresp  = 0;
@@ -747,12 +861,7 @@ private:
       auto aw = host_aw_pending_.front();
       auto& beats = host_w_bursts_.front();
       for (size_t k = 0; k < beats.size(); ++k) {
-        // Host memory is plain process memory (see the read path above).
-        auto dst = reinterpret_cast<uint8_t*>(aw.addr + k * VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
-        for (int i = 0; i < VX_CFG_PLATFORM_MEMORY_DATA_SIZE; ++i) {
-          if ((beats[k].byteen >> i) & 0x1)
-            dst[i] = beats[k].data[i];
-        }
+        this->host_port_write(axi_beat_addr(aw.addr, uint32_t(k)), beats[k]);
       }
       host_b_pending_.push(aw.tag);
       host_aw_pending_.pop();
@@ -768,14 +877,14 @@ private:
 
   void axi_mem_bus_eval(bool clk) {
     if (!clk) {
-      for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+      for (int b = 0; b < AXI_SLAVE_PORTS; ++b) {
         m_axi_states_[b].read_rsp_ready = *m_axi_mem_[b].rready;
         m_axi_states_[b].write_rsp_ready = *m_axi_mem_[b].bready;
       }
       return;
     }
 
-    for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+    for (int b = 0; b < AXI_SLAVE_PORTS; ++b) {
       // handle read responses
       if (*m_axi_mem_[b].rvalid && m_axi_states_[b].read_rsp_ready) {
         *m_axi_mem_[b].rvalid = 0;
@@ -841,7 +950,7 @@ private:
         for (uint32_t beat = 0; beat <= len; ++beat) {
           auto mem_req = new mem_req_t();
           mem_req->tag   = *m_axi_mem_[b].arid;
-          mem_req->addr  = base + uint64_t(beat) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+          mem_req->addr  = axi_beat_addr(base, beat);
           ram_[b]->read(mem_req->data.data(), mem_req->addr, VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
           mem_req->write = false;
           mem_req->ready = false;
@@ -890,7 +999,7 @@ private:
         mem_req->last  = true;
         mem_req->w_beats = std::move(st.w_bursts.front());
         for (size_t i = 0; i < mem_req->w_beats.size(); ++i) {
-          mem_req->w_beats[i].addr = aw.addr + i * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+          mem_req->w_beats[i].addr = axi_beat_addr(aw.addr, uint32_t(i));
         }
         st.aw_pending.pop();
         st.w_bursts.pop();
@@ -1032,7 +1141,7 @@ private:
   } m_axi_mem_t;
 
   Vvortex_afu_shim* device_;
-  RAM* ram_[AFU_MEM_PORTS];
+  RAM* ram_[AXI_SLAVE_PORTS];
   RAM* host_ram_;
   MemoryAllocator* host_alloc_;
   DramSim dram_sim_;
@@ -1061,17 +1170,17 @@ private:
     }
   };
 
-  std::list<mem_req_t*> pending_mem_reqs_[AFU_MEM_PORTS];
+  std::list<mem_req_t*> pending_mem_reqs_[AXI_SLAVE_PORTS];
   uint32_t rsp_rng_ = rsp_reorder_seed();
   uint64_t rsp_reordered_ = 0;
 
-  m_axi_mem_t m_axi_mem_[AFU_MEM_PORTS];
+  m_axi_mem_t m_axi_mem_[AXI_SLAVE_PORTS];
 
   MemoryAllocator* mem_alloc_[AFU_MEM_PORTS];
 
-  m_axi_state_t m_axi_states_[AFU_MEM_PORTS];
+  m_axi_state_t m_axi_states_[AXI_SLAVE_PORTS];
 
-  std::queue<mem_req_t*> dram_queues_[AFU_MEM_PORTS];
+  std::queue<mem_req_t*> dram_queues_[AXI_SLAVE_PORTS];
 
   // m_axi_host AXI slave port + burst state.
   m_axi_mem_t m_axi_host_;
@@ -1094,6 +1203,15 @@ private:
   // waiting on a response that never arrived — a permanent hang).
   struct HostRd { uint64_t addr; uint32_t len; uint32_t id; };
   std::queue<HostRd> host_rd_pending_;
+
+#ifdef AFU_DISPLAY
+  int       pixel_div_ = 2;
+  uint64_t  vid_half_  = 0;
+  bool      vid_level_ = false;
+  VideoSink video_sink_;
+#else
+  static constexpr int pixel_div_ = 1;
+#endif
 
 #ifdef VCD_OUTPUT
   VerilatedVcdC* tfp_;
@@ -1159,4 +1277,8 @@ int xrt_sim::register_write(uint32_t offset, uint32_t value) {
 
 int xrt_sim::register_read(uint32_t offset, uint32_t* value) {
   return impl_->register_read(offset, value);
+}
+
+int xrt_sim::interrupt_level(uint32_t line, uint32_t* level) {
+  return impl_->interrupt_level(line, level);
 }

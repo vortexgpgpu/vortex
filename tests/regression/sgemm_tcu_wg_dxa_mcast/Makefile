@@ -20,7 +20,7 @@ CONFIGS += -DVX_CFG_TCU_WGMMA_ENABLE
 
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/softfloat/source/include
 
-LDFLAGS += $(THIRD_PARTY_DIR)/softfloat/build/Linux-x86_64-GCC/softfloat.a
+LDFLAGS += $(SOFTFLOAT_LIB)
 
 KERNEL_LIB := vortex2
 

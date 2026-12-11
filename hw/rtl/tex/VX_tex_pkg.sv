@@ -144,8 +144,14 @@ function automatic logic tex_cmp_pass(input logic [TEX_CMP_BITS-1:0] func, input
     return p;
 endfunction
 
+// A texture's state as a request samples it: a row of VX_tex_desc's state
+// store, which holds both the DCR stages (written from VX_tex_dcr's shadow) and
+// the cached descriptors (decoded from memory). On FPGA the level offsets live
+// in VX_tex_desc's per-lane banks instead of the row.
 typedef struct packed {
+`ifdef ASIC
     logic [(`VX_TEX_LOD_MAX+1)-1:0][`TEX_MIPOFF_BITS-1:0] mipoff;
+`endif
     logic [1:0][TEX_DIM_W-1:0]     dims;
     logic [1:0][TEX_WRAP_BITS-1:0] wraps;
     logic [`TEX_ADDR_BITS-1:0]     baseaddr;
@@ -153,18 +159,20 @@ typedef struct packed {
     logic [TEX_FILTER_BITS-1:0]    filter;
     // Weighted average, or the min/max of the nonzero-weight taps.
     logic [1:0]                    reduction;
-    // vx_tex_cmp's compare function (VX_OM_DEPTH_FUNC_*).
+    // vx_tex_cmp's compare function (VX_OM_DEPTH_FUNC_*); 0 in a descriptor's.
     logic [TEX_CMP_BITS-1:0]       compare;
     // Colour a tap outside [0,1) returns on an axis that wraps to a border; for
     // a vx_tex_cmp, the border tap's depth as an f32.
     logic [31:0]                   border;
-    // Bytes between array layers; a lane's layer field steps its base by it.
+    // Bytes between array layers; a lane's layer field steps its base by it. A
+    // descriptor's row holds its base & 63 here instead (ADDR keeps base >> 6
+    // and the level offsets stay raw; the core adds it through the layer term).
     logic [31:0]                   layer_stride;
 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
     // The canonical layout (VX_DCR_TEX_LAYOUT).
     tex_layout_t                   layout;
 `endif
-} tex_dcrs_t;
+} tex_state_t;
 
 typedef struct packed {
     logic [TEX_STAGE_BITS-1:0] stage;
@@ -290,46 +298,6 @@ function automatic logic [TEX_FORMAT_BITS-1:0] tex_format_clamp(input logic [31:
     endcase
 endfunction
 
-`ifdef EXT_TEX_DESC_ENABLE
-// A descriptor slot's stage state: the tex_dcrs_t fields a descriptor loads, and
-// its base's low 6 bits, which the layer-offset term adds (ADDR keeps base >> 6
-// and the level offsets stay raw). On FPGA the level offsets sit in
-// VX_tex_desc's per-lane banks instead.
-typedef struct packed {
-`ifdef ASIC
-    logic [(`VX_TEX_LOD_MAX+1)-1:0][`TEX_MIPOFF_BITS-1:0] mipoff;
-`endif
-    logic [1:0][TEX_DIM_W-1:0]     dims;
-    logic [1:0][TEX_WRAP_BITS-1:0] wraps;
-    logic [`TEX_ADDR_BITS-1:0]     baseaddr;
-    logic [5:0]                    base_lo;
-    logic [TEX_FORMAT_BITS-1:0]    format;
-    logic [TEX_FILTER_BITS-1:0]    filter;
-    logic [1:0]                    reduction;
-    logic [31:0]                   border;
-    tex_layout_t                   layout;
-} tex_desc_slot_t;
-
-// The slot as the core's stage-state select sees it: LAYER_STRIDE carries
-// base & 63 (the layer operand of a descriptor head is 1), no compare.
-function automatic tex_dcrs_t tex_desc_slot_dcrs(input tex_desc_slot_t s);
-    tex_dcrs_t d;
-    d = '0;
-`ifdef ASIC
-    d.mipoff       = s.mipoff;
-`endif
-    d.dims         = s.dims;
-    d.wraps        = s.wraps;
-    d.baseaddr     = s.baseaddr;
-    d.format       = s.format;
-    d.filter       = s.filter;
-    d.reduction    = s.reduction;
-    d.border       = s.border;
-    d.layer_stride = 32'(s.base_lo);
-    d.layout       = s.layout;
-    return d;
-endfunction
-`endif
 
 endpackage
 

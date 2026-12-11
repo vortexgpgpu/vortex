@@ -1,0 +1,28 @@
+{
+  "display": {
+    "clock_mhz": 1000,
+    "config_hash": "ed544cf119e10a61",
+    "configs": "",
+    "dut": "display",
+    "result": {
+      "aux_wns_ns": 6.03,
+      "build_time_s": 150,
+      "cell_area_um2": 77574.946,
+      "cell_count": 680756,
+      "env": {
+        "corner": "tt",
+        "pdk": "asap7",
+        "sta": "3.1.0",
+        "vt": "rvt",
+        "xlen": 32,
+        "yosys": "Yosys 0.69"
+      },
+      "fmax_mhz": 1636.126,
+      "power_mw": 194.0,
+      "seq_area_um2": 39134.761,
+      "sram_area_um2": 0.0,
+      "tns_ns": 0.0,
+      "wns_ns": 0.389
+    }
+  }
+}

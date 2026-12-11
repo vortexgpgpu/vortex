@@ -1,0 +1,4 @@
+obj-m := arm_smmu.o
+arm_smmu-y := drivers/iommu/arm/arm-smmu/arm-smmu.o \
+              drivers/iommu/arm/arm-smmu/arm-smmu-impl.o \
+              drivers/iommu/arm/arm-smmu/arm-smmu-nvidia.o

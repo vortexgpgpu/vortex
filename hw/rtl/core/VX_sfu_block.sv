@@ -175,7 +175,7 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .rdata (cta_ctx)
     );
 
-`ifdef EXT_TEX_DESC_ENABLE
+`ifdef VX_CFG_EXT_TEX_ENABLE
     // VX_CSR_TEX_DESC, one entry per warp this block serves (wid mod
     // NUM_SFU_BLOCKS == block_idx), at local index wid / NUM_SFU_BLOCKS: the
     // ceiling of NUM_WARPS / NUM_SFU_BLOCKS entries, any warp count. One read
@@ -195,10 +195,10 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
     wire [NW_WIDTH-1:0] td_lidx = td_wid >> SFU_BLOCK_BITS;
     wire [TD_AW-1:0] td_addr = TD_AW'(td_lidx[TD_IW-1:0]);
     `UNUSED_VAR (td_lidx)
-    wire [31:0] tex_desc_rd_data, tex_desc_wr_data;
+    wire [`VX_CFG_XLEN-1:0] tex_desc_rd_data, tex_desc_wr_data;
     wire tex_desc_wr_valid;
     VX_dp_ram #(
-        .DATAW   (32),
+        .DATAW   (`VX_CFG_XLEN),
         .SIZE    (TD_SIZE),
         .OUT_REG (0),
         .LUTRAM  (1)
@@ -218,10 +218,10 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
     // output (VX_tex_unit), so a request samples a later trip's handle
     wire [NW_WIDTH-1:0] td_late_wid;
     wire [NW_WIDTH-1:0] td_late_lidx = td_late_wid >> SFU_BLOCK_BITS;
-    wire [31:0] tex_desc_late;
+    wire [`VX_CFG_XLEN-1:0] tex_desc_late;
     `UNUSED_VAR (td_late_lidx)
     VX_dp_ram #(
-        .DATAW   (32),
+        .DATAW   (`VX_CFG_XLEN),
         .SIZE    (TD_SIZE),
         .OUT_REG (0),
         .LUTRAM  (1)
@@ -254,7 +254,7 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .fcsr_wr_data   (fcsr_wr_data),
     `endif
         .sched_csr_if   (sched_csr_if),
-    `ifdef EXT_TEX_DESC_ENABLE
+    `ifdef VX_CFG_EXT_TEX_ENABLE
         .tex_desc_rd_data  (tex_desc_rd_data),
         .tex_desc_wr_valid (tex_desc_wr_valid),
         .tex_desc_wr_data  (tex_desc_wr_data),
@@ -285,7 +285,7 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .reset      (reset),
         .execute_if (pe_execute_if[PE_IDX_TEX]),
         .result_if  (pe_result_if[PE_IDX_TEX]),
-    `ifdef EXT_TEX_DESC_ENABLE
+    `ifdef VX_CFG_EXT_TEX_ENABLE
         .tex_desc   (tex_desc_rd_data),
     `ifdef VX_DBG_TEX_DESC_LATE_LATCH
         .late_wid      (td_late_wid),

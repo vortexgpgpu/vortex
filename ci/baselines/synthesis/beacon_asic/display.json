@@ -1,0 +1,28 @@
+{
+  "display": {
+    "clock_mhz": 1000,
+    "config_hash": "7e13b67dc9084725",
+    "configs": "",
+    "dut": "display",
+    "result": {
+      "build_time_s": 5,
+      "cells": 148699,
+      "endpoints": 3777,
+      "env": {
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
+        "pdk": "asap7",
+        "xlen": 32
+      },
+      "ff": 134251,
+      "fmax_mhz": 1626.0,
+      "macros": 0,
+      "max_stages": 16,
+      "overhead_ps": 231,
+      "period_ps": 615,
+      "stage_ps": 24,
+      "tied_bits": 0,
+      "tied_ports": []
+    }
+  }
+}

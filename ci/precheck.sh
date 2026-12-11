@@ -38,6 +38,34 @@ record "ci/gen_config_doc.py --check (X-CFG-1)" $? fail
 bash ci/check_geom_setup_gen.sh > /dev/null 2>&1
 record ci/check_geom_setup_gen.sh $? fail
 
+section "CHANGELOG entries on added lines (X-DOC-6)"
+# A line edited in place (a hunk replacing as many lines as it removes) is held
+# to 130 columns only if its old text was: entries older than the rule stay
+# editable.
+git diff -U0 "$(git merge-base "$BASE" HEAD)" -- CHANGELOG.md | python3 -c '
+import sys
+bad = 0
+def check(old, new):
+    global bad
+    run = 0
+    for i, l in enumerate(new):
+        run = 1 if l.startswith("- ") else run + 1
+        legacy = len(old) == len(new) and len(old[i]) > 130
+        if len(l) > 130 and not legacy: print("  over 130 columns:", l[:70]); bad = 1
+        if run == 4: print("  entry over 3 lines:", l[:70]); bad = 1
+old, new = [], []
+for l in sys.stdin:
+    l = l.rstrip("\n")
+    if l.startswith("@@"):
+        check(old, new); old, new = [], []
+    elif l.startswith("-") and not l.startswith("---"):
+        old.append(l[1:])
+    elif l.startswith("+") and not l.startswith("+++"):
+        new.append(l[1:])
+check(old, new)
+sys.exit(bad)'
+record "CHANGELOG entries (X-DOC-6)" $? fail
+
 section "Verilog style on added lines (V-STY-*)"
 python3 ci/check_rtl_style.py --base "$BASE" --strict
 record ci/check_rtl_style.py $? findings

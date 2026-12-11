@@ -6,7 +6,7 @@
 #define HANDLES  16
 
 typedef struct {
-  uint64_t handles_addr;   // HANDLES device addresses of texstates
+  uint64_t handles_addr;   // HANDLES 64-bit device addresses of texstates
   uint64_t dst_addr;       // per thread: TRIPS texels
   uint64_t wid_addr;       // per thread: its hardware warp id
 } kernel_arg_t;

@@ -136,6 +136,61 @@
     .m_axi_host_bresp(m_axi_host_bresp), \
     .m_axi_host_bid(m_axi_host_bid)
 
+// Display engine scanout master: line reads and the vblank counter write.
+`define GEN_AXI_DISP \
+	output wire                                 m_axi_disp_awvalid, \
+	input  wire                                 m_axi_disp_awready, \
+	output wire [C_M_AXI_MEM_ADDR_WIDTH-1:0]    m_axi_disp_awaddr, \
+	output wire [C_M_AXI_MEM_ID_WIDTH-1:0]      m_axi_disp_awid, \
+	output wire [7:0]                           m_axi_disp_awlen, \
+	output wire                                 m_axi_disp_wvalid, \
+	input  wire                                 m_axi_disp_wready, \
+	output wire [C_M_AXI_MEM_DATA_WIDTH-1:0]    m_axi_disp_wdata, \
+	output wire [C_M_AXI_MEM_DATA_WIDTH/8-1:0]  m_axi_disp_wstrb, \
+	output wire                                 m_axi_disp_wlast, \
+	output wire                                 m_axi_disp_arvalid, \
+	input  wire                                 m_axi_disp_arready, \
+	output wire [C_M_AXI_MEM_ADDR_WIDTH-1:0]    m_axi_disp_araddr, \
+	output wire [C_M_AXI_MEM_ID_WIDTH-1:0]      m_axi_disp_arid, \
+	output wire [7:0]                           m_axi_disp_arlen, \
+	input  wire                                 m_axi_disp_rvalid, \
+	output wire                                 m_axi_disp_rready, \
+	input  wire [C_M_AXI_MEM_DATA_WIDTH-1:0]    m_axi_disp_rdata, \
+	input  wire                                 m_axi_disp_rlast, \
+	input  wire [C_M_AXI_MEM_ID_WIDTH-1:0]      m_axi_disp_rid, \
+	input  wire [1:0]                           m_axi_disp_rresp, \
+	input  wire                                 m_axi_disp_bvalid, \
+	output wire                                 m_axi_disp_bready, \
+	input  wire [1:0]                           m_axi_disp_bresp, \
+	input  wire [C_M_AXI_MEM_ID_WIDTH-1:0]      m_axi_disp_bid
+
+`define AXI_DISP_ARGS \
+    .m_axi_disp_awvalid(m_axi_disp_awvalid), \
+    .m_axi_disp_awready(m_axi_disp_awready), \
+    .m_axi_disp_awaddr(m_axi_disp_awaddr), \
+    .m_axi_disp_awid(m_axi_disp_awid), \
+    .m_axi_disp_awlen(m_axi_disp_awlen), \
+    .m_axi_disp_wvalid(m_axi_disp_wvalid), \
+    .m_axi_disp_wready(m_axi_disp_wready), \
+    .m_axi_disp_wdata(m_axi_disp_wdata), \
+    .m_axi_disp_wstrb(m_axi_disp_wstrb), \
+    .m_axi_disp_wlast(m_axi_disp_wlast), \
+    .m_axi_disp_arvalid(m_axi_disp_arvalid), \
+    .m_axi_disp_arready(m_axi_disp_arready), \
+    .m_axi_disp_araddr(m_axi_disp_araddr), \
+    .m_axi_disp_arid(m_axi_disp_arid), \
+    .m_axi_disp_arlen(m_axi_disp_arlen), \
+    .m_axi_disp_rvalid(m_axi_disp_rvalid), \
+    .m_axi_disp_rready(m_axi_disp_rready), \
+    .m_axi_disp_rdata(m_axi_disp_rdata), \
+    .m_axi_disp_rlast(m_axi_disp_rlast), \
+    .m_axi_disp_rid(m_axi_disp_rid), \
+    .m_axi_disp_rresp(m_axi_disp_rresp), \
+    .m_axi_disp_bvalid(m_axi_disp_bvalid), \
+    .m_axi_disp_bready(m_axi_disp_bready), \
+    .m_axi_disp_bresp(m_axi_disp_bresp), \
+    .m_axi_disp_bid(m_axi_disp_bid)
+
 `define AXI_MEM_TO_ARRAY(i) \
 	assign m_axi_mem_``i``_awvalid = m_axi_mem_awvalid_a[i]; \
 	assign m_axi_mem_awready_a[i] = m_axi_mem_``i``_awready; \

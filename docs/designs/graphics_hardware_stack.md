@@ -63,7 +63,7 @@ Each unit has a build knob and a misa extension bit, reported in
 `VX_CAPS_ISA_FLAGS` bit `32 + n` (`VX_ISA_EXT_*` in
 [`vortex2.h`](../../sw/runtime/include/vortex2.h)); the table is in §6. The
 driver takes the software path for every clear bit. Dependencies: GEOM requires
-RASTER; early-Z requires RASTER and OM; TEX_FMT requires TEX, and at XLEN 32
+RASTER; early-Z requires RASTER and OM; TEX_FMT requires TEX; TEX always
 brings descriptor mode (bit 22); OM_SRGB requires OM.
 
 ### 2.2 Instruction map
@@ -358,7 +358,7 @@ says what its model approximates.
 | `VX_CFG_EXT_TEX_FMT_ENABLE` | 19 | TEX format extension (on with TEX) | TEX |
 | `VX_CFG_TEX_FMT_BPTC_ENABLE` | 20 | BC6H/BC7 decoders (default on) | TEX_FMT |
 | `VX_CFG_EXT_GEOM_ENABLE` | 21 | GEOM | RASTER |
-| `VX_CFG_EXT_TEX_FMT_ENABLE` (XLEN 32) | 22 | TEX descriptor mode | TEX_FMT, XLEN 32 |
+| `VX_CFG_EXT_TEX_ENABLE` | 22 | TEX descriptor mode (on with TEX) | TEX |
 | `VX_CFG_RASTER_EARLYZ_ENABLE` | — | early-Z (on when RASTER and OM are) | RASTER, OM |
 
 Bits 23 and up are unassigned. Unit sizing knobs are in each unit's doc, §6.

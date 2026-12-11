@@ -24,6 +24,11 @@ SRC_FILE          = $(PROJECT).sv
 FPU_IP            = $($(DUT)_IP)
 override CONFIGS += $($(DUT)_CFG)
 
+# The DUT's clocks besides clk (project.tcl constrains them), and how Beacon's
+# elaboration treats its RAMs (circt_elaborate.sh -m).
+export EXTRA_CLOCKS := $($(DUT)_CLOCKS)
+BEACON_MEM_MODE := $(or $($(DUT)_BEACON_MEM),off)
+
 include ../common.mk
 
 RTL_INCLUDE = $($(DUT)_INC)

@@ -102,14 +102,17 @@ HOST_ARCH ?= x86_64
 ifeq ($(HOST_ARCH),x86_64)
     PROJECT_SUFFIX :=
     RT_LIB_DIR := $(VORTEX_RT_LIB)
+    COCOGFX_LIB := $(THIRD_PARTY_DIR)/cocogfx/libcocogfx.a
 else ifeq ($(HOST_ARCH),aarch64)
     CXX := aarch64-linux-gnu-g++
     PROJECT_SUFFIX := -aarch64
     RT_LIB_DIR := $(VORTEX_RT_LIB)/aarch64
+    COCOGFX_LIB := $(THIRD_PARTY_DIR)/cocogfx_cross/aarch64/libcocogfx.a
 else ifeq ($(HOST_ARCH),armhf)
     CXX := arm-linux-gnueabihf-g++
     PROJECT_SUFFIX := -armhf
     RT_LIB_DIR := $(VORTEX_RT_LIB)/armhf
+    COCOGFX_LIB := $(THIRD_PARTY_DIR)/cocogfx_cross/armhf/libcocogfx.a
 else
     $(error HOST_ARCH must be one of: x86_64, aarch64, armhf (got $(HOST_ARCH)))
 endif
@@ -198,6 +201,17 @@ $(RT_LIB_DIR)/libvortex.so:
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/stub HOST_ARCH=$(HOST_ARCH) DESTDIR=$(VORTEX_RT_LIB)
 endif
 
+# A host program that links cocogfx links the archive for its own HOST_ARCH; a
+# cross one is built on first use, with CXX and AR naming the cross tools (the
+# native one comes with third_party).
+ifneq ($(HOST_ARCH),x86_64)
+ifneq ($(filter $(COCOGFX_LIB),$(LDFLAGS)),)
+$(APP): $(COCOGFX_LIB)
+$(COCOGFX_LIB):
+	$(MAKE) -C $(THIRD_PARTY_DIR) cocogfx-$(HOST_ARCH)
+endif
+endif
+
 # The runtime for one driver, built with the CONFIGS this app resolved, so a
 # caller that builds ahead of the run builds the model the run will use.
 runtime-%:
@@ -211,6 +225,25 @@ run-rtlsim: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=rtlsim ./$(PROJECT) $(OPTS)
 
+# foldsim: TARGET=hw runs FPGA_BIN_DIR's image (hw/syn/foldsim) on its card
+# (sw/runtime/foldsim/card.mk), TARGET=cpu the Foldsim-CPU build, any other
+# TARGET (avedsim, the default) the same kernel simulated in-process; as in
+# tests/regression/common.mk.
+ifneq ($(filter run-foldsim,$(MAKECMDGOALS)),)
+include $(VORTEX_HOME)/sw/runtime/foldsim/card.mk
+endif
+
+run-foldsim: $(PROJECT) kernel.vxbin
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
+ifeq ($(TARGET), hw)
+ifeq ($(FOLDSIM_CARD_FLOW), aved)
+	$(VORTEX_HOME)/ci/v80_preflight.sh
+endif
+	$(FOLDSIM_RUN_ENV) LD_LIBRARY_PATH=$(FOLDSIM_RUN_LIBS)$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)
+else
+	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)
+endif
+
 run-opae: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/opae DESTDIR=$(VORTEX_RT_LIB)
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json OPAE_DRV_PATHS=$(OPAE_DRV_PATHS) LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=opae ./$(PROJECT) $(OPTS)
@@ -223,6 +256,17 @@ else ifeq ($(TARGET), hw_emu)
 	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XCL_EMULATION_MODE=$(TARGET) XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
 else
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
+endif
+
+# kria: TARGET=hw runs on the Kria board through its kernel driver
+# (/dev/vortex-kria0, or VORTEX_KRIA_DEV); any other TARGET, kriasim, simulates
+# the Kria AFU in-process.
+run-kria: $(PROJECT) kernel.vxbin
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/kria DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,kriasim)
+ifeq ($(TARGET), hw)
+	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
+else
+	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
 endif
 
 # The host binary and the kernel are built straight from their sources, so their

@@ -29,7 +29,8 @@ The directory/file layout of the Vortex codebase is as follows:
     - `rtu`: ray-tracing unit (BVH traversal, intersection)
     - `raster`, `tex`, `om`, `gfx`: graphics fixed-function pipeline
       (rasterizer, texture units, output merger, shared graphics logic)
-    - `afu`: FPGA accelerator functional unit shells (OPAE, XRT)
+    - `display`: display engine (scanout CRTC beside the command processor)
+    - `afu`: FPGA accelerator functional unit shells (OPAE, XRT, AVED, Kria)
     - `interfaces`: SystemVerilog interfaces for inter-module communication
     - `libs`: general-purpose RTL modules (queues, arbiters, crossbars, encoders)
   - `dpi`: DPI models shared by the RTL simulators
@@ -52,7 +53,9 @@ The directory/file layout of the Vortex codebase is as follows:
     - `rtlsim`: driver backend for the RTL simulator
     - `opae`: Intel OPAE FPGA driver (targets: fpga | asesim | opaesim)
     - `xrt`: Xilinx XRT FPGA driver (targets: hw | hw_emu | sw_emu)
+    - `kria`: AMD Kria KV260 driver (targets: kriasim | hw)
     - `gem5`: driver backend for gem5 full-system integration
+  - `driver`: Linux kernel drivers (`kria`: the KV260 AFU driver and its UAPI)
   - `common`: vortex-internal shared layer (on-wire ABI structs, host-side
     hardware models, shared helpers) — never installed
   - `gfx`: graphics fixed-function software emitters
@@ -61,7 +64,9 @@ The directory/file layout of the Vortex codebase is as follows:
   - `rtlsim`: Verilator-based processor RTL simulator
   - `opaesim`: Intel OPAE AFU RTL simulator
   - `xrtsim`: Xilinx XRT AFU RTL simulator
-  - `common`: shared simulator infrastructure (command processor model,
+  - `kriasim`: Kria AFU RTL simulator (shared memory, display port and video sink)
+  - `common`: shared simulator infrastructure (command processor and display
+    engine models, video sink,
     DRAM model, ELF loader, virtual memory)
 - `tests`: test suites
   - `riscv`: RISC-V conformance tests

@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 640" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#44525f"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2e5e82"/>
+    </marker>
+    <marker id="arrp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8e4a7e"/>
+    </marker>
+  </defs>
+  <style>
+    .grp  { fill:#fbfcfd; stroke:#5a7184; stroke-width:1.6; }
+    .in   { fill:#f4faf4; stroke:#3a7d44; stroke-width:1.4; }
+    .unit { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.4; }
+    .out  { fill:#fdf6e3; stroke:#b58900; stroke-width:1.4; }
+    .brd  { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.4; }
+    .t    { fill:#1b2733; font-size:19px; font-weight:bold; }
+    .gt   { fill:#33404c; font-size:14px; font-weight:bold; }
+    .th   { fill:#1b2733; font-size:12.5px; font-weight:bold; }
+    .ts   { fill:#44525f; font-size:11px; }
+    .tt   { fill:#5a6772; font-size:10.5px; font-style:italic; }
+    .w    { stroke:#44525f; stroke-width:1.5; fill:none; marker-end:url(#arr); }
+    .wb   { stroke:#2e5e82; stroke-width:1.6; fill:none; marker-end:url(#arrb); }
+    .wp   { stroke:#8e4a7e; stroke-width:1.6; fill:none; marker-end:url(#arrp); }
+  </style>
+
+  <rect x="0" y="0" width="1600" height="640" fill="#ffffff"/>
+  <text x="24" y="34" class="t">Build and deploy — from CONFIGS to a Kria app on the board</text>
+  <text x="24" y="56" class="tt">Top: hw/syn/xilinx/kria on the workstation. Bottom: what the board loads, and in which order.</text>
+
+  <!-- ===== workstation ===== -->
+  <rect x="24" y="80" width="1552" height="270" rx="7" class="grp"/>
+  <text x="38" y="104" class="gt">Workstation — make PLATFORM=kv260 TARGET=hw PREFIX=&lt;p&gt; CONFIGS="…"</text>
+
+  <rect x="44" y="122" width="230" height="200" rx="5" class="in"/>
+  <text x="56" y="144" class="th">Inputs</text>
+  <text x="56" y="166" class="ts">CONFIGS (the image's GPU)</text>
+  <text x="56" y="184" class="ts">kv260.toml → gen_platform.py:</text>
+  <text x="70" y="200" class="ts">2 banks, 32-bit, no interleave,</text>
+  <text x="70" y="216" class="ts">display, part, board, 200 MHz</text>
+  <text x="56" y="238" class="ts">hw/rtl (+ display, afu/kria)</text>
+  <text x="56" y="256" class="ts">vortex-kria-overlay.dtsi</text>
+  <text x="70" y="272" class="ts">(the driver's AFU node)</text>
+  <text x="56" y="298" class="tt">VX_config.toml defaults</text>
+
+  <rect x="304" y="122" width="260" height="200" rx="5" class="unit"/>
+  <text x="316" y="144" class="th">Sources and IP</text>
+  <text x="316" y="166" class="ts">gen_sources.sh: preprocessed,</text>
+  <text x="330" y="182" class="ts">RAM fold applied</text>
+  <text x="316" y="202" class="ts">afu_mem_ports.sh: the top's</text>
+  <text x="330" y="218" class="ts">memory-port count</text>
+  <text x="316" y="238" class="ts">xilinx_ip_gen.tcl: FP IP</text>
+  <text x="330" y="254" class="ts">(FPU, TCU as configured)</text>
+
+  <rect x="594" y="122" width="310" height="200" rx="5" class="unit"/>
+  <text x="606" y="144" class="th">Block design (kria_platform.tcl)</text>
+  <text x="606" y="166" class="ts">PS8 with the KV260 preset, live video,</text>
+  <text x="620" y="182" class="ts">HPM0, HP0–2, HPC0, pl_ps_irq0</text>
+  <text x="606" y="202" class="ts">vortex_afu as a module reference</text>
+  <text x="620" y="218" class="ts">(plain Verilog top)</text>
+  <text x="606" y="238" class="ts">Clocking Wizard → ap_clk; dp_video_ref_clk</text>
+  <text x="620" y="254" class="ts">→ vid_clk; SmartConnects 512 → 128</text>
+  <text x="606" y="274" class="ts">checks: AxCACHE/AxPROT inferred,</text>
+  <text x="620" y="290" class="ts">MMCM hits KERNEL_FREQ</text>
+
+  <rect x="934" y="122" width="290" height="200" rx="5" class="unit"/>
+  <text x="946" y="144" class="th">Implementation</text>
+  <text x="946" y="166" class="ts">synthesis, pre-opt hook (output-less</text>
+  <text x="960" y="182" class="ts">black boxes), place, route</text>
+  <text x="946" y="202" class="ts">kria_platform.xdc: pixel clock at</text>
+  <text x="960" y="218" class="ts">148.5 MHz, async to ap_clk</text>
+  <text x="946" y="238" class="ts">fails on any negative slack</text>
+  <text x="946" y="258" class="ts">reports: utilization, timing, CDC,</text>
+  <text x="960" y="274" class="ts">clocks, address map</text>
+  <text x="946" y="298" class="tt">≈70 min per image on a 24-core workstation</text>
+
+  <rect x="1254" y="122" width="302" height="200" rx="5" class="out"/>
+  <text x="1266" y="144" class="th">Package (package_app.sh)</text>
+  <text x="1266" y="166" class="ts">bootgen → vortex_afu.bit.bin</text>
+  <text x="1266" y="184" class="ts">sdtgen + lopper → PL overlay; the AFU</text>
+  <text x="1280" y="200" class="ts">node from the driver's fragment,</text>
+  <text x="1280" y="216" class="ts">checked against the address map</text>
+  <text x="1266" y="236" class="ts">dtc -@ → vortex_afu.dtbo</text>
+  <text x="1266" y="254" class="ts">shell.json (flat shell, one slot)</text>
+  <text x="1266" y="280" class="th">&lt;p&gt;_kv260_hw/bin/</text>
+  <text x="1266" y="298" class="ts">+ vortex_afu.xsa, .bit, reports</text>
+
+  <path d="M274,222 L302,222" class="wb"/>
+  <path d="M564,222 L592,222" class="wb"/>
+  <path d="M904,222 L932,222" class="wb"/>
+  <path d="M1224,222 L1252,222" class="wb"/>
+
+  <!-- ===== board ===== -->
+  <rect x="24" y="370" width="1552" height="250" rx="7" class="grp"/>
+  <text x="38" y="394" class="gt">KV260 — Kria Ubuntu 24.04</text>
+
+  <rect x="44" y="412" width="280" height="186" rx="5" class="brd"/>
+  <text x="56" y="434" class="th">0  Boot (once)</text>
+  <text x="56" y="456" class="ts">boot device tree: &amp;smmu okay,</text>
+  <text x="70" y="472" class="ts">#iommu-cells = 2</text>
+  <text x="56" y="492" class="ts">&amp;zynqmp_dpsub: live input port</text>
+  <text x="70" y="508" class="ts">and its clock</text>
+  <text x="56" y="528" class="ts">udev rule for /dev/vortex-kria*</text>
+
+  <rect x="354" y="412" width="260" height="186" rx="5" class="brd"/>
+  <text x="366" y="434" class="th">1  insmod arm_smmu.ko</text>
+  <text x="366" y="456" class="ts">the SMMUv2 driver the kernel lacks,</text>
+  <text x="380" y="472" class="ts">built from its own source package</text>
+  <text x="366" y="492" class="ts">disable_bypass=0: other PS masters</text>
+  <text x="380" y="508" class="ts">keep bypassing</text>
+  <text x="366" y="530" class="tt">before the overlay, or the AFU</text>
+  <text x="366" y="546" class="tt">node gets no translation</text>
+
+  <rect x="644" y="412" width="290" height="186" rx="5" class="brd"/>
+  <text x="656" y="434" class="th">2  xmutil loadapp vortex</text>
+  <text x="656" y="456" class="ts">/lib/firmware/xilinx/vortex/:</text>
+  <text x="670" y="472" class="ts">.bit.bin, .dtbo, shell.json</text>
+  <text x="656" y="492" class="ts">FPGA manager programs the PL;</text>
+  <text x="656" y="510" class="ts">the overlay creates the AFU device</text>
+  <text x="670" y="526" class="ts">behind the SMMU</text>
+  <text x="656" y="550" class="tt">psu_init is not run: PS port QoS</text>
+  <text x="656" y="566" class="tt">is the driver's job</text>
+
+  <rect x="964" y="412" width="290" height="186" rx="5" class="brd"/>
+  <text x="976" y="434" class="th">3  insmod vortex-kria.ko</text>
+  <text x="976" y="456" class="ts">IOMMU domain, /dev/vortex-kria0</text>
+  <text x="976" y="476" class="ts">HP2 AFI QoS from vortex,afi-qos</text>
+  <text x="976" y="496" class="ts">KMS: CRTC + plane of the xlnx DRM</text>
+  <text x="990" y="512" class="ts">pipeline; dpsub is encoder/connector</text>
+  <text x="976" y="532" class="ts">fbdev brings the DP link up at the</text>
+  <text x="990" y="548" class="ts">monitor's preferred mode</text>
+
+  <rect x="1284" y="412" width="272" height="186" rx="5" class="out"/>
+  <text x="1296" y="434" class="th">4  Run</text>
+  <text x="1296" y="456" class="ts">VORTEX_DRIVER=kria</text>
+  <text x="1296" y="476" class="ts">LD_LIBRARY_PATH → libvortex.so,</text>
+  <text x="1310" y="492" class="ts">libvortex-kria.so (aarch64)</text>
+  <text x="1296" y="512" class="ts">./sgemm_tcu-aarch64</text>
+  <text x="1296" y="530" class="ts">./gfx_draw3d-aarch64 -w W -h H -d</text>
+  <text x="1296" y="554" class="tt">kernel.vxbin built with the image's</text>
+  <text x="1296" y="570" class="tt">CONFIGS beside each program</text>
+
+  <path d="M324,505 L352,505" class="wp"/>
+  <path d="M614,505 L642,505" class="wp"/>
+  <path d="M934,505 L962,505" class="wp"/>
+  <path d="M1254,505 L1282,505" class="wp"/>
+  <path d="M1405,322 L1405,346 L790,346 L790,410" class="w"/>
+  <text x="800" y="362" class="ts">copy bin/ to the board</text>
+</svg>

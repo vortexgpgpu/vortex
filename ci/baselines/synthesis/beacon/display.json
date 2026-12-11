@@ -1,0 +1,50 @@
+{
+  "display": {
+    "clock_mhz": 300,
+    "config_hash": "de4ef753169c1701",
+    "configs": "",
+    "dut": "display",
+    "result": {
+      "bram": 7.5,
+      "build_time_s": 5,
+      "deep_endpoints": 0,
+      "deepest_paths": [
+        "10  cycle_r[0] -> cycle_r.d[56]",
+        "10  cycle_r[0] -> cycle_r.d[57]",
+        "10  cycle_r[0] -> cycle_r.d[58]",
+        "10  cycle_r[0] -> cycle_r.d[59]",
+        "10  cycle_r[0] -> cycle_r.d[60]",
+        "10  cycle_r[0] -> cycle_r.d[61]",
+        "10  cycle_r[0] -> cycle_r.d[62]",
+        "10  cycle_r[0] -> cycle_r.d[63]",
+        "9  display/words_left_r[0] -> display/burst_len_r.d[0]",
+        "9  display/words_left_r[0] -> display/burst_len_r.d[1]"
+      ],
+      "dsp": 0,
+      "endpoints": 3777,
+      "env": {
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 32
+      },
+      "ff": 2411,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 2038,
+      "lutram": 0,
+      "max_levels": 10,
+      "pred_fmax_mhz": 312.7,
+      "risk_endpoints": 0,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "<top>": 10,
+        "display": 9
+      },
+      "uram": 0,
+      "watch_endpoints": 71,
+      "watch_levels": 8
+    }
+  }
+}

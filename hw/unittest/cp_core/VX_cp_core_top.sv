@@ -238,8 +238,12 @@ module VX_cp_core_top
     .dbg_host_r_counts (32'd0),
     .axi_dev   (axi_dev_if),
     .gpu_if    (gpu_if_inst),
-    .irq       (irq)
+    .irq       (irq),
+    .cycle     (cp_cycle)
   );
+
+  wire [63:0] cp_cycle;
+  `UNUSED_VAR (cp_cycle)
 
   // Debug taps — read q_state from the inner regfile hierarchically.
   // Cross-module references resolve at elaboration time.

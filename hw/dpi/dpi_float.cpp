@@ -283,6 +283,9 @@ void dpi_f2f(bool enable, int dst_fmt, int src_fmt, int64_t a, const svBitVecVal
     case 7: // nvfp4
       *result = nan_box(rv_e2m1tof_s(check_boxing4(a, 0xFF), *frm, fflags));
       break;
+    case 8: // lns8 block scale
+      *result = nan_box(rv_lns8tof_s(check_boxing8(a, 0x00), *frm, fflags));
+      break;
     default:
       std::abort();
     }

@@ -1014,16 +1014,27 @@ tests:
   via: blackbox
   drivers: [simx, rtlsim]
   app: tex_desc_csr
-  xlen: [32]
+  xlen: [32, 64]
   configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1"
   touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, hw/rtl/core/VX_csr_unit.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
-- id: tex_desc_csr-w48b4
+  est_s: 300
+# Without the format extension the tcache word is 4 bytes: a fill reads 25.
+- id: tex_desc_csr-fmt_off
   via: blackbox
   drivers: [simx, rtlsim]
   app: tex_desc_csr
   xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1"
+  touches: [hw/rtl/tex/, sim/simx/tex/, tests/regression/tex_desc_csr]
+  est_s: 300
+- id: tex_desc_csr-w48b4
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: tex_desc_csr
+  xlen: [32, 64]
   configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
   touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
+  est_s: 300
 - id: ctl_tex_desc_csr-badwidx
   via: blackbox
   drivers: [rtlsim]
@@ -1032,6 +1043,7 @@ tests:
   configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_DBG_TEX_DESC_BAD_WIDX"
   touches: [hw/rtl/core/VX_sfu_block.sv, tests/regression/tex_desc_csr]
   expect_fail: true
+  est_s: 300
 - id: ctl_tex_desc_csr-late-latch
   via: blackbox
   drivers: [simx, rtlsim]
@@ -1040,3 +1052,4 @@ tests:
   configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_DBG_TEX_DESC_LATE_LATCH"
   touches: [hw/rtl/tex/VX_tex_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
   expect_fail: true
+  est_s: 300

@@ -272,15 +272,23 @@ def _perf_checks(case, xlen, instrs, cycles, update, v):
     if not ref:
         v.fail("perf baseline", "none at xlen {}; measured {}".format(xlen, measured))
         return
+    ratio = cycles / float(ref["cycles"])
+    unmoved = instrs == ref["instrs"] and abs(ratio - 1) <= pb.TOLERANCE
+    # A configuration change fails only when the run moved: with the same
+    # instructions and cycles within tolerance, it had no effect on this case.
     stale = base.get("config_hash") != pb.config_hash(case)
-    v.check("perf config", not stale,
-            "the run's configuration changed since the baseline was recorded"
-            if stale else "matches the baseline")
+    if not stale:
+        detail = "matches the baseline"
+    elif unmoved:
+        detail = "changed since the baseline was recorded, with no effect on this run"
+    else:
+        detail = ("changed since the baseline was recorded: re-record the baseline "
+                  "if the change is intended")
+    v.check("perf config", not stale or unmoved, detail)
     v.check("perf instrs", instrs == ref["instrs"],
             "{} (baseline {}){}".format(instrs, ref["instrs"],
                                         "" if instrs == ref["instrs"]
                                         else ": the workload changed"))
-    ratio = cycles / float(ref["cycles"])
     print("PERF: {}: cycles={} baseline={} ratio={:.3f} (tolerance +/-{:.0%})".format(
         case.id, cycles, ref["cycles"], ratio, pb.TOLERANCE))
     if ratio > 1 + pb.TOLERANCE:

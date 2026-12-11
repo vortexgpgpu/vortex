@@ -46,6 +46,7 @@ $(DUTS):
 	$(MAKE) -C .. $(TARGET) PREFIX=$(or $(PREFIX),$@) \
 	  TOP_LEVEL_ENTITY=$($@_TOP) \
 	  EXTRA_INCLUDE="$($@_INC)" \
+	  EXTRA_CLOCKS="$($@_CLOCKS)" \
 	  EXTRA_CONFIGS="$(call last_defines,$($@_CFG) $(CONFIGS))"
 
 list:

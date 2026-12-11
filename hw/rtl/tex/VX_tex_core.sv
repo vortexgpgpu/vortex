@@ -34,10 +34,8 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
 
     VX_dcr_bus_if.slave     dcr_bus_if,
 
-`ifdef EXT_TEX_DESC_ENABLE
-    // the tcache flush (level-held): empties the descriptor slots
+    // the tcache flush (level-held): empties the descriptor rows
     input wire              desc_flush,
-`endif
 
     VX_tex_bus_if.slave     tex_bus_if
 );
@@ -80,62 +78,22 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     localparam INFO_S_W = INFO_W - PAIR_W;
     localparam WIDE_W = 2 * PAIR_W;
 
-    // DCRs
+    // Texture state: every head resolves its row in VX_tex_desc (one compare
+    // cycle, or a fill or refresh first), then enters with the row's state.
+    // VX_tex_dcr only shadows the DCR writes for the stage rows' refresh.
 
     wire [NUM_LANES-1:0][1:0][TEX_LOD_BITS-1:0]     sel_miplevel, pipe_miplevel;
-    wire [NUM_LANES-1:0][TEX_LOD_BITS-1:0]          sel_mipbase;
     wire [NUM_LANES-1:0][1:0][`TEX_MIPOFF_BITS-1:0] sel_mipoff, pipe_mipoff;
-    tex_dcrs_t tex_dcrs, dcr_dcrs;
-`ifndef ASIC
-    // On FPGA the mip offsets come from VX_tex_dcr's table copies.
-    `UNUSED_VAR (tex_dcrs.mipoff)
-    wire [NUM_LANES-1:0][1:0][`TEX_MIPOFF_BITS-1:0] dcr_mipoff;
-`endif
-
-    VX_tex_dcr #(
-        .INSTANCE_ID (`SFORMATF(("%s-dcr", INSTANCE_ID))),
-        .NUM_STAGES  (`VX_TEX_STAGE_COUNT),
-        .NUM_LANES   (NUM_LANES)
-    ) tex_dcr (
-        .clk        (clk),
-        .reset      (reset),
-        .dcr_bus_if (dcr_bus_if),
-        .stage      (tex_bus_if.req_data.stage),
-        .tex_dcrs   (dcr_dcrs),
-        .mip_level  (sel_mipbase),
-    `ifdef ASIC
-        `UNUSED_PIN (mip_off)
-    `else
-        .mip_off    (dcr_mipoff)
-    `endif
-    );
-
-    // Descriptor mode: a head naming a descriptor resolves in VX_tex_desc (one
-    // compare cycle, or a fill), then enters with its slot's stage state in
-    // place of a DCR stage's; a DCR-stage head enters as before.
-`ifdef EXT_TEX_DESC_ENABLE
+    tex_state_t tex_dcrs;
     wire req_desc = tex_bus_if.req_data.desc;
-    wire desc_resolved;
-    tex_desc_slot_t desc_state;
+    wire d_ok;
+`ifndef ASIC
     wire [NUM_LANES-1:0][1:0][`TEX_MIPOFF_BITS-1:0] desc_mipoff;
-    // a descriptor head waits until it is resolved
-    wire d_ok = ~req_desc || desc_resolved;
-    assign tex_dcrs = req_desc ? tex_desc_slot_dcrs(desc_state) : dcr_dcrs;
-`ifndef ASIC
-    assign sel_mipoff = req_desc ? desc_mipoff : dcr_mipoff;
-`else
-    `UNUSED_VAR (desc_mipoff)
+    assign sel_mipoff = desc_mipoff;
 `endif
-`else
-    // read only by the TEX_FMT layer select
-    wire req_desc = 1'b0;
-    `UNUSED_VAR (req_desc)
-    wire d_ok = 1'b1;
-    assign tex_dcrs = dcr_dcrs;
-`ifndef ASIC
-    assign sel_mipoff = dcr_mipoff;
-`endif
-`endif
+    // each lane's lod operand as the select stage reads it (VX_tex_desc forms
+    // the same levels in its compare cycle)
+    wire [NUM_LANES-1:0][TEX_ARG_BITS-1:0] sel_arg;
 
     // Texture stage select
 
@@ -198,6 +156,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         `UNUSED_VAR (cu[`VX_TEX_CMP_U_LAYER_SHIFT-1:0])
         `UNUSED_VAR (cv[`VX_TEX_CMP_V_LEVEL_SHIFT-1:0])
         wire [TEX_ARG_BITS-1:0] arg = req_cmp ? arg_cmp : tex_bus_if.req_data.lod[i];
+        assign sel_arg[i] = arg;
         // A gather reads the bilinear footprint of one level, whatever the filter.
         wire gather = arg[`VX_TEX_ARG_GATHER];
         assign sel_gather[i] = {gather, arg[`VX_TEX_ARG_GATHER_COMP +: 2]};
@@ -232,8 +191,9 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
                             : W_ADDR_BITS'(layer * W_ADDR_BITS'(tex_dcrs.layer_stride));
         assign sel_layer[i] = tex_dcrs.layout.canonical ? layer : '0;
     `else
-        assign sel_lmul[i]  = layer;
-        assign sel_loff0[i] = W_ADDR_BITS'(layer * W_ADDR_BITS'(tex_dcrs.layer_stride));
+        assign sel_lmul[i]  = req_desc ? `VX_TEX_ARG_LAYER_BITS'(1) : layer;
+        assign sel_loff0[i] = req_desc ? W_ADDR_BITS'(tex_dcrs.layer_stride[5:0])
+                            : W_ADDR_BITS'(layer * W_ADDR_BITS'(tex_dcrs.layer_stride));
     `endif
         `UNUSED_VAR (arg[`VX_TEX_ARG_LANE_FILTER-1:`VX_TEX_ARG_GATHER+1])
     `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
@@ -253,20 +213,6 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         // increment is as wide as the table index, so left alone it would wrap
         // to entry zero and blend the smallest level with the largest.
         wire at_top = (level_lo == TEX_LOD_BITS'(`VX_TEX_LOD_MAX));
-    `ifdef EXT_TEX_DESC_ENABLE
-        // the DCR mip table is addressed from the DCR stage alone, as without
-        // descriptor mode (a descriptor head's offsets come from VX_tex_desc,
-        // read a cycle earlier), so its path gains no select
-        wire [TEX_FILTER_BITS-1:0] dcr_lane_filter = gather ? TEX_FILTER_BITS'(`VX_TEX_FILTER_BILINEAR)
-                             : arg[`VX_TEX_ARG_LANE_FILTER]
-                             ? {arg[`VX_TEX_ARG_MIP_LINEAR], arg[`VX_TEX_ARG_BILINEAR]}
-                             : dcr_dcrs.filter;
-        wire dcr_mip_linear = dcr_lane_filter[TEX_FILTER_BITS-1] & ~req_cmp;
-        assign sel_mipbase[i] = dcr_mip_linear ? arg[`VX_TEX_LOD_FRAC_BITS +: TEX_LOD_BITS]
-                                               : arg[TEX_LOD_BITS-1:0];
-    `else
-        assign sel_mipbase[i] = level_lo;
-    `endif
         assign sel_miplevel[i][0] = level_lo;
         assign sel_miplevel[i][1] = at_top ? level_lo : (level_lo + TEX_LOD_BITS'(1));
     `ifdef ASIC
@@ -578,46 +524,88 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
 `endif
     wire mem_rsp_ready;
 
-    // VX_tex_mem's tcache port; under descriptor mode the D stage's fill word
-    // reads share cache_bus_if[0] with it, ahead of it, and the top bit of the
+    // VX_tex_mem's tcache port; the D stage's descriptor fill word reads share
+    // cache_bus_if[0] with it, ahead of it, and the top bit of the
     // tag id routes a response to the fill
     VX_mem_bus_if #(
         .DATA_SIZE (TCACHE_WORD_SIZE),
         .TAG_WIDTH (TEX_MEM_CACHE_TAG_WIDTH)
     ) tmem_bus_if[TCACHE_NUM_REQS]();
 
-`ifdef EXT_TEX_DESC_ENABLE
     `STATIC_ASSERT (TCACHE_NUM_REQS == 1, ("descriptor fills use the one tcache port"))
-    `STATIC_ASSERT (TEX_MEM_ID_BITS >= 3, ("a fill tag carries its 3-bit word index"))
     wire fill_req_valid, fill_req_ready, fill_rsp_valid;
     wire [TCACHE_ADDR_WIDTH-1:0] fill_req_addr;
-    wire [2:0] fill_req_k;
+    wire [TEX_DESC_FILL_K_BITS-1:0] fill_req_k;
 
+    wire dcr_wr_valid;
+    wire [TEX_STAGE_BITS-1:0] dcr_wr_stage, ref_stage;
+    tex_state_t ref_state;
+`ifndef ASIC
+    wire [1:0] ref_k;
+    wire [3:0][`TEX_MIPOFF_BITS-1:0] ref_mipoff;
+`endif
+
+    VX_tex_dcr #(
+        .INSTANCE_ID (`SFORMATF(("%s-dcr", INSTANCE_ID))),
+        .NUM_STAGES  (`VX_TEX_STAGE_COUNT)
+    ) tex_dcr (
+        .clk        (clk),
+        .reset      (reset),
+        .dcr_bus_if (dcr_bus_if),
+        .wr_valid   (dcr_wr_valid),
+        .wr_stage   (dcr_wr_stage),
+        .rd_stage   (ref_stage),
+    `ifndef ASIC
+        .rd_k       (ref_k),
+        .rd_mipoff  (ref_mipoff),
+    `endif
+        .rd_state   (ref_state)
+    );
+
+    wire desc_resolved;
     VX_tex_desc #(
         .INSTANCE_ID (`SFORMATF(("%s-desc", INSTANCE_ID))),
         .NUM_LANES   (NUM_LANES),
-        .SLOTS       (`TEX_DESC_SLOTS)
+        .SLOTS       (`TEX_DESC_SLOTS),
+        .STAGES      (`VX_TEX_STAGE_COUNT)
     ) tex_desc (
         .clk            (clk),
         .reset          (reset),
         .flush          (desc_flush),
-        .head_valid     (tex_bus_if.req_valid && req_desc),
+        .head_valid     (tex_bus_if.req_valid),
+        .head_desc      (req_desc),
+        .head_stage     (tex_bus_if.req_data.stage),
         .head_handle    (tex_bus_if.req_data.handle),
-        .head_lod       (tex_bus_if.req_data.lod),
-        .head_fire      (tex_bus_if.req_valid && tex_bus_if.req_ready && req_desc),
+        .head_arg       (sel_arg),
+        .head_cmp       (req_cmp),
+        .head_fire      (tex_bus_if.req_valid && tex_bus_if.req_ready),
         .resolved       (desc_resolved),
         `UNUSED_PIN (slot),
-        .slot_state     (desc_state),
+        .slot_state     (tex_dcrs),
+    `ifdef ASIC
+        `UNUSED_PIN (mip_off),
+    `else
         .mip_off        (desc_mipoff),
+    `endif
         `UNUSED_PIN (fin),
+        .dcr_wr_valid   (dcr_wr_valid),
+        .dcr_wr_stage   (dcr_wr_stage),
+        .ref_stage      (ref_stage),
+        .ref_state      (ref_state),
+    `ifndef ASIC
+        .ref_k          (ref_k),
+        .ref_mipoff     (ref_mipoff),
+    `endif
         .fill_req_valid (fill_req_valid),
         .fill_req_addr  (fill_req_addr),
         .fill_req_k     (fill_req_k),
         .fill_req_ready (fill_req_ready),
         .fill_rsp_valid (fill_rsp_valid),
-        .fill_rsp_k     (cache_bus_if[0].rsp_data.tag.value[2:0]),
+        .fill_rsp_k     (cache_bus_if[0].rsp_data.tag.value[TEX_DESC_FILL_K_BITS-1:0]),
         .fill_rsp_data  (cache_bus_if[0].rsp_data.data)
     );
+    // a head waits until its row is resolved
+    assign d_ok = desc_resolved;
 
     // request: the fill word first (a registered output, so VX_tex_mem's
     // ready is one AND on an early signal). A texel request the port has
@@ -639,8 +627,8 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     assign cache_bus_if[0].req_data.byteen = sel_fill ? '1 : tmem_bus_if[0].req_data.byteen;
     assign cache_bus_if[0].req_data.attr   = sel_fill ? '0 : tmem_bus_if[0].req_data.attr;
     assign cache_bus_if[0].req_data.tag.uuid  = sel_fill ? '0 : tmem_bus_if[0].req_data.tag.uuid;
-    assign cache_bus_if[0].req_data.tag.value = sel_fill ? {1'b1, TEX_MEM_ID_BITS'(fill_req_k)}
-                                                         : {1'b0, tmem_bus_if[0].req_data.tag.value};
+    assign cache_bus_if[0].req_data.tag.value = sel_fill ? {1'b1, (TCACHE_TAG_ID_BITS-1)'(fill_req_k)}
+                                                         : {1'b0, (TCACHE_TAG_ID_BITS-1)'(tmem_bus_if[0].req_data.tag.value)};
     assign tmem_bus_if[0].req_ready = cache_bus_if[0].req_ready && ~sel_fill;
     assign fill_req_ready = cache_bus_if[0].req_ready && sel_fill;
 
@@ -652,14 +640,6 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     assign tmem_bus_if[0].rsp_data.tag.uuid  = cache_bus_if[0].rsp_data.tag.uuid;
     assign tmem_bus_if[0].rsp_data.tag.value = cache_bus_if[0].rsp_data.tag.value[TEX_MEM_ID_BITS-1:0];
     assign cache_bus_if[0].rsp_ready = rsp_fill || tmem_bus_if[0].rsp_ready;
-`else
-    for (genvar i = 0; i < TCACHE_NUM_REQS; ++i) begin : g_tmem_bus
-        VX_mem_bus_connect tmem_bus_connect (
-            .bus_in_if  (tmem_bus_if[i]),
-            .bus_out_if (cache_bus_if[i])
-        );
-    end
-`endif
 
     VX_tex_mem #(
         .INSTANCE_ID (`SFORMATF(("%s-mem", INSTANCE_ID))),
@@ -883,7 +863,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
             tex_bus_rsp_tag,
             tex_bus_rsp_uuid,
             tex_dcrs.baseaddr,
-            tex_dcrs.mipoff[0],
+            sel_mipoff[0][0],
             tex_dcrs.dims[0],
             tex_dcrs.dims[1]
         },

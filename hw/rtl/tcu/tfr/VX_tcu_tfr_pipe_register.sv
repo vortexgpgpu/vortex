@@ -58,8 +58,21 @@ module VX_tcu_tfr_pipe_register #(
             .data_in  (shared_data_in),
             .data_out (shared_data_out)
         );
-        // Per-Lane Registers
+        // Per-Lane Registers: a masked lane holds its register and reads zero,
+        // so it adds nothing rather than an earlier operand it kept.
+        wire [NUM_LANES-1:0] lane_mask_r;
+        VX_pipe_register #(
+            .DATAW (NUM_LANES),
+            .DEPTH (DEPTH)
+        ) pipe_mask (
+            .clk      (clk),
+            .reset    (reset),
+            .enable   (enable),
+            .data_in  (lane_mask),
+            .data_out (lane_mask_r)
+        );
         for (genvar i = 0; i < NUM_LANES; i++) begin : g_lanes
+            wire [LANE_DATAW-1:0] lane_r;
             VX_pipe_register #(
                 .DATAW (LANE_DATAW),
                 .DEPTH (DEPTH)
@@ -68,8 +81,9 @@ module VX_tcu_tfr_pipe_register #(
                 .reset    (reset),
                 .enable   (enable & lane_mask[i]),
                 .data_in  (lane_data_in[i*LANE_DATAW +: LANE_DATAW]),
-                .data_out (lane_data_out[i*LANE_DATAW +: LANE_DATAW])
+                .data_out (lane_r)
             );
+            assign lane_data_out[i*LANE_DATAW +: LANE_DATAW] = lane_r & {LANE_DATAW{lane_mask_r[i]}};
         end
     end
 

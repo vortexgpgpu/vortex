@@ -101,6 +101,13 @@ module VX_tcu_dsm import VX_tcu_pkg::*; #(
                     end
                 end
             `endif
+            `ifdef VX_CFG_TCU_LNSF4_ENABLE
+                TCU_LNSF4_ID: begin
+                    for (int e = 0; e < 8; ++e) begin
+                        vld_mask_k[e] = a_i4_nz[e] && b_i4_nz[e];
+                    end
+                end
+            `endif
             `endif
             `endif
             `endif

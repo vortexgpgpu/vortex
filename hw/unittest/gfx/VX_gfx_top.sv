@@ -95,10 +95,8 @@ module VX_gfx_top import VX_gpu_pkg::*
     input  wire [NC-1:0][1:0][SFU_LANES-1:0][31:0]          tex_req_coords,
     input  wire [NC-1:0][SFU_LANES-1:0][TEX_ARG_BITS-1:0]  tex_req_lod,
     input  wire [NC-1:0][TEX_STAGE_BITS-1:0]                tex_req_stage,
-`ifdef EXT_TEX_DESC_ENABLE
     input  wire [NC-1:0]                                    tex_req_desc,
-    input  wire [NC-1:0][31:0]                              tex_req_handle,
-`endif
+    input  wire [NC-1:0][TEX_HANDLE_BITS-1:0]               tex_req_handle,
     input  wire [NC-1:0][TEX_REQ_TAG_WIDTH-1:0]             tex_req_tag,
     output wire [NC-1:0]                                    tex_req_ready,
 
@@ -293,10 +291,8 @@ module VX_gfx_top import VX_gpu_pkg::*
         assign per_core_tex_bus_if[c].req_data.lod    = tex_req_lod[c];
         assign per_core_tex_bus_if[c].req_data.cmp    = 1'b0;
         assign per_core_tex_bus_if[c].req_data.stage  = tex_req_stage[c];
-    `ifdef EXT_TEX_DESC_ENABLE
         assign per_core_tex_bus_if[c].req_data.desc   = tex_req_desc[c];
         assign per_core_tex_bus_if[c].req_data.handle = tex_req_handle[c];
-    `endif
         assign per_core_tex_bus_if[c].req_data.tag    = tex_req_tag[c];
         assign tex_req_ready[c]  = per_core_tex_bus_if[c].req_ready;
         assign tex_rsp_valid[c]  = per_core_tex_bus_if[c].rsp_valid;
@@ -345,9 +341,7 @@ module VX_gfx_top import VX_gpu_pkg::*
             .clk          (clk),
             .reset        (reset),
             .dcr_bus_if   (tex_dcr_bus_if),
-        `ifdef EXT_TEX_DESC_ENABLE
             .desc_flush   (flush_req),
-        `endif
             .tex_bus_if   (tex_bus_if[i]),
             .cache_bus_if (tcache_bus_if[i * TCACHE_NUM_REQS +: TCACHE_NUM_REQS])
         );

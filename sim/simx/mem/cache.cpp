@@ -2766,13 +2766,18 @@ public:
   // the request later this cycle.
   bool any_held() const { return held_; }
 
-  // No cacheable request is left between the ports and the banks.
-  bool drained() const {
+  // No cacheable request is left in the port request stage.
+  bool stage_drained() const {
     for (auto &stage : stage_) {
       if (stage.size() != 0) {
         return false;
       }
     }
+    return true;
+  }
+
+  // No cacheable request is left in the bank arbiters or on its way to a bank.
+  bool xbar_drained() const {
     for (auto &level : tree_stage_) {
       for (auto &stage : level) {
         if (stage.size() != 0) {
@@ -3868,23 +3873,32 @@ public:
       if (!port_arb_->any_token()) {
         break;
       }
-      // a request stage or tree can hold requests apart from their port order,
-      // and a bank's skid register one its port already released, so all drain
-      // first; without any the tokens are served at once. The stage also holds
-      // what the ports admitted in the cycle a registered hold leaves open.
-      if (port_arb_->has_stage() || port_arb_->has_tree() || port_arb_->any_held()) {
+      // A request stage holds what the ports admitted in the cycle a
+      // registered hold leaves open, so it drains first. A request tree can
+      // hold requests apart from their port order, and a bank's skid register
+      // one its port already released, so with either the arbiters and the
+      // banks' inputs drain too. A single-level arbiter's output buffer keeps
+      // port order, so it is not waited for. Without any the tokens are
+      // served at once.
+      drain_xbar_ = port_arb_->has_tree() || port_arb_->any_held();
+      if (port_arb_->has_stage() || drain_xbar_) {
         flush_state_ = FlushState::Drain;
         break;
       }
       this->flush_serve();
       break;
     case FlushState::Drain: {
-      if (!port_arb_->drained()) {
+      if (!port_arb_->stage_drained()) {
         break;
       }
-      for (auto &bank : banks_) {
-        if (bank->core_req_in.size() != 0) {
-          return;
+      if (drain_xbar_) {
+        if (!port_arb_->xbar_drained()) {
+          break;
+        }
+        for (auto &bank : banks_) {
+          if (bank->core_req_in.size() != 0) {
+            return;
+          }
         }
       }
       this->flush_serve();
@@ -4128,6 +4142,7 @@ private:
   bool fwd_go_ = false;   // nothing is left ahead of the forwarded tokens
   uint32_t fwd_op_ = 0;   // the forwarded tokens' operation
   bool walk_skip_ = false;  // the banks only quiesce: no walk is owed
+  bool drain_xbar_ = false; // the drain also waits for the arbiters and banks' inputs
   // The cache's own ports into its network.
   SimPortInArray<MemRsp>  nc_rsp_in_;     // [mem port] bypass responses
   SimPortOutArray<MemReq> nc_bypass_out_; // [mem port] bypass requests

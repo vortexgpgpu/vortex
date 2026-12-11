@@ -2128,9 +2128,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 ///////////////////////////////////////////////////////////////////////////////
 
 `ifdef PERF_ENABLE
-    assign perf_read_miss  = do_read_st1 && ~st1.lk.is_hit && ~lz_st1.is_park;
-    assign perf_write_miss = do_write_st1 && ~st1.lk.is_hit;
-    assign perf_evictions  = do_writeback_stc;
+    // st1 and stC hold their request through a pipe_stall: count it once, as it advances
+    assign perf_read_miss  = do_read_st1 && ~st1.lk.is_hit && ~lz_st1.is_park && ~pipe_stall;
+    assign perf_write_miss = do_write_st1 && ~st1.lk.is_hit && ~pipe_stall;
+    assign perf_evictions  = do_writeback_stc && ~pipe_stall;
     assign perf_mshr_stall = mshr_alm_full;
 `endif
 

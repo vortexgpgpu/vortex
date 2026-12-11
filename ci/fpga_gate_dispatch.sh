@@ -45,7 +45,10 @@ LAST=$(cat "$STATE" 2>/dev/null || true)
 
 # A missing or unknown last commit has no diff to read, so it gates.
 if [ -n "$LAST" ] && git -C "$CLONE" cat-file -e "${LAST}^{commit}" 2>/dev/null; then
-    if ! git -C "$CLONE" diff --name-only "$LAST" "$TIP" | grep -qE "$INPUTS"; then
+    # The diff is read whole before matching: grep -q would exit at the first
+    # match, and under pipefail git's broken pipe would read as no match.
+    changed=$(git -C "$CLONE" diff --name-only "$LAST" "$TIP")
+    if ! grep -qE "$INPUTS" <<< "$changed"; then
         log "no synthesis input changed since $LAST; nothing dispatched"
         exit 0
     fi

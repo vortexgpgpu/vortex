@@ -339,9 +339,12 @@ class Xilinx(Tool):
     gate = "fpga_gate"
     flow = "hw/syn/xilinx/dut"
 
+    # aux_wns_ns: the worst slack of the DUT's other clocks (catalog
+    # <dut>_CLOCKS), absent without them.
     metrics = ("fmax_mhz", "wns_ns", "lut", "lutram", "ff", "bram", "uram",
-               "dsp", "build_time_s")
-    # Fmax is held to the build's clock target (gate()'s BELOW TARGET check).
+               "dsp", "aux_wns_ns", "build_time_s")
+    # Fmax is held to the build's clock target (gate()'s BELOW TARGET check),
+    # and the other clocks to their fixed periods (AUX CLOCK).
     gated = ("lut",)
     area = "lut"
     budget_key = "lut_budget"
@@ -457,7 +460,8 @@ class Yosys(Tool):
     top_var = "_TOP"
 
     metrics = ("fmax_mhz", "wns_ns", "tns_ns", "cell_area_um2", "seq_area_um2",
-               "sram_area_um2", "cell_count", "power_mw", "build_time_s")
+               "sram_area_um2", "cell_count", "power_mw", "aux_wns_ns",
+               "build_time_s")
     # Fmax is held to the build's clock target (gate()'s BELOW TARGET check),
     # not to its baseline. ABC maps against that target (-D) and spends any
     # slack beyond it recovering area, so above the target Fmax moves with
@@ -1211,8 +1215,16 @@ def save_baselines(root, tool, results, env, override=None):
 # ---------------------------------------------------------------------------
 
 def prepare_build_tree(root, build_dir, xlen):
-    """Configure the gate's own out-of-tree build if it is not there yet."""
+    """Configure the gate's own out-of-tree build, or refresh an existing one.
+
+    An existing tree is re-configured with its own config.mk settings, so a
+    VX_config.toml edit regenerates the headers instead of leaving them stale.
+    """
     if os.path.exists(os.path.join(build_dir, "config.mk")):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("TOOLDIR", "XLEN", "OSVERSION", "PREFIX", "PROFILE")}
+        subprocess.run([os.path.join(root, "configure")], cwd=build_dir,
+                       env=env, check=True, stdout=subprocess.DEVNULL)
         return
     tooldir = toolchain_dir()
     os.makedirs(build_dir, exist_ok=True)
@@ -1710,6 +1722,13 @@ def gate(result, env, args, gated, tool):
             reasons.append("fmax_mhz: %.1f MHz vs %g MHz target (%.1f%% below, "
                            "tolerance %.0f%%) -- BELOW TARGET"
                            % (fmax, target, 100 * shortfall, 100 * tol))
+
+    # A DUT's other clocks run at the fixed frequency of the interface they
+    # drive (a pixel clock), not at a target Fmax: any negative slack fails.
+    aux = result["metrics"].get("aux_wns_ns")
+    if aux is not None and aux < 0:
+        reasons.append("aux_wns_ns: %.3f ns -- a clock of the DUT's <dut>_CLOCKS "
+                       "misses its fixed period, AUX CLOCK" % aux)
 
     if not reasons:
         return ("XPASS", ["known issue no longer reproduces -- clear "

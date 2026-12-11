@@ -1,0 +1,29 @@
+# AMD Kria KV260 Vision AI Starter Kit: K26 SOM (Zynq UltraScale+ XCK26), 4 GB
+# DDR4 shared with the A53 cluster, HDMI/DP output from the PS DisplayPort
+# controller fed through its live-video input.
+[card]
+name = "kv260"
+flow = "kria"
+family = "zynquplus"
+part = "xck26-sfvc784-2LV-c"
+board = "xilinx.com:kv260_som:part0:1.4"
+# The SOM's carrier: its connector binding selects the board preset's
+# carrier-side interfaces (the DisplayPort lanes among them).
+board_connections = "som240_1_connector xilinx.com:kv260_carrier:som240_1_connector:1.3"
+match_device = ["xck26-*"]
+
+[memory]
+# Two HP ports, one per half of the 32-bit device address space. Device
+# addresses are IOVAs translated by the PS SMMU, so ports keep them unchanged.
+banks = 2
+addr_width = 32
+interleave = false
+
+[clock]
+kernel_mhz = 200
+
+[display]
+# A video output the display engine can drive: the PS DisplayPort controller's
+# live input. An image has the engine only when its configuration enables it
+# (VX_CFG_DISPLAY_ENABLE, off by default).
+output = true

@@ -84,7 +84,9 @@ module VX_cp_core
   parameter int ID_W       = VX_CP_AXI_TID_WIDTH_C,
   parameter int AXIL_AW    = 16,
   // axi_dev enters the last-level cache's client slot instead of memory.
-  parameter int DMA_LLC_CLIENT = 0
+  parameter int DMA_LLC_CLIENT = 0,
+  // A display engine answers the display DCRs.
+  parameter int DISPLAY        = 0
 )(
   input  wire                       clk,
   input  wire                       reset,
@@ -110,7 +112,10 @@ module VX_cp_core
   // One-cycle pulse after any queue retires a command (drives the
   // platform irq pin). Named `irq` rather than `interrupt` because the
   // latter is a SystemVerilog reserved keyword (Verilator SYMRSVDWORD).
-  output wire                       irq
+  output wire                       irq,
+
+  // CP_CYCLE, the device's timebase (the display engine's timestamps).
+  output wire [63:0]                cycle
 );
 
   // Host xbar sources: fetch[NUM_QUEUES] + completion + DMA(host side).
@@ -157,7 +162,8 @@ module VX_cp_core
   VX_cp_axil_regfile #(
     .NUM_QUEUES     (NUM_QUEUES),
     .ADDR_W         (AXIL_AW),
-    .DMA_LLC_CLIENT (DMA_LLC_CLIENT)
+    .DMA_LLC_CLIENT (DMA_LLC_CLIENT),
+    .DISPLAY        (DISPLAY)
   ) u_regfile (
     .clk            (clk),
     .reset          (reset),
@@ -170,6 +176,7 @@ module VX_cp_core
     .last_dcr_rsp   (dcr_last_rsp_data),
     .q_state        (q_state),
     .satp           (cp_satp),
+    .cycle          (cycle),
     .q_reset_pulse  (q_reset_pulse),
     .q_clear_ack    (q_clear),
     .dbg_host_w_counts (dbg_host_w_counts),
@@ -483,7 +490,9 @@ module VX_cp_core
   );
 
   // ----- Event unit (CMD_EVENT_SIGNAL / CMD_EVENT_WAIT) -----
-  VX_cp_event_unit u_event (
+  VX_cp_event_unit #(
+    .DATA_W (DATA_W)
+  ) u_event (
     .clk   (clk),
     .reset (reset),
     .grant (any_event_grant),

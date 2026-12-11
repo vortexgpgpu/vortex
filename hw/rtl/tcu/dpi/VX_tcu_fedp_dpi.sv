@@ -203,6 +203,27 @@ module VX_tcu_fedp_dpi import VX_tcu_pkg::*; #(
                 end
             end
         `endif  // VX_CFG_TCU_NVFP4_ENABLE
+        `ifdef VX_CFG_TCU_LNSF4_ENABLE
+            TCU_LNSF4_ID: begin
+                prod = 64'hffffffff00000000;
+                for (int s = 0; s < SF; ++s) begin
+                    group_prod = 64'hffffffff00000000;
+                    for (int j = 0; j < 8; j++) begin
+                        if ((((i * 8 + j) * SF) / (N * 8)) == s) begin
+                            dpi_f2f(enable, int'(0), int'(7), {60'hfffffffffffffff, a_row[i][j * 4 +: 4]}, 3'b0, a_f, fflags);
+                            dpi_f2f(enable, int'(0), int'(7), {60'hfffffffffffffff, b_col[i][j * 4 +: 4]}, 3'b0, b_f, fflags);
+                            dpi_fmul(enable, int'(0), a_f, b_f, 3'b0, temp, fflags);
+                            dpi_fadd(enable, int'(0), temp, group_prod, 3'b0, group_prod, fflags);
+                        end
+                    end
+                    dpi_f2f(enable, int'(0), int'(8), {56'hffffffffffffff, sf_a[s]}, 3'b0, a_f, fflags);
+                    dpi_f2f(enable, int'(0), int'(8), {56'hffffffffffffff, sf_b[s]}, 3'b0, b_f, fflags);
+                    dpi_fmul(enable, int'(0), a_f, b_f, 3'b0, temp, fflags);
+                    dpi_fmul(enable, int'(0), group_prod, temp, 3'b0, group_prod, fflags);
+                    dpi_fadd(enable, int'(0), group_prod, prod, 3'b0, prod, fflags);
+                end
+            end
+        `endif  // VX_CFG_TCU_LNSF4_ENABLE
         `endif  // VX_CFG_TCU_FP4_ENABLE
         `endif  // VX_CFG_TCU_MX_ENABLE
         `ifdef VX_CFG_TCU_INT8_ENABLE

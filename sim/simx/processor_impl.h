@@ -50,6 +50,9 @@ public:
   // after reset() has been invoked.
   bool cycle();
 
+  // See Processor::start_launch().
+  void start_launch();
+
   int dcr_write(uint32_t addr, uint32_t value);
 
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value);

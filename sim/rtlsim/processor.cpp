@@ -316,6 +316,12 @@ public:
     return 0;
   }
 
+  void idle(uint64_t cycles) {
+    for (uint64_t i = 0; i < cycles; ++i) {
+      this->tick();
+    }
+  }
+
   void drain() {
     while (device_->busy) {
       this->tick();
@@ -529,6 +535,11 @@ private:
   }
 
   void mem_bus_reset() {
+    if (axi_trace_ == nullptr) {
+      if (const char* path = getenv("VORTEX_AXI_TRACE"))
+        axi_trace_ = fopen(path, "w");
+      axi_trace_stalls_ = getenv("VORTEX_AXI_TRACE_STALLS") != nullptr;
+    }
     for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
       axi_mem_[b] = std::make_unique<DramBankAxi>(axi_bank_config());
       axi_wr_addr_[b].clear();
@@ -558,6 +569,28 @@ private:
       in.r_ready  = device_->m_axi_rready[b];
       in.b_ready  = device_->m_axi_bready[b];
       assert(!(in.ar_valid && in.ar_len != 0) && !(in.aw_valid && in.aw_len != 0));
+      if (axi_trace_ != nullptr) {
+        // VORTEX_AXI_TRACE: the port's handshakes, a line each, by clock cycle.
+        uint64_t c = timestamp / 2;
+        if (in.ar_valid && mem.ar_ready())
+          fprintf(axi_trace_, "%lu %dAR %x %lx\n", (unsigned long)c, b, in.ar_id, (unsigned long)uint64_t(device_->m_axi_araddr[b]));
+        if (in.aw_valid && mem.aw_ready())
+          fprintf(axi_trace_, "%lu %dAW %x %lx\n", (unsigned long)c, b, in.aw_id, (unsigned long)uint64_t(device_->m_axi_awaddr[b]));
+        if (in.w_valid && mem.w_ready())
+          fprintf(axi_trace_, "%lu %dW\n", (unsigned long)c, b);
+        if (mem.r_valid() && in.r_ready)
+          fprintf(axi_trace_, "%lu %dR %x\n", (unsigned long)c, b, mem.r_id());
+        if (mem.b_valid() && in.b_ready)
+          fprintf(axi_trace_, "%lu %dB %x\n", (unsigned long)c, b, mem.b_id());
+        if (axi_trace_stalls_) {
+          // A request the memory is not ready for, a response the device does not take.
+          if (in.ar_valid && !mem.ar_ready()) fprintf(axi_trace_, "%lu %dAR-wait\n", (unsigned long)c, b);
+          if (in.aw_valid && !mem.aw_ready()) fprintf(axi_trace_, "%lu %dAW-wait\n", (unsigned long)c, b);
+          if (in.w_valid && !mem.w_ready())   fprintf(axi_trace_, "%lu %dW-wait\n", (unsigned long)c, b);
+          if (mem.r_valid() && !in.r_ready)   fprintf(axi_trace_, "%lu %dR-wait\n", (unsigned long)c, b);
+          if (mem.b_valid() && !in.b_ready)   fprintf(axi_trace_, "%lu %dB-wait\n", (unsigned long)c, b);
+        }
+      }
 
       if (in.aw_valid && mem.aw_ready()) {
         axi_wr_addr_[b].push_back(uint64_t(device_->m_axi_awaddr[b]));
@@ -892,6 +925,8 @@ private:
 #endif
 
 #if defined(AXI_BUS) && defined(AXI_MEM_BANK)
+  FILE* axi_trace_ = nullptr;
+  bool axi_trace_stalls_ = false;
   std::array<std::unique_ptr<DramBankAxi>, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_mem_;
   std::array<DramBankAxi::Inputs, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_in_;
   std::array<std::deque<uint64_t>, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_wr_addr_;
@@ -991,6 +1026,14 @@ bool Processor::cp_llc_client() const {
 
 uint64_t Processor::cp_llc_size() const {
   return VX_CFG_L3_ENABLED ? VX_CFG_L3_SIZE : VX_CFG_L2_SIZE;
+}
+
+uint64_t Processor::cycles() const {
+  return timestamp / 2;
+}
+
+void Processor::idle(uint64_t cycles) {
+  impl_->idle(cycles);
 }
 
 void Processor::drain() {

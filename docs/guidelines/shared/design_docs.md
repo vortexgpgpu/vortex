@@ -6,6 +6,7 @@ A design doc in [docs/designs/](../../designs/) describes a component as built. 
 |---|---|---|
 | Hub doc | a subsystem and how its components connect | `graphics_hardware_stack.md` |
 | Component doc | one hardware unit or one software layer | `rasterizer_architecture.md`, `vortexpipe_architecture.md` |
+| Sub-unit doc | one replaceable part of a component (X-DOC-1) | `tensor_core_fused_dot_product_unit.md` |
 | Feature-class doc | one class of features across components | `mlp_optimizations.md` |
 
 Existing docs adopt X-DOC-3 when they are next substantially edited, and X-DOC-4 when a change modifies their steps.
@@ -13,6 +14,7 @@ Existing docs adopt X-DOC-3 when they are next substantially edited, and X-DOC-4
 ### X-DOC-1 · MUST · Extend before you create
 - Look for a doc to extend first: the component's doc, then a feature-class doc, then the hub doc. Features of one component share its doc: `vx_tex` and `vx_tex_cmp` in the texture doc, WMMA and WGMMA in the tensor core doc.
 - Create a new doc only if none fits and the change adds a new hardware unit (its own `VX_CFG_EXT_*` knob), an ISA extension no unit executes, a software layer, or a class of features. Link it from its hub doc.
+- A sub-unit gets its own doc only if it has its own datapath and numerics contract, sits behind a backend knob that selects or replaces it, and would push its parent doc past its purpose. The parent doc keeps a summary and links it.
 
 Why: one topic, one doc. Two docs on one topic drift apart.
 
@@ -83,7 +85,7 @@ Why: a reader must understand the component without reading the code.
 - A removed or renamed knob or API says what replaces it.
 
 Why: the changelog is how users learn what moved between releases.
-Check: review; the PR template.
+Check: `ci/precheck.sh` (lines and columns); review.
 
 ## Review
 

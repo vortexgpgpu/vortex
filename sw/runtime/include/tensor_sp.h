@@ -86,6 +86,9 @@ struct data_accessor_t<mxfp4> : data_accessor_t<uint4> {};
 template <>
 struct data_accessor_t<nvfp4> : data_accessor_t<uint4> {};
 
+template <>
+struct data_accessor_t<lnsf4> : data_accessor_t<uint4> {};
+
 template <typename TensorT>
 inline uint32_t expanded_cols(uint32_t cols) {
   return (TensorT::bits < 8) ? (cols * (8 / TensorT::bits)) : cols;

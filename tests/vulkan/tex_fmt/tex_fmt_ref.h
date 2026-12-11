@@ -20,6 +20,13 @@
 
 #include <vulkan/vulkan_core.h>
 
+/* VK_KHR_maintenance5's formats, for a host check built against Vulkan headers
+ * that predate the extension. */
+#ifndef VK_KHR_maintenance5
+#define VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR ((VkFormat)1000470000)
+#define VK_FORMAT_A8_UNORM_KHR              ((VkFormat)1000470001)
+#endif
+
 #include "tex_fmt_bptc.h"
 
 enum cls { NARROW, WIDE };
