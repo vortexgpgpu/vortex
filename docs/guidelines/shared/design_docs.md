@@ -85,7 +85,7 @@ Why: a reader must understand the component without reading the code.
 - A removed or renamed knob or API says what replaces it.
 
 Why: the changelog is how users learn what moved between releases.
-Check: review; the PR template.
+Check: `ci/precheck.sh` (lines and columns); review.
 
 ## Review
 

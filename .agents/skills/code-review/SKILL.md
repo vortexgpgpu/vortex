@@ -53,7 +53,14 @@ For each hunk ask:
 - Can it move cycles? Then where is the SimX side, and which `model_parity`
   case shows it?
 - Does it fix a root cause, or move a symptom (`docs/bug_fixes.md` §2)?
-- Does a user see it? Then where is its `CHANGELOG.md` entry (X-DOC-6)?
+- Does a user see it? Then where is its `CHANGELOG.md` entry, within 3 lines of
+  130 columns (X-DOC-6)?
+- Which docs describe what it changed? `git grep` `docs/` for each changed knob,
+  parameter and module, not only the docs in the diff: each hit is updated or
+  still true (X-DOC-2).
+- Does each doc section it adds or rewrites draw its mechanism in a figure
+  (X-DOC-4: one figure per key concept), and is each number it quotes dated or
+  tied to a gate entry (X-DOC-2)?
 
 Layout is not reviewed by hand: the CI `style` job (`ci/check_rtl_style.py`,
 `ci/check_cpp_format.sh`) reports it on the added lines. Report a style rule
