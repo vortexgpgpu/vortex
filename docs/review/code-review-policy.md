@@ -128,7 +128,7 @@ made there and reaches the stacked PRs by rebase.
 | `workflow-trust` | the exposure is intended and stated; no self-hosted runner is reachable from a fork |
 | `test-coverage` | X-EV-2 |
 | `golden-values` | X-EV-1 |
-| `pipeline-stage` | the V-ISO-6 justification ([pipeline_isolation.md](../guidelines/verilog/pipeline_isolation.md)); a fix of the stage's own bug needs only the bug-fix obligations |
+| `pipeline-stage` | the V-ISO-6 justification ([pipeline_isolation.md](../guidelines/verilog/pipeline_isolation.md)); a hosted instance (V-ISO-2) needs none, and a fix of the stage's own bug needs only the bug-fix obligations |
 | `clocking` | the rule it relies on: V-CRP-1, V-CRP-7/8 (with the gate-and-wake case) or V-CRP-9; anything else is reworked |
 | `gate-thresholds` | the measured reason the bound must move; a widened bound is never the fix for a red gate |
 
