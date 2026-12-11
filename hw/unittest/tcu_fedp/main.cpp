@@ -181,6 +181,7 @@ void init_default_fp_format(uint32_t fmt, int *exp_bits, int *sig_bits) {
 // The DUT's valid mask, N * TCU_MAX_ELT_RATIO bits, is driven from a 64-bit word.
 static_assert(NUM_REGS * 8 <= 64, "vld_mask wider than 64 bits");
 
+#ifdef USE_FEDP
 // The datapath's aligned-window fraction bits for a source format: the
 // format classes the build truncates, the full window (-1) otherwise.
 static int tfr_align_bits([[maybe_unused]] uint32_t fmt) {
@@ -200,6 +201,7 @@ static int tfr_align_bits([[maybe_unused]] uint32_t fmt) {
 #endif
   return -1;
 }
+#endif
 
 struct TestConfig {
   uint64_t max_cycles = 1000;
