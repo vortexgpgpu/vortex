@@ -6,7 +6,7 @@
     "dut": "tcu",
     "result": {
       "bram": 0.0,
-      "build_time_s": 30,
+      "build_time_s": 25,
       "deep_endpoints": 1293,
       "deepest_paths": [
         "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
@@ -31,7 +31,7 @@
       "ff": 47626,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 116072,
+      "lut": 116073,
       "lutram": 2084,
       "max_levels": 16,
       "pred_fmax_mhz": 282.6,
@@ -41,7 +41,8 @@
       "units": {
         "tcu_shared/wgmma": 10,
         "tcu_shared/wgmma/tbuf/bbuf": 16,
-        "tcu_shared/wgmma/tbuf/g_abufs_*_abuf": 11,
+        "tcu_unit/g_blocks_*_tcu_block": 10,
+        "tcu_unit/g_blocks_*_tcu_block/abuf": 11,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core": 10,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/norm_round/pipe_cut": 10,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 11,
@@ -69,7 +70,7 @@
     "dut": "tensor",
     "result": {
       "bram": 114.5,
-      "build_time_s": 145,
+      "build_time_s": 135,
       "deep_endpoints": 2051,
       "deepest_paths": [
         "16  g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
@@ -94,11 +95,11 @@
       "ff": 168585,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 259515,
+      "lut": 259519,
       "lutram": 13279,
       "max_levels": 16,
       "pred_fmax_mhz": 261.3,
-      "risk_endpoints": 193,
+      "risk_endpoints": 161,
       "tied_bits": 4,
       "tied_ports": [
         {
@@ -140,7 +141,8 @@
         "g_cores_*_tcu_shared/wgmma": 9,
         "g_cores_*_tcu_shared/wgmma/tbuf/bbuf": 16,
         "g_cores_*_tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 11,
-        "g_cores_*_tcu_shared/wgmma/tbuf/g_abufs_*_abuf": 9,
+        "g_cores_*_tcu_unit/g_blocks_*_tcu_block": 9,
+        "g_cores_*_tcu_unit/g_blocks_*_tcu_block/abuf": 9,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core": 9,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/norm_round/pipe_cut": 10,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 11,
