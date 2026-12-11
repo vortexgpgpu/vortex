@@ -9,6 +9,9 @@ Vortex is a full-stack open-source RISC-V GPGPU. Vortex supports multiple **back
 ## Website
 Vortex news can be found on its [website](https://vortexgpgpu.github.io/index.html)
 
+## Tutorials
+Hands-on Vortex tutorials and assignments are in [vortex_tutorials](https://github.com/vortexgpgpu/vortex_tutorials).
+
 ## Citation
 ```
 @inproceedings{10.1145/3466752.3480128,
