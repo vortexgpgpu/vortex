@@ -822,14 +822,11 @@ package VX_gpu_pkg;
     localparam TRAP_CAUSE_BITS = 4;
 
     localparam DISPATCH_QSIZE = `VX_CFG_DISPATCH_QUEUE_SIZE;
-    // the units whose dispatch credits may exceed their queue depth
-    localparam [NUM_EX_UNITS-1:0] DISPATCH_CREDIT_UNITS = NUM_EX_UNITS'(1 << EX_ALU)
-                                                        | (`VX_CFG_EXT_F_ENABLED ? NUM_EX_UNITS'(1 << EX_FPU) : '0);
-    localparam DISPATCH_CREDITS = `VX_CFG_DISPATCH_CREDITS;
-    `PACKAGE_ASSERT(DISPATCH_CREDITS >= 2)
-    // With extra credits on, the LSU keeps one per entry but stops at its exact
-    // count: an LSU op past its queue would hold the collector for memory waits.
-    localparam [NUM_EX_UNITS-1:0] DISPATCH_EXACT_UNITS = (DISPATCH_CREDITS > DISPATCH_QSIZE) ? NUM_EX_UNITS'(1 << EX_LSU) : '0;
+    // the ALU's and the FPU's dispatch credits, which may exceed their queue depth
+    localparam DISPATCH_ALU_CREDITS = `VX_CFG_DISPATCH_ALU_CREDITS;
+    localparam DISPATCH_FPU_CREDITS = `VX_CFG_DISPATCH_FPU_CREDITS;
+    `PACKAGE_ASSERT(DISPATCH_ALU_CREDITS >= DISPATCH_QSIZE)
+    `PACKAGE_ASSERT(!`VX_CFG_EXT_F_ENABLED || (DISPATCH_FPU_CREDITS >= DISPATCH_QSIZE))
 
     localparam PER_OPC_WARPS = `CDIV(PER_ISSUE_WARPS, `VX_CFG_NUM_OPCS);
     localparam PER_OPC_NW_BITS = `CLOG2(PER_OPC_WARPS);

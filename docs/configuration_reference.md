@@ -85,11 +85,13 @@ Conventions:
 | `VX_CFG_NUM_BARRIERS` | `8` | Barrier IDs per CTA in each core's barrier unit; also the number of device-wide global barriers. |
 | `VX_CFG_MAX_BAR_EVENTS` | `32` | Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width. |
 | `VX_CFG_IBUF_SIZE` | `4` | Instruction buffer entries per warp between decode and issue. |
-| `VX_CFG_DISPATCH_QUEUE_SIZE` | `4` | Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds a credit for this queue. |
+| `VX_CFG_DISPATCH_QUEUE_SIZE` | `4` | Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS). |
 | `VX_CFG_ISSUE_WIDTH` | `pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))` | A power of two: a warp's issue slice is the low bits of its id. |
 | `VX_CFG_FETCH_WIDTH` | `$VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH` | Fetch slices, each scheduling and fetching its own warps on its own icache port: a power of two that divides ISSUE_WIDTH. One per issue slice by default (the largest power of two dividing ISSUE_WIDTH). |
+| `VX_CFG_DISPATCH_ALU_CREDITS` | `max($VX_CFG_DISPATCH_QUEUE_SIZE, min(8, ($VX_CFG_NUM_WARPS // $VX_CFG_ISSUE_WIDTH) & -8))` | Dispatch credits of the ALU per issue slice, at least DISPATCH_QUEUE_SIZE: ops in flight from issue until the unit takes them, through the operand read as well as the queue. More credits than queue entries keep the unit fed through the operand read; an op that then finds its queue full waits at the operand collector's output. With 8 or more warps per issue slice the default is 8; with fewer it is the queue depth. Units without their own knob keep one per entry. |
+| `VX_CFG_DISPATCH_FPU_CREDITS` | `max($VX_CFG_DISPATCH_QUEUE_SIZE, min(8, ($VX_CFG_NUM_WARPS // $VX_CFG_ISSUE_WIDTH) & -8))` | Dispatch credits of the FPU per issue slice (with the F extension), as VX_CFG_DISPATCH_ALU_CREDITS for the ALU. |
 | `VX_CFG_SIMD_WIDTH` | `$VX_CFG_NUM_THREADS` | Lanes of an issue slice's datapath; a warp issues in NUM_THREADS / SIMD_WIDTH SIMD slices. |
-| `VX_CFG_NUM_OPCS` | `1` | Operand collectors per issue slice (ISSUE_WIDTH x NUM_OPCS in the core). The scoreboard issues only when the target unit's dispatch queue has room, so a collector never waits on a busy unit; more collectors only hide register bank conflicts. |
+| `VX_CFG_NUM_OPCS` | `1` | Operand collectors per issue slice (ISSUE_WIDTH x NUM_OPCS in the core). The scoreboard issues only while the target unit holds a dispatch credit, so a collector waits on a busy unit only for the ALU and FPU credits beyond their queue depth; more collectors only hide register bank conflicts. |
 | `VX_CFG_NUM_GPR_BANKS` | `4` | Register-file banks per operand collector; operands in the same bank are read in different cycles. |
 | `VX_CFG_NUM_VGPR_BANKS` | `2` | Vector register-file banks, reserved for the vector unit: no RTL, SimX or software source reads it yet. |
 

@@ -137,6 +137,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Machine-mode trap CSRs.** `mtvec` is one per core, held by the core scheduler and shared by every warp; `mcause` holds the
   4-bit exception codes the core raises; `mtval` reads as zero. `mstatus` (its `MIE`, `MPIE` and `FS` fields), `mepc` and `mcause`
   stay per warp. Per-warp trap state drops from 160 to at most 39 bits at XLEN 32.
+- **ALU and FPU dispatch credits past the queue (`VX_CFG_DISPATCH_ALU_CREDITS`, `VX_CFG_DISPATCH_FPU_CREDITS`):** 8 with 8
+  or more warps per issue slice. *Why:* at 16 warps, 6.7% fewer cycles on geomean over 18 kernels (madmax -41%, worst
+  sgemv +5.3%, rtlsim); ASIC `core` area +0.004%, same clock.
 - **One operand collector per issue slice (`VX_CFG_NUM_OPCS`, default 1),** not one per 4 warps. *Why:* at 64 warps x 32
   threads, 2.1% faster on geomean (worst +0.8%); Beacon `core` LUTs -12.1%, flip-flops -13.3%, block RAM -70%, same depth.
 - **V80 image reuse across runs.** SLASH skips writing a design the card already holds (by UUID); `VRT_FORCE_PROGRAM=1`

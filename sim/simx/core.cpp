@@ -1083,11 +1083,8 @@ public:
           auto fu = (int)uop_trace->fu_type;
           // FU dispatch queue near full: the warp does not request. Credits also
           // count ops still in operand collection. The flag reaches issue through
-          // two registers, so a warp sees the count as of two cycles back; an
-          // exact unit's full flag, through one.
-          bool fu_full = dispatch_exact((FUType)fu) ? fu_full_.at(iw).test(fu)
-                                                    : fu_full_seen_.at(iw).test(fu);
-          if (fu_full) {
+          // two registers, so a warp sees the count as of two cycles back.
+          if (fu_full_seen_.at(iw).test(fu)) {
             continue;
           }
           ready_set.set(w); // mark instruction as ready
@@ -1205,23 +1202,27 @@ public:
   // The ALU and the FPU may hold more credits than queue entries, to cover the
   // operand read; every other unit holds one per entry.
   static uint32_t dispatch_credits(FUType fu) {
-    static_assert(VX_CFG_DISPATCH_CREDITS >= 2, "dispatch credits must be at least 2");
-    bool more = (fu == FUType::ALU) || (fu == FUType::FPU);
-    return more ? VX_CFG_DISPATCH_CREDITS : VX_CFG_DISPATCH_QUEUE_SIZE;
-  }
-
-  // With extra credits on, the LSU stops at its exact count, as the RTL does.
-  static bool dispatch_exact(FUType fu) {
-    return (VX_CFG_DISPATCH_CREDITS > VX_CFG_DISPATCH_QUEUE_SIZE) && (fu == FUType::LSU);
+    static_assert(VX_CFG_DISPATCH_ALU_CREDITS >= VX_CFG_DISPATCH_QUEUE_SIZE,
+                  "ALU dispatch credits must cover the queue depth");
+#ifdef VX_CFG_EXT_F_ENABLE
+    static_assert(VX_CFG_DISPATCH_FPU_CREDITS >= VX_CFG_DISPATCH_QUEUE_SIZE,
+                  "FPU dispatch credits must cover the queue depth");
+#endif
+    switch (fu) {
+    case FUType::ALU:
+      return VX_CFG_DISPATCH_ALU_CREDITS;
+    case FUType::FPU:
+      return VX_CFG_DISPATCH_FPU_CREDITS;
+    default:
+      return VX_CFG_DISPATCH_QUEUE_SIZE;
+    }
   }
 
   void update_queue_full() {
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       fu_full_seen_.at(iw) = fu_full_.at(iw);
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
-        uint32_t credits = dispatch_credits((FUType)fu);
-        uint32_t limit = dispatch_exact((FUType)fu) ? credits : (credits - 1);
-        bool full = (fu_credits_.at(iw).at(fu) >= limit);
+        bool full = (fu_credits_.at(iw).at(fu) >= dispatch_credits((FUType)fu) - 1);
         if (full) {
           fu_full_.at(iw).set(fu);
         } else {
