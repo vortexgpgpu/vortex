@@ -69,8 +69,7 @@ public:
   // Full bandwidth: the dispatch queue feeds the unit directly, so an op
   // returns its issue credit as the unit accepts it.
   SimPortOut<instr_trace_t*> ReleaseOut;
-  // Partial bandwidth: per block, the cycles in which the result queue
-  // behind the switch is full.
+  // Per block, the cycles in which the buffer behind the switch is full.
   SimPortInArray<uint64_t> result_stall_in;
 
   void on_reset();
