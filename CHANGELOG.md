@@ -88,6 +88,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Fetch L0 instruction cache (`VX_CFG_ICACHE_L0_ENABLE`, on).** 32 lines per slice in two-way sets, 8-byte beats; one shared
   icache port and bank. *Why:* SimX core kernels -17.6%, rtlsim perf_gate -15.8%, core LUT +0.6% (12-09); two ways: printf
   196k cycles, not 212k-224k (12-11). See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-l0).
+- **Fetch L0 miss bypass (`VX_CFG_ICACHE_L0_MISS_BYPASS`, on).** A miss while the line sequencer is busy queues its line, one
+  deep; one that cannot allocate reads its word alone. *Why:* SimX at 16 warps per slice, softmax -5.1%, raycast -1.1%; core
+  FF +39, LUT +16 (12-12). See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-l0).
 - **Hashed cache bank select (`VX_CFG_{DCACHE,L2}_BANK_HASH`; on for the L2 and dcaches of 4+ banks).** The bank index XORs a
   hash of the line address, so power-of-two strides spread over the banks. *Why:* rtlsim sgemv 512x512 -32.8%, fp16 TCU SGEMM
   -13.8%, WGMMA with DXA -13.5%.

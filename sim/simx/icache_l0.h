@@ -20,7 +20,12 @@ namespace vortex {
 // A fetch slice's L0 instruction cache, between the slice's icache port and the
 // core's icache: lines in two-way sets, each filled in beats of one L1 read, the
 // fetch's beat first. It takes the fetch from fetch's request register and
-// answers a hit the next cycle.
+// answers a hit the next cycle. With ICACHE_L0_MISS_BYPASS a miss that
+// allocates while the sequencer sends a line's beats sends its fetch's beat
+// ahead of them and queues its own line's behind them, one line deep. A miss
+// that cannot allocate a way, because both are filling or the sequencer and its
+// queue are busy, waits, or with the bypass reads its beat alone, ahead of the
+// sequencer's: the beat answers the fetch and is not installed.
 // Mirrors: hw/rtl/cache/VX_icache_l0.sv
 class IcacheL0 : public SimObject<IcacheL0> {
 public:
@@ -56,7 +61,7 @@ private:
 
   bool pend(const Line &l) const { return l.bvalid != beat_mask_; }
   void latch_fill();
-  void send_beat(const MemReq &req, uint64_t line, uint32_t beat, uint32_t idx, bool fwd);
+  void send_beat(const MemReq &req, uint64_t line, uint32_t beat, uint32_t idx, bool fwd, bool noinst);
 
   uint32_t idx_bits_;
   uint32_t beat_bits_;
@@ -75,6 +80,14 @@ private:
   uint64_t seq_line_ = 0;
   uint32_t seq_idx_ = 0;
   MemReq seq_req_;
+
+  // with the bypass, a line allocated while the sequencer was busy: its beats
+  // after the fetch's, next to send, its line and way
+  bool q_valid_ = false;
+  uint32_t q_beat_ = 0;
+  uint64_t q_line_ = 0;
+  uint32_t q_idx_ = 0;
+  MemReq q_req_;
 
   friend class SimObject<IcacheL0>;
 };
