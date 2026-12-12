@@ -118,6 +118,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **A CTA relaunches into a warp slot its own exited warp freed**, instead of waiting for the next CTA to take it. *Why:* with
+  whole-core CTAs at 16 warps per slice, freed slots sat empty: vecadd −24%, sgemm −5% cycles (SimX, 2026-12-11).
+  See [cta_dispatch_architecture.md](docs/designs/cta_dispatch_architecture.md) §5.2.
 - **The Kria display engine is optional (`VX_CFG_DISPLAY_ENABLE`, off by default).** A Kria image without it is compute-only:
   no scanout port, video link or display interrupt, and an overlay that leaves the DisplayPort alone. The `kv260` card now
   declares a video output (`[display] output`) instead of forcing the engine on; graphics images add `-DVX_CFG_DISPLAY_ENABLE`.
