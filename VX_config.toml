@@ -631,6 +631,8 @@ lmem_bytes_per_bank = 2048
 lmem_min_bytes = 16384
 # Local (shared) memory: number of banks per core; defaults to the LSU lane count.
 VX_CFG_LMEM_NUM_BANKS = "expr: $VX_CFG_NUM_LSU_LANES"
+# Local (shared) memory wavefronts: two packets of a plain read or store from one LSU block go as one request, whose words fill a bank row in one pass; takes effect only with more than one LSU block, NUM_LSU_LANES below NUM_THREADS and at least twice as many banks as LSU lanes.
+VX_CFG_LMEM_WAVEFRONT_ENABLE = false
 # Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power.
 VX_CFG_LMEM_LOG_SIZE = "expr: clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))"
 # Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a

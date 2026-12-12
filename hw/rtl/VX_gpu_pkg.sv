@@ -379,6 +379,15 @@ package VX_gpu_pkg;
         return fence_op_t'(attr.amo.amo_op);
     endfunction
 
+    // A local lane of a plain read or store whose instruction has packets
+    // after this one, for local-memory wavefronts (VX_lmem_gather). Such a
+    // lane carries no atomic, so the mark rides in the atomic's signedness
+    // bit, with amo_valid clear; local memory reads that bit only for an
+    // atomic.
+    function automatic logic mem_attr_wf_more(input mem_bus_attr_t attr);
+        return attr.amo.amo_unsigned && ~attr.amo.amo_valid;
+    endfunction
+
     // Cache bank-select hash: XORed into the raw bank bits, a function of the
     // line address above them, so XORing it again restores the raw bits. IPOLY
     // for 16 and 32 banks (Rau, ISCA 1991: conflict-free for power-of-two
@@ -2229,6 +2238,19 @@ package VX_gpu_pkg;
     localparam LSU_QUEUE_OUT_SIZE   = `MAX(`VX_CFG_LSU_PENDING_SIZE, `VX_CFG_LSU_LINE_SIZE / LSU_WORD_SIZE);
     localparam LMEM_TAG_WIDTH_BASE  = LSU_TAG_WIDTH + `CLOG2(`VX_CFG_NUM_LSU_BLOCKS);
     localparam LMEM_TAG_WIDTH       = LMEM_TAG_WIDTH_BASE;
+
+    // Local-memory wavefronts (VX_CFG_LMEM_WAVEFRONT_ENABLE): a block's local
+    // request is a wavefront of up to two LSU packets (VX_lmem_gather), the
+    // lanes and tag of the first in the low half, of the second in the high
+    // half. Built only where an instruction spans packets, a bank row holds
+    // two packets' words, and more than one block shares the banks: with one
+    // block, its one-packet response port caps the bytes a pass can return.
+    localparam LMEM_WAVEFRONT       = (`VX_CFG_LMEM_WAVEFRONT_ENABLED && `VX_CFG_LMEM_ENABLED
+                                    && (`VX_CFG_NUM_LSU_BLOCKS > 1)
+                                    && (`VX_CFG_NUM_LSU_LANES < `VX_CFG_NUM_THREADS)
+                                    && (`VX_CFG_LMEM_NUM_BANKS >= 2 * `VX_CFG_NUM_LSU_LANES)) ? 1 : 0;
+    localparam LMEM_REQ_LANES       = (LMEM_WAVEFRONT + 1) * `VX_CFG_NUM_LSU_LANES;
+    localparam LMEM_REQ_TAG_WIDTH   = (LMEM_WAVEFRONT + 1) * LSU_TAG_WIDTH;
 
     // Width of the tag carried over VX_lsu_sched_if: lsu_header + op_type
     // + per-lane align + packet allocator addr + fence flag (matches the

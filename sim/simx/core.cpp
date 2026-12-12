@@ -1545,6 +1545,12 @@ public:
       if (local_mem_->ReqIn.at(b).size() != 0) {
         return false;
       }
+#ifdef LMEM_WAVEFRONT_ENABLE
+      // and none it holds in the block's gather stage
+      if (!local_mem_->gather_empty(b)) {
+        return false;
+      }
+#endif
       // A single-channel adapter is a pass-through: its input forwards to the
       // data cache and holds nothing of its own.
       if (dcache_adapters_.at(b) && (DCACHE_CHANNELS > 1)

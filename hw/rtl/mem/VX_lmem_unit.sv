@@ -34,6 +34,14 @@
 // computed apart, registered to keep the 64-bit ALU off the SRAM write path, and
 // written to both banks a cycle later than a word atomic's, so nothing reaches
 // the banks in the three cycles after a wide atomic's pass.
+//
+// With wavefronts (WF_ENABLE), a block's request may be two LSU packets that
+// its gather stage joined (VX_lmem_gather): a plain read or store of twice the
+// lanes and two tags, which the engine serves like any request, so the two
+// packets' words fill one bank row together. A wavefront's response goes to
+// its block a packet at a time: its first packet to the block's response
+// register, its second to a hold shared by the blocks, which the register
+// takes next, before the engine's next response.
 module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
 
@@ -59,7 +67,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter DMA_TAG_WIDTH = 1,
 
     // Synthesize atomic-op + LR/SC logic in the banks
-    parameter AMO_ENABLE    = 0
+    parameter AMO_ENABLE    = 0,
+
+    // Wavefronts: the LSU blocks' requests have 2 * NUM_LANES lanes and two
+    // tags, a pair of packets'
+    parameter WF_ENABLE     = 0
 ) (
     input wire clk,
     input wire reset,
@@ -108,9 +120,13 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // common to all lanes: the atomic op, its signedness, and whether it is a
     // 64-bit atomic of a 32-bit hart
     localparam ATTR_WIDTH      = AMO_OP_WIDTH + 1 + AMO_WIDE_ENABLE;
+    // a request's lanes and tag: a pair of packets' with wavefronts
+    localparam REQ_LANES       = (WF_ENABLE + 1) * NUM_LANES;
+    localparam REQ_TAG_WIDTH   = (WF_ENABLE + 1) * TAG_WIDTH;
 
     `STATIC_ASSERT(ADDR_WIDTH == (BANK_ADDR_WIDTH + `CLOG2(NUM_BANKS)), ("invalid parameter"))
     `STATIC_ASSERT(`IS_POW2(NUM_BANKS), ("invalid parameter"))
+    `STATIC_ASSERT(!WF_ENABLE || (NUM_BANKS >= REQ_LANES), ("a wavefront needs a bank row of two packets' words"))
 
     // the blocks' requests
 
@@ -119,10 +135,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [NUM_BLOCKS-1:0]                                   in_amo;
     wire [NUM_BLOCKS-1:0]                                   in_read;
     wire [NUM_BLOCKS-1:0][ATTR_WIDTH-1:0]                   in_attr;
-    wire [NUM_BLOCKS-1:0][NUM_LANES-1:0]                    in_mask;
-    wire [NUM_BLOCKS-1:0][NUM_LANES-1:0][ADDR_WIDTH-1:0]    in_addr;
-    wire [NUM_BLOCKS-1:0][NUM_LANES-1:0][PAYLOAD_WIDTH-1:0] in_payload;
-    wire [NUM_BLOCKS-1:0][TAG_WIDTH-1:0]                    in_tag;
+    wire [NUM_BLOCKS-1:0][REQ_LANES-1:0]                    in_mask;
+    wire [NUM_BLOCKS-1:0][REQ_LANES-1:0][ADDR_WIDTH-1:0]    in_addr;
+    wire [NUM_BLOCKS-1:0][REQ_LANES-1:0][PAYLOAD_WIDTH-1:0] in_payload;
+    wire [NUM_BLOCKS-1:0][REQ_TAG_WIDTH-1:0]                in_tag;
     wire [NUM_BLOCKS-1:0]                                   in_ready;
 
     for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_in
@@ -141,7 +157,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign in_mask[k]  = lsu_mem_if[k].req_data.mask;
         assign in_tag[k]   = lsu_mem_if[k].req_data.tag;
         `UNUSED_VAR (attr0)
-        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lanes
+        for (genvar i = 0; i < REQ_LANES; ++i) begin : g_lanes
             assign in_addr[k][i] = lsu_mem_if[k].req_data.addr[i][ADDR_WIDTH-1:0];
             if (AMO_ENABLE != 0) begin : g_amo
                 mem_bus_attr_t lane_attr;
@@ -186,11 +202,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire                                 a_rsp_take;
     wire [DONE_WIDTH-1:0]                a_rsp_done;
     wire [BLOCK_WIDTH-1:0]               a_rsp_block;
-    wire [NUM_LANES-1:0]                 a_rsp_mask;
-    wire [NUM_LANES-1:0][WORD_WIDTH-1:0] a_rsp_data;
-    wire [TAG_WIDTH-1:0]                 a_rsp_tag;
+    wire [REQ_LANES-1:0]                 a_rsp_mask;
+    wire [REQ_LANES-1:0][WORD_WIDTH-1:0] a_rsp_data;
+    wire [REQ_TAG_WIDTH-1:0]             a_rsp_tag;
 
-    wire [NUM_LANES-1:0] a_perf_served;
+    wire [REQ_LANES-1:0] a_perf_served;
     wire                 a_perf_store;
     wire                 a_perf_replay;
 
@@ -250,11 +266,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     VX_lmem_engine #(
         .INSTANCE_ID    (`SFORMATF(("%s-engine0", INSTANCE_ID))),
-        .NUM_LANES      (NUM_LANES),
+        .NUM_LANES      (REQ_LANES),
+        .PKT_LANES      (WF_ENABLE ? NUM_LANES : 0),
         .NUM_BANKS      (NUM_BANKS),
         .WORD_SIZE      (WORD_SIZE),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .TAG_WIDTH      (TAG_WIDTH),
+        .TAG_WIDTH      (REQ_TAG_WIDTH),
         .PAYLOAD_WIDTH  (PAYLOAD_WIDTH),
         .ATTR_WIDTH     (ATTR_WIDTH),
         .NUM_BLOCKS     (NUM_BLOCKS),
@@ -304,36 +321,133 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [NUM_BLOCKS-1:0] a_load;
     wire [NUM_BLOCKS-1:0] a_done;
 
-    for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_rsp
-        reg                                 rsp_valid_r;
-        reg [NUM_LANES-1:0]                 rsp_mask_r;
-        reg [NUM_LANES-1:0][WORD_WIDTH-1:0] rsp_data_r;
-        reg [TAG_WIDTH-1:0]                 rsp_tag_r;
+    if (WF_ENABLE != 0) begin : g_wf_rsp
 
-        wire rsp_fire = rsp_valid_r && lsu_mem_if[k].rsp_ready;
-        wire rsp_free = ~rsp_valid_r || lsu_mem_if[k].rsp_ready;
-        wire a_hit    = a_rsp_valid && (a_rsp_block == BLOCK_WIDTH'(k));
+        // A wavefront response's first packet goes to its block's register,
+        // its second to a hold shared by all blocks, which the block's
+        // register takes next; a response with lanes of the second packet only
+        // goes to the hold alone. Its queue slot is free again once its last
+        // packet goes out.
+        wire lo_any = (| a_rsp_mask[NUM_LANES-1:0]);
+        wire hi_any = (| a_rsp_mask[REQ_LANES-1:NUM_LANES]);
 
-        assign a_load[k] = rsp_free && a_hit;
-        assign a_done[k] = rsp_fire;
+        reg                                 hold_valid_r;
+        reg [BLOCK_WIDTH-1:0]               hold_block_r;
+        reg [NUM_LANES-1:0]                 hold_mask_r;
+        reg [NUM_LANES-1:0][WORD_WIDTH-1:0] hold_data_r;
+        reg [TAG_WIDTH-1:0]                 hold_tag_r;
+
+        wire [NUM_BLOCKS-1:0] rsp_free;
+        wire [NUM_BLOCKS-1:0] rsp_fire;
+        wire [NUM_BLOCKS-1:0] a_hit;
+        wire [NUM_BLOCKS-1:0] hold_mine;
+        wire [NUM_BLOCKS-1:0] take_hold;
+        for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_blk
+            assign rsp_fire[k]  = lsu_mem_if[k].rsp_valid && lsu_mem_if[k].rsp_ready;
+            assign rsp_free[k]  = ~lsu_mem_if[k].rsp_valid || lsu_mem_if[k].rsp_ready;
+            assign a_hit[k]     = a_rsp_valid && (a_rsp_block == BLOCK_WIDTH'(k));
+            assign hold_mine[k] = hold_valid_r && (hold_block_r == BLOCK_WIDTH'(k));
+            assign take_hold[k] = rsp_free[k] && hold_mine[k];
+        end
+
+        // The head goes once its block's register is free and not owed the
+        // hold, and the hold is free for its second packet. The hold frees
+        // when its block's register takes it, which waits only for that
+        // block's LSU to take the register's packet; an LSU takes responses
+        // without waiting on local memory, so no response waits on another
+        // block's. The stress case is four blocks on the engine with its queue
+        // full (the a100 and h100 sgemm cells).
+        wire hold_free = ~hold_valid_r || (| take_hold);
+        wire head_ok   = a_rsp_valid && rsp_free[a_rsp_block] && ~hold_mine[a_rsp_block]
+                      && (~hi_any || hold_free);
+        wire hold_load = head_ok && hi_any;
 
         always @(posedge clk) begin
             if (reset) begin
-                rsp_valid_r <= 1'b0;
-            end else if (rsp_free) begin
-                rsp_valid_r <= a_hit;
+                hold_valid_r <= 1'b0;
+            end else if (hold_load) begin
+                hold_valid_r <= 1'b1;
+            end else if (| take_hold) begin
+                hold_valid_r <= 1'b0;
             end
-            if (rsp_free) begin
-                rsp_mask_r <= a_rsp_mask;
-                rsp_data_r <= a_rsp_data;
-                rsp_tag_r  <= a_rsp_tag;
+            if (hold_load) begin
+                hold_block_r <= a_rsp_block;
+                hold_mask_r  <= a_rsp_mask[REQ_LANES-1:NUM_LANES];
+                hold_data_r  <= a_rsp_data[REQ_LANES-1:NUM_LANES];
+                hold_tag_r   <= a_rsp_tag[REQ_TAG_WIDTH-1:TAG_WIDTH];
             end
         end
 
-        assign lsu_mem_if[k].rsp_valid     = rsp_valid_r;
-        assign lsu_mem_if[k].rsp_data.mask = rsp_mask_r;
-        assign lsu_mem_if[k].rsp_data.data = rsp_data_r;
-        assign lsu_mem_if[k].rsp_data.tag  = rsp_tag_r;
+        for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_rsp
+            reg                                 rsp_valid_r;
+            reg                                 last_r;
+            reg [NUM_LANES-1:0]                 rsp_mask_r;
+            reg [NUM_LANES-1:0][WORD_WIDTH-1:0] rsp_data_r;
+            reg [TAG_WIDTH-1:0]                 rsp_tag_r;
+
+            assign a_load[k] = head_ok && a_hit[k];
+            assign a_done[k] = rsp_fire[k] && last_r;
+
+            always @(posedge clk) begin
+                if (reset) begin
+                    rsp_valid_r <= 1'b0;
+                end else if (rsp_free[k]) begin
+                    rsp_valid_r <= take_hold[k] || (a_load[k] && lo_any);
+                end
+                if (rsp_free[k]) begin
+                    last_r <= take_hold[k] || ~hi_any;
+                    if (take_hold[k]) begin
+                        rsp_mask_r <= hold_mask_r;
+                        rsp_data_r <= hold_data_r;
+                        rsp_tag_r  <= hold_tag_r;
+                    end else begin
+                        rsp_mask_r <= a_rsp_mask[NUM_LANES-1:0];
+                        rsp_data_r <= a_rsp_data[NUM_LANES-1:0];
+                        rsp_tag_r  <= a_rsp_tag[TAG_WIDTH-1:0];
+                    end
+                end
+            end
+
+            assign lsu_mem_if[k].rsp_valid     = rsp_valid_r;
+            assign lsu_mem_if[k].rsp_data.mask = {NUM_LANES'(0), rsp_mask_r};
+            assign lsu_mem_if[k].rsp_data.data = {(NUM_LANES * WORD_WIDTH)'(0), rsp_data_r};
+            assign lsu_mem_if[k].rsp_data.tag  = {TAG_WIDTH'(0), rsp_tag_r};
+        end
+
+    end else begin : g_plain_rsp
+
+        for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_rsp
+            reg                                 rsp_valid_r;
+            reg [NUM_LANES-1:0]                 rsp_mask_r;
+            reg [NUM_LANES-1:0][WORD_WIDTH-1:0] rsp_data_r;
+            reg [TAG_WIDTH-1:0]                 rsp_tag_r;
+
+            wire rsp_fire = rsp_valid_r && lsu_mem_if[k].rsp_ready;
+            wire rsp_free = ~rsp_valid_r || lsu_mem_if[k].rsp_ready;
+            wire a_hit    = a_rsp_valid && (a_rsp_block == BLOCK_WIDTH'(k));
+
+            assign a_load[k] = rsp_free && a_hit;
+            assign a_done[k] = rsp_fire;
+
+            always @(posedge clk) begin
+                if (reset) begin
+                    rsp_valid_r <= 1'b0;
+                end else if (rsp_free) begin
+                    rsp_valid_r <= a_hit;
+                end
+                if (rsp_free) begin
+                    rsp_mask_r <= a_rsp_mask;
+                    rsp_data_r <= a_rsp_data;
+                    rsp_tag_r  <= a_rsp_tag;
+                end
+            end
+
+            assign lsu_mem_if[k].rsp_valid     = rsp_valid_r;
+            assign lsu_mem_if[k].rsp_data.mask = rsp_mask_r;
+            assign lsu_mem_if[k].rsp_data.data = rsp_data_r;
+            assign lsu_mem_if[k].rsp_data.tag  = rsp_tag_r;
+        end
+
     end
 
     `POP_COUNT(a_rsp_done, a_done);
@@ -659,7 +773,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     end
 
 `ifdef PERF_ENABLE
-    wire [`CLOG2(NUM_LANES+1)-1:0] perf_a_served;
+    wire [`CLOG2(REQ_LANES+1)-1:0] perf_a_served;
     `POP_COUNT(perf_a_served, a_perf_served);
 
     wire [NUM_BLOCKS-1:0] perf_crsp_stall_per_blk;

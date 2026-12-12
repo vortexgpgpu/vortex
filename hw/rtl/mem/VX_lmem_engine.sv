@@ -35,6 +35,13 @@
 // payload mux. The first pass's winners come from S0; a replay finds the next
 // winners in the cycle after a pass, so a conflicting request replays at one
 // pass per two cycles. The last pass frees S1 in its own cycle.
+//
+// A request of two packets (PKT_LANES, a wavefront) whose packets are each
+// conflict-free but not together takes two passes back to back, one a packet:
+// the first packet's bank winners, then the second packet's that the first
+// pass left (a plain read of the first packet's word serves the second
+// packet's lanes of that word with it). S0 finds both sets of winners, so
+// there is no cycle between the two passes.
 module VX_lmem_engine import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_LANES       = 4,
@@ -49,6 +56,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     parameter ATTR_WIDTH      = 1,
     parameter NUM_BLOCKS      = 1,
     parameter RSP_QUEUE_SIZE  = 8,
+    // lanes of a packet in a request of two (wavefronts), or 0
+    parameter PKT_LANES       = 0,
 
     parameter WORD_WIDTH      = WORD_SIZE * 8,
     parameter BLOCK_WIDTH     = `UP(`CLOG2(NUM_BLOCKS)),
@@ -184,6 +193,31 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         assign s0_first[i] = s0_mask[i] && ~(| (s0_mask & s0_same_bank[i]));
     end
 
+    // a wavefront whose packets are each conflict-free but not together: its
+    // first pass takes the first packet's winners, its second the second's
+    wire                 s0_split;
+    wire [NUM_LANES-1:0] s0_winners;
+    wire [NUM_LANES-1:0] s0_second;
+    if (PKT_LANES != 0) begin : g_s0_split
+        `STATIC_ASSERT(NUM_LANES == 2 * PKT_LANES, ("a wavefront is two packets"))
+        wire [PKT_LANES-1:0] lo_conflict;
+        wire [PKT_LANES-1:0] hi_conflict;
+        wire [PKT_LANES-1:0] hi_first;
+        for (genvar i = 0; i < PKT_LANES; ++i) begin : g_lanes
+            localparam H = PKT_LANES + i;
+            assign lo_conflict[i] = (| s0_conflict[i][PKT_LANES-1:0]);
+            assign hi_conflict[i] = (| s0_conflict[H][NUM_LANES-1:PKT_LANES]);
+            assign hi_first[i]    = s0_mask[H] && ~(| (s0_mask[NUM_LANES-1:PKT_LANES] & s0_same_bank[H][NUM_LANES-1:PKT_LANES]));
+        end
+        assign s0_split   = ~s0_one_pass && ~(| lo_conflict) && ~(| hi_conflict);
+        assign s0_winners = s0_split ? {{PKT_LANES{1'b0}}, s0_first[PKT_LANES-1:0]} : s0_first;
+        assign s0_second  = {hi_first, {PKT_LANES{1'b0}}};
+    end else begin : g_no_s0_split
+        assign s0_split   = 1'b0;
+        assign s0_winners = s0_first;
+        assign s0_second  = '0;
+    end
+
     // S1
 
     reg                          s1_valid;
@@ -203,6 +237,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     reg [TAG_WIDTH-1:0]                    s1_tag;
     reg [NUM_LANES-1:0][NUM_LANES-1:0]     s1_same_bank;
     reg [NUM_LANES-1:0][NUM_LANES-1:0]     s1_same_word;
+    // the next pass leaves conflict-free lanes, which the pass after serves
+    // back to back
+    wire                                   s1_split;
 
     // A pass serves the registered bank winners and the pending read lanes of
     // their words. After a pass that leaves lanes pending, the next cycle finds
@@ -232,6 +269,31 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     assign s1_free  = ~s1_valid || s1_release;
     wire   s1_load  = s0_valid && s1_free;
 
+    // a split wavefront's second pass winners, among the lanes left
+    wire [NUM_LANES-1:0] s1_second;
+    if (PKT_LANES != 0) begin : g_s1_split
+        reg                 split_r;
+        reg [NUM_LANES-1:0] second_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                split_r <= 1'b0;
+            end else if (s1_load) begin
+                split_r <= s0_split;
+            end else if (pass_fire) begin
+                split_r <= 1'b0;
+            end
+            if (s1_load) begin
+                second_r <= s0_second;
+            end
+        end
+        assign s1_split  = split_r;
+        assign s1_second = second_r;
+    end else begin : g_no_s1_split
+        assign s1_split  = 1'b0;
+        assign s1_second = '0;
+        `UNUSED_VAR ({s0_split, s0_second})
+    end
+
     always @(posedge clk) begin
         if (reset) begin
             s1_valid <= 1'b0;
@@ -243,7 +305,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         if (s1_load) begin
             s1_ready     <= 1'b1;
             s1_last      <= s0_one_pass;
-            s1_winners   <= s0_first;
+            s1_winners   <= s0_winners;
             s1_pending   <= s0_mask;
             s1_block     <= s0_block;
             s1_rw        <= s0_rw;
@@ -255,6 +317,10 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             s1_tag       <= s0_tag;
             s1_same_bank <= s0_same_bank;
             s1_same_word <= s0_same_word;
+        end else if (pass_fire && s1_split) begin
+            s1_last      <= 1'b1;
+            s1_winners   <= s1_second & s1_pending & ~served;
+            s1_pending   <= s1_pending & ~served;
         end else if (pass_fire) begin
             s1_ready     <= 1'b0;
             s1_pending   <= s1_pending & ~served;
@@ -264,6 +330,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             s1_winners   <= winners_n;
         end
     end
+
+    `RUNTIME_ASSERT (~(pass_fire && s1_last) || ((s1_pending & ~served) == '0),
+        ("%t: *** %s last pass leaves lanes pending", $time, INSTANCE_ID))
 
     // stores and atomics held between S0's two entries and S1
     reg [1:0] num_writes;

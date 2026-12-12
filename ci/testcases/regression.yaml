@@ -83,6 +83,17 @@ tests:
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2
   shape:
     threads: 16
+# Local-memory wavefronts next to atomics and LR/SC: atomics are never joined,
+# and a joined store clears the reservations of its high lanes' harts.
+- id: lmem-access-amo-wavefront
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: lmem_access
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_WAVEFRONT_ENABLE
+  shape:
+    threads: 16
 # Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q) on local and global memory:
 # lane patterns, register groups, word alignments and the offset limits.
 - id: ldst-wide-1

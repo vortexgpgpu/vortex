@@ -355,6 +355,44 @@ The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows on the first port: a DMA request seen in one cycle stops the
 passes and gets the banks the next.
 
+**Wavefronts** (`VX_CFG_LMEM_WAVEFRONT_ENABLE`, off by default). An LSU block
+sends `NUM_LSU_LANES` lanes a cycle, so on a 32-thread warp with 8 LSU lanes
+one instruction is 4 packets (8 for a 16-byte `vx_flw.q`), and the engine,
+serving one packet per request, fills at most half of a 16-bank row: it is
+request-rate bound well below the banks' 128 B a cycle. NVIDIA's shared memory
+serves a warp instruction as one request, in wavefronts of up to 128 B a cycle
+(Nsight Compute: `l1tex__data_pipe_lsu_wavefronts_mem_shared`). With the knob:
+
+1. The LSU block marks a local lane of a plain read or store that is not its
+   instruction's last request (`mem_attr_wf_more`: `amo_unsigned` with
+   `amo_valid` clear, which local memory reads only for an atomic). Global
+   lanes keep their attributes.
+2. A gather stage behind each block's local switch
+   ([`VX_lmem_gather`](../../hw/rtl/mem/VX_lmem_gather.sv)) registers the
+   block's local requests in place of the switch's local output register, in
+   one entry of `2 × NUM_LSU_LANES` lanes and two tags. A marked packet fills
+   the low half and waits a cycle: the request then at the input joins it in
+   the high half if it is of the same kind (a read with a read, a store with a
+   store); otherwise the entry goes alone. Atomics and anything else go in the
+   low half, as through the switch's register. A waiting packet counts in the
+   block's `local_empty`, so a barrier waits for it.
+3. The engine takes `2 × NUM_LSU_LANES` lanes and serves a wavefront like any
+   request: same-word reads broadcast across both packets, and a bank goes to
+   the lowest lane, so the first packet's lanes reach a shared bank before the
+   second's (program order). A wavefront whose packets are each conflict-free
+   but not together takes two passes back to back, one a packet, without the
+   cycle a replay waits for its next winners: S0 finds both packets' winners.
+   A wavefront's response goes to its block a
+   packet at a time: the first packet to the block's response register, the
+   second to one hold shared by the blocks, which the register takes next.
+   The queue slot returns when the last packet leaves.
+
+The DMA ports and the atomic stalls work as without the knob, and a
+one-packet request takes the same passes. The knob takes effect only where it
+can help: more than one LSU block, `NUM_LSU_LANES` below `NUM_THREADS`, and a
+bank row of at least two packets' words (`LMEM_NUM_BANKS ≥ 2 ×
+NUM_LSU_LANES`); otherwise the RTL and SimX are the default ones.
+
 ### 5.3 Global path
 
 | stage | role |

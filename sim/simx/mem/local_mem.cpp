@@ -59,6 +59,11 @@ protected:
   struct Request {
     LsuReq   req;
     uint32_t block;
+#ifdef LMEM_WAVEFRONT_ENABLE
+    // a wavefront's later packets: packet p's lane i is the request's lane
+    // p * N + i
+    std::vector<LsuReq> more;
+#endif
     Request() : req(0), block(0) {}
   };
 
@@ -66,6 +71,10 @@ protected:
     uint64_t ready;
     uint32_t block;
     LsuRsp   rsp;
+#ifdef LMEM_WAVEFRONT_ENABLE
+    // the pass's responses to a wavefront's later packets that it served
+    std::vector<LsuRsp> more;
+#endif
   };
 
   static constexpr uint32_t S0_SIZE = 2;
@@ -78,6 +87,12 @@ protected:
     // the next pass's bank winners are known: a pass that leaves lanes
     // pending is followed by a cycle that finds the next ones
     bool        ready = false;
+#ifdef LMEM_WAVEFRONT_ENABLE
+    // a wavefront whose packets are each conflict-free but not together: its
+    // first pass serves the first packet's bank winners, and the second
+    // packet's lanes left follow in the next cycle
+    bool split = false;
+#endif
     std::deque<RspEntry> rsp_queue;
   };
 
@@ -97,6 +112,32 @@ protected:
     RspReg() : rsp(0) {}
   };
   std::vector<RspReg> rsp_regs_; // per block
+#ifdef LMEM_WAVEFRONT_ENABLE
+  // The gather stage of each block: a plain read or store packet of an
+  // instruction that continues is held; the next cycle it is
+  // presented with the request then at the input, if that one joins it (a
+  // read with a read, a store with a store), as a wavefront of two packets,
+  // or else alone, and that choice holds until it is taken. Any other request
+  // passes through while nothing is held.
+  enum class GatherState { Empty,
+                           Hold,
+                           Alone };
+  struct Gather {
+    GatherState state = GatherState::Empty;
+    Request r;
+  };
+  std::vector<Gather> gathers_;
+  // A wavefront response's later packets wait in one hold, shared by the
+  // blocks, which gives them to their block's response register one a cycle.
+  struct RspHold {
+    bool valid = false;
+    uint32_t block = 0;
+    std::deque<LsuRsp> rsps;
+  };
+  RspHold rsp_hold_;
+  // the block's response register holds a response's last packet
+  std::vector<bool> rsp_last_;
+#endif
   uint32_t arb_last_;            // the round-robin arbiter's last choice
   bool sel_valid_;               // the block the engine takes from next cycle
   uint32_t sel_block_;
@@ -122,24 +163,63 @@ protected:
     return !req.is_write() && !req.is_amo();
   }
 
-  // The lanes one pass serves: each bank goes to its lowest pending lane, and
-  // a plain read also serves every pending lane reading the same word. A
-  // store or an atomic takes its bank alone, so lanes writing one word land
-  // in lane order and the highest lane's bytes are the ones left.
-  BitVector<> select_pass(const LsuReq& req, const BitVector<>& pending) const {
+  // Lane i's packet: a wavefront's lane p * N + i is lane i of its packet p.
+  const LsuReq &lane_req(const Request &r, uint32_t i) const {
+#ifdef LMEM_WAVEFRONT_ENABLE
+    if (i >= config_.num_lanes) {
+      return r.more.at(i / config_.num_lanes - 1);
+    }
+#else
+    __unused(i);
+#endif
+    return r.req;
+  }
+
+  uint64_t lane_addr(const Request &r, uint32_t i) const {
+    return this->lane_req(r, i).addrs.at(i % config_.num_lanes);
+  }
+
+  // the request's lanes: its packets' masks, side by side
+  BitVector<> request_lanes(const Request &r) const {
+#ifdef LMEM_WAVEFRONT_ENABLE
+    uint32_t n = config_.num_lanes;
+    BitVector<> lanes(n * (1 + r.more.size()));
+    for (uint32_t p = 0; p <= r.more.size(); ++p) {
+      auto &pkt = (p == 0) ? r.req : r.more.at(p - 1);
+      for (uint32_t i = 0; i < n; ++i) {
+        if (pkt.mask.test(i)) {
+          lanes.set(p * n + i);
+        }
+      }
+    }
+    return lanes;
+#else
+    return r.req.mask;
+#endif
+  }
+
+  // The lanes one pass serves: each bank goes to its lowest pending lane below
+  // max_winner, and a plain read also serves every pending lane reading the
+  // same word. A store or an atomic takes its bank alone, so lanes writing one
+  // word land in lane order and the highest lane's bytes are the ones left.
+  BitVector<> select_pass(const Request &r, const BitVector<> &pending, uint32_t max_winner = ~0u) const {
     uint32_t num_banks = 1u << config_.B;
     std::vector<int32_t> winner(num_banks, -1);
     BitVector<> served(pending.size());
-    bool join = is_plain_read(req);
+    bool join = is_plain_read(r.req);
     for (uint32_t i = 0; i < pending.size(); ++i) {
       if (!pending.test(i)) {
         continue;
       }
-      uint32_t b = this->bank_of(req.addrs.at(i));
+      uint64_t addr = this->lane_addr(r, i);
+      uint32_t b = this->bank_of(addr);
       if (winner.at(b) == -1) {
+        if (i >= max_winner) {
+          continue;
+        }
         winner.at(b) = i;
         served.set(i);
-      } else if (join && this->bank_word(req.addrs.at(i)) == this->bank_word(req.addrs.at(winner.at(b)))) {
+      } else if (join && this->bank_word(addr) == this->bank_word(this->lane_addr(r, winner.at(b)))) {
         served.set(i);
       }
     }
@@ -350,31 +430,57 @@ protected:
     if (has_rsp && rsp_count >= RSP_QUEUE_SIZE) {
       return false;
     }
-    auto served = this->select_pass(req, e.pending);
+    uint32_t n = config_.num_lanes;
+#ifdef LMEM_WAVEFRONT_ENABLE
+    auto served = this->select_pass(e.s1, e.pending, e.split ? n : ~0u);
+#else
+    auto served = this->select_pass(e.s1, e.pending);
+#endif
 #if VX_CFG_EXT_A_ENABLED
     bool wide = false;
 #endif
-    LsuRsp rsp(config_.num_lanes);
-    rsp.tag  = req.tag;
-    rsp.cid  = req.cid;
-    rsp.uuid = req.uuid;
-    for (uint32_t i = 0; i < config_.num_lanes; ++i) {
+    uint32_t num_pkts = served.size() / n;
+    std::vector<LsuRsp> rsps;
+    rsps.reserve(num_pkts);
+    for (uint32_t p = 0; p < num_pkts; ++p) {
+      auto &pkt = (p == 0) ? req : this->lane_req(e.s1, p * n);
+      rsps.emplace_back(n);
+      rsps.back().tag = pkt.tag;
+      rsps.back().cid = pkt.cid;
+      rsps.back().uuid = pkt.uuid;
+    }
+    for (uint32_t i = 0; i < served.size(); ++i) {
       if (!served.test(i)) {
         continue;
       }
-      auto data = this->access(req, i);
+      auto &lreq = this->lane_req(e.s1, i);
+      auto data = this->access(lreq, i % n);
 #if VX_CFG_EXT_A_ENABLED
-      wide = wide || this->is_wide_amo(req, i);
+      wide = wide || this->is_wide_amo(lreq, i % n);
 #endif
       if (has_rsp) {
-        rsp.mask.set(i);
-        rsp.data.at(i) = data;
+        auto &rsp = rsps.at(i / n);
+        rsp.mask.set(i % n);
+        rsp.data.at(i % n) = data;
       }
       e.pending.reset(i);
     }
     DT(4, simobject_->name() << " pass: served=" << served << ", " << req);
     if (has_rsp) {
-      e.rsp_queue.push_back({SimPlatform::instance().cycles() + RSP_LATENCY, e.s1.block, std::move(rsp)});
+      RspEntry ent{SimPlatform::instance().cycles() + RSP_LATENCY, e.s1.block, std::move(rsps.at(0))
+#ifdef LMEM_WAVEFRONT_ENABLE
+                                                                                   ,
+                   {}
+#endif
+      };
+#ifdef LMEM_WAVEFRONT_ENABLE
+      for (uint32_t p = 1; p < num_pkts; ++p) {
+        if (rsps.at(p).mask.any()) {
+          ent.more.push_back(std::move(rsps.at(p)));
+        }
+      }
+#endif
+      e.rsp_queue.push_back(std::move(ent));
     }
 #if VX_CFG_EXT_A_ENABLED
     if (req.is_amo()) {
@@ -386,9 +492,37 @@ protected:
       return true;
     }
     ++perf_stats_.bank_stalls;
+#ifdef LMEM_WAVEFRONT_ENABLE
+    if (e.split) {
+      e.split = false;
+      return false;
+    }
+#endif
     e.ready = false;
     return false;
   }
+
+#ifdef LMEM_WAVEFRONT_ENABLE
+  // whether one pass serves the given lanes
+  bool one_pass(const Request &r, const BitVector<> &lanes) const {
+    return this->select_pass(r, lanes) == lanes;
+  }
+
+  // A wavefront of two packets that are each conflict-free but not together.
+  bool is_split(const Request &r, const BitVector<> &lanes) const {
+    uint32_t n = config_.num_lanes;
+    if (r.more.size() != 1 || this->one_pass(r, lanes)) {
+      return false;
+    }
+    BitVector<> lo(lanes.size()), hi(lanes.size());
+    for (uint32_t i = 0; i < lanes.size(); ++i) {
+      if (lanes.test(i)) {
+        (i < n ? lo : hi).set(i);
+      }
+    }
+    return this->one_pass(r, lo) && this->one_pass(r, hi);
+  }
+#endif
 
   void take(Engine& e, uint32_t b) {
     auto& in = simobject_->ReqIn.at(b);
@@ -429,6 +563,143 @@ protected:
     sel_block_ = (next != -1) ? next : 0;
   }
 
+#ifdef LMEM_WAVEFRONT_ENABLE
+  // a plain read or store of an instruction that has packets after it
+  static bool gather_starts(const LsuReq &req) {
+    return !req.is_amo() && !req.eop;
+  }
+
+  // A request that joins the held one: a plain read with a read, a store with
+  // a store. It is the held instruction's next packet, or, when that one had
+  // no local lanes, a later request of the block, which may join it as well:
+  // its lanes come after the held ones, so they reach a bank after them.
+  static bool gather_continues(const Gather &g, const LsuReq &req) {
+    return !req.is_amo() && (req.is_write() == g.r.req.is_write());
+  }
+
+  // The blocks' requests as their gather stages present them; the engine
+  // takes the block chosen the cycle before, then the gather stages and the
+  // arbiter move on from the state at the start of the cycle.
+  void wf_arbitrate(bool s0_ready) {
+    uint32_t nb = config_.num_blocks;
+    std::vector<bool> pres(nb, false), cont(nb, false), absorb(nb, false);
+    for (uint32_t b = 0; b < nb; ++b) {
+      auto &in = simobject_->ReqIn.at(b);
+      auto &g = gathers_.at(b);
+      bool head = !in.empty();
+      switch (g.state) {
+      case GatherState::Empty:
+        absorb.at(b) = head && gather_starts(in.peek());
+        pres.at(b) = head && !absorb.at(b);
+        break;
+      case GatherState::Hold:
+        cont.at(b) = head && gather_continues(g, in.peek());
+        pres.at(b) = true;
+        break;
+      case GatherState::Alone:
+        pres.at(b) = true;
+        break;
+      }
+    }
+    int32_t taken = -1;
+    if (sel_valid_ && s0_ready && pres.at(sel_block_)) {
+      uint32_t b = sel_block_;
+      auto &g = gathers_.at(b);
+      if (g.state == GatherState::Empty) {
+        this->take(engine_, b);
+      } else {
+        Request r = std::move(g.r);
+        if (cont.at(b)) {
+          auto &in = simobject_->ReqIn.at(b);
+          r.more.push_back(in.peek());
+          in.pop();
+        }
+        DT(4, simobject_->name() << "-req" << b << ": packets=" << (1 + r.more.size()) << ", " << r.req);
+        engine_.s0.push_back(std::move(r));
+        g.r = Request();
+        g.state = GatherState::Empty;
+      }
+      taken = b;
+    }
+    for (uint32_t b = 0; b < nb; ++b) {
+      if ((int32_t)b == taken) {
+        continue;
+      }
+      auto &in = simobject_->ReqIn.at(b);
+      auto &g = gathers_.at(b);
+      switch (g.state) {
+      case GatherState::Empty:
+        if (absorb.at(b)) {
+          g.r.req = in.peek();
+          g.r.block = b;
+          g.r.more.clear();
+          g.state = GatherState::Hold;
+          in.pop();
+        }
+        break;
+      case GatherState::Hold:
+        if (!cont.at(b)) {
+          g.state = GatherState::Alone;
+        }
+        break;
+      case GatherState::Alone:
+        break;
+      }
+    }
+    int32_t next = this->pick(pres, arb_last_);
+    sel_valid_ = (next != -1);
+    sel_block_ = (next != -1) ? next : 0;
+  }
+
+  // A response's slots: the queue's entries, the hold, and the registers
+  // holding a response's last packet.
+  uint32_t wf_rsp_count() const {
+    uint32_t count = engine_.rsp_queue.size() + rsp_hold_.valid;
+    for (uint32_t b = 0; b < config_.num_blocks; ++b) {
+      count += rsp_regs_.at(b).valid && rsp_last_.at(b);
+    }
+    return count;
+  }
+
+  // A block's response register takes the hold's next packet first if it is
+  // the block's, then the queue head's first packet; the head's later packets
+  // go to the hold, which must be free or emptied this cycle. A response with
+  // later packets' lanes only goes to the hold alone.
+  void wf_tick_rsp(uint64_t now) {
+    auto &e = engine_;
+    auto &h = rsp_hold_;
+    if (h.valid && !rsp_regs_.at(h.block).valid) {
+      auto &r = rsp_regs_.at(h.block);
+      r.valid = true;
+      r.rsp = std::move(h.rsps.front());
+      h.rsps.pop_front();
+      h.valid = !h.rsps.empty();
+      rsp_last_.at(h.block) = !h.valid;
+    }
+    if (e.rsp_queue.empty() || e.rsp_queue.front().ready > now) {
+      return;
+    }
+    auto &ent = e.rsp_queue.front();
+    auto &r = rsp_regs_.at(ent.block);
+    bool hold_mine = h.valid && (h.block == ent.block);
+    bool two = !ent.more.empty();
+    if (r.valid || hold_mine || (two && h.valid)) {
+      return;
+    }
+    if (ent.rsp.mask.any()) {
+      r.valid = true;
+      r.rsp = std::move(ent.rsp);
+      rsp_last_.at(ent.block) = !two;
+    }
+    if (two) {
+      h.valid = true;
+      h.block = ent.block;
+      h.rsps.assign(std::make_move_iterator(ent.more.begin()), std::make_move_iterator(ent.more.end()));
+    }
+    e.rsp_queue.pop_front();
+  }
+#endif
+
 public:
   Impl(LocalMem *simobject, const Config &config)
       : simobject_(simobject)
@@ -448,6 +719,10 @@ public:
       , dma_rd_first_(false) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
     engine_.pending = BitVector<>(config.num_lanes);
+#ifdef LMEM_WAVEFRONT_ENABLE
+    gathers_.resize(config.num_blocks);
+    rsp_last_.assign(config.num_blocks, false);
+#endif
   }
 
   virtual ~Impl() {}
@@ -461,10 +736,22 @@ public:
     engine_.s0.clear();
     engine_.s1_valid = false;
     engine_.pending.reset();
+#ifdef LMEM_WAVEFRONT_ENABLE
+    engine_.split = false;
+#endif
     engine_.rsp_queue.clear();
     for (auto& r : rsp_regs_) {
       r.valid = false;
     }
+#ifdef LMEM_WAVEFRONT_ENABLE
+    for (auto &g : gathers_) {
+      g.state = GatherState::Empty;
+      g.r = Request();
+    }
+    rsp_hold_.valid = false;
+    rsp_hold_.rsps.clear();
+    rsp_last_.assign(config_.num_blocks, false);
+#endif
     arb_last_ = config_.num_blocks - 1;
     sel_valid_ = false;
     sel_block_ = 0;
@@ -480,8 +767,15 @@ public:
     // one then takes the engine's queue head. The engine's slots count the
     // responses in its queue and in the registers.
     uint32_t rsp_count = e.rsp_queue.size();
-    for (auto& r : rsp_regs_) {
-      rsp_count += r.valid;
+#ifdef LMEM_WAVEFRONT_ENABLE
+    if (LMEM_WAVEFRONT) {
+      rsp_count = this->wf_rsp_count();
+    } else
+#endif
+    {
+      for (auto &r : rsp_regs_) {
+        rsp_count += r.valid;
+      }
     }
     for (uint32_t b = 0; b < config_.num_blocks; ++b) {
       auto& r = rsp_regs_.at(b);
@@ -490,7 +784,12 @@ public:
         r.valid = false;
       }
     }
-    if (!e.rsp_queue.empty() && e.rsp_queue.front().ready <= now) {
+#ifdef LMEM_WAVEFRONT_ENABLE
+    if (LMEM_WAVEFRONT) {
+      this->wf_tick_rsp(now);
+    } else
+#endif
+        if (!e.rsp_queue.empty() && e.rsp_queue.front().ready <= now) {
       auto& r = rsp_regs_.at(e.rsp_queue.front().block);
       if (!r.valid) {
         r.valid = true;
@@ -530,11 +829,19 @@ public:
       e.s1 = std::move(e.s0.front());
       e.s0.pop_front();
       e.s1_valid = true;
-      e.pending = e.s1.req.mask;
+      e.pending = this->request_lanes(e.s1);
       e.ready = true;
+#ifdef LMEM_WAVEFRONT_ENABLE
+      e.split = this->is_split(e.s1, e.pending);
+#endif
     }
 
-    if (config_.num_blocks == 1) {
+#ifdef LMEM_WAVEFRONT_ENABLE
+    if (LMEM_WAVEFRONT) {
+      this->wf_arbitrate(s0_ready);
+    } else
+#endif
+        if (config_.num_blocks == 1) {
       // one block: its request goes straight to the engine
       auto& in = simobject_->ReqIn.at(0);
       if (s0_ready && !in.empty()) {
@@ -550,12 +857,24 @@ public:
     for (auto& r : rsp_regs_) {
       idle = idle && !r.valid;
     }
+#ifdef LMEM_WAVEFRONT_ENABLE
+    for (auto &g : gathers_) {
+      idle = idle && (g.state == GatherState::Empty);
+    }
+    idle = idle && !rsp_hold_.valid;
+#endif
     return !idle || this->dma_pending();
   }
 
   const PerfStats& perf_stats() const {
     return perf_stats_;
   }
+
+#ifdef LMEM_WAVEFRONT_ENABLE
+  bool gather_empty(uint32_t b) const {
+    return gathers_.at(b).state == GatherState::Empty;
+  }
+#endif
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -588,3 +907,9 @@ bool LocalMem::busy() const {
 const LocalMem::PerfStats& LocalMem::perf_stats() const {
   return impl_->perf_stats();
 }
+
+#ifdef LMEM_WAVEFRONT_ENABLE
+bool LocalMem::gather_empty(uint32_t b) const {
+  return impl_->gather_empty(b);
+}
+#endif
