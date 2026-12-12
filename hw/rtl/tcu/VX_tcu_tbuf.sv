@@ -106,8 +106,8 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                            && !req[b].is_sparse
                         `endif
                            ;
-        assign sa_use[b] = dense_async && req[b].a_is_smem && tcu_stream_ok(req[b].desc_a[31:0]);
-        assign sb_use[b] = dense_async && tcu_stream_ok(req[b].desc_b[31:0]);
+        assign sa_use[b] = dense_async && req[b].a_is_smem && req[b].sa_ok;
+        assign sb_use[b] = dense_async && req[b].sb_ok;
     end
 `else
     assign sa_use = '0;

@@ -259,6 +259,12 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign req[bi].is_async  = tcu_op_is_async(exec_if[bi].data.op_type);
         assign req[bi].commit    = tcu_op_is_async(exec_if[bi].data.op_type)
                                 && exec_if[bi].data.op_type[INST_TCU_ASYNC_COMMIT_BIT];
+        // Both descriptors' checks ahead of the live/latched select, so the
+        // streaming buffers' use does not wait for it.
+        assign req[bi].sa_ok     = use_live_desc ? tcu_stream_ok(exec_if[bi].data.rs1_data[0][31:0])
+                                                 : tcu_stream_ok(desc_a_r[bi][31:0]);
+        assign req[bi].sb_ok     = use_live_desc ? tcu_stream_ok(exec_if[bi].data.rs2_data[0][31:0])
+                                                 : tcu_stream_ok(desc_b_r[bi][31:0]);
     `endif
     end
 

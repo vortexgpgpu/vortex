@@ -200,22 +200,10 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [BLOCK_SIZE-1:0][1:0]        pos_cdn_r;
     logic [BLOCK_SIZE-1:0][U_W-1:0]    pos_unit_r;
 
-    // The positions include this cycle's uops.
-    logic [BLOCK_SIZE-1:0]             pos_valid;
-    logic [BLOCK_SIZE-1:0][TE_W-1:0]   pos_te;
-    logic [BLOCK_SIZE-1:0][OFF_W-1:0]  pos_off;
-    logic [BLOCK_SIZE-1:0][1:0]        pos_cdn;
-    logic [BLOCK_SIZE-1:0][U_W-1:0]    pos_unit;
-    always_comb begin
-        for (int b = 0; b < BLOCK_SIZE; ++b) begin
-            pos_valid[b] = req_valid[b] || pos_valid_r[b];
-            pos_te[b]    = req_valid[b] ? te[b]           : pos_te_r[b];
-            pos_off[b]   = req_valid[b] ? req_off[b]      : pos_off_r[b];
-            pos_cdn[b]   = req_valid[b] ? req_cd_nregs[b] : pos_cdn_r[b];
-            pos_unit[b]  = req_valid[b] ? req_u[b]        : pos_unit_r[b];
-        end
-    end
-
+    // The positions include this cycle's uops. Each slot's match with a
+    // block is formed both ways, with the block's uop (own_b, req_u) and with
+    // its registered position, and req_valid picks one last: it is the
+    // latest input.
     logic [NSLOTS-1:0][BLOCK_SIZE-1:0] own_b, exact_b;
     logic [NSLOTS-1:0] cur, kept, is_tg, alive, done, idle, free, exact, evict_ok, rep_own;
     always_comb begin
@@ -223,11 +211,12 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             cur[i]  = 1'b0;
             kept[i] = 1'b0;
             for (int b = 0; b < BLOCK_SIZE; ++b) begin
-                automatic logic at = pos_valid[b] && (te_r[i] == pos_te[b]) && (off_r[i] == pos_off[b])
-                                  && (cdn_r[i] == pos_cdn[b]);
-                cur[i]  |= at;
-                kept[i] |= at && (pos_te[b] == te[b]) && (unit_r[i] >= pos_unit[b]);
+                automatic logic at_q = pos_valid_r[b] && (te_r[i] == pos_te_r[b]) && (off_r[i] == pos_off_r[b])
+                                    && (cdn_r[i] == pos_cdn_r[b]);
+                automatic logic kept_q = at_q && (pos_te_r[b] == te[b]) && (unit_r[i] >= pos_unit_r[b]);
                 own_b[i][b] = (te_r[i] == te[b]) && (off_r[i] == req_off[b]) && (cdn_r[i] == req_cd_nregs[b]);
+                cur[i]  |= req_valid[b] ? own_b[i][b] : at_q;
+                kept[i] |= req_valid[b] ? (own_b[i][b] && (unit_r[i] >= req_u[b])) : kept_q;
             end
             is_tg[i] = tg_valid && (te_r[i] == tg_te) && (off_r[i] == tg_off) && (cdn_r[i] == tg_cd_nregs);
             alive[i] = live_r[i] && (kept[i] || is_tg[i]);
@@ -374,41 +363,77 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Read issue
     // -----------------------------------------------------------------------
 
-    logic              iss_valid;
-    logic [SLOT_W-1:0] iss_slot;
+    // The slot allocated this cycle does not issue: only an eviction can take
+    // an alive slot (see VX_tcu_abuf_stream).
+    logic [NSLOTS-1:0] evict_oh;
     always_comb begin
-        iss_valid = 1'b0;
-        iss_slot  = '0;
         for (int i = 0; i < NSLOTS; ++i) begin
-            if (alive[i] && (sent_r[i] != CNT_W'(NREADS))
-             && !(alloc_valid && (alloc_slot == SLOT_W'(i)))
-             && (!iss_valid || ({!cur[i], unit_r[i]} < {!cur[iss_slot], unit_r[iss_slot]}))) begin
-                iss_valid = 1'b1;
-                iss_slot  = SLOT_W'(i);
+            evict_oh[i] = evict_ok[i];
+            for (int j = i + 1; j < NSLOTS; ++j) begin
+                evict_oh[i] &= !evict_ok[j];
+            end
+        end
+    end
+    logic [NSLOTS-1:0] iss_cand;
+    always_comb begin
+        for (int i = 0; i < NSLOTS; ++i) begin
+            iss_cand[i] = alive[i] && (sent_r[i] != CNT_W'(NREADS))
+                       && !(need_valid && !any_free && evict_oh[i]);
+        end
+    end
+
+    // The slot of lowest (not current, unit), the lowest such slot on a tie.
+    logic [NSLOTS-1:0] iss_oh;
+    always_comb begin
+        for (int i = 0; i < NSLOTS; ++i) begin
+            iss_oh[i] = iss_cand[i];
+            for (int j = 0; j < NSLOTS; ++j) begin
+                if (j < i) begin
+                    iss_oh[i] &= !(iss_cand[j] && ({!cur[j], unit_r[j]} <= {!cur[i], unit_r[i]}));
+                end else if (j > i) begin
+                    iss_oh[i] &= !(iss_cand[j] && ({!cur[j], unit_r[j]} < {!cur[i], unit_r[i]}));
+                end
+            end
+        end
+    end
+    wire iss_valid = (| iss_cand);
+
+    // Each slot's next read, from registered state only (see VX_tcu_abuf_stream).
+    logic [NSLOTS-1:0][RD_W-1:0]                         slot_rd;
+    logic [NSLOTS-1:0][BANK_ADDR_WIDTH-1:0]              slot_row;
+    logic [NSLOTS-1:0][NUM_BANKS-1:0][`VX_CFG_XLEN-1:0] slot_addrs;
+    always_comb begin
+        for (int i = 0; i < NSLOTS; ++i) begin
+            slot_rd[i]  = RD_W'(sent_r[i]);
+            slot_row[i] = row0_r[i] + rd_row_off(slot_rd[i]);
+            for (int b = 0; b < NUM_BANKS; ++b) begin
+                if (SEG32) begin
+                    automatic logic [1:0] q = 2'(b / BANKS_PER_SEG);
+                    automatic logic [1:0] j = (q ^ c0_r[i][2:1]) - slot_row[i][2:1];
+                    slot_addrs[i][b] = `VX_CFG_XLEN'(slot_row[i] + BANK_ADDR_WIDTH'({j, 1'b0}));
+                end else begin
+                    automatic logic [2:0] p = 3'(b / BANKS_PER_SEG);
+                    automatic logic [2:0] j = (p ^ c0_r[i]) - 3'(slot_row[i]);
+                    slot_addrs[i][b] = `VX_CFG_XLEN'(slot_row[i] + BANK_ADDR_WIDTH'(j));
+                end
             end
         end
     end
 
-    wire [RD_W-1:0]            iss_rd  = RD_W'(sent_r[iss_slot]);
-    wire [BANK_ADDR_WIDTH-1:0] iss_row = row0_r[iss_slot] + rd_row_off(iss_rd);
-    wire [2:0]                 iss_c0  = c0_r[iss_slot];
-    if (SEG32) begin : g_iss_c0_unused
-        `UNUSED_VAR (iss_c0[0])
-    end
-
-    // Per-bank rows of a gather read (see VX_tcu_abuf_stream).
+    logic [SLOT_W-1:0]                      iss_slot;
+    logic [RD_W-1:0]                        iss_rd;
+    logic [BANK_ADDR_WIDTH-1:0]             iss_row;
     logic [NUM_BANKS-1:0][`VX_CFG_XLEN-1:0] g_req_addrs;
     always_comb begin
-        for (int b = 0; b < NUM_BANKS; ++b) begin
-            if (SEG32) begin
-                automatic logic [1:0] q = 2'(b / BANKS_PER_SEG);
-                automatic logic [1:0] j = (q ^ iss_c0[2:1]) - iss_row[2:1];
-                g_req_addrs[b] = `VX_CFG_XLEN'(iss_row + BANK_ADDR_WIDTH'({j, 1'b0}));
-            end else begin
-                automatic logic [2:0] p = 3'(b / BANKS_PER_SEG);
-                automatic logic [2:0] j = (p ^ iss_c0) - 3'(iss_row);
-                g_req_addrs[b] = `VX_CFG_XLEN'(iss_row + BANK_ADDR_WIDTH'(j));
-            end
+        iss_slot    = '0;
+        iss_rd      = '0;
+        iss_row     = '0;
+        g_req_addrs = '0;
+        for (int i = 0; i < NSLOTS; ++i) begin
+            iss_slot    |= {SLOT_W{iss_oh[i]}} & SLOT_W'(i);
+            iss_rd      |= {RD_W{iss_oh[i]}} & slot_rd[i];
+            iss_row     |= {BANK_ADDR_WIDTH{iss_oh[i]}} & slot_row[i];
+            g_req_addrs |= {NUM_BANKS * `VX_CFG_XLEN{iss_oh[i]}} & slot_addrs[i];
         end
     end
 
@@ -509,14 +534,24 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             `UNUSED_VAR (sub)
         end
 
+        // Every (sub-block, block in unit) pair at its fixed positions, the
+        // pair selected by a one-hot: an AND-OR on the read data, with no
+        // variable write index.
+        localparam NSUB = (LG_B_SUB_BLOCKS == 0) ? 1 : TCU_WG_B_SUB_BLOCKS;
+        localparam NBI  = (LG_BPU == 0) ? 1 : BPU;
         logic [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0] rs2_mux;
         always_comb begin
             rs2_mux = '0;
-            for (int j = 0; j < TCU_TC_N; ++j) begin
-                for (int k = 0; k < SEG_WORDS; ++k) begin
-                    automatic int dst = ((LG_B_SUB_BLOCKS == 0) ? 0 : (int'(sub) << LG_BLK_WORDS)) + j * SEG_WORDS + k;
-                    automatic int src = (((LG_BPU == 0) ? 0 : int'(bi)) * TCU_TC_N + j) * SEG_WORDS + k;
-                    rs2_mux[dst] = `VX_CFG_XLEN'(st_rdata[src]);
+            for (int s = 0; s < NSUB; ++s) begin
+                for (int u = 0; u < NBI; ++u) begin
+                    automatic logic sel = ((LG_B_SUB_BLOCKS == 0) || (int'(sub) == s))
+                                       && ((LG_BPU == 0) || (int'(bi) == u));
+                    for (int j = 0; j < TCU_TC_N; ++j) begin
+                        for (int k = 0; k < SEG_WORDS; ++k) begin
+                            rs2_mux[(s << LG_BLK_WORDS) + j * SEG_WORDS + k] |=
+                                {`VX_CFG_XLEN{sel}} & `VX_CFG_XLEN'(st_rdata[(u * TCU_TC_N + j) * SEG_WORDS + k]);
+                        end
+                    end
                 end
             end
         end
@@ -528,6 +563,12 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // State update
     // -----------------------------------------------------------------------
 
+    logic [NSLOTS-1:0][CNT_W-1:0] pend_inc, pend_dec;
+    for (genvar i = 0; i < NSLOTS; ++i) begin : g_pend_step
+        assign pend_inc[i] = pend_r[i] + CNT_W'(1);
+        assign pend_dec[i] = pend_r[i] - CNT_W'(1);
+    end
+
     always_ff @(posedge clk) begin
         if (reset) begin
             live_r      <= '0;
@@ -537,9 +578,12 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             pos_valid_r <= '0;
         end else begin
             for (int i = 0; i < NSLOTS; ++i) begin
-                automatic logic is_iss = iss_fire && (iss_slot == SLOT_W'(i));
+                automatic logic is_iss = iss_fire && iss_oh[i];
                 automatic logic is_rsp = rsp_fire && (rsp_slot == SLOT_W'(i));
-                pend_r[i] <= pend_r[i] + CNT_W'(is_iss) - CNT_W'(is_rsp);
+                // the issue is late: both moves are formed ahead, it picks
+                if (is_iss != is_rsp) begin
+                    pend_r[i] <= is_iss ? pend_inc[i] : pend_dec[i];
+                end
                 if (alloc_valid && (alloc_slot == SLOT_W'(i))) begin
                     live_r[i] <= 1'b1;
                     sent_r[i] <= '0;
