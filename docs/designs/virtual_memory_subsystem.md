@@ -783,7 +783,10 @@ units bound through ports:
   and response `DelayBuffer` also sends the SFU its empty level (`EmptyOut`),
   as the RTL's `dcache_path_drained` ANDs the link in. Every level reaches
   the SFU through a latency-1 bind, registered as the RTL's
-  `dcache_path_fenced` is.
+  `dcache_path_fenced` is. A request still on its way to the core's
+  data-cache output buffers, or waiting there for the dMMU, the core counts
+  itself, as the RTL's barrier reads the LSU's store path and the core's
+  dcache request valids.
 - **`L2Tlb`** ([`tlb_l2.cpp`](../../sim/simx/mem/tlb_l2.cpp)) — one request
   per tick accepted round-robin over clients into a pipe that retires after
   `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first, then the

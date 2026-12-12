@@ -284,6 +284,9 @@ public:
       snprintf(sname, 100, "%s-dcache_flush_buf%d", name.c_str(), p);
       dcache_flush_bufs_.at(p) = TxBuffer<MemReq>::Create(sname, 2);
       dc_req_out.at(p)->bind(&dcache_flush_bufs_.at(p)->In);
+#ifdef VX_CFG_VM_ENABLE
+      dcache_buf_feeds_.push_back(dc_req_out.at(p));
+#endif
       dc_req_out.at(p) = &dcache_flush_bufs_.at(p)->Out;
     }
 
@@ -504,6 +507,13 @@ public:
     for (auto& arb : ibuffer_arbs_) {
       arb.reset();
     }
+#ifdef VX_CFG_VM_ENABLE
+    for (auto *out : simobject_->dcache_req_out) {
+      if (out != nullptr && out->endpoint() != nullptr) {
+        out->track_taken();
+      }
+    }
+#endif
     for (auto& fc : fu_credits_) {
       std::fill(fc.begin(), fc.end(), 0);
     }
@@ -1552,6 +1562,21 @@ public:
         return false;
       }
     }
+#ifdef VX_CFG_VM_ENABLE
+    // Under VM the core also fences the requests its data-cache ports offer
+    // the dMMU, up to the cycle the dMMU takes them: those still on their way
+    // into the ports' output buffers, and those sent from the ports.
+    for (auto *out : dcache_buf_feeds_) {
+      if (out->size() != 0) {
+        return false;
+      }
+    }
+    for (auto *out : simobject_->dcache_req_out) {
+      if (out->held()) {
+        return false;
+      }
+    }
+#endif
     return true;
   }
 
@@ -1658,6 +1683,10 @@ private:
   // Without a coalescer, the per-block lane adapters into the data cache.
   std::vector<LsuMemAdapter::Ptr> dcache_adapters_;
   std::vector<TxBuffer<MemReq>::Ptr> dcache_flush_bufs_;
+#ifdef VX_CFG_VM_ENABLE
+  // The ports that feed the data-cache output buffers.
+  std::vector<SimPortOut<MemReq> *> dcache_buf_feeds_;
+#endif
   TxBuffer<MemReq>::Ptr icache_flush_buf_;
   // Fetch's icache requests and responses, one port per frontend slice.
   SimPortOutArray<MemReq> fetch_req_out_{simobject_, VX_CFG_FETCH_WIDTH};
