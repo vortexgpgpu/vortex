@@ -7,26 +7,10 @@
 #define TYPE float
 #endif
 
-// Per-thread output tile
-#ifndef THREAD_SIZE_Y
-#define THREAD_SIZE_Y 4
-#endif
-#ifndef THREAD_SIZE_X
-#define THREAD_SIZE_X 4
-#endif
-
-// CTA block dimensions (in threads).
-#ifndef BLOCK_DIM_X
-#define BLOCK_DIM_X 4
-#endif
-#ifndef BLOCK_DIM_Y
-#define BLOCK_DIM_Y 4
-#endif
-
-// Shared-memory tile depth along K.
-#ifndef BLOCK_SIZE_K
-#define BLOCK_SIZE_K 4
-#endif
+// The CTA tiling (SGX_*) and the FP32 main loop, generated for the build's
+// configuration by gen_tile.py: WARPS, WARPS_M, BK, PAD, ILV and GEN=0 override
+// the derived defaults.
+#include "sgemmx_tile.h"
 
 typedef struct {
   uint32_t M;
