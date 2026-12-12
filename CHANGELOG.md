@@ -185,6 +185,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A unit narrower than its SIMD slice takes an instruction's packets back to back.** Above 12 lanes per slice, lane dispatch
+  held each instruction's last packet a cycle: 2 packets took 3 cycles of the unit, now 2, with no added latency. *Why:* mixfu
+  −22.9% cycles on the a100 profile (SimX). Case: `parity-mixfu-lanes`.
 - **The `decode:` traces name the warp.** The decoder printed as `wid` the warp's index within its fetch slice, and the uop
   sequencer its index within its issue slice; both now print the warp id, as dispatch and commit do.
 - **SimX's L1 MMUs are per socket under VM, as in the RTL.** SimX built a dMMU and an iMMU per core, so with `SOCKET_SIZE > 1`
