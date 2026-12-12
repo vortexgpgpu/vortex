@@ -36,7 +36,7 @@ namespace vt = vortex::tensor;
 using cfg    = vt::wmma_config_t<VX_CFG_NUM_THREADS>;
 using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::fp32, vt::fp32>;
 static constexpr uint32_t kFedpWords = wg_cfg::fedpK;
-#ifdef VX_CFG_TCU_FEDP2K_ENABLE
+#ifdef VX_CFG_TCU_FEDP2K
 static constexpr bool kFedp2K = true;
 #else
 static constexpr bool kFedp2K = false;

@@ -350,7 +350,7 @@ N-major from registers; each has its own gather-index formula.
 
 `TC_M × TC_N` elements ([`VX_tcu_pe.sv`](../../hw/rtl/tcu/VX_tcu_pe.sv)), each
 `d[i,j] = c[i,j] + Σ_k a[i,k]·b[k,j]` over `TC_K` words, or `2 × TC_K` for a
-dense WGMMA with `TCU_FEDP2K_ENABLE`.
+dense WGMMA with `TCU_FEDP2K`.
 
 `TCU_PE_RATIO` (`R`) builds `TC_M × TC_N / R` elements; a micro-op occupies
 them for `R` cycles, one output slice per cycle, splitting `TC_N` first and
@@ -477,7 +477,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 - **Cost:** results differ from per-operation rounding; `TfrFedp` in
   `fedp.h` is the bit-exact reference.
 
-### 4.7 Twice the K per dense WGMMA micro-op (`TCU_FEDP2K_ENABLE`)
+### 4.7 Twice the K per dense WGMMA micro-op (`TCU_FEDP2K`)
 
 - **Problem:** a dense WGMMA micro-op covers `TC_K` words of K, so a tile
   takes `K_STEPS = 2` micro-ops per `(m, n)`.
@@ -867,7 +867,7 @@ below); each block sends its A descriptor and receives its stream A operand.
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |
 | `VX_CFG_TCU_LATENCY` | per backend | FEDP depth |
 | `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, lockstep gate |
-| `VX_CFG_TCU_FEDP2K_ENABLE` | false | dense WGMMA dot product of `2 × TC_K` |
+| `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K` |
 | `VX_CFG_TCU_ASYNC_ENABLE` | false | async WGMMA, `WG_COMMIT`, `WG_WAIT`, `WG_ARRIVE` (§4.13); needs `TCU_WGMMA_ENABLE` |
 | `VX_CFG_TCU_SWIZZLE_ENABLE` | false | the 128-byte shared-memory swizzle: descriptor mode field, DXA swizzled writes, gather reads (§2.4); 1 KB CTA slots; needs `TCU_WGMMA_ENABLE` and a 128-byte LMEM bank row |
 | `VX_CFG_TCU_STREAM_ENABLE` | false | streaming tile buffers for async WGMMA, with prefetch across WGMMAs and turns (§4.14); needs `TCU_ASYNC_ENABLE` and `TCU_SWIZZLE_ENABLE` |

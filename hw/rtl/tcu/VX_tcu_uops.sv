@@ -51,7 +51,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
   `ifdef VX_CFG_TCU_SPARSE_ENABLE
     localparam TCU_WG_K_STEPS_SP = (TCU_WG_K_STEPS > 1) ? (TCU_WG_K_STEPS / 2) : 1;
     localparam MAX_WG_UOPS_SP = TCU_WG_M_STEPS * TCU_WG_N_STEPS * TCU_WG_K_STEPS_SP;
-  `ifdef VX_CFG_TCU_FEDP2K_ENABLE
+  `ifdef VX_CFG_TCU_FEDP2K
     localparam MAX_WG_UOPS_DENSE = TCU_WG_UOPS + 1;
   `else
     localparam MAX_WG_UOPS_DENSE = TCU_WG_UOPS;
@@ -59,7 +59,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     localparam CTR_W_MAX_WMMA = MAX_UOPS > MAX_WG_UOPS_DENSE ? MAX_UOPS : MAX_WG_UOPS_DENSE;
     localparam CTR_W_BASE = $clog2(CTR_W_MAX_WMMA > MAX_WG_UOPS_SP ? CTR_W_MAX_WMMA : MAX_WG_UOPS_SP);
   `else
-  `ifdef VX_CFG_TCU_FEDP2K_ENABLE
+  `ifdef VX_CFG_TCU_FEDP2K
     localparam MAX_WG_UOPS_DENSE = TCU_WG_UOPS + 1;
   `else
     localparam MAX_WG_UOPS_DENSE = TCU_WG_UOPS;
@@ -124,7 +124,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 `endif
     wire wg_a_from_smem = ibuf_in.op_args.tcu.a_from_smem;
     wire wg_needs_setup =
-        `ifdef VX_CFG_TCU_FEDP2K_ENABLE
+        `ifdef VX_CFG_TCU_FEDP2K
             !wg_a_from_smem
         `ifdef VX_CFG_TCU_SPARSE_ENABLE
             && !wg_is_sparse

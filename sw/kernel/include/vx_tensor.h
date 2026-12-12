@@ -961,7 +961,7 @@ public:
   // Per-warp tile geometry. WGMMA-2K keeps the logical tile K fixed and
   // consumes both K halves inside one widened FEDP uop.
   static constexpr uint32_t fedpK =
-#ifdef VX_CFG_TCU_FEDP2K_ENABLE
+#ifdef VX_CFG_TCU_FEDP2K
       2 * tcK;
 #else
       tcK;
