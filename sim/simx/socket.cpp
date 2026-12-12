@@ -354,10 +354,12 @@ public:
     }
 
     // A core's dcache port reaches the dcache across the link to it,
-    // VX_CFG_L1_LINK_LATENCY cycles each way.
+    // VX_CFG_L1_LINK_LATENCY cycles each way. With path_idle, each direction
+    // reports its empty level there, registered, for the core's barrier.
     auto bind_l1_link = [&](uint32_t core, uint32_t port,
-                            SimPortOut<MemReq>& req_src, SimPortIn<MemReq>& req_dst,
-                            SimPortOut<MemRsp>& rsp_src, SimPortIn<MemRsp>& rsp_dst) {
+                            SimPortOut<MemReq> &req_src, SimPortIn<MemReq> &req_dst,
+                            SimPortOut<MemRsp> &rsp_src, SimPortIn<MemRsp> &rsp_dst,
+                            SimPortInArray<bool> *path_idle) {
       if constexpr (VX_CFG_L1_LINK_LATENCY != 0) {
         snprintf(sname, 100, "%s-l1link%d-req%d", name.c_str(), core, port);
         auto req_link = DelayBuffer<MemReq>::Create(sname, VX_CFG_L1_LINK_LATENCY);
@@ -367,8 +369,12 @@ public:
         req_link->Out.bind(&req_dst);
         rsp_src.bind(&rsp_link->In);
         rsp_link->Out.bind(&rsp_dst);
+        if (path_idle != nullptr) {
+          req_link->EmptyOut.bind(&path_idle->at(1 + 2 * port), 1);
+          rsp_link->EmptyOut.bind(&path_idle->at(2 + 2 * port), 1);
+        }
       } else {
-        __unused(core, port);
+        __unused(core, port, path_idle);
         req_src.bind(&req_dst);
         rsp_src.bind(&rsp_dst);
       }
@@ -390,6 +396,10 @@ public:
         icaches_->core_rsp_out.at(i).at(j)->bind(rsp_in);
       }
 
+      SimPortInArray<bool> *path_idle = nullptr;
+#ifdef VX_CFG_VM_ENABLE
+      path_idle = &cores_.at(i)->sfu_unit()->dcache_path_idle_in;
+#endif
       for (uint32_t j = 0; j < VX_CFG_DCACHE_NUM_REQS; ++j) {
         SimPortOut<MemReq> *req_out = cores_.at(i)->dcache_req_out.at(j);
         SimPortIn<MemRsp> *rsp_in = cores_.at(i)->dcache_rsp_in.at(j);
@@ -401,14 +411,14 @@ public:
         rsp_in = &dcache_mmu_->RspIn.at(p);
 #endif
         bind_l1_link(i, j, *req_out, *dcaches_->core_req_in.at(i).at(j),
-                     *dcaches_->core_rsp_out.at(i).at(j), *rsp_in);
+                     *dcaches_->core_rsp_out.at(i).at(j), *rsp_in, path_idle);
       }
 
 #ifdef VX_CFG_VM_ENABLE
-      // A core's barrier waits for its own dMMU lanes only, on a registered
-      // level: idle only after a cycle in which the lanes held none of the
-      // core's requests and took none, so a drain shows a cycle late.
-      dcache_mmu_->ClientIdleOut.at(i).bind(&cores_.at(i)->sfu_unit()->dmmu_idle_in, 1);
+      // A core's barrier waits for its own dMMU lanes and links only, on
+      // registered levels: idle only after a cycle in which the path held none
+      // of the core's requests and took none, so a drain shows a cycle late.
+      dcache_mmu_->ClientIdleOut.at(i).bind(&path_idle->at(DCACHE_PATH_DMMU_LEVEL), 1);
 #endif
     }
 

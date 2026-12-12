@@ -1528,7 +1528,7 @@ public:
 
   // No request is on its way from the LSU blocks to the local memory or the
   // data cache: the switch and the coalescer or lane adapter have handed every
-  // one over (the socket dMMU's share is the SFU's dmmu_idle_in level), and
+  // one over (the share past the core is the SFU's dcache_path_idle_in), and
   // the local memory has taken every one off its block inputs. What the data
   // cache has accepted and what
   // the local memory's engines hold they keep in order per line; the requests

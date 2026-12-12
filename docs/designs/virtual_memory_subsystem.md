@@ -777,11 +777,13 @@ units bound through ports:
   after the run has drained, when every MMU is already empty. The socket's
   dMMU and iMMU serve all its cores, core `c` on ports `c × N` to
   `c × N + N − 1`; the dMMU sends each core's SFU the level of its own lanes
-  (`ClientIdleOut`: nothing held in them and none of their requests parked),
-  which the core's barrier waits on, as the RTL's per-lane `lane_idle`
-  does; the level reaches the SFU through a latency-1 bind, registered as
-  the RTL's `dcache_path_fenced` is. Unlike the RTL's `dcache_path_drained`,
-  the barrier does not also wait on the L1 link after the dMMU.
+  (`ClientIdleOut`: nothing in their input stages, on their outputs not yet
+  taken by the next stage, or parked), which the core's barrier waits on, as
+  the RTL's per-lane `lane_idle` does. With an L1 link each lane's request
+  and response `DelayBuffer` also sends the SFU its empty level (`EmptyOut`),
+  as the RTL's `dcache_path_drained` ANDs the link in. Every level reaches
+  the SFU through a latency-1 bind, registered as the RTL's
+  `dcache_path_fenced` is.
 - **`L2Tlb`** ([`tlb_l2.cpp`](../../sim/simx/mem/tlb_l2.cpp)) — one request
   per tick accepted round-robin over clients into a pipe that retires after
   `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first, then the

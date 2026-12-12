@@ -217,12 +217,16 @@ class DelayBuffer : public SimObject<DelayBuffer<Type>> {
 public:
   SimPortIn<Type> In;
   SimPortOut<Type> Out;
+  /// Optional: the empty level, sent when it changes. Empty means nothing
+  /// is in flight inside and Out holds nothing (SimPortOut::held()).
+  SimPortOut<bool> EmptyOut;
 
-  DelayBuffer(const SimContext& ctx, const char* name, uint32_t latency)
-    : SimObject<DelayBuffer<Type>>(ctx, name)
-    , In(this, size_for(latency))
-    , Out(this)
-    , latency_(latency) {
+  DelayBuffer(const SimContext &ctx, const char *name, uint32_t latency)
+      : SimObject<DelayBuffer<Type>>(ctx, name)
+      , In(this, size_for(latency))
+      , Out(this)
+      , EmptyOut(this)
+      , latency_(latency) {
     assert(latency >= 1 && "a delay buffer needs a latency");
   }
 
@@ -233,7 +237,18 @@ public:
   }
 
 protected:
-  bool busy() const { return false; }  // no work beyond its inputs
+  // Runs after binding, so whether EmptyOut is bound is known.
+  void on_reset() {
+    report_empty_ = (EmptyOut.endpoint() != nullptr);
+    empty_sent_ = true;
+    if (report_empty_) {
+      Out.track_taken();
+    }
+  }
+
+  // No work beyond its inputs, except watching Out drain while it reports
+  // a non-empty level.
+  bool busy() const { return report_empty_ && !empty_sent_; }
 
   void on_tick() {
     // Sent with a one-cycle delay, so the head leaves a cycle early.
@@ -241,10 +256,19 @@ protected:
     if (!In.empty() && In.head_cycle() + latency_ - 1 <= now && !Out.full()) {
       Out.send(In.pop(), 1);
     }
+    if (report_empty_) {
+      bool empty = (In.size() == 0) && !Out.held();
+      if (empty != empty_sent_) {
+        EmptyOut.send(empty);
+        empty_sent_ = empty;
+      }
+    }
   }
 
 private:
   uint32_t latency_;
+  bool report_empty_ = false;
+  bool empty_sent_ = true;
 
   friend class SimObject<DelayBuffer<Type>>;
 };
