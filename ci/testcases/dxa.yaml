@@ -694,6 +694,19 @@ tests:
   args: -m 128 -n 128 -k 64
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 32, warps: 8}
+# The same pipeline under virtual memory with 128 DXA reads in flight: every
+# DXA read crosses the socket unit MMU, at up to one request per cycle. No other
+# case runs the DXA with VM on; this one also builds the RTL with the GMEM tag
+# exactly full.
+- id: model_parity-wgmma-dxa-vm
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_dxa
+  args: -m 128 -n 128 -k 64
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_VM_ENABLE -DVX_CFG_DXA_MAX_INFLIGHT=128
+  touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/vm, sim/simx/mem]
+  shape: {threads: 32, warps: 8}
 # Sparse WGMMA consumer fed by a DXA producer pipeline.
 - id: model_parity-wgmma-sp-dxa-lsu2
   check: model_parity

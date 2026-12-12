@@ -305,6 +305,9 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     `UNUSED_VAR (transfer_active)
     `UNUSED_VAR (transfer_start)
-    `UNUSED_VAR (mem_bus_w.req_data.tag.value[GMEM_TAG_VALUEW-1:TAG_W])
+    if (GMEM_TAG_VALUEW > TAG_W) begin : g_tag_unused
+        // the tag bits above the slot encoding (none when the slots fill the tag)
+        `UNUSED_VAR (mem_bus_w.req_data.tag.value[GMEM_TAG_VALUEW-1:TAG_W])
+    end
 
 endmodule
