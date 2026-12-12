@@ -9,7 +9,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
-- **Local-memory wavefronts (`VX_CFG_LMEM_WAVEFRONT_ENABLE`, off by default).** An LSU block's gather stage
+- **Local-memory wavefronts (`VX_CFG_LMEM_WAVEFRONT_ENABLE`; on in the A100 and H100 profiles).** An LSU block's gather stage
   joins two packets of a shared-memory load or store into one request, which local memory serves in passes of up to a bank row
   (128 B a cycle on A100/H100), as NVIDIA's shared memory serves a warp in wavefronts. *Why:* −32% cycles on SIMT sgemm and −37%
   on WMMA sgemm (a100, 1 SM, SimX). See [lsu_pipeline_design.md](docs/designs/lsu_pipeline_design.md#52-local-path).
