@@ -202,11 +202,7 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     } else {
       uop_instr->set_src_reg(1, (macro_instr.get_src_reg(1).idx + u.reg_off) & 0x1f, RegType::Float);
     }
-    IntrLsuArgs uop_args{/*LW*/ 2, /*stride*/ 0, int32_t((args.offset & ~int32_t(frag::kLdmMask)) | u.col)};
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    uop_args.ldm_uop = is_load;
-#endif
-    uop_instr->set_args(uop_args);
+    uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, int32_t((args.offset & ~int32_t(frag::kLdmMask)) | u.col)});
     // every uop but the last continues the sequence unlocked, so several
     // warps' fragment accesses interleave at issue as their scalar loads would
     bool last = (uop_index + 1 == uop_count(macro_instr));
@@ -269,9 +265,6 @@ LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
     , lmem_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
     , mem_rsp_in(this, VX_CFG_NUM_LSU_BLOCKS, 1)
     , drained_out(this)
-#ifdef VX_CFG_EXT_CPA_ENABLE
-    , cpa_fill_out(this, VX_CFG_NUM_LSU_BLOCKS)
-#endif
     , rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , no_rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , pending_loads_(0)
@@ -286,11 +279,6 @@ LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
 		no_rsp_bufs_.at(b).set_registered_ready(true);
 		this->output(b).set_registered_ready(true);
 	}
-#ifdef VX_CFG_EXT_CPA_ENABLE
-  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-    cpa_engines_.emplace_back(std::string(name) + "-cpa" + std::to_string(b), kCpaTag);
-  }
-#endif
 }
 
 void LsuUnit::arbitrate_results(uint32_t b) {
@@ -322,11 +310,7 @@ bool LsuUnit::drained() const {
 	}
 #endif
 	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-	#ifdef VX_CFG_EXT_CPA_ENABLE
-		if (states_.at(b).req_queue.size() != states_.at(b).cpa_queued) return false;
-	#else
 		if (!states_.at(b).req_queue.empty()) return false;
-	#endif
     if (!states_.at(b).agu_stage[0].empty() || !states_.at(b).agu_stage[1].empty()) {
       return false;
     }
@@ -342,12 +326,6 @@ void LsuUnit::on_reset() {
 	}
 	pending_loads_ = 0;
   drained_sent_ = true;
-#ifdef VX_CFG_EXT_CPA_ENABLE
-  for (auto &e : cpa_engines_) {
-    e.reset();
-  }
-  req_sent_.fill(false);
-#endif
 }
 
 bool LsuUnit::is_pair_amo(const instr_trace_t* trace) {
@@ -530,12 +508,6 @@ bool LsuUnit::busy() const {
   if (pending_loads_ != 0) {
     return true;
   }
-#ifdef VX_CFG_EXT_CPA_ENABLE
-  for (auto &e : cpa_engines_) {
-    if (e.busy())
-      return true;
-  }
-#endif
 #ifdef TCU_META_ENABLE
   // a response still on its way to the TCU holds the drained level low until
   // the TCU takes it
@@ -719,15 +691,6 @@ void LsuUnit::process_response_step(uint32_t b) {
 		return;
 	auto& state = states_.at(b);
 	auto& lsu_rsp = lsu_rsp_in.peek();
-#ifdef VX_CFG_EXT_CPA_ENABLE
-	// a copy beat's response fragment lands in its copy engine
-	if (cpa_engines_.at(b).owns_tag(lsu_rsp.tag)) {
-		DT(4, this->name() << " cpa-rsp: " << lsu_rsp);
-		cpa_engines_.at(b).response(lsu_rsp);
-		lsu_rsp_in.pop();
-		return;
-	}
-#endif
 	auto& entry = state.pending_reqs.at(lsu_rsp.tag);
 	if (entry.pair) {
 		this->process_pair_response(b);
@@ -1026,24 +989,6 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
   if (state.fence.locked())
     return;
   auto trace = state.agu_out().front();
-#ifdef VX_CFG_EXT_CPA_ENABLE
-  if (auto cpa_type = std::get_if<CpaType>(&trace->op_type)) {
-    // A copy or a commit commits as the request queue accepts it, as a
-    // store does; a wait stays in the queue, behind the warp's copies.
-    if (*cpa_type != CpaType::WAIT) {
-      if (no_rsp_bufs_.at(b).full()) {
-        return;
-      }
-      auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
-      no_rsp_bufs_.at(b).push(trace, 1);
-      trace = copy;
-    }
-    state.push_req(trace);
-    ++state.cpa_queued;
-    state.agu_out().pop();
-    return;
-  }
-#endif
   // Hold a fence at the input head until req_queue is empty so the
   // fence becomes the next dispatched item — preserves total
   // barrier semantics on a per-block basis.
@@ -1080,9 +1025,6 @@ bool LsuUnit::req_ready(uint32_t b, bool to_dc, bool to_lmem) {
 }
 
 void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
-#ifdef VX_CFG_EXT_CPA_ENABLE
-  req_sent_.at(b) = true;
-#endif
   uint32_t num_lanes = req.mask.size();
   LsuReq dc_req(num_lanes);
   LsuReq lmem_req(num_lanes);
@@ -1106,10 +1048,6 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
     part.byteen.at(i) = req.byteen.at(i);
     part.amo_cmp.at(i) = req.amo_cmp.at(i);
   }
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-  // only local memory has a matrix port
-  dc_req.flags.matrix = 0;
-#endif
   if (dc_req.mask.any()) {
     dc_req_out[b].send(dc_req);
     DT(4, this->name() << " dc-req: " << dc_req);
@@ -1244,12 +1182,6 @@ void LsuUnit::process_request_step(uint32_t b) {
 		return;
 
 	auto trace = state.req_queue.front();
-#ifdef VX_CFG_EXT_CPA_ENABLE
-	if (std::get_if<CpaType>(&trace->op_type)) {
-		this->process_cpa_head(b, trace);
-		return;
-	}
-#endif
 	auto* lsu_tag = std::get_if<LsuType>(&trace->op_type);
 	auto* amo_tag = std::get_if<AmoType>(&trace->op_type);
 	if (!lsu_tag && !amo_tag) {
@@ -1427,11 +1359,6 @@ void LsuUnit::process_request_step(uint32_t b) {
 		if (is_amo) {
 			lsu_req.flags.amo_unsigned = amo_is_unsigned(*amo_tag);
 		}
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-		if (!is_amo && !is_write) {
-			lsu_req.flags.matrix = std::get<IntrLsuArgs>(trace->instr_ptr->get_args()).ldm_uop;
-		}
-#endif
 		uint32_t t0 = state.addr_list.size() - state.remain_addrs;
 		uint32_t beat_n = std::min<uint32_t>(beat_lanes, state.remain_addrs);
 		std::vector<mem_addr_size_t> lane_entries(VX_CFG_NUM_LSU_LANES);
@@ -1605,13 +1532,7 @@ void LsuUnit::on_tick() {
 		uint32_t reads_held = state.pending_reqs.size() + state.staged_reads;
 		this->arbitrate_results(b);
 		this->process_response_step(b);
-	#ifdef VX_CFG_EXT_CPA_ENABLE
-		req_sent_.at(b) = false;
-	#endif
 		this->process_request_step(b);
-	#ifdef VX_CFG_EXT_CPA_ENABLE
-		this->process_cpa(b);
-	#endif
 		this->ingest_inputs(b, queue_room, reads_held);
 	}
 
@@ -1621,51 +1542,3 @@ void LsuUnit::on_tick() {
     drained_sent_ = drained;
   }
 }
-
-#ifdef VX_CFG_EXT_CPA_ENABLE
-
-// A copy enters its block's copy engine at the request queue's head, after
-// every earlier request of the queue has been sent: it reads and writes after
-// the warp's earlier loads and stores. A commit closes the warp's group there;
-// a wait's last packet stays at the head until its groups have landed. A wait's
-// packets retire with the warp's fault bits.
-void LsuUnit::process_cpa_head(uint32_t b, instr_trace_t *trace) {
-  auto &state = states_.at(b);
-  auto &engine = cpa_engines_.at(b);
-  auto type = std::get<CpaType>(trace->op_type);
-  if (!engine.can_admit(trace))
-    return;
-  if (type == CpaType::WAIT) {
-    if (no_rsp_bufs_.at(b).full())
-      return;
-    engine.admit(trace);
-    no_rsp_bufs_.at(b).push(trace, 1);
-    state.pop_req();
-    --state.cpa_queued;
-    return;
-  }
-  engine.admit(trace);
-  state.pop_req();
-  --state.cpa_queued;
-  // the queue's own copy of a trace that committed at entry
-  trace->~instr_trace_t();
-  core_->trace_pool().deallocate(trace, 1);
-}
-
-void LsuUnit::process_cpa(uint32_t b) {
-  auto &engine = cpa_engines_.at(b);
-  LsuReq fill(0);
-  if (!cpa_fill_out.at(b).full() && engine.next_fill(fill)) {
-    DT(3, this->name() << " cpa-fill: " << fill);
-    cpa_fill_out.at(b).send(fill, 1);
-    engine.fill_sent();
-  }
-  // a beat takes the data-cache port in a cycle the request queue sent nothing
-  if (!req_sent_.at(b) && engine.beat_ready() && this->req_ready(b, true, false)) {
-    LsuReq req(0);
-    engine.issue_beat(req);
-    dc_req_out[b].send(req);
-  }
-}
-
-#endif

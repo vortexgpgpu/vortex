@@ -379,20 +379,6 @@ package VX_gpu_pkg;
         return fence_op_t'(attr.amo.amo_op);
     endfunction
 
-    // A fragment load's local lane, for local memory's matrix port: it never
-    // carries an atomic, so its mark rides in the atomic's signedness bit,
-    // with amo_valid clear.
-    function automatic logic mem_attr_is_mtx(input mem_bus_attr_t attr);
-        return attr.amo.amo_unsigned && ~attr.amo.amo_valid;
-    endfunction
-
-    function automatic mem_bus_attr_t mem_mtx_attr();
-        mem_bus_attr_t attr;
-        attr = '0;
-        attr.amo.amo_unsigned = 1'b1;
-        return attr;
-    endfunction
-
     // Cache bank-select hash: XORed into the raw bank bits, a function of the
     // line address above them, so XORing it again restores the raw bits. IPOLY
     // for 16 and 32 banks (Rau, ISCA 1991: conflict-free for power-of-two
@@ -709,41 +695,6 @@ package VX_gpu_pkg;
     function automatic logic inst_lsu_is_fence(input logic [INST_LSU_BITS-1:0] op);
         return (op[3:1] == 3'b111);
     endfunction
-
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    // Asynchronous global-to-shared copy (custom0, funct7 7): vx.cp.async,
-    // vx.cp.commit and vx.cp.wait, one LSU operation. Its arguments ride in the
-    // LSU offset field (cpa_args_t): a copy's addresses are rs1 and rs2 whole.
-    localparam INST_LSU_CPA  =   4'b0111;
-
-    localparam CPA_OP_COPY   =   2'd0;
-    localparam CPA_OP_COMMIT =   2'd1;
-    localparam CPA_OP_WAIT   =   2'd2;
-
-    typedef struct packed {
-        logic                       __padding;
-        logic [4:0]                 groups;     // a wait's N
-        logic                       cg;         // .cg rather than .ca
-        logic [2:0]                 size_log2;  // a copy's bytes per thread: 4, 8 or 16
-        logic [1:0]                 op;         // CPA_OP_*
-    } cpa_args_t;
-    `PACKAGE_ASSERT($bits(cpa_args_t) == 12)
-
-    // A wait's result bits (vx_cpa.h): a copy since the warp's last wait had a
-    // thread whose source was misaligned, outside global memory or in the
-    // stack, or whose destination was misaligned or outside shared memory.
-    localparam CPA_FAULT_SRC =   0;
-    localparam CPA_FAULT_DST =   1;
-
-    // Per LSU block copy engine: copy packets accepted and waiting to issue,
-    // beats in flight (each holds its lanes' destination and data until its
-    // fill), and copy groups each warp tracks (a commit waits while all but
-    // one are in flight). Package constants, not VX_config knobs, so a build
-    // with the extension off generates master's headers (sim/simx/cpa).
-    localparam CPA_QUEUE_SIZE   = 4;
-    localparam CPA_PENDING_SIZE = 32;
-    localparam CPA_NUM_GROUPS   = 8;
-`endif
 
     ///////////////////////////////////////////////////////////////////////////
 
@@ -2314,12 +2265,6 @@ package VX_gpu_pkg;
     localparam LSU_QUEUE_OUT_SIZE   = `MAX(`VX_CFG_LSU_PENDING_SIZE, `VX_CFG_LSU_LINE_SIZE / LSU_WORD_SIZE);
     localparam LMEM_TAG_WIDTH_BASE  = LSU_TAG_WIDTH + `CLOG2(`VX_CFG_NUM_LSU_BLOCKS);
     localparam LMEM_TAG_WIDTH       = LMEM_TAG_WIDTH_BASE;
-
-    // A block's local-memory request. With the matrix port it is a pair of
-    // LSU packets: lanes and tag of the first in the low half, of the second
-    // in the high half (VX_lmem_pair).
-    localparam LMEM_REQ_LANES       = (`VX_CFG_LMEM_MATRIX_PORT_ENABLED + 1) * `VX_CFG_NUM_LSU_LANES;
-    localparam LMEM_REQ_TAG_WIDTH   = (`VX_CFG_LMEM_MATRIX_PORT_ENABLED + 1) * LSU_TAG_WIDTH;
 
     // Width of the tag carried over VX_lsu_sched_if: lsu_header + op_type
     // + per-lane align + packet allocator addr + fence flag (matches the

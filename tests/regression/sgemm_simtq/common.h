@@ -48,16 +48,6 @@
 #define EPI 1
 #endif
 
-// CPA (with GEN): CUTLASS MmaMultistage, STAGES stages filled by 4 B cp.async.
-// The main loop unrolls STAGES K tiles: 2 by default, as 4 adds code (842
-// static instructions instead of 502) without saving cycles.
-#ifndef CPA
-#define CPA 0
-#endif
-#ifndef STAGES
-#define STAGES 2
-#endif
-
 // GEN: the main loop is generated (gen_mainloop.py), hand-allocated registers
 #ifndef GEN
 #define GEN 0

@@ -165,8 +165,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
         .DMA_RD_ENABLE (`VX_CFG_TCU_WGMMA_ENABLED),
         .DMA_TAG_WIDTH (LMEM_DMA_RD_TAG_W),
         .DMA_WR_READS  (LMEM_DXA_READS),
-        .AMO_ENABLE    (`VX_CFG_EXT_A_ENABLED),
-        .MTX_ENABLE    (`VX_CFG_LMEM_MATRIX_PORT_ENABLED)
+        .AMO_ENABLE    (`VX_CFG_EXT_A_ENABLED)
     ) lmem_unit (
         .clk           (clk),
         .reset         (reset),

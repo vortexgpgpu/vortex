@@ -36,8 +36,7 @@
     "VX_CFG_NUM_BARRIERS": 16,
     "VX_CFG_EXT_TEX_ENABLE": true,
     "VX_CFG_DCACHE_NUM_WAYS": 6,
-    "VX_CFG_EXT_LDST_WIDE_ENABLE": true,
-    "VX_CFG_EXT_CPA_ENABLE": true
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -82,7 +81,6 @@
     "TCU_ROUND_MODE, TCU_ALIGN_BITS_*": "Tensor-core numerics (Fasi, Higham, Mikaitis and Pranesh, Numerical behavior of NVIDIA tensor cores (PeerJ Comput. Sci. 7:e330, 2021); Khattak and Mikaitis, Accurate Models of NVIDIA Tensor Cores (arXiv 2512.07004)): products aligned to the largest exponent with 24 fraction bits, (2,24), for FP16/BF16 and TF32; shifted-out bits dropped and the FP32 result truncated (RTZ). The accumulators follow: 24 + 2 + clog2(N_FMA + 1) = 30 bits over the 8 FP16 products and 29 over the 4 TF32 products of a 32-thread dot product, the part's 8 and 4 term chunks",
     "xlen": "64-bit machine: 64-bit pointers and FP64 (the D extension follows XLEN=64), with a 48-bit device address space against NVIDIA's 49-bit virtual addresses; configure --profile picks a build64 tree and a build32 tree rejects the profile",
     "NUM_BARRIERS": "16 named CTA barriers (bar.sync 0-15, PTX ISA) on every NVIDIA GPU",
-    "EXT_CPA_ENABLE": "cp.async: an asynchronous global-to-shared copy of 4, 8 or 16 B per thread that bypasses the registers, with commit_group / wait_group completion (PTX ISA, cp.async, requires sm_80 or higher; A100 whitepaper, asynchronous copy). It is the Ampere load path for shared-memory tiles, so the A100 has it; TMA (the DXA) is Hopper-only",
     "EXT_TEX_ENABLE": "Texture units in every SM",
     "EXT_RASTER_ENABLE, EXT_OM_ENABLE": "Off: the datacenter part is built for compute (no display outputs; the raster and ROP hardware is reduced or absent), so the profile models its compute machine",
     "NUM_TFU_LANES": "16 special-function results per clock per SM (4 SFUs in each of the 4 processing blocks) for the reciprocal, reciprocal square root, log2, exp2, sine and cosine (CUDA C++ Programming Guide, arithmetic instruction throughput, compute capability 8.0)",

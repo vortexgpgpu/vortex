@@ -75,7 +75,6 @@ Conventions:
 | `VX_CFG_EXT_TFU_ENABLE` | `false` | Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2; requires F. |
 | `VX_CFG_EXT_LDST_WIDE_ENABLE` | `false` | Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words to or from an aligned FP register group, one flw/fsw uop per word. Requires F with FLEN 32 (no D). |
 | `VX_CFG_EXT_LDST_MATRIX_ENABLE` | `false` | Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one flw/fsw uop per register, in the fragment register layout the TCU reads. Requires F; does not require the TCU. |
-| `VX_CFG_EXT_CPA_ENABLE` | `false` | Asynchronous global-to-shared copy (vx.cp.async.{ca,cg}, commit, wait): a copy engine in each LSU block reads global memory through the block's dcache port and writes shared memory without a register. Requires LMEM. Its ISA bit (16) is set by the command processor, not by VX_CFG_MISA_EXT. No `_ENABLED` mirror. |
 | `VX_CFG_VLEN` | `$VX_CFG_XLEN * 4` | Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet. |
 
 ## `[pipeline]`
@@ -308,7 +307,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_LMEM_NUM_BANKS` | `$VX_CFG_NUM_LSU_LANES` | Local (shared) memory: number of banks per core; defaults to the LSU lane count. |
 | `VX_CFG_LMEM_LOG_SIZE` | `clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))` | Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power. |
 | `VX_CFG_LMEM_SIZE` | `pow(2, $VX_CFG_LMEM_LOG_SIZE)` | Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)). |
-| `VX_CFG_LMEM_MATRIX_PORT_ENABLE` | `false` | Local (shared) memory: a matrix port; true = two fragment-load (vx_ldm) packets of an LSU block go as one request, served together in one bank pass, the second packet read only, returning 4-byte words; needs VX_CFG_EXT_LDST_MATRIX_ENABLE and a bank row of two packets' 4-byte words. |
 
 ## `[tcu]`
 

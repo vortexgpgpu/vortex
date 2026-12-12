@@ -426,9 +426,6 @@ struct IntrLsuArgs {
   uint8_t wide = 0; // a wide load's words per thread (2, 4); width is the slot's (LW, LD)
 #endif
   uint8_t export_mask = 0; // vx_om_export: bit 0 = colour (rs2), bit 1 = depth (rs3)
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-  bool ldm_uop = false; // a vx_ldm fragment-load uop: local memory serves it on its matrix port
-#endif
 };
 
 inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {
@@ -443,41 +440,6 @@ inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {
   }
   return os;
 }
-
-#ifdef VX_CFG_EXT_CPA_ENABLE
-
-// Asynchronous global-to-shared copy (vx.cp.async), its group commit and its
-// group wait.
-enum class CpaType {
-  COPY,
-  COMMIT,
-  WAIT
-};
-
-struct IntrCpaArgs {
-  uint32_t size_log2 : 3; // a copy's bytes per lane: 4, 8 or 16
-  uint32_t cg : 1;        // .cg (L2 only) rather than .ca
-  uint32_t groups : 5;    // a wait's N: committed groups it lets stay in flight
-};
-
-inline std::ostream &operator<<(std::ostream &os, const CpaType &type) {
-  switch (type) {
-  case CpaType::COPY:
-    os << "CP.ASYNC";
-    break;
-  case CpaType::COMMIT:
-    os << "CP.COMMIT";
-    break;
-  case CpaType::WAIT:
-    os << "CP.WAIT";
-    break;
-  default:
-    assert(false);
-  }
-  return os;
-}
-
-#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -545,10 +507,6 @@ struct MemFlags {
       // A TCU gather row read (LocalMem::gather_read): the request carries
       // its 16-byte segment addresses, the response their data.
       uint32_t gather : 1;
-#endif
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-      // a fragment load's local packet, for local memory's matrix port
-      uint32_t matrix : 1;
 #endif
     };
   };
@@ -989,9 +947,6 @@ using OpType = std::variant<
 #ifdef VX_CFG_EXT_DXA_ENABLE
 , DxaType
 #endif
-#ifdef VX_CFG_EXT_CPA_ENABLE
-, CpaType
-#endif
 #ifdef VX_CFG_EXT_TCU_ENABLE
 , TcuType
 #endif
@@ -1018,9 +973,6 @@ using IntrArgs = std::variant<
 , IntrWctlArgs
 #ifdef VX_CFG_EXT_DXA_ENABLE
 , IntrDxaArgs
-#endif
-#ifdef VX_CFG_EXT_CPA_ENABLE
-, IntrCpaArgs
 #endif
 #ifdef VX_CFG_EXT_TCU_ENABLE
 , IntrTcuArgs

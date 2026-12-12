@@ -59,28 +59,13 @@ protected:
   struct Request {
     LsuReq   req;
     uint32_t block;
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    // a fragment-load pair's second packet, on lanes N..2N-1
-    LsuReq req1;
-    bool has1 = false;
-    Request()
-        : req(0)
-        , block(0)
-        , req1(0) {}
-#else
     Request() : req(0), block(0) {}
-#endif
   };
 
   struct RspEntry {
     uint64_t ready;
     uint32_t block;
     LsuRsp   rsp;
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    // a pair's second packet, when it has lanes
-    bool two;
-    LsuRsp rsp1;
-#endif
   };
 
   static constexpr uint32_t S0_SIZE = 2;
@@ -96,41 +81,6 @@ protected:
     std::deque<RspEntry> rsp_queue;
   };
 
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-  // The matrix port (VX_CFG_LMEM_MATRIX_PORT_ENABLE). Each block's local path
-  // pairs two consecutive fragment-load packets into one request of twice the
-  // lanes, which the engine serves like any read, over 2N lanes: a pair of
-  // 16-lane packets of 4-byte words fills a 128-byte bank row in one pass.
-  // Lane i of a pair is lane i of its first packet, lane N + i lane i of its
-  // second.
-  //
-  // The pair stage, per block: a fragment packet at its input is held; the
-  // next cycle the held packet is presented with the packet then at the
-  // input, if that is a fragment packet too, or alone; the choice holds until
-  // the request is taken. Other requests pass through while nothing is held.
-  enum class PairState { Idle,
-                         Hold,
-                         Alone };
-  struct PairStage {
-    PairState state = PairState::Idle;
-    LsuReq hold;
-    PairStage()
-        : hold(0) {}
-  };
-
-  std::vector<PairStage> pair_stages_; // per block
-  // the hold of a pair response's second packet, one for all blocks, waiting
-  // for its block's response register
-  struct RspHold {
-    bool valid = false;
-    uint32_t block = 0;
-    LsuRsp rsp;
-    RspHold()
-        : rsp(0) {}
-  };
-  RspHold rsp_hold_;
-#endif
-
   LocalMem* simobject_;
   Config    config_;
   RAM       ram_;
@@ -144,9 +94,6 @@ protected:
   struct RspReg {
     bool valid = false;
     LsuRsp   rsp;
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    bool last = false; // a response's last packet: taking it frees its slot
-#endif
     RspReg() : rsp(0) {}
   };
   std::vector<RspReg> rsp_regs_; // per block
@@ -179,69 +126,24 @@ protected:
   // a plain read also serves every pending lane reading the same word. A
   // store or an atomic takes its bank alone, so lanes writing one word land
   // in lane order and the highest lane's bytes are the ones left.
-  BitVector<> select_pass(const Request &r, const BitVector<> &pending) const {
+  BitVector<> select_pass(const LsuReq& req, const BitVector<>& pending) const {
     uint32_t num_banks = 1u << config_.B;
     std::vector<int32_t> winner(num_banks, -1);
     BitVector<> served(pending.size());
-    bool join = is_plain_read(r.req);
+    bool join = is_plain_read(req);
     for (uint32_t i = 0; i < pending.size(); ++i) {
       if (!pending.test(i)) {
         continue;
       }
-      uint32_t b = this->bank_of(this->lane_addr(r, i));
+      uint32_t b = this->bank_of(req.addrs.at(i));
       if (winner.at(b) == -1) {
         winner.at(b) = i;
         served.set(i);
-      } else if (join && this->same_packet(i, winner.at(b)) && this->bank_word(this->lane_addr(r, i)) == this->bank_word(this->lane_addr(r, winner.at(b)))) {
+      } else if (join && this->bank_word(req.addrs.at(i)) == this->bank_word(req.addrs.at(winner.at(b)))) {
         served.set(i);
       }
     }
     return served;
-  }
-
-  // A pair's two packets do not share a word's access.
-  bool same_packet(uint32_t i, uint32_t j) const {
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    return (i < config_.num_lanes) == (j < config_.num_lanes);
-#else
-    __unused(i, j);
-    return true;
-#endif
-  }
-
-  // Lane i's request: a pair's lanes N..2N-1 are its second packet's.
-  const LsuReq &lane_req(const Request &r, uint32_t i) const {
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    if (i >= config_.num_lanes) {
-      return r.req1;
-    }
-#else
-    __unused(i);
-#endif
-    return r.req;
-  }
-
-  uint64_t lane_addr(const Request &r, uint32_t i) const {
-    return this->lane_req(r, i).addrs.at(i % config_.num_lanes);
-  }
-
-  // the lanes a request has pending when it reaches S1
-  BitVector<> request_lanes(const Request &r) const {
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    uint32_t n = config_.num_lanes;
-    BitVector<> lanes(2 * n);
-    for (uint32_t i = 0; i < n; ++i) {
-      if (r.req.mask.test(i)) {
-        lanes.set(i);
-      }
-      if (r.has1 && r.req1.mask.test(i)) {
-        lanes.set(n + i);
-      }
-    }
-    return lanes;
-#else
-    return r.req.mask;
-#endif
   }
 
 #if VX_CFG_EXT_A_ENABLED
@@ -472,50 +374,31 @@ protected:
     if (has_rsp && rsp_count >= RSP_QUEUE_SIZE) {
       return false;
     }
-    auto served = this->select_pass(e.s1, e.pending);
+    auto served = this->select_pass(req, e.pending);
 #if VX_CFG_EXT_A_ENABLED
     bool wide = false;
 #endif
-    uint32_t n = config_.num_lanes;
-    LsuRsp rsp(n);
+    LsuRsp rsp(config_.num_lanes);
     rsp.tag  = req.tag;
     rsp.cid  = req.cid;
     rsp.uuid = req.uuid;
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    LsuRsp rsp1(n);
-    rsp1.tag = e.s1.req1.tag;
-    rsp1.cid = e.s1.req1.cid;
-    rsp1.uuid = e.s1.req1.uuid;
-#endif
-    for (uint32_t i = 0; i < served.size(); ++i) {
+    for (uint32_t i = 0; i < config_.num_lanes; ++i) {
       if (!served.test(i)) {
         continue;
       }
-      auto &lreq = this->lane_req(e.s1, i);
-      uint32_t lane = i % n;
-      auto data = this->access(lreq, lane);
+      auto data = this->access(req, i);
 #if VX_CFG_EXT_A_ENABLED
-      wide = wide || this->is_wide_amo(lreq, lane);
+      wide = wide || this->is_wide_amo(req, i);
 #endif
       if (has_rsp) {
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-        auto &out = (i < n) ? rsp : rsp1;
-#else
-        auto &out = rsp;
-#endif
-        out.mask.set(lane);
-        out.data.at(lane) = data;
+        rsp.mask.set(i);
+        rsp.data.at(i) = data;
       }
       e.pending.reset(i);
     }
     DT(4, simobject_->name() << " pass: served=" << served << ", " << req);
     if (has_rsp) {
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-      bool two = rsp1.mask.any();
-      e.rsp_queue.push_back({SimPlatform::instance().cycles() + RSP_LATENCY, e.s1.block, std::move(rsp), two, std::move(rsp1)});
-#else
       e.rsp_queue.push_back({SimPlatform::instance().cycles() + RSP_LATENCY, e.s1.block, std::move(rsp)});
-#endif
     }
 #if VX_CFG_EXT_A_ENABLED
     if (req.is_amo()) {
@@ -570,134 +453,9 @@ protected:
     sel_block_ = (next != -1) ? next : 0;
   }
 
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-  // Take block b's presented fragment request: the held packet, and the
-  // packet at the input if the pair stage pairs them.
-  void pair_take(uint32_t b, bool pair) {
-    auto &ps = pair_stages_.at(b);
-    Request r;
-    r.req = ps.hold;
-    r.block = b;
-    if (pair) {
-      auto &in = simobject_->ReqIn.at(b);
-      r.req1 = in.peek();
-      r.has1 = true;
-      in.pop();
-    }
-    DT(4, simobject_->name() << "-req" << b << ": pair=" << pair << ", " << r.req);
-    engine_.s0.push_back(std::move(r));
-    ps.state = PairState::Idle;
-  }
-
-  // The blocks' requests as their pair stages present them; the engine takes
-  // the block chosen the cycle before, then the pair stages and the arbiter
-  // move on from the state at the start of the cycle.
-  void pair_arbitrate(bool s0_ready) {
-    uint32_t n = config_.num_blocks;
-    std::vector<bool> head_mtx(n), head_valid(n), pres_valid(n), pres_mtx(n);
-    for (uint32_t b = 0; b < n; ++b) {
-      auto &in = simobject_->ReqIn.at(b);
-      auto st = pair_stages_.at(b).state;
-      head_valid.at(b) = !in.empty();
-      head_mtx.at(b) = head_valid.at(b) && in.peek().flags.matrix;
-      pres_mtx.at(b) = (st != PairState::Idle);
-      pres_valid.at(b) = pres_mtx.at(b) || (head_valid.at(b) && !head_mtx.at(b));
-    }
-    int32_t taken_mtx = -1;
-    bool sel_ok = (n == 1) ? pres_valid.at(0) : (sel_valid_ && pres_valid.at(sel_block_));
-    uint32_t sel = (n == 1) ? 0 : sel_block_;
-    if (sel_ok && s0_ready) {
-      if (pres_mtx.at(sel)) {
-        bool pair = (pair_stages_.at(sel).state == PairState::Hold) && head_mtx.at(sel);
-        this->pair_take(sel, pair);
-        taken_mtx = sel;
-      } else {
-        this->take(engine_, sel);
-      }
-    }
-    for (uint32_t b = 0; b < n; ++b) {
-      if (taken_mtx == (int32_t)b) {
-        continue;
-      }
-      auto &ps = pair_stages_.at(b);
-      switch (ps.state) {
-      case PairState::Idle:
-        if (head_mtx.at(b)) {
-          auto &in = simobject_->ReqIn.at(b);
-          ps.hold = in.peek();
-          ps.state = PairState::Hold;
-          in.pop();
-        }
-        break;
-      case PairState::Hold:
-        ps.state = head_mtx.at(b) ? PairState::Hold : PairState::Alone;
-        break;
-      case PairState::Alone:
-        break;
-      }
-    }
-    if (n > 1) {
-      int32_t next = this->pick(pres_valid, arb_last_);
-      sel_valid_ = (next != -1);
-      sel_block_ = (next != -1) ? next : 0;
-    }
-  }
-
-  // A response's slots: the queue's entries, the registers holding a
-  // response's last packet, and the hold.
-  uint32_t pair_rsp_count() const {
-    uint32_t count = engine_.rsp_queue.size() + rsp_hold_.valid;
-    for (auto &r : rsp_regs_) {
-      count += r.valid && r.last;
-    }
-    return count;
-  }
-
-  // A block's response register takes the hold's packet first if it is the
-  // block's, then the queue head's first packet; the head's second packet
-  // goes to the hold, which must be free or emptied this cycle. A response
-  // with second-packet lanes only goes to the hold alone.
-  void pair_tick_rsp(uint64_t now) {
-    auto &e = engine_;
-    auto &h = rsp_hold_;
-    if (h.valid && !rsp_regs_.at(h.block).valid) {
-      auto &r = rsp_regs_.at(h.block);
-      r.valid = true;
-      r.rsp = std::move(h.rsp);
-      r.last = true;
-      h.valid = false;
-    }
-    if (e.rsp_queue.empty() || e.rsp_queue.front().ready > now) {
-      return;
-    }
-    auto &ent = e.rsp_queue.front();
-    auto &r = rsp_regs_.at(ent.block);
-    bool hold_mine = h.valid && (h.block == ent.block);
-    if (r.valid || hold_mine || (ent.two && h.valid)) {
-      return;
-    }
-    if (ent.rsp.mask.any()) {
-      r.valid = true;
-      r.rsp = std::move(ent.rsp);
-      r.last = !ent.two;
-    }
-    if (ent.two) {
-      h.valid = true;
-      h.block = ent.block;
-      h.rsp = std::move(ent.rsp1);
-    }
-    e.rsp_queue.pop_front();
-  }
-#endif
-
 public:
   Impl(LocalMem *simobject, const Config &config)
-      :
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-      pair_stages_(config.num_blocks)
-      ,
-#endif
-      simobject_(simobject)
+      : simobject_(simobject)
       , config_(config)
       , ram_(1ull << log2ceil(config.capacity))
       , addr_bits_(log2ceil(config.capacity))
@@ -714,12 +472,6 @@ public:
       , dma_rd_first_(false) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
     engine_.pending = BitVector<>(config.num_lanes);
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    // a pair of packets fills one bank row
-    VX_ASSERT(2 * config.num_lanes * 4 <= (1u << config.B) * config.word_size,
-              "the matrix port needs a bank row of two LSU packets' 4-byte words");
-    engine_.pending = BitVector<>(2 * config.num_lanes);
-#endif
   }
 
   virtual ~Impl() {}
@@ -742,15 +494,6 @@ public:
     sel_block_ = 0;
     dma_slot_ = false;
     dma_rd_first_ = false;
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    for (auto &ps : pair_stages_) {
-      ps.state = PairState::Idle;
-    }
-    rsp_hold_.valid = false;
-    for (auto &r : rsp_regs_) {
-      r.last = false;
-    }
-#endif
   }
 
   void tick() {
@@ -760,14 +503,10 @@ public:
     // Responses. Each block's response register goes to the block; a free
     // one then takes the engine's queue head. The engine's slots count the
     // responses in its queue and in the registers.
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    uint32_t rsp_count = this->pair_rsp_count();
-#else
     uint32_t rsp_count = e.rsp_queue.size();
     for (auto& r : rsp_regs_) {
       rsp_count += r.valid;
     }
-#endif
     for (uint32_t b = 0; b < config_.num_blocks; ++b) {
       auto& r = rsp_regs_.at(b);
       if (r.valid && simobject_->RspOut.at(b).try_send(r.rsp, 0)) {
@@ -775,9 +514,6 @@ public:
         r.valid = false;
       }
     }
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    this->pair_tick_rsp(now);
-#else
     if (!e.rsp_queue.empty() && e.rsp_queue.front().ready <= now) {
       auto& r = rsp_regs_.at(e.rsp_queue.front().block);
       if (!r.valid) {
@@ -786,7 +522,6 @@ public:
         e.rsp_queue.pop_front();
       }
     }
-#endif
 
     // the arbiter's view of the engine, as registered at the cycle start
     bool s0_ready = (e.s0.size() < S0_SIZE);
@@ -819,13 +554,10 @@ public:
       e.s1 = std::move(e.s0.front());
       e.s0.pop_front();
       e.s1_valid = true;
-      e.pending = this->request_lanes(e.s1);
+      e.pending = e.s1.req.mask;
       e.ready = true;
     }
 
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    this->pair_arbitrate(s0_ready);
-#else
     if (config_.num_blocks == 1) {
       // one block: its request goes straight to the engine
       auto& in = simobject_->ReqIn.at(0);
@@ -835,7 +567,6 @@ public:
     } else {
       this->arbitrate(s0_ready);
     }
-#endif
   }
 
   bool busy() const {
@@ -843,12 +574,6 @@ public:
     for (auto& r : rsp_regs_) {
       idle = idle && !r.valid;
     }
-#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    for (auto &ps : pair_stages_) {
-      idle = idle && (ps.state == PairState::Idle);
-    }
-    idle = idle && !rsp_hold_.valid;
-#endif
     return !idle || this->dma_pending();
   }
 

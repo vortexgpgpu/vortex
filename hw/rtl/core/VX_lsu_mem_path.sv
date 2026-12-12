@@ -15,10 +15,7 @@
 
 // The memory path of one LSU block: its memory scheduler, the global/local
 // switch, the coalescer and the D-cache adapter. Local memory takes the
-// switch's local requests whole, and the block's copy fills (cp.async) in a
-// cycle the switch presents none: a fill never passes an access waiting there.
-// With local memory's matrix port, a pair stage (VX_lmem_pair) behind them
-// joins two fragment-load packets into one request.
+// switch's local requests whole.
 // The D-cache port carries one extra tag LSB: requests leave with it clear, and
 // a response with it set is the core's flush token, not this block's.
 module VX_lsu_mem_path import VX_gpu_pkg::*; #(
@@ -45,9 +42,6 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
     output wire             busy,
 
 `ifdef VX_CFG_LMEM_ENABLE
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    VX_lsu_mem_if.slave     cpa_fill_if,
-`endif
     VX_lsu_mem_if.master    lmem_if,
 `endif
     VX_mem_bus_if.master    dcache_bus_if [DCACHE_CHANNELS]
@@ -132,22 +126,6 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
 
 `ifdef VX_CFG_LMEM_ENABLE
 
-    // the block's local requests, before the matrix port's pair stage
-    VX_lsu_mem_if #(
-        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
-        .DATA_SIZE (LSU_WORD_SIZE),
-        .TAG_WIDTH (LSU_TAG_WIDTH)
-    ) local_if();
-
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    VX_lsu_mem_if #(
-        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
-        .DATA_SIZE (LSU_WORD_SIZE),
-        .ADDR_WIDTH (LSU_ADDR_WIDTH),
-        .TAG_WIDTH (LSU_TAG_WIDTH)
-    ) switch_lmem_if();
-`endif
-
     VX_lmem_switch #(
         .GLOBAL_OUT_BUF(1),
         .LOCAL_OUT_BUF(1),
@@ -158,56 +136,10 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .reset        (reset),
         .lsu_in_if    (lsu_mem_if),
         .global_out_if(lsu_dcache_if),
-    `ifdef VX_CFG_EXT_CPA_ENABLE
-        .local_out_if (switch_lmem_if)
-    `else
-        .local_out_if (local_if)
-    `endif
+        .local_out_if (lmem_if)
     );
 
-    // A local request is visible until local memory takes it, or while the
-    // pair stage holds it.
-    wire local_held_empty;
-`ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    VX_lmem_pair #(
-        .NUM_LANES  (`VX_CFG_NUM_LSU_LANES),
-        .TAG_WIDTH  (LSU_TAG_WIDTH),
-        .ADDR_WIDTH (`VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_WORD_SIZE))
-    ) lmem_pair (
-        .clk    (clk),
-        .reset  (reset),
-        .in_if  (local_if),
-        .out_if (lmem_if),
-        .empty  (local_held_empty)
-    );
-`else
-    VX_lsu_mem_connect local_connect (
-        .bus_in_if  (local_if),
-        .bus_out_if (lmem_if)
-    );
-    assign local_held_empty = 1'b1;
-`endif
-
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    // The switch's requests first; a fill (a write: no response) in a cycle
-    // it presents none.
-    assign local_if.req_valid  = switch_lmem_if.req_valid || cpa_fill_if.req_valid;
-    assign local_if.req_data   = switch_lmem_if.req_valid ? switch_lmem_if.req_data : cpa_fill_if.req_data;
-    assign switch_lmem_if.req_ready = local_if.req_ready;
-    assign cpa_fill_if.req_ready    = local_if.req_ready && ~switch_lmem_if.req_valid;
-
-    assign switch_lmem_if.rsp_valid = local_if.rsp_valid;
-    assign switch_lmem_if.rsp_data  = local_if.rsp_data;
-    assign local_if.rsp_ready       = switch_lmem_if.rsp_ready;
-    assign cpa_fill_if.rsp_valid    = 1'b0;
-    assign cpa_fill_if.rsp_data     = '0;
-    `UNUSED_VAR (cpa_fill_if.rsp_ready)
-
-    // a fill is the copy's, which no barrier waits for
-    assign local_empty = ~switch_lmem_if.req_valid && local_held_empty;
-`else
-    assign local_empty = ~local_if.req_valid && local_held_empty;
-`endif
+    assign local_empty = ~lmem_if.req_valid;
 
 `else
 

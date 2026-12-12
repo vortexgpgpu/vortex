@@ -51,9 +51,6 @@
 #ifdef VX_CFG_EXT_TCU_ENABLE
 #include "tcu_unit.h"
 #endif
-#ifdef VX_CFG_EXT_CPA_ENABLE
-#include "cpa_merge.h"
-#endif
 
 using namespace vortex;
 
@@ -197,15 +194,6 @@ public:
         lsu_dcache_adapter.at(b) = LsuMemAdapter::Create(sname, DCACHE_CHANNELS, 1, 1);
       }
     }
-#ifdef VX_CFG_EXT_CPA_ENABLE
-    // Each block's local-memory port takes the LSU's copy fills in a cycle
-    // its own requests leave it free: a fill never passes an earlier access
-    // waiting there.
-    for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-      snprintf(sname, 100, "%s-cpa_lmem_mux%d", name.c_str(), b);
-      cpa_lmem_muxes_.push_back(CpaPortMux<LsuReq>::Create(sname, 2));
-    }
-#endif
 
     // create local memory: it takes each LSU block's warp requests whole.
     // The DXA writes and the TCU tile-buffer reads share the row-wide DMA
@@ -245,13 +233,7 @@ public:
 
     // connect lmem switch to local memory
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-#ifdef VX_CFG_EXT_CPA_ENABLE
-      lmem_switch_.at(b)->ReqOutLmem.bind(&cpa_lmem_muxes_.at(b)->First);
-      lsu->cpa_fill_out.at(b).bind(&cpa_lmem_muxes_.at(b)->Second);
-      cpa_lmem_muxes_.at(b)->Out.bind(&local_mem_->ReqIn.at(b), 0);
-#else
       lmem_switch_.at(b)->ReqOutLmem.bind(&local_mem_->ReqIn.at(b));
-#endif
       local_mem_->RspOut.at(b).bind(&lmem_switch_.at(b)->RspInLmem);
     }
 
@@ -1572,11 +1554,6 @@ public:
       if (local_mem_->ReqIn.at(b).size() != 0) {
         return false;
       }
-#ifdef VX_CFG_EXT_CPA_ENABLE
-      if (cpa_lmem_muxes_.at(b)->First.size() != 0) {
-        return false;
-      }
-#endif
       // A single-channel adapter is a pass-through: its input forwards to the
       // data cache and holds nothing of its own.
       if (dcache_adapters_.at(b) && (DCACHE_CHANNELS > 1)
@@ -1695,9 +1672,6 @@ private:
   std::vector<MemCoalescer::Ptr> mem_coalescers_;
   // Without a coalescer, the per-block lane adapters into the data cache.
   std::vector<LsuMemAdapter::Ptr> dcache_adapters_;
-#ifdef VX_CFG_EXT_CPA_ENABLE
-  std::vector<CpaPortMux<LsuReq>::Ptr> cpa_lmem_muxes_;
-#endif
   std::vector<TxBuffer<MemReq>::Ptr> dcache_flush_bufs_;
   TxBuffer<MemReq>::Ptr icache_flush_buf_;
   // Fetch's icache requests and responses, one port per frontend slice.

@@ -385,28 +385,6 @@ module VX_decode import
 
     fence_op_t fence_op;
 
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    // funct3 3/4: vx.cp.async.ca/.cg, 2^rd-field bytes per thread from global
-    // rs1 to shared rs2; 1: vx.cp.commit; 2: vx.cp.wait, N in the rs2 field,
-    // the fault bits to rd.
-    cpa_args_t cpa_args;
-    always @(*) begin
-        cpa_args = '0;
-        case (funct3)
-            3'h1: cpa_args.op = CPA_OP_COMMIT;
-            3'h2: begin
-                cpa_args.op     = CPA_OP_WAIT;
-                cpa_args.groups = rs2;
-            end
-            default: begin
-                cpa_args.op        = CPA_OP_COPY;
-                cpa_args.size_log2 = rd[2:0];
-                cpa_args.cg        = (funct3 == 3'h4);
-            end
-        endcase
-    end
-`endif
-
     always @(*) begin
 
         ex_type   = 'x;
@@ -733,12 +711,6 @@ module VX_decode import
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
                             op_args.lsu.offset   = u_12;
-                        `ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-                            // marks the uops for local memory's matrix port
-                            // (mem_attr_is_mtx): a load has no atomic
-                            // signedness of its own
-                            op_args.lsu.amo_unsigned = 1'b1;
-                        `endif
                             bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[2:0])})});
                             `USED_IREG (rs1);
                             `USED_FREG (rd);
@@ -1150,27 +1122,6 @@ module VX_decode import
                         `USED_IREG (rs2);
                     end
                 `endif
-                `ifdef VX_CFG_EXT_CPA_ENABLE
-                    7'h07: begin // Asynchronous global-to-shared copy
-                        ex_type = EX_LSU;
-                        op_type = INST_OP_BITS'(INST_LSU_CPA);
-                        op_args.lsu = '0;
-                        op_args.lsu.offset = 12'(cpa_args);
-                        case (funct3)
-                            3'h1:; // vx.cp.commit
-                            3'h2: begin // vx.cp.wait
-                                `USED_IREG (rd);
-                            end
-                            3'h3, 3'h4: begin // vx.cp.async.ca / .cg
-                                // a size field outside 2..4 is reserved: the
-                                // engine then copies nothing (no decode check)
-                                `USED_IREG (rs1);
-                                `USED_IREG (rs2);
-                            end
-                            default: illegal = 1;
-                        endcase
-                    end
-                `endif
                     7'h04: begin // Load packing: vx_packlb_f / vx_packlh_f
                         case (funct3)
                             3'h1: begin // vx_packlb_f — pack 4 strided bytes into float
@@ -1408,11 +1359,6 @@ module VX_decode import
 `ifndef VX_CFG_EXT_DXA_ENABLE
     `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h03)),
         ("%t: %s DXA instruction on a core built without VX_CFG_EXT_DXA_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
-            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
-`endif
-`ifndef VX_CFG_EXT_CPA_ENABLE
-    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h07)),
-        ("%t: %s cp.async instruction on a core built without VX_CFG_EXT_CPA_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
             $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
     // Without either load/store extension the opcode is illegal and traps.

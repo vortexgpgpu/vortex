@@ -1,11 +1,6 @@
 ROOT_DIR := $(realpath ../../..)
 include $(ROOT_DIR)/config.mk
 
-# MSTAGE: the multistage main loop's copies need the cp.async extension
-ifneq ($(findstring -DMSTAGE,$(CONFIGS)),)
-CONFIGS := $(if $(findstring -DVX_CFG_EXT_CPA_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_CPA_ENABLE)
-endif
-
 PROJECT := sgemm_simt
 
 SRC_DIR := $(VORTEX_HOME)/tests/regression/$(PROJECT)

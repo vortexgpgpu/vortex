@@ -161,12 +161,6 @@
     `endif
 `endif
 
-`ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-    `ifndef VX_CFG_EXT_LDST_MATRIX_ENABLE
-        `error "VX_CFG_LMEM_MATRIX_PORT_ENABLE requires VX_CFG_EXT_LDST_MATRIX_ENABLE"
-    `endif
-`endif
-
 // The TCU's structural modes add datapath and ports; its number formats are
 // only selections inside the TCU and are inert without one.
 `ifndef VX_CFG_EXT_TCU_ENABLE

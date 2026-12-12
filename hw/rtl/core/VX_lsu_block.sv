@@ -381,21 +381,6 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `UNUSED_VAR ({req_is_wide, wide_first, wide_last})
 `endif
 
-    // a copy, commit or wait (cp.async) goes to the block's copy engine, not
-    // to the memory path; the engine reads global memory through the memory
-    // path in a cycle the block sends nothing of its own
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    wire req_is_cpa = (execute_if.data.op_type == INST_LSU_CPA);
-    cpa_args_t req_cpa_args;
-    assign req_cpa_args = cpa_args_t'(execute_if.data.op_args.lsu.offset);
-    // a copy or commit retires as the engine takes it, through the
-    // no-response buffer, as a store does
-    wire req_cpa_norsp = req_is_cpa && (req_cpa_args.op != CPA_OP_WAIT);
-    wire cpa_in_ready;
-`else
-    wire req_is_cpa = 1'b0;
-`endif
-
     // Pair atomic: one thread per request, lowest pending lane first.
     wire [NUM_LANES-1:0] pair_pending;
     wire [NUM_LANES-1:0] pair_sel_onehot;
@@ -522,14 +507,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         assign lane_amo.amo_op       = execute_if.data.op_args.lsu.amo_op;
         // amo_unsigned distinguishes signed/unsigned AMOMIN/MAX variants
         // (decoder collapses MINU/MAXU into MIN/MAX + this bit).
-    `ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-        // Without an atomic it marks a fragment load (mem_attr_is_mtx), on
-        // its local lanes only: only local memory has a matrix port.
-        assign lane_amo.amo_unsigned = execute_if.data.op_args.lsu.amo_unsigned
-                                    && (execute_if.data.op_args.lsu.amo_valid || mem_req_attr_struct[i].is_addr_local);
-    `else
         assign lane_amo.amo_unsigned = execute_if.data.op_args.lsu.amo_unsigned;
-    `endif
     `ifdef VX_CFG_EXT_ZACAS_ENABLE
         // Compare-and-swap comparand. The decoder routes rd into the third
         // operand slot for it; every other atomic leaves the slot unread.
@@ -553,17 +531,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `else
         // EXT_A disabled: tie the AMO sideband to zero so the bits don't
         // propagate as 'x under --x-assign unique.
-    `ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
-        // but for a fragment load's mark on its local lanes (mem_attr_is_mtx)
-        amo_req_t lane_amo;
-        always @(*) begin
-            lane_amo = '0;
-            lane_amo.amo_unsigned = execute_if.data.op_args.lsu.amo_unsigned && mem_req_attr_struct[i].is_addr_local;
-        end
-        assign mem_req_attr_struct[i].amo = lane_amo;
-    `else
         assign mem_req_attr_struct[i].amo = '0;
-    `endif
     `endif
         assign mem_req_attr[i] = mem_req_attr_struct[i];
     end
@@ -778,40 +746,23 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     // load's pass entry leaves with its request
     wire req_done = ~req_is_pair || pair_last;
 
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    wire cpa_in_valid = execute_if.valid
-                     && req_is_cpa
-                     && ~(req_cpa_norsp && ~no_rsp_buf_ready)
-                     && ~fence_lock;
-    wire cpa_norsp_push = cpa_in_valid && req_cpa_norsp && cpa_in_ready;
-    wire cpa_ready = cpa_in_ready
-                  && ~(req_cpa_norsp && ~no_rsp_buf_ready)
-                  && ~fence_lock;
-`else
-    wire cpa_norsp_push = 1'b0;
-    wire cpa_ready = 1'b0;
-`endif
-
     assign mem_req_valid = execute_if.valid
-                        && ~req_is_cpa
                         && ~req_bypass
                         && ~req_is_pair_hi
                         && ~(no_rsp_buf_enable && ~no_rsp_buf_ready)
                         && ~fence_lock;
 
-    assign no_rsp_buf_valid = (execute_if.valid
-                            && no_rsp_buf_enable
-                            && (req_bypass || mem_req_ready)
-                            && ~fault_hold
-                            && ~fence_lock)
-                           || cpa_norsp_push;
+    assign no_rsp_buf_valid = execute_if.valid
+                           && no_rsp_buf_enable
+                           && (req_bypass || mem_req_ready)
+                           && ~fault_hold
+                           && ~fence_lock;
 
-    assign execute_if.ready = req_is_cpa ? cpa_ready
-                            : (((req_is_pair_hi && ~hi_retire)
-                             || (((mem_req_ready && req_done) || req_bypass)
-                              && ~(no_rsp_buf_enable && ~no_rsp_buf_ready)))
-                            && ~fault_hold
-                            && ~fence_lock);
+    assign execute_if.ready = ((req_is_pair_hi && ~hi_retire)
+                            || (((mem_req_ready && req_done) || req_bypass)
+                             && ~(no_rsp_buf_enable && ~no_rsp_buf_ready)))
+                           && ~fault_hold
+                           && ~fence_lock;
 
     // A fence is sent on every lane, whatever the thread mask: the block's
     // older requests travel on all of them, and each copy only follows those
@@ -895,7 +846,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     // memory misalignment not supported! (a misaligned atomic traps instead)
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_missalign
         wire lsu_req_fire = execute_if.valid && execute_if.ready;
-        `RUNTIME_ASSERT((~lsu_req_fire || ~req_tmask[i] || req_is_fence || req_fault || req_is_cpa || req_is_pair_cmp || req_is_pair_hi || (full_addr[i] % (1 << inst_lsu_wsize(execute_if.data.op_type))) == 0),
+        `RUNTIME_ASSERT((~lsu_req_fire || ~req_tmask[i] || req_is_fence || req_fault || req_is_pair_cmp || req_is_pair_hi || (full_addr[i] % (1 << inst_lsu_wsize(execute_if.data.op_type))) == 0),
             ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
                 $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), full_addr[i], inst_lsu_wsize(execute_if.data.op_type), execute_if.data.header.uuid))
     end
@@ -1120,16 +1071,6 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 
     VX_lsu_sched_if client_if();
 
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    VX_lsu_mem_if #(
-        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
-        .DATA_SIZE (LSU_WORD_SIZE),
-        .ADDR_WIDTH (LSU_ADDR_WIDTH),
-        .TAG_WIDTH (LSU_TAG_WIDTH)
-    ) cpa_fill_if();
-    wire cpa_busy;
-    wire path_busy;
-`endif
     VX_lsu_mem_path #(
         .INSTANCE_ID (INSTANCE_ID)
     ) mem_path (
@@ -1147,151 +1088,12 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `endif
         .sched_empty      (sched_empty),
         .store_empty      (store_empty),
-    `ifdef VX_CFG_EXT_CPA_ENABLE
-        .busy             (path_busy),
-    `else
         .busy             (busy),
-    `endif
     `ifdef VX_CFG_LMEM_ENABLE
-    `ifdef VX_CFG_EXT_CPA_ENABLE
-        .cpa_fill_if      (cpa_fill_if),
-    `endif
         .lmem_if          (lmem_if),
     `endif
         .dcache_bus_if    (dcache_bus_if)
     );
-
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    assign busy = path_busy || cpa_busy;
-`endif
-
-`ifdef VX_CFG_EXT_CPA_ENABLE
-
-    // The copy engine. A read's tag is the LSU tag with op_type INST_LSU_CPA
-    // and the beat's pending-table entry in the header's low bits, under its
-    // uuid; its response goes to the engine, never to the result path.
-    localparam HDR_W      = $bits(header_t);
-    localparam CPA_PIDX_W = `LOG2UP(CPA_PENDING_SIZE);
-    `STATIC_ASSERT (HDR_W >= UUID_WIDTH + CPA_PIDX_W, ("LSU header too narrow for a copy tag"))
-
-    wire                            cpa_rd_valid;
-    wire [NUM_LANES-1:0]            cpa_rd_mask;
-    wire [NUM_LANES-1:0][LSU_ADDR_WIDTH-1:0] cpa_rd_addr;
-    wire [CPA_PIDX_W-1:0]           cpa_rd_pidx;
-    wire [UUID_WIDTH-1:0]           cpa_rd_uuid;
-    wire                            cpa_rd_ready;
-
-    wire                            cpa_res_valid;
-    header_t                        cpa_res_hdr;
-    wire [1:0]                      cpa_res_faults;
-    wire                            cpa_res_ready;
-
-    wire [HDR_W-1:0] cpa_rd_hdr = {cpa_rd_uuid, (HDR_W - UUID_WIDTH)'(cpa_rd_pidx)};
-    wire [TAG_WIDTH-1:0] cpa_rd_tag = {cpa_rd_hdr, INST_LSU_BITS'(INST_LSU_CPA), (NUM_LANES * REQ_ASHIFT)'(0), LSUQ_SIZEW'(0), 1'b0};
-
-    // a copy read is a plain global load
-    wire [NUM_LANES-1:0][MEM_ATTR_WIDTH-1:0] cpa_rd_attr = '0;
-
-    // the block's own request first; a copy read in a cycle it sends none
-    assign client_if.req_valid       = mem_req_valid || cpa_rd_valid;
-    assign client_if.req_data.rw     = mem_req_valid ? mem_req_rw     : 1'b0;
-    assign client_if.req_data.mask   = mem_req_valid ? mem_req_mask   : cpa_rd_mask;
-    assign client_if.req_data.byteen = mem_req_valid ? mem_req_byteen : {NUM_LANES{{LSU_WORD_SIZE{1'b1}}}};
-    assign client_if.req_data.addr   = mem_req_valid ? mem_req_addr   : cpa_rd_addr;
-    assign client_if.req_data.attr   = mem_req_valid ? mem_req_attr_out : cpa_rd_attr;
-    assign client_if.req_data.data   = mem_req_data;
-    assign client_if.req_data.tag    = mem_req_valid ? mem_req_tag    : cpa_rd_tag;
-    assign mem_req_ready             = client_if.req_ready;
-    assign cpa_rd_ready              = client_if.req_ready && ~mem_req_valid;
-
-    wire rsp_is_cpa = (client_if.rsp_data.tag[TAG_WIDTH - HDR_W - 1 -: INST_LSU_BITS] == INST_LSU_BITS'(INST_LSU_CPA));
-    wire [CPA_PIDX_W-1:0] cpa_rsp_pidx = client_if.rsp_data.tag[TAG_WIDTH - HDR_W +: CPA_PIDX_W];
-    wire [NUM_LANES-1:0][LSU_WORD_SIZE*8-1:0] cpa_rsp_data;
-    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_cpa_rsp_data
-        assign cpa_rsp_data[i] = client_if.rsp_data.data[i][LSU_WORD_SIZE*8-1:0];
-    end
-
-    assign mem_rsp_valid             = client_if.rsp_valid && ~rsp_is_cpa;
-    assign mem_rsp_mask              = client_if.rsp_data.mask;
-    assign mem_rsp_data              = client_if.rsp_data.data;
-    assign mem_rsp_tag               = client_if.rsp_data.tag;
-    assign mem_rsp_sop               = client_if.rsp_data.sop;
-    assign mem_rsp_eop               = client_if.rsp_data.eop;
-    assign client_if.rsp_ready       = rsp_is_cpa || mem_rsp_ready;
-
-    wire                            cpa_fill_valid;
-    wire [NUM_LANES-1:0]            cpa_fill_mask;
-    wire [NUM_LANES-1:0][LSU_ADDR_WIDTH-1:0] cpa_fill_addr;
-    wire [NUM_LANES-1:0][LSU_WORD_SIZE-1:0] cpa_fill_byteen;
-    wire [NUM_LANES-1:0][LSU_WORD_SIZE*8-1:0] cpa_fill_data;
-    wire [UUID_WIDTH-1:0]           cpa_fill_uuid;
-
-    VX_cpa_engine #(
-        .INSTANCE_ID (`SFORMATF(("%s-cpa", INSTANCE_ID))),
-        .NUM_LANES   (NUM_LANES),
-        .HDR_WIDTH   (HDR_W),
-        .PIDX_W      (CPA_PIDX_W)
-    ) cpa_engine (
-        .clk        (clk),
-        .reset      (reset),
-        .in_valid   (cpa_in_valid),
-        .in_args    (req_cpa_args),
-        .in_wid     (execute_if.data.header.wid),
-        .in_eop     (execute_if.data.header.eop),
-        .in_tmask   (execute_if.data.header.tmask),
-        .in_src     (execute_if.data.rs1_data),
-        .in_dst     (execute_if.data.rs2_data),
-        .in_uuid    (execute_if.data.header.uuid),
-        .in_hdr     (execute_if.data.header),
-        .in_ready   (cpa_in_ready),
-        .res_valid  (cpa_res_valid),
-        .res_hdr    (cpa_res_hdr),
-        .res_faults (cpa_res_faults),
-        .res_ready  (cpa_res_ready),
-        .rd_valid   (cpa_rd_valid),
-        .rd_mask    (cpa_rd_mask),
-        .rd_addr    (cpa_rd_addr),
-        .rd_pidx    (cpa_rd_pidx),
-        .rd_uuid    (cpa_rd_uuid),
-        .rd_ready   (cpa_rd_ready),
-        .rsp_valid  (client_if.rsp_valid && rsp_is_cpa),
-        .rsp_mask   (client_if.rsp_data.mask),
-        .rsp_data   (cpa_rsp_data),
-        .rsp_pidx   (cpa_rsp_pidx),
-        .rsp_eop    (client_if.rsp_data.eop),
-        .fill_valid (cpa_fill_valid),
-        .fill_mask  (cpa_fill_mask),
-        .fill_addr  (cpa_fill_addr),
-        .fill_byteen(cpa_fill_byteen),
-        .fill_data  (cpa_fill_data),
-        .fill_uuid  (cpa_fill_uuid),
-        .fill_ready (cpa_fill_if.req_ready),
-        .busy       (cpa_busy)
-    );
-
-    // a fill is a local-memory write of the lanes' low words
-    function automatic mem_bus_attr_t cpa_fill_attr();
-        mem_bus_attr_t attr;
-        attr = '0;
-        attr.is_addr_local = 1'b1;
-        return attr;
-    endfunction
-    wire [MEM_ATTR_WIDTH-1:0] cpa_fill_attr_s = MEM_ATTR_WIDTH'(cpa_fill_attr());
-    assign cpa_fill_if.req_valid       = cpa_fill_valid;
-    assign cpa_fill_if.req_data.rw     = 1'b1;
-    assign cpa_fill_if.req_data.mask   = cpa_fill_mask;
-    assign cpa_fill_if.req_data.addr   = cpa_fill_addr;
-    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_cpa_fill
-        assign cpa_fill_if.req_data.byteen[i] = LSU_WORD_SIZE'(cpa_fill_byteen[i]);
-        assign cpa_fill_if.req_data.data[i]   = (LSU_WORD_SIZE*8)'(cpa_fill_data[i]);
-        assign cpa_fill_if.req_data.user[i]   = cpa_fill_attr_s;
-    end
-    assign cpa_fill_if.req_data.tag    = {cpa_fill_uuid, (LSU_TAG_WIDTH - UUID_WIDTH)'(0)};
-    `UNUSED_VAR (cpa_fill_if.rsp_valid)
-    `UNUSED_VAR (cpa_fill_if.rsp_data)
-    assign cpa_fill_if.rsp_ready       = 1'b0;
-
-`else
 
     // Pack per-lane mem_req signals into the client_if request payload;
     // unpack the response payload into per-lane mem_rsp signals.
@@ -1312,8 +1114,6 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     assign mem_rsp_sop               = client_if.rsp_data.sop;
     assign mem_rsp_eop               = client_if.rsp_data.eop;
     assign client_if.rsp_ready       = mem_rsp_ready;
-
-`endif
 
     header_t rsp_hdr;
     wire [INST_LSU_BITS-1:0] rsp_op_type;
@@ -1525,31 +1325,6 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     );
     assign result_no_rsp_if.data.data = result_rsp_if.data.data; // arbiter MUX optimization
 
-`ifdef VX_CFG_EXT_CPA_ENABLE
-    // a wait's packets retire with its warp's fault bits
-    result_t cpa_result;
-    assign cpa_result.header = cpa_res_hdr;
-    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_cpa_result
-        assign cpa_result.data[i] = `VX_CFG_XLEN'(cpa_res_faults);
-    end
-
-    VX_stream_arb #(
-        .NUM_INPUTS (3),
-        .DATAW      ($bits(result_t)),
-        .ARBITER    ("P"), // prioritize result_rsp_if
-        .OUT_BUF    (3)
-    ) rsp_arb (
-        .clk       (clk),
-        .reset     (reset),
-        .valid_in  ({cpa_res_valid, result_no_rsp_if.valid, result_rsp_if.valid}),
-        .ready_in  ({cpa_res_ready, result_no_rsp_if.ready, result_rsp_if.ready}),
-        .data_in   ({cpa_result, result_no_rsp_if.data, result_rsp_if.data}),
-        .data_out  (result_if.data),
-        .valid_out (result_if.valid),
-        .ready_out (result_if.ready),
-        `UNUSED_PIN (sel_out)
-    );
-`else
     VX_stream_arb #(
         .NUM_INPUTS (2),
         .DATAW      ($bits(result_t)),
@@ -1566,7 +1341,6 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .ready_out (result_if.ready),
         `UNUSED_PIN (sel_out)
     );
-`endif
 
 `ifdef DBG_TRACE_MEM
     always @(posedge clk) begin

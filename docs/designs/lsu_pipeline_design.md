@@ -355,53 +355,6 @@ The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows on the first port: a DMA request seen in one cycle stops the
 passes and gets the banks the next.
 
-**Matrix port** (`VX_CFG_LMEM_MATRIX_PORT_ENABLE`, needs
-`VX_CFG_EXT_LDST_MATRIX_ENABLE`). A fragment load's uops are plain 4-byte
-loads, so a 16-lane packet fills half of a 128-byte bank row, while the
-A100's matrix load fills a whole row per pass. With the port, two packets go
-through the banks together:
-
-```
- LSU block k                                          VX_lmem_unit
- switch local out ─▶ [1] VX_lmem_pair ─▶ lmem_if[k] ─▶ [2] block arbiter ─▶ [3] engine (2N lanes) ─▶ banks
-   (N lanes)          hold one packet    (2N lanes,                            │
-                                          two tags)                            ▼
- lmem_if[k] rsp ◀── [5] response register ◀──┬── [4] response queue (both packets)
-                         ▲                   │
-                         └── shared hold ◀───┘ (second packet)
-```
-
-1. [`VX_lmem_pair`](../../hw/rtl/mem/VX_lmem_pair.sv), behind the switch
-   (and the copy-fill mux): a packet whose local lanes carry the fragment
-   mark (`mem_attr_is_mtx`: `amo_unsigned` with no atomic, set by
-   `VX_decode` on a `vx_ldm`, so on each of its uops, and kept on local
-   lanes only by `VX_lsu_block`) is held; the next cycle it goes out with the packet then
-   at the input, if that one is marked too, as one request of twice the lanes
-   and two tags, or alone. The choice holds until local memory takes it; any
-   other request passes through combinationally while nothing is held. The
-   held packet counts in `local_empty`, so a barrier waits for it.
-2. The block arbiter takes one request a cycle, as before.
-3. The one engine has twice the lanes. The upper N are a pair's second
-   packet: read only, with no payload, each returning the 4-byte word its
-   byte enables pick (a 32-bit crossbar beside the 64-bit one of the first
-   N). A pair's 32 words of 4 bytes take one pass when they need no more
-   than one word per bank, as a matrix load's rows do; a lane shares a
-   word's access with lanes of its own packet only.
-4. A response queue entry holds both packets, and its slot is returned once
-   the last of them has gone to its block.
-5. A pair's first packet goes to the block's response register, its second
-   to one hold shared by all blocks, which the register takes the next time
-   it is free, before the engine's next response; a block owed the hold
-   waits for it.
-
-Every other request keeps its timing: the pair stage passes it through in
-the low lanes, and a request with no upper lanes takes the engine's passes
-and response path as before. SimX models the stage, the engine and the hold
-in `LocalMem` (`pair_arbitrate`, `issue_pass`, `pair_tick_rsp`). Measured on
-the A100-matched sgemm twins (SimX, sgemm2_tcu fragment loads): −27 to −29%
-cycles on one SM, −22 to −24% on 16; the SIMT sgemm (`sgemm_simtq`) is
-cycle-identical.
-
 ### 5.3 Global path
 
 | stage | role |
@@ -481,7 +434,6 @@ pool does.
 | `VX_CFG_LSU_QUEUE_IN_SIZE` | §4.3 | staging depth |
 | `VX_CFG_LSU_PENDING_SIZE` | §4.3 | outstanding-pool depth |
 | `VX_CFG_LSU_PENDING_LIMIT` | §4.3 | bound on the outstanding pool |
-| `VX_CFG_LMEM_MATRIX_PORT_ENABLE` | false | §5.2 matrix port (`[lmem]`) |
 
 `NUM_THREADS` must be a power of two for the stack interleave, the stack
 window top must be a multiple of `NUM_THREADS` stacks, and a stack access

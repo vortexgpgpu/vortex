@@ -26,8 +26,6 @@ BM, BN, BK = knob('BM', 128), knob('BN', 128), knob('BK', 8)
 LM, LN, ILV = knob('LM', 4), knob('LN', 8), knob('ILV', 2)
 IM, IN = knob('IM', 2), knob('IN', 2)
 PAD, FDB = knob('PAD', 4), knob('FDB', 1)
-MSTAGE = knob('MSTAGE', 0)     # CUTLASS multistage: STAGES shared-memory stages filled by 4 B cp.async (VX_CFG_EXT_CPA_ENABLE)
-STAGES = knob('STAGES', 4) if MSTAGE else 2
 TM, TN = 4 * IM, 4 * IN
 WTM, WTN = LM * TM, LN * TN
 WARPS = (BM // WTM) * (BN // WTN)
@@ -112,86 +110,25 @@ frag_base = {}   # (stage, op, k) -> (reg, imm)
 inner_a = (IM - 1) * LM * 16 + 12
 inner_b = (IN - 1) * LN * 16 + 12
 
-
-def ksplit(pitch, inner):
-    # the k ranges one base register covers, as (first k, byte offset of its base from the stage)
-    res, k = [], 0
-    while k < BK:
-        boff = k * pitch * 4
-        res.append((k, boff))
-        while k < BK and k * pitch * 4 + inner - boff <= 2047:
-            k += 1
-    return res
-
-
-CEN = 2048
-# multistage addressing: fixed per-stage fragment bases and pointer-chained copy
-# addresses (CPA_ADDR=1); 0 recomputes them per tile
-CPA_FIXB = MSTAGE and knob('CPA_ADDR', 1) and \
-    all((BK - 1) * p * 4 + inner - CEN <= 2047 for p, inner in ((PA, inner_a), (PB, inner_b)))
-if not MSTAGE:
-    tmp = reg()
-    emit('ld %s, %d(%s)' % (tmp, 8 * PIDX['fa'], r_p))
-    tmpb = reg()
-    emit('ld %s, %d(%s)' % (tmpb, 8 * PIDX['fb'], r_p))
-    for st in range(2):
-        for op, src, pitch, inner in (('A', tmp, PA, inner_a), ('B', tmpb, PB, inner_b)):
-            k = 0
-            while k < BK:
-                boff = (st * STAGE + k * pitch) * 4
-                r = reg()
-                emit('li %s, %d' % (r, boff))
-                emit('add %s, %s, %s' % (r, r, src))
-                while k < BK and (k * pitch) * 4 + inner - (boff - st * STAGE * 4) <= 2047:
-                    frag_base[(st, op, k)] = (r, (st * STAGE + k * pitch) * 4 - boff)
-                    k += 1
-    pool.insert(0, tmp)
-    pool.insert(1, tmpb)
-    used.remove(tmp)
-    used.remove(tmpb)
-elif CPA_FIXB:
-    # one base per stage and operand for the whole run, centred on the K tile so the
-    # 12-bit immediate offsets (-2048..2047) reach every k: no per-tile base arithmetic
-    tmp = reg()
-    emit('ld %s, %d(%s)' % (tmp, 8 * PIDX['fa'], r_p))
-    tmpb = reg()
-    emit('ld %s, %d(%s)' % (tmpb, 8 * PIDX['fb'], r_p))
-    for st in range(STAGES):
-        for op, src, pitch in (('A', tmp, PA), ('B', tmpb, PB)):
+tmp = reg()
+emit('ld %s, %d(%s)' % (tmp, 8 * PIDX['fa'], r_p))
+tmpb = reg()
+emit('ld %s, %d(%s)' % (tmpb, 8 * PIDX['fb'], r_p))
+for st in range(2):
+    for op, src, pitch, inner in (('A', tmp, PA, inner_a), ('B', tmpb, PB, inner_b)):
+        k = 0
+        while k < BK:
+            boff = (st * STAGE + k * pitch) * 4
             r = reg()
-            emit('li %s, %d' % (r, st * STAGE * 4 + CEN))
+            emit('li %s, %d' % (r, boff))
             emit('add %s, %s, %s' % (r, r, src))
-            for k in range(BK):
-                frag_base[(st, op, k)] = (r, k * pitch * 4 - CEN)
-    pool.insert(0, tmp)
-    pool.insert(1, tmpb)
-    used.remove(tmp)
-    used.remove(tmpb)
-    set_bases = lambda sid, st: []
-    bind = lambda sid, st: None
-else:
-    # two base sets (this tile's stage, the next tile's), recomputed per tile from the stage-0 bases
-    r_fa0, r_fb0 = reg(), reg()
-    emit('ld %s, %d(%s)' % (r_fa0, 8 * PIDX['fa'], r_p))
-    emit('ld %s, %d(%s)' % (r_fb0, 8 * PIDX['fb'], r_p))
-    splitA, splitB = ksplit(PA, inner_a), ksplit(PB, inner_b)
-    bset = [[reg() for _ in range(len(splitA) + len(splitB))] for _ in range(2)]
-
-    def set_bases(sid, st):
-        ins = []
-        for idx, (op, src, split) in enumerate((('A', r_fa0, splitA), ('B', r_fb0, splitB))):
-            for j, (k0, boff) in enumerate(split):
-                r = bset[sid][(0 if op == 'A' else len(splitA)) + j]
-                ins += ['li %s, %d' % (r, st * STAGE * 4 + boff), 'add %s, %s, %s' % (r, r, src)]
-        return ins
-
-    def bind(sid, st):
-        for op, split, off in (('A', splitA, 0), ('B', splitB, len(splitA))):
-            for j, (k0, boff) in enumerate(split):
-                kend = split[j + 1][0] if j + 1 < len(split) else BK
-                for k in range(k0, kend):
-                    pitch = PA if op == 'A' else PB
-                    frag_base[(st, op, k)] = (bset[sid][off + j], k * pitch * 4 - boff)
+            while k < BK and (k * pitch) * 4 + inner - (boff - st * STAGE * 4) <= 2047:
+                frag_base[(st, op, k)] = (r, (st * STAGE + k * pitch) * 4 - boff)
+                k += 1
+pool.insert(0, tmp)
+pool.insert(1, tmpb)
+used.remove(tmp)
+used.remove(tmpb)
 
 # STS base (stage 0); stage 1 through r_tmp. Offsets i * ROWS * 4 inside
 r_sa = reg()
@@ -209,8 +146,8 @@ if ITA > 1 or ITB > 1:
     r_gs = reg()
     emit('ld %s, %d(%s)' % (r_gs, 8 * PIDX['gstep'], r_p))
 r_tmp = reg()
-r_ra = [reg() for _ in range(ITA)] if not MSTAGE else []
-r_rb = [reg() for _ in range(ITB)] if not MSTAGE else []
+r_ra = [reg() for _ in range(ITA)]
+r_rb = [reg() for _ in range(ITB)]
 r_cnt, r_bid, r_bn = reg(), reg(), reg()
 emit('ld %s, %d(%s)' % (r_cnt, 8 * PIDX['npairs'], r_p))
 emit('ld %s, %d(%s)' % (r_bid, 8 * PIDX['bar_id'], r_p))
@@ -280,166 +217,42 @@ for m in range(TM):
     for n in range(TN):
         emit('fmv.w.x %s, x0' % ACC(m, n))
 
-if not MSTAGE:
-    # prologue: tile 0 to stage 0, its first fragments
-    for x in ldg(0):
+# prologue: tile 0 to stage 0, its first fragments
+for x in ldg(0):
+    emit(x)
+for x in sts(0):
+    emit(x)
+barrier()
+if FDB:
+    for x in lds(0, 0, 0):
         emit(x)
-    for x in sts(0):
-        emit(x)
-    barrier()
-    if FDB:
-        for x in lds(0, 0, 0):
-            emit(x)
 
-    # two K tiles per iteration, so the stages are fixed per tile
-    emit('1:')
-    for half in range(2):
-        st, nst = half, 1 - half
-        for kk in range(BK):
-            pre, others = [], []
-            if not FDB:
-                pre += lds(0, st, kk)
+# two K tiles per iteration, so the stages are fixed per tile
+emit('1:')
+for half in range(2):
+    st, nst = half, 1 - half
+    for kk in range(BK):
+        pre, others = [], []
+        if not FDB:
+            pre += lds(0, st, kk)
+        if kk == BK - 1:
+            pre += sts(nst)
+            pre.append('BAR')
+        if FDB:
             if kk == BK - 1:
-                pre += sts(nst)
-                pre.append('BAR')
-            if FDB:
-                if kk == BK - 1:
-                    others += lds((kk + 1) % 2, nst, 0)
-                else:
-                    others += lds((kk + 1) % 2, st, kk + 1)
-            if kk == 0:
-                others = ldg((half + 1) * BK * 4) + others  # the next K tile, stored at kk = BK - 1
-            for x in pre:
-                barrier() if x == 'BAR' else emit(x)
-            for x in interleave(mma((kk % 2) if FDB else 0), others):
-                emit(x)
-    for r in (r_ga, r_gb):
-        emit('addi %s, %s, %d' % (r, r, 2 * BK * 4))
-    emit('addi %s, %s, -1' % (r_cnt, r_cnt))
-    emit('bnez %s, 1b' % r_cnt)
-else:
-    # CUTLASS MmaMultistage with 4 B cp.async.ca: each thread copies its A and B
-    # elements of a K tile straight into their transposed shared-memory slots;
-    # STAGES - 1 tiles in flight; tile t's copies go out at its first k step.
-    assert FDB and STAGES % 2 == 0
-    r_tok = reg()
-
-    def cpa_tile(tile_off, st):
-        # copies of the K tile tile_off K tiles ahead of the global pointers, into stage st
-        ins = []
-        for gbase, sbase, n in ((r_ga, r_sa, ITA), (r_gb, r_sb, ITB)):
-            ins += ['li %s, %d' % (r_tok, st * STAGE * 4), 'add %s, %s, %s' % (r_tok, r_tok, sbase)]
-            for i in range(n):
-                if i == 0:
-                    ins.append('addi %s, %s, %d' % (r_tmp, gbase, tile_off * BK * 4))
-                else:
-                    ins.append('add %s, %s, %s' % (r_tmp, r_tmp, r_gs))
-                    ins.append('addi %s, %s, %d' % (r_tok, r_tok, ROWS * 4))
-                ins.append('.insn r 0x0b, 3, 7, x2, %s, %s' % (r_tmp, r_tok))
-        return ins
-
-    if CPA_FIXB:
-        # pointer chains: r_ga/r_gb at the next tile to copy, r_sa/r_sb at its stage's slots
-        r_stg, r_stg3 = reg(), reg()
-        emit('li %s, %d' % (r_stg, STAGE * 4))
-        emit('li %s, %d' % (r_stg3, (STAGES - 1) * STAGE * 4))
-
-        def cpa_tile(tile_off, st):
-            ins = []
-            for gbase, sbase, n in ((r_ga, r_sa, ITA), (r_gb, r_sb, ITB)):
-                for i in range(n):
-                    if i == 0:
-                        src, dst = gbase, sbase
-                    else:
-                        ins.append('add %s, %s, %s' % (r_tmp, gbase if i == 1 else r_tmp, r_gs))
-                        ins.append('addi %s, %s, %d' % (r_tok, sbase if i == 1 else r_tok, ROWS * 4))
-                        src, dst = r_tmp, r_tok
-                    ins.append('.insn r 0x0b, 3, 7, x2, %s, %s' % (src, dst))
-                ins.append('addi %s, %s, %d' % (gbase, gbase, BK * 4))
-                if st == STAGES - 1:
-                    ins.append('sub %s, %s, %s' % (sbase, sbase, r_stg3))
-                else:
-                    ins.append('add %s, %s, %s' % (sbase, sbase, r_stg))
-            return ins
-
-    def wait_bar(n):
-        emit('.insn r 0x0b, 2, 7, %s, x0, x%d' % (r_tok, n))
-        emit('or %s, %s, %s' % (r_tok, r_tok, r_bid))
-        emit('.insn r 0x0b, 4, 0, x0, %s, %s' % (r_tok, r_bn))
-
-    # CPA_PAIR=1: one copy group, one wait and one barrier per 2 K tiles (stage pairs:
-    # pair p+1 is copied while pair p is computed; wait 0 + barrier at the pair's end)
-    PAIR = knob('CPA_PAIR', 0)
-    if PAIR:
-        assert CPA_FIXB and STAGES == 4
-        for t in range(2):
-            for x in cpa_tile(t, t):
-                emit(x)
-        emit('.insn r 0x0b, 1, 7, x0, x0, x0')
-        wait_bar(0)
-        # tile t + 2 is copied at tile t: the stage tile t - 2 used is free only after the
-        # barrier at the end of pair (t - 2, t - 1), so tile t + 2's copies wait for it
-        bind(0, 0)
-        for x in lds(0, 0, 0):
+                others += lds((kk + 1) % 2, nst, 0)
+            else:
+                others += lds((kk + 1) % 2, st, kk + 1)
+        if kk == 0:
+            others = ldg((half + 1) * BK * 4) + others  # the next K tile, stored at kk = BK - 1
+        for x in pre:
+            barrier() if x == 'BAR' else emit(x)
+        for x in interleave(mma((kk % 2) if FDB else 0), others):
             emit(x)
-        emit('1:')
-        for t in range(STAGES):
-            st, nst = t, (t + 1) % STAGES
-            for kk in range(BK):
-                others = []
-                if kk == 0:
-                    # tile t + 2 into the stage tile t - 2 used (free since the last barrier);
-                    # the pair's one group commits after its second tile's copies
-                    others += cpa_tile(t + 2, (t + 2) % STAGES)
-                    if t % 2 == 1:
-                        others.append('.insn r 0x0b, 1, 7, x0, x0, x0')
-                if kk == BK - 1:
-                    if t % 2 == 1:
-                        wait_bar(0)
-                    others += lds((kk + 1) % 2, nst, 0)
-                else:
-                    others += lds((kk + 1) % 2, st, kk + 1)
-                for x in interleave(mma(kk % 2), others):
-                    emit(x)
-        emit('addi %s, %s, -1' % (r_cnt, r_cnt))
-        emit('bnez %s, 1b' % r_cnt)
-    else:
-        # prologue: tiles 0 .. STAGES-2, one group each
-        for t in range(STAGES - 1):
-            for x in cpa_tile(t, t):
-                emit(x)
-            emit('.insn r 0x0b, 1, 7, x0, x0, x0')
-        wait_bar(STAGES - 2)
-        for x in set_bases(0, 0):
-            emit(x)
-        bind(0, 0)
-        for x in lds(0, 0, 0):
-            emit(x)
-        emit('1:')
-        for t in range(STAGES):
-            st, nst = t, (t + 1) % STAGES
-            sid, nsid = t % 2, (t + 1) % 2
-            bind(sid, st)
-            for kk in range(BK):
-                others = []
-                if kk == 0:
-                    # tile t + STAGES - 1 into the stage tile t - 1 used; the next tile's bases
-                    others += cpa_tile(t + STAGES - 1, (t + STAGES - 1) % STAGES)
-                    others.append('.insn r 0x0b, 1, 7, x0, x0, x0')
-                    others += set_bases(nsid, nst)
-                if kk == BK - 1:
-                    wait_bar(STAGES - 2)
-                    bind(nsid, nst)
-                    others += lds((kk + 1) % 2, nst, 0)
-                else:
-                    others += lds((kk + 1) % 2, st, kk + 1)
-                for x in interleave(mma(kk % 2), others):
-                    emit(x)
-        if not CPA_FIXB:
-            for r in (r_ga, r_gb):
-                emit('addi %s, %s, %d' % (r, r, STAGES * BK * 4))
-        emit('addi %s, %s, -1' % (r_cnt, r_cnt))
-        emit('bnez %s, 1b' % r_cnt)
+for r in (r_ga, r_gb):
+    emit('addi %s, %s, %d' % (r, r, 2 * BK * 4))
+emit('addi %s, %s, -1' % (r_cnt, r_cnt))
+emit('bnez %s, 1b' % r_cnt)
 
 # accumulators to the shared-memory C tile (row pitch CP floats)
 barrier()
@@ -459,7 +272,7 @@ clob = ', '.join('"%s"' % r for r in sorted(set(used + [r_c, r_t]))) + ', ' + \
        ', '.join('"f%d"' % i for i in range(32))
 print('// generated by gen_mainloop.py: %s' % ' '.join(sys.argv[1:]))
 print('#define GEN_CP %d' % CP)
-print('#define GEN_TILES_PER_ITER %d' % (STAGES if MSTAGE else 2))
+print('#define GEN_TILES_PER_ITER %d' % 2)
 print('struct gen_params_t { uint64_t %s; };' % ', '.join(P))
 print('static inline __attribute__((always_inline)) void gen_mainloop(const gen_params_t* p) {')
 print('  __asm__ volatile (')

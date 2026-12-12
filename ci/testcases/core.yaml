@@ -352,28 +352,16 @@ tests:
 # The a100 profile's front end on one core: 64 warps on four issue and four
 # fetch slices, each with its fetch L0, 8 ALU/FPU dispatch credits on a 4-entry
 # dispatch queue (the defaults at 16 warps per issue slice),
-# and 16-lane ALU, FPU and LSU units under 32-thread warps (each op two packets,
-# the lane dispatcher taking both back to back). Eight 64x64 CTAs of 8 warps
-# fill the core. The cp.async extension is built in but unused, so every LMEM
-# access passes its copy-fill port mux.
+# and 16-lane ALU and FPU and 8-lane LSU units under 32-thread warps (each op
+# two or four packets, the lane dispatcher taking them back to back). Eight
+# 64x64 CTAs of 8 warps fill the core.
 - id: parity-sgemm-simtq-a100
   check: model_parity
   via: blackbox
   app: sgemm_simtq
   args: -m128 -n256 -k64
-  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=64 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_FPU_LANES=16 -DVX_CFG_NUM_LSU_LANES=16
-    -DVX_CFG_FPU_QUEUE_SIZE=16 -DVX_CFG_EXT_CPA_ENABLE -DVX_CFG_LMEM_LOG_SIZE=17 -DBM=64 -DBN=64 -DIM=1 -DIN=1
-# cp.async: the generated multistage main loop (CUTLASS MmaMultistage) fills
-# its shared-memory stages by 4-byte cp.async copies, which share the LMEM
-# port with the fragment loads (vx_flw.q), and waits on their groups. The
-# generated loop needs the 64-bit ISA's registers.
-- id: parity-sgemm-simtq-cpa
-  check: model_parity
-  via: blackbox
-  xlen: [64]
-  app: sgemm_simtq
-  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_ALU_LANES=8 -DVX_CFG_NUM_FPU_LANES=8 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_LOG_SIZE=15
-    -DVX_CFG_EXT_CPA_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DGEN -DIM=1 -DIN=1 -DRBANK -DLDSQ=1 -DBM=64 -DBN=64 -DCPA=1
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=64 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_FPU_LANES=16 -DVX_CFG_NUM_LSU_LANES=8
+    -DVX_CFG_LMEM_LOG_SIZE=17 -DBM=64 -DBN=64 -DIM=1 -DIN=1
 # Device printf: per-character IO ring stores, each published behind a fence
 # that drains, flushes and invalidates the data cache.
 - id: parity-printf

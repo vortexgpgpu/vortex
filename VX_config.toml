@@ -119,11 +119,6 @@ VX_CFG_EXT_LDST_WIDE_ENABLE = false
 # flw/fsw uop per register, in the fragment register layout the TCU reads.
 # Requires F; does not require the TCU.
 VX_CFG_EXT_LDST_MATRIX_ENABLE = false
-# Asynchronous global-to-shared copy (vx.cp.async.{ca,cg}, commit, wait): a
-# copy engine in each LSU block reads global memory through the block's dcache
-# port and writes shared memory without a register. Requires LMEM. Its ISA
-# bit (16) is set by the command processor, not by VX_CFG_MISA_EXT.
-VX_CFG_EXT_CPA_ENABLE = false
 # Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet.
 VX_CFG_VLEN = "expr: $VX_CFG_XLEN * 4"
 
@@ -641,8 +636,6 @@ VX_CFG_LMEM_LOG_SIZE = "expr: clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS 
 # Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a
 # capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)).
 VX_CFG_LMEM_SIZE = "expr: pow(2, $VX_CFG_LMEM_LOG_SIZE)"
-# Local (shared) memory: a matrix port; true = two fragment-load (vx_ldm) packets of an LSU block go as one request, served together in one bank pass, the second packet read only, returning 4-byte words; needs VX_CFG_EXT_LDST_MATRIX_ENABLE and a bank row of two packets' 4-byte words.
-VX_CFG_LMEM_MATRIX_PORT_ENABLE = false
 
 [tcu]
 # string enum: 'DPI'|'DSP'|'BHF'|'TFR'|'FPNEW'; TFR is the universal default. On
@@ -1018,5 +1011,4 @@ __LINE__ = "int"
 VX_CFG_TCU_ASYNC_ENABLE = true
 VX_CFG_TCU_SWIZZLE_ENABLE = true
 VX_CFG_TCU_STREAM_ENABLE = true
-VX_CFG_EXT_CPA_ENABLE = true
 VX_CFG_EXT_DXA_S2G_ENABLE = true

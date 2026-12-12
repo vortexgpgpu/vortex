@@ -86,13 +86,13 @@ int main(int argc, char* argv[]) {
     return -1;
   }
   uint32_t M = xm, N = xn, K = xk;
-  if ((M % BM) != 0 || (N % BN) != 0 || (K % ((CPA ? STAGES : 2) * BK)) != 0 || K < 2 * BK) {
+  if ((M % BM) != 0 || (N % BN) != 0 || (K % (2 * BK)) != 0 || K < 2 * BK) {
     std::cout << "Error: M, N, K must be multiples of the CTA tile " << BM << "x" << BN << "x" << BK
               << " and K at least two K tiles" << std::endl;
     return -1;
   }
 
-  uint32_t smem_main = (CPA ? STAGES : 2) * BK * (BM + BN + 2 * PAD) * sizeof(float);
+  uint32_t smem_main = 2 * BK * (BM + BN + 2 * PAD) * sizeof(float);
   uint32_t smem_epi  = GEN ? BM * (BN + PAD) * sizeof(float) : (EPI ? (BM / (IM * 4)) * BN * sizeof(float) : 0);
   uint32_t smem_size = std::max(smem_main, smem_epi);
   std::cout << "CTA " << BM << "x" << BN << "x" << BK << ", warp " << WTM << "x" << WTN << " (lanes " << LM << "x"

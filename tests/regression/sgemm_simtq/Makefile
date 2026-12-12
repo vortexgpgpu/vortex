@@ -3,11 +3,6 @@ include $(ROOT_DIR)/config.mk
 
 PROJECT := sgemm_simtq
 
-# CPA: the multistage main loop's copies need the cp.async extension
-ifneq ($(findstring -DCPA=1,$(CONFIGS)),)
-CONFIGS := $(if $(findstring -DVX_CFG_EXT_CPA_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_CPA_ENABLE)
-endif
-
 SRC_DIR := $(VORTEX_HOME)/tests/regression/$(PROJECT)
 
 SRCS := $(SRC_DIR)/main.cpp

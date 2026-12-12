@@ -48,14 +48,6 @@
 #define EPI 1
 #endif
 
-// MSTAGE (with GEN): CUTLASS MmaMultistage, STAGES stages filled by 4 B cp.async
-#ifndef MSTAGE
-#define MSTAGE 0
-#endif
-#ifndef STAGES
-#define STAGES 4
-#endif
-
 // GEN: the main loop is generated (gen_mainloop.py), hand-allocated registers
 #ifndef GEN
 #define GEN 0

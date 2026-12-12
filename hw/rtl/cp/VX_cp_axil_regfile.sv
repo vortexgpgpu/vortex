@@ -179,16 +179,8 @@ module VX_cp_axil_regfile
     8'(`VX_CFG_SOCKET_SIZE)
   };
 
-  // VX_CFG_EXT_CPA_ENABLE is a [[no_mirror]] knob (VX_config.toml), so its
-  // MISA_EXT bit (16) is set here rather than in VX_CFG_MISA_EXT.
-`ifdef VX_CFG_EXT_CPA_ENABLE
-  localparam [31:0] MISA_EXT = 32'(`VX_CFG_MISA_EXT) | 32'(1 << 16);
-`else
-  localparam [31:0] MISA_EXT = 32'(`VX_CFG_MISA_EXT);
-`endif
-
   wire [63:0] gpu_isa_caps = {
-    MISA_EXT,
+    32'(`VX_CFG_MISA_EXT),
     2'(`CLOG2(`VX_CFG_XLEN)-4),
     30'(`VX_CFG_MISA_STD)
   };

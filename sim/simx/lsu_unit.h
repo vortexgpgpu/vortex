@@ -21,9 +21,6 @@
 #include "func_unit.h"
 #include "instr.h"
 #include "VX_config.h"
-#ifdef VX_CFG_EXT_CPA_ENABLE
-#include "cpa_engine.h"
-#endif
 
 #include <unordered_map>
 
@@ -113,12 +110,6 @@ public:
 
   // The drained level, sent whenever it changes.
   SimPortOut<bool> drained_out;
-
-#ifdef VX_CFG_EXT_CPA_ENABLE
-  // Per block: copy fills to the local memory, ahead of the block's own
-  // requests there.
-  SimPortOutArray<LsuReq> cpa_fill_out;
-#endif
 
   // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
@@ -334,11 +325,6 @@ private:
     // the pair state of the trace at the head of req_queue
     pair_state_t *head_pair = nullptr;
     instr_trace_t *rsp_hi_beat = nullptr;
-#ifdef VX_CFG_EXT_CPA_ENABLE
-    // copies, commits and waits in req_queue: they go to the copy engine,
-    // never to memory, and hold no barrier
-    uint32_t cpa_queued = 0;
-#endif
 
     void push_req(instr_trace_t *trace) {
       this->req_queue.push(trace);
@@ -383,9 +369,6 @@ private:
       this->hold_passes = 0;
       this->hold_empty = 0;
 #endif
-#ifdef VX_CFG_EXT_CPA_ENABLE
-      this->cpa_queued = 0;
-#endif
     }
   };
 
@@ -405,22 +388,6 @@ private:
 
   // The level last sent on drained_out.
   bool drained_sent_;
-
-#ifdef VX_CFG_EXT_CPA_ENABLE
-  // A copy's read tag: above every pending-table index.
-  static constexpr uint32_t kCpaTag = 1u << 16;
-  static_assert(VX_CFG_LSU_PENDING_SIZE < kCpaTag, "LSU tags reach the copy tag bit");
-
-  // Takes the copy, commit or wait at the head of the request queue.
-  void process_cpa_head(uint32_t b, instr_trace_t *trace);
-  // A copy beat to the data cache, a landed beat's fill.
-  void process_cpa(uint32_t b);
-
-  // Per block: the copy engine, and whether the block sent a request this
-  // cycle (a copy beat takes the data-cache port only when it did not).
-  std::vector<CpaEngine> cpa_engines_;
-  std::array<bool, VX_CFG_NUM_LSU_BLOCKS> req_sent_;
-#endif
 };
 
 }

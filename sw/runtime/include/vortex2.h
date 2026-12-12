@@ -140,9 +140,6 @@ typedef struct vx_kernel* vx_kernel_h;
 // sw/common/gfx_tex_desc.h says -- sits at the warp's VX_CSR_TEX_DESC address,
 // instead of a DCR stage, from any shader stage.
 #define VX_ISA_EXT_TEX_DESC (1ull << (32 + 22))
-// cp.async (VX_CFG_EXT_CPA_ENABLE): set by the command processor, not by
-// VX_CFG_MISA_EXT, because the knob has no _ENABLED mirror.
-#define VX_ISA_EXT_CPA (1ull << (32 + 23))
 
 // ============================================================================
 // Device memory access flags  (vx_buffer_create / vx_buffer_access)
