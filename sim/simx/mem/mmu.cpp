@@ -80,18 +80,19 @@ void Mmu::on_reset() {
   reserved_port_ = num_ports_;
   reports_.clear();
   client_idle_sent_.assign(client_idle_sent_.size(), true);
-  // Physical pages move under a virtual address between launches, so
-  // cached translations cannot outlive one — the shared levels clear here
-  // too and would otherwise disagree with this one.
-  tlb_.flush();
+  // As in the RTL, translations outlive a launch: only the device reset and
+  // the SATP_HI commit (set_satp) clear them. The runtime commits satp
+  // behind every page-table change that could leave a translation stale, so
+  // the shared levels (L2 TLB, walk cache) clear on the same commit.
+  if (!SimPlatform::instance().launch_resetting()) {
+    tlb_.flush();
+  }
 }
 
 void Mmu::set_satp(uint64_t satp) {
-  // Every CTA and every spawned warp re-writes the same satp; only an
-  // actual address-space change invalidates cached translations.
-  if (satp_ && satp_->get_satp() == satp) {
-    return;
-  }
+  // Every SATP_HI commit flushes, as in the RTL (VX_mmu_snoop), even with an
+  // unchanged root: the runtime re-commits the same satp after a remap or an
+  // unmap, when the page table changed under the same address space.
   satp_ = std::make_unique<SATP_t>(satp);
   tlb_.flush(); // sfence.vma
 }
