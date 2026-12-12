@@ -15,6 +15,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Fetch groups (`VX_CFG_ICACHE_L0_FETCH_GROUP`; 2 in the A100 and H100 profiles).** A fetch L0 hit returns an aligned
   pair, and decode takes the warp's second instruction the next cycle. *Why:* −15.7% on 16-SM SIMT sgemm (a100, SimX,
   local-memory wavefronts on). See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-groups).
+- **Local-memory wavefronts (`VX_CFG_LMEM_WAVEFRONT_ENABLE`; on in the A100 and H100 profiles).** An LSU block's gather stage
+  joins two packets of a shared-memory load or store into one request, which local memory serves in passes of up to a bank row
+  (128 B a cycle on A100/H100), as NVIDIA's shared memory serves a warp in wavefronts. *Why:* −32% cycles on SIMT sgemm and −37%
+  on WMMA sgemm (a100, 1 SM, SimX). See [lsu_pipeline_design.md](docs/designs/lsu_pipeline_design.md#52-local-path).
+- **Local-memory fill port and store merging (`VX_CFG_LMEM_FILL_PORT_ENABLE`, `VX_CFG_LMEM_STORE_MERGE_ENABLE`; off).** DXA row
+  writes take a bank write port of their own, as H100 TMA fills do; store lanes on different 4-byte units of a bank word share a
+  pass. *Why:* −14% and −11% cycles on DXA-fed WGMMA sgemm (h100, 1 SM, SimX). See [lsu_pipeline_design.md](docs/designs/lsu_pipeline_design.md#52-local-path).
 - **LNSF4 tensor format (`VX_CFG_TCU_LNSF4_ENABLE`, `VX_CFG_TCU_LNSF4_ANTILOG_BITS`).** NVFP4's E2M1 blocks with an LNS8
   (Q4.3 log2) scale and an antilog table. *Why:* the scale product becomes an add, −106 LUTs per FEDP against NVFP4 (Beacon).
   See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md) §4.3.

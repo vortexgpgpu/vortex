@@ -575,6 +575,24 @@ tests:
   app: sgemm2
   args: -n64 -t16
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2
+# Local-memory wavefronts: two LSU blocks of 8 lanes over 16 banks, so two
+# packets of a tile load or store fill a bank row.
+- id: parity-sgemm2-lmem-wavefront
+  check: model_parity
+  via: blackbox
+  app: sgemm2
+  args: -n64 -t16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_WAVEFRONT_ENABLE
+# Store merging: at XLEN 64 two FP32 lanes share an 8-byte bank word, so a
+# tile store's lanes merge two to a word; only a 64-bit core builds the case.
+- id: parity-sgemm2-lmem-store-merge
+  check: model_parity
+  via: blackbox
+  app: sgemm2
+  args: -n64 -t16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_WAVEFRONT_ENABLE -DVX_CFG_LMEM_STORE_MERGE_ENABLE
+  xlen:
+  - 64
 - id: parity-sgemm2-lmem-wide
   check: model_parity
   via: blackbox

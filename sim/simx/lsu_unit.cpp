@@ -1036,6 +1036,9 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
     part->cid = req.cid;
     part->wid = req.wid;
     part->uuid = req.uuid;
+#ifdef LMEM_WAVEFRONT_ENABLE
+    part->eop = req.eop;
+#endif
   }
   for (uint32_t i = 0; i < num_lanes; ++i) {
     if (!req.mask.test(i)) {
@@ -1465,6 +1468,11 @@ void LsuUnit::process_request_step(uint32_t b) {
 		lsu_req.uuid = trace->uuid;
 
 		// send memory request
+#ifdef LMEM_WAVEFRONT_ENABLE
+    // the instruction's last request; a TCU metadata request keeps the
+    // default, a request of its own
+    lsu_req.eop = trace->eop && is_eop;
+#endif
     this->send_req(b, lsu_req);
     DT(3, this->name() << " mem-req: " << lsu_req);
 

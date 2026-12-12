@@ -157,6 +157,8 @@
   <text x="532" y="754" class="ts">same-word reads broadcast, conflicts replay</text>
   <text x="532" y="778" class="ts">single-ported banks, one engine for all blocks;</text>
   <text x="532" y="794" class="ts">DXA and tensor DMA take whole rows in turn</text>
+  <text x="532" y="818" class="ts">with wavefronts, VX_lmem_gather joins two packets</text>
+  <text x="532" y="834" class="ts">of a read or store into one request of 2× the lanes</text>
   <text x="532" y="862" class="tt">per-core shared memory</text>
   <rect x="940" y="670" width="596" height="204" rx="6" class="unit"/>
   <text x="952" y="692" class="tb">global path</text>

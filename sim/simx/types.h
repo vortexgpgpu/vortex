@@ -416,6 +416,16 @@ enum class LsuType {
 #define LSU_WIDE_ENABLE
 #endif
 
+// Local-memory wavefronts (VX_CFG_LMEM_WAVEFRONT_ENABLE): local memory serves
+// two packets of a plain read or store from one LSU block as one request. They
+// take effect (LMEM_WAVEFRONT) only where an instruction spans packets, a bank
+// row holds two packets' words, and more than one block shares the banks: with
+// one block, its one-packet response port caps the bytes a pass can return.
+#if defined(VX_CFG_LMEM_WAVEFRONT_ENABLE) && defined(VX_CFG_LMEM_ENABLE)
+#define LMEM_WAVEFRONT_ENABLE
+constexpr bool LMEM_WAVEFRONT = (VX_CFG_NUM_LSU_BLOCKS > 1) && (VX_CFG_NUM_LSU_LANES < VX_CFG_NUM_THREADS) && (VX_CFG_LMEM_NUM_BANKS >= 2 * VX_CFG_NUM_LSU_LANES);
+#endif
+
 struct IntrLsuArgs {
   uint32_t width : 3;
   uint32_t stride : 4;  // per-uop multiplier: 0 = regular LD/ST; 0..N-1 = packLD uop_idx
@@ -1056,21 +1066,29 @@ struct LsuReq {
   uint32_t cid;
   uint32_t wid;
   uint64_t uuid;
+#ifdef LMEM_WAVEFRONT_ENABLE
+  // the request is its instruction's last
+  bool eop;
+#endif
 
   LsuReq(uint32_t size)
-    : op(MemOp::LD)
-    , flags()
-    , addrs(size, 0)
-    , data(size)
-    , byteen(size, 0)
-    , amo_cmp(size, 0)
-    , mask(size)
-    , tids(size, 0)
-    , tag(0)
-    , cid(0)
-    , wid(0)
-    , uuid(0)
-  {}
+      : op(MemOp::LD)
+      , flags()
+      , addrs(size, 0)
+      , data(size)
+      , byteen(size, 0)
+      , amo_cmp(size, 0)
+      , mask(size)
+      , tids(size, 0)
+      , tag(0)
+      , cid(0)
+      , wid(0)
+      , uuid(0)
+#ifdef LMEM_WAVEFRONT_ENABLE
+      , eop(true)
+#endif
+  {
+  }
 
   bool is_write() const { return memop_is_write(op); }
   bool is_amo() const { return memop_is_atomic(op); }

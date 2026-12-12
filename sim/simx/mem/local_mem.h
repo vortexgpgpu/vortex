@@ -80,6 +80,11 @@ public:
 
   const PerfStats& perf_stats() const;
 
+#ifdef LMEM_WAVEFRONT_ENABLE
+  // block b's gather stage holds none of its requests
+  bool gather_empty(uint32_t b) const;
+#endif
+
 protected:
 
   void on_reset();

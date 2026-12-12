@@ -15,7 +15,8 @@
 
 // The memory path of one LSU block: its memory scheduler, the global/local
 // switch, the coalescer and the D-cache adapter. Local memory takes the
-// switch's local requests whole.
+// switch's local requests whole; with local-memory wavefronts, a gather stage
+// (VX_lmem_gather) behind the switch joins two packets into one request.
 // The D-cache port carries one extra tag LSB: requests leave with it clear, and
 // a response with it set is the core's flush token, not this block's.
 module VX_lsu_mem_path import VX_gpu_pkg::*; #(
@@ -126,9 +127,17 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
 
 `ifdef VX_CFG_LMEM_ENABLE
 
+    // the block's local requests, before the gather stage
+    VX_lsu_mem_if #(
+        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
+        .DATA_SIZE (LSU_WORD_SIZE),
+        .TAG_WIDTH (LSU_TAG_WIDTH)
+    ) local_if();
+
+    // with wavefronts, the gather stage registers the local requests
     VX_lmem_switch #(
         .GLOBAL_OUT_BUF(1),
-        .LOCAL_OUT_BUF(1),
+        .LOCAL_OUT_BUF(LMEM_WAVEFRONT ? 0 : 1),
         .RSP_OUT_BUF  (1),
         .ARBITER      ("P")
     ) lmem_switch (
@@ -136,10 +145,31 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .reset        (reset),
         .lsu_in_if    (lsu_mem_if),
         .global_out_if(lsu_dcache_if),
-        .local_out_if (lmem_if)
+        .local_out_if (local_if)
     );
 
-    assign local_empty = ~lmem_if.req_valid;
+    // A local request is visible until local memory takes it, or while it
+    // waits in the gather stage for its partner: the gather stage's empty is
+    // one register, as the switch's output register was without it.
+    if (LMEM_WAVEFRONT != 0) begin : g_lmem_gather
+        VX_lmem_gather #(
+            .NUM_LANES  (`VX_CFG_NUM_LSU_LANES),
+            .TAG_WIDTH  (LSU_TAG_WIDTH),
+            .ADDR_WIDTH (`VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_WORD_SIZE))
+        ) lmem_gather (
+            .clk    (clk),
+            .reset  (reset),
+            .in_if  (local_if),
+            .out_if (lmem_if),
+            .empty  (local_empty)
+        );
+    end else begin : g_no_lmem_gather
+        VX_lsu_mem_connect local_connect (
+            .bus_in_if  (local_if),
+            .bus_out_if (lmem_if)
+        );
+        assign local_empty = ~lmem_if.req_valid;
+    end
 
 `else
 

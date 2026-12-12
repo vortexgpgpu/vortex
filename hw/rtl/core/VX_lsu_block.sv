@@ -1028,7 +1028,20 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 
     wire [NUM_LANES-1:0][MEM_ATTR_WIDTH-1:0] mem_req_attr_out;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_attr_out
-        assign mem_req_attr_out[i] = pair_lanes[i] ? pair_attr[i / 2] : mem_req_attr[i];
+        if (LMEM_WAVEFRONT != 0) begin : g_wf_mark
+            // A local lane of a plain read or store that is not its
+            // instruction's last request is marked (mem_attr_wf_more): local
+            // memory may serve it with the next request in one wavefront.
+            mem_bus_attr_t lane_attr;
+            always @(*) begin
+                lane_attr = mem_bus_attr_t'(mem_req_attr[i]);
+                lane_attr.amo.amo_unsigned = lane_attr.amo.amo_unsigned
+                    || (~req_eop && lane_attr.is_addr_local && ~lane_attr.is_flush && ~lane_attr.amo.amo_valid);
+            end
+            assign mem_req_attr_out[i] = pair_lanes[i] ? pair_attr[i / 2] : lane_attr;
+        end else begin : g_no_wf_mark
+            assign mem_req_attr_out[i] = pair_lanes[i] ? pair_attr[i / 2] : mem_req_attr[i];
+        end
     end
 
     // A wide load's pass carries, in its result's packet id and phase, the

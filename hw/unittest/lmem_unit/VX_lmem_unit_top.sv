@@ -31,7 +31,13 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     parameter WORD_WIDTH   = WORD_SIZE * 8,
     parameter DMA_ADDR_WIDTH = ADDR_WIDTH - `CLOG2(NUM_BANKS),
     parameter DMA_DATA_SIZE  = NUM_BANKS * WORD_SIZE,
-    parameter DMA_TAG_WIDTH  = LMEM_DMA_RD_TAG_W
+    parameter DMA_TAG_WIDTH  = LMEM_DMA_RD_TAG_W,
+    // wavefronts: a block's request is a pair of packets
+    parameter WF_ENABLE      = LMEM_WAVEFRONT,
+    parameter STORE_MERGE    = `VX_CFG_LMEM_STORE_MERGE_ENABLED,
+    parameter FILL_PORT      = `VX_CFG_LMEM_FILL_PORT_ENABLED,
+    parameter REQ_LANES      = (WF_ENABLE + 1) * NUM_LANES,
+    parameter REQ_TAG_WIDTH  = (WF_ENABLE + 1) * TAG_WIDTH
 ) (
     input wire clk,
     input wire reset,
@@ -39,19 +45,19 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     // warp requests
     input  wire [NUM_BLOCKS-1:0]                                   req_valid,
     input  wire [NUM_BLOCKS-1:0]                                   req_rw,
-    input  wire [NUM_BLOCKS-1:0][NUM_LANES-1:0]                    req_mask,
-    input  wire [NUM_BLOCKS-1:0][NUM_LANES-1:0][WORD_SIZE-1:0]     req_byteen,
-    input  wire [NUM_BLOCKS-1:0][NUM_LANES-1:0][ADDR_WIDTH-1:0]    req_addr,
-    input  wire [NUM_BLOCKS-1:0][NUM_LANES-1:0][MEM_ATTR_WIDTH-1:0] req_attr,
-    input  wire [NUM_BLOCKS-1:0][NUM_LANES-1:0][WORD_WIDTH-1:0]    req_data,
-    input  wire [NUM_BLOCKS-1:0][TAG_WIDTH-1:0]                    req_tag,
+    input  wire [NUM_BLOCKS-1:0][REQ_LANES-1:0]                    req_mask,
+    input  wire [NUM_BLOCKS-1:0][REQ_LANES-1:0][WORD_SIZE-1:0]     req_byteen,
+    input  wire [NUM_BLOCKS-1:0][REQ_LANES-1:0][ADDR_WIDTH-1:0]    req_addr,
+    input  wire [NUM_BLOCKS-1:0][REQ_LANES-1:0][MEM_ATTR_WIDTH-1:0] req_attr,
+    input  wire [NUM_BLOCKS-1:0][REQ_LANES-1:0][WORD_WIDTH-1:0]    req_data,
+    input  wire [NUM_BLOCKS-1:0][REQ_TAG_WIDTH-1:0]                req_tag,
     output wire [NUM_BLOCKS-1:0]                                   req_ready,
 
     // responses
     output wire [NUM_BLOCKS-1:0]                                   rsp_valid,
-    output wire [NUM_BLOCKS-1:0][NUM_LANES-1:0]                    rsp_mask,
-    output wire [NUM_BLOCKS-1:0][NUM_LANES-1:0][WORD_WIDTH-1:0]    rsp_data,
-    output wire [NUM_BLOCKS-1:0][TAG_WIDTH-1:0]                    rsp_tag,
+    output wire [NUM_BLOCKS-1:0][REQ_LANES-1:0]                    rsp_mask,
+    output wire [NUM_BLOCKS-1:0][REQ_LANES-1:0][WORD_WIDTH-1:0]    rsp_data,
+    output wire [NUM_BLOCKS-1:0][REQ_TAG_WIDTH-1:0]                rsp_tag,
     input  wire [NUM_BLOCKS-1:0]                                   rsp_ready,
 
     // DMA row writes
@@ -79,7 +85,7 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     output wire [DMA_TAG_WIDTH-1:0]                                dma_rsp_tag,
     input  wire                                                    dma_rsp_ready
 );
-    localparam REQ_DATAW = NUM_LANES + 1 + NUM_LANES * (LSU_ADDR_WIDTH + WORD_WIDTH + WORD_SIZE + MEM_ATTR_WIDTH) + TAG_WIDTH;
+    localparam REQ_DATAW = REQ_LANES + 1 + REQ_LANES * (LSU_ADDR_WIDTH + WORD_WIDTH + WORD_SIZE + MEM_ATTR_WIDTH) + REQ_TAG_WIDTH;
     localparam DMA_REQ_DATAW = 1 + DMA_ADDR_WIDTH + DMA_DATA_SIZE * 8 + DMA_DATA_SIZE + MEM_ATTR_WIDTH + DMA_TAG_WIDTH;
     // a row read's data and byte enables are unused: only the fields the unit
     // reads go through the register, the rest come from the ports unregistered
@@ -88,9 +94,9 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     localparam DMA_RD_REQ_DATAW = 1 + DMA_ADDR_WIDTH + MEM_ATTR_WIDTH + DMA_TAG_WIDTH;
 
     VX_lsu_mem_if #(
-        .NUM_LANES (NUM_LANES),
+        .NUM_LANES (REQ_LANES),
         .DATA_SIZE (WORD_SIZE),
-        .TAG_WIDTH (TAG_WIDTH)
+        .TAG_WIDTH (REQ_TAG_WIDTH)
     ) lsu_mem_if[NUM_BLOCKS]();
 
     VX_mem_bus_if #(
@@ -106,8 +112,8 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     ) dma_rd_if();
 
     for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_blocks
-        wire [NUM_LANES-1:0][LSU_ADDR_WIDTH-1:0] lsu_addr;
-        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_addr
+        wire [REQ_LANES-1:0][LSU_ADDR_WIDTH-1:0] lsu_addr;
+        for (genvar i = 0; i < REQ_LANES; ++i) begin : g_addr
             assign lsu_addr[i] = LSU_ADDR_WIDTH'(req_addr[k][i]);
         end
 
@@ -185,7 +191,10 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
         .DMA_WR_ENABLE (1),
         .DMA_RD_ENABLE (1),
         .DMA_TAG_WIDTH (DMA_TAG_WIDTH),
-        .AMO_ENABLE  (`VX_CFG_EXT_A_ENABLED)
+        .AMO_ENABLE  (`VX_CFG_EXT_A_ENABLED),
+        .WF_ENABLE   (WF_ENABLE),
+        .STORE_MERGE (STORE_MERGE),
+        .FILL_PORT   (FILL_PORT)
     ) lmem_unit (
         .clk        (clk),
         .reset      (reset),

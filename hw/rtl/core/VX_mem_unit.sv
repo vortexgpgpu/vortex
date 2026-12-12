@@ -165,7 +165,10 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
         .DMA_RD_ENABLE (`VX_CFG_TCU_WGMMA_ENABLED),
         .DMA_TAG_WIDTH (LMEM_DMA_RD_TAG_W),
         .DMA_WR_READS  (LMEM_DXA_READS),
-        .AMO_ENABLE    (`VX_CFG_EXT_A_ENABLED)
+        .AMO_ENABLE    (`VX_CFG_EXT_A_ENABLED),
+        .WF_ENABLE     (LMEM_WAVEFRONT),
+        .STORE_MERGE   (`VX_CFG_LMEM_STORE_MERGE_ENABLED),
+        .FILL_PORT     (`VX_CFG_LMEM_FILL_PORT_ENABLED)
     ) lmem_unit (
         .clk           (clk),
         .reset         (reset),

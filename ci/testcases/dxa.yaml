@@ -1030,6 +1030,23 @@ tests:
   args: -m 128 -n 128 -k 64
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 32, warps: 8}
+# Fill port: the DXA's row writes take the banks' write port in the same
+# cycles as the TCU's operand row reads (2,900 such cycles in SimX) and the
+# LSU's passes. One issue slot and 8 threads keep the rtlsim build near 7 GB.
+- id: model_parity-wgmma-dxa-lmem-fill
+  check: model_parity
+  via: blackbox
+  app: sgemm_tcu_wg_dxa
+  args: -m 128 -n 128 -k 64
+  configs: -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_FILL_PORT_ENABLE
+  shape: {threads: 8, warps: 8}
+# Fill port beside LSU tile reads (sgemm2 with a DXA operand producer).
+- id: model_parity-sgemm2-dxa-lmem-fill
+  check: model_parity
+  via: blackbox
+  app: sgemm2_dxa
+  args: -n128 -t4 -m1
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_FILL_PORT_ENABLE
 # Sparse WGMMA consumer fed by a DXA producer pipeline.
 - id: model_parity-wgmma-sp-dxa-lsu2
   check: model_parity
