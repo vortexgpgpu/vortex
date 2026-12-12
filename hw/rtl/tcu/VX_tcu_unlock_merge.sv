@@ -63,9 +63,11 @@ module VX_tcu_unlock_merge import VX_gpu_pkg::*; #(
         wire [NW-1:0]       grant_onehot;
         wire                grant_valid;
 
-        VX_generic_arbiter #(
+        // OR-tree priority masks: the same grants as the carry chains, in
+        // log depth over the warps.
+        VX_rr_arbiter #(
             .NUM_REQS (NW),
-            .TYPE     ("R")
+            .OR_TREE  (1)
         ) arbiter (
             .clk          (clk),
             .reset        (reset),
