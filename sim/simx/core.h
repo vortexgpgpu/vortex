@@ -114,6 +114,9 @@ public:
   void icache_l0_flush();
 #endif
 
+  // The icache is being flushed: its launch prefetch re-arms.
+  void launch_prefetch_arm();
+
   // Every request has left the LSU blocks' paths to the data cache and the
   // local memory's block inputs (a barrier's memory drain).
   bool mem_req_drained() const;

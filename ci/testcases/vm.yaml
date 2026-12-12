@@ -446,6 +446,17 @@ tests:
     -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=32 -DVX_CFG_NUM_FPU_LANES=32
     -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_L1_LINK_LATENCY=4
     -DVX_CFG_NUM_CORES=2 -DVX_CFG_SOCKET_SIZE=2
+# Launch prefetch under VM (Sv39, as the profiles that would enable it): the
+# first CTA's code lines go through the iMMU, page-bounded, on the icache
+# port's flush input, and the CP's flush after the launch waits for their
+# responses.
+- id: parity-vm-vecadd-launch-pf
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: vecadd
+  args: -n16384
+  configs+: -DVX_CFG_ICACHE_LAUNCH_PREFETCH=16
 - id: parity-vm-rt_raycast
   check: model_parity
   via: blackbox

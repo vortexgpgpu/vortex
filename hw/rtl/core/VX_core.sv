@@ -312,18 +312,44 @@ import VX_tcu_pkg::*;
     `UNUSED_VAR (flush_core_if.rsp_valid)
     `UNUSED_VAR (flush_core_if.rsp_data)
 
-    VX_dcr_flush #(
-        .WORD_SIZE   (ICACHE_L1_WORD_SIZE),
-        .TAG_WIDTH   (ICACHE_L1_TAG_WIDTH-1),
-        .REQ_OUT_BUF (3)
-    ) icache_dcr_flush (
-        .clk          (clk),
-        .reset        (reset),
-        .dcr_flush_if (dcr_flush_icache_if),
-        .flush_op     (dcr_flush_op),
-        .core_bus_if  (flush_core_if),
-        .cache_bus_if (icache_bus_if[0])
-    );
+    if (`VX_CFG_ICACHE_LAUNCH_PREFETCH != 0) begin : g_icache_lpf
+        // Launch prefetch (ICACHE_LAUNCH_PREFETCH): after a flush, the first
+        // compute CTA presented to the core reads its startup code ahead of
+        // its warps, on this port's flush input.
+        kmu_req_t lpf_kmu_req;
+        assign lpf_kmu_req = kmu_req_t'(kmu_bus_if.data[$bits(kmu_req_t)-1:0]);
+        `UNUSED_VAR (lpf_kmu_req)
+        VX_launch_prefetch #(
+            .INSTANCE_ID (`SFORMATF(("%s-icache-lpf", INSTANCE_ID))),
+            .LINES       (`VX_CFG_ICACHE_LAUNCH_PREFETCH),
+            .LINE_SIZE   (ICACHE_LINE_SIZE),
+            .WORD_SIZE   (ICACHE_L1_WORD_SIZE),
+            .TAG_WIDTH   (ICACHE_L1_TAG_WIDTH-1),
+            .REQ_OUT_BUF (3)
+        ) icache_dcr_flush (
+            .clk          (clk),
+            .reset        (reset),
+            .dcr_flush_if (dcr_flush_icache_if),
+            .flush_op     (dcr_flush_op),
+            .core_bus_if  (flush_core_if),
+            .cache_bus_if (icache_bus_if[0]),
+            .trigger      (kmu_bus_if.valid && (kmu_bus_if.kind == KMU_KIND_COMPUTE)),
+            .base         (`VX_CFG_MEM_ADDR_WIDTH'(to_fullPC(lpf_kmu_req.PC)))
+        );
+    end else begin : g_icache_flush
+        VX_dcr_flush #(
+            .WORD_SIZE   (ICACHE_L1_WORD_SIZE),
+            .TAG_WIDTH   (ICACHE_L1_TAG_WIDTH-1),
+            .REQ_OUT_BUF (3)
+        ) icache_dcr_flush (
+            .clk          (clk),
+            .reset        (reset),
+            .dcr_flush_if (dcr_flush_icache_if),
+            .flush_op     (dcr_flush_op),
+            .core_bus_if  (flush_core_if),
+            .cache_bus_if (icache_bus_if[0])
+        );
+    end
 
     // The other ports carry their frontend slice's registered requests, whose
     // select bit is clear; a response's is cleared as a constant, so the slice's
