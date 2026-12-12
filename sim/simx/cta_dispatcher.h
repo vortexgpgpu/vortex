@@ -143,9 +143,6 @@ private:
   uint32_t  block_size_rem_;
   uint32_t  thread_idx_[3];
   uint64_t  lmem_addr_;
-  // Slots this CTA has launched into: a CTA never reuses one, even after the
-  // warp it launched there has exited.
-  WarpMask  cta_wids_;
 
   // A CTA's rank 0 takes the first issue slice with a free warp from
   // slice_rr_ (a later cluster member, slice_rr_ itself), and its rank r

@@ -73,7 +73,6 @@ CtaDispatcher::~CtaDispatcher() {}
 void CtaDispatcher::on_reset() {
   has_cta_    = false;
   cta_done_   = false;
-  cta_wids_.reset();
   init_wait_  = 0;
   retiring_.clear();
   for (uint32_t i = 0; i < num_warps_; ++i) {
@@ -261,7 +260,6 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     cta_size_       = (cta_.block_size + num_threads_ - 1) / num_threads_;
     rank_           = 0;
     block_size_rem_ = cta_.block_size;
-    cta_wids_.reset();
     thread_idx_[0] = thread_idx_[1] = thread_idx_[2] = 0;
 
     cur_slot_  = base;
@@ -326,16 +324,18 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
   // slice_rr_, or waits for slice_rr_ itself in a cluster's later member, so
   // a cluster's warps take consecutive slices; each later rank waits for its
   // own slice. Ranks launch in order, at most one per lane per cycle, each on
-  // its slice's lowest free warp.
+  // its slice's lowest free warp. active_warps also holds the warps picked
+  // last cycle, so none is offered twice, and a slot freed by an earlier warp
+  // of this CTA is free for its later ranks.
   auto slice_free_wid = [&](uint32_t slice) -> int {
     for (uint32_t wid = slice; wid < num_warps_; wid += VX_CFG_ISSUE_WIDTH) {
-      if (!active_warps.test(wid) && !cta_wids_.test(wid)) {
+      if (!active_warps.test(wid)) {
         return int(wid);
       }
     }
     return -1;
   };
-  bool first_launch = cta_wids_.none();
+  bool first_launch = (rank_ == 0);
   bool cluster_follower = !cta_.is_first_of_cluster
                        && (cta_.cluster_dim[0] * cta_.cluster_dim[1] * cta_.cluster_dim[2]) > 1;
   uint32_t run_slice = (cta_slice_ + rank_) % VX_CFG_ISSUE_WIDTH;
@@ -373,7 +373,6 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
       inited.set(t);
     }
     wid_to_slot_[free_wid] = cur_slot_;
-    cta_wids_.set(free_wid);
     wids[count] = uint32_t(free_wid);
     ++count;
   }

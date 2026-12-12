@@ -166,6 +166,10 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     `STATIC_ASSERT (`IS_POW2(NUM_SLICES) && ((NUM_SLICES % NUM_LANES) == 0)
                  && ((`VX_CFG_NUM_WARPS % NUM_SLICES) == 0), ("invalid parameter"))
 
+    // A launched warp shows in active_warps two cycles after it is picked;
+    // dispatched_warps covers it until then, so no warp is offered twice. Its
+    // bit drops once the warp is active, so a CTA can reuse a slot its own
+    // earlier warp has exited.
     reg  [`VX_CFG_NUM_WARPS-1:0] dispatched_warps;
     wire [`VX_CFG_NUM_WARPS-1:0] free_warps = ~(active_warps | dispatched_warps);
     wire [NUM_SLICES-1:0]                  slice_ready;
@@ -901,9 +905,8 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
                         end
                     end
                     for (integer w = 0; w < `VX_CFG_NUM_WARPS; ++w) begin
-                        if (slice_launch[w % NUM_SLICES] && slice_oh[w % NUM_SLICES][w / NUM_SLICES]) begin
-                            dispatched_warps[w] <= 1'b1;
-                        end
+                        dispatched_warps[w] <= (dispatched_warps[w] && !active_warps[w])
+                            || (slice_launch[w % NUM_SLICES] && slice_oh[w % NUM_SLICES][w / NUM_SLICES]);
                     end
                     nfired_r  <= lane_cnt;
                     // rank 0's slice is the one it launches on; the next CTA

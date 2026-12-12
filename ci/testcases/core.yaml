@@ -223,6 +223,27 @@ tests:
   app: madmax
   args: -n16
   configs: -DVX_CFG_NUM_WARPS=16
+# Whole-core CTAs at 16 warps in one slice: a CTA's later ranks launch into the
+# slots its own exited warps freed, while its slowest warps still run; also
+# with four issue slices, two fetch slices and slice-side retirement.
+- id: parity-cta-reuse-vecadd-w16
+  check: model_parity
+  via: blackbox
+  app: vecadd
+  args: -n16384
+  configs: -DVX_CFG_NUM_WARPS=16
+- id: parity-cta-reuse-vecadd-w16-ml
+  check: model_parity
+  via: blackbox
+  app: vecadd
+  args: -n16384
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=4
+- id: parity-cta-reuse-sgemm-w16
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_NUM_WARPS=16
 # Fetch L0 (on by default, so the perf cases run it at 4 and 16 threads): two
 # warps, where fetch latency bounds issue; two and four fetch slices whose L0s
 # share the icache port; four lines, so softmax's kernel misses and evicts; and

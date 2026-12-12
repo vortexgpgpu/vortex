@@ -373,6 +373,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     assign mscratch = mscratch_r;
     assign mcause   = mcause_r;
 
+    `RUNTIME_ASSERT(~(cta_hit && active_r), ("%t: *** %s CTA launch into active warp %0d", $time, INSTANCE_ID, wfs_to_wid(lid, slice_id)))
+
     // ibuffer occupancy: registered full keeps arbitration off the critical path
     logic [IBUF_CW-1:0] ibuf_size_r, ibuf_size_n;
     logic ibuf_full_r;
