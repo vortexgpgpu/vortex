@@ -777,16 +777,18 @@ units bound through ports:
   after the run has drained, when every MMU is already empty. The socket's
   dMMU and iMMU serve all its cores, core `c` on ports `c × N` to
   `c × N + N − 1`; the dMMU sends each core's SFU the level of its own lanes
-  (`ClientIdleOut`: nothing in their input stages, on their outputs not yet
-  taken by the next stage, or parked), which the core's barrier waits on, as
-  the RTL's per-lane `lane_idle` does. With an L1 link each lane's request
-  and response `DelayBuffer` also sends the SFU its empty level (`EmptyOut`),
+  (`ClientIdleOut`: nothing in their input stages, in their output registers
+  or parked), which the core's barrier waits on, as the RTL's per-lane
+  `lane_idle` does. An output register holds a request through the cycle the
+  next stage takes it (`SimPortOut::held()`), whichever unit ticks first.
+  With an L1 link each lane's request and response `DelayBuffer` also sends
+  the SFU its empty level (`EmptyOut`, with the same `held()` on its output),
   as the RTL's `dcache_path_drained` ANDs the link in. Every level reaches
   the SFU through a latency-1 bind, registered as the RTL's
-  `dcache_path_fenced` is. A request still on its way to the core's
-  data-cache output buffers, or waiting there for the dMMU, the core counts
-  itself, as the RTL's barrier reads the LSU's store path and the core's
-  dcache request valids.
+  `dcache_path_fenced` is. The core itself covers a request from its
+  coalescer up to the cycle the dMMU takes it, through its own dcache ports,
+  as the RTL's barrier reads the core's same-cycle dcache request valids
+  beside `dcache_path_fenced`.
 - **`L2Tlb`** ([`tlb_l2.cpp`](../../sim/simx/mem/tlb_l2.cpp)) — one request
   per tick accepted round-robin over clients into a pipe that retires after
   `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first, then the

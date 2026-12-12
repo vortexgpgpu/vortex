@@ -76,6 +76,11 @@ void Mmu::on_reset() {
   reserved_port_ = num_ports_;
   reports_.clear();
   client_idle_sent_.assign(client_idle_sent_.size(), true);
+  for (auto &out : ReqOut) {
+    if (out.endpoint() != nullptr) {
+      out.track_taken();
+    }
+  }
   // Physical pages move under a virtual address between launches, so
   // cached translations cannot outlive one — the shared levels clear here
   // too and would otherwise disagree with this one.
@@ -122,9 +127,10 @@ bool Mmu::client_idle(uint32_t client) const {
     if (!replay_.at(p).empty() || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
       return false;
     }
-    // A request in the input stage, or sent on and not yet taken by the next
-    // stage (a hit, a bypass or a replay), is still held here.
-    if (ReqIn.at(p).size() != 0 || ReqOut.at(p).size() != 0) {
+    // A request in the input stage, or in the output register (a hit, a
+    // bypass or a replay) until the cycle the next stage takes it, is still
+    // held here.
+    if (ReqIn.at(p).size() != 0 || ReqOut.at(p).held()) {
       return false;
     }
   }
