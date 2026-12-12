@@ -1,18 +1,7 @@
 {
   "tfu": {
-    "accepted": {
-      "against": "e4f2f12c0d8c57d34a7b3a0867686ffbc6ba0f77",
-      "regressions": [
-        {
-          "after": 2165.0,
-          "before": 1823.0,
-          "kind": "area",
-          "name": "ff"
-        }
-      ]
-    },
     "clock_mhz": 1000,
-    "config_hash": "25e08e0dc4697f7b",
+    "config_hash": "3ec214ebdf6bcec8",
     "configs": "",
     "dut": "tfu",
     "result": {
@@ -20,7 +9,7 @@
       "cells": 14129,
       "endpoints": 2691,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32

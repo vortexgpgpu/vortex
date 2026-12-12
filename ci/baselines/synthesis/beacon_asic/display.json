@@ -1,25 +1,25 @@
 {
   "display": {
     "clock_mhz": 1000,
-    "config_hash": "7e13b67dc9084725",
+    "config_hash": "5e826eb9ef83f0af",
     "configs": "",
     "dut": "display",
     "result": {
-      "build_time_s": 5,
+      "build_time_s": 15,
       "cells": 148699,
       "endpoints": 3777,
       "env": {
-        "beacon": "beacon 4060e3af4",
-        "circt": "CIRCT ab733d13d",
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
       "ff": 134251,
-      "fmax_mhz": 1626.0,
+      "fmax_mhz": 1763.7,
       "macros": 0,
-      "max_stages": 16,
+      "max_stages": 14,
       "overhead_ps": 231,
-      "period_ps": 615,
+      "period_ps": 567,
       "stage_ps": 24,
       "tied_bits": 0,
       "tied_ports": []
