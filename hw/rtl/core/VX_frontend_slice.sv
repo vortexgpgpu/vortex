@@ -118,7 +118,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .LINE_SIZE   (ICACHE_LINE_SIZE),
         .BEATS       (ICACHE_L0_BEATS),
         .WORD_SIZE   (ICACHE_WORD_SIZE),
-        .TAG_WIDTH   (ICACHE_TAG_WIDTH)
+        .TAG_WIDTH   (ICACHE_TAG_WIDTH),
+        .MISS_BYPASS (ICACHE_L0_MISS_BYPASS)
     ) icache_l0 (
         .clk         (clk),
         .reset       (reset),

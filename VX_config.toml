@@ -466,6 +466,8 @@ VX_CFG_ICACHE_MEM_PORTS = 1
 VX_CFG_ICACHE_L0_ENABLE = true
 # Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4.
 VX_CFG_ICACHE_L0_LINES = 32
+# Fetch L0: 1 lets a miss allocate while the line sequencer is busy, its line queued one deep, and reads a missed word alone, not installed, when its line cannot be allocated (both ways filling or a line queued); 0 waits while the sequencer is busy.
+VX_CFG_ICACHE_L0_MISS_BYPASS = 1
 # banks behind the fetch-slice request ports; with the fetch L0 the slices share
 # one port, which a bank serves
 VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))"

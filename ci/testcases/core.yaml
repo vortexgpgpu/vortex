@@ -225,8 +225,8 @@ tests:
   configs: -DVX_CFG_NUM_WARPS=16
 # Fetch L0 (on by default, so the perf cases run it at 4 and 16 threads): two
 # warps, where fetch latency bounds issue; two and four fetch slices whose L0s
-# share the icache port; four lines, so softmax's kernel misses and evicts; and
-# the knob off.
+# share the icache port; four lines, so softmax's kernel misses and evicts, with
+# the miss bypass on and off; and the L0 off.
 - id: parity-l0-sgemm-2w
   check: model_parity
   via: blackbox
@@ -251,6 +251,12 @@ tests:
   app: softmax
   args: -n16
   configs: -DVX_CFG_ICACHE_L0_LINES=4
+- id: parity-l0-softmax-4lines-nobypass
+  check: model_parity
+  via: blackbox
+  app: softmax
+  args: -n16
+  configs: -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_MISS_BYPASS=0
 - id: parity-l0-off
   check: model_parity
   via: blackbox

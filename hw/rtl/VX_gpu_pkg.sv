@@ -2302,6 +2302,8 @@ package VX_gpu_pkg;
 `else
     localparam ICACHE_L0_LINES      = 0;
 `endif
+    // A fetch L0 miss that cannot allocate a way reads its word alone
+    localparam ICACHE_L0_MISS_BYPASS = ((ICACHE_L0_LINES != 0) && (`VX_CFG_ICACHE_L0_MISS_BYPASS != 0)) ? 1 : 0;
 
     // Request ports per core: one per frontend slice, each fetching its own
     // warps; with the L0, one that the slices' L0s share
@@ -2328,14 +2330,15 @@ package VX_gpu_pkg;
     // The L1 side, where it differs from the fetch side: with the L0, the L1
     // word is a fill beat, and the tag carries the L0's set and way, the
     // fetch's word in the line and whether the beat answers the fetch, then the
-    // index of the slice whose L0 shares the port. The iMMU forwards the
+    // index of the slice whose L0 shares the port; with the miss bypass, also
+    // whether the beat is installed. The iMMU forwards the
     // translated tag unchanged: ITLB misses are walked by the shared per-core
     // walker, whose PTE fetches ride the dcache port, so the icache stream
     // carries no MMU arbitration bit.
     localparam ICACHE_L1_WORD_SIZE  = (ICACHE_L0_LINES != 0) ? (ICACHE_LINE_SIZE / ICACHE_L0_BEATS) : ICACHE_WORD_SIZE;
     localparam ICACHE_L1_ADDR_WIDTH = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_L1_WORD_SIZE));
     localparam ICACHE_L0_TAG_WIDTH  = (ICACHE_L0_LINES != 0) ? (ICACHE_TAG_WIDTH + `CLOG2(ICACHE_L0_LINES)
-                                                                + `CLOG2(ICACHE_LINE_SIZE / ICACHE_WORD_SIZE) + 1) : ICACHE_TAG_WIDTH;
+                                                                + `CLOG2(ICACHE_LINE_SIZE / ICACHE_WORD_SIZE) + 1 + ICACHE_L0_MISS_BYPASS) : ICACHE_TAG_WIDTH;
     localparam ICACHE_ARB_SEL_BITS  = (ICACHE_NUM_REQS < `VX_CFG_FETCH_WIDTH) ? `CLOG2(`VX_CFG_FETCH_WIDTH) : 0;
     localparam ICACHE_L1_TAG_WIDTH  = (ICACHE_L0_TAG_WIDTH + ICACHE_ARB_SEL_BITS);
 
