@@ -117,7 +117,7 @@ module VX_cp_engine_top
   logic cmd_in_ready_w;
   assign cmd_in_ready = cmd_in_ready_w;
 
-  VX_cp_engine #(.QID(0)) u_engine (
+  VX_cp_engine u_engine (
     .clk           (clk),
     .reset         (reset),
     .prio_in       (state_prio),

@@ -19,7 +19,6 @@
 
 module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
-    parameter WORKER_ID = 0,
     parameter GMEM_TAG_WIDTH = SOCKET_MEM_TAG_WIDTH
 ) (
     input wire clk,
@@ -32,7 +31,6 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     VX_mem_bus_if.master smem_bus_if
 );
     `UNUSED_SPARAM (INSTANCE_ID)
-    `UNUSED_SPARAM (WORKER_ID)
 
     localparam GMEM_BYTES      = `VX_CFG_L1_LINE_SIZE;
     localparam GMEM_DATAW      = GMEM_BYTES * 8;

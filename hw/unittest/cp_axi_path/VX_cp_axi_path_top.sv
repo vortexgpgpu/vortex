@@ -198,7 +198,7 @@ module VX_cp_axi_path_top
   cmd_t cmd_typed;
   assign cmd_out_packed = cmd_typed;
 
-  VX_cp_fetch #(.QID(0)) u_fetch (
+  VX_cp_fetch u_fetch (
     .clk           (clk),
     .reset         (reset),
     .state_in      (state_typed),

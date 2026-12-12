@@ -163,7 +163,6 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     for (genvar i = 0; i < `VX_CFG_NUM_DXA_CORES; ++i) begin : g_workers
         VX_dxa_worker #(
             .INSTANCE_ID(`SFORMATF(("%s-worker%0d", INSTANCE_ID, i))),
-            .WORKER_ID  (i),
             .GMEM_TAG_WIDTH (WORKER_GMEM_TAG_WIDTH)
         ) worker (
             .clk            (clk),

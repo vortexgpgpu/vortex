@@ -21,8 +21,7 @@ module VX_uop_sequencer import
     VX_rtu_pkg::*,
 `endif
     VX_gpu_pkg::*; #(
-    parameter `STRING INSTANCE_ID = "",
-    parameter WARP_ID = 0
+    parameter `STRING INSTANCE_ID = ""
 ) (
     input clk,
     input reset,
@@ -30,7 +29,6 @@ module VX_uop_sequencer import
     VX_ibuffer_if.slave  input_if,
     VX_ibuffer_if.master output_if
 );
-    `UNUSED_PARAM (WARP_ID)
     `UNUSED_SPARAM (INSTANCE_ID)
 
     localparam UOP_SEL_W = `LOG2UP(UOP_MAX);
@@ -228,7 +226,7 @@ module VX_uop_sequencer import
 `ifdef DBG_TRACE_PIPELINE
     always @(posedge clk) begin
         if (output_if.valid && output_if.ready && uop_active) begin
-            `TRACE(1, ("%t: %s decode: wid=%0d, cta_id=%0d, PC=0x%0h, ex=", $time, INSTANCE_ID, WARP_ID, output_if.data.cta_id, to_fullPC(output_if.data.PC)))
+            `TRACE(1, ("%t: %s decode: wid=%0d, cta_id=%0d, PC=0x%0h, ex=", $time, INSTANCE_ID, output_if.data.wid, output_if.data.cta_id, to_fullPC(output_if.data.PC)))
             VX_trace_pkg::trace_ex_type(1, output_if.data.ex_type);
             `TRACE(1, (", op="))
             VX_trace_pkg::trace_ex_op(1, output_if.data.ex_type, output_if.data.op_type, output_if.data.op_args);

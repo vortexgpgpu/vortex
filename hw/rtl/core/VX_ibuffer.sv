@@ -76,8 +76,7 @@ module VX_ibuffer import VX_gpu_pkg::*; #(
         assign decode_if.ibuf_pop[w] = ibuffer_tmp_if.valid && ibuffer_tmp_if.ready;
         if (UOP_MAX > 0) begin : g_uop
             VX_uop_sequencer #(
-                .INSTANCE_ID (`SFORMATF(("%s-uop", INSTANCE_ID))),
-                .WARP_ID  (w)
+                .INSTANCE_ID (`SFORMATF(("%s-uop", INSTANCE_ID)))
             ) uop_sequencer (
                 .clk       (clk),
                 .reset     (reset),

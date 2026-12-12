@@ -32,9 +32,7 @@
 
 module VX_cp_engine
   import VX_cp_pkg::*;
-#(
-  parameter int QID = 0
-)(
+(
   input  wire clk,
   input  wire reset,
 
@@ -281,7 +279,6 @@ module VX_cp_engine
   // regfile. seqnum_r is a register, so this path is genuinely acyclic.
   assign seqnum_out = seqnum_r;
 
-  `UNUSED_VAR (QID)
   `UNUSED_VAR (no_resource)
 
 endmodule : VX_cp_engine

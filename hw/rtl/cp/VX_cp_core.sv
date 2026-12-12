@@ -220,7 +220,7 @@ module VX_cp_core
   // ----- N CPEs (fetch + engine) -----
   generate
     for (genvar q = 0; q < NUM_QUEUES; ++q) begin : g_cpe
-      VX_cp_fetch #(.QID(q)) u_fetch (
+      VX_cp_fetch u_fetch (
         .clk           (clk),
         .reset         (reset),
         .state_in      (q_state[q]),
@@ -234,7 +234,7 @@ module VX_cp_core
         .axi_m         (fetch_axi[q])
       );
 
-      VX_cp_engine #(.QID(q)) u_engine (
+      VX_cp_engine u_engine (
         .clk           (clk),
         .reset         (reset),
         .prio_in       (q_state[q].prio),
