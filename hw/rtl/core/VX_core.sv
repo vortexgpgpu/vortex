@@ -148,11 +148,14 @@ import VX_tcu_pkg::*;
     VX_dcr_csr_if dcr_csr_if();
 
     // One DCR flush request invalidates both L1s: a kernel re-loaded at the same
-    // address must not execute stale icache lines.
+    // address must not execute stale icache lines. With ICACHE_LAUNCH_KEEP the
+    // flush leaves the icache valid when the write asks for it, which the
+    // runtime does only when no code can have changed since its last flush.
     VX_dcr_flush_if dcr_flush_if();
     VX_dcr_flush_if dcr_flush_dcache_if();
     VX_dcr_flush_if dcr_flush_icache_if();
     fence_op_t dcr_flush_op;
+    wire dcr_flush_keep_icache;
 
     // the in-core global-store path is empty
     wire mem_unit_empty = (& lsu_store_empty);
@@ -217,14 +220,15 @@ import VX_tcu_pkg::*;
     end
     // Only the dcache flush walks the shared levels (the icache does not
     // forward its flush), so the icache flushes alongside it.
-    assign dcr_flush_icache_if.req = dcr_flush_if.req;
+    assign dcr_flush_icache_if.req = dcr_flush_if.req && ~dcr_flush_keep_icache;
+    wire icache_flush_done = dcr_flush_icache_if.done || dcr_flush_keep_icache;
     // Each flush holds done until its req drops, so the dones AND into the combined
     // completion (with the cluster graphics caches when present).
 `ifdef EXT_GFX_ANY_ENABLE
     assign cluster_flush_if.req  = dcr_flush_if.req;
-    assign dcr_flush_if.done = dcr_flush_dcache_if.done & dcr_flush_icache_if.done & cluster_flush_if.done;
+    assign dcr_flush_if.done = dcr_flush_dcache_if.done & icache_flush_done & cluster_flush_if.done;
 `else
-    assign dcr_flush_if.done = dcr_flush_dcache_if.done & dcr_flush_icache_if.done;
+    assign dcr_flush_if.done = dcr_flush_dcache_if.done & icache_flush_done;
 `endif
 
     VX_dcr_data #(
@@ -236,7 +240,8 @@ import VX_tcu_pkg::*;
         .dcr_bus_if (dcr_bus_if),
         .dcr_csr_if (dcr_csr_if),
         .dcr_flush_if(dcr_flush_if),
-        .flush_op   (dcr_flush_op)
+        .flush_op   (dcr_flush_op),
+        .flush_keep_icache (dcr_flush_keep_icache)
     );
 
     wire sched_busy;

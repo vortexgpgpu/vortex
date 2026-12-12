@@ -234,6 +234,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_ICACHE_MREQ_SIZE` | `0` | mem-request queue depth override; 0 = bank-derived minimum, raise to add slots |
 | `VX_CFG_ICACHE_CRSQ_SIZE` | `0` | Instruction cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two. |
 | `VX_CFG_ICACHE_MEM_PORTS` | `1` | Instruction cache: memory-side ports in the SimX model; the RTL icache always has one. |
+| `VX_CFG_ICACHE_LAUNCH_KEEP` | `0` | Instruction cache: a kernel-boundary cache flush leaves the instruction caches (and fetch L0s) valid when no code can have changed since their last invalidation (no transfer into device memory, no remap, no imported page), as a launch without INVALIDATE_INSTRUCTION_CACHE; 0 = every flush invalidates them. |
 | `VX_CFG_ICACHE_L0_ENABLE` | `true` | Fetch L0: each fetch slice keeps icache lines, filled in 8-byte beats, and answers a fetch that hits there the cycle after fetch sends it. A warp fetches again only after its instruction is decoded, so with few warps per slice the icache's round trip bounds issue. The slices' L0s share one icache port. |
 | `VX_CFG_ICACHE_L0_LINES` | `32` | Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4. |
 | `VX_CFG_ICACHE_NUM_BANKS` | `1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))` | banks behind the fetch-slice request ports; with the fetch L0 the slices share one port, which a bank serves |
