@@ -353,7 +353,8 @@ the ready a block sees comes from a register.
 
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows on the first port: a DMA request seen in one cycle stops the
-passes and gets the banks the next.
+passes and gets the banks the next. With the fill port (below) the DXA writes
+take a write port of their own.
 
 **Wavefronts** (`VX_CFG_LMEM_WAVEFRONT_ENABLE`, off by default). An LSU block
 sends `NUM_LSU_LANES` lanes a cycle, so on a 32-thread warp with 8 LSU lanes
@@ -393,6 +394,43 @@ one-packet request takes the same passes. The knob takes effect only where it
 can help: more than one LSU block, `NUM_LSU_LANES` below `NUM_THREADS`, and a
 bank row of at least two packets' words (`LMEM_NUM_BANKS ≥ 2 ×
 NUM_LSU_LANES`); otherwise the RTL and SimX are the default ones.
+
+**Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default). A store
+takes its bank alone, so at XLEN 64 two FP32 lanes writing the two halves of
+one 8-byte bank word take one pass each. NVIDIA's 32 × 4-byte banks (H100
+microbenchmark: conflicts count per 4-byte bank) write them in one wavefront.
+With the knob, a plain store's pass also serves every pending lane writing the
+winner's word whose 4-byte units no lower pending lane of that word writes;
+each unit of the bank word takes its data and byte enables from its one served
+lane, through a per-unit one-hot mux that replaces the winner's data mux.
+Lanes writing one unit still land in lane order, and atomics never merge. The
+engine adds one lane × lane unit-overlap matrix beside its same-word matrix.
+Two lanes writing units of different rows of one bank still conflict, where
+4-byte banks would not; this is the remaining gap to the part. At XLEN 32 a
+bank word is one unit and the knob changes nothing.
+
+**Fill port** (`VX_CFG_LMEM_FILL_PORT_ENABLE`, off by default, needs the DXA).
+DXA row writes take the banks on the shared side above, so a tensor-memory
+fill stalls LSU passes and TCU operand reads. An H100 microbenchmark (TMA
+fills beside `wgmma` operand reads) shows TMA writes reaching shared memory
+beside the 128 B/clk read port, at 163 B/clk read + write together. With the
+knob each bank's SRAM is a 1-write + 1-read RAM (`VX_dp_ram`):
+
+1. DXA row writes go on the write port as they come, one row a cycle, unless a
+   pass store or an atomic's write-back has the write side that cycle (a store
+   pass issued the cycle before, an atomic's stall cycles, and the cycle after
+   them).
+2. They never set the DMA slot, so passes and the TCU's row reads keep the read
+   side, row reads first as before.
+3. Pass stores and atomic write-backs take the write port as before; a fill
+   write and a bank write never meet (an assertion checks it).
+
+One row a cycle is at most 128 B/clk; the DXA writes 64-byte half rows today,
+so the fill rate is at most 64 B/clk. The H100 landed 38–42 B/clk of TMA
+fill beside full-rate `wgmma` reads (59 B/clk with TMA alone, one CTA), with
+`wgmma` losing at most 2%; NVIDIA's sgemm at 1 SM implies about 74 B/clk.
+LSU stores, by contrast, share the H100's read port (STS got 3 B/clk beside
+`wgmma` at N = 64), which is why pass stores keep the shared side here.
 
 ### 5.3 Global path
 

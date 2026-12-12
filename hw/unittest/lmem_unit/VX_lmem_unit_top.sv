@@ -34,6 +34,8 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     parameter DMA_TAG_WIDTH  = LMEM_DMA_RD_TAG_W,
     // wavefronts: a block's request is a pair of packets
     parameter WF_ENABLE      = LMEM_WAVEFRONT,
+    parameter STORE_MERGE    = `VX_CFG_LMEM_STORE_MERGE_ENABLED,
+    parameter FILL_PORT      = `VX_CFG_LMEM_FILL_PORT_ENABLED,
     parameter REQ_LANES      = (WF_ENABLE + 1) * NUM_LANES,
     parameter REQ_TAG_WIDTH  = (WF_ENABLE + 1) * TAG_WIDTH
 ) (
@@ -190,7 +192,9 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
         .DMA_RD_ENABLE (1),
         .DMA_TAG_WIDTH (DMA_TAG_WIDTH),
         .AMO_ENABLE  (`VX_CFG_EXT_A_ENABLED),
-        .WF_ENABLE   (WF_ENABLE)
+        .WF_ENABLE   (WF_ENABLE),
+        .STORE_MERGE (STORE_MERGE),
+        .FILL_PORT   (FILL_PORT)
     ) lmem_unit (
         .clk        (clk),
         .reset      (reset),

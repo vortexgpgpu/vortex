@@ -25,6 +25,10 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
     parameter DMA_ENABLE      = 0,
     // Synthesize atomic-op + LR/SC logic
     parameter AMO_ENABLE      = 0,
+    // Fill port: a second, write-only SRAM port for DMA row writes; the SRAM
+    // is then one write port and one read port. It follows
+    // VX_CFG_LMEM_FILL_PORT_ENABLE, which picks the SRAM.
+    parameter FILL_PORT       = 0,
     // the engine's per-lane payload and common attributes
     parameter PAYLOAD_WIDTH   = 1,
     parameter ATTR_WIDTH      = 1,
@@ -42,6 +46,13 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
     input wire [BANK_ADDR_WIDTH-1:0] dma_addr,
     input wire [WORD_WIDTH-1:0]      dma_wdata,
     input wire [WORD_SIZE-1:0]       dma_byteen,
+
+    // fill port: a DMA row write, its row slice of this bank; the unit never
+    // gives it in a cycle a pass store or an atomic write-back reaches the bank
+    input wire                       fill_wr,
+    input wire [BANK_ADDR_WIDTH-1:0] fill_addr,
+    input wire [WORD_WIDTH-1:0]      fill_wdata,
+    input wire [WORD_SIZE-1:0]       fill_byteen,
 
     // the engine's pass
     input wire                       a_valid,
@@ -351,6 +362,41 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
     wire sram_read  = dma_read || (lsu_active && ~a_rw);
     wire sram_write = dma_wr_b || amo_wb_store || (lsu_active && a_rw);
 
+`ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+    // Fill port: one write port, taken by a fill write or else a pass store or
+    // an atomic write-back, and one read port, for pass reads and DMA row
+    // reads. The SRAM is chosen by the define, not a generate block, so the
+    // knob-off bank keeps its instance path.
+    `STATIC_ASSERT(FILL_PORT != 0, ("a fill-port bank needs FILL_PORT"))
+    wire fill_wr_b = fill_wr && (| fill_byteen);
+    wire [BANK_ADDR_WIDTH-1:0] fill_waddr = fill_wr ? fill_addr   : (amo_wb_store ? amo_wb_addr   : a_addr);
+    wire [WORD_WIDTH-1:0]      fill_wdata_m = fill_wr ? fill_wdata : (amo_wb_store ? amo_wb_data   : req_data);
+    wire [WORD_SIZE-1:0]       fill_wren  = fill_wr ? fill_byteen : (amo_wb_store ? amo_wb_byteen : req_byteen);
+    wire [BANK_ADDR_WIDTH-1:0] fill_raddr = dma_read ? dma_addr : a_addr;
+    `RUNTIME_ASSERT(~(fill_wr && (amo_wb_store || (lsu_active && a_rw))), ("%t: *** fill write meets a bank write", $time))
+    `UNUSED_VAR ({dma_wr_b, dma_wdata, dma_byteen, dma_rw, sram_read, sram_write, bank_sram_addr, bank_sram_wdata, bank_sram_wren})
+
+    VX_dp_ram #(
+        .DATAW    (WORD_WIDTH),
+        .SIZE     (SIZE),
+        .WRENW    (WORD_SIZE),
+        .OUT_REG  (1),
+        .RDW_MODE ("R")
+    ) lmem_store (
+        .clk   (clk),
+        .reset (reset),
+        .read  (dma_read || (lsu_active && ~a_rw)),
+        .write (fill_wr_b || amo_wb_store || (lsu_active && a_rw)),
+        .wren  (fill_wren),
+        .waddr (fill_waddr),
+        .wdata (fill_wdata_m),
+        .raddr (fill_raddr),
+        .rdata (sram_rdata_a)
+    );
+`else
+    `STATIC_ASSERT(FILL_PORT == 0, ("FILL_PORT needs VX_CFG_LMEM_FILL_PORT_ENABLE"))
+    `UNUSED_VAR ({fill_wr, fill_addr, fill_wdata, fill_byteen})
+
     VX_sp_ram #(
         .DATAW    (WORD_WIDTH),
         .SIZE     (SIZE),
@@ -367,6 +413,7 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
         .wdata (bank_sram_wdata),
         .rdata (sram_rdata_a)
     );
+`endif
 
     // A store-conditional returns its outcome, not the word it read: zero
     // for success, one for failure, positioned in the addressed lane for

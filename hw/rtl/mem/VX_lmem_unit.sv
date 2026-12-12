@@ -35,6 +35,13 @@
 // written to both banks a cycle later than a word atomic's, so nothing reaches
 // the banks in the three cycles after a wide atomic's pass.
 //
+// With a fill port (FILL_PORT), each bank's SRAM has a write port and a read
+// port. DMA row writes go on the write port as they come, one row a cycle,
+// except in a cycle a pass store or an atomic write-back reaches the banks;
+// they never keep passes or DMA row reads off the banks. Passes and DMA row
+// reads share the read side as above (row reads first). Stores of passes and
+// atomic write-backs take the write port as before.
+//
 // With wavefronts (WF_ENABLE), a block's request may be two LSU packets that
 // its gather stage joined (VX_lmem_gather): a plain read or store of twice the
 // lanes and two tags, which the engine serves like any request, so the two
@@ -71,7 +78,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     // Wavefronts: the LSU blocks' requests have 2 * NUM_LANES lanes and two
     // tags, a pair of packets'
-    parameter WF_ENABLE     = 0
+    parameter WF_ENABLE     = 0,
+    // Store merging: a plain store's lanes writing different 4-byte units of
+    // one bank word share its bank access
+    parameter STORE_MERGE   = 0,
+    // Fill port: DMA row writes take a write port of their own
+    parameter FILL_PORT     = 0
 ) (
     input wire clk,
     input wire reset,
@@ -269,6 +281,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .INSTANCE_ID    (`SFORMATF(("%s-engine0", INSTANCE_ID))),
         .NUM_LANES      (REQ_LANES),
         .PKT_LANES      (WF_ENABLE ? NUM_LANES : 0),
+        .STORE_MERGE    (STORE_MERGE),
         .NUM_BANKS      (NUM_BANKS),
         .WORD_SIZE      (WORD_SIZE),
         .ADDR_WIDTH     (ADDR_WIDTH),
@@ -497,7 +510,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [BANK_ADDR_WIDTH-1:0] dma_rd_addr;
     wire [DMA_TAG_WIDTH-1:0]   dma_rd_tag;
 
-    wire dma_wr_valid = DMA_WR_ENABLE && dma_wr_if.req_valid;
+    // with a fill port, row writes take no part in the read side's turns
+    wire dma_wr_valid = DMA_WR_ENABLE && (FILL_PORT == 0) && dma_wr_if.req_valid;
     wire dma_rd_valid = DMA_RD_ENABLE && dma_rd_if.req_valid;
     // A DMA request of either port keeps passes off the banks, so the next
     // cycle the banks are free for it.
@@ -516,6 +530,24 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     wire dma_rsp_buf_ready;
     wire dma_wr_can = dma_slot_r && dma_wr_valid;
+    // fill port: a row write goes unless a pass store or an atomic's
+    // read-modify-write window holds the banks' write side this cycle
+    wire fill_wr_fire;
+    if (FILL_PORT != 0) begin : g_fill
+        `STATIC_ASSERT(DMA_WR_ENABLE != 0, ("a fill port needs the DMA row-write port"))
+        reg amo_stall_q;
+        always @(posedge clk) begin
+            if (reset) begin
+                amo_stall_q <= 1'b0;
+            end else begin
+                amo_stall_q <= amo_stall;
+            end
+        end
+        wire wr_side_busy = ((| a_bank_valid) && a_bank_rw) || amo_stall || amo_stall_q;
+        assign fill_wr_fire = dma_wr_if.req_valid && ~wr_side_busy;
+    end else begin : g_no_fill
+        assign fill_wr_fire = 1'b0;
+    end
     wire dma_rd_can = dma_slot_r && dma_rd_req_valid && dma_rsp_buf_ready;
     wire dma_wr_grant;
     wire dma_rd_grant;
@@ -548,7 +580,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_wr_if.req_data.rw)
         `UNUSED_VAR (dma_wr_if.rsp_ready)
         `RUNTIME_ASSERT(~dma_wr_if.req_valid || dma_wr_if.req_data.rw, ("%t: *** %s DMA row-write port given a read", $time, INSTANCE_ID))
-        assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant;
+        if (FILL_PORT != 0) begin : g_fill_ready
+            assign dma_wr_if.req_ready = fill_wr_fire;
+            `UNUSED_VAR (dma_wr_grant)
+        end else begin : g_slot_ready
+            assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant;
+        end
         assign dma_wr_if.rsp_valid = 1'b0;
         assign dma_wr_if.rsp_data  = '0;
     end else begin : g_no_dma_wr
@@ -766,6 +803,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .WORD_SIZE     (WORD_SIZE),
             .DMA_ENABLE    (DMA_WR_ENABLE || DMA_RD_ENABLE),
             .AMO_ENABLE    (AMO_ENABLE),
+            .FILL_PORT     (FILL_PORT),
             .PAYLOAD_WIDTH (PAYLOAD_WIDTH),
             .ATTR_WIDTH    (ATTR_WIDTH)
         ) bank (
@@ -777,6 +815,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .dma_addr     (dma_wr_fire ? dma_wr_addr : dma_rd_addr),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
+            .fill_wr      (fill_wr_fire),
+            .fill_addr    (dma_wr_addr),
+            .fill_wdata   (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
+            .fill_byteen  (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .a_valid      (a_bank_valid[i]),
             .a_rw         (a_bank_rw),
             .a_amo        (a_bank_amo),
