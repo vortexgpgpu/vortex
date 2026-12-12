@@ -12,6 +12,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **NVIDIA twin GEMMs (`sgemm_simtq`, `sgemm2_tcu -DWM=`).** In-tree twins of CUTLASS's SIMT and tensor-op `MmaPipelined`
   for the Vortex-versus-NVIDIA SGEMM comparison. `sgemm2_tcu`'s fp32 error bound now scales with K, as the TCU truncates.
   See [testing.md](docs/testing.md#nvidia-twin-gemms).
+- **Fetch groups (`VX_CFG_ICACHE_L0_FETCH_GROUP`; 2 in the A100 and H100 profiles).** A fetch L0 hit returns an aligned
+  pair, and decode takes the warp's second instruction the next cycle. *Why:* −15.7% on 16-SM SIMT sgemm (a100, SimX,
+  local-memory wavefronts on). See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-groups).
 - **LNSF4 tensor format (`VX_CFG_TCU_LNSF4_ENABLE`, `VX_CFG_TCU_LNSF4_ANTILOG_BITS`).** NVFP4's E2M1 blocks with an LNS8
   (Q4.3 log2) scale and an antilog table. *Why:* the scale product becomes an add, −106 LUTs per FEDP against NVFP4 (Beacon).
   See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md) §4.3.

@@ -257,6 +257,21 @@ tests:
   app: sgemm
   args: -n64
   configs: -DVX_CFG_ICACHE_L0_DISABLE
+# Fetch groups of two: on one slice of two warps, a group's room in the warp's
+# instruction buffer and its end at a stalling word; on two slices with four
+# lines, groups answered by a miss's forwarded beat and the slice-local count.
+- id: parity-l0-fg2-sgemm-2w
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_NUM_WARPS=2 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
+- id: parity-l0-fg2-softmax-fw2
+  check: model_parity
+  via: blackbox
+  app: softmax
+  args: -n16
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
 # SGEMV: FPU + streaming matrix-vector.
 - id: parity-sgemv
   check: model_parity

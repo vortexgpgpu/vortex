@@ -54,6 +54,7 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     localparam BEAT_SIZE = LINE_SIZE / BEATS;
     localparam WPB    = BEAT_SIZE / WORD_SIZE;
     localparam WBW    = `CLOG2(WPB);
+    localparam WBW_W  = `UP(WBW);
     localparam BW     = `CLOG2(BEATS);
     localparam BW_W   = `UP(BW);
     localparam WSELW  = BW + WBW;
@@ -68,7 +69,7 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
 
     `STATIC_ASSERT ((LINES >= 4) && (LINES == (1 << NW)), ("invalid parameter: LINES=%0d", LINES))
     `STATIC_ASSERT ((BEATS >= 1) && (BEATS == (1 << BW)), ("invalid parameter: BEATS=%0d", BEATS))
-    `STATIC_ASSERT ((WPB >= 2) && (WPB == (1 << WBW)), ("invalid parameter: LINE_SIZE=%0d", LINE_SIZE))
+    `STATIC_ASSERT ((WPB >= 1) && (WPB == (1 << WBW)), ("invalid parameter: LINE_SIZE=%0d", LINE_SIZE))
     `STATIC_ASSERT (MEM_ADDR_WIDTH == (CORE_ADDR_WIDTH - WBW), ("invalid parameter"))
     `STATIC_ASSERT (MEM_TAG_WIDTH == (TAG_WIDTH + INFO_W), ("invalid parameter"))
 
@@ -154,6 +155,17 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     end
     wire [WPB-1:0][WORD_SIZE*8-1:0] rsp_words = mem_bus_if.rsp_data.data;
 
+    // the word within its beat, of the fetch and of the response; a beat of one
+    // word has none
+    wire [WBW_W-1:0] r_wofs, i_wofs;
+    if (WBW != 0) begin : g_wofs
+        assign r_wofs = r_wsel[WBW-1:0];
+        assign i_wofs = i_wsel[WBW-1:0];
+    end else begin : g_wofs1
+        assign r_wofs = '0;
+        assign i_wofs = '0;
+    end
+
     // The response stage: one registered entry, a hit's word from the data
     // RAM's registered read, a fill's from its own register. A fill goes first,
     // so the shared response port never waits on a hit; a beat that answers
@@ -161,7 +173,7 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     reg                   out_valid_r;
     reg [TAG_WIDTH-1:0]   out_tag_r;
     reg                   out_ram_r;
-    reg [WBW-1:0]         out_wofs_r;
+    reg [WBW_W-1:0]       out_wofs_r;
     reg [WORD_SIZE*8-1:0] out_word_r;
     wire out_free   = ~out_valid_r || core_bus_if.rsp_ready;
     wire beat_valid = mem_bus_if.rsp_valid && ~rsp_flush;
@@ -212,8 +224,8 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
         if (out_free) begin
             out_ram_r  <= ~fill_valid;
             out_tag_r  <= fill_valid ? {rsp_ctag, 1'b0} : r_tag;
-            out_wofs_r <= r_wsel[WBW-1:0];
-            out_word_r <= rsp_words[i_wsel[WBW-1:0]];
+            out_wofs_r <= r_wofs;
+            out_word_r <= rsp_words[i_wofs];
         end
     end
 
@@ -262,7 +274,8 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
         assign seq_busy   = seq_busy_r;
         assign breq_valid = seq_busy_r || miss_req;
         assign breq_addr  = seq_busy_r ? {seq_line, seq_beat} : r_addr[WBW +: MEM_ADDR_WIDTH];
-        assign breq_tag   = seq_busy_r ? {CTAG_W'(0), 1'b0, seq_idx, seq_beat, WBW'(0), 1'b0}
+        wire [WSELW-1:0] seq_wsel = WSELW'(seq_beat) << WBW;
+        assign breq_tag   = seq_busy_r ? {CTAG_W'(0), 1'b0, seq_idx, seq_wsel, 1'b0}
                                        : {r_tag[TAG_WIDTH-1:1], 1'b1, r_vidx, r_wsel, 1'b0};
     end else begin : g_no_seq
         assign seq_busy   = 1'b0;

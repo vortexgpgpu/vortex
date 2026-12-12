@@ -41,7 +41,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
     `UNUSED_VAR (reset)
 
     localparam WID_W = `LOG2UP(NUM_WARPS);
-    `STATIC_ASSERT (WID_W == ICACHE_TAG_ID_BITS, ("invalid parameter"))
+    `STATIC_ASSERT ((WID_W + ICACHE_TAG_WORD_BITS) == ICACHE_TAG_ID_BITS, ("invalid parameter"))
 
     wire [WID_W-1:0] sched_wid = schedule_if.data.wid[WID_W-1:0];
     if (NW_WIDTH > WID_W) begin : g_sched_wid_unused
@@ -69,7 +69,9 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
     assign req_tag = sched_wid;
 
+`ifdef VX_CFG_EXT_C_ENABLE
     assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
+`endif
 
     VX_dp_ram #(
         .DATAW (PC_BITS + `VX_CFG_NUM_THREADS + NCTA_WIDTH),
@@ -201,19 +203,41 @@ module VX_fetch import VX_gpu_pkg::*; #(
     // Direct path (no RVC): scheduler PC → icache request → fetch_if.
     // ------------------------------------------------------------------------
 
+    // the icache word is the aligned fetch group around the PC; decode selects
+    // the PC's instruction from it
     assign icache_req_valid = schedule_if.valid;
-    assign icache_req_addr  = schedule_if.data.PC[2-(`VX_CFG_XLEN-PC_BITS) +: ICACHE_ADDR_WIDTH];
+    assign icache_req_addr  = schedule_if.data.PC[`CLOG2(ICACHE_WORD_SIZE)-(`VX_CFG_XLEN-PC_BITS) +: ICACHE_ADDR_WIDTH];
     assign icache_req_wid   = sched_wid;
     assign icache_req_uuid  = schedule_if.data.uuid;
-    assign icache_req_tag   = {icache_req_uuid, icache_req_wid};
     assign schedule_if.ibuf_pop = fetch_if.ibuf_pop;
     assign schedule_if.ready = icache_req_ready;
+
+    wire [PC_BITS-1:0] fetch_PC;
+    if (ICACHE_TAG_WORD_BITS != 0) begin : g_tag_word
+        // The fetched instruction's word in its group rides in the request tag,
+        // so decode selects it with a bit the L0 registers, not one read out of
+        // tag_store after the response.
+        localparam WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
+        wire [ICACHE_TAG_WORD_BITS-1:0] rsp_word;
+        assign icache_req_tag = {icache_req_uuid, schedule_if.data.PC[WORD_LSB +: ICACHE_TAG_WORD_BITS], icache_req_wid};
+        assign {rsp_uuid, rsp_word, rsp_tag} = icache_bus_if.rsp_data.tag;
+        if (WORD_LSB != 0) begin : g_lo
+            assign fetch_PC = {rsp_PC[PC_BITS-1:WORD_LSB+ICACHE_TAG_WORD_BITS], rsp_word, rsp_PC[WORD_LSB-1:0]};
+        end else begin : g_lo0
+            assign fetch_PC = {rsp_PC[PC_BITS-1:ICACHE_TAG_WORD_BITS], rsp_word};
+        end
+        `UNUSED_VAR (rsp_PC[WORD_LSB +: ICACHE_TAG_WORD_BITS])
+    end else begin : g_no_tag_word
+        assign icache_req_tag = {icache_req_uuid, icache_req_wid};
+        assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
+        assign fetch_PC = rsp_PC;
+    end
 
     assign fetch_if.valid       = icache_bus_if.rsp_valid;
     assign fetch_if.data.tmask  = rsp_tmask;
     assign fetch_if.data.wid    = NW_WIDTH'(rsp_tag);
     assign fetch_if.data.cta_id = rsp_cta_id;
-    assign fetch_if.data.PC     = rsp_PC;
+    assign fetch_if.data.PC     = fetch_PC;
     assign fetch_if.data.instr  = icache_bus_if.rsp_data.data;
     assign fetch_if.data.uuid   = rsp_uuid;
     assign icache_bus_if.rsp_ready = fetch_if.ready;

@@ -1871,13 +1871,18 @@ package VX_gpu_pkg;
 
     //////////////////////////// Pipeline Data Types //////////////////////////
 
+    // Instruction words a fetch L0 hit returns: the aligned group decode takes
+    // the warp's following instructions from
+    localparam FETCH_GROUP = `VX_CFG_ICACHE_L0_FETCH_GROUP;
+    localparam IBUF_SIZE_W = `CLOG2(`VX_CFG_IBUF_SIZE + 1);
+
     typedef struct packed {
         logic [UUID_WIDTH-1:0]  uuid;
         logic [NW_WIDTH-1:0]    wid;
         logic [NCTA_WIDTH-1:0]  cta_id;
         logic [`VX_CFG_NUM_THREADS-1:0] tmask;
         logic [PC_BITS-1:0]     PC;
-        logic [31:0]            instr;
+        logic [FETCH_GROUP*32-1:0] instr;
     `ifdef VX_CFG_EXT_C_ENABLE
         logic                   is_rvc;
     `endif
@@ -2340,8 +2345,9 @@ package VX_gpu_pkg;
 
     ////////////////////////// Icache Parameters //////////////////////////////
 
-    // The fetch side: VX_fetch's word, in bytes, and its word address
-    localparam ICACHE_WORD_SIZE	    = 4;
+    // The fetch side: VX_fetch's word, in bytes, and its word address; with a
+    // fetch group, the aligned group of instructions around the PC
+    localparam ICACHE_WORD_SIZE  = 4 * FETCH_GROUP;
     localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
     // Block size in bytes
@@ -2359,8 +2365,11 @@ package VX_gpu_pkg;
     localparam ICACHE_NUM_REQS  = (ICACHE_L0_LINES != 0) ? 1 : `VX_CFG_FETCH_WIDTH;
     localparam ICACHE_NUM_BANKS = `VX_CFG_ICACHE_NUM_BANKS;
 
-    // Core request tag Id bits: the warp id local to the requesting frontend slice
-    localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
+    // Core request tag Id bits: the warp id local to the requesting frontend slice,
+    // and with a fetch group the fetched instruction's word in the group, which
+    // comes back registered with the response
+    localparam ICACHE_TAG_WORD_BITS = `CLOG2(FETCH_GROUP);
+    localparam ICACHE_TAG_ID_BITS   = FETCH_WFS_W + ICACHE_TAG_WORD_BITS;
 
     // Core request tag bits as VX_fetch writes them (UUID + warp id).
     localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_TAG_ID_BITS);
@@ -2375,6 +2384,12 @@ package VX_gpu_pkg;
     // build with VX_CFG_ICACHE_L0_DISABLE.
     localparam ICACHE_L0_BEATS      = `MAX(ICACHE_LINE_SIZE / 8, 1);
     `PACKAGE_ASSERT((ICACHE_L0_LINES == 0) || (ICACHE_LINE_SIZE >= 16))
+    // A fetch group is read from one row of the L0's data RAM, a beat: 1 or 2
+    // instructions, with the L0, without the C extension.
+    `PACKAGE_ASSERT((FETCH_GROUP == 1) || ((FETCH_GROUP == 2) && (ICACHE_L0_LINES != 0)))
+`ifdef VX_CFG_EXT_C_ENABLE
+    `PACKAGE_ASSERT(FETCH_GROUP == 1)
+`endif
 
     // The L1 side, where it differs from the fetch side: with the L0, the L1
     // word is a fill beat, and the tag carries the L0's set and way, the
