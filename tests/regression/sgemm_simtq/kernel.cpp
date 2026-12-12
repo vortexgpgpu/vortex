@@ -2,6 +2,9 @@
 #include <vx_intrinsics.h>
 #include "common.h"
 #if GEN
+#if __riscv_xlen != 64
+#error "GEN: the generated main loop takes its parameters as 64-bit register operands (XLEN 64)"
+#endif
 #include "sgemm_simt_gen.h"
 #endif
 

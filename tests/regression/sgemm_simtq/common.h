@@ -48,6 +48,12 @@
 #define EPI 1
 #endif
 
+// OCC (host only): > 0 sets the resident CTAs per SM to exactly OCC by raising
+// the CTA's local-memory request (main.cpp), with no hardware change
+#ifndef OCC
+#define OCC 0
+#endif
+
 // GEN: the main loop is generated (gen_mainloop.py), hand-allocated registers
 #ifndef GEN
 #define GEN 0

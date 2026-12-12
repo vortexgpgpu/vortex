@@ -86,9 +86,9 @@ int main(int argc, char* argv[]) {
     return -1;
   }
   uint32_t M = xm, N = xn, K = xk;
-  if ((M % BM) != 0 || (N % BN) != 0 || (K % (2 * BK)) != 0 || K < 2 * BK) {
-    std::cout << "Error: M, N, K must be multiples of the CTA tile " << BM << "x" << BN << "x" << BK
-              << " and K at least two K tiles" << std::endl;
+  if ((M % BM) != 0 || (N % BN) != 0 || (K % (2 * BK)) != 0 || K == 0) {
+    std::cout << "Error: M, N must be multiples of the CTA tile " << BM << "x" << BN << " and K of two K tiles ("
+              << 2 * BK << ")" << std::endl;
     return -1;
   }
 
@@ -98,6 +98,28 @@ int main(int argc, char* argv[]) {
   std::cout << "CTA " << BM << "x" << BN << "x" << BK << ", warp " << WTM << "x" << WTN << " (lanes " << LM << "x"
             << LN << " ilv " << ILV << "), thread " << IM * 4 << "x" << IN * 4 << ", warps/CTA " << warps
             << ", grid " << N / BN << "x" << M / BM << ", smem " << smem_size << " B" << std::endl;
+
+  // OCC > 0: the CTA's local-memory request is raised to floor(LMEM / OCC), 1 KB aligned, so that the
+  // dispatcher's slot count (LMEM / request) and with it the resident CTAs per SM is exactly OCC.
+  uint32_t lmem_req = smem_size;
+#if OCC > 0
+  {
+    uint64_t lmem_cap;
+    RT_CHECK(vx_device_query(device, VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap));
+    lmem_req = std::max(smem_size, uint32_t(lmem_cap / OCC) & ~1023u);
+    uint32_t lmem_slots = uint32_t(lmem_cap / lmem_req);
+    uint32_t warp_slots = uint32_t(num_warps / warps);
+    uint32_t resident = std::min(lmem_slots, warp_slots);
+    std::cout << "OCC " << OCC << ": lmem request " << lmem_req << " of " << lmem_cap << " B -> resident CTAs/SM "
+              << resident << " (lmem slots " << lmem_slots << ", warp slots " << warp_slots << "), resident warps "
+              << resident * warps << std::endl;
+    if (resident != uint32_t(OCC)) {
+      std::cout << "Error: OCC=" << OCC << " gives " << resident << " resident CTAs" << std::endl;
+      cleanup();
+      return -1;
+    }
+  }
+#endif
 
   kernel_arg.M = M;
   kernel_arg.N = N;
@@ -134,7 +156,7 @@ int main(int argc, char* argv[]) {
     li.grid_dim[1]  = M / BM;
     li.block_dim[0] = warps * 32;
     li.block_dim[1] = 1;
-    li.lmem_size    = smem_size;
+    li.lmem_size    = lmem_req;
     RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &launch_ev));
   }
   RT_CHECK(vx_enqueue_read(queue, h_C.data(), C_buffer, 0, h_C.size() * 4, 1, &launch_ev, &read_ev));
