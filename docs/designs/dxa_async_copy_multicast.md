@@ -34,7 +34,9 @@ when the copy lands. Operations:
   beat, producing the K-major SMEM layout the tensor core (WGMMA)
   consumes directly — the primary DXA↔TCU tie-in (see `tensor_core_wgmma_engine.md`).
 
-There is no software→global path; DXA is GMEM-read / LMEM-write only.
+By default DXA is GMEM-read / LMEM-write only. The tensor store (shared to
+global, `VX_CFG_EXT_DXA_S2G_ENABLE`, off by default and in every profile) is
+§8.
 
 ---
 
@@ -273,3 +275,52 @@ allocator/inflight-FIFO (replaced by the 4-active-stage direct-drain
 pipeline with `slot_table` credit model); the `VX_cta_table_if.sv`
 per-slot LMEM-base table (replaced by Path-A stride arithmetic); and the
 `_mw`/`_mc` test naming (actual tests use `_mcast`, plus `dxa_kmajor_check`).
+
+---
+
+## 8. Tensor store (S2G) and memory ordering
+
+Status: built in RTL and SimX behind `VX_CFG_EXT_DXA_S2G_ENABLE`, default
+off, on hold (no profile turns it on). This section replaces the S0
+ordering specification (DXA store plan): it states what the landed code
+enforces and what is left to software.
+
+**Operation.** funct3 1 of the DXA opcode, with a load's operands
+(`vx_dxa_store_{1..5}d_wg`, `cp.async.bulk.tensor.Nd.global.shared::cta`).
+The worker's address generator walks the source tile row-major, one global
+line per beat; [`VX_dxa_s2g`](../../hw/rtl/dxa/VX_dxa_s2g.sv) reads each
+LMEM row on the worker's LMEM port (row reads on the row-write port,
+`VX_lmem_unit` `DMA_WR_READS`, answered on the row-read response path),
+takes each line's chunks through the descriptor's swizzle and writes one
+masked line on the worker's GMEM port. Columns past the tensor's dim 0 are
+not written. A tile row's source and global addresses must agree modulo
+`VX_CFG_L1_LINE_SIZE`. SimX models the same row and line queues
+(`DxaCore` `tick_s2g`).
+
+**Completion.** One transaction event on the store's barrier once the
+whole source tile has been read (read completion,
+`cp.async.bulk.wait_group.read`); the global writes are posted.
+`vortex::dxa_store_groups<G>` gives commit / `wait_read<N>` groups for the
+issuing warp. There is no write-completion wait.
+
+| Rule | Ordering | Guarantee | Enforced by |
+|---|---|---|---|
+| O1 | generic LMEM stores → S2G source read | Read by the store when every writer passed a barrier and the issuing thread then calls `vx_dxa_fence_smem()` (a load whose result the store's address depends on; local memory retires in order), as `fence.proxy.async.shared::cta` | Software. No hardware drain or address compare is built. |
+| O2 | DXA op ↔ DXA op | No ordering, even from one warp; overlapping ranges without a synchronization between them are undefined | Specification |
+| O3 | S2G destination → later reads in the same kernel | Not guaranteed (posted writes; a fence does not wait for them) | Specification |
+| O4 | G2S destination → generic LMEM reads | Visible after the barrier phase that counted the load's transaction | Hardware (completion rides the last LMEM write) |
+| O5 | kernel completion | A kernel is not complete while a store owes memory writes | Hardware: `dxa_busy` in the socket `busy` (`VX_socket`); SimX `DxaCore::busy()` in `Socket` |
+| C1 | generic stores → S2G destination, write-back dcache (`VX_CFG_DCACHE_WRITEBACK`) | Dirty L1 lines could overwrite the store's data; the issuing core runs `vx_fence()` before a store to a destination it wrote through the LSU | Software |
+| L1 | source lifetime | A CTA waits for read completion of all its stores before it exits (its LMEM slot goes to the next CTA) | Software |
+| L2 | multicast destinations | Receivers arm `expect_tx` before the issue; a CTA does not exit while a peer may write its LMEM | Software (the multicast helpers' group barrier) |
+
+**Coverage.** `dxa:dxa_s2g_bench-1` (a group of stores from a swizzled
+tile, clipped columns, loads issued between them on the same worker and
+port), `dxa:sgemm_tcu_wg_pp-s2g` (the ping-pong GEMM's store epilogue) and
+`dxa:model_parity-dxa-s2g`.
+
+**Before the knob can default on** (not built): the SimX ordering checker
+(`VORTEX_DXA_CHECK`: overlapping in-flight DXA ranges, reads of an S2G
+destination in the same kernel, a CTA slot retiring with store reads or a
+multicast in flight), one directed test per rule above (`dxa_order_*`),
+and a write-completion wait, which would lift O3.
