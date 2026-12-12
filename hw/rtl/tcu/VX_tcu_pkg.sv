@@ -548,6 +548,8 @@ package VX_tcu_pkg;
 `ifdef VX_CFG_TCU_STREAM_ENABLE
         logic                       is_async;   // an async WGMMA uop
         logic                       commit;     // of a WGMMA that closes its group
+        logic                       sa_ok;      // tcu_stream_ok(desc_a), formed before its select
+        logic                       sb_ok;      // tcu_stream_ok(desc_b), likewise
 `endif
     } tcu_tbuf_req_t;
 
