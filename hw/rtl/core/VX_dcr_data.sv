@@ -29,7 +29,8 @@ module VX_dcr_data import VX_gpu_pkg::*; #(
 
     // DCR-triggered cache flush
     VX_dcr_flush_if.master  dcr_flush_if,
-    output fence_op_t       flush_op
+    output fence_op_t       flush_op,
+    output wire             flush_keep_icache
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -123,6 +124,21 @@ module VX_dcr_data import VX_gpu_pkg::*; #(
     // fence operation sets only its scope.
     assign dcr_flush_if.req = flush_pending_r;
     assign flush_op         = '{io: 1'b0, sys: flush_sys_r, rel: 1'b1, acq: 1'b1};
+
+    // The write may leave the instruction caches valid (ICACHE_LAUNCH_KEEP).
+    if (`VX_CFG_ICACHE_LAUNCH_KEEP != 0) begin : g_keep
+        reg flush_keep_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                flush_keep_r <= 1'b0;
+            end else if (flush_start) begin
+                flush_keep_r <= dcr_bus_if.req_data.data[`VX_DCR_FLUSH_KEEP_ICACHE_BIT];
+            end
+        end
+        assign flush_keep_icache = flush_keep_r;
+    end else begin : g_no_keep
+        assign flush_keep_icache = 1'b0;
+    end
 
     // Return CSR data or flush-done on DCR response bus
     // Use intermediate registers — Vivado (Synth 8-453) forbids procedural

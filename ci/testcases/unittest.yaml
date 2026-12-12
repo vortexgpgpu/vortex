@@ -166,6 +166,12 @@ tests:
     via: script
     run: "make -C hw/unittest run-cp"
     touches: [hw/rtl/cp, hw/unittest/cp_]
+  # The DCR proxy with ICACHE_LAUNCH_KEEP: a flush command's icache-keep bit
+  # reaches the cores' start write (hw-cp builds the proxy without it).
+  - id: hw-cp-dcr-proxy-icache-keep
+    via: script
+    run: "make -C hw/unittest/cp_dcr_proxy clean && make -C hw/unittest/cp_dcr_proxy run CONFIGS=-DVX_CFG_ICACHE_LAUNCH_KEEP=1"
+    touches: [hw/rtl/cp/VX_cp_dcr_proxy.sv, hw/unittest/cp_dcr_proxy]
   # TCU FEDP datapath: the `hw` lane only builds it; this lane executes tcu_fedp
   # per format (native TFR + DPI). touches gates it on tcu changes.
   - id: hw-tcu

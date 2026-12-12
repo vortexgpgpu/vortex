@@ -134,6 +134,7 @@ private:
   uint64_t pc_prof_c0_ = 0;   // cycle the open launch's profile started at
   bool pc_prof_open_ = false; // a launch's profile is open, not yet written
   uint32_t flush_op_ = 0;  // fence operation of the flush the last start write opened
+  bool flush_keep_icache_ = false; // that flush leaves the instruction caches valid
 };
 
 }

@@ -558,9 +558,12 @@ void CommandProcessor::flush_cores_(uint32_t num_cores, uint8_t flags) {
     uint32_t op = (flags >> VX_CP_FLUSH_OP_SHIFT) & ((1u << VX_FENCE_OP_BITS) - 1);
     assert((op | VX_FENCE_SYS) == (VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS));
     bool sys = (op & VX_FENCE_SYS) != 0;
+    // With ICACHE_LAUNCH_KEEP the command may leave the instruction caches valid.
+    bool keep = (VX_CFG_ICACHE_LAUNCH_KEEP != 0) && ((flags >> VX_CP_FLUSH_KEEP_ICACHE_BIT) & 1) != 0;
     if (hooks_.vortex_dcr_write) {
         hooks_.vortex_dcr_write(VX_DCR_BASE_CACHE_FLUSH,
-                                VX_FENCE_ACQ | VX_FENCE_REL | (sys ? VX_FENCE_SYS : 0));
+                                VX_FENCE_ACQ | VX_FENCE_REL | (sys ? VX_FENCE_SYS : 0)
+                              | (keep ? (1u << VX_DCR_FLUSH_KEEP_ICACHE_BIT) : 0));
     }
     for (uint32_t cid = 0; cid < num_cores; ++cid) {
         (void)hooks_.vortex_dcr_read(VX_DCR_BASE_CACHE_FLUSH, cid);

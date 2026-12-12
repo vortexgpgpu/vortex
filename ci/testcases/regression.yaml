@@ -518,6 +518,15 @@ tests:
   app: async_gbarrier
   shape:
     cores: 1
+# ICACHE_LAUNCH_KEEP: three launches of one image. The image upload makes the
+# instruction caches stale, so the first launch flushes them; the flushes
+# before the next two keep them, through the CP's flush flag and the cores'
+# flush DCR.
+- id: model_parity-multikernel-icache-keep
+  check: model_parity
+  via: blackbox
+  app: multikernel
+  configs: -DVX_CFG_ICACHE_LAUNCH_KEEP=1
 
 - id: bar-slot-phase-1
   via: blackbox

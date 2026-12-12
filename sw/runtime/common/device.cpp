@@ -673,10 +673,12 @@ namespace {
 //   bytes 4..11  arg0    number of cores to flush
 // The CP sweeps a per-core flush DCR-read across [0, num_cores) and
 // retires the command only when the last core's flush completes.
-void build_cache_flush(uint8_t cl[CP_CL_BYTES], uint64_t num_cores, uint8_t fence_op) {
+// keep_icache leaves the instruction caches valid (VX_CFG_ICACHE_LAUNCH_KEEP).
+void build_cache_flush(uint8_t cl[CP_CL_BYTES], uint64_t num_cores, uint8_t fence_op,
+                       bool keep_icache = false) {
     std::memset(cl, 0, CP_CL_BYTES);
     cl[0] = CP_OPCODE_CACHE_FLUSH;
-    cl[1] = fence_op << VX_CP_FLUSH_OP_SHIFT;
+    cl[1] = (fence_op << VX_CP_FLUSH_OP_SHIFT) | (keep_icache ? (1u << VX_CP_FLUSH_KEEP_ICACHE_BIT) : 0);
     std::memcpy(cl + 4, &num_cores, sizeof(num_cores));
 }
 
@@ -716,6 +718,33 @@ bool cp_dma_writes_device_mem(const uint8_t *cl) {
 // does the host read the destination in place, without a transfer that would
 // itself bring it through the last-level cache. A physical-address write (the
 // page tables) is taken to be one, as imports are recorded by device address.
+void Device::note_code_range(uint64_t addr, uint64_t size) {
+  std::lock_guard<std::mutex> g(cp_mu_);
+  // the upload into it follows, and marks the instruction caches stale; an
+  // image reloaded at its address adds no range
+  const std::pair<uint64_t, uint64_t> range(addr, addr + size);
+  if (std::find(code_ranges_.begin(), code_ranges_.end(), range) == code_ranges_.end()) {
+    code_ranges_.push_back(range);
+  }
+}
+
+bool Device::dma_writes_code_(const uint8_t *cl) {
+  // A physical-address write (the page tables) remaps nothing the cores
+  // already translate until the SATP write that commits it.
+  if (!cp_dma_writes_device_mem(cl) || (cl[1] & CP_MEM_FLAG_PHYSICAL)) {
+    return false;
+  }
+  uint64_t dst = 0, size = 0;
+  std::memcpy(&dst, cl + 4, sizeof(dst));
+  std::memcpy(&size, cl + 20, sizeof(size));
+  for (auto &range : code_ranges_) {
+    if (dst < range.second && dst + size > range.first) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool Device::dma_writes_import_(const uint8_t *cl) {
   if (cl[1] & CP_MEM_FLAG_PHYSICAL) {
     return true;
@@ -757,20 +786,36 @@ vx_result_t Device::cp_ring_append_(const void* cl, bool llc_clean) {
       l1_dirty_ = false;
       llc_dirty_ = false;
       llc_lines_ = false;
+      icache_live_ = false;
+      icache_stale_ = false;
       ++llc_epoch_;
     };
-    if ((dma && (l1_dirty_ || llc_dirty_)) || (launch && l1_dirty_)) {
+    // ICACHE_LAUNCH_KEEP: a flush leaves the instruction caches valid unless
+    // code changed since they were last invalidated, as a launch without
+    // INVALIDATE_INSTRUCTION_CACHE; a launch after such a change flushes them
+    // even when the L1s hold nothing else.
+    const bool icache_keep_enabled = (VX_CFG_ICACHE_LAUNCH_KEEP != 0) && num_imports_ == 0;
+    if ((dma && (l1_dirty_ || llc_dirty_)) || (launch && l1_dirty_)
+     || (launch && icache_keep_enabled && icache_stale_)) {
         uint8_t flush[CP_CL_BYTES];
         const bool full = dma && llc_dirty_;
-        build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | (full ? VX_FENCE_SYS : 0));
+        const bool keep_icache = icache_keep_enabled && !icache_stale_;
+        build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | (full ? VX_FENCE_SYS : 0),
+                          keep_icache);
         auto r = cp_ring_write_(flush);
         if (r != VX_SUCCESS) {
           return r;
         }
+        const bool live = icache_live_;
         if (full) {
           full_flushed();
         } else {
         l1_dirty_ = false;
+          icache_live_ = false;
+          icache_stale_ = false;
+        }
+        if (keep_icache) {
+          icache_live_ = live;
         }
     }
     assert(!(dma && (l1_dirty_ || llc_dirty_)));
@@ -783,6 +828,17 @@ vx_result_t Device::cp_ring_append_(const void* cl, bool llc_clean) {
     assert(!(launch && l1_dirty_));
     auto r = cp_ring_write_(cl);
     if (r != VX_SUCCESS) return r;
+    // Code may change under lines the instruction caches hold: a transfer
+    // writes a kernel image, or a new address space maps other code at a
+    // cached virtual address.
+    uint32_t dcr_addr = 0;
+    std::memcpy(&dcr_addr, b + 4, sizeof(dcr_addr));
+    if (icache_live_ && (dma_writes_code_(b) || (b[0] == CP_OPCODE_DCR_WR && dcr_addr == VX_DCR_MMU_SATP_HI))) {
+      icache_stale_ = true;
+    }
+    if (launch) {
+      icache_live_ = true;
+    }
     // A kernel leaves lines in the last-level cache, and so does a transfer
     // through it, a read included: the line it fetches stays valid.
     if (launch || (cp_dma_llc_client_ && cp_dma_touches_device_mem(b))) {
@@ -825,6 +881,8 @@ vx_result_t Device::cp_ring_append_(const void* cl, bool llc_clean) {
         full_flushed();
       } else {
         l1_dirty_ = false;
+        icache_live_ = false;
+        icache_stale_ = false;
         }
     }
     return VX_SUCCESS;

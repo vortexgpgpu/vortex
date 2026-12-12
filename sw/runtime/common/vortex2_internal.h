@@ -441,6 +441,9 @@ public:
     vx_result_t mem_import(void *host_ptr, uint64_t size, uint32_t flags,
                            uint64_t *out_addr);
     vx_result_t mem_reserve(uint64_t addr, uint64_t size, uint32_t flags);
+    // A kernel image's code is placed at [addr, addr + size): a later
+    // transfer into it makes the instruction caches stale (ICACHE_LAUNCH_KEEP).
+    void note_code_range(uint64_t addr, uint64_t size);
     // Allocates at `hint` when that range is free (reserved as mem_reserve
     // does), else anywhere mem_alloc would.
     vx_result_t mem_place  (uint64_t hint, uint64_t size, uint32_t flags,
@@ -590,6 +593,15 @@ private:
     // may hold lines the CP DMA (when it reaches device memory beneath it)
     // would miss or later overwrite. Both flags are guarded by cp_mu_.
     bool                           llc_dirty_          = false;
+    // ICACHE_LAUNCH_KEEP state, guarded by cp_mu_. A kernel ran since the
+    // instruction caches were last invalidated, so they may hold lines (set at
+    // open, for whatever an earlier user left); and code changed under them
+    // since (a transfer into a kernel image, a new address space), so the
+    // next flush invalidates them and a launch flushes first.
+    bool icache_live_ = true;
+    bool icache_stale_ = false;
+    // The code ranges noted so far, [start, end). Guarded by cp_mu_.
+    std::vector<std::pair<uint64_t, uint64_t>> code_ranges_;
     // The last-level cache may hold a line, clean or dirty: a launch ran, or a
     // CP transfer went through that cache, since the last full flush (which
     // writes back and invalidates every line). Set at open, for whatever an
@@ -613,6 +625,9 @@ private:
     // Whether a CMD_MEM_WRITE/COPY destination overlaps imported host memory.
     // Takes mu_, which is never held while cp_mu_ is taken.
     bool dma_writes_import_(const uint8_t *cl);
+    // Whether a CMD_MEM_* transfer writes into a noted code range. Caller
+    // holds cp_mu_.
+    bool dma_writes_code_(const uint8_t *cl);
 
     // Bound on the teardown drain poll (cp_quiesce_). Generous, because the
     // in-flight command it waits out may be a whole kernel launch, and cheap,

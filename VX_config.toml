@@ -459,6 +459,8 @@ VX_CFG_ICACHE_MREQ_SIZE = 0
 VX_CFG_ICACHE_CRSQ_SIZE = 0
 # Instruction cache: memory-side ports in the SimX model; the RTL icache always has one.
 VX_CFG_ICACHE_MEM_PORTS = 1
+# Instruction cache: a kernel-boundary cache flush leaves the instruction caches (and fetch L0s) valid when no code can have changed since their last invalidation (no transfer into device memory, no remap, no imported page), as a launch without INVALIDATE_INSTRUCTION_CACHE; 0 = every flush invalidates them.
+VX_CFG_ICACHE_LAUNCH_KEEP = 0
 # Fetch L0: each fetch slice keeps icache lines, filled in 8-byte beats, and
 # answers a fetch that hits there the cycle after fetch sends it. A warp fetches
 # again only after its instruction is decoded, so with few warps per slice the
