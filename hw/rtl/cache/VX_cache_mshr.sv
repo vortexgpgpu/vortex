@@ -44,7 +44,6 @@
 
 module VX_cache_mshr import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID= "",
-    parameter BANK_ID           = 0,
     parameter BANK_HASH         = 0,          // hashed bank select (cache_bank_hash)
     parameter SET_HASH          = 0,          // hashed set index (cache_set_hash)
     parameter CACHE_SIZE        = 1024,       // cache size in bytes (set-index width)
@@ -63,6 +62,9 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
 ) (
     input wire clk,
     input wire reset,
+
+    // names the bank in traces and assertion messages only
+    input wire [`UP(`CS_BANK_SEL_BITS)-1:0] bank_id,
 
 `IGNORE_UNUSED_BEGIN
     input wire[`UP(UUID_WIDTH)-1:0]     deq_req_uuid,
@@ -157,7 +159,7 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
     // held. A flush gated on the proxy alone hangs forever when it drifts high.
     output wire                         empty
 );
-    `UNUSED_PARAM (BANK_ID)
+    `UNUSED_VAR (bank_id)
     `UNUSED_PARAM (BANK_HASH)
     `UNUSED_PARAM (SET_HASH)
     `UNUSED_PARAM (CACHE_SIZE)
@@ -359,13 +361,13 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
     assign fill_sector = sector_table[fill_id];
 
     `RUNTIME_ASSERT(~(allocate_fire && valid_table[allocate_id_r]), ("*** %s inuse allocation: addr=0x%0h, id=%0d (#%0d)", INSTANCE_ID,
-        `CS_BANK_TO_FULL_ADDR(allocate_addr, BANK_ID), allocate_id_r, alc_req_uuid))
+        `CS_BANK_TO_FULL_ADDR(allocate_addr, bank_id), allocate_id_r, alc_req_uuid))
 
     `RUNTIME_ASSERT(~(finalize_valid && ~valid_table[finalize_id]), ("*** %s invalid release: addr=0x%0h, id=%0d (#%0d)", INSTANCE_ID,
-        `CS_BANK_TO_FULL_ADDR(addr_table[finalize_id], BANK_ID), finalize_id, fin_req_uuid))
+        `CS_BANK_TO_FULL_ADDR(addr_table[finalize_id], bank_id), finalize_id, fin_req_uuid))
 
     `RUNTIME_ASSERT(~(fill_valid && ~valid_table[fill_id]), ("*** %s invalid fill: addr=0x%0h, id=%0d", INSTANCE_ID,
-        `CS_BANK_TO_FULL_ADDR(addr_table[fill_id], BANK_ID), fill_id))
+        `CS_BANK_TO_FULL_ADDR(addr_table[fill_id], bank_id), fill_id))
 
     // A walk confined to its own live chain never lands on an entry that is
     // already invalid. next_table and next_index are cleared only at allocate,
@@ -380,7 +382,7 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
     // while the pointer still rests on it: a combinational `dequeue_addr` on
     // the entry at `dequeue_id_r` would retarget an in-flight replay.
     `RUNTIME_ASSERT(~(allocate_fire && dequeue_val && (allocate_id == dequeue_id)), ("*** %s allocate over live dequeue pointer: id=%0d, addr=0x%0h", INSTANCE_ID,
-        allocate_id, `CS_BANK_TO_FULL_ADDR(allocate_addr, BANK_ID)))
+        allocate_id, `CS_BANK_TO_FULL_ADDR(allocate_addr, bank_id)))
 `endif
 
     VX_dp_ram #(
@@ -610,7 +612,7 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
         dequeue_rw_r <= dequeue_rw_n;
     end
     `RUNTIME_ASSERT(~(dequeue_val && ~fill_valid && (addr_table[dequeue_id] != dequeue_addr_r)), ("*** %s chain entry on foreign line: dequeue_id=%0d, entry=0x%0h, chain=0x%0h", INSTANCE_ID,
-        dequeue_id, `CS_BANK_TO_FULL_ADDR(addr_table[dequeue_id], BANK_ID), `CS_BANK_TO_FULL_ADDR(dequeue_addr_r, BANK_ID)))
+        dequeue_id, `CS_BANK_TO_FULL_ADDR(addr_table[dequeue_id], bank_id), `CS_BANK_TO_FULL_ADDR(dequeue_addr_r, bank_id)))
 
     assign dequeue_addr  = dequeue_addr_r;
     assign dequeue_rw    = dequeue_rw_r;
@@ -626,7 +628,7 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
         end
         if (allocate_fire) begin
             `TRACE(3, ("%t: %s allocate: addr=0x%0h, id=%0d, pending=%b, prev=%0d (#%0d)\n", $time, INSTANCE_ID,
-                `CS_BANK_TO_FULL_ADDR(allocate_addr, BANK_ID), allocate_id, allocate_pending, prev_idx, alc_req_uuid))
+                `CS_BANK_TO_FULL_ADDR(allocate_addr, bank_id), allocate_id, allocate_pending, prev_idx, alc_req_uuid))
         end
         if (finalize_valid && finalize_is_release) begin
             `TRACE(3, ("%t: %s release: id=%0d (#%0d)\n", $time, INSTANCE_ID, finalize_id, fin_req_uuid))
@@ -636,17 +638,17 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
         end
         if (fill_valid) begin
             `TRACE(3, ("%t: %s fill: addr=0x%0h, id=%0d\n", $time, INSTANCE_ID,
-                `CS_BANK_TO_FULL_ADDR(fill_addr, BANK_ID), fill_id))
+                `CS_BANK_TO_FULL_ADDR(fill_addr, bank_id), fill_id))
         end
         if (dequeue_fire) begin
             `TRACE(3, ("%t: %s dequeue: addr=0x%0h, id=%0d (#%0d)\n", $time, INSTANCE_ID,
-                `CS_BANK_TO_FULL_ADDR(dequeue_addr, BANK_ID), dequeue_id_r, deq_req_uuid))
+                `CS_BANK_TO_FULL_ADDR(dequeue_addr, bank_id), dequeue_id_r, deq_req_uuid))
         end
         if (show_table) begin
             `TRACE(3, ("%t: %s table: ", $time, INSTANCE_ID))
             for (integer i = 0; i < MSHR_SIZE; ++i) begin
                 if (valid_table[i]) begin
-                    `TRACE(3, (" %0d=0x%0h", i, `CS_BANK_TO_FULL_ADDR(addr_table[i], BANK_ID)))
+                    `TRACE(3, (" %0d=0x%0h", i, `CS_BANK_TO_FULL_ADDR(addr_table[i], bank_id)))
                     if (write_table[i]) begin
                         `TRACE(3, ("(w)"))
                     end else begin

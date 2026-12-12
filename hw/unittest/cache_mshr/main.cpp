@@ -47,6 +47,7 @@ static int failures = 0;
   } while (false)
 
 static void clear_inputs(VVX_cache_mshr *m) {
+  m->bank_id = 0;
   m->fill_valid = 0;
   m->fill_id = 0;
   m->probe_addr = 0;
