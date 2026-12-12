@@ -8,7 +8,7 @@
     "VX_CFG_ISSUE_WIDTH": 4,
     "VX_CFG_NUM_ALU_LANES": 16,
     "VX_CFG_NUM_FPU_LANES": 16,
-    "VX_CFG_NUM_LSU_LANES": 16,
+    "VX_CFG_NUM_LSU_LANES": 8,
     "VX_CFG_FDIV_PE_RATIO": 4,
     "VX_CFG_FSQRT_PE_RATIO": 4,
     "VX_CFG_FCVT_PE_RATIO": 4,
@@ -16,7 +16,6 @@
     "VX_CFG_DCACHE_SIZE": 196608,
     "VX_CFG_DCACHE_NUM_BANKS": 4,
     "VX_CFG_FETCH_WIDTH": 4,
-    "VX_CFG_FPU_QUEUE_SIZE": 16,
     "VX_CFG_LMEM_LOG_SIZE": 18,
     "VX_CFG_LMEM_SIZE": 167936,
     "VX_CFG_LMEM_NUM_BANKS": 16,
@@ -83,7 +82,7 @@
     "EXT_TEX_ENABLE": "Texture units in every SM",
     "EXT_RASTER_ENABLE, EXT_OM_ENABLE": "Off: the datacenter part is built for compute (no display outputs; the raster and ROP hardware is reduced or absent), so the profile models its compute machine",
     "NUM_TFU_LANES": "16 special-function results per clock per SM (4 SFUs in each of the 4 processing blocks) for the reciprocal, reciprocal square root, log2, exp2, sine and cosine (CUDA C++ Programming Guide, arithmetic instruction throughput, compute capability 8.0)",
-    "NUM_ALU_LANES, NUM_FPU_LANES, NUM_LSU_LANES": "GA100 SM (A100 whitepaper, Figure 7): 4 processing blocks, each with 16 FP32, 16 INT32, 8 FP64 cores, 8 LD/ST units, 1 SFU and 1 tensor core. One Vortex ALU/FPU/LSU block per processing block (ISSUE_WIDTH=4) with the part's INT32 and FP32 lanes (LSU lanes: see NUM_LSU_LANES); a 32-thread warp instruction issues over NUM_THREADS/lanes cycles, as on the part. The TCU stays full-warp (NUM_TCU_LANES == NUM_THREADS). FP64 FMAs run on their own F64 FMA PEs (FMA64_PE_RATIO)",
+    "NUM_ALU_LANES, NUM_FPU_LANES, NUM_LSU_LANES": "GA100 SM (A100 whitepaper, Figure 7): 4 processing blocks, each with 16 FP32, 16 INT32, 8 FP64 cores, 8 LD/ST units, 1 SFU and 1 tensor core. One Vortex ALU/FPU/LSU block per processing block (ISSUE_WIDTH=4) with the part's INT32, FP32 and LD/ST lanes; a 32-thread warp instruction issues over NUM_THREADS/lanes cycles, as on the part. The TCU stays full-warp (NUM_TCU_LANES == NUM_THREADS). FP64 FMAs run on their own F64 FMA PEs (FMA64_PE_RATIO)",
     "FMA64_PE_RATIO": "FP64 FMA at half the FP32 rate: 8 FP64 against 16 FP32 cores per processing block (CUDA C++ Programming Guide, arithmetic instruction throughput, compute capability 8.0); 16 FPU lanes / 2 = 8 F64 FMA PEs. FP64 division, square root and conversions take the FDIV/FSQRT/FCVT rates",
     "LMEM_SIZE, LMEM_LOG_SIZE, DCACHE_SIZE": "164 KB maximum shared memory per SM (CUDA Programming Guide, compute capability 8.0) in a 256 KB window. DCACHE_SIZE is the whole 192 KB L1/shared pool: the driver gives a kernel the L1 its shared-memory use leaves",
     "EXT_LDST_WIDE_ENABLE": "128-bit vector loads and stores: SASS LDS.128, LDG.128 and STS.128, present since Fermi; PTX ld/st with a .v4 vector of .f32/.b32 elements, up to 128 bits per access (PTX ISA, ld and st instructions; CUDA C++ Programming Guide, device memory accesses: a naturally aligned 16-byte float4 load or store compiles to one 128-bit instruction). vx_flw.q and vx_fsw.q move four FP32 words per lane; a wide load is one instruction, whose words the LSU reads as XLEN-bit slots in phases of the warp's threads, so on the 64-bit core it needs 8-byte alignment",
@@ -91,8 +90,6 @@
     "PLATFORM_MEMORY_QUEUE_SIZE": "Per-channel request queue of GPGPU-Sim's SM80_A100 configuration (accel-sim gpu-simulator/configs/tested-cfgs/SM80_A100/gpgpusim.config)",
     "L2_LINK_LATENCY": "61 core cycles each way between an SM and the L2, the SM-to-L2 network, which the L2 bank pipeline (L2_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 200-cycle L2 hit latency in 'reference'",
     "PLATFORM_MEMORY_LATENCY": "11 core cycles of PHY/NoC latency beyond the L2 link, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the 290-cycle global memory latency in 'reference' (GPGPU-Sim's SM80_A100 has a fixed latency of 190 and no link)",
-    "L2_MSHR_SIZE": "32 per bank: Little's law on the L2-miss round trip ci/profile_check.py measures (DRAM 290 - L2 hit 200 = 90 cycles) x 1103 B/cycle (1555 GB/s / 1410 MHz) / (64 banks x 64 B) = 24.2, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the link latency now mostly replaces",
-    "NUM_LSU_LANES": "Deliberate deviation: 16, against the part's 8 LD/ST units per processing block. Vortex issues a 32-thread memory instruction as NUM_THREADS / NUM_LSU_LANES requests of one word per lane, so at 8 lanes the LSU request rate, not the L1 bandwidth (DCACHE_NUM_BANKS), bounds FP32 kernels in SimX; 16 lanes halve the requests per warp access. SimX sgemm -n128, 1 core: 243,168 -> 196,837 cycles",
-    "FPU_QUEUE_SIZE": "Deliberate deviation, with no published figure for the part: 16 FPU tags per block (default 4) keep a warp FFMA stream issuing for the FMA latency: SimX issue_probe FFMA (-k 1 -i 16), 4 warps per slot, with the fflags accrual in flight (#571): 0.202 -> 0.316 warp-instructions per cycle per slot (20,908 -> 13,386 cycles); 1 and 2 warps per slot are unchanged"
+    "L2_MSHR_SIZE": "32 per bank: Little's law on the L2-miss round trip ci/profile_check.py measures (DRAM 290 - L2 hit 200 = 90 cycles) x 1103 B/cycle (1555 GB/s / 1410 MHz) / (64 banks x 64 B) = 24.2, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the link latency now mostly replaces"
   }
 }
