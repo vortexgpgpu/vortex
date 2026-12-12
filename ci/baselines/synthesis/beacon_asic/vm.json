@@ -1,22 +1,22 @@
 {
   "vm": {
     "clock_mhz": 1000,
-    "config_hash": "97b6c917411e84ed",
+    "config_hash": "1d188cf378c675e8",
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "vm",
     "result": {
-      "build_time_s": 110,
-      "cells": 1105435,
-      "endpoints": 119340,
+      "build_time_s": 115,
+      "cells": 1109289,
+      "endpoints": 120016,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 270223,
+      "ff": 273239,
       "fmax_mhz": 1455.6,
-      "macros": 71,
+      "macros": 55,
       "max_stages": 19,
       "overhead_ps": 231,
       "period_ps": 687,
@@ -24,14 +24,39 @@
       "tied_bits": 114,
       "tied_ports": [
         {
-          "bits": 55,
-          "port": "g_sockets_0.g_immu.immu.core_bus_if_0_req_data",
-          "width": 90
+          "bits": 32,
+          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.data_in",
+          "width": 32
         },
         {
-          "bits": 55,
-          "port": "g_sockets_1.g_immu.immu.core_bus_if_0_req_data",
-          "width": 90
+          "bits": 32,
+          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.data_in",
+          "width": 32
+        },
+        {
+          "bits": 18,
+          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.attr_in",
+          "width": 18
+        },
+        {
+          "bits": 18,
+          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.attr_in",
+          "width": 18
+        },
+        {
+          "bits": 4,
+          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.byteen_in",
+          "width": 4
+        },
+        {
+          "bits": 4,
+          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.byteen_in",
+          "width": 4
+        },
+        {
+          "bits": 1,
+          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.rw_in",
+          "width": 1
         },
         {
           "bits": 1,
@@ -40,17 +65,12 @@
         },
         {
           "bits": 1,
+          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.rw_in",
+          "width": 1
+        },
+        {
+          "bits": 1,
           "port": "g_sockets_1.mmu_snoop.dcr_bus_out_if_rsp_valid",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "l2cache.core_bus_if_2_req_valid",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "l2cache.core_bus_if_2_rsp_ready",
           "width": 1
         }
       ]

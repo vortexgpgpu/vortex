@@ -1,20 +1,20 @@
 {
   "tcu": {
     "clock_mhz": 1000,
-    "config_hash": "ef54fc0fa18fd086",
+    "config_hash": "85aee8c795f4624b",
     "configs": "",
     "dut": "tcu",
     "result": {
-      "build_time_s": 20,
-      "cells": 1269679,
-      "endpoints": 43947,
+      "build_time_s": 25,
+      "cells": 1282218,
+      "endpoints": 44539,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 66617,
+      "ff": 67273,
       "fmax_mhz": 1025.6,
       "macros": 0,
       "max_stages": 31,
@@ -26,32 +26,21 @@
     }
   },
   "tensor": {
-    "accepted": {
-      "against": "e4f2f12c0d8c57d34a7b3a0867686ffbc6ba0f77",
-      "regressions": [
-        {
-          "after": 176903.0,
-          "before": 167057.0,
-          "kind": "area",
-          "name": "ff"
-        }
-      ]
-    },
     "clock_mhz": 1000,
-    "config_hash": "faa9ec3d1666fce7",
+    "config_hash": "fc48faddabd202d5",
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tensor",
     "result": {
-      "build_time_s": 80,
-      "cells": 842009,
-      "endpoints": 91633,
+      "build_time_s": 90,
+      "cells": 854587,
+      "endpoints": 92209,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 176903,
+      "ff": 177543,
       "fmax_mhz": 977.5,
       "macros": 34,
       "max_stages": 33,
