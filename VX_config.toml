@@ -466,6 +466,12 @@ VX_CFG_ICACHE_MEM_PORTS = 1
 VX_CFG_ICACHE_L0_ENABLE = true
 # Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4.
 VX_CFG_ICACHE_L0_LINES = 32
+# Instructions a fetch L0 hit returns, the aligned group around the fetched
+# one: 1, or 2 (one beat of the L0's data RAM) with the L0 and without the C
+# extension. Decode takes the warp's following words of the group, one a cycle,
+# before it releases the warp, until a stalling instruction, the group's end or
+# the room in the warp's instruction buffer.
+VX_CFG_ICACHE_L0_FETCH_GROUP = 1
 # banks behind the fetch-slice request ports; with the fetch L0 the slices share
 # one port, which a bank serves
 VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))"

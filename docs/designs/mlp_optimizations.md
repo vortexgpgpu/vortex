@@ -36,6 +36,7 @@ No feature needs compiler support.
 |---|---|---|---|---|---|
 | [Per-slice fetch](#per-slice-fetch) | `FETCH_WIDTH` fetch slices, each with scheduler, fetch, decode and icache port (or fetch L0) | `VX_CFG_FETCH_WIDTH` | lowest set bit of the issue width | sgemm IW4 −31.6%; SimX profiles −29.7% / −40.7% | n/m |
 | [Fetch L0](#fetch-l0) | A 32-line two-way instruction cache per fetch slice in front of one shared icache port; one icache bank | `VX_CFG_ICACHE_L0_ENABLE`, `VX_CFG_ICACHE_L0_LINES` | on, 32 lines | SimX geomean −17.6% (4 warps × 4 threads), −17.5% (16 warps, issue width 4); rtlsim perf_gate geomean −15.8% (2026-12-09) | Beacon core LUT +0.6%, FF +0.9%, BRAM 39 → 40; `core:sgemv-nt16` +1.0% (2026-12-09) |
+| [Fetch groups](#fetch-groups) | An L0 hit returns an aligned pair; decode takes the warp's second instruction the next cycle | `VX_CFG_ICACHE_L0_FETCH_GROUP` | 1 (2 in the A100 and H100 profiles) | SimX 16-SM SIMT sgemm −15.7% (a100) | Beacon `core` (no C) LUT +70, FF +36, deepest path 13 → 13 levels (2026-12-12) |
 | [Sectored L2/L3](#sectored-l2-and-l3-caches) | One tag per two bus granules, a valid bit per sector | `VX_CFG_{L2,L3}_SECTOR_SIZE` | one bus granule | LLC tags halved | — |
 | [Dcache banking](#dcache-banks-follow-the-request-count) | Banks follow the dcache request count | `VX_CFG_DCACHE_NUM_BANKS`, `VX_CFG_DCACHE_WORD_SIZE` | derived | banks scale with LSU lanes and blocks | n/m |
 | [Hashed bank select](#hashed-bank-select) | Bank = low line bits XOR an IPOLY fold of the upper bits | `VX_CFG_DCACHE_BANK_HASH`, `VX_CFG_L2_BANK_HASH` | L2 on; dcache on at ≥ 4 banks | sgemv −32.8%, fp16 tensor −13.8%, WGMMA+DXA −13.5% | cache DUT 281.4 vs 278.8 MHz |
@@ -166,6 +167,39 @@ Each mechanism, built and measured on 2026-12-09 unless dated otherwise (SimX ge
 - measured with whole-line fills: the L0 ran 0.4% faster without a next-line prefetch (softmax 1.9%), so it does not prefetch.
 
 **Cost** (2026-12-09, against the L0 off, direct-mapped; the two ways add Beacon `core` LUT +72 and FF +53 on 2026-12-11): rtlsim `core:sgemv-nt16` +1.0% and `core:sgemm-mc-nt4` +0.7% over their baselines, the only perf_gate entries that slow down, and the 8-byte beats' +0.9% above. Beacon `core` (16 warps × 16 threads) LUT 128,713 → 129,471 (+0.6%), FF 145,055 → 146,308 (+0.9%), LUTRAM 7,185 → 7,185, BRAM 39 → 40, deepest path 14 → 14 levels; `top_vortex` LUT +1.6%, FF +2.1%, LUTRAM +2.3%, BRAM 81 → 83, 11 → 11 levels. ASIC `core` cells +0.6%, FF +1.2%, SRAM macros 13 → 14; ASIC `top` cells +1.0%, FF +2.2%, SRAM macros 88 → 74.
+
+### Fetch groups
+
+**Problem.** With the [fetch L0](#fetch-l0), a warp still fetches again only after decode releases it, about five cycles from one instruction of a warp to its next. A fetch slice with two warps then fills its issue slot about two cycles in five; 16-SM SIMT sgemm runs one 8-warp CTA per SM over four slices. NVIDIA's sub-cores fetch from the warp they issued the cycle before, so one warp can issue on consecutive cycles (Huerta et al., *Analyzing Modern NVIDIA GPU cores*, arXiv:2503.20481, §5.2).
+
+**Mechanism** (`VX_CFG_ICACHE_L0_FETCH_GROUP`, 1 or 2):
+- With 2, an L0 hit returns the aligned pair of instructions around the fetched one. The pair is one row of the L0's data RAM, so the RAM, its beats and its fills are unchanged. `fetch_t` carries the pair, and the icache word is one beat.
+- The fetched instruction's word in the pair rides in the icache request tag (one more tag bit), so decode selects it with a bit the L0 registers. Taking the bit from the PC that fetch's tag store reads out after the response made the deepest path of a one-core a100 processor 17 → 19 levels (Beacon).
+- Decode takes the fetched word, then the pair's second word the next cycle, before it releases the warp. Each word is one decoded instruction, one ibuffer entry and one PC step in `VX_warp_sched_ctx`. Decode still takes one instruction a cycle per slice.
+- The pair ends at its second word, or at the first word if that one stalls (`is_wstall`) or if the warp's ibuffer has no free entry, by the scheduler's registered count. So a group never overfills an ibuffer. A pair that ends at its first word holds its response one more cycle, so `fetch_if.ready` never depends on the decoded `is_wstall`.
+- It needs the L0 and no C extension (a 16-bit instruction can straddle the pair).
+- SimX models it in `Core::decode` (`FetchBlock`) with the same timing. The `parity-l0-fg2-*` cases in [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) hold SimX to rtlsim at two warps (0.00%), and at two fetch slices with four L0 lines (1.42%).
+
+**Gain** (2026-12-12, SimX, 256×256×1024, against the knob at 1). The 1-SM and 16-SM columns are measured with local-memory wavefronts, in which local memory serves two LSU packets of an instruction as one request (a separate change, `VX_CFG_LMEM_WAVEFRONT_ENABLE`). The last column is this tree alone. There, local memory binds the SIMT kernel before the front end does:
+
+| Kernel | Profile | 1 SM | 16 SMs | 16 SMs, no wavefronts |
+|---|---|---|---|---|
+| SIMT sgemm (`sgemm_simtq`) | a100 | 1,368,212 → 1,364,745 (−0.3%) | 123,928 → 104,470 (−15.7%) | 169,448 → 166,148 (−1.9%) |
+| SIMT sgemm | h100 | — | 123,934 → 104,543 (−15.6%) | — |
+| WMMA sgemm (`sgemm2_tcu`) | a100 | 434,315 → 442,287 (+1.8%) | 35,395 → 34,888 (−1.4%) | 52,118 → 51,486 (−1.2%) |
+| WGMMA sgemm (`sgemm_tcu_wg_pp`) | h100 | 1,847,113 → 1,847,055 (0.0%) | 72,315 → 72,039 (−0.4%) | — |
+
+- In the 1-SM WMMA run each slice has 8 warps, so the front end does not bind it. About half of its +1.8% is the extra cycle of a pair that ends at its first word; a model without that cycle gives +1.0%. The fetch path alone is cycle-exact: a model that never takes a second word runs it in 434,315 cycles, the count at the knob at 1. The other half comes from second words taken while no other warp of the slice could fetch. A model that ends the pair whenever another warp is ready gives 438,933, no better. Those words reach issue and the tensor unit earlier and change the order in which the warps' instructions win them. The effect is the size of other front-end changes: a three-entry ibuffer moves the same run +0.7% at the knob at 1, and with three entries the groups run it in 434,722 cycles.
+- A smaller CTA tile does not reach this: 32×32 tiles on 16 SMs give 4 CTAs per SM and 8 warps per slice. That run takes 140,530 cycles at the knob at 1, against the 64×64 tiles' 123,928.
+- Groups of 4 give −17.6% on 16-SM SIMT but need 16-byte rows in the L0's data RAM. Those rows cost LUTRAM, as the [16-byte beats](#fetch-l0) did.
+- Fetch running ahead of decode on per-warp ibuffer credits (a SimX prototype, not built in RTL) gives 100,047 cycles on the same 16-SM base. That is 4.7% faster than the A100 itself (104,929 cycles), for an estimated 300–600 LUT. It needs fetches in flight squashed and the PC rewound at every stalling instruction, where a group just ends at the first one. The groups reach the A100's count (0.996×) for 114 LUT.
+
+**Cost** (2026-12-12, Beacon, against the knob at 1):
+- `core` without the C extension (16 warps × 16 threads, one slice): LUT 127,335 → 127,405 (+70), FF 145,052 → 145,088 (+36), BRAM and LUTRAM unchanged. The deepest path stays at 13 levels. The ibuffer's write data, behind the word select, goes 8 → 11 levels.
+- One-core a100 processor: LUT 4,922,461 → 4,922,575 (+114), FF 4,455,580 → 4,455,724 (+144), BRAM, LUTRAM and DSP unchanged. The deepest path stays at 17 levels; the ibuffer's write data goes 13 → 14.
+- `gpu_h100` (the h100 profile, 4 cores, all features): LUT 19,449,317 → 19,449,938 (+621, +155 a core), FF 13,200,212 → 13,200,788 (+576), BRAM, LUTRAM and DSP unchanged. The deepest path stays at 25 levels; the ibuffer's write data goes 12 → 14.
+- ASIC `top` (2 cores, 4 warps × 4 threads): cells 1,364,402 → 1,364,912 (+0.04%), FF 257,028 → 257,100. 44 → 44 stages, 74 → 74 SRAM macros.
+- With the knob at 1, Beacon `core`, ASIC `core` and ASIC `top` are identical to the base.
 
 ---
 
