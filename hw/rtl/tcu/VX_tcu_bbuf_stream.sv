@@ -534,14 +534,24 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             `UNUSED_VAR (sub)
         end
 
+        // Every (sub-block, block in unit) pair at its fixed positions, the
+        // pair selected by a one-hot: an AND-OR on the read data, with no
+        // variable write index.
+        localparam NSUB = (LG_B_SUB_BLOCKS == 0) ? 1 : TCU_WG_B_SUB_BLOCKS;
+        localparam NBI  = (LG_BPU == 0) ? 1 : BPU;
         logic [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0] rs2_mux;
         always_comb begin
             rs2_mux = '0;
-            for (int j = 0; j < TCU_TC_N; ++j) begin
-                for (int k = 0; k < SEG_WORDS; ++k) begin
-                    automatic int dst = ((LG_B_SUB_BLOCKS == 0) ? 0 : (int'(sub) << LG_BLK_WORDS)) + j * SEG_WORDS + k;
-                    automatic int src = (((LG_BPU == 0) ? 0 : int'(bi)) * TCU_TC_N + j) * SEG_WORDS + k;
-                    rs2_mux[dst] = `VX_CFG_XLEN'(st_rdata[src]);
+            for (int s = 0; s < NSUB; ++s) begin
+                for (int u = 0; u < NBI; ++u) begin
+                    automatic logic sel = ((LG_B_SUB_BLOCKS == 0) || (int'(sub) == s))
+                                       && ((LG_BPU == 0) || (int'(bi) == u));
+                    for (int j = 0; j < TCU_TC_N; ++j) begin
+                        for (int k = 0; k < SEG_WORDS; ++k) begin
+                            rs2_mux[(s << LG_BLK_WORDS) + j * SEG_WORDS + k] |=
+                                {`VX_CFG_XLEN{sel}} & `VX_CFG_XLEN'(st_rdata[(u * TCU_TC_N + j) * SEG_WORDS + k]);
+                        end
+                    end
                 end
             end
         end
