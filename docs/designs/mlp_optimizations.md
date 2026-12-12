@@ -96,6 +96,11 @@ features with "—" in the summary are always on. The derived defaults:
   warps per issue slice, else the dispatch queue depth. Above the depth, the
   ALU and FPU issue past their queue to cover the operand read; the other
   units keep one credit per entry ([mechanism](microarchitecture.md#vortex-pipelinedatapath)).
+  The LSU keeps the one-entry guard band of the registered credit count on
+  purpose. Stopping at its exact count (the ad8778f8e variant) measured −0.1%
+  geomean at 16 warps and +0.7% at 8 warps in SimX, 18 kernels; one more LSU op
+  in flight let warps drift apart and the dcache thrash (sgemm-nt16 at 8 warps
+  +13.9%: hit rate 75% → 66%, DRAM reads +82%).
 - The FPGA shell's memory port count follows the GPU's memory ports.
 
 ---
