@@ -188,6 +188,7 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     ) decode (
         .clk            (clk),
         .reset          (reset),
+        .slice_id       (slice_id),
         .fetch_if       (fetch_if),
         .decode_if      (fe_decode_if),
         .decode_sched_if(decode_sched_if)

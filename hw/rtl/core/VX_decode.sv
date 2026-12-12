@@ -23,6 +23,8 @@ module VX_decode import
     input wire              clk,
     input wire              reset,
 
+    input wire [FETCH_FSW_W-1:0] slice_id,
+
     // inputs
     VX_fetch_if.slave       fetch_if,
 
@@ -34,6 +36,9 @@ module VX_decode import
     `UNUSED_SPARAM (INSTANCE_ID)
     `UNUSED_VAR (clk)
     `UNUSED_VAR (reset)
+`ifndef DBG_TRACE_PIPELINE
+    `UNUSED_VAR (slice_id)
+`endif
 
     localparam OUT_DATAW = $bits(decode_t);
 
@@ -1364,7 +1369,7 @@ module VX_decode import
 `ifdef DBG_TRACE_PIPELINE
     always @(posedge clk) begin
         if (decode_if.valid && decode_if.ready) begin
-            `TRACE(1, ("%t: %s decode: wid=%0d, cta_id=%0d, PC=0x%0h, ex=", $time, INSTANCE_ID, decode_if.data.wid, decode_if.data.cta_id, to_fullPC(decode_if.data.PC)))
+            `TRACE(1, ("%t: %s decode: wid=%0d, cta_id=%0d, PC=0x%0h, ex=", $time, INSTANCE_ID, wfs_to_wid(decode_if.data.wid[FETCH_WFS_W-1:0], slice_id), decode_if.data.cta_id, to_fullPC(decode_if.data.PC)))
             VX_trace_pkg::trace_ex_type(1, decode_if.data.ex_type);
             `TRACE(1, (", op="))
             VX_trace_pkg::trace_ex_op(1, decode_if.data.ex_type, decode_if.data.op_type, decode_if.data.op_args, decode_if.data.bytesel);

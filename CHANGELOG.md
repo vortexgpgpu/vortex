@@ -185,8 +185,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **The uop sequencer's `decode:` trace names the warp.** With `VX_CFG_ISSUE_WIDTH` above 1 it printed the warp's index within
-  its issue slice as `wid`; it now prints the warp id, as the dispatch and commit traces do.
+- **The `decode:` traces name the warp.** The decoder printed as `wid` the warp's index within its fetch slice, and the uop
+  sequencer its index within its issue slice; both now print the warp id, as dispatch and commit do.
 - **TFR dot products below the FP32 normal range come out subnormal.** They were flushed to zero; they now round onto the
   subnormal grid in the configured mode. Normal results are unchanged.
 - **Profile enums reach RTL.** `--merge-configs` passed a profile's enum as `-D<ENUM>=<value>` only, which defines no
