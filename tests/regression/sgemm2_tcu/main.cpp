@@ -1,4 +1,5 @@
 #include "common.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -12,6 +13,25 @@
 
 #define FLOAT_ULP 10
 #define MAX_ERRORS 100
+
+// fp32 output from fp16, bf16 or tf32 inputs: the error against the reference
+// (a double sum, rounded once) grows with K, because the TFR datapath truncates.
+// A FEDP uop adds n = tcK * i_ratio products to the running C in a window of
+// ALIGN_BITS (>= 24) fraction bits below the largest term. Each product drops
+// its bits under the window, on average a quarter of an ULP of the running C,
+// and RTZ truncates the sum, on average another quarter (RNE rounds it, which
+// only lowers the error). The inputs are non-negative, so every loss points the
+// same way and they add up: K / n uops lose (n + 1) / 4 ULP of the running C
+// each. The running C grows linearly to the result and its ULP halves with each
+// binade below, so in ULP of the result a uop counts at most 2/3 on average:
+// the expected error is at most K * (n + 1) / (6 * n) ULP. Measured (SimX,
+// 256 x 256 outputs, RTZ): 99, 199 and 398 ULP at K = 512, 1024 and 2048 for
+// n = 8 (model 96, 192, 384), 225 at K = 1024 for n = 4 (model 213). The
+// bound, K * (n + 1) / (5 * n) and never below FLOAT_ULP, is 1.2x the model and
+// at least 13% above each measured maximum. The datapath itself is checked bit
+// for bit against its reference by hw/unittest/tcu_fedp.
+static uint32_t g_float_ulp = FLOAT_ULP;
+static uint32_t g_max_ulp = 0;
 
 #define RT_CHECK(_expr)                                      \
   do {                                                       \
@@ -224,7 +244,8 @@ public:
       fa.f = a;
       fb.f = b;
       auto d = std::abs(fa.i - fb.i);
-      if (d > FLOAT_ULP) {
+      g_max_ulp = std::max(g_max_ulp, static_cast<uint32_t>(d));
+      if (d > static_cast<int32_t>(g_float_ulp)) {
         if (errors < MAX_ERRORS) {
           printf("*** error: [%d] expected=%f, actual=%f\n", index, fb.f, fa.f);
         }
@@ -441,9 +462,29 @@ int main(int argc, char *argv[]) {
   uint32_t N = xn;
   uint32_t K = xk;
 
+#ifdef WM
+  warps = WM * WN;
+  if (warps > num_warps) {
+    std::cout << "Error: WM x WN warps (" << warps << ") exceeds device's capacity (" << num_warps << ")" << std::endl;
+    return -1;
+  }
+  uint32_t cta_M = WM * cfg::tileM;
+  uint32_t cta_N = WN * cfg::tileN;
+  uint32_t bk = KT * cfg::tileK;
+  uint32_t a_size = 0;
+  uint32_t b_size = 0;
+  // the main loop runs K blocks in pairs, one per stage
+  if ((N % cta_N) != 0 || (K % (2 * bk)) != 0 || K == 0) {
+    std::cout << "Error: N must be a multiple of the CTA tile N=" << cta_N << " and K of two K blocks ("
+              << 2 * bk << ")!" << std::endl;
+    return -1;
+  }
+#else
   uint32_t cta_M = warps * cfg::tileM;
+  uint32_t cta_N = cfg::tileN;
   uint32_t a_size = cta_M * cfg::tileK;
   uint32_t b_size = cfg::tileK * cfg::tileN;
+#endif
 
   if ((a_size % (warps * NT)) != 0) {
     std::cerr << "Error: A_smem size (" << a_size
@@ -475,14 +516,14 @@ int main(int argc, char *argv[]) {
   size_t sizeA = M * K;
   size_t sizeB = K * N;
   size_t sizeC = M * N;
-  uint32_t grid_dim[2]  = {N / cfg::tileN, M / cta_M};
+  uint32_t grid_dim[2]  = {N / cta_N, M / cta_M};
   uint32_t block_dim[2] = {warps * (uint32_t)NT, 1};
 
   std::cout << "input data type: " << vt::ITYPE::name << " (id=" << vt::ITYPE::id << ")" << std::endl;
   std::cout << "output data type: " << vt::OTYPE::name << " (id=" << vt::OTYPE::id << ")" << std::endl;
   std::cout << "WMMA Core Dimension: M=" << cfg::tcM << ", N=" << cfg::tcN << ", K=" << cfg::tcK << std::endl;
   std::cout << "WMMA Per-Warp Tile: M=" << cfg::tileM << ", N=" << cfg::tileN << ", K=" << cfg::tileK << std::endl;
-  std::cout << "WMMA CTA Tile: M=" << cta_M << ", N=" << cfg::tileN << ", K=" << cfg::tileK << std::endl;
+  std::cout << "WMMA CTA Tile: M=" << cta_M << ", N=" << cta_N << ", K=" << cfg::tileK << std::endl;
   std::cout << "Grid dimension: " << grid_dim[0] << "x" << grid_dim[1] << std::endl;
   std::cout << "Block dimension: " << block_dim[0] << "x" << block_dim[1] << std::endl;
   std::cout << "matrix A: " << M << "x" << K << std::endl;
@@ -533,7 +574,34 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
 
   // two stages: the kernel copies the next K tile while it computes on the other
+#ifdef WM
+  uint32_t smem_size = 2 * (cta_M + cta_N) * (bk + PAD) * sizeof(itype_t);
+  std::cout << std::dec << "Tiled CTA: warps=" << WM << "x" << WN << ", BK=" << bk << ", pad=" << PAD
+            << ", smem=" << smem_size << std::endl;
+#if OCC > 0
+  {
+    // the CTA's request raised to floor(LMEM / OCC), 1 KB aligned, so that the
+    // dispatcher's slot count (LMEM / request) and with it the resident CTAs
+    // per SM is exactly OCC
+    uint64_t lmem_cap;
+    RT_CHECK(vx_device_query(device, VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap));
+    uint32_t lmem_req = std::max(smem_size, uint32_t(lmem_cap / OCC) & ~1023u);
+    uint32_t lmem_slots = uint32_t(lmem_cap / lmem_req);
+    uint32_t warp_slots = uint32_t(num_warps / warps);
+    uint32_t resident = std::min(lmem_slots, warp_slots);
+    std::cout << "OCC " << OCC << ": lmem request " << lmem_req << " -> resident CTAs/SM " << resident
+              << ", resident warps " << resident * warps << std::endl;
+    if (resident != uint32_t(OCC)) {
+      std::cout << "Error: OCC=" << OCC << " gives " << resident << " resident CTAs" << std::endl;
+      cleanup();
+      return -1;
+    }
+    smem_size = lmem_req;
+  }
+#endif
+#else
   uint32_t smem_size = 2 * (cta_M * cfg::tileK + cfg::tileK * cfg::tileN) * sizeof(itype_t);
+#endif
 
   // Host result buffer — must outlive the async read enqueued below.
   std::vector<otype_t> h_C(sizeC);
@@ -571,6 +639,10 @@ int main(int argc, char *argv[]) {
   printf("Elapsed time: %lg ms\n", elapsed);
 
   std::cout << "verify result" << std::endl;
+  {
+    constexpr uint32_t n = cfg::tcK * cfg::i_ratio;  // products per FEDP uop
+    g_float_ulp = std::max<uint32_t>(FLOAT_ULP, (uint64_t(K) * (n + 1) + 5 * n - 1) / (5 * n));
+  }
   int errors = 0;
   {
     std::vector<otype_t> h_ref(sizeC);
@@ -581,6 +653,12 @@ int main(int argc, char *argv[]) {
         ++errors;
       }
     }
+  }
+
+  if constexpr (std::is_same<vt::OTYPE, vt::fp32>::value && !std::is_same<vt::ITYPE, vt::fp8>::value &&
+                !std::is_same<vt::ITYPE, vt::bf8>::value) {
+    std::cout << std::dec << "reference drift: max=" << g_max_ulp << " ULP, bound=" << g_float_ulp << " ULP (K=" << K
+              << ")" << std::endl;
   }
 
   std::cout << "cleanup" << std::endl;

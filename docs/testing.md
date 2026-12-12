@@ -64,6 +64,23 @@ Keep smoke and regression runs lean: enable debug or perf collection only for a 
     $ python3 ci/roofline.py --app=sgemm --driver=simx --args="-n128" --flops=4194304 \
         --cores=1 --warps=4 --threads=8 --issue-width=2 --plot --output=sgemm_roofline.png
 
+## NVIDIA Twin GEMMs
+
+Two GEMMs are structural twins of NVIDIA CUTLASS kernels: the same main loop, CTA, warp and K tiles, the same resident CTAs per SM, and the same hardware features, no more and no fewer (no `cp.async` on either side). They are the Vortex side of the Vortex-versus-NVIDIA SGEMM comparison. Run them from a profile build with the megapage heap, one SM, at 256x256x1024. `M` is the A100-matched memory setting: L1, L2 and DRAM latency and per-SM L2 bandwidth within 1-4% of A100 probe measurements.
+
+| Twin | NVIDIA kernel | App | `CONFIGS` |
+|---|---|---|---|
+| SIMT FP32, `a100` | CUTLASS `MmaPipelined` SIMT, CTA 64x64x8, warp 16x32, 4 CTAs/SM | `sgemm_simtq` | `-DGEN -DIM=1 -DIN=1 -DRBANK -DLDSQ=1 -DBM=64 -DBN=64 -DOCC=4 $M` |
+| WMMA FP16 to FP32, `a100` | CUTLASS tensor-op `MmaPipelined`, 2 stages, 4 CTAs/SM | `sgemm2_tcu` | `-DWM=2 -DWN=4 -DKT=2 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DOCC=4 $M` |
+
+    $ ../configure --profile=a100 --tooldir=$TOOLDIR     # a build directory of its own
+    $ export VORTEX_VM_MEGAPAGE_HEAP=1
+    $ M="-DVX_CFG_DCACHE_NUM_BANKS=8 -DVX_CFG_PLATFORM_MEMORY_LATENCY=257 -DVX_CFG_L2_LINK_LATENCY=71"
+    $ CONFIGS="-DGEN -DIM=1 -DIN=1 -DRBANK -DLDSQ=1 -DBM=64 -DBN=64 -DOCC=4 $M" \
+        ./ci/blackbox.sh --driver=simx --app=sgemm_simtq --cores=1 --perf=1 --args="-m256 -n256 -k1024"
+
+`sgemm_simtq` checks its result bit for bit (each output is one FMA chain in K order). `sgemm2_tcu` bounds its error as its `main.cpp` derives: the tensor core truncates, so the error grows with K.
+
 ## Creating Your Own Regression Test
 
 Inside `tests/regression` you will find a series of folders which are named based on what they test.
