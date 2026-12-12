@@ -52,6 +52,8 @@
 #include "tcu_unit.h"
 #endif
 
+#include "launch_prefetch.h"
+
 using namespace vortex;
 
 // The commit arbiter's inputs: the FPU, then the units it grants round-robin.
@@ -328,13 +330,27 @@ public:
 
     // The core's cache ports carry virtual addresses; under VM the socket's
     // MMUs translate them.
+    SimPortOut<MemReq> *ic_req0 = &icache_flush_buf_->Out;
+    SimPortIn<MemRsp> *ic_rsp0 = ic_rsp_in.at(0);
+    // Launch prefetch: its reads share the first port's flush input, behind
+    // the core's requests, and their responses end here.
+    if constexpr (kIcacheLpfLines != 0) {
+      snprintf(sname, 100, "%s-icache_lpf_arb", name.c_str());
+      icache_lpf_arb_ = TxRxArbiter<MemReq, MemRsp>::Create(sname, ArbiterType::Priority, 2, 1, 0, 0);
+      icache_flush_buf_->Out.bind(&icache_lpf_arb_->ReqIn.at(0));
+      icache_lpf_arb_->RspOut.at(0).bind(ic_rsp0);
+      icache_lpf_req_.bind(&icache_lpf_arb_->ReqIn.at(1));
+      icache_lpf_arb_->RspOut.at(1).bind(&icache_lpf_rsp_);
+      ic_req0 = &icache_lpf_arb_->ReqOut.at(0);
+      ic_rsp0 = &icache_lpf_arb_->RspIn.at(0);
+    }
     for (uint32_t p = 0; p < VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS; ++p) {
       simobject_->dcache_req_out.at(p) = dc_req_out.at(p);
       simobject_->dcache_rsp_in.at(p) = dc_rsp_in.at(p);
     }
     for (uint32_t f = 0; f < ICACHE_NUM_REQS; ++f) {
-      simobject_->icache_req_out.at(f) = (f == 0) ? &icache_flush_buf_->Out : ic_req_out.at(f);
-      simobject_->icache_rsp_in.at(f) = ic_rsp_in.at(f);
+      simobject_->icache_req_out.at(f) = (f == 0) ? ic_req0 : ic_req_out.at(f);
+      simobject_->icache_rsp_in.at(f) = (f == 0) ? ic_rsp0 : ic_rsp_in.at(f);
     }
 
     // initialize execute units. A full-bandwidth ALU or FPU takes its op
@@ -501,6 +517,10 @@ public:
   PcProfTable* pc_prof() const { return pc_prof_.get(); }
 
   void reset() {
+    // a device reset arms the launch prefetch; a launch keeps its state
+    if (!SimPlatform::instance().launch_resetting()) {
+      icache_lpf_.arm();
+    }
     for (auto& arb : ibuffer_arbs_) {
       arb.reset();
     }
@@ -542,6 +562,9 @@ public:
   }
 
   void tick() {
+    if constexpr (kIcacheLpfLines != 0) {
+      this->launch_prefetch_tick();
+    }
   #if !defined(VX_CFG_EXT_C_ENABLE)
     if (this->quiescent()) {
       this->idle_tick();
@@ -588,6 +611,11 @@ public:
     if (pending_total_ != 0 || pending_ifetches_ != 0 || ibuf_any_full_
      || !scheduler_->settled() || this->running()) {
       return false;
+    }
+    if constexpr (kIcacheLpfLines != 0) {
+      if (icache_lpf_.pending() || !icache_lpf_rsp_.empty()) {
+        return false;
+      }
     }
     if (simobject_->branch_ctl_in.size() != 0 || simobject_->warp_ctl_in.size() != 0
      || simobject_->bar_unlock_in.size() != 0 || simobject_->sched_unlock_in.size() != 0
@@ -737,6 +765,29 @@ public:
     }
 
     scheduler_->schedule_end();
+  }
+
+  // A flush of the icache re-arms its launch prefetch.
+  void launch_prefetch_arm() {
+    icache_lpf_.arm();
+  }
+
+  // The prefetch reads leave a cycle after the CTA that starts them is
+  // presented (VX_launch_prefetch's registered request), one line per cycle
+  // their responses are dropped.
+  void launch_prefetch_tick() {
+    while (!icache_lpf_rsp_.empty()) {
+      icache_lpf_rsp_.pop();
+    }
+    if (icache_lpf_.pending() && !icache_lpf_req_.full()) {
+      MemReq req(MemOp::LD, icache_lpf_.addr(), nullptr, 0, 0, simobject_->id(), 0);
+      icache_lpf_req_.send(req, 0);
+      icache_lpf_.pop();
+    }
+    auto &bus = scheduler_->cta_dispatcher()->bus_in;
+    if (!bus.empty() && !bus.peek().payload_beat) {
+      icache_lpf_.trigger(bus.peek().PC);
+    }
   }
 
 #ifdef VX_CFG_ICACHE_L0_ENABLE
@@ -1659,6 +1710,13 @@ private:
   std::vector<LsuMemAdapter::Ptr> dcache_adapters_;
   std::vector<TxBuffer<MemReq>::Ptr> dcache_flush_bufs_;
   TxBuffer<MemReq>::Ptr icache_flush_buf_;
+  // Launch prefetch (ICACHE_LAUNCH_PREFETCH): the icache reads and the
+  // arbiter that puts them on its first port, behind the core's requests.
+  static constexpr uint32_t kIcacheLpfLines = VX_CFG_ICACHE_LAUNCH_PREFETCH;
+  LaunchPrefetch icache_lpf_{kIcacheLpfLines, VX_CFG_L1_LINE_SIZE};
+  std::shared_ptr<TxRxArbiter<MemReq, MemRsp>> icache_lpf_arb_;
+  SimPortOut<MemReq> icache_lpf_req_{simobject_};
+  SimPortIn<MemRsp> icache_lpf_rsp_{simobject_, 2};
   // Fetch's icache requests and responses, one port per frontend slice.
   SimPortOutArray<MemReq> fetch_req_out_{simobject_, VX_CFG_FETCH_WIDTH};
   SimPortInArray<MemRsp> fetch_rsp_in_{simobject_, VX_CFG_FETCH_WIDTH, 2};
@@ -1819,6 +1877,10 @@ void Core::icache_l0_flush() {
   impl_->icache_l0_flush();
 }
 #endif
+
+void Core::launch_prefetch_arm() {
+  impl_->launch_prefetch_arm();
+}
 
 int Core::dcr_write(uint32_t addr, uint32_t value) {
   __unused(addr);

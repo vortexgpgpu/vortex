@@ -561,6 +561,9 @@ public:
   bool dcache_flush_done() const { return dcaches_->flush_done(); }
   void icache_flush_begin() {
     icaches_->flush_begin();
+    for (auto &core : cores_) {
+      core->launch_prefetch_arm();
+    }
 #ifdef VX_CFG_ICACHE_L0_ENABLE
     for (auto &core : cores_) {
       core->icache_l0_flush();
