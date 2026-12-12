@@ -50,6 +50,7 @@ void Dispatcher::on_reset() {
   for (auto& hi : held_input_) {
     hi = -1;
   }
+  out_reg_.assign(block_size_, nullptr);
 }
 
 void Dispatcher::on_tick() {
@@ -77,6 +78,16 @@ void Dispatcher::on_tick() {
     held = -1;
   }
 
+  // The iterator's output register passes its packet on as the unit's input
+  // buffer has room, and takes the next packet in the same cycle.
+  for (uint32_t b = 0; b < block_size_; ++b) {
+    auto &reg = out_reg_.at(b);
+    if (reg != nullptr && !Outputs.at(b).full()) {
+      Outputs.at(b).send(reg, out_delay_);
+      reg = nullptr;
+    }
+  }
+
   // process inputs
   uint32_t block_sent = 0;
   for (uint32_t b = 0; b < block_size_; ++b) {
@@ -90,7 +101,7 @@ void Dispatcher::on_tick() {
     // input[batch_idx*block_size + b] aggregates onto output[b]; the op
     // leaves its slot queue only when the unit's input has room.
     auto& output = Outputs.at(b);
-    if (output.full())
+    if (iter_out_reg_ ? (out_reg_.at(b) != nullptr) : output.full())
       continue;
     if (now < block_free_.at(b))
       continue;
@@ -184,8 +195,13 @@ void Dispatcher::on_tick() {
       ++block_sent;
     }
     DT(3, this->name() << "-pipeline dispatch: " << *new_trace);
-    // A registered iterator presents each packet a cycle after it takes it.
-    output.send(new_trace, out_delay_ + (iter_out_reg_ ? 1 : 0));
+    // A registered iterator presents each packet from its output register,
+    // a cycle after it takes it.
+    if (iter_out_reg_) {
+      out_reg_.at(b) = new_trace;
+    } else {
+      output.send(new_trace, out_delay_);
+    }
   }
 
   // advance to next batch once all blocks in the current batch have been processed
@@ -206,6 +222,11 @@ void Dispatcher::on_tick() {
 
 // An op held in a block's iterator, or a block mid-split.
 bool Dispatcher::busy() const {
+  for (auto reg : out_reg_) {
+    if (reg != nullptr) {
+      return true;
+    }
+  }
   for (auto held : held_input_) {
     if (held >= 0) {
       return true;
