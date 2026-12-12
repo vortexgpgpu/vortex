@@ -202,11 +202,19 @@ protected:
   // max_winner, and a plain read also serves every pending lane reading the
   // same word. A store or an atomic takes its bank alone, so lanes writing one
   // word land in lane order and the highest lane's bytes are the ones left.
+  // With store merging, a plain store also serves every pending lane writing
+  // the winner's word whose 4-byte units (the part's banks) no lower pending
+  // lane of that word writes: lanes sharing a unit still land in lane order.
   BitVector<> select_pass(const Request &r, const BitVector<> &pending, uint32_t max_winner = ~0u) const {
     uint32_t num_banks = 1u << config_.B;
     std::vector<int32_t> winner(num_banks, -1);
     BitVector<> served(pending.size());
     bool join = is_plain_read(r.req);
+#ifdef VX_CFG_LMEM_STORE_MERGE_ENABLE
+    bool merge = r.req.is_write() && !r.req.is_amo();
+    // the units of the winner's word that its bank's pending lanes so far write
+    std::vector<uint32_t> word_units(merge ? num_banks : 0, 0);
+#endif
     for (uint32_t i = 0; i < pending.size(); ++i) {
       if (!pending.test(i)) {
         continue;
@@ -219,12 +227,42 @@ protected:
         }
         winner.at(b) = i;
         served.set(i);
+#ifdef VX_CFG_LMEM_STORE_MERGE_ENABLE
+        if (merge) {
+          word_units.at(b) = this->lane_units(r, i);
+        }
+#endif
       } else if (join && this->bank_word(addr) == this->bank_word(this->lane_addr(r, winner.at(b)))) {
         served.set(i);
       }
+#ifdef VX_CFG_LMEM_STORE_MERGE_ENABLE
+      else if (merge && this->bank_word(addr) == this->bank_word(this->lane_addr(r, winner.at(b)))) {
+        uint32_t u = this->lane_units(r, i);
+        if ((word_units.at(b) & u) == 0) {
+          served.set(i);
+        }
+        word_units.at(b) |= u;
+      }
+#endif
     }
     return served;
   }
+
+#ifdef VX_CFG_LMEM_STORE_MERGE_ENABLE
+  // the 4-byte units lane i writes, within its memory block: lanes of one
+  // word share the block, so their masks compare directly
+  uint32_t lane_units(const Request &r, uint32_t i) const {
+    static_assert(VX_CFG_MEM_BLOCK_SIZE <= 128, "a block's units fit 32 bits");
+    uint64_t be = this->lane_req(r, i).byteen.at(i % config_.num_lanes);
+    uint32_t units = 0;
+    for (uint32_t u = 0; u < VX_CFG_MEM_BLOCK_SIZE / 4; ++u) {
+      if ((be >> (4 * u)) & 0xf) {
+        units |= (1u << u);
+      }
+    }
+    return units;
+  }
+#endif
 
 #if VX_CFG_EXT_A_ENABLED
   // A 64-bit atomic of a 32-bit hart covers the words of two adjacent banks.

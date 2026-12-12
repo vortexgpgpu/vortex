@@ -94,6 +94,21 @@ tests:
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_WAVEFRONT_ENABLE
   shape:
     threads: 16
+# Store merging next to atomics and LR/SC: byte stores to the two 4-byte
+# units of an 8-byte bank word merge into one bank access, lanes storing one
+# unit still land in lane order, and atomics never merge. A bank word has two
+# units only at XLEN 64.
+- id: lmem-access-amo-store-merge
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: lmem_access
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_LMEM_STORE_MERGE_ENABLE
+  xlen:
+  - 64
+  shape:
+    threads: 16
 # Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q) on local and global memory:
 # lane patterns, register groups, word alignments and the offset limits.
 - id: ldst-wide-1

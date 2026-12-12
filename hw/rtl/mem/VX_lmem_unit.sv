@@ -71,7 +71,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     // Wavefronts: the LSU blocks' requests have 2 * NUM_LANES lanes and two
     // tags, a pair of packets'
-    parameter WF_ENABLE     = 0
+    parameter WF_ENABLE     = 0,
+    // Store merging: a plain store's lanes writing different 4-byte units of
+    // one bank word share its bank access
+    parameter STORE_MERGE   = 0
 ) (
     input wire clk,
     input wire reset,
@@ -269,6 +272,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .INSTANCE_ID    (`SFORMATF(("%s-engine0", INSTANCE_ID))),
         .NUM_LANES      (REQ_LANES),
         .PKT_LANES      (WF_ENABLE ? NUM_LANES : 0),
+        .STORE_MERGE    (STORE_MERGE),
         .NUM_BANKS      (NUM_BANKS),
         .WORD_SIZE      (WORD_SIZE),
         .ADDR_WIDTH     (ADDR_WIDTH),

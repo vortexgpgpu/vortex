@@ -394,6 +394,20 @@ can help: more than one LSU block, `NUM_LSU_LANES` below `NUM_THREADS`, and a
 bank row of at least two packets' words (`LMEM_NUM_BANKS ≥ 2 ×
 NUM_LSU_LANES`); otherwise the RTL and SimX are the default ones.
 
+**Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default). A store
+takes its bank alone, so at XLEN 64 two FP32 lanes writing the two halves of
+one 8-byte bank word take one pass each. NVIDIA's 32 × 4-byte banks (H100
+microbenchmark: conflicts count per 4-byte bank) write them in one wavefront.
+With the knob, a plain store's pass also serves every pending lane writing the
+winner's word whose 4-byte units no lower pending lane of that word writes;
+each unit of the bank word takes its data and byte enables from its one served
+lane, through a per-unit one-hot mux that replaces the winner's data mux.
+Lanes writing one unit still land in lane order, and atomics never merge. The
+engine adds one lane × lane unit-overlap matrix beside its same-word matrix.
+Two lanes writing units of different rows of one bank still conflict, where
+4-byte banks would not; this is the remaining gap to the part. At XLEN 32 a
+bank word is one unit and the knob changes nothing.
+
 ### 5.3 Global path
 
 | stage | role |
