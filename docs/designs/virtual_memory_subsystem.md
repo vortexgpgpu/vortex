@@ -350,7 +350,10 @@ together, only once no walk is outstanding, and `flush_if.done` reports the
 same condition. `empty` — no request in the input stage or the output stage,
 no fault response owed, and the miss station idle — feeds `socket_mmu_drained = dmmu.empty ∧ immu.empty`,
 which the socket's busy waits on; a core's barrier and dcache flush wait on
-its own lanes' `lane_idle`. A request still offered to the input
+its own lanes' `lane_idle`. Both statuses the busy and the barrier read are
+registered, set only after a cycle in which the path held nothing and accepted
+none of its requests, so each reports a drain one cycle late; the flush reads
+`lane_idle` directly and latches its start. A request still offered to the input
 stage belongs to its client, which covers it.
 
 ### 3.7 The instruction side
@@ -776,8 +779,9 @@ units bound through ports:
   `c × N + N − 1`; the dMMU sends each core's SFU the level of its own lanes
   (`ClientIdleOut`: nothing held in them and none of their requests parked),
   which the core's barrier waits on, as the RTL's per-lane `lane_idle`
-  does. Unlike the RTL's `dcache_path_drained`, the barrier does not also
-  wait on the L1 link after the dMMU.
+  does; the level reaches the SFU through a latency-1 bind, registered as
+  the RTL's `dcache_path_fenced` is. Unlike the RTL's `dcache_path_drained`,
+  the barrier does not also wait on the L1 link after the dMMU.
 - **`L2Tlb`** ([`tlb_l2.cpp`](../../sim/simx/mem/tlb_l2.cpp)) — one request
   per tick accepted round-robin over clients into a pipe that retires after
   `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first, then the

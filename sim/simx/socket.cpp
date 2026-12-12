@@ -405,9 +405,10 @@ public:
       }
 
 #ifdef VX_CFG_VM_ENABLE
-      // A core's barrier waits for its own dMMU lanes only. The SFU, created
-      // after the dMMU, sees the level in the cycle the dMMU drives it.
-      dcache_mmu_->ClientIdleOut.at(i).bind(&cores_.at(i)->sfu_unit()->dmmu_idle_in, 0);
+      // A core's barrier waits for its own dMMU lanes only, on a registered
+      // level: idle only after a cycle in which the lanes held none of the
+      // core's requests and took none, so a drain shows a cycle late.
+      dcache_mmu_->ClientIdleOut.at(i).bind(&cores_.at(i)->sfu_unit()->dmmu_idle_in, 1);
 #endif
     }
 
