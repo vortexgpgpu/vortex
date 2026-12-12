@@ -75,6 +75,11 @@ public:
 
   // The LSU's drained level, which a barrier waits on.
   SimPortIn<bool> lsu_drained_in;
+#ifdef VX_CFG_VM_ENABLE
+  // The idle level of this core's lanes of the socket dMMU, which a barrier
+  // also waits on.
+  SimPortIn<bool> dmmu_idle_in;
+#endif
 
   CsrUnit &csr_unit() { return *csr_unit_; }
   const WctlUnit &wctl_unit() const { return *wctl_unit_; }
@@ -201,6 +206,10 @@ private:
   std::array<BarArrive, VX_CFG_NUM_SFU_BLOCKS> bar_arrive_{};
   // The newest level seen on lsu_drained_in.
   bool lsu_drained_ = true;
+#ifdef VX_CFG_VM_ENABLE
+  // The newest level seen on dmmu_idle_in.
+  bool dmmu_idle_ = true;
+#endif
   // The newest level per warp seen on pending_alm_empty_in.
   std::array<bool, VX_CFG_NUM_WARPS> pending_alm_empty_;
 #ifdef VX_CFG_EXT_RTU_ENABLE

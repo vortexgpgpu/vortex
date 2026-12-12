@@ -771,7 +771,13 @@ units bound through ports:
   leaves a cycle late; otherwise responses pass through. The DXA's gmem
   output carries its own request register under VM, as in the RTL.
   The dcache flush needs no MMU wait: SimX flushes the caches from the host
-  after the run has drained, when every MMU is already empty.
+  after the run has drained, when every MMU is already empty. The socket's
+  dMMU and iMMU serve all its cores, core `c` on ports `c × N` to
+  `c × N + N − 1`; the dMMU sends each core's SFU the level of its own lanes
+  (`ClientIdleOut`: nothing held in them and none of their requests parked),
+  which the core's barrier waits on, as the RTL's per-lane `lane_idle`
+  does. Unlike the RTL's `dcache_path_drained`, the barrier does not also
+  wait on the L1 link after the dMMU.
 - **`L2Tlb`** ([`tlb_l2.cpp`](../../sim/simx/mem/tlb_l2.cpp)) — one request
   per tick accepted round-robin over clients into a pipe that retires after
   `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first, then the
@@ -783,8 +789,10 @@ units bound through ports:
   1 → 0 step), PTE fetches on a dedicated `MemReqOut` port demuxed by
   walker index in the tag, and the first-fault latch.
 
-Wiring ([`cluster.cpp`](../../sim/simx/cluster.cpp)): every core's two `Mmu`
-instances are clients of the cluster `L2Tlb`, followed by each socket's unit
+Wiring ([`cluster.cpp`](../../sim/simx/cluster.cpp)): every socket's dMMU and
+iMMU ([`socket.cpp`](../../sim/simx/socket.cpp)), created after its L1 caches
+and ahead of its cores so a response passes through in the cycle it arrives,
+are clients of the cluster `L2Tlb`, followed by each socket's unit
 `Mmu` ([`socket.cpp`](../../sim/simx/socket.cpp)) and the cluster's unit `Mmu`
 in front of the rcache / ocache, placed as in the RTL
 between the tcache / rtcache / DXA gmem ports and the socket arbiter; `set_satp`
@@ -798,18 +806,16 @@ order starves the walker once untranslated clients share the port).
 pending walk holds no packet in a port.
 
 The control plane is identical in shape: `VX_DCR_MMU_SATP_LO` stores the
-half, `SATP_HI` fans the assembled value to the walker and every core's MMUs
+half, `SATP_HI` fans the assembled value to the walker and every socket's MMUs
 (`set_satp` flushes a TLB only on an actual change), `FAULT_INFO` write
 clears, and the fault DCRs read the first cluster holding a latched report.
 The processor loop **ends the launch** as soon as a fault is latched and the
 fabric is quiet, since a killed fetch owes no response.
 
-Two deliberate divergences from the RTL, both on the SimX side of the
-parity gate:
+One deliberate divergence from the RTL, on the SimX side of the parity gate:
 
 | aspect | RTL | SimX |
 |---|---|---|
-| L1 placement | one dMMU + one iMMU **per socket**, `SOCKET_SIZE × DCACHE_NUM_REQS` lanes | one `Mmu` pair **per core** (`DCACHE_NUM_REQS` + `ICACHE_NUM_REQS` ports) — identical at `SOCKET_SIZE = 1` |
 | L1 permission faults | killed locally, **not reported** (the socket boundary carries only the translation fabric) | killed and reported through a `report_only` request the walker latches |
 
 ---
@@ -819,7 +825,7 @@ parity gate:
 Six VM counters live in the memory-subsystem MPM class
 (`VX_DCR_MPM_CLASS_MEM = 7`, `[csr_mpm_mem]` in
 [`VX_types.toml`](../../VX_types.toml)), summed over the icache and dcache
-MMUs of a core:
+MMUs of the core's socket:
 
 | CSR | meaning |
 |---|---|
@@ -897,6 +903,7 @@ sizes must be powers of two ≥ 2 (static asserts).
 | `vm-fault` | `vm_fault -t0` | unmapped page → device error and first-fault report |
 | `vm-sparse` | `vm_sparse`, `EXT_A` | null translations: unbound pages read 0 and drop stores and atomics, rebinds, two pages on one, CP copies; code at the end of a page before an unmapped one |
 | `parity-vm-sgemm/vecadd/sparse` | `check: model_parity` | exact instret + cycles within tolerance, simx vs rtlsim |
+| `parity-vm-vecadd-wide-socket2` | `check: model_parity`, two cores per socket | the socket dMMU and iMMU shared by both cores' lanes |
 | `vm-rtu` | `rt_smoke`, `EXT_RTU`, randomized VA | rtcache misses through the socket unit MMU |
 | `vm-dxa` | `sgemm2_dxa`, `EXT_DXA`, randomized VA | DXA gmem reads through the socket unit MMU |
 | `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: model_parity`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
@@ -940,7 +947,6 @@ Grades: ✅ done · ⚠️ partial · ❌ pending.
 | Null translations for sparse reservations | ✅ | RTL + SimX + CP; `VX_MEM_SPARSE`, `vx_buffer_bind` |
 | **L1 permission-fault report** | ⚠️ | detected and killed in RTL, not surfaced to the host; SimX reports it. `vm_fault -t1` waits on this |
 | **RTL MMU perf counters** | ⚠️ | computed at the socket, not routed through `sysmem_perf`; MPM reads zero on rtlsim / FPGA |
-| **SimX L1 placement** | ⚠️ | per core, vs per socket in RTL — identical only at `SOCKET_SIZE = 1` |
 | **RTL CP MMU** | ❌ | RTL CP has no walker; `DEV_CAPS.VM_ENABLED = 0` on FPGA, so VM is simulation-only |
 | Chip-wide L3 TLB, TLB inclusion policy, a `VX_dma` block with its own TLB | ❌ | not started |
 | ASIDs, A/D write-back, PMP, Sv48/Sv57 | ❌ | deliberate: single global address space; runtime pre-sets A/D |
@@ -974,13 +980,11 @@ not drive translation.
    host distinguishes a protection violation from an unmapped page.
 2. **Route the socket MMU counters** through `sysmem_perf` so the MPM `vm:`
    line is real on rtlsim and FPGA.
-3. **Move the SimX L1 stage to the socket** so the timing model matches the
-   RTL at `SOCKET_SIZE > 1`.
-4. **RTL CP MMU.** A walker and TLB in `VX_cp_dma` honouring `F_MEM_PHYSICAL`,
+3. **RTL CP MMU.** A walker and TLB in `VX_cp_dma` honouring `F_MEM_PHYSICAL`,
    plus the `CP_SATP` registers and `DEV_CAPS.VM_ENABLED`, so VM runs on
    hardware ([`command_processor.md`](command_processor.md) §10).
-5. **Retire `VX_CFG_TLB_SIZE`** once `sim/common/mem.cpp` stops reading it.
-6. A chip-wide L3 TLB, inclusion-policy knobs, and a translated DMA block
+4. **Retire `VX_CFG_TLB_SIZE`** once `sim/common/mem.cpp` stops reading it.
+5. A chip-wide L3 TLB, inclusion-policy knobs, and a translated DMA block
    remain open design directions; none is started.
 
 **Superseded directions** (recorded to avoid revival): a per-core MMU inside

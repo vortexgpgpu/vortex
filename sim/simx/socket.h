@@ -49,7 +49,7 @@ public:
     Cache::PerfStats   rtcache;
 #endif
 #ifdef VX_CFG_VM_ENABLE
-    // TLB counters of the socket: the sum of its cores' MMUs.
+    // TLB counters of the socket: the sum of its dMMU and iMMU.
     struct {
       uint64_t tlb_reads = 0;
       uint64_t tlb_hits = 0;
@@ -67,11 +67,15 @@ public:
          const char* name,
          uint32_t socket_id,
          Cluster* cluster,
+         uint32_t l1_tlb_client = 0,
          uint32_t unit_tlb_client = 0);
 
   ~Socket();
 
   uint32_t id() const { return socket_id_; }
+
+  // The cluster-TLB client index of the dMMU; the iMMU's is the next one.
+  uint32_t l1_tlb_client() const { return l1_tlb_client_; }
 
   // The unit MMU's client index at the cluster TLB.
   uint32_t unit_tlb_client() const { return unit_tlb_client_; }
@@ -114,11 +118,14 @@ public:
   RtuCore::Ptr& rtu_core();
 #endif
 
-#ifdef SIMX_SOCKET_UNIT_MMU
-  // Unit MMU: its miss/fill link to the cluster TLB, and the device satp
-  // (Cluster::set_mmu_satp), which flushes its TLB on an actual change.
-  SimPortOut<TlbReq>& tlb_miss_out();
-  SimPortIn<TlbRsp>& tlb_fill_in();
+#ifdef VX_CFG_VM_ENABLE
+  // A socket MMU's miss/fill link to the cluster TLB; `mmu` is one of
+  // SOCKET_DMMU_IDX, SOCKET_IMMU_IDX and, with the unit MMU, SOCKET_UMMU_IDX.
+  SimPortOut<TlbReq> &tlb_miss_out(uint32_t mmu);
+  SimPortIn<TlbRsp> &tlb_fill_in(uint32_t mmu);
+
+  // The device satp (Cluster::set_mmu_satp): each socket MMU flushes its TLB
+  // on an actual change.
   void set_satp(uint64_t satp);
 #endif
 
@@ -128,6 +135,7 @@ protected:
 private:
   uint32_t socket_id_;
   Cluster* cluster_;
+  uint32_t l1_tlb_client_;
   uint32_t unit_tlb_client_;
 
   class Impl;

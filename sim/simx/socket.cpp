@@ -17,8 +17,9 @@
 #include "cluster.h"
 #include "constants.h"
 #include "types.h"
-#ifdef SIMX_SOCKET_UNIT_MMU
+#ifdef VX_CFG_VM_ENABLE
 #include "mem/mmu.h"
+#include "sfu_unit.h"
 #endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
 #include "dxa_core.h"
@@ -327,6 +328,24 @@ public:
     }
 #endif
 
+#ifdef VX_CFG_VM_ENABLE
+    // ── Socket MMUs ─────────────────────────────────────────────────────
+    // One per L1 cache, shared by the socket's cores: core c owns ports
+    // c * N to c * N + N - 1 of each. Created after the L1 caches and ahead of
+    // the cores, they tick after the caches and before every unit of a core:
+    // a response passes through an MMU in the cycle it arrives, and the fetch
+    // L0 or its arbiter, the coalescer or a lane adapter takes it that cycle,
+    // as through the RTL MMUs' combinational response path.
+    uint32_t mmu_tlb_client = simobject_->l1_tlb_client();
+    snprintf(sname, 100, "%s-dcache_mmu", name.c_str());
+    dcache_mmu_ = Mmu::Create(sname, uint32_t(cores_per_socket) * VX_CFG_DCACHE_NUM_REQS, VX_CFG_DTLB_SIZE,
+                              mmu_tlb_client + SOCKET_DMMU_IDX, false, false, true, false, true,
+                              uint32_t(cores_per_socket));
+    snprintf(sname, 100, "%s-icache_mmu", name.c_str());
+    icache_mmu_ = Mmu::Create(sname, uint32_t(cores_per_socket) * ICACHE_NUM_REQS, VX_CFG_ITLB_SIZE,
+                              mmu_tlb_client + SOCKET_IMMU_IDX, true, false, true, false);
+#endif
+
     // create cores
     for (uint32_t i = 0; i < cores_per_socket; ++i) {
       uint32_t core_id = simobject_->id() * cores_per_socket + i;
@@ -355,17 +374,41 @@ public:
       }
     };
 
-    // connect cores to caches
+    // connect cores to caches, under VM through the socket MMUs
     for (uint32_t i = 0; i < cores_per_socket; ++i) {
       for (uint32_t j = 0; j < ICACHE_NUM_REQS; ++j) {
-        cores_.at(i)->icache_req_out.at(j)->bind(icaches_->core_req_in.at(i).at(j));
-        icaches_->core_rsp_out.at(i).at(j)->bind(cores_.at(i)->icache_rsp_in.at(j));
+        SimPortOut<MemReq> *req_out = cores_.at(i)->icache_req_out.at(j);
+        SimPortIn<MemRsp> *rsp_in = cores_.at(i)->icache_rsp_in.at(j);
+#ifdef VX_CFG_VM_ENABLE
+        uint32_t p = i * ICACHE_NUM_REQS + j;
+        req_out->bind(&icache_mmu_->ReqIn.at(p));
+        icache_mmu_->RspOut.at(p).bind(rsp_in);
+        req_out = &icache_mmu_->ReqOut.at(p);
+        rsp_in = &icache_mmu_->RspIn.at(p);
+#endif
+        req_out->bind(icaches_->core_req_in.at(i).at(j));
+        icaches_->core_rsp_out.at(i).at(j)->bind(rsp_in);
       }
 
       for (uint32_t j = 0; j < VX_CFG_DCACHE_NUM_REQS; ++j) {
-        bind_l1_link(i, j, *cores_.at(i)->dcache_req_out.at(j), *dcaches_->core_req_in.at(i).at(j),
-                     *dcaches_->core_rsp_out.at(i).at(j), *cores_.at(i)->dcache_rsp_in.at(j));
+        SimPortOut<MemReq> *req_out = cores_.at(i)->dcache_req_out.at(j);
+        SimPortIn<MemRsp> *rsp_in = cores_.at(i)->dcache_rsp_in.at(j);
+#ifdef VX_CFG_VM_ENABLE
+        uint32_t p = i * VX_CFG_DCACHE_NUM_REQS + j;
+        req_out->bind(&dcache_mmu_->ReqIn.at(p));
+        dcache_mmu_->RspOut.at(p).bind(rsp_in);
+        req_out = &dcache_mmu_->ReqOut.at(p);
+        rsp_in = &dcache_mmu_->RspIn.at(p);
+#endif
+        bind_l1_link(i, j, *req_out, *dcaches_->core_req_in.at(i).at(j),
+                     *dcaches_->core_rsp_out.at(i).at(j), *rsp_in);
       }
+
+#ifdef VX_CFG_VM_ENABLE
+      // A core's barrier waits for its own dMMU lanes only. The SFU, created
+      // after the dMMU, sees the level in the cycle the dMMU drives it.
+      dcache_mmu_->ClientIdleOut.at(i).bind(&cores_.at(i)->sfu_unit()->dmmu_idle_in, 0);
+#endif
     }
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
@@ -426,6 +469,12 @@ public:
       if (core->running())
         return true;
     }
+#ifdef VX_CFG_VM_ENABLE
+    // Parked translations hold no channel packet.
+    if (!dcache_mmu_->empty() || !icache_mmu_->empty()) {
+      return true;
+    }
+#endif
   #ifdef SIMX_SOCKET_UNIT_MMU
     // Parked translations hold no channel packet.
     if (!unit_mmu_->empty()) {
@@ -459,13 +508,10 @@ public:
     perf_stats.rtcache = rtcache_->perf_stats();
 #endif
 #ifdef VX_CFG_VM_ENABLE
-    for (auto &core : cores_) {
-      auto m = core->mmu_perf_stats();
-      perf_stats.mmu.tlb_reads += m.tlb_reads;
-      perf_stats.mmu.tlb_hits += m.tlb_hits;
-      perf_stats.mmu.tlb_misses += m.tlb_misses;
-      perf_stats.mmu.tlb_evictions += m.tlb_evictions;
-    }
+    perf_stats.mmu.tlb_reads = dcache_mmu_->tlb_reads() + icache_mmu_->tlb_reads();
+    perf_stats.mmu.tlb_hits = dcache_mmu_->tlb_hits() + icache_mmu_->tlb_hits();
+    perf_stats.mmu.tlb_misses = dcache_mmu_->tlb_misses() + icache_mmu_->tlb_misses();
+    perf_stats.mmu.tlb_evictions = dcache_mmu_->tlb_evictions() + icache_mmu_->tlb_evictions();
 #endif
     return perf_stats;
   }
@@ -543,21 +589,33 @@ public:
   RtuCore::Ptr& rtu_core() { return rtu_core_; }
 #endif
 
+#ifdef VX_CFG_VM_ENABLE
+  Mmu &mmu(uint32_t idx) {
 #ifdef SIMX_SOCKET_UNIT_MMU
-  SimPortOut<TlbReq>& tlb_miss_out() { return unit_mmu_->TlbMissOut; }
-  SimPortIn<TlbRsp>& tlb_fill_in() { return unit_mmu_->TlbFillIn; }
-  // The unit caches are virtually tagged: a satp commit flushes the unit
-  // TLB and invalidates them.
+    if (idx == SOCKET_UMMU_IDX) {
+      return *unit_mmu_;
+    }
+#endif
+    VX_ASSERT(idx == SOCKET_DMMU_IDX || idx == SOCKET_IMMU_IDX, "no socket MMU " << idx);
+    return (idx == SOCKET_DMMU_IDX) ? *dcache_mmu_ : *icache_mmu_;
+  }
+
   void set_satp(uint64_t satp) {
+    dcache_mmu_->set_satp(satp);
+    icache_mmu_->set_satp(satp);
+#ifdef SIMX_SOCKET_UNIT_MMU
+    // The unit caches are virtually tagged: a satp commit flushes the unit
+    // TLB and invalidates them.
     unit_mmu_->set_satp(satp);
-  #ifdef VX_CFG_EXT_TEX_ENABLE
+#ifdef VX_CFG_EXT_TEX_ENABLE
     tcache_->invalidate();
     // a satp commit flushes the tcache, which empties the descriptor slots too
     tex_core_->desc_flush();
-  #endif
-  #ifdef VX_CFG_EXT_RTU_ENABLE
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
     rtcache_->invalidate();
-  #endif
+#endif
+#endif
   }
 #endif
 
@@ -580,6 +638,10 @@ private:
   Cache::Ptr              rtcache_;
   RtuBusArbiter::Ptr      rtu_bus_arb_;
 #endif
+#ifdef VX_CFG_VM_ENABLE
+  Mmu::Ptr dcache_mmu_;
+  Mmu::Ptr icache_mmu_;
+#endif
 #ifdef SIMX_SOCKET_UNIT_MMU
   Mmu::Ptr                unit_mmu_;
 #endif
@@ -591,12 +653,14 @@ Socket::Socket(const SimContext& ctx,
                 const char* name,
                 uint32_t socket_id,
                 Cluster* cluster,
+                uint32_t l1_tlb_client,
                 uint32_t unit_tlb_client)
   : SimObject(ctx, name)
   , mem_req_out(VX_CFG_L1_MEM_PORTS)
   , mem_rsp_in(VX_CFG_L1_MEM_PORTS)
   , socket_id_(socket_id)
   , cluster_(cluster)
+  , l1_tlb_client_(l1_tlb_client)
   , unit_tlb_client_(unit_tlb_client)
   , impl_(new Impl(this))
 {}
@@ -671,13 +735,13 @@ RtuCore::Ptr& Socket::rtu_core() {
 }
 #endif
 
-#ifdef SIMX_SOCKET_UNIT_MMU
-SimPortOut<TlbReq>& Socket::tlb_miss_out() {
-  return impl_->tlb_miss_out();
+#ifdef VX_CFG_VM_ENABLE
+SimPortOut<TlbReq> &Socket::tlb_miss_out(uint32_t mmu) {
+  return impl_->mmu(mmu).TlbMissOut;
 }
 
-SimPortIn<TlbRsp>& Socket::tlb_fill_in() {
-  return impl_->tlb_fill_in();
+SimPortIn<TlbRsp> &Socket::tlb_fill_in(uint32_t mmu) {
+  return impl_->mmu(mmu).TlbFillIn;
 }
 
 void Socket::set_satp(uint64_t satp) {

@@ -23,7 +23,8 @@ Mmu::Mmu(const SimContext& ctx,
          bool rsp_reg,
          bool write_enable,
          bool always_join,
-         bool flush_order)
+         bool flush_order,
+         uint32_t num_clients)
   : SimObject(ctx, name)
   , ReqIn(this, num_ports, REQ_IN_SIZE)
   , RspOut(this, num_ports)
@@ -31,7 +32,9 @@ Mmu::Mmu(const SimContext& ctx,
   , RspIn(this, num_ports, 2)
   , TlbMissOut(this)
   , TlbFillIn(this)
+  , ClientIdleOut(this, num_clients)
   , num_ports_(num_ports)
+  , ports_per_client_((num_clients != 0) ? (num_ports / num_clients) : num_ports)
   , client_id_(client_id)
   , exec_side_(exec_side)
   , rsp_reg_(rsp_reg)
@@ -43,7 +46,10 @@ Mmu::Mmu(const SimContext& ctx,
   , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
   , replay_(num_ports)
   , fault_rsp_(num_ports)
-    , pf_slot_(num_ports) {
+    , pf_slot_(num_ports)
+  , client_idle_sent_(num_clients, true) {
+  VX_ASSERT(num_clients <= 64 && (num_clients == 0 || num_ports % num_clients == 0),
+            this->name() << " cannot split " << num_ports << " ports among " << num_clients << " clients");
   for (auto& in : ReqIn) {
     in.set_registered_ready(true);
   }
@@ -68,7 +74,8 @@ void Mmu::on_reset() {
   rr_miss_ = 0;
   rr_drain_ = 0;
   reserved_port_ = num_ports_;
-  reports_ = {};
+  reports_.clear();
+  client_idle_sent_.assign(client_idle_sent_.size(), true);
   // Physical pages move under a virtual address between launches, so
   // cached translations cannot outlive one — the shared levels clear here
   // too and would otherwise disagree with this one.
@@ -107,6 +114,27 @@ bool Mmu::empty() const {
     }
   }
   return reports_.empty();
+}
+
+bool Mmu::client_idle(uint32_t client) const {
+  uint32_t first = client * ports_per_client_;
+  for (uint32_t p = first; p < first + ports_per_client_; ++p) {
+    if (!replay_.at(p).empty() || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
+      return false;
+    }
+  }
+  // An entry counts for a client while the client has requests parked on it.
+  for (auto &e : mshr_) {
+    if (e.valid && ((e.clients >> client) & 1)) {
+      return false;
+    }
+  }
+  for (auto &r : reports_) {
+    if (r.first == client) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool Mmu::needs_translation(const MemReq& req) const {
@@ -197,7 +225,7 @@ void Mmu::replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
   // re-checked against the flags the walk brought back.
   if (!tlb_perm_ok(flags, access_of(req), memop_is_amo(req.op))) {
     kill_request(port, req);
-    report_fault(req);
+    report_fault(port, req);
     DT(3, this->name() << " perm-fault: vpn=0x" << std::hex
                        << (req.addr >> VX_VM_PAGE_LOG2_SIZE) << std::dec);
     return;
@@ -217,14 +245,14 @@ void Mmu::replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
   replay_.at(port).push(translated);
 }
 
-void Mmu::report_fault(const MemReq& req) {
+void Mmu::report_fault(uint32_t port, const MemReq &req) {
   TlbReq report;
   report.vpn = req.addr >> VX_VM_PAGE_LOG2_SIZE;
   report.access = access_of(req);
   report.amo = memop_is_amo(req.op);
   report.client_id = client_id_;
   report.report_only = true;
-  reports_.push(report);
+  reports_.emplace_back(client_of(port), report);
 }
 
 void Mmu::on_tick() {
@@ -258,10 +286,16 @@ void Mmu::on_tick() {
   // 2) The miss station. A filled entry stays live while requests remain
   // parked on it, so a same-page miss that arrives meanwhile joins it and
   // takes its result rather than walking again; it frees the cycle after its
-  // queue empties.
+  // queue empties. A client stays on an entry until the cycle after its last
+  // parked request there drains, as the RTL's per-lane parked count does.
   for (auto &e : mshr_) {
     if (e.valid && e.filled && e.parked.empty()) {
       e = MshrEntry();
+      continue;
+    }
+    e.clients = 0;
+    for (auto &pr : e.parked) {
+      e.clients |= uint64_t(1) << client_of(pr.first);
     }
   }
   // 2b) Consume a fill: install the translation and mark its entry filled.
@@ -338,8 +372,8 @@ void Mmu::on_tick() {
   // 3b) Drain fault reports on the same link. These carry no slot and
   // expect no fill, so they cannot be folded into the miss station.
   if (!reports_.empty() && !TlbMissOut.full()) {
-    TlbMissOut.send(reports_.front(), 1);
-    reports_.pop();
+    TlbMissOut.send(reports_.front().second, 1);
+    reports_.pop_front();
   }
 
   // 4) Forward requests. This is a hit-under-miss stage: a hit issues
@@ -396,7 +430,7 @@ void Mmu::on_tick() {
           data->fill(0);
           pf_slot_.at(p) = MemRsp(req.tag, req.hart_id, req.uuid, data);
         }
-        report_fault(req);
+        report_fault(p, req);
         ReqIn.at(p).pop();
         continue;
       }
@@ -421,6 +455,8 @@ void Mmu::on_tick() {
   if (reserve) {
     port = reserved_miss ? reserved_port_ : num_ports_;
   }
+  // A miss no entry can take holds the arbitration for the next cycle.
+  bool held = false;
   if (port != num_ports_) {
     const auto& req = ReqIn.at(port).peek();
     uint64_t vpn = req.addr >> VX_VM_PAGE_LOG2_SIZE;
@@ -428,20 +464,32 @@ void Mmu::on_tick() {
     if (id < 0) {
       id = mshr_alloc(vpn);
     }
-    if (id < 0 || mshr_[id].parked.size() >= MAX_PARKED_PER_ENTRY) {
-      return;
+    held = (id < 0 || mshr_[id].parked.size() >= MAX_PARKED_PER_ENTRY);
+    if (!held) {
+      mshr_[id].parked.emplace_back(port, req);
+      mshr_[id].clients |= uint64_t(1) << client_of(port);
+      // The RTL's read-only MMU parks no write data.
+      VX_ASSERT(write_enable_ || !req.is_write(),
+                this->name() << " read-only MMU parked a write, addr=0x" << std::hex << req.addr << std::dec);
+      ReqIn.at(port).pop();
     }
-    mshr_[id].parked.emplace_back(port, req);
-    // The RTL's read-only MMU parks no write data.
-    VX_ASSERT(write_enable_ || !req.is_write(),
-              this->name() << " read-only MMU parked a write, addr=0x" << std::hex << req.addr << std::dec);
-    ReqIn.at(port).pop();
   }
-  if (selected != num_ports_) {
-    next_park_port_ = selected + 1 == num_ports_ ? 0 : selected + 1;
+  if (!held) {
+    if (selected != num_ports_) {
+      next_park_port_ = selected + 1 == num_ports_ ? 0 : selected + 1;
+    }
+    if (reserve) {
+      reserved_port_ = selected;
+    }
   }
-  if (reserve) {
-    reserved_port_ = selected;
+
+  // 5) Each client's idle level, as this cycle leaves it.
+  for (uint32_t c = 0; c < ClientIdleOut.size(); ++c) {
+    bool idle = this->client_idle(c);
+    if (idle != client_idle_sent_.at(c)) {
+      ClientIdleOut.at(c).send(idle);
+      client_idle_sent_.at(c) = idle;
+    }
   }
 }
 

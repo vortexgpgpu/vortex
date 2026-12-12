@@ -187,6 +187,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **The `decode:` traces name the warp.** The decoder printed as `wid` the warp's index within its fetch slice, and the uop
   sequencer its index within its issue slice; both now print the warp id, as dispatch and commit do.
+- **SimX's L1 MMUs are per socket under VM, as in the RTL.** SimX built a dMMU and an iMMU per core, so with `SOCKET_SIZE > 1`
+  each core had a TLB and a miss station of its own; a socket's cores now share one pair. Case: `parity-vm-vecadd-wide-socket2`.
 - **TFR dot products below the FP32 normal range come out subnormal.** They were flushed to zero; they now round onto the
   subnormal grid in the configured mode. Normal results are unchanged.
 - **Profile enums reach RTL.** `--merge-configs` passed a profile's enum as `-D<ENUM>=<value>` only, which defines no

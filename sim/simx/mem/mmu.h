@@ -25,11 +25,12 @@
 
 namespace vortex {
 
-// Per-core L1 TLB stage. Sits on the per-core dcache (or icache) request
-// path between the upstream (mem_unit/coalescer/fetch) and the downstream
-// cache port. Hits translate in place; misses park in a small VPN-dedup
-// miss station and are resolved by the shared cluster TLB/PTW over the
-// tlb_miss_out/tlb_fill_in channels, so other requests keep flowing
+// L1 TLB stage. Sits on an L1 cache's request path between its clients (the
+// socket's cores' coalescers or fetch, or the socket-resident units) and the
+// cache ports, one port per client lane; the lanes share the TLB and the miss
+// station. Hits translate in place; misses park in a small VPN-dedup miss
+// station and are resolved by the shared cluster TLB/PTW over the
+// TlbMissOut/TlbFillIn channels, so other requests keep flowing
 // (hit-under-miss). Parked requests replay in arrival order per port.
 //
 // Architecture (per port p):
@@ -51,6 +52,13 @@ public:
   SimPortOut<TlbReq> TlbMissOut;
   SimPortIn<TlbRsp> TlbFillIn;
 
+  // Per client, a level sent when it changes: none of the client's requests
+  // is held here, a miss-station entry it parked on or a fault it reported
+  // included. Requests still waiting at a port belong to the client.
+  SimPortOutArray<bool> ClientIdleOut;
+
+  // num_clients: clients owning num_ports / num_clients consecutive ports
+  // each, with an idle level on ClientIdleOut; 0 for none.
   Mmu(const SimContext& ctx,
       const char* name,
       uint32_t num_ports,
@@ -60,7 +68,8 @@ public:
       bool rsp_reg = false,
       bool write_enable = true,
       bool always_join = false,
-      bool flush_order = true);
+      bool flush_order = true,
+      uint32_t num_clients = 0);
 
   ~Mmu();
 
@@ -97,8 +106,11 @@ private:
     uint32_t flags = 0;
     uint32_t level = 0;
     std::deque<std::pair<uint32_t, MemReq>> parked; // (port, request)
+    uint64_t clients = 0;                           // bit per client that parked on it
   };
 
+  uint32_t client_of(uint32_t port) const { return port / ports_per_client_; }
+  bool client_idle(uint32_t client) const;
   bool needs_translation(const MemReq& req) const;
   bool port_parked(uint32_t port) const;
   bool needs_kill_rsp(const MemReq& req) const;
@@ -108,9 +120,10 @@ private:
                       uint32_t flags, uint32_t level);
   TlbAccess access_of(const MemReq& req) const;
   void kill_request(uint32_t port, const MemReq& req);
-  void report_fault(const MemReq& req);
+  void report_fault(uint32_t port, const MemReq &req);
 
   uint32_t                 num_ports_;
+  uint32_t                 ports_per_client_;
   uint32_t                 client_id_;
   bool                     exec_side_;
   // Each response leaves a cycle late through its own stage.
@@ -135,7 +148,8 @@ private:
   // Per-port single slot answering a permission fault on a hit; a lane whose
   // slot is still full stalls its next such fault.
   std::vector<std::optional<MemRsp>> pf_slot_;
-  std::queue<TlbReq>              reports_;  // permission faults awaiting the walker
+  std::deque<std::pair<uint32_t, TlbReq>> reports_; // (client, permission fault) awaiting the walker
+  std::vector<bool> client_idle_sent_;              // the level last sent on ClientIdleOut
 
   // Requests of one VPN that a single miss-station entry can absorb.
   static constexpr size_t MAX_PARKED_PER_ENTRY = 2;

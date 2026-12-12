@@ -51,10 +51,6 @@
 #ifdef VX_CFG_EXT_TCU_ENABLE
 #include "tcu_unit.h"
 #endif
-#ifdef VX_CFG_VM_ENABLE
-#include "mem/mmu.h"
-#include <mem.h>
-#endif
 
 using namespace vortex;
 
@@ -184,21 +180,6 @@ public:
     snprintf(sname, 100, "%s-lsu", name.c_str());
     func_units_.at((int)FUType::LSU) = SimPlatform::instance().create_object<LsuUnit>(sname, simobject_);
 
-#ifdef VX_CFG_VM_ENABLE
-    // Per-core L1 TLB stages: hits translate in place, misses park in
-    // the miss station and resolve through the shared cluster TLB/PTW
-    // over the TlbMissOut/TlbFillIn channels (bound at cluster level).
-    uint32_t cores_per_cluster = NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
-    uint32_t local_core = simobject_->id() % cores_per_cluster;
-    // The dcache MMU is created ahead of the coalescer and the lane adapters
-    // so it ticks first: a load response passes through it in the cycle it
-    // arrives, as through the RTL dMMU's combinational response path.
-    snprintf(sname, 100, "%s-dcache_mmu", name.c_str());
-    dcache_mmu_ = Mmu::Create(sname, VX_CFG_DCACHE_NUM_REQS,
-                              VX_CFG_DTLB_SIZE, local_core * 2 + 0, false,
-                              false, true, false);
-#endif
-
     // create the memory coalescer, or the lane adapter that replaces it.
     const bool dcache_coalescing = (VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE);
     auto& lsu_dcache_adapter = dcache_adapters_;
@@ -306,17 +287,6 @@ public:
       dc_req_out.at(p) = &dcache_flush_bufs_.at(p)->Out;
     }
 
-#ifdef VX_CFG_VM_ENABLE
-    // Per-core icache MMU, one port per frontend slice; bound below. Created
-    // ahead of the L0s and their arbiter so it ticks first: its responses pass
-    // through in the cycle they arrive, which the L0 takes in that cycle as
-    // in the RTL.
-    snprintf(sname, 100, "%s-icache_mmu", name.c_str());
-    icache_mmu_ = Mmu::Create(sname, ICACHE_NUM_REQS,
-                              VX_CFG_ITLB_SIZE, local_core * 2 + 1, true,
-                              false, true, false);
-#endif
-
     // The icache's ports: the frontend slices', or with the L0 the one port
     // their L0s share, round-robin.
     std::array<SimPortOut<MemReq> *, ICACHE_NUM_REQS> ic_req_out;
@@ -356,28 +326,8 @@ public:
     icache_flush_buf_ = TxBuffer<MemReq>::Create(sname, 2);
     ic_req_out.at(0)->bind(&icache_flush_buf_->In);
 
-#ifdef VX_CFG_VM_ENABLE
-    // LSU memory side -> dcache MMU -> core's dcache port
-    for (uint32_t p = 0; p < VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS; ++p) {
-      dc_req_out.at(p)->bind(&dcache_mmu_->ReqIn.at(p));
-      dcache_mmu_->RspOut.at(p).bind(dc_rsp_in.at(p));
-      simobject_->dcache_req_out.at(p) = &dcache_mmu_->ReqOut.at(p);
-      simobject_->dcache_rsp_in.at(p) = &dcache_mmu_->RspIn.at(p);
-    }
-
-    // icache MMU downstream side -> core's icache ports. Upstream side is
-    // bound to fetch's ports.
-    for (uint32_t f = 0; f < ICACHE_NUM_REQS; ++f) {
-      if (f != 0) {
-        ic_req_out.at(f)->bind(&icache_mmu_->ReqIn.at(f));
-      }
-      icache_mmu_->RspOut.at(f).bind(ic_rsp_in.at(f));
-      simobject_->icache_req_out.at(f) = &icache_mmu_->ReqOut.at(f);
-      simobject_->icache_rsp_in.at(f) = &icache_mmu_->RspIn.at(f);
-    }
-    icache_flush_buf_->Out.bind(&icache_mmu_->ReqIn.at(0));
-#else
-    // No-VM: direct passthrough.
+    // The core's cache ports carry virtual addresses; under VM the socket's
+    // MMUs translate them.
     for (uint32_t p = 0; p < VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS; ++p) {
       simobject_->dcache_req_out.at(p) = dc_req_out.at(p);
       simobject_->dcache_rsp_in.at(p) = dc_rsp_in.at(p);
@@ -386,7 +336,6 @@ public:
       simobject_->icache_req_out.at(f) = (f == 0) ? &icache_flush_buf_->Out : ic_req_out.at(f);
       simobject_->icache_rsp_in.at(f) = ic_rsp_in.at(f);
     }
-#endif
 
     // initialize execute units. A full-bandwidth ALU or FPU takes its op
     // straight off the dispatch queue, in the cycle the queue releases it, so
@@ -896,8 +845,8 @@ public:
     }
 
     MemReq mem_req;
-    // Address goes downstream as VA. The icache MMU (under VX_CFG_VM_ENABLE)
-    // substitutes PA before forwarding; with VM off, this is just the PA.
+    // Address goes downstream as VA. Under VM the socket iMMU substitutes the
+    // PA before the icache; with VM off, this is just the PA.
     mem_req.addr  = req_addr;
     // op defaults to MemOp::LD — icache request is a load.
     uint32_t tag = pending_icache.allocate(trace);
@@ -1558,17 +1507,7 @@ public:
 
   bool running() const {
     // committed stores wait in the LSU request queue until sent to memory
-    if (scheduler_->running() || pending_total_ != 0 || !this->lsu_drained()) {
-      return true;
-    }
-  #ifdef VX_CFG_VM_ENABLE
-    // Parked translations hold no in-flight channel packet, so they are
-    // invisible to SimPlatform::idle(); completion must wait for them.
-    if (!dcache_mmu_->empty() || !icache_mmu_->empty()) {
-      return true;
-    }
-  #endif
-    return false;
+    return scheduler_->running() || pending_total_ != 0 || !this->lsu_drained();
   }
 
 
@@ -1588,9 +1527,10 @@ public:
   }
 
   // No request is on its way from the LSU blocks to the local memory or the
-  // data cache: the switch, the coalescer or lane adapter and the address
-  // translation have handed every one over, and the local memory has taken
-  // every one off its block inputs. What the data cache has accepted and what
+  // data cache: the switch and the coalescer or lane adapter have handed every
+  // one over (the socket dMMU's share is the SFU's dmmu_idle_in level), and
+  // the local memory has taken every one off its block inputs. What the data
+  // cache has accepted and what
   // the local memory's engines hold they keep in order per line; the requests
   // still waiting at the local memory's inputs are arbitrated across blocks,
   // where a later read of another block can be taken ahead of an earlier store.
@@ -1612,11 +1552,6 @@ public:
         return false;
       }
     }
-  #ifdef VX_CFG_VM_ENABLE
-    if (!dcache_mmu_->empty()) {
-      return false;
-    }
-  #endif
     return true;
   }
 
@@ -1690,35 +1625,6 @@ public:
 
   const std::shared_ptr<LocalMem>& local_mem() const { return local_mem_; }
   const std::shared_ptr<MemCoalescer> &mem_coalescer(uint32_t idx) const { return mem_coalescers_.at(idx); }
-
-#ifdef VX_CFG_VM_ENABLE
-  // Device satp (from the DCR, via Cluster::set_mmu_satp) fans out to both
-  // per-core MMUs (dcache + icache). They each maintain an independent TLB
-  // but share the same PT base.
-  void set_satp(uint64_t satp) {
-    dcache_mmu_->set_satp(satp);
-    icache_mmu_->set_satp(satp);
-  }
-
-  // Combined icache + dcache MMU counters (one bank per core).
-  Core::MmuPerfStats mmu_perf_stats() const {
-    Core::MmuPerfStats stats;
-    stats.tlb_reads     = dcache_mmu_->tlb_reads()     + icache_mmu_->tlb_reads();
-    stats.tlb_hits      = dcache_mmu_->tlb_hits()      + icache_mmu_->tlb_hits();
-    stats.tlb_misses    = dcache_mmu_->tlb_misses()    + icache_mmu_->tlb_misses();
-    stats.tlb_evictions = dcache_mmu_->tlb_evictions() + icache_mmu_->tlb_evictions();
-    return stats;
-  }
-
-  SimPortOut<TlbReq>& tlb_miss_out(uint32_t which) {
-    return (which == 0) ? dcache_mmu_->TlbMissOut : icache_mmu_->TlbMissOut;
-  }
-
-  SimPortIn<TlbRsp>& tlb_fill_in(uint32_t which) {
-    return (which == 0) ? dcache_mmu_->TlbFillIn : icache_mmu_->TlbFillIn;
-  }
-
-#endif
 
   PoolAllocator<instr_trace_t, 64>& trace_pool() { return trace_pool_; }
 
@@ -1849,10 +1755,6 @@ private:
   // queue + pick/commit_request helpers). See decompressor.h.
   std::vector<Decompressor::Ptr> decompressors_;
 #endif
-#ifdef VX_CFG_VM_ENABLE
-  Mmu::Ptr dcache_mmu_;
-  Mmu::Ptr icache_mmu_;
-#endif
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1970,25 +1872,6 @@ const std::shared_ptr<MemCoalescer>& Core::mem_coalescer(uint32_t idx) const {
   return impl_->mem_coalescer(idx);
 }
 
-#ifdef VX_CFG_VM_ENABLE
-Core::MmuPerfStats Core::mmu_perf_stats() const {
-  return impl_->mmu_perf_stats();
-}
-
-SimPortOut<TlbReq>& Core::tlb_miss_out(uint32_t which) {
-  return impl_->tlb_miss_out(which);
-}
-
-SimPortIn<TlbRsp>& Core::tlb_fill_in(uint32_t which) {
-  return impl_->tlb_fill_in(which);
-}
-
-#endif
-
 PoolAllocator<instr_trace_t, 64>& Core::trace_pool() {
   return impl_->trace_pool();
 }
-
-#ifdef VX_CFG_VM_ENABLE
-void Core::set_satp(uint64_t satp) { impl_->set_satp(satp); }
-#endif

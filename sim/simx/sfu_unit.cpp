@@ -46,6 +46,9 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , sched_unlock_out(this)
     , sched_csr_wr_out(this)
     , lsu_drained_in(this, 2)
+#ifdef VX_CFG_VM_ENABLE
+    , dmmu_idle_in(this, 2)
+#endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
     , frag_launch_in(this)
 #endif
@@ -159,7 +162,12 @@ void SfuUnit::send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass
 // have left the LSU blocks for the data cache, or been taken in by the local
 // memory's engines.
 bool SfuUnit::mem_drained(uint32_t wid) const {
-	return pending_alm_empty_.at(wid) && lsu_drained_ && core_->mem_req_drained();
+#ifdef VX_CFG_VM_ENABLE
+  if (!dmmu_idle_) {
+    return false;
+  }
+#endif
+  return pending_alm_empty_.at(wid) && lsu_drained_ && core_->mem_req_drained();
 }
 
 void SfuUnit::on_tick() {
@@ -167,6 +175,12 @@ void SfuUnit::on_tick() {
     lsu_drained_ = lsu_drained_in.peek();
     lsu_drained_in.pop();
   }
+#ifdef VX_CFG_VM_ENABLE
+  while (!dmmu_idle_in.empty()) {
+    dmmu_idle_ = dmmu_idle_in.peek();
+    dmmu_idle_in.pop();
+  }
+#endif
   while (!pending_alm_empty_in.empty()) {
     auto& level = pending_alm_empty_in.peek();
     pending_alm_empty_.at(level.wid) = level.value;
@@ -534,6 +548,9 @@ void SfuUnit::on_reset() {
 #endif
   bar_arrive_.fill(BarArrive{});
   lsu_drained_ = true;
+#ifdef VX_CFG_VM_ENABLE
+  dmmu_idle_ = true;
+#endif
   pending_alm_empty_.fill(true);
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   frag_order_->reset();
