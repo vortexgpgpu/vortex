@@ -58,6 +58,10 @@ public:
   // channel traffic is visible to the platform, so this covers the rest.
   bool busy() const;
 
+  // Invalidates every translation (the satp commit, Cluster::set_mmu_satp).
+  // A commit falls between launches, so no lookup or walk is in flight.
+  void flush();
+
   // Distinct L1 miss stations one shared entry can serve.
   static constexpr size_t MAX_REQUESTERS_PER_ENTRY = 4;
 

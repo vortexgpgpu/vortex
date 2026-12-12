@@ -73,8 +73,8 @@ public:
 
   ~Mmu();
 
-  // SATP CSR write — invoked from CsrUnit on `csrw satp`. Flushes the
-  // TLB on change (sfence.vma semantics).
+  // Device SATP commit (Socket::set_satp, from the SATP_HI DCR write).
+  // Flushes the TLB on every commit (sfence.vma semantics).
   void set_satp(uint64_t satp);
 
   // True when no request is parked, no miss is outstanding, and no fault
