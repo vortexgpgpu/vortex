@@ -149,8 +149,8 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
     );
 
     // A local request is visible until local memory takes it, or while it
-    // waits in the gather stage for its partner.
-    wire local_held_empty;
+    // waits in the gather stage for its partner: the gather stage's empty is
+    // one register, as the switch's output register was without it.
     if (LMEM_WAVEFRONT != 0) begin : g_lmem_gather
         VX_lmem_gather #(
             .NUM_LANES  (`VX_CFG_NUM_LSU_LANES),
@@ -161,17 +161,15 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
             .reset  (reset),
             .in_if  (local_if),
             .out_if (lmem_if),
-            .empty  (local_held_empty)
+            .empty  (local_empty)
         );
     end else begin : g_no_lmem_gather
         VX_lsu_mem_connect local_connect (
             .bus_in_if  (local_if),
             .bus_out_if (lmem_if)
         );
-        assign local_held_empty = 1'b1;
+        assign local_empty = ~lmem_if.req_valid;
     end
-
-    assign local_empty = ~local_if.req_valid && local_held_empty;
 
 `else
 

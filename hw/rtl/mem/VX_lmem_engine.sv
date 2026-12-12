@@ -109,6 +109,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     output wire [NUM_LANES-1:0]                      rsp_mask,
     output wire [NUM_LANES-1:0][WORD_WIDTH-1:0]      rsp_data,
     output wire [TAG_WIDTH-1:0]                      rsp_tag,
+    // with wavefronts, whether the head has lanes of the second packet
+    output wire                                      rsp_hi,
     input wire                                       rsp_take,
     input wire [DONE_WIDTH-1:0]                      rsp_done,
 
@@ -124,6 +126,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     localparam BANK_SEL_WIDTH = `UP(BANK_SEL_BITS);
     localparam CREDIT_WIDTH   = `CLOG2(RSP_QUEUE_SIZE + 1);
     localparam RSP_DATAW      = BLOCK_WIDTH + NUM_LANES + NUM_LANES * WORD_WIDTH + TAG_WIDTH;
+    localparam RSP_HI_BITS    = (PKT_LANES != 0) ? 1 : 0;
 
     `STATIC_ASSERT(ADDR_WIDTH > BANK_SEL_BITS, ("invalid parameter"))
 
@@ -467,12 +470,24 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     // toward its block, so it never fills. A response that finds the queue
     // empty passes straight on to its block's register.
     wire rsp_empty;
-    wire [RSP_DATAW-1:0] rsp_head;
+    wire [RSP_DATAW+RSP_HI_BITS-1:0] rsp_in;
+    wire [RSP_DATAW+RSP_HI_BITS-1:0] rsp_head;
     wire rsp_push = m3_valid && ~(rsp_empty && rsp_take);
     wire rsp_pop  = ~rsp_empty && rsp_take;
 
+    // With wavefronts, the queue keeps whether a response has lanes of the
+    // second packet, so the head's hold check reads one bit, not its mask.
+    if (PKT_LANES != 0) begin : g_rsp_hi
+        wire m3_hi = (| m3_mask[NUM_LANES-1:PKT_LANES]);
+        assign rsp_in = {m3_hi, m3_block, m3_mask, m3_data, m3_tag};
+        assign rsp_hi = rsp_empty ? m3_hi : rsp_head[RSP_DATAW];
+    end else begin : g_no_rsp_hi
+        assign rsp_in = {m3_block, m3_mask, m3_data, m3_tag};
+        assign rsp_hi = 1'b0;
+    end
+
     VX_fifo_queue #(
-        .DATAW   (RSP_DATAW),
+        .DATAW   (RSP_DATAW + RSP_HI_BITS),
         .DEPTH   (RSP_QUEUE_SIZE),
         .OUT_REG (0),
         .LUTRAM  (1)
@@ -481,7 +496,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         .reset    (reset),
         .push     (rsp_push),
         .pop      (rsp_pop),
-        .data_in  ({m3_block, m3_mask, m3_data, m3_tag}),
+        .data_in  (rsp_in),
         .data_out (rsp_head),
         .empty    (rsp_empty),
         `UNUSED_PIN (alm_empty),
@@ -490,7 +505,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         `UNUSED_PIN (size)
     );
     assign rsp_valid = ~rsp_empty || m3_valid;
-    assign {rsp_block, rsp_mask, rsp_data, rsp_tag} = rsp_empty ? {m3_block, m3_mask, m3_data, m3_tag} : rsp_head;
+    assign {rsp_block, rsp_mask, rsp_data, rsp_tag} = rsp_empty ? {m3_block, m3_mask, m3_data, m3_tag} : rsp_head[RSP_DATAW-1:0];
 
     // a response's slot is free again once its block has taken it on
     wire credit_take = pass_fire && has_rsp;

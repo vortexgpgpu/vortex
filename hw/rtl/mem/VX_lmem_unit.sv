@@ -205,6 +205,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [REQ_LANES-1:0]                 a_rsp_mask;
     wire [REQ_LANES-1:0][WORD_WIDTH-1:0] a_rsp_data;
     wire [REQ_TAG_WIDTH-1:0]             a_rsp_tag;
+    wire                                 a_rsp_hi;
 
     wire [REQ_LANES-1:0] a_perf_served;
     wire                 a_perf_store;
@@ -306,6 +307,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .rsp_mask     (a_rsp_mask),
         .rsp_data     (a_rsp_data),
         .rsp_tag      (a_rsp_tag),
+        .rsp_hi       (a_rsp_hi),
         .rsp_take     (a_rsp_take),
         .rsp_done     (a_rsp_done),
         .perf_served  (a_perf_served),
@@ -329,7 +331,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         // goes to the hold alone. Its queue slot is free again once its last
         // packet goes out.
         wire lo_any = (| a_rsp_mask[NUM_LANES-1:0]);
-        wire hi_any = (| a_rsp_mask[REQ_LANES-1:NUM_LANES]);
+        wire hi_any = a_rsp_hi;
 
         reg                                 hold_valid_r;
         reg [BLOCK_WIDTH-1:0]               hold_block_r;
@@ -342,12 +344,14 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         wire [NUM_BLOCKS-1:0] a_hit;
         wire [NUM_BLOCKS-1:0] hold_mine;
         wire [NUM_BLOCKS-1:0] take_hold;
+        wire [NUM_BLOCKS-1:0] blk_ok;
         for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_blk
             assign rsp_fire[k]  = lsu_mem_if[k].rsp_valid && lsu_mem_if[k].rsp_ready;
             assign rsp_free[k]  = ~lsu_mem_if[k].rsp_valid || lsu_mem_if[k].rsp_ready;
             assign a_hit[k]     = a_rsp_valid && (a_rsp_block == BLOCK_WIDTH'(k));
             assign hold_mine[k] = hold_valid_r && (hold_block_r == BLOCK_WIDTH'(k));
             assign take_hold[k] = rsp_free[k] && hold_mine[k];
+            assign blk_ok[k]    = rsp_free[k] && ~hold_mine[k];
         end
 
         // The head goes once its block's register is free and not owed the
@@ -357,10 +361,24 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         // without waiting on local memory, so no response waits on another
         // block's. The stress case is four blocks on the engine with its queue
         // full (the a100 and h100 sgemm cells).
-        wire hold_free = ~hold_valid_r || (| take_hold);
-        wire head_ok   = a_rsp_valid && rsp_free[a_rsp_block] && ~hold_mine[a_rsp_block]
-                      && (~hi_any || hold_free);
+        wire hold_free = ~hold_valid_r || rsp_free[hold_block_r];
+        // blk_ok depends on no head field: the head's block only selects it,
+        // through a mux tree on its bits rather than a compare per block.
+        localparam BLOCKS_P2 = 1 << BLOCK_WIDTH;
+        wire [BLOCK_WIDTH:0][BLOCKS_P2-1:0] ok_lvl;
+        assign ok_lvl[0] = BLOCKS_P2'(blk_ok);
+        for (genvar l = 0; l < BLOCK_WIDTH; ++l) begin : g_ok_lvl
+            for (genvar j = 0; j < BLOCKS_P2; ++j) begin : g_j
+                if (j < (BLOCKS_P2 >> (l + 1))) begin : g_mux
+                    assign ok_lvl[l+1][j] = a_rsp_block[l] ? ok_lvl[l][2*j+1] : ok_lvl[l][2*j];
+                end else begin : g_pad
+                    assign ok_lvl[l+1][j] = 1'b0;
+                end
+            end
+        end
+        wire head_ok   = a_rsp_valid && ok_lvl[BLOCK_WIDTH][0] && (~hi_any || hold_free);
         wire hold_load = head_ok && hi_any;
+        assign a_rsp_take = head_ok;
 
         always @(posedge clk) begin
             if (reset) begin
@@ -448,10 +466,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             assign lsu_mem_if[k].rsp_data.tag  = rsp_tag_r;
         end
 
+        assign a_rsp_take = (| a_load);
+        `UNUSED_VAR (a_rsp_hi)
+
     end
 
     `POP_COUNT(a_rsp_done, a_done);
-    assign a_rsp_take = (| a_load);
 
     // DMA and atomic slots
 

@@ -374,8 +374,9 @@ serves a warp instruction as one request, in wavefronts of up to 128 B a cycle
    the low half and waits a cycle: the request then at the input joins it in
    the high half if it is of the same kind (a read with a read, a store with a
    store); otherwise the entry goes alone. Atomics and anything else go in the
-   low half, as through the switch's register. A waiting packet counts in the
-   block's `local_empty`, so a barrier waits for it.
+   low half, as through the switch's register. The entry, waiting or going
+   out, counts in the block's `local_empty` (one register), so a barrier
+   waits for it.
 3. The engine takes `2 × NUM_LSU_LANES` lanes and serves a wavefront like any
    request: same-word reads broadcast across both packets, and a bank goes to
    the lowest lane, so the first packet's lanes reach a shared bank before the

@@ -57,7 +57,7 @@ module VX_lmem_gather import VX_gpu_pkg::*; #(
     VX_lsu_mem_if.slave  in_if,
     VX_lsu_mem_if.master out_if,
 
-    // no packet waits for its partner
+    // the entry holds no request
     output wire          empty
 );
     localparam WORD_WIDTH = LSU_WORD_SIZE * 8;
@@ -66,6 +66,8 @@ module VX_lmem_gather import VX_gpu_pkg::*; #(
     reg                                     valid_r;
     // the entry's low half waits for the next request
     reg                                     wait_r;
+    // neither: one register, so empty adds no level to the LSU's busy
+    reg                                     empty_r;
     reg                                     lo_rw;
     reg [NUM_LANES-1:0]                     lo_mask;
     reg [NUM_LANES-1:0][LSU_ADDR_WIDTH-1:0] lo_addr;
@@ -111,14 +113,18 @@ module VX_lmem_gather import VX_gpu_pkg::*; #(
         if (reset) begin
             valid_r <= 1'b0;
             wait_r  <= 1'b0;
+            empty_r <= 1'b1;
         end else if (wait_r) begin
             valid_r <= 1'b1;
             wait_r  <= 1'b0;
+            empty_r <= 1'b0;
         end else if (load) begin
             valid_r <= ~start;
             wait_r  <= start;
+            empty_r <= 1'b0;
         end else if (out_fire) begin
             valid_r <= 1'b0;
+            empty_r <= 1'b1;
         end
         if (load) begin
             lo_rw     <= in_if.req_data.rw;
@@ -189,7 +195,7 @@ module VX_lmem_gather import VX_gpu_pkg::*; #(
     assign out_if.rsp_ready    = in_if.rsp_ready;
     `UNUSED_VAR (out_if.rsp_data)
 
-    assign empty = ~wait_r;
+    assign empty = empty_r;
 
 `ifdef DBG_TRACE_MEM
     always @(posedge clk) begin
