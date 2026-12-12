@@ -100,7 +100,7 @@ NVFP4:
   2^(k/8) of the 3-bit fraction with a table of
   `VX_CFG_TCU_LNSF4_ANTILOG_BITS` fraction bits.
 - A NaN scale makes its block NaN. A product scaled below the datapath's
-  exponent range reaches only the sticky bit.
+  exponent range reaches only the sticky bit (and is dropped under RTZ).
 
 ### 2.3 Register and metadata operands
 
@@ -288,14 +288,14 @@ downstream ready; a simulation assertion catches a missing mask.
 
 ![WGMMA operand sourcing](../assets/img/tcu_wgmma_operands.svg)
 
-[`VX_tcu_tbuf.sv`](../../hw/rtl/tcu/VX_tcu_tbuf.sv) holds:
-
-- **⑤a `VX_tcu_abuf`, one per block:** one k-stripe (the `M_STEPS` A blocks of
-  the current `k`), keyed `{descriptor, step_k}`, serving the block selected
-  by `step_m`. It refetches on the first compute micro-op of every WGMMA,
-  because a K-tile loop rewrites the slab in place and reissues the same
-  descriptor.
-- **⑤b `VX_tcu_bbuf`, one per unit:** the B row holding block `(k, n)`, keyed
+- **⑤a `VX_tcu_abuf`, one per block, in `VX_tcu_block`:** one k-stripe (the
+  `M_STEPS` A blocks of the current `k`), keyed `{descriptor, step_k}`,
+  serving the block selected by `step_m`. It refetches on the first compute
+  micro-op of every WGMMA, because a K-tile loop rewrites the slab in place
+  and reissues the same descriptor.
+- **⑤b `VX_tcu_bbuf`, one per unit, in
+  [`VX_tcu_tbuf.sv`](../../hw/rtl/tcu/VX_tcu_tbuf.sv):** the B row holding
+  block `(k, n)`, keyed
   `{descriptor, B-row index}`, driving all `Q` cores from the same storage. A
   B row is one TCU block (`TCU_BLOCK_CAP` words) of `B_SUB_BLOCKS`
   consecutive blocks; a bank row (`NUM_BANKS × XLEN` bits) carries
@@ -303,8 +303,9 @@ downstream ready; a simulation assertion catches a missing mask.
   row is resident is served without a refill, except on a WGMMA's first
   micro-ops, which always refetch.
 
-The `Q + 1` buffers share one bank-parallel local-memory read port through an
-arbiter. Sub-word extraction happens in the core.
+The `Q + 1` buffers share one bank-parallel local-memory read port through a
+fixed-priority arbiter in `VX_tcu_tbuf`, A buffers first. Only an A buffer's
+refill leaves its block. Sub-word extraction happens in the core.
 
 Descriptors are latched when the first compute micro-op fires, so the refill
 starts without a bubble. One case needs a **setup micro-op**, which has no
@@ -347,7 +348,7 @@ N-major from registers; each has its own gather-index formula.
 
 `TC_M × TC_N` elements ([`VX_tcu_pe.sv`](../../hw/rtl/tcu/VX_tcu_pe.sv)), each
 `d[i,j] = c[i,j] + Σ_k a[i,k]·b[k,j]` over `TC_K` words, or `2 × TC_K` for a
-dense WGMMA with `TCU_FEDP2K_ENABLE`.
+dense WGMMA with `TCU_FEDP2K`.
 
 `TCU_PE_RATIO` (`R`) builds `TC_M × TC_N / R` elements; a micro-op occupies
 them for `R` cycles, one output slice per cycle, splitting `TC_N` first and
@@ -474,7 +475,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 - **Cost:** results differ from per-operation rounding; `TfrFedp` in
   `fedp.h` is the bit-exact reference.
 
-### 4.7 Twice the K per dense WGMMA micro-op (`TCU_FEDP2K_ENABLE`)
+### 4.7 Twice the K per dense WGMMA micro-op (`TCU_FEDP2K`)
 
 - **Problem:** a dense WGMMA micro-op covers `TC_K` words of K, so a tile
   takes `K_STEPS = 2` micro-ops per `(m, n)`.
@@ -861,7 +862,7 @@ and every other layout keep the buffers of §3.5, which stay beside them.
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |
 | `VX_CFG_TCU_LATENCY` | per backend | FEDP depth |
 | `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, lockstep gate |
-| `VX_CFG_TCU_FEDP2K_ENABLE` | false | dense WGMMA dot product of `2 × TC_K` |
+| `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K` |
 | `VX_CFG_TCU_ASYNC_ENABLE` | false | async WGMMA, `WG_COMMIT`, `WG_WAIT`, `WG_ARRIVE` (§4.13); needs `TCU_WGMMA_ENABLE` |
 | `VX_CFG_TCU_SWIZZLE_ENABLE` | false | the 128-byte shared-memory swizzle: descriptor mode field, DXA swizzled writes, gather reads (§2.4); 1 KB CTA slots; needs `TCU_WGMMA_ENABLE` and a 128-byte LMEM bank row |
 | `VX_CFG_TCU_STREAM_ENABLE` | false | streaming tile buffers for async WGMMA, with prefetch across WGMMAs and turns (§4.14); needs `TCU_ASYNC_ENABLE` and `TCU_SWIZZLE_ENABLE` |

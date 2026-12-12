@@ -244,6 +244,9 @@ run-cache-init:
 # NUM_REGS; DPI compares discrete mul/add (--no-fused). Integer formats use the
 # exact reference (no window). Switches mirror ci/regression.sh's tensor() suite.
 TCU_BASE := -DSIMULATION -DSV_DPI -DVX_CFG_EXT_TCU_ENABLE
+# RTZ with the h100 per-format windows
+TCU_RTZ_W := -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_ROUND_MODE_RTZ \
+  -DVX_CFG_TCU_ALIGN_BITS_TF32=25 -DVX_CFG_TCU_ALIGN_BITS_FP16=25 -DVX_CFG_TCU_ALIGN_BITS_FP8=13
 # USE_DSP=1 maps the native-TFR FEDP multipliers onto DSP48 (vs the default
 # LUT/Wallace path). Forwarded to tcu_fedp; ignored by the non-TFR datapaths.
 USE_DSP ?= 0
@@ -287,6 +290,10 @@ define tcu_tfr_suite
 	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=6,--fmt=2 --W=25)
 	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=7,--fmt=2 --W=25)
 	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=8,--fmt=2 --W=25)
+	# RTZ with per-format windows (the h100 settings): truncation and the masked window, bit for bit
+	$(call tcu_case,4,$(TCU_RTZ_W),--fmt=2 --ulp=0 --no-trace)
+	$(MAKE) -C tcu_fedp run NUM_REGS=4 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_RTZ_W)" OPTS="--fmt=1 --ulp=0 --no-trace"
+	$(MAKE) -C tcu_fedp run NUM_REGS=4 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_RTZ_W)" OPTS="--fmt=4 --ulp=0 --no-trace"
 	$(call tcu_int_pair,TFR,INT8,17,18)
 	$(call tcu_int_pair,TFR,INT4,19,20)
 	$(call tcu_int_all)

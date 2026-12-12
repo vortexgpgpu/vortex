@@ -19,10 +19,6 @@
 #include <cassert>
 #include <array>
 
-#ifdef VX_CFG_TCU_FEDP2K
-#error "VX_CFG_TCU_FEDP2K was renamed VX_CFG_TCU_FEDP2K_ENABLE"
-#endif
-
 namespace vortex {
 namespace tensor {
 
@@ -465,7 +461,7 @@ public:
   static constexpr uint32_t tcN = 1u << (lg_NT / 2);
   static constexpr uint32_t tcK = tcN;
   static constexpr uint32_t fedpK =
-#ifdef VX_CFG_TCU_FEDP2K_ENABLE
+#ifdef VX_CFG_TCU_FEDP2K
       2 * tcK;
 #else
       tcK;

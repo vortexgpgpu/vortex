@@ -88,7 +88,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                        ;
         assign is_setup_uop_b_w[bi] = is_wgmma_op && !exec_if[bi].data.header.wb;
         assign needs_setup_b_w[bi] =
-            `ifdef VX_CFG_TCU_FEDP2K_ENABLE
+            `ifdef VX_CFG_TCU_FEDP2K
                 is_wgmma_op && !exec_if[bi].data.op_args.tcu.a_from_smem
             `ifdef VX_CFG_TCU_SPARSE_ENABLE
                 && (exec_if[bi].data.op_type != INST_TCU_WGMMA_SP)

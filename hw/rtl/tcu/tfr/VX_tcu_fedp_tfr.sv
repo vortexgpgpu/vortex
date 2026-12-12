@@ -50,15 +50,27 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
     localparam C_HI_W  = 7;
     localparam HR = $clog2(TCK+1);
 
-    // The align stage emits W+1 bit magnitudes, so the reduction of the TCK+1
-    // operands needs (W+1)+HR bits plus a sign bit to stay in range.
-    localparam ACC_SIG_W = W + 2 + HR;
+    // Aligned window: 2 integer bits and ALIGN_BITS fraction bits below the
+    // max exponent. The multipliers deliver W-1 fraction bits exactly, so a
+    // wider window only pads zeros below them; a format configured narrower
+    // truncates its low window bits.
+    localparam ALIGN_BITS = `VX_CFG_TCU_ALIGN_BITS_MAX;
+    localparam PAD        = ALIGN_BITS - (W - 1);
+    localparam TRUNC_TF32 = ALIGN_BITS - `VX_CFG_TCU_ALIGN_BITS_TF32;
+    localparam TRUNC_FP16 = ALIGN_BITS - `VX_CFG_TCU_ALIGN_BITS_FP16;
+    localparam TRUNC_FP8  = ALIGN_BITS - `VX_CFG_TCU_ALIGN_BITS_FP8;
+    `STATIC_ASSERT (PAD >= 0, ("aligned window narrower than the multiplier output! ALIGN_BITS=%0d, W=%0d", ALIGN_BITS, W))
+    `STATIC_ASSERT (TRUNC_TF32 >= 0 && TRUNC_FP16 >= 0 && TRUNC_FP8 >= 0 && TRUNC_TF32 < ALIGN_BITS && TRUNC_FP16 < ALIGN_BITS && TRUNC_FP8 < ALIGN_BITS,
+        ("invalid per-format align bits: each must be 1..ALIGN_BITS_MAX"))
+    `STATIC_ASSERT (ALIGN_BITS <= 48, ("ALIGN_BITS_MAX=%0d exceeds the 64-bit reference model (max 48)", ALIGN_BITS))
 
-    // The norm stage encodes its exponent correction as {1'b1, 2'b00, lz_count},
-    // which only yields the +128 that the multiply-stage exponent bias assumes
-    // while $clog2(ACC_SIG_W) is 5, and its mantissa window needs 27 bits.
-    `STATIC_ASSERT (ACC_SIG_W >= 27 && ACC_SIG_W <= 32,
-        ("unsupported accumulator width! expected 27..32, actual=%0d (N=%0d, W=%0d)", ACC_SIG_W, N, W))
+    // The reduction of the TCK+1 window-wide operands needs HR carry bits
+    // plus a sign bit to stay in range.
+    localparam ACC_SIG_W = ALIGN_BITS + 2 + HR + 1;
+
+    // The norm stage's mantissa window needs 27 bits.
+    `STATIC_ASSERT (ACC_SIG_W >= 27,
+        ("unsupported accumulator width! expected >= 27, actual=%0d (N=%0d, W=%0d)", ACC_SIG_W, N, W))
 
     // Latency Configuration
     // The stage depths derive from the configured total latency. The multiply
@@ -124,13 +136,24 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
 
     wire is_int = tcu_fmt_is_int(fmt_s);
 
+    logic [1:0] aln_cls;
+    always_comb begin
+        case (fmt_s)
+        TCU_TF32_ID:              aln_cls = 2'd1;
+        TCU_FP16_ID, TCU_BF16_ID: aln_cls = 2'd2;
+        TCU_FP8_ID,  TCU_BF8_ID:  aln_cls = 2'd3;
+        default:                  aln_cls = 2'd0;
+        endcase
+    end
+
     wire [7:0] cval_top = c_val[31:24];
     wire [6:0] cval_hi = cval_top[7:1] + 7'(cval_top[0]);
 
     VX_tcu_tfr_shared_mul #(
         .N (N),
         .W (W),
-        .WA (ACC_SIG_W),
+        // The product exponent bias is set against the unpadded window.
+        .WA (ACC_SIG_W - PAD),
         .EXP_W (EXP_W),
         .SF (SF),
         .USE_DSP (USE_DSP),
@@ -158,16 +181,17 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
 
     // Scalar controls consumed past the multiply stage ride their own seam.
     wire       is_int_r;
+    wire [1:0] aln_cls_r;
     wire [C_HI_W-1:0] cval_hi_r;
     VX_pipe_register #(
-        .DATAW (1 + C_HI_W),
+        .DATAW (1 + 2 + C_HI_W),
         .DEPTH (PROD_REG)
     ) pipe_ctrl (
         .clk      (clk),
         .reset    (1'b0),
         .enable   (enable),
-        .data_in  ({is_int,   cval_hi}),
-        .data_out ({is_int_r, cval_hi_r})
+        .data_in  ({is_int,   aln_cls,   cval_hi}),
+        .data_out ({is_int_r, aln_cls_r, cval_hi_r})
     );
 
     wire [TCK:0][EXP_W-1:0]   s1_exponents;
@@ -176,6 +200,7 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
     wire [TCK-1:0]            s1_lane_mask;
     wire [TCK:0][W-1:0]       s1_raw_sig;
     wire                      s1_is_int;
+    wire [1:0]                s1_aln_cls;
     wire [C_HI_W-1:0]         s1_cval_hi;
 
     wire [TCK-1:0][W-1:0] pipe_mul_lane_din, pipe_mul_lane_dout;
@@ -184,7 +209,7 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
 
     VX_tcu_tfr_pipe_register #(
         .NUM_LANES  (TCK),
-        .SHARED_DATAW(((TCK+1)*EXP_W) + (TCK+1) + EXC_W + TCK + W + C_HI_W + 1),
+        .SHARED_DATAW(((TCK+1)*EXP_W) + (TCK+1) + EXC_W + TCK + W + C_HI_W + 2 + 1),
         .LANE_DATAW (W),
         .DEPTH      (1),
         .LANE_MASK  (LANE_MASK)
@@ -193,8 +218,8 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
         .reset(reset),
         .enable(enable),
         .lane_mask (lane_mask),
-        .shared_data_in ({exponents,    exp_sel,    exceptions,    lane_mask,    raw_sigs[TCK],   cval_hi_r,  is_int_r}),
-        .shared_data_out({s1_exponents, s1_exp_sel, s1_exceptions, s1_lane_mask, s1_raw_sig[TCK], s1_cval_hi, s1_is_int}),
+        .shared_data_in ({exponents,    exp_sel,    exceptions,    lane_mask,    raw_sigs[TCK],   cval_hi_r,  aln_cls_r,  is_int_r}),
+        .shared_data_out({s1_exponents, s1_exp_sel, s1_exceptions, s1_lane_mask, s1_raw_sig[TCK], s1_cval_hi, s1_aln_cls, s1_is_int}),
         .lane_data_in (pipe_mul_lane_din),
         .lane_data_out(pipe_mul_lane_dout)
     );
@@ -211,7 +236,11 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
     VX_tcu_tfr_align #(
         .N (TCK+1),
         .WI(W),
+        .PAD(PAD),
         .WO(ACC_SIG_W),
+        .TRUNC_TF32(TRUNC_TF32),
+        .TRUNC_FP16(TRUNC_FP16),
+        .TRUNC_FP8(TRUNC_FP8),
         .LATENCY(ALN_LATENCY)
     ) align (
         .clk(clk),
@@ -223,6 +252,7 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
         .lane_mask(s1_lane_mask),
         .sigs_in(s1_raw_sig),
         .is_int(s1_is_int),
+        .aln_cls(s1_aln_cls),
         .max_exp(s1_max_exp),
         .sigs_out(s1_aln_sigs),
         .sticky_bits(s1_aln_sticky),
@@ -299,23 +329,45 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
         .sticky_out(s2_acc_sticky)
     );
 
+    // Subnormal placement for the norm stage. A sum whose normalized exponent
+    // would be <= 0 is placed at exponent 1 instead, a net left shift of
+    // max_exp - 129 that needs no leading-zero count: a marker bit there caps
+    // the count, or, when the shift is negative, a right shift places it.
+    // They depend on the maximum exponent alone, so they are formed here and
+    // reach the norm stage registered, off its leading-zero count's path.
+    localparam RS_W = $clog2(ACC_SIG_W + 1);
+    wire signed [EXP_W-1:0] s2_sub_shift = $signed(s2_max_exp) - $signed(EXP_W'(129));
+    wire s2_sub_right = s2_sub_shift[EXP_W-1];
+    wire s2_sub_left  = ~s2_sub_right && (s2_sub_shift < $signed(EXP_W'(ACC_SIG_W)));
+    wire [ACC_SIG_W-1:0] s2_sub_marker = s2_sub_right ? {1'b1, {(ACC_SIG_W-1){1'b0}}}
+        : (s2_sub_left ? ({1'b1, {(ACC_SIG_W-1){1'b0}}} >> s2_sub_shift[$clog2(ACC_SIG_W)-1:0]) : '0);
+    wire signed [EXP_W-1:0] s2_sub_rshift_full = -s2_sub_shift;
+    wire [RS_W-1:0] s2_sub_rshift = (s2_sub_rshift_full > $signed(EXP_W'(ACC_SIG_W))) ? RS_W'(ACC_SIG_W)
+                                                                                     : s2_sub_rshift_full[RS_W-1:0];
+
     // The accumulate stage's side signals wait out its cut.
     wire [EXP_W-1:0]      s2_max_exp_a;
+    wire [ACC_SIG_W-1:0]  s2_sub_marker_a;
+    wire                  s2_sub_right_a;
+    wire [RS_W-1:0]       s2_sub_rshift_a;
     fedp_excep_t          s2_exceptions_a;
     wire                  s2_is_int_a;
     wire [C_HI_W-1:0]     s2_cval_hi_a;
     VX_pipe_register #(
-        .DATAW (EXP_W + EXC_W + 1 + C_HI_W),
+        .DATAW (EXP_W + ACC_SIG_W + 1 + RS_W + EXC_W + 1 + C_HI_W),
         .DEPTH (ACC_LATENCY - 1)
     ) pipe_acc_side (
         .clk      (clk),
         .reset    (1'b0),
         .enable   (enable),
-        .data_in  ({s2_max_exp,   s2_exceptions,   s2_is_int,   s2_cval_hi}),
-        .data_out ({s2_max_exp_a, s2_exceptions_a, s2_is_int_a, s2_cval_hi_a})
+        .data_in  ({s2_max_exp,   s2_sub_marker,   s2_sub_right,   s2_sub_rshift,   s2_exceptions,   s2_is_int,   s2_cval_hi}),
+        .data_out ({s2_max_exp_a, s2_sub_marker_a, s2_sub_right_a, s2_sub_rshift_a, s2_exceptions_a, s2_is_int_a, s2_cval_hi_a})
     );
 
     wire [EXP_W-1:0]      s3_max_exp;
+    wire [ACC_SIG_W-1:0]  s3_sub_marker;
+    wire                  s3_sub_right;
+    wire [RS_W-1:0]       s3_sub_rshift;
     wire [ACC_SIG_W-1:0]  s3_acc_mag;
     wire                  s3_acc_sign;
     fedp_excep_t          s3_exceptions;
@@ -324,14 +376,14 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
     wire [C_HI_W-1:0]     s3_cval_hi;
 
     VX_pipe_register #(
-        .DATAW (EXP_W + ACC_SIG_W + 1 + EXC_W + 1 + C_HI_W + 1),
+        .DATAW (EXP_W + ACC_SIG_W + 1 + RS_W + ACC_SIG_W + 1 + EXC_W + 1 + C_HI_W + 1),
         .DEPTH (1)
     ) pipe_acc (
         .clk(clk),
         .reset(reset),
         .enable(enable),
-        .data_in ({s2_max_exp_a, s2_acc_mag, s2_acc_sign, s2_exceptions_a, s2_acc_sticky, s2_cval_hi_a, s2_is_int_a}),
-        .data_out({s3_max_exp, s3_acc_mag, s3_acc_sign, s3_exceptions, s3_acc_sticky, s3_cval_hi, s3_is_int})
+        .data_in ({s2_max_exp_a, s2_sub_marker_a, s2_sub_right_a, s2_sub_rshift_a, s2_acc_mag, s2_acc_sign, s2_exceptions_a, s2_acc_sticky, s2_cval_hi_a, s2_is_int_a}),
+        .data_out({s3_max_exp, s3_sub_marker, s3_sub_right, s3_sub_rshift, s3_acc_mag, s3_acc_sign, s3_exceptions, s3_acc_sticky, s3_cval_hi, s3_is_int})
     );
 
     // ======================================================================
@@ -351,6 +403,9 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
         .valid_in(vld_pipe[S3_IDX]),
         .req_id(req_pipe[S3_IDX]),
         .max_exp(s3_max_exp),
+        .sub_marker(s3_sub_marker),
+        .sub_right(s3_sub_right),
+        .sub_rshift(s3_sub_rshift),
         .acc_sig(s3_acc_mag),
         .acc_sign(s3_acc_sign),
         .sticky_in(s3_acc_sticky),

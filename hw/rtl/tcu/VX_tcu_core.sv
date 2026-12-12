@@ -551,7 +551,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 `ifdef VX_CFG_TCU_WGMMA_ENABLE
                     wire [31:0] a_wgmma_smem = 32'(rs1_data[row_i * TCU_WG_FEDP_K + k_idx]);
                     wire [31:0] a_wgmma_reg =
-                    `ifdef VX_CFG_TCU_FEDP2K_ENABLE
+                    `ifdef VX_CFG_TCU_FEDP2K
                         `ifdef VX_CFG_TCU_SPARSE_ENABLE
                             is_sparse ? 32'b0 :
                         `endif

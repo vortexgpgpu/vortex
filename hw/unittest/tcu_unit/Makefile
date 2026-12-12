@@ -60,6 +60,7 @@ endif
 ifneq (,$(filter -DVX_CFG_TCU_TYPE_TFR, $(XCONFIGS)))
 RTL_INCLUDE += -I$(RTL_DIR)/tcu/tfr
 CXXFLAGS += -DUSE_FEDP
+CXXFLAGS += $(filter -DVX_CFG_TCU_ROUND_MODE_% -DVX_CFG_TCU_ALIGN_BITS_%, $(XCONFIGS))
 endif
 
 # default test: fp16

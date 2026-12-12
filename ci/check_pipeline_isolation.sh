@@ -17,7 +17,8 @@
 # neither is scanned file-wide.
 #
 # HOOKS lists the derived flags that are sanctioned extension points (V-ISO-6),
-# each with the stages that host it: the warp-release port runs from the
+# and the knobs of instances a slice-wiring module hosts (V-ISO-2), each with
+# the stages that host it: the warp-release port runs from the
 # backend to the warp scheduler, the lane payload enters at the CTA dispatcher
 # and the issue yield at the scoreboard; a wide FP load reserves its register
 # group at the scoreboard and writes it at the operand collector, from the

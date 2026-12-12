@@ -25,6 +25,13 @@ Why: one protocol shape lets the library's buffers, arbiters and slices connect 
 Why: registering another module's signals desynchronizes that endpoint from every other endpoint of a shared broadcast or fork, breaking the delivery contract, and hides the retiming from the module that owns the route.
 Check: review (rtl-review skill); Beacon shows the cross-module depth.
 
+### V-IF-3 · SHOULD · A new component lives in its owner
+- It sits in the smallest block that contains all its clients and its private state, on an interface that block already has.
+- None of its per-cycle paths crosses a slice or partition boundary that placing it inside that block would avoid.
+
+Why: a component placed above its owner sends its per-cycle traffic out of the slice and back, which costs timing on the boundaries that partitioning and pblocks cut.
+Check: review (rtl-review skill).
+
 ### V-HS-1 · MUST · `valid` never depends combinationally on `ready` of the same interface
 Why: a ready→valid path forms a combinational loop across modules as soon as the other side does the reverse, and it makes the master's output timing depend on the consumer.
 Check: review; Verilator loop warnings when a loop closes.

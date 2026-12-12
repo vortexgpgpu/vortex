@@ -23,7 +23,7 @@ The MUST rules, in one place. Breaking one is a rating-5 review finding ([code-r
 
 | ID | Rule |
 |---|---|
-| [V-ISO-1…6](verilog/pipeline_isolation.md) | No feature or foreign fix inside a shared pipeline stage or shared unit, no new stage, gated and knob-off identical, registered, same packet width; anything else only with the V-ISO-6 justification and approval. |
+| [V-ISO-1…6](verilog/pipeline_isolation.md) | No feature or foreign fix inside a shared pipeline stage or shared unit (slice wiring may host a gated instance), no new stage, gated and knob-off identical, registered, same packet width; anything else only with the V-ISO-6 justification and approval. |
 | [C-SIM-2](cpp/simx_modelling.md) | The same isolation rules for the SimX pipeline models. |
 | [X-CFG-4](shared/configuration.md) | With its knob off, an extension costs nothing: the same depth, area, instructions and cycles. |
 | [X-LAY-1](shared/layering.md) | `sw/{kernel,runtime}` and `hw/`, `sim/` never reference each other. |

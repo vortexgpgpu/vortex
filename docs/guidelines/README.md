@@ -16,7 +16,7 @@ Then read the modules for what you touch:
 | | [shared/design_docs.md](shared/design_docs.md) | when a design doc is created or updated, its skeleton, figures and writing; the changelog |
 | | [../bug_fixes.md](../bug_fixes.md) | root cause, patches, perf/area/timing regressions |
 | Verilog | [verilog/style.md](verilog/style.md) | layout, lint, `ifdef` and trace style |
-| | [verilog/interfaces.md](verilog/interfaces.md) | interface ownership, handshakes, assertions |
+| | [verilog/interfaces.md](verilog/interfaces.md) | interface ownership, component placement, handshakes, assertions |
 | | [verilog/timing_area.md](verilog/timing_area.md) | logic depth, the IP library, memories |
 | | [verilog/pipeline_isolation.md](verilog/pipeline_isolation.md) | the shared pipeline and its extension points |
 | | [verilog/clocks_resets_power.md](verilog/clocks_resets_power.md) | reset, clocks and clock gating, clock domains, power-domain readiness |

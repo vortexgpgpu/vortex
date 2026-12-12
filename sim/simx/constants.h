@@ -90,6 +90,14 @@ inline constexpr uint32_t NUM_SOCKETS     = __UP(VX_CFG_NUM_CORES / VX_CFG_SOCKE
 static_assert((VX_CFG_NUM_CORES % VX_CFG_SOCKET_SIZE) == 0,
               "NUM_CORES must be a multiple of SOCKET_SIZE");
 
+// Under VM, a socket's MMUs, in its TLB arbiter's order: one per L1 cache,
+// shared by the socket's cores, then the unit MMU. The L1 cache MMUs are
+// cluster TLB clients s * SOCKET_NUM_L1_MMUS + idx, for local socket s.
+inline constexpr uint32_t SOCKET_DMMU_IDX = 0;
+inline constexpr uint32_t SOCKET_IMMU_IDX = 1;
+inline constexpr uint32_t SOCKET_NUM_L1_MMUS = 2;
+inline constexpr uint32_t SOCKET_UMMU_IDX = SOCKET_NUM_L1_MMUS;
+
 // Under VM, a socket's unit MMU translates the memory ports of its
 // socket-resident units (tcache and rtcache misses, DXA gmem reads), in socket
 // arb order.
