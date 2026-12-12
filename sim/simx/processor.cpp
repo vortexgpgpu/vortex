@@ -289,7 +289,9 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
   // Each walks, writing back and dropping its lines, under the fence rule.
   for (auto& cluster : clusters_) {
     cluster->dcache_flush_begin(fence_op);
-    cluster->icache_flush_begin();
+    if (!flush_keep_icache_) {
+      cluster->icache_flush_begin();
+    }
 #ifdef VX_CFG_EXT_TEX_ENABLE
     cluster->tcache_flush_begin();
 #endif
@@ -599,6 +601,8 @@ int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
     flush_op_ = value & ((1u << VX_FENCE_OP_BITS) - 1);
     // a cache flush is ACQ|REL at device or system scope
     assert((flush_op_ | VX_FENCE_SYS) == (VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS));
+    // ... and may leave the instruction caches valid (ICACHE_LAUNCH_KEEP)
+    flush_keep_icache_ = (VX_CFG_ICACHE_LAUNCH_KEEP != 0) && ((value >> VX_DCR_FLUSH_KEEP_ICACHE_BIT) & 1) != 0;
     return 0;
   }
 #ifdef VX_CFG_VM_ENABLE

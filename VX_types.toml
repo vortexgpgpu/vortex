@@ -109,6 +109,11 @@ VX_FENCE_OP_BITS = 4
 # VX_DCR_BASE_CACHE_FLUSH write value, is ACQ|REL at device scope or
 # ACQ|REL|SYS at system scope; any other value is illegal.
 VX_CP_FLUSH_OP_SHIFT = 2
+# With VX_CFG_ICACHE_LAUNCH_KEEP, a flush may leave the instruction caches
+# valid: a header flag above the fence operation, carried to the cores as the
+# bit above it in the VX_DCR_BASE_CACHE_FLUSH write value.
+VX_CP_FLUSH_KEEP_ICACHE_BIT  = 6
+VX_DCR_FLUSH_KEEP_ICACHE_BIT = 4
 
 [dcr_mmu]
 VX_DCR_MMU_STATE_BEGIN  = 0x004

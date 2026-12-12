@@ -112,6 +112,21 @@ module VX_cp_dcr_proxy
                    ("%t: CMD_CACHE_FLUSH fence operation 0x%0h is not ACQ|REL[|SYS]", $time, cmd_flush_op))
   `UNUSED_VAR (cmd_flush_op)
 
+  // The command may leave the instruction caches valid (ICACHE_LAUNCH_KEEP):
+  // the bit above the fence operation in the start write.
+  logic pending_keep;
+  if (`VX_CFG_ICACHE_LAUNCH_KEEP != 0) begin : g_keep
+    always_ff @(posedge clk) begin
+      if (reset) begin
+        pending_keep <= 1'b0;
+      end else if ((state == S_IDLE) && grant) begin
+        pending_keep <= cmd.hdr.flags[`VX_CP_FLUSH_KEEP_ICACHE_BIT];
+      end
+    end
+  end else begin : g_no_keep
+    assign pending_keep = 1'b0;
+  end
+
   always_ff @(posedge clk) begin
     if (reset) begin
       state            <= S_IDLE;
@@ -182,7 +197,8 @@ module VX_cp_dcr_proxy
       // target core index in the low 16 bits of dcr_req_data.
       dcr_req_rw   = (state == S_START);
       dcr_req_addr = `VX_DCR_ADDR_BITS'(`VX_DCR_BASE_CACHE_FLUSH);
-      dcr_req_data = (state == S_START) ? `VX_DCR_DATA_BITS'(flush_dcr_op)
+      dcr_req_data = (state == S_START) ? ((`VX_DCR_DATA_BITS'(pending_keep) << `VX_DCR_FLUSH_KEEP_ICACHE_BIT)
+                                           | `VX_DCR_DATA_BITS'(flush_dcr_op))
                                         : `VX_DCR_DATA_BITS'(flush_cid);
     end else begin
       dcr_req_rw   = !pending_is_read;

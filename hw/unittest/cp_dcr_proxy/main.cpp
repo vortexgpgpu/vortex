@@ -31,10 +31,13 @@
 //      core index.
 //   8. A system-scope CMD_CACHE_FLUSH holds done while Vortex is busy; a
 //      device-scope one retires regardless.
+//   9. The header's icache-keep bit reaches the start write's value only
+//      with ICACHE_LAUNCH_KEEP.
 // ============================================================================
 
 #include "vl_simulator.h"
 #include "VVX_cp_dcr_proxy_top.h"
+#include <VX_config.h>
 #include <VX_types.h>
 #include <cstdint>
 #include <cstdio>
@@ -321,6 +324,34 @@ int main(int argc, char** argv) {
             cycle(sim, tick);
             sim->eval();
             EXPECT(sim->done == 0, "DRAIN: done should pulse only one cycle");
+        }
+    }
+
+    // ----- Test 9: a flush that leaves the instruction caches valid. -----
+    // The header's keep bit reaches the cores as the bit above the fence
+    // operation, with ICACHE_LAUNCH_KEEP; without it the bit is ignored.
+    {
+        const uint32_t keep = (VX_CFG_ICACHE_LAUNCH_KEEP != 0) ? (1u << VX_DCR_FLUSH_KEEP_ICACHE_BIT) : 0;
+        for (int with_keep = 1; with_keep >= 0; --with_keep) {
+            const uint8_t flags = FLUSH_FLAGS_DEVICE | (with_keep ? (1u << VX_CP_FLUSH_KEEP_ICACHE_BIT) : 0);
+            set_cmd(sim.operator->(), OP_CACHE_FLUSH, 1, 0, flags);
+            sim->grant = 1;
+            cycle(sim, tick);                  // IDLE → S_START
+            sim->grant = 0;
+            sim->eval();
+            EXPECT(sim->dcr_req_valid == 1 && sim->dcr_req_rw == 1, "KEEP: start write not issued");
+            EXPECT(sim->dcr_req_data == ((VX_FENCE_ACQ | VX_FENCE_REL) | (with_keep ? keep : 0)),
+                   "KEEP: start value must carry the keep bit exactly when asked and enabled");
+            cycle(sim, tick);                  // S_START → S_REQ
+            sim->eval();
+            EXPECT(sim->dcr_req_data == 0, "KEEP: read must carry the core index only");
+            cycle(sim, tick);                  // S_REQ → S_WAIT_RSP
+            sim->dcr_rsp_valid = 1;
+            cycle(sim, tick);                  // → S_DONE
+            sim->dcr_rsp_valid = 0;
+            sim->eval();
+            EXPECT(sim->done == 1, "KEEP: done not asserted");
+            cycle(sim, tick);
         }
     }
 
