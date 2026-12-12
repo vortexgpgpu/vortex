@@ -1193,6 +1193,17 @@ tests:
   args: -m0 -s -l2 -x2 -y2 -t4
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16
   shape: {threads: 32, warps: 8}
+# The ping-pong GEMM's tensor-store epilogue with the LMEM fill port: the DXA's
+# row writes take the fill port while its row reads (the stores) still take
+# DMA turns on the banks, in SimX and RTL alike.
+- id: model_parity-wgmma-pp-s2g-fill
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_pp
+  args: -m128 -n128 -k256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=2 -DS2G=1 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_LMEM_FILL_PORT_ENABLE
+  shape: {threads: 32, warps: 16}
 # Async WGMMA with the 128-byte swizzle and the streaming tile buffers on the
 # 32-bit core the perf baselines measure: two CTAs of one warpgroup share the
 # turn gate, and each stage arrives through the DXA ring.
