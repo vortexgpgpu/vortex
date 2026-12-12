@@ -19,7 +19,7 @@
 // completes. Setup latency overlaps with drain, eliminating the
 // pipeline bubble for streamed transfers.
 //
-// With CTXS = 2 a worker keeps two transfers in flight: the address
+// With CTXS = 2 (or 4) a worker keeps that many transfers in flight: the address
 // generator serves the newest (agu_ctx), and a staged row-major unicast
 // transfer is promoted once every line of the running one is issued, while
 // that one's last lines still drain. Each context keeps the state its line
@@ -48,7 +48,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // Transfer done (from smem_wr), and the context it completes.
     input  wire                        transfer_done,
-    input  wire                        done_ctx,
+    input  wire [`LOG2UP(CTXS)-1:0]    done_ctx,
     // The address generator still has lines of its transfer to issue.
     input  wire                        agu_busy,
 
@@ -80,11 +80,11 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // The context the address generator serves, the contexts with a
     // transfer, and each context's state.
-    output wire                        agu_ctx,
+    output wire [`LOG2UP(CTXS)-1:0]    agu_ctx,
     output wire [CTXS-1:0]             ctx_active,
     output dxa_ctx_meta_t [CTXS-1:0]   ctx_meta
 );
-    `STATIC_ASSERT((CTXS == 1) || (CTXS == 2), ("invalid parameter"))
+    `STATIC_ASSERT((CTXS == 1) || (CTXS == 2) || (CTXS == 4), ("invalid parameter"))
 
     localparam MUL_LATENCY = 2;
 
@@ -666,23 +666,38 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign transfer_active = (state_r == TS_ACTIVE);
         assign promote_now = (setup_state_r == SS_STAGED)
                           && (state_r == TS_IDLE || transfer_done);
-        assign agu_ctx = 1'b0;
+        assign agu_ctx = '0;
         assign ctx_active = transfer_active;
         assign ctx_meta[0] = '{core_id: r_core_id, uuid: r_uuid, bar_addr: r_bar_addr,
                                notify: r_notify_smem_done, swizzle: r_swizzle, cfill: r_cfill};
         `UNUSED_VAR (done_ctx)
         `UNUSED_VAR (agu_busy)
-    end else begin : g_ctx2
-        reg [1:0]      ctx_active_r;
-        reg            agu_ctx_r;
-        dxa_ctx_meta_t ctx_meta_r [2];
+    end else begin : g_ctxn
+        localparam CTX_W = `LOG2UP(CTXS);
+        reg [CTXS-1:0]  ctx_active_r;
+        reg [CTX_W-1:0] agu_ctx_r;
+        dxa_ctx_meta_t  ctx_meta_r [CTXS];
 
-        // A context is free next cycle when idle or completing now.
-        wire [1:0] done_mask = transfer_done ? (2'b01 << done_ctx) : 2'b00;
-        wire [1:0] free_next = ~ctx_active_r | done_mask;
-        wire       new_ctx   = ~free_next[0];
-        // Two transfers overlap only when both write row-major unicast
-        // lines; the running one is the newest, the one the r_* registers hold.
+        // A context is free next cycle when idle or completing now; a new
+        // transfer takes the lowest free one.
+        wire [CTXS-1:0]  done_mask = transfer_done ? (CTXS'(1) << done_ctx) : '0;
+        wire [CTXS-1:0]  free_next = ~ctx_active_r | done_mask;
+        wire [CTX_W-1:0] new_ctx;
+        if (CTXS == 2) begin : g_new2
+            assign new_ctx = ~free_next[0];
+        end else begin : g_newn
+            VX_priority_encoder #(
+                .N (CTXS)
+            ) new_ctx_enc (
+                .data_in   (free_next),
+                `UNUSED_PIN (onehot_out),
+                .index_out (new_ctx),
+                `UNUSED_PIN (valid_out)
+            );
+        end
+        // Transfers overlap only when all write row-major unicast lines; the
+        // running one is the newest, the one the r_* registers hold, and every
+        // older one still active was plain when the newer one started.
     `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
         // a tensor store holds the worker alone
         wire r_plain = (r_dest_mode == DXA_DEST_ROWMAJOR) && ~r_is_multicast && ~r_is_s2g;
@@ -698,10 +713,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         always @(posedge clk) begin
             if (reset) begin
                 ctx_active_r <= '0;
-                agu_ctx_r    <= 1'b0;
+                agu_ctx_r    <= '0;
             end else begin
                 ctx_active_r <= (ctx_active_r & ~done_mask)
-                              | (promote_now ? (2'b01 << new_ctx) : 2'b00);
+                              | (promote_now ? (CTXS'(1) << new_ctx) : '0);
                 if (promote_now) begin
                     agu_ctx_r <= new_ctx;
                 end
@@ -713,7 +728,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         end
         assign agu_ctx = agu_ctx_r;
         assign ctx_active = ctx_active_r;
-        for (genvar c = 0; c < 2; ++c) begin : g_meta
+        for (genvar c = 0; c < CTXS; ++c) begin : g_meta
             assign ctx_meta[c] = ctx_meta_r[c];
         end
         // the contexts replace the single transfer state
