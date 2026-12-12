@@ -305,13 +305,22 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 ("%t: *** %s: block %0d is too many groups ahead for warpgroup %0d", $time, INSTANCE_ID, b, g))
         end
         wire all_read = &pos;
+        // The step up and down are formed from the register alone; the late
+        // inc and all_read only pick.
+        wire [BLOCK_SIZE-1:0][LEAD_W-1:0] lead_up, lead_dn;
+        for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_step
+            assign lead_up[b] = lead_r[b] + LEAD_W'(1);
+            assign lead_dn[b] = lead_r[b] - LEAD_W'(1);
+        end
         always @(posedge clk) begin
             if (reset) begin
                 lead_r    <= '0;
                 rd_done_r <= 1'b0;
             end else begin
                 for (int b = 0; b < BLOCK_SIZE; ++b) begin
-                    lead_r[b] <= lead_r[b] + LEAD_W'(inc[b]) - LEAD_W'(all_read);
+                    if (inc[b] != all_read) begin
+                        lead_r[b] <= inc[b] ? lead_up[b] : lead_dn[b];
+                    end
                 end
                 rd_done_r <= all_read;
             end
