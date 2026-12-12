@@ -478,6 +478,8 @@ VX_CFG_ICACHE_READ_MERGE = 1
 # plus one with more than eight banks, whose data-array enables and address spread too far to follow the tag
 # compare in one cycle, so a third stage defers the array (as the D-cache's).
 VX_CFG_ICACHE_LATENCY = "expr: 2 + int($VX_CFG_ICACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
+# Instruction cache: lines read from the startup PC, within its 4 KB page, when the first CTA reaches a core after a cache flush (a launch program prefetch); 0 = none.
+VX_CFG_ICACHE_LAUNCH_PREFETCH = 0
 
 # Data cache: total capacity in bytes.
 VX_CFG_DCACHE_SIZE = 16384
