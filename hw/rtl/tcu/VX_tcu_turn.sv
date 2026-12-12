@@ -153,9 +153,11 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [G-1:0]           own_onehot, fill_onehot;
     wire                   own_valid,  fill_valid;
 
-    VX_generic_arbiter #(
+    // OR-tree priority masks: the same grants as the carry chains, in log
+    // depth over the warpgroups.
+    VX_rr_arbiter #(
         .NUM_REQS (G),
-        .TYPE     ("R")
+        .OR_TREE  (1)
     ) own_arb (
         .clk          (clk),
         .reset        (reset),
@@ -166,9 +168,9 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .grant_ready  (1'b1)
     );
 
-    VX_generic_arbiter #(
+    VX_rr_arbiter #(
         .NUM_REQS (G),
-        .TYPE     ("R")
+        .OR_TREE  (1)
     ) fill_arb (
         .clk          (clk),
         .reset        (reset),
