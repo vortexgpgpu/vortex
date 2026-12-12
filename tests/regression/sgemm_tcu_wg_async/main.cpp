@@ -14,22 +14,24 @@
 #include <vector>
 #include <vortex2.h>
 
-// The TCU chains K/tileK dot-product ops, each rounding its accumulator to fp32
-// once, while the CPU reference accumulates in double (no intermediate rounding).
-// A wider tile rounds fewer times but sums more elements per rounding, so the two
-// effects cancel and the drift tracks K rather than the chain depth: it measures
-// ~K/8 ULP across every gated NUM_THREADS (16 ULP at K=128 for both tileK=8 and
-// tileK=16). float_ulp() therefore scales with K and carries 2x headroom, since a
-// fixed bound silently depends on the tile shape. The RTL datapath itself is
-// verified bit-exactly against its windowed reference by hw/unittest/tcu_fedp
-// (`make -C hw/unittest run-tcu`), so this bounds a reference idealization, not a
-// hardware tolerance.
-static uint32_t g_float_ulp = 16;
+// fp32 output from fp16, bf16 or tf32 inputs: the error against the reference
+// (a double sum, rounded once) grows with K, because the TFR datapath truncates.
+// A FEDP uop adds n = fedpK * i_ratio products to the running C in a window of
+// ALIGN_BITS (>= 24) fraction bits below the largest term. Each product drops
+// its bits under the window, on average a quarter of an ULP of the running C,
+// and RTZ truncates the sum, on average another quarter (RNE rounds it, which
+// only lowers the error). The inputs are non-negative, so every loss points the
+// same way and they add up: K / n uops lose (n + 1) / 4 ULP of the running C
+// each. The running C grows linearly to the result and its ULP halves with each
+// binade below, so in ULP of the result a uop counts at most 2/3 on average:
+// the expected error is at most K * (n + 1) / (6 * n) ULP. The bound,
+// K * (n + 1) / (5 * n) and never below FLOAT_ULP, is 1.2x the model (the same
+// bound as sgemm2_tcu). Measured on this kernel (SimX, h100, FEDP2K, n = 16,
+// RTZ): 102 ULP at K = 1024 against a bound of 218. The datapath itself is
+// checked bit for bit against its reference by hw/unittest/tcu_fedp.
+#define FLOAT_ULP 10
+static uint32_t g_float_ulp = FLOAT_ULP;
 static uint32_t g_max_ulp = 0;
-
-static uint32_t float_ulp(uint32_t K) {
-  return std::max<uint32_t>(8, K / 5);
-}
 #define MAX_ERRORS 100
 
 #define RT_CHECK(_expr)                                      \
@@ -190,10 +192,9 @@ static void matmul_cpu(otype_t *C, const itype_t *A, const itype_t *B,
   for (uint32_t m = 0; m < M; ++m) {
     for (uint32_t n = 0; n < N; ++n) {
       if constexpr (std::is_same<vt::OTYPE, vt::fp32>::value) {
-        // fp32 output: the tensor core accumulates the K products in a wide
-        // accumulator and rounds to fp32 once; a per-step-rounded reference
-        // drifts by several ULP over K. Each product is exact in fp32, so a
-        // double accumulation reproduces the single-rounding dot product.
+        // fp32 output: the exact dot product, rounded to fp32 once. Each product
+        // is exact in fp32 and the double sum adds no error at these sizes; the
+        // tensor core's truncation drift against it is bounded above.
         double acc = 0.0;
         for (uint32_t k = 0; k < K; ++k) {
           acc += static_cast<double>(muladd_t<vt::ITYPE, vt::OTYPE>::eval(A[m * K + k], B[k * N + n], otype_t(0)));
@@ -334,7 +335,10 @@ int main(int argc, char *argv[]) {
   uint32_t N = xn;
   uint32_t K = xk;
 
-  g_float_ulp = float_ulp(K);
+  {
+    constexpr uint32_t n = cfg::fedpK * cfg::i_ratio; // products per FEDP uop
+    g_float_ulp = std::max<uint32_t>(FLOAT_ULP, (uint64_t(K) * (n + 1) + 5 * n - 1) / (5 * n));
+  }
 
   // The CTA tile: WGS / WGN warpgroups high, WGN WGMMA tiles wide.
   uint32_t cta_M = warps / WGN * cfg::xtileM;

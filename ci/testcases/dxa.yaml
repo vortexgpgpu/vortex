@@ -1118,6 +1118,28 @@ tests:
   args: -m 128 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2
   shape: {threads: 32, warps: 8}
+# The same with four transfer contexts: the address generator moves on to a
+# third and fourth copy while two older ones still drain, each completing on
+# its own context's count.
+- id: model_parity-wgmma-async-stream-fedp2k-ctx4
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_async
+  args: -m 128 -n 64 -k 256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=64
+  shape: {threads: 32, warps: 8}
+# The same under virtual memory, with the DXA keeping 128 reads in flight:
+# every DXA read crosses the socket unit MMU. No other case runs the DXA with
+# VM on; this one also builds the RTL with the GMEM tag exactly full.
+- id: model_parity-wgmma-async-stream-fedp2k-ctx2-vm
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_async
+  args: -m 128 -n 64 -k 256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_DXA_MAX_INFLIGHT=128 -DVX_CFG_VM_ENABLE
+  shape: {threads: 32, warps: 8}
 # DXA tensor store (VX_CFG_EXT_DXA_S2G_ENABLE) on a 128-byte LMEM row: one
 # group of stores from a 128-byte swizzled tile, columns clipped at the
 # tensor's dim 0, and tile loads issued between the stores on the same

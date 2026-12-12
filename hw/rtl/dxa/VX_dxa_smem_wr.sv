@@ -69,7 +69,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     input  wire [15:0]                 sw_k_row,    // tiled scatter
     input  wire [15:0]                 sw_n_base,   // tiled scatter
     input  wire [SEQ_W-1:0]            sw_outstanding,
-    input  wire                        sw_ctx,      // transfer context of the line
+    input  wire [`LOG2UP(CTXS)-1:0]    sw_ctx,      // transfer context of the line
 
     // Per transfer context: the line in flight is its last, and its state.
     input  wire [CTXS-1:0]             ctx_last,
@@ -78,14 +78,14 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Resource release to gmem_req (per-tag, OOO).
     output wire                        release_en,
     output wire [TAG_W-1:0]            release_tag,
-    output wire                        release_ctx,
+    output wire [`LOG2UP(CTXS)-1:0]    release_ctx,
 
     // SMEM bus interface (writes only).
     VX_mem_bus_if.master               smem_bus_if,
 
     // Completion.
     output wire                        transfer_done,
-    output wire                        done_ctx,
+    output wire [`LOG2UP(CTXS)-1:0]    done_ctx,
     output wire [31:0]                 wr_done_count,
     output wire                        smem_req_fire,
 
@@ -220,8 +220,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Transfer-context state: one context reads the live per-transfer
     // inputs; two take each line's context from the tag and read its state.
     // ════════════════════════════════════════════════════════════════════
-    wire                     fb_ctx;        // context of the line in fb
-    wire                     wr_ctx;        // context of this cycle's write
+    wire [`LOG2UP(CTXS)-1:0] fb_ctx;        // context of the line in fb
+    wire [`LOG2UP(CTXS)-1:0] wr_ctx;        // context of this cycle's write
     wire                     fb_last;       // the line in fb is its transfer's last
     wire [31:0]              cap_cfill;     // fill value of the captured line
     wire [NC_WIDTH-1:0]      wr_core_id;
@@ -930,8 +930,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Transfer contexts
     // ════════════════════════════════════════════════════════════════════
     if (CTXS == 1) begin : g_ctx1
-        assign fb_ctx      = 1'b0;
-        assign wr_ctx      = 1'b0;
+        assign fb_ctx      = '0;
+        assign wr_ctx      = '0;
         assign fb_last     = fb_last_r;
         assign cap_cfill   = cfill;
         assign wr_core_id  = active_core_id;
@@ -945,9 +945,9 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         `UNUSED_VAR (wr_ctx)
         assign defer_older = 1'b0;
         `UNUSED_VAR (defer_older)
-    end else begin : g_ctx2
-        `STATIC_ASSERT(CTXS == 2, ("invalid parameter"))
-        reg pend_ctx_r, defer_ctx_r, fb_ctx_r;
+    end else begin : g_ctxn
+        `STATIC_ASSERT((CTXS == 2) || (CTXS == 4), ("invalid parameter"))
+        reg [`LOG2UP(CTXS)-1:0] pend_ctx_r, defer_ctx_r, fb_ctx_r;
         reg defer_older_r;
         always @(posedge clk) begin
             if (sw_pend_path) begin

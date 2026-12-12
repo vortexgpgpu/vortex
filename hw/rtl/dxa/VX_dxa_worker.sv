@@ -48,6 +48,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam TAG_W = `CLOG2(MAX_OUTSTANDING);
     localparam SEQ_W = `CLOG2(MAX_OUTSTANDING + 1);
     localparam CTXS  = `VX_CFG_DXA_CONTEXTS;
+    localparam CTX_W = `LOG2UP(CTXS);
     // the outstanding-request queue and its tags need a power of two of at least 2
     `STATIC_ASSERT (`IS_POW2(MAX_OUTSTANDING) && (MAX_OUTSTANDING >= 2), ("invalid parameter"))
 
@@ -69,7 +70,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [`VX_CFG_NUM_WARPS-1:0]       active_cta_mask;
     wire [DXA_MC_RANK_W-1:0]           active_mc_rank;
     wire [31:0]                 active_smem_stride;
-    wire                        agu_ctx;
+    wire [CTX_W-1:0]            agu_ctx;
     wire [CTXS-1:0]             ctx_active;
     dxa_ctx_meta_t [CTXS-1:0]   ctx_meta;
 
@@ -113,17 +114,17 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [15:0]                 sw_k_row;
     wire [15:0]                 sw_n_base;
     wire [SEQ_W-1:0]            sw_outstanding;
-    wire                        sw_ctx;
+    wire [CTX_W-1:0]            sw_ctx;
     wire [CTXS-1:0]             ctx_last;
 
     // smem_wr → gmem_req (release)
     wire                        sw_release_en;
     wire [TAG_W-1:0]            sw_release_tag;
-    wire                        sw_release_ctx;
+    wire [CTX_W-1:0]            sw_release_ctx;
 
     // smem_wr → setup (completion)
     wire                        transfer_done;
-    wire                        done_ctx;
+    wire [CTX_W-1:0]            done_ctx;
     wire [31:0]                 wr_done_count;
     wire                        smem_req_fire;
 
@@ -233,7 +234,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire active_is_s2g;
     wire ld_ag_ready, st_ag_ready;
     wire ld_transfer_done, st_done;
-    wire ld_done_ctx;
+    wire [CTX_W-1:0] ld_done_ctx;
     wire ld_gmem_req_fire, ld_smem_req_fire;
     wire st_lmem_req_valid, st_lmem_req_ready;
     wire [DXA_LMEM_ADDR_W-1:0] st_lmem_req_addr;

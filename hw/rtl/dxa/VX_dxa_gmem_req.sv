@@ -59,7 +59,7 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     input  wire                        ag_last,
     input  wire [15:0]                 ag_k_row,    // tiled scatter: K-row of this CL
     input  wire [15:0]                 ag_n_base,   // tiled scatter: N index of CL element 0
-    input  wire                        ag_ctx,      // transfer context of the line
+    input  wire [`LOG2UP(CTXS)-1:0]    ag_ctx,      // transfer context of the line
 
     // GMEM bus interface (reads only).
     VX_mem_bus_if.master               gmem_bus_if,
@@ -77,14 +77,14 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [15:0]                 sw_k_row,
     output wire [15:0]                 sw_n_base,
     output wire [SEQ_W-1:0]            sw_outstanding,  // # slots busy (incl. presented-to-smem_wr).
-    output wire                        sw_ctx,
+    output wire [`LOG2UP(CTXS)-1:0]    sw_ctx,
     // Per context: every line is issued and one left in flight.
     output wire [CTXS-1:0]             ctx_last,
 
     // Resource release (from smem_wr) — per-tag, OOO.
     input  wire                        release_en,
     input  wire [TAG_W-1:0]            release_tag,
-    input  wire                        release_ctx,
+    input  wire [`LOG2UP(CTXS)-1:0]    release_ctx,
 
     // Progress events.
     output wire                        gmem_req_fire,
@@ -256,22 +256,23 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Transfer contexts
     // ════════════════════════════════════════════════════════════════════
     if (CTXS == 1) begin : g_ctx1
-        assign sw_ctx   = 1'b0;
+        assign sw_ctx   = '0;
         assign ctx_last = 1'b0;
         `UNUSED_VAR (ag_ctx)
         `UNUSED_VAR (release_ctx)
-    end else begin : g_ctx2
-        reg              slot_ctx_r [MAX_OUTSTANDING];
-        reg [1:0][SEQ_W-1:0] ctx_count_r;
-        reg [1:0]        ctx_issued_r;
+    end else begin : g_ctxn
+        localparam CTX_W = `LOG2UP(CTXS);
+        reg [CTX_W-1:0]  slot_ctx_r [MAX_OUTSTANDING];
+        reg [CTXS-1:0][SEQ_W-1:0] ctx_count_r;
+        reg [CTXS-1:0]   ctx_issued_r;
         always @(posedge clk) begin
             if (accept) begin
                 slot_ctx_r[alloc_tag] <= ag_ctx;
             end
         end
-        for (genvar c = 0; c < 2; ++c) begin : g_count
-            wire inc = accept && (ag_ctx == 1'(c));
-            wire dec = release_en && (release_ctx == 1'(c));
+        for (genvar c = 0; c < CTXS; ++c) begin : g_count
+            wire inc = accept && (ag_ctx == CTX_W'(c));
+            wire dec = release_en && (release_ctx == CTX_W'(c));
             always @(posedge clk) begin
                 if (reset) begin
                     ctx_count_r[c]  <= '0;
@@ -284,7 +285,7 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                         ctx_count_r[c] <= ctx_count_r[c] - SEQ_W'(1);
                     end
                     // the start pulse carries the new context in ag_ctx
-                    if (transfer_start && (ag_ctx == 1'(c))) begin
+                    if (transfer_start && (ag_ctx == CTX_W'(c))) begin
                         ctx_issued_r[c] <= 1'b0;
                     end else if (inc && ag_last) begin
                         ctx_issued_r[c] <= 1'b1;
@@ -361,6 +362,9 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     `UNUSED_VAR (transfer_active)
     `UNUSED_VAR (transfer_start)
-    `UNUSED_VAR (mem_bus_w.req_data.tag.value[GMEM_TAG_VALUEW-1:TAG_W])
+    if (GMEM_TAG_VALUEW > TAG_W) begin : g_tag_unused
+        // the tag bits above the slot encoding (none when the slots fill the tag)
+        `UNUSED_VAR (mem_bus_w.req_data.tag.value[GMEM_TAG_VALUEW-1:TAG_W])
+    end
 
 endmodule

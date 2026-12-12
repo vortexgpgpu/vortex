@@ -58,7 +58,7 @@ constexpr uint32_t kSmemWrLatency = 2;
 // Transfers a worker keeps in flight: with two, the next transfer issues its
 // reads while the previous one waits for its last lines.
 constexpr uint32_t kXferCtxs = VX_CFG_DXA_CONTEXTS;
-static_assert(kXferCtxs == 1 || kXferCtxs == 2, "DXA_CONTEXTS is 1 or 2");
+static_assert(kXferCtxs == 1 || kXferCtxs == 2 || kXferCtxs == 4, "DXA_CONTEXTS is 1, 2 or 4");
 
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
 // Tensor store: LMEM rows a worker holds read or in flight, and lines it
