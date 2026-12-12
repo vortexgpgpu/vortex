@@ -122,6 +122,11 @@ bool Mmu::client_idle(uint32_t client) const {
     if (!replay_.at(p).empty() || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
       return false;
     }
+    // A request in the input stage, or sent on and not yet taken by the next
+    // stage (a hit, a bypass or a replay), is still held here.
+    if (ReqIn.at(p).size() != 0 || ReqOut.at(p).size() != 0) {
+      return false;
+    }
   }
   // An entry counts for a client while the client has requests parked on it.
   for (auto &e : mshr_) {
