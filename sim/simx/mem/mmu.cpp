@@ -45,6 +45,7 @@ Mmu::Mmu(const SimContext& ctx,
   , tlb_(tlb_size)
   , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
   , replay_(num_ports)
+  , out_pipe_(num_ports)
   , fault_rsp_(num_ports)
     , pf_slot_(num_ports)
   , client_idle_sent_(num_clients, true) {
@@ -63,6 +64,9 @@ void Mmu::on_reset() {
   }
   for (auto& q : replay_) {
     q = {};
+  }
+  for (auto& q : out_pipe_) {
+    q.clear();
   }
   for (auto& q : fault_rsp_) {
     q = {};
@@ -103,6 +107,11 @@ bool Mmu::empty() const {
       return false;
     }
   }
+  for (auto& q : out_pipe_) {
+    if (!q.empty()) {
+      return false;
+    }
+  }
   for (auto& q : fault_rsp_) {
     if (!q.empty()) {
       return false;
@@ -119,7 +128,7 @@ bool Mmu::empty() const {
 bool Mmu::client_idle(uint32_t client) const {
   uint32_t first = client * ports_per_client_;
   for (uint32_t p = first; p < first + ports_per_client_; ++p) {
-    if (!replay_.at(p).empty() || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
+    if (!replay_.at(p).empty() || !out_pipe_.at(p).empty() || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
       return false;
     }
   }
@@ -256,6 +265,7 @@ void Mmu::report_fault(uint32_t port, const MemReq &req) {
 }
 
 void Mmu::on_tick() {
+  const uint64_t now = SimPlatform::instance().cycles();
   // 1) Forward downstream responses upstream unchanged. Kill responses go
   // first: they belong to accesses that will never reach the cache, and the
   // warps waiting on them cannot drain until they land.
@@ -403,7 +413,8 @@ void Mmu::on_tick() {
       if (req.flags.flush && flush_order_ && !exec_side_ && port_parked(p)) {
         continue;
       }
-      if (!replaying && ReqOut.at(p).try_send(req, 1 + INPUT_STAGE_LATENCY)) {
+      if (!replaying && out_pipe_.at(p).size() < OUT_PIPE_SIZE) {
+        out_pipe_.at(p).emplace_back(now + INPUT_STAGE_LATENCY, req);
         ReqIn.at(p).pop();
       }
       continue;
@@ -437,7 +448,8 @@ void Mmu::on_tick() {
       MemReq translated = req;
       translated.addr = (res.ppn << VX_VM_PAGE_LOG2_SIZE) |
                         (req.addr & ((1ULL << VX_VM_PAGE_LOG2_SIZE) - 1));
-      if (!replaying && ReqOut.at(p).try_send(translated, 1 + INPUT_STAGE_LATENCY)) {
+      if (!replaying && out_pipe_.at(p).size() < OUT_PIPE_SIZE) {
+        out_pipe_.at(p).emplace_back(now + INPUT_STAGE_LATENCY, std::move(translated));
         ReqIn.at(p).pop();
       }
     } else {
@@ -480,6 +492,15 @@ void Mmu::on_tick() {
     }
     if (reserve) {
       reserved_port_ = selected;
+    }
+  }
+
+  // 4b) Each port's output pipe sends its oldest request once its lookup
+  // stage is over, one a cycle.
+  for (uint32_t p = 0; p < num_ports_; ++p) {
+    auto& q = out_pipe_.at(p);
+    if (!q.empty() && q.front().first <= now && ReqOut.at(p).try_send(q.front().second, 1)) {
+      q.pop_front();
     }
   }
 
