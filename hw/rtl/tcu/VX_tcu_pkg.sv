@@ -528,15 +528,12 @@ package VX_tcu_pkg;
     typedef struct packed {
         logic                       valid;
         logic [UUID_WIDTH-1:0]      uuid;   // originating WGMMA instruction uuid
-        logic [NW_WIDTH-1:0]        wid;
         logic [NCTA_WIDTH-1:0]      cta_id;
         logic [3:0]                 step_m;
         logic [3:0]                 step_n;
         logic [3:0]                 step_k;
         logic [1:0]                 cd_nregs;
-        logic [`VX_CFG_XLEN-1:0]    desc_a;
         logic [`VX_CFG_XLEN-1:0]    desc_b;
-        logic                       a_is_smem;
         // Precomputed per-uop expansion phase; avoids re-deriving from
         // step_m/step_n/step_k at every consumer.
         logic                       is_first_uop;
@@ -548,6 +545,10 @@ package VX_tcu_pkg;
 `ifdef VX_CFG_TCU_STREAM_ENABLE
         logic                       is_async;   // an async WGMMA uop
         logic                       commit;     // of a WGMMA that closes its group
+        // the block's A descriptor (live or latched, VX_tcu_block) for the
+        // streaming A buffers
+        logic [`VX_CFG_XLEN-1:0]    desc_a;
+        logic                       a_is_smem;
         logic                       sa_ok;      // tcu_stream_ok(desc_a), formed before its select
         logic                       sb_ok;      // tcu_stream_ok(desc_b), likewise
 `endif
@@ -600,14 +601,54 @@ package VX_tcu_pkg;
 `endif
 `endif
 
-`ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
     // What the core-wide TCU state (VX_tcu_shared) returns to one block.
     typedef struct packed {
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
         tcu_turn_t  turn;
-    `endif
+        // the tile buffers' ready with the gang check (VX_tcu_wgmma), which
+        // needs every block's A-operand ready
         logic       tbuf_ready;
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
+        // the uop takes A from the block's streaming A buffer (VX_tcu_tbuf)
+        logic       sa_use;
+        logic       sa_ready;
+        logic [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] sa_rs1_data;
+    `endif
     } tcu_shared_rsp_t;
+
+    // What one block sends the core-wide TCU state.
+    typedef struct packed {
+        logic       a_ready;    // the uop's A operand is ready (A buffer or streaming A buffer)
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
+        logic [`VX_CFG_XLEN-1:0] desc_a; // the uop's A descriptor, live or latched
+        logic       sa_ok;      // tcu_stream_ok(desc_a), formed before its select
+    `endif
+    } tcu_block_rsp_t;
+
+    // Async step form: the descriptor one WGMMA K step on. The step is tileK
+    // along K for a row-major operand (stride field != 0), and the next tileK
+    // slab of a block-major one: xtileM x tileK for A, tileK x xtileN for B.
+    function automatic logic [`VX_CFG_XLEN-1:0] tcu_desc_step(input logic [`VX_CFG_XLEN-1:0] desc,
+                                                              input logic                     is_b,
+                                                              input logic [1:0]               cd_nregs);
+        localparam DESC_STEP_BYTES = TCU_WG_TILE_K * 4;
+        logic [TCU_SMEM_DESC_OFF_BITS-1:0] inc;
+        logic [`VX_CFG_XLEN-1:0] res;
+        if (desc[TCU_SMEM_DESC_OFF_BITS +: TCU_SMEM_DESC_LDM_BITS] != '0) begin
+            inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES);
+        end else if (!is_b) begin
+            inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * TCU_WG_TILE_M);
+        end else begin
+            case (cd_nregs)
+                2'd0:    inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * (TCU_WG_TILE_N / 4));
+                2'd1:    inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * (TCU_WG_TILE_N / 2));
+                default: inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * TCU_WG_TILE_N);
+            endcase
+        end
+        res = desc;
+        res[TCU_SMEM_DESC_OFF_BITS-1:0] = desc[TCU_SMEM_DESC_OFF_BITS-1:0] + inc;
+        return res;
+    endfunction
 `endif
 
 endpackage

@@ -18,8 +18,7 @@ Conventions:
 - A default written as an expression (`$NAME` refers to another key) is computed
   when the configuration is generated; override any knob with `-D<NAME>=<value>`
   through `CONFIGS`.
-- Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`,
-  except the knobs marked *no `_ENABLED` mirror* (`[[no_mirror]]` in the TOML);
+- Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`;
   a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
 - A knob named after a feature (`VX_CFG_X_*` for `VX_CFG_X_ENABLE`, and `VX_CFG_Y_*` for
@@ -75,7 +74,6 @@ Conventions:
 | `VX_CFG_EXT_TFU_ENABLE` | `false` | Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2; requires F. |
 | `VX_CFG_EXT_LDST_WIDE_ENABLE` | `false` | Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words to or from an aligned FP register group, one flw/fsw uop per word. Requires F with FLEN 32 (no D). |
 | `VX_CFG_EXT_LDST_MATRIX_ENABLE` | `false` | Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one flw/fsw uop per register, in the fragment register layout the TCU reads. Requires F; does not require the TCU. |
-| `VX_CFG_EXT_CPA_ENABLE` | `false` | Asynchronous global-to-shared copy (vx.cp.async.{ca,cg}, commit, wait): a copy engine in each LSU block reads global memory through the block's dcache port and writes shared memory without a register. Requires LMEM. Its ISA bit (16) is set by the command processor, not by VX_CFG_MISA_EXT. No `_ENABLED` mirror. |
 | `VX_CFG_VLEN` | `$VX_CFG_XLEN * 4` | Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet. |
 
 ## `[pipeline]`
@@ -308,7 +306,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_LMEM_NUM_BANKS` | `$VX_CFG_NUM_LSU_LANES` | Local (shared) memory: number of banks per core; defaults to the LSU lane count. |
 | `VX_CFG_LMEM_LOG_SIZE` | `clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))` | Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power. |
 | `VX_CFG_LMEM_SIZE` | `pow(2, $VX_CFG_LMEM_LOG_SIZE)` | Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)). |
-| `VX_CFG_LMEM_MATRIX_PORT_ENABLE` | `false` | Local (shared) memory: a matrix port; true = two fragment-load (vx_ldm) packets of an LSU block go as one request, served together in one bank pass, the second packet read only, returning 4-byte words; needs VX_CFG_EXT_LDST_MATRIX_ENABLE and a bank row of two packets' 4-byte words. |
 
 ## `[tcu]`
 
@@ -333,10 +330,11 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_SPARSE_ENABLE` | `false` | Tensor core: 2:4 structured sparsity, with metadata selecting which B elements meet each compressed A element. |
 | `VX_CFG_TCU_DSM_ENABLE` | `false` | Tensor core: dynamic sparsity mask that disables dot-product terms whose A or B element is zero (TFR backend). |
 | `VX_CFG_TCU_WGMMA_ENABLE` | `false` | Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the warpgroup lockstep gate. |
-| `VX_CFG_TCU_FEDP2K_ENABLE` | `false` | Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op. No `_ENABLED` mirror. |
-| `VX_CFG_TCU_ASYNC_ENABLE` | `false` | Asynchronous WGMMA (needs TCU_WGMMA): WG_ARRIVE, async WGMMA with its group commit bit, WG_COMMIT and WG_WAIT N, as wgmma.fence / mma_async / commit_group / wait_group, and the async WGMMA step form, which takes the warp's previous async WGMMA's descriptors one K step on from the TCU. The TCU releases WG_ARRIVE and WG_WAIT through the warp-release hook. No `_ENABLED` mirror. |
-| `VX_CFG_TCU_SWIZZLE_ENABLE` | `false` | 128-byte shared-memory swizzle (needs TCU_WGMMA and a 128-byte LMEM bank row): a WGMMA descriptor names the swizzle mode in its top bits, DXA writes a row-major tile with each row's 16 B chunks XOR-permuted (Hopper's 128B swizzle), and the TCU tile buffers read 8 swizzled rows' K-slices in one LMEM access through per-bank row addresses on the TCU's LMEM read port. CTA LMEM slots become 1 KB aligned. Sync and async WGMMA both use it. No `_ENABLED` mirror. |
-| `VX_CFG_TCU_STREAM_ENABLE` | `false` | Streaming tile buffers (needs TCU_ASYNC and TCU_SWIZZLE): an async WGMMA operand in the 128-byte swizzle with a 128-byte row stride is read into slots that keep all their gather reads in flight: per block, two A k-stripes; shared, a ring of two units of 8 K-major B rows. While a uop is served, the WGMMA's next units are read, and then the next WGMMA's first units (its descriptors guessed from the last stride within a batch, or the next turn's WG_ARRIVE descriptors). Sync WGMMA and other operands keep the abuf/bbuf, which stay beside them. No `_ENABLED` mirror. |
+| `VX_CFG_TCU_FEDP2K` | `false` | Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op. |
+| `VX_CFG_TCU_ROUND_MODE` | `"RNE"` | Tensor core: TFR dot-product rounding, 'RNE'\|'RTZ'. RNE rounds the final FP32 result to nearest-even, with a sticky bit over every bit that alignment or truncation of the window drops. RTZ is the truncating datapath that NVIDIA tensor cores use: aligned products drop their shifted-out bits and the sum is truncated (no sticky bit, no round-up; overflow saturates to the largest finite). Values: `"RNE", "RTZ"`. |
+| `VX_CFG_TCU_ALIGN_BITS_TF32` | `24` | Tensor core: fraction bits the TFR aligned window keeps below the largest term's exponent (2 integer bits above them), per input format class. Each term, the C addend included, is truncated there. 24 is the multipliers' own width, so 24 adds no hardware; a wider value widens the align and accumulate stages (up to 48, the reference model's 64-bit limit), a narrower one (at least 1) masks off low bits. The accumulator width follows: align bits + 2 + clog2(terms + 1), plus a sign bit. |
+| `VX_CFG_TCU_ALIGN_BITS_FP16` | `24` | FP16 and BF16 inputs. |
+| `VX_CFG_TCU_ALIGN_BITS_FP8` | `24` | FP8 (E4M3) and BF8 (E5M2) inputs. Other formats (MX, FP4, integer) keep the full window. |
 
 ## `[dxa]`
 
@@ -345,10 +343,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | Cluster-level DXA engine count, decoupled from cores/socket size. |
 | `VX_CFG_DXA_MEM_PORTS` | `min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)` | DXA: memory ports of the cluster's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |
-| `VX_CFG_DXA_IDLE_FIRST` | `0` | DXA: 1 = a copy goes to an idle worker before it is staged behind a busy one; 0 = to the first worker whose set-up stage is free. |
-| `VX_CFG_DXA_CONTEXTS` | `1` | DXA: transfers a worker keeps in flight, 1 or 2; with 2 a row-major unicast copy issues its reads while the previous one's lines drain, and the drain stages two captured lines. |
-| `VX_CFG_EXT_DXA_S2G_ENABLE` | `false` | DXA: builds the tensor store (funct3 1): a worker reads a tile from local memory by rows and writes it to global memory as masked cache-line writes, read completion on the issuer's barrier; requires EXT_DXA_ENABLE. No `_ENABLED` mirror. |
-| `VX_CFG_DXA_MCAST_XSM` | `0` | DXA: 1 = a multicast's receivers are the cores of the issuer's socket (rank r on core issuer + r - q, one CTA per core), at the issuer's LMEM offset and barrier; 0 = CTA slots of the issuer's core. |
 | `VX_CFG_DXA_MAX_INFLIGHT` | `8` | DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2. |
 
 ## `[rtu]`

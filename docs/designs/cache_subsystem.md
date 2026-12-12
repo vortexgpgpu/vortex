@@ -48,7 +48,7 @@ The GPU stack instantiates only two entry points. `VX_cache` and
 
 | Level | Module | Instantiated at | Notes |
 |---|---|---|---|
-| fetch L0 | `VX_icache_l0` | [VX_core.sv](../../hw/rtl/core/VX_core.sv) | one per frontend slice, `VX_CFG_ICACHE_L0_ENABLE`; read-only, `VX_CFG_ICACHE_L0_LINES` (32) lines in two-way sets with LRU replacement, not a `VX_cache` |
+| fetch L0 | `VX_icache_l0` | [VX_frontend_slice.sv](../../hw/rtl/core/VX_frontend_slice.sv) | one per frontend slice, `VX_CFG_ICACHE_L0_ENABLE`; read-only, `VX_CFG_ICACHE_L0_LINES` (32) lines in two-way sets with LRU replacement, not a `VX_cache` |
 | icache | `VX_cache_cluster` | [VX_socket.sv:169](../../hw/rtl/VX_socket.sv#L169) | `NUM_BANKS=ICACHE_NUM_BANKS`, `NUM_REQS=ICACHE_NUM_REQS` (both 1 with the fetch L0), `WRITE_ENABLE=0`, never LLC |
 | dcache | `VX_cache_cluster` | [VX_socket.sv:179](../../hw/rtl/VX_socket.sv#L179) | `NC_ENABLE=1`, `AMO_ENABLE=EXT_A`, LLC when no L2/L3 |
 | tcache | `VX_cache_cluster` | [VX_socket.sv:350](../../hw/rtl/VX_socket.sv#L350) | texture sampler, `EXT_TEX_ENABLE` |

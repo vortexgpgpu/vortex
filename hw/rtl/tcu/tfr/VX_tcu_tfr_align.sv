@@ -22,7 +22,13 @@ module VX_tcu_tfr_align import VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter N     = 5,
     parameter WI    = 25,
-    parameter WO    = WI + 5,
+    // Fraction bits the aligned window holds beyond the multiplier's own
+    parameter PAD   = 0,
+    parameter WO    = WI + PAD + 5,
+    // Low window bits each format class truncates (TF32, FP16/BF16, FP8/BF8)
+    parameter TRUNC_TF32 = 0,
+    parameter TRUNC_FP16 = 0,
+    parameter TRUNC_FP8  = 0,
     // 2 registers the max exponent and shift distances ahead of the shifters
     parameter LATENCY = 1
 ) (
@@ -37,6 +43,7 @@ module VX_tcu_tfr_align import VX_tcu_pkg::*; #(
 
     input  wire [N-1:0][WI-1:0] sigs_in,
     input  wire                 is_int,
+    input  wire [1:0]           aln_cls,
     output logic [TCU_EXP_BITS-1:0] max_exp,
     output wire [N-1:0][WO-1:0] sigs_out,
     output wire [N-1:0]         sticky_bits,
@@ -47,7 +54,8 @@ module VX_tcu_tfr_align import VX_tcu_pkg::*; #(
 
     `STATIC_ASSERT (LATENCY == 1 || LATENCY == 2, ("invalid parameter: LATENCY=%0d", LATENCY))
 
-    localparam MAX_PRE_SHIFT = WI - 23;
+    localparam MAX_PRE_SHIFT = WI - 23 + PAD;
+    localparam AW            = WI + 1 + PAD;
     localparam SHIFT_MAG_W   = (WI - 1) + MAX_PRE_SHIFT;
     localparam SHIFT_W       = `CLOG2(SHIFT_MAG_W + 1);
     localparam TZ_W          = `LOG2UP(SHIFT_MAG_W);
@@ -81,19 +89,32 @@ module VX_tcu_tfr_align import VX_tcu_pkg::*; #(
     wire [N-1:0][WI-1:0] sigs_c;
     wire [N-2:0]         lane_mask_c;
     wire                 is_int_c;
+    wire [1:0]           aln_cls_c;
     wire                 valid_c;
     wire [31:0]          req_id_c;
     VX_pipe_register #(
-        .DATAW (TCU_EXP_BITS + N * (1 + SHIFT_W) + N * WI + (N-1) + 1 + 1 + 32),
+        .DATAW (TCU_EXP_BITS + N * (1 + SHIFT_W) + N * WI + (N-1) + 1 + 2 + 1 + 32),
         .DEPTH (LATENCY - 1)
     ) pipe_cut (
         .clk      (clk),
         .reset    (1'b0),
         .enable   (enable),
-        .data_in  ({max_exp_w, shift_hi_w, shift_lo_w, sigs_in, lane_mask,   is_int,   valid_in, req_id}),
-        .data_out ({max_exp,   shift_hi,   shift_lo,   sigs_c,  lane_mask_c, is_int_c, valid_c,  req_id_c})
+        .data_in  ({max_exp_w, shift_hi_w, shift_lo_w, sigs_in, lane_mask,   is_int,   aln_cls,   valid_in, req_id}),
+        .data_out ({max_exp,   shift_hi,   shift_lo,   sigs_c,  lane_mask_c, is_int_c, aln_cls_c, valid_c,  req_id_c})
     );
     `UNUSED_VAR ({valid_c, req_id_c})
+
+    // The window keeps the format's fraction bits below the max exponent;
+    // every term, C included, truncates there.
+    logic [AW-1:0] keep_mask;
+    always_comb begin
+        case (aln_cls_c)
+        2'd1:    keep_mask = {AW{1'b1}} << TRUNC_TF32;
+        2'd2:    keep_mask = {AW{1'b1}} << TRUNC_FP16;
+        2'd3:    keep_mask = {AW{1'b1}} << TRUNC_FP8;
+        default: keep_mask = {AW{1'b1}};
+        endcase
+    end
 
     // Align significands and form the accumulator operands
     for (genvar i = 0; i < N; ++i) begin : g_align_lanes
@@ -111,19 +132,26 @@ module VX_tcu_tfr_align import VX_tcu_pkg::*; #(
         // 2. Pre-Shift Magnitude
         wire [SHIFT_MAG_W-1:0] mag_shifted;
         if (i == N-1) begin : g_c_term
-            assign mag_shifted = { {(MAX_PRE_SHIFT - (WI - 24)){1'b0}}, in_mag, {(WI - 24){1'b0}} };
+            assign mag_shifted = { {(MAX_PRE_SHIFT - (WI - 24 + PAD)){1'b0}}, in_mag, {(WI - 24 + PAD){1'b0}} };
         end else begin : g_prod_term
-            assign mag_shifted = { in_mag, {(WI - 23){1'b0}} };
+            assign mag_shifted = { in_mag, {(WI - 23 + PAD){1'b0}} };
         end
 
         // 3. Shift adjustment
         wire is_overshift = shift_hi[i] || (shift_lo[i] >= SHIFT_W'(SHIFT_MAG_W));
         wire [SHIFT_MAG_W-1:0] shift_res_full = mag_shifted >> shift_lo[i];
-        wire [WI:0] adj_mag = is_overshift ? '0 : shift_res_full[WI:0];
+        wire [AW-1:0] win_mag = is_overshift ? '0 : shift_res_full[AW-1:0];
+        wire [AW-1:0] adj_mag = win_mag & keep_mask;
 
+`ifdef VX_CFG_TCU_ROUND_MODE_RTZ
+        // 4. Truncation discards the shifted-out bits: no sticky.
+        assign sticky_bits[i] = 1'b0;
+        `UNUSED_VAR (win_mag)
+        `UNUSED_PARAM (TZ_W)
+`else
         // 4. Sticky: a set bit shifts out iff the shift exceeds the trailing
         // zero count, which comes straight from the magnitude and so resolves
-        // in parallel with the shift.
+        // in parallel with the shift. Bits the window mask drops join it.
         wire [TZ_W-1:0] mag_tz;
         wire            mag_nz;
         VX_lzc #(
@@ -134,11 +162,14 @@ module VX_tcu_tfr_align import VX_tcu_pkg::*; #(
             .data_out  (mag_tz),
             .valid_out (mag_nz)
         );
-        assign sticky_bits[i] = lane_en && mag_nz && (shift_hi[i] || (shift_lo[i] > SHIFT_W'(mag_tz)));
+        wire shift_sticky = mag_nz && (shift_hi[i] || (shift_lo[i] > SHIFT_W'(mag_tz)));
+        wire mask_sticky  = |(win_mag & ~keep_mask);
+        assign sticky_bits[i] = lane_en && (shift_sticky || mask_sticky);
+`endif
 
         // 5. Operand formation: masked, negated (fp) or sign-extended (int).
         wire fp_neg = in_sign & lane_en & ~is_int_c;
-        wire [WO-1:0] fp_mag  = WO'(adj_mag & {(WI+1){lane_en}});
+        wire [WO-1:0] fp_mag  = WO'(adj_mag & {AW{lane_en}});
         wire [WO-1:0] fp_form = fp_neg ? ~fp_mag : fp_mag;
         wire [WO-1:0] int_form = WO'($signed(sigs_c[i])) & {WO{lane_en}};
         assign sigs_out[i] = is_int_c ? int_form : fp_form;

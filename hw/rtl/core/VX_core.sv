@@ -106,10 +106,11 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0][PERF_CTR_BITS-1:0] lsu_coalescer_misses;
 `endif
 
-    // frontend-slice icache ports, tagged with the flush arbiter's select bit (the LSB)
+    // frontend-slice icache ports, tagged with the flush arbiter's select bit (the
+    // LSB): each slice's L0 misses, or with the L0 off its fetch requests
     VX_mem_bus_if #(
-        .DATA_SIZE (ICACHE_WORD_SIZE),
-        .TAG_WIDTH (ICACHE_TAG_WIDTH)
+        .DATA_SIZE (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_L0_TAG_WIDTH)
     ) slice_icache_if[`VX_CFG_FETCH_WIDTH]();
 
     // the icache's ports; port 0 also carries the injected flush
@@ -257,30 +258,8 @@ import VX_tcu_pkg::*;
     `SCOPE_IO_SWITCH (3);
 
 `ifdef VX_CFG_ICACHE_L0_ENABLE
-    // Each frontend slice's L0, in front of the icache port the slices share,
-    // round-robin; the slice's index goes in the tag above the flush select bit.
-    VX_mem_bus_if #(
-        .DATA_SIZE (ICACHE_L1_WORD_SIZE),
-        .TAG_WIDTH (ICACHE_L0_TAG_WIDTH)
-    ) l0_icache_if[`VX_CFG_FETCH_WIDTH]();
-
-    for (genvar f = 0; f < `VX_CFG_FETCH_WIDTH; ++f) begin : g_icache_l0
-        VX_icache_l0 #(
-            .INSTANCE_ID (`SFORMATF(("%s-icache_l0%0d", INSTANCE_ID, f))),
-            .LINES       (ICACHE_L0_LINES),
-            .LINE_SIZE   (ICACHE_LINE_SIZE),
-            .BEATS       (ICACHE_L0_BEATS),
-            .WORD_SIZE   (ICACHE_WORD_SIZE),
-            .TAG_WIDTH   (ICACHE_TAG_WIDTH)
-        ) icache_l0 (
-            .clk         (clk),
-            .reset       (reset),
-            .flush       (dcr_flush_icache_if.req),
-            .core_bus_if (slice_icache_if[f]),
-            .mem_bus_if  (l0_icache_if[f])
-        );
-    end
-
+    // The frontend slices' L0s share one icache port, round-robin; the slice's
+    // index goes in the tag above the flush select bit.
     VX_mem_bus_arb #(
         .NUM_INPUTS  (`VX_CFG_FETCH_WIDTH),
         .NUM_OUTPUTS (ICACHE_NUM_REQS),
@@ -293,7 +272,7 @@ import VX_tcu_pkg::*;
     ) icache_l0_arb (
         .clk        (clk),
         .reset      (reset),
-        .bus_in_if  (l0_icache_if),
+        .bus_in_if  (slice_icache_if),
         .bus_out_if (fetch_icache_if)
     );
 `else
@@ -508,6 +487,10 @@ import VX_tcu_pkg::*;
 `ifdef PERF_ENABLE
     fetch_perf_t per_slice_fetch_perf [FW];
     `PERF_COUNTER_ADD (pipeline_perf.fetch, per_slice_fetch_perf, stalls, PERF_CTR_BITS, FW, (FW > 2))
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    wire [FW-1:0] per_slice_icache_req_fire;
+    wire [FW-1:0] per_slice_icache_rsp_fire;
+`endif
 `endif
 
     // core-wide services, reached through one port per SFU or TCU block
@@ -531,9 +514,24 @@ import VX_tcu_pkg::*;
     VX_execute_if #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) tcu_exec_if [`VX_CFG_NUM_TCU_BLOCKS] ();
-    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data;
-    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data;
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_bbuf_rs2_data;
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_bbuf_ready;
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_cta_conflict;
+    // each TCU block's A-buffer fill, onto the core's TCU LMEM port
+    VX_mem_bus_if #(
+        .DATA_SIZE  (`VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE),
+        .TAG_WIDTH  (TCU_LMEM_BLK_TAG_W),
+        .ATTR_WIDTH (LMEM_DMA_ATTR_W),
+        .ADDR_WIDTH (TCU_LMEM_BANK_ADDR_W)
+    ) tcu_abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS] ();
+`ifdef PERF_ENABLE
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_stalls;
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads;
+`endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
     tcu_shared_rsp_t [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_shared_rsp;
+    tcu_block_rsp_t  [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_block_rsp;
+`endif
 `endif
 
     VX_sfu_shared #(
@@ -565,9 +563,18 @@ import VX_tcu_pkg::*;
     `endif
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         .exec_if          (tcu_exec_if),
-        .tbuf_rs1_data    (tcu_tbuf_rs1_data),
-        .tbuf_rs2_data    (tcu_tbuf_rs2_data),
+        .bbuf_rs2_data    (tcu_bbuf_rs2_data),
+        .bbuf_ready       (tcu_bbuf_ready),
+        .cta_conflict     (tcu_cta_conflict),
+        .abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef PERF_ENABLE
+        .abuf_stalls      (tcu_abuf_stalls),
+        .abuf_lmem_reads  (tcu_abuf_lmem_reads),
+    `endif
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
         .shared_rsp       (tcu_shared_rsp),
+        .block_rsp        (tcu_block_rsp),
+    `endif
         .tcu_lmem_if      (tcu_lmem_if),
     `endif
         .clk              (clk),
@@ -628,6 +635,13 @@ import VX_tcu_pkg::*;
             `endif
                 .slice_sched_if       (slice_sched_if[i]),
                 .icache_bus_if        (slice_icache_if[i]),
+            `ifdef VX_CFG_ICACHE_L0_ENABLE
+                .icache_flush         (dcr_flush_icache_if.req),
+            `ifdef PERF_ENABLE
+                .perf_icache_req_fire (per_slice_icache_req_fire[i]),
+                .perf_icache_rsp_fire (per_slice_icache_rsp_fire[i]),
+            `endif
+            `endif
                 .committed_wis        (committed_wis),
                 .cycles               (sched_cycles),
                 .instret              (sched_instret),
@@ -669,9 +683,18 @@ import VX_tcu_pkg::*;
             `endif
             `ifdef VX_CFG_TCU_WGMMA_ENABLE
                 .tcu_exec_if          (tcu_exec_if[i]),
-                .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data[i]),
-                .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data[i]),
+                .tcu_bbuf_rs2_data    (tcu_bbuf_rs2_data[i]),
+                .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
+                .tcu_cta_conflict     (tcu_cta_conflict[i]),
+                .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+            `ifdef PERF_ENABLE
+                .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
+                .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
+            `endif
+            `ifdef VX_CFG_TCU_ASYNC_ENABLE
                 .tcu_shared_rsp       (tcu_shared_rsp[i]),
+                .tcu_block_rsp        (tcu_block_rsp[i]),
+            `endif
             `endif
                 .warp_shared_if       (warp_shared_if[i])
             );
@@ -791,6 +814,13 @@ import VX_tcu_pkg::*;
             `endif
                 .slice_sched_if    (slice_sched_if[f]),
                 .icache_bus_if     (slice_icache_if[f]),
+            `ifdef VX_CFG_ICACHE_L0_ENABLE
+                .icache_flush      (dcr_flush_icache_if.req),
+            `ifdef PERF_ENABLE
+                .perf_icache_req_fire (per_slice_icache_req_fire[f]),
+                .perf_icache_rsp_fire (per_slice_icache_rsp_fire[f]),
+            `endif
+            `endif
                 .decode_if         (fs_decode_if[f]),
                 .branch            (fs_branch[f]),
                 .wctl              (fs_wctl[f]),
@@ -891,9 +921,18 @@ import VX_tcu_pkg::*;
                 `endif
                 `ifdef VX_CFG_TCU_WGMMA_ENABLE
                     .tcu_exec_if          (tcu_exec_if[i]),
-                    .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data[i]),
-                    .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data[i]),
+                    .tcu_bbuf_rs2_data    (tcu_bbuf_rs2_data[i]),
+                    .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
+                    .tcu_cta_conflict     (tcu_cta_conflict[i]),
+                    .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+                `ifdef PERF_ENABLE
+                    .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
+                    .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
+                `endif
+                `ifdef VX_CFG_TCU_ASYNC_ENABLE
                     .tcu_shared_rsp       (tcu_shared_rsp[i]),
+                    .tcu_block_rsp        (tcu_block_rsp[i]),
+                `endif
                 `endif
                     .warp_shared_if       (warp_shared_if[i]),
                     .cta_bcast            (cta_bcast)
@@ -967,9 +1006,18 @@ import VX_tcu_pkg::*;
 
             `ifdef VX_CFG_TCU_WGMMA_ENABLE
                 .tcu_exec_if          (tcu_exec_if),
-                .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data),
-                .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data),
+                .tcu_bbuf_rs2_data    (tcu_bbuf_rs2_data),
+                .tcu_bbuf_ready       (tcu_bbuf_ready),
+                .tcu_cta_conflict     (tcu_cta_conflict),
+                .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
+            `ifdef PERF_ENABLE
+                .tcu_abuf_stalls      (tcu_abuf_stalls),
+                .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads),
+            `endif
+            `ifdef VX_CFG_TCU_ASYNC_ENABLE
                 .tcu_shared_rsp       (tcu_shared_rsp),
+                .tcu_block_rsp        (tcu_block_rsp),
+            `endif
             `endif
             `ifdef VX_CFG_EXT_DXA_ENABLE
                 .dxa_req_bus_if       (block_dxa_req_bus_if),
@@ -1076,11 +1124,9 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_FETCH_WIDTH-1:0] perf_icache_req_fire;
     wire [`VX_CFG_FETCH_WIDTH-1:0] perf_icache_rsp_fire;
 `ifdef VX_CFG_ICACHE_L0_ENABLE
-    // fetches, counted at the frontend slices' ports ahead of their L0s
-    for (genvar i = 0; i < `VX_CFG_FETCH_WIDTH; ++i) begin : g_perf_icache
-        assign perf_icache_req_fire[i] = slice_icache_if[i].req_valid && slice_icache_if[i].req_ready;
-        assign perf_icache_rsp_fire[i] = slice_icache_if[i].rsp_valid && slice_icache_if[i].rsp_ready;
-    end
+    // fetches, counted in the frontend slices ahead of their L0s
+    assign perf_icache_req_fire = per_slice_icache_req_fire;
+    assign perf_icache_rsp_fire = per_slice_icache_rsp_fire;
 `else
     for (genvar i = 0; i < `VX_CFG_FETCH_WIDTH; ++i) begin : g_perf_icache
         assign perf_icache_req_fire[i] = icache_bus_if[i].req_valid && icache_bus_if[i].req_ready;

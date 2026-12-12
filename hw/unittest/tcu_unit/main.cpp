@@ -155,7 +155,28 @@ static std::vector<float> wmma_ref(
 {
     std::vector<float> result(VX_CFG_NUM_THREADS);
 #ifdef USE_FEDP
-    TfrFedp fedp(fi_s.exp_bits, fi_s.sig_bits, 0 /*RNE*/, window);
+#ifdef VX_CFG_TCU_ROUND_MODE_RTZ
+    constexpr int frm = 1;
+#else
+    constexpr int frm = 0;
+#endif
+    int align = -1;
+    switch (fi_s.id) {
+    case 1:
+      align = VX_CFG_TCU_ALIGN_BITS_TF32;
+      break;
+    case 2:
+    case 3:
+      align = VX_CFG_TCU_ALIGN_BITS_FP16;
+      break;
+    case 4:
+    case 5:
+      align = VX_CFG_TCU_ALIGN_BITS_FP8;
+      break;
+    default:
+      break;
+    }
+    TfrFedp fedp(fi_s.exp_bits, fi_s.sig_bits, frm, window, false, false, align);
 #else
     (void)window;
 #endif
@@ -226,7 +247,11 @@ struct TestConfig {
     RoundingMode frm        = RoundingMode::RNE;
     uint32_t    num_tests   = 1000;
     int         ulp         = 1;
+#ifdef USE_FEDP
+    int window = VX_CFG_TCU_ALIGN_BITS_MAX + 1; // TFR accumulator window (FEDP model)
+#else
     int         window      = 25;   // TFR accumulator window (FEDP model)
+#endif
     int32_t     test_id     = -1;
     bool        directed_only = false;
     std::vector<std::string> features = {"infinities","nans","subnormals","normals","zeros"};

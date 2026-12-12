@@ -76,9 +76,18 @@ import VX_tcu_pkg::*;
     // TCU
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     VX_execute_if.tap       tcu_exec_if,
-    input wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data,
-    input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data,
+    input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_bbuf_rs2_data,
+    input wire              tcu_bbuf_ready,
+    input wire              tcu_cta_conflict,
+    VX_mem_bus_if.master    tcu_abuf_lmem_if,
+`ifdef PERF_ENABLE
+    output wire [PERF_CTR_BITS-1:0] tcu_abuf_stalls,
+    output wire [PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads,
+`endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
     input tcu_shared_rsp_t  tcu_shared_rsp,
+    output tcu_block_rsp_t  tcu_block_rsp,
+`endif
 `endif
 
     // SFU warp control and CSRs
@@ -425,16 +434,24 @@ import VX_tcu_pkg::*;
         .reset            (reset),
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         .exec_if          (tcu_exec_if),
-        .tbuf_rs1_data    (tcu_tbuf_rs1_data),
-        .tbuf_rs2_data    (tcu_tbuf_rs2_data),
-        .tbuf_ready       (tcu_shared_rsp.tbuf_ready),
+        .bbuf_rs2_data    (tcu_bbuf_rs2_data),
+        .bbuf_ready       (tcu_bbuf_ready),
+        .cta_conflict     (tcu_cta_conflict),
+        .abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef PERF_ENABLE
+        .abuf_stalls      (tcu_abuf_stalls),
+        .abuf_lmem_reads  (tcu_abuf_lmem_reads),
+    `endif
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        .shared_rsp       (tcu_shared_rsp),
+        .block_rsp        (tcu_block_rsp),
+    `endif
     `endif
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (lsu_tcu_mem_if),
     `endif
     `ifdef VX_CFG_TCU_ASYNC_ENABLE
         .block_idx        (slice_id),
-        .turn             (tcu_shared_rsp.turn),
         .unlock_valid     (tcu_unlock_valid),
         .unlock_wid       (tcu_unlock_wid),
         .commit_valid     (commit_if[EX_TCU].valid && commit_if[EX_TCU].ready

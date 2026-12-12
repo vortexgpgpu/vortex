@@ -22,11 +22,20 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire              reset,
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-    // per-block ports of the core-wide WGMMA tile buffers (VX_tcu_shared)
+    // per-block ports of the core-wide WGMMA state (VX_tcu_shared)
     VX_execute_if.tap       exec_if [`VX_CFG_NUM_TCU_BLOCKS],
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tbuf_rs2_data,
+    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   bbuf_rs2_data,
+    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] bbuf_ready,
+    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] cta_conflict,
+    VX_mem_bus_if.master    abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS],
+`ifdef PERF_ENABLE
+    output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] abuf_stalls,
+    output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] abuf_lmem_reads,
+`endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
     input tcu_shared_rsp_t [`VX_CFG_NUM_TCU_BLOCKS-1:0] shared_rsp,
+    output tcu_block_rsp_t [`VX_CFG_NUM_TCU_BLOCKS-1:0] block_rsp,
+`endif
 `endif
 
 `ifdef TCU_META_ENABLE
@@ -174,16 +183,24 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .reset            (reset),
         `ifdef VX_CFG_TCU_WGMMA_ENABLE
             .exec_if          (exec_if[block_idx]),
-            .tbuf_rs1_data    (tbuf_rs1_data[block_idx]),
-            .tbuf_rs2_data    (tbuf_rs2_data[block_idx]),
-            .tbuf_ready       (shared_rsp[block_idx].tbuf_ready),
+            .bbuf_rs2_data    (bbuf_rs2_data[block_idx]),
+            .bbuf_ready       (bbuf_ready[block_idx]),
+            .cta_conflict     (cta_conflict[block_idx]),
+            .abuf_lmem_if     (abuf_lmem_if[block_idx]),
+        `ifdef PERF_ENABLE
+            .abuf_stalls      (abuf_stalls[block_idx]),
+            .abuf_lmem_reads  (abuf_lmem_reads[block_idx]),
+        `endif
+        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            .shared_rsp       (shared_rsp[block_idx]),
+            .block_rsp        (block_rsp[block_idx]),
+        `endif
         `endif
         `ifdef TCU_META_ENABLE
             .tcu_mem_if       (block_mem_if[block_idx]),
         `endif
         `ifdef VX_CFG_TCU_ASYNC_ENABLE
             .block_idx        (ISSUE_ISW_W'(block_idx)),
-            .turn             (shared_rsp[block_idx].turn),
             .unlock_valid     (unlock_valid[block_idx]),
             .unlock_wid       (unlock_wid[block_idx]),
             .commit_valid     (commit_if[block_idx].valid && commit_if[block_idx].ready

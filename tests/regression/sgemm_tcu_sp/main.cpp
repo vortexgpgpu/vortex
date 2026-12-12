@@ -420,11 +420,11 @@ static_assert(vt::tcu_output_valid(vt::ITYPE::id, vt::OTYPE::id),
 
 // Exponent and mantissa widths of the float inputs on the TFR datapath.
 template <typename It> struct tfr_format;
-template <> struct tfr_format<vt::fp16> { static constexpr int eb = 5, sb = 10; };
-template <> struct tfr_format<vt::bf16> { static constexpr int eb = 8, sb = 7; };
-template <> struct tfr_format<vt::fp8>  { static constexpr int eb = 4, sb = 3; };
-template <> struct tfr_format<vt::bf8>  { static constexpr int eb = 5, sb = 2; };
-template <> struct tfr_format<vt::tf32> { static constexpr int eb = 8, sb = 10; };
+template <> struct tfr_format<vt::fp16> { static constexpr int eb = 5, sb = 10, align = VX_CFG_TCU_ALIGN_BITS_FP16; };
+template <> struct tfr_format<vt::bf16> { static constexpr int eb = 8, sb = 7,  align = VX_CFG_TCU_ALIGN_BITS_FP16; };
+template <> struct tfr_format<vt::fp8>  { static constexpr int eb = 4, sb = 3,  align = VX_CFG_TCU_ALIGN_BITS_FP8; };
+template <> struct tfr_format<vt::bf8>  { static constexpr int eb = 5, sb = 2,  align = VX_CFG_TCU_ALIGN_BITS_FP8; };
+template <> struct tfr_format<vt::tf32> { static constexpr int eb = 8, sb = 10, align = VX_CFG_TCU_ALIGN_BITS_TF32; };
 
 template <typename It>
 static uint32_t to_fp32(typename It::dtype x) {
@@ -450,7 +450,13 @@ static uint32_t to_fp32(typename It::dtype x) {
 template <typename It>
 static uint32_t fedp_uop(const uint32_t *a, const uint32_t *b, uint32_t c, uint32_t words) {
 #ifdef VX_CFG_TCU_TYPE_TFR
-  TfrFedp fedp(tfr_format<It>::eb, tfr_format<It>::sb);
+#ifdef VX_CFG_TCU_ROUND_MODE_RTZ
+  constexpr int frm = 1;
+#else
+  constexpr int frm = 0;
+#endif
+  TfrFedp fedp(tfr_format<It>::eb, tfr_format<It>::sb, frm, VX_CFG_TCU_ALIGN_BITS_MAX + 1, false, false,
+               tfr_format<It>::align);
   return bit_cast<uint32_t>(fedp(a, b, bit_cast<float>(c), words));
 #else
   constexpr uint32_t ebits = It::bits;

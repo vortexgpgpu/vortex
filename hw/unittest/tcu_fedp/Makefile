@@ -95,6 +95,8 @@ TOP := VX_tcu_fedp_tfr
 PARAMS += -GLANE_MASK=1
 PARAMS += -GUSE_DSP=$(USE_DSP)
 CXXFLAGS += -DVX_CFG_TCU_TYPE_TFR
+# The reference model takes the datapath's rounding and window from the build.
+CXXFLAGS += $(filter -DVX_CFG_TCU_ROUND_MODE_% -DVX_CFG_TCU_ALIGN_BITS_%, $(XCONFIGS))
 endif
 
 # test fp16

@@ -43,6 +43,13 @@ import VX_tcu_pkg::*;
     // core scheduler and icache
     VX_slice_sched_if.slave slice_sched_if,
     VX_mem_bus_if.master    icache_bus_if,
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    input wire              icache_flush,
+`ifdef PERF_ENABLE
+    output wire             perf_icache_req_fire,
+    output wire             perf_icache_rsp_fire,
+`endif
+`endif
     output wire [PER_ISSUE_WARPS-1:0] committed_wis,
 
     // core scheduler state
@@ -92,9 +99,18 @@ import VX_tcu_pkg::*;
     // TCU
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     VX_execute_if.tap       tcu_exec_if,
-    input wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data,
-    input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data,
+    input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_bbuf_rs2_data,
+    input wire              tcu_bbuf_ready,
+    input wire              tcu_cta_conflict,
+    VX_mem_bus_if.master    tcu_abuf_lmem_if,
+`ifdef PERF_ENABLE
+    output wire [PERF_CTR_BITS-1:0] tcu_abuf_stalls,
+    output wire [PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads,
+`endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
     input tcu_shared_rsp_t  tcu_shared_rsp,
+    output tcu_block_rsp_t  tcu_block_rsp,
+`endif
 `endif
 
     // core-wide warp control
@@ -202,6 +218,13 @@ import VX_tcu_pkg::*;
     `endif
         .slice_sched_if    (fs_sched_if),
         .icache_bus_if     (icache_bus_if),
+    `ifdef VX_CFG_ICACHE_L0_ENABLE
+        .icache_flush      (icache_flush),
+    `ifdef PERF_ENABLE
+        .perf_icache_req_fire (perf_icache_req_fire),
+        .perf_icache_rsp_fire (perf_icache_rsp_fire),
+    `endif
+    `endif
         .decode_if         (decode_if),
         .branch            (branch),
         .wctl              (wctl),
@@ -327,9 +350,18 @@ import VX_tcu_pkg::*;
     `endif
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         .tcu_exec_if          (tcu_exec_if),
-        .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data),
-        .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data),
+        .tcu_bbuf_rs2_data    (tcu_bbuf_rs2_data),
+        .tcu_bbuf_ready       (tcu_bbuf_ready),
+        .tcu_cta_conflict     (tcu_cta_conflict),
+        .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef PERF_ENABLE
+        .tcu_abuf_stalls      (tcu_abuf_stalls),
+        .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads),
+    `endif
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
         .tcu_shared_rsp       (tcu_shared_rsp),
+        .tcu_block_rsp        (tcu_block_rsp),
+    `endif
     `endif
         .warp_shared_if       (warp_shared_if),
         .cta_bcast            (cta_bcast)

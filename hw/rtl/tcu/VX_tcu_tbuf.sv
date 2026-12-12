@@ -18,10 +18,11 @@
 //
 // TB-level WGMMA tile-buffer subsystem.
 //
-// Owns the entire tile-buffer + LMEM-port surface for a single TCU:
-//   - BLOCK_SIZE × VX_tcu_abuf  (per-block A buffers, k-stripe storage)
+// Owns the tile-buffer state the TCU blocks share and the LMEM port:
 //   - 1        × VX_tcu_bbuf   (TB-shared B buffer, 2-slot for sparse)
 //   - 1        × VX_mem_bus_arb    (LMEM masters → 1 LMEM port)
+// Each block's A buffer (VX_tcu_abuf) lives in its VX_tcu_block; only its
+// LMEM fill reaches here.
 //
 // LMEM master count: BLOCK_SIZE (abufs) + 1 (bbuf).
 //
@@ -30,7 +31,8 @@
 //   - BLOCK_SIZE × VX_tcu_abuf_stream
 // An async WGMMA uop whose A (or B) operand streams (tcu_stream_ok) takes it
 // from the streaming buffer; sync WGMMA and the other operands keep the
-// buffers above. The streaming masters follow on the port arbiter: stream B,
+// A and B buffers. The streaming A buffers stay here, not in the blocks,
+// because their LMEM reads compete across blocks on their slots' keys. The streaming masters follow on the port arbiter: stream B,
 // then stream A. The blocks' stream A buffers compete on their slots' keys
 // (current turn first, then stripe; ties to the lower block): the blocks fire
 // together, so all their first stripes of a turn go before any second. Each block's next WGMMA, which the streaming buffers
@@ -43,8 +45,8 @@
 // here participates in metadata fetch.
 //
 // Inputs are Q-replicated execute-side observations (one per block).
-// Outputs are Q-replicated operand buses; rs2 (B) is broadcast since the
-// bbuf serves all Q tcu_cores from one shared storage.
+// Outputs are Q-replicated: rs2 (B) is broadcast since the bbuf serves all
+// Q tcu_cores from one shared storage.
 //
 // Lock-step Q invariant: all Q blocks dispatch the same uop in the same
 // cycle, so any active block's (desc_b, step_k, step_n, cd_nregs) is
@@ -64,6 +66,8 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     output wire [PERF_CTR_BITS-1:0] tbuf_stalls,
     output wire [PERF_CTR_BITS-1:0] tbuf_cache_hits,
     output wire [PERF_CTR_BITS-1:0] lmem_reads,
+    input  wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] abuf_stalls,
+    input  wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] abuf_lmem_reads,
 `endif
 
     // Per-block uop observation (sized BLOCK_SIZE; req.valid pre-gated to WGMMA)
@@ -74,15 +78,21 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input  wire [BLOCK_SIZE-1:0][TCU_STREAM_TE_W-1:0]                   stream_te,
     input  wire [BLOCK_SIZE-1:0]                                        stream_first_fire,
     input  tcu_prefetch_t [BLOCK_SIZE-1:0]                              prefetch,
+    // Per-block streaming A operand, and whether the block's uop takes it.
+    output wire [BLOCK_SIZE-1:0]                                        sa_use,
+    output wire [BLOCK_SIZE-1:0]                                        sa_ready,
+    output wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] sa_rs1_data,
 `endif
+
+    // Per-block A-buffer LMEM masters
+    VX_mem_bus_if.slave                                                 abuf_lmem_if [BLOCK_SIZE],
 
     // Single LMEM master out (post-arb)
     VX_mem_bus_if.master                                                tcu_lmem_if,
 
-    // Per-block operand outputs (rs2 is broadcast — bbuf is shared)
-    output wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
-    output wire [BLOCK_SIZE-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]tbuf_rs2_data,
-    output wire [BLOCK_SIZE-1:0]                                        tbuf_ready
+    // Per-block B operand (broadcast — bbuf is shared) and its readiness
+    output wire [BLOCK_SIZE-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]bbuf_rs2_data,
+    output wire [BLOCK_SIZE-1:0]                                        bbuf_ready
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -97,7 +107,6 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `STATIC_ASSERT (NUM_LMEM_MASTERS == TCU_LMEM_NUM_MASTERS, ("VX_tcu_tbuf: LMEM master count"))
 
     // Which blocks' uops take each operand from the streaming buffers.
-    wire [BLOCK_SIZE-1:0] sa_use;
     wire [BLOCK_SIZE-1:0] sb_use;
 `ifdef VX_CFG_TCU_STREAM_ENABLE
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_use
@@ -110,7 +119,6 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign sb_use[b] = dense_async && req[b].sb_ok;
     end
 `else
-    assign sa_use = '0;
     assign sb_use = '0;
 `endif
 
@@ -125,47 +133,10 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .ADDR_WIDTH (BANK_ADDR_WIDTH)
     ) lmem_masters[NUM_LMEM_MASTERS]();
 
-    // -----------------------------------------------------------------------
-    // Per-block abufs
-    // -----------------------------------------------------------------------
-
-    wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] abuf_rs1_data_w;
-    wire [BLOCK_SIZE-1:0]                                      abuf_ready_w;
-
-`ifdef PERF_ENABLE
-    wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] abuf_stalls_w;
-    wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] abuf_lmem_reads_w;
-`endif
-
-    for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_abufs
-        VX_tcu_abuf #(
-            .INSTANCE_ID    (`SFORMATF(("%s-abuf%0d", INSTANCE_ID, b))),
-            .NUM_BANKS      (NUM_BANKS),
-            .BANK_ADDR_WIDTH(BANK_ADDR_WIDTH)
-        ) abuf (
-            .clk            (clk),
-            .reset          (reset),
-        `ifdef PERF_ENABLE
-            .abuf_stalls    (abuf_stalls_w[b]),
-            .lmem_reads     (abuf_lmem_reads_w[b]),
-        `endif
-            .req_wid        (req[b].wid),
-            .req_valid      (req[b].valid && !sa_use[b]),
-            .req_setup      (req[b].setup_fire),
-            .req_step_m     (req[b].step_m),
-            .req_step_n     (req[b].step_n),
-            .req_step_k     (req[b].step_k),
-            .req_desc_a     (req[b].desc_a),
-            .req_a_is_smem  (req[b].a_is_smem),
-        `ifdef VX_CFG_TCU_SPARSE_ENABLE
-            .req_is_sparse  (req[b].is_sparse),
-        `else
-            .req_is_sparse  (1'b0),
-        `endif
-            .req_uuid       (req[b].uuid),
-            .tcu_lmem_if    (lmem_masters[b]),
-            .abuf_ready     (abuf_ready_w[b]),
-            .abuf_rs1_data  (abuf_rs1_data_w[b])
+    for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_abuf_lmem
+        VX_mem_bus_connect abuf_lmem_connect (
+            .bus_in_if  (abuf_lmem_if[b]),
+            .bus_out_if (lmem_masters[b])
         );
     end
 
@@ -323,8 +294,6 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Streaming tile buffers
     // -----------------------------------------------------------------------
 
-    wire [BLOCK_SIZE-1:0]                                            sa_ready_w;
-    wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0]  sa_rs1_data_w;
     wire [BLOCK_SIZE-1:0]                                            sb_ready_w;
     wire [BLOCK_SIZE-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]    sb_rs2_data_w;
 `ifdef PERF_ENABLE
@@ -453,8 +422,8 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .sk_key      (sk_key[b]),
             .sk_hold     (sk_hold[b]),
             .tcu_lmem_if (lmem_masters[SABUF_IDX + b]),
-            .abuf_ready  (sa_ready_w[b]),
-            .abuf_rs1_data (sa_rs1_data_w[b])
+            .abuf_ready  (sa_ready[b]),
+            .abuf_rs1_data (sa_rs1_data[b])
         );
     end
 
@@ -517,8 +486,6 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .bbuf_rs2_data(sb_rs2_data_w)
     );
 `else
-    assign sa_ready_w    = '0;
-    assign sa_rs1_data_w = '0;
     assign sb_ready_w    = '0;
     assign sb_rs2_data_w = '0;
 `ifdef PERF_ENABLE
@@ -561,7 +528,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // -----------------------------------------------------------------------
     // Per-block bbuf-key match.
     //
-    // Gates tbuf_ready for any block whose (desc_b, step_k, step_n, cd_nregs)
+    // Gates bbuf_ready for any block whose (desc_b, step_k, step_n, cd_nregs)
     // key differs from the representative's. Inactive blocks always match.
     // When all active blocks share the key (normal case), the gate is a no-op;
     // otherwise execution serializes.
@@ -580,17 +547,14 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     end
 
     // -----------------------------------------------------------------------
-    // Per-block operand outputs.
-    //   rs1_data: per-block abuf
-    //   rs2_data: broadcast from shared bbuf
-    //   ready:    abuf_ready[b] AND bbuf_ready AND key_match[b]
+    // Per-block outputs.
+    //   rs2_data: broadcast from shared bbuf, or the block's streaming B port
+    //   ready:    bbuf_ready AND key_match[b], or the streaming B port's
     // -----------------------------------------------------------------------
 
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_outs
-        assign tbuf_rs1_data[b] = sa_use[b] ? sa_rs1_data_w[b] : abuf_rs1_data_w[b];
-        assign tbuf_rs2_data[b] = sb_use[b] ? sb_rs2_data_w[b] : bbuf_rs2_data_w;
-        assign tbuf_ready[b]    = (sa_use[b] ? sa_ready_w[b] : abuf_ready_w[b])
-                               && (sb_use[b] ? sb_ready_w[b] : (bbuf_ready_w && block_key_match[b]));
+        assign bbuf_rs2_data[b] = sb_use[b] ? sb_rs2_data_w[b] : bbuf_rs2_data_w;
+        assign bbuf_ready[b]    = sb_use[b] ? sb_ready_w[b] : (bbuf_ready_w && block_key_match[b]);
     end
 
     // -----------------------------------------------------------------------
@@ -604,8 +568,8 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         stalls_sum = bbuf_stalls_w + stream_stalls_w;
         reads_sum  = bbuf_lmem_reads_w + stream_reads_w;
         for (int bi = 0; bi < BLOCK_SIZE; bi++) begin
-            stalls_sum += abuf_stalls_w[bi];
-            reads_sum  += abuf_lmem_reads_w[bi];
+            stalls_sum += abuf_stalls[bi];
+            reads_sum  += abuf_lmem_reads[bi];
         `ifdef VX_CFG_TCU_STREAM_ENABLE
             stalls_sum += sa_stalls_w[bi];
             reads_sum  += sa_reads_w[bi];

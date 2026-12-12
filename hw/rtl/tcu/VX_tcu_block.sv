@@ -13,9 +13,10 @@
 
 `include "VX_define.vh"
 
-// One TCU block: the MMA datapath and the TCU_LD unit that fills its metadata
-// RAM, with WGMMA operands supplied by the core-wide tile buffers
-// (VX_tcu_shared), behind the async WGMMA front end (VX_tcu_ctl).
+// One TCU block: the MMA datapath, the TCU_LD unit that fills its metadata
+// RAM, and the WGMMA A buffer, filled through the core's LMEM port. The WGMMA
+// B operand comes from the core-wide B buffer (VX_tcu_shared). With async
+// WGMMA the block sits behind its front end (VX_tcu_ctl).
 module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter `STRING BLOCK_STR   = "",
@@ -29,11 +30,24 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire              reset,
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-    // MMA execute handshake observed by the WGMMA tile buffers
+    // MMA execute handshake observed by the core-wide WGMMA state
     VX_execute_if.tap       exec_if,
-    input wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
-    input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tbuf_rs2_data,
-    input wire              tbuf_ready,
+    input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   bbuf_rs2_data,
+    input wire              bbuf_ready,
+    input wire              cta_conflict,
+    // the A buffer's LMEM fill
+    VX_mem_bus_if.master    abuf_lmem_if,
+`ifdef PERF_ENABLE
+    output wire [PERF_CTR_BITS-1:0] abuf_stalls,
+    output wire [PERF_CTR_BITS-1:0] abuf_lmem_reads,
+`endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // the turn gate, the tile buffers' ready with the gang check and the
+    // streaming A operand, from the core-wide state; this block's A-operand
+    // ready and descriptor to it
+    input tcu_shared_rsp_t  shared_rsp,
+    output tcu_block_rsp_t  block_rsp,
+`endif
 `endif
 
 `ifdef TCU_META_ENABLE
@@ -44,7 +58,6 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
     // the block serves the warps with wid_to_isw(wid) == block_idx
     input wire [ISSUE_ISW_W-1:0] block_idx,
-    input tcu_turn_t        turn,
     // warp releases, registered
     output wire             unlock_valid,
     output wire [NW_WIDTH-1:0] unlock_wid,
@@ -162,7 +175,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .clk            (clk),
         .reset          (reset),
         .block_idx      (block_idx),
-        .turn           (turn),
+        .turn           (shared_rsp.turn),
         .execute_in_if  (in_execute_if),
         .execute_out_if (mma_execute_if),
         .ctl_in_ready   (ctl_in_ready),
@@ -303,6 +316,131 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign exec_if.ready = core_execute_if.ready;
     assign exec_if.data  = core_execute_if.data;
 `endif
+
+    // The A buffer holds the k-stripe of A that the block's WGMMA compute
+    // uops read from shared memory. A setup uop latches the descriptor; a
+    // first compute uop with no setup carries it live. It follows the
+    // observed interface (exec_if): the core's, or with async WGMMA the one
+    // that presents a uop held at the block input, so that its tiles are
+    // fetched while it waits.
+    localparam ABUF_BANK_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE
+                                    - $clog2(`VX_CFG_XLEN / 8)
+                                    - $clog2(`VX_CFG_LMEM_NUM_BANKS);
+
+    wire is_wgmma = (exec_if.data.op_type == INST_TCU_WGMMA)
+                `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                 || (exec_if.data.op_type == INST_TCU_WGMMA_SP)
+                `endif
+                `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                 || tcu_op_is_async(exec_if.data.op_type)
+                `endif
+                 ;
+    wire is_setup_uop = is_wgmma && !exec_if.data.header.wb;
+    wire needs_setup =
+        `ifdef VX_CFG_TCU_FEDP2K
+            is_wgmma && !exec_if.data.op_args.tcu.a_from_smem
+        `ifdef VX_CFG_TCU_SPARSE_ENABLE
+            && (exec_if.data.op_type != INST_TCU_WGMMA_SP)
+        `endif
+        `else
+            1'b0
+        `endif
+            ;
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // a WGMMA uop is taken with the tile buffers' ready (VX_tcu_wgmma)
+    wire exec_fire     = exec_if.valid && exec_if.ready && (~is_wgmma || shared_rsp.tbuf_ready);
+    // a step form takes the descriptor the previous async WGMMA stepped on
+    wire is_step       = tcu_op_is_step(exec_if.data.op_type);
+    wire desc_adv      = exec_fire && is_wgmma && exec_if.data.op_args.tcu.is_last_uop
+                      && tcu_op_is_async(exec_if.data.op_type);
+`else
+    wire exec_fire     = exec_if.valid && exec_if.ready;
+    wire is_step       = 1'b0;
+`endif
+    wire use_live_desc = is_wgmma && exec_if.data.op_args.tcu.is_first_uop && !needs_setup && !is_step;
+
+    reg [`VX_CFG_XLEN-1:0] desc_a_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            desc_a_r <= '0;
+        end else if (exec_fire && (is_setup_uop || use_live_desc)
+                  && exec_if.data.op_args.tcu.a_from_smem) begin
+            desc_a_r <= exec_if.data.rs1_data[0];
+        end
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        else if (desc_adv && !(is_setup_uop || use_live_desc)) begin
+            desc_a_r <= tcu_desc_step(desc_a_r, 1'b0, exec_if.data.op_args.tcu.cd_nregs);
+        end
+    `endif
+    end
+
+`ifdef VX_CFG_TCU_SPARSE_ENABLE
+    wire abuf_is_sparse = (exec_if.data.op_type == INST_TCU_WGMMA_SP);
+`else
+    wire abuf_is_sparse = 1'b0;
+`endif
+
+    wire [`VX_CFG_XLEN-1:0] req_desc_a = use_live_desc ? exec_if.data.rs1_data[0] : desc_a_r;
+
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    // A uop whose A operand streams takes it from the streaming A buffer
+    // (VX_tcu_tbuf); its descriptor check comes ahead of the live/latched
+    // select, so the streaming buffers' use does not wait for it.
+    wire sa_use = shared_rsp.sa_use;
+    assign block_rsp.desc_a = req_desc_a;
+    assign block_rsp.sa_ok  = use_live_desc ? tcu_stream_ok(exec_if.data.rs1_data[0][31:0])
+                                            : tcu_stream_ok(desc_a_r[31:0]);
+`else
+    wire sa_use = 1'b0;
+`endif
+
+    wire abuf_ready;
+    wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] abuf_rs1_data;
+
+    VX_tcu_abuf #(
+        .INSTANCE_ID    (`SFORMATF(("%s-abuf%s", INSTANCE_ID, BLOCK_STR))),
+        .NUM_BANKS      (`VX_CFG_LMEM_NUM_BANKS),
+        .BANK_ADDR_WIDTH(ABUF_BANK_ADDR_WIDTH)
+    ) abuf (
+        .clk            (clk),
+        .reset          (reset),
+    `ifdef PERF_ENABLE
+        .abuf_stalls    (abuf_stalls),
+        .lmem_reads     (abuf_lmem_reads),
+    `endif
+        .req_wid        (exec_if.data.header.wid),
+        .req_valid      (exec_if.valid && is_wgmma && !is_setup_uop && !cta_conflict && !sa_use),
+        .req_setup      (exec_fire && is_setup_uop),
+        .req_step_m     (exec_if.data.op_args.tcu.step_m),
+        .req_step_n     (exec_if.data.op_args.tcu.step_n),
+        .req_step_k     (exec_if.data.op_args.tcu.step_k),
+        .req_desc_a     (req_desc_a),
+        .req_a_is_smem  (exec_if.data.op_args.tcu.a_from_smem),
+        .req_is_sparse  (abuf_is_sparse),
+        .req_uuid       (exec_if.data.header.uuid),
+        .tcu_lmem_if    (abuf_lmem_if),
+        .abuf_ready     (abuf_ready),
+        .abuf_rs1_data  (abuf_rs1_data)
+    );
+
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // The A operand: the A buffer's, or the streaming A buffer's. The tile
+    // buffers' ready, with the gang check, comes back from VX_tcu_wgmma.
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data =
+        sa_use ? shared_rsp.sa_rs1_data : abuf_rs1_data;
+    assign block_rsp.a_ready = sa_use ? shared_rsp.sa_ready : abuf_ready;
+`else
+    wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data = abuf_rs1_data;
+    assign block_rsp.a_ready = abuf_ready;
+`endif
+    wire tbuf_ready = shared_rsp.tbuf_ready;
+    `UNUSED_VAR (bbuf_ready)
+`else
+    wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data = abuf_rs1_data;
+    // a setup uop reads no operand
+    wire tbuf_ready = is_setup_uop || (abuf_ready && bbuf_ready && !cta_conflict);
+`endif
 `endif
 
     VX_tcu_core #(
@@ -317,7 +455,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .reset      (reset),
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         .tbuf_rs1_data (tbuf_rs1_data),
-        .tbuf_rs2_data (tbuf_rs2_data),
+        .tbuf_rs2_data (bbuf_rs2_data),
         .tbuf_ready    (tbuf_ready),
     `endif
     `ifdef VX_CFG_TCU_ASYNC_ENABLE

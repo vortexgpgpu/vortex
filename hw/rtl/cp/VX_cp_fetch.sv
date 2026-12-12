@@ -33,7 +33,6 @@
 module VX_cp_fetch
   import VX_cp_pkg::*;
 #(
-  parameter int  QID    = 0,
   parameter int  ID_W   = VX_CP_AXI_TID_WIDTH_C,
   // The xbar packs source ID into the high bits of arid. Caller assigns
   // a unique TID_PREFIX per fetch instance so responses route back.
@@ -201,6 +200,5 @@ module VX_cp_fetch
   `UNUSED_VAR (state_in.seqnum)
   `UNUSED_VAR (state_in.prio)
   `UNUSED_VAR (state_in.profile_en)
-  `UNUSED_PARAM (QID)
 
 endmodule : VX_cp_fetch

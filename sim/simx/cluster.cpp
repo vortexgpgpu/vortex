@@ -58,9 +58,11 @@ public:
     for (uint32_t i = 0; i < sockets_per_cluster; ++i) {
       uint32_t socket_id = cluster_id * sockets_per_cluster + i;
       snprintf(sname, 100, "%s-socket%d", name.c_str(), i);
-      // A socket's unit MMU is a cluster-TLB client after every core's two.
-      uint32_t unit_tlb_client = sockets_per_cluster * VX_CFG_SOCKET_SIZE * 2 + i;
-      sockets_.at(i) = Socket::Create(sname, socket_id, simobject_, unit_tlb_client);
+      // A socket's unit MMU is a cluster-TLB client after every socket's L1
+      // cache MMUs.
+      uint32_t l1_tlb_client = i * SOCKET_NUM_L1_MMUS;
+      uint32_t unit_tlb_client = sockets_per_cluster * SOCKET_NUM_L1_MMUS + i;
+      sockets_.at(i) = Socket::Create(sname, socket_id, simobject_, l1_tlb_client, unit_tlb_client);
     }
 
     // Global-barrier event links: each core's arrive end fans into the
@@ -215,39 +217,37 @@ public:
 #endif // cluster-resident gfx caches
 
 #ifdef VX_CFG_VM_ENABLE
-    // Shared cluster L2 TLB. Every core's two L1 TLBs are clients, then each
-    // socket's unit MMU; its misses export on the walker link the processor
-    // binds at the device.
-    uint32_t num_core_tlb_clients = sockets_per_cluster * VX_CFG_SOCKET_SIZE * 2;
+    // Shared cluster L2 TLB. Every socket's L1 cache MMUs are clients, then
+    // each socket's unit MMU; its misses export on the walker link the
+    // processor binds at the device.
+    uint32_t num_l1_tlb_clients = sockets_per_cluster * SOCKET_NUM_L1_MMUS;
   #ifdef SIMX_SOCKET_UNIT_MMU
     uint32_t num_unit_tlb_clients = sockets_per_cluster;
   #else
     uint32_t num_unit_tlb_clients = 0;
   #endif
   #ifdef SIMX_CLUSTER_UNIT_MMU
-    uint32_t gfx_tlb_client = num_core_tlb_clients + num_unit_tlb_clients;
+    uint32_t gfx_tlb_client = num_l1_tlb_clients + num_unit_tlb_clients;
     uint32_t num_tlb_clients = gfx_tlb_client + 1;
   #else
-    uint32_t num_tlb_clients = num_core_tlb_clients + num_unit_tlb_clients;
+    uint32_t num_tlb_clients = num_l1_tlb_clients + num_unit_tlb_clients;
   #endif
     snprintf(sname, 100, "%s-l2tlb", name.c_str());
     l2tlb_ = L2Tlb::Create(sname, num_tlb_clients);
 
     for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
-      for (uint32_t c = 0; c < VX_CFG_SOCKET_SIZE; ++c) {
-        auto& core = sockets_.at(s)->core(c);
-        uint32_t base = (s * VX_CFG_SOCKET_SIZE + c) * 2;
-        for (uint32_t k = 0; k < 2; ++k) {
-          core->tlb_miss_out(k).bind(&l2tlb_->ReqIn.at(base + k));
-          l2tlb_->RspOut.at(base + k).bind(&core->tlb_fill_in(k));
-        }
+      auto &socket = sockets_.at(s);
+      for (uint32_t k = 0; k < SOCKET_NUM_L1_MMUS; ++k) {
+        uint32_t client = socket->l1_tlb_client() + k;
+        socket->tlb_miss_out(k).bind(&l2tlb_->ReqIn.at(client));
+        l2tlb_->RspOut.at(client).bind(&socket->tlb_fill_in(k));
       }
     }
   #ifdef SIMX_SOCKET_UNIT_MMU
     for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
       auto& socket = sockets_.at(s);
-      socket->tlb_miss_out().bind(&l2tlb_->ReqIn.at(socket->unit_tlb_client()));
-      l2tlb_->RspOut.at(socket->unit_tlb_client()).bind(&socket->tlb_fill_in());
+      socket->tlb_miss_out(SOCKET_UMMU_IDX).bind(&l2tlb_->ReqIn.at(socket->unit_tlb_client()));
+      l2tlb_->RspOut.at(socket->unit_tlb_client()).bind(&socket->tlb_fill_in(SOCKET_UMMU_IDX));
     }
   #endif
   #ifdef SIMX_CLUSTER_UNIT_MMU
@@ -569,16 +569,11 @@ public:
 #ifdef VX_CFG_VM_ENABLE
   void set_mmu_satp(uint64_t value) {
     // Single DCR source of truth: fan the device-programmed satp to every
-    // core's L1 MMUs. Mirrors the RTL, where the L1 TLBs source satp from
+    // socket's MMUs. Mirrors the RTL, where the L1 TLBs source satp from
     // the DCR broadcast (not the per-core CSR); the device walker receives
     // its copy from the processor directly.
-    for (auto& socket : sockets_) {
-      for (uint32_t c = 0; c < cores_per_socket_; ++c) {
-        socket->core(c)->set_satp(value);
-      }
-    #ifdef SIMX_SOCKET_UNIT_MMU
+    for (auto &socket : sockets_) {
       socket->set_satp(value);
-    #endif
     }
   #ifdef SIMX_CLUSTER_UNIT_MMU
     // The rcache and ocache are virtually tagged: a satp commit flushes the
