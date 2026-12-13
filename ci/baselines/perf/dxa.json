@@ -1,12 +1,12 @@
 {
   "dxa:perf_gate-copy-mcast:rtlsim": {
     "32": {
-      "cycles": 2967,
-      "instrs": 955
+      "cycles": 3038,
+      "instrs": 980
     },
     "app": "dxa_copy_mcast",
     "args": "",
-    "config_hash": "762f6a1b239515cc",
+    "config_hash": "cc216c4628eb369b",
     "configs": "-DVX_CFG_EXT_DXA_ENABLE",
     "driver": "rtlsim"
   },
@@ -17,7 +17,7 @@
     },
     "app": "dxa_copy",
     "args": "-d1",
-    "config_hash": "305836303e4fbe63",
+    "config_hash": "2aadd5043548ab65",
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -28,7 +28,7 @@
     },
     "app": "dxa_copy",
     "args": "-d1",
-    "config_hash": "0445a8cc263639b1",
+    "config_hash": "a8d0f2525afc78f1",
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
@@ -39,7 +39,7 @@
     },
     "app": "sgemm2_dxa_mcast",
     "args": "-n128",
-    "config_hash": "c075c1bef9d452ab",
+    "config_hash": "9576eb637cfc9198",
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -50,7 +50,7 @@
     },
     "app": "sgemm2_dxa_mcast",
     "args": "-n128",
-    "config_hash": "3ba18237c6f59750",
+    "config_hash": "a73d33a490385ee3",
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
@@ -61,7 +61,7 @@
     },
     "app": "sgemm2_dxa",
     "args": "-n128 -t4 -m1",
-    "config_hash": "699b222652ee4988",
+    "config_hash": "4f8d1d3019ef49bf",
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -72,7 +72,7 @@
     },
     "app": "sgemm2_dxa",
     "args": "-n128 -t4 -m1",
-    "config_hash": "a6faddc66aae214c",
+    "config_hash": "f805aa14ad015ac2",
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
@@ -89,12 +89,12 @@
   },
   "dxa:perf_gate-wgmma-async:rtlsim": {
     "32": {
-      "cycles": 22553,
-      "instrs": 10728
+      "cycles": 21740,
+      "instrs": 10834
     },
     "app": "sgemm_tcu_wg_async",
     "args": "-m 128 -n 64 -k 256",
-    "config_hash": "bace28ce85a2555a",
+    "config_hash": "d9b55a584b9763dc",
     "configs": "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=32",
     "driver": "rtlsim"
   },
