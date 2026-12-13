@@ -2243,7 +2243,9 @@ public:
     for (uint32_t i = 0; i < segs.size(); i += rows_per_read) {
       TcuTbuf::LmemRead r;
       r.gather = true;
-      r.assign(segs.begin() + i, segs.begin() + std::min<size_t>(segs.size(), i + rows_per_read));
+      for (size_t j = i; j < std::min<size_t>(segs.size(), i + rows_per_read); ++j) {
+        r.push_back(segs[j]);
+      }
       reads.push_back(std::move(r));
     }
     return reads;
