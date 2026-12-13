@@ -187,6 +187,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     vx_barrier(bar_cur, num_bar_warps);   // tile i staged
     compute_tile(A_cur, B_cur);
     if (i + 2 < num_k_tiles) {
+      ctx::wgmma_sync_wait(fragC);
       vx_barrier(bar_cur, num_bar_warps); // readers done: buffer may restage
     }
     A_cur = reinterpret_cast<ctx::input_t*>(
@@ -208,6 +209,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     vx_barrier(bar_cur, num_bar_warps);   // tile i staged
     compute_tile(A_cur, B_cur);
     if (i + 1 < num_k_tiles) {
+      ctx::wgmma_sync_wait(fragC);
       vx_barrier(bar_cur, num_bar_warps); // release buf0 for tile i+1
     }
   }

@@ -248,6 +248,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     }
 #else
     if (!NOLOAD && g + STAGES < G) {
+      ctx::wgmma_sync_wait(fragC);
       vx_barrier(empty_id(s), nwb); // every warp done reading stage g
       if (is_dxa_warp) {
         load(g + STAGES);

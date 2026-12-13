@@ -1240,6 +1240,14 @@ public:
     wgmma_issue<0>(frag_d, op_a, op_b, frag_c);
   }
 
+  // Returns once the warp's sync WGMMAs into frag have completed, so their
+  // shared-memory operands may be overwritten: issue alone does not order
+  // those reads. The uops retire in order and the last writes frag's last register.
+  template <typename Frag>
+  static __attribute__((always_inline)) void wgmma_sync_wait(const Frag &frag) {
+    __asm__ volatile ("fmv.x.w zero, %0" :: "f"(frag.data[Frag::NR - 1]) : "memory");
+  }
+
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
   // ---- Async WGMMA ----
   // As PTX wgmma.fence / mma_async / commit_group / wait_group:
