@@ -72,7 +72,7 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
   const auto db0 = vt::vx_make_smem_desc(B_stage, kLdB, kSwz);
 #if ASYNC
   // returns at the warpgroup's turn
-  ctx::wgmma_arrive(da0, db0);
+  ctx::fence(da0, db0);
 #endif
 #if REFILL
   // the warpgroup's late warp starts its WGMMAs kRefillLag cycles late
@@ -90,15 +90,15 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
     // the stage's first WGMMA takes the descriptors, the later ones step them
     // one tileK on in the TCU; the last closes the stage's group
     if constexpr (kk == 0) {
-      ctx::wgmma_async<kk + 1 == KSUB, zc>(fragC, da0, db0, fragC);
+      ctx::mma_async<kk + 1 == KSUB, zc>(fragC, da0, db0, fragC);
     } else {
-      ctx::wgmma_async_step<kk + 1 == KSUB>(fragC, fragC);
+      ctx::mma_async_step<kk + 1 == KSUB>(fragC, fragC);
     }
 #else
     const vt::smem_matrix_desc desc_a{da0.value + kk * ctx::tileK * uint32_t(sizeof(ctx::input_t))};
     const vt::smem_matrix_desc desc_b{db0.value + kk * ctx::tileK * (B_KMAJOR ? 1 : ctx::xtileN) * uint32_t(sizeof(ctx::input_t))};
     static_assert(!zc, "ZC is async");
-    ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
+    ctx::mma_sync(fragC, desc_a, desc_b, fragC);
 #endif
   });
 }
@@ -223,7 +223,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 #if ASYNC
     // Stage g-WAITN's WGMMAs are done: its buffers may be refilled while the
     // later stages run.
-    ctx::wgmma_wait<WAITN>();
+    ctx::wait_group<WAITN>();
     const uint32_t r = g - WAITN;
 #if REFILL
     // Overwrite the late warp's A rows of stage r at once: every warp of the
@@ -274,7 +274,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
                      : "i"(RISCV_CUSTOM0) : "memory");
     ctx::fence_operand(fragC);
 #elif ASYNC
-    ctx::wgmma_wait<0>(fragC);
+    ctx::wait_group<0>(fragC);
 #endif
     const uint32_t t = tile_of(g - 1);
     auto pT = pC + ((t / tiles_x) * cta_M + warp_m * ctx::xtileM) * N + (t % tiles_x) * cta_N + wg_n * ctx::xtileN;

@@ -16,7 +16,7 @@
 #endif
 
 // 1: per stage, WG_ARRIVE, the stage's async WGMMAs (the last with the group
-// commit bit) and WG_WAIT WAITN; 0: wgmma_sync, the same schedule otherwise.
+// commit bit) and WG_WAIT WAITN; 0: mma_sync, the same schedule otherwise.
 #ifndef ASYNC
 #define ASYNC 1
 #endif

@@ -102,12 +102,12 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
     // RS: A from registers, B from smem (NRC <= 16 only).
     ctx::load_matrix_sync(fragA, A_warp, ctx::tileK / 2, a_lane_off);
-    ctx::wgmma_sync(fragC, fragA, desc_b, fragC);
+    ctx::mma_sync(fragC, fragA, desc_b, fragC);
   #else
     // SS: both A and B from smem descriptors
     auto desc_a = vt::vx_make_smem_desc(
         A_warp, (ctx::tileK / 2) * sizeof(ctx::input_t));
-    ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
+    ctx::mma_sync(fragC, desc_a, desc_b, fragC);
   #endif
 
     __syncthreads();

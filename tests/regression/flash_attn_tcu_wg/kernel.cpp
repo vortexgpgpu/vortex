@@ -225,7 +225,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
               local_Q + ((h / ctx::tileK) + k) * (Br * ctx::tileK) + warp_row * ctx::tileK,
               ctx::tileK * sizeof(input_t));
           auto desc_b = vt::vx_make_smem_desc(local_K + (k * s_ntiles + n) * b_tile_elems, 0);
-          ctx::wgmma_sync(frag, desc_a, desc_b, frag);
+          ctx::mma_sync(frag, desc_a, desc_b, frag);
           // Required because warps share one B buffer
           __syncthreads();
         }
@@ -315,7 +315,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
               local_P + k * (Br * ctx::tileK) + warp_row * ctx::tileK,
               ctx::tileK * sizeof(input_t));
           auto desc_b = vt::vx_make_smem_desc(local_V + (k * o_ntiles + n) * b_tile_elems, 0);
-          ctx::wgmma_sync(frag, desc_a, desc_b, frag);
+          ctx::mma_sync(frag, desc_a, desc_b, frag);
           // Required because warps share one B buffer
           __syncthreads();
         }

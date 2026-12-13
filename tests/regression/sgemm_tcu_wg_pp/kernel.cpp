@@ -78,14 +78,14 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
   const auto da0 = vt::vx_make_smem_desc(A_warp, BK * sizeof(ctx::input_t), kSwz);
   const auto db0 = vt::vx_make_smem_desc(B_stage, kLdB, kSwz);
   // returns at the warpgroup's turn
-  ctx::wgmma_arrive(da0, db0);
+  ctx::fence(da0, db0);
   vt::detail::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
     constexpr uint32_t kk = decltype(kk_v)::value;
     // the last closes the stage's group
     if constexpr (kk == 0) {
-      ctx::wgmma_async<kk + 1 == KSUB, zc>(fragC, da0, db0, fragC);
+      ctx::mma_async<kk + 1 == KSUB, zc>(fragC, da0, db0, fragC);
     } else {
-      ctx::wgmma_async_step<kk + 1 == KSUB>(fragC, fragC);
+      ctx::mma_async_step<kk + 1 == KSUB>(fragC, fragC);
     }
   });
 }
@@ -182,16 +182,16 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         const uint32_t off = x * kXs;
         const vt::smem_matrix_desc da{da0 + off};
         const vt::smem_matrix_desc db{db0 + off};
-        ctx::wgmma_arrive(da, db);
+        ctx::fence(da, db);
         vt::detail::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
           constexpr uint32_t kk = decltype(kk_v)::value;
           if constexpr (kk == 0) {
-            ctx::wgmma_async<kk + 1 == KSUB, first>(fragC, da, db, fragC);
+            ctx::mma_async<kk + 1 == KSUB, first>(fragC, da, db, fragC);
           } else {
-            ctx::wgmma_async_step<kk + 1 == KSUB>(fragC, fragC);
+            ctx::mma_async_step<kk + 1 == KSUB>(fragC, fragC);
           }
         });
-        ctx::wgmma_wait<kWaitN>();
+        ctx::wait_group<kWaitN>();
         if constexpr (!first) {
           vx_barrier_arrive(empty0 + ((x - 256) & kXm), VX_CFG_ISSUE_WIDTH);
         }
@@ -203,7 +203,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         step(std::false_type{});
       }
       vx_barrier_arrive(order_id(1 - c), VX_CFG_ISSUE_WIDTH);
-      ctx::wgmma_wait<0>(fragC);
+      ctx::wait_group<0>(fragC);
       vx_barrier_arrive(empty0 + ((x - 256) & kXm), VX_CFG_ISSUE_WIDTH);
       {
         // re-read the CTA identity and the argument block (volatile reads)
@@ -322,7 +322,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       const uint32_t s = g % STAGES;
       vx_barrier_wait(full_id(s), (g / STAGES) & 1);
       mma_stage<zc>(fragC, L.A(s) + wm * ctx::xtileM * BK, L.B(s));
-      ctx::wgmma_wait<kWaitN>();
+      ctx::wait_group<kWaitN>();
       if (g >= g0 + kWaitN) {
         vx_barrier_arrive(empty_id((g - kWaitN) % STAGES), VX_CFG_ISSUE_WIDTH);
       }
@@ -341,7 +341,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         pp_step(g0 + ks, g0, std::false_type{});
       }
       vx_barrier_arrive(order_id(1 - c), VX_CFG_ISSUE_WIDTH);
-      ctx::wgmma_wait<0>(fragC);
+      ctx::wait_group<0>(fragC);
       // the tile's last kWaitN stages are read
       for (uint32_t r = g0 + psteps - kWaitN; r < g0 + psteps; ++r) {
         vx_barrier_arrive(empty_id(r % STAGES), VX_CFG_ISSUE_WIDTH);

@@ -93,10 +93,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
     ctx::fragment_a fragA;
     ctx::load_matrix_sync(fragA, A_warp, ctx::tileK, a_lane_off);
-    ctx::wgmma_sync(fragC, fragA, desc_b, fragC);
+    ctx::mma_sync(fragC, fragA, desc_b, fragC);
   #else
     auto desc_a = vt::vx_make_smem_desc(A_warp, ctx::tileK * sizeof(ctx::input_t));
-    ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
+    ctx::mma_sync(fragC, desc_a, desc_b, fragC);
   #endif
 
     // Sync before next iteration's DXA can overwrite SMEM.

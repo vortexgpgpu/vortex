@@ -148,7 +148,7 @@ The 18-bit offset limits the shared memory WGMMA can address to 256 KB.
 The K-slice divides a bank row in every configuration, and one tile row is a
 multiple of it, so a descriptor stepped along K by `tileK` stays legal.
 `smem_desc_check` in [`tensor_cfg.h`](../../sw/common/tensor_cfg.h) states the
-rule; SimX aborts on a descriptor that breaks it and `wgmma_sync` asserts it
+rule; SimX aborts on a descriptor that breaks it and `mma_sync` asserts it
 in debug kernel builds.
 
 **Shared-memory swizzle — `VX_CFG_TCU_SWIZZLE_ENABLE`.** A row-major slab
@@ -196,7 +196,7 @@ stripe at NT=16 and `tcN` reads for a K-major B block. The knob adds Hopper's
 | API ([`vx_tensor.h`](../../sw/kernel/include/vx_tensor.h)) | purpose |
 |---|---|
 | `wmma_context`, `wgmma_context` | tile geometry and instruction emitters for a format pair |
-| `wgmma_arrive`, `wgmma_async<commit>`, `wgmma_commit`, `wgmma_wait<N>(frag)` | async WGMMA (§4.13); `wgmma_arrive` passes its descriptors in `a0`/`a1` (`x10`/`x11`), where the batch's first WGMMA reads them, so no move sits between the two |
+| `fence`, `mma_async<commit>`, `commit_group`, `wait_group<N>(frag)` | async WGMMA (§4.13); `fence` passes its descriptors in `a0`/`a1` (`x10`/`x11`), where the batch's first WGMMA reads them, so no move sits between the two |
 | `vx_make_smem_desc(ptr, leading_bytes, swizzle)` | build a descriptor (§2.4); zero stride = block-major; `swizzle` names the slab's `smem_swizzle_mode` (knob on) |
 | `load_sp_metadata`, `load_mx_metadata` | emit the `TCU_LD`s for a fragment |
 | `a_blockmajor_idx`, `b_blockmajor_idx`, `a_sp_blockmajor_idx` | position of element `(r, c)` in a block-major slab |
@@ -570,16 +570,16 @@ The PTX `wgmma.fence` / `wgmma.mma_async` / `wgmma.commit_group` /
 `WARPGROUP.ARRIVE`, `HGMMA` with `gsb0` on the last, `WARPGROUP.DEPBAR.LE`):
 
 ```c
-ctx::wgmma_arrive(desc_a0, desc_b0);           // WG_ARRIVE: the warpgroup's turn
-ctx::wgmma_async(fragC, da0, db0, fragC);      // async WGMMA
-ctx::wgmma_async<true>(fragC, da1, db1, fragC);// the last of the batch closes its group
-ctx::wgmma_wait<1>(fragC);                     // WG_WAIT 1, then fence fragC
+ctx::fence(desc_a0, desc_b0);                  // WG_ARRIVE: the warpgroup's turn
+ctx::mma_async(fragC, da0, db0, fragC);        // async WGMMA
+ctx::mma_async<true>(fragC, da1, db1, fragC);  // the last of the batch closes its group
+ctx::wait_group<1>(fragC);                     // WG_WAIT 1, then fence fragC
 ```
 
 An async WGMMA is dense, SS and non-MX; its micro-ops are those of a sync
 WGMMA (§3.1) in groups of up to three fragments (below).
 
-**Step form.** `WGMMA.ASYNC.STEP` (`funct3` 6, `ctx::wgmma_async_step`) is an
+**Step form.** `WGMMA.ASYNC.STEP` (`funct3` 6, `ctx::mma_async_step`) is an
 async WGMMA that names no descriptor: it takes the warp's previous async
 WGMMA's A and B descriptors, one WGMMA K step on, the step CUTLASS's
 descriptor iterator takes on Hopper. A row-major operand (stride field ≠ 0)
@@ -597,12 +597,14 @@ WGMMA takes `rs1`/`rs2`: no register is added and the request path keeps its
 descriptors are the same warp's previous WGMMA's.
 
 ```c
-ctx::wgmma_arrive(da0, db0);
-ctx::wgmma_async(fragC, da0, db0, fragC);       // the batch's first takes the descriptors
-ctx::wgmma_async_step(fragC, fragC);            // da0/db0 one K step on
-ctx::wgmma_async_step<true>(fragC, fragC);      // two K steps on; closes the group
-ctx::wgmma_wait<1>(fragC);
-``` `WG_COMMIT`, `WG_WAIT` and
+ctx::fence(da0, db0);
+ctx::mma_async(fragC, da0, db0, fragC);         // the batch's first takes the descriptors
+ctx::mma_async_step(fragC, fragC);              // da0/db0 one K step on
+ctx::mma_async_step<true>(fragC, fragC);        // two K steps on; closes the group
+ctx::wait_group<1>(fragC);
+```
+
+`WG_COMMIT`, `WG_WAIT` and
 `WG_ARRIVE` are not expanded:
 they go to the TCU block of their warp, where `VX_tcu_ctl` retires them
 through a one-entry result register ahead of the block's results (they write
