@@ -13,6 +13,11 @@ OPTS ?= -m128 -n128 -k64
 
 KERNEL_LIB := vortex2
 
+# The port models 32-thread warps; its default 128x128 CTA is 8 warps with a 17 KB K-tile pair
+CONFIGS := $(if $(findstring -DVX_CFG_NUM_THREADS=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_NUM_THREADS=32)
+CONFIGS := $(if $(findstring -DVX_CFG_NUM_WARPS=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_NUM_WARPS=8)
+CONFIGS := $(if $(findstring -DVX_CFG_LMEM_LOG_SIZE=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_LMEM_LOG_SIZE=15)
+
 # extra kernel compiler flags (codegen experiments)
 VX_CFLAGS += $(KFLAGS)
 
