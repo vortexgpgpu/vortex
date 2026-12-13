@@ -1234,9 +1234,9 @@ public:
 
   template <typename OpA, typename OpB, typename FragD, typename FragC>
   static __attribute__((always_inline)) void mma_sync(FragD &frag_d,
-                                                       const OpA &op_a,
-                                                       const OpB &op_b,
-                                                       const FragC &frag_c) {
+                                                      const OpA &op_a,
+                                                      const OpB &op_b,
+                                                      const FragC &frag_c) {
     mma_issue<0>(frag_d, op_a, op_b, frag_c);
   }
 
