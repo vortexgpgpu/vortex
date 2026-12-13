@@ -238,18 +238,24 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic                       req_inflight_r;
     logic [BANK_ADDR_WIDTH-1:0] fetch_base_r;
 
-    // Shared-memory swizzle (128 B mode): 16 B chunk c of LMEM row r sits at
-    // chunk c ^ r[2:0]. With 16 B row segments and a one-row stride, 8
-    // consecutive rows' segments occupy 8 distinct chunks, so one gather read
-    // (a per-bank row address) returns all of them.
-    localparam GATHER_ROWS = 8;
-    localparam CHUNK_WORDS = 4;
-    localparam BANKS_PER_CHUNK = 16 / (`VX_CFG_XLEN / 8);
+    // Shared-memory swizzle (128 B mode): chunk c (one K-slice, CHUNK_WORDS)
+    // of 128-byte row t sits at chunk c ^ t within its LMEM bank row. With
+    // K-slice row segments and a 128-byte stride, GATHER_ROWS consecutive
+    // rows' segments occupy distinct chunks, so one gather read (a per-bank
+    // row address) returns all of them.
+    localparam GATHER_ROWS = LMEM_SWZ_ROWS;
+    localparam CHUNK_WORDS = LMEM_SWZ_SEG_BYTES / 4;
+    localparam KEY_W       = `CLOG2(GATHER_ROWS);
+    localparam LG_RPT      = `CLOG2(32 / BANK_ROW_WORDS); // LMEM rows per 128-byte row
+    localparam BANKS_PER_CHUNK = CHUNK_WORDS / XLEN_RATIO;
+    localparam CHUNK_WORDS_LOG2 = `CLOG2(CHUNK_WORDS);
 `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-    `STATIC_ASSERT(BANK_ROW_WORDS * 4 == 128, ("VX_CFG_TCU_SWIZZLE_ENABLE needs a 128-byte LMEM bank row"))
+    `STATIC_ASSERT(BANK_ROW_WORDS <= 32 && GATHER_ROWS >= 2 && GATHER_ROWS * CHUNK_WORDS == BANK_ROW_WORDS
+                   && BANKS_PER_CHUNK >= 1,
+        ("VX_CFG_TCU_SWIZZLE_ENABLE needs an LMEM bank row of 2 to 128 / K-slice K-slices"))
     localparam bit GATHER_OK = (TCU_WG_FEDP_K == CHUNK_WORDS) && (A_TOTAL_ROWS % GATHER_ROWS == 0);
 `endif
-    localparam ROW_STEP_GATHER = BANK_ROW_WORDS * GATHER_ROWS;
+    localparam ROW_STEP_GATHER = 32 * GATHER_ROWS;
 
     // Total fetches differs by mode:
     //   block-major: A_STRIPE_LMEM_ROWS adjacent bank-row reads
@@ -291,18 +297,23 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign tcu_lmem_if.req_data.addr   = slot_row_major_r
         ? row_lmem_addr
         : (fetch_base_r + BANK_ADDR_WIDTH'(req_ctr_r));
-    // Gather read q covers rows 8q..8q+7. Row j's segment is in LMEM row
-    // R + j (R = this read's first row) at chunk c0 ^ (R + j)[2:0], so the
-    // bank holding chunk p reads row R + ((p ^ c0) - R)[2:0].
+    // Gather read q covers rows GATHER_ROWS*q onward, 128 bytes apart. Row j's
+    // segment is in LMEM row R + j * 2^LG_RPT (R = this read's first row) at
+    // chunk c0 ^ (t0 + j), t0 = R's 128-byte row index, so the bank holding
+    // chunk p reads row j = (p ^ c0) - t0 of the read.
     wire [BANK_ADDR_WIDTH-1:0] g_req_row = fetch_base_r + BANK_ADDR_WIDTH'(row_word_off_req_r >> BANK_ROW_WORDS_LOG2);
-    wire [2:0]                 g_req_c0  = 3'((row_word_off_req_r & ROW_OFF_W'(BANK_ROW_WORDS - 1)) >> 2);
+    wire [BANK_ADDR_WIDTH-1:0] g_req_row128 = g_req_row >> LG_RPT;
+    wire [KEY_W-1:0]           g_req_t0  = g_req_row128[KEY_W-1:0];
+    wire [KEY_W-1:0]           g_req_c0  = KEY_W'((row_word_off_req_r & ROW_OFF_W'(BANK_ROW_WORDS - 1)) >> CHUNK_WORDS_LOG2);
+    `UNUSED_VAR (g_req_row128)
     logic [NUM_BANKS-1:0][`VX_CFG_XLEN-1:0] g_req_addrs;
     always_comb begin
         g_req_addrs = '0;
         for (int b = 0; b < NUM_BANKS; ++b) begin
-            automatic logic [2:0] p = 3'(b / BANKS_PER_CHUNK);
-            automatic logic [2:0] j = (p ^ g_req_c0) - 3'(g_req_row);
-            g_req_addrs[b] = `VX_CFG_XLEN'(g_req_row + BANK_ADDR_WIDTH'(j));
+            automatic logic [KEY_W-1:0] p = KEY_W'(b / BANKS_PER_CHUNK);
+            automatic logic [KEY_W-1:0] j = (p ^ g_req_c0) - g_req_t0;
+            automatic logic [BANK_ADDR_WIDTH-1:0] roff = BANK_ADDR_WIDTH'(j) << LG_RPT;
+            g_req_addrs[b] = `VX_CFG_XLEN'(g_req_row + roff);
         end
     end
     assign tcu_lmem_if.req_data.data   = slot_gather_r ? g_req_addrs : '0;
@@ -377,7 +388,7 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             slot_is_sparse_r  <= req_is_sparse;
                         `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
                             slot_gather_r     <= GATHER_OK && effective_row_major && effective_swz && !req_is_sparse
-                                              && (effective_ldm_words == LDM_W'(BANK_ROW_WORDS));
+                                              && (effective_ldm_words == LDM_W'(32));
                         `endif
                             // Row-major base is the A_warp start bank-row (no
                             // step_k offset; per-row arithmetic derives the
@@ -435,9 +446,12 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     // Source word k of the current row. A lane past the response is never
     // written, so its index may wrap.
-    // The response's LMEM row: its low bits are the swizzle key.
-    wire [2:0] rsp_row = 3'(fetch_base_r) + 3'(row_word_off_rsp_r >> BANK_ROW_WORDS_LOG2);
-    wire [2:0] rsp_key = slot_swz_r ? rsp_row : 3'd0;
+    // The response's 128-byte row: its low bits are the swizzle key.
+    wire [BANK_ADDR_WIDTH-1:0] rsp_lrow = fetch_base_r + BANK_ADDR_WIDTH'(row_word_off_rsp_r >> BANK_ROW_WORDS_LOG2);
+    wire [BANK_ADDR_WIDTH-1:0] rsp_row128 = rsp_lrow >> LG_RPT;
+    wire [KEY_W-1:0] rsp_row = rsp_row128[KEY_W-1:0];
+    wire [KEY_W-1:0] rsp_key = slot_swz_r ? rsp_row : '0;
+    `UNUSED_VAR (rsp_row128)
 `ifndef VX_CFG_TCU_SWIZZLE_ENABLE
     `UNUSED_VAR (rsp_key)
 `endif
@@ -447,30 +461,22 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire [`UP(BANK_ROW_WORDS_LOG2)-1:0] lin_idx = `UP(BANK_ROW_WORDS_LOG2)'(row_lane_rsp)
                                                     + `UP(BANK_ROW_WORDS_LOG2)'(k);
     `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-        // 16 B chunk lin_idx[4:2] is stored at chunk lin_idx[4:2] ^ key.
-        wire [`UP(BANK_ROW_WORDS_LOG2)-1:0] src_idx = (BANK_ROW_WORDS * 4 == 128)
-            ? {lin_idx[`UP(BANK_ROW_WORDS_LOG2)-1:2] ^ (`UP(BANK_ROW_WORDS_LOG2)-2)'(rsp_key), lin_idx[1:0]}
-            : lin_idx;
+        // Chunk lin_idx / CHUNK_WORDS is stored at that chunk ^ key.
+        wire [`UP(BANK_ROW_WORDS_LOG2)-1:0] src_idx = lin_idx ^ (`UP(BANK_ROW_WORDS_LOG2)'(rsp_key) << CHUNK_WORDS_LOG2);
     `else
         wire [`UP(BANK_ROW_WORDS_LOG2)-1:0] src_idx = lin_idx;
     `endif
         assign row_src_words[k] = rsp_words[src_idx];
     end
 
-    // Gather response: row j (of this read's 8) is chunk c0 ^ (rsp_row + j)[2:0].
-    wire [2:0] g_rsp_c0 = 3'((row_word_off_rsp_r & ROW_OFF_W'(BANK_ROW_WORDS - 1)) >> 2);
-    if (BANK_ROW_WORDS < GATHER_ROWS * CHUNK_WORDS) begin : g_gather_unused
-        `UNUSED_VAR (g_rsp_c0)
-    end
+    // Gather response: row j (of this read's GATHER_ROWS) is chunk
+    // c0 ^ (rsp_row + j).
+    wire [KEY_W-1:0] g_rsp_c0 = KEY_W'((row_word_off_rsp_r & ROW_OFF_W'(BANK_ROW_WORDS - 1)) >> CHUNK_WORDS_LOG2);
     wire [GATHER_ROWS-1:0][CHUNK_WORDS-1:0][31:0] g_rows;
     for (genvar j = 0; j < GATHER_ROWS; ++j) begin : g_gather_rows
         for (genvar k = 0; k < CHUNK_WORDS; ++k) begin : g_k
-            if (BANK_ROW_WORDS >= GATHER_ROWS * CHUNK_WORDS) begin : g_fit
-                wire [2:0] pj = g_rsp_c0 ^ (rsp_row + 3'(j));
-                assign g_rows[j][k] = rsp_words[{pj, 2'(k)}];
-            end else begin : g_nofit
-                assign g_rows[j][k] = '0;
-            end
+            wire [KEY_W-1:0] pj = g_rsp_c0 ^ (rsp_row + KEY_W'(j));
+            assign g_rows[j][k] = rsp_words[BANK_ROW_WORDS_LOG2'(pj) * BANK_ROW_WORDS_LOG2'(CHUNK_WORDS) + BANK_ROW_WORDS_LOG2'(k)];
         end
     end
 

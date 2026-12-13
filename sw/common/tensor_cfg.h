@@ -187,6 +187,13 @@ constexpr uint32_t smem_desc_swizzle_lsb = smem_desc_offset_bits + smem_desc_str
 // rows then hold their chunk k in 8 different chunk columns, so one LMEM
 // access with a row address per bank reads all 8. The hardware implements the
 // 128-byte mode only.
+//
+// On an LMEM bank row narrower than 128 bytes the 128-byte mode keeps its
+// 128-byte rows but swizzles `seg_bytes` chunks, one TCU K-slice of at most
+// 16 bytes, within the bank row: `rows` = bank row / chunk consecutive
+// 128-byte rows then hold a slice in distinct banks, so one gather read still
+// returns a bank row's worth of rows. 16-byte chunks on a 128-byte bank row
+// are Hopper's mode.
 enum smem_swizzle_mode : uint32_t {
   smem_swizzle_none = 0,
   smem_swizzle_32B = 1,
@@ -194,8 +201,15 @@ enum smem_swizzle_mode : uint32_t {
   smem_swizzle_128B = 3,
 };
 
-inline constexpr uint64_t smem_swizzle(uint64_t addr, uint32_t mode) {
-  return mode ? (addr ^ (((addr >> 7) & ((1u << mode) - 1)) << 4)) : addr;
+inline constexpr uint64_t smem_swizzle(uint64_t addr, uint32_t mode,
+                                       uint32_t seg_bytes = 16, uint32_t rows = 8) {
+  return (mode == smem_swizzle_128B) ? (addr ^ (((addr >> 7) & (rows - 1)) * seg_bytes))
+       : mode ? (addr ^ (((addr >> 7) & ((1u << mode) - 1)) << 4)) : addr;
+}
+
+// The 128-byte mode's chunk for TCU K-slices of `slice_bytes`.
+inline constexpr uint32_t smem_swizzle_seg_bytes(uint32_t slice_bytes) {
+  return (slice_bytes < 16) ? slice_bytes : 16;
 }
 
 inline constexpr uint32_t smem_desc_pack(uint32_t offset, uint32_t stride, uint32_t swizzle = 0) {

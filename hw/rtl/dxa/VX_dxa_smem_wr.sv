@@ -373,23 +373,30 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
     wire [SMEM_WORD_SIZE-1:0] fb_word_byteen_raw = scatter ? km_byteen : rm_byteen;
 
-    // Shared-memory swizzle: a row-major beat is one 128 B LMEM row, and its
-    // 16 B chunk c lands at chunk c ^ row[2:0] (address bits [9:7]), the
-    // layout the TCU's gather reads see conflict-free. CTA slots are 1 KB
-    // aligned under the knob, so a multicast replay keeps the same key.
+    // Shared-memory swizzle: a row-major beat is one LMEM row, and its
+    // chunk c (LMEM_SWZ_SEG_BYTES) lands at chunk c ^ key, the key being the
+    // 128-byte row index's low bits (address bits above bit 7), the layout the
+    // TCU's gather reads see conflict-free. CTA slots are 1 KB aligned under
+    // the knob, so a multicast replay keeps the same key.
 `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-    localparam SWZ_CHUNKS = SMEM_WORD_SIZE / 16;
-    `STATIC_ASSERT(SMEM_WORD_SIZE == 128, ("the shared-memory swizzle needs a 128 B LMEM row"))
+    localparam SWZ_SEG    = LMEM_SWZ_SEG_BYTES;
+    localparam SWZ_CHUNKS = SMEM_WORD_SIZE / SWZ_SEG;
+    localparam SWZ_KEY_W  = `CLOG2(SWZ_CHUNKS);
+    localparam SWZ_LG_RPT = `CLOG2(128 / SMEM_WORD_SIZE); // LMEM rows per 128-byte row
+    `STATIC_ASSERT(SMEM_WORD_SIZE <= 128 && SWZ_CHUNKS >= 2 && SWZ_CHUNKS * SWZ_SEG == SMEM_WORD_SIZE,
+        ("the shared-memory swizzle needs an LMEM row of 2 to 128 / K-slice K-slices"))
     wire swz_on = (wr_swizzle == 2'd3) && ~scatter;
-    wire [2:0] swz_key = swz_on ? 3'(fb_word_addr_r) : 3'd0;
+    wire [SMEM_ADDR_WIDTH-1:0] swz_row128 = fb_word_addr_r >> SWZ_LG_RPT;
+    wire [SWZ_KEY_W-1:0] swz_key = swz_on ? swz_row128[SWZ_KEY_W-1:0] : '0;
+    `UNUSED_VAR (swz_row128)
     // Chunk c takes source chunk c ^ key (the XOR is its own inverse): each
     // output chunk is written once, at a fixed position.
     wire [SMEM_DATAW-1:0]     fb_word_data;
     wire [SMEM_WORD_SIZE-1:0] fb_word_byteen;
     for (genvar c = 0; c < SWZ_CHUNKS; ++c) begin : g_swz
-        wire [2:0] src = 3'(c) ^ swz_key;
-        assign fb_word_data[c * 128 +: 128] = fb_word_data_raw[src * 128 +: 128];
-        assign fb_word_byteen[c * 16 +: 16] = fb_word_byteen_raw[src * 16 +: 16];
+        wire [SWZ_KEY_W-1:0] src = SWZ_KEY_W'(c) ^ swz_key;
+        assign fb_word_data[c * SWZ_SEG * 8 +: SWZ_SEG * 8] = fb_word_data_raw[src * SWZ_SEG * 8 +: SWZ_SEG * 8];
+        assign fb_word_byteen[c * SWZ_SEG +: SWZ_SEG]       = fb_word_byteen_raw[src * SWZ_SEG +: SWZ_SEG];
     end
     `RUNTIME_ASSERT(~(transfer_active && (wr_swizzle != 2'd0) && (wr_swizzle != 2'd3)),
         ("%t: *** DXA smem_wr: only the 128 B swizzle is supported", $time))

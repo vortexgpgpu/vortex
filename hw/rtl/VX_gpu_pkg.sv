@@ -1055,6 +1055,16 @@ package VX_gpu_pkg;
     localparam MTX_NRB          = (MTX_TILE_N * MTX_TILE_K) / MTX_NT;
     localparam MTX_SYM_SPARSE   = (MTX_BLOCK_EM == MTX_BLOCK_EN);
 
+    // The shared-memory swizzle's chunk, one TCU K-slice of at most 16 bytes,
+    // and the chunks of an LMEM bank row (tensor_cfg.h smem_swizzle).
+`ifdef VX_CFG_TCU_FEDP2K
+    localparam LMEM_SWZ_SLICE_BYTES = 8 * MTX_TC_K;
+`else
+    localparam LMEM_SWZ_SLICE_BYTES = 4 * MTX_TC_K;
+`endif
+    localparam LMEM_SWZ_SEG_BYTES   = (LMEM_SWZ_SLICE_BYTES < 16) ? LMEM_SWZ_SLICE_BYTES : 16;
+    localparam LMEM_SWZ_ROWS        = (`VX_CFG_LMEM_NUM_BANKS * (`VX_CFG_XLEN / 8)) / LMEM_SWZ_SEG_BYTES;
+
     localparam MTX_LG_M         = $clog2(MTX_M_STEPS);
     localparam MTX_LG_N         = $clog2(MTX_N_STEPS);
     localparam MTX_LG_K         = $clog2(MTX_K_STEPS);

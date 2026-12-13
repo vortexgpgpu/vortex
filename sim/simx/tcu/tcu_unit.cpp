@@ -81,7 +81,11 @@ static_assert(VX_CFG_LMEM_LOG_SIZE <= vt::smem_desc_offset_bits,
 static constexpr uint64_t kLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
 // A row-major operand row's K-slice, and the rows one gather read covers.
 static constexpr uint32_t kSegBytes = kFedpWords * 4;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+static constexpr uint32_t kGatherRows = LocalMem::GATHER_ROWS;
+#else
 static constexpr uint32_t kGatherRows = 8;
+#endif
 
 // WGMMA tile-buffer geometry in 32-bit words.
 static constexpr uint32_t kLmemBanks     = VX_CFG_LMEM_NUM_BANKS;
@@ -1414,23 +1418,23 @@ public:
   // a 128-byte row stride (K-major for B) streams; every other operand, and
   // sync WGMMA, keeps the abuf/bbuf.
   //
-  // A unit is what one slot holds: an A k-stripe (M_STEPS x tcM rows), or 8
-  // K-major B rows (8 / tcN blocks). Its gather reads take 8 rows' 16-byte
-  // slices, or with FEDP2K's 32-byte slices the 4 rows of one parity in an
-  // 8-row group. A slot is keyed by (te, descriptor offset, unit): te is the
+  // A unit is what one slot holds: an A k-stripe (M_STEPS x tcM rows), or
+  // kGatherRows K-major B rows (kGatherRows / tcN blocks). Its gather reads
+  // take kGatherRows rows' slices, or with FEDP2K's 32-byte slices the 4 rows
+  // of one parity in an 8-row group. A slot is keyed by (te, descriptor offset, unit): te is the
   // turn epoch, so a slot only serves the turn it was fetched in, whose
   // stages are stable from its WG_ARRIVE to its close.
   static constexpr uint32_t kSASlots = TcuTbuf::STREAM_A_SLOTS;
   static constexpr uint32_t kSBSlots = TcuTbuf::STREAM_B_SLOTS;
   static constexpr bool kSSeg32 = (kFedpWords == 8);
   static constexpr uint32_t kSARows = wg_cfg::m_steps * cfg::tcM;
-  static constexpr uint32_t kSUnitRows = 8;
+  static constexpr uint32_t kSUnitRows = kGatherRows;
   static constexpr uint32_t kSBpu = kSUnitRows / cfg::tcN; // B blocks per unit
   static constexpr uint32_t kSRowBytes = 128;
   static constexpr uint32_t kSTargetPrio = 64;
-  static_assert(kFedpWords == 4 || kFedpWords == 8, "streaming tile buffers read 16-byte or 32-byte row slices");
+  static_assert(!kSSeg32 || kSUnitRows == 8, "streaming tile buffers read 32-byte row slices from a 128-byte bank row");
   static_assert(kSARows % kSUnitRows == 0 && cfg::tcN <= kSUnitRows && (kSUnitRows % cfg::tcN) == 0,
-                "streaming tile buffers gather groups of 8 rows");
+                "streaming tile buffers gather groups of a bank row's worth of rows");
 
   struct sslot_t {
     bool live = false;
@@ -1489,15 +1493,15 @@ public:
   // The gather reads of a unit's rows, given each row's slice start before
   // the swizzle.
   static std::vector<TcuTbuf::LmemRead> stream_reads(const std::vector<uint64_t> &rows) {
-    constexpr uint32_t kPer = kSSeg32 ? 4 : 8;
+    constexpr uint32_t kPer = kSSeg32 ? 4 : kSUnitRows;
     std::vector<TcuTbuf::LmemRead> reads;
     for (uint32_t g = 0; g < rows.size() / kPer; ++g) {
       TcuTbuf::LmemRead r;
       r.gather = true;
       for (uint32_t i = 0; i < kPer; ++i) {
-        uint32_t row = kSSeg32 ? ((g >> 1) * 8 + (g & 1) + 2 * i) : (g * 8 + i);
+        uint32_t row = kSSeg32 ? ((g >> 1) * 8 + (g & 1) + 2 * i) : (g * kPer + i);
         for (uint32_t c = 0; c < kSegBytes; c += LocalMem::GATHER_SEG_BYTES) {
-          r.push_back(vt::smem_swizzle(rows.at(row) + c, vt::smem_swizzle_128B));
+          r.push_back(LocalMem::swizzle(rows.at(row) + c, vt::smem_swizzle_128B));
         }
       }
       reads.push_back(std::move(r));
@@ -2150,7 +2154,7 @@ public:
           for (uint32_t e = 0; e < k_elems; ++e) {
             uint64_t off = elem_offset(sd_b, k_elem + e, col, e_bits, xtile_n,
                                        true, req.is_sparse, false);
-            uint64_t addr = vt::smem_swizzle(sd_b.base + off * e_bits / 8, sd_b.swz);
+            uint64_t addr = LocalMem::swizzle(sd_b.base + off * e_bits / 8, sd_b.swz);
             lines.push_back(gather ? (addr & ~uint64_t(kSegBytes - 1)) : (addr & kLineMask));
           }
         }
@@ -2205,7 +2209,7 @@ public:
         for (uint32_t e = 0; e < ratio; ++e) {
           uint64_t off = elem_offset(sd_a, row, k_elem + e, e_bits, xtile_n,
                                      false, false, req.is_sparse);
-          uint64_t addr = vt::smem_swizzle(sd_a.base + off * e_bits / 8, sd_a.swz);
+          uint64_t addr = LocalMem::swizzle(sd_a.base + off * e_bits / 8, sd_a.swz);
           lines.push_back(gather ? (addr & ~uint64_t(kSegBytes - 1)) : (addr & kLineMask));
         }
       }
@@ -2220,12 +2224,12 @@ public:
   }
 
   // The tile buffers gather a dense row-major operand in the 128-byte swizzle
-  // whose rows are one LMEM row apart and whose K-slice is one 16-byte chunk:
+  // whose rows are 128 bytes apart and whose K-slice is one swizzle chunk:
   // consecutive rows' slices then sit in distinct chunk columns, and one LMEM
-  // access returns 8 of them (VX_tcu_abuf, VX_tcu_bbuf).
+  // access returns kGatherRows of them (VX_tcu_abuf, VX_tcu_bbuf).
   static bool gather_ok(const lmem_desc_t &sd, uint32_t e_bits, bool is_sparse) {
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-    return (sd.swz == vt::smem_swizzle_128B) && !is_sparse && (kSegBytes == LocalMem::GATHER_SEG_BYTES) && (uint64_t(sd.ldm) * e_bits / 8 == kBankRowWords * 4);
+    return (sd.swz == vt::smem_swizzle_128B) && !is_sparse && (kSegBytes == LocalMem::GATHER_SEG_BYTES) && (uint64_t(sd.ldm) * e_bits / 8 == 128);
 #else
     (void)sd;
     (void)e_bits;
@@ -2728,7 +2732,7 @@ private:
       uint32_t cur_col = pack_along_row ? col       : (col + r);
       uint64_t elem_off = elem_offset(desc, cur_row, cur_col, e_bits, cur_xtile_n_,
                                       pack_along_row, sparse_b, sparse_a_layout);
-      uint64_t byte_addr = vt::smem_swizzle(desc.base + elem_off * e_bits / 8, desc.swz);
+      uint64_t byte_addr = LocalMem::swizzle(desc.base + elem_off * e_bits / 8, desc.swz);
       auto line = read_line(byte_addr);
       if (!line) {
         std::cout << "Error: TCU buffer miss at 0x" << std::hex << byte_addr

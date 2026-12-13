@@ -95,6 +95,10 @@ module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     `STATIC_ASSERT(ROW_BYTES >= GMEM_BYTES && `IS_POW2(ROW_BYTES) && `IS_POW2(GMEM_BYTES),
                    ("a tensor store reads LMEM rows of at least one cache line"))
     `STATIC_ASSERT(GMEM_BYTES >= CHUNK, ("invalid parameter"))
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    `STATIC_ASSERT(LMEM_SWZ_SEG_BYTES == CHUNK && LMEM_SWZ_ROWS == 8,
+                   ("a swizzled tensor store needs the 128-byte LMEM row's 16-byte chunks"))
+`endif
 
     // line queue entry
     typedef struct packed {

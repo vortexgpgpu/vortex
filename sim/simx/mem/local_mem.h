@@ -14,6 +14,8 @@
 #pragma once
 
 #include "types.h"
+#include <bitmanip.h>
+#include "tensor_cfg.h"
 
 namespace vortex {
 
@@ -34,16 +36,34 @@ public:
 
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
   // A gather row read (flags.gather) takes a row address per bank, so one
-  // access returns 16-byte segments of different rows when they sit in
-  // different bank columns. Its request on a channel carries up to
+  // access returns segments of different rows when they sit in different
+  // bank columns. A segment is the swizzle's chunk, one TCU K-slice of at
+  // most 16 bytes (tensor_cfg.h smem_swizzle), and a bank row holds
+  // GATHER_ROWS of them. Its request on a channel carries up to
   // GATHER_SEGS_PER_PORT segment byte addresses as 64-bit words in `data`,
-  // their count in `byteen`; the response holds segment i's 16 bytes at byte
-  // 16 * i of its `data`. The segments of one access go on its channels in
-  // the same cycle, like a row read's blocks.
-  static constexpr uint32_t GATHER_SEG_BYTES = 16;
-  static constexpr uint32_t GATHER_SEGS_PER_PORT = VX_CFG_MEM_BLOCK_SIZE / GATHER_SEG_BYTES;
-  static_assert(DMA_ROW_SIZE == 128 && DMA_PORTS * GATHER_SEGS_PER_PORT == DMA_ROW_SIZE / GATHER_SEG_BYTES,
-                "VX_CFG_TCU_SWIZZLE_ENABLE needs a 128-byte LMEM bank row");
+  // their count in `byteen`; the response holds segment i at byte
+  // GATHER_SEG_BYTES * i of its `data`. The segments of one access go on its
+  // channels in the same cycle, like a row read's blocks.
+  static constexpr uint32_t TCU_SLICE_BYTES =
+      (4u << (log2floor(VX_CFG_NUM_THREADS) / 2))
+#ifdef VX_CFG_TCU_FEDP2K
+      * 2
+#endif
+      ;
+  static constexpr uint32_t GATHER_SEG_BYTES = tensor::smem_swizzle_seg_bytes(TCU_SLICE_BYTES);
+  static constexpr uint32_t GATHER_ROWS = DMA_ROW_SIZE / GATHER_SEG_BYTES;
+  static constexpr uint32_t GATHER_SEGS_PER_PORT =
+      ((DMA_ROW_SIZE < VX_CFG_MEM_BLOCK_SIZE) ? DMA_ROW_SIZE : VX_CFG_MEM_BLOCK_SIZE) / GATHER_SEG_BYTES;
+  static_assert(DMA_ROW_SIZE <= 128 && GATHER_ROWS >= 2 && DMA_PORTS * GATHER_SEGS_PER_PORT == GATHER_ROWS,
+                "VX_CFG_TCU_SWIZZLE_ENABLE needs an LMEM bank row of 2 to 128 / K-slice K-slices");
+#ifdef VX_CFG_TCU_FEDP2K
+  static_assert(DMA_ROW_SIZE == 128, "the swizzle under FEDP2K needs a 128-byte LMEM bank row");
+#endif
+
+  // The swizzled address of `addr` on this LMEM.
+  static constexpr uint64_t swizzle(uint64_t addr, uint32_t mode) {
+    return tensor::smem_swizzle(addr, mode, GATHER_SEG_BYTES, GATHER_ROWS);
+  }
 #endif
 
   struct Config {

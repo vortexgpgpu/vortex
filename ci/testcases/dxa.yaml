@@ -866,6 +866,77 @@ tests:
   shape:
     threads: 32
     warps: 8
+# The 128-byte swizzle on narrower LMEM bank rows: NT16 (a 64-byte row, four
+# 16-byte slices per gather) and NT8 (a 32-byte row, four 8-byte slices; KSUB=8
+# keeps the 128-byte stage rows), streamed and sync.
+- id: sgemm_tcu_wg_async-stream-nt16
+  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+            sim/simx/mem/local_mem.h, sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 16
+    warps: 8
+- id: sgemm_tcu_wg_async-swz-sync-nt16
+  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+            sim/simx/mem/local_mem.h, sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DASYNC=0 -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 16
+    warps: 8
+- id: sgemm_tcu_wg_async-stream-nt8
+  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+            sim/simx/mem/local_mem.h, sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=8 -DPERSIST=2 -DWGMMA_NRC=8
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 8
+    warps: 8
+- id: sgemm_tcu_wg_async-swz-sync-nt8
+  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+            sim/simx/mem/local_mem.h, sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DASYNC=0 -DB_KMAJOR=1 -DSWZ=1 -DKSUB=8 -DPERSIST=2 -DWGMMA_NRC=8
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 8
+    warps: 8
 - id: sgemm_tcu_wg_async-stream-fedp2k
   touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
             sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
@@ -1068,6 +1139,22 @@ tests:
   args: -m 64 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 16, warps: 16}
+- id: model_parity-wgmma-async-stream-nt16
+  check: model_parity
+  via: blackbox
+  xlen: [32]
+  app: sgemm_tcu_wg_async
+  args: -m 128 -n 64 -k 256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
+  shape: {threads: 16, warps: 8}
+- id: model_parity-wgmma-async-stream-nt8
+  check: model_parity
+  via: blackbox
+  xlen: [32]
+  app: sgemm_tcu_wg_async
+  args: -m 128 -n 64 -k 256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=8 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
+  shape: {threads: 8, warps: 8}
 # The h100 tensor core's combination: FEDP2K (a dense uop spans 2 x TC_K)
 # with async WGMMA and the streaming tile buffers, on the h100 shape (64-bit,
 # 32-thread warps, a 128-byte LMEM bank row of 16 banks): each streamed slot

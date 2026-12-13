@@ -16,6 +16,7 @@
 #include "lmem_slot.h"
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
 #include "tensor_cfg.h"
+#include "local_mem.h"
 #endif
 #include <algorithm>
 #include <array>
@@ -65,6 +66,10 @@ static_assert(kXferCtxs == 1 || kXferCtxs == 2 || kXferCtxs == 4, "DXA_CONTEXTS 
 // holds accepted from the address generator and not yet written.
 constexpr uint32_t kS2gRows = 2;
 constexpr uint32_t kS2gLines = 4;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+static_assert(LocalMem::GATHER_SEG_BYTES == 16 && LocalMem::GATHER_ROWS == 8,
+              "a swizzled tensor store needs the 128-byte LMEM row's 16-byte chunks");
+#endif
 #endif
 
 } // namespace
@@ -429,7 +434,7 @@ private:
           uint64_t a = s2g_src(lw) + b;
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
           if (swz != 0) {
-            a = vortex::tensor::smem_swizzle(a, swz);
+            a = LocalMem::swizzle(a, swz);
           }
 #endif
           const uint32_t ra = uint32_t(a & (DxaCore::LMEM_ROW_SIZE - 1));
@@ -1194,7 +1199,7 @@ private:
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
       if (swz != 0 && !lw.scatter) {
         for (uint32_t b = 0; b < wlen; ++b) {
-          uint64_t d = vortex::tensor::smem_swizzle(base_byte0 + b, swz);
+          uint64_t d = LocalMem::swizzle(base_byte0 + b, swz);
           uint32_t h = (kHalves > 1) ? uint32_t((d / kLmemWordSize) & (kHalves - 1)) : 0u;
           uint32_t off = uint32_t(d & (kLmemWordSize - 1));
           if (!swz_blk[h]) {

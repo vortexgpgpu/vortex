@@ -169,25 +169,33 @@ stripe at NT=16 and `tcN` reads for a K-major B block. The knob adds Hopper's
   address, so a descriptor may point inside a slab (a K step), and every CTA
   slot starts on the same 1 KB phase (`LMEM_SLOT_ALIGN`, `lmem_slot_align()`).
 - **The producer.** DXA writes the layout: a row-major transfer whose meta
-  `SWIZZLE` field is 3 permutes the 16-byte chunks of each 128-byte beat by
-  the beat's LMEM row (`VX_dxa_smem_wr`). A kernel may also store the layout
-  itself.
-- **The gather.** A swizzled dense row-major operand whose rows are one LMEM
-  row apart and whose K-slice is one chunk (`fedpK` = 4 words) has 8
-  consecutive rows' slices in 8 different chunk columns. The A buffer reads
-  them with one **gather read**: a row read on the TCU's LMEM read port
-  (`dma_rd_if`) with byte enables set, whose data carries one row address per
-  bank (`VX_lmem_unit`). The bank holding chunk `p` reads row
-  `R + ((p ^ c0) − R)[2:0]`, where `R` is the read's first row and `c0` the
-  slice's unswizzled chunk. An A stripe takes `M_STEPS·tcM / 8` reads (2 at
-  NT=16), and a K-major B block its `tcN` rows in one.
+  `SWIZZLE` field is 3 permutes the chunks of each LMEM-row beat by the
+  beat's 128-byte row index (`VX_dxa_smem_wr`). A kernel may also store the
+  layout itself.
+- **Narrower bank rows.** The chunk is one TCU K-slice of at most 16 bytes
+  (`LMEM_SWZ_SEG_BYTES`), and its position inside its LMEM bank row is XORed
+  with the 128-byte row index's low bits, so a bank row of `R` bytes holds
+  `R / chunk` rows' slices (`LMEM_SWZ_ROWS`): 8 × 16 B on a 128-byte row
+  (Hopper's mode), 4 × 16 B at NT=16 and 4 × 8 B at NT=8 (XLEN 32). Rows stay
+  128 bytes apart at every NT (`tensor_cfg.h` `smem_swizzle`).
+- **The gather.** A swizzled dense row-major operand whose rows are 128 bytes
+  apart and whose K-slice is one chunk has `LMEM_SWZ_ROWS` consecutive rows'
+  slices in distinct chunk columns. The A buffer reads them with one **gather
+  read**: a row read on the TCU's LMEM read port (`dma_rd_if`) with byte
+  enables set, whose data carries one row address per bank (`VX_lmem_unit`).
+  The bank holding chunk `p` reads row `j = (p ^ c0) − t0` of the read, at LMEM
+  row `R + j · 128 / R_bytes`, where `R` is the read's first LMEM row, `t0` its
+  128-byte row index and `c0` the slice's unswizzled chunk. An A stripe takes
+  `M_STEPS·tcM / LMEM_SWZ_ROWS` reads, and a K-major B block its `tcN` rows in
+  one.
 - **Otherwise** a swizzled operand (FEDP2K's 32-byte slice, another stride)
   is read one row per access, and the buffer unswizzles the chunks of each
   row. An unswizzled descriptor is read as before. The streaming tile
-  buffers (§4.14) also gather 32-byte slices.
-- **Limits.** The knob needs a 128-byte LMEM bank row (NT=16 at XLEN 64,
-  NT=32 at XLEN 32; static asserts in the A buffer and the DXA writer). Only
-  the 128-byte mode of a dense row-major operand (K-major for B) is
+  buffers (§4.14) also gather 32-byte slices on a 128-byte row.
+- **Limits.** The knob needs an LMEM bank row of at most 128 bytes holding at
+  least two chunks; FEDP2K needs the 128-byte row, and so does a swizzled DXA
+  tensor store (static asserts in the A buffer, the DXA writer and SimX).
+  Only the 128-byte mode of a dense row-major operand (K-major for B) is
   implemented; the buffers, DXA and SimX assert anything else. Sync and async
   WGMMA both use it.
 
@@ -794,15 +802,17 @@ and every other layout keep the buffers of §3.5, which stay beside them.
 - **Slots.** `VX_tcu_abuf_stream`, one per block, has
   `TCU_STREAM_ASLOTS` (2) slots of one k-stripe. `VX_tcu_bbuf_stream`, one
   ring for the unit, has `TCU_STREAM_BSLOTS` (2) slots of one **unit**:
-  8 K-major rows, the `8 / tcN` consecutive `(k, n)` blocks from block
-  `u · 8 / tcN`, where block `(k, n)` is `k · N_STEPS + n`. Each block reads
+  `LMEM_SWZ_ROWS` K-major rows (8 on a 128-byte bank row, 4 at NT=16 and
+  NT=8), the `LMEM_SWZ_ROWS / tcN` consecutive `(k, n)` blocks from block
+  `u · LMEM_SWZ_ROWS / tcN`, where block `(k, n)` is `k · N_STEPS + n`. Each block reads
   the ring through its own port, so blocks may be at different units; a
   block's words go out where the B row of §3.5 holds them.
 - **Reads.** All of a slot's reads may be in flight; they carry `{read, slot}`
-  in their tag. A read is a gather (§2.4): 8 rows' 16-byte slices, or with
+  in their tag. A read is a gather (§2.4): `LMEM_SWZ_ROWS` rows' one-chunk
+  slices, or with
   FEDP2K's 32-byte slices the 4 rows of one parity in an 8-row group (the
   swizzle keeps a 32-byte pair in column `(c >> 1) ^ (r >> 1)`, halves swapped
-  on odd rows). An A stripe takes `M_STEPS·tcM / 8` reads, or twice that with
+  on odd rows). An A stripe takes `M_STEPS·tcM / LMEM_SWZ_ROWS` reads, or `/ 4` with
   FEDP2K; a B unit one, or two.
 - **Identity.** A slot is keyed by `(te, offset, cd_nregs, unit)`. `te` is a
   turn epoch: each block counts the batch closes it accepts (the last
@@ -864,7 +874,7 @@ and every other layout keep the buffers of §3.5, which stay beside them.
 | `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, lockstep gate |
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K` |
 | `VX_CFG_TCU_ASYNC_ENABLE` | false | async WGMMA, `WG_COMMIT`, `WG_WAIT`, `WG_ARRIVE` (§4.13); needs `TCU_WGMMA_ENABLE` |
-| `VX_CFG_TCU_SWIZZLE_ENABLE` | false | the 128-byte shared-memory swizzle: descriptor mode field, DXA swizzled writes, gather reads (§2.4); 1 KB CTA slots; needs `TCU_WGMMA_ENABLE` and a 128-byte LMEM bank row |
+| `VX_CFG_TCU_SWIZZLE_ENABLE` | false | the 128-byte shared-memory swizzle: descriptor mode field, DXA swizzled writes, gather reads (§2.4); 1 KB CTA slots; needs `TCU_WGMMA_ENABLE` and an LMEM bank row of 2 to 128 / K-slice K-slices |
 | `VX_CFG_TCU_STREAM_ENABLE` | false | streaming tile buffers for async WGMMA, with prefetch across WGMMAs and turns (§4.14); needs `TCU_ASYNC_ENABLE` and `TCU_SWIZZLE_ENABLE` |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op (§3.8) |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |

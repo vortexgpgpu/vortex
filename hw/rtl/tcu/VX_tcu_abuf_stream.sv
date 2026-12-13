@@ -86,7 +86,11 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam BANK_ROW_WORDS  = NUM_BANKS * XLEN_RATIO;
     localparam SEG_WORDS       = TCU_WG_FEDP_K;               // one row's segment
     localparam bit SEG32       = (SEG_WORDS == 8);
-    localparam GATHER_ROWS     = SEG32 ? 4 : 8;
+    localparam GATHER_ROWS     = SEG32 ? 4 : LMEM_SWZ_ROWS;
+    localparam KEY_W           = `CLOG2(LMEM_SWZ_ROWS);       // the 128-byte row key
+    localparam LG_SEG          = `CLOG2(LMEM_SWZ_SEG_BYTES);  // the swizzle chunk
+    localparam LG_ROW          = `CLOG2(BANK_ROW_WORDS * 4);  // the LMEM bank row
+    localparam LG_RPT          = 7 - LG_ROW;                  // LMEM rows per 128-byte row
     localparam BANKS_PER_SEG   = (SEG_WORDS * 4) / (`VX_CFG_XLEN / 8);
     localparam ROWS            = TCU_WG_M_STEPS * TCU_TC_M;
     localparam A_BLOCK_WORDS   = TCU_TC_M * SEG_WORDS;
@@ -99,13 +103,13 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam U_W             = K_W + 1;                     // a stripe index past the WGMMA
     localparam WIN             = (K_STEPS < NSLOTS) ? K_STEPS : NSLOTS;
 
-    `STATIC_ASSERT (BANK_ROW_WORDS * 4 == 128, ("streaming A buffer needs a 128-byte LMEM row"))
-    `STATIC_ASSERT (SEG_WORDS == 4 || SEG_WORDS == 8, ("streaming A buffer needs 16 B or 32 B row segments"))
-    `STATIC_ASSERT (ROWS % 8 == 0, ("streaming A buffer gathers groups of 8 rows"))
+    `STATIC_ASSERT (SEG32 ? (BANK_ROW_WORDS * 4 == 128) : (SEG_WORDS * 4 == LMEM_SWZ_SEG_BYTES && LG_ROW <= 7 && GATHER_ROWS >= 2),
+        ("streaming A buffer needs one swizzle chunk per row segment, or 32 B segments on a 128-byte LMEM row"))
+    `STATIC_ASSERT (ROWS % (SEG32 ? 8 : GATHER_ROWS) == 0, ("streaming A buffer gathers whole groups of rows"))
     `STATIC_ASSERT (SLOT_W + RD_W <= TCU_LMEM_TAG_VALUE_W, ("LMEM tag too narrow for {read, slot}"))
 
-    // First stripe row of read g: 8 consecutive rows with 16 B segments; with
-    // 32 B segments the rows of parity g[0] in the 8-row group g >> 1.
+    // First stripe row of read g: GATHER_ROWS consecutive rows with one-chunk
+    // segments; with 32 B segments the rows of parity g[0] in the 8-row group g >> 1.
     function automatic logic [BANK_ADDR_WIDTH-1:0] rd_row_off(input logic [RD_W-1:0] g);
         if (SEG32) begin
             rd_row_off = BANK_ADDR_WIDTH'(g >> 1) * BANK_ADDR_WIDTH'(8) + BANK_ADDR_WIDTH'(g[0]);
@@ -134,7 +138,7 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [NSLOTS-1:0][CNT_W-1:0]           got_r;    // reads returned
     logic [NSLOTS-1:0][CNT_W-1:0]           pend_r;   // reads in flight
     logic [NSLOTS-1:0][BANK_ADDR_WIDTH-1:0] row0_r;
-    logic [NSLOTS-1:0][2:0]                 c0_r;
+    logic [NSLOTS-1:0][KEY_W-1:0]           c0_r;
 
     logic                 pos_valid_r;
     logic [TE_W-1:0]      pos_te_r;
@@ -258,7 +262,7 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
     end
 
-    // The stripe's first row and 16 B chunk in it: byte offset
+    // The stripe's first LMEM row and swizzle chunk in it: byte offset
     // offset + unit * FEDP_K * 4 of a slab with 128 B rows.
     wire [OFF_W-1:0] alloc_byte = alloc_off + OFF_W'(alloc_unit) * OFF_W'(SEG_WORDS * 4);
 
@@ -311,26 +315,30 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire iss_valid = (| iss_cand);
 
     // Each slot's next read, from registered state only, so that no adder
-    // follows the issue choice. Row j of a read (row R + j, or R + 2j with
-    // 32 B segments) keeps its segment at 16 B chunk c0 ^ (R + j)[2:0], or at
-    // 32 B column c0[2:1] ^ (R[2:1] + j). The banks of chunk p read row
-    // R + ((p ^ c0) - R)[2:0]; those of column q row R + 2 * ((q ^ c0[2:1]) - R[2:1])[1:0].
+    // follows the issue choice. Row j of a read (128-byte row t0 + j, LMEM row
+    // R + j * 2^LG_RPT, or R + 2j with 32 B segments) keeps its segment at
+    // chunk c0 ^ (t0 + j), or at 32 B column c0[2:1] ^ (R[2:1] + j). The banks
+    // of chunk p read row j = (p ^ c0) - t0; those of column q row
+    // R + 2 * ((q ^ c0[2:1]) - R[2:1])[1:0].
     logic [NSLOTS-1:0][RD_W-1:0]                         slot_rd;
     logic [NSLOTS-1:0][BANK_ADDR_WIDTH-1:0]              slot_row;
     logic [NSLOTS-1:0][NUM_BANKS-1:0][`VX_CFG_XLEN-1:0] slot_addrs;
     always_comb begin
         for (int i = 0; i < NSLOTS; ++i) begin
             slot_rd[i]  = RD_W'(sent_r[i]);
-            slot_row[i] = row0_r[i] + rd_row_off(slot_rd[i]);
+            slot_row[i] = row0_r[i] + (rd_row_off(slot_rd[i]) << LG_RPT);
             for (int b = 0; b < NUM_BANKS; ++b) begin
                 if (SEG32) begin
+                    automatic logic [1:0] c0h = 2'(c0_r[i] >> 1);
                     automatic logic [1:0] q = 2'(b / BANKS_PER_SEG);
-                    automatic logic [1:0] j = (q ^ c0_r[i][2:1]) - slot_row[i][2:1];
+                    automatic logic [1:0] j = (q ^ c0h) - slot_row[i][2:1];
                     slot_addrs[i][b] = `VX_CFG_XLEN'(slot_row[i] + BANK_ADDR_WIDTH'({j, 1'b0}));
                 end else begin
-                    automatic logic [2:0] p = 3'(b / BANKS_PER_SEG);
-                    automatic logic [2:0] j = (p ^ c0_r[i]) - 3'(slot_row[i]);
-                    slot_addrs[i][b] = `VX_CFG_XLEN'(slot_row[i] + BANK_ADDR_WIDTH'(j));
+                    automatic logic [KEY_W-1:0] t0 = KEY_W'(slot_row[i] >> LG_RPT);
+                    automatic logic [KEY_W-1:0] p = KEY_W'(b / BANKS_PER_SEG);
+                    automatic logic [KEY_W-1:0] j = (p ^ c0_r[i]) - t0;
+                    automatic logic [BANK_ADDR_WIDTH-1:0] roff = BANK_ADDR_WIDTH'(j) << LG_RPT;
+                    slot_addrs[i][b] = `VX_CFG_XLEN'(slot_row[i] + roff);
                 end
             end
         end
@@ -381,13 +389,16 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire rsp_write = rsp_fire && live_r[rsp_slot];
 
     wire [BANK_ROW_WORDS-1:0][31:0] rsp_words = tcu_lmem_if.rsp_data.data;
-    wire [2:0] rsp_row = 3'(row0_r[rsp_slot]) + 3'(rd_row_off(rsp_rd));
-    wire [2:0] rsp_c0  = c0_r[rsp_slot];
+    wire [BANK_ADDR_WIDTH-1:0] rsp_lrow = row0_r[rsp_slot] + (rd_row_off(rsp_rd) << LG_RPT);
+    wire [BANK_ADDR_WIDTH-1:0] rsp_row128 = rsp_lrow >> LG_RPT;
+    wire [KEY_W-1:0] rsp_row = rsp_row128[KEY_W-1:0];
+    wire [KEY_W-1:0] rsp_c0  = c0_r[rsp_slot];
+    `UNUSED_VAR (rsp_row128)
     if (SEG32) begin : g_rsp_c0_unused
         `UNUSED_VAR (rsp_c0[0])
     end
 
-    // Row j's segment: 16 B chunk c0 ^ (row + j); 32 B column
+    // Row j's segment: chunk c0 ^ (row + j); 32 B column
     // c0[2:1] ^ (row[2:1] + j), its halves swapped on odd rows.
     wire [GATHER_ROWS-1:0][SEG_WORDS-1:0][31:0] g_rows;
     for (genvar j = 0; j < GATHER_ROWS; ++j) begin : g_gather_rows
@@ -397,9 +408,9 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 assign g_rows[j][k] = rsp_words[{qj, 1'(k / 4) ^ rsp_row[0], 2'(k % 4)}];
             end
         end else begin : g_seg16
-            wire [2:0] pj = rsp_c0 ^ (rsp_row + 3'(j));
+            wire [KEY_W-1:0] pj = rsp_c0 ^ (rsp_row + KEY_W'(j));
             for (genvar k = 0; k < SEG_WORDS; ++k) begin : g_k
-                assign g_rows[j][k] = rsp_words[{pj, 2'(k)}];
+                assign g_rows[j][k] = rsp_words[int'(pj) * SEG_WORDS + k];
             end
         end
     end
@@ -499,8 +510,8 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 te_r[i]   <= alloc_te;
                 off_r[i]  <= alloc_off;
                 unit_r[i] <= alloc_unit;
-                row0_r[i] <= BANK_ADDR_WIDTH'(alloc_byte >> 7);
-                c0_r[i]   <= alloc_byte[6:4];
+                row0_r[i] <= BANK_ADDR_WIDTH'(alloc_byte >> LG_ROW);
+                c0_r[i]   <= KEY_W'(alloc_byte >> LG_SEG);
             end
         end
         if (req_valid) begin
