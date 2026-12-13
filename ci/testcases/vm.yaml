@@ -369,6 +369,21 @@ tests:
   configs+: -DVX_CFG_EXT_DXA_ENABLE
   env:
     VORTEX_RANDOMIZE_VA: 1
+# The DXA tensor store (shared to global): its line writes leave through the
+# socket unit MMU, so that MMU carries write data, and a write that misses
+# its TLB parks with its data until the walk returns.
+- id: vm-dxa_s2g
+  via: blackbox
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_s2g_bench
+  args: -m0 -s -e16 -l2 -x2 -y2 -t4
+  configs+: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16
+  shape: {threads: 32, warps: 8}
+  env:
+    VORTEX_RANDOMIZE_VA: 1
 - id: vm-tex
   via: blackbox
   drivers:
