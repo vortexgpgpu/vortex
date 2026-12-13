@@ -97,6 +97,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     // the banks are free for a pass this cycle
     input wire                                       pass_en,
     // an atomic pass went out
+    output wire                                      pass_out,
     output wire                                      pass_amo,
 
     // bank requests, registered
@@ -359,6 +360,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
 
     assign busy = s0_valid || s1_valid;
     assign holds_write = (num_writes != '0);
+    assign pass_out = pass_fire;
     assign pass_amo = pass_fire && s1_amo;
 
     // bank registers: each bank takes its first lane's row and payload; the

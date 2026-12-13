@@ -20,9 +20,9 @@
 // order. The banks are single-ported, and one engine serves every block.
 //
 // Agents other than the LSU (the DXA writing, the TCU reading) take whole bank
-// rows through two DMA ports, one for row writes and one for row reads. A DMA
-// request seen in one cycle gets the banks the next: no pass is issued in a
-// cycle a DMA request is seen, and it is accepted in the cycle that follows.
+// rows through two DMA ports, one for row writes and one for row reads. No pass
+// is issued in a cycle a DMA request is seen, and the request is accepted at
+// once unless a pass went out the cycle before, then in the cycle that follows.
 // With both ports, row writes and row reads alternate.
 // An atomic owns its bank for three cycles (read, capture, write back), so no
 // pass or DMA access is issued in the two cycles after an atomic pass.
@@ -212,6 +212,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // the engine
 
     wire  pass_en;
+    wire  a_pass_out;
     wire  a_pass_amo;
 
     wire                   a_req_valid;
@@ -326,6 +327,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .busy         (a_busy),
         .holds_write  (a_holds_write),
         .pass_en      (pass_en),
+        .pass_out     (a_pass_out),
         .pass_amo     (a_pass_amo),
         .bank_valid   (a_bank_valid),
         .bank_rw      (a_bank_rw),
@@ -516,14 +518,16 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     wire dma_wr_valid = DMA_WR_ENABLE && dma_wr_if.req_valid;
     wire dma_rd_valid = DMA_RD_ENABLE && dma_rd_if.req_valid;
-    // A DMA request of either port keeps passes off the banks, so the next
-    // cycle the banks are free for it.
+    // A pass reaches the banks the cycle after it goes out, so a DMA access
+    // may take them in any cycle that follows one with no pass and no atomic
+    // in progress. A DMA request of either port keeps passes off the banks,
+    // so it waits at most one cycle.
     reg  dma_slot_r;
     always @(posedge clk) begin
         if (reset) begin
             dma_slot_r <= 1'b0;
         end else begin
-            dma_slot_r <= (dma_wr_valid || dma_rd_valid) && ~amo_stall;
+            dma_slot_r <= ~a_pass_out && ~amo_stall;
         end
     end
     assign pass_en = ~dma_wr_valid && ~dma_rd_valid && ~amo_stall;

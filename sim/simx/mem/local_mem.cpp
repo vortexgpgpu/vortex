@@ -153,7 +153,8 @@ protected:
   uint32_t arb_last_;            // the round-robin arbiter's last choice
   bool sel_valid_;               // the block the engine takes from next cycle
   uint32_t sel_block_;
-  bool dma_slot_;     // a DMA request was seen the cycle before
+  bool dma_slot_;     // no pass went out the cycle before
+  bool pass_out_;     // a pass went out this cycle
   bool dma_rd_first_; // the shared port's round-robin choice
   mutable PerfStats perf_stats_;
 
@@ -473,6 +474,7 @@ protected:
       return false;
     }
     auto served = this->select_pass(e.s1, e.pending);
+    pass_out_ = true;
 #if VX_CFG_EXT_A_ENABLED
     bool wide = false;
 #endif
@@ -711,6 +713,7 @@ public:
       , sel_valid_(false)
       , sel_block_(0)
       , dma_slot_(false)
+      , pass_out_(false)
       , dma_rd_first_(false) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
     engine_.pending = BitVector<>(config.num_lanes);
@@ -741,6 +744,7 @@ public:
     sel_valid_ = false;
     sel_block_ = 0;
     dma_slot_ = false;
+    pass_out_ = false;
     dma_rd_first_ = false;
 #ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
     for (auto &ps : pair_stages_) {
@@ -791,8 +795,9 @@ public:
     // the arbiter's view of the engine, as registered at the cycle start
     bool s0_ready = (e.s0.size() < S0_SIZE);
 
-    // S1: a DMA access, or the engine's pass. A DMA request seen in one
-    // cycle takes the banks the next; no pass is issued while one is seen.
+    // S1: a DMA access, or the engine's pass. A pass reaches the banks the
+    // cycle after it goes out, so a DMA request takes them in any cycle that
+    // follows one with no pass; no pass is issued while one is seen.
     // An engine whose last pass left lanes pending spends this cycle finding
     // the next winners.
     bool s1_ready = !e.s1_valid;
@@ -808,10 +813,11 @@ public:
       if (dma_slot_) {
         this->dma_fire();
       }
-      dma_slot_ = dma_valid;
+      pass_out_ = false;
       if (!dma_valid && can_pass) {
         s1_ready = this->issue_pass(e, rsp_count);
       }
+      dma_slot_ = !pass_out_ && (stall_cycles_ == 0);
     }
 
     // S0 -> S1, with the single-pass check
@@ -839,7 +845,8 @@ public:
   }
 
   bool busy() const {
-    bool idle = (stall_cycles_ == 0) && !dma_slot_ && !sel_valid_ && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
+    // a skipped tick keeps dma_slot_, so idle needs the banks already free
+    bool idle = (stall_cycles_ == 0) && dma_slot_ && !sel_valid_ && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
     for (auto& r : rsp_regs_) {
       idle = idle && !r.valid;
     }
