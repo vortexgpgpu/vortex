@@ -155,9 +155,10 @@ int main(int argc, char *argv[]) {
     li.lmem_size = R * C * sizeof(float) * (L != 0 ? 2 : 1);
     RT_CHECK(vx_enqueue_launch(queue, &li, 1, &wev, &ev));
   }
-  std::fill(h.begin(), h.end(), 0.0f);
+  // the queued write reads h when it runs, so the result lands in its own vector
+  std::vector<float> res(h.size(), 0.0f);
   vx_event_h rev = nullptr;
-  RT_CHECK(vx_enqueue_read(queue, h.data(), out_buffer, 0, h.size() * sizeof(float), 1, &ev, &rev));
+  RT_CHECK(vx_enqueue_read(queue, res.data(), out_buffer, 0, res.size() * sizeof(float), 1, &ev, &rev));
   RT_CHECK(vx_event_wait_value(rev, 1, VX_TIMEOUT_INFINITE));
   vx_event_release(rev);
   vx_event_release(ev);
@@ -167,7 +168,7 @@ int main(int argc, char *argv[]) {
   for (uint32_t r = 0; r < H; ++r) {
     for (uint32_t col = 0; col < W; ++col) {
       const float ref = (col < size0) ? float((r % R) * 1000 + col) : -1.0f;
-      const float v = h[uint64_t(r) * W + col];
+      const float v = res[uint64_t(r) * W + col];
       if (v != ref) {
         if (errors < 8) {
           printf("*** [%u,%u] expected=%f actual=%f\n", r, col, ref, v);

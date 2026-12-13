@@ -220,12 +220,18 @@ public:
     // socket memory arbiter, so those caches are virtually tagged. Each
     // response leaves through a registered stage, and a new miss is held a
     // cycle in a park stage before it allocates. The rtcache writes a trace's
-    // spill record, so with the RTU a parked request keeps its data; no
+    // spill record and the DXA a tensor store's lines, so with the RTU or the
+    // DXA tensor store a parked request keeps its data; no
     // client forwards a flush token, so none is ordered behind the parks.
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    constexpr bool kUmmuWrites = true;
+#else
+    constexpr bool kUmmuWrites = VX_CFG_EXT_RTU_ENABLED != 0;
+#endif
     snprintf(sname, 100, "%s-unit_mmu", name.c_str());
     unit_mmu_ = Mmu::Create(sname, UMMU_NUM_REQS, VX_CFG_UTLB_SIZE,
                             simobject_->unit_tlb_client(), false, true,
-                            VX_CFG_EXT_RTU_ENABLED != 0, true, false);
+                            kUmmuWrites, true, false);
 #endif
 
     // find overlap

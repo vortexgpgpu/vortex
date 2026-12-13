@@ -946,10 +946,11 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `ifdef SOCKET_UNIT_MMU_ENABLE
     ///////////////////////////////////////////////////////////////////////////
     // Socket unit MMU — translates the socket-resident units' memory ports
-    // (tcache and rtcache misses, DXA gmem reads) between them and the socket
-    // memory arbiter, so the unit caches are virtually indexed and tagged. Its
-    // own TLB keeps texture, BVH and tensor streams from evicting the dTLB's
-    // entries, and its misses ride the third socket tlb_bus.
+    // (tcache and rtcache misses, DXA gmem reads and tensor-store writes)
+    // between them and the socket memory arbiter, so the unit caches are
+    // virtually indexed and tagged. Its own TLB keeps texture, BVH and tensor
+    // streams from evicting the dTLB's entries, and its misses ride the third
+    // socket tlb_bus.
     ///////////////////////////////////////////////////////////////////////////
 
     VX_mem_bus_if #(
@@ -984,6 +985,14 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
     VX_mmu_fault_if ummu_fault_if();
 
+    // The rtcache writes a trace's spill record and the DXA a tensor store's
+    // lines, so with either the MMU carries write data.
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    localparam UMMU_WRITE_ENABLE = 1;
+`else
+    localparam UMMU_WRITE_ENABLE = `VX_CFG_EXT_RTU_ENABLED;
+`endif
+
 `ifdef PERF_ENABLE
     mmu_perf_t ummu_perf;
     `UNUSED_VAR (ummu_perf)
@@ -994,7 +1003,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .NUM_REQS     (UMMU_NUM_REQS),
         .TLB_SIZE     (`VX_CFG_UTLB_SIZE),
         .EXEC_SIDE    (0),
-        .WRITE_ENABLE (`VX_CFG_EXT_RTU_ENABLED), // the rtcache writes a trace's spill record
+        .WRITE_ENABLE (UMMU_WRITE_ENABLE),
         .FLUSH_ORDER  (0),  // the tcache and rtcache forward no flush, the DXA sends none
         .RSP_OUT_BUF  (2),
         .ALWAYS_JOIN  (1),

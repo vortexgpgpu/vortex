@@ -906,6 +906,7 @@ sizes must be powers of two ≥ 2 (static asserts).
 | `parity-vm-vecadd-wide-socket2` | `check: model_parity`, two cores per socket | the socket dMMU and iMMU shared by both cores' lanes |
 | `vm-rtu` | `rt_smoke`, `EXT_RTU`, randomized VA | rtcache misses through the socket unit MMU |
 | `vm-dxa` | `sgemm2_dxa`, `EXT_DXA`, randomized VA | DXA gmem reads through the socket unit MMU |
+| `vm-dxa_s2g` | `dxa_s2g_bench`, `EXT_DXA_S2G`, randomized VA | DXA tensor-store line writes through the socket unit MMU (parked with their data) |
 | `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: model_parity`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
 | `vm-tex` | `gfx_tex`, `EXT_TEX`, randomized VA | tcache misses through the socket unit MMU |
 | `parity-vm-gfx_tex` | `check: model_parity`, TEX | unit-MMU texture timing, simx vs rtlsim |
