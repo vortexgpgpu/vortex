@@ -64,6 +64,10 @@ public:
   static constexpr uint64_t swizzle(uint64_t addr, uint32_t mode) {
     return tensor::smem_swizzle(addr, mode, GATHER_SEG_BYTES, GATHER_ROWS);
   }
+#else
+  static constexpr uint64_t swizzle(uint64_t addr, uint32_t mode) {
+    return tensor::smem_swizzle(addr, mode);
+  }
 #endif
 
   struct Config {
