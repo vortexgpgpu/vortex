@@ -873,7 +873,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
         .TAG_WIDTH   (DXA_LMEM_OUT_TAG_W),
-        .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+        .ATTR_WIDTH  (DXA_LMEM_OUT_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
     ) dxa_lmem_bus_if[1]();
 
@@ -914,7 +914,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
         .TAG_WIDTH   (DXA_LMEM_OUT_TAG_W),
-        .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+        .ATTR_WIDTH  (DXA_LMEM_OUT_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
     ) per_core_dxa_lmem_bus_if[`VX_CFG_SOCKET_SIZE]();
 
@@ -930,7 +930,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .NUM_OUTPUTS (`VX_CFG_SOCKET_SIZE),
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
         .TAG_WIDTH   (DXA_LMEM_OUT_TAG_W),
-        .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+        .ATTR_WIDTH  (DXA_LMEM_OUT_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W),
         .REQ_OUT_BUF ((`VX_CFG_SOCKET_SIZE > 1) ? 3 : 0), // register the per-core DXA lmem request fan-out
         .RSP_OUT_BUF ((`VX_CFG_SOCKET_SIZE > 1) ? 3 : 0)  // register its response (skid registers rsp and its backward ready)

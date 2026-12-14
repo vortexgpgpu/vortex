@@ -540,6 +540,8 @@ struct MemFlags {
       // 16 bits leaves headroom for larger configs.
       uint32_t dxa_notify_done   : 1;   // bit 10
       uint32_t dxa_notify_bar_id : 16;  // bits 11..26
+      // write order across the row halves' channels, for the LMEM's pair buffer
+      uint32_t dxa_seq           : 3;   // bits 27..29
     #endif
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
       // A TCU gather row read (LocalMem::gather_read): the request carries

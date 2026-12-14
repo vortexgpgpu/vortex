@@ -65,7 +65,7 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_ADDR_W-1:0]  lmem_req_addr,
     output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_WORD_SIZE*8-1:0] lmem_req_data,
     output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_WORD_SIZE-1:0] lmem_req_byteen,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_ATTR_W-1:0]  lmem_req_attr,
+    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_OUT_ATTR_W-1:0]  lmem_req_attr,
     input  wire [`VX_CFG_SOCKET_SIZE-1:0]                       lmem_req_ready,
 
     // -----------------------------------------------------------------------
@@ -108,7 +108,7 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
         .TAG_WIDTH   (DXA_LMEM_TAG_W),
-        .ATTR_WIDTH (DXA_LMEM_ATTR_W),
+        .ATTR_WIDTH (DXA_LMEM_OUT_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
     ) lmem_bus_if[`VX_CFG_SOCKET_SIZE]();
 

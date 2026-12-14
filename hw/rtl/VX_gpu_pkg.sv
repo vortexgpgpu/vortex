@@ -2386,7 +2386,11 @@ package VX_gpu_pkg;
     localparam LMEM_DMA_EN         = (`VX_CFG_EXT_DXA_ENABLED + `VX_CFG_TCU_WGMMA_ENABLED) != 0;
     localparam LMEM_DMA_DATA_SIZE  = `VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE;
     localparam LMEM_DMA_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(`VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE);
-    localparam LMEM_DMA_ATTR_W     = `MAX(DXA_LMEM_ATTR_W, TCU_LMEM_ATTR_W);
+    // A cache line fills half a DXA bank row: two half-row writes share an LMEM
+    // pass, the upper half's row address riding in the attr (VX_dxa_lmem_pair).
+    localparam DXA_LMEM_PAIR       = (LMEM_DMA_DATA_SIZE == 2 * `VX_CFG_L1_LINE_SIZE);
+    localparam DXA_LMEM_OUT_ATTR_W = DXA_LMEM_ATTR_W + (DXA_LMEM_PAIR ? (1 + LMEM_DMA_ADDR_WIDTH) : 0);
+    localparam LMEM_DMA_ATTR_W     = `MAX(DXA_LMEM_OUT_ATTR_W, TCU_LMEM_ATTR_W);
     localparam LMEM_DMA_WR_TAG_W   = DXA_LMEM_OUT_TAG_W;  // DXA row writes
     localparam LMEM_DMA_RD_TAG_W   = TCU_LMEM_TAG_W;      // TCU row reads
 

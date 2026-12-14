@@ -130,7 +130,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
         .TAG_WIDTH   (DXA_LMEM_OUT_TAG_W),
-        .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+        .ATTR_WIDTH  (DXA_LMEM_OUT_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
     ) per_core_dxa_lmem_bus_if[NC]();
 
@@ -323,7 +323,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
         .TAG_WIDTH   (DXA_LMEM_OUT_TAG_W),
-        .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+        .ATTR_WIDTH  (DXA_LMEM_OUT_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
     ) dxa_lmem_bus_if[1]();
 
@@ -368,7 +368,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
         .NUM_OUTPUTS (NC),
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
         .TAG_WIDTH   (DXA_LMEM_OUT_TAG_W),
-        .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+        .ATTR_WIDTH  (DXA_LMEM_OUT_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W),
         .REQ_OUT_BUF ((NC > 1) ? 3 : 0),
         .RSP_OUT_BUF ((NC > 1) ? 3 : 0)

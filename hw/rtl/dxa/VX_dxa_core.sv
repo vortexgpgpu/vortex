@@ -204,6 +204,13 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .bus_out_if (gmem_bus_if)
     );
 
+    VX_mem_bus_if #(
+        .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
+        .TAG_WIDTH   (DXA_LMEM_OUT_TAG_W),
+        .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+        .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
+    ) lmem_arb_bus_if[1]();
+
     VX_mem_bus_arb #(
         .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
         .NUM_OUTPUTS (1),
@@ -216,14 +223,33 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         // Register the SMEM write request at the DXA boundary: the tiled
         // dest-address is a deep cone whose sink is the far-away core LMEM BRAM,
         // so terminate it at a local flop to keep placement compact and isolate
-        // the long DXA→core route into its own cycle.
-        .REQ_OUT_BUF (3)
+        // the long DXA→core route into its own cycle. The pair buffer is that flop.
+        .REQ_OUT_BUF (DXA_LMEM_PAIR ? 0 : 3)
     ) lmem_arb (
         .clk        (clk),
         .reset      (reset),
         .bus_in_if  (worker_smem_bus_if),
-        .bus_out_if (smem_bus_if)
+        .bus_out_if (lmem_arb_bus_if)
     );
+
+    if (DXA_LMEM_PAIR) begin : g_lmem_pair
+        VX_dxa_lmem_pair #(
+            .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
+            .ADDR_WIDTH  (DXA_LMEM_ADDR_W),
+            .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+            .OATTR_WIDTH (DXA_LMEM_OUT_ATTR_W)
+        ) lmem_pair (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (lmem_arb_bus_if[0]),
+            .bus_out_if (smem_bus_if[0])
+        );
+    end else begin : g_no_lmem_pair
+        VX_mem_bus_connect lmem_connect (
+            .bus_in_if  (lmem_arb_bus_if[0]),
+            .bus_out_if (smem_bus_if[0])
+        );
+    end
 
     // ================================================================
     // Busy / perf

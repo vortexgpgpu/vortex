@@ -101,7 +101,7 @@ module VX_core_top import VX_gpu_pkg::*;
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
         .TAG_WIDTH   (UUID_WIDTH+1),
-        .ATTR_WIDTH (DXA_LMEM_ATTR_W),
+        .ATTR_WIDTH (DXA_LMEM_OUT_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
     ) dxa_lmem_bus_if();
 

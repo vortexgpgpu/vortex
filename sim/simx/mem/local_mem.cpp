@@ -156,6 +156,20 @@ protected:
   bool dma_slot_;     // no pass went out the cycle before
   bool pass_out_;     // a pass went out this cycle
   bool dma_rd_first_; // the shared port's round-robin choice
+#if defined(VX_CFG_EXT_DXA_ENABLE) && !defined(VX_CFG_EXT_DXA_S2G_ENABLE)
+  // The DXA's row-half writes reach the banks through a two-entry buffer: its
+  // two oldest writes share a pass when they fill opposite row halves, else
+  // the oldest goes alone (VX_dxa_lmem_pair).
+  static constexpr bool kDxaPair = (DMA_PORTS == 2);
+#else
+  static constexpr bool kDxaPair = false;
+#endif
+  std::deque<MemReq> dxa_pb_; // the DXA's pair buffer, oldest first
+  uint32_t dxa_seq_;          // the order stamp of the DXA's next write
+  bool dxa_pb_taken_ = false; // the buffer took a write this cycle
+  bool dxa_pb_ready() const {
+    return !dxa_pb_.empty();
+  }
   mutable PerfStats perf_stats_;
 
   uint64_t to_local_addr(uint64_t addr) const {
@@ -332,8 +346,12 @@ protected:
   }
 
   bool dma_pending() const {
-    for (auto& in : simobject_->DmaInputs) {
-      if (!in.empty()) {
+    if (this->dxa_pb_ready()) {
+      return true;
+    }
+    // the DXA's channels drain into its pair buffer
+    for (uint32_t i = kDxaPair ? DMA_PORTS : 0; i < simobject_->DmaInputs.size(); ++i) {
+      if (!simobject_->DmaInputs.at(i).empty()) {
         return true;
       }
     }
@@ -341,6 +359,9 @@ protected:
   }
 
   bool dma_client_pending(uint32_t c) const {
+    if (kDxaPair && c == 0) {
+      return this->dxa_pb_ready();
+    }
     for (uint32_t p = 0; p < DMA_PORTS; ++p) {
       if (!simobject_->DmaInputs.at(c * DMA_PORTS + p).empty()) {
         return true;
@@ -352,6 +373,10 @@ protected:
   // A client's row: a write, or a read with room for its response. A client
   // only writes or only reads, so its pending ports agree on the direction.
   bool dma_client_ready(uint32_t c, bool *is_write) const {
+    if (kDxaPair && c == 0) {
+      *is_write = true;
+      return true;
+    }
     bool ready = true;
     bool seen = false;
     for (uint32_t p = 0; p < DMA_PORTS; ++p) {
@@ -370,8 +395,68 @@ protected:
     return ready;
   }
 
+  void dma_write(const MemReq &req) {
+    uint64_t line_addr = to_local_addr(req.addr) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+    for (uint32_t b = 0; req.data && b < VX_CFG_MEM_BLOCK_SIZE; ++b) {
+      if (req.byteen & (1ull << b)) {
+        uint8_t value = (*req.data)[b];
+        ram_.write(&value, line_addr + b, 1);
+      }
+    }
+#if VX_CFG_EXT_A_ENABLED
+    amo_unit_.invalidate(to_local_addr(req.addr), req.hart_id);
+#endif
+  }
+
+  // The DXA's writes enter its pair buffer in order, one per cycle.
+  void dxa_pb_fill() {
+    dxa_pb_taken_ = this->dxa_pb_take();
+  }
+
+  // A full buffer takes a write in the cycle its head leaves.
+  void dxa_pb_refill() {
+    if (!dxa_pb_taken_) {
+      this->dxa_pb_take();
+    }
+  }
+
+  bool dxa_pb_take() {
+    if (!kDxaPair || dxa_pb_.size() >= 2) {
+      return false;
+    }
+    for (uint32_t p = 0; p < DMA_PORTS; ++p) {
+      auto &in = simobject_->DmaInputs.at(p);
+      if (!in.empty() && in.peek().flags.dxa_seq == (dxa_seq_ & 7)) {
+        VX_ASSERT(in.peek().is_write(), "the DXA pair buffer takes row writes only");
+        dxa_pb_.push_back(in.peek());
+        in.pop();
+        ++dxa_seq_;
+        return true;
+      }
+    }
+    for (uint32_t p = 0; p < DMA_PORTS; ++p) {
+      VX_ASSERT(simobject_->DmaInputs.at(p).empty(), "DXA write " << (dxa_seq_ & 7) << " is missing at the LMEM");
+    }
+    return false;
+  }
+
+  uint32_t dma_half(const MemReq &req) const {
+    return uint32_t(to_local_addr(req.addr) / VX_CFG_MEM_BLOCK_SIZE) & (DMA_PORTS - 1);
+  }
+
   // Serve one DMA client's row access.
   void dma_serve(uint32_t c) {
+    if (kDxaPair && c == 0) {
+      const bool pair = (dxa_pb_.size() == 2)
+                     && (dma_half(dxa_pb_[0]) != dma_half(dxa_pb_[1]))
+                     && !(dxa_pb_[0].flags.dxa_notify_done && dxa_pb_[1].flags.dxa_notify_done);
+      for (uint32_t i = 0; i < (pair ? 2u : 1u); ++i) {
+        DT(4, simobject_->name() << "-dma" << c << " req : " << dxa_pb_.front());
+        this->dma_write(dxa_pb_.front());
+        dxa_pb_.pop_front();
+      }
+      return;
+    }
     for (uint32_t p = 0; p < DMA_PORTS; ++p) {
       auto &in = simobject_->DmaInputs.at(c * DMA_PORTS + p);
       if (in.empty()) {
@@ -380,15 +465,7 @@ protected:
       auto &req = in.peek();
       uint64_t line_addr = to_local_addr(req.addr) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
       if (req.is_write()) {
-        for (uint32_t b = 0; req.data && b < VX_CFG_MEM_BLOCK_SIZE; ++b) {
-          if (req.byteen & (1ull << b)) {
-            uint8_t value = (*req.data)[b];
-            ram_.write(&value, line_addr + b, 1);
-          }
-        }
-#if VX_CFG_EXT_A_ENABLED
-        amo_unit_.invalidate(to_local_addr(req.addr), req.hart_id);
-#endif
+        this->dma_write(req);
       } else {
         MemRsp rsp{req.tag, req.hart_id, req.uuid};
         auto rsp_data = make_mem_block();
@@ -714,7 +791,8 @@ public:
       , sel_block_(0)
       , dma_slot_(false)
       , pass_out_(false)
-      , dma_rd_first_(false) {
+      , dma_rd_first_(false)
+      , dxa_seq_(0) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
     engine_.pending = BitVector<>(config.num_lanes);
 #ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
@@ -746,6 +824,9 @@ public:
     dma_slot_ = false;
     pass_out_ = false;
     dma_rd_first_ = false;
+    dxa_pb_.clear();
+    dxa_seq_ = 0;
+    dxa_pb_taken_ = false;
 #ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
     for (auto &ps : pair_stages_) {
       ps.state = PairState::Idle;
@@ -805,6 +886,7 @@ public:
     if (e.s1_valid && !e.ready) {
       e.ready = true;
     }
+    this->dxa_pb_fill();
     if (stall_cycles_ != 0) {
       --stall_cycles_;
       dma_slot_ = false;
@@ -813,6 +895,7 @@ public:
       if (dma_slot_) {
         this->dma_fire();
       }
+      this->dxa_pb_refill();
       pass_out_ = false;
       if (!dma_valid && can_pass) {
         s1_ready = this->issue_pass(e, rsp_count);

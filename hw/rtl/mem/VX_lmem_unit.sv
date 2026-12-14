@@ -563,6 +563,17 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign dma_rd_grant = 1'b1;
     end
     wire [BANK_ADDR_WIDTH-1:0] dma_wr_addr = BANK_ADDR_WIDTH'(dma_wr_if.req_data.addr);
+    // a paired DXA write gives the upper half of the banks its own row
+    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] dma_wr_bank_addr;
+    if (DMA_WR_ENABLE && DXA_LMEM_PAIR && (DXA_LMEM_OUT_ATTR_W <= dma_wr_if.ATTR_WIDTH)) begin : g_dma_wr_pair
+        wire dma_wr_pair = dma_wr_if.req_data.attr[DXA_LMEM_ATTR_W + LMEM_DMA_ADDR_WIDTH];
+        wire [BANK_ADDR_WIDTH-1:0] dma_wr_hi_addr = BANK_ADDR_WIDTH'(dma_wr_if.req_data.attr[DXA_LMEM_ATTR_W +: LMEM_DMA_ADDR_WIDTH]);
+        for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_addr
+            assign dma_wr_bank_addr[i] = (dma_wr_pair && (i >= NUM_BANKS / 2)) ? dma_wr_hi_addr : dma_wr_addr;
+        end
+    end else begin : g_dma_wr_row
+        assign dma_wr_bank_addr = {NUM_BANKS{dma_wr_addr}};
+    end
 
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_a;
 
@@ -902,7 +913,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .dma_fire     (dma_acc),
             .dma_rd_fire  (dma_rd_fire || dma_wr_rd_fire),
             .dma_rw       (dma_wr_fire && ~dma_wr_is_rd),
-            .dma_addr     (dma_wr_fire ? dma_wr_addr : dma_rd_bank_addr[i]),
+            .dma_addr     (dma_wr_fire ? dma_wr_bank_addr[i] : dma_rd_bank_addr[i]),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .a_valid      (a_bank_valid[i]),

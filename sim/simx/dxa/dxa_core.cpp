@@ -201,6 +201,7 @@ public:
 
   void reset() {
     cycle_ = 0;
+    lmem_seq_.fill(0);
     queue_.clear();
     // perf_stats_ survives: the MPM counters run from device reset.
     for (auto& w : workers_) {
@@ -1278,6 +1279,7 @@ private:
         req.flags.dxa_notify_bar_id = x.req.bar_id + this->mc_bar_off(x, cta_warp_idx);
       }
 
+      req.flags.dxa_seq = lmem_seq_.at(dst_cid)++ & 7;
       lmem_ch.send(req);
       beat_sent = true;
       if (req.flags.dxa_notify_done) {
@@ -1329,6 +1331,7 @@ private:
           req.flags.dxa_notify_done = 1;
           req.flags.dxa_notify_bar_id = swz_bar;
         }
+        req.flags.dxa_seq = lmem_seq_.at(dst_cid)++ & 7;
         simobject_->lmem_req_out.at(dst_cid * kHalves + h).send(req);
       }
       if (swz_notify) {
@@ -1418,6 +1421,7 @@ private:
   std::vector<Worker>    workers_;
   uint32_t               rr_req_ = 0;
   uint64_t               cycle_;
+  std::array<uint32_t, kCoresPerSocket> lmem_seq_{}; // next LMEM write's order stamp, per core
   DxaCore::PerfStats     perf_stats_;
 };
 
