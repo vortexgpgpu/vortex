@@ -720,6 +720,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             `UNUSED_VAR (dma_wr_grant)
         end else begin : g_slot_ready
             assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant;
+            `UNUSED_VAR (fill_wr_fire)
         end
         assign dma_wr_if.rsp_valid = 1'b0;
         assign dma_wr_if.rsp_data  = '0;
@@ -730,6 +731,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_wr_if.req_valid)
         `UNUSED_VAR (dma_wr_if.req_data)
         `UNUSED_VAR (dma_wr_if.rsp_ready)
+        `UNUSED_VAR (fill_wr_fire)
     end
 
     if (DMA_WR_READS != 0) begin : g_dma_rd
