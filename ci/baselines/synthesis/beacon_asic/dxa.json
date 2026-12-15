@@ -1,7 +1,7 @@
 {
   "dxa": {
     "clock_mhz": 1000,
-    "config_hash": "fe3e497bdc298758",
+    "config_hash": "19bfc8853d1f6280",
     "configs": "",
     "dut": "dxa",
     "result": {
@@ -9,7 +9,7 @@
       "cells": 85210,
       "endpoints": 11408,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
