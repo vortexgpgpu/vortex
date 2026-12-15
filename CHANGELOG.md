@@ -52,18 +52,18 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **DXA idle-first placement and transfer contexts (`VX_CFG_DXA_IDLE_FIRST`, `VX_CFG_DXA_CONTEXTS`, on in the h100 profile).**
   A copy goes to an idle worker first; with 2 contexts a worker reads a row-major copy while the previous one drains. *Why:* SimX
   h100 pingpong sgemm, 1 SM: -2.7%, -23.8%. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
-- **DXA tagless reads (`VX_CFG_DXA_TAGLESS`, off).** A dense copy's line read is tagged {context, line index}; its LMEM address
-  is rebuilt on return, so `MAX_INFLIGHT` counts lines, no read table. *Why:* 512 lines in flight at a counter's cost: SimX h100
-  pingpong, 1 SM, 4 contexts: 121,410 → 98,127. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
-- **DXA two 64 B channels (`VX_CFG_DXA_ISSUE_WIDTH=2`, off; needs `TAGLESS`).** A dense row's two reads issue in one cycle on one
-  channel; each line is a half-row write, two a cycle on disjoint LMEM bank halves. *Why:* 128 B/clk per worker: −5.0% over one
-  channel (SimX h100 pingpong, 1 SM, single-port). See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
-- **Local-memory fill port on single-port RAM (`VX_CFG_LMEM_FILL_PORT_ENABLE`, `VX_CFG_LMEM_FILL_BUF`).** Each bank is two
-  half-depth `VX_sp_ram` (even/odd rows); DXA rows drain from a fill buffer beside the read side, no two-port RAM. *Why:* keeps
-  83–99% of the two-port gain (SimX h100, 1 SM; 91–98% at 16 SMs); [LSU doc](docs/designs/lsu_pipeline_design.md#52-local-path).
-- **DXA compact copies, arrive.expect_tx in one op (`VX_CFG_DXA_COMPACT`, `VX_CFG_BAR_ARRIVE_TX`).** 2D copy from one lane's
-  registers, forms 3/4 also expect_tx/arrive; `vx_barrier_arrive_expect_tx`. *Why:* NVIDIA's stage sequence in 3 instructions,
-  −287 instrs, −0.5% (SimX h100 pingpong, 1 SM). See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
+- **DXA tagless reads (`VX_CFG_DXA_TAGLESS`, on in the h100 profile).** A dense copy's line read is tagged {context, line
+  index}; its LMEM address is rebuilt on return, so `MAX_INFLIGHT` counts lines, no read table. *Why:* 512 lines in flight at a
+  counter's cost: SimX h100 pingpong, 1 SM, 4 contexts: 121,410 → 98,127. See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
+- **DXA two 64 B channels (`VX_CFG_DXA_ISSUE_WIDTH=2`, on in the h100 profile; needs `TAGLESS`).** A dense row's two reads issue
+  in one cycle on one channel; each line is a half-row write, two a cycle on disjoint LMEM bank halves. *Why:* 128 B/clk per
+  worker: −5.0% over one channel (SimX h100 pp, 1 SM, no fill path). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
+- **Local-memory fill port on single-port RAM (`VX_CFG_LMEM_FILL_PORT_ENABLE`, `VX_CFG_LMEM_FILL_BUF`; on in the h100 profile).**
+  Two half-depth `VX_sp_ram` per bank (even/odd rows); DXA rows drain from a fill buffer beside the reads. *Why:* keeps
+  97–106% of the two-port gain with two DXA channels, in SimX. See [LSU doc](docs/designs/lsu_pipeline_design.md#52-local-path).
+- **DXA compact copies, arrive.expect_tx in one op (`VX_CFG_DXA_COMPACT`, `VX_CFG_BAR_ARRIVE_TX`, on in the h100 profile).**
+  2D copy from one lane's registers, forms 3/4 also expect_tx/arrive; `vx_barrier_arrive_expect_tx`. *Why:* NVIDIA's stage
+  sequence in 3 instructions, −287 instrs, −0.5% (SimX h100 pp, 1 SM). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
 - **DXA tensor store, shared to global memory (`VX_CFG_EXT_DXA_S2G_ENABLE`, off by default).** `vx_dxa_store_{1..5}d_wg`:
   `cp.async.bulk.tensor` shared::cta to global; rows read via the DXA's LMEM port, written as masked, unswizzled, clipped lines;
   completion is the read (`wait_group.read`). See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).

@@ -287,7 +287,7 @@ rows of two different rows.
 With `VX_CFG_LMEM_FILL_PORT_ENABLE` (h100), a row write does not take a turn
 from the LSU passes and the tensor core's row reads. Each half row enters its
 bank group's fill buffer (`VX_lmem_fill_buf`, `LMEM_FILL_BUF` entries), one
-row write a cycle while both groups have room. Each bank is two single-port
+row write a cycle while each group it writes has a free entry. Each bank is two single-port
 SRAMs of half depth (even and odd rows), and writes its oldest buffered word
 whose sub-bank the read side leaves free that cycle. A read of a buffered word
 takes the buffer's bytes; a store or atomic write-back drops the buffered
@@ -323,6 +323,9 @@ the buffer to drain.
 
 Snapshot numbers are SimX, h100 profile, `sgemm_tcu_wg_pp` 256×256×1024
 fp16→fp32, megapage heap, 2026-12-15; area is Beacon (xcu55c, XLEN 64).
+"Full DXA stack" numbers turn one mechanism off in the h100 DXA
+configuration on a tree that also carries core-latency and cache-geometry
+changes outside this doc; they show that mechanism's own effect.
 
 ### 4.1 Transfer contexts
 
@@ -330,8 +333,10 @@ fp16→fp32, megapage heap, 2026-12-15; area is Beacon (xcu55c, XLEN 64).
   copy's last lines drain, and a stage's A and B copies serialize.
 - **Mechanism.** ③ keeps up to 4 copies in flight per worker, each completing
   on its own count, in any order.
-- **Gain.** 1 → 2 contexts: 248,657 → 120,332 cycles at 1 SM (−51.6%); 4
-  contexts save a further 29,498 at 1 SM on the full DXA stack.
+- **Gain.** 1 → 2 contexts: 248,657 → 120,332 cycles at 1 SM (−51.6%). 2 → 4
+  contexts on the full DXA stack (fill path, two channels, 512 lines): 89,864 →
+  70,188 at 1 SM (−21.9%), 8,826 / 7,825 → 7,015 / 6,577 at 16 SMs (cold /
+  warm).
 - **Cost.** +56 LUT, +224 FF for 4 against 2 (dxa DUT); one more tag bit.
 
 ### 4.2 Tagless reads
@@ -471,7 +476,7 @@ fill buffers and sub-banks.
 
 | Case | Covers |
 |---|---|
-| `hw-dxa-tagless`, `-ctx1`, `-ch2`, `-ch2-neg1` (negative control) | tag rebuild, counter, OOB queue, wrap, two channels |
+| `hw-dxa-tagless`, `-ctx1`, `-ch2`; `-ch2-neg1`, `-ch2-neg5..7` (negative controls) | tag layout and rebuild, counter bounds, context reuse, out-of-order completion, OOB queue, wrap, two channels |
 | `hw-dxa-half-wr`, `-neg1`, `-neg2`, `hw-dxa-half-wr-fp` | half-row writer on single-port banks and on the fill path |
 | `hw-dxa-lane-arb` | the socket's 2:1 channel arbiter |
 | `hw-lmem-fill` (`MUT=1..4` negative controls) | fill buffer forwarding, store kill, sub-bank check, forced drain |
