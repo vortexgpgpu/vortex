@@ -179,6 +179,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
         .WF_ENABLE     (LMEM_WAVEFRONT),
         .STORE_MERGE   (`VX_CFG_LMEM_STORE_MERGE_ENABLED),
         .FILL_PORT     (`VX_CFG_LMEM_FILL_PORT_ENABLED),
+        .FILL_BUF      (`VX_CFG_LMEM_FILL_BUF),
         .WR_HALVES     (DXA_LMEM_HI_W != 0)
     ) lmem_unit (
         .clk           (clk),

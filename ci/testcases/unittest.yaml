@@ -412,16 +412,30 @@ tests:
     via: script
     run: "make -C hw/unittest/dxa_lane_arb run"
     touches: [hw/rtl/mem/VX_mem_bus_arb.sv, hw/rtl/libs/VX_stream_arb.sv, hw/rtl/VX_socket.sv, hw/unittest/dxa_lane_arb]
+  # The local memory's fill port (single-port sub-banks + fill buffers) against a
+  # byte-exact model: forwarding, store kill, the sub-bank check and the forced
+  # drain, which no system test reaches on purpose (races, a full buffer under a
+  # read every cycle).
+  - id: hw-lmem-fill
+    via: script
+    run: "make -C hw/unittest/lmem_fill run CONFIGS='-DVX_CFG_LMEM_FILL_PORT_ENABLE'"
+    touches: [hw/rtl/mem/VX_lmem_fill_buf.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/rtl/mem/VX_lmem_unit.sv, hw/unittest/lmem_fill]
   # Two-channel DXA write path: the direct half-row writer on the dual-half
   # LMEM row write (two half-row writes to two rows in one cycle, a same-half
   # conflict, the swizzle, a full-row write, a stalled port) of the single-port
-  # banks, checked by reading the rows back; NEG 1 (the high half takes the low
-  # half's row) and NEG 2 (the channels swap) are negative controls.
+  # banks and (FP=1) through the fill buffers, checked by reading the rows back;
+  # NEG 1 (the high half takes the low half's row) and NEG 2 (the channels
+  # swap) are negative controls.
   - id: hw-dxa-half-wr
     via: script
     xlen: [64]
     run: "make -C hw/unittest/dxa_half_wr run"
     touches: [hw/rtl/dxa/VX_dxa_half_wr.sv, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/unittest/dxa_half_wr]
+  - id: hw-dxa-half-wr-fp
+    via: script
+    xlen: [64]
+    run: "make -C hw/unittest/dxa_half_wr clean run FP=1"
+    touches: [hw/rtl/dxa/VX_dxa_half_wr.sv, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_fill_buf.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/unittest/dxa_half_wr]
   - id: hw-dxa-half-wr-neg1
     via: script
     xlen: [64]

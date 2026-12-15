@@ -22,6 +22,7 @@ all:
 	$(MAKE) -C dxa_lane_arb
 	$(MAKE) -C dxa_half_wr
 	$(MAKE) -C dxa_tagless
+	$(MAKE) -C lmem_fill
 	$(MAKE) -C tcu_unit
 	$(MAKE) -C cp_arbiter
 	$(MAKE) -C cp_engine
@@ -90,6 +91,7 @@ run:
 	$(MAKE) -C dxa_lane_arb run
 	$(MAKE) -C dxa_half_wr run
 	$(MAKE) -C dxa_tagless run
+	$(MAKE) -C lmem_fill run
 	$(MAKE) -C tcu_unit run
 	$(MAKE) -C cp_arbiter run
 	$(MAKE) -C cp_engine run
@@ -440,6 +442,7 @@ clean:
 	$(MAKE) -C dxa_lane_arb clean
 	$(MAKE) -C dxa_half_wr clean
 	$(MAKE) -C dxa_tagless clean
+	$(MAKE) -C lmem_fill clean
 	$(MAKE) -C tcu_unit clean
 	$(MAKE) -C cp_arbiter clean
 	$(MAKE) -C cp_engine clean

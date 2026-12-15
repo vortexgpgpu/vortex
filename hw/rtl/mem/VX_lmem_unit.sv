@@ -35,12 +35,18 @@
 // written to both banks a cycle later than a word atomic's, so nothing reaches
 // the banks in the three cycles after a wide atomic's pass.
 //
-// With a fill port (FILL_PORT), each bank's SRAM has a write port and a read
-// port. DMA row writes go on the write port as they come, one row a cycle,
-// except in a cycle a pass store or an atomic write-back reaches the banks;
-// they never keep passes or DMA row reads off the banks. Passes and DMA row
-// reads share the read side as above (row reads first). Stores of passes and
-// atomic write-backs take the write port as before.
+// With a fill port (FILL_PORT), DMA row writes take no part in the turns of
+// passes and DMA row reads (the read side). Each bank is two single-port SRAMs
+// of half depth, its even and odd rows (VX_lmem_bank), and a row write goes to
+// the fill buffer of each bank group it writes (VX_lmem_fill_buf: a DMA
+// port's half row, FILL_BUF entries), one row write a cycle while each of its
+// groups has a free entry. A bank writes its oldest buffered word whose
+// sub-bank the read side leaves free that cycle, from the cycle after the
+// buffer took it; nothing drains in an atomic's window. A read of a buffered
+// word takes the buffer's bytes, and a store or an atomic write-back drops
+// the buffered bytes it overwrites. A row write that finds a group full takes
+// the banks from the read side for a cycle (no pass is issued, no DMA row read
+// accepted), at most every other cycle.
 //
 // With WR_HALVES the banks of a DMA row write's high half take their own row
 // address (dma_wr_hi_addr), on the fill port or in a DMA turn alike, so one row
@@ -88,8 +94,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // Store merging: a plain store's lanes writing different 4-byte units of
     // one bank word share its bank access
     parameter STORE_MERGE   = 0,
-    // Fill port: DMA row writes take a write port of their own
+    // Fill port: DMA row writes go to fill buffers and sub-banked SRAMs
     parameter FILL_PORT     = 0,
+    // Fill port: buffer entries per bank group
+    parameter FILL_BUF      = 4,
     // the high bank half of a DMA row write takes dma_wr_hi_addr
     parameter WR_HALVES     = 0
 ) (
@@ -538,18 +546,51 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             dma_slot_r <= (dma_wr_valid || dma_rd_valid) && ~amo_stall;
         end
     end
-    assign pass_en = ~dma_wr_valid && ~dma_rd_valid && ~amo_stall;
+    wire fill_force; // the fill port takes the banks from the read side
+    assign pass_en = ~dma_wr_valid && ~dma_rd_valid && ~amo_stall && ~fill_force;
 
     // A row write issues no response; a row read is accepted when the
     // response pipe-buffer has space.
 
     wire dma_rsp_buf_ready;
     wire dma_wr_can = dma_slot_r && dma_wr_valid && (~dma_wr_is_rd || dma_rsp_buf_ready);
-    // fill port: a row write (not a row read) goes unless a pass store or an atomic's
-    // read-modify-write window holds the banks' write side this cycle
+    wire [BANK_ADDR_WIDTH-1:0] dma_wr_addr = BANK_ADDR_WIDTH'(dma_wr_if.req_data.addr);
+    // each bank's row of a row write: the request's, or with WR_HALVES the
+    // high half's row for the high bank half
+    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] dma_wr_bank_addr;
+    for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_wr_bank_addr
+        if ((WR_HALVES != 0) && (i >= NUM_BANKS / 2)) begin : g_hi
+            assign dma_wr_bank_addr[i] = BANK_ADDR_WIDTH'(dma_wr_hi_addr);
+        end else begin : g_lo
+            assign dma_wr_bank_addr[i] = dma_wr_addr;
+        end
+    end
+    if (WR_HALVES == 0) begin : g_no_wr_halves
+        `UNUSED_VAR (dma_wr_hi_addr)
+    end
+    // fill port: a row write (not a row read) goes to the fill buffers when
+    // each bank group it writes has a free entry
     wire fill_wr_fire;
+    wire [NUM_BANKS-1:0]                      bank_acc_valid;
+    wire [NUM_BANKS-1:0]                      bank_acc_rd;
+    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] bank_acc_addr;
+    wire [NUM_BANKS-1:0]                      bank_own_wr;
+    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] bank_own_addr;
+    wire [NUM_BANKS-1:0][WORD_SIZE-1:0]       bank_own_byteen;
+    wire [NUM_BANKS-1:0][1:0]                      fill_dr_we;
+    wire [NUM_BANKS-1:0][1:0][BANK_ADDR_WIDTH-1:0] fill_dr_row;
+    wire [NUM_BANKS-1:0][1:0][WORD_WIDTH-1:0]      fill_dr_data;
+    wire [NUM_BANKS-1:0][1:0][WORD_SIZE-1:0]       fill_dr_byteen;
+    wire [NUM_BANKS-1:0][WORD_WIDTH-1:0]      fill_fwd_data;
+    wire [NUM_BANKS-1:0][WORD_SIZE-1:0]       fill_fwd_byteen;
     if (FILL_PORT != 0) begin : g_fill
         `STATIC_ASSERT(DMA_WR_ENABLE != 0, ("a fill port needs the DMA row-write port"))
+        // a bank group: the banks of one DMA port's half row
+        localparam ROW_BYTES   = NUM_BANKS * WORD_SIZE;
+        localparam FILL_GROUPS = (ROW_BYTES > `VX_CFG_MEM_BLOCK_SIZE) ? (ROW_BYTES / `VX_CFG_MEM_BLOCK_SIZE) : 1;
+        localparam GROUP_BANKS = NUM_BANKS / FILL_GROUPS;
+        `STATIC_ASSERT(GROUP_BANKS * FILL_GROUPS == NUM_BANKS, ("invalid parameter"))
+
         reg amo_stall_q;
         always @(posedge clk) begin
             if (reset) begin
@@ -558,10 +599,82 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
                 amo_stall_q <= amo_stall;
             end
         end
-        wire wr_side_busy = ((| a_bank_valid) && a_bank_rw) || amo_stall || amo_stall_q;
-        assign fill_wr_fire = dma_wr_if.req_valid && ~dma_wr_is_rd && ~wr_side_busy;
+        // an atomic's window, read to write-back, holds every bank
+        wire fill_blk = amo_stall || amo_stall_q;
+
+        wire wr_req = dma_wr_if.req_valid && ~dma_wr_is_rd;
+        wire [FILL_GROUPS-1:0] grp_need;
+        wire [FILL_GROUPS-1:0] grp_free;
+        for (genvar g = 0; g < FILL_GROUPS; ++g) begin : g_need
+            assign grp_need[g] = (| dma_wr_if.req_data.byteen[g * GROUP_BANKS * WORD_SIZE +: GROUP_BANKS * WORD_SIZE]);
+        end
+        wire wr_fits = (& (grp_free | ~grp_need));
+        assign fill_wr_fire = wr_req && wr_fits;
+
+        // a row write that does not fit takes the banks from the read side,
+        // at most every other cycle
+        reg  force_last_r;
+        wire force_now = wr_req && ~wr_fits && ~force_last_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                force_last_r <= 1'b0;
+            end else begin
+                force_last_r <= force_now;
+            end
+        end
+        assign fill_force = force_now;
+
+        for (genvar g = 0; g < FILL_GROUPS; ++g) begin : g_bufs
+            localparam B0 = g * GROUP_BANKS;
+            // each group's row (one per row write today)
+            wire [BANK_ADDR_WIDTH-1:0] grp_row = dma_wr_bank_addr[B0];
+            wire [GROUP_BANKS-1:0][WORD_WIDTH-1:0] grp_data;
+            wire [GROUP_BANKS-1:0][WORD_SIZE-1:0]  grp_byteen;
+            for (genvar j = 0; j < GROUP_BANKS; ++j) begin : g_slice
+                assign grp_data[j]   = dma_wr_if.req_data.data[(B0 + j) * WORD_WIDTH +: WORD_WIDTH];
+                assign grp_byteen[j] = dma_wr_if.req_data.byteen[(B0 + j) * WORD_SIZE +: WORD_SIZE];
+            end
+            wire grp_empty;
+            VX_lmem_fill_buf #(
+                .NUM_BANKS       (GROUP_BANKS),
+                .WORD_SIZE       (WORD_SIZE),
+                .BANK_ADDR_WIDTH (BANK_ADDR_WIDTH),
+                .DEPTH           (FILL_BUF)
+            ) fill_buf (
+                .clk        (clk),
+                .reset      (reset),
+                .wr_free    (grp_free[g]),
+                .wr_fire    (fill_wr_fire && grp_need[g]),
+                .wr_row     (grp_row),
+                .wr_data    (grp_data),
+                .wr_byteen  (grp_byteen),
+                .blk        (fill_blk),
+                .acc_valid  (bank_acc_valid[B0 +: GROUP_BANKS]),
+                .acc_rd     (bank_acc_rd[B0 +: GROUP_BANKS]),
+                .acc_row    (bank_acc_addr[B0 +: GROUP_BANKS]),
+                .kill_valid (bank_own_wr[B0 +: GROUP_BANKS]),
+                .kill_row   (bank_own_addr[B0 +: GROUP_BANKS]),
+                .kill_byteen(bank_own_byteen[B0 +: GROUP_BANKS]),
+                .dr_we      (fill_dr_we[B0 +: GROUP_BANKS]),
+                .dr_row     (fill_dr_row[B0 +: GROUP_BANKS]),
+                .dr_data    (fill_dr_data[B0 +: GROUP_BANKS]),
+                .dr_byteen  (fill_dr_byteen[B0 +: GROUP_BANKS]),
+                .fwd_data   (fill_fwd_data[B0 +: GROUP_BANKS]),
+                .fwd_byteen (fill_fwd_byteen[B0 +: GROUP_BANKS]),
+                .empty      (grp_empty)
+            );
+            `UNUSED_VAR (grp_empty)
+        end
     end else begin : g_no_fill
-        assign fill_wr_fire = 1'b0;
+        assign fill_wr_fire    = 1'b0;
+        assign fill_force      = 1'b0;
+        assign fill_dr_we      = '0;
+        assign fill_dr_row     = '0;
+        assign fill_dr_data    = '0;
+        assign fill_dr_byteen  = '0;
+        assign fill_fwd_data   = '0;
+        assign fill_fwd_byteen = '0;
+        `UNUSED_VAR ({bank_acc_valid, bank_acc_rd, bank_acc_addr, bank_own_wr, bank_own_addr, bank_own_byteen})
     end
     wire dma_rd_can = dma_slot_r && dma_rd_req_valid && dma_rsp_buf_ready;
     wire dma_wr_grant;
@@ -580,25 +693,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
                 rd_first_r <= dma_wr_fire;
             end
         end
-        assign dma_wr_grant = ~(dma_rd_can && rd_first_r);
-        assign dma_rd_grant = ~(dma_wr_can && ~rd_first_r);
+        assign dma_wr_grant = ~fill_force && ~(dma_rd_can && rd_first_r);
+        assign dma_rd_grant = ~fill_force && ~(dma_wr_can && ~rd_first_r);
     end else begin : g_dma_no_rr
-        assign dma_wr_grant = 1'b1;
-        assign dma_rd_grant = 1'b1;
-    end
-    wire [BANK_ADDR_WIDTH-1:0] dma_wr_addr = BANK_ADDR_WIDTH'(dma_wr_if.req_data.addr);
-    // each bank's row of a row write: the request's, or with WR_HALVES the
-    // high half's row for the high bank half
-    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] dma_wr_bank_addr;
-    for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_wr_bank_addr
-        if ((WR_HALVES != 0) && (i >= NUM_BANKS / 2)) begin : g_hi
-            assign dma_wr_bank_addr[i] = BANK_ADDR_WIDTH'(dma_wr_hi_addr);
-        end else begin : g_lo
-            assign dma_wr_bank_addr[i] = dma_wr_addr;
-        end
-    end
-    if (WR_HALVES == 0) begin : g_no_wr_halves
-        `UNUSED_VAR (dma_wr_hi_addr)
+        assign dma_wr_grant = ~fill_force;
+        assign dma_rd_grant = ~fill_force;
     end
 
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_a;
@@ -951,10 +1050,18 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .dma_addr     (dma_wr_fire ? dma_wr_bank_addr[i] : dma_rd_bank_addr[i]),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
-            .fill_wr      (fill_wr_fire),
-            .fill_addr    (dma_wr_bank_addr[i]),
-            .fill_wdata   (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
-            .fill_byteen  (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
+            .fill_we      (fill_dr_we[i]),
+            .fill_addr    (fill_dr_row[i]),
+            .fill_wdata   (fill_dr_data[i]),
+            .fill_byteen  (fill_dr_byteen[i]),
+            .fill_fwd_data   (fill_fwd_data[i]),
+            .fill_fwd_byteen (fill_fwd_byteen[i]),
+            .acc_valid    (bank_acc_valid[i]),
+            .acc_rd       (bank_acc_rd[i]),
+            .acc_addr     (bank_acc_addr[i]),
+            .own_wr       (bank_own_wr[i]),
+            .own_addr     (bank_own_addr[i]),
+            .own_byteen   (bank_own_byteen[i]),
             .a_valid      (a_bank_valid[i]),
             .a_rw         (a_bank_rw),
             .a_amo        (a_bank_amo),

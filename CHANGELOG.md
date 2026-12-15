@@ -58,6 +58,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **DXA two 64 B channels (`VX_CFG_DXA_ISSUE_WIDTH=2`, off; needs `TAGLESS`).** A dense row's two reads issue in one cycle on one
   channel; each line is a half-row write, two a cycle on disjoint LMEM bank halves. *Why:* 128 B/clk per worker: −5.0% over one
   channel (SimX h100 pingpong, 1 SM, single-port). See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
+- **Local-memory fill port on single-port RAM (`VX_CFG_LMEM_FILL_PORT_ENABLE`, `VX_CFG_LMEM_FILL_BUF`).** Each bank is two
+  half-depth `VX_sp_ram` (even/odd rows); DXA rows drain from a fill buffer beside the read side, no two-port RAM. *Why:* keeps
+  83–99% of the two-port gain (SimX h100, 1 SM; 91–98% at 16 SMs); [LSU doc](docs/designs/lsu_pipeline_design.md#52-local-path).
 - **DXA compact copies, arrive.expect_tx in one op (`VX_CFG_DXA_COMPACT`, `VX_CFG_BAR_ARRIVE_TX`).** 2D copy from one lane's
   registers, forms 3/4 also expect_tx/arrive; `vx_barrier_arrive_expect_tx`. *Why:* NVIDIA's stage sequence in 3 instructions,
   −287 instrs, −0.5% (SimX h100 pingpong, 1 SM). See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).

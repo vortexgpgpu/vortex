@@ -36,6 +36,7 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     parameter WF_ENABLE      = LMEM_WAVEFRONT,
     parameter STORE_MERGE    = `VX_CFG_LMEM_STORE_MERGE_ENABLED,
     parameter FILL_PORT      = `VX_CFG_LMEM_FILL_PORT_ENABLED,
+    parameter FILL_BUF       = `VX_CFG_LMEM_FILL_BUF,
     parameter REQ_LANES      = (WF_ENABLE + 1) * NUM_LANES,
     parameter REQ_TAG_WIDTH  = (WF_ENABLE + 1) * TAG_WIDTH
 ) (
@@ -194,7 +195,8 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
         .AMO_ENABLE  (`VX_CFG_EXT_A_ENABLED),
         .WF_ENABLE   (WF_ENABLE),
         .STORE_MERGE (STORE_MERGE),
-        .FILL_PORT   (FILL_PORT)
+        .FILL_PORT   (FILL_PORT),
+        .FILL_BUF    (FILL_BUF)
     ) lmem_unit (
         .clk        (clk),
         .reset      (reset),

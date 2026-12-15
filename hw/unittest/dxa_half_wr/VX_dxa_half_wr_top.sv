@@ -13,7 +13,7 @@
 
 `include "VX_define.vh"
 
-// DXA_DIRECT_HALF write path: the direct half-row writer (VX_dxa_half_wr) on
+// Two-channel DXA write path: the direct half-row writer (VX_dxa_half_wr) on
 // the dual-half row write of a 16 KB LMEM (VX_lmem_unit, WR_HALVES), with a
 // raw full-row write path and a row-read path to check the banks.
 // NEG (negative controls, must fail): 1 = the high bank half takes the low

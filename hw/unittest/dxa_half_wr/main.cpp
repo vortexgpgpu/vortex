@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// DXA_DIRECT_HALF write path, VX_dxa_half_wr on the dual-half fill port of VX_lmem_unit, checked by reading the
+// Two-channel DXA write path, VX_dxa_half_wr on the dual-half fill port of VX_lmem_unit, checked by reading the
 // rows back: two lines on disjoint bank halves of two rows write in one cycle; two lines on one half write in two
 // cycles, the older first (channel 0 on a tie), with a half conflict; the 128 B swizzle moves a line to one half;
 // a full-row write; a stalled port holds two lines a channel and loses none; an unaligned line leaves on the

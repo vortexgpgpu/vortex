@@ -16,7 +16,7 @@ DBG_TRACE_FLAGS :=
 
 # the 128 B swizzle (WGMMA) on a 128-byte LMEM row of 16 banks (XLEN 64)
 VL_FLAGS += -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16
-# single-port banks, row writes in DMA turns; FP=1: the fill port
+# single-port banks, row writes in DMA turns; FP=1: the fill port (fill buffers on single-port sub-banks)
 ifeq ($(FP),1)
 VL_FLAGS += -DVX_CFG_LMEM_FILL_PORT_ENABLE
 else

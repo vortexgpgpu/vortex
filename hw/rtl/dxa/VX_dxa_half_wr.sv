@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// DXA direct half-row writer (DXA_DIRECT_HALF, two channels).
+// DXA direct half-row writer (DXA_ISSUE_WIDTH 2, two channels).
 //
 // Each channel (issue lane) delivers one 64-byte line a cycle. A channel holds
 // two line registers: the capture register C and the write register W. An
