@@ -61,7 +61,7 @@ In increasing per-call cost. A real unit combines several.
 
 | unit | per-dispatch | per-warp | per-thread | block in memory |
 |---|---|---|---|---|
-| copy engine (DXA) | descriptors in DCRs | launch operand, lane-packed | — | — |
+| copy engine (DXA) | descriptors in DCRs | launch operand, lane-packed (or one lane's two registers, `VX_CFG_DXA_COMPACT`) | — | — |
 | ray-tracing unit | scene and callback entries in DCRs | trace configuration, lane-packed | the ray, in `f0`–`f7` | — |
 | tensor core | — | — | fragments, in register groups | sparse and MX metadata |
 

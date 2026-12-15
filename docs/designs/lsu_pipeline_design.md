@@ -442,8 +442,10 @@ without the knob; FILL_BUF 8 gives 53,220), and 91–98% at 16 SMs. The unit
 test `hw/unittest/lmem_fill` checks forwarding, the store kill, the sub-bank
 check and the forced drain against a byte model, each with a negative control.
 
-One row a cycle is at most 128 B/clk; the DXA writes 64-byte half rows today,
-so the fill rate is at most 64 B/clk. The H100 landed 38–42 B/clk of TMA
+One row write a cycle is at most 128 B/clk. With one DXA channel a row write
+carries one 64-byte half row, so the fill rate is at most 64 B/clk; with two
+(`VX_CFG_DXA_ISSUE_WIDTH=2`) it carries two half rows, each at its own row
+(`WR_HALVES`), up to 128 B/clk. The H100 landed 38–42 B/clk of TMA
 fill beside full-rate `wgmma` reads (59 B/clk with TMA alone, one CTA), with
 `wgmma` losing at most 2%; NVIDIA's sgemm at 1 SM implies about 74 B/clk.
 LSU stores, by contrast, share the H100's read port (STS got 3 B/clk beside
