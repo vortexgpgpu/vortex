@@ -320,7 +320,8 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // TAGLESS: per context, the dense flag and the LMEM line of index 0; the
     // address generator's next line index; the out-of-bounds dense queue.
     // ════════════════════════════════════════════════════════════════════
-    wire [1:0] n_alloc = 2'(accept) + 2'(accept1);
+    // lines taken this cycle (a pair implies its first line): no adder on the accept
+    wire [1:0] n_alloc = {accept1, accept && ~accept1};
     if (TAGLESS) begin : g_tl
         localparam LINE_W  = SMEM_ADDR_W - CL_OFF_BITS;
         localparam NCTX    = 1 << CTX_W;
@@ -330,8 +331,11 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         reg [IDX_W-1:0]   idx_r;    // the index the next accepted line takes
         reg               first_r;  // ... and it is its copy's first
         wire              ep_wrap;  // ... and it starts a new index wrap
-        // the index after this cycle's lines, with its wrap carry
-        wire [IDX_W:0]    idx_next = (IDX_W+1)'(idx_r) + (IDX_W+1)'(n_alloc);
+        // the index after this cycle's lines, with its wrap carry: both sums
+        // come from the register, the accept only selects
+        wire [IDX_W:0]    idx_p1   = (IDX_W+1)'(idx_r) + (IDX_W+1)'(1);
+        wire [IDX_W:0]    idx_p2   = (IDX_W+1)'(idx_r) + (IDX_W+1)'(2);
+        wire [IDX_W:0]    idx_next = accept1 ? idx_p2 : idx_p1;
 
         always @(posedge clk) begin
             if (reset) begin
@@ -502,6 +506,20 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign mem_bus_w[0].req_data.addr   = ag_cl_addr;
     assign mem_bus_w[0].req_data.tag.value = GMEM_TAG_VALUEW'(bus_tag);
 
+    // A count stepped by up to +2 / -2: the four neighbours come from the
+    // count, and the small inc - dec only selects one.
+    function automatic logic [SEQ_W-1:0] cnt_step(input logic [SEQ_W-1:0] cnt, input logic [1:0] inc, input logic [1:0] dec);
+        logic [2:0] d;
+        d = {1'b0, inc} - {1'b0, dec};
+        case (d)
+        3'd1:    cnt_step = cnt + SEQ_W'(1);
+        3'd2:    cnt_step = cnt + SEQ_W'(2);
+        3'd7:    cnt_step = cnt - SEQ_W'(1);
+        3'd6:    cnt_step = cnt - SEQ_W'(2);
+        default: cnt_step = cnt;
+        endcase
+    endfunction
+
     // ════════════════════════════════════════════════════════════════════
     // Sequential update
     // ════════════════════════════════════════════════════════════════════
@@ -557,7 +575,7 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 default:;
                 endcase
             end else begin
-                outstanding_count_r <= outstanding_count_r + SEQ_W'(n_alloc) - SEQ_W'(n_release);
+                outstanding_count_r <= cnt_step(outstanding_count_r, n_alloc, n_release);
             end
         end
     end
@@ -608,9 +626,7 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                         ctx_issued_r[c] <= 1'b0;
                     end else begin
                         // +n / -n from the register
-                        if (inc != dec) begin
-                            ctx_count_r[c] <= ctx_count_r[c] + SEQ_W'(inc) - SEQ_W'(dec);
-                        end
+                        ctx_count_r[c] <= cnt_step(ctx_count_r[c], inc, dec);
                         if (transfer_start && (ag_ctx == CTX_W'(c))) begin
                             ctx_issued_r[c] <= 1'b0;
                         end else if ((inc != 2'd0) && ((accept && ag_last) || (accept1 && ag1_last))) begin
