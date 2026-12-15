@@ -783,7 +783,7 @@ VX_CFG_DXA_MAX_INFLIGHT = 8
 # line index} and its LMEM destination is recomputed on return from the context's base, so no per-line read table holds
 # it and MAX_INFLIGHT is a counter of the lines in flight; other copies use a 4-entry table.
 VX_CFG_DXA_TAGLESS = 0
-# DXA: 64-byte channels per worker, 1 or 2. With 2 (needs TAGLESS, DXA_CONTEXTS > 1 and L1_MEM_PORTS >= 2) a dense line
+# DXA: 64-byte channels per worker, 1 or 2. With 2 (needs TAGLESS, DXA_CONTEXTS > 1, L1_MEM_PORTS >= 2 and a 128-byte LMEM row of two 64-byte lines) a dense line
 # and its 128-byte LMEM row's other half issue in one cycle, back to back on one channel's port, the rows alternating
 # between the channels; channel 1 shares socket memory port 1 behind the dcache bank on it (the dcache first), through a
 # second unit-MMU port under VM; each line is written as a half-row write, two a cycle on disjoint LMEM bank halves (the
