@@ -170,8 +170,10 @@ public:
     uint64_t  ready_cycle = 0;  // first cycle the line can be written to SMEM
     uint64_t  free_cycle = 0;   // first cycle the slot can carry a new read
     uint32_t lane = 0;          // two channels: the channel the line came back on
-    uint32_t tl_tag = 0;        // TAGLESS: the read's tag {context, index or entry}
-    uint32_t tl_entry = UINT32_MAX; // TAGLESS: the table entry of a line that is not dense
+#if VX_CFG_DXA_TAGLESS
+    uint32_t tl_tag = 0;        // the read's tag {context, index or entry}
+    uint32_t tl_entry = UINT32_MAX; // the table entry of a line that is not dense
+#endif
     LineWork  work;            // captured at allocation
     std::shared_ptr<mem_block_t> rsp_data;
   };
@@ -190,9 +192,11 @@ public:
     uint32_t                smem_stride = 0;
     uint64_t                issue_cycle = 0;
     bool plain = false;          // row-major and unicast
-    bool dense = false;          // TAGLESS: whole lines, line n at the LMEM base + 64 n
-    uint64_t tl_base = 0;        // TAGLESS: the LMEM line of the current index wrap's index 0
-    uint64_t tl_last_rel = 0;    // TAGLESS: the cycle of the context's last line release
+#if VX_CFG_DXA_TAGLESS
+    bool dense = false;          // whole lines, line n at the LMEM base + 64 n
+    uint64_t tl_base = 0;        // the LMEM line of the current index wrap's index 0
+    uint64_t tl_last_rel = 0;    // the cycle of the context's last line release
+#endif
     bool issue_done = false;     // every line issued
     uint32_t outstanding = 0;    // lines issued and not yet written
     uint32_t writes_emitted = 0; // count for perf
@@ -216,13 +220,15 @@ public:
 
     // gmem_req → smem_wr inflight bookkeeping.
     std::array<InflightSlot, kSlots> inflight;
-    // TAGLESS: the queued out-of-bounds dense lines (slots, oldest first) and
-    // the cycle of the last pop; the table entries' state; an index wrap pending
+#if VX_CFG_DXA_TAGLESS
+    // the queued out-of-bounds dense lines (slots, oldest first) and the
+    // cycle of the last pop; the table entries' state; an index wrap pending
     std::deque<uint32_t> tl_oobq;
     uint64_t tl_oobq_pop = 0;
     std::array<bool, kTlTable> tl_busy{};
     std::array<uint64_t, kTlTable> tl_free{};
     bool tl_wrap = false;
+#endif
     // two channels: each channel's request buffer of rows
     struct ChRow {
       std::array<uint32_t, 2> slot{};
@@ -275,10 +281,12 @@ public:
       w.agu_ctx = 0;
       w.issued_order.clear();
       w.drain_slot = UINT32_MAX;
+#if VX_CFG_DXA_TAGLESS
       w.tl_oobq.clear();
       w.tl_busy.fill(false);
       w.tl_free.fill(0);
       w.tl_wrap = false;
+#endif
       for (auto &q : w.chq) {
         q.clear();
       }
@@ -370,17 +378,22 @@ public:
       if (w.state == WState::RUNNING) {
         tick_worker_smem_wr(w);
       }
-      if (kLanes == 1) {
-        capture_line(w, simobject_->worker_rsp_in.at(worker_id));
-      } else {
+#if VX_CFG_DXA_TAGLESS
+      if (kDirect) {
         this->capture_lines_wide(w);
+        if (w.state == WState::RUNNING) {
+          this->issue_direct(w);
+        }
+        continue;
       }
-      if (w.state == WState::RUNNING && kDirect) {
-        this->issue_direct(w);
-      } else if (w.state == WState::RUNNING && kTagless) {
+#endif
+      capture_line(w, simobject_->worker_rsp_in.at(worker_id));
+      if (w.state == WState::RUNNING) {
+#if VX_CFG_DXA_TAGLESS
         this->tl_issue(w);
-      } else if (w.state == WState::RUNNING) {
+#else
         this->tick_worker_gmem_req(w);
+#endif
       }
     }
 
@@ -713,14 +726,14 @@ private:
   void release_slot(Worker &w, uint32_t slot) {
     auto &s = w.inflight[slot];
     --w.xfer.at(s.work.ctx).outstanding;
-    if (kTagless) {
-      w.xfer.at(s.work.ctx).tl_last_rel = cycle_;
-      if (s.tl_entry != UINT32_MAX) {
-        w.tl_busy[s.tl_entry] = false;
-        w.tl_free[s.tl_entry] = cycle_ + 1;
-        s.tl_entry = UINT32_MAX;
-      }
+#if VX_CFG_DXA_TAGLESS
+    w.xfer.at(s.work.ctx).tl_last_rel = cycle_;
+    if (s.tl_entry != UINT32_MAX) {
+      w.tl_busy[s.tl_entry] = false;
+      w.tl_free[s.tl_entry] = cycle_ + 1;
+      s.tl_entry = UINT32_MAX;
     }
+#endif
     s.allocated = false;
     s.rsp_arrived = false;
     s.deferred = false;
@@ -804,7 +817,8 @@ private:
 
     enumerate_work_list(w);
     assert(!w.work_list.empty());
-    if (kTagless) {
+#if VX_CFG_DXA_TAGLESS
+    {
       x.dense = this->tl_dense_copy(x);
       x.tl_base = (uint64_t(req.smem_addr) >> kTlLineShift) & kTlLineMask;
       w.tl_wrap = false;
@@ -815,6 +829,7 @@ private:
                   "DXA tagless: line " << k << " of a dense copy is not at the LMEM base + 64 x index");
       }
     }
+#endif
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     if (req.is_s2g) {
       VX_ASSERT(desc_layout(x.desc.meta) == DestLayout::RowMajor && !x.is_multicast,
@@ -1042,7 +1057,12 @@ private:
       }
     }
 
-    uint32_t slot = kTagless ? this->tl_oob_slot(w) : oob_slot;
+#if VX_CFG_DXA_TAGLESS
+    uint32_t slot = this->tl_oob_slot(w);
+    __unused(oob_slot);
+#else
+    uint32_t slot = oob_slot;
+#endif
     if (!ch.empty()) {
       slot = this->rsp_slot(w, uint32_t(ch.peek().tag));
       if (slot == UINT32_MAX) {
@@ -1063,7 +1083,9 @@ private:
         return;
       }
     }
+#if VX_CFG_DXA_TAGLESS
     this->tl_check(w, slot, !ch.empty());
+#endif
     if (!ch.empty()) {
       s.rsp_data = ch.peek().data;
       ch.pop();
@@ -1075,6 +1097,7 @@ private:
     s.ready_cycle = cycle_ + kSmemWrLatency;
   }
 
+#if VX_CFG_DXA_TAGLESS
   // Two channels: each channel's response port delivers one line a cycle
   // into its two line registers. A channel with no response takes an
   // out-of-bounds line: channel 0 a queued dense line first, else the lowest
@@ -1127,6 +1150,8 @@ private:
       s.ready_cycle = cycle_ + (this->fast_line(w.xfer.at(s.work.ctx), s.work) ? kSmemWrLatency : kSmemWrLatencySlow);
     }
   }
+
+#endif
 
   // ── gmem_req: issue MemReqs with available inflight slots ────────────
   // Returns whether the step issued a line (or an OOB skip).
@@ -1182,6 +1207,23 @@ private:
     return true;
   }
 
+  // The slot a response's tag names (UINT32_MAX: none).
+  uint32_t rsp_slot(const Worker &w, uint32_t tag) const {
+#if VX_CFG_DXA_TAGLESS
+    for (uint32_t i = 0; i < w.inflight.size(); ++i) {
+      const auto &s = w.inflight[i];
+      if (s.allocated && !s.rsp_arrived && !s.oob_pending && s.tl_tag == tag) {
+        return i;
+      }
+    }
+    return UINT32_MAX;
+#else
+    const uint32_t slot = tag & (kSlots - 1);
+    return w.inflight[slot].allocated ? slot : UINT32_MAX;
+#endif
+  }
+
+#if VX_CFG_DXA_TAGLESS
   // ── TAGLESS ──────────────────────────────────────────────────────────
   static constexpr uint32_t kTlLineShift = __builtin_ctz(kGmemLineSize);
   static constexpr uint64_t kTlLineMask = (uint64_t(1) << kTlLineBits) - 1;
@@ -1230,21 +1272,6 @@ private:
     return (ctx << kTlIdxBits) | pay;
   }
 
-  // The slot a response's tag names (UINT32_MAX: none).
-  uint32_t rsp_slot(const Worker &w, uint32_t tag) const {
-    if (kTagless) {
-      for (uint32_t i = 0; i < w.inflight.size(); ++i) {
-        const auto &s = w.inflight[i];
-        if (s.allocated && !s.rsp_arrived && !s.oob_pending && s.tl_tag == tag) {
-          return i;
-        }
-      }
-      return UINT32_MAX;
-    }
-    const uint32_t slot = tag & (kSlots - 1);
-    return w.inflight[slot].allocated ? slot : UINT32_MAX;
-  }
-
   // The out-of-bounds line one channel takes in a cycle with no response:
   // the oldest queued dense line, else the lowest table entry's.
   uint32_t tl_oob_slot(const Worker &w) const {
@@ -1264,9 +1291,6 @@ private:
   // A captured line: a queued dense line leaves the queue, and a dense
   // line's tag rebuilds its LMEM address.
   void tl_check(Worker &w, uint32_t slot, bool rsp) {
-    if (!kTagless) {
-      return;
-    }
     const auto &s = w.inflight[slot];
     if (!rsp && !w.tl_oobq.empty() && w.tl_oobq.front() == slot) {
       w.tl_oobq.pop_front();
@@ -1369,6 +1393,7 @@ private:
     this->tl_take(w, slot, entry);
     return true;
   }
+#endif
 
   // Two row-major lines of one unicast transfer write the two halves of one
   // LMEM row.
@@ -1731,6 +1756,7 @@ private:
     }
   }
 
+#if VX_CFG_DXA_TAGLESS
   // ── Two channels: row-per-channel issue, direct half-row writes ───────
   // The address generator hands the next row (a line and, when flagged, its
   // dense row mate) to the next channel's request buffer; each channel then
@@ -1784,6 +1810,8 @@ private:
       }
     }
   }
+
+#endif
 
   // The LMEM bank half (banks 0-7 or 8-15 of the 16 x 8-byte row) a full
   // aligned line lands in. The 128-byte swizzle XORs the row's 16-byte chunk
