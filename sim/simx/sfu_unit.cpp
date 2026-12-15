@@ -500,6 +500,23 @@ void SfuUnit::on_tick() {
 			if (!dxa_unit_->process(trace)) {
 				continue;
 			}
+#if VX_CFG_DXA_COMPACT
+      // Compact forms 3 and 4: the copy pre-registers its transaction on
+      // its barrier (arrive.expect_tx), and form 4 also arrives, through the
+      // port barrier ops take, ahead of the copy's completion.
+      if (const uint8_t form = std::get<IntrDxaArgs>(trace->instr_ptr->get_args()).form; form >= 3) {
+        uint32_t lane = 0;
+        while (lane + 1 < VX_CFG_NUM_THREADS && !trace->tmask.test(lane)) {
+          ++lane;
+        }
+        const uint32_t raw_bar = (uint32_t(trace->src_data[0].at(lane).u >> 32) >> 4) & 0x007fffffu;
+        const uint32_t bar_id = bar_decode_id(raw_bar, VX_CFG_NUM_BARRIERS);
+        bar_req_out.send({BarReq::ATTACH, bar_id, 1, trace->wid, false}, 1);
+        if (form == 4) {
+          bar_req_out.send({BarReq::ARRIVE, bar_id, 1, trace->wid, false}, 1);
+        }
+      }
+#endif
 #endif
 		}
 

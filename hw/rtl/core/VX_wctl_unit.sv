@@ -163,8 +163,12 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     assign bar.is_event = is_tx_expect;
     assign bar.is_sync  = execute_if.data.op_args.wctl.is_sync_bar;
     assign bar.is_global= rs1_data[31];
-    // expect_tx is not a normal arrival (it does not advance arrive_count)
-    assign bar.is_arrive= (execute_if.data.op_args.wctl.is_bar_arrive && ~rs2_data[31]) || execute_if.data.op_args.wctl.is_sync_bar;
+    // expect_tx is not a normal arrival (it does not advance arrive_count);
+    // with BAR_ARRIVE_TX, rs2[30] makes it arrive once too, after adding its
+    // transactions (one-instruction arrive.expect_tx, a one-arrival barrier)
+    wire tx_arrive      = (`VX_CFG_BAR_ARRIVE_TX != 0) && is_tx_expect && rs2_data[30];
+    assign bar.is_arrive= (execute_if.data.op_args.wctl.is_bar_arrive && ~rs2_data[31]) || execute_if.data.op_args.wctl.is_sync_bar
+                       || tx_arrive;
     // expect_tx → phase=1 (attach/increment)
     assign bar.phase    = is_tx_expect ? 1'b1 : rs2_data[0];
     // For expect_tx: size_m1 carries (count - 1); for normal arrive: (num_warps - 1).

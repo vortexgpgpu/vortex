@@ -143,6 +143,9 @@ VX_CFG_NUM_THREADS = 4
 VX_CFG_NUM_BARRIERS = 8
 # Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width.
 VX_CFG_MAX_BAR_EVENTS = 32
+# 1 = an expect_tx (rs2[31]) with rs2[30] set also arrives once on its barrier after adding rs2[29:0] transactions, as
+# mbarrier.arrive.expect_tx in one instruction, on a one-arrival barrier (the RTL asserts it); 0 = rs2[30] is part of the count.
+VX_CFG_BAR_ARRIVE_TX = 0
 
 # Instruction buffer entries per warp between decode and issue.
 VX_CFG_IBUF_SIZE = 4
@@ -774,6 +777,10 @@ VX_CFG_EXT_DXA_S2G_ENABLE = false
 VX_CFG_DXA_MCAST_XSM = 0
 # DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2.
 VX_CFG_DXA_MAX_INFLIGHT = 8
+# DXA, XLEN 64: 1 = funct3 2, 3 and 4 of the DXA opcode issue a 2D unicast copy from one lane's two registers,
+# rs1 = {meta, LMEM address} and rs2 = {coord1, coord0}; 3 also adds one transaction to the copy's barrier
+# (expect_tx 1) and 4 also arrives on it once, through the warp-control barrier port; 0 = the 4-lane gather issue only.
+VX_CFG_DXA_COMPACT = 0
 
 [rtu]
 # RTU (Ray-Tracing Unit)

@@ -602,6 +602,18 @@ inline void vx_barrier_expect_tx(int barrier_id, int count) {
     (void)discard;
 }
 
+// Async Transaction Expect and Arrive (mbarrier.arrive.expect_tx): pre-register
+// N pending transaction events, then arrive once, in one instruction (rs2[30]).
+// Needs hardware built with VX_CFG_BAR_ARRIVE_TX, and a barrier that completes
+// on one arrival; N < 2^30.
+inline void vx_barrier_arrive_expect_tx(int barrier_id, int count) {
+  int discard;
+  int rs2 = count | 0xC0000000;
+  __asm__ volatile(
+      ".insn r %1, 6, 0, %0, %2, %3" : "=r"(discard) : "i"(RISCV_CUSTOM0), "r"(barrier_id), "r"(rs2) : "memory");
+  (void)discard;
+}
+
 //
 // Load Bytes Packing Extension
 //

@@ -110,6 +110,19 @@ inline void vx_dxa_issue_2d_wg(uint32_t desc_slot,
   __VX_DXA_ISSUE1(a0);
 }
 
+// VX_CFG_DXA_COMPACT (XLEN 64): one instruction per 2D unicast copy, from the
+// lowest active lane's registers: rs1 = {meta, LMEM address},
+// rs2 = {coord1, coord0}. FORM 2: the copy only; 3: it also pre-registers its
+// transaction on the barrier (expect_tx 1); 4: it also arrives (count 1).
+#define VX_DXA_ISSUE_2D_C(FORM, desc_slot, barrier_id, smem_addr, coord0, coord1)                                      \
+  do {                                                                                                                 \
+    const size_t __a = ((size_t)vx_dxa_pack_meta((desc_slot), (barrier_id)) << 32) | (uint32_t)(uintptr_t)(smem_addr); \
+    const size_t __c = ((size_t)(coord1) << 32) | (uint32_t)(coord0);                                                  \
+    __asm__ volatile(".insn r %0, %1, %2, x0, %3, %4" ::"i"(VX_DXA_EXT_OPCODE), "i"(FORM), "i"(VX_DXA_FUNCT7),         \
+                     "r"(__a), "r"(__c)                                                                                \
+                     : "memory");                                                                                      \
+  } while (0)
+
 // 3D–5D: rs2 = wgather(coord2, coord3, coord4, 0)
 inline void vx_dxa_issue_3d_wg(uint32_t desc_slot,
                                 uint32_t barrier_id,

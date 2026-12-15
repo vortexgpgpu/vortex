@@ -107,7 +107,7 @@ queue out to `NUM_DXA_UNITS` workers.
 |---|---|
 | [`VX_dxa_pkg.sv`](../../hw/rtl/dxa/VX_dxa_pkg.sv) | Types/params: `dxa_req_data_t`, `dxa_launch_t`, `dxa_desc_t`, `dxa_setup_params_t` (incl. `dest_kmajor`, `per_lane_stride_bytes`, `elem_bytes`). |
 | [`VX_dxa_core.sv`](../../hw/rtl/dxa/VX_dxa_core.sv) | Cluster engine top: `req_arb` (N:1) → `req_queue` (16) → desc-table read → `dispatch` (1:N) → workers → `gmem_arb` + `lmem_arb`. |
-| [`VX_dxa_unit.sv`](../../hw/rtl/dxa/VX_dxa_unit.sv) | Per-core SFU front end: decodes the 4-lane wgather, strips `VX_MEM_LMEM_BASE_ADDR`, builds `dxa_req_data_t`, frees the warp via SFU result. `expect_tx` is software (no HW txbar attach). |
+| [`VX_dxa_unit.sv`](../../hw/rtl/dxa/VX_dxa_unit.sv) | Per-core SFU front end: decodes the 4-lane wgather (or, with `VX_CFG_DXA_COMPACT`, one lane's two registers), strips `VX_MEM_LMEM_BASE_ADDR`, builds `dxa_req_data_t`, frees the warp via SFU result. `expect_tx` is software, except the compact forms 3 and 4, which post it on the warp-control barrier port. |
 | [`VX_dxa_dispatch.sv`](../../hw/rtl/dxa/VX_dxa_dispatch.sv) | `VX_stream_dispatch` routing req+desc to the first worker whose set-up stage is free; with `VX_CFG_DXA_IDLE_FIRST`, to one with no transfer running first. |
 | [`VX_dxa_desc_table.sv`](../../hw/rtl/dxa/VX_dxa_desc_table.sv) | DCR-written descriptor RAM, single read port. |
 | [`VX_dxa_worker.sv`](../../hw/rtl/dxa/VX_dxa_worker.sv) | Structural wiring of the active pipeline + watchdog. |
@@ -188,6 +188,18 @@ is captured into it, and the older of the two loads the drain buffer
 first. Each context keeps its own core, barrier, swizzle and fill metadata
 (`dxa_ctx_meta_t`), and the write's metadata follows the drained line's
 context.
+
+**Compact copy forms** (`VX_CFG_DXA_COMPACT`, XLEN 64): `funct3` 2-4 take a
+2D unicast copy from the lowest active lane, `rs1 = {meta, LMEM address}`,
+`rs2 = {coord1, coord0}` (`VX_DXA_ISSUE_2D_C`), no gather. Forms 3 and 4 also
+post one barrier request (expect_tx 1, form 4 also an arrival) on the
+warp-control barrier port, through a round-robin 2:1 with `VX_wctl_unit` in
+`VX_sfu_block`; the copy leaves the unit only after that request has left, so
+the barrier counts the transaction before the copy can complete it. With
+`VX_CFG_BAR_ARRIVE_TX` an expect_tx with `rs2[30]` set also arrives once on its
+one-arrival barrier (`vx_barrier_arrive_expect_tx`, PTX
+`mbarrier.arrive.expect_tx`), so a stage's producer issues NVIDIA's sequence:
+one arrive.expect_tx and two one-instruction copies.
 
 ---
 

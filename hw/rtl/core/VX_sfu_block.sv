@@ -142,6 +142,43 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .result_in_if   (pe_result_if)
     );
 
+    // The warp-shared port: the warp-control unit's requests, and with
+    // DXA_COMPACT the posted barrier requests of the DXA copy forms 3 and 4,
+    // the two taking turns (round robin); only the former has responses.
+    VX_warp_shared_if wctl_shared_if();
+    VX_warp_shared_if dxa_bar_shared_if();
+    if (`VX_CFG_EXT_DXA_ENABLED && (`VX_CFG_DXA_COMPACT != 0)) begin : g_sh_mux
+        reg  last_dxa_r;
+        wire both    = wctl_shared_if.req_valid && dxa_bar_shared_if.req_valid;
+        wire grant_d = dxa_bar_shared_if.req_valid && (~wctl_shared_if.req_valid || ~last_dxa_r);
+        assign warp_shared_if.req_valid = wctl_shared_if.req_valid || dxa_bar_shared_if.req_valid;
+        assign warp_shared_if.req_data  = grant_d ? dxa_bar_shared_if.req_data : wctl_shared_if.req_data;
+        assign wctl_shared_if.req_ready    = warp_shared_if.req_ready && ~grant_d;
+        assign dxa_bar_shared_if.req_ready = warp_shared_if.req_ready && grant_d;
+        assign wctl_shared_if.rsp_valid    = warp_shared_if.rsp_valid;
+        assign wctl_shared_if.rsp_phase    = warp_shared_if.rsp_phase;
+        assign dxa_bar_shared_if.rsp_valid = 1'b0;
+        assign dxa_bar_shared_if.rsp_phase = 1'b0;
+        always @(posedge clk) begin
+            if (reset) begin
+                last_dxa_r <= 1'b0;
+            end else if (both && warp_shared_if.req_ready) begin
+                last_dxa_r <= grant_d;
+            end
+        end
+    end else begin : g_sh_wctl
+        assign warp_shared_if.req_valid = wctl_shared_if.req_valid;
+        assign warp_shared_if.req_data  = wctl_shared_if.req_data;
+        assign wctl_shared_if.req_ready = warp_shared_if.req_ready;
+        assign wctl_shared_if.rsp_valid = warp_shared_if.rsp_valid;
+        assign wctl_shared_if.rsp_phase = warp_shared_if.rsp_phase;
+        assign dxa_bar_shared_if.req_ready = 1'b0;
+        assign dxa_bar_shared_if.rsp_valid = 1'b0;
+        assign dxa_bar_shared_if.rsp_phase = 1'b0;
+        `UNUSED_VAR (dxa_bar_shared_if.req_valid)
+        `UNUSED_VAR (dxa_bar_shared_if.req_data)
+    end
+
     VX_wctl_unit #(
         .INSTANCE_ID (`SFORMATF(("%s-wctl", INSTANCE_ID))),
         .NUM_LANES   (NUM_LANES)
@@ -149,7 +186,7 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .clk            (clk),
         .reset          (reset),
         .execute_if     (pe_execute_if[PE_IDX_WCTL]),
-        .warp_shared_if (warp_shared_if),
+        .warp_shared_if (wctl_shared_if),
         .warp_ctl_if    (warp_ctl_if),
         .result_if      (pe_result_if[PE_IDX_WCTL])
     );
@@ -272,7 +309,8 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .core_id    (core_id),
         .execute_if (pe_execute_if[PE_IDX_DXA]),
         .result_if  (pe_result_if[PE_IDX_DXA]),
-        .dxa_req_bus_if (dxa_req_bus_if)
+        .dxa_req_bus_if (dxa_req_bus_if),
+        .bar_shared_if  (dxa_bar_shared_if)
     );
 `endif
 

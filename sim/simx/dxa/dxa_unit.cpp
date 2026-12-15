@@ -67,6 +67,24 @@ instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
   // The multicast mask is a 32-bit field of the issue ABI, as meta and the coordinates are.
   constexpr uint32_t kMaskBits = std::min<uint32_t>(VX_CFG_NUM_WARPS, 32);
   uint32_t cta_mask = static_cast<uint32_t>(rs2.at(b + 3).u) & static_cast<uint32_t>((uint64_t(1) << kMaskBits) - 1);
+#if VX_CFG_DXA_COMPACT
+  static_assert(VX_CFG_XLEN == 64, "the compact copy forms need XLEN 64");
+  if (std::get<IntrDxaArgs>(trace->instr_ptr->get_args()).form != 0) {
+    // the first active lane's two registers carry a 2D unicast copy
+    uint32_t t = 0;
+    while (t + 1 < VX_CFG_NUM_THREADS && !trace->tmask.test(t)) {
+      ++t;
+    }
+    const uint64_t a = rs1.at(t).u;
+    const uint64_t c = rs2.at(t).u;
+    smem_addr = a & 0xffffffffull;
+    meta = uint32_t(a >> 32);
+    coords[0] = uint32_t(c);
+    coords[1] = uint32_t(c >> 32);
+    coords[2] = coords[3] = coords[4] = 0;
+    cta_mask = 0;
+  }
+#endif
   static_assert(VX_DCR_DXA_DESC_COUNT == 16, "the 4-bit slot field addresses every descriptor slot");
   // The issuer's cluster rank rides in meta[31:27] (VX_dxa_pkg DXA_MC_RANK_LSB);
   // the barrier payload keeps meta[26:4].

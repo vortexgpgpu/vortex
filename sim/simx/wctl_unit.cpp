@@ -159,7 +159,18 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
       if (is_tx_expect) {
         // Pre-register pending transaction event(s); does not advance arrival count.
         uint32_t tx_count = arg2 & 0x7fffffff;
+#if VX_CFG_BAR_ARRIVE_TX
+        // rs2[30] also arrives once, after the
+        // registration (one-instruction arrive.expect_tx).
+        const bool tx_arrive = (arg2 >> 30) & 0x1;
+        tx_count &= 0x3fffffff;
         bar_req_out_.send({BarReq::ATTACH, bar_id, tx_count, trace->wid, false}, 1);
+        if (tx_arrive) {
+          bar_req_out_.send({BarReq::ARRIVE, bar_id, 1, trace->wid, false}, 1);
+        }
+#else
+        bar_req_out_.send({BarReq::ATTACH, bar_id, tx_count, trace->wid, false}, 1);
+#endif
       } else if (trace->wb || is_sync_bar) {
         bar_req_out_.send({BarReq::ARRIVE, bar_id, arg2, trace->wid, is_sync_bar}, 1);
         if (is_sync_bar) {

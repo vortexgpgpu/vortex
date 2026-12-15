@@ -52,6 +52,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **DXA idle-first placement and transfer contexts (`VX_CFG_DXA_IDLE_FIRST`, `VX_CFG_DXA_CONTEXTS`, on in the h100 profile).**
   A copy goes to an idle worker first; with 2 contexts a worker reads a row-major copy while the previous one drains. *Why:* SimX
   h100 pingpong sgemm, 1 SM: -2.7%, -23.8%. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
+- **DXA compact copies, arrive.expect_tx in one op (`VX_CFG_DXA_COMPACT`, `VX_CFG_BAR_ARRIVE_TX`).** 2D copy from one lane's
+  registers, forms 3/4 also expect_tx/arrive; `vx_barrier_arrive_expect_tx`. *Why:* NVIDIA's stage sequence in 3 instructions,
+  −287 instrs, −0.5% (SimX h100 pingpong, 1 SM). See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
 - **DXA tensor store, shared to global memory (`VX_CFG_EXT_DXA_S2G_ENABLE`, off by default).** `vx_dxa_store_{1..5}d_wg`:
   `cp.async.bulk.tensor` shared::cta to global; rows read via the DXA's LMEM port, written as masked, unswizzled, clipped lines;
   completion is the read (`wait_group.read`). See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
