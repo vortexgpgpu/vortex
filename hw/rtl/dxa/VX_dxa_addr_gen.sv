@@ -256,23 +256,34 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire advance = out_valid && out_ready;
     // two lines at once: the second ends the tensor row when it is its last
     // (one lane: the single-line steps, as built without the feature)
+    // The next addresses of a one- and a two-line step are computed apart
+    // from the accept, which only selects between them.
     wire adv2;
     wire row_end;
-    wire [1:0] line_step;
-    wire [DXA_SMEM_ADDR_W-1:0] smem_rm_step;
+    wire [DXA_SMEM_ADDR_W-1:0] smem_rm_next;
+    wire [GMEM_ADDR_WIDTH-1:0] cl_addr_next;
+    wire [31:0]                lines_left_next;
     if (LANES == 2) begin : g_adv2
         assign adv2         = advance && out_ready2;
         assign row_end      = is_last_line || (adv2 && next_is_last);
-        assign line_step    = adv2 ? 2'd2 : 2'd1;
-        assign smem_rm_step = adv2 ? (DXA_SMEM_ADDR_W'(GMEM_LINE_SIZE) + DXA_SMEM_ADDR_W'(next_vlen))
-                                   : DXA_SMEM_ADDR_W'(cur_valid_length);
+        // a two-line step is a row mate pair: two whole lines
+        wire [DXA_SMEM_ADDR_W-1:0] smem_p1 = smem_byte_addr_r + DXA_SMEM_ADDR_W'(cur_valid_length);
+        wire [DXA_SMEM_ADDR_W-1:0] smem_p2 = smem_byte_addr_r + DXA_SMEM_ADDR_W'(2 * GMEM_LINE_SIZE);
+        wire [GMEM_ADDR_WIDTH-1:0] cl_p1   = cl_addr_r + GMEM_ADDR_WIDTH'(1);
+        wire [GMEM_ADDR_WIDTH-1:0] cl_p2   = cl_addr_r + GMEM_ADDR_WIDTH'(2);
+        wire [31:0]                ll_m1   = lines_left_r - 32'd1;
+        wire [31:0]                ll_m2   = lines_left_r - 32'd2;
+        assign smem_rm_next    = adv2 ? smem_p2 : smem_p1;
+        assign cl_addr_next    = adv2 ? cl_p2 : cl_p1;
+        assign lines_left_next = adv2 ? ll_m2 : ll_m1;
+        `UNUSED_VAR (next_vlen)
     end else begin : g_adv1
-        assign adv2         = 1'b0;
-        assign row_end      = is_last_line;
-        assign line_step    = 2'd1;
-        assign smem_rm_step = DXA_SMEM_ADDR_W'(cur_valid_length);
+        assign adv2            = 1'b0;
+        assign row_end         = is_last_line;
+        assign smem_rm_next    = smem_byte_addr_r + DXA_SMEM_ADDR_W'(cur_valid_length);
+        assign cl_addr_next    = cl_addr_r + 1;
+        assign lines_left_next = lines_left_r - 1;
         `UNUSED_VAR (out_ready2)
-        `UNUSED_VAR (line_step)
         `UNUSED_VAR (next_is_last)
         `UNUSED_VAR (next_vlen)
     end
@@ -396,7 +407,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             if (km_dest_kmajor_r) begin
                 smem_byte_addr_r <= smem_byte_addr_r + DXA_SMEM_ADDR_W'(km_step);
             end else begin
-                smem_byte_addr_r <= smem_byte_addr_r + smem_rm_step;
+                smem_byte_addr_r <= smem_rm_next;
             end
 
             if (row_end && is_last_outer) begin
@@ -446,13 +457,8 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 end
             end else begin
                 // Next CL of the same row.
-                if (LANES == 2) begin
-                    cl_addr_r    <= cl_addr_r + GMEM_ADDR_WIDTH'(line_step);
-                    lines_left_r <= lines_left_r - 32'(line_step);
-                end else begin
-                    cl_addr_r    <= cl_addr_r + 1;
-                    lines_left_r <= lines_left_r - 1;
-                end
+                cl_addr_r    <= cl_addr_next;
+                lines_left_r <= lines_left_next;
                 // Tiled scatter: advance N by the elements drained from this CL.
                 n_base_r     <= n_base_r + 16'(cur_valid_length >> km_esize_r);
             end
