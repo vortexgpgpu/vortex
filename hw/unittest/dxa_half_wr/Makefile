@@ -19,6 +19,7 @@ VL_FLAGS += -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_E
 # single-port banks, row writes in DMA turns; FP=1: the fill port (fill buffers on single-port sub-banks)
 ifeq ($(FP),1)
 VL_FLAGS += -DVX_CFG_LMEM_FILL_PORT_ENABLE
+override PARAMS += -GFILL_PORT=1
 else
 override PARAMS += -GFILL_PORT=0
 endif
