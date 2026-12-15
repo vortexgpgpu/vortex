@@ -49,7 +49,7 @@
 // accepted), at most every other cycle.
 //
 // With WR_HALVES the banks of a DMA row write's high half take their own row
-// address (dma_wr_hi_addr), on the fill port or in a DMA turn alike, so one row
+// address (the request's attr bits from WR_HI_LSB), on the fill port or in a DMA turn alike, so one row
 // write carries two half-row writes to two rows.
 //
 // With wavefronts (WF_ENABLE), a block's request may be two LSU packets that
@@ -98,8 +98,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter FILL_PORT     = 0,
     // Fill port: buffer entries per bank group
     parameter FILL_BUF      = 4,
-    // the high bank half of a DMA row write takes dma_wr_hi_addr
-    parameter WR_HALVES     = 0
+    // the high bank half of a DMA row write takes the row in its attr, from
+    // bit WR_HI_LSB
+    parameter WR_HALVES     = 0,
+    parameter WR_HI_LSB     = 0
 ) (
     input wire clk,
     input wire reset,
@@ -113,9 +115,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     // DMA row writes and row reads
     VX_mem_bus_if.slave dma_wr_if,
-    VX_mem_bus_if.slave dma_rd_if,
-    // WR_HALVES: the row of a row write's high bank half
-    input wire [ADDR_WIDTH-`CLOG2(NUM_BANKS)-1:0] dma_wr_hi_addr
+    VX_mem_bus_if.slave dma_rd_if
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -560,13 +560,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] dma_wr_bank_addr;
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_wr_bank_addr
         if ((WR_HALVES != 0) && (i >= NUM_BANKS / 2)) begin : g_hi
-            assign dma_wr_bank_addr[i] = BANK_ADDR_WIDTH'(dma_wr_hi_addr);
+            // a row read on the port reads one row
+            assign dma_wr_bank_addr[i] = dma_wr_if.req_data.rw ? dma_wr_if.req_data.attr[WR_HI_LSB +: BANK_ADDR_WIDTH]
+                                                               : dma_wr_addr;
         end else begin : g_lo
             assign dma_wr_bank_addr[i] = dma_wr_addr;
         end
-    end
-    if (WR_HALVES == 0) begin : g_no_wr_halves
-        `UNUSED_VAR (dma_wr_hi_addr)
     end
     // fill port: a row write (not a row read) goes to the fill buffers when
     // each bank group it writes has a free entry

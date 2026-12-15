@@ -205,8 +205,7 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     `endif
         .lsu_mem_if (lsu_mem_if),
         .dma_wr_if  (dma_wr_if),
-        .dma_rd_if  (dma_rd_if),
-        .dma_wr_hi_addr ('0)
+        .dma_rd_if  (dma_rd_if)
     );
 
 endmodule

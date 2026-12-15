@@ -146,16 +146,6 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
     `UNUSED_VAR (lmem_dma_rd_if.rsp_data)
 `endif
 
-    // two DXA channels: the row of a row write's high bank half, in its attr;
-    // a row read on the port (a tensor store) reads one row
-    wire [LMEM_DMA_ADDR_WIDTH-1:0] lmem_dma_hi_addr;
-    if (DXA_LMEM_HI_W != 0) begin : g_dma_hi
-        assign lmem_dma_hi_addr = lmem_dma_wr_if.req_data.rw ? lmem_dma_wr_if.req_data.attr[BAR_ADDR_W +: DXA_LMEM_HI_W]
-                                                             : LMEM_DMA_ADDR_WIDTH'(lmem_dma_wr_if.req_data.addr);
-    end else begin : g_dma_no_hi
-        assign lmem_dma_hi_addr = '0;
-    end
-
     // the DXA's tensor stores read rows on its port
 `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     localparam LMEM_DXA_READS = 1;
@@ -180,7 +170,9 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
         .STORE_MERGE   (`VX_CFG_LMEM_STORE_MERGE_ENABLED),
         .FILL_PORT     (`VX_CFG_LMEM_FILL_PORT_ENABLED),
         .FILL_BUF      (`VX_CFG_LMEM_FILL_BUF),
-        .WR_HALVES     (DXA_LMEM_HI_W != 0)
+        // two DXA channels: a row write's attr carries its high half's row
+        .WR_HALVES     (DXA_LMEM_HI_W != 0),
+        .WR_HI_LSB     (BAR_ADDR_W)
     ) lmem_unit (
         .clk           (clk),
         .reset         (reset),
@@ -189,8 +181,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
     `endif
         .lsu_mem_if    (lmem_if),
         .dma_wr_if     (lmem_dma_wr_if),
-        .dma_rd_if     (lmem_dma_rd_if),
-        .dma_wr_hi_addr(lmem_dma_hi_addr)
+        .dma_rd_if     (lmem_dma_rd_if)
     );
 
 `else

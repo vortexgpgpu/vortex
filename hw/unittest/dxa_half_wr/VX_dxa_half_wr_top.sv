@@ -180,9 +180,11 @@ module VX_dxa_half_wr_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     `UNUSED_VAR (lsu_mem_if[0].rsp_valid)
     `UNUSED_VAR (lsu_mem_if[0].rsp_data)
 
+    // the attr carries the high half's row
     VX_mem_bus_if #(
         .DATA_SIZE  (128),
         .TAG_WIDTH  (LMEM_DMA_RD_TAG_W),
+        .ATTR_WIDTH (ROW_W),
         .ADDR_WIDTH (ROW_W)
     ) dma_wr_if();
     VX_mem_bus_if #(
@@ -192,19 +194,19 @@ module VX_dxa_half_wr_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     ) dma_rd_if();
 
     wire use_w = w_valid && ~stall;
+    wire [ROW_W-1:0] hi_addr = use_w ? ((NEG == 1) ? w_addr : w_addr_hi) : raw_row;
     assign dma_wr_if.req_valid       = use_w || raw_valid;
     assign dma_wr_if.req_data.rw     = 1'b1;
     assign dma_wr_if.req_data.addr   = use_w ? w_addr : raw_row;
     assign dma_wr_if.req_data.data   = use_w ? w_data : raw_data;
     assign dma_wr_if.req_data.byteen = use_w ? w_byteen : raw_byteen;
-    assign dma_wr_if.req_data.attr   = '0;
+    assign dma_wr_if.req_data.attr   = hi_addr;
     assign dma_wr_if.req_data.tag    = '0;
     assign dma_wr_if.rsp_ready       = 1'b1;
     `UNUSED_VAR (dma_wr_if.rsp_valid)
     `UNUSED_VAR (dma_wr_if.rsp_data)
     assign w_ready   = ~stall && dma_wr_if.req_ready;
     assign raw_ready = ~use_w && dma_wr_if.req_ready;
-    wire [ROW_W-1:0] hi_addr = use_w ? ((NEG == 1) ? w_addr : w_addr_hi) : raw_row;
 
     assign dma_rd_if.req_valid       = rd_valid;
     assign dma_rd_if.req_data.rw     = 1'b0;
@@ -239,8 +241,7 @@ module VX_dxa_half_wr_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     `endif
         .lsu_mem_if     (lsu_mem_if),
         .dma_wr_if      (dma_wr_if),
-        .dma_rd_if      (dma_rd_if),
-        .dma_wr_hi_addr (hi_addr)
+        .dma_rd_if      (dma_rd_if)
     );
 
     assign wr_fire  = w_valid && w_ready;
