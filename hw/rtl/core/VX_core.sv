@@ -316,6 +316,14 @@ import VX_tcu_pkg::*;
         // Launch prefetch (ICACHE_LAUNCH_PREFETCH): after a flush, the first
         // compute CTA presented to the core reads its startup code ahead of
         // its warps, on this port's flush input.
+        // One read per icache miss fill: the L1 sector where the geometry has
+        // one (VX_CFG_L1_SECTOR_SIZE, #654), else the line, so a sectored
+        // icache gets every sector of the prefetched lines.
+`ifdef VX_CFG_L1_SECTOR_SIZE
+        localparam ICACHE_LPF_FILL_SIZE = `MIN(`VX_CFG_L1_SECTOR_SIZE, ICACHE_LINE_SIZE);
+`else
+        localparam ICACHE_LPF_FILL_SIZE = ICACHE_LINE_SIZE;
+`endif
         kmu_req_t lpf_kmu_req;
         assign lpf_kmu_req = kmu_req_t'(kmu_bus_if.data[$bits(kmu_req_t)-1:0]);
         `UNUSED_VAR (lpf_kmu_req)
@@ -323,6 +331,7 @@ import VX_tcu_pkg::*;
             .INSTANCE_ID (`SFORMATF(("%s-icache-lpf", INSTANCE_ID))),
             .LINES       (`VX_CFG_ICACHE_LAUNCH_PREFETCH),
             .LINE_SIZE   (ICACHE_LINE_SIZE),
+            .FILL_SIZE   (ICACHE_LPF_FILL_SIZE),
             .WORD_SIZE   (ICACHE_L1_WORD_SIZE),
             .TAG_WIDTH   (ICACHE_L1_TAG_WIDTH-1),
             .REQ_OUT_BUF (3)

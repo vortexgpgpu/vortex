@@ -1713,7 +1713,14 @@ private:
   // Launch prefetch (ICACHE_LAUNCH_PREFETCH): the icache reads and the
   // arbiter that puts them on its first port, behind the core's requests.
   static constexpr uint32_t kIcacheLpfLines = VX_CFG_ICACHE_LAUNCH_PREFETCH;
-  LaunchPrefetch icache_lpf_{kIcacheLpfLines, VX_CFG_L1_LINE_SIZE};
+  // one read per icache miss fill: the L1 sector where the geometry has one
+  // (VX_CFG_L1_SECTOR_SIZE), else the line (Mirrors: VX_core ICACHE_LPF_FILL_SIZE)
+#ifdef VX_CFG_L1_SECTOR_SIZE
+  static constexpr uint32_t kIcacheLpfFill = std::min<uint32_t>(VX_CFG_L1_SECTOR_SIZE, VX_CFG_L1_LINE_SIZE);
+#else
+  static constexpr uint32_t kIcacheLpfFill = VX_CFG_L1_LINE_SIZE;
+#endif
+  LaunchPrefetch icache_lpf_{kIcacheLpfLines, VX_CFG_L1_LINE_SIZE, kIcacheLpfFill};
   std::shared_ptr<TxRxArbiter<MemReq, MemRsp>> icache_lpf_arb_;
   SimPortOut<MemReq> icache_lpf_req_{simobject_};
   SimPortIn<MemRsp> icache_lpf_rsp_{simobject_, 2};

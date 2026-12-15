@@ -15,10 +15,13 @@
 
 // The icache port's flush input (VX_dcr_flush) with a launch prefetch: after
 // a flush, the first CTA presented to the core starts a read of LINES lines
-// from its startup PC, within the PC's 4 KB page so it touches only a mapped
-// page. The reads share the flush token's input to the port, whose responses
-// the core side already drops (select bit set), so they fill the cache and its
-// TLB and return nothing to fetch. This is the program prefetch an NVIDIA
+// from the line of its startup PC, within the PC's 4 KB page so it touches only
+// a mapped page. It reads each line as its LINE_SIZE / FILL_SIZE fills, where
+// FILL_SIZE is what one icache miss brings in (the line, or the sector of a
+// sectored cache), so every byte of the LINES lines gets filled. The reads
+// share the flush token's input to the port, whose responses the core side
+// already drops (select bit set), so they fill the cache and its TLB and
+// return nothing to fetch. This is the program prefetch an NVIDIA
 // launch descriptor requests (QMD PROGRAM_PREFETCH_*) and AMD's INST_PREF_SIZE.
 //
 // The flush re-arms the prefetch and drops the reads not yet sent; a launch
@@ -30,6 +33,7 @@ module VX_launch_prefetch import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter LINES       = 1,
     parameter LINE_SIZE   = 64,
+    parameter FILL_SIZE   = LINE_SIZE, // the icache's miss fill: its line, or its sector
     parameter PAGE_SIZE   = 4096,
     parameter WORD_SIZE   = 4,
     parameter TAG_WIDTH   = 1,  // pre-arb (core-side) tag width
@@ -49,37 +53,41 @@ module VX_launch_prefetch import VX_gpu_pkg::*; #(
     input wire [`VX_CFG_MEM_ADDR_WIDTH-1:0] base
 );
     `UNUSED_SPARAM (INSTANCE_ID)
+    // the reads are counted and addressed in fills (one read per fill)
     localparam LINE_W     = `CLOG2(LINE_SIZE);
+    localparam FILL_W     = `CLOG2(FILL_SIZE);
     localparam WORD_W     = `CLOG2(WORD_SIZE);
-    localparam PAGE_LINES = PAGE_SIZE / LINE_SIZE;
-    localparam PAGE_W     = `CLOG2(PAGE_LINES);
-    localparam LADDR_W    = `VX_CFG_MEM_ADDR_WIDTH - LINE_W;
-    localparam CNT_W      = `CLOG2(PAGE_LINES + 1);
-    localparam PEND_W     = `CLOG2(LINES + 1);
+    localparam FILLS      = LINES * (LINE_SIZE / FILL_SIZE);
+    localparam PAGE_FILLS = PAGE_SIZE / FILL_SIZE;
+    localparam PAGE_W     = `CLOG2(PAGE_FILLS);
+    localparam FADDR_W    = `VX_CFG_MEM_ADDR_WIDTH - FILL_W;
+    localparam CNT_W      = `CLOG2(PAGE_FILLS + 1);
+    localparam PEND_W     = `CLOG2(FILLS + 1);
 
-    `STATIC_ASSERT (LINES > 0 && LINES <= PAGE_LINES, ("invalid parameter"))
-    `STATIC_ASSERT (`IS_POW2(PAGE_LINES) && `IS_POW2(LINE_SIZE), ("invalid parameter"))
-    `STATIC_ASSERT (LINE_SIZE >= WORD_SIZE, ("invalid parameter"))
+    `STATIC_ASSERT (LINES > 0 && FILLS <= PAGE_FILLS, ("invalid parameter"))
+    `STATIC_ASSERT (`IS_POW2(PAGE_FILLS) && `IS_POW2(LINE_SIZE) && `IS_POW2(FILL_SIZE), ("invalid parameter"))
+    `STATIC_ASSERT (LINE_SIZE >= FILL_SIZE && FILL_SIZE >= WORD_SIZE, ("invalid parameter"))
 
     VX_mem_bus_if #(
         .DATA_SIZE (WORD_SIZE),
         .TAG_WIDTH (TAG_WIDTH)
     ) flush_bus_if();
 
-    // Prefetch: the lines left to read from the launch address ///////////////
+    // Prefetch: the fills left to read from the launch address's line ////////
 
-    wire [LADDR_W-1:0] base_line = base[`VX_CFG_MEM_ADDR_WIDTH-1:LINE_W];
+    // the first fill of the launch address's line
+    wire [FADDR_W-1:0] base_fill = FADDR_W'(base[`VX_CFG_MEM_ADDR_WIDTH-1:LINE_W]) << (LINE_W - FILL_W);
     `UNUSED_VAR (base[LINE_W-1:0])
-    // the lines from base_line to its page's end
-    wire [CNT_W-1:0] page_left = CNT_W'(PAGE_LINES) - CNT_W'(base_line[PAGE_W-1:0]);
-    wire [CNT_W-1:0] count     = (page_left < CNT_W'(LINES)) ? page_left : CNT_W'(LINES);
+    // the fills from base_fill to its page's end
+    wire [CNT_W-1:0] page_left = CNT_W'(PAGE_FILLS) - CNT_W'(base_fill[PAGE_W-1:0]);
+    wire [CNT_W-1:0] count     = (page_left < CNT_W'(FILLS)) ? page_left : CNT_W'(FILLS);
 
     reg               armed_r;
-    reg [LADDR_W-1:0] line_r;
+    reg [FADDR_W-1:0] fill_r;
     reg [CNT_W-1:0]   left_r;
     reg [PEND_W-1:0]  pending_r;   // reads sent, not yet answered
 
-    wire pf_open = ~dcr_flush_if.req && (pending_r != PEND_W'(LINES));
+    wire pf_open = ~dcr_flush_if.req && (pending_r != PEND_W'(FILLS));
     wire pf_fire = (left_r != '0) && pf_open && flush_bus_if.req_ready;
     wire pf_rsp  = flush_bus_if.rsp_valid && (pending_r != '0);
 
@@ -100,9 +108,9 @@ module VX_launch_prefetch import VX_gpu_pkg::*; #(
 
     always @(posedge clk) begin
         if (~dcr_flush_if.req && trigger && armed_r) begin
-            line_r <= base_line;
+            fill_r <= base_fill;
         end else if (pf_fire) begin
-            line_r <= line_r + LADDR_W'(1);
+            fill_r <= fill_r + FADDR_W'(1);
         end
     end
 
@@ -115,10 +123,10 @@ module VX_launch_prefetch import VX_gpu_pkg::*; #(
     end
 
     wire [`VX_CFG_MEM_ADDR_WIDTH-WORD_W-1:0] pf_addr;
-    if (LINE_W > WORD_W) begin : g_word_addr
-        assign pf_addr = {line_r, (LINE_W - WORD_W)'(0)};
-    end else begin : g_line_addr
-        assign pf_addr = line_r;
+    if (FILL_W > WORD_W) begin : g_word_addr
+        assign pf_addr = {fill_r, (FILL_W - WORD_W)'(0)};
+    end else begin : g_fill_addr
+        assign pf_addr = fill_r;
     end
 
     // Flush token, as VX_dcr_flush ///////////////////////////////////////////
