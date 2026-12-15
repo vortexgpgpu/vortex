@@ -188,6 +188,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A socket with more TEX cores than cores no longer hangs.** Its arbiter granted a request only to a TEX core already
   ready, and a TEX core is ready only after its state store has compared the request; the arbiter now grants into its
   request buffers. Cases: `graphics:gfx_tex-15`, `graphics:gfx_tex-17` (rtlsim).
+- **`vx_display_get_status` reads its ten registers in one queue command.** It queued one command and event per register,
+  so a status poll cost the host ten worker hand-offs; the gem5 display test spent 149 M simulated host instructions on
+  them, past its 120 s budget, and now spends 70 M. Same reads, same order. Case: `integration:gem5`.
 - **The `decode:` traces name the warp.** The decoder printed as `wid` the warp's index within its fetch slice, and the uop
   sequencer its index within its issue slice; both now print the warp id, as dispatch and commit do.
 - **SimX's L1 MMUs are per socket under VM, as in the RTL.** SimX built a dMMU and an iMMU per core, so with `SOCKET_SIZE > 1`

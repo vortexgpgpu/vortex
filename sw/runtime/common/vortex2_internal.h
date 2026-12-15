@@ -893,6 +893,11 @@ public:
                                      vx_display_format_e format,
                                      uint32_t nw, const vx_event_h* w,
                                      vx_event_h* out);
+    // One pass over the display status registers, read in order by a single
+    // command into `values` (see vx_display_get_status).
+    vx_result_t enqueue_display_status(uint32_t *values,
+                                       uint32_t nw, const vx_event_h *w,
+                                       vx_event_h *out);
     vx_result_t enqueue_present  (Buffer* buf, uint64_t offset, uint32_t pitch,
                                   uint32_t flags, const Device::CpWait* wait,
                                   uint32_t nw, const vx_event_h* w,
