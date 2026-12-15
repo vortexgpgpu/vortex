@@ -51,7 +51,8 @@ private:
     // the beats that are in; one that is not is in flight
     uint32_t bvalid = ~0u;
     uint64_t tag = 0;
-    mem_block_t data{};
+    // the line's bytes, which may span several memory blocks
+    std::array<uint8_t, VX_CFG_L1_LINE_SIZE> data{};
   };
 
   bool pend(const Line &l) const { return l.bvalid != beat_mask_; }

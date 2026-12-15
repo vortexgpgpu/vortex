@@ -37,7 +37,7 @@ static const char*    llc_name   = "dcache";
 static const uint32_t llc_size   = VX_CFG_DCACHE_SIZE;
 static const uint32_t llc_ways   = VX_CFG_DCACHE_NUM_WAYS;
 static const uint32_t llc_line   = VX_CFG_L1_LINE_SIZE;
-static const uint32_t llc_sector = VX_CFG_L1_LINE_SIZE;
+static const uint32_t llc_sector = VX_CFG_L1_SECTOR_SIZE;
 static const uint32_t llc_policy = VX_CFG_DCACHE_REPL_POLICY;
 #endif
 

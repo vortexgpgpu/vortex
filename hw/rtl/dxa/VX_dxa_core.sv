@@ -145,7 +145,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam WORKER_GMEM_TAG_WIDTH = SOCKET_MEM_TAG_WIDTH - GMEM_ARB_SEL_BITS;
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (WORKER_GMEM_TAG_WIDTH)
     ) worker_gmem_bus_if[`VX_CFG_NUM_DXA_CORES]();
 
@@ -187,7 +187,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     VX_mem_bus_arb #(
         .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
         .NUM_OUTPUTS (GMEM_OUT_PORTS),
-        .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH   (WORKER_GMEM_TAG_WIDTH),
         .ARBITER     ("R"),
         // Registered whenever its consumer needs a flop to start from: the

@@ -30,7 +30,9 @@
     "VX_CFG_FCVT_PE_RATIO": 4,
     "VX_CFG_FMA64_PE_RATIO": 2,
     "VX_CFG_L1_LINK_LATENCY": 4,
-    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true,
+    "VX_CFG_L1_LINE_SIZE": 128,
+    "VX_CFG_L1_SECTOR_SIZE": 32
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -41,7 +43,10 @@
     "VX_CFG_L2_NUM_BANKS": 16,
     "VX_CFG_CP_LLC_CLIENT": 1,
     "VX_CFG_L2_LINK_LATENCY": 66,
-    "VX_CFG_L2_MSHR_SIZE": 64
+    "VX_CFG_L2_MSHR_SIZE": 64,
+    "VX_CFG_L2_LINE_SIZE": 128,
+    "VX_CFG_L2_SECTOR_SIZE": 64,
+    "VX_CFG_L2_WORD_SIZE": 64
   },
   "platform": {
     "VX_CFG_PLATFORM_MEMORY_NUM_BANKS": 16,
@@ -77,6 +82,8 @@
     "L1_LINK_LATENCY": "4 core cycles each way between a core and its dcache, the L1/texture load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 35-cycle L1 hit latency in 'reference'",
     "L2_LINK_LATENCY": "66 core cycles each way between an SM and the L2, the SM-to-L2 network: calibrated with ci/profile_check.py (after the L1 link) so the SimX pointer chase gives the 198-cycle L2 hit latency in 'reference'",
     "PLATFORM_MEMORY_LATENCY": "83 core cycles of PHY/NoC latency beyond the links, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the 339-cycle global memory latency in 'reference'",
-    "L2_MSHR_SIZE": "64 per bank: Little's law on the L2-miss round trip (DRAM 339 - L2 hit 198 = 141 cycles) x 345 B/cycle (288.4 GB/s / 837 MHz) / (16 banks x 64 B) = 47.5, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the links mostly replace"
+    "L2_MSHR_SIZE": "64 per bank: Little's law on the L2-miss round trip (DRAM 339 - L2 hit 198 = 141 cycles) x 345 B/cycle (288.4 GB/s / 837 MHz) / (16 banks x 64 B) = 47.5, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the links mostly replace",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE": "L1_LINE_SIZE 128, L1_SECTOR_SIZE 32: 128 B L1 lines of four 32 B sectors, filled a sector at a time (CUDA C++ Programming Guide, global memory: 128 B L1 cache lines, 32 B memory transactions; GPGPU-Sim/Accel-Sim tested-cfgs SM3_KEPLER_TITAN: -gpgpu_cache:dl1 S:4:128:32 and dl2 S:32:128:16 (S = sectored, 32 B sectors; N = unsectored)). The icache takes the same line and sector",
+    "L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Cache geometry, as Vortex models it: a cache bank serves one word per clock and a word never spans two sectors (L1 sector <= L2 word <= L2 sector <= the 64 B memory block). L2_WORD_SIZE 64: the bytes an L2 bank (slice) returns per clock, 64 B/clk on A100 (NVIDIA, Hot Chips 32, 2020: 80 slices x 64 B/clk = 5120 B/clk; A100 whitepaper: 5120 B/clk L2 read bandwidth); per-slice width unpublished, A100's assumed. An L1 sector request rides one 64 B beat with byte enables on its slot. L2_LINE_SIZE 128, L2_SECTOR_SIZE 64: the part's L2 line is 128 B; its 32 B sector is unreachable here because the 64 B L2 word may not span two sectors, so the sector is the word, 64 B (Jia et al., arXiv 1804.06826 Table 3.1 and arXiv 1903.07486, measure a 64 B L2 fill granule on Volta and Turing)"
   }
 }

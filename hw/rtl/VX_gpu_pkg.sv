@@ -2295,6 +2295,8 @@ package VX_gpu_pkg;
 
     // Block size in bytes
     localparam ICACHE_LINE_SIZE	    = `VX_CFG_L1_LINE_SIZE;
+    // Sector = mem transaction granule (= line when 1 sector/line)
+    localparam ICACHE_SECTOR_SIZE   = `VX_CFG_L1_SECTOR_SIZE;
 
     // Lines in each fetch slice's L0
 `ifdef VX_CFG_ICACHE_L0_ENABLE
@@ -2340,13 +2342,13 @@ package VX_gpu_pkg;
     localparam ICACHE_L1_TAG_WIDTH  = (ICACHE_L0_TAG_WIDTH + ICACHE_ARB_SEL_BITS);
 
     // Memory request data bits
-    localparam ICACHE_MEM_DATA_WIDTH = (ICACHE_LINE_SIZE * 8);
+    localparam ICACHE_MEM_DATA_WIDTH = (ICACHE_SECTOR_SIZE * 8);
 
     // Memory request tag bits
 `ifdef VX_CFG_ICACHE_ENABLE
     localparam ICACHE_MEM_TAG_WIDTH = cache_cluster_mem_tag_width(`VX_CFG_ICACHE_MSHR_SIZE, ICACHE_NUM_BANKS, 1, `VX_CFG_NUM_ICACHES, UUID_WIDTH);
 `else
-    localparam ICACHE_MEM_TAG_WIDTH = cache_cluster_bypass_mem_tag_width(ICACHE_NUM_REQS, 1, ICACHE_LINE_SIZE, ICACHE_L1_WORD_SIZE, ICACHE_L1_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_ICACHES);
+    localparam ICACHE_MEM_TAG_WIDTH = cache_cluster_bypass_mem_tag_width(ICACHE_NUM_REQS, 1, ICACHE_SECTOR_SIZE, ICACHE_L1_WORD_SIZE, ICACHE_L1_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_ICACHES);
 `endif
 
     ////////////////////////// Dcache Parameters //////////////////////////////
@@ -2430,7 +2432,7 @@ package VX_gpu_pkg;
     localparam TCACHE_WORD_SIZE     = 4;
 `endif
     localparam TCACHE_ADDR_WIDTH    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(TCACHE_WORD_SIZE));
-    localparam TCACHE_LINE_SIZE     = `VX_CFG_L1_LINE_SIZE;
+    localparam TCACHE_LINE_SIZE     = `VX_CFG_L2_WORD_SIZE;
     localparam TCACHE_NUM_REQS      = `VX_CFG_TCACHE_NUM_BANKS;
 
     // Mip levels a pass reads: one. A mip-linear sample runs as two passes of
@@ -2469,7 +2471,7 @@ package VX_gpu_pkg;
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     localparam RCACHE_WORD_SIZE      = 4;
     localparam RCACHE_ADDR_WIDTH     = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(RCACHE_WORD_SIZE));
-    localparam RCACHE_LINE_SIZE      = `VX_CFG_L1_LINE_SIZE;
+    localparam RCACHE_LINE_SIZE      = `VX_CFG_L2_WORD_SIZE;
     localparam RCACHE_NUM_REQS       = `VX_CFG_RCACHE_NUM_BANKS;
 
     // Per-raster-unit primitive-fetch port count: the primitive's scissor
@@ -2509,7 +2511,7 @@ package VX_gpu_pkg;
 `ifdef VX_CFG_EXT_OM_ENABLE
     localparam OCACHE_WORD_SIZE      = 4;
     localparam OCACHE_ADDR_WIDTH     = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(OCACHE_WORD_SIZE));
-    localparam OCACHE_LINE_SIZE      = `VX_CFG_L1_LINE_SIZE;
+    localparam OCACHE_LINE_SIZE      = `VX_CFG_L2_WORD_SIZE;
     localparam OCACHE_NUM_REQS       = `VX_CFG_OCACHE_NUM_BANKS;
 
     // OM cores are beat-serial: the ingress emits one fragment per request and
@@ -2567,9 +2569,9 @@ package VX_gpu_pkg;
 
     // The RTU fetches a whole CW-BVH node (one 64 B cache line) per request,
     // so its cache is line-granular: word size == line size, one port/core.
-    localparam RTCACHE_WORD_SIZE     = `VX_CFG_L1_LINE_SIZE;
+    localparam RTCACHE_WORD_SIZE     = `VX_CFG_L2_WORD_SIZE;
     localparam RTCACHE_ADDR_WIDTH    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(RTCACHE_WORD_SIZE));
-    localparam RTCACHE_LINE_SIZE     = `VX_CFG_L1_LINE_SIZE;
+    localparam RTCACHE_LINE_SIZE     = `VX_CFG_L2_WORD_SIZE;
     localparam RTCACHE_NUM_REQS      = 1;
     // the RTU core tags each node fetch with its context, and each spill-record
     // access with its row and, for a row wider than a line, its part (above them)
@@ -2586,7 +2588,10 @@ package VX_gpu_pkg;
 
     /////////////////////////////// L1 Parameters /////////////////////////////
 
-    localparam L1_MEM_TAG_WIDTH     = `MAX(ICACHE_MEM_TAG_WIDTH, DCACHE_MEM_TAG_WIDTH);
+    // An L1 sector narrower than the L2 word rides it in a slot whose index
+    // the tag carries (VX_mem_bus_widen).
+    localparam L1_MEM_SLOT_BITS     = `CLOG2(`VX_CFG_L2_WORD_SIZE / `VX_CFG_L1_SECTOR_SIZE);
+    localparam L1_MEM_TAG_WIDTH     = `MAX(ICACHE_MEM_TAG_WIDTH, DCACHE_MEM_TAG_WIDTH) + L1_MEM_SLOT_BITS;
 
     // Socket L2-facing arb (mem port 0): icache and dcache arbitrate with the
     // socket-resident units' memory ports (tcache, rtcache, DXA gmem) as peers.
@@ -2619,10 +2624,12 @@ package VX_gpu_pkg;
     /////////////////////////////// L2 Parameters /////////////////////////////
 
     // Word size in bytes
-    localparam L2_WORD_SIZE	        = `VX_CFG_L1_LINE_SIZE;
+    localparam L2_WORD_SIZE         = `VX_CFG_L2_WORD_SIZE;
 
     // Sector = mem transaction granule (= line when 1 sector/line)
     localparam L2_SECTOR_SIZE       = `VX_CFG_L2_SECTOR_SIZE;
+    // A bank serves one word per clock, and a word never spans two sectors.
+    `PACKAGE_ASSERT((`VX_CFG_L1_SECTOR_SIZE <= L2_WORD_SIZE) && (L2_WORD_SIZE <= L2_SECTOR_SIZE))
 
     // Input request size — sockets (TEX/RTU/DXA traffic rides the socket ports)
     localparam L2_SOCKET_REQS       = NUM_SOCKETS * L1_MEM_PORTS;

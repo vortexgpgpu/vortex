@@ -31,7 +31,7 @@
 `include "VX_define.vh"
 
 module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
-    parameter GMEM_LINE_SIZE  = `VX_CFG_L1_LINE_SIZE,
+    parameter GMEM_LINE_SIZE  = `VX_CFG_L2_WORD_SIZE,
     parameter GMEM_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(GMEM_LINE_SIZE),
     localparam CL_OFF_BITS    = `CLOG2(GMEM_LINE_SIZE)
 ) (
