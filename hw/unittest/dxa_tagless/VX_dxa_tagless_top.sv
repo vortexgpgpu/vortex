@@ -28,6 +28,7 @@ module VX_dxa_tagless_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // widths and field positions
     output wire [7:0]                    p_gmem_tag_w,
+    output wire [7:0]                    p_uuid_w,
     output wire [7:0]                    p_gmem_addr_w,
     output wire [7:0]                    p_lmem_addr_w,
     output wire [7:0]                    p_bar_addr_w,
@@ -72,6 +73,7 @@ module VX_dxa_tagless_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     assign p_gmem_tag_w   = 8'(GMEM_TAG_WIDTH);
     assign p_gmem_addr_w  = 8'(GMEM_ADDR_WIDTH);
+    assign p_uuid_w       = 8'(UUID_WIDTH);
     assign p_lmem_addr_w  = 8'(DXA_LMEM_ADDR_W);
     assign p_bar_addr_w   = 8'(BAR_ADDR_W);
     assign p_lmem_hi_w    = 8'(DXA_LMEM_HI_W);

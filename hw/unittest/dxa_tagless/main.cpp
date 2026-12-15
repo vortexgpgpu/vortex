@@ -25,11 +25,23 @@
 //   1: one response's tag has bit 0 flipped; 2: one read is never answered;
 //   3: the reference unswizzles the swizzled copies; 4: one response's tag
 //   has bit 8 flipped (the context field of a TAGLESS tag).
+// With TAGLESS it also checks the read tags and the line count:
+//   - a read's tag value is {context, line index} in log2(CONTEXTS) + 8 bits
+//     (a table copy's: {context, entry < 4}); a dense copy's line n carries
+//     n mod 256, its copy's context, and no context is reused while reads
+//     of an earlier copy on it are in flight; no out-of-bounds line is read;
+//   - the reads in flight never exceed MAX_INFLIGHT, reach it (full) while
+//     the memory holds every response at the start, and end at 0 (empty);
+//   - one copy's responses are held back, so with CONTEXTS > 1 a later copy
+//     completes first (out of order), and with one context none does.
+//   5: the bench's in-flight bound is MAX_INFLIGHT - 1; 6: it expects each
+//   dense line index + 1; 7: it requires completions in issue order.
 
 #include "VVX_dxa_tagless_top.h"
 #include "VX_config.h"
 #include "VX_types.h"
 #include "verilated.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -95,6 +107,10 @@ struct Copy {
   std::map<uint32_t, uint8_t> expect; // LMEM byte -> value
   uint32_t written = 0;
   bool done = false;
+  bool dense = false;                   // whole 64 B lines, line n at smem + 64 n
+  std::map<uint64_t, uint32_t> line_idx; // dense: in-bounds GMEM line -> line index
+  int ctx = -1;                          // the context its reads carry
+  uint32_t out = 0;                      // its reads in flight
 };
 
 constexpr uint32_t kEsz = 4; // fp32 elements
@@ -107,6 +123,19 @@ void build_expect(Copy &c) {
     rows *= c.tile[d];
   }
   const uint32_t row_len = c.tile[0] * kEsz;
+  {
+    uint64_t g0 = c.base + uint64_t(c.coord[0]) * kEsz;
+    uint64_t st = 0;
+    if (c.rank > 1) {
+      g0 += uint64_t(c.coord[1]) * c.stride[0];
+      st |= c.stride[0];
+    }
+    if (c.rank > 2) {
+      g0 += uint64_t(c.coord[2]) * c.stride[1];
+      st |= c.stride[1];
+    }
+    c.dense = (c.layout == 0) && (((g0 | st | row_len | c.smem) & 63) == 0);
+  }
   for (uint32_t r = 0; r < rows; ++r) {
     uint32_t i1 = r % c.tile[1];
     uint32_t i2 = (c.rank > 2) ? (r / c.tile[1]) : 0;
@@ -117,6 +146,11 @@ void build_expect(Copy &c) {
     }
     if (c.rank > 2) {
       g += uint64_t(c.coord[2] + i2) * c.stride[1];
+    }
+    if (c.dense && !oob) {
+      for (uint32_t j = 0; j < row_len / 64; ++j) {
+        c.line_idx[(g + 64 * j) / 64] = r * (row_len / 64) + j;
+      }
     }
     for (uint32_t b = 0; b < row_len; ++b) {
       uint32_t dst;
@@ -207,6 +241,7 @@ int main(int argc, char **argv) {
   dut->reset = 0;
   eval();
   const int tag_w = dut->p_gmem_tag_w;
+  const int val_w = tag_w - dut->p_uuid_w;
   const int addr_w = dut->p_gmem_addr_w;
   const int bar_w = dut->p_bar_addr_w;
   // with two channels the attr carries the row of the write's high half
@@ -281,6 +316,16 @@ int main(int argc, char **argv) {
   std::vector<uint32_t> order;
   std::uniform_int_distribution<int> lat(20, 400);
   std::uniform_int_distribution<int> pct(0, 99);
+  // reads in flight on the bus; the memory holds every response at the start
+  // until the reads stop growing (the count is full)
+  const uint32_t kMax = VX_CFG_DXA_MAX_INFLIGHT - (neg == 5 ? 1 : 0);
+  const uint32_t ctx_bits = (VX_CFG_DXA_CONTEXTS > 1) ? __builtin_ctz(VX_CFG_DXA_CONTEXTS) : 0;
+  const uint32_t kHeldCopy = 8; // its responses come late: a later copy completes first
+  uint32_t n_out = 0, n_out_max = 0, hold_max = 0;
+  bool hold = true;
+  uint64_t last_inc = 0;
+  (void)val_w;
+  (void)ctx_bits;
 
   while (done < copies.size()) {
     if (cycle - last_progress > 200000) {
@@ -309,7 +354,7 @@ int main(int argc, char **argv) {
     setb(dut->gmem_req_ready, 0, ports, rq_ready);
     uint64_t rs_valid = 0;
     for (int p = 0; p < ports; ++p) {
-      if (presenting[p] < 0) {
+      if (presenting[p] < 0 && !hold) {
         std::vector<size_t> ready;
         for (size_t i = 0; i < pend.size(); ++i) {
           if (pend[i].port == uint32_t(p) && pend[i].ready <= cycle) {
@@ -353,6 +398,54 @@ int main(int argc, char **argv) {
         Pending e{uint32_t(p), getb(dut->gmem_req_tag, p * tag_w, tag_w), getb(dut->gmem_req_addr, p * addr_w, addr_w),
                   cycle + uint64_t(lat(rng))};
         ++n_req;
+        ++n_out;
+        last_inc = cycle;
+        n_out_max = std::max(n_out_max, n_out);
+        if (n_out > kMax && errors++ < 10) {
+          std::printf("error: %u reads in flight, above MAX_INFLIGHT %u\n", n_out, kMax);
+        }
+        const uint64_t s = ((e.addr * 64) - 0x100000000ull) >> 28;
+        if (s >= copies.size()) {
+          if (errors++ < 10) {
+            std::printf("error: read of 0x%lx, no copy's\n", (unsigned long)(e.addr * 64));
+          }
+        } else {
+          auto &c = copies[s];
+          ++c.out;
+          if (s == kHeldCopy) {
+            e.ready += 3000;
+          }
+#if VX_CFG_DXA_TAGLESS
+          const uint64_t val = e.tag & ((val_w >= 64) ? ~0ull : ((1ull << val_w) - 1));
+          const int ctx = int((val >> 8) & ((1u << ctx_bits) - 1));
+          if ((val >> (8 + ctx_bits)) != 0 && errors++ < 10) {
+            std::printf("error: copy %u read tag 0x%lx wider than log2(CONTEXTS) + 8 bits\n", c.slot, (unsigned long)val);
+          }
+          if (c.ctx < 0) {
+            c.ctx = ctx;
+            for (auto &o : copies) {
+              if (o.slot != c.slot && o.ctx == ctx && o.out != 0 && errors++ < 10) {
+                std::printf("error: copy %u takes context %d while %u reads of copy %u on it are in flight\n", c.slot, ctx,
+                            o.out, o.slot);
+              }
+            }
+          } else if (c.ctx != ctx && errors++ < 10) {
+            std::printf("error: copy %u read on context %d, its reads carry %d\n", c.slot, ctx, c.ctx);
+          }
+          if (c.dense) {
+            auto it = c.line_idx.find(e.addr);
+            if (it == c.line_idx.end()) {
+              if (errors++ < 10) {
+                std::printf("error: copy %u reads line 0x%lx: out of bounds or not its own\n", c.slot, (unsigned long)e.addr);
+              }
+            } else if ((val & 0xff) != ((it->second + (neg == 6 ? 1 : 0)) & 0xff) && errors++ < 10) {
+              std::printf("error: copy %u line %u tagged index %lu\n", c.slot, it->second, (unsigned long)(val & 0xff));
+            }
+          } else if ((val & 0xff) >= 4 && errors++ < 10) {
+            std::printf("error: copy %u (not dense) tagged entry %lu\n", c.slot, (unsigned long)(val & 0xff));
+          }
+#endif
+        }
         if (!(neg == 2 && n_req == 37)) {
           pend.push_back(e);
         }
@@ -360,6 +453,11 @@ int main(int argc, char **argv) {
       if (presenting[p] > 0 && getb(dut->gmem_rsp_ready, p, 1)) {
         presenting[p] = -1;
         last_progress = cycle;
+        --n_out;
+        const uint64_t rs = ((presented[p].addr * 64) - 0x100000000ull) >> 28;
+        if (rs < copies.size()) {
+          --copies[rs].out;
+        }
       }
     }
     if (dut->lmem_req_valid && dut->lmem_req_ready) {
@@ -414,6 +512,11 @@ int main(int argc, char **argv) {
     if (req_fire) {
       ++next_req;
     }
+    if (hold && n_out > 0 && cycle - last_inc > 300) {
+      hold = false;
+      hold_max = n_out;
+      last_progress = cycle;
+    }
   }
   // a few more cycles: nothing else may be written
   for (int i = 0; i < 1000; ++i) {
@@ -445,6 +548,23 @@ int main(int argc, char **argv) {
     in_order = in_order && (order[i] > order[i - 1]);
   }
   std::printf("completions %s issue order\n", in_order ? "in" : "out of");
+  std::printf("reads in flight: max %u, %u with every response held, %u at the end (MAX_INFLIGHT %u)\n", n_out_max,
+              hold_max, n_out, VX_CFG_DXA_MAX_INFLIGHT);
+#if VX_CFG_DXA_TAGLESS
+  if (hold_max < std::min<uint32_t>(VX_CFG_DXA_MAX_INFLIGHT, 256)) {
+    std::printf("error: the line count never filled (%u reads held)\n", hold_max);
+    ++errors;
+  }
+  if (n_out != 0) {
+    std::printf("error: %u reads still in flight at the end\n", n_out);
+    ++errors;
+  }
+  const bool want_in_order = (VX_CFG_DXA_CONTEXTS == 1) || (neg == 7);
+  if (in_order != want_in_order) {
+    std::printf("error: completions %s issue order with %d contexts\n", in_order ? "in" : "out of", VX_CFG_DXA_CONTEXTS);
+    ++errors;
+  }
+#endif
   dut->final();
   delete dut;
   if (errors) {

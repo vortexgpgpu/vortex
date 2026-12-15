@@ -476,6 +476,27 @@ tests:
     run: "NEG=1 make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2'"
     expect_fail: true
     touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
+  # Negative controls of the tag and count checks on two channels: the bench
+  # bounds the reads in flight at MAX_INFLIGHT - 1 (5), expects each dense line
+  # index + 1 in its tag (6), requires completions in issue order (7).
+  - id: hw-dxa-tagless-ch2-neg5
+    via: script
+    xlen: [64]
+    run: "NEG=5 make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2'"
+    expect_fail: true
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
+  - id: hw-dxa-tagless-ch2-neg6
+    via: script
+    xlen: [64]
+    run: "NEG=6 make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2'"
+    expect_fail: true
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
+  - id: hw-dxa-tagless-ch2-neg7
+    via: script
+    xlen: [64]
+    run: "NEG=7 make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2'"
+    expect_fail: true
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
   # The Foldsim shell's host endpoints (the toolchain's FOLDSIM_SHELL RTL, so
   # one XLEN), each against its reference: the AXI memory endpoint, its folded
   # ports at 4 ports (one endpoint threaded by the Foldsim flow) and the control
