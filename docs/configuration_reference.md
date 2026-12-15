@@ -352,14 +352,14 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 
 | knob | default | description |
 |---|---|---|
-| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | Cluster-level DXA engine count, decoupled from cores/socket size. |
+| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | DXA workers in each socket's DXA engine, decoupled from cores/socket size. |
 | `VX_CFG_DXA_MEM_PORTS` | `min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)` | DXA: memory ports of the cluster's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |
 | `VX_CFG_DXA_IDLE_FIRST` | `0` | DXA: 1 = a copy goes to an idle worker before it is staged behind a busy one; 0 = to the first worker whose set-up stage is free. |
 | `VX_CFG_DXA_CONTEXTS` | `1` | DXA: transfers a worker keeps in flight, 1, 2 or 4; with more than 1 a row-major unicast copy issues its reads while the previous ones' lines drain, and the drain stages two captured lines. |
 | `VX_CFG_EXT_DXA_S2G_ENABLE` | `false` | DXA: builds the tensor store (funct3 1): a worker reads a tile from local memory by rows and writes it to global memory as masked cache-line writes, read completion on the issuer's barrier; requires EXT_DXA_ENABLE. No `_ENABLED` mirror. |
 | `VX_CFG_DXA_MCAST_XSM` | `0` | DXA: 1 = a multicast's receivers are the cores of the issuer's socket (rank r on core issuer + r - q, one CTA per core), at the issuer's LMEM offset and barrier; 0 = CTA slots of the issuer's core. |
-| `VX_CFG_DXA_MAX_INFLIGHT` | `8` | DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2. |
+| `VX_CFG_DXA_MAX_INFLIGHT` | `8` | DXA: global-memory line reads each worker keeps outstanding (with TAGLESS a counter of the lines in flight); a power of two, at least 2. |
 | `VX_CFG_DXA_TAGLESS` | `0` | DXA: 1 = a line read of a dense row-major copy (64-byte aligned rows and LMEM base, whole lines) is tagged {context, line index} and its LMEM destination is recomputed on return from the context's base, so no per-line read table holds it and MAX_INFLIGHT is a counter of the lines in flight; other copies use a 4-entry table. |
 | `VX_CFG_DXA_ISSUE_WIDTH` | `1` | DXA: 64-byte channels per worker, 1 or 2. With 2 (needs TAGLESS, DXA_CONTEXTS > 1 and L1_MEM_PORTS >= 2) a dense line and its 128-byte LMEM row's other half issue in one cycle, back to back on one channel's port, the rows alternating between the channels; channel 1 shares socket memory port 1 behind the dcache bank on it (the dcache first), through a second unit-MMU port under VM; each line is written as a half-row write, two a cycle on disjoint LMEM bank halves (the row write's high half takes its own row): up to 128 bytes a cycle per worker. |
 | `VX_CFG_DXA_COMPACT` | `0` | DXA, XLEN 64: 1 = funct3 2, 3 and 4 of the DXA opcode issue a 2D unicast copy from one lane's two registers, rs1 = {meta, LMEM address} and rs2 = {coord1, coord0}; 3 also adds one transaction to the copy's barrier (expect_tx 1) and 4 also arrives on it once, through the warp-control barrier port; 0 = the 4-lane gather issue only. |

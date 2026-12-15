@@ -559,7 +559,6 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [PERF_CTR_BITS-1:0] perf_lmem_writes_r;
     reg [PERF_CTR_BITS-1:0] perf_gmem_lt_r;
     reg [PERF_CTR_BITS-1:0] perf_noslot_r;
-    reg [PERF_CTR_BITS-1:0] perf_hconf_r;
     always @(posedge clk) begin
         if (reset) begin
             perf_transfers_r   <= '0;
@@ -568,11 +567,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             perf_lmem_writes_r <= '0;
             perf_gmem_lt_r     <= '0;
             perf_noslot_r      <= '0;
-            perf_hconf_r       <= '0;
         end else begin
-            if (half_conflict) begin
-                perf_hconf_r <= perf_hconf_r + PERF_CTR_BITS'(1);
-            end
             if (stall_no_slot) begin
                 perf_noslot_r <= perf_noslot_r + PERF_CTR_BITS'(1);
             end
@@ -600,7 +595,21 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_perf.lmem_writes  = perf_lmem_writes_r;
     assign dxa_perf.gmem_latency = perf_gmem_lt_r;
     assign dxa_perf.noslot_stalls = perf_noslot_r;
-    assign dxa_perf.half_conflicts = perf_hconf_r;
+    // half-row write conflicts: two channels only
+    if (LANES == 2) begin : g_hconf
+        reg [PERF_CTR_BITS-1:0] perf_hconf_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                perf_hconf_r <= '0;
+            end else if (half_conflict) begin
+                perf_hconf_r <= perf_hconf_r + PERF_CTR_BITS'(1);
+            end
+        end
+        assign dxa_perf.half_conflicts = perf_hconf_r;
+    end else begin : g_no_hconf
+        assign dxa_perf.half_conflicts = '0;
+        `UNUSED_VAR (half_conflict)
+    end
 `else
     `UNUSED_VAR (smem_req_dual)
     `UNUSED_VAR (half_conflict)
