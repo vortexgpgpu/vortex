@@ -191,6 +191,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`vx_display_get_status` reads its ten registers in one queue command.** It queued one command and event per register,
   so a status poll cost the host ten worker hand-offs; the gem5 display test spent 149 M simulated host instructions on
   them, past its 120 s budget, and now spends 70 M. Same reads, same order. Case: `integration:gem5`.
+- **SimX no longer drops a grid's last CTA on a multi-core device.** A core stopped stepping in the cycle its last warp
+  retired, with the KMU still holding the low idle ready it reported in that cycle, so the late-bound tail CTA never
+  launched, and the launch ended because nothing asked the KMU. A core now steps until the KMU holds its current idle
+  ready, and a launch ends only once the KMU has handed out its grid. Cases: `graphics:gfx_om-10`,
+  `graphics:gfx_om-occ-cores`, `graphics:gfx_tex-14` (simx).
 - **The `decode:` traces name the warp.** The decoder printed as `wid` the warp's index within its fetch slice, and the uop
   sequencer its index within its issue slice; both now print the warp id, as dispatch and commit do.
 - **SimX's L1 MMUs are per socket under VM, as in the RTL.** SimX built a dMMU and an iMMU per core, so with `SOCKET_SIZE > 1`

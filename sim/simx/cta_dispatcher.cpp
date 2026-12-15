@@ -138,6 +138,18 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
   return count;
 }
 
+bool CtaDispatcher::settled() const {
+  if (this->running() || !retiring_.empty() || cta_done_ || payload_wait_
+   || SimPlatform::instance().cycles() < payload_free_at_) {
+    return false;
+  }
+  // The KMU binds a tail CTA by the idle ready, which the RTL derives from
+  // registers every cycle: a core that stopped stepping while a retirement
+  // write or the TID pipe drain held its last report low would leave the KMU
+  // waiting on that stale low, and the tail CTA would never launch.
+  return this->idle_slot_free() == idle_ready_sent_;
+}
+
 bool CtaDispatcher::idle_slot_free() const {
   for (uint32_t i = 0; i < idle_usable_; ++i) {
     if (slot_rem_warps_[i] == 0) {

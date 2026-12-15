@@ -406,6 +406,11 @@ int ProcessorImpl::run() {
         exitcode |= cluster->get_exitcode();
       }
     }
+    // CTAs the KMU has not handed out keep the launch open, even when every
+    // core is idle.
+    if (kmu_->running()) {
+      any_running = true;
+    }
 #ifdef VX_CFG_VM_ENABLE
     // A walk in flight holds no channel packet while it waits on memory,
     // so quiescence must ask the device walker directly.
