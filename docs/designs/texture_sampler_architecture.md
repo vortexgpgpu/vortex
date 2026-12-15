@@ -190,8 +190,10 @@ only, and out-of-order completion needs no reorder buffer.
 [`VX_tex_bus_arb`](../../hw/rtl/tex/VX_tex_bus_arb.sv) routes the
 `SOCKET_SIZE` cores' requests round-robin onto the `NUM_TEX_CORES` sampler
 pipelines, with registered request and response paths when the two counts
-differ. There is no ordering contract between requests: a sample has no side
-effect.
+differ. With more pipelines than cores, the arbiter grants into its request
+buffers, not across them: a pipeline is ready only once its state store has
+compared the head (③), so its ready waits on its valid. There is no ordering
+contract between requests: a sample has no side effect.
 
 ### 3.3 ③ Select state · replay
 

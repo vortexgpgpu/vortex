@@ -57,23 +57,60 @@ module VX_tex_bus_arb import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         assign bus_in_if[i].req_ready = req_ready_in[i];
     end
 
+    // A TEX core takes a request only once its D stage has resolved the head's
+    // row, which takes the head's valid first (VX_tex_desc's compare): its
+    // ready waits on its valid. A one-to-many arbiter grants only an output
+    // whose ready is high, so it grants into its output buffers, never across
+    // them to the cores: an empty buffer is always ready (gfx_tex-15, -17:
+    // one core per socket, two and four TEX cores).
+    localparam FAN_OUT = (NUM_INPUTS < NUM_OUTPUTS);
+    `STATIC_ASSERT (!FAN_OUT || (OUT_BUF_REQ != 0), ("a one-to-many TEX arbiter needs request buffers"))
+
+    wire [NUM_OUTPUTS-1:0]                req_valid_arb;
+    wire [NUM_OUTPUTS-1:0][REQ_DATAW-1:0] req_data_arb;
+    wire [NUM_OUTPUTS-1:0]                req_ready_arb;
+
     VX_stream_arb #(
         .NUM_INPUTS  (NUM_INPUTS),
         .NUM_OUTPUTS (NUM_OUTPUTS),
         .DATAW       (REQ_DATAW),
         .ARBITER     (ARBITER),
-        .OUT_BUF     (OUT_BUF_REQ)
+        .OUT_BUF     (FAN_OUT ? 0 : OUT_BUF_REQ)
     ) req_arb (
         .clk       (clk),
         .reset     (reset),
         .valid_in  (req_valid_in),
         .ready_in  (req_ready_in),
         .data_in   (req_data_in),
-        .data_out  (req_data_out),
+        .data_out  (req_data_arb),
         .sel_out   (req_sel_out),
-        .valid_out (req_valid_out),
-        .ready_out (req_ready_out)
+        .valid_out (req_valid_arb),
+        .ready_out (req_ready_arb)
     );
+
+    if (FAN_OUT) begin : g_req_out_buf
+        for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_buf
+            VX_elastic_buffer #(
+                .DATAW   (REQ_DATAW),
+                .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF_REQ)),
+                .OUT_REG (`TO_OUT_BUF_REG(OUT_BUF_REQ)),
+                .LUTRAM  (`TO_OUT_BUF_LUTRAM(OUT_BUF_REQ))
+            ) out_buf (
+                .clk       (clk),
+                .reset     (reset),
+                .valid_in  (req_valid_arb[o]),
+                .ready_in  (req_ready_arb[o]),
+                .data_in   (req_data_arb[o]),
+                .data_out  (req_data_out[o]),
+                .valid_out (req_valid_out[o]),
+                .ready_out (req_ready_out[o])
+            );
+        end
+    end else begin : g_req_no_buf
+        assign req_valid_out = req_valid_arb;
+        assign req_data_out  = req_data_arb;
+        assign req_ready_arb = req_ready_out;
+    end
 
     for (genvar i = 0; i < NUM_OUTPUTS; ++i) begin : g_bus_out_if
         wire [TAG_WIDTH-1:0] req_tag_out;
