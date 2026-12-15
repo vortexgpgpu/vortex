@@ -303,10 +303,37 @@ public:
   #endif
     bind_mem_port(0, sock_arb->ReqOut.at(0), sock_arb->RspIn.at(0));
 
-    // Remaining ports: extra dcache banks straight through.
+    // Remaining ports: extra dcache banks straight through. With
+    // DXA_ISSUE_WIDTH > 1, DXA lane l shares port l with dcache bank l,
+    // behind it in priority as on port 0.
     for (uint32_t i = 1; i < VX_CFG_L1_MEM_PORTS; ++i) {
+#ifdef VX_CFG_EXT_DXA_ENABLE
+      if (i < UMMU_DXA_LANES) {
+        snprintf(sname, 100, "%s-mem_arb%u", name.c_str(), i);
+        auto lane_arb = MemArbiter::Create(sname, ArbiterType::Priority, 2, 1);
+        dcaches_->mem_req_out.at(i)->bind(&lane_arb->ReqIn.at(0));
+        lane_arb->RspOut.at(0).bind(dcaches_->mem_rsp_in.at(i));
+        auto bind_lane = [&](SimPortOut<MemReq> &req_src, SimPortIn<MemRsp> &rsp_dst) {
+#ifdef SIMX_SOCKET_UNIT_MMU
+          req_src.bind(&unit_mmu_->ReqIn.at(UMMU_DXA_IDX + i));
+          unit_mmu_->RspOut.at(UMMU_DXA_IDX + i).bind(&rsp_dst);
+          unit_mmu_->ReqOut.at(UMMU_DXA_IDX + i).bind(&lane_arb->ReqIn.at(1));
+          lane_arb->RspOut.at(1).bind(&unit_mmu_->RspIn.at(UMMU_DXA_IDX + i));
+#else
+          req_src.bind(&lane_arb->ReqIn.at(1));
+          lane_arb->RspOut.at(1).bind(&rsp_dst);
+#endif
+        };
+        bind_lane(*dxa_core_->gmem_req_out.at(i), *dxa_core_->gmem_rsp_in.at(i));
+        bind_mem_port(i, lane_arb->ReqOut.at(0), lane_arb->RspIn.at(0));
+        continue;
+      }
+#endif
       bind_mem_port(i, *dcaches_->mem_req_out.at(i), *dcaches_->mem_rsp_in.at(i));
     }
+#ifdef VX_CFG_EXT_DXA_ENABLE
+    static_assert(UMMU_DXA_LANES <= VX_CFG_L1_MEM_PORTS, "a DXA lane per socket memory port");
+#endif
 #else
     // connect l1 caches to outgoing memory interfaces
     for (uint32_t i = 0; i < VX_CFG_L1_MEM_PORTS; ++i) {

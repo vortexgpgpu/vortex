@@ -31,7 +31,8 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     VX_dxa_worker_req_if.slave req_if,
     // a transfer is running
     output wire active,
-    VX_mem_bus_if.master gmem_bus_if,
+    // one global-memory port per issue lane
+    VX_mem_bus_if.master gmem_bus_if [DXA_LANES],
     VX_mem_bus_if.master smem_bus_if
 );
     `UNUSED_SPARAM (INSTANCE_ID)
@@ -45,12 +46,22 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam SMEM_ADDR_WIDTH = DXA_LMEM_ADDR_W;
 
     localparam MAX_OUTSTANDING = `VX_CFG_DXA_MAX_INFLIGHT;
-    localparam TAG_W = `CLOG2(MAX_OUTSTANDING);
+    // TAGLESS: dense copies' lines take no table entry
+    localparam TAGLESS   = `VX_CFG_DXA_TAGLESS;
+    localparam LANES     = DXA_LANES;
+    // read-table entries; MAX_OUTSTANDING counts the lines in flight
+    localparam NUM_TAGS  = TAGLESS ? DXA_TL_TABLE : MAX_OUTSTANDING;
+    localparam TAG_W = `CLOG2(NUM_TAGS);
     localparam SEQ_W = `CLOG2(MAX_OUTSTANDING + 1);
     localparam CTXS  = `VX_CFG_DXA_CONTEXTS;
     localparam CTX_W = `LOG2UP(CTXS);
     // the outstanding-request queue and its tags need a power of two of at least 2
     `STATIC_ASSERT (`IS_POW2(MAX_OUTSTANDING) && (MAX_OUTSTANDING >= 2), ("invalid parameter"))
+    `STATIC_ASSERT ((TAGLESS == 0) || (TAGLESS == 1), ("invalid parameter"))
+    `STATIC_ASSERT ((LANES == 1) || (TAGLESS && (CTXS > 1)),
+                    ("DXA_ISSUE_WIDTH 2 needs DXA_TAGLESS and DXA_CONTEXTS > 1"))
+    `STATIC_ASSERT ((LANES == 1) || (DXA_LMEM_WORD_SIZE == 2 * `VX_CFG_L1_LINE_SIZE),
+                    ("DXA_ISSUE_WIDTH 2 needs two cache lines to an LMEM row"))
 
     // ════════════════════════════════════════════════════════════════════
     // Inter-module wires
@@ -83,6 +94,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [GMEM_OFF_BITS:0]      ag_valid_length;
     wire                        ag_oob;
     wire                        ag_last;
+    wire                        ag_dense;
 `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     wire                        ag_line_end;
     wire                        ag_row_cl_last;
@@ -100,36 +112,47 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [15:0]                 ag_k_row;
     wire [15:0]                 ag_n_base;
     wire [DXA_SMEM_ADDR_W-1:0]  ag_smem_base;
+    wire                        ag_mate_next;
+    wire                        ag_ready2;
+    wire [GMEM_ADDR_WIDTH-1:0]  ag1_cl_addr;
+    wire                        ag1_last;
 
-    // gmem_req → smem_wr (direct-drain channel).
-    wire                        sw_valid;
-    wire                        sw_ready;
-    wire [TAG_W-1:0]            sw_tag;
-    wire [GMEM_DATAW-1:0]       sw_data;
-    wire [DXA_SMEM_ADDR_W-1:0]  sw_smem_byte_addr;
-    wire [GMEM_OFF_BITS-1:0]    sw_byte_offset;
-    wire [GMEM_OFF_BITS:0]      sw_valid_length;
-    wire                        sw_oob;
-    wire                        sw_last;
-    wire [15:0]                 sw_k_row;
-    wire [15:0]                 sw_n_base;
+    // gmem_req → smem_wr (direct-drain channel, one per lane).
+    wire [LANES-1:0]            sw_valid;
+    wire [LANES-1:0]            sw_ready;
+    wire [LANES-1:0][TAG_W-1:0] sw_tag;
+    wire [LANES-1:0][GMEM_DATAW-1:0] sw_data;
+    wire [LANES-1:0][DXA_SMEM_ADDR_W-1:0] sw_smem_byte_addr;
+    wire [LANES-1:0][GMEM_OFF_BITS-1:0] sw_byte_offset;
+    wire [LANES-1:0][GMEM_OFF_BITS:0] sw_valid_length;
+    wire [LANES-1:0]            sw_oob;
+    wire [LANES-1:0]            sw_last;
+    wire [LANES-1:0][15:0]      sw_k_row;
+    wire [LANES-1:0][15:0]      sw_n_base;
+    wire [LANES-1:0][CTX_W-1:0] sw_ctx;
     wire [SEQ_W-1:0]            sw_outstanding;
-    wire [CTX_W-1:0]            sw_ctx;
     wire [CTXS-1:0]             ctx_last;
+    wire [CTXS-1:0]             ctx_last2;
 
     // smem_wr → gmem_req (release)
     wire                        sw_release_en;
     wire [TAG_W-1:0]            sw_release_tag;
     wire [CTX_W-1:0]            sw_release_ctx;
+    wire                        sw_release2_en;
+    wire [TAG_W-1:0]            sw_release2_tag;
+    wire [CTX_W-1:0]            sw_release2_ctx;
 
     // smem_wr → setup (completion)
     wire                        transfer_done;
     wire [CTX_W-1:0]            done_ctx;
     wire [31:0]                 wr_done_count;
     wire                        smem_req_fire;
+    wire                        smem_req_dual;
+    wire                        half_conflict;
 
     // gmem_req → watchdog
     wire                        gmem_req_fire;
+    wire                        gmem_req_fire1;
     wire                        stall_no_slot;
 
 `ifdef PERF_ENABLE
@@ -180,7 +203,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     VX_dxa_addr_gen #(
         .GMEM_LINE_SIZE  (GMEM_BYTES),
-        .GMEM_ADDR_WIDTH (GMEM_ADDR_WIDTH)
+        .GMEM_ADDR_WIDTH (GMEM_ADDR_WIDTH),
+        .LANES           (LANES),
+        .TAGLESS         (TAGLESS)
     ) addr_gen (
         .clk                  (clk),
         .reset                (reset),
@@ -194,6 +219,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .out_valid_length     (ag_valid_length),
         .out_oob              (ag_oob),
         .out_last             (ag_last),
+        .out_dense            (ag_dense),
+        .out_mate_next        (ag_mate_next),
+        .out_ready2           (ag_ready2),
+        .out1_cl_addr         (ag1_cl_addr),
+        .out1_last            (ag1_last),
     `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
         .out_line_end         (ag_line_end),
         .out_row_cl_last      (ag_row_cl_last),
@@ -222,7 +252,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     VX_mem_bus_if #(
         .DATA_SIZE (GMEM_BYTES),
         .TAG_WIDTH (GMEM_TAG_WIDTH)
-    ) ld_gmem_bus_if();
+    ) ld_gmem_bus_if[LANES]();
 
     VX_mem_bus_if #(
         .DATA_SIZE  (SMEM_BYTES),
@@ -280,7 +310,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .lmem_rsp_valid  (smem_bus_if.rsp_valid),
         .lmem_rsp_data   (smem_bus_if.rsp_data.data),
         .gmem_req_valid  (st_gmem_req_valid),
-        .gmem_req_ready  (gmem_bus_if.req_ready),
+        .gmem_req_ready  (gmem_bus_if[0].req_ready),
         .gmem_req_addr   (st_gmem_req_addr),
         .gmem_req_data   (st_gmem_req_data),
         .gmem_req_byteen (st_gmem_req_byteen),
@@ -288,22 +318,32 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     );
     `UNUSED_VAR (smem_bus_if.rsp_data.tag)
 
-    // GMEM: the load path's reads, or the store's line writes (no response)
-    assign gmem_bus_if.req_valid = active_is_s2g ? st_gmem_req_valid : ld_gmem_bus_if.req_valid;
-    assign gmem_bus_if.req_data.rw     = active_is_s2g || ld_gmem_bus_if.req_data.rw;
-    assign gmem_bus_if.req_data.addr   = active_is_s2g ? st_gmem_req_addr : ld_gmem_bus_if.req_data.addr;
-    assign gmem_bus_if.req_data.data   = active_is_s2g ? st_gmem_req_data : ld_gmem_bus_if.req_data.data;
-    assign gmem_bus_if.req_data.byteen = active_is_s2g ? st_gmem_req_byteen : ld_gmem_bus_if.req_data.byteen;
-    assign gmem_bus_if.req_data.attr   = active_is_s2g ? '0 : ld_gmem_bus_if.req_data.attr;
-    assign gmem_bus_if.req_data.tag    = active_is_s2g ? '0 : ld_gmem_bus_if.req_data.tag;
+    // GMEM: the load path's reads, or the store's line writes (no response),
+    // on lane 0; a second lane carries only reads
+    assign gmem_bus_if[0].req_valid = active_is_s2g ? st_gmem_req_valid : ld_gmem_bus_if[0].req_valid;
+    assign gmem_bus_if[0].req_data.rw     = active_is_s2g || ld_gmem_bus_if[0].req_data.rw;
+    assign gmem_bus_if[0].req_data.addr   = active_is_s2g ? st_gmem_req_addr : ld_gmem_bus_if[0].req_data.addr;
+    assign gmem_bus_if[0].req_data.data   = active_is_s2g ? st_gmem_req_data : ld_gmem_bus_if[0].req_data.data;
+    assign gmem_bus_if[0].req_data.byteen = active_is_s2g ? st_gmem_req_byteen : ld_gmem_bus_if[0].req_data.byteen;
+    assign gmem_bus_if[0].req_data.attr   = active_is_s2g ? '0 : ld_gmem_bus_if[0].req_data.attr;
+    assign gmem_bus_if[0].req_data.tag    = active_is_s2g ? '0 : ld_gmem_bus_if[0].req_data.tag;
     // A store is promoted only once both contexts are free, so the load
     // path is idle while it runs: its readies need no gating.
-    `RUNTIME_ASSERT(~active_is_s2g || ~(ld_gmem_bus_if.req_valid || ld_smem_bus_if.req_valid),
+    `RUNTIME_ASSERT(~active_is_s2g || ~(ld_gmem_bus_if[0].req_valid || ld_smem_bus_if.req_valid),
                     ("%t: *** %s load path request during a tensor store", $time, INSTANCE_ID))
-    assign ld_gmem_bus_if.req_ready = gmem_bus_if.req_ready;
-    assign ld_gmem_bus_if.rsp_valid = gmem_bus_if.rsp_valid;
-    assign ld_gmem_bus_if.rsp_data  = gmem_bus_if.rsp_data;
-    assign gmem_bus_if.rsp_ready    = ld_gmem_bus_if.rsp_ready;
+    for (genvar l = 0; l < LANES; ++l) begin : g_ld_lane
+        if (l != 0) begin : g_pass
+            VX_mem_bus_connect ld_lane_connect (
+                .bus_in_if  (ld_gmem_bus_if[l]),
+                .bus_out_if (gmem_bus_if[l])
+            );
+        end else begin : g_l0
+            assign ld_gmem_bus_if[l].req_ready = gmem_bus_if[l].req_ready;
+            assign ld_gmem_bus_if[l].rsp_valid = gmem_bus_if[l].rsp_valid;
+            assign ld_gmem_bus_if[l].rsp_data  = gmem_bus_if[l].rsp_data;
+            assign gmem_bus_if[l].rsp_ready    = ld_gmem_bus_if[l].rsp_ready;
+        end
+    end
 
     // LMEM: the load path's row writes, or the store's row reads
     localparam ST_ENGINE_VALUE_W = DXA_LMEM_ENGINE_TAG_W - UUID_WIDTH;
@@ -324,7 +364,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign smem_bus_if.rsp_ready    = 1'b1;
     `UNUSED_VAR (ld_smem_bus_if.rsp_ready)
 
-    assign gmem_req_fire = ld_gmem_req_fire || (st_gmem_req_valid && gmem_bus_if.req_ready && active_is_s2g);
+    assign gmem_req_fire = ld_gmem_req_fire || (st_gmem_req_valid && gmem_bus_if[0].req_ready && active_is_s2g);
     assign smem_req_fire = ld_smem_req_fire || (st_lmem_req_valid && st_lmem_req_ready);
 `endif
 
@@ -340,7 +380,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .GMEM_TAG_WIDTH  (GMEM_TAG_WIDTH),
         .CL_OFF_BITS     (GMEM_OFF_BITS),
         .SMEM_ADDR_W     (DXA_SMEM_ADDR_W),
-        .CTXS            (CTXS)
+        .CTXS            (CTXS),
+        .LANES           (LANES),
+        .TAGLESS         (TAGLESS)
     ) gmem_req (
         .clk                (clk),
         .reset              (reset),
@@ -364,9 +406,14 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .ag_valid_length    (ag_valid_length),
         .ag_oob             (ag_oob),
         .ag_last            (ag_last),
+        .ag_dense           (ag_dense),
         .ag_k_row           (ag_k_row),
         .ag_n_base          (ag_n_base),
         .ag_ctx             (agu_ctx),
+        .ag_mate_next       (ag_mate_next),
+        .ag_ready2          (ag_ready2),
+        .ag1_cl_addr        (ag1_cl_addr),
+        .ag1_last           (ag1_last),
     `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
         .gmem_bus_if        (ld_gmem_bus_if),
     `else
@@ -386,14 +433,19 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .sw_outstanding     (sw_outstanding),
         .sw_ctx             (sw_ctx),
         .ctx_last           (ctx_last),
+        .ctx_last2          (ctx_last2),
         .release_en         (sw_release_en),
         .release_tag        (sw_release_tag),
         .release_ctx        (sw_release_ctx),
+        .release2_en        (sw_release2_en),
+        .release2_tag       (sw_release2_tag),
+        .release2_ctx       (sw_release2_ctx),
     `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
         .gmem_req_fire      (ld_gmem_req_fire),
     `else
         .gmem_req_fire      (gmem_req_fire),
     `endif
+        .gmem_req_fire1     (gmem_req_fire1),
         .stall_no_slot      (stall_no_slot)
     );
 
@@ -405,11 +457,13 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     VX_dxa_smem_wr #(
         .MAX_OUTSTANDING (MAX_OUTSTANDING),
+        .NUM_TAGS        (NUM_TAGS),
         .CL_SIZE         (GMEM_BYTES),
         .SMEM_WORD_SIZE  (SMEM_BYTES),
         .SMEM_ADDR_WIDTH (SMEM_ADDR_WIDTH),
         .GMEM_DATAW      (GMEM_DATAW),
-        .CTXS            (CTXS)
+        .CTXS            (CTXS),
+        .LANES           (LANES)
     ) smem_wr (
         .clk                   (clk),
         .reset                 (reset),
@@ -423,24 +477,30 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .active_uuid           (active_uuid),
         .active_bar_addr       (active_bar_addr),
         .active_notify_smem_done (active_notify_smem_done),
-        .sw_valid              (sw_valid),
-        .sw_ready              (sw_ready),
-        .sw_tag                (sw_tag),
-        .sw_data               (sw_data),
-        .sw_smem_byte_addr     (sw_smem_byte_addr),
-        .sw_byte_offset        (sw_byte_offset),
-        .sw_valid_length       (sw_valid_length),
-        .sw_oob                (sw_oob),
-        .sw_last               (sw_last),
-        .sw_k_row              (sw_k_row),
-        .sw_n_base             (sw_n_base),
+        .sw_valid_i            (sw_valid),
+        .sw_ready_i            (sw_ready),
+        .sw_tag_i              (sw_tag),
+        .sw_data_i             (sw_data),
+        .sw_smem_byte_addr_i   (sw_smem_byte_addr),
+        .sw_byte_offset_i      (sw_byte_offset),
+        .sw_valid_length_i     (sw_valid_length),
+        .sw_oob_i              (sw_oob),
+        .sw_last_i             (sw_last),
+        .sw_k_row_i            (sw_k_row),
+        .sw_n_base_i           (sw_n_base),
+        .sw_ctx_i              (sw_ctx),
         .sw_outstanding        (sw_outstanding),
-        .sw_ctx                (sw_ctx),
         .ctx_last              (ctx_last),
+        .ctx_last2             (ctx_last2),
         .ctx_meta              (ctx_meta),
         .release_en            (sw_release_en),
         .release_tag           (sw_release_tag),
         .release_ctx           (sw_release_ctx),
+        .release2_en           (sw_release2_en),
+        .release2_tag          (sw_release2_tag),
+        .release2_ctx          (sw_release2_ctx),
+        .smem_req_dual         (smem_req_dual),
+        .half_conflict         (half_conflict),
     `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
         .smem_bus_if           (ld_smem_bus_if),
         .transfer_done         (ld_transfer_done),
@@ -481,7 +541,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .reset            (reset),
         .transfer_active  (transfer_active),
         .gmem_req_fire    (gmem_req_fire),
-        .gmem_rsp_valid   (sw_valid && sw_ready),  // any CL delivered to smem_wr
+        .gmem_rsp_valid   (|(sw_valid & sw_ready)),  // any CL delivered to smem_wr
         .smem_req_fire    (smem_req_fire),
         .active_core_id   (active_core_id),
         .active_wid       (active_wid),
@@ -499,6 +559,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [PERF_CTR_BITS-1:0] perf_lmem_writes_r;
     reg [PERF_CTR_BITS-1:0] perf_gmem_lt_r;
     reg [PERF_CTR_BITS-1:0] perf_noslot_r;
+    reg [PERF_CTR_BITS-1:0] perf_hconf_r;
     always @(posedge clk) begin
         if (reset) begin
             perf_transfers_r   <= '0;
@@ -507,7 +568,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             perf_lmem_writes_r <= '0;
             perf_gmem_lt_r     <= '0;
             perf_noslot_r      <= '0;
+            perf_hconf_r       <= '0;
         end else begin
+            if (half_conflict) begin
+                perf_hconf_r <= perf_hconf_r + PERF_CTR_BITS'(1);
+            end
             if (stall_no_slot) begin
                 perf_noslot_r <= perf_noslot_r + PERF_CTR_BITS'(1);
             end
@@ -522,8 +587,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 // Overlapping transfers: count each event as it happens, and
                 // the latency as the transfers in flight each cycle.
                 perf_transfers_r   <= perf_transfers_r + PERF_CTR_BITS'(transfer_done);
-                perf_gmem_reads_r  <= perf_gmem_reads_r + PERF_CTR_BITS'(gmem_req_fire);
-                perf_lmem_writes_r <= perf_lmem_writes_r + PERF_CTR_BITS'(smem_req_fire);
+                perf_gmem_reads_r  <= perf_gmem_reads_r + PERF_CTR_BITS'(gmem_req_fire) + PERF_CTR_BITS'(gmem_req_fire1);
+                // a write of two half rows counts two
+                perf_lmem_writes_r <= perf_lmem_writes_r + PERF_CTR_BITS'(smem_req_fire) + PERF_CTR_BITS'(smem_req_dual);
                 perf_gmem_lt_r     <= perf_gmem_lt_r + PERF_CTR_BITS'($countones(ctx_active));
             end
         end
@@ -534,9 +600,13 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_perf.lmem_writes  = perf_lmem_writes_r;
     assign dxa_perf.gmem_latency = perf_gmem_lt_r;
     assign dxa_perf.noslot_stalls = perf_noslot_r;
+    assign dxa_perf.half_conflicts = perf_hconf_r;
 `else
+    `UNUSED_VAR (smem_req_dual)
+    `UNUSED_VAR (half_conflict)
     `UNUSED_VAR (stall_no_slot)
     `UNUSED_VAR (ctx_active)
+    `UNUSED_VAR (gmem_req_fire1)
 `endif
 `ifndef DBG_TRACE_DXA
     `UNUSED_VAR (wr_done_count)
@@ -555,9 +625,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 if (gmem_req_fire) begin
                     `TRACE(2, ("%t: %s gmem-req-fire\n", $time, INSTANCE_ID))
                 end
-                if (sw_valid && sw_ready) begin
+                if (sw_valid[0] && sw_ready[0]) begin
                     `TRACE(2, ("%t: %s sw-deliver: tag=%0d, oob=%0d, last=%0d\n",
-                        $time, INSTANCE_ID, sw_tag, sw_oob, sw_last))
+                        $time, INSTANCE_ID, sw_tag[0], sw_oob[0], sw_last[0]))
                 end
                 if (smem_req_fire) begin
                     `TRACE(2, ("%t: %s smem-wr-fire: count=%0d\n",

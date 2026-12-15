@@ -148,7 +148,8 @@ module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire rd_fire = lmem_req_valid && lmem_req_ready;
 
     assign lmem_req_addr = DXA_LMEM_ADDR_W'(ag_smem_byte_addr >> ROW_OFF);
-    assign lmem_req_attr = {notify && ag_last, bar_addr};
+    assign lmem_req_attr[DXA_LMEM_ATTR_W-1]   = notify && ag_last;
+    assign lmem_req_attr[DXA_LMEM_ATTR_W-2:0] = (DXA_LMEM_ATTR_W-1)'(bar_addr);
 
     s2g_line_t lq_in, lq_out;
     assign lq_in.cl_addr  = ag_cl_addr;

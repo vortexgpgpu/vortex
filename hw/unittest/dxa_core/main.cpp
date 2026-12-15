@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
     dut->dcr_req_rw     = 0;
     dut->dxa_req_valid  = 0;
     auto all_ready = [](uint32_t ports) { return (ports >= 32) ? ~0u : ((1u << ports) - 1); };
-    dut->gmem_req_ready = all_ready(VX_CFG_NUM_DXA_CORES);
+    dut->gmem_req_ready = all_ready(VX_CFG_NUM_DXA_CORES * VX_CFG_DXA_ISSUE_WIDTH);
     dut->gmem_rsp_valid = 0;
     dut->lmem_req_ready = all_ready(VX_CFG_SOCKET_SIZE);
 

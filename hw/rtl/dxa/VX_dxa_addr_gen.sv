@@ -33,6 +33,8 @@
 module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter GMEM_LINE_SIZE  = `VX_CFG_L1_LINE_SIZE,
     parameter GMEM_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(GMEM_LINE_SIZE),
+    parameter LANES           = 1, // out_mate_next and the out1 line are built (2), else 0
+    parameter TAGLESS         = 0, // out_dense is built (else 0)
     localparam CL_OFF_BITS    = `CLOG2(GMEM_LINE_SIZE)
 ) (
     input  wire                        clk,
@@ -51,6 +53,18 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [CL_OFF_BITS:0]        out_valid_length,
     output wire                        out_oob,
     output wire                        out_last,
+    // The transfer is a dense row-major copy: every line is whole and lands
+    // 64 bytes after the one before it in LMEM (line n at the LMEM base + 64 n).
+    output wire                        out_dense,
+    // The next line is this line's 128-byte LMEM row's other half: this line
+    // fills the row's first 64-byte half, row-major, its tensor row goes on,
+    // and the next line is whole.
+    output wire                        out_mate_next,
+    // The next line, for the second channel; out_ready2 (with out_ready,
+    // when out_mate_next) takes it too.
+    input  wire                        out_ready2,
+    output wire [GMEM_ADDR_WIDTH-1:0]  out1_cl_addr,
+    output wire                        out1_last,
 `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     // the line reaches its end (valid_end == GMEM_LINE_SIZE)
     output wire                        out_line_end,
@@ -188,7 +202,81 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 `endif
 
     // ---- Advance logic ----
+    // Row mate: a full line at the start of a 128-byte LMEM row with more of
+    // its tensor row to come; the next line is then the row's second half.
+    // The lane-1 line is that next line (used only with out_mate_next).
+    wire next_is_last;
+    wire [VLEN_W-1:0] next_vlen;
+    if (LANES == 2) begin : g_mate
+        localparam ROW_BYTES = 2 * GMEM_LINE_SIZE;
+        wire rowmajor = ~km_dest_kmajor_r && (tiled_mode_r == DXA_DEST_ROWMAJOR);
+        assign next_is_last = (lines_left_r == 32'd2);
+        assign next_vlen = next_is_last ? last_vend_r : VLEN_W'(GMEM_LINE_SIZE);
+        // ... and the next line is full too (a row the two lines fill)
+        assign out_mate_next = rowmajor && ~is_last_line && (cur_byte_offset == '0)
+                            && (smem_byte_addr_r[`CLOG2(ROW_BYTES)-1:0] == '0)
+                            && (next_vlen == VLEN_W'(GMEM_LINE_SIZE));
+    end else begin : g_no_mate
+        assign next_is_last  = 1'b0;
+        assign next_vlen     = '0;
+        assign out_mate_next = 1'b0;
+    end
+    if (LANES == 2) begin : g_out1
+        assign out1_cl_addr = cl_addr_r + GMEM_ADDR_WIDTH'(1);
+        assign out1_last    = next_is_last && is_last_outer;
+    end else begin : g_no_out1
+        assign out1_cl_addr = '0;
+        assign out1_last    = 1'b0;
+    end
+
+    // Dense copy: row-major, and the global base, the row length, every
+    // outer-dim step and the LMEM base are whole lines; latched at start.
+    if (TAGLESS) begin : g_dense
+        localparam LINE_W = CL_OFF_BITS;
+        reg dense_r;
+        wire start_rowmajor = ~setup_params.dest_kmajor && (setup_params.dest_mode == DXA_DEST_ROWMAJOR);
+        wire start_steps_al = (setup_params.delta[0][LINE_W-1:0] == '0) && (setup_params.delta[1][LINE_W-1:0] == '0)
+                           && (setup_params.delta[2][LINE_W-1:0] == '0) && (setup_params.delta[3][LINE_W-1:0] == '0);
+        wire start_dense = start_rowmajor && start_steps_al
+                        && (setup_params.initial_gmem_base[LINE_W-1:0] == '0)
+                        && (setup_params.row_len_bytes[LINE_W-1:0] == '0)
+                        && (setup_params.initial_smem_base[LINE_W-1:0] == '0);
+        always @(posedge clk) begin
+            if (reset) begin
+                dense_r <= 1'b0;
+            end else if (start) begin
+                dense_r <= start_dense;
+            end
+        end
+        assign out_dense = dense_r;
+    end else begin : g_no_dense
+        assign out_dense = 1'b0;
+    end
+
     wire advance = out_valid && out_ready;
+    // two lines at once: the second ends the tensor row when it is its last
+    // (one lane: the single-line steps, as built without the feature)
+    wire adv2;
+    wire row_end;
+    wire [1:0] line_step;
+    wire [DXA_SMEM_ADDR_W-1:0] smem_rm_step;
+    if (LANES == 2) begin : g_adv2
+        assign adv2         = advance && out_ready2;
+        assign row_end      = is_last_line || (adv2 && next_is_last);
+        assign line_step    = adv2 ? 2'd2 : 2'd1;
+        assign smem_rm_step = adv2 ? (DXA_SMEM_ADDR_W'(GMEM_LINE_SIZE) + DXA_SMEM_ADDR_W'(next_vlen))
+                                   : DXA_SMEM_ADDR_W'(cur_valid_length);
+    end else begin : g_adv1
+        assign adv2         = 1'b0;
+        assign row_end      = is_last_line;
+        assign line_step    = 2'd1;
+        assign smem_rm_step = DXA_SMEM_ADDR_W'(cur_valid_length);
+        `UNUSED_VAR (out_ready2)
+        `UNUSED_VAR (line_step)
+        `UNUSED_VAR (next_is_last)
+        `UNUSED_VAR (next_vlen)
+    end
+    `RUNTIME_ASSERT(~(adv2 && ~out_mate_next), ("%t: *** DXA addr_gen: second line without a row mate", $time))
 
     // Which delta to apply on a row-boundary step. Selects delta[0..3]
     // based on which outer dim wraps (the first not yet at its last index).
@@ -299,7 +387,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         end else if (advance) begin
             // the next CL is a row's first after the row's last; after the
             // transfer's last CL nothing reads it until the next start
-            is_first_r <= is_last_line;
+            is_first_r <= row_end;
             // SMEM byte address advance:
             //   Row-major: linear += valid_length.
             //   K-major:   per-CL += km_step (scatter each element to its column
@@ -308,13 +396,13 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             if (km_dest_kmajor_r) begin
                 smem_byte_addr_r <= smem_byte_addr_r + DXA_SMEM_ADDR_W'(km_step);
             end else begin
-                smem_byte_addr_r <= smem_byte_addr_r + DXA_SMEM_ADDR_W'(cur_valid_length);
+                smem_byte_addr_r <= smem_byte_addr_r + smem_rm_step;
             end
 
-            if (is_last_line && is_last_outer) begin
+            if (row_end && is_last_outer) begin
                 // All done.
                 active_r <= 1'b0;
-            end else if (is_last_line) begin
+            end else if (row_end) begin
                 // Last CL of current row → advance odometer + cursor. The new
                 // row's geometry is recomputed from the post-step cursor; the
                 // next beat is the new row's CL0.
@@ -358,8 +446,13 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 end
             end else begin
                 // Next CL of the same row.
-                cl_addr_r    <= cl_addr_r + 1;
-                lines_left_r <= lines_left_r - 1;
+                if (LANES == 2) begin
+                    cl_addr_r    <= cl_addr_r + GMEM_ADDR_WIDTH'(line_step);
+                    lines_left_r <= lines_left_r - 32'(line_step);
+                end else begin
+                    cl_addr_r    <= cl_addr_r + 1;
+                    lines_left_r <= lines_left_r - 1;
+                end
                 // Tiled scatter: advance N by the elements drained from this CL.
                 n_base_r     <= n_base_r + 16'(cur_valid_length >> km_esize_r);
             end

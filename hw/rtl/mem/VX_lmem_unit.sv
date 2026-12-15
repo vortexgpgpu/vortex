@@ -42,6 +42,10 @@
 // reads share the read side as above (row reads first). Stores of passes and
 // atomic write-backs take the write port as before.
 //
+// With WR_HALVES the banks of a DMA row write's high half take their own row
+// address (dma_wr_hi_addr), on the fill port or in a DMA turn alike, so one row
+// write carries two half-row writes to two rows.
+//
 // With wavefronts (WF_ENABLE), a block's request may be two LSU packets that
 // its gather stage joined (VX_lmem_gather): a plain read or store of twice the
 // lanes and two tags, which the engine serves like any request, so the two
@@ -85,7 +89,9 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // one bank word share its bank access
     parameter STORE_MERGE   = 0,
     // Fill port: DMA row writes take a write port of their own
-    parameter FILL_PORT     = 0
+    parameter FILL_PORT     = 0,
+    // the high bank half of a DMA row write takes dma_wr_hi_addr
+    parameter WR_HALVES     = 0
 ) (
     input wire clk,
     input wire reset,
@@ -99,7 +105,9 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     // DMA row writes and row reads
     VX_mem_bus_if.slave dma_wr_if,
-    VX_mem_bus_if.slave dma_rd_if
+    VX_mem_bus_if.slave dma_rd_if,
+    // WR_HALVES: the row of a row write's high bank half
+    input wire [ADDR_WIDTH-`CLOG2(NUM_BANKS)-1:0] dma_wr_hi_addr
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -579,6 +587,19 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign dma_rd_grant = 1'b1;
     end
     wire [BANK_ADDR_WIDTH-1:0] dma_wr_addr = BANK_ADDR_WIDTH'(dma_wr_if.req_data.addr);
+    // each bank's row of a row write: the request's, or with WR_HALVES the
+    // high half's row for the high bank half
+    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] dma_wr_bank_addr;
+    for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_wr_bank_addr
+        if ((WR_HALVES != 0) && (i >= NUM_BANKS / 2)) begin : g_hi
+            assign dma_wr_bank_addr[i] = BANK_ADDR_WIDTH'(dma_wr_hi_addr);
+        end else begin : g_lo
+            assign dma_wr_bank_addr[i] = dma_wr_addr;
+        end
+    end
+    if (WR_HALVES == 0) begin : g_no_wr_halves
+        `UNUSED_VAR (dma_wr_hi_addr)
+    end
 
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_a;
 
@@ -927,11 +948,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .dma_fire     (dma_acc),
             .dma_rd_fire  (dma_rd_fire || dma_wr_rd_fire),
             .dma_rw       (dma_wr_fire && ~dma_wr_is_rd),
-            .dma_addr     (dma_wr_fire ? dma_wr_addr : dma_rd_bank_addr[i]),
+            .dma_addr     (dma_wr_fire ? dma_wr_bank_addr[i] : dma_rd_bank_addr[i]),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .fill_wr      (fill_wr_fire),
-            .fill_addr    (dma_wr_addr),
+            .fill_addr    (dma_wr_bank_addr[i]),
             .fill_wdata   (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .fill_byteen  (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .a_valid      (a_bank_valid[i]),

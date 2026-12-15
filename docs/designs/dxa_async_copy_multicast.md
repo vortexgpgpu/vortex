@@ -115,6 +115,7 @@ queue out to `NUM_DXA_UNITS` workers.
 | [`VX_dxa_addr_gen.sv`](../../hw/rtl/dxa/VX_dxa_addr_gen.sv) | Single rolling-cursor `gmem_cursor_r` + 4-level ripple odometer; one beat/cycle. |
 | [`VX_dxa_gmem_req.sv`](../../hw/rtl/dxa/VX_dxa_gmem_req.sv) | Issues GMEM reads; `slot_table_r[MAX_OUTSTANDING]` per-tag credit model (≤8 inflight); direct-drains responses to smem_wr. |
 | [`VX_dxa_smem_wr.sv`](../../hw/rtl/dxa/VX_dxa_smem_wr.sv) | Barrel-shift drain → 1 LMEM word/beat; K-major per-element scatter; serial multicast replay; completion flag on last write. |
+| [`VX_dxa_half_wr.sv`](../../hw/rtl/dxa/VX_dxa_half_wr.sv) | `VX_CFG_DXA_ISSUE_WIDTH=2`: per channel a capture and a write register; two half-row writes a cycle on disjoint bank halves, the older first. |
 | [`VX_dxa_completion.sv`](../../hw/rtl/dxa/VX_dxa_completion.sv) | Instantiated **per core** in [`VX_mem_unit.sv:183`](../../hw/rtl/core/VX_mem_unit.sv#L183) (LMEM side): snoops bank writes, reads the completion attr, pushes `bar_addr` into a depth-`NUM_WARPS` FIFO → `txbar_bus_if`. |
 | [`VX_dxa_watchdog.sv`](../../hw/rtl/dxa/VX_dxa_watchdog.sv) | `RUNTIME_ASSERT` on `STALL_TIMEOUT` cycles of no progress. |
 
@@ -189,6 +190,66 @@ first. Each context keeps its own core, barrier, swizzle and fill metadata
 (`dxa_ctx_meta_t`), and the write's metadata follows the drained line's
 context.
 
+**Tagless reads** (`VX_CFG_DXA_TAGLESS=1`, off). The address generator flags
+a dense copy at start (`out_dense`): row-major, and the global base, the row
+length, every outer-dimension step and the LMEM base are whole 64-byte lines,
+so line n lands at the LMEM base + 64 n, whole and in bounds unless its row is
+out of bounds. Such a line takes no table entry: its read is tagged `{context,
+line index}` (`DXA_TL_IDX_W` = 8 index bits), and `gmem_req` rebuilds its
+metadata from the tag on return, the LMEM address as the context's base line +
+index (one adder after a `CONTEXTS`:1 mux). `MAX_INFLIGHT` becomes a counter
+of the lines in flight. An out-of-bounds dense line waits in a 2-entry
+`{context, index}` queue for a cycle with no response. The index wraps every
+256 lines: the line after a wrap waits until its context has no line in
+flight, then the context's base moves on 256 lines. Lines of other copies
+(unaligned rows, partial lines, K-major and tiled destinations, multicast)
+take one of `DXA_TL_TABLE` = 4 table entries, tagged `{context, entry}`; a
+context's lines are all of one kind, which its dense flag records. Completion
+is the per-context count as above (the barrier counts the transaction bytes,
+in any order). The tag takes `log2(CONTEXTS)` + 8 bits under the engine's
+worker and channel select; the socket memory tag widens to it when needed
+(`DXA_MEM_TAG_WIDTH` in `VX_gpu_pkg`). The capacity follows Little's law: the h100 profile's
+512 lines (32 KiB) stay under the part's bytes in flight, 107.6 B/clk over a
+round trip of about 365 cycles (about 39 KB).
+
+**Two channels** (`VX_CFG_DXA_ISSUE_WIDTH=2`, off; needs `TAGLESS`,
+`DXA_CONTEXTS` > 1 and two socket memory ports). A worker reads and writes up
+to 128 B a cycle as two 64 B channels:
+
+1. The address generator also presents the next line (`out1_*`) when it is
+   the other half of the current line's 128-byte LMEM row in the same tensor
+   row (`out_mate_next`). `gmem_req` takes both in one cycle when the copy is
+   dense, the pair is in bounds, the counter has room for two and the second
+   index stays below the wrap; tags `{context, n}` and `{context, n + 1}`. Any
+   other line issues alone, one a cycle.
+2. Each row (one or two reads) goes to the next channel's two-row request
+   buffer (`g_slice2`); the channel sends a row's reads back to back on its
+   socket port, and the rows alternate between the channels. Channel 0 keeps
+   socket memory port 0; channel 1 shares port 1 with the dcache bank there
+   through a 2:1 fixed-priority arbiter with no buffers (`VX_socket`
+   `g_dxa_lane`, the dcache first, no added latency, tested by
+   `hw/unittest/dxa_lane_arb`). Under VM each channel has its own unit-MMU
+   port (`UMMU_NUM_REQS` counts `DXA_LANES`).
+3. Each channel presents its own responses, the line rebuilt from its tag;
+   channel 0 also takes a queued out-of-bounds dense line, and a table line's
+   out-of-bounds slot goes to a channel with no response.
+4. `VX_dxa_half_wr` holds two line registers per channel: a capture register
+   and a write register. An aligned full row-major unicast line moves to the
+   write register a cycle after its capture, placed at its half of the 128 B
+   row; the 128 B swizzle moves a whole line to one half, since it flips the
+   half bit (address bit 6) only with bit 9, for every chunk of the line.
+5. Each cycle the older write register writes its half-row; the other writes
+   beside it in the same row-write request when it needs the other bank half
+   (the request's attr carries the high half's row address). On the same half
+   it waits a cycle (`half_conflicts`, MPM 0xB09). Any other line leaves on the
+   generic pend path, whose beats take the port first.
+6. The LMEM row write (`VX_lmem_unit` `WR_HALVES`, in a DMA turn of the
+   single-port banks) writes banks 8-15 at the high half's row and banks 0-7
+   at the request's row, so one cycle writes two half rows of two different
+   rows. The per-context counts step by up to two a cycle; two lines of
+   different contexts both completing their transfers write in two cycles
+   (one completion a cycle).
+
 **Compact copy forms** (`VX_CFG_DXA_COMPACT`, XLEN 64): `funct3` 2-4 take a
 2D unicast copy from the lowest active lane, `rs1 = {meta, LMEM address}`,
 `rs2 = {coord1, coord0}` (`VX_DXA_ISSUE_2D_C`), no gather. Forms 3 and 4 also
@@ -217,7 +278,13 @@ with K-major and serial multicast replay modeled. The SimX worker is a
 not the RTL's per-stage objects — it matches RTL behavior and the three
 SimX design rules, but not module-by-module structure (see §7). The
 worker's `xfer[]` array holds the transfer contexts, following the RTL
-rules in §4.
+rules in §4. With `TAGLESS` (`tl_issue`, `issue_direct`) a dense copy's line
+takes one of `MAX_INFLIGHT` slots, the RTL's count, and its read carries the
+RTL's `{context, index}` tag; on return the model rebuilds the LMEM address
+from the tag and asserts it equals the enumerated line's, and the 2-entry
+out-of-bounds queue, the 4-entry table and the index-wrap drain follow §4.
+With two channels it models the per-channel request buffers, the line
+registers, the age order of the half-row writes and the completion rule.
 
 ---
 

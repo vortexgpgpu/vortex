@@ -777,6 +777,16 @@ VX_CFG_EXT_DXA_S2G_ENABLE = false
 VX_CFG_DXA_MCAST_XSM = 0
 # DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2.
 VX_CFG_DXA_MAX_INFLIGHT = 8
+# DXA: 1 = a line read of a dense row-major copy (64-byte aligned rows and LMEM base, whole lines) is tagged {context,
+# line index} and its LMEM destination is recomputed on return from the context's base, so no per-line read table holds
+# it and MAX_INFLIGHT is a counter of the lines in flight; other copies use a 4-entry table.
+VX_CFG_DXA_TAGLESS = 0
+# DXA: 64-byte channels per worker, 1 or 2. With 2 (needs TAGLESS, DXA_CONTEXTS > 1 and L1_MEM_PORTS >= 2) a dense line
+# and its 128-byte LMEM row's other half issue in one cycle, back to back on one channel's port, the rows alternating
+# between the channels; channel 1 shares socket memory port 1 behind the dcache bank on it (the dcache first), through a
+# second unit-MMU port under VM; each line is written as a half-row write, two a cycle on disjoint LMEM bank halves (the
+# row write's high half takes its own row): up to 128 bytes a cycle per worker.
+VX_CFG_DXA_ISSUE_WIDTH = 1
 # DXA, XLEN 64: 1 = funct3 2, 3 and 4 of the DXA opcode issue a 2D unicast copy from one lane's two registers,
 # rs1 = {meta, LMEM address} and rs2 = {coord1, coord0}; 3 also adds one transaction to the copy's barrier
 # (expect_tx 1) and 4 also arrives on it once, through the warp-control barrier port; 0 = the 4-lane gather issue only.
