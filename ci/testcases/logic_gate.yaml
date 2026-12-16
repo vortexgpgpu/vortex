@@ -151,6 +151,18 @@ builds:
   clock_mhz: 300
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE
 
+# The same local memory with the h100 profile's fill path: each bank two
+# half-depth single-port sub-banks, a fill buffer per 64-byte bank group, and,
+# with two DXA channels, the high bank half's own row (WR_HALVES). 32 banks
+# give the 128-byte row of two 64-byte lines that two channels write.
+- id: lmem_fill
+  group: core
+  dut: lmem
+  clock_mhz: 300
+  configs: >-
+    -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE
+    -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_LMEM_FILL_PORT_ENABLE -DVX_CFG_DXA_ISSUE_WIDTH=2
+
 # fpga_gate's `top` at its config, without the AFU shell: CIRCT's import
 # leaves the command processor's AXI-Lite response ports (VX_cp_core) as LLHD
 # references, which no HW/Comb/Seq tool reads. The Vortex core of it closes the
@@ -175,6 +187,19 @@ builds:
   dut: dxa
   clock_mhz: 300
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+
+# The h100 profile's DXA reads: four transfer contexts, tagless line reads
+# (512 lines in flight on a counter, the 4-entry table for other copies), and
+# two 64-byte channels with the half-row writer. 32 LMEM banks give the
+# 128-byte row two channels need.
+- id: dxa_h100
+  group: dxa
+  dut: dxa
+  clock_mhz: 300
+  configs: >-
+    -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_LMEM_NUM_BANKS=32
+    -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_TAGLESS=1
+    -DVX_CFG_DXA_ISSUE_WIDTH=2
 
 # --- tensor ------------------------------------------------------------------
 
