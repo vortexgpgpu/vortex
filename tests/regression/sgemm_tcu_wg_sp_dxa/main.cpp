@@ -299,6 +299,22 @@ int main(int argc, char *argv[]) {
   uint32_t smem_b_bytes      = tileK_elem * tileN * sizeof(itype_t);
   uint32_t smem_b_off        = ((warps * per_warp_section + smem_bank_bytes - 1) / smem_bank_bytes) * smem_bank_bytes;
   uint32_t smem_size         = smem_b_off + smem_b_bytes;
+#if SP_RING
+  // a producer warpgroup beside the consumer warpgroup; persistent CTAs
+  constexpr uint32_t BK = KSUB * tileK_elem;
+  if ((K % BK) != 0) { std::cout << "SP_RING: K must be multiple of BK=" << BK << std::endl; return -1; }
+  block_dim[0] = 2 * warps * (uint32_t)NT;
+  {
+    uint64_t num_cores;
+    RT_CHECK(vx_device_query(device, VX_CAPS_NUM_CORES, &num_cores));
+    uint32_t ntiles = grid_dim[0] * grid_dim[1];
+    grid_dim[0] = std::min<uint32_t>(ntiles, PERSIST * (uint32_t)num_cores);
+    grid_dim[1] = 1;
+  }
+  smem_size = STAGES * (cta_M * (BK / 2) * sizeof(itype_t) + tileN * BK * sizeof(itype_t)
+                        + warps * KSUB * kWordsPerTile * 4);
+  std::cout << "ring: stages=" << STAGES << ", BK=" << BK << ", persist=" << PERSIST << std::endl;
+#endif
 
   std::cout << "ITYPE=fp16, OTYPE=fp32 (sparse 2:4 + DXA)" << std::endl;
   std::cout << "tile M=" << tileM << " N=" << tileN << " K=" << tileK_elem << std::endl;
@@ -362,10 +378,49 @@ int main(int argc, char *argv[]) {
   std::cout << "upload matrix A (compressed)" << std::endl;
   RT_CHECK(vx_enqueue_write(queue, A_buffer, 0, h_A_sp.data(), sizeA_sp * sizeof(itype_t), 0, nullptr, nullptr));
   std::cout << "upload matrix B" << std::endl;
+#if SP_RING && !SP_BFLAT
+  // B^T [N][K]: the ring stages B K-major (a TN GEMM)
+  std::vector<itype_t> h_BT(sizeB);
+  for (uint32_t k = 0; k < K; ++k)
+    for (uint32_t n = 0; n < N; ++n)
+      h_BT[n * K + k] = h_B[k * N + n];
+  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, h_BT.data(), sizeB * sizeof(itype_t), 0, nullptr, nullptr));
+#else
   RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, h_B.data(), sizeB * sizeof(itype_t), 0, nullptr, nullptr));
+#endif
   std::cout << "upload metadata" << std::endl;
   RT_CHECK(vx_enqueue_write(queue, meta_buffer, 0, h_meta.data(), meta_words * sizeof(uint32_t), 0, nullptr, nullptr));
 
+#if SP_RING
+  // One transfer per stage and operand: A [cta_M x BK/2], B^T [tileN x BK]
+  // as K-major rows, and the stage's metadata of the CTA's warp tile rows.
+  RT_CHECK(vortex::dxa::program_2d(device, kDescA, kernel_arg.A_addr,
+    /*size0=*/K / 2, /*size1=*/M,
+    /*stride0_bytes=*/(K / 2) * sizeof(itype_t),
+    /*tile0=*/BK / 2, /*tile1=*/cta_M,
+    /*elem_bytes=*/sizeof(itype_t)));
+#if SP_BFLAT
+  RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
+    /*size0=*/N, /*size1=*/K,
+    /*stride0_bytes=*/N * sizeof(itype_t),
+    /*tile0=*/tileN, /*tile1=*/BK,
+    /*elem_bytes=*/sizeof(itype_t)));
+  RT_CHECK(vortex::dxa::set_layout(device, kDescB,
+    vortex::dxa::Layout::Flat, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t)));
+  RT_CHECK(vortex::dxa::set_tile_geometry(device, kDescB, /*tcN=*/wg_cfg_t::tcN, /*blk_k=*/wg_cfg_t::b_blk_k));
+#else
+  RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
+    /*size0=*/K, /*size1=*/N,
+    /*stride0_bytes=*/K * sizeof(itype_t),
+    /*tile0=*/BK, /*tile1=*/tileN,
+    /*elem_bytes=*/sizeof(itype_t)));
+#endif
+  RT_CHECK(vortex::dxa::program_2d(device, kDescMeta, kernel_arg.meta_sp_addr,
+    /*size0=*/num_k_tiles * kWordsPerTile, /*size1=*/num_tile_rows,
+    /*stride0_bytes=*/num_k_tiles * kWordsPerTile * sizeof(uint32_t),
+    /*tile0=*/KSUB * kWordsPerTile, /*tile1=*/warps,
+    /*elem_bytes=*/sizeof(uint32_t)));
+#else
   // Program DXA descriptors.
   // Descriptor A: fetches compressed A (M x K/2), tileK/2 cols x tileM rows per tile.
   //   dim0 = compressed K-axis (tile0 = tileK/2), dim1 = M-axis (tile1 = tileM)
@@ -399,6 +454,7 @@ int main(int argc, char *argv[]) {
     /*stride0_bytes=*/num_k_tiles * kWordsPerTile * sizeof(uint32_t),
     /*tile0=*/kWordsPerTile, /*tile1=*/1,
     /*elem_bytes=*/sizeof(uint32_t)));
+#endif
 
   // Load kernel module
   std::cout << "load kernel module" << std::endl;

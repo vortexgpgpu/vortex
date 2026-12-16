@@ -20,6 +20,40 @@
 #define KUNROLL 1
 #endif
 
+// TCU_LD the sparse metadata before the DXA wait instead of after it
+#ifndef META_EARLY
+#define META_EARLY 0
+#endif
+
+// DXA-copy the sparse metadata into LMEM and TCU_LD it from there
+#ifndef META_LMEM
+#define META_LMEM 0
+#endif
+
+// 1: warp-specialized ring. A producer warp DXA-loads each stage (compressed
+// A, K-major B from B^T, and the metadata) into a STAGES-deep ring; the
+// consumer warpgroup runs KSUB sync sparse WGMMAs per stage. 0: one k-tile
+// per DXA round trip.
+#ifndef SP_RING
+#define SP_RING 0
+#endif
+
+// SP_RING: stages in flight, k-tiles per stage, and CTAs per core (persistent).
+#ifndef STAGES
+#define STAGES 4
+#endif
+#ifndef KSUB
+#define KSUB 8
+#endif
+#ifndef PERSIST
+#define PERSIST 2
+#endif
+// SP_RING B staging: 0 = K-major rows from B^T, 1 = the packed candidate-pair
+// layout (DXA Flat scatter from B [K][N])
+#ifndef SP_BFLAT
+#define SP_BFLAT 0
+#endif
+
 typedef struct {
   uint32_t M, N, K;
   uint64_t A_addr;    // compressed A in global memory (M x K/2 elements)
