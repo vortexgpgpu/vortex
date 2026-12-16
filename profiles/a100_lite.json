@@ -46,6 +46,7 @@
     "VX_CFG_DCACHE_MSHR_SIZE": 24,
     "VX_CFG_DCACHE_NUM_BANKS": 4,
     "VX_CFG_LMEM_LOG_SIZE": 16,
+    "VX_CFG_LMEM_SIZE": 65536,
     "VX_CFG_LMEM_NUM_BANKS": 16,
     "VX_CFG_ICACHE_SIZE": 131072,
     "VX_CFG_ICACHE_NUM_WAYS": 16
@@ -82,7 +83,7 @@
     "DXA, DMA off": "Ampere has no TMA; the cp.async LDGSTS path has no Vortex equivalent beyond plain loads",
     "TEX, RASTER, OM, RTU off": "GA100 has no RT cores or display/graphics pipeline in its compute SKU",
     "SOCKET_SIZE 1": "L1/shared memory per SM",
-    "DCACHE 128 KB + LMEM 64 KB": "192 KB unified L1/shared per SM (whitepaper); Vortex keeps them separate and caps LMEM at 64 KB for XLEN 64 (VX_mem_unit asserts LMEM_BASE_ADDR = STACK_BASE 0x1FFFF0000 is aligned to the LMEM size, which only holds up to 64 KB), so the split is 128 KB L1D + 64 KB shared instead of the A100's up to 164 KB shared",
+    "DCACHE 128 KB + LMEM 64 KB": "192 KB unified L1/shared per SM (whitepaper); Vortex keeps them separate and caps LMEM at 64 KB for XLEN 64 (VX_mem_unit asserts LMEM_BASE_ADDR = STACK_BASE 0x1FFFF0000 is aligned to the LMEM size, which only holds up to 64 KB), so the split is 128 KB L1D + 64 KB shared instead of the A100's up to 164 KB shared. LMEM_SIZE is set with LMEM_LOG_SIZE because a100 sets its 164 KB capacity explicitly, which would otherwise carry over into a 64 KB window",
     "DCACHE 8-way, MSHR 24 per bank": "kept from rtx5080_full for a like-for-like Foldsim comparison (A100 L1 associativity not published)",
     "DCACHE_NUM_BANKS 4": "L1 at 128 B/clk/SM: 4 banks x 32 B words (DCACHE_WORD_SIZE as VX_config.toml derives it for 8 LSU lanes), the A100 L1 data bandwidth (whitepaper: 128 B/clk/SM)",
     "ICACHE 128 KB, 16-way": "per-SM L1 instruction cache class size used for the A100-faithful study",
