@@ -679,6 +679,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     wire [RASTER_DEST_W-1:0] packed_owner;
     wire [`CLOG2(`VX_CFG_NUM_THREADS / FRAG_QUAD_LANES + 1)-1:0] packed_count;
     wire packer_busy;
+    wire producer_idle;
 
     VX_raster_packer #(
         .INSTANCE_ID (`SFORMATF(("%s-packer", INSTANCE_ID))),
@@ -687,6 +688,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         .clk        (clk),
         .reset      (reset),
         .in_bus_if  (raster_bus_tmp_if[0]),
+        .in_drained (producer_idle),
         .out_bus_if (packed_bus_if),
         .out_owner  (packed_owner),
         .out_count  (packed_count),
@@ -713,20 +715,24 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     );
 
     // ── Frame busy / drain (out-of-band; replaces the in-band `done`) ──────
-    // The engine is drained when nothing is in the load/edge/slice pipeline and
-    // no quad is buffered on the output bus.
+    // The producer is idle when nothing is in the load (or geometry front end),
+    // edge, slice and early-Z pipelines and no wave waits on the packer's input:
+    // the draw has no more quads. The engine is drained once the packer and the
+    // launch builder are empty too.
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     wire earlyz_idle = ~(| earlyz_busy_out);
 `else
     wire earlyz_idle = 1'b1;
 `endif
 
-    wire engine_idle = ~has_pending_inputs
-                    && ~(| slice_valid_in)
-                    && ~(| slice_busy_out)
-                    && ~(| slice_valid_out)
-                    && earlyz_idle
-                    && ~raster_bus_tmp_if[0].req_valid
+    assign producer_idle = ~has_pending_inputs
+                        && ~(| slice_valid_in)
+                        && ~(| slice_busy_out)
+                        && ~(| slice_valid_out)
+                        && earlyz_idle
+                        && ~raster_bus_tmp_if[0].req_valid;
+
+    wire engine_idle = producer_idle
                     && ~packer_busy
                     && ~launch_busy;
 

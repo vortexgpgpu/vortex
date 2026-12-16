@@ -118,6 +118,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **The raster packer closes a partial fragment warp only when the draw drains**, not after 32 idle cycles. *Why:* the warp
+  count, so the instruction count, depended on timing and split SimX from rtlsim; draw3d NT=16 now launches 2 fewer warps,
+  −0.3% cycles (rtlsim). See [rasterizer_architecture.md](docs/designs/rasterizer_architecture.md) §3.8.
 - **A CTA relaunches into a warp slot its own exited warp freed**, instead of waiting for the next CTA to take it. *Why:* with
   whole-core CTAs at 16 warps per slice, freed slots sat empty: vecadd −24%, sgemm −5% cycles (SimX, 2026-12-11).
   See [cta_dispatch_architecture.md](docs/designs/cta_dispatch_architecture.md) §5.2.

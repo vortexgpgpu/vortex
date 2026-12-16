@@ -295,7 +295,9 @@ subdivision from the bin down to blocks.
 - A square at block size goes to the block engine. Otherwise its four children
   (`E(child) = E(parent) + i·(A ≪ s) + j·(B ≪ s)`) go to four quadrant FIFOs;
   child 0 can bypass its FIFO. The FIFOs drain before new input is taken, so
-  the walk is depth-first and bounded.
+  the walk is depth-first and bounded. A ready FIFO entry is granted before the
+  bypass, and which entries are ready depends on how long the block output
+  stalled, so the block order of a large primitive follows backpressure (§5).
 - Each FIFO holds `4^(BIN_LOG_SIZE − BLOCK_LOG_SIZE)` = 1,024 entries at the
   defaults: the area cost of coarse bins.
 
@@ -347,7 +349,16 @@ partly covered (helper lanes). It scans the input wave one slot per cycle and
 appends covered quads. It flushes when the warp is full, before a quad that
 hits a pixel already buffered (same-pixel fragments land in different, ordered
 warps, which the OM interlock relies on), before a wave of another owner core,
-and after 32 idle cycles (the stamp stream has no end-of-frame token).
+and once the engine upstream of it is drained: fetch idle, nothing in the edge,
+slice or early-Z pipelines, no wave on its input. That last flush closes the
+draw's tail warp; no other rule closes a partial warp, so the warps a draw
+launches depend on its quad order alone, never on timing.
+
+Holding a partial warp never stalls the packer's input, and nothing upstream
+waits on a fragment that has not launched: fetch and early-Z wait only on
+memory (early-Z reads committed depth), the OM interlock holds only fragments
+it has admitted, and the primitive-order merge (§3.11) waits only on launched
+warps. So the next quad or the drain always arrives.
 
 **Owner core** (`raster_owner()`,
 [`VX_raster_pkg.sv`](../../hw/rtl/raster/VX_raster_pkg.sv)):
@@ -480,8 +491,9 @@ design numbers unless a gate entry is named.
   until it is full or a flush rule applies (§3.8).
 - **Gain:** up to `NUM_THREADS / 4` quads per launch: at NT = 32, half the
   launches for full blocks. NT = 4 (one quad per warp) gains nothing.
-- **Cost:** one wave slot per cycle (`NUM_THREADS` cycles per block); a flush
-  after 32 idle cycles.
+- **Cost:** one wave slot per cycle (`NUM_THREADS` cycles per block); quads
+  held through an input pause launch only when the warp fills or the draw
+  drains.
 
 ### 4.7 Stamps in the launch
 
@@ -592,6 +604,15 @@ c4a8d1956 (NT = 16, W = 16): Vivado 16,226 LUT, 15,082 FF, 38 DSP, 8 BRAM at
 - **Errors:** none reported. A stale or wrong `TILE_COUNT`, pid list or stride
   is read as given; the DCRs persist across draws.
 - **Frames serialize:** one frame drains before the next kick.
+- **Timing-independent packing:** the waves are a function of the quad order,
+  but that order can still follow timing in three places:
+  - the round-robin merge of several slices' outputs (§3.7);
+  - the tile engine (§3.5): the next square is the first quadrant FIFO's ready
+    entry, else the bypass, and which entries are ready depends on how long
+    the block output stalled, so a primitive larger than a block can emit its
+    blocks in an order that follows backpressure;
+  - early-Z, which culls against the depth committed when it reads, so with
+    overlapping fragments the surviving quads can depend on timing.
 
 ---
 
