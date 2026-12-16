@@ -38,7 +38,7 @@ package VX_gpu_pkg;
 
     // A unit of num_lanes lanes, narrower than a SIMD slice too wide to fan
     // out in one stage, gets its packets through the lane dispatcher's output
-    // register, so its dispatch credit returns a cycle after its queue pops.
+    // register.
     function automatic logic lane_dispatch_out_reg(input integer num_lanes);
         return (num_lanes != `VX_CFG_SIMD_WIDTH)
             && (`VX_CFG_SIMD_WIDTH > (`MAX_FANOUT + `MAX_FANOUT / 2));

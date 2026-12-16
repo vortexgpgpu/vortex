@@ -20,7 +20,7 @@ namespace {
 
 // A unit narrower than a SIMD slice too wide to fan out in one stage (more
 // than 1.5 fan-outs of 8) gets its packets through an output register of its
-// own, and its dispatch credit returns as the last packet leaves it.
+// own.
 constexpr uint32_t kMaxFanout = 8;
 
 constexpr bool lane_dispatch_out_reg(uint32_t num_lanes) {
@@ -84,8 +84,7 @@ void Dispatcher::on_tick() {
       continue;
     auto& input = Inputs.at(held);
     if (!release_on_accept_) {
-      // the credit comes back registered, a cycle after the pop
-      ReleaseOut.send(input.peek(), 1);
+      ReleaseOut.send(input.peek(), 0);
     }
     input.pop();
     held = -1;
@@ -184,9 +183,7 @@ void Dispatcher::on_tick() {
         } else {
           input.pop();
           if (!release_on_accept_) {
-            // with the output register, the credit comes back registered as
-            // the last packet leaves it
-            ReleaseOut.send(trace, iter_out_reg_ ? 1 : 0);
+            ReleaseOut.send(trace, 0);
           }
         }
         ++block_sent;
