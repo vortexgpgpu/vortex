@@ -36,6 +36,7 @@
     "L1_LINK_LATENCY": "27 core cycles each way between a core and its dcache, the L1/texture load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 82-cycle L1 hit latency in 'reference'",
     "L2_LINK_LATENCY": "51 core cycles each way between an SM and the L2, the SM-to-L2 network: calibrated with ci/profile_check.py (after the L1 link) so the SimX pointer chase gives the 214-cycle L2 hit latency in 'reference'",
     "PLATFORM_MEMORY_LATENCY": "104 core cycles of PHY/NoC latency beyond the links, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the 383-cycle global memory latency in 'reference'",
-    "L2_MSHR_SIZE": "64 per bank: Little's law on the L2-miss round trip (DRAM 383 - L2 hit 214 = 169 cycles) x 199 B/cycle (224 GB/s / 1126 MHz) / (16 banks x 64 B) = 32.8, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the links mostly replace"
+    "L2_MSHR_SIZE": "64 per bank: Little's law on the L2-miss round trip (DRAM 383 - L2 hit 214 = 169 cycles) x 199 B/cycle (224 GB/s / 1126 MHz) / (16 banks x 64 B) = 32.8, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the links mostly replace",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE, L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Inherited from gtx1080: Maxwell's unified L1/texture cache has Pascal's 128 B lines of 32 B sectors (CUDA C++ Programming Guide, compute capability 5.x and 6.x: global memory caching behaves the same; Jia et al., arXiv 1804.06826 Table 3.1: 32 B L1 and L2 fill granule on both M60 and P100). No GPGPU-Sim Maxwell config; Pascal's assumed"
   }
 }

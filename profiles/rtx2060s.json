@@ -25,6 +25,7 @@
     "PLATFORM_CLOCK_RATE": "1470 MHz base clock (1650 MHz boost); Accel-Sim's SM75_RTX2060_S configuration runs it at 1905 MHz",
     "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies inherited from rtx2060 (Jia et al.'s T4, the same Turing SM, L1 and L2 design); Accel-Sim's SM75_RTX2060_S configuration is tuned to 20 (L1) and 160 (L2) cycles",
     "L2_LINK_LATENCY, PLATFORM_MEMORY_LATENCY": "Inherited from rtx2060 (calibrated to the T4's measured 188 and 296 cycles: the same Turing SM-to-L2 network and GDDR6)",
-    "L2_MSHR_SIZE": "64 per bank: Little's law on the 108-cycle L2-miss round trip x 305 B/cycle (448 GB/s / 1470 MHz) / (16 banks x 64 B) = 32.1, rounded up to a power of two"
+    "L2_MSHR_SIZE": "64 per bank: Little's law on the 108-cycle L2-miss round trip x 305 B/cycle (448 GB/s / 1470 MHz) / (16 banks x 64 B) = 32.1, rounded up to a power of two",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE, L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Inherited from rtx2060: the same TU106 die (GPGPU-Sim tested-cfgs SM75_RTX2060_S)"
   }
 }

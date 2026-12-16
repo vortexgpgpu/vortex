@@ -391,7 +391,7 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
 
     // PTE fetches ride the LLC: the L3 client slot normally, or the single
     // cluster's L2 when that L2 is the LLC (PTW_ON_L2).
-    localparam PTW_MEM_DATA_SIZE = (PTW_ON_L2 != 0) ? `VX_CFG_L1_LINE_SIZE : L2_SECTOR_SIZE;
+    localparam PTW_MEM_DATA_SIZE = (PTW_ON_L2 != 0) ? `VX_CFG_L2_WORD_SIZE : L2_SECTOR_SIZE;
     localparam PTW_MEM_TAG_WIDTH = (PTW_ON_L2 != 0) ? L2_TAG_WIDTH : L3_TAG_WIDTH;
 
     VX_mem_bus_if #(

@@ -49,8 +49,8 @@ constexpr uint32_t kTrunkPorts = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
 // socket's issue slots.
 constexpr uint32_t kMaxOpen = VX_CFG_SOCKET_SIZE * VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_THREADS;
 
-// An aperture store arrives as an L1 line whose byteen selects its words.
-constexpr uint32_t kApertureLine = VX_CFG_L1_LINE_SIZE;
+// An aperture store arrives as an L2 word whose byteen selects its words.
+constexpr uint32_t kApertureLine = VX_CFG_L2_WORD_SIZE;
 constexpr uint32_t kApertureWords = kApertureLine / 4;
 
 // The ingress's record stage (2 entries, registered) and its OM bus output

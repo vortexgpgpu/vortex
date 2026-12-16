@@ -31,7 +31,9 @@
     "VX_CFG_FDIV_PE_RATIO": 4,
     "VX_CFG_FSQRT_PE_RATIO": 4,
     "VX_CFG_L1_LINK_LATENCY": 19,
-    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true,
+    "VX_CFG_L1_LINE_SIZE": 128,
+    "VX_CFG_L1_SECTOR_SIZE": 64
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 8,
@@ -46,7 +48,10 @@
     "VX_CFG_L3_NUM_BANKS": 32,
     "VX_CFG_CP_LLC_CLIENT": 1,
     "VX_CFG_L2_LINK_LATENCY": 42,
-    "VX_CFG_L2_MSHR_SIZE": 256
+    "VX_CFG_L2_MSHR_SIZE": 256,
+    "VX_CFG_L2_LINE_SIZE": 128,
+    "VX_CFG_L2_SECTOR_SIZE": 64,
+    "VX_CFG_L2_WORD_SIZE": 64
   },
   "platform": {
     "VX_CFG_PLATFORM_MEMORY_NUM_BANKS": 64,
@@ -88,6 +93,8 @@
     "L1_LINK_LATENCY": "19 core cycles each way between a core and its dcache, the L1/texture load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 68-cycle L1 hit latency in 'reference'",
     "L2_LINK_LATENCY": "42 core cycles each way between an SM and the L2, the SM-to-L2 network: calibrated with ci/profile_check.py (after the L1 link) so the SimX pointer chase gives the 179-cycle L2 hit latency in 'reference'",
     "PLATFORM_MEMORY_LATENCY": "411 core cycles of PHY/NoC latency beyond the links, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the 720-cycle global memory latency in 'reference'",
-    "L2_MSHR_SIZE": "256 per bank: Little's law on the L2-miss round trip (DRAM 720 - L2 hit 179 = 541 cycles) x 2524 B/cycle (5.3 TB/s / 2100 MHz) / (8 XCDs x 16 banks x 64 B) = 166.7, rounded up to a power of two (mi300a, 6 XCDs: 222)"
+    "L2_MSHR_SIZE": "256 per bank: Little's law on the L2-miss round trip (DRAM 720 - L2 hit 179 = 541 cycles) x 2524 B/cycle (5.3 TB/s / 2100 MHz) / (8 XCDs x 16 banks x 64 B) = 166.7, rounded up to a power of two (mi300a, 6 XCDs: 222)",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE": "L1_LINE_SIZE 128: CDNA 3 doubled the vector L1 line to 128 B (CDNA 3 white paper; DCACHE_SIZE). L1_SECTOR_SIZE 64: the vector L1 is not documented as sectored; a whole 128 B fill is unreachable here, since an L1 sector may not exceed the 64 B memory block, so it fills in two 64 B sectors (assumed: unpublished sectoring, the largest sector Vortex carries)",
+    "L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Cache geometry, as Vortex models it: a cache bank serves one word per clock and a word never spans two sectors (L1 sector <= L2 word <= L2 sector <= the 64 B memory block). L2_LINE_SIZE 128: the 128 B L2 line (CDNA 3 white paper). L2_WORD_SIZE 64, L2_SECTOR_SIZE 64: each of the 16 L2 channels returns 128 B per clock on the part (CDNA 3 white paper); that word needs a 128 B memory block, so the channel is modelled at 64 B per clock, half the part (assumed: the widest word the 64 B memory block carries); the sector is the word"
   }
 }

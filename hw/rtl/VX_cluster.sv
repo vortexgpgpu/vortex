@@ -188,32 +188,32 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
     // L2 input buses (socket ports + cluster-resident gfx cache ports)
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) per_socket_mem_bus_if[L2_CACHE_REQS]();
 
     // Socket memory output buses (socket arb output tag width)
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) socket_mem_bus_if[L2_SOCKET_REQS]();
 
     // L2 side of the sockets' trunk, ahead of the link to the L2
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) l2_link_bus_if[L2_SOCKET_REQS]();
 
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) rcache_l2_bus_if();
 `endif
 
 `ifdef VX_CFG_EXT_OM_ENABLE
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) ocache_l2_bus_if();
 `endif
@@ -221,7 +221,7 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `ifdef VX_CFG_EXT_GEOM_ENABLE
     // the geometry front end's line port (loads, and record writes the L2 acknowledges)
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) geom_l2_bus_if();
 `endif
@@ -300,7 +300,7 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // The socket->L2 trunk runs through VX_graphics, which peels the OM aperture
     // writes off it. The whole OM path -- steer, ingress, arb, cores -- lives there.
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) gfx_l2_out_bus_if [L2_SOCKET_REQS]();
 
@@ -326,7 +326,7 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     for (genvar i = 0; i < L2_SOCKET_REQS; ++i) begin : g_l2_link
         if (`VX_CFG_L2_LINK_LATENCY != 0) begin : g_delay
             VX_mem_bus_delay #(
-                .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (L2_TAG_WIDTH),
                 .LATENCY   (`VX_CFG_L2_LINK_LATENCY)
             ) link (
@@ -562,12 +562,12 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     ///////////////////////////////////////////////////////////////////////////
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) gfx_mem_bus_if[CMMU_NUM_REQS]();
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) gfx_phys_bus_if[CMMU_NUM_REQS]();
 
@@ -641,7 +641,7 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .WRITE_ENABLE (`VX_CFG_EXT_OM_ENABLED || `VX_CFG_EXT_GEOM_ENABLED),
         .RSP_OUT_BUF  (2),
         .ALWAYS_JOIN  (1),
-        .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE    (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH    (L2_TAG_WIDTH)
     ) cmmu (
         .clk         (clk),

@@ -56,7 +56,7 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter IC_MEM_PORTS  = NUM_SOCKETS,
     parameter DC_ADDR_W     = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DCACHE_WORD_SIZE),
     parameter IC_ADDR_W     = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_L1_WORD_SIZE),
-    parameter IC_MEM_ADDR_W = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_LINE_SIZE),
+    parameter IC_MEM_ADDR_W = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_SECTOR_SIZE),
     parameter L2_MEM_ADDR_W = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(L2_SECTOR_SIZE)
 ) (
     input  wire clk,
@@ -116,7 +116,7 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     input  wire [IC_MEM_PORTS-1:0]                       ic_mem_req_ready,
 
     input  wire [IC_MEM_PORTS-1:0]                       ic_mem_rsp_valid,
-    input  wire [IC_MEM_PORTS-1:0][ICACHE_LINE_SIZE*8-1:0] ic_mem_rsp_data,
+    input  wire [IC_MEM_PORTS-1:0][ICACHE_SECTOR_SIZE*8-1:0] ic_mem_rsp_data,
     input  wire [IC_MEM_PORTS-1:0][ICACHE_MEM_TAG_WIDTH-1:0] ic_mem_rsp_tag,
     output wire [IC_MEM_PORTS-1:0]                       ic_mem_rsp_ready,
 
@@ -397,7 +397,7 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             VX_mmu_fault_if immu_fault_if ();
 
             VX_mem_bus_if #(
-                .DATA_SIZE (ICACHE_LINE_SIZE),
+                .DATA_SIZE (ICACHE_SECTOR_SIZE),
                 .TAG_WIDTH (ICACHE_MEM_TAG_WIDTH)
             ) ic_mem_if [1] ();
 
@@ -446,6 +446,7 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                 .TAG_SEL_IDX    (0),
                 .CACHE_SIZE     (`VX_CFG_ICACHE_SIZE),
                 .LINE_SIZE      (ICACHE_LINE_SIZE),
+                .SECTOR_SIZE    (ICACHE_SECTOR_SIZE),
                 .NUM_BANKS      (1),
                 .NUM_WAYS       (`VX_CFG_ICACHE_NUM_WAYS),
                 .WORD_SIZE      (ICACHE_L1_WORD_SIZE),
@@ -618,15 +619,30 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // graphics; the walker is an LLC client, not an L2 client) -> memory ports
     // ========================================================================
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) l2_core_if [L2_NUM_REQS] ();
 
     for (genvar i = 0; i < L2_NUM_REQS; ++i) begin : g_l2_clients
         if (i < L2_SOCKET_REQS) begin : g_socket
-            // socket L1 mem port (dcache), widened to the L2 client tag width
+            // socket L1 mem port (dcache) on the L2 word, widened to the L2 client tag width
+            VX_mem_bus_if #(
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+                .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
+            ) dc_l2_if ();
+            if (L1_MEM_SLOT_BITS != 0) begin : g_widen
+                VX_mem_bus_widen dc_widen (
+                    .bus_in_if  (all_dc_mem_if[i]),
+                    .bus_out_if (dc_l2_if)
+                );
+            end else begin : g_wire
+                VX_mem_bus_connect dc_l2_connect (
+                    .bus_in_if  (all_dc_mem_if[i]),
+                    .bus_out_if (dc_l2_if)
+                );
+            end
             VX_mem_bus_connect l2_core_connect (
-                .bus_in_if  (all_dc_mem_if[i]),
+                .bus_in_if  (dc_l2_if),
                 .bus_out_if (l2_core_if[i])
             );
         end else begin : g_tie

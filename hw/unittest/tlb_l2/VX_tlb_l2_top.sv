@@ -19,7 +19,7 @@
 module VX_tlb_l2_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter NS   = 4,
     parameter IDW  = TLB_SOCKET_ID_WIDTH,
-    parameter DS   = `VX_CFG_L1_LINE_SIZE,
+    parameter DS   = `VX_CFG_L2_WORD_SIZE,
     parameter MTW  = DCACHE_TAG_WIDTH_BASE + arb_sel_bits(`VX_CFG_PTW_NUM_WALKERS, 1),
     parameter MAW  = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DS)
 ) (

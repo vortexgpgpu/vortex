@@ -113,7 +113,7 @@ fragment shaders it feeds. The steps below walk one primitive through it.
 | interface | signals | protocol |
 |---|---|---|
 | pass | `start` (frame kick with `GEOM_ARG` ≠ 0), `arg_addr`, `msaa`, draw rectangle | `busy` from `start` until every record is taken and every write acknowledged; it feeds the engine's busy, so the frame drain waits for it |
-| memory | one `VX_CFG_L1_LINE_SIZE` request/response port; tag top bit marks a store | valid/ready; a load goes before a store; responses always accepted |
+| memory | one `VX_CFG_L2_WORD_SIZE` request/response port; tag top bit marks a store | valid/ready; a load goes before a store; responses always accepted |
 | records | `pid` (16 b), head (14 words), bbox (4 × 16 b) | valid/ready; only released records |
 
 The datapath is in order with fixed latencies. What a primitive needs later
@@ -485,7 +485,7 @@ c4a8d1956, Vivado: 118,157 LUT, 74,619 FF, 54 DSP, 0 BRAM at 302.5 MHz (the
   leave the Q15.16 edge range takes float edges instead (guard-band fallback).
   NaN and Inf inputs give the C source's bits.
 - **Line size:** the release window is fixed at 2. The writer asserts it is
-  enough only for 64-byte lines; with `VX_CFG_L1_LINE_SIZE` = 128 a line spans
+  enough only for 64-byte lines; with `VX_CFG_L2_WORD_SIZE` = 128 a line spans
   4 `rast_vary_t` and 2 is too small (SimX derives 3). No configuration in the
   tree uses another line size.
 - **Throughput:** does not scale with the engine count ([§4.11](#411-performance-model)).

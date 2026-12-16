@@ -159,7 +159,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     ) icache_phys_bus_if[`VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS]();
 
     VX_mem_bus_if #(
-        .DATA_SIZE (ICACHE_LINE_SIZE),
+        .DATA_SIZE (ICACHE_SECTOR_SIZE),
         .TAG_WIDTH (ICACHE_MEM_TAG_WIDTH)
     ) icache_mem_bus_if[1]();
     wire icache_req_empty;
@@ -173,6 +173,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .TAG_SEL_IDX    (0),
         .CACHE_SIZE     (`VX_CFG_ICACHE_SIZE),
         .LINE_SIZE      (ICACHE_LINE_SIZE),
+        .SECTOR_SIZE    (ICACHE_SECTOR_SIZE),
         .NUM_BANKS      (ICACHE_NUM_BANKS),
         .NUM_WAYS       (`VX_CFG_ICACHE_NUM_WAYS),
         .WORD_SIZE      (ICACHE_L1_WORD_SIZE),
@@ -863,7 +864,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_dxa_req_bus_if per_core_dxa_req_bus_if[`VX_CFG_SOCKET_SIZE]();
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
     ) dxa_gmem_bus_if[1]();
 
@@ -946,12 +947,12 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     ///////////////////////////////////////////////////////////////////////////
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
     ) unit_mem_bus_if[UMMU_NUM_REQS]();
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
     ) unit_phys_bus_if[UMMU_NUM_REQS]();
 
@@ -991,7 +992,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .FLUSH_ORDER  (0),  // the tcache and rtcache forward no flush, the DXA sends none
         .RSP_OUT_BUF  (2),
         .ALWAYS_JOIN  (1),
-        .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE    (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH    (SOCKET_MEM_TAG_WIDTH)
     ) ummu (
         .clk         (clk),
@@ -1026,6 +1027,44 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
     wire mem_arb_empty;
 
+    // The icache and dcache memory ports on the L2 word: a narrower L1 sector
+    // rides its slot of the word.
+    VX_mem_bus_if #(
+        .DATA_SIZE (L2_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
+    ) icache_l2_bus_if[1]();
+
+    VX_mem_bus_if #(
+        .DATA_SIZE (L2_WORD_SIZE),
+        .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
+    ) dcache_l2_bus_if[L1_MEM_PORTS]();
+
+    for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_l1_l2_bus
+        if (L1_MEM_SLOT_BITS != 0) begin : g_widen
+            if (i == 0) begin : g_icache
+                VX_mem_bus_widen icache_widen (
+                    .bus_in_if  (icache_mem_bus_if[0]),
+                    .bus_out_if (icache_l2_bus_if[0])
+                );
+            end
+            VX_mem_bus_widen dcache_widen (
+                .bus_in_if  (dcache_mem_bus_if[i]),
+                .bus_out_if (dcache_l2_bus_if[i])
+            );
+        end else begin : g_wire
+            if (i == 0) begin : g_icache
+                VX_mem_bus_connect icache_l2_bus_connect (
+                    .bus_in_if  (icache_mem_bus_if[0]),
+                    .bus_out_if (icache_l2_bus_if[0])
+                );
+            end
+            VX_mem_bus_connect dcache_l2_bus_connect (
+                .bus_in_if  (dcache_mem_bus_if[i]),
+                .bus_out_if (dcache_l2_bus_if[i])
+            );
+        end
+    end
+
     // L2-facing memory ports. Port 0 arbitrates icache and dcache with the
     // socket-resident units' memory ports (tcache, rtcache, DXA gmem) as
     // peers; priority order keeps icache first and DXA bulk traffic last so
@@ -1034,21 +1073,21 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_mem_bus_if
         if (i == 0) begin : g_i0
             VX_mem_bus_if #(
-                .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
             ) socket_arb_in_if[SOCKET_MEM_ARB_REQS]();
 
             VX_mem_bus_if #(
-                .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
             ) socket_arb_out_if[1]();
 
             VX_mem_bus_connect socket_arb_in_icache_mem_arb_idx_connect (
-                .bus_in_if  (icache_mem_bus_if[0]),
+                .bus_in_if  (icache_l2_bus_if[0]),
                 .bus_out_if (socket_arb_in_if[ICACHE_MEM_ARB_IDX])
             );
             VX_mem_bus_connect socket_arb_in_dcache_mem_arb_idx_connect (
-                .bus_in_if  (dcache_mem_bus_if[0]),
+                .bus_in_if  (dcache_l2_bus_if[0]),
                 .bus_out_if (socket_arb_in_if[DCACHE_MEM_ARB_IDX])
             );
         `ifdef SOCKET_UNIT_MMU_ENABLE
@@ -1094,7 +1133,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             VX_mem_bus_arb #(
                 .NUM_INPUTS (SOCKET_MEM_ARB_REQS),
                 .NUM_OUTPUTS(1),
-                .DATA_SIZE  (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE  (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH  (SOCKET_MEM_TAG_WIDTH),
                 .TAG_SEL_IDX(0),
                 .ARBITER    ("P"), // icache first, DXA last
@@ -1128,12 +1167,12 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             );
         end else begin : g_i
             VX_mem_bus_if #(
-                .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
             ) l1_mem_arb_bus_if();
 
             VX_mem_bus_connect l1_mem_arb_bus_connect (
-                .bus_in_if  (dcache_mem_bus_if[i]),
+                .bus_in_if  (dcache_l2_bus_if[i]),
                 .bus_out_if (l1_mem_arb_bus_if)
             );
             VX_mem_bus_connect mem_bus_connect (

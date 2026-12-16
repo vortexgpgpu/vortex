@@ -336,7 +336,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
     // Socket-shared DXA engine + staging-return switch
     // ========================================================================
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
     ) dxa_gmem_bus_if[1]();
 
@@ -449,19 +449,19 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
     // Socket memory arbiter: {icache (tied), dcache, DXA gmem} -> L2
     // ========================================================================
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
     ) socket_mem_bus_if [L1_MEM_PORTS] ();
 
     for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_mem_bus_if
         if (i == 0) begin : g_i0
             VX_mem_bus_if #(
-                .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
             ) socket_arb_in_if[SOCKET_MEM_ARB_REQS]();
 
             VX_mem_bus_if #(
-                .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
             ) socket_arb_out_if[1]();
 
@@ -486,7 +486,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
             VX_mem_bus_arb #(
                 .NUM_INPUTS (SOCKET_MEM_ARB_REQS),
                 .NUM_OUTPUTS(1),
-                .DATA_SIZE  (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE  (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH  (SOCKET_MEM_TAG_WIDTH),
                 .TAG_SEL_IDX(0),
                 .ARBITER    ("P"), // icache first, DXA last
@@ -515,7 +515,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
     // Shared L2 (PASSTHRU wires when VX_CFG_L2_ENABLE is off)
     // ========================================================================
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) l2_core_if [L2_NUM_REQS] ();
 

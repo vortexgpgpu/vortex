@@ -58,14 +58,14 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     // Geometry front end line port (to the L2).
     output wire                             geom_req_valid,
     output wire                             geom_req_rw,
-    output wire [`VX_CFG_MEM_ADDR_WIDTH-`CLOG2(`VX_CFG_L1_LINE_SIZE)-1:0] geom_req_addr,
-    output wire [`VX_CFG_L1_LINE_SIZE*8-1:0] geom_req_data,
-    output wire [`VX_CFG_L1_LINE_SIZE-1:0]  geom_req_byteen,
+    output wire [`VX_CFG_MEM_ADDR_WIDTH-`CLOG2(`VX_CFG_L2_WORD_SIZE)-1:0] geom_req_addr,
+    output wire [`VX_CFG_L2_WORD_SIZE*8-1:0] geom_req_data,
+    output wire [`VX_CFG_L2_WORD_SIZE-1:0]  geom_req_byteen,
     output wire [MEM_ATTR_WIDTH-1:0]        geom_req_attr,
     output wire [7:0]                       geom_req_tag,
     input  wire                             geom_req_ready,
     input  wire                             geom_rsp_valid,
-    input  wire [`VX_CFG_L1_LINE_SIZE*8-1:0] geom_rsp_data,
+    input  wire [`VX_CFG_L2_WORD_SIZE*8-1:0] geom_rsp_data,
     input  wire [7:0]                       geom_rsp_tag,
     output wire                             geom_rsp_ready
 `endif
@@ -163,7 +163,7 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
 `ifdef VX_CFG_EXT_GEOM_ENABLE
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (UUID_WIDTH + 8)
     ) geom_bus_if();
     assign geom_req_valid  = geom_bus_if.req_valid;

@@ -24,7 +24,7 @@ module VX_ptw import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter NUM_WALKERS     = `VX_CFG_PTW_NUM_WALKERS,
     parameter WALK_CACHE_SIZE = `VX_CFG_PTW_WALK_CACHE_SIZE,
     parameter PT_LEVELS       = `VX_VM_PT_LEVEL,
-    parameter DATA_SIZE       = `VX_CFG_L1_LINE_SIZE,
+    parameter DATA_SIZE       = `VX_CFG_L2_WORD_SIZE,
     parameter ID_WIDTH        = `CLOG2(`VX_CFG_L2_TLB_MSHR_SIZE),
     // Cache-facing PTE-port tag width (must hold the mem-bus {uuid,value}
     // struct); the walker index rides its top bits.

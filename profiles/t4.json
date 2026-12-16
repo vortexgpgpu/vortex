@@ -26,6 +26,7 @@
     "EXT_RASTER_ENABLE, EXT_OM_ENABLE": "Inherited on: the datacenter T4 keeps Turing's graphics pipeline for virtual workstations",
     "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies: Jia et al., Dissecting the NVIDIA Turing T4 GPU via Microbenchmarking (arXiv 1903.07486), Table 3.1 and Figure 3.5: L1 hit 32, L2 hit 188, L2 miss with a TLB hit 296 cycles on the T4 (TU104)",
     "L2_LINK_LATENCY, L2_MSHR_SIZE": "Inherited from rtx2060 (64 each way, 32 MSHRs), which the T4's measured 188-cycle L2 hit calibrates. Little's law here: 108 cycles x 201 B/cycle (320 GB/s / 1590 MHz) / (16 x 64 B) = 21.2, within the 32",
-    "PLATFORM_MEMORY_LATENCY": "33 core cycles beyond the L2 link, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the T4's 296-cycle global memory latency"
+    "PLATFORM_MEMORY_LATENCY": "33 core cycles beyond the L2 link, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the T4's 296-cycle global memory latency",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE, L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Inherited from rtx2060: the Turing SM and L2 (128 B L1 lines of 32 B sectors, Nsight Compute Kernel Profiling Guide; Jia et al., Dissecting the NVidia Turing T4 GPU via Microbenchmarking (arXiv 1903.07486): 64 B L2 fill granule)"
   }
 }
