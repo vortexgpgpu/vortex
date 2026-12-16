@@ -76,7 +76,7 @@ it.
 | 1 | `vx_rsqrtf` | 1/√x | x < 0 → NaN, +inf → 0 |
 | 2 | `vx_ex2f` | 2^x | \|x\| ≥ 128 → inf or 0; 0 → 1 |
 | 3 | `vx_lg2f` | log₂ x | x < 0 → NaN, 0 → −inf |
-| 4 | `vx_sinpif` | sin(πx) | |
+| 4 | `vx_sinpif` | sin(πx) | 0 < \|x\| < 2^−25 → ±0 |
 | 5 | `vx_cospif` | cos(πx) | |
 | 6 | `vx_tanhf` | tanh x | \|x\| ≥ 8 → ±1; \|x\| < 2^−5 → x |
 
@@ -411,8 +411,9 @@ instructions interleave, so a per-block accumulator would mix warps.
   (`ci/baselines/synthesis/beacon_asic/tfu.json`); not measured as an A/B.
 - **Cost:** the shift and the lg2 add take a stage each (two of the nine);
   the shift covers exponents 96 to 159, and outside it the reduced argument
-  is zero. Below 2^−31 that costs sinpi an absolute error under
-  π·2^−31 (inside the §7.8 bound); from 2^33 up every sin/cos argument is an
+  is zero. With the 6 fraction bits the interpolation drops, sinpi returns
+  ±0 for 0 < |x| < 2^−25, an absolute error under π·2^−25 (inside the §7.8
+  bound); from 2^33 up every sin/cos argument is an
   even integer, and ex2 overflows to a special from exponent 134.
 
 ### 4.12 Performance model
@@ -607,26 +608,48 @@ fit by Lawson iteration; `--check`, `--report`), which writes
 (`vortex::tfu::eval`) is the bit-exact C model of the PE that SimX, the unit
 test and the regression share.
 
-**Accuracy.** `raw_accurate` in
-[`tests/regression/tfu/main.cpp`](../../tests/regression/tfu/main.cpp) checks
-each result against libm in double precision, on the test's inputs (a quarter
-of them arbitrary bit patterns), excluding specials, subnormal inputs and results
-decided by the overflow rule:
+**Accuracy.** The bounds below were proven by an exhaustive sweep of the
+golden model (`sw/common/tfu.cpp`) over all 2^32 inputs against a
+high-precision reference. ULP errors are in ulps of the exact result, over
+normal finite inputs.
 
-| function | bound |
+| function | proven bound |
 |---|---|
-| rcp, rsqrt, ex2 | ≤ 2 ULP |
-| lg2 | absolute ≤ 2^−22 for x in [0.5, 2], else ≤ 2 ULP |
-| sinpi, cospi | absolute ≤ 2^−21 |
-| tanh | relative ≤ 2^−11 |
+| rcp | 0.834 ULP |
+| rsqrt | 1.257 ULP |
+| ex2 | 0.964 ULP |
+| lg2 | absolute 2^−23.25 for x in [0.5, 2], else 1.093 ULP |
+| sinpi, cospi | absolute 2^−22.33 |
+| tanh | relative 2^−11.58 |
+| `vx_sqrtf_fast` (`x·rsqrt(x)`) | 1.620 ULP |
+| `vx_divf_fast` (`a·rcp(b)`) | ≤ 2.000 ULP for \|b\| in [2^−126, 2^126] and a normal quotient (≤ 1.603 unless the quotient is a power of two) |
 
-A subnormal result is held to 1.5 ULP of its own exponent plus 2^−150 (one
-rounding at 2^−149). The edge inputs whose rounding at 2^−149 is decided
-(exact powers of two, values clear of a rounding boundary, and the 2^−150 tie,
-which rounds up) are held to their exact results.
+Subnormal results are within 0.666 ULP for rcp and 0.723 ULP for ex2. The
+absolute bounds leave relative error unbounded near lg2's zero (x = 1) and
+near the zeros of sinpi and cospi.
 
-The composites' tolerances are in the same file. The bounds are measured on
-those inputs, not proven.
+Specials, bit-exact:
+- **NaN:** canonical quiet NaN `0x7fc00000` (a signaling NaN is quietened,
+  the sign is dropped).
+- **±inf:** rcp → ±0; rsqrt +inf → +0, −inf → NaN; ex2 +inf → +inf,
+  −inf → +0; lg2 +inf → +inf, −inf → NaN; sinpi, cospi → NaN; tanh → ±1.
+- **±0:** rcp → ±inf; rsqrt → ±inf; ex2 → 1; lg2 → −inf; sinpi → ±0;
+  cospi → 1; tanh → ±0.
+- **Subnormal inputs** behave exactly as ±0. That is correct for ex2 and
+  cospi. IEEE differs for rcp (±inf; IEEE is finite for |x| ≥ 2^−128),
+  rsqrt (±inf; IEEE 2^63 to 2^74.5, or NaN for negative x), lg2 (−inf; IEEE
+  −126 to −149, or NaN for negative x), and sinpi and tanh (±0; IEEE πx
+  and x).
+- **Zero results of normal inputs:** sinpi of 0 < |x| < 2^−25 is ±0, and
+  cospi(±0.49999997) is 0.
+- **Rounding tie:** ex2(−150) returns 2^−149 (half up; RNE gives 0).
+- No result has the wrong sign, and no finite result overflows to infinity.
+
+`raw_accurate` in
+[`tests/regression/tfu/main.cpp`](../../tests/regression/tfu/main.cpp) checks
+each result against libm in double precision on the test's inputs, with looser
+tolerances than the bounds above; the composites' tolerances are in the same
+file.
 
 ## Appendix: SimX models
 
