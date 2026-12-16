@@ -683,15 +683,25 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         wire [CTXS-1:0]  done_mask = transfer_done ? (CTXS'(1) << done_ctx) : '0;
         wire [CTXS-1:0]  free_next = ~ctx_active_r | done_mask;
         wire [CTX_W-1:0] new_ctx;
+        wire [CTXS-1:0]  new_oh;
         if (CTXS == 2) begin : g_new2
             assign new_ctx = ~free_next[0];
+            assign new_oh  = CTXS'(1) << new_ctx;
         end else begin : g_newn
-            VX_priority_encoder #(
+            // the lowest free context, one-hot: whether a lower context is
+            // idle comes from the register, and the completing one (late)
+            // only gates it
+            assign new_oh[0] = free_next[0];
+            for (genvar c = 1; c < CTXS; ++c) begin : g_oh
+                wire idle_lo = (| (~ctx_active_r[c-1:0]));
+                wire done_lo = transfer_done && (done_ctx < CTX_W'(c));
+                assign new_oh[c] = free_next[c] && ~idle_lo && ~done_lo;
+            end
+            VX_onehot_encoder #(
                 .N (CTXS)
             ) new_ctx_enc (
-                .data_in   (free_next),
-                `UNUSED_PIN (onehot_out),
-                .index_out (new_ctx),
+                .data_in  (new_oh),
+                .data_out (new_ctx),
                 `UNUSED_PIN (valid_out)
             );
         end
@@ -716,7 +726,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 agu_ctx_r    <= '0;
             end else begin
                 ctx_active_r <= (ctx_active_r & ~done_mask)
-                              | (promote_now ? (CTXS'(1) << new_ctx) : '0);
+                              | (promote_now ? new_oh : '0);
                 if (promote_now) begin
                     agu_ctx_r <= new_ctx;
                 end
