@@ -233,8 +233,8 @@ tests:
     cores: 2
     l2cache: true
 # The same cluster with the fill port at the default banks: an LMEM row (4
-# banks) narrower than a mem block, so one block's row writes reach a bank in
-# two rows, which the fill buffer must both write.
+# banks) narrower than a mem block, so one block's write spans several rows,
+# which the fill buffer takes a row a cycle, an entry each.
 - id: model_parity-dxa-xsm-fill
   check: model_parity
   xlen: [32]
