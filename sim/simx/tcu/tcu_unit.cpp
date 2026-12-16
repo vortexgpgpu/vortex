@@ -1394,20 +1394,19 @@ public:
     int32_t  cta = -1;      // K-major: the (cta, step_k, step_n) block
     uint32_t step_k = 0;
     uint32_t step_n = 0;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-    uint32_t desc = 0; // K-major: the B descriptor
-#endif
+    // K-major: the B descriptor. WGMMAs of one CTA at the same (step_k, step_n)
+    // can read other B tiles (another stage, or another warpgroup), with or
+    // without async WGMMA, so the descriptor is always part of the key.
+    uint32_t desc = 0;
 
     bool same_row(const bbuf_slot_t& key) const {
       if (kmajor != key.kmajor || sparse != key.sparse) {
         return false;
       }
       if (kmajor) {
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
         if (desc != key.desc) {
           return false;
         }
-#endif
         return cta == key.cta && step_k == key.step_k && step_n == key.step_n;
       }
       return row == key.row;
@@ -2224,9 +2223,7 @@ public:
       key.cta    = req.cta;
       key.step_k = req.step_k;
       key.step_n = req.step_n;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
       key.desc = req.desc_b;
-#endif
     } else {
       uint32_t n_steps = xtile_n_of(req.cd_nregs) / cfg::tcN;
       uint32_t blk = req.step_k * n_steps + req.step_n;
