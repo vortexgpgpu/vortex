@@ -1217,8 +1217,8 @@ tests:
   args: -m128 -n128 -k256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=64 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_COMPACT=1 -DDXAF=2
   shape: {threads: 32, warps: 16}
-# Two channels on one worker under VM: channel 1 translates through its own
-# unit-MMU port.
+# Two channels on one worker under VM: the channels share the DXA's one
+# unit-MMU port, merged round robin ahead of it and split by the tag after it.
 - id: model_parity-wgmma-pp-dxa-wide-vm
   check: model_parity
   via: blackbox
