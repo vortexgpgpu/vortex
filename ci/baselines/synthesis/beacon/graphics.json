@@ -178,7 +178,7 @@
     "dut": "gfx",
     "result": {
       "bram": 161.5,
-      "build_time_s": 480,
+      "build_time_s": 500,
       "deep_endpoints": 3583,
       "deepest_paths": [
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
@@ -203,11 +203,11 @@
       "ff": 470431,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 459268,
+      "lut": 459267,
       "lutram": 22361,
       "max_levels": 16,
       "pred_fmax_mhz": 256.6,
-      "risk_endpoints": 251,
+      "risk_endpoints": 269,
       "tied_bits": 1076,
       "tied_ports": [
         {
@@ -466,7 +466,7 @@
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 8,
         "l2cache/g_cache_cache/cache_init": 8,
         "l2cache/g_cache_cache/g_banks_*_bank": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
+        "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/dirty_trans": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_dirty_store_dirty_store": 8,
@@ -490,7 +490,7 @@
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 8
       },
       "uram": 0,
-      "watch_endpoints": 26235,
+      "watch_endpoints": 25731,
       "watch_levels": 8
     }
   },
@@ -501,7 +501,7 @@
     "dut": "gfxvm",
     "result": {
       "bram": 237.5,
-      "build_time_s": 545,
+      "build_time_s": 555,
       "deep_endpoints": 3587,
       "deepest_paths": [
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
@@ -529,8 +529,8 @@
       "lut": 539577,
       "lutram": 26888,
       "max_levels": 16,
-      "pred_fmax_mhz": 236.0,
-      "risk_endpoints": 449,
+      "pred_fmax_mhz": 242.7,
+      "risk_endpoints": 473,
       "tied_bits": 1078,
       "tied_ports": [
         {
@@ -793,7 +793,7 @@
         "l2cache/g_bypass_cache_bypass/g_req_pending_req_pending": 8,
         "l2cache/g_cache_cache/cache_init": 10,
         "l2cache/g_cache_cache/g_banks_*_bank": 10,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
+        "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/dirty_trans": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_dirty_store_dirty_store": 8,
@@ -821,7 +821,7 @@
         "ummu/tlb/mshr": 8
       },
       "uram": 0,
-      "watch_endpoints": 33353,
+      "watch_endpoints": 32345,
       "watch_levels": 8
     }
   },

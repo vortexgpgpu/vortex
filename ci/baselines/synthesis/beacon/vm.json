@@ -6,7 +6,7 @@
     "dut": "vm",
     "result": {
       "bram": 159.0,
-      "build_time_s": 150,
+      "build_time_s": 155,
       "deep_endpoints": 0,
       "deepest_paths": [
         "10  l2tlb/mshr/drain_rr_r[0] -> l2tlb/mshr/reqpool/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram.ra[0]",
@@ -34,7 +34,7 @@
       "lut": 195228,
       "lutram": 14553,
       "max_levels": 10,
-      "pred_fmax_mhz": 260.7,
+      "pred_fmax_mhz": 256.3,
       "risk_endpoints": 232,
       "tied_bits": 118,
       "tied_ports": [
@@ -102,7 +102,7 @@
         "g_sockets_*_g_immu_immu": 8,
         "g_sockets_*_g_immu_immu/tlb/mshr": 8,
         "l2cache/g_cache_cache/g_banks_*_bank": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
+        "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_flush": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr/mshr_store": 8,
@@ -131,7 +131,7 @@
         "ptw/walk_cache": 8
       },
       "uram": 0,
-      "watch_endpoints": 5450,
+      "watch_endpoints": 4942,
       "watch_levels": 8
     }
   }
