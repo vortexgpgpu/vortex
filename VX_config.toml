@@ -190,8 +190,9 @@ VX_CFG_MEM_ADDR_WIDTH = "expr: 48 if $VX_CFG_XLEN_64 else 32"
 VX_CFG_L1_LINE_SIZE   = "expr: $VX_CFG_MEM_BLOCK_SIZE"
 # L1 sector in bytes, the icache/dcache fill and miss-request granule: the L1 line, at most one memory block.
 VX_CFG_L1_SECTOR_SIZE = "expr: min($VX_CFG_L1_LINE_SIZE, $VX_CFG_MEM_BLOCK_SIZE)"
-# L2 word in bytes: the socket memory bus to the L2, the bytes an L2 bank serves per clock; an L1 sector narrower than it rides it with byte enables.
-VX_CFG_L2_WORD_SIZE   = "expr: $VX_CFG_L1_SECTOR_SIZE"
+# L2 word in bytes: the socket memory bus to the L2, the bytes an L2 bank serves per clock; the L1 line, at most one memory block.
+# An L1 sector narrower than it rides it with byte enables.
+VX_CFG_L2_WORD_SIZE   = "expr: min($VX_CFG_L1_LINE_SIZE, $VX_CFG_MEM_BLOCK_SIZE)"
 # L2 cache line size in bytes: two memory blocks (two sectors) when the L2 is enabled, else the L2 word.
 VX_CFG_L2_LINE_SIZE   = "expr: (2 * $VX_CFG_MEM_BLOCK_SIZE) if $VX_CFG_L2_ENABLE else $VX_CFG_L2_WORD_SIZE"
 # L2 sector size in bytes, the L2 fill and memory-transaction granule: one memory block when enabled, else the L2 word.

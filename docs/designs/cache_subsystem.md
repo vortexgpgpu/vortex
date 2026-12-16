@@ -1070,7 +1070,7 @@ capacity and converts DRAM round trips into on-chip hits.
 | `VX_CFG_MEM_BLOCK_SIZE` | `64` | Memory-bus transaction size. Anchors every level's line/sector: larger blocks amortize DRAM overhead but waste bandwidth on sparse access. |
 | `VX_CFG_L1_LINE_SIZE` | `MEM_BLOCK` | L1 line (icache, dcache). |
 | `VX_CFG_L1_SECTOR_SIZE` | `min(L1_LINE_SIZE, MEM_BLOCK)` | L1 fill and miss-request granule. |
-| `VX_CFG_L2_WORD_SIZE` | `L1_SECTOR_SIZE` | Socket memory bus to the L2: the bytes an L2 bank serves per clock; also the line of the texture, raster and OM caches and the DXA's request. |
+| `VX_CFG_L2_WORD_SIZE` | `min(L1_LINE_SIZE, MEM_BLOCK)` | Socket memory bus to the L2: the bytes an L2 bank serves per clock; also the line of the texture, raster and OM caches and the DXA's request. |
 | `VX_CFG_L2_LINE_SIZE` | `2×MEM_BLOCK` **if L2 enabled**, else `L2_WORD_SIZE` | Doubled line halves tag count. |
 | `VX_CFG_L2_SECTOR_SIZE` | `MEM_BLOCK` **if L2 enabled**, else `L2_WORD_SIZE` | Fills stay at the bus granule. |
 | `VX_CFG_L3_LINE_SIZE` / `VX_CFG_L3_SECTOR_SIZE` | same shape, keyed on `L3_ENABLE`, falling back to `L2_SECTOR_SIZE` | |
