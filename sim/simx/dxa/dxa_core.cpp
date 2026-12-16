@@ -174,6 +174,7 @@ public:
     // smem_wr multicast replay state.
     uint32_t                mc_cta_idx = 0;      // 0..cta_indices.size()
     uint32_t                km_elem_idx = 0;     // 0..km_num_elems (K-major scatter)
+    uint32_t                swz_byte_idx = 0;    // a swizzled line's next byte
 
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     // tensor store: the worker reads the source rows and writes the lines
@@ -218,6 +219,7 @@ public:
       w.ag_idx = 0;
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
+      w.swz_byte_idx = 0;
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
       w.s2g = false;
       w.s2g_acc_idx = 0;
@@ -680,6 +682,7 @@ private:
       }
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
+      w.swz_byte_idx = 0;
     }
     w.agu_ctx = c;
     w.work_list.clear();
@@ -1134,6 +1137,7 @@ private:
     bool swz_notify = false;
     uint32_t swz_bar = 0;
     bool swz_beat = false;
+    uint32_t swz_next = 0;
 #endif
 
     for (uint32_t emitted = 0; emitted < DxaCore::LMEM_PORTS_PER_CORE; ++emitted) {
@@ -1199,7 +1203,12 @@ private:
 
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
       if (swz != 0 && !lw.scatter) {
-        for (uint32_t b = 0; b < wlen; ++b) {
+        // the swizzle stays inside an LMEM row, so a line wider than the row
+        // takes one beat per row, as the RTL writes one row per beat
+        const uint32_t b0 = w.swz_byte_idx;
+        const uint64_t swz_row = (base_byte0 + b0) & kRowMask;
+        uint32_t b = b0;
+        for (; b < wlen && ((base_byte0 + b) & kRowMask) == swz_row; ++b) {
           uint64_t d = LocalMem::swizzle(base_byte0 + b, swz);
           uint32_t h = (kHalves > 1) ? uint32_t((d / kLmemWordSize) & (kHalves - 1)) : 0u;
           uint32_t off = uint32_t(d & (kLmemWordSize - 1));
@@ -1211,15 +1220,17 @@ private:
                                           : uint8_t((lw.cfill >> ((b & 3) * 8)) & 0xff);
         }
         swz_beat = true;
+        const bool span_done = (b == wlen);
         bool is_last_replay = !x.is_multicast || (w.mc_cta_idx + 1 == x.cta_indices.size());
-        if (lw_last && (x.is_multicast || is_last_replay)) {
+        if (span_done && lw_last && (x.is_multicast || is_last_replay)) {
           swz_notify = true;
           swz_bar = x.req.bar_id + this->mc_bar_off(x, cta_warp_idx);
         }
         ++x.writes_emitted;
-        // the span is the line's write; the replay or release follows the beat
+        // the replay or release follows the beat
         beat_sent = true;
-        line_done = true;
+        line_done = span_done;
+        swz_next = span_done ? 0 : b;
         break;
       }
 #endif
@@ -1352,6 +1363,9 @@ private:
       return;
     }
     w.mc_cta_idx = 0;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    w.swz_byte_idx = swz_next;
+#endif
     if (line_done) {
       w.km_elem_idx = 0;
       this->release_slot(w, w.drain_slot);
@@ -1412,6 +1426,7 @@ private:
     w.ag_idx = 0;
     w.mc_cta_idx = 0;
     w.km_elem_idx = 0;
+    w.swz_byte_idx = 0;
   }
 
   // ── Members ──────────────────────────────────────────────────────────
