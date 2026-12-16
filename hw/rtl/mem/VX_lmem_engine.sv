@@ -138,8 +138,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     // store merging: the part's 4-byte banks, as units of a bank word
     localparam NUM_UNITS      = (WORD_SIZE > 4) ? (WORD_SIZE / 4) : 1;
     localparam UNIT_SIZE      = WORD_SIZE / NUM_UNITS;
-    // a one-unit bank word has nothing to merge
-    localparam MERGE_ON       = (STORE_MERGE != 0) && (NUM_UNITS > 1);
+    // a one-unit bank word or a one-lane request has nothing to merge
+    localparam MERGE_ON       = (STORE_MERGE != 0) && (NUM_UNITS > 1) && (NUM_LANES > 1);
 
     `STATIC_ASSERT(ADDR_WIDTH > BANK_SEL_BITS, ("invalid parameter"))
 
@@ -394,7 +394,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     end else begin : g_no_s1_wait
         assign s1_wait  = '0;
         assign s1_merge = 1'b0;
-        `UNUSED_VAR ({s0_wait, s0_units, s1_units})
+        `UNUSED_VAR ({s0_merge, s0_wait, s0_units, s1_units})
     end
 
     `RUNTIME_ASSERT (~(pass_fire && s1_last) || ((s1_pending & ~served) == '0),
