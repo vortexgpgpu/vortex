@@ -32,8 +32,8 @@ namespace {
 // Ocache configuration constants (default config).
 constexpr uint32_t kOcacheNumReqs  = VX_CFG_OCACHE_NUM_BANKS;
 constexpr uint32_t kOcacheMemPorts = 1;
-constexpr uint32_t kOcacheLineSize = VX_CFG_MEM_BLOCK_SIZE;
-constexpr uint64_t kOcacheLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+constexpr uint32_t kOcacheLineSize = VX_CFG_L2_WORD_SIZE;
+constexpr uint64_t kOcacheLineMask = ~uint64_t(kOcacheLineSize - 1);
 
 // Samples of a multisampled pixel, each its own column of the planes.
 constexpr uint32_t kMsaaSamples = 4;
