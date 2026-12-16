@@ -407,9 +407,12 @@ changes outside this doc; they show that mechanism's own effect.
   cycles, interleaved 79,643 → 57,553; 16 SMs 8,265 / 7,767 → 7,015 /
   6,577 (cold / warm). It keeps 97–106% of what a two-port bank RAM saves with
   two channels.
-- **Cost.** lmem DUT, against no fill path: +13,470 LUT, +6,034 FF, BRAM
-  unchanged (64), depth unchanged (12); predicted Fmax 334.7 → 298.2 MHz. SRAM bits unchanged; each
-  bank is two half-depth macros.
+- **Cost.** lmem DUT, against no fill path: +13.2K to +13.5K LUT, +6.0K FF,
+  depth unchanged (12), predicted Fmax about 335 → 300 MHz. SRAM bits are
+  unchanged, but each bank is two half-depth macros: on the FPGA flow a
+  small LMEM doubles its BRAM count (16 → 32 in the `lmem` gate entry,
+  each sub-bank half-filling a BRAM), while the h100 LMEM (228 KB) keeps
+  it (64).
 
 ### 4.6 Compact copy forms and arrive.expect_tx
 
