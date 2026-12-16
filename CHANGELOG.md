@@ -59,15 +59,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   back on one channel; each line is a half-row write, two a cycle on disjoint LMEM bank halves. *Why:* 128 B/clk per worker: −5.0%
   over one channel (SimX h100 pp, 1 SM, no fill path, 2026-12-15). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
 - **Local-memory fill port on single-port RAM (`VX_CFG_LMEM_FILL_PORT_ENABLE`, `VX_CFG_LMEM_FILL_BUF`; on in the h100 profile).**
-  Two half-depth `VX_sp_ram` per bank (even/odd rows); DXA rows drain from a fill buffer beside the reads. *Why:* SimX h100 pp, 1
-  SM: −18.6%, 97–106% of the two-port gain (2026-12-15). *Cost (beacon_asic, ASAP7, 2026-12-16):* vs a two-port macro at a
-  1.5× premium, −19.7% area at the h100 LMEM (break-even 1.13×), +5.2% at the CI 32 KB LMEM (break-even 1.66×); lmem DUT
-  p_fmax 335 → 301 MHz, above the gpu_h100 critical path. See [LSU doc](docs/designs/lsu_pipeline_design.md#52-local-path).
+  Two half-depth `VX_sp_ram` per bank, a fill buffer per group. *Why:* SimX h100 pp 1 SM −18.6% (2026-12-15); lmem fmax 335 → 301.
+  ASIC vs two-port at 1.5×: −19.7% (h100), +5.2% (CI 32 KB). See [LSU doc](docs/designs/lsu_pipeline_design.md#52-local-path).
 - **DXA compact copies, arrive.expect_tx in one op (`VX_CFG_DXA_COMPACT`, `VX_CFG_BAR_ARRIVE_TX`, on in the h100 profile).** 2D
-  copy from one lane's registers, forms 3/4 also expect_tx/arrive; `vx_barrier_arrive_expect_tx`. *Why:* NVIDIA's stage in 3
-  instructions. SimX h100 pp, 1 SM, fill path on as shipped (2026-12-16): forms 3+4 −0.5% (83,352 → 82,921 cycles);
-  form 3 alone +1.0% (84,211). Without the fill path (2026-12-15): form 3 −0.5%, −287 instrs.
-  See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
+  copy from one lane's registers, forms 3/4 also expect_tx/arrive. *Why:* NVIDIA's stage in 3 instructions; h100 + fill
+  (2026-12-16): forms 3+4 −0.5%, form 3 +1.0%; no fill: form 3 −0.5%. See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
 - **DXA multicast to the cores of the issuer's socket (`VX_CFG_DXA_MCAST_XSM`, off by default).** Rank r of a rank-q issuer is
   socket core issuer + r - q, at the issuer's LMEM offset and barrier. *Why:* SimX h100 2x1 cluster (2026-12-07): -6% to -15% in 3
   of 4 cells where L2 banks bind, +16% to +28% otherwise, so off. See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
