@@ -69,6 +69,31 @@ constexpr uint32_t kLmemWordSize = VX_CFG_MEM_BLOCK_SIZE;
 constexpr uint32_t kGmemLineSize = VX_CFG_L1_LINE_SIZE;
 constexpr uint64_t kGmemLineMask = ~uint64_t(VX_CFG_L1_LINE_SIZE - 1);
 
+// A queue of at most N entries held in place: no allocation per push or pop.
+template <typename T, uint32_t N>
+class FixedQueue {
+public:
+  bool empty() const { return n_ == 0; }
+  uint32_t size() const { return n_; }
+  T &front() { return buf_[head_]; }
+  const T &front() const { return buf_[head_]; }
+  void push_back(const T &v) {
+    VX_ASSERT(n_ < N, "DXA queue over its " << N << " entries");
+    buf_[(head_ + n_) % N] = v;
+    ++n_;
+  }
+  void pop_front() {
+    head_ = (head_ + 1) % N;
+    --n_;
+  }
+  void clear() { head_ = n_ = 0; }
+
+private:
+  std::array<T, N> buf_{};
+  uint32_t head_ = 0;
+  uint32_t n_ = 0;
+};
+
 // Cores served by one (socket-resident) DXA engine.
 constexpr uint32_t kCoresPerSocket = VX_CFG_SOCKET_SIZE;
 // A delivered line reaches its SMEM write through two pipeline registers.
@@ -230,7 +255,7 @@ public:
 #if VX_CFG_DXA_TAGLESS
     // the queued out-of-bounds dense lines (slots, oldest first) and the
     // cycle of the last pop; the table entries' state; an index wrap pending
-    std::deque<uint32_t> tl_oobq;
+    FixedQueue<uint32_t, kTlOobQ> tl_oobq;
     uint64_t tl_oobq_pop = 0;
     std::array<bool, kTlTable> tl_busy{};
     std::array<uint64_t, kTlTable> tl_free{};
@@ -242,7 +267,7 @@ public:
       uint32_t n = 0;    // reads of the row
       uint32_t sent = 0; // reads sent
     };
-    std::array<std::deque<ChRow>, kLanes> chq;
+    std::array<FixedQueue<ChRow, kChRows>, kLanes> chq;
     uint32_t next_ch = 0;                        // the channel the next row goes to
     std::deque<uint32_t>    issued_order;        // outstanding tags in issue order
     uint32_t                drain_slot = UINT32_MAX; // slot currently draining
@@ -1370,8 +1395,7 @@ private:
     if (!x.dense) {
       w.tl_busy[entry] = true;
     } else if (lw.oob) {
-      w.tl_oobq.push_back(slot);
-      VX_ASSERT(w.tl_oobq.size() <= kTlOobQ, "DXA out-of-bounds line queue over its " << kTlOobQ << " entries");
+      w.tl_oobq.push_back(slot); // asserts the queue's depth
     }
     return tag;
   }
