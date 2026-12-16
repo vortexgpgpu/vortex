@@ -712,6 +712,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         // there is one, else a turn
         assign dma_wr_if.req_ready = dma_wr_is_rd ? (dma_slot_r && dma_wr_grant && dma_rsp_buf_ready)
                                    : ((FILL_PORT != 0) ? fill_wr_ready : (dma_slot_r && dma_wr_grant));
+        `UNUSED_VAR (fill_wr_fire)
     end else if (DMA_WR_ENABLE) begin : g_dma_wr
         `UNUSED_VAR (dma_wr_if.req_data.attr)
         `UNUSED_VAR (dma_wr_if.req_data.tag)
