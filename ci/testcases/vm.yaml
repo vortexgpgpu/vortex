@@ -475,6 +475,27 @@ tests:
   app: gfx_om
   configs+: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -d -b -r whitebox_db_128.png
+# A barrier under VM also waits until its core's requests have left the dMMU
+# lanes and, with a link, crossed the L1 link to the dcache. The link case's
+# tight tolerance catches the loss of the link wait.
+- id: parity-vm-bar-vis
+  check: model_parity
+  via: blackbox
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -r64 -j4
+- id: parity-vm-bar-vis-link4
+  check: model_parity
+  via: blackbox
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  configs+: -DVX_CFG_L1_LINK_LATENCY=4
+  args: -r64 -j4
+  tolerance: 0.015
 # The RTL command processor's DMA walks the page table for every upload and
 # download; only xrt runs it (simx and rtlsim use the C++ command processor).
 - id: cp-dma-walk

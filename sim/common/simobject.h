@@ -1087,6 +1087,10 @@ public:
   virtual uint32_t size() const = 0;
   virtual uint32_t capacity() const = 0;
 
+  /// Packets the reader took this cycle; counted once track_taken() is set.
+  virtual uint32_t taken() const = 0;
+  virtual void track_taken() = 0;
+
   /// Called on every pop, in the reader's context: a credit return.
   template <typename F>
   void pop_callback(F&& fn) { pop_cb_.reset(new PopCallback(std::forward<F>(fn))); }
@@ -1251,6 +1255,12 @@ public:
   /// the next cycle only. Set before simulation starts.
   void set_registered_ready(bool enable) { reg_ready_ = enable; }
 
+  uint32_t taken() const override {
+    auto &platform = SimPlatform::instance();
+    return (freed_cycle_ == platform.cycles() && freed_gen_ == platform.reset_gen()) ? freed_count_ : 0;
+  }
+  void track_taken() override { track_taken_ = true; }
+
   /// Make this port a wire to whatever `out` is bound to: producers bound
   /// here reach that reader directly, with no added latency.
   void bypass_to(SimPortOut<T>& out) {
@@ -1285,7 +1295,7 @@ private:
 
   // Drop the head: its slot, the credit and wake-ups it owes.
   void remove() {
-    if (!kSimFunctional && reg_ready_) {
+    if (!kSimFunctional && (reg_ready_ || track_taken_)) {
       auto& platform = SimPlatform::instance();
       if (freed_cycle_ != platform.cycles() || freed_gen_ != platform.reset_gen()) {
         freed_cycle_ = platform.cycles();
@@ -1411,6 +1421,7 @@ private:
   detail::DelayRing<T> ring_;
   int64_t* inflight_ = nullptr;
   bool reg_ready_ = false;
+  bool track_taken_ = false;
   uint32_t freed_count_ = 0;
   uint64_t freed_cycle_ = ~uint64_t(0);
   uint64_t freed_gen_ = 0;
@@ -1483,6 +1494,21 @@ public:
   /// Packets sent and not yet taken by the reader, and the reader's room.
   uint32_t size() const { this->resolve(); return ep_->size(); }
   uint32_t capacity() const { this->resolve(); return ep_->capacity(); }
+
+  /// Count the packets the reader takes each cycle, for held(). Call once
+  /// the bindings are fixed.
+  void track_taken() {
+    this->resolve();
+    ep_->track_taken();
+  }
+
+  /// The level of an output register: a packet is sent and not yet taken,
+  /// or the reader took one this cycle, which the register still held.
+  /// It does not depend on whether the reader ticks before the sender.
+  bool held() const {
+    this->resolve();
+    return ep_->size() != 0 || ep_->taken() != 0;
+  }
 
   SimPortInBase* endpoint() override {
     if (sink_ == nullptr) {

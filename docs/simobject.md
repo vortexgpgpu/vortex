@@ -190,6 +190,7 @@ out.bind(&other->in, 3);     // once, at elaboration; 3 = the latency of out.sen
 | `send(pkt)`, `send(pkt, latency)` | requires `!full()`; the bind latency, or an explicit one |
 | `try_send(pkt[, latency])` | `full()` then `send`; returns whether it sent |
 | `size()`, `capacity()` | packets sent and not yet taken by the reader, and the reader's room |
+| `held()` | an output register's level: a packet sent and not yet taken, or taken this cycle; call `track_taken()` once bound |
 
 | `SimPortIn<T>` (reader) | |
 |---|---|
@@ -332,7 +333,7 @@ cycle (a register) when either side is wider than 2, zero otherwise.
 | unit | behavior |
 |---|---|
 | `TxBuffer<T>` | registered elastic buffer: `In` holds `size` entries; the head moves to `Out` one cycle later |
-| `DelayBuffer<T>` | fixed latency at full throughput: a packet reaching `In` at *t* arrives at *t + latency*; a full buffer back-pressures |
+| `DelayBuffer<T>` | fixed latency at full throughput: a packet reaching `In` at *t* arrives at *t + latency*; a full buffer back-pressures; an optional `EmptyOut` level reports when nothing is inside and `Out` holds nothing (`held()`) |
 | `RegSlice<T>` | registered, credit-gated boundary stage (§7): `delay >= 1`, credits returned through `pop_callback` one cycle later |
 | `TxArbiter<T>` | `Inputs` to `Outputs`: output *o* serves inputs `[o·R, o·R + R)`, *R* the next power of two of ⌈inputs / outputs⌉; each output packet is a `RspType{data, input}` |
 | `TxCrossBar<T>` | each input goes to output `output_sel(pkt)`; priority or round robin per output; outputs are `RspType{data, input}`; `collisions()` counts contended grants |

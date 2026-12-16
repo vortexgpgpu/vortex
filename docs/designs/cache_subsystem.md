@@ -1205,9 +1205,12 @@ flush that a DCR request starts does assume the core's stores are in the dcache
 once they leave the core: it waits until the core's lanes on the link are empty
 (and, under VM, its dMMU lanes idle), latching the start since the token
 crosses the link too, and the socket stays busy while any lane holds a request.
+Under VM a core's barrier also waits for its lanes on the link, in both
+directions, to be empty.
 SimX models it with a `DelayBuffer` per direction on each core dcache port in
 `Socket`; its run and flush loops wait for an idle platform, which counts the
-packets on the links. The LSU's pending pool sizes from
+packets on the links, and under VM each buffer sends its empty level to its
+core's barrier. The LSU's pending pool sizes from
 `PLATFORM_MEMORY_LATENCY + 2 × L2_LINK_LATENCY + 2 × L1_LINK_LATENCY`; the
 dcache MSHRs, which a miss holds only below the dcache, do not count the L1
 link.

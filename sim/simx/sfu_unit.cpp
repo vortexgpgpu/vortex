@@ -47,7 +47,7 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , sched_csr_wr_out(this)
     , lsu_drained_in(this, 2)
 #ifdef VX_CFG_VM_ENABLE
-    , dmmu_idle_in(this, 2)
+    , dcache_path_idle_in(this, DCACHE_PATH_NUM_LEVELS, 2)
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
     , frag_launch_in(this)
@@ -163,7 +163,7 @@ void SfuUnit::send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass
 // memory's engines.
 bool SfuUnit::mem_drained(uint32_t wid) const {
 #ifdef VX_CFG_VM_ENABLE
-  if (!dmmu_idle_) {
+  if (dcache_path_busy_ != 0) {
     return false;
   }
 #endif
@@ -176,9 +176,19 @@ void SfuUnit::on_tick() {
     lsu_drained_in.pop();
   }
 #ifdef VX_CFG_VM_ENABLE
-  while (!dmmu_idle_in.empty()) {
-    dmmu_idle_ = dmmu_idle_in.peek();
-    dmmu_idle_in.pop();
+  for (uint32_t i = 0; i < DCACHE_PATH_NUM_LEVELS; ++i) {
+    auto &in = dcache_path_idle_in.at(i);
+    while (!in.empty()) {
+      bool idle = in.pop();
+      if (idle != dcache_path_idle_[i]) {
+        dcache_path_idle_[i] = idle;
+        if (idle) {
+          --dcache_path_busy_;
+        } else {
+          ++dcache_path_busy_;
+        }
+      }
+    }
   }
 #endif
   while (!pending_alm_empty_in.empty()) {
@@ -549,7 +559,8 @@ void SfuUnit::on_reset() {
   bar_arrive_.fill(BarArrive{});
   lsu_drained_ = true;
 #ifdef VX_CFG_VM_ENABLE
-  dmmu_idle_ = true;
+  dcache_path_idle_.fill(true);
+  dcache_path_busy_ = 0;
 #endif
   pending_alm_empty_.fill(true);
 #ifdef VX_CFG_EXT_RASTER_ENABLE
