@@ -73,7 +73,7 @@ three kernels (checked at both configurations).
 
 ## Expected results
 
-Measured on commit a77a8dc18 (this branch's base) with the hardware strings
+Measured on commit 3b034c8e0 with toolchain v3.0.1, the hardware strings
 above, the kernel options of `run.sh` and `--perf=7`: SimX cycles of the whole
 launch; FLOP = 2 x M x N x K (also for the sparse kernel); every row passed its
 host check. SimX is deterministic, so the same commit and flags give the same
@@ -106,6 +106,64 @@ only at small, which enables it), all passing their host checks:
 | small | `sgemm_tcu_x_sp` | bf16 | 179,721 | 46.7 |
 | small | `sgemm_tcu_x_sp` | tf32 | 339,664 | 24.7 |
 | small | `sgemm_tcu_x_sp` | fp8 | 93,245 | 90.0 |
+
+## Evaluation sweeps
+
+`run.sh --sweep <name>` runs the cells of one sweep listed in
+[`expected_cycles.csv`](expected_cycles.csv) (configuration, kernel, type,
+kernel options, M x N x K, cycles): one build directory per configuration,
+kernel, type and options, `JOBS` of them at a time, each cell's cycles compared
+with the CSV. `DRY_RUN=1` prints every command instead. The cycles were
+measured with the simulator and kernels of commit 3b034c8e0 and toolchain
+v3.0.1 (this commit changes only this directory).
+
+```bash
+JOBS=8 TOOLDIR=$HOME/tools tests/regression/gemm_baselines/run.sh --sweep issue-width
+```
+
+Every cell is one launch, from its build directory:
+
+```bash
+CONFIGS="<hardware> -DITYPE=<type> -DOTYPE=fp32 <options>" \
+  ./ci/blackbox.sh --driver=simx --app=<kernel> --args="-m<M> -n<N> -k<K>" --perf=7
+# sgemmx_nosmem: CONFIGS="<hardware>" and --args="-M<M> -N<N> -K<K>"
+```
+
+Hardware, with `TCU_BASE` = `-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
+-DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_INT8_ENABLE
+-DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE` and `PP_HW` =
+`-DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE
+-DVX_CFG_DXA_CONTEXTS=2`:
+
+- `e<NT>`: `-DVX_CFG_NUM_THREADS=<NT> -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=4
+  -DVX_CFG_ISSUE_WIDTH=1 $TCU_BASE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DPERF_ENABLE`
+- `p<NT>i<IW>w<NW>`: `-DVX_CFG_NUM_THREADS=<NT> -DVX_CFG_NUM_WARPS=<NW>
+  -DVX_CFG_ISSUE_WIDTH=<IW> -DVX_CFG_NUM_CORES=1 -DVX_CFG_TCU_FP8_ENABLE
+  -DVX_CFG_EXT_LDST_WIDE_ENABLE $TCU_BASE $PP_HW -DVX_CFG_LMEM_LOG_SIZE=16`;
+  suffix `l17`: `-DVX_CFG_LMEM_LOG_SIZE=17` (32 threads at issue width 8,
+  whose 96 KB stage ring does not fit in 64 KB)
+- `r64` as above; `r64f`: r64 plus `-DVX_CFG_TCU_FEDP2K`
+
+`sgemm_tcu_wg_pp` options: `PP(NRC)` = `-DWGMMA_NRC=<NRC> -DWGMMA_SS -DB_KMAJOR=1
+-DSTAGES=4 -DKSUB=<KSUB> -DPERSIST=1 -DSWZ=1 -DS2G=0`, KSUB = 8 at 4 and 8
+threads, 4 at 16 and 32 (one 128-byte stage row = 64 16-bit elements of K).
+
+| sweep | hardware | kernel: types | options | M x N x K | cells |
+|---|---|---|---|---|---:|
+| `threads-per-warp` | `e4` `e8` `e16` `e32` | `sgemmx_nosmem`: fp32; `sgemm_tcu_x`: tf32 bf16 fp8 | | 128 x 128 x 128, 256, 512, 1024 | 64 |
+| `issue-width` | `p<NT>i<IW>w<4 IW>`, NT 4 8 16 32, IW 1 2 4 8 | `sgemm_tcu_wg_pp`: bf16 | `PP(32)`; K 128 with `-DSTAGES=2` | 128 x 128 x 128, 256, 512, 1024 | 64 |
+| `wgmma-mode` | `p8i4w16` `p16i4w16` `p32i4w16` | `sgemm_tcu_wg_pp`: fp16 | NRC 8 16 32: `PP(NRC)` (SS, async); `+ -DPP_SYNC=1` (SS, sync); same with `-DSWZ=0` (SS, sync, no swizzle); `-DSWZ=0 ... -DPP_SYNC=1 -DPP_RS=1` (RS, sync; NRC 8 16) | 256 x 256 x 1024 | 33 |
+| `sparse-2to4` | `e4` `e8` `e16` `e32` | `sgemm_tcu_x`, `sgemm_tcu_x_sp`: tf32 bf16 fp8 | | 128 x 128 x 128, 256, 512, 1024 | 96 |
+| `roofline` | `r64`; `r64f` | `sgemmx_nosmem`: fp32; `sgemm_tcu_x`, `sgemm_tcu_x_sp`, `sgemm_tcu_wg_pp` (async; `-DPP_SYNC=1`): fp16; on `r64f`: `sgemm_tcu_wg_pp` (async) | as `run.sh r64` | 512 x 512 x 512 | 6 |
+
+- `issue-width` uses 4 x IW warps: a `sgemm_tcu_wg_pp` CTA is three
+  warpgroups of IW warps, and 3 x IW warps give the same cycles. K = 128 needs
+  `STAGES=2` because K must be a multiple of STAGES x 64.
+- Async WGMMA is SS only; RS needs NRC <= 16.
+- Quantities derived from the cycles: speedups are cycle ratios, MAC/cycle per
+  thread is M x N x K / cycles / (IW x NT), and a roofline point's
+  arithmetic intensity is 2 x M x N x K / (64 B x (memory reads + writes)) from
+  the `PERF: memory` line.
 
 ## Notes
 
