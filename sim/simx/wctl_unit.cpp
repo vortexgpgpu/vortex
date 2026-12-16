@@ -169,6 +169,7 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
           bar_req_out_.send({BarReq::ARRIVE, bar_id, 1, trace->wid, false}, 1);
         }
 #else
+        VX_ASSERT(((arg2 >> 30) & 0x1) == 0, "barrier arrive.expect_tx (rs2[30]) needs VX_CFG_BAR_ARRIVE_TX");
         bar_req_out_.send({BarReq::ATTACH, bar_id, tx_count, trace->wid, false}, 1);
 #endif
       } else if (trace->wb || is_sync_bar) {
