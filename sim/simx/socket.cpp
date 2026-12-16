@@ -61,7 +61,7 @@ public:
                                                                                      !VX_CFG_ICACHE_ENABLED,
                                                                                      VX_CFG_ICACHE_SIZE,                                    // size
                                                                                      log2ceil(VX_CFG_L1_LINE_SIZE),                         // L
-                                                                                     log2ceil(VX_CFG_L1_LINE_SIZE),                         // S (no sectoring)
+                                                                                     log2ceil(VX_CFG_L1_SECTOR_SIZE),                       // S
                                                                                      log2ceil(ICACHE_L1_WORD_SIZE),                         // W
                                                                                      VX_CFG_ICACHE_NUM_WAYS,                                // ways
                                                                                      log2ceil(VX_CFG_ICACHE_NUM_BANKS),                     // B
@@ -130,7 +130,7 @@ public:
     tex_core_ = TexCore::Create(sname, simobject_);
 
     snprintf(sname, 100, "%s-tcache", name.c_str());
-    constexpr uint32_t kTcacheLineSize = VX_CFG_MEM_BLOCK_SIZE; // = TCACHE_LINE_SIZE = VX_CFG_L1_LINE_SIZE
+    constexpr uint32_t kTcacheLineSize = VX_CFG_L2_WORD_SIZE;
     constexpr uint32_t kTcacheWordSize = 4;              // = TCACHE_WORD_SIZE
     constexpr uint32_t kTcacheNumReqs  = VX_CFG_TCACHE_NUM_BANKS;
     constexpr uint32_t kTcacheMemPorts = 1;              // = TCACHE_MEM_PORTS
@@ -170,7 +170,10 @@ public:
     rtu_core_ = RtuCore::Create(sname, simobject_);
 
     snprintf(sname, 100, "%s-rtcache", name.c_str());
-    constexpr uint32_t kRtcacheLineSize = VX_CFG_MEM_BLOCK_SIZE;
+    // The RTU fetches a whole memory block per request, so its cache word is
+    // its line, and both are the L2 word.
+    static_assert(VX_CFG_L2_WORD_SIZE == VX_CFG_MEM_BLOCK_SIZE, "the RTU needs an L2 word of one memory block");
+    constexpr uint32_t kRtcacheLineSize = VX_CFG_L2_WORD_SIZE;
     constexpr uint32_t kRtcacheWordSize = 4;
     // num_inputs = NUM_RTU_BLOCKS so each RtuCore memory port gets its own
     // cache input lane; the cache's internal crossbar funnels them onto

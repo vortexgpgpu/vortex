@@ -53,7 +53,7 @@ using namespace vortex;
 
 namespace {
 
-constexpr uint32_t kLineSize = VX_CFG_MEM_BLOCK_SIZE;
+constexpr uint32_t kLineSize = VX_CFG_L2_WORD_SIZE;
 constexpr uint64_t kLineMask = ~uint64_t(kLineSize - 1);
 // The engine: prep takes one primitive every kPrepII
 // cycles (on its round boundary) and hands it on kPrepLat cycles later; the

@@ -36,7 +36,9 @@
     "VX_CFG_NUM_BARRIERS": 16,
     "VX_CFG_EXT_TEX_ENABLE": true,
     "VX_CFG_DCACHE_NUM_WAYS": 6,
-    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true,
+    "VX_CFG_L1_LINE_SIZE": 128,
+    "VX_CFG_L1_SECTOR_SIZE": 32
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -47,7 +49,9 @@
     "VX_CFG_L2_NUM_BANKS": 64,
     "VX_CFG_CP_LLC_CLIENT": 1,
     "VX_CFG_L2_LINK_LATENCY": 61,
-    "VX_CFG_L2_MSHR_SIZE": 32
+    "VX_CFG_L2_MSHR_SIZE": 32,
+    "VX_CFG_L2_LINE_SIZE": 128,
+    "VX_CFG_L2_SECTOR_SIZE": 64
   },
   "platform": {
     "VX_CFG_PLATFORM_MEMORY_NUM_BANKS": 32,
@@ -92,6 +96,8 @@
     "PLATFORM_MEMORY_QUEUE_SIZE": "Per-channel request queue of GPGPU-Sim's SM80_A100 configuration (accel-sim gpu-simulator/configs/tested-cfgs/SM80_A100/gpgpusim.config)",
     "L2_LINK_LATENCY": "61 core cycles each way between an SM and the L2, the SM-to-L2 network, which the L2 bank pipeline (L2_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 200-cycle L2 hit latency in 'reference'",
     "PLATFORM_MEMORY_LATENCY": "11 core cycles of PHY/NoC latency beyond the L2 link, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the 290-cycle global memory latency in 'reference' (GPGPU-Sim's SM80_A100 has a fixed latency of 190 and no link)",
-    "L2_MSHR_SIZE": "32 per bank: Little's law on the L2-miss round trip ci/profile_check.py measures (DRAM 290 - L2 hit 200 = 90 cycles) x 1103 B/cycle (1555 GB/s / 1410 MHz) / (64 banks x 64 B) = 24.2, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the link latency now mostly replaces"
+    "L2_MSHR_SIZE": "32 per bank: Little's law on the L2-miss round trip ci/profile_check.py measures (DRAM 290 - L2 hit 200 = 90 cycles) x 1103 B/cycle (1555 GB/s / 1410 MHz) / (64 banks x 64 B) = 24.2, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the link latency now mostly replaces",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE": "L1_LINE_SIZE 128, L1_SECTOR_SIZE 32: 128 B L1 lines of four 32 B sectors, filled a sector at a time (Nsight Compute Kernel Profiling Guide (sector: 'aligned 32 byte-chunk of memory in a cache line'; 'an L1 or L2 cache line is four sectors, i.e. 128 bytes'); GPGPU-Sim/Accel-Sim tested-cfgs SM80_A100: -gpgpu_cache:dl1 S:4:128:64 and dl2 S:128:128:16 (S = sectored, 32 B sectors; N = unsectored)). The icache takes the same line and sector",
+    "L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Cache geometry, as Vortex models it: a cache bank serves one word per clock and a word never spans two sectors (L1 sector <= L2 word <= L2 sector <= the 64 B memory block). L2_WORD_SIZE 64: the bytes an L2 bank (slice) returns per clock, 64 B/clk on A100 (NVIDIA, Hot Chips 32, 2020: 80 slices x 64 B/clk = 5120 B/clk; A100 whitepaper: 5120 B/clk L2 read bandwidth); the part's own figure; 64 banks x 64 B = 4 KB/clk. An L1 sector request rides one 64 B beat with byte enables on its slot. L2_LINE_SIZE 128, L2_SECTOR_SIZE 64: the part's L2 line is 128 B; its 32 B sector is unreachable here because the 64 B L2 word may not span two sectors, so the sector is the word, 64 B (Jia et al., arXiv 1804.06826 Table 3.1 and arXiv 1903.07486, measure a 64 B L2 fill granule on Volta and Turing)"
   }
 }

@@ -14,6 +14,7 @@
 #include "icache_l0.h"
 #include "debug.h"
 #include <algorithm>
+#include <cstring>
 
 using namespace vortex;
 
@@ -109,7 +110,13 @@ void IcacheL0::on_tick() {
     if (hit) {
       if (!fill_valid && out_free) {
         lru_.at(r_set) = r_hway ^ 1;
-        auto data = std::make_shared<mem_block_t>(l.data);
+        // the memory block holding the fetch, filled from the line's bytes in it
+        auto data = std::make_shared<mem_block_t>();
+        data->fill(0);
+        uint64_t blk = req.addr & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+        uint64_t base = std::max(blk, r_line * VX_CFG_L1_LINE_SIZE);
+        uint64_t end = std::min(blk + VX_CFG_MEM_BLOCK_SIZE, (r_line + 1) * VX_CFG_L1_LINE_SIZE);
+        std::memcpy(data->data() + (base - blk), l.data.data() + (base % VX_CFG_L1_LINE_SIZE), end - base);
         MemRsp rsp(req.tag, req.hart_id, req.uuid, data);
         CoreRspOut.send(rsp, 1);
         DT(3, this->name() << " hit: addr=0x" << std::hex << req.addr << ", tag=0x" << req.tag << std::dec);
@@ -140,7 +147,10 @@ void IcacheL0::on_tick() {
     assert(!((l.bvalid >> i_beat) & 1) && "a beat returned that was not requested");
     assert(fill_.data && "an icache response carries its line");
     if (l.valid) {
-      l.data = *fill_.data;
+      // the beat's bytes sit at their offset in the memory block it returns
+      uint32_t beat_size = VX_CFG_L1_LINE_SIZE >> beat_bits_;
+      uint64_t beat_addr = l.tag * VX_CFG_L1_LINE_SIZE + i_beat * beat_size;
+      std::memcpy(l.data.data() + i_beat * beat_size, fill_.data->data() + (beat_addr % VX_CFG_MEM_BLOCK_SIZE), beat_size);
     }
     l.bvalid |= (1u << i_beat);
     if (fwd) {

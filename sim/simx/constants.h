@@ -161,7 +161,11 @@ inline constexpr uint32_t L3_CP_IDX        = VX_CFG_L3_NUM_REQS;
 inline constexpr uint32_t L2_CACHE_REQS    = VX_CFG_L2_NUM_REQS + CP_ON_L2;
 inline constexpr uint32_t L3_CACHE_REQS    = VX_CFG_L3_NUM_REQS + CP_ON_L3;
 // one last-level cache word per DMA request
-inline constexpr uint32_t CP_MEM_DATA_SIZE = (CP_ON_L2 != 0) ? VX_CFG_L1_LINE_SIZE : VX_CFG_L2_SECTOR_SIZE;
+inline constexpr uint32_t CP_MEM_DATA_SIZE = (CP_ON_L2 != 0) ? VX_CFG_L2_WORD_SIZE : VX_CFG_L2_SECTOR_SIZE;
+// A bank serves one word per clock, a word never spans two sectors, and every
+// transfer fits the memory block that carries its data.
+static_assert(VX_CFG_L1_SECTOR_SIZE <= VX_CFG_L2_WORD_SIZE && VX_CFG_L2_WORD_SIZE <= VX_CFG_L2_SECTOR_SIZE && VX_CFG_L2_SECTOR_SIZE <= VX_CFG_MEM_BLOCK_SIZE && VX_CFG_L3_SECTOR_SIZE <= VX_CFG_MEM_BLOCK_SIZE,
+              "cache geometry: need L1_SECTOR <= L2_WORD <= L2_SECTOR <= MEM_BLOCK and L3_SECTOR <= MEM_BLOCK");
 
 inline constexpr uint32_t PER_ISSUE_WARPS = VX_CFG_NUM_WARPS / VX_CFG_ISSUE_WIDTH;
 inline constexpr uint32_t ISSUE_WIS_BITS  = log2ceil(PER_ISSUE_WARPS);

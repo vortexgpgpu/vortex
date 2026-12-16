@@ -44,8 +44,8 @@ constexpr uint32_t kDxaMemPorts = 1;
 constexpr uint32_t kLmemWordSize = VX_CFG_MEM_BLOCK_SIZE;
 
 // GMEM line size + mask.
-constexpr uint32_t kGmemLineSize = VX_CFG_L1_LINE_SIZE;
-constexpr uint64_t kGmemLineMask = ~uint64_t(VX_CFG_L1_LINE_SIZE - 1);
+constexpr uint32_t kGmemLineSize = VX_CFG_L2_WORD_SIZE;
+constexpr uint64_t kGmemLineMask = ~uint64_t(VX_CFG_L2_WORD_SIZE - 1);
 
 // Cores served by one (socket-resident) DXA engine.
 constexpr uint32_t kCoresPerSocket = VX_CFG_SOCKET_SIZE;

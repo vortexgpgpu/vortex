@@ -42,7 +42,7 @@ namespace {
 
 // rcache config
 constexpr uint32_t kRcacheNumReqs = VX_CFG_RCACHE_NUM_BANKS;
-constexpr uint64_t kRcacheLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+constexpr uint64_t kRcacheLineMask = ~uint64_t(VX_CFG_L2_WORD_SIZE - 1);
 
 // A packed fragment warp holds one quad per four lanes.
 static_assert(VX_CFG_NUM_THREADS >= VX_FRAG_QUAD_LANES && (VX_CFG_NUM_THREADS % VX_FRAG_QUAD_LANES) == 0,
@@ -101,7 +101,7 @@ constexpr uint32_t kEzPixels = kOutputQuads * 4;
 using EzLanes = std::bitset<kEzPixels>;
 constexpr uint32_t kEzQueueSize = VX_CFG_RASTER_MEM_QUEUE_SIZE;
 constexpr uint32_t kOcacheNumReqs = VX_CFG_OCACHE_NUM_BANKS;
-constexpr uint64_t kOcacheLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+constexpr uint64_t kOcacheLineMask = ~uint64_t(VX_CFG_L2_WORD_SIZE - 1);
 // The request leaves through the scheduler's output register and the slice
 // merge's; a completed response through the merge's and the scheduler's.
 constexpr uint32_t kEzReqDelay = 2;

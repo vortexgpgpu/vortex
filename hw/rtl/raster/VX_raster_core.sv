@@ -126,9 +126,9 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     logic        geom_mode;     // this frame's records come from the geometry front end
     wire         geom_req_wrsp;
     wire         geom_req_rw;
-    wire [`VX_CFG_MEM_ADDR_WIDTH-`CLOG2(`VX_CFG_L1_LINE_SIZE)-1:0] geom_req_addr;
-    wire [`VX_CFG_L1_LINE_SIZE*8-1:0] geom_req_data;
-    wire [`VX_CFG_L1_LINE_SIZE-1:0] geom_req_byteen;
+    wire [`VX_CFG_MEM_ADDR_WIDTH-`CLOG2(`VX_CFG_L2_WORD_SIZE)-1:0] geom_req_addr;
+    wire [`VX_CFG_L2_WORD_SIZE*8-1:0] geom_req_data;
+    wire [`VX_CFG_L2_WORD_SIZE-1:0] geom_req_byteen;
     wire [7:0]   geom_req_tag;
 `endif
 
@@ -234,7 +234,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     wire [3:0][15:0]  g_bbox;
     wire [15:0]       g_bin_cols;
     wire g_perf_record, g_perf_culled;
-    localparam GEOM_LINE = `VX_CFG_L1_LINE_SIZE;
+    localparam GEOM_LINE = `VX_CFG_L2_WORD_SIZE;
 
     VX_raster_geom #(
         .LINE_SIZE   (GEOM_LINE),

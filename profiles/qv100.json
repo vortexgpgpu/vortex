@@ -15,6 +15,7 @@
     "PLATFORM_MEMORY_DATA_RATE, PLATFORM_MEMORY_PEAK_BW": "4 HBM2 stacks x 8 128-bit channels = 32 channels at 1700 MT/s: 32 x 16 B x 1700 MT/s = 870.4 GB/s (Quadro GV100 data sheet: 870 GB/s)",
     "PLATFORM_CLOCK_RATE": "1132 MHz base clock (1627 MHz boost), the clock of Accel-Sim's SM7_QV100 configuration",
     "L2_LINK_LATENCY, PLATFORM_MEMORY_LATENCY, L2_MSHR_SIZE": "Inherited from v100 (same die, SM-to-L2 network and HBM2), calibrated there against Jia et al.'s V100 pointer chase",
-    "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies inherited from v100 (Jia et al., V100: same GV100 die). Accel-Sim (accel-sim-framework) correlates this card: GPGPU-Sim tested-cfg SM7_QV100 and posted hardware runs (volta-quadro-v100)"
+    "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies inherited from v100 (Jia et al., V100: same GV100 die). Accel-Sim (accel-sim-framework) correlates this card: GPGPU-Sim tested-cfg SM7_QV100 and posted hardware runs (volta-quadro-v100)",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE, L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Inherited from v100: the same GV100 die (128 B L1 lines of 32 B sectors, 128 B L2 lines; GPGPU-Sim tested-cfgs SM7_QV100: dl1 S:4:128:64, dl2 S:32:128:24)"
   }
 }

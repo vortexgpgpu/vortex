@@ -127,6 +127,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`sgemmx` is a pipelined SIMT GEMM tiled per configuration.** A generated main loop (two shared-memory stages, double-
   buffered fragments, quad loads with wide loads) sized from the build's threads, warps and local memory; any M, N, K.
   *Why:* 2.0x fewer cycles at the default config, 2.5x on `a100` (SimX, 256x256x1024, 1 core, 2026-12-11).
+- **Profiles model their part's L1/L2 cache geometry (`VX_CFG_L1_SECTOR_SIZE`, `VX_CFG_L2_WORD_SIZE`, new).** NVIDIA profiles
+  take 128 B L1 lines of 32 B sectors (Fermi 64 B), every profile a 128 B L2 line on a 64 B bank word; the L1 sector, L2 word
+  and memory block are now set apart. *Why:* the parts' geometry (Nsight, GPGPU-Sim); defaults unchanged. See cache_subsystem.md.
 - **The Kria display engine is optional (`VX_CFG_DISPLAY_ENABLE`, off by default).** A Kria image without it is compute-only:
   no scanout port, video link or display interrupt, and an overlay that leaves the DisplayPort alone. The `kv260` card now
   declares a video output (`[display] output`) instead of forcing the engine on; graphics images add `-DVX_CFG_DISPLAY_ENABLE`.

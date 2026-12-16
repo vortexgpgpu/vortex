@@ -11,6 +11,7 @@
   "sources": {
     "CU, XCD (all core knobs, NUM_CORES, L2, L3), platform": "Inherited from mi300x: MI300A carries 6 of the MI300X's 8 XCDs (228 CUs), the same 256 MB Infinity Cache and 5.3 TB/s of HBM3, which the CPU dies share (AMD Instinct MI300A data sheet)",
     "NUM_CLUSTERS": "6 XCDs of 38 CUs",
-    "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies inherited from mi300x (MGPUSim's measured MI300X chase: the same XCD, Infinity Cache and HBM3); MGPUSim calibrates against this part too (sarchlab/mgpusim .github/workflows/mi300a_calibration.yml)"
+    "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies inherited from mi300x (MGPUSim's measured MI300X chase: the same XCD, Infinity Cache and HBM3); MGPUSim calibrates against this part too (sarchlab/mgpusim .github/workflows/mi300a_calibration.yml)",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE, L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Inherited from mi300x: the same XCD (128 B vector L1 and L2 lines)"
   }
 }

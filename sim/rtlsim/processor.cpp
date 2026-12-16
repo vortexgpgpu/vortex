@@ -104,12 +104,13 @@ typedef uint64_t Word;
 #define VL_WDATA_GETW(lwp, i, n, w) \
   VL_SEL_IWII(0, n * w, 0, 0, lwp, i * w, w)
 
-// Command-processor DMA port into the last-level cache: one cache word per
-// request, and as many reads in flight as one 4 KB DMA burst holds.
-#if VX_CFG_L3_ENABLED
-#define CP_MEM_DATA_SIZE VX_CFG_L2_SECTOR_SIZE
+// Command-processor DMA port: one word of the cache it enters per request
+// (the L2 word on a single cluster's last-level L2, else the L2 sector), and
+// as many reads in flight as one 4 KB DMA burst holds.
+#if (VX_CFG_CP_ON_LLC != 0) && (VX_CFG_NUM_CLUSTERS == 1) && (VX_CFG_L2_ENABLED != 0) && (VX_CFG_L3_ENABLED == 0)
+#define CP_MEM_DATA_SIZE VX_CFG_L2_WORD_SIZE
 #else
-#define CP_MEM_DATA_SIZE VX_CFG_L1_LINE_SIZE
+#define CP_MEM_DATA_SIZE VX_CFG_L2_SECTOR_SIZE
 #endif
 #define CP_MEM_RD_SLOTS (4096 / CP_MEM_DATA_SIZE)
 

@@ -18,7 +18,7 @@
 module VX_om_unit_top import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_LANES = OM_CORE_LANES,
-    parameter DATA_SIZE = `VX_CFG_L1_LINE_SIZE,
+    parameter DATA_SIZE = `VX_CFG_L2_WORD_SIZE,
     parameter TAG_WIDTH = UUID_WIDTH + 8,
     parameter ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DATA_SIZE)
 ) (

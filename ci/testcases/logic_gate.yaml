@@ -86,6 +86,24 @@ tests:
   stream: true
   run: ci/logic_gate.py --tool beacon_asic -j 2 --report logic_gate_asic.json
 
+# The vm and tensor slices with 32 B L1 sectors on the 64 B L2 word: their
+# dcache memory ports ride the L2 word through VX_mem_bus_widen outside
+# VX_socket, which no catalog build reaches. --configs leaves the catalog
+# baselines ungated: a build that fails to elaborate fails the case, and on a
+# pull request the merge base's build with the same flags gates the depth.
+- id: l1-sector
+  tier: smoke
+  driver: rtlsim
+  needs:
+  - beacon
+  stream: true
+  touches:
+  - hw/rtl/
+  - hw/unittest/vm/
+  - hw/unittest/tensor/
+  - VX_config.toml
+  run: ci/logic_gate.py -b vm -b tensor -j 2 --configs="-DVX_CFG_L1_SECTOR_SIZE=32" --report logic_gate_l1_sector.json
+
 # The full-GPU builds (group gpu, below): ~30 min and ~95 GB of memory each,
 # so one at a time, on a large self-hosted machine -- never a hosted runner.
 # Its opt-in tier keeps every CI sweep from picking it up.

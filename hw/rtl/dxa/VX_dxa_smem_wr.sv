@@ -27,7 +27,7 @@
 
 module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter MAX_OUTSTANDING = 8,
-    parameter CL_SIZE         = `VX_CFG_L1_LINE_SIZE,
+    parameter CL_SIZE         = `VX_CFG_L2_WORD_SIZE,
     parameter SMEM_WORD_SIZE  = DXA_LMEM_WORD_SIZE,
     parameter SMEM_ADDR_WIDTH = DXA_LMEM_ADDR_W,
     parameter GMEM_DATAW      = CL_SIZE * 8,
