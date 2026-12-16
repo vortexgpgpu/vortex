@@ -107,7 +107,7 @@ struct Copy {
   std::map<uint32_t, uint8_t> expect; // LMEM byte -> value
   uint32_t written = 0;
   bool done = false;
-  bool dense = false;                   // whole 64 B lines, line n at smem + 64 n
+  bool dense = false;                    // whole 64 B lines, line n at smem + 64 n
   std::map<uint64_t, uint32_t> line_idx; // dense: in-bounds GMEM line -> line index
   int ctx = -1;                          // the context its reads carry
   uint32_t out = 0;                      // its reads in flight

@@ -177,7 +177,7 @@ public:
     uint64_t  free_cycle = 0;   // first cycle the slot can carry a new read
     uint32_t lane = 0;          // two channels: the channel the line came back on
 #if VX_CFG_DXA_TAGLESS
-    uint32_t tl_tag = 0;        // the read's tag {context, index or entry}
+    uint32_t tl_tag = 0;            // the read's tag {context, index or entry}
     uint32_t tl_entry = UINT32_MAX; // the table entry of a line that is not dense
 #endif
     LineWork  work;            // captured at allocation
@@ -199,9 +199,9 @@ public:
     uint64_t                issue_cycle = 0;
     bool plain = false;          // row-major and unicast
 #if VX_CFG_DXA_TAGLESS
-    bool dense = false;          // whole lines, line n at the LMEM base + 64 n
-    uint64_t tl_base = 0;        // the LMEM line of the current index wrap's index 0
-    uint64_t tl_last_rel = 0;    // the cycle of the context's last line release
+    bool dense = false;       // whole lines, line n at the LMEM base + 64 n
+    uint64_t tl_base = 0;     // the LMEM line of the current index wrap's index 0
+    uint64_t tl_last_rel = 0; // the cycle of the context's last line release
 #endif
     bool issue_done = false;     // every line issued
     uint32_t outstanding = 0;    // lines issued and not yet written

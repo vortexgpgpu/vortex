@@ -16,8 +16,6 @@
 #include <algorithm>
 #include <array>
 #include <bitmanip.h>
-#include <vector>
-#include <deque>
 #include <cstring>
 #include <deque>
 #include <iostream>
