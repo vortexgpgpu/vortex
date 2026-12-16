@@ -443,6 +443,18 @@ tests:
   configs: -DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FDIV_PE_RATIO=2 -DVX_CFG_FSQRT_PE_RATIO=2
   xlen:
   - 32
+# Min/max on half as many processing elements as lanes: 4 lanes in batches of
+# 2 through a 2-cycle unit, so the serializer's pipeline is exactly as deep as
+# an instruction's batch count and its tag is held in one register.
+- id: dogfood-ncp-pe-std
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfclamp
+  configs: -DVX_CFG_FPU_TYPE_STD -DVX_CFG_FNCP_PE_RATIO=2
+  xlen:
+  - 32
 - id: gbar-phase-1
   via: blackbox
   drivers:

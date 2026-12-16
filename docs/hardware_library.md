@@ -705,7 +705,7 @@ Modules for splitting, merging, packing, and dispatching streaming data with val
 - Batches `NUM_LANES` inputs through `NUM_PES` processing elements over multiple cycles
 - Collects results and reassembles into lane-parallel output
 - Handles `NUM_LANES != NUM_PES` cases with eager or lockstep modes
-- Tracks in-flight operations via tags
+- Tracks in-flight operations via tags: a delay line of `PE_REG + LATENCY` stages, or one register when that depth is at most the batch count (`NUM_LANES / NUM_PES`), since an input's last batch then leaves no later than the cycle in which the next input's last batch enters
 
 ---
 

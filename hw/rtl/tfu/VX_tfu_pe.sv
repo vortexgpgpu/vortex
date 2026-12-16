@@ -33,24 +33,26 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     wire        in_e_mid = (in_e[7:5] == 3'b011) || (in_e[7:5] == 3'b100);
     wire [61:0] in_sig_sh = in_e_mid ? (62'(in_sig) << {in_e[7], in_e[4:0]}) : 62'd0;
 
-    wire [37:0] ex2_mag_in = in_sig_sh[61:24];
-    wire [31:0] trig_u0_in = in_sig_sh[54:23];
     `UNUSED_VAR (in_sig_sh[22:0])
 
     wire [2:0]  s0_fn;
     wire [31:0] s0_data;
-    wire [37:0] ex2_mag;
-    wire [31:0] trig_u0;
+    wire [38:0] s0_sig_sh;
 
+    // EX2 reads bits 61:24 of the shift and SINPI/COSPI bits 54:23: one copy
+    // of their union.
     VX_pipe_register #(
-        .DATAW (3 + 32 + 38 + 32)
+        .DATAW (3 + 32 + 39)
     ) s0_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({fn,    dataa,   ex2_mag_in, trig_u0_in}),
-        .data_out ({s0_fn, s0_data, ex2_mag,    trig_u0})
+        .data_in  ({fn,    dataa,   in_sig_sh[61:23]}),
+        .data_out ({s0_fn, s0_data, s0_sig_sh})
     );
+
+    wire [37:0] ex2_mag = s0_sig_sh[38:1];
+    wire [31:0] trig_u0 = s0_sig_sh[31:0];
 
     // Stage 1: specials, table select and reduced argument.
     wire        x_s = s0_data[31];
@@ -143,6 +145,8 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
             r_tbl = TBL_LG2;
             r_idx = {1'b0, x_m[22:17]};
             r_xl  = {x_m[16:0], 1'b0};
+            // LG2 takes no exponent offset: the field carries k to lg2_hi.
+            r_exp = x_k;
             r_lg2 = 1'b1;
             if (x_zero) begin
                 r_special = 1'b1;
@@ -201,7 +205,7 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
         end
     end
 
-    localparam MISC_W = 1 + 32 + 10 + 1 + 1 + 1 + 10;
+    localparam MISC_W = 1 + 32 + 10 + 1 + 1 + 1;
 
     wire [MISC_W-1:0] s1_misc, s2_misc, s3_misc, s4_misc;
     wire [2:0]  s1_tbl;
@@ -214,8 +218,8 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({r_special, r_sval, r_exp, r_neg, r_zsign, r_lg2, x_k, r_tbl,  r_idx,  r_xl}),
-        .data_out ({s1_misc,                                          s1_tbl, s1_idx, s1_xl})
+        .data_in  ({r_special, r_sval, r_exp, r_neg, r_zsign, r_lg2, r_tbl,  r_idx,  r_xl}),
+        .data_out ({s1_misc,                                     s1_tbl, s1_idx, s1_xl})
     );
 
     wire [31:0]        rom_a0;
@@ -320,12 +324,12 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
 
     wire        s4b_special, s4b_neg, s4b_zsign, s4b_lg2;
     wire [31:0] s4b_sval;
-    wire signed [9:0] s4b_exp, s4b_k;
-    assign {s4b_special, s4b_sval, s4b_exp, s4b_neg, s4b_zsign, s4b_lg2, s4b_k} = s4b_misc;
+    wire signed [9:0] s4b_exp;
+    assign {s4b_special, s4b_sval, s4b_exp, s4b_neg, s4b_zsign, s4b_lg2} = s4b_misc;
 
     // LG2: k * 2^30 + p_pos. The low 30 bits are p_pos's, so only the top
     // takes the add; its magnitude negates the two parts side by side.
-    wire signed [10:0] lg2_hi = 11'(s4b_k) + 11'(p_pos[33:30]);
+    wire signed [10:0] lg2_hi = 11'(s4b_exp) + 11'(p_pos[33:30]);
     wire [29:0] p_lo = p_pos[29:0];
     wire        lg2_neg = lg2_hi[10];
     wire [29:0] lg2_lo_neg = -p_lo;
