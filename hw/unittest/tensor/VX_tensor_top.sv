@@ -453,17 +453,10 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
     ) dcache_l2_bus_if [L1_MEM_PORTS] ();
 
     for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_l1_l2_bus
-        if (L1_MEM_SLOT_BITS != 0) begin : g_widen
-            VX_mem_bus_widen dcache_widen (
-                .bus_in_if  (dcache_mem_bus_if[i]),
-                .bus_out_if (dcache_l2_bus_if[i])
-            );
-        end else begin : g_wire
-            VX_mem_bus_connect dcache_l2_bus_connect (
-                .bus_in_if  (dcache_mem_bus_if[i]),
-                .bus_out_if (dcache_l2_bus_if[i])
-            );
-        end
+        VX_mem_bus_widen dcache_widen (
+            .bus_in_if  (dcache_mem_bus_if[i]),
+            .bus_out_if (dcache_l2_bus_if[i])
+        );
     end
 
     // ========================================================================

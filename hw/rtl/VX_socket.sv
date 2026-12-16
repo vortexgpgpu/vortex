@@ -1039,30 +1039,16 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
     ) dcache_l2_bus_if[L1_MEM_PORTS]();
 
+    VX_mem_bus_widen icache_widen (
+        .bus_in_if  (icache_mem_bus_if[0]),
+        .bus_out_if (icache_l2_bus_if[0])
+    );
+
     for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_l1_l2_bus
-        if (L1_MEM_SLOT_BITS != 0) begin : g_widen
-            if (i == 0) begin : g_icache
-                VX_mem_bus_widen icache_widen (
-                    .bus_in_if  (icache_mem_bus_if[0]),
-                    .bus_out_if (icache_l2_bus_if[0])
-                );
-            end
-            VX_mem_bus_widen dcache_widen (
-                .bus_in_if  (dcache_mem_bus_if[i]),
-                .bus_out_if (dcache_l2_bus_if[i])
-            );
-        end else begin : g_wire
-            if (i == 0) begin : g_icache
-                VX_mem_bus_connect icache_l2_bus_connect (
-                    .bus_in_if  (icache_mem_bus_if[0]),
-                    .bus_out_if (icache_l2_bus_if[0])
-                );
-            end
-            VX_mem_bus_connect dcache_l2_bus_connect (
-                .bus_in_if  (dcache_mem_bus_if[i]),
-                .bus_out_if (dcache_l2_bus_if[i])
-            );
-        end
+        VX_mem_bus_widen dcache_widen (
+            .bus_in_if  (dcache_mem_bus_if[i]),
+            .bus_out_if (dcache_l2_bus_if[i])
+        );
     end
 
     // L2-facing memory ports. Port 0 arbitrates icache and dcache with the

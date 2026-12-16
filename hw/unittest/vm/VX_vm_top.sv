@@ -630,17 +630,10 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                 .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
             ) dc_l2_if ();
-            if (L1_MEM_SLOT_BITS != 0) begin : g_widen
-                VX_mem_bus_widen dc_widen (
-                    .bus_in_if  (all_dc_mem_if[i]),
-                    .bus_out_if (dc_l2_if)
-                );
-            end else begin : g_wire
-                VX_mem_bus_connect dc_l2_connect (
-                    .bus_in_if  (all_dc_mem_if[i]),
-                    .bus_out_if (dc_l2_if)
-                );
-            end
+            VX_mem_bus_widen dc_widen (
+                .bus_in_if  (all_dc_mem_if[i]),
+                .bus_out_if (dc_l2_if)
+            );
             VX_mem_bus_connect l2_core_connect (
                 .bus_in_if  (dc_l2_if),
                 .bus_out_if (l2_core_if[i])
