@@ -12,8 +12,8 @@
 // limitations under the License.
 
 // TFU special-function instructions (custom-2, requires VX_CFG_EXT_TFU_ENABLE).
-// Results are approximate: subnormals
-// flush to zero, frm is ignored and fflags are never raised.
+// Results are approximate: subnormal inputs read as zero (subnormal results
+// are returned), frm is ignored and fflags are never raised.
 //
 // Encoding: .insn r CUSTOM2, fmt=funct3, 0=funct7, fd, fs1, x<fn>
 // The function select rides the rs2 field, so it is written as a literal xN.

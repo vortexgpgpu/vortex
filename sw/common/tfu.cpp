@@ -92,7 +92,8 @@ reduced_t reduce(uint32_t fn, uint32_t x) {
     if (is_zero) {
       return special(ONE);
     }
-    if (e >= 134) {
+    // 2^x overflows from x = 128 and rounds to zero below x = -150.
+    if (e >= 135 || (e == 134 && !s)) {
       return special(s ? 0 : POS_INF);
     }
     int32_t sh = int32_t(e) - 120;
@@ -207,17 +208,21 @@ uint32_t normalize(uint64_t mag, int32_t exp, bool neg, bool zsign) {
   uint32_t sig = uint32_t(norm >> 16);
   uint32_t rnd = uint32_t(norm >> 15) & 1;
   int32_t bexp = lead - int32_t(FRAC) + exp + 127;
+  uint32_t sgn = uint32_t(neg) << 31;
+  if (bexp <= 0) {
+    // Subnormal: shift the significand and its rounding bit down to the
+    // 2^-149 position and round there; a carry yields 2^-126.
+    int32_t sh = 1 - bexp;
+    uint32_t s25 = (sh < 25) ? (((sig << 1) | rnd) >> sh) : 0;
+    return sgn | ((s25 >> 1) + (s25 & 1));
+  }
   sig += rnd;
   if (sig >> 24) {
     sig >>= 1;
     bexp += 1;
   }
-  uint32_t sgn = uint32_t(neg) << 31;
   if (bexp >= 255) {
     return sgn | POS_INF;
-  }
-  if (bexp <= 0) {
-    return sgn;
   }
   return sgn | (uint32_t(bexp) << 23) | (sig & 0x7fffff);
 }

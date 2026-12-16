@@ -293,7 +293,7 @@ def _flatten_with_layout(toml_data: Dict[str, Any]) -> Tuple[Dict[str, Any], Lay
 
   root_keys: List[str] = []
   for top_k, top_v in toml_data.items():
-    if top_k in ("enum", "builtin", "param", "extern", "require", "part_of"):
+    if top_k in ("enum", "builtin", "param", "extern", "require", "check", "part_of"):
       continue
     if isinstance(top_v, dict):
       sec_keys: List[str] = []
@@ -435,6 +435,49 @@ def _check_requires_resolved(cfg: Dict[str, Any], requires: List[Tuple[str, List
     missing = [dep for dep in deps if not _truthy(cfg.get(dep, False))]
     if missing:
       raise ValueError(f"{key} requires {' and '.join(missing)} (VX_config.toml [[require]])")
+
+
+# -----------------------------
+# Rules (declared in TOML with [[check]])
+# -----------------------------
+# [[check]] with rule = "expr: COND" and error = "MESSAGE", one table per rule:
+# a constraint between knob values that [[require]] cannot state. A resolved
+# configuration (cflags, --resolved headers, profiles) that breaks COND exits
+# non-zero with MESSAGE; the vx_xconfigs helper in config.mk stops make on it.
+# An unresolved header cannot evaluate COND under the -D flags it is compiled
+# with, so the RTL that depends on the rule also asserts it. COND names only
+# knobs the config resolves: one that reaches an [[extern]] macro is an error.
+
+@dataclass(frozen=True)
+class Check:
+  rule: str
+  error: str
+
+
+def _load_checks(toml_data: Dict[str, Any]) -> List[Check]:
+  arr = toml_data.get("check", None)
+  if arr is None:
+    return []
+  if not isinstance(arr, list):
+    raise ValueError("TOML 'check' must be an array of tables (use [[check]])")
+  out: List[Check] = []
+  for i, item in enumerate(arr):
+    if (not isinstance(item, dict) or set(item.keys()) != {"rule", "error"}
+        or not _is_expr_string(item["rule"]) or not isinstance(item["error"], str)):
+      raise ValueError(f"check[{i}] must hold rule = \"expr: ...\" and error = \"...\"")
+    out.append(Check(rule=item["rule"], error=item["error"]))
+  return out
+
+
+def _check_rules_resolved(r: "Resolver", checks: List[Check]) -> None:
+  for chk in checks:
+    try:
+      ok = r._resolve_value(chk.rule)
+    except _Deferred as e:
+      raise ValueError(f"[[check]] {chk.rule!r} depends on the [[extern]] macro {e}, "
+                       "which has no value at configuration time") from None
+    if not _truthy(ok):
+      raise ValueError(f"{chk.error} (VX_config.toml [[check]])")
 
 
 # [[part_of]] KEY = "FEATURE_ENABLE": KEY is a parameter of FEATURE and has no
@@ -1804,6 +1847,7 @@ class _Config:
   toml_defs: Dict[str, Any]
   layout: Layout
   requires: List[Tuple[str, List[str]]]
+  checks: List[Check]
   part_of: Dict[str, str]
 
 
@@ -1818,7 +1862,8 @@ def _load_config(path: str) -> _Config:
   return _Config(enums=_load_enums(toml_data), builtins=_load_var_table(toml_data, "builtin"),
                  params_tbl=params_tbl, params_set=set(params_tbl.keys()),
                  externs_set=set(_load_var_table(toml_data, "extern").keys()),
-                 toml_defs=toml_defs, layout=layout, requires=requires, part_of=part_of)
+                 toml_defs=toml_defs, layout=layout, requires=requires, checks=_load_checks(toml_data),
+                 part_of=part_of)
 
 
 def _load_checked_profile(c: _Config, config_path: str, name: str,
@@ -1891,8 +1936,9 @@ def resolve_config(config_path: str, cflags: str = "", xlen: Optional[int] = Non
     cflags = merge_configs(prof, cflags, c.enums)
   if xlen is not None:
     cflags = f"{cflags} -DVX_CFG_XLEN={xlen} -DVX_CFG_XLEN_{xlen}"
-  _r, cfg, _deferred = _resolve_all(c, _checked_overrides(c, _parse_defines_from_cflags(cflags)))
+  r, cfg, _deferred = _resolve_all(c, _checked_overrides(c, _parse_defines_from_cflags(cflags)))
   _check_requires_resolved(cfg, c.requires)
+  _check_rules_resolved(r, c.checks)
   return ResolvedConfig(values={k: v for k, v in cfg.items() if _has_public_scope(k)}, part_of=c.part_of,
                         enums=list(c.enums.keys()))
 
@@ -1964,6 +2010,7 @@ def main(argv: List[str]) -> int:
         deferred[k] = _fold_deferred(toml_defs[k], r, symbolic, locals_ast)
 
     _check_requires_resolved(cfg, requires)
+    _check_rules_resolved(r, c.checks)
     if args.format == "cflags":
       out = emit_cflags(cfg, layout, enums, hex_meta)
     elif args.format == "cpp":
@@ -1985,4 +2032,9 @@ def main(argv: List[str]) -> int:
 
 
 if __name__ == "__main__":
-  raise SystemExit(main(sys.argv[1:]))
+  try:
+    raise SystemExit(main(sys.argv[1:]))
+  except ValueError as e:
+    # A configuration error is one line for the make log, not a traceback.
+    sys.stderr.write(f"gen_config.py: error: {e}\n")
+    raise SystemExit(1) from None

@@ -27,7 +27,7 @@ CFLAGS += -O3 -mcmodel=medany -fno-exceptions -nostartfiles -nostdlib -fdata-sec
 CFLAGS += -I$(VORTEX_HOME)/sw/kernel/include -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(SW_COMMON_DIR)
 CFLAGS += -DNDEBUG $(CONFIGS) -D__VORTEX__
 # Expand VX_config.toml + CONFIGS overrides into -DVX_CFG_* flags.
-XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
+XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 CFLAGS += $(XCONFIGS)
 
 LIBC_LIB += -L$(LIBC_PATH)/lib -lm -lc

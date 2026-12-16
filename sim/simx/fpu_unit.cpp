@@ -79,9 +79,17 @@ namespace {
 // own depth. A narrow FP64 datapath (kFp64Split) sees no F32 operation.
 constexpr bool kFma64Class = (VX_CFG_FLEN >= 64) && !FpuUnit::kFp64Split && (VX_CFG_FPU_FMA64_SPLIT != 0);
 constexpr bool kDivSqrt64Split = (VX_CFG_FLEN >= 64) && !FpuUnit::kFp64Split && (VX_CFG_FPU_FDIVSQRT64_SPLIT != 0);
+constexpr uint32_t pe_batches(uint32_t lanes, uint32_t pe_ratio) {
+  return lanes / std::max<uint32_t>(lanes / pe_ratio, 1);
+}
+// A serialized divide or square root reaches its units through a register
+// after the batch select, one cycle deeper.
+constexpr uint32_t pe_reg(uint32_t lanes, uint32_t pe_ratio) {
+  return (pe_batches(lanes, pe_ratio) > 1) ? 1 : 0;
+}
 } // namespace
 
-uint32_t FpuUnit::latency_of(const instr_trace_t* trace) const {
+uint32_t FpuUnit::latency_of(const instr_trace_t *trace, uint32_t lanes) const {
   // Split datapaths: the FP32-only one runs at FP32's own depth, the narrow
   // FP64 one at the shared depth; so do split F32 and F64 cores.
   bool f32 = !is_fp64(trace);
@@ -105,9 +113,9 @@ uint32_t FpuUnit::latency_of(const instr_trace_t* trace) const {
   case FpuType::FNMSUB:
     return fma_f32 ? VX_CFG_FMA_F32_LATENCY : VX_CFG_FMA_LATENCY;
   case FpuType::FDIV:
-    return divsqrt_f32 ? VX_CFG_FDIV_F32_LATENCY : VX_CFG_FDIV_LATENCY;
+    return (divsqrt_f32 ? VX_CFG_FDIV_F32_LATENCY : VX_CFG_FDIV_LATENCY) + pe_reg(lanes, VX_CFG_FDIV_PE_RATIO);
   case FpuType::FSQRT:
-    return divsqrt_f32 ? VX_CFG_FSQRT_F32_LATENCY : VX_CFG_FSQRT_LATENCY;
+    return (divsqrt_f32 ? VX_CFG_FSQRT_F32_LATENCY : VX_CFG_FSQRT_LATENCY) + pe_reg(lanes, VX_CFG_FSQRT_PE_RATIO);
   case FpuType::F2I:
   case FpuType::I2F:
   case FpuType::F2F:
@@ -119,14 +127,11 @@ uint32_t FpuUnit::latency_of(const instr_trace_t* trace) const {
 }
 
 namespace {
-constexpr uint32_t pe_batches(uint32_t lanes, uint32_t pe_ratio) {
-  return lanes / std::max<uint32_t>(lanes / pe_ratio, 1);
-}
 // A 64-bit FMA on fewer processing elements than the 32-bit one, or on split
 // F64 cores, has its own pipeline and response arbiter input.
 constexpr bool kFma64Split = (VX_CFG_FLEN >= 64) && ((pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA64_PE_RATIO) != pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA_PE_RATIO)) || kFma64Class);
 constexpr uint32_t kRspInputs = kFma64Split ? 5 : 4;
-}
+} // namespace
 
 uint32_t FpuUnit::pipe_of(const instr_trace_t* trace) const {
   switch (std::get<FpuType>(trace->op_type)) {
@@ -574,7 +579,7 @@ bool FpuUnit::serve_fp64(uint32_t b) {
   if (in.head->last) {
     // the operation's last batch completes its result, which crosses the
     // class's output buffer to the response arbiter
-    uint64_t ready = SimPlatform::instance().cycles() + this->latency_of(trace) + 1;
+    uint64_t ready = SimPlatform::instance().cycles() + this->latency_of(trace, kFp64Lanes) + 1;
     results_.at(b).at(this->pipe_of(trace)).push_back({ready, trace, in.head->fflags});
   }
   in.head.reset();
@@ -642,7 +647,7 @@ void FpuUnit::on_tick() {
         // The result passes its class's zero-latency skid register to the
         // response arbiter, and keeps its tag until the lane gather, or
         // without one the commit arbiter, takes it.
-        uint64_t ready = SimPlatform::instance().cycles() + this->latency_of(trace);
+        uint64_t ready = SimPlatform::instance().cycles() + this->latency_of(trace, VX_CFG_NUM_FPU_LANES);
         results_.at(b).at(this->pipe_of(trace)).push_back({ready, trace, fflags});
         ++num_results_.at(b);
         input.pop();

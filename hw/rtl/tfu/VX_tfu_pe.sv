@@ -29,7 +29,7 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     // Both take in_sig * 2^(in_e - 96) over in_e in [96, 159], where the
     // shift amount is {in_e[7], in_e[4:0]}: no subtract, no compare. Below 96
     // both arguments are zero; above 159 the sine's is zero and EX2's
-    // (in_e >= 134) is a special.
+    // (in_e >= 135, or 134 when positive) is a special.
     wire        in_e_mid = (in_e[7:5] == 3'b011) || (in_e[7:5] == 3'b100);
     wire [61:0] in_sig_sh = in_e_mid ? (62'(in_sig) << {in_e[7], in_e[4:0]}) : 62'd0;
 
@@ -133,7 +133,8 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
             end else if (x_zero) begin
                 r_special = 1'b1;
                 r_sval = F32_ONE;
-            end else if (x_e >= 8'd134) begin
+            end else if (x_e >= 8'd135 || (x_e == 8'd134 && ~x_s)) begin
+                // 2^x overflows from x = 128 and rounds to zero below x = -150.
                 r_special = 1'b1;
                 r_sval = x_s ? 32'd0 : F32_POS_INF;
             end
@@ -366,19 +367,30 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     wire signed [11:0] bexp_n = 12'sd136 - 12'($signed({1'b0, lz})) + 12'(s5_exp);
     `UNUSED_VAR (norm[14:0])
 
-    wire        s6_special, s6_neg, s6_zsign, s6_nz;
+    // A subnormal result (bexp_n <= 0) shifts down 1 - bexp_n places in the
+    // next stage. Both are taken here as lz against thresholds of s5_exp
+    // alone, so the next stage starts from a registered amount; 31 places
+    // clear the 25-bit significand.
+    wire signed [11:0] lz_s   = 12'($signed({1'b0, lz}));
+    wire signed [11:0] dn_lim = 12'sd136 + 12'(s5_exp);
+    wire        dn_in     = (lz_s >= dn_lim);
+    wire        dn_far_in = (lz_s >= dn_lim + 12'sd24);
+    wire [4:0]  dn_sh_in  = dn_far_in ? 5'd31 : 5'(lz_s - dn_lim + 12'sd1);
+
+    wire        s6_special, s6_neg, s6_zsign, s6_nz, s6_dn;
     wire [31:0] s6_sval;
     wire signed [11:0] s6_bexp;
+    wire [4:0]  s6_dn_sh;
     wire [24:0] s6_sig;
 
     VX_pipe_register #(
-        .DATAW (1 + 32 + 1 + 1 + 1 + 12 + 25)
+        .DATAW (1 + 32 + 1 + 1 + 1 + 12 + 1 + 5 + 25)
     ) s6_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({s5_special, s5_sval, s5_neg, s5_zsign, mag_nz, bexp_n,  norm[39:15]}),
-        .data_out ({s6_special, s6_sval, s6_neg, s6_zsign, s6_nz,  s6_bexp, s6_sig})
+        .data_in  ({s5_special, s5_sval, s5_neg, s5_zsign, mag_nz, bexp_n,  dn_in, dn_sh_in, norm[39:15]}),
+        .data_out ({s6_special, s6_sval, s6_neg, s6_zsign, s6_nz,  s6_bexp, s6_dn, s6_dn_sh, s6_sig})
     );
 
     wire [24:0] sig_r = {1'b0, s6_sig[24:1]} + 25'(s6_sig[0]);
@@ -386,8 +398,12 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     // taken on the unrounded exponent and the carry selects.
     wire [7:0]  bexp = s6_bexp[7:0] + 8'(sig_r[24]);
     wire bexp_ovf = sig_r[24] ? (s6_bexp >= 12'sd254) : (s6_bexp >= 12'sd255);
-    wire bexp_unf = sig_r[24] ? (s6_bexp <= -12'sd1)  : (s6_bexp <= 12'sd0);
     wire [22:0] mant = sig_r[24] ? sig_r[23:1] : sig_r[22:0];
+
+    // Subnormal: the significand and its rounding bit shift down to the 2^-149
+    // position and round there; a carry yields 2^-126.
+    wire [24:0] dn_sig = s6_sig >> s6_dn_sh;
+    wire [23:0] dn_r   = 24'(dn_sig[24:1]) + 24'(dn_sig[0]);
 
     reg [31:0] packed_res;
     always @(*) begin
@@ -397,8 +413,8 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
             packed_res = {s6_zsign, 31'd0};
         end else if (bexp_ovf) begin
             packed_res = {s6_neg, F32_POS_INF[30:0]};
-        end else if (bexp_unf) begin
-            packed_res = {s6_neg, 31'd0};
+        end else if (s6_dn) begin
+            packed_res = {s6_neg, 7'd0, dn_r};
         end else begin
             packed_res = {s6_neg, bexp, mant};
         end

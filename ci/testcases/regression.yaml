@@ -422,6 +422,27 @@ tests:
   configs: -DVX_CFG_FPU_TYPE_DSP
   xlen:
   - 64
+# Division and square root on fewer processing elements than lanes, on the
+# synthesizable backends: the lanes reach the units in batches through the
+# serializer's registered batch select, with their masks and fflags.
+- id: dogfood-divsqrt-pe-std
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfdiv -tfdiv2 -tfsqrt -tfdiv-special -tfflags-lanes
+  configs: -DVX_CFG_FPU_TYPE_STD -DVX_CFG_FDIV_PE_RATIO=2 -DVX_CFG_FSQRT_PE_RATIO=2
+  xlen:
+  - 32
+- id: dogfood-divsqrt-pe-dsp
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfdiv -tfdiv2 -tfsqrt -tfdiv-special -tfflags-lanes
+  configs: -DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FDIV_PE_RATIO=2 -DVX_CFG_FSQRT_PE_RATIO=2
+  xlen:
+  - 32
 - id: gbar-phase-1
   via: blackbox
   drivers:

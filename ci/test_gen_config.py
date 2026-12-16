@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+# Copyright © 2019-2026
+#
+# Licensed under the Apache License, Version 2.0 (the "License").
+"""ci/gen_config.py's [[check]] rules: loading, evaluation and the exit status.
+
+  python3 -m pytest ci/test_gen_config.py
+
+The resolve cases run the repository's VX_config.toml; the loader cases write a
+small config to a scratch directory.
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_config as gc  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VX_CONFIG = os.path.join(REPO, "VX_config.toml")
+FPNEW_ERROR = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1"
+
+
+def test_fpnew_with_a_ratio_above_1_is_rejected():
+    with pytest.raises(ValueError, match=re.escape(FPNEW_ERROR)):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FDIV_PE_RATIO=2", xlen=32)
+
+
+@pytest.mark.parametrize("cflags", [
+    "-DVX_CFG_FPU_TYPE_FPNEW",
+    "-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FDIV_PE_RATIO=8 -DVX_CFG_FSQRT_PE_RATIO=8",
+])
+def test_configurations_the_rule_allows_resolve(cflags):
+    gc.resolve_config(VX_CONFIG, cflags, xlen=32)
+
+
+def test_cflags_of_a_rejected_configuration_exit_non_zero():
+    p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
+                        "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],
+                       capture_output=True, text=True, check=False)
+    assert p.returncode != 0
+    assert p.stdout == ""
+    assert p.stderr.strip() == f"gen_config.py: error: {FPNEW_ERROR}; use the STD or DSP FPU for serialized lanes " \
+                               "(VX_config.toml [[check]])"
+
+
+def write_config(tmp_path, check, extra=""):
+    path = tmp_path / "VX_config.toml"
+    path.write_text(f"""\
+{extra}
+[core]
+VX_CFG_A = 1
+
+[[check]]
+{check}
+""")
+    return str(path)
+
+
+def test_a_check_without_an_error_is_rejected(tmp_path):
+    path = write_config(tmp_path, 'rule = "expr: $VX_CFG_A == 1"')
+    with pytest.raises(ValueError, match=r"check\[0\] must hold rule"):
+        gc.resolve_config(path)
+
+
+def test_a_check_rule_that_is_not_an_expr_is_rejected(tmp_path):
+    path = write_config(tmp_path, 'rule = "1"\nerror = "e"')
+    with pytest.raises(ValueError, match=r"check\[0\] must hold rule"):
+        gc.resolve_config(path)
+
+
+def test_a_check_on_an_extern_is_an_error(tmp_path):
+    path = write_config(tmp_path, 'rule = "expr: $VX_CFG_B > 1"\nerror = "B too small"',
+                        extra='[[extern]]\nVX_CFG_N = "int"\n\n[ext]\nVX_CFG_B = "expr: $VX_CFG_N + 1"\n')
+    with pytest.raises(ValueError, match=r"depends on the \[\[extern\]\] macro"):
+        gc.resolve_config(path)
+
+
+def test_a_broken_check_raises_its_error(tmp_path):
+    path = write_config(tmp_path, 'rule = "expr: $VX_CFG_A == 1"\nerror = "A must be 1"')
+    gc.resolve_config(path)
+    with pytest.raises(ValueError, match="A must be 1"):
+        gc.resolve_config(path, "-DVX_CFG_A=2")

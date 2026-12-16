@@ -112,6 +112,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Logic-depth gate in CI (`logic_gate`).** Beacon ([orcaslab/beacon](https://github.com/orcaslab/beacon);
   `toolchain_install.sh --beacon`) checks every DUT's deepest path and area against baselines in minutes, beside `perf_gate`.
   *Why:* a Fmax regression is named on the change that causes it, not by the nightly FPGA gate.
+- **`[[check]]` rules between knob values in `VX_config.toml`.** A configuration that breaks one stops make with its error;
+  the first rejects `FPU_TYPE` FPNEW with any `*_PE_RATIO` other than 1. *Why:* FPnew has no serializer, and profiles such
+  as `a100_lite` set ratios. See [build_configuration_system.md](docs/designs/build_configuration_system.md) §4.5.
 
 - **TFR rounding (`VX_CFG_TCU_ROUND_MODE`: `RNE` default, or `RTZ`) and window bits (`VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}`).**
   *Why:* `a100`/`h100` model those parts' numerics; see [the FEDP doc](docs/designs/tensor_core_fused_dot_product_unit.md).
@@ -194,9 +197,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   round-robin; DXA's fixed priority starved the TCU. *Why:* rtlsim WGMMA with DXA -10.2%, sparse WGMMA with DXA -11.6%.
 - **SimX timing model follows the RTL's structure.** Buffer capacities and registered ready at every pipeline boundary, per-slice
   cache arbiters, flush and fence tokens, and CTA launch with two credits per core; `mcycle` advances only while a core has work.
+- **The TFU returns subnormal results instead of zero.** rcp of |x| > 2^126 and ex2 of x in [−150, −126) were flushed to zero;
+  they now round at 2^−149 (subnormal inputs still read as zero). Case: `isa:tfu-nt16` (simx, rtlsim).
 
 ### Fixed
 
+- **Serialized divide and square root no longer lengthen the core's deepest path.** Above ratio 1 the batch select fed the
+  dividers unregistered (ASIC core 31 stages, 1026 MHz at ratio 8, against 29 and 1079); it is now registered, one cycle
+  more divide latency in RTL and SimX. Cases: `regression:dogfood-divsqrt-pe-std`, `regression:dogfood-divsqrt-pe-dsp`.
 - **A socket with more TEX cores than cores no longer hangs.** Its arbiter granted a request only to a TEX core already
   ready, and a TEX core is ready only after its state store has compared the request; the arbiter now grants into its
   request buffers. Cases: `graphics:gfx_tex-15`, `graphics:gfx_tex-17` (rtlsim).

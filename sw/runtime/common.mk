@@ -11,5 +11,5 @@ RT_COMMON_DIR := $(VORTEX_HOME)/sw/runtime/common
 # same way sim/simx/Makefile does. Project the resolved hardware config
 # as -DVX_CFG_* flags (all backends), so runtime code need not
 # #include <VX_config.h>.
-XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
+XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 CXXFLAGS += $(XCONFIGS)

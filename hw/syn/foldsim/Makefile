@@ -147,8 +147,7 @@ endif
 # are encrypted, so their state cannot be threaded, and each is simulated by
 # one unthreaded copy of itself and a per-thread store of its results (foldsim
 # --fold-pipelines, by the pipeline contract xilinx_ip_stubs.sv declares).
-XCONFIGS := $(shell python3 $(VORTEX_HOME)/ci/gen_config.py \
-	--config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN) $(SYNTH_DEFINES) $(PLATFORM_DEFINES)')
+XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN) $(SYNTH_DEFINES) $(PLATFORM_DEFINES))
 TYPE_DEFINES := $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
 cfg_value = $(lastword $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(XCONFIGS))))
 # One memory port per memory bank of the configuration, each its own memory
