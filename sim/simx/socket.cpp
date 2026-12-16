@@ -306,7 +306,7 @@ public:
     // The DXA lanes share the MMU port: after it a request goes to its lane's
     // memory port by the lane in the tag's low bits (the DXA arbiter's input
     // l * NUM_DXA_CORES + w), and the lanes' responses merge back round robin,
-    // no delay either way (VX_socket dxa_lane_switch).
+    // no delay either way (the lane switch).
     __unused(bind_unit_port); // no other unit port in a DXA-only build
     dxa_core_->gmem_req_out.at(0)->bind(&unit_mmu_->ReqIn.at(UMMU_DXA_IDX));
     unit_mmu_->RspOut.at(UMMU_DXA_IDX).bind(dxa_core_->gmem_rsp_in.at(0));

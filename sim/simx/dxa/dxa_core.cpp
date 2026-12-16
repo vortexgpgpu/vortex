@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Mirrors: VX_dxa_gmem_req, VX_dxa_half_wr
+
 #include "dxa_core.h"
 #include "dxa_meta.h"
 #include "lmem_slot.h"
@@ -77,24 +79,23 @@ constexpr uint32_t kSmemWrLatency = 2;
 constexpr uint32_t kXferCtxs = VX_CFG_DXA_CONTEXTS;
 static_assert(kXferCtxs == 1 || kXferCtxs == 2 || kXferCtxs == 4, "DXA_CONTEXTS is 1, 2 or 4");
 
-// TAGLESS (Mirrors: VX_dxa_gmem_req TAGLESS): a dense row-major copy's line
-// read takes no table entry; it is tagged {context, line index} and its
-// metadata is rebuilt from the context's LMEM base when it returns, so
-// MAX_INFLIGHT counts the lines in flight. Other copies' lines take one of
-// kTlTable entries, tagged {context, entry}.
+// TAGLESS: a dense row-major copy's line read takes no table entry; it is
+// tagged {context, line index} and its metadata is rebuilt from the context's
+// LMEM base when it returns, so MAX_INFLIGHT counts the lines in flight. Other
+// copies' lines take one of kTlTable entries, tagged {context, entry}.
 constexpr bool kTagless = (VX_CFG_DXA_TAGLESS != 0);
-constexpr uint32_t kTlIdxBits = 8; // Mirrors: VX_gpu_pkg DXA_TL_IDX_W
-constexpr uint32_t kTlTable = 4;   // Mirrors: VX_dxa_pkg DXA_TL_TABLE
+constexpr uint32_t kTlIdxBits = 8; // an 8-bit line index: a dense copy wraps it every 256 lines
+constexpr uint32_t kTlTable = 4;   // table entries for the lines of copies that are not dense
 constexpr uint32_t kTlOobQ = 2;    // queued out-of-bounds dense lines
 constexpr uint32_t kTlLineBits = VX_CFG_LMEM_LOG_SIZE - __builtin_ctz(VX_CFG_L1_LINE_SIZE);
 static_assert(VX_CFG_DXA_TAGLESS == 0 || VX_CFG_DXA_TAGLESS == 1, "DXA_TAGLESS is 0 or 1");
 // the lines in flight (a slot each); without TAGLESS the read table's entries
 constexpr uint32_t kSlots = VX_CFG_DXA_MAX_INFLIGHT;
 
-// Two channels (Mirrors: VX_dxa_gmem_req, VX_dxa_half_wr): a dense line and
-// its LMEM row's other half go to the next channel's request buffer of two
-// rows together; a channel sends one line a cycle, a row's two lines back to
-// back. A channel holds two captured lines (a capture and a write register).
+// Two channels: a dense line and its LMEM row's other half go to the next
+// channel's request buffer of two rows together; a channel sends one line a
+// cycle, a row's two lines back to back. A channel holds two captured lines
+// (a capture and a write register).
 // Each aligned full row-major unicast line is written as its own half-row
 // write, the older channel's first, two a cycle on disjoint bank halves; any
 // other line takes the generic beat path, whose beats hold the LMEM port.

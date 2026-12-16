@@ -2704,7 +2704,7 @@ package VX_gpu_pkg;
     localparam UMMU_NUM_REQS        = `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_RTU_ENABLED + `VX_CFG_EXT_DXA_ENABLED;
 
     // DXA_TAGLESS: line-index bits of a dense copy's read tag; a copy wraps
-    // the index every 2^DXA_TL_IDX_W lines (Modelled by: dxa_core.cpp kTlIdxBits).
+    // the index every 2^DXA_TL_IDX_W lines.
     localparam DXA_TL_IDX_W         = 8;
     // A tagless DXA read's tag, {context, line index} under the engine's
     // worker select (and lane select under VM); other DXA builds adapt to the given budget.
