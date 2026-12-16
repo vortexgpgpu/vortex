@@ -107,9 +107,9 @@ inline constexpr uint32_t SOCKET_UMMU_IDX = SOCKET_NUM_L1_MMUS;
 inline constexpr uint32_t UMMU_TCACHE_IDX  = 0;
 inline constexpr uint32_t UMMU_RTCACHE_IDX = UMMU_TCACHE_IDX + VX_CFG_EXT_TEX_ENABLED;
 inline constexpr uint32_t UMMU_DXA_IDX     = UMMU_RTCACHE_IDX + VX_CFG_EXT_RTU_ENABLED;
-// DXA_ISSUE_WIDTH GMEM lanes, each its own unit-MMU port
-inline constexpr uint32_t UMMU_DXA_LANES = VX_CFG_EXT_DXA_ENABLED ? VX_CFG_DXA_ISSUE_WIDTH : 0;
-inline constexpr uint32_t UMMU_NUM_REQS = VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED + UMMU_DXA_LANES;
+// DXA_ISSUE_WIDTH GMEM lanes; under VM they share unit-MMU port UMMU_DXA_IDX
+inline constexpr uint32_t DXA_GMEM_LANES = VX_CFG_EXT_DXA_ENABLED ? VX_CFG_DXA_ISSUE_WIDTH : 0;
+inline constexpr uint32_t UMMU_NUM_REQS = VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED + VX_CFG_EXT_DXA_ENABLED;
 
 // Under VM, the cluster unit MMU translates the rcache and ocache memory ports.
 #if defined(VX_CFG_VM_ENABLE) && (defined(VX_CFG_EXT_RASTER_ENABLE) || defined(VX_CFG_EXT_OM_ENABLE))

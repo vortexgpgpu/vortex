@@ -2691,19 +2691,24 @@ package VX_gpu_pkg;
     localparam UMMU_RTCACHE_IDX     = UMMU_TCACHE_IDX + `VX_CFG_EXT_TEX_ENABLED;
     localparam UMMU_DXA_IDX         = UMMU_RTCACHE_IDX + `VX_CFG_EXT_RTU_ENABLED;
     // DXA global-memory issue lanes (DXA_ISSUE_WIDTH): lane l > 0 shares
-    // socket memory port l behind its dcache bank, through unit-MMU port
-    // UMMU_DXA_IDX + l under VM.
+    // socket memory port l behind its dcache bank. Under VM the lanes merge
+    // 2:1 into unit-MMU port UMMU_DXA_IDX and split after it by the lane bit
+    // the merge adds to the tag (DXA_GMEM_PORTS = 1).
     localparam DXA_LANES            = `VX_CFG_DXA_ISSUE_WIDTH;
-    localparam UMMU_NUM_REQS        = `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_RTU_ENABLED
-                                    + (`VX_CFG_EXT_DXA_ENABLED * DXA_LANES);
+`ifdef SOCKET_UNIT_MMU_ENABLE
+    localparam DXA_GMEM_PORTS       = 1;
+`else
+    localparam DXA_GMEM_PORTS       = DXA_LANES;
+`endif
+    localparam UMMU_NUM_REQS        = `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_RTU_ENABLED + `VX_CFG_EXT_DXA_ENABLED;
 
     // DXA_TAGLESS: line-index bits of a dense copy's read tag; a copy wraps
     // the index every 2^DXA_TL_IDX_W lines (Modelled by: dxa_core.cpp kTlIdxBits).
     localparam DXA_TL_IDX_W         = 8;
     // A tagless DXA read's tag, {context, line index} under the engine's
-    // worker and channel select; other DXA builds adapt to the given budget.
+    // worker select (and lane select under VM); other DXA builds adapt to the given budget.
     localparam DXA_MEM_TAG_WIDTH    = (`VX_CFG_EXT_DXA_ENABLED && (`VX_CFG_DXA_TAGLESS != 0))
-                                    ? (UUID_WIDTH + arb_sel_bits(`VX_CFG_NUM_DXA_CORES * DXA_LANES, DXA_LANES)
+                                    ? (UUID_WIDTH + arb_sel_bits(`VX_CFG_NUM_DXA_CORES * DXA_LANES, DXA_GMEM_PORTS)
                                        + ((`VX_CFG_DXA_CONTEXTS > 1) ? `CLOG2(`VX_CFG_DXA_CONTEXTS) : 0) + DXA_TL_IDX_W)
                                     : 0;
 

@@ -299,8 +299,29 @@ public:
   #endif
   #ifdef VX_CFG_EXT_DXA_ENABLE
     constexpr uint32_t kDxaArbIdx = 2 + VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED;
+#ifdef SIMX_SOCKET_UNIT_MMU
+    MemCrossBar::Ptr dxa_lane_switch;
+#endif
+#if defined(SIMX_SOCKET_UNIT_MMU) && (VX_CFG_DXA_ISSUE_WIDTH > 1)
+    // The DXA lanes share the MMU port: after it a request goes to its lane's
+    // memory port by the lane in the tag's low bits (the DXA arbiter's input
+    // l * NUM_DXA_CORES + w), and the lanes' responses merge back round robin,
+    // no delay either way (VX_socket dxa_lane_switch).
+    dxa_core_->gmem_req_out.at(0)->bind(&unit_mmu_->ReqIn.at(UMMU_DXA_IDX));
+    unit_mmu_->RspOut.at(UMMU_DXA_IDX).bind(dxa_core_->gmem_rsp_in.at(0));
+    auto dxa_lane_of = [](const MemReq &req) {
+      return uint32_t((req.tag / VX_CFG_NUM_DXA_CORES) % DXA_GMEM_LANES);
+    };
+    snprintf(sname, 100, "%s-dxa_lane_switch", name.c_str());
+    dxa_lane_switch = MemCrossBar::Create(sname, ArbiterType::RoundRobin, 1, DXA_GMEM_LANES, dxa_lane_of, 0, 0);
+    unit_mmu_->ReqOut.at(UMMU_DXA_IDX).bind(&dxa_lane_switch->ReqIn.at(0));
+    dxa_lane_switch->RspOut.at(0).bind(&unit_mmu_->RspIn.at(UMMU_DXA_IDX));
+    dxa_lane_switch->ReqOut.at(0).bind(&sock_arb->ReqIn.at(kDxaArbIdx));
+    sock_arb->RspOut.at(kDxaArbIdx).bind(&dxa_lane_switch->RspIn.at(0));
+#else
     bind_unit_port(kDxaArbIdx, UMMU_DXA_IDX, *dxa_core_->gmem_req_out.at(0), *dxa_core_->gmem_rsp_in.at(0));
-  #endif
+#endif
+#endif
     bind_mem_port(0, sock_arb->ReqOut.at(0), sock_arb->RspIn.at(0));
 
     // Remaining ports: extra dcache banks straight through. With
@@ -308,23 +329,18 @@ public:
     // behind it in priority as on port 0.
     for (uint32_t i = 1; i < VX_CFG_L1_MEM_PORTS; ++i) {
 #ifdef VX_CFG_EXT_DXA_ENABLE
-      if (i < UMMU_DXA_LANES) {
+      if (i < DXA_GMEM_LANES) {
         snprintf(sname, 100, "%s-mem_arb%u", name.c_str(), i);
         auto lane_arb = MemArbiter::Create(sname, ArbiterType::Priority, 2, 1);
         dcaches_->mem_req_out.at(i)->bind(&lane_arb->ReqIn.at(0));
         lane_arb->RspOut.at(0).bind(dcaches_->mem_rsp_in.at(i));
-        auto bind_lane = [&](SimPortOut<MemReq> &req_src, SimPortIn<MemRsp> &rsp_dst) {
 #ifdef SIMX_SOCKET_UNIT_MMU
-          req_src.bind(&unit_mmu_->ReqIn.at(UMMU_DXA_IDX + i));
-          unit_mmu_->RspOut.at(UMMU_DXA_IDX + i).bind(&rsp_dst);
-          unit_mmu_->ReqOut.at(UMMU_DXA_IDX + i).bind(&lane_arb->ReqIn.at(1));
-          lane_arb->RspOut.at(1).bind(&unit_mmu_->RspIn.at(UMMU_DXA_IDX + i));
+        dxa_lane_switch->ReqOut.at(i).bind(&lane_arb->ReqIn.at(1));
+        lane_arb->RspOut.at(1).bind(&dxa_lane_switch->RspIn.at(i));
 #else
-          req_src.bind(&lane_arb->ReqIn.at(1));
-          lane_arb->RspOut.at(1).bind(&rsp_dst);
+        dxa_core_->gmem_req_out.at(i)->bind(&lane_arb->ReqIn.at(1));
+        lane_arb->RspOut.at(1).bind(dxa_core_->gmem_rsp_in.at(i));
 #endif
-        };
-        bind_lane(*dxa_core_->gmem_req_out.at(i), *dxa_core_->gmem_rsp_in.at(i));
         bind_mem_port(i, lane_arb->ReqOut.at(0), lane_arb->RspIn.at(0));
         continue;
       }
@@ -332,7 +348,7 @@ public:
       bind_mem_port(i, *dcaches_->mem_req_out.at(i), *dcaches_->mem_rsp_in.at(i));
     }
 #ifdef VX_CFG_EXT_DXA_ENABLE
-    static_assert(UMMU_DXA_LANES <= VX_CFG_L1_MEM_PORTS, "a DXA lane per socket memory port");
+    static_assert(DXA_GMEM_LANES <= VX_CFG_L1_MEM_PORTS, "a DXA lane per socket memory port");
 #endif
 #else
     // connect l1 caches to outgoing memory interfaces

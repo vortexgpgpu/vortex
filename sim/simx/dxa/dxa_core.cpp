@@ -45,7 +45,13 @@ static_assert(kLanes == 1 || kLanes == 2, "DXA_ISSUE_WIDTH is 1 or 2");
 static_assert(kLanes == 1 || (VX_CFG_NUM_DXA_CORES & (VX_CFG_NUM_DXA_CORES - 1)) == 0,
               "DXA_ISSUE_WIDTH 2 needs a power-of-two worker count");
 // One GMEM port per lane: the DXA joins its socket's L2-facing arbs as a peer.
+#ifdef SIMX_SOCKET_UNIT_MMU
+// Under VM the lanes merge into one unit-MMU port; the arbiter's input
+// l * NUM_DXA_CORES + w goes in the tag's low bits.
+constexpr uint32_t kDxaMemPorts = 1;
+#else
 constexpr uint32_t kDxaMemPorts = kLanes;
+#endif
 // worker w's lane l is gmem_arb_ input l * NUM_DXA_CORES + w
 inline uint32_t lane_port(uint32_t w, uint32_t l) {
   return l * VX_CFG_NUM_DXA_CORES + w;

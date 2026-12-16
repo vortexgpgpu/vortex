@@ -375,9 +375,12 @@ side and the socket arbiter's `TCACHE_MEM_ARB_IDX` / `RTCACHE_MEM_ARB_IDX` /
 `UMMU_RTCACHE_IDX`, `UMMU_DXA_IDX` in
 [`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)), each lane an L1 line wide with
 the socket arbiter's tag. With two DXA channels (`VX_CFG_DXA_ISSUE_WIDTH=2`)
-channel 1 has its own lane, `UMMU_DXA_IDX + 1`, whose output goes to the 2:1
-arbiter behind dcache bank 1 on socket memory port 1 instead of the socket
-arbiter ([dxa_async_copy_multicast.md](dxa_async_copy_multicast.md) §3.6). It is the same module as the dMMU, with five
+both share lane `UMMU_DXA_IDX`: the DXA's round-robin output arbiter merges
+them before the MMU and marks the channel in the tag's low bit, and after it
+`dxa_lane_switch` sends channel 1's requests to the 2:1 arbiter behind dcache
+bank 1 on socket memory port 1 instead of the socket arbiter, merging the
+responses back round robin
+([dxa_async_copy_multicast.md](dxa_async_copy_multicast.md) §3.6). It is the same module as the dMMU, with five
 differences:
 
 - **Its own TLB**, `VX_CFG_UTLB_SIZE` (8) entries, so texture, BVH and tensor streams

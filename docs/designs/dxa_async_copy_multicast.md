@@ -224,8 +224,13 @@ on its own socket memory port.
   the cycle it comes, as without the channel, and the channel takes the cycles
   the bank leaves free. The response returns by the arbiter's tag bit.
 
-Under VM each channel has its own unit-MMU request port (`UMMU_NUM_REQS`
-counts `DXA_LANES`). The socket memory tag widens to the `{context, index}`
+Under VM the two channels share the DXA's one unit-MMU request port. The
+2:1 merge is the DXA's existing output arbiter (`VX_dxa_core` `gmem_arb`,
+round robin, registered before the MMU's lookup as with one channel); it puts
+the channel in the tag's low bit. After the MMU, `VX_socket`
+`dxa_lane_switch` sends a request to its channel's memory port by that bit and
+merges the two ports' responses back round robin, with no buffer either way:
+one read a cycle for both channels under VM. The socket memory tag widens to the `{context, index}`
 tag only when it is wider than the existing tag (`DXA_MEM_TAG_WIDTH` in
 [`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)).
 
@@ -363,13 +368,16 @@ changes outside this doc; they show that mechanism's own effect.
   per SM and the LMEM row's 128 B.
 - **Mechanism.** ④ pairs a row's two lines; ⑤ issues them in one cycle into
   one channel; ⑥ gives channel 1 the second socket memory port behind dcache
-  bank 1 (no buffer, dcache first) and, under VM, a second unit-MMU port.
+  bank 1 (no buffer, dcache first); under VM both channels share one unit-MMU
+  port.
 - **Gain.** 1 SM, without the fill path: 98,127 → 93,197 cycles (−5.0%).
   With the fill path the LMEM takes more than 128 B a cycle of reads and
   writes together, and a second channel is what brings copy writes above
   64 B a cycle.
-- **Cost.** Socket arbiter +246 LUT, no added latency; second unit-MMU port
-  +3,682 LUT, +4,001 FF.
+- **Cost.** Socket arbiter +246 LUT, no added latency. A second unit-MMU
+  port (+3,682 LUT, +4,001 FF) measured no gain (SimX, VM, 1 SM pp 84,558
+  vs 84,232 shared, async 280,108 vs 279,937, 128×128×256 10,447 vs 10,471)
+  and was left out.
 
 ### 4.4 Direct half-row writes
 
@@ -596,7 +604,8 @@ table tag `{ctx, entry[1:0]}`; the row-write attr is
    two channels never conflict on a half (§5).
 6. **One translation per context page**: a context keeps its page's
    translation and asks the unit MMU only on a page crossing, which would
-   remove the second unit-MMU port.
+   let the two channels issue two reads a cycle under VM without a second
+   unit-MMU port.
 
 ### A.3 Rejected alternatives
 

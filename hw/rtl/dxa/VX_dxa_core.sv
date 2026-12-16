@@ -145,9 +145,10 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Workers
     // ================================================================
     // each worker has DXA_LANES ports, worker w's lane l at w x DXA_LANES + l:
-    // the arbiter grants one worker all its lanes, lane l on output l
+    // the arbiter grants one worker all its lanes, lane l on output l; with a
+    // single output (under VM) it merges the lanes, the select in the tag's low bits
     localparam GMEM_IN_PORTS = `VX_CFG_NUM_DXA_CORES * DXA_LANES;
-    `STATIC_ASSERT((GMEM_OUT_PORTS % DXA_LANES) == 0, ("DXA output ports in whole lane groups"))
+    `STATIC_ASSERT((GMEM_OUT_PORTS == 1) || ((GMEM_OUT_PORTS % DXA_LANES) == 0), ("DXA output ports in whole lane groups"))
     localparam GMEM_ARB_SEL_BITS = arb_sel_bits(GMEM_IN_PORTS, GMEM_OUT_PORTS);
     localparam WORKER_GMEM_TAG_WIDTH = SOCKET_MEM_TAG_WIDTH - GMEM_ARB_SEL_BITS;
 

@@ -865,7 +865,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_mem_bus_if #(
         .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
-    ) dxa_gmem_bus_if[DXA_LANES]();
+    ) dxa_gmem_bus_if[DXA_GMEM_PORTS]();
     `STATIC_ASSERT(DXA_LANES <= L1_MEM_PORTS, ("a DXA issue lane per socket memory port"))
 `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     wire dxa_busy;
@@ -890,7 +890,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_dxa_core #(
         .INSTANCE_ID    (`SFORMATF(("%s-dxa", INSTANCE_ID))),
         .NUM_REQS       (`VX_CFG_SOCKET_SIZE),
-        .GMEM_OUT_PORTS (DXA_LANES)
+        .GMEM_OUT_PORTS (DXA_GMEM_PORTS)
     ) dxa_core (
         .clk              (clk),
         .reset            (reset),
@@ -978,12 +978,10 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     );
 `endif
 `ifdef VX_CFG_EXT_DXA_ENABLE
-    for (genvar l = 0; l < DXA_LANES; ++l) begin : g_ummu_dxa
-        VX_mem_bus_connect unit_mem_bus_ummu_dxa_idx_connect (
-            .bus_in_if  (dxa_gmem_bus_if[l]),
-            .bus_out_if (unit_mem_bus_if[UMMU_DXA_IDX + l])
-        );
-    end
+    VX_mem_bus_connect unit_mem_bus_ummu_dxa_idx_connect (
+        .bus_in_if  (dxa_gmem_bus_if[0]),
+        .bus_out_if (unit_mem_bus_if[UMMU_DXA_IDX])
+    );
 `endif
 
     VX_mmu_fault_if ummu_fault_if();
@@ -1027,6 +1025,47 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         `UNUSED_PIN (lane_idle),
         .empty       (ummu_empty)
     );
+
+`ifdef VX_CFG_EXT_DXA_ENABLE
+    // The DXA lanes share the MMU port: after it, a request goes to its lane's
+    // memory port by the lane bit at the tag's LSB (the DXA's merge put it there),
+    // and the lanes' responses merge back round robin. No buffer either way.
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
+    ) dxa_phys_bus_if[DXA_LANES]();
+    if (DXA_LANES > 1) begin : g_dxa_lane_split
+        VX_mem_bus_if #(
+            .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+            .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
+        ) dxa_ummu_out_if[1]();
+        VX_mem_bus_connect dxa_ummu_out_connect (
+            .bus_in_if  (unit_phys_bus_if[UMMU_DXA_IDX]),
+            .bus_out_if (dxa_ummu_out_if[0])
+        );
+        wire [`CLOG2(DXA_LANES)-1:0] dxa_lane_sel = dxa_ummu_out_if[0].req_data.tag.value[`CLOG2(DXA_LANES)-1:0];
+        VX_mem_bus_switch #(
+            .NUM_INPUTS  (1),
+            .NUM_OUTPUTS (DXA_LANES),
+            .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
+            .TAG_WIDTH   (SOCKET_MEM_TAG_WIDTH),
+            .ARBITER     ("R"),
+            .REQ_OUT_BUF (0),
+            .RSP_OUT_BUF (0)
+        ) dxa_lane_switch (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_sel    (dxa_lane_sel),
+            .bus_in_if  (dxa_ummu_out_if),
+            .bus_out_if (dxa_phys_bus_if)
+        );
+    end else begin : g_dxa_lane_one
+        VX_mem_bus_connect dxa_phys_connect (
+            .bus_in_if  (unit_phys_bus_if[UMMU_DXA_IDX]),
+            .bus_out_if (dxa_phys_bus_if[0])
+        );
+    end
+`endif
 
     // Faults are reported by the cluster walker, as for the dMMU/iMMU.
     `UNUSED_VAR (ummu_fault_if.valid)
@@ -1086,7 +1125,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         `endif
         `ifdef VX_CFG_EXT_DXA_ENABLE
             VX_mem_bus_connect socket_arb_in_dxa_mem_arb_idx_connect (
-                .bus_in_if  (unit_phys_bus_if[UMMU_DXA_IDX]),
+                .bus_in_if  (dxa_phys_bus_if[0]),
                 .bus_out_if (socket_arb_in_if[DXA_MEM_ARB_IDX])
             );
         `endif
@@ -1173,7 +1212,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 );
             `ifdef SOCKET_UNIT_MMU_ENABLE
                 VX_mem_bus_connect lane_dxa_connect (
-                    .bus_in_if  (unit_phys_bus_if[UMMU_DXA_IDX + i]),
+                    .bus_in_if  (dxa_phys_bus_if[i]),
                     .bus_out_if (lane_arb_in_if[1])
                 );
             `else
