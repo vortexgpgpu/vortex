@@ -122,6 +122,19 @@ tests:
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_ISSUE_WIDTH=2
   args: -d2
+# The h100 read table (VX_CFG_DXA_TL_TABLE=32) on four contexts and two
+# channels: 96-byte rows from tile bases off the 64-byte line keep more lines
+# in flight than lanes2's 4 entries, so the {context, entry} tags use the
+# table's wider entry field and its entries are reused out of order.
+- id: dxa_copy-tl-h100
+  via: blackbox
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_TL_TABLE=32
+  args: -d2 -s0 72 -t0 24 -s1 32 -t1 16 -m
 # A copy whose completion event drains before any warp arrives at its barrier:
 # the event alone must not complete a generation (async_barrier's barrier-3).
 - id: async_barrier-dxa
