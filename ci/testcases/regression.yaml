@@ -273,6 +273,24 @@ tests:
   configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE
   xlen:
   - 32
+# sgemmx's C++ pipeline, which a build takes when the generated FP32 main loop
+# does not apply: generation off, and a double GEMM.
+- id: sgemmx-cpp
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemmx
+  configs: -DGEN=0
+  xlen:
+  - 32
+- id: sgemmx-cpp-double
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemmx
+  configs: -DTYPE=double
+  xlen:
+  - 64
 - id: ldst-wide-sgemm2
   via: blackbox
   drivers:
