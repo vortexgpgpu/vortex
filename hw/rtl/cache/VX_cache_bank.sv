@@ -1606,11 +1606,13 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // still to write back; one is drained per cycle (lowest first). wb_done_r
     // latches once the current commit's writeback fully drains so an unrelated
     // hold of stC (crsp/amo) cannot re-inject it; it clears when the commit
-    // finally advances.
+    // finally advances. A write-through cache holds nothing dirty, so its
+    // sequencer is tied off rather than left to a register no tool can prove idle.
     reg [SEC-1:0] wb_mask_r;
     reg wb_done_r;
     wire wb_active = (| wb_mask_r);
-    wire [SEC-1:0] wb_mask_cur = wb_active ? wb_mask_r
+    wire [SEC-1:0] wb_mask_cur = (WRITEBACK == 0) ? {SEC{1'b0}}
+                               : wb_active ? wb_mask_r
                                : ((do_writeback_stc && ~wb_done_r) ? stC.lk.evict_dirty_mask : {SEC{1'b0}});
     wire is_wb_beat = (| wb_mask_cur);
     wire [`UP(`CS_SECTOR_SEL_BITS)-1:0] wb_sector;
