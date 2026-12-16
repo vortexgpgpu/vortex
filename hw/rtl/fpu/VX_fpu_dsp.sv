@@ -415,6 +415,10 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         // divide and square root. Split, the F32 paths are FLEN 32 at the F32
         // latencies and the F64 paths F64-only at the datapath's.
         localparam NUM_PREC  = DIVSQRT64_SPLIT ? 2 : 1;
+        // Serialized lanes reach the units through a batch-select mux; a
+        // register after it keeps that mux off the units' first stage.
+        localparam DIV_PE_REG  = (NUM_PES_DIV != NUM_LANES) ? 1 : 0;
+        localparam SQRT_PE_REG = (NUM_PES_SQRT != NUM_LANES) ? 1 : 0;
         localparam NUM_PATHS = 2 * NUM_PREC;
         localparam PATH_SEL_BITS = `LOG2UP(NUM_PATHS);
         localparam PATH_REQ_DATAW = NUM_LANES + TAG_WIDTH + INST_FMT_BITS + INST_FRM_BITS + 2 * (NUM_LANES * `VX_CFG_XLEN);
@@ -508,7 +512,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
                 .SHARED_WIDTH   (INST_FMT_BITS+INST_FRM_BITS),
                 .TAG_WIDTH      (TAG_WIDTH),
-                .PE_REG         (0),
+                .PE_REG         (DIV_PE_REG),
                 .OUT_BUF        (`OUT_BUF_BYPASS),
                 .PE_ENABLES     (NUM_PES_DIV)
             ) div_pe_ser (
@@ -600,7 +604,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
                 .SHARED_WIDTH   (INST_FMT_BITS+INST_FRM_BITS),
                 .TAG_WIDTH      (TAG_WIDTH),
-                .PE_REG         (0),
+                .PE_REG         (SQRT_PE_REG),
                 .OUT_BUF        (`OUT_BUF_BYPASS),
                 .PE_ENABLES     (NUM_PES_SQRT)
             ) sqrt_pe_ser (

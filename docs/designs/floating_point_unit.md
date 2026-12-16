@@ -143,6 +143,9 @@ Each core wraps its units in a
 `NUM_PES = max(1, NUM_LANES / <class>_PE_RATIO)`. With `B = NUM_LANES /
 NUM_PES` batches, a request holds the backend input for `B` cycles (masked
 lanes included) and its result leaves `B − 1` cycles later than at ratio 1.
+A serialized divide or square root core also registers the batch select
+before its units (`PE_REG`), so the select's mux stays out of the dividers'
+first stage, and its result leaves one more cycle later.
 The request switch is unbuffered, so requests behind a serializing one wait
 whatever their class. Operation, formats, `op_mod` and `frm` travel once per
 request. The units are fixed-latency pipelines with a clock enable that the
@@ -306,8 +309,9 @@ instructions interleave, so a per-block accumulator would mix warps.
   `hw-fpu` unit test covers the area-reduced configurations for
   correctness only).
 - **Cost:** a request holds the core input for `B` cycles, its result leaves
-  `B − 1` cycles later, and requests of other classes behind it wait (the
-  switch is unbuffered).
+  `B − 1` cycles later (`B` for divide and square root, whose batch select
+  is registered), and requests of other classes behind it wait (the switch
+  is unbuffered).
 
 ### 4.5 One unit for all formats in the rare classes
 

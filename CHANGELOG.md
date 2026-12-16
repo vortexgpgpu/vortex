@@ -193,6 +193,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Serialized divide and square root no longer lengthen the core's deepest path.** Above ratio 1 the batch select fed the
+  dividers unregistered (ASIC core 31 stages, 1026 MHz at ratio 8, against 29 and 1079); it is now registered, one cycle
+  more divide latency in RTL and SimX. Cases: `regression:dogfood-divsqrt-pe-std`, `regression:dogfood-divsqrt-pe-dsp`.
 - **A socket with more TEX cores than cores no longer hangs.** Its arbiter granted a request only to a TEX core already
   ready, and a TEX core is ready only after its state store has compared the request; the arbiter now grants into its
   request buffers. Cases: `graphics:gfx_tex-15`, `graphics:gfx_tex-17` (rtlsim).

@@ -95,18 +95,20 @@ module VX_pe_serializer #(
 
     assign {pe_valid_in, pe_mask_in_w, pe_tag_in} = shift_out[NUM_TAPS-1];
 
+    // PE_REG registers what the PEs read (lane mask, operands, shared
+    // fields) so they see one batch per cycle from a flop; the valid, mask and
+    // tag delay line above is that much deeper to match.
     VX_pipe_register #(
-        .DATAW  (NUM_PES * DATA_IN_WIDTH + SHARED_WIDTH_S),
+        .DATAW  (NUM_PES + NUM_PES * DATA_IN_WIDTH + SHARED_WIDTH_S),
+        .RESETW (NUM_PES),
         .DEPTH  (PE_REG)
     ) pe_data_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({pe_data_out_w, shared_in}),
-        .data_out ({pe_data_out,   pe_shared_out})
+        .data_in  ({pe_mask_out_w, pe_data_out_w, shared_in}),
+        .data_out ({pe_mask_out,   pe_data_out,   pe_shared_out})
     );
-
-    assign pe_mask_out = pe_mask_out_w;
 
     if (NUM_LANES != NUM_PES) begin : g_serialize
 
