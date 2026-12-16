@@ -1298,6 +1298,11 @@ package VX_gpu_pkg;
     // are the warp's previous async WGMMA's, one K step on (VX_tcu_wgmma). It
     // reads no integer register and never has ZC.
     localparam INST_TCU_WGMMA_STEP       = 4'hA;
+`ifdef TCU_SP_STREAM_ENABLE
+    // An async WGMMA's fmt_d is fp32 or i32, bits [3:0] zero: bit 0 marks it
+    // sparse, and on its uops that the metadata rides the A tile bus.
+    localparam INST_TCU_ASYNC_SP_FMT_BIT = 0;
+`endif
 
     function automatic logic tcu_op_is_async(input logic [INST_OP_BITS-1:0] op_type);
         return op_type[3] && (op_type[2] || op_type[1]);

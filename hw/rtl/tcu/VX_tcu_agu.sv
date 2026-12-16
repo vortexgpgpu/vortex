@@ -64,6 +64,9 @@ module VX_tcu_agu import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     reg [`VX_CFG_XLEN-1:0]  addr_r;
 
     wire ld_fire     = ld_if.valid && ld_if.ready;
+`ifdef TCU_SP_STREAM_ENABLE
+    wire ld_ptr      = (ld_if.data.op_args.tcu.fmt_d == 5'(TCU_LD_SP_META_PTR));
+`endif
     wire req_fire    = client_if.req_valid && client_if.req_ready;
     wire rsp_fire    = client_if.rsp_valid && client_if.rsp_ready;
     wire result_fire = result_if.valid && result_if.ready;
@@ -81,6 +84,13 @@ module VX_tcu_agu import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end else begin
             if (ld_fire) begin
                 busy_r <= 1'b1;
+            `ifdef TCU_SP_STREAM_ENABLE
+                // the metadata pointer load (VX_tcu_wgmma) reads no memory
+                if (ld_ptr) begin
+                    issued_r <= 1'b1;
+                    done_r   <= 1'b1;
+                end
+            `endif
             end
             if (req_fire && req_last) begin
                 issued_r <= 1'b1;

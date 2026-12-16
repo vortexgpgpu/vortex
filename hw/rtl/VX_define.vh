@@ -269,6 +269,13 @@
 `endif
 `endif
 
+// Async sparse WGMMA: both operands stream, the metadata with the A tile.
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+`ifdef VX_CFG_TCU_SPARSE_ENABLE
+    `define TCU_SP_STREAM_ENABLE
+`endif
+`endif
+
 // Integer mul/div via DPI: simulation only (not synthesis) with DPI enabled,
 // and only when asked for (VX_CFG_IMUL_DPI_ENABLE / VX_CFG_IDIV_DPI_ENABLE,
 // off by default): the DPI models are not timed as the hardware's units.

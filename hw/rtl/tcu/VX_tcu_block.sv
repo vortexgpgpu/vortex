@@ -260,7 +260,11 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire mma_reads_mx = 1'b0;
 `endif
     // ~agu_execute_if.ready: the AGU holds a TCU_LD, so its wid and slot are registered
-    wire mma_reads_ld_region = meta_wr_idx[4] ? mma_reads_mx : mma_reads_sp;
+    wire mma_reads_ld_region = meta_wr_idx[4] ? mma_reads_mx
+                                            `ifdef TCU_SP_STREAM_ENABLE
+                                             : (meta_wr_idx == 5'(TCU_LD_SP_META_PTR)) ? 1'b0
+                                            `endif
+                                             : mma_reads_sp;
     `RUNTIME_ASSERT(~(core_execute_if.valid && ~agu_execute_if.ready
                    && (mma_execute_if.data.header.wid == meta_wr_wid) && mma_reads_ld_region),
         ("%t: *** %s MMA reads metadata a TCU_LD is loading: wid=%0d, slot=%0d, op_type=%0d (#%0d)",

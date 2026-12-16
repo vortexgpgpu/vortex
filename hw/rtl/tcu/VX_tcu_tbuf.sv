@@ -38,9 +38,9 @@
 // (next = current + stride, learned within the turn), else the turn's first
 // WGMMA from its WG_ARRIVE descriptors (VX_tcu_turn).
 //
-// Sparse-metadata note: WGMMA sparse — both RS and SS — preloads metadata
-// into VX_tcu_sp_meta SRAM via TCU_LD ahead of the MMA dispatch; no buffer
-// here participates in metadata fetch.
+// Sparse metadata: a sync sparse WGMMA's is preloaded into the metadata SRAM
+// by TCU_LD. An async sparse WGMMA streams both operands, and its A slots
+// fetch its metadata with its A tile (VX_tcu_abuf_stream).
 //
 // Inputs are Q-replicated execute-side observations (one per block).
 // Outputs are Q-replicated operand buses; rs2 (B) is broadcast since the
@@ -101,13 +101,20 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0] sb_use;
 `ifdef VX_CFG_TCU_STREAM_ENABLE
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_use
-        wire dense_async = req[b].valid && req[b].is_async
-                        `ifdef VX_CFG_TCU_SPARSE_ENABLE
-                           && !req[b].is_sparse
-                        `endif
-                           ;
-        assign sa_use[b] = dense_async && req[b].a_is_smem && req[b].sa_ok;
-        assign sb_use[b] = dense_async && req[b].sb_ok;
+        wire async_uop = req[b].valid && req[b].is_async
+                    `ifndef TCU_SP_STREAM_ENABLE
+                      `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                         && !req[b].is_sparse
+                      `endif
+                    `endif
+                         ;
+        assign sa_use[b] = async_uop && req[b].a_is_smem && req[b].sa_ok;
+        assign sb_use[b] = async_uop && req[b].sb_ok;
+    `ifdef TCU_SP_STREAM_ENABLE
+        `RUNTIME_ASSERT (~(req[b].valid && req[b].is_async && req[b].is_sparse && ~(sa_use[b] && sb_use[b])),
+            ("%t: *** %s block %0d: an async sparse WGMMA needs A and B in the 128-byte swizzle, A rows 128 and B rows 256 bytes apart (#%0d)",
+                $time, INSTANCE_ID, b, req[b].uuid))
+    `endif
     end
 `else
     assign sa_use = '0;
@@ -344,6 +351,9 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [BLOCK_SIZE-1:0][31:0]       tg_desc_a;
     logic [BLOCK_SIZE-1:0][31:0]       tg_desc_b;
     logic [BLOCK_SIZE-1:0][1:0]        tg_cdn;
+    logic [BLOCK_SIZE-1:0]             tg_sp;
+    logic [BLOCK_SIZE-1:0][TCU_SMEM_DESC_OFF_BITS-1:0] tg_meta;
+    logic [BLOCK_SIZE-1:0][3:0]        tg_rw;
 
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_pred
         logic            open_r;      // the block's WGMMA at its head is counted
@@ -357,11 +367,17 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // adder sits on the prefetch target
         logic [31:0]     guess_a_r, guess_b_r;
         logic [1:0]      cdn_r;
+        // a sparse WGMMA's, the next one's metadata offset and words per step_m
+        logic            sp_r;
+        logic [TCU_SMEM_DESC_OFF_BITS-1:0] meta_r;
+        logic [3:0]      rw_r;
 
         wire learn = req[b].valid && req[b].is_async && req[b].is_first_uop && !open_r
-                `ifdef VX_CFG_TCU_SPARSE_ENABLE
+            `ifndef TCU_SP_STREAM_ENABLE
+              `ifdef VX_CFG_TCU_SPARSE_ENABLE
                   && !req[b].is_sparse
-                `endif
+              `endif
+            `endif
                   ;
         wire        restride   = have_r && (te_r == stream_te[b]);
         wire [31:0] stride_a_n = restride ? (req[b].desc_a[31:0] - desc_a_r) : stride_a_r;
@@ -372,6 +388,9 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 have_r      <= 1'b0;
                 stride_ok_r <= 1'b0;
                 cdn_r       <= '0;
+                sp_r        <= 1'b0;
+                meta_r      <= '0;
+                rw_r        <= '0;
             end else begin
                 if (learn) begin
                     if (restride) begin
@@ -388,6 +407,13 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     desc_b_r <= req[b].desc_b[31:0];
                     cdn_r    <= req[b].cd_nregs;
                     commit_r <= req[b].commit;
+                `ifdef TCU_SP_STREAM_ENABLE
+                    sp_r     <= req[b].is_sparse;
+                    meta_r   <= req[b].is_sparse
+                              ? (req[b].meta + TCU_SMEM_DESC_OFF_BITS'(32'(TCU_WG_M_STEPS) * 32'(req[b].meta_rw) * 4))
+                              : '0;
+                    rw_r     <= req[b].meta_rw;
+                `endif
                 end
                 if (stream_first_fire[b]) begin
                     open_r <= 1'b0;
@@ -401,7 +427,18 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign tg_desc_a[b] = guess ? guess_a_r : prefetch[b].desc_a;
         assign tg_desc_b[b] = guess ? guess_b_r : prefetch[b].desc_b;
         assign tg_cdn[b]    = cdn_r;
+        assign tg_sp[b]     = sp_r;
+        assign tg_rw[b]     = rw_r;
+    `ifdef TCU_SP_STREAM_ENABLE
+        assign tg_meta[b]   = !sp_r ? '0 : (guess ? meta_r : prefetch[b].meta);
+    `else
+        assign tg_meta[b]   = '0;
+        `UNUSED_VAR (meta_r)
+    `endif
     end
+`ifndef TCU_SP_STREAM_ENABLE
+    `UNUSED_VAR ({tg_sp, tg_meta, tg_rw})
+`endif
 
 `ifdef PERF_ENABLE
     wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] sa_stalls_w;
@@ -446,7 +483,18 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .req_step_m  (req[b].step_m),
             .req_step_k  (req[b].step_k),
             .req_uuid    (req[b].uuid),
+        `ifdef TCU_SP_STREAM_ENABLE
+            .req_sp      (req[b].is_sparse),
+            .req_meta    (req[b].meta),
+            .req_rw      (req[b].meta_rw),
+            .tg_valid    (tg_valid[b] && tcu_stream_ok(tg_desc_a[b])
+                       && (!tg_sp[b] || tcu_stream_ok_sp_b(tg_desc_b[b]))),
+            .tg_sp       (tg_sp[b]),
+            .tg_meta     (tg_meta[b]),
+            .tg_rw       (tg_rw[b]),
+        `else
             .tg_valid    (tg_valid[b] && tcu_stream_ok(tg_desc_a[b])),
+        `endif
             .tg_te       (tg_te[b]),
             .tg_off      (tg_desc_a[b][TCU_SMEM_DESC_OFF_BITS-1:0]),
             .sk_pend     (sk_pend[b]),
@@ -463,17 +511,23 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [TE_W-1:0]   sb_tg_te;
     logic [31:0]       sb_tg_desc;
     logic [1:0]        sb_tg_cdn;
+    logic              sb_tg_sp;
+    logic [31:0]       sb_tg_desc_a;
     always_comb begin
-        sb_tg_valid = 1'b0;
-        sb_tg_te    = '0;
-        sb_tg_desc  = '0;
-        sb_tg_cdn   = '0;
+        sb_tg_valid  = 1'b0;
+        sb_tg_te     = '0;
+        sb_tg_desc   = '0;
+        sb_tg_cdn    = '0;
+        sb_tg_sp     = 1'b0;
+        sb_tg_desc_a = '0;
         for (int b = BLOCK_SIZE-1; b >= 0; --b) begin
             if (tg_valid[b]) begin
-                sb_tg_valid = 1'b1;
-                sb_tg_te    = tg_te[b];
-                sb_tg_desc  = tg_desc_b[b];
-                sb_tg_cdn   = tg_cdn[b];
+                sb_tg_valid  = 1'b1;
+                sb_tg_te     = tg_te[b];
+                sb_tg_desc   = tg_desc_b[b];
+                sb_tg_cdn    = tg_cdn[b];
+                sb_tg_sp     = tg_sp[b];
+                sb_tg_desc_a = tg_desc_a[b];
             end
         end
     end
@@ -482,12 +536,22 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0][1:0]                        sb_req_cdn;
     wire [BLOCK_SIZE-1:0][3:0]                        sb_req_step_k;
     wire [BLOCK_SIZE-1:0][3:0]                        sb_req_step_n;
+    wire [BLOCK_SIZE-1:0]                             sb_req_sp;
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_sb_req
+    `ifdef TCU_SP_STREAM_ENABLE
+        assign sb_req_sp[b]     = req[b].is_sparse;
+    `else
+        assign sb_req_sp[b]     = 1'b0;
+    `endif
         assign sb_req_off[b]    = req[b].desc_b[TCU_SMEM_DESC_OFF_BITS-1:0];
         assign sb_req_cdn[b]    = req[b].cd_nregs;
         assign sb_req_step_k[b] = req[b].step_k;
         assign sb_req_step_n[b] = req[b].step_n;
     end
+
+`ifndef TCU_SP_STREAM_ENABLE
+    `UNUSED_VAR ({sb_req_sp, sb_tg_sp, sb_tg_desc_a})
+`endif
 
     VX_tcu_bbuf_stream #(
         .INSTANCE_ID    (`SFORMATF(("%s-sbbuf", INSTANCE_ID))),
@@ -508,7 +572,14 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .req_step_k   (sb_req_step_k),
         .req_step_n   (sb_req_step_n),
         .req_uuid     (bbuf_req_uuid),
+    `ifdef TCU_SP_STREAM_ENABLE
+        .req_sp       (sb_req_sp),
+        .tg_valid     (sb_tg_valid && (sb_tg_sp ? (tcu_stream_ok_sp_b(sb_tg_desc) && tcu_stream_ok(sb_tg_desc_a))
+                                                : tcu_stream_ok(sb_tg_desc))),
+        .tg_sp        (sb_tg_sp),
+    `else
         .tg_valid     (sb_tg_valid && tcu_stream_ok(sb_tg_desc)),
+    `endif
         .tg_te        (sb_tg_te),
         .tg_off       (sb_tg_desc[TCU_SMEM_DESC_OFF_BITS-1:0]),
         .tg_cd_nregs  (sb_tg_cdn),

@@ -36,6 +36,11 @@
 // the target's is dropped, with its unsent reads. Reads issue from the slot
 // of lowest (not current, unit). A unit is one gather read of UNIT_ROWS rows'
 // one-chunk segments, or two of 4 rows' 32 B segments (one per row parity).
+//
+// An async sparse WGMMA's B rows are 256 bytes apart, each holding the
+// sparse block's two K slices: its unit, keyed also as sparse, is one gather
+// of UNIT_ROWS / 2 rows' two-chunk segments, the BPU_SP blocks of step_n
+// u * BPU_SP on, and a block goes out as VX_tcu_bbuf's sparse B row.
 module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID     = "",
     parameter         NUM_BANKS       = 4,
@@ -58,12 +63,18 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input  wire [BLOCK_SIZE-1:0][3:0]                        req_step_k,
     input  wire [BLOCK_SIZE-1:0][3:0]                        req_step_n,
     input  wire [UUID_WIDTH-1:0]                             req_uuid,
+`ifdef TCU_SP_STREAM_ENABLE
+    input  wire [BLOCK_SIZE-1:0]                             req_sp,
+`endif
 
     // The next WGMMA of the lowest block that has one, when its B streams.
     input  wire                              tg_valid,
     input  wire [TCU_STREAM_TE_W-1:0]        tg_te,
     input  wire [TCU_SMEM_DESC_OFF_BITS-1:0] tg_off,
     input  wire [1:0]                        tg_cd_nregs,
+`ifdef TCU_SP_STREAM_ENABLE
+    input  wire                              tg_sp,
+`endif
 
     VX_mem_bus_if.master                     tcu_lmem_if,
 
@@ -99,6 +110,9 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam K_STEPS         = TCU_WG_K_STEPS;
     localparam U_W             = 6;                           // units of a WGMMA: up to 2 x 16 / 1, plus a window
     localparam BLK_W           = 5;                           // block index k * N_STEPS + n
+    localparam SP_ROWS         = UNIT_ROWS / 2;               // a sparse unit's rows
+    localparam BPU_SP          = `MAX(SP_ROWS / TCU_TC_N, 1);
+    localparam LG_BPU_SP       = $clog2(BPU_SP);
 
     `STATIC_ASSERT (SEG32 ? (BANK_ROW_WORDS * 4 == 128) : (SEG_WORDS * 4 == LMEM_SWZ_SEG_BYTES && LG_ROW <= 7 && GATHER_ROWS >= 2),
         ("streaming B buffer needs one swizzle chunk per row segment, or 32 B segments on a 128-byte LMEM row"))
@@ -107,6 +121,17 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `STATIC_ASSERT (((8 * TCU_NT) / TCU_WG_TILE_M) / TCU_TC_N == 4, ("the B block index assumes N_STEPS = 4 << cd_nregs"))
     `STATIC_ASSERT (TCU_WG_B_SUB_BLOCKS * BLK_WORDS <= TCU_WG_RS2_WIDTH, ("a B block must fit the rs2 bus"))
     `STATIC_ASSERT (SLOT_W + RD_W <= TCU_LMEM_TAG_VALUE_W, ("LMEM tag too narrow for {read, slot}"))
+
+`ifdef TCU_SP_STREAM_ENABLE
+    localparam bit SP_OK = !SEG32 && (SP_ROWS >= TCU_TC_N) && ((SP_ROWS % TCU_TC_N) == 0)
+                        && (SEG_WORDS == TCU_TC_K) && (TCU_WG_B_BLOCK_SIZE_SP <= TCU_WG_RS2_WIDTH);
+    wire [BLOCK_SIZE-1:0] r_sp = req_sp;
+    wire                  t_sp = tg_sp;
+`else
+    localparam bit SP_OK = 1'b0;
+    wire [BLOCK_SIZE-1:0] r_sp = '0;
+    wire                  t_sp = 1'b0;
+`endif
 
     // First unit row of read g (see VX_tcu_abuf_stream).
     function automatic logic [BANK_ADDR_WIDTH-1:0] rd_row_off(input logic [RD_W-1:0] g);
@@ -129,12 +154,20 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     endfunction
 
     // Units of a WGMMA.
-    function automatic logic [U_W-1:0] n_units_of(input logic [1:0] cdn);
-        case (cdn)
-            2'd0:    n_units_of = U_W'((4  * K_STEPS) / BPU);
-            2'd1:    n_units_of = U_W'((8  * K_STEPS) / BPU);
-            default: n_units_of = U_W'((16 * K_STEPS) / BPU);
-        endcase
+    function automatic logic [U_W-1:0] n_units_of(input logic [1:0] cdn, input logic sp);
+        if (sp) begin
+            case (cdn)
+                2'd0:    n_units_of = U_W'(4  / BPU_SP);
+                2'd1:    n_units_of = U_W'(8  / BPU_SP);
+                default: n_units_of = U_W'(16 / BPU_SP);
+            endcase
+        end else begin
+            case (cdn)
+                2'd0:    n_units_of = U_W'((4  * K_STEPS) / BPU);
+                2'd1:    n_units_of = U_W'((8  * K_STEPS) / BPU);
+                default: n_units_of = U_W'((16 * K_STEPS) / BPU);
+            endcase
+        end
     endfunction
 
     // Byte offset of unit u's first row and K slice: its first block (k, n)
@@ -155,6 +188,11 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         unit_byte = off + OFF_W'(k) * OFF_W'(SEG_WORDS * 4) + ((OFF_W'(n) * OFF_W'(TCU_TC_N)) << 7);
     endfunction
 
+    // A sparse unit's first row: block u * BPU_SP's, rows 256 bytes apart.
+    function automatic logic [OFF_W-1:0] unit_byte_sp(input logic [OFF_W-1:0] off, input logic [U_W-1:0] u);
+        unit_byte_sp = off + ((OFF_W'(u) * OFF_W'(BPU_SP * TCU_TC_N)) << 8);
+    endfunction
+
     // -----------------------------------------------------------------------
     // Request decode
     // -----------------------------------------------------------------------
@@ -163,7 +201,7 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0][U_W-1:0]   req_u;
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_dec
         assign req_blk[b] = blk_of(req_cd_nregs[b], req_step_k[b][0], req_step_n[b]);
-        assign req_u[b]   = U_W'(req_blk[b] >> LG_BPU);
+        assign req_u[b]   = r_sp[b] ? U_W'(req_step_n[b] >> LG_BPU_SP) : U_W'(req_blk[b] >> LG_BPU);
         `UNUSED_VAR (req_step_k[b][3:1])
         if (K_STEPS == 1) begin : g_k_unused
             `UNUSED_VAR (req_step_k[b][0])
@@ -198,6 +236,8 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [NSLOTS-1:0][CNT_W-1:0]           pend_r;
     logic [NSLOTS-1:0][BANK_ADDR_WIDTH-1:0] row0_r;
     logic [NSLOTS-1:0][KEY_W-1:0]           c0_r;
+    logic [NSLOTS-1:0]                      sp_r;
+    logic [NSLOTS-1:0][CNT_W-1:0]           nrd_r;
 
     logic [BLOCK_SIZE-1:0]             pos_valid_r;
     logic [BLOCK_SIZE-1:0][TE_W-1:0]   pos_te_r;
@@ -209,6 +249,8 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // block is formed both ways, with the block's uop (own_b, req_u) and with
     // its registered position, and req_valid picks one last: it is the
     // latest input.
+    // A slot is kept by its (te, offset, cd_nregs) at a block's position, or
+    // with its sparse key too as the target's; a uop's own with its sparse key.
     logic [NSLOTS-1:0][BLOCK_SIZE-1:0] own_b, exact_b;
     logic [NSLOTS-1:0] cur, kept, is_tg, alive, done, idle, free, exact, evict_ok, rep_own;
     always_comb begin
@@ -223,17 +265,18 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 cur[i]  |= req_valid[b] ? own_b[i][b] : at_q;
                 kept[i] |= req_valid[b] ? (own_b[i][b] && (unit_r[i] >= req_u[b])) : kept_q;
             end
-            is_tg[i] = tg_valid && (te_r[i] == tg_te) && (off_r[i] == tg_off) && (cdn_r[i] == tg_cd_nregs);
+            is_tg[i] = tg_valid && (te_r[i] == tg_te) && (off_r[i] == tg_off) && (cdn_r[i] == tg_cd_nregs)
+                    && (sp_r[i] == t_sp);
             alive[i] = live_r[i] && (kept[i] || is_tg[i]);
-            done[i]  = (got_r[i] == CNT_W'(NREADS));
+            done[i]  = (got_r[i] == nrd_r[i]);
             idle[i]  = (pend_r[i] == '0);
             free[i]  = !alive[i] && idle[i];
             for (int b = 0; b < BLOCK_SIZE; ++b) begin
-                exact_b[i][b] = req_valid[b] && alive[i] && own_b[i][b] && (unit_r[i] == req_u[b]);
+                exact_b[i][b] = req_valid[b] && alive[i] && own_b[i][b] && (sp_r[i] == r_sp[b]) && (unit_r[i] == req_u[b]);
             end
             exact[i]    = |exact_b[i];
             evict_ok[i] = alive[i] && idle[i] && !exact[i];
-            rep_own[i]  = alive[i] && own_b[i][rep];
+            rep_own[i]  = alive[i] && own_b[i][rep] && (sp_r[i] == r_sp[rep]);
         end
     end
 
@@ -299,8 +342,8 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // The first unit missing from the lowest block's window and from the
     // target's.
     wire [U_W-1:0] rep_u      = req_u[rep];
-    wire [U_W-1:0] rep_nunits = n_units_of(req_cd_nregs[rep]);
-    wire [U_W-1:0] tg_nunits  = n_units_of(tg_cd_nregs);
+    wire [U_W-1:0] rep_nunits = n_units_of(req_cd_nregs[rep], r_sp[rep]);
+    wire [U_W-1:0] tg_nunits  = n_units_of(tg_cd_nregs, t_sp);
     logic           win_found, tgu_found;
     logic [U_W-1:0] win_u, tg_u;
     always_comb begin
@@ -337,6 +380,7 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [OFF_W-1:0]  alloc_off;
     logic [1:0]        alloc_cdn;
     logic [U_W-1:0]    alloc_unit;
+    logic              alloc_sp;
     always_comb begin
         alloc_valid = 1'b0;
         alloc_slot  = free_slot;
@@ -344,6 +388,7 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         alloc_off   = req_off[rep];
         alloc_cdn   = req_cd_nregs[rep];
         alloc_unit  = win_u;
+        alloc_sp    = r_sp[rep];
         if (need_valid) begin
             alloc_valid = any_free || any_evict;
             alloc_slot  = any_free ? free_slot : evict_slot;
@@ -351,6 +396,7 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             alloc_off   = req_off[need_blk];
             alloc_cdn   = req_cd_nregs[need_blk];
             alloc_unit  = req_u[need_blk];
+            alloc_sp    = r_sp[need_blk];
         end else if (rep_valid && win_found) begin
             alloc_valid = any_free;
         end else if (tg_valid && tgu_found) begin
@@ -359,10 +405,12 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             alloc_off   = tg_off;
             alloc_cdn   = tg_cd_nregs;
             alloc_unit  = tg_u;
+            alloc_sp    = t_sp;
         end
     end
 
-    wire [OFF_W-1:0] alloc_byte = unit_byte(alloc_off, alloc_unit, alloc_cdn);
+    wire [OFF_W-1:0] alloc_byte = alloc_sp ? unit_byte_sp(alloc_off, alloc_unit)
+                                           : unit_byte(alloc_off, alloc_unit, alloc_cdn);
 
     // -----------------------------------------------------------------------
     // Read issue
@@ -382,7 +430,7 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [NSLOTS-1:0] iss_cand;
     always_comb begin
         for (int i = 0; i < NSLOTS; ++i) begin
-            iss_cand[i] = alive[i] && (sent_r[i] != CNT_W'(NREADS))
+            iss_cand[i] = alive[i] && (sent_r[i] != nrd_r[i])
                        && !(need_valid && !any_free && evict_oh[i]);
         end
     end
@@ -422,6 +470,15 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     automatic logic [KEY_W-1:0] p = KEY_W'(b / BANKS_PER_SEG);
                     automatic logic [KEY_W-1:0] j = (p ^ c0_r[i]) - t0;
                     automatic logic [BANK_ADDR_WIDTH-1:0] roff = BANK_ADDR_WIDTH'(j) << LG_RPT;
+                    slot_addrs[i][b] = `VX_CFG_XLEN'(slot_row[i] + roff);
+                end
+                // sparse: chunk p holds row j's segment s, p ^ c0 = s ^ (t0 + 2j)
+                if (SP_OK && sp_r[i]) begin
+                    automatic logic [KEY_W-1:0] t0 = KEY_W'(slot_row[i] >> LG_RPT);
+                    automatic logic [KEY_W-1:0] x  = KEY_W'(b / BANKS_PER_SEG) ^ c0_r[i];
+                    automatic logic [KEY_W-1:0] sg = KEY_W'(x[0] ^ t0[0]);
+                    automatic logic [KEY_W-1:0] j2 = (x ^ sg) - t0;
+                    automatic logic [BANK_ADDR_WIDTH-1:0] roff = BANK_ADDR_WIDTH'(j2) << LG_RPT;
                     slot_addrs[i][b] = `VX_CFG_XLEN'(slot_row[i] + roff);
                 end
             end
@@ -500,7 +557,9 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     end
 
     // Unit word (row r, k) = r * FEDP_K + k; row r comes from read RD_OF_ROW
-    // as its row J_OF_ROW.
+    // as its row J_OF_ROW. A sparse unit's word (row j, s * FEDP_K + k) =
+    // j * 2 * FEDP_K + s * FEDP_K + k: the segment at chunk c0 ^ s ^ (row + 2j).
+    wire rsp_sp = SP_OK && sp_r[rsp_slot];
     wire [UNIT_WORDS-1:0][31:0] st_wdata;
     wire [UNIT_WORDS-1:0]       st_wren;
     for (genvar w = 0; w < UNIT_WORDS; ++w) begin : g_st_wr
@@ -508,8 +567,12 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         localparam K         = w % SEG_WORDS;
         localparam RD_OF_ROW = SEG32 ? (ROW % 2) : 0;
         localparam J_OF_ROW  = SEG32 ? (ROW / 2) : ROW;
+        localparam SP_J      = w / (2 * SEG_WORDS);
+        localparam SP_S      = (w / SEG_WORDS) % 2;
+        wire [KEY_W-1:0] sp_p = rsp_c0 ^ KEY_W'(SP_S) ^ (rsp_row + KEY_W'(2 * SP_J));
+        wire [31:0] sp_word = rsp_words[int'(sp_p) * SEG_WORDS + K];
         assign st_wren[w]  = (int'(rsp_rd) == RD_OF_ROW);
-        assign st_wdata[w] = g_rows[J_OF_ROW][K];
+        assign st_wdata[w] = rsp_sp ? sp_word : g_rows[J_OF_ROW][K];
     end
 
     // One read port per block. A block's words go out where VX_tcu_bbuf's B row
@@ -566,7 +629,24 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 end
             end
         end
-        assign bbuf_rs2_data[b] = rs2_mux;
+        // sparse: column j's word 2z + c of block bi at z * 2 * TC_N + j * 2 + c
+        logic [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0] rs2_sp;
+        always_comb begin
+            rs2_sp = '0;
+            for (int u = 0; u < BPU_SP; ++u) begin
+                automatic logic sel = (BPU_SP == 1) || (int'(req_step_n[b]) % BPU_SP == u);
+                for (int j = 0; j < TCU_TC_N; ++j) begin
+                    for (int kk = 0; kk < 2 * SEG_WORDS; ++kk) begin
+                        automatic int dst = (kk / 2) * TCU_TC_N * 2 + j * 2 + (kk % 2);
+                        automatic int src = (u * TCU_TC_N + j) * 2 * SEG_WORDS + kk;
+                        if (SP_OK && (dst < TCU_WG_RS2_WIDTH) && (src < UNIT_WORDS)) begin
+                            rs2_sp[dst] |= {`VX_CFG_XLEN{sel}} & `VX_CFG_XLEN'(st_rdata[src]);
+                        end
+                    end
+                end
+            end
+        end
+        assign bbuf_rs2_data[b] = r_sp[b] ? rs2_sp : rs2_mux;
         assign bbuf_ready[b]    = !req_valid[b] || hit_valid[b];
     end
 
@@ -619,6 +699,8 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 off_r[i]  <= alloc_off;
                 cdn_r[i]  <= alloc_cdn;
                 unit_r[i] <= alloc_unit;
+                sp_r[i]   <= alloc_sp;
+                nrd_r[i]  <= alloc_sp ? CNT_W'(1) : CNT_W'(NREADS);
                 row0_r[i] <= BANK_ADDR_WIDTH'(alloc_byte >> LG_ROW);
                 c0_r[i]   <= KEY_W'(alloc_byte >> LG_SEG);
             end
@@ -673,6 +755,8 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     `RUNTIME_ASSERT (~(alloc_valid && SEG32 && alloc_byte[4]),
         ("%t: *** %s: streaming B needs 32-byte aligned row segments", $time, INSTANCE_ID))
+    `RUNTIME_ASSERT (~(alloc_valid && alloc_sp && (!SP_OK || alloc_byte[LG_SEG])),
+        ("%t: *** %s: streamed sparse B needs one-chunk segments in pairs, %0d rows a gather", $time, INSTANCE_ID, SP_ROWS))
 
 endmodule
 

@@ -60,6 +60,10 @@ static constexpr uint32_t kWgMetaBanks   = kMSteps * kHalfKSteps;
 // Per-thread metadata layout: lane T loads h_meta[slot*NT + T], lands in
 // SRAM cell (bank = T % PWD_wmma, col = T / PWD_wmma).
 static constexpr uint32_t kWordsPerTile  = VX_CFG_NUM_THREADS;
+// SP_PP: an async sparse WGMMA's metadata, each (step_m, step_k) bank's used
+// words (vt::wgmma_sp_meta_row_words)
+static constexpr uint32_t kSpRowWords    = vt::wgmma_sp_meta_row_words(wg_cfg_t::tcM, wg_cfg_t::tcK, vt::ITYPE::bits);
+static constexpr uint32_t kSpWordsPerTile = wg_cfg_t::m_steps * ((wg_cfg_t::k_steps > 1) ? wg_cfg_t::k_steps / 2 : 1) * kSpRowWords;
 using kcfg = vt::wmma_config_t<VX_CFG_NUM_THREADS>;
 static constexpr uint32_t kPwdWmma       = kcfg::m_steps * (kcfg::k_steps / 2);
 static constexpr uint32_t kRtlHalfKWmma  = kcfg::k_steps / 2;
@@ -285,7 +289,9 @@ int main(int argc, char *argv[]) {
 
   uint32_t num_tile_rows = M / tileM;
   uint32_t num_k_tiles   = K / tileK_elem;
-  size_t meta_words      = (size_t)num_tile_rows * num_k_tiles * kWordsPerTile;
+  // metadata words per (tile row, k-tile) in global memory
+  constexpr uint32_t kMetaTileWords = SP_PP ? kSpWordsPerTile : kWordsPerTile;
+  size_t meta_words      = (size_t)num_tile_rows * num_k_tiles * kMetaTileWords;
 
   uint32_t grid_dim[2]  = {N / tileN, M / cta_M};
   uint32_t block_dim[2] = {warps * (uint32_t)NT, 1};
@@ -303,7 +309,8 @@ int main(int argc, char *argv[]) {
   // a producer warpgroup beside the consumer warpgroup; persistent CTAs
   constexpr uint32_t BK = KSUB * tileK_elem;
   if ((K % BK) != 0) { std::cout << "SP_RING: K must be multiple of BK=" << BK << std::endl; return -1; }
-  block_dim[0] = 2 * warps * (uint32_t)NT;
+  // a producer warpgroup beside one consumer warpgroup (two with SP_PP)
+  block_dim[0] = (SP_PP ? 3 : 2) * warps * (uint32_t)NT;
   {
     uint64_t num_cores;
     RT_CHECK(vx_device_query(device, VX_CAPS_NUM_CORES, &num_cores));
@@ -312,8 +319,8 @@ int main(int argc, char *argv[]) {
     grid_dim[1] = 1;
   }
   smem_size = STAGES * (cta_M * (BK / 2) * sizeof(itype_t) + tileN * BK * sizeof(itype_t)
-                        + warps * KSUB * kWordsPerTile * 4);
-  std::cout << "ring: stages=" << STAGES << ", BK=" << BK << ", persist=" << PERSIST << std::endl;
+                        + warps * KSUB * kMetaTileWords * 4);
+  std::cout << "ring: stages=" << STAGES << ", BK=" << BK << ", persist=" << PERSIST << (SP_PP ? ", ping-pong async" : "") << std::endl;
 #endif
 
   std::cout << "ITYPE=fp16, OTYPE=fp32 (sparse 2:4 + DXA)" << std::endl;
@@ -373,6 +380,23 @@ int main(int argc, char *argv[]) {
   // Pack metadata into WGMMA smem bank layout
   std::vector<uint32_t> h_meta;
   pack_metadata_wg(h_meta, masks, M, K);
+#if SP_PP
+  // an async sparse WGMMA's compact metadata: each (step_m, step_k) bank's
+  // used words, taken from the lanes a TCU_LD would put there
+  {
+    constexpr uint32_t kSpK = (wg_cfg_t::k_steps > 1) ? wg_cfg_t::k_steps / 2 : 1;
+    std::vector<uint32_t> h_c((size_t)num_tile_rows * num_k_tiles * kSpWordsPerTile, 0);
+    for (size_t t = 0; t < (size_t)num_tile_rows * num_k_tiles; ++t) {
+      for (uint32_t c = 0; c < kSpWordsPerTile; ++c) {
+        uint32_t sb = c / kSpRowWords;
+        uint32_t bank = (sb / kSpK) * kRtlHalfKWmma + (sb % kSpK);
+        uint32_t lane = bank + (c % kSpRowWords) * kPwdWmma;
+        h_c[t * kSpWordsPerTile + c] = (lane < kWordsPerTile) ? h_meta[t * kWordsPerTile + lane] : 0;
+      }
+    }
+    h_meta.swap(h_c);
+  }
+#endif
 
   // Upload to device
   std::cout << "upload matrix A (compressed)" << std::endl;
@@ -399,7 +423,18 @@ int main(int argc, char *argv[]) {
     /*stride0_bytes=*/(K / 2) * sizeof(itype_t),
     /*tile0=*/BK / 2, /*tile1=*/cta_M,
     /*elem_bytes=*/sizeof(itype_t)));
-#if SP_BFLAT
+#if SP_PP
+  // A and B written in the 128-byte swizzle the WGMMA descriptors name
+  RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
+    /*size0=*/K, /*size1=*/N,
+    /*stride0_bytes=*/K * sizeof(itype_t),
+    /*tile0=*/BK, /*tile1=*/tileN,
+    /*elem_bytes=*/sizeof(itype_t)));
+  RT_CHECK(vortex::dxa::set_layout(device, kDescA, vortex::dxa::Layout::RowMajor, /*rank=*/2,
+                                   /*elem_bytes=*/sizeof(itype_t), /*swizzle=*/vt::smem_swizzle_128B));
+  RT_CHECK(vortex::dxa::set_layout(device, kDescB, vortex::dxa::Layout::RowMajor, /*rank=*/2,
+                                   /*elem_bytes=*/sizeof(itype_t), /*swizzle=*/vt::smem_swizzle_128B));
+#elif SP_BFLAT
   RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
     /*size0=*/N, /*size1=*/K,
     /*stride0_bytes=*/N * sizeof(itype_t),
@@ -416,9 +451,9 @@ int main(int argc, char *argv[]) {
     /*elem_bytes=*/sizeof(itype_t)));
 #endif
   RT_CHECK(vortex::dxa::program_2d(device, kDescMeta, kernel_arg.meta_sp_addr,
-    /*size0=*/num_k_tiles * kWordsPerTile, /*size1=*/num_tile_rows,
-    /*stride0_bytes=*/num_k_tiles * kWordsPerTile * sizeof(uint32_t),
-    /*tile0=*/KSUB * kWordsPerTile, /*tile1=*/warps,
+    /*size0=*/num_k_tiles * kMetaTileWords, /*size1=*/num_tile_rows,
+    /*stride0_bytes=*/num_k_tiles * kMetaTileWords * sizeof(uint32_t),
+    /*tile0=*/KSUB * kMetaTileWords, /*tile1=*/warps,
     /*elem_bytes=*/sizeof(uint32_t)));
 #else
   // Program DXA descriptors.

@@ -1155,6 +1155,16 @@ tests:
   args: -m 128 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=8 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
   shape: {threads: 8, warps: 8}
+# Async sparse WGMMA, ping-pong: both operands streamed, B rows 256 bytes
+# apart, each WGMMA's metadata fetched from LMEM with its A tile.
+- id: model_parity-wgmma-sp-async-stream-nt8
+  check: model_parity
+  via: blackbox
+  xlen: [32]
+  app: sgemm_tcu_wg_sp_dxa
+  args: -m 128 -n 128 -k 256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_NUM_BARRIERS=16 -DSP_PP=1 -DPERSIST=1 -DWGMMA_NRC=32
+  shape: {threads: 8, warps: 16}
 # The h100 tensor core's combination: FEDP2K (a dense uop spans 2 x TC_K)
 # with async WGMMA and the streaming tile buffers, on the h100 shape (64-bit,
 # 32-thread warps, a 128-byte LMEM bank row of 16 banks): each streamed slot

@@ -1064,6 +1064,8 @@ public:
   static constexpr uint32_t wg_meta_stride_words = (tcM * wg_meta_row_bits + 31) / 32;
   static constexpr uint32_t wg_meta_stride_bytes = wg_meta_stride_words * 4;
   static constexpr uint32_t wg_meta_total_bytes  = NT * 4;
+  // an async sparse WGMMA's metadata (wgmma_sp_meta): each bank's used words
+  static constexpr uint32_t wg_sp_meta_bytes     = wg_meta_banks * wgmma_sp_meta_row_words(tcM, tcK, It::bits) * 4;
   static constexpr uint32_t a_k_stride_sp        = tileK / 2;
 
   // ---- Delegated operations ----
@@ -1282,7 +1284,6 @@ public:
                                                          smem_matrix_desc desc_a,
                                                          smem_matrix_desc desc_b,
                                                          const FragC &frag_c) {
-    static_assert(!is_sparse, "an async WGMMA is dense");
     static_assert(((It::id >> 3) & 0x3) != 0x1, "an async WGMMA takes no MX format");
     wgmma_issue<wgmma_async_flags(commit, zc)>(frag_d, desc_a, desc_b, frag_c);
   }
@@ -1293,10 +1294,11 @@ public:
   // same batch.
   template <bool commit = false, typename FragD, typename FragC>
   static __attribute__((always_inline)) void wgmma_async_step(FragD &frag_d, const FragC &frag_c) {
-    static_assert(!is_sparse, "an async WGMMA is dense");
     static_assert(((It::id >> 3) & 0x3) != 0x1, "an async WGMMA takes no MX format");
     static_assert(FragC::NR == NRC_ && FragD::NR == NRC_, "C/D fragment size mismatch");
-    constexpr int flags = (cd_nregs_code << 1) | (commit ? 1 : 0);
+    // a sparse step is the async sparse WGMMA's step form
+    constexpr int kF3 = is_sparse ? 7 : 6;
+    constexpr int flags = (is_sparse ? (1 << 4) : 0) | (cd_nregs_code << 1) | (commit ? 1 : 0);
     if constexpr (NRC_ == 32) {
       register float fd0 __asm__("f0") = frag_c.data[0];
       register float fd1 __asm__("f1") = frag_c.data[1];
@@ -1330,7 +1332,7 @@ public:
       register float fd29 __asm__("f29") = frag_c.data[29];
       register float fd30 __asm__("f30") = frag_c.data[30];
       register float fd31 __asm__("f31") = frag_c.data[31];
-      __asm__ volatile(".insn r %[insn], 6, 2, x%[fmd], x%[fms], x%[flags]"
+      __asm__ volatile(".insn r %[insn], %[f3], 2, x%[fmd], x%[fms], x%[flags]"
                        : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
                          "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
                          "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
@@ -1339,7 +1341,7 @@ public:
                          "+f"(fd20), "+f"(fd21), "+f"(fd22), "+f"(fd23),
                          "+f"(fd24), "+f"(fd25), "+f"(fd26), "+f"(fd27),
                          "+f"(fd28), "+f"(fd29), "+f"(fd30), "+f"(fd31)
-                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags));
+                       : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(kF3), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags));
       frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7, fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15, fd16, fd17, fd18, fd19, fd20, fd21, fd22, fd23, fd24, fd25, fd26, fd27, fd28, fd29, fd30, fd31};
     } else if constexpr (NRC_ == 16) {
       register float fd0 __asm__("f0") = frag_c.data[0];
@@ -1358,12 +1360,12 @@ public:
       register float fd13 __asm__("f13") = frag_c.data[13];
       register float fd14 __asm__("f14") = frag_c.data[14];
       register float fd15 __asm__("f15") = frag_c.data[15];
-      __asm__ volatile(".insn r %[insn], 6, 2, x%[fmd], x%[fms], x%[flags]"
+      __asm__ volatile(".insn r %[insn], %[f3], 2, x%[fmd], x%[fms], x%[flags]"
                        : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
                          "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
                          "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
                          "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
-                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags));
+                       : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(kF3), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags));
       frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7, fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15};
     } else {
       register float fd0 __asm__("f0") = frag_c.data[0];
@@ -1374,12 +1376,23 @@ public:
       register float fd5 __asm__("f5") = frag_c.data[5];
       register float fd6 __asm__("f6") = frag_c.data[6];
       register float fd7 __asm__("f7") = frag_c.data[7];
-      __asm__ volatile(".insn r %[insn], 6, 2, x%[fmd], x%[fms], x%[flags]"
+      __asm__ volatile(".insn r %[insn], %[f3], 2, x%[fmd], x%[fms], x%[flags]"
                        : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
                          "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags));
+                       : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(kF3), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags));
       frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7};
     }
+  }
+
+  // An async sparse WGMMA reads its wg_sp_meta_bytes of metadata at the
+  // warp's metadata pointer in shared memory and moves the pointer past it:
+  // point it at the batch's first WGMMA's metadata.
+  static __attribute__((always_inline)) void wgmma_sp_meta(const void *meta) {
+    static_assert(is_sparse, "wgmma_sp_meta needs a sparse configuration");
+    __asm__ volatile(".insn r %[insn], 2, 2, x%[sel], %[base], x%[fmt]"
+                     :
+                     : [insn] "i"(RISCV_CUSTOM0), [sel] "i"(tcu_ld_sp_meta_ptr), [base] "r"(meta), [fmt] "i"(It::id)
+                     : "memory");
   }
 
   static __attribute__((always_inline)) void wgmma_commit() {
@@ -1445,7 +1458,10 @@ private:
     assert(smem_desc_valid(op_b, true) && "WGMMA B descriptor breaks the TCU alignment rule (vx_make_smem_desc)");
 
     static_assert(async_flags == 0 || a_is_smem, "an async WGMMA takes A from shared memory");
-    constexpr int flags = (async_flags != 0) ? async_flags : wgmma_flags<a_is_smem>();
+    // an async sparse WGMMA has its own funct3, without the async flag
+    constexpr bool sp_async = is_sparse && (async_flags != 0);
+    constexpr int kF3 = sp_async ? 7 : 1;
+    constexpr int flags = sp_async ? (async_flags & 0xf) : (async_flags != 0) ? async_flags : wgmma_flags<a_is_smem>();
 
     // --- SS path: both from smem ---
     if constexpr (a_is_smem && b_is_smem) {
@@ -1486,7 +1502,7 @@ private:
         register float fd30 __asm__("f30") = frag_c.data[30];
         register float fd31 __asm__("f31") = frag_c.data[31];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+        __asm__ volatile (".insn r %[insn], %[f3], 2, x%[fmd], x%[fms], x%[flags]"
           : "+f"(fd0),  "+f"(fd1),  "+f"(fd2),  "+f"(fd3),
             "+f"(fd4),  "+f"(fd5),  "+f"(fd6),  "+f"(fd7),
             "+f"(fd8),  "+f"(fd9),  "+f"(fd10), "+f"(fd11),
@@ -1495,7 +1511,7 @@ private:
             "+f"(fd20), "+f"(fd21), "+f"(fd22), "+f"(fd23),
             "+f"(fd24), "+f"(fd25), "+f"(fd26), "+f"(fd27),
             "+f"(fd28), "+f"(fd29), "+f"(fd30), "+f"(fd31)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags), "r"(ra), "r"(rb)
+          : [insn]"i"(RISCV_CUSTOM0), [f3]"i"(kF3), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags), "r"(ra), "r"(rb)
         );
 
         frag_d.data = {
@@ -1522,12 +1538,12 @@ private:
         register float fd14 __asm__("f14") = frag_c.data[14];
         register float fd15 __asm__("f15") = frag_c.data[15];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+        __asm__ volatile (".insn r %[insn], %[f3], 2, x%[fmd], x%[fms], x%[flags]"
           : "+f"(fd0),  "+f"(fd1),  "+f"(fd2),  "+f"(fd3),
             "+f"(fd4),  "+f"(fd5),  "+f"(fd6),  "+f"(fd7),
             "+f"(fd8),  "+f"(fd9),  "+f"(fd10), "+f"(fd11),
             "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
+          : [insn]"i"(RISCV_CUSTOM0), [f3]"i"(kF3), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
             "r"(ra), "r"(rb)
         );
 
@@ -1545,10 +1561,10 @@ private:
         register float fd6 __asm__("f6") = frag_c.data[6];
         register float fd7 __asm__("f7") = frag_c.data[7];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+        __asm__ volatile (".insn r %[insn], %[f3], 2, x%[fmd], x%[fms], x%[flags]"
           : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
             "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
+          : [insn]"i"(RISCV_CUSTOM0), [f3]"i"(kF3), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
             "r"(ra), "r"(rb)
         );
 
@@ -1583,12 +1599,12 @@ private:
         register float fa2 __asm__("f26") = op_a.data[2];
         register float fa3 __asm__("f27") = op_a.data[3];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+        __asm__ volatile (".insn r %[insn], %[f3], 2, x%[fmd], x%[fms], x%[flags]"
           : "+f"(fd0),  "+f"(fd1),  "+f"(fd2),  "+f"(fd3),
             "+f"(fd4),  "+f"(fd5),  "+f"(fd6),  "+f"(fd7),
             "+f"(fd8),  "+f"(fd9),  "+f"(fd10), "+f"(fd11),
             "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
+          : [insn]"i"(RISCV_CUSTOM0), [f3]"i"(kF3), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
             "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
             "r"(rb)
         );
@@ -1612,10 +1628,10 @@ private:
         register float fa2 __asm__("f26") = op_a.data[2];
         register float fa3 __asm__("f27") = op_a.data[3];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+        __asm__ volatile (".insn r %[insn], %[f3], 2, x%[fmd], x%[fms], x%[flags]"
           : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
             "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
+          : [insn]"i"(RISCV_CUSTOM0), [f3]"i"(kF3), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
             "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
             "r"(rb)
         );

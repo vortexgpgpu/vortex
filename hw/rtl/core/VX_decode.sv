@@ -1087,6 +1087,27 @@ module VX_decode import
                             `USED_FREG (rs1);
                             `USED_FREG (rs2);
                             `USED_FREG (rs3);
+                    `ifdef TCU_SP_STREAM_ENABLE
+                        end else if (funct3 == 3'h7) begin
+                            // Async sparse WGMMA: the async WGMMA's flags,
+                            // rs2[4] selecting the step form; fmt_d's sparse
+                            // bit marks it.
+                            op_type = rs2[4] ? (INST_OP_BITS'(INST_TCU_WGMMA_STEP) | INST_OP_BITS'(rs2[0]))
+                                             : (INST_OP_BITS'(INST_TCU_WGMMA_ASYNC) | INST_OP_BITS'({rs2[3], rs2[0]}));
+                            op_args.tcu.cd_nregs     = rs2[2:1];
+                            op_args.tcu.a_from_smem  = 1'b1;
+                            op_args.tcu.fmt_s        = rs1[4:0];
+                            op_args.tcu.fmt_d        = rd[4:0] | 5'(1 << INST_TCU_ASYNC_SP_FMT_BIT);
+                            op_args.tcu.step_m       = '0;
+                            op_args.tcu.step_n       = '0;
+                            op_args.tcu.step_k       = '0;
+                            op_args.tcu.is_first_uop = 1'b0;
+                            op_args.tcu.is_last_uop  = 1'b0;
+                            `USED_FREG (rd);
+                            `USED_FREG (rs1);
+                            `USED_FREG (rs2);
+                            `USED_FREG (rs3);
+                    `endif
                         end else
                     `endif
                         begin

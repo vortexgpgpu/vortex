@@ -38,12 +38,29 @@
 #define SP_RING 0
 #endif
 
+// 1: warp-specialized ping-pong with async sparse WGMMA (the dense
+// sgemm_tcu_wg_pp's shape): a producer warpgroup and two consumer warpgroups
+// taking the CTA's tiles in turn. A and B are staged in the 128-byte swizzle
+// (A rows 128 bytes, B rows 256 bytes: KSUB * tileK = 128 fp16) and each
+// WGMMA reads its metadata from the stage. Implies SP_RING's host setup.
+#ifndef SP_PP
+#define SP_PP 0
+#endif
+#if SP_PP && !SP_RING
+#undef SP_RING
+#define SP_RING 1
+#endif
+
 // SP_RING: stages in flight, k-tiles per stage, and CTAs per core (persistent).
 #ifndef STAGES
 #define STAGES 4
 #endif
 #ifndef KSUB
+#if SP_PP
+#define KSUB 16
+#else
 #define KSUB 8
+#endif
 #endif
 #ifndef PERSIST
 #define PERSIST 2

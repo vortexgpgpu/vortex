@@ -47,6 +47,10 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // The turn's first tiles, for the streaming tile buffers.
     input tcu_prefetch_t [BLOCK_SIZE-1:0]                                prefetch,
 `endif
+`ifdef TCU_SP_STREAM_ENABLE
+    // The metadata pointer of the warp each block presents (VX_tcu_turn).
+    output wire [BLOCK_SIZE-1:0][TCU_SMEM_DESC_OFF_BITS-1:0]             meta_ptr,
+`endif
 
     // Bank-parallel LMEM read port.
     VX_mem_bus_if.master                                                 tcu_lmem_if,
@@ -122,15 +126,19 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // one: xtileM x tileK for A, tileK x xtileN for B.
     localparam DESC_STEP_BYTES = TCU_WG_TILE_K * 4;
 
+    // A sparse A holds half of tileK.
     function automatic logic [`VX_CFG_XLEN-1:0] desc_step(input logic [`VX_CFG_XLEN-1:0] desc,
                                                           input logic                     is_b,
-                                                          input logic [1:0]               cd_nregs);
+                                                          input logic [1:0]               cd_nregs,
+                                                          input logic                     is_sp);
         logic [TCU_SMEM_DESC_OFF_BITS-1:0] inc;
         logic [`VX_CFG_XLEN-1:0] res;
         if (desc[TCU_SMEM_DESC_OFF_BITS +: TCU_SMEM_DESC_LDM_BITS] != '0) begin
-            inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES);
+            inc = (is_sp && !is_b) ? TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES / 2)
+                                   : TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES);
         end else if (!is_b) begin
-            inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * TCU_WG_TILE_M);
+            inc = is_sp ? TCU_SMEM_DESC_OFF_BITS'((DESC_STEP_BYTES / 2) * TCU_WG_TILE_M)
+                        : TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * TCU_WG_TILE_M);
         end else begin
             case (cd_nregs)
                 2'd0:    inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * (TCU_WG_TILE_N / 4));
@@ -156,6 +164,17 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0] is_step_b_w = '0;
 `endif
 
+    // An async sparse WGMMA's uop.
+    wire [BLOCK_SIZE-1:0] sp_async_b_w;
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_sp_async
+    `ifdef TCU_SP_STREAM_ENABLE
+        assign sp_async_b_w[bi] = tcu_op_is_async(exec_if[bi].data.op_type)
+                               && exec_if[bi].data.op_args.tcu.fmt_d[INST_TCU_ASYNC_SP_FMT_BIT];
+    `else
+        assign sp_async_b_w[bi] = 1'b0;
+    `endif
+    end
+
     always_ff @(posedge clk) begin
         if (reset) begin
             desc_a_r <= '0;
@@ -171,8 +190,8 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 end
             `ifdef VX_CFG_TCU_ASYNC_ENABLE
                 else if (desc_adv_b_w[bi]) begin
-                    desc_a_r[bi] <= desc_step(desc_a_r[bi], 1'b0, cd_nregs_b_w[bi]);
-                    desc_b_r[bi] <= desc_step(desc_b_r[bi], 1'b1, cd_nregs_b_w[bi]);
+                    desc_a_r[bi] <= desc_step(desc_a_r[bi], 1'b0, cd_nregs_b_w[bi], sp_async_b_w[bi]);
+                    desc_b_r[bi] <= desc_step(desc_b_r[bi], 1'b1, cd_nregs_b_w[bi], sp_async_b_w[bi]);
                 end
             `endif
             end
@@ -223,6 +242,49 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // refill its bank-row for a CTA whose fire is currently gated by
     // lockstep.
     // -----------------------------------------------------------------------
+`ifdef TCU_SP_STREAM_ENABLE
+    // Async sparse metadata: each warp's pointer, set by a TCU_LD of slot
+    // TCU_LD_SP_META_PTR; an async sparse WGMMA takes it at its first uop
+    // and moves it past its metadata. A warp is served by one block, so the
+    // blocks' updates are to distinct warps.
+    localparam OFF_W = TCU_SMEM_DESC_OFF_BITS;
+    logic [`VX_CFG_NUM_WARPS-1:0][OFF_W-1:0] meta_ptr_r;
+    logic [BLOCK_SIZE-1:0][OFF_W-1:0]        meta_r;
+    wire  [BLOCK_SIZE-1:0][OFF_W-1:0]        meta_cur;
+    wire  [BLOCK_SIZE-1:0][3:0]              meta_rw;
+    wire  [BLOCK_SIZE-1:0][NW_WIDTH-1:0]     meta_wid;
+    wire  [BLOCK_SIZE-1:0]                   meta_set;
+    wire  [BLOCK_SIZE-1:0][OFF_W-1:0]        meta_set_val;
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_meta_cur
+        assign meta_wid[bi]     = exec_if[bi].data.header.wid;
+        assign meta_cur[bi]     = meta_ptr_r[meta_wid[bi]];
+        assign meta_rw[bi]      = tcu_sp_meta_row_words(exec_if[bi].data.op_args.tcu.fmt_s);
+        assign meta_set[bi]     = exec_fire_b_w[bi] && (exec_if[bi].data.op_type == INST_OP_BITS'(INST_TCU_LD))
+                               && (exec_if[bi].data.op_args.tcu.fmt_d == 5'(TCU_LD_SP_META_PTR));
+        assign meta_set_val[bi] = exec_if[bi].data.rs1_data[0][OFF_W-1:0];
+    end
+    assign meta_ptr = meta_cur;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            meta_ptr_r <= '0;
+        end else begin
+            for (int bi = 0; bi < BLOCK_SIZE; ++bi) begin
+                automatic logic [NW_WIDTH-1:0] w = meta_wid[bi];
+                if (meta_set[bi]) begin
+                    meta_ptr_r[w] <= meta_set_val[bi];
+                end else if (exec_fire_b_w[bi] && sp_async_b_w[bi] && is_first_uop_b_w[bi]) begin
+                    meta_ptr_r[w] <= meta_cur[bi] + OFF_W'(32'(TCU_WG_M_STEPS) * 32'(meta_rw[bi]) * 4);
+                end
+            end
+        end
+        for (int bi = 0; bi < BLOCK_SIZE; ++bi) begin
+            if (exec_fire_b_w[bi] && sp_async_b_w[bi] && is_first_uop_b_w[bi]) begin
+                meta_r[bi] <= meta_cur[bi];
+            end
+        end
+    end
+`endif
+
     tcu_tbuf_req_t [BLOCK_SIZE-1:0] req;
     for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_tbuf_inputs
         wire is_wgmma_b = (exec_if[bi].data.op_type == INST_TCU_WGMMA)
@@ -253,7 +315,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign req[bi].is_last_uop  = exec_if[bi].data.op_args.tcu.is_last_uop;
         assign req[bi].setup_fire   = exec_if[bi].valid && exec_if[bi].ready && is_setup_uop;
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
-        assign req[bi].is_sparse = (exec_if[bi].data.op_type == INST_TCU_WGMMA_SP);
+        assign req[bi].is_sparse = (exec_if[bi].data.op_type == INST_TCU_WGMMA_SP) || sp_async_b_w[bi];
     `endif
     `ifdef VX_CFG_TCU_STREAM_ENABLE
         assign req[bi].is_async  = tcu_op_is_async(exec_if[bi].data.op_type);
@@ -263,8 +325,18 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // streaming buffers' use does not wait for it.
         assign req[bi].sa_ok     = use_live_desc ? tcu_stream_ok(exec_if[bi].data.rs1_data[0][31:0])
                                                  : tcu_stream_ok(desc_a_r[bi][31:0]);
+    `ifdef TCU_SP_STREAM_ENABLE
+        assign req[bi].sb_ok     = sp_async_b_w[bi]
+                                 ? (use_live_desc ? tcu_stream_ok_sp_b(exec_if[bi].data.rs2_data[0][31:0])
+                                                  : tcu_stream_ok_sp_b(desc_b_r[bi][31:0]))
+                                 : (use_live_desc ? tcu_stream_ok(exec_if[bi].data.rs2_data[0][31:0])
+                                                  : tcu_stream_ok(desc_b_r[bi][31:0]));
+        assign req[bi].meta      = !sp_async_b_w[bi] ? '0 : (is_first_uop_b_w[bi] ? meta_cur[bi] : meta_r[bi]);
+        assign req[bi].meta_rw   = meta_rw[bi];
+    `else
         assign req[bi].sb_ok     = use_live_desc ? tcu_stream_ok(exec_if[bi].data.rs2_data[0][31:0])
                                                  : tcu_stream_ok(desc_b_r[bi][31:0]);
+    `endif
     `endif
     end
 

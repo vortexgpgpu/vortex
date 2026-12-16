@@ -212,6 +212,18 @@ inline constexpr uint32_t smem_swizzle_seg_bytes(uint32_t slice_bytes) {
   return (slice_bytes < 16) ? slice_bytes : 16;
 }
 
+// TCU_LD selector that loads nothing: rs1 becomes the warp's sparse metadata
+// pointer in shared memory. Each async sparse WGMMA reads its metadata there
+// and moves the pointer past it.
+constexpr uint32_t tcu_ld_sp_meta_ptr = 8;
+
+// An async sparse WGMMA's metadata in shared memory: for each (step_m, sparse
+// step_k) in that order, row_words words holding its tcM rows' selector bits
+// as a TCU_LD would put them in one metadata SRAM bank.
+inline constexpr uint32_t wgmma_sp_meta_row_words(uint32_t tc_m, uint32_t tc_k, uint32_t elem_bits) {
+  return (tc_m * tc_k * 2 * (32 / elem_bits) + 31) / 32;
+}
+
 inline constexpr uint32_t smem_desc_pack(uint32_t offset, uint32_t stride, uint32_t swizzle = 0) {
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
   return (swizzle << smem_desc_swizzle_lsb) | ((stride >> smem_desc_stride_lg) << smem_desc_offset_bits) | offset;

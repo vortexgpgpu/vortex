@@ -93,8 +93,23 @@ package VX_tcu_pkg;
     localparam TCU_WG_UOPS = TCU_WG_M_STEPS * TCU_WG_N_STEPS * TCU_WG_K_STEPS;
 
     // WG A/B micro-tiling (block geometry is shared with non-WG)
+    localparam TCU_MIN_FMT_WIDTH = 4; //int4
+    localparam TCU_MAX_ELT_RATIO = 32 / TCU_MIN_FMT_WIDTH;
+
+    // Max metadata widths (sized for widest type: 4-bit elements, I_RATIO=8)
+    localparam TCU_MAX_META_ROW_WIDTH   = TCU_TC_K * 2 * TCU_MAX_ELT_RATIO;
+    localparam TCU_MAX_META_BLOCK_WIDTH = TCU_NT   * 2 * TCU_MAX_ELT_RATIO;
+
     localparam TCU_WG_A_BLOCK_SIZE = TCU_TC_M * TCU_TC_K;
-    localparam TCU_WG_A_DATA_SIZE  = TCU_TC_M * TCU_WG_FEDP_K;
+    localparam TCU_WG_A_TILE_WORDS = TCU_TC_M * TCU_WG_FEDP_K;
+`ifdef TCU_SP_STREAM_ENABLE
+    // A streamed A tile of an async sparse WGMMA carries the uop's metadata
+    // bank above it, a word per metadata column (VX_tcu_meta's block).
+    localparam TCU_WG_A_META_WORDS = TCU_MAX_META_BLOCK_WIDTH / 32;
+`else
+    localparam TCU_WG_A_META_WORDS = 0;
+`endif
+    localparam TCU_WG_A_DATA_SIZE  = TCU_WG_A_TILE_WORDS + TCU_WG_A_META_WORDS;
     localparam TCU_WG_A_SUB_BLOCKS = TCU_BLOCK_CAP / TCU_WG_A_BLOCK_SIZE;
 
     localparam TCU_WG_B_BLOCK_SIZE = TCU_WG_FEDP_K * TCU_TC_N;
@@ -130,13 +145,6 @@ package VX_tcu_pkg;
     localparam TCU_WG_RS2_WIDTH = `VX_CFG_TCU_SPARSE_ENABLED
         ? ((TCU_WG_B_BLOCK_SIZE_SP > TCU_WG_RS2_WIDTH_DENSE) ? TCU_WG_B_BLOCK_SIZE_SP : TCU_WG_RS2_WIDTH_DENSE)
         : TCU_WG_RS2_WIDTH_DENSE;
-
-    localparam TCU_MIN_FMT_WIDTH = 4; //int4
-    localparam TCU_MAX_ELT_RATIO = 32 / TCU_MIN_FMT_WIDTH;
-
-    // Max metadata widths (sized for widest type: 4-bit elements, I_RATIO=8)
-    localparam TCU_MAX_META_ROW_WIDTH   = TCU_TC_K * 2 * TCU_MAX_ELT_RATIO;
-    localparam TCU_MAX_META_BLOCK_WIDTH = TCU_NT   * 2 * TCU_MAX_ELT_RATIO;
 
     // Meta-store micro-op expansion parameters (WMMA)
     localparam TCU_META_PER_WARP_DEPTH = TCU_M_STEPS * (TCU_K_STEPS / 2);
@@ -480,11 +488,20 @@ package VX_tcu_pkg;
             INST_TCU_WGMMA_ASYNC | 4'(1 << INST_TCU_ASYNC_COMMIT_BIT) | 4'(1 << INST_TCU_ASYNC_ZC_BIT),
             INST_TCU_WGMMA_STEP,
             INST_TCU_WGMMA_STEP | 4'(1 << INST_TCU_ASYNC_COMMIT_BIT): begin
+            `ifdef TCU_SP_STREAM_ENABLE
+                `TRACE(level, ("WGMMA%s.ASYNC%s%s%s.", op_args.tcu.fmt_d[INST_TCU_ASYNC_SP_FMT_BIT] ? ".SP" : "",
+                    op_type[INST_TCU_ASYNC_COMMIT_BIT] ? ".COMMIT" : "",
+                    tcu_op_async_zc(op_type) ? ".ZC" : "", tcu_op_is_step(op_type) ? ".STEP" : ""));
+                trace_fmt(level, op_args.tcu.fmt_s);
+                `TRACE(level, ("."));
+                trace_fmt(level, op_args.tcu.fmt_d & ~5'(1 << INST_TCU_ASYNC_SP_FMT_BIT));
+            `else
                 `TRACE(level, ("WGMMA.ASYNC%s%s%s.", op_type[INST_TCU_ASYNC_COMMIT_BIT] ? ".COMMIT" : "",
                     tcu_op_async_zc(op_type) ? ".ZC" : "", tcu_op_is_step(op_type) ? ".STEP" : ""));
                 trace_fmt(level, op_args.tcu.fmt_s);
                 `TRACE(level, ("."));
                 trace_fmt(level, op_args.tcu.fmt_d);
+            `endif
                 `TRACE(level, (".%0d.SS.%0d.%0d",
                     (op_args.tcu.cd_nregs == 2'd0) ? 8 : (op_args.tcu.cd_nregs == 2'd1) ? 16 : 32,
                     op_args.tcu.step_m, op_args.tcu.step_n));
@@ -551,6 +568,10 @@ package VX_tcu_pkg;
         logic                       sa_ok;      // tcu_stream_ok(desc_a), formed before its select
         logic                       sb_ok;      // tcu_stream_ok(desc_b), likewise
 `endif
+`ifdef TCU_SP_STREAM_ENABLE
+        logic [TCU_SMEM_DESC_OFF_BITS-1:0] meta;  // an async sparse WGMMA's metadata offset
+        logic [3:0]                 meta_rw;    // its metadata words per step_m
+`endif
     } tcu_tbuf_req_t;
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
@@ -579,6 +600,31 @@ package VX_tcu_pkg;
         return (desc[TCU_SMEM_DESC_SWZ_LSB +: 2] == TCU_SMEM_SWZ_128B)
             && (desc[TCU_SMEM_DESC_OFF_BITS +: TCU_SMEM_DESC_LDM_BITS] == TCU_SMEM_DESC_LDM_BITS'(32));
     endfunction
+
+`ifdef TCU_SP_STREAM_ENABLE
+    // A sparse B slab: a row holds the sparse block's two K slices per
+    // 256 bytes (a 64-word stride).
+    function automatic logic tcu_stream_ok_sp_b(input logic [31:0] desc);
+        return (desc[TCU_SMEM_DESC_SWZ_LSB +: 2] == TCU_SMEM_SWZ_128B)
+            && (desc[TCU_SMEM_DESC_OFF_BITS +: TCU_SMEM_DESC_LDM_BITS] == TCU_SMEM_DESC_LDM_BITS'(64));
+    endfunction
+
+    // TCU_LD's slot selector that sets the warp's async sparse metadata
+    // pointer (sw/common/tensor_cfg.h, tcu_ld_sp_meta_ptr).
+    localparam TCU_LD_SP_META_PTR = 8;
+
+    // An async sparse WGMMA's metadata words in shared memory: for each
+    // step_m, the words of its metadata bank (sw/common/tensor_cfg.h,
+    // wgmma_sp_meta_row_words).
+    function automatic logic [3:0] tcu_sp_meta_row_words(input logic [TCU_FMT_WIDTH-1:0] fmt);
+        int unsigned w;
+        w = tcu_fmt_width(fmt);
+        if (w == 0) begin
+            w = 32;
+        end
+        return 4'((TCU_TC_M * TCU_TC_K * 2 * (32 / w) + 31) / 32);
+    endfunction
+`endif
 `endif
 
     // From the warpgroup turn gate (VX_tcu_turn) to every block, registered.
@@ -596,6 +642,9 @@ package VX_tcu_pkg;
         logic [31:0]                desc_a;
         logic [31:0]                desc_b;
         logic [TCU_STREAM_TE_W-1:0] te;     // the turn's epoch: grants so far
+    `ifdef TCU_SP_STREAM_ENABLE
+        logic [TCU_SMEM_DESC_OFF_BITS-1:0] meta; // the warp's metadata pointer at its WG_ARRIVE
+    `endif
     } tcu_prefetch_t;
 `endif
 `endif

@@ -9,7 +9,129 @@ namespace vt = vortex::tensor;
 // WGMMA accumulator; is_sparse=true (A is 2:4 compressed in smem)
 using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, true, WGMMA_NRC, vt::ldst_matrix_enabled>;
 
-#if SP_RING
+#if SP_PP
+// Stage s: A [cta_M x BK/2] compressed row-major, B [cta_N x BK] K-major,
+// both in the 128-byte swizzle, then each consumer warp's metadata for the
+// stage's KSUB WGMMAs.
+constexpr uint32_t kDescA    = 0;
+constexpr uint32_t kDescB    = 1;
+constexpr uint32_t kDescMeta = 2;
+constexpr uint32_t kNW    = VX_CFG_ISSUE_WIDTH; // warps per warpgroup
+constexpr uint32_t BK     = KSUB * ctx::tileK;
+constexpr uint32_t cta_M  = kNW * ctx::xtileM;
+constexpr uint32_t cta_N  = ctx::xtileN;
+constexpr uint32_t kMetaBytes = ctx::wg_sp_meta_bytes; // per warp per WGMMA
+constexpr uint32_t kABytes = cta_M * (BK / 2) * sizeof(ctx::input_t);
+constexpr uint32_t kBBytes = cta_N * BK * sizeof(ctx::input_t);
+constexpr uint32_t kMBytes = kNW * KSUB * kMetaBytes;
+constexpr uint32_t kStageBytes = kABytes + kBBytes + kMBytes;
+constexpr uint32_t kWaitN = 1;
+constexpr uint32_t kBarFull  = 1;
+constexpr uint32_t kBarEmpty = 1 + STAGES;
+constexpr uint32_t kBarOrder = 1 + 2 * STAGES;
+static_assert(kBarOrder + 2 <= VX_CFG_NUM_BARRIERS && STAGES > kWaitN, "STAGES exceeds the barrier count");
+static_assert((BK / 2) * sizeof(ctx::input_t) == 128, "SP_PP: KSUB * tileK must be 128 fp16 (128-byte A rows, 256-byte B rows)");
+static_assert((kABytes % 256) == 0 && (kBBytes % 256) == 0 && (kMBytes % 64) == 0, "stage parts must keep the swizzle's alignment");
+
+__kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
+  const uint32_t N = arg->N;
+  const uint32_t K = arg->K;
+  const uint32_t warp_rank = threadIdx.x / VX_CFG_NUM_THREADS;
+  constexpr uint32_t kSwz = vt::smem_swizzle_128B;
+
+  auto smem = reinterpret_cast<uint8_t*>(__local_mem());
+  auto A_s = [=](uint32_t s) { return smem + s * kStageBytes; };
+  auto B_s = [=](uint32_t s) { return smem + s * kStageBytes + kABytes; };
+  auto M_s = [=](uint32_t s) { return smem + s * kStageBytes + kABytes + kBBytes; };
+
+  const uint32_t slot = get_local_group_id();
+  auto full_id  = [=](uint32_t s) { return ((kBarFull + s) << 8) | slot; };
+  auto empty_id = [=](uint32_t s) { return ((kBarEmpty + s) << 8) | slot; };
+  auto order_id = [=](uint32_t w) { return ((kBarOrder + w) << 8) | slot; };
+
+  const uint32_t tiles_x  = N / cta_N;
+  const uint32_t ntiles   = tiles_x * (arg->M / cta_M);
+  const uint32_t cta_lin  = blockIdx.y * gridDim.x + blockIdx.x;
+  const uint32_t ncta     = gridDim.x * gridDim.y;
+  const uint32_t my_tiles = (cta_lin < ntiles) ? (ntiles - cta_lin + ncta - 1) / ncta : 0;
+  const uint32_t psteps   = K / BK;
+  auto tile_of = [=](uint32_t g) { return cta_lin + (g / psteps) * ncta; };
+  const uint32_t wg = warp_rank / kNW;
+
+  if (wg == 0) {
+    // the producer: every stage of the ring, in order
+    if (warp_rank == 0) {
+      const uint32_t G = my_tiles * psteps;
+      for (uint32_t g = 0; g < G; ++g) {
+        const uint32_t s = g % STAGES;
+        if (g >= STAGES) {
+          vx_barrier_wait(empty_id(s), ((g - STAGES) / STAGES) & 1);
+        }
+        const uint32_t t  = tile_of(g);
+        const uint32_t ty = t / tiles_x;
+        const uint32_t k  = (g % psteps) * BK;
+        vx_barrier_expect_tx(full_id(s), 3);
+        vx_barrier_arrive(full_id(s), 1);
+        vx_dxa_issue_2d_wg(kDescA, full_id(s), A_s(s), k / 2, ty * cta_M);
+        vx_dxa_issue_2d_wg(kDescB, full_id(s), B_s(s), k, (t % tiles_x) * cta_N);
+        vx_dxa_issue_2d_wg(kDescMeta, full_id(s), M_s(s), (k / ctx::tileK) * (kMetaBytes / 4), ty * kNW);
+      }
+    }
+    return;
+  }
+
+  // a consumer: its warpgroup's tiles j = c, c + 2, ... of the CTA's
+  const uint32_t c = wg - 1;
+  const uint32_t wm = warp_rank % kNW;
+  ctx::fragment_acc fragC;
+  auto pp_step = [&](uint32_t g, uint32_t g0, auto zc_v) __attribute__((always_inline)) {
+    constexpr bool zc = decltype(zc_v)::value;
+    const uint32_t s = g % STAGES;
+    vx_barrier_wait(full_id(s), (g / STAGES) & 1);
+    auto A_w = reinterpret_cast<ctx::input_t*>(A_s(s)) + wm * ctx::xtileM * (BK / 2);
+    const auto da = vt::vx_make_smem_desc(A_w, (BK / 2) * sizeof(ctx::input_t), kSwz);
+    const auto db = vt::vx_make_smem_desc(B_s(s), BK * sizeof(ctx::input_t), kSwz);
+    // before WG_ARRIVE, which takes it for the turn's first WGMMA
+    ctx::wgmma_sp_meta(M_s(s) + wm * KSUB * kMetaBytes);
+    ctx::wgmma_arrive(da, db);
+    vt::detail::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
+      constexpr uint32_t kk = decltype(kk_v)::value;
+      if constexpr (kk == 0) {
+        ctx::wgmma_async<kk + 1 == KSUB, zc>(fragC, da, db, fragC);
+      } else {
+        ctx::wgmma_async_step<kk + 1 == KSUB>(fragC, fragC);
+      }
+    });
+    ctx::wgmma_wait<kWaitN>();
+    if (g >= g0 + kWaitN) {
+      vx_barrier_arrive(empty_id((g - kWaitN) % STAGES), kNW);
+    }
+  };
+  for (uint32_t j = c, i = 0; j < my_tiles; j += 2, ++i) {
+    const uint32_t g0 = j * psteps;
+    // the other consumer has issued tile j - 1's k loop
+    if (c == 1) {
+      vx_barrier_wait(order_id(1), i & 1);
+    } else if (i >= 1) {
+      vx_barrier_wait(order_id(0), (i - 1) & 1);
+    }
+    pp_step(g0, g0, std::true_type{});
+    for (uint32_t ks = 1; ks < psteps; ++ks) {
+      pp_step(g0 + ks, g0, std::false_type{});
+    }
+    vx_barrier_arrive(order_id(1 - c), kNW);
+    ctx::wgmma_wait<0>(fragC);
+    for (uint32_t r = g0 + psteps - kWaitN; r < g0 + psteps; ++r) {
+      vx_barrier_arrive(empty_id(r % STAGES), kNW);
+    }
+    const uint32_t t = tile_of(g0);
+    auto pC = reinterpret_cast<ctx::output_t*>(arg->C_addr)
+            + ((t / tiles_x) * cta_M + wm * ctx::xtileM) * N + (t % tiles_x) * cta_N;
+    ctx::store_matrix_sync(pC, fragC, N);
+  }
+}
+
+#elif SP_RING
 // Stage s: A [cta_M x BK/2] compressed row-major, B [cta_N x BK] K-major,
 // then each consumer warp's metadata for the stage's KSUB k-tiles.
 constexpr uint32_t kDescA    = 0;

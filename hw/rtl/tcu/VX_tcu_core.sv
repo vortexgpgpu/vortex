@@ -156,7 +156,14 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign rs1_data = (is_wgmma && wg_a_smem) ? tbuf_rs1_data : rs1_data_rf;
     assign rs2_data = is_wgmma ? tbuf_rs2_data : rs2_data_rf;
 
-  `ifdef VX_CFG_TCU_SPARSE_ENABLE
+  `ifdef TCU_SP_STREAM_ENABLE
+    // A sync sparse WGMMA's metadata is in the metadata SRAM, preloaded by
+    // TCU_LD; an async one's rides its streamed A tile (VX_tcu_abuf_stream).
+    wire sp_meta_in_a = is_wgmma && execute_if.data.op_args.tcu.fmt_d[INST_TCU_ASYNC_SP_FMT_BIT];
+    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block = sp_meta_in_a
+        ? TCU_MAX_META_BLOCK_WIDTH'(tbuf_rs1_data[TCU_WG_A_TILE_WORDS +: TCU_WG_A_META_WORDS])
+        : wmma_sp_meta;
+  `elsif VX_CFG_TCU_SPARSE_ENABLE
     // Sparse metadata lives in VX_tcu_sp_meta SRAM, preloaded via TCU_LD.
     wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block = wmma_sp_meta;
   `endif
@@ -177,7 +184,12 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [3:0] step_k = execute_if.data.op_args.tcu.step_k;
 
     wire [4:0] fmt_s = execute_if.data.op_args.tcu.fmt_s;
+`ifdef TCU_SP_STREAM_ENABLE
+    // an async sparse WGMMA's mark is not part of its format
+    wire [4:0] fmt_d = execute_if.data.op_args.tcu.fmt_d & ~5'(1 << INST_TCU_ASYNC_SP_FMT_BIT);
+`else
     wire [4:0] fmt_d = execute_if.data.op_args.tcu.fmt_d;
+`endif
 
     wire execute_fire = execute_if.valid && execute_if.ready;
 `ifdef VX_CFG_TCU_WGMMA_ENABLE

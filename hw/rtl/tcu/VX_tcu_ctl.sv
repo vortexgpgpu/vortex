@@ -148,6 +148,11 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         execute_out_if.data = execute_in_if.data;
         if (is_async) begin
             execute_out_if.data.op_type = INST_OP_BITS'(INST_TCU_WGMMA);
+        `ifdef TCU_SP_STREAM_ENABLE
+            if (execute_in_if.data.op_args.tcu.fmt_d[INST_TCU_ASYNC_SP_FMT_BIT]) begin
+                execute_out_if.data.op_type = INST_OP_BITS'(INST_TCU_WGMMA_SP);
+            end
+        `endif
             execute_out_if.data.op_args.tcu.step_m = 4'(grp_frag[0]);
             execute_out_if.data.op_args.tcu.step_n = 4'(grp_frag[5:1]);
         end

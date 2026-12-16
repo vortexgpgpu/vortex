@@ -92,7 +92,11 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
               `endif
                  ;
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
-    wire wg_is_sparse = (ibuf_in.op_type == INST_TCU_WGMMA_SP);
+    wire wg_is_sparse = (ibuf_in.op_type == INST_TCU_WGMMA_SP)
+                    `ifdef TCU_SP_STREAM_ENABLE
+                     || (tcu_op_is_async(ibuf_in.op_type) && ibuf_in.op_args.tcu.fmt_d[INST_TCU_ASYNC_SP_FMT_BIT])
+                    `endif
+                     ;
 `endif
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
     // Async WGMMA (SS, dense): each k-step's NRC fragments run as G groups
@@ -103,8 +107,13 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     // k0 uops read no C. The commit WGMMA's uops are locked in their slot
     // (10 ... 01), so the turn's uops all reach every block before the next
     // turn's; the others are unlocked (00) and interleave with other warps'
-    // instructions.
+    // instructions. A sparse one has a single k-step.
     wire is_async     = tcu_op_is_async(ibuf_in.op_type);
+`ifdef TCU_SP_STREAM_ENABLE
+    wire [1:0] async_ks = wg_is_sparse ? 2'd1 : 2'(TCU_WG_K_STEPS);
+`else
+    wire [1:0] async_ks = 2'(TCU_WG_K_STEPS);
+`endif
     wire async_commit = ibuf_in.op_type[INST_TCU_ASYNC_COMMIT_BIT];
     wire async_zc     = tcu_op_async_zc(ibuf_in.op_type);
     wire async_step   = tcu_op_is_step(ibuf_in.op_type);
@@ -112,7 +121,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     wire [3:0] async_ng  = tcu_async_groups(ibuf_in.op_args.tcu.cd_nregs);
     `STATIC_ASSERT (TCU_WG_K_STEPS <= 2, ("an async uop's k-step is ctr >= G"))
     `STATIC_ASSERT (TCU_WG_M_STEPS == 2, ("a fragment index is n * 2 + m"))
-    wire       async_k1    = (TCU_WG_K_STEPS == 2) && (`UP(CTR_W)'(ctr) >= `UP(CTR_W)'(async_ng));
+    wire       async_k1    = (async_ks == 2'd2) && (`UP(CTR_W)'(ctr) >= `UP(CTR_W)'(async_ng));
     wire [3:0] async_g     = 4'(ctr) - (async_k1 ? async_ng : 4'd0);
     wire [5:0] async_first = (async_g == 4'd0) ? 6'd0 : (6'(async_g) * 6'd3 - 6'd2);
     wire [1:0] async_size  = tcu_async_group_size(async_first, async_nrc);
@@ -186,7 +195,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             wg_uop_cnt = wg_compute_uop_cnt + UOP_CTR_W'(wg_needs_setup);
     `ifdef VX_CFG_TCU_ASYNC_ENABLE
         if (is_async) begin
-            wg_uop_cnt = UOP_CTR_W'(async_ng) * UOP_CTR_W'(TCU_WG_K_STEPS);
+            wg_uop_cnt = UOP_CTR_W'(async_ng) * UOP_CTR_W'(async_ks);
         end
     `endif
     end

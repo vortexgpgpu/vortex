@@ -1325,6 +1325,22 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_macro_op();
       } break;
 #endif
+#if defined(VX_CFG_TCU_ASYNC_ENABLE) && defined(VX_CFG_TCU_SPARSE_ENABLE)
+      case 7: { // async sparse WGMMA: SS operands, non-MX. rs2[4]: the step form
+                // (reads no register); rs2[3] ZC; rs2[2:1] NRC; rs2[0] commit.
+                // Its metadata is at the warp's metadata pointer.
+        uint32_t fmt_d = rd, fmt_s = rs1;
+        bool is_step = (rs2 >> 4) & 0x1;
+        if (((fmt_s >> 3) & 0x3) == 0x1 || (is_step && (rs2 & 0x8))) {
+          std::cout << "Error: async sparse WGMMA with an MX format or a ZC step" << std::endl;
+          std::abort();
+        }
+        uint32_t cd_nregs = (rs2 >> 1) & 0x3;
+        instr->set_op_type(TcuType::WGMMA_SP);
+        instr->set_args(IntrTcuArgs{1u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 1u, rs2 & 0x1, (rs2 >> 3) & 0x1, is_step ? 1u : 0u});
+        instr->set_macro_op();
+      } break;
+#endif
     #endif // VX_CFG_TCU_WGMMA_ENABLE
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       case 3: // WG_COMMIT: closes the warp's open WGMMA group
@@ -1352,7 +1368,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_args(IntrTcuArgs{0, 0, fmt_s, slot, 0, 0, 0, 0, 0, 0});
         // rs1 holds the warp-broadcast base address (real I-reg read).
         instr->set_src_reg(0, rs1, RegType::Integer);
-        instr->set_fcsr_use(0, (rd & 0x10) ? Instr::FCSR_FRM : Instr::FCSR_FFLAGS);
+        if (rd != tensor::tcu_ld_sp_meta_ptr) {
+          instr->set_fcsr_use(0, (rd & 0x10) ? Instr::FCSR_FRM : Instr::FCSR_FFLAGS);
+        }
       } break;
     #endif // TCU_META_ENABLE
       default:

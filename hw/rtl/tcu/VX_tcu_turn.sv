@@ -54,6 +54,10 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_execute_if.monitor               exec_if [BLOCK_SIZE],
     // a WGMMA uop is taken with its block's tile-buffer ready (VX_tcu_wgmma)
     input wire [BLOCK_SIZE-1:0]         tbuf_ready,
+`ifdef TCU_SP_STREAM_ENABLE
+    // the metadata pointer of the warp each block presents (VX_tcu_wgmma)
+    input wire [BLOCK_SIZE-1:0][TCU_SMEM_DESC_OFF_BITS-1:0] meta_ptr,
+`endif
 
     output tcu_turn_t                   turn
 `ifdef VX_CFG_TCU_STREAM_ENABLE
@@ -124,6 +128,9 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `ifdef VX_CFG_TCU_STREAM_ENABLE
     reg [G-1:0][BLOCK_SIZE-1:0][31:0]  desc_a_r;
     reg [G-1:0][31:0]                  desc_b_r;
+`endif
+`ifdef TCU_SP_STREAM_ENABLE
+    reg [G-1:0][BLOCK_SIZE-1:0][TCU_SMEM_DESC_OFF_BITS-1:0] meta_r;
 `endif
     reg [G-1:0][NCTA_WIDTH-1:0]        cta_r;
 
@@ -252,6 +259,9 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 desc_a_r[wg_b[b]][b] <= desc_a_b[b];
                 desc_b_r[wg_b[b]]    <= desc_b_b[b];
             `endif
+            `ifdef TCU_SP_STREAM_ENABLE
+                meta_r[wg_b[b]][b]   <= meta_ptr[b];
+            `endif
                 cta_r[wg_b[b]]       <= cta_b[b];
             end
         end
@@ -284,6 +294,9 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign prefetch[b].valid  = pf_valid_r[b];
         assign prefetch[b].desc_a = desc_a_r[turn_wg_r][b];
         assign prefetch[b].desc_b = desc_b_r[turn_wg_r];
+    `ifdef TCU_SP_STREAM_ENABLE
+        assign prefetch[b].meta   = meta_r[turn_wg_r][b];
+    `endif
     end
 `endif
 

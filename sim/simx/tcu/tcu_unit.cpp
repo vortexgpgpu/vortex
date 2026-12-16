@@ -447,6 +447,9 @@ public:
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
     step_taken_.fill(false);
     step_ok_.fill(false);
+    meta_ptr_.fill(0);
+    wgmma_meta_.fill(0);
+    meta_taken_.fill(false);
 #endif
     cta_owner_a_.fill(-1);
   #ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -566,6 +569,7 @@ public:
 #ifdef VX_CFG_TCU_STREAM_ENABLE
     std::array<uint32_t, kBlocks> desc_a{};
     uint32_t desc_b = 0;
+    std::array<uint32_t, kBlocks> meta{};
 #endif
     std::array<uint32_t, kBlocks> lead{}; // closes ahead of the slowest block
   };
@@ -910,6 +914,28 @@ public:
     }
   }
 
+#ifdef VX_CFG_TCU_SPARSE_ENABLE
+  // The metadata SRAM cell (bank * kMaxMetaCols + col) of lane T's word of a
+  // TCU_LD into slot slot_idx, or -1.
+  static int32_t meta_cell(uint32_t slot_idx, uint32_t T) {
+    // Map lane T to its (bank, col) metadata cell using the host pack layout:
+    //   flat_store = slot*cols_per_load + T/BPS
+    //   col  = flat_store / stores_per_col
+    //   bank = (flat_store % stores_per_col)*BPS + T%BPS
+    // Covers NT < kMetaBanks (stores_per_col > 1) as well as NT >= kMetaBanks.
+    constexpr uint32_t BPS = cfg::banks_per_store;
+    constexpr uint32_t SPC = cfg::stores_per_col;
+    constexpr uint32_t CPL = cfg::meta_cols_per_load;
+    uint32_t flat_store = slot_idx * CPL + T / BPS;
+    uint32_t col = flat_store / SPC;
+    uint32_t bank = (flat_store % SPC) * BPS + T % BPS;
+    if (bank >= kMetaBanks || col >= kMaxMetaCols) {
+      return -1;
+    }
+    return int32_t(bank * kMaxMetaCols + col);
+  }
+#endif
+
   // Write lane T's fetched word into the selected metadata SRAM.
   void agu_write(const agu_state_t& agu, uint32_t T, uint32_t word) {
     uint32_t wid = agu.wid;
@@ -921,26 +947,13 @@ public:
     }
   #endif
   #ifdef VX_CFG_TCU_SPARSE_ENABLE
-    uint32_t slot_idx = agu.selector & 0xf;
-    // Map lane T to its (bank, col) metadata cell using the host pack layout:
-    //   flat_store = slot*cols_per_load + T/BPS
-    //   col  = flat_store / stores_per_col
-    //   bank = (flat_store % stores_per_col)*BPS + T%BPS
-    // Covers NT < kMetaBanks (stores_per_col > 1) as well as NT >= kMetaBanks.
-    constexpr uint32_t PWD = kMetaBanks;
-    constexpr uint32_t BPS = cfg::banks_per_store;
-    constexpr uint32_t SPC = cfg::stores_per_col;
-    constexpr uint32_t CPL = cfg::meta_cols_per_load;
-    uint32_t store_in_load   = T / BPS;
-    uint32_t thread_in_store = T % BPS;
-    uint32_t flat_store      = slot_idx * CPL + store_in_load;
-    uint32_t col             = flat_store / SPC;
-    uint32_t store_in_col    = flat_store % SPC;
-    uint32_t bank            = store_in_col * BPS + thread_in_store;
-    if (bank >= PWD || col >= kMaxMetaCols) {
+    int32_t cell = meta_cell(agu.selector & 0xf, T);
+    if (cell < 0) {
       return;
     }
-    sparse_meta_.at(wid).at(bank * kMaxMetaCols + col) = word;
+    uint32_t bank = uint32_t(cell) / kMaxMetaCols;
+    uint32_t col = uint32_t(cell) % kMaxMetaCols;
+    sparse_meta_.at(wid).at(uint32_t(cell)) = word;
     // Trace: META_SRAM write (CSV: wid,bank,col,addr,value).
     if (const char* p = std::getenv("VORTEX_TCU_TRACE")) {
       if (p[0] == '1') {
@@ -1061,6 +1074,7 @@ public:
 #ifdef VX_CFG_TCU_STREAM_ENABLE
             wg.desc_a.at(b) = trace->src_data.at(0).at(0).u32;
             wg.desc_b = trace->src_data.at(1).at(0).u32;
+            wg.meta.at(b) = meta_ptr_.at(wid);
 #endif
             w.arrived = true;
           } break;
@@ -1079,6 +1093,17 @@ public:
     #ifdef TCU_META_ENABLE
       // A TCU_LD leaves the input for the AGU once the AGU is free, so the ops
       // behind it run while its metadata is in flight; it retires from the AGU.
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      if (tcu_type == TcuType::TCU_LD && tpuArgs.fmt_d == vt::tcu_ld_sp_meta_ptr) {
+        if (simobject_->Outputs.at(b).try_send(trace, 1)) {
+          uint64_t addr = trace->src_data.at(0).empty() ? 0 : trace->src_data.at(0).at(0).u64;
+          meta_ptr_.at(trace->wid) = uint32_t(addr & ((uint64_t(1) << vt::smem_desc_offset_bits) - 1));
+          DT(3, simobject_->name() << " execute: op=" << tcu_type << " (metadata pointer), " << *trace);
+          input.pop();
+        }
+        continue;
+      }
+#endif
       if (tcu_type == TcuType::TCU_LD) {
         if (!agu_.at(b).busy) {
           // rs1 is a full-width address (.u64); use u64 to avoid truncation on XLEN=64.
@@ -1173,6 +1198,7 @@ public:
           if (part) {
             part_data_.at(b).assign(num_threads, reg_data_t{});
           }
+          cur_async_ = tpuArgs.is_async;
           this->wgmma(wid, tpuArgs.fmt_s, tpuArgs.fmt_d,
                       fr.m, fr.n, tpuArgs.step_k,
                       a_desc, b_desc, rs1_data, rs2_data, c_data,
@@ -1259,6 +1285,7 @@ public:
         slices_.at(b) = 0;
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
         step_taken_.at(b) = false;
+        meta_taken_.at(b) = false;
 #endif
         DT(3, simobject_->name() << " execute: op=" << tcu_type << ", " << *trace);
         input.pop();
@@ -1318,7 +1345,7 @@ public:
   }
 
   // Decode a warp's WGMMA descriptors into LMEM base and row stride.
-  void decode_descs(uint32_t wid, uint32_t fmt_s, bool is_a_smem, bool is_sparse) {
+  void decode_descs(uint32_t wid, uint32_t fmt_s, bool is_a_smem, bool is_sparse, bool is_async = false) {
     uint32_t e_bits = elem_bits(fmt_s);
     uint32_t a_desc = wgmma_desc_[wid][0];
     uint32_t b_desc = wgmma_desc_[wid][1];
@@ -1331,14 +1358,14 @@ public:
     lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false,
                           vt::smem_desc_swizzle(b_desc)};
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-    // The tile buffers unswizzle the 128-byte mode of a dense row-major
-    // operand only.
+    // The tile buffers unswizzle the 128-byte mode of a row-major operand,
+    // and of a sparse one only on the streaming path (async).
     for (uint32_t i = (is_a_smem ? 0 : 1); i < 2; ++i) {
       uint32_t desc = wgmma_desc_[wid][i];
       uint32_t swz = vt::smem_desc_swizzle(desc);
-      if (swz != vt::smem_swizzle_none && (swz != vt::smem_swizzle_128B || vt::smem_desc_stride(desc) == 0 || is_sparse)) {
+      if (swz != vt::smem_swizzle_none && (swz != vt::smem_swizzle_128B || vt::smem_desc_stride(desc) == 0 || (is_sparse && !is_async))) {
         std::cerr << "*** WGMMA " << (i ? "B" : "A") << " descriptor 0x" << std::hex << desc << std::dec
-                  << ": only the 128-byte swizzle of a dense row-major operand is implemented" << std::endl;
+                  << ": only the 128-byte swizzle of a row-major operand (sparse: async) is implemented" << std::endl;
         std::abort();
       }
     }
@@ -1402,6 +1429,7 @@ public:
     uint32_t desc_b = 0;
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
     uint32_t desc_a = 0;
+    uint32_t meta = 0; // an async sparse WGMMA's metadata offset
     bool is_async = false;
     bool commit = false;
 #endif
@@ -1443,6 +1471,8 @@ public:
     uint32_t desc = 0; // descriptor offset
     uint32_t cdn = 0;
     uint32_t unit = 0;
+    bool sp = false;   // a sparse WGMMA's unit
+    uint32_t meta = 0; // and, for A, its metadata offset
   };
 
   // A block's last streaming position.
@@ -1467,6 +1497,9 @@ public:
     uint32_t stride_a = 0;
     uint32_t stride_b = 0;
     uint32_t cdn = 0;
+    bool sp = false;
+    uint32_t meta = 0; // the metadata offset after the last WGMMA's
+    uint32_t fmt = 0;
   };
 
   // The next WGMMA's descriptors at a block.
@@ -1476,18 +1509,42 @@ public:
     uint32_t desc_a = 0;
     uint32_t desc_b = 0;
     uint32_t cdn = 0;
+    bool sp = false;
+    uint32_t meta = 0;
+    uint32_t fmt = 0;
   };
 
-  static bool stream_ok(uint32_t desc) {
-    return vt::smem_desc_swizzle(desc) == vt::smem_swizzle_128B && vt::smem_desc_stride(desc) == kSRowBytes;
+  // A sparse B row holds a sparse block's two K-slices per 256 bytes, so a
+  // gather read takes kSBRowsSp rows' slice pairs.
+  static constexpr uint32_t kSBRowsSp = kSUnitRows / 2;
+  static constexpr uint32_t kSBpuSp = (kSBRowsSp >= cfg::tcN) ? (kSBRowsSp / cfg::tcN) : 1;
+
+  static bool stream_ok(uint32_t desc, bool b_sparse = false) {
+    return vt::smem_desc_swizzle(desc) == vt::smem_swizzle_128B && vt::smem_desc_stride(desc) == (b_sparse ? 2 : 1) * kSRowBytes;
+  }
+
+  // An async sparse WGMMA streams both operands: a dense-shaped A k-stripe
+  // with the WGMMA's metadata, and B rows 256 bytes apart.
+  bool stream_sp_ok(uint32_t fmt_s) const {
+    return !kSSeg32 && kSBRowsSp >= cfg::tcN && (kSBRowsSp % cfg::tcN) == 0 && (sp_meta_bytes(fmt_s) % LocalMem::GATHER_SEG_BYTES) == 0;
+  }
+
+  // A k-stripes per WGMMA.
+  static uint32_t sa_units(bool sp) {
+    return sp ? kSpKSteps : wg_cfg::k_steps;
   }
 
   static uint32_t s_nsteps(uint32_t cdn) {
     return xtile_n_of(cdn) / cfg::tcN;
   }
 
-  static uint32_t sb_units(uint32_t cdn) {
-    return wg_cfg::k_steps * s_nsteps(cdn) / kSBpu;
+  static uint32_t sb_units(uint32_t cdn, bool sp = false) {
+    return sp ? (s_nsteps(cdn) / kSBpuSp) : (wg_cfg::k_steps * s_nsteps(cdn) / kSBpu);
+  }
+
+  // B unit of a uop at (step_k, step_n).
+  static uint32_t sb_unit(uint32_t cdn, uint32_t step_k, uint32_t step_n, bool sp) {
+    return sp ? (step_n / kSBpuSp) : ((step_k * s_nsteps(cdn) + step_n) / kSBpu);
   }
 
   // The gather reads of a unit's rows, given each row's slice start before
@@ -1509,16 +1566,45 @@ public:
     return reads;
   }
 
-  static std::vector<TcuTbuf::LmemRead> sa_reads(uint32_t desc_off, uint32_t k) {
+  // A sparse WGMMA's k-stripe brings its metadata: bank rows of contiguous
+  // segments, one gather read each.
+  static std::vector<TcuTbuf::LmemRead> sa_reads(uint32_t desc_off, uint32_t k, bool sp = false, uint32_t meta = 0, uint32_t meta_bytes = 0) {
     uint64_t base = uint64_t(VX_MEM_LMEM_BASE_ADDR) + desc_off + k * kSegBytes;
     std::vector<uint64_t> rows;
     for (uint32_t r = 0; r < kSARows; ++r) {
       rows.push_back(base + r * kSRowBytes);
     }
-    return stream_reads(rows);
+    auto reads = stream_reads(rows);
+    if (sp) {
+      constexpr uint32_t kSeg = LocalMem::GATHER_SEG_BYTES;
+      uint64_t mbase = uint64_t(VX_MEM_LMEM_BASE_ADDR) + meta;
+      for (uint32_t off = 0; off < meta_bytes; off += kSUnitRows * kSeg) {
+        TcuTbuf::LmemRead r;
+        r.gather = true;
+        for (uint32_t c = off; c < std::min(meta_bytes, off + kSUnitRows * kSeg); c += kSeg) {
+          r.push_back(mbase + c);
+        }
+        reads.push_back(std::move(r));
+      }
+    }
+    return reads;
   }
 
-  static std::vector<TcuTbuf::LmemRead> sb_reads(uint32_t desc_off, uint32_t cdn, uint32_t u) {
+  static std::vector<TcuTbuf::LmemRead> sb_reads(uint32_t desc_off, uint32_t cdn, uint32_t u, bool sp = false) {
+    if (sp) {
+      // kSBpuSp blocks of tcN rows, 2 x kSRowBytes apart: each row's two
+      // K-slices, in one gather read
+      constexpr uint32_t kRowBytes = 2 * kSRowBytes;
+      uint64_t base = uint64_t(VX_MEM_LMEM_BASE_ADDR) + desc_off + uint64_t(u) * kSBpuSp * cfg::tcN * kRowBytes;
+      TcuTbuf::LmemRead r;
+      r.gather = true;
+      for (uint32_t row = 0; row < kSBpuSp * cfg::tcN; ++row) {
+        for (uint32_t c = 0; c < 2 * kSegBytes; c += LocalMem::GATHER_SEG_BYTES) {
+          r.push_back(LocalMem::swizzle(base + row * kRowBytes + c, vt::smem_swizzle_128B));
+        }
+      }
+      return {r};
+    }
     uint32_t n_steps = s_nsteps(cdn);
     uint32_t blk = u * kSBpu;
     uint64_t base = uint64_t(VX_MEM_LMEM_BASE_ADDR) + desc_off + (blk / n_steps) * kSegBytes + uint64_t(blk % n_steps) * cfg::tcN * kSRowBytes;
@@ -1529,8 +1615,8 @@ public:
     return stream_reads(rows);
   }
 
-  static bool s_match(const sslot_t &sl, uint32_t te, uint32_t desc, uint32_t cdn, uint32_t unit) {
-    return sl.live && sl.te == te && sl.desc == desc && sl.cdn == cdn && sl.unit == unit;
+  static bool s_match(const sslot_t &sl, uint32_t te, uint32_t desc, uint32_t cdn, uint32_t unit, bool sp = false, uint32_t meta = 0) {
+    return sl.live && sl.te == te && sl.desc == desc && sl.cdn == cdn && sl.unit == unit && sl.sp == sp && sl.meta == meta;
   }
 
   // A new async WGMMA at block b, seen at its first uop: learn the stride
@@ -1553,6 +1639,9 @@ public:
     p.desc_b = r.desc_b;
     p.cdn = r.cd_nregs;
     p.commit = r.commit;
+    p.sp = r.is_sparse;
+    p.meta = r.is_sparse ? (r.meta + sp_meta_bytes(r.fmt_s)) : 0;
+    p.fmt = r.fmt_s;
   }
 
   // The block's next WGMMA: the guess while its current one leaves the batch
@@ -1566,13 +1655,20 @@ public:
       t.desc_a = p.desc_a + p.stride_a;
       t.desc_b = p.desc_b + p.stride_b;
       t.cdn = p.cdn;
+      t.sp = p.sp;
+      t.meta = p.meta;
+      t.fmt = p.fmt;
     } else if (turn_valid_ && ((pf_valid_ >> b) & 1)) {
+      // a turn's first WGMMA is taken to be sparse as the block's last was
       auto &wg = awg_.at(turn_wg_);
       t.valid = true;
       t.te = te_g_;
       t.desc_a = wg.desc_a.at(b);
       t.desc_b = wg.desc_b;
       t.cdn = p.cdn;
+      t.sp = p.sp;
+      t.meta = p.sp ? wg.meta.at(b) : 0;
+      t.fmt = p.fmt;
     }
     return t;
   }
@@ -1603,10 +1699,13 @@ public:
     auto &pos = pa_.at(b);
     uint32_t te = te_.at(b);
     starget_t tg = this->s_target(b);
-    bool tg_ok = tg.valid && stream_ok(tg.desc_a);
+    bool tg_ok = tg.valid && stream_ok(tg.desc_a) && (!tg.sp || stream_ok(tg.desc_b, true));
     uint32_t tg_off = vt::smem_desc_offset(tg.desc_a);
     uint32_t nd = r ? vt::smem_desc_offset(r->desc_a) : 0;
     uint32_t nk = r ? r->step_k : 0;
+    bool nsp = r && r->is_sparse;
+    uint32_t nm = nsp ? r->meta : 0;
+    uint32_t nmb = nsp ? sp_meta_bytes(r->fmt_s) : 0;
 
     // The slots' keys against the other blocks', from the state at the
     // cycle's start and the position before this cycle's uop (RTL sk_key).
@@ -1619,7 +1718,7 @@ public:
     bool ready = false;
     src_a_.at(b) = -1;
     for (uint32_t i = 0; r && i < kSASlots; ++i) {
-      if (s_match(S[i], te, nd, 0, nk) && S[i].done) {
+      if (s_match(S[i], te, nd, 0, nk, nsp, nm) && S[i].done) {
         ready = true;
         src_a_.at(b) = int32_t(i);
       }
@@ -1640,42 +1739,42 @@ public:
         tbuf->stream_drop_a(b, i);
       }
     }
-    auto present = [&](uint32_t te_, uint32_t d, uint32_t u) {
+    auto present = [&](uint32_t te_, uint32_t d, uint32_t u, bool sp, uint32_t m) {
       for (auto &sl : S) {
-        if (s_match(sl, te_, d, 0, u)) {
+        if (s_match(sl, te_, d, 0, u, sp, m)) {
           return true;
         }
       }
       return false;
     };
     auto idle = [&](uint32_t i) { return !tbuf->stream_inflight_a(b, i); };
-    auto exact = [&](uint32_t i) { return r && s_match(S[i], te, nd, 0, nk); };
+    auto exact = [&](uint32_t i) { return r && s_match(S[i], te, nd, 0, nk, nsp, nm); };
 
     // One fill: the uop's stripe, the WGMMA's next stripes, the next WGMMA's.
     int32_t slot = -1;
-    uint32_t a_te = 0, a_off = 0, a_unit = 0;
-    bool a_tg = false;
-    if (r && !present(te, nd, nk)) {
+    uint32_t a_te = 0, a_off = 0, a_unit = 0, a_meta = 0, a_mb = 0;
+    bool a_tg = false, a_sp = false;
+    if (r && !present(te, nd, nk, nsp, nm)) {
       slot = s_pick(S, true, idle, exact);
-      a_te = te, a_off = nd, a_unit = nk;
+      a_te = te, a_off = nd, a_unit = nk, a_sp = nsp, a_meta = nm, a_mb = nmb;
     }
-    for (uint32_t u = nk + 1; r && slot < 0 && u < wg_cfg::k_steps && u < nk + kSASlots; ++u) {
-      if (!present(te, nd, u)) {
+    for (uint32_t u = nk + 1; r && slot < 0 && u < sa_units(nsp) && u < nk + kSASlots; ++u) {
+      if (!present(te, nd, u, nsp, nm)) {
         slot = s_pick(S, false, idle, exact);
-        a_te = te, a_off = nd, a_unit = u;
+        a_te = te, a_off = nd, a_unit = u, a_sp = nsp, a_meta = nm, a_mb = nmb;
         break;
       }
     }
-    for (uint32_t u = 0; tg_ok && slot < 0 && u < wg_cfg::k_steps && u < kSASlots; ++u) {
-      if (!present(tg.te, tg_off, u)) {
+    for (uint32_t u = 0; tg_ok && slot < 0 && u < sa_units(tg.sp) && u < kSASlots; ++u) {
+      if (!present(tg.te, tg_off, u, tg.sp, tg.meta)) {
         slot = s_pick(S, false, idle, exact);
-        a_te = tg.te, a_off = tg_off, a_unit = u, a_tg = true;
+        a_te = tg.te, a_off = tg_off, a_unit = u, a_tg = true, a_sp = tg.sp, a_meta = tg.meta, a_mb = tg.sp ? sp_meta_bytes(tg.fmt) : 0;
         break;
       }
     }
     if (slot >= 0) {
-      S[slot] = sslot_t{true, false, a_te, a_off, 0, a_unit};
-      tbuf->stream_fill_a(b, slot, sa_reads(a_off, a_unit), (a_tg ? kSTargetPrio : 0) + a_unit);
+      S[slot] = sslot_t{true, false, a_te, a_off, 0, a_unit, a_sp, a_meta};
+      tbuf->stream_fill_a(b, slot, sa_reads(a_off, a_unit, a_sp, a_meta, a_mb), (a_tg ? kSTargetPrio : 0) + a_unit);
       DT(3, simobject_->name() << " sabuf" << b << ": alloc slot=" << slot << ", te=" << a_te << ", off=0x" << std::hex
                                << a_off << std::dec << ", stripe=" << a_unit << (a_tg ? ", next WGMMA" : ""));
     }
@@ -1699,7 +1798,7 @@ public:
       }
       auto &r = reqs.at(b);
       nd[b] = vt::smem_desc_offset(r.desc_b);
-      nu[b] = (r.step_k * s_nsteps(r.cd_nregs) + r.step_n) / kSBpu;
+      nu[b] = sb_unit(r.cd_nregs, r.step_k, r.step_n, r.is_sparse);
       if (rep < 0) {
         rep = int32_t(b);
       }
@@ -1709,7 +1808,7 @@ public:
     for (uint32_t b = 0; b < kBlocks && !tg.valid; ++b) {
       tg = this->s_target(b);
     }
-    bool tg_ok = tg.valid && stream_ok(tg.desc_b);
+    bool tg_ok = tg.valid && stream_ok(tg.desc_b, tg.sp) && (!tg.sp || stream_ok(tg.desc_a));
     uint32_t tg_off = vt::smem_desc_offset(tg.desc_b);
 
     uint32_t ready = 0;
@@ -1720,7 +1819,7 @@ public:
       }
       auto &r = reqs.at(b);
       for (uint32_t i = 0; i < kSBSlots; ++i) {
-        if (s_match(S[i], te_.at(b), nd[b], r.cd_nregs, nu[b]) && S[i].done) {
+        if (s_match(S[i], te_.at(b), nd[b], r.cd_nregs, nu[b], r.is_sparse) && S[i].done) {
           ready |= (1u << b);
           src_b_.at(b) = int32_t(i);
         }
@@ -1738,7 +1837,7 @@ public:
           return true;
         }
       }
-      return tg_ok && sl.te == tg.te && sl.desc == tg_off && sl.cdn == tg.cdn;
+      return tg_ok && sl.te == tg.te && sl.desc == tg_off && sl.cdn == tg.cdn && sl.sp == tg.sp;
     };
     for (uint32_t i = 0; i < kSBSlots; ++i) {
       if (S[i].live && !kept(i)) {
@@ -1746,9 +1845,9 @@ public:
         tbuf->stream_drop_b(i);
       }
     }
-    auto present = [&](uint32_t te, uint32_t d, uint32_t cdn, uint32_t u) {
+    auto present = [&](uint32_t te, uint32_t d, uint32_t cdn, uint32_t u, bool sp) {
       for (auto &sl : S) {
-        if (s_match(sl, te, d, cdn, u)) {
+        if (s_match(sl, te, d, cdn, u, sp)) {
           return true;
         }
       }
@@ -1757,7 +1856,7 @@ public:
     auto idle = [&](uint32_t i) { return !tbuf->stream_inflight_b(i); };
     auto exact = [&](uint32_t i) {
       for (uint32_t b = 0; b < kBlocks; ++b) {
-        if (((use >> b) & 1) && s_match(S[i], te_.at(b), nd[b], reqs.at(b).cd_nregs, nu[b])) {
+        if (((use >> b) & 1) && s_match(S[i], te_.at(b), nd[b], reqs.at(b).cd_nregs, nu[b], reqs.at(b).is_sparse)) {
           return true;
         }
       }
@@ -1771,33 +1870,33 @@ public:
     bool k_tg = false;
     for (uint32_t b = 0; slot < 0 && b < kBlocks; ++b) {
       auto &r = reqs.at(b);
-      if (((use >> b) & 1) && !present(te_.at(b), nd[b], r.cd_nregs, nu[b])) {
+      if (((use >> b) & 1) && !present(te_.at(b), nd[b], r.cd_nregs, nu[b], r.is_sparse)) {
         slot = s_pick(S, true, idle, exact);
-        key = sslot_t{true, false, te_.at(b), nd[b], r.cd_nregs, nu[b]};
+        key = sslot_t{true, false, te_.at(b), nd[b], r.cd_nregs, nu[b], r.is_sparse};
       }
     }
     if (rep >= 0) {
       auto &r = reqs.at(rep);
       uint32_t te = te_.at(rep);
-      for (uint32_t u = nu[rep] + 1; slot < 0 && u < sb_units(r.cd_nregs) && u < nu[rep] + kSBSlots; ++u) {
-        if (!present(te, nd[rep], r.cd_nregs, u)) {
+      for (uint32_t u = nu[rep] + 1; slot < 0 && u < sb_units(r.cd_nregs, r.is_sparse) && u < nu[rep] + kSBSlots; ++u) {
+        if (!present(te, nd[rep], r.cd_nregs, u, r.is_sparse)) {
           slot = s_pick(S, false, idle, exact);
-          key = sslot_t{true, false, te, nd[rep], r.cd_nregs, u};
+          key = sslot_t{true, false, te, nd[rep], r.cd_nregs, u, r.is_sparse};
           break;
         }
       }
     }
-    for (uint32_t u = 0; tg_ok && slot < 0 && u < sb_units(tg.cdn) && u < kSBSlots; ++u) {
-      if (!present(tg.te, tg_off, tg.cdn, u)) {
+    for (uint32_t u = 0; tg_ok && slot < 0 && u < sb_units(tg.cdn, tg.sp) && u < kSBSlots; ++u) {
+      if (!present(tg.te, tg_off, tg.cdn, u, tg.sp)) {
         slot = s_pick(S, false, idle, exact);
-        key = sslot_t{true, false, tg.te, tg_off, tg.cdn, u};
+        key = sslot_t{true, false, tg.te, tg_off, tg.cdn, u, tg.sp};
         k_tg = true;
         break;
       }
     }
     if (slot >= 0) {
       S[slot] = key;
-      tbuf->stream_fill_b(slot, sb_reads(key.desc, key.cdn, key.unit), (k_tg ? kSTargetPrio : 0) + key.unit);
+      tbuf->stream_fill_b(slot, sb_reads(key.desc, key.cdn, key.unit, key.sp), (k_tg ? kSTargetPrio : 0) + key.unit);
       DT(3, simobject_->name() << " sbbuf: alloc slot=" << slot << ", te=" << key.te << ", off=0x" << std::hex
                                << key.desc << std::dec << ", unit=" << key.unit << (k_tg ? ", next WGMMA" : ""));
     }
@@ -1881,8 +1980,8 @@ public:
             if (!step_ok_.at(wid)) {
               this->async_error("WGMMA step without a previous async WGMMA in the batch", wid);
             }
-            wgmma_desc_[wid][0] = desc_step(wgmma_desc_[wid][0], false, tpuArgs.cd_nregs);
-            wgmma_desc_[wid][1] = desc_step(wgmma_desc_[wid][1], true, tpuArgs.cd_nregs);
+            wgmma_desc_[wid][0] = desc_step(wgmma_desc_[wid][0], false, tpuArgs.cd_nregs, is_sparse);
+            wgmma_desc_[wid][1] = desc_step(wgmma_desc_[wid][1], true, tpuArgs.cd_nregs, is_sparse);
             step_taken_.at(b) = true;
           }
         } else
@@ -1897,7 +1996,16 @@ public:
           step_ok_.at(wid) = tpuArgs.is_async;
 #endif
         }
-        this->decode_descs(wid, tpuArgs.fmt_s, tpuArgs.is_a_smem, is_sparse);
+        this->decode_descs(wid, tpuArgs.fmt_s, tpuArgs.is_a_smem, is_sparse, tpuArgs.is_async);
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        // An async sparse WGMMA takes its metadata at the warp's pointer,
+        // once, and moves the pointer past it.
+        if (is_sparse && tpuArgs.is_async && !meta_taken_.at(b)) {
+          wgmma_meta_.at(wid) = meta_ptr_.at(wid);
+          meta_ptr_.at(wid) += sp_meta_bytes(tpuArgs.fmt_s);
+          meta_taken_.at(b) = true;
+        }
+#endif
       }
 
       auto& req = reqs.at(b);
@@ -1925,6 +2033,7 @@ public:
       req.desc_b       = wgmma_desc_[wid][1];
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       req.desc_a = wgmma_desc_[wid][0];
+      req.meta = wgmma_meta_.at(wid);
       req.is_async = tpuArgs.is_async;
       req.commit = tpuArgs.commit;
 #endif
@@ -1940,14 +2049,17 @@ public:
     uint32_t sb_use = 0;
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto &r = reqs.at(b);
-      if (!r.valid || !r.is_async || r.is_sparse) {
+      if (!r.valid || !r.is_async) {
         continue;
       }
       if (r.a_is_smem && stream_ok(r.desc_a)) {
         sa_use |= (1u << b);
       }
-      if (stream_ok(r.desc_b)) {
+      if (stream_ok(r.desc_b, r.is_sparse)) {
         sb_use |= (1u << b);
+      }
+      if (r.is_sparse && (!stream_sp_ok(r.fmt_s) || ((sa_use & sb_use) >> b & 1) == 0)) {
+        this->async_error("an async sparse WGMMA needs A and B in the 128-byte swizzle, A rows 128 and B rows 256 bytes apart", r.wid);
       }
       this->s_learn(b, r);
     }
@@ -2082,8 +2194,9 @@ public:
   // One WGMMA K step of a descriptor in its own layout: tileK elements of a
   // row-major operand (2 tcK words), or a whole tileK slab of a block-major
   // one. The offset field wraps on its own.
-  static uint32_t desc_step(uint32_t desc, bool is_b, uint32_t cd_nregs) {
-    uint32_t step = cfg::tcK * 2 * sizeof(uint32_t);
+  static uint32_t desc_step(uint32_t desc, bool is_b, uint32_t cd_nregs, bool is_sparse = false) {
+    // a sparse A holds half of tileK
+    uint32_t step = cfg::tcK * ((is_sparse && !is_b) ? 1 : 2) * sizeof(uint32_t);
     if (vt::smem_desc_stride(desc) == 0) {
       step *= is_b ? xtile_n_of(cd_nregs) : wg_cfg::xtileM;
     }
@@ -2427,10 +2540,44 @@ public:
       uint32_t meta_row_w  = k_words * 2 * rtl_i_ratio;
       // Bank encoding {step_m, step_k_half}: m=1 → bank (cfg::k_steps/2).
       uint32_t wg_bank = step_m * (cfg::k_steps / 2) + step_k;
-      // Metadata is preloaded into sparse_meta_ via TCU_LD before dispatch.
+      // Metadata: a sync WGMMA's in the SRAM, loaded by TCU_LD; an async one's
+      // in its A stream slot, at its metadata offset.
+      const std::vector<uint32_t> *meta_words = &sparse_meta_.at(wid);
+#if defined(VX_CFG_TCU_STREAM_ENABLE) && defined(VX_CFG_TCU_SPARSE_ENABLE)
+      std::vector<uint32_t> async_meta;
+      if (cur_async_) {
+        auto &tbuf = simobject_->tbuf();
+        int32_t slot = src_a_.at(cur_block_);
+        if (slot < 0) {
+          this->async_error("async sparse WGMMA without its A stream slot", wid);
+        }
+        async_meta.assign(kMetaBanks * kMaxMetaCols, 0);
+        uint64_t mbase = uint64_t(VX_MEM_LMEM_BASE_ADDR) + wgmma_meta_.at(wid);
+        uint32_t row_words = sp_meta_row_words(fmt_s);
+        for (uint32_t w = 0; w < sp_meta_bytes(fmt_s) / 4; ++w) {
+          // word w: bank (step_m, sparse step_k) w / row_words, column w % row_words
+          uint32_t sb = w / row_words;
+          uint32_t bank = (sb / kSpKSteps) * (cfg::k_steps / 2) + (sb % kSpKSteps);
+          int32_t cell = (bank < kMetaBanks && (w % row_words) < kMaxMetaCols) ? int32_t(bank * kMaxMetaCols + w % row_words) : -1;
+          uint64_t addr = mbase + 4 * w;
+          auto line = tbuf->stream_read_a(cur_block_, uint32_t(slot), addr);
+          if (!line) {
+            std::cout << "Error: TCU metadata miss at 0x" << std::hex << addr << std::dec << std::endl;
+            std::abort();
+          }
+          uint32_t off = addr & (VX_CFG_MEM_BLOCK_SIZE - 1);
+          uint32_t word;
+          std::memcpy(&word, line->data() + off, sizeof(word));
+          if (cell >= 0) {
+            async_meta.at(uint32_t(cell)) = word;
+          }
+        }
+        meta_words = &async_meta;
+      }
+#endif
       auto meta_bit_wg = [&](uint32_t bit_idx) -> uint32_t {
         uint32_t word_idx = wg_bank * kMaxMetaCols + bit_idx / 32;
-        uint32_t word_val = sparse_meta_.at(wid).at(word_idx);
+        uint32_t word_val = meta_words->at(word_idx);
         // Trace: META_RD (CSV: wid,step_m,step_k,bank,value).
         if (const char* p = std::getenv("VORTEX_TCU_TRACE")) {
           if (p[0] == '1' && (bit_idx % 32) == 0) {
@@ -2792,6 +2939,14 @@ private:
   static constexpr uint32_t kSparseKSteps = cfg::k_steps / 2;
   static constexpr uint32_t kMetaBanks = cfg::m_steps * kSparseKSteps;
   static constexpr uint32_t kMaxMetaCols = VX_CFG_NUM_THREADS / 2;
+  static constexpr uint32_t kSpKSteps = std::max(1u, wg_cfg::k_steps / 2);
+  // An async sparse WGMMA's metadata in shared memory (wgmma_sp_meta_row_words).
+  uint32_t sp_meta_row_words(uint32_t fmt_s) const {
+    return vt::wgmma_sp_meta_row_words(cfg::tcM, cfg::tcK, elem_bits(fmt_s));
+  }
+  uint32_t sp_meta_bytes(uint32_t fmt_s) const {
+    return wg_cfg::m_steps * kSpKSteps * sp_meta_row_words(fmt_s) * 4;
+  }
 
   // FEDP tile computation for both WMMA and WGMMA.
   // a_tile: [tcM][k_words] flat array of pre-loaded A operand words.
@@ -2849,7 +3004,13 @@ private:
   // Per-block: the head uop's step form has taken its descriptors; reset on pop().
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> step_taken_{};
   std::array<bool, VX_CFG_NUM_WARPS> step_ok_{};
+  // Per-warp metadata pointer (TCU_LD tcu_ld_sp_meta_ptr) and the current
+  // async sparse WGMMA's metadata offset; per-block: the head took it.
+  std::array<uint32_t, VX_CFG_NUM_WARPS> meta_ptr_{};
+  std::array<uint32_t, VX_CFG_NUM_WARPS> wgmma_meta_{};
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> meta_taken_{};
 #endif
+  bool cur_async_ = false;
   mutable PerfStats perf_stats_;
   // Per-block guard: execute already happened for this trace; reset on pop().
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> exec_done_;
