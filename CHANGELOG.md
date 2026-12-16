@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Baseline GEMM kernels: SIMT, WMMA, WGMMA (`tests/regression/gemm_baselines`).** `sgemmx_nosmem`, `sgemm_tcu_x`,
+  `sgemm_tcu_x_sp` and a `run.sh` that runs them with `sgemm_tcu_wg_pp` on two SimX configurations, with expected cycles.
+  *Why:* one reference kernel per compute unit to compare against; not part of the regression suite.
 - **LNSF4 tensor format (`VX_CFG_TCU_LNSF4_ENABLE`, `VX_CFG_TCU_LNSF4_ANTILOG_BITS`).** NVFP4's E2M1 blocks with an LNS8
   (Q4.3 log2) scale and an antilog table. *Why:* the scale product becomes an add, −106 LUTs per FEDP against NVFP4 (Beacon).
   See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md) §4.3.
