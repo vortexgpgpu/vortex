@@ -36,6 +36,14 @@ package VX_gpu_pkg;
         return (num_inputs > num_outputs) ? `CLOG2(`CDIV(num_inputs, num_outputs)) : 0;
     endfunction
 
+    // A unit of num_lanes lanes, narrower than a SIMD slice too wide to fan
+    // out in one stage, gets its packets through the lane dispatcher's output
+    // register, so its dispatch credit returns a cycle after its queue pops.
+    function automatic logic lane_dispatch_out_reg(input integer num_lanes);
+        return (num_lanes != `VX_CFG_SIMD_WIDTH)
+            && (`VX_CFG_SIMD_WIDTH > (`MAX_FANOUT + `MAX_FANOUT / 2));
+    endfunction
+
     // Warp id of a request in block block_idx of block_size warps: the low bits
     // that select the block come from block_idx.
     function automatic logic [NW_WIDTH-1:0] blocked_wid(input logic [NW_WIDTH-1:0] wid,

@@ -16,6 +16,19 @@
 
 using namespace vortex;
 
+namespace {
+
+// A unit narrower than a SIMD slice too wide to fan out in one stage (more
+// than 1.5 fan-outs of 8) gets its packets through an output register of its
+// own, and its dispatch credit returns as the last packet leaves it.
+constexpr uint32_t kMaxFanout = 8;
+
+constexpr bool lane_dispatch_out_reg(uint32_t num_lanes) {
+  return (num_lanes != VX_CFG_SIMD_WIDTH) && (VX_CFG_SIMD_WIDTH > (kMaxFanout + kMaxFanout / 2));
+}
+
+} // namespace
+
 Dispatcher::Dispatcher(const SimContext& ctx, const char* name, Core* core, uint32_t queue_size, uint32_t block_size, uint32_t num_lanes, uint32_t out_delay)
   : SimObject<Dispatcher>(ctx, name)
   // One dispatch queue per issue slot. The extra entry holds the op still in
@@ -34,7 +47,7 @@ Dispatcher::Dispatcher(const SimContext& ctx, const char* name, Core* core, uint
   , block_pids_(block_size, 0)
   , block_free_(block_size, 0)
   , held_input_(block_size, -1)
-  , iter_out_reg_((num_lanes != VX_CFG_SIMD_WIDTH) && (VX_CFG_SIMD_WIDTH > 12))
+  , iter_out_reg_(lane_dispatch_out_reg(num_lanes))
 {}
 
 Dispatcher::~Dispatcher() {}

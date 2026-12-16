@@ -17,7 +17,6 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
     parameter BLOCK_SIZE = 1,
     parameter NUM_LANES  = 1,
     parameter OUT_BUF    = 0,
-    parameter MAX_FANOUT = `MAX_FANOUT,
     // dispatch ports served, starting at issue slice port_base
     parameter NUM_PORTS  = `VX_CFG_ISSUE_WIDTH
 ) (
@@ -50,7 +49,6 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
     localparam BATCH_COUNT  = NUM_PORTS / BLOCK_SIZE;
     localparam BATCH_COUNT_W= `LOG2UP(BATCH_COUNT);
     localparam ISSUE_W      = `LOG2UP(NUM_PORTS);
-    localparam FANOUT_ENABLE= (`VX_CFG_SIMD_WIDTH > (MAX_FANOUT + MAX_FANOUT /2));
 
     localparam DATA_IN_TMASK_OFF = IN_DATAW - (UUID_WIDTH + ISSUE_WIS_W + NCTA_WIDTH + SIMD_IDX_W + `VX_CFG_SIMD_WIDTH);
     localparam DATA_IN_OPDS_OFF = 1 + 1;
@@ -246,7 +244,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 .eop     (iter_last)
             );
 
-            if (FANOUT_ENABLE) begin : g_out_reg
+            if (lane_dispatch_out_reg(NUM_LANES)) begin : g_out_reg
                 // The output register follows the iterator and holds the
                 // packet with its instruction's header, so the instruction
                 // leaves the dispatch queue as its last packet enters the

@@ -56,8 +56,7 @@ module VX_dispatcher import VX_gpu_pkg::*; #(
                               : (i == EX_SFU) ? `VX_CFG_NUM_SFU_LANES
                               : ((`VX_CFG_EXT_F_ENABLED != 0) && (i == EX_FPU)) ? `VX_CFG_NUM_FPU_LANES
                               : `VX_CFG_NUM_TCU_LANES;
-        localparam CREDIT_REG = (UNIT_LANES != `VX_CFG_SIMD_WIDTH)
-                             && (`VX_CFG_SIMD_WIDTH > (`MAX_FANOUT + `MAX_FANOUT / 2));
+        localparam CREDIT_REG = lane_dispatch_out_reg(UNIT_LANES);
         wire last_pkt = (SIMD_COUNT == 1) || dispatch_if[i].data.eop;
         wire dispatch_fire = dispatch_if[i].valid && dispatch_if[i].ready && last_pkt;
         if (CREDIT_REG) begin : g_reg
