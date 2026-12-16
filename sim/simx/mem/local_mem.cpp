@@ -536,22 +536,11 @@ protected:
     return ports;
   }
 
-  // the bank group a DMA port's half row writes
-  uint32_t port_group(uint32_t p) const {
-    auto a = to_local_addr(simobject_->DmaInputs.at(p).peek().addr);
-    return this->group_of(this->bank_of(a & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1)));
-  }
-
-  // each of the row write's half rows has a free entry in its group
-  bool fill_fits(uint32_t ports) const {
-    std::array<uint32_t, DMA_PORTS> need{};
-    for (uint32_t p = 0; p < DMA_PORTS; ++p) {
-      if ((ports >> p) & 1) {
-        ++need.at(this->port_group(p));
-      }
-    }
+  // the port takes a row write when every group has a free entry, whichever
+  // half rows the write holds (the RTL's ready comes from registered state)
+  bool fill_ready() const {
     for (uint32_t g = 0; g < DMA_PORTS; ++g) {
-      if (fill_buf_.at(g).size() + need.at(g) > kFillBuf) {
+      if (fill_buf_.at(g).size() >= kFillBuf) {
         return false;
       }
     }
@@ -565,7 +554,7 @@ protected:
     bank_row_ = bank_row_next_;
     std::fill(bank_row_next_.begin(), bank_row_next_.end(), -1);
     uint32_t ports = this->fill_pending() ? this->fill_ports() : 0;
-    fill_force_ = ports && !this->fill_fits(ports) && !fill_force_last_;
+    fill_force_ = ports && !this->fill_ready() && !fill_force_last_;
     fill_force_last_ = fill_force_;
     if (stall_cycles_ != 0 || fill_amo_tail_) {
       std::fill(bank_row_.begin(), bank_row_.end(), -2);
@@ -609,10 +598,10 @@ protected:
         it = (it->pend == 0) ? q.erase(it) : std::next(it);
       }
     }
-    // take the DXA's oldest row write if each of its half rows fits
+    // take the DXA's oldest row write if every group has a free entry
     if (this->fill_pending()) {
       uint32_t ports = this->fill_ports();
-      if (ports && this->fill_fits(ports)) {
+      if (ports && this->fill_ready()) {
         for (uint32_t p = 0; p < DMA_PORTS; ++p) {
           if (!((ports >> p) & 1)) {
             continue;

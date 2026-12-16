@@ -570,6 +570,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // fill port: a row write (not a row read) goes to the fill buffers when
     // each bank group it writes has a free entry
     wire fill_wr_fire;
+    wire fill_wr_ready;
     wire [NUM_BANKS-1:0]                      bank_acc_valid;
     wire [NUM_BANKS-1:0]                      bank_acc_rd;
     wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] bank_acc_addr;
@@ -607,13 +608,15 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         for (genvar g = 0; g < FILL_GROUPS; ++g) begin : g_need
             assign grp_need[g] = (| dma_wr_if.req_data.byteen[g * GROUP_BANKS * WORD_SIZE +: GROUP_BANKS * WORD_SIZE]);
         end
-        wire wr_fits = (& (grp_free | ~grp_need));
-        assign fill_wr_fire = wr_req && wr_fits;
+        // the port's ready comes from the buffers' registered state only:
+        // every group has a free entry
+        assign fill_wr_ready = (& grp_free);
+        assign fill_wr_fire  = wr_req && fill_wr_ready;
 
-        // a row write that does not fit takes the banks from the read side,
-        // at most every other cycle
+        // a row write held by a full group takes the banks from the read
+        // side, at most every other cycle
         reg  force_last_r;
-        wire force_now = wr_req && ~wr_fits && ~force_last_r;
+        wire force_now = wr_req && ~fill_wr_ready && ~force_last_r;
         always @(posedge clk) begin
             if (reset) begin
                 force_last_r <= 1'b0;
@@ -666,6 +669,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         end
     end else begin : g_no_fill
         assign fill_wr_fire    = 1'b0;
+        assign fill_wr_ready   = 1'b0;
         assign fill_force      = 1'b0;
         assign fill_dr_we      = '0;
         assign fill_dr_row     = '0;
@@ -707,7 +711,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         // a row read takes a turn on the banks; a row write the fill port when
         // there is one, else a turn
         assign dma_wr_if.req_ready = dma_wr_is_rd ? (dma_slot_r && dma_wr_grant && dma_rsp_buf_ready)
-                                   : ((FILL_PORT != 0) ? fill_wr_fire : (dma_slot_r && dma_wr_grant));
+                                   : ((FILL_PORT != 0) ? fill_wr_ready : (dma_slot_r && dma_wr_grant));
     end else if (DMA_WR_ENABLE) begin : g_dma_wr
         `UNUSED_VAR (dma_wr_if.req_data.attr)
         `UNUSED_VAR (dma_wr_if.req_data.tag)
@@ -715,12 +719,13 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_wr_if.rsp_ready)
         `RUNTIME_ASSERT(~dma_wr_if.req_valid || dma_wr_if.req_data.rw, ("%t: *** %s DMA row-write port given a read", $time, INSTANCE_ID))
         if (FILL_PORT != 0) begin : g_fill_ready
-            assign dma_wr_if.req_ready = fill_wr_fire;
+            assign dma_wr_if.req_ready = fill_wr_ready;
             `UNUSED_VAR (dma_wr_grant)
         end else begin : g_slot_ready
             assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant;
-            `UNUSED_VAR (fill_wr_fire)
+            `UNUSED_VAR (fill_wr_ready)
         end
+        `UNUSED_VAR (fill_wr_fire)
         assign dma_wr_if.rsp_valid = 1'b0;
         assign dma_wr_if.rsp_data  = '0;
     end else begin : g_no_dma_wr
@@ -731,6 +736,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_wr_if.req_data)
         `UNUSED_VAR (dma_wr_if.rsp_ready)
         `UNUSED_VAR (fill_wr_fire)
+        `UNUSED_VAR (fill_wr_ready)
     end
 
     if (DMA_WR_READS != 0) begin : g_dma_rd

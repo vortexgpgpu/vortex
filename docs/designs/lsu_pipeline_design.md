@@ -421,7 +421,8 @@ costs too much area on ASIC macros):
    (sub-banks, row bit 0).
 2. A DXA row write goes to the fill buffer of each bank group it writes (a DMA
    port's 64-byte half row, `VX_CFG_LMEM_FILL_BUF` entries, default 4), one row
-   write a cycle while each of its groups has a free entry (`VX_lmem_fill_buf`).
+   write a cycle while every group has a free entry (`VX_lmem_fill_buf`): the
+   port's ready comes from the buffers' registered state, not the request.
    It never sets the DMA slot, so passes and the TCU's row reads keep their
    turns, row reads first as before.
 3. From the cycle after the buffer took it, each bank writes its oldest
@@ -432,7 +433,7 @@ costs too much area on ASIC macros):
 4. A read of a buffered word takes the buffer's bytes (forwarding, the
    youngest entry's), and a pass store or an atomic write-back drops the
    buffered bytes it overwrites, so program order holds without stalls.
-5. A row write that finds its group full takes the banks from the read side
+5. A row write held by a full group takes the banks from the read side
    for a cycle (no pass issued, no row read accepted), at most every other
    cycle, so a read every cycle on one parity cannot starve the fill.
 
