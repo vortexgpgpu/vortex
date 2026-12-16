@@ -1212,13 +1212,15 @@ tests:
 # half-row write, two a cycle on disjoint bank halves of the single-port banks.
 # The producer issues NVIDIA's per-stage sequence: one arrive.expect_tx
 # (VX_CFG_BAR_ARRIVE_TX) and two one-instruction copies (VX_CFG_DXA_COMPACT).
+# The half-row writes take the fill port, as in the h100 profile.
 - id: model_parity-wgmma-pp-dxa-wide
   check: model_parity
-  via: blackbox
   xlen: [64]
+  touches: [hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_fill_buf.sv, sim/simx/dxa, sim/simx/mem/local_mem.cpp]
+  via: blackbox
   app: sgemm_tcu_wg_pp
   args: -m128 -n128 -k256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_COMPACT=1 -DVX_CFG_BAR_ARRIVE_TX=1 -DDXAF=3
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_COMPACT=1 -DVX_CFG_BAR_ARRIVE_TX=1 -DVX_CFG_LMEM_FILL_PORT_ENABLE -DDXAF=3
   shape: {threads: 32, warps: 16}
 # The same with two workers, whose four channels share the two ports, at 64
 # lines in flight; the copies carry the barrier ops (compact forms 3 and 4).
