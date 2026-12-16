@@ -46,7 +46,8 @@ using namespace vortex;
 // LMEM_FILL_BUF entries. A bank writes its oldest pending entry word in a
 // cycle the read side (a pass, a DMA row read, an atomic's window) leaves
 // that word's sub-bank free; a row write the buffer takes this cycle drains
-// from the next. A read of a word an entry still holds takes the entry's
+// from the next, and an entry emptied this cycle takes a row write from the
+// next. A read of a word an entry still holds takes the entry's
 // bytes (forwarding), and a store or an atomic write-back drops the entry's
 // bytes it overwrites. A full buffer with a row write waiting takes the
 // banks from the read side for a cycle, at most every other cycle.
@@ -172,6 +173,7 @@ protected:
   // the read side's row in each bank this cycle (-1 free, -2 taken whole),
   // and the next cycle's, which a pass issued this cycle takes
   std::vector<int64_t> bank_row_, bank_row_next_;
+  bool fill_ready_;      // every group had a free entry at the cycle start
   bool fill_force_;      // the read side yields this cycle
   bool fill_force_last_; // it yielded the cycle before
   bool fill_amo_tail_;   // an atomic's write-back has the banks
@@ -535,7 +537,7 @@ protected:
   }
 
   // the port takes a row write when every group has a free entry, whichever
-  // half rows the write holds (the RTL's ready comes from registered state)
+  // half rows the write holds
   bool fill_ready() const {
     for (uint32_t g = 0; g < DMA_PORTS; ++g) {
       if (fill_buf_.at(g).size() >= kFillBuf) {
@@ -545,14 +547,16 @@ protected:
     return true;
   }
 
-  // The cycle start: a full buffer with a row write waiting takes the banks
-  // from the read side, at most every other cycle. An atomic's window holds
-  // every bank.
+  // The cycle start: the port's ready is the entries held now, so an entry a
+  // drain frees this cycle takes a row write from the next. A full buffer with
+  // a row write waiting takes the banks from the read side, at most every
+  // other cycle. An atomic's window holds every bank.
   void fill_begin() {
     bank_row_ = bank_row_next_;
     std::fill(bank_row_next_.begin(), bank_row_next_.end(), -1);
     uint32_t ports = this->fill_pending() ? this->fill_ports() : 0;
-    fill_force_ = ports && !this->fill_ready() && !fill_force_last_;
+    fill_ready_ = this->fill_ready();
+    fill_force_ = ports && !fill_ready_ && !fill_force_last_;
     fill_force_last_ = fill_force_;
     if (stall_cycles_ != 0 || fill_amo_tail_) {
       std::fill(bank_row_.begin(), bank_row_.end(), -2);
@@ -604,10 +608,11 @@ protected:
         it = (it->pend == 0) ? q.erase(it) : std::next(it);
       }
     }
-    // take the DXA's oldest row write if every group has a free entry
+    // take the DXA's oldest row write if every group had a free entry at the
+    // cycle start
     if (this->fill_pending()) {
       uint32_t ports = this->fill_ports();
-      if (ports && this->fill_ready()) {
+      if (ports && fill_ready_) {
         for (uint32_t p = 0; p < DMA_PORTS; ++p) {
           if (!((ports >> p) & 1)) {
             continue;
@@ -1104,6 +1109,7 @@ public:
 #ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
       , bank_row_(1u << config.B, -1)
       , bank_row_next_(1u << config.B, -1)
+      , fill_ready_(true)
       , fill_force_(false)
       , fill_force_last_(false)
       , fill_amo_tail_(false)
@@ -1155,6 +1161,7 @@ public:
     }
     std::fill(bank_row_.begin(), bank_row_.end(), -1);
     std::fill(bank_row_next_.begin(), bank_row_next_.end(), -1);
+    fill_ready_ = true;
     fill_force_ = false;
     fill_force_last_ = false;
     fill_amo_tail_ = false;
