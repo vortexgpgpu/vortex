@@ -158,13 +158,13 @@ protected:
   bool dma_slot_;     // a DMA request was seen the cycle before
   bool dma_rd_first_; // the shared port's round-robin choice
 #ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
-  // a fill buffer entry: one DMA port's half row
+  // a fill buffer entry: one DMA port's half row, or with a row narrower
+  // than a mem block, the block's rows
   struct FillEntry {
     uint64_t line_addr = 0; // local byte address, a mem block
     uint64_t byteen = 0;
     std::array<uint8_t, VX_CFG_MEM_BLOCK_SIZE> data{};
-    uint32_t pend = 0; // its banks still to write
-    int64_t row = 0;
+    uint32_t pend = 0; // its words still to write (bit k = the block's word k)
   };
   static constexpr uint32_t kFillBuf = VX_CFG_LMEM_FILL_BUF;
   static_assert(kFillBuf >= 1, "LMEM_FILL_BUF needs at least one entry");
@@ -462,7 +462,7 @@ protected:
       for (auto &e : q) {
         for (uint32_t i = 0; i < VX_CFG_MEM_BLOCK_SIZE; ++i) {
           uint64_t a = e.line_addr + i;
-          if (a >= addr && a < addr + size && ((e.byteen >> i) & 1) && ((e.pend >> this->bank_of(a)) & 1)) {
+          if (a >= addr && a < addr + size && ((e.byteen >> i) & 1) && ((e.pend >> (i >> lg2_word_)) & 1)) {
             buf[a - addr] = e.data[i];
           }
         }
@@ -478,14 +478,14 @@ protected:
       for (auto &e : q) {
         for (uint32_t i = 0; i < VX_CFG_MEM_BLOCK_SIZE; ++i) {
           uint64_t a = e.line_addr + i;
-          if (a >= addr && a < addr + size && ((byteen >> (a - addr)) & 1) && ((e.pend >> this->bank_of(a)) & 1)) {
+          if (a >= addr && a < addr + size && ((byteen >> (a - addr)) & 1) && ((e.pend >> (i >> lg2_word_)) & 1)) {
             e.byteen &= ~(1ull << i);
           }
         }
         for (uint32_t k = 0; k < VX_CFG_MEM_BLOCK_SIZE / wpb; ++k) {
           uint64_t m = ((1ull << wpb) - 1) << (k * wpb);
           if ((e.byteen & m) == 0) {
-            e.pend &= ~(1u << this->bank_of(e.line_addr + k * wpb));
+            e.pend &= ~(1u << k);
           }
         }
       }
@@ -577,18 +577,26 @@ protected:
         continue;
       }
       auto &q = fill_buf_.at(this->group_of(b));
+      // the oldest pending word of the bank whose sub-bank is free (a block
+      // wider than a row holds two words of a bank, in rows of either parity)
+      bool done = false;
       for (auto &e : q) {
-        if (!((e.pend >> b) & 1) || (r >= 0 && sub_of(r) == sub_of(e.row))) {
-          continue;
-        }
-        uint32_t k = (uint32_t)(((b + nb - this->bank_of(e.line_addr)) % nb) * wpb);
-        for (uint32_t i = k; i < k + wpb; ++i) {
-          if ((e.byteen >> i) & 1) {
-            ram_.write(&e.data[i], e.line_addr + i, 1);
+        for (uint32_t k = 0; k < VX_CFG_MEM_BLOCK_SIZE / wpb && !done; ++k) {
+          uint64_t wa = e.line_addr + k * wpb;
+          if (!((e.pend >> k) & 1) || this->bank_of(wa) != b || (r >= 0 && sub_of(r) == sub_of(this->row_of(wa)))) {
+            continue;
           }
+          for (uint32_t i = k * wpb; i < (k + 1) * wpb; ++i) {
+            if ((e.byteen >> i) & 1) {
+              ram_.write(&e.data[i], e.line_addr + i, 1);
+            }
+          }
+          e.pend &= ~(1u << k);
+          done = true;
         }
-        e.pend &= ~(1u << b);
-        break;
+        if (done) {
+          break;
+        }
       }
     }
     for (auto &q : fill_buf_) {
@@ -609,13 +617,12 @@ protected:
           FillEntry e;
           e.line_addr = to_local_addr(req.addr) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
           e.byteen = req.data ? req.byteen : 0;
-          e.row = this->row_of(e.line_addr);
           if (req.data) {
             std::memcpy(e.data.data(), req.data->data(), VX_CFG_MEM_BLOCK_SIZE);
           }
           for (uint32_t k = 0; k < VX_CFG_MEM_BLOCK_SIZE / wpb; ++k) {
             if ((e.byteen >> (k * wpb)) & ((1ull << wpb) - 1)) {
-              e.pend |= 1u << this->bank_of(e.line_addr + k * wpb);
+              e.pend |= 1u << k;
             }
           }
 #if VX_CFG_EXT_A_ENABLED

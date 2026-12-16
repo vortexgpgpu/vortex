@@ -219,6 +219,20 @@ tests:
   shape:
     cores: 2
     l2cache: true
+# The same cluster with the fill port at the default banks: an LMEM row (4
+# banks) narrower than a mem block, so one block's row writes reach a bank in
+# two rows, which the fill buffer must both write.
+- id: model_parity-dxa-xsm-fill
+  check: model_parity
+  xlen: [32]
+  touches: [hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_fill_buf.sv, sim/simx/dxa, sim/simx/mem/local_mem.cpp]
+  via: blackbox
+  app: sgemm_tcu_wg_cluster
+  args: -m64 -n64 -k256
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_DXA_MCAST_XSM=1 -DCLUSTER_M=2 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_LMEM_FILL_PORT_ENABLE
+  shape:
+    cores: 2
+    l2cache: true
 # Multicast resolves peers as issuer_base + rank*stride, which only holds while a
 # cluster's CTAs stay co-resident. At a 1-wide fan-out that is free, so these are
 # the cells that actually exercise it: a split cluster deadlocks on its rendezvous.
