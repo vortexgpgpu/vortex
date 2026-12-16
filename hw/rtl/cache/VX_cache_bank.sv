@@ -15,7 +15,6 @@
 
 module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID= "",
-    parameter BANK_ID           = 0,
     parameter BANK_HASH         = 0,        // hashed bank select (cache_bank_hash)
     parameter SET_HASH          = 0,        // hashed set index (cache_set_hash)
     parameter NUM_REQS          = 1,
@@ -55,6 +54,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 ) (
     input wire clk,
     input wire reset,
+
+    // names the bank in traces and assertion messages only
+    input wire [`UP(`CS_BANK_SEL_BITS)-1:0] bank_id,
 
 `ifdef PERF_ENABLE
     output wire perf_read_miss,
@@ -1010,7 +1012,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .data_in  (fbuf_addr_r),
         .data_out (fill_addr_std)
     );
-    `RUNTIME_ASSERT (~(do_fill_std && ~stD.req.is_passthru_fill && ~loop_std) || (stD.req.addr == fill_addr_std), ("%t: %s fill sector misaligned with its array write: addr=0x%0h, staged=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(stD.req.addr, BANK_ID), `CS_BANK_TO_FULL_ADDR(fill_addr_std, BANK_ID)))
+    `RUNTIME_ASSERT (~(do_fill_std && ~stD.req.is_passthru_fill && ~loop_std) || (stD.req.addr == fill_addr_std), ("%t: %s fill sector misaligned with its array write: addr=0x%0h, staged=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(stD.req.addr, bank_id), `CS_BANK_TO_FULL_ADDR(fill_addr_std, bank_id)))
 `endif
 
     // The fill sector, replicated across the line so each sector's slices see
@@ -1159,7 +1161,6 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 
     VX_cache_mshr #(
         .INSTANCE_ID (`SFORMATF(("%s-mshr", INSTANCE_ID))),
-        .BANK_ID     (BANK_ID),
         .BANK_HASH   (BANK_HASH),
         .SET_HASH    (SET_HASH),
         .CACHE_SIZE  (CACHE_SIZE),
@@ -1176,6 +1177,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     ) cache_mshr (
         .clk                 (clk),
         .reset               (reset),
+        .bank_id             (bank_id),
         .deq_req_uuid        (req_uuid_sel),
         .alc_req_uuid        (req_uuid_st0),
         .fin_req_uuid        (req_uuid_st1),
@@ -1506,7 +1508,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         assign fwd_words  = fwd_word;
     end
 
-    `RUNTIME_ASSERT (~fwd_fire || (replay_addr == fbuf_addr_r), ("%t: %s fill-forward address mismatch: addr=0x%0h, staged=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(replay_addr, BANK_ID), `CS_BANK_TO_FULL_ADDR(fbuf_addr_r, BANK_ID)))
+    `RUNTIME_ASSERT (~fwd_fire || (replay_addr == fbuf_addr_r), ("%t: %s fill-forward address mismatch: addr=0x%0h, staged=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(replay_addr, bank_id), `CS_BANK_TO_FULL_ADDR(fbuf_addr_r, bank_id)))
     `RUNTIME_ASSERT (~(flush_fire && fwd_pending), ("%t: %s flush during fill-forward drain", $time, INSTANCE_ID))
 
     // The ports a response goes to, decoded as it enters the queue so that
@@ -1588,7 +1590,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire refetch_loop_stc = refetch_root_stc && evict_sec_full_stc[sector_idx_stc] && ~lazyq_alm_full;
     // the mask of the request's sector, as of every older store
     wire [SECTOR_SIZE-1:0] sector_byteen_stc = evict_byteen_stc[sector_idx_stc * SECTOR_SIZE +: SECTOR_SIZE];
-    `RUNTIME_ASSERT (~refetch_root_stc || (evict_sec_full_stc[sector_idx_stc] == (& sector_byteen_stc)), ("%t: %s sector-full flag disagrees with the dirty-byte mask: addr=0x%0h, full=%b, mask=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(addr_stc, BANK_ID), evict_sec_full_stc[sector_idx_stc], sector_byteen_stc))
+    `RUNTIME_ASSERT (~refetch_root_stc || (evict_sec_full_stc[sector_idx_stc] == (& sector_byteen_stc)), ("%t: %s sector-full flag disagrees with the dirty-byte mask: addr=0x%0h, full=%b, mask=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(addr_stc, bank_id), evict_sec_full_stc[sector_idx_stc], sector_byteen_stc))
     wire do_fill_or_flush_stc = stC.req.valid && is_fill_or_flush_stc;
     // a sector refill keeps the resident line (no eviction), so never writes back.
     wire do_writeback_stc = do_fill_or_flush_stc && stC.lk.is_dirty && ~stC.lk.is_refill && ~refetch_first_stc;
@@ -1681,14 +1683,14 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
                     .data_in  (evict_valid_st0),
                     .data_out (evict_valid_stc)
                 );
-                `RUNTIME_ASSERT (~(check_evict_bytes && evict_valid_stc) || (stC.lk.is_dirty == has_dirty_bytes), ("missmatch dirty bytes: dirty_line=%b, dirty_bytes=%b, addr=0x%0h", stC.lk.is_dirty, has_dirty_bytes, `CS_BANK_TO_FULL_ADDR(addr_stc, BANK_ID)))
+                `RUNTIME_ASSERT (~(check_evict_bytes && evict_valid_stc) || (stC.lk.is_dirty == has_dirty_bytes), ("missmatch dirty bytes: dirty_line=%b, dirty_bytes=%b, addr=0x%0h", stC.lk.is_dirty, has_dirty_bytes, `CS_BANK_TO_FULL_ADDR(addr_stc, bank_id)))
             `endif
                 // per-sector: a dirty sector must carry dirty bytes, or its writeback beat is dropped.
                 wire [SEC-1:0] sec_has_dirty_bytes;
                 for (genvar s = 0; s < SEC; ++s) begin : g_sec_has_dirty_bytes
                     assign sec_has_dirty_bytes[s] = (| evict_byteen_stc[s*SECTOR_SIZE +: SECTOR_SIZE]);
                 end
-                `RUNTIME_ASSERT (~check_evict_bytes || ((stC.lk.evict_dirty_mask & ~sec_has_dirty_bytes) == '0), ("dirty sector without dirty bytes: dirty_mask=%b, dirty_bytes=%b, addr=0x%0h", stC.lk.evict_dirty_mask, sec_has_dirty_bytes, `CS_BANK_TO_FULL_ADDR(addr_stc, BANK_ID)))
+                `RUNTIME_ASSERT (~check_evict_bytes || ((stC.lk.evict_dirty_mask & ~sec_has_dirty_bytes) == '0), ("dirty sector without dirty bytes: dirty_mask=%b, dirty_bytes=%b, addr=0x%0h", stC.lk.evict_dirty_mask, sec_has_dirty_bytes, `CS_BANK_TO_FULL_ADDR(addr_stc, bank_id)))
             end
             // fill request on a read/write miss (one sector); multi-beat writeback
             // on a dirty eviction. The two are mutually exclusive (a writeback is a
@@ -2095,13 +2097,13 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         assign refetch_inflight = refetch_inflight_r;
         // A memory refetch keeps its sector staged until its stC merge.
         `RUNTIME_ASSERT (~(stC.req.valid && stC.req.is_fill && refetch_stc && ~lz_stc.is_loop) || refetch_inflight_r,
-            ("%t: %s memory refetch reached its merge unstaged: addr=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(addr_stc, BANK_ID)))
+            ("%t: %s memory refetch reached its merge unstaged: addr=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(addr_stc, bank_id)))
 
         `RUNTIME_ASSERT (~((lazy_alloc_stc || refetch_loop_stc) && ~pipe_stall && lazyq_full && ~lazy_fire),
             ("%t: %s lazy queue overflow", $time, INSTANCE_ID))
         // A looped-back refetch carries no data: its merge must find every byte written.
         `RUNTIME_ASSERT (~(do_merge_stc && lz_stc.is_loop) || (& sector_byteen_stc),
-            ("%t: %s looped-back refetch of an incompletely written sector: addr=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(addr_stc, BANK_ID)))
+            ("%t: %s looped-back refetch of an incompletely written sector: addr=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(addr_stc, bank_id)))
         `RUNTIME_ASSERT (~(park_fire && fwd_fire), ("%t: %s park and forward in one cycle", $time, INSTANCE_ID))
         `RUNTIME_ASSERT (~replay_valid || (mshr_dequeue_reads == (~replay_rw || replay_amo.amo_valid)),
             ("%t: %s chain head read flag disagrees with its payload", $time, INSTANCE_ID))
@@ -2111,7 +2113,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `RUNTIME_ASSERT (~(st0.req.valid && park_st0 && (| tag_matches_st0) && ~partial_miss_st0), ("%t: %s parked replay hit", $time, INSTANCE_ID))
         // Only a refetch can find its sector resident.
         `RUNTIME_ASSERT (~(do_fill_st0 && ~refetch_first_st0 && ~st0.req.is_passthru_fill && fill_resident_st0),
-            ("%t: %s fill into a resident sector: addr=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(st0.req.addr, BANK_ID)))
+            ("%t: %s fill into a resident sector: addr=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(st0.req.addr, bank_id)))
     end else begin : g_no_lazyq
         assign lazyq_id       = '0;
         assign lazyq_empty    = 1'b1;
@@ -2140,13 +2142,13 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire input_stall = (replay_valid || mem_rsp_valid || core_req_valid || flush_valid)
                    && ~(replay_fire || mem_rsp_fire || core_req_fire || flush_fire);
 
-    wire [`VX_CFG_XLEN-1:0] mem_rsp_full_addr = `CS_BANK_TO_FULL_ADDR(mem_rsp_addr, BANK_ID);
-    wire [`VX_CFG_XLEN-1:0] replay_full_addr = `CS_BANK_TO_FULL_ADDR(replay_addr, BANK_ID);
-    wire [`VX_CFG_XLEN-1:0] core_req_full_addr = `CS_BANK_TO_FULL_ADDR(core_req_addr, BANK_ID);
-    wire [`VX_CFG_XLEN-1:0] full_addr_st0 = `CS_BANK_TO_FULL_ADDR(st0.req.addr, BANK_ID);
-    wire [`VX_CFG_XLEN-1:0] full_addr_st1 = `CS_BANK_TO_FULL_ADDR(st1.req.addr, BANK_ID);
+    wire [`VX_CFG_XLEN-1:0] mem_rsp_full_addr = `CS_BANK_TO_FULL_ADDR(mem_rsp_addr, bank_id);
+    wire [`VX_CFG_XLEN-1:0] replay_full_addr = `CS_BANK_TO_FULL_ADDR(replay_addr, bank_id);
+    wire [`VX_CFG_XLEN-1:0] core_req_full_addr = `CS_BANK_TO_FULL_ADDR(core_req_addr, bank_id);
+    wire [`VX_CFG_XLEN-1:0] full_addr_st0 = `CS_BANK_TO_FULL_ADDR(st0.req.addr, bank_id);
+    wire [`VX_CFG_XLEN-1:0] full_addr_st1 = `CS_BANK_TO_FULL_ADDR(st1.req.addr, bank_id);
     wire [`CS_LINE_ADDR_WIDTH-1:0] mreq_queue_line = mreq_queue_addr[`CS_LINE_SECTOR_ADDR_WIDTH-1 -: `CS_LINE_ADDR_WIDTH];
-    wire [`VX_CFG_XLEN-1:0] mreq_queue_full_addr = `CS_BANK_TO_FULL_ADDR(mreq_queue_line, BANK_ID)
+    wire [`VX_CFG_XLEN-1:0] mreq_queue_full_addr = `CS_BANK_TO_FULL_ADDR(mreq_queue_line, bank_id)
         | ((`VX_CFG_XLEN'(mreq_queue_addr) & `VX_CFG_XLEN'((1 << `CS_SECTOR_SEL_BITS) - 1)) << `CLOG2(SECTOR_SIZE));
 
     always @(posedge clk) begin
