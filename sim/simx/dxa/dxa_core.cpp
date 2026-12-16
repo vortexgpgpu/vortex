@@ -110,10 +110,12 @@ static_assert(kXferCtxs == 1 || kXferCtxs == 2 || kXferCtxs == 4, "DXA_CONTEXTS 
 // copies' lines take one of kTlTable entries, tagged {context, entry}.
 constexpr bool kTagless = (VX_CFG_DXA_TAGLESS != 0);
 constexpr uint32_t kTlIdxBits = 8; // an 8-bit line index: a dense copy wraps it every 256 lines
-constexpr uint32_t kTlTable = 4;   // table entries for the lines of copies that are not dense
+constexpr uint32_t kTlTable = VX_CFG_DXA_TL_TABLE; // table entries for the lines of copies that are not dense
 constexpr uint32_t kTlOobQ = 2;    // queued out-of-bounds dense lines
 constexpr uint32_t kTlLineBits = VX_CFG_LMEM_LOG_SIZE - __builtin_ctz(VX_CFG_L1_LINE_SIZE);
 static_assert(VX_CFG_DXA_TAGLESS == 0 || VX_CFG_DXA_TAGLESS == 1, "DXA_TAGLESS is 0 or 1");
+static_assert(kTlTable >= 2 && kTlTable <= (1u << kTlIdxBits) && (kTlTable & (kTlTable - 1)) == 0,
+              "DXA_TL_TABLE must be a power of two from 2 to 256");
 // the lines in flight (a slot each); without TAGLESS the read table's entries
 constexpr uint32_t kSlots = VX_CFG_DXA_MAX_INFLIGHT;
 

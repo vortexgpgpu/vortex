@@ -781,8 +781,11 @@ VX_CFG_DXA_MCAST_XSM = 0
 VX_CFG_DXA_MAX_INFLIGHT = 8
 # DXA: 1 = a line read of a dense row-major copy (64-byte aligned rows and LMEM base, whole lines) is tagged {context,
 # line index} and its LMEM destination is recomputed on return from the context's base, so no per-line read table holds
-# it and MAX_INFLIGHT is a counter of the lines in flight; other copies use a 4-entry table.
+# it and MAX_INFLIGHT is a counter of the lines in flight; other copies use a DXA_TL_TABLE-entry table.
 VX_CFG_DXA_TAGLESS = 0
+# DXA, TAGLESS: read-table entries per worker, a power of two from 2 to 256: the line reads in flight of a copy that is
+# not dense (a K-major, flat or block-major destination, or a base, row length or step that is not whole 64-byte lines).
+VX_CFG_DXA_TL_TABLE = 4
 # DXA: 64-byte channels per worker, 1 or 2. With 2 (needs TAGLESS, DXA_CONTEXTS > 1, L1_MEM_PORTS >= 2 and a 128-byte LMEM row of two 64-byte lines) a dense line
 # and its 128-byte LMEM row's other half issue in one cycle, back to back on one channel's port, the rows alternating
 # between the channels; channel 1 shares socket memory port 1 behind the dcache bank on it (the dcache first); under VM

@@ -28,7 +28,7 @@ package VX_dxa_pkg;
     // (1 << `VX_CFG_LMEM_LOG_SIZE)-byte local memory.
     localparam DXA_SMEM_ADDR_W = `VX_CFG_LMEM_LOG_SIZE;
     // DXA_TAGLESS: table entries for the lines of copies that are not dense.
-    localparam DXA_TL_TABLE = 4;
+    localparam DXA_TL_TABLE = `VX_CFG_DXA_TL_TABLE;
 
     localparam DXA_DESC_SLOT_BITS = `CLOG2(`VX_DCR_DXA_DESC_COUNT);
     localparam DXA_DESC_SLOT_W    = `UP(DXA_DESC_SLOT_BITS);

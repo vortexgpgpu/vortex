@@ -139,6 +139,7 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     `STATIC_ASSERT(GMEM_TAG_VALUEW >= BUS_TAG_W, ("gmem tag too narrow for slot encoding (TAGLESS: {context, line index})"))
     `STATIC_ASSERT(~TAGLESS || (DXA_TL_IDX_W >= TAG_W), ("TAGLESS line index narrower than a table entry"))
+    `STATIC_ASSERT(~TAGLESS || ((NUM_TAGS >= 2) && `IS_POW2(NUM_TAGS)), ("DXA_TL_TABLE must be a power of two of at least 2"))
     `STATIC_ASSERT((LANES == 1) || (LANES == 2), ("invalid parameter"))
     `STATIC_ASSERT((LANES == 1) || (TAGLESS && (CTXS > 1)), ("two channels need TAGLESS and two contexts"))
 
