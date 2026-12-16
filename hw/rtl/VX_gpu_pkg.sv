@@ -2628,8 +2628,10 @@ package VX_gpu_pkg;
 
     // Sector = mem transaction granule (= line when 1 sector/line)
     localparam L2_SECTOR_SIZE       = `VX_CFG_L2_SECTOR_SIZE;
-    // A bank serves one word per clock, and a word never spans two sectors.
-    `PACKAGE_ASSERT((`VX_CFG_L1_SECTOR_SIZE <= L2_WORD_SIZE) && (L2_WORD_SIZE <= L2_SECTOR_SIZE))
+    // A bank serves one word per clock, a word never spans two sectors, and
+    // every transfer fits the memory block that carries its data.
+    `PACKAGE_ASSERT((`VX_CFG_L1_SECTOR_SIZE <= L2_WORD_SIZE) && (L2_WORD_SIZE <= L2_SECTOR_SIZE)
+                 && (L2_SECTOR_SIZE <= `VX_CFG_MEM_BLOCK_SIZE) && (`VX_CFG_L3_SECTOR_SIZE <= `VX_CFG_MEM_BLOCK_SIZE))
 
     // Input request size — sockets (TEX/RTU/DXA traffic rides the socket ports)
     localparam L2_SOCKET_REQS       = NUM_SOCKETS * L1_MEM_PORTS;
