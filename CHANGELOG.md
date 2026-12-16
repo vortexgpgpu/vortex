@@ -63,7 +63,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   SM: −18.6%, 97–106% of the two-port gain (2026-12-15). See [LSU doc](docs/designs/lsu_pipeline_design.md#52-local-path).
 - **DXA compact copies, arrive.expect_tx in one op (`VX_CFG_DXA_COMPACT`, `VX_CFG_BAR_ARRIVE_TX`, on in the h100 profile).** 2D
   copy from one lane's registers, forms 3/4 also expect_tx/arrive; `vx_barrier_arrive_expect_tx`. *Why:* NVIDIA's stage in 3
-  instructions, −287 instrs, −0.5% (SimX h100 pp, 1 SM, 2026-12-15). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
+  instructions. SimX h100 pp, 1 SM, fill path on as shipped (2026-12-16): forms 3+4 −0.5% (83,352 → 82,921 cycles);
+  form 3 alone +1.0% (84,211). Without the fill path (2026-12-15): form 3 −0.5%, −287 instrs.
+  See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
 - **DXA multicast to the cores of the issuer's socket (`VX_CFG_DXA_MCAST_XSM`, off by default).** Rank r of a rank-q issuer is
   socket core issuer + r - q, at the issuer's LMEM offset and barrier. *Why:* SimX h100 2x1 cluster (2026-12-07): -6% to -15% in 3
   of 4 cells where L2 banks bind, +16% to +28% otherwise, so off. See [DXA doc](docs/designs/dxa_async_copy_multicast.md).

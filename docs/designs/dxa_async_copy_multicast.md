@@ -503,10 +503,11 @@ fill buffers and sub-banks.
 | `VX_CFG_EXT_DXA_ENABLE` | off | on | builds the DXA |
 | `VX_CFG_NUM_DXA_CORES` | `max(1, NUM_CORES / 8)` | 1 | workers per engine |
 | `VX_CFG_DXA_QUEUE_SIZE` | 16 | 16 | engine request queue |
-| `VX_CFG_DXA_IDLE_FIRST` | 0 | 1 | dispatch to an idle worker first |
+| `VX_CFG_DXA_IDLE_FIRST` | 0 | 0 | dispatch to an idle worker first (inert with one worker per engine) |
 | `VX_CFG_DXA_CONTEXTS` | 1 | 4 | copies in flight per worker (1, 2 or 4) |
 | `VX_CFG_DXA_MAX_INFLIGHT` | 8 | 512 | lines in flight per worker (table entries without `TAGLESS`) |
 | `VX_CFG_DXA_TAGLESS` | 0 | 1 | tagless reads for dense copies |
+| `VX_CFG_DXA_TL_TABLE` | 4 | 32 | read-table entries for the lines of copies that are not dense (`TAGLESS`) |
 | `VX_CFG_DXA_ISSUE_WIDTH` | 1 | 2 | channels per worker |
 | `VX_CFG_DXA_COMPACT` | 0 | 1 | copy forms 2–4 |
 | `VX_CFG_BAR_ARRIVE_TX` | 0 | 1 | one-instruction arrive.expect_tx |
