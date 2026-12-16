@@ -32,8 +32,11 @@
 // preserves the pre-packer guarantee that a warp's quads address distinct pixels
 // (what the OM unit's same-pixel RMW ordering relies on).
 //
-// Drain: the raster bus is a pure stream with no end-of-frame token, so a partial
-// buffer flushes on an input-idle timeout; `busy` stays asserted while any quad is
+// Drain: a partial buffer flushes only when the engine upstream reports, on
+// `in_drained`, that the draw has no more input. The waves a draw launches then
+// depend on its quad order alone, never on timing. Holding a partial buffer never
+// stalls the input, which waits only on memory, so the input that completes the
+// buffer, or the drain, always arrives. `busy` stays asserted while any quad is
 // buffered so the frame cannot be observed complete before the tail warp launches.
 
 `include "VX_raster_define.vh"
@@ -47,6 +50,8 @@ module VX_raster_packer import VX_gpu_pkg::*, VX_raster_pkg::*; #(
 
     // sparse covered-quad waves in (from the raster slices)
     VX_raster_bus_if.slave  in_bus_if,
+    // high when the engine upstream holds no more input for this draw
+    input wire              in_drained,
     // packed covered-quad waves out (to the launch builder)
     VX_raster_bus_if.master out_bus_if,
     // owner core of the packed wave (the launch's placement hint)
@@ -65,8 +70,6 @@ module VX_raster_packer import VX_gpu_pkg::*, VX_raster_pkg::*; #(
 
     localparam CNT_W  = `CLOG2(NUM_QUADS + 1);          // 0..NUM_QUADS
     localparam QI_W   = `CLOG2(NUM_LANES);              // scan index into the input wave
-    localparam IDLE_FLUSH_CYCLES = 32;                  // tail-flush latency
-    localparam IDLE_W = `CLOG2(IDLE_FLUSH_CYCLES + 1);
 
     `STATIC_ASSERT((NUM_LANES % FRAG_QUAD_LANES) == 0, ("invalid parameter: NUM_LANES=%0d must be a multiple of the quad size", NUM_LANES))
 
@@ -77,7 +80,6 @@ module VX_raster_packer import VX_gpu_pkg::*, VX_raster_pkg::*; #(
     reg                            wave_valid_r;        // holding an input wave
     reg [QI_W-1:0]                 qi_r;                // scan index into wave_r
     reg                            flush_r;             // emitting the buffer
-    reg [IDLE_W-1:0]               idle_r;              // input-idle counter
 
     // current quad under the scan cursor
     wire [$bits(raster_stamp_t)-1:0] cur_raw = wave_r[qi_r];
@@ -142,9 +144,8 @@ module VX_raster_packer import VX_gpu_pkg::*, VX_raster_pkg::*; #(
     assign in_bus_if.req_ready = ~wave_valid_r && ~flush_r && ~owner_mismatch;
     wire in_fire = in_bus_if.req_valid && in_bus_if.req_ready;
 
-    // idle-timeout flush of a partial buffer at frame drain
-    wire idle_timeout = ~wave_valid_r && ~flush_r && (count_r != '0)
-                     && (idle_r == IDLE_W'(IDLE_FLUSH_CYCLES));
+    // the tail flush of a partial buffer once the draw has no more input
+    wire drain_flush = in_drained && ~wave_valid_r && ~flush_r && (count_r != '0);
 
     always @(posedge clk) begin
         if (reset) begin
@@ -152,7 +153,6 @@ module VX_raster_packer import VX_gpu_pkg::*, VX_raster_pkg::*; #(
             wave_valid_r <= 1'b0;
             qi_r         <= '0;
             flush_r      <= 1'b0;
-            idle_r       <= '0;
             buf_owner_r  <= '0;
         end else begin
             // ── accept input ──────────────────────────────────────────────
@@ -184,20 +184,13 @@ module VX_raster_packer import VX_gpu_pkg::*, VX_raster_pkg::*; #(
             end
 
             // ── raise a flush ─────────────────────────────────────────────
-            if (~flush_r && (need_flush_first || fills_last || idle_timeout || owner_flush)) begin
+            if (~flush_r && (need_flush_first || fills_last || drain_flush || owner_flush)) begin
                 flush_r <= 1'b1;
             end
             // ── retire a flush ────────────────────────────────────────────
             if (flush_r && out_fire) begin
                 flush_r <= 1'b0;
                 count_r <= '0;
-            end
-
-            // ── idle counter (drain detection) ────────────────────────────
-            if (in_fire || do_append || flush_r || wave_valid_r) begin
-                idle_r <= '0;
-            end else if (count_r != '0 && idle_r != IDLE_W'(IDLE_FLUSH_CYCLES)) begin
-                idle_r <= idle_r + IDLE_W'(1);
             end
         end
     end

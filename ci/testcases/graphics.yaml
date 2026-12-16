@@ -2767,6 +2767,17 @@ tests:
   args: -S
   flags: --perf=1
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+# Fragment-wave packing does not depend on timing: one FP divide and square-root
+# element per 8 lanes shifts the shaders against the rasterizer, and the waves,
+# so the retired instructions, must still match exactly.
+- id: model_parity-draw3d-nt16-fdiv8
+  check: model_parity
+  via: blackbox
+  app: gfx_draw3d
+  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_FDIV_PE_RATIO=8 -DVX_CFG_FSQRT_PE_RATIO=8
+  shape:
+    threads: 16
 # Full pipeline (TEX+RASTER+OM) on box.cgltrace: catches cross-FF-unit
 # interactions the per-unit cases miss.
 - id: perf_gate-draw3d

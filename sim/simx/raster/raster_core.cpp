@@ -49,9 +49,6 @@ static_assert(VX_CFG_NUM_THREADS >= VX_FRAG_QUAD_LANES && (VX_CFG_NUM_THREADS % 
               "a pixel quad occupies four adjacent lanes, so a warp must hold whole quads");
 constexpr uint32_t kPackQuads = VX_CFG_NUM_THREADS / VX_FRAG_QUAD_LANES;
 
-// A partial pack flushes after this many cycles without input.
-constexpr uint32_t kIdleFlushCycles = 32;
-
 constexpr uint32_t kNumSlices = VX_CFG_RASTER_NUM_SLICES;
 
 // The producer reads 32-bit words through the rcache: a bin header
@@ -1939,8 +1936,9 @@ private:
   // appends each covered one to the pack. A batch's quads come from one block,
   // so from one owner core. A pack flushes when it is full, before a quad whose
   // pixel it already holds (same-pixel fragments stay in ordered warps), before
-  // a batch of another owner core (bin -> core affinity), and after
-  // kIdleFlushCycles without input. A flush stops the scan until the launch
+  // a batch of another owner core (bin -> core affinity), and once the producer
+  // is idle, the draw having no more quads. So the waves depend on the quad
+  // order alone, never on timing. A flush stops the scan until the launch
   // builder takes the pack.
   void pack_quads(bool launch_free) {
     if (flush_pending_) {
@@ -1956,7 +1954,7 @@ private:
     }
     if (!pk_wave_valid_) {
       if (!out_buf_.valid(cycle_)) {
-        if (pack_count_ != 0 && ++idle_cnt_ >= kIdleFlushCycles) {
+        if (pack_count_ != 0 && producer_idle()) {
           flush_pending_ = true;
         }
         return;
@@ -1974,14 +1972,12 @@ private:
       pk_wave_ = batch.stamps;
       pk_wave_valid_ = true;
       pk_qi_ = 0;
-      idle_cnt_ = 0;
       out_buf_.pop();
       return;
     }
     if (out_buf_.valid(cycle_)) {
       ++perf_stats_.stall_cycles;
     }
-    idle_cnt_ = 0;
     const RasterStamp &s = pk_wave_.at(pk_qi_);
     if ((s.pos_mask & 0xfu) != 0) {
       bool collide = false;
@@ -2068,7 +2064,6 @@ private:
     pack_count_ = 0;
     pack_owner_ = 0;
     flush_pending_ = false;
-    idle_cnt_ = 0;
     launch_valid_ = false;
     payload_beat_ = false;
   }
@@ -2185,7 +2180,6 @@ private:
   uint32_t pack_count_ = 0;
   uint32_t pack_owner_ = 0;
   bool flush_pending_ = false;
-  uint32_t idle_cnt_ = 0;
   bool launch_valid_ = false;
   bool payload_beat_ = false;
   uint32_t launch_owner_ = 0;
