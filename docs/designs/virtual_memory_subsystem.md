@@ -373,8 +373,8 @@ between the tcache's and rtcache's miss ports and the DXA's gmem port on one
 side and the socket arbiter's `TCACHE_MEM_ARB_IDX` / `RTCACHE_MEM_ARB_IDX` /
 `DXA_MEM_ARB_IDX` inputs on the other, one lane per port (`UMMU_TCACHE_IDX`,
 `UMMU_RTCACHE_IDX`, `UMMU_DXA_IDX` in
-[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)), each lane an L1 line wide with
-the socket arbiter's tag. It is the same module as the dMMU, with five
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)), each lane one L2 word
+(`VX_CFG_L2_WORD_SIZE`) wide with the socket arbiter's tag. It is the same module as the dMMU, with five
 differences:
 
 - **Its own TLB**, `VX_CFG_UTLB_SIZE` (8) entries, so texture, BVH and tensor streams
@@ -580,7 +580,10 @@ parked requester is killed rather than stranded, and the same cycle
 `fault_if` pulses once with `{va = vpn << 12, access, amo}` as recorded at
 dispatch. Permissions are never judged here (§2.3). PTE fetches are ordinary
 cached line reads (`rw = 0`, byte-enable all ones, `attr = 0`), `DATA_SIZE`
-= the L1 line, one per level; the walker selects its PTE word from the line.
+= the word of the cache the walker reads, one read per level: the L2 word
+(`VX_CFG_L2_WORD_SIZE`) when it is a client of a single cluster's
+last-level L2 (`PTW_ON_L2`), else the L2 sector. The walker selects its PTE
+from the word.
 
 ### 6.3 Ports
 

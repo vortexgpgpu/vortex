@@ -224,7 +224,8 @@ can be tuned independently:
 L2 and L3 are sectored: the line is doubled (`2 × MEM_BLOCK`) to halve the tag
 count while the sector stays at `MEM_BLOCK`, the memory-bus transaction size. The
 icache and dcache take the line `L1_LINE_SIZE` and the sector `L1_SECTOR_SIZE`,
-which defaults to the line (unsectored). The geometry chains
+which defaults to the line, at most one memory block
+(`min(L1_LINE_SIZE, MEM_BLOCK)`): unsectored at the default 64 B line. The geometry chains
 `L1_SECTOR <= L2_WORD <= L2_SECTOR <= MEM_BLOCK`: a bank serves one word per
 clock and a word never spans two sectors. An L1 sector narrower than the L2 word
 rides its slot of the word on the socket bus (`VX_mem_bus_widen`): one request

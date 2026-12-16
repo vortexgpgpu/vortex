@@ -74,8 +74,8 @@
   <rect x="756" y="80" width="240" height="24" rx="4" class="hdr"/>
   <text x="768" y="97" class="th">Which levels are sectored</text>
 
-  <text x="772" y="128" class="ts">L2 and L3 double the line to halve the tag count, while the sector stays at the</text>
-  <text x="772" y="144" class="ts">memory-bus transaction size. The L1s keep LINE = SECTOR = MEM_BLOCK.</text>
+  <text x="772" y="128" class="ts">L2 and L3 double the line to halve the tag count, while the sector stays at the memory-bus</text>
+  <text x="772" y="144" class="ts">transaction size. The geometry chains L1_SECTOR &#8804; L2_WORD &#8804; L2_SECTOR &#8804; MEM_BLOCK.</text>
 
   <rect x="772" y="162" width="644" height="26" rx="3" class="hdr"/>
   <text x="784"  y="180" class="cm">level</text>
@@ -85,13 +85,13 @@
   <rect x="772" y="188" width="644" height="24" rx="0" class="tag"/>
   <text x="784"  y="205" class="cm">icache</text>
   <text x="880"  y="205" class="cm">L1_LINE_SIZE</text>
-  <text x="1050" y="205" class="cm">= LINE</text>
-  <text x="1188" y="205" class="cm">1  (unsectored)</text>
+  <text x="1050" y="205" class="cm">L1_SECTOR_SIZE</text>
+  <text x="1188" y="205" class="cm">LINE/SECTOR (1 by default)</text>
   <rect x="772" y="212" width="644" height="24" rx="0" class="tag"/>
   <text x="784"  y="229" class="cm">dcache</text>
   <text x="880"  y="229" class="cm">L1_LINE_SIZE</text>
-  <text x="1050" y="229" class="cm">= LINE</text>
-  <text x="1188" y="229" class="cm">1  (unsectored)</text>
+  <text x="1050" y="229" class="cm">L1_SECTOR_SIZE</text>
+  <text x="1188" y="229" class="cm">LINE/SECTOR (1 by default)</text>
   <rect x="772" y="236" width="644" height="24" rx="0" class="sec2"/>
   <text x="784"  y="253" class="cm">L2</text>
   <text x="880"  y="253" class="cm">2 x MEM_BLOCK</text>
@@ -102,13 +102,15 @@
   <text x="880"  y="277" class="cm">2 x MEM_BLOCK</text>
   <text x="1050" y="277" class="cm">MEM_BLOCK</text>
   <text x="1188" y="277" class="cm">2  (sectored)</text>
+  <rect x="772" y="284" width="644" height="24" rx="0" class="wrd"/>
+  <text x="784"  y="301" class="cm">L2 word</text>
+  <text x="880"  y="301" class="cm">L2_WORD_SIZE = min(L1_LINE_SIZE, MEM_BLOCK): socket bus, L2 bank word/clock</text>
 
-  <text x="772" y="306" class="tt">The 2x line only applies when the level is ENABLED. A disabled L2/L3 is a passthrough,</text>
-  <text x="772" y="320" class="tt">so its LINE/SECTOR expressions collapse to the upstream granule (both 64 B at stock</text>
-  <text x="772" y="334" class="tt">defaults, where L2 and L3 are off).</text>
+  <text x="772" y="326" class="tt">The 2x line only applies when the level is ENABLED. A disabled L2/L3 is a passthrough, so its LINE/SECTOR</text>
+  <text x="772" y="340" class="tt">expressions collapse to the upstream granule (both 64 B at stock defaults, where L2 and L3 are off).</text>
 
-  <text x="772" y="360" class="ts">A sectored miss fetches only the missing sector; the line's other sectors fill</text>
-  <text x="772" y="374" class="ts">on demand — half the fill bandwidth for strided access.</text>
+  <text x="772" y="358" class="ts">A sectored miss fetches only the missing sector; the line's other sectors fill</text>
+  <text x="772" y="372" class="ts">on demand — half the fill bandwidth for strided access.</text>
 
   <!-- ===== address decode ===== -->
   <rect x="30" y="408" width="1402" height="266" rx="8" class="box"/>
@@ -163,6 +165,6 @@
   <text x="762" y="788" class="cm">CS_MEM_SECTOR_ADDR_WIDTH  = MEM_ADDR_WIDTH - clog2(SECTOR_SIZE)</text>
   <text x="762" y="808" class="cm">CS_LINE_SECTOR_ADDR_WIDTH = CS_MEM_SECTOR_ADDR_WIDTH - clog2(NUM_BANKS)</text>
   <text x="762" y="836" class="tt">With one sector per line these collapse back to the line-granular widths, which is</text>
-  <text x="762" y="850" class="tt">why the unsectored L1 path costs nothing. VX_cache re-inserts the bank id above</text>
+  <text x="762" y="850" class="tt">why an unsectored L1 path costs nothing. VX_cache re-inserts the bank id above</text>
   <text x="762" y="864" class="tt">the sector when it drives the memory bus.</text>
 </svg>
