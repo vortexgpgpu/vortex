@@ -23,7 +23,7 @@
   },
   "core:sgemm-mc-nt16:rtlsim": {
     "32": {
-      "cycles": 440396,
+      "cycles": 407860,
       "instrs": 621632
     },
     "app": "sgemm",
@@ -34,7 +34,7 @@
   },
   "core:sgemm-mc-nt4:rtlsim": {
     "32": {
-      "cycles": 1596582,
+      "cycles": 1476341,
       "instrs": 2486336
     },
     "app": "sgemm",

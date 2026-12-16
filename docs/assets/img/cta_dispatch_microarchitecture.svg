@@ -97,8 +97,8 @@
   <rect x="518" y="232" width="440" height="76" rx="6" class="box"/>
   <text x="530" y="252" class="th">Free-warp selection</text>
   <text x="530" y="272" class="cm">VX_priority_encoder(~(active_warps | dispatched_warps))</text>
-  <text x="530" y="290" class="ts">dispatched_warps is cleared at accept, so a warp already handed to this</text>
-  <text x="530" y="304" class="ts">CTA is not offered twice before the scheduler marks it active.</text>
+  <text x="530" y="290" class="ts">dispatched_warps holds a picked warp until it shows active, so it is not</text>
+  <text x="530" y="304" class="ts">offered twice; a CTA reuses the slots its own exited warps free.</text>
 
   <path d="M 738 308 L 738 336" class="req"/>
 
