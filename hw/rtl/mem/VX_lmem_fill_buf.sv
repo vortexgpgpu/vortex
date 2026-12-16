@@ -163,9 +163,12 @@ module VX_lmem_fill_buf #(
 
         // forwarding: per byte, the youngest entry holding it
         wire fwd_take = acc_valid[j] && acc_rd[j];
-        wire [DEPTH-1:0] same; // e holds the word read
+        // e's row is the one read: the read's row compare (late) gates each
+        // byte's pending term (registers only), so a byte's terms take the
+        // compare as one input
+        wire [DEPTH-1:0] row_eq;
         for (genvar e = 0; e < DEPTH; ++e) begin : g_same
-            assign same[e] = pend[e][j] && (row_r[e] == acc_row[j]);
+            assign row_eq[e] = (row_r[e] == acc_row[j]);
         end
         wire [WORD_WIDTH-1:0] fdata_m;
         wire [WORD_SIZE-1:0]  fbe_m;
@@ -173,7 +176,8 @@ module VX_lmem_fill_buf #(
             wire [DEPTH-1:0] has;  // e holds byte b of the word read
             wire [DEPTH-1:0] pick; // and no younger entry does
             for (genvar e = 0; e < DEPTH; ++e) begin : g_has
-                assign has[e] = same[e] && be_r[e][j][b];
+                wire pb = pend[e][j] && be_r[e][j][b]; // registers only
+                assign has[e] = row_eq[e] && pb;
             end
             // from registers only: e holds byte b and no younger entry of
             // its row does, so the read's row compare only gates it
@@ -182,7 +186,7 @@ module VX_lmem_fill_buf #(
                 for (genvar k = 0; k < DEPTH; ++k) begin : g_younger
                     assign ymask[k] = older_r[k][e] && same_row[e][k] && pend[k][j] && be_r[k][j][b];
                 end
-                assign pick[e] = same[e] && be_r[e][j][b] && ~(| ymask);
+                assign pick[e] = has[e] && ~(| ymask);
             end
             reg [7:0] byte_m;
             always @(*) begin
