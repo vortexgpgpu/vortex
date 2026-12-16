@@ -27,7 +27,7 @@
   </style>
 
   <rect x="0" y="0" width="1240" height="520" fill="#ffffff"/>
-  <text x="24" y="34" class="tb" font-size="20">TFU — VX_tfu_unit inside the SFU, and the 7-stage VX_tfu_pe</text>
+  <text x="24" y="34" class="tb" font-size="20">TFU — VX_tfu_unit inside the SFU, and the 9-stage VX_tfu_pe</text>
 
   <rect x="24" y="56" width="250" height="110" rx="6" class="core"/>
   <text x="36" y="80" class="tb">SFU (VX_sfu_block)</text>
@@ -51,42 +51,43 @@
   <line x1="274" y1="111" x2="306" y2="111" class="flow"/>
 
   <rect x="24" y="196" width="1192" height="290" class="grp"/>
-  <text x="36" y="218" class="tt">VX_tfu_pe — one per TFU lane, VX_TFU_LATENCY = 7</text>
+  <text x="36" y="218" class="tt">VX_tfu_pe — one per TFU lane, VX_TFU_LATENCY = 9; stage numbers in the headings</text>
 
   <rect x="40" y="232" width="270" height="110" rx="6" class="unit"/>
-  <text x="46" y="256" class="tb">classify and reduce</text>
-  <text x="52" y="278" class="ts">specials; table and 7-bit index;</text>
-  <text x="52" y="294" class="ts">18-bit fraction xl; exponent;</text>
-  <text x="52" y="310" class="ts">ex2/sin: fixed-point x</text>
+  <text x="46" y="256" class="tb">0–1 · classify and reduce</text>
+  <text x="52" y="278" class="ts">0: ex2/sin fixed-point x (one shift)</text>
+  <text x="52" y="294" class="ts">1: specials; table and 7-bit index;</text>
+  <text x="52" y="310" class="ts">18-bit fraction xl; exponent;</text>
+  <text x="52" y="326" class="ts">ex2 negate, sin/cos ±1</text>
 
   <rect x="340" y="232" width="270" height="110" rx="6" class="mem"/>
-  <text x="346" y="256" class="tb">ROM address</text>
+  <text x="346" y="256" class="tb">2 · ROM address</text>
   <text x="352" y="278" class="ts">address base + index; A0, A1, A2</text>
-  <text x="352" y="294" class="ts">ready at multiply (2-cycle read);</text>
-  <text x="352" y="310" class="ts">deferred carries, sin/cos ±1</text>
+  <text x="352" y="294" class="ts">ready at multiply (2-cycle read)</text>
 
   <rect x="640" y="232" width="270" height="110" rx="6" class="unit"/>
-  <text x="646" y="256" class="tb">square</text>
+  <text x="646" y="256" class="tb">3 · square</text>
   <text x="652" y="278" class="ts">xl² &gt;&gt; 18</text>
 
   <rect x="940" y="232" width="260" height="110" rx="6" class="unit"/>
-  <text x="946" y="256" class="tb">multiply</text>
+  <text x="946" y="256" class="tb">4 · multiply</text>
   <text x="952" y="278" class="ts">A1·xl (27×19) and</text>
   <text x="952" y="294" class="ts">A2·xl² (20×19)</text>
 
   <rect x="40" y="362" width="370" height="110" rx="6" class="unit"/>
-  <text x="46" y="386" class="tb">sum</text>
-  <text x="52" y="408" class="ts">P = A0 + (A1·xl &gt;&gt; 18) + (A2·xl² &gt;&gt; 18)</text>
-  <text x="52" y="424" class="ts">lg2: + k·2^30, both signs in parallel</text>
+  <text x="46" y="386" class="tb">5–6 · sum</text>
+  <text x="52" y="408" class="ts">5: P = A0 + (A1·xl &gt;&gt; 18) + (A2·xl² &gt;&gt; 18)</text>
+  <text x="52" y="424" class="ts">6: lg2: + k·2^30, both signs in parallel</text>
 
   <rect x="440" y="362" width="340" height="110" rx="6" class="unit"/>
-  <text x="446" y="386" class="tb">normalize</text>
-  <text x="452" y="408" class="ts">40-bit leading-zero count</text>
+  <text x="446" y="386" class="tb">7 · normalize</text>
+  <text x="452" y="408" class="ts">40-bit leading-zero count;</text>
+  <text x="452" y="424" class="ts">subnormal shift amount</text>
 
   <rect x="810" y="362" width="390" height="110" rx="6" class="unit"/>
-  <text x="816" y="386" class="tb">round and pack</text>
+  <text x="816" y="386" class="tb">8 · round and pack</text>
   <text x="822" y="408" class="ts">round half up on the guard bit;</text>
-  <text x="822" y="424" class="ts">biased exp ≥ 255 → inf, ≤ 0 → signed 0;</text>
+  <text x="822" y="424" class="ts">biased exp ≥ 255 → inf, ≤ 0 → subnormal;</text>
   <text x="822" y="440" class="ts">specials from classify override</text>
 
   <line x1="310" y1="287" x2="336" y2="287" class="flow"/>

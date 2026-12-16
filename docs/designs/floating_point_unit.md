@@ -394,7 +394,7 @@ instructions interleave, so a per-block accumulator would mix warps.
 - **Gain:** the `tfu` `fpga_gate` entry uses 1 BRAM, 3 DSPs and 2,030 LUTs
   at 317.9 MHz against a 300 MHz target
   (`ci/baselines/synthesis/xilinx/tfu.json`, recorded 2026-11-14). An FP32
-  `rcp` takes 7 cycles against 17 for an F32 `fdiv` (§4.12).
+  `rcp` takes 9 cycles against 17 for an F32 `fdiv` (§4.12).
 - **Cost:** approximate results within the §7.8 bounds; no flags, no
   rounding modes.
 
@@ -402,16 +402,16 @@ instructions interleave, so a per-block accumulator would mix warps.
 
 - **Problem:** argument reduction and the polynomial sum would each need a
   subtract, a compare or a negate on the critical path.
-- **Mechanism:** ex2 and sin/cos reduce with a shift of
-  `x_sig << {x_e[7], x_e[4:0]}` and no subtract or compare; the +1 of an ex2
-  negation is deferred as carries to the ROM-address stage (§7.1, §7.2); lg2
-  computes both signs in parallel in the sum (§7.5)
+- **Mechanism:** ex2 and sin/cos share one shift of
+  `x_sig << {x_e[7], x_e[4:0]}`, with no subtract or compare, in a stage of
+  its own (§7.1); lg2 adds `k·2^30` in a stage after the sum and computes
+  both signs in parallel (§7.5)
   ([`VX_tfu_pe.sv`](../../hw/rtl/tfu/VX_tfu_pe.sv)).
-- **Gain:** the 7-stage PE meets the gate at 317.9 MHz FPGA and 1239 MHz
-  (Beacon ASIC) (`ci/baselines/synthesis/{xilinx,beacon_asic}/tfu.json`); not
-  measured as an A/B.
-- **Cost:** the shift covers exponents 96 to 159; outside it the reduced
-  argument is zero. Below 2^−31 that costs sinpi an absolute error under
+- **Gain:** the 9-stage PE reaches 1277.1 MHz on Beacon ASIC
+  (`ci/baselines/synthesis/beacon_asic/tfu.json`); not measured as an A/B.
+- **Cost:** the shift and the lg2 add take a stage each (two of the nine);
+  the shift covers exponents 96 to 159, and outside it the reduced argument
+  is zero. Below 2^−31 that costs sinpi an absolute error under
   π·2^−31 (inside the §7.8 bound); from 2^33 up every sin/cos argument is an
   even integer, and ex2 overflows to a special from exponent 134.
 
@@ -432,8 +432,8 @@ FPU latencies in cycles (`VX_config.toml` `[fpu]`; "F64" = D enabled):
 commit at latency + 1 + (`B` − 1); each core accepts one request per `B`
 cycles (§3.4).
 
-TFU: 7 cycles in the PE; a request occupies the SFU for `NUM_SFU_LANES /
-NUM_TFU_LANES` cycles per active packet.
+TFU: `VX_TFU_LATENCY` = 9 cycles in the PE; a request occupies the SFU for
+`NUM_SFU_LANES / NUM_TFU_LANES` cycles per active packet.
 
 Area and timing gates: the FPU is measured inside the `core` entries of
 [`ci/testcases/fpga_gate.yaml`](../../ci/testcases/fpga_gate.yaml) and
@@ -539,40 +539,44 @@ unboxes the input (unboxed → qNaN `0x7fc00000`) and boxes the result.
 Each [`VX_tfu_pe`](../../hw/rtl/tfu/VX_tfu_pe.sv) evaluates
 `P = A0 + A1·xl + A2·xl²` on a fraction `xl` of the reduced argument, with
 coefficients from [`VX_tfu_rom`](../../hw/rtl/tfu/VX_tfu_rom.sv): 512 × 72
-bits (one RAMB36), Q30 fixed point, A0 32 bits, A1 27, A2 20. `VX_TFU_LATENCY`
-= 7 is asserted against the seven stages below. The functions differ only
-in the classify-and-reduce stage and in their ROM tables:
+bits (one RAMB36), Q30 fixed point, A0 32 bits, A1 27, A2 20.
+`VX_TFU_LATENCY` = 9 (`VX_types.toml`) is asserted against the nine stages
+below, numbered 0 to 8. The functions differ only in classify and reduce
+(stages 0 and 1) and in their ROM tables:
 
-### 7.1 Classify and reduce
+### 7.1 Classify and reduce (stages 0 and 1)
 
-Special inputs are detected; the argument is reduced to a table, a 7-bit
-index, an 18-bit fraction `xl` and a result exponent. ex2 and sin/cos take
-the fixed-point `x_sig << {x_e[7], x_e[4:0]}` for `x_e` in [96, 159], a shift
-with no subtract or compare; the +1 of an ex2 negation is deferred as carries.
+Stage 0 unpacks the input and takes the fixed-point argument of ex2 and
+sin/cos, `x_sig << {x_e[7], x_e[4:0]}` for `x_e` in [96, 159], one shift with
+no subtract or compare. Stage 1 detects the special inputs and reduces the
+argument to a table, a 7-bit index, an 18-bit fraction `xl` and a result
+exponent; it negates the ex2 argument of a negative input, folds the sin/cos
+quadrant and catches the exact sin/cos ±1 case.
 
-### 7.2 ROM address
+### 7.2 ROM address (stage 2)
 
-The deferred carries are applied and the exact sin/cos ±1 case is caught;
-the ROM is addressed at base + index, and its 2-cycle read returns in the multiply stage.
+The ROM is addressed at base + index; its 2-cycle read returns in the
+multiply stage.
 
-### 7.3 Square
+### 7.3 Square (stage 3)
 
 `xl² >> 18`.
 
-### 7.4 Multiply
+### 7.4 Multiply (stage 4)
 
 `A1·xl` (27 × 19) and `A2·xl²` (20 × 19).
 
-### 7.5 Sum
+### 7.5 Sum (stages 5 and 6)
 
-`P = A0 + (A1·xl >> 18) + (A2·xl² >> 18)`; lg2 adds `k·2^30`, computing both
-signs in parallel so no negate follows.
+Stage 5 sums `P = A0 + (A1·xl >> 18) + (A2·xl² >> 18)`. Stage 6 adds lg2's
+`k·2^30`, computing both signs in parallel so no negate follows.
 
-### 7.6 Normalize
+### 7.6 Normalize (stage 7)
 
-40-bit leading-zero count.
+40-bit leading-zero count; the shift of a subnormal result is computed here
+so stage 8 starts from a registered amount.
 
-### 7.7 Round and pack
+### 7.7 Round and pack (stage 8)
 
 Round half up on the guard bit; a biased exponent ≥ 255 gives infinity. At
 a biased exponent ≤ 0 the significand and guard bit shift down `1 − exp`
