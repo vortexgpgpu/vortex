@@ -49,21 +49,24 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Asynchronous WGMMA (`VX_CFG_TCU_{ASYNC,SWIZZLE,STREAM}_ENABLE`, on in the h100 profile).** `wgmma_context` adds `fence`,
   `mma_async[_step]`, `commit_group`, `wait_group<N>(frag)`; `wgmma_sync` is now `mma_sync`; 128 B swizzle; streamed tile buffers.
   *Why:* rtlsim 64x64x256: swizzle 1.73x, async + streaming 1.16x. See [WGMMA design](docs/designs/tensor_core_wgmma_engine.md).
-- **DXA idle-first placement and transfer contexts (`VX_CFG_DXA_IDLE_FIRST`, `VX_CFG_DXA_CONTEXTS`, on in the h100 profile).**
-  A copy goes to an idle worker first; with 2 contexts a worker reads a row-major copy while the previous one drains. *Why:* SimX
-  h100 pingpong sgemm, 1 SM: -2.7%, -23.8%. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
-- **DXA tagless reads (`VX_CFG_DXA_TAGLESS`, on in the h100 profile).** A dense copy's line read is tagged {context, line
-  index}; its LMEM address is rebuilt on return, so `MAX_INFLIGHT` counts lines, no read table. *Why:* 512 lines in flight at a
-  counter's cost: SimX h100 pingpong, 1 SM, 4 contexts: 121,410 → 98,127. See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
-- **DXA two 64 B channels (`VX_CFG_DXA_ISSUE_WIDTH=2`, on in the h100 profile; needs `TAGLESS`).** A dense row's two reads issue
-  in one cycle on one channel; each line is a half-row write, two a cycle on disjoint LMEM bank halves. *Why:* 128 B/clk per
-  worker: −5.0% over one channel (SimX h100 pp, 1 SM, no fill path). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
+- **DXA idle-first workers, transfer contexts (`VX_CFG_DXA_IDLE_FIRST`; `VX_CFG_DXA_CONTEXTS`, 4 in h100).** A copy goes to an
+  idle worker first (off in h100: 1 worker); contexts overlap copies. *Why:* SimX h100 pp, 2026-12-07: idle-first -3.2% (16 SMs, 2
+  workers); 1 SM, contexts 1 → 2 -51.6%, 2 → 4 -21.9% (2026-12-15). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
+- **DXA tagless reads (`VX_CFG_DXA_TAGLESS`, on in the h100 profile).** A dense copy's read is tagged {context, line index}, its
+  LMEM address rebuilt on return: `MAX_INFLIGHT` counts lines. *Why:* an equal-size table's cycles at +21 LUT for 512 lines (256
+  entries: +14.8K); 128 → 512 lines -42.1% (SimX h100, 1 SM, 2026-12-15). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
+- **DXA two 64 B channels (`VX_CFG_DXA_ISSUE_WIDTH=2`, on in the h100 profile; needs `TAGLESS`).** A row's two reads issue back to
+  back on one channel; each line is a half-row write, two a cycle on disjoint LMEM bank halves. *Why:* 128 B/clk per worker: −5.0%
+  over one channel (SimX h100 pp, 1 SM, no fill path, 2026-12-15). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
 - **Local-memory fill port on single-port RAM (`VX_CFG_LMEM_FILL_PORT_ENABLE`, `VX_CFG_LMEM_FILL_BUF`; on in the h100 profile).**
-  Two half-depth `VX_sp_ram` per bank (even/odd rows); DXA rows drain from a fill buffer beside the reads. *Why:* keeps
-  97–106% of the two-port gain with two DXA channels, in SimX. See [LSU doc](docs/designs/lsu_pipeline_design.md#52-local-path).
-- **DXA compact copies, arrive.expect_tx in one op (`VX_CFG_DXA_COMPACT`, `VX_CFG_BAR_ARRIVE_TX`, on in the h100 profile).**
-  2D copy from one lane's registers, forms 3/4 also expect_tx/arrive; `vx_barrier_arrive_expect_tx`. *Why:* NVIDIA's stage
-  sequence in 3 instructions, −287 instrs, −0.5% (SimX h100 pp, 1 SM). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
+  Two half-depth `VX_sp_ram` per bank (even/odd rows); DXA rows drain from a fill buffer beside the reads. *Why:* SimX h100 pp, 1
+  SM: −18.6%, 97–106% of the two-port gain (2026-12-15). See [LSU doc](docs/designs/lsu_pipeline_design.md#52-local-path).
+- **DXA compact copies, arrive.expect_tx in one op (`VX_CFG_DXA_COMPACT`, `VX_CFG_BAR_ARRIVE_TX`, on in the h100 profile).** 2D
+  copy from one lane's registers, forms 3/4 also expect_tx/arrive; `vx_barrier_arrive_expect_tx`. *Why:* NVIDIA's stage in 3
+  instructions, −287 instrs, −0.5% (SimX h100 pp, 1 SM, 2026-12-15). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
+- **DXA multicast to the cores of the issuer's socket (`VX_CFG_DXA_MCAST_XSM`, off by default).** Rank r of a rank-q issuer is
+  socket core issuer + r - q, at the issuer's LMEM offset and barrier. *Why:* SimX h100 2x1 cluster (2026-12-07): -6% to -15% in 3
+  of 4 cells where L2 banks bind, +16% to +28% otherwise, so off. See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
 - **DXA tensor store, shared to global memory (`VX_CFG_EXT_DXA_S2G_ENABLE`, off by default).** `vx_dxa_store_{1..5}d_wg`:
   `cp.async.bulk.tensor` shared::cta to global; rows read via the DXA's LMEM port, written as masked, unswizzled, clipped lines;
   completion is the read (`wait_group.read`). See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
@@ -151,6 +154,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **DXA multicast `cta_mask` names absolute cluster ranks (semantic change of an existing operand).** Bit r is rank r, was
+  issuer + r; `vx_dxa_mc_bar()` packs the issuer's rank; a plain barrier id is rank 0, as before. *Why:* NVIDIA ctaMask: any rank
+  multicasts to the cluster; +47 LUT on the dxa DUT (2026-12-07). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
 - **The Kria display engine is optional (`VX_CFG_DISPLAY_ENABLE`, off by default).** A Kria image without it is compute-only:
   no scanout port, video link or display interrupt, and an overlay that leaves the DisplayPort alone. The `kv260` card now
   declares a video output (`[display] output`) instead of forcing the engine on; graphics images add `-DVX_CFG_DISPLAY_ENABLE`.
