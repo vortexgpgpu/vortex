@@ -134,6 +134,15 @@ VX_CFG_EXT_TEX_FMT_ENABLE = "VX_CFG_EXT_TEX_ENABLE"
 # The geometry front end lives inside the rasterizer.
 VX_CFG_EXT_GEOM_ENABLE = "VX_CFG_EXT_RASTER_ENABLE"
 
+# Rules between knob values. gen_config.py checks them whenever it resolves a
+# configuration, and every Makefile resolves its CONFIGS through config.mk's
+# vx_xconfigs, so a build that breaks one stops with its error. The RTL that
+# depends on a rule also asserts it.
+[[check]]
+# FPnew has no lane serializer: every lane gets its own processing element.
+rule = "expr: not $VX_CFG_FPU_TYPE_FPNEW or max($VX_CFG_FMA_PE_RATIO, $VX_CFG_FMA64_PE_RATIO, $VX_CFG_FDIV_PE_RATIO, $VX_CFG_FSQRT_PE_RATIO, $VX_CFG_FCVT_PE_RATIO, $VX_CFG_FNCP_PE_RATIO) == 1"
+error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the STD or DSP FPU for serialized lanes"
+
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
 VX_CFG_NUM_WARPS = 4

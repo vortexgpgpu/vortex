@@ -59,7 +59,8 @@ module VX_fpu_fpnew
     `STATIC_ASSERT((`VX_CFG_FMA_PE_RATIO == 1) && (`VX_CFG_FMA64_PE_RATIO == 1)
                 && (`VX_CFG_FDIV_PE_RATIO == 1) && (`VX_CFG_FSQRT_PE_RATIO == 1)
                 && (`VX_CFG_FCVT_PE_RATIO == 1) && (`VX_CFG_FNCP_PE_RATIO == 1),
-        ("FPU_TYPE_FPNEW does not support FPU PE ratios other than 1"))
+        ("VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1 (FMA=%0d FMA64=%0d FDIV=%0d FSQRT=%0d FCVT=%0d FNCP=%0d); use the STD or DSP FPU for serialized lanes",
+         `VX_CFG_FMA_PE_RATIO, `VX_CFG_FMA64_PE_RATIO, `VX_CFG_FDIV_PE_RATIO, `VX_CFG_FSQRT_PE_RATIO, `VX_CFG_FCVT_PE_RATIO, `VX_CFG_FNCP_PE_RATIO))
 
     localparam LATENCY_FDIVSQRT = `MAX(`VX_CFG_FDIV_LATENCY, `VX_CFG_FSQRT_LATENCY);
     localparam RSP_DATAW = (NUM_LANES * `VX_CFG_XLEN) + 1 + $bits(fflags_t) + TAG_WIDTH;

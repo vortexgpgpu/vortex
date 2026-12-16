@@ -20,7 +20,7 @@ CXXFLAGS += -I/$(THIRD_PARTY_DIR)/softfloat/source/include
 
 CONFIGS += -DSIMULATION -DSV_DPI -DVX_CFG_EXT_TCU_ENABLE
 
-XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
+XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 
 # Pipeline depth of the configured tensor-PE type, resolved from the
 # configured VX_CFG_TCU_LATENCY.

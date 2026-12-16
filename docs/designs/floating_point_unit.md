@@ -157,7 +157,8 @@ otherwise the backend adds an F64 FMA core of `fma64`-only PEs behind its own
 serializer, steered by `dst_fmt`, and the F32 pool drops its `fma64`s. F64
 divide, square root and conversion stay on the merged units of their classes.
 In `VX_fpu_std`, `FSQRT_PE_RATIO` must equal `FDIV_PE_RATIO`. `VX_fpu_fpnew`
-accepts only ratio 1.
+accepts only ratio 1: the configuration rejects any other (a `[[check]]` rule
+in `VX_config.toml`), and the module asserts it (`STATIC_ASSERT`).
 
 ![Format sharing](../assets/img/fpu_format_sharing.svg)
 

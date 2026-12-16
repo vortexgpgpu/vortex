@@ -136,7 +136,7 @@ override CONFIGS += -DSYNTHESIS -DASIC -DYOSYS
 # Folded in before XCONFIGS so the conditional include blocks below pick them up.
 override CONFIGS += $(EXTRA_CONFIGS)
 
-XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
+XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 
 # With clock gating built, synthesis also turns every flip-flop load enable into
 # the PDK's integrated clock-gating cell (run_synth.sh CLOCK_GATING).

@@ -64,6 +64,10 @@ SIM_COMMON_DIR ?= $(VORTEX_HOME)/sim/common
 # targets real hardware or the vendor simulator.
 VRT_HOME ?= /usr/local
 
+# Every resolved -D flag of the configuration the -D flags in $(1) select. One
+# that breaks a rule of VX_config.toml stops make after gen_config.py prints it.
+vx_xconfigs = $(shell python3 $(VORTEX_HOME)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(1)')$(if $(filter 0,$(.SHELLSTATUS)),,$(error gen_config.py rejected CONFIGS))
+
 # Hardware profile (profiles/<name>.json), folded into CONFIGS once here so every
 # flow that includes config.mk builds the same machine. Explicit -D flags in
 # CONFIGS win over the profile.

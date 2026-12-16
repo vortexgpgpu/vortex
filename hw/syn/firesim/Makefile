@@ -173,7 +173,7 @@ stage: check-firesim
 # CONFIGS="-DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TEX_ENABLE". XCONFIGS is the fully
 # resolved set, used only to select extension sources and type selectors.
 CONFIGS ?=
-XCONFIGS := $(shell python3 $(VORTEX_HOME)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
+XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 
 # VX_config.vh and VX_types.vh are generated into the build tree, so those come
 # from ROOT_DIR while the RTL itself comes from VORTEX_HOME.
@@ -267,8 +267,7 @@ endif
 # Synthesis resolves the unit types as a synthesis build: TYPE_DEFINES comes from
 # a resolution without SYNTHESIS, which picks the simulation FPU (STD) over the
 # FPGA one (DSP) and would hand synthesis a different design than Vortex's.
-SYNTH_TYPE_DEFINES := $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(shell python3 $(VORTEX_HOME)/ci/gen_config.py \
-	--config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN) $(SYNTH_DEFINES) $(PLATFORM_DEFINES)'))
+SYNTH_TYPE_DEFINES := $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN) $(SYNTH_DEFINES) $(PLATFORM_DEFINES)))
 GEN_CFLAGS := -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) $(CONFIGS) $(SYNTH_TYPE_DEFINES) $(PLATFORM_DEFINES) $(SYNTH_DEFINES) $(RTL_INCLUDE)
 
 # Defines arrive on the command line, which no file timestamp reflects, so a
