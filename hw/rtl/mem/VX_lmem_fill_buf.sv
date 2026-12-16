@@ -101,6 +101,14 @@ module VX_lmem_fill_buf #(
     assign wr_free = ~(& live);
     assign empty   = ~(| live);
 
+    // same_row[e][k]: entries e and k hold one row (registers only)
+    wire [DEPTH-1:0][DEPTH-1:0] same_row;
+    for (genvar e = 0; e < DEPTH; ++e) begin : g_same_row
+        for (genvar k = 0; k < DEPTH; ++k) begin : g_k
+            assign same_row[e][k] = (row_r[e] == row_r[k]);
+        end
+    end
+
     wire [DEPTH-1:0][NUM_BANKS-1:0] drain;    // entry e writes bank j
     wire [DEPTH-1:0][NUM_BANKS-1:0] kill_hit; // the bank's own write meets e's word in bank j
 
@@ -167,12 +175,14 @@ module VX_lmem_fill_buf #(
             for (genvar e = 0; e < DEPTH; ++e) begin : g_has
                 assign has[e] = same[e] && be_r[e][j][b];
             end
+            // from registers only: e holds byte b and no younger entry of
+            // its row does, so the read's row compare only gates it
             for (genvar e = 0; e < DEPTH; ++e) begin : g_pick
-                wire [DEPTH-1:0] younger;
+                wire [DEPTH-1:0] ymask; // a younger entry of e's row holds byte b
                 for (genvar k = 0; k < DEPTH; ++k) begin : g_younger
-                    assign younger[k] = older_r[k][e];
+                    assign ymask[k] = older_r[k][e] && same_row[e][k] && pend[k][j] && be_r[k][j][b];
                 end
-                assign pick[e] = has[e] && ~(| (has & younger));
+                assign pick[e] = same[e] && be_r[e][j][b] && ~(| ymask);
             end
             reg [7:0] byte_m;
             always @(*) begin

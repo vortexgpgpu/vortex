@@ -408,16 +408,19 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
 
     wire [1:0][WORD_WIDTH-1:0] sub_rdata;
     for (genvar k = 0; k < 2; ++k) begin : g_sub
-        // the access of this sub-bank, by source, as the bank's port mux
+        // the access of this sub-bank, by source, as the bank's port mux; the
+        // sources exclude each other, so the pass's address and byte enables,
+        // which come last, take the last mux (the atomic's data, later still,
+        // keeps it for the data)
         wire dma_k = dma_acc && (dma_addr[0] == 1'(k));
         wire amo_k = ~dma_acc && amo_wb_store && (amo_wb_addr[0] == 1'(k));
         wire lsu_k = ~dma_acc && ~amo_wb_store && lsu_active && (a_addr[0] == 1'(k));
-        wire [BANK_ADDR_WIDTH-1:0] addr_k = dma_k ? dma_addr
+        wire [BANK_ADDR_WIDTH-1:0] addr_k = lsu_k ? a_addr
+                                          : dma_k ? dma_addr
                                           : amo_k ? amo_wb_addr
-                                          : lsu_k ? a_addr
                                                   : fill_addr[k];
         wire [WORD_WIDTH-1:0] wdata_k = amo_k ? amo_wb_data : lsu_k ? req_data : fill_wdata[k];
-        wire [WORD_SIZE-1:0]  wren_k  = amo_k ? amo_wb_byteen : lsu_k ? req_byteen : fill_byteen[k];
+        wire [WORD_SIZE-1:0]  wren_k  = lsu_k ? req_byteen : amo_k ? amo_wb_byteen : fill_byteen[k];
         `RUNTIME_ASSERT(~(fill_we[k] && (dma_k || amo_k || lsu_k)), ("%t: *** fill write meets an access of its sub-bank", $time))
         `UNUSED_VAR (addr_k[0]) // the sub-bank's row parity
         VX_sp_ram #(
