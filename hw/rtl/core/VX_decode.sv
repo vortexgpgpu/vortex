@@ -1189,9 +1189,9 @@ module VX_decode import
                             op_args.dxa = '0;
                         end
                     `endif
-                        // DXA_COMPACT (XLEN 64): funct3 2-4 are the one-lane 2D copy forms
-                        if ((`VX_CFG_DXA_COMPACT != 0) && (`VX_CFG_XLEN == 64)
-                         && (funct3 >= 3'd2) && (funct3 <= 3'd4)) begin
+                        // DXA_COMPACT (XLEN 64): funct3 2-4 are the one-lane 2D copy
+                        // forms; the field is funct3 itself, and VX_dxa_unit decodes it
+                        if ((`VX_CFG_DXA_COMPACT != 0) && (`VX_CFG_XLEN == 64)) begin
                             op_args.dxa.form = funct3;
                         end
                         `USED_IREG (rs1);

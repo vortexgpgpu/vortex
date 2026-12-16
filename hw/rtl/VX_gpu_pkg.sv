@@ -1754,8 +1754,9 @@ package VX_gpu_pkg;
     `PACKAGE_ASSERT($bits(wctl_args_t) == INST_ARGS_BITS)
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
-    // form: DXA_COMPACT funct3 2, 3, 4 (a 2D unicast copy from one lane's
-    // registers; 3 adds expect_tx 1, 4 also arrives), 0 = the gather issue
+    // form: DXA_COMPACT, the instruction's funct3: 2, 3, 4 a 2D unicast copy
+    // from one lane's registers (3 adds expect_tx 1, 4 also arrives), any
+    // other value the gather issue; 0 without DXA_COMPACT
     typedef struct packed {
         logic [INST_ARGS_BITS-5:0] __padding;
         logic [2:0] form;

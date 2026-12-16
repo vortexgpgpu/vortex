@@ -128,8 +128,11 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Build dxa_req payload
     // DXA_COMPACT (XLEN 64): funct3 2-4 issue a 2D unicast copy from the
     // lowest active lane's rs1 = {meta, LMEM address}, rs2 = {coord1, coord0}.
-    wire [2:0]                 form = execute_if.data.op_args.dxa.form;
-    wire                       is_compact = (form != 3'd0);
+    // the decoder passes funct3: forms 2-4, any other value the gather issue
+    wire [2:0]                 form_f3 = execute_if.data.op_args.dxa.form;
+    wire                       form_arrive = (form_f3 == 3'd4);
+    wire                       bar_form = (form_f3 == 3'd3) || form_arrive;
+    wire                       is_compact = (form_f3 == 3'd2) || bar_form;
     wire [DXA_SMEM_ADDR_W-1:0] x_smem_addr;
     wire [31:0]                x_meta;
     wire [4:0][31:0]           x_coords;
@@ -182,7 +185,6 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // dxa_req_arb and this unit. Barrier transaction registration is
     // handled by software via vx_barrier.h::expect_tx.
     wire dxa_buf_ready, wb_ready, bar_buf_ready;
-    wire bar_form = (form >= 3'd3);
     wire accept = dxa_buf_ready && wb_ready && (~bar_form || bar_buf_ready);
     wire fire   = execute_if.valid && accept;
     assign execute_if.ready = accept;
@@ -228,7 +230,7 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             bar_req.bar.is_event = 1'b1;
             bar_req.bar.phase    = 1'b1;
             bar_req.bar.size_m1  = '0;
-            bar_req.bar.is_arrive= (form == 3'd4);
+            bar_req.bar.is_arrive= form_arrive;
             bar_req.bar_addr     = c_bar_addr;
         end
         wire bar_buf_valid;
