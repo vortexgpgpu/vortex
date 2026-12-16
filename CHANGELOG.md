@@ -121,6 +121,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A CTA relaunches into a warp slot its own exited warp freed**, instead of waiting for the next CTA to take it. *Why:* with
   whole-core CTAs at 16 warps per slice, freed slots sat empty: vecadd −24%, sgemm −5% cycles (SimX, 2026-12-11).
   See [cta_dispatch_architecture.md](docs/designs/cta_dispatch_architecture.md) §5.2.
+- **`sgemmx` is a pipelined SIMT GEMM tiled per configuration.** A generated main loop (two shared-memory stages, double-
+  buffered fragments, quad loads with wide loads) sized from the build's threads, warps and local memory; any M, N, K.
+  *Why:* 2.0x fewer cycles at the default config, 2.5x on `a100` (SimX, 256x256x1024, 1 core, 2026-12-11).
 - **The Kria display engine is optional (`VX_CFG_DISPLAY_ENABLE`, off by default).** A Kria image without it is compute-only:
   no scanout port, video link or display interrupt, and an overlay that leaves the DisplayPort alone. The `kv260` card now
   declares a video output (`[display] output`) instead of forcing the engine on; graphics images add `-DVX_CFG_DISPLAY_ENABLE`.

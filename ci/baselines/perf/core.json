@@ -78,8 +78,8 @@
   },
   "core:sgemmx-nt16:rtlsim": {
     "32": {
-      "cycles": 674196,
-      "instrs": 266832
+      "cycles": 333124,
+      "instrs": 227472
     },
     "app": "sgemmx",
     "args": "-n128",
@@ -89,8 +89,8 @@
   },
   "core:sgemmx-nt4:rtlsim": {
     "32": {
-      "cycles": 2700485,
-      "instrs": 1067280
+      "cycles": 1340468,
+      "instrs": 970768
     },
     "app": "sgemmx",
     "args": "-n128",
