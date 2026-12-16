@@ -219,41 +219,41 @@
       ]
     },
     "clock_mhz": 300,
-    "config_hash": "0bac45e5ae4de7e1",
-    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_ISSUE_WIDTH=2",
+    "config_hash": "013ec7d19f78e9ec",
+    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_TL_TABLE=32",
     "dut": "dxa",
     "result": {
       "bram": 0.0,
       "build_time_s": 35,
-      "deep_endpoints": 3283,
+      "deep_endpoints": 3257,
       "deepest_paths": [
-        "16  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[8]",
-        "16  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[9]",
-        "16  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[10]",
-        "16  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[11]",
-        "16  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[12]",
-        "16  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[13]",
-        "16  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[14]",
-        "16  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[15]",
-        "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[3]",
-        "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[4]"
+        "15  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/smem_wr/replay_is_last_r.d[0]",
+        "14  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/setup/setup_state_r.d[0]",
+        "14  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/setup/setup_state_r.d[1]",
+        "14  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/setup/g_ctxn.agu_ctx_r.d[0]",
+        "14  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/setup/g_ctxn.agu_ctx_r.d[1]",
+        "14  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/setup/g_ctxn.ctx_meta_r.d[0]",
+        "14  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/setup/g_ctxn.ctx_meta_r.d[1]",
+        "14  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/setup/g_ctxn.ctx_meta_r.d[2]",
+        "14  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/setup/g_ctxn.ctx_meta_r.d[3]",
+        "14  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/setup/g_ctxn.ctx_meta_r.d[4]"
       ],
       "dsp": 9,
-      "endpoints": 15436,
+      "endpoints": 17252,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 13380,
+      "ff": 15221,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 16945,
+      "lut": 18208,
       "lutram": 585,
-      "max_levels": 16,
+      "max_levels": 15,
       "pred_fmax_mhz": 287.5,
-      "risk_endpoints": 1,
+      "risk_endpoints": 2,
       "tied_bits": 1,
       "tied_ports": [
         {
@@ -264,10 +264,10 @@
       ],
       "units": {
         "dxa_core/desc_table/desc_store": 8,
-        "dxa_core/g_workers_*_worker/addr_gen": 16,
+        "dxa_core/g_workers_*_worker/addr_gen": 14,
         "dxa_core/g_workers_*_worker/gmem_req": 12,
         "dxa_core/g_workers_*_worker/gmem_req/g_slice2_g_ch_*_req_buf/g_eb2_stream_buffer": 9,
-        "dxa_core/g_workers_*_worker/gmem_req/g_tl_oob_q": 10,
+        "dxa_core/g_workers_*_worker/gmem_req/g_tl_oob_q": 11,
         "dxa_core/g_workers_*_worker/gmem_req/g_tl_oob_q/g_depth_n_dp_ram": 9,
         "dxa_core/g_workers_*_worker/gmem_req/g_tl_oob_q/pending_size": 10,
         "dxa_core/g_workers_*_worker/setup": 14,
@@ -276,7 +276,7 @@
         "dxa_core/lmem_arb/req_arb/g_passthru_g_out_buf_*_out_buf/g_eb2_stream_buffer": 10
       },
       "uram": 0,
-      "watch_endpoints": 10865,
+      "watch_endpoints": 12669,
       "watch_levels": 8
     }
   }
