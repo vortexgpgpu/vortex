@@ -40,6 +40,8 @@ constexpr uint32_t kBarRead = kBarStaged + 2;
 static_assert(STAGES > kWaitN && (S2G ? kBarRead + 2 : kBarOrder + 2) <= VX_CFG_NUM_BARRIERS,
               "STAGES exceeds the barrier count");
 static_assert(!S2G || PPK, "S2G needs PPK");
+static_assert(!PP_SYNC || (PPK && !S2G), "PP_SYNC needs PPK and no S2G");
+static_assert(!PP_RS || (PP_SYNC && !SWZ && WGMMA_NRC <= 16), "PP_RS needs PP_SYNC, SWZ=0 and WGMMA_NRC <= 16");
 #if S2G_SWZ
 // the staging tile as 128-byte-wide swizzled panels, one tensor store each
 constexpr uint32_t kPanelCols = 128 / sizeof(ctx::output_t);
@@ -68,6 +70,7 @@ struct stage_layout_t {
   ctx::input_t *B(uint32_t s) const { return smem + s * stage_elems + a_elems; }
 };
 
+#if !PP_SYNC
 // One stage's KSUB WGMMAs into fragC; with zc the first reads no C.
 template <bool zc>
 static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &fragC,
@@ -89,6 +92,7 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
     }
   });
 }
+#endif
 
 __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const uint32_t N = arg->N;
@@ -165,6 +169,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     const uint32_t wm = wr % VX_CFG_ISSUE_WIDTH;
     const uint32_t da0 = vt::vx_make_smem_desc(L.A(0) + wm * ctx::xtileM * BK, BK * sizeof(ctx::input_t), kSwz).value;
     const uint32_t db0 = vt::vx_make_smem_desc(L.B(0), kLdB, kSwz).value;
+#if PP_RS
+    const uint32_t a_lane_off = ctx::lane_offset<ctx::fragment_a>(BK);
+#endif
     ctx::fragment_acc fragC;
     uint32_t j = c, i = 0;
     for (; j < my_tiles; j += 2, ++i) {
@@ -181,7 +188,37 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         vx_barrier_wait(full0 + x, ph);
         const uint32_t off = x * kXs;
         const vt::smem_matrix_desc da{da0 + off};
+#if PP_RS
+        (void)da; // RS: A comes from registers
+#endif
         const vt::smem_matrix_desc db{db0 + off};
+#if PP_SYNC
+        // Synchronous WGMMA: KSUB wgmma_sync per stage with the descriptors
+        // stepped one tileK in software (as sgemm_tcu_wg_async with ASYNC=0),
+        // the tile's first stage from a zeroed accumulator, and the stage
+        // released after its WGMMAs have retired.
+        if constexpr (first) {
+          ctx::fill_fragment(fragC, 0);
+        }
+#if PP_RS
+        // this warp's A rows of the stage (byte offset off from stage 0)
+        const auto *a_rs = reinterpret_cast<const ctx::input_t *>(
+            reinterpret_cast<const char *>(L.A(0) + wm * ctx::xtileM * BK) + off);
+#endif
+        vt::detail::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
+          constexpr uint32_t kk = decltype(kk_v)::value;
+          const vt::smem_matrix_desc dbk{db.value + kk * ctx::tileK * uint32_t(sizeof(ctx::input_t))};
+#if PP_RS
+          ctx::fragment_a fa;
+          ctx::load_matrix_sync(fa, a_rs + kk * ctx::tileK, BK, a_lane_off);
+          ctx::wgmma_sync(fragC, fa, dbk, fragC);
+#else
+          const vt::smem_matrix_desc dak{da.value + kk * ctx::tileK * uint32_t(sizeof(ctx::input_t))};
+          ctx::wgmma_sync(fragC, dak, dbk, fragC);
+#endif
+        });
+        ctx::wgmma_sync_wait(fragC);
+#else
         ctx::wgmma_arrive(da, db);
         vt::detail::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
           constexpr uint32_t kk = decltype(kk_v)::value;
@@ -192,6 +229,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           }
         });
         ctx::wgmma_wait<kWaitN>();
+#endif
         if constexpr (!first) {
           vx_barrier_arrive(empty0 + ((x - 256) & kXm), VX_CFG_ISSUE_WIDTH);
         }
@@ -203,7 +241,11 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         step(std::false_type{});
       }
       vx_barrier_arrive(order_id(1 - c), VX_CFG_ISSUE_WIDTH);
+#if PP_SYNC
+      ctx::wgmma_sync_wait(fragC);
+#else
       ctx::wgmma_wait<0>(fragC);
+#endif
       vx_barrier_arrive(empty0 + ((x - 256) & kXm), VX_CFG_ISSUE_WIDTH);
       {
         // re-read the CTA identity and the argument block (volatile reads)

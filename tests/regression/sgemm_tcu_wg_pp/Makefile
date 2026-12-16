@@ -17,7 +17,8 @@ CONFIGS := $(if $(findstring -DVX_CFG_ISSUE_WIDTH=,$(CONFIGS)),$(CONFIGS),$(CONF
 # STAGES full and empty barriers plus the two consumers' order barriers
 CONFIGS := $(if $(findstring -DVX_CFG_NUM_BARRIERS=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_NUM_BARRIERS=16)
 CONFIGS += -DVX_CFG_TCU_WGMMA_ENABLE
-CONFIGS := $(if $(findstring -DVX_CFG_TCU_ASYNC_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_TCU_ASYNC_ENABLE)
+# async WGMMA hardware unless PP_SYNC=1 (synchronous WGMMA), which leaves it to CONFIGS
+CONFIGS := $(if $(findstring -DPP_SYNC=1,$(CONFIGS)),$(CONFIGS),$(if $(findstring -DVX_CFG_TCU_ASYNC_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_TCU_ASYNC_ENABLE))
 
 
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/softfloat/source/include

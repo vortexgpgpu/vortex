@@ -10,7 +10,7 @@ cycles, FLOP/cycle and the host check of each.
 | [`sgemmx_nosmem`](../sgemmx_nosmem/README.md) | SIMT, FP32 | generated 4x4 register tiling (fixed, bank-aware FP registers, double-buffered fragments) loaded straight from global memory; on one core it is faster than `sgemmx`, with or without a shared-memory stage |
 | [`sgemm_tcu_x`](../sgemm_tcu_x/README.md) | WMMA, dense | the plain WMMA pattern of `sgemm_tcu` (one warp, one tile, one accumulator, fragments from global memory, lane offsets hoisted), so it measures the tensor core rather than kernel tricks |
 | [`sgemm_tcu_x_sp`](../sgemm_tcu_x_sp/README.md) | WMMA, 2:4 sparse | the same loop as `sgemm_tcu_x` with compressed A and one metadata load per K tile, so dense vs sparse differs only by the sparsity |
-| [`sgemm_tcu_wg_pp`](../sgemm_tcu_wg_pp) | WGMMA | the in-tree warp-specialized ping-pong kernel (DXA producer warpgroup, two consumer warpgroups with async WGMMA, 4-stage shared-memory ring), the fastest of the tree's WGMMA GEMMs at r64; used unchanged |
+| [`sgemm_tcu_wg_pp`](../sgemm_tcu_wg_pp) | WGMMA | the in-tree warp-specialized ping-pong kernel (DXA producer warpgroup, two consumer warpgroups with async WGMMA, 4-stage shared-memory ring), the fastest of the tree's WGMMA GEMMs at r64; `PP_SYNC=1` / `PP_RS=1` (off by default) switch it to synchronous WGMMA and to A from registers |
 
 ## Build and run
 

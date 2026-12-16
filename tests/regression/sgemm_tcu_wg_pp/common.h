@@ -81,6 +81,21 @@
 #define S2G_SWZ S2G
 #endif
 
+// 1: synchronous WGMMA on the same schedule: each consumer warpgroup issues a
+// stage's KSUB WGMMAs with wgmma_sync and waits for them to retire before it
+// releases the stage (no async WGMMA hardware needed). Needs PPK and no S2G.
+// 0 (the default): async WGMMA, one committed group per stage.
+#ifndef PP_SYNC
+#define PP_SYNC 0
+#endif
+
+// With PP_SYNC, 1: A from registers (RS): each consumer warp loads its A
+// fragment from the stage and issues wgmma_sync with the B descriptor only.
+// Needs SWZ=0 and WGMMA_NRC <= 16. 0 (the default): A and B from shared memory.
+#ifndef PP_RS
+#define PP_RS 0
+#endif
+
 typedef struct {
   uint32_t M, N, K;
   uint64_t A_addr;
