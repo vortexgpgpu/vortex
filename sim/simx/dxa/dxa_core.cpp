@@ -1371,6 +1371,7 @@ private:
       w.tl_busy[entry] = true;
     } else if (lw.oob) {
       w.tl_oobq.push_back(slot);
+      VX_ASSERT(w.tl_oobq.size() <= kTlOobQ, "DXA out-of-bounds line queue over its " << kTlOobQ << " entries");
     }
     return tag;
   }
@@ -1775,8 +1776,9 @@ private:
       const auto fs = this->free_slots(w);
       uint32_t entry;
       if (this->tl_can_take(w, lw, fs.first, &entry)) {
-        // a pair needs two counts and its second index below the wrap
-        const bool pair = x.dense && lw.mate_next && !lw.oob && (fs.second != UINT32_MAX) && ((w.ag_idx & kTlIdxMask) != kTlIdxMask) && (w.ag_idx + 1 < w.work_list.size());
+        // a pair needs two counts, its second index below the wrap and both
+        // lines in bounds (an out-of-bounds line takes the queue's room check)
+        const bool pair = x.dense && lw.mate_next && !lw.oob && (fs.second != UINT32_MAX) && ((w.ag_idx & kTlIdxMask) != kTlIdxMask) && (w.ag_idx + 1 < w.work_list.size()) && !w.work_list[w.ag_idx + 1].oob;
         auto &q = w.chq[w.next_ch];
         if (lw.oob || q.size() < kChRows) {
           Worker::ChRow row;
