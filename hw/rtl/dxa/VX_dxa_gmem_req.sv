@@ -507,17 +507,27 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign mem_bus_w[0].req_data.tag.value = GMEM_TAG_VALUEW'(bus_tag);
 
     // A count stepped by up to +2 / -2: the four neighbours come from the
-    // count, and the small inc - dec only selects one.
-    function automatic logic [SEQ_W-1:0] cnt_step(input logic [SEQ_W-1:0] cnt, input logic [1:0] inc, input logic [1:0] dec);
-        logic [2:0] d;
-        d = {1'b0, inc} - {1'b0, dec};
-        case (d)
-        3'd1:    cnt_step = cnt + SEQ_W'(1);
-        3'd2:    cnt_step = cnt + SEQ_W'(2);
-        3'd7:    cnt_step = cnt - SEQ_W'(1);
-        3'd6:    cnt_step = cnt - SEQ_W'(2);
-        default: cnt_step = cnt;
-        endcase
+    // count, and one-hot selects decoded straight from inc and the two
+    // release bits (no adder) pick one.
+    function automatic logic [SEQ_W-1:0] cnt_step(input logic [SEQ_W-1:0] cnt, input logic [1:0] inc,
+                                                  input logic dec_a, input logic dec_b);
+        logic i0, i1, i2, i3, d0, d1, d2;
+        logic p1, p2, m1, m2, z;
+        i0 = (inc == 2'd0);
+        i1 = (inc == 2'd1);
+        i2 = (inc == 2'd2);
+        i3 = (inc == 2'd3);
+        d0 = ~dec_a && ~dec_b; // dec_a + dec_b = 0
+        d1 = dec_a ^ dec_b;    // 1
+        d2 = dec_a && dec_b;   // 2
+        p1 = (i1 && d0) || (i2 && d1) || (i3 && d2); // inc - dec = +1
+        p2 = (i2 && d0) || (i3 && d1);               // +2
+        m1 = (i0 && d1) || (i1 && d2);               // -1
+        m2 = i0 && d2;                               // -2
+        z  = ~(p1 || p2 || m1 || m2);
+        cnt_step = ({SEQ_W{p1}} & (cnt + SEQ_W'(1))) | ({SEQ_W{p2}} & (cnt + SEQ_W'(2)))
+                 | ({SEQ_W{m1}} & (cnt - SEQ_W'(1))) | ({SEQ_W{m2}} & (cnt - SEQ_W'(2)))
+                 | ({SEQ_W{z}} & cnt);
     endfunction
 
     // ════════════════════════════════════════════════════════════════════
@@ -527,15 +537,12 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire tab_accept = accept && tab_line;
     wire [NUM_TAGS-1:0] busy_set = tab_accept ? (NUM_TAGS'(1) << alloc_tag) : '0;
     wire [NUM_TAGS-1:0] busy_clr;
-    wire [1:0] n_release;
     if (LANES == 2) begin : g_rel2
         assign busy_clr  = ((release_en  && tl_rel_tab)  ? (NUM_TAGS'(1) << release_tag)  : '0)
                          | ((release2_en && tl_rel_tab2) ? (NUM_TAGS'(1) << release2_tag) : '0);
-        assign n_release = 2'(release_en) + 2'(release2_en);
         `RUNTIME_ASSERT(~release2_en || release_en, ("%t: *** DXA gmem_req: second release alone", $time))
     end else begin : g_rel1
         assign busy_clr  = (release_en && tl_rel_tab) ? (NUM_TAGS'(1) << release_tag) : '0;
-        assign n_release = 2'(release_en);
         `UNUSED_VAR ({release2_en, release2_tag, release2_ctx, tl_rel_tab2})
     end
     wire [NUM_TAGS-1:0] oob_pending_set = (oob_fire && tab_line) ? (NUM_TAGS'(1) << alloc_tag) : '0;
@@ -575,7 +582,7 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 default:;
                 endcase
             end else begin
-                outstanding_count_r <= cnt_step(outstanding_count_r, n_alloc, n_release);
+                outstanding_count_r <= cnt_step(outstanding_count_r, n_alloc, release_en, release2_en);
             end
         end
     end
@@ -618,15 +625,15 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             end else begin : g_two
                 // the two released lines may be of two contexts
                 wire [1:0] inc = (ag_ctx == CTX_W'(c)) ? n_alloc : 2'd0;
-                wire [1:0] dec = 2'(release_en && (release_ctx == CTX_W'(c)))
-                               + 2'(release2_en && (release2_ctx == CTX_W'(c)));
+                wire dec_a = release_en && (release_ctx == CTX_W'(c));
+                wire dec_b = release2_en && (release2_ctx == CTX_W'(c));
                 always @(posedge clk) begin
                     if (reset) begin
                         ctx_count_r[c]  <= '0;
                         ctx_issued_r[c] <= 1'b0;
                     end else begin
                         // +n / -n from the register
-                        ctx_count_r[c] <= cnt_step(ctx_count_r[c], inc, dec);
+                        ctx_count_r[c] <= cnt_step(ctx_count_r[c], inc, dec_a, dec_b);
                         if (transfer_start && (ag_ctx == CTX_W'(c))) begin
                             ctx_issued_r[c] <= 1'b0;
                         end else if ((inc != 2'd0) && ((accept && ag_last) || (accept1 && ag1_last))) begin
