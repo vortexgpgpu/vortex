@@ -188,6 +188,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   round-robin; DXA's fixed priority starved the TCU. *Why:* rtlsim WGMMA with DXA -10.2%, sparse WGMMA with DXA -11.6%.
 - **SimX timing model follows the RTL's structure.** Buffer capacities and registered ready at every pipeline boundary, per-slice
   cache arbiters, flush and fence tokens, and CTA launch with two credits per core; `mcycle` advances only while a core has work.
+- **The TFU returns subnormal results instead of zero.** rcp of |x| > 2^126 and ex2 of x in [−150, −126) were flushed to zero;
+  they now round at 2^−149 (subnormal inputs still read as zero). Case: `isa:tfu-nt16` (simx, rtlsim).
 
 ### Fixed
 

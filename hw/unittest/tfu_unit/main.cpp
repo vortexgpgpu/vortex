@@ -45,6 +45,10 @@ const uint32_t kSpecials[] = {
   0x39800000, 0x39000000, 0x41000000, 0x40ffffff, 0x3a7fffff, 0x3a800000,
 };
 
+// Inputs at and past the subnormal-result boundary: rcp from 2^126 up, ex2 from -126 down to -256.
+const uint32_t kSubnormalResults[] = {0x7e800000, 0x7f000000, 0xfeffffff, 0xc30c0000, 0xc3150000, 0xc3154000,
+                                      0xc3160000, 0xc3168000, 0xc317ffff, 0xc3180000, 0xc37fffff};
+
 struct Req { uint32_t fn, x; };
 
 } // namespace
@@ -67,6 +71,9 @@ int main(int argc, char** argv) {
   std::vector<Req> reqs;
   for (uint32_t fn = 0; fn < FN_COUNT; ++fn) {
     for (uint32_t x : kSpecials) {
+      reqs.push_back({fn, x});
+    }
+    for (uint32_t x : kSubnormalResults) {
       reqs.push_back({fn, x});
     }
     for (uint64_t x = 0; x < (1ull << 32); x += stride) {
