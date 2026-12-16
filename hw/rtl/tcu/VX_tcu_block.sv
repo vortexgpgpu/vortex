@@ -42,9 +42,8 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     output wire [PERF_CTR_BITS-1:0] abuf_lmem_reads,
 `endif
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // the turn gate, the tile buffers' ready with the gang check and the
-    // streaming A operand, from the core-wide state; this block's A-operand
-    // ready and descriptor to it
+    // the turn gate and the tile buffers' ready with the gang check, from the
+    // core-wide state; this block's A-operand ready to it
     input tcu_shared_rsp_t  shared_rsp,
     output tcu_block_rsp_t  block_rsp,
 `endif
@@ -382,18 +381,6 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     wire [`VX_CFG_XLEN-1:0] req_desc_a = use_live_desc ? exec_if.data.rs1_data[0] : desc_a_r;
 
-`ifdef VX_CFG_TCU_STREAM_ENABLE
-    // A uop whose A operand streams takes it from the streaming A buffer
-    // (VX_tcu_tbuf); its descriptor check comes ahead of the live/latched
-    // select, so the streaming buffers' use does not wait for it.
-    wire sa_use = shared_rsp.sa_use;
-    assign block_rsp.desc_a = req_desc_a;
-    assign block_rsp.sa_ok  = use_live_desc ? tcu_stream_ok(exec_if.data.rs1_data[0][31:0])
-                                            : tcu_stream_ok(desc_a_r[31:0]);
-`else
-    wire sa_use = 1'b0;
-`endif
-
     wire abuf_ready;
     wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] abuf_rs1_data;
 
@@ -409,7 +396,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .lmem_reads     (abuf_lmem_reads),
     `endif
         .req_wid        (exec_if.data.header.wid),
-        .req_valid      (exec_if.valid && is_wgmma && !is_setup_uop && !cta_conflict && !sa_use),
+        .req_valid      (exec_if.valid && is_wgmma && !is_setup_uop && !cta_conflict),
         .req_setup      (exec_fire && is_setup_uop),
         .req_step_m     (exec_if.data.op_args.tcu.step_m),
         .req_step_n     (exec_if.data.op_args.tcu.step_n),
@@ -424,16 +411,10 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     );
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // The A operand: the A buffer's, or the streaming A buffer's. The tile
-    // buffers' ready, with the gang check, comes back from VX_tcu_wgmma.
-`ifdef VX_CFG_TCU_STREAM_ENABLE
-    wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data =
-        sa_use ? shared_rsp.sa_rs1_data : abuf_rs1_data;
-    assign block_rsp.a_ready = sa_use ? shared_rsp.sa_ready : abuf_ready;
-`else
+    // The A operand is the A buffer's. The tile buffers' ready, with the
+    // gang check, comes back from VX_tcu_wgmma.
     wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data = abuf_rs1_data;
     assign block_rsp.a_ready = abuf_ready;
-`endif
     wire tbuf_ready = shared_rsp.tbuf_ready;
     `UNUSED_VAR (bbuf_ready)
 `else

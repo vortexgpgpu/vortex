@@ -512,13 +512,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [2:0] km_rsp_c0  = 3'((km_word_off_rsp_r & KM_OFF_W'(BANK_ROW_WORDS - 1)) >> 2);
     assign tcu_lmem_if.req_data.attr   = '0;
     assign tcu_lmem_if.req_data.tag.uuid  = req_uuid;
-    assign tcu_lmem_if.req_data.tag.value = TCU_LMEM_TAG_VALUE_W'(rd_epoch_r);
+    assign tcu_lmem_if.req_data.tag.value = rd_epoch_r;
     assign tcu_lmem_if.rsp_ready       = 1'b1;
     `UNUSED_VAR (tcu_lmem_if.rsp_data.tag.uuid)
-    // The streaming buffers widen the tag value; this buffer uses bit 0.
-    if (TCU_LMEM_TAG_VALUE_W > 1) begin : g_tag_unused
-        `UNUSED_VAR (tcu_lmem_if.rsp_data.tag.value[TCU_LMEM_TAG_VALUE_W-1:1])
-    end
 
     always_ff @(posedge clk) begin
         if (reset) begin

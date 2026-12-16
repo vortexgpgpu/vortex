@@ -866,29 +866,9 @@ tests:
   shape:
     threads: 32
     warps: 8
-# Streaming tile buffers (VX_CFG_TCU_STREAM_ENABLE): async WGMMA reads its
-# swizzled A stripes and K-major B units into slots, with the next stripes,
-# units and WGMMA prefetched; NT16 at XLEN 64 and NT32 at XLEN 32 (16-byte
-# slices, a B row of two blocks), FEDP2K at NT32 (32-byte slices, parity
-# gathers), and sync WGMMA on the abuf/bbuf beside them.
-- id: sgemm_tcu_wg_async-stream
-  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
-            sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/runtime/include/dxa.h]
-  via: blackbox
-  xlen:
-  - 64
-  drivers:
-  - simx
-  - rtlsim
-  app: sgemm_tcu_wg_async
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DPERSIST=2 -DWGMMA_NRC=16
-    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-  args: -m 128 -n 64 -k 256
-  shape:
-    threads: 16
-    warps: 16
-- id: sgemm_tcu_wg_async-stream-nt32
+# FEDP2K at NT32 / XLEN 32: async WGMMA reads its swizzled 32-byte slices one
+# row per access (no gather).
+- id: sgemm_tcu_wg_async-fedp2k
   touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
             sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
   via: blackbox
@@ -899,48 +879,15 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg_async
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8
-    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
-  args: -m 128 -n 64 -k 256
-  shape:
-    threads: 32
-    warps: 8
-- id: sgemm_tcu_wg_async-stream-fedp2k
-  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
-            sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
-  via: blackbox
-  xlen:
-  - 32
-  drivers:
-  - simx
-  - rtlsim
-  app: sgemm_tcu_wg_async
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2
     -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
   args: -m 128 -n 64 -k 256
   shape:
     threads: 32
     warps: 8
-- id: sgemm_tcu_wg_async-stream-sync
-  touches: [hw/rtl/tcu, sim/simx/tcu]
-  via: blackbox
-  xlen:
-  - 64
-  drivers:
-  - simx
-  - rtlsim
-  app: sgemm_tcu_wg_async
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DASYNC=0 -DPERSIST=2 -DWGMMA_NRC=16
-    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-  args: -m 128 -n 64 -k 256
-  shape:
-    threads: 16
-    warps: 8
 # Two warpgroups along N (WGN=2): the warpgroups of one CTA read the same A
 # rows and different N slices of each B stage, so the turns of one stage
-# stream different B units.
+# read different B blocks.
 - id: sgemm_tcu_wg_async-wgn2
   touches: [hw/rtl/tcu, sim/simx/tcu]
   via: blackbox
@@ -951,7 +898,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg_async
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGN=2 -DPERSIST=2 -DWGMMA_NRC=16
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGN=2 -DPERSIST=2 -DWGMMA_NRC=16
     -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   args: -m 128 -n 128 -k 256
   shape:
@@ -1095,7 +1042,7 @@ tests:
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 32, warps: 8}
 # Async WGMMA timing: two CTAs of two warpgroups each on one core, every
-# warpgroup's turn, tile-buffer prefetch and group completion modelled alike.
+# warpgroup's turn, tile-buffer fetches and group completion modelled alike.
 - id: model_parity-wgmma-async
   check: model_parity
   via: blackbox
@@ -1114,27 +1061,17 @@ tests:
   args: -m 64 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 16, warps: 16}
-# The same with the streaming tile buffers: slot prefetch across WGMMAs and
-# turns, all of a slot's reads in flight.
-- id: model_parity-wgmma-async-stream
-  check: model_parity
-  via: blackbox
-  xlen: [64]
-  app: sgemm_tcu_wg_async
-  args: -m 64 -n 64 -k 256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-  shape: {threads: 16, warps: 16}
 # The h100 tensor core's combination: FEDP2K (a dense uop spans 2 x TC_K)
-# with async WGMMA and the streaming tile buffers, on the h100 shape (64-bit,
-# 32-thread warps, a 128-byte LMEM bank row of 16 banks): each streamed slot
+# with async WGMMA and the 128-byte swizzle, on the h100 shape (64-bit,
+# 32-thread warps, a 128-byte LMEM bank row of 16 banks): each swizzled
 # read is a 32-byte slice.
-- id: model_parity-wgmma-async-stream-fedp2k
+- id: model_parity-wgmma-async-fedp2k
   check: model_parity
   via: blackbox
   xlen: [64]
   app: sgemm_tcu_wg_async
   args: -m 128 -n 64 -k 256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16
   shape: {threads: 32, warps: 8}
 # The same over several output tiles: two persistent CTAs of two warpgroups
 # each run four tiles, and every tile's epilogue and next WG_ARRIVE race the
@@ -1148,53 +1085,53 @@ tests:
   xlen: [64]
   app: sgemm_tcu_wg_async
   args: -m 128 -n 128 -k 512
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DPERSIST=2 -DNOLOAD=1 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DPERSIST=2 -DNOLOAD=1 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 16, warps: 16}
-# The FEDP2K streaming case with two DXA workers that take a copy idle first
+# The FEDP2K case with two DXA workers that take a copy idle first
 # (VX_CFG_DXA_IDLE_FIRST): a stage's A and B copies set up and run on the two
 # workers side by side, ahead of one staged behind a running transfer.
-- id: model_parity-wgmma-async-stream-fedp2k-idle-first
+- id: model_parity-wgmma-async-fedp2k-idle-first
   check: model_parity
   via: blackbox
   xlen: [64]
   app: sgemm_tcu_wg_async
   args: -m 128 -n 64 -k 256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1
   shape: {threads: 32, warps: 8}
 # The same with two transfer contexts per DXA worker (VX_CFG_DXA_CONTEXTS):
 # a stage's row-major A or B copy issues its reads while the copy ahead of
 # it on the worker drains, and each copy's barrier arrival comes from its
 # own context's last write. With the default fetch L0, as the h100 profile,
 # async WGMMA's issue holds and the L0's instruction runs share the ibuffer.
-- id: model_parity-wgmma-async-stream-fedp2k-ctx2
+- id: model_parity-wgmma-async-fedp2k-ctx2
   check: model_parity
   via: blackbox
   xlen: [64]
   app: sgemm_tcu_wg_async
   args: -m 128 -n 64 -k 256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2
   shape: {threads: 32, warps: 8}
 # The same with four transfer contexts: the address generator moves on to a
 # third and fourth copy while two older ones still drain, each completing on
 # its own context's count.
-- id: model_parity-wgmma-async-stream-fedp2k-ctx4
+- id: model_parity-wgmma-async-fedp2k-ctx4
   check: model_parity
   via: blackbox
   xlen: [64]
   app: sgemm_tcu_wg_async
   args: -m 128 -n 64 -k 256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=64
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=64
   shape: {threads: 32, warps: 8}
 # The same under virtual memory, with the DXA keeping 128 reads in flight:
 # every DXA read crosses the socket unit MMU. No other case runs the DXA with
 # VM on; this one also builds the RTL with the GMEM tag exactly full.
-- id: model_parity-wgmma-async-stream-fedp2k-ctx2-vm
+- id: model_parity-wgmma-async-fedp2k-ctx2-vm
   check: model_parity
   via: blackbox
   xlen: [64]
   app: sgemm_tcu_wg_async
   args: -m 128 -n 64 -k 256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_DXA_MAX_INFLIGHT=128 -DVX_CFG_VM_ENABLE
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_DXA_MAX_INFLIGHT=128 -DVX_CFG_VM_ENABLE
   shape: {threads: 32, warps: 8}
 # Tagless reads on one channel: dense copies' lines tagged {context, line
 # index}, 256 lines in flight on a counter, the LMEM address rebuilt on return.
@@ -1204,7 +1141,7 @@ tests:
   xlen: [64]
   app: sgemm_tcu_wg_pp
   args: -m128 -n128 -k256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=256
   shape: {threads: 32, warps: 16}
 # Two DXA channels (VX_CFG_DXA_ISSUE_WIDTH=2) on tagless reads, 512 lines in
 # flight: a dense row's two reads back to back on one channel, the rows
@@ -1220,7 +1157,7 @@ tests:
   via: blackbox
   app: sgemm_tcu_wg_pp
   args: -m128 -n128 -k256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_COMPACT=1 -DVX_CFG_BAR_ARRIVE_TX=1 -DVX_CFG_LMEM_FILL_PORT_ENABLE -DDXAF=3
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_COMPACT=1 -DVX_CFG_BAR_ARRIVE_TX=1 -DVX_CFG_LMEM_FILL_PORT_ENABLE -DDXAF=3
   shape: {threads: 32, warps: 16}
 # The same with two workers, whose four channels share the two ports, at 64
 # lines in flight; the copies carry the barrier ops (compact forms 3 and 4).
@@ -1230,7 +1167,7 @@ tests:
   xlen: [64]
   app: sgemm_tcu_wg_pp
   args: -m128 -n128 -k256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=64 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_COMPACT=1 -DDXAF=2
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=64 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_COMPACT=1 -DDXAF=2
   shape: {threads: 32, warps: 16}
 # Two channels on one worker under VM: the channels share the DXA's one
 # unit-MMU port, merged round robin ahead of it and split by the tag after it.
@@ -1240,7 +1177,7 @@ tests:
   xlen: [64]
   app: sgemm_tcu_wg_pp
   args: -m128 -n128 -k256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=256 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_VM_ENABLE
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=256 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_VM_ENABLE
   shape: {threads: 32, warps: 16}
 # DXA tensor store (VX_CFG_EXT_DXA_S2G_ENABLE) on a 128-byte LMEM row: one
 # group of stores from a 128-byte swizzled tile, columns clipped at the
@@ -1267,7 +1204,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg_pp
   args: -m128 -n128 -k256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=2 -DS2G=1 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=2 -DS2G=1 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2
   shape: {threads: 32, warps: 16}
 # Its cycles in SimX and RTL: the row reads, line writes and read completion.
 - id: model_parity-dxa-s2g
@@ -1287,9 +1224,9 @@ tests:
   xlen: [64]
   app: sgemm_tcu_wg_pp
   args: -m128 -n128 -k256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=2 -DS2G=1 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_LMEM_FILL_PORT_ENABLE
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=2 -DS2G=1 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_LMEM_FILL_PORT_ENABLE
   shape: {threads: 32, warps: 16}
-# Async WGMMA with the 128-byte swizzle and the streaming tile buffers on the
+# Async WGMMA with the 128-byte swizzle on the
 # 32-bit core the perf baselines measure: two CTAs of one warpgroup share the
 # turn gate, and each stage arrives through the DXA ring.
 - id: perf_gate-wgmma-async
@@ -1297,7 +1234,7 @@ tests:
   via: blackbox
   app: sgemm_tcu_wg_async
   args: -m 128 -n 64 -k 256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 32, warps: 8}
 - id: perf_gate-wgmma-sp-dxa
   check: perf_gate

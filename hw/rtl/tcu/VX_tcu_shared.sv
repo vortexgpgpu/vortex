@@ -57,12 +57,6 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
     wire [BLOCK_SIZE-1:0]          tbuf_ready_eff;
     tcu_turn_t                     turn;
-`ifdef VX_CFG_TCU_STREAM_ENABLE
-    tcu_prefetch_t [BLOCK_SIZE-1:0] prefetch;
-    wire [BLOCK_SIZE-1:0]          sa_use;
-    wire [BLOCK_SIZE-1:0]          sa_ready;
-    wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] sa_rs1_data;
-`endif
 
     VX_tcu_turn #(
         .INSTANCE_ID (`SFORMATF(("%s-turn", INSTANCE_ID))),
@@ -73,19 +67,11 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .exec_if  (exec_if),
         .tbuf_ready (tbuf_ready_eff),
         .turn     (turn)
-    `ifdef VX_CFG_TCU_STREAM_ENABLE
-      , .prefetch (prefetch)
-    `endif
     );
 
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_rsp
         assign shared_rsp[b].turn       = turn;
         assign shared_rsp[b].tbuf_ready = tbuf_ready_eff[b];
-    `ifdef VX_CFG_TCU_STREAM_ENABLE
-        assign shared_rsp[b].sa_use      = sa_use[b];
-        assign shared_rsp[b].sa_ready    = sa_ready[b];
-        assign shared_rsp[b].sa_rs1_data = sa_rs1_data[b];
-    `endif
     end
 `endif
 
@@ -107,12 +93,6 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `ifdef VX_CFG_TCU_ASYNC_ENABLE
         .block_rsp      (block_rsp),
         .tbuf_ready_eff (tbuf_ready_eff),
-    `endif
-    `ifdef VX_CFG_TCU_STREAM_ENABLE
-        .prefetch       (prefetch),
-        .sa_use         (sa_use),
-        .sa_ready       (sa_ready),
-        .sa_rs1_data    (sa_rs1_data),
     `endif
         .tcu_lmem_if    (tcu_lmem_if),
         .bbuf_rs2_data  (bbuf_rs2_data),

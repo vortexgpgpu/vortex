@@ -449,19 +449,6 @@ public:
     abuf_.fill(abuf_slot_t{});
     bbuf_ = bbuf_slot_t{};
   #endif
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-    for (auto &a : sa_) {
-      a.fill(sslot_t{});
-    }
-    sb_.fill(sslot_t{});
-    pa_.fill(spos_t{});
-    pb_.fill(spos_t{});
-    pred_.fill(spred_t{});
-    te_.fill(1);
-    te_g_ = 0;
-    src_a_.fill(-1);
-    src_b_.fill(-1);
-#endif
     cur_block_ = 0;
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
     raised_.clear();
@@ -559,10 +546,6 @@ public:
   struct async_wg_t {
     uint32_t arrived = 0; // blocks whose warp accepted WG_ARRIVE
     uint32_t cta = 0;     // the arrived warps' CTA slot
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-    std::array<uint32_t, kBlocks> desc_a{};
-    uint32_t desc_b = 0;
-#endif
     std::array<uint32_t, kBlocks> lead{}; // closes ahead of the slowest block
   };
 
@@ -596,9 +579,6 @@ public:
   bool owner_miss_ = false;
   int32_t grant_q_ = -1;   // granted last cycle
   uint64_t rd_done_q_ = 0; // warpgroups read at every block last cycle
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-  uint32_t pf_valid_ = 0; // blocks prefetching the turn's first tiles
-#endif
 
   void async_reset() {
     aw_.fill(async_warp_t{});
@@ -613,9 +593,6 @@ public:
     owner_miss_ = false;
     grant_q_ = -1;
     rd_done_q_ = 0;
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-    pf_valid_ = 0;
-#endif
     phase_.fill(0);
   }
 
@@ -630,9 +607,6 @@ public:
     w.res_due.push_back(due);
     ++w.rd_pend;
     ++awg_.at(wid / kBlocks).lead.at(wid % kBlocks);
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-    ++te_.at(wid % kBlocks);
-#endif
   }
 
   // A closing op waits at the block input while its warp has kGroups groups
@@ -655,9 +629,6 @@ public:
       if (!turn_valid_ || (wid / kBlocks) != turn_wg_ || ((turn_ended_ >> b) & 1)) {
         async_error("async WGMMA outside its warpgroup's turn", wid);
       }
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-      pf_valid_ &= ~(1u << b);
-#endif
       if (args.commit) {
         async_turn_end(b, wid);
       }
@@ -749,19 +720,12 @@ public:
           turn_wg_ = g;
           turn_ended_ = 0;
           grant_q_ = g;
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-          pf_valid_ = kAllBlocks;
-          ++te_g_;
-#endif
           DT(3, simobject_->name() << " turn: grant wg=" << g);
           break;
         }
       }
     } else if (turn_ended_ == kAllBlocks) {
       turn_valid_ = false;
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-      pf_valid_ = 0;
-#endif
     }
   }
 #endif
@@ -1054,10 +1018,6 @@ public:
             }
             wg.cta = trace->cta_id;
             wg.arrived |= (1u << b);
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-            wg.desc_a.at(b) = trace->src_data.at(0).at(0).u32;
-            wg.desc_b = trace->src_data.at(1).at(0).u32;
-#endif
             w.arrived = true;
           } break;
           }
@@ -1241,11 +1201,6 @@ public:
         phase_.at(b) = 0;
         aw_.at(trace->wid).last_due = now + kMmaLatency;
         if (tpuArgs.is_async) {
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-          if (tpuArgs.is_first_uop) {
-            pred_.at(b).open = false;
-          }
-#endif
           this->async_uop(b, trace->wid, tpuArgs, now + kMmaLatency);
         } else if (turn_valid_ && !tpuArgs.is_setup_uop) {
           this->async_error("WMMA or sync WGMMA during an async turn", trace->wid);
@@ -1396,432 +1351,12 @@ public:
     uint32_t cd_nregs = 0;
     uint32_t fmt_s = 0;
     uint32_t desc_b = 0;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-    uint32_t desc_a = 0;
-    bool is_async = false;
-    bool commit = false;
-#endif
 
     // The A buffer forces a refetch on a WGMMA's first compute uop.
     bool first_compute() const {
       return step_m == 0 && step_n == 0 && step_k == 0;
     }
   };
-
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-  // Streaming tile buffers (VX_tcu_abuf_stream, VX_tcu_bbuf_stream). An async
-  // WGMMA operand that is a dense row-major slab in the 128-byte swizzle with
-  // a 128-byte row stride (K-major for B) streams; every other operand, and
-  // sync WGMMA, keeps the abuf/bbuf.
-  //
-  // A unit is what one slot holds: an A k-stripe (M_STEPS x tcM rows), or 8
-  // K-major B rows (8 / tcN blocks). Its gather reads take 8 rows' 16-byte
-  // slices, or with FEDP2K's 32-byte slices the 4 rows of one parity in an
-  // 8-row group. A slot is keyed by (te, descriptor offset, unit): te is the
-  // turn epoch, so a slot only serves the turn it was fetched in, whose
-  // stages are stable from its WG_ARRIVE to its close.
-  static constexpr uint32_t kSASlots = TcuTbuf::STREAM_A_SLOTS;
-  static constexpr uint32_t kSBSlots = TcuTbuf::STREAM_B_SLOTS;
-  static constexpr bool kSSeg32 = (kFedpWords == 8);
-  static constexpr uint32_t kSARows = wg_cfg::m_steps * cfg::tcM;
-  static constexpr uint32_t kSUnitRows = 8;
-  static constexpr uint32_t kSBpu = kSUnitRows / cfg::tcN; // B blocks per unit
-  static constexpr uint32_t kSRowBytes = 128;
-  static constexpr uint32_t kSTargetPrio = 64;
-  static_assert(kFedpWords == 4 || kFedpWords == 8, "streaming tile buffers read 16-byte or 32-byte row slices");
-  static_assert(kSARows % kSUnitRows == 0 && cfg::tcN <= kSUnitRows && (kSUnitRows % cfg::tcN) == 0,
-                "streaming tile buffers gather groups of 8 rows");
-
-  struct sslot_t {
-    bool live = false;
-    bool done = false; // every read returned, as of the cycle's start
-    uint32_t te = 0;
-    uint32_t desc = 0; // descriptor offset
-    uint32_t cdn = 0;
-    uint32_t unit = 0;
-  };
-
-  // A block's last streaming position.
-  struct spos_t {
-    bool valid = false;
-    uint32_t te = 0;
-    uint32_t desc = 0;
-    uint32_t cdn = 0;
-    uint32_t unit = 0;
-  };
-
-  // A block's async WGMMAs, for the guess of its next one: within a turn,
-  // the next descriptors are the current ones plus the last stride.
-  struct spred_t {
-    bool open = false; // the block's head is a WGMMA's first uop, already counted
-    bool have = false;
-    bool stride_ok = false;
-    bool commit = false;
-    uint32_t te = 0;
-    uint32_t desc_a = 0;
-    uint32_t desc_b = 0;
-    uint32_t stride_a = 0;
-    uint32_t stride_b = 0;
-    uint32_t cdn = 0;
-  };
-
-  // The next WGMMA's descriptors at a block.
-  struct starget_t {
-    bool valid = false;
-    uint32_t te = 0;
-    uint32_t desc_a = 0;
-    uint32_t desc_b = 0;
-    uint32_t cdn = 0;
-  };
-
-  static bool stream_ok(uint32_t desc) {
-    return vt::smem_desc_swizzle(desc) == vt::smem_swizzle_128B && vt::smem_desc_stride(desc) == kSRowBytes;
-  }
-
-  static uint32_t s_nsteps(uint32_t cdn) {
-    return xtile_n_of(cdn) / cfg::tcN;
-  }
-
-  static uint32_t sb_units(uint32_t cdn) {
-    return wg_cfg::k_steps * s_nsteps(cdn) / kSBpu;
-  }
-
-  // The gather reads of a unit's rows, given each row's slice start before
-  // the swizzle.
-  static std::vector<TcuTbuf::LmemRead> stream_reads(const std::vector<uint64_t> &rows) {
-    constexpr uint32_t kPer = kSSeg32 ? 4 : 8;
-    std::vector<TcuTbuf::LmemRead> reads;
-    for (uint32_t g = 0; g < rows.size() / kPer; ++g) {
-      TcuTbuf::LmemRead r;
-      r.gather = true;
-      for (uint32_t i = 0; i < kPer; ++i) {
-        uint32_t row = kSSeg32 ? ((g >> 1) * 8 + (g & 1) + 2 * i) : (g * 8 + i);
-        for (uint32_t c = 0; c < kSegBytes; c += LocalMem::GATHER_SEG_BYTES) {
-          r.push_back(vt::smem_swizzle(rows.at(row) + c, vt::smem_swizzle_128B));
-        }
-      }
-      reads.push_back(std::move(r));
-    }
-    return reads;
-  }
-
-  static std::vector<TcuTbuf::LmemRead> sa_reads(uint32_t desc_off, uint32_t k) {
-    uint64_t base = uint64_t(VX_MEM_LMEM_BASE_ADDR) + desc_off + k * kSegBytes;
-    std::vector<uint64_t> rows;
-    for (uint32_t r = 0; r < kSARows; ++r) {
-      rows.push_back(base + r * kSRowBytes);
-    }
-    return stream_reads(rows);
-  }
-
-  static std::vector<TcuTbuf::LmemRead> sb_reads(uint32_t desc_off, uint32_t cdn, uint32_t u) {
-    uint32_t n_steps = s_nsteps(cdn);
-    uint32_t blk = u * kSBpu;
-    uint64_t base = uint64_t(VX_MEM_LMEM_BASE_ADDR) + desc_off + (blk / n_steps) * kSegBytes + uint64_t(blk % n_steps) * cfg::tcN * kSRowBytes;
-    std::vector<uint64_t> rows;
-    for (uint32_t r = 0; r < kSUnitRows; ++r) {
-      rows.push_back(base + r * kSRowBytes);
-    }
-    return stream_reads(rows);
-  }
-
-  static bool s_match(const sslot_t &sl, uint32_t te, uint32_t desc, uint32_t cdn, uint32_t unit) {
-    return sl.live && sl.te == te && sl.desc == desc && sl.cdn == cdn && sl.unit == unit;
-  }
-
-  // A new async WGMMA at block b, seen at its first uop: learn the stride
-  // from the block's previous WGMMA in the same turn.
-  void s_learn(uint32_t b, const tbuf_req_t &r) {
-    auto &p = pred_.at(b);
-    if (!r.is_first_uop || p.open) {
-      return;
-    }
-    uint32_t te = te_.at(b);
-    if (p.have && p.te == te) {
-      p.stride_a = r.desc_a - p.desc_a;
-      p.stride_b = r.desc_b - p.desc_b;
-      p.stride_ok = true;
-    }
-    p.have = true;
-    p.open = true;
-    p.te = te;
-    p.desc_a = r.desc_a;
-    p.desc_b = r.desc_b;
-    p.cdn = r.cd_nregs;
-    p.commit = r.commit;
-  }
-
-  // The block's next WGMMA: the guess while its current one leaves the batch
-  // open, else the turn's first WGMMA from its WG_ARRIVE descriptors.
-  starget_t s_target(uint32_t b) const {
-    starget_t t;
-    auto &p = pred_.at(b);
-    if (p.have && p.te == te_.at(b) && !p.commit && p.stride_ok) {
-      t.valid = true;
-      t.te = p.te;
-      t.desc_a = p.desc_a + p.stride_a;
-      t.desc_b = p.desc_b + p.stride_b;
-      t.cdn = p.cdn;
-    } else if (turn_valid_ && ((pf_valid_ >> b) & 1)) {
-      auto &wg = awg_.at(turn_wg_);
-      t.valid = true;
-      t.te = te_g_;
-      t.desc_a = wg.desc_a.at(b);
-      t.desc_b = wg.desc_b;
-      t.cdn = p.cdn;
-    }
-    return t;
-  }
-
-  // One slot of a streaming buffer to fill: a free one, else (for a uop's
-  // own unit) an idle slot that `keep` does not protect.
-  template <typename Slots, typename Idle, typename Keep>
-  static int32_t s_pick(const Slots &S, bool need, Idle idle, Keep keep) {
-    for (uint32_t i = 0; i < S.size(); ++i) {
-      if (!S[i].live && idle(i)) {
-        return int32_t(i);
-      }
-    }
-    if (need) {
-      for (int32_t i = int32_t(S.size()) - 1; i >= 0; --i) {
-        if (S[i].live && idle(i) && !keep(i)) {
-          return i;
-        }
-      }
-    }
-    return -1;
-  }
-
-  // Block b's streaming A buffer. `r` is its uop's request, or null.
-  bool sa_step(uint32_t b, const tbuf_req_t *r) {
-    auto &tbuf = simobject_->tbuf();
-    auto &S = sa_.at(b);
-    auto &pos = pa_.at(b);
-    uint32_t te = te_.at(b);
-    starget_t tg = this->s_target(b);
-    bool tg_ok = tg.valid && stream_ok(tg.desc_a);
-    uint32_t tg_off = vt::smem_desc_offset(tg.desc_a);
-    uint32_t nd = r ? vt::smem_desc_offset(r->desc_a) : 0;
-    uint32_t nk = r ? r->step_k : 0;
-
-    // The slots' keys against the other blocks', from the state at the
-    // cycle's start and the position before this cycle's uop (RTL sk_key).
-    for (uint32_t i = 0; i < kSASlots; ++i) {
-      auto &sl = S[i];
-      bool cur = pos.valid && sl.te == pos.te && sl.desc == pos.desc;
-      tbuf->stream_key_a(b, i, sl.live, (cur ? 0 : kSTargetPrio) + sl.unit);
-    }
-
-    bool ready = false;
-    src_a_.at(b) = -1;
-    for (uint32_t i = 0; r && i < kSASlots; ++i) {
-      if (s_match(S[i], te, nd, 0, nk) && S[i].done) {
-        ready = true;
-        src_a_.at(b) = int32_t(i);
-      }
-    }
-    if (r) {
-      pos = {true, te, nd, 0, nk};
-    }
-
-    // Slots behind the block's position in its turn and not the next
-    // WGMMA's are dropped, with their unsent reads.
-    auto kept = [&](uint32_t i) {
-      auto &sl = S[i];
-      return (pos.valid && pos.te == te && sl.te == pos.te && sl.desc == pos.desc && sl.unit >= pos.unit) || (tg_ok && sl.te == tg.te && sl.desc == tg_off);
-    };
-    for (uint32_t i = 0; i < kSASlots; ++i) {
-      if (S[i].live && !kept(i)) {
-        S[i].live = false;
-        tbuf->stream_drop_a(b, i);
-      }
-    }
-    auto present = [&](uint32_t te_, uint32_t d, uint32_t u) {
-      for (auto &sl : S) {
-        if (s_match(sl, te_, d, 0, u)) {
-          return true;
-        }
-      }
-      return false;
-    };
-    auto idle = [&](uint32_t i) { return !tbuf->stream_inflight_a(b, i); };
-    auto exact = [&](uint32_t i) { return r && s_match(S[i], te, nd, 0, nk); };
-
-    // One fill: the uop's stripe, the WGMMA's next stripes, the next WGMMA's.
-    int32_t slot = -1;
-    uint32_t a_te = 0, a_off = 0, a_unit = 0;
-    bool a_tg = false;
-    if (r && !present(te, nd, nk)) {
-      slot = s_pick(S, true, idle, exact);
-      a_te = te, a_off = nd, a_unit = nk;
-    }
-    for (uint32_t u = nk + 1; r && slot < 0 && u < wg_cfg::k_steps && u < nk + kSASlots; ++u) {
-      if (!present(te, nd, u)) {
-        slot = s_pick(S, false, idle, exact);
-        a_te = te, a_off = nd, a_unit = u;
-        break;
-      }
-    }
-    for (uint32_t u = 0; tg_ok && slot < 0 && u < wg_cfg::k_steps && u < kSASlots; ++u) {
-      if (!present(tg.te, tg_off, u)) {
-        slot = s_pick(S, false, idle, exact);
-        a_te = tg.te, a_off = tg_off, a_unit = u, a_tg = true;
-        break;
-      }
-    }
-    if (slot >= 0) {
-      S[slot] = sslot_t{true, false, a_te, a_off, 0, a_unit};
-      tbuf->stream_fill_a(b, slot, sa_reads(a_off, a_unit), (a_tg ? kSTargetPrio : 0) + a_unit);
-      DT(3, simobject_->name() << " sabuf" << b << ": alloc slot=" << slot << ", te=" << a_te << ", off=0x" << std::hex
-                               << a_off << std::dec << ", stripe=" << a_unit << (a_tg ? ", next WGMMA" : ""));
-    }
-    for (uint32_t i = 0; i < kSASlots; ++i) {
-      auto &sl = S[i];
-      bool cur = pos.valid && sl.te == pos.te && sl.desc == pos.desc;
-      tbuf->stream_prio_a(b, i, (cur ? 0 : kSTargetPrio) + sl.unit);
-    }
-    return ready;
-  }
-
-  // The shared streaming B ring. `use` masks the blocks whose uop streams B.
-  uint32_t sb_step(const std::array<tbuf_req_t, VX_CFG_NUM_TCU_BLOCKS> &reqs, uint32_t use) {
-    auto &tbuf = simobject_->tbuf();
-    auto &S = sb_;
-    std::array<uint32_t, kBlocks> nd{}, nu{};
-    int32_t rep = -1;
-    for (uint32_t b = 0; b < kBlocks; ++b) {
-      if (!((use >> b) & 1)) {
-        continue;
-      }
-      auto &r = reqs.at(b);
-      nd[b] = vt::smem_desc_offset(r.desc_b);
-      nu[b] = (r.step_k * s_nsteps(r.cd_nregs) + r.step_n) / kSBpu;
-      if (rep < 0) {
-        rep = int32_t(b);
-      }
-    }
-    // the next WGMMA of the lowest block that has one
-    starget_t tg;
-    for (uint32_t b = 0; b < kBlocks && !tg.valid; ++b) {
-      tg = this->s_target(b);
-    }
-    bool tg_ok = tg.valid && stream_ok(tg.desc_b);
-    uint32_t tg_off = vt::smem_desc_offset(tg.desc_b);
-
-    uint32_t ready = 0;
-    for (uint32_t b = 0; b < kBlocks; ++b) {
-      src_b_.at(b) = -1;
-      if (!((use >> b) & 1)) {
-        continue;
-      }
-      auto &r = reqs.at(b);
-      for (uint32_t i = 0; i < kSBSlots; ++i) {
-        if (s_match(S[i], te_.at(b), nd[b], r.cd_nregs, nu[b]) && S[i].done) {
-          ready |= (1u << b);
-          src_b_.at(b) = int32_t(i);
-        }
-      }
-      pb_.at(b) = {true, te_.at(b), nd[b], r.cd_nregs, nu[b]};
-    }
-
-    // Slots behind every block's position in its turn and not the next
-    // WGMMA's are dropped, with their unsent reads.
-    auto kept = [&](uint32_t i) {
-      auto &sl = S[i];
-      for (uint32_t b = 0; b < kBlocks; ++b) {
-        auto &pos = pb_.at(b);
-        if (pos.valid && pos.te == te_.at(b) && sl.te == pos.te && sl.desc == pos.desc && sl.cdn == pos.cdn && sl.unit >= pos.unit) {
-          return true;
-        }
-      }
-      return tg_ok && sl.te == tg.te && sl.desc == tg_off && sl.cdn == tg.cdn;
-    };
-    for (uint32_t i = 0; i < kSBSlots; ++i) {
-      if (S[i].live && !kept(i)) {
-        S[i].live = false;
-        tbuf->stream_drop_b(i);
-      }
-    }
-    auto present = [&](uint32_t te, uint32_t d, uint32_t cdn, uint32_t u) {
-      for (auto &sl : S) {
-        if (s_match(sl, te, d, cdn, u)) {
-          return true;
-        }
-      }
-      return false;
-    };
-    auto idle = [&](uint32_t i) { return !tbuf->stream_inflight_b(i); };
-    auto exact = [&](uint32_t i) {
-      for (uint32_t b = 0; b < kBlocks; ++b) {
-        if (((use >> b) & 1) && s_match(S[i], te_.at(b), nd[b], reqs.at(b).cd_nregs, nu[b])) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    // One fill: a uop's unit (lowest block first), the lowest block's next
-    // units, the next WGMMA's first units.
-    int32_t slot = -1;
-    sslot_t key;
-    bool k_tg = false;
-    for (uint32_t b = 0; slot < 0 && b < kBlocks; ++b) {
-      auto &r = reqs.at(b);
-      if (((use >> b) & 1) && !present(te_.at(b), nd[b], r.cd_nregs, nu[b])) {
-        slot = s_pick(S, true, idle, exact);
-        key = sslot_t{true, false, te_.at(b), nd[b], r.cd_nregs, nu[b]};
-      }
-    }
-    if (rep >= 0) {
-      auto &r = reqs.at(rep);
-      uint32_t te = te_.at(rep);
-      for (uint32_t u = nu[rep] + 1; slot < 0 && u < sb_units(r.cd_nregs) && u < nu[rep] + kSBSlots; ++u) {
-        if (!present(te, nd[rep], r.cd_nregs, u)) {
-          slot = s_pick(S, false, idle, exact);
-          key = sslot_t{true, false, te, nd[rep], r.cd_nregs, u};
-          break;
-        }
-      }
-    }
-    for (uint32_t u = 0; tg_ok && slot < 0 && u < sb_units(tg.cdn) && u < kSBSlots; ++u) {
-      if (!present(tg.te, tg_off, tg.cdn, u)) {
-        slot = s_pick(S, false, idle, exact);
-        key = sslot_t{true, false, tg.te, tg_off, tg.cdn, u};
-        k_tg = true;
-        break;
-      }
-    }
-    if (slot >= 0) {
-      S[slot] = key;
-      tbuf->stream_fill_b(slot, sb_reads(key.desc, key.cdn, key.unit), (k_tg ? kSTargetPrio : 0) + key.unit);
-      DT(3, simobject_->name() << " sbbuf: alloc slot=" << slot << ", te=" << key.te << ", off=0x" << std::hex
-                               << key.desc << std::dec << ", unit=" << key.unit << (k_tg ? ", next WGMMA" : ""));
-    }
-    for (uint32_t i = 0; i < kSBSlots; ++i) {
-      auto &sl = S[i];
-      bool cur = false;
-      for (auto &pos : pb_) {
-        cur |= pos.valid && sl.te == pos.te && sl.desc == pos.desc && sl.cdn == pos.cdn;
-      }
-      tbuf->stream_prio_b(i, (cur ? 0 : kSTargetPrio) + sl.unit);
-    }
-    return ready;
-  }
-
-  // End of cycle: a slot whose reads have all returned serves from the next.
-  void s_done() {
-    auto &tbuf = simobject_->tbuf();
-    for (uint32_t b = 0; b < kBlocks; ++b) {
-      for (uint32_t i = 0; i < kSASlots; ++i) {
-        auto &sl = sa_.at(b)[i];
-        sl.done = sl.live && !tbuf->stream_filling_a(b, i);
-      }
-    }
-    for (uint32_t i = 0; i < kSBSlots; ++i) {
-      sb_[i].done = sb_[i].live && !tbuf->stream_filling_b(i);
-    }
-  }
-#endif
 
   // Evaluate the A/B tile buffers for the uops at the head of each block
   // and return the blocks whose WGMMA compute uop may fire.
@@ -1919,47 +1454,10 @@ public:
       req.cd_nregs     = tpuArgs.cd_nregs;
       req.fmt_s        = tpuArgs.fmt_s;
       req.desc_b       = wgmma_desc_[wid][1];
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-      req.desc_a = wgmma_desc_[wid][0];
-      req.is_async = tpuArgs.is_async;
-      req.commit = tpuArgs.commit;
-#endif
       if (rep < 0) {
         rep = b;
       }
     }
-
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-    // Async uops with streaming operands take the streaming buffers; the
-    // abuf/bbuf serve the rest.
-    uint32_t sa_use = 0;
-    uint32_t sb_use = 0;
-    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
-      auto &r = reqs.at(b);
-      if (!r.valid || !r.is_async || r.is_sparse) {
-        continue;
-      }
-      if (r.a_is_smem && stream_ok(r.desc_a)) {
-        sa_use |= (1u << b);
-      }
-      if (stream_ok(r.desc_b)) {
-        sb_use |= (1u << b);
-      }
-      this->s_learn(b, r);
-    }
-    std::array<bool, VX_CFG_NUM_TCU_BLOCKS> sa_ready{};
-    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
-      sa_ready.at(b) = this->sa_step(b, ((sa_use >> b) & 1) ? &reqs.at(b) : nullptr);
-    }
-    uint32_t sb_ready = this->sb_step(reqs, sb_use);
-    rep = -1;
-    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
-      if (reqs.at(b).valid && !((sb_use >> b) & 1)) {
-        rep = int32_t(b);
-        break;
-      }
-    }
-#endif
 
     // Shared B buffer, keyed by the lowest block with a uop.
     bool bbuf_ready = true;
@@ -1998,11 +1496,6 @@ public:
       if (!r.valid || !r.a_is_smem) {
         continue;
       }
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-      if ((sa_use >> b) & 1) {
-        continue;
-      }
-#endif
       bool resident = slot.valid && slot.step_k == r.step_k && (!r.first_compute() || slot.first_refetched);
       if (resident) {
         continue;
@@ -2023,17 +1516,6 @@ public:
       if (!r.valid) {
         continue;
       }
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-      if ((sa_use >> b) & 1) {
-        abuf_ready.at(b) = sa_ready.at(b);
-      }
-      if ((sb_use >> b) & 1) {
-        if (abuf_ready.at(b) && ((sb_ready >> b) & 1)) {
-          ready_mask |= (1u << b);
-        }
-        continue;
-      }
-#endif
       auto& p = reqs.at(rep);
       bool key_match = (vt::smem_desc_offset(r.desc_b) == vt::smem_desc_offset(p.desc_b))
                     && r.step_k == p.step_k
@@ -2067,9 +1549,6 @@ public:
         slot.first_refetched = false;
       }
     }
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-    this->s_done();
-#endif
 
     return ready_mask;
   }
@@ -2762,23 +2241,9 @@ private:
     auto& tbuf = simobject_->tbuf();
     uint32_t b = cur_block_;
     if (desc.base == cur_a_desc_base_) {
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-      if (src_a_.at(b) >= 0) {
-        uint32_t slot = uint32_t(src_a_.at(b));
-        return gather_word([&](uint64_t addr) { return tbuf->stream_read_a(b, slot, addr); },
-                           desc, row, col, fmt_s, pack_along_row, false, cur_is_sparse_);
-      }
-#endif
       return gather_word([&](uint64_t addr) { return tbuf->read_a(b, addr); },
                          desc, row, col, fmt_s, pack_along_row, false, cur_is_sparse_);
     }
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-    if (src_b_.at(b) >= 0) {
-      uint32_t slot = uint32_t(src_b_.at(b));
-      return gather_word([&](uint64_t addr) { return tbuf->stream_read_b(slot, addr); },
-                         desc, row, col, fmt_s, pack_along_row, sparse_b, false);
-    }
-#endif
     return gather_word([&](uint64_t addr) { return tbuf->read_b(addr); },
                        desc, row, col, fmt_s, pack_along_row, sparse_b, false);
   }
@@ -2865,17 +2330,6 @@ private:
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
   std::array<abuf_slot_t, VX_CFG_NUM_TCU_BLOCKS> abuf_;
   bbuf_slot_t bbuf_;
-#endif
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-  std::array<std::array<sslot_t, kSASlots>, kBlocks> sa_;
-  std::array<sslot_t, kSBSlots> sb_;
-  std::array<spos_t, kBlocks> pa_; // each block's last streaming A position
-  std::array<spos_t, kBlocks> pb_; // and B position
-  std::array<spred_t, kBlocks> pred_;
-  std::array<uint32_t, kBlocks> te_;   // a block's turn epoch: batch closes passed + 1
-  uint32_t te_g_ = 0;                  // turn grants
-  std::array<int32_t, kBlocks> src_a_; // streaming slot that serves the block's uop, -1: the abuf/bbuf
-  std::array<int32_t, kBlocks> src_b_;
 #endif
 };
 

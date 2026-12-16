@@ -30,18 +30,9 @@ constexpr uint64_t kLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
 // Q+1 buffers share one LMEM port. Buffer IDs, in priority order:
 //   0 .. VX_CFG_NUM_TCU_BLOCKS-1   → abuf[b]
 //   VX_CFG_NUM_TCU_BLOCKS          → bbuf
-// and with the streaming buffers, one ID per slot:
-//   kSBOffset + s                  → stream B slot s
-//   kSAOffset + b * A_SLOTS + s    → stream A slot s of block b
+constexpr uint32_t kNumBuffers = VX_CFG_NUM_TCU_BLOCKS + 1;
 constexpr uint32_t kAOffset    = 0;
 constexpr uint32_t kBOffset    = VX_CFG_NUM_TCU_BLOCKS;
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-constexpr uint32_t kSBOffset = VX_CFG_NUM_TCU_BLOCKS + 1;
-constexpr uint32_t kSAOffset = kSBOffset + TcuTbuf::STREAM_B_SLOTS;
-constexpr uint32_t kNumBuffers = kSAOffset + VX_CFG_NUM_TCU_BLOCKS * TcuTbuf::STREAM_A_SLOTS;
-#else
-constexpr uint32_t kNumBuffers = VX_CFG_NUM_TCU_BLOCKS + 1;
-#endif
 
 struct Buffer {
   std::deque<TcuTbuf::LmemRead> pending_;
@@ -54,9 +45,6 @@ struct Buffer {
   uint32_t next_tag_ = 0;
   uint64_t reads_ = 0;
   uint32_t max_inflight_ = 1;
-  uint32_t prio_ = 0;  // a streaming slot's issue order in its buffer
-  uint32_t xkey_ = 0;  // a stream A slot's key against the other blocks'
-  bool xpend_ = false; // ... and whether it had reads left at the cycle's start
 
   bool filling() const {
     return !pending_.empty() || !inflight_.empty();
@@ -190,7 +178,7 @@ public:
         return;
       }
     }
-    for (uint32_t s = 0; s <= kBOffset; ++s) {
+    for (uint32_t s = 0; s < kNumBuffers; ++s) {
       auto& b = bufs_.at(s);
       if (b.pending_.empty() || b.inflight_.size() >= b.max_inflight_) {
         continue;
@@ -199,45 +187,8 @@ public:
         continue;
       }
       this->issue(s, b);
-      return;
+      break;
     }
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-    // A streaming buffer presents its slot of lowest priority value with
-    // reads left, whatever is in flight; stream B, then stream A by block.
-    // A stream A slot is held while another block's slot that had reads left
-    // at the cycle's start has a lower key, or the same key in a lower block
-    // (VX_tcu_tbuf sk_hold): the blocks fire together, so all their first
-    // stripes of a turn go before any second.
-    auto held = [&](uint32_t q, uint32_t s) {
-      auto &bs = bufs_.at(s);
-      for (uint32_t o = 0; o < VX_CFG_NUM_TCU_BLOCKS; ++o) {
-        for (uint32_t j = 0; o != q && j < TcuTbuf::STREAM_A_SLOTS; ++j) {
-          auto &bt = bufs_.at(kSAOffset + o * TcuTbuf::STREAM_A_SLOTS + j);
-          if (bt.xpend_ && (bt.xkey_ < bs.xkey_ || (bt.xkey_ == bs.xkey_ && o < q))) {
-            return true;
-          }
-        }
-      }
-      return false;
-    };
-    auto stream_pick = [&](uint32_t first, uint32_t count, int32_t q) -> int32_t {
-      int32_t pick = -1;
-      for (uint32_t s = first; s < first + count; ++s) {
-        auto &b = bufs_.at(s);
-        if (!b.pending_.empty() && !(q >= 0 && held(uint32_t(q), s)) && (pick < 0 || b.prio_ < bufs_.at(pick).prio_)) {
-          pick = int32_t(s);
-        }
-      }
-      return pick;
-    };
-    int32_t pick = stream_pick(kSBOffset, TcuTbuf::STREAM_B_SLOTS, -1);
-    for (uint32_t q = 0; pick < 0 && q < VX_CFG_NUM_TCU_BLOCKS; ++q) {
-      pick = stream_pick(kSAOffset + q * TcuTbuf::STREAM_A_SLOTS, TcuTbuf::STREAM_A_SLOTS, int32_t(q));
-    }
-    if (pick >= 0) {
-      this->issue(uint32_t(pick), bufs_.at(pick));
-    }
-#endif
   }
 
 private:
@@ -317,15 +268,6 @@ private:
 #endif
 
   std::string buf_name(uint32_t source) const {
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-    if (source >= kSAOffset) {
-      uint32_t i = source - kSAOffset;
-      return "sabuf" + std::to_string(i / TcuTbuf::STREAM_A_SLOTS) + "." + std::to_string(i % TcuTbuf::STREAM_A_SLOTS);
-    }
-    if (source >= kSBOffset) {
-      return "sbbuf." + std::to_string(source - kSBOffset);
-    }
-#endif
     return (source == kBOffset) ? std::string("bbuf")
                                 : ("abuf" + std::to_string(source - kAOffset));
   }
@@ -367,43 +309,5 @@ std::shared_ptr<mem_block_t> TcuTbuf::read_b(uint64_t line_addr) const {
 
 void TcuTbuf::invalidate_a(uint32_t b) { impl_->buf(kAOffset + b).invalidate(); }
 void TcuTbuf::invalidate_b()           { impl_->buf(kBOffset).invalidate(); }
-
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-static uint32_t sa_id(uint32_t b, uint32_t slot) { return kSAOffset + b * TcuTbuf::STREAM_A_SLOTS + slot; }
-static uint32_t sb_id(uint32_t slot) { return kSBOffset + slot; }
-
-void TcuTbuf::stream_fill_a(uint32_t b, uint32_t slot, std::vector<LmemRead> reads, uint32_t prio) {
-  auto &buf = impl_->buf(sa_id(b, slot));
-  buf.fill(std::move(reads));
-  buf.prio_ = prio;
-  buf.xkey_ = prio;
-}
-void TcuTbuf::stream_fill_b(uint32_t slot, std::vector<LmemRead> reads, uint32_t prio) {
-  auto &buf = impl_->buf(sb_id(slot));
-  buf.fill(std::move(reads));
-  buf.prio_ = prio;
-}
-void TcuTbuf::stream_prio_a(uint32_t b, uint32_t slot, uint32_t prio) { impl_->buf(sa_id(b, slot)).prio_ = prio; }
-void TcuTbuf::stream_prio_b(uint32_t slot, uint32_t prio) { impl_->buf(sb_id(slot)).prio_ = prio; }
-void TcuTbuf::stream_key_a(uint32_t b, uint32_t slot, bool live, uint32_t key) {
-  auto &buf = impl_->buf(sa_id(b, slot));
-  buf.xkey_ = key;
-  buf.xpend_ = live && !buf.pending_.empty();
-}
-void TcuTbuf::stream_drop_a(uint32_t b, uint32_t slot) { impl_->buf(sa_id(b, slot)).pending_.clear(); }
-void TcuTbuf::stream_drop_b(uint32_t slot) { impl_->buf(sb_id(slot)).pending_.clear(); }
-
-bool TcuTbuf::stream_filling_a(uint32_t b, uint32_t slot) const { return impl_->buf(sa_id(b, slot)).filling(); }
-bool TcuTbuf::stream_filling_b(uint32_t slot) const { return impl_->buf(sb_id(slot)).filling(); }
-bool TcuTbuf::stream_inflight_a(uint32_t b, uint32_t slot) const { return !impl_->buf(sa_id(b, slot)).inflight_.empty(); }
-bool TcuTbuf::stream_inflight_b(uint32_t slot) const { return !impl_->buf(sb_id(slot)).inflight_.empty(); }
-
-std::shared_ptr<mem_block_t> TcuTbuf::stream_read_a(uint32_t b, uint32_t slot, uint64_t line_addr) const {
-  return impl_->buf(sa_id(b, slot)).read(line_addr);
-}
-std::shared_ptr<mem_block_t> TcuTbuf::stream_read_b(uint32_t slot, uint64_t line_addr) const {
-  return impl_->buf(sb_id(slot)).read(line_addr);
-}
-#endif
 
 uint64_t TcuTbuf::reads() const { return impl_->reads(); }

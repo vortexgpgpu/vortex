@@ -46,9 +46,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Clock gating for idle power on ASIC flows (`VX_CFG_CLOCK_GATING_ENABLE`, off by default).** Each core and cache is gated by
   its parent, opens on its busy or a port valid and closes after 16 quiet cycles; the FPU sub-cores and TCU FEDP get pipeline
   gates. FPGA and Synopsys flows refuse the knob. See [hardware_library.md](docs/hardware_library.md#vx_idle_clockgate).
-- **Asynchronous WGMMA (`VX_CFG_TCU_{ASYNC,SWIZZLE,STREAM}_ENABLE`, on in the h100 profile).** `wgmma_context` adds `fence`,
-  `mma_async[_step]`, `commit_group`, `wait_group<N>(frag)`; `wgmma_sync` is now `mma_sync`; 128 B swizzle; streamed tile buffers.
-  *Why:* rtlsim 64x64x256: swizzle 1.73x, async + streaming 1.16x. See [WGMMA design](docs/designs/tensor_core_wgmma_engine.md).
+- **Asynchronous WGMMA (`VX_CFG_TCU_{ASYNC,SWIZZLE}_ENABLE`, on in the h100 profile).** `wgmma_context` adds `fence`,
+  `mma_async[_step]`, `commit_group`, `wait_group<N>(frag)`; `wgmma_sync` is now `mma_sync`; 128 B swizzled operands.
+  *Why:* rtlsim 64x64x256: swizzle 1.73x, async 1.11x. See [WGMMA design](docs/designs/tensor_core_wgmma_engine.md).
 - **DXA idle-first workers, transfer contexts (`VX_CFG_DXA_IDLE_FIRST`; `VX_CFG_DXA_CONTEXTS`, 4 in h100).** A copy goes to an
   idle worker first (off in h100: 1 worker); contexts overlap copies. *Why:* SimX h100 pp, 2026-12-07: idle-first -3.2% (16 SMs, 2
   workers); 1 SM, contexts 1 → 2 -51.6%, 2 → 4 -21.9% (2026-12-15). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).

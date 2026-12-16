@@ -2329,20 +2329,12 @@ package VX_gpu_pkg;
     localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
 
     // TCU lmem tag and attr widths on the LMEM DMA row-read port.
-    // Masters into the TCU LMEM port: BLOCK_SIZE abufs + 1 shared bbuf, and
-    // with the streaming tile buffers 1 shared stream B + BLOCK_SIZE stream A,
-    // whose reads carry {read, slot} in the tag value.
+    // Masters into the TCU LMEM port: BLOCK_SIZE abufs + 1 shared bbuf.
     // (Sparse metadata does not fetch from LMEM — it preloads into the
     // VX_tcu_sp_meta SRAM via TCU_LD ahead of the MMA dispatch.)
     localparam TCU_LMEM_ATTR_W = 1;
-`ifdef VX_CFG_TCU_STREAM_ENABLE
-    localparam TCU_LMEM_TAG_VALUE_W = 5;
-    localparam TCU_LMEM_NUM_MASTERS = 2 * `VX_CFG_NUM_TCU_BLOCKS + 2;
-`else
-    localparam TCU_LMEM_TAG_VALUE_W = 1;
+    localparam TCU_LMEM_BLK_TAG_W = UUID_WIDTH + 1;
     localparam TCU_LMEM_NUM_MASTERS = `VX_CFG_NUM_TCU_BLOCKS + 1;
-`endif
-    localparam TCU_LMEM_BLK_TAG_W = UUID_WIDTH + TCU_LMEM_TAG_VALUE_W;
     localparam TCU_LMEM_TAG_W = TCU_LMEM_BLK_TAG_W + arb_sel_bits(TCU_LMEM_NUM_MASTERS, 1);
 
     // LMEM DMA port parameters. (The raster FWD needs no LMEM DMA agent —

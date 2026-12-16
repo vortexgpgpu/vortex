@@ -55,18 +55,10 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // Each block's A-operand ready (and, streaming, its A descriptor), and
-    // the tile buffers' ready with the gang check returned to it.
+    // Each block's A-operand ready, and the tile buffers' ready with the
+    // gang check returned to it.
     input tcu_block_rsp_t [BLOCK_SIZE-1:0]                               block_rsp,
     output wire [BLOCK_SIZE-1:0]                                         tbuf_ready_eff,
-`endif
-`ifdef VX_CFG_TCU_STREAM_ENABLE
-    // The turn's first tiles, for the streaming tile buffers.
-    input tcu_prefetch_t [BLOCK_SIZE-1:0]                                prefetch,
-    // The blocks' streaming A buffers (VX_tcu_tbuf).
-    output wire [BLOCK_SIZE-1:0]                                         sa_use,
-    output wire [BLOCK_SIZE-1:0]                                         sa_ready,
-    output wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] sa_rs1_data,
 `endif
 
     // Bank-parallel LMEM read port.
@@ -239,43 +231,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         assign req[bi].is_sparse = (exec_if[bi].data.op_type == INST_TCU_WGMMA_SP);
     `endif
-    `ifdef VX_CFG_TCU_STREAM_ENABLE
-        assign req[bi].is_async  = tcu_op_is_async(exec_if[bi].data.op_type);
-        assign req[bi].commit    = tcu_op_is_async(exec_if[bi].data.op_type)
-                                && exec_if[bi].data.op_type[INST_TCU_ASYNC_COMMIT_BIT];
-        assign req[bi].desc_a    = block_rsp[bi].desc_a;
-        assign req[bi].a_is_smem = exec_if[bi].data.op_args.tcu.a_from_smem;
-        // Both descriptors' checks ahead of the live/latched select, so the
-        // streaming buffers' use does not wait for it.
-        assign req[bi].sa_ok     = block_rsp[bi].sa_ok;
-        assign req[bi].sb_ok     = use_live_desc ? tcu_stream_ok(exec_if[bi].data.rs2_data[0][31:0])
-                                                 : tcu_stream_ok(desc_b_r[bi][31:0]);
-    `endif
     end
-
-`ifdef VX_CFG_TCU_STREAM_ENABLE
-    // Streaming tile buffers: each block's turn epoch counts the batch closes
-    // it has accepted (the last uop of a commit WGMMA, or a WG_COMMIT), so a
-    // block's uops carry the epoch of the turn they belong to; and the first
-    // uop of each async WGMMA it accepts.
-    logic [BLOCK_SIZE-1:0][TCU_STREAM_TE_W-1:0] stream_te_r;
-    wire  [BLOCK_SIZE-1:0]                      stream_first_fire;
-    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_stream_te
-        wire [INST_OP_BITS-1:0] op = exec_if[bi].data.op_type;
-        wire is_async = tcu_op_is_async(op);
-        wire close = exec_fire_b_w[bi]
-                  && ((op == INST_OP_BITS'(INST_TCU_WG_COMMIT))
-                   || (is_async && op[INST_TCU_ASYNC_COMMIT_BIT] && exec_if[bi].data.op_args.tcu.is_last_uop));
-        assign stream_first_fire[bi] = exec_fire_b_w[bi] && is_async && exec_if[bi].data.op_args.tcu.is_first_uop;
-        always_ff @(posedge clk) begin
-            if (reset) begin
-                stream_te_r[bi] <= TCU_STREAM_TE_W'(1);
-            end else if (close) begin
-                stream_te_r[bi] <= stream_te_r[bi] + TCU_STREAM_TE_W'(1);
-            end
-        end
-    end
-`endif
 
 `ifdef PERF_ENABLE
     wire [PERF_CTR_BITS-1:0] tbuf_stalls_w;
@@ -299,14 +255,6 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .abuf_lmem_reads(abuf_lmem_reads),
     `endif
         .req            (req),
-    `ifdef VX_CFG_TCU_STREAM_ENABLE
-        .stream_te      (stream_te_r),
-        .stream_first_fire (stream_first_fire),
-        .prefetch       (prefetch),
-        .sa_use         (sa_use),
-        .sa_ready       (sa_ready),
-        .sa_rs1_data    (sa_rs1_data),
-    `endif
         .abuf_lmem_if   (abuf_lmem_if),
         .tcu_lmem_if    (tcu_lmem_if),
         .bbuf_rs2_data  (bbuf_rs2_data),
@@ -314,9 +262,8 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     );
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // The tile buffers' ready: the block's A operand (its A buffer or its
-    // streaming A buffer) and the B operand (the B buffer, its key matching,
-    // or the streaming B ring).
+    // The tile buffers' ready: the block's A operand (its A buffer) and the
+    // B operand (the B buffer, its key matching).
     wire [BLOCK_SIZE-1:0] tbuf_ready;
     for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_tbuf_ready
         assign tbuf_ready[bi] = block_rsp[bi].a_ready && bbuf_ready[bi];
