@@ -1369,6 +1369,8 @@ public:
         std::abort();
       }
     }
+#else
+    __unused(is_async);
 #endif
   }
 
