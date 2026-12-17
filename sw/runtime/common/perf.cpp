@@ -474,8 +474,8 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
         // Memory report
         const double ifetch_avg_lt = safe_div((double)c.ifetch_lt, (double)c.ifetches);
         const double load_avg_lt = safe_div((double)c.load_lt, (double)c.loads);
-        perf_print_core(stream, core_id, "memory: ifetch_lat=%.2f, load_lat=%.2f, loads=%" PRIu64 ", stores=%" PRIu64,
-                        ifetch_avg_lt, load_avg_lt, c.loads, c.stores);
+        perf_print_core(stream, core_id, "memory: ifetches=%" PRIu64 ", ifetch_lat=%.2f, load_lat=%.2f, loads=%" PRIu64 ", stores=%" PRIu64,
+                        c.ifetches, ifetch_avg_lt, load_avg_lt, c.loads, c.stores);
 
         perf_print_core(stream, core_id, "instrs=%" PRIu64 ", cycles=%" PRIu64 ", IPC=%.3f", c.instrs, c.cycles, ipc);
       }
@@ -561,8 +561,8 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
     // Memory report
     const double tot_ifetch_avg_lt = safe_div((double)tot.ifetch_lt, (double)tot.ifetches);
     const double tot_load_avg_lt = safe_div((double)tot.load_lt, (double)tot.loads);
-    perf_print(stream, "memory: ifetch_lat=%.2f, load_lat=%.2f, loads=%" PRIu64 ", stores=%" PRIu64,
-               tot_ifetch_avg_lt, tot_load_avg_lt, tot.loads, tot.stores);
+    perf_print(stream, "memory: ifetches=%" PRIu64 ", ifetch_lat=%.2f, load_lat=%.2f, loads=%" PRIu64 ", stores=%" PRIu64,
+               tot.ifetches, tot_ifetch_avg_lt, tot_load_avg_lt, tot.loads, tot.stores);
 
     // Primitive-order merge: fragment warps' waits, and those granted while an
     // older warp still held its ticket (its footprint did not overlap).

@@ -143,6 +143,11 @@ VX_CFG_EXT_GEOM_ENABLE = "VX_CFG_EXT_RASTER_ENABLE"
 rule = "expr: not $VX_CFG_FPU_TYPE_FPNEW or max($VX_CFG_FMA_PE_RATIO, $VX_CFG_FMA64_PE_RATIO, $VX_CFG_FDIV_PE_RATIO, $VX_CFG_FSQRT_PE_RATIO, $VX_CFG_FCVT_PE_RATIO, $VX_CFG_FNCP_PE_RATIO) == 1"
 error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the STD or DSP FPU for serialized lanes"
 
+[[check]]
+# A fetch group is one 8-byte row of the fetch L0 and holds no 16-bit instruction.
+rule = "expr: $VX_CFG_ICACHE_L0_FETCH_GROUP == 1 or ($VX_CFG_ICACHE_L0_FETCH_GROUP == 2 and $VX_CFG_ICACHE_L0_ENABLE and not $VX_CFG_EXT_C_ENABLE)"
+error = "VX_CFG_ICACHE_L0_FETCH_GROUP is 1 or 2, and 2 requires VX_CFG_ICACHE_L0_ENABLE and no VX_CFG_EXT_C_ENABLE"
+
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
 VX_CFG_NUM_WARPS = 4
@@ -506,6 +511,13 @@ VX_CFG_ICACHE_MEM_PORTS = 1
 VX_CFG_ICACHE_L0_ENABLE = true
 # Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4.
 VX_CFG_ICACHE_L0_LINES = 32
+# Instructions a fetch L0 hit returns, the aligned group around the fetched one:
+# 1, or 2 (one 8-byte row of the L0) with the L0 and without the C extension.
+# Decode takes the warp's next instruction of the group the cycle after the
+# first, before it releases the warp, unless the first one stalls the warp or
+# fills its instruction buffer. 2 helps up to 4 warps per fetch slice and is
+# mixed from 8 up.
+VX_CFG_ICACHE_L0_FETCH_GROUP = 1
 # banks behind the fetch-slice request ports; with the fetch L0 the slices share
 # one port, which a bank serves
 VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))"

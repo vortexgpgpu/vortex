@@ -1377,6 +1377,38 @@ module VX_decode import
 
     wire fetch_fire = fetch_if.valid && fetch_if.ready;
 
+    // The warp's fetch group goes on after this instruction: it stays stalled
+    // and decode takes the group's second instruction next.
+    wire group_more;
+    if (FETCH_GROUP > 1) begin : g_fetch_group
+        wire [`VX_CFG_XLEN-1:0] full_PC = to_fullPC(fetch_if.data.PC);
+        `UNUSED_VAR (full_PC)
+        wire ibuf_room;
+        if (FETCH_WFS_BITS != 0) begin : g_room
+            assign ibuf_room = decode_sched_if.ibuf_room[fetch_if.data.wid[FETCH_WFS_W-1:0]];
+        end else begin : g_room1
+            assign ibuf_room = decode_sched_if.ibuf_room[0];
+        end
+        assign group_more = ~full_PC[2] && ibuf_room && ~is_wstall;
+
+        reg group_next_r, sched_group_next_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                group_next_r <= 1'b0;
+            end else if (fetch_fire) begin
+                group_next_r <= group_more;
+            end
+            sched_group_next_r <= group_next_r;
+        end
+        assign fetch_if.group_next = group_next_r;
+        assign decode_sched_if.group_next = sched_group_next_r;
+    end else begin : g_no_fetch_group
+        assign group_more = 1'b0;
+        assign fetch_if.group_next = 1'b0;
+        assign decode_sched_if.group_next = 1'b0;
+        `UNUSED_VAR (decode_sched_if.ibuf_room)
+    end
+
     // Register decode_sched_if to break the long combinational path.
     reg                  decode_sched_valid_r;
     reg                  decode_sched_unlock_r;
@@ -1396,7 +1428,7 @@ module VX_decode import
             decode_sched_valid_r <= 1'b0;
         end else begin
             decode_sched_valid_r  <= fetch_fire;
-            decode_sched_unlock_r <= ~is_wstall;
+            decode_sched_unlock_r <= ~is_wstall && ~group_more;
             decode_sched_use_rd_r   <= use_rd;
             decode_sched_rd_freg_r  <= (get_reg_type(reg_ids[RV_RD]) == REG_TYPE_F);
             decode_sched_fs_write_r <= fs_write_fcsr;

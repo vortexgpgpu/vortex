@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 326" role="img" aria-label="One warp's fetch hits, cycle by cycle. With a fetch group of 1 the warp is scheduled, fetched, decoded and released for each instruction, five cycles apart. With a group of 2 decode takes the pair's second instruction the cycle after the first, so two instructions take six cycles; the warp is held from its schedule to the last decode, and the slice's next response waits one cycle. A group ends at the pair's last instruction, at one that stalls the warp, or when the warp's instruction buffer has no room.">
+  <title>One warp's fetch hits, cycle by cycle. With a fetch group of 1 the warp is scheduled, fetched, decoded and released for each instruction, five cycles apart. With a group of 2 decode takes the pair's second instruction the cycle after the first, so two instructions take six cycles; the warp is held from its schedule to the last decode, and the slice's next response waits one cycle. A group ends at the pair's last instruction, at one that stalls the warp, or when the warp's instruction buffer has no room.</title>
+  <defs><marker id="fgrp_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker></defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; fill: #1b2733; font-size: 11.5px; }
+    .dh { font-size: 13px; font-weight: bold; }
+    .dm { fill: #5a6772; font-size: 11px; }
+    .ds { font-size: 10.5px; }
+    .db { fill: #fbfcfd; stroke: #5a7184; stroke-width: 1.2; }
+    .dgood { fill: #e3f3ea; stroke: #1f7a4d; stroke-width: 1.2; }
+    .didle { fill: #f3f5f8; stroke: #c9d1d9; stroke-width: 1.2; }
+    .ln { stroke: #1b2733; stroke-width: 1.3; fill: none; }
+    .lg { stroke: #1f7a4d; stroke-width: 1.5; fill: none; }
+    .dash { stroke-dasharray: 4 3; }
+    .sep { stroke: #c9d1d9; stroke-width: 1; stroke-dasharray: 2 4; }
+    text.g-t { fill: #1f7a4d; }
+  </style>
+  <rect width="640" height="326" fill="#ffffff"/>
+<g class="dl">
+<text x="20" y="20" text-anchor="start" class="dh">One warp, every fetch an L0 hit</text>
+<text x="20" y="42" text-anchor="start" class="dm">cycle</text>
+<text x="87.0" y="42" text-anchor="middle" class="dm">0</text>
+<text x="133.0" y="42" text-anchor="middle" class="dm">1</text>
+<text x="179.0" y="42" text-anchor="middle" class="dm">2</text>
+<text x="225.0" y="42" text-anchor="middle" class="dm">3</text>
+<text x="271.0" y="42" text-anchor="middle" class="dm">4</text>
+<text x="317.0" y="42" text-anchor="middle" class="dm">5</text>
+<text x="363.0" y="42" text-anchor="middle" class="dm">6</text>
+<text x="409.0" y="42" text-anchor="middle" class="dm">7</text>
+<text x="455.0" y="42" text-anchor="middle" class="dm">8</text>
+<text x="501.0" y="42" text-anchor="middle" class="dm">9</text>
+<text x="547.0" y="42" text-anchor="middle" class="dm">10</text>
+<text x="593.0" y="42" text-anchor="middle" class="dm">11</text>
+<text x="20" y="72" text-anchor="start" class="ds">group</text>
+<text x="20" y="85" text-anchor="start" class="ds">of 1</text>
+<rect x="65" y="62" width="44" height="26" class="db"/>
+<text x="87.0" y="79" text-anchor="middle" class="ds">sched</text>
+<rect x="111" y="62" width="44" height="26" class="db"/>
+<text x="133.0" y="79" text-anchor="middle" class="ds">fetch</text>
+<rect x="157" y="62" width="44" height="26" class="db"/>
+<text x="179.0" y="79" text-anchor="middle" class="ds">L0</text>
+<rect x="203" y="62" width="44" height="26" class="dgood"/>
+<text x="225.0" y="79" text-anchor="middle" class="ds">dec i0</text>
+<rect x="249" y="62" width="44" height="26" class="didle"/>
+<text x="271.0" y="79" text-anchor="middle" class="ds">release</text>
+<rect x="295" y="62" width="44" height="26" class="db"/>
+<text x="317.0" y="79" text-anchor="middle" class="ds">sched</text>
+<rect x="341" y="62" width="44" height="26" class="db"/>
+<text x="363.0" y="79" text-anchor="middle" class="ds">fetch</text>
+<rect x="387" y="62" width="44" height="26" class="db"/>
+<text x="409.0" y="79" text-anchor="middle" class="ds">L0</text>
+<rect x="433" y="62" width="44" height="26" class="dgood"/>
+<text x="455.0" y="79" text-anchor="middle" class="ds">dec i1</text>
+<rect x="479" y="62" width="44" height="26" class="didle"/>
+<text x="501.0" y="79" text-anchor="middle" class="ds">release</text>
+<rect x="525" y="62" width="44" height="26" class="db"/>
+<text x="547.0" y="79" text-anchor="middle" class="ds">sched</text>
+<rect x="571" y="62" width="44" height="26" class="db"/>
+<text x="593.0" y="79" text-anchor="middle" class="ds">fetch</text>
+<line x1="66" y1="100" x2="292" y2="100" class="ln" marker-start="url(#fgrp_a)" marker-end="url(#fgrp_a)"/>
+<text x="179.0" y="114" text-anchor="middle" class="dm">one instruction: 5 cycles</text>
+<line x1="296" y1="100" x2="522" y2="100" class="ln" marker-start="url(#fgrp_a)" marker-end="url(#fgrp_a)"/>
+<text x="409.0" y="114" text-anchor="middle" class="dm">the same row again: 5 cycles</text>
+<text x="20" y="152" text-anchor="start" class="ds">group</text>
+<text x="20" y="165" text-anchor="start" class="ds">of 2</text>
+<rect x="65" y="142" width="44" height="26" class="db"/>
+<text x="87.0" y="159" text-anchor="middle" class="ds">sched</text>
+<rect x="111" y="142" width="44" height="26" class="db"/>
+<text x="133.0" y="159" text-anchor="middle" class="ds">fetch</text>
+<rect x="157" y="142" width="44" height="26" class="db"/>
+<text x="179.0" y="159" text-anchor="middle" class="ds">L0</text>
+<rect x="203" y="142" width="44" height="26" class="dgood"/>
+<text x="225.0" y="159" text-anchor="middle" class="ds">dec i0</text>
+<rect x="249" y="142" width="44" height="26" class="dgood"/>
+<text x="271.0" y="159" text-anchor="middle" class="ds">dec i1</text>
+<rect x="295" y="142" width="44" height="26" class="didle"/>
+<text x="317.0" y="159" text-anchor="middle" class="ds">release</text>
+<rect x="341" y="142" width="44" height="26" class="db"/>
+<text x="363.0" y="159" text-anchor="middle" class="ds">sched</text>
+<rect x="387" y="142" width="44" height="26" class="db"/>
+<text x="409.0" y="159" text-anchor="middle" class="ds">fetch</text>
+<rect x="433" y="142" width="44" height="26" class="db"/>
+<text x="455.0" y="159" text-anchor="middle" class="ds">L0</text>
+<rect x="479" y="142" width="44" height="26" class="dgood"/>
+<text x="501.0" y="159" text-anchor="middle" class="ds">dec i2</text>
+<rect x="525" y="142" width="44" height="26" class="dgood"/>
+<text x="547.0" y="159" text-anchor="middle" class="ds">dec i3</text>
+<rect x="571" y="142" width="44" height="26" class="didle"/>
+<text x="593.0" y="159" text-anchor="middle" class="ds">release</text>
+<line x1="66" y1="180" x2="338" y2="180" class="ln" marker-start="url(#fgrp_a)" marker-end="url(#fgrp_a)"/>
+<text x="202.0" y="194" text-anchor="middle" class="dm">two instructions: 6 cycles, the warp held throughout</text>
+<line x1="271" y1="136" x2="271" y2="143" class="lg"/>
+<text x="250" y="132" text-anchor="start" class="ds g-t">fetch holds i1 for this cycle; the slice's next L0 response waits behind it</text>
+<line x1="20" y1="210" x2="620" y2="210" class="sep"/>
+<text x="20" y="232" text-anchor="start" class="dh">A group ends at</text>
+<rect x="20" y="244" width="192" height="62" class="db"/>
+<text x="116" y="262" text-anchor="middle" class="ds">the pair's last word</text>
+<text x="116" y="280" text-anchor="middle" class="dm">i1 taken, or the PC was</text>
+<text x="116" y="294" text-anchor="middle" class="dm">already the high word</text>
+<rect x="224" y="244" width="192" height="62" class="db"/>
+<text x="320" y="262" text-anchor="middle" class="ds">a stalling instruction</text>
+<text x="320" y="280" text-anchor="middle" class="dm">i0 is a branch, warp control or</text>
+<text x="320" y="294" text-anchor="middle" class="dm">trap: its unit releases the warp</text>
+<rect x="428" y="244" width="192" height="62" class="db"/>
+<text x="524" y="262" text-anchor="middle" class="ds">a full instruction buffer</text>
+<text x="524" y="280" text-anchor="middle" class="dm">no slot beyond i0: the warp</text>
+<text x="524" y="294" text-anchor="middle" class="dm">fetches i1 by itself later</text>
+</g>
+</svg>

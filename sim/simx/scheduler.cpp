@@ -206,14 +206,7 @@ instr_trace_t* Scheduler::schedule(const WarpMask& warp_mask) {
     assert(warp.tmask.any());
 
     // Generate UUID
-    uint64_t uuid = 0;
-  #ifndef NDEBUG
-    {
-      uint32_t instr_id = warp.uuid++;
-      uint32_t g_wid = core_->id() * VX_CFG_NUM_WARPS + scheduled_warp;
-      uuid = (uint64_t(g_wid) << 32) | instr_id;
-    }
-  #endif
+    uint64_t uuid = this->take_uuid(scheduled_warp);
 
     // Allocate trace with header (fetch reads instruction word into trace->code,
     // decode fills in the rest of the metadata).
@@ -235,6 +228,16 @@ instr_trace_t* Scheduler::schedule(const WarpMask& warp_mask) {
   }
 
   return trace;
+}
+
+uint64_t Scheduler::take_uuid(uint32_t wid) {
+#ifndef NDEBUG
+  uint32_t g_wid = core_->id() * VX_CFG_NUM_WARPS + wid;
+  return (uint64_t(g_wid) << 32) | warps_.at(wid).uuid++;
+#else
+  __unused(wid);
+  return 0;
+#endif
 }
 
 void Scheduler::schedule_end() {

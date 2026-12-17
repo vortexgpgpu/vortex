@@ -1895,6 +1895,9 @@ package VX_gpu_pkg;
 
     //////////////////////////// Pipeline Data Types //////////////////////////
 
+    // Instructions a fetch L0 hit returns: the aligned group around the PC
+    localparam FETCH_GROUP = `VX_CFG_ICACHE_L0_FETCH_GROUP;
+
     typedef struct packed {
         logic [UUID_WIDTH-1:0]  uuid;
         logic [NW_WIDTH-1:0]    wid;
@@ -2349,8 +2352,9 @@ package VX_gpu_pkg;
 
     ////////////////////////// Icache Parameters //////////////////////////////
 
-    // The fetch side: VX_fetch's word, in bytes, and its word address
-    localparam ICACHE_WORD_SIZE	    = 4;
+    // The fetch side: VX_fetch's word, its fetch group, in bytes, and its word
+    // address
+    localparam ICACHE_WORD_SIZE     = 4 * FETCH_GROUP;
     localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
     // Block size in bytes
@@ -2370,8 +2374,9 @@ package VX_gpu_pkg;
     localparam ICACHE_NUM_REQS  = (ICACHE_L0_LINES != 0) ? 1 : `VX_CFG_FETCH_WIDTH;
     localparam ICACHE_NUM_BANKS = `VX_CFG_ICACHE_NUM_BANKS;
 
-    // Core request tag Id bits: the warp id local to the requesting frontend slice
-    localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
+    // Core request tag Id bits: the PC's instruction in its fetch group and the
+    // warp id local to the requesting frontend slice
+    localparam ICACHE_TAG_ID_BITS = `CLOG2(FETCH_GROUP) + FETCH_WFS_W;
 
     // Core request tag bits as VX_fetch writes them (UUID + warp id).
     localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_TAG_ID_BITS);

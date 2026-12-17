@@ -19,19 +19,23 @@ interface VX_fetch_if import VX_gpu_pkg::*; ();
     fetch_t data;
     logic  ready;
     logic [`VX_CFG_NUM_WARPS-1:0] ibuf_pop;
+    // the next instruction is the second of the fetch group just taken
+    logic group_next;
 
     modport master (
         output valid,
         output data,
         input  ready,
-        input  ibuf_pop
+        input  ibuf_pop,
+        input  group_next
     );
 
     modport slave (
         input  valid,
         input  data,
         output ready,
-        output ibuf_pop
+        output ibuf_pop,
+        output group_next
     );
 
 endinterface

@@ -29,6 +29,25 @@ tests:
   configs: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
   shape:
     threads: 8
+# Fetch groups of two that end on a trap, a branch, a split or a join, over two
+# fetch slices whose L0s of four lines miss often.
+- id: l0-fg2-trap_order
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: trap_order
+  xlen: [32, 64]
+  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2"
+  touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/cache/VX_icache_l0.sv]
+- id: l0-fg2-diverge
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: diverge
+  args: -n4
+  xlen: [32, 64]
+  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2"
+  touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/cache/VX_icache_l0.sv]
 # The trap kernel's CSR read-modify-write on a warp that takes two SFU packets:
 # every lane reads the value from before the write.
 - id: trap-sfu-packets

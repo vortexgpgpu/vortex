@@ -62,7 +62,10 @@ instruction buffer is not full.
 
 The slice sends the PC to the icache, through its `IcacheL0`
 ([`icache_l0.cpp`](../../sim/simx/icache_l0.cpp)) when the
-[fetch L0](mlp_optimizations.md#fetch-l0) is on. With the C extension, the per-slice
+[fetch L0](mlp_optimizations.md#fetch-l0) is on. With a
+[fetch group](mlp_optimizations.md#fetch-groups) of two, the response carries the
+instruction after the PC too, and decode takes it the next cycle, ahead of the
+slice's next response. With the C extension, the per-slice
 `Decompressor` keeps the per-warp half-word buffer and refetch queue for
 instructions that straddle a fetch.
 

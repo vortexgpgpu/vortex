@@ -143,6 +143,9 @@ public:
   // One frontend slice's pick: its lowest ready warp in warp_mask.
   instr_trace_t* schedule(const WarpMask& warp_mask);
 
+  // The trace id of the warp's next instruction; 0 in a release build.
+  uint64_t take_uuid(uint32_t wid);
+
   // Whether warp_mask holds a ready warp, without picking it.
   bool has_ready(const WarpMask& warp_mask) const;
 

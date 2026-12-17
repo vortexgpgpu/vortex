@@ -36,6 +36,7 @@ No feature needs compiler support.
 |---|---|---|---|---|---|
 | [Per-slice fetch](#per-slice-fetch) | `FETCH_WIDTH` fetch slices, each with scheduler, fetch, decode and icache port (or fetch L0) | `VX_CFG_FETCH_WIDTH` | lowest set bit of the issue width | sgemm IW4 −31.6%; SimX profiles −29.7% / −40.7% | n/m |
 | [Fetch L0](#fetch-l0) | A 32-line two-way instruction cache per fetch slice in front of one shared icache port; one icache bank | `VX_CFG_ICACHE_L0_ENABLE`, `VX_CFG_ICACHE_L0_LINES` | on, 32 lines | SimX geomean −17.6% (4 warps × 4 threads), −17.5% (16 warps, issue width 4); rtlsim perf_gate geomean −15.8% (2026-12-09) | Beacon core LUT +0.6%, FF +0.9%, BRAM 39 → 40; `core:sgemv-nt16` +1.0% (2026-12-09) |
+| [Fetch groups](#fetch-groups) | A fetch L0 hit hands decode the aligned pair of instructions, one a cycle | `VX_CFG_ICACHE_L0_FETCH_GROUP` | 1 (off) | SimX geomean at 2: −6.5% (2 warps), −2.8% (4 warps), −0.6% (8 warps) (2026-12-17) | mixed from 8 warps per slice up: sgemm at 8 warps up to +2.9%; Beacon `top_vortex` LUT +0.1%, FF +0.1% |
 | [Sectored L2/L3](#sectored-l2-and-l3-caches) | One tag per two bus granules, a valid bit per sector | `VX_CFG_{L2,L3}_SECTOR_SIZE` | one bus granule | LLC tags halved | — |
 | [Dcache banking](#dcache-banks-follow-the-request-count) | Banks follow the dcache request count | `VX_CFG_DCACHE_NUM_BANKS`, `VX_CFG_DCACHE_WORD_SIZE` | derived | banks scale with LSU lanes and blocks | n/m |
 | [Hashed bank select](#hashed-bank-select) | Bank = low line bits XOR an IPOLY fold of the upper bits | `VX_CFG_DCACHE_BANK_HASH`, `VX_CFG_L2_BANK_HASH` | L2 on; dcache on at ≥ 4 banks | sgemv −32.8%, fp16 tensor −13.8%, WGMMA+DXA −13.5% | cache DUT 281.4 vs 278.8 MHz |
@@ -166,6 +167,70 @@ Each mechanism, built and measured on 2026-12-09 unless dated otherwise (SimX ge
 - measured with whole-line fills: the L0 ran 0.4% faster without a next-line prefetch (softmax 1.9%), so it does not prefetch.
 
 **Cost** (2026-12-09, against the L0 off, direct-mapped; the two ways add Beacon `core` LUT +72 and FF +53 on 2026-12-11): rtlsim `core:sgemv-nt16` +1.0% and `core:sgemm-mc-nt4` +0.7% over their baselines, the only perf_gate entries that slow down, and the 8-byte beats' +0.9% above. Beacon `core` (16 warps × 16 threads) LUT 128,713 → 129,471 (+0.6%), FF 145,055 → 146,308 (+0.9%), LUTRAM 7,185 → 7,185, BRAM 39 → 40, deepest path 14 → 14 levels; `top_vortex` LUT +1.6%, FF +2.1%, LUTRAM +2.3%, BRAM 81 → 83, 11 → 11 levels. ASIC `core` cells +0.6%, FF +1.2%, SRAM macros 13 → 14; ASIC `top` cells +1.0%, FF +2.2%, SRAM macros 88 → 74.
+
+### Fetch groups
+
+![Fetch groups](../assets/img/mlp_fetch_groups.svg)
+
+**Problem.** A fetch L0 hit reads an 8-byte row, two instructions, and hands `VX_fetch` one. The warp then waits for decode to release it, is scheduled again and reads the same row for the other.
+
+**Mechanism** (`VX_CFG_ICACHE_L0_FETCH_GROUP` = 2):
+- The L0 returns the aligned pair around the fetched PC. The PC's instruction goes to decode with the response, as with the knob at 1. [`VX_fetch`](../../hw/rtl/core/VX_fetch.sv) keeps the second one for a cycle.
+- `VX_decode` asks for the second instruction (`fetch_if.group_next`, registered) when the first is the low word of its pair, does not stall the warp (as a branch, a warp control or an `mstatus` access does) and the warp's instruction buffer has room for one more. Decode takes it the next cycle, one instruction a cycle as before, and the slice's next response waits for that cycle. Otherwise the warp is released after the first, with no cycle lost.
+- The warp stays stalled from its schedule to the last instruction decoded, so nothing else moves its PC, thread mask or fetch entry. The scheduler steps the PC and counts the buffer slot of the second instruction when decode reports it.
+- The room is read from a registered count that already holds the first instruction, and only the stalled warp can add to it, so the second instruction always finds its slot and nothing waits on it.
+- A fetch into the high word of a pair (a branch target, or after a pair cut short) returns one instruction.
+- It needs the fetch L0 and no C extension; the configuration step refuses other builds.
+- Trace ids count a warp's instructions whatever the pairing, so RTL and SimX traces, and traces at 1 and 2, line up.
+- Group utilization is instructions over `ifetches` (`--perf`'s memory line): 1.0 with no pair used, 2.0 with every one.
+
+**Gain** (2026-12-17, against the knob at 1; the same build otherwise):
+
+| Run | Shape | Cycles, geomean | Best to worst | Slower points |
+|---|---|---|---|---|
+| SimX | 1 warp × 4 threads | −5.7% | softmax −12.6% to bfs −1.7% | 0 of 10 |
+| SimX | 2 warps × 4 threads | −6.5% | stencil3d −14.8% to bfs −1.7% | 0 of 11 |
+| SimX | 4 warps × 4 threads (default) | −2.8% | softmax −5.1% to sgemm −1.7% | 0 of 15 |
+| SimX | 8 warps × 4 threads | −0.6% | softmax −8.6% to sgemm **+2.9%** | 7 of 15 |
+| SimX | 16 warps × 4 threads | −1.5% | softmax −10.3% to sgemm **+0.9%** | 6 of 10 |
+| SimX | `a100` profile, 1 SM | −0.2% | conv3 −3.1% to conv3 **+2.7%** | 18 of 33 |
+| SimX | `h100` profile, 1 SM | −0.1% | conv3 −10.2% to sgemv **+4.5%** | 17 of 33 |
+| SimX | `a100` profile, 16 SMs | −0.7% | jacobi −2.6% to pathfinder **+1.6%** | 3 of 12 |
+| SimX | `h100` profile, 16 SMs | −0.8% | bfs −5.4% to conv3 **+2.6%** | 3 of 10 |
+| rtlsim, `core` perf_gate but `raycast-nt4` | 4 warps, 4 and 16 threads | −2.4% | softmax −4.4% to sgemmx −0.1% | 0 of 14 |
+| rtlsim `sgemm-mc` | 2 cores × 8 warps | +0.3% | 16 threads −0.2% to 4 threads **+0.9%** | 1 of 2 |
+
+The points are vecadd, sgemm, sgemmx, sgemv, softmax, raycast, conv3, stencil3d and bfs, with sgemm or vecadd at several sizes; the profiles add sgemm2, jacobi and pathfinder, and repeat conv3, sgemm2, vecadd, stencil3d and bfs over sizes. Group utilization is 1.3 to 1.9.
+
+**Where it loses.** With few warps the round trip to the next instruction bounds issue, and a group saves it for every second one. At 8 warps it no longer bounds issue: sgemm is slower at each of seven sizes, by 0.6% to 2.9%. Its SimX traces (`-n56`) show more warps ready with groups, yet 13.6% of cycles without an issue against 11.9%; nearly all of the increase is cycles in which every ready warp wants the LSU, where the pairs bunch the warps. At 16 warps softmax and sgemmx carry the average, and sgemm, bfs, raycast, conv3 and stencil3d lose up to 0.9%. The `a100` and `h100` profiles, with 16 warps behind each fetch slice, lose on more than half of their one-SM points and gain little on average; they run with the knob at 1. The knob helps up to 4 warps per fetch slice; from 8 up, measure the workload first.
+
+Measured in SimX and not kept, each against that loss: taking the second instruction only below two or three buffered ones (sgemm at 8 warps still +2.5%), only when no other warp of the slice could be fetched (+0.8%, but vecadd at 4 warps goes from −2.5% to +0.2%), or under both conditions (+0.3%, and vecadd +0.35%).
+
+**The isolated alternative.** The groups need hooks in the shared fetch, decode and scheduler stages. The design without them, a per-warp row buffer in the L0 that answers the pair's second fetch in its request cycle, saves one cycle of the round trip and leaves the rest:
+
+| 2026-12-17 | Knob at 1 | Row buffer in the L0 | Fetch group of 2 |
+|---|---|---|---|
+| rtlsim sgemm `-n64`, 2 warps | 1,020,840 | 999,892 (−2.1%) | 956,619 (−6.3%) |
+| rtlsim softmax `-n16`, issue and fetch width 2 | 232,886 | 222,529 (−4.4%) | 206,724 (−11.2%) |
+| rtlsim softmax `-n64`, 4 warps × 16 threads | 984,656 | 962,252 (−2.3%) | 943,205 (−4.2%) |
+| rtlsim sgemm `-n128`, 4 warps × 16 threads | 1,386,228 | 1,385,089 (−0.08%) | 1,381,381 (−0.35%) |
+| Beacon `top_vortex` LUT | 129,987 | 130,326 | 130,090 |
+| Beacon `top_vortex` FF | 152,306 | 152,502 | 152,444 |
+| Beacon `top_vortex` LUTRAM | 10,802 | 10,942 | 10,802 |
+| Beacon `top_vortex` deepest path | 11 levels | 12 levels | 11 levels |
+
+**Cost.** LUTRAM, BRAM and macros do not change.
+
+| 2026-12-17, knob at 1 to 2 | LUT or cells | FF | Deepest path | Predicted Fmax |
+|---|---|---|---|---|
+| Beacon `core` without the C extension | 127,322 to 127,388 (+0.05%) | 145,052 to 145,123 | 13 to 13 levels | 282 MHz, unchanged |
+| Beacon `top_vortex`, 2 cores | 129,987 to 130,090 (+0.08%) | 152,306 to 152,444 | 11 to 11 levels | 290 MHz, unchanged |
+| Beacon ASIC core without the C extension | 744,579 to 744,946 (+0.05%) | 100,853 to 100,923 | 29 to 29 stages | 1,079 MHz, unchanged |
+| Beacon ASIC `top` | 1,364,374 to 1,365,044 (+0.05%) | 257,028 to 257,166 | 44 to 44 stages | 777 MHz, unchanged |
+
+Paths behind the L0 response get deeper at 2: in `core`, response to decode to instruction buffer goes from 7 to 9 levels at its buffer RAM and from 8 to 9 at its output register and at the scheduler's buffer count; in `top_vortex`, 59 buffer output bits go from 10 to 11 levels, the depth of the design's deepest path. At 1 the hardware is the one without the knob: LUT, FF, LUTRAM, BRAM and depth are equal in Beacon `core` and `top_vortex`, and so are the ASIC flow's flip-flops, macros and stages.
+
+**Tests.** The `parity-l0-fg2-*` cases in [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) hold SimX to rtlsim within 3% (at most 2.0% on 2026-12-17) at two warps, at two fetch slices with four lines, and at one warp with a two-entry buffer; the `l0-fg2-*` cases in [`ci/testcases/regression.yaml`](../../ci/testcases/regression.yaml) run traps, branches, splits and joins at XLEN 32 and 64.
 
 ---
 
