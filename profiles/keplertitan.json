@@ -29,7 +29,7 @@
     "VX_CFG_FSQRT_PE_RATIO": 4,
     "VX_CFG_FCVT_PE_RATIO": 4,
     "VX_CFG_FMA64_PE_RATIO": 2,
-    "VX_CFG_L1_LINK_LATENCY": 4,
+    "VX_CFG_L1_LINK_LATENCY": 2,
     "VX_CFG_EXT_LDST_WIDE_ENABLE": true,
     "VX_CFG_L1_LINE_SIZE": 128,
     "VX_CFG_L1_SECTOR_SIZE": 32
@@ -42,7 +42,7 @@
     "VX_CFG_L2_NUM_WAYS": 24,
     "VX_CFG_L2_NUM_BANKS": 16,
     "VX_CFG_CP_LLC_CLIENT": 1,
-    "VX_CFG_L2_LINK_LATENCY": 66,
+    "VX_CFG_L2_LINK_LATENCY": 68,
     "VX_CFG_L2_MSHR_SIZE": 64,
     "VX_CFG_L2_LINE_SIZE": 128,
     "VX_CFG_L2_SECTOR_SIZE": 64
@@ -78,8 +78,8 @@
     "xlen": "64-bit machine: 64-bit pointers and FP64",
     "EXT_LDST_WIDE_ENABLE": "128-bit vector loads and stores: SASS LDS.128, LDG.128 and STS.128, present since Fermi; PTX ld/st with a .v4 vector of .f32/.b32 elements, up to 128 bits per access (PTX ISA, ld and st instructions; CUDA C++ Programming Guide, device memory accesses: a naturally aligned 16-byte float4 load or store compiles to one 128-bit instruction). vx_flw.q and vx_fsw.q move four FP32 words per lane; a wide load is one instruction, whose words the LSU reads as XLEN-bit slots in phases of the warp's threads, so on the 64-bit core it needs 8-byte alignment",
     "reference": "dram_bandwidth_gbs is the vendor peak. Checked by ci/profile_check.py. Latencies: L1 hit 35 cycles on the K80's GK210 (Jia et al., Dissecting the NVIDIA Turing T4 GPU via Microbenchmarking (arXiv 1903.07486), Table 3.1), L2 hit 198 and global memory 339 cycles on the GTX 780, a GK110 like this card (Mei and Chu, Dissecting GPU Memory Hierarchy through Microbenchmarking (IEEE TPDS 2017, arXiv 1509.02308), Figure 14). Accel-Sim correlates this card: GPGPU-Sim tested-cfg SM3_KEPLER_TITAN and posted hardware runs (kepler-titan)",
-    "L1_LINK_LATENCY": "4 core cycles each way between a core and its dcache, the L1/texture load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 35-cycle L1 hit latency in 'reference'",
-    "L2_LINK_LATENCY": "66 core cycles each way between an SM and the L2, the SM-to-L2 network: calibrated with ci/profile_check.py (after the L1 link) so the SimX pointer chase gives the 198-cycle L2 hit latency in 'reference'",
+    "L1_LINK_LATENCY": "2 core cycles each way between a core and its dcache, the L1/texture load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 35-cycle L1 hit latency in 'reference'",
+    "L2_LINK_LATENCY": "68 core cycles each way between an SM and the L2, the SM-to-L2 network: calibrated with ci/profile_check.py (after the L1 link) so the SimX pointer chase gives the 198-cycle L2 hit latency in 'reference'",
     "PLATFORM_MEMORY_LATENCY": "83 core cycles of PHY/NoC latency beyond the links, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the 339-cycle global memory latency in 'reference'",
     "L2_MSHR_SIZE": "64 per bank: Little's law on the L2-miss round trip (DRAM 339 - L2 hit 198 = 141 cycles) x 345 B/cycle (288.4 GB/s / 837 MHz) / (16 banks x 64 B) = 47.5, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the links mostly replace",
     "L1_LINE_SIZE, L1_SECTOR_SIZE": "L1_LINE_SIZE 128, L1_SECTOR_SIZE 32: 128 B L1 lines of four 32 B sectors, filled a sector at a time (CUDA C++ Programming Guide, global memory: 128 B L1 cache lines, 32 B memory transactions; GPGPU-Sim/Accel-Sim tested-cfgs SM3_KEPLER_TITAN: -gpgpu_cache:dl1 S:4:128:32 and dl2 S:32:128:16 (S = sectored, 32 B sectors; N = unsectored)). The icache takes the same line and sector",
