@@ -149,6 +149,18 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // holder is requested while it holds the lock.
     reg [PER_ISSUE_WARPS-1:0] fu_locked;
 
+    // TCU lock: an asynchronous WGMMA takes no FU lock, so it holds the slice's
+    // TCU alone, from its first uop to its last. The TCU block then sees each
+    // WGMMA's uops without another warp's between them, while the other units
+    // stay open. A WG_COMMIT passes: it uses no WGMMA state, and its warp could
+    // not run ahead otherwise. tcu_wait_r marks the warps whose staged uop must
+    // wait for the lock.
+`ifdef TCU_ISSUE_LOCK_ENABLE
+    reg [PER_ISSUE_WARPS-1:0] tcu_wait_r;
+`else
+    wire [PER_ISSUE_WARPS-1:0] tcu_wait_r = '0;
+`endif
+
 `ifdef UOP_ISSUE_YIELD_ENABLE
     // A warp that issues an unlocked continuing uop while another warp also
     // requests with one sits out the next cycle, so the greedy arbiter moves on
@@ -176,7 +188,7 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_arb_data_in
         // operands_ready carries data-hazard + FU-congestion; fu_locked adds the
         // FU-lock gate so only the lock holder is requested during a sequence.
-        assign arb_valid_in[w] = staging_if[w].valid && operands_ready[w] && fu_locked[w] && ~yield_r[w];
+        assign arb_valid_in[w] = staging_if[w].valid && operands_ready[w] && fu_locked[w] && ~tcu_wait_r[w] && ~yield_r[w];
 
         assign arb_data_in[w] = {
             staging_if[w].data.uuid,
@@ -273,6 +285,43 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
             end
         end
     end
+
+`ifdef TCU_ISSUE_LOCK_ENABLE
+    reg [PER_ISSUE_WARPS-1:0] tcu_closed_r; // the TCU is another warp's
+    wire [PER_ISSUE_WARPS-1:0] tcu_holds, tcu_frees;
+    wire tcu_acquire = ready_out_w && (| (arb_onehot & tcu_holds));
+    wire tcu_release = ready_out_w && (| (arb_onehot & tcu_frees));
+
+    wire [PER_ISSUE_WARPS-1:0] tcu_closed_n, tcu_wait_n;
+    for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_tcu_lock
+        wire is_tcu      = (staging_if[w].data.ex_type == EX_TCU)
+                        && (staging_if[w].data.op_type != INST_OP_BITS'(INST_TCU_WG_COMMIT));
+        wire is_tcu_next = (ibuffer_if[w].data.ex_type == EX_TCU)
+                        && (ibuffer_if[w].data.op_type != INST_OP_BITS'(INST_TCU_WG_COMMIT));
+        assign tcu_holds[w] = is_tcu && ~staging_if[w].data.fu_unlock;
+        assign tcu_frees[w] = is_tcu && staging_if[w].data.fu_unlock;
+        // The warp that issues stages its next uop; its own uop leaves the TCU
+        // open to it. The others see another warp's acquire or release.
+        wire keeps  = tcu_closed_r[w] && ~is_tcu;
+        wire others = tcu_acquire || (tcu_closed_r[w] && ~tcu_release);
+        wire staged = staging_if[w].valid ? is_tcu : is_tcu_next;
+        assign tcu_closed_n[w] = arb_ready_in[w] ? keeps : others;
+        assign tcu_wait_n[w]   = arb_ready_in[w] ? (keeps && is_tcu_next) : (others && staged);
+    end
+
+    always @(posedge clk) begin
+        if (reset) begin
+            tcu_closed_r <= '0;
+            tcu_wait_r   <= '0;
+        end else begin
+            tcu_closed_r <= tcu_closed_n;
+            tcu_wait_r   <= tcu_wait_n;
+        end
+    end
+
+    `RUNTIME_ASSERT(~(tcu_acquire || tcu_release) || ((tcu_closed_r & arb_onehot) == '0),
+        ("%t: *** %s a warp issued to the TCU inside another warp's WGMMA: wis=%0d", $time, INSTANCE_ID, arb_index))
+`endif
 
 `ifdef UOP_ISSUE_YIELD_ENABLE
     always @(posedge clk) begin

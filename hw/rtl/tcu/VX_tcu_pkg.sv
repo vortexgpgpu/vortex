@@ -449,6 +449,9 @@ package VX_tcu_pkg;
                 trace_fmt(level, op_args.tcu.fmt_s);
             end
         `endif
+        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            INST_TCU_WG_COMMIT: `TRACE(level, ("WG_COMMIT"))
+        `endif
         `ifdef VX_CFG_TCU_SPARSE_ENABLE
             INST_TCU_WMMA_SP: begin
                 `TRACE(level, ("WMMA.SP."));
@@ -491,6 +494,9 @@ package VX_tcu_pkg;
         logic                       is_first_uop;
         logic                       is_last_uop;
         logic                       setup_fire;
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+        logic                       pass_fire; // fires the last uop of its (step_k, step_n) B block
+`endif
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
         logic                       is_sparse;
 `endif

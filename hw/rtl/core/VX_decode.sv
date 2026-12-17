@@ -181,6 +181,10 @@ module VX_decode import
             `else
                 is_fp_inst |= (funct7 == 7'h02);
             `endif
+            `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                // WG_COMMIT and WG_WAIT name a barrier
+                is_fp_inst &= ~((funct7 == 7'h02) && ((funct3 == 3'h3) || (funct3 == 3'h4)));
+            `endif
             `endif
             end
         `ifdef VX_CFG_EXT_RTU_ENABLE
@@ -971,6 +975,9 @@ module VX_decode import
                                 op_type = INST_OP_BITS'(INST_SFU_BAR);
                                 op_args.wctl.is_sync_bar = 1;
                                 op_args.wctl.is_bar_arrive = 0;
+                            `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                                op_args.wctl.no_drain = 0;
+                            `endif
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);
                             end
@@ -984,6 +991,9 @@ module VX_decode import
                                 op_type = INST_OP_BITS'(INST_SFU_BAR);
                                 op_args.wctl.is_sync_bar = 0;
                                 op_args.wctl.is_bar_arrive = ~is_rd_zero;
+                            `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                                op_args.wctl.no_drain = 0;
+                            `endif
                                 `USED_IREG (rd);
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);
@@ -1032,6 +1042,30 @@ module VX_decode import
                             `USED_IREG (rs1);
                         end else
                     `endif
+                    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                        if ((funct3 == 3'h3) && is_rd_zero) begin
+                            // WG_COMMIT: rs1 = barrier, rs2 = {phase, participants}.
+                            // It takes a result slot like an MMA, so it carries
+                            // a format pair the datapath accepts.
+                            op_type = INST_OP_BITS'(INST_TCU_WG_COMMIT);
+                            op_args.tcu = '0;
+                            op_args.tcu.fmt_s = 5'(VX_tcu_pkg::TCU_FP16_ID);
+                            op_args.tcu.fmt_d = 5'(VX_tcu_pkg::TCU_FP32_ID);
+                            reg_ids[RV_RD] = '0;
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
+                        end else if ((funct3 == 3'h4) && is_rd_zero) begin
+                            // WG_WAIT: a barrier wait without the drain
+                            ex_type = EX_SFU;
+                            op_type = INST_OP_BITS'(INST_SFU_BAR);
+                            op_args.wctl.is_sync_bar = 0;
+                            op_args.wctl.is_bar_arrive = 0;
+                            op_args.wctl.no_drain = 1;
+                            is_wstall = 1;
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
+                        end else
+                    `endif
                         if (tcu_mma_ok) begin
                             // WMMA / WGMMA (dense or sparse).
                     `ifdef VX_CFG_TCU_SPARSE_ENABLE
@@ -1062,6 +1096,11 @@ module VX_decode import
                             op_args.tcu.fmt_s  = rs1[4:0];
                             op_args.tcu.fmt_d  = rd[4:0];
                             op_args.tcu.step_m = '0;
+                        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                            // the expander replaces the step fields, so the
+                            // macro-op's step_m[0] tells it the WGMMA is asynchronous
+                            op_args.tcu.step_m[0] = funct3[0] && rs2[4];
+                        `endif
                             op_args.tcu.step_n = '0;
                             op_args.tcu.step_k = '0;
                             op_args.tcu.is_first_uop = 1'b0;

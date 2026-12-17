@@ -45,7 +45,9 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Depth = NUM_WARPS handles the worst-case intra-core multicast burst
     // (NUM_WARPS receivers in NUM_WARPS consecutive cycles). The DXA worker
     // never fires releases faster than 1/cycle, so a per-cycle drain rate
-    // ≥ 1/2 keeps the FIFO bounded. An assertion catches overflow.
+    // ≥ 1/2 keeps the FIFO bounded. An assertion catches overflow. Other
+    // posted updates to the barrier unit (WG_COMMIT arrivals) yield to these,
+    // so the drain rate is the barrier unit's alone.
     // ════════════════════════════════════════════════════════════════════
     wire [BAR_ADDR_W-1:0] fifo_dout;
     wire fifo_empty;
@@ -79,6 +81,11 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign txbar_bus_if.valid        = ~fifo_empty;
     assign txbar_bus_if.data.addr    = fifo_dout;
     assign txbar_bus_if.data.is_done = 1'b1;
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    assign txbar_bus_if.data.is_arrive = 1'b0;
+    assign txbar_bus_if.data.phase     = 1'b0;
+    assign txbar_bus_if.data.size_m1   = '0;
+`endif
 
     `RUNTIME_ASSERT(~(fifo_push && fifo_full),
         ("%t: %s overflow — multicast release FIFO full, event for bar=0x%0h would be dropped",

@@ -55,7 +55,7 @@ bool WctlUnit::is_shared(const instr_trace_t* trace) const {
     return false;
   }
   auto wctl_type = std::get<WctlType>(trace->op_type);
-  if (wctl_type == WctlType::BAR || wctl_type == WctlType::WSPAWN || wctl_type == WctlType::FRAG_WAIT || wctl_type == WctlType::FRAG_RELEASE) {
+  if (wctl_type == WctlType::BAR || wctl_type == WctlType::WG_WAIT || wctl_type == WctlType::WSPAWN || wctl_type == WctlType::FRAG_WAIT || wctl_type == WctlType::FRAG_RELEASE) {
     return true;
   }
   if (wctl_type != WctlType::TMC && wctl_type != WctlType::PRED) {
@@ -172,6 +172,15 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
       }
     }
   } break;
+  case WctlType::WG_WAIT:
+    // a barrier wait that leaves the warp's earlier instructions in flight
+    if (trace->eop) {
+      uint32_t bar_id = bar_decode_id(rs1_data[thread_last].u, VX_CFG_NUM_BARRIERS);
+      uint32_t phase = rs2_data[thread_last].u & 0x1u;
+      bar_req_out_.send({BarReq::WAIT, bar_id, phase, trace->wid, false}, 1);
+      release_warp = false;
+    }
+    break;
   case WctlType::WSYNC:
     release_warp = true;
     break;

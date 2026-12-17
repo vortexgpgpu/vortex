@@ -203,7 +203,13 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
                     && (& warp_ctl_if.lsu_sched_empty)
                     && (& warp_ctl_if.lsu_store_empty)
                     && (& warp_ctl_if.mmu_empty);
-    wire bar_drain = execute_if.valid && (is_bar || forder_release) && !mem_drained;
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // WG_WAIT orders nothing of its own warp's, so the warp's WGMMAs stay in flight.
+    wire is_bar_drain = is_bar && ~execute_if.data.op_args.wctl.no_drain;
+`else
+    wire is_bar_drain = is_bar;
+`endif
+    wire bar_drain = execute_if.valid && (is_bar_drain || forder_release) && !mem_drained;
 
     // Barriers, wspawn, warp retirement and the merge-order ops are core-wide
     // requests to the shared unit. Only a barrier arrive writes a result, the

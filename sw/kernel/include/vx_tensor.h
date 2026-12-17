@@ -44,6 +44,52 @@ static inline __attribute__((always_inline)) smem_matrix_desc vx_make_smem_desc(
   return {smem_desc_pack(offset, leading_bytes)};
 }
 
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+
+// The operands of a wg_commit. Make them ahead of the WGMMAs the commit
+// follows: the warp reaches code placed after a WGMMA only once its last
+// micro-op has issued.
+struct wg_arrival {
+  uint32_t bar_id;
+  uint32_t arg; // {phase, num_warps}
+};
+
+// An arrival on local barrier `bar_id`, which completes when `num_warps`
+// arrivals and its expected transactions are in, as for vx_barrier_arrive.
+// `phase` (0 or 1) is the barrier's phase while this generation is open; a
+// barrier in the other phase is a program error the simulators report.
+static inline __attribute__((always_inline)) wg_arrival wg_make_arrival(uint32_t bar_id, uint32_t num_warps, uint32_t phase) {
+  return {bar_id, num_warps | (phase << 31)};
+}
+
+// Arrive once the warp's earlier WGMMAs have read their operands, without
+// blocking the warp: their shared memory may then be refilled. Their results
+// need no arrival, because a read of an accumulator waits for its result.
+static inline __attribute__((always_inline)) void wg_commit(wg_arrival arrival) {
+  __asm__ volatile(".insn r %0, 3, 2, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(arrival.bar_id), "r"(arrival.arg)
+                   : "memory");
+}
+
+// Wait until the barrier's generation opened in `phase` completes. Unlike
+// vx_barrier_wait it does not wait for the warp's own earlier instructions, so
+// it neither drains the warp's WGMMAs nor orders its global-memory accesses.
+static inline __attribute__((always_inline)) void wg_wait(uint32_t bar_id, uint32_t phase) {
+  __asm__ volatile(".insn r %0, 4, 2, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(bar_id), "r"(phase)
+                   : "memory");
+}
+
+// Complete one generation of a local barrier and return the phase p the next one
+// opens in: a barrier keeps its phase between CTAs and kernels. Generation g
+// from here on opens in phase p ^ (g & 1). Every warp that shares the barrier
+// calls this once, before its first use.
+static inline __attribute__((always_inline)) uint32_t wg_barrier_init(uint32_t bar_id, uint32_t num_warps) {
+  int phase = vx_barrier_arrive(bar_id, num_warps);
+  vx_barrier_wait(bar_id, phase);
+  return static_cast<uint32_t>(phase) ^ 1;
+}
+
+#endif // VX_CFG_TCU_ASYNC_ENABLE
+
 namespace detail {
 
   enum class frag_use_t { matrix_a, matrix_b, accumulator };
@@ -909,13 +955,12 @@ private:
   //   bit 0     : is_sparse
   //   bits [2:1]: cd_nregs — 0=8, 1=16, 2=32
   //   bit 3     : a_from_smem
+  //   bit 4     : asynchronous (VX_CFG_TCU_ASYNC_ENABLE)
   static constexpr int cd_nregs_code = (NRC_ == 8) ? 0 : (NRC_ == 16) ? 1 : 2;
 
-  template <bool a_is_smem>
+  template <bool a_is_smem, bool is_async>
   static constexpr int wgmma_flags() {
-    return (is_sparse ? 1 : 0)
-         | (cd_nregs_code << 1)
-         | ((a_is_smem ? 1 : 0) << 3);
+    return (is_sparse ? 1 : 0) | (cd_nregs_code << 1) | ((a_is_smem ? 1 : 0) << 3) | ((is_async ? 1 : 0) << 4);
   }
 
   // The TCU requires one LMEM bank per thread.
@@ -1214,12 +1259,35 @@ public:
     });
   }
 
-  // ---- WGMMA sync intrinsic ----
+  // ---- WGMMA intrinsics ----
   // SS: wgmma_sync(fragD, desc_a, desc_b, fragC) — any NRC
   // RS: wgmma_sync(fragD, fragA,  desc_b, fragC) — NRC <= 16
 
   template <typename OpA, typename OpB, typename FragD, typename FragC>
   static __attribute__((always_inline)) void wgmma_sync(FragD &frag_d,
+                                                         const OpA &op_a,
+                                                         const OpB &op_b,
+                                                         const FragC &frag_c) {
+    wgmma_issue<false>(frag_d, op_a, op_b, frag_c);
+  }
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  // wgmma_sync whose micro-ops let the issue slot's other warps run between
+  // them. fragD stays an ordinary scoreboarded register group: a read of it
+  // waits for its result. The warp must not write the operands in shared
+  // memory before a wg_commit covering it has completed.
+  template <typename OpA, typename OpB, typename FragD, typename FragC>
+  static __attribute__((always_inline)) void wgmma_async(FragD &frag_d,
+                                                         const OpA &op_a,
+                                                         const OpB &op_b,
+                                                         const FragC &frag_c) {
+    wgmma_issue<true>(frag_d, op_a, op_b, frag_c);
+  }
+#endif
+
+private:
+  template <bool is_async, typename OpA, typename OpB, typename FragD, typename FragC>
+  static __attribute__((always_inline)) void wgmma_issue(FragD &frag_d,
                                                          const OpA &op_a,
                                                          const OpB &op_b,
                                                          const FragC &frag_c) {
@@ -1244,7 +1312,7 @@ public:
     }
     assert(smem_desc_valid(op_b, true) && "WGMMA B descriptor breaks the TCU alignment rule (vx_make_smem_desc)");
 
-    constexpr int flags = wgmma_flags<a_is_smem>();
+    constexpr int flags = wgmma_flags<a_is_smem, is_async>();
 
     // --- SS path: both from smem ---
     if constexpr (a_is_smem && b_is_smem) {

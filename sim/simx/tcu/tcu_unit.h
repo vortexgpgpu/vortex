@@ -92,6 +92,11 @@ public:
   SimPortInArray<LsuRsp> agu_rsp_in;
 #endif
 
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  // WG_COMMIT arrivals, to the core's barrier unit.
+  SimPortOut<TcuBarArrive> bar_arrive_out;
+#endif
+
   // Per block: the cycles its lane-gather buffer refuses a result (its ready
   // is a register, sent the cycle before).
   SimPortInArray<uint64_t> result_stall_in;

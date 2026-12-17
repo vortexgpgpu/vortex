@@ -30,7 +30,7 @@ module VX_scheduler import VX_gpu_pkg::*; #(
 
     VX_slice_sched_if.master slice_if [`VX_CFG_FETCH_WIDTH],
     VX_warp_shared_if.slave warp_shared_if [`VX_CFG_NUM_SFU_BLOCKS],
-`ifdef VX_CFG_EXT_DXA_ENABLE
+`ifdef VX_TXBAR_ENABLE
     VX_txbar_bus_if.slave   txbar_bus_if,
 `endif
     input wire [`VX_CFG_NUM_WARPS-1:0] committed_warps,
@@ -127,7 +127,7 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         .reset           (reset),
         .core_id         (core_id),
         .warp_shared_if  (warp_shared_if),
-    `ifdef VX_CFG_EXT_DXA_ENABLE
+    `ifdef VX_TXBAR_ENABLE
         .txbar_bus_if    (txbar_bus_if),
     `endif
         .active_warps    (active_warps),

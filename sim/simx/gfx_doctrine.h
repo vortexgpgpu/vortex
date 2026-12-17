@@ -80,6 +80,7 @@ inline Handoff classify(const OpType& op) {
     case WctlType::BAR:
     case WctlType::PRED:
     case WctlType::WSYNC:
+    case WctlType::WG_WAIT:
       break; // not FF ops
     }
     return Handoff::Unclassified;

@@ -117,6 +117,9 @@ public:
       // As the scoreboard's out_arb: a matrix arbiter past 8 warps per slot.
       , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
       , issue_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      , tcu_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
+#endif
       , issue_yield_(VX_CFG_ISSUE_WIDTH, kNoYield)
       , fu_credits_(VX_CFG_ISSUE_WIDTH, std::vector<uint32_t>((uint32_t)FUType::Count, 0))
       , fu_full_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
@@ -385,6 +388,9 @@ public:
     snprintf(sname, 100, "%s-tcu", name.c_str());
     tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_, *scheduler_);
     func_units_.at((int)FUType::TCU) = tcu_unit_;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    tcu_unit_->bar_arrive_out.bind(&scheduler_->barrier_unit().tcu_arrive_in);
+#endif
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
     // Created after the TCU so it ticks after it: a fill the TCU starts sends
     // its first read in the same cycle, seen by the LMEM the next.
@@ -534,6 +540,9 @@ public:
       fu_full_seen_.at(iw).reset();
     }
     std::fill(issue_lock_owner_.begin(), issue_lock_owner_.end(), kLockOpen);
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    std::fill(tcu_lock_owner_.begin(), tcu_lock_owner_.end(), kLockOpen);
+#endif
     std::fill(issue_yield_.begin(), issue_yield_.end(), kNoYield);
     std::fill(last_issue_.begin(), last_issue_.end(), 0);
     std::fill(staged_since_.begin(), staged_since_.end(), 0);
@@ -1135,6 +1144,14 @@ public:
             continue;
           }
           auto fu = (int)uop_trace->fu_type;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+          // An asynchronous WGMMA holds only the slot's tensor core, and lets
+          // other warps' WG_COMMITs pass.
+          auto tcu_owner = tcu_lock_owner_.at(iw);
+          if (takes_tcu_lock(uop_trace) && tcu_owner != kLockOpen && tcu_owner != w) {
+            continue;
+          }
+#endif
           // FU dispatch queue near full: the warp does not request. Credits also
           // count ops still in operand collection. The flag reaches issue through
           // two registers, so a warp sees the count as of two cycles back.
@@ -1199,6 +1216,12 @@ public:
             } else if (ful) {
               issue_lock_owner_.at(iw) = kLockOpen;
             }
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+            // Tensor-core lock: every TCU uop but a sequence's last holds it.
+            if (takes_tcu_lock(uop_trace)) {
+              tcu_lock_owner_.at(iw) = ful ? kLockOpen : w;
+            }
+#endif
           }
           // An unlocked continuing uop issued while another warp also requested
           // with one masks its own warp for the next cycle, so the greedy grant
@@ -1252,6 +1275,12 @@ public:
     assert(ibuf_queued_.at(wid) > 0);
     --ibuf_queued_.at(wid);
   }
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  static bool takes_tcu_lock(const instr_trace_t *trace) {
+    return trace->fu_type == FUType::TCU && (std::get<TcuType>(trace->op_type) != TcuType::WG_COMMIT);
+  }
+#endif
 
   // The ALU and the FPU may hold more credits than queue entries, to cover the
   // operand read; every other unit holds one per entry.
@@ -1820,6 +1849,9 @@ private:
   static constexpr uint32_t kLockOpen = ~0u;
   static constexpr uint32_t kNoYield = ~0u;
   std::vector<uint32_t> issue_lock_owner_; // [iw] slot-local warp holding the issue lock
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  std::vector<uint32_t> tcu_lock_owner_; // [iw] slot-local warp holding the slot's tensor core
+#endif
   std::vector<uint32_t> issue_yield_;      // [iw] slot-local warp that yields the next cycle's issue
   std::vector<std::vector<uint32_t>> fu_credits_; // [iw][fu] in-flight dispatch credits
   std::vector<BitVector<>> fu_full_;      // [iw] credits at or past the near-full mark

@@ -101,6 +101,12 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
     output wire [NC-1:0]                txbar_valid,
     output txbar_t [NC-1:0]             txbar_data,
     input  wire [NC-1:0]                txbar_ready,
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // WG_COMMIT arrivals
+    output wire [NC-1:0]                tcu_txbar_valid,
+    output txbar_t [NC-1:0]             tcu_txbar_data,
+    input  wire [NC-1:0]                tcu_txbar_ready,
+`endif
 
     // -----------------------------------------------------------------------
     // L2 memory side (master): dcache refills + DXA tile reads exit here
@@ -190,6 +196,14 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
     `endif
     `endif
 
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        VX_txbar_bus_if block_txbar_bus_if [`VX_CFG_NUM_TCU_BLOCKS] ();
+        VX_txbar_bus_if tcu_txbar_bus_if ();
+        assign tcu_txbar_valid[c]     = tcu_txbar_bus_if.valid;
+        assign tcu_txbar_data[c]      = tcu_txbar_bus_if.data;
+        assign tcu_txbar_bus_if.ready = tcu_txbar_ready[c];
+    `endif
+
         VX_tcu_unit #(
             .INSTANCE_ID (`SFORMATF(("%s-tcu%0d", INSTANCE_ID, c)))
         ) tcu_unit (
@@ -202,6 +216,9 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
             .bbuf_ready       (tcu_bbuf_ready),
             .cta_conflict     (tcu_cta_conflict),
             .abuf_lmem_if     (tcu_abuf_lmem_if),
+        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            .txbar_bus_if     (block_txbar_bus_if),
+        `endif
         `ifdef PERF_ENABLE
             .abuf_stalls      (tcu_abuf_stalls),
             .abuf_lmem_reads  (tcu_abuf_lmem_reads),
@@ -230,6 +247,10 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
             .abuf_lmem_reads  (tcu_abuf_lmem_reads),
         `endif
             .tcu_lmem_if      (tcu_lmem_if),
+        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            .block_txbar_bus_if (block_txbar_bus_if),
+            .txbar_bus_if     (tcu_txbar_bus_if),
+        `endif
         `endif
             .clk              (clk),
             .reset            (reset)
