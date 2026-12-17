@@ -16,7 +16,7 @@
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
 
 // WGMMA orchestrator for the state the TCU blocks share: dispatch-IF
-// unpack into tbuf request, VX_tcu_tbuf instantiation, CTA lockstep gate,
+// unpack into tbuf request, VX_tcu_tbuf instantiation, CTA lock,
 // and WGMMA-specific perf counters. Each block's A buffer lives in its
 // VX_tcu_block.
 //
@@ -60,7 +60,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `UNUSED_SPARAM (INSTANCE_ID)
 
     // -----------------------------------------------------------------------
-    // CTA lockstep gate. is_first_uop / is_last_uop come from op_args.tcu,
+    // CTA lock. is_first_uop / is_last_uop come from op_args.tcu,
     // set by VX_tcu_uops alongside fu_lock/fu_unlock.
     // -----------------------------------------------------------------------
     wire [BLOCK_SIZE-1:0]                  is_wgmma_b_w;
@@ -113,7 +113,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
     end
 
-    VX_tcu_lockstep #(
+    VX_tcu_cta_lock #(
         .INSTANCE_ID (`SFORMATF(("%s-lockstep", INSTANCE_ID))),
         .BLOCK_SIZE  (BLOCK_SIZE)
     ) lockstep (
@@ -131,7 +131,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Per-block uop observation → VX_tcu_tbuf request.
     // req[b].valid is masked by cta_conflict so the shared bbuf doesn't
     // refill its bank-row for a CTA whose fire is currently gated by
-    // lockstep.
+    // the CTA lock.
     // -----------------------------------------------------------------------
     tcu_tbuf_req_t [BLOCK_SIZE-1:0] req;
     for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_tbuf_inputs

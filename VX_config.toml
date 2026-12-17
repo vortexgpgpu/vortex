@@ -745,7 +745,7 @@ VX_CFG_TCU_LNSF4_ANTILOG_BITS = 5
 VX_CFG_TCU_SPARSE_ENABLE = false
 # Tensor core: dynamic sparsity mask that disables dot-product terms whose A or B element is zero (TFR backend).
 VX_CFG_TCU_DSM_ENABLE = false
-# Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the warpgroup lockstep gate.
+# Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the lock that gives the shared one to one CTA at a time.
 VX_CFG_TCU_WGMMA_ENABLE = false
 # Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op.
 VX_CFG_TCU_FEDP2K = false

@@ -15,7 +15,7 @@
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
 
-// CTA lockstep gate for the shared VX_tcu_tbuf bbuf.
+// CTA lock for the shared VX_tcu_tbuf bbuf.
 //
 // The shared bbuf assumes single-CTA occupancy across all blocks. A new
 // WGMMA on block b is deferred while any other block holds an in-flight
@@ -32,7 +32,7 @@
 // validity presented to bbuf and into any downstream ready that gates
 // fire. A sim-only assertion below catches forgotten masks.
 
-module VX_tcu_lockstep import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
+module VX_tcu_cta_lock import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter         BLOCK_SIZE  = `VX_CFG_NUM_TCU_BLOCKS
 ) (
@@ -115,12 +115,12 @@ module VX_tcu_lockstep import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // cta_conflict held low. If a downstream consumer forgets to AND
     // cta_conflict into the gating ready, this fires.
     // -----------------------------------------------------------------------
-    wire [BLOCK_SIZE-1:0] lockstep_violation;
-    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_lockstep_violation
-        assign lockstep_violation[bi] = exec_fire_b[bi] && is_wgmma_b[bi] && cta_conflict[bi];
+    wire [BLOCK_SIZE-1:0] lock_violation;
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_lock_violation
+        assign lock_violation[bi] = exec_fire_b[bi] && is_wgmma_b[bi] && cta_conflict[bi];
     end
-    `RUNTIME_ASSERT (~|lockstep_violation,
-        ("%s lockstep violation: a WGMMA uop fired with a cta_id that conflicts with another block's resident CTA",
+    `RUNTIME_ASSERT (~|lock_violation,
+        ("%s CTA lock violation: a WGMMA uop fired with a cta_id that conflicts with another block's resident CTA",
          INSTANCE_ID))
 
 endmodule

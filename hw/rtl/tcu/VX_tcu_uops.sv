@@ -414,7 +414,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             ibuf_r.fu_lock   = (uop_idx == '0);
             ibuf_r.fu_unlock = (uop_idx == (uop_count - UOP_CTR_W'(1)));
             // Expose first/last-uop predicates via op_args.tcu so downstream
-            // consumers (bbuf, lockstep) read a single source of truth.
+            // consumers (bbuf, CTA lock) read a single source of truth.
             ibuf_r.op_args.tcu.is_first_uop = is_wg_first_compute_uop;
             ibuf_r.op_args.tcu.is_last_uop  = !is_wg_setup_uop && (uop_idx == (uop_count - UOP_CTR_W'(1)));
         end
