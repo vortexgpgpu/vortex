@@ -3,7 +3,10 @@
 
 // Runs insn under a local trap handler, after the setup instructions pre. The
 // handler records mcause and mepc relative to insn, then returns past it. FS
-// goes back to Initial and mtvec to its old value afterwards.
+// goes back to Initial and mtvec to its old value afterwards. The handler is
+// aligned with RVC on, which leaves its alignment to the linker: under norvc
+// the assembler pads it itself, and relaxing the code before it (a 64-byte
+// alignment in pre) can then leave the handler 2 bytes off.
 #define TRAP_PROBE(pre, insn, cause, epc_offset)                           \
   __asm__ volatile(                                                     \
     ".option push\n\t"                                                  \
@@ -16,8 +19,10 @@
     "2:\n\t"                                                            \
     insn "\n\t"                                                         \
     "j 3f\n\t"                                                          \
+    ".option rvc\n\t"                                                   \
     ".align 2\n"                                                        \
     "1:\n\t"                                                            \
+    ".option norvc\n\t"                                                 \
     "csrr %0, mcause\n\t"                                               \
     "csrr t0, mepc\n\t"                                                 \
     "la t2, 2b\n\t"                                                     \
@@ -63,6 +68,22 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
                             "lw t0, 64(t3)\n\tlw t2, 128(t3)\n\tlw t3, 0(t3)\n\t" \
                             ".insn r 0x0b, 6, 0, t5, x0, t4\n\tcsrw mcause, t6\n\t"
   TRAP_PROBE(MCAUSE_WRITE_QUEUED, "ecall", cause[PROBE_ECALL_MCAUSE], epc_offset[PROBE_ECALL_MCAUSE]);
+  // Custom opcodes, all registers x0. Each traps whether or not the build has
+  // the extension the space belongs to.
+  // custom-0 funct7 4 (packed loads) with funct3 0
+  TRAP_PROBE("", ".word 0x0800000b", cause[PROBE_CUSTOM0_PACK], epc_offset[PROBE_CUSTOM0_PACK]);
+  // custom-0 funct7 5
+  TRAP_PROBE("", ".word 0x0a00000b", cause[PROBE_CUSTOM0_FUNCT7], epc_offset[PROBE_CUSTOM0_FUNCT7]);
+  // custom-1 funct3 2
+  TRAP_PROBE("", ".word 0x0000202b", cause[PROBE_CUSTOM1_FUNCT3], epc_offset[PROBE_CUSTOM1_FUNCT3]);
+  // custom-1 funct3 4 (fragment order) with funct2 2
+  TRAP_PROBE("", ".word 0x0400402b", cause[PROBE_CUSTOM1_FRAG_ORDER], epc_offset[PROBE_CUSTOM1_FRAG_ORDER]);
+  // custom-2 (TFU) function 7, one past tanh
+  TRAP_PROBE("", ".word 0x0070005b", cause[PROBE_CUSTOM2_FN], epc_offset[PROBE_CUSTOM2_FN]);
+  // custom-2 (TFU) funct3 1
+  TRAP_PROBE("", ".word 0x0000105b", cause[PROBE_CUSTOM2_FUNCT3], epc_offset[PROBE_CUSTOM2_FUNCT3]);
+  // custom-3 (wide and matrix loads and stores) funct3 1
+  TRAP_PROBE("", ".word 0x0000107b", cause[PROBE_CUSTOM3_FUNCT3], epc_offset[PROBE_CUSTOM3_FUNCT3]);
   for (int i = 0; i < NUM_PROBES; ++i) {
     out->probes[i].cause = cause[i];
     out->probes[i].epc_offset = epc_offset[i];

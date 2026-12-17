@@ -1308,12 +1308,12 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_args(IntrLsuArgs{/*width=LH*/ 1, /*stride*/ 0, /*offset*/ 0});
       } break;
       default:
-        std::abort();
+        return this->illegal(uuid, is_rvc);
       }
       instr->set_macro_op();
     } break;
     default:
-      std::abort();
+      return this->illegal(uuid, is_rvc);
     }
   } break;
   case Opcode::EXT2: {
@@ -1362,7 +1362,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_op_type(WctlType::FRAG_RELEASE);
         break;
       default:
-        std::abort();
+        return this->illegal(uuid, is_rvc);
       }
       instr->set_args(IntrWctlArgs{});
       instr->set_wstall(true);
@@ -1494,13 +1494,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     } break;
 #endif
     default:
-      // A unit this build leaves out (TEX funct3 1/5, RASTER 4, OM 3, RTU 6/7;
-      // misa ext bits 6, 7, 8, 11) decodes nothing: software that emits its
-      // instruction ignored VX_CAPS_ISA_FLAGS.
-      std::cerr << "error: custom-1 instruction 0x" << std::hex << code << std::dec
-                << " (funct3=" << funct3 << ") is not decoded: its unit is not in this build"
-                << std::endl;
-      std::abort();
+      // Includes the units this build leaves out (TEX funct3 1/5, RASTER 4,
+      // OM 3, RTU 6/7; misa ext bits 6, 7, 8, 11).
+      return this->illegal(uuid, is_rvc);
     }
     // FF<->SIMT interface-law structural assertion: every FF
     // op routed to the SFU must declare a scoreboarded / side-effect-free /
@@ -1544,7 +1540,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     // bytes, as for fld/flq.
     bool is_load = (funct3 == 3 || funct3 == 4);
     if (!is_load && funct3 != 5 && funct3 != 6) {
-      std::abort();
+      return this->illegal(uuid, is_rvc);
     }
   #ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
     uint32_t width = is_load ? funct3 : (funct3 - 2);
@@ -1585,7 +1581,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
 #ifdef VX_CFG_EXT_TFU_ENABLE
   case Opcode::EXT3: {
     if (funct7 != 0 || funct3 != 0 || rs2 > uint32_t(TfuType::TANH)) {
-      std::abort();
+      return this->illegal(uuid, is_rvc);
     }
     instr->set_fu_type(FUType::SFU);
     instr->set_op_type(TfuType(rs2));

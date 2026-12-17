@@ -138,14 +138,23 @@ tests:
   target: run-{driver}-{xlen}mi
   configs: ""
 # Illegal-instruction traps raised at decode: FP instructions with
-# mstatus.FS=Off and reserved branch/SYSTEM encodings; an FP write sets FS
-# to Dirty and SD.
+# mstatus.FS=Off, reserved branch/SYSTEM encodings and custom-opcode
+# encodings no extension decodes; an FP write sets FS to Dirty and SD.
 - id: trap-illegal
   via: blackbox
   drivers:
   - simx
   - rtlsim
   app: trap_illegal
+# The same probes with the TFU built in: a custom-2 encoding that names no TFU
+# function traps in the TFU's own decode.
+- id: trap-illegal-tfu
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_illegal
+  configs+: "-DVX_CFG_EXT_TFU_ENABLE"
 # ECALL and EBREAK traps with C on: EBREAK assembles to the 2-byte C.EBREAK,
 # whose mepc the handler must step past by 2.
 - id: trap-rvc

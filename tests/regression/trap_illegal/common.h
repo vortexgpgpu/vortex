@@ -16,6 +16,13 @@ enum {
   PROBE_SYSTEM_FUNCT3_4,
   PROBE_WFI,              // runs as a no-op
   PROBE_ECALL_MCAUSE,     // an ecall behind a csrw mcause still queued in the SFU
+  PROBE_CUSTOM0_PACK,     // encodings no custom-opcode arm decodes
+  PROBE_CUSTOM0_FUNCT7,
+  PROBE_CUSTOM1_FUNCT3,
+  PROBE_CUSTOM1_FRAG_ORDER,
+  PROBE_CUSTOM2_FN,
+  PROBE_CUSTOM2_FUNCT3,
+  PROBE_CUSTOM3_FUNCT3,
   NUM_PROBES,
 };
 

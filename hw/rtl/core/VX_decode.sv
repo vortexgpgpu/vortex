@@ -363,10 +363,19 @@ module VX_decode import
 `endif
     wire lsa_illegal = (is_load && ~ld_ok) || (is_store && ~st_ok) || amo_illegal;
 
+`ifdef VX_CFG_EXT_TFU_ENABLE
+    // A TFU instruction: funct7 and funct3 0, rs2 a function up to tanh. Gates
+    // of the raw bits, as ld_ok: a compare node would sit in series on the
+    // arm's data path.
+    `STATIC_ASSERT(INST_TFU_TANH == 3'h6, ("invalid parameter: tfu_ok assumes INST_TFU_TANH=6"))
+    wire tfu_ok = ~(| funct7) && ~(| funct3) && ~(| rs2[4:3]) && ~(& rs2[2:0]);
+`endif
+
     // The trap uop's fields. The load, store and AMO arms apply them on their
-    // own width check (ld_ok, st_ok, amo_ok): the check then enters the opcode
-    // case as arm data and stays off the trap select after the case, which
-    // every decoded field goes through.
+    // own width check (ld_ok, st_ok, amo_ok), and the custom-opcode arms on an
+    // encoding they do not decode: the check then enters the opcode case as
+    // arm data and stays off the trap select after the case, which every
+    // decoded field goes through.
 `define DECODE_TRAP_UOP \
     ex_type = EX_ALU; \
     op_type = INST_OP_BITS'(INST_BR_ILLEGAL); \
@@ -765,7 +774,9 @@ module VX_decode import
                         `USED_FREG (rs2);
                     end
                 `endif
-                    default:;
+                    default: begin
+                        `DECODE_TRAP_UOP;
+                    end
                 endcase
             end
         `endif
@@ -1077,10 +1088,14 @@ module VX_decode import
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);
                             end
-                            default:;
+                            default: begin
+                                `DECODE_TRAP_UOP;
+                            end
                         endcase
                     end
-                    default:;
+                    default: begin
+                        `DECODE_TRAP_UOP;
+                    end
                 endcase
             end
             INST_EXT2: begin
@@ -1125,6 +1140,8 @@ module VX_decode import
                         op_args.wctl.is_sync_bar   = 1'b0;
                         op_args.wctl.is_bar_arrive = 1'b0;
                         is_wstall = 1;
+                    end else begin
+                        `DECODE_TRAP_UOP;
                     end
                 end
             `endif
@@ -1231,18 +1248,22 @@ module VX_decode import
                     // the architectural encoding, so it is not marked here.
                 end
             `endif
-                default:;
+                default: begin
+                    `DECODE_TRAP_UOP;
+                end
                 endcase
             end
         `ifdef VX_CFG_EXT_TFU_ENABLE
             INST_EXT3: begin
-                if (funct7 == 7'h00 && funct3 == 3'h0 && rs2 <= 5'(INST_TFU_TANH)) begin
+                if (tfu_ok) begin
                     ex_type = EX_SFU;
                     op_type = INST_OP_BITS'(INST_SFU_TFU);
                     op_args.tfu.__padding = '0;
                     op_args.tfu.fn = INST_TFU_BITS'(rs2);
                     `USED_FREG (rd);
                     `USED_FREG (rs1);
+                end else begin
+                    `DECODE_TRAP_UOP;
                 end
             end
         `endif
@@ -1254,7 +1275,8 @@ module VX_decode import
 
         // An illegal instruction, or an F/D instruction while mstatus.FS is
         // Off, becomes a trap uop: no operands, no writeback. A load, store or
-        // AMO of an illegal width already is one (its arm).
+        // AMO of an illegal width, and a custom-opcode encoding its arm does
+        // not decode, already is one (its arm).
         trap_uop = illegal || lsa_illegal || (is_fp_inst && fs_off_w);
         if (illegal || (is_fp_inst && fs_off_w)) begin
             `DECODE_TRAP_UOP;
@@ -1270,8 +1292,8 @@ module VX_decode import
 `undef DECODE_TRAP_UOP
 
     // Without its extension a TCU, DXA, wide or matrix load/store instruction
-    // decodes to no unit, and its undefined ex/op fields would dispatch an
-    // arbitrary operation.
+    // traps as illegal; in simulation these assertions stop the run at it
+    // instead, naming the extension the build left out.
 `ifndef VX_CFG_EXT_TCU_ENABLE
     `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02)),
         ("%t: %s TCU instruction on a core built without VX_CFG_EXT_TCU_ENABLE, wid=%0d, PC=0x%0h (#%0d)",

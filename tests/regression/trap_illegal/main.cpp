@@ -1,6 +1,7 @@
 // Illegal-instruction traps raised at decode: FP instructions, FP loads, FP
-// CSR accesses and FP moves with mstatus.FS=Off, and reserved branch and
-// SYSTEM encodings, each at the faulting pc; WFI runs without trapping. An FP
+// CSR accesses and FP moves with mstatus.FS=Off, reserved branch and SYSTEM
+// encodings, and custom-opcode encodings no extension decodes, each at the
+// faulting pc; WFI runs without trapping. An FP
 // write moves FS from Initial to Dirty and sets SD.
 #include <vortex2.h>
 #include "common.h"
@@ -29,7 +30,9 @@ constexpr uint64_t FS_INITIAL = 1, FS_DIRTY = 3;
 const char* probe_names[] = {
   "fadd.s with FS=Off", "flw with FS=Off", "csrr fflags with FS=Off", "fmv.x.w with FS=Off",
   "branch funct3=2", "branch funct3=3", "reserved SYSTEM", "SYSTEM funct3=4", "wfi",
-  "ecall after csrw mcause",
+  "ecall after csrw mcause", "custom-0 funct7=4 funct3=0", "custom-0 funct7=5",
+  "custom-1 funct3=2", "custom-1 funct3=4 funct2=2", "custom-2 function 7", "custom-2 funct3=1",
+  "custom-3 funct3=1",
 };
 
 } // namespace

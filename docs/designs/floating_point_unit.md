@@ -70,7 +70,7 @@ With `VX_CFG_EXT_TFU_ENABLE` (requires F; reported as `VX_ISA_EXT_TFU`, bit
 12 of `VX_CFG_MISA_EXT`), the TFU decodes custom-2 (`INST_EXT3`, opcode
 `0x5B`), R-type, `funct7 = 0`, `funct3 = 0`, `fd ← f(fs1)`, with the `rs2`
 field selecting the function. It is an FP instruction, so `mstatus.FS` gates
-it.
+it. Any other custom-2 encoding raises an illegal-instruction exception.
 
 | `rs2` | intrinsic | function | domain notes |
 |---|---|---|---|

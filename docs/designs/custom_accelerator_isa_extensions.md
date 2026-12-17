@@ -283,7 +283,7 @@ built with `VX_CFG_EXT_LDST_MATRIX_ENABLE`, which requires F but not the tensor
 core, so any kernel can move its data in that layout; the device reports them
 in `VX_ISA_EXT_LDST_MATRIX`. A core built without one of the two extensions
 does not decode its encodings: the RTL asserts and SimX stops on them, as for
-the other extensions. `imm[2:0]` is the fragment **shape**, `imm[11:3]` a byte offset
+the TCU and DXA. `imm[2:0]` is the fragment **shape**, `imm[11:3]` a byte offset
 `off` (a multiple of 8), and `rs1` the first of a **base group** of J integer
 registers, a multiple of J, where register `rs1 + j` holds the lane's address
 of the fragment's row group *j*. Each is a macro-op of one plain `flw`/`fsw` per
