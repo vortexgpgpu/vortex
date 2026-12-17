@@ -66,7 +66,8 @@ public:
     num_cores_ = num_cores;
   }
 
-  // Notify arrival at barrier (non-blocking)
+  // Notify arrival at barrier (non-blocking). A core arrives with the
+  // last of its active warps; a warp may exit once it has arrived.
   // Returns: the barrier's phase bit, sampled before this arrival is applied
   uint32_t arrive() {
     return vx_barrier_arrive(bar_id_, num_cores_);
