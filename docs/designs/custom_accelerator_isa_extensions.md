@@ -232,7 +232,7 @@ the table in the same change.
 |---|---|---|---|---|
 | custom-0 `0x0B` | `funct7` | `0x00` | warp control (`tmc`, `wspawn`, `split`, `join`, `bar`, `pred`, `wsync`) | R |
 | | | `0x01` | vote / shuffle | R |
-| | | `0x02` | tensor core (WMMA/WGMMA) | R |
+| | | `0x02` | tensor core (WMMA/WGMMA, `WG_COMMIT`, `WG_WAIT`) | R |
 | | | `0x03` | DXA async copy | R |
 | | | `0x04` | packed loads (`vx_packl*`) | R |
 | custom-1 `0x2B` | `funct3` | `0` | `vx_wgather` | R4 |
