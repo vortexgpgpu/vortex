@@ -153,7 +153,7 @@ error = "VX_CFG_ICACHE_L0_FETCH_GROUP is 1 or 2, and 2 requires VX_CFG_ICACHE_L0
 VX_CFG_NUM_WARPS = 4
 # Threads per warp; a power of two.
 VX_CFG_NUM_THREADS = 4
-# Barrier IDs per CTA in each core's barrier unit; also the number of device-wide global barriers.
+# Barrier IDs per CTA in each core's barrier unit; the device-wide global barriers share the IDs of CTA slot 0's local barriers.
 VX_CFG_NUM_BARRIERS = 8
 # Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width.
 VX_CFG_MAX_BAR_EVENTS = 32

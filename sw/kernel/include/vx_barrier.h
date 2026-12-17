@@ -59,6 +59,10 @@ private:
   uint32_t num_warps_;
 };
 
+// A global barrier keeps its per-core state in the entry of the local barrier
+// with the same id in CTA slot 0, so a kernel must not use one id for both.
+// __syncthreads() takes local id 0: a kernel that calls it starts its global
+// barrier ids at 1.
 class gbarrier {
 public:
   gbarrier(uint32_t id, uint32_t num_cores = vx_num_cores()) {

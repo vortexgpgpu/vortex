@@ -139,6 +139,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Global barrier ids are documented to share the CTA-slot-0 local barrier ids.** `gbarrier(id)` uses the state of `barrier(id)`
+  in CTA slot 0, so a kernel uses distinct ids for the two (ids from 1 with `__syncthreads()`). See `vx_barrier.h`.
 - **RTU reciprocals (ray `1/dir`, triangle `1/dir[kz]` and `1/det`) run on the TFU's table datapath `VX_fp_rcp`** (8 cycles,
   0.834 ULP); `VX_CFG_RTU_RECIP_DSP_SEED` and `VX_CFG_RTU_FDIV_LATENCY` are removed. *Why:* RTU −6.5% FF, triangle PE
   92→74 cycles (Beacon `rtu`, 2026-12-16). See [floating_point_unit.md](docs/designs/floating_point_unit.md) §7.9.

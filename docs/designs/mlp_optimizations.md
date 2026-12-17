@@ -595,6 +595,7 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 - The unit keeps one arrival counter per barrier, compared at full width with the barrier's size. A core arrives once per barrier generation, so the count alone identifies the release. The release goes back through the arbiters' response forks to every core.
 - A core arrives once all of its active warps have arrived. A warp that arrives without waiting and exits leaves the barrier to the warps still active.
 - The request carries the device-global core id, and the global path is built whenever the device has more than one core.
+- In each core, global barrier `id` keeps its state in the barrier-unit entry of local barrier `id` of CTA slot 0, so a kernel uses distinct ids for the two ([`vx_barrier.h`](../../sw/kernel/include/vx_barrier.h)).
 - SimX has the matching device-level `GbarUnit`. A single cluster's arrivals take the same arbiter lags as in the RTL.
 
 **Gain:** correct global barriers at any cluster count. async_gbarrier and gbar_phase pass on rtlsim and SimX at 2 clusters × 1 core, 2 clusters × 2 cores with L2 and L3, 2 clusters with L2, and 4 clusters with L3; with a unit per cluster SimX hangs on every one. One-cluster sgemm, raycast and gbar_phase are cycle-identical.
