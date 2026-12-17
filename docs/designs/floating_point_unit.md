@@ -893,7 +893,7 @@ off the TFU but not the others: Vulkan gives it no tighter limit for them. GLSL
 
 | GLSL | sequence | error | limit |
 |---|---|---|---|
-| `exp2` | ex2(x) | 0.964 ULP | 3 + 2·\|x\| ULP |
+| `exp2` | ex2(x) | 0.965 ULP | 3 + 2·\|x\| ULP |
 | `log2` | lg2(x) | 1.093 ULP; 2^-23.25 on [0.5, 2] | 3 ULP; 2^-21 on [0.5, 2] |
 | `pow` | ex2(y·lg2(x)) | from the formula | from the same formula |
 | `sin`, `cos` | sinpi, cospi(x·(1/π)) | 2^-20.9 on [-π, π], proven | 2^-11 on [-π, π] |
@@ -908,7 +908,7 @@ logarithms and `powr` read a subnormal x as zero, outside the errors below.
 
 | OpenCL C | `native_*` | error | `half_*` | error |
 |---|---|---|---|---|
-| `exp2` | ex2(x) | 0.96 ULP | same | same |
+| `exp2` | ex2(x) | 0.965 ULP | same | same |
 | `exp`, `exp10` | ex2(x·log₂b) | 64.1, 75.8 ULP, growing as 1 + \|x·log₂b\| | same | same |
 | `log` | lg2(x)·ln 2 | 2^-23.2 on [0.5, 2], 2.02 ULP elsewhere | native, or a series for \|x - 1\| < 2^-4 | 9.6 ULP |
 | `log2` | lg2(x) | 2^-23.2 on [0.5, 2], 1.10 ULP elsewhere | as `half_log` | 6.9 ULP |
@@ -924,16 +924,16 @@ logarithms and `powr` read a subnormal x as zero, outside the errors below.
 f32 call of the functions below (these under `-cl-unsafe-math-optimizations`
 too), each component by the scalar's sequence. This needs toolchain v3.0.10:
 with v3.0.9, `tan`, `pow`, `powr` and all vector calls stay in software, and
-`exp10` returns NaN instead of 0 for x below about -1.02e38. A SPIR-V program
-gets `tan`, `pow`, `powr` and the vector calls on the TFU only where a call is
-decorated `Fast`.
+`exp10` and `exp` return NaN instead of 0 for x below about -1.02e38 and
+-2.36e38. A SPIR-V program gets `tan`, `pow`, `powr` and the vector calls on the
+TFU only where a call is decorated `Fast`.
 
 | OpenCL C | sequence | error | OpenCL's relaxed limit |
 |---|---|---|---|
-| `exp2` | ex2(x) | 0.96 ULP | 3 + ⌊2·\|x\|⌋ ULP |
+| `exp2` | ex2(x) | 0.965 ULP | 3 + ⌊2·\|x\|⌋ ULP |
 | `exp`, `exp10` | the compiler's (§7.8) | 1.45 ULP | 3 + ⌊2·\|x\|⌋, 8192 ULP |
-| `log`, `log2`, `log10` | the compiler's (§7.8) | 1.0e-7 on [0.5, 2]; 2.0, 1.1, 1.8 ULP elsewhere | 2^-21 on [0.5, 2]; 3 ULP elsewhere |
-| `sin`, `cos` | the compiler's (§7.8) | 2.8e-7 on [-π, π] | 2^-11 on [-π, π] |
+| `log`, `log2`, `log10` | the compiler's (§7.8) | 1.0005e-7 on [0.5, 2]; 2.015, 1.1, 1.8 ULP elsewhere | 2^-21 on [0.5, 2]; 3 ULP elsewhere |
+| `sin`, `cos` | the compiler's (§7.8) | 2.83e-7 on [-π, π] | 2^-11 on [-π, π] |
 | `tan` | sin(x)·rcp(cos(x)); sin(x) / cos(x) by `fdiv.s` without the rate bit | no ULP bound near its zeros and poles | that of sin(x) / cos(x) |
 | `powr` | ex2(y·log2(x)), log2 by a series for \|x - 1\| < 2^-4 | 821 ULP, sampled | 8192 ULP |
 | `pow` | `powr`(\|x\|, y), with the sign of x where cospi(y) < 0 | 823 ULP, sampled | 8192 ULP |
