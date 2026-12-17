@@ -35,8 +35,8 @@ lowering, the runtime) is external, installed by CI into `$TOOLDIR`.
 | [`ci/toolchain_install.sh.in`](../../ci/toolchain_install.sh.in) | `chipstar()` + `pocl()` fetch prebuilt tarballs; both in the default `--all` set. |
 | [`ci/toolchain_prebuilt.sh.in`](../../ci/toolchain_prebuilt.sh.in) | `chipstar()` packages `$TOOLDIR/chipstar` into a tarball. |
 | [`tests/hip/common.mk`](../../tests/hip/common.mk) | The real build/run engine: chipStar hipcc → SPIR-V, POCL JITs to Vortex, runs on simx/rtlsim/opae/xrt. Passes `--offload-pointer-width=$(XLEN)` and `POCL_VORTEX_XLEN=$(XLEN)`. |
-| [`tests/hip/`](../../tests/hip/) | Four real HIP tests (`__global__` kernels, `hipMalloc`/`hipMemcpy`/`<<<>>>`/`hipDeviceSynchronize`): [`vecadd`](../../tests/hip/vecadd/), [`sgemm`](../../tests/hip/sgemm/), and the atomics pair [`histogram`](../../tests/hip/histogram/) + [`atomicreduce`](../../tests/hip/atomicreduce/). `TESTS` and the per-backend sweep live in [`tests/hip/Makefile`](../../tests/hip/Makefile). |
-| [`ci/testcases/sw/hip.yaml`](../../ci/testcases/sw/hip.yaml) | The `hip` catalog category — one case per driver, each `make -C tests/hip run-{driver}`, over `xlen: [32, 64]` at `tier: smoke`. Selected with `pytest ci -m hip` (the `regression.sh --test hip` wrapper routes through the same catalog). |
+| [`tests/hip/`](../../tests/hip/) | Five HIP tests (`__global__` kernels, `hipMalloc`/`hipMemcpy`/`<<<>>>`/`hipDeviceSynchronize`): [`vecadd`](../../tests/hip/vecadd/), [`sgemm`](../../tests/hip/sgemm/), the atomics pair [`histogram`](../../tests/hip/histogram/) + [`atomicreduce`](../../tests/hip/atomicreduce/), and [`fpmath`](../../tests/hip/fpmath/), the accuracy of f32 math and the instructions it compiles to ([floating_point_unit.md](floating_point_unit.md)). `TESTS` and the per-backend sweep live in [`tests/hip/Makefile`](../../tests/hip/Makefile). |
+| [`ci/testcases/sw/hip.yaml`](../../ci/testcases/sw/hip.yaml) | The `hip` catalog category — one case per driver, each `make -C tests/hip run-{driver}`, and `fpmath` on SimX for each TFU configuration, over `xlen: [32, 64]` at `tier: smoke`. Selected with `pytest ci -m hip` (the `regression.sh --test hip` wrapper routes through the same catalog). |
 
 There is **no in-tree HIP runtime shim** — the references to chipStar/hipcc
 in [`sw/runtime/common/device.cpp`](../../sw/runtime/common/device.cpp),
@@ -47,9 +47,9 @@ comments naming downstream consumers, not code.
 **Atomics are gated behind the A extension.** `histogram` and `atomicreduce`
 use `atomicAdd`, which lowers to a hardware RVA `amoadd.w`, so
 [`tests/hip/Makefile`](../../tests/hip/Makefile) puts both on its `EXCLUDE`
-list — the default sweep builds the no-atomics config and only `vecadd`/`sgemm`
-run. Exercise the atomics pair explicitly with
-`CONFIGS="-DVX_CFG_EXT_A_ENABLE"`.
+list, next to `fpmath`, which has cases of its own — the default sweep builds
+the no-atomics config and only `vecadd`/`sgemm` run. Exercise the atomics pair
+explicitly with `CONFIGS="-DVX_CFG_EXT_A_ENABLE"`.
 
 ---
 

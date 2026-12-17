@@ -830,33 +830,38 @@ after its own latency.
 ## Appendix: TFU use by the drivers
 
 Mesa (Vulkan), PoCL (OpenCL) and chipStar (HIP, through PoCL) compile kernels
-themselves and decide per operation between the TFU, the FPU and software. Two
-conditions must both hold for the TFU: the API allows the operation's error,
-and the device reports that the TFU costs no throughput (§2.3).
+themselves and decide per operation between the TFU, the FPU and software. The
+API must allow the operation's error. Divide and reciprocal square root, which
+the FPU also computes, need a rate bit as well: the device's statement that the
+TFU costs no throughput (§2.3). The others replace software routines, so a TFU
+is enough.
 
 | caps bit | operations |
 |---|---|
-| `VX_ISA_EXT_TFU` | exp2, log2, sin, cos, pow, and what is built from them (exp, exp10, log, log10, tan) |
+| `VX_ISA_EXT_TFU` | exp2, log2, sin, cos, pow, and what is built from them (exp, exp10, log, log10, tan); tanh, in PoCL's fast math only |
 | `VX_ISA_TFU_RCP_FAST` | divide, reciprocal |
 | `VX_ISA_TFU_RSQRT_FAST` | reciprocal square root |
 
 These never use the TFU, on any device:
 
 - square root: `fsqrt.s` in every driver and mode, fast math included;
-- operations the API wants exact or correctly rounded: GLSL `precise` and
-  SPIR-V `NoContraction`, OpenCL's default divide, every divide and reciprocal
-  square root under `-cl-fp32-correctly-rounded-divide-sqrt`, HIP's default `/`,
-  and HIP's intrinsics with a stated rounding (`__fdiv_rn`, `__frcp_rn`,
-  `__frsqrt_rn`, ...) under any flag;
-- 64-bit operations, PoCL's `half` functions, and Vulkan shaders that declare
+- divides and reciprocal square roots the API wants exact: GLSL `precise` and
+  SPIR-V `NoContraction`, OpenCL's default divide, every one under
+  `-cl-fp32-correctly-rounded-divide-sqrt`, HIP's default `/`, and HIP's
+  intrinsics with a stated rounding (`__fdiv_rn`, `__frcp_rn`, `__frsqrt_rn`,
+  ...) under any flag;
+- 64-bit operations, PoCL's `half` type, and Vulkan shaders that declare
   32-bit `DenormPreserve`: the TFU computes f32 and reads subnormals as zero.
 
-Below, `rcp`, `rsqrt`, `ex2`, `lg2`, `sinpi` and `cospi` are the instructions
-of §2.3. Errors are maxima over all f32 inputs on the TFU's C model
-(`sw/common/tfu.cpp`, 2026-12-17) unless marked *proven* (an analytic bound) or
-*sampled*.
+Below, `rcp`, `rsqrt`, `ex2`, `lg2`, `sinpi`, `cospi` and `tanh` are the
+instructions of §2.3. Errors are maxima over all f32 inputs on the TFU's C
+model (`sw/common/tfu.cpp`, 2026-12-17) unless marked *proven* (an analytic
+bound) or *sampled*.
 
-**Vulkan.** Every 32-bit operation not marked exact.
+**Vulkan.** Every operation below in 32 bits; in 16 bits too, computed in f32
+and rounded, except `x / y`. `precise` keeps `x / y`, `1 / y` and `inversesqrt`
+off the TFU but not the others: Vulkan gives it no tighter limit for them. GLSL
+`tanh` reaches the driver as exponentials.
 
 | GLSL | sequence | error | limit |
 |---|---|---|---|
@@ -868,55 +873,69 @@ of §2.3. Errors are maxima over all f32 inputs on the TFU's C model
 | `1 / y` | rcp(y) | 0.834 ULP | 2.5 ULP |
 | `inversesqrt` | rsqrt(x) | 1.257 ULP | 2 ULP |
 
-**OpenCL.** By default only `native_*`, `half_*` and `rsqrt` use the TFU; their
-limits are the implementation's choice, 8192 ULP and 2 ULP, in that order. With
-`-cl-fast-relaxed-math`, so do the plain functions, `/` and `1 / sqrt(x)`.
+**OpenCL.** By default only `native_*`, `half_*` and `rsqrt` use the TFU, for
+scalars and vectors. The error of `native_*` is the implementation's choice;
+`half_*` may err by 8192 ULP (sin, cos and tan on ±2^16) and `rsqrt` by 2. The
+logarithms and `powr` read a subnormal x as zero, outside the errors below.
 
-| OpenCL C | sequence | error |
-|---|---|---|
-| `exp2` | ex2(x) | 0.96 ULP |
-| `exp`, `exp10` | ex2(x·log₂b) | 64.1, 75.8 ULP, growing as 1 + \|x·log₂b\| |
-| `log`, `log2`, `log10` | lg2(x)·log_b 2 | 9.6, 6.9, 9.4 ULP near x = 1; 2^-21 on [0.5, 2] |
-| `sin`, `cos` | sinpi, cospi(x·(1/π)) | 2^-21.9 on [-π, π]; \|x\|·2^-23.25 + 2^-22.33 beyond, proven |
-| `tan` | sin·rcp(cos) | 187 ULP for `half_tan` on ±2^16 |
-| `powr` | ex2(y·lg2(x)) | 813 ULP for `half_powr`, sampled |
-| `divide` | x·rcp(y) | 1.55 ULP, sampled; 2.168 ULP, proven |
-| `recip` | rcp(x) | 0.92 ULP |
-| `rsqrt` | rsqrt(x) | 1.26 ULP |
+| OpenCL C | `native_*` | error | `half_*` | error |
+|---|---|---|---|---|
+| `exp2` | ex2(x) | 0.96 ULP | same | same |
+| `exp`, `exp10` | ex2(x·log₂b) | 64.1, 75.8 ULP, growing as 1 + \|x·log₂b\| | same | same |
+| `log` | lg2(x)·ln 2 | 2^-23.2 on [0.5, 2], 2.02 ULP elsewhere | native, or a series for \|x - 1\| < 2^-4 | 9.6 ULP |
+| `log2` | lg2(x) | 2^-23.2 on [0.5, 2], 1.10 ULP elsewhere | as `half_log` | 6.9 ULP |
+| `log10` | lg2(x)·log₁₀2 | 2^-24.0 on [0.5, 2], 2.29 ULP elsewhere | as `half_log` | 9.4 ULP |
+| `sin`, `cos` | sinpi, cospi(x·(1/π)) | 2^-21.9 on [-π, π]; \|x\|·2^-23.25 + 2^-22.33 beyond, proven | r = x - k·π/2, then sinpi of r/π or 1/2 - \|r\|/π, or a series for \|r\| < 2^-6 | 186, 184 ULP |
+| `tan` | sinpi(t)·rcp(cospi(t)), t = x·(1/π) | no ULP bound near its zeros and poles | `half_sin`·rcp(`half_cos`) | 187 ULP |
+| `powr` | ex2(y·lg2(x)) | no ULP bound for x near 1 | ex2(y·`half_log2`(x)) | 813 ULP, sampled |
+| `divide` | x·rcp(y) | 1.55 ULP, sampled; 2.168 ULP, proven | same | same |
+| `recip` | rcp(x) | 0.92 ULP | same | same |
+| `rsqrt` (and plain `rsqrt`) | rsqrt(x) | 1.26 ULP | same | same |
 
-`exp`, `exp10`, `log`, `log2`, `log10`, `sin` and `cos` under fast math follow
-the compiler's sequences instead, within OpenCL's relaxed limits
+`-cl-fast-relaxed-math` adds `/`, `1 / sqrt(x)`, and the scalar f32 calls of
+`exp`, `exp2`, `exp10`, `log`, `log2`, `log10`, `sin`, `cos` and `tanh`. `tan`,
+`pow`, `powr` and the vector forms of all these functions stay in software.
+The compiler's sequences serve here, within OpenCL's relaxed limits
 (3 + ⌊2·\|x\|⌋ ULP, 3 ULP or 2^-21, and 2^-11). Their `exp10` needs a finite
-x·log₂10: it returns NaN for x below about -1.02e38. `tanh` under fast math is
-the TFU's tanh, within 2^-11.58 of the result (§7.8).
+x·log₂10: it returns NaN for x below about -1.02e38. `tanh` is the TFU's,
+within 2^-11.58 of the result (§7.8).
 
 **HIP.** `rsqrtf` and the intrinsics CUDA defines as approximate use the TFU in
 every build, through PoCL's `native_*`; chipStar needs the build option
 `CHIP_NATIVE_FAST_INTRINSICS` for that. `--use_fast_math` and `-ffast-math` add
-`/`, `1 / sqrtf(x)` and the f32 math functions, with the same sequences.
+`/`, `1 / sqrtf(x)`, and the f32 functions that OpenCL has a `native_*` form
+of, with that form: `expf`, `exp2f`, `exp10f`, `logf`, `log2f`, `log10f`,
+`sinf`, `cosf`, `sincosf`, `tanf`, `powf` and `fdividef`. The others, `tanhf`
+included, stay accurate.
 
-| HIP | OpenCL | CUDA's limit |
+| HIP | OpenCL | CUDA's limit (CUDA Programming Guide, 2026-12-17) |
 |---|---|---|
-| `__expf`, `__exp10f` | `native_exp`, `native_exp10` | `__expf`: 2 + ⌊\|1.173·x\|⌋ ULP, which it may exceed by 1 or 2 ULP at large \|x\| |
-| `__logf`, `__log2f`, `__log10f` | `native_log`, `native_log2`, `native_log10` | |
+| `__expf` | `native_exp` | 2 + ⌊\|1.173·x\|⌋ ULP; exceeded by up to 1.1 ULP |
+| `__exp10f` | `native_exp10` | 2 + ⌊\|2.97·x\|⌋ ULP; exceeded by up to 1.9 ULP |
+| `__logf` | `native_log` | 2^-21.41 on [0.5, 2], 3 ULP elsewhere |
+| `__log2f` | `native_log2` | 2^-22 on [0.5, 2], 2 ULP elsewhere |
+| `__log10f` | `native_log10` | 2^-24 on [0.5, 2], 3 ULP elsewhere |
 | `__sinf`, `__cosf`, `__sincosf` | `native_sin`, `native_cos` | 2^-21.41 on [-π, π] |
-| `__tanf` | `native_tan` | |
-| `__powf` | `native_exp2(y * native_log2(x))` | CUDA's own definition |
+| `__tanf` | `native_tan` | that of `__sinf(x) * (1 / __cosf(x))` |
+| `__powf` | `native_exp2(y * native_log2(x))` | that of `exp2f(y * __log2f(x))` |
 | `__fdividef` | `native_divide` | 2 ULP, \|y\| in [2^-126, 2^126] |
 | `rsqrtf` | `rsqrt` | 2 ULP |
 
-**Checks.** Each test compares its results with these limits, then disassembles
-the kernels the driver compiled in that run and compares their TFU, `fdiv.s`
-and `fsqrt.s` instructions with what the device's `CONFIGS` call for
+**Checks.** Each test compares its results with the API's limit, or for
+`native_*` and CUDA's approximate intrinsics with a bound close to the
+sequence's own error. It then disassembles the kernels the driver compiled in
+that run and compares their TFU, `fdiv.s` and `fsqrt.s` instructions with what
+the device's `CONFIGS` call for
 ([`ci/check_tfu_use.py`](../../ci/check_tfu_use.py)): a missing TFU instruction
-fails, and so does one in an operation that must not use it. 1/√x without its
-rate bit is a divide by `fsqrt.s`, which the divide's own bit may put on `rcp`.
+fails, and so does one in an operation that must not use it. Every operation is
+a kernel of its own, so one cannot hide behind another. 1/√x without its rate
+bit is a divide by `fsqrt.s`, which the divide's own bit may put on `rcp`.
 
-| test | cases |
-|---|---|
-| [`tests/vulkan/transc`](../../tests/vulkan/transc), [`trig`](../../tests/vulkan/trig) | `shader-transc-tfu`, `-rcp`, `-rates`, `shader-trig-tfu`, `-rates`; controls `ctl-shader-transc-tfu-unused`, `-forced` ([`vulkan.yaml`](../../ci/testcases/vulkan.yaml)) |
-| [`tests/opencl/fpmath`](../../tests/opencl/fpmath) | `fpmath`, `fpmath-tfu`, `-rcp`, `-rates` ([`opencl.yaml`](../../ci/testcases/sw/opencl.yaml)) |
-| [`tests/hip/fpmath`](../../tests/hip/fpmath) | `hip-fpmath`, `hip-fpmath-tfu`, `-rates` ([`hip.yaml`](../../ci/testcases/sw/hip.yaml)) |
+| test | cases | controls, which must fail |
+|---|---|---|
+| [`tests/vulkan/transc`](../../tests/vulkan/transc), [`trig`](../../tests/vulkan/trig) | `shader-transc-tfu`, `-rcp`, `-rates`, `shader-trig-tfu`, `-rates` ([`vulkan.yaml`](../../ci/testcases/vulkan.yaml)) | `ctl-shader-transc-tfu-unused`, `-forced`: Mesa told to ignore the TFU, or to use it without the rate bits |
+| [`tests/opencl/fpmath`](../../tests/opencl/fpmath) | `fpmath`, `fpmath-tfu`, `-rcp`, `-rates`: plain functions; each with `-native`: the others ([`opencl.yaml`](../../ci/testcases/sw/opencl.yaml)) | `ctl-fpmath-tfu-missing`: asks for a TFU instruction that plain `exp` lacks |
+| [`tests/hip/fpmath`](../../tests/hip/fpmath) | `hip-fpmath`, `hip-fpmath-tfu`, `-rates`: plain functions; `hip-fpmath-intr`, `-fast`, `-fast-intr`, `hip-fpmath-tfu-fast`, `-rates-fast`: intrinsics and `--use_fast_math` ([`hip.yaml`](../../ci/testcases/sw/hip.yaml)) | `ctl-hip-fpmath-tfu-missing`: the same of `expf` |
 
 `-tfu` is a device with the TFU and neither rate bit, `-rcp` adds
 `VX_ISA_TFU_RCP_FAST` and `-rates` both. The Vulkan tests also run without the
