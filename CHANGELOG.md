@@ -226,6 +226,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Shuffles reach the whole warp when the ALU is narrower.** SHFL stopped at the `NUM_ALU_LANES` lanes of its packet, so
   `vx_shfl_*` and the Vulkan subgroup shuffles, reductions and scans were wrong (a100, h100, v100, rtx2060 profiles).
   Cases: `regression:shfl-*`, `vulkan:subgroup-alu2`. See [microarchitecture.md](docs/designs/microarchitecture.md).
+- **A warp may exit after arriving at a global barrier without waiting.** The RTL then never released the barrier, and SimX could
+  release it before the last warp arrived. Case: `regression:gbar-retire`.
 - **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding its extension does not define (a
   TFU function past tanh, a misaligned `vx_flw.q` register) ran in the RTL and aborted SimX; both now raise mcause 2. Cases:
   `trap-illegal{,-tfu,-ext}`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.

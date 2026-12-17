@@ -593,6 +593,7 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 **Mechanism:**
 - One `VX_gbar_unit` in `Vortex.sv` serves the device. Arrivals cross the socket's and the cluster's `VX_gbar_arb`, then a device-level arbiter, which has an output buffer when there are several clusters.
 - The unit keeps one arrival counter per barrier, compared at full width with the barrier's size. A core arrives once per barrier generation, so the count alone identifies the release. The release goes back through the arbiters' response forks to every core.
+- A core arrives once all of its active warps have arrived. A warp that arrives without waiting and exits leaves the barrier to the warps still active.
 - The request carries the device-global core id, and the global path is built whenever the device has more than one core.
 - SimX has the matching device-level `GbarUnit`. A single cluster's arrivals take the same arbiter lags as in the RTL.
 

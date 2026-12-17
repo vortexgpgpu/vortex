@@ -644,6 +644,16 @@ tests:
   shape:
     cores: 2
     l2cache: true
+# A warp that arrives at a global barrier without waiting and exits: the core
+# waits for its remaining warps only, and for all of them.
+- id: gbar-retire
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gbar_retire
+  shape:
+    cores: 2
 # One core: no device barrier unit is built (USE_GBAR is 0), so the core
 # completes each global barrier itself, as it does a local one.
 - id: gbar-phase-1c-1
@@ -652,6 +662,14 @@ tests:
   - simx
   - rtlsim
   app: gbar_phase
+  shape:
+    cores: 1
+- id: gbar-retire-1c-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gbar_retire
   shape:
     cores: 1
 - id: async-gbarrier-1c-1
