@@ -59,7 +59,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter DMA_TAG_WIDTH = 1,
 
     // Synthesize atomic-op + LR/SC logic in the banks
-    parameter AMO_ENABLE    = 0
+    parameter AMO_ENABLE    = 0,
+
+    // Plain stores to different 4-byte units of one bank word share its access
+    parameter STORE_MERGE   = 0
 ) (
     input wire clk,
     input wire reset,
@@ -258,7 +261,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .PAYLOAD_WIDTH  (PAYLOAD_WIDTH),
         .ATTR_WIDTH     (ATTR_WIDTH),
         .NUM_BLOCKS     (NUM_BLOCKS),
-        .RSP_QUEUE_SIZE (RSP_QUEUE_SIZE)
+        .RSP_QUEUE_SIZE (RSP_QUEUE_SIZE),
+        .STORE_MERGE    (STORE_MERGE)
     ) engine_a (
         .clk          (clk),
         .reset        (reset),

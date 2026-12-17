@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Local-memory store merging (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default).** At XLEN 64, store lanes writing the two
+  halves of one 8-byte bank word share its access. *Why:* sgemm2 -n128, 531,159 -> 469,364 cycles (`h100`, 1 core, SimX,
+  2026-12-17) for +1.4% LMEM LUTs (Beacon). See [lsu_pipeline_design.md](docs/designs/lsu_pipeline_design.md#52-local-path) §5.2.
 - **Fast math on the TFU.** With `VX_CFG_EXT_TFU_ENABLE`, the Vortex kernel makefiles add `xvortextfu`: `-ffast-math` lowers
   f32 exp/log/sin/cos/tanh to the TFU, `-mrecip` also `/`, `1/sqrtf`. *Why:* `expf` 6,327,678 -> 125,082 cycles per 4096 points;
   divide stays `fdiv.s`, 109,096 vs 155,616 on rcp (SimX, 2026-12-17). See [FPU doc](docs/designs/floating_point_unit.md) §2.3.

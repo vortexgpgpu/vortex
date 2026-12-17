@@ -577,6 +577,19 @@ tests:
   app: sgemm2
   args: -n64 -t16
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2
+# Store merging: at XLEN 64 two FP32 lanes of a tile store share an 8-byte
+# bank word and its access; only a 64-bit core builds it. Four LSU lanes keep
+# the banks busy, so merging saves 4% of the cycles: the tolerance is below that,
+# and a model that does not merge fails.
+- id: parity-sgemm2-lmem-store-merge
+  check: model_parity
+  via: blackbox
+  app: sgemm2
+  args: -n64 -t16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_LMEM_STORE_MERGE_ENABLE
+  tolerance: 0.02
+  xlen:
+  - 64
 - id: parity-sgemm2-lmem-wide
   check: model_parity
   via: blackbox

@@ -46,6 +46,8 @@ protected:
   // the engine's response slots, held from the pass until the block takes the
   // response from its response register
   static constexpr uint32_t RSP_QUEUE_SIZE = 8;
+  // a 4-byte bank word has nothing to merge
+  static constexpr bool STORE_MERGE = VX_CFG_LMEM_STORE_MERGE_ENABLED && (VX_CFG_XLEN == 64);
 #if VX_CFG_EXT_A_ENABLED
   // An atomic reads its word, registers it, then writes the new value back:
   // the two cycles after its pass the banks take nothing else.
@@ -122,24 +124,46 @@ protected:
     return !req.is_write() && !req.is_amo();
   }
 
+  // Store merging: the 4-byte units of its bank word lane i writes.
+  uint32_t lane_units(const LsuReq& req, uint32_t i) const {
+    uint32_t word_offset = req.addrs.at(i) & (VX_CFG_MEM_BLOCK_SIZE - 1) & ~(config_.word_size - 1);
+    uint64_t byteen = req.byteen.at(i) >> word_offset;
+    return uint32_t((byteen & 0x0f) != 0) | (uint32_t((byteen & 0xf0) != 0) << 1);
+  }
+
   // The lanes one pass serves: each bank goes to its lowest pending lane, and
   // a plain read also serves every pending lane reading the same word. A
   // store or an atomic takes its bank alone, so lanes writing one word land
-  // in lane order and the highest lane's bytes are the ones left.
+  // in lane order and the highest lane's bytes are the ones left. With store
+  // merging, a store's lane also goes when every lower pending lane of its bank
+  // writes the other unit of the same word.
   BitVector<> select_pass(const LsuReq& req, const BitVector<>& pending) const {
+    constexpr uint32_t OTHER_WORD = 1u << 31;
     uint32_t num_banks = 1u << config_.B;
     std::vector<int32_t> winner(num_banks, -1);
     BitVector<> served(pending.size());
     bool join = is_plain_read(req);
+    bool merge = STORE_MERGE && req.is_write() && !req.is_amo();
+    // per bank, the units its lower pending lanes write, and whether one of
+    // them is on another word than the first
+    std::vector<uint32_t> written(merge ? num_banks : 0, 0);
     for (uint32_t i = 0; i < pending.size(); ++i) {
       if (!pending.test(i)) {
         continue;
       }
       uint32_t b = this->bank_of(req.addrs.at(i));
-      if (winner.at(b) == -1) {
+      bool first = (winner.at(b) == -1);
+      if (first) {
         winner.at(b) = i;
-        served.set(i);
-      } else if (join && this->bank_word(req.addrs.at(i)) == this->bank_word(req.addrs.at(winner.at(b)))) {
+      }
+      bool same_word = this->bank_word(req.addrs.at(i)) == this->bank_word(req.addrs.at(winner.at(b)));
+      bool shares = join && same_word;
+      if (merge) {
+        uint32_t units = this->lane_units(req, i);
+        shares = same_word && (written.at(b) & (units | OTHER_WORD)) == 0;
+        written.at(b) |= same_word ? units : OTHER_WORD;
+      }
+      if (first || shares) {
         served.set(i);
       }
     }
