@@ -160,6 +160,24 @@ In `VX_fpu_std`, `FSQRT_PE_RATIO` must equal `FDIV_PE_RATIO`. `VX_fpu_fpnew`
 accepts only ratio 1: the configuration rejects any other (a `[[check]]` rule
 in `VX_config.toml`), and the module asserts it (`STATIC_ASSERT`).
 
+**Divide and square-root area.** `FDIV_PE_RATIO` and `FSQRT_PE_RATIO` are how
+an implementation trades divider area for divide throughput while
+`fdiv`/`fsqrt` stay IEEE: correctly rounded in every rounding mode, with exact
+flags. The dividers dominate the FPU's area, so the ratio moves the whole
+core. Measured 2026-12-16 on 8701b5374 (Beacon `core`, toolchain v3.0.8;
+cycles: rtlsim x32, on the 12 `perf_gate` cases whose kernels execute
+`fdiv`/`fsqrt`; the other 41 cannot move):
+
+| ratio | FPGA `core` LUT / FF (NT16, 16 FPU lanes) | ASIC `core` cells / FF (NT8, STD) | cycles: worst case / geomean of the 12 |
+|---|---|---|---|
+| 1 (default) | 129,543 / 146,379 | 754,280 / 102,309 | baseline |
+| 8 | −13.8% / −21.7% | −38.4% / −15.1% | +1.01% (draw3d-nt16) / +0.21% |
+| 16 | −14.2% / −23.3% | as ratio 8 (8 lanes build one PE at both) | +1.33% (draw3d-nt16) / +0.35% |
+
+The default stays 1. Profiles that model a part whose divide runs on its
+special-function units set the ratio from that unit's rate (for example
+`a100_lite` 16, `h100` 8).
+
 ![Format sharing](../assets/img/fpu_format_sharing.svg)
 
 **Formats.** The active format comes from `dst_fmt`, never the operand width. Every unit
