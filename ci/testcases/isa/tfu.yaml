@@ -31,9 +31,9 @@ tests:
   - rtlsim
   app: tfu
   configs: -DVX_CFG_NUM_TFU_LANES=4
-# Fast math lowers libm exp/log/sin/cos/tanh, and -mrecip divide and square
-# root, to the TFU: the app checks the kernel's disassembly, then the results
-# against the proven TFU bounds.
+# Fast math lowers libm exp/log/sin/cos/tanh, and -mrecip divide and
+# reciprocal square root, to the TFU: the app checks the kernel's
+# disassembly, then the results against the proven TFU bounds.
 - id: tfu-fastmath
   via: blackbox
   drivers:

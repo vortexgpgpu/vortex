@@ -3,9 +3,11 @@
 # kernel.cpp). Every failed check is reported; the exit status is 1 if any.
 #
 #   check_lowering.sh tfu  <llvm-bin> <obj>  fast math with -mrecip: each op_*
-#       has its own TFU instruction, no fdiv.s or fsqrt.s, no libm call
+#       has its own TFU instruction, no fdiv.s, no libm call; sqrtf is the one
+#       operation on the FPU (fsqrt.s)
 #   check_lowering.sh fpu  <llvm-bin> <obj>  fast math without -mrecip: the
-#       transcendentals as above; divide and square root stay fdiv.s/fsqrt.s
+#       transcendentals and sqrtf as above; divide and reciprocal square root
+#       stay fdiv.s/fsqrt.s
 #   check_lowering.sh none <llvm-bin> <obj>  no TFU instruction at all
 
 mode=$1
@@ -27,6 +29,12 @@ body() {
     '$0 == s { p = 1; next } p && /^Disassembly of section/ { exit } p' <<< "$dump"
 }
 
+# The code of every other function.
+others() {
+  awk -v s="Disassembly of section .text.$1:" \
+    '/^Disassembly of section/ { skip = ($0 == s) } !skip' <<< "$dump"
+}
+
 expect() { # <function> <mnemonic>
   local b
   b=$(body "$1")
@@ -41,24 +49,28 @@ TRANSCENDENTAL="op_exp2:vx_ex2.s op_exp:vx_ex2.s op_exp10:vx_ex2.s
   op_log2:vx_lg2.s op_log:vx_lg2.s op_log10:vx_lg2.s op_sin:vx_sinpi.s
   op_cos:vx_cospi.s op_tanh:vx_tanh.s"
 RECIPROCAL="op_div:vx_rcp.s op_div_shared:vx_rcp.s op_recip:vx_rcp.s
-  op_rsqrt:vx_rsqrt.s op_sqrt:vx_rsqrt.s"
-FPU="op_div:fdiv.s op_div_shared:fdiv.s op_recip:fdiv.s op_rsqrt:fsqrt.s
-  op_sqrt:fsqrt.s"
+  op_rsqrt:vx_rsqrt.s"
+FPU="op_div:fdiv.s op_div_shared:fdiv.s op_recip:fdiv.s op_rsqrt:fsqrt.s"
+SQRT="op_sqrt:fsqrt.s"
 LIBM='\b(exp2f|expf|exp10f|log2f|logf|log10f|sinf|cosf|tanhf|sqrtf)\b'
 TFU='\bvx_(rcp|rsqrt|ex2|lg2|sinpi|cospi|tanh)\.s\b'
 
 case $mode in
 tfu | fpu)
-  pairs=$TRANSCENDENTAL
+  pairs="$TRANSCENDENTAL $SQRT"
+  if grep -qE "$TFU" <<< "$(body op_sqrt)"; then
+    error "op_sqrt uses the TFU"
+  fi
   if [ "$mode" = tfu ]; then
     pairs="$pairs $RECIPROCAL"
-    if grep -qE '\b(fdiv|fsqrt)\.s\b' <<< "$dump"; then
-      error "divide or square root stayed on the FPU"
+    if grep -qE '\bfdiv\.s\b' <<< "$dump" ||
+      grep -qE '\bfsqrt\.s\b' <<< "$(others op_sqrt)"; then
+      error "divide or reciprocal square root stayed on the FPU"
     fi
   else
     pairs="$pairs $FPU"
     if grep -qE '\bvx_(rcp|rsqrt)\.s\b' <<< "$dump"; then
-      error "divide or square root uses the TFU without -mrecip"
+      error "divide or reciprocal square root uses the TFU without -mrecip"
     fi
   fi
   for p in $pairs; do

@@ -57,9 +57,9 @@ else
 endif
 
 # The TFU as a compiler extension: with fast math, f32 exp/log/sin/cos/tanh
-# lower to it, and with -mrecip also divide and square root (rcp, rsqrt).
-# -mrecip stays a kernel's choice, since fdiv.s and fsqrt.s have more
-# throughput at the default TFU lane count.
+# lower to it, and with -mrecip also divide (rcp) and reciprocal square root
+# (rsqrt). -mrecip stays a kernel's choice, since fdiv.s and fsqrt.s have more
+# throughput at the default TFU lane count. sqrtf is always fsqrt.s.
 ifneq (,$(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)))
 	TFU_FEATURES := -Xclang -target-feature -Xclang +xvortextfu
 else

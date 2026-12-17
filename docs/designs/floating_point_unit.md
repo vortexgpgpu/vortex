@@ -120,19 +120,22 @@ functions, and then:
 - under fast math (`afn`), f32 `exp2f`, `expf`, `exp10f`, `log2f`, `logf`,
   `log10f`, `sinf`, `cosf` and `tanhf` lower to the TFU, scaled by log₂e,
   log₂10, ln 2, log₁₀2 or 1/π. One TFU operation replaces a libm call:
-  `expf` over 4096 points takes 122,697 cycles instead of 6,327,678 (SimX,
+  `expf` over 4096 points takes 125,082 cycles instead of 6,327,678 (SimX,
   default configuration with the TFU, `tfu_fastmath -t exp`, 2026-12-17);
-- with `-mrecip=div,sqrt` as well, divide, `1/sqrtf` and `sqrtf` use rcp and
-  rsqrt. These are off by default: a TFU request holds the SFU for
+- with `-mrecip=div,sqrt` as well, divide and `1/sqrtf` use rcp and rsqrt.
+  These are off by default: a TFU request holds the SFU for
   `NUM_SFU_LANES / NUM_TFU_LANES` cycles (§4.12), while `fdiv.s` uses all
   `NUM_FPU_LANES` lanes, so `x / y` over 4096 points takes 109,096 cycles on
   `fdiv.s` and 155,616 on the TFU (same setup, `-t div`). Both rate bits above
   read 0 in that configuration.
 
+`sqrtf` stays `fsqrt.s` with both flags: it is one correctly rounded
+instruction, where x·rsqrt(x) is a TFU operation with integer fixups.
+
 The lowerings never branch: they choose by integer masks.
 
 - Where the function keeps IEEE denormals, a subnormal input is scaled into
-  range (log2, rsqrt, sqrt) or passed through (tanh).
+  range (log2, rsqrt) or passed through (tanh).
 - A TFU divide scales its divisor in every mode: `a / b = (a · rcp(b·s)) · s`,
   with `s` = 2^24 for a zero or subnormal `b` and 2^-24 for |b| ≥ 2^126, so
   a tiny divisor gives no premature overflow and 0 / b stays 0. Divides that
@@ -141,19 +144,19 @@ The lowerings never branch: they choose by integer masks.
   `fdiv.s`, as on any LLVM target, and 1/b overflows for |b| < 2^-128.
 - `expf` and `exp10f` recover the rounding of x·log₂e or x·log₂10 with two
   FMAs and apply it as ex2(t)·(1 + c·ln 2), so their error stays below 1.45
-  ULP at every x instead of growing with |x|. `log10f`, and the reduction x/π
-  of `sinf` and `cosf`, multiply by a constant split into two floats.
+  ULP at every x instead of growing with |x|. Under `ninf`, c is first bounded
+  by ln 2, so a large negative x whose product overflows, or −inf, gives 0 and
+  not NaN. `log10f`, and the reduction x/π of `sinf` and `cosf`, multiply by a
+  constant split into two floats.
 - Under fast math, sin(x) is ±0 for |x| below about 9.4e-8 (π·2^-25), where
   IEEE gives x, and keeps about 10 significant bits near 1e-6: sinpi's
   absolute error bound applies, not a relative one.
-- `sqrtf` of a positive subnormal returns its IEEE root and of a negative one
-  NaN, where `vx_sqrtf_fast` returns a signed zero for both.
 
 §7.8 lists the error bound of each sequence.
 
 The makefiles do not read the rate bits: `-mrecip` is the kernel author's
-choice, and it covers `sqrtf`. The OpenCL, HIP and Vulkan drivers (toolchain
-v3.0.9 and later) compile their kernels themselves and apply the gates above.
+choice. The OpenCL, HIP and Vulkan drivers (toolchain v3.0.9 and later)
+compile their kernels themselves and apply the gates above.
 `tests/regression/tfu_fastmath` checks each operation's generated instruction
 and its results.
 
@@ -655,7 +658,7 @@ the Beacon all-features configuration.
 | TFU PE | `hw-tfu` (`hw/unittest/tfu_unit`) | bit-exact against `tfu.cpp`: specials, all FP32 inputs at stride 65521, 200 000 random |
 | `VX_fp_rcp` | `hw-fp-rcp` (`hw/unittest/fp_rcp`) | bit-exact against `tfu.cpp` rcp: specials, every mantissa at biased exponents 127, 253, 254 (both signs), every exponent at mantissa stride 4099, 200 000 random |
 | TFU system | `tfu-1`, `tfu-nt16`, `tfu-full-lanes` (`NUM_TFU_LANES = 4`), `tfu-xrt`; `parity-tfu`, `-nt8`, `-nt16` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | results vs libm bounds and composites; SimX/rtlsim parity |
-| TFU compiler lowering | `tfu-fastmath` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | each operation's own TFU instruction under fast math with `-mrecip`; `fdiv.s`/`fsqrt.s` without `-mrecip`; no TFU instruction without fast math; results vs the §7.8 bounds, subnormal and special inputs included |
+| TFU compiler lowering | `tfu-fastmath` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | each operation's own TFU instruction under fast math with `-mrecip`; `fdiv.s`/`fsqrt.s` without `-mrecip`; `fsqrt.s` for `sqrtf` in both; no TFU instruction without fast math; results vs the §7.8 bounds, subnormal and special inputs included |
 | area, timing | `fpga_gate`/`asic_gate` `core`, `tfu` | |
 
 ## 7. How does the TFU work
@@ -791,14 +794,13 @@ input of each operation's domain on the golden model against a long double
 reference
 ([`sweep_bounds.cpp`](../../tests/regression/tfu_fastmath/sweep_bounds.cpp),
 LLVM `b2e45a7f3b55`, 2026-12-17). `tfu_fastmath` checks these bounds; IEEE
-denormal inputs, so the subnormal fixups are included. The last four rows need
-`-mrecip`; drivers gate the divides and `1/sqrtf` on the rate bits of §2.3 and
-do not use the `sqrtf` row.
+denormal inputs, so the subnormal fixups are included. The last three rows need
+`-mrecip`; drivers gate them on the rate bits of §2.3.
 
 | operation | sequence | worst case | contract |
 |---|---|---|---|
-| `expf` | ex2(t)·(1 + c·ln 2), t + c = x·log₂e (2 FMAs) | 1.447 ULP; 0.326·(3+2\|x\|) | OpenCL relaxed 3+⌊2\|x\|⌋ ULP |
-| `exp10f` | as `expf` with log₂10 | 1.445 ULP; 0.405·(3+2\|x\|) | OpenCL relaxed 3+⌊2\|x\|⌋ ULP |
+| `expf` | ex2(t)·(1 + c·ln 2), t + c = x·log₂e (2 FMAs) | 1.447 ULP; 0.326·(3+2\|x\|); +0 for x ≤ −104, −inf included | OpenCL relaxed 3+⌊2\|x\|⌋ ULP |
+| `exp10f` | as `expf` with log₂10 | 1.445 ULP; 0.405·(3+2\|x\|); +0 for x ≤ −46, −inf included | OpenCL relaxed 3+⌊2\|x\|⌋ ULP |
 | `log2f` | lg2; subnormal x: lg2(x·2^24) − 24 | 1.0005e-7 on [0.5, 2]; 1.093 ULP elsewhere | 2^-21 / 3 ULP |
 | `logf` | log2 · RN(ln 2) | 9.97e-8 on [0.5, 2]; 2.014 ULP elsewhere | 2^-21 / 3 ULP |
 | `log10f` | fma(l, hi, l·lo), hi + lo = log₁₀2 | 4.47e-8 on [0.5, 2]; 1.798 ULP elsewhere | 2^-21 / 3 ULP |
@@ -806,10 +808,10 @@ do not use the `sqrtf` row.
 | `1/x` | rcp(x·s)·s, s = 2^24, 2^-24 or 1 | 0.834 ULP, 0.916 with a subnormal result | |
 | `a/b` | (a·rcp(b·s))·s | ≤ 2.168 ULP proven, 2.000 on the divide grid sweep, ≤ 1.834 subnormal ULP for a subnormal quotient | OpenCL 2.5 ULP |
 | `1/sqrtf` | rsqrt; subnormal x: rsqrt(x·2^24)·2^12 | 1.257 ULP | |
-| `sqrtf` | x·rsqrt(x); subnormal x: scaled by 2^24, root by 2^-12 | 1.620 ULP | OpenCL relaxed 3 ULP |
 
-Without `ninf`, `expf` and `exp10f` also return ex2(t) where it is ±0, ±inf
-or NaN, with the same bounds. Every split constant's hi is rounded toward
+With `ninf`, `expf` and `exp10f` use min(c, ln 2) for c, which changes only
+the results whose t overflows. Without it they return ex2(t) where that is ±0,
+±inf or NaN. The bounds are the same. Every split constant's hi is rounded toward
 zero, so lo has its sign and an infinite operand gives a same-signed
 infinity: `log10f` of ±0 is −inf and of +inf is +inf. The divide has two inputs and is not swept
 exhaustively: its bound is proven per input class and checked on a mantissa

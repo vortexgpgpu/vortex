@@ -15,8 +15,8 @@ VX_SRCS := $(SRC_DIR)/kernel.cpp
 
 VX_HDRS := $(SRC_DIR)/common.h
 
-# Fast math lowers the libm calls to the TFU; -mrecip=div,sqrt also divide,
-# reciprocal square root and square root.
+# Fast math lowers the libm calls to the TFU, except sqrtf; -mrecip=div,sqrt
+# also divide and reciprocal square root.
 FASTMATH_FLAGS := -ffast-math -mrecip=div,sqrt
 VX_CFLAGS += $(FASTMATH_FLAGS)
 
@@ -36,8 +36,9 @@ kernel_nomrecip.o: $(VX_SRCS) $(VX_HDRS) $(CONFIG_STAMP)
 kernel_ieee.o: $(VX_SRCS) $(VX_HDRS) $(CONFIG_STAMP)
 	$(VX_CXX) $(filter-out $(FASTMATH_FLAGS),$(VX_CFLAGS)) -c $(VX_SRCS) -o $@
 
-# Each operation lowers to its own TFU instruction; without -mrecip divide and
-# square root stay on the FPU; without fast math nothing uses the TFU.
+# Each operation but sqrtf lowers to its own TFU instruction; without -mrecip
+# divide and reciprocal square root stay on the FPU too; without fast math
+# nothing uses the TFU.
 tfu-lowered: vx_start.o kernel_nomrecip.o kernel_ieee.o
 	@fail=0; \
 	$(CHECK_LOWERING) tfu $(LLVM_PATH)/bin kernel.o || fail=1; \

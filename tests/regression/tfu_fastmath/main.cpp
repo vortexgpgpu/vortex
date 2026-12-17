@@ -50,6 +50,16 @@ static const uint32_t kDivSpecials[][2] = {
   {0x40000000, 0x7f800000}, // 2 / inf = 0
 };
 
+// Negative inputs whose exp and exp10 are 0, up to those where x * log2(e) or
+// x * log2(10) overflows.
+static const float kExpSpecials[] = {
+    -200.0f,
+    -1.1e38f,
+    -2.4e38f,
+    -0x1.fffffep127f,
+    -INFINITY,
+};
+
 const char* kernel_file = "kernel.vxbin";
 uint32_t num_points = 4096;
 int selected_op = -1;
@@ -188,6 +198,12 @@ static double ulps(double y, double r) {
   return std::fabs(y - r) / ulp_of(r);
 }
 
+// An exp or exp10 result below half the smallest subnormal must be +0: the
+// relative bounds in accurate() accept any small y for a large |x|.
+static bool exp_accurate(float y, double r, double bound) {
+  return (r < 0x1p-150) ? as_bits(y) == 0 : ulps(y, r) <= bound;
+}
+
 // The worst case of each lowering over all its inputs (sweep_bounds.cpp;
 // floating_point_unit.md §7.8), or the published contract where cited, with
 // 1e-6 of slack for the double-precision reference.
@@ -197,9 +213,11 @@ static bool accurate(int op, float x, float x2, float y) {
   bool sub = (x != 0.0f) && !std::isnormal(x) && std::isfinite(x);
   switch (op) {
   case OP_EXP2:  return ulps(y, std::exp2(xd)) <= 0.964 * s;
-  case OP_EXP:   return ulps(y, std::exp(xd)) <= 0.61 * (3.0 + 2.0 * std::fabs(xd));
+  case OP_EXP:
+    return exp_accurate(y, std::exp(xd), 0.61 * (3.0 + 2.0 * std::fabs(xd)));
   // OpenCL C 3.0 §7.4 Table 67 (relaxed math): exp10 <= 3 + floor(2|x|) ulp.
-  case OP_EXP10: return ulps(y, std::pow(10.0, xd)) <= 3.0 + std::floor(2.0 * std::fabs(xd));
+  case OP_EXP10:
+    return exp_accurate(y, std::pow(10.0, xd), 3.0 + std::floor(2.0 * std::fabs(xd)));
   case OP_LOG2: {
     if (std::isinf(x)) {
       return (x > 0) ? (as_bits(y) == as_bits(x)) : std::isnan(y);
@@ -258,14 +276,14 @@ static bool accurate(int op, float x, float x2, float y) {
       return y == 0.0f;
     }
     return ulps(y, 1.0 / std::sqrt(xd)) <= 1.257 * s;
-  case OP_SQRT:
+  case OP_SQRT: // fsqrt.s, correctly rounded
     if (x == 0.0f || (std::isinf(x) && x > 0)) {
       return as_bits(y) == as_bits(x);
     }
     if (x < 0.0f) {
       return std::isnan(y);
     }
-    return ulps(y, std::sqrt(xd)) <= 1.620 * s;
+    return ulps(y, std::sqrt(xd)) <= 0.5 * s;
   default:
     return false;
   }
@@ -289,6 +307,9 @@ static int run_op(int op, std::mt19937& rng, uint64_t src_addr, uint64_t src2_ad
     if ((op == OP_DIV || op == OP_DIV_SHARED) && i < sizeof(kDivSpecials) / sizeof(kDivSpecials[0])) {
       h_src[i] = as_float(kDivSpecials[i][0]);
       h_src2[i] = as_float(kDivSpecials[i][1]);
+    }
+    if ((op == OP_EXP || op == OP_EXP10) && i < sizeof(kExpSpecials) / sizeof(kExpSpecials[0])) {
+      h_src[i] = kExpSpecials[i];
     }
   }
 

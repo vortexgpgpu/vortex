@@ -10,14 +10,14 @@
 //
 // The sequences, with IEEE denormal inputs (s, b: the subnormal-input scale):
 //   exp, exp10  t = x*Hi; c = fma(x, Lo, fma(x, Hi, -t)); e = ex2(t);
-//               r = fma(e, c*ln2, e)           (Hi + Lo = log2 e or log2 10)
-//               without ninf, r = e where e is +-0, +-inf or NaN
+//               r = fma(e, min(c, ln2)*ln2, e) (Hi + Lo = log2 e or log2 10)
+//               without ninf, c is not bounded and r = e where e is +-0, +-inf
+//               or NaN
 //   log2        lg2(x*s) - b                   (s = 2^24, b = 24 if subnormal)
 //   log, log10  log2(x) * ln2; fma(l, Hi, l*Lo) (Hi + Lo = log10 2)
 //   sin, cos    sinpi/cospi(fma(x, Hi, x*Lo))  (Hi + Lo = 1/pi)
 //   1/x         (1 * rcp(x*s)) * s             (s = 2^24, 2^-24 or 1)
 //   rsqrt       rsqrt(x*s) * s'                (s = 2^24, s' = 2^12)
-//   sqrt        (x*s) * rsqrt(x*s) * s'        (s = 2^24, s' = 2^-12)
 #include "tfu.h"
 #include <algorithm>
 #include <cmath>
@@ -74,7 +74,7 @@ static float exp_seq(float x, const Split &l, bool ninf) {
   float t = x * l.hi;
   float c = std::fmaf(x, l.lo, std::fmaf(x, l.hi, -t));
   float e = tfu(FN_EX2, t);
-  float r = std::fmaf(e, c * kLn2, e);
+  float r = std::fmaf(e, (ninf ? std::fmin(c, kLn2) : c) * kLn2, e);
   return (!ninf && (as_bits(e) & 0x7fffffffu) - 1u >= 0x7f7fffffu) ? e : r;
 }
 
@@ -95,12 +95,6 @@ static float rsqrt_seq(float x) {
   return tfu(FN_RSQRT, x * (sub ? 0x1p24f : 1.0f)) * (sub ? 0x1p12f : 1.0f);
 }
 
-static float sqrt_seq(float x) {
-  bool sub = (as_bits(x) & 0x7f800000) == 0;
-  float xs = x * (sub ? 0x1p24f : 1.0f);
-  return (xs * tfu(FN_RSQRT, xs)) * (sub ? 0x1p-12f : 1.0f);
-}
-
 enum {
   EXP_ULP,
   EXP_RATIO,
@@ -118,7 +112,6 @@ enum {
   COS_ABS,
   RECIP_ULP,
   RSQRT_ULP,
-  SQRT_ULP,
   NUM_METRICS
 };
 static const char *kNames[NUM_METRICS] = {
@@ -126,7 +119,7 @@ static const char *kNames[NUM_METRICS] = {
     "exp10 ulp / (3+2|x|)", "exp10 ulp, no ninf",
     "log2 abs [0.5,2]", "log2 ulp elsewhere", "log abs [0.5,2]", "log ulp elsewhere",
     "log10 abs [0.5,2]", "log10 ulp elsewhere", "sin abs [-pi,pi]", "cos abs [-pi,pi]",
-    "1/x ulp", "rsqrt ulp", "sqrt ulp"};
+    "1/x ulp", "rsqrt ulp"};
 
 struct Worst {
   long double err = 0;
@@ -176,8 +169,6 @@ static void sweep(uint32_t first, uint32_t step, std::vector<Worst> &w) {
         }
         long double rs = 1 / sqrtl(xl);
         w[RSQRT_ULP].update(fabsl(rsqrt_seq(x) - rs) / ulp_of(rs), x);
-        long double sq = sqrtl(xl);
-        w[SQRT_ULP].update(fabsl(sqrt_seq(x) - sq) / ulp_of(sq), x);
       }
       r = 1 / xl;
       if (fabsl(r) <= kMax) {
