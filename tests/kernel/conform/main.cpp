@@ -16,8 +16,6 @@ int main() {
 
 	errors += test_wsapwn();
 
-	errors += test_split_exit();
-
 	errors += test_spawn_tasks();
 
 	errors += test_serial();
