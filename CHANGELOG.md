@@ -9,6 +9,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Evaluation sweeps for the baseline GEMMs (`gemm_baselines/run.sh --sweep`).** Five sweeps, each cell checked against expected
+  cycles, under three memory configurations (`MEM=default|l2share|h1sm`, `CONFIGS.md`). *Why:* everyone runs the same cells.
 - **Baseline GEMM kernels: SIMT, WMMA, WGMMA (`tests/regression/gemm_baselines`).** `sgemmx_nosmem`, `sgemm_tcu_x`,
   `sgemm_tcu_x_sp` and a `run.sh` that runs them with `sgemm_tcu_wg_pp` on two SimX configurations, with expected cycles.
   *Why:* one reference kernel per compute unit to compare against; not part of the regression suite.

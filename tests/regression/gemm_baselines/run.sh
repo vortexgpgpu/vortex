@@ -11,10 +11,14 @@
 #   LOG_DIR    run logs (default: $BUILD_DIR/logs)
 #   JOBS       --sweep: build directories run in parallel (default 1)
 #   DRY_RUN    --sweep: 1 = print each case's command instead of running it
+#   MEM        memory configuration (CONFIGS.md): default (the platform's
+#              reference), l2share or h1sm; appended to every CONFIGS
 #
-# --sweep runs the cells of expected_cycles.csv that belong to the sweep, one
-# build directory per (configuration, kernel, type, options), and compares
-# each cycle count with the CSV (exit status 1 on any difference or failure).
+# --sweep runs the cells of expected_cycles.csv (MEM=l2share:
+# expected_cycles_l2share.csv, MEM=h1sm: expected_cycles_h1sm.csv) that belong
+# to the sweep, one build directory per (configuration, kernel, type, options),
+# and compares each cycle count with the CSV (exit status 1 on any difference
+# or failure). sgemmx_nosmem runs without wide loads in every configuration.
 
 set -u
 
@@ -47,6 +51,33 @@ SHAPE_small="128 128 256"
 # Kernel options (sgemmx_nosmem and the WMMA kernels take their defaults)
 WGPP_SW="-DWGMMA_NRC=32 -DWGMMA_SS -DB_KMAJOR=1 -DSTAGES=4 -DKSUB=4 -DPERSIST=1 -DSWZ=1 -DS2G=0"
 TYPE_DEFS="-DITYPE=fp16 -DOTYPE=fp32"
+
+# Memory configurations (CONFIGS.md), appended to every CONFIGS. Both give one
+# core one H100 SM's L1 (256 KB, 4 banks, 2-cycle link) and 128 DXA requests
+# in flight, and feed it at one SM's share of a 132-SM H100 clocked at 1980 MHz:
+#   l2share  of the L2 (4,096 B/cycle / 132 = 31 B/cycle, 273-cycle hit),
+#            32 MSHRs per L1 bank
+#   h1sm     of the DRAM (3.35 TB/s / 132 = 12.8 B/cycle, 658-cycle latency)
+MEM=${MEM:-default}
+MEM_L1="-DVX_CFG_DCACHE_SIZE=262144 -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_L1_LINK_LATENCY=2"
+MEM_DRAM="-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_PLATFORM_MEMORY_TYPE=HBM3 -DVX_CFG_PLATFORM_CLOCK_RATE=1980"
+case $MEM in
+  default) MEM_HW= ; MEM_SFX= ;;
+  l2share) MEM_HW="$MEM_L1 $MEM_DRAM -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=1920 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=61440 -DVX_CFG_PLATFORM_MEMORY_LATENCY=126 -DVX_CFG_DXA_MAX_INFLIGHT=128 -DVX_CFG_DCACHE_MSHR_SIZE=32"; MEM_SFX=-l2share ;;
+  h1sm)    MEM_HW="$MEM_L1 $MEM_DRAM -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=793 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=25379 -DVX_CFG_PLATFORM_MEMORY_LATENCY=490 -DVX_CFG_DXA_MAX_INFLIGHT=128"; MEM_SFX=-h1sm ;;
+  *) echo "MEM must be default, l2share or h1sm"; exit 1 ;;
+esac
+
+# The SIMT kernel runs without wide loads (vx_flw.q): scalar fragment loads
+# are its faster form at r64.
+simt_hw() {
+  echo "${1/ -DVX_CFG_EXT_LDST_WIDE_ENABLE/}"
+}
+
+# CONFIGS of a launch: hardware, kernel definitions, memory configuration
+with_mem() {
+  echo "$1${MEM_HW:+ $MEM_HW}"
+}
 
 # Evaluation sweeps (README.md): hardware strings by name.
 #   e<NT>                 NT threads, 4 warps, issue width 1, FP8, wide loads
@@ -83,10 +114,11 @@ run_group() {
   while IFS=, read -r sweep cfg app type opts M N K exp; do
     hw=$(sweep_hw "$cfg") || { echo "unknown configuration: $cfg"; return 1; }
     if [ "$app" = sgemmx_nosmem ]; then
-      cfgs="$hw"; args="-M$M -N$N -K$K"
+      cfgs=$(simt_hw "$hw"); args="-M$M -N$N -K$K"
     else
       cfgs="$hw -DITYPE=$type -DOTYPE=fp32${opts:+ $opts}"; args="-m$M -n$N -k$K"
     fi
+    cfgs=$(with_mem "$cfgs")
     if [ -n "${DRY_RUN:-}" ]; then
       echo "CASE $cfg|$app|$type|$opts|${M}x${N}x${K}|$app|$args|$cfgs"
       echo "  (cd $bdir && CONFIGS=\"$cfgs\" ./ci/blackbox.sh --driver=simx --app=$app --args=\"$args\" --perf=7)"
@@ -105,13 +137,13 @@ run_group() {
 }
 
 run_sweep() {
-  local csv=$SCRIPT_DIR/expected_cycles.csv jobs=${JOBS:-1}
+  local csv=$SCRIPT_DIR/expected_cycles${MEM_SFX/-/_}.csv jobs=${JOBS:-1}
   if [ -z "$SWEEP" ] || ! grep -q "^$SWEEP," "$csv"; then
     echo "usage: $0 --sweep <$(tail -n +2 "$csv" | cut -d, -f1 | uniq | paste -sd'|')>"
     return 1
   fi
-  SWEEP_LOG=$LOG_DIR/$SWEEP
-  local sbuild=$BUILD_DIR/sweeps/$SWEEP results=$SWEEP_LOG/results.csv
+  SWEEP_LOG=$LOG_DIR/$SWEEP$MEM_SFX
+  local sbuild=$BUILD_DIR/sweeps$MEM_SFX/$SWEEP results=$SWEEP_LOG/results.csv
   mkdir -p "$SWEEP_LOG/cases"
   rm -f "$SWEEP_LOG"/cases/*.csv "$SWEEP_LOG"/*.part
   # group the sweep's cells by build: configuration, kernel, type, options
@@ -119,7 +151,7 @@ run_sweep() {
     $1 == s { k = $2 FS $3 FS $4 FS $5
               if (!(k in g)) { g[k] = sprintf("%03d-%s-%s-%s", ++n, $2, $3, $4) }
               print > (d "/" g[k] ".csv") }' "$csv"
-  echo "commit $COMMIT, sweep $SWEEP: $(grep -c "^$SWEEP," "$csv") cells in $(ls "$SWEEP_LOG/cases" | wc -l) build directories, JOBS=$jobs"
+  echo "commit $COMMIT, sweep $SWEEP: $(grep -c "^$SWEEP," "$csv") cells in $(ls "$SWEEP_LOG/cases" | wc -l) build directories, JOBS=$jobs${MEM_SFX:+, MEM=$MEM}"
   echo "match config                 kernel           type  MxNxK          expected     cycles  options"
   local f g
   for f in "$SWEEP_LOG"/cases/*.csv; do
@@ -140,7 +172,7 @@ run_sweep() {
   ran=$(($(wc -l < "$results") - 1))
   ok=$(grep -c ',yes,' "$results")
   echo
-  echo "commit $COMMIT, sweep $SWEEP: $ok of $total cells match expected_cycles.csv ($ran run); results $results"
+  echo "commit $COMMIT, sweep $SWEEP: $ok of $total cells match $(basename "$csv") ($ran run); results $results"
   [ "$ok" -eq "$total" ]
 }
 
@@ -167,20 +199,21 @@ for cfg in $CONFIGS_TO_RUN; do
   hw_var=HW_$cfg; shape_var=SHAPE_$cfg
   HW=${!hw_var}
   read -r M N K <<< "${!shape_var}"
-  BDIR=$BUILD_DIR/$cfg
+  BDIR=$BUILD_DIR/$cfg$MEM_SFX
   if [ ! -f "$BDIR/config.mk" ]; then
     mkdir -p "$BDIR"
     (cd "$BDIR" && "$REPO/configure" --xlen=32 --tooldir="$TOOLDIR") || exit 1
   fi
   for app in $KERNELS; do
     case $app in
-      sgemmx_nosmem)   cfgs="$HW";                   args="-M$M -N$N -K$K"; dtype=fp32 ;;
+      sgemmx_nosmem)   cfgs=$(simt_hw "$HW");        args="-M$M -N$N -K$K"; dtype=fp32 ;;
       sgemm_tcu_x)     cfgs="$HW $TYPE_DEFS";        args="-m$M -n$N -k$K"; dtype=fp16 ;;
       sgemm_tcu_x_sp)  cfgs="$HW $TYPE_DEFS";        args="-m$M -n$N -k$K"; dtype=fp16 ;;
       sgemm_tcu_wg_pp) cfgs="$HW $TYPE_DEFS $WGPP_SW"; args="-m$M -n$N -k$K"; dtype=fp16 ;;
       *) echo "unknown kernel: $app"; exit 1 ;;
     esac
-    log=$LOG_DIR/$cfg-$app.log
+    cfgs=$(with_mem "$cfgs")
+    log=$LOG_DIR/$cfg$MEM_SFX-$app.log
     echo "== $cfg $app $args"
     (cd "$BDIR" && CONFIGS="$cfgs" ./ci/blackbox.sh --driver=simx --app="$app" --args="$args" --perf=7) > "$log" 2>&1
     rc=$?
@@ -203,7 +236,7 @@ for cfg in $CONFIGS_TO_RUN; do
 done
 
 echo
-echo "commit $COMMIT"
+echo "commit $COMMIT${MEM_SFX:+, MEM=$MEM}"
 printf '%-6s %-16s %-5s %-12s %10s %9s  %s\n' config kernel type MxNxK cycles FLOP/cyc "host check"
 for line in "${SUMMARY[@]}"; do
   echo "$line"

@@ -3,7 +3,8 @@
 One baseline GEMM per kind of compute unit, for comparing a SIMT core, the
 warp-level tensor core (dense and 2:4 sparse) and the warpgroup tensor core
 on the same SimX configuration. `run.sh` builds SimX, runs all four and prints
-cycles, FLOP/cycle and the host check of each.
+cycles, FLOP/cycle and the host check of each. [CONFIGS.md](CONFIGS.md) gives
+the evaluation configurations and the command for each sweep.
 
 | kernel | class | why it is the baseline of its class |
 |---|---|---|
@@ -48,7 +49,9 @@ WGMMA), the DXA, and the tensor-core features `sgemm_tcu_wg_pp` uses (async
 WGMMA, 128-byte swizzle, streaming tile buffers, 2 DXA contexts), 64 KB local
 memory. `-DVX_CFG_EXT_DXA_ENABLE` is required: SimX on this base does not
 compile without it. The extra features do not change the cycles of the other
-three kernels (checked at both configurations).
+three kernels (checked at both configurations). `sgemmx_nosmem` runs without
+wide loads (`run.sh` drops `-DVX_CFG_EXT_LDST_WIDE_ENABLE` for it): its scalar
+fragment loads are the faster form at r64.
 
 - **r64** (512 x 512 x 512): 32 threads, 64 warps, issue width 4, 4 DXA cores.
 
@@ -73,7 +76,7 @@ three kernels (checked at both configurations).
 
 ## Expected results
 
-Measured on commit 3b034c8e0 with toolchain v3.0.1, the hardware strings
+Measured on commit d42c4c706 with toolchain v3.0.1, the hardware strings
 above, the kernel options of `run.sh` and `--perf=7`: SimX cycles of the whole
 launch; FLOP = 2 x M x N x K (also for the sparse kernel); every row passed its
 host check. SimX is deterministic, so the same commit and flags give the same
@@ -113,9 +116,11 @@ only at small, which enables it), all passing their host checks:
 [`expected_cycles.csv`](expected_cycles.csv) (configuration, kernel, type,
 kernel options, M x N x K, cycles): one build directory per configuration,
 kernel, type and options, `JOBS` of them at a time, each cell's cycles compared
-with the CSV. `DRY_RUN=1` prints every command instead. The cycles were
-measured with the simulator and kernels of commit 3b034c8e0 and toolchain
-v3.0.1 (this commit changes only this directory).
+with the CSV. `DRY_RUN=1` prints every command instead. `MEM=l2share` or
+`MEM=h1sm` adds a memory configuration to every cell and compares with
+`expected_cycles_l2share.csv` or `expected_cycles_h1sm.csv`; see
+[CONFIGS.md](CONFIGS.md). The cycles are those of the simulator and kernels of
+commit d42c4c706 with toolchain v3.0.1.
 
 ```bash
 JOBS=8 TOOLDIR=$HOME/tools tests/regression/gemm_baselines/run.sh --sweep issue-width
@@ -137,6 +142,7 @@ Hardware, with `TCU_BASE` = `-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
 
 - `e<NT>`: `-DVX_CFG_NUM_THREADS=<NT> -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=4
   -DVX_CFG_ISSUE_WIDTH=1 $TCU_BASE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DPERF_ENABLE`
+  (`sgemmx_nosmem` without `-DVX_CFG_EXT_LDST_WIDE_ENABLE`)
 - `p<NT>i<IW>w<NW>`: `-DVX_CFG_NUM_THREADS=<NT> -DVX_CFG_NUM_WARPS=<NW>
   -DVX_CFG_ISSUE_WIDTH=<IW> -DVX_CFG_NUM_CORES=1 -DVX_CFG_TCU_FP8_ENABLE
   -DVX_CFG_EXT_LDST_WIDE_ENABLE $TCU_BASE $PP_HW -DVX_CFG_LMEM_LOG_SIZE=16`;
