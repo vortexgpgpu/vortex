@@ -413,6 +413,15 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   about 6 to 7 cycles.
 - **Cost:** none in hardware; software and SimX (`TcuUopGen`) follow the same
   order.
+- **Symmetric sparse WMMA** (`TC_M = TC_N`: 4 and 16 threads) keeps the dense
+  micro-op count, and two half-lane micro-ops write each accumulator register.
+  Expansion issues every low-half micro-op before any high-half one (the
+  counter rotated left by one bit), so the two halves are `M_STEPS × N_STEPS`
+  micro-ops apart, as in the dense order; issued back to back, the high half
+  would wait at the scoreboard, which tracks whole registers, for the low
+  half's writeback. Gain (SimX, `gemm_baselines` `sparse-2to4` cells at 4 and
+  16 threads, 2026-12-17): the sparse kernel takes 1.15–1.23× fewer cycles;
+  dense and asymmetric sparse WMMA are unchanged.
 
 ### 4.2 Register offsets that avoid bank conflicts
 

@@ -294,6 +294,21 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     end else begin : g_sym_mask
         assign sym_mask_lo = '0;
     end
+
+    // Symmetric sparse issue order: every low-half uop before any high-half
+    // uop, i.e. the uop counter rotated left by one bit. Uops 2r and 2r+1 of
+    // sym_ctr write the two lane halves of the same accumulator register; the
+    // scoreboard tracks whole registers, so issued back to back the high half
+    // would wait for the low half's writeback. Rotated, the two halves are
+    // half a macro apart, as the accumulator reuse of the dense k-outer order.
+    // Mirrors: TcuUopGen::get (sim/simx/tcu/tcu_unit.cpp).
+    wire [`UP(CTR_W)-1:0] sym_ctr;
+    if (SYM_SPARSE && IDX_BITS > 1) begin : g_sym_ctr
+        assign sym_ctr = `UP(CTR_W)'({eff_ctr[IDX_BITS-2:0], eff_ctr[IDX_BITS-1]});
+    end else begin : g_sym_ctr0
+        assign sym_ctr = eff_ctr;
+        `UNUSED_VAR (sym_ctr)
+    end
 `endif
 
     // -----------------------------------------------------------------------
@@ -336,11 +351,11 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
     if (SYM_SPARSE) begin : g_sym_off
-        wire [`UP(CTR_W)-1:0] n_sp = `UP(CTR_W)'(eff_ctr[0 +: (LG_N + LG_K)]);
-        wire [`UP(CTR_W)-1:0] m_sp = `UP(CTR_W)'(eff_ctr[(LG_N + LG_K) +: LG_M]);
+        wire [`UP(CTR_W)-1:0] n_sp = `UP(CTR_W)'(sym_ctr[0 +: (LG_N + LG_K)]);
+        wire [`UP(CTR_W)-1:0] m_sp = `UP(CTR_W)'(sym_ctr[(LG_N + LG_K) +: LG_M]);
         assign rs1_offset = is_sparse ? `UP(CTR_W)'(m_sp) : ra_off;
         assign rs2_offset = is_sparse ? `UP(CTR_W)'(n_sp) : rb_off;
-        assign rs3_offset = is_sparse ? (`UP(CTR_W)'(eff_ctr) >> 1) : rc_off;
+        assign rs3_offset = is_sparse ? (`UP(CTR_W)'(sym_ctr) >> 1) : rc_off;
     end else begin : g_def_off
         // Non-symmetric sparse: A stays identity; B and C are permuted.
         wire [`UP(CTR_W)-1:0] rb_off_sp = `UP(CTR_W)'(mtx_rb_off_sp(n_index, k_index));
@@ -450,10 +465,10 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         if (SYM_SPARSE) begin
             ibuf_r.tmask = is_sparse
-                ? (eff_ctr[0] ? ibuf_in.tmask & ~sym_mask_lo : ibuf_in.tmask &  sym_mask_lo)
+                ? (sym_ctr[0] ? ibuf_in.tmask & ~sym_mask_lo : ibuf_in.tmask &  sym_mask_lo)
                 : ibuf_in.tmask;
-            n_sp_s = 4'(eff_ctr[0 +: (LG_N + LG_K)]);
-            m_sp_s = 4'(eff_ctr[(LG_N + LG_K) +: LG_M]);
+            n_sp_s = 4'(sym_ctr[0 +: (LG_N + LG_K)]);
+            m_sp_s = 4'(sym_ctr[(LG_N + LG_K) +: LG_M]);
         end
 
         ibuf_r.op_args.tcu.step_m = SYM_SPARSE && is_sparse ? 4'(m_sp_s) : 4'(m_index);

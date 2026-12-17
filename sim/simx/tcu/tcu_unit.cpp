@@ -3144,6 +3144,13 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       uint32_t k_count = is_sparse ? (wmma::k_steps / 2) : wmma::k_steps;
 
       if (wmma::sym_sparse && is_sparse) {
+        // Issue every low-half uop before any high-half uop: the two halves of
+        // one accumulator register are then half a macro apart, not back to
+        // back, so the high half does not wait for the low half's writeback.
+        {
+          constexpr uint32_t half = (wmma::m_steps * wmma::n_steps * wmma::k_steps) / 2;
+          mma_idx = (uop_index < half) ? (2 * uop_index) : (2 * (uop_index - half) + 1);
+        }
         // Symmetric-sparse: flatten (m, n, k) into a single counter
         constexpr uint32_t lg_n = (wmma::n_steps > 1) ? log2ceil(wmma::n_steps) : 0;
         constexpr uint32_t lg_k = (wmma::k_steps > 1) ? log2ceil(wmma::k_steps) : 0;
