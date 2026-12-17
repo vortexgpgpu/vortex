@@ -15,6 +15,8 @@ int test_divergence();
 
 int test_wsapwn();
 
+int test_split_exit();
+
 int test_spawn_tasks();
 
 int test_serial();

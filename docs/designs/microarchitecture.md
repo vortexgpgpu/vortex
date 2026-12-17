@@ -43,6 +43,7 @@ Vortex has a 6-stage pipeline:
     - Track stalled, active warps
   - IPDOM Stack
     - Save split/join states for divergent threads
+    - Empty while its warp is inactive, so a warp that retires inside a divergent region leaves nothing to the next launch
   - Inflight Tracker
     - Track in-flight instructions
 

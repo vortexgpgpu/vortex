@@ -223,6 +223,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A launched warp starts with an empty divergence stack.** A warp that retired between a `split` and its `join` left its entries
+  in the slot: the next warp's `join` could jump to the old program, or its splits overflow the stack. The stack is now held
+  empty while the warp is inactive (RTL; SimX missed only `wspawn`). Tests: `split_exit`, `conform`, `hw-ipdom-stack`.
 - **Shuffles reach the whole warp when the ALU is narrower.** SHFL stopped at the `NUM_ALU_LANES` lanes of its packet, so
   `vx_shfl_*` and the Vulkan subgroup shuffles, reductions and scans were wrong (a100, h100, v100, rtx2060 profiles).
   Cases: `regression:shfl-*`, `vulkan:subgroup-alu2`. See [microarchitecture.md](docs/designs/microarchitecture.md).
