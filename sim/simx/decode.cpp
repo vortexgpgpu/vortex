@@ -1286,7 +1286,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       } break;
     #endif // TCU_META_ENABLE
       default:
-        std::abort();
+        return this->illegal(uuid, is_rvc);
       }
     } break;
   #else
@@ -1438,7 +1438,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         }
       } break;
       default:
-        std::abort();
+        return this->illegal(uuid, is_rvc);
       }
     } break;
 #endif // VX_CFG_EXT_RTU_ENABLE
@@ -1489,7 +1489,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_wstall(true);
       } break;
       default:
-        std::abort();
+        return this->illegal(uuid, is_rvc);
       }
     } break;
 #endif
@@ -1512,9 +1512,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       uint32_t imm12 = is_load ? (code >> shift_rs2) : ((funct7 << width_reg) | rd);
       uint32_t shape = imm12 & frag::kLdmMask;
       if (!frag::ldm_valid(shape)) {
-        std::cout << "Error: " << (is_load ? "vx_ldm" : "vx_stm") << " shape " << shape
-                  << " is not supported by this configuration" << std::endl;
-        std::abort();
+        return this->illegal(uuid, is_rvc);
       }
       instr->set_fu_type(FUType::LSU);
       instr->set_op_type(is_load ? LsuType::LOAD : LsuType::STORE);
@@ -1549,10 +1547,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     uint32_t imm12 = is_load ? (code >> shift_rs2) : ((funct7 << width_reg) | rd);
     auto offset = (int32_t)sext(imm12, width_i_imm);
     if ((reg % words) != 0 || (offset % int32_t(4 * words)) != 0) {
-      std::cout << "Error: " << (is_load ? "vx_flw." : "vx_fsw.") << ((words == 4) ? "q" : "d")
-                << " needs f" << reg << " aligned to " << words << " registers and offset "
-                << offset << " to " << (4 * words) << " bytes" << std::endl;
-      std::abort();
+      return this->illegal(uuid, is_rvc);
     }
     instr->set_fu_type(FUType::LSU);
     instr->set_op_type(is_load ? LsuType::LOAD : LsuType::STORE);

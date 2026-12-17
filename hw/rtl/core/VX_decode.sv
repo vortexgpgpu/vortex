@@ -47,6 +47,7 @@ module VX_decode import
     op_args_t op_args;
     reg [NUM_SRC_OPDS:0][NUM_REGS_BITS-1:0] reg_ids;
     reg [NUM_SRC_OPDS:0] use_regs;
+    reg [NUM_SRC_OPDS:0] named_regs;
     reg [NUM_XREGS-1:0] rd_xregs;
     reg [NUM_XREGS-1:0] wr_xregs;
     reg [BYTESEL_BITS-1:0] bytesel;
@@ -361,7 +362,16 @@ module VX_decode import
 `else
     wire amo_illegal = 1'b0;
 `endif
-    wire lsa_illegal = (is_load && ~ld_ok) || (is_store && ~st_ok) || amo_illegal;
+`ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+    // A wide access names a register group and a byte offset aligned to its
+    // width: .d (funct3 3, 5) two words, .q (funct3 4, 6) four.
+    wire wide_ld_ok = ~rd[0]  && ~(| u_12[2:0])  && (funct3[0] || ~(rd[1]  || u_12[3]));
+    wire wide_st_ok = ~rs2[0] && ~(| s_imm[2:0]) && (funct3[0] || ~(rs2[1] || s_imm[3]));
+    wire wide_ld_illegal = (opcode == INST_EXT4) && ((funct3 == 3'h3) || (funct3 == 3'h4)) && ~wide_ld_ok;
+`else
+    wire wide_ld_illegal = 1'b0;
+`endif
+    wire lsa_illegal = (is_load && ~ld_ok) || (is_store && ~st_ok) || amo_illegal || wide_ld_illegal;
 
 `ifdef VX_CFG_EXT_TFU_ENABLE
     // A TFU instruction: funct7 and funct3 0, rs2 a function up to tanh. Gates
@@ -369,6 +379,14 @@ module VX_decode import
     // arm's data path.
     `STATIC_ASSERT(INST_TFU_TANH == 3'h6, ("invalid parameter: tfu_ok assumes INST_TFU_TANH=6"))
     wire tfu_ok = ~(| funct7) && ~(| funct3) && ~(| rs2[4:3]) && ~(& rs2[2:0]);
+`endif
+`ifdef VX_CFG_EXT_TCU_ENABLE
+    // MMA: funct3 0 (WMMA), or 1 (WGMMA) where it is built
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
+    wire tcu_mma_ok = ~(| funct3[2:1]);
+`else
+    wire tcu_mma_ok = ~(| funct3);
+`endif
 `endif
 
     // The trap uop's fields. The load, store and AMO arms apply them on their
@@ -401,6 +419,7 @@ module VX_decode import
         op_args   = 'x;
         reg_ids   = 'x;
         use_regs  = '0;
+        named_regs = '0;
         rd_xregs  = '0;
         wr_xregs  = '0;
         bytesel   = BYTESEL_DEFAULT;
@@ -723,6 +742,8 @@ module VX_decode import
                             bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[2:0])})});
                             `USED_IREG (rs1);
                             `USED_FREG (rd);
+                        end else begin
+                            `DECODE_TRAP_UOP;
                         end
                     end
                     3'h2: begin
@@ -736,6 +757,8 @@ module VX_decode import
                             bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(rd[2:0])})});
                             `USED_IREG (rs1);
                             `USED_FREG (rs2);
+                        end else begin
+                            `DECODE_TRAP_UOP;
                         end
                     end
                 `endif
@@ -758,6 +781,9 @@ module VX_decode import
                         bytesel = {WB_PHASE_BITS'(0), WB_CNT_BITS'(funct3[2] ? 2 : 1), XLENB_W'(XLENB-1), XLENB_W'(0)};
                         `USED_IREG (rs1);
                         `USED_FREG (rd);
+                        if (~wide_ld_ok) begin
+                            `DECODE_TRAP_UOP;
+                        end
                     end
                     // vx_fsw.d/.q: 2 or 4 words of an aligned FP register group,
                     // expanded into fsw uops; the bytesel offset carries the
@@ -772,6 +798,9 @@ module VX_decode import
                         bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])});
                         `USED_IREG (rs1);
                         `USED_FREG (rs2);
+                        if (~wide_st_ok) begin
+                            `DECODE_TRAP_UOP;
+                        end
                     end
                 `endif
                     default: begin
@@ -1004,7 +1033,7 @@ module VX_decode import
                             `USED_IREG (rs1);
                         end else
                     `endif
-                        begin
+                        if (tcu_mma_ok) begin
                             // WMMA / WGMMA (dense or sparse).
                     `ifdef VX_CFG_TCU_SPARSE_ENABLE
                             // Sparse variants live in a separate op_type so
@@ -1048,6 +1077,8 @@ module VX_decode import
                             `USED_FREG (rs1);
                             `USED_FREG (rs2);
                             `USED_FREG (rs3);
+                        end else begin
+                            `DECODE_TRAP_UOP;
                         end
                     end
                 `endif
@@ -1178,10 +1209,10 @@ module VX_decode import
                     op_args.rtuw.count     = rs2[3:0];
                     op_args.rtuw.uop       = '0;
                     op_args.rtuw.pl        = 1'b0;
-                    if (funct2 != 2'd0) begin
+                    if (funct2[1]) begin
                         // GETWF/GETW windowed read: start slot rides funct7[6:2],
                         // count rides the rs2 instruction field (e.g. x3 -> 3).
-                        if (funct2 == 2'd2) begin
+                        if (~funct2[0]) begin
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_GETWF);
                             `USED_FREG (rd);   // FP window base register
                         end else begin
@@ -1189,7 +1220,7 @@ module VX_decode import
                             `USED_IREG (rd);   // GP window base register
                         end
                         `USED_IREG (rs1);      // status word (scoreboard chain)
-                    end else begin
+                    end else if (~funct2[0]) begin
                         // CB_RET / CONTINUE: the lane's action (rs1) with the hit
                         // distance (rs2) and attribute (rs3) it decided. No writeback.
                         op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_CB_RET);
@@ -1200,6 +1231,8 @@ module VX_decode import
                         `USED_IREG (rs1);  // action (ACCEPT/IGNORE/TERMINATE)
                         `USED_FREG (rs2);  // hit distance t
                         `USED_IREG (rs3);  // hit attribute
+                    end else begin
+                        `DECODE_TRAP_UOP;
                     end
                 end
             `endif
@@ -1237,10 +1270,13 @@ module VX_decode import
                             `USED_IREG (rs2);  // per-lane flags|cull
                             `USED_IREG (rs3);  // per-lane scene
                         end
-                        default: begin // TRACE — warp-uniform (funct2=0)
+                        2'd0: begin // TRACE — warp-uniform
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_TRACE);
                             `USED_IREG (rd);   // handle
                             `USED_IREG (rs1);  // lane-packed config
+                        end
+                        default: begin
+                            `DECODE_TRAP_UOP;
                         end
                     endcase
                     // The f0..f7 ray window is read by HW convention (the
@@ -1270,12 +1306,14 @@ module VX_decode import
             default: illegal = 1;
         endcase
 
-        use_rd        = use_regs[RV_RD];
+        // The scheduler's FS-dirty term is masked by trap_uop, so it takes the
+        // registers as named, off the legality checks that clear use_regs.
+        use_rd        = named_regs[RV_RD];
         fs_write_fcsr = is_fp_inst && (| wr_xregs);
 
         // An illegal instruction, or an F/D instruction while mstatus.FS is
         // Off, becomes a trap uop: no operands, no writeback. A load, store or
-        // AMO of an illegal width, and a custom-opcode encoding its arm does
+        // AMO the decoder refuses, and a custom-opcode encoding its arm does
         // not decode, already is one (its arm).
         trap_uop = illegal || lsa_illegal || (is_fp_inst && fs_off_w);
         if (illegal || (is_fp_inst && fs_off_w)) begin
@@ -1290,6 +1328,7 @@ module VX_decode import
         end
     end
 `undef DECODE_TRAP_UOP
+    `UNUSED_VAR (named_regs[NUM_SRC_OPDS:1])
 
     // Without its extension a TCU, DXA, wide or matrix load/store instruction
     // traps as illegal; in simulation these assertions stop the run at it
@@ -1311,18 +1350,11 @@ module VX_decode import
         ("%t: %s wide load/store on a core built without VX_CFG_EXT_LDST_WIDE_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
             $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
-`endif
 `ifndef VX_CFG_EXT_LDST_MATRIX_ENABLE
-`ifdef EXT_LDST_ANY_ENABLE
     `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT4) && ((funct3 == 3'h0) || (funct3 == 3'h2))),
         ("%t: %s matrix load/store on a core built without VX_CFG_EXT_LDST_MATRIX_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
             $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
-`else
-    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT4)
-                      && (((funct3 == 3'h0) && ~mtx_ldm_valid(u_12[2:0])) || ((funct3 == 3'h2) && ~mtx_ldm_valid(rd[2:0])))),
-        ("%t: %s matrix load/store with a reserved fragment shape, wid=%0d, PC=0x%0h (#%0d)",
-            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
 
     // disable writes to x0

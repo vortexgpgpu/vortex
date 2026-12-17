@@ -1,7 +1,7 @@
 // Illegal-instruction traps raised at decode: FP instructions, FP loads, FP
 // CSR accesses and FP moves with mstatus.FS=Off, reserved branch and SYSTEM
-// encodings, and custom-opcode encodings no extension decodes, each at the
-// faulting pc; WFI runs without trapping. An FP
+// encodings, and custom-opcode encodings no extension decodes or that their
+// extension reserves, each at the faulting pc; WFI runs without trapping. An FP
 // write moves FS from Initial to Dirty and sets SD.
 #include <vortex2.h>
 #include "common.h"
@@ -33,7 +33,26 @@ const char* probe_names[] = {
   "ecall after csrw mcause", "custom-0 funct7=4 funct3=0", "custom-0 funct7=5",
   "custom-1 funct3=2", "custom-1 funct3=4 funct2=2", "custom-2 function 7", "custom-2 funct3=1",
   "custom-3 funct3=1",
+  "custom-1 funct3=6 funct2=1", "custom-1 funct3=7 funct2=3",
+  "custom-0 funct7=2 funct3=3", "custom-0 funct7=2 funct3=4",
+  "vx_ldm shape 6", "vx_stm shape 7", "vx_flw.d f1", "vx_flw.q f2",
+  "vx_fsw.d f1", "vx_fsw.q f2", "vx_flw.d offset 4", "vx_flw.q offset 8",
+  "vx_fsw.d offset 4", "vx_fsw.q offset 8",
 };
+
+// Whether the kernel runs probe i: some need the extension that owns the encoding.
+bool probe_runs(int i, uint64_t isa) {
+  if (i >= PROBE_TCU_FUNCT3_3 && i <= PROBE_TCU_FUNCT3_4) {
+    return (isa & VX_ISA_EXT_TCU) != 0;
+  }
+  if (i >= PROBE_LDM_SHAPE && i <= PROBE_STM_SHAPE) {
+    return (isa & VX_ISA_EXT_LDST_MATRIX) != 0;
+  }
+  if (i >= PROBE_FLW_D_REG && i <= PROBE_FSW_Q_OFFSET) {
+    return (isa & VX_ISA_EXT_LDST_WIDE) != 0;
+  }
+  return true;
+}
 
 } // namespace
 
@@ -88,10 +107,11 @@ int main(int argc, char** argv) {
   int errors = 0;
   for (int i = 0; i < NUM_PROBES; ++i) {
     const probe_t& p = out.probes[i];
-    int64_t expected = (i == PROBE_WFI) ? -1
+    bool traps = (i != PROBE_WFI) && probe_runs(i, isa);
+    int64_t expected = !traps ? -1
                      : (i == PROBE_ECALL_MCAUSE) ? CAUSE_ECALL_MMODE
                      : CAUSE_ILLEGAL_INSTR;
-    int64_t expected_offset = (i == PROBE_WFI) ? -1 : 0;
+    int64_t expected_offset = traps ? 0 : -1;
     if (p.cause != expected || p.epc_offset != expected_offset) {
       std::printf("*** %s: expected mcause %lld, mepc offset %lld; actual mcause %lld, mepc offset %lld\n",
                   probe_names[i], (long long)expected, (long long)expected_offset,

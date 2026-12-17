@@ -74,7 +74,9 @@ the intrinsics are in [`vx_raytrace.h`](../../sw/kernel/include/vx_raytrace.h).
 The window is read-only to the shader. Every value the shader returns (an
 intersection's `t` and hit attribute) rides the operands of `vx_rt_continue`.
 GETWF and CB_RET name FP registers, so they are illegal while
-`mstatus.FS = Off`, like the F instructions.
+`mstatus.FS = Off`, like the F instructions. `funct2` 1 under `funct3` 6 and
+`funct2` 3 under `funct3` 7 are reserved and raise an illegal-instruction
+exception.
 
 ### 2.2 Programming model
 

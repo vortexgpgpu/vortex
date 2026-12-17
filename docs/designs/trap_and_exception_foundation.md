@@ -73,8 +73,11 @@ Decode turns into a trap uop (`INST_BR_ILLEGAL`, stalling its warp like
 - an unknown major opcode, including those of extensions the core is built
   without (F, A, wide and matrix loads and stores, TFU);
 - an encoding in a Vortex custom opcode that its arm does not decode, such as
-  a TFU function above `tanh` or the instruction of a graphics unit (TEX,
-  RASTER, OM, RTU) the core is built without (§5 lists the exceptions);
+  a TFU function above `tanh`, a TCU `funct3` that names no instruction the
+  core has, a reserved matrix fragment shape, a wide load/store whose register
+  group or offset is not aligned to its width, or the instruction of a
+  graphics unit (TEX, RASTER, OM, RTU) the core is built without (§5 lists the
+  exceptions);
 - a reserved F/D encoding (unsupported format, reserved `funct5`, reserved
   `funct3` of `FCLASS`/`FMV`);
 - a shift immediate with `shamt[5]` set on RV32 or in an RV64 word shift;
@@ -207,11 +210,6 @@ inside the `core` logic-gate and synthesis entries.
   extension, and a wide or matrix load/store on a core built with only the
   other one, stops the run at a decode-time assertion (SimX: an error)
   instead of trapping.
-- Some custom encodings do not trap, because the RTL and SimX decode them
-  differently: a TCU `funct3` outside the MMA and metadata load, RTU `funct3` 6
-  with `funct2` 1 and `funct3` 7 with `funct2` 3, a matrix load/store with
-  a reserved fragment shape, and a wide load/store whose register group or
-  offset is not aligned to its width.
 - A trap saves only the trap CSRs, not the register file or the IPDOM stack,
   so it cannot switch contexts.
 - Lane-divergent JALR targets are not supported.
@@ -221,7 +219,7 @@ inside the `core` logic-gate and synthesis entries.
 | Test | Covers |
 |---|---|
 | `tests/riscv/isa`, `make run-{simx,rtlsim}-{32,64}mi` (`isa-mi` in `ci/testcases/isa/riscv.yaml`, C disabled) | `rv32mi-p`/`rv64mi-p`: `mcsr`, `scall`, `sbreak`, `illegal`, `shamt` (RV32), `csr`, `ma_fetch` |
-| `tests/regression/trap_illegal` (`trap-illegal`; `trap-illegal-tfu` with the TFU) | `FS` gating and Dirty tracking; reserved branch, `SYSTEM` and custom-opcode encodings |
+| `tests/regression/trap_illegal` (`trap-illegal`; `trap-illegal-tfu` with the TFU; `trap-illegal-ext` with the RTU, the TCU and the wide and matrix loads and stores) | `FS` gating and Dirty tracking; reserved branch, `SYSTEM` and custom-opcode encodings |
 
 The skipped riscv-tests and the reason for each are in
 [`tests/riscv/isa/Makefile`](../../tests/riscv/isa/Makefile): misaligned

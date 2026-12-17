@@ -43,6 +43,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto out = reinterpret_cast<trap_out_t*>(arg->dst_addr);
 
   long cause[NUM_PROBES], epc_offset[NUM_PROBES];
+  for (int i = 0; i < NUM_PROBES; ++i) {
+    cause[i] = epc_offset[i] = -1;
+  }
 #define FS_OFF "li t2, 0x6000\n\tcsrc mstatus, t2\n"
   TRAP_PROBE(FS_OFF, "fadd.s ft0, ft0, ft0", cause[PROBE_FS_OFF_FADD], epc_offset[PROBE_FS_OFF_FADD]);
   TRAP_PROBE(FS_OFF, "flw ft0, 0(sp)", cause[PROBE_FS_OFF_FLW], epc_offset[PROBE_FS_OFF_FLW]);
@@ -84,6 +87,35 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   TRAP_PROBE("", ".word 0x0000105b", cause[PROBE_CUSTOM2_FUNCT3], epc_offset[PROBE_CUSTOM2_FUNCT3]);
   // custom-3 (wide and matrix loads and stores) funct3 1
   TRAP_PROBE("", ".word 0x0000107b", cause[PROBE_CUSTOM3_FUNCT3], epc_offset[PROBE_CUSTOM3_FUNCT3]);
+  // custom-1 funct3 6 (RTU hit window) with funct2 1
+  TRAP_PROBE("", ".word 0x0200602b", cause[PROBE_CUSTOM1_RTU_WINDOW], epc_offset[PROBE_CUSTOM1_RTU_WINDOW]);
+  // custom-1 funct3 7 (RTU trace) with funct2 3
+  TRAP_PROBE("", ".word 0x0600702b", cause[PROBE_CUSTOM1_RTU_TRACE], epc_offset[PROBE_CUSTOM1_RTU_TRACE]);
+  // Encodings of the tensor core and of the wide and matrix loads and stores. They
+  // run only where the build has the extension: without it a simulator stops on
+  // them instead of trapping.
+#ifdef VX_CFG_EXT_TCU_ENABLE
+  // custom-0 funct7 2 with funct3 3 and 4
+  TRAP_PROBE("", ".word 0x0400300b", cause[PROBE_TCU_FUNCT3_3], epc_offset[PROBE_TCU_FUNCT3_3]);
+  TRAP_PROBE("", ".word 0x0400400b", cause[PROBE_TCU_FUNCT3_4], epc_offset[PROBE_TCU_FUNCT3_4]);
+#endif
+#ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+  // vx_ldm and vx_stm with shapes 6 and 7
+  TRAP_PROBE("", ".word 0x0060007b", cause[PROBE_LDM_SHAPE], epc_offset[PROBE_LDM_SHAPE]);
+  TRAP_PROBE("", ".word 0x000023fb", cause[PROBE_STM_SHAPE], epc_offset[PROBE_STM_SHAPE]);
+#endif
+#ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+  // a register group that does not start at a multiple of its size
+  TRAP_PROBE("", ".word 0x000030fb", cause[PROBE_FLW_D_REG], epc_offset[PROBE_FLW_D_REG]);
+  TRAP_PROBE("", ".word 0x0000417b", cause[PROBE_FLW_Q_REG], epc_offset[PROBE_FLW_Q_REG]);
+  TRAP_PROBE("", ".word 0x0010507b", cause[PROBE_FSW_D_REG], epc_offset[PROBE_FSW_D_REG]);
+  TRAP_PROBE("", ".word 0x0020607b", cause[PROBE_FSW_Q_REG], epc_offset[PROBE_FSW_Q_REG]);
+  // an offset that is not a multiple of the access size
+  TRAP_PROBE("", ".word 0x0040307b", cause[PROBE_FLW_D_OFFSET], epc_offset[PROBE_FLW_D_OFFSET]);
+  TRAP_PROBE("", ".word 0x0080407b", cause[PROBE_FLW_Q_OFFSET], epc_offset[PROBE_FLW_Q_OFFSET]);
+  TRAP_PROBE("", ".word 0x0000527b", cause[PROBE_FSW_D_OFFSET], epc_offset[PROBE_FSW_D_OFFSET]);
+  TRAP_PROBE("", ".word 0x0000647b", cause[PROBE_FSW_Q_OFFSET], epc_offset[PROBE_FSW_Q_OFFSET]);
+#endif
   for (int i = 0; i < NUM_PROBES; ++i) {
     out->probes[i].cause = cause[i];
     out->probes[i].epc_offset = epc_offset[i];

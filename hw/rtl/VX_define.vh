@@ -284,7 +284,8 @@
 
 `define USED_REG(t, x, v) \
     reg_ids[`__used_reg_rv_``x]  = make_reg_num(REG_TYPE_BITS'(t), RV_REGS_BITS'(``x)); \
-    use_regs[`__used_reg_rv_``x] = v
+    use_regs[`__used_reg_rv_``x] = v; \
+    named_regs[`__used_reg_rv_``x] = v
 
 `define USED_IREG(x) \
     `USED_REG(REG_TYPE_I, ``x, 1'b1)

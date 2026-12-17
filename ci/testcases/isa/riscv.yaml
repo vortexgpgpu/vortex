@@ -155,6 +155,17 @@ tests:
   - rtlsim
   app: trap_illegal
   configs+: "-DVX_CFG_EXT_TFU_ENABLE"
+# The same probes with the RTU, the tensor core and the wide and matrix loads
+# and stores built in: the encodings each of them reserves trap in its decode.
+- id: trap-illegal-ext
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_illegal
+  configs+: >-
+    -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE
+    -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE
 # ECALL and EBREAK traps with C on: EBREAK assembles to the 2-byte C.EBREAK,
 # whose mepc the handler must step past by 2.
 - id: trap-rvc

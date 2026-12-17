@@ -208,9 +208,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding no decode arm matches (a TFU
-  function past tanh, for one) retired with undefined fields in the RTL and aborted SimX; both now raise mcause 2. Cases:
-  `trap-illegal`, `trap-illegal-tfu`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.
+- **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding its extension does not define (a
+  TFU function past tanh, a misaligned `vx_flw.q` register) ran in the RTL and aborted SimX; both now raise mcause 2. Cases:
+  `trap-illegal{,-tfu,-ext}`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.
 - **Quartus divide and square root round correctly, in step with their tags.** The cores were faithful (1 ULP) and the RTL
   padded 15 / 10 cycles for cores of 14 / 9 (Arria 10) and 20 / 13 (Stratix 10); now correctly rounded, 19 / 14 and 27 / 20,
   set once in `VX_CFG_*_ACL_LATENCY`, which the RTL reads and `altera_ip_gen.sh` checks each generated core against.

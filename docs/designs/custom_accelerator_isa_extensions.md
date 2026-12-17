@@ -255,10 +255,10 @@ signed 12-bit byte offset. Word *k* at `rs1 + imm + 4k` moves to or from
 register `fd + k` (`fs2 + k`), with the same address windows, exceptions and
 lane mask as the scalar `flw`/`fsw` sequence, and no atomicity across the
 words. The register must be a multiple of 2 (`.d`) or 4 (`.q`) and `imm` a
-multiple of 8 or 16. An encoding that breaks either rule is reserved and its
-result undefined; the assembler rejects it. They exist when the core is built
-with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires F; the device reports them in
-`VX_ISA_EXT_LDST_WIDE`.
+multiple of 8 or 16. An encoding that breaks either rule is reserved and raises
+an illegal-instruction exception; the assembler rejects it. They exist when the
+core is built with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires F; the device
+reports them in `VX_ISA_EXT_LDST_WIDE`.
 
 - **Loads.** A wide load is one LSU instruction, as NVIDIA's `LDS.64`/`LDS.128`
   and AMD's `DS_READ_B64`/`DS_READ_B128` are, on the 32-bit and the 64-bit
@@ -317,7 +317,7 @@ lane), so every core with the extension has
 | 5 | warp-group C, row-major, one 8-register chunk | 2 | 4 columns, `4·tcN` B apart | 8 |
 
 with the symmetric sparse B only in the symmetric layouts (NT=4 and NT=16);
-every other shape is reserved (SimX stops on it). In the RTL,
+every other shape is reserved and raises an illegal-instruction exception. In the RTL,
 [`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv) holds the fragment geometry
 (`MTX_*`), the bank-conflict-free register permutations (`mtx_ra/rb/rc_off`)
 and the shapes' closed-form uop order (`mtx_ldm_uop`); the tensor core takes
