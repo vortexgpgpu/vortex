@@ -78,7 +78,7 @@ the rest are set by `MEM`.
 
 | name | threads | warps | issue width | other |
 |---|---|---|---|---|
-| `e<NT>` | NT (4, 8, 16, 32) | 4 | 1 | `TCU_BASE`, FP8, wide loads, `-DPERF_ENABLE` |
+| `e<NT>` | NT (4, 8, 16, 32) | 4 | 1 | `TCU_BASE`, FP8, wide loads, `-DPERF_ENABLE`; in `sparse-2to4` also `-DVX_CFG_DISPATCH_TCU_QUEUE_SIZE=6` |
 | `p<NT>i<IW>w<NW>` | NT | NW | IW | `TCU_BASE`, `PP_HW`, FP8, wide loads, 64 KB local memory (`l17` suffix: 128 KB) |
 | `r64` | 32 | 64 | 4 | `TCU_BASE`, `PP_HW`, 4 DXA cores, 64 KB local memory |
 | `r64f` | 32 | 64 | 4 | `r64` + `-DVX_CFG_TCU_FEDP2K` (2K-wide dot product) |
@@ -115,9 +115,18 @@ does not change the code or cycles of the three tensor-core kernels.
 
 Use branch `perf/wgmma` of `https://github.com/vortexgpgpu/vortex`, at or
 after the commit that adds this file. The expected cycles are those of the
-simulator and kernels of commit d42c4c706; a later commit that changes SimX or
-these kernels can move them, and `run.sh --sweep` reports exactly which cells
-moved. `run.sh` prints the commit it ran.
+simulator and kernels of commit d42c4c706, except `sparse-2to4`; a later commit
+that changes SimX or these kernels can move them, and `run.sh --sweep` reports
+exactly which cells moved. `run.sh` prints the commit it ran.
+
+`sparse-2to4` runs the dense and the sparse kernel with one setting, a 6-entry
+TCU dispatch queue (`-DVX_CFG_DISPATCH_TCU_QUEUE_SIZE=6`, added by `run.sh`; the
+default is 4), and its cycles are those of the three symmetric 2:4 sparse WMMA
+changes listed in `CHANGELOG.md`: at 4 and 16 threads the two half-lane
+micro-ops of an accumulator issue half a macro apart, the accumulator registers
+avoid the banks of A and B, and the TCU queue has its own depth. Only symmetric
+sparse cells and, through the queue depth, the rest of `sparse-2to4` moved; the
+other sweeps keep their cycles.
 
 Toolchain: the expected cycles were measured with the prebuilt toolchain
 **v3.0.1** (its LLVM is `vortexgpgpu/llvm` 4c836512a); see "Toolchain" below.

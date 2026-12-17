@@ -103,6 +103,14 @@ sweep_hw() {
   fi
 }
 
+# Hardware a whole sweep adds to its cells: sparse-2to4 runs the dense and the
+# sparse kernel with a 6-entry TCU dispatch queue.
+sweep_extra() {
+  case $1 in
+    sparse-2to4) echo " -DVX_CFG_DISPATCH_TCU_QUEUE_SIZE=6" ;;
+  esac
+}
+
 # One build directory: configure it, then run its cases (CSV lines) in order.
 run_group() {
   local group=$1 cases=$2 bdir=$3 out=$4
@@ -113,6 +121,7 @@ run_group() {
   fi
   while IFS=, read -r sweep cfg app type opts M N K exp; do
     hw=$(sweep_hw "$cfg") || { echo "unknown configuration: $cfg"; return 1; }
+    hw="$hw$(sweep_extra "$sweep")"
     if [ "$app" = sgemmx_nosmem ]; then
       cfgs=$(simt_hw "$hw"); args="-M$M -N$N -K$K"
     else

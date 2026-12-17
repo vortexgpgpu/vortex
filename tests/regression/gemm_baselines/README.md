@@ -79,7 +79,10 @@ fragment loads are the faster form at r64.
 Measured on commit d42c4c706 with toolchain v3.0.1, the hardware strings
 above, the kernel options of `run.sh` and `--perf=7`: SimX cycles of the whole
 launch; FLOP = 2 x M x N x K (also for the sparse kernel); every row passed its
-host check. SimX is deterministic, so the same commit and flags give the same
+host check. The `sgemm_tcu_x_sp` rows of the small configuration (16 threads:
+the symmetric 2:4 layout) were measured again after the symmetric sparse WMMA
+changes (issue order, accumulator banks; see `CHANGELOG.md`); the other rows
+did not move. SimX is deterministic, so the same commit and flags give the same
 cycles.
 
 | configuration | kernel | type | M x N x K | cycles | instructions | FLOP/cycle |
@@ -90,7 +93,7 @@ cycles.
 | r64 | `sgemm_tcu_wg_pp` | fp16 | 512 x 512 x 512 | 284,951 | 265,578 | 942.0 |
 | small | `sgemmx_nosmem` | fp32 | 128 x 128 x 256 | 600,036 | 435,088 | 14.0 |
 | small | `sgemm_tcu_x` | fp16 | 128 x 128 x 256 | 120,699 | 84,496 | 69.5 |
-| small | `sgemm_tcu_x_sp` | fp16 | 128 x 128 x 256 | 179,721 | 89,232 | 46.7 |
+| small | `sgemm_tcu_x_sp` | fp16 | 128 x 128 x 256 | 142,715 | 89,232 | 58.8 |
 | small | `sgemm_tcu_wg_pp` | fp16 | 128 x 128 x 256 | 64,887 | 20,325 | 129.3 |
 
 At 16 threads (small) the 2:4 sparse WMMA kernel is slower than the dense one;
@@ -106,9 +109,9 @@ only at small, which enables it), all passing their host checks:
 | small | `sgemm_tcu_x` | bf16 | 120,699 | 69.5 |
 | small | `sgemm_tcu_x` | tf32 | 213,274 | 39.3 |
 | small | `sgemm_tcu_x` | fp8 | 64,181 | 130.7 |
-| small | `sgemm_tcu_x_sp` | bf16 | 179,721 | 46.7 |
-| small | `sgemm_tcu_x_sp` | tf32 | 339,664 | 24.7 |
-| small | `sgemm_tcu_x_sp` | fp8 | 93,245 | 90.0 |
+| small | `sgemm_tcu_x_sp` | bf16 | 142,715 | 58.8 |
+| small | `sgemm_tcu_x_sp` | tf32 | 266,368 | 31.5 |
+| small | `sgemm_tcu_x_sp` | fp8 | 77,146 | 108.7 |
 
 ## Evaluation sweeps
 
@@ -120,7 +123,9 @@ with the CSV. `DRY_RUN=1` prints every command instead. `MEM=l2share` or
 `MEM=h1sm` adds a memory configuration to every cell and compares with
 `expected_cycles_l2share.csv` or `expected_cycles_h1sm.csv`; see
 [CONFIGS.md](CONFIGS.md). The cycles are those of the simulator and kernels of
-commit d42c4c706 with toolchain v3.0.1.
+commit d42c4c706 with toolchain v3.0.1, except the `sparse-2to4` cells, which
+are those of the symmetric sparse WMMA changes in `CHANGELOG.md` with a 6-entry
+TCU dispatch queue (see below).
 
 ```bash
 JOBS=8 TOOLDIR=$HOME/tools tests/regression/gemm_baselines/run.sh --sweep issue-width
@@ -159,9 +164,18 @@ threads, 4 at 16 and 32 (one 128-byte stage row = 64 16-bit elements of K).
 | `threads-per-warp` | `e4` `e8` `e16` `e32` | `sgemmx_nosmem`: fp32; `sgemm_tcu_x`: tf32 bf16 fp8 | | 128 x 128 x 128, 256, 512, 1024 | 64 |
 | `issue-width` | `p<NT>i<IW>w<4 IW>`, NT 4 8 16 32, IW 1 2 4 8 | `sgemm_tcu_wg_pp`: bf16 | `PP(32)`; K 128 with `-DSTAGES=2` | 128 x 128 x 128, 256, 512, 1024 | 64 |
 | `wgmma-mode` | `p8i4w16` `p16i4w16` `p32i4w16` | `sgemm_tcu_wg_pp`: fp16 | NRC 8 16 32: `PP(NRC)` (SS, async); `+ -DPP_SYNC=1` (SS, sync); same with `-DSWZ=0` (SS, sync, no swizzle); `-DSWZ=0 ... -DPP_SYNC=1 -DPP_RS=1` (RS, sync; NRC 8 16) | 256 x 256 x 1024 | 33 |
-| `sparse-2to4` | `e4` `e8` `e16` `e32` | `sgemm_tcu_x`, `sgemm_tcu_x_sp`: tf32 bf16 fp8 | | 128 x 128 x 128, 256, 512, 1024 | 96 |
+| `sparse-2to4` | `e4` `e8` `e16` `e32`, each with `-DVX_CFG_DISPATCH_TCU_QUEUE_SIZE=6` | `sgemm_tcu_x`, `sgemm_tcu_x_sp`: tf32 bf16 fp8 | | 128 x 128 x 128, 256, 512, 1024 | 96 |
 | `roofline` | `r64`; `r64f` | `sgemmx_nosmem`: fp32; `sgemm_tcu_x`, `sgemm_tcu_x_sp`, `sgemm_tcu_wg_pp` (async; `-DPP_SYNC=1`): fp16; on `r64f`: `sgemm_tcu_wg_pp` (async) | as `run.sh r64` | 512 x 512 x 512 | 6 |
 
+- `sparse-2to4` runs both kernels with a 6-entry TCU dispatch queue
+  (`run.sh` adds `-DVX_CFG_DISPATCH_TCU_QUEUE_SIZE=6` to every cell of the
+  sweep; the default depth is 4). Three changes to symmetric 2:4 sparse WMMA
+  (4 and 16 threads) set these cells: the two half-lane micro-ops of an
+  accumulator issue half a macro apart, the accumulator registers avoid the
+  banks of A and B, and the TCU queue depth is its own knob. Of the expected
+  cycles, only the symmetric sparse cells (this sweep's 4- and 16-thread
+  `sgemm_tcu_x_sp` cells and the small configuration's `sgemm_tcu_x_sp` rows)
+  and, through the queue depth, the rest of this sweep moved.
 - `issue-width` uses 4 x IW warps: a `sgemm_tcu_wg_pp` CTA is three
   warpgroups of IW warps, and 3 x IW warps give the same cycles. K = 128 needs
   `STAGES=2` because K must be a multiple of STAGES x 64.
