@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" role="img" aria-label="DXA transfer contexts in one worker. The staged transfer takes an idle context when the start rule allows it. The context table holds an active bit and the transfer's metadata. The address generator issues the lines of one context at a time into the shared read slots, and each slot records its line's context. Returning lines drain through the two line registers and the fill buffer into local memory. Each context counts its lines in flight, and the write that empties a context carries its completion to the barrier.">
+  <title>DXA transfer contexts in one worker. The staged transfer takes an idle context when the start rule allows it. The context table holds an active bit and the transfer's metadata. The address generator issues the lines of one context at a time into the shared read slots, and each slot records its line's context. Returning lines drain through the two line registers and the fill buffer into local memory. Each context counts its lines in flight, and the write that empties a context carries its completion to the barrier.</title>
+  <defs><marker id="dxactx_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker><marker id="dxactx_g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f7a4d"/></marker></defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; fill: #1b2733; font-size: 11.5px; }
+    .dh { font-size: 13px; font-weight: bold; }
+    .dm { fill: #5a6772; font-size: 11px; }
+    .ds { font-size: 10.5px; }
+    .db { fill: #fbfcfd; stroke: #5a7184; stroke-width: 1.2; }
+    .dgood { fill: #e3f3ea; stroke: #1f7a4d; stroke-width: 1.2; }
+    .didle { fill: #f3f5f8; stroke: #c9d1d9; stroke-width: 1.2; }
+    .ln { stroke: #1b2733; stroke-width: 1.3; fill: none; }
+    .lg { stroke: #1f7a4d; stroke-width: 1.5; fill: none; }
+    .dash { stroke-dasharray: 4 3; }
+    text.g-t { fill: #1f7a4d; }
+  </style>
+  <rect width="760" height="330" fill="#ffffff"/>
+  <text x="380" y="20" class="dh" text-anchor="middle">One DXA worker with VX_CFG_DXA_CONTEXTS = 2</text>
+
+  <!-- staged request and start rule -->
+  <rect x="16" y="50" width="104" height="40" class="db"/>
+  <text x="68" y="67" text-anchor="middle">staged transfer</text>
+  <text x="68" y="82" text-anchor="middle" class="dm">(setup done)</text>
+  <circle cx="30" cy="40" r="9" class="dgood"/><text x="30" y="44" text-anchor="middle" class="ds">1</text>
+  <rect x="16" y="110" width="210" height="88" class="didle"/>
+  <text x="24" y="126" class="ds" font-weight="bold">Start rule</text>
+  <text x="24" y="142" class="ds">· on an idle worker, any transfer; or</text>
+  <text x="24" y="157" class="ds">· beside running ones, if the generator</text>
+  <text x="24" y="172" class="ds">  has issued the newest one's lines and the</text>
+  <text x="24" y="187" class="ds">  staged and running are row-major unicast</text>
+  <line x1="120" y1="70" x2="156" y2="70" class="ln" marker-end="url(#dxactx_a)"/>
+
+  <!-- context table -->
+  <circle cx="170" cy="40" r="9" class="dgood"/><text x="170" y="44" text-anchor="middle" class="ds">2</text>
+  <text x="184" y="44" class="dm">context table</text>
+  <rect x="160" y="50" width="130" height="26" class="dgood"/>
+  <text x="166" y="67" class="ds">ctx 0 · active · meta</text>
+  <rect x="160" y="78" width="130" height="26" class="db"/>
+  <text x="166" y="95" class="ds">ctx 1 · idle (lowest first)</text>
+  <text x="292" y="120" class="dm" text-anchor="end">meta: core, uuid, barrier,</text>
+  <text x="292" y="134" class="dm" text-anchor="end">notify, fill value</text>
+  <line x1="290" y1="63" x2="326" y2="63" class="ln" marker-end="url(#dxactx_a)"/>
+
+  <!-- address generator -->
+  <circle cx="340" cy="40" r="9" class="dgood"/><text x="340" y="44" text-anchor="middle" class="ds">3</text>
+  <rect x="330" y="50" width="96" height="40" class="db"/>
+  <text x="378" y="67" text-anchor="middle">address gen</text>
+  <text x="378" y="82" text-anchor="middle" class="dm">serves agu_ctx</text>
+  <line x1="426" y1="70" x2="462" y2="70" class="ln" marker-end="url(#dxactx_a)"/>
+
+  <!-- slot table -->
+  <circle cx="476" cy="40" r="9" class="dgood"/><text x="476" y="44" text-anchor="middle" class="ds">4</text>
+  <text x="490" y="44" class="dm">read slots (MAX_INFLIGHT)</text>
+  <rect x="466" y="50" width="144" height="20" class="db"/><text x="472" y="64" class="ds">slot 0 · line · ctx 0</text>
+  <rect x="466" y="72" width="144" height="20" class="db"/><text x="472" y="86" class="ds">slot 1 · line · ctx 1</text>
+  <rect x="466" y="94" width="144" height="20" class="didle"/><text x="472" y="108" class="ds">slot 2 · free</text>
+  <line x1="610" y1="70" x2="650" y2="70" class="ln" marker-end="url(#dxactx_a)"/>
+  <rect x="652" y="50" width="92" height="40" class="didle"/>
+  <text x="698" y="67" text-anchor="middle">global</text>
+  <text x="698" y="82" text-anchor="middle">memory</text>
+  <path d="M698,90 L698,150 L620,150" class="ln" marker-end="url(#dxactx_a)"/>
+  <text x="700" y="122" class="dm">lines return</text>
+  <text x="700" y="136" class="dm">in any order</text>
+
+  <!-- drain -->
+  <circle cx="476" cy="140" r="9" class="dgood"/><text x="476" y="144" text-anchor="middle" class="ds">5</text>
+  <rect x="490" y="132" width="128" height="40" class="db"/>
+  <text x="554" y="149" text-anchor="middle">two line registers</text>
+  <text x="554" y="164" text-anchor="middle" class="dm">drain in arrival order</text>
+  <line x1="490" y1="152" x2="436" y2="152" class="ln" marker-end="url(#dxactx_a)"/>
+  <rect x="330" y="132" width="104" height="40" class="db"/>
+  <text x="382" y="149" text-anchor="middle">fill buffer</text>
+  <text x="382" y="164" text-anchor="middle" class="dm">bank-row writes</text>
+  <line x1="382" y1="172" x2="382" y2="214" class="ln" marker-end="url(#dxactx_a)"/>
+  <rect x="330" y="216" width="104" height="30" class="didle"/>
+  <text x="382" y="235" text-anchor="middle">local memory</text>
+
+  <!-- per-context counts and completion -->
+  <circle cx="476" cy="200" r="9" class="dgood"/><text x="476" y="204" text-anchor="middle" class="ds">6</text>
+  <rect x="490" y="190" width="200" height="56" class="dgood"/>
+  <text x="498" y="206" class="ds">per context: lines in flight,</text>
+  <text x="498" y="221" class="ds">all issued, last = issued and one left</text>
+  <text x="498" y="236" class="ds">+1 on a read, −1 on its write</text>
+  <path d="M490,236 L436,236" class="lg" marker-end="url(#dxactx_g)"/>
+  <text x="440" y="262" class="ds g-t">the write that empties a context</text>
+  <text x="440" y="276" class="ds g-t">carries its completion</text>
+  <path d="M330,231 L250,231" class="lg" marker-end="url(#dxactx_g)"/>
+  <circle cx="220" cy="226" r="9" class="dgood"/><text x="220" y="230" text-anchor="middle" class="ds">7</text>
+  <rect x="120" y="216" width="128" height="30" class="dgood"/>
+  <text x="184" y="235" text-anchor="middle">barrier notify</text>
+  <path d="M184,246 L184,290 L225,290" class="ln dash"/>
+  <text x="230" y="294" class="dm">context released: idle for the next staged transfer</text>
+  <text x="16" y="318" class="dm">Multicast, K-major and the scatter layouts run alone; reads, generator and write port are shared by all contexts.</text>
+</svg>

@@ -19,6 +19,11 @@
 // completes. Setup latency overlaps with drain, eliminating the
 // pipeline bubble for streamed transfers.
 //
+// A worker holds up to CTXS transfers, one per context. The address generator
+// serves the newest (agu_ctx); a staged transfer starts beside running ones
+// once the generator is idle, if it and they are row-major unicast. Any other
+// transfer runs alone, so the multicast and scatter state stays single.
+//
 // Rank-dependent setup latency (cycles from launch_accept to staged):
 //   rank 1-2: 4, rank 3: 6, rank 4: 8, rank 5: 10.
 // DSP operands are registered for timing closure; this overlaps drain
@@ -26,7 +31,10 @@
 
 `include "VX_define.vh"
 
-module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
+module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
+    parameter CTXS   = 1,
+    localparam CTX_W = `LOG2UP(CTXS)
+) (
     input  wire                        clk,
     input  wire                        reset,
 
@@ -36,8 +44,12 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     input  wire dxa_req_data_t         req_data,
     input  wire dxa_desc_t             desc_data,
 
-    // Transfer done (from smem_wr).
+    // Transfer done (from smem_wr), and the context it completes.
     input  wire                        transfer_done,
+    input  wire [CTX_W-1:0]            done_ctx,
+
+    // The address generator has lines left to issue.
+    input  wire                        agu_busy,
 
     // State outputs.
     output wire                        transfer_active,
@@ -46,12 +58,13 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     // Precomputed parameters (stable during ACTIVE).
     output wire dxa_setup_params_t     setup_params,
 
-    // Latched metadata (stable during ACTIVE).
-    output wire [NC_WIDTH-1:0]         active_core_id,
-    output wire [UUID_WIDTH-1:0]       active_uuid,
+    // Transfer contexts: the one the address generator serves, the ones with
+    // a transfer, and each one's metadata.
+    output wire [CTX_W-1:0]            agu_ctx,
+    output wire [CTXS-1:0]             ctx_active,
+    output dxa_ctx_meta_t [CTXS-1:0]   ctx_meta,
+
     output wire [NW_WIDTH-1:0]         active_wid,
-    output wire [BAR_ADDR_W-1:0]       active_bar_addr,
-    output wire                        active_notify_smem_done,
 
     // Multicast (always available; active when cta_mask has >1 bit set).
     output wire                        active_is_multicast,
@@ -61,14 +74,14 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     localparam MUL_LATENCY = 2;
 
     // ════════════════════════════════════════════════════════════════════
-    // Transfer state: TS_IDLE / TS_ACTIVE.
-    // (TS_SETUP is gone — setup is tracked separately by setup_state_r.)
+    // Transfer contexts.
     // ════════════════════════════════════════════════════════════════════
-    localparam TS_IDLE   = 1'b0;
-    localparam TS_ACTIVE = 1'b1;
+    reg [CTXS-1:0]            ctx_active_r;
+    dxa_ctx_meta_t [CTXS-1:0] ctx_meta_r;
 
-    reg state_r;
-    assign transfer_active = (state_r == TS_ACTIVE);
+    assign transfer_active = (| ctx_active_r);
+    assign ctx_active      = ctx_active_r;
+    assign ctx_meta        = ctx_meta_r;
 
     // ════════════════════════════════════════════════════════════════════
     // Setup engine state: SS_IDLE / SS_RUNNING / SS_STAGED.
@@ -187,11 +200,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     // Active result registers (used live by downstream).
     // ════════════════════════════════════════════════════════════════════
 
-    reg [NC_WIDTH-1:0]                     r_core_id;
-    reg [UUID_WIDTH-1:0]                   r_uuid;
     reg [NW_WIDTH-1:0]                     r_wid;
-    reg [BAR_ADDR_W-1:0]                   r_bar_addr;
-    reg                                    r_notify_smem_done;
     reg                                    r_is_multicast;
     reg [`VX_CFG_NUM_WARPS-1:0]            r_cta_mask;
     reg [31:0]                             r_smem_stride;
@@ -201,7 +210,6 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     r_delta;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     r_dim_tiles;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     r_oob_limit;
-    reg [31:0]                             r_cfill;
     reg                                    r_dest_kmajor;
     reg [15:0]                             r_per_lane_stride_bytes;
     reg [3:0]                              r_elem_bytes;
@@ -240,11 +248,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     reg [3:0]                              s_lg_nsteps;
     reg [3:0]                              s_lg_bkK;
 
-    assign active_core_id          = r_core_id;
-    assign active_uuid             = r_uuid;
     assign active_wid              = r_wid;
-    assign active_bar_addr         = r_bar_addr;
-    assign active_notify_smem_done = r_notify_smem_done;
     assign active_is_multicast     = r_is_multicast;
     assign active_cta_mask         = r_cta_mask;
     assign active_smem_stride      = r_smem_stride;
@@ -368,12 +372,65 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
 
     // ════════════════════════════════════════════════════════════════════
     // Promote: copy staged → active and pulse pipeline_start.
-    // Fires when a staged result exists AND the active slot is free
-    // (either idle, or completing this cycle via transfer_done).
+    // Fires when a staged result exists AND a context can take it: one that
+    // is idle, or completing this cycle via transfer_done.
     // ════════════════════════════════════════════════════════════════════
 
-    wire promote_now = (setup_state_r == SS_STAGED)
-                    && (state_r == TS_IDLE || transfer_done);
+    wire             can_start;
+    wire [CTX_W-1:0] new_ctx;
+
+    if (CTXS == 1) begin : g_ctx1
+        assign can_start = ~ctx_active_r[0] || transfer_done;
+        assign new_ctx   = '0;
+        assign agu_ctx   = '0;
+        `UNUSED_VAR (done_ctx)
+        `UNUSED_VAR (agu_busy)
+    end else begin : g_ctxn
+        // transfer_done arrives late and only gates: an idle context is taken
+        // before the completing one, so the choice starts at registers.
+        wire [CTX_W-1:0] idle_ctx;
+        wire             any_idle;
+        VX_priority_encoder #(
+            .N (CTXS)
+        ) idle_enc (
+            .data_in   (~ctx_active_r),
+            `UNUSED_PIN (onehot_out),
+            .index_out (idle_ctx),
+            .valid_out (any_idle)
+        );
+        assign new_ctx = any_idle ? idle_ctx : done_ctx;
+
+        wire none_active = (ctx_active_r == '0);
+        wire one_active  = ((ctx_active_r & (ctx_active_r - CTXS'(1))) == '0);
+
+        // r_* describe the newest transfer; every older one still active was
+        // row-major unicast when the newest started.
+        wire r_plain = (r_dest_mode == DXA_DEST_ROWMAJOR) && ~r_is_multicast;
+        wire s_plain = (s_dest_mode == DXA_DEST_ROWMAJOR) && ~s_is_multicast;
+        // A staged transfer waits only for running ones, whose lines
+        // already hold their read slots and drain without it.
+        wire can_overlap = ~agu_busy && r_plain && s_plain;
+
+        assign can_start = none_active || (can_overlap && any_idle)
+                        || (transfer_done && (one_active || can_overlap));
+
+        reg [CTX_W-1:0] agu_ctx_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                agu_ctx_r <= '0;
+            end else if (promote_now) begin
+                agu_ctx_r <= new_ctx;
+            end
+        end
+        assign agu_ctx = agu_ctx_r;
+
+        `RUNTIME_ASSERT(~transfer_done || ctx_active_r[done_ctx],
+            ("%t: completion of an idle transfer context; ctx=%0d", $time, done_ctx))
+        `RUNTIME_ASSERT(~(promote_now && pipeline_start),
+            ("%t: transfer promoted before the address generator took the previous one", $time))
+    end
+
+    wire promote_now = (setup_state_r == SS_STAGED) && can_start;
 
     reg pipeline_start_r;
     assign pipeline_start = pipeline_start_r;
@@ -388,15 +445,17 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     // ════════════════════════════════════════════════════════════════════
     always @(posedge clk) begin
         if (reset) begin
-            state_r            <= TS_IDLE;
+            ctx_active_r       <= '0;
             setup_state_r      <= SS_IDLE;
             ctr_r              <= '0;
             pipeline_start_r   <= 1'b0;
-            r_core_id          <= '0;
-            r_uuid             <= '0;
+            for (int c = 0; c < CTXS; ++c) begin
+                ctx_meta_r[c].core_id  <= '0;
+                ctx_meta_r[c].uuid     <= '0;
+                ctx_meta_r[c].bar_addr <= '0;
+                ctx_meta_r[c].notify   <= 1'b0;
+            end
             r_wid              <= '0;
-            r_bar_addr         <= '0;
-            r_notify_smem_done <= 1'b0;
             // dest_kmajor / elem_bytes / per_lane_stride feed mux selectors
             // in addr_gen / smem_wr. Reset them so X doesn't propagate via
             // ag_dest_kmajor before the first transfer is staged.
@@ -421,13 +480,18 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
             pipeline_start_r <= 1'b0;
 
             // ── Transfer state ───────────────────────────────────────────
+            if (transfer_done) begin
+                ctx_active_r[done_ctx] <= 1'b0;
+            end
             if (promote_now) begin
                 // Move staged → active and fire pipeline_start.
-                r_core_id           <= s_core_id;
-                r_uuid              <= s_uuid;
+                ctx_active_r[new_ctx]        <= 1'b1;
+                ctx_meta_r[new_ctx].core_id  <= s_core_id;
+                ctx_meta_r[new_ctx].uuid     <= s_uuid;
+                ctx_meta_r[new_ctx].bar_addr <= s_bar_addr;
+                ctx_meta_r[new_ctx].notify   <= s_notify_smem_done;
+                ctx_meta_r[new_ctx].cfill    <= s_cfill;
                 r_wid               <= s_wid;
-                r_bar_addr          <= s_bar_addr;
-                r_notify_smem_done  <= s_notify_smem_done;
                 r_is_multicast      <= s_is_multicast;
                 r_cta_mask          <= s_cta_mask;
                 r_smem_stride       <= s_smem_stride;
@@ -437,7 +501,6 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
                 r_delta             <= s_delta;
                 r_dim_tiles         <= s_dim_tiles;
                 r_oob_limit         <= s_oob_limit;
-                r_cfill             <= s_cfill;
                 r_dest_kmajor       <= s_dest_kmajor;
                 r_per_lane_stride_bytes <= s_per_lane_stride_bytes;
                 r_elem_bytes        <= s_elem_bytes;
@@ -446,12 +509,8 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
                 r_lg_tcN            <= s_lg_tcN;
                 r_lg_nsteps         <= s_lg_nsteps;
                 r_lg_bkK            <= s_lg_bkK;
-                state_r             <= TS_ACTIVE;
                 pipeline_start_r    <= 1'b1;
                 setup_state_r       <= SS_IDLE;
-            end else if (state_r == TS_ACTIVE && transfer_done) begin
-                // Active drain complete, no staged result waiting.
-                state_r <= TS_IDLE;
             end
 
             // ── Setup engine ─────────────────────────────────────────────
@@ -579,7 +638,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     assign setup_params.delta              = r_delta;
     assign setup_params.dim_tiles          = r_dim_tiles;
     assign setup_params.oob_limit          = r_oob_limit;
-    assign setup_params.cfill              = r_cfill;
+    assign setup_params.cfill              = ctx_meta_r[agu_ctx].cfill;
     assign setup_params.dest_kmajor        = r_dest_kmajor;
     assign setup_params.per_lane_stride_bytes = r_per_lane_stride_bytes;
     assign setup_params.elem_bytes         = r_elem_bytes;

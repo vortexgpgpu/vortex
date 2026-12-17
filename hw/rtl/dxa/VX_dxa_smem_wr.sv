@@ -15,10 +15,13 @@
 //
 // Receives CLs directly from gmem_req on the `sw_*` channel, no rsp_buf
 // in the middle. The pend slot is filled asynchronously by whatever rsp
-// (real or OOB-synthetic) gmem_req presents. The CL marked `last` is
-// special — it must drain LAST because its bus packet carries
-// notify_smem_done; we hold it in `defer_*_r` until all other CLs have
-// released, then promote it to pend.
+// (real or OOB-synthetic) gmem_req presents. A transfer's final bus packet
+// carries notify_smem_done, so it must follow every other line of it:
+//   CTXS = 1: the CL marked `last` is held in `defer_*_r` until all other CLs
+//             have released, then promoted to the fill buffer.
+//   CTXS > 1: lines drain in arrival order, and the line that leaves its
+//             context empty (ctx_last) completes the transfer. `defer_*_r` is
+//             then a second line slot behind pend.
 //
 // Drain: pend → barrel-shift → fb_data_r → SMEM_WORD beats.
 // 1 SMEM-word/cycle steady state.
@@ -31,6 +34,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter SMEM_WORD_SIZE  = DXA_LMEM_WORD_SIZE,
     parameter SMEM_ADDR_WIDTH = DXA_LMEM_ADDR_W,
     parameter GMEM_DATAW      = CL_SIZE * 8,
+    parameter CTXS            = 1,
+    localparam CTX_W          = `LOG2UP(CTXS),
     localparam CL_OFF_BITS    = `CLOG2(CL_SIZE),
     localparam TAG_W          = `CLOG2(MAX_OUTSTANDING),
     localparam SEQ_W          = `CLOG2(MAX_OUTSTANDING + 1)
@@ -40,14 +45,11 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     input  wire                        transfer_active,
     input  wire                        transfer_start,
 
-    // cfill (stable during transfer).
+    // cfill of the CL on the sw channel.
     input  wire [31:0]                 cfill,
 
-    // Metadata for SMEM bus tag + completion attr.
-    input  wire [NC_WIDTH-1:0]         active_core_id,
-    input  wire [UUID_WIDTH-1:0]       active_uuid,
-    input  wire [BAR_ADDR_W-1:0]       active_bar_addr,
-    input  wire                        active_notify_smem_done,
+    // Per-context metadata for SMEM bus tag + completion attr.
+    input  dxa_ctx_meta_t [CTXS-1:0]   ctx_meta,
 
     // Direct drain channel (from gmem_req).
     input  wire                        sw_valid,
@@ -62,16 +64,20 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     input  wire [15:0]                 sw_k_row,    // tiled scatter
     input  wire [15:0]                 sw_n_base,   // tiled scatter
     input  wire [SEQ_W-1:0]            sw_outstanding,
+    input  wire [CTX_W-1:0]            sw_ctx,      // transfer context of the CL
+    input  wire [CTXS-1:0]             ctx_last,    // every line issued, one left in flight
 
     // Resource release to gmem_req (per-tag, OOO).
     output wire                        release_en,
     output wire [TAG_W-1:0]            release_tag,
+    output wire [CTX_W-1:0]            release_ctx,
 
     // SMEM bus interface (writes only).
     VX_mem_bus_if.master               smem_bus_if,
 
     // Completion.
     output wire                        transfer_done,
+    output wire [CTX_W-1:0]            done_ctx,
     output wire [31:0]                 wr_done_count,
     output wire                        smem_req_fire,
 
@@ -213,7 +219,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [TAG_W-1:0]           pend_tag_r;
     reg [DXA_SMEM_ADDR_W-1:0] pend_smem_byte_addr_r;
     reg [CL_OFF_BITS:0]       pend_valid_length_r;
-    reg                       pend_last_r;
     // Tiled scatter: the CL's raw (k, n) captured from the sw channel, its n
     // phase within an n-block, and the element-0 destination computed by the
     // shared permute one cycle after capture (pend_calc_r marks it pending;
@@ -230,8 +235,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [COARSE_W-1:0]        pend_coarse_r;
 
     // ════════════════════════════════════════════════════════════════════
-    // Deferred-last slot — holds the CL marked `last` while other CLs
-    // drain ahead of it. Promoted to pend when only this CL remains.
+    // Second line slot. CTXS = 1: holds the CL marked `last` while other CLs
+    // drain ahead of it. CTXS > 1: takes a CL while pend is occupied.
     // ════════════════════════════════════════════════════════════════════
     reg                       defer_valid_r;
     reg [TAG_W-1:0]           defer_tag_r;
@@ -250,7 +255,9 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
     reg                        fb_active_r;
     reg [TAG_W-1:0]            fb_tag_r;
-    reg                        fb_last_r;
+    wire                       fb_last;  // its drain completes the transfer
+    wire [CTX_W-1:0]           fb_ctx;   // its transfer context
+    wire dxa_ctx_meta_t        fb_meta;  // and that context's metadata
     reg [FILL_CAP*8-1:0]       fb_data_r;
     reg [FILL_W-1:0]           fb_level_r;
     reg [SMEM_ADDR_WIDTH-1:0]  fb_word_addr_r;
@@ -340,54 +347,103 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // sw-channel accept + load scheduling
     // ════════════════════════════════════════════════════════════════════
     //
-    // The arriving sw CL takes one of two paths:
-    //   (a) Capture into pend (the 1-deep skid; loaded into fb on the next
-    //       fill-empty boundary). All non-deferred CLs use this path.
-    //   (b) Capture into defer_*_r (it's the `last` CL and we still have
-    //       other CLs outstanding to drain first).
-    //
-    // Promotion from defer_*_r to fb fires when the last drain leaves only the
-    // deferred CL outstanding.
-
-    wire sw_is_last_defer = sw_valid && sw_last && (sw_outstanding > SEQ_W'(1));
-    wire can_defer        = sw_is_last_defer && ~defer_valid_r;
-
-    wire can_capture_pend = ~pend_valid_r;
-
-    // sw_ready conditions:
-    //   - If sw is the last-to-defer: defer is empty → accept.
-    //   - Else: pend can capture → accept.
-    assign sw_ready = sw_is_last_defer ? can_defer : can_capture_pend;
+    // The arriving sw CL is captured into pend or into defer (sw_to_defer), and
+    // a fill-empty boundary loads fb from one of the two. Every CL is captured
+    // first (no combinational sw→fb bypass), so the fb-load source is always a
+    // register; only the shallow coarse shift is on the load path. The extra
+    // cycle is at fill-empty boundaries only.
+    wire sw_to_defer;
+    wire load_pend_to_fb;
+    wire promote_defer;
 
     wire sw_accept     = sw_valid && sw_ready;
-    wire sw_defer_path = sw_accept && sw_is_last_defer;
-    // Every non-deferred CL is captured into pend (no combinational sw→fb bypass),
-    // so the fb-load source is always a register; only the shallow coarse shift is
-    // on the load path. The extra cycle is at fill-empty boundaries only.
-    wire sw_pend_path  = sw_accept && ~sw_is_last_defer;
+    wire sw_defer_path = sw_accept && sw_to_defer;
+    wire sw_pend_path  = sw_accept && ~sw_to_defer;
 
-    // Deferred-CL promotion to fb: fires when fb is emptying and we are
-    // about to be down to 1 outstanding (= just the deferred).
-    // Equivalent: sw_outstanding == 2 && drain_emptying_now, or
-    // sw_outstanding == 1 with fb idle (no other CL in flight).
     // Tiled loads additionally wait for the slot's dest-addr calc pipeline
     // (2 cycles after capture) to complete.
     wire pend_addr_ok  = pend_addr_rdy_r;
     wire defer_addr_ok = defer_addr_rdy_r;
 
-    wire promote_defer = defer_valid_r && defer_addr_ok && fb_will_be_empty && ~pend_valid_r
-                      && ((sw_outstanding == SEQ_W'(1))
-                          || (sw_outstanding == SEQ_W'(2) && drain_emptying_now));
-
-    // pend → fb load (existing pend has data ready, fb emptying).
-    wire load_pend_to_fb = pend_valid_r && pend_addr_ok && fb_will_be_empty;
-
-    // ════════════════════════════════════════════════════════════════════
-    // fb-load source select (pend preferred over a promoted defer) + metadata.
-    // ════════════════════════════════════════════════════════════════════
+    // fb-load source select (pend preferred over a promoted defer).
     wire use_pend_for_fb  = load_pend_to_fb;
     wire use_defer_for_fb = promote_defer && ~use_pend_for_fb;
     wire fb_load_now      = use_pend_for_fb || use_defer_for_fb;
+
+    if (CTXS == 1) begin : g_ctx1
+        // The `last` CL goes to defer while other CLs are outstanding, all
+        // others to pend.
+        assign sw_to_defer = sw_valid && sw_last && (sw_outstanding > SEQ_W'(1));
+        assign sw_ready    = sw_to_defer ? ~defer_valid_r : ~pend_valid_r;
+
+        // Deferred-CL promotion to fb: fires when fb is emptying and we are
+        // about to be down to 1 outstanding (= just the deferred).
+        // Equivalent: sw_outstanding == 2 && drain_emptying_now, or
+        // sw_outstanding == 1 with fb idle (no other CL in flight).
+        assign promote_defer = defer_valid_r && defer_addr_ok && fb_will_be_empty && ~pend_valid_r
+                            && ((sw_outstanding == SEQ_W'(1))
+                                || (sw_outstanding == SEQ_W'(2) && drain_emptying_now));
+        assign load_pend_to_fb = pend_valid_r && pend_addr_ok && fb_will_be_empty;
+
+        reg pend_last_r, fb_last_r;
+        always @(posedge clk) begin
+            if (reset || transfer_start) begin
+                fb_last_r <= 1'b0;
+            end else begin
+                if (sw_pend_path) begin
+                    pend_last_r <= sw_last;
+                end
+                if (fb_load_now) begin
+                    fb_last_r <= use_pend_for_fb ? pend_last_r : 1'b1; // promoted defer is the last
+                end
+            end
+        end
+        assign fb_last = fb_last_r;
+        assign fb_ctx  = '0;
+        assign fb_meta = ctx_meta[0];
+        `UNUSED_VAR (sw_ctx)
+        `UNUSED_VAR (ctx_last)
+    end else begin : g_ctxn
+        // A CL goes to pend when it is free, else to defer. Holding a second
+        // CL keeps the drain fed across a CL that drains in one or two beats.
+        // Both slots full stalls the channel, and either one drains
+        // through fb without waiting for a CL still to come.
+        assign sw_to_defer = pend_valid_r;
+        assign sw_ready    = ~(pend_valid_r && defer_valid_r);
+
+        // The older slot loads first.
+        reg  defer_older_r;
+        wire take_defer = defer_valid_r && (~pend_valid_r || defer_older_r);
+        assign promote_defer   = take_defer && defer_addr_ok && fb_will_be_empty;
+        assign load_pend_to_fb = pend_valid_r && ~take_defer && pend_addr_ok && fb_will_be_empty;
+
+        // The metadata is captured with the line, which keeps the context select
+        // off the SMEM write path; it is stable while the context has lines.
+        reg [CTX_W-1:0] pend_ctx_r, defer_ctx_r, fb_ctx_r;
+        dxa_ctx_meta_t  fb_meta_r;
+        wire [CTX_W-1:0] fb_load_ctx = use_pend_for_fb ? pend_ctx_r : defer_ctx_r;
+        always @(posedge clk) begin
+            if (sw_pend_path) begin
+                pend_ctx_r    <= sw_ctx;
+                defer_older_r <= 1'b1;
+            end
+            if (sw_defer_path) begin
+                defer_ctx_r   <= sw_ctx;
+                defer_older_r <= 1'b0;
+            end
+            if (fb_load_now) begin
+                fb_ctx_r  <= fb_load_ctx;
+                fb_meta_r <= ctx_meta[fb_load_ctx];
+            end
+        end
+        // Stable while a beat stalls: no other line can release meanwhile, and
+        // a newly issued line raises the count before or with the issued flag.
+        assign fb_last = ctx_last[fb_ctx_r];
+        assign fb_ctx  = fb_ctx_r;
+        assign fb_meta = fb_meta_r;
+        `UNUSED_VAR (sw_last)
+        `UNUSED_VAR (sw_outstanding)
+    end
 
     // Apply the coarse whole-word shift the capture stage deferred; with the fine
     // shift already in pend/defer this fully positions the payload.
@@ -397,7 +453,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [DXA_SMEM_ADDR_W-1:0] fb_load_smem_byte_addr  = use_pend_for_fb ? pend_smem_byte_addr_r : defer_smem_byte_addr_r;
     wire [CL_OFF_BITS:0]       fb_load_valid_length    = use_pend_for_fb ? pend_valid_length_r : defer_valid_length_r;
     wire [TAG_W-1:0]           fb_load_tag             = use_pend_for_fb ? pend_tag_r : defer_tag_r;
-    wire                       fb_load_last            = use_pend_for_fb ? pend_last_r : 1'b1; // promoted defer is the last
     wire [DXA_SMEM_ADDR_W-1:0] fb_load_dest_addr       = use_pend_for_fb ? pend_dest_addr_r : defer_dest_addr_r;
     wire [15:0]                fb_load_n_in            = use_pend_for_fb ? pend_n_in_r : defer_n_in_r;
 
@@ -468,8 +523,11 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
     // Sequential update
     // ════════════════════════════════════════════════════════════════════
+    // With several contexts a new transfer starts beside draining lines.
+    wire line_reset = reset || ((CTXS == 1) && transfer_start);
+
     always @(posedge clk) begin
-        if (reset || transfer_start) begin
+        if (line_reset) begin
             pend_valid_r     <= 1'b0;
             defer_valid_r    <= 1'b0;
             pend_calc_r      <= 1'b0;
@@ -488,7 +546,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             fb_n_in_r        <= '0;
             fb_n_wrap_r      <= 1'b0;
             fb_tag_r         <= '0;
-            fb_last_r        <= 1'b0;
         end else begin
             // ── Drain advance (mid-CL beat) ──
             if (drain_fire && ~drain_will_empty) begin
@@ -526,7 +583,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 fb_n_in_r        <= fb_load_n_in;
                 fb_n_wrap_r      <= (fb_load_n_in == tcn_mask_q);
                 fb_tag_r         <= fb_load_tag;
-                fb_last_r        <= fb_load_last;
                 fb_active_r      <= 1'b1;
             end else if (drain_emptying_now) begin
                 fb_data_r   <= '0;
@@ -561,7 +617,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 pend_tag_r            <= sw_tag;
                 pend_smem_byte_addr_r <= sw_smem_byte_addr;
                 pend_valid_length_r   <= sw_valid_length;
-                pend_last_r           <= sw_last;
                 pend_data_r           <= sw_fine_shifted;
                 pend_coarse_r         <= sw_coarse_amt;
                 pend_k_r              <= sw_k_row;
@@ -600,6 +655,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     assign release_en  = drain_complete;
     assign release_tag = fb_tag_r;
+    assign release_ctx = fb_ctx;
 
     // ════════════════════════════════════════════════════════════════════
     // SMEM write output (with optional multicast replay)
@@ -718,7 +774,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign smem_wr_addr    = is_multicast ? replay_addr : base_word_addr;
     assign smem_req_fire   = mc_write_fire;
 
-    wire is_last_drain = fb_last_r && drain_will_empty;
+    wire is_last_drain = fb_last && drain_will_empty;
     assign smem_wr_last_pkt = is_last_drain && (!is_multicast || replay_is_last);
 
     // Completion attr: bar_stride hardcoded to 1.
@@ -727,11 +783,12 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // it on the request side closes a comb cycle through the downstream
     // LMEM arbiter. Attr is sampled by the receiver only when req_valid
     // && req_ready, so qualifying with req_ready here is redundant.
-    wire smem_wr_attr_last = active_notify_smem_done && (
+    `UNUSED_VAR (fb_meta.cfill)
+    wire smem_wr_attr_last = fb_meta.notify && (
         is_multicast ? (mc_write_valid && is_last_drain) : smem_wr_last_pkt);
     wire [BAR_ADDR_W-1:0] smem_wr_attr_bar = is_multicast
-        ? BAR_ADDR_W'(active_bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS))
-        : active_bar_addr;
+        ? BAR_ADDR_W'(fb_meta.bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS))
+        : fb_meta.bar_addr;
 
     // ════════════════════════════════════════════════════════════════════
     // SMEM bus wiring
@@ -742,8 +799,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign smem_bus_if.req_data.data   = fb_word_data;
     assign smem_bus_if.req_data.byteen = fb_word_byteen;
     assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_bar};
-    assign smem_bus_if.req_data.tag.uuid  = active_uuid;   // tag DXA write with its issuing uuid
-    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(active_core_id) << ENGINE_VALUE_W;
+    assign smem_bus_if.req_data.tag.uuid  = fb_meta.uuid;  // tag DXA write with its issuing uuid
+    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W;
     assign smem_bus_if.rsp_ready       = 1'b0;
 
     `UNUSED_VAR (smem_bus_if.rsp_valid)
@@ -764,6 +821,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     assign wr_done_count = wr_count_r;
     assign transfer_done = transfer_active && smem_req_fire && smem_wr_last_pkt;
+    assign done_ctx      = fb_ctx;
 
 `ifdef PERF_ENABLE
     reg [31:0] wrp_total_lmem_writes_r;

@@ -31,6 +31,7 @@ using namespace vortex;
 // response tags index the in-flight slots by masking
 static_assert(VX_CFG_DXA_MAX_INFLIGHT >= 2 && (VX_CFG_DXA_MAX_INFLIGHT & (VX_CFG_DXA_MAX_INFLIGHT - 1)) == 0,
               "DXA_MAX_INFLIGHT must be a power of two of at least 2");
+static_assert(VX_CFG_DXA_CONTEXTS >= 1, "a DXA worker needs at least one transfer context");
 
 namespace {
 
@@ -51,6 +52,9 @@ constexpr uint64_t kGmemLineMask = ~uint64_t(VX_CFG_L2_WORD_SIZE - 1);
 constexpr uint32_t kCoresPerSocket = VX_CFG_SOCKET_SIZE;
 // A delivered line reaches its SMEM write through two pipeline registers.
 constexpr uint32_t kSmemWrLatency = 2;
+// The address generator takes a transfer that starts beside running ones two
+// cycles after its last line of the previous one.
+constexpr uint32_t kAguHandover = 2;
 
 } // namespace
 
@@ -92,6 +96,7 @@ public:
     uint8_t  dest_layout;      // DestLayout (Flat/BlockMajor use tiled_dest_elem)
     uint32_t tile_k_row;       // tiled scatter: K-row (dim1 index) for this span
     uint32_t tile_n_base;      // tiled scatter: N (dim0) index where the span starts
+    uint32_t ctx;              // transfer context the line belongs to
   };
 
   // ── Inflight slot for a GMEM read ──────────────────────────────────
@@ -99,7 +104,8 @@ public:
     bool      allocated = false;
     bool      rsp_arrived = false;
     bool      oob_pending = false;  // OOB line waiting for its turn into smem_wr
-    bool      deferred = false;     // last line parked until the others drain
+    bool deferred = false;          // in the second line register (see capture_line)
+    uint64_t capture_cycle = 0;     // cycle the line entered its line register
     uint64_t  ready_cycle = 0;  // first cycle the line can be written to SMEM
     uint64_t  free_cycle = 0;   // first cycle the slot can carry a new read
     LineWork  work;            // captured at allocation
@@ -109,15 +115,26 @@ public:
   // ── Worker (one per slice) ───────────────────────────────────────────
   enum class WState { IDLE, RUNNING };
 
-  struct Worker {
-    WState                  state = WState::IDLE;
-    uint32_t                worker_id = 0;
+  // One transfer context: the request, and what its lines' writes and its
+  // completion read.
+  struct Xfer {
+    bool active = false;
     DxaReq                  req;
     Descriptor              desc;
     bool                    is_multicast = false;
     std::vector<uint32_t>   cta_indices;
     uint32_t                smem_stride = 0;
     uint64_t                issue_cycle = 0;
+    bool issue_done = false;     // every line issued
+    uint32_t outstanding = 0;    // lines issued and not yet written
+    uint32_t writes_emitted = 0; // count for perf
+  };
+
+  struct Worker {
+    WState state = WState::IDLE; // RUNNING while a transfer is active
+    uint32_t worker_id = 0;
+    std::array<Xfer, VX_CFG_DXA_CONTEXTS> xfers;
+    uint32_t agu_ctx = 0; // the transfer the address generator serves
 
     // setup engine: the next transfer is set up while this one drains
     bool                    staged = false;
@@ -128,6 +145,7 @@ public:
     // multicast replays handled at smem_wr stage).
     std::vector<LineWork>   work_list;
     uint32_t                ag_idx = 0;          // next entry to issue (gmem_req)
+    uint64_t ag_done_cycle = 0;                  // cycle the last entry was issued
 
     // gmem_req → smem_wr inflight bookkeeping.
     std::array<InflightSlot, VX_CFG_DXA_MAX_INFLIGHT> inflight;
@@ -136,8 +154,7 @@ public:
 
     // smem_wr multicast replay state.
     uint32_t                mc_cta_idx = 0;      // 0..cta_indices.size()
-    uint32_t                km_elem_idx = 0;     // 0..km_num_elems (K-major scatter)
-    uint32_t                writes_emitted = 0;  // count for perf
+    uint32_t km_elem_idx = 0;                    // 0..km_num_elems (K-major scatter)
   };
 
   // ── Constructor ──────────────────────────────────────────────────────
@@ -157,7 +174,9 @@ public:
     for (auto& w : workers_) {
       w.state = WState::IDLE;
       w.work_list.clear();
-      w.cta_indices.clear();
+      for (auto &x : w.xfers) {
+        x = Xfer();
+      }
       w.issued_order.clear();
       w.drain_slot = UINT32_MAX;
       for (auto& s : w.inflight) { s = InflightSlot(); }
@@ -165,7 +184,6 @@ public:
       w.ag_idx = 0;
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
-      w.writes_emitted = 0;
     }
   }
 
@@ -239,10 +257,10 @@ public:
       }
     }
 
-    // 3) Start a set-up transfer on an idle worker; otherwise let the
-    //    worker's setup engine take the next request.
+    // 3) Start a set-up transfer once the worker can take it; otherwise let
+    //    the worker's setup engine take the next request.
     for (auto& w : workers_) {
-      if (w.staged && w.state == WState::IDLE && cycle_ >= w.staged_ready) {
+      if (w.staged && can_start(w) && cycle_ >= w.staged_ready) {
         w.staged = false;
         start_worker(w, w.staged_req);
       } else if (!w.staged && !queue_.empty()) {
@@ -341,6 +359,39 @@ private:
     return 2 * std::max<uint32_t>(rank, 2) + 2;
   }
 
+  // A row-major unicast transfer: its writes read only what each transfer
+  // context holds, so several can run at once.
+  static bool is_plain(const Descriptor &desc, uint32_t cta_mask) {
+    return desc_layout(desc.meta) == DestLayout::RowMajor && __builtin_popcount(cta_mask) <= 1;
+  }
+
+  // The staged transfer starts on an idle worker, or beside running ones once
+  // the address generator is done with the newest, if all are plain. The
+  // generator's handover to the next transfer takes kAguHandover cycles.
+  bool can_start(const Worker &w) const {
+    if (w.state == WState::IDLE) {
+      return true;
+    }
+    bool any_idle = std::any_of(w.xfers.begin(), w.xfers.end(), [](const Xfer &x) { return !x.active; });
+    if (!any_idle || !w.xfers.at(w.agu_ctx).issue_done || cycle_ < w.ag_done_cycle + kAguHandover) {
+      return false;
+    }
+    // Every older transfer still active was plain when the newest started.
+    const auto &newest = w.xfers.at(w.agu_ctx);
+    return is_plain(newest.desc, newest.req.cta_mask) && is_plain(descriptors_.at(w.staged_req.desc_slot), w.staged_req.cta_mask);
+  }
+
+  // The line completes its transfer when it is written: with one context the
+  // transfer's last line, which waits for the others; with several the one
+  // left outstanding once every line is issued.
+  static bool completes_xfer(const Worker &w, const LineWork &lw) {
+    if (VX_CFG_DXA_CONTEXTS == 1) {
+      return lw.last;
+    }
+    const auto &x = w.xfers.at(lw.ctx);
+    return x.issue_done && (x.outstanding == 1);
+  }
+
   // ── Pull from per-core dxa_req_in[] into queue_ (round-robin) ────────
   void drain_req_in() {
     auto& chs = simobject_->dxa_req_in;
@@ -358,32 +409,35 @@ private:
 
   // ── Setup: pre-enumerate the work list for this transfer ─────────────
   void start_worker(Worker& w, const DxaReq& req) {
-    w.req = req;
-    w.issue_cycle = cycle_;
+    // Take the lowest idle context. The line state carries over: lines of the
+    // transfers still running are in flight.
+    auto it = std::find_if(w.xfers.begin(), w.xfers.end(), [](const Xfer &x) { return !x.active; });
+    assert(it != w.xfers.end());
+    auto &x = *it;
+    x = Xfer();
+    x.active = true;
+    x.req = req;
+    x.issue_cycle = cycle_;
+    w.agu_ctx = uint32_t(it - w.xfers.begin());
     w.work_list.clear();
     w.ag_idx = 0;
-    w.issued_order.clear();
-    w.drain_slot = UINT32_MAX;
-    for (auto& s : w.inflight) { s.allocated = false; s.rsp_arrived = false; s.rsp_data.reset(); }
-    w.mc_cta_idx = 0;
-    w.km_elem_idx = 0;
-    w.writes_emitted = 0;
 
     // Multicast setup.
-    w.is_multicast = (__builtin_popcount(req.cta_mask) > 1);
-    w.cta_indices.clear();
-    if (w.is_multicast) {
+    x.is_multicast = (__builtin_popcount(req.cta_mask) > 1);
+    if (x.is_multicast) {
       for (uint32_t i = 0; i < 32; ++i) {
-        if (req.cta_mask & (1u << i)) w.cta_indices.push_back(i);
+        if (req.cta_mask & (1u << i)) {
+          x.cta_indices.push_back(i);
+        }
       }
     }
 
     // Every transfer writes: the slot field addresses only valid slots, a
     // tile dimension is at least one element, and a rank outside 1..5 is an
     // invalid descriptor.
-    w.desc = descriptors_.at(req.desc_slot);
-    w.smem_stride = w.desc.smem_stride;
-    uint32_t rank = desc_rank(w.desc.meta);
+    x.desc = descriptors_.at(req.desc_slot);
+    x.smem_stride = x.desc.smem_stride;
+    uint32_t rank = desc_rank(x.desc.meta);
     VX_ASSERT(rank >= 1 && rank <= 5, "invalid DXA rank " << rank << " in descriptor slot " << req.desc_slot);
 
     enumerate_work_list(w);
@@ -396,19 +450,20 @@ private:
     w.state = WState::RUNNING;
     perf_stats_.gmem_reads += w.work_list.size();
 
-    DT(3, simobject_->name() << "[" << w.worker_id << "] start: core="
-       << req.core->id() << ", wid=" << req.wid
-       << ", slot=" << req.desc_slot
-       << ", lines=" << w.work_list.size()
-       << ", multicast=" << w.is_multicast
-       << ", num_ctas=" << w.cta_indices.size());
+    DT(3, simobject_->name() << "[" << w.worker_id << "." << w.agu_ctx << "] start: core="
+                             << req.core->id() << ", wid=" << req.wid
+                             << ", slot=" << req.desc_slot
+                             << ", lines=" << w.work_list.size()
+                             << ", multicast=" << x.is_multicast
+                             << ", num_ctas=" << x.cta_indices.size());
   }
 
   // Enumerate (CL, smem-word, byte-offset, length, oob) tuples — one per
   // GMEM CL the transfer needs to read. Row-major iteration over outer
   // dims, contiguous span over dim-0, dedup of consecutive same-CL.
   void enumerate_work_list(Worker& w) {
-    const auto& desc = w.desc;
+    const auto &req = w.xfers.at(w.agu_ctx).req;
+    const auto &desc = w.xfers.at(w.agu_ctx).desc;
     uint32_t rank = desc_rank(desc.meta);
     if (rank < 1 || rank > 5) return;
 
@@ -459,21 +514,24 @@ private:
       // OOB check on outer dims.
       bool row_in_bounds = true;
       for (uint32_t d = 1; d < rank; ++d) {
-        if (w.req.coords[d] + outer[d - 1] >= desc.sizes[d]) { row_in_bounds = false; break; }
+        if (req.coords[d] + outer[d - 1] >= desc.sizes[d]) {
+          row_in_bounds = false;
+          break;
+        }
       }
 
       // First element GMEM addr in this row.
-      uint64_t row_gbase = desc.base_addr + uint64_t(w.req.coords[0]) * elem_bytes;
+      uint64_t row_gbase = desc.base_addr + uint64_t(req.coords[0]) * elem_bytes;
       for (uint32_t d = 1; d < rank; ++d)
-        row_gbase += uint64_t(w.req.coords[d] + outer[d - 1]) * uint64_t(desc.strides[d - 1]);
+        row_gbase += uint64_t(req.coords[d] + outer[d - 1]) * uint64_t(desc.strides[d - 1]);
 
       // SMEM destination base for this row:
       //   Row-major:  base + row_idx * row_elems * elem_bytes  (i1 outer × i0 inner).
       //   K-major:    base + outer[0] * elem_bytes              (lane stride applies per e0 below).
       //   Tiled:      computed per-element below (smem_wr recomputes the permuted dest).
       uint64_t row_smem_base = dest_kmajor
-          ? (w.req.smem_addr + uint64_t(outer[0]) * elem_bytes)
-          : (w.req.smem_addr + uint64_t(row * row_elems) * elem_bytes);
+                                   ? (req.smem_addr + uint64_t(outer[0]) * elem_bytes)
+                                   : (req.smem_addr + uint64_t(row * row_elems) * elem_bytes);
 
       // Walk dim-0 elements; each LineWork carries one MemReq write of at
       // most one LMEM word AND at most one GMEM CL (so byteen fits in the
@@ -484,7 +542,7 @@ private:
         uint64_t saddr_e;
         if (dest_tiled) {
           uint32_t de = tiled_dest_elem(layout, outer[0], e0, geo_ratio, geo_tcN, geo_nsteps, geo_bkK);
-          saddr_e = w.req.smem_addr + uint64_t(de) * elem_bytes;
+          saddr_e = req.smem_addr + uint64_t(de) * elem_bytes;
         } else if (dest_kmajor) {
           saddr_e = row_smem_base + uint64_t(e0) * uint64_t(per_lane_stride_bytes);
         } else {
@@ -513,7 +571,7 @@ private:
         if (gspan == 0) break;
         uint32_t num_elems = gspan / elem_bytes;
 
-        bool elem_oob = !row_in_bounds || (w.req.coords[0] + e0 >= desc.sizes[0]);
+        bool elem_oob = !row_in_bounds || (req.coords[0] + e0 >= desc.sizes[0]);
         // OOB is determined per-element at the start of the span; tile widths
         // are typically aligned to dim-0 size, so this is exact for the common case.
 
@@ -534,6 +592,7 @@ private:
         lw.dest_layout      = uint8_t(layout);
         lw.tile_k_row       = outer[0];   // tiled scatter: K-row (dim1)
         lw.tile_n_base      = e0;          // tiled scatter: N (dim0) span start
+        lw.ctx = w.agu_ctx;
 
         // Dedup consecutive same-CL (non-OOB only).
         if (!elem_oob && cl_addr == global_prev_cl) {
@@ -550,9 +609,11 @@ private:
 
   // ── smem_wr capture: one line per cycle into its line registers ───────
   // A GMEM response has priority over a pending OOB line. smem_wr holds one
-  // line being written, one captured behind it, and the transfer's last line
-  // while others are outstanding. A response it cannot take stays on the
-  // memory response path and holds the responses queued behind it.
+  // line being written and one captured behind it. A second register holds the
+  // transfer's last line while others are outstanding, or, with several
+  // transfer contexts, any line that finds the first register taken. A
+  // response it cannot take stays on the memory response path and holds the
+  // responses queued behind it.
   void capture_line(Worker& w, SimPortIn<MemRsp>& ch) {
     bool pend_busy  = false;
     bool defer_busy = false;
@@ -580,7 +641,8 @@ private:
     }
 
     auto& s = w.inflight[slot];
-    bool defer = s.work.last && (w.issued_order.size() > 1);
+    bool defer = (VX_CFG_DXA_CONTEXTS == 1) ? (s.work.last && (w.issued_order.size() > 1))
+                                            : pend_busy;
     if (defer ? defer_busy : pend_busy) {
       return;
     }
@@ -591,6 +653,7 @@ private:
     s.oob_pending = false;
     s.rsp_arrived = true;
     s.deferred    = defer;
+    s.capture_cycle = cycle_;
     s.ready_cycle = cycle_ + kSmemWrLatency;
   }
 
@@ -625,14 +688,7 @@ private:
     // OOB lines skip the GMEM request entirely; smem_wr takes them in a cycle
     // with no GMEM response (rsp data left null — smem_wr will use cfill).
     if (lw.oob) {
-      w.inflight[slot].allocated   = true;
-      w.inflight[slot].rsp_arrived = false;
-      w.inflight[slot].oob_pending = true;
-      w.inflight[slot].deferred    = false;
-      w.inflight[slot].rsp_data.reset();
-      w.inflight[slot].work        = lw;
-      w.issued_order.push_back(slot);
-      ++w.ag_idx;
+      allocate_slot(w, slot, lw);
       return;
     }
 
@@ -642,43 +698,66 @@ private:
     MemReq mreq;
     mreq.addr  = lw.gmem_cl_addr;
     mreq.tag   = slot;
-    mreq.hart_id   = w.req.core->id();
-    mreq.uuid  = w.req.uuid;
+    mreq.hart_id = w.xfers.at(w.agu_ctx).req.core->id();
+    mreq.uuid = w.xfers.at(w.agu_ctx).req.uuid;
 
     auto& ch = simobject_->worker_req_out.at(w.worker_id);
     if (!ch.try_send(mreq)) return; // arb backpressure
 
-    w.inflight[slot].allocated   = true;
-    w.inflight[slot].rsp_arrived = false;
-    w.inflight[slot].oob_pending = false;
-    w.inflight[slot].deferred    = false;
-    w.inflight[slot].rsp_data.reset();
-    w.inflight[slot].work        = lw;
+    allocate_slot(w, slot, lw);
+  }
+
+  // The slot takes the line; the address generator steps on.
+  void allocate_slot(Worker &w, uint32_t slot, const LineWork &lw) {
+    auto &s = w.inflight[slot];
+    s.allocated = true;
+    s.rsp_arrived = false;
+    s.oob_pending = lw.oob;
+    s.deferred = false;
+    s.rsp_data.reset();
+    s.work = lw;
     w.issued_order.push_back(slot);
     ++w.ag_idx;
+    auto &x = w.xfers.at(lw.ctx);
+    ++x.outstanding;
+    if (w.ag_idx == w.work_list.size()) {
+      x.issue_done = true;
+      w.ag_done_cycle = cycle_;
+    }
   }
 
   // ── smem_wr: drain ready slots, build LMEM MemReqs ───────────────────
   void tick_worker_smem_wr(Worker& w) {
+    // A transfer is finished once its lines are all issued and written.
+    for (auto &x : w.xfers) {
+      if (x.active && x.issue_done && x.outstanding == 0) {
+        finish_xfer(w, x);
+      }
+    }
     if (w.issued_order.empty()) {
-      // Nothing in flight — if all addr_gen done, transfer is finished.
-      if (w.ag_idx == w.work_list.size()) finish_worker(w);
       return;
     }
 
     // Match the RTL's OoO direct-drain behavior: select any ready non-last
     // slot without waiting for older requests. Once selected, keep draining
     // the same slot because the multicast/scatter cursors are worker-local.
-    // The last work item carries notify_done and must remain deferred until
-    // it is the only outstanding slot.
+    // With one context the last work item carries notify_done and must remain
+    // deferred until it is the only outstanding slot; with several, the line
+    // captured first drains first and no line waits.
     uint32_t slot = w.drain_slot;
     if (slot == UINT32_MAX) {
       for (uint32_t i = 0; i < w.inflight.size(); ++i) {
         const auto& candidate = w.inflight[i];
-        if (candidate.allocated && candidate.rsp_arrived && !candidate.work.last
-         && cycle_ >= candidate.ready_cycle) {
+        if (!candidate.allocated || !candidate.rsp_arrived || cycle_ < candidate.ready_cycle) {
+          continue;
+        }
+        if (VX_CFG_DXA_CONTEXTS == 1) {
+          if (!candidate.work.last) {
+            slot = i;
+            break;
+          }
+        } else if (slot == UINT32_MAX || candidate.capture_cycle < w.inflight[slot].capture_cycle) {
           slot = i;
-          break;
         }
       }
 
@@ -693,8 +772,10 @@ private:
       w.drain_slot = slot;
     }
 
+    auto &x = w.xfers.at(w.inflight[slot].work.ctx);
+
     // Determine destination core's LMEM port group.
-    uint32_t socket_local_cid = w.req.core->id() % kCoresPerSocket;
+    uint32_t socket_local_cid = x.req.core->id() % kCoresPerSocket;
 
     // One drain beat per cycle covers one aligned LMEM row
     // (DxaCore::LMEM_ROW_SIZE bytes — the full banked row the RTL writes in
@@ -737,25 +818,25 @@ private:
 
       uint32_t cta_warp_idx = 0;
       uint64_t cta_off = 0;
-      if (w.is_multicast) {
-        cta_warp_idx = w.cta_indices.at(w.mc_cta_idx);
-        cta_off = uint64_t(cta_warp_idx) * w.smem_stride;
+      if (x.is_multicast) {
+        cta_warp_idx = x.cta_indices.at(w.mc_cta_idx);
+        cta_off = uint64_t(cta_warp_idx) * x.smem_stride;
       }
 
       // Per-element SMEM byte destination. K-major: uniform lane stride from a
       // span base. Tiled (Flat/BlockMajor): permuted index from the WGMMA
       // B-buffer layout formula (idx = within-span dim-0 offset → N = base+idx).
-      const bool     tiled    = desc_dest_tiled(w.desc.meta);
-      const uint32_t t_eb     = desc_elem_bytes(w.desc.meta);
+      const bool tiled = desc_dest_tiled(x.desc.meta);
+      const uint32_t t_eb = desc_elem_bytes(x.desc.meta);
       const uint32_t t_ratio  = tiled ? std::max<uint32_t>(1u, 4u / t_eb) : 1u;
-      const uint32_t t_tcN    = tiled ? desc_geo_tcn(w.desc) : 1u;
-      const uint32_t t_bkK    = tiled ? desc_geo_bkk(w.desc) : 1u;
-      const uint32_t t_nsteps = tiled ? std::max<uint32_t>(1u, uint32_t(w.desc.tile_sizes[0]) / t_tcN) : 1u;
+      const uint32_t t_tcN = tiled ? desc_geo_tcn(x.desc) : 1u;
+      const uint32_t t_bkK = tiled ? desc_geo_bkk(x.desc) : 1u;
+      const uint32_t t_nsteps = tiled ? std::max<uint32_t>(1u, uint32_t(x.desc.tile_sizes[0]) / t_tcN) : 1u;
       auto dest_byte_of = [&](uint32_t idx) -> uint64_t {
         if (tiled) {
           uint32_t de = tiled_dest_elem(DestLayout(lw.dest_layout), lw.tile_k_row,
                                         lw.tile_n_base + idx, t_ratio, t_tcN, t_nsteps, t_bkK);
-          return w.req.smem_addr + uint64_t(de) * t_eb + cta_off;
+          return x.req.smem_addr + uint64_t(de) * t_eb + cta_off;
         }
         return lw.smem_word_addr + lw.smem_byte_offset
              + uint64_t(idx) * lw.km_lane_stride + cta_off;
@@ -787,9 +868,9 @@ private:
       MemReq req;
       req.addr   = dword;
       req.op = MemOp::ST;
-      req.tag    = w.req.core->id();           // routing tag
-      req.hart_id = w.req.core->id();
-      req.uuid   = w.req.uuid;
+      req.tag = x.req.core->id(); // routing tag
+      req.hart_id = x.req.core->id();
+      req.uuid = x.req.uuid;
       uint64_t byteen = 0;
       auto blk = make_mem_block();
       const uint32_t pat = lw.cfill;
@@ -822,11 +903,11 @@ private:
       // notify_done on the LAST block write of the transfer — when the write
       // reached the last scatter element of the last work item, per receiver.
       bool is_last_elem   = (ee == num_elems);
-      bool is_last_work   = lw.last;
-      bool is_last_replay = !w.is_multicast || (w.mc_cta_idx + 1 == w.cta_indices.size());
-      if (is_last_work && is_last_elem && (w.is_multicast || is_last_replay)) {
+      bool is_last_work = completes_xfer(w, lw);
+      bool is_last_replay = !x.is_multicast || (w.mc_cta_idx + 1 == x.cta_indices.size());
+      if (is_last_work && is_last_elem && (x.is_multicast || is_last_replay)) {
         req.flags.dxa_notify_done   = 1;
-        req.flags.dxa_notify_bar_id = w.req.bar_id + (w.is_multicast ? cta_warp_idx : 0u);
+        req.flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
       }
 
       lmem_ch.send(req);
@@ -835,7 +916,7 @@ private:
         simobject_->bar_release_out.at(socket_local_cid).send(req.flags.dxa_notify_bar_id,
                                                               DxaCore::LMEM_WRITE_DELAY);
       }
-      ++w.writes_emitted;
+      ++x.writes_emitted;
       // Count write transactions, not port requests: one per banked-row beat.
       // A beat spans LMEM_PORTS_PER_CORE ports of the same row, so only its
       // first emission is counted.
@@ -861,7 +942,7 @@ private:
 
     // Next multicast receiver: replay the same beat. After the last receiver
     // (or for a unicast), move on; at the line's end release the slot.
-    if (w.is_multicast && (w.mc_cta_idx + 1) < w.cta_indices.size()) {
+    if (x.is_multicast && (w.mc_cta_idx + 1) < x.cta_indices.size()) {
       ++w.mc_cta_idx;
       w.km_elem_idx = beat_e0;
       return;
@@ -878,28 +959,22 @@ private:
       auto it = std::find(w.issued_order.begin(), w.issued_order.end(), w.drain_slot);
       if (it != w.issued_order.end())
         w.issued_order.erase(it);
+      --x.outstanding;
       w.drain_slot = UINT32_MAX;
     }
   }
 
-  void finish_worker(Worker& w) {
-    if (w.state == WState::RUNNING || w.state == WState::IDLE) {
-      uint64_t latency = cycle_ - w.issue_cycle;
-      ++perf_stats_.transfers;
-      perf_stats_.total_latency += latency;
-      DT(3, simobject_->name() << "[" << w.worker_id << "] complete: core="
-         << w.req.core->id() << ", bar=" << w.req.bar_id
-         << ", writes=" << w.writes_emitted << ", latency=" << latency);
+  void finish_xfer(Worker &w, Xfer &x) {
+    uint64_t latency = cycle_ - x.issue_cycle;
+    ++perf_stats_.transfers;
+    perf_stats_.total_latency += latency;
+    DT(3, simobject_->name() << "[" << w.worker_id << "." << (&x - w.xfers.data()) << "] complete: core="
+                             << x.req.core->id() << ", bar=" << x.req.bar_id
+                             << ", writes=" << x.writes_emitted << ", latency=" << latency);
+    x.active = false;
+    if (std::none_of(w.xfers.begin(), w.xfers.end(), [](const Xfer &o) { return o.active; })) {
+      w.state = WState::IDLE;
     }
-    w.state = WState::IDLE;
-    w.work_list.clear();
-    w.cta_indices.clear();
-    w.issued_order.clear();
-    w.drain_slot = UINT32_MAX;
-    w.ag_idx = 0;
-    w.mc_cta_idx = 0;
-    w.km_elem_idx = 0;
-    w.writes_emitted = 0;
   }
 
   // ── Members ──────────────────────────────────────────────────────────

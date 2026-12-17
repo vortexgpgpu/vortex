@@ -24,6 +24,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Fast math on the TFU.** With `VX_CFG_EXT_TFU_ENABLE`, the Vortex kernel makefiles add `xvortextfu`: `-ffast-math` lowers
   f32 exp/log/sin/cos/tanh to the TFU, `-mrecip` also `/`, `1/sqrtf`. *Why:* `expf` 6,327,678 -> 125,082 cycles per 4096 points;
   divide stays `fdiv.s`, 109,096 vs 155,616 on rcp (SimX, 2026-12-17). See [FPU doc](docs/designs/floating_point_unit.md) §2.3.
+- **DXA transfer contexts (`VX_CFG_DXA_CONTEXTS`, default 1 = off).** A DXA worker fetches the next transfers while earlier
+  ones drain. *Why:* at 2 contexts tiled wgmma goes 71,836 -> 68,026 cycles (RTL, 2026-12-17) for +1.1% DXA FFs; off until the
+  TCU keeps a CTA's micro-ops together (wgmma-dxa +0.6%, wg-async +1.9%); [§4.1](docs/designs/dxa_async_copy_multicast.md).
 - **TFU rate in the ISA caps (`VX_ISA_TFU_RCP_FAST`, `VX_ISA_TFU_RSQRT_FAST`).** Set where TFU rcp / rsqrt keep pace with
   the FP divider / square root. *Why:* tells drivers when fast-math divide and 1/sqrt may move to the TFU at no throughput
   cost. See [floating_point_unit.md](docs/designs/floating_point_unit.md) §2.3.

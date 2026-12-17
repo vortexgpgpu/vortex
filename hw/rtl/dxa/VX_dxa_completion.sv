@@ -48,6 +48,10 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ≥ 1/2 keeps the FIFO bounded. An assertion catches overflow. Other
     // posted updates to the barrier unit (WG_COMMIT arrivals) yield to these,
     // so the drain rate is the barrier unit's alone.
+    //
+    // With several transfer contexts, as many unicast transfers as the workers
+    // hold can also complete in consecutive cycles; the next ones are at least
+    // a setup away.
     // ════════════════════════════════════════════════════════════════════
     wire [BAR_ADDR_W-1:0] fifo_dout;
     wire fifo_empty;
@@ -57,9 +61,9 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // DEPTH must be a power of 2 and >= 2 (the queue's ALM_FULL defaults to
     // DEPTH-1, which fails its `ALM_FULL > 0` static assert at DEPTH=1).
-    // Bump to 2 when NUM_WARPS=1 and round a non-power-of-two NUM_WARPS up; the
-    // depth doesn't affect correctness, just backpressure granularity.
-    localparam FIFO_DEPTH = (`VX_CFG_NUM_WARPS < 2) ? 2 : (1 << `CLOG2(`VX_CFG_NUM_WARPS));
+    // Bump a burst of one to 2 and round a non-power-of-two burst up.
+    localparam UNICAST_BURST = (`VX_CFG_DXA_CONTEXTS > 1) ? (`VX_CFG_DXA_CONTEXTS * `VX_CFG_NUM_DXA_CORES) : 1;
+    localparam FIFO_DEPTH    = 1 << `CLOG2(`MAX(`MAX(`VX_CFG_NUM_WARPS, UNICAST_BURST), 2));
     VX_fifo_queue #(
         .DATAW  (BAR_ADDR_W),
         .DEPTH  (FIFO_DEPTH),
