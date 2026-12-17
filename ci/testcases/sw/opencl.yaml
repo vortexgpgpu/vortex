@@ -35,7 +35,8 @@ tests:
 # and with it. Divides and rsqrt follow the device's TFU rates (-tfu: neither,
 # -tfu-rcp: divides, -tfu-rates: both). Without the TFU every function runs in
 # software, on fewer inputs. The kernels are split over two cases: the plain
-# functions, and (-native) native_*, half_* and correctly rounded divides.
+# functions, with vector calls (vec) where there is a TFU, and (-native) native_*,
+# half_* and correctly rounded divides.
 - id: fpmath
   via: make-run
   drivers: [simx]
@@ -58,7 +59,7 @@ tests:
   dir: tests/opencl/fpmath
   target: run-{driver}
   configs: "-DVX_CFG_EXT_TFU_ENABLE"
-  vars: {PREFIXES: "std fast"}
+  vars: {PREFIXES: "std fast vec"}
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/opencl/common.mk, tests/opencl/fpmath]
 - id: fpmath-tfu-native
@@ -76,7 +77,7 @@ tests:
   dir: tests/opencl/fpmath
   target: run-{driver}
   configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4"
-  vars: {PREFIXES: "std fast"}
+  vars: {PREFIXES: "std fast vec"}
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/opencl/common.mk, tests/opencl/fpmath]
 - id: fpmath-tfu-rcp-native
@@ -94,7 +95,7 @@ tests:
   dir: tests/opencl/fpmath
   target: run-{driver}
   configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4"
-  vars: {PREFIXES: "std fast"}
+  vars: {PREFIXES: "std fast vec"}
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/opencl/common.mk, tests/opencl/fpmath]
 - id: fpmath-tfu-rates-native

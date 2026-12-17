@@ -9,14 +9,17 @@
 //            fdiv.s and fsqrt.s, so correctly rounded
 //   native_  the error of the TFU sequence each is made of (fp_accuracy.h)
 //   half_    8192 ULP (§6.12.2), sin, cos and tan within +-2^16
-//   fast_    -cl-fast-relaxed-math: the limits of OpenCL C 3.0 §7.4's relaxed
-//            table, since 1.2 states none; tanh that of the TFU's
+//   fast_    -cl-fast-relaxed-math: the smaller of the limits in OpenCL C 3.0
+//            §7.4's relaxed table (1.2 states none) and the driver's maximum
+//            errors
+//   vec_     the same for calls on vectors, *_<N> on float<N>
 //   cr_      -cl-fp32-correctly-rounded-divide-sqrt, crfast_ with both options
 // The Makefile checks which of them the driver put on the TFU.
 
 #include <CL/cl.h>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <set>
 #include <string>
 #include <unistd.h>
@@ -50,6 +53,7 @@ struct Op {
   const char *name;
   Reference ref;
   Bound bound;
+  int width = 1;
 };
 
 static double half_bound(double, double, double r) { return 8192.0 * ulp(r); }
@@ -60,19 +64,30 @@ static double half_powr(double a, double b, double r) {
   return a >= 0.0 && std::isfinite(a) && std::isfinite(b) && (a != 0.0 || b != 0.0) ? 8192.0 * ulp(r) : kUnbounded;
 }
 
-static double relaxed_exp(double a, double, double r) {
-  return (3.0 + std::floor(2.0 * std::fabs(a))) * ulp(r);
-}
-// exp2(x * log2(10)), which finite math leaves undefined once the product overflows.
-static double relaxed_exp10(double a, double, double r) {
-  const double t = a * std::log2(10.0);
-  return std::isfinite((float)t) ? (3.0 + std::floor(2.0 * std::fabs(t))) * ulp(r) : kUnbounded;
-}
-static double relaxed_log(double a, double, double r) {
-  return a >= 0.5 && a <= 2.0 ? 0x1p-21 : a > 0.0 ? 3.0 * ulp(r) : kUnbounded;
+static double relaxed_exp(double, double, double r) { return 1.45 * ulp(r); }
+static double relaxed_exp2(double, double, double r) { return 0.96 * ulp(r); }
+template <int Base> static double relaxed_log(double a, double, double r) {
+  if (!(a > 0.0))
+    return kUnbounded;
+  if (a >= 0.5 && a <= 2.0)
+    return 1.0e-7;
+  return (Base == 2 ? 1.1 : Base == 10 ? 1.8 : 2.0) * ulp(r);
 }
 static double relaxed_trig(double a, double, double) {
-  return std::fabs(a) <= (double)(float)M_PI ? 0x1p-11 : kUnbounded;
+  return std::fabs(a) <= (double)(float)M_PI ? 2.8e-7 : kUnbounded;
+}
+// sin(a) / cos(a), each with the error above.
+static double relaxed_tan(double a, double, double r) {
+  const double e = relaxed_trig(a, 0.0, 0.0), c = std::fabs(std::cos(a));
+  return e != kUnbounded && c > 2.0 * e ? (1.0 + std::fabs(r)) * e / (c - e) + 2.5 * ulp(r) : kUnbounded;
+}
+// The table leaves x = y = 0 undefined, and for x < 0 any y but an integer up to 2^24.
+static double relaxed_pow(double a, double b, double r) {
+  const bool undefined = a == 0.0 ? b == 0.0 : a < 0.0 && (std::rint(b) != b || std::fabs(b) > 0x1p24);
+  return undefined ? kUnbounded : 823.0 * ulp(r);
+}
+static double relaxed_powr(double a, double b, double r) {
+  return a > 0.0 || (a == 0.0 && b != 0.0) ? 821.0 * ulp(r) : kUnbounded;
 }
 static double relaxed_tanh(double, double, double r) { return std::fabs(r) * std::exp2(-11.58); }
 static double relaxed_div(double a, double b, double r) {
@@ -107,12 +122,34 @@ static const std::vector<Op> kElementary = {
     {"tanh", ref_tanh, ulps<50>},
 };
 
+// exp10 at software's limit, which a device without the TFU needs.
 static const std::vector<Op> kElementaryRelaxed = {
-    {"exp", ref_exp, relaxed_exp},     {"exp2", ref_exp2, relaxed_exp},
-    {"exp10", ref_exp10, relaxed_exp10}, {"log", ref_log, relaxed_log},
-    {"log2", ref_log2, relaxed_log},   {"log10", ref_log10, relaxed_log},
-    {"sin", ref_sin, relaxed_trig},    {"cos", ref_cos, relaxed_trig},
+    {"exp", ref_exp, relaxed_exp},      {"exp2", ref_exp2, relaxed_exp2},
+    {"exp10", ref_exp10, ulps<30>},     {"log", ref_log, relaxed_log<1>},
+    {"log2", ref_log2, relaxed_log<2>}, {"log10", ref_log10, relaxed_log<10>},
+    {"sin", ref_sin, relaxed_trig},     {"cos", ref_cos, relaxed_trig},
     {"tanh", ref_tanh, relaxed_tanh},
+};
+
+static const std::vector<Op> kPowerRelaxed = {
+    {"tan", ref_tan, relaxed_tan},
+    {"pow", ref_pow, relaxed_pow},
+    {"powr", ref_pow, relaxed_powr},
+};
+
+static const std::vector<Op> kVectorRelaxed = {
+    {"exp_2", ref_exp, relaxed_exp, 2},
+    {"exp2_4", ref_exp2, relaxed_exp2, 4},
+    {"exp10_8", ref_exp10, relaxed_exp, 8},
+    {"log_2", ref_log, relaxed_log<1>, 2},
+    {"log2_4", ref_log2, relaxed_log<2>, 4},
+    {"log10_8", ref_log10, relaxed_log<10>, 8},
+    {"sin_2", ref_sin, relaxed_trig, 2},
+    {"cos_4", ref_cos, relaxed_trig, 4},
+    {"tanh_8", ref_tanh, relaxed_tanh, 8},
+    {"tan_2", ref_tan, relaxed_tan, 2},
+    {"pow_4", ref_pow, relaxed_pow, 4},
+    {"powr_8", ref_pow, relaxed_powr, 8},
 };
 
 static const std::vector<Op> kNative = {
@@ -146,6 +183,7 @@ struct Group {
   const char *define;
   const std::vector<Op> *ops;
   int rules;
+  bool pow_exponents = false; // the second operand is that of pow_exponents()
 };
 
 struct Program {
@@ -154,6 +192,21 @@ struct Program {
   std::vector<Group> groups;
 };
 
+// b, but with a^b finite and not near 1 where a is near 1, which takes a large
+// exponent, and where a is negative, which takes an integer one.
+static std::vector<float> pow_exponents(const std::vector<float> &a, std::vector<float> b) {
+  std::mt19937 gen(2027);
+  for (size_t i = 0; i < a.size(); ++i) {
+    const double t = (gen() * 0x1p-31 - 1.0) * 126.0, l = std::log2(std::fabs(a[i]));
+    const double y = l != 0.0 ? t / l : t;
+    if (a[i] < 0.0f)
+      b[i] = (float)std::rint(y);
+    else if (a[i] != 1.0f && std::fabs(a[i] - 1.0f) < 0.125f)
+      b[i] = (float)y;
+  }
+  return b;
+}
+
 int main(int argc, char **argv) {
   int n = 720, c;
   while ((c = getopt(argc, argv, "n:")) != -1) {
@@ -161,7 +214,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Usage: %s [-n inputs] [prefix...]\n", argv[0]);
       return 1;
     }
-    n = atoi(optarg);
+    n = (atoi(optarg) + 7) & ~7; // whole vectors
   }
   const std::set<std::string> prefixes(argv + optind, argv + argc); // empty: all
 
@@ -178,7 +231,9 @@ int main(int argc, char **argv) {
       {"half", "", {{"HALF", &kHalf, kFlush}}},
       {"fast", "-cl-fast-relaxed-math",
        {{"DIVSQRT", &kDivSqrtRelaxed, kFlush | kFiniteOnly},
-        {"ELEMENTARY", &kElementaryRelaxed, kFlush | kFiniteOnly}}},
+        {"ELEMENTARY", &kElementaryRelaxed, kFlush | kFiniteOnly},
+        {"POWER", &kPowerRelaxed, kFlush | kFiniteOnly, true}}},
+      {"vec", "-cl-fast-relaxed-math", {{"VECTOR", &kVectorRelaxed, kFlush | kFiniteOnly, true}}},
       {"cr", "-cl-fp32-correctly-rounded-divide-sqrt",
        {{"DIVSQRT", &kDivSqrt, kIeee}, {"NATIVE", &kNative, kFlush}}},
       {"crfast", "-cl-fp32-correctly-rounded-divide-sqrt -cl-fast-relaxed-math",
@@ -187,11 +242,13 @@ int main(int argc, char **argv) {
 
   std::vector<float> a, b, out(n);
   inputs(n, &a, &b);
+  std::vector<float> exponents = pow_exponents(a, b);
   const size_t bytes = n * sizeof(float);
-  cl_mem buffers[3];
+  cl_mem buffers[4];
   buffers[0] = CL_CHECK_ERR(clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, bytes, a.data(), &_err));
   buffers[1] = CL_CHECK_ERR(clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, bytes, b.data(), &_err));
   buffers[2] = CL_CHECK_ERR(clCreateBuffer(context, CL_MEM_WRITE_ONLY, bytes, NULL, &_err));
+  buffers[3] = CL_CHECK_ERR(clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, bytes, exponents.data(), &_err));
 
   std::ifstream file("kernel.cl");
   const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -214,16 +271,18 @@ int main(int argc, char **argv) {
       continue;
     }
     for (const Group &g : p.groups) {
+      const std::vector<float> &second = g.pow_exponents ? exponents : b;
+      const cl_mem args[] = {buffers[0], buffers[g.pow_exponents ? 3 : 1], buffers[2]};
       for (const Op &op : *g.ops) {
         const std::string name = std::string(p.prefix) + "_" + op.name;
         cl_kernel kernel = CL_CHECK_ERR(clCreateKernel(program, name.c_str(), &_err));
         for (int i = 0; i < 3; ++i)
-          CL_CHECK(clSetKernelArg(kernel, i, sizeof(cl_mem), &buffers[i]));
-        const size_t global = n;
+          CL_CHECK(clSetKernelArg(kernel, i, sizeof(cl_mem), &args[i]));
+        const size_t global = n / op.width;
         CL_CHECK(clEnqueueNDRangeKernel(queue, kernel, 1, NULL, &global, NULL, 0, NULL, NULL));
         CL_CHECK(clEnqueueReadBuffer(queue, buffers[2], CL_TRUE, 0, bytes, out.data(), 0, NULL, NULL));
         CL_CHECK(clReleaseKernel(kernel));
-        failed += check(name.c_str(), op.ref, op.bound, g.rules, n, a.data(), b.data(), out.data()) != 0;
+        failed += check(name.c_str(), op.ref, op.bound, g.rules, n, a.data(), second.data(), out.data()) != 0;
       }
     }
     CL_CHECK(clReleaseProgram(program));

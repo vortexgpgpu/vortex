@@ -14,6 +14,16 @@
     out[i] = expr;                                                             \
   }
 
+// The same on float<width>, named <PREFIX>_<operation>_<width>.
+#define VECTOR_KERNEL(name, width, expr)                                       \
+  __kernel void CONCAT(PREFIX, _##name##_##width)(__global const float *x,     \
+                                                  __global const float *y,     \
+                                                  __global float *out) {       \
+    const size_t i = get_global_id(0);                                         \
+    const float##width a = vload##width(i, x), b = vload##width(i, y);         \
+    vstore##width(expr, i, out);                                               \
+  }
+
 #ifdef DIVSQRT
 KERNEL(div, a / b)
 KERNEL(recip, 1.0f / a)
@@ -32,6 +42,31 @@ KERNEL(log10, log10(a))
 KERNEL(sin, sin(a))
 KERNEL(cos, cos(a))
 KERNEL(tanh, tanh(a))
+#endif
+
+#ifdef POWER
+KERNEL(tan, tan(a))
+KERNEL(pow, pow(a, b))
+KERNEL(powr, powr(a, b))
+#endif
+
+// The C ABI returns a vector of up to two registers as integers and a longer one
+// through memory, and pocl redirects the calls of either kind by a rule of its
+// own: float2 is always the first kind and float8 the second, float4 depends on
+// XLEN.
+#ifdef VECTOR
+VECTOR_KERNEL(exp, 2, exp(a))
+VECTOR_KERNEL(exp2, 4, exp2(a))
+VECTOR_KERNEL(exp10, 8, exp10(a))
+VECTOR_KERNEL(log, 2, log(a))
+VECTOR_KERNEL(log2, 4, log2(a))
+VECTOR_KERNEL(log10, 8, log10(a))
+VECTOR_KERNEL(sin, 2, sin(a))
+VECTOR_KERNEL(cos, 4, cos(a))
+VECTOR_KERNEL(tanh, 8, tanh(a))
+VECTOR_KERNEL(tan, 2, tan(a))
+VECTOR_KERNEL(pow, 4, pow(a, b))
+VECTOR_KERNEL(powr, 8, powr(a, b))
 #endif
 
 #define FAMILY(f)                                                              \

@@ -920,13 +920,28 @@ logarithms and `powr` read a subnormal x as zero, outside the errors below.
 | `recip` | rcp(x) | 0.92 ULP | same | same |
 | `rsqrt` (and plain `rsqrt`) | rsqrt(x) | 1.26 ULP | same | same |
 
-`-cl-fast-relaxed-math` adds `/`, `1 / sqrt(x)`, and the scalar f32 calls of
-`exp`, `exp2`, `exp10`, `log`, `log2`, `log10`, `sin`, `cos` and `tanh`. `tan`,
-`pow`, `powr` and the vector forms of all these functions stay in software.
-The compiler's sequences serve here, within OpenCL's relaxed limits
-(3 + ⌊2·\|x\|⌋ ULP, 3 ULP or 2^-21, and 2^-11). Their `exp10` needs a finite
-x·log₂10: it returns NaN for x below about -1.02e38. `tanh` is the TFU's,
-within 2^-11.58 of the result (§7.8).
+`-cl-fast-relaxed-math` adds `/`, `1 / sqrt(x)`, and every scalar and vector
+f32 call of the functions below (these under `-cl-unsafe-math-optimizations`
+too), each component by the scalar's sequence. This needs toolchain v3.0.10:
+with v3.0.9, `tan`, `pow`, `powr` and all vector calls stay in software, and
+`exp10` returns NaN instead of 0 for x below about -1.02e38. A SPIR-V program
+gets `tan`, `pow`, `powr` and the vector calls on the TFU only where a call is
+decorated `Fast`.
+
+| OpenCL C | sequence | error | OpenCL's relaxed limit |
+|---|---|---|---|
+| `exp2` | ex2(x) | 0.96 ULP | 3 + ⌊2·\|x\|⌋ ULP |
+| `exp`, `exp10` | the compiler's (§7.8) | 1.45 ULP | 3 + ⌊2·\|x\|⌋, 8192 ULP |
+| `log`, `log2`, `log10` | the compiler's (§7.8) | 1.0e-7 on [0.5, 2]; 2.0, 1.1, 1.8 ULP elsewhere | 2^-21 on [0.5, 2]; 3 ULP elsewhere |
+| `sin`, `cos` | the compiler's (§7.8) | 2.8e-7 on [-π, π] | 2^-11 on [-π, π] |
+| `tan` | sin(x)·rcp(cos(x)); sin(x) / cos(x) by `fdiv.s` without the rate bit | no ULP bound near its zeros and poles | that of sin(x) / cos(x) |
+| `powr` | ex2(y·log2(x)), log2 by a series for \|x - 1\| < 2^-4 | 821 ULP, sampled | 8192 ULP |
+| `pow` | `powr`(\|x\|, y), with the sign of x where cospi(y) < 0 | 823 ULP, sampled | 8192 ULP |
+| `tanh` | tanh(x) | 2^-11.58 of the result | 8192 ULP |
+
+`pow` and `powr` are NaN for x = y = 0, and `pow` for x = ±1 with an infinite y
+and for an infinite or NaN x with y = 0. That is what OpenCL's derivation,
+exp2(y·log2(\|x\|)), gives; its relaxed table leaves x = y = 0 undefined.
 
 **HIP.** `rsqrtf` and the intrinsics CUDA defines as approximate use the TFU in
 every build, through PoCL's `native_*`; chipStar needs the build option
@@ -950,10 +965,10 @@ included, stay accurate.
 | `rsqrtf` | `rsqrt` | 2 ULP |
 
 **Checks.** Each test compares its results with the API's limit, or for
-`native_*` and CUDA's approximate intrinsics with a bound close to the
-sequence's own error. It then disassembles the kernels the driver compiled in
-that run and compares their TFU, `fdiv.s` and `fsqrt.s` instructions with what
-the device's `CONFIGS` call for
+`native_*`, `-cl-fast-relaxed-math` and CUDA's approximate intrinsics with a
+bound close to the sequence's own error. It then disassembles the kernels the
+driver compiled in that run and compares their TFU, `fdiv.s` and `fsqrt.s`
+instructions with what the device's `CONFIGS` call for
 ([`ci/check_tfu_use.py`](../../ci/check_tfu_use.py)): a missing TFU instruction
 fails, and so does one in an operation that must not use it. Every operation is
 a kernel of its own, so one cannot hide behind another. 1/√x without its rate

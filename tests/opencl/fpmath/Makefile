@@ -16,8 +16,9 @@ KERNEL_SRCS := kernel.cl
 
 include ../common.mk
 
-# The kernels to run, by prefix: a run may take a part of them.
-PREFIXES := std native half fast cr crfast
+# The kernels to run, by prefix: a run may take a part of them. vec is for a device
+# with the TFU: without it, pocl treats a vector call like any other.
+PREFIXES := std native half fast $(if $(filter -DVX_CFG_EXT_TFU_ENABLE,$(XCONFIGS)),vec) cr crfast
 override OPTS += $(PREFIXES)
 
 # What pocl may run on the TFU. sqrt never; nothing that replaces a divide or a
@@ -33,7 +34,10 @@ TFU_OPS += $(foreach p,native_native_ half_half_,$(filter-out half_half_cos%,$(c
 # half_* reduces to sine, whatever the function.
 TFU_OPS += native_native_tan:sinpi,cospi,rcp half_half_cos:sinpi half_half_tan:sinpi,rcp
 TFU_OPS += fast_div:rcp fast_recip:rcp fast_sqrt:fsqrt fast_rsqrt:rsqrt fast_invsqrt:rsqrt
-TFU_OPS += $(filter-out fast_powr%,$(call family,fast_)) fast_tanh:tanh
+TFU_OPS += $(call family,fast_) fast_tanh:tanh fast_tan:sinpi,cospi,rcp fast_pow:lg2,ex2,cospi
+TFU_OPS += vec_exp_2:ex2 vec_exp2_4:ex2 vec_exp10_8:ex2 vec_log_2:lg2 vec_log2_4:lg2 \
+           vec_log10_8:lg2 vec_sin_2:sinpi vec_cos_4:cospi vec_tanh_8:tanh \
+           vec_tan_2:sinpi,cospi,rcp vec_pow_4:lg2,ex2,cospi vec_powr_8:lg2,ex2
 TFU_OPS += cr_div:fdiv cr_recip:fdiv cr_sqrt:fsqrt cr_rsqrt:fdiv,fsqrt cr_invsqrt:fdiv,fsqrt
 TFU_OPS += $(call family,cr_native_) cr_native_tan:sinpi,cospi,fdiv cr_native_recip:fdiv \
            cr_native_divide:fdiv cr_native_rsqrt:fdiv,fsqrt cr_native_sqrt:fsqrt
