@@ -678,6 +678,7 @@ enum class WctlType {
   BAR,
   PRED,
   WSYNC,
+  WG_WAIT,
   FRAG_WAIT,
   FRAG_RELEASE
 };
@@ -697,6 +698,9 @@ inline std::ostream &operator<<(std::ostream &os, const WctlType& type) {
   case WctlType::BAR:    os << "BAR"; break;
   case WctlType::PRED:   os << "PRED"; break;
   case WctlType::WSYNC:  os << "WSYNC"; break;
+  case WctlType::WG_WAIT:
+    os << "WG_WAIT";
+    break;
   case WctlType::FRAG_WAIT:
     os << "FRAG_WAIT";
     break;
@@ -828,9 +832,10 @@ inline std::ostream &operator<<(std::ostream &os, const CsrType& type) {
 enum class TcuType {
   WMMA,
   WGMMA,
-  WMMA_SP,    // Sparse variants live in distinct op_types so IntrTcuArgs
-  WGMMA_SP,   // doesn't carry a per-uop is_sparse bit.
-  TCU_LD,     // Warp-level metadata load. rd[4] selects sparse/MX namespace.
+  WMMA_SP,   // Sparse variants live in distinct op_types so IntrTcuArgs
+  WGMMA_SP,  // doesn't carry a per-uop is_sparse bit.
+  TCU_LD,    // Warp-level metadata load. rd[4] selects sparse/MX namespace.
+  WG_COMMIT, // barrier arrival once the warp's earlier MMAs have read their operands
 };
 
 struct IntrTcuArgs {
@@ -868,6 +873,9 @@ inline std::ostream &operator<<(std::ostream &os, const TcuType& type) {
   case TcuType::WMMA_SP:    os << "WMMA.SP"; break;
   case TcuType::WGMMA_SP:   os << "WGMMA.SP"; break;
   case TcuType::TCU_LD:     os << "TCU_LD"; break;
+  case TcuType::WG_COMMIT:
+    os << "WG_COMMIT";
+    break;
   default:
     assert(false);
   }
@@ -1314,6 +1322,14 @@ struct BarReq {
   uint32_t wid = 0;
   // ARRIVE: the warp waits for the barrier's release.
   bool is_sync = false;
+};
+
+// A WG_COMMIT's arrival, from a TCU block to the barrier unit.
+struct TcuBarArrive {
+  uint32_t bar_id = 0;
+  uint32_t count = 0;
+  uint32_t phase = 0; // the phase the kernel expects the barrier to be in
+  uint32_t wid = 0;
 };
 
 struct GbarResume {

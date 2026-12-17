@@ -410,6 +410,12 @@ public:
     for (auto& due : result_due_) {
       due.clear();
     }
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    for (auto &commits : commits_) {
+      commits = commit_state_t{};
+    }
+    b_ahead_.fill(false);
+#endif
     in_wgmma_.fill(false);
     lmem_desc_.clear();
     wgmma_desc_.fill({0, 0});
@@ -559,6 +565,9 @@ public:
       // AGU's done flag; the lane gather adds the one register to commit.
       if (simobject_->Outputs.at(b).try_send(agu.trace, 0)) {
         result_due_.at(b).push_back(now);
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        commits_.at(b).results.push_back(false);
+#endif
         DT(3, simobject_->name() << " execute: op=" << TcuType::TCU_LD << ", " << *agu.trace);
         agu = agu_state_t{};
       }
@@ -568,14 +577,14 @@ public:
   // Write lane T's fetched word into the selected metadata SRAM.
   void agu_write(const agu_state_t& agu, uint32_t T, uint32_t word) {
     uint32_t wid = agu.wid;
-  #ifdef VX_CFG_TCU_MX_ENABLE
+#ifdef VX_CFG_TCU_MX_ENABLE
     if (agu.selector & 0x10) {
       auto& dst = (agu.selector & 1) ? mx_meta_b_.at(wid) : mx_meta_a_.at(wid);
       dst.at(T) = word;
       return;
     }
-  #endif
-  #ifdef VX_CFG_TCU_SPARSE_ENABLE
+#endif
+#ifdef VX_CFG_TCU_SPARSE_ENABLE
     uint32_t slot_idx = agu.selector & 0xf;
     // Map lane T to its (bank, col) metadata cell using the host pack layout:
     //   flat_store = slot*cols_per_load + T/BPS
@@ -603,9 +612,9 @@ public:
                 wid, bank, col, (unsigned long)agu.addrs.at(T), word);
       }
     }
-  #else
+#else
     __unused(T, word);
-  #endif
+#endif
   }
 #endif // TCU_META_ENABLE
 
@@ -617,6 +626,10 @@ public:
     uint32_t wgmma_ready = this->tbuf_step();
     uint32_t setup_fired = 0;
   #endif
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    this->send_arrivals();
+#endif
 
     uint64_t now = SimPlatform::instance().cycles();
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
@@ -662,13 +675,19 @@ public:
         continue;
       }
 
-    #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      if ((tcu_type == TcuType::WG_COMMIT) && commits_.at(b).full) {
+        continue;
+      }
+#endif
+
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
       // A WGMMA compute uop fires once its tile-buffer operands are ready.
       if (tcu_is_wgmma(tcu_type) && !tpuArgs.is_setup_uop
        && !exec_done_.at(b) && !((wgmma_ready >> b) & 1u)) {
         continue;
       }
-    #endif
+#endif
 
       // Execute once per trace; results persist across backpressure retries
       // via exec_done_[b].
@@ -736,6 +755,8 @@ public:
           }
         } break;
       #endif
+        case TcuType::WG_COMMIT:
+          break;
         default:
           std::abort();
         }
@@ -761,17 +782,27 @@ public:
         due.push_back(now + kMmaLatency);
         exec_done_.at(b) = false;
         slices_.at(b) = 0;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        this->commit_accept(b, tcu_type, *trace);
+        if (tcu_is_wgmma(tcu_type) && !tpuArgs.is_setup_uop && tpuArgs.step_m == wg_cfg::m_steps - 1) {
+          b_reqs_.at(b).passed = true;
+        }
+#endif
         DT(3, simobject_->name() << " execute: op=" << tcu_type << ", " << *trace);
         input.pop();
       }
     }
 
-  #ifdef TCU_META_ENABLE
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    this->update_b_ahead();
+#endif
+
+#ifdef TCU_META_ENABLE
     this->agu_issue();
     this->agu_retire(now);
-  #endif
+#endif
 
-  #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     // A setup uop drops its block's A stripe and the shared B row at the end
     // of the cycle; uops firing alongside it still read the old contents.
     if (setup_fired != 0) {
@@ -785,8 +816,69 @@ public:
       bbuf_ = bbuf_slot_t{};
       tbuf->invalidate_b();
     }
-  #endif
+#endif
   }
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  // A WG_COMMIT arrives on its barrier once the warp's earlier MMAs in this
+  // block have read their operands. Micro-ops are accepted in order and read
+  // their operands as they are, so the milestone is the commit's own
+  // acceptance.
+  static constexpr uint32_t kCommitQueue = 2; // per block
+  // an arrival crosses the block's queue, the shared arbiter's buffer and the
+  // barrier unit's request register
+  static constexpr uint32_t kArrivalDelay = 3;
+
+  struct commit_state_t {
+    std::deque<TcuBarArrive> queue;
+    bool full = false; // as of the last cycle
+  };
+  std::array<commit_state_t, VX_CFG_NUM_TCU_BLOCKS> commits_;
+
+  void commit_accept(uint32_t b, TcuType tcu_type, const instr_trace_t &trace) {
+    if (tcu_type != TcuType::WG_COMMIT) {
+      return;
+    }
+    TcuBarArrive arrive;
+    uint32_t t = VX_CFG_NUM_THREADS - 1; // the last active thread's operands
+    while (t != 0 && !trace.tmask.test(t)) {
+      --t;
+    }
+    uint32_t bar = trace.src_data[0].at(t).u32;
+    uint32_t arg = trace.src_data[1].at(t).u32;
+    arrive.bar_id = bar_decode_id(bar, VX_CFG_NUM_BARRIERS);
+    arrive.count = arg & 0x7fffffff;
+    arrive.phase = arg >> 31;
+    arrive.wid = trace.wid;
+    if ((bar >> 31) != 0 || (bar & 0xff) >= VX_CFG_NUM_WARPS || ((bar >> 8) >= VX_CFG_NUM_BARRIERS) || arrive.count == 0 || arrive.count > VX_CFG_NUM_WARPS) {
+      std::cerr << "*** WG_COMMIT needs a local barrier and 1 to " << VX_CFG_NUM_WARPS
+                << " arrivals: wid=" << trace.wid << ", bar_id=0x" << std::hex << bar
+                << ", arg=0x" << arg << std::dec << std::endl;
+      std::abort();
+    }
+    commits_.at(b).queue.push_back(arrive);
+  }
+
+  // One arrival per cycle over the blocks, round-robin.
+  void send_arrivals() {
+    for (auto &c : commits_) {
+      c.full = (c.queue.size() >= kCommitQueue);
+    }
+    for (uint32_t i = 0; i < VX_CFG_NUM_TCU_BLOCKS; ++i) {
+      uint32_t b = (arrival_rr_ + i) % VX_CFG_NUM_TCU_BLOCKS;
+      auto &c = commits_.at(b);
+      if (c.queue.empty()) {
+        continue;
+      }
+      if (simobject_->bar_arrive_out.try_send(c.queue.front(), kArrivalDelay - 1)) {
+        c.queue.pop_front();
+        arrival_rr_ = b + 1;
+      }
+      break;
+    }
+  }
+  uint32_t arrival_rr_ = 0;
+#endif
 
   // The tile buffers cannot fetch a descriptor that breaks the alignment rule,
   // so SimX must not read it from its exact address either.
@@ -843,6 +935,9 @@ public:
     bool     kmajor = false;
     bool     sparse = false;
     uint64_t row = 0;       // block-major: LMEM address of the bank row
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    uint64_t tile = 0; // K-major: LMEM address of the B tile
+#endif
     int32_t  cta = -1;      // K-major: the (cta, step_k, step_n) block
     uint32_t step_k = 0;
     uint32_t step_n = 0;
@@ -852,6 +947,11 @@ public:
         return false;
       }
       if (kmajor) {
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        if (tile != key.tile) {
+          return false;
+        }
+#endif
         return cta == key.cta && step_k == key.step_k && step_n == key.step_n;
       }
       return row == key.row;
@@ -873,12 +973,48 @@ public:
     uint32_t cd_nregs = 0;
     uint32_t fmt_s = 0;
     uint32_t desc_b = 0;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    bool passed = false; // fired the last uop of its B block this cycle
+#endif
 
     // The A buffer forces a refetch on a WGMMA's first compute uop.
     bool first_compute() const {
       return step_m == 0 && step_n == 0 && step_k == 0;
     }
   };
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  std::array<tbuf_req_t, VX_CFG_NUM_TCU_BLOCKS> b_reqs_{}; // this cycle's uops
+
+  // Order the blocks for the next cycle's use of the B buffer. A block is ahead
+  // of another with the same B tile and an earlier B block to finish. Blocks with
+  // different B tiles take turns, one B block each.
+  void update_b_ahead() {
+    bool any_behind = false;
+    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+      auto &r = b_reqs_.at(b);
+      bool ahead = false;
+      for (uint32_t k = 0; k < VX_CFG_NUM_TCU_BLOCKS; ++k) {
+        auto &o = b_reqs_.at(k);
+        if (k == b || !r.valid || !o.valid) {
+          continue;
+        }
+        if (vt::smem_desc_offset(r.desc_b) == vt::smem_desc_offset(o.desc_b)) {
+          uint32_t pos_r = (r.step_k << 4) | r.step_n;
+          uint32_t pos_o = (o.step_k << 4) | o.step_n;
+          ahead |= (pos_r > pos_o) || (pos_r == pos_o && r.passed && !o.passed);
+        } else {
+          ahead |= (b_ahead_.at(b) || r.passed) && !o.passed;
+        }
+      }
+      b_ahead_.at(b) = ahead;
+      any_behind |= r.valid && !ahead;
+    }
+    if (!any_behind) {
+      b_ahead_.fill(false);
+    }
+  }
+#endif
 
   // Evaluate the A/B tile buffers for the uops at the head of each block
   // and return the blocks whose WGMMA compute uop may fire.
@@ -948,12 +1084,18 @@ public:
       req.cd_nregs     = tpuArgs.cd_nregs;
       req.fmt_s        = tpuArgs.fmt_s;
       req.desc_b       = wgmma_desc_[wid][1];
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      // A block ahead of another leaves the B buffer to it.
+      if (b_ahead_.at(b)) {
+        continue;
+      }
+#endif
       if (rep < 0) {
         rep = b;
       }
     }
 
-    // Shared B buffer, keyed by the lowest block with a uop.
+    // Shared B buffer, keyed by the lowest candidate block.
     bool bbuf_ready = true;
     if (rep >= 0) {
       auto& r = reqs.at(rep);
@@ -1008,7 +1150,7 @@ public:
     uint32_t ready_mask = 0;
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto& r = reqs.at(b);
-      if (!r.valid) {
+      if (!r.valid || rep < 0) {
         continue;
       }
       auto& p = reqs.at(rep);
@@ -1045,6 +1187,9 @@ public:
       }
     }
 
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    b_reqs_ = reqs;
+#endif
     return ready_mask;
   }
 
@@ -1065,6 +1210,9 @@ public:
       key.cta    = req.cta;
       key.step_k = req.step_k;
       key.step_n = req.step_n;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      key.tile = sd_b.base;
+#endif
     } else {
       uint32_t n_steps = xtile_n_of(req.cd_nregs) / cfg::tcN;
       uint32_t blk = req.step_k * n_steps + req.step_n;
@@ -1758,6 +1906,9 @@ private:
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
   std::array<abuf_slot_t, VX_CFG_NUM_TCU_BLOCKS> abuf_;
   bbuf_slot_t bbuf_;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> b_ahead_{}; // another block is behind this one, as of the last cycle
+#endif
 #endif
 };
 
@@ -1782,6 +1933,8 @@ op_string_t TcuUnit::op_string(TcuType tcu_type, IntrTcuArgs args) {
   case TcuType::TCU_LD:
     return {"TCU_LD." + std::string((args.fmt_d & 0x10) ? "MX." : "SP.")
              + std::string(vt::fmt_string(args.fmt_s)) + ".slot" + std::to_string(args.fmt_d & 0xf), ""};
+  case TcuType::WG_COMMIT:
+    return {"WG_COMMIT", ""};
   default:
     std::abort();
   }
@@ -1928,7 +2081,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
                                        fmt_s, fmt_d, 0, 0, 0, 1, 0, 1});
         uop_instr->set_src_reg(0, a0, RegType::Integer);
         uop_instr->set_src_reg(1, a1, RegType::Integer);
-        uop_instr->set_fu_lock(true);
+        uop_instr->set_fu_lock(macro_instr.get_fu_lock());
         uop_instr->set_fu_unlock(false);
         return uop_instr;
       }
@@ -1966,8 +2119,9 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
         uop_instr->set_src_reg(1, a1, RegType::Integer);
       uop_instr->set_src_reg(2, r, RegType::Float);
     }
-    // fu_lock on first uop, fu_unlock on last uop
-    uop_instr->set_fu_lock(uop_index == 0);
+    // fu_lock on first uop, fu_unlock on last uop; an asynchronous WGMMA takes
+    // no lock
+    uop_instr->set_fu_lock(uop_index == 0 && macro_instr.get_fu_lock());
     uop_instr->set_fu_unlock(uop_index == (total - 1));
   }
 #endif
@@ -1982,6 +2136,9 @@ TcuUnit::TcuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
 #ifdef TCU_META_ENABLE
     , agu_req_out(this, TCU_AGU_PORTS)
     , agu_rsp_in(this, TCU_AGU_PORTS, 2)
+#endif
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    , bar_arrive_out(this)
 #endif
     , result_stall_in(this, VX_CFG_NUM_TCU_BLOCKS, 2)
     , impl_(new Impl(this, core, sched)) {

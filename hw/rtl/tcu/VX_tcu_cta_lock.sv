@@ -123,6 +123,24 @@ module VX_tcu_cta_lock import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         ("%s CTA lock violation: a WGMMA uop fired with a cta_id that conflicts with another block's resident CTA",
          INSTANCE_ID))
 
+    // The lock is registered, so two CTAs could both start in a free cycle. They
+    // cannot: a block is ready only while the B buffer holds its own B offset,
+    // and the local-memory slots of two CTAs do not overlap.
+`ifndef SYNTHESIS
+    logic double_start;
+    always_comb begin
+        double_start = 1'b0;
+        for (int i = 0; i < BLOCK_SIZE; ++i) begin
+            for (int k = 0; k < BLOCK_SIZE; ++k) begin
+                if (leader_fire_b[i] && leader_fire_b[k] && (new_cta_b[i] != new_cta_b[k])) begin
+                    double_start = 1'b1;
+                end
+            end
+        end
+    end
+    `RUNTIME_ASSERT (~double_start, ("%s two CTAs started a WGMMA in the same cycle", INSTANCE_ID))
+`endif
+
 endmodule
 
 `endif // VX_CFG_TCU_WGMMA_ENABLE

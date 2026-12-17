@@ -28,6 +28,9 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] bbuf_ready,
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] cta_conflict,
     VX_mem_bus_if.master    abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS],
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    VX_txbar_bus_if.master  txbar_bus_if [`VX_CFG_NUM_TCU_BLOCKS],
+`endif
 `ifdef PERF_ENABLE
     output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] abuf_stalls,
     output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] abuf_lmem_reads,
@@ -167,6 +170,9 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .bbuf_ready       (bbuf_ready[block_idx]),
             .cta_conflict     (cta_conflict[block_idx]),
             .abuf_lmem_if     (abuf_lmem_if[block_idx]),
+        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            .txbar_bus_if     (txbar_bus_if[block_idx]),
+        `endif
         `ifdef PERF_ENABLE
             .abuf_stalls      (abuf_stalls[block_idx]),
             .abuf_lmem_reads  (abuf_lmem_reads[block_idx]),

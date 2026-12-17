@@ -33,7 +33,7 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
     input wire [CORE_ID_WIDTH-1:0] core_id,
 
     VX_warp_shared_if.slave warp_shared_if [NUM_REQS],
-`ifdef VX_CFG_EXT_DXA_ENABLE
+`ifdef VX_TXBAR_ENABLE
     VX_txbar_bus_if.slave   txbar_bus_if,
 `endif
     input wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
@@ -122,19 +122,27 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
     wire txbar_req_valid;
     barrier_t txbar_req;
     wire [BAR_ADDR_W-1:0] bar_read_addr;
-`ifdef VX_CFG_EXT_DXA_ENABLE
+`ifdef VX_TXBAR_ENABLE
     assign txbar_bus_if.ready = ~is_bar;
     wire txbar_fire = txbar_bus_if.valid && txbar_bus_if.ready;
     assign bar_read_addr = is_bar ? req.bar_addr : txbar_bus_if.data.addr;
-    // a completion releases one pending transaction event
+    // a completion releases one pending transaction event; a WG_COMMIT is an
+    // ordinary arrival
     barrier_t txbar_req_w;
     assign txbar_req_w.id        = '0;
-    assign txbar_req_w.is_event  = 1'b1;
     assign txbar_req_w.is_sync   = 1'b0;
     assign txbar_req_w.is_global = 1'b0;
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    assign txbar_req_w.is_event  = ~txbar_bus_if.data.is_arrive;
+    assign txbar_req_w.is_arrive = txbar_bus_if.data.is_arrive;
+    assign txbar_req_w.phase     = txbar_bus_if.data.is_arrive ? txbar_bus_if.data.phase : ~txbar_bus_if.data.is_done;
+    assign txbar_req_w.size_m1   = txbar_bus_if.data.size_m1;
+`else
+    assign txbar_req_w.is_event  = 1'b1;
     assign txbar_req_w.is_arrive = 1'b0;
     assign txbar_req_w.phase     = ~txbar_bus_if.data.is_done;
     assign txbar_req_w.size_m1   = '0;
+`endif
     VX_pipe_register #(
         .DATAW  (1 + $bits(barrier_t)),
         .RESETW (1)
@@ -186,6 +194,24 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
         .unlock_valid (bar_unlock_valid),
         .unlock_mask  (bar_unlock_mask)
     );
+
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // The program names the phase a WG_COMMIT arrives in: a barrier reused
+    // before its last generation completed, or with a lost or extra arrival,
+    // is in the other one.
+    wire     commit_chk_valid;
+    barrier_t commit_chk;
+    if (DIRECT) begin : g_commit_chk_direct
+        assign commit_chk_valid = txbar_fire;
+        assign commit_chk       = txbar_req_w;
+    end else begin : g_commit_chk_reg
+        assign commit_chk_valid = txbar_req_valid;
+        assign commit_chk       = txbar_req;
+    end
+    `RUNTIME_ASSERT (~(commit_chk_valid && commit_chk.is_arrive && (commit_chk.phase != bar_read_phase)),
+        ("%t: *** %s WG_COMMIT phase mismatch: expected=%b", $time, INSTANCE_ID, commit_chk.phase))
+    `UNUSED_VAR (commit_chk)
+`endif
 
     // wspawn
 

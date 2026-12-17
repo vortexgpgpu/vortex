@@ -98,6 +98,11 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // All active blocks in a warpgroup carry identical (desc_b, step_k,
     // step_n, cd_nregs), so the lowest-indexed active block (selected via
     // priority encoder) is a valid representative for the shared bbuf input.
+    //
+    // Asynchronous WGMMAs start the blocks a few uops apart. If the lowest
+    // block led, its next row would evict the one the others still read, and
+    // the blocks would run one after another. The block furthest behind
+    // therefore leads, which brings the blocks together again.
     // -----------------------------------------------------------------------
 
     wire                                              bbuf_ready_w;
@@ -149,10 +154,47 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
         wire [BLOCK_SIZE-1:0] bbuf_sel_oh;
         wire                  bbuf_sel_valid;
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        // A block is ahead of another with the same B tile and an earlier B
+        // block to finish. Blocks with different B tiles take turns, one B block
+        // each. Registered, so the choice below gets no deeper. When every block
+        // with a uop is ahead of another, the order is dropped: one always leads.
+        reg  [BLOCK_SIZE-1:0] ahead_r;
+        wire [BLOCK_SIZE-1:0] ahead_n;
+        for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_ahead
+            wire [BLOCK_SIZE-1:0] ahead_of;
+            for (genvar k = 0; k < BLOCK_SIZE; ++k) begin : g_ahead_of
+                if (k == b) begin : g_self
+                    assign ahead_of[k] = 1'b0;
+                end else begin : g_other
+                    wire same_tile = (req[b].desc_b[TCU_SMEM_DESC_OFF_BITS-1:0] == req[k].desc_b[TCU_SMEM_DESC_OFF_BITS-1:0]);
+                    wire [7:0] pos_b = {req[b].step_k, req[b].step_n};
+                    wire [7:0] pos_k = {req[k].step_k, req[k].step_n};
+                    wire later  = (pos_b > pos_k) || ((pos_b == pos_k) && req[b].pass_fire && ~req[k].pass_fire);
+                    wire yields = (ahead_r[b] || req[b].pass_fire) && ~req[k].pass_fire;
+                    assign ahead_of[k] = req[b].valid && req[k].valid && (same_tile ? later : yields);
+                end
+            end
+            assign ahead_n[b] = | ahead_of;
+        end
+        wire any_behind = | (req_valid_v & ~ahead_n);
+
+        always @(posedge clk) begin
+            if (reset) begin
+                ahead_r <= '0;
+            end else begin
+                ahead_r <= ahead_n & {BLOCK_SIZE{any_behind}};
+            end
+        end
+
+        wire [BLOCK_SIZE-1:0] bbuf_cand_v = req_valid_v & ~ahead_r;
+    `else
+        wire [BLOCK_SIZE-1:0] bbuf_cand_v = req_valid_v;
+    `endif
         VX_priority_encoder #(
             .N (BLOCK_SIZE)
         ) bbuf_rep_pe (
-            .data_in    (req_valid_v),
+            .data_in    (bbuf_cand_v),
             .onehot_out (bbuf_sel_oh),
             `UNUSED_PIN (index_out),
             .valid_out  (bbuf_sel_valid)
@@ -290,8 +332,14 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire same_cd_n   = (req[b].cd_nregs     == bbuf_req_cd_nregs);
         // Inactive blocks always "match" (they don't consume bbuf data).
         // Active blocks must match the representative's key.
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        // Without a representative, every active block waits.
+        assign block_key_match[b] = !req[b].valid
+                                  || (bbuf_req_valid && same_desc_b && same_step_k && same_step_n && same_cd_n);
+    `else
         assign block_key_match[b] = !req[b].valid
                                   || (same_desc_b && same_step_k && same_step_n && same_cd_n);
+    `endif
     end
 
     // -----------------------------------------------------------------------

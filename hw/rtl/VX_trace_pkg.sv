@@ -249,6 +249,10 @@ package VX_trace_pkg;
                     end else begin
                         if (op_args.wctl.is_bar_arrive) begin
                             `TRACE(level, ("BAR.ARRIVE"))
+                    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                        end else if (op_args.wctl.no_drain) begin
+                            `TRACE(level, ("WG_WAIT"))
+                    `endif
                         end else begin
                             `TRACE(level, ("BAR.WAIT"))
                         end

@@ -26,6 +26,11 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0] tbuf_rs2_data,
     input wire          tbuf_ready,
 `endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // WG_COMMIT: the block's barrier unit can take one; the array takes it
+    input wire          commit_ready,
+    output wire         commit_fire,
+`endif
 
     // Metadata write port from the block's VX_tcu_agu.
 `ifdef TCU_META_ENABLE
@@ -126,6 +131,9 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [TCU_BLOCK_CAP-1:0][`VX_CFG_XLEN-1:0] rs2_data;
 `endif
     wire exe_ready_extra; // additional ready gating (tbuf_ready)
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    wire is_wg_commit = (execute_if.data.op_type == INST_TCU_WG_COMMIT);
+`endif
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
     wire [TCU_MAX_META_BLOCK_WIDTH-1:0] wmma_sp_meta; // the sparse metadata SRAM's block (VX_tcu_sp_meta below)
 `endif
@@ -154,7 +162,11 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block = wmma_sp_meta;
   `endif
 
+  `ifdef VX_CFG_TCU_ASYNC_ENABLE
+    assign exe_ready_extra = is_wgmma ? tbuf_ready : (~is_wg_commit || commit_ready);
+  `else
     assign exe_ready_extra = ~is_wgmma || tbuf_ready;
+  `endif
 `else
     // FEDP2K widens rs1_data past the RF operand; the upper half stays zero.
     assign rs1_data = $bits(rs1_data)'(execute_if.data.rs1_data);
@@ -178,6 +190,14 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `else
     wire is_wgmma_setup = 1'b0;
 `endif
+    // A result slot is taken by a compute micro-op, and by a WG_COMMIT, which
+    // keeps its place among the results and carries no data.
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    wire takes_result_slot = execute_if.data.header.wb || is_wg_commit;
+`else
+    wire takes_result_slot = execute_if.data.header.wb;
+`endif
+    `UNUSED_VAR (takes_result_slot)
     wire setup_enqueue = execute_fire && is_wgmma_setup;
     wire fedp_enqueue  = execute_fire && !is_wgmma_setup;
 
@@ -290,6 +310,15 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire admit_ready = ~mdata_queue_full && ~landq_credits_full
                     && (~fedp_done || result_if.ready)
                     && exe_ready_extra;
+
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // The commit's own acceptance, without the tile buffers' ready, the
+    // deepest input of execute_if.ready.
+    wire commit_unblocked;
+    assign commit_fire = execute_if.valid && is_wg_commit && commit_ready && commit_unblocked;
+    `RUNTIME_ASSERT (commit_fire == (execute_fire && is_wg_commit),
+        ("%t: %s: WG_COMMIT acceptance out of step with the micro-op", $time, INSTANCE_ID))
+`endif
 
     wire setup_ready = ~is_wgmma_setup || ~setup_valid_r || result_if.ready;
 
@@ -669,12 +698,15 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // result, and only a setup micro-op has no writeback.
         `RUNTIME_ASSERT (~mdata_queue_full || landq_credits_full,
             ("%t: %s: header queue full with landing credits left", $time, INSTANCE_ID))
-        `RUNTIME_ASSERT (~execute_if.valid || execute_if.data.header.wb || is_wgmma_setup,
+        `RUNTIME_ASSERT (~execute_if.valid || takes_result_slot || is_wgmma_setup,
             ("%t: %s: a compute micro-op without a writeback", $time, INSTANCE_ID))
         `UNUSED_VAR (admit_ready)
         wire slice_blocked = landq_credits_full || (fedp_done && ~result_if.ready)
-                          || (execute_if.data.header.wb && ~slice_last);
+                          || (takes_result_slot && ~slice_last);
         assign execute_if.ready = ~slice_blocked && exe_ready_extra && setup_ready;
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        assign commit_unblocked = ~slice_blocked;
+    `endif
         wire slice_issue = execute_if.valid && ~is_wgmma_setup && ~landq_credits_full
                         && (~fedp_done || result_if.ready) && exe_ready_extra;
         wire slice_done  = slice_delay_pipe[0];
@@ -740,6 +772,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     end else begin : g_no_slices
         assign execute_if.ready = admit_ready && setup_ready;
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        assign commit_unblocked = ~mdata_queue_full && ~landq_credits_full
+                               && (~fedp_done || result_if.ready);
+    `endif
         assign slice_idx   = '0;
         assign array_issue = fedp_enqueue;
         assign d_val       = d_pe;

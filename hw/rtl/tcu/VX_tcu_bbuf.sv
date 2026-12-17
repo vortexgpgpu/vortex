@@ -211,6 +211,11 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [3:0]                 slot_step_k_r;
     logic [3:0]                 slot_step_n_r;
     logic [NCTA_WIDTH-1:0]      slot_cta_id_r;
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // Consecutive WGMMAs of a CTA can overlap across the blocks, so a K-major
+    // hit also compares the B tile the block came from.
+    logic [TCU_SMEM_DESC_OFF_BITS-1:0] slot_desc_b_off_r;
+`endif
     // A WGMMA's first uops may use the slot only after a fetch made for one of
     // them: its B tile, in either layout, can be rewritten between WGMMAs and
     // kernels. Set by that fetch and cleared by a last uop, so one refetch
@@ -268,6 +273,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_cta_id_r == req_cta_id)
         && (slot_step_k_r == req_step_k)
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        && (slot_desc_b_off_r == req_desc_b[TCU_SMEM_DESC_OFF_BITS-1:0])
+    `endif
         && (slot_step_n_r == req_step_n);
 
     // Block-major residency is the existing dense/sparse branch; K-major
@@ -563,6 +571,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             slot_step_k_r       <= req_step_k;
                             slot_step_n_r       <= req_step_n;
                             slot_cta_id_r       <= req_cta_id;
+                        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                            slot_desc_b_off_r   <= req_desc_b[TCU_SMEM_DESC_OFF_BITS-1:0];
+                        `endif
                             km_req_ctr_r        <= '0;
                             km_rsp_ctr_r        <= '0;
                             km_word_off_req_r   <= km_word_off_init;

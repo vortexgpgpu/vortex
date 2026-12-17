@@ -37,6 +37,11 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
     // Bank-parallel LMEM read port
     VX_mem_bus_if.master    tcu_lmem_if,
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // the blocks' WG_COMMIT arrivals, one at a time to the barrier unit
+    VX_txbar_bus_if.slave   block_txbar_bus_if [BLOCK_SIZE],
+    VX_txbar_bus_if.master  txbar_bus_if,
+`endif
 `endif
 
     input wire              clk,
@@ -69,6 +74,17 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .bbuf_ready     (bbuf_ready),
         .cta_conflict   (cta_conflict)
     );
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    VX_txbar_arb #(
+        .NUM_REQS (BLOCK_SIZE),
+        .OUT_BUF  (3)
+    ) txbar_arb (
+        .clk        (clk),
+        .reset      (reset),
+        .bus_in_if  (block_txbar_bus_if),
+        .bus_out_if (txbar_bus_if)
+    );
+`endif
 `else
 `ifdef PERF_ENABLE
     assign tcu_perf.tbuf_stalls     = '0;

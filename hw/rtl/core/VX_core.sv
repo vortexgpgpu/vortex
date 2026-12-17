@@ -84,6 +84,32 @@ import VX_tcu_pkg::*;
 `ifdef VX_CFG_EXT_DXA_ENABLE
     VX_txbar_bus_if     dxa_txbar_bus_if();
 `endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    VX_txbar_bus_if     tcu_block_txbar_bus_if[`VX_CFG_NUM_TCU_BLOCKS]();
+
+    // The barrier unit's posted updates: with DXA its completions, first, then
+    // the WG_COMMIT arrivals. The DXA completion queue does not wait, so it
+    // has fixed priority; a TCU block holds its commits while its arrivals wait.
+    localparam TXBAR_TCU_IDX = `VX_CFG_EXT_DXA_ENABLED;
+    VX_txbar_bus_if     txbar_bus_in_if[TXBAR_TCU_IDX + 1]();
+    VX_txbar_bus_if     txbar_bus_if();
+
+`ifdef VX_CFG_EXT_DXA_ENABLE
+    assign txbar_bus_in_if[0].valid = dxa_txbar_bus_if.valid;
+    assign txbar_bus_in_if[0].data  = dxa_txbar_bus_if.data;
+    assign dxa_txbar_bus_if.ready   = txbar_bus_in_if[0].ready;
+`endif
+
+    VX_txbar_arb #(
+        .NUM_REQS (TXBAR_TCU_IDX + 1),
+        .ARBITER  ("P")
+    ) txbar_arb (
+        .clk        (clk),
+        .reset      (reset),
+        .bus_in_if  (txbar_bus_in_if),
+        .bus_out_if (txbar_bus_if)
+    );
+`endif
 
     // the LSU blocks' memory paths
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
@@ -379,7 +405,9 @@ import VX_tcu_pkg::*;
         .slice_if       (slice_sched_if),
     `endif
         .warp_shared_if (warp_shared_if),
-    `ifdef VX_CFG_EXT_DXA_ENABLE
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        .txbar_bus_if   (txbar_bus_if),
+    `elsif VX_CFG_EXT_DXA_ENABLE
         .txbar_bus_if   (dxa_txbar_bus_if),
     `endif
         .committed_warps(committed_warps),
@@ -568,6 +596,10 @@ import VX_tcu_pkg::*;
         .abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
         .tcu_lmem_if      (tcu_lmem_if),
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        .block_txbar_bus_if (tcu_block_txbar_bus_if),
+        .txbar_bus_if     (txbar_bus_in_if[TXBAR_TCU_IDX]),
+    `endif
     `endif
         .clk              (clk),
         .reset            (reset)
@@ -679,6 +711,9 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                 .tcu_cta_conflict     (tcu_cta_conflict[i]),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+            `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
+            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
@@ -913,6 +948,9 @@ import VX_tcu_pkg::*;
                     .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                     .tcu_cta_conflict     (tcu_cta_conflict[i]),
                     .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+                `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                    .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
+                `endif
                 `ifdef PERF_ENABLE
                     .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                     .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
@@ -994,6 +1032,9 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready),
                 .tcu_cta_conflict     (tcu_cta_conflict),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
+            `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                .tcu_txbar_bus_if     (tcu_block_txbar_bus_if),
+            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads),

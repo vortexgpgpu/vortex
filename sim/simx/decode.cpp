@@ -46,6 +46,9 @@
                                      || defined(VX_CFG_TCU_MX_ENABLE) || defined(VX_CFG_TCU_DSM_ENABLE))
 #error "VX_CFG_TCU_WGMMA/SPARSE/MX/DSM_ENABLE require VX_CFG_EXT_TCU_ENABLE"
 #endif
+#if defined(VX_CFG_TCU_ASYNC_ENABLE) && !defined(VX_CFG_TCU_WGMMA_ENABLE)
+#error "VX_CFG_TCU_ASYNC_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
+#endif
 #if defined(VX_CFG_EXT_DXA_ENABLE) && !defined(VX_CFG_LMEM_ENABLE)
 #error "VX_CFG_EXT_DXA_ENABLE requires VX_CFG_LMEM_ENABLE"
 #endif
@@ -482,6 +485,7 @@ static op_string_t op_string(const Instr &instr) {
       }
       case WctlType::PRED:   return {wctlArgs.is_cond_neg ? "PRED.N":"PRED", ""};
       case WctlType::WSYNC:  return {"WSYNC", ""};
+      case WctlType::WG_WAIT: return {"WG_WAIT", ""};
       case WctlType::FRAG_WAIT:    return {"FRAG.WAIT", ""};
       case WctlType::FRAG_RELEASE: return {"FRAG.RELEASE", ""};
       default:
@@ -636,7 +640,10 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
   #else
     is_fp |= (funct7 == 0x2);
   #endif
-  #endif
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    is_fp &= !((funct7 == 0x2) && (funct3 == 3 || funct3 == 4)); // WG_COMMIT, WG_WAIT
+#endif
+#endif
     break;
 #ifdef VX_CFG_EXT_RTU_ENABLE
   case Opcode::EXT2: // GETWF and CB_RET
@@ -1271,13 +1278,39 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         bool is_sparse = (rs2 & 1) != 0;
         uint32_t cd_nregs = (rs2 >> 1) & 0x3;
         bool is_a_smem = (rs2 >> 3) & 1;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        // asynchronous: the micro-ops leave the issue slot open to other warps
+        instr->set_fu_lock(((rs2 >> 4) & 1) == 0);
+#endif
         instr->set_op_type(is_sparse ? TcuType::WGMMA_SP : TcuType::WGMMA);
         instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0});
         instr->set_fcsr_use(tcu_meta_reads(fmt_s, is_sparse), 0);
         instr->set_macro_op();
       } break;
-    #endif // VX_CFG_TCU_WGMMA_ENABLE
-    #ifdef TCU_META_ENABLE
+#endif // VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      case 3: { // WG_COMMIT
+        if (rd != 0) {
+          return this->illegal(uuid, is_rvc);
+        }
+        instr->set_op_type(TcuType::WG_COMMIT);
+        instr->set_args(IntrTcuArgs{0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        instr->set_src_reg(0, rs1, RegType::Integer);
+        instr->set_src_reg(1, rs2, RegType::Integer);
+      } break;
+      case 4: // WG_WAIT — a barrier wait, run by the warp-control unit
+        if (rd != 0) {
+          return this->illegal(uuid, is_rvc);
+        }
+        instr->set_fu_type(FUType::SFU);
+        instr->set_op_type(WctlType::WG_WAIT);
+        instr->set_args(IntrWctlArgs{});
+        instr->set_src_reg(0, rs1, RegType::Integer);
+        instr->set_src_reg(1, rs2, RegType::Integer);
+        instr->set_wstall(true);
+        break;
+#endif // VX_CFG_TCU_ASYNC_ENABLE
+#ifdef TCU_META_ENABLE
       case 2: { // TCU_LD — rd[4] selects sparse/MX metadata namespace.
         uint32_t fmt_s = rs2;
         uint32_t slot  = rd;
@@ -1287,16 +1320,16 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_src_reg(0, rs1, RegType::Integer);
         instr->set_fcsr_use(0, (rd & 0x10) ? Instr::FCSR_FRM : Instr::FCSR_FFLAGS);
       } break;
-    #endif // TCU_META_ENABLE
+#endif // TCU_META_ENABLE
       default:
         return this->illegal(uuid, is_rvc);
       }
     } break;
-  #else
+#else
     case 2:
       std::cout << "Error: TCU instruction on a core built without VX_CFG_EXT_TCU_ENABLE" << std::endl;
       std::abort();
-  #endif
+#endif
     case 4: { // Load/Store Packing extensions — macro-ops, sequencer expands to N single-elem uops
       instr->set_fu_type(FUType::LSU);
       instr->set_op_type(LsuType::LOAD);
@@ -1598,7 +1631,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
   // a tensor MMA writes its result fragment to FP registers
   auto op_type = instr->get_op_type();
   if (auto tcu = std::get_if<TcuType>(&op_type)) {
-    fs_dirty |= (*tcu != TcuType::TCU_LD);
+    fs_dirty |= (*tcu != TcuType::TCU_LD) && (*tcu != TcuType::WG_COMMIT);
   }
 #endif
   instr->set_fs_dirty(fs_dirty);

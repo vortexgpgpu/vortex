@@ -89,6 +89,14 @@
     `define VX_SCHED_UNLOCK_ENABLE
 `endif
 
+// The shared barrier unit takes posted updates from units outside the SFU: DXA
+// completions and WG_COMMIT arrivals.
+`ifdef VX_CFG_EXT_DXA_ENABLE
+    `define VX_TXBAR_ENABLE
+`elsif VX_CFG_TCU_ASYNC_ENABLE
+    `define VX_TXBAR_ENABLE
+`endif
+
 // Cluster-resident graphics units: RASTER and OM (and their caches) live at
 // cluster level; TEX, RTU and DXA are socket-resident.
 `ifdef VX_CFG_EXT_RASTER_ENABLE
@@ -176,6 +184,12 @@
     `endif
 `endif
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    `ifndef VX_CFG_TCU_WGMMA_ENABLE
+        `error "VX_CFG_TCU_ASYNC_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
+    `endif
+`endif
+
 `ifdef VX_CFG_EXT_DXA_ENABLE
     `ifndef VX_CFG_LMEM_ENABLE
         `error "VX_CFG_EXT_DXA_ENABLE requires VX_CFG_LMEM_ENABLE"
@@ -194,6 +208,12 @@
 // the issue arbiter interleaves them with other warps'. Internal derived macro.
 `ifdef EXT_LDST_ANY_ENABLE
     `define UOP_ISSUE_YIELD_ENABLE
+`endif
+
+// Asynchronous WGMMA: the scoreboard holds a slice's TCU for one warp's
+// unlocked WGMMA micro-ops, from the first to the last. Internal derived macro.
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    `define TCU_ISSUE_LOCK_ENABLE
 `endif
 
 // A launch master supplies its warp's lane launch words: the raster engine's
