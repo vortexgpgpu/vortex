@@ -233,7 +233,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   −22.9% cycles on the a100 profile (SimX). Case: `parity-mixfu-lanes`.
 - **Cores that share a socket's dcache keep its paired reads merged.** One arbiter per dcache port could pass two cores' parts
   of a 2-port read-merge pair in opposite orders, and the pair's uniform reads then missed the merge; the pair now shares one
-  arbiter that gives a core a turn on both ports. *Why:* −4.6% cycles (rtlsim). Case: `parity-vm-vecadd-wide-socket2`.
+  arbiter that gives a core a turn on both ports. *Why:* −4.3% cycles (rtlsim). Case: `parity-vm-vecadd-wide-socket2`.
 - **The `decode:` traces name the warp.** The decoder printed as `wid` the warp's index within its fetch slice, and the uop
   sequencer its index within its issue slice; both now print the warp id, as dispatch and commit do.
 - **SimX's L1 MMUs are per socket under VM, as in the RTL.** SimX built a dMMU and an iMMU per core, so with `SOCKET_SIZE > 1`

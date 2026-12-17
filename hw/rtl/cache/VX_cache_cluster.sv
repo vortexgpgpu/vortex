@@ -111,8 +111,9 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     // the other port's part is a plain read, the only kind that merges, and
     // the core's last turn with a plain read passed two; a core that sends
     // single parts costs no wait. A core whose late part shows up the cycle
-    // after its turn ended waits again, from its turn after the one that
-    // passes the late part. A turn holds the other cores' parts until the
+    // after a turn that ended without waiting waits again, from its turn after
+    // the one that passes the late part; a part that comes later than the wait
+    // does not bring it back. A turn holds the other cores' parts until the
     // cache takes the core's part, and the cache takes a port's head without
     // waiting on a request still in this arbiter, so every turn ends.
     // Stressed by two cores on one socket: parity-vm-vecadd-wide-socket2.
@@ -143,6 +144,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             reg [1:0] passed_r;                 // [port]: passed a plain read this turn
             reg [NUM_INPUTS-1:0] paired_r;      // [core]: its plain reads come in two parts
             reg [NUM_INPUTS-1:0] owed_r;        // [core]: its next turn passes a late part
+            reg waited_r;                       // the turn waits for a late part
             wire [LOG_NUM_INPUTS-1:0] pick;
             wire pick_valid;
             VX_generic_arbiter #(
@@ -162,9 +164,9 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             wire [1:0] done_n, served, passed_n, missed;
             for (genvar p = 0; p < 2; ++p) begin : g_port
                 wire late = paired_r[sel] && core_req_plain[2 * g + (p ^ 1)][sel];
-                // the last cycle ended cur_r's turn with the other port's plain
-                // read alone, and this port's part comes now
-                assign missed[p] = ~turn_r && passed_r[p ^ 1] && ~passed_r[p] && core_req_plain[2 * g + p][cur_r];
+                // the last cycle ended cur_r's turn, which had no wait, with the
+                // other port's plain read alone, and this port's part comes now
+                assign missed[p] = ~turn_r && ~waited_r && passed_r[p ^ 1] && ~passed_r[p] && core_req_plain[2 * g + p][cur_r];
                 assign done_n[p] = (~core_req_valid[2 * g + p][sel] && (turn_r || ~late))
                                 || (turn_r && done_r[p]);
                 assign served[p] = done_n[p] || core_req_fire[2 * g + p][sel];
@@ -191,6 +193,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
                 cur_r    <= sel;
                 done_r   <= served;
                 passed_r <= passed_n;
+                waited_r <= paired_r[sel];
             end
         end
     end else begin : g_no_pair_arb

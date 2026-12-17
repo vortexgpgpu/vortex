@@ -27,10 +27,11 @@ namespace {
 // port with no part gives up the turn, after waiting one cycle for a late part
 // when the other port's part is a plain read, the only kind that merges, and
 // the core's last turn with a plain read passed two; a core that sends single
-// parts costs no wait. A core whose late part shows up the cycle after its turn
-// ended waits again, from its turn after the one that passes the late part.
-// Requests leave as the per-port arbiter's do: the core's index joins the tag,
-// and a response returns to the core its tag names on the same port.
+// parts costs no wait. A core whose late part shows up the cycle after a turn
+// that ended without waiting waits again, from its turn after the one that
+// passes the late part; a part that comes later than the wait does not bring it
+// back. Requests leave as the per-port arbiter's do: the core's index joins the
+// tag, and a response returns to the core its tag names on the same port.
 class PairMemArbiter : public SimObject<PairMemArbiter> {
 public:
   // [port * num_inputs + input]
@@ -66,6 +67,7 @@ protected:
     passed_[0] = passed_[1] = false;
     paired_.assign(num_inputs_, true);
     owed_.assign(num_inputs_, false);
+    waited_ = false;
   }
 
   // Awake while a core's turn is open, and the cycle after one that passed a
@@ -77,7 +79,7 @@ protected:
     bool start = false;
     bool plain[2] = {false, false};
     if (!turn_) {
-      if ((passed_[0] != passed_[1]) && is_plain_read(ReqIn[(passed_[0] ? n : 0) + cur_])) {
+      if (!waited_ && (passed_[0] != passed_[1]) && is_plain_read(ReqIn[(passed_[0] ? n : 0) + cur_])) {
         owed_[cur_] = true; // the last turn's late part comes now
       }
       passed_[0] = passed_[1] = false;
@@ -88,6 +90,7 @@ protected:
         turn_ = true;
         start = true;
         done_[0] = done_[1] = false;
+        waited_ = paired_[cur_];
         for (uint32_t p = 0; p < 2; ++p) {
           plain[p] = is_plain_read(ReqIn[p * n + cur_]);
         }
@@ -156,6 +159,7 @@ private:
   bool passed_[2] = {false, false}; // the port passed a plain read this turn
   std::vector<bool> paired_;        // [core] its plain reads come in two parts
   std::vector<bool> owed_;          // [core] its next turn passes a late part
+  bool waited_ = false;             // the turn waits for a late part
 
   friend class SimObject<PairMemArbiter>;
 };
