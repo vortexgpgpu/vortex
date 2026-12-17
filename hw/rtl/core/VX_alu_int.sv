@@ -133,9 +133,9 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     // VOTE: a reduction over the warp's active lanes. With fewer lanes than
     // threads the warp reaches this block as packets (sop..eop, back to back),
     // so the reduction also takes the earlier packets' accumulated votes (see
-    // the vote collector below), and a lane's ballot bit is its thread index.
-    localparam VOTE_PACKETS = `VX_CFG_NUM_THREADS / NUM_LANES;
-    localparam VOTE_PID_W   = `LOG2UP(VOTE_PACKETS);
+    // the collector below), and a lane's ballot bit is its thread index.
+    localparam WARP_PACKETS = `VX_CFG_NUM_THREADS / NUM_LANES;
+    localparam WARP_PID_W   = `LOG2UP(WARP_PACKETS);
     wire is_vote = (execute_if.data.op_args.alu.xtype == ALU_TYPE_OTHER) && (alu_op[3:2] == 2'b00);
     wire [NUM_LANES-1:0] vote_true, vote_false;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_vote_calc
@@ -146,9 +146,9 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire vote_acc_true, vote_acc_false;
     wire [`VX_CFG_NUM_THREADS-1:0] vote_acc_ballot;
     wire [`VX_CFG_NUM_THREADS-1:0] vote_ballot;
-    if (VOTE_PACKETS > 1) begin : g_vote_ballot
-        for (genvar p = 0; p < VOTE_PACKETS; ++p) begin : g_p
-            assign vote_ballot[p * NUM_LANES +: NUM_LANES] = (execute_if.data.header.pid == VOTE_PID_W'(p)) ? vote_true : '0;
+    if (WARP_PACKETS > 1) begin : g_vote_ballot
+        for (genvar p = 0; p < WARP_PACKETS; ++p) begin : g_p
+            assign vote_ballot[p * NUM_LANES +: NUM_LANES] = (execute_if.data.header.pid == WARP_PID_W'(p)) ? vote_true : '0;
         end
     end else begin : g_vote_ballot_1
         assign vote_ballot = vote_true;
@@ -213,10 +213,14 @@ module VX_alu_int import VX_gpu_pkg::*; #(
         );
     end
 
-    // SHFL. The lane-select operands are packed into rs2 at fixed 6-bit strides,
-    // so a lane index wider than 6 bits would make the fields overlap.
-    `STATIC_ASSERT(LANE_BITS <= 6, ("invalid parameter: NUM_LANES=%0d exceeds the 6-bit SHFL operand stride", NUM_LANES))
-    if (NUM_LANES > 1) begin : g_shfl
+    // SHFL reads any lane of the warp.
+    if (SHFL_AT_DISPATCH) begin : g_shfl_at_dispatch
+        // the lane dispatch read rs1 from the source lane
+        assign shfl_result = alu_in1;
+    end else if (SHFL_COLLECT) begin : g_shfl_collected
+        // the collector below replays the result
+        assign shfl_result = '0;
+    end else if (NUM_LANES > 1) begin : g_shfl
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_i
             VX_alu_shfl_lane #(
                 .NUM_LANES (NUM_LANES)
@@ -416,16 +420,19 @@ module VX_alu_int import VX_gpu_pkg::*; #(
             `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_in `endif
             `ifdef VX_CFG_EXT_A_ENABLE , chk_trap, chk_fault `endif };
 
-    if (VOTE_PACKETS > 1) begin : g_vote_collector
+    if (WARP_PACKETS > 1) begin : g_collector
         // A vote spanning several packets: each packet is accepted and held
         // (its header queued) while the votes accumulate; the last packet
         // (eop) completes the warp's result, and the held packets then leave
-        // in order with it, the input stalled meanwhile.
-        // Hold releaser: the vote's eop packet, which dispatch sends right
-        // behind the held ones, independent of this unit's output. The queue
-        // holds at most one vote's packets.
-        wire vote_multi = is_vote && ~(execute_if.data.header.sop && execute_if.data.header.eop);
-        wire vote_fire  = execute_if.valid && execute_if.ready && vote_multi;
+        // in order with it, the input stalled meanwhile. A SHFL on a warp of
+        // several SIMD slices is held the same way while its packets' values
+        // collect, and reads them as it leaves.
+        // Hold releaser: the held instruction's eop packet, which dispatch
+        // sends right behind the held ones, independent of this unit's output.
+        // The queue holds at most one instruction's packets.
+        wire is_shfl = SHFL_COLLECT && inst_is_shfl(alu_op, execute_if.data.op_args.alu.xtype);
+        wire hold_op = is_shfl || (is_vote && ~(execute_if.data.header.sop && execute_if.data.header.eop));
+        wire hold_fire = execute_if.valid && execute_if.ready && hold_op;
 
         reg                            acc_true_r, acc_false_r;
         reg [`VX_CFG_NUM_THREADS-1:0]  acc_ballot_r;
@@ -433,17 +440,17 @@ module VX_alu_int import VX_gpu_pkg::*; #(
         reg [`VX_CFG_XLEN-1:0]         vote_final_r;
 
         wire [$bits(header_t)-1:0] q_hdr;
-        wire [`CLOG2(VOTE_PACKETS+1)-1:0] q_size;
+        wire [`CLOG2(WARP_PACKETS+1)-1:0] q_size;
         wire q_pop = replay_r && rsp_ready_in;
 
         VX_fifo_queue #(
             .DATAW  ($bits(header_t)),
-            .DEPTH  (VOTE_PACKETS),
+            .DEPTH  (WARP_PACKETS),
             .LUTRAM (1)
-        ) vote_queue (
+        ) hdr_queue (
             .clk      (clk),
             .reset    (reset),
-            .push     (vote_fire),
+            .push     (hold_fire),
             .pop      (q_pop),
             .data_in  (alu_hdr_in),
             .data_out (q_hdr),
@@ -461,7 +468,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
                 acc_ballot_r <= '0;
                 replay_r     <= 1'b0;
             end else begin
-                if (vote_fire) begin
+                if (hold_fire) begin
                     if (execute_if.data.header.eop) begin
                         acc_true_r   <= 1'b0;
                         acc_false_r  <= 1'b0;
@@ -477,7 +484,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
                     replay_r <= 1'b0;
                 end
             end
-            if (vote_fire && execute_if.data.header.eop) begin
+            if (hold_fire && execute_if.data.header.eop) begin
                 vote_final_r <= vote_result[0];
             end
         end
@@ -488,14 +495,71 @@ module VX_alu_int import VX_gpu_pkg::*; #(
 
         header_t replay_hdr;
         assign replay_hdr = q_hdr;
-        wire [RSP_DATAW-1:0] replay_data = {replay_hdr, {NUM_LANES{vote_final_r}}, PC_BITS'(0), 1'b0, INST_BR_BITS'(0), LANE_WIDTH'(0), 1'b0
+        wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] replay_result;
+
+        if (SHFL_COLLECT) begin : g_shfl_collector
+            // The warp's values and active lanes, and per held packet each
+            // lane's source lane (its own when that one is out of bounds).
+            reg [WARP_PACKETS-1:0][NUM_LANES-1:0][`VX_CFG_XLEN-1:0] value_r;
+            reg [WARP_PACKETS-1:0][NUM_LANES-1:0] active_r;
+            reg shfl_r;
+            wire [NUM_LANES-1:0][NT_BITS-1:0] src_lane, q_src_lane;
+            wire [`VX_CFG_NUM_THREADS-1:0][`VX_CFG_XLEN-1:0] values = value_r;
+            wire [`VX_CFG_NUM_THREADS-1:0] actives = active_r;
+
+            always @(posedge clk) begin
+                if (hold_fire) begin
+                    shfl_r <= is_shfl;
+                    for (integer p = 0; p < WARP_PACKETS; ++p) begin
+                        if (execute_if.data.header.pid == WARP_PID_W'(p)) begin
+                            value_r[p]  <= alu_in1;
+                            active_r[p] <= execute_if.data.header.tmask;
+                        end else if (execute_if.data.header.sop) begin
+                            active_r[p] <= '0;
+                        end
+                    end
+                end
+            end
+
+            VX_fifo_queue #(
+                .DATAW  (NUM_LANES * NT_BITS),
+                .DEPTH  (WARP_PACKETS),
+                .LUTRAM (1)
+            ) src_queue (
+                .clk      (clk),
+                .reset    (reset),
+                .push     (hold_fire),
+                .pop      (q_pop),
+                .data_in  (src_lane),
+                .data_out (q_src_lane),
+                `UNUSED_PIN (empty),
+                `UNUSED_PIN (alm_empty),
+                `UNUSED_PIN (full),
+                `UNUSED_PIN (alm_full),
+                `UNUSED_PIN (size)
+            );
+
+            for (genvar i = 0; i < NUM_LANES; ++i) begin : g_i
+                wire [NT_BITS-1:0] lane_id = NT_BITS'(execute_if.data.header.pid * NUM_LANES + i);
+                shfl_src_t src;
+                assign src = shfl_src(lane_id, alu_op[1:0], alu_in2[i]);
+                assign src_lane[i] = src.in_bounds ? src.lane : lane_id;
+                wire [NT_BITS-1:0] own_lane = NT_BITS'(replay_hdr.pid * NUM_LANES + i);
+                wire [NT_BITS-1:0] read_lane = actives[q_src_lane[i]] ? q_src_lane[i] : own_lane;
+                assign replay_result[i] = shfl_r ? values[read_lane] : vote_final_r;
+            end
+        end else begin : g_no_shfl_collector
+            assign replay_result = {NUM_LANES{vote_final_r}};
+        end
+
+        wire [RSP_DATAW-1:0] replay_data = {replay_hdr, replay_result, PC_BITS'(0), 1'b0, INST_BR_BITS'(0), LANE_WIDTH'(0), 1'b0
             `ifdef VX_CFG_EXT_C_ENABLE , 1'b0 `endif
             `ifdef VX_CFG_EXT_A_ENABLE , 2'b00 `endif };
 
-        assign rsp_valid_in     = replay_r || (execute_if.valid && ~vote_multi);
+        assign rsp_valid_in     = replay_r || (execute_if.valid && ~hold_op);
         assign rsp_data_in      = replay_r ? replay_data : alu_rsp_data;
-        assign execute_if.ready = ~replay_r && (vote_multi || rsp_ready_in);
-    end else begin : g_no_vote_collector
+        assign execute_if.ready = ~replay_r && (hold_op || rsp_ready_in);
+    end else begin : g_no_collector
         assign vote_acc_true    = 1'b0;
         assign vote_acc_false   = 1'b0;
         assign vote_acc_ballot  = '0;

@@ -18,7 +18,9 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
     parameter NUM_LANES  = 1,
     parameter OUT_BUF    = 0,
     // dispatch ports served, starting at issue slice port_base
-    parameter NUM_PORTS  = `VX_CFG_ISSUE_WIDTH
+    parameter NUM_PORTS  = `VX_CFG_ISSUE_WIDTH,
+    // SHFL: a lane's rs1 is read from the source lane its rs2 names
+    parameter SHFL       = 0
 ) (
     input  wire             clk,
     input  wire             reset,
@@ -224,7 +226,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
             wire iter_valid, iter_next;
             wire [LPID_WIDTH-1:0] iter_pid;
             wire iter_first, iter_last;
-            packet_t iter_packet;
+            packet_t iter_data, iter_packet;
 
             VX_nz_iterator #(
                 .DATAW   ($bits(packet_t)),
@@ -238,11 +240,28 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 .data_in (packets),
                 .next    (iter_next),
                 .valid_out(iter_valid),
-                .data_out(iter_packet),
+                .data_out(iter_data),
                 .pid     (iter_pid),
                 .sop     (iter_first),
                 .eop     (iter_last)
             );
+
+            if (SHFL != 0) begin : g_shfl
+                // the dispatch input holds the warp until its last packet, so
+                // every packet reaches all of its lanes
+                dispatch_t dispatch_head;
+                assign dispatch_head = dispatch_data[issue_idx];
+                `UNUSED_VAR (dispatch_head)
+                wire is_shfl = inst_is_shfl(INST_ALU_BITS'(dispatch_head.op_type), dispatch_head.op_args.alu.xtype);
+                for (genvar j = 0; j < NUM_LANES; ++j) begin : g_j
+                    wire [`CLOG2(`VX_CFG_SIMD_WIDTH)-1:0] src_lane = iter_data.rsdata[1][j][`CLOG2(`VX_CFG_SIMD_WIDTH)-1:0];
+                    assign iter_packet.rsdata[0][j] = is_shfl ? dispatch_rsdata[0][src_lane] : iter_data.rsdata[0][j];
+                end
+                assign iter_packet.rsdata[2:1] = iter_data.rsdata[2:1];
+                assign iter_packet.tmask = iter_data.tmask;
+            end else begin : g_no_shfl
+                assign iter_packet = iter_data;
+            end
 
             if (lane_dispatch_out_reg(NUM_LANES)) begin : g_out_reg
                 // The output register follows the iterator and holds the

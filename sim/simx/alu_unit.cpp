@@ -32,9 +32,9 @@ AluUnit::AluUnit(const SimContext &ctx, const char *name, Core *core)
     // multiplier keeps one result per cycle.
     // No buffer between the dispatch queue and the unit (!kGather): the input
     // holds only the queue's head.
-    // A multi-packet vote's held packets add up to kVotePackets results.
+    // A held instruction's packets add up to kWarpPackets results.
     : FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kInputSlots,
-                                               kMulLatency + 1 + 2 + ((kVotePackets > 1) ? kVotePackets : 0))
+                                               kMulLatency + 1 + 2 + ((kWarpPackets > 1) ? kWarpPackets : 0))
     , branch_ctl_out(this)
     , ReleaseOut(this)
     , result_stall_in(this, VX_CFG_NUM_ALU_BLOCKS, 2) {
@@ -275,11 +275,11 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
     // to the earlier packets' votes, and a lane's ballot bit is its thread
     // index (bits past XLEN drop out).
     auto vote_type = std::get<VoteType>(trace->op_type);
-    auto &vc = vote_.at(b);
-    bool multi = (kVotePackets > 1) && !(trace->sop && trace->eop);
-    bool has_vote_true = multi && vc.any_true;
-    bool has_vote_false = multi && vc.any_false;
-    Word ballot = multi ? vc.ballot : 0;
+    auto &col = collector_.at(b);
+    bool multi = (kWarpPackets > 1) && !(trace->sop && trace->eop);
+    bool has_vote_true = multi && col.any_true;
+    bool has_vote_false = multi && col.any_false;
+    Word ballot = multi ? col.ballot : 0;
     for (uint32_t t = thread_start; t < num_threads; ++t) {
       if (!tmask.test(t))
         continue;
@@ -311,27 +311,24 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
       std::abort();
     }
     if (multi) {
-      vc.any_true = !trace->eop && has_vote_true;
-      vc.any_false = !trace->eop && has_vote_false;
-      vc.ballot = trace->eop ? 0 : ballot;
-      vc.result = result;
+      col.any_true = !trace->eop && has_vote_true;
+      col.any_false = !trace->eop && has_vote_false;
+      col.ballot = trace->eop ? 0 : ballot;
+      col.result = result;
     }
     for (uint32_t t = thread_start; t < num_threads; ++t) {
       rd_data[t].i = result;
     }
 	} else if (std::get_if<ShflType>(&trace->op_type)) {
-		// The permute network spans one SIMD group, not the warp: a warp wider than
-		// the datapath executes as NUM_THREADS/NUM_ALU_LANES back-to-back groups,
-		// each with its own register-file row, and a shuffle cannot cross a group.
-		// The lane-select operands are therefore sliced to the group's lane width,
-		// and a masked source lane yields the reader's own value.
+		// Every lane reads any lane of the warp, whatever packet carries it: the
+		// lane-select fields are cut to the warp's lane width, and a masked source
+		// lane yields the reader's own value.
 		auto shfl_type = std::get<ShflType>(trace->op_type);
-		const uint32_t lanes = VX_CFG_NUM_ALU_LANES;
-		const int lane_mask = (int)lanes - 1;
+		const auto& op_tmask = trace->op_tmask;
+		const int lane_mask = VX_CFG_NUM_THREADS - 1;
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t base = (t / lanes) * lanes;
-			int i = (int)(t - base);
+			int i = (int)t;
 			auto bc  = rs2_data[t].i;
 			int bval = (bc >>  0) & lane_mask;
 			int cval = (bc >>  6) & lane_mask;
@@ -370,8 +367,7 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 			}
 			default: std::abort();
 			}
-			uint32_t src = base + (uint32_t)lane;
-			rd_data[t].i = tmask.test(src) ? rs1_data[src].i : rs1_data[t].i;
+			rd_data[t].i = op_tmask.test(lane) ? rs1_data[lane].i : rs1_data[t].i;
 		}
 	} else if (std::get_if<WgatherType>(&trace->op_type)) {
     // Each group of 4 lanes operates independently; the nominal source lane
@@ -698,8 +694,8 @@ void AluUnit::on_reset() {
   // From reset the switch favors the integer unit.
   rsp_grant_.fill(kPeMdv);
   chk_mis_.fill(false);
-  for (auto &vc : vote_) {
-    vc = VoteCollector{};
+  for (auto &col : collector_) {
+    col = Collector{};
   }
   chk_acc_.fill(false);
 }
@@ -767,34 +763,38 @@ bool AluUnit::issue(uint32_t b, instr_trace_t *trace) {
   auto& output = Outputs.at(b);
   uint32_t pending = pe_results_.at(b).at(kPeInt).size() + pe_results_.at(b).at(kPeMdv).size();
   const uint64_t now = SimPlatform::instance().cycles();
-  if constexpr (kVotePackets > 1) {
-    auto &vc = vote_.at(b);
-    if (now < vc.busy_until) {
+  if constexpr (kWarpPackets > 1) {
+    auto &col = collector_.at(b);
+    if (now < col.busy_until) {
       return false;
     }
-    if (std::get_if<VoteType>(&trace->op_type) && !(trace->sop && trace->eop)) {
-      // The last packet needs the output's room for the whole vote, and the
+    bool is_vote = std::get_if<VoteType>(&trace->op_type) != nullptr;
+    bool is_shfl = std::get_if<ShflType>(&trace->op_type) != nullptr;
+    if ((is_vote && !(trace->sop && trace->eop)) || (kShflCollect && is_shfl)) {
+      // The last packet needs the output's room for all of them, and the
       // integer unit's result buffer, which replays the held packets.
-      if (trace->eop && ((output.size() + pending + vc.held.size() + 1 > output.capacity())
+      if (trace->eop && ((output.size() + pending + col.held.size() + 1 > output.capacity())
                          || !pe_results_.at(b).at(kPeInt).empty())) {
         return false;
       }
       this->execute(b, trace);
-      vc.held.push_back(trace);
+      col.held.push_back(trace);
       if (trace->eop) {
         // The held packets leave the integer unit in order, one per cycle
-        // from the next, each with the warp's result in every lane.
-        Word result = vc.result;
+        // from the next, a vote's each with the warp's result in every lane.
+        Word result = col.result;
         uint32_t base = this->latency_of(trace) + 1;
-        for (uint32_t i = 0; i < vc.held.size(); ++i) {
-          auto held = vc.held[i];
-          for (auto &d : held->dst_data) {
-            d.i = result;
+        for (uint32_t i = 0; i < col.held.size(); ++i) {
+          auto held = col.held[i];
+          if (is_vote) {
+            for (auto &d : held->dst_data) {
+              d.i = result;
+            }
           }
           pe_results_.at(b).at(kPeInt).push_back(Result{now + base + 1 + i, held, false, {}, false});
         }
-        vc.busy_until = now + vc.held.size() + 1;
-        vc.held.clear();
+        col.busy_until = now + col.held.size() + 1;
+        col.held.clear();
         if (!kGather) {
           ReleaseOut.send(trace, 0);
         }

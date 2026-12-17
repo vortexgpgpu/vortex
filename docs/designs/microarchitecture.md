@@ -86,6 +86,20 @@ Vortex has a 6-stage pipeline:
 - **Execute**
   - ALU Unit
     - Handle arithmetic and branch operations
+    - Votes and shuffles span the warp, also with fewer ALU lanes than threads
+      (a warp of `NUM_THREADS / NUM_ALU_LANES` packets):
+      - a vote's packets are held until the last one completes the result;
+      - a shuffle (SHFL) on a warp of one SIMD slice is done at dispatch, where
+        the warp is whole: `VX_dispatcher` turns each thread's select operand
+        into its source lane ahead of the ALU's queue, and `VX_lane_dispatch`
+        reads `rs1` from that lane as it cuts each packet, so a shuffle costs
+        the cycles of any other ALU operation. The thread mask, the source
+        lanes and `rs1` leave the queue from an output register, which keeps
+        the network out of the queue's read path;
+      - with `SIMD_WIDTH < NUM_THREADS` the slices arrive one by one, and the
+        ALU holds a shuffle's packets as it does a vote's.
+
+    ![One SIMD slice: the dispatcher resolves each thread's source lane and the lane dispatch reads rs1 from it as it cuts the packets; several slices: the ALU collects the packets and replays them shuffled](../assets/img/shfl_warp_reach.svg)
   - FPU Unit
     - Handle floating-point operations
   - LSU Unit

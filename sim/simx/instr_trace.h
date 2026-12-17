@@ -62,6 +62,9 @@ public:
 
   std::shared_ptr<Instr> instr_ptr;
 
+  // The instruction's threads, of which tmask is this packet's share.
+  ThreadMask op_tmask;
+
   int  pid;
   bool sop;
   bool eop;
@@ -107,6 +110,7 @@ public:
     , dst_cnt(1)
     , dst_data_hi(VX_CFG_NUM_THREADS, 0)
 #endif
+    , op_tmask(0)
     , pid(-1)
     , sop(true)
     , eop(true)
@@ -140,6 +144,7 @@ public:
     , dst_data_hi(rhs.dst_data_hi)
 #endif
     , instr_ptr(rhs.instr_ptr)
+    , op_tmask(rhs.op_tmask)
     , pid(rhs.pid)
     , sop(rhs.sop)
     , eop(rhs.eop)

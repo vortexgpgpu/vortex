@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 372" role="img" aria-label="Two ways a shuffle reaches every lane of a warp wider than the ALU, for 8 threads on 4 ALU lanes and a shift up by 2. On a warp of one SIMD slice the dispatcher resolves each thread's source lane ahead of the ALU queue, and the lane dispatch reads rs1 from that lane of the whole warp as it cuts each packet, so the ALU passes rs1 through. On a warp of two SIMD slices the packets arrive slice by slice: the ALU collects their values and source lanes, and replays the packets with the shuffled values after the last one.">
+  <title>Two ways a shuffle reaches every lane of a warp wider than the ALU, for 8 threads on 4 ALU lanes and a shift up by 2. On a warp of one SIMD slice the dispatcher resolves each thread's source lane ahead of the ALU queue, and the lane dispatch reads rs1 from that lane of the whole warp as it cuts each packet, so the ALU passes rs1 through. On a warp of two SIMD slices the packets arrive slice by slice: the ALU collects their values and source lanes, and replays the packets with the shuffled values after the last one.</title>
+  <defs><marker id="shfl_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker><marker id="shfl_g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f7a4d"/></marker></defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; fill: #1b2733; font-size: 11.5px; }
+    .dh { font-size: 13px; font-weight: bold; }
+    .dm { fill: #5a6772; font-size: 11px; }
+    .db { fill: #fbfcfd; stroke: #5a7184; stroke-width: 1.2; }
+    .p0 { fill: #e8f0f8; stroke: #5a7184; stroke-width: 1; }
+    .p1 { fill: #e3f3ea; stroke: #5a7184; stroke-width: 1; }
+    .ln { stroke: #1b2733; stroke-width: 1.3; fill: none; }
+    .lg { stroke: #1f7a4d; stroke-width: 1.3; fill: none; }
+    .sep { stroke: #c9d1d9; stroke-width: 1; }
+    .g-t { fill: #1f7a4d; }
+  </style>
+  <rect width="720" height="372" fill="#ffffff"/>
+  <text x="360" y="20" class="dh" text-anchor="middle">8 threads, 4 ALU lanes: shift up by 2 (threads 0 and 1 have no source and keep their own value)</text>
+  <text x="20" y="46" class="dh">One SIMD slice: shuffled at dispatch</text>
+  <rect x="20" y="56" width="180" height="104" class="db"/>
+  <text x="110" y="74" class="dh" text-anchor="middle">Dispatcher</text>
+  <text x="110" y="91" text-anchor="middle">source lane per thread</text>
+  <rect x="30" y="102" width="20" height="20" class="p0"/>
+  <text x="40" y="116" text-anchor="middle">0</text>
+  <rect x="50" y="102" width="20" height="20" class="p0"/>
+  <text x="60" y="116" text-anchor="middle">1</text>
+  <rect x="70" y="102" width="20" height="20" class="p0"/>
+  <text x="80" y="116" text-anchor="middle">0</text>
+  <rect x="90" y="102" width="20" height="20" class="p0"/>
+  <text x="100" y="116" text-anchor="middle">1</text>
+  <rect x="110" y="102" width="20" height="20" class="p1"/>
+  <text x="120" y="116" text-anchor="middle">2</text>
+  <rect x="130" y="102" width="20" height="20" class="p1"/>
+  <text x="140" y="116" text-anchor="middle">3</text>
+  <rect x="150" y="102" width="20" height="20" class="p1"/>
+  <text x="160" y="116" text-anchor="middle">4</text>
+  <rect x="170" y="102" width="20" height="20" class="p1"/>
+  <text x="180" y="116" text-anchor="middle">5</text>
+  <text x="110" y="144" class="dm" text-anchor="middle">written over rs2</text>
+  <path d="M200,108 L228,108" class="ln" marker-end="url(#shfl_a)"/>
+  <rect x="230" y="56" width="200" height="104" class="db"/>
+  <text x="330" y="74" class="dh" text-anchor="middle">ALU queue head: whole warp</text>
+  <text x="242" y="98" class="dm">rs2</text>
+  <rect x="264" y="84" width="20" height="20" class="p0"/>
+  <text x="274" y="98" text-anchor="middle">0</text>
+  <rect x="284" y="84" width="20" height="20" class="p0"/>
+  <text x="294" y="98" text-anchor="middle">1</text>
+  <rect x="304" y="84" width="20" height="20" class="p0"/>
+  <text x="314" y="98" text-anchor="middle">0</text>
+  <rect x="324" y="84" width="20" height="20" class="p0"/>
+  <text x="334" y="98" text-anchor="middle">1</text>
+  <rect x="344" y="84" width="20" height="20" class="p1"/>
+  <text x="354" y="98" text-anchor="middle">2</text>
+  <rect x="364" y="84" width="20" height="20" class="p1"/>
+  <text x="374" y="98" text-anchor="middle">3</text>
+  <rect x="384" y="84" width="20" height="20" class="p1"/>
+  <text x="394" y="98" text-anchor="middle">4</text>
+  <rect x="404" y="84" width="20" height="20" class="p1"/>
+  <text x="414" y="98" text-anchor="middle">5</text>
+  <text x="242" y="138" class="dm">rs1</text>
+  <rect x="264" y="124" width="20" height="20" class="p0"/>
+  <text x="274" y="138" text-anchor="middle">a</text>
+  <rect x="284" y="124" width="20" height="20" class="p0"/>
+  <text x="294" y="138" text-anchor="middle">b</text>
+  <rect x="304" y="124" width="20" height="20" class="p0"/>
+  <text x="314" y="138" text-anchor="middle">c</text>
+  <rect x="324" y="124" width="20" height="20" class="p0"/>
+  <text x="334" y="138" text-anchor="middle">d</text>
+  <rect x="344" y="124" width="20" height="20" class="p1"/>
+  <text x="354" y="138" text-anchor="middle">e</text>
+  <rect x="364" y="124" width="20" height="20" class="p1"/>
+  <text x="374" y="138" text-anchor="middle">f</text>
+  <rect x="384" y="124" width="20" height="20" class="p1"/>
+  <text x="394" y="138" text-anchor="middle">g</text>
+  <rect x="404" y="124" width="20" height="20" class="p1"/>
+  <text x="414" y="138" text-anchor="middle">h</text>
+  <path d="M430,108 L458,108" class="ln" marker-end="url(#shfl_a)"/>
+  <rect x="460" y="56" width="130" height="104" class="db"/>
+  <text x="525" y="74" class="dh" text-anchor="middle">Lane dispatch</text>
+  <text x="525" y="90" class="g-t" text-anchor="middle">rs1[source lane]</text>
+  <rect x="485" y="97" width="20" height="20" class="p0"/>
+  <text x="495" y="111" text-anchor="middle">a</text>
+  <rect x="505" y="97" width="20" height="20" class="p0"/>
+  <text x="515" y="111" text-anchor="middle">b</text>
+  <rect x="525" y="97" width="20" height="20" class="p0"/>
+  <text x="535" y="111" text-anchor="middle">a</text>
+  <rect x="545" y="97" width="20" height="20" class="p0"/>
+  <text x="555" y="111" text-anchor="middle">b</text>
+  <rect x="485" y="127" width="20" height="20" class="p1"/>
+  <text x="495" y="141" text-anchor="middle">c</text>
+  <rect x="505" y="127" width="20" height="20" class="p1"/>
+  <text x="515" y="141" text-anchor="middle">d</text>
+  <rect x="525" y="127" width="20" height="20" class="p1"/>
+  <text x="535" y="141" text-anchor="middle">e</text>
+  <rect x="545" y="127" width="20" height="20" class="p1"/>
+  <text x="555" y="141" text-anchor="middle">f</text>
+  <path d="M590,108 L618,108" class="ln" marker-end="url(#shfl_a)"/>
+  <rect x="620" y="56" width="80" height="104" class="db"/>
+  <text x="660" y="74" class="dh" text-anchor="middle">ALU</text>
+  <text x="660" y="104" text-anchor="middle">passes rs1</text>
+  <text x="660" y="120" text-anchor="middle">2 packets,</text>
+  <text x="660" y="136" text-anchor="middle">2 cycles</text>
+  <path d="M20,180 L700,180" class="sep"/>
+  <text x="20" y="204" class="dh">Several SIMD slices: collected in the ALU</text>
+  <rect x="20" y="214" width="130" height="134" class="db"/>
+  <text x="85" y="232" class="dh" text-anchor="middle">Lane dispatch</text>
+  <text x="85" y="249" text-anchor="middle">one slice at a time</text>
+  <rect x="45" y="260" width="20" height="20" class="p0"/>
+  <text x="55" y="274" text-anchor="middle">a</text>
+  <rect x="65" y="260" width="20" height="20" class="p0"/>
+  <text x="75" y="274" text-anchor="middle">b</text>
+  <rect x="85" y="260" width="20" height="20" class="p0"/>
+  <text x="95" y="274" text-anchor="middle">c</text>
+  <rect x="105" y="260" width="20" height="20" class="p0"/>
+  <text x="115" y="274" text-anchor="middle">d</text>
+  <rect x="45" y="296" width="20" height="20" class="p1"/>
+  <text x="55" y="310" text-anchor="middle">e</text>
+  <rect x="65" y="296" width="20" height="20" class="p1"/>
+  <text x="75" y="310" text-anchor="middle">f</text>
+  <rect x="85" y="296" width="20" height="20" class="p1"/>
+  <text x="95" y="310" text-anchor="middle">g</text>
+  <rect x="105" y="296" width="20" height="20" class="p1"/>
+  <text x="115" y="310" text-anchor="middle">h</text>
+  <text x="85" y="335" class="dm" text-anchor="middle">rs1 and select</text>
+  <path d="M150,281 L188,281" class="ln" marker-end="url(#shfl_a)"/>
+  <rect x="190" y="214" width="510" height="134" class="db"/>
+  <text x="445" y="232" class="dh" text-anchor="middle">ALU</text>
+  <text x="290" y="252" text-anchor="middle">collect until the last packet</text>
+  <text x="214" y="276" class="dm">rs1</text>
+  <rect x="240" y="262" width="20" height="20" class="p0"/>
+  <text x="250" y="276" text-anchor="middle">a</text>
+  <rect x="260" y="262" width="20" height="20" class="p0"/>
+  <text x="270" y="276" text-anchor="middle">b</text>
+  <rect x="280" y="262" width="20" height="20" class="p0"/>
+  <text x="290" y="276" text-anchor="middle">c</text>
+  <rect x="300" y="262" width="20" height="20" class="p0"/>
+  <text x="310" y="276" text-anchor="middle">d</text>
+  <rect x="320" y="262" width="20" height="20" class="p1"/>
+  <text x="330" y="276" text-anchor="middle">e</text>
+  <rect x="340" y="262" width="20" height="20" class="p1"/>
+  <text x="350" y="276" text-anchor="middle">f</text>
+  <rect x="360" y="262" width="20" height="20" class="p1"/>
+  <text x="370" y="276" text-anchor="middle">g</text>
+  <rect x="380" y="262" width="20" height="20" class="p1"/>
+  <text x="390" y="276" text-anchor="middle">h</text>
+  <text x="202" y="312" class="dm">source</text>
+  <rect x="240" y="298" width="20" height="20" class="p0"/>
+  <text x="250" y="312" text-anchor="middle">0</text>
+  <rect x="260" y="298" width="20" height="20" class="p0"/>
+  <text x="270" y="312" text-anchor="middle">1</text>
+  <rect x="280" y="298" width="20" height="20" class="p0"/>
+  <text x="290" y="312" text-anchor="middle">0</text>
+  <rect x="300" y="298" width="20" height="20" class="p0"/>
+  <text x="310" y="312" text-anchor="middle">1</text>
+  <rect x="320" y="298" width="20" height="20" class="p1"/>
+  <text x="330" y="312" text-anchor="middle">2</text>
+  <rect x="340" y="298" width="20" height="20" class="p1"/>
+  <text x="350" y="312" text-anchor="middle">3</text>
+  <rect x="360" y="298" width="20" height="20" class="p1"/>
+  <text x="370" y="312" text-anchor="middle">4</text>
+  <rect x="380" y="298" width="20" height="20" class="p1"/>
+  <text x="390" y="312" text-anchor="middle">5</text>
+  <text x="320" y="337" class="dm" text-anchor="middle">one register per thread, one queue entry per packet</text>
+  <path d="M400,281 L498,281" class="lg" marker-end="url(#shfl_g)"/>
+  <text x="449" y="272" class="g-t" text-anchor="middle">rs1[source lane]</text>
+  <text x="570" y="252" text-anchor="middle">replay, one packet per cycle</text>
+  <rect x="530" y="262" width="20" height="20" class="p0"/>
+  <text x="540" y="276" text-anchor="middle">a</text>
+  <rect x="550" y="262" width="20" height="20" class="p0"/>
+  <text x="560" y="276" text-anchor="middle">b</text>
+  <rect x="570" y="262" width="20" height="20" class="p0"/>
+  <text x="580" y="276" text-anchor="middle">a</text>
+  <rect x="590" y="262" width="20" height="20" class="p0"/>
+  <text x="600" y="276" text-anchor="middle">b</text>
+  <rect x="530" y="298" width="20" height="20" class="p1"/>
+  <text x="540" y="312" text-anchor="middle">c</text>
+  <rect x="550" y="298" width="20" height="20" class="p1"/>
+  <text x="560" y="312" text-anchor="middle">d</text>
+  <rect x="570" y="298" width="20" height="20" class="p1"/>
+  <text x="580" y="312" text-anchor="middle">e</text>
+  <rect x="590" y="298" width="20" height="20" class="p1"/>
+  <text x="600" y="312" text-anchor="middle">f</text>
+  <text x="590" y="337" class="dm" text-anchor="middle">input stalled</text>
+</svg>

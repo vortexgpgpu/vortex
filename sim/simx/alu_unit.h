@@ -26,9 +26,12 @@ public:
   // (VX_CFG_IMUL_DPI_ENABLE / VX_CFG_IDIV_DPI_ENABLE).
   static constexpr uint32_t kMulDivLatency = 3;
 
-  // Packets a warp's instruction reaches a block in: a vote spanning several
-  // is held until its last packet completes the warp's result.
-  static constexpr uint32_t kVotePackets = VX_CFG_NUM_THREADS / VX_CFG_NUM_ALU_LANES;
+  // Packets a warp's instruction reaches a block in.
+  static constexpr uint32_t kWarpPackets = VX_CFG_NUM_THREADS / VX_CFG_NUM_ALU_LANES;
+
+  // A shuffle on a warp of several SIMD slices collects its packets like a
+  // multi-packet vote; a warp of one slice is shuffled at dispatch.
+  static constexpr bool kShflCollect = (VX_CFG_NUM_THREADS != VX_CFG_SIMD_WIDTH);
 
   // XLEN 64 multiplies take 1 (MULW), 3 (MUL) or 4
   // (MULH*) passes through the 32-bit multiplier, one a cycle while the
@@ -124,11 +127,11 @@ private:
   // back, and the last one resolves the check.
   std::array<bool, VX_CFG_NUM_ALU_BLOCKS> chk_mis_{};
 
-  // Per block: a vote spanning several packets (back to back on the block).
-  // The earlier packets' votes accumulate and the packets are held; the last
-  // packet completes the result, and the held packets then leave one per
-  // cycle while the block takes no input (until busy_until).
-  struct VoteCollector {
+  // Per block: a vote spanning several packets (back to back on the block), or
+  // a collected shuffle. The earlier packets' votes accumulate and the packets
+  // are held; the last packet completes the result, and the held packets then
+  // leave one per cycle while the block takes no input (until busy_until).
+  struct Collector {
     bool any_true = false;
     bool any_false = false;
     Word ballot = 0;
@@ -136,7 +139,7 @@ private:
     std::vector<instr_trace_t *> held;
     uint64_t busy_until = 0;
   };
-  std::array<VoteCollector, VX_CFG_NUM_ALU_BLOCKS> vote_;
+  std::array<Collector, VX_CFG_NUM_ALU_BLOCKS> collector_;
   std::array<bool, VX_CFG_NUM_ALU_BLOCKS> chk_acc_{};
 };
 

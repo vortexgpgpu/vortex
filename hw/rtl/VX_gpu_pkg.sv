@@ -629,6 +629,58 @@ package VX_gpu_pkg;
     localparam INST_VOTE_BITS =  2;
     localparam INST_SHFL_BITS =  2;
 
+    function automatic logic inst_is_shfl(input logic [INST_ALU_BITS-1:0] op, input logic [ALU_TYPE_BITS-1:0] xtype);
+        return (xtype == ALU_TYPE_OTHER) && (op[3:2] == 2'b01);
+    endfunction
+
+    // SHFL reaches every lane of the warp. An ALU narrower than the warp gets
+    // the warp in packets: when the warp is one SIMD slice, dispatch holds all
+    // of it and the lane dispatch shuffles as it cuts the packets; otherwise
+    // the ALU collects the packets first.
+    localparam SHFL_AT_DISPATCH = (SIMD_COUNT == 1) && ALU_PARTIAL_BW;
+    localparam SHFL_COLLECT     = (SIMD_COUNT != 1);
+
+    typedef struct packed {
+        logic                in_bounds;
+        logic [NT_WIDTH-1:0] lane;
+    } shfl_src_t;
+
+    // A lane index wider than 6 bits would make the select operand's fields
+    // overlap.
+    `PACKAGE_ASSERT(NT_BITS <= 6)
+
+    // The lane a thread's SHFL reads, by mode within the thread's segment, and
+    // whether it is in bounds. sel packs {mask, cval, bval} at 6-bit strides.
+    function automatic shfl_src_t shfl_src(input logic [NT_WIDTH-1:0] lane_id,
+                                           input logic [INST_SHFL_BITS-1:0] op,
+                                           input logic [`VX_CFG_XLEN-1:0] sel);
+        logic [NT_WIDTH-1:0] bval, cval, mask, min_lane, max_lane, lane;
+        logic [NT_WIDTH:0] lane_up, lane_down;
+        logic in_bounds;
+        bval = sel[0 +: NT_WIDTH];
+        cval = sel[6 +: NT_WIDTH];
+        mask = sel[12 +: NT_WIDTH];
+        min_lane = lane_id & mask;
+        max_lane = min_lane | (cval & ~mask);
+        lane_up   = {1'b0, lane_id} - {1'b0, bval};
+        lane_down = {1'b0, lane_id} + {1'b0, bval};
+        case (op)
+            INST_SHFL_UP: begin
+                lane      = lane_up[NT_WIDTH-1:0];
+                in_bounds = ($signed(lane_up) >= $signed({1'b0, min_lane}));
+            end
+            INST_SHFL_DOWN: begin
+                lane      = lane_down[NT_WIDTH-1:0];
+                in_bounds = (lane_down <= {1'b0, max_lane});
+            end
+            default: begin // INST_SHFL_BFLY, INST_SHFL_IDX
+                lane      = (op == INST_SHFL_BFLY) ? (lane_id ^ bval) : (min_lane | (bval & ~mask));
+                in_bounds = (lane <= max_lane);
+            end
+        endcase
+        return {in_bounds, lane};
+    endfunction
+
     // Warp-Level Lane Gather Extension
     localparam INST_WGATHER =    4'h8; // ALU_TYPE_OTHER, alu_op[3]=1
 

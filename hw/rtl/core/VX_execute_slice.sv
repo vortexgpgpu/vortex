@@ -112,7 +112,8 @@ import VX_tcu_pkg::*;
         .BLOCK_SIZE (1),
         .NUM_LANES  (`VX_CFG_NUM_ALU_LANES),
         .OUT_BUF    (ALU_PARTIAL_BW ? 3 : 0),
-        .NUM_PORTS  (1)
+        .NUM_PORTS  (1),
+        .SHFL       (SHFL_AT_DISPATCH)
     ) alu_dispatch (
         .clk        (clk),
         .reset      (reset),
