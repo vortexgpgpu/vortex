@@ -128,6 +128,7 @@ module VX_sfu_unit import VX_gpu_pkg::*; #(
     ) csr_fpu (
         .clk         (clk),
         .reset       (reset),
+        .warp_launch (sched_csr_if[0].warp_launch),
         .csr_wid     (fcsr_wid),
         .csr_rd_data (fcsr_rd_data),
         .csr_wr_sel  (fcsr_wr_sel),

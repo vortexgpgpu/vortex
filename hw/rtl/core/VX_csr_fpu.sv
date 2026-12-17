@@ -30,6 +30,11 @@ module VX_csr_fpu import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     input wire clk,
     input wire reset,
 
+    // One bit per entry: the entry warp launches this cycle (CTA dispatch or
+    // wspawn), so its frm/fflags start from the reset value instead of the
+    // previous occupant of the warp slot.
+    input wire [`VX_CFG_NUM_WARPS / WID_STRIDE-1:0] warp_launch,
+
     input wire [NUM_CSR_PORTS-1:0][NW_WIDTH-1:0]                     csr_wid,
     output wire [NUM_CSR_PORTS-1:0][INST_FRM_BITS+`FP_FLAGS_BITS-1:0] csr_rd_data,
     input wire [NUM_CSR_PORTS-1:0][2:0]                              csr_wr_sel,  // {fcsr, frm, fflags}
@@ -85,7 +90,7 @@ module VX_csr_fpu import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         end
 
         always @(posedge clk) begin
-            if (reset) begin
+            if (reset || warp_launch[l]) begin
                 fcsr_r <= '0;
             end else begin
                 fcsr_r <= fcsr_n;

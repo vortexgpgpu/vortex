@@ -340,6 +340,12 @@ import VX_tcu_pkg::*;
         .commit_if (commit_if[EX_FPU +: 1])
     );
 
+    // This slice owns warps wid = entry * ISSUE_WIDTH + slice_id.
+    wire [PER_ISSUE_WARPS-1:0] fcsr_warp_launch;
+    for (genvar l = 0; l < PER_ISSUE_WARPS; ++l) begin : g_fcsr_launch
+        assign fcsr_warp_launch[l] = sched_csr_if.warp_launch[l * `VX_CFG_ISSUE_WIDTH + slice_id];
+    end
+
     VX_csr_fpu #(
         .WID_STRIDE    (`VX_CFG_ISSUE_WIDTH),
         .NUM_CSR_PORTS (1),
@@ -347,6 +353,7 @@ import VX_tcu_pkg::*;
     ) csr_fpu (
         .clk         (clk),
         .reset       (reset),
+        .warp_launch (fcsr_warp_launch),
         .csr_wid     (fcsr_wid),
         .csr_rd_data (fcsr_rd_data),
         .csr_wr_sel  (fcsr_wr_sel),

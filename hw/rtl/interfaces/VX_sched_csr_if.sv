@@ -18,6 +18,7 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     wire [PERF_CTR_BITS-1:0]        cycles;
     wire [PERF_CTR_BITS-1:0]        instret;
     wire [`VX_CFG_NUM_WARPS-1:0]    active_warps;
+    wire [`VX_CFG_NUM_WARPS-1:0]    warp_launch;  // warps launching this cycle
     wire [`VX_CFG_NUM_THREADS-1:0]  thread_mask;  // selected by csr_rd_wid
 
     // Read port: slave sends wid, master returns the selected warp's mscratch
@@ -64,6 +65,7 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         output cycles,
         output instret,
         output active_warps,
+        output warp_launch,
         output thread_mask,
         output mscratch,
         output cta_rank,
@@ -93,6 +95,7 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         input  cycles,
         input  instret,
         input  active_warps,
+        input  warp_launch,
         input  thread_mask,
         input  mscratch,
         input  cta_rank,

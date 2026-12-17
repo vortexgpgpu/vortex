@@ -352,6 +352,7 @@ import VX_tcu_pkg::*;
 
     wire [`VX_CFG_NUM_WARPS-1:0] committed_warps;
     wire [`VX_CFG_NUM_WARPS-1:0] sched_active_warps;
+    wire [`VX_CFG_NUM_WARPS-1:0] sched_warp_launch;
 `ifdef VX_CFG_VM_ENABLE
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_satp;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid;
@@ -389,6 +390,7 @@ import VX_tcu_pkg::*;
         .cycles         (sched_cycles),
         .instret        (sched_instret),
         .active_warps   (sched_active_warps),
+        .warp_launch    (sched_warp_launch),
     `ifdef VX_CFG_VM_ENABLE
         .satp           (sched_satp),
         .satp_wr_valid  (satp_wr_valid),
@@ -638,6 +640,7 @@ import VX_tcu_pkg::*;
                 .cycles               (sched_cycles),
                 .instret              (sched_instret),
                 .active_warps         (sched_active_warps),
+                .warp_launch          (sched_warp_launch),
                 .all_lsu_sched_empty  (lsu_sched_empty),
                 .all_lsu_store_empty  (lsu_store_empty),
                 .mmu_empty            (mmu_empty),
@@ -743,6 +746,7 @@ import VX_tcu_pkg::*;
             .cycles               (sched_cycles),
             .instret              (sched_instret),
             .active_warps         (sched_active_warps),
+            .warp_launch          (sched_warp_launch),
             .lsu_sched_empty      (lsu_sched_empty),
             .lsu_store_empty      (lsu_store_empty),
             .mmu_empty            (mmu_empty),

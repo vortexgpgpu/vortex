@@ -46,6 +46,7 @@ module VX_scheduler import VX_gpu_pkg::*; #(
     output wire [PERF_CTR_BITS-1:0] cycles,
     output wire [PERF_CTR_BITS-1:0] instret,
     output wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
+    output wire [`VX_CFG_NUM_WARPS-1:0] warp_launch,
 `ifdef VX_CFG_VM_ENABLE
     output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp,
     input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid,
@@ -143,6 +144,19 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         .warp_done_wid   (cta_warp_done_wid),
         `UNUSED_PIN      (wspawn_pending)
     );
+
+    // Warps launching this cycle: CTA dispatch lanes, plus the warps a
+    // wspawn activates (the spawning warp itself keeps running and is not a
+    // launch). Per-warp state that must start fresh, e.g. frm/fflags, clears
+    // on this mask.
+    for (genvar w = 0; w < `VX_CFG_NUM_WARPS; ++w) begin : g_warp_launch
+        wire [FW-1:0] cta_hit;
+        for (genvar p = 0; p < FW; ++p) begin : g_lane
+            assign cta_hit[p] = cta_fire[p] && (cta_wid[p] == NW_WIDTH'(w));
+        end
+        assign warp_launch[w] = (| cta_hit)
+            || (wspawn_apply && wspawn_wmask[w] && (wspawn_wid != NW_WIDTH'(w)));
+    end
 
     // counters
 

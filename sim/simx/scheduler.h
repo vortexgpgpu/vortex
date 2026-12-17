@@ -169,7 +169,7 @@ public:
   const BarrierUnit &barrier_unit() const { return *barrier_unit_; }
 
   // The CSR unit, which holds mtvec, read at trap entry. Set at elaboration.
-  void set_csr_unit(const CsrUnit *csr_unit) { csr_unit_ = csr_unit; }
+  void set_csr_unit(CsrUnit *csr_unit) { csr_unit_ = csr_unit; }
 
   // ----- Trap helpers -----
   // mcause holds only the exception codes the core raises (TRAP_CAUSE_BITS in RTL).
@@ -210,7 +210,7 @@ protected:
   void on_reset();
 
 private:
-  const CsrUnit *csr_unit_ = nullptr;
+  CsrUnit *csr_unit_ = nullptr;
 
   struct wspawn_t {
     bool      valid;

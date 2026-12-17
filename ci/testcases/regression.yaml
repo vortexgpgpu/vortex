@@ -584,6 +584,14 @@ tests:
   app: bar_slot_phase
   shape:
     warps: 2
+# A warp launching into a reused slot must start with reset frm/fflags,
+# not the previous CTA occupant values.
+- id: fcsr-launch
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fcsr_launch
 # A CTA barrier orders the workgroup's memory: 32 warps of 4 threads are two
 # LSU blocks, and after each barrier a thread reads the word a thread on the
 # other block stored before it, with stores to other lines queued ahead.

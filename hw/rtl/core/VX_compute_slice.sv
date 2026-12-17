@@ -56,6 +56,7 @@ import VX_tcu_pkg::*;
     input wire [PERF_CTR_BITS-1:0] cycles,
     input wire [PERF_CTR_BITS-1:0] instret,
     input wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
+    input wire [`VX_CFG_NUM_WARPS-1:0] warp_launch,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_sched_empty,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_store_empty,
     input wire [MMU_EMPTY_W-1:0] mmu_empty,
@@ -278,6 +279,7 @@ import VX_tcu_pkg::*;
     assign sched_csr_if.cycles       = cycles;
     assign sched_csr_if.instret      = instret;
     assign sched_csr_if.active_warps = active_warps;
+    assign sched_csr_if.warp_launch  = warp_launch;
     assign sched_csr_if.thread_mask  = csr_rd[0].thread_mask;
     assign sched_csr_if.mscratch     = csr_rd[0].mscratch;
     assign sched_csr_if.csr_mstatus  = csr_rd[0].mstatus;

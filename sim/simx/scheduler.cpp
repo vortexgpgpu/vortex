@@ -134,6 +134,8 @@ void Scheduler::activate_warp(uint32_t wid, const cta_warp_record_t& rec) {
 
   while (!warp.ipdom_stack.empty()) warp.ipdom_stack.pop();
 
+  csr_unit_->warp_launch(wid);
+
   active_warps_.set(wid);
   // CTA activation is not the registered suspend/resume path; clear both the
   // current and next stall state so the freshly-dispatched warp is immediately
@@ -172,6 +174,7 @@ void Scheduler::schedule_begin() {
       }
       auto& warp = warps_.at(i);
       warp.PC = wspawn_.nextPC;
+      csr_unit_->warp_launch(i);
       warp.tmask.set(0);
       warp.mscratch = spawning_mscratch;
       active_warps_.set(i);

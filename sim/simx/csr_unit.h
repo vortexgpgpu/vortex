@@ -62,6 +62,10 @@ public:
   // A device reset clears the trap vector; any reset clears the FP CSRs.
   void reset(bool launch);
 
+  // A warp launching into a reused slot starts with reset frm/fflags, not
+  // the previous occupant's (matches the RTL warp_launch clear).
+  void warp_launch(uint32_t wid) { fcsr_.at(wid) = 0; }
+
   // The value of MPM counter CSR `addr` in class `perf_class`, for the host's
   // DCR read. Called between cycles only, so it may read units of other
   // execution domains; a kernel read of these CSRs returns zero.
