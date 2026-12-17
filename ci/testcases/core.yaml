@@ -83,6 +83,15 @@ tests:
   args: -n64
   shape:
     threads: [4, 16]
+# The same with a fetch group of two, which gains more than the gate's tolerance.
+- id: softmax-fg2
+  check: perf_gate
+  via: blackbox
+  app: softmax
+  args: -n64
+  configs: -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
+  shape:
+    threads: 16
 # SGEMV: FPU + streaming matrix-vector.
 - id: sgemv
   check: perf_gate
@@ -287,6 +296,30 @@ tests:
   app: sgemm
   args: -n64
   configs: -DVX_CFG_ICACHE_L0_DISABLE
+# Fetch groups of two: one slice of two warps; two slices with four lines, so a
+# missed beat answers a group; and one warp with two buffer entries, so a
+# group ends on the room in the buffer.
+- id: parity-l0-fg2-sgemm-2w
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  tolerance: 0.03
+  configs: -DVX_CFG_NUM_WARPS=2 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
+- id: parity-l0-fg2-softmax-fw2
+  check: model_parity
+  via: blackbox
+  app: softmax
+  args: -n16
+  tolerance: 0.03
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
+- id: parity-l0-fg2-sgemm-1w
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n32
+  tolerance: 0.03
+  configs: -DVX_CFG_NUM_WARPS=1 -DVX_CFG_IBUF_SIZE=2 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
 # SGEMV: FPU + streaming matrix-vector.
 - id: parity-sgemv
   check: model_parity

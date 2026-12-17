@@ -172,6 +172,7 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .mtvec             (sched_if.mtvec),
             .dec_hit           (decode_sched_if.valid && (dec_lid == LID)),
             .dec_unlock        (decode_sched_if.unlock),
+            .dec_group_next    (decode_sched_if.group_next),
             .dec_fs_dirty      (decode_sched_if.fs_dirty),
         `ifdef VX_CFG_EXT_C_ENABLE
             .dec_is_rvc        (decode_sched_if.is_rvc),
@@ -206,7 +207,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .mstatus           (mstatus[l]),
             .mepc              (mepc[l]),
             .mcause            (mcause[l]),
-            .fs_off            (decode_sched_if.fs_off[l])
+            .fs_off            (decode_sched_if.fs_off[l]),
+            .ibuf_room         (decode_sched_if.ibuf_room[l])
         );
     end
 
@@ -285,6 +287,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         .core_id (core_id),
         .incr    (sched_fire),
         .wid     (wfs_to_wid(cand_lid, slice_id)),
+        .extra   (decode_sched_if.valid && decode_sched_if.group_next),
+        .extra_lid (dec_lid),
         .uuid    (sched_uuid)
     );
 `else

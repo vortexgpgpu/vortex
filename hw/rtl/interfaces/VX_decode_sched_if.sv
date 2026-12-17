@@ -17,6 +17,8 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
 
     wire                valid;
     wire                unlock;
+    // the second instruction of the warp's fetch group, which no schedule counted
+    wire                group_next;
 `ifdef VX_CFG_EXT_C_ENABLE
     wire                is_rvc;
 `endif
@@ -25,27 +27,34 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     wire                fs_dirty;
     // per slice warp: mstatus.FS is Off
     wire [PER_FETCH_WARPS-1:0] fs_off;
+    // per slice warp: the instruction buffer has room for one more than those
+    // fetched for it
+    wire [PER_FETCH_WARPS-1:0] ibuf_room;
 
     modport master (
         output valid,
         output unlock,
+        output group_next,
     `ifdef VX_CFG_EXT_C_ENABLE
         output is_rvc,
     `endif
         output wid,
         output fs_dirty,
-        input  fs_off
+        input  fs_off,
+        input  ibuf_room
     );
 
     modport slave (
         input valid,
         input unlock,
+        input group_next,
     `ifdef VX_CFG_EXT_C_ENABLE
         input is_rvc,
     `endif
         input wid,
         input fs_dirty,
-        output fs_off
+        output fs_off,
+        output ibuf_room
     );
 
 endinterface

@@ -41,7 +41,13 @@ module VX_fetch import VX_gpu_pkg::*; #(
     `UNUSED_VAR (reset)
 
     localparam WID_W = `LOG2UP(NUM_WARPS);
-    `STATIC_ASSERT (WID_W == ICACHE_TAG_ID_BITS, ("invalid parameter"))
+    localparam WORD_W = `CLOG2(FETCH_GROUP);
+    `STATIC_ASSERT ((WORD_W + WID_W) == ICACHE_TAG_ID_BITS, ("invalid parameter"))
+    // A fetch group is one beat of the L0 and holds no 16-bit instruction.
+    `STATIC_ASSERT ((FETCH_GROUP == 1) || ((FETCH_GROUP == 2) && (ICACHE_L0_LINES != 0)), ("invalid parameter: FETCH_GROUP=%0d", FETCH_GROUP))
+`ifdef VX_CFG_EXT_C_ENABLE
+    `STATIC_ASSERT (FETCH_GROUP == 1, ("invalid parameter: FETCH_GROUP=%0d", FETCH_GROUP))
+`endif
 
     wire [WID_W-1:0] sched_wid = schedule_if.data.wid[WID_W-1:0];
     if (NW_WIDTH > WID_W) begin : g_sched_wid_unused
@@ -68,8 +74,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
     wire icache_req_fire = icache_req_valid && icache_req_ready;
 
     assign req_tag = sched_wid;
-
-    assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
 
     VX_dp_ram #(
         .DATAW (PC_BITS + `VX_CFG_NUM_THREADS + NCTA_WIDTH),
@@ -108,7 +112,9 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
     wire sched_buffered_match;
     wire sched_buffered;
+    assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
     assign rsp_wid = rsp_tag;
+    `UNUSED_VAR (fetch_if.group_next)
 
     // One-outstanding-per-warp (Invariant B): a warp with an icache request in
     // flight must not issue another, else its two responses alias the single
@@ -202,21 +208,80 @@ module VX_fetch import VX_gpu_pkg::*; #(
     // ------------------------------------------------------------------------
 
     assign icache_req_valid = schedule_if.valid;
-    assign icache_req_addr  = schedule_if.data.PC[2-(`VX_CFG_XLEN-PC_BITS) +: ICACHE_ADDR_WIDTH];
+    assign icache_req_addr  = schedule_if.data.PC[`CLOG2(ICACHE_WORD_SIZE)-(`VX_CFG_XLEN-PC_BITS) +: ICACHE_ADDR_WIDTH];
     assign icache_req_wid   = sched_wid;
     assign icache_req_uuid  = schedule_if.data.uuid;
-    assign icache_req_tag   = {icache_req_uuid, icache_req_wid};
     assign schedule_if.ibuf_pop = fetch_if.ibuf_pop;
     assign schedule_if.ready = icache_req_ready;
 
-    assign fetch_if.valid       = icache_bus_if.rsp_valid;
+    if (FETCH_GROUP > 1) begin : g_fetch_group
+        // The response leaves with the PC's instruction. The second one of its
+        // pair waits here one cycle for decode to ask for it (group_next), which
+        // it does only while the warp's instruction buffer has room, so decode
+        // takes it at once and holds back the next response for that cycle only.
+        // The warp stays stalled meanwhile and keeps its tag_store entry.
+        localparam WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
+
+        wire             second = fetch_if.group_next;
+        wire             icache_word;
+        wire [WID_W-1:0] icache_wid;
+        wire [1:0][31:0] icache_instrs = icache_bus_if.rsp_data.data;
+        wire [UUID_WIDTH-1:0] icache_uuid;
+
+        assign icache_req_tag = {icache_req_uuid, schedule_if.data.PC[WORD_LSB], icache_req_wid};
+        assign {icache_uuid, icache_word, icache_wid} = icache_bus_if.rsp_data.tag;
+
+        reg [31:0]      instr_r;
+        reg [WID_W-1:0] wid_r;
+        always @(posedge clk) begin
+            if (icache_bus_if.rsp_valid && ~second) begin
+                instr_r <= icache_instrs[1];
+                wid_r   <= icache_wid;
+            end
+        end
+
+    `ifdef UUID_ENABLE
+        // the warp's next id, which the scheduler counts when decode reports the
+        // second instruction
+        reg [UUID_WIDTH-1:0] uuid_r;
+        always @(posedge clk) begin
+            if (icache_bus_if.rsp_valid && ~second) begin
+                uuid_r <= icache_uuid + UUID_WIDTH'(1);
+            end
+        end
+        assign rsp_uuid = second ? uuid_r : icache_uuid;
+    `else
+        assign rsp_uuid = icache_uuid;
+    `endif
+
+        logic [PC_BITS-1:0] fetch_PC;
+        always @(*) begin
+            fetch_PC = rsp_PC;
+            fetch_PC[WORD_LSB] = second || icache_word;
+        end
+        `UNUSED_VAR (rsp_PC[WORD_LSB])
+
+        assign rsp_tag             = second ? wid_r : icache_wid;
+        assign fetch_if.valid      = second || icache_bus_if.rsp_valid;
+        assign fetch_if.data.PC    = fetch_PC;
+        assign fetch_if.data.instr = second ? instr_r : icache_instrs[icache_word];
+        assign icache_bus_if.rsp_ready = fetch_if.ready && ~second;
+
+        `RUNTIME_ASSERT(~second || fetch_if.ready, ("%t: *** %s the fetch group's second instruction found its instruction buffer full, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
+    end else begin : g_no_fetch_group
+        assign icache_req_tag      = {icache_req_uuid, icache_req_wid};
+        assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
+        assign fetch_if.valid      = icache_bus_if.rsp_valid;
+        assign fetch_if.data.PC    = rsp_PC;
+        assign fetch_if.data.instr = icache_bus_if.rsp_data.data;
+        assign icache_bus_if.rsp_ready = fetch_if.ready;
+        `UNUSED_VAR (fetch_if.group_next)
+    end
+
     assign fetch_if.data.tmask  = rsp_tmask;
     assign fetch_if.data.wid    = NW_WIDTH'(rsp_tag);
     assign fetch_if.data.cta_id = rsp_cta_id;
-    assign fetch_if.data.PC     = rsp_PC;
-    assign fetch_if.data.instr  = icache_bus_if.rsp_data.data;
     assign fetch_if.data.uuid   = rsp_uuid;
-    assign icache_bus_if.rsp_ready = fetch_if.ready;
 `endif
 
     // ------------------------------------------------------------------------
