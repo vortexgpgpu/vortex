@@ -154,6 +154,8 @@ static void box(const kernel_arg_t* arg, uint32_t i) {
   dst[4] = (uint64_t)(int64_t)mv_x_h(mv_w_x(g));
 }
 
+// Leaves frm and fflags set on exit, against the fcsr contract in vx_intrinsics.h;
+// harmless here because every launch of this test sets frm first.
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
   if (arg->mode == ZF_MODE_FLAGS) {

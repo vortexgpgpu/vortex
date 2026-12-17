@@ -139,6 +139,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **`fcsr` (`frm`, `fflags`) is documented to belong to the warp slot**, not the CTA or launch: a kernel that changes `frm`
+  restores it, one that reads `fflags` clears them first. See `vx_intrinsics.h` and the FPU doc §2.1.
 - **Global barrier ids are documented to share the CTA-slot-0 local barrier ids.** `gbarrier(id)` uses the state of `barrier(id)`
   in CTA slot 0, so a kernel uses distinct ids for the two (ids from 1 with `__syncthreads()`). See `vx_barrier.h`.
 - **RTU reciprocals (ray `1/dir`, triangle `1/dir[kz]` and `1/det`) run on the TFU's table datapath `VX_fp_rcp`** (8 cycles,
