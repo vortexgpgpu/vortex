@@ -150,6 +150,15 @@ def pow2_floor(x):
     return 1 << (int(x).bit_length() - 1)
 
 
+def dtlb_reach(cfg):
+    """Bytes the data TLB maps at once; 0 without VM."""
+    if not cfg.get("VX_CFG_VM_ENABLE"):
+        return 0
+    with open(os.path.join(VORTEX_HOME, "VX_types.toml")) as f:
+        page_log2 = int(re.search(r"^VX_VM_PAGE_LOG2_SIZE\s*=\s*(\d+)", f.read(), re.M).group(1))
+    return cfg["VX_CFG_DTLB_SIZE"] << page_log2
+
+
 def peak_metrics(cfg, reference):
     out = {}
     cores = cfg["VX_CFG_NUM_CLUSTERS"] * cfg["VX_CFG_NUM_CORES"]
@@ -169,9 +178,15 @@ def latency_metrics(runner, cfg, reference):
     l1 = cfg["VX_CFG_DCACHE_SIZE"]
     l2 = cfg["VX_CFG_L2_SIZE"] if cfg.get("VX_CFG_L2_ENABLED") else 0
     # A random chase over F bytes hits a C-byte cache about C/F of the time:
-    # half the L1 always hits, 32 L1s miss it 97% of the time.
+    # half the L1 always hits, 32 L1s miss it 97% of the time. The published
+    # L1 hits are taken with TLB hits, so the L1 chain also stays within the
+    # data TLB's reach.
+    l1_span = pow2_floor(l1 // 2)
+    reach = dtlb_reach(cfg)
+    if reach:
+        l1_span = min(l1_span, pow2_floor(reach))
     plan = {
-        "l1_hit_cycles": (pow2_floor(l1 // 2), 1),
+        "l1_hit_cycles": (l1_span, 1),
         "l2_hit_cycles": (min(pow2_floor(32 * l1), pow2_floor(l2 // 2)), 1) if l2 else None,
         # a cold chain over a buffer never uploaded (uploads land in the
         # last-level cache): every load misses to DRAM
