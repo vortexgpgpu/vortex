@@ -50,7 +50,7 @@ All tensor instructions are R-type on opcode `0x0B` (custom-0) with
 | 0 | WMMA | output format `fmt_d` | input format `fmt_s` | flags |
 | 1 | WGMMA | `fmt_d` | `fmt_s` | flags |
 | 2 | TCU_LD | metadata slot | **register**: base address | `fmt_s` |
-| 3 | WG_COMMIT | milestone: 0 = results, 1 = operands read | **register**: barrier id | **register**: bit 31 = expected phase, bits 30:0 = arrivals |
+| 3 | WG_COMMIT | 0 | **register**: barrier id | **register**: bit 31 = expected phase, bits 30:0 = arrivals |
 | 4 | WG_WAIT | 0 | **register**: barrier id | **register**: phase |
 
 Any other `funct3`, WGMMA on a core built without it, WG_COMMIT and WG_WAIT on
@@ -176,7 +176,7 @@ local barrier:
 |---|---|
 | `wg_barrier_init(bar, n)` | completes one generation and returns the phase `p` the next one opens in, as a barrier keeps its phase between CTAs; every warp calls it once |
 | `wg_make_arrival(bar, n, phase)` | a commit's operands: one of `n` arrivals on `bar`, open in `phase` |
-| `wg_commit<milestone>(arrival)` | arrives, without blocking, when the warp's earlier WGMMAs have read their operands (`operands_read`) or written their results (`results`) |
+| `wg_commit(arrival)` | arrives, without blocking, when the warp's earlier WGMMAs have read their operands |
 | `wg_wait(bar, phase)` | blocks until the generation opened in `phase` completes; unlike `vx_barrier_wait` it does not wait for the warp's own instructions |
 
 One commit covers every WGMMA before it. In a shared-memory ring that a
@@ -187,7 +187,7 @@ auto release = wg_make_arrival(empty[s], consumers, phase);
 wg_wait(full[s], phase);              // stage s has landed
 ctx::wgmma_async(C, a0, b0, C);
 ctx::wgmma_async(C, a1, b1, C);
-wg_commit<operands_read>(release);    // the producer may refill stage s
+wg_commit(release);                   // the producer may refill stage s
 ```
 
 - **Phase.** It is `p ^ (n & 1)` for the barrier's `n`-th generation, here
@@ -198,12 +198,14 @@ wg_commit<operands_read>(release);    // the producer may refill stage s
   micro-op has issued. A commit's operands are therefore made before the
   WGMMAs, and no branch stands between the last one and the commit.
 - **Accumulators** stay scoreboarded registers: reading one waits for its
-  result, with or without a commit.
+  result, so a commit marks only the operands read. Hopper's
+  `wgmma.wait_group` also covers the results, because its accumulators are not
+  scoreboarded.
 
 A program must wait for each generation of a barrier before it opens the next
 and before the CTA exits: a warp's exit does not wait for its commits, and an
 arrival that comes later counts for the slot's next CTA. It must not write an
-operand before a completed `operands_read` commit covers it. Simulation reports
+operand before a completed commit covers it. Simulation reports
 a commit in the wrong phase, on a global or out-of-range barrier, or on a
 barrier whose transactions are still pending.
 
@@ -397,14 +399,15 @@ the CTA lock is held for one WGMMA at a time as before.
 `WG_COMMIT` into a barrier arrival. A
 block takes micro-ops in order, reads their tile-buffer operands as it takes
 them, and returns results in order. The commit travels among them as a
-micro-op without a writeback, so its own position is the milestone: it arrives
-as it enters the array (operands read) or as it leaves the landing queue
-(results). No per-warp count of outstanding WGMMAs exists. The module holds the
-arrivals of two commits, in order, until their milestones; a third commit waits
-at the block's input for the results ahead of it.
+micro-op without a writeback, so its own position marks the WGMMAs before it:
+it arrives as the array takes it, when their operands have been read. No
+per-warp count of outstanding WGMMAs exists. The module queues the arrivals of
+two commits, in order; a third commit waits at the block's input until one has
+left.
 
 The arrivals of the `Q` blocks are arbitrated in `VX_tcu_shared`, join the copy
-engine's completions on the `VX_txbar_bus_if` path, and reach the barrier unit
+engine's completions on the `VX_txbar_bus_if` path behind them, as those cannot
+wait, and reach the barrier unit
 ([`VX_bar_unit.sv`](../../hw/rtl/core/VX_bar_unit.sv)) as ordinary arrivals.
 `WG_WAIT` is a barrier wait that skips the drain of the warp's pipeline
 ([`VX_wctl_unit.sv`](../../hw/rtl/core/VX_wctl_unit.sv)).
@@ -608,6 +611,39 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   - `TCU_LMEM_READS` (0xB05);
   - core counters `STALL_TCU` (0xB10) and `INSTR_TCU` (0xB17).
 
+### 4.13 Asynchronous issue (`TCU_ASYNC_ENABLE`)
+
+- **Problem:** a synchronous WGMMA holds its issue slot for every micro-op,
+  so the slot's other warps cannot set up the next stage meanwhile.
+- **Mechanism:** the TCU lock and `WG_COMMIT` on event barriers (§3.10); the
+  block furthest behind picks the B row.
+- **Gain:** SimX, one core with 8 threads, 16 warps and 4 slices, running
+  `sgemm_tcu_wg_async` with a producer warp, 8 consumer warps (two per slice)
+  and a 2-stage DXA pipeline; geomean of 3 sizes, against `wgmma_sync` with the
+  same staging:
+
+  | `TCU_PE_RATIO` | async issue, draining arrive | async issue, `WG_COMMIT` + `WG_WAIT` |
+  |---|---|---|
+  | 1 | -14.6% | -9.2% |
+  | 4 | -10.7% | -10.2% |
+
+  In this kernel the commits gain nothing over a draining arrive: a warp
+  that does not drain runs into its next stage while its partner is still on
+  the last one, and their WGMMAs then use different B tiles.
+- **Cost:** Beacon, 4-slice core with WGMMA and DXA: +628 LUTs, +129 FFs, +37
+  LUTRAM, 22 levels as without the knob, measured with a second, results
+  milestone in the commit path that has since been removed, so an upper bound.
+  The predicted Fmax drops from 244.5 to 238.4 MHz (-2.5%): the worst path
+  moves to the TCU dispatch buffers, through the commit's ready and the B-row
+  rule. Per-warp counters of outstanding WGMMA groups, the alternative to the
+  barriers, cost +1015 LUTs and +1029 FFs and put their registers 18 levels
+  deep.
+- **Limit:** a warp's exit does not wait for its commits' arrivals (§2.6). One
+  that arrives after its CTA has exited counts for the barrier slot's next CTA,
+  which a correct program never allows. DXA completions have the same window on
+  the same port; no barrier clear at CTA launch or exit closes it, as the late
+  arrival comes after the clear.
+
 ## 5. What are its limits
 
 - Output formats: fp32 or int32 only.
@@ -653,7 +689,7 @@ derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh)).
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA, register and memory A, with and without FEDP2K |
-| `dxa` (`sgemm_tcu_wg_async-*`) | asynchronous WGMMA: both milestones, late warps, CTA turnover, two warpgroups, `TCU_PE_RATIO = 2` |
+| `dxa` (`sgemm_tcu_wg_async-*`) | asynchronous WGMMA: late warps, CTA turnover, two warpgroups, `TCU_PE_RATIO = 2` |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
 | `hw-tcu`, `hw-tcu-dsp` (`unittest.yaml`) | FEDP datapath per format, native TFR and DSP mapping, vs a windowed reference |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` |

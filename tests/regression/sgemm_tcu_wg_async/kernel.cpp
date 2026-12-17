@@ -1,8 +1,9 @@
 #include "common.h"
+#include <vx_spawn2.h>
+
 #include <vx_barrier.h>
 #include <vx_dxa.h>
 #include <vx_intrinsics.h>
-#include <vx_spawn2.h>
 #include <vx_tensor.h>
 
 namespace vt = vortex::tensor;
