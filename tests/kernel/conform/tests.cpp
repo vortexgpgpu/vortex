@@ -158,6 +158,33 @@ int test_wsapwn() {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+int split_exit_buffer[8];
+
+void __attribute__((noinline)) do_split_exit() {
+	unsigned wid = vx_warp_id();
+	int depth = vx_split(vx_thread_id() & 1);
+	split_exit_buffer[wid] = 65 + wid + depth;
+	vx_tmc_zero(); // retires with the split's entry on the divergence stack
+}
+
+void split_exit_kernel() {
+	vx_tmc(-1);
+	do_split_exit();
+}
+
+int test_split_exit() {
+	PRINTF("Split Exit Test\n");
+	int num_warps = std::min(vx_num_warps(), 8);
+	// The second spawn reuses the warps of the first: their first split must
+	// find an empty divergence stack again.
+	vx_wspawn(num_warps, split_exit_kernel);
+	vx_wspawn(num_warps, split_exit_kernel);
+	vx_wspawn(1, nullptr); // resumes once the spawned warps have exited
+	return check_error(split_exit_buffer, 1, num_warps);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
 int dvg_buffer[4];
 
 void __attribute__((noinline)) do_divergence() {

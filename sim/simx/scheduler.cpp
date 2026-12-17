@@ -44,6 +44,9 @@ warp_t::warp_t(uint32_t num_threads)
 
 void warp_t::reset(bool launch) {
   this->tmask.reset();
+  while (!this->ipdom_stack.empty()) {
+    this->ipdom_stack.pop();
+  }
   // PC is excluded: a slot that has already run the startup resumes at its
   // dispatch window, which is derived from where the previous CTA left this
   // register, and a launch is not a device reset. It is zero-initialized at
@@ -132,8 +135,8 @@ void Scheduler::activate_warp(uint32_t wid, const cta_warp_record_t& rec) {
     warp.lane_launch = rec.lane_launch;
   }
 
-  while (!warp.ipdom_stack.empty()) warp.ipdom_stack.pop();
-
+  // an inactive warp's stack is empty (cleared at exit)
+  assert(warp.ipdom_stack.empty());
   active_warps_.set(wid);
   // CTA activation is not the registered suspend/resume path; clear both the
   // current and next stall state so the freshly-dispatched warp is immediately
@@ -171,6 +174,7 @@ void Scheduler::schedule_begin() {
         continue;
       }
       auto& warp = warps_.at(i);
+      assert(warp.ipdom_stack.empty());
       warp.PC = wspawn_.nextPC;
       warp.tmask.set(0);
       warp.mscratch = spawning_mscratch;
@@ -387,6 +391,11 @@ void Scheduler::warp_ctl(const WarpCtl &ctl) {
     break;
   case WarpCtl::EXIT:
     this->set_tmask(ctl.wid, ThreadMask(VX_CFG_NUM_THREADS));
+    // the warp may exit inside a divergent region; the next launch in its slot
+    // starts with an empty stack
+    while (!warp.ipdom_stack.empty()) {
+      warp.ipdom_stack.pop();
+    }
     active_warps_.reset(ctl.wid);
     cta_dispatcher_->warp_done(ctl.wid);
     return;

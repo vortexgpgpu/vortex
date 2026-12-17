@@ -21,6 +21,7 @@ module VX_split_join import VX_gpu_pkg::*; #(
 ) (
     input  wire                     clk,
     input  wire                     reset,
+    input  wire [NUM_WARPS-1:0]     active_warps,
     input  wire                     split_valid,
     input  wire                     sjoin_valid,
     input  wire [WID_W-1:0]         wid,
@@ -55,6 +56,7 @@ module VX_split_join import VX_gpu_pkg::*; #(
         ) ipdom_stack (
             .clk   (clk),
             .reset (reset),
+            .clear (~active_warps), // a launch never finds the previous warp's entries
             .wid   (wid),
             .d_val (ipdom_val),
             .push  (split_valid && split.is_dvg),
@@ -85,7 +87,7 @@ module VX_split_join import VX_gpu_pkg::*; #(
 
     end else begin : g_disable
 
-        `UNUSED_VAR ({clk, reset, split, sjoin, stack_wid, split_valid})
+        `UNUSED_VAR ({clk, reset, active_warps, split, sjoin, stack_wid, split_valid})
         assign join_valid = sjoin_valid;
         assign join_wid = wid;
         assign join_is_dvg = 0;
