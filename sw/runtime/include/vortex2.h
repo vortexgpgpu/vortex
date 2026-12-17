@@ -140,6 +140,13 @@ typedef struct vx_kernel* vx_kernel_h;
 // sw/common/gfx_tex_desc.h says -- sits at the warp's VX_CSR_TEX_DESC address,
 // instead of a DCR stage, from any shader stage.
 #define VX_ISA_EXT_TEX_DESC (1ull << (32 + 22))
+// Where the FPU departs from IEEE 754, which F and D require. Each bit reads 0
+// on an IEEE FPU, and on devices built before the bits existed.
+// FMA, divide and square root flush subnormal operands and results to zero.
+#define VX_ISA_FPU_FTZ (1ull << (32 + 23))
+// FMA, divide and square root ignore the rounding mode and round to nearest
+// even, in F32 at least.
+#define VX_ISA_FPU_RNE_ONLY (1ull << (32 + 24))
 
 // ============================================================================
 // Device memory access flags  (vx_buffer_create / vx_buffer_access)

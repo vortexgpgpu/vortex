@@ -64,9 +64,10 @@ module VX_fma_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam IS_F64 = (MAN_BITS == 52) && (EXP_BITS == 11);
     localparam W = MAN_BITS + EXP_BITS + 1;
 
-    // Each vendor core's latency (Xilinx: its C_Latency in xilinx_ip_gen.tcl, the maximum).
+    // Each vendor core's latency (Xilinx: its C_Latency in xilinx_ip_gen.tcl, the maximum;
+    // Altera: VX_config.toml's, which altera_ip_gen.sh checks against the generated core).
 `ifdef QUARTUS
-    localparam ACL_FMA_LATENCY = 4;
+    localparam ACL_FMA_LATENCY = `VX_CFG_FMA_ACL_LATENCY;
     localparam VENDOR_F64 = 0; // acl_fmadd is F32-only
     localparam VENDOR_LATENCY = ACL_FMA_LATENCY;
 `else

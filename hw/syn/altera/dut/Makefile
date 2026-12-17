@@ -22,9 +22,16 @@ include catalog.mk
 
 .PHONY: ip-gen list $(DUTS)
 
+# The vendor core latencies the RTL pads for, from this family's resolved config (project.tcl
+# defines ALTERA_S10 for Stratix 10); altera_ip_gen.sh fails when a generated core differs. The cores
+# regenerate when the script or the config changes.
+ACL_XCONFIGS = $(call vx_xconfigs,$(CONFIGS) -DSYNTHESIS -DQUARTUS $(if $(filter stratix10,$(DEVICE_FAMILY)),-DALTERA_S10) -DVX_CFG_XLEN=$(XLEN))
+acl_latency = $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(ACL_XCONFIGS)))
+ACL_IP_ENV = DEVICE_FAMILY=$(DEVICE_FAMILY) $(foreach v,VX_CFG_FMA_ACL_LATENCY VX_CFG_FDIV_ACL_LATENCY VX_CFG_FSQRT_ACL_LATENCY,$(v)=$(call acl_latency,$(v)))
+
 ip-gen: $(IP_CACHE_DIR)/ip_gen.log
-$(IP_CACHE_DIR)/ip_gen.log:
-	$(SCRIPT_DIR)/altera_ip_gen.sh $(IP_CACHE_DIR)
+$(IP_CACHE_DIR)/ip_gen.log: $(SCRIPT_DIR)/altera_ip_gen.sh $(VORTEX_HOME)/VX_config.toml
+	$(ACL_IP_ENV) $(SCRIPT_DIR)/altera_ip_gen.sh $(IP_CACHE_DIR)
 
 # Each DUT builds out-of-tree in its own <BUILD_DIR>_<dut>/ so parallel builds
 # cannot collide. build.mk is copied in as the Makefile, exactly as the per-DUT

@@ -629,7 +629,7 @@ bound) and `VX_DBG_RTU_NO_PRUNE_RTL` (RTL only, so
 | `VX_CFG_NUM_RTU_BLOCKS` | 2 | SimX RTCache request ports per RTU core; the RTL drives one |
 | `VX_CFG_RTU_USE_DSP` | 1 on FPGA synthesis, else 0 | geometry-PE FMA/divide on vendor FP IP |
 | `VX_CFG_RTU_RECIP_DSP_SEED` | 1 on Vivado, else 0 | `inv_d` by BRAM seed + DSP Newton-Raphson |
-| `VX_CFG_RTU_FDIV_LATENCY` | 28 Vivado, 15 Quartus, 17 otherwise | RTU divider depth |
+| `VX_CFG_RTU_FDIV_LATENCY` | 28 Vivado, 19 Quartus (27 on Stratix 10), 17 otherwise | RTU divider depth |
 | `VX_CFG_RTCACHE_SIZE / NUM_BANKS / NUM_WAYS / MSHR_SIZE` | 8192 / 1 / 2 / 16 | RTCache geometry |
 | `VX_CFG_NUM_RTCACHES` | max(1, ⌈`NUM_RTU_CORES` / 4⌉) | RTCache instances per socket |
 

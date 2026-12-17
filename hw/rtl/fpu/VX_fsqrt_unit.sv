@@ -60,9 +60,10 @@ module VX_fsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam IS_F32 = (FLEN == 32);
     localparam IS_F64 = (FLEN == 64);
 
-    // Each vendor core's latency (Xilinx: its C_Latency in xilinx_ip_gen.tcl, the maximum).
+    // Each vendor core's latency (Xilinx: its C_Latency in xilinx_ip_gen.tcl, the maximum;
+    // Altera: VX_config.toml's, which altera_ip_gen.sh checks against the generated core).
 `ifdef QUARTUS
-    localparam ACL_FSQRT_LATENCY = 10;
+    localparam ACL_FSQRT_LATENCY = `VX_CFG_FSQRT_ACL_LATENCY;
     localparam VENDOR_F64 = 0; // acl_fsqrt is F32-only
     localparam VENDOR_LATENCY = ACL_FSQRT_LATENCY;
 `else

@@ -316,6 +316,14 @@ VX_CFG_FPU_USE_DSP = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"
 fpu_dsp_quartus = "expr: $VX_CFG_FPU_TYPE_DSP and $QUARTUS"
 fpu_dsp_vivado  = "expr: $VX_CFG_FPU_TYPE_DSP and $VIVADO"
 
+# Derived: 1 when FMA, divide and square root flush subnormal operands and results to zero, in every
+# format: the DSP backend on a Vivado or Quartus flow, which then runs F32 (and on Vivado F64) on the
+# vendor operators.
+VX_CFG_FPU_FTZ = "expr: 1 if ($fpu_dsp_vivado or $fpu_dsp_quartus) else 0"
+# Derived: 1 when some FMA, divide or square root ignores frm and rounds to nearest even: the vendor
+# operators, which the FPU selects when it flushes.
+VX_CFG_FPU_RNE_ONLY = "expr: $VX_CFG_FPU_FTZ"
+
 # The Xilinx floating-point cores at their maximum latency, per precision
 # (hw/scripts/xilinx_ip_gen.tcl): FMA 16 / 26, divide and square root 28 / 57.
 # At FLEN 64 a unit holds both cores and runs at the deeper one's latency.
@@ -324,15 +332,24 @@ fdiv_latency_xil  = "expr: 57 if $VX_CFG_EXT_D_ENABLE else 28"
 fsqrt_latency_xil = "expr: 57 if $VX_CFG_EXT_D_ENABLE else 28"
 # The Altera cores are F32-only: at FLEN 64 the soft cores set the latency.
 fpu_acl_f32 = "expr: $QUARTUS and not $VX_CFG_EXT_D_ENABLE"
+# Derived: latency in cycles of the Altera F32 FMA core, the one the generator gives it; the RTL pads
+# for it, and hw/scripts/altera_ip_gen.sh fails when the generated core differs.
+VX_CFG_FMA_ACL_LATENCY   = 4
+# Derived: latency in cycles of the Altera F32 divide core, correctly rounded, per family: Arria 10, or
+# Stratix 10 (ALTERA_S10). Checked against the generated core like VX_CFG_FMA_ACL_LATENCY.
+VX_CFG_FDIV_ACL_LATENCY  = "expr: 27 if $ALTERA_S10 else 19"
+# Derived: latency in cycles of the Altera F32 square-root core, correctly rounded, per family, checked
+# like VX_CFG_FMA_ACL_LATENCY.
+VX_CFG_FSQRT_ACL_LATENCY = "expr: 20 if $ALTERA_S10 else 14"
 
 # FP fused multiply-add pipeline latency in cycles, derived per FPU backend: the vendor core's on DSP builds
 # (the Altera core is F32 only), the soft unit's otherwise.
-VX_CFG_FMA_LATENCY  = "expr: $fma_latency_xil if $fpu_dsp_vivado else (4 if ($fpu_dsp_quartus and $fpu_acl_f32) else (12 if $VX_CFG_EXT_D_ENABLE else 8))"
+VX_CFG_FMA_LATENCY  = "expr: $fma_latency_xil if $fpu_dsp_vivado else ($VX_CFG_FMA_ACL_LATENCY if ($fpu_dsp_quartus and $fpu_acl_f32) else (12 if $VX_CFG_EXT_D_ENABLE else 8))"
 # STD timing; DPI is a fast STD and takes the same values.
 fdiv_latency_std  = "expr: 32 if $VX_CFG_EXT_D_ENABLE else 17"
 fsqrt_latency_std = "expr: $fdiv_latency_std"
-fdiv_latency_dsp  = "expr: $fdiv_latency_xil if $VIVADO else (15 if $fpu_acl_f32 else $fdiv_latency_std)"
-fsqrt_latency_dsp = "expr: $fsqrt_latency_xil if $VIVADO else (10 if $fpu_acl_f32 else $fsqrt_latency_std)"
+fdiv_latency_dsp  = "expr: $fdiv_latency_xil if $VIVADO else ($VX_CFG_FDIV_ACL_LATENCY if $fpu_acl_f32 else $fdiv_latency_std)"
+fsqrt_latency_dsp = "expr: $fsqrt_latency_xil if $VIVADO else ($VX_CFG_FSQRT_ACL_LATENCY if $fpu_acl_f32 else $fsqrt_latency_std)"
 
 # FP divide pipeline latency in cycles, derived per FPU backend; the STD backend's shared divide/square-root unit also uses it for square root.
 VX_CFG_FDIV_LATENCY = "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else ($fdiv_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fdiv_latency_std)"
@@ -346,11 +363,11 @@ VX_CFG_FCVT_LATENCY = 5
 # FMA latency in cycles of the FP32-only datapath beside a narrow FP64 one
 # (NUM_FP64_LANES < NUM_FPU_LANES): it has no FP64 hardware, so it runs at FP32's
 # own depth, FMA_LATENCY at FLEN 32. FPNEW stays one multi-format core, at FMA_LATENCY.
-VX_CFG_FMA_F32_LATENCY  = "expr: $VX_CFG_FMA_LATENCY if $VX_CFG_FPU_TYPE_FPNEW else (16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else 8))"
+VX_CFG_FMA_F32_LATENCY  = "expr: $VX_CFG_FMA_LATENCY if $VX_CFG_FPU_TYPE_FPNEW else (16 if $fpu_dsp_vivado else ($VX_CFG_FMA_ACL_LATENCY if $fpu_dsp_quartus else 8))"
 # Divide latency in cycles of that FP32-only datapath: FDIV_LATENCY at FLEN 32.
-VX_CFG_FDIV_F32_LATENCY = "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else ((15 if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)"
+VX_CFG_FDIV_F32_LATENCY = "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else (($VX_CFG_FDIV_ACL_LATENCY if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)"
 # Square-root latency in cycles of that FP32-only datapath: FSQRT_LATENCY at FLEN 32.
-VX_CFG_FSQRT_F32_LATENCY= "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else ((10 if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)"
+VX_CFG_FSQRT_F32_LATENCY= "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else (($VX_CFG_FSQRT_ACL_LATENCY if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)"
 
 # DSP backend at FLEN 64, 1 or 0: F64 FMAs run on a pool of F64-only cores at
 # FMA_LATENCY beside F32-only cores at FMA_F32_LATENCY, instead of every FMA core
@@ -757,10 +774,10 @@ VX_CFG_RTU_USE_DSP         = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"
 # RTU divide latency. Unlike the flexible-latency soft FMA, VX_fdiv_unit has a FIXED
 # depth per backend, so this is BACKEND-keyed like VX_CFG_FMA_LATENCY — NOT FPU-type
 # keyed like VX_CFG_FDIV_LATENCY (which would hand the RTL divider the DPI/FPNEW
-# model's 15/16 that the RTU never uses). Vendor xil_fdiv=28 on Vivado, altera=15 on
-# Quartus, soft VX_fdiv_unit_rtl F32=17 in sim/ASIC. Matches VX_fdiv_unit's own
+# model's 15/16 that the RTU never uses). Vendor xil_fdiv=28 on Vivado, altera=19 (27 on
+# Stratix 10) on Quartus, soft VX_fdiv_unit_rtl F32=17 in sim/ASIC. Matches VX_fdiv_unit's own
 # USE_VENDOR_IP = USE_DSP(=RTU_USE_DSP) && (VIVADO||QUARTUS).
-VX_CFG_RTU_FDIV_LATENCY    = "expr: 28 if $VIVADO else (15 if $QUARTUS else 17)"
+VX_CFG_RTU_FDIV_LATENCY    = "expr: 28 if $VIVADO else ($VX_CFG_FDIV_ACL_LATENCY if $QUARTUS else 17)"
 # Slot pool: traversals in flight. The fill engine claims a slot for a staged
 # trace (staging holds one per warp of every core the RTU serves), and the slot
 # frees when the trace's terminal record is written. Every core the RTU serves
@@ -951,14 +968,17 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 # Derived: the misa CSR standard-extension bits, encoded from the VX_CFG_EXT_*_ENABLE knobs.
 VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | ($VX_CFG_EXT_F_ENABLED << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
-# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs.
-VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22)"
+# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs, and from bit 23 where the FPU departs from IEEE 754.
+VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22) | ($VX_CFG_FPU_FTZ << 23) | ($VX_CFG_FPU_RNE_ONLY << 24)"
 
 [toolchain]
 ASIC = false
 SYNTHESIS = false
 VIVADO = false
 QUARTUS = false
+# Quartus flow on Stratix 10 (else Arria 10), whose vendor FP cores run deeper: set by
+# hw/syn/altera (opae CONFIGS, dut project.tcl).
+ALTERA_S10 = false
 YOSYS = false
 SYNOPSYS = false
 SV_DPI = false

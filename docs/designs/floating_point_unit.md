@@ -244,12 +244,42 @@ injection, min/max, compares, classify and moves in one `FLEN`-wide unit;
 its `XLEN`-wide result feeds integer registers for compare and classify.
 
 **Vendor operators.** `VX_fma_unit`, `VX_fdiv_unit` and `VX_fsqrt_unit` select
-the FPGA vendor operator when `USE_DSP ∧ SUBNORM_ENABLE = 0 ∧ FLEN = 32 ∧
-(Vivado ∨ Quartus)` (the DSP backend sets `SUBNORM_ENABLE = 0` on those flows),
-else the soft core. A vendor operator rounds to nearest even only (`frm`
-ignored), flushes subnormals, and raises no inexact flag (Xilinx: NV, DZ, OF,
-UF; Altera: none); its latency is fixed by the IP and asserted against the
-configured one. A simulation of the DSP backend runs the soft cores.
+the FPGA vendor operator when `USE_DSP ∧ SUBNORM_ENABLE = 0 ∧ (Vivado ∨
+Quartus)` and the unit is F32, or F64 on Vivado (the Altera operators are F32
+only), else the soft core. The DSP backend sets `SUBNORM_ENABLE = 0` from
+`VX_CFG_FPU_FTZ`, which is 1 on those flows. A vendor operator rounds to
+nearest even only (`frm` ignored), flushes subnormals, and raises no inexact
+flag (Xilinx: NV, DZ, OF, UF; Altera: none). Divide and square root round
+correctly, as IEEE 754 requires (Altera: `-correctRounding` in
+[`altera_ip_gen.sh`](../../hw/scripts/altera_ip_gen.sh)). Its latency is fixed
+by the IP and asserted against the configured one. The Altera latencies are
+set once, per family, in `VX_CFG_{FMA,FDIV,FSQRT}_ACL_LATENCY` (§4.12): the
+RTL pads for them, and `altera_ip_gen.sh`, which the makefiles hand the
+resolved values, fails when a generated core differs. A simulation of the DSP
+backend runs the soft cores.
+
+**What the device reports.** The ISA caps word (`VX_CAPS_ISA_FLAGS`) carries
+two bits, `VX_CFG_FPU_FTZ` and `VX_CFG_FPU_RNE_ONLY`, derived in
+`VX_config.toml` and folded into `VX_CFG_MISA_EXT`. The DSP backend's
+`SUBNORM_ENABLE`, which selects the vendor operators, reads `VX_CFG_FPU_FTZ`,
+and `VX_CFG_FPU_RNE_ONLY` follows it, so the operator choice and the report
+cannot disagree. Each bit reads 0 on an IEEE FPU and on devices built before
+the bits existed:
+
+| bit | macro (`vortex2.h`) | set when | meaning |
+|---|---|---|---|
+| 32+23 | `VX_ISA_FPU_FTZ` | DSP on Vivado or Quartus | FMA, divide and square root flush subnormals, F32 and F64 |
+| 32+24 | `VX_ISA_FPU_RNE_ONLY` | DSP on Vivado or Quartus | on the vendor operators (F32, and F64 on Vivado) they round to nearest even, whatever `frm` says |
+
+STD, DPI, FPNEW, ASIC and SimX report none; simulations of the Vivado and
+Quartus flows (hardware emulation) report the bits of the flow. A bit covers
+the whole FPU and errs low: a Quartus `FLEN = 64` build rounds F64 in every
+mode on its soft cores, and runs F32 divide on the merged soft unit unless
+divide is split, yet reports `RNE_ONLY`. A driver clears the matching OpenCL
+bits (`CL_FP_DENORM`, `CL_FP_ROUND_TO_ZERO`, `CL_FP_ROUND_TO_INF`) of
+`CL_DEVICE_SINGLE_FP_CONFIG`, and of `CL_DEVICE_DOUBLE_FP_CONFIG` when it
+reports FP64, where `FTZ` or `RNE_ONLY` rule out the conformant FP64 that
+`cl_khr_fp64` requires (denormals and every rounding mode).
 
 ### 3.5 ⑤ Response arbiter
 
@@ -443,7 +473,8 @@ FPU latencies in cycles (`VX_config.toml` `[fpu]`; "F64" = D enabled):
 | STD, F32 / F64 | 8 / 12 | 17 / 32 | 17 / 32 |
 | DSP, simulation, F32 / F64 | 8 / 12 | 17 / 32 | 17 / 32 |
 | DSP, Vivado, F32 / F64 | 16 | 28 / 32 | 28 / 32 |
-| DSP, Quartus, F32 / F64 | 4 | 15 / 32 | 10 / 32 |
+| DSP, Quartus Arria 10, F32 / F64 | 4 | 19 / 32 | 14 / 32 |
+| DSP, Quartus Stratix 10, F32 / F64 | 4 | 27 / 32 | 20 / 32 |
 | DPI, F32 / F64 | 8 / 12 | 17 / 32 | 17 / 32 |
 | FPNEW | 8 / 12 | 16 | 16 |
 
@@ -498,8 +529,11 @@ the Beacon all-features configuration.
 
 ## 5. What are its limits
 
-- **Vendor operators are not IEEE-conformant** (§3.4): an FPGA `FLEN = 32`
-  DSP build cannot round toward zero or infinity and never reports inexact.
+- **Vendor operators are not IEEE-conformant** (§3.4): an FPGA DSP build
+  flushes subnormals, cannot round toward zero or infinity and never reports
+  inexact. The device reports the flushing and the rounding (§3.4), not the
+  missing flags. The Altera FMA also rounds the product before the add
+  (not fused); the device does not report that either.
 - **D needs `XLEN = 64`.**
 - **Half precision** is conversion and moves only (Zfhmin).
 - **FPNEW narrowing of infinity:** the pinned cvfpu treats an infinite F2F
@@ -519,6 +553,9 @@ the Beacon all-features configuration.
 | `VX_CFG_FLEN` | 64 with D, else 32 | FP data width |
 | `VX_CFG_FPU_TYPE` | §2.2 | backend |
 | `VX_CFG_FPU_USE_DSP` | 1 on FPGA synthesis | soft multipliers on DSP blocks |
+| `VX_CFG_FPU_FTZ` | 1 on DSP on Vivado or Quartus | derived: FMA, divide and square root flush subnormals (§3.4) |
+| `VX_CFG_FPU_RNE_ONLY` | 1 on DSP on Vivado or Quartus | derived: they round to nearest even only (§3.4) |
+| `VX_CFG_{FMA,FDIV,FSQRT}_ACL_LATENCY` | 4 / 19 / 14; 4 / 27 / 20 on Stratix 10 | derived: the Altera cores' latencies (§3.4) |
 | `VX_CFG_NUM_FPU_BLOCKS` | `ISSUE_WIDTH` | request paths |
 | `VX_CFG_NUM_FPU_LANES` | `SIMD_WIDTH` | lanes per request |
 | `VX_CFG_FPU_QUEUE_SIZE` | `FMA_LATENCY + 2` | tag-store depth |

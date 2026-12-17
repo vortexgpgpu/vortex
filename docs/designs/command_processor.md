@@ -492,9 +492,12 @@ encoded here — `decode_caps` returns false and the backend resolves them.
 **`GPU_ISA_CAPS`** (`0x020`/`0x024`) is returned raw by `decode_caps`
 (`VX_CAPS_ISA_FLAGS`); the decoding macros live in `vortex2.h`:
 `[29:0]` RISC-V MISA standard bits, `[31:30]` an XLEN code
-(`1 << (code + 4)`, produced as `clog2(XLEN) - 4`), `[63:32]` Vortex
-extension bits (ICACHE, DCACHE, L2CACHE, L3CACHE, LMEM, ZICOND, TEX,
-RASTER, OM, TCU, DXA, RTU).
+(`1 << (code + 4)`, produced as `clog2(XLEN) - 4`), `[54:32]` Vortex
+extension bits (`VX_ISA_EXT_*`: ICACHE, DCACHE, L2CACHE, L3CACHE, LMEM,
+ZICOND, TEX, RASTER, OM, TCU, DXA, RTU, ...), and `[56:55]` where the FPU
+departs from IEEE 754 (`VX_ISA_FPU_FTZ`, `VX_ISA_FPU_RNE_ONLY`; 0 on an IEEE
+FPU and on older devices; see
+[floating_point_unit.md §3.4](floating_point_unit.md)).
 
 **Feature bits live in `CP_DEV_CAPS` (`0x008`), not `GPU_DEV_CAPS`** — the
 upper byte of the CP's own caps word is free, and the Emulation CP uses it

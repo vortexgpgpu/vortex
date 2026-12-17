@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **FPU conformance in the ISA caps (`VX_ISA_FPU_FTZ`, `VX_ISA_FPU_RNE_ONLY`).** An FPGA DSP build reports that it
+  flushes subnormals and rounds to nearest only. *Why:* lets OpenCL drivers stop over-reporting the fp config. See
+  [floating_point_unit.md](docs/designs/floating_point_unit.md) §3.4.
 - **LNSF4 tensor format (`VX_CFG_TCU_LNSF4_ENABLE`, `VX_CFG_TCU_LNSF4_ANTILOG_BITS`).** NVFP4's E2M1 blocks with an LNS8
   (Q4.3 log2) scale and an antilog table. *Why:* the scale product becomes an add, −106 LUTs per FEDP against NVFP4 (Beacon).
   See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md) §4.3.
@@ -202,6 +205,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Quartus divide and square root round correctly, in step with their tags.** The cores were faithful (1 ULP) and the RTL
+  padded 15 / 10 cycles for cores of 14 / 9 (Arria 10) and 20 / 13 (Stratix 10); now correctly rounded, 19 / 14 and 27 / 20,
+  set once in `VX_CFG_*_ACL_LATENCY`, which the RTL reads and `altera_ip_gen.sh` checks each generated core against.
 - **Serialized divide and square root no longer lengthen the core's deepest path.** Above ratio 1 the batch select fed the
   dividers unregistered (ASIC core 31 stages, 1026 MHz at ratio 8, against 29 and 1079); it is now registered, one cycle
   more divide latency in RTL and SimX. Cases: `regression:dogfood-divsqrt-pe-std`, `regression:dogfood-divsqrt-pe-dsp`.

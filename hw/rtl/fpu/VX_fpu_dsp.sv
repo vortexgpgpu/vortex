@@ -88,14 +88,9 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     // The vendor FP IP (Xilinx/Altera) is flush-to-zero, so on those FPGA flows the
     // FMA/DIV/SQRT units run FTZ to select it; every other flow (ASIC, simulation)
-    // keeps full IEEE subnormals in the soft core.
-`ifdef VIVADO
-    localparam FPU_SNORM = 0;
-`elsif QUARTUS
-    localparam FPU_SNORM = 0;
-`else
-    localparam FPU_SNORM = 1;
-`endif
+    // keeps full IEEE subnormals in the soft core. The device reports the same
+    // constant in its ISA caps.
+    localparam FPU_SNORM = (`VX_CFG_FPU_FTZ != 0) ? 0 : 1;
 
     localparam REQ_DATAW = NUM_LANES + TAG_WIDTH + INST_FPU_BITS + 2 * INST_FMT_BITS + 1 + INST_FRM_BITS + 3 * (NUM_LANES * `VX_CFG_XLEN);
     localparam RSP_DATAW = (NUM_LANES * `VX_CFG_XLEN) + 1 + $bits(fflags_t) + TAG_WIDTH;

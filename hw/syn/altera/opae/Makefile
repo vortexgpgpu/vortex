@@ -125,9 +125,14 @@ XML_CFLAGS = $(filter-out -DSYNTHESIS -DQUARTUS, $(CFLAGS)) $(RTL_PKGS) -I$(AFU_
 
 all: swconfig ip-gen setup build
 
-ip-gen: $(IP_CACHE_DIR)/ip-gen.log
-$(IP_CACHE_DIR)/ip-gen.log:
-	$(SCRIPT_DIR)/altera_ip_gen.sh $(IP_CACHE_DIR)
+# The vendor core latencies the RTL pads for, from the resolved config; altera_ip_gen.sh fails
+# when a generated core differs. The cores regenerate when the script or the config changes.
+acl_latency = $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(XCONFIGS)))
+ACL_IP_ENV = DEVICE_FAMILY=$(DEVICE_FAMILY) $(foreach v,VX_CFG_FMA_ACL_LATENCY VX_CFG_FDIV_ACL_LATENCY VX_CFG_FSQRT_ACL_LATENCY,$(v)=$(call acl_latency,$(v)))
+
+ip-gen: $(IP_CACHE_DIR)/ip_gen.log
+$(IP_CACHE_DIR)/ip_gen.log: $(SCRIPT_DIR)/altera_ip_gen.sh $(VORTEX_HOME)/VX_config.toml
+	$(ACL_IP_ENV) $(SCRIPT_DIR)/altera_ip_gen.sh $(IP_CACHE_DIR)
 
 swconfig: vortex_opae.h
 vortex_opae.h: $(SRC_DIR)/vortex_afu.json

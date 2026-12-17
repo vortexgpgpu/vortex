@@ -182,6 +182,18 @@ std::vector<Case> fp_boundary_cases() {
   return t;
 }
 
+// FMA, multiply and divide: the ops that run on the vendor operators of an
+// FPGA DSP build, which round to nearest even whatever the rounding mode.
+bool runs_on_vendor_operator(uint32_t op) {
+  switch (op % FF_NUM_OPS) {
+  case FF_OP_FMADD: case FF_OP_FMSUB: case FF_OP_FNMSUB: case FF_OP_FNMADD:
+  case FF_OP_FMUL: case FF_OP_FDIV:
+    return true;
+  default:
+    return false;
+  }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -210,10 +222,17 @@ int main(int argc, char** argv) {
   tests.insert(tests.end(), ct.begin(), ct.end());
   auto bt = fcvt_bound_cases(xlen);
   tests.insert(tests.end(), bt.begin(), bt.end());
+  // A device that flushes subnormals or rounds to nearest only says so in its
+  // caps, and those cases do not apply to it; an IEEE FPU runs every case.
+  uint32_t skipped = 0;
   auto ft = fma_tiny_cases();
-  tests.insert(tests.end(), ft.begin(), ft.end());
   auto pt = fp_boundary_cases();
-  tests.insert(tests.end(), pt.begin(), pt.end());
+  if (isa & VX_ISA_FPU_FTZ) {
+    skipped += ft.size() + pt.size();
+  } else {
+    tests.insert(tests.end(), ft.begin(), ft.end());
+    tests.insert(tests.end(), pt.begin(), pt.end());
+  }
   if (xlen == 64) {
     auto cd = fcvt_wu_cases(xlen, FF_NUM_OPS);
     tests.insert(tests.end(), cd.begin(), cd.end());
@@ -221,6 +240,17 @@ int main(int argc, char** argv) {
     tests.insert(tests.end(), dt.begin(), dt.end());
     auto rt = raw_cases();
     tests.insert(tests.end(), rt.begin(), rt.end());
+  }
+  if (isa & VX_ISA_FPU_RNE_ONLY) {
+    std::vector<Case> kept;
+    for (const Case& t : tests) {
+      if (t.rm != RNE && runs_on_vendor_operator(t.op)) {
+        ++skipped;
+      } else {
+        kept.push_back(t);
+      }
+    }
+    tests.swap(kept);
   }
   uint32_t count = tests.size();
 
@@ -279,7 +309,7 @@ int main(int argc, char** argv) {
       ++errors;
     }
   }
-  std::printf("fp_flags: xlen=%u, %u cases\n", xlen, count);
+  std::printf("fp_flags: xlen=%u, %u cases, %u skipped\n", xlen, count, skipped);
 
   vx_buffer_release(src);
   vx_buffer_release(dst);
