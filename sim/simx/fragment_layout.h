@@ -75,6 +75,19 @@ inline uint32_t rc_off_sp(uint32_t m, uint32_t n) {
   return (hi_bit(n, kLgN) << 2) | ((m & 1) << 1) | (1 - ((m ^ n) & 1));
 }
 
+// Symmetric sparse C offset of accumulator block (m, n): uop (m, n, half)
+// reads A[m] (offset m), B[2n + half] (offset 2n + half) and C[m, n]. A and B
+// each span all four banks, so one A/B bank pair per m is unavoidable; C takes
+// a bank that neither A[m] nor B[2n], B[2n + 1] use:
+//   C={m[hi], ~n, m[0]^m[hi]^~n}
+inline uint32_t rc_off_sym(uint32_t m, uint32_t n) {
+  static_assert(!cfg::sym_sparse || (cfg::m_steps == 4 && cfg::n_steps == 2 && cfg::k_steps == 2),
+                "symmetric sparse C offsets assume 4 M steps, 2 N steps, 2 K steps");
+  uint32_t m_hi = hi_bit(m, kLgM);
+  uint32_t nn = 1 - (n & 1);
+  return (m_hi << 2) | (nn << 1) | ((m & 1) ^ m_hi ^ nn);
+}
+
 // vx_ldm/vx_stm shapes, imm[2:0]; imm[11:3] is a byte offset
 constexpr uint32_t kLdmA    = 0; // A, row-major
 constexpr uint32_t kLdmASp  = 1; // sparse A, row-major

@@ -469,7 +469,14 @@ private:
 
   // C inverse: physical offset → logical fragment index
   static constexpr uint32_t rc_idx(uint32_t off) {
-    if constexpr (bcfree_sp) {
+    if constexpr (is_sparse && cfg::sym_sparse) {
+      // Symmetric sparse: forward C={m[hi], ~n, m[0]^m[hi]^~n}
+      // Inverse: m[hi] = off[2], n = 1-off[1], m[0] = off[0]^off[1]^m[hi]
+      uint32_t m_hi = off >> 2;
+      uint32_t n = 1 - ((off >> 1) & 1);
+      uint32_t m_lo = (off & 1) ^ ((off >> 1) & 1) ^ m_hi;
+      return ((m_hi << 1) | m_lo) * cfg::n_steps + n;
+    } else if constexpr (bcfree_sp) {
       // Sparse non-sym: forward C={n[hi], m, ~(m^n[0])}
       // Inverse: m = off[1], n[0] = (1-off[0])^m, n[hi] = off[2]
       uint32_t m = (off >> 1) & 1;

@@ -305,6 +305,9 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     wire [`UP(CTR_W)-1:0] sym_ctr;
     if (SYM_SPARSE && IDX_BITS > 1) begin : g_sym_ctr
         assign sym_ctr = `UP(CTR_W)'({eff_ctr[IDX_BITS-2:0], eff_ctr[IDX_BITS-1]});
+        if (`UP(CTR_W) > IDX_BITS) begin : g_unused_upper_sym_ctr
+            `UNUSED_VAR (sym_ctr[`UP(CTR_W)-1 : IDX_BITS])
+        end
     end else begin : g_sym_ctr0
         assign sym_ctr = eff_ctr;
         `UNUSED_VAR (sym_ctr)
@@ -355,7 +358,12 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         wire [`UP(CTR_W)-1:0] m_sp = `UP(CTR_W)'(sym_ctr[(LG_N + LG_K) +: LG_M]);
         assign rs1_offset = is_sparse ? `UP(CTR_W)'(m_sp) : ra_off;
         assign rs2_offset = is_sparse ? `UP(CTR_W)'(n_sp) : rb_off;
-        assign rs3_offset = is_sparse ? (`UP(CTR_W)'(sym_ctr) >> 1) : rc_off;
+        // C is permuted so that no operand of a uop shares a bank with C.
+        // Mirrors: frag::rc_off_sym (sim/simx/fragment_layout.h).
+        `STATIC_ASSERT (TCU_M_STEPS == 4 && TCU_N_STEPS == 2 && TCU_K_STEPS == 2,
+            ("symmetric sparse C offsets assume 4 M steps, 2 N steps, 2 K steps"))
+        wire [`UP(CTR_W)-1:0] rc_off_sym = `UP(CTR_W)'(mtx_rc_off_sym(`UP(MTX_LG_M)'(m_sp), `UP(MTX_LG_N)'(n_sp >> LG_K)));
+        assign rs3_offset = is_sparse ? rc_off_sym : rc_off;
     end else begin : g_def_off
         // Non-symmetric sparse: A stays identity; B and C are permuted.
         wire [`UP(CTR_W)-1:0] rb_off_sp = `UP(CTR_W)'(mtx_rb_off_sp(n_index, k_index));

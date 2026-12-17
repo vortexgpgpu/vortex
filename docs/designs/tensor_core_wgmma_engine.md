@@ -436,6 +436,13 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   micro-op collects its operands in one bank cycle instead of up to three.
 - **Cost:** the fragment layout is a fixed permutation that `vx_tensor.h`, the
   load helpers and SimX must share.
+- **Symmetric sparse WMMA:** micro-op `(m, n, half)` reads A[m], B[2n + half]
+  and C[m, n]. A and B each span the four banks, so one A/B pair per `m`
+  shares a bank whatever the layout; `mtx_rc_off_sym` puts C in a bank that
+  neither A[m] nor B[2n], B[2n + 1] uses, which cuts a 16-micro-op macro from
+  10 to 4 bank-conflict passes, the minimum. Gain (SimX, same cells as §4.1,
+  2026-12-17): 1.01–1.11× fewer cycles on top of the issue order. Cost:
+  `vx_tensor.h` places the sparse C fragment with the inverse map.
 
 ### 4.3 One B fetch for the whole warpgroup
 

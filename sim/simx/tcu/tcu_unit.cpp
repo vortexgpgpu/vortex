@@ -3162,7 +3162,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
         // n_sp encodes both actual N step (high bits) and lo/hi half (low lg_k bits).
         // Extract just the N step for accum indexing; n_sp is still used for B register selection.
         uint32_t actual_n = lg_k ? (n_sp >> lg_k) : n_sp;
-        uint32_t reg_rs3 = rc_base + (mma_idx >> 1);
+        uint32_t reg_rs3 = rc_base + frag::rc_off_sym(m_sp, actual_n);
         uop_instr->set_op_type(TcuType::WMMA_SP);
         uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, m_sp, actual_n, 0, 0, 0, 0});
         uop_instr->set_dest_reg(reg_rs3, RegType::Float);

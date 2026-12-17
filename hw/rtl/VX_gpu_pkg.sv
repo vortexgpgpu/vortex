@@ -1163,6 +1163,16 @@ package VX_gpu_pkg;
         return 3'({n[`UP(MTX_LG_N)-1], m[0], ~(m[0] ^ n[0])});
     endfunction
 
+    // Symmetric sparse C offset of accumulator block (m, n): uop (m, n, half)
+    // reads A[m] (offset m), B[2n + half] (offset 2n + half) and C[m, n]. A and B
+    // each span all four banks, so one A/B bank pair per m is unavoidable; C takes
+    // a bank that neither A[m] nor B[2n], B[2n + 1] use:
+    //   C={m[hi], ~n, m[0]^m[hi]^~n}
+    function automatic logic [2:0] mtx_rc_off_sym(input logic [`UP(MTX_LG_M)-1:0] m,
+                                                  input logic [`UP(MTX_LG_N)-1:0] n);
+        return 3'({m[`UP(MTX_LG_M)-1], ~n[0], m[0] ^ m[`UP(MTX_LG_M)-1] ^ ~n[0]});
+    endfunction
+
     // Uop e moves the element at row group grp and column col of the fragment,
     // column by column, the order the MMA's K-outer steps read them, so its
     // first steps find their operands loaded first; its register is the
