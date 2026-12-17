@@ -192,12 +192,14 @@ void Dispatcher::on_tick() {
       for (int j = start * L, n = j + L; j < n; ++j) {
         tmask[j] = trace->tmask[j];
       }
+      new_trace->op_tmask = trace->tmask;
       new_trace->tmask = tmask;
       new_trace->pid = start;
       new_trace->sop = trace->sop && (0 == block_pid);
       new_trace->eop = trace->eop && (start == end);
     } else {
       // issue the trace
+      trace->op_tmask = trace->tmask;
       input.pop();
       if (!release_on_accept_) {
         ReleaseOut.send(trace, 0);

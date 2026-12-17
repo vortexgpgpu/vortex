@@ -186,6 +186,71 @@ tests:
   configs: -DVX_CFG_NUM_ALU_LANES=4
   shape:
     threads: 16
+# Shuffles on a warp wider than the ALU: most read a lane of another packet,
+# under thread masks that leave a whole packet masked.
+- id: shfl-alu8
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: shfl
+  configs: -DVX_CFG_NUM_ALU_LANES=8
+  shape:
+    threads: 16
+# The same in four packets.
+- id: shfl-alu4
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: shfl
+  configs: -DVX_CFG_NUM_ALU_LANES=4
+  shape:
+    threads: 16
+# Two SIMD slices of two packets each: the ALU collects the warp before it
+# shuffles, between shuffles and votes held the same way.
+- id: shfl-simd
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: shfl
+  configs: -DVX_CFG_SIMD_WIDTH=8 -DVX_CFG_NUM_ALU_LANES=4
+  shape:
+    threads: 16
+# Two SIMD slices on an ALU as wide as a slice.
+- id: shfl-simd-full
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: shfl
+  configs: -DVX_CFG_SIMD_WIDTH=8
+  shape:
+    threads: 16
+# Two issue slices on one ALU block: the lane dispatch takes a warp from either.
+- id: shfl-iw2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: shfl
+  args: -n8
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_ALU_LANES=8
+  shape:
+    threads: 16
+# The widest warp: every bit of the 6-bit select fields is a lane index.
+- id: shfl-nt64
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: shfl
+  configs: -DVX_CFG_NUM_ALU_LANES=16
+  shape:
+    threads: 64
 # fmaf and __builtin_fmaf compile to an inline fmadd.s (the build fails on a
 # call to libm's fmaf), and the result is rounded once.
 - id: fmaf-1

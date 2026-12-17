@@ -406,6 +406,11 @@ inline __attribute__((const)) size_t vx_vote_ballot(int predicate) {
     return ret;
 }
 
+// Shuffles read another lane of the warp, whatever the ALU's width. mask names
+// the bits of the lane index that select a sub-group and cval the last index
+// within it (cval = num_threads - 1, mask = 0: the whole warp); a lane whose
+// source is inactive keeps its own value.
+
 // Shift values up by b lanes within each sub-group; out-of-range lanes keep their own value.
 inline __attribute__((const)) size_t vx_shfl_up(size_t value, int bval, int cval, int mask) {
     size_t ret;

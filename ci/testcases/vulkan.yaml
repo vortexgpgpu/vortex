@@ -38,6 +38,9 @@ tests:
 - {id: isa-1-s34, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 34}, env: {MAKEFLAGS: -k}, xlen: [32], est_s: 2114}
 - {id: isa-1-s35, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 35}, env: {MAKEFLAGS: -k}, xlen: [32], est_s: 1917}
 - {id: isa-1-rest, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: rest}, env: {MAKEFLAGS: -k}, est_s: {32: 475, 64: 495}}
+# Subgroup operations over a warp wider than the ALU: shuffles, reductions and
+# scans read lanes of another ALU packet (isa-1 runs them on a full-width ALU).
+- {id: subgroup-alu2, via: make-run, drivers: [simx], dir: tests/vulkan/subgroup, target: "run-{driver}", configs: "-DVX_CFG_NUM_ALU_LANES=2", touches: [tests/vulkan/subgroup, hw/rtl/core/, sim/simx/]}
 # The suite on xrtsim per pull request and push is its integration set
 # (SHARD=integ, the INTEG list of tests/vulkan/Makefile): the tests that
 # drive the command processor and the AFU, which only xrtsim elaborates; the

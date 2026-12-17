@@ -262,10 +262,6 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     localparam FRAG_POS_BITS = `VX_RASTER_DIM_BITS - 1;
     localparam FRAG_PIX_BITS = FRAG_POS_BITS + 1;   // the quad origin doubled
 
-    // The shader takes its derivatives with SHFL, which permutes within one SIMD
-    // group. A quad that straddled two groups could not read its own neighbours,
-    // and ddx/ddy would silently return zero -- so the group must hold whole quads.
-    `STATIC_ASSERT((`VX_CFG_NUM_ALU_LANES % FRAG_QUAD_LANES) == 0, ("invalid parameter: NUM_ALU_LANES=%0d must be a multiple of the quad size", `VX_CFG_NUM_ALU_LANES))
     // x occupies pos[15:0] and y pos[30:16], so a pixel coordinate has 15 bits + 1.
     `STATIC_ASSERT(FRAG_PIX_BITS <= 15, ("VX_RASTER_DIM_BITS=%0d overflows the FRAG_POS packing", `VX_RASTER_DIM_BITS))
 
