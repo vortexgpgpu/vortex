@@ -31,6 +31,7 @@ KERNEL(log2, log2(a))
 KERNEL(log10, log10(a))
 KERNEL(sin, sin(a))
 KERNEL(cos, cos(a))
+KERNEL(tanh, tanh(a))
 #endif
 
 #define FAMILY(f)                                                              \

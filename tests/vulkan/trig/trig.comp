@@ -3,17 +3,20 @@
  * Copyright © 2026  Vortex GPGPU
  * SPDX-License-Identifier: MIT
  *
- * sin, cos and tan of 32-bit floats, one triple per invocation.
+ * One 32-bit float operation per shader: OP names the function to evaluate.
  */
 
 layout(local_size_x = 16) in;
 
-layout(std430, binding = 0) readonly buffer In { vec4 v[]; } src;   /* x for sin, x for cos, x for tan */
-layout(std430, binding = 1) writeonly buffer Out { vec4 v[]; } dst; /* sin, cos, tan, 0 */
+layout(std430, binding = 0) readonly buffer In { vec4 v[]; } src;
+layout(std430, binding = 1) writeonly buffer Out { float v[]; } dst;
+
+float f_sin(vec4 a) { return sin(a.x); }
+float f_cos(vec4 a) { return cos(a.y); }
+float f_tan(vec4 a) { return tan(a.z); }
 
 void main()
 {
    uint i = gl_GlobalInvocationID.x;
-   vec4 a = src.v[i];
-   dst.v[i] = vec4(sin(a.x), cos(a.y), tan(a.z), 0.0);
+   dst.v[i] = OP(src.v[i]);
 }

@@ -10,13 +10,14 @@
 //   native_  the error of the TFU sequence each is made of (fp_accuracy.h)
 //   half_    8192 ULP (§6.12.2), sin, cos and tan within +-2^16
 //   fast_    -cl-fast-relaxed-math: the limits of OpenCL C 3.0 §7.4's relaxed
-//            table, since 1.2 states none
+//            table, since 1.2 states none; tanh that of the TFU's
 //   cr_      -cl-fp32-correctly-rounded-divide-sqrt, crfast_ with both options
 // The Makefile checks which of them the driver put on the TFU.
 
 #include <CL/cl.h>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -73,6 +74,7 @@ static double relaxed_log(double a, double, double r) {
 static double relaxed_trig(double a, double, double) {
   return std::fabs(a) <= (double)(float)M_PI ? 0x1p-11 : kUnbounded;
 }
+static double relaxed_tanh(double, double, double r) { return std::fabs(r) * std::exp2(-11.58); }
 static double relaxed_div(double a, double b, double r) {
   const auto in_range = [](double v) { return std::fabs(v) >= 0x1p-62 && std::fabs(v) <= 0x1p62; };
   return in_range(a) && in_range(b) ? 2.5 * ulp(r) : kUnbounded;
@@ -102,6 +104,7 @@ static const std::vector<Op> kElementary = {
     {"exp10", ref_exp10, ulps<30>}, {"log", ref_log, ulps<30>},
     {"log2", ref_log2, ulps<30>},   {"log10", ref_log10, ulps<30>},
     {"sin", ref_sin, ulps<40>},     {"cos", ref_cos, ulps<40>},
+    {"tanh", ref_tanh, ulps<50>},
 };
 
 static const std::vector<Op> kElementaryRelaxed = {
@@ -109,6 +112,7 @@ static const std::vector<Op> kElementaryRelaxed = {
     {"exp10", ref_exp10, relaxed_exp10}, {"log", ref_log, relaxed_log},
     {"log2", ref_log2, relaxed_log},   {"log10", ref_log10, relaxed_log},
     {"sin", ref_sin, relaxed_trig},    {"cos", ref_cos, relaxed_trig},
+    {"tanh", ref_tanh, relaxed_tanh},
 };
 
 static const std::vector<Op> kNative = {
@@ -154,11 +158,12 @@ int main(int argc, char **argv) {
   int n = 720, c;
   while ((c = getopt(argc, argv, "n:")) != -1) {
     if (c != 'n') {
-      fprintf(stderr, "Usage: %s [-n inputs]\n", argv[0]);
+      fprintf(stderr, "Usage: %s [-n inputs] [prefix...]\n", argv[0]);
       return 1;
     }
     n = atoi(optarg);
   }
+  const std::set<std::string> prefixes(argv + optind, argv + argc); // empty: all
 
   cl_platform_id platform;
   cl_device_id device;
@@ -194,6 +199,8 @@ int main(int argc, char **argv) {
 
   int failed = 0;
   for (const Program &p : programs) {
+    if (!prefixes.empty() && prefixes.count(p.prefix) == 0)
+      continue;
     std::string options = std::string(p.options) + " -DPREFIX=" + p.prefix;
     for (const Group &g : p.groups)
       options += std::string(" -D") + g.define;

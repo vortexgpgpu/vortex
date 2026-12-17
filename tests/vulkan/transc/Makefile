@@ -17,18 +17,24 @@ SRC_DIR := $(VORTEX_HOME)/tests/vulkan/$(PROJECT)
 
 SRCS := $(SRC_DIR)/main.c
 
-SHADERS := $(SRC_DIR)/transc.comp $(SRC_DIR)/divsqrt.comp $(SRC_DIR)/precise.comp
+# One shader per operation: in a shader of several, an operation that left the TFU
+# would not show next to another that uses the same instruction.
+SHADERS := exp2 log2 pow div rcp rsqrt sqrt precise_div precise_rcp precise_rsqrt precise_sqrt
 
 LDLIBS := -lm
 
-# exp2, log2 and pow retire about 0.36M instructions inline;
-# through libm's powf/exp2f/log2f (double arithmetic in software on a core
-# without D) it retired 13.2M.
+# The whole run retires about 0.71M instructions without the TFU; through libm's
+# powf/exp2f/log2f (double arithmetic in software on a core without D), exp2,
+# log2 and pow alone retired 13.2M.
 EXPECT_MAX_INSTRS := 1000000
 
 include ../common.mk
 
+$(SPVS): %.spv: $(SRC_DIR)/transc.comp
+	$(GLSLC) -DOP=f_$* $< -o $@
+
 # sqrt stays on the FPU whatever the device's rates, and so does every divide
 # the shader marks precise.
-TFU_OPS := transc/:ex2,lg2 divsqrt/:rcp,rsqrt,fsqrt precise/:fdiv,fsqrt
+TFU_OPS := exp2/:ex2 log2/:lg2 pow/:ex2,lg2 div/:rcp rcp/:rcp rsqrt/:rsqrt sqrt/:fsqrt \
+           precise_div/:fdiv precise_rcp/:fdiv precise_rsqrt/:fdiv,fsqrt precise_sqrt/:fsqrt
 include $(VORTEX_HOME)/tests/tfu_check.mk

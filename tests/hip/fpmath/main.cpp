@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Single-precision math in HIP, one kernel per operation, as compiled by default
-// (std_) and with --use_fast_math (fast_). Each result is checked against:
+// (std_, and intr_ for CUDA's intrinsics) and with --use_fast_math (fast_,
+// fastintr_). Each result is checked against:
 //   fast intrinsics        the error of OpenCL's native_* on Vortex, and where it
 //                          is smaller CUDA's: __fdividef and rsqrtf 2 ULP
 //   / and sqrtf            correct rounding; the fast divide as __fdividef, the
@@ -14,11 +15,13 @@
 // The Makefile checks which of them run on the TFU.
 
 #define PREFIX std
+#define INTRINSIC_PREFIX intr
 #include "common.h"
 
 #include <algorithm>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <string>
 #include <unistd.h>
 
@@ -88,11 +91,12 @@ int main(int argc, char **argv) {
   int n = 720, c;
   while ((c = getopt(argc, argv, "n:")) != -1) {
     if (c != 'n') {
-      fprintf(stderr, "Usage: %s [-n inputs]\n", argv[0]);
+      fprintf(stderr, "Usage: %s [-n inputs] [prefix...]\n", argv[0]);
       return 1;
     }
     n = atoi(optarg);
   }
+  const std::set<std::string> prefixes(argv + optind, argv + argc); // empty: all
 
   std::vector<float> a, b, out(n);
   inputs(n, &a, &b);
@@ -113,7 +117,9 @@ int main(int argc, char **argv) {
   int failed = 0;
   for (const bool fast : {false, true}) {
     for (const Kernel *k = fast ? fast_kernels : std_kernels; k->name != nullptr; ++k) {
-      const std::string name = std::string(fast ? "fast_" : "std_") + k->name;
+      if (!prefixes.empty() && prefixes.count(k->prefix) == 0)
+        continue;
+      const std::string name = std::string(k->prefix) + "_" + k->name;
       const Check &want = kChecks.at(k->name);
       const Bound bound = fast ? want.fast_bound : want.bound;
       // --use_fast_math assumes that infinities are absent.

@@ -23,14 +23,16 @@
       with what it calls, or, as <name>/, all the code under <dir>/<name>.
 
 Each op names the instruction a kernel must contain:
-  ex2 lg2 trig         vx_ex2.s, vx_lg2.s, vx_sinpi.s or vx_cospi.s if the
-                       device has a TFU, else software that may use anything
+  ex2 lg2 sinpi        vx_ex2.s, vx_lg2.s, vx_sinpi.s, vx_cospi.s, vx_tanh.s if
+  cospi tanh           the device has a TFU, else software that may use anything
   rcp                  vx_rcp.s where VX_CFG_TFU_RCP_FAST, else fdiv.s
   rsqrt                vx_rsqrt.s where VX_CFG_TFU_RSQRT_FAST, else fsqrt.s
   fdiv fsqrt           fdiv.s, fsqrt.s on every device
   none                 nothing; no TFU instruction
 A TFU instruction no op asks for is an error, and so is an fdiv.s or fsqrt.s
-next to the TFU instruction that replaces it.
+next to the TFU instruction that replaces it. Only the union of a kernel's
+instructions is checked, so a kernel should hold one operation: next to another
+that needs the same instruction, one that left the TFU would not show.
 """
 
 import argparse
@@ -44,14 +46,14 @@ import sys
 GATES = {
     "ex2": "EXT_TFU_ENABLED",
     "lg2": "EXT_TFU_ENABLED",
-    "trig": "EXT_TFU_ENABLED",
+    "sinpi": "EXT_TFU_ENABLED",
+    "cospi": "EXT_TFU_ENABLED",
+    "tanh": "EXT_TFU_ENABLED",
     "rcp": "TFU_RCP_FAST",
     "rsqrt": "TFU_RSQRT_FAST",
 }
 FPU_FORM = {"rcp": "fdiv.s", "rsqrt": "fsqrt.s"}
 FPU_OPS = {"fdiv": "fdiv.s", "fsqrt": "fsqrt.s"}
-
-TRIG = {"vx_sinpi.s", "vx_cospi.s"}
 
 TFU_INSTR = re.compile(r"\bvx_(?:rcp|rsqrt|ex2|lg2|sinpi|cospi|tanh)\.s\b")
 WATCHED = re.compile(TFU_INSTR.pattern + r"|\bfdiv\.s\b|\bfsqrt\.s\b")
@@ -119,10 +121,6 @@ def judge(ops, found, device):
             continue
         if op in FPU_OPS:
             required.add(FPU_OPS[op])
-        elif op == "trig":
-            allowed |= TRIG
-            if not found & TRIG:
-                required.add("vx_sinpi.s")
         elif device[GATES[op]]:
             required.add("vx_{}.s".format(op))
         elif op in FPU_FORM:

@@ -3,17 +3,31 @@
  * Copyright © 2026  Vortex GPGPU
  * SPDX-License-Identifier: MIT
  *
- * exp2, log2 and pow of 32-bit floats, one triple per invocation.
+ * One 32-bit float operation per shader: OP names the function to evaluate.
+ * GLSL cannot mark inversesqrt precise, so f_precise_rsqrt is a precise divide.
  */
 
 layout(local_size_x = 16) in;
 
-layout(std430, binding = 0) readonly buffer In { vec4 v[]; } src;   /* x for exp2, x for log2, x and y for pow */
-layout(std430, binding = 1) writeonly buffer Out { vec4 v[]; } dst; /* exp2, log2, pow, 0 */
+layout(std430, binding = 0) readonly buffer In { vec4 v[]; } src;
+layout(std430, binding = 1) writeonly buffer Out { float v[]; } dst;
+
+float f_exp2(vec4 a)  { return exp2(a.x); }
+float f_log2(vec4 a)  { return log2(a.y); }
+float f_pow(vec4 a)   { return pow(a.z, a.w); }
+
+float f_div(vec4 a)   { return a.x / a.y; }
+float f_rcp(vec4 a)   { return 1.0 / a.y; }
+float f_rsqrt(vec4 a) { return inversesqrt(a.z); }
+float f_sqrt(vec4 a)  { return sqrt(a.w); }
+
+float f_precise_div(vec4 a)   { precise float r = a.x / a.y;       return r; }
+float f_precise_rcp(vec4 a)   { precise float r = 1.0 / a.y;       return r; }
+float f_precise_rsqrt(vec4 a) { precise float r = 1.0 / sqrt(a.z); return r; }
+float f_precise_sqrt(vec4 a)  { precise float r = sqrt(a.w);       return r; }
 
 void main()
 {
    uint i = gl_GlobalInvocationID.x;
-   vec4 a = src.v[i];
-   dst.v[i] = vec4(exp2(a.x), log2(a.y), pow(a.z, a.w), 0.0);
+   dst.v[i] = OP(src.v[i]);
 }

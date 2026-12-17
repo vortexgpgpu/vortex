@@ -151,6 +151,7 @@ inline double ref_log10(double a, double) { return std::log10(a); }
 inline double ref_sin(double a, double) { return std::sin(a); }
 inline double ref_cos(double a, double) { return std::cos(a); }
 inline double ref_tan(double a, double) { return std::tan(a); }
+inline double ref_tanh(double a, double) { return std::tanh(a); }
 inline double ref_pow(double a, double b) { return std::pow(a, b); }
 
 // ---- Bounds ----------------------------------------------------------------
@@ -171,7 +172,7 @@ inline double native_log(double a, double, double r) {
   return a >= 0.5 && a <= 2.0 ? 0x1p-21 : 4.0 * ulp(r);
 }
 // sinpi, cospi of a * (1 / pi): the error of the argument, then the TFU's own.
-// On [-pi, pi] the limit CUDA states for __sinf.
+// On [-pi, pi] the limit CUDA states for __sinf and __cosf.
 inline double native_trig(double a, double, double) {
   if (std::fabs(a) <= 3.1415927)
     return std::exp2(-21.41);

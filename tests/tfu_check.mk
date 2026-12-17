@@ -18,12 +18,12 @@ VX_BINTOOL := $(CHECK_TFU_USE) keep $(TFU_ELF_DIR) $(VX_BINTOOL)
 POCL_CC_FLAGS += POCL_KERNEL_CACHE=0 CHIP_MODULE_CACHE_DIR=
 
 # vortexpipe, likewise.
-RUN_ENV += VORTEXPIPE_NO_CACHE=1 VORTEXPIPE_KEEP_TMP=1 TMPDIR=$(TFU_ELF_DIR) TFU_ELF_DIR=$(TFU_ELF_DIR)
+run run-simx: RUN_ENV += VORTEXPIPE_NO_CACHE=1 VORTEXPIPE_KEEP_TMP=1 TMPDIR=$(TFU_ELF_DIR) TFU_ELF_DIR=$(TFU_ELF_DIR)
 
 POST_RUN = $(CHECK_TFU_USE) check --objdump=$(LLVM_PATH)/bin/llvm-objdump \
            --configs='$(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))' $(TFU_ELF_DIR) $(TFU_OPS)
 
-run-simx: tfu-elf-dir
+run run-simx: tfu-elf-dir
 
 .PHONY: tfu-elf-dir tfu-elf-clean
 tfu-elf-dir: tfu-elf-clean

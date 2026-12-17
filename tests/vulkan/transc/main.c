@@ -11,9 +11,9 @@
  *         plus the log2 bound and the product's rounding carried through 2^t.
  *   x / y: 2.5 ULP for |y| in [2^-126, 2^126]; inversesqrt: 2 ULP;
  *   sqrt: inherited from 1 / inversesqrt(x), never tighter than 3.5 ULP.
- * divsqrt.comp runs the last three as the driver chooses; precise.comp marks
- * them NoContraction, where vortexpipe keeps the FPU: its quotients and roots
- * are then correctly rounded, which is checked.
+ * The last three run as the driver chooses, and again NoContraction (precise),
+ * where vortexpipe keeps the FPU: the quotients and roots are then correctly
+ * rounded, which is checked. Each operation has a shader of its own.
  * 4096 inputs each: exp2 over [-126, 127] and densely over [-2, 2]; log2 over
  * the normal range and densely over [0.5, 2]; pow over x in (0, 1e4], y in
  * [-8, 8], with Quake II RTX's PQ transfer shapes (x^0.159, x^78.8) included;
@@ -91,38 +91,6 @@ log2_bound(double x, double l)
    return (x >= 0.5 && x <= 2.0) ? ldexp(1.0, -21) : 3.0 * ulp(l);
 }
 
-/* One function's results: how many were checked and failed, and the largest error
- * as a fraction of its bound. */
-struct tally {
-   const char *name;
-   unsigned checked, bad;
-   double worst;
-};
-
-static void
-tally(struct tally *t, double x, double y, double got, double ref, double bound)
-{
-   const double e = got == ref ? 0.0 : fabs(got - ref) / bound;
-   t->checked++;
-   if (e > t->worst)
-      t->worst = e;
-   if (!(e <= 1.0) && t->bad++ < 4)
-      printf("  %s(%.9g, %.9g) = %.9g, expected %.9g\n", t->name, x, y, got, ref);
-}
-
-/* Prints the results; returns the number of functions that failed. */
-static unsigned
-report(const struct tally *t, unsigned n)
-{
-   unsigned failed = 0;
-   for (unsigned k = 0; k < n; k++) {
-      printf("%s: %s (%u checked, worst %.3f of the bound)\n", t[k].name,
-             t[k].bad ? "FAIL" : "pass", t[k].checked, t[k].worst);
-      failed += t[k].bad != 0;
-   }
-   return failed;
-}
-
 static void
 transc_inputs(float *in)
 {
@@ -141,26 +109,34 @@ transc_inputs(float *in)
    }
 }
 
-static unsigned
-transc_check(const float *in, const float *out)
+/* The reference and bound of one operation at input a; false where nothing is
+ * checked. A bound of 0 requires exactly the reference. */
+typedef bool (*expect_fn)(const float *a, double *ref, double *bound);
+
+static bool
+expect_exp2(const float *a, double *ref, double *bound)
 {
-   struct tally t[3] = { { .name = "exp2" }, { .name = "log2" }, { .name = "pow" } };
-   for (uint32_t i = 0; i < N; i++) {
-      double x = in[4 * i + 0], r = exp2(x);
-      tally(&t[0], x, 0.0, out[4 * i + 0], r, (3.0 + 2.0 * fabs(x)) * ulp(r));
-      x = in[4 * i + 1];
-      r = log2(x);
-      tally(&t[1], x, 0.0, out[4 * i + 1], r, log2_bound(x, r));
-      x = in[4 * i + 2];
-      double y = in[4 * i + 3], l = log2(x), e = y * l;
-      r = exp2(e);
-      if (r > 1e38 || r < 1e-37)
-         continue;   /* outside the normal range of the result */
-      double ee = fabs(y) * log2_bound(x, l) + 0.5 * ulp(e);
-      tally(&t[2], x, y, out[4 * i + 2], r,
-            (3.0 + 2.0 * fabs(e)) * ulp(r) + r * M_LN2 * ee);
-   }
-   return report(t, 3);
+   *ref = exp2(a[0]);
+   *bound = (3.0 + 2.0 * fabs(a[0])) * ulp(*ref);
+   return true;
+}
+
+static bool
+expect_log2(const float *a, double *ref, double *bound)
+{
+   *ref = log2(a[1]);
+   *bound = log2_bound(a[1], *ref);
+   return true;
+}
+
+static bool
+expect_pow(const float *a, double *ref, double *bound)
+{
+   const double x = a[2], y = a[3], l = log2(x), e = y * l, r = exp2(e);
+   const double ee = fabs(y) * log2_bound(x, l) + 0.5 * ulp(e);
+   *ref = r;
+   *bound = (3.0 + 2.0 * fabs(e)) * ulp(r) + r * M_LN2 * ee;
+   return r <= 1e38 && r >= 1e-37;   /* the normal range of the result */
 }
 
 /* The ULP of Vulkan's precision rules: the smaller gap next to v, so the one
@@ -198,52 +174,73 @@ divsqrt_inputs(float *in)
    }
 }
 
-/* Bounds in ULP; 0 requires the correctly rounded result. */
-static unsigned
-divsqrt_check_bounds(const float *in, const float *out, const char *const name[4],
-                     const double bound[4])
+/* r within ulps ULP, or correctly rounded for 0. */
+static bool
+within_ulps(double r, double ulps, double *ref, double *bound)
 {
-   struct tally t[4] = { { .name = name[0] }, { .name = name[1] }, { .name = name[2] }, { .name = name[3] } };
-   for (uint32_t i = 0; i < N; i++) {
-      const double x = in[4 * i + 0], y = in[4 * i + 1], z = in[4 * i + 2], w = in[4 * i + 3];
-      const double ref[4] = { x / y, 1.0 / y, 1.0 / sqrt(z), sqrt(w) };
-      for (unsigned k = 0; k < 4; k++) {
-         const double r = ref[k];
-         /* A result outside the normal range may overflow early or flush. */
-         if (isfinite(r) && r != 0.0 && (fabs(r) > 3.4e38 || fabs(r) < 1.18e-38))
-            continue;
-         tally(&t[k], k < 2 ? x : k == 2 ? z : w, y, out[4 * i + k],
-               bound[k] == 0.0 ? (double)(float)r : r, bound[k] * ulp_vk(r));
-      }
+   *ref = ulps == 0.0 ? (double)(float)r : r;
+   *bound = ulps * ulp_vk(r);
+   /* A result outside the normal range may overflow early or flush. */
+   return !isfinite(r) || r == 0.0 || (fabs(r) <= 3.4e38 && fabs(r) >= 1.18e-38);
+}
+
+#define EXPECT(name, value, ulps)                             \
+   static bool                                                \
+   expect_##name(const float *a, double *ref, double *bound)  \
+   {                                                          \
+      const double x = a[0], y = a[1], z = a[2], w = a[3];    \
+      (void)x; (void)y; (void)z; (void)w;                     \
+      return within_ulps(value, ulps, ref, bound);            \
    }
-   return report(t, 4);
-}
+EXPECT(div, x / y, 2.5)
+EXPECT(rcp, 1.0 / y, 2.5)
+EXPECT(rsqrt, 1.0 / sqrt(z), 2.0)
+EXPECT(sqrt, sqrt(w), 3.5)
+EXPECT(precise_div, x / y, 0.0)
+EXPECT(precise_rcp, 1.0 / y, 0.0)
+EXPECT(precise_sqrt, sqrt(w), 0.0)
 
-static unsigned
-divsqrt_check(const float *in, const float *out)
+/* Prints the result; returns whether the operation failed. */
+static bool
+check(const char *name, expect_fn expect, const float *in, const float *out)
 {
-   static const char *const name[4] = { "x / y", "1 / y", "inversesqrt", "sqrt" };
-   static const double bound[4] = { 2.5, 2.5, 2.0, 3.5 };
-   return divsqrt_check_bounds(in, out, name, bound);
-}
-
-static unsigned
-precise_check(const float *in, const float *out)
-{
-   static const char *const name[4] = { "precise x / y", "precise 1 / y",
-                                        "precise 1 / sqrt", "precise sqrt" };
-   static const double bound[4] = { 0.0, 0.0, 2.0, 0.0 };
-   return divsqrt_check_bounds(in, out, name, bound);
+   unsigned checked = 0, bad = 0;
+   double worst = 0.0;
+   for (uint32_t i = 0; i < N; i++) {
+      const float *a = &in[4 * i];
+      const double got = out[i];
+      double ref, bound;
+      if (!expect(a, &ref, &bound))
+         continue;
+      const double e = got == ref ? 0.0 : fabs(got - ref) / bound;
+      checked++;
+      if (e > worst)
+         worst = e;
+      if (!(e <= 1.0) && bad++ < 4)
+         printf("  %s(%.9g, %.9g, %.9g, %.9g) = %.9g, expected %.9g\n",
+                name, a[0], a[1], a[2], a[3], got, ref);
+   }
+   printf("%s: %s (%u checked, worst %.3f of the bound)\n", name,
+          bad ? "FAIL" : "pass", checked, worst);
+   return bad != 0;
 }
 
 static const struct {
-   const char *spv;
+   const char *name;   /* of the shader, <name>.spv */
    void (*inputs)(float *in);
-   unsigned (*check)(const float *in, const float *out);
+   expect_fn expect;
 } shaders[] = {
-   { "transc.comp.spv", transc_inputs, transc_check },
-   { "divsqrt.comp.spv", divsqrt_inputs, divsqrt_check },
-   { "precise.comp.spv", divsqrt_inputs, precise_check },
+   { "exp2", transc_inputs, expect_exp2 },
+   { "log2", transc_inputs, expect_log2 },
+   { "pow", transc_inputs, expect_pow },
+   { "div", divsqrt_inputs, expect_div },
+   { "rcp", divsqrt_inputs, expect_rcp },
+   { "rsqrt", divsqrt_inputs, expect_rsqrt },
+   { "sqrt", divsqrt_inputs, expect_sqrt },
+   { "precise_div", divsqrt_inputs, expect_precise_div },
+   { "precise_rcp", divsqrt_inputs, expect_precise_rcp },
+   { "precise_rsqrt", divsqrt_inputs, expect_rsqrt },   /* rounds twice */
+   { "precise_sqrt", divsqrt_inputs, expect_precise_sqrt },
 };
 
 int
@@ -375,14 +372,16 @@ main(void)
       const char *elf_dir = getenv("TFU_ELF_DIR");
       if (elf_dir) {
          char dir[4096];
-         snprintf(dir, sizeof dir, "%s/%.*s", elf_dir, (int)strcspn(shaders[s].spv, "."), shaders[s].spv);
+         snprintf(dir, sizeof dir, "%s/%s", elf_dir, shaders[s].name);
          setenv("TMPDIR", dir, 1);
       }
       shaders[s].inputs(map[0]);
       memset(map[1], 0, N * 16);
 
       size_t sz = 0;
-      uint32_t *spv = read_spirv(shaders[s].spv, &sz);
+      char path[64];
+      snprintf(path, sizeof path, "%s.spv", shaders[s].name);
+      uint32_t *spv = read_spirv(path, &sz);
       if (!spv) return 1;
       VkShaderModuleCreateInfo smci = {
          .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sz, .pCode = spv,
@@ -419,9 +418,9 @@ main(void)
       CHECK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
       CHECK(vkQueueWaitIdle(queue));
 
-      static float out[4 * N];
+      static float out[N];
       memcpy(out, map[1], sizeof(out));
-      failed += shaders[s].check(map[0], out);
+      failed += check(shaders[s].name, shaders[s].expect, map[0], out);
       vkDestroyPipeline(dev, pipe, NULL);
       vkDestroyShaderModule(dev, cs, NULL);
    }
