@@ -34,15 +34,21 @@ const char* probe_names[] = {
   "custom-1 funct3=2", "custom-1 funct3=4 funct2=2", "custom-2 function 7", "custom-2 funct3=1",
   "custom-3 funct3=1",
   "custom-1 funct3=6 funct2=1", "custom-1 funct3=7 funct2=3",
-  "custom-0 funct7=2 funct3=3", "custom-0 funct7=2 funct3=4",
+  "custom-0 funct7=2 funct3=3", "custom-0 funct7=2 funct3=4", "sparse WMMA",
   "vx_ldm shape 6", "vx_stm shape 7", "vx_flw.d f1", "vx_flw.q f2",
   "vx_fsw.d f1", "vx_fsw.q f2", "vx_flw.d offset 4", "vx_flw.q offset 8",
   "vx_fsw.d offset 4", "vx_fsw.q offset 8",
 };
 
-// Whether the kernel runs probe i: some need the extension that owns the encoding.
+// Whether the kernel runs probe i: some need the extension that owns the encoding,
+// and a sparse WMMA is legal where sparse is built.
 bool probe_runs(int i, uint64_t isa) {
-  if (i >= PROBE_TCU_FUNCT3_3 && i <= PROBE_TCU_FUNCT3_4) {
+#ifdef VX_CFG_TCU_SPARSE_ENABLE
+  if (i == PROBE_TCU_SPARSE) {
+    return false;
+  }
+#endif
+  if (i >= PROBE_TCU_FUNCT3_3 && i <= PROBE_TCU_SPARSE) {
     return (isa & VX_ISA_EXT_TCU) != 0;
   }
   if (i >= PROBE_LDM_SHAPE && i <= PROBE_STM_SHAPE) {

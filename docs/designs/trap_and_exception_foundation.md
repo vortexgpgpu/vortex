@@ -74,10 +74,10 @@ Decode turns into a trap uop (`INST_BR_ILLEGAL`, stalling its warp like
   without (F, A, wide and matrix loads and stores, TFU);
 - an encoding in a Vortex custom opcode that its arm does not decode, such as
   a TFU function above `tanh`, a TCU `funct3` that names no instruction the
-  core has, a reserved matrix fragment shape, a wide load/store whose register
-  group or offset is not aligned to its width, or the instruction of a
-  graphics unit (TEX, RASTER, OM, RTU) the core is built without (§5 lists the
-  exceptions);
+  core has, a sparse MMA on a core built without sparse, a reserved matrix
+  fragment shape, a wide load/store whose register group or offset is not
+  aligned to its width, or the instruction of a graphics unit (TEX, RASTER,
+  OM, RTU) the core is built without (§5 lists the exceptions);
 - a reserved F/D encoding (unsupported format, reserved `funct5`, reserved
   `funct3` of `FCLASS`/`FMV`);
 - a shift immediate with `shamt[5]` set on RV32 or in an RV64 word shift;

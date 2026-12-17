@@ -381,12 +381,11 @@ module VX_decode import
     wire tfu_ok = ~(| funct7) && ~(| funct3) && ~(| rs2[4:3]) && ~(& rs2[2:0]);
 `endif
 `ifdef VX_CFG_EXT_TCU_ENABLE
-    // MMA: funct3 0 (WMMA), or 1 (WGMMA) where it is built
-`ifdef VX_CFG_TCU_WGMMA_ENABLE
-    wire tcu_mma_ok = ~(| funct3[2:1]);
-`else
-    wire tcu_mma_ok = ~(| funct3);
-`endif
+    // MMA: funct3 0 (WMMA), or 1 (WGMMA) where it is built; the sparse flag
+    // rs2[0] only where sparse is
+    wire tcu_mma_ok = ~(| funct3[2:1])
+                   && (`VX_CFG_TCU_WGMMA_ENABLED || ~funct3[0])
+                   && (`VX_CFG_TCU_SPARSE_ENABLED || ~rs2[0]);
 `endif
 
     // The trap uop's fields. The load, store and AMO arms apply them on their

@@ -27,6 +27,7 @@ enum {
   PROBE_CUSTOM1_RTU_TRACE,
   PROBE_TCU_FUNCT3_3,     // run only with the extension that owns them
   PROBE_TCU_FUNCT3_4,
+  PROBE_TCU_SPARSE,       // only without sparse support
   PROBE_LDM_SHAPE,
   PROBE_STM_SHAPE,
   PROBE_FLW_D_REG,

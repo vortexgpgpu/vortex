@@ -1252,6 +1252,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
 #endif
   #ifdef VX_CFG_EXT_TCU_ENABLE
     case 2: {
+      if (!VX_CFG_TCU_SPARSE_ENABLED && funct3 <= 1 && (rs2 & 1) != 0) { // sparse WMMA/WGMMA
+        return this->illegal(uuid, is_rvc);
+      }
       instr->set_fu_type(FUType::TCU);
       switch (funct3) {
       case 0: { // WMMA_SYNC / WMMA_SP_SYNC — single macro Instr, sequencer expands to micro-ops

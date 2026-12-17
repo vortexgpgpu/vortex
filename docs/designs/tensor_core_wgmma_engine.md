@@ -50,12 +50,13 @@ All tensor instructions are R-type on opcode `0x0B` (custom-0) with
 | 1 | WGMMA | `fmt_d` | `fmt_s` | flags |
 | 2 | TCU_LD | metadata slot | **register**: base address | `fmt_s` |
 
-Any other `funct3`, WGMMA on a core built without it and TCU_LD on a core with
-neither sparse nor MX formats raise an illegal-instruction exception.
+Any other `funct3`, WGMMA on a core built without it, an MMA with the sparse
+flag on a core built without sparse and TCU_LD on a core with neither sparse nor
+MX formats raise an illegal-instruction exception.
 
 | flag bit | meaning |
 |---|---|
-| `rs2[0]` | sparse: selects the `_SP` operation |
+| `rs2[0]` | sparse: selects the `_SP` operation (`VX_CFG_TCU_SPARSE_ENABLE`) |
 | `rs2[2:1]` | `cd_nregs`, accumulator registers: 0 = 8, 1 = 16, 2 = 32 |
 | `rs2[3]` | `a_from_smem`: A from shared memory (WGMMA B always is) |
 

@@ -98,6 +98,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // custom-0 funct7 2 with funct3 3 and 4
   TRAP_PROBE("", ".word 0x0400300b", cause[PROBE_TCU_FUNCT3_3], epc_offset[PROBE_TCU_FUNCT3_3]);
   TRAP_PROBE("", ".word 0x0400400b", cause[PROBE_TCU_FUNCT3_4], epc_offset[PROBE_TCU_FUNCT3_4]);
+#ifndef VX_CFG_TCU_SPARSE_ENABLE
+  // a WMMA with the sparse flag rs2[0]
+  TRAP_PROBE("", ".word 0x0410000b", cause[PROBE_TCU_SPARSE], epc_offset[PROBE_TCU_SPARSE]);
+#endif
 #endif
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
   // vx_ldm and vx_stm with shapes 6 and 7
