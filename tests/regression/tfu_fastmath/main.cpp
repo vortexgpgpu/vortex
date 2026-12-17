@@ -198,26 +198,25 @@ static double ulps(double y, double r) {
   return std::fabs(y - r) / ulp_of(r);
 }
 
-// An exp or exp10 result below half the smallest subnormal must be +0: the
-// relative bounds in accurate() accept any small y for a large |x|.
+// An exp or exp10 result below half the smallest subnormal must be +0: an ulp
+// bound above 1 also accepts the smallest subnormal there.
 static bool exp_accurate(float y, double r, double bound) {
   return (r < 0x1p-150) ? as_bits(y) == 0 : ulps(y, r) <= bound;
 }
 
-// The worst case of each lowering over all its inputs (sweep_bounds.cpp;
-// floating_point_unit.md §7.8), or the published contract where cited, with
-// 1e-6 of slack for the double-precision reference.
+// The worst case of each lowering over all its inputs, rounded up
+// (sweep_bounds.cpp; floating_point_unit.md §7.8), with 1e-6 of slack for the
+// double-precision reference.
 static bool accurate(int op, float x, float x2, float y) {
   const double s = 1.0 + 1e-6;
   double xd = x;
   bool sub = (x != 0.0f) && !std::isnormal(x) && std::isfinite(x);
   switch (op) {
-  case OP_EXP2:  return ulps(y, std::exp2(xd)) <= 0.964 * s;
+  case OP_EXP2:  return ulps(y, std::exp2(xd)) <= 0.9645 * s;
   case OP_EXP:
-    return exp_accurate(y, std::exp(xd), 0.61 * (3.0 + 2.0 * std::fabs(xd)));
-  // OpenCL C 3.0 §7.4 Table 67 (relaxed math): exp10 <= 3 + floor(2|x|) ulp.
+    return exp_accurate(y, std::exp(xd), 1.4475 * s);
   case OP_EXP10:
-    return exp_accurate(y, std::pow(10.0, xd), 3.0 + std::floor(2.0 * std::fabs(xd)));
+    return exp_accurate(y, std::pow(10.0, xd), 1.4455 * s);
   case OP_LOG2: {
     if (std::isinf(x)) {
       return (x > 0) ? (as_bits(y) == as_bits(x)) : std::isnan(y);

@@ -3,7 +3,8 @@
 // (sw/common/tfu.cpp) against a long double reference, over every f32 input
 // of each operation's domain. It prints the bounds that main.cpp checks and
 // floating_point_unit.md §7.8 lists. A NaN or infinity where the exact result
-// is in range is a failure: it is listed with its smallest input, and the exit
+// is in range is a failure, and so is anything but +inf where exp or exp10
+// overflows without ninf: it is listed with its smallest input, and the exit
 // status is 1. Host only; from the repository root:
 //
 //   S=tests/regression/tfu_fastmath/sweep_bounds.cpp
@@ -139,6 +140,14 @@ struct Worst {
     }
     update(fabsl(y - r) / unit, at);
   }
+  // The exact result r is above FLT_MAX. Next to 2^128 the sequence's error may
+  // leave y finite.
+  void check_overflow(float y, long double r, float at) {
+    bool near = r < 0x1p128L * (1 + 0x1p-22L) && y >= 0x1.fffff8p127f;
+    if (y != INFINITY && !near) {
+      add_failures(1, at, y);
+    }
+  }
   void merge(const Worst &w) {
     update(w.err, w.x);
     if (w.failures != 0) {
@@ -175,6 +184,8 @@ static void sweep(uint32_t first, uint32_t step, std::vector<Worst> &w) {
         w[EXP_ULP].check(y, r, ulp_of(r), x);
         w[EXP_RATIO].check(y, r, ulp_of(r) * bound, x);
         w[EXP_AFN_ULP].check(exp_seq(x, kLog2E, false), r, ulp_of(r), x);
+      } else {
+        w[EXP_AFN_ULP].check_overflow(exp_seq(x, kLog2E, false), r, x);
       }
       r = powl(10.0L, xl);
       if (r <= kMax) {
@@ -182,6 +193,8 @@ static void sweep(uint32_t first, uint32_t step, std::vector<Worst> &w) {
         w[EXP10_ULP].check(y, r, ulp_of(r), x);
         w[EXP10_RATIO].check(y, r, ulp_of(r) * bound, x);
         w[EXP10_AFN_ULP].check(exp_seq(x, kLog2Ten, false), r, ulp_of(r), x);
+      } else {
+        w[EXP10_AFN_ULP].check_overflow(exp_seq(x, kLog2Ten, false), r, x);
       }
       if (x > 0 && std::isfinite(x)) {
         float l = log2_seq(x);
@@ -234,7 +247,7 @@ int main(int argc, char **argv) {
     }
     printf("%-22s %.6Lg at %a\n", kNames[m], w.err, w.x);
     if (w.failures != 0) {
-      printf("*** error: %s: %llu wrong NaN or infinity, the smallest at x=%a (0x%08x): %a\n",
+      printf("*** error: %s: %llu results wrongly NaN, infinite or finite, the smallest at x=%a (0x%08x): %a\n",
              kNames[m], (unsigned long long)w.failures, w.fail_x, as_bits(w.fail_x), w.fail_y);
       failed = true;
     }

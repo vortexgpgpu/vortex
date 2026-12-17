@@ -755,14 +755,14 @@ normal finite inputs.
 |---|---|
 | rcp | 0.834 ULP |
 | rsqrt | 1.257 ULP |
-| ex2 | 0.964 ULP |
+| ex2 | 0.965 ULP |
 | lg2 | absolute 2^−23.25 for x in [0.5, 2], else 1.093 ULP |
-| sinpi, cospi | absolute 2^−22.33 |
+| sinpi, cospi | absolute 2^−22.32 |
 | tanh | relative 2^−11.58 |
 | `vx_sqrtf_fast` (`x·rsqrt(x)`) | 1.620 ULP |
 | `vx_divf_fast` (`a·rcp(b)`) | ≤ 2.000 ULP for \|b\| in [2^−126, 2^126] and a normal quotient (≤ 1.603 unless the quotient is a power of two) |
 
-Subnormal results are within 0.666 ULP for rcp and 0.723 ULP for ex2. The
+Subnormal results are within 0.667 ULP for rcp and 0.723 ULP for ex2. The
 absolute bounds leave relative error unbounded near lg2's zero (x = 1) and
 near the zeros of sinpi and cospi.
 
@@ -793,19 +793,21 @@ file.
 input of each operation's domain on the golden model against a long double
 reference
 ([`sweep_bounds.cpp`](../../tests/regression/tfu_fastmath/sweep_bounds.cpp),
-LLVM `16fe15343965`, 2026-12-17). No input whose exact result is in range gives
-a NaN or an infinity; the sweep fails on one. `tfu_fastmath` checks these
-bounds; IEEE denormal inputs, so the subnormal fixups are included. The last
-three rows need `-mrecip`; drivers gate them on the rate bits of §2.3.
+LLVM `16fe15343965`, 2026-12-17). Every worst case is rounded up. No input
+whose exact result is in range gives a NaN or an infinity, and without `ninf`
+every overflow of `expf` and `exp10f` gives +inf; the sweep fails otherwise.
+`tfu_fastmath` checks the bounds; IEEE denormal inputs, so the subnormal
+fixups are included. The last three rows need `-mrecip`; drivers gate them on
+the rate bits of §2.3.
 
 | operation | sequence | worst case | contract |
 |---|---|---|---|
-| `expf` | ex2(t)·(1 + c·ln 2), t + c = x·log₂e (2 FMAs) | 1.447 ULP; 0.326·(3+2\|x\|); +0 for x ≤ −104, −inf included | OpenCL relaxed 3+⌊2\|x\|⌋ ULP |
-| `exp10f` | as `expf` with log₂10 | 1.445 ULP; 0.405·(3+2\|x\|); +0 for x ≤ −46, −inf included | OpenCL relaxed 3+⌊2\|x\|⌋ ULP |
+| `expf` | ex2(t)·(1 + c·ln 2), t + c = x·log₂e (2 FMAs) | 1.448 ULP; 0.326·(3+2\|x\|); +0 for x ≤ −104, −inf included | OpenCL relaxed 3+⌊2\|x\|⌋ ULP |
+| `exp10f` | as `expf` with log₂10 | 1.446 ULP; 0.406·(3+2\|x\|); +0 for x ≤ −46, −inf included | OpenCL relaxed 8192 ULP |
 | `log2f` | lg2; subnormal x: lg2(x·2^24) − 24 | 1.0005e-7 on [0.5, 2]; 1.093 ULP elsewhere | 2^-21 / 3 ULP |
-| `logf` | log2 · RN(ln 2) | 9.97e-8 on [0.5, 2]; 2.014 ULP elsewhere | 2^-21 / 3 ULP |
-| `log10f` | fma(l, hi, l·lo), hi + lo = log₁₀2 | 4.47e-8 on [0.5, 2]; 1.798 ULP elsewhere | 2^-21 / 3 ULP |
-| `sinf`, `cosf` | sinpi, cospi of fma(x, hi, x·lo), hi + lo = 1/π | 2.829e-7, 2.361e-7 on [−π, π]; proven ≤ π·2^-25 + 2^-22.33 = 2.83e-7 | 2^-11 |
+| `logf` | log2 · RN(ln 2) | 9.97e-8 on [0.5, 2]; 2.015 ULP elsewhere | 2^-21 / 3 ULP |
+| `log10f` | fma(l, hi, l·lo), hi + lo = log₁₀2 | 4.48e-8 on [0.5, 2]; 1.798 ULP elsewhere | 2^-21 / 3 ULP |
+| `sinf`, `cosf` | sinpi, cospi of fma(x, hi, x·lo), hi + lo = 1/π | 2.829e-7, 2.362e-7 on [−π, π]; proven ≤ π·2^-25 + 2^-22.32 < 2.85e-7 | 2^-11 |
 | `1/x` | rcp(x·s)·s, s = 2^24, 2^-24 or 1 | 0.834 ULP, 0.916 with a subnormal result | |
 | `a/b` | (a·rcp(b·s))·s | ≤ 2.168 ULP proven, 2.000 on the divide grid sweep, ≤ 1.834 subnormal ULP for a subnormal quotient | OpenCL 2.5 ULP |
 | `1/sqrtf` | rsqrt; subnormal x: rsqrt(x·2^24)·2^12 | 1.257 ULP | |
