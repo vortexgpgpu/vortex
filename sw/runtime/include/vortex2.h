@@ -147,6 +147,14 @@ typedef struct vx_kernel* vx_kernel_h;
 // FMA, divide and square root ignore the rounding mode and round to nearest
 // even, in F32 at least.
 #define VX_ISA_FPU_RNE_ONLY (1ull << (32 + 24))
+// Where the TFU (VX_ISA_EXT_TFU) runs at least at the FPU's own rate, so a
+// fast-math lowering onto it costs no throughput. Each bit reads 0 without a
+// TFU, and on devices built before the bits existed.
+// TFU rcp keeps pace with the FP divider: lower fast-math divides to rcp.
+#define VX_ISA_TFU_RCP_FAST (1ull << (32 + 25))
+// TFU rsqrt keeps pace with the FP square root: lower fast-math sqrt (x * rsqrt)
+// and inverse sqrt to rsqrt.
+#define VX_ISA_TFU_RSQRT_FAST (1ull << (32 + 26))
 
 // ============================================================================
 // Device memory access flags  (vx_buffer_create / vx_buffer_access)

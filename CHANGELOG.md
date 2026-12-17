@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **TFU rate in the ISA caps (`VX_ISA_TFU_RCP_FAST`, `VX_ISA_TFU_RSQRT_FAST`).** Set where TFU rcp / rsqrt keep pace with
+  the FP divider / square root. *Why:* tells drivers when fast-math divide and sqrt may move to the TFU at no throughput
+  cost. See [floating_point_unit.md](docs/designs/floating_point_unit.md) §2.3.
 - **FPU conformance in the ISA caps (`VX_ISA_FPU_FTZ`, `VX_ISA_FPU_RNE_ONLY`).** An FPGA DSP build reports that it
   flushes subnormals and rounds to nearest only. *Why:* lets OpenCL drivers stop over-reporting the fp config. See
   [floating_point_unit.md](docs/designs/floating_point_unit.md) §3.4.

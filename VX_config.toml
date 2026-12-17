@@ -399,6 +399,13 @@ VX_CFG_FNCP_PE_RATIO = 1
 [tfu]
 # TFU datapath lanes inside the SFU; the SFU's lanes are serialized onto them.
 VX_CFG_NUM_TFU_LANES = 1
+# Derived: 1 when the TFU's rcp runs at least at the FP divider's rate per core: NUM_TFU_LANES PEs in
+# each of NUM_SFU_BLOCKS against up(NUM_FPU_LANES / FDIV_PE_RATIO) PEs in each of NUM_FPU_BLOCKS.
+# Drivers then lower fast-math divides to TFU rcp; at 0 the TFU would slow them down.
+VX_CFG_TFU_RCP_FAST = "expr: $VX_CFG_EXT_TFU_ENABLED * ($VX_CFG_NUM_TFU_LANES * $VX_CFG_NUM_SFU_BLOCKS >= $VX_CFG_NUM_FPU_BLOCKS * up($VX_CFG_NUM_FPU_LANES / $VX_CFG_FDIV_PE_RATIO))"
+# Derived: the same for the TFU's rsqrt against the FP square-root PEs (FSQRT_PE_RATIO), for fast-math
+# sqrt and inverse sqrt.
+VX_CFG_TFU_RSQRT_FAST = "expr: $VX_CFG_EXT_TFU_ENABLED * ($VX_CFG_NUM_TFU_LANES * $VX_CFG_NUM_SFU_BLOCKS >= $VX_CFG_NUM_FPU_BLOCKS * up($VX_CFG_NUM_FPU_LANES / $VX_CFG_FSQRT_PE_RATIO))"
 
 [amo]
 # LR/SC reservation stations per LLC bank; line-indexed in BRAM, eviction yields legal spurious SC failures
@@ -968,8 +975,8 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 # Derived: the misa CSR standard-extension bits, encoded from the VX_CFG_EXT_*_ENABLE knobs.
 VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | ($VX_CFG_EXT_F_ENABLED << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
-# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs, and from bit 23 where the FPU departs from IEEE 754.
-VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22) | ($VX_CFG_FPU_FTZ << 23) | ($VX_CFG_FPU_RNE_ONLY << 24)"
+# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs, from bit 23 where the FPU departs from IEEE 754, and from bit 25 where the TFU outruns the FP divider and square root.
+VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22) | ($VX_CFG_FPU_FTZ << 23) | ($VX_CFG_FPU_RNE_ONLY << 24) | ($VX_CFG_TFU_RCP_FAST << 25) | ($VX_CFG_TFU_RSQRT_FAST << 26)"
 
 [toolchain]
 ASIC = false

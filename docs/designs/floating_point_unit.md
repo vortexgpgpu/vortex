@@ -22,7 +22,9 @@ issue slot; a long divide does not block an add, and results leave in
 completion order, identified by a tag. 
 
 The TFU computes `rcp`, `rsqrt`, `ex2`, `lg2`, `sinpi`, `cospi` and `tanh` in
-FP32 by table lookup and a quadratic polynomial, in 7 cycles, within the
+FP32 by table lookup and a quadratic polynomial, in 9 cycles
+(`VX_TFU_LATENCY`, the stage count [`VX_tfu_pe.sv`](../../hw/rtl/tfu/VX_tfu_pe.sv)
+asserts), within the
 bounds of §7. It is a processing element of the SFU, so it runs beside the
 FPU; it ignores `frm` and never writes `fflags`. It exists for kernels that need fast approximations
 rather than correctly rounded results, such as softmax and the activations
@@ -84,6 +86,22 @@ it.
 them: `vx_expf_fast`, `vx_logf_fast`, `vx_sinf_fast`, `vx_cosf_fast`,
 `vx_sqrtf_fast`, `vx_divf_fast`, `vx_sigmoidf_fast`, `vx_siluf_fast`,
 `vx_geluf_fast`.
+
+A driver may lower fast-math (API-approximate) divides and square roots onto
+`rcp` and `rsqrt` only where that costs no throughput, which the device reports
+in two more `VX_CFG_MISA_EXT` bits. Each compares results per cycle per core,
+TFU PEs against the FPU's divide or square-root PEs:
+
+| `MISA_EXT` bit (caps bit) | caps macro | 1 when |
+|---|---|---|
+| 25 (57) | `VX_ISA_TFU_RCP_FAST` (`VX_CFG_TFU_RCP_FAST`) | TFU on and `NUM_TFU_LANES × NUM_SFU_BLOCKS ≥ NUM_FPU_BLOCKS × max(1, NUM_FPU_LANES / FDIV_PE_RATIO)`: lower `x/y` to `x·rcp(y)` |
+| 26 (58) | `VX_ISA_TFU_RSQRT_FAST` (`VX_CFG_TFU_RSQRT_FAST`) | the same with `FSQRT_PE_RATIO`: lower `sqrt(x)` to `x·rsqrt(x)` and `1/sqrt(x)` to `rsqrt(x)` |
+
+With the TFU on at the default sizes (1 TFU lane, ratio 1) both read 0, as
+one TFU lane would cut divide throughput by the FPU's lane count. Every
+calibrated profile with a TFU sizes its TFU lanes and its divide/square-root
+ratio from the same SFU rate, so both read 1 there. The transcendentals need
+no bit: `VX_ISA_EXT_TFU` alone decides, as the FPU has no unit for them.
 
 ## 3. How does it work
 
