@@ -2,7 +2,9 @@
 // for f32 fast math on the TFU, evaluated on the PE's bit-exact model
 // (sw/common/tfu.cpp) against a long double reference, over every f32 input
 // of each operation's domain. It prints the bounds that main.cpp checks and
-// floating_point_unit.md §7.8 lists. Host only; from the repository root:
+// floating_point_unit.md §7.8 lists. A NaN or infinity where the exact result
+// is in range is a failure: it is listed with its smallest input, and the exit
+// status is 1. Host only; from the repository root:
 //
 //   S=tests/regression/tfu_fastmath/sweep_bounds.cpp
 //   g++ -std=c++17 -O2 -ffp-contract=off -Isw/common $S sw/common/tfu.cpp
@@ -124,60 +126,90 @@ static const char *kNames[NUM_METRICS] = {
 struct Worst {
   long double err = 0;
   float x = 0;
+  uint64_t failures = 0;
+  float fail_x = 0;
+  float fail_y = 0;
+
+  // y: the computed result at x = at; r: the exact one, in range; unit: the
+  // error's unit.
+  void check(float y, long double r, long double unit, float at) {
+    if (!std::isfinite(y)) {
+      add_failures(1, at, y);
+      return;
+    }
+    update(fabsl(y - r) / unit, at);
+  }
+  void merge(const Worst &w) {
+    update(w.err, w.x);
+    if (w.failures != 0) {
+      add_failures(w.failures, w.fail_x, w.fail_y);
+    }
+  }
+
+private:
   void update(long double e, float at) {
     if (e > err) {
       err = e;
       x = at;
     }
   }
+  void add_failures(uint64_t n, float at, float y) {
+    if (failures == 0 || std::fabs(at) < std::fabs(fail_x)) {
+      fail_x = at;
+      fail_y = y;
+    }
+    failures += n;
+  }
 };
 
 static void sweep(uint32_t first, uint32_t step, std::vector<Worst> &w) {
   const long double kMax = 3.40282346638528859811704183484516925e38L;
-  for (uint64_t u = first; u < 0x7f800000u; u += step) {
+  for (uint64_t u = first; u <= 0x7f800000u; u += step) {
     for (uint32_t sign : {0u, 0x80000000u}) {
       float x = as_float(uint32_t(u) | sign);
       long double xl = x;
       long double bound = 3 + 2 * fabsl(xl);
       long double r = expl(xl);
       if (r <= kMax) {
-        long double e = fabsl(exp_seq(x, kLog2E, true) - r) / ulp_of(r);
-        w[EXP_ULP].update(e, x);
-        w[EXP_RATIO].update(e / bound, x);
-        w[EXP_AFN_ULP].update(fabsl(exp_seq(x, kLog2E, false) - r) / ulp_of(r), x);
+        float y = exp_seq(x, kLog2E, true);
+        w[EXP_ULP].check(y, r, ulp_of(r), x);
+        w[EXP_RATIO].check(y, r, ulp_of(r) * bound, x);
+        w[EXP_AFN_ULP].check(exp_seq(x, kLog2E, false), r, ulp_of(r), x);
       }
       r = powl(10.0L, xl);
       if (r <= kMax) {
-        long double e = fabsl(exp_seq(x, kLog2Ten, true) - r) / ulp_of(r);
-        w[EXP10_ULP].update(e, x);
-        w[EXP10_RATIO].update(e / bound, x);
-        w[EXP10_AFN_ULP].update(fabsl(exp_seq(x, kLog2Ten, false) - r) / ulp_of(r), x);
+        float y = exp_seq(x, kLog2Ten, true);
+        w[EXP10_ULP].check(y, r, ulp_of(r), x);
+        w[EXP10_RATIO].check(y, r, ulp_of(r) * bound, x);
+        w[EXP10_AFN_ULP].check(exp_seq(x, kLog2Ten, false), r, ulp_of(r), x);
       }
-      if (x > 0) {
+      if (x > 0 && std::isfinite(x)) {
         float l = log2_seq(x);
         float ln = l * kLn2;
         float lg = std::fmaf(l, kLog10Two.hi, l * kLog10Two.lo);
         long double r2 = log2l(xl), re = logl(xl), r10 = log10l(xl);
         if (x >= 0.5f && x <= 2.0f) {
-          w[LOG2_ABS].update(fabsl(l - r2), x);
-          w[LOG_ABS].update(fabsl(ln - re), x);
-          w[LOG10_ABS].update(fabsl(lg - r10), x);
+          w[LOG2_ABS].check(l, r2, 1, x);
+          w[LOG_ABS].check(ln, re, 1, x);
+          w[LOG10_ABS].check(lg, r10, 1, x);
         } else {
-          w[LOG2_ULP].update(fabsl(l - r2) / ulp_of(r2), x);
-          w[LOG_ULP].update(fabsl(ln - re) / ulp_of(re), x);
-          w[LOG10_ULP].update(fabsl(lg - r10) / ulp_of(r10), x);
+          w[LOG2_ULP].check(l, r2, ulp_of(r2), x);
+          w[LOG_ULP].check(ln, re, ulp_of(re), x);
+          w[LOG10_ULP].check(lg, r10, ulp_of(r10), x);
         }
-        long double rs = 1 / sqrtl(xl);
-        w[RSQRT_ULP].update(fabsl(rsqrt_seq(x) - rs) / ulp_of(rs), x);
+      }
+      if (x > 0) {
+        r = 1 / sqrtl(xl);
+        w[RSQRT_ULP].check(rsqrt_seq(x), r, ulp_of(r), x);
       }
       r = 1 / xl;
       if (fabsl(r) <= kMax) {
-        w[RECIP_ULP].update(fabsl(recip_seq(x) - r) / ulp_of(r), x);
+        w[RECIP_ULP].check(recip_seq(x), r, ulp_of(r), x);
       }
       if (fabsl(xl) <= kPi) {
         float t = std::fmaf(x, kInvPi.hi, x * kInvPi.lo);
-        w[SIN_ABS].update(fabsl(tfu(FN_SINPI, t) - sinl(xl)), x);
-        w[COS_ABS].update(fabsl(tfu(FN_COSPI, t) - cosl(xl)), x);
+        w[SIN_ABS].check(tfu(FN_SINPI, t), sinl(xl), 1, x);
+        w[COS_ABS].check(tfu(FN_COSPI, t), cosl(xl), 1, x);
       }
     }
   }
@@ -194,12 +226,18 @@ int main(int argc, char **argv) {
   for (auto &t : threads) {
     t.join();
   }
+  bool failed = false;
   for (int m = 0; m < NUM_METRICS; ++m) {
     Worst w;
     for (auto &v : worst) {
-      w.update(v[m].err, v[m].x);
+      w.merge(v[m]);
     }
     printf("%-22s %.6Lg at %a\n", kNames[m], w.err, w.x);
+    if (w.failures != 0) {
+      printf("*** error: %s: %llu wrong NaN or infinity, the smallest at x=%a (0x%08x): %a\n",
+             kNames[m], (unsigned long long)w.failures, w.fail_x, as_bits(w.fail_x), w.fail_y);
+      failed = true;
+    }
   }
-  return 0;
+  return failed ? 1 : 0;
 }

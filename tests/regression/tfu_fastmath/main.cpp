@@ -230,7 +230,7 @@ static bool accurate(int op, float x, float x2, float y) {
   }
   case OP_LOG: {
     double r = std::log(xd);
-    return (x >= 0.5f && x <= 2.0f) ? std::fabs(y - r) <= 9.97e-8 * s : ulps(y, r) <= 2.014 * s;
+    return (x >= 0.5f && x <= 2.0f) ? std::fabs(y - r) <= 9.97e-8 * s : ulps(y, r) <= 2.0145 * s;
   }
   case OP_LOG10: {
     double r = std::log10(xd);

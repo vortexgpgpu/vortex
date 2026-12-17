@@ -793,9 +793,10 @@ file.
 input of each operation's domain on the golden model against a long double
 reference
 ([`sweep_bounds.cpp`](../../tests/regression/tfu_fastmath/sweep_bounds.cpp),
-LLVM `b2e45a7f3b55`, 2026-12-17). `tfu_fastmath` checks these bounds; IEEE
-denormal inputs, so the subnormal fixups are included. The last three rows need
-`-mrecip`; drivers gate them on the rate bits of §2.3.
+LLVM `16fe15343965`, 2026-12-17). No input whose exact result is in range gives
+a NaN or an infinity; the sweep fails on one. `tfu_fastmath` checks these
+bounds; IEEE denormal inputs, so the subnormal fixups are included. The last
+three rows need `-mrecip`; drivers gate them on the rate bits of §2.3.
 
 | operation | sequence | worst case | contract |
 |---|---|---|---|
