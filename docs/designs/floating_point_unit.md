@@ -826,3 +826,98 @@ starve its SFU and TCU.
 `NUM_SFU_LANES / NUM_TFU_LANES` cycles per packet with an active thread,
 evaluates `tfu::eval`, and the SFU returns the result `VX_TFU_LATENCY` cycles
 after its own latency.
+
+## Appendix: TFU use by the drivers
+
+Mesa (Vulkan), PoCL (OpenCL) and chipStar (HIP, through PoCL) compile kernels
+themselves and decide per operation between the TFU, the FPU and software. Two
+conditions must both hold for the TFU: the API allows the operation's error,
+and the device reports that the TFU costs no throughput (§2.3).
+
+| caps bit | operations |
+|---|---|
+| `VX_ISA_EXT_TFU` | exp2, log2, sin, cos, pow, and what is built from them (exp, exp10, log, log10, tan) |
+| `VX_ISA_TFU_RCP_FAST` | divide, reciprocal |
+| `VX_ISA_TFU_RSQRT_FAST` | reciprocal square root |
+
+These never use the TFU, on any device:
+
+- square root: `fsqrt.s` in every driver and mode, fast math included;
+- operations the API wants exact or correctly rounded: GLSL `precise` and
+  SPIR-V `NoContraction`, OpenCL's default divide, every divide and reciprocal
+  square root under `-cl-fp32-correctly-rounded-divide-sqrt`, HIP's default `/`,
+  and HIP's intrinsics with a stated rounding (`__fdiv_rn`, `__frcp_rn`,
+  `__frsqrt_rn`, ...) under any flag;
+- 64-bit operations, PoCL's `half` functions, and Vulkan shaders that declare
+  32-bit `DenormPreserve`: the TFU computes f32 and reads subnormals as zero.
+
+Below, `rcp`, `rsqrt`, `ex2`, `lg2`, `sinpi` and `cospi` are the instructions
+of §2.3. Errors are maxima over all f32 inputs on the TFU's C model
+(`sw/common/tfu.cpp`, 2026-12-17) unless marked *proven* (an analytic bound) or
+*sampled*.
+
+**Vulkan.** Every 32-bit operation not marked exact.
+
+| GLSL | sequence | error | limit |
+|---|---|---|---|
+| `exp2` | ex2(x) | 0.964 ULP | 3 + 2·\|x\| ULP |
+| `log2` | lg2(x) | 1.093 ULP; 2^-23.25 on [0.5, 2] | 3 ULP; 2^-21 on [0.5, 2] |
+| `pow` | ex2(y·lg2(x)) | from the formula | from the same formula |
+| `sin`, `cos` | sinpi, cospi(x·(1/π)) | 2^-20.9 on [-π, π], proven | 2^-11 on [-π, π] |
+| `x / y` | x·rcp(y) | 2.168 ULP, proven | 2.5 ULP, \|y\| in [2^-126, 2^126] |
+| `1 / y` | rcp(y) | 0.834 ULP | 2.5 ULP |
+| `inversesqrt` | rsqrt(x) | 1.257 ULP | 2 ULP |
+
+**OpenCL.** By default only `native_*`, `half_*` and `rsqrt` use the TFU; their
+limits are the implementation's choice, 8192 ULP and 2 ULP, in that order. With
+`-cl-fast-relaxed-math`, so do the plain functions, `/` and `1 / sqrt(x)`.
+
+| OpenCL C | sequence | error |
+|---|---|---|
+| `exp2` | ex2(x) | 0.96 ULP |
+| `exp`, `exp10` | ex2(x·log₂b) | 64.1, 75.8 ULP, growing as 1 + \|x·log₂b\| |
+| `log`, `log2`, `log10` | lg2(x)·log_b 2 | 9.6, 6.9, 9.4 ULP near x = 1; 2^-21 on [0.5, 2] |
+| `sin`, `cos` | sinpi, cospi(x·(1/π)) | 2^-21.9 on [-π, π]; \|x\|·2^-23.25 + 2^-22.33 beyond, proven |
+| `tan` | sin·rcp(cos) | 187 ULP for `half_tan` on ±2^16 |
+| `powr` | ex2(y·lg2(x)) | 813 ULP for `half_powr`, sampled |
+| `divide` | x·rcp(y) | 1.55 ULP, sampled; 2.168 ULP, proven |
+| `recip` | rcp(x) | 0.92 ULP |
+| `rsqrt` | rsqrt(x) | 1.26 ULP |
+
+`exp`, `exp10`, `log`, `log2`, `log10`, `sin` and `cos` under fast math follow
+the compiler's sequences instead, within OpenCL's relaxed limits
+(3 + ⌊2·\|x\|⌋ ULP, 3 ULP or 2^-21, and 2^-11). Their `exp10` needs a finite
+x·log₂10: it returns NaN for x below about -1.02e38. `tanh` under fast math is
+the TFU's tanh, within 2^-11.58 of the result (§7.8).
+
+**HIP.** `rsqrtf` and the intrinsics CUDA defines as approximate use the TFU in
+every build, through PoCL's `native_*`; chipStar needs the build option
+`CHIP_NATIVE_FAST_INTRINSICS` for that. `--use_fast_math` and `-ffast-math` add
+`/`, `1 / sqrtf(x)` and the f32 math functions, with the same sequences.
+
+| HIP | OpenCL | CUDA's limit |
+|---|---|---|
+| `__expf`, `__exp10f` | `native_exp`, `native_exp10` | `__expf`: 2 + ⌊\|1.173·x\|⌋ ULP, which it may exceed by 1 or 2 ULP at large \|x\| |
+| `__logf`, `__log2f`, `__log10f` | `native_log`, `native_log2`, `native_log10` | |
+| `__sinf`, `__cosf`, `__sincosf` | `native_sin`, `native_cos` | 2^-21.41 on [-π, π] |
+| `__tanf` | `native_tan` | |
+| `__powf` | `native_exp2(y * native_log2(x))` | CUDA's own definition |
+| `__fdividef` | `native_divide` | 2 ULP, \|y\| in [2^-126, 2^126] |
+| `rsqrtf` | `rsqrt` | 2 ULP |
+
+**Checks.** Each test compares its results with these limits, then disassembles
+the kernels the driver compiled in that run and compares their TFU, `fdiv.s`
+and `fsqrt.s` instructions with what the device's `CONFIGS` call for
+([`ci/check_tfu_use.py`](../../ci/check_tfu_use.py)): a missing TFU instruction
+fails, and so does one in an operation that must not use it. 1/√x without its
+rate bit is a divide by `fsqrt.s`, which the divide's own bit may put on `rcp`.
+
+| test | cases |
+|---|---|
+| [`tests/vulkan/transc`](../../tests/vulkan/transc), [`trig`](../../tests/vulkan/trig) | `shader-transc-tfu`, `-rcp`, `-rates`, `shader-trig-tfu`, `-rates`; controls `ctl-shader-transc-tfu-unused`, `-forced` ([`vulkan.yaml`](../../ci/testcases/vulkan.yaml)) |
+| [`tests/opencl/fpmath`](../../tests/opencl/fpmath) | `fpmath`, `fpmath-tfu`, `-rcp`, `-rates` ([`opencl.yaml`](../../ci/testcases/sw/opencl.yaml)) |
+| [`tests/hip/fpmath`](../../tests/hip/fpmath) | `hip-fpmath`, `hip-fpmath-tfu`, `-rates` ([`hip.yaml`](../../ci/testcases/sw/hip.yaml)) |
+
+`-tfu` is a device with the TFU and neither rate bit, `-rcp` adds
+`VX_ISA_TFU_RCP_FAST` and `-rates` both. The Vulkan tests also run without the
+TFU, in the suite's default sweep.

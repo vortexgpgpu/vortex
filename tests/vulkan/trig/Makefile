@@ -26,3 +26,7 @@ LDLIBS := -lm
 EXPECT_MAX_INSTRS := 1000000
 
 include ../common.mk
+
+# tan is sin / cos, an approximate divide.
+TFU_OPS := trig/:trig,rcp
+include $(VORTEX_HOME)/tests/tfu_check.mk

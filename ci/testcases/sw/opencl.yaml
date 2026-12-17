@@ -31,6 +31,41 @@ tests:
   xlen:
   - 32
   configs: "-DVX_CFG_EXT_A_ENABLE"
+# f32 math: accuracy, and which instructions pocl compiles it to, without the TFU
+# and with it. Divides and rsqrt follow the device's TFU rates (-tfu: neither,
+# -tfu-rcp: divides, -tfu-rates: both).
+- id: fpmath
+  via: make-run
+  drivers: [simx]
+  dir: tests/opencl/fpmath
+  target: run-{driver}
+  vars: {OPTS: -n240}  # every function runs in software
+  est_s: 90
+  touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/opencl/fpmath]
+- id: fpmath-tfu
+  via: make-run
+  drivers: [simx]
+  dir: tests/opencl/fpmath
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_TFU_ENABLE"
+  est_s: 90
+  touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/opencl/fpmath]
+- id: fpmath-tfu-rcp
+  via: make-run
+  drivers: [simx]
+  dir: tests/opencl/fpmath
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4"
+  est_s: 90
+  touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/opencl/fpmath]
+- id: fpmath-tfu-rates
+  via: make-run
+  drivers: [simx]
+  dir: tests/opencl/fpmath
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4"
+  est_s: 90
+  touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/opencl/fpmath]
 # OpenCL image feature tests. These require an image-enabled PoCL-Vortex build
 # (CL_DEVICE_IMAGE_SUPPORT + the vortex scalar read/write_image builtins); point
 # POCL_PATH at that build. Sampling runs in software (no fixed-function TEX), so

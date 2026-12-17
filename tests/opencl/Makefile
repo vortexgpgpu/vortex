@@ -9,7 +9,8 @@ TESTS := \
     pathfinder nw lud hotspot hotspot3D srad backprop streamcluster     \
     lavaMD btree cfd dwt2d myocyte heartwall hybridsort                  \
     image_copy image_linear image_int image_get \
-    image_ff image_ff_linear image_ff_bgra image_hwsw
+    image_ff image_ff_linear image_ff_bgra image_hwsw \
+    fpmath
 
 # --- common exclude list ---------------------------------------------
 # histogram/atomicreduce/hybridsort use atomic_add (RVA amo*.w); run them only
@@ -20,6 +21,8 @@ TESTS := \
 # PoCL-Vortex build (CL_DEVICE_IMAGE_SUPPORT + the vortex scalar image builtins).
 # They are excluded from the default sweep and run via their own opencl.yaml
 # block that pins the image-enabled POCL_PATH.
+#
+# fpmath checks how pocl uses the TFU; opencl.yaml runs it per TFU config.
 EXCLUDE := \
     transpose \
     lbm       \
@@ -34,7 +37,8 @@ EXCLUDE := \
     image_ff \
     image_ff_linear \
     image_ff_bgra \
-    image_hwsw
+    image_hwsw \
+    fpmath
 
 # --- per-backend exclude lists ---------------------------------------
 EXCLUDE_simx   :=

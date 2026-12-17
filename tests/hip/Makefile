@@ -2,13 +2,14 @@ ROOT_DIR := $(realpath ../..)
 include $(ROOT_DIR)/config.mk
 
 # --- master list ------------------------------------------------------
-TESTS := vecadd sgemm histogram atomicreduce
+TESTS := vecadd sgemm histogram atomicreduce fpmath
 
 # --- common exclude list ---------------------------------------------
 # histogram/atomicreduce use atomicAdd (RVA amo*.w); run them only with the
 # A extension (CONFIGS="-DVX_CFG_EXT_A_ENABLE"), so exclude them from the
 # default sweep which builds for the no-atomics config.
-EXCLUDE := histogram atomicreduce
+# fpmath checks how the drivers use the TFU; hip.yaml runs it per TFU config.
+EXCLUDE := histogram atomicreduce fpmath
 
 # --- per-backend exclude lists ---------------------------------------
 EXCLUDE_simx   :=

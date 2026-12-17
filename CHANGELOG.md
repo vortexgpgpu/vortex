@@ -127,6 +127,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **TFR rounding (`VX_CFG_TCU_ROUND_MODE`: `RNE` default, or `RTZ`) and window bits (`VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}`).**
   *Why:* `a100`/`h100` model those parts' numerics; see [the FEDP doc](docs/designs/tensor_core_fused_dot_product_unit.md).
+- **Tests for the drivers' TFU use (`tests/opencl/fpmath`, `tests/hip/fpmath`, `tests/vulkan/{transc,trig}`).** They check the
+  f32 math of PoCL, chipStar and Mesa against the API's error limits, and the instructions it compiles to. *Why:* a driver that
+  drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
 
 ### Changed
 

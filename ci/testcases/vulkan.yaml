@@ -543,6 +543,42 @@ tests:
 # 32-bit sin/cos/tan within Vulkan's precision, evaluated inline rather than
 # through libm's soft-double sinf/cosf (instruction bound).
 # shader-trig: on simx in isa-1 (tests/vulkan/trig run-simx, the same command)
+# The same on a device with the TFU, which then evaluates them: each run also
+# checks which instructions the shaders contain. Divides and inversesqrt follow
+# the device's TFU rates (-tfu: neither, -tfu-rcp: divides, -tfu-rates: both);
+# sqrt and precise arithmetic stay on the FPU.
+- {id: shader-transc-tfu, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/transc, target: "run-{driver}",
+   configs: "-DVX_CFG_EXT_TFU_ENABLE", est_s: 60,
+   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp,
+     ci/check_tfu_use.py, tests/tfu_check.mk, tests/vulkan/transc]}
+- {id: shader-transc-tfu-rcp, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/transc, target: "run-{driver}",
+   configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4", est_s: 60,
+   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp,
+     ci/check_tfu_use.py, tests/tfu_check.mk, tests/vulkan/transc]}
+- {id: shader-transc-tfu-rates, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/transc, target: "run-{driver}",
+   configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4", est_s: 60,
+   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp,
+     ci/check_tfu_use.py, tests/tfu_check.mk, tests/vulkan/transc]}
+- {id: shader-trig-tfu, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/trig, target: "run-{driver}",
+   configs: "-DVX_CFG_EXT_TFU_ENABLE", est_s: 60,
+   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp,
+     ci/check_tfu_use.py, tests/tfu_check.mk, tests/vulkan/trig]}
+- {id: shader-trig-tfu-rates, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/trig, target: "run-{driver}",
+   configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4", est_s: 60,
+   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp,
+     ci/check_tfu_use.py, tests/tfu_check.mk, tests/vulkan/trig]}
+# A driver that ignores the TFU, and one that uses it for divides and inversesqrt
+# where it is slower than the FPU, must fail.
+- {id: ctl-shader-transc-tfu-unused, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/transc, target: "run-{driver}",
+   configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4",
+   env: {VORTEXPIPE_CAPS_MASK: tfu}, expect_fail: true, fail_match: "^FAILED: divsqrt/ ", est_s: 60,
+   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp,
+     ci/check_tfu_use.py, tests/tfu_check.mk, tests/vulkan/transc]}
+- {id: ctl-shader-transc-tfu-forced, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/transc, target: "run-{driver}",
+   configs: "-DVX_CFG_EXT_TFU_ENABLE",
+   env: {VORTEXPIPE_CAPS_FORCE: "tfu_rcp,tfu_rsqrt"}, expect_fail: true, fail_match: "^FAILED: divsqrt/ ", est_s: 60,
+   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp,
+     ci/check_tfu_use.py, tests/tfu_check.mk, tests/vulkan/transc]}
 # Storage-image stores through a format qualifier other than the view's (r32f
 # over R16_SFLOAT, rgba16f over RGBA8_UNORM) encode the view's format and stay
 # inside the image (Quake II RTX's view depth, mesa q2rtx-m4).

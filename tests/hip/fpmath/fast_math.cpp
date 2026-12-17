@@ -1,0 +1,5 @@
+// Copyright © 2026  Vortex GPGPU
+// SPDX-License-Identifier: Apache-2.0
+
+#define PREFIX fast
+#include "common.h"

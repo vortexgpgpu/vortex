@@ -1,0 +1,236 @@
+// Copyright © 2026  Vortex GPGPU
+// SPDX-License-Identifier: Apache-2.0
+
+// Single-precision math in OpenCL C, one kernel per operation, under the build
+// options that decide whether it may be approximate. Each result is checked
+// against the error the OpenCL C specification allows, or for native_*, which
+// it leaves to the implementation, the error pocl's Vortex driver documents:
+//   std_     no options: OpenCL C 1.2 §7.4 (ULP); divide and square root are
+//            fdiv.s and fsqrt.s, so correctly rounded
+//   native_  the error of the TFU sequence each is made of (fp_accuracy.h)
+//   half_    8192 ULP (§6.12.2), sin, cos and tan within +-2^16
+//   fast_    -cl-fast-relaxed-math: the limits of OpenCL C 3.0 §7.4's relaxed
+//            table, since 1.2 states none
+//   cr_      -cl-fp32-correctly-rounded-divide-sqrt, crfast_ with both options
+// The Makefile checks which of them the driver put on the TFU.
+
+#include <CL/cl.h>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#include "fp_accuracy.h"
+
+using namespace fp_accuracy;
+
+#define CL_CHECK(_expr)                                                        \
+  do {                                                                         \
+    cl_int _err = _expr;                                                       \
+    if (_err != CL_SUCCESS) {                                                  \
+      fprintf(stderr, "FAILED: '%s' returned %d\n", #_expr, (int)_err);        \
+      exit(1);                                                                 \
+    }                                                                          \
+  } while (0)
+
+#define CL_CHECK_ERR(_expr)                                                    \
+  ({                                                                           \
+    cl_int _err = CL_INVALID_VALUE;                                            \
+    decltype(_expr) _ret = _expr;                                              \
+    if (_err != CL_SUCCESS) {                                                  \
+      fprintf(stderr, "FAILED: '%s' returned %d\n", #_expr, (int)_err);        \
+      exit(1);                                                                 \
+    }                                                                          \
+    _ret;                                                                      \
+  })
+
+struct Op {
+  const char *name;
+  Reference ref;
+  Bound bound;
+};
+
+static double half_bound(double, double, double r) { return 8192.0 * ulp(r); }
+static double half_trig(double a, double, double r) {
+  return std::fabs(a) <= 0x1p16 ? 8192.0 * ulp(r) : std::isfinite(a) ? kUnbounded : 0x1p-149;
+}
+static double half_powr(double a, double b, double r) {
+  return a >= 0.0 && std::isfinite(a) && std::isfinite(b) && (a != 0.0 || b != 0.0) ? 8192.0 * ulp(r) : kUnbounded;
+}
+
+static double relaxed_exp(double a, double, double r) {
+  return (3.0 + std::floor(2.0 * std::fabs(a))) * ulp(r);
+}
+// exp2(x * log2(10)), which finite math leaves undefined once the product overflows.
+static double relaxed_exp10(double a, double, double r) {
+  const double t = a * std::log2(10.0);
+  return std::isfinite((float)t) ? (3.0 + std::floor(2.0 * std::fabs(t))) * ulp(r) : kUnbounded;
+}
+static double relaxed_log(double a, double, double r) {
+  return a >= 0.5 && a <= 2.0 ? 0x1p-21 : a > 0.0 ? 3.0 * ulp(r) : kUnbounded;
+}
+static double relaxed_trig(double a, double, double) {
+  return std::fabs(a) <= (double)(float)M_PI ? 0x1p-11 : kUnbounded;
+}
+static double relaxed_div(double a, double b, double r) {
+  const auto in_range = [](double v) { return std::fabs(v) >= 0x1p-62 && std::fabs(v) <= 0x1p62; };
+  return in_range(a) && in_range(b) ? 2.5 * ulp(r) : kUnbounded;
+}
+static double relaxed_recip(double a, double, double r) {
+  return std::fabs(a) >= 0x1p-126 && std::fabs(a) <= 0x1p126 ? 2.5 * ulp(r) : kUnbounded;
+}
+
+static const std::vector<Op> kDivSqrt = {
+    {"div", ref_div, exact},
+    {"recip", ref_recip, exact},
+    {"sqrt", ref_sqrt, exact},
+    {"rsqrt", ref_rsqrt, ulps<20>},
+    {"invsqrt", ref_rsqrt, ulps<20>},
+};
+
+static const std::vector<Op> kDivSqrtRelaxed = {
+    {"div", ref_div, relaxed_div},
+    {"recip", ref_recip, relaxed_recip},
+    {"sqrt", ref_sqrt, exact},
+    {"rsqrt", ref_rsqrt, ulps<20>},
+    {"invsqrt", ref_rsqrt, ulps<20>},
+};
+
+static const std::vector<Op> kElementary = {
+    {"exp", ref_exp, ulps<30>},     {"exp2", ref_exp2, ulps<30>},
+    {"exp10", ref_exp10, ulps<30>}, {"log", ref_log, ulps<30>},
+    {"log2", ref_log2, ulps<30>},   {"log10", ref_log10, ulps<30>},
+    {"sin", ref_sin, ulps<40>},     {"cos", ref_cos, ulps<40>},
+};
+
+static const std::vector<Op> kElementaryRelaxed = {
+    {"exp", ref_exp, relaxed_exp},     {"exp2", ref_exp2, relaxed_exp},
+    {"exp10", ref_exp10, relaxed_exp10}, {"log", ref_log, relaxed_log},
+    {"log2", ref_log2, relaxed_log},   {"log10", ref_log10, relaxed_log},
+    {"sin", ref_sin, relaxed_trig},    {"cos", ref_cos, relaxed_trig},
+};
+
+static const std::vector<Op> kNative = {
+    {"native_exp", ref_exp, native_exp<1>},
+    {"native_exp2", ref_exp2, native_exp<2>},
+    {"native_exp10", ref_exp10, native_exp<10>},
+    {"native_log", ref_log, native_log},
+    {"native_log2", ref_log2, native_log},
+    {"native_log10", ref_log10, native_log},
+    {"native_sin", ref_sin, native_trig},
+    {"native_cos", ref_cos, native_trig},
+    {"native_tan", ref_tan, native_tan},
+    {"native_powr", ref_pow, native_pow},
+    {"native_recip", ref_recip, ulps<25>},
+    {"native_divide", ref_div, ulps<25>},
+    {"native_rsqrt", ref_rsqrt, ulps<20>},
+    {"native_sqrt", ref_sqrt, exact},
+};
+
+static const std::vector<Op> kHalf = {
+    {"half_exp", ref_exp, half_bound},     {"half_exp2", ref_exp2, half_bound},
+    {"half_exp10", ref_exp10, half_bound}, {"half_log", ref_log, half_bound},
+    {"half_log2", ref_log2, half_bound},   {"half_log10", ref_log10, half_bound},
+    {"half_sin", ref_sin, half_trig},      {"half_cos", ref_cos, half_trig},
+    {"half_tan", ref_tan, half_trig},      {"half_powr", ref_pow, half_powr},
+    {"half_recip", ref_recip, half_bound}, {"half_divide", ref_div, half_bound},
+    {"half_rsqrt", ref_rsqrt, half_bound}, {"half_sqrt", ref_sqrt, exact},
+};
+
+struct Group {
+  const char *define;
+  const std::vector<Op> *ops;
+  int rules;
+};
+
+struct Program {
+  const char *prefix;
+  const char *options;
+  std::vector<Group> groups;
+};
+
+int main(int argc, char **argv) {
+  int n = 720, c;
+  while ((c = getopt(argc, argv, "n:")) != -1) {
+    if (c != 'n') {
+      fprintf(stderr, "Usage: %s [-n inputs]\n", argv[0]);
+      return 1;
+    }
+    n = atoi(optarg);
+  }
+
+  cl_platform_id platform;
+  cl_device_id device;
+  CL_CHECK(clGetPlatformIDs(1, &platform, NULL));
+  CL_CHECK(clGetDeviceIDs(platform, CL_DEVICE_TYPE_DEFAULT, 1, &device, NULL));
+  cl_context context = CL_CHECK_ERR(clCreateContext(NULL, 1, &device, NULL, NULL, &_err));
+  cl_command_queue queue = CL_CHECK_ERR(clCreateCommandQueue(context, device, 0, &_err));
+
+  std::vector<Program> programs = {
+      {"std", "", {{"DIVSQRT", &kDivSqrt, kIeee}, {"ELEMENTARY", &kElementary, kIeee}}},
+      {"native", "", {{"NATIVE", &kNative, kFlush}}},
+      {"half", "", {{"HALF", &kHalf, kFlush}}},
+      {"fast", "-cl-fast-relaxed-math",
+       {{"DIVSQRT", &kDivSqrtRelaxed, kFlush | kFiniteOnly},
+        {"ELEMENTARY", &kElementaryRelaxed, kFlush | kFiniteOnly}}},
+      {"cr", "-cl-fp32-correctly-rounded-divide-sqrt",
+       {{"DIVSQRT", &kDivSqrt, kIeee}, {"NATIVE", &kNative, kFlush}}},
+      {"crfast", "-cl-fp32-correctly-rounded-divide-sqrt -cl-fast-relaxed-math",
+       {{"DIVSQRT", &kDivSqrt, kFiniteOnly}}},
+  };
+
+  std::vector<float> a, b, out(n);
+  inputs(n, &a, &b);
+  const size_t bytes = n * sizeof(float);
+  cl_mem buffers[3];
+  buffers[0] = CL_CHECK_ERR(clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, bytes, a.data(), &_err));
+  buffers[1] = CL_CHECK_ERR(clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, bytes, b.data(), &_err));
+  buffers[2] = CL_CHECK_ERR(clCreateBuffer(context, CL_MEM_WRITE_ONLY, bytes, NULL, &_err));
+
+  std::ifstream file("kernel.cl");
+  const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  const char *text = source.c_str();
+
+  int failed = 0;
+  for (const Program &p : programs) {
+    std::string options = std::string(p.options) + " -DPREFIX=" + p.prefix;
+    for (const Group &g : p.groups)
+      options += std::string(" -D") + g.define;
+    printf("%s: %s\n", p.prefix, p.options);
+    cl_program program = CL_CHECK_ERR(clCreateProgramWithSource(context, 1, &text, NULL, &_err));
+    if (clBuildProgram(program, 1, &device, options.c_str(), NULL, NULL) != CL_SUCCESS) {
+      std::vector<char> log(65536);
+      clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, log.size(), log.data(), NULL);
+      printf("FAILED: build with '%s'\n%s\n", options.c_str(), log.data());
+      ++failed;
+      continue;
+    }
+    for (const Group &g : p.groups) {
+      for (const Op &op : *g.ops) {
+        const std::string name = std::string(p.prefix) + "_" + op.name;
+        cl_kernel kernel = CL_CHECK_ERR(clCreateKernel(program, name.c_str(), &_err));
+        for (int i = 0; i < 3; ++i)
+          CL_CHECK(clSetKernelArg(kernel, i, sizeof(cl_mem), &buffers[i]));
+        const size_t global = n;
+        CL_CHECK(clEnqueueNDRangeKernel(queue, kernel, 1, NULL, &global, NULL, 0, NULL, NULL));
+        CL_CHECK(clEnqueueReadBuffer(queue, buffers[2], CL_TRUE, 0, bytes, out.data(), 0, NULL, NULL));
+        CL_CHECK(clReleaseKernel(kernel));
+        failed += check(name.c_str(), op.ref, op.bound, g.rules, n, a.data(), b.data(), out.data()) != 0;
+      }
+    }
+    CL_CHECK(clReleaseProgram(program));
+  }
+
+  for (cl_mem m : buffers)
+    CL_CHECK(clReleaseMemObject(m));
+  CL_CHECK(clReleaseCommandQueue(queue));
+  CL_CHECK(clReleaseContext(context));
+
+  if (failed != 0) {
+    printf("FAILED: %d function(s)\n", failed);
+    return 1;
+  }
+  printf("PASSED!\n");
+  return 0;
+}

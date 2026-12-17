@@ -18,3 +18,30 @@ tests:
   - xrt
   dir: tests/hip
   target: run-{driver}
+# f32 math: accuracy, and which instructions chipStar and pocl compile it to, by
+# default and with --use_fast_math, on a device without the TFU and with it at
+# either rate (as opencl's fpmath).
+- id: hip-fpmath
+  via: make-run
+  drivers: [simx]
+  dir: tests/hip/fpmath
+  target: run-{driver}
+  vars: {OPTS: -n360}  # every function runs in software
+  est_s: 90
+  touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/fpmath]
+- id: hip-fpmath-tfu
+  via: make-run
+  drivers: [simx]
+  dir: tests/hip/fpmath
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_TFU_ENABLE"
+  est_s: 90
+  touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/fpmath]
+- id: hip-fpmath-tfu-rates
+  via: make-run
+  drivers: [simx]
+  dir: tests/hip/fpmath
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4"
+  est_s: 90
+  touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/fpmath]

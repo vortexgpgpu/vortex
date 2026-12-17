@@ -426,11 +426,13 @@ runtime-%:
 # / opae / xrt. vortexpipe is backend-agnostic — same .vxbin, the stub
 # libvortex.so dlopens libvortex-<VORTEX_DRIVER>.so at runtime.
 
+# POST_RUN, if a test sets it, runs after a passing run-simx.
 run run-simx: all $(VORTEX_RT_LIB)/libvortex.so
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/simx DESTDIR=$(VORTEX_RT_LIB)
 	@$(VK_LOADER_CHECK)
 	@out=`$(RUN_ENV) LD_LIBRARY_PATH=$(RUN_LD_PATH) VORTEX_DRIVER=simx ./$(PROJECT) $(SPVS) $(OPTS) 2>&1`; \
 	$(check_run)
+	$(POST_RUN)
 
 run-rtlsim: all $(VORTEX_RT_LIB)/libvortex.so
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)

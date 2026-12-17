@@ -212,6 +212,14 @@ main(int argc, char **argv)
    }
    memset(map[1], 0, N * 16);
 
+   /* vortexpipe compiles the shader in a directory of its own here. */
+   const char *elf_dir = getenv("TFU_ELF_DIR");
+   if (elf_dir) {
+      char dir[4096];
+      snprintf(dir, sizeof dir, "%s/trig", elf_dir);
+      setenv("TMPDIR", dir, 1);
+   }
+
    size_t sz = 0;
    uint32_t *spv = read_spirv(cs_path, &sz);
    if (!spv) return 1;
