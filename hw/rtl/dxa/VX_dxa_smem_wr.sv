@@ -293,7 +293,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam DH = (LANES == 2);
     // elaboration-time, ahead of the half-row writer it guards
     if (DH && (SMEM_WORD_SIZE != 2 * CL_SIZE)) begin : g_dh_row_check
-        $error("DXA_ISSUE_WIDTH 2 needs a 128-byte LMEM row of two 64-byte lines (LMEM_NUM_BANKS x word = 2 x L1_LINE_SIZE)");
+        $error("DXA_ISSUE_WIDTH 2 needs a 128-byte LMEM row of two 64-byte lines (LMEM_NUM_BANKS x word = 2 x L2_WORD_SIZE)");
     end
     wire                       dh_wr_valid;
     wire                       dh_wr_ready;

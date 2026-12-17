@@ -1032,12 +1032,12 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // memory port by the lane bit at the tag's LSB (the DXA's merge put it there),
     // and the lanes' responses merge back round robin. No buffer either way.
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
     ) dxa_phys_bus_if[DXA_LANES]();
     if (DXA_LANES > 1) begin : g_dxa_lane_split
         VX_mem_bus_if #(
-            .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+            .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
             .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
         ) dxa_ummu_out_if[1]();
         VX_mem_bus_connect dxa_ummu_out_connect (
@@ -1048,7 +1048,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         VX_mem_bus_switch #(
             .NUM_INPUTS  (1),
             .NUM_OUTPUTS (DXA_LANES),
-            .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
+            .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
             .TAG_WIDTH   (SOCKET_MEM_TAG_WIDTH),
             .ARBITER     ("R"),
             .REQ_OUT_BUF (0),
@@ -1224,15 +1224,15 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 // lane takes the cycles the bank leaves. The response returns
                 // by the arbiter's tag bit.
                 VX_mem_bus_if #(
-                    .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                    .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                     .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
                 ) lane_arb_in_if[2]();
                 VX_mem_bus_if #(
-                    .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                    .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                     .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH + 1)
                 ) lane_arb_out_if[1]();
                 VX_mem_bus_connect lane_dcache_connect (
-                    .bus_in_if  (dcache_mem_bus_if[i]),
+                    .bus_in_if  (dcache_l2_bus_if[i]),
                     .bus_out_if (lane_arb_in_if[0])
                 );
             `ifdef SOCKET_UNIT_MMU_ENABLE
@@ -1249,7 +1249,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 VX_mem_bus_arb #(
                     .NUM_INPUTS (2),
                     .NUM_OUTPUTS(1),
-                    .DATA_SIZE  (`VX_CFG_L1_LINE_SIZE),
+                    .DATA_SIZE  (`VX_CFG_L2_WORD_SIZE),
                     .TAG_WIDTH  (SOCKET_MEM_TAG_WIDTH),
                     .TAG_SEL_IDX(0),
                     .ARBITER    ("P"), // dcache first
@@ -1267,7 +1267,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 );
             end else begin : g_dcache
                 VX_mem_bus_connect l1_mem_arb_bus_connect (
-                    .bus_in_if  (dcache_mem_bus_if[i]),
+                    .bus_in_if  (dcache_l2_bus_if[i]),
                     .bus_out_if (l1_mem_arb_bus_if)
                 );
             end

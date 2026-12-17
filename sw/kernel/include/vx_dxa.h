@@ -302,7 +302,7 @@ inline void vx_dxa_issue_5d_multicast_wg(uint32_t desc_slot,
 //  Same descriptor and operands as a load (funct3 1): smem_addr is the tile
 //  source, laid out row-major (dim 0 fastest), in the descriptor's swizzle.
 //  Elements outside the tensor are not written. Each tile row's source and
-//  global addresses agree modulo the cache line (VX_CFG_L1_LINE_SIZE).
+//  global addresses agree modulo the DXA line (VX_CFG_L2_WORD_SIZE).
 //
 //  Completion: one transaction event on barrier_id once the source tile has
 //  been read (cp.async.bulk.wait_group.read): expect_tx(1) on it before the

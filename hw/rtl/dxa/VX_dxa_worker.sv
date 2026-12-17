@@ -60,7 +60,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     `STATIC_ASSERT ((TAGLESS == 0) || (TAGLESS == 1), ("invalid parameter"))
     `STATIC_ASSERT ((LANES == 1) || (TAGLESS && (CTXS > 1)),
                     ("DXA_ISSUE_WIDTH 2 needs DXA_TAGLESS and DXA_CONTEXTS > 1"))
-    `STATIC_ASSERT ((LANES == 1) || (DXA_LMEM_WORD_SIZE == 2 * `VX_CFG_L1_LINE_SIZE),
+    `STATIC_ASSERT ((LANES == 1) || (DXA_LMEM_WORD_SIZE == 2 * `VX_CFG_L2_WORD_SIZE),
                     ("DXA_ISSUE_WIDTH 2 needs two cache lines to an LMEM row"))
 
     // ════════════════════════════════════════════════════════════════════

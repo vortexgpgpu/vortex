@@ -35,7 +35,7 @@
 `include "VX_define.vh"
 
 module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
-    parameter GMEM_BYTES      = `VX_CFG_L1_LINE_SIZE,
+    parameter GMEM_BYTES      = `VX_CFG_L2_WORD_SIZE,
     parameter GMEM_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(GMEM_BYTES),
     parameter ROW_BYTES       = DXA_LMEM_WORD_SIZE,
     parameter LINES           = 4,
