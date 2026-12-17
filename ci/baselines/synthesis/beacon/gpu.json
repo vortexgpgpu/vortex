@@ -1,106 +1,5 @@
 {
   "gpu_h100": {
-    "accepted": {
-      "against": "8701b5374ca7a4201e5a903141e0cc8bed72dd67",
-      "regressions": [
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_frontend_slices_0.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_frontend_slices_1.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_frontend_slices_2.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_frontend_slices_3.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_1.socket/g_cores_0.core/g_crossbar.g_frontend_slices_0.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_1.socket/g_cores_0.core/g_crossbar.g_frontend_slices_1.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_1.socket/g_cores_0.core/g_crossbar.g_frontend_slices_2.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_1.socket/g_cores_0.core/g_crossbar.g_frontend_slices_3.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_2.socket/g_cores_0.core/g_crossbar.g_frontend_slices_0.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_2.socket/g_cores_0.core/g_crossbar.g_frontend_slices_1.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_2.socket/g_cores_0.core/g_crossbar.g_frontend_slices_2.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_2.socket/g_cores_0.core/g_crossbar.g_frontend_slices_3.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_3.socket/g_cores_0.core/g_crossbar.g_frontend_slices_0.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_3.socket/g_cores_0.core/g_crossbar.g_frontend_slices_1.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_3.socket/g_cores_0.core/g_crossbar.g_frontend_slices_2.frontend_slice/icache_l0/l0_valid.d"
-        },
-        {
-          "after": 12,
-          "before": 10,
-          "kind": "deeper",
-          "name": "g_clusters_0.cluster/g_sockets_3.socket/g_cores_0.core/g_crossbar.g_frontend_slices_3.frontend_slice/icache_l0/l0_valid.d"
-        }
-      ]
-    },
     "clock_mhz": 300,
     "config_hash": "b22cdecaf2a08279",
     "configs": "-DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10 -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_DXA_ENABLE",
@@ -108,8 +7,8 @@
     "profile": "h100",
     "result": {
       "bram": 19736.5,
-      "build_time_s": 1870,
-      "deep_endpoints": 319555,
+      "build_time_s": 1465,
+      "deep_endpoints": 318787,
       "deepest_paths": [
         "30  g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_stage_sliced.execute/tcu_unit/lane_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/tcu_shared/wgmma/tbuf/bbuf/req_inflight_r.d[0]",
         "30  g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_stage_sliced.execute/tcu_unit/lane_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[0]",
@@ -123,14 +22,14 @@
         "30  g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_stage_sliced.execute/tcu_unit/lane_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[8]"
       ],
       "dsp": 37612,
-      "endpoints": 11636036,
+      "endpoints": 11660542,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 13135880,
+      "ff": 13160978,
       "fix_levels": 12,
       "interfaces": {
         "g_clusters_*_cluster.busy": 1,
@@ -187,11 +86,11 @@
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core.icache_bus_if_0_rsp_ready": 1,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core.kmu_bus_if_ready": 1
       },
-      "lut": 19442631,
+      "lut": 19455146,
       "lutram": 3484449,
       "max_levels": 30,
       "pred_fmax_mhz": 228.1,
-      "risk_endpoints": 26448,
+      "risk_endpoints": 26480,
       "tied_bits": 2,
       "tied_ports": [
         {
@@ -309,8 +208,8 @@
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/dispatcher/g_buffers_*_buffer/g_ebN_fifo_queue/g_depth_n_dp_ram": 8,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/dispatcher/g_buffers_*_buffer/g_ebN_fifo_queue/pending_size": 8,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/ibuffer/g_bufs_*_g_uop_uop_sequencer": 9,
-        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue": 12,
-        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue/g_depth_n_dp_ram": 9,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue": 11,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue/g_depth_n_dp_ram": 8,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/operands/g_collectors_*_opc_unit/g_gpr_rams_*_gpr_bank/gpr_ram": 10,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/scoreboard": 8,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_issue/g_slices_*_issue_slice/scoreboard/g_fu_goingfull_*_fu_pending": 9,
@@ -537,7 +436,7 @@
         "g_clusters_*_cluster/graphics/g_raster_core_*_raster_core/geom/fetch": 16,
         "g_clusters_*_cluster/graphics/g_raster_core_*_raster_core/geom/writer": 11,
         "g_clusters_*_cluster/graphics/g_raster_core_*_raster_core/geom_bins": 9,
-        "g_clusters_*_cluster/graphics/g_raster_core_*_raster_core/packer": 9,
+        "g_clusters_*_cluster/graphics/g_raster_core_*_raster_core/packer": 8,
         "g_clusters_*_cluster/graphics/g_raster_core_*_raster_core/raster_mem": 15,
         "g_clusters_*_cluster/graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz": 11,
         "g_clusters_*_cluster/graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue": 15,
@@ -599,7 +498,7 @@
         "kmu": 10
       },
       "uram": 0,
-      "watch_endpoints": 1977551,
+      "watch_endpoints": 1977103,
       "watch_levels": 8
     }
   }
