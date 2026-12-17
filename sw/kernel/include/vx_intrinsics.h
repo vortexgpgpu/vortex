@@ -14,6 +14,12 @@
 // The intrinsics implemented use RISC-V assembler pseudo-directives defined here:
 // https://sourceware.org/binutils/docs/as/RISC_002dV_002dFormats.html
 
+// fcsr (frm, fflags) belongs to the warp slot, not to the CTA or launch: a warp
+// starts with whatever the slot's previous warp left. The compilers emit dynamic
+// rounding and assume round-to-nearest-even, so a kernel that changes frm
+// (fesetround) restores it before it returns, and one that reads fflags clears
+// them first. See docs/designs/floating_point_unit.md §2.1.
+
 #ifndef __VX_INTRINSICS_H__
 #define __VX_INTRINSICS_H__
 

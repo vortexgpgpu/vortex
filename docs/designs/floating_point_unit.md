@@ -51,6 +51,13 @@ with Zfhmin. Decode issues an illegal FP encoding as a sign injection with no
 destination, which writes neither a register nor `fflags`, and asserts in
 simulation.
 
+`fcsr` (`frm`, `fflags`) belongs to the warp slot, not to the CTA or the
+launch: a warp starts with whatever the slot's previous warp left (SimX clears
+it at each launch, the hardware does not). The compilers emit dynamic rounding
+and assume round-to-nearest-even, so a kernel that changes `frm`
+(`fesetround`) restores it before it returns, and one that reads `fflags`
+clears them first.
+
 ### 2.2 Backend
 
 `VX_CFG_FPU_TYPE` selects one of four modules with the same port list:
@@ -612,6 +619,8 @@ the Beacon all-features configuration.
   inexact. The device reports the flushing and the rounding (§3.4), not the
   missing flags. The Altera FMA also rounds the product before the add
   (not fused); the device does not report that either.
+- **`fcsr` is not cleared when a warp starts** (§2.1): a kernel that changes
+  `frm` restores it, and one that reads `fflags` clears them first.
 - **D needs `XLEN = 64`.**
 - **Half precision** is conversion and moves only (Zfhmin).
 - **FPNEW narrowing of infinity:** the pinned cvfpu treats an infinite F2F
