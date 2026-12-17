@@ -7,7 +7,7 @@
     "profile": "h100",
     "result": {
       "bram": 19736.5,
-      "build_time_s": 1465,
+      "build_time_s": 1505,
       "deep_endpoints": 318787,
       "deepest_paths": [
         "30  g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_stage_sliced.execute/tcu_unit/lane_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/tcu_shared/wgmma/tbuf/bbuf/req_inflight_r.d[0]",
@@ -21,15 +21,15 @@
         "30  g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_stage_sliced.execute/tcu_unit/lane_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[7]",
         "30  g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_crossbar.g_stage_sliced.execute/tcu_unit/lane_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[8]"
       ],
-      "dsp": 37612,
-      "endpoints": 11660542,
+      "dsp": 37608,
+      "endpoints": 11670018,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 13160978,
+      "ff": 13159662,
       "fix_levels": 12,
       "interfaces": {
         "g_clusters_*_cluster.busy": 1,
@@ -86,11 +86,11 @@
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core.icache_bus_if_0_rsp_ready": 1,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core.kmu_bus_if_ready": 1
       },
-      "lut": 19455146,
+      "lut": 19488532,
       "lutram": 3484449,
       "max_levels": 30,
       "pred_fmax_mhz": 228.1,
-      "risk_endpoints": 26480,
+      "risk_endpoints": 26456,
       "tied_bits": 2,
       "tied_ports": [
         {
@@ -176,11 +176,11 @@
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/rtu_unit/rtu_bus_reg/req_buf/g_eb2_stream_buffer": 12,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/rtu_unit/unlock_reg": 8,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/rtu_unit/win_ram": 8,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/tfu_unit/g_pes_*_pe/interp/s1_reg": 9,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/tfu_unit/g_pes_*_pe/interp/s4b_reg": 9,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/tfu_unit/g_pes_*_pe/interp/s6_reg": 10,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/tfu_unit/g_pes_*_pe/interp/s7_reg": 9,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/tfu_unit/g_pes_*_pe/s0_reg": 8,
-        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/tfu_unit/g_pes_*_pe/s1_reg": 9,
-        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/tfu_unit/g_pes_*_pe/s4b_reg": 9,
-        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/tfu_unit/g_pes_*_pe/s6_reg": 10,
-        "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/tfu_unit/g_pes_*_pe/s7_reg": 9,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/wctl_unit": 15,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/wctl_unit/rsp_buf/g_eb2_stream_buffer": 15,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_crossbar_g_stage_sliced_execute/sfu_unit/g_blocks_*_sfu_block/wctl_unit/wctl_reg": 10,
@@ -237,10 +237,18 @@
         "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/ctx_store": 13,
         "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe": 12,
         "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe/opd_reg": 12,
-        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recip": 8,
-        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recipres_ram": 8,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recip/rcp_unit/interp/s1_reg": 8,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recip/rcp_unit/interp/s4b_reg": 9,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recip/rcp_unit/interp/s6_reg": 10,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recip/rcp_unit/interp/s7_reg": 9,
         "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/g_stack_lvl_g1_ram": 9,
         "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/tri_pe": 15,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/tri_pe/rcp_det/interp/s4b_reg": 9,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/tri_pe/rcp_det/interp/s6_reg": 10,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/tri_pe/rcp_det/interp/s7_reg": 9,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/tri_pe/rcp_sz/interp/s4b_reg": 9,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/tri_pe/rcp_sz/interp/s6_reg": 10,
+        "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/tri_pe/rcp_sz/interp/s7_reg": 9,
         "g_clusters_*_cluster/g_sockets_*_socket/g_rtu_core_*_rtu_core/scheduler/window_store": 10,
         "g_clusters_*_cluster/g_sockets_*_socket/g_tex_core_*_tex_core/tex_addr": 11,
         "g_clusters_*_cluster/g_sockets_*_socket/g_tex_core_*_tex_core/tex_addr/g_base_group_grp_reg": 10,
@@ -498,7 +506,7 @@
         "kmu": 10
       },
       "uram": 0,
-      "watch_endpoints": 1977103,
+      "watch_endpoints": 1978055,
       "watch_levels": 8
     }
   }
