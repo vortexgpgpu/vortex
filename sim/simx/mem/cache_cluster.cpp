@@ -11,71 +11,237 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Mirrors: VX_cache_cluster
+
 #include "cache_cluster.h"
 
 using namespace vortex;
 
-CacheCluster::CacheCluster(const SimContext& ctx,
-                           const char* name,
+namespace {
+
+// The arbiter of a read-merge pair of cache ports, which carry the two parts
+// of one core request: both ports take their parts from the same core, one
+// core's turn at a time, so a pair's parts reach the cache in the same order
+// on both ports. A turn starts in round-robin order among the cores with a
+// part on either port and ends once each port has passed that core's part. A
+// port with no part gives up the turn, after waiting one cycle for a late part
+// when the other port's part is a plain read, the only kind that merges, and
+// the core's last turn with a plain read passed two; a core that sends single
+// parts costs no wait. A core whose late part shows up the cycle after its turn
+// ended waits again, from its turn after the one that passes the late part.
+// Requests leave as the per-port arbiter's do: the core's index joins the tag,
+// and a response returns to the core its tag names on the same port.
+class PairMemArbiter : public SimObject<PairMemArbiter> {
+public:
+  // [port * num_inputs + input]
+  SimPortInArray<MemReq> ReqIn;
+  SimPortOutArray<MemRsp> RspOut;
+  // [port]
+  SimPortOutArray<MemReq> ReqOut;
+  SimPortInArray<MemRsp> RspIn;
+
+  PairMemArbiter(const SimContext &ctx,
+                 const char *name,
+                 uint32_t num_inputs,
+                 uint32_t req_delay,
+                 uint32_t rsp_delay)
+      : SimObject<PairMemArbiter>(ctx, name)
+      , ReqIn(this, 2 * num_inputs, 2)
+      , RspOut(this, 2 * num_inputs)
+      , ReqOut(this, 2)
+      , RspIn(this, 2, 2)
+      , num_inputs_(num_inputs)
+      , req_delay_(req_delay)
+      , rsp_delay_(rsp_delay)
+      , lg2_inputs_(log2ceil(num_inputs))
+      , arbiter_(ArbiterType::RoundRobin, 1u << lg2_inputs_) {
+    assert(num_inputs > 1 && num_inputs <= 64);
+  }
+
+protected:
+  void on_reset() {
+    arbiter_.reset();
+    turn_ = false;
+    done_[0] = done_[1] = false;
+    passed_[0] = passed_[1] = false;
+    paired_.assign(num_inputs_, true);
+    owed_.assign(num_inputs_, false);
+  }
+
+  // Awake while a core's turn is open, and the cycle after one that passed a
+  // single plain read.
+  bool busy() const { return turn_ || (passed_[0] != passed_[1]); }
+
+  void on_tick() {
+    uint32_t n = num_inputs_;
+    bool start = false;
+    bool plain[2] = {false, false};
+    if (!turn_) {
+      if ((passed_[0] != passed_[1]) && is_plain_read(ReqIn[(passed_[0] ? n : 0) + cur_])) {
+        owed_[cur_] = true; // the last turn's late part comes now
+      }
+      passed_[0] = passed_[1] = false;
+      uint64_t requests = ReqIn.ready_mask(0, n) | ReqIn.ready_mask(n, n);
+      if (requests != 0) {
+        cur_ = arbiter_.select(requests);
+        arbiter_.commit(cur_);
+        turn_ = true;
+        start = true;
+        done_[0] = done_[1] = false;
+        for (uint32_t p = 0; p < 2; ++p) {
+          plain[p] = is_plain_read(ReqIn[p * n + cur_]);
+        }
+      }
+    }
+    if (turn_) {
+      for (uint32_t p = 0; p < 2; ++p) {
+        auto &in = ReqIn[p * n + cur_];
+        if (done_[p]) {
+          continue;
+        }
+        if (in.empty()) {
+          done_[p] = !start || !plain[p ^ 1] || !paired_[cur_];
+          continue;
+        }
+        if (ReqOut[p].full()) {
+          continue;
+        }
+        passed_[p] = is_plain_read(in);
+        MemReq req = in.pop();
+        req.tag = (req.tag << lg2_inputs_) | cur_;
+        ReqOut[p].send(std::move(req), req_delay_);
+        done_[p] = true;
+      }
+      if (done_[0] && done_[1]) {
+        turn_ = false;
+        if (passed_[0] || passed_[1]) {
+          paired_[cur_] = (passed_[0] && passed_[1]) || owed_[cur_];
+          owed_[cur_] = false;
+        }
+      }
+    }
+    uint32_t mask = (1u << lg2_inputs_) - 1;
+    for (uint32_t p = 0; p < 2; ++p) {
+      if (RspIn[p].empty()) {
+        continue;
+      }
+      auto &rsp_out = RspOut[p * n + (RspIn[p].peek().tag & mask)];
+      if (rsp_out.full()) {
+        continue;
+      }
+      MemRsp rsp = RspIn[p].pop();
+      rsp.tag >>= lg2_inputs_;
+      rsp_out.send(std::move(rsp), rsp_delay_);
+    }
+  }
+
+private:
+  // A plain read: no write, flush, IO, local or atomic attribute.
+  static bool is_plain_read(const SimPortIn<MemReq> &in) {
+    if (in.empty()) {
+      return false;
+    }
+    auto &req = in.peek();
+    return req.op == MemOp::LD && !req.flags.flush && !req.flags.io && !req.flags.local;
+  }
+
+  uint32_t num_inputs_;
+  uint32_t req_delay_;
+  uint32_t rsp_delay_;
+  uint32_t lg2_inputs_;
+  Arbiter arbiter_;
+  bool turn_ = false;               // a core's turn is open
+  uint32_t cur_ = 0;                // the core whose turn it is
+  bool done_[2] = {false, false};   // the port passed the core's part, or gave up the turn
+  bool passed_[2] = {false, false}; // the port passed a plain read this turn
+  std::vector<bool> paired_;        // [core] its plain reads come in two parts
+  std::vector<bool> owed_;          // [core] its next turn passes a late part
+
+  friend class SimObject<PairMemArbiter>;
+};
+
+} // namespace
+
+CacheCluster::CacheCluster(const SimContext &ctx,
+                           const char *name,
                            uint32_t num_inputs,
                            uint32_t num_units,
-                           const Cache::Config& cache_config)
-	: SimObject(ctx, name)
-	, core_req_in(num_inputs, std::vector<SimPortIn<MemReq>*>(cache_config.num_inputs))
-	, core_rsp_out(num_inputs, std::vector<SimPortOut<MemRsp>*>(cache_config.num_inputs))
-	, mem_req_out(cache_config.mem_ports)
-	, mem_rsp_in(cache_config.mem_ports)
-	, caches_(__MAX(num_units, 0x1))
-{
-	Cache::Config cache_config2(cache_config);
-	if (0 == num_units) {
-		num_units = 1;
-		cache_config2.bypass = true;
-	}
+                           const Cache::Config &cache_config)
+    : SimObject(ctx, name)
+    , core_req_in(num_inputs, std::vector<SimPortIn<MemReq> *>(cache_config.num_inputs))
+    , core_rsp_out(num_inputs, std::vector<SimPortOut<MemRsp> *>(cache_config.num_inputs))
+    , mem_req_out(cache_config.mem_ports)
+    , mem_rsp_in(cache_config.mem_ports)
+    , caches_(__MAX(num_units, 0x1)) {
+  Cache::Config cache_config2(cache_config);
+  if (0 == num_units) {
+    num_units = 1;
+    cache_config2.bypass = true;
+  }
 
-	char sname[100];
+  char sname[100];
 
-	// Arbitrate incoming core interfaces. Arbitrating cores onto fewer caches
-	// registers the request, and the response once more when the cache
-	// registers its core-response port.
-	const bool shared = (num_inputs != num_units);
-	const uint32_t arb_req_delay = shared ? 1 : 0;
-	const uint32_t arb_rsp_delay = (shared && cache_config.core_out_buf) ? 1 : 0;
-	std::vector<MemArbiter::Ptr> input_arbs(cache_config.num_inputs);
-	for (uint32_t i = 0; i < cache_config.num_inputs; ++i) {
-		snprintf(sname, 100, "%s-input-arb%d", name, i);
-		input_arbs.at(i) = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_inputs, num_units,
-		                                      arb_req_delay, arb_rsp_delay);
-		for (uint32_t j = 0; j < num_inputs; ++j) {
-			this->core_req_in.at(j).at(i) = &input_arbs.at(i)->ReqIn.at(j);
-			this->core_rsp_out.at(j).at(i) = &input_arbs.at(i)->RspOut.at(j);
-		}
-	}
+  // Arbitrate incoming core interfaces. Arbitrating cores onto fewer caches
+  // registers the request, and the response once more when the cache
+  // registers its core-response port.
+  const bool shared = (num_inputs != num_units);
+  const uint32_t arb_req_delay = shared ? 1 : 0;
+  const uint32_t arb_rsp_delay = (shared && cache_config.core_out_buf) ? 1 : 0;
+  // A read-merge pair of ports shared by several cores onto one cache takes
+  // both parts of a request from the same core.
+  const bool paired = shared && (num_units == 1) && !cache_config2.bypass && (cache_config.read_merge == 2) && !cache_config.merge_line && (cache_config.num_inputs >= 2);
+  std::vector<MemArbiter::Ptr> input_arbs(paired ? 0 : cache_config.num_inputs);
+  std::vector<PairMemArbiter::Ptr> pair_arbs(paired ? (cache_config.num_inputs / 2) : 0);
+  for (uint32_t g = 0; g < pair_arbs.size(); ++g) {
+    snprintf(sname, 100, "%s-input-arb%d", name, 2 * g);
+    pair_arbs.at(g) = PairMemArbiter::Create(sname, num_inputs, arb_req_delay, arb_rsp_delay);
+    for (uint32_t p = 0; p < 2; ++p) {
+      for (uint32_t j = 0; j < num_inputs; ++j) {
+        this->core_req_in.at(j).at(2 * g + p) = &pair_arbs.at(g)->ReqIn.at(p * num_inputs + j);
+        this->core_rsp_out.at(j).at(2 * g + p) = &pair_arbs.at(g)->RspOut.at(p * num_inputs + j);
+      }
+    }
+  }
+  for (uint32_t i = 0; i < input_arbs.size(); ++i) {
+    snprintf(sname, 100, "%s-input-arb%d", name, i);
+    input_arbs.at(i) = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_inputs, num_units,
+                                          arb_req_delay, arb_rsp_delay);
+    for (uint32_t j = 0; j < num_inputs; ++j) {
+      this->core_req_in.at(j).at(i) = &input_arbs.at(i)->ReqIn.at(j);
+      this->core_rsp_out.at(j).at(i) = &input_arbs.at(i)->RspOut.at(j);
+    }
+  }
 
-	// Arbitrate outgoing memory interfaces
-	std::vector<MemArbiter::Ptr> mem_arbs(cache_config.mem_ports);
-	for (uint32_t i = 0; i < cache_config.mem_ports; ++i) {
-		snprintf(sname, 100, "%s-mem-arb%d", name, i);
-		mem_arbs.at(i) = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_units, 1);
-		this->mem_req_out.at(i) = &mem_arbs.at(i)->ReqOut.at(0);
-		this->mem_rsp_in.at(i) = &mem_arbs.at(i)->RspIn.at(0);
-	}
+  // Arbitrate outgoing memory interfaces
+  std::vector<MemArbiter::Ptr> mem_arbs(cache_config.mem_ports);
+  for (uint32_t i = 0; i < cache_config.mem_ports; ++i) {
+    snprintf(sname, 100, "%s-mem-arb%d", name, i);
+    mem_arbs.at(i) = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_units, 1);
+    this->mem_req_out.at(i) = &mem_arbs.at(i)->ReqOut.at(0);
+    this->mem_rsp_in.at(i) = &mem_arbs.at(i)->RspIn.at(0);
+  }
 
-	// Connect caches
-	for (uint32_t i = 0; i < num_units; ++i) {
-		snprintf(sname, 100, "%s%d", name, i);
-		caches_.at(i) = Cache::Create(sname, cache_config2);
+  // Connect caches
+  for (uint32_t i = 0; i < num_units; ++i) {
+    snprintf(sname, 100, "%s%d", name, i);
+    caches_.at(i) = Cache::Create(sname, cache_config2);
 
-		for (uint32_t j = 0; j < cache_config.num_inputs; ++j) {
-			input_arbs.at(j)->ReqOut.at(i).bind(caches_.at(i)->core_req_in.at(j));
-			caches_.at(i)->core_rsp_out.at(j)->bind(&input_arbs.at(j)->RspIn.at(i));
-		}
+    for (uint32_t j = 0; j < cache_config.num_inputs; ++j) {
+      if (paired) {
+        auto &pair_arb = pair_arbs.at(j / 2);
+        pair_arb->ReqOut.at(j % 2).bind(caches_.at(i)->core_req_in.at(j));
+        caches_.at(i)->core_rsp_out.at(j)->bind(&pair_arb->RspIn.at(j % 2));
+      } else {
+        input_arbs.at(j)->ReqOut.at(i).bind(caches_.at(i)->core_req_in.at(j));
+        caches_.at(i)->core_rsp_out.at(j)->bind(&input_arbs.at(j)->RspIn.at(i));
+      }
+    }
 
-		for (uint32_t j = 0; j < cache_config.mem_ports; ++j) {
-			caches_.at(i)->mem_req_out.at(j)->bind(&mem_arbs.at(j)->ReqIn.at(i));
-			mem_arbs.at(j)->RspOut.at(i).bind(caches_.at(i)->mem_rsp_in.at(j));
-		}
-	}
+    for (uint32_t j = 0; j < cache_config.mem_ports; ++j) {
+      caches_.at(i)->mem_req_out.at(j)->bind(&mem_arbs.at(j)->ReqIn.at(i));
+      mem_arbs.at(j)->RspOut.at(i).bind(caches_.at(i)->mem_rsp_in.at(j));
+    }
+  }
 }
 
 CacheCluster::~CacheCluster() {}

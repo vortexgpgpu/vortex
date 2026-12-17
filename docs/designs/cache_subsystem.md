@@ -598,7 +598,10 @@ expression mins against it.
 per-request arbiter, with `NUM_INPUTS ≥ NUM_CACHES`. The default is
 `up(SOCKET_SIZE / 4)` — up to four cores share one L1. Fewer, larger shared L1s
 improve utilization for coherent working sets; more instances remove inter-core
-arbitration at the cost of replicated arrays and lost sharing.
+arbitration at the cost of replicated arrays and lost sharing. When one cache
+serves several inputs and read-merges its ports in pairs, each pair shares one
+arbiter that takes both parts of a request from the same input
+([dcache read merge](mlp_optimizations.md#dcache-read-merge)).
 
 **Pipeline depth.** `LATENCY` is a scaling axis too, but a timing one rather than
 a throughput one: it trades pipeline depth for a shorter tag→data path. Every

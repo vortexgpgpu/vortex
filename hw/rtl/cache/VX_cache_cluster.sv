@@ -104,6 +104,98 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     wire [NUM_CACHES-1:0] cache_req_empty;
     wire [MEM_PORTS-1:0]  mem_arb_empty;
     assign req_empty = (& core_arb_empty) && (& cache_req_empty) && (& mem_arb_empty);
+    // Ports that read-merge in pairs take both parts of a request from the
+    // same core: each core's turn passes its part on either port, and the
+    // turn ends once both ports have passed theirs. A port with no part for
+    // the core gives up the turn, after waiting one cycle for a late part when
+    // the other port's part is a plain read, the only kind that merges, and
+    // the core's last turn with a plain read passed two; a core that sends
+    // single parts costs no wait. A core whose late part shows up the cycle
+    // after its turn ended waits again, from its turn after the one that
+    // passes the late part. A turn holds the other cores' parts until the
+    // cache takes the core's part, and the cache takes a port's head without
+    // waiting on a request still in this arbiter, so every turn ends.
+    // Stressed by two cores on one socket: parity-vm-vecadd-wide-socket2.
+    localparam PAIR_ARB = !PASSTHRU && (NUM_CACHES == 1) && (NUM_INPUTS > 1)
+                       && (READ_MERGE == 2) && (READ_MERGE_LINE == 0) && (NUM_REQS >= 2);
+    localparam LOG_NUM_INPUTS = `LOG2UP(NUM_INPUTS);
+    wire [NUM_REQS-1:0][NUM_INPUTS-1:0] core_req_allow;
+    if (PAIR_ARB) begin : g_pair_arb
+        // a plain read has no flush, I/O, local, OM or atomic attribute
+        localparam [`UP(MEM_ATTR_WIDTH)-1:0] SPECIAL_ATTRS = `UP(MEM_ATTR_WIDTH)'((1 << MEM_ATTR_FLUSH_OFFS)
+                                                                                | (1 << MEM_ATTR_IO_OFFS)
+                                                                                | (1 << MEM_ATTR_LOCAL_OFFS)
+                                                                                | (1 << MEM_ATTR_OM_OFFS)
+                                                                                | (1 << MEM_ATTR_AMO_OFFS));
+        wire [NUM_REQS-1:0][NUM_INPUTS-1:0] core_req_valid, core_req_fire, core_req_plain;
+        for (genvar i = 0; i < NUM_REQS; ++i) begin : g_req
+            for (genvar j = 0; j < NUM_INPUTS; ++j) begin : g_in
+                assign core_req_valid[i][j] = core_bus_if[j * NUM_REQS + i].req_valid;
+                assign core_req_fire[i][j]  = core_req_valid[i][j] && core_bus_if[j * NUM_REQS + i].req_ready;
+                assign core_req_plain[i][j] = core_req_valid[i][j] && ~core_bus_if[j * NUM_REQS + i].req_data.rw
+                                           && ((core_bus_if[j * NUM_REQS + i].req_data.attr & SPECIAL_ATTRS) == '0);
+            end
+        end
+        for (genvar g = 0; g < NUM_REQS / 2; ++g) begin : g_pairs
+            reg turn_r;
+            reg [LOG_NUM_INPUTS-1:0] cur_r;
+            reg [1:0] done_r;
+            reg [1:0] passed_r;                 // [port]: passed a plain read this turn
+            reg [NUM_INPUTS-1:0] paired_r;      // [core]: its plain reads come in two parts
+            reg [NUM_INPUTS-1:0] owed_r;        // [core]: its next turn passes a late part
+            wire [LOG_NUM_INPUTS-1:0] pick;
+            wire pick_valid;
+            VX_generic_arbiter #(
+                .NUM_REQS (NUM_INPUTS),
+                .TYPE     ("R")
+            ) turn_arb (
+                .clk          (clk),
+                .reset        (reset),
+                .requests     (core_req_valid[2 * g] | core_req_valid[2 * g + 1]),
+                .grant_index  (pick),
+                `UNUSED_PIN   (grant_onehot),
+                .grant_valid  (pick_valid),
+                .grant_ready  (~turn_r)
+            );
+            wire active = turn_r || pick_valid;
+            wire [LOG_NUM_INPUTS-1:0] sel = turn_r ? cur_r : pick;
+            wire [1:0] done_n, served, passed_n, missed;
+            for (genvar p = 0; p < 2; ++p) begin : g_port
+                wire late = paired_r[sel] && core_req_plain[2 * g + (p ^ 1)][sel];
+                // the last cycle ended cur_r's turn with the other port's plain
+                // read alone, and this port's part comes now
+                assign missed[p] = ~turn_r && passed_r[p ^ 1] && ~passed_r[p] && core_req_plain[2 * g + p][cur_r];
+                assign done_n[p] = (~core_req_valid[2 * g + p][sel] && (turn_r || ~late))
+                                || (turn_r && done_r[p]);
+                assign served[p] = done_n[p] || core_req_fire[2 * g + p][sel];
+                assign passed_n[p] = (turn_r && passed_r[p])
+                                  || (core_req_fire[2 * g + p][sel] && core_req_plain[2 * g + p][sel]);
+                assign core_req_allow[2 * g + p] = (active && ~(turn_r && done_r[p])) ? (NUM_INPUTS'(1) << sel) : '0;
+            end
+            wire turn_end = active && (& served);
+            always @(posedge clk) begin
+                if (reset) begin
+                    turn_r   <= 1'b0;
+                    paired_r <= '1;
+                    owed_r   <= '0;
+                end else begin
+                    turn_r <= active && ~(& served);
+                    if (| missed) begin
+                        owed_r[cur_r] <= 1'b1;
+                    end
+                    if (turn_end && (| passed_n)) begin
+                        paired_r[sel] <= (& passed_n) || owed_r[sel] || ((| missed) && (sel == cur_r));
+                        owed_r[sel]   <= 1'b0;
+                    end
+                end
+                cur_r    <= sel;
+                done_r   <= served;
+                passed_r <= passed_n;
+            end
+        end
+    end else begin : g_no_pair_arb
+        assign core_req_allow = '1;
+    end
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_arb
         VX_mem_bus_if #(
             .DATA_SIZE (WORD_SIZE),
@@ -114,18 +206,21 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .TAG_WIDTH (ARB_TAG_WIDTH)
         ) arb_core_bus_tmp_if[NUM_CACHES]();
         for (genvar j = 0; j < NUM_INPUTS; ++j) begin : g_core_bus_tmp_if
-            VX_mem_bus_connect core_bus_tmp_connect (
-                .bus_in_if  (core_bus_if[j * NUM_REQS + i]),
-                .bus_out_if (core_bus_tmp_if[j])
-            );
+            assign core_bus_tmp_if[j].req_valid = core_bus_if[j * NUM_REQS + i].req_valid && core_req_allow[i][j];
+            assign core_bus_tmp_if[j].req_data  = core_bus_if[j * NUM_REQS + i].req_data;
+            assign core_bus_if[j * NUM_REQS + i].req_ready = core_bus_tmp_if[j].req_ready && core_req_allow[i][j];
+            assign core_bus_if[j * NUM_REQS + i].rsp_valid = core_bus_tmp_if[j].rsp_valid;
+            assign core_bus_if[j * NUM_REQS + i].rsp_data  = core_bus_tmp_if[j].rsp_data;
+            assign core_bus_tmp_if[j].rsp_ready = core_bus_if[j * NUM_REQS + i].rsp_ready;
         end
+        // a paired port shows it only the core whose turn it is
         VX_mem_bus_arb #(
             .NUM_INPUTS   (NUM_INPUTS),
             .NUM_OUTPUTS  (NUM_CACHES),
             .DATA_SIZE    (WORD_SIZE),
             .TAG_WIDTH    (TAG_WIDTH),
             .TAG_SEL_IDX  (TAG_SEL_IDX),
-            .ARBITER      ("R"),
+            .ARBITER      (PAIR_ARB ? "P" : "R"),
             .REQ_OUT_BUF  ((NUM_INPUTS != NUM_CACHES) ? 3 : 0),
             .RSP_OUT_BUF  ((NUM_INPUTS != NUM_CACHES) ? CORE_OUT_BUF : 0)
         ) core_arb (
