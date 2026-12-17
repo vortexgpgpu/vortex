@@ -59,8 +59,7 @@ tests:
     run: "make -C hw/unittest run-mem-req-pending"
     touches: [hw/rtl/mem/VX_mem_req_pending.sv, hw/rtl/libs/VX_popcount.sv, hw/rtl/libs/VX_pending_size.sv, hw/unittest/mem_req_pending]
   # The divergence stack's occupancy: the first pop of an entry only switches
-  # it to its else-path, so a full stack stays full until the entry is popped;
-  # a clear empties one warp's stack.
+  # it to its else-path, so a full stack stays full until the entry is popped.
   - id: hw-ipdom-stack
     via: script
     run: "make -C hw/unittest/ipdom_stack run"

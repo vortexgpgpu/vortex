@@ -22,7 +22,6 @@ module VX_ipdom_stack import VX_gpu_pkg::*; #(
 ) (
     input  wire             clk,
     input  wire             reset,
-    input  wire [NUM_WARPS-1:0] clear,
     input  wire [WID_W-1:0] wid,
     input  wire [WIDTH-1:0] d_val,
     input  wire [ADDRW-1:0] rd_ptr,
@@ -52,10 +51,9 @@ module VX_ipdom_stack import VX_gpu_pkg::*; #(
         `RUNTIME_ASSERT(~(push_s && full_r), ("runtime error: writing to a full stack!"));
         `RUNTIME_ASSERT(~(pop_s && empty_r), ("runtime error: reading an empty stack!"));
         `RUNTIME_ASSERT(~(push_s && pop_s),  ("runtime error: push and pop in same cycle not supported!"));
-        `RUNTIME_ASSERT(~(clear[i] && (push_s || pop_s)), ("runtime error: push or pop of a cleared stack!"));
 
         always @(posedge clk) begin
-            if (reset || clear[i]) begin
+            if (reset) begin
                 wr_ptr_r <= '0;
                 empty_r  <= 1;
                 full_r   <= 0;

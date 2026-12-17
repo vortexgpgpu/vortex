@@ -88,8 +88,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     wire [NPS-1:0][LW-1:0] unlock_lid;
 `endif
 
-    wire [SW-1:0] active_warps;
-
     // split/join, one stack per SFU port over the port's warps
     wire [NPS-1:0]                join_valid;
     wire [NPS-1:0]                join_is_dvg;
@@ -108,11 +106,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         `UNUSED_VAR (wid_to_fsw(sched_unlock_wid[q]))
     `endif
 
-        wire [PSW-1:0] port_active_warps;
-        for (genvar k = 0; k < PSW; ++k) begin : g_port_active
-            assign port_active_warps[k] = active_warps[k * NPS + q];
-        end
-
         VX_split_join #(
             .INSTANCE_ID ((NPS > 1) ? `SFORMATF(("%s-splitjoin%0d", INSTANCE_ID, q)) : `SFORMATF(("%s-splitjoin", INSTANCE_ID))),
             .NUM_WARPS   (PSW),
@@ -121,7 +114,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         ) split_join (
             .clk         (clk),
             .reset       (reset),
-            .active_warps(port_active_warps),
             .split_valid (wctl[q].split_valid),
             .sjoin_valid (wctl[q].sjoin_valid),
             .wid         (wfs_to_k(ctl_lid[q])),
@@ -138,7 +130,7 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         );
     end
 
-    wire [SW-1:0] stalled_warps;
+    wire [SW-1:0] active_warps, stalled_warps;
     wire [SW-1:0][`VX_CFG_NUM_THREADS-1:0] thread_masks;
     wire [SW-1:0][PC_BITS-1:0] warp_pcs;
     wire [SW-1:0] ibuf_full;
