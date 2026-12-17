@@ -369,12 +369,18 @@ The socket-resident units reach memory through the socket memory arbiter, not
 through the dcache, so the dMMU never sees them. Under VM a third `VX_mmu`
 instance per socket, `ummu`
 ([`VX_socket.sv`](../../hw/rtl/VX_socket.sv)), sits **on their memory side**:
-between the tcache's and rtcache's miss ports and the DXA's gmem port on one
+between the tcache's and rtcache's miss ports and the DXA's gmem ports on one
 side and the socket arbiter's `TCACHE_MEM_ARB_IDX` / `RTCACHE_MEM_ARB_IDX` /
 `DXA_MEM_ARB_IDX` inputs on the other, one lane per port (`UMMU_TCACHE_IDX`,
 `UMMU_RTCACHE_IDX`, `UMMU_DXA_IDX` in
 [`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)), each lane an L1 line wide with
-the socket arbiter's tag. It is the same module as the dMMU, with five
+the socket arbiter's tag. With two DXA channels (`VX_CFG_DXA_ISSUE_WIDTH=2`)
+both share lane `UMMU_DXA_IDX`: the DXA's round-robin output arbiter merges
+them before the MMU and marks the channel in the tag's low bit, and after it
+`dxa_lane_switch` sends channel 1's requests to the 2:1 arbiter behind dcache
+bank 1 on socket memory port 1 instead of the socket arbiter, merging the
+responses back round robin
+([dxa_async_copy_multicast.md](dxa_async_copy_multicast.md) §3.6). It is the same module as the dMMU, with five
 differences:
 
 - **Its own TLB**, `VX_CFG_UTLB_SIZE` (8) entries, so texture, BVH and tensor streams

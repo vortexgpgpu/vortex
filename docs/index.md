@@ -56,7 +56,7 @@ Detailed architectural specifications for Vortex subsystems live under
 - **Accelerators**
   - [Tensor Core Unit (WMMA, WGMMA)](designs/tensor_core_wgmma_engine.md)
     - [Fused Dot-Product Unit (FEDP)](designs/tensor_core_fused_dot_product_unit.md)
-  - [DXA — Async Copy and Multicast (DMA)](designs/dxa_async_copy_multicast.md)
+  - [DXA — Asynchronous Copy and Multicast (TMA)](designs/dxa_async_copy_multicast.md)
   - [Ray-Tracing Architecture (RTU)](designs/ray_tracing_architecture.md)
   - [Graphics — Hardware Stack (RASTER/TEX/OM)](designs/graphics_hardware_stack.md)
     - [Rasterizer](designs/rasterizer_architecture.md)

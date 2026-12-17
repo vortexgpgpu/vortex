@@ -52,6 +52,7 @@ static_assert(S2G && ctx::xtileN % kPanelCols == 0 && ctx::tcN * sizeof(ctx::out
 static_assert(!SWZ || (B_KMAJOR && BK * sizeof(ctx::input_t) == 128),
               "SWZ needs B_KMAJOR and 128-byte stage rows (BK = 64 fp16)");
 static_assert(!PPK || (B_KMAJOR && (STAGES & (STAGES - 1)) == 0), "PPK needs B_KMAJOR and a power-of-two STAGES");
+static_assert(!DXAF || PPK, "DXAF needs PPK");
 
 // The stages' shared-memory swizzle, named by every descriptor.
 constexpr uint32_t kSwz = SWZ ? vt::smem_swizzle_128B : vt::smem_swizzle_none;
@@ -148,11 +149,25 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           const uint32_t tcol = (t % tiles_x) * cta_N;
           for (uint32_t k = 0; k < K; k += BK) {
             vx_barrier_wait(empty0 + x, p ^ 1);
+            const uint32_t off = x * kXs;
+#if DXAF == 1
+            vx_barrier_expect_tx(full0 + x, 2);
+            vx_barrier_arrive(full0 + x, 1);
+            VX_DXA_ISSUE_2D_C(2, kDescA, full0 + x, sa0 + off, k, trow);
+            VX_DXA_ISSUE_2D_C(2, kDescB, full0 + x, sb0 + off, k, tcol);
+#elif DXAF == 2
+            VX_DXA_ISSUE_2D_C(3, kDescA, full0 + x, sa0 + off, k, trow);
+            VX_DXA_ISSUE_2D_C(4, kDescB, full0 + x, sb0 + off, k, tcol);
+#elif DXAF == 3
+            vx_barrier_arrive_expect_tx(full0 + x, 2);
+            VX_DXA_ISSUE_2D_C(2, kDescA, full0 + x, sa0 + off, k, trow);
+            VX_DXA_ISSUE_2D_C(2, kDescB, full0 + x, sb0 + off, k, tcol);
+#else
             vx_barrier_expect_tx(full0 + x, 2);
             vx_barrier_arrive(full0 + x, 1); // the producer's arrival (arrive.expect_tx)
-            const uint32_t off = x * kXs;
             vx_dxa_issue_2d_wg(kDescA, full0 + x, sa0 + off, k, trow);
             vx_dxa_issue_2d_wg(kDescB, full0 + x, sb0 + off, k, tcol);
+#endif
             x = (x + 256) & kXm;
             p ^= (x == 0);
           }

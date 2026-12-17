@@ -37,6 +37,7 @@ public:
     uint64_t lmem_writes    = 0;
     uint64_t total_latency  = 0;
     uint64_t noslot_stalls  = 0;
+    uint64_t half_conflicts = 0; // two channels: a ready half-row write waited for its bank half
 
     PerfStats& operator+=(const PerfStats& rhs) {
       transfers     += rhs.transfers;
@@ -45,6 +46,7 @@ public:
       lmem_writes   += rhs.lmem_writes;
       total_latency += rhs.total_latency;
       noslot_stalls += rhs.noslot_stalls;
+      half_conflicts += rhs.half_conflicts;
       return *this;
     }
   };

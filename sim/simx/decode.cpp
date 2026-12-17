@@ -1243,6 +1243,11 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
       dxaArgs.s2g = (funct3 == 1);
 #endif
+#if VX_CFG_DXA_COMPACT
+      if (funct3 >= 2 && funct3 <= 4) {
+        dxaArgs.form = uint8_t(funct3);
+      }
+#endif
       instr->set_args(dxaArgs);
       instr->set_op_type(DxaType::ISSUE);
       instr->set_src_reg(0, rs1, RegType::Integer);

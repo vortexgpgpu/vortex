@@ -64,6 +64,15 @@
 #define PPK 1
 #endif
 
+// With PPK, the producer's per-stage copy issue (needs hardware built with
+// VX_CFG_DXA_COMPACT, XLEN 64): 1 = expect_tx, arrive and two one-instruction
+// 2D copies; 2 = the copies carry the barrier ops (A: expect_tx 1, B: expect_tx
+// 1 and the arrive); 3 = one arrive.expect_tx (VX_CFG_BAR_ARRIVE_TX) and two
+// one-instruction copies. 0: the 4-lane gather issue.
+#ifndef DXAF
+#define DXAF 0
+#endif
+
 // 1: the epilogue writes C with DXA tensor stores (VX_CFG_EXT_DXA_S2G_ENABLE):
 // each consumer warp stores its accumulators to the consumer's staging tile in
 // shared memory, and the warpgroup's first warp writes the cta_M x cta_N tile

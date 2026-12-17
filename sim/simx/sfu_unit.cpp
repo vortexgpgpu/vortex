@@ -263,28 +263,59 @@ void SfuUnit::on_tick() {
 	for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
 		want[b] = this->shared_res(b);
 	}
-	for (uint32_t r = RES_WCTL; r < RES_COUNT; ++r) {
-		for (uint32_t i = 0; i < VX_CFG_NUM_SFU_BLOCKS; ++i) {
-			uint32_t b = (res_rr_[r] + i) % VX_CFG_NUM_SFU_BLOCKS;
-			if (want[b] == r) {
-				winner[r] = b;
-				winner_head[r] = Inputs.at(b).peek();
-				break;
-			}
-		}
-	}
+#if defined(VX_CFG_EXT_DXA_ENABLE) && VX_CFG_DXA_COMPACT
+  // Each block's warp-shared port takes the warp-control unit's request or
+  // the DXA's posted barrier request, round robin when both ask; the
+  // winner then competes for the shared unit as the block's request.
+  bool dxa_bar[VX_CFG_NUM_SFU_BLOCKS] = {};
+  bool wctl_held[VX_CFG_NUM_SFU_BLOCKS] = {};
+  for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
+    if (dxa_unit_->bar_ready(b)) {
+      const bool wctl = (want[b] == RES_WCTL);
+      dxa_bar[b] = !wctl || !dxa_unit_->bar_last(b);
+      wctl_held[b] = wctl && dxa_bar[b];
+    }
+  }
+  bool dxa_bar_won = false;
+#endif // VX_CFG_DXA_COMPACT
+  for (uint32_t r = RES_WCTL; r < RES_COUNT; ++r) {
+    for (uint32_t i = 0; i < VX_CFG_NUM_SFU_BLOCKS; ++i) {
+      uint32_t b = (res_rr_[r] + i) % VX_CFG_NUM_SFU_BLOCKS;
+#if defined(VX_CFG_EXT_DXA_ENABLE) && VX_CFG_DXA_COMPACT
+      if (r == RES_WCTL && dxa_bar[b]) {
+        winner[r] = b;
+        dxa_bar_won = true;
+        dxa_unit_->bar_grant(b, bar_req_out);
+        if (wctl_held[b]) {
+          dxa_unit_->set_bar_last(b, true);
+        }
+        break;
+      }
+#endif // VX_CFG_DXA_COMPACT
+      if (want[b] == r) {
+        winner[r] = b;
+        winner_head[r] = Inputs.at(b).peek();
+        break;
+      }
+    }
+  }
 
-	// PE switch: peek input, route to the matching sub-unit (WCTL / CSR /
-	// DXA / TEX / OM / RASTER) by op_type, gather to the single result port.
-	for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
-		auto& input = Inputs.at(b);
-		if (input.empty())
-			continue;
-		if (want[b] != RES_NONE && winner[want[b]] != int(b)) {
-			continue; // another block holds the shared resource this cycle
-		}
-		auto& output = Outputs.at(b);
-		auto trace = input.peek();
+  // PE switch: peek input, route to the matching sub-unit (WCTL / CSR /
+  // DXA / TEX / OM / RASTER) by op_type, gather to the single result port.
+  for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
+    auto &input = Inputs.at(b);
+    if (input.empty())
+      continue;
+    if (want[b] != RES_NONE && winner[want[b]] != int(b)) {
+      continue; // another block holds the shared resource this cycle
+    }
+    auto &output = Outputs.at(b);
+    auto trace = input.peek();
+#if defined(VX_CFG_EXT_DXA_ENABLE) && VX_CFG_DXA_COMPACT
+    if (wctl_held[b]) {
+      continue; // the block's DXA barrier request took the port
+    }
+#endif // VX_CFG_DXA_COMPACT
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
 		// TEX path is async: don't gate on output.full() yet — that check
@@ -495,11 +526,13 @@ void SfuUnit::on_tick() {
       }
 #ifdef VX_CFG_EXT_DXA_ENABLE
 		} else if (std::get_if<DxaType>(&trace->op_type)) {
-			// process() returns nullptr on backpressure (idempotent retry next
-			// cycle) or the trace on success → fall through to send/pop.
-			if (!dxa_unit_->process(trace)) {
-				continue;
-			}
+      // process() returns nullptr on backpressure (idempotent retry next
+      // cycle) or the trace on success → fall through to send/pop.
+      // Compact forms 3 and 4 also post their barrier request (expect_tx,
+      // and form 4's arrival); the unit holds the copy until it is granted.
+      if (!dxa_unit_->process(trace, b)) {
+        continue;
+      }
 #endif
 		}
 
@@ -521,6 +554,20 @@ void SfuUnit::on_tick() {
     input.pop();
   }
 
+#if defined(VX_CFG_EXT_DXA_ENABLE) && VX_CFG_DXA_COMPACT
+  if (dxa_bar_won) {
+    // the DXA's barrier request went through: the shared unit's pointer moves past its block
+    res_rr_[RES_WCTL] = (winner[RES_WCTL] + 1) % VX_CFG_NUM_SFU_BLOCKS;
+    winner[RES_WCTL] = -1;
+  } else if (winner[RES_WCTL] >= 0 && dxa_unit_->bar_ready(winner[RES_WCTL])) {
+    // the warp-control unit won its block's port while the DXA also asked
+    dxa_unit_->set_bar_last(winner[RES_WCTL], false);
+  }
+  for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
+    dxa_unit_->release(b);
+  }
+#endif // VX_CFG_DXA_COMPACT
+
   // A granted request that went through moves its resource's pointer past it.
 	for (uint32_t r = RES_WCTL; r < RES_COUNT; ++r) {
 		if (winner[r] < 0) {
@@ -534,8 +581,14 @@ void SfuUnit::on_tick() {
 	}
 }
 
-// The primitive-order merge and the RTU's warp-start watch step every cycle.
+// The primitive-order merge and the RTU's warp-start watch step every cycle,
+// and the DXA's posted barrier requests and held copies while it has any.
 bool SfuUnit::busy() const {
+#if defined(VX_CFG_EXT_DXA_ENABLE) && VX_CFG_DXA_COMPACT
+  if (dxa_unit_->posted()) {
+    return true;
+  }
+#endif // VX_CFG_DXA_COMPACT
   return VX_CFG_EXT_RASTER_ENABLED != 0 || VX_CFG_EXT_RTU_ENABLED != 0;
 }
 
@@ -547,6 +600,9 @@ void SfuUnit::on_reset() {
   rtu_beats_.fill(RtuBeats{});
 #endif
   bar_arrive_.fill(BarArrive{});
+#if defined(VX_CFG_EXT_DXA_ENABLE) && VX_CFG_DXA_COMPACT
+  dxa_unit_->reset();
+#endif // VX_CFG_DXA_COMPACT
   lsu_drained_ = true;
 #ifdef VX_CFG_VM_ENABLE
   dmmu_idle_ = true;

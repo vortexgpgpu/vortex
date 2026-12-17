@@ -354,7 +354,7 @@ the ready a block sees comes from a register.
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows on the first port: a DMA request seen in one cycle stops the
 passes and gets the banks the next. With the fill port (below) the DXA writes
-take a write port of their own.
+go to a fill buffer instead and take no part in those turns.
 
 **Wavefronts** (`VX_CFG_LMEM_WAVEFRONT_ENABLE`, off by default). An LSU block
 sends `NUM_LSU_LANES` lanes a cycle, so on a 32-thread warp with 8 LSU lanes
@@ -413,20 +413,40 @@ bank word is one unit and the knob changes nothing.
 DXA row writes take the banks on the shared side above, so a tensor-memory
 fill stalls LSU passes and TCU operand reads. An H100 microbenchmark (TMA
 fills beside `wgmma` operand reads) shows TMA writes reaching shared memory
-beside the 128 B/clk read port, at 163 B/clk read + write together. With the
-knob each bank's SRAM is a 1-write + 1-read RAM (`VX_dp_ram`):
+beside the 128 B/clk read port, at 163 B/clk read + write together. The knob
+gets that overlap from single-port SRAMs only (`VX_sp_ram`; a two-port RAM
+costs too much area on ASIC macros):
 
-1. DXA row writes go on the write port as they come, one row a cycle, unless a
-   pass store or an atomic's write-back has the write side that cycle (a store
-   pass issued the cycle before, an atomic's stall cycles, and the cycle after
-   them).
-2. They never set the DMA slot, so passes and the TCU's row reads keep the read
-   side, row reads first as before.
-3. Pass stores and atomic write-backs take the write port as before; a fill
-   write and a bank write never meet (an assertion checks it).
+1. Each bank is two single-port SRAMs of half depth, its even and odd rows
+   (sub-banks, row bit 0).
+2. A DXA row write goes to the fill buffer of each bank group it writes (a DMA
+   port's 64-byte half row, `VX_CFG_LMEM_FILL_BUF` entries, default 4), one row
+   write a cycle while every group has a free entry (`VX_lmem_fill_buf`): the
+   port's ready comes from the buffers' registered state, not the request.
+   It never sets the DMA slot, so passes and the TCU's row reads keep their
+   turns, row reads first as before.
+3. From the cycle after the buffer took it, each bank writes its oldest
+   buffered word whose sub-bank the read side (a pass, a DMA row read, an
+   atomic's window) leaves free that cycle. Successive TCU and DXA rows
+   alternate parity, so a write fits beside almost every read. One buffered
+   write a bank a cycle; none in an atomic's window.
+4. A read of a buffered word takes the buffer's bytes (forwarding, the
+   youngest entry's), and a pass store or an atomic write-back drops the
+   buffered bytes it overwrites, so program order holds without stalls.
+5. A row write held by a full group takes the banks from the read side
+   for a cycle (no pass issued, no row read accepted), at most every other
+   cycle, so a read every cycle on one parity cannot starve the fill.
 
-One row a cycle is at most 128 B/clk; the DXA writes 64-byte half rows today,
-so the fill rate is at most 64 B/clk. The H100 landed 38–42 B/clk of TMA
+On the h100 stack (SimX, 1 SM, 256x256x1024) it keeps 83–99% of what an ideal
+1-write + 1-read bank saves (pp interleaved 61,138 against 52,840, and 102,582
+without the knob; FILL_BUF 8 gives 53,220), and 91–98% at 16 SMs. The unit
+test `hw/unittest/lmem_fill` checks forwarding, the store kill, the sub-bank
+check and the forced drain against a byte model, each with a negative control.
+
+One row write a cycle is at most 128 B/clk. With one DXA channel a row write
+carries one 64-byte half row, so the fill rate is at most 64 B/clk; with two
+(`VX_CFG_DXA_ISSUE_WIDTH=2`) it carries two half rows, each at its own row
+(`WR_HALVES`), up to 128 B/clk. The H100 landed 38–42 B/clk of TMA
 fill beside full-rate `wgmma` reads (59 B/clk with TMA alone, one CTA), with
 `wgmma` losing at most 2%; NVIDIA's sgemm at 1 SM implies about 74 B/clk.
 LSU stores, by contrast, share the H100's read port (STS got 3 B/clk beside

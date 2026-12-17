@@ -144,13 +144,18 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ================================================================
     // Workers
     // ================================================================
-    localparam GMEM_ARB_SEL_BITS = arb_sel_bits(`VX_CFG_NUM_DXA_CORES, GMEM_OUT_PORTS);
+    // each worker has DXA_LANES ports, worker w's lane l at w x DXA_LANES + l:
+    // the arbiter grants one worker all its lanes, lane l on output l; with a
+    // single output (under VM) it merges the lanes, the select in the tag's low bits
+    localparam GMEM_IN_PORTS = `VX_CFG_NUM_DXA_CORES * DXA_LANES;
+    `STATIC_ASSERT((GMEM_OUT_PORTS == 1) || ((GMEM_OUT_PORTS % DXA_LANES) == 0), ("DXA output ports in whole lane groups"))
+    localparam GMEM_ARB_SEL_BITS = arb_sel_bits(GMEM_IN_PORTS, GMEM_OUT_PORTS);
     localparam WORKER_GMEM_TAG_WIDTH = SOCKET_MEM_TAG_WIDTH - GMEM_ARB_SEL_BITS;
 
     VX_mem_bus_if #(
         .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH (WORKER_GMEM_TAG_WIDTH)
-    ) worker_gmem_bus_if[`VX_CFG_NUM_DXA_CORES]();
+    ) worker_gmem_bus_if[GMEM_IN_PORTS]();
 
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
@@ -175,7 +180,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         `endif
             .req_if         (worker_req_if[i]),
             .active         (worker_active[i]),
-            .gmem_bus_if    (worker_gmem_bus_if[i]),
+            .gmem_bus_if    (worker_gmem_bus_if[i * DXA_LANES +: DXA_LANES]),
             .smem_bus_if    (worker_smem_bus_if[i])
         );
     end
@@ -189,7 +194,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam GMEM_OUT_REG = 0;
 `endif
     VX_mem_bus_arb #(
-        .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
+        .NUM_INPUTS  (GMEM_IN_PORTS),
         .NUM_OUTPUTS (GMEM_OUT_PORTS),
         .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH   (WORKER_GMEM_TAG_WIDTH),
@@ -268,6 +273,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             dxa_perf.lmem_writes += worker_dxa_perf[w].lmem_writes;
             dxa_perf.gmem_latency += worker_dxa_perf[w].gmem_latency;
             dxa_perf.noslot_stalls += worker_dxa_perf[w].noslot_stalls;
+            dxa_perf.half_conflicts += worker_dxa_perf[w].half_conflicts;
         end
     end
 `endif

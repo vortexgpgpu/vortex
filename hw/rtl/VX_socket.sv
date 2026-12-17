@@ -865,7 +865,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_mem_bus_if #(
         .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
-    ) dxa_gmem_bus_if[1]();
+    ) dxa_gmem_bus_if[DXA_GMEM_PORTS]();
+    `STATIC_ASSERT(DXA_LANES <= L1_MEM_PORTS, ("a DXA issue lane per socket memory port"))
 `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     wire dxa_busy;
 `endif
@@ -889,7 +890,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_dxa_core #(
         .INSTANCE_ID    (`SFORMATF(("%s-dxa", INSTANCE_ID))),
         .NUM_REQS       (`VX_CFG_SOCKET_SIZE),
-        .GMEM_OUT_PORTS (1)
+        .GMEM_OUT_PORTS (DXA_GMEM_PORTS)
     ) dxa_core (
         .clk              (clk),
         .reset            (reset),
@@ -1025,6 +1026,47 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .empty       (ummu_empty)
     );
 
+`ifdef VX_CFG_EXT_DXA_ENABLE
+    // The DXA lanes share the MMU port: after it, a request goes to its lane's
+    // memory port by the lane bit at the tag's LSB (the DXA's merge put it there),
+    // and the lanes' responses merge back round robin. No buffer either way.
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
+    ) dxa_phys_bus_if[DXA_LANES]();
+    if (DXA_LANES > 1) begin : g_dxa_lane_split
+        VX_mem_bus_if #(
+            .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+            .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
+        ) dxa_ummu_out_if[1]();
+        VX_mem_bus_connect dxa_ummu_out_connect (
+            .bus_in_if  (unit_phys_bus_if[UMMU_DXA_IDX]),
+            .bus_out_if (dxa_ummu_out_if[0])
+        );
+        wire [`CLOG2(DXA_LANES)-1:0] dxa_lane_sel = dxa_ummu_out_if[0].req_data.tag.value[`CLOG2(DXA_LANES)-1:0];
+        VX_mem_bus_switch #(
+            .NUM_INPUTS  (1),
+            .NUM_OUTPUTS (DXA_LANES),
+            .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
+            .TAG_WIDTH   (SOCKET_MEM_TAG_WIDTH),
+            .ARBITER     ("R"),
+            .REQ_OUT_BUF (0),
+            .RSP_OUT_BUF (0)
+        ) dxa_lane_switch (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_sel    (dxa_lane_sel),
+            .bus_in_if  (dxa_ummu_out_if),
+            .bus_out_if (dxa_phys_bus_if)
+        );
+    end else begin : g_dxa_lane_one
+        VX_mem_bus_connect dxa_phys_connect (
+            .bus_in_if  (unit_phys_bus_if[UMMU_DXA_IDX]),
+            .bus_out_if (dxa_phys_bus_if[0])
+        );
+    end
+`endif
+
     // Faults are reported by the cluster walker, as for the dMMU/iMMU.
     `UNUSED_VAR (ummu_fault_if.valid)
     `UNUSED_VAR (ummu_fault_if.va)
@@ -1046,7 +1088,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // socket-resident units' memory ports (tcache, rtcache, DXA gmem) as
     // peers; priority order keeps icache first and DXA bulk traffic last so
     // it cannot starve core fetch/load traffic. Ports 1.. carry the extra
-    // dcache banks straight through.
+    // dcache banks straight through, each with DXA issue lane i (DXA_ISSUE_WIDTH)
+    // behind it.
     for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_mem_bus_if
         if (i == 0) begin : g_i0
             VX_mem_bus_if #(
@@ -1082,7 +1125,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         `endif
         `ifdef VX_CFG_EXT_DXA_ENABLE
             VX_mem_bus_connect socket_arb_in_dxa_mem_arb_idx_connect (
-                .bus_in_if  (unit_phys_bus_if[UMMU_DXA_IDX]),
+                .bus_in_if  (dxa_phys_bus_if[0]),
                 .bus_out_if (socket_arb_in_if[DXA_MEM_ARB_IDX])
             );
         `endif
@@ -1148,10 +1191,67 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
             ) l1_mem_arb_bus_if();
 
+        `ifdef VX_CFG_EXT_DXA_ENABLE
+            if (i < DXA_LANES) begin : g_dxa_lane
+                // DXA lane i shares the port behind dcache bank i: a fixed-
+                // priority 2:1 arbiter with no buffer, so a dcache request
+                // passes in the cycle it comes, as without the lane, and the
+                // lane takes the cycles the bank leaves. The response returns
+                // by the arbiter's tag bit.
+                VX_mem_bus_if #(
+                    .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                    .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
+                ) lane_arb_in_if[2]();
+                VX_mem_bus_if #(
+                    .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                    .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH + 1)
+                ) lane_arb_out_if[1]();
+                VX_mem_bus_connect lane_dcache_connect (
+                    .bus_in_if  (dcache_mem_bus_if[i]),
+                    .bus_out_if (lane_arb_in_if[0])
+                );
+            `ifdef SOCKET_UNIT_MMU_ENABLE
+                VX_mem_bus_connect lane_dxa_connect (
+                    .bus_in_if  (dxa_phys_bus_if[i]),
+                    .bus_out_if (lane_arb_in_if[1])
+                );
+            `else
+                VX_mem_bus_connect lane_dxa_connect (
+                    .bus_in_if  (dxa_gmem_bus_if[i]),
+                    .bus_out_if (lane_arb_in_if[1])
+                );
+            `endif
+                VX_mem_bus_arb #(
+                    .NUM_INPUTS (2),
+                    .NUM_OUTPUTS(1),
+                    .DATA_SIZE  (`VX_CFG_L1_LINE_SIZE),
+                    .TAG_WIDTH  (SOCKET_MEM_TAG_WIDTH),
+                    .TAG_SEL_IDX(0),
+                    .ARBITER    ("P"), // dcache first
+                    .REQ_OUT_BUF(0),
+                    .RSP_OUT_BUF(0)
+                ) lane_arb (
+                    .clk        (clk),
+                    .reset      (reset),
+                    .bus_in_if  (lane_arb_in_if),
+                    .bus_out_if (lane_arb_out_if)
+                );
+                VX_mem_bus_connect lane_out_connect (
+                    .bus_in_if  (lane_arb_out_if[0]),
+                    .bus_out_if (l1_mem_arb_bus_if)
+                );
+            end else begin : g_dcache
+                VX_mem_bus_connect l1_mem_arb_bus_connect (
+                    .bus_in_if  (dcache_mem_bus_if[i]),
+                    .bus_out_if (l1_mem_arb_bus_if)
+                );
+            end
+        `else
             VX_mem_bus_connect l1_mem_arb_bus_connect (
                 .bus_in_if  (dcache_mem_bus_if[i]),
                 .bus_out_if (l1_mem_arb_bus_if)
             );
+        `endif
             VX_mem_bus_connect mem_bus_connect (
                 .bus_in_if  (l1_mem_arb_bus_if),
                 .bus_out_if (mem_bus_if[i])

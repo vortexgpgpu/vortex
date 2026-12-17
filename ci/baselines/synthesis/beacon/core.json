@@ -304,6 +304,83 @@
       "watch_levels": 8
     }
   },
+  "lmem_fill": {
+    "accepted": {
+      "against": "aeb3e323e43b152e2d4a0bb490568bb2495be55e",
+      "regressions": [
+        {
+          "after": 40871.0,
+          "before": 24415.0,
+          "kind": "area",
+          "name": "lut"
+        },
+        {
+          "after": 22779.0,
+          "before": 16619.0,
+          "kind": "area",
+          "name": "ff"
+        },
+        {
+          "after": 32.0,
+          "before": 16.0,
+          "kind": "area",
+          "name": "bram"
+        }
+      ]
+    },
+    "clock_mhz": 300,
+    "config_hash": "ef5990fc81dde420",
+    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_LMEM_FILL_PORT_ENABLE -DVX_CFG_DXA_ISSUE_WIDTH=2",
+    "dut": "lmem",
+    "result": {
+      "bram": 32.0,
+      "build_time_s": 65,
+      "deep_endpoints": 0,
+      "deepest_paths": [
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_0.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[24]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_0.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[25]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_0.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[26]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_0.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[27]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_0.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[28]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_0.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[29]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_0.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[30]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_0.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[31]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_1.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[24]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_sub_1.lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[25]"
+      ],
+      "dsp": 0,
+      "endpoints": 28561,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 90c5fd313",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 32
+      },
+      "ff": 22779,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 40871,
+      "lutram": 541,
+      "max_levels": 9,
+      "pred_fmax_mhz": 312.7,
+      "risk_endpoints": 0,
+      "tied_bits": 17,
+      "tied_ports": [
+        {
+          "bits": 17,
+          "port": "dma_rd_buf.data_in",
+          "width": 31
+        }
+      ],
+      "units": {
+        "lmem_unit/g_data_store_*_bank/g_sub_*_lmem_store": 9,
+        "lmem_unit/g_fill_g_bufs_*_fill_buf": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 3202,
+      "watch_levels": 8
+    }
+  },
   "top_vortex": {
     "clock_mhz": 250,
     "config_hash": "eb475bb17006314a",

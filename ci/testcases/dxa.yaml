@@ -110,6 +110,31 @@ tests:
     cores: 2
     l2cache: true
   args: -d3
+# Two DXA channels (VX_CFG_DXA_ISSUE_WIDTH=2) on a copy of 16-byte rows: no
+# copy is dense, so every line takes a read-table entry, issues alone and
+# leaves on the generic write path, which the GEMM cases never take.
+- id: dxa_copy-lanes2
+  via: blackbox
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_ISSUE_WIDTH=2
+  args: -d2
+# The h100 read table (VX_CFG_DXA_TL_TABLE=32) on four contexts and two
+# channels: 96-byte rows from tile bases off the 64-byte line keep more lines
+# in flight than lanes2's 4 entries, so the {context, entry} tags use the
+# table's wider entry field and its entries are reused out of order.
+- id: dxa_copy-tl-h100
+  via: blackbox
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_TL_TABLE=32
+  args: -d2 -s0 72 -t0 24 -s1 32 -t1 16 -m
 # A copy whose completion event drains before any warp arrives at its barrier:
 # the event alone must not complete a generation (async_barrier's barrier-3).
 - id: async_barrier-dxa
@@ -204,6 +229,20 @@ tests:
   app: sgemm_tcu_wg_cluster
   args: -m64 -n64 -k256
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_DXA_MCAST_XSM=1 -DCLUSTER_M=2 -DVX_CFG_NUM_BARRIERS=16
+  shape:
+    cores: 2
+    l2cache: true
+# The same cluster with the fill port at the default banks: an LMEM row (4
+# banks) narrower than a mem block, so one block's write spans several rows,
+# which the fill buffer takes a row a cycle, an entry each.
+- id: model_parity-dxa-xsm-fill
+  check: model_parity
+  xlen: [32]
+  touches: [hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_fill_buf.sv, sim/simx/dxa, sim/simx/mem/local_mem.cpp]
+  via: blackbox
+  app: sgemm_tcu_wg_cluster
+  args: -m64 -n64 -k256
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_DXA_MCAST_XSM=1 -DCLUSTER_M=2 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_LMEM_FILL_PORT_ENABLE
   shape:
     cores: 2
     l2cache: true
@@ -1157,6 +1196,52 @@ tests:
   args: -m 128 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_DXA_MAX_INFLIGHT=128 -DVX_CFG_VM_ENABLE
   shape: {threads: 32, warps: 8}
+# Tagless reads on one channel: dense copies' lines tagged {context, line
+# index}, 256 lines in flight on a counter, the LMEM address rebuilt on return.
+- id: model_parity-wgmma-pp-dxa-tagless
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_pp
+  args: -m128 -n128 -k256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=256
+  shape: {threads: 32, warps: 16}
+# Two DXA channels (VX_CFG_DXA_ISSUE_WIDTH=2) on tagless reads, 512 lines in
+# flight: a dense row's two reads back to back on one channel, the rows
+# alternating, channel 1 behind the dcache on socket port 1; each line a
+# half-row write, two a cycle on disjoint bank halves of the single-port banks.
+# The producer issues NVIDIA's per-stage sequence: one arrive.expect_tx
+# (VX_CFG_BAR_ARRIVE_TX) and two one-instruction copies (VX_CFG_DXA_COMPACT).
+# The half-row writes take the fill port, as in the h100 profile.
+- id: model_parity-wgmma-pp-dxa-wide
+  check: model_parity
+  xlen: [64]
+  touches: [hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_fill_buf.sv, sim/simx/dxa, sim/simx/mem/local_mem.cpp]
+  via: blackbox
+  app: sgemm_tcu_wg_pp
+  args: -m128 -n128 -k256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_COMPACT=1 -DVX_CFG_BAR_ARRIVE_TX=1 -DVX_CFG_LMEM_FILL_PORT_ENABLE -DDXAF=3
+  shape: {threads: 32, warps: 16}
+# The same with two workers, whose four channels share the two ports, at 64
+# lines in flight; the copies carry the barrier ops (compact forms 3 and 4).
+- id: model_parity-wgmma-pp-dxa-wide-2w
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_pp
+  args: -m128 -n128 -k256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=64 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_DXA_COMPACT=1 -DDXAF=2
+  shape: {threads: 32, warps: 16}
+# Two channels on one worker under VM: the channels share the DXA's one
+# unit-MMU port, merged round robin ahead of it and split by the tag after it.
+- id: model_parity-wgmma-pp-dxa-wide-vm
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_pp
+  args: -m128 -n128 -k256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=4 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=256 -DVX_CFG_DXA_ISSUE_WIDTH=2 -DVX_CFG_VM_ENABLE
+  shape: {threads: 32, warps: 16}
 # DXA tensor store (VX_CFG_EXT_DXA_S2G_ENABLE) on a 128-byte LMEM row: one
 # group of stores from a 128-byte swizzled tile, columns clipped at the
 # tensor's dim 0, and tile loads issued between the stores on the same

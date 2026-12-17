@@ -1,0 +1,271 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1080" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1500" height="1080" fill="#ffffff"/>
+  <text x="24" y="30" class="tb" font-size="20">DXA — one tensor copy from issue to barrier completion (h100 profile: 4 contexts, tagless reads, two 64 B channels, fill path)</text>
+
+  <!-- ══════════ core, issue side (top) ══════════ -->
+  <rect x="24" y="40" width="840" height="176" class="grp"/>
+  <text x="560" y="210" class="tt">core c (one of the socket's cores) — issue side</text>
+
+  <rect x="44" y="80" width="230" height="120" rx="6" class="core"/>
+  <text x="56" y="102" class="tb">VX_bar_unit</text>
+  <text x="56" y="124" class="ts">per barrier: arrivals, pending</text>
+  <text x="56" y="140" class="ts">transaction count, phase; the</text>
+  <text x="56" y="156" class="ts">phase flips when both are met</text>
+  <text x="56" y="176" class="tt">expect_tx adds pending events;</text>
+  <text x="56" y="192" class="tt">one event per completed copy</text>
+
+  <!-- ① -->
+  <rect x="360" y="80" width="270" height="120" rx="6" class="unit"/>
+  <text x="372" y="103" class="num">①</text>
+  <text x="398" y="102" class="tb">Issue: VX_dxa_unit (SFU)</text>
+  <text x="372" y="124" class="ts">4-lane gather, or (compact) one lane's</text>
+  <text x="372" y="140" class="ts">rs1 = {meta, LMEM addr},</text>
+  <text x="372" y="156" class="ts">rs2 = {coord1, coord0}; strips the</text>
+  <text x="372" y="172" class="ts">LMEM base; frees the warp</text>
+  <text x="372" y="190" class="tt">behind dispatch</text>
+  <path d="M 360 120 L 274 120" class="flowb"/>
+  <text x="280" y="140" class="lbl">expect_tx</text>
+  <text x="280" y="154" class="lbl">(+arrive),</text>
+  <text x="280" y="168" class="lbl">forms 3, 4</text>
+
+  <rect x="680" y="80" width="170" height="120" rx="6" class="core"/>
+  <text x="692" y="102" class="tb">Warp + VX_decode</text>
+  <text x="692" y="124" class="ts">custom-0, funct7 3:</text>
+  <text x="692" y="140" class="ts">funct3 0 copy, 1 store,</text>
+  <text x="692" y="156" class="ts">2–4 compact copies</text>
+  <text x="692" y="188" class="tt">to the SFU</text>
+  <path d="M 680 140 L 630 140" class="flow"/>
+
+  <path d="M 160 80 L 160 68 L 780 68 L 780 80" class="flowb"/>
+  <text x="300" y="62" class="num">⑪</text>
+  <text x="326" y="61" class="lbl">barrier phase: the consumer warps resume and read the stage's rows</text>
+
+  <!-- ══════════ DXA engine (middle) ══════════ -->
+  <rect x="24" y="236" width="1452" height="444" class="grp"/>
+  <text x="60" y="494" class="tt">VX_dxa_core —</text>
+  <text x="60" y="510" class="tt">one per socket</text>
+
+  <path d="M 495 200 L 495 224 L 200 224 L 200 290" class="flow"/>
+  <text x="210" y="276" class="lbl">copy request</text>
+
+  <!-- ② -->
+  <rect x="60" y="290" width="240" height="180" rx="6" class="unit"/>
+  <text x="72" y="313" class="num">②</text>
+  <text x="98" y="312" class="tb">Queue and dispatch</text>
+  <text x="72" y="334" class="ts">req_arb (cores : 1)</text>
+  <text x="72" y="350" class="ts">→ req_queue (16 copies)</text>
+  <text x="72" y="366" class="ts">→ descriptor table read</text>
+  <text x="72" y="382" class="ts">(16 descriptors, DCR-written)</text>
+  <text x="72" y="398" class="ts">→ dispatch to a worker</text>
+  <text x="72" y="414" class="ts">(IDLE_FIRST: an idle one first)</text>
+  <text x="72" y="454" class="tt">gmem_arb, lmem_arb on the way out</text>
+  <path d="M 300 380 L 340 380" class="flow"/>
+
+  <rect x="320" y="264" width="1146" height="406" class="grp"/>
+  <text x="340" y="282" class="tt">VX_dxa_worker × NUM_DXA_CORES (1 per SM on h100)</text>
+
+  <!-- ③ -->
+  <rect x="340" y="294" width="250" height="176" rx="6" class="unit"/>
+  <text x="352" y="317" class="num">③</text>
+  <text x="378" y="316" class="tb">Setup and contexts</text>
+  <text x="352" y="338" class="ts">rank, element size, layout; DSP</text>
+  <text x="352" y="354" class="ts">cursor deltas, OOB limits, K-major</text>
+  <text x="352" y="374" class="ts">4 contexts: core, barrier, swizzle,</text>
+  <text x="352" y="390" class="ts">fill, LMEM base line, dense flag,</text>
+  <text x="352" y="406" class="ts">lines in flight, all issued</text>
+  <text x="352" y="436" class="tt">setup overlaps the running copy;</text>
+  <text x="352" y="452" class="tt">a staged copy takes a free context</text>
+  <path d="M 590 380 L 620 380" class="flow"/>
+
+  <!-- ④ -->
+  <rect x="620" y="294" width="250" height="176" rx="6" class="unit"/>
+  <text x="632" y="317" class="num">④</text>
+  <text x="658" y="316" class="tb">Address generation</text>
+  <text x="632" y="338" class="ts">rolling cursor + odometer: one</text>
+  <text x="632" y="354" class="ts">64 B line a cycle, plus its mate</text>
+  <text x="632" y="370" class="ts">when both halves of one 128 B</text>
+  <text x="632" y="386" class="ts">LMEM row are in one tensor row</text>
+  <text x="632" y="406" class="ts">dense flag at copy start: line n</text>
+  <text x="632" y="422" class="ts">lands at base + 64·n</text>
+  <text x="632" y="452" class="tt">serves the newest context</text>
+  <path d="M 870 380 L 900 380" class="flow"/>
+  <text x="872" y="372" class="lbl">1–2</text>
+
+  <!-- ⑤ -->
+  <rect x="900" y="294" width="290" height="176" rx="6" class="unit"/>
+  <text x="912" y="317" class="num">⑤</text>
+  <text x="938" y="316" class="tb">Read issue: VX_dxa_gmem_req</text>
+  <text x="912" y="338" class="ts">dense line: tag {ctx, index}, 10 bits;</text>
+  <text x="912" y="354" class="ts">a counter of lines in flight (512)</text>
+  <text x="912" y="370" class="ts">other copies: 4-entry read table</text>
+  <text x="912" y="386" class="ts">OOB dense line: 2-entry queue,</text>
+  <text x="912" y="402" class="ts">no bus read</text>
+  <text x="912" y="422" class="ts">a row's 1–2 reads → the next</text>
+  <text x="912" y="438" class="ts">channel's request buffer</text>
+  <text x="912" y="460" class="tt">the index wraps every 256 lines</text>
+  <path d="M 1190 380 L 1220 380" class="flow"/>
+  <path d="M 1190 320 L 1205 320 L 1205 288 L 1395 288 L 1395 300" class="flow"/>
+
+  <rect x="1220" y="300" width="110" height="152" rx="6" class="box"/>
+  <text x="1230" y="322" class="t">channel 0</text>
+  <text x="1230" y="342" class="ts">request buffer:</text>
+  <text x="1230" y="358" class="ts">two rows; a</text>
+  <text x="1230" y="374" class="ts">row's reads go</text>
+  <text x="1230" y="390" class="ts">back to back,</text>
+  <text x="1230" y="406" class="ts">64 B a cycle</text>
+  <rect x="1340" y="300" width="110" height="152" rx="6" class="box"/>
+  <text x="1350" y="322" class="t">channel 1</text>
+  <text x="1350" y="342" class="ts">request buffer;</text>
+  <text x="1350" y="358" class="ts">successive</text>
+  <text x="1350" y="374" class="ts">rows alternate</text>
+  <text x="1350" y="390" class="ts">between the</text>
+  <text x="1350" y="406" class="ts">channels</text>
+
+  <!-- ⑦ -->
+  <rect x="900" y="506" width="290" height="150" rx="6" class="unit"/>
+  <text x="912" y="529" class="num">⑦</text>
+  <text x="938" y="528" class="tb">Response (per channel)</text>
+  <text x="912" y="550" class="ts">tag {ctx, index} → LMEM address =</text>
+  <text x="912" y="566" class="ts">base[ctx] + 64·index (4:1 mux, adder)</text>
+  <text x="912" y="582" class="ts">table tag → the entry's metadata</text>
+  <text x="912" y="602" class="ts">channel 0 also takes a queued</text>
+  <text x="912" y="618" class="ts">OOB dense line</text>
+  <text x="912" y="644" class="tt">no per-line storage for dense lines</text>
+  <path d="M 900 580 L 870 580" class="flow"/>
+  <text x="878" y="486" class="lbl">line, address</text>
+  <text x="878" y="499" class="lbl">× 2 channels</text>
+
+  <!-- ⑧ -->
+  <rect x="340" y="506" width="530" height="150" rx="6" class="unit"/>
+  <text x="352" y="529" class="num">⑧</text>
+  <text x="378" y="528" class="tb">Half-row write and drain</text>
+  <rect x="352" y="540" width="250" height="104" rx="4" class="box"/>
+  <text x="362" y="560" class="t">VX_dxa_half_wr</text>
+  <text x="362" y="580" class="ts">per channel: capture + write reg.;</text>
+  <text x="362" y="596" class="ts">the older line writes its half, the</text>
+  <text x="362" y="612" class="ts">other its half beside it (2 a cycle)</text>
+  <text x="362" y="632" class="tt">same half: waits (half_conflicts)</text>
+  <rect x="612" y="540" width="246" height="104" rx="4" class="box"/>
+  <text x="622" y="560" class="t">VX_dxa_smem_wr pend path</text>
+  <text x="622" y="580" class="ts">unaligned or partial lines: barrel</text>
+  <text x="622" y="596" class="ts">shift; K-major scatter; serial</text>
+  <text x="622" y="612" class="ts">multicast replay; constant fill</text>
+  <text x="622" y="632" class="tt">its beats take the port first</text>
+
+  <!-- ══════════ core, LMEM side (bottom left) ══════════ -->
+  <rect x="24" y="700" width="856" height="356" class="grp"/>
+  <text x="56" y="720" class="tt">core c — local memory side</text>
+
+  <path d="M 520 656 L 520 740" class="flow"/>
+  <text x="528" y="718" class="lbl">row write: 1 or 2 half rows, the high half's row in the attr;</text>
+  <text x="528" y="732" class="lbl">a context's last write carries {notify, barrier}</text>
+
+  <!-- ⑨ -->
+  <rect x="300" y="740" width="400" height="160" rx="6" class="mem"/>
+  <text x="312" y="763" class="num">⑨</text>
+  <text x="338" y="762" class="tb">LMEM write: VX_lmem_unit</text>
+  <text x="312" y="784" class="ts">16 banks × 8 B = one 128 B row; banks 0–7 and 8–15</text>
+  <text x="312" y="800" class="ts">are the 64 B halves, each at its own row (WR_HALVES)</text>
+  <text x="312" y="820" class="ts">a half row enters its bank group's fill buffer</text>
+  <text x="312" y="836" class="ts">(FILL_BUF entries); each bank is 2 single-port</text>
+  <text x="312" y="852" class="ts">sub-banks (even, odd rows), written in a cycle</text>
+  <text x="312" y="868" class="ts">the read side leaves that sub-bank free</text>
+  <text x="312" y="888" class="tt">a read of a buffered word takes the buffer's bytes</text>
+
+  <rect x="720" y="740" width="140" height="160" rx="6" class="core"/>
+  <text x="732" y="762" class="tb">TCU</text>
+  <text x="732" y="784" class="ts">WGMMA operand</text>
+  <text x="732" y="800" class="ts">row reads, 128 B</text>
+  <text x="732" y="816" class="ts">a cycle, on the</text>
+  <text x="732" y="832" class="ts">read side</text>
+  <path d="M 720 830 L 700 830" class="flow"/>
+
+  <!-- ⑩ -->
+  <rect x="300" y="920" width="400" height="80" rx="6" class="unit"/>
+  <text x="312" y="943" class="num">⑩</text>
+  <text x="338" y="942" class="tb">Completion: VX_dxa_completion</text>
+  <text x="312" y="964" class="ts">snoops the bank writes; a write with notify set</text>
+  <text x="312" y="980" class="ts">pushes its barrier id (FIFO) to the barrier unit</text>
+  <path d="M 500 900 L 500 920" class="flow"/>
+  <path d="M 300 960 L 36 960 L 36 140 L 44 140" class="flow"/>
+  <text x="60" y="952" class="lbl">tx event (barrier id)</text>
+
+  <text x="60" y="760" class="tt">Per worker, a cycle:</text>
+  <text x="60" y="778" class="tt">④ one row (2 lines)</text>
+  <text x="60" y="796" class="tt">⑤ two reads</text>
+  <text x="60" y="814" class="tt">⑥ 64 B per channel</text>
+  <text x="60" y="832" class="tt">⑧ two half rows</text>
+  <text x="60" y="850" class="tt">⑨ one row write</text>
+  <text x="60" y="878" class="tt">In flight: 512 lines</text>
+  <text x="60" y="896" class="tt">(32 KiB), a counter</text>
+
+  <!-- ══════════ socket memory side (bottom right) ══════════ -->
+  <rect x="896" y="700" width="580" height="356" class="grp"/>
+  <text x="912" y="720" class="tt">socket memory side</text>
+
+  <path d="M 1275 452 L 1275 740" class="flow"/>
+  <text x="1282" y="560" class="num">⑥a</text>
+  <text x="1282" y="578" class="lbl">line reads,</text>
+  <text x="1282" y="592" class="lbl">channel 0</text>
+  <path d="M 1395 452 L 1395 740" class="flow"/>
+  <text x="1402" y="560" class="num">⑥b</text>
+  <text x="1402" y="578" class="lbl">line reads,</text>
+  <text x="1402" y="592" class="lbl">channel 1</text>
+
+  <rect x="1220" y="740" width="240" height="56" rx="6" class="box"/>
+  <text x="1232" y="762" class="t">unit MMU (VM)</text>
+  <text x="1232" y="782" class="ts">one request port per channel</text>
+
+  <rect x="912" y="830" width="280" height="76" rx="6" class="box"/>
+  <text x="924" y="852" class="t">dcache banks 0 and 1</text>
+  <text x="924" y="872" class="ts">misses and evictions on socket</text>
+  <text x="924" y="888" class="ts">memory ports 0 and 1</text>
+
+  <rect x="1220" y="830" width="115" height="76" rx="6" class="box"/>
+  <text x="1228" y="850" class="ts">port 0: L1 arb.,</text>
+  <text x="1228" y="866" class="ts">icache first,</text>
+  <text x="1228" y="882" class="ts">DXA last</text>
+  <rect x="1345" y="830" width="115" height="76" rx="6" class="box"/>
+  <text x="1353" y="850" class="ts">port 1: 2:1,</text>
+  <text x="1353" y="866" class="ts">dcache bank 1</text>
+  <text x="1353" y="882" class="ts">first, no buffer</text>
+  <path d="M 1275 796 L 1275 830" class="flow"/>
+  <path d="M 1395 796 L 1395 830" class="flow"/>
+  <path d="M 1192 850 L 1220 850" class="flow"/>
+  <path d="M 1192 892 L 1206 892 L 1206 918 L 1370 918 L 1370 906" class="flow"/>
+
+  <rect x="912" y="950" width="548" height="48" rx="6" class="mem"/>
+  <text x="924" y="980" class="t">L2 (64 B words) → device memory</text>
+  <path d="M 1290 906 L 1290 950" class="flow" marker-start="url(#arr)"/>
+  <path d="M 1430 906 L 1430 950" class="flow" marker-start="url(#arr)"/>
+
+  <path d="M 1240 830 L 1240 816 L 1100 816 L 1100 656" class="flowb"/>
+  <text x="1106" y="752" class="lbl">64 B lines</text>
+  <text x="1106" y="766" class="lbl">+ tag, one</text>
+  <text x="1106" y="780" class="lbl">per channel</text>
+</svg>

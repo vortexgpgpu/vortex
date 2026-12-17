@@ -13,11 +13,15 @@
 
 #include "local_mem.h"
 #include "mem_block_pool.h"
-#include <mem.h>
+#include <algorithm>
+#include <array>
 #include <bitmanip.h>
-#include <vector>
-#include <deque>
 #include <cstring>
+#include <deque>
+#include <iostream>
+#include <mem.h>
+#include <string>
+#include <vector>
 #if VX_CFG_EXT_A_ENABLED
 #include "amo_ops.h"
 #include "amo_unit.h"
@@ -36,6 +40,19 @@ using namespace vortex;
 //   6  the response register goes to the LSU block
 // The banks are single-ported. With several LSU blocks, the block the engine
 // takes from is chosen the cycle before (see arbitrate()).
+// With the fill port (LMEM_FILL_PORT_ENABLE) each bank is two single-port
+// SRAMs of half depth, its even and odd rows (sub-banks), and the DXA's row
+// writes go to a fill buffer: each DMA port's half row (a group of banks) has
+// LMEM_FILL_BUF entries, each one row's words on the group, and the buffer
+// takes one row write a cycle (a DMA block spanning several narrow rows is
+// taken a row a cycle). A bank writes its oldest pending entry word in a
+// cycle the read side (a pass, a DMA row read, an atomic's window) leaves
+// that word's sub-bank free; a row write the buffer takes this cycle drains
+// from the next, and an entry emptied this cycle takes a row write from the
+// next. A read of a word an entry still holds takes the entry's
+// bytes (forwarding), and a store or an atomic write-back drops the entry's
+// bytes it overwrites. A full buffer with a row write waiting takes the
+// banks from the read side for a cycle, at most every other cycle.
 // The model does a pass's bank accesses when it is issued. Every access keeps
 // its order relative to the others, so this is the order the banks see.
 class LocalMem::Impl {
@@ -144,9 +161,32 @@ protected:
   bool dma_slot_;     // a DMA request was seen the cycle before
   bool dma_rd_first_; // the shared port's round-robin choice
 #ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
-  bool fill_store_;      // a store pass was issued this cycle
-  bool fill_store_last_; // a store pass was issued the cycle before
-  bool fill_amo_tail_;   // an atomic's write-back has the write side
+  // a fill buffer entry: one row's words on a bank group (the group's banks
+  // span kFillBytes, a DMA port's half row or a whole narrow row)
+  static constexpr uint32_t kFillBytes = DMA_ROW_SIZE / DMA_PORTS;
+  static_assert(kFillBytes <= 64, "a fill entry's byte enables are one 64-bit mask");
+  struct FillEntry {
+    uint64_t base = 0; // local byte address of the group's first word
+    int64_t row = 0;
+    uint64_t byteen = 0; // bit i: byte base + i
+    uint32_t pend = 0;   // bit j: the group's bank j still to write
+    std::array<uint8_t, kFillBytes> data{};
+  };
+  static constexpr uint32_t kFillBuf = VX_CFG_LMEM_FILL_BUF;
+  static_assert(kFillBuf >= 1, "LMEM_FILL_BUF needs at least one entry");
+  // per bank group, oldest first, kFillBuf reserved
+  std::array<std::vector<FillEntry>, DMA_PORTS> fill_buf_;
+  // per port, the bytes of its head row write still to take (bit i: byte i of
+  // the request's block)
+  std::array<uint64_t, DMA_PORTS> fill_rem_{};
+  std::array<bool, DMA_PORTS> fill_rem_valid_{};
+  // the read side's row in each bank this cycle (-1 free, -2 taken whole),
+  // and the next cycle's, which a pass issued this cycle takes
+  std::vector<int64_t> bank_row_, bank_row_next_;
+  bool fill_ready_;      // every group had a free entry at the cycle start
+  bool fill_force_;      // the read side yields this cycle
+  bool fill_force_last_; // it yielded the cycle before
+  bool fill_amo_tail_;   // an atomic's write-back has the banks
 #endif
   mutable PerfStats perf_stats_;
 
@@ -298,6 +338,9 @@ protected:
 
       uint8_t obuf[8] = {0};
       ram_.read(obuf, la, wbytes);
+#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+      this->fill_overlay(obuf, la, wbytes);
+#endif
       const uint64_t old_word = amo_load_word(obuf, 0, width);
       const uint64_t rhs = req.data.at(i)
         ? amo_load_word(req.data.at(i)->data(), byte_off, width) : 0;
@@ -322,6 +365,9 @@ protected:
         uint8_t sbuf[8];
         amo_store_word(sbuf, 0, width, rmw.new_word);
         ram_.write(sbuf, la, wbytes);
+#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+        this->fill_kill(la, wbytes, (wbytes >= 64) ? ~0ull : ((1ull << wbytes) - 1));
+#endif
         amo_unit_.invalidate(la, hart_id);
         // a 64-bit atomic on a 32-bit hart writes the words of two banks
         if (is_wide) {
@@ -340,6 +386,11 @@ protected:
           ram_.write(&value, line_addr + b, 1);
         }
       }
+#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+      if (req.data.at(i)) {
+        this->fill_kill(line_addr, VX_CFG_MEM_BLOCK_SIZE, req.byteen.at(i));
+      }
+#endif
 #if VX_CFG_EXT_A_ENABLED
       // A plain store breaks a reservation on the word it writes, as an
       // atomic's commit does, or a store between a hart's load-reserved and
@@ -351,6 +402,13 @@ protected:
     }
     auto rsp_data = make_mem_block();
     ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+    {
+      // the lane's own word: the line's other words are other banks', unread
+      uint64_t w = la & ~uint64_t((1u << lg2_word_) - 1);
+      this->fill_overlay(rsp_data->data() + (w - line_addr), w, 1u << lg2_word_);
+    }
+#endif
     ++perf_stats_.reads;
     return rsp_data;
   }
@@ -395,20 +453,229 @@ protected:
     return this->dma_client_pending(0) && this->fill_writes();
   }
 
-  // The fill port writes a DXA row as it comes, one a cycle, unless the
-  // banks' write side is taken: by a store pass issued the cycle before, or
-  // by an atomic's read-modify-write window (its stall cycles and the
-  // write-back after them).
-  void fill_tick() {
-    bool busy = fill_store_last_ || (stall_cycles_ != 0) || fill_amo_tail_;
+  int64_t row_of(uint64_t addr) const {
+    return (int64_t)(this->bank_word(addr) >> config_.B);
+  }
+
+  // the bank group (DMA port) of a bank
+  uint32_t group_of(uint32_t b) const {
+    return b / ((1u << config_.B) / DMA_PORTS);
+  }
+
+  // a word's sub-bank: its row's parity
+  static uint32_t sub_of(int64_t row) {
+    return (uint32_t)(row & 1);
+  }
+
+  // the bytes [lo, hi) of entry e that [addr, addr + size) covers
+  static bool fill_span(const FillEntry &e, uint64_t addr, uint32_t size, uint64_t *lo, uint64_t *hi) {
+    *lo = std::max(addr, e.base);
+    *hi = std::min(addr + size, e.base + kFillBytes);
+    return *lo < *hi;
+  }
+
+  // forwarding: the fill buffer's pending bytes over [addr, addr + size),
+  // the youngest entry's last
+  void fill_overlay(uint8_t *buf, uint64_t addr, uint32_t size) const {
+    for (auto &q : fill_buf_) {
+      for (auto &e : q) {
+        uint64_t lo, hi;
+        if (!this->fill_span(e, addr, size, &lo, &hi)) {
+          continue;
+        }
+        for (uint64_t a = lo; a < hi; ++a) {
+          uint32_t i = uint32_t(a - e.base);
+          if (((e.byteen >> i) & 1) && ((e.pend >> (i >> lg2_word_)) & 1)) {
+            buf[a - addr] = e.data[i];
+          }
+        }
+      }
+    }
+  }
+
+  // a store's or an atomic's bytes at addr (byteen bit i = byte addr + i):
+  // the fill buffer's pending bytes there are dropped, the newer write stays
+  void fill_kill(uint64_t addr, uint32_t size, uint64_t byteen) {
+    uint32_t wpb = 1u << lg2_word_;
+    uint64_t wmask = (wpb >= 64) ? ~0ull : ((1ull << wpb) - 1);
+    for (auto &q : fill_buf_) {
+      for (auto &e : q) {
+        uint64_t lo, hi;
+        if (!this->fill_span(e, addr, size, &lo, &hi)) {
+          continue;
+        }
+        for (uint64_t a = lo; a < hi; ++a) {
+          uint32_t i = uint32_t(a - e.base);
+          if (((byteen >> (a - addr)) & 1) && ((e.pend >> (i >> lg2_word_)) & 1)) {
+            e.byteen &= ~(1ull << i);
+          }
+        }
+        for (uint32_t j = uint32_t(lo - e.base) >> lg2_word_; j <= uint32_t(hi - 1 - e.base) >> lg2_word_; ++j) {
+          if (((e.byteen >> (j * wpb)) & wmask) == 0) {
+            e.pend &= ~(1u << j);
+          }
+        }
+      }
+    }
+  }
+
+  // the banks and rows client c's pending DMA row reads take
+  template <typename F>
+  void dma_read_banks(uint32_t c, F f) const {
+    for (uint32_t p = 0; p < DMA_PORTS; ++p) {
+      auto &in = simobject_->DmaInputs.at(c * DMA_PORTS + p);
+      if (in.empty() || in.peek().is_write()) {
+        continue;
+      }
+      auto &req = in.peek();
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+      if (req.flags.gather) {
+        for (uint32_t i = 0; i < req.byteen; ++i) {
+          uint64_t seg;
+          std::memcpy(&seg, req.data->data() + 8 * i, sizeof(seg));
+          uint64_t a = to_local_addr(seg) & ~uint64_t(GATHER_SEG_BYTES - 1);
+          for (uint32_t k = 0; k < GATHER_SEG_BYTES; k += (1u << lg2_word_)) {
+            f(this->bank_of(a + k), this->row_of(a + k));
+          }
+        }
+        continue;
+      }
+#endif
+      uint64_t a = to_local_addr(req.addr) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+      for (uint32_t k = 0; k < VX_CFG_MEM_BLOCK_SIZE; k += (1u << lg2_word_)) {
+        f(this->bank_of(a + k), this->row_of(a + k));
+      }
+    }
+  }
+
+  // The DXA's row write: the ports with a half row to write (each half has
+  // its own row).
+  uint32_t fill_ports() const {
+    uint32_t ports = 0;
+    for (uint32_t p = 0; p < DMA_PORTS; ++p) {
+      auto &in = simobject_->DmaInputs.at(p);
+      if (!in.empty() && in.peek().is_write()) {
+        ports |= 1u << p;
+      }
+    }
+    return ports;
+  }
+
+  // the port takes a row write when every group has a free entry, whichever
+  // half rows the write holds
+  bool fill_ready() const {
+    for (uint32_t g = 0; g < DMA_PORTS; ++g) {
+      if (fill_buf_.at(g).size() >= kFillBuf) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // The cycle start: the port's ready is the entries held now, so an entry a
+  // drain frees this cycle takes a row write from the next. A full buffer with
+  // a row write waiting takes the banks from the read side, at most every
+  // other cycle. An atomic's window holds every bank.
+  void fill_begin() {
+    std::swap(bank_row_, bank_row_next_);
+    std::fill(bank_row_next_.begin(), bank_row_next_.end(), -1);
+    uint32_t ports = this->fill_pending() ? this->fill_ports() : 0;
+    fill_ready_ = this->fill_ready();
+    fill_force_ = ports && !fill_ready_ && !fill_force_last_;
+    fill_force_last_ = fill_force_;
+    if (stall_cycles_ != 0 || fill_amo_tail_) {
+      std::fill(bank_row_.begin(), bank_row_.end(), -2);
+    }
     fill_amo_tail_ = (stall_cycles_ == 1);
-    if (busy || !this->fill_pending()) {
+  }
+
+  // After the read side: each bank writes its oldest entry word whose
+  // sub-bank the read side leaves free (an older entry of the same word has
+  // the same sub-bank, so a word's writes keep their order), then the
+  // buffer takes the DXA's next row write.
+  void fill_tick() {
+    uint32_t wpb = 1u << lg2_word_;
+    uint32_t gbanks = kFillBytes >> lg2_word_;
+    for (uint32_t g = 0; g < DMA_PORTS; ++g) {
+      auto &q = fill_buf_[g];
+      if (q.empty()) {
+        continue;
+      }
+      uint32_t done = 0; // the group's banks written this cycle
+      for (auto &e : q) {
+        for (uint32_t cand = e.pend & ~done; cand != 0; cand &= cand - 1) {
+          uint32_t j = __builtin_ctz(cand);
+          int64_t r = bank_row_[g * gbanks + j];
+          if (r == -2 || (r >= 0 && sub_of(r) == sub_of(e.row))) {
+            continue;
+          }
+          for (uint32_t i = j * wpb; i < (j + 1) * wpb; ++i) {
+            if ((e.byteen >> i) & 1) {
+              ram_.write(&e.data[i], e.base + i, 1);
+            }
+          }
+          e.pend &= ~(1u << j);
+          done |= 1u << j;
+        }
+      }
+      q.erase(std::remove_if(q.begin(), q.end(), [](const FillEntry &e) { return e.pend == 0; }), q.end());
+    }
+    if (!fill_ready_ || !this->fill_pending()) {
       return;
     }
-    bool w = false;
-    this->dma_client_ready(0, &w);
-    VX_ASSERT(w, "the fill port only writes rows");
-    this->dma_serve(0);
+    // every group had a free entry at the cycle start: take one row of each
+    // port's row write; a block of several narrow rows stays at the port
+    // until its last row is taken
+    uint32_t ports = this->fill_ports();
+    for (uint32_t p = 0; p < DMA_PORTS; ++p) {
+      if (!((ports >> p) & 1)) {
+        continue;
+      }
+      auto &in = simobject_->DmaInputs.at(p);
+      auto &req = in.peek();
+      uint64_t line_addr = to_local_addr(req.addr) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+      if (!fill_rem_valid_[p]) {
+        fill_rem_valid_[p] = true;
+        fill_rem_[p] = req.data ? req.byteen : 0;
+#if VX_CFG_EXT_A_ENABLED
+        amo_unit_.invalidate(to_local_addr(req.addr), req.hart_id);
+#endif
+        DT(4, simobject_->name() << "-fill: " << req);
+      }
+      uint64_t &rem = fill_rem_[p];
+      if (rem != 0) {
+        uint32_t off = uint32_t(__builtin_ctzll(rem)) & ~(kFillBytes - 1);
+        uint64_t m = (kFillBytes >= 64) ? ~0ull : (((1ull << kFillBytes) - 1) << off);
+        auto &q = fill_buf_.at(this->group_of(this->bank_of(line_addr + off)));
+        VX_ASSERT(q.size() < kFillBuf, "fill buffer taken full");
+        q.emplace_back();
+        auto &e = q.back();
+        e.base = line_addr + off;
+        e.row = this->row_of(e.base);
+        e.byteen = (rem & m) >> off;
+        std::memcpy(e.data.data(), req.data->data() + off, kFillBytes);
+        uint64_t wmask = (wpb >= 64) ? ~0ull : ((1ull << wpb) - 1);
+        for (uint32_t j = 0; j < gbanks; ++j) {
+          if ((e.byteen >> (j * wpb)) & wmask) {
+            e.pend |= 1u << j;
+          }
+        }
+        rem &= ~m;
+      }
+      if (rem == 0) {
+        fill_rem_valid_[p] = false;
+        in.pop();
+      }
+    }
+  }
+
+  bool fill_empty() const {
+    for (auto &q : fill_buf_) {
+      if (!q.empty()) {
+        return false;
+      }
+    }
+    return true;
   }
 #endif
 
@@ -474,10 +741,20 @@ protected:
             std::memcpy(&seg, req.data->data() + 8 * i, sizeof(seg));
             ram_.read(rsp_data->data() + GATHER_SEG_BYTES * i,
                       to_local_addr(seg) & ~uint64_t(GATHER_SEG_BYTES - 1), GATHER_SEG_BYTES);
+#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+            this->fill_overlay(rsp_data->data() + GATHER_SEG_BYTES * i,
+                               to_local_addr(seg) & ~uint64_t(GATHER_SEG_BYTES - 1), GATHER_SEG_BYTES);
+#endif
           }
         } else
 #endif
           ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+        if (!req.flags.gather)
+#endif
+          this->fill_overlay(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+#endif
         rsp.data = rsp_data;
         // The request arrived over a registered channel; the read data
         // returns the cycle after it was issued.
@@ -529,6 +806,9 @@ protected:
     }
     for (uint32_t c = 0; c < n; ++c) {
       if ((can & ~is_write) & (1u << c)) {
+#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+        this->dma_read_banks(c, [&](uint32_t b, int64_t r) { bank_row_.at(b) = r; });
+#endif
         this->dma_serve(c);
       }
     }
@@ -548,9 +828,6 @@ protected:
     if (has_rsp && rsp_count >= RSP_QUEUE_SIZE) {
       return false;
     }
-#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
-    fill_store_ = req.is_write() && !req.is_amo();
-#endif
     uint32_t n = config_.num_lanes;
 #ifdef LMEM_WAVEFRONT_ENABLE
     auto served = this->select_pass(e.s1, e.pending, e.split ? n : ~0u);
@@ -575,6 +852,19 @@ protected:
         continue;
       }
       auto &lreq = this->lane_req(e.s1, i);
+#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+      // the pass takes its banks the next cycle
+      {
+        uint64_t a = this->lane_addr(e.s1, i);
+        uint32_t b = this->bank_of(a);
+        bank_row_next_.at(b) = this->row_of(a);
+#if VX_CFG_EXT_A_ENABLED
+        if (this->is_wide_amo(lreq, i % n)) {
+          bank_row_next_.at((b + 1) % bank_row_next_.size()) = this->row_of(a + (1u << lg2_word_));
+        }
+#endif
+      }
+#endif
       auto data = this->access(lreq, i % n);
 #if VX_CFG_EXT_A_ENABLED
       wide = wide || this->is_wide_amo(lreq, i % n);
@@ -839,12 +1129,20 @@ public:
       , dma_slot_(false)
       , dma_rd_first_(false)
 #ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
-      , fill_store_(false)
-      , fill_store_last_(false)
+      , bank_row_(1u << config.B, -1)
+      , bank_row_next_(1u << config.B, -1)
+      , fill_ready_(true)
+      , fill_force_(false)
+      , fill_force_last_(false)
       , fill_amo_tail_(false)
 #endif
   {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
+#ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
+    for (auto &q : fill_buf_) {
+      q.reserve(kFillBuf);
+    }
+#endif
     engine_.pending = BitVector<>(config.num_lanes);
 #ifdef LMEM_WAVEFRONT_ENABLE
     gathers_.resize(config.num_blocks);
@@ -885,8 +1183,16 @@ public:
     dma_slot_ = false;
     dma_rd_first_ = false;
 #ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
-    fill_store_ = false;
-    fill_store_last_ = false;
+    for (auto &q : fill_buf_) {
+      q.clear();
+    }
+    fill_rem_.fill(0);
+    fill_rem_valid_.fill(false);
+    std::fill(bank_row_.begin(), bank_row_.end(), -1);
+    std::fill(bank_row_next_.begin(), bank_row_next_.end(), -1);
+    fill_ready_ = true;
+    fill_force_ = false;
+    fill_force_last_ = false;
     fill_amo_tail_ = false;
 #endif
   }
@@ -942,25 +1248,26 @@ public:
     if (e.s1_valid && !e.ready) {
       e.ready = true;
     }
+    bool rd_side = true; // the read side may take the banks this cycle
 #ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
-    this->fill_tick();
-    fill_store_ = false;
+    this->fill_begin();
+    rd_side = !fill_force_;
 #endif
     if (stall_cycles_ != 0) {
       --stall_cycles_;
       dma_slot_ = false;
     } else {
       bool dma_valid = this->dma_pending();
-      if (dma_slot_) {
+      if (dma_slot_ && rd_side) {
         this->dma_fire();
       }
       dma_slot_ = dma_valid;
-      if (!dma_valid && can_pass) {
+      if (!dma_valid && can_pass && rd_side) {
         s1_ready = this->issue_pass(e, rsp_count);
       }
     }
 #ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
-    fill_store_last_ = fill_store_;
+    this->fill_tick();
 #endif
 
     // S0 -> S1, with the single-pass check
@@ -1003,7 +1310,7 @@ public:
     idle = idle && !rsp_hold_.valid;
 #endif
 #ifdef VX_CFG_LMEM_FILL_PORT_ENABLE
-    idle = idle && !this->fill_pending();
+    idle = idle && !this->fill_pending() && this->fill_empty();
 #endif
     return !idle || this->dma_pending();
   }

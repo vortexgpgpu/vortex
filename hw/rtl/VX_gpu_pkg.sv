@@ -1754,16 +1754,14 @@ package VX_gpu_pkg;
     `PACKAGE_ASSERT($bits(wctl_args_t) == INST_ARGS_BITS)
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
-`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    // form: DXA_COMPACT, the instruction's funct3: 2, 3, 4 a 2D unicast copy
+    // from one lane's registers (3 adds expect_tx 1, 4 also arrives), any
+    // other value the gather issue; 0 without DXA_COMPACT
     typedef struct packed {
-        logic [INST_ARGS_BITS-2:0] __padding;
-        logic is_s2g;   // funct3 1: a tensor store, shared to global
+        logic [INST_ARGS_BITS-5:0] __padding;
+        logic [2:0] form;
+        logic is_s2g;   // funct3 1: a tensor store, shared to global (EXT_DXA_S2G)
     } dxa_args_t;
-`else
-    typedef struct packed {
-        logic [INST_ARGS_BITS-1:0] __padding;
-    } dxa_args_t;
-`endif
     `PACKAGE_ASSERT($bits(dxa_args_t) == INST_ARGS_BITS)
 `endif
 
@@ -2140,6 +2138,7 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] lmem_writes;
         logic [PERF_CTR_BITS-1:0] gmem_latency;
         logic [PERF_CTR_BITS-1:0] noslot_stalls;
+        logic [PERF_CTR_BITS-1:0] half_conflicts;
     } dxa_perf_t;
 `endif
 
@@ -2320,8 +2319,11 @@ package VX_gpu_pkg;
         logic                                                       eop;
     } lsu_rsp_data_t;
 
-    // DXA lmem tag and attr widths on the LMEM DMA row-write port.
-    localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + 1);
+    // DXA lmem tag and attr widths on the LMEM DMA row-write port. The attr is
+    // {last, high-half row, barrier}: with two DXA channels the banks of the
+    // row's high half take the row address in the attr.
+    localparam DXA_LMEM_HI_W   = (`VX_CFG_DXA_ISSUE_WIDTH == 2) ? (`VX_CFG_LMEM_LOG_SIZE - `CLOG2(`VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE)) : 0;
+    localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + 1 + DXA_LMEM_HI_W);
     localparam DXA_LMEM_ENGINE_TAG_W = UUID_WIDTH + 1;
     localparam DXA_LMEM_TAG_W = DXA_LMEM_ENGINE_TAG_W + NC_BITS;
     localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
@@ -2689,14 +2691,35 @@ package VX_gpu_pkg;
     localparam UMMU_TCACHE_IDX      = 0;
     localparam UMMU_RTCACHE_IDX     = UMMU_TCACHE_IDX + `VX_CFG_EXT_TEX_ENABLED;
     localparam UMMU_DXA_IDX         = UMMU_RTCACHE_IDX + `VX_CFG_EXT_RTU_ENABLED;
+    // DXA global-memory issue lanes (DXA_ISSUE_WIDTH): lane l > 0 shares
+    // socket memory port l behind its dcache bank. Under VM the lanes merge
+    // 2:1 into unit-MMU port UMMU_DXA_IDX and split after it by the lane bit
+    // the merge adds to the tag (DXA_GMEM_PORTS = 1).
+    localparam DXA_LANES            = `VX_CFG_DXA_ISSUE_WIDTH;
+`ifdef SOCKET_UNIT_MMU_ENABLE
+    localparam DXA_GMEM_PORTS       = 1;
+`else
+    localparam DXA_GMEM_PORTS       = DXA_LANES;
+`endif
     localparam UMMU_NUM_REQS        = `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_RTU_ENABLED + `VX_CFG_EXT_DXA_ENABLED;
 
-    // Widest tag among the socket arb inputs (DXA adapts to the given budget)
+    // DXA_TAGLESS: line-index bits of a dense copy's read tag; a copy wraps
+    // the index every 2^DXA_TL_IDX_W lines.
+    localparam DXA_TL_IDX_W         = 8;
+    // A tagless DXA read's tag, {context, line index} under the engine's
+    // worker select (and lane select under VM); other DXA builds adapt to the given budget.
+    localparam DXA_MEM_TAG_WIDTH    = (`VX_CFG_EXT_DXA_ENABLED && (`VX_CFG_DXA_TAGLESS != 0))
+                                    ? (UUID_WIDTH + arb_sel_bits(`VX_CFG_NUM_DXA_CORES * DXA_LANES, DXA_GMEM_PORTS)
+                                       + ((`VX_CFG_DXA_CONTEXTS > 1) ? `CLOG2(`VX_CFG_DXA_CONTEXTS) : 0) + DXA_TL_IDX_W)
+                                    : 0;
+
+    // Widest tag among the socket arb inputs
 `ifdef VX_CFG_EXT_TEX_ENABLE
-    localparam SOCKET_MEM_TAG_W1    = `MAX(L1_MEM_TAG_WIDTH, TCACHE_MEM_TAG_WIDTH);
+    localparam SOCKET_MEM_TAG_W0    = `MAX(L1_MEM_TAG_WIDTH, TCACHE_MEM_TAG_WIDTH);
 `else
-    localparam SOCKET_MEM_TAG_W1    = L1_MEM_TAG_WIDTH;
+    localparam SOCKET_MEM_TAG_W0    = L1_MEM_TAG_WIDTH;
 `endif
+    localparam SOCKET_MEM_TAG_W1    = `MAX(SOCKET_MEM_TAG_W0, DXA_MEM_TAG_WIDTH);
 `ifdef VX_CFG_EXT_RTU_ENABLE
     localparam SOCKET_MEM_TAG_WIDTH = `MAX(SOCKET_MEM_TAG_W1, RTCACHE_MEM_TAG_WIDTH);
 `else

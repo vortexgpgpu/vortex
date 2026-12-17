@@ -20,7 +20,7 @@
 
 module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter `STRING INSTANCE_ID    = "",
-    parameter GMEM_OUT_PORTS  = `VX_CFG_NUM_DXA_CORES,
+    parameter GMEM_OUT_PORTS  = `VX_CFG_NUM_DXA_CORES * DXA_LANES, // a port per issue lane of each worker
     parameter ENABLE          = 1,
     // gmem bus geometry (matches VX_mem_bus_if defaults for L1_LINE_SIZE)
     parameter GMEM_LINE_SIZE  = `VX_CFG_L1_LINE_SIZE,

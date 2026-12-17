@@ -85,6 +85,7 @@ Conventions:
 | `VX_CFG_NUM_THREADS` | `4` | Threads per warp; a power of two. |
 | `VX_CFG_NUM_BARRIERS` | `8` | Barrier IDs per CTA in each core's barrier unit; also the number of device-wide global barriers. |
 | `VX_CFG_MAX_BAR_EVENTS` | `32` | Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width. |
+| `VX_CFG_BAR_ARRIVE_TX` | `0` | 1 = an expect_tx (rs2[31]) with rs2[30] set also arrives once on its barrier after adding rs2[29:0] transactions, as mbarrier.arrive.expect_tx in one instruction, on a one-arrival barrier (the RTL asserts it); 0 = rs2[30] is part of the count. |
 | `VX_CFG_IBUF_SIZE` | `4` | Instruction buffer entries per warp between decode and issue. |
 | `VX_CFG_DISPATCH_QUEUE_SIZE` | `4` | Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS). |
 | `VX_CFG_ISSUE_WIDTH` | `pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))` | A power of two: a warp's issue slice is the low bits of its id. |
@@ -310,7 +311,8 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_LMEM_NUM_BANKS` | `$VX_CFG_NUM_LSU_LANES` | Local (shared) memory: number of banks per core; defaults to the LSU lane count. |
 | `VX_CFG_LMEM_WAVEFRONT_ENABLE` | `false` | Local (shared) memory wavefronts: two packets of a plain read or store from one LSU block go as one request, whose words fill a bank row in one pass; takes effect only with more than one LSU block, NUM_LSU_LANES below NUM_THREADS and at least twice as many banks as LSU lanes. |
 | `VX_CFG_LMEM_STORE_MERGE_ENABLE` | `false` | Local (shared) memory store merging: lanes of one plain store that write different 4-byte units of one bank word share its bank access in one pass, as the part's 4-byte banks serve them; lanes writing one unit still land in lane order. No effect at XLEN 32 (4-byte bank words). |
-| `VX_CFG_LMEM_FILL_PORT_ENABLE` | `false` | Local (shared) memory fill port: each bank's SRAM gets a write port of its own for DXA row writes (one row a cycle), so they never take the side that LSU passes and TCU row reads share; needs EXT_DXA_ENABLE. |
+| `VX_CFG_LMEM_FILL_PORT_ENABLE` | `false` | Local (shared) memory fill port: DXA row writes take no part in the turns that LSU passes and TCU row reads share. Each bank is two single-port SRAMs of half depth (its even and odd rows), and a row write goes to a fill buffer from which each bank writes its word in a cycle the read side leaves that word's sub-bank free; reads of a buffered word take its bytes. Needs EXT_DXA_ENABLE. |
+| `VX_CFG_LMEM_FILL_BUF` | `4` | Local (shared) memory fill port: fill buffer entries per bank group (one DMA port's 64-byte half row each). |
 | `VX_CFG_LMEM_LOG_SIZE` | `clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))` | Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power. |
 | `VX_CFG_LMEM_SIZE` | `pow(2, $VX_CFG_LMEM_LOG_SIZE)` | Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)). |
 
@@ -350,14 +352,18 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 
 | knob | default | description |
 |---|---|---|
-| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | Cluster-level DXA engine count, decoupled from cores/socket size. |
+| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | DXA workers in each socket's DXA engine, decoupled from cores/socket size. |
 | `VX_CFG_DXA_MEM_PORTS` | `min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)` | DXA: memory ports of the cluster's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |
 | `VX_CFG_DXA_IDLE_FIRST` | `0` | DXA: 1 = a copy goes to an idle worker before it is staged behind a busy one; 0 = to the first worker whose set-up stage is free. |
 | `VX_CFG_DXA_CONTEXTS` | `1` | DXA: transfers a worker keeps in flight, 1, 2 or 4; with more than 1 a row-major unicast copy issues its reads while the previous ones' lines drain, and the drain stages two captured lines. |
 | `VX_CFG_EXT_DXA_S2G_ENABLE` | `false` | DXA: builds the tensor store (funct3 1): a worker reads a tile from local memory by rows and writes it to global memory as masked cache-line writes, read completion on the issuer's barrier; requires EXT_DXA_ENABLE. No `_ENABLED` mirror. |
 | `VX_CFG_DXA_MCAST_XSM` | `0` | DXA: 1 = a multicast's receivers are the cores of the issuer's socket (rank r on core issuer + r - q, one CTA per core), at the issuer's LMEM offset and barrier; 0 = CTA slots of the issuer's core. |
-| `VX_CFG_DXA_MAX_INFLIGHT` | `8` | DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2. |
+| `VX_CFG_DXA_MAX_INFLIGHT` | `8` | DXA: global-memory line reads each worker keeps outstanding (with TAGLESS a counter of the lines in flight); a power of two, at least 2. |
+| `VX_CFG_DXA_TAGLESS` | `0` | DXA: 1 = a line read of a dense row-major copy (64-byte aligned rows and LMEM base, whole lines) is tagged {context, line index} and its LMEM destination is recomputed on return from the context's base, so no per-line read table holds it and MAX_INFLIGHT is a counter of the lines in flight; other copies use a DXA_TL_TABLE-entry table. |
+| `VX_CFG_DXA_TL_TABLE` | `4` | DXA, TAGLESS: read-table entries per worker, a power of two from 2 to 256: the line reads in flight of a copy that is not dense (a K-major, flat or block-major destination, or a base, row length or step that is not whole 64-byte lines). |
+| `VX_CFG_DXA_ISSUE_WIDTH` | `1` | DXA: 64-byte channels per worker, 1 or 2. With 2 (needs TAGLESS, DXA_CONTEXTS > 1, L1_MEM_PORTS >= 2 and a 128-byte LMEM row of two 64-byte lines) a dense line and its 128-byte LMEM row's other half issue in one cycle, back to back on one channel's port, the rows alternating between the channels; channel 1 shares socket memory port 1 behind the dcache bank on it (the dcache first); under VM the channels share one unit-MMU port, one read a cycle; each line is written as a half-row write, two a cycle on disjoint LMEM bank halves (the row write's high half takes its own row): up to 128 bytes a cycle per worker. |
+| `VX_CFG_DXA_COMPACT` | `0` | DXA, XLEN 64: 1 = funct3 2, 3 and 4 of the DXA opcode issue a 2D unicast copy from one lane's two registers, rs1 = {meta, LMEM address} and rs2 = {coord1, coord0}; 3 also adds one transaction to the copy's barrier (expect_tx 1) and 4 also arrives on it once, through the warp-control barrier port; 0 = the 4-lane gather issue only. |
 
 ## `[rtu]`
 

@@ -74,6 +74,9 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
     wire gbar_rsp_apply = USE_GBAR && gbar_rsp_fire && gbar_pending_r[gbar_bus_if.rsp_data.id];
 
     wire [`VX_CFG_NUM_WARPS-1:0] wait_mask = ((`VX_CFG_NUM_WARPS)'(1) << req_wid) | mask_r;
+    // an expect_tx request may also arrive (a one-arrival barrier)
+    localparam ARRIVE_EVENT = (`VX_CFG_BAR_ARRIVE_TX != 0)
+                           || (`VX_CFG_EXT_DXA_ENABLED && (`VX_CFG_DXA_COMPACT != 0));
     wire [COUNT_W-1:0] next_count  = count_r + COUNT_W'(1);
     wire next_phase  = ~phase_r;
 
@@ -112,6 +115,12 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
                     unlock_valid_n = 1; // release waiting warps
                     unlock_mask_n = mask_r;
                     phase_n = next_phase; // advance phase
+                end
+                // BAR_ARRIVE_TX / DXA_COMPACT form 4: transactions added, then
+                // the barrier's one arrival; the events just added are pending
+                if (ARRIVE_EVENT && req_data.phase && req_data.is_arrive) begin
+                    count_n   = '0;
+                    arrived_n = 1;
                 end
             end else if (req_data.is_arrive) begin
                 // barrier arrival
@@ -439,5 +448,8 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
         end
     end
 `endif
+
+    `RUNTIME_ASSERT(~(req_valid && ~req_data.is_global && req_data.is_event && req_data.phase && req_data.is_arrive
+                      && (count_r != '0)), ("%t: *** barrier: an arriving expect_tx on a barrier with arrivals pending", $time))
 
 endmodule

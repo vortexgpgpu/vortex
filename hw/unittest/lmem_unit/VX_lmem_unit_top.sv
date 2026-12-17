@@ -36,6 +36,11 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     parameter WF_ENABLE      = LMEM_WAVEFRONT,
     parameter STORE_MERGE    = `VX_CFG_LMEM_STORE_MERGE_ENABLED,
     parameter FILL_PORT      = `VX_CFG_LMEM_FILL_PORT_ENABLED,
+    parameter FILL_BUF       = `VX_CFG_LMEM_FILL_BUF,
+    // two DXA channels (DXA_ISSUE_WIDTH 2), as VX_mem_unit: a row write's attr
+    // carries the row of its high bank half
+    parameter WR_HALVES      = (DXA_LMEM_HI_W != 0),
+    parameter DMA_ATTR_WIDTH = WR_HALVES ? DXA_LMEM_ATTR_W : MEM_ATTR_WIDTH,
     parameter REQ_LANES      = (WF_ENABLE + 1) * NUM_LANES,
     parameter REQ_TAG_WIDTH  = (WF_ENABLE + 1) * TAG_WIDTH
 ) (
@@ -66,7 +71,7 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     input  wire [DMA_ADDR_WIDTH-1:0]                               dma_wr_addr,
     input  wire [DMA_DATA_SIZE*8-1:0]                              dma_wr_data,
     input  wire [DMA_DATA_SIZE-1:0]                                dma_wr_byteen,
-    input  wire [MEM_ATTR_WIDTH-1:0]                               dma_wr_attr,
+    input  wire [DMA_ATTR_WIDTH-1:0]                               dma_wr_attr,
     input  wire [DMA_TAG_WIDTH-1:0]                                dma_wr_tag,
     output wire                                                    dma_wr_ready,
 
@@ -86,7 +91,7 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     input  wire                                                    dma_rsp_ready
 );
     localparam REQ_DATAW = REQ_LANES + 1 + REQ_LANES * (LSU_ADDR_WIDTH + WORD_WIDTH + WORD_SIZE + MEM_ATTR_WIDTH) + REQ_TAG_WIDTH;
-    localparam DMA_REQ_DATAW = 1 + DMA_ADDR_WIDTH + DMA_DATA_SIZE * 8 + DMA_DATA_SIZE + MEM_ATTR_WIDTH + DMA_TAG_WIDTH;
+    localparam DMA_REQ_DATAW = 1 + DMA_ADDR_WIDTH + DMA_DATA_SIZE * 8 + DMA_DATA_SIZE + DMA_ATTR_WIDTH + DMA_TAG_WIDTH;
     // a row read's data and byte enables are unused: only the fields the unit
     // reads go through the register, the rest come from the ports unregistered
     // so that synthesis can neither count them as registers nor fold them as
@@ -101,6 +106,7 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
 
     VX_mem_bus_if #(
         .DATA_SIZE  (NUM_BANKS * WORD_SIZE),
+        .ATTR_WIDTH (DMA_ATTR_WIDTH),
         .TAG_WIDTH  (DMA_TAG_WIDTH),
         .ADDR_WIDTH (DMA_ADDR_WIDTH)
     ) dma_wr_if();
@@ -194,7 +200,10 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
         .AMO_ENABLE  (`VX_CFG_EXT_A_ENABLED),
         .WF_ENABLE   (WF_ENABLE),
         .STORE_MERGE (STORE_MERGE),
-        .FILL_PORT   (FILL_PORT)
+        .FILL_PORT   (FILL_PORT),
+        .FILL_BUF    (FILL_BUF),
+        .WR_HALVES   (WR_HALVES),
+        .WR_HI_LSB   (BAR_ADDR_W)
     ) lmem_unit (
         .clk        (clk),
         .reset      (reset),

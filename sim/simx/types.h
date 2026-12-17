@@ -736,6 +736,12 @@ struct IntrDxaArgs {
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
   bool s2g = false; // funct3 1: a tensor store, shared to global
 #endif
+#if VX_CFG_DXA_COMPACT
+  // funct3 2-4: a 2D copy from the lowest active lane's rs1 = {meta, LMEM
+  // address}, rs2 = {coord1, coord0} (XLEN 64); 3 also pre-registers its
+  // transaction on its barrier, 4 also arrives. 0: the gather issue.
+  uint8_t form = 0;
+#endif
 };
 
 inline std::ostream &operator<<(std::ostream &os, const DxaType& type) {

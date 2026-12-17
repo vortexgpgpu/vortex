@@ -23,7 +23,10 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     VX_execute_if.slave     execute_if,
     VX_result_if.master     result_if,
-    VX_dxa_req_bus_if.master dxa_req_bus_if
+    VX_dxa_req_bus_if.master dxa_req_bus_if,
+    // DXA_COMPACT forms 3 and 4: the copy's barrier expect_tx (and arrive),
+    // a posted request to the warp-shared unit
+    VX_warp_shared_if.master bar_shared_if
 );
 
     typedef result_if.header_t header_t;
@@ -123,16 +126,57 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
 
     // Build dxa_req payload
+    // DXA_COMPACT (XLEN 64): funct3 2-4 issue a 2D unicast copy from the
+    // lowest active lane's rs1 = {meta, LMEM address}, rs2 = {coord1, coord0}.
+    // the decoder passes funct3: forms 2-4, any other value the gather issue
+    wire [2:0]                 form_f3 = execute_if.data.op_args.dxa.form;
+    wire                       form_arrive = (form_f3 == 3'd4);
+    wire                       bar_form = (form_f3 == 3'd3) || form_arrive;
+    wire                       is_compact = (form_f3 == 3'd2) || bar_form;
+    wire [DXA_SMEM_ADDR_W-1:0] x_smem_addr;
+    wire [31:0]                x_meta;
+    wire [4:0][31:0]           x_coords;
+    wire [CTA_W-1:0]           x_cta_bits;
+    if (`VX_CFG_DXA_COMPACT != 0) begin : g_compact
+        `STATIC_ASSERT(`VX_CFG_XLEN == 64, ("DXA_COMPACT needs XLEN 64"))
+        wire [`VX_CFG_NUM_THREADS-1:0][127:0] lane_ops;
+        for (genvar i = 0; i < `VX_CFG_NUM_THREADS; ++i) begin : g_lane
+            assign lane_ops[i] = {execute_if.data.rs1_data[i][63:0], execute_if.data.rs2_data[i][63:0]};
+        end
+        wire [127:0] c_ops;
+        VX_find_first #(
+            .N     (`VX_CFG_NUM_THREADS),
+            .DATAW (128)
+        ) compact_select (
+            .data_in   (lane_ops),
+            .valid_in  (execute_if.data.header.tmask),
+            .data_out  (c_ops),
+            `UNUSED_PIN (valid_out)
+        );
+        wire [31:0] c_lmem_rel = c_ops[64 +: 32] - 32'(`VX_MEM_LMEM_BASE_ADDR);
+        assign x_smem_addr = is_compact ? c_lmem_rel[DXA_SMEM_ADDR_W-1:0] : smem_addr;
+        assign x_meta      = is_compact ? c_ops[96 +: 32] : meta;
+        assign x_coords    = is_compact ? {96'(0), c_ops[32 +: 32], c_ops[0 +: 32]} : coords;
+        assign x_cta_bits  = is_compact ? '0 : cta_bits;
+        `UNUSED_VAR (c_lmem_rel)
+    end else begin : g_no_compact
+        assign x_smem_addr = smem_addr;
+        assign x_meta      = meta;
+        assign x_coords    = coords;
+        assign x_cta_bits  = cta_bits;
+        `UNUSED_VAR (is_compact)
+    end
+
     dxa_req_data_t dxa_req_data_in;
     // cluster-local core index
     assign dxa_req_data_in.core_id   = NC_WIDTH'(core_id % `VX_CFG_NUM_CORES);
     assign dxa_req_data_in.uuid      = execute_if.data.header.uuid;
     assign dxa_req_data_in.wid       = execute_if.data.header.wid;
-    assign dxa_req_data_in.smem_addr = smem_addr;
-    assign dxa_req_data_in.meta      = meta;
-    assign dxa_req_data_in.coords    = coords;
-    assign dxa_req_data_in.cta_mask  = `VX_CFG_NUM_WARPS'(cta_bits);
-    assign dxa_req_data_in.mc_rank   = meta[DXA_MC_RANK_LSB +: DXA_MC_RANK_W];
+    assign dxa_req_data_in.smem_addr = x_smem_addr;
+    assign dxa_req_data_in.meta      = x_meta;
+    assign dxa_req_data_in.coords    = x_coords;
+    assign dxa_req_data_in.cta_mask  = `VX_CFG_NUM_WARPS'(x_cta_bits);
+    assign dxa_req_data_in.mc_rank   = x_meta[DXA_MC_RANK_LSB +: DXA_MC_RANK_W];
 `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     assign dxa_req_data_in.is_s2g    = execute_if.data.op_args.dxa.is_s2g;
 `endif
@@ -140,12 +184,16 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Output elastic buffer breaks the combinatorial path between
     // dxa_req_arb and this unit. Barrier transaction registration is
     // handled by software via vx_barrier.h::expect_tx.
-    wire dxa_buf_ready, wb_ready;
-    wire accept = dxa_buf_ready && wb_ready;
+    wire dxa_buf_ready, wb_ready, bar_buf_ready;
+    wire accept = dxa_buf_ready && wb_ready && (~bar_form || bar_buf_ready);
     wire fire   = execute_if.valid && accept;
-
     assign execute_if.ready = accept;
+    // the copy leaves for the engine only after its barrier request has left
+    // for the barrier unit (both are pushed in one cycle, the request queue in
+    // order), so the copy's completion cannot reach the barrier first
+    wire bar_pending;
 
+    wire dxa_req_valid;
     VX_elastic_buffer #(
         .DATAW   ($bits(dxa_req_data_t)),
         .SIZE    (2),
@@ -156,10 +204,64 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .valid_in  (fire),
         .ready_in  (dxa_buf_ready),
         .data_in   (dxa_req_data_in),
-        .valid_out (dxa_req_bus_if.req_valid),
-        .ready_out (dxa_req_bus_if.req_ready),
+        .valid_out (dxa_req_valid),
+        .ready_out (dxa_req_bus_if.req_ready && ~bar_pending),
         .data_out  (dxa_req_bus_if.req_data)
     );
+    assign dxa_req_bus_if.req_valid = dxa_req_valid && ~bar_pending;
+
+    // Forms 3 and 4: a posted barrier request, expect_tx 1 (attach one event,
+    // is_event with phase 1 and size_m1 0), form 4 also an arrival, on the
+    // copy's barrier (meta[26:4], as the engine's completion names it).
+    if (`VX_CFG_DXA_COMPACT != 0) begin : g_bar_req
+        wire [BAR_ADDR_W-1:0] c_bar_addr;
+        if (`VX_CFG_NUM_WARPS > 1) begin : g_bar_addr_wid
+            assign c_bar_addr = {x_meta[4 +: NW_BITS], x_meta[(4 + BAR_ID_SHIFT) +: NB_BITS]};
+        end else begin : g_bar_addr
+            assign c_bar_addr = x_meta[(4 + BAR_ID_SHIFT) +: NB_BITS];
+        end
+        warp_shared_req_t bar_req;
+        always @(*) begin
+            bar_req = '0;
+            bar_req.kind         = WSH_BAR;
+            bar_req.has_rsp      = 1'b0;
+            bar_req.wid          = execute_if.data.header.wid;
+            bar_req.bar.id       = x_meta[(4 + BAR_ID_SHIFT) +: NB_BITS];
+            bar_req.bar.is_event = 1'b1;
+            bar_req.bar.phase    = 1'b1;
+            bar_req.bar.size_m1  = '0;
+            bar_req.bar.is_arrive= form_arrive;
+            bar_req.bar_addr     = c_bar_addr;
+        end
+        wire bar_buf_valid;
+        VX_elastic_buffer #(
+            .DATAW   ($bits(warp_shared_req_t)),
+            .SIZE    (2),
+            .OUT_REG (1)
+        ) bar_req_buf (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (fire && bar_form),
+            .ready_in  (bar_buf_ready),
+            .data_in   (bar_req),
+            .data_out  (bar_shared_if.req_data),
+            .valid_out (bar_buf_valid),
+            .ready_out (bar_shared_if.req_ready)
+        );
+        assign bar_shared_if.req_valid = bar_buf_valid;
+        assign bar_pending = bar_buf_valid;
+        `UNUSED_VAR (bar_shared_if.rsp_valid)
+        `UNUSED_VAR (bar_shared_if.rsp_phase)
+    end else begin : g_no_bar_req
+        assign bar_buf_ready = 1'b1;
+        assign bar_pending   = 1'b0;
+        assign bar_shared_if.req_valid = 1'b0;
+        assign bar_shared_if.req_data  = '0;
+        `UNUSED_VAR (bar_form)
+        `UNUSED_VAR (bar_shared_if.req_ready)
+        `UNUSED_VAR (bar_shared_if.rsp_valid)
+        `UNUSED_VAR (bar_shared_if.rsp_phase)
+    end
 
     header_t header_out;
 

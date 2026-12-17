@@ -61,7 +61,7 @@ In increasing per-call cost. A real unit combines several.
 
 | unit | per-dispatch | per-warp | per-thread | block in memory |
 |---|---|---|---|---|
-| copy engine (DXA) | descriptors in DCRs | launch operand, lane-packed | — | — |
+| copy engine (DXA) | descriptors in DCRs | launch operand, lane-packed (or one lane's two registers, `VX_CFG_DXA_COMPACT`) | — | — |
 | ray-tracing unit | scene and callback entries in DCRs | trace configuration, lane-packed | the ray, in `f0`–`f7` | — |
 | tensor core | — | — | fragments, in register groups | sparse and MX metadata |
 
@@ -230,10 +230,10 @@ the table in the same change.
 
 | Opcode | Split by | Value | Extension | Format |
 |---|---|---|---|---|
-| custom-0 `0x0B` | `funct7` | `0x00` | warp control (`tmc`, `wspawn`, `split`, `join`, `bar`, `pred`, `wsync`) | R |
+| custom-0 `0x0B` | `funct7` | `0x00` | warp control (`tmc`, `wspawn`, `split`, `join`, `bar`, `pred`, `wsync`); with `VX_CFG_BAR_ARRIVE_TX` a `bar` expect_tx (`rs2[31]`) with `rs2[30]` set also arrives once, after adding `rs2[29:0]` transactions | R |
 | | | `0x01` | vote / shuffle | R |
 | | | `0x02` | tensor core: `funct3` 0 WMMA, 1 WGMMA (`rs2[4]` async, with `rs2[0]` closing the group and `rs2[3]` ZC), 2 `TCU_LD`, 3 `WG_COMMIT`, 4 `WG_WAIT`, 5 `WG_ARRIVE`, 6 async WGMMA step form (the previous async WGMMA's descriptors one K step on) | R |
-| | | `0x03` | DXA async copy | R |
+| | | `0x03` | DXA async copy: `funct3` 0 copy (4-lane gather), 1 tensor store (S2G); with `VX_CFG_DXA_COMPACT` (XLEN 64) 2, 3, 4 a 2D unicast copy from the lowest active lane's `rs1 = {meta, LMEM address}`, `rs2 = {coord1, coord0}`: 3 also adds one transaction to the copy's barrier (expect_tx 1), 4 also arrives on it once | R |
 | | | `0x04` | packed loads (`vx_packl*`) | R |
 | custom-1 `0x2B` | `funct3` | `0` | `vx_wgather` | R4 |
 | | | `3` | `vx_om_export` | R4 |

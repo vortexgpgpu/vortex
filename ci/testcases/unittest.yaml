@@ -405,6 +405,98 @@ tests:
     via: script
     run: "make -C hw/unittest run-kmu-bus-arb"
     touches: [hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/unittest/kmu_bus_arb]
+  # The socket's 2:1 arbiter of a DXA channel (DXA_ISSUE_WIDTH 2) onto an
+  # L1 memory port: the dcache passes in its cycle with no added latency, the
+  # DXA lane only in a cycle the dcache leaves idle, responses by select bit.
+  - id: hw-dxa-lane-arb
+    via: script
+    run: "make -C hw/unittest/dxa_lane_arb run"
+    touches: [hw/rtl/mem/VX_mem_bus_arb.sv, hw/rtl/libs/VX_stream_arb.sv, hw/rtl/VX_socket.sv, hw/unittest/dxa_lane_arb]
+  # The local memory's fill port (single-port sub-banks + fill buffers) against a
+  # byte-exact model: forwarding, store kill, the sub-bank check and the forced
+  # drain, which no system test reaches on purpose (races, a full buffer under a
+  # read every cycle).
+  - id: hw-lmem-fill
+    via: script
+    run: "make -C hw/unittest/lmem_fill run CONFIGS='-DVX_CFG_LMEM_FILL_PORT_ENABLE'"
+    touches: [hw/rtl/mem/VX_lmem_fill_buf.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/rtl/mem/VX_lmem_unit.sv, hw/unittest/lmem_fill]
+  # Two-channel DXA write path: the direct half-row writer on the dual-half
+  # LMEM row write (two half-row writes to two rows in one cycle, a same-half
+  # conflict, the swizzle, a full-row write, a stalled port) of the single-port
+  # banks and (FP=1) through the fill buffers, checked by reading the rows back;
+  # NEG 1 (the high half takes the low half's row) and NEG 2 (the channels
+  # swap) are negative controls.
+  - id: hw-dxa-half-wr
+    via: script
+    xlen: [64]
+    run: "make -C hw/unittest/dxa_half_wr run"
+    touches: [hw/rtl/dxa/VX_dxa_half_wr.sv, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/unittest/dxa_half_wr]
+  - id: hw-dxa-half-wr-fp
+    via: script
+    xlen: [64]
+    run: "make -C hw/unittest/dxa_half_wr clean run FP=1"
+    touches: [hw/rtl/dxa/VX_dxa_half_wr.sv, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_fill_buf.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/unittest/dxa_half_wr]
+  - id: hw-dxa-half-wr-neg1
+    via: script
+    xlen: [64]
+    run: "make -C hw/unittest/dxa_half_wr clean run PARAMS=-GNEG=1"
+    expect_fail: true
+    touches: [hw/rtl/dxa/VX_dxa_half_wr.sv, hw/rtl/mem/VX_lmem_unit.sv, hw/unittest/dxa_half_wr]
+  - id: hw-dxa-half-wr-neg2
+    via: script
+    xlen: [64]
+    run: "make -C hw/unittest/dxa_half_wr clean run PARAMS=-GNEG=2"
+    expect_fail: true
+    touches: [hw/rtl/dxa/VX_dxa_half_wr.sv, hw/unittest/dxa_half_wr]
+  # DXA copies against a global memory that answers out of order and an LMEM
+  # that checks every byte: tagless dense copies (swizzle off and on, every line
+  # index and its wrap, out-of-bounds rows, rank 3), table copies (unaligned,
+  # 80-byte rows, K-major) and four overlapping contexts; at 4 contexts, at 1
+  # (the tagless last-line flag) and on two channels (row pairs, half-row
+  # writes to two rows). NEG=1 (a response's line index corrupted) is a
+  # negative control.
+  - id: hw-dxa-tagless
+    via: script
+    xlen: [64]
+    run: "make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=256'"
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
+  - id: hw-dxa-tagless-ctx1
+    via: script
+    xlen: [64]
+    run: "make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_MAX_INFLIGHT=128'"
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
+  - id: hw-dxa-tagless-ch2
+    via: script
+    xlen: [64]
+    run: "make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2'"
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
+  - id: hw-dxa-tagless-ch2-neg1
+    via: script
+    xlen: [64]
+    run: "NEG=1 make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2'"
+    expect_fail: true
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
+  # Negative controls of the tag and count checks on two channels: the bench
+  # bounds the reads in flight at MAX_INFLIGHT - 1 (5), expects each dense line
+  # index + 1 in its tag (6), requires completions in issue order (7).
+  - id: hw-dxa-tagless-ch2-neg5
+    via: script
+    xlen: [64]
+    run: "NEG=5 make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2'"
+    expect_fail: true
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
+  - id: hw-dxa-tagless-ch2-neg6
+    via: script
+    xlen: [64]
+    run: "NEG=6 make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2'"
+    expect_fail: true
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
+  - id: hw-dxa-tagless-ch2-neg7
+    via: script
+    xlen: [64]
+    run: "NEG=7 make -C hw/unittest/dxa_tagless run CONFIGS='-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_NUM_BARRIERS=32 -DVX_CFG_DXA_TAGLESS=1 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=512 -DVX_CFG_DXA_ISSUE_WIDTH=2'"
+    expect_fail: true
+    touches: [hw/rtl/dxa, hw/unittest/dxa_tagless]
   # The Foldsim shell's host endpoints (the toolchain's FOLDSIM_SHELL RTL, so
   # one XLEN), each against its reference: the AXI memory endpoint, its folded
   # ports at 4 ports (one endpoint threaded by the Foldsim flow) and the control

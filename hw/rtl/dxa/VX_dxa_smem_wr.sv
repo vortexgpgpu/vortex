@@ -28,6 +28,10 @@
 // no line in flight (ctx_last), and each write takes its context's state.
 // The deferred register is then a second line register beside pend: a line
 // is captured while the other waits for fb, and the older loads fb first.
+//
+// LANES = 2 (two channels): VX_dxa_half_wr writes each aligned line as a
+// half-row write, two a cycle on disjoint bank halves; any other line leaves
+// on the pend path, whose beats take the bus first.
 
 `include "VX_define.vh"
 
@@ -38,8 +42,11 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter SMEM_ADDR_WIDTH = DXA_LMEM_ADDR_W,
     parameter GMEM_DATAW      = CL_SIZE * 8,
     parameter CTXS            = 1,
+    parameter LANES           = 1,
+    // line tags (sw_tag, release_tag); MAX_OUTSTANDING counts the lines in flight
+    parameter NUM_TAGS        = MAX_OUTSTANDING,
     localparam CL_OFF_BITS    = `CLOG2(CL_SIZE),
-    localparam TAG_W          = `CLOG2(MAX_OUTSTANDING),
+    localparam TAG_W          = `CLOG2(NUM_TAGS),
     localparam SEQ_W          = `CLOG2(MAX_OUTSTANDING + 1)
 ) (
     input  wire                        clk,
@@ -56,29 +63,35 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     input  wire [BAR_ADDR_W-1:0]       active_bar_addr,
     input  wire                        active_notify_smem_done,
 
-    // Direct drain channel (from gmem_req).
-    input  wire                        sw_valid,
-    output wire                        sw_ready,
-    input  wire [TAG_W-1:0]            sw_tag,
-    input  wire [GMEM_DATAW-1:0]       sw_data,
-    input  wire [DXA_SMEM_ADDR_W-1:0]  sw_smem_byte_addr,
-    input  wire [CL_OFF_BITS-1:0]      sw_byte_offset,
-    input  wire [CL_OFF_BITS:0]        sw_valid_length,
-    input  wire                        sw_oob,
-    input  wire                        sw_last,
-    input  wire [15:0]                 sw_k_row,    // tiled scatter
-    input  wire [15:0]                 sw_n_base,   // tiled scatter
+    // Direct drain channel (from gmem_req), one per lane.
+    input  wire [LANES-1:0]            sw_valid_i,
+    output wire [LANES-1:0]            sw_ready_i,
+    input  wire [LANES-1:0][TAG_W-1:0] sw_tag_i,
+    input  wire [LANES-1:0][GMEM_DATAW-1:0] sw_data_i,
+    input  wire [LANES-1:0][DXA_SMEM_ADDR_W-1:0] sw_smem_byte_addr_i,
+    input  wire [LANES-1:0][CL_OFF_BITS-1:0] sw_byte_offset_i,
+    input  wire [LANES-1:0][CL_OFF_BITS:0] sw_valid_length_i,
+    input  wire [LANES-1:0]            sw_oob_i,
+    input  wire [LANES-1:0]            sw_last_i,
+    input  wire [LANES-1:0][15:0]      sw_k_row_i,    // tiled scatter
+    input  wire [LANES-1:0][15:0]      sw_n_base_i,   // tiled scatter
+    input  wire [LANES-1:0][`LOG2UP(CTXS)-1:0] sw_ctx_i,  // transfer context of the line
     input  wire [SEQ_W-1:0]            sw_outstanding,
-    input  wire [`LOG2UP(CTXS)-1:0]    sw_ctx,      // transfer context of the line
 
-    // Per transfer context: the line in flight is its last, and its state.
+    // Per transfer context: the line in flight is its last (ctx_last2: the
+    // two lines in flight are its last two), and its state.
     input  wire [CTXS-1:0]             ctx_last,
+    input  wire [CTXS-1:0]             ctx_last2,
     input  dxa_ctx_meta_t [CTXS-1:0]   ctx_meta,
 
-    // Resource release to gmem_req (per-tag, OOO).
+    // Resource release to gmem_req (per-tag, OOO); LANES = 2: release2 is
+    // a second half-row write's line.
     output wire                        release_en,
     output wire [TAG_W-1:0]            release_tag,
     output wire [`LOG2UP(CTXS)-1:0]    release_ctx,
+    output wire                        release2_en,
+    output wire [TAG_W-1:0]            release2_tag,
+    output wire [`LOG2UP(CTXS)-1:0]    release2_ctx,
 
     // SMEM bus interface (writes only).
     VX_mem_bus_if.master               smem_bus_if,
@@ -88,6 +101,10 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [`LOG2UP(CTXS)-1:0]    done_ctx,
     output wire [31:0]                 wr_done_count,
     output wire                        smem_req_fire,
+    // LANES = 2: the write carries two half-row writes; a half-row write
+    // waited for its bank half
+    output wire                        smem_req_dual,
+    output wire                        half_conflict,
 
     // Multicast (always available; active when is_multicast is set).
     input  wire                        is_multicast,
@@ -241,6 +258,135 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
 
     // ════════════════════════════════════════════════════════════════════
+    // Line channel into the pend path: lane 0 itself, or with two channels
+    // the half-row writer's generic line.
+    // ════════════════════════════════════════════════════════════════════
+    wire                       sw_valid;
+    wire                       sw_ready;
+    wire [TAG_W-1:0]           sw_tag;
+    wire [GMEM_DATAW-1:0]      sw_data;
+    wire [DXA_SMEM_ADDR_W-1:0] sw_smem_byte_addr;
+    wire [CL_OFF_BITS-1:0]     sw_byte_offset;
+    wire [CL_OFF_BITS:0]       sw_valid_length;
+    wire                       sw_oob;
+    wire                       sw_last;
+    wire [15:0]                sw_k_row;
+    wire [15:0]                sw_n_base;
+    wire [`LOG2UP(CTXS)-1:0]   sw_ctx;
+
+    if (LANES == 1) begin : g_lane0
+        assign sw_valid          = sw_valid_i[0];
+        assign sw_ready_i[0]     = sw_ready;
+        assign sw_tag            = sw_tag_i[0];
+        assign sw_data           = sw_data_i[0];
+        assign sw_smem_byte_addr = sw_smem_byte_addr_i[0];
+        assign sw_byte_offset    = sw_byte_offset_i[0];
+        assign sw_valid_length   = sw_valid_length_i[0];
+        assign sw_oob            = sw_oob_i[0];
+        assign sw_last           = sw_last_i[0];
+        assign sw_k_row          = sw_k_row_i[0];
+        assign sw_n_base         = sw_n_base_i[0];
+        assign sw_ctx            = sw_ctx_i[0];
+    end
+
+    // two channels: the half-row writer's request, and the bus it may take
+    localparam DH = (LANES == 2);
+    // elaboration-time, ahead of the half-row writer it guards
+    if (DH && (SMEM_WORD_SIZE != 2 * CL_SIZE)) begin : g_dh_row_check
+        $error("DXA_ISSUE_WIDTH 2 needs a 128-byte LMEM row of two 64-byte lines (LMEM_NUM_BANKS x word = 2 x L1_LINE_SIZE)");
+    end
+    wire                       dh_wr_valid;
+    wire                       dh_wr_ready;
+    wire [SMEM_DATAW-1:0]      dh_wr_data;
+    wire [SMEM_WORD_SIZE-1:0]  dh_wr_byteen;
+    wire [SMEM_ADDR_WIDTH-1:0] dh_wr_addr;
+    wire [SMEM_ADDR_WIDTH-1:0] dh_wr_addr_hi;
+    wire                       dh_wr_last;
+    wire [`LOG2UP(CTXS)-1:0]   dh_wr_ctx;
+    wire                       dh_wr_dual;
+    wire                       dh_rel0_en, dh_rel1_en;
+    wire [TAG_W-1:0]           dh_rel0_tag, dh_rel1_tag;
+    wire [`LOG2UP(CTXS)-1:0]   dh_rel0_ctx, dh_rel1_ctx;
+    wire                       dh_conflict;
+
+    if (DH) begin : g_dh
+        VX_dxa_half_wr #(
+            .TAG_W      (TAG_W),
+            .CTXS       (CTXS),
+            .CL_SIZE    (CL_SIZE),
+            .ROW_SIZE   (SMEM_WORD_SIZE),
+            .ROW_ADDR_W (SMEM_ADDR_WIDTH)
+        ) half_wr (
+            .clk           (clk),
+            .reset         (reset),
+            .lane_valid    (sw_valid_i),
+            .lane_ready    (sw_ready_i),
+            .lane_tag      (sw_tag_i),
+            .lane_data     (sw_data_i),
+            .lane_addr     (sw_smem_byte_addr_i),
+            .lane_boff     (sw_byte_offset_i),
+            .lane_len      (sw_valid_length_i),
+            .lane_oob      (sw_oob_i),
+            .lane_last     (sw_last_i),
+            .lane_krow     (sw_k_row_i),
+            .lane_nbase    (sw_n_base_i),
+            .lane_ctx      (sw_ctx_i),
+            .scatter       (scatter),
+            .is_multicast  (is_multicast),
+            .ctx_meta      (ctx_meta),
+            .ctx_last      (ctx_last),
+            .ctx_last2     (ctx_last2),
+            .gen_valid     (sw_valid),
+            .gen_ready     (sw_ready),
+            .gen_tag       (sw_tag),
+            .gen_data      (sw_data),
+            .gen_addr      (sw_smem_byte_addr),
+            .gen_boff      (sw_byte_offset),
+            .gen_len       (sw_valid_length),
+            .gen_last      (sw_last),
+            .gen_krow      (sw_k_row),
+            .gen_nbase     (sw_n_base),
+            .gen_ctx       (sw_ctx),
+            .wr_valid      (dh_wr_valid),
+            .wr_ready      (dh_wr_ready),
+            .wr_data       (dh_wr_data),
+            .wr_byteen     (dh_wr_byteen),
+            .wr_addr       (dh_wr_addr),
+            .wr_addr_hi    (dh_wr_addr_hi),
+            .wr_last       (dh_wr_last),
+            .wr_ctx        (dh_wr_ctx),
+            .wr_dual       (dh_wr_dual),
+            .rel0_en       (dh_rel0_en),
+            .rel0_tag      (dh_rel0_tag),
+            .rel0_ctx      (dh_rel0_ctx),
+            .rel1_en       (dh_rel1_en),
+            .rel1_tag      (dh_rel1_tag),
+            .rel1_ctx      (dh_rel1_ctx),
+            .half_conflict (dh_conflict)
+        );
+        assign sw_oob            = 1'b0;
+    end else begin : g_no_dh
+        assign dh_wr_valid   = 1'b0;
+        assign dh_wr_data    = '0;
+        assign dh_wr_byteen  = '0;
+        assign dh_wr_addr    = '0;
+        assign dh_wr_addr_hi = '0;
+        assign dh_wr_last    = 1'b0;
+        assign dh_wr_ctx     = '0;
+        assign dh_wr_dual    = 1'b0;
+        assign dh_rel0_en    = 1'b0;
+        assign dh_rel0_tag   = '0;
+        assign dh_rel0_ctx   = '0;
+        assign dh_rel1_en    = 1'b0;
+        assign dh_rel1_tag   = '0;
+        assign dh_rel1_ctx   = '0;
+        assign dh_conflict   = 1'b0;
+        `UNUSED_VAR ({dh_rel0_en, dh_rel0_tag, dh_rel0_ctx, dh_rel1_en, dh_rel1_tag, dh_rel1_ctx})
+        `UNUSED_VAR (dh_wr_ready)
+        `UNUSED_VAR (ctx_last2)
+    end
+
+    // ════════════════════════════════════════════════════════════════════
     // Pending slot (1-deep skid from sw channel).
     // ════════════════════════════════════════════════════════════════════
     reg                       pend_valid_r;
@@ -391,9 +537,10 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign fb_word_data[c * 128 +: 128] = fb_word_data_raw[src * 128 +: 128];
         assign fb_word_byteen[c * 16 +: 16] = fb_word_byteen_raw[src * 16 +: 16];
     end
-    `RUNTIME_ASSERT(~(transfer_active && (wr_swizzle != 2'd0) && (wr_swizzle != 2'd3)),
+    // checked on a write: between writes wr_swizzle names the context last written
+    `RUNTIME_ASSERT(~(smem_req_fire && (wr_swizzle != 2'd0) && (wr_swizzle != 2'd3)),
         ("%t: *** DXA smem_wr: only the 128 B swizzle is supported", $time))
-    `RUNTIME_ASSERT(~(transfer_active && (wr_swizzle != 2'd0) && scatter),
+    `RUNTIME_ASSERT(~(smem_req_fire && (wr_swizzle != 2'd0) && scatter),
         ("%t: *** DXA smem_wr: the swizzle applies to row-major transfers only", $time))
 `else
     `UNUSED_VAR (wr_swizzle)
@@ -674,9 +821,22 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
     wire drain_complete = drain_fire && drain_will_empty;
 
-    assign release_en  = drain_complete;
-    assign release_tag = fb_tag_r;
-    assign release_ctx = fb_ctx;
+    if (DH) begin : g_rel_dh
+        // a half-row write is one beat; the pend path's beats take the bus first
+        assign release_en   = drain_complete || dh_rel0_en;
+        assign release_tag  = dh_rel0_en ? dh_rel0_tag : fb_tag_r;
+        assign release_ctx  = dh_rel0_en ? dh_rel0_ctx : fb_ctx;
+        assign release2_en  = dh_rel1_en;
+        assign release2_tag = dh_rel1_tag;
+        assign release2_ctx = dh_rel1_ctx;
+    end else begin : g_rel
+        assign release_en   = drain_complete;
+        assign release_tag  = fb_tag_r;
+        assign release_ctx  = fb_ctx;
+        assign release2_en  = 1'b0;
+        assign release2_tag = '0;
+        assign release2_ctx = '0;
+    end
 
     // ════════════════════════════════════════════════════════════════════
     // SMEM write output (with optional multicast replay)
@@ -878,7 +1038,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     assign smem_wr_valid   = mc_write_valid;
     assign smem_wr_addr    = is_multicast ? mc_word_addr : base_word_addr;
-    assign smem_req_fire   = smem_wr_valid && smem_bus_if.req_ready;
 
     wire is_last_drain = fb_last && drain_will_empty;
     assign smem_wr_last_pkt = is_last_drain && (!is_multicast || replay_is_last);
@@ -896,14 +1055,54 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
     // SMEM bus wiring
     // ════════════════════════════════════════════════════════════════════
-    assign smem_bus_if.req_valid       = smem_wr_valid;
-    assign smem_bus_if.req_data.rw     = 1'b1;
-    assign smem_bus_if.req_data.addr   = smem_wr_addr;
-    assign smem_bus_if.req_data.data   = fb_word_data;
-    assign smem_bus_if.req_data.byteen = fb_word_byteen;
-    assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_bar};
-    assign smem_bus_if.req_data.tag.uuid  = wr_uuid;   // tag DXA write with its issuing uuid
-    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(tag_core_id) << ENGINE_VALUE_W;
+    wire wr_done;
+    if (DH) begin : g_bus_dh
+        // a pend-path beat holds the bus; else the half-row writes take it.
+        // The attr carries the high bank half's row address.
+        `STATIC_ASSERT(DXA_LMEM_HI_W == SMEM_ADDR_WIDTH, ("the row-write attr holds the high half's row"))
+        wire dh_sel = ~drain_valid;
+        assign dh_wr_ready = smem_bus_if.req_ready && dh_sel;
+        wire dh_fire = dh_wr_valid && dh_wr_ready;
+        wire dh_notify = ctx_meta[dh_wr_ctx].notify && dh_wr_last;
+        assign smem_bus_if.req_valid       = dh_sel ? dh_wr_valid : smem_wr_valid;
+        assign smem_bus_if.req_data.rw     = 1'b1;
+        assign smem_bus_if.req_data.addr   = dh_sel ? dh_wr_addr : smem_wr_addr;
+        assign smem_bus_if.req_data.data   = dh_sel ? dh_wr_data : fb_word_data;
+        assign smem_bus_if.req_data.byteen = dh_sel ? dh_wr_byteen : fb_word_byteen;
+        assign smem_bus_if.req_data.attr   = dh_sel ? {dh_notify, dh_wr_addr_hi, ctx_meta[dh_wr_ctx].bar_addr}
+                                                    : {smem_wr_attr_last, smem_wr_addr, smem_wr_attr_bar};
+        assign smem_bus_if.req_data.tag.uuid  = dh_sel ? ctx_meta[dh_wr_ctx].uuid : wr_uuid;
+        assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(dh_sel ? ctx_meta[dh_wr_ctx].core_id : tag_core_id) << ENGINE_VALUE_W;
+        assign smem_req_fire = dh_sel ? dh_fire : (smem_wr_valid && smem_bus_if.req_ready);
+        assign wr_done       = dh_sel ? (dh_fire && dh_wr_last) : (smem_req_fire && smem_wr_last_pkt);
+        assign done_ctx      = dh_sel ? dh_wr_ctx : wr_ctx;
+        assign smem_req_dual = dh_fire && dh_wr_dual;
+        assign half_conflict = dh_conflict;
+    end else begin : g_bus
+        assign smem_bus_if.req_valid       = smem_wr_valid;
+        assign smem_bus_if.req_data.rw     = 1'b1;
+        assign smem_bus_if.req_data.addr   = smem_wr_addr;
+        assign smem_bus_if.req_data.data   = fb_word_data;
+        assign smem_bus_if.req_data.byteen = fb_word_byteen;
+        assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_bar};
+        assign smem_bus_if.req_data.tag.uuid  = wr_uuid;   // tag DXA write with its issuing uuid
+        assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(tag_core_id) << ENGINE_VALUE_W;
+        assign smem_req_fire = smem_wr_valid && smem_bus_if.req_ready;
+        assign wr_done       = smem_req_fire && smem_wr_last_pkt;
+        assign done_ctx      = wr_ctx;
+        assign smem_req_dual = 1'b0;
+        assign half_conflict = 1'b0;
+        `UNUSED_VAR (dh_conflict)
+        `UNUSED_VAR (dh_wr_dual)
+        `UNUSED_VAR (dh_wr_valid)
+        `UNUSED_VAR (dh_wr_data)
+        `UNUSED_VAR (dh_wr_byteen)
+        `UNUSED_VAR (dh_wr_addr)
+        `UNUSED_VAR (dh_wr_addr_hi)
+        `UNUSED_VAR (dh_wr_last)
+        `UNUSED_VAR (dh_wr_ctx)
+        assign dh_wr_ready = 1'b0;
+    end
     assign smem_bus_if.rsp_ready       = 1'b0;
 
     `UNUSED_VAR (smem_bus_if.rsp_valid)
@@ -923,8 +1122,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
 
     assign wr_done_count = wr_count_r;
-    assign transfer_done = transfer_active && smem_req_fire && smem_wr_last_pkt;
-    assign done_ctx      = wr_ctx;
+    assign transfer_done = transfer_active && wr_done;
 
     // ════════════════════════════════════════════════════════════════════
     // Transfer contexts
