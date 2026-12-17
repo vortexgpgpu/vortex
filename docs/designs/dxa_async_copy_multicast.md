@@ -72,9 +72,13 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
 - **Config** ([`VX_config.toml:40-58`](../../VX_config.toml#L40)):
   `VX_CFG_NUM_DXA_UNITS = max(1, ceil(NUM_CORES/8))`,
   `VX_CFG_DXA_QUEUE_SIZE = 16`, `VX_CFG_DXA_MAX_INFLIGHT = 8`,
+  `VX_CFG_DXA_CONTEXTS = 1` (transfers per worker, any count of at least 1;
+  off by default until CTA-aware TCU dispatch lands, §4.1),
   `VX_DCR_DXA_DESC_COUNT = 16`.
 - **Perf CSRs** `[csr_mpm_dxa]` 0xB03–0xB08 (transfers, gmem_reads,
   gmem_dedup, lmem_writes, gmem_latency, noslot_stalls),
+  where gmem_latency sums each transfer's read span with one context and
+  each transfer's lifetime, from start to completion, with several,
   `VX_DCR_MPM_CLASS_DXA = 16`
   ([`VX_types.toml:767-780`](../../VX_types.toml#L767)).
 - **Transaction barrier operands.** A copy completes on a local barrier
@@ -112,11 +116,11 @@ queue out to `NUM_DXA_UNITS` workers.
 | [`VX_dxa_dispatch.sv`](../../hw/rtl/dxa/VX_dxa_dispatch.sv) | `VX_stream_dispatch` routing req+desc to the first idle worker. |
 | [`VX_dxa_desc_table.sv`](../../hw/rtl/dxa/VX_dxa_desc_table.sv) | DCR-written descriptor RAM, single read port. |
 | [`VX_dxa_worker.sv`](../../hw/rtl/dxa/VX_dxa_worker.sv) | Structural wiring of the active pipeline + watchdog. |
-| [`VX_dxa_setup.sv`](../../hw/rtl/dxa/VX_dxa_setup.sv) | Transfer-lifecycle FSM + decoupled setup engine (overlaps setup with prior drain); 3 DSP multipliers compute rolling-cursor deltas, OOB limits, K-major params. |
+| [`VX_dxa_setup.sv`](../../hw/rtl/dxa/VX_dxa_setup.sv) | Transfer contexts (active bits, per-context metadata, §4.1) + decoupled setup engine (overlaps setup with prior drain); 3 DSP multipliers compute rolling-cursor deltas, OOB limits, K-major params. |
 | [`VX_dxa_addr_gen.sv`](../../hw/rtl/dxa/VX_dxa_addr_gen.sv) | Single rolling-cursor `gmem_cursor_r` + 4-level ripple odometer; one beat/cycle. |
-| [`VX_dxa_gmem_req.sv`](../../hw/rtl/dxa/VX_dxa_gmem_req.sv) | Issues GMEM reads; `slot_table_r[MAX_OUTSTANDING]` per-tag credit model (≤8 inflight); direct-drains responses to smem_wr. |
+| [`VX_dxa_gmem_req.sv`](../../hw/rtl/dxa/VX_dxa_gmem_req.sv) | Issues GMEM reads; `slot_table_r[MAX_OUTSTANDING]` per-tag credit model (≤8 inflight); tags each line with its context and counts each context's lines; direct-drains responses to smem_wr. |
 | [`VX_dxa_smem_wr.sv`](../../hw/rtl/dxa/VX_dxa_smem_wr.sv) | Barrel-shift drain → 1 LMEM word/beat; K-major per-element scatter; serial multicast replay; completion flag on last write. |
-| [`VX_dxa_completion.sv`](../../hw/rtl/dxa/VX_dxa_completion.sv) | Instantiated **per core** in [`VX_mem_unit.sv:183`](../../hw/rtl/core/VX_mem_unit.sv#L183) (LMEM side): snoops bank writes, reads the completion attr, pushes `bar_addr` into a depth-`NUM_WARPS` FIFO → `txbar_bus_if`. |
+| [`VX_dxa_completion.sv`](../../hw/rtl/dxa/VX_dxa_completion.sv) | Instantiated **per core** in [`VX_mem_unit.sv:183`](../../hw/rtl/core/VX_mem_unit.sv#L183) (LMEM side): snoops bank writes, reads the completion attr, pushes `bar_addr` into a FIFO deep enough for the larger of a multicast burst (`NUM_WARPS`) and one completion per context of every worker → `txbar_bus_if`. |
 | [`VX_dxa_watchdog.sv`](../../hw/rtl/dxa/VX_dxa_watchdog.sv) | `RUNTIME_ASSERT` on `STALL_TIMEOUT` cycles of no progress. |
 
 ---
@@ -136,7 +140,8 @@ queue out to `NUM_DXA_UNITS` workers.
 4. **Setup.** `VX_dxa_setup` latches metadata, decodes rank/elem/LAYOUT,
    computes the initial GMEM base, row length, rolling-cursor deltas, OOB
    limits, and (LAYOUT=1, rank ≤ 2) `dest_kmajor` + `per_lane_stride_bytes`.
-   Setup overlaps the previous transfer's drain (staged → active).
+   Setup overlaps the previous transfer's drain (staged → active); the staged
+   transfer takes a transfer context (§4.1).
 5. **Address gen.** `VX_dxa_addr_gen` emits one
    `(cl_addr, smem_byte_addr, byte_offset, valid_length, oob, last)` per
    cycle from the rolling cursor + ripple odometer.
@@ -144,8 +149,9 @@ queue out to `NUM_DXA_UNITS` workers.
    (≤ `DXA_MAX_INFLIGHT=8`) and issues the read (OOB lines synthesize
    immediate arrival, no bus traffic), direct-draining the response.
 7. **SMEM write.** `VX_dxa_smem_wr` barrel-shift-aligns and drains one
-   LMEM word/beat; the last cache line is deferred so it drains last
-   carrying the completion flag. K-major mode scatters one element/beat at
+   LMEM word/beat. The transfer's final write carries the completion flag:
+   with one context the last cache line is deferred until it is alone, with
+   several the line that empties its context carries it (§4.1). K-major mode scatters one element/beat at
    `+per_lane_stride_bytes`.
 8. **Multicast fan-out.** If `popcount(cta_mask) > 1`: a priority-encoder
    walk replays each receiver's writes at `+r·smem_stride` — **serial**,
@@ -216,6 +222,70 @@ layout `smem[i0·tile1 + i1]` that the WGMMA B-tile path consumes directly
 from LMEM (on the LMEM's DMA row-read port). K-major drains ~8×
 slower (1 element/beat) but is amortized over many WGMMA micro-ops.
 
+### 4.1 Transfer contexts
+
+With one transfer at a time, a worker issues no read of the next transfer
+until the last line of the current one is written: every transfer pays a
+memory round trip with the read slots draining. `VX_CFG_DXA_CONTEXTS` lets a
+worker run several transfers at once, without a second address generator,
+slot table or write port:
+
+![DXA transfer contexts](../assets/img/dxa_transfer_contexts.svg)
+
+The staged transfer (①) takes a context (②) under the start rule below; the
+address generator (③) issues the lines of one context at a time into the
+shared read slots (④); lines drain in arrival order (⑤) while each context
+counts its own (⑥); the write that empties a context completes it (⑦).
+
+- **Start.** The one staged transfer starts in the lowest idle context, or in
+  the one completing this cycle. It starts beside running transfers when the
+  address generator has issued every line of the newest one and the staged and
+  the running transfers are row-major unicast. Any other transfer (multicast,
+  K-major, Flat, BlockMajor) starts on an idle worker and runs alone, so the
+  replay and scatter state is not replicated.
+- **Read slots** are shared by all contexts. Each slot records its line's
+  context.
+- **Completion.** Each context counts its lines in flight and knows when all
+  are issued; the write that finishes its only remaining line completes it.
+  Lines therefore drain in arrival order and no line waits for being last; the
+  register that held the last line becomes a second line register.
+- **State per context:** core, uuid, barrier, notify and fill value
+  (`dxa_ctx_meta_t`), an active bit, an issued bit and a line count. Contexts
+  are compared by index, never decoded from address bits, so any count works.
+- **Forward progress.** A context releases only after its last write, reads of
+  older transfers always hold their slots, and a multicast or scatter transfer
+  starts once the running ones drain; no new transfer passes a staged one.
+- **Write order.** Two transfers in flight to overlapping local memory have
+  no defined order between their writes, as with PTX bulk copies: software
+  waits on a transfer's barrier before it reuses or rewrites its buffer.
+
+Contexts shorten the gap between transfers; the number of reads in flight
+stays `VX_CFG_DXA_MAX_INFLIGHT`, which bounds the throughput of long copies.
+A worker sets up one transfer at a time, so one core issuing short copies back
+to back keeps about four in flight, and four cores sharing a worker about seven
+(`dxa_overlap`, SimX, 2026-12-17); counts past 8 add area and no overlap.
+
+**Default 1.** With 1 context the worker is the single-transfer engine, cycle
+for cycle. At 2 contexts the dxa perf_gate kernels run faster on rtlsim
+(2026-12-17, MAX_INFLIGHT 8):
+
+| case | 1 context | 2 contexts |
+|---|---|---|
+| perf_gate-wg-dxa-kmajor | 71836 | 68026 (-5.3%) |
+| perf_gate-wgmma-sp-dxa | 46896 | 45068 (-3.9%) |
+| perf_gate-wgmma-dxa-mcast-nt16 | 73399 | 71197 (-3.0%) |
+| perf_gate-wgmma-dxa-mcast-nt4 | 325409 | 323430 (-0.6%) |
+| perf_gate-wgmma-dxa | 27611 | 27763 (+0.6%) |
+| perf_gate-wg-async | 25450 | 25940 (+1.9%) |
+
+Two cases get slower, and the TCU, not the DXA, sets their pace. The TCU's
+shared B buffer holds one bank row, and a WGMMA micro-op of another CTA
+evicts it. On wgmma-dxa-mcast-nt4 the RTL switches CTA between consecutive
+TCU micro-ops 51% of the time against 44% in SimX and reads 24% more B rows
+(14501 vs 11719), which also holds that case's SimX gap at 6%. Earlier DXA
+completions change which CTA reaches the TCU next. The default moves to 2
+once the TCU's micro-op scheduling keeps a CTA's micro-ops together.
+
 ---
 
 ## 5. SimX model
@@ -230,7 +300,9 @@ with K-major and serial multicast replay modeled. The SimX worker is a
 **flat two-step** engine over a pre-enumerated `work_list`
 ([`enumerate_work_list`, `dxa_core.cpp:332`](../../sim/simx/dxa/dxa_core.cpp#L332)),
 not the RTL's per-stage objects — it matches RTL behavior and the three
-SimX design rules, but not module-by-module structure (see §7).
+SimX design rules, but not module-by-module structure (see §7). Its transfer
+contexts follow §4.1, including the two-cycle handover of the address
+generator to a transfer that starts beside running ones.
 
 ---
 

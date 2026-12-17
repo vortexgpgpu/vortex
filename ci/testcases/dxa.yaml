@@ -745,6 +745,40 @@ tests:
   app: dxa_lane
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=8
   args: -l5
+# Overlapping transfers: every warp issues copies of unequal length back to back,
+# among them single-line, out-of-bounds, transposed and multicast ones, on a
+# barrier each, and reads each buffer as its barrier opens. One core keeps up to
+# four transfers in flight; four cores sharing one worker keep up to seven, with
+# 32 read slots, or more contexts than read slots (8).
+- id: model_parity-dxa_overlap-ctx1
+  check: model_parity
+  via: blackbox
+  app: dxa_overlap
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1
+- id: model_parity-dxa_overlap-ctx2
+  check: model_parity
+  via: blackbox
+  app: dxa_overlap
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=2
+- id: model_parity-dxa_overlap-ctx4
+  check: model_parity
+  via: blackbox
+  app: dxa_overlap
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=4
+- id: model_parity-dxa_overlap-ctx8
+  check: model_parity
+  via: blackbox
+  app: dxa_overlap
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_DXA_CONTEXTS=8 -DVX_CFG_DXA_MAX_INFLIGHT=32
+  shape:
+    cores: 4
+- id: model_parity-dxa_overlap-ctx16
+  check: model_parity
+  via: blackbox
+  app: dxa_overlap
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_DXA_CONTEXTS=16
+  shape:
+    cores: 4
 
 # DXA gate cases: each runs once, rtlsim against its perf baseline and SimX
 # against that same run (see core.yaml).
