@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <unistd.h>
 #include <vector>
@@ -70,11 +71,18 @@ int main(int argc, char** argv) {
   // shrink the iteration count until a block's per-iteration words fit
   const uint32_t cf_words = W * W;
   const uint32_t slot_words = 4 + SUB_WORDS(W);
-  while (num_iters > 1 && (RO_WORDS + slot_words * nw * num_iters + cf_words + num_iters + 2) * sizeof(uint32_t) > lmem_size) {
-    num_iters /= 2;
+  uint32_t slots, resv_base, mix_base, mix_plane, words;
+  for (;; num_iters /= 2) {
+    slots = static_cast<uint32_t>(nw) * num_iters;
+    resv_base = (RO_WORDS + slot_words * slots + cf_words + num_iters + 2 + 1) & ~1u;
+    mix_base = resv_base + RESV_WORDS;
+    // a bank row is at most 2 * W words, so the planes' words share banks
+    mix_plane = (2 * slots + 2 * W - 1) / (2 * W) * (2 * W);
+    words = mix_base + 2 * mix_plane;
+    if (num_iters == 1 || words * sizeof(uint32_t) <= lmem_size) {
+      break;
+    }
   }
-  const uint32_t slots = static_cast<uint32_t>(nw) * num_iters;
-  const uint32_t words = RO_WORDS + slot_words * slots + cf_words + num_iters + 2;
   std::cout << "lmem_access: iters=" << num_iters << " block=" << block << " grid=" << grid
        << " words=" << words << std::endl;
   if (words * sizeof(uint32_t) > lmem_size) {
@@ -109,6 +117,9 @@ int main(int argc, char** argv) {
   kernel_arg.xwarp_base = kernel_arg.same_base + slots;
   kernel_arg.count_word = kernel_arg.xwarp_base + num_iters;
   kernel_arg.lrsc_word  = kernel_arg.count_word + 1;
+  kernel_arg.resv_base  = resv_base;
+  kernel_arg.mix_base   = mix_base;
+  kernel_arg.mix_plane  = mix_plane;
   kernel_arg.lrsc       = skip_lrsc ? 0 : 1;
   CHECK(vx_buffer_address(err_buf,  &kernel_arg.err_addr));
   CHECK(vx_buffer_address(dump_buf, &kernel_arg.dump_addr));
@@ -142,10 +153,30 @@ int main(int argc, char** argv) {
     }
     errors += h_err[t];
   }
+  // the scattered stores of a slot land in lane order, then its atomic adds
+  std::vector<uint32_t> h_mix(2 * mix_plane);
+  for (uint32_t i = 0; i < 2 * mix_plane; ++i) {
+    h_mix[i] = ro_word(mix_base + i);
+  }
+  for (uint32_t slot = 0; slot < slots; ++slot) {
+    uint32_t k = slot % num_iters;
+    for (uint32_t lane = 0; lane < W; ++lane) {
+      if (mix_active(lane, k)) {
+        uint32_t offset = mix_offset(lane, k);
+        uint32_t data = mix_data(slot, lane);
+        auto word = reinterpret_cast<uint8_t*>(&h_mix[mix_index(slot, offset / 4, mix_plane)]);
+        std::memcpy(word + (offset & 3), &data, mix_size(k));
+      }
+    }
+    for (uint32_t lane = 0; VX_CFG_EXT_A_ENABLED && lane < W; ++lane) {
+      h_mix[mix_index(slot, lane & 3, mix_plane)] += 1;
+    }
+  }
   // every RAW and WAR word was stored by its lane, every sub-word store word
   // holds its lanes' bytes, every same-word store word the highest lane's
   // store, every cross-warp word its warp's store, and the counters every
-  // thread's increments; the read-only words kept their value
+  // thread's increments, the words of a broken reservation the stores that broke
+  // it; the read-only words kept their value
   for (uint32_t b = 0; b < grid; ++b) {
     for (uint32_t i = 0; i < words; ++i) {
       uint32_t expected = ro_word(i);
@@ -167,6 +198,10 @@ int main(int argc, char** argv) {
         expected += block * num_iters;
       } else if (i == kernel_arg.lrsc_word && VX_CFG_EXT_A_ENABLED && kernel_arg.lrsc) {
         expected += block;
+      } else if (i >= kernel_arg.resv_base && i < kernel_arg.mix_base && VX_CFG_EXT_A_ENABLED && W >= 4) {
+        expected = resv_word(i - kernel_arg.resv_base);
+      } else if (i >= kernel_arg.mix_base) {
+        expected = h_mix[i - kernel_arg.mix_base];
       }
       uint32_t actual = h_dump[b * words + i];
       if (actual != expected) {
