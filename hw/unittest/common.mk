@@ -12,6 +12,14 @@ LDFLAGS +=
 RTL_PKGS +=
 RTL_INCLUDE +=
 
+# VX_trace_pkg refers to VX_tcu_pkg when the TCU is enabled, so a test that
+# lists the former needs the latter compiled ahead of it.
+ifneq (,$(filter -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TCU_ENABLE=1 -DVX_CFG_EXT_TCU_ENABLED=1, $(CONFIGS)))
+ifeq (,$(filter %/VX_tcu_pkg.sv, $(RTL_PKGS)))
+	RTL_PKGS := $(subst $(RTL_DIR)/VX_trace_pkg.sv,$(RTL_DIR)/tcu/VX_tcu_pkg.sv $(RTL_DIR)/VX_trace_pkg.sv,$(RTL_PKGS))
+endif
+endif
+
 DBG_FLAGS += -DVX_DBG_DEBUG_LEVEL=$(DEBUG) $(DBG_TRACE_FLAGS)
 
 VL_FLAGS += --exe
