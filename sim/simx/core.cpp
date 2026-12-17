@@ -437,7 +437,7 @@ public:
       dispatchers_.at((int)FUType::LSU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_LSU_BLOCKS, VX_CFG_NUM_LSU_LANES, 1);
       dispatchers_.at((int)FUType::SFU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_SFU_BLOCKS, VX_CFG_NUM_SFU_LANES, 1);
     #ifdef VX_CFG_EXT_TCU_ENABLE
-      dispatchers_.at((int)FUType::TCU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_TCU_BLOCKS, VX_CFG_NUM_TCU_LANES, 1);
+      dispatchers_.at((int)FUType::TCU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_TCU_QUEUE_SIZE, VX_CFG_NUM_TCU_BLOCKS, VX_CFG_NUM_TCU_LANES, 1);
     #endif
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
         release_ports_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, VX_CFG_ISSUE_WIDTH));
@@ -1211,7 +1211,8 @@ public:
   }
 
   // The ALU and the FPU may hold more credits than queue entries, to cover the
-  // operand read; every other unit holds one per entry.
+  // operand read; every other unit holds one per entry. The TCU queue has its
+  // own depth (DISPATCH_TCU_QUEUE_SIZE).
   static uint32_t dispatch_credits(FUType fu) {
     static_assert(VX_CFG_DISPATCH_ALU_CREDITS >= VX_CFG_DISPATCH_QUEUE_SIZE,
                   "ALU dispatch credits must cover the queue depth");
@@ -1224,6 +1225,10 @@ public:
       return VX_CFG_DISPATCH_ALU_CREDITS;
     case FUType::FPU:
       return VX_CFG_DISPATCH_FPU_CREDITS;
+#ifdef VX_CFG_EXT_TCU_ENABLE
+    case FUType::TCU:
+      return VX_CFG_DISPATCH_TCU_QUEUE_SIZE;
+#endif
     default:
       return VX_CFG_DISPATCH_QUEUE_SIZE;
     }

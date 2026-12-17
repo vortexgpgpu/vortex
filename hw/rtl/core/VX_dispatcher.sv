@@ -86,7 +86,7 @@ module VX_dispatcher import VX_gpu_pkg::*; #(
                             : 1;
         VX_elastic_buffer #(
             .DATAW   (OUT_DATAW),
-            .SIZE    (DISPATCH_QSIZE),
+            .SIZE    (((`VX_CFG_EXT_TCU_ENABLED != 0) && (i == EX_TCU)) ? DISPATCH_TCU_QSTORE : DISPATCH_QSIZE),
             .OUT_REG (LANE_BUF ? 0 : 1)
         ) buffer (
             .clk        (clk),

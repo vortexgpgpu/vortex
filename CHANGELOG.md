@@ -132,6 +132,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Symmetric 2:4 sparse WMMA (4 and 16 threads) issues both halves of an accumulator half a macro apart and keeps C out of the
+  A and B banks; the TCU dispatch queue has its own depth (`VX_CFG_DISPATCH_TCU_QUEUE_SIZE`, default unchanged).** *Why:* with a
+  6-entry TCU queue the sparse WMMA takes 1.21-1.42x fewer cycles (`gemm_baselines` sparse-2to4, SimX; rtlsim checked).
 - **The Kria display engine is optional (`VX_CFG_DISPLAY_ENABLE`, off by default).** A Kria image without it is compute-only:
   no scanout port, video link or display interrupt, and an overlay that leaves the DisplayPort alone. The `kv260` card now
   declares a video output (`[display] output`) instead of forcing the engine on; graphics images add `-DVX_CFG_DISPLAY_ENABLE`.

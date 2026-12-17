@@ -874,6 +874,11 @@ package VX_gpu_pkg;
     // the ALU's and the FPU's dispatch credits, which may exceed their queue depth
     localparam DISPATCH_ALU_CREDITS = `VX_CFG_DISPATCH_ALU_CREDITS;
     localparam DISPATCH_FPU_CREDITS = `VX_CFG_DISPATCH_FPU_CREDITS;
+    // the TCU's dispatch credits, one per queue entry; the queue's storage is
+    // the next power of two (the FIFO's depth), which the credits never fill
+    // beyond DISPATCH_TCU_QSIZE entries
+    localparam DISPATCH_TCU_QSIZE = `VX_CFG_DISPATCH_TCU_QUEUE_SIZE;
+    localparam DISPATCH_TCU_QSTORE = 1 << `CLOG2(DISPATCH_TCU_QSIZE);
     `PACKAGE_ASSERT(DISPATCH_ALU_CREDITS >= DISPATCH_QSIZE)
     `PACKAGE_ASSERT(!`VX_CFG_EXT_F_ENABLED || (DISPATCH_FPU_CREDITS >= DISPATCH_QSIZE))
 

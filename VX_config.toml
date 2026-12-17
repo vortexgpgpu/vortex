@@ -168,6 +168,10 @@ VX_CFG_FETCH_WIDTH = "expr: $VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH"
 VX_CFG_DISPATCH_ALU_CREDITS = "expr: max($VX_CFG_DISPATCH_QUEUE_SIZE, min(8, ($VX_CFG_NUM_WARPS // $VX_CFG_ISSUE_WIDTH) & -8))"
 # Dispatch credits of the FPU per issue slice (with the F extension), as VX_CFG_DISPATCH_ALU_CREDITS for the ALU.
 VX_CFG_DISPATCH_FPU_CREDITS = "expr: max($VX_CFG_DISPATCH_QUEUE_SIZE, min(8, ($VX_CFG_NUM_WARPS // $VX_CFG_ISSUE_WIDTH) & -8))"
+# Dispatch queue depth of the tensor core unit per issue slice, and its dispatch credits (one per entry); defaults to
+# DISPATCH_QUEUE_SIZE. A deeper TCU queue lets a warp keep more MMA micro-ops in flight without deepening the other units' queues.
+# The RTL rounds the queue's storage up to a power of two; the credits keep at most this many ops in it.
+VX_CFG_DISPATCH_TCU_QUEUE_SIZE = "expr: $VX_CFG_DISPATCH_QUEUE_SIZE"
 # Lanes of an issue slice's datapath; a warp issues in NUM_THREADS / SIMD_WIDTH SIMD slices.
 VX_CFG_SIMD_WIDTH = "expr: $VX_CFG_NUM_THREADS"
 # Operand collectors per issue slice (ISSUE_WIDTH x NUM_OPCS in the core). The

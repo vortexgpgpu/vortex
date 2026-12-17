@@ -48,11 +48,13 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // The ALU and the FPU may hold more credits than queue slots
     // (DISPATCH_ALU_CREDITS, DISPATCH_FPU_CREDITS) to cover the operand read:
     // their op then also waits at the collector's output until its queue frees
-    // an entry.
+    // an entry. The TCU queue has its own depth (DISPATCH_TCU_QSIZE), one
+    // credit per entry.
     for (genvar e = 0; e < NUM_EX_UNITS; ++e) begin : g_fu_goingfull
         VX_pending_size #(
             .SIZE ((e == EX_ALU) ? DISPATCH_ALU_CREDITS :
-                   ((`VX_CFG_EXT_F_ENABLED && (e == EX_FPU)) ? DISPATCH_FPU_CREDITS : DISPATCH_QSIZE))
+                   ((`VX_CFG_EXT_F_ENABLED && (e == EX_FPU)) ? DISPATCH_FPU_CREDITS :
+                   ((`VX_CFG_EXT_TCU_ENABLED && (e == EX_TCU)) ? DISPATCH_TCU_QSIZE : DISPATCH_QSIZE)))
         ) fu_pending (
             .clk        (clk),
             .reset      (reset),

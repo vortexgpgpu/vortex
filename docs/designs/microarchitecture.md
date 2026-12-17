@@ -68,7 +68,9 @@ Vortex has a 6-stage pipeline:
     - The scoreboard issues to a unit only while it holds a credit; the unit
       returns it when it takes the op from its dispatch queue
       (`VX_CFG_DISPATCH_QUEUE_SIZE` entries). The LSU, SFU and TCU hold one
-      credit per entry.
+      credit per entry. The TCU queue has its own depth,
+      `VX_CFG_DISPATCH_TCU_QUEUE_SIZE` (default: the common depth); the RTL
+      rounds its storage up to a power of two.
     - The ALU and the FPU hold `VX_CFG_DISPATCH_ALU_CREDITS` and
       `VX_CFG_DISPATCH_FPU_CREDITS`: 8 with 8 or more warps per issue slice,
       else the queue depth. The credits past the queue cover the operand read
