@@ -31,7 +31,9 @@
     "VX_CFG_FCVT_PE_RATIO": 4,
     "VX_CFG_FMA64_PE_RATIO": 2,
     "VX_CFG_DCACHE_NUM_BANKS": 4,
-    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true,
+    "VX_CFG_L1_LINE_SIZE": 128,
+    "VX_CFG_L1_SECTOR_SIZE": 32
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -42,7 +44,9 @@
     "VX_CFG_L2_NUM_BANKS": 32,
     "VX_CFG_CP_LLC_CLIENT": 1,
     "VX_CFG_L2_LINK_LATENCY": 65,
-    "VX_CFG_L2_MSHR_SIZE": 64
+    "VX_CFG_L2_MSHR_SIZE": 64,
+    "VX_CFG_L2_LINE_SIZE": 128,
+    "VX_CFG_L2_SECTOR_SIZE": 64
   },
   "platform": {
     "VX_CFG_PLATFORM_MEMORY_NUM_BANKS": 32,
@@ -85,6 +89,8 @@
     "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies: Jia et al., Dissecting the NVIDIA Volta GPU Architecture via Microbenchmarking (arXiv 1804.06826), Figure 3.2: L1 hit 28, L2 hit 193, L2 miss with a TLB hit 375 cycles",
     "L2_LINK_LATENCY": "65 core cycles each way between an SM and the L2, the SM-to-L2 network, which the L2 bank pipeline (L2_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 193-cycle L2 hit latency in 'reference'",
     "PLATFORM_MEMORY_LATENCY": "88 core cycles of PHY/NoC latency beyond the L2 link, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the 375-cycle global memory latency in 'reference'",
-    "L2_MSHR_SIZE": "64 per bank: Little's law on the L2-miss round trip ci/profile_check.py measures (DRAM 375 - L2 hit 193 = 182 cycles) x 588 B/cycle (900 GB/s / 1530 MHz) / (32 banks x 64 B) = 52.3, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the link latency now mostly replaces"
+    "L2_MSHR_SIZE": "64 per bank: Little's law on the L2-miss round trip ci/profile_check.py measures (DRAM 375 - L2 hit 193 = 182 cycles) x 588 B/cycle (900 GB/s / 1530 MHz) / (32 banks x 64 B) = 52.3, rounded up to a power of two. The derived default counts only PLATFORM_MEMORY_LATENCY, which the link latency now mostly replaces",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE": "L1_LINE_SIZE 128, L1_SECTOR_SIZE 32: 128 B L1 lines of four 32 B sectors, filled a sector at a time (Nsight Compute Kernel Profiling Guide (sector: 'aligned 32 byte-chunk of memory in a cache line'; 'an L1 or L2 cache line is four sectors, i.e. 128 bytes'); GPGPU-Sim/Accel-Sim tested-cfgs SM7_QV100: -gpgpu_cache:dl1 S:4:128:64 and dl2 S:32:128:24 (S = sectored, 32 B sectors; N = unsectored)). The icache takes the same line and sector",
+    "L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Cache geometry, as Vortex models it: a cache bank serves one word per clock and a word never spans two sectors (L1 sector <= L2 word <= L2 sector <= the 64 B memory block). L2_WORD_SIZE 64: the bytes an L2 bank (slice) returns per clock, 64 B/clk on A100 (NVIDIA, Hot Chips 32, 2020: 80 slices x 64 B/clk = 5120 B/clk; A100 whitepaper: 5120 B/clk L2 read bandwidth); per-slice width unpublished, A100's assumed; 32 banks x 64 B = 2048 B/clk, the V100's L2 read bandwidth (A100 whitepaper, Table 3). An L1 sector request rides one 64 B beat with byte enables on its slot. L2_LINE_SIZE 128, L2_SECTOR_SIZE 64: the part's L2 line is 128 B; its 32 B sector is unreachable here because the 64 B L2 word may not span two sectors, so the sector is the word, 64 B (Jia et al., arXiv 1804.06826 Table 3.1 and arXiv 1903.07486, measure a 64 B L2 fill granule on Volta and Turing)"
   }
 }

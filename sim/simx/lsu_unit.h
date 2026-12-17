@@ -53,40 +53,6 @@ private:
   PoolAllocator<Instr, 64>& pool_;
 };
 
-// Fence controller
-class FenceController {
-public:
-  bool locked() const { return locked_; }
-
-  void engage(instr_trace_t* trace) {
-    trace_ = trace;
-    locked_ = true;
-  }
-
-  // Try to release the lock. Returns true on success (lock cleared,
-  // trace forwarded). Conditions: pending-requests table empty AND
-  // output channel can accept the trace.
-  bool try_release(SimPortIn<instr_trace_t*>& out, bool pending_empty) {
-    if (!locked_) return false;
-    if (!pending_empty) return false;
-    // the token's answer retires as a load's response does: the response
-    // buffer, then the result arbiter's register
-    if (out.full()) return false;
-    out.push(trace_, 2);
-    locked_ = false;
-    trace_ = nullptr;
-    return true;
-  }
-
-  instr_trace_t* trace() const { return trace_; }
-
-  void reset() { trace_ = nullptr; locked_ = false; }
-
-private:
-  instr_trace_t* trace_ = nullptr;
-  bool locked_ = false;
-};
-
 class LsuUnit : public FuncUnit<LsuUnit, VX_CFG_NUM_LSU_BLOCKS> {
 public:
 	LsuUnit(const SimContext& ctx, const char* name, Core*);
@@ -138,7 +104,7 @@ private:
 	// Per-cycle handlers.
 	void process_response_step(uint32_t b);
 	void process_request_step(uint32_t b);
-	void send_fence_token(uint32_t b);
+  void send_fence_token(uint32_t b, instr_trace_t *trace);
 
   // Whether the switch output buffers the lanes of a request address can
   // take it this cycle, and the request's split into them.
@@ -146,8 +112,8 @@ private:
   void send_req(uint32_t b, const LsuReq &req);
 
   // Drain Inputs[b] into req_queue.
-	void ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held);
-  void ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held);
+  void ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held, bool fence_held);
+  void ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held, bool fence_held);
 #ifdef LSU_WIDE_ENABLE
   static bool wide_input_hold(const instr_trace_t *trace, uint32_t *passes, uint32_t *empty);
 #endif
@@ -207,8 +173,9 @@ private:
 		uint32_t    client_tag = 0;
 		// Register-pair atomic beat: one thread's 64-bit operation.
 		pair_state_t* pair     = nullptr;
-		// A fence's flush token: its response only releases the fence.
-		bool        is_flush   = false;
+    // A fence's flush token: its response retires the fence and opens the
+    // block's input.
+    bool is_flush = false;
 #ifdef LSU_WIDE_ENABLE
     // A wide load's pass: the packet id and the phase its result carries
     // to the lane gather.
@@ -258,9 +225,9 @@ private:
     };
     HashTable<rsp_track_t> rsp_tracks{VX_CFG_LSU_PENDING_SIZE};
     uint32_t open_track = kNoTrack;
-    FenceController fence;
-    // the engaged fence's flush token is still to be sent
-    bool fence_token = false;
+    // A fence entered req_queue and is not yet answered: the block takes no
+    // other request until its response.
+    bool fence_lock = false;
     std::vector<mem_addr_size_t> addr_list;
     uint32_t remain_addrs = 0;
     // Misaligned atomics (check_amo): the atomic last checked, whether a
@@ -346,8 +313,7 @@ private:
       this->head_staged = false;
       this->agu_stage[0].clear();
       this->agu_stage[1].clear();
-      this->fence.reset();
-      this->fence_token = false;
+      this->fence_lock = false;
       this->addr_list.clear();
       this->remain_addrs = 0;
       this->amo_checked = nullptr;
@@ -376,7 +342,7 @@ private:
 
   // The result path's two input buffers, two entries each, ahead of the
   // result arbiter, whose own two-entry buffer is Outputs: responses, and the
-  // instructions that commit without one (stores, skipped requests, fences).
+  // instructions that commit without one (stores, skipped requests).
   // Each registers its ready.
   SimPortInArray<instr_trace_t *> rsp_bufs_;
   SimPortInArray<instr_trace_t *> no_rsp_bufs_;

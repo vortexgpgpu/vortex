@@ -61,7 +61,7 @@ public:
                                                                                      !VX_CFG_ICACHE_ENABLED,
                                                                                      VX_CFG_ICACHE_SIZE,                                    // size
                                                                                      log2ceil(VX_CFG_L1_LINE_SIZE),                         // L
-                                                                                     log2ceil(VX_CFG_L1_LINE_SIZE),                         // S (no sectoring)
+                                                                                     log2ceil(VX_CFG_L1_SECTOR_SIZE),                       // S
                                                                                      log2ceil(ICACHE_L1_WORD_SIZE),                         // W
                                                                                      VX_CFG_ICACHE_NUM_WAYS,                                // ways
                                                                                      log2ceil(VX_CFG_ICACHE_NUM_BANKS),                     // B
@@ -130,7 +130,7 @@ public:
     tex_core_ = TexCore::Create(sname, simobject_);
 
     snprintf(sname, 100, "%s-tcache", name.c_str());
-    constexpr uint32_t kTcacheLineSize = VX_CFG_MEM_BLOCK_SIZE; // = TCACHE_LINE_SIZE = VX_CFG_L1_LINE_SIZE
+    constexpr uint32_t kTcacheLineSize = VX_CFG_L2_WORD_SIZE;
     constexpr uint32_t kTcacheWordSize = 4;              // = TCACHE_WORD_SIZE
     constexpr uint32_t kTcacheNumReqs  = VX_CFG_TCACHE_NUM_BANKS;
     constexpr uint32_t kTcacheMemPorts = 1;              // = TCACHE_MEM_PORTS
@@ -170,7 +170,10 @@ public:
     rtu_core_ = RtuCore::Create(sname, simobject_);
 
     snprintf(sname, 100, "%s-rtcache", name.c_str());
-    constexpr uint32_t kRtcacheLineSize = VX_CFG_MEM_BLOCK_SIZE;
+    // The RTU fetches a whole memory block per request, so its cache word is
+    // its line, and both are the L2 word.
+    static_assert(VX_CFG_L2_WORD_SIZE == VX_CFG_MEM_BLOCK_SIZE, "the RTU needs an L2 word of one memory block");
+    constexpr uint32_t kRtcacheLineSize = VX_CFG_L2_WORD_SIZE;
     constexpr uint32_t kRtcacheWordSize = 4;
     // num_inputs = NUM_RTU_BLOCKS so each RtuCore memory port gets its own
     // cache input lane; the cache's internal crossbar funnels them onto
@@ -404,10 +407,12 @@ public:
     }
 
     // A core's dcache port reaches the dcache across the link to it,
-    // VX_CFG_L1_LINK_LATENCY cycles each way.
+    // VX_CFG_L1_LINK_LATENCY cycles each way. With path_idle, each direction
+    // reports its empty level there, registered, for the core's barrier.
     auto bind_l1_link = [&](uint32_t core, uint32_t port,
-                            SimPortOut<MemReq>& req_src, SimPortIn<MemReq>& req_dst,
-                            SimPortOut<MemRsp>& rsp_src, SimPortIn<MemRsp>& rsp_dst) {
+                            SimPortOut<MemReq> &req_src, SimPortIn<MemReq> &req_dst,
+                            SimPortOut<MemRsp> &rsp_src, SimPortIn<MemRsp> &rsp_dst,
+                            SimPortInArray<bool> *path_idle) {
       if constexpr (VX_CFG_L1_LINK_LATENCY != 0) {
         snprintf(sname, 100, "%s-l1link%d-req%d", name.c_str(), core, port);
         auto req_link = DelayBuffer<MemReq>::Create(sname, VX_CFG_L1_LINK_LATENCY);
@@ -417,8 +422,12 @@ public:
         req_link->Out.bind(&req_dst);
         rsp_src.bind(&rsp_link->In);
         rsp_link->Out.bind(&rsp_dst);
+        if (path_idle != nullptr) {
+          req_link->EmptyOut.bind(&path_idle->at(1 + 2 * port), 1);
+          rsp_link->EmptyOut.bind(&path_idle->at(2 + 2 * port), 1);
+        }
       } else {
-        __unused(core, port);
+        __unused(core, port, path_idle);
         req_src.bind(&req_dst);
         rsp_src.bind(&rsp_dst);
       }
@@ -440,6 +449,10 @@ public:
         icaches_->core_rsp_out.at(i).at(j)->bind(rsp_in);
       }
 
+      SimPortInArray<bool> *path_idle = nullptr;
+#ifdef VX_CFG_VM_ENABLE
+      path_idle = &cores_.at(i)->sfu_unit()->dcache_path_idle_in;
+#endif
       for (uint32_t j = 0; j < VX_CFG_DCACHE_NUM_REQS; ++j) {
         SimPortOut<MemReq> *req_out = cores_.at(i)->dcache_req_out.at(j);
         SimPortIn<MemRsp> *rsp_in = cores_.at(i)->dcache_rsp_in.at(j);
@@ -451,13 +464,14 @@ public:
         rsp_in = &dcache_mmu_->RspIn.at(p);
 #endif
         bind_l1_link(i, j, *req_out, *dcaches_->core_req_in.at(i).at(j),
-                     *dcaches_->core_rsp_out.at(i).at(j), *rsp_in);
+                     *dcaches_->core_rsp_out.at(i).at(j), *rsp_in, path_idle);
       }
 
 #ifdef VX_CFG_VM_ENABLE
-      // A core's barrier waits for its own dMMU lanes only. The SFU, created
-      // after the dMMU, sees the level in the cycle the dMMU drives it.
-      dcache_mmu_->ClientIdleOut.at(i).bind(&cores_.at(i)->sfu_unit()->dmmu_idle_in, 0);
+      // A core's barrier waits for its own dMMU lanes and links only, on
+      // registered levels: idle only after a cycle in which the path held none
+      // of the core's requests and took none, so a drain shows a cycle late.
+      dcache_mmu_->ClientIdleOut.at(i).bind(&path_idle->at(DCACHE_PATH_DMMU_LEVEL), 1);
 #endif
     }
 

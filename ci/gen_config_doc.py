@@ -32,7 +32,7 @@ KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 MACRO = re.compile(r"^VX_(CFG|DBG)_")
 DERIVED = "Derived:"
 # Tables that declare names or dependencies rather than set knobs.
-DECL_TABLES = ("enum", "param", "builtin", "extern", "require", "no_mirror")
+DECL_TABLES = ("enum", "param", "builtin", "extern", "require", "check", "no_mirror")
 
 
 def split_value(rest):

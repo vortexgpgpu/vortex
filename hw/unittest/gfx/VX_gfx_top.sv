@@ -69,7 +69,7 @@ module VX_gfx_top import VX_gpu_pkg::*
     parameter NC            = `VX_CFG_SOCKET_SIZE,
     parameter SFU_LANES     = `VX_CFG_NUM_SFU_LANES,
     parameter L2_MEM_ADDR_W = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(L2_SECTOR_SIZE),
-    parameter EXT_ADDR_W    = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(`VX_CFG_L1_LINE_SIZE)
+    parameter EXT_ADDR_W    = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(`VX_CFG_L2_WORD_SIZE)
 `ifdef VX_CFG_VM_ENABLE
   , parameter UTLB_ID_W     = `UP(L1_TLB_ID_WIDTH),
     parameter UTLB_REQ_W    = UTLB_ID_W + $bits(tlb_access_e) + 1 + TLB_VPN_WIDTH,
@@ -169,20 +169,20 @@ module VX_gfx_top import VX_gpu_pkg::*
     input  wire [SOCKET_MEM_TAG_WIDTH-1:0]      ic_mem_req_tag,
     output wire                                 ic_mem_req_ready,
     output wire                                 ic_mem_rsp_valid,
-    output wire [`VX_CFG_L1_LINE_SIZE*8-1:0]    ic_mem_rsp_data,
+    output wire [`VX_CFG_L2_WORD_SIZE*8-1:0]    ic_mem_rsp_data,
     output wire [SOCKET_MEM_TAG_WIDTH-1:0]      ic_mem_rsp_tag,
     input  wire                                 ic_mem_rsp_ready,
 
     input  wire [L1_MEM_PORTS-1:0]                          dc_mem_req_valid,
     input  wire [L1_MEM_PORTS-1:0]                          dc_mem_req_rw,
-    input  wire [L1_MEM_PORTS-1:0][`VX_CFG_L1_LINE_SIZE-1:0] dc_mem_req_byteen,
+    input  wire [L1_MEM_PORTS-1:0][`VX_CFG_L2_WORD_SIZE-1:0] dc_mem_req_byteen,
     input  wire [L1_MEM_PORTS-1:0][EXT_ADDR_W-1:0]          dc_mem_req_addr,
     input  wire [L1_MEM_PORTS-1:0][MEM_ATTR_WIDTH-1:0]      dc_mem_req_attr,
-    input  wire [L1_MEM_PORTS-1:0][`VX_CFG_L1_LINE_SIZE*8-1:0] dc_mem_req_data,
+    input  wire [L1_MEM_PORTS-1:0][`VX_CFG_L2_WORD_SIZE*8-1:0] dc_mem_req_data,
     input  wire [L1_MEM_PORTS-1:0][SOCKET_MEM_TAG_WIDTH-1:0] dc_mem_req_tag,
     output wire [L1_MEM_PORTS-1:0]                          dc_mem_req_ready,
     output wire [L1_MEM_PORTS-1:0]                          dc_mem_rsp_valid,
-    output wire [L1_MEM_PORTS-1:0][`VX_CFG_L1_LINE_SIZE*8-1:0] dc_mem_rsp_data,
+    output wire [L1_MEM_PORTS-1:0][`VX_CFG_L2_WORD_SIZE*8-1:0] dc_mem_rsp_data,
     output wire [L1_MEM_PORTS-1:0][SOCKET_MEM_TAG_WIDTH-1:0] dc_mem_rsp_tag,
     input  wire [L1_MEM_PORTS-1:0]                          dc_mem_rsp_ready,
 
@@ -191,7 +191,7 @@ module VX_gfx_top import VX_gpu_pkg::*
     input  wire [SOCKET_MEM_TAG_WIDTH-1:0]      dxa_mem_req_tag,
     output wire                                 dxa_mem_req_ready,
     output wire                                 dxa_mem_rsp_valid,
-    output wire [`VX_CFG_L1_LINE_SIZE*8-1:0]    dxa_mem_rsp_data,
+    output wire [`VX_CFG_L2_WORD_SIZE*8-1:0]    dxa_mem_rsp_data,
     output wire [SOCKET_MEM_TAG_WIDTH-1:0]      dxa_mem_rsp_tag,
     input  wire                                 dxa_mem_rsp_ready,
 
@@ -239,14 +239,14 @@ module VX_gfx_top import VX_gpu_pkg::*
     // -----------------------------------------------------------------------
     input  wire                                 cp_mem_req_valid,
     input  wire                                 cp_mem_req_rw,
-    input  wire [`VX_CFG_L1_LINE_SIZE-1:0]      cp_mem_req_byteen,
+    input  wire [`VX_CFG_L2_WORD_SIZE-1:0]      cp_mem_req_byteen,
     input  wire [EXT_ADDR_W-1:0]                cp_mem_req_addr,
-    input  wire [`VX_CFG_L1_LINE_SIZE*8-1:0]    cp_mem_req_data,
+    input  wire [`VX_CFG_L2_WORD_SIZE*8-1:0]    cp_mem_req_data,
     input  wire [`UP(MEM_ATTR_WIDTH)-1:0]       cp_mem_req_attr,
     input  wire [L2_TAG_WIDTH-1:0]              cp_mem_req_tag,
     output wire                                 cp_mem_req_ready,
     output wire                                 cp_mem_rsp_valid,
-    output wire [`VX_CFG_L1_LINE_SIZE*8-1:0]    cp_mem_rsp_data,
+    output wire [`VX_CFG_L2_WORD_SIZE*8-1:0]    cp_mem_rsp_data,
     output wire [L2_TAG_WIDTH-1:0]              cp_mem_rsp_tag,
     input  wire                                 cp_mem_rsp_ready,
 
@@ -599,12 +599,12 @@ module VX_gfx_top import VX_gpu_pkg::*
     ///////////////////////////////////////////////////////////////////////////
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
     ) unit_mem_bus_if[UMMU_NUM_REQS]();
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
     ) unit_phys_bus_if[UMMU_NUM_REQS]();
 
@@ -670,7 +670,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .FLUSH_ORDER  (0),  // the tcache and rtcache forward no flush, the DXA sends none
         .RSP_OUT_BUF  (2),
         .ALWAYS_JOIN  (1),
-        .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE    (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH    (SOCKET_MEM_TAG_WIDTH)
     ) ummu (
         .clk         (clk),
@@ -694,19 +694,19 @@ module VX_gfx_top import VX_gpu_pkg::*
     ///////////////////////////////////////////////////////////////////////////
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
     ) socket_mem_bus_if [L1_MEM_PORTS] ();
 
     for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_mem_bus_if
         if (i == 0) begin : g_i0
             VX_mem_bus_if #(
-                .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
             ) socket_arb_in_if[SOCKET_MEM_ARB_REQS]();
 
             VX_mem_bus_if #(
-                .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
             ) socket_arb_out_if[1]();
 
@@ -801,7 +801,7 @@ module VX_gfx_top import VX_gpu_pkg::*
             VX_mem_bus_arb #(
                 .NUM_INPUTS (SOCKET_MEM_ARB_REQS),
                 .NUM_OUTPUTS(1),
-                .DATA_SIZE  (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE  (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH  (SOCKET_MEM_TAG_WIDTH),
                 .TAG_SEL_IDX(0),
                 .ARBITER    ("P"), // icache first, DXA last
@@ -821,7 +821,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         end else begin : g_i
             // Extra dcache banks pass straight through, as VX_socket does.
             VX_mem_bus_if #(
-                .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
             ) dc_bank_bus_if();
 
@@ -850,7 +850,7 @@ module VX_gfx_top import VX_gpu_pkg::*
     ///////////////////////////////////////////////////////////////////////////
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) l2_core_if [L2_CACHE_REQS] ();
 
@@ -909,14 +909,14 @@ module VX_gfx_top import VX_gpu_pkg::*
     assign raster_launch_ready = raster_launch_if[0].ready;
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) rcache_l2_bus_if();
 `ifdef VX_CFG_EXT_GEOM_ENABLE
     // the geometry front end's line port (loads, and record writes the L2
     // acknowledges), as VX_cluster wires it
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) geom_l2_bus_if();
 `endif
@@ -924,12 +924,12 @@ module VX_gfx_top import VX_gpu_pkg::*
 
 `ifdef VX_CFG_EXT_OM_ENABLE
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) gfx_l2_out_bus_if [L2_SOCKET_REQS]();
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) ocache_l2_bus_if();
 `endif
@@ -988,12 +988,12 @@ module VX_gfx_top import VX_gpu_pkg::*
 `ifdef CLUSTER_UNIT_MMU_ENABLE
     // Cluster unit MMU, wired as VX_cluster wires it.
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) gfx_mem_bus_if[CMMU_NUM_REQS]();
 
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) gfx_phys_bus_if[CMMU_NUM_REQS]();
 
@@ -1057,7 +1057,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .WRITE_ENABLE (`VX_CFG_EXT_OM_ENABLED || `VX_CFG_EXT_GEOM_ENABLED),
         .RSP_OUT_BUF  (2),
         .ALWAYS_JOIN  (1),
-        .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE    (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH    (L2_TAG_WIDTH)
     ) cmmu (
         .clk         (clk),

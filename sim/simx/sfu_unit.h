@@ -76,9 +76,9 @@ public:
   // The LSU's drained level, which a barrier waits on.
   SimPortIn<bool> lsu_drained_in;
 #ifdef VX_CFG_VM_ENABLE
-  // The idle level of this core's lanes of the socket dMMU, which a barrier
-  // also waits on.
-  SimPortIn<bool> dmmu_idle_in;
+  // The idle levels of this core's dcache path past the core, which a
+  // barrier also waits on, indexed as DCACHE_PATH_NUM_LEVELS describes.
+  SimPortInArray<bool> dcache_path_idle_in;
 #endif
 
   CsrUnit &csr_unit() { return *csr_unit_; }
@@ -207,8 +207,10 @@ private:
   // The newest level seen on lsu_drained_in.
   bool lsu_drained_ = true;
 #ifdef VX_CFG_VM_ENABLE
-  // The newest level seen on dmmu_idle_in.
-  bool dmmu_idle_ = true;
+  // The newest level seen on each dcache_path_idle_in port, and how many
+  // of them are busy.
+  std::array<bool, DCACHE_PATH_NUM_LEVELS> dcache_path_idle_;
+  uint32_t dcache_path_busy_ = 0;
 #endif
   // The newest level per warp seen on pending_alm_empty_in.
   std::array<bool, VX_CFG_NUM_WARPS> pending_alm_empty_;

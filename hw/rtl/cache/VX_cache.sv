@@ -697,7 +697,6 @@ module VX_cache import VX_gpu_pkg::*; #(
     end
     for (genvar bank_id = 0; bank_id < NUM_BANKS; ++bank_id) begin : g_banks
         VX_cache_bank #(
-            .BANK_ID      (bank_id),
             .BANK_HASH    (BANK_HASH),
             .SET_HASH     (SET_HASH),
             .INSTANCE_ID  (`SFORMATF(("%s-bank%0d", INSTANCE_ID, bank_id))),
@@ -732,6 +731,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         ) bank (
             .clk                (clk),
             .reset              (reset),
+            .bank_id            (BANK_SEL_WIDTH'(bank_id)),
         `ifdef PERF_ENABLE
             .perf_read_miss     (perf_read_miss_per_bank[bank_id]),
             .perf_write_miss    (perf_write_miss_per_bank[bank_id]),

@@ -299,6 +299,24 @@ tests:
   configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE
   xlen:
   - 32
+# sgemmx's C++ pipeline, which a build takes when the generated FP32 main loop
+# does not apply: generation off, and a double GEMM.
+- id: sgemmx-cpp
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemmx
+  configs: -DGEN=0
+  xlen:
+  - 32
+- id: sgemmx-cpp-double
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemmx
+  configs: -DTYPE=double
+  xlen:
+  - 64
 - id: ldst-wide-sgemm2
   via: blackbox
   drivers:
@@ -430,6 +448,39 @@ tests:
   configs: -DVX_CFG_FPU_TYPE_DSP
   xlen:
   - 64
+# Division and square root on fewer processing elements than lanes, on the
+# synthesizable backends: the lanes reach the units in batches through the
+# serializer's registered batch select, with their masks and fflags.
+- id: dogfood-divsqrt-pe-std
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfdiv -tfdiv2 -tfsqrt -tfdiv-special -tfflags-lanes
+  configs: -DVX_CFG_FPU_TYPE_STD -DVX_CFG_FDIV_PE_RATIO=2 -DVX_CFG_FSQRT_PE_RATIO=2
+  xlen:
+  - 32
+- id: dogfood-divsqrt-pe-dsp
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfdiv -tfdiv2 -tfsqrt -tfdiv-special -tfflags-lanes
+  configs: -DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FDIV_PE_RATIO=2 -DVX_CFG_FSQRT_PE_RATIO=2
+  xlen:
+  - 32
+# Min/max on half as many processing elements as lanes: 4 lanes in batches of
+# 2 through a 2-cycle unit, so the serializer's pipeline is exactly as deep as
+# an instruction's batch count and its tag is held in one register.
+- id: dogfood-ncp-pe-std
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfclamp
+  configs: -DVX_CFG_FPU_TYPE_STD -DVX_CFG_FNCP_PE_RATIO=2
+  xlen:
+  - 32
 - id: gbar-phase-1
   via: blackbox
   drivers:
@@ -502,8 +553,8 @@ tests:
 # async_gbarrier, not gbar_phase: the parity vehicle has to be long enough that
 # a fixed modelling offset does not dominate it. gbar_phase is a 248-instruction
 # functional probe and a ~55-cycle offset is 7.9% of its 695-cycle run;
-# async_gbarrier exercises the same path over a 1024-iteration overlap window
-# and sits at 1.9%. Default tolerance, deliberately not widened.
+# async_gbarrier exercises the same path over a 1024-iteration overlap window.
+# Default tolerance, deliberately not widened.
 - id: model_parity-async-gbarrier
   check: model_parity
   via: blackbox

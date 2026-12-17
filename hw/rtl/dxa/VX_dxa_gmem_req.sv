@@ -48,9 +48,9 @@
 
 module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter MAX_OUTSTANDING = 8,
-    parameter GMEM_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(`VX_CFG_L1_LINE_SIZE),
+    parameter GMEM_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(`VX_CFG_L2_WORD_SIZE),
     parameter GMEM_TAG_WIDTH  = SOCKET_MEM_TAG_WIDTH,
-    parameter CL_OFF_BITS     = `CLOG2(`VX_CFG_L1_LINE_SIZE),
+    parameter CL_OFF_BITS     = `CLOG2(`VX_CFG_L2_WORD_SIZE),
     parameter SMEM_ADDR_W     = DXA_SMEM_ADDR_W,
     parameter CTXS            = 1,
     parameter LANES           = 1,

@@ -6,7 +6,7 @@
     "dut": "vm",
     "result": {
       "bram": 159.0,
-      "build_time_s": 150,
+      "build_time_s": 165,
       "deep_endpoints": 0,
       "deepest_paths": [
         "10  l2tlb/mshr/drain_rr_r[0] -> l2tlb/mshr/reqpool/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram.ra[0]",
@@ -21,7 +21,7 @@
         "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_ppn.d[6]"
       ],
       "dsp": 0,
-      "endpoints": 160424,
+      "endpoints": 160322,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
@@ -31,11 +31,11 @@
       "ff": 154402,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 195228,
+      "lut": 195207,
       "lutram": 14553,
       "max_levels": 10,
-      "pred_fmax_mhz": 260.7,
-      "risk_endpoints": 232,
+      "pred_fmax_mhz": 256.3,
+      "risk_endpoints": 230,
       "tied_bits": 118,
       "tied_ports": [
         {
@@ -95,14 +95,16 @@
         "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
         "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mem_req_queue/g_depth_n_dp_ram": 8,
         "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 8,
+        "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
+        "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
         "g_sockets_*_dmmu": 9,
         "g_sockets_*_dmmu/tlb/cam": 8,
         "g_sockets_*_dmmu/tlb/mshr": 9,
-        "g_sockets_*_g_immu_icache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 8,
+        "g_sockets_*_g_immu_icache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 8,
         "g_sockets_*_g_immu_immu": 8,
         "g_sockets_*_g_immu_immu/tlb/mshr": 8,
         "l2cache/g_cache_cache/g_banks_*_bank": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
+        "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_flush": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr/mshr_store": 8,
@@ -131,7 +133,7 @@
         "ptw/walk_cache": 8
       },
       "uram": 0,
-      "watch_endpoints": 5450,
+      "watch_endpoints": 5014,
       "watch_levels": 8
     }
   }

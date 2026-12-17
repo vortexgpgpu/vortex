@@ -61,7 +61,8 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // Each class times as the PE serializer of the synthesizable FPUs: a class
     // with fewer PEs than lanes holds its request for one cycle per batch of
     // lanes and accepts it with the last, and its result leaves through the
-    // same core output buffer.
+    // same core output buffer. A serialized divide or square root also takes
+    // the cycle of the register after the batch select.
     localparam NUM_PES_FMA   = `UP(NUM_LANES / `VX_CFG_FMA_PE_RATIO);
     localparam NUM_PES_FMA64 = `UP(NUM_LANES / `VX_CFG_FMA64_PE_RATIO);
     localparam BATCHES_FMA   = NUM_LANES / NUM_PES_FMA;
@@ -317,7 +318,7 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         VX_shift_register #(
             .DATAW  (1 + PIPE_DATAW),
-            .DEPTH  (FDIV_LATENCY),
+            .DEPTH  (FDIV_LATENCY + ((BATCHES_DIV > 1) ? 1 : 0)),
             .RESETW (1)
         ) shift_reg (
             .clk      (clk),
@@ -385,7 +386,7 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         VX_shift_register #(
             .DATAW  (1 + PIPE_DATAW),
-            .DEPTH  (FSQRT_LATENCY),
+            .DEPTH  (FSQRT_LATENCY + ((BATCHES_SQRT > 1) ? 1 : 0)),
             .RESETW (1)
         ) shift_reg (
             .clk      (clk),

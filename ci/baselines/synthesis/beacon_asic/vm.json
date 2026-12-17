@@ -5,7 +5,7 @@
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "vm",
     "result": {
-      "build_time_s": 195,
+      "build_time_s": 185,
       "cells": 1109289,
       "endpoints": 120016,
       "env": {

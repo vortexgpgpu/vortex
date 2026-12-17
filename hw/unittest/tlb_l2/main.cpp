@@ -64,7 +64,7 @@ static constexpr int VPN_W = 3 * LVL_BITS;
 static constexpr int PPN_W = VX_CFG_MEM_ADDR_WIDTH - 12;
 static constexpr int LEVEL_W = 2;
 static constexpr int FLAGS_W = VX_VM_PTE_SPARSE_BIT + 1; // {N, D, A, G, U, X, W, R, V}
-static constexpr int DS = VX_CFG_L1_LINE_SIZE;
+static constexpr int DS = VX_CFG_L2_WORD_SIZE;
 static constexpr int NPTE = DS / 8;
 
 template <typename T>

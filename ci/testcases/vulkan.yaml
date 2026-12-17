@@ -952,8 +952,9 @@ tests:
    touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/tess], allfeat_est_s: 2400}
 # Known-bad control: the fragment export as a divergent `if (covered)`
 # (VORTEXPIPE_DBG_DIVERGENT_EXPORT). A warp that mixes covered and helper lanes
-# then retires the split's branch and join twice, and which warps mix is the
-# rasterizer's packing, which the RTL and SimX time differently: the retired
+# then retires the split's branch and join twice. Which warps mix follows the
+# order the tile engine emits a primitive's blocks, and that order follows its
+# output backpressure, which the RTL and SimX time differently: the retired
 # instructions must differ.
 - {id: ctl_model_parity-geom-tess-divergent-export, via: make-run, dir: tests/vulkan/tess, target: "run-{driver}",
    check: model_parity, parity_geom: true, needs: [vulkan], expect_fail: true, xlen: [32],

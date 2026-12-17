@@ -415,6 +415,10 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     if (1) begin : g_fdivsqrt
 
+        // Serialized lanes reach the units through a batch-select mux; a
+        // register after it keeps that mux off the units' first stage.
+        localparam DIV_PE_REG = (NUM_PES_DIV != NUM_LANES) ? 1 : 0;
+
         wire is_sqrt = per_core_op[FPU_DIVSQRT][0];
 
         wire [NUM_LANES-1:0] mask_out;
@@ -440,7 +444,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
             .SHARED_WIDTH   (1+INST_FMT_BITS+INST_FRM_BITS),
             .TAG_WIDTH      (TAG_WIDTH),
-            .PE_REG         (0),
+            .PE_REG         (DIV_PE_REG),
             .OUT_BUF        (`OUT_BUF_BYPASS)
         ) pe_ser (
             .clk           (clk),
@@ -467,7 +471,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         // The units are clocked only while a request is in flight.
         wire unit_clk;
         VX_pipe_clockgate #(
-            .DEPTH (`VX_CFG_FDIV_LATENCY)
+            .DEPTH (DIV_PE_REG + `VX_CFG_FDIV_LATENCY)
         ) unit_cg (
             .clk_in   (clk),
             .reset    (reset),

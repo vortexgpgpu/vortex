@@ -71,46 +71,85 @@ module VX_pe_serializer #(
     wire                    valid_out_n;
 
     localparam DEPTH = PE_REG + LATENCY;
+    localparam BATCH_SIZE = NUM_LANES / NUM_PES;
+    // The output reads the tag with an input's last batch, DEPTH enabled
+    // cycles after it entered. The next input's last batch enters BATCH_SIZE
+    // enabled cycles after it at the earliest, so with DEPTH <= BATCH_SIZE one
+    // register, loaded as the input is taken, holds the tag for the output.
+    localparam TAG_REG = (BATCH_SIZE > 1) && (DEPTH != 0) && (DEPTH <= BATCH_SIZE);
+    localparam SHIFT_TAGW = TAG_REG ? 0 : TAG_WIDTH_S;
     localparam OUT_BYPASS = `TO_OUT_BUF_BYPASS(OUT_BUF);
     // The skid's registered enable also reads the stage before the last.
     localparam NUM_TAPS = (OUT_BYPASS && DEPTH > 1 && NUM_LANES == NUM_PES) ? 2 : 1;
 
     `STATIC_ASSERT (!OUT_BYPASS || DEPTH != 0, ("invalid parameter"))
 
-    wire [NUM_TAPS-1:0][1 + NUM_PES + TAG_WIDTH_S-1:0] shift_out;
+    wire [NUM_TAPS-1:0][1 + NUM_PES + SHIFT_TAGW-1:0] shift_out;
 
-    VX_shift_register #(
-        .DATAW     (1 + NUM_PES + TAG_WIDTH_S),
-        .DEPTH     (DEPTH),
-        .RESETW    (1),
-        .NUM_TAPS  (NUM_TAPS),
-        .TAP_START (DEPTH - NUM_TAPS)
-    ) shift_reg (
-        .clk      (clk),
-        .reset    (reset),
-        .enable   (enable),
-        .data_in  ({valid_in, pe_mask_out_w, tag_in}),
-        .data_out (shift_out)
-    );
+    if (TAG_REG) begin : g_tag_reg
 
-    assign {pe_valid_in, pe_mask_in_w, pe_tag_in} = shift_out[NUM_TAPS-1];
+        VX_shift_register #(
+            .DATAW     (1 + NUM_PES),
+            .DEPTH     (DEPTH),
+            .RESETW    (1),
+            .NUM_TAPS  (NUM_TAPS),
+            .TAP_START (DEPTH - NUM_TAPS)
+        ) shift_reg (
+            .clk      (clk),
+            .reset    (reset),
+            .enable   (enable),
+            .data_in  ({valid_in, pe_mask_out_w}),
+            .data_out (shift_out)
+        );
 
+        reg [TAG_WIDTH_S-1:0] tag_r;
+        always @(posedge clk) begin
+            if (valid_in && ready_in) begin
+                tag_r <= tag_in;
+            end
+        end
+
+        assign {pe_valid_in, pe_mask_in_w} = shift_out[NUM_TAPS-1];
+        assign pe_tag_in = tag_r;
+
+    end else begin : g_tag_shift
+
+        VX_shift_register #(
+            .DATAW     (1 + NUM_PES + TAG_WIDTH_S),
+            .DEPTH     (DEPTH),
+            .RESETW    (1),
+            .NUM_TAPS  (NUM_TAPS),
+            .TAP_START (DEPTH - NUM_TAPS)
+        ) shift_reg (
+            .clk      (clk),
+            .reset    (reset),
+            .enable   (enable),
+            .data_in  ({valid_in, pe_mask_out_w, tag_in}),
+            .data_out (shift_out)
+        );
+
+        assign {pe_valid_in, pe_mask_in_w, pe_tag_in} = shift_out[NUM_TAPS-1];
+
+    end
+
+    // PE_REG registers what the PEs read (lane mask, operands, shared
+    // fields) so they see one batch per cycle from a flop; the valid and mask
+    // delay line above (and the tag, when it travels in it) is that much
+    // deeper to match.
     VX_pipe_register #(
-        .DATAW  (NUM_PES * DATA_IN_WIDTH + SHARED_WIDTH_S),
+        .DATAW  (NUM_PES + NUM_PES * DATA_IN_WIDTH + SHARED_WIDTH_S),
+        .RESETW (NUM_PES),
         .DEPTH  (PE_REG)
     ) pe_data_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({pe_data_out_w, shared_in}),
-        .data_out ({pe_data_out,   pe_shared_out})
+        .data_in  ({pe_mask_out_w, pe_data_out_w, shared_in}),
+        .data_out ({pe_mask_out,   pe_data_out,   pe_shared_out})
     );
-
-    assign pe_mask_out = pe_mask_out_w;
 
     if (NUM_LANES != NUM_PES) begin : g_serialize
 
-        localparam BATCH_SIZE = NUM_LANES / NUM_PES;
         localparam BATCH_SIZEW = `LOG2UP(BATCH_SIZE);
 
         reg [BATCH_SIZEW-1:0] batch_in_idx, batch_out_idx;

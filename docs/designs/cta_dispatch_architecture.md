@@ -563,8 +563,10 @@ the dispatcher, not the KMU, sets the launch rate.
 
 Each issue slice (`wid % ISSUE_WIDTH`) offers its lowest free warp, from a
 `VX_priority_encoder` over `~(active_warps | dispatched_warps)`;
-`dispatched_warps` is cleared at accept and prevents offering the same warp
-twice before the scheduler marks it active.
+`dispatched_warps` prevents offering the same warp twice before the scheduler
+marks it active: a warp's bit is set as it is picked and drops once the warp
+shows in `active_warps`. A slot freed by an earlier warp of the same CTA is thus
+free for its later ranks.
 
 A CTA's warp rank r runs on slice `(s0 + r) % ISSUE_WIDTH`, where s0, the slice
 of rank 0, is the first slice with a free warp in round-robin order from

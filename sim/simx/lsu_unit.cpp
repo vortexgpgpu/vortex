@@ -502,8 +502,8 @@ bool LsuUnit::process_pair_response(uint32_t b) {
 }
 
 // Work besides a packet in one of its ports: a trace queued, in flight or
-// awaiting a response, a fence engaged, or a load outstanding (a tick
-// accumulates their latency).
+// awaiting a response (a fence's token included), or a load outstanding (a
+// tick accumulates their latency).
 bool LsuUnit::busy() const {
   if (pending_loads_ != 0) {
     return true;
@@ -519,7 +519,7 @@ bool LsuUnit::busy() const {
 #endif
   for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
     auto &state = states_.at(b);
-    if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty() || !state.agu_stage[0].empty() || !state.agu_stage[1].empty() || !state.pairs.empty() || state.rsp_hi_phase) {
+    if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0 || !state.meta_reqs.empty() || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty() || !state.agu_stage[0].empty() || !state.agu_stage[1].empty() || !state.pairs.empty() || state.rsp_hi_phase) {
       return true;
     }
   }
@@ -716,12 +716,22 @@ void LsuUnit::process_response_step(uint32_t b) {
 	}
 #endif
 
-	if (entry.is_flush) {
-		DT(3, this->name() << " fence-token-rsp: " << lsu_rsp);
+  // A fence retires through the response buffer as a load does. Its answer
+  // opens the block's input from the next cycle.
+  if (entry.is_flush) {
+    auto &output = rsp_bufs_.at(b);
+    if (output.full()) {
+      return; // stall
+    }
+    DT(3, this->name() << " fence-token-rsp: " << lsu_rsp);
 		entry.count -= lsu_rsp.mask.count();
 		if (entry.count == 0) {
-			state.pending_reqs.release(lsu_rsp.tag);
-		}
+      auto trace = entry.trace;
+      state.pending_reqs.release(lsu_rsp.tag);
+      state.fence_lock = false;
+      output.push(trace, 1);
+      DT(3, this->name() << " fence-unlock: " << *trace);
+    }
 		lsu_rsp_in.pop();
 		return;
 	}
@@ -890,15 +900,15 @@ void LsuUnit::process_response_step(uint32_t b) {
 // cycle and, while the next stage refuses, holds a second, so a stalled LSU
 // keeps four requests in the stages, not two. A while-loop here would
 // fabricate write bandwidth and collapse that latency to zero.
-void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
-	auto& state = states_.at(b);
+void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held, bool fence_held) {
+  auto& state = states_.at(b);
 	auto& input = Inputs.at(b);
   auto &stage0 = state.agu_stage[0];
   auto &stage1 = state.agu_stage[1];
   // a stage's ready is its skid slot being empty as the cycle begins
   bool stage0_ready = (stage0.size() < 2);
   bool stage1_ready = (stage1.size() < 2);
-  this->ingest_staged(b, queue_room, reads_held);
+  this->ingest_staged(b, queue_room, reads_held, fence_held);
   if (state.kAguStages > 1 && stage1_ready && !stage0.empty()) {
     stage1.push(stage0.front());
     stage0.pop();
@@ -960,10 +970,24 @@ bool LsuUnit::wide_input_hold(const instr_trace_t *trace, uint32_t *passes, uint
 }
 #endif
 
-void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
+void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held, bool fence_held) {
   auto &state = states_.at(b);
-  if (!queue_room)
+  // A fence's earlier packets retire at once through the no-response path,
+  // sending nothing, so they wait for no room in the request queue. The
+  // fence lock holds them as it holds every packet of the block.
+  bool skip_head = false;
+  if (!fence_held && !state.agu_out().empty()) {
+    auto head = state.agu_out().front();
+    auto head_type = std::get_if<LsuType>(&head->op_type);
+    skip_head = head_type && *head_type == LsuType::FENCE && !head->eop;
+    if (skip_head && !no_rsp_bufs_.at(b).full()) {
+      no_rsp_bufs_.at(b).push(head, 1);
+      state.agu_out().pop();
+    }
+  }
+  if (!queue_room) {
     return;
+  }
 #ifdef TCU_META_ENABLE
 	// The TCU metadata client and the block's own requests share the request
 	// queue, one entry per cycle, granted round-robin.
@@ -979,23 +1003,23 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
     return;
   }
 #endif
-  if (state.agu_out().empty()) {
+  if (skip_head || state.agu_out().empty()) {
     return;
   }
   // While a fence is out, nothing else of the block enters the request
   // queue: the block's input is held from the fence's request until its
   // response, so a later store does not commit, and its warp does not move
-  // on, before the fence is answered.
-  if (state.fence.locked())
+  // on, before the fence is answered. The lock is a register: the cycle that
+  // answers the fence still holds the input.
+  if (fence_held) {
     return;
+  }
   auto trace = state.agu_out().front();
-  // Hold a fence at the input head until req_queue is empty so the
-  // fence becomes the next dispatched item — preserves total
-  // barrier semantics on a per-block basis.
   auto lsu_type_tag = std::get_if<LsuType>(&trace->op_type);
-  if (lsu_type_tag && *lsu_type_tag == LsuType::FENCE && !state.req_queue.empty())
-    return;
-  const bool is_read = !lsu_type_tag || *lsu_type_tag == LsuType::LOAD;
+  // a fence's request goes with its last packet, on every lane
+  const bool is_fence = lsu_type_tag && *lsu_type_tag == LsuType::FENCE;
+  // a fence's token is answered like a read, so it holds a pending slot too
+  const bool is_read = !lsu_type_tag || *lsu_type_tag == LsuType::LOAD || is_fence;
   if (is_read) {
     if (reads_held >= VX_CFG_LSU_PENDING_SIZE) {
       return;
@@ -1012,6 +1036,10 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
     auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
     no_rsp_bufs_.at(b).push(trace, 1);
     trace = copy;
+  }
+  if (is_fence) {
+    state.fence_lock = true;
+    DT(3, this->name() << " fence-lock: " << *trace);
   }
   state.push_req(trace);
   state.agu_out().pop();
@@ -1067,14 +1095,9 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
 // follows those on its own lane. The cache
 // answers once it has drained, flushed and invalidated, so the fence holds
 // the block until the token's response returns.
-void LsuUnit::send_fence_token(uint32_t b) {
-	auto& state = states_.at(b);
-	// the token's lanes carry no address: it goes to the data cache
-  if (state.pending_reqs.full() || !this->req_ready(b, true, false)) {
-    return;
-  }
-  auto trace = state.fence.trace();
-	uint32_t base = ((VX_CFG_NUM_THREADS - 1) / VX_CFG_NUM_LSU_LANES) * VX_CFG_NUM_LSU_LANES;
+void LsuUnit::send_fence_token(uint32_t b, instr_trace_t *trace) {
+  auto &state = states_.at(b);
+  uint32_t base = ((VX_CFG_NUM_THREADS - 1) / VX_CFG_NUM_LSU_LANES) * VX_CFG_NUM_LSU_LANES;
 	LsuReq lsu_req(VX_CFG_NUM_LSU_LANES);
 	lsu_req.op = MemOp::LD;
 	lsu_req.flags.flush = 1;
@@ -1085,15 +1108,14 @@ void LsuUnit::send_fence_token(uint32_t b) {
 		lsu_req.tids.at(i) = base + i;
 	}
 	uint32_t count = lsu_req.mask.count();
-	pending_req_t entry{nullptr, count, true, std::move(lane_entries), IntrLsuArgs{}, false};
-	entry.is_flush = true;
+  pending_req_t entry{trace, count, true, std::move(lane_entries), IntrLsuArgs{}, false};
+  entry.is_flush = true;
 	lsu_req.tag  = state.pending_reqs.allocate(std::move(entry));
 	lsu_req.cid  = trace->cid;
 	lsu_req.wid  = trace->wid;
 	lsu_req.uuid = trace->uuid;
   this->send_req(b, lsu_req);
   DT(3, this->name() << " fence-token: " << lsu_req);
-	state.fence_token = false;
 }
 
 // Per-cycle request handler. Dispatches at most one batch (one
@@ -1102,27 +1124,13 @@ void LsuUnit::send_fence_token(uint32_t b) {
 void LsuUnit::process_request_step(uint32_t b) {
 	auto& state = states_.at(b);
 
-	// Attempt fence release first so a steady stream of TCU client forwards
-	// (which consume the dispatch slot and return) cannot starve it.
-	const bool fence_locked = state.fence.locked();
-	if (fence_locked && state.fence_token) {
-		this->send_fence_token(b);
-	}
-	if (fence_locked && !state.fence_token) {
-		bool released = state.fence.try_release(no_rsp_bufs_.at(b), state.pending_reqs.empty());
-		if (released) {
-			DT(3, this->name() << " fence-unlock: " << state.fence.trace());
-		}
-	}
-
 #ifdef TCU_META_ENABLE
-	// TCU metadata client (blocks below TCU_AGU_PORTS): its request leaves the
-	// shared request queue in order with the block's own. The wire tag
-	// is re-allocated from pending_reqs so it stays unique on the switch; the
-	// client's own tag is restored on the response. An independent client, so
-	// not gated by the fence lock — its entries still hold fence release via
-	// pending_reqs.empty().
-	if (!state.req_queue.empty() && state.req_queue.front() == nullptr) {
+  // TCU metadata client (blocks below TCU_AGU_PORTS): its request leaves the
+  // shared request queue in order with the block's own. The wire tag
+  // is re-allocated from pending_reqs so it stays unique on the switch; the
+  // client's own tag is restored on the response. An independent client, so
+  // not gated by the fence lock.
+  if (!state.req_queue.empty() && state.req_queue.front() == nullptr) {
 		const LsuReq& meta_req = state.meta_reqs.front();
 		bool to_dc = false, to_lmem = false;
 		for (uint32_t i = 0; i < VX_CFG_NUM_LSU_LANES; ++i) {
@@ -1165,13 +1173,7 @@ void LsuUnit::process_request_step(uint32_t b) {
 	}
 #endif
 
-	// No dispatch while a fence is engaged (per-block total barrier); the
-	// release attempt already ran above.
-	if (fence_locked) {
-		return;
-	}
-
-	// A partially faulted atomic holds the block until its requests are
+  // A partially faulted atomic holds the block until its requests are
 	// answered.
 	if (state.fault_hold != nullptr) {
 		for (uint32_t i = 0; i < VX_CFG_LSU_PENDING_SIZE; ++i) {
@@ -1214,13 +1216,14 @@ void LsuUnit::process_request_step(uint32_t b) {
 	const uint32_t beat_lanes = is_pair ? 1 : VX_CFG_NUM_LSU_LANES;
 
 	if (is_fence) {
-		// Engage fence lock; the next call will try to release it once
-		// the pending-reqs table drains.
-		state.fence.engage(trace);
-		state.fence_token = true;
-		DT(3, this->name() << " fence-lock: " << *trace);
-		state.pop_req();
-		return;
+    // the token's lanes carry no address: it goes to the data cache
+    if (state.pending_reqs.full() || !this->req_ready(b, true, false)) {
+      return;
+    }
+    this->send_fence_token(b, trace);
+    state.pop_req();
+    --state.staged_reads;
+    return;
 	}
 
 	if (is_amo && state.amo_checked != trace) {
@@ -1538,11 +1541,12 @@ void LsuUnit::on_tick() {
 		auto& state = states_.at(b);
 		bool queue_room = !state.req_queue.full();
 		uint32_t reads_held = state.pending_reqs.size() + state.staged_reads;
-		this->arbitrate_results(b);
+    bool fence_held = state.fence_lock;
+    this->arbitrate_results(b);
 		this->process_response_step(b);
 		this->process_request_step(b);
-		this->ingest_inputs(b, queue_room, reads_held);
-	}
+    this->ingest_inputs(b, queue_room, reads_held, fence_held);
+  }
 
   bool drained = this->drained();
   if (drained != drained_sent_) {

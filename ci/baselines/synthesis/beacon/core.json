@@ -388,7 +388,7 @@
     "dut": "vortex",
     "result": {
       "bram": 83.0,
-      "build_time_s": 35,
+      "build_time_s": 25,
       "deep_endpoints": 0,
       "deepest_paths": [
         "11  g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_compute_slices.g_slices_0.compute_slice/backend_slice/issue_slice/scoreboard/fu_locked[0] -> g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_compute_slices.g_slices_0.compute_slice/backend_slice/issue_slice/ibuffer/g_bufs_2.instr_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r.d[31]",
@@ -403,7 +403,7 @@
         "11  g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_compute_slices.g_slices_0.compute_slice/backend_slice/issue_slice/scoreboard/fu_locked[0] -> g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_compute_slices.g_slices_0.compute_slice/backend_slice/issue_slice/scoreboard/fu_locked.d[1]"
       ],
       "dsp": 50,
-      "endpoints": 135806,
+      "endpoints": 135748,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
@@ -426,7 +426,7 @@
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core.icache_bus_if_0_rsp_ready": 1,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core.kmu_bus_if_ready": 1
       },
-      "lut": 130000,
+      "lut": 129980,
       "lutram": 10802,
       "max_levels": 11,
       "pred_fmax_mhz": 289.5,
@@ -477,7 +477,7 @@
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/g_warps_*_warp_ctx": 9,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/mem_unit/lmem_unit/g_data_store_*_bank/lmem_store": 9,
         "g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core/scheduler": 9,
-        "g_clusters_*_cluster/g_sockets_*_socket/icache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 8,
+        "g_clusters_*_cluster/g_sockets_*_socket/icache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 8,
         "g_clusters_*_cluster/g_sockets_*_socket/immu": 8,
         "g_clusters_*_cluster/g_sockets_*_socket/immu/tlb/mshr": 8,
         "g_clusters_*_cluster/l2tlb": 10,
@@ -487,7 +487,7 @@
         "kmu": 9
       },
       "uram": 0,
-      "watch_endpoints": 5430,
+      "watch_endpoints": 5432,
       "watch_levels": 8
     }
   }

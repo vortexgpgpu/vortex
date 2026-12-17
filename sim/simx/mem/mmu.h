@@ -53,8 +53,9 @@ public:
   SimPortIn<TlbRsp> TlbFillIn;
 
   // Per client, a level sent when it changes: none of the client's requests
-  // is held here, a miss-station entry it parked on or a fault it reported
-  // included. Requests still waiting at a port belong to the client.
+  // is held here, from its arrival on the client's ports until the next stage
+  // takes it, a miss-station entry it parked on or a fault it reported
+  // included.
   SimPortOutArray<bool> ClientIdleOut;
 
   // num_clients: clients owning num_ports / num_clients consecutive ports

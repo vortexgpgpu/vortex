@@ -168,7 +168,7 @@
   <rect x="40" y="880" width="360" height="92" rx="6" class="unit"/>
   <text x="52" y="904" class="num">⑧</text><text x="78" y="903" class="tb">Packing</text>
   <text x="52" y="924" class="ts">covered quads → warps of NT/4 quads; flush on</text>
-  <text x="52" y="940" class="ts">full · same pixel · new owner · 32 idle cycles</text>
+  <text x="52" y="940" class="ts">full · same pixel · new owner · drained</text>
   <text x="52" y="960" class="tt">owner = (bx + by) mod cores · VX_raster_packer</text>
 
   <rect x="440" y="880" width="392" height="92" rx="6" class="unit"/>

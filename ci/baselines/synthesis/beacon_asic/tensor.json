@@ -5,8 +5,8 @@
     "configs": "",
     "dut": "tcu",
     "result": {
-      "build_time_s": 30,
-      "cells": 1282220,
+      "build_time_s": 35,
+      "cells": 1282218,
       "endpoints": 44539,
       "env": {
         "beacon": "beacon bf6d2b5ac",
@@ -31,16 +31,16 @@
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tensor",
     "result": {
-      "build_time_s": 110,
-      "cells": 854132,
-      "endpoints": 92252,
+      "build_time_s": 145,
+      "cells": 854587,
+      "endpoints": 92209,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 177725,
+      "ff": 177543,
       "fmax_mhz": 977.5,
       "macros": 34,
       "max_stages": 33,

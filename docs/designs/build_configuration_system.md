@@ -185,6 +185,23 @@ a **misspelled or un-prefixed knob is silently ignored**: `-DL2_ENABLE` or
 `-DICACHE_DISABLE` changes nothing, because the keys are `VX_CFG_L2_ENABLE`
 and `VX_CFG_ICACHE_ENABLE`. Always spell the full prefix.
 
+### 4.5 Rules between knobs
+
+| table | form | enforced |
+|---|---|---|
+| `[[require]]` | `VX_CFG_A_ENABLE = "VX_CFG_B_ENABLE"`: A needs B | resolved outputs raise; unresolved headers stop the compile (`#error`, an undefined Verilog macro) |
+| `[[check]]` | `rule = "expr: COND"` and `error = "MESSAGE"`, one table per rule | resolved outputs (cflags, `--resolved`, profiles) exit non-zero with `MESSAGE` when `COND` is false |
+
+Every Makefile resolves its `CONFIGS` through `vx_xconfigs` in `config.mk`,
+which stops make when `gen_config.py` exits non-zero, so a rejected
+configuration ends the build with the rule's message before anything compiles.
+`COND` may name only knobs the generator resolves: a rule that reaches an
+`[[extern]]` macro is an error. An unresolved header cannot evaluate a
+`[[check]]` under the `-D` flags it is compiled with, so the RTL that depends on
+the rule also asserts it. The one rule today rejects FPnew (`FPU_TYPE` FPNEW)
+with any `*_PE_RATIO` other than 1; `VX_fpu_fpnew` repeats it as a
+`STATIC_ASSERT`.
+
 ---
 
 ## 5. The header pass — `configure`

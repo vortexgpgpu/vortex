@@ -88,7 +88,7 @@ public:
         VX_CFG_L2_SIZE,          // size
         log2ceil(VX_CFG_L2_LINE_SIZE),// L
         log2ceil(VX_CFG_L2_SECTOR_SIZE),// S
-        log2ceil(VX_CFG_L1_LINE_SIZE), // W
+        log2ceil(VX_CFG_L2_WORD_SIZE), // W
         VX_CFG_L2_NUM_WAYS,            // ways
         log2ceil(VX_CFG_L2_NUM_BANKS), // B
         VX_CFG_XLEN,                   // address bits
@@ -274,7 +274,7 @@ public:
 
     // ocache: write-through TLM Cache, config from VX_config.toml [ocache] section.
     snprintf(sname, 100, "%s-ocache", name.c_str());
-    constexpr uint32_t kOcacheLineSize = VX_CFG_MEM_BLOCK_SIZE;
+    constexpr uint32_t kOcacheLineSize = VX_CFG_L2_WORD_SIZE;
     constexpr uint32_t kOcacheWordSize = 4;
     constexpr uint32_t kOcacheNumReqs  = VX_CFG_OCACHE_NUM_BANKS;
     constexpr uint32_t kOcacheMemPorts = 1;
@@ -340,7 +340,7 @@ public:
 
     // rcache: read-only TLM Cache, config from VX_config.toml [rcache] section.
     snprintf(sname, 100, "%s-rcache", name.c_str());
-    constexpr uint32_t kRcacheLineSize = VX_CFG_MEM_BLOCK_SIZE;
+    constexpr uint32_t kRcacheLineSize = VX_CFG_L2_WORD_SIZE;
     constexpr uint32_t kRcacheWordSize = 4;
     constexpr uint32_t kRcacheNumReqs  = VX_CFG_RCACHE_NUM_BANKS;
     constexpr uint32_t kRcacheMemPorts = 1;

@@ -379,7 +379,7 @@ the same stage, so miss and hit commit identically.
 ### 6.2 The lane datapath
 
 An atomic touches at most eight naturally aligned bytes. A wide-word LLC —
-one whose word is an L1 line — would otherwise pay for full-word shifters,
+one whose word is the L2 word (`VX_CFG_L2_WORD_SIZE`) — would otherwise pay for full-word shifters,
 queues and compares that only ever carry one such **lane**. The engine
 selects the lane first and runs everything downstream at lane width; each
 full-width output is rebuilt by replicating the lane under a lane-positioned

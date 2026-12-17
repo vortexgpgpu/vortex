@@ -110,7 +110,7 @@ endif
 
 CONFIGS += -DSYNTHESIS -DASIC -DSYNOPSYS
 
-XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
+XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 
 # This flow has no integrated clock-gating cell mapping: VX_clockgate would
 # synthesize as a discrete latch and AND gate on the clock net.

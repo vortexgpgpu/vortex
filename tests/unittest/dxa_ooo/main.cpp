@@ -144,7 +144,7 @@ int main() {
   SimPlatform::instance().reset();
 
   constexpr uint32_t slot = 0;
-  constexpr uint32_t line_size = VX_CFG_L1_LINE_SIZE;
+  constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;
   constexpr uint32_t transfer_size = 3 * line_size;
   constexpr uint32_t gmem_base = 16 * line_size;
   constexpr uint32_t smem_base = 8 * line_size;

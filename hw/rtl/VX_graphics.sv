@@ -171,18 +171,18 @@ module VX_graphics import VX_gpu_pkg::*
 `ifdef VX_CFG_EXT_GEOM_ENABLE
     localparam GEOM_TAG_WIDTH = UUID_WIDTH + 8;
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (GEOM_TAG_WIDTH)
     ) geom_core_bus_if [`VX_CFG_NUM_RASTER_CORES] ();
     localparam GEOM_ARB_TAG_WIDTH = GEOM_TAG_WIDTH + arb_sel_bits(`VX_CFG_NUM_RASTER_CORES, 1);
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (GEOM_ARB_TAG_WIDTH)
     ) geom_arb_bus_if [1] ();
     VX_mem_bus_arb #(
         .NUM_INPUTS  (`VX_CFG_NUM_RASTER_CORES),
         .NUM_OUTPUTS (1),
-        .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH   (GEOM_TAG_WIDTH),
         .TAG_SEL_IDX (0),
         .ARBITER     ("R"),
@@ -405,7 +405,7 @@ module VX_graphics import VX_gpu_pkg::*
     // this trunk input while holding no L2 resource, and the OM drains through the
     // ocache, which owns its own disjoint L2 input port.
     VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) om_aperture_bus_if [L2_SOCKET_REQS]();
 
@@ -419,7 +419,7 @@ module VX_graphics import VX_gpu_pkg::*
     for (genvar i = 0; i < L2_SOCKET_REQS; ++i) begin : g_om_steer
         VX_om_steer #(
             .INSTANCE_ID (`SFORMATF(("%s-om-steer%0d", INSTANCE_ID, i))),
-            .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
+            .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
             .TAG_WIDTH   (L2_TAG_WIDTH),
             .OUT_BUF     (3)
         ) om_steer (
@@ -452,7 +452,7 @@ module VX_graphics import VX_gpu_pkg::*
     for (genvar i = 0; i < L2_SOCKET_REQS; ++i) begin : g_om_ingress
         VX_om_ingress #(
             .INSTANCE_ID (`SFORMATF(("%s-om-ingress%0d", INSTANCE_ID, i))),
-            .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
+            .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
             .TAG_WIDTH   (L2_TAG_WIDTH),
             .NUM_LANES   (OM_CORE_LANES),
             .OUT_BUF     (3)

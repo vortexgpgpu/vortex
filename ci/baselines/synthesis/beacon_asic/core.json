@@ -5,7 +5,7 @@
     "configs": "",
     "dut": "cache",
     "result": {
-      "build_time_s": 30,
+      "build_time_s": 35,
       "cells": 291550,
       "endpoints": 33525,
       "env": {
@@ -31,8 +31,8 @@
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "core",
     "result": {
-      "build_time_s": 70,
-      "cells": 754311,
+      "build_time_s": 80,
+      "cells": 754310,
       "endpoints": 69175,
       "env": {
         "beacon": "beacon bf6d2b5ac",
@@ -68,7 +68,7 @@
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE",
     "dut": "lmem",
     "result": {
-      "build_time_s": 20,
+      "build_time_s": 15,
       "cells": 95478,
       "endpoints": 14438,
       "env": {
@@ -100,8 +100,8 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "top",
     "result": {
-      "build_time_s": 135,
-      "cells": 1364404,
+      "build_time_s": 165,
+      "cells": 1364402,
       "endpoints": 179731,
       "env": {
         "beacon": "beacon bf6d2b5ac",

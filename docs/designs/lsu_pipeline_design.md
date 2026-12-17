@@ -542,8 +542,9 @@ must fit a word (`FLEN ≤ XLEN`).
 
 [`LsuUnit`](../../sim/simx/lsu_unit.h) mirrors the structure with the same
 two depths: a staging ring of `VX_CFG_LSU_QUEUE_IN_SIZE` and a pending table
-of `VX_CFG_LSU_PENDING_SIZE` per block, a `FenceController` for the slice
-barrier, and `LsuUopGen` for the packed-load micro-ops. The memory side
+of `VX_CFG_LSU_PENDING_SIZE` per block, a per-block fence lock that holds
+the input from the fence's entry into the request queue until its token is
+answered (§3.3), and `LsuUopGen` for the packed-load micro-ops. The memory side
 follows the RTL module for module — `local_mem_switch`, `mem_coalescer`,
 `lsu_mem_adapter` ([`sim/simx/mem/`](../../sim/simx/mem/)).
 

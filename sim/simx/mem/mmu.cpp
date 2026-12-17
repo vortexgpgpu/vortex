@@ -80,6 +80,11 @@ void Mmu::on_reset() {
   reserved_port_ = num_ports_;
   reports_.clear();
   client_idle_sent_.assign(client_idle_sent_.size(), true);
+  for (auto &out : ReqOut) {
+    if (out.endpoint() != nullptr) {
+      out.track_taken();
+    }
+  }
   // As in the RTL, translations outlive a launch: only the device reset and
   // the SATP_HI commit (set_satp) clear them. The runtime commits satp
   // behind every page-table change that could leave a translation stale, so
@@ -130,6 +135,12 @@ bool Mmu::client_idle(uint32_t client) const {
   uint32_t first = client * ports_per_client_;
   for (uint32_t p = first; p < first + ports_per_client_; ++p) {
     if (!replay_.at(p).empty() || !out_pipe_.at(p).empty() || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
+      return false;
+    }
+    // A request in the input stage, or in the output register (a hit, a
+    // bypass or a replay) until the cycle the next stage takes it, is still
+    // held here.
+    if (ReqIn.at(p).size() != 0 || ReqOut.at(p).held()) {
       return false;
     }
   }

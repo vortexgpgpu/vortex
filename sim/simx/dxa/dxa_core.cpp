@@ -66,8 +66,8 @@ inline uint32_t lane_port(uint32_t w, uint32_t l) {
 constexpr uint32_t kLmemWordSize = VX_CFG_MEM_BLOCK_SIZE;
 
 // GMEM line size + mask.
-constexpr uint32_t kGmemLineSize = VX_CFG_L1_LINE_SIZE;
-constexpr uint64_t kGmemLineMask = ~uint64_t(VX_CFG_L1_LINE_SIZE - 1);
+constexpr uint32_t kGmemLineSize = VX_CFG_L2_WORD_SIZE;
+constexpr uint64_t kGmemLineMask = ~uint64_t(VX_CFG_L2_WORD_SIZE - 1);
 
 // A queue of at most N entries held in place: no allocation per push or pop.
 template <typename T, uint32_t N>

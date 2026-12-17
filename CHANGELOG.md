@@ -148,12 +148,27 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Logic-depth gate in CI (`logic_gate`).** Beacon ([orcaslab/beacon](https://github.com/orcaslab/beacon);
   `toolchain_install.sh --beacon`) checks every DUT's deepest path and area against baselines in minutes, beside `perf_gate`.
   *Why:* a Fmax regression is named on the change that causes it, not by the nightly FPGA gate.
+- **`[[check]]` rules between knob values in `VX_config.toml`.** A configuration that breaks one stops make with its error;
+  the first rejects `FPU_TYPE` FPNEW with any `*_PE_RATIO` other than 1. *Why:* FPnew has no serializer, and profiles such
+  as `a100_lite` set ratios. See [build_configuration_system.md](docs/designs/build_configuration_system.md) §4.5.
 
 - **TFR rounding (`VX_CFG_TCU_ROUND_MODE`: `RNE` default, or `RTZ`) and window bits (`VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}`).**
   *Why:* `a100`/`h100` model those parts' numerics; see [the FEDP doc](docs/designs/tensor_core_fused_dot_product_unit.md).
 
 ### Changed
 
+- **The raster packer closes a partial fragment warp only when the draw drains**, not after 32 idle cycles. *Why:* the warp
+  count, so the instruction count, depended on timing and split SimX from rtlsim; draw3d NT=16 now launches 2 fewer warps,
+  −0.3% cycles (rtlsim). See [rasterizer_architecture.md](docs/designs/rasterizer_architecture.md) §3.8.
+- **A CTA relaunches into a warp slot its own exited warp freed**, instead of waiting for the next CTA to take it. *Why:* with
+  whole-core CTAs at 16 warps per slice, freed slots sat empty: vecadd −24%, sgemm −5% cycles (SimX, 2026-12-11).
+  See [cta_dispatch_architecture.md](docs/designs/cta_dispatch_architecture.md) §5.2.
+- **`sgemmx` is a pipelined SIMT GEMM tiled per configuration.** A generated main loop (two shared-memory stages, double-
+  buffered fragments, quad loads with wide loads) sized from the build's threads, warps and local memory; any M, N, K.
+  *Why:* 2.0x fewer cycles at the default config, 2.5x on `a100` (SimX, 256x256x1024, 1 core, 2026-12-11).
+- **Profiles model their part's L1/L2 cache geometry (`VX_CFG_L1_SECTOR_SIZE`, `VX_CFG_L2_WORD_SIZE`, new).** NVIDIA profiles
+  take 128 B L1 lines of 32 B sectors (Fermi 64 B), every profile a 128 B L2 line on a 64 B bank word; the L1 sector, L2 word
+  and memory block are now set apart. *Why:* the parts' geometry (Nsight, GPGPU-Sim); defaults unchanged. See cache_subsystem.md.
 - **DXA multicast `cta_mask` names absolute cluster ranks (semantic change of an existing operand).** Bit r is rank r, was
   issuer + r; `vx_dxa_mc_bar()` packs the issuer's rank; a plain barrier id is rank 0, as before. *Why:* NVIDIA ctaMask: any rank
   multicasts to the cluster; +47 LUT on the dxa DUT (2026-12-07). See [DXA doc](docs/designs/dxa_async_copy_multicast.md).
@@ -221,9 +236,25 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   round-robin; DXA's fixed priority starved the TCU. *Why:* rtlsim WGMMA with DXA -10.2%, sparse WGMMA with DXA -11.6%.
 - **SimX timing model follows the RTL's structure.** Buffer capacities and registered ready at every pipeline boundary, per-slice
   cache arbiters, flush and fence tokens, and CTA launch with two credits per core; `mcycle` advances only while a core has work.
+- **The TFU returns subnormal results instead of zero.** rcp of |x| > 2^126 and ex2 of x in [−150, −126) were flushed to zero;
+  they now round at 2^−149 (subnormal inputs still read as zero). Case: `isa:tfu-nt16` (simx, rtlsim).
 
 ### Fixed
 
+- **Serialized divide and square root no longer lengthen the core's deepest path.** Above ratio 1 the batch select fed the
+  dividers unregistered (ASIC core 31 stages, 1026 MHz at ratio 8, against 29 and 1079); it is now registered, one cycle
+  more divide latency in RTL and SimX. Cases: `regression:dogfood-divsqrt-pe-std`, `regression:dogfood-divsqrt-pe-dsp`.
+- **A socket with more TEX cores than cores no longer hangs.** Its arbiter granted a request only to a TEX core already
+  ready, and a TEX core is ready only after its state store has compared the request; the arbiter now grants into its
+  request buffers. Cases: `graphics:gfx_tex-15`, `graphics:gfx_tex-17` (rtlsim).
+- **`vx_display_get_status` reads its ten registers in one queue command.** It queued one command and event per register,
+  so a status poll cost the host ten worker hand-offs; the gem5 display test spent 149 M simulated host instructions on
+  them, past its 120 s budget, and now spends 70 M. Same reads, same order. Case: `integration:gem5`.
+- **SimX no longer drops a grid's last CTA on a multi-core device.** A core stopped stepping in the cycle its last warp
+  retired, with the KMU still holding the low idle ready it reported in that cycle, so the late-bound tail CTA never
+  launched, and the launch ended because nothing asked the KMU. A core now steps until the KMU holds its current idle
+  ready, and a launch ends only once the KMU has handed out its grid. Cases: `graphics:gfx_om-10`,
+  `graphics:gfx_om-occ-cores`, `graphics:gfx_tex-14` (simx).
 - **The `decode:` traces name the warp.** The decoder printed as `wid` the warp's index within its fetch slice, and the uop
   sequencer its index within its issue slice; both now print the warp id, as dispatch and commit do.
 - **SimX's L1 MMUs are per socket under VM, as in the RTL.** SimX built a dMMU and an iMMU per core, so with `SOCKET_SIZE > 1`

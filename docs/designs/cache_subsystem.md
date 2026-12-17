@@ -223,7 +223,13 @@ can be tuned independently:
 
 L2 and L3 are sectored: the line is doubled (`2 × MEM_BLOCK`) to halve the tag
 count while the sector stays at `MEM_BLOCK`, the memory-bus transaction size. The
-icache and dcache keep `LINE = SECTOR = L1_LINE_SIZE` (unsectored).
+icache and dcache take the line `L1_LINE_SIZE` and the sector `L1_SECTOR_SIZE`,
+which defaults to the line, at most one memory block
+(`min(L1_LINE_SIZE, MEM_BLOCK)`): unsectored at the default 64 B line. The geometry chains
+`L1_SECTOR <= L2_WORD <= L2_SECTOR <= MEM_BLOCK`: a bank serves one word per
+clock and a word never spans two sectors. An L1 sector narrower than the L2 word
+rides its slot of the word on the socket bus (`VX_mem_bus_widen`): one request
+per sector, its byte enables on that slot, the slot index in the tag.
 
 ### 3.1 Address decode
 
@@ -1063,9 +1069,11 @@ capacity and converts DRAM round trips into on-chip hits.
 | Parameter | Default | Effect |
 |---|---|---|
 | `VX_CFG_MEM_BLOCK_SIZE` | `64` | Memory-bus transaction size. Anchors every level's line/sector: larger blocks amortize DRAM overhead but waste bandwidth on sparse access. |
-| `VX_CFG_L1_LINE_SIZE` | `MEM_BLOCK` | L1 line = sector = fill granule (icache, dcache, gfx caches). |
-| `VX_CFG_L2_LINE_SIZE` | `2×MEM_BLOCK` **if L2 enabled**, else `L1_LINE_SIZE` | Doubled line halves tag count. |
-| `VX_CFG_L2_SECTOR_SIZE` | `MEM_BLOCK` **if L2 enabled**, else `L1_LINE_SIZE` | Fills stay at the bus granule. |
+| `VX_CFG_L1_LINE_SIZE` | `MEM_BLOCK` | L1 line (icache, dcache). |
+| `VX_CFG_L1_SECTOR_SIZE` | `min(L1_LINE_SIZE, MEM_BLOCK)` | L1 fill and miss-request granule. |
+| `VX_CFG_L2_WORD_SIZE` | `min(L1_LINE_SIZE, MEM_BLOCK)` | Socket memory bus to the L2: the bytes an L2 bank serves per clock; also the line of the texture, raster and OM caches and the DXA's request. |
+| `VX_CFG_L2_LINE_SIZE` | `2×MEM_BLOCK` **if L2 enabled**, else `L2_WORD_SIZE` | Doubled line halves tag count. |
+| `VX_CFG_L2_SECTOR_SIZE` | `MEM_BLOCK` **if L2 enabled**, else `L2_WORD_SIZE` | Fills stay at the bus granule. |
 | `VX_CFG_L3_LINE_SIZE` / `VX_CFG_L3_SECTOR_SIZE` | same shape, keyed on `L3_ENABLE`, falling back to `L2_SECTOR_SIZE` | |
 
 The `if enabled` conditions are not decoration: at stock defaults (L2 and L3 off)
@@ -1205,9 +1213,12 @@ flush that a DCR request starts does assume the core's stores are in the dcache
 once they leave the core: it waits until the core's lanes on the link are empty
 (and, under VM, its dMMU lanes idle), latching the start since the token
 crosses the link too, and the socket stays busy while any lane holds a request.
+Under VM a core's barrier also waits for its lanes on the link, in both
+directions, to be empty.
 SimX models it with a `DelayBuffer` per direction on each core dcache port in
 `Socket`; its run and flush loops wait for an idle platform, which counts the
-packets on the links. The LSU's pending pool sizes from
+packets on the links, and under VM each buffer sends its empty level to its
+core's barrier. The LSU's pending pool sizes from
 `PLATFORM_MEMORY_LATENCY + 2 × L2_LINK_LATENCY + 2 × L1_LINK_LATENCY`; the
 dcache MSHRs, which a miss holds only below the dcache, do not count the L1
 link.
@@ -1217,14 +1228,14 @@ link.
 and `VX_CFG_ICACHE_NUM_BANKS` is fixed in `VX_gpu_pkg.sv` and at its
 instantiation (`WRITE_ENABLE=0`): with the fetch L0 it has one request port and
 an 8-byte word (one L0 fill beat), and with the L0 off one port per frontend
-slice and a 4-byte word. Likewise L2/L3 have no `WORD_SIZE` knob — `L2_WORD_SIZE` is
-`L1_LINE_SIZE` and `L3_WORD_SIZE` is `L2_SECTOR_SIZE`.
+slice and a 4-byte word; its line and sector are the L1's. The L3 has no
+`WORD_SIZE` knob: `L3_WORD_SIZE` is `L2_SECTOR_SIZE`.
 
 ### 8.5 Banking and memory ports
 
 | Parameter | Default | Effect |
 |---|---|---|
-| `VX_CFG_DCACHE_WORD_SIZE` | `min(L1_LINE_SIZE, min(MEM_BLOCK_SIZE, (XLEN/8) × pow(2, (clog2(NUM_LSU_LANES)+1)/2)))` | Coalescer output granule. Sets `NUM_REQS` and therefore the bank count. Smaller words → more banks (more MLP, more crossbar area); larger words → wider single-bank access. The `pow(2, (clog2(lanes)+1)/2)` term is a power-of-two rounding of a square root — there is no `sqrt` helper in the generator. |
+| `VX_CFG_DCACHE_WORD_SIZE` | `min(L1_SECTOR_SIZE, (XLEN/8) × pow(2, (clog2(NUM_LSU_LANES)+1)/2))` | Coalescer output granule. Sets `NUM_REQS` and therefore the bank count. Smaller words → more banks (more MLP, more crossbar area); larger words → wider single-bank access. The `pow(2, (clog2(lanes)+1)/2)` term is a power-of-two rounding of a square root — there is no `sqrt` helper in the generator. |
 | `VX_CFG_DCACHE_NUM_BANKS` | `pow(2, clog2(min(DCACHE_NUM_REQS, 16)))` | Bank count. |
 | `VX_CFG_L2_NUM_BANKS` / `VX_CFG_L3_NUM_BANKS` | `pow(2, clog2(min(<L>_NUM_REQS, 16)))` | Identical form; `NUM_REQS` counts upstream sockets/clusters. |
 | `VX_CFG_L1_MEM_PORTS` | `min(DCACHE_NUM_BANKS, PLATFORM_MEMORY_NUM_BANKS)` when either L1 is enabled | Concurrent transactions presented downstream. |

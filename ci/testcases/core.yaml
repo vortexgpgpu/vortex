@@ -169,6 +169,15 @@ tests:
   shape:
     cores: 4
     l2cache: true
+# The NVIDIA profiles' geometry: 128 B L1 lines of 32 B sectors on a 64 B L2
+# word, so each sector miss rides its slot of the wider socket bus.
+- id: parity-sgemm-l1-sector
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_WORD_SIZE=64 -DVX_CFG_L2_LINE_SIZE=128
+  shape: {l2cache: true}
 # FPU + LSU locality, multi-warp reuse (~1.29M cycles on the default shape).
 - id: parity-sgemm
   check: model_parity
@@ -222,6 +231,27 @@ tests:
   via: blackbox
   app: madmax
   args: -n16
+  configs: -DVX_CFG_NUM_WARPS=16
+# Whole-core CTAs at 16 warps in one slice: a CTA's later ranks launch into the
+# slots its own exited warps freed, while its slowest warps still run; also
+# with four issue slices, two fetch slices and slice-side retirement.
+- id: parity-cta-reuse-vecadd-w16
+  check: model_parity
+  via: blackbox
+  app: vecadd
+  args: -n16384
+  configs: -DVX_CFG_NUM_WARPS=16
+- id: parity-cta-reuse-vecadd-w16-ml
+  check: model_parity
+  via: blackbox
+  app: vecadd
+  args: -n16384
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=4
+- id: parity-cta-reuse-sgemm-w16
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
   configs: -DVX_CFG_NUM_WARPS=16
 # Fetch L0 (on by default, so the perf cases run it at 4 and 16 threads): two
 # warps, where fetch latency bounds issue; two and four fetch slices whose L0s

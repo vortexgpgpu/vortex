@@ -12,8 +12,8 @@
   },
   "graphics:perf_gate-draw3d-nt16:rtlsim": {
     "32": {
-      "cycles": 100021,
-      "instrs": 50941
+      "cycles": 99715,
+      "instrs": 50519
     },
     "app": "gfx_draw3d",
     "args": "-w 128 -h 128 -t box.cgltrace -r box_ref_128.png",

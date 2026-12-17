@@ -350,7 +350,10 @@ together, only once no walk is outstanding, and `flush_if.done` reports the
 same condition. `empty` — no request in the input stage or the output stage,
 no fault response owed, and the miss station idle — feeds `socket_mmu_drained = dmmu.empty ∧ immu.empty`,
 which the socket's busy waits on; a core's barrier and dcache flush wait on
-its own lanes' `lane_idle`. A request still offered to the input
+its own lanes' `lane_idle`. Both statuses the busy and the barrier read are
+registered, set only after a cycle in which the path held nothing and accepted
+none of its requests, so each reports a drain one cycle late; the flush reads
+`lane_idle` directly and latches its start. A request still offered to the input
 stage belongs to its client, which covers it.
 
 ### 3.7 The instruction side
@@ -373,8 +376,8 @@ between the tcache's and rtcache's miss ports and the DXA's gmem ports on one
 side and the socket arbiter's `TCACHE_MEM_ARB_IDX` / `RTCACHE_MEM_ARB_IDX` /
 `DXA_MEM_ARB_IDX` inputs on the other, one lane per port (`UMMU_TCACHE_IDX`,
 `UMMU_RTCACHE_IDX`, `UMMU_DXA_IDX` in
-[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)), each lane an L1 line wide with
-the socket arbiter's tag. With two DXA channels (`VX_CFG_DXA_ISSUE_WIDTH=2`)
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)), each lane one L2 word
+(`VX_CFG_L2_WORD_SIZE`) wide with the socket arbiter's tag. With two DXA channels (`VX_CFG_DXA_ISSUE_WIDTH=2`)
 both share lane `UMMU_DXA_IDX`: the DXA's round-robin output arbiter merges
 them before the MMU and marks the channel in the tag's low bit, and after it
 `dxa_lane_switch` sends channel 1's requests to the 2:1 arbiter behind dcache
@@ -586,7 +589,10 @@ parked requester is killed rather than stranded, and the same cycle
 `fault_if` pulses once with `{va = vpn << 12, access, amo}` as recorded at
 dispatch. Permissions are never judged here (§2.3). PTE fetches are ordinary
 cached line reads (`rw = 0`, byte-enable all ones, `attr = 0`), `DATA_SIZE`
-= the L1 line, one per level; the walker selects its PTE word from the line.
+= the word of the cache the walker reads, one read per level: the L2 word
+(`VX_CFG_L2_WORD_SIZE`) when it is a client of a single cluster's
+last-level L2 (`PTW_ON_L2`), else the L2 sector. The walker selects its PTE
+from the word.
 
 ### 6.3 Ports
 
@@ -780,10 +786,18 @@ units bound through ports:
   after the run has drained, when every MMU is already empty. The socket's
   dMMU and iMMU serve all its cores, core `c` on ports `c × N` to
   `c × N + N − 1`; the dMMU sends each core's SFU the level of its own lanes
-  (`ClientIdleOut`: nothing held in them and none of their requests parked),
-  which the core's barrier waits on, as the RTL's per-lane `lane_idle`
-  does. Unlike the RTL's `dcache_path_drained`, the barrier does not also
-  wait on the L1 link after the dMMU.
+  (`ClientIdleOut`: nothing in their input stages, in their output registers
+  or parked), which the core's barrier waits on, as the RTL's per-lane
+  `lane_idle` does. An output register holds a request through the cycle the
+  next stage takes it (`SimPortOut::held()`), whichever unit ticks first.
+  With an L1 link each lane's request and response `DelayBuffer` also sends
+  the SFU its empty level (`EmptyOut`, with the same `held()` on its output),
+  as the RTL's `dcache_path_drained` ANDs the link in. Every level reaches
+  the SFU through a latency-1 bind, registered as the RTL's
+  `dcache_path_fenced` is. The core itself covers a request from its
+  coalescer up to the cycle the dMMU takes it, through its own dcache ports,
+  as the RTL's barrier reads the core's same-cycle dcache request valids
+  beside `dcache_path_fenced`.
 - **`L2Tlb`** ([`tlb_l2.cpp`](../../sim/simx/mem/tlb_l2.cpp)) — one request
   per tick accepted round-robin over clients into a pipe that retires after
   `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first, then the

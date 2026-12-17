@@ -134,6 +134,15 @@ VX_CFG_EXT_TEX_FMT_ENABLE = "VX_CFG_EXT_TEX_ENABLE"
 # The geometry front end lives inside the rasterizer.
 VX_CFG_EXT_GEOM_ENABLE = "VX_CFG_EXT_RASTER_ENABLE"
 
+# Rules between knob values. gen_config.py checks them whenever it resolves a
+# configuration, and every Makefile resolves its CONFIGS through config.mk's
+# vx_xconfigs, so a build that breaks one stops with its error. The RTL that
+# depends on a rule also asserts it.
+[[check]]
+# FPnew has no lane serializer: every lane gets its own processing element.
+rule = "expr: not $VX_CFG_FPU_TYPE_FPNEW or max($VX_CFG_FMA_PE_RATIO, $VX_CFG_FMA64_PE_RATIO, $VX_CFG_FDIV_PE_RATIO, $VX_CFG_FSQRT_PE_RATIO, $VX_CFG_FCVT_PE_RATIO, $VX_CFG_FNCP_PE_RATIO) == 1"
+error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the STD or DSP FPU for serialized lanes"
+
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
 VX_CFG_NUM_WARPS = 4
@@ -179,20 +188,27 @@ VX_CFG_NUM_GPR_BANKS = 4
 VX_CFG_NUM_VGPR_BANKS = 2
 
 [memory]
-# Memory block size in bytes: the L1 line size and the L2/L3 sector (fill) size.
+# Memory block size in bytes: the default L1 line size and L2/L3 sector (fill) size, and the largest transfer any memory port carries.
 VX_CFG_MEM_BLOCK_SIZE = 64
 # Device memory byte-address width in bits: 48 at XLEN 64, else 32.
 VX_CFG_MEM_ADDR_WIDTH = "expr: 48 if $VX_CFG_XLEN_64 else 32"
 
-# L1 block = memory bus (MEM_BLOCK), shared by icache/dcache/gfx + L2 input word.
-# L2/L3 are sectored: a doubled line halves tags while the sector (= MEM_BLOCK)
-# stays the fill/transaction granule. When a level is disabled it is a passthrough
-# and forwards the upstream granule unchanged.
+# L1 line (icache, dcache) in bytes; one memory block by default.
+# The geometry chains L1 sector <= L2 word <= L2 sector <= MEM_BLOCK: a cache
+# bank serves one word per clock, and a word never spans two sectors. L2/L3 are
+# sectored: a doubled line halves tags while the sector stays the
+# fill/transaction granule. When a level is disabled it is a passthrough and
+# forwards the upstream granule unchanged.
 VX_CFG_L1_LINE_SIZE   = "expr: $VX_CFG_MEM_BLOCK_SIZE"
-# L2 cache line size in bytes: two memory blocks (two sectors) when the L2 is enabled, else the L1 line size.
-VX_CFG_L2_LINE_SIZE   = "expr: (2 * $VX_CFG_MEM_BLOCK_SIZE) if $VX_CFG_L2_ENABLE else $VX_CFG_L1_LINE_SIZE"
-# L2 sector size in bytes, the L2 fill and memory-transaction granule: one memory block when enabled, else the L1 line size.
-VX_CFG_L2_SECTOR_SIZE = "expr: $VX_CFG_MEM_BLOCK_SIZE if $VX_CFG_L2_ENABLE else $VX_CFG_L1_LINE_SIZE"
+# L1 sector in bytes, the icache/dcache fill and miss-request granule: the L1 line, at most one memory block.
+VX_CFG_L1_SECTOR_SIZE = "expr: min($VX_CFG_L1_LINE_SIZE, $VX_CFG_MEM_BLOCK_SIZE)"
+# L2 word in bytes: the socket memory bus to the L2, the bytes an L2 bank serves per clock; the L1 line, at most one memory block.
+# An L1 sector narrower than it rides it with byte enables.
+VX_CFG_L2_WORD_SIZE   = "expr: min($VX_CFG_L1_LINE_SIZE, $VX_CFG_MEM_BLOCK_SIZE)"
+# L2 cache line size in bytes: two memory blocks (two sectors) when the L2 is enabled, else the L2 word.
+VX_CFG_L2_LINE_SIZE   = "expr: (2 * $VX_CFG_MEM_BLOCK_SIZE) if $VX_CFG_L2_ENABLE else $VX_CFG_L2_WORD_SIZE"
+# L2 sector size in bytes, the L2 fill and memory-transaction granule: one memory block when enabled, else the L2 word.
+VX_CFG_L2_SECTOR_SIZE = "expr: $VX_CFG_MEM_BLOCK_SIZE if $VX_CFG_L2_ENABLE else $VX_CFG_L2_WORD_SIZE"
 # L3 cache line size in bytes: two memory blocks (two sectors) when the L3 is enabled, else the L2 sector size.
 VX_CFG_L3_LINE_SIZE   = "expr: (2 * $VX_CFG_MEM_BLOCK_SIZE) if $VX_CFG_L3_ENABLE else $VX_CFG_L2_SECTOR_SIZE"
 # L3 sector size in bytes, the L3 fill and memory-transaction granule: one memory block when enabled, else the L2 sector size.
@@ -499,7 +515,7 @@ VX_CFG_DCACHE_NUM_WAYS = 4
 # Coalescer/bank granule (banks = footprint/word, NUM_BANKS = NUM_REQS). Word is
 # reduced ~sqrt(lanes) below the block so banks scale for MLP while the word/bus
 # stays moderate: NT 1/2/4/8/16/32/64 -> word 4/8/8/16/16/32/32, banks 1/1/2/2/4/4/8.
-VX_CFG_DCACHE_WORD_SIZE = "expr: min($VX_CFG_L1_LINE_SIZE, min($VX_CFG_MEM_BLOCK_SIZE, ($VX_CFG_XLEN / 8) * pow(2, (clog2($VX_CFG_NUM_LSU_LANES) + 1) / 2)))"
+VX_CFG_DCACHE_WORD_SIZE = "expr: min($VX_CFG_L1_SECTOR_SIZE, (($VX_CFG_XLEN / 8) * pow(2, (clog2($VX_CFG_NUM_LSU_LANES) + 1) / 2)))"
 # Data cache: 1 = write-back, 0 = write-through; derived on only when the dcache is the last-level cache of a single-core build.
 VX_CFG_DCACHE_WRITEBACK = "expr: int($dcache_is_llc and $single_core)"
 # LAZY_FETCH: a store miss allocates its line without a fill and a later read
@@ -518,14 +534,11 @@ VX_CFG_DCACHE_REPL_POLICY = "expr: $__cache_repl_fifo"
 VX_CFG_DCACHE_MSHR_SIZE = "expr: clamp(pow(2, clog2(($l1_mem_bytes_in_flight + $dcache_inflight_bytes - 1) // $dcache_inflight_bytes)), 16, 64) if $VX_CFG_DCACHE_ENABLE else 16"
 dcache_inflight_bytes = "expr: $VX_CFG_NUM_CLUSTERS * up($VX_CFG_NUM_CORES // $VX_CFG_SOCKET_SIZE) * up($VX_CFG_NUM_DCACHES) * $VX_CFG_DCACHE_NUM_BANKS * $VX_CFG_DCACHE_SECTOR_SIZE"
 # Derived: data cache line size in bytes, always the L1 line size; set VX_CFG_L1_LINE_SIZE instead.
-# dcache is unsectored: line = sector = mem transaction granule = L1_LINE (which
-# defaults to MEM_BLOCK but can be configured smaller). Banking comes from the
-# reduced WORD above (>= sector is clamped), not the line. Deriving from L1_LINE
-# (rather than hardcoding MEM_BLOCK) keeps line/sector/word/mem-bus consistent
-# when L1_LINE is overridden, so a sub-block line stays a valid sectored config.
+# Banking comes from the reduced WORD above (clamped to the sector), not the
+# line; the dcache is sectored when L1_SECTOR_SIZE is below the line.
 VX_CFG_DCACHE_LINE_SIZE = "expr: $VX_CFG_L1_LINE_SIZE"
-# Data cache: sector size in bytes, the fill and memory-request granule; defaults to the L1 line size, so the dcache is unsectored.
-VX_CFG_DCACHE_SECTOR_SIZE = "expr: $VX_CFG_L1_LINE_SIZE"
+# Derived: data cache sector size in bytes, the fill and memory-request granule; set VX_CFG_L1_SECTOR_SIZE instead.
+VX_CFG_DCACHE_SECTOR_SIZE = "expr: $VX_CFG_L1_SECTOR_SIZE"
 # Data cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that,
 # plus one with more than eight banks (as the instruction cache's).
 VX_CFG_DCACHE_LATENCY = "expr: 2 + int($VX_CFG_DCACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_DCACHE_SIZE) - clog2(16384))"

@@ -43,7 +43,9 @@
     "VX_CFG_FCVT_PE_RATIO": 8,
     "VX_CFG_FMA64_PE_RATIO": 64,
     "VX_CFG_L1_LINK_LATENCY": 2,
-    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true,
+    "VX_CFG_L1_LINE_SIZE": 128,
+    "VX_CFG_L1_SECTOR_SIZE": 32
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -54,7 +56,9 @@
     "VX_CFG_L2_NUM_BANKS": 64,
     "VX_CFG_L2_MSHR_SIZE": 192,
     "VX_CFG_CP_LLC_CLIENT": 1,
-    "VX_CFG_L2_LINK_LATENCY": 135
+    "VX_CFG_L2_LINK_LATENCY": 135,
+    "VX_CFG_L2_LINE_SIZE": 128,
+    "VX_CFG_L2_SECTOR_SIZE": 64
   },
   "platform": {
     "VX_CFG_PLATFORM_MEMORY_NUM_BANKS": 32,
@@ -118,6 +122,8 @@
     "FMA64_PE_RATIO": "FP64 FMA at 1/64 of the FP32 rate: 2 FP64 results per clock per SM against 128 FP32 (CUDA C++ Programming Guide, arithmetic instruction throughput, compute capability 12.0; arXiv 2507.10789 Table I: 2 FP64 units per SM on GB203). How those units map onto the 4 processing blocks is not documented. A Vortex block keeps at least one full-rate PE, so 32 FPU lanes / 64 rounds up to 1 F64 FMA PE: 1/32 of FP32, twice the part's FP64 rate. FP64 division, square root and conversions take the FDIV/FSQRT/FCVT rates",
     "FDIV_PE_RATIO, FSQRT_PE_RATIO, FCVT_PE_RATIO": "16 results per clock per SM, 4 per processing block: FP32 reciprocal and reciprocal square root, on which division and square root are built, and the 32-bit type conversions (CUDA C++ Programming Guide, arithmetic instruction throughput); 32 FPU lanes / 8, compute capability 12.0",
     "LMEM_SIZE, LMEM_LOG_SIZE, DCACHE_SIZE": "100 KB maximum shared memory per SM (compute capability 12.0 device query: 102400 B per SM) in a 128 KB window. DCACHE_SIZE keeps the whole 128 KB L1/shared pool: the driver gives a kernel the L1 its shared-memory use leaves",
-    "L1_LINK_LATENCY": "2 core cycles each way between a core and its dcache, the L1 load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 35-cycle L1 hit latency in 'reference'"
+    "L1_LINK_LATENCY": "2 core cycles each way between a core and its dcache, the L1 load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 35-cycle L1 hit latency in 'reference'",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE": "L1_LINE_SIZE 128, L1_SECTOR_SIZE 32: 128 B L1 lines of four 32 B sectors, filled a sector at a time (Nsight Compute Kernel Profiling Guide (sector: 'aligned 32 byte-chunk of memory in a cache line'; 'an L1 or L2 cache line is four sectors, i.e. 128 bytes'); GPGPU-Sim/Accel-Sim tested-cfgs SM86_RTX3070 (the nearest consumer part GPGPU-Sim models): -gpgpu_cache:dl1 S:4:128:256 and dl2 S:64:128:16 (S = sectored, 32 B sectors; N = unsectored)). The icache takes the same line and sector",
+    "L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Cache geometry, as Vortex models it: a cache bank serves one word per clock and a word never spans two sectors (L1 sector <= L2 word <= L2 sector <= the 64 B memory block). L2_WORD_SIZE 64: the bytes an L2 bank (slice) returns per clock, 64 B/clk on A100 (NVIDIA, Hot Chips 32, 2020: 80 slices x 64 B/clk = 5120 B/clk; A100 whitepaper: 5120 B/clk L2 read bandwidth); per-slice width unpublished, A100's assumed; 64 banks x 64 B = 4 KB/clk against the measured ~3.5 KB/clk (L2_NUM_BANKS). An L1 sector request rides one 64 B beat with byte enables on its slot. L2_LINE_SIZE 128, L2_SECTOR_SIZE 64: the part's L2 line is 128 B; its 32 B sector is unreachable here because the 64 B L2 word may not span two sectors, so the sector is the word, 64 B (Jia et al., arXiv 1804.06826 Table 3.1 and arXiv 1903.07486, measure a 64 B L2 fill granule on Volta and Turing)"
   }
 }

@@ -81,7 +81,7 @@ features with "—" in the summary are always on. The derived defaults:
 - `FETCH_WIDTH` is the lowest set bit of `ISSUE_WIDTH` (the issue width when
   it is a power of two); `ICACHE_NUM_BANKS` is 1 with the [fetch L0](#fetch-l0) (on by
   default), else `FETCH_WIDTH` rounded up to a power of two.
-- `DCACHE_WORD_SIZE` = min(line, bus granule, XLEN/8 · 2^⌊(log2(LSU lanes) + 1)/2⌋);
+- `DCACHE_WORD_SIZE` = min(L1 sector, XLEN/8 · 2^⌊(log2(LSU lanes) + 1)/2⌋);
   `DCACHE_NUM_BANKS` = the dcache request count, capped at 16 and rounded up
   to a power of two; `DCACHE_BANK_HASH` is on at 4 or more banks.
   `L2_BANK_HASH` is 1; the L3 has no bank hash; only the dcache has a set hash.

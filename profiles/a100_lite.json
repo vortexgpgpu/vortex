@@ -46,6 +46,7 @@
     "VX_CFG_DCACHE_MSHR_SIZE": 24,
     "VX_CFG_DCACHE_NUM_BANKS": 4,
     "VX_CFG_LMEM_LOG_SIZE": 16,
+    "VX_CFG_LMEM_SIZE": 65536,
     "VX_CFG_LMEM_NUM_BANKS": 16,
     "VX_CFG_ICACHE_SIZE": 131072,
     "VX_CFG_ICACHE_NUM_WAYS": 16
@@ -82,11 +83,12 @@
     "DXA, DMA off": "Ampere has no TMA; the cp.async LDGSTS path has no Vortex equivalent beyond plain loads",
     "TEX, RASTER, OM, RTU off": "GA100 has no RT cores or display/graphics pipeline in its compute SKU",
     "SOCKET_SIZE 1": "L1/shared memory per SM",
-    "DCACHE 128 KB + LMEM 64 KB": "192 KB unified L1/shared per SM (whitepaper); Vortex keeps them separate and caps LMEM at 64 KB for XLEN 64 (VX_mem_unit asserts LMEM_BASE_ADDR = STACK_BASE 0x1FFFF0000 is aligned to the LMEM size, which only holds up to 64 KB), so the split is 128 KB L1D + 64 KB shared instead of the A100's up to 164 KB shared",
+    "DCACHE 128 KB + LMEM 64 KB": "192 KB unified L1/shared per SM (whitepaper); Vortex keeps them separate and caps LMEM at 64 KB for XLEN 64 (VX_mem_unit asserts LMEM_BASE_ADDR = STACK_BASE 0x1FFFF0000 is aligned to the LMEM size, which only holds up to 64 KB), so the split is 128 KB L1D + 64 KB shared instead of the A100's up to 164 KB shared. LMEM_SIZE is set with LMEM_LOG_SIZE because a100 sets its 164 KB capacity explicitly, which would otherwise carry over into a 64 KB window",
     "DCACHE 8-way, MSHR 24 per bank": "kept from rtx5080_full for a like-for-like Foldsim comparison (A100 L1 associativity not published)",
     "DCACHE_NUM_BANKS 4": "L1 at 128 B/clk/SM: 4 banks x 32 B words (DCACHE_WORD_SIZE as VX_config.toml derives it for 8 LSU lanes), the A100 L1 data bandwidth (whitepaper: 128 B/clk/SM)",
     "ICACHE 128 KB, 16-way": "per-SM L1 instruction cache class size used for the A100-faithful study",
     "memory scaled with the SMs (rule)": "n SMs get the chip's n/108 share: L2_NUM_BANKS = PLATFORM_MEMORY_NUM_BANKS = min(n, 32), powers of two (the a100 profile's 32 at full scale); L2_SIZE ~0.3 MiB per SM (32 MiB / 108) rounded to a power of two, the full 32 MiB from 64 SMs; PLATFORM_MEMORY_PEAK_BW = 1555000 x n / 108 MB/s; PLATFORM_MEMORY_DATA_RATE = PEAK_BW / (banks x 16 B) MT/s, so the modelled channels deliver PEAK_BW (the DRAM model's bandwidth is banks x 16 B x data rate; PEAK_BW alone is only reported to the runtime). The array timing is in nanoseconds, so latency is unchanged",
-    "L2 256 KB, 1 bank, 16-way, MSHR 192; 1 HBM2 channel at 900 MT/s = 14,398 MB/s": "1 SM by the rule above; 16 ways and MSHR 192 per slice from GPGPU-Sim SM80_A100 dl2"
+    "L2 256 KB, 1 bank, 16-way, MSHR 192; 1 HBM2 channel at 900 MT/s = 14,398 MB/s": "1 SM by the rule above; 16 ways and MSHR 192 per slice from GPGPU-Sim SM80_A100 dl2",
+    "L1_LINE_SIZE, L1_SECTOR_SIZE, L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "inherited (a100): 128 B L1 lines of 32 B sectors, 128 B L2 lines, 64 B L2 bank word"
   }
 }

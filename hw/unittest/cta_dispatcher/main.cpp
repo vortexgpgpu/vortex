@@ -406,7 +406,7 @@ int main(int argc, char **argv) {
         std::vector<int> rk;
         for (int gw : groups[g]) {
           for (int k = 0; k < cta.nwarps; ++k) {
-            if (cta.rank_seen[k] == gw) {
+            if (cta.rank_seen[k] == gw && cta.rank_group[k] == g) {
               rk.push_back(k);
             }
           }

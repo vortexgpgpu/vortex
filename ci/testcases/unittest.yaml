@@ -104,6 +104,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_perf_fingerprint.py"
     touches: [ci/perf_baseline.py, ci/gen_config.py, ci/test_runner.py, ci/test_perf_fingerprint.py]
+  # gen_config.py's [[check]] rules: a broken rule, an ill-formed one or one
+  # that reaches an [[extern]] stops the configuration with its message.
+  - id: ci-gen-config
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_config.py"
+    touches: [ci/gen_config.py, ci/test_gen_config.py, VX_config.toml]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and

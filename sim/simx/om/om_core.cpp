@@ -32,8 +32,8 @@ namespace {
 // Ocache configuration constants (default config).
 constexpr uint32_t kOcacheNumReqs  = VX_CFG_OCACHE_NUM_BANKS;
 constexpr uint32_t kOcacheMemPorts = 1;
-constexpr uint32_t kOcacheLineSize = VX_CFG_MEM_BLOCK_SIZE;
-constexpr uint64_t kOcacheLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+constexpr uint32_t kOcacheLineSize = VX_CFG_L2_WORD_SIZE;
+constexpr uint64_t kOcacheLineMask = ~uint64_t(kOcacheLineSize - 1);
 
 // Samples of a multisampled pixel, each its own column of the planes.
 constexpr uint32_t kMsaaSamples = 4;
@@ -49,8 +49,8 @@ constexpr uint32_t kTrunkPorts = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
 // socket's issue slots.
 constexpr uint32_t kMaxOpen = VX_CFG_SOCKET_SIZE * VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_THREADS;
 
-// An aperture store arrives as an L1 line whose byteen selects its words.
-constexpr uint32_t kApertureLine = VX_CFG_L1_LINE_SIZE;
+// An aperture store arrives as an L2 word whose byteen selects its words.
+constexpr uint32_t kApertureLine = VX_CFG_L2_WORD_SIZE;
 constexpr uint32_t kApertureWords = kApertureLine / 4;
 
 // The ingress's record stage (2 entries, registered) and its OM bus output

@@ -123,7 +123,7 @@
   <text x="512" y="654" class="ts">VX_mem_bus_arb NUM_WALKERS→1, round-robin; the walker index is</text>
   <text x="512" y="670" class="ts">appended to the tag (TAG_SEL_IDX) so responses demux back.</text>
   <text x="512" y="686" class="ts">REQ_OUT_BUF=3: the port leaves the PTW fully registered.</text>
-  <text x="512" y="706" class="ts">DATA_SIZE = L1 line: one line read per level, PTE word selected</text>
+  <text x="512" y="706" class="ts">DATA_SIZE = L2_WORD_SIZE: one word read per level, PTE selected</text>
   <text x="512" y="722" class="ts">by pte_sel; rw=0, byteen all ones, attr=0 (cacheable, no bypass).</text>
   <text x="512" y="742" class="tt">Attached to the shared L2 as client L2_PTW_IDX — PTEs are cached</text>
   <text x="512" y="758" class="tt">like data, and repeat walks of a hot table hit in the L2.</text>

@@ -62,7 +62,8 @@ private:
   // raised. Called only from this unit's tick().
   uint32_t execute(instr_trace_t *trace);
 
-  uint32_t latency_of(const instr_trace_t* trace) const;
+  // Cycles from issue to result on a datapath of `lanes` lanes.
+  uint32_t latency_of(const instr_trace_t *trace, uint32_t lanes) const;
 
   // The operation reads or writes an FP64 value.
   static bool is_fp64(const instr_trace_t *trace);

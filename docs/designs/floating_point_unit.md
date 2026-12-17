@@ -76,7 +76,7 @@ it.
 | 1 | `vx_rsqrtf` | 1/√x | x < 0 → NaN, +inf → 0 |
 | 2 | `vx_ex2f` | 2^x | \|x\| ≥ 128 → inf or 0; 0 → 1 |
 | 3 | `vx_lg2f` | log₂ x | x < 0 → NaN, 0 → −inf |
-| 4 | `vx_sinpif` | sin(πx) | |
+| 4 | `vx_sinpif` | sin(πx) | 0 < \|x\| < 2^−25 → ±0 |
 | 5 | `vx_cospif` | cos(πx) | |
 | 6 | `vx_tanhf` | tanh x | \|x\| ≥ 8 → ±1; \|x\| < 2^−5 → x |
 
@@ -143,6 +143,9 @@ Each core wraps its units in a
 `NUM_PES = max(1, NUM_LANES / <class>_PE_RATIO)`. With `B = NUM_LANES /
 NUM_PES` batches, a request holds the backend input for `B` cycles (masked
 lanes included) and its result leaves `B − 1` cycles later than at ratio 1.
+A serialized divide or square root core also registers the batch select
+before its units (`PE_REG`), so the select's mux stays out of the dividers'
+first stage, and its result leaves one more cycle later.
 The request switch is unbuffered, so requests behind a serializing one wait
 whatever their class. Operation, formats, `op_mod` and `frm` travel once per
 request. The units are fixed-latency pipelines with a clock enable that the
@@ -154,7 +157,8 @@ otherwise the backend adds an F64 FMA core of `fma64`-only PEs behind its own
 serializer, steered by `dst_fmt`, and the F32 pool drops its `fma64`s. F64
 divide, square root and conversion stay on the merged units of their classes.
 In `VX_fpu_std`, `FSQRT_PE_RATIO` must equal `FDIV_PE_RATIO`. `VX_fpu_fpnew`
-accepts only ratio 1.
+accepts only ratio 1: the configuration rejects any other (a `[[check]]` rule
+in `VX_config.toml`), and the module asserts it (`STATIC_ASSERT`).
 
 ![Format sharing](../assets/img/fpu_format_sharing.svg)
 
@@ -306,8 +310,9 @@ instructions interleave, so a per-block accumulator would mix warps.
   `hw-fpu` unit test covers the area-reduced configurations for
   correctness only).
 - **Cost:** a request holds the core input for `B` cycles, its result leaves
-  `B − 1` cycles later, and requests of other classes behind it wait (the
-  switch is unbuffered).
+  `B − 1` cycles later (`B` for divide and square root, whose batch select
+  is registered), and requests of other classes behind it wait (the switch
+  is unbuffered).
 
 ### 4.5 One unit for all formats in the rare classes
 
@@ -389,7 +394,7 @@ instructions interleave, so a per-block accumulator would mix warps.
 - **Gain:** the `tfu` `fpga_gate` entry uses 1 BRAM, 3 DSPs and 2,030 LUTs
   at 317.9 MHz against a 300 MHz target
   (`ci/baselines/synthesis/xilinx/tfu.json`, recorded 2026-11-14). An FP32
-  `rcp` takes 7 cycles against 17 for an F32 `fdiv` (§4.12).
+  `rcp` takes 9 cycles against 17 for an F32 `fdiv` (§4.12).
 - **Cost:** approximate results within the §7.8 bounds; no flags, no
   rounding modes.
 
@@ -397,17 +402,18 @@ instructions interleave, so a per-block accumulator would mix warps.
 
 - **Problem:** argument reduction and the polynomial sum would each need a
   subtract, a compare or a negate on the critical path.
-- **Mechanism:** ex2 and sin/cos reduce with a shift of
-  `x_sig << {x_e[7], x_e[4:0]}` and no subtract or compare; the +1 of an ex2
-  negation is deferred as carries to the ROM-address stage (§7.1, §7.2); lg2
-  computes both signs in parallel in the sum (§7.5)
+- **Mechanism:** ex2 and sin/cos share one shift of
+  `x_sig << {x_e[7], x_e[4:0]}`, with no subtract or compare, in a stage of
+  its own (§7.1); lg2 adds `k·2^30` in a stage after the sum and computes
+  both signs in parallel (§7.5)
   ([`VX_tfu_pe.sv`](../../hw/rtl/tfu/VX_tfu_pe.sv)).
-- **Gain:** the 7-stage PE meets the gate at 317.9 MHz FPGA and 1239 MHz
-  (Beacon ASIC) (`ci/baselines/synthesis/{xilinx,beacon_asic}/tfu.json`); not
-  measured as an A/B.
-- **Cost:** the shift covers exponents 96 to 159; outside it the reduced
-  argument is zero. Below 2^−31 that costs sinpi an absolute error under
-  π·2^−31 (inside the §7.8 bound); from 2^33 up every sin/cos argument is an
+- **Gain:** the 9-stage PE reaches 1277.1 MHz on Beacon ASIC
+  (`ci/baselines/synthesis/beacon_asic/tfu.json`); not measured as an A/B.
+- **Cost:** the shift and the lg2 add take a stage each (two of the nine);
+  the shift covers exponents 96 to 159, and outside it the reduced argument
+  is zero. With the 6 fraction bits the interpolation drops, sinpi returns
+  ±0 for 0 < |x| < 2^−25, an absolute error under π·2^−25 (inside the §7.8
+  bound); from 2^33 up every sin/cos argument is an
   even integer, and ex2 overflows to a special from exponent 134.
 
 ### 4.12 Performance model
@@ -427,8 +433,8 @@ FPU latencies in cycles (`VX_config.toml` `[fpu]`; "F64" = D enabled):
 commit at latency + 1 + (`B` − 1); each core accepts one request per `B`
 cycles (§3.4).
 
-TFU: 7 cycles in the PE; a request occupies the SFU for `NUM_SFU_LANES /
-NUM_TFU_LANES` cycles per active packet.
+TFU: `VX_TFU_LATENCY` = 9 cycles in the PE; a request occupies the SFU for
+`NUM_SFU_LANES / NUM_TFU_LANES` cycles per active packet.
 
 Area and timing gates: the FPU is measured inside the `core` entries of
 [`ci/testcases/fpga_gate.yaml`](../../ci/testcases/fpga_gate.yaml) and
@@ -482,8 +488,8 @@ the Beacon all-features configuration.
   source as overflow, so `RTZ` and `RDN`/`RUP` toward zero return the largest
   finite value (`FCVT.S.D`, `FCVT.H.S`, `FCVT.H.D`), and `FCVT.H.S` of a
   signaling NaN does not raise NV. DPI, STD and DSP are correct.
-- **TFU:** FP32 only, subnormal inputs flush, results within the §7 bounds only,
-  no flags, one rounding (half up).
+- **TFU:** FP32 only, subnormal inputs read as zero (subnormal results are
+  returned), results within the §7 bounds only, no flags, one rounding (half up).
 
 ## 6. How is it checked and configured
 
@@ -534,43 +540,51 @@ unboxes the input (unboxed → qNaN `0x7fc00000`) and boxes the result.
 Each [`VX_tfu_pe`](../../hw/rtl/tfu/VX_tfu_pe.sv) evaluates
 `P = A0 + A1·xl + A2·xl²` on a fraction `xl` of the reduced argument, with
 coefficients from [`VX_tfu_rom`](../../hw/rtl/tfu/VX_tfu_rom.sv): 512 × 72
-bits (one RAMB36), Q30 fixed point, A0 32 bits, A1 27, A2 20. `VX_TFU_LATENCY`
-= 7 is asserted against the seven stages below. The functions differ only
-in the classify-and-reduce stage and in their ROM tables:
+bits (one RAMB36), Q30 fixed point, A0 32 bits, A1 27, A2 20.
+`VX_TFU_LATENCY` = 9 (`VX_types.toml`) is asserted against the nine stages
+below, numbered 0 to 8. The functions differ only in classify and reduce
+(stages 0 and 1) and in their ROM tables:
 
-### 7.1 Classify and reduce
+### 7.1 Classify and reduce (stages 0 and 1)
 
-Special inputs are detected; the argument is reduced to a table, a 7-bit
-index, an 18-bit fraction `xl` and a result exponent. ex2 and sin/cos take
-the fixed-point `x_sig << {x_e[7], x_e[4:0]}` for `x_e` in [96, 159], a shift
-with no subtract or compare; the +1 of an ex2 negation is deferred as carries.
+Stage 0 unpacks the input and takes the fixed-point argument of ex2 and
+sin/cos, `x_sig << {x_e[7], x_e[4:0]}` for `x_e` in [96, 159], one shift with
+no subtract or compare. Stage 1 detects the special inputs and reduces the
+argument to a table, a 7-bit index, an 18-bit fraction `xl` and a result
+exponent; it negates the ex2 argument of a negative input, folds the sin/cos
+quadrant and catches the exact sin/cos ±1 case.
 
-### 7.2 ROM address
+### 7.2 ROM address (stage 2)
 
-The deferred carries are applied and the exact sin/cos ±1 case is caught;
-the ROM is addressed at base + index, and its 2-cycle read returns in the multiply stage.
+The ROM is addressed at base + index; its 2-cycle read returns in the
+multiply stage.
 
-### 7.3 Square
+### 7.3 Square (stage 3)
 
 `xl² >> 18`.
 
-### 7.4 Multiply
+### 7.4 Multiply (stage 4)
 
 `A1·xl` (27 × 19) and `A2·xl²` (20 × 19).
 
-### 7.5 Sum
+### 7.5 Sum (stages 5 and 6)
 
-`P = A0 + (A1·xl >> 18) + (A2·xl² >> 18)`; lg2 adds `k·2^30`, computing both
-signs in parallel so no negate follows.
+Stage 5 sums `P = A0 + (A1·xl >> 18) + (A2·xl² >> 18)`. Stage 6 adds lg2's
+`k·2^30`, computing both signs in parallel so no negate follows.
 
-### 7.6 Normalize
+### 7.6 Normalize (stage 7)
 
-40-bit leading-zero count.
+40-bit leading-zero count; the shift of a subnormal result is computed here
+so stage 8 starts from a registered amount.
 
-### 7.7 Round and pack
+### 7.7 Round and pack (stage 8)
 
-Round half up on the guard bit; a biased exponent ≥ 255 gives infinity, ≤ 0
-a signed zero; specials from the classify-and-reduce stage override.
+Round half up on the guard bit; a biased exponent ≥ 255 gives infinity. At
+a biased exponent ≤ 0 the significand and guard bit shift down `1 − exp`
+places to the 2^−149 position and round there, so rcp of |x| > 2^126 and ex2
+of x in [−150, −126) return subnormals (a carry gives 2^−126; below that, a
+signed zero). Specials from the classify-and-reduce stage override; ex2 of
+x ≤ −256 is the zero special.
 
 ### 7.8 Tables, model and accuracy
 
@@ -583,8 +597,8 @@ a signed zero; specials from the classify-and-reduce stage override.
 | sinpi, cospi | 64 @ 384, sin(π/2·t) | quadrant fold; cos reads at `1 − t` |
 | tanh | 64 @ 448, 8 binades 2^−5..2^2 × 8 intervals | prescale 2^−(j+4) per binade |
 
-Subnormal inputs read as zero (same sign); there are no rounding modes and no
-`fflags`.
+Subnormal inputs read as zero (same sign); subnormal results are kept
+(§7.7); there are no rounding modes and no `fflags`.
 
 The tables are generated by
 [`hw/scripts/gen_tfu_tables.py`](../../hw/scripts/gen_tfu_tables.py) (minimax
@@ -594,21 +608,48 @@ fit by Lawson iteration; `--check`, `--report`), which writes
 (`vortex::tfu::eval`) is the bit-exact C model of the PE that SimX, the unit
 test and the regression share.
 
-**Accuracy.** `raw_accurate` in
-[`tests/regression/tfu/main.cpp`](../../tests/regression/tfu/main.cpp) checks
-each result against libm in double precision, on the test's inputs (a quarter
-of them arbitrary bit patterns), excluding specials and results decided by the
-flush-to-zero or overflow rules:
+**Accuracy.** The bounds below were proven by an exhaustive sweep of the
+golden model (`sw/common/tfu.cpp`) over all 2^32 inputs against a
+high-precision reference. ULP errors are in ulps of the exact result, over
+normal finite inputs.
 
-| function | bound |
+| function | proven bound |
 |---|---|
-| rcp, rsqrt, ex2 | ≤ 2 ULP |
-| lg2 | absolute ≤ 2^−22 for x in [0.5, 2], else ≤ 2 ULP |
-| sinpi, cospi | absolute ≤ 2^−21 |
-| tanh | relative ≤ 2^−11 |
+| rcp | 0.834 ULP |
+| rsqrt | 1.257 ULP |
+| ex2 | 0.964 ULP |
+| lg2 | absolute 2^−23.25 for x in [0.5, 2], else 1.093 ULP |
+| sinpi, cospi | absolute 2^−22.33 |
+| tanh | relative 2^−11.58 |
+| `vx_sqrtf_fast` (`x·rsqrt(x)`) | 1.620 ULP |
+| `vx_divf_fast` (`a·rcp(b)`) | ≤ 2.000 ULP for \|b\| in [2^−126, 2^126] and a normal quotient (≤ 1.603 unless the quotient is a power of two) |
 
-The composites' tolerances are in the same file. The bounds are measured on
-those inputs, not proven.
+Subnormal results are within 0.666 ULP for rcp and 0.723 ULP for ex2. The
+absolute bounds leave relative error unbounded near lg2's zero (x = 1) and
+near the zeros of sinpi and cospi.
+
+Specials, bit-exact:
+- **NaN:** canonical quiet NaN `0x7fc00000` (a signaling NaN is quietened,
+  the sign is dropped).
+- **±inf:** rcp → ±0; rsqrt +inf → +0, −inf → NaN; ex2 +inf → +inf,
+  −inf → +0; lg2 +inf → +inf, −inf → NaN; sinpi, cospi → NaN; tanh → ±1.
+- **±0:** rcp → ±inf; rsqrt → ±inf; ex2 → 1; lg2 → −inf; sinpi → ±0;
+  cospi → 1; tanh → ±0.
+- **Subnormal inputs** behave exactly as ±0. That is correct for ex2 and
+  cospi. IEEE differs for rcp (±inf; IEEE is finite for |x| ≥ 2^−128),
+  rsqrt (±inf; IEEE 2^63 to 2^74.5, or NaN for negative x), lg2 (−inf; IEEE
+  −126 to −149, or NaN for negative x), and sinpi and tanh (±0; IEEE πx
+  and x).
+- **Zero results of normal inputs:** sinpi of 0 < |x| < 2^−25 is ±0, and
+  cospi(±0.49999997) is 0.
+- **Rounding tie:** ex2(−150) returns 2^−149 (half up; RNE gives 0).
+- No result has the wrong sign, and no finite result overflows to infinity.
+
+`raw_accurate` in
+[`tests/regression/tfu/main.cpp`](../../tests/regression/tfu/main.cpp) checks
+each result against libm in double precision on the test's inputs, with looser
+tolerances than the bounds above; the composites' tolerances are in the same
+file.
 
 ## Appendix: SimX models
 

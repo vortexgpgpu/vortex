@@ -1,11 +1,12 @@
-#include <iostream>
-#include <unistd.h>
-#include <string.h>
-#include <vector>
-#include <chrono>
-#include <vortex2.h>
-#include <cmath>
 #include "common.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <string.h>
+#include <unistd.h>
+#include <vector>
+#include <vortex2.h>
 
 #define FLOAT_ULP 6
 
@@ -49,6 +50,29 @@ public:
   }
 };
 
+template <>
+class Comparator<double> {
+public:
+  static const char *type_str() {
+    return "double";
+  }
+  static double generate() {
+    return static_cast<double>(rand()) / RAND_MAX;
+  }
+  static bool compare(double a, double b, int index, int errors) {
+    int64_t ia, ib;
+    memcpy(&ia, &a, sizeof(ia));
+    memcpy(&ib, &b, sizeof(ib));
+    if (std::abs(ia - ib) > FLOAT_ULP) {
+      if (errors < 100) {
+        printf("*** error: [%d] expected=%f, actual=%f\n", index, b, a);
+      }
+      return false;
+    }
+    return true;
+  }
+};
+
 static void matmul_cpu(TYPE* out,
                        const TYPE* A, const TYPE* B,
                        uint32_t M, uint32_t N, uint32_t K,
@@ -66,6 +90,9 @@ static void matmul_cpu(TYPE* out,
 
 const char* kernel_file = "kernel.vxbin";
 uint32_t size  = 64;
+uint32_t xM = 0;
+uint32_t xN = 0;
+uint32_t xK = 0;
 float    alpha = 1.0f;
 float    beta  = 0.0f;
 
@@ -80,15 +107,32 @@ kernel_arg_t kernel_arg = {};
 
 static void show_usage() {
   std::cout << "Vortex sgemmx Test." << std::endl;
-  std::cout << "Usage: [-k: kernel] [-n size] [-h: help]" << std::endl;
+  std::cout << "Usage: [-k: kernel] [-n size] [-M rows] [-N columns] [-K depth] [-a alpha] [-b beta] [-h: help]"
+            << std::endl;
+  std::cout << "  -n sets M, N and K; -M, -N and -K override one of them" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "n:k:h")) != -1) {
+  while ((c = getopt(argc, argv, "n:k:M:N:K:a:b:h")) != -1) {
     switch (c) {
     case 'n':
       size = atoi(optarg);
+      break;
+    case 'M':
+      xM = atoi(optarg);
+      break;
+    case 'N':
+      xN = atoi(optarg);
+      break;
+    case 'K':
+      xK = atoi(optarg);
+      break;
+    case 'a':
+      alpha = atof(optarg);
+      break;
+    case 'b':
+      beta = atof(optarg);
       break;
     case 'k':
       kernel_file = optarg;
@@ -128,39 +172,43 @@ int main(int argc, char *argv[]) {
   vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 };
   RT_CHECK(vx_queue_create(device, &qi, &queue));
 
-  uint32_t M = size, N = size, K = size;
-  uint32_t buf_size_A = M * K * sizeof(TYPE);
-  uint32_t buf_size_B = K * N * sizeof(TYPE);
-  uint32_t buf_size_C = M * N * sizeof(TYPE);
+  uint32_t M = xM ? xM : size;
+  uint32_t N = xN ? xN : size;
+  uint32_t K = xK ? xK : size;
 
   std::cout << "data type: " << Comparator<TYPE>::type_str() << std::endl;
   std::cout << "matrix: M=" << M << " N=" << N << " K=" << K << std::endl;
   std::cout << "alpha=" << alpha << " beta=" << beta << std::endl;
 
-  // Derived tile sizes — must match kernel's #defines
-  const uint32_t BLOCK_SIZE_M = BLOCK_DIM_Y * THREAD_SIZE_Y;
-  const uint32_t BLOCK_SIZE_N = BLOCK_DIM_X * THREAD_SIZE_X;
-
-  // Tile alignment checks (kernel has no boundary guards)
-  if (M % BLOCK_SIZE_M != 0 || N % BLOCK_SIZE_N != 0 || K % BLOCK_SIZE_K != 0) {
-    printf("Error: M(%d) must be multiple of %d, N(%d) of %d, K(%d) of %d\n",
-           M, BLOCK_SIZE_M, N, BLOCK_SIZE_N, K, BLOCK_SIZE_K);
+  // The kernel's tiling, generated for this build's configuration
+  uint64_t dev_threads, dev_warps;
+  RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &dev_threads));
+  RT_CHECK(vx_device_query(device, VX_CAPS_NUM_WARPS, &dev_warps));
+  const uint32_t warps = SGX_WARPS_M * SGX_WARPS_N;
+  if (dev_threads != SGX_LM * SGX_LN || dev_warps < warps) {
+    printf("Error: the kernel was built for %d-thread warps and %d warps per CTA (device: %d threads, %d warps)\n",
+           SGX_LM * SGX_LN, warps, (int)dev_threads, (int)dev_warps);
+    cleanup();
     return -1;
   }
-  if (BLOCK_DIM_X < BLOCK_SIZE_K || BLOCK_DIM_Y < BLOCK_SIZE_K) {
-    printf("Error: BLOCK_DIM_X(%d) and BLOCK_DIM_Y(%d) must be >= BLOCK_SIZE_K(%d)\n",
-           BLOCK_DIM_X, BLOCK_DIM_Y, BLOCK_SIZE_K);
-    return -1;
-  }
+  std::cout << "CTA " << SGX_BM << "x" << SGX_BN << "x" << SGX_BK << ", warps " << SGX_WARPS_M << "x" << SGX_WARPS_N
+            << " of " << SGX_LM * 4 << "x" << SGX_LN * 4 << ", main loop " << (SGX_GEN ? "generated" : "C++")
+            << ", lmem " << SGX_LMEM_SIZE << " B" << std::endl;
 
-  // block_dim[0] = BLOCK_DIM_X = warp size  (threadIdx.x range)
-  // block_dim[1] = BLOCK_DIM_Y = num warps  (threadIdx.y range)
-  uint32_t block_dim[2] = {BLOCK_DIM_X, BLOCK_DIM_Y};
-  uint32_t grid_dim[2]  = {N / BLOCK_SIZE_N, M / BLOCK_SIZE_M};
+  // The kernel has no boundary guards and takes K tiles in pairs: the device
+  // matrices are zero-padded to whole CTA tiles
+  auto round_up = [](uint32_t x, uint32_t m) { return std::max((x + m - 1) / m * m, m); };
+  const uint32_t Mp = round_up(M, SGX_BM), Np = round_up(N, SGX_BN), Kp = round_up(K, 2 * SGX_BK);
+  uint32_t buf_size_A = Mp * Kp * sizeof(TYPE);
+  uint32_t buf_size_B = Kp * Np * sizeof(TYPE);
+  uint32_t buf_size_C = Mp * Np * sizeof(TYPE);
 
-  kernel_arg.M     = M;
-  kernel_arg.N     = N;
-  kernel_arg.K     = K;
+  uint32_t block_dim[2] = {SGX_THREADS, 1};
+  uint32_t grid_dim[2] = {Np / SGX_BN, Mp / SGX_BM};
+
+  kernel_arg.M = Mp;
+  kernel_arg.N = Np;
+  kernel_arg.K = Kp;
   kernel_arg.alpha = alpha;
   kernel_arg.beta  = beta;
 
@@ -181,19 +229,36 @@ int main(int argc, char *argv[]) {
   std::vector<TYPE> h_A(M * K);
   std::vector<TYPE> h_B(K * N);
   std::vector<TYPE> h_C(M * N, TYPE(0));
+  // C's initial values count only through beta
+  if (beta != 0.0f) {
+    for (uint32_t i = 0; i < M * N; ++i) {
+      h_C[i] = Comparator<TYPE>::generate();
+    }
+  }
+  std::vector<TYPE> h_C0(h_C);
   for (uint32_t i = 0; i < M * K; ++i) h_A[i] = Comparator<TYPE>::generate();
   for (uint32_t i = 0; i < K * N; ++i) h_B[i] = Comparator<TYPE>::generate();
 
+  std::vector<TYPE> d_A(Mp * Kp, TYPE(0)), d_B(Kp * Np, TYPE(0)), d_C(Mp * Np, TYPE(0));
+  for (uint32_t r = 0; r < M; ++r) {
+    std::copy_n(&h_A[r * K], K, &d_A[r * Kp]);
+  }
+  for (uint32_t r = 0; r < K; ++r) {
+    std::copy_n(&h_B[r * N], N, &d_B[r * Np]);
+  }
+  for (uint32_t r = 0; r < M; ++r) {
+    std::copy_n(&h_C[r * N], N, &d_C[r * Np]);
+  }
+
   std::cout << "upload matrix A buffer" << std::endl;
-  RT_CHECK(vx_enqueue_write(queue, A_buffer, 0, h_A.data(), buf_size_A, 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_write(queue, A_buffer, 0, d_A.data(), buf_size_A, 0, nullptr, nullptr));
 
   // B is row-major (no pre-transposition)
   std::cout << "upload matrix B buffer" << std::endl;
-  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, h_B.data(), buf_size_B, 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, d_B.data(), buf_size_B, 0, nullptr, nullptr));
 
-  // C initialized to zero; beta=0 so the initial value doesn't matter for default run
   std::cout << "upload matrix C buffer" << std::endl;
-  RT_CHECK(vx_enqueue_write(queue, C_buffer, 0, h_C.data(), buf_size_C, 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_write(queue, C_buffer, 0, d_C.data(), buf_size_C, 0, nullptr, nullptr));
 
   std::cout << "load kernel module" << std::endl;
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
@@ -202,8 +267,7 @@ int main(int argc, char *argv[]) {
   auto time_start = std::chrono::high_resolution_clock::now();
 
   std::cout << "launch kernel" << std::endl;
-  // LMEM per CTA: As[BLOCK_SIZE_M][BLOCK_SIZE_K] + Bs[BLOCK_SIZE_K][BLOCK_SIZE_N]
-  uint32_t lmem_size = BLOCK_SIZE_K * (BLOCK_SIZE_M + BLOCK_SIZE_N) * sizeof(TYPE);
+  uint32_t lmem_size = SGX_LMEM_SIZE;
   vx_event_h launch_ev = nullptr;
   {
     vx_launch_info_t li = {};
@@ -222,7 +286,7 @@ int main(int argc, char *argv[]) {
 
   std::cout << "download destination buffer" << std::endl;
   vx_event_h read_ev = nullptr;
-  RT_CHECK(vx_enqueue_read(queue, h_C.data(), C_buffer, 0, buf_size_C, 1, &launch_ev, &read_ev));
+  RT_CHECK(vx_enqueue_read(queue, d_C.data(), C_buffer, 0, buf_size_C, 1, &launch_ev, &read_ev));
 
   std::cout << "wait for completion" << std::endl;
   RT_CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
@@ -234,9 +298,12 @@ int main(int argc, char *argv[]) {
   printf("Elapsed time: %lg ms\n", elapsed);
 
   std::cout << "verify result" << std::endl;
+  for (uint32_t r = 0; r < M; ++r) {
+    std::copy_n(&d_C[r * Np], N, &h_C[r * N]);
+  }
   int errors = 0;
   {
-    std::vector<TYPE> h_ref(M * N, TYPE(0));
+    std::vector<TYPE> h_ref(h_C0);
     matmul_cpu(h_ref.data(), h_A.data(), h_B.data(), M, N, K, alpha, beta);
 
     for (uint32_t i = 0; i < h_ref.size(); ++i) {

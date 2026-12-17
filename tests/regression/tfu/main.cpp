@@ -36,6 +36,20 @@ static const uint32_t kSpecials[] = {
   0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc00000, 0x7fa00000,
   0x42fe0000, 0x43000000, 0xc2fc0000, 0xc3000000, 0x4b000001, 0x3f7fffff,
   0x3f800001, 0x39800000, 0x41000000, 0x40ffffff,
+  // at and past the subnormal-result boundary: rcp from 2^126 up, ex2 from -126 down to -150
+  0x7e800000, 0x7f000000, 0xfeffffff, 0xc2fe0000, 0xc30c0000, 0xc3150000,
+  0xc3154000, 0xc3160000, 0xc3168000,
+};
+
+// Results the rounding at 2^-149 decides whatever the approximation's error,
+// held exactly: the correctly rounded value, ties up (2^-150).
+struct ExactResult { int op; uint32_t x, y; };
+static const ExactResult kExactResults[] = {
+  {OP_RCP, 0x7e800000, 0x00800000}, {OP_RCP, 0x7f000000, 0x00400000}, {OP_RCP, 0xfeffffff, 0x80400000},
+  {OP_RCP, 0x7f7fffff, 0x00200000}, {OP_RCP, 0xff7fffff, 0x80200000},
+  {OP_EX2, 0xc2fc0000, 0x00800000}, {OP_EX2, 0xc2fe0000, 0x00400000}, {OP_EX2, 0xc30c0000, 0x00000200},
+  {OP_EX2, 0xc3150000, 0x00000001}, {OP_EX2, 0xc3154000, 0x00000001}, {OP_EX2, 0xc3160000, 0x00000001},
+  {OP_EX2, 0xc3168000, 0x00000000},
 };
 
 const char* kernel_file = "kernel.vxbin";
@@ -147,9 +161,9 @@ static float gen_input(int op, std::mt19937& rng) {
     return as_float(uint32_t(rng()));
   }
   switch (op) {
-  case OP_RCP:     return rand_log(rng, -125, 125, true);
+  case OP_RCP:     return rand_log(rng, -125, 127.9f, true);
   case OP_RSQRT:   return rand_log(rng, -125, 125, false);
-  case OP_EX2:     return rand_range(rng, -130.0f, 130.0f);
+  case OP_EX2:     return rand_range(rng, -155.0f, 130.0f);
   case OP_LG2:     return (rng() & 1) ? rand_range(rng, 0.5f, 2.0f) : rand_log(rng, -125, 125, false);
   case OP_SINPI:
   case OP_COSPI:   return (rng() & 1) ? rand_range(rng, -2.0f, 2.0f) : rand_range(rng, -4096.0f, 4096.0f);
@@ -179,21 +193,35 @@ static bool raw_accurate(int op, float x, float y) {
   case OP_TANH:  r = std::tanh((double)x); break;
   default:       return true;
   }
-  // Out of scope for the bound: specials, and results the FTZ/overflow rules decide.
-  if (!std::isnormal(x) || std::isnan(r) || std::isinf(r) || std::fabs(r) >= 3.4028234663852886e38 || std::fabs(r) < 1.1754943508222875e-38) {
+  // Out of scope for the bound: specials, subnormal inputs (read as zero), and
+  // results the overflow rule decides. Subnormal results are in scope, with
+  // the subnormal ulp.
+  if (!std::isnormal(x) || std::isnan(r) || std::isinf(r) || std::fabs(r) >= 3.4028234663852886e38) {
     return true;
   }
   double err = std::fabs((double)y - r);
   int ex;
   std::frexp(r, &ex);
   double ulp = std::ldexp(1.0, ex - 24);
+  // A subnormal result: the approximation's 1.5 ULP at its own exponent, then
+  // one rounding at 2^-149.
+  double bound = (std::fabs(r) < 0x1p-126) ? 0x1p-150 + 1.5 * ulp : 2 * ulp;
   switch (op) {
-  case OP_LG2:   return (x >= 0.5f && x <= 2.0f) ? err <= 0x1p-22 : err <= 2 * ulp;
+  case OP_LG2:   return (x >= 0.5f && x <= 2.0f) ? err <= 0x1p-22 : err <= bound;
   case OP_SINPI:
   case OP_COSPI: return err <= 0x1p-21;
   case OP_TANH:  return err <= 0x1p-11 * std::fabs(r);
-  default:       return err <= 2 * ulp;
+  default:       return err <= bound;
   }
+}
+
+static bool exact_result(int op, float x, float y) {
+  for (const auto& e : kExactResults) {
+    if (e.op == op && e.x == as_bits(x)) {
+      return as_bits(y) == e.y;
+    }
+  }
+  return true;
 }
 
 // Composite reference and tolerance; the composition rounds its prescale, so
@@ -274,7 +302,7 @@ static int run_op(int op, std::mt19937& rng, uint64_t src_addr, uint64_t dst_add
     bool ok;
     if (op <= OP_TANH) {
       uint32_t ref = vortex::tfu::eval(op, as_bits(x));
-      ok = (as_bits(y) == ref) && raw_accurate(op, x, y);
+      ok = (as_bits(y) == ref) && raw_accurate(op, x, y) && exact_result(op, x, y);
       if (!ok && errors < 20) {
         printf("*** error: %s[%u] x=%a (0x%08x): actual=0x%08x expected=0x%08x\n",
                kOpNames[op], i, x, as_bits(x), as_bits(y), ref);

@@ -36,8 +36,21 @@ bool mode_valid(const vx_display_mode_t& m) {
         && m.vsync_end <= m.vtotal && m.vdisplay < m.vtotal && m.vtotal <= 0xFFFF;
 }
 
-// Register reads in one pass of vx_display_get_status.
-constexpr uint32_t STATUS_READS = 10;
+// Register reads in one pass of vx_display_get_status. FRAME_COUNT is read
+// first and again last, so the caller can tell a pass that a vblank split.
+constexpr uint32_t STATUS_ADDRS[] = {
+    VX_DCR_DISP_FRAME_COUNT,
+    VX_DCR_DISP_ACTIVE_ADDR0,
+    VX_DCR_DISP_ACTIVE_ADDR1,
+    VX_DCR_DISP_CRC,
+    VX_DCR_DISP_UNDERFLOW,
+    VX_DCR_DISP_VBLANK_CYCLE0,
+    VX_DCR_DISP_VBLANK_CYCLE1,
+    VX_DCR_DISP_FLIP_CYCLE0,
+    VX_DCR_DISP_FLIP_CYCLE1,
+    VX_DCR_DISP_FRAME_COUNT,
+};
+constexpr uint32_t STATUS_READS = sizeof(STATUS_ADDRS) / sizeof(STATUS_ADDRS[0]);
 
 uint32_t pack16(uint32_t lo, uint32_t hi) {
     return (lo & 0xFFFF) | (hi << 16);
@@ -127,6 +140,26 @@ vx_result_t Queue::enqueue_present(Buffer* buf, uint64_t offset, uint32_t pitch,
     return rc;
 }
 
+// The whole pass is one queue command, so a status poll costs the host one
+// command hand-off and one completion rather than one per register.
+vx_result_t Queue::enqueue_display_status(uint32_t *values,
+                                          uint32_t nw, const vx_event_h *w,
+                                          vx_event_h *out) {
+  Command cmd;
+  cmd.queued_ns = now_ns();
+  cmd.work = [this, values](uint64_t *s, uint64_t *e) {
+    *s = now_ns();
+    std::lock_guard<std::mutex> g(enqueue_mu_);
+    vx_result_t r = VX_SUCCESS;
+    for (uint32_t i = 0; i < STATUS_READS && r == VX_SUCCESS; ++i) {
+      r = device_->cp_submit_dcr_read(STATUS_ADDRS[i], /*tag=*/0, &values[i]);
+    }
+    *e = now_ns();
+    return r;
+  };
+  return this->enqueue(std::move(cmd), nw, w, out);
+}
+
 vx_result_t Queue::enqueue_event_wait(const Device::CpWait& wait,
                                       uint32_t nw, const vx_event_h* w,
                                       vx_event_h* out) {
@@ -175,32 +208,15 @@ extern "C" vx_result_t vx_enqueue_present(vx_queue_h q,
 
 namespace {
 
-// One pass over the status registers, in queue order. FRAME_COUNT is read
-// first and again last, so the caller can tell a pass that a vblank split.
 vx_result_t read_status_pass(Queue* queue, uint32_t* values) {
-    static const uint32_t addrs[] = {
-        VX_DCR_DISP_FRAME_COUNT, VX_DCR_DISP_ACTIVE_ADDR0, VX_DCR_DISP_ACTIVE_ADDR1,
-        VX_DCR_DISP_CRC, VX_DCR_DISP_UNDERFLOW,
-        VX_DCR_DISP_VBLANK_CYCLE0, VX_DCR_DISP_VBLANK_CYCLE1,
-        VX_DCR_DISP_FLIP_CYCLE0, VX_DCR_DISP_FLIP_CYCLE1,
-        VX_DCR_DISP_FRAME_COUNT,
-    };
-    static_assert(sizeof(addrs) / sizeof(addrs[0]) == STATUS_READS, "status reads");
-    vx_event_h last = nullptr;
-    for (uint32_t i = 0; i < STATUS_READS; ++i) {
-        vx_event_h ev = nullptr;
-        auto r = queue->enqueue_dcr_read(addrs[i], &values[i], 0, nullptr, &ev);
-        if (last) {
-            vx_event_release(last);
-        }
-        if (r != VX_SUCCESS) {
-            return r;
-        }
-        last = ev;
-    }
-    auto r = vx_event_wait_value(last, 1, UINT64_MAX);
-    vx_event_release(last);
+  vx_event_h ev = nullptr;
+  auto r = queue->enqueue_display_status(values, 0, nullptr, &ev);
+  if (r != VX_SUCCESS) {
     return r;
+  }
+  r = vx_event_wait_value(ev, 1, UINT64_MAX);
+  vx_event_release(ev);
+  return r;
 }
 
 } // namespace

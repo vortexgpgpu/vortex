@@ -5,7 +5,7 @@
     "configs": "",
     "dut": "geom",
     "result": {
-      "build_time_s": 425,
+      "build_time_s": 360,
       "cells": 750299,
       "endpoints": 77371,
       "env": {
@@ -31,7 +31,7 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfx",
     "result": {
-      "build_time_s": 460,
+      "build_time_s": 485,
       "cells": 2907949,
       "endpoints": 354229,
       "env": {
@@ -108,7 +108,7 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfxvm",
     "result": {
-      "build_time_s": 610,
+      "build_time_s": 525,
       "cells": 3447047,
       "endpoints": 439046,
       "env": {
@@ -185,7 +185,7 @@
     "configs": "",
     "dut": "om",
     "result": {
-      "build_time_s": 20,
+      "build_time_s": 15,
       "cells": 57906,
       "endpoints": 6464,
       "env": {
@@ -217,7 +217,7 @@
     "configs": "",
     "dut": "raster",
     "result": {
-      "build_time_s": 25,
+      "build_time_s": 20,
       "cells": 143989,
       "endpoints": 20126,
       "env": {
@@ -286,7 +286,7 @@
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tex",
     "result": {
-      "build_time_s": 60,
+      "build_time_s": 45,
       "cells": 407344,
       "endpoints": 35866,
       "env": {
