@@ -50,6 +50,7 @@ all:
 	$(MAKE) -C tex_wide
 	$(MAKE) -C tex_bptc
 	$(MAKE) -C tfu_unit
+	$(MAKE) -C fp_rcp
 	$(MAKE) -C raster_geom_setup
 	$(MAKE) -C raster_geom_fetch
 	$(MAKE) -C raster_geom_core
@@ -115,6 +116,7 @@ run:
 	$(MAKE) -C tex_wide run
 	$(MAKE) -C tex_bptc run
 	$(MAKE) -C tfu_unit run
+	$(MAKE) -C fp_rcp run
 	$(MAKE) -C raster_geom_setup run
 	$(MAKE) -C raster_geom_fetch run
 	$(MAKE) -C raster_geom_core run
@@ -215,9 +217,10 @@ run-kmu-bus-arb:
 	$(MAKE) -C kmu_bus_arb run CONFIGS="-DKBA_N=6 -DKBA_DIV=3"
 	$(MAKE) -C kmu_bus_arb clean
 
-# TFU datapath, bit-exact against the sw/common golden model.
+# TFU datapath and VX_fp_rcp, bit-exact against the sw/common golden model.
 run-tfu:
 	$(MAKE) -C tfu_unit run
+	$(MAKE) -C fp_rcp run
 
 # VX_mem_req_pending against its definition, over input/output counts (NI:NO)
 # from one input to the widest arbiters, both of its forms (up to five inputs
@@ -460,6 +463,7 @@ clean:
 	$(MAKE) -C tex_wide clean
 	$(MAKE) -C tex_bptc clean
 	$(MAKE) -C tfu_unit clean
+	$(MAKE) -C fp_rcp clean
 	$(MAKE) -C raster_geom_setup clean
 	$(MAKE) -C raster_geom_fetch clean
 	$(MAKE) -C raster_geom_core clean

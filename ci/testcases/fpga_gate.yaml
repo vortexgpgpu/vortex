@@ -239,9 +239,8 @@ builds:
 # shared L2, 2 cores / socket. Closes the graphics cross-unit boundaries that the
 # per-unit DUTs above do not. Subsystem enables come from gfx_CFG in
 # hw/syn/xilinx/dut/catalog.mk (every graphics feature); the TEX stage counts
-# are the tex entry's U55C ones, and the FPGA registers (TEX_XCUTS, the RTU's DSP
-# reciprocal seed) come from the toml on this Vivado flow, so the slice is the
-# units the U55C build ships.
+# are the tex entry's U55C ones, and the FPGA registers (TEX_XCUTS) come from the
+# toml on this Vivado flow, so the slice is the units the U55C build ships.
 - id: gfx
   group: graphics
   dut: gfx

@@ -59,6 +59,11 @@ endif
 # Add TFU extension sources
 ifneq ($(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)),)
 	SRCS += $(SRC_DIR)/tfu_unit.cpp
+endif
+
+# The table-interpolated functions' golden model: the TFU's, and the reciprocal
+# the RTU shares with it.
+ifneq ($(or $(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)),$(filter -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS))),)
 	SRCS += $(SW_COMMON_DIR)/tfu.cpp
 endif
 

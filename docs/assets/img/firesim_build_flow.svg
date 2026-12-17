@@ -47,7 +47,7 @@
   <rect x="90" y="390" width="580" height="64" class="step"/>
   <text x="106" y="411" class="th">xilinx-ips — vendor floating-point cores</text>
   <text x="106" y="428" class="ts">xil_fma, xil_fdiv, … generated for FPGA_PART; the flattened tree only instantiates them.</text>
-  <text x="106" y="444" class="ts">(On aved the RTU keeps the soft FMA/divider: the clock-enable conversion cannot enter an OOC core.)</text>
+  <text x="106" y="444" class="ts">(On aved the RTU keeps the soft FMA: the clock-enable conversion cannot enter an OOC core.)</text>
 
   <rect x="90" y="470" width="580" height="128" class="step"/>
   <text x="106" y="491" class="th">Platform build — the card's own flow</text>

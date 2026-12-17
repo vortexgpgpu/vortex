@@ -55,8 +55,6 @@ CONFIG_LATENCIES = {
     'VX_CFG_FMA_F32_LATENCY': ('VX_CFG_FPU_TYPE_DSP', ['xil_fma'], []),
     'VX_CFG_FDIV_F32_LATENCY': ('VX_CFG_FPU_TYPE_DSP', ['xil_fdiv'], []),
     'VX_CFG_FSQRT_F32_LATENCY': ('VX_CFG_FPU_TYPE_DSP', ['xil_fsqrt'], []),
-    # The RTU's divider is F32 only.
-    'VX_CFG_RTU_FDIV_LATENCY': (None, ['xil_fdiv'], []),
 }
 
 
@@ -132,9 +130,6 @@ def main():
         has_d = config.get('VX_CFG_EXT_D_ENABLED') == '1'
         for knob, (selector, cores, cores_d) in CONFIG_LATENCIES.items():
             if selector and selector not in config:
-                continue
-            # The RTU uses the vendor divider on the Vivado flow only.
-            if knob == 'VX_CFG_RTU_FDIV_LATENCY' and not re.search(r'-DVIVADO\b', a.cflags):
                 continue
             used = cores + (cores_d if has_d else [])
             if any(n not in latencies for n in used) or knob not in config:

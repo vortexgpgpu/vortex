@@ -45,18 +45,14 @@ module VX_rtu_box_pe_tb import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     output wire             hit,
     output wire [31:0]      t_near
 );
-    localparam LAT = RTU_FDIV_LAT;
+    localparam LAT = `VX_FP_RCP_LATENCY;
     localparam REQW = 1 + TAG_WIDTH + 3*32 + 3*8*3 + 1 + 3*32*3 + 2*32;
 
     for (genvar a = 0; a < 3; ++a) begin : g_recip
-        VX_rtu_recip #(
-            .LATENCY  (LAT),
-            .DSP_SEED (`VX_CFG_RTU_RECIP_DSP_SEED)
-        ) recip (
+        VX_rtu_recip recip (
             .clk    (clk),
             .reset  (reset),
             .enable (1'b1),
-            .mask   (1'b1),
             .x      (dir[a]),
             .result (inv_d[a])
         );

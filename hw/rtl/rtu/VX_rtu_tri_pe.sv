@@ -17,11 +17,11 @@
 // latency. Mirrors SimX rtu::ray_triangle op for op:
 //
 //   kz = argmax|dir|, kx/ky follow (swapped when dir[kz] < 0)
-//   sz = 1/dir[kz], sx = dir[kx]*sz, sy = dir[ky]*sz
+//   sz = rcp(dir[kz]), sx = dir[kx]*sz, sy = dir[ky]*sz
 //   r = vertex - origin, px = fma(-sx, rz, rx), py = fma(-sy, rz, ry), pz = sz*rz
 //   w0 = px2*py1 - py2*px1, w1 = px0*py2 - py0*px2, w2 = px1*py0 - py1*px0
 //   det = (w0 + w1) + w2, T = fma(w2, pz2, fma(w1, pz1, w0*pz0))
-//   rcp = 1/det, t = T*rcp, (u, v) = (w1*rcp, w2*rcp)
+//   rcp = rcp(det), t = T*rcp, (u, v) = (w1*rcp, w2*rcp)
 //   hit = !(any w < 0 && any w > 0) && det != 0 && t_min < t < t_max
 //   back_facing = det < 0
 //
@@ -29,13 +29,13 @@
 // sheared vertices alone, so an edge shared by two triangles evaluates to
 // exactly negated weights in both: no ray slips between them. t_min < t < t_max
 // is the Vulkan ray interval for triangles (open at both ends). The FP units
-// flush subnormals.
+// flush subnormals. rcp is VX_fp_rcp (within 0.834 ULP); the edge test and
+// det's sign do not depend on it.
 
 `include "VX_define.vh"
 
 module VX_rtu_tri_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     parameter LATENCY_FMA  = RTU_LATENCY_FMA,
-    parameter LATENCY_FDIV = RTU_FDIV_LAT,
     parameter TAG_WIDTH    = 1
 ) (
     input  wire             clk,
@@ -61,23 +61,22 @@ module VX_rtu_tri_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     output wire             back_facing
 );
     localparam F = LATENCY_FMA;
-    localparam V = LATENCY_FDIV;
+    localparam R = `VX_FP_RCP_LATENCY;
+    // 1/det and T start together (@T_F+2F); the shorter waits for the longer.
+    localparam G = `MAX(R, F);
 
     // stage start times (cycles after valid_in)
     localparam T_B = 1;                 // axis select registered
-    localparam T_C = T_B + V;           // sz ready
+    localparam T_C = T_B + R;           // sz ready (r at T_B + F)
     localparam T_D = T_C + F;           // sx, sy ready
     localparam T_E = T_D + F;           // px, py, pz ready
     localparam T_F = T_E + 2 * F;       // w ready
-    localparam T_G = T_F + 2 * F + V;   // 1/det ready (T at T_F + 3F)
+    localparam T_G = T_F + 2 * F + G;   // 1/det and T ready
     localparam T_H = T_G + F;           // t, u, v ready
     localparam LATENCY = T_H + 1;       // verdict registered
 
-    `STATIC_ASSERT(V >= F, ("tri PE: FDIV latency must cover the r subtract and T"))
-
     localparam MOD_ADD = 1'b0;
     localparam MOD_SUB = 1'b1;
-    localparam [31:0] F32_ONE = 32'h3F800000;
 
     // IEEE ordering on F32 (+0 == -0); NaN compares false
     function automatic logic f32_lt(input logic [31:0] a, input logic [31:0] b);
@@ -125,25 +124,14 @@ module VX_rtu_tri_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         end
     end
 
-    // ── stage B (@T_B): sz = 1/dir[kz]; r = vertex - origin ───────────
+    // ── stage B (@T_B): sz = rcp(dir[kz]); r = vertex - origin ────────
     wire [31:0] sz_c;
-    VX_fdiv_unit #(
-        .LATENCY        (V),
-        .FLEN           (32),
-        .USE_DSP        (`VX_CFG_RTU_USE_DSP),
-        .SUBNORM_ENABLE (0),
-        .EXCEPT_ENABLE  (1)
-    ) fdiv_sz (
-        .clk     (clk),
-        .reset   (reset),
-        .enable  (enable),
-        .mask    (1'b1),
-        .fmt     (INST_FMT_S),
-        .frm     (INST_FRM_RNE),
-        .dataa   (F32_ONE),
-        .datab   (d_a[2]),
-        .result  (sz_c),
-        `UNUSED_PIN (fflags)
+    VX_fp_rcp rcp_sz (
+        .clk    (clk),
+        .reset  (reset),
+        .enable (enable),
+        .dataa  (d_a[2]),
+        .result (sz_c)
     );
 
     wire [2:0][2:0][31:0] r_f;
@@ -397,32 +385,31 @@ module VX_rtu_tri_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         .result (t_num), `UNUSED_PIN (fflags)
     );
 
-    // ── 1/det (@T_F+2F -> @T_G) ───────────────────────────────────────
-    wire [31:0] rcp_g;
-    VX_fdiv_unit #(
-        .LATENCY        (V),
-        .FLEN           (32),
-        .USE_DSP        (`VX_CFG_RTU_USE_DSP),
-        .SUBNORM_ENABLE (0),
-        .EXCEPT_ENABLE  (1)
-    ) fdiv_rcp (
-        .clk     (clk),
-        .reset   (reset),
-        .enable  (enable),
-        .mask    (1'b1),
-        .fmt     (INST_FMT_S),
-        .frm     (INST_FRM_RNE),
-        .dataa   (F32_ONE),
-        .datab   (det_g),
-        .result  (rcp_g),
-        `UNUSED_PIN (fflags)
+    // ── 1/det (@T_F+2F -> @T_F+2F+R, held to @T_G) ────────────────────
+    wire [31:0] rcp_r, rcp_g;
+    VX_fp_rcp rcp_det (
+        .clk    (clk),
+        .reset  (reset),
+        .enable (enable),
+        .dataa  (det_g),
+        .result (rcp_r)
+    );
+    VX_shift_register #(
+        .DATAW (32),
+        .DEPTH (G - R)
+    ) sr_rcp (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (enable),
+        .data_in  (rcp_r),
+        .data_out (rcp_g)
     );
 
     // T from @T_F+3F, w1/w2 from @T_F+2F, to @T_G
     wire [31:0] t_num_g, w1_g, w2_g;
     VX_shift_register #(
         .DATAW (32),
-        .DEPTH (T_G - (T_F + 3 * F))
+        .DEPTH (G - F)
     ) sr_tnum (
         .clk      (clk),
         .reset    (reset),
@@ -432,7 +419,7 @@ module VX_rtu_tri_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     );
     VX_shift_register #(
         .DATAW (2 * 32),
-        .DEPTH (V)
+        .DEPTH (G)
     ) sr_wuv (
         .clk      (clk),
         .reset    (reset),

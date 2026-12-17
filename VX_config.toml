@@ -771,20 +771,9 @@ VX_CFG_DXA_MAX_INFLIGHT = 8
 VX_CFG_NUM_RTU_CORES       = "expr: up($VX_CFG_SOCKET_SIZE / 4)"
 VX_CFG_RTU_BVH_WIDTH       = 4    # CW-BVH4
 VX_CFG_RTU_STACK_DEPTH     = 16   # short-stack depth per context
-# inv_d reciprocal backend: 0 = LUT Newton-Raphson, 1 = BRAM seed + DSP
-# Newton-Raphson (9 cycles), set by the target like the FPU latencies: 1 on
-# every Vivado build, 0 elsewhere; SimX times either.
-VX_CFG_RTU_RECIP_DSP_SEED  = "expr: 1 if $VIVADO else 0"
-# Map the geometry-PE F32 FMAs/FDIVs onto the hardened vendor FP IP: on for FPGA
+# Map the geometry-PE F32 FMAs onto the hardened vendor FP IP: on for FPGA
 # synth, off for ASIC/sim (mirrors VX_CFG_FPU_USE_DSP).
 VX_CFG_RTU_USE_DSP         = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"
-# RTU divide latency. Unlike the flexible-latency soft FMA, VX_fdiv_unit has a FIXED
-# depth per backend, so this is BACKEND-keyed like VX_CFG_FMA_LATENCY — NOT FPU-type
-# keyed like VX_CFG_FDIV_LATENCY (which would hand the RTL divider the DPI/FPNEW
-# model's 15/16 that the RTU never uses). Vendor xil_fdiv=28 on Vivado, altera=19 (27 on
-# Stratix 10) on Quartus, soft VX_fdiv_unit_rtl F32=17 in sim/ASIC. Matches VX_fdiv_unit's own
-# USE_VENDOR_IP = USE_DSP(=RTU_USE_DSP) && (VIVADO||QUARTUS).
-VX_CFG_RTU_FDIV_LATENCY    = "expr: 28 if $VIVADO else ($VX_CFG_FDIV_ACL_LATENCY if $QUARTUS else 17)"
 # Slot pool: traversals in flight. The fill engine claims a slot for a staged
 # trace (staging holds one per warp of every core the RTU serves), and the slot
 # frees when the trace's terminal record is written. Every core the RTU serves

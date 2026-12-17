@@ -176,8 +176,8 @@
   <rect x="1118" y="496" width="102" height="104" rx="6" class="sw"/>
   <text x="1126" y="518" class="t" font-weight="bold" font-size="14">VX_rtu_recip</text>
   <text x="1126" y="540" class="ts">inv_d = 1/dir</text>
-  <text x="1126" y="558" class="ts">fdiv or</text>
-  <text x="1126" y="582" class="tt">DSP seed</text>
+  <text x="1126" y="558" class="ts">VX_fp_rcp,</text>
+  <text x="1126" y="582" class="tt">8 stages</text>
 
   <path d="M 1080 424 L 1080 496" class="flowg"/>
   <text x="1090" y="462" class="lblg">ops ↓ results ↑</text>

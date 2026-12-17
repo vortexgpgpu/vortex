@@ -170,11 +170,6 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     `STATIC_ASSERT(((1 << LANE_IDX_W) == NUM_LANES),
         ("a context index is {slot, lane}: the lane count must be a power of two"))
 
-    // the DSP-seed reciprocal: 9 stages (the seed ROM read, then two Newton-Raphson
-    // steps of four: a * y | 2 - p | y * t | its DSP output register; the pack is
-    // combinational after the last)
-    localparam RECIP_LAT = (`VX_CFG_RTU_RECIP_DSP_SEED != 0) ? 9 : RTU_FDIV_LAT;
-
     localparam STK_IDXW        = `CLOG2(RTU_STACK_DEPTH);
 
     // Short-stack overflow restart. A walk visits the tree depth first, nearer
@@ -1419,21 +1414,17 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     if (!FLAT) begin : g_recip_pe
         wire [1:0]  recip_axis_out;
         wire [31:0] recip_result;
-        VX_rtu_recip #(
-            .LATENCY  (RTU_FDIV_LAT),
-            .DSP_SEED (`VX_CFG_RTU_RECIP_DSP_SEED)
-        ) recip (
+        VX_rtu_recip recip (
             .clk    (clk),
             .reset  (reset),
             .enable (1'b1),
-            .mask   (1'b1),
             .x      (recip_din),
             .result (recip_result)
         );
         VX_shift_register #(
             .DATAW  (1 + CTX_TAG_W + 2 + 1),
             .RESETW (1),
-            .DEPTH  (RECIP_LAT)
+            .DEPTH  (`VX_FP_RCP_LATENCY)
         ) recip_tags (
             .clk      (clk),
             .reset    (reset),

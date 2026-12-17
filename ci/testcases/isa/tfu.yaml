@@ -8,7 +8,7 @@ defaults:
   - 32
   - 64
   tier: smoke
-  touches: [hw/rtl/tfu, hw/rtl/core/VX_sfu_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tfu_unit.cpp, sim/simx/sfu_unit.cpp, sw/common/tfu.cpp, sw/common/tfu_tables.h, sw/kernel/include/vx_tfu.h, tests/regression/common.mk, tests/regression/tfu]
+  touches: [hw/rtl/tfu, hw/rtl/libs/VX_fp_interp.sv, hw/rtl/libs/VX_fp_interp_rom.sv, hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/rtl/core/VX_sfu_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tfu_unit.cpp, sim/simx/sfu_unit.cpp, sw/common/tfu.cpp, sw/common/tfu_tables.h, sw/kernel/include/vx_tfu.h, tests/regression/common.mk, tests/regression/tfu]
 tests:
 - id: tfu-1
   via: blackbox

@@ -243,10 +243,9 @@ PLATFORM_DEFINES += -DPLATFORM_MEMORY_ID_WIDTH=4
 # it would stay on a logic-driven clock and the platform build rejects it. So
 # no unit may take one here: the FPU is the STD one, as in the metasimulator,
 # its units' copies in the flattened tree take their soft path (VENDOR_FP_UNITS
-# below), and the RTU uses the soft FMA and divider, with the soft divider's
-# latency in place of xil_fdiv's.
+# below), and the RTU uses the soft FMA.
 ifeq ($(FIRESIM_PLATFORM), aved)
-PLATFORM_DEFINES += -DVX_CFG_FPU_TYPE_STD -DVX_CFG_RTU_USE_DSP=0 -DVX_CFG_RTU_FDIV_LATENCY=17
+PLATFORM_DEFINES += -DVX_CFG_FPU_TYPE_STD -DVX_CFG_RTU_USE_DSP=0
 VENDOR_FP_UNITS := VX_fma_unit.sv VX_fdiv_unit.sv VX_fsqrt_unit.sv
 endif
 

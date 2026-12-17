@@ -1130,6 +1130,53 @@ Parameterized arithmetic units supporting various area/performance trade-offs.
 
 ---
 
+### VX_fp_rcp
+
+**File:** `VX_fp_rcp.sv`  
+**Purpose:** Fully pipelined FP32 reciprocal by table interpolation: the TFU's `rcp`, bit for bit, within 0.834 ULP.
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `enable` | input | 1 | Advances the pipeline |
+| `dataa` | input | 32 | Operand |
+| `result` | output | 32 | `1/dataa`, `VX_FP_RCP_LATENCY` (8) cycles later |
+
+**Features:**
+- `VX_fp_rcp_reduce` then `VX_fp_interp` with the 128-entry reciprocal ROM; no divider
+- ±0 and subnormal operands give ±inf, ±inf gives ±0, NaN gives `0x7fc00000`; results below 2^-126 are subnormal
+- Golden model `vortex::tfu::eval(FN_RCP, x)` (`sw/common/tfu.cpp`); `hw/unittest/fp_rcp` checks it
+- Used by the RTU's ray setup and triangle test (see [floating_point_unit.md §7.9](designs/floating_point_unit.md#79-the-shared-reciprocal-vx_fp_rcp))
+
+---
+
+### VX_fp_interp
+
+**File:** `VX_fp_interp.sv`  
+**Purpose:** The back end of the table-interpolated FP32 functions: coefficient ROM read, `P = A0 + A1·xl + A2·xl²`, normalize, round half up and pack, 8 stages from a reduced argument.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `ROM_SIZE` | 512 | 512: every table (`VX_tfu_pe`); 128: the reciprocal table alone (`tbl` unused) |
+| `LG2_ENABLE` | 1 | Build the lg2 path that adds the exponent as an integer part |
+
+**Features:**
+- Inputs are a reduced argument: table, 7-bit index, 18-bit fraction `xl`, result exponent and sign, or a special value that bypasses the interpolation
+- Subnormal results are rounded at the 2^-149 position
+- Coefficients from `VX_fp_interp_rom`, generated with the golden model's tables by `hw/scripts/gen_tfu_tables.py`
+
+---
+
+### VX_fp_rcp_reduce
+
+**File:** `VX_fp_rcp_reduce.sv`  
+**Purpose:** Combinational range reduction of FP32 `1/x` and `1/sqrt(x)` (`rsqrt` input) for `VX_fp_interp`: index, fraction, result exponent and sign, and the special results.
+
+**Features:**
+- Shared by `VX_tfu_pe`'s classify stage and `VX_fp_rcp`
+- Subnormal operands count as zero
+
+---
+
 ## 8. Carry-Save Adders and Compression Trees
 
 Specialized arithmetic building blocks for high-speed multi-operand addition, primarily used in multiplier designs.
@@ -1317,7 +1364,7 @@ Parameterized memory primitives with support for FPGA (LUTRAM/BRAM) and ASIC syn
 **Features:**
 - Contents are elaborated as constants, so they survive the ASIC flow, where `VX_sp_ram`'s `INIT_FILE` loading is compiled out
 - Under synthesis, a registered ROM that passes `FORCE_BRAM` is tagged for block ROM (`rom_style`/`romstyle`); otherwise it maps to logic
-- Generated tables (e.g. `hw/rtl/tfu/VX_tfu_rom.sv`) instantiate it directly
+- Generated tables (e.g. `VX_fp_interp_rom.sv`) instantiate it directly
 
 ---
 
@@ -2044,55 +2091,58 @@ Infrastructure for runtime debug observation and serial trace extraction.
 | 23 | VX_fifo_queue | Memory | Varies | 0-1 cycles |
 | 24 | VX_find_first | Encoder | Small | O(log N) |
 | 25 | VX_fold_mul | Arithmetic | Medium | Configurable |
-| 26 | VX_generic_arbiter | Arbiter | Varies | 0 cycles |
-| 27 | VX_gto_arbiter | Arbiter | Medium | 0 cycles |
-| 28 | VX_idle_clockgate | Sync | Small | 0 cycles |
-| 29 | VX_index_buffer | Memory | Medium | 0-1 cycles |
-| 30 | VX_index_queue | Memory | Medium | 0-1 cycles |
-| 31 | VX_ks_adder | Arithmetic | Medium | O(log N) |
-| 32 | VX_lzc | Encoder | Small | O(log N) |
-| 33 | VX_matrix_arbiter | Arbiter | Medium | 0 cycles |
-| 34 | VX_mem_bank_adapter | Memory Adapter | Large | Multi-cycle |
-| 35 | VX_mem_coalescer | Memory Adapter | Large | Multi-cycle |
-| 36 | VX_mem_data_adapter | Memory Adapter | Medium | Multi-cycle |
-| 37 | VX_mem_scheduler | Scheduler | Large | Multi-cycle |
-| 38 | VX_multiplier | Arithmetic | Varies | Configurable |
-| 39 | VX_mux | Mux/Demux | Small | 0 cycles |
-| 40 | VX_nz_iterator | Stream Util | Small | 0-1 cycles |
-| 41 | VX_onehot_encoder | Encoder | Small | O(log N) |
-| 42 | VX_onehot_mux | Mux/Demux | Small | 0 cycles |
-| 43 | VX_onehot_shift | Bit Manip | Small | 0 cycles |
-| 44 | VX_pe_serializer | Stream Util | Medium | Multi-cycle |
-| 45 | VX_pending_size | Counter | Small | 0-1 cycles |
-| 46 | VX_pipe_buffer | Buffer | Varies | N cycles |
-| 47 | VX_pipe_clockgate | Sync | Small | 0 cycles |
-| 48 | VX_pipe_register | Buffer | Varies | N cycles |
-| 49 | VX_popcount | Arithmetic | Small | O(log N) |
-| 50 | VX_priority_arbiter | Arbiter | Small | 0 cycles |
-| 51 | VX_priority_encoder | Encoder | Small | O(log N) |
-| 52 | VX_reduce_tree | Arithmetic | Small | O(log N) |
-| 53 | VX_reset_relay | Sync | Small | 1 cycle |
-| 54 | VX_rom | Memory | Varies | 0-1 cycles |
-| 55 | VX_rr_arbiter | Arbiter | Medium | 0 cycles |
-| 56 | VX_scan | Encoder | Medium | O(log N) |
-| 57 | VX_scope_switch | Debug | Small | 0 cycles |
-| 58 | VX_scope_tap | Debug | Large | Multi-cycle |
-| 59 | VX_serial_div | Arithmetic | Small | Multi-cycle |
-| 60 | VX_shift_register | Buffer | Varies | N cycles |
-| 61 | VX_skid_buffer | Buffer | Small | 0-1 cycles |
-| 62 | VX_sp_ram | Memory | Varies | 0-1 cycles |
-| 63 | VX_stream_arb | Interconnect | Medium | 0-1 cycles |
-| 64 | VX_stream_buffer | Buffer | Small | 0-1 cycles |
-| 65 | VX_stream_dispatch | Stream Util | Medium | 0-1 cycles |
-| 66 | VX_stream_fork | Stream Util | Small | 0 cycles |
-| 67 | VX_stream_join | Stream Util | Small | 0 cycles |
-| 68 | VX_stream_omega | Interconnect | Large | O(log N) |
-| 69 | VX_stream_pack | Stream Util | Medium | 0-1 cycles |
-| 70 | VX_stream_switch | Interconnect | Medium | 0-1 cycles |
-| 71 | VX_stream_unpack | Stream Util | Medium | Multi-cycle |
-| 72 | VX_stream_xbar | Interconnect | Large | 0-1 cycles |
-| 73 | VX_stream_xpoint | Interconnect | Medium | 0-1 cycles |
-| 74 | VX_ticket_lock | Allocator | Small | 0-1 cycles |
-| 75 | VX_toggle_buffer | Buffer | Small | 1 cycle |
-| 76 | VX_transpose | Bit Manip | Zero | 0 cycles |
-| 77 | VX_wallace_mul | Arithmetic | Large | O(log N) |
+| 26 | VX_fp_interp | Arithmetic | Medium | 8 cycles |
+| 27 | VX_fp_rcp | Arithmetic | Medium | 8 cycles |
+| 28 | VX_fp_rcp_reduce | Arithmetic | Small | 0 cycles |
+| 29 | VX_generic_arbiter | Arbiter | Varies | 0 cycles |
+| 30 | VX_gto_arbiter | Arbiter | Medium | 0 cycles |
+| 31 | VX_idle_clockgate | Sync | Small | 0 cycles |
+| 32 | VX_index_buffer | Memory | Medium | 0-1 cycles |
+| 33 | VX_index_queue | Memory | Medium | 0-1 cycles |
+| 34 | VX_ks_adder | Arithmetic | Medium | O(log N) |
+| 35 | VX_lzc | Encoder | Small | O(log N) |
+| 36 | VX_matrix_arbiter | Arbiter | Medium | 0 cycles |
+| 37 | VX_mem_bank_adapter | Memory Adapter | Large | Multi-cycle |
+| 38 | VX_mem_coalescer | Memory Adapter | Large | Multi-cycle |
+| 39 | VX_mem_data_adapter | Memory Adapter | Medium | Multi-cycle |
+| 40 | VX_mem_scheduler | Scheduler | Large | Multi-cycle |
+| 41 | VX_multiplier | Arithmetic | Varies | Configurable |
+| 42 | VX_mux | Mux/Demux | Small | 0 cycles |
+| 43 | VX_nz_iterator | Stream Util | Small | 0-1 cycles |
+| 44 | VX_onehot_encoder | Encoder | Small | O(log N) |
+| 45 | VX_onehot_mux | Mux/Demux | Small | 0 cycles |
+| 46 | VX_onehot_shift | Bit Manip | Small | 0 cycles |
+| 47 | VX_pe_serializer | Stream Util | Medium | Multi-cycle |
+| 48 | VX_pending_size | Counter | Small | 0-1 cycles |
+| 49 | VX_pipe_buffer | Buffer | Varies | N cycles |
+| 50 | VX_pipe_clockgate | Sync | Small | 0 cycles |
+| 51 | VX_pipe_register | Buffer | Varies | N cycles |
+| 52 | VX_popcount | Arithmetic | Small | O(log N) |
+| 53 | VX_priority_arbiter | Arbiter | Small | 0 cycles |
+| 54 | VX_priority_encoder | Encoder | Small | O(log N) |
+| 55 | VX_reduce_tree | Arithmetic | Small | O(log N) |
+| 56 | VX_reset_relay | Sync | Small | 1 cycle |
+| 57 | VX_rom | Memory | Varies | 0-1 cycles |
+| 58 | VX_rr_arbiter | Arbiter | Medium | 0 cycles |
+| 59 | VX_scan | Encoder | Medium | O(log N) |
+| 60 | VX_scope_switch | Debug | Small | 0 cycles |
+| 61 | VX_scope_tap | Debug | Large | Multi-cycle |
+| 62 | VX_serial_div | Arithmetic | Small | Multi-cycle |
+| 63 | VX_shift_register | Buffer | Varies | N cycles |
+| 64 | VX_skid_buffer | Buffer | Small | 0-1 cycles |
+| 65 | VX_sp_ram | Memory | Varies | 0-1 cycles |
+| 66 | VX_stream_arb | Interconnect | Medium | 0-1 cycles |
+| 67 | VX_stream_buffer | Buffer | Small | 0-1 cycles |
+| 68 | VX_stream_dispatch | Stream Util | Medium | 0-1 cycles |
+| 69 | VX_stream_fork | Stream Util | Small | 0 cycles |
+| 70 | VX_stream_join | Stream Util | Small | 0 cycles |
+| 71 | VX_stream_omega | Interconnect | Large | O(log N) |
+| 72 | VX_stream_pack | Stream Util | Medium | 0-1 cycles |
+| 73 | VX_stream_switch | Interconnect | Medium | 0-1 cycles |
+| 74 | VX_stream_unpack | Stream Util | Medium | Multi-cycle |
+| 75 | VX_stream_xbar | Interconnect | Large | 0-1 cycles |
+| 76 | VX_stream_xpoint | Interconnect | Medium | 0-1 cycles |
+| 77 | VX_ticket_lock | Allocator | Small | 0-1 cycles |
+| 78 | VX_toggle_buffer | Buffer | Small | 1 cycle |
+| 79 | VX_transpose | Bit Manip | Zero | 0 cycles |
+| 80 | VX_wallace_mul | Arithmetic | Large | O(log N) |

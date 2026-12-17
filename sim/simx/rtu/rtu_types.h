@@ -354,13 +354,12 @@ constexpr uint32_t kRtuStateTurnCycles = 4;
 constexpr uint32_t kRtuSetupPasses = 4;
 
 // The PE pipes are sized from the same config knobs as the device's FMA and
-// divide latencies: the FMA depth follows the ISA FPU's VX_CFG_FMA_LATENCY,
+// reciprocal latencies: the FMA depth follows the ISA FPU's VX_CFG_FMA_LATENCY,
 // which is deeper with the D extension (12 on RV64 against 8 on RV32), so the
 // box, tri and transform pipes all deepen with it.
-constexpr uint32_t kRtuFdivLat = VX_CFG_RTU_FDIV_LATENCY; // reciprocal pipe depth
-// the per-ray reciprocal: the DSP seed's 9 cycles (the seed read, then two
-// Newton-Raphson steps of four) or the divider's
-constexpr uint32_t kRtuSetupLatency = (VX_CFG_RTU_RECIP_DSP_SEED != 0) ? 9u : kRtuFdivLat;
+constexpr uint32_t kRtuRcpLat = VX_FP_RCP_LATENCY; // table reciprocal pipe depth
+// the per-ray reciprocal, one axis per issue
+constexpr uint32_t kRtuSetupLatency = kRtuRcpLat;
 constexpr uint32_t kRtuLatencyFma = VX_CFG_FMA_LATENCY;
 // Per-instance transform latency: three dependent FMAs.
 constexpr uint32_t kRtuXformLatency = 3 * kRtuLatencyFma;

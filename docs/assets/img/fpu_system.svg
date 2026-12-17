@@ -55,7 +55,7 @@
 
   <rect x="900" y="190" width="316" height="110" rx="6" class="box"/>
   <text x="912" y="214" class="tb">other users of FPU leaf units</text>
-  <text x="912" y="236" class="ts">RTU geometry: VX_fma_unit, VX_fdiv_unit</text>
+  <text x="912" y="236" class="ts">RTU geometry: VX_fma_unit; VX_fp_rcp (TFU table rcp)</text>
   <text x="912" y="252" class="ts">flush-to-zero (SUBNORM_ENABLE = 0)</text>
 
   <line x1="224" y1="110" x2="256" y2="110" class="flow"/>

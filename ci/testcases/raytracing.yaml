@@ -11,11 +11,13 @@ defaults:
   - 32
   tier: smoke
   configs: -DVX_CFG_EXT_RTU_ENABLE
-  # Re-run on any change to the RTU model, its RTL, the ray tests, or the host
-  # raytrace library.
+  # Re-run on any change to the RTU model, its RTL (the reciprocal's library
+  # units and golden table included), the ray tests, or the host raytrace library.
   touches:
   - sim/simx/rtu/
   - hw/rtl/rtu/
+  - hw/rtl/libs/VX_fp_
+  - sw/common/tfu
   - tests/raytracing/
   - sw/runtime/common
   # Sign-off S2: every model_parity case here also runs as <id>-allfeat, with
@@ -67,17 +69,6 @@ tests:
   - rtlsim
   app: rt_smoke_partial_mask
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
-
-# The reciprocal's BRAM-seed + DSP Newton-Raphson backend, which every Vivado
-# build has: its rtlsim build lints clean under -Wall, rays trace, and SimX
-# times its 9 cycles as the RTL does. The reciprocal serves the CW-BVH walker
-# (a flat-scene test does not build it).
-- id: rt_smoke_bvh_basic-recip-dsp
-  check: model_parity
-  via: blackbox
-  app: rt_smoke_bvh_basic
-  allfeat: false
-  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_RECIP_DSP_SEED=1
 
 # Nested traces: the outer trace's record is written again after the nested
 # one's took the window (-c checks it on the RTU counters: a refetch counts

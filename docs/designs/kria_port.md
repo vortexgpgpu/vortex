@@ -727,7 +727,9 @@ The platform and display add about 10K LUTs. The RTU core is 65K LUTs, 49K of
 them in 70 single-precision FMA and 2 divider IP instances: the triangle
 pipeline 37 FMAs (27.5K with its dividers and glue), the box pipeline 15 (14.5K),
 the instance transform 18 (12.7K). Fitting it would take time-multiplexing those
-pipelines over shared FP units — not done for this port.
+pipelines over shared FP units — not done for this port. (These figures predate
+2026-12-16, when the RTU's dividers and the DSP reciprocal seed gave way to the
+table reciprocal `VX_fp_rcp`.)
 
 ## 8. Verification
 

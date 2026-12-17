@@ -16,6 +16,7 @@ CXXFLAGS += -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/softfloat/source/include
 
 SRCS += $(SIMX_DIR)/rtu/rtu_isect.cpp
+SRCS += $(SW_COMMON_DIR)/tfu.cpp
 SRCS += $(SRC_DIR)/main.cpp
 
 PARAMS := -GTAG_WIDTH=32

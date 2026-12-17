@@ -343,15 +343,17 @@ leaves the loop at once.
 ### 3.5 ⑤ Geometry PEs and RTCache
 
 **⑤a Geometry PEs.** All FP32, fixed latency, built from the FPU's
-`VX_fma_unit`, `VX_fdiv_unit` and `VX_fncp_unit` (subnormals flushed).
-`VX_CFG_RTU_USE_DSP` maps them onto vendor FP IP on FPGA synthesis.
+`VX_fma_unit` and `VX_fncp_unit` (subnormals flushed) and the library's
+table reciprocal [`VX_fp_rcp`](../hardware_library.md#vx_fp_rcp) (the TFU's
+`rcp`, within 0.834 ULP, `VX_FP_RCP_LATENCY` = 8 cycles). `VX_CFG_RTU_USE_DSP`
+maps the FMAs onto vendor FP IP on FPGA synthesis.
 
 | PE | Function | Rate |
 |---|---|---|
 | [`VX_rtu_box_pe`](../../hw/rtl/rtu/VX_rtu_box_pe.sv) | slab test of one child box against `[t_min, bound]`, corners taken relative to the ray origin (`q·2^exp + (origin − ro)`); raw boxes for procedural leaves; `inv_d = FLT_MAX` for a zero direction component | 1 box/cycle |
-| [`VX_rtu_tri_pe`](../../hw/rtl/rtu/VX_rtu_tri_pe.sv) | watertight test (Woop, Benthin, Wald, JCGT 2013): shared edges give exactly negated weights; accepts `t_min < t < t_max` | 1 triangle/cycle |
+| [`VX_rtu_tri_pe`](../../hw/rtl/rtu/VX_rtu_tri_pe.sv) | watertight test (Woop, Benthin, Wald, JCGT 2013): shared edges give exactly negated weights; accepts `t_min < t < t_max`; `1/dir[kz]` and `1/det` on two `VX_fp_rcp`; `2 + R + max(R, F) + 7F` deep (`R` = 8, `F` = `FMA_LATENCY`: 74 on RV32, 106 on RV64 in simulation and ASIC) | 1 triangle/cycle |
 | [`VX_rtu_xform`](../../hw/rtl/rtu/VX_rtu_xform.sv) | world→object ray: 3 dependent FMAs per component, 18 FMAs, 3 × `FMA_LATENCY` deep | 1 ray/cycle |
-| [`VX_rtu_recip`](../../hw/rtl/rtu/VX_rtu_recip.sv) | `inv_d`: `VX_fdiv_unit` (0 DSP, `RTU_FDIV_LATENCY` deep), or BRAM seed + DSP Newton-Raphson (9 stages) with `RTU_RECIP_DSP_SEED` | 1/cycle |
+| [`VX_rtu_recip`](../../hw/rtl/rtu/VX_rtu_recip.sv) | `inv_d` on `VX_fp_rcp`, 8 stages; `+FLT_MAX` for a zero or subnormal component | 1/cycle |
 
 Box and triangle PEs match SimX `ray_box` and `ray_triangle` bit for bit. The
 contexts hide the PE latency, whatever the backend sets it to.
@@ -483,8 +485,16 @@ with 1 slot; at NT = 16 that is 16 contexts.
   transform) on the reciprocal unit; box tests multiply by it. A trace
   reloaded after a spill skips the setup when the world ray is unchanged.
 - **Gain:** 3 reciprocals per ray instead of 6 divides per box test.
-- **Cost:** a setup step of `RTU_FDIV_LATENCY` cycles (9 with the DSP seed)
-  per ray before its first box.
+- **Cost:** a setup step of `VX_FP_RCP_LATENCY` = 8 cycles per ray before
+  its first box. `inv_d` is within 0.834 ULP rather than correctly rounded,
+  so a slab end `(b − o)·inv_d` is within about 1.34 ULP of the exact `t`
+  instead of 1.0: both slab ends of an axis scale by the same `inv_d`, the
+  quantized child boxes' outward rounding (§4.3) covers the shift, and the
+  prune slack against the held candidate (§3.4) is at least `2^-12` of `t`.
+  A raw procedural box (`LEAF_PROC`) is not widened, so a ray grazing one of
+  its faces within that margin may be decided either way, as it could within
+  1.0 ULP before. A zero or subnormal direction component still gives
+  `inv_d = FLT_MAX`.
 
 ### 4.7 Storage and arithmetic mapping
 
@@ -492,8 +502,8 @@ with 1 slot; at NT = 16 that is 16 contexts.
 |---|---|
 | ④ context RAMs | LUTRAM below 64 contexts, block RAM from 64; every address from a register |
 | ② staging | ray and config beats in two RAMs on ASIC, and on FPGA from 1,024 ray words: 10 rows per entry instead of 16 at XLEN 32 (12 at XLEN 64) |
-| ⑤a box, triangle, transform PEs | FMA and divide on vendor FP IP on FPGA (`VX_CFG_RTU_USE_DSP`) |
-| ⑤a reciprocal | Vivado: block-RAM seed (about 10 bits) and two Newton-Raphson steps on DSP48E2, 9 stages, about 2K LUT per unit moved onto BRAM and DSP; elsewhere `VX_fdiv_unit` in LUTs (`VX_CFG_RTU_RECIP_DSP_SEED`) |
+| ⑤a box, triangle, transform PEs | FMA on vendor FP IP on FPGA (`VX_CFG_RTU_USE_DSP`) |
+| ⑤a reciprocals (`inv_d`, the triangle PE's two) | `VX_fp_rcp` on every target: a 128 × 72-bit coefficient ROM (block ROM on FPGA) and three small multipliers (`xl²`, `a1·xl`, `a2·xl²`) each, no divider |
 
 **Gain:** at c4a8d1956 (key `rtu`, NT = 16): Vivado 24 BRAM, 6,971 LUTRAM,
 159 DSP; Yosys ASAP7 39,250 µm² of SRAM in 100,187 µm².
@@ -629,9 +639,7 @@ bound) and `VX_DBG_RTU_NO_PRUNE_RTL` (RTL only, so
 | `VX_CFG_RTU_STACK_DEPTH` | 16 | short-stack entries per context |
 | `VX_CFG_RTU_MERGE_DEPTH` | 0 | must be 0 (§5) |
 | `VX_CFG_NUM_RTU_BLOCKS` | 2 | SimX RTCache request ports per RTU core; the RTL drives one |
-| `VX_CFG_RTU_USE_DSP` | 1 on FPGA synthesis, else 0 | geometry-PE FMA/divide on vendor FP IP |
-| `VX_CFG_RTU_RECIP_DSP_SEED` | 1 on Vivado, else 0 | `inv_d` by BRAM seed + DSP Newton-Raphson |
-| `VX_CFG_RTU_FDIV_LATENCY` | 28 Vivado, 19 Quartus (27 on Stratix 10), 17 otherwise | RTU divider depth |
+| `VX_CFG_RTU_USE_DSP` | 1 on FPGA synthesis, else 0 | geometry-PE FMA on vendor FP IP |
 | `VX_CFG_RTCACHE_SIZE / NUM_BANKS / NUM_WAYS / MSHR_SIZE` | 8192 / 1 / 2 / 16 | RTCache geometry |
 | `VX_CFG_NUM_RTCACHES` | max(1, ⌈`NUM_RTU_CORES` / 4⌉) | RTCache instances per socket |
 

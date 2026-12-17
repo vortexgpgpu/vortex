@@ -434,7 +434,7 @@ _TEX_KNOBS = ("VX_CFG_TEX_DEC_STAGES", "VX_CFG_TEX_WIDE_STAGES")
 # Knobs the toml derives from the flow's target ($VIVADO), as it does the FPU
 # latencies: a gate entry or catalog that set one would build another target's
 # unit than the flow ships.
-_TARGET_KNOBS = ("VX_CFG_TEX_XCUTS", "VX_CFG_RTU_RECIP_DSP_SEED")
+_TARGET_KNOBS = ("VX_CFG_TEX_XCUTS",)
 
 
 def catalog_cfgs(catalog):

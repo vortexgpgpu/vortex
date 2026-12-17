@@ -48,7 +48,8 @@ bool ray_triangle(const float ro[3], const float rd[3],
 // ────────────────────────────────────────────────────────────────────
 // Ray-vs-AABB slab test, as VX_rtu_recip + VX_rtu_box_pe compute it.
 //
-//   ray_recip     1/d per direction component, FLT_MAX for a zero one
+//   ray_recip     1/d per direction component (the table reciprocal, within
+//                 0.834 ULP), FLT_MAX for a zero or subnormal one
 //   quant_corner  a quantized child corner q * 2^e (exact; FTZ)
 //   box_rel       box corners relative to the ray origin: m + (base - ro),
 //                 base = the node origin (+0 for a raw procedural box)

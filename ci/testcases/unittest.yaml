@@ -374,7 +374,17 @@ tests:
   - id: hw-tfu
     via: script
     run: "make -C hw/unittest/tfu_unit run"
-    touches: [hw/rtl/tfu, hw/unittest/tfu_unit, sw/common/tfu.cpp, sw/common/tfu_tables.h]
+    touches: [hw/rtl/tfu, hw/rtl/libs/VX_fp_interp.sv, hw/rtl/libs/VX_fp_interp_rom.sv,
+              hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/unittest/tfu_unit, sw/common/tfu.cpp, sw/common/tfu_tables.h]
+  # VX_fp_rcp against the golden model's RCP: specials and subnormals, every
+  # mantissa in three binades (normal, boundary and subnormal results), every
+  # exponent at a mantissa stride, random.
+  - id: hw-fp-rcp
+    via: script
+    run: "make -C hw/unittest/fp_rcp run"
+    touches: [hw/rtl/libs/VX_fp_rcp.sv, hw/rtl/libs/VX_fp_interp.sv, hw/rtl/libs/VX_fp_interp_rom.sv,
+              hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/unittest/fp_rcp, sw/common/tfu.cpp, sw/common/tfu_tables.h,
+              VX_types.toml]
   # The scanout engine (VX_display) across its two unrelated clocks: border,
   # flips at vblank, CRC/FRAME_COUNT/vblank record, RGB565, modeset, underflow
   # and recovery, the register window and interrupt, immediate flips. simx and
@@ -428,15 +438,21 @@ tests:
   - id: hw-rtu-tri-pe
     via: script
     run: "make -C hw/unittest/rtu_tri_pe run"
-    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/unittest/rtu_tri_pe, sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h]
+    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/rtl/libs/VX_fp_rcp.sv, hw/rtl/libs/VX_fp_interp.sv,
+              hw/rtl/libs/VX_fp_interp_rom.sv, hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/unittest/rtu_tri_pe,
+              sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h, sw/common/tfu.cpp, sw/common/tfu_tables.h]
   - id: hw-rtu-box-pe
     via: script
     run: "make -C hw/unittest/rtu_box_pe run"
-    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/unittest/rtu_box_pe, sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h]
+    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/rtl/libs/VX_fp_rcp.sv, hw/rtl/libs/VX_fp_interp.sv,
+              hw/rtl/libs/VX_fp_interp_rom.sv, hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/unittest/rtu_box_pe,
+              sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h, sw/common/tfu.cpp, sw/common/tfu_tables.h]
   - id: hw-rtu-xform
     via: script
     run: "make -C hw/unittest/rtu_xform run"
-    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/unittest/rtu_xform, sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h]
+    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/rtl/libs/VX_fp_rcp.sv, hw/rtl/libs/VX_fp_interp.sv,
+              hw/rtl/libs/VX_fp_interp_rom.sv, hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/unittest/rtu_xform,
+              sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h, sw/common/tfu.cpp, sw/common/tfu_tables.h]
   # Negative control for the three: VX_DBG_RTU_PE_FAULT (RTL only) swaps a hit's
   # barycentrics, and puts t_near and the object-space origin one ulp off, so
   # each comparison must fail. Built in its own tree state: cleaned before and

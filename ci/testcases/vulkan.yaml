@@ -92,19 +92,19 @@ tests:
 # rt-raytrace: on simx in isa-1 (tests/vulkan/raytrace run-simx, the same command)
 - {id: rt-raytrace-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/raytrace,
    target: "run-{driver}", vars: {WIDE: 0, STRICT: 0},
-   touches: [hw/rtl/rtu/, tests/vulkan/raytrace]}
+   touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, tests/vulkan/raytrace]}
 # rt-rtquery: on simx in isa-1 (tests/vulkan/rtquery run-simx, the same command)
 # The same query on a 32x32 core, where the acceleration structure is built by
 # lavapipe's compute kernels on the device rather than on llvmpipe.
 - {id: rt-rtquery-wide, via: make-run, drivers: [simx], dir: tests/vulkan/rtquery, target: "run-{driver}",
-   vars: {WIDE: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/]}
+   vars: {WIDE: 1}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/]}
 # The render and a shared-memory reduction on four cores, so workgroups in the
 # same local-memory slot of different cores run at once: each CTA's shared
 # memory must be its own core's (on rv64 the local-memory window is above
 # 4 GiB). The render's acceleration-structure build sorts with one prefix
 # workgroup per pass, one per core here.
 - {id: rt-raytrace-4c, via: make-run, drivers: [simx], dir: tests/vulkan/raytrace, target: "run-{driver}",
-   configs: "-DVX_CFG_NUM_CORES=4", touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/raytrace]}
+   configs: "-DVX_CFG_NUM_CORES=4", touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/raytrace]}
 - {id: gfx-shmem-4c, via: make-run, drivers: [simx], dir: tests/vulkan/shmem, target: "run-{driver}",
    configs: "-DVX_CFG_NUM_CORES=4"}
 
@@ -118,7 +118,7 @@ tests:
 # deserialized on the device, each traced with the triangle positions fetched
 # from the BLAS.
 - {id: rt-asbuild, via: make-run, drivers: [simx], dir: tests/vulkan/asbuild, target: "run-{driver}",
-   touches: [hw/rtl/rtu/, sim/simx/rtu/, sw/gfx/gfx_as_k.h, tests/vulkan/asbuild]}
+   touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, sw/gfx/gfx_as_k.h, tests/vulkan/asbuild]}
 # vkCmdTraceRaysKHR with every shader stage: any-hit, intersection, both miss
 # shaders, callables, a closest-hit that traces again, and SBT record offsets
 # and data, each launch cell checked against the host's traversal.
@@ -131,11 +131,11 @@ tests:
 - {id: rt-rtquery-full-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rtquery_full,
    target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8",
    vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/30_draws=0/0},
-   touches: [hw/rtl/rtu/, tests/vulkan/rtquery_full]}
+   touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, tests/vulkan/rtquery_full]}
 - {id: rt-rtpipe-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rtpipe,
    target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8",
    vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=4/32_draws=0/0},
-   touches: [hw/rtl/rtu/, tests/vulkan/rtpipe]}
+   touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, tests/vulkan/rtpipe]}
 # Two ray queries in flight in one invocation, and a non-opaque query whose
 # candidates the shader confirms (alpha test) with a nested shadow query, on the
 # RTL RTU at the same 8-warp shape (the AS builds fall back to llvmpipe,
@@ -145,15 +145,15 @@ tests:
 - {id: rt-rqmulti-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rqmulti,
    target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8", xlen: [32],
    vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/19_draws=0/0},
-   touches: [hw/rtl/rtu/, tests/vulkan/rqmulti]}
+   touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, tests/vulkan/rqmulti]}
 - {id: rt-rtquery-anyhit-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rtquery_anyhit,
    target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8", xlen: [32],
    vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/37_draws=0/0},
-   touches: [hw/rtl/rtu/, tests/vulkan/rtquery_anyhit]}
+   touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, tests/vulkan/rtquery_anyhit]}
 - {id: ctl-rt-rqmulti-rtl-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rqmulti,
    target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8 -DVX_DBG_RTU_PE_FAULT", xlen: [32],
    vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/19_draws=0/0}, expect_fail: true,
-   touches: [hw/rtl/rtu/, tests/vulkan/rqmulti], est_s: 1250}
+   touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, tests/vulkan/rqmulti], est_s: 1250}
 # Two queries proceeded in turn, and a query held open across a workgroup
 # barrier of two warps, on the device (STRICT) with exact results.
 # rt-rtqinterleave: on simx in isa-1 (tests/vulkan/rtqinterleave run-simx, the same command)
@@ -168,12 +168,12 @@ tests:
 # A closest-hit shader with ray queries beyond the RTU's depth: the pipeline
 # falls back to software traversal on llvmpipe, which the attribution pins.
 - {id: rt-rtpipe-rqfall, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rtpipe, target: "run-{driver}",
-   vars: {RQFALL: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rtpipe]}
+   vars: {RQFALL: 1}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rtpipe]}
 # A non-opaque query whose candidate decision opens a shadow query (the shape of
 # a ray query inside an any-hit shader), so the warp holds two traces at once.
 # 32x32 so every launch runs on the device under STRICT.
 - {id: rt-rtquery-anyhit-wide, via: make-run, drivers: [simx], dir: tests/vulkan/rtquery_anyhit, target: "run-{driver}",
-   vars: {WIDE: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rtquery_anyhit]}
+   vars: {WIDE: 1}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rtquery_anyhit]}
 # Two ray queries open at once and proceeded in turn, each query's records
 # passing through the hit window between the other's.
 # rt-rqmulti: on simx in isa-1 (tests/vulkan/rqmulti run-simx, the same command)
@@ -181,26 +181,26 @@ tests:
 # query array initialized in a run-time loop): the dispatch must fall back to
 # llvmpipe, which the attribution pins.
 - {id: rt-rqmulti-staggered, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
-   vars: {STAGGERED: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+   vars: {STAGGERED: 1}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rqmulti]}
 - {id: rt-rqmulti-array, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
-   vars: {ARRAY: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+   vars: {ARRAY: 1}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rqmulti]}
 # A lazy trace the lanes going round a divergent loop carry into a round that
 # traces four more: five at once, so the dispatch must fall back as well.
 - {id: rt-rqmulti-lazyloop, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
-   vars: {LAZYLOOP: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+   vars: {LAZYLOOP: 1}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rqmulti]}
 # The same with the four traces stopped on their candidates at once: counted
 # from the loop entry alone, the dispatch would run on the device and its warps
 # would wait for a fifth handle.
 - {id: rt-rqmulti-lazyback, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
-   vars: {LAZYBACK: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+   vars: {LAZYBACK: 1}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rqmulti]}
 # Queries open across a workgroup barrier: the RTU must evict parked traces to
 # device memory to let the other warps reach it (the run checks evictions > 0).
 - {id: rt-rqmulti-barrier1, via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
-   vars: {BARRIER: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+   vars: {BARRIER: 1}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rqmulti]}
 - {id: rt-rqmulti-barrier2, via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
-   vars: {BARRIER: 2}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+   vars: {BARRIER: 2}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rqmulti]}
 - {id: rt-rqmulti-barrier3, via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
-   vars: {BARRIER: 3}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+   vars: {BARRIER: 3}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rqmulti]}
 
 # Vulkan memory-model message passing on the CTS runtime shape (four 32x32
 # cores, L2): device-scope release/acquire through a storage image and a

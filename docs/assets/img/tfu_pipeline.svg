@@ -42,7 +42,7 @@
   <text x="322" y="140" class="ts">64-bit: unboxed input → qNaN; result NaN-boxed</text>
 
   <rect x="766" y="56" width="450" height="110" rx="6" class="mem"/>
-  <text x="778" y="80" class="tb">VX_tfu_rom — 512 × 72 bits (one RAMB36)</text>
+  <text x="778" y="80" class="tb">VX_fp_interp_rom — 512 × 72 bits (one RAMB36)</text>
   <text x="778" y="102" class="ts">per entry A0 (32 b), A1 (27 b), A2 (20 b), Q30</text>
   <text x="778" y="118" class="ts">RCP 128 @0 · RSQRT 128 @128 · EX2 64 @256</text>
   <text x="778" y="134" class="ts">LG2 64 @320 · SIN 64 @384 · TANH 64 @448</text>

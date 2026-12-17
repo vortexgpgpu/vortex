@@ -73,6 +73,8 @@ VX_MEM_OM_END_ADDR          = "expr: $VX_MEM_PAGE_TABLE_BASE_ADDR"
 
 [tfu]
 VX_TFU_LATENCY = 9
+# VX_fp_rcp: the TFU's reciprocal datapath without its argument-shift stage.
+VX_FP_RCP_LATENCY = 8
 
 # VM page-table format — RISC-V architectural constants fixed by the SATP mode
 # (SV32 vs SV39, selected by XLEN). Relocated from VX_config.toml.
