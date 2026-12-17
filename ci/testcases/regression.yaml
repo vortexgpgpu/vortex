@@ -455,6 +455,15 @@ tests:
   configs: -DVX_CFG_FPU_TYPE_STD -DVX_CFG_FNCP_PE_RATIO=2
   xlen:
   - 32
+# Local barrier 0 and global barrier 0 must not share barrier state.
+- id: bar-global-alias-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_global_alias
+  shape:
+    cores: 2
 - id: gbar-phase-1
   via: blackbox
   drivers:

@@ -149,8 +149,9 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
 
     // barrier
 
-    wire [BAR_ADDR_W-1:0] wctl_bar_addr;
-    `CONCAT(wctl_bar_addr, rs1_data[NW_BITS-1:0], rs1_data[BAR_ID_SHIFT +: NB_BITS], NW_BITS, NB_BITS)
+    wire [`UP(NW_BITS + NB_BITS)-1:0] wctl_bar_local;
+    `CONCAT(wctl_bar_local, rs1_data[NW_BITS-1:0], rs1_data[BAR_ID_SHIFT +: NB_BITS], NW_BITS, NB_BITS)
+    wire [BAR_ADDR_W-1:0] wctl_bar_addr = {rs1_data[31], wctl_bar_local[NW_BITS + NB_BITS - 1:0]};
 
     // expect_tx variant of barrier_arrive: rs2[31]=1 flags pre-registration
     // of pending transaction events. Routed through the existing event path

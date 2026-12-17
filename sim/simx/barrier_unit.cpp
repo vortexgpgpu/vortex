@@ -34,6 +34,17 @@ static constexpr uint32_t kEventApplyLag = 2;
 // completes it itself, as it does a local barrier, and the device unit is unused.
 static constexpr bool kSingleCore = (VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS) == 1;
 
+// Local and global barriers keep separate state: the global class occupies
+// the upper half of the store, so gbarrier(id) does not alias the same-id
+// local barrier of CTA 0 (their handles differ only in bit 31).
+static uint32_t bar_index_of(uint32_t bar_id) {
+  uint32_t index = bar_id & 0x7fffffff;
+  if (bar_id >> 31) {
+    index += VX_CFG_NUM_WARPS * VX_CFG_NUM_BARRIERS;
+  }
+  return index;
+}
+
 BarrierUnit::BarrierUnit(const SimContext& ctx, const char* name, Core* core, Scheduler* scheduler)
   : SimObject<BarrierUnit>(ctx, name)
   , req_in(this, 2)
@@ -46,7 +57,7 @@ BarrierUnit::BarrierUnit(const SimContext& ctx, const char* name, Core* core, Sc
   , gbar_send_next_(0)
   , core_(core)
   , scheduler_(scheduler)
-  , barriers_(VX_CFG_NUM_WARPS * VX_CFG_NUM_BARRIERS)
+  , barriers_(2 * VX_CFG_NUM_WARPS * VX_CFG_NUM_BARRIERS)
 {
   gbar_resume_in.bind(this, &BarrierUnit::on_gbar_resume);
 #ifdef VX_CFG_EXT_DXA_ENABLE
@@ -76,7 +87,7 @@ void BarrierUnit::gbar_complete(uint32_t bar_id, uint32_t count, uint32_t lag) {
     this->gbar_send(bar_id, count, lag);
     return;
   }
-  auto& barrier = barriers_.at(bar_id & 0x7fffffff);
+  auto& barrier = barriers_.at(bar_index_of(bar_id));
   for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
     if (barrier.wait_mask.test(i)) {
       DP(3, "*** Resume core #" << core_->id() << ", warp #" << i << " at barrier #" << bar_id);
@@ -107,13 +118,13 @@ void BarrierUnit::on_reset() {
 }
 
 uint32_t BarrierUnit::get_phase(uint32_t bar_id) const {
-  auto bar_index = bar_id & 0x7fffffff;
+  auto bar_index = bar_index_of(bar_id);
   return barriers_.at(bar_index).phase;
 }
 
 void BarrierUnit::arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar) {
   bool is_global = (bar_id >> 31);
-  auto bar_index = bar_id & 0x7fffffff;
+  auto bar_index = bar_index_of(bar_id);
 
   auto& barrier = barriers_.at(bar_index);
   const auto& active_warps = scheduler_->active_warps();
@@ -172,7 +183,7 @@ void BarrierUnit::arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_
 }
 
 void BarrierUnit::wait(uint32_t bar_id, uint32_t phase, uint32_t wid) {
-  auto bar_index = bar_id & 0x7fffffff;
+  auto bar_index = bar_index_of(bar_id);
 
   auto& barrier = barriers_.at(bar_index);
   bool wait = (barrier.phase == phase);
@@ -190,7 +201,7 @@ void BarrierUnit::wait(uint32_t bar_id, uint32_t phase, uint32_t wid) {
 
 void BarrierUnit::on_gbar_resume(const GbarResume& msg) {
   auto bar_id = msg.bar_id;
-  auto bar_index = bar_id & 0x7fffffff;
+  auto bar_index = bar_index_of(bar_id);
   auto& barrier = barriers_.at(bar_index);
   // Only resume warps that actually suspended on this barrier (sync_bar or
   // bar_wait). Async bar_arrive leaves wait_mask empty so this is a no-op,
@@ -206,7 +217,7 @@ void BarrierUnit::on_gbar_resume(const GbarResume& msg) {
 }
 
 void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
-  auto bar_index = bar_id & 0x7fffffff;
+  auto bar_index = bar_index_of(bar_id);
   auto& barrier = barriers_.at(bar_index);
   barrier.events += count;
 }
@@ -220,7 +231,7 @@ void BarrierUnit::on_dxa_release(const uint32_t& raw_bar_id) {
 
 void BarrierUnit::event_release(uint32_t bar_id) {
   bool is_global = (bar_id >> 31);
-  auto bar_index = bar_id & 0x7fffffff;
+  auto bar_index = bar_index_of(bar_id);
   auto& barrier = barriers_.at(bar_index);
   const auto& active_warps = scheduler_->active_warps();
   assert(barrier.events > 0);

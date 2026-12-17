@@ -170,7 +170,10 @@ package VX_gpu_pkg;
     localparam NUM_OPCS_BITS = `CLOG2(`VX_CFG_NUM_OPCS);
     localparam NUM_OPCS_W = `UP(NUM_OPCS_BITS);
 
-    localparam BAR_ADDR_BITS = NW_BITS + NB_BITS;
+    // Barrier state address: {is_global, cta_slot, bar_id}. The class bit
+    // keeps a global barrier distinct from the same-id local barrier of
+    // CTA 0, whose handles differ only in rs1[31].
+    localparam BAR_ADDR_BITS = 1 + NW_BITS + NB_BITS;
     localparam BAR_ADDR_W = `UP(BAR_ADDR_BITS);
     localparam BAR_ID_SHIFT = 8;
 

@@ -225,7 +225,10 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
     reg [BAR_ADDR_W-1:0]  store_waddr;
     wire [BAR_STATEW-1:0] store_state_wdata = {arrived_n, mask_n, count_n, events_n};
     wire                  store_state_write = req_valid;
-    wire [BAR_ADDR_W-1:0] store_phase_waddr = gbar_rsp_apply ? BAR_ADDR_W'(gbar_bus_if.rsp_data.id) : store_waddr;
+    // A global response names only its id; its state entry is the global
+    // slot {is_global=1, cta=0, id}.
+    localparam BAR_GLOBAL_BASE = (1 << (NW_BITS + NB_BITS));
+    wire [BAR_ADDR_W-1:0] store_phase_waddr = gbar_rsp_apply ? BAR_ADDR_W'(BAR_GLOBAL_BASE | gbar_bus_if.rsp_data.id) : store_waddr;
     wire                  store_phase_wdata = gbar_rsp_apply ? ~gbar_pending_phase_r[gbar_bus_if.rsp_data.id] : phase_n;
     wire                  store_phase_write = req_valid || gbar_rsp_apply;
 
@@ -404,7 +407,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
         assign gbar_bus_if.rsp_ready        = gbar_rsp_ready;
 
         `RUNTIME_ASSERT(~gbar_enqueue || ~gbar_pending_r[gbar_enqueue_id], ("%s duplicate global barrier generation: id=%0d", INSTANCE_ID, gbar_enqueue_id))
-        `RUNTIME_ASSERT(~gbar_enqueue || (store_waddr == BAR_ADDR_W'(gbar_enqueue_id)), ("%s invalid global barrier slot: id=%0d, slot=%0d", INSTANCE_ID, gbar_enqueue_id, store_waddr))
+        `RUNTIME_ASSERT(~gbar_enqueue || (store_waddr == BAR_ADDR_W'(BAR_GLOBAL_BASE | gbar_enqueue_id)), ("%s invalid global barrier slot: id=%0d, slot=%0d", INSTANCE_ID, gbar_enqueue_id, store_waddr))
     end else begin : g_nogbar
         `UNUSED_VAR (core_id)
 
