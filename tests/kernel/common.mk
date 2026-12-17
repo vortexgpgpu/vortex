@@ -30,6 +30,11 @@ CFLAGS += -DNDEBUG $(CONFIGS) -D__VORTEX__
 XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 CFLAGS += $(XCONFIGS)
 
+# The TFU as a compiler extension (see tests/regression/common.mk).
+ifneq (,$(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)))
+	CFLAGS += -Xclang -target-feature -Xclang +xvortextfu
+endif
+
 LIBC_LIB += -L$(LIBC_PATH)/lib -lm -lc
 LIBC_LIB += $(LIBCRT_PATH)/lib/baremetal/libclang_rt.builtins-riscv$(XLEN).a
 

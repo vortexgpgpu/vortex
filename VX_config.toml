@@ -404,7 +404,7 @@ VX_CFG_NUM_TFU_LANES = 1
 # Drivers then lower fast-math divides to TFU rcp; at 0 the TFU would slow them down.
 VX_CFG_TFU_RCP_FAST = "expr: $VX_CFG_EXT_TFU_ENABLED * ($VX_CFG_NUM_TFU_LANES * $VX_CFG_NUM_SFU_BLOCKS >= $VX_CFG_NUM_FPU_BLOCKS * up($VX_CFG_NUM_FPU_LANES / $VX_CFG_FDIV_PE_RATIO))"
 # Derived: the same for the TFU's rsqrt against the FP square-root PEs (FSQRT_PE_RATIO), for fast-math
-# sqrt and inverse sqrt.
+# inverse sqrt; sqrt stays on the FPU.
 VX_CFG_TFU_RSQRT_FAST = "expr: $VX_CFG_EXT_TFU_ENABLED * ($VX_CFG_NUM_TFU_LANES * $VX_CFG_NUM_SFU_BLOCKS >= $VX_CFG_NUM_FPU_BLOCKS * up($VX_CFG_NUM_FPU_LANES / $VX_CFG_FSQRT_PE_RATIO))"
 
 [amo]

@@ -152,8 +152,8 @@ typedef struct vx_kernel* vx_kernel_h;
 // TFU, and on devices built before the bits existed.
 // TFU rcp keeps pace with the FP divider: lower fast-math divides to rcp.
 #define VX_ISA_TFU_RCP_FAST (1ull << (32 + 25))
-// TFU rsqrt keeps pace with the FP square root: lower fast-math sqrt (x * rsqrt)
-// and inverse sqrt to rsqrt.
+// TFU rsqrt keeps pace with the FP square root: lower fast-math inverse sqrt to
+// rsqrt. sqrt itself stays on the FPU.
 #define VX_ISA_TFU_RSQRT_FAST (1ull << (32 + 26))
 
 // ============================================================================

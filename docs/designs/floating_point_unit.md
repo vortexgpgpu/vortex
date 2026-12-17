@@ -87,21 +87,72 @@ them: `vx_expf_fast`, `vx_logf_fast`, `vx_sinf_fast`, `vx_cosf_fast`,
 `vx_sqrtf_fast`, `vx_divf_fast`, `vx_sigmoidf_fast`, `vx_siluf_fast`,
 `vx_geluf_fast`.
 
-A driver may lower fast-math (API-approximate) divides and square roots onto
-`rcp` and `rsqrt` only where that costs no throughput, which the device reports
-in two more `VX_CFG_MISA_EXT` bits. Each compares results per cycle per core,
-TFU PEs against the FPU's divide or square-root PEs:
+A driver may lower fast-math (API-approximate) divides and reciprocal square
+roots onto `rcp` and `rsqrt` only where that costs no throughput, which the
+device reports in two more `VX_CFG_MISA_EXT` bits. Each compares results per
+cycle per core, TFU PEs against the FPU's divide or square-root PEs:
 
 | `MISA_EXT` bit (caps bit) | caps macro | 1 when |
 |---|---|---|
 | 25 (57) | `VX_ISA_TFU_RCP_FAST` (`VX_CFG_TFU_RCP_FAST`) | TFU on and `NUM_TFU_LANES × NUM_SFU_BLOCKS ≥ NUM_FPU_BLOCKS × max(1, NUM_FPU_LANES / FDIV_PE_RATIO)`: lower `x/y` to `x·rcp(y)` |
-| 26 (58) | `VX_ISA_TFU_RSQRT_FAST` (`VX_CFG_TFU_RSQRT_FAST`) | the same with `FSQRT_PE_RATIO`: lower `sqrt(x)` to `x·rsqrt(x)` and `1/sqrt(x)` to `rsqrt(x)` |
+| 26 (58) | `VX_ISA_TFU_RSQRT_FAST` (`VX_CFG_TFU_RSQRT_FAST`) | the same with `FSQRT_PE_RATIO`: lower `1/sqrt(x)` to `rsqrt(x)` |
 
 With the TFU on at the default sizes (1 TFU lane, ratio 1) both read 0, as
 one TFU lane would cut divide throughput by the FPU's lane count. Every
 calibrated profile with a TFU sizes its TFU lanes and its divide/square-root
 ratio from the same SFU rate, so both read 1 there. The transcendentals need
-no bit: `VX_ISA_EXT_TFU` alone decides, as the FPU has no unit for them.
+no bit: `VX_ISA_EXT_TFU` alone decides for exp2, log2, sin, cos and pow, as
+the FPU has no unit for them.
+
+Every driver keeps `sqrt(x)` on the FPU. On the TFU it takes two operations
+(`rcp(rsqrt(x))`), where the bit promises the rate of one, or `x·rsqrt(x)` with
+integer fixups for 0 and +inf. Operations that must be exact or correctly
+rounded, and 64-bit ones, stay on the FPU too.
+
+The compiler also reaches the TFU without intrinsics. With
+`VX_CFG_EXT_TFU_ENABLE`, the kernel makefiles (`tests/regression` and
+`tests/kernel`) add the `xvortextfu` LLVM extension, which covers all seven
+functions, and then:
+
+- under fast math (`afn`), f32 `exp2f`, `expf`, `exp10f`, `log2f`, `logf`,
+  `log10f`, `sinf`, `cosf` and `tanhf` lower to the TFU, scaled by log₂e,
+  log₂10, ln 2, log₁₀2 or 1/π. One TFU operation replaces a libm call:
+  `expf` over 4096 points takes 122,697 cycles instead of 6,327,678 (SimX,
+  default configuration with the TFU, `tfu_fastmath -t exp`, 2026-12-17);
+- with `-mrecip=div,sqrt` as well, divide, `1/sqrtf` and `sqrtf` use rcp and
+  rsqrt. These are off by default: a TFU request holds the SFU for
+  `NUM_SFU_LANES / NUM_TFU_LANES` cycles (§4.12), while `fdiv.s` uses all
+  `NUM_FPU_LANES` lanes, so `x / y` over 4096 points takes 109,096 cycles on
+  `fdiv.s` and 155,616 on the TFU (same setup, `-t div`). Both rate bits above
+  read 0 in that configuration.
+
+The lowerings never branch: they choose by integer masks.
+
+- Where the function keeps IEEE denormals, a subnormal input is scaled into
+  range (log2, rsqrt, sqrt) or passed through (tanh).
+- A TFU divide scales its divisor in every mode: `a / b = (a · rcp(b·s)) · s`,
+  with `s` = 2^24 for a zero or subnormal `b` and 2^-24 for |b| ≥ 2^126, so
+  a tiny divisor gives no premature overflow and 0 / b stays 0. Divides that
+  share a divisor (a normalize) share one rcp and keep that form each.
+  Without `-mrecip`, fast math rewrites such divides into a·(1/b) with one
+  `fdiv.s`, as on any LLVM target, and 1/b overflows for |b| < 2^-128.
+- `expf` and `exp10f` recover the rounding of x·log₂e or x·log₂10 with two
+  FMAs and apply it as ex2(t)·(1 + c·ln 2), so their error stays below 1.45
+  ULP at every x instead of growing with |x|. `log10f`, and the reduction x/π
+  of `sinf` and `cosf`, multiply by a constant split into two floats.
+- Under fast math, sin(x) is ±0 for |x| below about 9.4e-8 (π·2^-25), where
+  IEEE gives x, and keeps about 10 significant bits near 1e-6: sinpi's
+  absolute error bound applies, not a relative one.
+- `sqrtf` of a positive subnormal returns its IEEE root and of a negative one
+  NaN, where `vx_sqrtf_fast` returns a signed zero for both.
+
+§7.8 lists the error bound of each sequence.
+
+The makefiles do not read the rate bits: `-mrecip` is the kernel author's
+choice, and it covers `sqrtf`. The OpenCL, HIP and Vulkan drivers (toolchain
+v3.0.9 and later) compile their kernels themselves and apply the gates above.
+`tests/regression/tfu_fastmath` checks each operation's generated instruction
+and its results.
 
 ## 3. How does it work
 
@@ -597,6 +648,7 @@ the Beacon all-features configuration.
 | STD on FPGA | `dogfood-2` ([`config2.yaml`](../../ci/testcases/config2.yaml)) | xrt with `FPU_TYPE_STD` |
 | TFU PE | `hw-tfu` (`hw/unittest/tfu_unit`) | bit-exact against `tfu.cpp`: specials, all FP32 inputs at stride 65521, 200 000 random |
 | TFU system | `tfu-1`, `tfu-nt16`, `tfu-full-lanes` (`NUM_TFU_LANES = 4`), `tfu-xrt`; `parity-tfu`, `-nt8`, `-nt16` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | results vs libm bounds and composites; SimX/rtlsim parity |
+| TFU compiler lowering | `tfu-fastmath` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | each operation's own TFU instruction under fast math with `-mrecip`; `fdiv.s`/`fsqrt.s` without `-mrecip`; no TFU instruction without fast math; results vs the §7.8 bounds, subnormal and special inputs included |
 | area, timing | `fpga_gate`/`asic_gate` `core`, `tfu` | |
 
 ## 7. How does the TFU work
@@ -723,6 +775,35 @@ Specials, bit-exact:
 each result against libm in double precision on the test's inputs, with looser
 tolerances than the bounds above; the composites' tolerances are in the same
 file.
+
+**Compiler sequences.** The fast-math lowerings of §2.3, swept over every f32
+input of each operation's domain on the golden model against a long double
+reference
+([`sweep_bounds.cpp`](../../tests/regression/tfu_fastmath/sweep_bounds.cpp),
+LLVM `b2e45a7f3b55`, 2026-12-17). `tfu_fastmath` checks these bounds; IEEE
+denormal inputs, so the subnormal fixups are included. The last four rows need
+`-mrecip`; drivers gate the divides and `1/sqrtf` on the rate bits of §2.3 and
+do not use the `sqrtf` row.
+
+| operation | sequence | worst case | contract |
+|---|---|---|---|
+| `expf` | ex2(t)·(1 + c·ln 2), t + c = x·log₂e (2 FMAs) | 1.447 ULP; 0.326·(3+2\|x\|) | OpenCL relaxed 3+⌊2\|x\|⌋ ULP |
+| `exp10f` | as `expf` with log₂10 | 1.445 ULP; 0.405·(3+2\|x\|) | OpenCL relaxed 3+⌊2\|x\|⌋ ULP |
+| `log2f` | lg2; subnormal x: lg2(x·2^24) − 24 | 1.0005e-7 on [0.5, 2]; 1.093 ULP elsewhere | 2^-21 / 3 ULP |
+| `logf` | log2 · RN(ln 2) | 9.97e-8 on [0.5, 2]; 2.014 ULP elsewhere | 2^-21 / 3 ULP |
+| `log10f` | fma(l, hi, l·lo), hi + lo = log₁₀2 | 4.47e-8 on [0.5, 2]; 1.798 ULP elsewhere | 2^-21 / 3 ULP |
+| `sinf`, `cosf` | sinpi, cospi of fma(x, hi, x·lo), hi + lo = 1/π | 2.829e-7, 2.361e-7 on [−π, π]; proven ≤ π·2^-25 + 2^-22.33 = 2.83e-7 | 2^-11 |
+| `1/x` | rcp(x·s)·s, s = 2^24, 2^-24 or 1 | 0.834 ULP, 0.916 with a subnormal result | |
+| `a/b` | (a·rcp(b·s))·s | ≤ 2.168 ULP proven, 2.000 on the divide grid sweep, ≤ 1.834 subnormal ULP for a subnormal quotient | OpenCL 2.5 ULP |
+| `1/sqrtf` | rsqrt; subnormal x: rsqrt(x·2^24)·2^12 | 1.257 ULP | |
+| `sqrtf` | x·rsqrt(x); subnormal x: scaled by 2^24, root by 2^-12 | 1.620 ULP | OpenCL relaxed 3 ULP |
+
+Without `ninf`, `expf` and `exp10f` also return ex2(t) where it is ±0, ±inf
+or NaN, with the same bounds. Every split constant's hi is rounded toward
+zero, so lo has its sign and an infinite operand gives a same-signed
+infinity: `log10f` of ±0 is −inf and of +inf is +inf. The divide has two inputs and is not swept
+exhaustively: its bound is proven per input class and checked on a mantissa
+grid.
 
 ## Appendix: SimX models
 

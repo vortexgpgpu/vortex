@@ -56,6 +56,16 @@ else
 	ZFHMIN_EXT :=
 endif
 
+# The TFU as a compiler extension: with fast math, f32 exp/log/sin/cos/tanh
+# lower to it, and with -mrecip also divide and square root (rcp, rsqrt).
+# -mrecip stays a kernel's choice, since fdiv.s and fsqrt.s have more
+# throughput at the default TFU lane count.
+ifneq (,$(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)))
+	TFU_FEATURES := -Xclang -target-feature -Xclang +xvortextfu
+else
+	TFU_FEATURES :=
+endif
+
 ifeq ($(XLEN),64)
 	VX_CFLAGS += -march=rv64imafd$(C_EXT)$(ZACAS_EXT)$(ZFHMIN_EXT) -mabi=lp64d
 	STARTUP_ADDR ?= 0x180000000
@@ -68,6 +78,7 @@ LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+LLVM_CFLAGS += $(TFU_FEATURES)
 # No errno from libm on the device: fmaf, sqrtf and the like compile inline
 LLVM_CFLAGS += -fno-math-errno
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond

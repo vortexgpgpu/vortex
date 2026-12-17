@@ -8,7 +8,7 @@ defaults:
   - 32
   - 64
   tier: smoke
-  touches: [hw/rtl/tfu, hw/rtl/core/VX_sfu_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tfu_unit.cpp, sim/simx/sfu_unit.cpp, sw/common/tfu.cpp, sw/common/tfu_tables.h, sw/kernel/include/vx_tfu.h]
+  touches: [hw/rtl/tfu, hw/rtl/core/VX_sfu_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tfu_unit.cpp, sim/simx/sfu_unit.cpp, sw/common/tfu.cpp, sw/common/tfu_tables.h, sw/kernel/include/vx_tfu.h, tests/regression/common.mk, tests/regression/tfu]
 tests:
 - id: tfu-1
   via: blackbox
@@ -31,6 +31,14 @@ tests:
   - rtlsim
   app: tfu
   configs: -DVX_CFG_NUM_TFU_LANES=4
+# Fast math lowers libm exp/log/sin/cos/tanh, and -mrecip divide and square
+# root, to the TFU: the app checks the kernel's disassembly, then the results
+# against the proven TFU bounds.
+- id: tfu-fastmath
+  via: blackbox
+  drivers:
+  - simx
+  app: tfu_fastmath
 - id: tfu-xrt
   via: blackbox
   drivers:

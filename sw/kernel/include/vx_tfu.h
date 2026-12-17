@@ -17,6 +17,10 @@
 //
 // Encoding: .insn r CUSTOM2, fmt=funct3, 0=funct7, fd, fs1, x<fn>
 // The function select rides the rs2 field, so it is written as a literal xN.
+//
+// With the compiler's xvortextfu extension (__riscv_xvortextfu) the functions
+// are compiler builtins, which the optimizer schedules and combines like any
+// pure FP operation. Without it the .insn form is emitted.
 
 #ifndef __VX_TFU_H__
 #define __VX_TFU_H__
@@ -36,6 +40,20 @@ inline float name(float x) {                                \
   return r;                                                 \
 }
 
+#define __VX_TFU_B(name, builtin)                             \
+  __attribute__((always_inline)) inline float name(float x) { \
+    return builtin(x);                                        \
+  }
+
+#ifdef __riscv_xvortextfu
+__VX_TFU_B(vx_rcpf, __builtin_riscv_vx_tfu_rcpf)     // 1/x
+__VX_TFU_B(vx_rsqrtf, __builtin_riscv_vx_tfu_rsqrtf) // 1/sqrt(x)
+__VX_TFU_B(vx_ex2f, __builtin_riscv_vx_tfu_ex2f)     // 2^x
+__VX_TFU_B(vx_lg2f, __builtin_riscv_vx_tfu_lg2f)     // log2(x)
+__VX_TFU_B(vx_sinpif, __builtin_riscv_vx_tfu_sinpif) // sin(pi*x)
+__VX_TFU_B(vx_cospif, __builtin_riscv_vx_tfu_cospif) // cos(pi*x)
+__VX_TFU_B(vx_tanhf, __builtin_riscv_vx_tfu_tanhf)   // tanh(x)
+#else
 __VX_TFU_S(vx_rcpf,   0)  // 1/x
 __VX_TFU_S(vx_rsqrtf, 1)  // 1/sqrt(x)
 __VX_TFU_S(vx_ex2f,   2)  // 2^x
@@ -43,7 +61,9 @@ __VX_TFU_S(vx_lg2f,   3)  // log2(x)
 __VX_TFU_S(vx_sinpif, 4)  // sin(pi*x)
 __VX_TFU_S(vx_cospif, 5)  // cos(pi*x)
 __VX_TFU_S(vx_tanhf,  6)  // tanh(x)
+#endif
 
+#undef __VX_TFU_B
 #undef __VX_TFU_S
 
 // Fast-math compositions, as CUDA's __expf/__logf/__sinf/__cosf build on its special-function unit.

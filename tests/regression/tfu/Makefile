@@ -18,3 +18,10 @@ OPTS ?= -n4096
 KERNEL_LIB := vortex2
 
 include ../common.mk
+
+# vx_tfu.h's .insn fallback, for compilers without the xvortextfu extension:
+# compiled only, so that it keeps building.
+kernel_insn.o: $(VX_SRCS) $(VX_HDRS) $(CONFIG_STAMP)
+	$(VX_CXX) $(VX_CFLAGS) -U__riscv_xvortextfu -c $(VX_SRCS) -o $@
+
+run-simx run-rtlsim: kernel_insn.o
