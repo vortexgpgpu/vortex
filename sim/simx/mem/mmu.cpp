@@ -95,7 +95,7 @@ void Mmu::on_reset() {
 }
 
 void Mmu::set_satp(uint64_t satp) {
-  // Every SATP_HI commit flushes, as in the RTL (VX_mmu_snoop), even with an
+  // Every SATP_HI commit flushes, as in the RTL, even with an
   // unchanged root: the runtime re-commits the same satp after a remap or an
   // unmap, when the page table changed under the same address space.
   satp_ = std::make_unique<SATP_t>(satp);

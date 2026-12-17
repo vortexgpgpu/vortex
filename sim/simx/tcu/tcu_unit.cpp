@@ -43,7 +43,8 @@ static constexpr bool kFedp2K = false;
 #endif
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-// Async WGMMA fragment groups (VX_tcu_uops): every k-step's fragments go in
+// Mirrors: hw/rtl/tcu (async WGMMA: uop groups, turn gate, group control).
+// Async WGMMA fragment groups: every k-step's fragments go in
 // groups of consecutive fragments, fragment 0 alone (a WGMMA's first uop
 // carries the descriptors on rs1/rs2), then three at a time, the last group
 // one or two. A group reads C on rs1, rs2 and rs3 and writes its last
@@ -463,7 +464,7 @@ public:
   }
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-  // Warp releases (VX_tcu_ctl's registered pulse, VX_tcu_unlock_merge). The
+  // Warp releases (a registered pulse per TCU block, merged per SFU block). The
   // releases for the warps of SFU block s (wid % NUM_SFU_BLOCKS) come from the
   // TCU blocks serving them and, with the RTU, from that SFU block. A sole
   // raiser drives the scheduler port; several merge behind a register that
@@ -527,7 +528,7 @@ public:
     }
   }
 
-  // Warpgroup turn gate and groups (VX_tcu_turn, VX_tcu_ctl). Warp w is in
+  // Warpgroup turn gate and groups. Warp w is in
   // warpgroup w / ISSUE_WIDTH and is served by block w % ISSUE_WIDTH.
   static constexpr uint32_t kBlocks = VX_CFG_NUM_TCU_BLOCKS;
   static constexpr uint32_t kWgs = VX_CFG_NUM_WARPS / kBlocks;
@@ -610,7 +611,7 @@ public:
   }
 
   // A closing op waits at the block input while its warp has kGroups groups
-  // with results in flight (VX_tcu_ctl).
+  // with results in flight.
   bool async_close_full(uint32_t wid) const {
     return aw_.at(wid).res_due.size() >= kGroups;
   }
@@ -931,7 +932,7 @@ public:
     // admission for the cycle. The port refuses while the lane-gather buffer
     // is full and, in VX_tcu_block, while the AGU's TCU_LD result takes it.
     // An async WGMMA uop is admitted anyway; the result waits in the landing
-    // queue (VX_tcu_core).
+    // queue.
     std::array<bool, VX_CFG_NUM_TCU_BLOCKS> result_hold{};
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto& due = result_due_.at(b);
@@ -950,7 +951,7 @@ public:
     }
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // Gang fire (VX_tcu_wgmma): the blocks take the turn's async compute uops
+    // Gang fire: the blocks take the turn's async compute uops
     // together or not at all, once every block presents one with its tile
     // buffers ready and an output slot. A control op retires beside the check.
     uint32_t gang_heads = 0;
@@ -988,7 +989,7 @@ public:
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       // A control op retires through the one-entry result register ahead of
-      // the block (VX_tcu_ctl). WG_WAIT and WG_ARRIVE park their warp, which
+      // the block. WG_WAIT and WG_ARRIVE park their warp, which
       // the TCU releases instead of commit: WG_ARRIVE at its warpgroup's turn
       // grant, WG_WAIT N once at most N of its groups are incomplete.
       if (tcu_is_ctl(tcu_type)) {
@@ -1066,7 +1067,7 @@ public:
     #endif
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-      // A group uop (VX_tcu_ctl) runs its fragments in order. Each but the
+      // A group uop runs its fragments in order. Each but the
       // last writes the register file straight away (no scoreboard entry);
       // the last is the uop itself.
       frag_t fr = tcu_is_wgmma(tcu_type) ? this->head_frag(b, tpuArgs) : frag_t{tpuArgs.step_m, tpuArgs.step_n, 0, 1};
@@ -1644,7 +1645,7 @@ public:
     if (kmajor && !req.is_sparse && sd_b.swz == vt::smem_swizzle_none) {
       // A row joins the current read when all its k_words lie in that read's
       // bank row; otherwise it starts the next read. Swizzled rows are read
-      // one at a time (VX_tcu_bbuf).
+      // one at a time.
       constexpr uint64_t kBankRowBytes = uint64_t(kBankRowWords) * 4;
       uint32_t k_elem = req.step_k * k_words * ratio;
       uint64_t read_row = ~uint64_t(0);
@@ -1701,7 +1702,7 @@ public:
   // The tile buffers gather a dense row-major operand in the 128-byte swizzle
   // whose rows are one LMEM row apart and whose K-slice is one 16-byte chunk:
   // consecutive rows' slices then sit in distinct chunk columns, and one LMEM
-  // access returns 8 of them (VX_tcu_abuf, VX_tcu_bbuf).
+  // access returns 8 of them.
   static bool gather_ok(const lmem_desc_t &sd, uint32_t e_bits, bool is_sparse) {
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
     return (sd.swz == vt::smem_swizzle_128B) && !is_sparse && (kSegBytes == LocalMem::GATHER_SEG_BYTES) && (uint64_t(sd.ldm) * e_bits / 8 == kBankRowWords * 4);
@@ -2584,7 +2585,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     uop_instr->set_fu_lock(uop_index == 0);
     uop_instr->set_fu_unlock(uop_index == (total - 1));
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // only the commit WGMMA is locked in its slot (VX_tcu_uops)
+    // only the commit WGMMA is locked in its slot
     if (args.is_async && !args.commit) {
       uop_instr->set_fu_lock(false);
       uop_instr->set_fu_unlock(false);
@@ -2599,8 +2600,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 ///////////////////////////////////////////////////////////////////////////////
 
 // A block's input buffer, two entries: the lane-dispatch output buffer, or,
-// with TCU_ASYNC in a core with no backend slices, the block's input FIFO
-// (VX_tcu_block).
+// with TCU_ASYNC in a core with no backend slices, the block's input FIFO.
 static constexpr uint32_t TCU_IN_CAPACITY = 2;
 
 TcuUnit::TcuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched)

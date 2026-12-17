@@ -18,7 +18,8 @@
 
 namespace vortex {
 
-// Launch prefetch (VX_launch_prefetch): once the icache is flushed, the first
+// Mirrors: hw/rtl/core/VX_launch_prefetch.sv
+// Launch prefetch: once the icache is flushed, the first
 // CTA presented to the core starts a read of `lines` lines from its startup
 // PC, within the PC's 4 KB page. The core sends the reads on the icache port's
 // flush input and drops their responses. A flush re-arms the unit and drops

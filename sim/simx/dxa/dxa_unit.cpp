@@ -98,7 +98,7 @@ instr_trace_t *DxaUnit::process(instr_trace_t *trace, uint32_t block) {
   }
 #endif
   static_assert(VX_DCR_DXA_DESC_COUNT == 16, "the 4-bit slot field addresses every descriptor slot");
-  // The issuer's cluster rank rides in meta[31:27] (VX_dxa_pkg DXA_MC_RANK_LSB);
+  // The issuer's cluster rank rides in meta[31:27];
   // the barrier payload keeps meta[26:4].
   uint32_t mc_rank = meta >> 27;
   uint32_t desc_slot = meta & 0x0fu;

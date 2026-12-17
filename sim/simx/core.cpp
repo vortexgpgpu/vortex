@@ -818,7 +818,7 @@ public:
   }
 
   // The prefetch reads leave a cycle after the CTA that starts them is
-  // presented (VX_launch_prefetch's registered request), one line per cycle
+  // presented (a registered request), one line per cycle
   // their responses are dropped.
   void launch_prefetch_tick() {
     while (!icache_lpf_rsp_.empty()) {

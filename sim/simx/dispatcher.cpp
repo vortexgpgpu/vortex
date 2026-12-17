@@ -160,7 +160,7 @@ void Dispatcher::on_tick() {
       } else {
         // With several batches the block waits for the rest of its batch
         // before the grant moves on. With one, each block's packet iterator
-        // takes its queue's next op on its own, as in VX_lane_dispatch.
+        // takes its queue's next op on its own, as in the RTL.
         block_pids_.at(b) = (num_blocks_ == 1) ? 0 : -1;
         // The iterator's output register holds the op's header with its
         // packet, and whether a take is the op's last is known from the take

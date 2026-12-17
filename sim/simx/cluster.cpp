@@ -576,7 +576,7 @@ public:
       socket->set_satp(value);
     }
     // The commit flushes every TLB level: the shared L2 TLB clears with the
-    // L1s, as in the RTL (VX_mmu_dcr flush_req).
+    // L1s, as in the RTL.
     l2tlb_->flush();
 #ifdef SIMX_CLUSTER_UNIT_MMU
     // The rcache and ocache are virtually tagged: a satp commit flushes the

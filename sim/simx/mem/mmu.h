@@ -145,7 +145,7 @@ private:
   uint32_t                        rr_miss_ = 0; // first MSHR entry the next miss issue tries
   uint32_t rr_drain_ = 0;                       // first MSHR entry the next drain tries
   std::vector<std::queue<MemReq>> replay_;   // per-port, drains before new input
-  // Per-port output pipe (the RTL's two-entry out_pipe): a hit or bypass
+  // Per-port output pipe (two entries): a hit or bypass
   // enters with the cycle its lookup stage ends and leaves one a cycle, so
   // the port passes one request a cycle with its downstream holding only
   // the request on the wire.
