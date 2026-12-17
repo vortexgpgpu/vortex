@@ -97,7 +97,7 @@
   <rect x="680" y="412" width="420" height="400" rx="6" class="unit"/>
   <text x="692" y="434" class="tb">shared-memory operands — VX_tcu_wgmma</text>
   <rect x="692" y="448" width="396" height="96" rx="4" class="box"/>
-  <text x="704" y="470" class="t"><tspan class="num">④</tspan> lockstep gate — VX_tcu_lockstep</text>
+  <text x="704" y="470" class="t"><tspan class="num">④</tspan> CTA lock — VX_tcu_cta_lock</text>
   <text x="704" y="492" class="ts">one CTA at a time owns the shared B buffer;</text>
   <text x="704" y="508" class="ts">a block of another CTA waits for the last</text>
   <text x="704" y="524" class="ts">micro-op of the resident one</text>
@@ -160,5 +160,5 @@
   <path d="M 890 812 L 890 862" class="flowg"/>
   <path d="M 1333 812 L 1333 862" class="flow"/>
   <text x="24" y="988" class="tt">Purple = pipeline glue · blue = tensor logic · gold = storage · white = the arithmetic array · dashed blue = operands and metadata into the core · gold arrows = memory traffic.</text>
-  <text x="24" y="1010" class="tt">VX_tcu_wgmma, the tile buffers and the lockstep gate exist only with VX_CFG_TCU_WGMMA_ENABLE; the metadata path exists only with sparse or MX formats enabled.</text>
+  <text x="24" y="1010" class="tt">VX_tcu_wgmma, the tile buffers and the CTA lock exist only with VX_CFG_TCU_WGMMA_ENABLE; the metadata path exists only with sparse or MX formats enabled.</text>
 </svg>

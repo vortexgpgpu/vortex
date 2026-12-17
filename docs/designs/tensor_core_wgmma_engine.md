@@ -203,7 +203,7 @@ slot. `VX_lane_dispatch` feeds each block; inside it, `op_type` steers
 `VX_tcu_core`, and muxes `ready` accordingly. Each block also holds its A
 buffer (§3.5). `VX_tcu_shared` (in `VX_core`) holds `VX_tcu_wgmma`, which
 **observes** every block's execute interface, builds the B-buffer requests and
-returns the B operand, a ready and the lockstep gate, but never drives the
+returns the B operand, a ready and the CTA lock, but never drives the
 handshake. `VX_lane_gather` merges both consumers' results.
 
 ### 3.3 ③ Metadata load
@@ -226,10 +226,10 @@ reads its metadata there; the read address is the registered warp id, so the
 RAM is read combinationally in the issue cycle. The load commits with its
 scoreboard bit, releasing the dependent MMA.
 
-### 3.4 ④ Lockstep gate
+### 3.4 ④ CTA lock
 
 A warpgroup is `Q` warps issuing the same micro-op in the same cycle; each has
-its own A and all share one B. `VX_tcu_lockstep` (in `VX_tcu_wgmma`) lets one
+its own A and all share one B. `VX_tcu_cta_lock` (in `VX_tcu_wgmma`) lets one
 CTA at a time own the shared B buffer: a block records its CTA on its first
 compute micro-op and releases on its last, across memory-stall gaps. A block
 of another CTA is deferred (`cta_conflict`) while an expansion is in
@@ -376,7 +376,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 
 - **Problem:** in WGMMA every warp of a warpgroup multiplies the same B. If
   each block fetched its own B, local-memory reads for B would grow with `Q`.
-- **Mechanism:** the lockstep gate (④, §3.4) keeps the `Q` warps on the same
+- **Mechanism:** the CTA lock (④, §3.4) keeps the `Q` warps on the same
   micro-op, and the single B buffer (⑤b, §3.5) drives all `Q` cores from one
   fetch. WGMMA expansion runs `m` innermost, so `M_STEPS` consecutive
   micro-ops use the same B block, and one bank-row refill holds `ROW_RATIO`
@@ -541,7 +541,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | `VX_CFG_NUM_TCU_BLOCKS` | `ISSUE_WIDTH` | `Q` |
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |
 | `VX_CFG_TCU_LATENCY` | per backend | FEDP depth |
-| `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, lockstep gate |
+| `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, CTA lock |
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K` |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op (§3.8) |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
@@ -571,7 +571,7 @@ derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh)).
 | `VX_tcu_uops` | `TcuUopGen`, same order and setup predicate |
 | `VX_tcu_core`, `VX_tcu_agu` | `TcuUnit` |
 | `VX_tcu_tbuf`, `abuf`, `bbuf` | `TcuTbuf`: `Q` A buffers and one B over one local-memory channel |
-| `VX_tcu_lockstep` | the same ownership rule |
+| `VX_tcu_cta_lock` | the same ownership rule |
 | `VX_tcu_meta` | separate sparse and MX metadata stores |
 
 Operand loads go through simulation channels. A compute micro-op leaves the

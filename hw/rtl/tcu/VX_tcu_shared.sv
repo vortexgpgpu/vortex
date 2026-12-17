@@ -14,7 +14,7 @@
 `include "VX_define.vh"
 
 // TCU state shared by every TCU block: the WGMMA B buffer (a warpgroup's B
-// operand is common to its blocks), the CTA lockstep gate, and the LMEM port
+// operand is common to its blocks), the CTA lock, and the LMEM port
 // the blocks' A buffers fill through.
 module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",

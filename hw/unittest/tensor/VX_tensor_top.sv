@@ -20,7 +20,7 @@
 //
 //   per core (VX_CFG_SOCKET_SIZE):
 //     VX_tcu_unit      : tensor-core unit (dispatch/commit from top ports)
-//     VX_tcu_shared    : WGMMA B buffer, CTA lockstep, LMEM arbiter
+//     VX_tcu_shared    : WGMMA B buffer, CTA lock, LMEM arbiter
 //     VX_lsu_mem_path  : per-LSU-block scheduler (2 clients — the ordinary LSU
 //                        stream from top ports and the TCU AGU metadata-load
 //                        port), lmem switch, coalescer and adapters

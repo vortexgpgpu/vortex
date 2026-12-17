@@ -702,13 +702,13 @@ public:
           uint32_t b_desc = rs2_data.empty() ? 0 : rs2_data.at(0).u32;
           cur_block_ = b;
           int32_t this_cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
-          // CTA lockstep invariant: no block may execute a WGMMA uop for a
+          // CTA lock invariant: no block may execute a WGMMA uop for a
           // different cta_id while another block is mid-WGMMA.
           if (!tpuArgs.is_setup_uop) {
             for (uint32_t k = 0; k < VX_CFG_NUM_TCU_BLOCKS; ++k) {
               if (k == b) continue;
               if (in_wgmma_.at(k) && cta_owner_a_.at(k) != this_cta) {
-                std::cerr << "*** TCU CTA lockstep violation: block " << b
+                std::cerr << "*** TCU CTA lock violation: block " << b
                           << " executing WGMMA cta_id=" << this_cta
                           << " while block " << k << " holds cta_id="
                           << cta_owner_a_.at(k) << std::endl;
@@ -911,7 +911,7 @@ public:
       }
       uint32_t wid = trace->wid;
       int32_t cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
-      // CTA lockstep: wait while another block is mid-WGMMA for another CTA.
+      // CTA lock: wait while another block is mid-WGMMA for another CTA.
       bool cta_conflict = false;
       for (uint32_t k = 0; k < VX_CFG_NUM_TCU_BLOCKS; ++k) {
         if (k != b && in_wgmma_.at(k) && cta_owner_a_.at(k) != cta) {
