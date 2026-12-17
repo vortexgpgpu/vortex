@@ -47,8 +47,32 @@ module VX_dispatcher import VX_gpu_pkg::*; #(
     // unit as one SIMD packet per active slice (sop..eop): the credit returns
     // with the last packet.
     for (genvar i = 0; i < NUM_EX_UNITS; ++i) begin : g_fu_release
+        // A unit narrower than a wide SIMD slice takes an instruction off its
+        // queue as the last packet enters the lane dispatcher's output
+        // register, which the packet leaves a cycle later at the earliest: the
+        // credit comes back registered, from that cycle.
+        localparam UNIT_LANES = (i == EX_ALU) ? `VX_CFG_NUM_ALU_LANES
+                              : (i == EX_LSU) ? `VX_CFG_NUM_LSU_LANES
+                              : (i == EX_SFU) ? `VX_CFG_NUM_SFU_LANES
+                              : ((`VX_CFG_EXT_F_ENABLED != 0) && (i == EX_FPU)) ? `VX_CFG_NUM_FPU_LANES
+                              : `VX_CFG_NUM_TCU_LANES;
+        localparam CREDIT_REG = (UNIT_LANES != `VX_CFG_SIMD_WIDTH)
+                             && (`VX_CFG_SIMD_WIDTH > (`MAX_FANOUT + `MAX_FANOUT / 2));
         wire last_pkt = (SIMD_COUNT == 1) || dispatch_if[i].data.eop;
-        assign fu_release[i] = dispatch_if[i].valid && dispatch_if[i].ready && last_pkt;
+        wire dispatch_fire = dispatch_if[i].valid && dispatch_if[i].ready && last_pkt;
+        if (CREDIT_REG) begin : g_reg
+            reg release_r;
+            always @(posedge clk) begin
+                if (reset) begin
+                    release_r <= 1'b0;
+                end else begin
+                    release_r <= dispatch_fire;
+                end
+            end
+            assign fu_release[i] = release_r;
+        end else begin : g_comb
+            assign fu_release[i] = dispatch_fire;
+        end
     end
 
     // All execution units pass operand data straight through; LSU address

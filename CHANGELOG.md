@@ -228,6 +228,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   launched, and the launch ended because nothing asked the KMU. A core now steps until the KMU holds its current idle
   ready, and a launch ends only once the KMU has handed out its grid. Cases: `graphics:gfx_om-10`,
   `graphics:gfx_om-occ-cores`, `graphics:gfx_tex-14` (simx).
+- **A unit narrower than its SIMD slice takes an instruction's packets back to back.** Above 12 lanes per slice, lane dispatch
+  held each instruction's last packet a cycle: 2 packets took 3 cycles of the unit, now 2, with no added latency. *Why:* mixfu
+  −22.9% cycles on the a100 profile (SimX). Case: `parity-mixfu-lanes`.
 - **Cores that share a socket's dcache keep its paired reads merged.** One arbiter per dcache port could pass two cores' parts
   of a 2-port read-merge pair in opposite orders, and the pair's uniform reads then missed the merge; the pair now shares one
   arbiter that gives a core a turn on both ports. *Why:* −4.6% cycles (rtlsim). Case: `parity-vm-vecadd-wide-socket2`.

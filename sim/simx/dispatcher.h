@@ -60,6 +60,10 @@ private:
 	// A SIMD slice wider than the fanout limit (8 lanes, plus half) splits
 	// into packets through a registered iterator.
 	bool iter_out_reg_;
+  // Per block, that iterator's output register:
+  // a stage of its own ahead of the unit's input buffer, the packet it
+  // holds, or null.
+  std::vector<instr_trace_t *> out_reg_;
   bool release_on_accept_ = false;
 
   friend class SimObject<Dispatcher>;
