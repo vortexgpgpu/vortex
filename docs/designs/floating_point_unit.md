@@ -913,7 +913,7 @@ logarithms and `powr` read a subnormal x as zero, outside the errors below.
 | `log` | lg2(x)·ln 2 | 2^-23.2 on [0.5, 2], 2.02 ULP elsewhere | native, or a series for \|x - 1\| < 2^-4 | 9.6 ULP |
 | `log2` | lg2(x) | 2^-23.2 on [0.5, 2], 1.10 ULP elsewhere | as `half_log` | 6.9 ULP |
 | `log10` | lg2(x)·log₁₀2 | 2^-24.0 on [0.5, 2], 2.29 ULP elsewhere | as `half_log` | 9.4 ULP |
-| `sin`, `cos` | sinpi, cospi(x·(1/π)) | 2^-21.9 on [-π, π]; \|x\|·2^-23.25 + 2^-22.33 beyond, proven | r = x - k·π/2, then sinpi of r/π or 1/2 - \|r\|/π, or a series for \|r\| < 2^-6 | 186, 184 ULP |
+| `sin`, `cos` | sinpi, cospi(x·(1/π)) | 2^-21.9 on [-π, π]; \|x\|·2^-23.25 + 2^-22.32 beyond, proven | r = x - k·π/2, then sinpi of r/π or 1/2 - \|r\|/π, or a series for \|r\| < 2^-6 | 186, 184 ULP |
 | `tan` | sinpi(t)·rcp(cospi(t)), t = x·(1/π) | no ULP bound near its zeros and poles | `half_sin`·rcp(`half_cos`) | 187 ULP |
 | `powr` | ex2(y·lg2(x)) | no ULP bound for x near 1 | ex2(y·`half_log2`(x)) | 813 ULP, sampled |
 | `divide` | x·rcp(y) | 1.55 ULP, sampled; 2.168 ULP, proven | same | same |

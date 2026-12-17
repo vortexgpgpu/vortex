@@ -180,7 +180,7 @@ template <int Base> double native_log(double a, double, double r) {
 inline double native_trig(double a, double, double) {
   if (std::fabs(a) <= 3.1415927)
     return std::exp2(-21.41);
-  return std::fabs(a) * std::exp2(-23.25) + std::exp2(-22.33);
+  return std::fabs(a) * std::exp2(-23.25) + std::exp2(-22.32);
 }
 inline double native_tan(double a, double, double r) {
   const double e = native_trig(a, 0.0, 0.0), c = std::fabs(std::cos(a));
