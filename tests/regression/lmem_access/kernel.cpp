@@ -2,7 +2,12 @@
 #include "common.h"
 
 // Local-memory reads that share words, around single-lane stores and
-// atomics. Per iteration k, lane s = k % W takes a turn:
+// atomics. First, while every other warp waits, one warp breaks reservations:
+// a lane's load-reserved and store-conditional pair succeeds, then it reserves
+// the word again, two other lanes store the two halves of its 8 bytes in one
+// instruction, and its store-conditional must fail.
+//
+// Per iteration k, lane s = k % W then takes a turn:
 //
 //   shared words - lanes in groups of 1, 2, 4, ... W read one word; then 2
 //                  and 4 distinct words per warp, in one bank (32 words
@@ -25,6 +30,11 @@
 //   stores         reads its word back: it must hold all four lanes' bytes
 //   same-word    - every lane stores its own value to one word, then the
 //   stores         whole warp reads it: the highest lane's store is the last
+//   scattered    - some of the lanes store a word, a half-word or a byte to
+//   stores         four words, two in each of two rows of one bank: lanes meet
+//                  on a byte, on a word, on the two halves of 8 bytes, and on
+//                  the bank only; then every lane adds 1 atomically to one of
+//                  the four words
 //   cross-warp   - one lane of warp k % NW stores iteration k's word while
 //                  the other warps, on other LSU blocks, read it: each read
 //                  returns the old word or the stored one
@@ -53,6 +63,35 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   __syncthreads();
 
   uint32_t errors = 0;
+#if VX_CFG_EXT_A_ENABLED
+  if (warp == 0 && W >= 4) {
+    for (uint32_t r = 0; r < RESV_ROUNDS; ++r) {
+      uint32_t ri = arg->resv_base + 2 * r;
+      auto pair = &lmem[ri];
+      auto word = const_cast<uint32_t*>(pair);
+      uint32_t old;
+      uint32_t sc_fail;
+      if (lane == resv_holder(r)) {
+        asm volatile ("lr.w %0, (%1)" : "=r"(old) : "r"(word) : "memory");
+        asm volatile ("sc.w %0, %2, (%1)" : "=r"(sc_fail) : "r"(word), "r"(old + 1) : "memory");
+        if (sc_fail || old != ro_word(ri)) {
+          ++errors;
+        }
+        asm volatile ("lr.w %0, (%1)" : "=r"(old) : "r"(word) : "memory");
+      }
+      if (lane - 1 < 2) {
+        pair[lane - 1] = resv_word(2 * r + lane - 1);
+      }
+      if (lane == resv_holder(r)) {
+        asm volatile ("sc.w %0, %2, (%1)" : "=r"(sc_fail) : "r"(word), "r"(old + 1) : "memory");
+        if (!sc_fail) {
+          ++errors;
+        }
+      }
+    }
+  }
+  __syncthreads();
+#endif
   for (uint32_t k = 0; k < arg->num_iters; ++k) {
     uint32_t s = k % W;
     uint32_t slot = warp * arg->num_iters + k;
@@ -164,6 +203,27 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       if (lmem[si] != same_word(slot, W - 1)) {
         ++errors;
       }
+    }
+
+    {
+      auto mix = &lmem[arg->mix_base];
+      if (mix_active(lane, k)) {
+        uint32_t offset = mix_offset(lane, k);
+        uint32_t size = mix_size(k);
+        uint32_t data = mix_data(slot, lane);
+        auto word = &mix[mix_index(slot, offset / 4, arg->mix_plane)];
+        if (size == 4) {
+          *word = data;
+        } else if (size == 2) {
+          reinterpret_cast<volatile uint16_t*>(word)[(offset & 3) / 2] = data;
+        } else {
+          reinterpret_cast<volatile uint8_t*>(word)[offset & 3] = data;
+        }
+      }
+    #if VX_CFG_EXT_A_ENABLED
+      auto count = &mix[mix_index(slot, lane & 3, arg->mix_plane)];
+      __atomic_fetch_add(const_cast<uint32_t*>(count), 1u, __ATOMIC_RELAXED);
+    #endif
     }
 
     {
