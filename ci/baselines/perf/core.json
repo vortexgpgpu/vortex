@@ -120,6 +120,17 @@
     "configs": "-DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
+  "core:softmax-fg2:rtlsim": {
+    "32": {
+      "cycles": 943205,
+      "instrs": 462553
+    },
+    "app": "softmax",
+    "args": "-n64",
+    "config_hash": "73d2f9615f99b5f1",
+    "configs": "-DVX_CFG_ICACHE_L0_FETCH_GROUP=2 -DVX_CFG_NUM_THREADS=16",
+    "driver": "rtlsim"
+  },
   "core:softmax-nt16:rtlsim": {
     "32": {
       "cycles": 984656,
