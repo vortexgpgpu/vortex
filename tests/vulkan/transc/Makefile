@@ -37,4 +37,5 @@ $(SPVS): %.spv: $(SRC_DIR)/transc.comp
 # the shader marks precise.
 TFU_OPS := exp2/:ex2 log2/:lg2 pow/:ex2,lg2 div/:rcp rcp/:rcp rsqrt/:rsqrt sqrt/:fsqrt \
            precise_div/:fdiv precise_rcp/:fdiv precise_rsqrt/:fdiv,fsqrt precise_sqrt/:fsqrt
+TFU_RUN_TARGETS := run run-simx
 include $(VORTEX_HOME)/tests/tfu_check.mk

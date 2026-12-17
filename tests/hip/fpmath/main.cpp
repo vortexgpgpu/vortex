@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Single-precision math in HIP, one kernel per operation, as compiled by default
-// (std_, and intr_ for CUDA's intrinsics) and with --use_fast_math (fast_,
-// fastintr_). Each result is checked against:
+// (std_, stdtrig_, and intr_ for CUDA's intrinsics) and with --use_fast_math
+// (fast_, fasttrig_, fastintr_). Each result is checked against:
 //   fast intrinsics        the error of OpenCL's native_* on Vortex, and where it
 //                          is smaller CUDA's: __fdividef and rsqrtf 2 ULP
 //   / and sqrtf            correct rounding; the fast divide as __fdividef, the
@@ -15,6 +15,7 @@
 // The Makefile checks which of them run on the TFU.
 
 #define PREFIX std
+#define TRIG_PREFIX stdtrig
 #define INTRINSIC_PREFIX intr
 #include "common.h"
 
@@ -58,9 +59,9 @@ static double ref_fma(double a, double b) { return std::fma((float)a, (float)b, 
 static const std::map<std::string, Check> kChecks = {
     {"__expf", {ref_exp, native_exp<1>, native_exp<1>}},
     {"__exp10f", {ref_exp10, native_exp<10>, native_exp<10>}},
-    {"__logf", {ref_log, native_log, native_log}},
-    {"__log2f", {ref_log2, native_log, native_log}},
-    {"__log10f", {ref_log10, native_log, native_log}},
+    {"__logf", {ref_log, native_log<1>, native_log<1>}},
+    {"__log2f", {ref_log2, native_log<2>, native_log<2>}},
+    {"__log10f", {ref_log10, native_log<10>, native_log<10>}},
     {"__sinf", {ref_sin, native_trig, native_trig}},
     {"__cosf", {ref_cos, native_trig, native_trig}},
     {"__sincosf", {ref_sincos, native_trig, native_trig}},
@@ -69,11 +70,18 @@ static const std::map<std::string, Check> kChecks = {
     {"__fdividef", {ref_div, fdividef, fdividef}},
     {"rsqrtf", {ref_rsqrt, ulps<20>, ulps<20>}},
     {"div", {ref_div, exact, fdividef}},
+    {"fdividef", {ref_div, exact, fdividef}},
     {"sqrtf", {ref_sqrt, exact, exact}},
     {"invsqrt", {ref_frsqrt_rn, exact, ulps<25>}},
     {"expf", {ref_exp, ulps<30>, native_exp<1>}},
-    {"logf", {ref_log, ulps<30>, native_log}},
+    {"exp2f", {ref_exp2, ulps<30>, native_exp<2>}},
+    {"exp10f", {ref_exp10, ulps<30>, native_exp<10>}},
+    {"logf", {ref_log, ulps<30>, native_log<1>}},
+    {"log2f", {ref_log2, ulps<30>, native_log<2>}},
+    {"log10f", {ref_log10, ulps<30>, native_log<10>}},
     {"sinf", {ref_sin, ulps<40>, native_trig}},
+    {"cosf", {ref_cos, ulps<40>, native_trig}},
+    {"tanf", {ref_tan, ulps<50>, native_tan}},
     {"sincosf", {ref_sincos, ulps<40>, native_trig}},
     {"powf", {ref_pow, ulps<160>, native_pow}},
     {"div_f64", {ref_div_f64, exact, ulps<6>}},

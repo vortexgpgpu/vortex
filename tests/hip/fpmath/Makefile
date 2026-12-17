@@ -24,7 +24,7 @@ $(PROJECT): fast_math.o $(VORTEX_HOME)/tests/fp_accuracy.h $(CHIPSTAR_DEPS)
 $(PROJECT): private HIPCC_FLAGS += fast_math.o
 
 # The kernels to run, by prefix: a run may take a part of them.
-PREFIXES := std intr fast fastintr
+PREFIXES := std stdtrig intr fast fasttrig fastintr
 override OPTS += $(PREFIXES)
 
 # The intrinsics CUDA lets be approximate use the TFU in every build, and the f32
@@ -36,9 +36,12 @@ TFU_OPS := $(foreach p,intr_ fastintr_, \
              $p__powf:lg2,ex2 $p__fdividef:rcp \
              $p__fadd_rn:none $p__fadd_rn_error:none $p__fmul_rn:none $p__fmaf_rn:none \
              $p__fdiv_rn:fdiv $p__frcp_rn:fdiv $p__fsqrt_rn:fsqrt $p__frsqrt_rn:fdiv,fsqrt)
-TFU_OPS += std_div:fdiv std_sqrtf:fsqrt std_rsqrtf:rsqrt std_invsqrt:fdiv,fsqrt std_expf:none \
-           std_logf:none std_sinf:none std_sincosf:none std_powf:none std_div_f64:none
-TFU_OPS += fast_div:rcp fast_sqrtf:fsqrt fast_rsqrtf:rsqrt fast_invsqrt:rsqrt fast_expf:ex2 \
-           fast_logf:lg2 fast_sinf:sinpi fast_sincosf:sinpi,cospi fast_powf:lg2,ex2 fast_div_f64:none
+TFU_OPS += std_div:fdiv std_fdividef:fdiv std_sqrtf:fsqrt std_rsqrtf:rsqrt std_invsqrt:fdiv,fsqrt \
+           $(foreach f,expf exp2f exp10f logf log2f log10f sincosf powf div_f64,std_$f:none) \
+           $(foreach f,sinf cosf tanf,stdtrig_$f:none)
+TFU_OPS += fast_div:rcp fast_fdividef:rcp fast_sqrtf:fsqrt fast_rsqrtf:rsqrt fast_invsqrt:rsqrt \
+           $(foreach f,expf exp2f exp10f,fast_$f:ex2) $(foreach f,logf log2f log10f,fast_$f:lg2) \
+           fast_sincosf:sinpi,cospi fast_powf:lg2,ex2 fast_div_f64:none \
+           fasttrig_sinf:sinpi fasttrig_cosf:cospi fasttrig_tanf:sinpi,cospi,rcp
 TFU_OPS := $(filter $(PREFIXES:%=%_%),$(TFU_OPS))
 include $(VORTEX_HOME)/tests/tfu_check.mk

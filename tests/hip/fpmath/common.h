@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The kernels of the fpmath test, one per operation, named <prefix>_<operation>:
-// PREFIX for operators and math functions, INTRINSIC_PREFIX for CUDA's
-// intrinsics. main.cpp includes this file, and so does fast_math.cpp, which is
-// compiled with --use_fast_math.
+// PREFIX for operators and math functions, TRIG_PREFIX for the ones that are
+// slowest in software, INTRINSIC_PREFIX for CUDA's intrinsics. main.cpp includes
+// this file, and so does fast_math.cpp, which is compiled with --use_fast_math.
 
 #pragma once
 
@@ -57,16 +57,25 @@ extern const Kernel std_kernels[], fast_kernels[];
 
 #define FUNCTIONS(_)                                                           \
   _(PREFIX, div, a / b)                                                        \
+  _(PREFIX, fdividef, fdividef(a, b))                                          \
   _(PREFIX, sqrtf, sqrtf(a))                                                   \
   _(PREFIX, rsqrtf, rsqrtf(a))                                                 \
   _(PREFIX, invsqrt, 1.0f / sqrtf(a))                                          \
   _(PREFIX, expf, expf(a))                                                     \
+  _(PREFIX, exp2f, exp2f(a))                                                   \
+  _(PREFIX, exp10f, exp10f(a))                                                 \
   _(PREFIX, logf, logf(a))                                                     \
-  _(PREFIX, sinf, sinf(a))                                                     \
+  _(PREFIX, log2f, log2f(a))                                                   \
+  _(PREFIX, log10f, log10f(a))                                                 \
   _(PREFIX, sincosf, SINCOS(sincosf))                                          \
   _(PREFIX, powf, powf(a, b))                                                  \
   /* Not narrowable to a float divide: the divisor is no float. */             \
   _(PREFIX, div_f64, (float)((double)a / ((double)b + 0x1p-40)))
+
+#define TRIG_FUNCTIONS(_)                                                      \
+  _(TRIG_PREFIX, sinf, sinf(a))                                                \
+  _(TRIG_PREFIX, cosf, cosf(a))                                                \
+  _(TRIG_PREFIX, tanf, tanf(a))
 
 #define DEFINE_KERNEL(prefix, name, expr)                                      \
   extern "C" __global__ void CONCAT(prefix, _##name)(const float *x, const float *y, float *out, int n) { \
@@ -85,9 +94,11 @@ extern const Kernel std_kernels[], fast_kernels[];
 
 INTRINSICS(DEFINE_KERNEL)
 FUNCTIONS(DEFINE_KERNEL)
+TRIG_FUNCTIONS(DEFINE_KERNEL)
 
 #ifndef __HIP_DEVICE_COMPILE__
-const Kernel CONCAT(PREFIX, _kernels)[] = {INTRINSICS(TABLE_ENTRY) FUNCTIONS(TABLE_ENTRY){nullptr, nullptr, nullptr}};
+const Kernel CONCAT(PREFIX, _kernels)[] = {
+    INTRINSICS(TABLE_ENTRY) FUNCTIONS(TABLE_ENTRY) TRIG_FUNCTIONS(TABLE_ENTRY){nullptr, nullptr, nullptr}};
 #endif
 
 #endif

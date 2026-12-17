@@ -168,8 +168,12 @@ template <int Base> double native_exp(double a, double, double r) {
   const double t = Base == 2 ? 0.0 : a * std::log2(Base == 10 ? 10.0 : std::exp(1.0));
   return (1.0 + std::fabs(t)) * ulp(r);
 }
-inline double native_log(double a, double, double r) {
-  return a >= 0.5 && a <= 2.0 ? 0x1p-21 : 4.0 * ulp(r);
+// lg2(a) * log_Base(2), and Base = 1 for e: absolute where the result nears 0.
+// log10 is at the limit CUDA states for __log10f there, the others below theirs.
+template <int Base> double native_log(double a, double, double r) {
+  if (a >= 0.5 && a <= 2.0)
+    return Base == 10 ? 0x1p-24 : 0x1p-23;
+  return (Base == 2 ? 1.5 : 2.5) * ulp(r);
 }
 // sinpi, cospi of a * (1 / pi): the error of the argument, then the TFU's own.
 // On [-pi, pi] the limit CUDA states for __sinf and __cosf.

@@ -20,14 +20,14 @@ tests:
   target: run-{driver}
 # f32 math: accuracy, and which instructions chipStar and pocl compile it to, on a
 # device without the TFU and with it at neither and both rates (as opencl's
-# fpmath). What runs in software takes the time and sets the split: without the
-# TFU each prefix is a case; with it, std is one and all the others another.
+# fpmath). What runs in software takes the time and sets the split: every kernel
+# without the TFU; with it, only the default build's functions (std, stdtrig).
 - id: hip-fpmath
   via: make-run
   drivers: [simx]
   dir: tests/hip/fpmath
   target: run-{driver}
-  vars: {PREFIXES: "std", OPTS: -n360}
+  vars: {PREFIXES: "std stdtrig", OPTS: -n360}
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
 - id: hip-fpmath-intr
@@ -43,7 +43,7 @@ tests:
   drivers: [simx]
   dir: tests/hip/fpmath
   target: run-{driver}
-  vars: {PREFIXES: "fast", OPTS: -n360}
+  vars: {PREFIXES: "fast fasttrig", OPTS: -n360}
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
 - id: hip-fpmath-fast-intr
@@ -63,13 +63,22 @@ tests:
   vars: {PREFIXES: "std"}
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
+- id: hip-fpmath-tfu-trig
+  via: make-run
+  drivers: [simx]
+  dir: tests/hip/fpmath
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_TFU_ENABLE"
+  vars: {PREFIXES: "stdtrig"}
+  est_s: 60
+  touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
 - id: hip-fpmath-tfu-fast
   via: make-run
   drivers: [simx]
   dir: tests/hip/fpmath
   target: run-{driver}
   configs: "-DVX_CFG_EXT_TFU_ENABLE"
-  vars: {PREFIXES: "intr fast fastintr"}
+  vars: {PREFIXES: "intr fast fasttrig fastintr"}
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
 - id: hip-fpmath-tfu-rates
@@ -81,13 +90,22 @@ tests:
   vars: {PREFIXES: "std"}
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
+- id: hip-fpmath-tfu-rates-trig
+  via: make-run
+  drivers: [simx]
+  dir: tests/hip/fpmath
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4"
+  vars: {PREFIXES: "stdtrig"}
+  est_s: 60
+  touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
 - id: hip-fpmath-tfu-rates-fast
   via: make-run
   drivers: [simx]
   dir: tests/hip/fpmath
   target: run-{driver}
   configs: "-DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4"
-  vars: {PREFIXES: "intr fast fastintr"}
+  vars: {PREFIXES: "intr fast fasttrig fastintr"}
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
 # expf is software in a default build: asking for its TFU instruction must fail,

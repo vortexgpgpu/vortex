@@ -101,13 +101,15 @@ With the TFU on at the default sizes (1 TFU lane, ratio 1) both read 0, as
 one TFU lane would cut divide throughput by the FPU's lane count. Every
 calibrated profile with a TFU sizes its TFU lanes and its divide/square-root
 ratio from the same SFU rate, so both read 1 there. The transcendentals need
-no bit: `VX_ISA_EXT_TFU` alone decides for exp2, log2, sin, cos and pow, as
-the FPU has no unit for them.
+no bit: `VX_ISA_EXT_TFU` alone decides for exp2, log2, sin, cos, pow and tanh,
+as the FPU has no unit for them.
 
 Every driver keeps `sqrt(x)` on the FPU. On the TFU it takes two operations
 (`rcp(rsqrt(x))`), where the bit promises the rate of one, or `x·rsqrt(x)` with
 integer fixups for 0 and +inf. Operations that must be exact or correctly
-rounded, and 64-bit ones, stay on the FPU too.
+rounded, and 64-bit ones, stay on the FPU too; which those are in each API is
+in [the appendix](#appendix-tfu-use-by-the-drivers) (Vulkan's `precise` does not
+make exp2, log2, pow, sin or cos one of them).
 
 The compiler also reaches the TFU without intrinsics. With
 `VX_CFG_EXT_TFU_ENABLE`, the kernel makefiles (`tests/regression` and
@@ -935,7 +937,7 @@ bit is a divide by `fsqrt.s`, which the divide's own bit may put on `rcp`.
 |---|---|---|
 | [`tests/vulkan/transc`](../../tests/vulkan/transc), [`trig`](../../tests/vulkan/trig) | `shader-transc-tfu`, `-rcp`, `-rates`, `shader-trig-tfu`, `-rates` ([`vulkan.yaml`](../../ci/testcases/vulkan.yaml)) | `ctl-shader-transc-tfu-unused`, `-forced`: Mesa told to ignore the TFU, or to use it without the rate bits |
 | [`tests/opencl/fpmath`](../../tests/opencl/fpmath) | `fpmath`, `fpmath-tfu`, `-rcp`, `-rates`: plain functions; each with `-native`: the others ([`opencl.yaml`](../../ci/testcases/sw/opencl.yaml)) | `ctl-fpmath-tfu-missing`: asks for a TFU instruction that plain `exp` lacks |
-| [`tests/hip/fpmath`](../../tests/hip/fpmath) | `hip-fpmath`, `hip-fpmath-tfu`, `-rates`: plain functions; `hip-fpmath-intr`, `-fast`, `-fast-intr`, `hip-fpmath-tfu-fast`, `-rates-fast`: intrinsics and `--use_fast_math` ([`hip.yaml`](../../ci/testcases/sw/hip.yaml)) | `ctl-hip-fpmath-tfu-missing`: the same of `expf` |
+| [`tests/hip/fpmath`](../../tests/hip/fpmath) | `hip-fpmath`, `hip-fpmath-tfu`, `-tfu-trig`, `-tfu-rates`, `-tfu-rates-trig`: plain functions; `hip-fpmath-intr`, `-fast`, `-fast-intr`, `-tfu-fast`, `-tfu-rates-fast`: intrinsics and `--use_fast_math` ([`hip.yaml`](../../ci/testcases/sw/hip.yaml)) | `ctl-hip-fpmath-tfu-missing`: the same of `expf` |
 
 `-tfu` is a device with the TFU and neither rate bit, `-rcp` adds
 `VX_ISA_TFU_RCP_FAST` and `-rates` both. The Vulkan tests also run without the

@@ -34,4 +34,5 @@ $(SPVS): %.spv: $(SRC_DIR)/trig.comp
 
 # tan is sin / cos, an approximate divide.
 TFU_OPS := sin/:sinpi cos/:cospi tan/:sinpi,cospi,rcp
+TFU_RUN_TARGETS := run run-simx
 include $(VORTEX_HOME)/tests/tfu_check.mk
