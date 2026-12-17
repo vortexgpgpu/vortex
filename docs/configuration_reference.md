@@ -82,7 +82,7 @@ Conventions:
 |---|---|---|
 | `VX_CFG_NUM_WARPS` | `4` | Warps per core; also bounds the CTAs a core holds at once. |
 | `VX_CFG_NUM_THREADS` | `4` | Threads per warp; a power of two. |
-| `VX_CFG_NUM_BARRIERS` | `8` | Barrier IDs per CTA in each core's barrier unit; also the number of device-wide global barriers. |
+| `VX_CFG_NUM_BARRIERS` | `8` | Barrier IDs per CTA in each core's barrier unit; the device-wide global barriers share the IDs of CTA slot 0's local barriers. |
 | `VX_CFG_MAX_BAR_EVENTS` | `32` | Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width. |
 | `VX_CFG_IBUF_SIZE` | `4` | Instruction buffer entries per warp between decode and issue. |
 | `VX_CFG_DISPATCH_QUEUE_SIZE` | `4` | Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS). |
