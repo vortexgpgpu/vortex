@@ -71,7 +71,7 @@
   },
   "sources": {
     "NUM_CORES, NUM_WARPS, NUM_THREADS, ISSUE_WIDTH": "108 SMs, 64 resident warps/SM, 4 schedulers x 32 lanes (NVIDIA A100 Tensor Core GPU Architecture whitepaper, Table 3)",
-    "FDIV_PE_RATIO, FSQRT_PE_RATIO, FCVT_PE_RATIO": "16 results per clock per SM, 4 per processing block: FP32 reciprocal and reciprocal square root, on which division and square root are built, and all type conversions not to or from 8/16-bit integers (CUDA C++ Programming Guide, arithmetic instruction throughput, compute capability 8.0); 16 FPU lanes / 4",
+    "FDIV_PE_RATIO, FSQRT_PE_RATIO, FCVT_PE_RATIO": "The SM has no divider: an IEEE FP32 divide or square root is a MUFU reciprocal or reciprocal-square-root seed plus a few FMAs, so it runs at most at the MUFU rate, 16 results per clock per SM, 4 per processing block (CUDA C++ Programming Guide, arithmetic instruction throughput, compute capability 8.0). The Vortex divider and square-root PEs are a stand-in sized to that rate: 16 FPU lanes / 4. All type conversions not to or from 8/16-bit integers run on the same unit at the same rate. FP64 divide and square root take these rates too, above the part's, which bounds them by its FP64 FMA rate",
     "DCACHE_NUM_BANKS": "128 B per clock of L1 data per SM (A100 whitepaper): 4 banks of the 32 B dcache word. The default (one bank per LSU request channel) gives 8, twice the part",
     "DCACHE_SIZE": "192 KB combined L1/shared per SM (whitepaper): 6 ways over power-of-two sets",
     "L2_SIZE, L2_NUM_WAYS, L2_NUM_BANKS": "40 MB L2 in 80 slices (whitepaper): 20 ways over power-of-two sets; 64 banks of 64 B (4 KB/clk), the power of two nearest the 80 slices' 5 KB/clk",
