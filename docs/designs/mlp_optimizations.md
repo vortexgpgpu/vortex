@@ -547,6 +547,7 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 
 **Mechanism:**
 - `VX_lmem_unit` takes a whole warp request per cycle and serves it in passes (`VX_lmem_engine`). In each pass every bank goes to the lowest pending lane that maps to it, and every pending read lane of the same word rides along. Lanes left over replay in the next pass.
+- With `VX_CFG_LMEM_STORE_MERGE_ENABLE` (off by default, XLEN 64 only), store lanes writing the two halves of one bank word also share a pass ([LSU pipeline](lsu_pipeline_design.md#52-local-path)).
 - A request retires before the next one starts, so the banks see every lane in program order.
 - The banks are single-ported (`VX_sp_ram`), for area and power, and one engine serves every LSU block.
 - Each block's response leaves from its own register; the response queue is bypassed when it is empty, so no latency is added.

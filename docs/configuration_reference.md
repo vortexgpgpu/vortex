@@ -305,6 +305,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | knob | default | description |
 |---|---|---|
 | `VX_CFG_LMEM_NUM_BANKS` | `$VX_CFG_NUM_LSU_LANES` | Local (shared) memory: number of banks per core; defaults to the LSU lane count. |
+| `VX_CFG_LMEM_STORE_MERGE_ENABLE` | `false` | Local (shared) memory store merging: lanes of one plain store that write different 4-byte units of one 8-byte bank word share its bank access; lanes writing one unit still land in lane order, and atomics never merge. Builds nothing at XLEN 32, whose bank words are 4 bytes. |
 | `VX_CFG_LMEM_LOG_SIZE` | `clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))` | Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power. |
 | `VX_CFG_LMEM_SIZE` | `pow(2, $VX_CFG_LMEM_LOG_SIZE)` | Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)). |
 

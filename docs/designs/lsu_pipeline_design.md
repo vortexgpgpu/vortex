@@ -355,6 +355,36 @@ The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows on the first port: a DMA request seen in one cycle stops the
 passes and gets the banks the next.
 
+**Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default). A store
+lane takes its bank alone, so at XLEN 64 two FP32 lanes that write the two
+halves of one 8-byte bank word need two passes, three cycles with the replay's
+bubble. With the knob they share one:
+
+![Store merging](../assets/img/lsu_store_merge.svg)
+
+1. Two lanes of a plain store that write different 4-byte units of one word do
+   not count as competing for its bank, so both win it in the same pass.
+2. A lane's unwritten unit is cleared as the request enters the pass stage. The
+   bank mux, an AND-OR, then merges the winners: one row, disjoint byte
+   enables, disjoint data.
+3. A lane waits for every lower pending lane it still competes with: one that
+   writes the same unit, so lanes sharing a unit land in lane order, or another
+   word of the bank. The rule needs no second lane matrix. Its price is a missed
+   merge when a lane between the two halves stores to another word of the bank:
+   A.lo, B, A.hi take three passes, not two.
+
+Atomics never merge, and neither do 8-byte stores, which write both units. Two
+lanes on different rows of one bank still take two passes. At XLEN 32 a bank
+word is one unit, and the knob builds nothing.
+
+It pays where the engine is the bottleneck, that is where a warp is wider than
+the LSU lanes and several blocks share the engine. On one core (SimX,
+2026-12-17), `sgemm2 -n128 -t16` drops from 531,159 to 469,364 cycles in the
+`h100` profile, 32 threads on 8 lanes and 4 blocks. With 16 threads on 16 lanes,
+`sgemm2 -n64 -t16` does not move (102,309 and 102,306). On the 8-lane, 16-bank
+unit it costs 1.4% more LUTs and no register or logic level (Beacon, `lmem`,
+2026-12-17).
+
 ### 5.3 Global path
 
 | stage | role |

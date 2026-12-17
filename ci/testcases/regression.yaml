@@ -83,6 +83,21 @@ tests:
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2
   shape:
     threads: 16
+# Store merging next to atomics and LR/SC: lanes storing to the two 4-byte
+# halves of an 8-byte bank word share its access, lanes storing to one half
+# land in lane order, atomics never merge, and a merged store breaks a live
+# reservation. Only a 64-bit core builds it.
+- id: lmem-access-amo-store-merge
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: lmem_access
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_LMEM_STORE_MERGE_ENABLE
+  xlen:
+  - 64
+  shape:
+    threads: 32
 # Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q) on local and global memory:
 # lane patterns, register groups, word alignments and the offset limits.
 - id: ldst-wide-1

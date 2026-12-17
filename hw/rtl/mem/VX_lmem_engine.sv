@@ -35,6 +35,11 @@
 // payload mux. The first pass's winners come from S0; a replay finds the next
 // winners in the cycle after a pass, so a conflicting request replays at one
 // pass per two cycles. The last pass frees S1 in its own cycle.
+//
+// With store merging (STORE_MERGE), plain stores to different 4-byte units of
+// one bank word do not compete for the bank: they win it together, and the bank
+// mux ORs their disjoint bytes into one write. Lanes that share a unit still
+// land in lane order, and atomics never merge.
 module VX_lmem_engine import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_LANES       = 4,
@@ -49,6 +54,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     parameter ATTR_WIDTH      = 1,
     parameter NUM_BLOCKS      = 1,
     parameter RSP_QUEUE_SIZE  = 8,
+    // plain stores to different 4-byte units of one bank word share its access;
+    // the payload's low bits are then {byte enables, data}
+    parameter STORE_MERGE     = 0,
 
     parameter WORD_WIDTH      = WORD_SIZE * 8,
     parameter BLOCK_WIDTH     = `UP(`CLOG2(NUM_BLOCKS)),
@@ -115,8 +123,13 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     localparam BANK_SEL_WIDTH = `UP(BANK_SEL_BITS);
     localparam CREDIT_WIDTH   = `CLOG2(RSP_QUEUE_SIZE + 1);
     localparam RSP_DATAW      = BLOCK_WIDTH + NUM_LANES + NUM_LANES * WORD_WIDTH + TAG_WIDTH;
+    // the 4-byte units of a bank word; a one-unit word has nothing to merge
+    localparam UNIT_SIZE      = 4;
+    localparam NUM_UNITS      = `UP(WORD_SIZE / UNIT_SIZE);
+    localparam MERGE_ENABLE   = (STORE_MERGE != 0) && (NUM_UNITS > 1);
 
     `STATIC_ASSERT(ADDR_WIDTH > BANK_SEL_BITS, ("invalid parameter"))
+    `STATIC_ASSERT(!MERGE_ENABLE || (PAYLOAD_WIDTH >= WORD_WIDTH + WORD_SIZE), ("invalid parameter"))
 
     // S0: the engine's input queue. Holding two requests, it takes one in any
     // cycle that starts with at most one, so its ready is a register and the
@@ -152,25 +165,45 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         .ready_out (s1_free)
     );
 
-    // pairwise comparison: same_bank[i][j] and same_word[i][j] for lower lanes j < i
+    // store merging: the units of its word each lane writes
+    wire [NUM_LANES-1:0][NUM_UNITS-1:0] s0_units;
+    if (MERGE_ENABLE) begin : g_units
+        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lanes
+            for (genvar u = 0; u < NUM_UNITS; ++u) begin : g_unit
+                assign s0_units[i][u] = (| s0_payload[i][WORD_WIDTH + u * UNIT_SIZE +: UNIT_SIZE]);
+            end
+        end
+    end else begin : g_no_units
+        assign s0_units = '1;
+        `UNUSED_VAR (s0_units)
+    end
 
-    wire [NUM_LANES-1:0][NUM_LANES-1:0] s0_same_bank;
+    // pairwise comparison for lower lanes j < i: bank_conflict[i][j], the lanes
+    // compete for one bank, which merging stores do not, and same_word[i][j]
+
+    wire [NUM_LANES-1:0][NUM_LANES-1:0] s0_bank_conflict;
     wire [NUM_LANES-1:0][NUM_LANES-1:0] s0_same_word;
     wire [NUM_LANES-1:0][NUM_LANES-1:0] s0_conflict;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_cmp_i
         for (genvar j = 0; j < NUM_LANES; ++j) begin : g_cmp_j
             if (j < i) begin : g_lower
+                wire merge;
                 if (BANK_SEL_BITS != 0) begin : g_banks
-                    assign s0_same_bank[i][j] = (s0_addr[i][BANK_SEL_BITS-1:0] == s0_addr[j][BANK_SEL_BITS-1:0]);
+                    assign s0_bank_conflict[i][j] = (s0_addr[i][BANK_SEL_BITS-1:0] == s0_addr[j][BANK_SEL_BITS-1:0]) && ~merge;
                 end else begin : g_one_bank
-                    assign s0_same_bank[i][j] = 1'b1;
+                    assign s0_bank_conflict[i][j] = ~merge;
                 end
                 assign s0_same_word[i][j] = (s0_addr[i] == s0_addr[j]);
+                if (MERGE_ENABLE) begin : g_merge
+                    assign merge = s0_rw && ~s0_amo && s0_same_word[i][j] && ~(| (s0_units[i] & s0_units[j]));
+                end else begin : g_no_merge
+                    assign merge = 1'b0;
+                end
                 // two lanes that need different passes
-                assign s0_conflict[i][j] = s0_mask[i] && s0_mask[j] && s0_same_bank[i][j]
+                assign s0_conflict[i][j] = s0_mask[i] && s0_mask[j] && s0_bank_conflict[i][j]
                                         && ~(s0_read && s0_same_word[i][j]);
             end else begin : g_none
-                assign s0_same_bank[i][j] = 1'b0;
+                assign s0_bank_conflict[i][j] = 1'b0;
                 assign s0_same_word[i][j] = 1'b0;
                 assign s0_conflict[i][j]  = 1'b0;
             end
@@ -178,10 +211,10 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     end
     wire s0_one_pass = ~(| s0_conflict);
 
-    // the first pass's bank winners: each bank's lowest lane
+    // the first pass's bank winners: each bank's lowest lane, and the stores that merge with it
     wire [NUM_LANES-1:0] s0_first;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_s0_first
-        assign s0_first[i] = s0_mask[i] && ~(| (s0_mask & s0_same_bank[i]));
+        assign s0_first[i] = s0_mask[i] && ~(| (s0_mask & s0_bank_conflict[i]));
     end
 
     // S1
@@ -201,7 +234,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     reg [NUM_LANES-1:0][ADDR_WIDTH-1:0]    s1_addr;
     reg [NUM_LANES-1:0][PAYLOAD_WIDTH-1:0] s1_payload;
     reg [TAG_WIDTH-1:0]                    s1_tag;
-    reg [NUM_LANES-1:0][NUM_LANES-1:0]     s1_same_bank;
+    reg [NUM_LANES-1:0][NUM_LANES-1:0]     s1_bank_conflict;
     reg [NUM_LANES-1:0][NUM_LANES-1:0]     s1_same_word;
 
     // A pass serves the registered bank winners and the pending read lanes of
@@ -217,9 +250,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     wire [NUM_LANES-1:0]                winners_n;
     wire [NUM_LANES-1:0][NUM_LANES-1:0] pending_conflict;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_winners_n
-        assign winners_n[i] = s1_pending[i] && ~(| (s1_pending & s1_same_bank[i]));
+        assign winners_n[i] = s1_pending[i] && ~(| (s1_pending & s1_bank_conflict[i]));
         for (genvar j = 0; j < NUM_LANES; ++j) begin : g_conflict
-            assign pending_conflict[i][j] = s1_pending[i] && s1_pending[j] && s1_same_bank[i][j]
+            assign pending_conflict[i][j] = s1_pending[i] && s1_pending[j] && s1_bank_conflict[i][j]
                                          && ~(s1_read && s1_same_word[i][j]);
         end
     end
@@ -253,8 +286,18 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             s1_addr      <= s0_addr;
             s1_payload   <= s0_payload;
             s1_tag       <= s0_tag;
-            s1_same_bank <= s0_same_bank;
+            s1_bank_conflict <= s0_bank_conflict;
             s1_same_word <= s0_same_word;
+            if (MERGE_ENABLE) begin
+                // clear what a lane does not write: the bank mux ORs its winners
+                for (integer i = 0; i < NUM_LANES; ++i) begin
+                    for (integer u = 0; u < NUM_UNITS; ++u) begin
+                        if (~s0_units[i][u]) begin
+                            s1_payload[i][u * UNIT_SIZE * 8 +: UNIT_SIZE * 8] <= '0;
+                        end
+                    end
+                end
+            end
         end else if (pass_fire) begin
             s1_ready     <= 1'b0;
             s1_pending   <= s1_pending & ~served;
@@ -281,7 +324,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     assign holds_write = (num_writes != '0);
     assign pass_amo = pass_fire && s1_amo;
 
-    // bank registers: each bank takes its first lane's row and payload
+    // bank registers: each bank takes its winner's row and payload. Merging
+    // stores win a bank together, on one row and with disjoint bytes; a bank
+    // ignores the sideband of a store.
 
     wire [NUM_LANES-1:0][BANK_SEL_WIDTH-1:0]                s1_bank;
     wire [NUM_LANES-1:0][BANK_ADDR_WIDTH+PAYLOAD_WIDTH-1:0] s1_bank_data;
@@ -327,6 +372,24 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             end
             bank_addr_r[b]    <= sel_addr;
             bank_payload_r[b] <= sel_payload;
+        end
+    end
+
+    if (MERGE_ENABLE) begin : g_merge_check
+        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_i
+            for (genvar u = 0; u < NUM_UNITS; ++u) begin : g_unit
+                wire written = (| s1_payload[i][WORD_WIDTH + u * UNIT_SIZE +: UNIT_SIZE]);
+                wire cleared = (s1_payload[i][u * UNIT_SIZE * 8 +: UNIT_SIZE * 8] == '0);
+                `RUNTIME_ASSERT(~(pass_fire && s1_rw && s1_winners[i]) || written || cleared,
+                    ("%t: *** %s lane %0d stores data in unit %0d, which it does not write", $time, INSTANCE_ID, i, u))
+            end
+            for (genvar j = 0; j < i; ++j) begin : g_j
+                wire shared = s1_winners[i] && s1_winners[j] && (s1_bank[i] == s1_bank[j]);
+                wire merged = s1_rw && ~s1_amo && (s1_addr[i] == s1_addr[j])
+                           && ((s1_payload[i][WORD_WIDTH +: WORD_SIZE] & s1_payload[j][WORD_WIDTH +: WORD_SIZE]) == '0);
+                `RUNTIME_ASSERT(~(pass_fire && shared) || merged,
+                    ("%t: *** %s lanes %0d and %0d win one bank without merging", $time, INSTANCE_ID, i, j))
+            end
         end
     end
 
