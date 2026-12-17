@@ -1312,7 +1312,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_macro_op();
       } break;
 #endif
-    #endif // VX_CFG_TCU_WGMMA_ENABLE
+#endif // VX_CFG_TCU_WGMMA_ENABLE
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       case 3: // WG_COMMIT: closes the warp's open WGMMA group
         instr->set_op_type(TcuType::WG_COMMIT);
@@ -1331,7 +1331,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_wstall(true);
         break;
 #endif // VX_CFG_TCU_ASYNC_ENABLE
-    #ifdef TCU_META_ENABLE
+#ifdef TCU_META_ENABLE
       case 2: { // TCU_LD — rd[4] selects sparse/MX metadata namespace.
         uint32_t fmt_s = rs2;
         uint32_t slot  = rd;
@@ -1341,12 +1341,12 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_src_reg(0, rs1, RegType::Integer);
         instr->set_fcsr_use(0, (rd & 0x10) ? Instr::FCSR_FRM : Instr::FCSR_FFLAGS);
       } break;
-    #endif // TCU_META_ENABLE
+#endif // TCU_META_ENABLE
       default:
         std::abort();
       }
     } break;
-  #else
+#else
     case 2:
       std::cout << "Error: TCU instruction on a core built without VX_CFG_EXT_TCU_ENABLE" << std::endl;
       std::abort();

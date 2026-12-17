@@ -676,10 +676,10 @@ namespace {
 // keep_icache leaves the instruction caches valid (VX_CFG_ICACHE_LAUNCH_KEEP).
 void build_cache_flush(uint8_t cl[CP_CL_BYTES], uint64_t num_cores, uint8_t fence_op,
                        bool keep_icache = false) {
-    std::memset(cl, 0, CP_CL_BYTES);
-    cl[0] = CP_OPCODE_CACHE_FLUSH;
-    cl[1] = (fence_op << VX_CP_FLUSH_OP_SHIFT) | (keep_icache ? (1u << VX_CP_FLUSH_KEEP_ICACHE_BIT) : 0);
-    std::memcpy(cl + 4, &num_cores, sizeof(num_cores));
+  std::memset(cl, 0, CP_CL_BYTES);
+  cl[0] = CP_OPCODE_CACHE_FLUSH;
+  cl[1] = (fence_op << VX_CP_FLUSH_OP_SHIFT) | (keep_icache ? (1u << VX_CP_FLUSH_KEEP_ICACHE_BIT) : 0);
+  std::memcpy(cl + 4, &num_cores, sizeof(num_cores));
 }
 
 // True when a CMD_MEM_* transfer reaches device memory outside the IO
@@ -795,28 +795,27 @@ vx_result_t Device::cp_ring_append_(const void* cl, bool llc_clean) {
     // INVALIDATE_INSTRUCTION_CACHE; a launch after such a change flushes them
     // even when the L1s hold nothing else.
     const bool icache_keep_enabled = (VX_CFG_ICACHE_LAUNCH_KEEP != 0) && num_imports_ == 0;
-    if ((dma && (l1_dirty_ || llc_dirty_)) || (launch && l1_dirty_)
-     || (launch && icache_keep_enabled && icache_stale_)) {
-        uint8_t flush[CP_CL_BYTES];
-        const bool full = dma && llc_dirty_;
-        const bool keep_icache = icache_keep_enabled && !icache_stale_;
-        build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | (full ? VX_FENCE_SYS : 0),
-                          keep_icache);
-        auto r = cp_ring_write_(flush);
-        if (r != VX_SUCCESS) {
-          return r;
-        }
-        const bool live = icache_live_;
-        if (full) {
-          full_flushed();
-        } else {
+    if ((dma && (l1_dirty_ || llc_dirty_)) || (launch && l1_dirty_) || (launch && icache_keep_enabled && icache_stale_)) {
+      uint8_t flush[CP_CL_BYTES];
+      const bool full = dma && llc_dirty_;
+      const bool keep_icache = icache_keep_enabled && !icache_stale_;
+      build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | (full ? VX_FENCE_SYS : 0),
+                        keep_icache);
+      auto r = cp_ring_write_(flush);
+      if (r != VX_SUCCESS) {
+        return r;
+      }
+      const bool live = icache_live_;
+      if (full) {
+        full_flushed();
+      } else {
         l1_dirty_ = false;
-          icache_live_ = false;
-          icache_stale_ = false;
-        }
-        if (keep_icache) {
-          icache_live_ = live;
-        }
+        icache_live_ = false;
+        icache_stale_ = false;
+      }
+      if (keep_icache) {
+        icache_live_ = live;
+      }
     }
     assert(!(dma && (l1_dirty_ || llc_dirty_)));
     // Descriptor-mode TEX (VX_CSR_TEX_DESC) depends on this flush. The TEX

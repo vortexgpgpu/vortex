@@ -225,7 +225,7 @@ public:
     std::vector<uint32_t>   cta_indices;
     uint32_t                smem_stride = 0;
     uint64_t                issue_cycle = 0;
-    bool plain = false;          // row-major and unicast
+    bool plain = false; // row-major and unicast
 #if VX_CFG_DXA_TAGLESS
     bool dense = false;       // whole lines, line n at the LMEM base + 64 n
     uint64_t tl_base = 0;     // the LMEM line of the current index wrap's index 0
@@ -890,20 +890,20 @@ private:
     perf_stats_.gmem_reads += w.work_list.size();
 
     DT(3, simobject_->name() << "[" << w.worker_id << "." << c << "] start: core="
-       << req.core->id() << ", wid=" << req.wid
-       << ", slot=" << req.desc_slot
-       << ", lines=" << w.work_list.size()
-       << ", multicast=" << x.is_multicast
-       << ", num_ctas=" << x.cta_indices.size());
+                             << req.core->id() << ", wid=" << req.wid
+                             << ", slot=" << req.desc_slot
+                             << ", lines=" << w.work_list.size()
+                             << ", multicast=" << x.is_multicast
+                             << ", num_ctas=" << x.cta_indices.size());
   }
 
   // Enumerate (CL, smem-word, byte-offset, length, oob) tuples — one per
   // GMEM CL the transfer needs to read. Row-major iteration over outer
   // dims, contiguous span over dim-0, dedup of consecutive same-CL.
   void enumerate_work_list(Worker& w) {
-    const auto& xf = w.xfer[w.agu_ctx];
-    const auto& desc = xf.desc;
-    const auto& req = xf.req;
+    const auto &xf = w.xfer[w.agu_ctx];
+    const auto &desc = xf.desc;
+    const auto &req = xf.req;
     uint32_t rank = desc_rank(desc.meta);
     if (rank < 1 || rank > 5) return;
 
@@ -1494,9 +1494,7 @@ private:
     if (slot == UINT32_MAX) {
       for (uint32_t i = 0; i < w.inflight.size(); ++i) {
         const auto& candidate = w.inflight[i];
-        if (candidate.allocated && candidate.rsp_arrived
-         && (kXferCtxs > 1 || !candidate.work.last)
-         && cycle_ >= candidate.ready_cycle) {
+        if (candidate.allocated && candidate.rsp_arrived && (kXferCtxs > 1 || !candidate.work.last) && cycle_ >= candidate.ready_cycle) {
           // with two line registers ready, the older one drains first
           if (kXferCtxs == 1) {
             slot = i;

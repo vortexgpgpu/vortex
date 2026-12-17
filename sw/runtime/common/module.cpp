@@ -124,10 +124,10 @@ vx_result_t Module::place_image(Device* dev, const vortex::VxImage& img,
     // synchronous, so Module stays a pure synchronous primitive — the
     // caller doesn't need a queue handy to load a module.
     if (r == VX_SUCCESS) {
-        dev->note_code_range(base, img.bin_size);
-        std::vector<uint8_t> bin(img.bin, img.bin + img.bin_size);
-        vortex::relocate_vx_image(img, base, bin.data());
-        r = dev->dev_write(base, bin.data(), bin.size());
+      dev->note_code_range(base, img.bin_size);
+      std::vector<uint8_t> bin(img.bin, img.bin + img.bin_size);
+      vortex::relocate_vx_image(img, base, bin.data());
+      r = dev->dev_write(base, bin.data(), bin.size());
     }
     if (r == VX_SUCCESS && img.mem_size > img.bin_size) {
         std::vector<uint8_t> zeros(img.mem_size - img.bin_size, 0);

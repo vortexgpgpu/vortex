@@ -14,8 +14,8 @@
 
 using namespace vortex;
 
-Mmu::Mmu(const SimContext& ctx,
-         const char* name,
+Mmu::Mmu(const SimContext &ctx,
+         const char *name,
          uint32_t num_ports,
          uint32_t tlb_size,
          uint32_t client_id,
@@ -25,30 +25,30 @@ Mmu::Mmu(const SimContext& ctx,
          bool always_join,
          bool flush_order,
          uint32_t num_clients)
-  : SimObject(ctx, name)
-  , ReqIn(this, num_ports, REQ_IN_SIZE)
-  , RspOut(this, num_ports)
-  , ReqOut(this, num_ports)
-  , RspIn(this, num_ports, 2)
-  , TlbMissOut(this)
-  , TlbFillIn(this)
-  , ClientIdleOut(this, num_clients)
-  , num_ports_(num_ports)
-  , ports_per_client_((num_clients != 0) ? (num_ports / num_clients) : num_ports)
-  , client_id_(client_id)
-  , exec_side_(exec_side)
-  , rsp_reg_(rsp_reg)
-  , write_enable_(write_enable)
-  , always_join_(always_join)
+    : SimObject(ctx, name)
+    , ReqIn(this, num_ports, REQ_IN_SIZE)
+    , RspOut(this, num_ports)
+    , ReqOut(this, num_ports)
+    , RspIn(this, num_ports, 2)
+    , TlbMissOut(this)
+    , TlbFillIn(this)
+    , ClientIdleOut(this, num_clients)
+    , num_ports_(num_ports)
+    , ports_per_client_((num_clients != 0) ? (num_ports / num_clients) : num_ports)
+    , client_id_(client_id)
+    , exec_side_(exec_side)
+    , rsp_reg_(rsp_reg)
+    , write_enable_(write_enable)
+    , always_join_(always_join)
     , flush_order_(write_enable && flush_order)
-  , reserved_port_(num_ports)
-  , tlb_(tlb_size)
-  , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
-  , replay_(num_ports)
-  , out_pipe_(num_ports)
-  , fault_rsp_(num_ports)
+    , reserved_port_(num_ports)
+    , tlb_(tlb_size)
+    , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
+    , replay_(num_ports)
+    , out_pipe_(num_ports)
+    , fault_rsp_(num_ports)
     , pf_slot_(num_ports)
-  , client_idle_sent_(num_clients, true) {
+    , client_idle_sent_(num_clients, true) {
   VX_ASSERT(num_clients <= 64 && (num_clients == 0 || num_ports % num_clients == 0),
             this->name() << " cannot split " << num_ports << " ports among " << num_clients << " clients");
   for (auto& in : ReqIn) {
@@ -65,7 +65,7 @@ void Mmu::on_reset() {
   for (auto& q : replay_) {
     q = {};
   }
-  for (auto& q : out_pipe_) {
+  for (auto &q : out_pipe_) {
     q.clear();
   }
   for (auto& q : fault_rsp_) {
@@ -113,7 +113,7 @@ bool Mmu::empty() const {
       return false;
     }
   }
-  for (auto& q : out_pipe_) {
+  for (auto &q : out_pipe_) {
     if (!q.empty()) {
       return false;
     }
@@ -510,7 +510,7 @@ void Mmu::on_tick() {
   // 4b) Each port's output pipe sends its oldest request once its lookup
   // stage is over, one a cycle.
   for (uint32_t p = 0; p < num_ports_; ++p) {
-    auto& q = out_pipe_.at(p);
+    auto &q = out_pipe_.at(p);
     if (!q.empty() && q.front().first <= now && ReqOut.at(p).try_send(q.front().second, 1)) {
       q.pop_front();
     }

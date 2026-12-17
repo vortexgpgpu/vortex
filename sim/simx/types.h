@@ -853,9 +853,9 @@ inline std::ostream &operator<<(std::ostream &os, const CsrType& type) {
 enum class TcuType {
   WMMA,
   WGMMA,
-  WMMA_SP,    // Sparse variants live in distinct op_types so IntrTcuArgs
-  WGMMA_SP,   // doesn't carry a per-uop is_sparse bit.
-  TCU_LD,     // Warp-level metadata load. rd[4] selects sparse/MX namespace.
+  WMMA_SP,  // Sparse variants live in distinct op_types so IntrTcuArgs
+  WGMMA_SP, // doesn't carry a per-uop is_sparse bit.
+  TCU_LD,   // Warp-level metadata load. rd[4] selects sparse/MX namespace.
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
   WG_COMMIT, // async WGMMA control ops, retired by the TCU
   WG_WAIT,   // group count N in fmt_d

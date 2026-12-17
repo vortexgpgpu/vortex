@@ -601,7 +601,7 @@ public:
     if constexpr (kIcacheLpfLines != 0) {
       this->launch_prefetch_tick();
     }
-  #if !defined(VX_CFG_EXT_C_ENABLE)
+#if !defined(VX_CFG_EXT_C_ENABLE)
     if (this->quiescent()) {
       this->idle_tick();
       return;

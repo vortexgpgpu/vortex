@@ -456,10 +456,10 @@ public:
     unlock_rr_.fill(0);
     this->async_reset();
 #endif
-  #ifdef TCU_META_ENABLE
+#ifdef TCU_META_ENABLE
     agu_.fill(agu_state_t{});
     agu_issue_rr_ = 0;
-  #endif
+#endif
   }
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
@@ -544,8 +544,8 @@ public:
     bool arrived = false;         // parked WG_ARRIVE
   };
   struct async_wg_t {
-    uint32_t arrived = 0; // blocks whose warp accepted WG_ARRIVE
-    uint32_t cta = 0;     // the arrived warps' CTA slot
+    uint32_t arrived = 0;                 // blocks whose warp accepted WG_ARRIVE
+    uint32_t cta = 0;                     // the arrived warps' CTA slot
     std::array<uint32_t, kBlocks> lead{}; // closes ahead of the slowest block
   };
 
@@ -919,13 +919,13 @@ public:
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
     this->async_begin(now);
 #endif
-  #ifdef TCU_META_ENABLE
+#ifdef TCU_META_ENABLE
     this->agu_collect();
-  #endif
-  #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#endif
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     uint32_t wgmma_ready = this->tbuf_step();
     uint32_t setup_fired = 0;
-  #endif
+#endif
 
     // A result completing in a cycle the result port refuses it holds
     // admission for the cycle. The port refuses while the lane-gather buffer
@@ -1032,7 +1032,7 @@ public:
       }
 #endif
 
-    #ifdef TCU_META_ENABLE
+#ifdef TCU_META_ENABLE
       // A TCU_LD leaves the input for the AGU once the AGU is free, so the ops
       // behind it run while its metadata is in flight; it retires from the AGU.
       if (tcu_type == TcuType::TCU_LD) {
@@ -1045,7 +1045,7 @@ public:
         }
         continue;
       }
-    #endif
+#endif
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       if (((gang_heads >> b) & 1u) && !gang_all) {
@@ -1057,7 +1057,7 @@ public:
         continue;
       }
 
-    #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
       // A WGMMA compute uop fires once its tile-buffer operands are ready.
       if (tcu_is_wgmma(tcu_type) && !tpuArgs.is_setup_uop
        && !exec_done_.at(b) && !((wgmma_ready >> b) & 1u)) {
@@ -1156,7 +1156,7 @@ public:
             }
           }
         } break;
-      #endif
+#endif
         default:
           std::abort();
         }
@@ -1216,7 +1216,7 @@ public:
       }
     }
 
-  #ifdef TCU_META_ENABLE
+#ifdef TCU_META_ENABLE
     this->agu_issue();
     this->agu_retire(now);
   #endif
@@ -1226,7 +1226,7 @@ public:
     this->unlock_tick();
 #endif
 
-  #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     // A setup uop drops its block's A stripe and the shared B row at the end
     // of the cycle; uops firing alongside it still read the old contents.
     if (setup_fired != 0) {
@@ -1240,7 +1240,7 @@ public:
       bbuf_ = bbuf_slot_t{};
       tbuf->invalidate_b();
     }
-  #endif
+#endif
   }
 
   // The tile buffers cannot fetch a descriptor that breaks the alignment rule,
