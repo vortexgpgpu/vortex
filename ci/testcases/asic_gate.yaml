@@ -290,7 +290,7 @@ builds:
   clock_mhz: 1000
   xlen: 64
   profile: a100
-  configs: "-DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_CLUSTERS=1"
+  configs: "-DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE"
 - id: fe_h100
   group: gpu
   opt_in: true
@@ -298,4 +298,4 @@ builds:
   clock_mhz: 1000
   xlen: 64
   profile: h100
-  configs: "-DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_CLUSTERS=1"
+  configs: "-DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE"
