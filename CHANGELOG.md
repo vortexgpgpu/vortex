@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Asynchronous WGMMA (`VX_CFG_TCU_ASYNC_ENABLE`, off).** `wgmma_async` holds only the slice's TCU; `WG_COMMIT` arrives on a
+  barrier once the WGMMAs have read their operands. *Why:* -9.2% / -10.2% cycles at PE_RATIO 1 / 4 vs `wgmma_sync` (SimX,
+  2026-12-17), at most +628 LUTs (Beacon). See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §4.13.
 - **Local-memory store merging (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default).** At XLEN 64, store lanes writing the two
   halves of one 8-byte bank word share its access. *Why:* sgemm2 -n128, 531,159 -> 469,364 cycles (`h100`, 1 core, SimX,
   2026-12-17) for +1.4% LMEM LUTs (Beacon). See [lsu_pipeline_design.md](docs/designs/lsu_pipeline_design.md#52-local-path) §5.2.

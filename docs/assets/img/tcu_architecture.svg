@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 1040" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 1160" font-family="Helvetica, Arial, sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
@@ -36,7 +36,7 @@
     .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1560" height="1040" fill="#ffffff"/>
+  <rect x="0" y="0" width="1560" height="1160" fill="#ffffff"/>
   <text x="24" y="34" class="tb" font-size="20">Vortex tensor core unit — micro-op expansion, operand sourcing, and the FEDP grid</text>
 
   <rect x="24" y="56" width="1512" height="194" class="grp"/>
@@ -159,6 +159,28 @@
   <path d="M 460 812 L 460 862" class="flowg"/>
   <path d="M 890 812 L 890 862" class="flowg"/>
   <path d="M 1333 812 L 1333 862" class="flow"/>
-  <text x="24" y="988" class="tt">Purple = pipeline glue · blue = tensor logic · gold = storage · white = the arithmetic array · dashed blue = operands and metadata into the core · gold arrows = memory traffic.</text>
-  <text x="24" y="1010" class="tt">VX_tcu_wgmma, the tile buffers and the CTA lock exist only with VX_CFG_TCU_WGMMA_ENABLE; the metadata path exists only with sparse or MX formats enabled.</text>
+  <rect x="24" y="972" width="1512" height="112" rx="6" class="none"/>
+  <text x="40" y="998" class="t"><tspan class="num">⑩</tspan> asynchronous issue and commits</text>
+  <text x="40" y="1022" class="ts">VX_scoreboard: the TCU lock holds the slice's TCU</text>
+  <text x="40" y="1038" class="ts">for one warp's WGMMA; other warps issue to every</text>
+  <text x="40" y="1054" class="ts">other unit, and WG_COMMITs pass</text>
+  <rect x="460" y="986" width="300" height="84" rx="4" class="box"/>
+  <text x="472" y="1008" class="t">VX_tcu_wg_bar × Q</text>
+  <text x="472" y="1030" class="ts">a WG_COMMIT arrives as its block</text>
+  <text x="472" y="1046" class="ts">takes it: operands of earlier</text>
+  <text x="472" y="1062" class="ts">WGMMAs read; 2 arrivals queued</text>
+  <rect x="800" y="986" width="300" height="84" rx="4" class="box"/>
+  <text x="812" y="1008" class="t">arbiters</text>
+  <text x="812" y="1030" class="ts">VX_tcu_shared: Q blocks → one;</text>
+  <text x="812" y="1046" class="ts">VX_core: DXA completions first,</text>
+  <text x="812" y="1062" class="ts">then the commits' arrivals</text>
+  <rect x="1140" y="986" width="384" height="84" rx="4" class="core"/>
+  <text x="1152" y="1008" class="t">VX_bar_unit</text>
+  <text x="1152" y="1030" class="ts">an ordinary arrival on a local barrier;</text>
+  <text x="1152" y="1046" class="ts">WG_WAIT waits on it without draining</text>
+  <text x="1152" y="1062" class="ts">the warp</text>
+  <path d="M 760 1028 L 800 1028" class="flow"/>
+  <path d="M 1100 1028 L 1140 1028" class="flow"/>
+  <text x="24" y="1108" class="tt">Purple = pipeline glue · blue = tensor logic · gold = storage · white = the arithmetic array · dashed blue = operands and metadata into the core · gold arrows = memory traffic.</text>
+  <text x="24" y="1130" class="tt">VX_tcu_wgmma, the tile buffers and the CTA lock exist only with VX_CFG_TCU_WGMMA_ENABLE; the metadata path exists only with sparse or MX formats enabled; ⑩ (dashed grey) only with VX_CFG_TCU_ASYNC_ENABLE.</text>
 </svg>
