@@ -16,6 +16,7 @@
 #include <gfx_frontend_abi.h> // pipe_arg_t, setup types, SETUP_*
 #include <gfx_setup.h>        // gfx_setup::{clip_near, setup_triangle}
 #include <stdint.h>
+#include <stddef.h>
 
 #ifndef __UNIFORM__
 #define __UNIFORM__
