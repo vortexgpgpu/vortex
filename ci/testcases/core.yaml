@@ -825,3 +825,103 @@ tests:
   shape:
     cores: 4
     l2cache: true
+
+# A load stream whose lines come back through the L2's 16-bank response
+# network faster than a third of a line per cycle, with no link to the L2 and
+# behind a 94-cycle one: each level of the network holds the responses
+# crossing it, so the rate does not depend on the slots past the network.
+- id: parity-ldstream-l2rsp
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: ldstream
+  args: -t512 -b8 -u8 -m2 -a -l
+  configs: >-
+    -DVX_CFG_CACHE_QUEUE_MODEL=1 -DVX_CFG_CACHE_NC_ARB=1
+    -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_DCACHE_MSHR_SIZE=128 -DVX_CFG_L2_MSHR_SIZE=64
+    -DVX_CFG_LSU_PENDING_LIMIT=256 -DVX_CFG_LSU_PENDING_SIZE=256
+    -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_DCACHE_WORD_SIZE=64
+  shape: {warps: 16, threads: 32, l2cache: true}
+- id: parity-ldstream-l2rsp-link
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: ldstream
+  args: -t512 -b8 -u8 -m2 -a -l
+  configs: >-
+    -DVX_CFG_CACHE_QUEUE_MODEL=1 -DVX_CFG_CACHE_NC_ARB=1
+    -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_DCACHE_MSHR_SIZE=128 -DVX_CFG_L2_MSHR_SIZE=64
+    -DVX_CFG_LSU_PENDING_LIMIT=256 -DVX_CFG_LSU_PENDING_SIZE=256
+    -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_L2_LINK_LATENCY=94
+  shape: {warps: 16, threads: 32, l2cache: true}
+# Two dependent lines per set fit in a three-way L2. They must stay resident
+# even when fill forwarding bypasses the replay lookup.
+- id: parity-chase-l2-plru
+  check: model_parity
+  via: blackbox
+  app: chase
+  xlen: [64]
+  args: -b512 -w1 -i512
+  configs: >-
+    -DVX_CFG_DCACHE_DISABLE -DVX_CFG_L2_NUM_BANKS=1 -DVX_CFG_L2_NUM_WAYS=3
+    -DVX_CFG_L2_SIZE=768 -DVX_CFG_L2_REPL_POLICY=2 -DVX_CFG_PLATFORM_MEMORY_LATENCY=100
+  shape: {l2cache: true}
+# More coalescer channels than the lanes' bytes in words (VX_CFG_DCACHE_CHANNELS):
+# 8 lanes of 8 bytes on a 64-byte word, in two and in four lane groups. Lanes
+# in one, two, three and eight words, with one LSU block and with two; then a
+# line-aligned load stream, whose two channels read one word per load.
+- id: parity-dcache-ch2-lane-words
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lane_words
+  configs: -DVX_CFG_CACHE_QUEUE_MODEL=1 -DVX_CFG_CACHE_NC_ARB=1 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2
+- id: parity-dcache-ch2-lane-words-iw2
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lane_words
+  configs: -DVX_CFG_CACHE_QUEUE_MODEL=1 -DVX_CFG_CACHE_NC_ARB=1 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2 -DVX_CFG_ISSUE_WIDTH=2
+- id: parity-dcache-ch4-lane-words
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lane_words
+  configs: -DVX_CFG_CACHE_QUEUE_MODEL=1 -DVX_CFG_CACHE_NC_ARB=1 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=4
+- id: parity-dcache-ch2-ldstream-line
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: ldstream
+  args: -t32 -b8 -u4 -m0.125 -l
+  configs: -DVX_CFG_CACHE_QUEUE_MODEL=1 -DVX_CFG_CACHE_NC_ARB=1 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2
+# The same line stream at the h200s core's scale, behind the dcache MMU: 64
+# warps on four 8-lane LSU blocks keep the dcache's merged responses and its
+# response queues busy, and the two channels of a block reach the coalescer
+# through the shared socket MMU.
+- id: parity-dcache-ch2-ldstream-vm
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: ldstream
+  args: -t2048 -b8 -u8 -m4 -a -l
+  configs: >-
+    -DVX_CFG_CACHE_QUEUE_MODEL=1 -DVX_CFG_CACHE_NC_ARB=1
+    -DVX_CFG_NUM_WARPS=64 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8
+    -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_FETCH_WIDTH=4
+    -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2 -DVX_CFG_DCACHE_NUM_BANKS=4
+    -DVX_CFG_DCACHE_SIZE=262144 -DVX_CFG_DCACHE_CRSQ_SIZE=16
+    -DVX_CFG_DCACHE_MSHR_SIZE=512 -DVX_CFG_LSU_PENDING_SIZE=512 -DVX_CFG_LSU_PENDING_LIMIT=512
+    -DVX_CFG_VM_ENABLE -DVX_CFG_DTLB_SIZE=256 -DVX_CFG_L2_TLB_MEGA_SIZE=256
+    -DVX_CFG_FETCH_INFLIGHT=4
+    -DVX_CFG_BRANCH_REG=0 -DVX_CFG_FETCH_REQ_BUF=0 -DVX_CFG_FLUSH_REQ_BUF=0 -DVX_CFG_OPC_MERGE_BUF=0
+    -DVX_CFG_NUM_GPR_BANKS=8 -DVX_CFG_DISPATCH_QUEUE_SIZE=8 -DVX_CFG_FPU_QUEUE_SIZE=16
+    -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_CACHE_LAZY_FAIR=1
+    -DVX_CFG_L2_ENABLE -DVX_CFG_L2_LINK_LATENCY=94 -DVX_CFG_L2_LINE_SIZE=128 -DVX_CFG_L2_NUM_BANKS=16
+    -DVX_CFG_L2_MSHR_SIZE=256 -DVX_CFG_L2_SIZE=2097152 -DVX_CFG_L2_REPL_POLICY=2
+    -DVX_CFG_PLATFORM_MEMORY_TYPE=HBM3E -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=16
+    -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=6250 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=800000
+    -DVX_CFG_PLATFORM_MEMORY_BANK_GROUPS=8 -DVX_CFG_PLATFORM_MEMORY_SCHED_WINDOW=256
+    -DVX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE=1024 -DVX_CFG_PLATFORM_CLOCK_RATE=1980
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1

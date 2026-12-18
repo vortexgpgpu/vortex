@@ -507,3 +507,14 @@ tests:
   run: ci/pvr_app.sh GaussianBlur 64 0
   touches:
   - sim/simx/mem/
+
+# A load behind a younger store to the same word, and a store behind an
+# undrained same-word entry, with a write-back dcache and warps wide enough
+# for replays to overtake.
+- id: war-order
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: war_order
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_DCACHE_WRITEBACK=1
