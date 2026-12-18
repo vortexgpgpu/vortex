@@ -748,9 +748,9 @@ void AluUnit::respond(uint32_t b) {
       return;
     }
     // A branch releases its warp as its result leaves the switch, through
-    // the branch register.
+    // the optional branch register.
     if (result.branch) {
-      branch_ctl_out.send(result.ctl, 1);
+      branch_ctl_out.send(result.ctl, VX_CFG_BRANCH_REG ? 1 : 0);
     }
     results.pop_front();
     rsp_grant_.at(b) = pe;
