@@ -446,6 +446,7 @@ int main(int argc, char *argv[]) {
   }
   RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, h_Bt.data(), sizeB * sizeof(itype_t), 0, nullptr, nullptr));
 
+#if USE_DXA
   // Program DXA descriptors.
   // Descriptor A: fetches BK columns x cta_M rows from A[row, k].
   //   dim0 = K-axis (tile0 = BK), dim1 = M-axis (tile1 = cta_M)
@@ -463,6 +464,7 @@ int main(int argc, char *argv[]) {
                                    /*stride0_bytes=*/K * sizeof(itype_t),
                                    /*tile0=*/BK, /*tile1=*/cta_N,
                                    /*elem_bytes=*/sizeof(itype_t)));
+#endif
 
 
   std::cout << "load kernel module" << std::endl;

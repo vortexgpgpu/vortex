@@ -56,6 +56,12 @@ constexpr uint32_t kSTAGES = STAGES;
 constexpr uint32_t kSTAGES = sgemmx_wg_tile::fit_stages(4, kKSUB);
 #endif
 
+// 1: a producer warp stages A and B with DXA transfers. 0: a producer
+// warpgroup copies them through the LSU, as 32-bit words.
+#ifndef USE_DXA
+#define USE_DXA 1
+#endif
+
 // LATE = cycles: each k-step one warp of each consumer warpgroup starts late,
 // and the producer poisons a released stage before its reload, so a stage
 // released before all its readers have read it gives a wrong result. The delay
