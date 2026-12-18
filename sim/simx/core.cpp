@@ -100,6 +100,7 @@ static_assert(FETCH_GROUP == 1 || FETCH_GROUP == 2, "a fetch group is 1 or 2 ins
 static_assert(FETCH_GROUP == 1, "a fetch group is read from the fetch L0");
 #endif
 #ifdef VX_CFG_EXT_C_ENABLE
+static_assert(VX_CFG_FETCH_REQ_BUF != 0, "RVC requires the scheduler request buffer");
 static_assert(FETCH_GROUP == 1, "a fetch group holds 4-byte instructions only");
 #endif
 
@@ -741,8 +742,14 @@ public:
         }
       }
 
-      if (fetch_latch->full()) {
-        any_cand |= scheduler_->has_ready(warp_mask, warp_mask);
+      bool held = VX_CFG_FETCH_REQ_BUF ? fetch_latch->full()
+                                       : (fetch_req_out_.at(f).full() || pending_icache_.at(f).full());
+      if (held) {
+        bool ready = scheduler_->has_ready(warp_mask, warp_mask);
+        if (!VX_CFG_FETCH_REQ_BUF && ready) {
+          ++perf_stats_.fetch_stalls;
+        }
+        any_cand |= ready;
         continue;
       }
 
@@ -752,7 +759,14 @@ public:
       }
       any_cand = true;
 
-      fetch_latch->push(trace, 1);
+      if (VX_CFG_FETCH_REQ_BUF) {
+        fetch_latch->push(trace, 1);
+      } else {
+        bool sent = this->send_fetch(f, trace, trace->PC);
+        if (!sent) {
+          std::abort();
+        }
+      }
       DT(3, simobject_->name() << "-pipeline schedule: " << *trace);
       if (VX_CFG_FETCH_INFLIGHT == 1) {
         this->pending_add(trace->wid);
@@ -801,7 +815,6 @@ public:
   #endif
 
     auto& icache_rsp = fetch_rsp_in_.at(f);
-    auto& icache_req = fetch_req_out_.at(f);
 
     bool rsp_dropped = false;
     if (VX_CFG_FETCH_INFLIGHT > 1 && !icache_rsp.empty()) {
@@ -922,6 +935,23 @@ public:
       return;
     }
 
+    if (this->send_fetch(f, trace, req_addr)) {
+#ifdef VX_CFG_EXT_C_ENABLE
+      decompressor->commit_request(from_refetch);
+      if (!from_refetch) {
+        fetch_latch.pop();
+      }
+#else
+      fetch_latch.pop();
+#endif
+    } else {
+      ++perf_stats_.fetch_stalls;
+    }
+  }
+
+  bool send_fetch(uint32_t f, instr_trace_t *trace, Word req_addr) {
+    auto &pending_icache = pending_icache_.at(f);
+    auto &icache_req = fetch_req_out_.at(f);
     MemReq mem_req;
     // Address goes downstream as VA. Under VM the socket iMMU substitutes the
     // PA before the icache; with VM off, this is just the PA.
@@ -933,18 +963,12 @@ public:
     mem_req.uuid  = trace->uuid;
     if (icache_req.try_send(mem_req, 1)) {
       DT(3, simobject_->name() << " icache-req: addr=0x" << std::hex << mem_req.addr << ", tag=0x" << mem_req.tag << std::dec << ", " << *trace);
-    #ifdef VX_CFG_EXT_C_ENABLE
-      decompressor->commit_request(from_refetch);
-      if (!from_refetch) { fetch_latch.pop(); }
-    #else
-      fetch_latch.pop();
-    #endif
       ++perf_stats_.ifetches;
       ++pending_ifetches_;
-    } else {
-      pending_icache.release(tag);
-      ++perf_stats_.fetch_stalls;
+      return true;
     }
+    pending_icache.release(tag);
+    return false;
   }
 
   void decode() {

@@ -68,6 +68,7 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 
     `STATIC_ASSERT((FETCH_INFLIGHT >= 1) && `IS_POW2(FETCH_INFLIGHT), ("invalid parameter: VX_CFG_FETCH_INFLIGHT must be a power of two"))
 `ifdef VX_CFG_EXT_C_ENABLE
+    `STATIC_ASSERT(`VX_CFG_FETCH_REQ_BUF != 0, ("RVC requires the scheduler request buffer"))
     `STATIC_ASSERT(!FETCH_AHEAD, ("invalid parameter: VX_CFG_FETCH_INFLIGHT > 1 fetches 4-byte words ahead, which compressed instructions break"))
 `endif
 
@@ -407,7 +408,7 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 
     VX_elastic_buffer #(
         .DATAW   (SCHED_DATAW + SPEC_DATAW),
-        .SIZE    (2),
+        .SIZE    ((`VX_CFG_FETCH_REQ_BUF != 0) ? 2 : 0),
         .OUT_REG (1)
     ) sched_buf (
         .clk       (clk),
