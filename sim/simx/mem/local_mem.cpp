@@ -461,7 +461,7 @@ protected:
     return false;
   }
 
-  void tcu_slots(bool& load_slot, bool& store_slot) {
+  void tcu_slots(bool &load_slot, bool &store_slot) {
     bool rd_valid = false;
     bool wr_valid = false;
     if (VX_CFG_LMEM_TCU_RDPORT) {
@@ -854,9 +854,7 @@ public:
       bool s0_ready = e.s0.size() < S0_SIZE;
       if (e.s1_valid && !e.ready) {
         e.ready = true;
-      } else if (e.s1_valid && (can_issue || read_allow.at(b)
-                           || (load_slot && is_plain_read(e.s1.ctx[0].req))
-                           || (store_slot && e.s1.ctx[0].req.is_write() && !e.s1.ctx[0].req.is_amo()))) {
+      } else if (e.s1_valid && (can_issue || read_allow.at(b) || (load_slot && is_plain_read(e.s1.ctx[0].req)) || (store_slot && e.s1.ctx[0].req.is_write() && !e.s1.ctx[0].req.is_amo()))) {
         const auto &req = e.s1.ctx[0].req;
         bool exclusive = req.is_amo() || (!VX_CFG_LMEM_RD_ROW && is_plain_read(req));
         bool credit = (req.is_write() && !req.is_amo()) || credits_used < RSP_QUEUE_SIZE;
@@ -961,8 +959,7 @@ public:
       for (uint32_t c = 0; can_pass && c < e.s1.n; ++c) {
         has_read |= is_plain_read(e.s1.ctx[c].req);
       }
-      if (can_pass && (!dma_valid || (load_slot && has_read)
-                    || (store_slot && !has_read && !e.s1.ctx[0].req.is_amo()))) {
+      if (can_pass && (!dma_valid || (load_slot && has_read) || (store_slot && !has_read && !e.s1.ctx[0].req.is_amo()))) {
         s1_ready = this->issue_pass(e, rsp_count);
       } else if (dma_valid && can_pass && this->pass_has_credit(e, rsp_count)) {
         ++perf_stats_.pass_dma_stalls;
