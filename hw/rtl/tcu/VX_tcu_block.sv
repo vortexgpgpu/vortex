@@ -184,22 +184,24 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign job_if.op_valid       = execute_if.valid && is_tj_op;
     assign job_if.op_data        = execute_if.data;
     assign core_execute_if.valid = job_if.job_valid || warp_core_valid;
-    // A step's A and B come from the tile buffers, so only the header, op
-    // fields and C (rs3) switch to the step; rs1/rs2 stay the warp's.
+    // A new tensor step cannot preempt an offer the core has already seen.
 `ifdef VX_CFG_TCU_WMMA_ENABLE
-    wire step = job_if.job_valid;
+    reg hold_warp;
+    wire step = job_if.job_valid && !hold_warp;
+    always @(posedge clk) begin
+        if (reset) begin
+            hold_warp <= 1'b0;
+        end else begin
+            hold_warp <= warp_core_valid && !step && !core_execute_if.ready;
+        end
+    end
+    assign job_if.core_ready = core_execute_if.ready && !hold_warp;
 `else
     wire step = 1'b1;
+    assign job_if.core_ready = core_execute_if.ready;
 `endif
-    assign core_execute_if.data  = {step ? job_if.job_data.header  : execute_if.data.header,
-                                    step ? job_if.job_data.op_type : execute_if.data.op_type,
-                                    step ? job_if.job_data.op_args : execute_if.data.op_args,
-                                    execute_if.data.rs1_data,
-                                    execute_if.data.rs2_data,
-                                    step ? job_if.job_data.rs3_data : execute_if.data.rs3_data};
-    `UNUSED_VAR ({job_if.job_data.rs1_data, job_if.job_data.rs2_data})
-    assign job_if.core_ready     = core_execute_if.ready;
-    wire warp_core_ready = core_execute_if.ready && !job_if.job_valid;
+    assign core_execute_if.data = step ? job_if.job_data : execute_if.data;
+    wire warp_core_ready = core_execute_if.ready && !step;
     `RUNTIME_ASSERT (~(warp_core_valid && (op_type == INST_OP_BITS'(INST_TCU_WGMMA)
                     `ifdef VX_CFG_TCU_SPARSE_ENABLE
                         || op_type == INST_OP_BITS'(INST_TCU_WGMMA_SP)
@@ -216,7 +218,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             : is_tj_op  ? job_if.op_ready
                             : warp_core_ready;
     // the warp's own MMA is presented (not a tensor-op step)
-    wire warp_mma_presented = warp_core_valid && !job_if.job_valid;
+    wire warp_mma_presented = warp_core_valid && !step;
     `UNUSED_VAR (warp_mma_presented)
 
     // Results: the AGU, then the tensor memory, then the core. A tensor-op
@@ -224,13 +226,31 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `ifdef TCU_META_ENABLE
     wire a_valid = agu_result_if.valid;
     wire [$bits(result_if.data)-1:0] a_data = agu_result_if.data;
-    assign agu_result_if.ready = result_if.ready;
+
 `else
     wire a_valid = 1'b0;
     wire [$bits(result_if.data)-1:0] a_data = 'x;
 `endif
     wire t_valid = job_if.rsp_valid;
-    assign job_if.rsp_ready = result_if.ready && !a_valid;
+    // Hold the selected source until the consumer accepts the transfer.
+    localparam [1:0] SRC_CORE = 0, SRC_TMEM = 1, SRC_AGU = 2;
+    reg [1:0] held_src;
+    reg hold_result;
+    wire [1:0] src = hold_result ? held_src
+                   : a_valid ? SRC_AGU : t_valid ? SRC_TMEM : SRC_CORE;
+    always @(posedge clk) begin
+        if (reset) begin
+            hold_result <= 1'b0;
+            held_src <= SRC_CORE;
+        end else begin
+            hold_result <= result_if.valid && !result_if.ready;
+            held_src <= src;
+        end
+    end
+`ifdef TCU_META_ENABLE
+    assign agu_result_if.ready = result_if.ready && src == SRC_AGU;
+`endif
+    assign job_if.rsp_ready = result_if.ready && src == SRC_TMEM;
 
 `ifdef VX_CFG_TCU_WMMA_ENABLE
     // The core's results in issue order: a step's goes to the tensor memory,
@@ -240,14 +260,14 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire core_out_fire = core_result_if.valid && core_result_if.ready;
     VX_fifo_queue #(
         .DATAW  (1),
-        .DEPTH  (32),
+        .DEPTH  (TCU_CORE_ADMIT_DEPTH),
         .LUTRAM (1)
     ) order_q (
         .clk     (clk),
         .reset   (reset),
         .push    (core_in_fire),
         .pop     (core_out_fire),
-        .data_in (job_if.job_valid),
+        .data_in (step),
         .data_out(is_job_head),
         .empty   (order_empty),
         `UNUSED_PIN (alm_empty),
@@ -262,7 +282,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign job_if.jres_data[t] = core_result_if.data.data[t][31:0];
     end
     wire c_valid = core_result_if.valid && !is_job_head;
-    assign core_result_if.ready = is_job_head || (result_if.ready && !a_valid && !t_valid);
+    assign core_result_if.ready = is_job_head || (result_if.ready && src == SRC_CORE);
 `else
     // Every core result is a tensor-op step's, written back to tensor memory.
     assign job_if.jres_valid = core_result_if.valid;
@@ -272,9 +292,10 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire c_valid = 1'b0;
     assign core_result_if.ready = 1'b1;
 `endif
-    assign result_if.valid = a_valid || t_valid || c_valid;
-    assign result_if.data  = a_valid ? a_data
-                           : t_valid ? job_if.rsp_data
+    assign result_if.valid = src == SRC_AGU ? a_valid
+                           : src == SRC_TMEM ? t_valid : c_valid;
+    assign result_if.data  = src == SRC_AGU ? a_data
+                           : src == SRC_TMEM ? job_if.rsp_data
                            : core_result_if.data;
 `endif
 
