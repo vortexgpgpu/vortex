@@ -17,6 +17,48 @@
 // hart-isolation case: LRSC_ISO_MARK + t. The word starts at 0.
 #define LRSC_ISO_MARK 0x5c000000u
 
+// lrsc_word_lmem: per case, the byte offsets in local memory of the word a
+// hart reserves and of a write between its load-reserved and its
+// store-conditional, the write's size in bytes, and who writes how. The
+// reservation set is the local-memory bank word, XLEN bits wide: the write
+// breaks the reservation exactly when it falls in the reserved bank word,
+// whoever makes it.
+#define LRSC_WORD_STORE 0 // another hart stores
+#define LRSC_WORD_AMO   1 // another hart adds atomically (amoadd.w)
+#define LRSC_WORD_OWN   2 // the reserving hart stores
+typedef struct {
+  uint8_t lr_off;
+  uint8_t wr_off;
+  uint8_t wr_size;
+  uint8_t writer;
+} lrsc_word_case_t;
+static const lrsc_word_case_t lrsc_word_cases[] = {
+    {0, 1, 1, LRSC_WORD_STORE},  // a byte of the reserved word
+    {0, 2, 2, LRSC_WORD_STORE},  // a half-word of it
+    {0, 0, 4, LRSC_WORD_STORE},  // the word itself
+    {0, 4, 4, LRSC_WORD_STORE},  // the other half of 8 bytes: the bank word on a 64-bit core
+    {0, 8, 4, LRSC_WORD_STORE},  // the next bank word
+    {4, 7, 1, LRSC_WORD_STORE},  // a byte of a reserved upper half
+    {4, 0, 2, LRSC_WORD_STORE},  // the lower half of 8 bytes: the bank word on a 64-bit core
+    {4, 12, 1, LRSC_WORD_STORE}, // a later bank word
+    {0, 0, 4, LRSC_WORD_AMO},    // the word itself
+    {0, 4, 4, LRSC_WORD_AMO},    // the other half of 8 bytes
+    {4, 8, 4, LRSC_WORD_AMO},    // the next bank word
+    {0, 1, 1, LRSC_WORD_OWN},    // a byte of its own reserved word
+    {0, 8, 4, LRSC_WORD_OWN},    // the next bank word
+};
+#define LRSC_WORD_CASES (sizeof(lrsc_word_cases) / sizeof(lrsc_word_cases[0]))
+static inline bool lrsc_word_breaks(uint32_t c) {
+  const uint32_t word_bytes = VX_CFG_XLEN / 8;
+  return lrsc_word_cases[c].lr_off / word_bytes == lrsc_word_cases[c].wr_off / word_bytes;
+}
+// The words the reserving hart writes before its load-reserved, the bytes a
+// store writes, the amount an atomic adds, and case c's store-conditional value.
+#define LRSC_WORD_INIT  0x3a3a0000u
+#define LRSC_WORD_DATA  0xc6c6c6c6u
+#define LRSC_WORD_ADD   0x01010101u
+#define LRSC_WORD_MARK  0x5d000000u
+
 // Starting value of the compare-and-swap counters: nonzero, so no comparand a
 // swap uses is ever zero.
 #define CAS_COUNTER_BASE    0x5a000000u

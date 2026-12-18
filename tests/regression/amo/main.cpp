@@ -132,6 +132,11 @@ int main(int argc, char *argv[]) {
       std::cout << "Test" << t << "-" << name << " SKIPPED (multi-core)" << std::endl;
       continue;
     }
+    // lrsc_word_lmem needs a second hart in the block to write the word.
+    if (name == std::string("lrsc_word_lmem") && num_warps * num_threads < 2) {
+      std::cout << "Test" << t << "-" << name << " SKIPPED (one hart per core)" << std::endl;
+      continue;
+    }
 
     std::cout << "Test" << t << ": " << name << std::endl;
 

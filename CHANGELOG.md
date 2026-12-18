@@ -245,6 +245,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A write to any byte of a reserved local-memory bank word breaks the reservation in SimX, as in the RTL.** SimX keyed
+  LR/SC reservations by byte address and spared the writer's own, so another hart's `sb` into the word let the `SC` succeed.
+  DMA row writes leave reservations in place in both models (documented). Case: `amo` test `lrsc_word_lmem` (`isa:base`).
 - **An LSU request split between local and global memory is sent once per part.** `VX_lmem_switch` resent the accepted part
   every cycle the other part stalled (duplicate atomics, LSU assertion); both parts now enter their buffers in one cycle, as
   SimX models it. Cases: `amo` test `amoadd_mixed` (`isa:base`), `isa:parity-amo-mixed`.

@@ -1244,6 +1244,68 @@ void kernel_lrsc_hart_isolation_lmem(kernel_arg_t *__UNIFORM__ arg) {
                       (uint32_t *)&shared[warp * 16 + 1]);
 }
 
+// 22) A write into a reserved local-memory bank word breaks the reservation
+//   (18 without Zacas). Thread 0 of each block reserves a word of its core's
+//   local memory; per case, thread 1 of the block (thread 0 itself for its own
+//   writes) stores a byte, a half-word or a word, or adds atomically, in the
+//   first 16 bytes; then thread 0's store-conditional follows. The block's
+//   barriers order the three steps, whichever warps the two threads are in: a
+//   store is read back before the barrier, so it has reached the bank. Thread
+//   0 records, per block, which store-conditionals failed, and in which cases
+//   the word disagrees with the reported outcome.
+void kernel_lrsc_word_lmem(kernel_arg_t *__UNIFORM__ arg) {
+  auto per_hart = (uint32_t *)arg->per_hart_addr;
+  auto lmem = (volatile uint8_t *)__local_mem();
+  const uint32_t t = threadIdx.x;
+  uint32_t fails = 0;
+  uint32_t wrong = 0;
+  for (uint32_t c = 0; c < LRSC_WORD_CASES; ++c) {
+    const auto &k = lrsc_word_cases[c];
+    auto word = (volatile int32_t *)(lmem + k.lr_off);
+    const int32_t mark = (int32_t)(LRSC_WORD_MARK + c);
+    if (t == 0) {
+      for (uint32_t i = 0; i < 4; ++i) {
+        ((volatile uint32_t *)lmem)[i] = LRSC_WORD_INIT + i;
+      }
+      int32_t old;
+      asm volatile("lr.w %0, (%1)" : "=r"(old) : "r"(word) : "memory");
+      (void)old;
+    }
+    vx_fence();
+    __syncthreads(); // the reservation is in place before the write issues
+    if (t == (k.writer == LRSC_WORD_OWN ? 0u : 1u)) {
+      auto wr = lmem + k.wr_off;
+      if (k.writer == LRSC_WORD_AMO) {
+        uint32_t old;
+        asm volatile("amoadd.w %0, %2, (%1)" : "=r"(old) : "r"(wr), "r"(LRSC_WORD_ADD) : "memory");
+        (void)old;
+      } else {
+        if (k.wr_size == 1) {
+          *wr = (uint8_t)LRSC_WORD_DATA;
+        } else if (k.wr_size == 2) {
+          *(volatile uint16_t *)wr = (uint16_t)LRSC_WORD_DATA;
+        } else {
+          *(volatile uint32_t *)wr = LRSC_WORD_DATA;
+        }
+        (void)*wr;
+      }
+    }
+    vx_fence();
+    __syncthreads();
+    if (t == 0) {
+      int32_t sc_fail;
+      asm volatile("sc.w %0, %2, (%1)" : "=r"(sc_fail) : "r"(word), "r"(mark) : "memory");
+      fails |= (sc_fail != 0) << c;
+      wrong |= ((*word == mark) == (sc_fail != 0)) << c;
+    }
+    vx_fence();
+    __syncthreads();
+  }
+  if (t == 0) {
+    per_hart[blockIdx.x] = fails | (wrong << 16);
+  }
+}
+
 #if VX_CFG_XLEN == 32 && VX_CFG_EXT_AMO64_ENABLED
 // Misaligned register-pair atomics (word aligned, not doubleword aligned) trap
 // as a word atomic does, and their high-half uop retires exactly where the
@@ -1352,6 +1414,7 @@ static const PFN_Kernel sc_tests[] = {
 #endif
     kernel_lrsc_hart_isolation,      // 20 (16 without Zacas)  SC without a reservation fails
     kernel_lrsc_hart_isolation_lmem, // 21 (17 without Zacas)  the same on local memory
+    kernel_lrsc_word_lmem,           // 22 (18 without Zacas)  a store into a reserved bank word
 #if AMO64_TESTS
   kernel_amo64_arith,        // 64-bit add/min/max (global)
   kernel_amo64_arith_lmem,   // the same on local memory
