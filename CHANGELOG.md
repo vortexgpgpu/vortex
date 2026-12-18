@@ -236,6 +236,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **RTL builds at XLEN 64 with C on and D off.** Verilator stopped on the unused compressed FP load/store opcodes in
+  `VX_decompressor`; they are marked unused in that configuration.
 - **WGMMA blocks on different K-major B tiles no longer share a B buffer row.** With several TCU blocks, blocks of consecutive
   WGMMAs at the same `(k, n)` were served the other tile's row (SimX aborted on a buffer miss). Case:
   `tensor_wg:sgemm_tcu_wg-kmajor-ntiles`. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §3.5.

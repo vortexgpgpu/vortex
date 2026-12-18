@@ -183,6 +183,11 @@ module VX_decompressor import VX_gpu_pkg::*; #(
     `ifdef VX_CFG_XLEN_64
         localparam logic [6:0] OPC_I_W  = 7'b0011011;
         localparam logic [6:0] OPC_R_W  = 7'b0111011;
+    `ifndef VX_CFG_FLEN_64
+        // RV64 without D has no compressed FP load or store
+        `UNUSED_PARAM (OPC_FL)
+        `UNUSED_PARAM (OPC_FS)
+    `endif
     `endif
         logic [2:0]  func3;
         logic [4:0]  rd, rs1, rs2;
