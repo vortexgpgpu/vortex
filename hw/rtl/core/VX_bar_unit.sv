@@ -436,9 +436,9 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
 
     end
 
-`ifdef VX_CFG_TCU_WGMMA_ENABLE
-    // Arrivals and transaction completions come from other units, unordered
-    // with the warps that open the next generation.
+    // Arrivals and transaction completions may come from other units (DXA,
+    // WG_COMMIT, arrive.expect_tx), unordered with the warps that open the next
+    // generation. A build without them never sets is_event, nor arrived_r.
     `RUNTIME_ASSERT (~(req_valid && req_data.is_event && ~req_data.phase && (events_r == 0)),
         ("%t: *** %s completion of a transaction the barrier does not expect: bar=0x%0h", $time, INSTANCE_ID, store_waddr))
     `RUNTIME_ASSERT (~(req_valid && req_data.is_event && req_data.phase
@@ -446,21 +446,9 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
         ("%t: *** %s barrier event count overflow: bar=0x%0h", $time, INSTANCE_ID, store_waddr))
     `RUNTIME_ASSERT (~(req_valid && req_data.is_arrive && ~req_data.is_global && arrived_r),
         ("%t: *** %s arrival on a barrier whose last generation still waits for transactions: bar=0x%0h", $time, INSTANCE_ID, store_waddr))
-`endif
-
-`ifdef VX_BAR_ARRIVE_TX_ENABLE
     // transaction completions release local barriers only
     `RUNTIME_ASSERT(~(req_valid && req_data.is_global && req_data.is_event && req_data.is_arrive),
         ("%t: *** %s arrive.expect_tx on a global barrier: id=%0d", $time, INSTANCE_ID, req_data.id))
-`ifndef VX_CFG_TCU_WGMMA_ENABLE
-    // a ring producer may arrive.expect_tx on a stage whose copies are still in flight
-    `RUNTIME_ASSERT (~(req_valid && req_data.is_event && req_data.phase
-                    && ((32'(events_r) + 32'(req_data.size_m1) + 1) > `VX_CFG_MAX_BAR_EVENTS)),
-        ("%t: *** %s barrier event count overflow: bar=0x%0h", $time, INSTANCE_ID, store_waddr))
-    `RUNTIME_ASSERT (~(req_valid && req_data.is_arrive && ~req_data.is_global && arrived_r),
-        ("%t: *** %s arrival on a barrier whose last generation still waits for transactions: bar=0x%0h", $time, INSTANCE_ID, store_waddr))
-`endif
-`endif
 
 `ifdef DBG_TRACE_PIPELINE
     always @(posedge clk) begin
