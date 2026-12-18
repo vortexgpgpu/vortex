@@ -90,6 +90,9 @@ module VX_tcu_tfr_lane_mask import VX_tcu_pkg::*; #(
         `ifdef VX_CFG_TCU_MX_ENABLE
             TCU_MXFP8_ID,
             TCU_MXBF8_ID:lane_mask = mask_8;
+        `endif
+        `endif
+        `ifdef VX_CFG_TCU_MX_ENABLE
         `ifdef VX_CFG_TCU_FP4_ENABLE
         `ifdef VX_CFG_TCU_MXFP4_ENABLE
             TCU_MXFP4_ID:lane_mask = mask_4;
@@ -99,7 +102,6 @@ module VX_tcu_tfr_lane_mask import VX_tcu_pkg::*; #(
         `endif
         `ifdef VX_CFG_TCU_LNSF4_ENABLE
             TCU_LNSF4_ID:lane_mask = mask_4s;
-        `endif
         `endif
         `endif
         `endif
