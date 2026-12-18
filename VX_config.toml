@@ -291,11 +291,17 @@ VX_CFG_PLATFORM_MEMORY_DATA_RATE = "expr: 2 * $VX_CFG_PLATFORM_CLOCK_RATE"
 VX_CFG_PLATFORM_MEMORY_LATENCY = 0
 # Requests each simulated DRAM channel holds in flight; 0 means unbounded. Simulation only.
 VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE = 0
-# Bank groups per simulated HBM pseudo-channel at fixed channel capacity.
+# Bank groups per simulated HBM pseudo-channel, a power of two at fixed channel capacity.
+# Ramulator and the bank model use a fixed four groups for GDDR6.
 VX_CFG_PLATFORM_MEMORY_BANK_GROUPS = 4
-# Bursts per read queue and per write queue in each Ramulator channel scheduler.
+# Bursts per read queue and per write queue in each simulated DRAM channel
+# scheduler, for both Ramulator and the bank model. The bank model requires
+# room for all bursts of one request in each queue.
 VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW = 32
-# Bytes per interleaving unit in the simulated DRAM channel map.
+# Bytes per channel interleave unit for Ramulator and the bank model. At most
+# one block selects plain striping and 128-byte bank visits. Larger units set
+# the visit size and require a power of two fitting one row. With L2_SLICE_BIND,
+# L2_SLICE_GRANULE selects the channel and this knob still sets the visit size.
 VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE = "expr: $VX_CFG_PLATFORM_MEMORY_DATA_SIZE"
 # Little's law: the bytes the chip keeps in flight to sustain its peak memory
 # bandwidth (MB/s over MHz is bytes per clock) across the memory latency. The
@@ -694,10 +700,9 @@ VX_CFG_L2_MSHR_SIZE = "expr: clamp(pow(2, clog2(($mem_bytes_in_flight + $l2_infl
 l2_inflight_bytes = "expr: $VX_CFG_NUM_CLUSTERS * $VX_CFG_L2_NUM_BANKS * $VX_CFG_L2_SECTOR_SIZE"
 # L2 cache: bank pipeline depth in cycles; 4 at 1 MB, plus one per doubling of size above that.
 VX_CFG_L2_LATENCY = "expr: 4 + max(0, clog2($VX_CFG_L2_SIZE) - clog2(1048576))"
-# The link between the sockets and the L2, in cycles each way: a request
-# reaches the L2, and its response the socket, this many cycles later, at full
-# throughput, so an L2 hit's round trip grows by twice it. It stands for a
-# large GPU's SM-to-L2 network, which L2_LATENCY (the bank pipeline) is not.
+# Cycles each way on private socket-to-L2 links when NOC_GROUP_SIZE is zero.
+# With or without grouping, twice this latency enters the bandwidth-delay
+# product used to size DCACHE_MSHR_SIZE and LSU_PENDING_LIMIT.
 VX_CFG_L2_LINK_LATENCY = 0
 # SM groups (a GPC of a large GPU) between the sockets and the L2. 0 keeps
 # every socket port's private link to the L2. With NOC_GROUP_SIZE sockets per
@@ -705,7 +710,8 @@ VX_CFG_L2_LINK_LATENCY = 0
 # switch, and the switch reaches the L2 over NOC_UPLINK_PORTS lanes (a power
 # of two), each a line per cycle each way. A request takes the lane its line
 # address selects. The switch adds a cycle each way, plus one per registered
-# slice level for more than 12 inputs. L2_LINK_LATENCY does not apply here.
+# slice level for more than 12 inputs. Grouping bypasses the private link
+# stages but retains L2_LINK_LATENCY for D-cache and LSU sizing.
 VX_CFG_NOC_GROUP_SIZE = 0
 # Bidirectional lanes from each socket group to L2, a power of two.
 VX_CFG_NOC_UPLINK_PORTS = "expr: pow(2, clog2(max(1, $VX_CFG_NOC_GROUP_SIZE * $VX_CFG_L1_MEM_PORTS)))"
@@ -880,7 +886,7 @@ VX_CFG_TCU_ALIGN_BITS_MAX = "expr: max(24, max($VX_CFG_TCU_ALIGN_BITS_TF32, max(
 # Tensor memory: a per-core accumulator of (TCU blocks x WGMMA M) lanes by
 # TMEM_COLS 32-bit columns, written by the TCU's single-thread MMA engine.
 VX_CFG_TCU_TMEM_ENABLE = false
-# Number of 32-bit columns per lane in tensor memory.
+# Number of 32-bit columns per lane in each core when TCU_TMEM_ENABLE is on.
 VX_CFG_TCU_TMEM_COLS = 128
 # Dense K-major B blocks requested ahead of the current tensor step.
 VX_CFG_TCU_TMEM_B_AHEAD = 0

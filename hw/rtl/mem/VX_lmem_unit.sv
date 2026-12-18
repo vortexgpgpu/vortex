@@ -17,13 +17,15 @@
 // serves each in bank-conflict-free passes (VX_lmem_engine): same-word reads
 // are broadcast to every lane reading the word, conflicting lanes replay, and
 // requests retire in order, so every lane's accesses reach the banks in program
-// order. The banks are single-ported, and by default one engine serves every block.
+// order. By default the banks are single-ported and one engine serves every block.
 //
 // Agents other than the LSU (the DXA writing, the TCU reading) take whole bank
-// rows through two DMA ports, one for row writes and one for row reads. A DMA
-// request seen in one cycle gets the banks the next: no pass is issued in a
-// cycle a DMA request is seen, and it is accepted in the cycle that follows.
-// With both ports, row writes and row reads alternate.
+// rows through two DMA ports, one for row writes and one for row reads. By
+// default a DMA request blocks new passes and competes for the next cycle,
+// with round-robin arbitration between reads and writes. TCU_PORT and
+// DMA_OVERLAP select dual-port banks. The former allows a TCU read alongside
+// a nonconflicting store, the latter an LSU read alongside a DXA write to
+// different rows in the banks it reads.
 // An atomic owns its bank for three cycles (read, capture, write back), so no
 // pass or DMA access is issued in the two cycles after an atomic pass.
 //

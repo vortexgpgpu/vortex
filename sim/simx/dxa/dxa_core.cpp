@@ -312,9 +312,9 @@ public:
 
     // 1) smem_wr drain, then 2) hand it one line per worker, then 3) issue
     // the next GMEM read. A line leaving pend for the fill buffer frees pend
-    // for a capture in the same cycle. gmem_arb_ already routes responses
-    // back to RspOut[worker_id] (its input index) and restores the user's tag
-    // (the per-worker slot id).
+    // for a capture in the same cycle. The single-port arbiter returns each
+    // worker its slot tag directly. With multiple ports the port and low tag
+    // bits identify the worker, and the remaining tag identifies its slot.
     std::array<bool, kDxaMemPorts> served{};
     const auto first = rr_write_;
     lead_core_ = UINT32_MAX;

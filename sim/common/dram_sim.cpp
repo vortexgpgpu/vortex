@@ -204,7 +204,7 @@ private:
   static constexpr uint64_t channel_size_ = dram_timing::kChannelSize;
 
   Config config_;
-  uint32_t row_visit_bits_;  // bursts per row visit (minimalist open page, 128 B)
+  uint32_t row_visit_bits_;  // log2 of the bursts per row visit
   uint32_t bank_bits_;       // pseudo-channel, bank group and bank
   uint32_t column_bits_;     // bursts per row
   std::vector<channel_t> channels_;
@@ -312,11 +312,8 @@ private:
     return config;
   }
 
-  // Ramulator address of a transaction. A row visit is four bursts, then the
-  // next pseudo-channel, bank group and bank (minimalist open page), and the
-  // bank is XORed with the row folded to the bank's width (permutation-based
-  // interleaving), so streams a power of two apart open rows in different
-  // banks.
+  // The low bits keep visit_bytes() / 32 bursts together before advancing
+  // the bank. Folding the row into the bank spreads power-of-two strides.
   uint64_t dram_addr(uint64_t addr) const {
     uint64_t tx = (addr & (channel_size_ - 1)) / tx_size_;
     uint64_t visit = tx & ((1u << row_visit_bits_) - 1);
