@@ -25,7 +25,8 @@ namespace tensor {
 //   ctx_c: NR=NRC (accumulator/C/D config)
 //   ctx_a: NR=NRA=4 (A register load config for RS mode)
 //
-// Provides: geometry constants, fragment types, fill, load, store, wgmma_sync.
+// Provides: geometry constants, fragment types, fill, load, store, mma_async
+// and its completion (commit, groups).
 // =============================================================================
 
 template <uint32_t NT,
@@ -67,9 +68,9 @@ private:
   static constexpr int cd_nregs_code = (NRC_ == 8) ? 0 : (NRC_ == 16) ? 1
                                                                       : 2;
 
-  template <bool a_is_smem, bool is_async>
+  template <bool a_is_smem>
   static constexpr int wgmma_flags() {
-    return (is_sparse ? 1 : 0) | (cd_nregs_code << 1) | ((a_is_smem ? 1 : 0) << 3) | ((is_async ? 1 : 0) << 4);
+    return (is_sparse ? 1 : 0) | (cd_nregs_code << 1) | ((a_is_smem ? 1 : 0) << 3) | (1 << 4);
   }
 
   // The TCU requires one LMEM bank per thread.
@@ -362,18 +363,6 @@ public:
     });
   }
 
-  // ---- WGMMA intrinsics ----
-  // SS: wgmma_sync(fragD, desc_a, desc_b, fragC) — any NRC
-  // RS: wgmma_sync(fragD, fragA,  desc_b, fragC) — NRC <= 16
-
-  template <typename OpA, typename OpB, typename FragD, typename FragC>
-  static __attribute__((always_inline)) void wgmma_sync(FragD &frag_d,
-                                                        const OpA &op_a,
-                                                        const OpB &op_b,
-                                                        const FragC &frag_c) {
-    wgmma_issue<false>(frag_d, op_a, op_b, frag_c);
-  }
-
   // D = A x B + C, issued asynchronously: the warp continues once the last
   // micro-op has issued, and the issue slot's other warps run between them.
   // A is a fragment_a (RS, NRC <= 16) or a smem_matrix_desc (SS); B is a
@@ -385,7 +374,7 @@ public:
                                                        const OpA &op_a,
                                                        const OpB &op_b,
                                                        const FragC &frag_c) {
-    wgmma_issue<true>(frag_d, op_a, op_b, frag_c);
+    wgmma_issue(frag_d, op_a, op_b, frag_c);
   }
 
   // WG_COMMIT: arrive on a.bar_id, without blocking the warp, once its
@@ -400,7 +389,7 @@ public:
   using groups = commit_groups<wgmma_context, Depth>;
 
 private:
-  template <bool is_async, typename OpA, typename OpB, typename FragD, typename FragC>
+  template <typename OpA, typename OpB, typename FragD, typename FragC>
   static __attribute__((always_inline)) void wgmma_issue(FragD &frag_d,
                                                          const OpA &op_a,
                                                          const OpB &op_b,
@@ -410,7 +399,7 @@ private:
     static_assert(FragC::Use == frag_use_t::accumulator, "C must be accumulator");
     static_assert(FragD::Use == frag_use_t::accumulator, "D must be accumulator");
     static_assert(NRC_ == 8 || NRC_ == 16 || NRC_ == 32,
-                  "wgmma_sync supports NRC = 8, 16, or 32");
+                  "mma_async supports NRC = 8, 16, or 32");
 
     constexpr bool a_is_smem = is_smem_desc<OpA>::value;
     constexpr bool b_is_smem = is_smem_desc<OpB>::value;
@@ -426,7 +415,7 @@ private:
     }
     assert(smem_desc_valid(op_b, true) && "WGMMA B descriptor breaks the TCU alignment rule (vx_make_smem_desc)");
 
-    constexpr int flags = wgmma_flags<a_is_smem, is_async>();
+    constexpr int flags = wgmma_flags<a_is_smem>();
 
     // --- SS path: both from smem ---
     if constexpr (a_is_smem && b_is_smem) {

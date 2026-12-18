@@ -58,6 +58,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   vortex::barrier       local_B(1);
   vortex::group_barrier group_B(2, mc_group_size);
   const bool is_loader_warp = (get_sub_group_id() == 0);
+  // One WGMMA group per K tile, on barrier 3.
+  ctx::groups<1> groups(3, num_warps, num_warps);
 
 #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
   size_t a_lane_off = ctx::lane_offset<ctx::fragment_a>(ctx::tileK);
@@ -93,11 +95,13 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
     ctx::fragment_a fragA;
     ctx::load_matrix_sync(fragA, A_warp, ctx::tileK, a_lane_off);
-    ctx::wgmma_sync(fragC, fragA, desc_b, fragC);
+    ctx::mma_async(fragC, fragA, desc_b, fragC);
   #else
     auto desc_a = vt::vx_make_smem_desc(A_warp, ctx::tileK * sizeof(ctx::input_t));
-    ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
+    ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
+    groups.commit_group();
+    groups.wait_group<0>();
 
     // Sync before next iteration's DXA can overwrite SMEM.
     local_A.arrive_and_wait();

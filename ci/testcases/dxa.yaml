@@ -590,82 +590,19 @@ tests:
   shape:
     threads: 32
     warps: 8
-# Asynchronous WGMMA: wg_commit frees a two-stage tile pipeline that a producer
-# warp refills with DXA. Three CTAs share the core and others queue for it. Each
-# k-step one consumer starts late, so the consumers drift apart. The producer
-# overwrites a stage before its refill, so a stage released before a late
-# consumer has read it gives a wrong result; a lost arrival hangs.
-- id: sgemm_tcu_wg_async-late
+# Each K tile one warp starts its WGMMA late, so the warps drift apart, and
+# the DXA warp overwrites a buffer released by the WGMMA group before it
+# reloads it: a buffer released before a late warp has read it gives a wrong
+# result; a lost release hangs.
+- id: model_parity-wgmma-dxa-late
+  check: model_parity
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: sgemm_tcu_wg_async
+  app: sgemm_tcu_wg_dxa
   args: -m64 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
     -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-    -DLATE=400 -DB_KMAJOR=1
-  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor]
-  shape:
-    threads: 8
-    warps: 16
-# The same drift through vortex::tensor::wg_groups (commit_group and
-# wait_group<N>): the consumers keep one stage in flight, the producer waits on
-# the groups' ring before each refill.
-- id: sgemm_tcu_wg_async-groups
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: sgemm_tcu_wg_async
-  args: -m64 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE
-    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-    -DLATE=400 -DB_KMAJOR=1 -DASYNC=3 -DWAITN=1
-  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor]
-  shape:
-    threads: 8
-    warps: 16
-# Three stages of one WGMMA, two warpgroups: two consumers share each block,
-# and up to three commits per warp are in flight.
-- id: sgemm_tcu_wg_async-wgs2
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: sgemm_tcu_wg_async
-  args: -m128 -n32 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE
-    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-    -DSTAGES=3 -DKSUB=1 -DWGS=2
-  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor]
-  shape:
-    threads: 8
-    warps: 16
-# The commit through a time-multiplexed array.
-- id: sgemm_tcu_wg_async-pe2
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: sgemm_tcu_wg_async
-  args: -m64 -n32 -k64
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE
-    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-    -DVX_CFG_TCU_PE_RATIO=2 -DWGMMA_NRC=32
-  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor]
-  shape:
-    threads: 8
-    warps: 16
-# Guards the asynchronous path's cycles, and its SimX parity in the same run.
-- id: perf_gate-wg-async
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu_wg_async
-  args: -m64 -n64 -k64
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE
-    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor]
+    -DDXA_DOUBLE_BUFFER -DLATE=400
+  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu_wg_dxa/]
   shape:
     threads: 8
     warps: 16

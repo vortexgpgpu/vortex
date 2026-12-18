@@ -59,6 +59,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   size_t a_lane_off = ctx::lane_offset<ctx::fragment_a>(ctx::tileK / 2);
 #endif
 
+  // One WGMMA group per K tile, on barrier 1 (__syncthreads uses 0).
+  ctx::groups<1> groups(1, num_warps, num_warps);
+
 #if KUNROLL > 1
 #pragma unroll KUNROLL
 #endif
@@ -102,14 +105,17 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
     // RS: A from registers, B from smem (NRC <= 16 only).
     ctx::load_matrix_sync(fragA, A_warp, ctx::tileK / 2, a_lane_off);
-    ctx::wgmma_sync(fragC, fragA, desc_b, fragC);
+    ctx::mma_async(fragC, fragA, desc_b, fragC);
   #else
     // SS: both A and B from smem descriptors
     auto desc_a = vt::vx_make_smem_desc(
         A_warp, (ctx::tileK / 2) * sizeof(ctx::input_t));
-    ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
+    ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
 
+    // The next K tile overwrites this tile's operands.
+    groups.commit_group();
+    groups.wait_group<0>();
     __syncthreads();
   }
 
