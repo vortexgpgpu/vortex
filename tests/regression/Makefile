@@ -10,15 +10,15 @@ TESTS := \
     fence_mp ldst_order                                               \
     vecadd vecadd_v1 sgemm sgemmx sgemm_v1 conv3 relu sgemv           \
     sgemm2 sgemm2_v1 madmax mixfu intfp_mix stencil3d raycast bfs jacobi \
-    pathfinder softmax uniform_ld lmem_wr_merge lmem_access ldst_wide ldst_matrix tfu zfhmin fp_flags \
+    pathfinder softmax uniform_ld lane_words lmem_wr_merge lmem_rw_order lmem_access ldst_wide ldst_matrix tfu zfhmin fp_flags \
     flash_attn flash_attn_tcu_wg                                      \
     sgemm_tcu sgemm_tcu_mx sgemm_tcu_sp_mx sgemm_tcu_wg sgemm_tcu_wg_mx sgemm_tcu_sp sgemm_tcu_wg_sp  \
     sgemm2_dxa sgemm2_tcu sgemmx_tcu sgemm_tcu_wg_dxa sgemmx_tcu_wg sgemm_tcu_wg_sp_dxa \
     sgemm2_dxa_mcast sgemm2_dxa_ring sgemm_tcu_wg_dxa_mcast           \
-    dxa_copy dxa_copy_mcast dxa_kmajor_check dxa_rowmix dxa_lane dxa_overlap     \
-    async_barrier async_gbarrier gbar_phase gbar_retire bar_slot_phase bar_vis packld wgather wsync vote shfl fmaf quad_lod \
-    occupancy multikernel indirect reopen module_reload module_reloc single_cta \
-    flush_coherence lazy_fetch sector_merge raw_order cache_ways chase \
+    dxa_copy dxa_copy_mcast dxa_kmajor_check dxa_rowmix dxa_corun dxa_lane dxa_overlap     \
+    async_barrier async_gbarrier gbar_phase gbar_retire bar_slot_phase bar_vis bar_vis_scope packld wgather wsync vote shfl fmaf quad_lod \
+    occupancy multikernel indirect reopen module_reload module_reloc icache_flush single_cta \
+    flush_coherence lazy_fetch sector_merge raw_order war_order cache_ways chase warp_rate smem_rate fetch_squash \
     display                                                           \
     vm_test vm_fault vm_stress vm_sparse trap_illegal cp_host_alias wb_drain
 
