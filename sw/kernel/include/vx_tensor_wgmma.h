@@ -26,7 +26,7 @@ namespace tensor {
 //   ctx_a: NR=NRA=4 (A register load config for RS mode)
 //
 // Provides: geometry constants, fragment types, fill, load, store, mma_async
-// and its completion (commit, groups).
+// and its completion (commit, commit_groups).
 // =============================================================================
 
 template <uint32_t NT,
@@ -368,7 +368,7 @@ public:
   // A is a fragment_a (RS, NRC <= 16) or a smem_matrix_desc (SS); B is a
   // smem_matrix_desc. D stays an ordinary scoreboarded register group: a read
   // of it waits for its result. Shared-memory operands must not be written
-  // before a commit covering the MMA has completed (groups, commit).
+  // before a commit covering the MMA has completed (commit_groups, commit).
   template <typename OpA, typename OpB, typename FragD, typename FragC>
   static __attribute__((always_inline)) void mma_async(FragD &frag_d,
                                                        const OpA &op_a,
@@ -384,9 +384,9 @@ public:
                      : "memory");
   }
 
-  // commit_group / wait_group<N> over Depth local barriers (commit_groups).
+  // commit_group / wait_group<N> over Depth local barriers.
   template <uint32_t Depth>
-  using groups = commit_groups<wgmma_context, Depth>;
+  using commit_groups = vortex::tensor::commit_groups<wgmma_context, Depth>;
 
 private:
   template <typename OpA, typename OpB, typename FragD, typename FragC>

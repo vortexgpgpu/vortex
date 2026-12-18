@@ -149,7 +149,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Changed
 
 - **WGMMA is asynchronous only (`vx_tensor.h`).** `wgmma_context::wgmma_sync`/`wgmma_async` become `mma_async`; completion is
-  `ctx::groups<D>` (`commit_group`, `wait_group<N>`) or `ctx::commit`; `wg_*` helpers lose the prefix. *Why:* the Hopper model,
+  `ctx::commit_groups<D>` (`commit_group`, `wait_group<N>`) or `ctx::commit`; `wg_*` helpers lose the prefix. *Why:* the Hopper model,
   one WGMMA path. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §2.6.
 - **`VX_fpu_fpnew` no longer patches cvfpu:** F2F infinity/tininess, div/sqrt NaN-boxing, 0/0 DZ and FP32-only int64
   conversions come from cvfpu as is. *Why:* FPnew is optional (STD is the default); its bugs belong upstream. See

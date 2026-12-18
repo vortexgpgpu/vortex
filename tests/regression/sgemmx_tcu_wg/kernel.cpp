@@ -33,7 +33,7 @@ constexpr uint32_t kBarOrder = kBarRing + 2 * STAGES;
 static_assert(kBarOrder + 2 <= VX_CFG_NUM_BARRIERS, "STAGES exceeds the barrier count");
 static_assert((STAGES & (STAGES - 1)) == 0, "STAGES is a power of two");
 
-using ring_t = ctx::groups<STAGES>;
+using ring_t = ctx::commit_groups<STAGES>;
 
 __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const uint32_t N = arg->N;

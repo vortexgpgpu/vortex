@@ -158,7 +158,7 @@ in debug kernel builds.
 | `wmma_context`, `wgmma_context` | tile geometry and instruction emitters for a format pair |
 | `vx_make_smem_desc(ptr, leading_bytes)` | build a descriptor (§2.4); zero stride = block-major |
 | `wmma_context::mma_sync` | WMMA: the result is in D when D is read |
-| `wgmma_context::mma_async`, `groups<Depth>`, `commit`; `make_arrival`, `barrier_wait`, `barrier_init` | asynchronous WGMMA and its completion (§2.6) |
+| `wgmma_context::mma_async`, `commit_groups<Depth>`, `commit`; `make_arrival`, `barrier_wait`, `barrier_init` | asynchronous WGMMA and its completion (§2.6) |
 | `load_sp_metadata`, `load_mx_metadata` | emit the `TCU_LD`s for a fragment |
 | `a_blockmajor_idx`, `b_blockmajor_idx`, `a_sp_blockmajor_idx` | position of element `(r, c)` in a block-major slab |
 
@@ -177,7 +177,7 @@ barriers, with these members and helpers of
 
 | API | effect |
 |---|---|
-| `ctx::groups<Depth> g(first_bar, members, num_warps)` | PTX `wgmma.commit_group` / `wait_group<N>` on a ring of `Depth` local barriers from `first_bar`: `g.commit_group()` commits the warp's WGMMAs since its last one, `g.wait_group<N>()` waits until at most `N` of its groups have not read their operands, and `g.wait(i)` lets a warp that does not commit, such as a producer, wait for group `i`. Every one of the `num_warps` warps constructs it once. |
+| `ctx::commit_groups<Depth> g(first_bar, members, num_warps)` | PTX `wgmma.commit_group` / `wait_group<N>` on a ring of `Depth` local barriers from `first_bar`: `g.commit_group()` commits the warp's WGMMAs since its last one, `g.wait_group<N>()` waits until at most `N` of its groups have not read their operands, and `g.wait(i)` lets a warp that does not commit, such as a producer, wait for group `i`. Every one of the `num_warps` warps constructs it once. |
 | `barrier_init(bar, n)` | completes one generation and returns the phase `p` the next one opens in, as a barrier keeps its phase between CTAs; every warp calls it once |
 | `make_arrival(bar, n, phase)` | a commit's operands: one of `n` arrivals on `bar`, open in `phase` |
 | `ctx::commit(arrival)` | arrives, without blocking, when the warp's earlier WGMMAs have read their operands |
@@ -189,7 +189,7 @@ commits one group per K stage and waits only before that stage's shared
 memory is refilled:
 
 ```cpp
-ctx::groups<STAGES> g(kEmpty, consumers, num_warps);
+ctx::commit_groups<STAGES> g(kEmpty, consumers, num_warps);
 ...
 barrier_wait(full[s], phase);         // stage s has landed
 ctx::mma_async(C, a0, b0, C);
@@ -718,7 +718,7 @@ derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh)).
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA, register and memory A, with and without FEDP2K |
-| `dxa` (`model_parity-wgmma-dxa-late`) | asynchronous WGMMA: a late warp per K tile, a released buffer overwritten before its reload, `groups` |
+| `dxa` (`model_parity-wgmma-dxa-late`) | asynchronous WGMMA: a late warp per K tile, a released buffer overwritten before its reload, `commit_groups` |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
 | `hw-tcu`, `hw-tcu-dsp` (`unittest.yaml`) | FEDP datapath per format, native TFR and DSP mapping, vs a windowed reference |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` |

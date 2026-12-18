@@ -153,7 +153,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
 
   // One WGMMA group per K tile, on barrier 2 (the staging barriers use 0 and 1).
-  ctx::groups<1> groups(2, num_bar_warps, num_bar_warps);
+  ctx::commit_groups<1> cg(2, num_bar_warps, num_bar_warps);
 
 #if LATE
   uint32_t late_step = 0;
@@ -181,7 +181,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     auto desc_a = vt::vx_make_smem_desc(A_warp, ctx::tileK * sizeof(ctx::input_t));
     ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
-    groups.commit_group();
+    cg.commit_group();
   };
 
   uint32_t num_k_tiles = K / ctx::tileK;
@@ -210,7 +210,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     }
     vx_barrier(bar_cur, num_bar_warps);   // tile i staged
     compute_tile(A_cur, B_cur);
-    groups.wait_group<0>();               // tile i's operands read
+    cg.wait_group<0>(); // tile i's operands read
     if (i + 2 < num_k_tiles) {
       vx_barrier(bar_cur, num_bar_warps); // readers done: buffer may restage
     }
@@ -232,7 +232,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     }
     vx_barrier(bar_cur, num_bar_warps);   // tile i staged
     compute_tile(A_cur, B_cur);
-    groups.wait_group<0>();               // tile i's operands read
+    cg.wait_group<0>(); // tile i's operands read
     if (i + 1 < num_k_tiles) {
       vx_barrier(bar_cur, num_bar_warps); // release buf0 for tile i+1
     }

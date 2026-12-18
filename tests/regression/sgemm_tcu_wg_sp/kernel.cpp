@@ -60,7 +60,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
 
   // One WGMMA group per K tile, on barrier 1 (__syncthreads uses 0).
-  ctx::groups<1> groups(1, num_warps, num_warps);
+  ctx::commit_groups<1> cg(1, num_warps, num_warps);
 
 #if KUNROLL > 1
 #pragma unroll KUNROLL
@@ -114,8 +114,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   #endif
 
     // The next K tile overwrites this tile's operands.
-    groups.commit_group();
-    groups.wait_group<0>();
+    cg.commit_group();
+    cg.wait_group<0>();
     __syncthreads();
   }
 

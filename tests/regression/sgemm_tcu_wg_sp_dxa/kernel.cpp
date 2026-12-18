@@ -49,7 +49,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // Transaction barrier for DXA completion + CTA synchronization.
   vortex::barrier bar(0);
   // One WGMMA group per K tile, on barrier 1.
-  ctx::groups<1> groups(1, num_warps, num_warps);
+  ctx::commit_groups<1> cg(1, num_warps, num_warps);
 
   // Only the first warp in the CTA issues DXA commands.
   const bool is_dxa_warp = (get_sub_group_id() == 0);
@@ -104,8 +104,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     auto desc_a = vt::vx_make_smem_desc(A_warp, (ctx::tileK / 2) * sizeof(ctx::input_t));
     ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
-    groups.commit_group();
-    groups.wait_group<0>();
+    cg.commit_group();
+    cg.wait_group<0>();
 
     // Sync after WGMMA before next DXA overwrites smem.
     bar.arrive_and_wait();
