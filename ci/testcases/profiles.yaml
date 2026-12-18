@@ -50,6 +50,8 @@ tests:
 - {id: gtx980, env: {PROFILE: gtx980}}
 - {id: h100, env: {PROFILE: h100}}
 - {id: h200, env: {PROFILE: h200}}
+- {id: h200g2, env: {PROFILE: h200g2}}
+- {id: h200s, env: {PROFILE: h200s}}
 - {id: keplertitan, env: {PROFILE: keplertitan}}
 - {id: mi300a, env: {PROFILE: mi300a}}
 - {id: mi300x, env: {PROFILE: mi300x}}
