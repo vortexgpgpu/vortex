@@ -552,9 +552,10 @@ by unit, with source lines, and a failing build names it.
 
 #### Full-GPU builds
 
-The `gpu` group runs Beacon on the whole processor (`vortex` DUT) with every
-feature on: the 32-bit machine with every extension, tensor format and
-graphics unit, and the `rtx5080` and `h100` profiles at XLEN 64. It catches
+The `gpu` group runs Beacon on the whole GPU at its shipping top (`top` DUT,
+VX_afu_wrap: Vortex with the command processor and, when on, the display
+engine): the every-feature machines of the `fullgpu64` and `fullgpu32`
+profiles, and the `rtx5080` profile, the reference part. It catches
 what the per-unit DUTs cannot: the cluster, socket and L2 crossbars at full
 width, the kernel launch path into every core, and every extension at once.
 Vivado needs 48 hours and more on these designs; Beacon needs about 30 minutes.
