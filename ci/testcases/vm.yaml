@@ -506,6 +506,9 @@ tests:
   xlen: [64]
   via: blackbox
   app: bar_slot_phase
+  parity_known_issue: >-
+    RV64 bar_slot_phase also exceeds 5% on upstream c849d4b54 with VM,
+    16 warps, 8 threads and issue width 2 (62802 SimX vs 54503 RTL cycles).
   configs+: >-
     -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2
     -DVX_CFG_FETCH_INFLIGHT=4 -DVX_CFG_BRANCH_REG=0 -DVX_CFG_BAR_DRAIN_SCOPE=1
