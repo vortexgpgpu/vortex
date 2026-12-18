@@ -22,8 +22,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   bank word. `VX_CFG_LMEM_WR_ROW` lets LSU blocks write disjoint banks in parallel. `VX_CFG_LMEM_RD_ROW` extends that
   mode to plain loads. `VX_CFG_LMEM_TCU_RDPORT` allows tensor reads alongside independent DMA writes. All default to 0.
 - **Barrier drain.** `VX_CFG_BAR_DRAIN_SCOPE` (off) lets a blocking barrier leave unrelated load responses in flight.
-- **[Launch placement](docs/designs/cta_dispatch_architecture.md).** Eight words starting at `VX_DCR_KMU_CORE_DISABLE0`
-  mask compute cores per launch. The scheduler weights each destination by its enabled
+- **[Launch placement](docs/designs/cta_dispatch_architecture.md).** `VX_CFG_KMU_CORE_MASK_ENABLE` (on for H200, off by default)
+  enables eight words from `VX_DCR_KMU_CORE_DISABLE0` to mask compute cores. The scheduler weights destinations by enabled
   core count. A zero mask retains the usual assignment.
 - **Fetch and issue.** `VX_CFG_FETCH_INFLIGHT` (1) lets a lone runnable warp fetch ahead with fixed-width instructions
   and single-instruction fetch groups. Each pick reserves an instruction-buffer slot until issue or squash.

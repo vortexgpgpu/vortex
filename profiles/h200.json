@@ -2,6 +2,9 @@
   "name": "h200",
   "extends": "h100",
   "description": "NVIDIA H200 SXM5 (GH100, Hopper, sm_90) at its 1980 MHz boost clock: one Vortex core per SM; the chip is the H100's (h100) with HBM3e.",
+  "chip": {
+    "VX_CFG_KMU_CORE_MASK_ENABLE": true
+  },
   "platform": {
     "VX_CFG_PLATFORM_MEMORY_PEAK_BW": 4800000,
     "VX_CFG_PLATFORM_MEMORY_DATA_RATE": 9375

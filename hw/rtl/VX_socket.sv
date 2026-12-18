@@ -94,8 +94,14 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         // for a launch, set by a DCR write many cycles before it.
         wire [`VX_CFG_SOCKET_SIZE-1:0] core_disable_r;
         wire core_mask_active_r;
+    `ifdef VX_CFG_KMU_CORE_MASK_ENABLE
         `BUFFER(core_disable_r, core_disable);
         `BUFFER(core_mask_active_r, core_mask_active);
+    `else
+        assign core_disable_r = '0;
+        assign core_mask_active_r = 1'b0;
+        `UNUSED_VAR ({core_disable, core_mask_active})
+    `endif
 
         VX_kmu_bus_arb #(
             .NUM_INPUTS (1),

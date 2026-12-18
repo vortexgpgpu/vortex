@@ -224,7 +224,9 @@ descending from `rr_ptr` so the nearest ready output wins. Since a compute
 message is a whole cluster (§4.5), `rr_ptr` advances once per *cluster* — so
 clusters, not CTAs, are the unit of load balancing.
 
-A launch can be kept off some cores: the KMU's `VX_DCR_KMU_CORE_DISABLE*`
+With `VX_CFG_KMU_CORE_MASK_ENABLE` (off by default, on for H200), a launch can be kept off some cores. 
+Without it the KMU ignores mask writes and uses the unweighted path. 
+When enabled, the KMU's `VX_DCR_KMU_CORE_DISABLE*`
 words hold the mask for core IDs 0–255. Higher IDs stay enabled. Each fan-out
 level receives the number of enabled cores below each output (`out_cores`). An output with none takes no
 compute message. When the enabled outputs hold different numbers of enabled

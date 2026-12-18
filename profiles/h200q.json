@@ -11,6 +11,7 @@
     "VX_CFG_NUM_GPR_BANKS": 8
   },
   "chip": {
+    "VX_CFG_KMU_CORE_MASK_ENABLE": true,
     "VX_CFG_L2_NUM_BANKS": 64,
     "VX_CFG_L2_TLB_MEGA_SIZE": 256
   },

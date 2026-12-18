@@ -80,7 +80,11 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
     localparam LOG_O = `CLOG2(NUM_OUTPUTS);
     localparam SEL_I = `UP(LOG_I);
     localparam SEL_O = `UP(LOG_O);
+`ifdef VX_CFG_KMU_CORE_MASK_ENABLE
     localparam CORES_W = `CLOG2(DEST_DIV+1);
+`else
+    `UNUSED_VAR ({out_cores, mask_active})
+`endif
 
     // field offsets within a packed beat
     localparam PW_DEST = KMU_DATAW;
@@ -207,6 +211,7 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
             assign bind_ok[o] = ~tail_r || (idle_ready_r[o] && ~bus_out_if[o].valid);
         end
         wire do_bind = ~lock_v && ~is_frag;
+    `ifdef VX_CFG_KMU_CORE_MASK_ENABLE
         reg [NUM_OUTPUTS-1:0][CORES_W-1:0] credit;
         reg weighted;
         always @(*) begin
@@ -253,6 +258,9 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         wire use_credit = (DEST_DIV > 1) && weighted_r && (elig_credit != '0);
 
         wire [NUM_OUTPUTS-1:0] rr_open = use_credit ? elig_credit : elig;
+    `else
+        wire [NUM_OUTPUTS-1:0] rr_open = out_ready & bind_ok;
+    `endif
 
         wire [SEL_O-1:0] dest_sel = SEL_O'((32'(m_data[PW_DEST +: KMU_DEST_W]) / DEST_DIV) % NUM_OUTPUTS);
 
@@ -299,7 +307,11 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         // A binding header enters only a skid that can bind it: with no output
         // open, sel falls back to rr_ptr and nothing moves.
         for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_sel
+        `ifdef VX_CFG_KMU_CORE_MASK_ENABLE
             assign out_valid[o] = m_valid && (sel == SEL_O'(o)) && (~do_bind || (bind_ok[o] && out_enabled[o]));
+        `else
+            assign out_valid[o] = m_valid && (sel == SEL_O'(o)) && (~do_bind || bind_ok[o]);
+        `endif
             assign out_data[o]  = m_data;
             `RUNTIME_ASSERT(~(out_valid[o] && out_ready[o]) || m_ready,
                 ("%t: launch beat pushed to output %0d without leaving the input", $time, o))
@@ -307,6 +319,7 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         assign m_ready = do_bind ? rr_open[sel] : out_ready[sel];
 
         wire m_fire = m_valid && m_ready;
+    `ifdef VX_CFG_KMU_CORE_MASK_ENABLE
         // Encode the successor directly from the accepted output so a mask
         // change need not share a path with a variable-width increment.
         reg [SEL_O-1:0] rr_next;
@@ -319,6 +332,10 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
             end
         end
 
+    `else
+        wire [SEL_O-1:0] rr_next = (sel == SEL_O'(NUM_OUTPUTS - 1)) ? '0 : (sel + SEL_O'(1));
+    `endif
+    `ifdef VX_CFG_KMU_CORE_MASK_ENABLE
         // A message takes one credit at its header; the granted output is
         // enabled, so a reload leaves it at least one to take.
         wire credit_fire = (DEST_DIV > 1) && m_fire && ~lock_v && ~is_frag && weighted_r;
@@ -351,6 +368,21 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
                 end
             end
         end
+    `else
+        always @(posedge clk) begin
+            if (reset) begin
+                lock_v   <= 1'b0;
+                lock_sel <= '0;
+                rr_ptr   <= '0;
+            end else if (m_fire) begin
+                lock_v   <= ~m_data[PW_EOP];
+                lock_sel <= sel;
+                if (m_data[PW_EOP]) begin
+                    rr_ptr <= rr_next;
+                end
+            end
+        end
+    `endif
 
         always @(posedge clk) begin
             if (reset) begin
@@ -375,6 +407,7 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
 
     end else begin : g_fanout_1
 
+    `ifdef VX_CFG_KMU_CORE_MASK_ENABLE
         `UNUSED_VAR(mask_active)
         // Registered as at a wider level. The mask is static for a launch, so
         // gating each compute beat gates whole messages.
@@ -390,6 +423,11 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         assign out_valid[0] = m_valid && sel_ok;
         assign out_data[0]  = m_data;
         assign m_ready      = out_ready[0] && sel_ok;
+    `else
+        assign out_valid[0] = m_valid;
+        assign out_data[0]  = m_data;
+        assign m_ready      = out_ready[0];
+    `endif
 
     end
 

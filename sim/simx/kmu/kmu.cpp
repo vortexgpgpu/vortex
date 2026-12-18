@@ -41,6 +41,7 @@ Kmu::Kmu(const SimContext &ctx, const char *name, uint32_t num_cores, uint32_t n
     , idle_ready_(num_cores, true)
     , tail_ctas_(num_cores * VX_CFG_NUM_WARPS)
     , tail_seen_(true) {
+#ifdef VX_CFG_KMU_CORE_MASK_ENABLE
   for (uint32_t n : {num_clusters, uint32_t(NUM_SOCKETS), uint32_t(VX_CFG_SOCKET_SIZE)}) {
     if (n > 1) {
       fanout_.push_back(n);
@@ -65,6 +66,7 @@ Kmu::Kmu(const SimContext &ctx, const char *name, uint32_t num_cores, uint32_t n
     span_[l] = below;
   }
   this->update_weights();
+#endif
   block_dim_[0]    = block_dim_[1]    = block_dim_[2]    = 1;
   grid_dim_[0]     = grid_dim_[1]     = grid_dim_[2]     = 1;
   cluster_dim_[0]  = cluster_dim_[1]  = cluster_dim_[2]  = 1;
@@ -145,6 +147,7 @@ void Kmu::dcr_write(uint32_t addr, uint32_t value) {
   case VX_DCR_KMU_CLUSTER_DIM_Y: cluster_dim_[1] = value; break;
   case VX_DCR_KMU_CLUSTER_DIM_Z: cluster_dim_[2] = value; break;
   default:
+#ifdef VX_CFG_KMU_CORE_MASK_ENABLE
     if (addr >= VX_DCR_KMU_CORE_DISABLE0 && addr < VX_DCR_KMU_CORE_DISABLE0 + VX_DCR_KMU_CORE_DISABLE_WORDS) {
       const uint32_t word = addr - VX_DCR_KMU_CORE_DISABLE0;
       const uint32_t first_core = 32 * word;
@@ -155,6 +158,7 @@ void Kmu::dcr_write(uint32_t addr, uint32_t value) {
         this->update_weights();
       }
     }
+#endif
     break;
   }
 }

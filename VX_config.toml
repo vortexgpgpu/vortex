@@ -7,6 +7,8 @@ VX_CFG_NUM_CLUSTERS = 1
 VX_CFG_NUM_CORES = 1
 # Cores per socket; the socket's cores share its L1 instruction and data caches, one of each per four cores.
 VX_CFG_SOCKET_SIZE = 1
+# Enable the KMU core-disable DCRs and weight compute launches by enabled core count.
+VX_CFG_KMU_CORE_MASK_ENABLE = false
 
 # Cycles the platform wrappers hold the GPU in reset after a host reset; rtlsim also holds and settles reset for this many cycles.
 VX_CFG_RESET_DELAY = 8

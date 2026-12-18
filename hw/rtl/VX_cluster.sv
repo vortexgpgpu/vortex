@@ -113,8 +113,14 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // by many cycles, so the cycle of lag never reaches a CTA.
     wire [`VX_CFG_NUM_CORES-1:0] core_disable_r;
     wire core_mask_active_r;
+`ifdef VX_CFG_KMU_CORE_MASK_ENABLE
     `BUFFER(core_disable_r, core_disable);
     `BUFFER(core_mask_active_r, core_mask_active);
+`else
+    assign core_disable_r = '0;
+    assign core_mask_active_r = 1'b0;
+    `UNUSED_VAR ({core_disable, core_mask_active})
+`endif
 
     // Each socket's enabled cores weight its share of compute launches.
     wire [NUM_SOCKETS-1:0][`CLOG2(KMU_DEST_DIV_CLUSTER+1)-1:0] per_socket_cores;

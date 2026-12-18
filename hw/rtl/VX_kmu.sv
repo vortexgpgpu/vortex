@@ -41,8 +41,10 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
+`ifdef VX_CFG_KMU_CORE_MASK_ENABLE
     localparam NUM_ALL_CORES = `VX_CFG_NUM_CLUSTERS * `VX_CFG_NUM_CORES;
     localparam NUM_MASK_CORES = `MIN(NUM_ALL_CORES, 32 * `VX_DCR_KMU_CORE_DISABLE_WORDS);
+`endif
 
     // Configuration registers
     reg [`VX_CFG_XLEN-1:0] dcr_PC;
@@ -63,7 +65,9 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     // (cluster members co-resident on one core), so sized NW_WIDTH+1 at the
     // source rather than stored 32-bit and sliced at each use.
     reg [2:0][NW_WIDTH:0] dcr_cluster_dim;
+`ifdef VX_CFG_KMU_CORE_MASK_ENABLE
     reg [NUM_MASK_CORES-1:0] dcr_core_disable;
+`endif
     `UNUSED_VAR(dcr_param)
 
     // Internal counters for CTA distribution.
@@ -184,7 +188,9 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
         if (reset) begin
             // Defaults to (1,1,1): the cluster shape sizes the launch message, so
             // a launch that never programs it would otherwise stall the stream.
+        `ifdef VX_CFG_KMU_CORE_MASK_ENABLE
             dcr_core_disable <= '0;
+        `endif
             dcr_cluster_dim <= {3{(NW_WIDTH+1)'(1)}};
         `ifdef VX_CFG_TCU_TMEM_ENABLE
             // a launch that never programs it reserves no TMEM
@@ -231,12 +237,14 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
                 `VX_DCR_KMU_CLUSTER_DIM_Z: dcr_cluster_dim[2] <= dcr_req_data[NW_WIDTH:0];
                 default: ;
             endcase
+        `ifdef VX_CFG_KMU_CORE_MASK_ENABLE
             // Core-disable words: bit c of word w is core 32w + c
             for (integer c = 0; c < NUM_MASK_CORES; ++c) begin
                 if (dcr_req_addr == VX_DCR_ADDR_WIDTH'(`VX_DCR_KMU_CORE_DISABLE0 + c / 32)) begin
                     dcr_core_disable[c] <= dcr_req_data[c % 32];
                 end
             end
+        `endif
         end
     end
 
@@ -541,8 +549,12 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
 
     assign busy = running | raster_start_r;
 
+`ifdef VX_CFG_KMU_CORE_MASK_ENABLE
     // The DCRs cover the low core IDs. Each cluster and socket registers the mask.
     assign core_disable = NUM_ALL_CORES'(dcr_core_disable);
+`else
+    assign core_disable = '0;
+`endif
 
 `ifdef DBG_TRACE_PIPELINE
     always @(posedge clk) begin
