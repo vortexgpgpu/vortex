@@ -105,7 +105,8 @@ class BankDram : public DramSim::Impl {
 public:
   explicit BankDram(const DramSim::Config &c)
       : sim_(DramBankSim::Config{c.type, c.num_channels, c.block_size, c.core_clock, c.data_rate,
-                                 c.latency, c.queue_size, refresh_mode(), c.bank_groups, c.visit_bytes()}) {}
+                                 c.latency, c.queue_size, refresh_mode(), c.bank_groups, c.visit_bytes()},
+             policy(c)) {}
   void reset() override { sim_.reset(); }
   void tick() override { sim_.tick(); }
   bool can_accept(uint32_t channel) const override { return sim_.can_accept(channel); }
@@ -115,6 +116,19 @@ public:
   }
 
 private:
+  static DramBankModel::Config policy(const DramSim::Config &c) {
+    const auto bursts = std::max(1u, c.block_size / dram_timing::kBurstSize);
+    if (c.sched_window < bursts) {
+      throw std::invalid_argument("bank scheduler window cannot hold a whole request");
+    }
+    DramBankModel::Config result{};
+    result.read_queue = result.write_queue = c.sched_window;
+    // The controller switches above 80% and back below 20%.
+    result.wr_high = uint32_t(4ull * c.sched_window / 5 + 1);
+    result.wr_low = uint32_t((uint64_t(c.sched_window) + 4) / 5);
+    return result;
+  }
+
   // VORTEX_DRAM_REFRESH=off|bank|all: refresh, which Ramulator here does not
   // model, per bank or all banks at once.
   static DramBankModel::Refresh refresh_mode() {

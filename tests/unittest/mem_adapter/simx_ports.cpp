@@ -135,9 +135,33 @@ bool persistent_traffic(bool receiver_first) {
       && counts[0] == 40 && counts[1] == 40 && counts[2] == 80;
 }
 
+unsigned admitted_writes(unsigned window) {
+  auto config = DramSim::platform_config();
+  config.num_channels = 1;
+  config.sched_window = window;
+  config.queue_size = 0;
+  config.data_rate = config.core_clock * 2;
+  DramSim dram(config);
+  dram.reset();
+  unsigned admitted = 0;
+  for (unsigned i = 0; i < 64; ++i) {
+    dram.send_request(0, 0, true, [](void *arg) {
+      ++*static_cast<unsigned *>(arg);
+      return true;
+    }, &admitted);
+  }
+  for (unsigned i = 0; i < 100; ++i) {
+    dram.tick();
+  }
+  return admitted;
+}
+
 } // namespace
 
 int main() {
-  return persistent_traffic(true) && persistent_traffic(false) && stopped_capacity(12, 2) && stopped_capacity(16, 6)
+  auto narrow = admitted_writes(32);
+  auto wide = admitted_writes(256);
+  std::cout << "Admitted writes with 32/256 burst slots: " << narrow << "/" << wide << '\n';
+  return narrow < wide && persistent_traffic(true) && persistent_traffic(false) && stopped_capacity(12, 2) && stopped_capacity(16, 6)
       && stopped_capacity(65, 20) && stopped_capacity(129, 42) ? 0 : 1;
 }
