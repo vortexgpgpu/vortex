@@ -41,6 +41,20 @@
 
 using namespace vortex;
 
+#ifdef VX_CFG_EXT_DXA_ENABLE
+DxaReqPort::DxaReqPort(const std::string &name, bool noc)
+    : merge(MemReqMerge::Create(name.c_str(), 2, 1, !noc))
+    , out(&merge->Out) {
+  // The NoC arbiter has its own two-entry output buffer ahead of
+  // the socket boundary. The direct path holds its grant on stall.
+  if (noc) {
+    auto slice = MemReqSlice::Create((name + "-noc").c_str(), 1);
+    merge->Out.bind(&slice->In);
+    out = &slice->Out;
+  }
+}
+#endif
+
 class Socket::Impl {
 public:
   Impl(Socket* simobject)
@@ -316,27 +330,18 @@ public:
     for (uint32_t i = 1; i < VX_CFG_L1_MEM_PORTS; ++i) {
 #ifdef VX_CFG_EXT_DXA_ENABLE
       if (i < VX_CFG_DXA_GMEM_PORTS) {
-        // The NoC arbiter has its own two-entry output buffer ahead of
-        // the socket boundary. The direct path holds its grant on stall.
         snprintf(sname, 100, "%s-breq%d", name.c_str(), i);
-        auto breq = MemReqMerge::Create(sname, 2, 1, VX_CFG_NOC_GROUP_SIZE == 0);
-        if constexpr (VX_CFG_NOC_GROUP_SIZE != 0) {
-          snprintf(sname, 100, "%s-noc-req%d", name.c_str(), i);
-          auto slice = MemReqSlice::Create(sname, 1);
-          breq->Out.bind(&slice->In);
-          simobject_->mem_req_out.at(i) = &slice->Out;
-        } else {
-          simobject_->mem_req_out.at(i) = &breq->Out;
-        }
+        DxaReqPort port(sname, VX_CFG_NOC_GROUP_SIZE != 0);
+        simobject_->mem_req_out.at(i) = port.out;
         snprintf(sname, 100, "%s-brsp%d", name.c_str(), i);
-        dcaches_->mem_req_out.at(i)->bind(&breq->In.at(0));
+        dcaches_->mem_req_out.at(i)->bind(&port.merge->In.at(0));
 #ifdef SIMX_SOCKET_UNIT_MMU
         dxa_core_->gmem_req_out.at(i)->bind(&unit_mmu_->ReqIn.at(UMMU_DXA_IDX + i));
         unit_mmu_->RspOut.at(UMMU_DXA_IDX + i).bind(dxa_core_->gmem_rsp_in.at(i));
-        unit_mmu_->ReqOut.at(UMMU_DXA_IDX + i).bind(&breq->In.at(1));
+        unit_mmu_->ReqOut.at(UMMU_DXA_IDX + i).bind(&port.merge->In.at(1));
         auto &dxa_rsp = unit_mmu_->RspIn.at(UMMU_DXA_IDX + i);
 #else
-        dxa_core_->gmem_req_out.at(i)->bind(&breq->In.at(1));
+        dxa_core_->gmem_req_out.at(i)->bind(&port.merge->In.at(1));
         auto &dxa_rsp = *dxa_core_->gmem_rsp_in.at(i);
 #endif
         SimPlatform::DomainScope uncore_scope(0u);

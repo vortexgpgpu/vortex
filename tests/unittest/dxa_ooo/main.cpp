@@ -25,6 +25,7 @@
 #include "mem_block_pool.h"
 #include "processor.h"
 #include "simobject.h"
+#include "socket.h"
 #include <VX_types.h>
 
 using namespace vortex;
@@ -40,6 +41,25 @@ void tick(uint32_t cycles = 1) {
   for (uint32_t i = 0; i < cycles; ++i)
     SimPlatform::instance().tick();
 }
+
+class PortProbe : public SimObject<PortProbe> {
+public:
+  SimPortIn<MemReq> result{this, 1};
+  SimPortOutArray<MemReq> sources{this, 2};
+  PortProbe(const SimContext &ctx, const char *name, bool noc)
+      : SimObject<PortProbe>(ctx, name) {
+    DxaReqPort port(name, noc);
+    for (unsigned i = 0; i < 2; ++i)
+      sources.at(i).bind(&port.merge->In.at(i));
+    port.out->bind(&result);
+  }
+
+  void on_tick() {}
+
+  void offer(uint32_t index) {
+    sources.at(index).send(MemReq{}, 0);
+  }
+};
 
 // Stands in for the socket: feeds the DXA its request and GMEM responses.
 class Driver : public SimObject<Driver> {
@@ -143,7 +163,29 @@ int main() {
     link.bind(sink.get(), &Sink::on_bar_release);
   }
 
+  auto direct = PortProbe::Create("direct", false);
+  auto noc = PortProbe::Create("noc", true);
   SimPlatform::instance().reset();
+
+  direct->offer(0);
+  noc->offer(0);
+  tick();
+  if (direct->result.empty() || !noc->result.empty())
+    fail("shared NoC port needs one extra cycle");
+  direct->offer(1);
+  tick();
+  if (noc->result.empty())
+    fail("NoC request missing after registered stage");
+  noc->result.pop();
+  direct->offer(0);
+  tick();
+  direct->result.pop();
+  tick(3);
+  if (direct->result.empty() || direct->result.pop().tag != 1)
+    fail("stalled DXA grant was displaced by D-cache");
+  tick(3);
+  if (direct->result.empty() || direct->result.pop().tag != 0)
+    fail("D-cache did not follow the held DXA request");
 
   constexpr uint32_t slot = 0;
   constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;
@@ -172,7 +214,8 @@ int main() {
     req.smem_addr += 5 * line_size;
     driver->req_out.send(req);
     uint32_t first[2] = {};
-    for (uint32_t cycle = 1; cycle <= 100; ++cycle) {
+    // Cycle zero is the first request fire at the DXA input.
+    for (uint32_t cycle = 0; cycle < 100; ++cycle) {
       tick();
       for (unsigned i = 0; i < 2; ++i) {
         if (!first[i] && !sink->gmem.at(i).empty()) {
@@ -190,8 +233,8 @@ int main() {
     tick(8);
     auto writes = dxa->perf_stats().lmem_writes;
     std::cout << "First read cycles " << first[0] << " " << first[1] << ", worker writes " << writes << std::endl;
-    if (first[1] != first[0] + 2) {
-      fail("descriptor fetch needs one cycle between dispatches");
+    if (first[0] != 10 || first[1] != 12) {
+      fail("unexpected descriptor fetch or setup latency");
     }
     if (sink->lmem.at(0).size() != 1 || sink->lmem.at(1).size() != 1 || writes != 2) {
       fail("two packed worker writes must both count");

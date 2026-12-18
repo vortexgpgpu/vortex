@@ -11,7 +11,7 @@ tests:
   - id: dxa-packed-workers
     via: script
     xlen: [64]
-    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa]
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa, sim/simx/socket.cpp, sim/simx/socket.h, sim/common/simobject_lib.h]
     run: >-
       make -C tests/unittest/dxa_ooo run
       CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2

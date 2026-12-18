@@ -32,6 +32,14 @@ namespace vortex {
 class Cluster;
 class Core;
 
+#ifdef VX_CFG_EXT_DXA_ENABLE
+struct DxaReqPort {
+  DxaReqPort(const std::string &name, bool noc);
+  MemReqMerge::Ptr merge;
+  SimPortOut<MemReq> *out;
+};
+#endif
+
 class Socket : public SimObject<Socket> {
 public:
   struct PerfStats {
