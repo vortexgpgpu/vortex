@@ -51,7 +51,10 @@ At XLEN=64, `tmem.ld` NaN-boxes the 32-bit cells into the FP registers.
 **Instruction descriptor** (`tc.mma` rs1, `tmem::make_idesc<IType>`): `fmt_s` [4:0],
 sparse [5], A in TMEM [6], `acc_init` [7] (D is overwritten, Blackwell's
 `enable_input_d` = 0), `n_frag - 1` [14:8], D's first fragment group [22:15],
-metadata column [31:23]. The output format is fp32 (int32 for integer
+metadata column [31:23]. With more than 512 TMEM columns, bit 23 carries
+column bit 9 and bits [31:24] carry column bits [8:1]. Fragment alignment
+makes column bit 0 zero, so lower-half addresses retain their encoding.
+The output format is fp32 (int32 for integer
 inputs). A and B are the WGMMA shared-memory descriptors
 (`tensor::smem_matrix_desc`, offset and leading bytes, never 0: A is
 row-major and B K-major, as DXA loads them); with A in TMEM (a `tmem::tmem_col` operand, which sets

@@ -75,6 +75,10 @@ struct idesc_t {
 template <typename IType>
 inline constexpr idesc_t make_idesc(uint32_t n_frag, uint32_t d_col, bool acc_init,
                                     bool sparse = false, uint32_t side_col = 0) {
+  // Fragment alignment frees bit 0 for column bit 9 in large TMEM builds.
+  if constexpr (VX_CFG_TCU_TMEM_COLS > 512) {
+    side_col = (side_col & 0x1fe) | ((side_col >> 9) & 1);
+  }
   return {(IType::id & 0x1f) | ((sparse ? 1u : 0u) << 5) | ((acc_init ? 1u : 0u) << 7) | (((n_frag - 1) & 0x7f) << 8) | (((d_col / frag_cols()) & 0xff) << 15) | ((side_col & 0x1ff) << 23)};
 }
 

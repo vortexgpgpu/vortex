@@ -143,11 +143,12 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // 8 bits and its side column field 9 bits
     `STATIC_ASSERT (COLS % ACOLS == 0 && COLS <= 1024, ("TMEM_COLS must be a multiple of 32 up to 1024"))
     `STATIC_ASSERT (GROUPS <= 256, ("tc.mma D group field"))
-`ifdef VX_CFG_TCU_SPARSE_ENABLE
-    `STATIC_ASSERT (COLS <= 512, ("tc.mma side column field"))
-`elsif VX_CFG_TCU_MX_ENABLE
-    `STATIC_ASSERT (COLS <= 512, ("tc.mma side column field"))
-`endif
+    `STATIC_ASSERT (COLS <= 512 || TC_N % 2 == 0, ("tc.mma side column alignment"))
+
+    // Above 512 columns, the aligned side address carries bit 9 in bit 0.
+    function automatic logic [31:0] side_column(input logic [8:0] field);
+        return (COLS > 512) ? 32'({field[0], field[8:1], 1'b0}) : 32'(field);
+    endfunction
 
     `IGNORE_UNUSED_BEGIN
     // WGMMA shared-memory descriptor: byte offset below, row stride in words above.
@@ -717,7 +718,7 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire            r_acc_init= rj.w1[7];
     wire [7:0]      r_n_last  = {1'b0, rj.w1[14:8]};     // n_frag - 1
     wire [GW-1:0]   r_d_g     = GW'(rj.w1[22:15]);
-    wire [GW-1:0]   r_side_g  = GW'(rj.w1[31:23] / TC_N);
+    wire [GW-1:0]   r_side_g  = GW'(side_column(rj.w1[31:23]) / TC_N);
     wire [GW-1:0]   r_a_g     = GW'(rj.w2 / TC_N);
     wire [17:0]     r_a_off   = 18'(rj.w2[TCU_SMEM_DESC_OFF_BITS-1:0]);
     wire [15:0]     r_lda     = 16'({rj.w2[31:TCU_SMEM_DESC_OFF_BITS], 2'b00});
@@ -1401,7 +1402,7 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire        c_mx       = 1'b0;
     wire [31:0] c_mx_cols  = '0;
 `endif
-    wire [31:0] c_side     = 32'(cs1[31:23]);
+    wire [31:0] c_side     = side_column(cs1[31:23]);
     wire mma_bad = 1'b0
                 `ifndef VX_CFG_TCU_SPARSE_ENABLE
                     || cs1[5]

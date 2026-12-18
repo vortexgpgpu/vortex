@@ -1711,9 +1711,7 @@ public:
   static_assert(kTmemCols % kAllocCols == 0 && kAllocChunks <= 32, "TMEM_COLS must be a multiple of 32 up to 1024");
   // tc.mma's D group field is 8 bits and its side column field 9 bits.
   static_assert(kTmemCols / kFragCols <= 256, "tc.mma D group field");
-#if defined(VX_CFG_TCU_SPARSE_ENABLE) || defined(VX_CFG_TCU_MX_ENABLE)
-  static_assert(kTmemCols <= 512, "tc.mma side column field");
-#endif
+  static_assert(kTmemCols <= 512 || kFragCols % 2 == 0, "tc.mma side column alignment");
   // tc.cp moves whole LMEM bank rows.
   static constexpr uint32_t kCpRowWords = kLmemBanks * (VX_CFG_XLEN / 32);
   static_assert(kCpRowWords % VX_CFG_NUM_THREADS == 0, "a bank row holds whole fragment rows");
@@ -1735,6 +1733,9 @@ public:
     d.n_frag = ((w >> 8) & 0x7f) + 1;
     d.d_col = ((w >> 15) & 0xff) * kFragCols;
     d.side_col = w >> 23;
+    if constexpr (kTmemCols > 512) {
+      d.side_col = (d.side_col & 0x1fe) | ((d.side_col & 1) << 9);
+    }
     return d;
   }
 
