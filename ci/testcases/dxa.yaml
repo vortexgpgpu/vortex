@@ -871,6 +871,23 @@ tests:
   shape:
     threads: 8
     warps: 16
+# The -late case with the stages copied through the LSU by a producer
+# warpgroup (USE_DXA=0) instead of DXA transfers: the same commit-group
+# release, poisoning and alternation without the DXA datapath.
+- id: sgemmx_tcu_wg-late-lsu
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemmx_tcu_wg
+  args: -m128 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DLATE=400 -DUSE_DXA=0
+  touches: [hw/rtl/tcu, hw/rtl/core, sim/simx/tcu, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor,
+    tests/regression/sgemmx_tcu_wg/]
+  shape:
+    threads: 8
+    warps: 16
 # Its rtlsim cycles against a baseline, and its SimX parity in the same run:
 # the only WGMMA gate whose stages are released by commit groups alone, with no
 # draining barrier per k-step.

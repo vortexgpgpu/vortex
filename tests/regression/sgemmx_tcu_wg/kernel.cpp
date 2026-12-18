@@ -10,8 +10,10 @@ namespace vt = vortex::tensor;
 using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, WGMMA_NRC, vt::ldst_matrix_enabled>;
 
 // DXA descriptor slots (programmed by the host).
+#if USE_DXA
 constexpr uint32_t kDescA = 0;
 constexpr uint32_t kDescB = 1;
+#endif
 
 constexpr uint32_t kWG = VX_CFG_ISSUE_WIDTH;       // warps per warpgroup
 static_assert(ctx::tileK == vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, WGMMA_NRC>::tileK,
@@ -34,6 +36,16 @@ constexpr uint32_t kBarRing = kBarFull + kSTAGES;
 constexpr uint32_t kBarOrder = kBarRing + 2 * kSTAGES;
 static_assert(kBarOrder + 2 <= VX_CFG_NUM_BARRIERS, "kSTAGES exceeds the barrier count");
 static_assert((kSTAGES & (kSTAGES - 1)) == 0, "kSTAGES is a power of two");
+constexpr uint32_t kProd = USE_DXA ? 1 : kWG; // producer warps
+#if !USE_DXA
+// the LSU producer's stage copy: thread p of the producer warpgroup owns
+// words p, p + kP, ... of the stage's A rows and of its B rows
+constexpr uint32_t kRowW = BK * sizeof(ctx::input_t) / 4; // words per staged row
+constexpr uint32_t kAw = kCtaM * kRowW;
+constexpr uint32_t kBw = kCtaN * kRowW;
+constexpr uint32_t kP = kProd * VX_CFG_NUM_THREADS;
+static_assert(kAw % kP == 0 && kBw % kP == 0, "the producer threads split a stage evenly");
+#endif
 
 using ring_t = ctx::commit_groups<kSTAGES>;
 
@@ -42,10 +54,10 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const uint32_t K = arg->K;
   const uint32_t warp_rank = threadIdx.x / VX_CFG_NUM_THREADS;
   const uint32_t wg = warp_rank / kWG;
-  if (wg == 0 && warp_rank != 0) {
+  if (wg == 0 && warp_rank >= kProd) {
     return;
   }
-  constexpr uint32_t kUsers = 1 + 2 * kWG;  // warps that use the full barriers
+  constexpr uint32_t kUsers = kProd + 2 * kWG;  // warps that use the full barriers
 
   auto smem = reinterpret_cast<ctx::input_t *>(__local_mem());
   const uint32_t slot = get_local_group_id();
@@ -75,8 +87,11 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 
   if (wg == 0) {
     // the producer: both consumers' rings, which it waits on to refill a stage
-    ring_t ring0(kBarRing, get_local_group_id(), kWG, kWG + 1);
-    ring_t ring1(kBarRing + kSTAGES, get_local_group_id(), kWG, kWG + 1);
+    ring_t ring0(kBarRing, get_local_group_id(), kWG, kWG + kProd);
+    ring_t ring1(kBarRing + kSTAGES, get_local_group_id(), kWG, kWG + kProd);
+#if !USE_DXA
+    const uint32_t prod_lane = warp_rank * VX_CFG_NUM_THREADS + vx_thread_id();
+#endif
     uint32_t g = 0;
     for (uint32_t j = 0; j < my_tiles; ++j) {
       const uint32_t t = cta_lin + j * ncta;
@@ -98,17 +113,49 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           // the stage is released: poison it, so a release before every
           // consumer warp's WGMMAs have read it gives a wrong result
           auto words = reinterpret_cast<volatile uint32_t *>(smem + s * kStage);
+#if USE_DXA
           for (uint32_t i = vx_thread_id(); i < kStage * sizeof(ctx::input_t) / 4; i += VX_CFG_NUM_THREADS) {
             words[i] = 0x5a5a5a5a;
           }
+#else
+          // only this thread's words: another producer warp may already be
+          // copying its share of the reload
+          for (uint32_t w = prod_lane; w < kAw; w += kP) {
+            words[w] = 0x5a5a5a5a;
+          }
+          for (uint32_t w = prod_lane; w < kBw; w += kP) {
+            words[kAw + w] = 0x5a5a5a5a;
+          }
+#endif
           vx_fence(); // before the reload
 #endif
         }
+#if USE_DXA
         const uint32_t full = bar_id(kBarFull + s);
         vx_barrier_arrive_expect_tx(full, 1, 2);
         auto stage = smem + s * kStage;
         vx_dxa_issue_2d_wg(kDescA, full, stage, ks * BK, trow);
         vx_dxa_issue_2d_wg(kDescB, full, stage + kStageA, ks * BK, tcol);
+#else
+        {
+          const uint32_t ldw = K * sizeof(ctx::input_t) / 4; // words per global row
+          auto gA = reinterpret_cast<const uint32_t *>(uintptr_t(arg->A_addr)) + trow * ldw + ks * kRowW;
+          auto gB = reinterpret_cast<const uint32_t *>(uintptr_t(arg->B_addr)) + tcol * ldw + ks * kRowW;
+          auto sw = reinterpret_cast<uint32_t *>(smem + s * kStage);
+        #pragma unroll
+          for (uint32_t i = 0; i < kAw / kP; ++i) {
+            const uint32_t w = prod_lane + i * kP;
+            sw[w] = gA[(w / kRowW) * ldw + (w % kRowW)];
+          }
+        #pragma unroll
+          for (uint32_t i = 0; i < kBw / kP; ++i) {
+            const uint32_t w = prod_lane + i * kP;
+            sw[kAw + w] = gB[(w / kRowW) * ldw + (w % kRowW)];
+          }
+          vx_fence(); // the stage's stores land before the arrival
+          vx_barrier_arrive(bar_id(kBarFull + s), kProd);
+        }
+#endif
       }
     }
     // every release is waited for, so the next CTA finds the rings idle
@@ -127,7 +174,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   // a consumer: tiles j = c, c + 2, ... of the CTA's
   const uint32_t c = wg - 1;
   const uint32_t wm = warp_rank % kWG;
-  ring_t ring(kBarRing + c * kSTAGES, get_local_group_id(), kWG, kWG + 1);
+  ring_t ring(kBarRing + c * kSTAGES, get_local_group_id(), kWG, kWG + kProd);
   // bit c: the phase order[c]'s first generation opens in
   uint32_t order_ph = 0;
   for (uint32_t o = 0; o < 2; ++o) {
