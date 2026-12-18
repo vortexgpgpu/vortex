@@ -452,7 +452,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
     // transaction completions release local barriers only
     `RUNTIME_ASSERT(~(req_valid && req_data.is_global && req_data.is_event && req_data.is_arrive),
         ("%t: *** %s arrive.expect_tx on a global barrier: id=%0d", $time, INSTANCE_ID, req_data.id))
-`ifndef VX_CFG_TCU_ASYNC_ENABLE
+`ifndef VX_CFG_TCU_WGMMA_ENABLE
     // a ring producer may arrive.expect_tx on a stage whose copies are still in flight
     `RUNTIME_ASSERT (~(req_valid && req_data.is_event && req_data.phase
                     && ((32'(events_r) + 32'(req_data.size_m1) + 1) > `VX_CFG_MAX_BAR_EVENTS)),
