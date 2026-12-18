@@ -117,7 +117,7 @@ public:
       // As the scoreboard's out_arb: a matrix arbiter past 8 warps per slot.
       , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
       , issue_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
       , tcu_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
 #endif
       , issue_yield_(VX_CFG_ISSUE_WIDTH, kNoYield)
@@ -390,10 +390,8 @@ public:
     snprintf(sname, 100, "%s-tcu", name.c_str());
     tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_, *scheduler_);
     func_units_.at((int)FUType::TCU) = tcu_unit_;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-    tcu_unit_->bar_arrive_out.bind(&scheduler_->barrier_unit().tcu_arrive_in);
-#endif
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
+    tcu_unit_->bar_arrive_out.bind(&scheduler_->barrier_unit().arrive_in);
     // Created after the TCU so it ticks after it: a fill the TCU starts sends
     // its first read in the same cycle, seen by the LMEM the next.
     snprintf(sname, 100, "%s-tcu-tbuf", name.c_str());
@@ -542,7 +540,7 @@ public:
       fu_full_seen_.at(iw).reset();
     }
     std::fill(issue_lock_owner_.begin(), issue_lock_owner_.end(), kLockOpen);
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     std::fill(tcu_lock_owner_.begin(), tcu_lock_owner_.end(), kLockOpen);
 #endif
     std::fill(issue_yield_.begin(), issue_yield_.end(), kNoYield);
@@ -1146,7 +1144,7 @@ public:
             continue;
           }
           auto fu = (int)uop_trace->fu_type;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
           // An asynchronous WGMMA holds only the slot's tensor core, and lets
           // other warps' WG_COMMITs pass.
           auto tcu_owner = tcu_lock_owner_.at(iw);
@@ -1218,7 +1216,7 @@ public:
             } else if (ful) {
               issue_lock_owner_.at(iw) = kLockOpen;
             }
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
             // Tensor-core lock: every TCU uop but a sequence's last holds it.
             if (takes_tcu_lock(uop_trace)) {
               tcu_lock_owner_.at(iw) = ful ? kLockOpen : w;
@@ -1278,7 +1276,7 @@ public:
     --ibuf_queued_.at(wid);
   }
 
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
   static bool takes_tcu_lock(const instr_trace_t *trace) {
     return trace->fu_type == FUType::TCU && (std::get<TcuType>(trace->op_type) != TcuType::WG_COMMIT);
   }
@@ -1851,7 +1849,7 @@ private:
   static constexpr uint32_t kLockOpen = ~0u;
   static constexpr uint32_t kNoYield = ~0u;
   std::vector<uint32_t> issue_lock_owner_; // [iw] slot-local warp holding the issue lock
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
   std::vector<uint32_t> tcu_lock_owner_; // [iw] slot-local warp holding the slot's tensor core
 #endif
   std::vector<uint32_t> issue_yield_;      // [iw] slot-local warp that yields the next cycle's issue
@@ -1911,7 +1909,7 @@ Core::Core(const SimContext &ctx,
   barrier_unit.gbar_arrive_out.bind(&gbar_arrive_out);
   gbar_resume_in.bind(&barrier_unit.gbar_resume_in);
 #ifdef VX_CFG_EXT_DXA_ENABLE
-  dxa_bar_release_in.bind(&barrier_unit.dxa_release_in);
+  dxa_bar_release_in.bind(&barrier_unit.release_in);
 #endif
 }
 

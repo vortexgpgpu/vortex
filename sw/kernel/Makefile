@@ -90,7 +90,27 @@ $(CONFIG_FILE): force
 	   rm -f $$TMP ; \
 	 fi
 
-.PHONY: all force clean
+# Each tensor header compiles on its own, the way kernels compile it (clang++),
+# with no TCU, with WMMA, with WGMMA and with matrix load/store but no TCU.
+HDR_CXX := $(LLVM_PATH)/bin/clang++ --target=riscv$(XLEN)-unknown-elf $(LLVM_CFLAGS)
+HDR_FLAGS := $(filter -march=% -mabi=%,$(CFLAGS)) -std=c++17 -fsyntax-only -Wall -Wextra -Werror \
+             -D__VORTEX__ -I$(INC_DIR) -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(SW_COMMON_DIR)
+HDR_CHECKED := vx_tensor.h vx_tensor_common.h vx_tensor_wmma.h vx_tensor_wgmma.h
+HDR_CFG_notcu :=
+HDR_CFG_wmma  := -DVX_CFG_EXT_TCU_ENABLE
+HDR_CFG_wgmma := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+HDR_CFG_ldsm  := -DVX_CFG_EXT_LDST_MATRIX_ENABLE
+
+define hdr_check
+	@echo "check-headers: $(2) ($(1))"
+	@echo '#include <$(2)>' | $(HDR_CXX) $(HDR_FLAGS) $(call vx_xconfigs,$(HDR_CFG_$(1)) -DVX_CFG_XLEN=$(XLEN)) -x c++ -
+
+endef
+
+check-headers:
+	$(foreach v,notcu wmma wgmma ldsm,$(foreach h,$(HDR_CHECKED),$(call hdr_check,$(v),$(h))))
+
+.PHONY: all force clean check-headers
 
 force:
 

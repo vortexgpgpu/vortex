@@ -13,7 +13,7 @@
 
 `include "VX_define.vh"
 
-module VX_tcu_dsm import VX_tcu_pkg::*; #(
+module VX_tcu_tfr_zero_gate import VX_tcu_pkg::*; #(
     parameter N       = 2,
     parameter OUT_REG = 0
 ) (

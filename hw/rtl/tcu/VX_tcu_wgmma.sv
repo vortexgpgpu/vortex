@@ -60,8 +60,8 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `UNUSED_SPARAM (INSTANCE_ID)
 
     // -----------------------------------------------------------------------
-    // CTA lock. is_first_uop / is_last_uop come from op_args.tcu,
-    // set by VX_tcu_uops alongside fu_lock/fu_unlock.
+    // CTA lock. is_first_uop / is_last_uop come from op_args.tcu, set by
+    // VX_tcu_uops. A WGMMA holds only the slice's TCU, never the FU lock.
     // -----------------------------------------------------------------------
     wire [BLOCK_SIZE-1:0]                  is_wgmma_b_w;
     wire [BLOCK_SIZE-1:0][NCTA_WIDTH-1:0]  new_cta_b_w;
@@ -155,10 +155,8 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign req[bi].is_first_uop = exec_if[bi].data.op_args.tcu.is_first_uop;
         assign req[bi].is_last_uop  = exec_if[bi].data.op_args.tcu.is_last_uop;
         assign req[bi].setup_fire   = exec_if[bi].valid && exec_if[bi].ready && is_setup_uop;
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
         assign req[bi].pass_fire    = exec_fire_b_w[bi] && is_wgmma_b_w[bi]
                                     && (exec_if[bi].data.op_args.tcu.step_m == 4'(TCU_WG_M_STEPS - 1));
-    `endif
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         assign req[bi].is_sparse = (exec_if[bi].data.op_type == INST_TCU_WGMMA_SP);
     `endif

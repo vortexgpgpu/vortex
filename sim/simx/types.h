@@ -1331,8 +1331,9 @@ struct BarReq {
 #define BAR_ARRIVE_TX_ENABLE
 #endif
 
-// A WG_COMMIT's arrival, from a TCU block to the barrier unit.
-struct TcuBarArrive {
+// A posted arrival on a local barrier, from a unit outside the warp-control
+// path (a TCU block's WG_COMMIT) to the barrier unit.
+struct BarArrive {
   uint32_t bar_id = 0;
   uint32_t count = 0;
   uint32_t phase = 0; // the phase the kernel expects the barrier to be in

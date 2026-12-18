@@ -93,7 +93,7 @@
 // completions and WG_COMMIT arrivals.
 `ifdef VX_CFG_EXT_DXA_ENABLE
     `define VX_TXBAR_ENABLE
-`elsif VX_CFG_TCU_ASYNC_ENABLE
+`elsif VX_CFG_TCU_WGMMA_ENABLE
     `define VX_TXBAR_ENABLE
 `endif
 
@@ -186,14 +186,14 @@
     `ifdef VX_CFG_TCU_MX_ENABLE
         `error "VX_CFG_TCU_MX_ENABLE requires VX_CFG_EXT_TCU_ENABLE"
     `endif
-    `ifdef VX_CFG_TCU_DSM_ENABLE
-        `error "VX_CFG_TCU_DSM_ENABLE requires VX_CFG_EXT_TCU_ENABLE"
+    `ifdef VX_CFG_TCU_ZERO_GATE_ENABLE
+        `error "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_EXT_TCU_ENABLE"
     `endif
 `endif
 
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
-    `ifndef VX_CFG_TCU_WGMMA_ENABLE
-        `error "VX_CFG_TCU_ASYNC_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
+`ifdef VX_CFG_TCU_ZERO_GATE_ENABLE
+    `ifndef VX_CFG_TCU_TYPE_TFR
+        `error "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_TYPE_TFR"
     `endif
 `endif
 
@@ -217,9 +217,9 @@
     `define UOP_ISSUE_YIELD_ENABLE
 `endif
 
-// Asynchronous WGMMA: the scoreboard holds a slice's TCU for one warp's
-// unlocked WGMMA micro-ops, from the first to the last. Internal derived macro.
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
+// WGMMA issues asynchronously: the scoreboard holds a slice's TCU for one
+// warp's unlocked WGMMA micro-ops, from the first to the last. Internal derived macro.
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
     `define TCU_ISSUE_LOCK_ENABLE
 `endif
 

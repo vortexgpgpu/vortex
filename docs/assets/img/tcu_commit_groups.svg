@@ -1,0 +1,256 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 1250" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8e4a7e"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .pe      { fill:#ffffff; stroke:#2e5e82; stroke-width:1.2; }
+    .cm      { fill:#f3e6f0; stroke:#8e4a7e; stroke-width:2.2; }
+    .done    { fill:#eef0f2; stroke:#9aa5af; stroke-width:1.2; }
+    .pend    { fill:#f3e6f0; stroke:#8e4a7e; stroke-width:1.5; }
+    .free    { fill:#ffffff; stroke:#9aa5af; stroke-width:1.2; stroke-dasharray:4 3; }
+    .lane    { fill:#f7f9fb; stroke:#d5dce3; stroke-width:1; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .th      { fill:#1b2733; font-size:13.5px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .c       { fill:#1b2733; font-size:13px; text-anchor:middle; }
+    .mono    { font-family:'SF Mono',Consolas,monospace; font-size:12.5px; fill:#1b2733; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowp   { stroke:#8e4a7e; stroke-width:1.8; fill:none; marker-end:url(#arrp); }
+    .dot     { stroke:#8e4a7e; stroke-width:1.3; fill:none; stroke-dasharray:3 3; marker-end:url(#arrp); }
+    .lbp     { fill:#7a3b6b; font-size:12px; }
+    .lbk     { fill:#44525f; font-size:12px; }
+    .rule    { stroke:#d5dce3; stroke-width:1; }
+  </style>
+
+  <rect x="0" y="0" width="1560" height="1250" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">WGMMA commits — the hardware path of a WG_COMMIT, and the commit-group ring built on it</text>
+
+  <!-- ===================== (a) hardware ===================== -->
+  <rect x="24" y="52" width="1512" height="580" class="grp"/>
+  <text x="40" y="78" class="tb">(a) Hardware: a WG_COMMIT is a marker in its TCU block's in-order micro-op stream</text>
+
+  <!-- block input queue -->
+  <rect x="40" y="96" width="520" height="130" class="grp"/>
+  <text x="56" y="118" class="th">VX_tcu_block 0 input, in issue order</text>
+  <rect x="60" y="138" width="110" height="52" rx="4" class="unit"/>
+  <text x="115" y="160" class="c">w8 · u0</text><text x="115" y="178" class="c" font-size="11">next WGMMA</text>
+  <rect x="190" y="138" width="110" height="52" rx="4" class="cm"/>
+  <text x="245" y="160" class="c" font-weight="bold">w4 · C</text><text x="245" y="178" class="c" font-size="11">WG_COMMIT</text>
+  <text x="320" y="160" class="ts">taken now: every</text>
+  <text x="320" y="176" class="ts">micro-op ahead of it</text>
+  <text x="320" y="192" class="ts">has been taken</text>
+  <text x="56" y="214" class="tt">a block takes micro-ops one at a time, in the order the slice issued them</text>
+  <path d="M 560 164 L 618 164" class="flow"/>
+  <text x="566" y="154" class="lbk">in order</text>
+
+  <!-- array -->
+  <rect x="620" y="96" width="480" height="130" rx="6" class="pe"/>
+  <text x="634" y="118" class="th">VX_tcu_core: the FEDP array</text>
+  <rect x="640" y="138" width="130" height="52" rx="4" class="unit"/>
+  <text x="705" y="160" class="c">w4 · u7</text><text x="705" y="178" class="c" font-size="11">entered last</text>
+  <rect x="790" y="138" width="130" height="52" rx="4" class="unit"/>
+  <text x="855" y="168" class="c">w4 · u6</text>
+  <rect x="940" y="138" width="130" height="52" rx="4" class="unit"/>
+  <text x="1005" y="168" class="c">w4 · u5</text>
+  <text x="634" y="214" class="tt">each read its A stripe and B row from the tile buffers as it entered</text>
+
+  <path d="M 1100 164 L 1148 164" class="flow"/>
+  <rect x="1150" y="96" width="370" height="130" rx="6" class="box"/>
+  <text x="1164" y="118" class="th">landing queue → writeback</text>
+  <text x="1164" y="142" class="ts">results return in order; the commit keeps its place</text>
+  <text x="1164" y="160" class="ts">among them: it takes a result slot, carries no data</text>
+  <text x="1164" y="178" class="ts">and writes no register</text>
+  <text x="1164" y="206" class="tt">accumulators: released by the scoreboard, not by commits</text>
+
+  <!-- commit_fire -->
+  <path d="M 245 226 L 245 288" class="flowp"/>
+  <text x="256" y="252" class="lbp">commit_fire: the array takes the commit</text>
+  <text x="256" y="268" class="lbp">→ the earlier WGMMAs of w4 on this block have read their operands</text>
+
+  <!-- row 2: arrival path -->
+  <rect x="40" y="290" width="240" height="132" rx="4" class="unit"/>
+  <text x="52" y="312" class="th">VX_tcu_wg_bar (per block)</text>
+  <rect x="56" y="324" width="96" height="30" rx="3" class="pend"/><text x="104" y="344" class="c" font-size="12">arrival</text>
+  <rect x="160" y="324" width="96" height="30" rx="3" class="free"/><text x="208" y="344" class="c" font-size="12">free</text>
+  <text x="52" y="374" class="ts">2-entry FIFO of arrivals</text>
+  <text x="52" y="392" class="ts">full: the next WG_COMMIT waits</text>
+  <text x="52" y="408" class="ts">at the block input</text>
+
+  <path d="M 280 356 L 348 356" class="flowp"/>
+  <text x="290" y="346" class="lbp">txbar_t</text>
+  <text x="290" y="374" class="lbp">× Q</text>
+
+  <rect x="350" y="290" width="220" height="132" rx="4" class="unit"/>
+  <text x="362" y="312" class="th">VX_txbar_arb</text>
+  <text x="362" y="330" class="ts">in VX_tcu_shared</text>
+  <text x="362" y="354" class="ts">Q blocks → 1, round-robin</text>
+  <text x="362" y="372" class="ts">registered output</text>
+
+  <path d="M 570 356 L 638 356" class="flowp"/>
+  <text x="578" y="346" class="lbp">arrivals</text>
+
+  <rect x="640" y="290" width="220" height="132" rx="4" class="core"/>
+  <text x="652" y="312" class="th">VX_txbar_arb</text>
+  <text x="652" y="330" class="ts">in VX_core</text>
+  <text x="652" y="354" class="ts">fixed priority:</text>
+  <text x="652" y="372" class="ts">DXA completions first,</text>
+  <text x="652" y="390" class="ts">then the TCU's arrivals</text>
+
+  <path d="M 860 356 L 928 356" class="flowp"/>
+  <text x="866" y="346" class="lbp">posted</text>
+  <text x="866" y="374" class="lbp">update</text>
+
+  <rect x="930" y="290" width="180" height="132" rx="4" class="core"/>
+  <text x="942" y="312" class="th">VX_warp_shared_unit</text>
+  <text x="942" y="336" class="ts">request register;</text>
+  <text x="942" y="354" class="ts">a posted update uses</text>
+  <text x="942" y="372" class="ts">the barrier unit only</text>
+  <text x="942" y="390" class="ts">in a cycle with no</text>
+  <text x="942" y="408" class="ts">warp barrier request</text>
+
+  <path d="M 1110 356 L 1158 356" class="flowp"/>
+
+  <!-- barrier unit -->
+  <rect x="1160" y="290" width="360" height="320" rx="6" class="core"/>
+  <text x="1174" y="314" class="th">VX_bar_unit</text>
+  <text x="1174" y="334" class="ts">one entry per (CTA slot, barrier id)</text>
+  <line x1="1174" y1="346" x2="1506" y2="346" class="rule"/>
+  <text x="1174" y="366" class="mono">count</text><text x="1268" y="366" class="ts">arrivals so far</text>
+  <text x="1174" y="388" class="mono">events</text><text x="1268" y="388" class="ts">pending DXA transactions</text>
+  <text x="1174" y="410" class="mono">phase</text><text x="1268" y="410" class="ts">flips when a generation ends</text>
+  <text x="1174" y="432" class="mono">wait mask</text><text x="1268" y="432" class="ts">warps waiting on it</text>
+  <line x1="1174" y1="446" x2="1506" y2="446" class="rule"/>
+  <text x="1174" y="468" class="ts">arrival (WG_COMMIT): count + 1</text>
+  <text x="1174" y="488" class="ts">completion (DXA): events − 1</text>
+  <text x="1174" y="512" class="ts">count = size_m1 + 1 and events = 0:</text>
+  <text x="1174" y="530" class="ts">the generation completes, phase flips,</text>
+  <text x="1174" y="548" class="ts">the wait mask's warps resume</text>
+  <text x="1174" y="576" class="ts">a wait whose phase differs from the</text>
+  <text x="1174" y="594" class="ts">barrier's returns at once</text>
+
+  <!-- row 3 -->
+  <rect x="40" y="444" width="530" height="134" rx="4" class="box"/>
+  <text x="52" y="466" class="th">txbar_t — one posted update (VX_gpu_pkg.sv)</text>
+  <text x="52" y="488" class="mono">addr</text><text x="140" y="488" class="ts">barrier: CTA slot and id, from rs1 of the WG_COMMIT</text>
+  <text x="52" y="506" class="mono">is_arrive</text><text x="140" y="506" class="ts">1: an arrival (WG_COMMIT)</text>
+  <text x="52" y="524" class="mono">is_done</text><text x="140" y="524" class="ts">1: a transaction completion (DXA)</text>
+  <text x="52" y="542" class="mono">phase</text><text x="140" y="542" class="ts">rs2[31]: the phase the program expects</text>
+  <text x="52" y="560" class="mono">size_m1</text><text x="140" y="560" class="ts">arrivals in rs2, minus 1: they complete the generation</text>
+
+  <rect x="640" y="460" width="220" height="80" rx="4" class="mem"/>
+  <text x="652" y="482" class="th">VX_dxa_completion</text>
+  <text x="652" y="502" class="ts">queue of NUM_WARPS</text>
+  <text x="652" y="520" class="ts">completions; cannot wait</text>
+  <path d="M 750 460 L 750 424" class="flowp"/>
+  <text x="758" y="448" class="lbp">completions</text>
+
+  <rect x="930" y="460" width="180" height="80" rx="4" class="core"/>
+  <text x="942" y="482" class="th">VX_wctl_unit</text>
+  <text x="942" y="502" class="ts">WG_WAIT (bar, phase)</text>
+  <text x="942" y="520" class="ts">without the drain</text>
+  <path d="M 1020 460 L 1020 424" class="flowp"/>
+  <text x="1028" y="448" class="lbp">wait</text>
+
+  <text x="40" y="604" class="ts">Latency: +1 cycle in the wg_bar FIFO, +1 in the shared arbiter's output register, +1 in the request register: the barrier is updated 3 cycles after the array takes the commit.</text>
+  <text x="40" y="622" class="tt">No per-warp count of outstanding WGMMAs exists: the commit's position in the stream is the record.</text>
+
+  <!-- ===================== (b) software ring ===================== -->
+  <rect x="24" y="652" width="1512" height="550" class="grp"/>
+  <text x="40" y="678" class="tb">(b) Software: ctx::commit_groups&lt;3&gt; — PTX wait_group on a ring of 3 local barriers</text>
+
+  <rect x="40" y="696" width="390" height="210" rx="6" class="sw"/>
+  <text x="52" y="718" class="th">a consumer warp (vx_tensor_common.h)</text>
+  <text x="52" y="742" class="mono">ctx::commit_groups&lt;3&gt; ring(first, Q, Q + 1);</text>
+  <text x="52" y="764" class="mono">for (g = 0; ; ++g) {</text>
+  <text x="72" y="784" class="mono">barrier_wait(full[s], …);</text>
+  <text x="72" y="804" class="mono">ctx::mma_async(D, a, b, D);  // × KSUB</text>
+  <text x="72" y="824" class="mono">ring.commit_group();  // group g</text>
+  <text x="72" y="844" class="mono">ring.wait_group&lt;1&gt;();</text>
+  <text x="52" y="864" class="mono">}</text>
+  <text x="52" y="892" class="tt">members Q: the warpgroup's warps commit; Q + 1 with the producer</text>
+
+  <rect x="40" y="922" width="390" height="264" rx="6" class="box"/>
+  <text x="52" y="944" class="th">rules</text>
+  <text x="52" y="968" class="ts">group g = the WGMMAs a warp issued since its</text>
+  <text x="52" y="986" class="ts">previous commit_group</text>
+  <text x="52" y="1010" class="ts">slot s = g % 3, generation n = g / 3</text>
+  <text x="52" y="1028" class="ts">phase of the generation = p[s] ^ (n &amp; 1), where</text>
+  <text x="52" y="1046" class="ts">p[s] is what barrier_init returned for slot s</text>
+  <text x="52" y="1070" class="ts">a generation completes when all Q members' group g</text>
+  <text x="52" y="1088" class="ts">has arrived (each warp's WG_COMMIT counts one)</text>
+  <text x="52" y="1112" class="ts">group g must complete before group g + 3 is committed</text>
+  <text x="52" y="1130" class="ts">on the same barrier: wait_group&lt;N&gt; with N &lt; 3 after</text>
+  <text x="52" y="1148" class="ts">each commit_group guarantees it</text>
+  <text x="52" y="1172" class="tt">simulation reports an arrival in the wrong phase</text>
+
+  <!-- groups row -->
+  <text x="470" y="712" class="th">groups of one warp, after commit_group() of g4</text>
+  <rect x="470" y="722" width="120" height="50" rx="4" class="done"/><text x="530" y="744" class="c" font-weight="bold">g0</text><text x="530" y="762" class="c" font-size="11">completed</text>
+  <rect x="620" y="722" width="120" height="50" rx="4" class="done"/><text x="680" y="744" class="c" font-weight="bold">g1</text><text x="680" y="762" class="c" font-size="11">completed</text>
+  <rect x="770" y="722" width="120" height="50" rx="4" class="done"/><text x="830" y="744" class="c" font-weight="bold">g2</text><text x="830" y="762" class="c" font-size="11">completed</text>
+  <rect x="920" y="722" width="120" height="50" rx="4" class="pend"/><text x="980" y="744" class="c" font-weight="bold">g3</text><text x="980" y="762" class="c" font-size="11">pending</text>
+  <rect x="1070" y="722" width="120" height="50" rx="4" class="pend"/><text x="1130" y="744" class="c" font-weight="bold">g4</text><text x="1130" y="762" class="c" font-size="11">pending, newest</text>
+  <rect x="1220" y="722" width="120" height="50" rx="4" class="free"/><text x="1280" y="744" class="c" font-weight="bold">g5</text><text x="1280" y="762" class="c" font-size="11">next commit</text>
+  <rect x="1370" y="722" width="120" height="50" rx="4" class="free"/><text x="1430" y="744" class="c" font-weight="bold">g6</text><text x="1430" y="762" class="c" font-size="11">later</text>
+
+  <!-- slot lanes -->
+  <rect x="470" y="806" width="1050" height="44" class="lane"/>
+  <text x="548" y="798" class="ts">slot 0 · first</text>
+  <rect x="470" y="880" width="1050" height="44" class="lane"/>
+  <text x="548" y="872" class="ts">slot 1 · first + 1</text>
+  <rect x="470" y="954" width="1050" height="44" class="lane"/>
+  <text x="548" y="946" class="ts">slot 2 · first + 2</text>
+
+  <!-- connectors group -> slot generation -->
+  <path d="M 530 772 L 530 810" class="dot"/>
+  <path d="M 680 772 L 680 884" class="dot"/>
+  <path d="M 830 772 L 830 958" class="dot"/>
+  <path d="M 980 772 L 980 810" class="dot"/>
+  <path d="M 1130 772 L 1130 884" class="dot"/>
+  <path d="M 1280 772 L 1280 958" class="dot"/>
+  <path d="M 1430 772 L 1430 810" class="dot"/>
+
+  <!-- generation chips -->
+  <rect x="475" y="812" width="110" height="32" rx="3" class="done"/><text x="530" y="833" class="c" font-size="12">gen 0 · p0</text>
+  <rect x="925" y="812" width="110" height="32" rx="3" class="pend"/><text x="980" y="833" class="c" font-size="12">gen 1 · p0 ^ 1</text>
+  <rect x="1375" y="812" width="110" height="32" rx="3" class="free"/><text x="1430" y="833" class="c" font-size="12">gen 2 · p0</text>
+  <rect x="625" y="886" width="110" height="32" rx="3" class="done"/><text x="680" y="907" class="c" font-size="12">gen 0 · p1</text>
+  <rect x="1075" y="886" width="110" height="32" rx="3" class="pend"/><text x="1130" y="907" class="c" font-size="12">gen 1 · p1 ^ 1</text>
+  <rect x="775" y="960" width="110" height="32" rx="3" class="done"/><text x="830" y="981" class="c" font-size="12">gen 0 · p2</text>
+  <rect x="1225" y="960" width="110" height="32" rx="3" class="free"/><text x="1280" y="981" class="c" font-size="12">gen 1 · p2 ^ 1</text>
+
+  <!-- wait table -->
+  <text x="470" y="1036" class="th">what a wait in this state waits for</text>
+  <text x="470" y="1062" class="th">call</text>
+  <text x="760" y="1062" class="th">group</text>
+  <text x="860" y="1062" class="th">barrier</text>
+  <text x="1010" y="1062" class="th">phase it waits on</text>
+  <text x="1210" y="1062" class="th">returns</text>
+  <line x1="470" y1="1072" x2="1520" y2="1072" class="rule"/>
+  <text x="470" y="1094" class="mono">ring.wait_group&lt;0&gt;()</text><text x="760" y="1094" class="t">g4</text><text x="860" y="1094" class="t">slot 1</text><text x="1010" y="1094" class="t">p1 ^ 1</text><text x="1210" y="1094" class="t">when g4 has read its operands</text>
+  <text x="470" y="1120" class="mono">ring.wait_group&lt;1&gt;()</text><text x="760" y="1120" class="t">g3</text><text x="860" y="1120" class="t">slot 0</text><text x="1010" y="1120" class="t">p0 ^ 1</text><text x="1210" y="1120" class="t">when g3 has: at most 1 pending</text>
+  <text x="470" y="1146" class="mono">ring.wait_group&lt;2&gt;()</text><text x="760" y="1146" class="t">g2</text><text x="860" y="1146" class="t">slot 2</text><text x="1010" y="1146" class="t">p2</text><text x="1210" y="1146" class="t">at once: g2 has completed</text>
+  <text x="470" y="1172" class="mono">ring.wait(2)</text><text x="760" y="1172" class="t">g2</text><text x="860" y="1172" class="t">slot 2</text><text x="1010" y="1172" class="t">p2 (generation 2 / 3 = 0)</text><text x="1210" y="1172" class="t">for a warp that does not commit</text>
+  <text x="470" y="1192" class="tt">wait(g) names a group by its count, so a producer that never commits can wait for the stage it wants to refill</text>
+
+  <!-- legend -->
+  <rect x="24" y="1216" width="30" height="16" rx="3" class="done"/><text x="62" y="1229" class="ts">completed generation</text>
+  <rect x="230" y="1216" width="30" height="16" rx="3" class="pend"/><text x="268" y="1229" class="ts">open generation, arrivals pending</text>
+  <rect x="510" y="1216" width="30" height="16" rx="3" class="free"/><text x="548" y="1229" class="ts">not yet opened</text>
+  <path d="M 690 1224 L 730 1224" class="flowp"/><text x="740" y="1229" class="ts">barrier traffic</text>
+  <text x="880" y="1229" class="tt">Purple = barrier-unit side · blue = tensor logic · gold = DXA · white = the arithmetic array · green = kernel code.</text>
+</svg>

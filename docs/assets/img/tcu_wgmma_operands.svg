@@ -43,7 +43,7 @@
   <text x="24" y="34" class="tb" font-size="20">WGMMA operand sourcing — a warpgroup reading its tiles from shared memory</text>
 
   <rect x="24" y="56" width="820" height="500" class="grp"/>
-  <text x="36" y="80" class="tb">One tensor unit, Q blocks in lock-step</text>
+  <text x="36" y="80" class="tb">One tensor unit, Q blocks, each at its own pace</text>
   <rect x="40" y="100" width="230" height="430" rx="6" class="mem"/>
   <text x="52" y="122" class="tb">shared (local) memory</text>
   <rect x="56" y="140" width="198" height="54" rx="3" class="slabA"/>
@@ -94,11 +94,11 @@
   <path d="M 530 425 L 566 425 L 566 182 L 600 182" class="flowb"/>
   <path d="M 566 242 L 600 242" class="flowb"/>
   <path d="M 566 338 L 600 338" class="flowb"/>
-  <text x="576" y="446" class="lbl">B is broadcast: structural</text>
-  <text x="576" y="462" class="lbl">fan-out, not arbitrated</text>
+  <text x="576" y="446" class="lbl">one B row fans out to every</text>
+  <text x="576" y="462" class="lbl">block at the same (k, n)</text>
   <text x="330" y="500" class="tt">Q + 1 readers share one bank-parallel memory port</text>
   <text x="330" y="516" class="tt">through an arbiter</text>
-  <text x="330" y="538" class="tt">every block issues the same micro-op in the same cycle</text>
+  <text x="330" y="538" class="tt">blocks run independently; the block furthest behind picks the B row</text>
   <rect x="868" y="56" width="508" height="500" class="grp"/>
   <text x="880" y="80" class="tb">The descriptor selects the layout</text>
   <text x="880" y="112" class="ts">shared-memory descriptor, 32 bits</text>

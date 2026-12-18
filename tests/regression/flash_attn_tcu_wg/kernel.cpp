@@ -178,6 +178,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // this warp's slice of the A operands / output rows
   const auto warp_row = warp_rank * ctx::xtileM;
 
+  // One WGMMA group per MMA, on barrier 1 (__syncthreads uses 0).
+  ctx::commit_groups<1> cg(1, get_local_group_id(), cta_warps, cta_warps);
+
   // KV-block loop
   for (uint32_t j = 0; j < seq_len; j += Bc) {
 
@@ -225,7 +228,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
               local_Q + ((h / ctx::tileK) + k) * (Br * ctx::tileK) + warp_row * ctx::tileK,
               ctx::tileK * sizeof(input_t));
           auto desc_b = vt::vx_make_smem_desc(local_K + (k * s_ntiles + n) * b_tile_elems, 0);
-          ctx::wgmma_sync(frag, desc_a, desc_b, frag);
+          ctx::mma_async(frag, desc_a, desc_b, frag);
+          cg.commit_group();
+          cg.wait_group<0>();
           // Required because warps share one B buffer
           __syncthreads();
         }
@@ -315,7 +320,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
               local_P + k * (Br * ctx::tileK) + warp_row * ctx::tileK,
               ctx::tileK * sizeof(input_t));
           auto desc_b = vt::vx_make_smem_desc(local_V + (k * o_ntiles + n) * b_tile_elems, 0);
-          ctx::wgmma_sync(frag, desc_a, desc_b, frag);
+          ctx::mma_async(frag, desc_a, desc_b, frag);
+          cg.commit_group();
+          cg.wait_group<0>();
           // Required because warps share one B buffer
           __syncthreads();
         }

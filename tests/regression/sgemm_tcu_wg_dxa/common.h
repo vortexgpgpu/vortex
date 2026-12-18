@@ -28,6 +28,14 @@
 #define B_LDM_PAD 0
 #endif
 
+// One warp of each CTA, a different one per K tile, starts its WGMMA this
+// many cycles late, and the DXA warp overwrites a buffer released by the
+// WGMMA group before it reloads it. A buffer released before every warp has
+// read it gives a wrong result; a lost release hangs.
+#ifndef LATE
+#define LATE 0
+#endif
+
 // K tiles per iteration of the K loop
 #ifndef KUNROLL
 #define KUNROLL 1

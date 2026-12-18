@@ -363,7 +363,7 @@ TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -D
 # format:sf_a:sf_b
 TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38 12:0x40:0x40 12:0x3f:0x3f 12:0x47:0x05
 # NaN scales over all-zero A (--sparsity=100 clears every lane's valid bit, as
-# the dynamic sparsity mask does): the masked elements are still NaN.
+# the zero gate does): the masked elements are still NaN.
 TCU_MX_MASKED := 8:0xff:127 10:0xff:127 11:0x7f:0x38
 tcu_mx_opts = --fmt=$(word 1,$(subst :, ,$(1))) --sfa=$(word 2,$(subst :, ,$(1))) --sfb=$(word 3,$(subst :, ,$(1)))
 # $(1)=NUM_REGS $(2)=SF

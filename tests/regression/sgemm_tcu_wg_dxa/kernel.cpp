@@ -111,6 +111,15 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       if (is_dxa_warp) { vx_barrier_expect_tx(bar, 1); vx_dxa_issue_2d_wg(kDescA, bar, A_smem, k, tile_row); }
     #else
       if (is_dxa_warp) {
+      #if LATE
+        // The buffer is released: poison it before the reload.
+        auto words = reinterpret_cast<volatile uint32_t *>(A_smem);
+        const uint32_t count = (a_elems + kBLdm * ctx::xtileN) * sizeof(ctx::input_t) / sizeof(uint32_t);
+        for (uint32_t i = vx_thread_id(); i < count; i += VX_CFG_NUM_THREADS) {
+          words[i] = 0x5a5a5a5a;
+        }
+        vx_fence();
+      #endif
         vx_barrier_expect_tx(bar, 2);  // Two pending transactions: A + B
         vx_dxa_issue_2d_wg(kDescA, bar, A_smem, k, tile_row);
         vx_dxa_issue_2d_wg(kDescB, bar, B_smem, b_c0(k), b_c1(k));
@@ -143,8 +152,22 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   size_t a_lane_off = ctx::lane_offset<ctx::fragment_a>(ctx::tileK);
 #endif
 
+  // One WGMMA group per K tile, on barrier 2 (the staging barriers use 0 and 1).
+  ctx::commit_groups<1> cg(2, get_local_group_id(), num_bar_warps, num_bar_warps);
+
+#if LATE
+  uint32_t late_step = 0;
+#endif
+
   // One WGMMA accumulation step out of the given buffer pair.
   auto compute_tile = [&](ctx::input_t* A_smem, ctx::input_t* B_smem) {
+  #if LATE
+    if ((late_step++ % num_warps) == warp_rank) {
+      const uint32_t t0 = csr_read(VX_CSR_MCYCLE);
+      while (uint32_t(csr_read(VX_CSR_MCYCLE)) - t0 < LATE) {
+      }
+    }
+  #endif
     auto A_warp = A_smem + warp_rank * ctx::xtileM * ctx::tileK;
     // B layout in SMEM: block-major (stride 0), or K-major under B_KMAJOR.
     auto desc_b = vt::vx_make_smem_desc(B_smem, kBLdmBytes);
@@ -152,12 +175,13 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     // RS: A from registers, B from smem (NRC <= 16 only)
     ctx::fragment_a fragA;
     ctx::load_matrix_sync(fragA, A_warp, ctx::tileK, a_lane_off);
-    ctx::wgmma_sync(fragC, fragA, desc_b, fragC);
+    ctx::mma_async(fragC, fragA, desc_b, fragC);
   #else
     // SS: both from smem
     auto desc_a = vt::vx_make_smem_desc(A_warp, ctx::tileK * sizeof(ctx::input_t));
-    ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
+    ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
+    cg.commit_group();
   };
 
   uint32_t num_k_tiles = K / ctx::tileK;
@@ -186,6 +210,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     }
     vx_barrier(bar_cur, num_bar_warps);   // tile i staged
     compute_tile(A_cur, B_cur);
+    cg.wait_group<0>(); // tile i's operands read
     if (i + 2 < num_k_tiles) {
       vx_barrier(bar_cur, num_bar_warps); // readers done: buffer may restage
     }
@@ -207,6 +232,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     }
     vx_barrier(bar_cur, num_bar_warps);   // tile i staged
     compute_tile(A_cur, B_cur);
+    cg.wait_group<0>(); // tile i's operands read
     if (i + 1 < num_k_tiles) {
       vx_barrier(bar_cur, num_bar_warps); // release buf0 for tile i+1
     }

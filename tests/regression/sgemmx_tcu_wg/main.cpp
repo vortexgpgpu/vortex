@@ -4,6 +4,7 @@
 #include <cmath>
 #include <dxa.h>
 #include <iostream>
+#include <lmem_slot.h>
 #include <rvfloats.h>
 #include <string.h>
 #include <tensor_cfg.h>
@@ -13,22 +14,24 @@
 #include <vector>
 #include <vortex2.h>
 
-// The TCU chains K/tileK dot-product ops, each rounding its accumulator to fp32
-// once, while the CPU reference accumulates in double (no intermediate rounding).
-// A wider tile rounds fewer times but sums more elements per rounding, so the two
-// effects cancel and the drift tracks K rather than the chain depth: it measures
-// ~K/8 ULP across every gated NUM_THREADS (16 ULP at K=128 for both tileK=8 and
-// tileK=16). float_ulp() therefore scales with K and carries 2x headroom, since a
-// fixed bound silently depends on the tile shape. The RTL datapath itself is
-// verified bit-exactly against its windowed reference by hw/unittest/tcu_fedp
-// (`make -C hw/unittest run-tcu`), so this bounds a reference idealization, not a
-// hardware tolerance.
-static uint32_t g_float_ulp = 16;
+// fp32 output from fp16, bf16 or tf32 inputs: the error against the reference
+// (a double sum, rounded once) grows with K, because the TFR datapath truncates.
+// A FEDP uop adds n = fedpK * i_ratio products to the running C in a window of
+// ALIGN_BITS (>= 24) fraction bits below the largest term. Each product drops
+// its bits under the window, on average a quarter of an ULP of the running C,
+// and RTZ truncates the sum, on average another quarter (RNE rounds it, which
+// only lowers the error). The inputs are non-negative, so every loss points the
+// same way and they add up: K / n uops lose (n + 1) / 4 ULP of the running C
+// each. The running C grows linearly to the result and its ULP halves with each
+// binade below, so in ULP of the result a uop counts at most 2/3 on average:
+// the expected error is at most K * (n + 1) / (6 * n) ULP. The bound,
+// K * (n + 1) / (5 * n) and never below FLOAT_ULP, is 1.2x the model (the same
+// bound as sgemm2_tcu). Measured on this kernel (SimX, h100, FEDP2K, n = 16,
+// RTZ): 102 ULP at K = 1024 against a bound of 218. The datapath itself is
+// checked bit for bit against its reference by hw/unittest/tcu_fedp.
+#define FLOAT_ULP 10
+static uint32_t g_float_ulp = FLOAT_ULP;
 static uint32_t g_max_ulp = 0;
-
-static uint32_t float_ulp(uint32_t K) {
-  return std::max<uint32_t>(8, K / 5);
-}
 #define MAX_ERRORS 100
 
 #define RT_CHECK(_expr)                                      \
@@ -189,10 +192,9 @@ static void matmul_cpu(otype_t *C, const itype_t *A, const itype_t *B,
   for (uint32_t m = 0; m < M; ++m) {
     for (uint32_t n = 0; n < N; ++n) {
       if constexpr (std::is_same<vt::OTYPE, vt::fp32>::value) {
-        // fp32 output: the tensor core accumulates the K products in a wide
-        // accumulator and rounds to fp32 once; a per-step-rounded reference
-        // drifts by several ULP over K. Each product is exact in fp32, so a
-        // double accumulation reproduces the single-rounding dot product.
+        // fp32 output: the exact dot product, rounded to fp32 once. Each product
+        // is exact in fp32 and the double sum adds no error at these sizes; the
+        // tensor core's truncation drift against it is bounded above.
         double acc = 0.0;
         for (uint32_t k = 0; k < K; ++k) {
           acc += static_cast<double>(muladd_t<vt::ITYPE, vt::OTYPE>::eval(A[m * K + k], B[k * N + n], otype_t(0)));
@@ -216,9 +218,10 @@ const char *kernel_file = "kernel.vxbin";
 
 uint32_t xm = 64;
 uint32_t xn = 64;
-uint32_t xk = 64;
-// Consumer warps per CTA: WGS warpgroups of ISSUE_WIDTH warps, one per TCU block.
-uint32_t consumers = 0;
+uint32_t xk = 128;
+// `warps` (= warps per CTA = three warpgroups of ISSUE_WIDTH warps) is
+// derived at runtime from VX_CAPS_ISSUE_WIDTH after the device opens.
+uint32_t warps = 0;
 
 vx_device_h device = nullptr;
 vx_buffer_h A_buffer = nullptr;
@@ -232,7 +235,7 @@ constexpr uint32_t kDescA = 0;
 constexpr uint32_t kDescB = 1;
 
 static void show_usage() {
-  std::cout << "Vortex SGEMM TCU async WGMMA+DXA Test." << std::endl;
+  std::cout << "Vortex SGEMM WGMMA+DXA ping-pong Test (CUTLASS SM90 ping-pong twin)." << std::endl;
   std::cout << "Usage: [-m M] [-n N] [-k K] [-h help]" << std::endl;
 }
 
@@ -317,14 +320,14 @@ int main(int argc, char *argv[]) {
   uint64_t num_warps;
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_WARPS, &num_warps));
 
-  // A warpgroup is one warp per TCU block (ISSUE_WIDTH warps).
+  // A warpgroup is ISSUE_WIDTH warps, one per TCU block: the producer's and
+  // the two consumers'.
   uint64_t issue_width;
   RT_CHECK(vx_device_query(device, VX_CAPS_ISSUE_WIDTH, &issue_width));
-  consumers = (uint32_t)issue_width * WGS;
-  const uint32_t warps = 1 + consumers;
+  warps = (uint32_t)issue_width * 3;
   if (warps > num_warps) {
     std::cout << "Error: CTA warps (" << warps
-              << " = 1 + VX_CFG_ISSUE_WIDTH x WGS) exceed device's per-core warp count ("
+              << " = 3 x VX_CFG_ISSUE_WIDTH) exceed the device's per-core warp count ("
               << num_warps << ")" << std::endl;
     return -1;
   }
@@ -333,21 +336,26 @@ int main(int argc, char *argv[]) {
   uint32_t N = xn;
   uint32_t K = xk;
 
-  g_float_ulp = float_ulp(K);
+  {
+    constexpr uint32_t n = cfg::fedpK * cfg::i_ratio; // products per FEDP uop
+    g_float_ulp = std::max<uint32_t>(FLOAT_ULP, (uint64_t(K) * (n + 1) + 5 * n - 1) / (5 * n));
+  }
 
-  uint32_t cta_M = consumers * cfg::xtileM;
+  // One consumer warpgroup's tile: the stage and the DXA box.
+  uint32_t cta_M = (uint32_t)issue_width * cfg::xtileM;
+  const uint32_t cta_N = cfg::xtileN;
 
   if ((M % cta_M) != 0) {
     std::cout << "Error: M (" << M << ") must be a multiple of cta_M=" << cta_M << std::endl;
     return -1;
   }
-  if ((N % cfg::xtileN) != 0) {
-    std::cout << "Error: N (" << N << ") must be a multiple of tileN=" << cfg::xtileN << std::endl;
+  if ((N % cta_N) != 0) {
+    std::cout << "Error: N (" << N << ") must be a multiple of cta_N=" << cta_N << std::endl;
     return -1;
   }
-  constexpr uint32_t BK = KSUB * cfg::tileK; // K per stage
+  const uint32_t BK = KSUB * cfg::tileK;
   if ((K % BK) != 0) {
-    std::cout << "Error: K (" << K << ") must be a multiple of the stage depth " << BK << std::endl;
+    std::cout << "Error: K (" << K << ") must be a multiple of the stage depth BK=" << BK << std::endl;
     return -1;
   }
 
@@ -355,21 +363,52 @@ int main(int argc, char *argv[]) {
   size_t sizeB = K * N;
   size_t sizeC = M * N;
 
-  // Grid: one block per CTA output tile. Block: warps * NT threads.
-  uint32_t grid_dim[2] = {N / cfg::xtileN, M / cta_M};
+  // Grid: one CTA per output tile, or PERSIST CTAs per core looping over
+  // the tiles. Block: warps * NT threads.
+  uint32_t grid_dim[2] = {N / cta_N, M / cta_M};
+  uint64_t num_cores;
+  RT_CHECK(vx_device_query(device, VX_CAPS_NUM_CORES, &num_cores));
+#if PERSIST
+  {
+    uint32_t ntiles = grid_dim[0] * grid_dim[1];
+    grid_dim[0] = std::min<uint32_t>(ntiles, PERSIST * (uint32_t)num_cores);
+    grid_dim[1] = 1;
+  }
+#endif
   uint32_t block_dim[2] = {warps * (uint32_t)NT, 1};
 
-  // SMEM: STAGES x {A [cta_M x BK], B [BK x tileN]}
-  uint32_t smem_size = STAGES * (cta_M + cfg::xtileN) * BK * sizeof(itype_t);
+  // SMEM: STAGES x {A [cta_M x BK], B [BK x cta_N]}.
+  uint32_t smem_size = STAGES * (cta_M * BK + BK * cta_N) * sizeof(itype_t);
+
+  // The CTA dispatcher puts a CTA's warp ranks on consecutive issue slices,
+  // each on its slice's lowest free warp. A CTA launched while another CTA
+  // still runs on the core can then take warps of two hardware warpgroups and
+  // share one with that CTA, and async WGMMA needs each warpgroup's warps in
+  // one CTA. A CTA
+  // launches beside a running one when the core has warps and an LMEM slot to
+  // spare; then the grid must run in one wave (PERSIST).
+  {
+    uint64_t lmem_size;
+    RT_CHECK(vx_device_query(device, VX_CAPS_LOCAL_MEM_SIZE, &lmem_size));
+    const uint32_t slot_bytes = vortex::lmem_slot_pitch(smem_size);
+    const uint32_t slots = (uint32_t)(lmem_size / slot_bytes);
+    const uint32_t resident = std::min<uint32_t>(slots, (uint32_t)(num_warps / warps));
+    const uint32_t wave = resident * (uint32_t)num_cores;
+    if (slots > 1 && num_warps > warps && grid_dim[0] * grid_dim[1] > wave) {
+      std::cout << "Error: async WGMMA grid (" << grid_dim[0] * grid_dim[1]
+                << " CTAs) exceeds one wave (" << wave << " CTAs); use PERSIST" << std::endl;
+      return -1;
+    }
+  }
 
   std::cout << "input type: " << vt::ITYPE::name << ", output type: " << vt::OTYPE::name << std::endl;
   std::cout << "WGMMA tile: M=" << cfg::xtileM << ", N=" << cfg::xtileN << ", K=" << cfg::tileK << std::endl;
-  std::cout << "CTA tile: M=" << cta_M << " (warps=" << warps << ")" << std::endl;
+  std::cout << "CTA tile: M=" << cta_M << ", N=" << cta_N << " (warps=" << warps << ")" << std::endl;
   std::cout << "grid: " << grid_dim[0] << "x" << grid_dim[1] << std::endl;
   std::cout << "block: " << block_dim[0] << "x" << block_dim[1] << std::endl;
   std::cout << "matrix A: " << M << "x" << K << std::endl;
   std::cout << "matrix B: " << K << "x" << N << std::endl;
-  std::cout << "smem: " << smem_size << " bytes, stages=" << STAGES << " of K=" << BK << ", mode=" << ASYNC << std::endl;
+  std::cout << "smem: " << smem_size << " bytes, stages=" << STAGES << ", BK=" << BK << std::endl;
 
   kernel_arg.M = M;
   kernel_arg.N = N;
@@ -399,44 +438,32 @@ int main(int argc, char *argv[]) {
 
   std::cout << "upload source data" << std::endl;
   RT_CHECK(vx_enqueue_write(queue, A_buffer, 0, h_A.data(), sizeA * sizeof(itype_t), 0, nullptr, nullptr));
-#if B_KMAJOR
-  // The device holds B^T [N][K]; h_B stays the [K][N] operand of the reference.
-  std::vector<itype_t> h_BT(sizeB);
+  std::vector<itype_t> h_Bt(sizeB); // B^T [N][K]
   for (uint32_t k = 0; k < K; ++k) {
     for (uint32_t n = 0; n < N; ++n) {
-      h_BT[(size_t)n * K + k] = h_B[(size_t)k * N + n];
+      h_Bt[n * K + k] = h_B[k * N + n];
     }
   }
-  const itype_t *b_upload = h_BT.data();
-#else
-  const itype_t *b_upload = h_B.data();
-#endif
-  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, b_upload, sizeB * sizeof(itype_t), 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, h_Bt.data(), sizeB * sizeof(itype_t), 0, nullptr, nullptr));
 
-  // DXA descriptor A: BK columns x cta_M rows of A[row, k], row-major.
+  // Program DXA descriptors.
+  // Descriptor A: fetches BK columns x cta_M rows from A[row, k].
+  //   dim0 = K-axis (tile0 = BK), dim1 = M-axis (tile1 = cta_M)
+  //   stride0_bytes = row stride of A = K * sizeof(itype_t)
   RT_CHECK(vortex::dxa::program_2d(device, kDescA, kernel_arg.A_addr,
                                    /*size0=*/K, /*size1=*/M,
                                    /*stride0_bytes=*/K * sizeof(itype_t),
                                    /*tile0=*/BK, /*tile1=*/cta_M,
                                    /*elem_bytes=*/sizeof(itype_t)));
 
-  // DXA descriptor B: one stage of B, in the layout its WGMMA descriptor names.
-#if B_KMAJOR
+  // Descriptor B: fetches BK columns x cta_N rows from B^T[col, k], staged
+  // as cta_N rows of BK.
   RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
                                    /*size0=*/K, /*size1=*/N,
                                    /*stride0_bytes=*/K * sizeof(itype_t),
-                                   /*tile0=*/BK, /*tile1=*/cfg::xtileN,
+                                   /*tile0=*/BK, /*tile1=*/cta_N,
                                    /*elem_bytes=*/sizeof(itype_t)));
-#else
-  RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
-                                   /*size0=*/N, /*size1=*/K,
-                                   /*stride0_bytes=*/N * sizeof(itype_t),
-                                   /*tile0=*/cfg::xtileN, /*tile1=*/BK,
-                                   /*elem_bytes=*/sizeof(itype_t)));
-  RT_CHECK(vortex::dxa::set_layout(device, kDescB,
-                                   vortex::dxa::Layout::BlockMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t)));
-  RT_CHECK(vortex::dxa::set_tile_geometry(device, kDescB, /*tcN=*/cfg::tcN, /*blk_k=*/cfg::b_blk_k));
-#endif
+
 
   std::cout << "load kernel module" << std::endl;
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));

@@ -43,23 +43,17 @@ static bool all_arrived(const WarpMask &arrivals, const WarpMask &active_warps) 
 BarrierUnit::BarrierUnit(const SimContext &ctx, const char *name, Core *core, Scheduler *scheduler)
     : SimObject<BarrierUnit>(ctx, name)
     , req_in(this, 2)
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-    , tcu_arrive_in(this, 4 * VX_CFG_NUM_TCU_BLOCKS)
-#endif
+    , arrive_in(this, 4 * VX_CFG_ISSUE_WIDTH)
     , unlock_out(this)
     , gbar_arrive_out(this)
     , gbar_resume_in(this)
-#ifdef VX_CFG_EXT_DXA_ENABLE
-    , dxa_release_in(this)
-#endif
+    , release_in(this)
     , gbar_send_next_(0)
     , core_(core)
     , scheduler_(scheduler)
     , barriers_(VX_CFG_NUM_WARPS * VX_CFG_NUM_BARRIERS) {
   gbar_resume_in.bind(this, &BarrierUnit::on_gbar_resume);
-#ifdef VX_CFG_EXT_DXA_ENABLE
-  dxa_release_in.bind(this, &BarrierUnit::on_dxa_release);
-#endif
+  release_in.bind(this, &BarrierUnit::on_release);
 }
 
 BarrierUnit::~BarrierUnit() {}
@@ -95,31 +89,27 @@ void BarrierUnit::gbar_complete(uint32_t bar_id, uint32_t count, uint32_t lag) {
   barrier.phase ^= 1u;
 }
 
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-// The kernel names the phase it commits into, so a barrier reused before its
+// The kernel names the phase it arrives in, so a barrier reused before its
 // previous generation completed, or with a lost or extra arrival, is caught here.
-void BarrierUnit::tcu_arrive(const TcuBarArrive &req) {
+void BarrierUnit::posted_arrive(const BarArrive &req) {
   if (barriers_.at(req.bar_id).arrived) {
-    std::cerr << "*** WG_COMMIT on a barrier whose last generation still waits for transactions: core="
+    std::cerr << "*** posted arrival on a barrier whose last generation still waits for transactions: core="
               << core_->id() << ", wid=" << req.wid << ", bar_id=" << req.bar_id << std::endl;
     std::abort();
   }
   if (this->get_phase(req.bar_id) != req.phase) {
-    std::cerr << "*** WG_COMMIT phase mismatch: core=" << core_->id() << ", wid=" << req.wid
+    std::cerr << "*** posted arrival phase mismatch: core=" << core_->id() << ", wid=" << req.wid
               << ", bar_id=" << req.bar_id << ", expected=" << req.phase << std::endl;
     std::abort();
   }
   this->arrive(req.bar_id, req.count, req.wid, false);
 }
-#endif
 
 void BarrierUnit::on_tick() {
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-  if (req_in.empty() && !tcu_arrive_in.empty()) {
-    this->tcu_arrive(tcu_arrive_in.peek());
-    tcu_arrive_in.pop();
+  if (req_in.empty() && !arrive_in.empty()) {
+    this->posted_arrive(arrive_in.peek());
+    arrive_in.pop();
   }
-#endif
   while (!req_in.empty()) {
     auto& req = req_in.peek();
     switch (req.op) {
@@ -250,12 +240,10 @@ void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
   barrier.events += count;
 }
 
-#ifdef VX_CFG_EXT_DXA_ENABLE
 // The raw id carries the CTA in its low byte and the barrier above it.
-void BarrierUnit::on_dxa_release(const uint32_t& raw_bar_id) {
+void BarrierUnit::on_release(const uint32_t &raw_bar_id) {
   this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
 }
-#endif
 
 void BarrierUnit::event_release(uint32_t bar_id) {
   bool is_global = (bar_id >> 31);

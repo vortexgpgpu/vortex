@@ -170,7 +170,6 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
         wire [BLOCK_SIZE-1:0] bbuf_sel_oh;
         wire                  bbuf_sel_valid;
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
         // A block is ahead of another with the same B tile and an earlier B
         // block to finish. Blocks with different B tiles take turns, one B block
         // each. Registered, so the choice below gets no deeper. When every block
@@ -204,9 +203,6 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
 
         wire [BLOCK_SIZE-1:0] bbuf_cand_v = req_valid_v & ~ahead_r;
-    `else
-        wire [BLOCK_SIZE-1:0] bbuf_cand_v = req_valid_v;
-    `endif
         VX_priority_encoder #(
             .N (BLOCK_SIZE)
         ) bbuf_rep_pe (
@@ -365,14 +361,9 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire same_cd_n   = (req[b].cd_nregs     == bbuf_req_cd_nregs);
         // Inactive blocks always "match" (they don't consume bbuf data).
         // Active blocks must match the representative's key.
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
         // Without a representative, every active block waits.
         assign block_key_match[b] = !req[b].valid
                                   || (bbuf_req_valid && same_desc_b && same_step_k && same_step_n && same_cd_n);
-    `else
-        assign block_key_match[b] = !req[b].valid
-                                  || (same_desc_b && same_step_k && same_step_n && same_cd_n);
-    `endif
     end
 
     // -----------------------------------------------------------------------

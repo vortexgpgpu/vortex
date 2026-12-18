@@ -12,9 +12,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **arrive.expect_tx in one instruction (`VX_CFG_BAR_ARRIVE_TX_ENABLE`, off; DXA).** `vx_barrier_arrive_expect_tx` adds a local
   barrier's transactions and arrives. *Why:* one warp-control round trip less per stage: `sgemm2_dxa_ring` -1.56% (rtlsim,
   2026-12-17), +4 LUTs, +8 FFs, same depth. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md) §4.
-- **Asynchronous WGMMA (`VX_CFG_TCU_ASYNC_ENABLE`, off).** `wgmma_async` holds only the slice's TCU; `WG_COMMIT` arrives on a
-  barrier once the WGMMAs have read their operands. *Why:* -9.2% / -10.2% cycles at PE_RATIO 1 / 4 vs `wgmma_sync` (SimX,
-  2026-12-17), at most +628 LUTs (Beacon). See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §4.13.
+- **Asynchronous WGMMA (`VX_CFG_TCU_WGMMA_ENABLE`).** A WGMMA holds only the slice's TCU; `WG_COMMIT` arrives once its WGMMAs
+  have read their operands; `rs2[4]` is reserved. *Why:* -9.2% / -10.2% cycles vs FU-locked issue (SimX, 2026-12-17); +≤628 LUT
+  on WGMMA builds that lacked the old knob. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §4.13.
 - **Local-memory store merging (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default).** At XLEN 64, store lanes writing the two
   halves of one 8-byte bank word share its access. *Why:* sgemm2 -n128, 531,159 -> 469,364 cycles (`h100`, 1 core, SimX,
   2026-12-17) for +1.4% LMEM LUTs (Beacon). See [lsu_pipeline_design.md](docs/designs/lsu_pipeline_design.md#52-local-path) §5.2.
@@ -148,6 +148,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **WGMMA is asynchronous only (`vx_tensor.h`).** `wgmma_context::wgmma_sync`/`wgmma_async` become `mma_async`; completion
+  is `ctx::commit_groups<D>` (`commit_group`, `wait_group<N>`) or `ctx::commit`; `wg_*` helpers lose the prefix. *Why:* the
+  Hopper model, one WGMMA path. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §2.6.
+- **`VX_CFG_TCU_DSM_ENABLE` renamed `VX_CFG_TCU_ZERO_GATE_ENABLE`.** `VX_tcu_dsm` is `tcu/tfr/VX_tcu_tfr_zero_gate`; a non-TFR
+  backend now fails to build. *Why:* DSM reads as distributed shared memory, and the gate is TFR-only, not sparsity. Same RTL.
+  See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md) §4.8.
 - **`VX_fpu_fpnew` no longer patches cvfpu:** F2F infinity/tininess, div/sqrt NaN-boxing, 0/0 DZ and FP32-only int64
   conversions come from cvfpu as is. *Why:* FPnew is optional (STD is the default); its bugs belong upstream. See
   [floating_point_unit.md](docs/designs/floating_point_unit.md) §5.

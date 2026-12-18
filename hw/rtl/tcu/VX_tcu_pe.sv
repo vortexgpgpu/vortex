@@ -104,14 +104,16 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign b_col = b_col_dense;
 `endif
 
-    // Dual-side sparse lane mask
+    // Zero gate: the TFR datapath drops a term whose A or B element is zero.
+    // The mask is computed from the unregistered operands and registered with
+    // them, so it adds no logic in front of the multipliers.
 `ifdef VX_CFG_TCU_TYPE_TFR
     wire [FEDP_K * TCU_MAX_ELT_RATIO-1:0] vld_mask_r;
-`ifdef VX_CFG_TCU_DSM_ENABLE
+`ifdef VX_CFG_TCU_ZERO_GATE_ENABLE
     wire [FEDP_K * TCU_MAX_ELT_RATIO-1:0] vld_mask;
-    VX_tcu_dsm #(
+    VX_tcu_tfr_zero_gate #(
         .N (FEDP_K)
-    ) dual_sparse_mask (
+    ) zero_gate (
         .clk      (clk),
         .reset    (reset),
         .enable   (1'b1),

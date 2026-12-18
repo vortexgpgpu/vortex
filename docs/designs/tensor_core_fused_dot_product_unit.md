@@ -61,7 +61,7 @@ instantiates it:
 Latencies are the `tcu_latency_*` formulas of
 [`VX_config.toml`](../../VX_config.toml); each backend asserts its configured
 latency at elaboration. Only `TFR` and `DPI` take MX scales, and only `TFR`
-takes the zero-operand mask (`TCU_DSM_ENABLE`).
+takes the zero-operand mask (`TCU_ZERO_GATE_ENABLE`).
 
 ## 2. How do you use it?
 
@@ -453,7 +453,7 @@ doc does.
 - **Cost:** each cycle adds one to the result latency `FEDP latency + 1` and
   can double the landing queue (`2^clog2(FEDP latency + 1)` entries).
 
-### 4.8 Masked lanes (`TCU_DSM_ENABLE`)
+### 4.8 Masked lanes (`TCU_ZERO_GATE_ENABLE`)
 
 - **Problem:** a zero element still switches its multiplier, shifter and adder
   inputs.
@@ -516,7 +516,7 @@ doc does.
 | `VX_CFG_TCU_{TF32,FP16,FP8,FP4,INT8,INT4}_ENABLE` | FP16 only | which banks of ② exist |
 | `VX_CFG_TCU_MX_ENABLE`, `VX_CFG_TCU_{MXFP4,NVFP4,LNSF4}_ENABLE` | false | scale ports, MX banks, `SF` |
 | `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | 5 | fraction bits of the lnsf4 antilog table (2..8) |
-| `VX_CFG_TCU_DSM_ENABLE` | false | `vld_mask` from the zero-operand mask |
+| `VX_CFG_TCU_ZERO_GATE_ENABLE` | false | `vld_mask` from the zero-operand mask |
 | `VX_CFG_TCU_FEDP2K` | false | `N = 2 × TC_K` for dense WGMMA |
 | `VX_CFG_TCU_ROUND_MODE` | `RNE` | final rounding, `RNE` or `RTZ` (§2.2) |
 | `VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}` | 24 | window fraction bits per format class (§3.4); their maximum, at least 24, sizes ④ to ⑥ |

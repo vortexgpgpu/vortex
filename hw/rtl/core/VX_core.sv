@@ -84,7 +84,7 @@ import VX_tcu_pkg::*;
 `ifdef VX_CFG_EXT_DXA_ENABLE
     VX_txbar_bus_if     dxa_txbar_bus_if();
 `endif
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
     VX_txbar_bus_if     tcu_block_txbar_bus_if[`VX_CFG_NUM_TCU_BLOCKS]();
 
     // The barrier unit's posted updates: with DXA its completions, first, then
@@ -405,7 +405,7 @@ import VX_tcu_pkg::*;
         .slice_if       (slice_sched_if),
     `endif
         .warp_shared_if (warp_shared_if),
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+    `ifdef VX_CFG_TCU_WGMMA_ENABLE
         .txbar_bus_if   (txbar_bus_if),
     `elsif VX_CFG_EXT_DXA_ENABLE
         .txbar_bus_if   (dxa_txbar_bus_if),
@@ -596,10 +596,8 @@ import VX_tcu_pkg::*;
         .abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
         .tcu_lmem_if      (tcu_lmem_if),
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
         .block_txbar_bus_if (tcu_block_txbar_bus_if),
         .txbar_bus_if     (txbar_bus_in_if[TXBAR_TCU_IDX]),
-    `endif
     `endif
         .clk              (clk),
         .reset            (reset)
@@ -711,9 +709,7 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                 .tcu_cta_conflict     (tcu_cta_conflict[i]),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
-            `ifdef VX_CFG_TCU_ASYNC_ENABLE
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
-            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
@@ -948,9 +944,7 @@ import VX_tcu_pkg::*;
                     .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                     .tcu_cta_conflict     (tcu_cta_conflict[i]),
                     .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
-                `ifdef VX_CFG_TCU_ASYNC_ENABLE
                     .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
-                `endif
                 `ifdef PERF_ENABLE
                     .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                     .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
@@ -1032,9 +1026,7 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready),
                 .tcu_cta_conflict     (tcu_cta_conflict),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
-            `ifdef VX_CFG_TCU_ASYNC_ENABLE
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if),
-            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads),

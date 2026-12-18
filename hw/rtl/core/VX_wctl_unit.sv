@@ -214,7 +214,7 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
                     && (& warp_ctl_if.lsu_sched_empty)
                     && (& warp_ctl_if.lsu_store_empty)
                     && (& warp_ctl_if.mmu_empty);
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
     // WG_WAIT orders nothing of its own warp's, so the warp's WGMMAs stay in flight.
     wire is_bar_drain = is_bar && ~execute_if.data.op_args.wctl.no_drain;
 `else

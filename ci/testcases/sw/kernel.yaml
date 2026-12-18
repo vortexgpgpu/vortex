@@ -18,3 +18,9 @@ tests:
   - rtlsim
   dir: tests/kernel
   target: run-{driver}
+# Each tensor header compiles on its own: no TCU, WMMA, WGMMA, and matrix
+# load/store without a TCU (X-LAY-3).
+- id: tensor-headers
+  via: script
+  run: "make -C sw/kernel check-headers"
+  touches: [sw/kernel/include/, sw/kernel/Makefile, sw/common/tensor_cfg.h]

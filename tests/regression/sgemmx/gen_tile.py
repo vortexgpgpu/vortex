@@ -53,10 +53,12 @@ LM = 1 << (log2(NT) // 2)
 LN = NT // LM
 WTM, WTN = 4 * LM, 4 * LN
 
-# CTA: WARPS warps, arranged for the squarest tile: the most, from 4 up to 8,
-# that leave room for a second CTA on the core (its work covers this one's
-# barrier waits) and whose copies map onto the threads; else the most whose
-# copies map; else the most that fit at all.
+# CTA: WARPS warps, arranged for the squarest tile. With 32-thread warps, 8
+# warps when they fit, as CUTLASS's two-stage SIMT SGEMM (Sm50 MmaPipelined:
+# 64 x 64 x 8 CTA, 16 x 32 warp tiles). Else the most, from 4 up to 8, that
+# leave room for a second CTA on the core (its work covers this one's barrier
+# waits) and whose copies map onto the threads; else the most whose copies
+# map; else the most that fit at all.
 BK = knob('BK', 8)
 
 
@@ -84,6 +86,8 @@ def cta_copy_map(warps):
 
 def cta_warps():
     sizes = [1 << i for i in range(log2(min(NW, 8)), -1, -1)]
+    if NT == 32 and NW >= 8 and cta_lmem(8) <= LMEM_SIZE and cta_copy_map(8):
+        return 8
     for ctas in (2, 1):
         for w in sizes:
             if (ctas == 1 or w >= 4) and ctas * w <= NW and ctas * cta_lmem(w) <= LMEM_SIZE and cta_copy_map(w):
