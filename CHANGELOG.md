@@ -12,9 +12,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **arrive.expect_tx in one instruction (`VX_CFG_BAR_ARRIVE_TX_ENABLE`, off; DXA).** `vx_barrier_arrive_expect_tx` adds a local
   barrier's transactions and arrives. *Why:* one warp-control round trip less per stage: `sgemm2_dxa_ring` -1.56% (rtlsim,
   2026-12-17), +4 LUTs, +8 FFs, same depth. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md) §4.
-- **Asynchronous WGMMA (`VX_CFG_TCU_WGMMA_ENABLE`).** Every WGMMA holds only the slice's TCU, as `wgmma.mma_async`; `WG_COMMIT`
-  arrives on a barrier once the WGMMAs have read their operands. No sync WGMMA, no knob; `rs2[4]` is reserved. *Why:* -9.2% /
-  -10.2% cycles vs FU-locked issue (SimX). See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §4.13.
+- **Asynchronous WGMMA (`VX_CFG_TCU_WGMMA_ENABLE`).** A WGMMA holds only the slice's TCU; `WG_COMMIT` arrives once its WGMMAs
+  have read their operands; `rs2[4]` is reserved. *Why:* -9.2% / -10.2% cycles vs FU-locked issue (SimX, 2026-12-17); +≤628 LUT
+  on WGMMA builds that lacked the old knob. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §4.13.
 - **Local-memory store merging (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default).** At XLEN 64, store lanes writing the two
   halves of one 8-byte bank word share its access. *Why:* sgemm2 -n128, 531,159 -> 469,364 cycles (`h100`, 1 core, SimX,
   2026-12-17) for +1.4% LMEM LUTs (Beacon). See [lsu_pipeline_design.md](docs/designs/lsu_pipeline_design.md#52-local-path) §5.2.
