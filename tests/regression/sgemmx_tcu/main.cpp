@@ -454,14 +454,14 @@ int main(int argc, char *argv[]) {
   uint32_t N = xn;
   uint32_t K = xk;
 
-  const uint32_t warps = WM * WN;
+  const uint32_t warps = kWM * kWN;
   if (warps > num_warps) {
     std::cout << "Error: WM x WN warps (" << warps << ") exceeds device's capacity (" << num_warps << ")" << std::endl;
     return -1;
   }
-  uint32_t cta_M = WM * cfg::tileM;
-  uint32_t cta_N = WN * cfg::tileN;
-  uint32_t bk = KT * cfg::tileK;
+  uint32_t cta_M = kWM * cfg::tileM;
+  uint32_t cta_N = kWN * cfg::tileN;
+  uint32_t bk = kKT * cfg::tileK;
   // the main loop runs K blocks in pairs, one per stage
   if ((N % cta_N) != 0 || (K % (2 * bk)) != 0 || K == 0) {
     std::cout << "Error: N must be a multiple of the CTA tile N=" << cta_N << " and K of two K blocks ("
@@ -535,7 +535,7 @@ int main(int argc, char *argv[]) {
 
   // two stages: the kernel copies the next K tile while it computes on the other
   uint32_t smem_size = 2 * (cta_M + cta_N) * (bk + PAD) * sizeof(itype_t);
-  std::cout << std::dec << "Tiled CTA: warps=" << WM << "x" << WN << ", BK=" << bk << ", pad=" << PAD
+  std::cout << std::dec << "Tiled CTA: warps=" << kWM << "x" << kWN << ", BK=" << bk << ", pad=" << PAD
             << ", smem=" << smem_size << std::endl;
 #if OCC > 0
   {

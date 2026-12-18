@@ -9,9 +9,9 @@
 // the stage is released; its other warps exit. Warpgroups 1 and 2 are
 // consumers, each on its own output tile, taking the CTA's tiles in turn with
 // asynchronous WGMMAs; their k loops alternate through two order barriers. The
-// stage ring runs in tile order across both consumers. The defaults, at
-// 32-thread warps, are CUTLASS's 64 x 64 x 64 tile (32 accumulator registers),
-// four stages. C = A x B with A M x K row-major, B N x K (K-contiguous), C
+// stage ring runs in tile order across both consumers. At 32-thread warps
+// and four issue slices, a consumer's tile is CUTLASS's 64 x 64 x 64 (32
+// accumulator registers). C = A x B with A M x K row-major, B N x K (K-contiguous), C
 // row-major.
 #ifndef WGMMA_NRC
 #define WGMMA_NRC 32
@@ -25,14 +25,35 @@
 #define OTYPE fp32
 #endif
 
-// Shared-memory ring depth (stages of A and B in flight).
-#ifndef STAGES
-#define STAGES 4
+// The stage: kKSUB WGMMAs of K, CUTLASS's 64 at every warp size (the WGMMA
+// tile's K changes with it). The ring: as CUTLASS sizes its stage count from
+// shared memory (StageCountAutoCarveout), the most stages, a power of two up
+// to four, that the local memory holds; if it cannot hold two stages of 64,
+// the stage halves until it can. -DKSUB and -DSTAGES override.
+#include <tensor_cfg.h>
+namespace sgemmx_wg_tile {
+using cfg = vortex::tensor::wgmma_config_t<VX_CFG_NUM_THREADS, vortex::tensor::ITYPE,
+                                           vortex::tensor::OTYPE, WGMMA_NRC>;
+constexpr uint32_t stage_bytes(uint32_t ksub) {
+  return (VX_CFG_ISSUE_WIDTH * cfg::xtileM + cfg::xtileN) * ksub * cfg::tileK
+       * uint32_t(sizeof(vortex::tensor::ITYPE::dtype));
+}
+constexpr uint32_t fit_ksub(uint32_t ksub) {
+  return (ksub <= 1 || 2 * stage_bytes(ksub) <= VX_CFG_LMEM_SIZE) ? ksub : fit_ksub(ksub / 2);
+}
+constexpr uint32_t fit_stages(uint32_t stages, uint32_t ksub) {
+  return (stages <= 1 || stages * stage_bytes(ksub) <= VX_CFG_LMEM_SIZE) ? stages : fit_stages(stages / 2, ksub);
+}
+} // namespace sgemmx_wg_tile
+#ifdef KSUB
+constexpr uint32_t kKSUB = KSUB;
+#else
+constexpr uint32_t kKSUB = sgemmx_wg_tile::fit_ksub((64 / sgemmx_wg_tile::cfg::tileK) ? (64 / sgemmx_wg_tile::cfg::tileK) : 1);
 #endif
-
-// WGMMAs per stage: a stage holds KSUB x tileK of K.
-#ifndef KSUB
-#define KSUB 4
+#ifdef STAGES
+constexpr uint32_t kSTAGES = STAGES;
+#else
+constexpr uint32_t kSTAGES = sgemmx_wg_tile::fit_stages(4, kKSUB);
 #endif
 
 // LATE = cycles: each k-step one warp of each consumer warpgroup starts late,

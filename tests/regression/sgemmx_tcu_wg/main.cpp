@@ -353,7 +353,7 @@ int main(int argc, char *argv[]) {
     std::cout << "Error: N (" << N << ") must be a multiple of cta_N=" << cta_N << std::endl;
     return -1;
   }
-  const uint32_t BK = KSUB * cfg::tileK;
+  const uint32_t BK = kKSUB * cfg::tileK;
   if ((K % BK) != 0) {
     std::cout << "Error: K (" << K << ") must be a multiple of the stage depth BK=" << BK << std::endl;
     return -1;
@@ -377,8 +377,8 @@ int main(int argc, char *argv[]) {
 #endif
   uint32_t block_dim[2] = {warps * (uint32_t)NT, 1};
 
-  // SMEM: STAGES x {A [cta_M x BK], B [BK x cta_N]}.
-  uint32_t smem_size = STAGES * (cta_M * BK + BK * cta_N) * sizeof(itype_t);
+  // SMEM: kSTAGES x {A [cta_M x BK], B [BK x cta_N]}.
+  uint32_t smem_size = kSTAGES * (cta_M * BK + BK * cta_N) * sizeof(itype_t);
 
   // The CTA dispatcher puts a CTA's warp ranks on consecutive issue slices,
   // each on its slice's lowest free warp. A CTA launched while another CTA
@@ -408,7 +408,7 @@ int main(int argc, char *argv[]) {
   std::cout << "block: " << block_dim[0] << "x" << block_dim[1] << std::endl;
   std::cout << "matrix A: " << M << "x" << K << std::endl;
   std::cout << "matrix B: " << K << "x" << N << std::endl;
-  std::cout << "smem: " << smem_size << " bytes, stages=" << STAGES << ", BK=" << BK << std::endl;
+  std::cout << "smem: " << smem_size << " bytes, stages=" << kSTAGES << ", BK=" << BK << std::endl;
 
   kernel_arg.M = M;
   kernel_arg.N = N;

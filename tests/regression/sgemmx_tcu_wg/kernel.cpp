@@ -14,7 +14,9 @@ constexpr uint32_t kDescA = 0;
 constexpr uint32_t kDescB = 1;
 
 constexpr uint32_t kWG = VX_CFG_ISSUE_WIDTH;       // warps per warpgroup
-constexpr uint32_t BK = KSUB * ctx::tileK;         // K per stage
+static_assert(ctx::tileK == vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, WGMMA_NRC>::tileK,
+              "common.h sizes kKSUB on the context's WGMMA tile");
+constexpr uint32_t BK = kKSUB * ctx::tileK;         // K per stage
 constexpr uint32_t kCtaM = kWG * ctx::xtileM;      // a consumer's tile
 constexpr uint32_t kCtaN = ctx::xtileN;
 constexpr uint32_t kStageA = kCtaM * BK;           // elements
@@ -28,12 +30,12 @@ constexpr uint32_t kStage = kStageA + kCtaN * BK;  // elements
 // alternate and a consumer never waits on a full barrier more than one
 // generation ahead.
 constexpr uint32_t kBarFull = 1;
-constexpr uint32_t kBarRing = kBarFull + STAGES;
-constexpr uint32_t kBarOrder = kBarRing + 2 * STAGES;
-static_assert(kBarOrder + 2 <= VX_CFG_NUM_BARRIERS, "STAGES exceeds the barrier count");
-static_assert((STAGES & (STAGES - 1)) == 0, "STAGES is a power of two");
+constexpr uint32_t kBarRing = kBarFull + kSTAGES;
+constexpr uint32_t kBarOrder = kBarRing + 2 * kSTAGES;
+static_assert(kBarOrder + 2 <= VX_CFG_NUM_BARRIERS, "kSTAGES exceeds the barrier count");
+static_assert((kSTAGES & (kSTAGES - 1)) == 0, "kSTAGES is a power of two");
 
-using ring_t = ctx::commit_groups<STAGES>;
+using ring_t = ctx::commit_groups<kSTAGES>;
 
 __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const uint32_t N = arg->N;
@@ -51,7 +53,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 
   // Output tiles: this CTA's own, or, persistent, cta_lin, cta_lin + ncta,
   // ... Global k-step g of the ring is tile g / psteps, k-step g % psteps,
-  // on stage g % STAGES.
+  // on stage g % kSTAGES.
   const uint32_t tiles_x = N / kCtaN;
   const uint32_t psteps = K / BK;
 #if PERSIST
@@ -67,24 +69,24 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 
   // bit s: the phase full[s]'s first generation opens in
   uint32_t full_ph = 0;
-  for (uint32_t s = 0; s < STAGES; ++s) {
+  for (uint32_t s = 0; s < kSTAGES; ++s) {
     full_ph |= vt::barrier_init(bar_id(kBarFull + s), kUsers) << s;
   }
 
   if (wg == 0) {
     // the producer: both consumers' rings, which it waits on to refill a stage
     ring_t ring0(kBarRing, get_local_group_id(), kWG, kWG + 1);
-    ring_t ring1(kBarRing + STAGES, get_local_group_id(), kWG, kWG + 1);
+    ring_t ring1(kBarRing + kSTAGES, get_local_group_id(), kWG, kWG + 1);
     uint32_t g = 0;
     for (uint32_t j = 0; j < my_tiles; ++j) {
       const uint32_t t = cta_lin + j * ncta;
       const uint32_t trow = (t / tiles_x) * kCtaM;
       const uint32_t tcol = (t % tiles_x) * kCtaN;
       for (uint32_t ks = 0; ks < psteps; ++ks, ++g) {
-        const uint32_t s = g % STAGES;
-        if (g >= STAGES) {
+        const uint32_t s = g % kSTAGES;
+        if (g >= kSTAGES) {
           // the stage's previous k-step: its consumer's group of it
-          const uint32_t gp = g - STAGES;
+          const uint32_t gp = g - kSTAGES;
           const uint32_t jp = gp / psteps;
           const uint32_t gl = (jp / 2) * psteps + gp % psteps;
           if (jp & 1) {
@@ -111,7 +113,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       }
     }
     // every release is waited for, so the next CTA finds the rings idle
-    for (uint32_t gp = (g > STAGES) ? g - STAGES : 0; gp < g; ++gp) {
+    for (uint32_t gp = (g > kSTAGES) ? g - kSTAGES : 0; gp < g; ++gp) {
       const uint32_t jp = gp / psteps;
       const uint32_t gl = (jp / 2) * psteps + gp % psteps;
       if (jp & 1) {
@@ -126,7 +128,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   // a consumer: tiles j = c, c + 2, ... of the CTA's
   const uint32_t c = wg - 1;
   const uint32_t wm = warp_rank % kWG;
-  ring_t ring(kBarRing + c * STAGES, get_local_group_id(), kWG, kWG + 1);
+  ring_t ring(kBarRing + c * kSTAGES, get_local_group_id(), kWG, kWG + 1);
   // bit c: the phase order[c]'s first generation opens in
   uint32_t order_ph = 0;
   for (uint32_t o = 0; o < 2; ++o) {
@@ -149,8 +151,8 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       __asm__ volatile("fmv.w.x %0, zero" : "=f"(fragC.data[r]));
     }
     for (uint32_t g = j * psteps; g < (j + 1) * psteps; ++g) {
-      const uint32_t s = g % STAGES;
-      vt::barrier_wait(bar_id(kBarFull + s), ((full_ph >> s) ^ (g / STAGES)) & 1);
+      const uint32_t s = g % kSTAGES;
+      vt::barrier_wait(bar_id(kBarFull + s), ((full_ph >> s) ^ (g / kSTAGES)) & 1);
       auto stage = smem + s * kStage;
 #if LATE
       // one warp of the warpgroup starts the step late, so its group
@@ -161,7 +163,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         }
       }
 #endif
-      vt::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
+      vt::unroll_for<kKSUB>([&](auto kk_v) __attribute__((always_inline)) {
         constexpr uint32_t k = decltype(kk_v)::value * ctx::tileK;
         const auto desc_a = vt::vx_make_smem_desc(stage + a_off + k, BK * sizeof(ctx::input_t));
         const auto desc_b = vt::vx_make_smem_desc(stage + kStageA + k, BK * sizeof(ctx::input_t));
