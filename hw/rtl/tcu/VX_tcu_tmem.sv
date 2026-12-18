@@ -1438,6 +1438,8 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     || (cs1[6] && cols_bad(cs2, TCU_WG_FEDP_K))
                     || (~cs1[6] && cs2[31:TCU_SMEM_DESC_OFF_BITS] == 0)
                     || (cs3[31:TCU_SMEM_DESC_OFF_BITS] == 0);
+    `RUNTIME_ASSERT (~(c_push && c_cp) || (64'(cs2) + 64'(cs1[31:16]) * LANES * 4 <= `VX_CFG_LMEM_SIZE),
+        ("%t: %s: tc.cp copy source exceeds LMEM", $time, INSTANCE_ID))
     wire cp_bad = (cs1[31:16] == 0) || (32'(cs1[31:16]) % TC_N != 0) || (32'(cs1[15:0]) % TC_N != 0)
                || (cs2 % (CP_ROW_WORDS * 4) != 0) || ((32'(cs1[31:16]) * LANES) % CP_ROW_WORDS != 0)
                || (32'(cs1[15:0]) + 32'(cs1[31:16]) > COLS);

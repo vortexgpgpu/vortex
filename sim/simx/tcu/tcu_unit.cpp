@@ -1892,6 +1892,8 @@ public:
       err = "copy source must be whole LMEM bank rows";
     } else if (job.taddr + job.cols > kTmemCols) {
       err = "copy columns exceed TMEM";
+    } else if (uint64_t(job.a_base) + uint64_t(words) * 4 > VX_CFG_LMEM_SIZE) {
+      err = "copy source exceeds LMEM";
     }
     if (err) {
       tc_error("tc.cp", job.cta, err);

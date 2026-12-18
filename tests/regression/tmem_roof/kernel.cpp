@@ -76,8 +76,14 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       for (uint32_t i = 0; i < iters; ++i) {
         uint32_t s = i & (slabs - 1);
         if ((s & (cp_batch - 1)) == 0) {
+#ifdef TMEM_CP_OVERRUN
+          const auto last_row = csr_read_nv(VX_CSR_LOCAL_MEM_BASE) + VX_CFG_LMEM_SIZE
+                              - VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8);
+          tm::cp(a_col, reinterpret_cast<void*>(last_row), wg_cfg::fedpK);
+#else
           tm::cp(a_col + s * wg_cfg::fedpK, reinterpret_cast<uint8_t*>(smem) + s * a_bytes,
                  cp_batch * wg_cfg::fedpK);
+#endif
         }
         tm::mma(tm::make_idesc<vt::ITYPE>(n_frag, taddr, i == 0),
                 tm::tmem_col{a_col + s * wg_cfg::fedpK},
