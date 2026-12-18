@@ -68,6 +68,48 @@ constexpr uint32_t kAguHandover = 2;
 // response, from the cycle after their issue.
 constexpr uint32_t kOobQueueDepth = 2;
 
+constexpr uint32_t port_workers(uint32_t i) {
+  return (VX_CFG_NUM_DXA_CORES - i + kDxaMemPorts - 1) / kDxaMemPorts;
+}
+
+// On a shared return path the next worker cannot consume a response
+// while the head worker's fill registers are full. Arbitrate requests
+// alone and leave response ownership with DxaCore.
+class DxaReadArb : public SimObject<DxaReadArb> {
+public:
+  SimPortInArray<MemReq> inputs;
+  SimPortOut<MemReq> output;
+
+  DxaReadArb(const SimContext &ctx, const char *name, uint32_t count)
+      : SimObject<DxaReadArb>(ctx, name), inputs(this, count), output(this),
+        arb_(ArbiterType::RoundRobin, count), bits_(log2ceil(count)) {
+    if (count == 1)
+      inputs[0].bypass_to(output);
+  }
+
+protected:
+  void on_reset() { arb_.reset(); }
+  bool busy() const { return false; }
+
+  void on_tick() {
+    if (inputs[0].bypassed())
+      return;
+    auto mask = inputs.ready_mask();
+    if (!mask || output.full())
+      return;
+    auto winner = arb_.select(mask);
+    auto req = inputs[winner].pop();
+    req.tag = (req.tag << bits_) | winner;
+    output.send(std::move(req), default_delay(inputs.size(), 1));
+    arb_.commit(winner);
+  }
+
+private:
+  Arbiter arb_;
+  uint32_t bits_;
+  friend class SimObject<DxaReadArb>;
+};
+
 } // namespace
 
 // ════════════════════════════════════════════════════════════════════
@@ -264,6 +306,7 @@ public:
     // for a capture in the same cycle. gmem_arb_ already routes responses
     // back to RspOut[worker_id] (its input index) and restores the user's tag
     // (the per-worker slot id).
+    std::array<bool, kDxaMemPorts> served{};
     const auto first = rr_write_;
     lead_core_ = UINT32_MAX;
     used_parts_.fill(false);
@@ -275,7 +318,14 @@ public:
       if (w.state == WState::RUNNING) {
         tick_worker_smem_wr(w);
       }
-      capture_line(w, simobject_->worker_rsp_in.at(worker_id));
+      const uint32_t port = worker_id % kDxaMemPorts;
+      auto &rsp = simobject_->worker_rsp_in.at(kDxaMemPorts == 1 ? worker_id : port);
+      const auto bits = kDxaMemPorts == 1 ? 0u : log2ceil(port_workers(port));
+      const bool routed = !rsp.empty() && !served[port] &&
+                          (bits == 0 || (rsp.peek().tag & ((1u << bits) - 1)) == worker_id / kDxaMemPorts);
+      capture_line(w, routed ? &rsp : nullptr, bits);
+      if (kDxaMemPorts > 1 && routed)
+        served[port] = true;
       if (w.state == WState::RUNNING) {
         tick_worker_gmem_req(w);
       }
@@ -669,7 +719,7 @@ private:
   // transfer contexts, any line that finds the first register taken. A
   // response it cannot take stays on the memory response path and holds the
   // responses queued behind it.
-  void capture_line(Worker& w, SimPortIn<MemRsp>& ch) {
+  void capture_line(Worker& w, SimPortIn<MemRsp> *ch, uint32_t bits) {
     bool pend_busy  = false;
     bool defer_busy = false;
     for (uint32_t i = 0; i < w.inflight.size(); ++i) {
@@ -684,8 +734,8 @@ private:
       pend_busy = false;
     uint32_t slot = UINT32_MAX;
     bool from_oob = false;
-    if (!ch.empty()) {
-      slot = uint32_t(ch.peek().tag);
+    if (ch != nullptr) {
+      slot = uint32_t(ch->peek().tag >> bits);
       assert(slot < w.inflight.size() && w.inflight[slot].allocated);
     } else if (!w.oob_queue.empty() && cycle_ >= w.oob_queue.front().second) {
       slot = w.oob_queue.front().first;
@@ -704,8 +754,8 @@ private:
     if (from_oob) {
       w.oob_queue.pop_front();
     } else {
-      s.rsp_data = ch.peek().data;
-      ch.pop();
+      s.rsp_data = ch->peek().data;
+      ch->pop();
       --w.reads_out;
     }
     s.rsp_arrived = true;
@@ -1055,7 +1105,7 @@ DxaCore::DxaCore(const SimContext& ctx, const char* name, Socket* socket)
   , gmem_req_out(kDxaMemPorts)
   , gmem_rsp_in(kDxaMemPorts)
   , worker_req_out(this, VX_CFG_NUM_DXA_CORES)
-  , worker_rsp_in(this, VX_CFG_NUM_DXA_CORES, 2)
+  , worker_rsp_in(this, kDxaMemPorts == 1 ? VX_CFG_NUM_DXA_CORES : kDxaMemPorts, 2)
   , lmem_req_out(this, kCoresPerSocket * LMEM_PORTS_PER_CORE)
   , bar_release_out(kCoresPerSocket, this)
 {
@@ -1064,26 +1114,31 @@ DxaCore::DxaCore(const SimContext& ctx, const char* name, Socket* socket)
   char sname[100];
   for (uint32_t i = 0; i < kDxaMemPorts; ++i) {
     // Stripe consecutive workers across independently arbitrated ports.
-    const uint32_t size = (VX_CFG_NUM_DXA_CORES - i + kDxaMemPorts - 1) / kDxaMemPorts;
-    snprintf(sname, 100, "%s-gmem-arb%d", name, i);
-    auto arb = MemArbiter::Create(sname, ArbiterType::RoundRobin, size, 1);
-    gmem_arbs_.push_back(arb);
-    for (uint32_t j = 0; j < size; ++j) {
-      uint32_t w = i + j * kDxaMemPorts;
-      worker_req_out.at(w).bind(&arb->ReqIn.at(j));
-      arb->RspOut.at(j).bind(&worker_rsp_in.at(w));
+    if (kDxaMemPorts == 1) {
+      snprintf(sname, 100, "%s-gmem-arb", name);
+      gmem_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, VX_CFG_NUM_DXA_CORES, 1);
+      for (uint32_t w = 0; w < VX_CFG_NUM_DXA_CORES; ++w) {
+        worker_req_out.at(w).bind(&gmem_arb_->ReqIn.at(w));
+        gmem_arb_->RspOut.at(w).bind(&worker_rsp_in.at(w));
+      }
+      gmem_req_out.at(i) = &gmem_arb_->ReqOut.at(0);
+      gmem_rsp_in.at(i) = &gmem_arb_->RspIn.at(0);
+    } else {
+      snprintf(sname, 100, "%s-gmem-arb%d", name, i);
+      auto arb = DxaReadArb::Create(sname, port_workers(i));
+      for (uint32_t j = 0; j < port_workers(i); ++j)
+        worker_req_out.at(i + j * kDxaMemPorts).bind(&arb->inputs.at(j));
+      gmem_req_out.at(i) = &arb->output;
+      gmem_rsp_in.at(i) = &worker_rsp_in.at(i);
     }
   #ifdef SIMX_SOCKET_UNIT_MMU
     // The unit MMU's lookup starts from a registered request: the DXA owns it.
     snprintf(sname, 100, "%s-gmem-out%d", name, i);
     auto out_reg = MemReqSlice::Create(sname, 1);
-    arb->ReqOut.at(0).bind(&out_reg->In);
+    gmem_req_out.at(i)->bind(&out_reg->In);
     gmem_req_out.at(i) = &out_reg->Out;
     gmem_out_regs_.push_back(out_reg);
-  #else
-    gmem_req_out.at(i) = &arb->ReqOut.at(0);
   #endif
-    gmem_rsp_in.at(i) = &arb->RspIn.at(0);
   }
 
   impl_ = new Impl(this);

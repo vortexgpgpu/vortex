@@ -65,7 +65,7 @@ public:
   // from VX_CFG_NUM_DXA_CORES worker outputs.
   std::vector<SimPortOut<MemReq>*>  gmem_req_out;
   std::vector<SimPortIn<MemRsp>*>   gmem_rsp_in;
-  std::vector<MemArbiter::Ptr>     gmem_arbs_;
+  MemArbiter::Ptr                  gmem_arb_;
   std::vector<MemReqSlice::Ptr>    gmem_out_regs_;
 
   // Each worker's GMEM requests into gmem_arb_, and its responses back.
