@@ -15,6 +15,7 @@
 #include "addr_hash.h"
 #include "debug.h"
 #include "mem_block_pool.h"
+#include "stream_xbar.h"
 #include "types.h"
 #include <addr_map.h>
 #include <optional>
@@ -2829,7 +2830,7 @@ class CachePortArb : public SimObject<CachePortArb> {
 public:
   SimPortInArray<MemReq> ReqIn;   // core ports
   SimPortOutArray<MemReq> ReqOut; // banks
-  SimPortOutArray<MemReq> IoOut;  // non-cacheable requests, per port
+  SimPortOutArray<MemReq> IoOut;  // non-cacheable requests, per channel under slice binding
 
   CachePortArb(const SimContext &ctx, const char *name, const params_t &params,
                uint32_t num_inputs, uint32_t num_banks, uint32_t merge_group,
@@ -2837,7 +2838,7 @@ public:
       : SimObject<CachePortArb>(ctx, name)
       , ReqIn(this, num_inputs, 2)
       , ReqOut(this, num_banks)
-      , IoOut(this, num_inputs)
+      , IoOut(this, params.slice_map ? num_banks : num_inputs)
       , params_(params)
       , lg2_inputs_(log2ceil(num_inputs))
       // the request crossbar registers its output when it has more than two inputs
@@ -2866,6 +2867,11 @@ public:
       rr_.at(s).resize(num_banks * this->arb_slices(s));
     }
     realign_.resize(num_inputs);
+    if (params_.slice_map) {
+      // The bypass crossbars disable fanout slicing in both directions.
+      nc_requests_.emplace(this, num_inputs, num_banks, false);
+      nc_heads_.resize(num_inputs);
+    }
   }
 
   // Without a registered tree level the hardware crossbar is combinational
@@ -2975,6 +2981,8 @@ protected:
 
   void on_reset() {
     asleep_ = false;
+    if (nc_requests_)
+      nc_requests_->reset();
     for (auto &rr : rr_) {
       std::fill(rr.begin(), rr.end(), 0);
     }
@@ -3121,7 +3129,10 @@ protected:
     auto& wants = wants_;
     want.assign(nb * slices, 0);
     wants.assign(nb, 0);
+    bool bound_io = false;
     for (uint32_t i = 0; i < n; ++i) {
+      if (nc_requests_)
+        nc_heads_[i] = false;
       auto& in = ReqIn.at(i);
       if (in.empty() || followers.at(i)) {
         continue;
@@ -3131,7 +3142,10 @@ protected:
         continue;
       }
       if (req.flags.io) {
-        if (IoOut.at(i).try_send(req, 0)) {
+        if (nc_requests_) {
+          nc_heads_[i] = true;
+          bound_io = true;
+        } else if (IoOut.at(i).try_send(req, 0)) {
           in.pop();
         }
         continue;
@@ -3149,6 +3163,19 @@ protected:
         want.at(b * slices + i / slice_ports) |= 1u << (i % slice_ports);
         ++wants.at(b);
       }
+    }
+    if (bound_io) {
+      // Only arbitrate the original heads, even if a cached request just left.
+      nc_requests_->tick(ReqIn, IoOut,
+          [this](uint32_t i, const MemReq &) { return nc_heads_[i]; },
+          [this](const MemReq &req) { return params_.addr_bank_id(req.addr); },
+          [](uint32_t, const MemReq &) {},
+          [this](uint32_t i, MemReq req) {
+            uint64_t tag = (uint64_t(req.tag) << lg2_inputs_) | i;
+            VX_ASSERT((tag >> 32) == 0, "uncached request tag overflow");
+            req.tag = uint32_t(tag);
+            return req;
+          });
     }
     // each bank's arbiter, or each slice of its tree, grants one port per cycle
     for (uint32_t b = 0; b < nb; ++b) {
@@ -3533,7 +3560,9 @@ private:
   std::vector<realign_t> realign_;
   bool held_ = false; // some bank's skid register is occupied this cycle
   uint64_t collisions_ = 0;
+  std::optional<StreamXbar<MemReq>> nc_requests_;
   // per-tick scratch, kept to avoid an allocation per cycle
+  std::vector<bool> nc_heads_;
   std::vector<uint8_t>  followers_;
   std::vector<uint64_t> merged_;
   std::vector<uint32_t> want_;
@@ -3813,7 +3842,7 @@ public:
     const uint32_t mrsq = VX_CFG_CACHE_QUEUE_MODEL && config_.mrsq_size ? config_.mrsq_size : 2;
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
       snprintf(sname, 100, "%s-nc_arb%d", simobject->name().c_str(), i);
-      nc_mem_arbs_.at(i) = MemArbiter::Create(sname, ArbiterType::Priority, 2, 1, 0, 0,
+      nc_mem_arbs_.at(i) = MemArbiter::Create(sname, params_.slice_map ? ArbiterType::RoundRobin : ArbiterType::Priority, 2, 1, 0, 0,
                                               num_banks == config_.mem_ports ? mreq : 2, mrsq);
     }
     nc_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.mem_ports, 2);
@@ -3919,7 +3948,7 @@ public:
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel,
                                             default_delay(config_.num_inputs, num_banks), default_delay(config_.num_inputs, num_banks), crsq);
     }
-    if (config_.nc_enable && !VX_CFG_CACHE_NC_ARB) {
+    if (config_.nc_enable && !use_nc_arb()) {
       ++core_rsp_delay_;
     }
     if (port_arb_->merge_bits() != 0) {
@@ -3955,9 +3984,15 @@ public:
 
     // The cache reads the core-response crossbar's outputs and the port
     // arbiter's non-cacheable requests on ports of its own.
-    if (params_.slice_map)
-      nc_next_.assign(config_.mem_ports, 0);
-    io_req_in_ = SimPortInArray<MemReq>(simobject, config_.num_inputs, 2);
+    if (params_.slice_map) {
+      bound_.emplace(simobject, config_);
+    }
+    io_req_in_ = SimPortInArray<MemReq>(simobject, port_arb_->IoOut.size(), 2);
+    for (uint32_t i = 0; i < io_req_in_.size(); ++i) {
+      port_arb_->IoOut.at(i).bind(&io_req_in_.at(i));
+      if (bound_)
+        io_req_in_.at(i).set_registered_ready(true);
+    }
     if (bank_core_xbar_) {
       const bool direct = num_banks == 1 && config_.num_inputs == 1;
       bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, direct ? crsq : 2);
@@ -3969,7 +4004,6 @@ public:
       if (bank_core_xbar_) {
         bank_core_xbar_->RspOut.at(i).bind(&bank_rsp_in_.at(i));
       }
-      port_arb_->IoOut.at(i).bind(&io_req_in_.at(i));
     }
   }
 
@@ -3982,6 +4016,10 @@ public:
     init_cycles_ = SimPlatform::instance().launch_resetting() ? 0 : params_.sets_per_bank;
     port_arb_->set_init_cycles(init_cycles_);
     last_nc_ = false;
+    if (bound_) {
+      bound_->responses.reset();
+      std::fill(bound_->last_nc.begin(), bound_->last_nc.end(), false);
+    }
   }
 
   // The line initialization, a flush in progress, or a flush token at a port's
@@ -4002,10 +4040,12 @@ public:
       return;
     }
 
-    // A single grant covers every port, including merged responses.
     auto &cached = rsp_mcast_ ? mcast_rsp_in_ : bank_rsp_in_;
-    bool grant_nc = true;
-    if (use_nc_arb()) {
+    bool grant_nc = !bound_;
+    if (bound_) {
+      this->processBoundResponses(cached);
+    } else if (use_nc_arb()) {
+      // The unbound switch grants one class across all ports.
       bool nc = false, hit = false, ready = false;
       for (auto &port : nc_rsp_in_)
         nc |= !port.empty();
@@ -4025,10 +4065,10 @@ public:
       }
     }
 
-    for (uint32_t i = 0, n = config_.mem_ports; i < n; ++i) {
+    for (uint32_t i = 0; grant_nc && i < config_.mem_ports; ++i) {
       // Forward non-cacheable arbiter's output (1) to core response ports
       auto &bypass = nc_rsp_in_.at(i);
-      if (grant_nc && !bypass.empty()) {
+      if (!bypass.empty()) {
         auto &mem_rsp = bypass.peek();
         if (this->processBypassResponse(mem_rsp)) {
           bypass.pop();
@@ -4047,7 +4087,7 @@ public:
     }
 
     // schedule core responses
-    const bool grant_cached = use_nc_arb() ? !grant_nc : !rsp_mcast_;
+    const bool grant_cached = !bound_ && (use_nc_arb() ? !grant_nc : !rsp_mcast_);
     const unsigned delay = use_nc_arb() ? unsigned(config_.core_out_buf) : core_rsp_delay_;
     for (uint32_t req_id = 0; grant_cached && req_id < config_.num_inputs; ++req_id) {
       auto &bank_rsp = cached.at(req_id);
@@ -4060,20 +4100,11 @@ public:
       }
     }
 
-    if (params_.slice_map) {
+    if (bound_) {
       for (uint32_t channel = 0; channel < config_.mem_ports; ++channel) {
-        auto &next = nc_next_.at(channel);
-        for (uint32_t k = 0; k < config_.num_inputs; ++k) {
-          uint32_t id = (next + k) % config_.num_inputs;
-          auto &in = io_req_in_.at(id);
-          if (in.empty() || params_.addr_bank_id(in.peek().addr) != channel)
-            continue;
-          if (processBypassRequest(in.peek(), id)) {
-            in.pop();
-            next = (id + 1) % config_.num_inputs;
-          }
-          break;
-        }
+        auto &in = io_req_in_.at(channel);
+        if (!in.empty() && nc_bypass_out_.at(channel).try_send(in.peek(), 0))
+          in.pop();
       }
       return;
     }
@@ -4180,8 +4211,8 @@ public:
       // an IO token also waits for the non-cacheable path, which carries the
       // IO writes it orders
       if ((fwd_op_ & VX_FENCE_IO) && mem_req_empty) {
-        for (uint32_t i = 0, n = config_.num_inputs; i < n; ++i) {
-          mem_req_empty &= (port_arb_->IoOut.at(i).size() == 0);
+        for (auto &out : port_arb_->IoOut) {
+          mem_req_empty &= (out.size() == 0);
         }
         for (auto &arb : nc_mem_arbs_) {
           mem_req_empty &= (arb->ReqIn.at(0).size() == 0) && (arb->ReqIn.at(1).size() == 0);
@@ -4325,7 +4356,42 @@ public:
 
 private:
   bool last_nc_ = false;
-  bool use_nc_arb() const { return VX_CFG_CACHE_NC_ARB && config_.nc_enable; }
+  bool use_nc_arb() const { return params_.slice_map || (VX_CFG_CACHE_NC_ARB && config_.nc_enable); }
+
+  struct BoundBypass {
+    BoundBypass(Cache *owner, const Config &config)
+        : responses(owner, config.mem_ports, config.num_inputs, false)
+        , stage(owner, config.num_inputs, 2)
+        , last_nc(config.num_inputs) {
+      for (auto &port : stage)
+        port.set_registered_ready(true);
+    }
+
+    StreamXbar<MemRsp> responses;
+    SimPortInArray<MemRsp> stage;
+    std::vector<bool> last_nc;
+  };
+
+  void processBoundResponses(SimPortInArray<MemRsp> &cached) {
+    for (uint32_t i = 0; i < config_.num_inputs; ++i) {
+      auto &nc = bound_->stage.at(i);
+      auto &hit = cached.at(i);
+      bool take_nc = !nc.empty() && (hit.empty() || !bound_->last_nc[i]);
+      auto &in = take_nc ? nc : hit;
+      if (!in.empty() && core_rsp_out_.at(i).try_send(in.peek(), unsigned(config_.core_out_buf))) {
+        in.pop();
+        bound_->last_nc[i] = take_nc;
+      }
+    }
+    bound_->responses.tick(nc_rsp_in_, bound_->stage,
+        [](uint32_t, const MemRsp &) { return true; },
+        [this](const MemRsp &rsp) { return rsp.tag & ((1u << params_.log2_num_inputs) - 1); },
+        [](uint32_t, const MemRsp &) {},
+        [this](uint32_t, MemRsp rsp) {
+          rsp.tag >>= params_.log2_num_inputs;
+          return rsp;
+        });
+  }
 
   bool processBypassResponse(const MemRsp &mem_rsp) {
     // core response backpressure check
@@ -4342,7 +4408,7 @@ private:
 
   bool processBypassRequest(const MemReq &core_req, uint32_t req_id) {
     // Push core request to non-cacheable arbiter's input (1)
-    uint32_t mem = params_.slice_map ? params_.addr_bank_id(core_req.addr) : req_id % config_.mem_ports;
+    uint32_t mem = req_id % config_.mem_ports;
     if (nc_bypass_out_.at(mem).full())
       return false; // stall
     MemReq mem_req(core_req);
@@ -4380,7 +4446,7 @@ private:
   SimPortOutArray<MemReq> net_out_;       // [mem port] their next hop
   SimPortOutArray<MemReq> token_out_;     // [bank lane] flush tokens
   SimPortInArray<MemRsp>  bank_rsp_in_;   // [core port] crossbar outputs
-  std::vector<uint32_t> nc_next_;
+  std::optional<BoundBypass> bound_;
   SimPortInArray<MemReq>  io_req_in_;     // [core port] non-cacheable requests
   SimPortOutArray<MemRsp> core_rsp_out_;  // [core port] core responses
   SimPortInArray<MemRsp>  mcast_rsp_in_;  // [core port] wires from the response network

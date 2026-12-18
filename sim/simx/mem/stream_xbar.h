@@ -46,12 +46,12 @@ public:
     return levels;
   }
 
-  StreamXbar(SimObjectBase *owner, uint32_t inputs, uint32_t outputs)
+  StreamXbar(SimObjectBase *owner, uint32_t inputs, uint32_t outputs, bool slice = true)
       : inputs_(inputs)
       , outputs_(outputs)
       , join_rr_(outputs)
       , requests_(outputs) {
-    for (uint32_t n = inputs; n > kSliceThreshold; n = slice_count(n)) {
+    for (uint32_t n = inputs; slice && n > kSliceThreshold; n = slice_count(n)) {
       levels_.emplace_back(owner, n, outputs);
     }
     this->reset();

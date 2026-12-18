@@ -26,12 +26,18 @@ MemRsp reply(const MemReq& req, uint8_t value) {
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3) {
-    fail("expected read-merge and cached-port arguments");
+  if (argc != 3 && argc != 4) {
+    fail("expected read-merge, cached-port and optional slice-bind arguments");
   }
   const unsigned merge = std::stoul(argv[1]);
   const unsigned cached_port = std::stoul(argv[2]);
+  const bool bound = argc == 4 && std::stoul(argv[3]);
+  const bool independent = bound && cached_port != 0;
   Cache::Config config{};
+  if (bound) {
+    // Keep the bypass stream within channel zero's first granule.
+    config.slice_granule = 2 * count * VX_CFG_MEM_BLOCK_SIZE;
+  }
   config.size = 2048;
   config.L = config.S = config.W = log2ceil(VX_CFG_MEM_BLOCK_SIZE);
   config.B = 1;
@@ -128,7 +134,7 @@ int main(int argc, char** argv) {
   bool last_io = false;
   bool monitor = true, blocked = false, saw_full = false;
   unsigned cached_while_full = 0;
-  unsigned alternating = 0;
+  unsigned alternating = 0, concurrent = 0;
   unsigned held_cycles = 0;
   for (unsigned cycle = 0; cycle < 1000; ++cycle) {
     auto& in = cache->core_req_in.at(cached_port);
@@ -147,8 +153,11 @@ int main(int argc, char** argv) {
       }
       const auto& rsp = port.peek();
       bool io = rsp.tag < count;
-      // All ready outputs see the same class from the shared switch grant.
-      if (monitor) {
+      if (independent) {
+        if (last_delivery == cycle)
+          ++concurrent;
+        last_delivery = cycle;
+      } else {
         if (last_delivery == cycle) {
           fail("switch delivered cached and bypass responses in the same cycle");
         }
@@ -162,7 +171,7 @@ int main(int argc, char** argv) {
         last_io = io;
       }
     }
-    if (alternating >= 8 && monitor) {
+    if ((independent ? concurrent : alternating) >= 8 && monitor) {
       monitor = false;
       blocked = true;
     }
@@ -197,10 +206,10 @@ int main(int argc, char** argv) {
     }
     if (received[0] == count && received[1] == count) {
       if (held_cycles != 16) {
-        fail("did not exercise round-robin under contention and output backpressure");
+        fail("did not exercise contested or concurrent responses and output backpressure");
       }
       std::cout << "PASSED: merge=" << merge << " cached_port=" << cached_port
-                << " alternating=" << alternating << " cached while NC full=" << cached_while_full
+                << " bound=" << bound << " concurrent=" << concurrent << " alternating=" << alternating << " cached while NC full=" << cached_while_full
                 << " cached and NC responses=" << count << '/' << count << '\n';
       return 0;
     }

@@ -13,3 +13,5 @@ run: $(PROJECT)
 	./$(PROJECT) 0 1
 	./$(PROJECT) 2 0
 	./$(PROJECT) 2 1
+	./$(PROJECT) 0 0 1
+	./$(PROJECT) 0 1 1
