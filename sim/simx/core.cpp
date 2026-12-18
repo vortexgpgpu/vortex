@@ -343,9 +343,11 @@ public:
 #endif
 
     // The first icache port does the same for the icache.
-    snprintf(sname, 100, "%s-icache_flush_buf", name.c_str());
-    icache_flush_buf_ = TxBuffer<MemReq>::Create(sname, 2);
-    ic_req_out.at(0)->bind(&icache_flush_buf_->In);
+    if (VX_CFG_FLUSH_REQ_BUF) {
+      snprintf(sname, 100, "%s-icache_flush_buf", name.c_str());
+      icache_flush_buf_ = TxBuffer<MemReq>::Create(sname, 2);
+      ic_req_out.at(0)->bind(&icache_flush_buf_->In);
+    }
 
     // The core's cache ports carry virtual addresses; under VM the socket's
     // MMUs translate them.
@@ -354,7 +356,7 @@ public:
       simobject_->dcache_rsp_in.at(p) = dc_rsp_in.at(p);
     }
     for (uint32_t f = 0; f < ICACHE_NUM_REQS; ++f) {
-      simobject_->icache_req_out.at(f) = (f == 0) ? &icache_flush_buf_->Out : ic_req_out.at(f);
+      simobject_->icache_req_out.at(f) = (VX_CFG_FLUSH_REQ_BUF && f == 0) ? &icache_flush_buf_->Out : ic_req_out.at(f);
       simobject_->icache_rsp_in.at(f) = ic_rsp_in.at(f);
     }
 

@@ -177,6 +177,8 @@ VX_CFG_IBUF_SIZE = 4
 VX_CFG_FETCH_INFLIGHT = 1
 # Register the scheduler pick before the fetch unit request buffer.
 VX_CFG_FETCH_REQ_BUF = 1
+# Register port zero after the I-cache flush arbiter.
+VX_CFG_FLUSH_REQ_BUF = 1
 # Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch
 # credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS).
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
