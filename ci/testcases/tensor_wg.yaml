@@ -52,6 +52,22 @@ tests:
   app: sgemm_tcu_wg
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8
+# Sixteen warps on one issue slice: more than 8 per slice selects the
+# scoreboard's matrix arbiter, beside which the asynchronous WGMMA's TCU issue
+# lock is computed, and up to 16 one-warp CTAs take turns on the block.
+- id: sgemm_tcu_wg-iw1-nw16
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg
+  args: -m32 -n64 -k32
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8
+  touches: [hw/rtl/tcu, hw/rtl/core/VX_scoreboard.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor,
+    tests/regression/sgemm_tcu_wg/]
 - id: sgemm_tcu_wg-5
   via: blackbox
   drivers:

@@ -70,6 +70,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
     // DXA: load per-warp compressed A, plus shared B.
     if (is_dxa_warp) {
+      // The previous tile's group has read its operands: smem may restage.
+      // The other warps pass the staging barrier only after this wait.
+      cg.wait_group<0>();
       bar.expect_tx(num_warps + 1);
       for (uint32_t w = 0; w < num_warps; ++w) {
         auto A_smem_w = reinterpret_cast<ctx::input_t*>(smem_base + w * per_warp_section);
@@ -105,10 +108,6 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
     cg.commit_group();
-    cg.wait_group<0>();
-
-    // Sync after WGMMA before next DXA overwrites smem.
-    bar.arrive_and_wait();
   }
 
   // Store C tile to global memory
