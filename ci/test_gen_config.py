@@ -38,6 +38,29 @@ def test_configurations_the_rule_allows_resolve(cflags):
     gc.resolve_config(VX_CONFIG, cflags, xlen=32)
 
 
+@pytest.mark.parametrize("key, value", [
+    ("DCACHE_WORD_SIZE", 32),
+    ("DCACHE_WORD_SIZE", 0),
+    ("DCACHE_CHANNELS", 3),
+    ("DCACHE_CHANNELS", 0),
+])
+def test_invalid_coalescer_geometry_is_rejected(key, value):
+    with pytest.raises(ValueError, match="VX_CFG_" + key):
+        gc.resolve_config(VX_CONFIG, f"-DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_{key}={value}", xlen=32)
+
+
+def test_unmerged_lanes_need_one_channel_each():
+    flags = "-DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_DCACHE_WORD_SIZE=4"
+    gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    with pytest.raises(ValueError, match="VX_CFG_DCACHE_CHANNELS"):
+        gc.resolve_config(VX_CONFIG, flags + " -DVX_CFG_DCACHE_CHANNELS=2", xlen=32)
+
+
+def test_two_channels_can_serve_one_wide_word():
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_DCACHE_WORD_SIZE=64 "
+                      "-DVX_CFG_DCACHE_CHANNELS=2", xlen=64)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],

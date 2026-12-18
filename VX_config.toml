@@ -155,6 +155,15 @@ rule = "expr: $VX_CFG_FETCH_INFLIGHT == 1 or ($VX_CFG_FETCH_INFLIGHT > 1 and not
 error = "Fetch ahead requires fixed-width instructions and single-instruction groups"
 
 [[check]]
+# A coalesced request packs the lane payload into whole cache words.
+rule = "expr: $VX_CFG_DCACHE_WORD_SIZE > 0 and ($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN // 8)) % $VX_CFG_DCACHE_WORD_SIZE == 0"
+error = "VX_CFG_DCACHE_WORD_SIZE must be positive and divide the bytes in VX_CFG_NUM_LSU_LANES lanes at the configured XLEN"
+
+[[check]]
+rule = "expr: $VX_CFG_DCACHE_CHANNELS > 0 and $VX_CFG_NUM_LSU_LANES % $VX_CFG_DCACHE_CHANNELS == 0 and (($VX_CFG_NUM_LSU_LANES > 1 and $VX_CFG_DCACHE_WORD_SIZE > ($VX_CFG_XLEN // 8)) or $VX_CFG_DCACHE_CHANNELS == $VX_CFG_NUM_LSU_LANES)"
+error = "VX_CFG_DCACHE_CHANNELS must divide VX_CFG_NUM_LSU_LANES and equal it when the LSU bypasses the coalescer"
+
+[[check]]
 rule = "expr: not ($VX_CFG_TCU_SWIZZLE_ENABLE and $VX_CFG_TCU_TMEM_ENABLE)"
 error = "TCU_SWIZZLE_ENABLE requires warp-issued WGMMA and cannot be combined with TCU_TMEM_ENABLE"
 
