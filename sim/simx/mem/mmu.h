@@ -15,6 +15,7 @@
 #include "../types.h"
 #include "mmu_tlb.h"
 #include "tlb_types.h"
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <mem.h>
@@ -82,6 +83,11 @@ public:
   // report is queued. Parked work holds no channel packet, so quiescence
   // is not visible to the platform without it.
   bool empty() const;
+  // A store may leave the last output register without a response to wake
+  // the MMU. Keep ticking until the barrier sees the client's idle level.
+  bool busy() const {
+    return reserved_port_ != num_ports_ || !this->empty() || std::find(client_idle_sent_.begin(), client_idle_sent_.end(), false) != client_idle_sent_.end();
+  }
 
   // Perf counter accessors.
   uint64_t tlb_reads()    const { return tlb_.reads(); }

@@ -128,6 +128,7 @@ public:
 
   PtwMux(const SimContext& ctx, const char* name, uint32_t num_inputs);
   ~PtwMux();
+  bool busy() const { return false; }
 
 protected:
   void on_reset();
