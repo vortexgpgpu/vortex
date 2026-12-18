@@ -373,11 +373,19 @@ int main(int argc, char *argv[]) {
   // warps_per_cta is the WGMMA group size (= VX_CAPS_ISSUE_WIDTH, NOT
   // VX_CFG_NUM_WARPS which is warps-per-core). mc_group_size = warps-per-core / warps-per-CTA.
   const uint32_t warps_per_cta = warps;
-  const uint32_t mc_group_size = (uint32_t)num_warps_cap / warps_per_cta;
+  // The group is a launch cluster: it must divide the grid's Y extent, and its
+  // CTAs' shared memory must fit the core's local memory together.
+  uint64_t lmem_cap = 0;
+  RT_CHECK(vx_device_query(device, VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap));
+  uint32_t mc_group_size = (uint32_t)num_warps_cap / warps_per_cta;
+  while (mc_group_size > 1
+      && (grid_dim[1] % mc_group_size != 0 || (uint64_t)mc_group_size * smem_size > lmem_cap)) {
+    mc_group_size >>= 1;
+  }
   if (mc_group_size < 2) {
-    std::cout << "Warning: NUM_WARPS_per_core (" << num_warps_cap
-              << ") too small for mc_group_size >= 2 with " << warps_per_cta
-              << "-warp CTAs; multicast degenerates to single receiver\n";
+    std::cout << "Warning: no multicast group of 2 or more fits (" << num_warps_cap << " warps per core, "
+              << warps_per_cta << "-warp CTAs, grid Y " << grid_dim[1] << ", " << smem_size
+              << " bytes of shared memory per CTA); multicast degenerates to a single receiver\n";
   }
   kernel_arg.mc_group_size = mc_group_size;
   std::cout << "mc_group_size=" << mc_group_size << " (intra-core multicast)\n";
