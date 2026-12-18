@@ -19,7 +19,9 @@
 // stimulus: on-screen, clipped by the near and far planes, w at or near 0,
 // NaN/Inf) through gfx_pipe::pipe_prim_setup + pipe_prim_scissor and through
 // the RTL; the record stream must match word for word (a NaN float word matches
-// any NaN), with every word outside the head and the read set zero.
+// any NaN), with every word outside the head and the read set zero. Pass 0
+// leads with directed triangles (kDirected), drawn with the near plane on and
+// no cull.
 //
 //   raster_geom_core [-p passes] [-n prims per pass] [-s seed] [-v]
 
@@ -61,6 +63,45 @@ struct Rec {
 
 bool float_prim_word(int w) { return (w >= 17 && w <= 39) && !(w >= 32 && w <= 34); }
 
+// Triangles whose near clip cuts a vertex that rounds onto the other side of
+// the far plane than both ends of its edge: geom_prim_vector seed 1, index
+// 79652 (w = inf, halfz), and a finite one in both clip-z conventions.
+struct Directed {
+  float pos[12];
+  bool halfz;
+};
+const Directed kDirected[] = {
+    {{0x1.5edcacp-1f, -0x1.267c74p-1f, 0x1.fdb564p+0f, 0x1.636b08p-1f,
+      0x1.30d74ep+1f, -0x1.a368aap+0f, -0x1.cb0326p+2f, __builtin_inff(),
+      0x1.4bf168p-1f, -0x1.248be2p-1f, 0x1.b274f2p-3f, 0x1.62a8b8p-1f},
+     true},
+    {{-0x1.0d3b48p-2f, 0x1.37c854p-1f, 0x1.54cbcp-2f, 0x1.209b9p-1f,
+      0x1.d9ded8p-2f, 0x1.b6431p-1f, -0x1.08e07p+15f, -0x1.88594cp+16f,
+      0x1.b954acp-1f, -0x1.30c3dp-1f, 0x1.2141ap-24f, 0x1.189d2p-25f},
+     false},
+    {{-0x1.0d3b48p-2f, 0x1.37c854p-1f, 0x1.54cbcp-2f, 0x1.209b9p-1f,
+      0x1.d9ded8p-2f, 0x1.b6431p-1f, -0x1.08e07p+15f, -0x1.88594cp+16f,
+      0x1.b954acp-1f, -0x1.30c3dp-1f, 0x1.2141ap-24f, 0x1.189d2p-25f},
+     true},
+};
+const int kNumDirected = sizeof(kDirected) / sizeof(kDirected[0]);
+
+// A directed triangle's vertices and viewport (halfz needs one) into in[].
+void set_directed(uint32_t *in, const Directed &d) {
+  for (int i = 0; i < 12; ++i) {
+    in[GP_IN_V0X + i] = u(d.pos[i]);
+  }
+  const float w = (float)in[GP_IN_WIDTH], h = (float)in[GP_IN_HEIGHT];
+  in[GP_IN_VP_EN] = d.halfz;
+  in[GP_IN_VP_HALFZ] = d.halfz;
+  in[GP_IN_VP_SX] = u(0.5f * w);
+  in[GP_IN_VP_TX] = u(0.5f * w);
+  in[GP_IN_VP_SY] = u(0.5f * h);
+  in[GP_IN_VP_TY] = u(0.5f * h);
+  in[GP_IN_VP_MINZ] = u(0.0f);
+  in[GP_IN_VP_MAXZ] = u(1.0f);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -99,6 +140,10 @@ int main(int argc, char **argv) {
     geom_prim_vector(seed, 1000000 + pass, draw);
     const uint32_t ptype = (uint32_t)(pass % 4);
     draw[GP_IN_PRIM_TYPE] = ptype;
+    if (pass == 0) {
+      draw[GP_IN_NEAR_OFF] = 0;
+      draw[GP_IN_CULL] = 0;
+    }
     const bool strip = ptype == 1 && rnd(2);
     const uint32_t run0 = rnd(3) ? 0 : rnd(100);
     sim->width = draw[GP_IN_WIDTH];
@@ -150,6 +195,10 @@ int main(int argc, char **argv) {
       in.head = strip && rnd(6) == 0;
       in.skip = rnd(40) == 0;
       in.drop = !in.skip && rnd(40) == 0;
+      if (pass == 0 && p < kNumDirected) {
+        set_directed(in.v, kDirected[p]);
+        in.skip = in.drop = false;
+      }
       const uint32_t start = in.head ? 0 : run;
       in.v[GP_IN_STIPPLE] = strip ? u((float)start) : 0;
       uint32_t out[GP_OUT_COUNT];

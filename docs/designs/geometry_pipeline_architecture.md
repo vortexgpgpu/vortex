@@ -193,6 +193,10 @@ source it is generated from is `pipe_prim_setup` in
 - II 64, latency 507 cycles (8 rounds); units FMA ×10, FDIV, FSQRT, FCVT.
 - Generated at configure time into `<build>/hw/raster/VX_raster_geom_prep.sv`
   (≈0.5 MB, not kept in git).
+- A vertex the near plane cuts from an edge whose ends are on the same side of
+  the far plane is clipped by the far plane as on that side, whatever side its
+  rounded position gives, so the far plane crosses the polygon at most twice: at
+  most 5 vertices, 3 jobs.
 - A primitive of type `SETUP_PRIM_POLYGON` is one primitive per edge or vertex,
   three per triangle; in fill mode only the first makes a job.
 - Stalls, round counter included, while the sequencer cannot take its output.
