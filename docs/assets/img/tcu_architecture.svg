@@ -159,7 +159,7 @@
   <path d="M 460 812 L 460 862" class="flowg"/>
   <path d="M 890 812 L 890 862" class="flowg"/>
   <path d="M 1333 812 L 1333 862" class="flow"/>
-  <rect x="24" y="972" width="1512" height="112" rx="6" class="none"/>
+  <rect x="24" y="972" width="1512" height="112" class="grp"/>
   <text x="40" y="998" class="t"><tspan class="num">⑩</tspan> asynchronous issue and commits</text>
   <text x="40" y="1022" class="ts">VX_scoreboard: the TCU lock holds the slice's TCU</text>
   <text x="40" y="1038" class="ts">for one warp's WGMMA; other warps issue to every</text>
@@ -182,5 +182,5 @@
   <path d="M 760 1028 L 800 1028" class="flow"/>
   <path d="M 1100 1028 L 1140 1028" class="flow"/>
   <text x="24" y="1108" class="tt">Purple = pipeline glue · blue = tensor logic · gold = storage · white = the arithmetic array · dashed blue = operands and metadata into the core · gold arrows = memory traffic.</text>
-  <text x="24" y="1130" class="tt">VX_tcu_wgmma, the tile buffers and the CTA lock exist only with VX_CFG_TCU_WGMMA_ENABLE; the metadata path exists only with sparse or MX formats enabled; ⑩ (dashed grey) only with VX_CFG_TCU_ASYNC_ENABLE.</text>
+  <text x="24" y="1130" class="tt">VX_tcu_wgmma, the tile buffers, the CTA lock and ⑩ exist only with VX_CFG_TCU_WGMMA_ENABLE; the metadata path exists only with sparse or MX formats enabled.</text>
 </svg>
