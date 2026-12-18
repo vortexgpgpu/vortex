@@ -16,6 +16,7 @@
 // output readies (from all-ready to sparse). Fails on the first mismatch; also requires every output to have been granted.
 
 #include "VVX_kmu_bus_arb_top.h"
+#include "VX_config.h"
 #include "verilated.h"
 #include <cstdint>
 #include <cstdio>
@@ -43,7 +44,7 @@ int main(int argc, char **argv) {
     t->in_kind = (rng() % 4) == 0; // mostly compute (the round-robin path)
     t->in_eop = (rng() % 3) != 0;
     t->in_tail = (rng() % 2) != 0;
-    t->in_dest = rng();
+    t->in_dest = rng() % (VX_CFG_NUM_CLUSTERS * VX_CFG_NUM_CORES);
     t->in_seed = (uint32_t)rng();
     auto *w = reinterpret_cast<uint8_t *>(&t->out_ready);
     for (size_t i = 0; i < sizeof(t->out_ready); ++i) {
@@ -53,6 +54,9 @@ int main(int argc, char **argv) {
         bool on = density == 0 ? r < 32 : density == 1 ? r < 8
                                       : density == 2   ? r < 56
                                                        : r < 1;
+#ifdef KBA_N
+        on &= i * 8 + b < KBA_N;
+#endif
         v |= (uint8_t)(on << b);
       }
       w[i] = v;

@@ -216,9 +216,11 @@ run-tcu-agu:
 # six whose fragment digit is dest / 3 (a level of non-power-of-two width).
 run-kmu-bus-arb:
 	$(MAKE) -C kmu_bus_arb clean
-	$(MAKE) -C kmu_bus_arb run
+	$(MAKE) -C kmu_bus_arb run CONFIGS="-DVX_CFG_NUM_CORES=8"
 	$(MAKE) -C kmu_bus_arb clean
-	$(MAKE) -C kmu_bus_arb run CONFIGS="-DKBA_N=6 -DKBA_DIV=3"
+	$(MAKE) -C kmu_bus_arb run CONFIGS="-DKBA_N=6 -DKBA_DIV=3 -DVX_CFG_NUM_CORES=18"
+	$(MAKE) -C kmu_bus_arb clean
+	$(MAKE) -C kmu_bus_arb run CONFIGS="-DVX_CFG_KMU_CORE_MASK_ENABLE -DVX_CFG_NUM_CORES=8"
 	$(MAKE) -C kmu_bus_arb clean
 
 # TFU datapath and VX_fp_rcp, bit-exact against the sw/common golden model.
