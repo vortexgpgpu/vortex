@@ -174,11 +174,7 @@ KV260 the registers and device memory mapped into the process by
 mapping the target's addresses; the runtime is built with
 `HOST_ARCH=aarch64` and runs on the board); `TARGET=avedsim` (the default) loads the
 in-process kernel, with a sparse device memory and each register access
-costing the kernel cycles a PCIe access would. `TARGET=cpu` runs the target
-compiled by Foldsim's CPU backend (`sim/foldsim_cpu`,
-`make -C hw/syn/foldsim TARGET=cpu cpu`) behind the same emulator interface:
-Foldsim's CPU host plays the control block and times each memory port with
-the same bank model. Register names come from the
+costing the kernel cycles a PCIe access would. Register names come from the
 installed shell's `include/foldsim_regs.h`. On open the runtime:
 
 1. checks the kernel's ID and `VERSION` against the header;

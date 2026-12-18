@@ -177,8 +177,7 @@ circt()
     rm -rf circt circt.tar.bz2*
 }
 # Foldsim: the FAME-5 simulator compiler of hw/syn/foldsim (the Foldsim
-# driver and foldsim-opt) and its CPU backend, built on CIRCT, packaged in
-# parts as circt is.
+# driver and foldsim-opt), built on CIRCT, packaged in parts as circt is.
 foldsim()
 {
     fetch_parts foldsim foldsim/$OSVERSION

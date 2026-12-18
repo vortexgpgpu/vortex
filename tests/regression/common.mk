@@ -306,7 +306,6 @@ endif
 
 # foldsim: TARGET=hw runs FPGA_BIN_DIR's image (hw/syn/foldsim) on its card: foldsim.vbin
 # on the V80, foldsim.xclbin on an XRT card (sw/runtime/foldsim/card.mk);
-# TARGET=cpu runs it compiled by Foldsim-CPU (sim/foldsim_cpu), in-process;
 # TARGET=avedsim, the default, simulates the same kernel in-process. The card
 # of TARGET=hw (FOLDSIM_CARD, FOLDSIM_RUN_ENV) is decided as the runtime decides it.
 ifneq ($(filter run-foldsim,$(MAKECMDGOALS)),)
@@ -314,7 +313,7 @@ include $(VORTEX_HOME)/sw/runtime/foldsim/card.mk
 endif
 
 run-foldsim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,avedsim)
 ifeq ($(TARGET), hw)
 ifeq ($(FOLDSIM_CARD_FLOW), aved)
 	$(VORTEX_HOME)/ci/v80_preflight.sh

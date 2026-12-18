@@ -3,8 +3,7 @@ include ../common.mk
 # TARGET=hw runs a foldsim image (hw/syn/foldsim) on its card (card.mk): the
 # V80 through VRT, an XRT card (the U55C, ...) through XRT, a Kria SoM (the
 # KV260) through vortex-kria.ko, on its A53s (HOST_ARCH=aarch64);
-# TARGET=avedsim simulates the same kernel in-process (sim/foldsim);
-# TARGET=cpu runs Vortex compiled by Foldsim-CPU, in-process (sim/foldsim_cpu).
+# TARGET=avedsim simulates the same kernel in-process (sim/foldsim).
 ifeq ($(strip $(TARGET)),)
 override TARGET := avedsim
 endif
@@ -44,10 +43,6 @@ ifeq ($(TARGET), avedsim)
 CXXFLAGS += -DFOLDSIM_EMUL
 LDFLAGS += -L$(DESTDIR) -lfoldsim_emul
 EMUL := $(DESTDIR)/libfoldsim_emul.so
-else ifeq ($(TARGET), cpu)
-CXXFLAGS += -DFOLDSIM_EMUL
-LDFLAGS += -L$(DESTDIR) -lfoldsim_cpu
-EMUL := $(DESTDIR)/libfoldsim_cpu.so
 else ifeq ($(TARGET)$(FOLDSIM_CARD_FLOW), hwkria)
 ifneq ($(HOST_ARCH),aarch64)
 $(error FOLDSIM_CARD=$(FOLDSIM_CARD) runs on the SoM's A53s: build it with HOST_ARCH=aarch64)
@@ -62,7 +57,7 @@ else ifeq ($(TARGET), hw)
 CXXFLAGS += $(if $(VRT_HOME),-I$(VRT_HOME)/include) $(shell pkg-config --cflags jsoncpp libxml-2.0 2>/dev/null)
 LDFLAGS += $(if $(VRT_HOME),-L$(VRT_HOME)/lib) -lvrt -lvrtdpp
 else
-$(error TARGET must be hw, avedsim or cpu (got '$(TARGET)'))
+$(error TARGET must be hw or avedsim (got '$(TARGET)'))
 endif
 
 ifdef DEBUG
@@ -90,9 +85,6 @@ driver: $(EMUL)
 $(DESTDIR)/libfoldsim_emul.so: force
 	DESTDIR=$(DESTDIR) $(MAKE) -C $(ROOT_DIR)/sim/foldsim lib CONFIGS='$(CONFIGS)' $(if $(PERF),PERF=$(PERF))
 
-$(DESTDIR)/libfoldsim_cpu.so: force
-	DESTDIR=$(DESTDIR) $(MAKE) -C $(ROOT_DIR)/sim/foldsim_cpu lib CONFIGS='$(CONFIGS)'
-
 $(DESTDIR)/$(PROJECT): $(SRCS) $(EMUL) $(CONFIG_FILE)
 	$(CXX) $(CXXFLAGS) $(SRCS) $(LDFLAGS) -o $@
 
@@ -104,7 +96,6 @@ $(CONFIG_FILE): force
 
 clean-driver:
 	DESTDIR=$(DESTDIR) $(MAKE) -C $(ROOT_DIR)/sim/foldsim clean
-	DESTDIR=$(DESTDIR) $(MAKE) -C $(ROOT_DIR)/sim/foldsim_cpu clean
 
 clean-runtime:
 	rm -f $(DESTDIR)/$(PROJECT)

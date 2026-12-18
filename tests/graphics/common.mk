@@ -226,15 +226,14 @@ run-rtlsim: $(PROJECT) kernel.vxbin
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=rtlsim ./$(PROJECT) $(OPTS)
 
 # foldsim: TARGET=hw runs FPGA_BIN_DIR's image (hw/syn/foldsim) on its card
-# (sw/runtime/foldsim/card.mk), TARGET=cpu the Foldsim-CPU build, any other
-# TARGET (avedsim, the default) the same kernel simulated in-process; as in
+# (sw/runtime/foldsim/card.mk), any other TARGET (avedsim, the default) the same kernel simulated in-process; as in
 # tests/regression/common.mk.
 ifneq ($(filter run-foldsim,$(MAKECMDGOALS)),)
 include $(VORTEX_HOME)/sw/runtime/foldsim/card.mk
 endif
 
 run-foldsim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,avedsim)
 ifeq ($(TARGET), hw)
 ifeq ($(FOLDSIM_CARD_FLOW), aved)
 	$(VORTEX_HOME)/ci/v80_preflight.sh
