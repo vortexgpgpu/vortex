@@ -1086,6 +1086,9 @@ tests:
 - id: parity-bar-vis-lsu-drain
   check: model_parity
   tolerance: 0.002
+  parity_known_issue: >-
+    RV64 also exceeds 0.2% on upstream c849d4b54 running
+    bar_vis_scope with 8 LSU lanes (16468 SimX vs 16702 RTL cycles).
   via: blackbox
   app: bar_vis_scope
   xlen: [64]
@@ -1221,6 +1224,9 @@ tests:
 - id: parity-warp-rate-mul-add
   check: model_parity
   tolerance: 0.002
+  parity_known_issue: >-
+    RV64 also exceeds 0.2% on upstream c849d4b54 running
+    warp_rate with multiply-add (28744 SimX vs 28584 RTL cycles).
   via: blackbox
   app: warp_rate
   xlen: [64]
