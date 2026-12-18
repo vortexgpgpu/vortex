@@ -405,7 +405,8 @@ public:
 // All geometry derived from NT and NRC alone (NRA=4 fixed):
 //   tcM = 2^ceil(log2(NT)/2),  tcN = tcK = 2^floor(log2(NT)/2)
 //   xtileM = 2*tcM,  xtileN = NRC*NT/xtileM,  xtileK = 2*tcK
-//   m_steps = 2; k_steps is 2 normally, or 1 with a doubled-K WGMMA FEDP.
+//   m_steps = 2; k_steps is 2 normally, or 1 with a doubled-K WGMMA FEDP;
+//   sparse_k_steps = 1 (a sparse step spans the tile).
 template <uint32_t NT, typename It, typename Ot, uint32_t NRC_ = 8>
 struct wgmma_config_t {
 private:
@@ -432,6 +433,8 @@ public:
   static constexpr uint32_t tileK = xtileK * i_ratio;
   static constexpr uint32_t m_steps = 2;
   static constexpr uint32_t k_steps = xtileK / fedpK;
+  // A sparse uop spans 2 x tcK of K, the whole tile: two dense steps, or the one doubled-K step.
+  static constexpr uint32_t sparse_k_steps = (k_steps > 1) ? (k_steps / 2) : 1;
   static constexpr uint32_t b_blk_k = fedpK * i_ratio; // K elements per dense B block
   static constexpr uint32_t NRC = NRC_;
 };
