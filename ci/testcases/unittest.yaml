@@ -258,6 +258,10 @@ tests:
     via: script
     run: "make -C hw/unittest/amo_alu run"
     touches: [hw/rtl/cache/VX_amo_alu.sv, hw/unittest/amo_alu]
+  - id: cache-plru
+    via: script
+    run: "make -C hw/unittest/cache run PROJECT=cache_plru"
+    touches: [hw/rtl/cache, hw/unittest/cache]
   - id: hw-cache-mshr
     via: script
     run: "make -C hw/unittest/cache_mshr run"

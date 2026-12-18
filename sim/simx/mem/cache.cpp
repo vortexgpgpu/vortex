@@ -257,7 +257,6 @@ static inline bool sector_written(const sector_t& sec) {
 
 struct line_t {
   uint64_t tag;
-  uint32_t lru_ctr;
   std::vector<sector_t> sectors;       // sectors_per_line (1 when no sectoring)
 
   bool any_valid() const {
@@ -269,7 +268,6 @@ struct line_t {
     return false;
   }
   void reset() {
-    lru_ctr = 0;
     for (auto &s : sectors) s.reset();
   }
 };
@@ -299,9 +297,12 @@ static inline void sector_merge(sector_t& sec, const std::shared_ptr<mem_block_t
 struct set_t {
   std::vector<line_t> lines;
   uint32_t fifo_ptr;    // next victim for FIFO policy
+  std::vector<bool> plru_tree;
 
-  set_t(uint32_t num_ways, uint32_t sectors_per_line)
-      : lines(num_ways), fifo_ptr(0) {
+  set_t(uint32_t num_ways, uint32_t sectors_per_line, uint8_t policy)
+      : lines(num_ways)
+      , fifo_ptr(0)
+      , plru_tree(policy == Cache::PLRU ? (size_t{1} << log2ceil(num_ways)) - 1 : 0) {
     for (auto &line : lines)
       line.sectors.resize(sectors_per_line);
   }
@@ -311,118 +312,50 @@ struct set_t {
       line.reset();
     }
     fifo_ptr = 0;
+    std::fill(plru_tree.begin(), plru_tree.end(), false);
   }
 
-  // Pure tag lookup: returns the line-resident way (tag match with any sector
-  // valid) or -1; fills free/repl line ids. No mutation. The caller derives a
-  // sector hit by checking the requested sector's valid bit on the returned way.
-  // Callers must invoke update_lru() *after* all stall checks pass, otherwise
-  // PLRU counters drift on retry.
-  int tag_match(uint64_t tag, uint8_t policy, uint32_t rand_idx,
-                int *free_line_id, int *repl_line_id) const {
-    int hit_line_id = -1;
-    *free_line_id = -1;
-    *repl_line_id = 0;
+  void update_plru(uint32_t way) {
+    if (plru_tree.empty()) {
+      return;
+    }
+    for (size_t node = plru_tree.size() + way; node != 0;) {
+      size_t parent = (node - 1) / 2;
+      plru_tree.at(parent) = (node % 2) != 0;
+      node = parent;
+    }
+  }
 
-    uint32_t max_cnt = 0;
-    bool has_valid = false;
-    bool plru_chosen = false;
-
-    for (uint32_t i = 0, n = lines.size(); i < n; ++i) {
-      const auto &line = lines.at(i);
-
-      if (!line.any_valid()) {
-        if (*free_line_id == -1)
-          *free_line_id = i;
-        continue;
-      }
-      has_valid = true;
-
-      if (line.tag == tag)
-        hit_line_id = i;
-
-      if (policy == Cache::PLRU) {
-        if (!plru_chosen || line.lru_ctr >= max_cnt) {
-          max_cnt = line.lru_ctr;
-          *repl_line_id = i;
-          plru_chosen = true;
+  uint32_t select_victim(uint8_t policy, uint32_t rand_idx) const {
+    if (policy == Cache::FIFO) {
+      return fifo_ptr;
+    }
+    if (int way = find_invalid_way(); way != -1) {
+      return way;
+    }
+    if (policy == Cache::PLRU) {
+      size_t node = 0;
+      size_t first_way = 0;
+      for (size_t span = (plru_tree.size() + 1) / 2; span != 0; span /= 2) {
+        // A rounded tree can extend past the last physical way.
+        const bool right = (first_way + span < lines.size()) && plru_tree.at(node);
+        if (right) {
+          first_way += span;
         }
+        node = 2 * node + 1 + right;
       }
+      return first_way;
     }
-
-    // Select victim per policy (for miss path).
-    switch (policy) {
-    case Cache::FIFO:
-      *repl_line_id = fifo_ptr % lines.size();
-      break;
-    case Cache::RANDOM:
-      *repl_line_id = rand_idx % lines.size();
-      break;
-    case Cache::PLRU:
-    default:
-      if (!has_valid)
-        *repl_line_id = (*free_line_id != -1) ? *free_line_id : 0;
-      break;
-    }
-
-    return hit_line_id;
+    return rand_idx % lines.size();
   }
 
-  // Apply PLRU age update for a tag access. Pass hit_line_id == -1 for a miss
-  // (all valid lines age, no reset). Call once per *committed* access.
-  void update_lru(int hit_line_id) {
-    for (uint32_t i = 0, n = lines.size(); i < n; ++i) {
-      auto &line = lines.at(i);
-      if (!line.any_valid())
-        continue;
-      if ((int)i == hit_line_id) {
-        line.lru_ctr = 0;
-      } else {
-        ++line.lru_ctr;
+  int find_invalid_way() const {
+    for (uint32_t way = 0; way < lines.size(); ++way) {
+      if (!lines.at(way).any_valid()) {
+        return way;
       }
     }
-  }
-
-  // Choose a victim line for installing a fill. Does NOT mutate state.
-  int select_victim(uint8_t policy, uint32_t rand_idx,
-                    int *free_line_id, int *repl_line_id) const {
-    *free_line_id = -1;
-    *repl_line_id = 0;
-
-    uint32_t max_cnt = 0;
-    bool has_valid = false;
-
-    for (uint32_t i = 0, n = lines.size(); i < n; ++i) {
-      const auto &line = lines.at(i);
-      if (!line.any_valid()) {
-        if (*free_line_id == -1)
-          *free_line_id = i;
-        continue;
-      }
-      has_valid = true;
-      if (policy == Cache::PLRU) {
-        if (line.lru_ctr >= max_cnt) {
-          max_cnt = line.lru_ctr;
-          *repl_line_id = i;
-        }
-      }
-    }
-
-    switch (policy) {
-    case Cache::FIFO:
-      *repl_line_id = fifo_ptr % lines.size();
-      break;
-    case Cache::RANDOM:
-      *repl_line_id = rand_idx % lines.size();
-      break;
-    case Cache::PLRU:
-    default:
-      if (!has_valid)
-        *repl_line_id = (*free_line_id != -1) ? *free_line_id : 0;
-      break;
-    }
-
-    return (*free_line_id != -1) ? *free_line_id : *repl_line_id;
+    return -1;
   }
 
   // Find the way currently resident for `tag` (any sector valid), or -1.
@@ -855,7 +788,7 @@ public:
             const Cache::Config &config,
             const params_t &params,
             uint32_t bank_id)
-      : SimObject<CacheBank>(ctx, name), core_req_in(this, 2), core_rsp_out(this), mem_req_out(this), mem_rsp_in(this, config.mshr_size + AMO_PASSTHRU_CAP), config_(config), params_(params), bank_id_(bank_id), mem_req_delay_(mem_req_delay(config)), sets_(params.sets_per_bank, set_t(params.lines_per_set, params.sectors_per_line)), mshr_(config.mshr_size, config.is_llc), pipe_req_(this, std::max<uint32_t>(2u, config.latency)), lazy_q_(this, lazyq_size(config)), rand_ctr_(0), adm_seq_ctr_(0)
+      : SimObject<CacheBank>(ctx, name), core_req_in(this, 2), core_rsp_out(this), mem_req_out(this), mem_rsp_in(this, config.mshr_size + AMO_PASSTHRU_CAP), config_(config), params_(params), bank_id_(bank_id), mem_req_delay_(mem_req_delay(config)), sets_(params.sets_per_bank, set_t(params.lines_per_set, params.sectors_per_line, config.repl_policy)), mshr_(config.mshr_size, config.is_llc), pipe_req_(this, std::max<uint32_t>(2u, config.latency)), lazy_q_(this, lazyq_size(config)), rand_ctr_(0), adm_seq_ctr_(0)
 #if VX_CFG_EXT_A_ENABLED
       , amo_unit_(__MAX(2u, (uint32_t)VX_CFG_AMO_RS_SIZE))
 #endif
@@ -1526,12 +1459,7 @@ private:
     if (is_refill) {
       line_id = resident_id; // add a sector to the resident copy; no eviction
     } else {
-      int32_t free_id = -1, repl_id = 0;
-      line_id = set.select_victim(config_.repl_policy, rand_ctr_, &free_id, &repl_id);
-      // The FIFO pointer names the victim even when another way is free.
-      if (config_.repl_policy == Cache::FIFO) {
-        line_id = repl_id;
-      }
+      line_id = set.select_victim(config_.repl_policy, rand_ctr_);
       auto &victim_line = set.lines.at(line_id);
 
       // Count the victim's dirty sectors; the egress queue must accept all
@@ -1581,7 +1509,8 @@ private:
 
     auto &line = set.lines.at(line_id);
     line.tag     = addr_tag;
-    line.lru_ctr = 0;
+    if (!is_refill)
+      set.update_plru(line_id);
     auto &sec    = line.sectors.at(sector_id);
     if (bank_req.nodata) {
       sec.valid      = true;
@@ -1869,8 +1798,7 @@ private:
       uint64_t addr_tag  = params_.addr_tag(bank_req.addr);
       uint32_t sector_id = params_.addr_sector_id(bank_req.addr);
       auto &set          = sets_.at(set_id);
-      int32_t free_id = -1, repl_id = 0;
-      int present_id = set.tag_match(addr_tag, config_.repl_policy, rand_ctr_, &free_id, &repl_id);
+      int present_id = set.find_resident(addr_tag);
       // Probe targets only the sector the AMO addresses; other sectors of the
       // same line are independent and stay resident.
       int hit_id = (present_id != -1 && set.lines.at(present_id).sectors.at(sector_id).valid) ? present_id : -1;
@@ -1981,8 +1909,7 @@ private:
       uint64_t addr_tag  = params_.addr_tag(bank_req.addr);
       uint32_t sector_id = params_.addr_sector_id(bank_req.addr);
       auto &set          = sets_.at(set_id);
-      int32_t free_id = -1, repl_id = 0;
-      int present_id = set.tag_match(addr_tag, config_.repl_policy, rand_ctr_, &free_id, &repl_id);
+      int present_id = set.find_resident(addr_tag);
       // Sector hit: line resident AND the requested sector valid (and complete
       // when the access reads it).
       const bool needs_data = !bank_req.write;
@@ -2040,8 +1967,8 @@ private:
         if (!this->commitAmo(bank_req, set, hit_id, set_id))
           return; // stall
         this->amo_release(bank_req);
-        if (config_.repl_policy == Cache::PLRU)
-          set.update_lru(hit_id);
+        if (hit_id != -1)
+          set.update_plru(hit_id);
         pipe_req_.pop();
         return;
       }
@@ -2082,8 +2009,8 @@ private:
         crsp_sent_ = true;
         DT(3, this->name() << " replay-rsp: " << rsp);
       }
-      if (config_.repl_policy == Cache::PLRU)
-        set.update_lru(hit_id);
+      if (hit_id != -1)
+        set.update_plru(hit_id);
 
       pipe_req_.pop();
     } break;
@@ -2094,10 +2021,7 @@ private:
       uint32_t sector_id = params_.addr_sector_id(bank_req.addr);
       auto &set          = sets_.at(set_id);
 
-      int32_t free_id = -1, repl_id = 0;
-      // Pure tag match — no LRU mutation here. update_lru() commits below,
-      // after all stall checks pass, otherwise PLRU drifts on retry.
-      int present_id = set.tag_match(addr_tag, config_.repl_policy, rand_ctr_, &free_id, &repl_id);
+      int present_id = set.find_resident(addr_tag);
       // Sector hit: line resident AND the requested sector valid (a sector miss
       // on a resident line takes the miss path and refills just that sector).
       // A load or AMO to a partial sector misses and refetches it.
@@ -2151,8 +2075,8 @@ private:
           assert(config_.is_llc && "AMO Core+hit reached non-LLC bank");
           if (!this->commitAmo(bank_req, set, hit_id, set_id))
             return; // stall
-          if (config_.repl_policy == Cache::PLRU)
-            set.update_lru(hit_id);
+          if (hit_id != -1)
+            set.update_plru(hit_id);
           --pending_mshr_size_;
           this->pipeLineErase(set_id, addr_tag, sector_id, bank_req);
           pipe_req_.pop();
@@ -2288,8 +2212,8 @@ private:
         else                ++perf_stats_.read_misses;
       }
 
-      if (config_.repl_policy == Cache::PLRU)
-        set.update_lru(hit_id);
+      if (hit_id != -1)
+        set.update_plru(hit_id);
       --pending_mshr_size_;
       this->pipeLineErase(set_id, addr_tag, sector_id, bank_req);
       pipe_req_.pop();
