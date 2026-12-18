@@ -1040,3 +1040,54 @@ tests:
     clusters: 2
     cores: 4
     l2cache: true
+
+# A barrier that waits only for its own warp's accesses and stores in flight
+# (VX_CFG_BAR_DRAIN_SCOPE=1): tiled SGEMM's barriers on two LSU blocks, and
+# bar_vis_scope's checking CTAs beside CTAs with reads outstanding.
+- id: parity-sgemm2-lmem-iw2-bar-warp
+  check: model_parity
+  via: blackbox
+  app: sgemm2
+  args: -n64 -t16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+- id: parity-bar-vis-bar-warp
+  check: model_parity
+  via: blackbox
+  app: bar_vis_scope
+  args: -w4
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+# The same across an 8-cycle link to the data cache, which a store crosses
+# before the cache accepts it while the loads' responses cross it back.
+- id: parity-bar-vis-bar-warp-link
+  check: model_parity
+  via: blackbox
+  app: bar_vis_scope
+  args: -w4
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_L1_LINK_LATENCY=8
+# The barrier must wait for a cold first LSU packet after the others hit.
+- id: parity-bar-vis-split-load
+  check: model_parity
+  via: blackbox
+  app: bar_vis_scope
+  xlen: [64]
+  args: -b -g2 -w4 -r8 -n65536
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+# Checking and loading CTAs share a core with 16 ALU and eight LSU lanes.
+- id: parity-bar-vis-lanes
+  check: model_parity
+  tolerance: 0.01
+  via: blackbox
+  app: bar_vis_scope
+  xlen: [64]
+  args: -w4
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_FPU_LANES=32 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_NUM_GPR_BANKS=8 -DVX_CFG_DISPATCH_QUEUE_SIZE=8 -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_FETCH_INFLIGHT=4 -DVX_CFG_BRANCH_REG=0 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_FETCH_REQ_BUF=0 -DVX_CFG_FLUSH_REQ_BUF=0 -DVX_CFG_OPC_MERGE_BUF=0
+# A core-wide barrier waits through the cycle the LSU scheduler releases its
+# last load tag. The cold first packet stays outstanding after the warm ones.
+- id: parity-bar-vis-lsu-drain
+  check: model_parity
+  tolerance: 0.002
+  via: blackbox
+  app: bar_vis_scope
+  xlen: [64]
+  args: -b -g1 -w4 -r64 -n1048576
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_NUM_ALU_LANES=16

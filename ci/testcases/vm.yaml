@@ -487,3 +487,28 @@ tests:
   args: -n16
   env:
     VORTEX_VM_MEGAPAGE_HEAP: 1
+
+# A barrier that waits only for its own warp's accesses
+# (VX_CFG_BAR_DRAIN_SCOPE=1) on two LSU blocks, with its stores still to pass
+# the dcache MMU while the odd CTAs stream loads through it.
+- id: parity-vm-bar-vis-bar-warp
+  check: model_parity
+  via: blackbox
+  app: bar_vis_scope
+  args: -w4
+  configs+: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1
+# Two warps arrive on separate slots after a core-wide rendezvous. BAR.ARRIVE
+# waits for translated fetches through the cycle the cache takes the request.
+- id: parity-vm-bar-arrive-imem-drain
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: bar_slot_phase
+  configs+: >-
+    -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2
+    -DVX_CFG_FETCH_INFLIGHT=4 -DVX_CFG_BRANCH_REG=0 -DVX_CFG_BAR_DRAIN_SCOPE=1
+    -DVX_CFG_FETCH_REQ_BUF=0 -DVX_CFG_FLUSH_REQ_BUF=0
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1
