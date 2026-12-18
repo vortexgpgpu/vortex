@@ -174,7 +174,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   if (warp_rank == 0) {
 #ifdef TMEM_BAD_FREE
     tm::dealloc(taddr + TMEM_BAD_FREE, 32);
-#else
+#elif !defined(TMEM_SKIP_FREE)
     tm::dealloc(taddr, tmem_cols);
 #endif
   }

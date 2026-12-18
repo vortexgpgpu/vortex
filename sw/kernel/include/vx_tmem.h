@@ -125,8 +125,8 @@ inline constexpr uint32_t alloc_cols(uint32_t cols) {
 // VX_CFG_TCU_TMEM_COLS), owned by the CTA; waits until they are free. A CTA
 // allocates within the budget it was launched with, so it never waits on a
 // CTA that is not running. One warp allocates and shares the column; the
-// columns are freed by dealloc() or when the CTA exits. The column is returned
-// in thread 0 only (the other threads' values are undefined), so thread 0
+// CTA must wait for all uses to complete and call dealloc() before exiting.
+// Only thread 0 receives the column (other threads' values are undefined) and
 // stores it for the CTA, as tcgen05.alloc writes it to shared memory.
 inline uint32_t alloc(uint32_t ncols) {
   uint32_t col;
