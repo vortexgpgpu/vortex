@@ -1366,11 +1366,9 @@ package VX_gpu_pkg;
     typedef struct packed {
         logic [BAR_ADDR_W-1:0] addr;
         logic                  is_done;
-    `ifdef VX_CFG_TCU_WGMMA_ENABLE
-        logic                  is_arrive; // WG_COMMIT arrival, not a transaction event
+        logic                  is_arrive; // an arrival, not a transaction event
         logic                  phase;     // arrival: the phase the program expects
         logic [BAR_SIZE_W-1:0] size_m1;   // arrival: participants - 1
-    `endif
     } txbar_t;
 
     typedef struct packed {
