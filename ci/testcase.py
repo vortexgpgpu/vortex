@@ -1137,12 +1137,15 @@ def effective_run(case):
     import gen_config
     import perf_baseline
     flags = perf_baseline.resolved_configs(case)
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        gen_config.main(["-c", os.path.join(perf_baseline._source_root(), "VX_config.toml"),
-                         "--cflags=" + flags + " -DVX_CFG_XLEN=32"])
+    config = os.path.join(perf_baseline._source_root(), "VX_config.toml")
+    resolved = []
+    for xlen in case.xlens:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gen_config.main(["-c", config, f"--cflags={flags} -DVX_CFG_XLEN={xlen}"])
+        resolved.append(tuple(sorted(out.getvalue().split())))
     app_defines = sorted(t for t in flags.split() if not t.startswith("-DVX_CFG_"))
-    return (case.app, case.args, case.flags, tuple(sorted(out.getvalue().split())),
+    return (case.app, case.args, case.flags, tuple(resolved),
             tuple(app_defines), tuple(case.xlens), tuple(case.legs),
             tuple(sorted(case.env.items())))
 
