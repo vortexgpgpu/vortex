@@ -224,7 +224,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
   for (uint32_t i = 0; i < num_k_tiles; ++i) {
     if (i != 0) {
-      cg.wait_group<0>(); // tile i-1's operands read: buf0 may restage
+      // Only the loader waits for tile i-1's operands to be read before it
+      // restages buf0; the others pass the staging barrier after its wait.
+      if (is_dxa_warp) {
+        cg.wait_group<0>();
+      }
       load_tile(A_cur, B_cur, bar_cur, i * ctx::tileK);
     }
     vx_barrier(bar_cur, num_bar_warps);   // tile i staged
