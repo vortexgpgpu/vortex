@@ -480,15 +480,23 @@ tests:
   app: dogfood
   args: -n1 -tbar
 # The FPnew FPU backend. Its div/sqrt latency depends on the operands, so
-# fdiv-special makes the lanes of a warp finish out of step; fflags-lanes checks
-# the warp's flags across lanes, and fp-nanbox the 64-bit NaN-boxing.
+# fdiv-special makes the lanes of a warp finish out of step.
 - id: dogfood-fpnew
   via: blackbox
   drivers:
   - rtlsim
   app: dogfood
-  args: -n16 -xbar -xgbar
+  args: -n16 -xbar -xgbar -xfp-nanbox -xfflags-lanes
   configs: -DVX_CFG_FPU_TYPE_FPNEW
+# The two FPnew tests that cvfpu's div/sqrt fails; -c runs both past the first failure.
+- id: dogfood-fpnew-cvfpu
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -c -tfp-nanbox -tfflags-lanes
+  configs: -DVX_CFG_FPU_TYPE_FPNEW
+  known_issue: "cvfpu div/sqrt: 0/0 raises DZ with NV; at XLEN 64 an unboxed F32 operand is used as a number (#631)"
 # Fewer FPU lanes than threads: an instruction runs as several lane packets,
 # and packets of different warps' instructions complete interleaved, so each
 # must carry its flags to its own warp.
@@ -508,6 +516,7 @@ tests:
   app: dogfood
   args: -n16 -tfflags-lanes
   configs: -DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_NUM_FPU_LANES=2
+  known_issue: "cvfpu div/sqrt: 0/0 raises DZ with NV (#631)"
   xlen:
   - 32
 # NaN-boxing of single-precision operands on the DSP backend's FMA and
