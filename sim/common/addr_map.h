@@ -28,13 +28,12 @@ public:
   };
 
   constexpr L2SliceMap(uint32_t slices, uint32_t granule, uint32_t line_size, uint32_t sets = 1)
-    : slice_mask_(slices - 1)
-    , set_mask_(sets - 1)
-    , slice_bits_(log2ceil(slices))
-    , local_low_bits_(log2ceil(granule) + (slices > 1))
-    , line_bits_(log2ceil(line_size)) {
-    if (!ispow2(slices) || !ispow2(granule) || !ispow2(line_size)
-     || !ispow2(sets) || granule < line_size) {
+      : slice_mask_(slices - 1)
+      , set_mask_(sets - 1)
+      , slice_bits_(log2ceil(slices))
+      , local_low_bits_(log2ceil(granule) + (slices > 1))
+      , line_bits_(log2ceil(line_size)) {
+    if (!ispow2(slices) || !ispow2(granule) || !ispow2(line_size) || !ispow2(sets) || granule < line_size) {
       throw std::invalid_argument("L2 slice map requires powers of two and granule >= line size");
     }
   }
@@ -87,4 +86,4 @@ private:
   uint32_t line_bits_;
 };
 
-}
+} // namespace vortex

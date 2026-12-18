@@ -12,12 +12,12 @@
 // limitations under the License.
 
 #include "cache.h"
-#include "mem_block_pool.h"
+#include "addr_hash.h"
 #include "debug.h"
+#include "mem_block_pool.h"
 #include "types.h"
 #include <addr_map.h>
 #include <optional>
-#include "addr_hash.h"
 #if VX_CFG_EXT_A_ENABLED
 #include "amo_unit.h"
 #endif
@@ -141,7 +141,7 @@ struct params_t {
     this->local_tag_start = config.L + index_bits;
     if (config.slice_granule != 0) {
       VX_ASSERT(!config.bypass && !set_hash && config.mem_ports <= 64 && (1u << config.B) == config.mem_ports,
-               "slice binding needs a cache with one memory port per bank and an unmodified local set index");
+                "slice binding needs a cache with one memory port per bank and an unmodified local set index");
       this->slice_map.emplace(1u << config.B, config.slice_granule, 1u << config.L, sets);
     }
     assert(slice_map || !bank_hash || (config.B != 0 && config.B <= 8));
@@ -811,7 +811,21 @@ public:
             const Cache::Config &config,
             const params_t &params,
             uint32_t bank_id)
-      : SimObject<CacheBank>(ctx, name), core_req_in(this, 2), core_rsp_out(this), mem_req_out(this), mem_rsp_in(this, config.mshr_size + AMO_PASSTHRU_CAP), config_(config), params_(params), bank_id_(bank_id), mem_req_delay_(mem_req_delay(config)), sets_(params.sets_per_bank, set_t(params.lines_per_set, params.sectors_per_line, config.repl_policy)), mshr_(config.mshr_size, config.is_llc), pipe_req_(this, std::max<uint32_t>(2u, config.latency)), lazy_q_(this, lazyq_size(config)), rand_ctr_(0), adm_seq_ctr_(0)
+      : SimObject<CacheBank>(ctx, name)
+      , core_req_in(this, 2)
+      , core_rsp_out(this)
+      , mem_req_out(this)
+      , mem_rsp_in(this, config.mshr_size + AMO_PASSTHRU_CAP)
+      , config_(config)
+      , params_(params)
+      , bank_id_(bank_id)
+      , mem_req_delay_(mem_req_delay(config))
+      , sets_(params.sets_per_bank, set_t(params.lines_per_set, params.sectors_per_line, config.repl_policy))
+      , mshr_(config.mshr_size, config.is_llc)
+      , pipe_req_(this, std::max<uint32_t>(2u, config.latency))
+      , lazy_q_(this, lazyq_size(config))
+      , rand_ctr_(0)
+      , adm_seq_ctr_(0)
 #if VX_CFG_EXT_A_ENABLED
       , amo_unit_(__MAX(2u, (uint32_t)VX_CFG_AMO_RS_SIZE))
 #endif
@@ -3623,7 +3637,8 @@ public:
     const uint32_t pipe = config_.latency;
     const uint32_t dirty = config_.write_back ? std::max(config_.mshr_size * 1u, (pipe + 2) * params_.sectors_per_line) : 0;
     const uint32_t mreq = VX_CFG_CACHE_QUEUE_MODEL
-        ? 1u << log2ceil(std::max(2 * pipe, dirty) + config_.mreq_size) : 2;
+                              ? 1u << log2ceil(std::max(2 * pipe, dirty) + config_.mreq_size)
+                              : 2;
     const uint32_t mrsq = VX_CFG_CACHE_QUEUE_MODEL && config_.mrsq_size ? config_.mrsq_size : 2;
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
       snprintf(sname, 100, "%s-nc_arb%d", simobject->name().c_str(), i);
@@ -3727,11 +3742,11 @@ public:
       core_rsp_delay_ = 1;
     } else if (config_.core_out_buf) {
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel, 0,
-                                               use_nc_arb() ? omega_stages(num_banks, config_.num_inputs) : 0, crsq);
+                                            use_nc_arb() ? omega_stages(num_banks, config_.num_inputs) : 0, crsq);
       core_rsp_delay_ = omega_stages(num_banks, config_.num_inputs);
     } else {
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel,
-          default_delay(config_.num_inputs, num_banks), default_delay(config_.num_inputs, num_banks), crsq);
+                                            default_delay(config_.num_inputs, num_banks), default_delay(config_.num_inputs, num_banks), crsq);
     }
     if (config_.nc_enable && !VX_CFG_CACHE_NC_ARB) {
       ++core_rsp_delay_;
@@ -3756,7 +3771,7 @@ public:
       // bind core ports
       port_arb_->ReqOut.at(i).bind(&banks_.at(i)->core_req_in);
       port_arb_->attach_bank(i, &banks_.at(i)->core_req_in);
-      auto& queue = rsp_mcast_ ? rsp_mcast_->RspIn.at(i) : bank_core_xbar_->RspIn.at(i);
+      auto &queue = rsp_mcast_ ? rsp_mcast_->RspIn.at(i) : bank_core_xbar_->RspIn.at(i);
       if (VX_CFG_CACHE_QUEUE_MODEL) {
         queue.set_registered_ready(true);
       }
@@ -3769,7 +3784,8 @@ public:
 
     // The cache reads the core-response crossbar's outputs and the port
     // arbiter's non-cacheable requests on ports of its own.
-    if (params_.slice_map) nc_next_.assign(config_.mem_ports, 0);
+    if (params_.slice_map)
+      nc_next_.assign(config_.mem_ports, 0);
     io_req_in_ = SimPortInArray<MemReq>(simobject, config_.num_inputs, 2);
     if (bank_core_xbar_) {
       const bool direct = num_banks == 1 && config_.num_inputs == 1;
@@ -3816,17 +3832,17 @@ public:
     }
 
     // A single grant covers every port, including merged responses.
-    auto& cached = rsp_mcast_ ? mcast_rsp_in_ : bank_rsp_in_;
+    auto &cached = rsp_mcast_ ? mcast_rsp_in_ : bank_rsp_in_;
     bool grant_nc = true;
     if (use_nc_arb()) {
       bool nc = false, hit = false, ready = false;
-      for (auto& port : nc_rsp_in_)
+      for (auto &port : nc_rsp_in_)
         nc |= !port.empty();
-      for (auto& port : cached)
+      for (auto &port : cached)
         hit |= !port.empty();
       grant_nc = nc && (!hit || !last_nc_);
       if (nc || hit) {
-        for (auto& out : core_rsp_out_) {
+        for (auto &out : core_rsp_out_) {
           if (!out.full()) {
             ready = true;
             break;
@@ -4137,7 +4153,6 @@ public:
   }
 
 private:
-
   bool last_nc_ = false;
   bool use_nc_arb() const { return VX_CFG_CACHE_NC_ARB && config_.nc_enable; }
 

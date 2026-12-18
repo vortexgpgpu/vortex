@@ -33,7 +33,7 @@ Tlb::Result Tlb::lookup(uint64_t vpn) {
   // the array in index order.
   uint32_t best = UINT32_MAX;
   for (uint32_t level = 0, n = index_.size(); level < n; ++level) {
-    auto& li = index_[level];
+    auto &li = index_[level];
     if (li.count == 0) {
       continue;
     }
@@ -43,7 +43,7 @@ Tlb::Result Tlb::lookup(uint64_t vpn) {
     }
   }
   if (best != UINT32_MAX) {
-    auto& e = entries_[best];
+    auto &e = entries_[best];
     uint32_t shift = e.level * VPN_LEVEL_BITS;
     e.mru = true;
     ++hits_;
@@ -55,22 +55,22 @@ Tlb::Result Tlb::lookup(uint64_t vpn) {
 }
 
 void Tlb::index_insert(uint32_t id) {
-  const auto& e = entries_[id];
+  const auto &e = entries_[id];
   if (e.level >= index_.size()) {
     index_.resize(e.level + 1);
   }
-  auto& li = index_[e.level];
-  auto& ids = li.keys[e.vpn >> (e.level * VPN_LEVEL_BITS)];
+  auto &li = index_[e.level];
+  auto &ids = li.keys[e.vpn >> (e.level * VPN_LEVEL_BITS)];
   ids.insert(std::lower_bound(ids.begin(), ids.end(), id), id);
   ++li.count;
 }
 
 void Tlb::index_erase(uint32_t id) {
-  const auto& e = entries_[id];
-  auto& li = index_.at(e.level);
+  const auto &e = entries_[id];
+  auto &li = index_.at(e.level);
   auto it = li.keys.find(e.vpn >> (e.level * VPN_LEVEL_BITS));
   assert(it != li.keys.end());
-  auto& ids = it->second;
+  auto &ids = it->second;
   ids.erase(std::lower_bound(ids.begin(), ids.end(), id));
   if (ids.empty()) {
     li.keys.erase(it);

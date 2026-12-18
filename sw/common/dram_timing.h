@@ -30,16 +30,17 @@ namespace vortex {
 namespace dram_timing {
 
 enum class Standard {
-  HBM2,   // HBM2/HBM2E: 128-bit channels of two 64-bit pseudo-channels, 32 B bursts
-  HBM3,   // HBM3, a 128-bit channel per pair of 64-bit channels, 32 B bursts
-  HBM3E,  // HBM3/HBM3E per channel: 64 bits, two 32-bit pseudo-channels, 32 B bursts
-  GDDR6,  // GDDR6 x16 channels, 32 B bursts, 2 KB pages
+  HBM2,  // HBM2/HBM2E: 128-bit channels of two 64-bit pseudo-channels, 32 B bursts
+  HBM3,  // HBM3, a 128-bit channel per pair of 64-bit channels, 32 B bursts
+  HBM3E, // HBM3/HBM3E per channel: 64 bits, two 32-bit pseudo-channels, 32 B bursts
+  GDDR6, // GDDR6 x16 channels, 32 B bursts, 2 KB pages
 };
 
 inline Standard parse_standard(const std::string& name) {
   if (name == "HBM2") return Standard::HBM2;
   if (name == "HBM3") return Standard::HBM3;
-  if (name == "HBM3E") return Standard::HBM3E;
+  if (name == "HBM3E")
+    return Standard::HBM3E;
   if (name == "GDDR6") return Standard::GDDR6;
   throw std::invalid_argument("unknown DRAM standard " + name);
 }
@@ -69,7 +70,10 @@ inline constexpr clock_timing_t hbm_bus_timing[] = {
 // a bank group JESD238 gives tCCDL = max(4 nCK, 2.5 ns): eight clocks here, or
 // hbm3e_ccdl() where the 2.5 ns is longer.
 inline constexpr clock_timing_t hbm3e_bus_timing[] = {
-  {"nBL", 4}, {"nCCDS", 4}, {"nCCDL", 8}, {"nRTW", 3},
+    {"nBL", 4},
+    {"nCCDS", 4},
+    {"nCCDL", 8},
+    {"nRTW", 3},
 };
 
 inline const clock_timing_t (&hbm_bus(Standard standard))[4] {
@@ -231,11 +235,12 @@ inline clocks_t clocks(Standard standard, uint32_t data_rate) {
     c.RRDS = g(nullptr, "tRRDS"); c.RRDL = g(nullptr, "tRRDL"); c.FAW = g(nullptr, "tFAW");
     c.WTRS = g(nullptr, "tWTRS"); c.WTRL = g(nullptr, "tWTRL");
   } else {
-    auto g = [&](const char* n, const char* t) {
+    auto g = [&](const char *n, const char *t) {
       return detail::get(hbm_bus(standard), hbm_array_timing, tck, n, t);
     };
     c.BL = g("nBL", nullptr); c.CCDS = g("nCCDS", nullptr); c.CCDL = g("nCCDL", nullptr);
-    if (standard == Standard::HBM3E) c.CCDL = hbm3e_ccdl(data_rate);
+    if (standard == Standard::HBM3E)
+      c.CCDL = hbm3e_ccdl(data_rate);
     c.CL = g(nullptr, "tCL"); c.CWL = g(nullptr, "tCWL");
     c.RCDRD = g(nullptr, "tRCDRD"); c.RCDWR = g(nullptr, "tRCDWR");
     c.RP = g(nullptr, "tRP"); c.RAS = g(nullptr, "tRAS"); c.RC = g(nullptr, "tRC");

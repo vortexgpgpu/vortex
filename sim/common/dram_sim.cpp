@@ -15,12 +15,12 @@
 #include "addr_map.h"
 #include "dram_bank_model.h"
 #include "util.h"
-#include <dram_timing.h>
+#include <VX_config.h>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <VX_config.h>
 #include <deque>
+#include <dram_timing.h>
 #include <fstream>
 #include <queue>
 #include <stdexcept>
@@ -103,9 +103,9 @@ namespace {
 
 class BankDram : public DramSim::Impl {
 public:
-  explicit BankDram(const DramSim::Config& c)
-    : sim_(DramBankSim::Config{c.type, c.num_channels, c.block_size, c.core_clock, c.data_rate,
-                               c.latency, c.queue_size, refresh_mode(), c.bank_groups, c.visit_bytes()}) {}
+  explicit BankDram(const DramSim::Config &c)
+      : sim_(DramBankSim::Config{c.type, c.num_channels, c.block_size, c.core_clock, c.data_rate,
+                                 c.latency, c.queue_size, refresh_mode(), c.bank_groups, c.visit_bytes()}) {}
   void reset() override { sim_.reset(); }
   void tick() override { sim_.tick(); }
   bool can_accept(uint32_t channel) const override { return sim_.can_accept(channel); }
@@ -141,19 +141,19 @@ private:
     ResponseCallback callback;
     void* arg;
     uint32_t pending;
-    channel_t* channel;
-    uint32_t in_dram;  // its reads Ramulator holds, whose callbacks point here
-    bool dropped;      // abandoned by reset(): those reads answer nothing
+    channel_t *channel;
+    uint32_t in_dram; // its reads Ramulator holds, whose callbacks point here
+    bool dropped;     // abandoned by reset(): those reads answer nothing
   };
 
   struct mem_tx_t {
     uint64_t addr;
     bool is_write;
-    request_t* request;
+    request_t *request;
   };
 
   struct mem_rsp_t {
-    request_t* request;
+    request_t *request;
     uint64_t ready_cycle;
   };
 
@@ -173,8 +173,8 @@ private:
     std::deque<mem_rsp_t> read_rsps;
     std::deque<mem_rsp_t> write_rsps;
     uint32_t inflight;
-    std::deque<request_t> requests;  // every request made here; stable addresses
-    std::vector<request_t*> free_requests;
+    std::deque<request_t> requests; // every request made here; stable addresses
+    std::vector<request_t *> free_requests;
     uint64_t accepted = 0;     // transactions the controller took
     uint64_t reads_done = 0;   // reads it returned
     uint64_t idle_cycles = 0;  // DRAM cycles since the controller emptied
@@ -348,7 +348,7 @@ private:
     std::function<void(Ramulator::Request&)> callback = nullptr;
     if (!tx.is_write) {
       // Two pointers: held inside the std::function, no allocation.
-      callback = [this, request = tx.request](Ramulator::Request& /*dram_req*/) {
+      callback = [this, request = tx.request](Ramulator::Request & /*dram_req*/) {
         ++request->channel->reads_done;
         --request->in_dram;
         if (request->dropped) {
@@ -419,7 +419,7 @@ public:
       // the transactions dropped above. Its request is reused once Ramulator
       // has let go of it.
       channel.free_requests.clear();
-      for (auto& request : channel.requests) {
+      for (auto &request : channel.requests) {
         request.dropped = (request.in_dram != 0);
         if (!request.dropped) {
           channel.free_requests.push_back(&request);
@@ -469,7 +469,7 @@ public:
       ch.requests.emplace_back();
       ch.free_requests.push_back(&ch.requests.back());
     }
-    request_t* request = ch.free_requests.back();
+    request_t *request = ch.free_requests.back();
     ch.free_requests.pop_back();
     *request = request_t{response_cb, arg, n, &ch, 0, false};
     for (uint32_t i = 0; i < n; ++i) {
@@ -501,7 +501,7 @@ DramSim::Config DramSim::platform_config() {
   config.data_rate    = VX_CFG_PLATFORM_MEMORY_DATA_RATE;
   config.latency      = VX_CFG_PLATFORM_MEMORY_LATENCY;
   config.queue_size   = VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE;
-  config.bank_groups  = VX_CFG_PLATFORM_MEMORY_BANK_GROUPS;
+  config.bank_groups = VX_CFG_PLATFORM_MEMORY_BANK_GROUPS;
   config.sched_window = VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW;
   config.interleave = VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE;
   config.slice_bind = VX_CFG_L2_SLICE_BIND;

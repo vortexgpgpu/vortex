@@ -81,8 +81,11 @@ public:
   SimPortOut<MemReq> output;
 
   DxaReadArb(const SimContext &ctx, const char *name, uint32_t count)
-      : SimObject<DxaReadArb>(ctx, name), inputs(this, count), output(this),
-        arb_(ArbiterType::RoundRobin, count), bits_(log2ceil(count)) {
+      : SimObject<DxaReadArb>(ctx, name)
+      , inputs(this, count)
+      , output(this)
+      , arb_(ArbiterType::RoundRobin, count)
+      , bits_(log2ceil(count)) {
     if (count == 1)
       inputs[0].bypass_to(output);
   }
@@ -351,8 +354,7 @@ public:
       if (w.staged && can_start(w) && cycle_ >= w.staged_ready) {
         w.staged = false;
         start_worker(w, w.staged_req);
-      } else if (!w.staged && !queue_.empty() && !dispatched
-                 && (!prefer_idle || w.state == WState::IDLE)) {
+      } else if (!w.staged && !queue_.empty() && !dispatched && (!prefer_idle || w.state == WState::IDLE)) {
         dispatched = VX_CFG_DXA_PREFER_IDLE != 0;
         w.staged_req   = queue_.front();
         w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
@@ -719,7 +721,7 @@ private:
   // transfer contexts, any line that finds the first register taken. A
   // response it cannot take stays on the memory response path and holds the
   // responses queued behind it.
-  void capture_line(Worker& w, SimPortIn<MemRsp> *ch, uint32_t bits) {
+  void capture_line(Worker &w, SimPortIn<MemRsp> *ch, uint32_t bits) {
     bool pend_busy  = false;
     bool defer_busy = false;
     for (uint32_t i = 0; i < w.inflight.size(); ++i) {
@@ -1099,16 +1101,15 @@ private:
 // DxaCore — wrappers
 // ════════════════════════════════════════════════════════════════════
 
-DxaCore::DxaCore(const SimContext& ctx, const char* name, Socket* socket)
-  : SimObject<DxaCore>(ctx, name)
-  , dxa_req_in(this, kCoresPerSocket, 2)
-  , gmem_req_out(kDxaMemPorts)
-  , gmem_rsp_in(kDxaMemPorts)
-  , worker_req_out(this, VX_CFG_NUM_DXA_CORES)
-  , worker_rsp_in(this, kDxaMemPorts == 1 ? VX_CFG_NUM_DXA_CORES : kDxaMemPorts, 2)
-  , lmem_req_out(this, kCoresPerSocket * LMEM_PORTS_PER_CORE)
-  , bar_release_out(kCoresPerSocket, this)
-{
+DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
+    : SimObject<DxaCore>(ctx, name)
+    , dxa_req_in(this, kCoresPerSocket, 2)
+    , gmem_req_out(kDxaMemPorts)
+    , gmem_rsp_in(kDxaMemPorts)
+    , worker_req_out(this, VX_CFG_NUM_DXA_CORES)
+    , worker_rsp_in(this, kDxaMemPorts == 1 ? VX_CFG_NUM_DXA_CORES : kDxaMemPorts, 2)
+    , lmem_req_out(this, kCoresPerSocket * LMEM_PORTS_PER_CORE)
+    , bar_release_out(kCoresPerSocket, this) {
   __unused(socket);
 
   char sname[100];
@@ -1131,14 +1132,14 @@ DxaCore::DxaCore(const SimContext& ctx, const char* name, Socket* socket)
       gmem_req_out.at(i) = &arb->output;
       gmem_rsp_in.at(i) = &worker_rsp_in.at(i);
     }
-  #ifdef SIMX_SOCKET_UNIT_MMU
+#ifdef SIMX_SOCKET_UNIT_MMU
     // The unit MMU's lookup starts from a registered request: the DXA owns it.
     snprintf(sname, 100, "%s-gmem-out%d", name, i);
     auto out_reg = MemReqSlice::Create(sname, 1);
     gmem_req_out.at(i)->bind(&out_reg->In);
     gmem_req_out.at(i) = &out_reg->Out;
     gmem_out_regs_.push_back(out_reg);
-  #endif
+#endif
   }
 
   impl_ = new Impl(this);

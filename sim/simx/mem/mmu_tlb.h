@@ -63,7 +63,7 @@ private:
   // level's page offset (the bits a lookup compares), each key listing its
   // entries in ascending index order: a lookup probes one key per level.
   struct level_index_t {
-    uint32_t count = 0;  // valid entries at this level
+    uint32_t count = 0; // valid entries at this level
     std::unordered_map<uint64_t, std::vector<uint32_t>> keys;
   };
   std::vector<level_index_t> index_;

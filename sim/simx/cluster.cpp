@@ -87,37 +87,40 @@ public:
       // and a transfer's fills carry across the launch reset
       SimPlatform::LaunchKeepScope keep(CP_ON_L2 != 0);
       l2cache_ = Cache::Create(sname, Cache::Config{
-        !VX_CFG_L2_ENABLED,
-        VX_CFG_L2_SIZE,          // size
-        log2ceil(VX_CFG_L2_LINE_SIZE),// L
-        log2ceil(VX_CFG_L2_SECTOR_SIZE),// S
-        log2ceil(VX_CFG_L2_WORD_SIZE), // W
-        VX_CFG_L2_NUM_WAYS,            // ways
-        log2ceil(VX_CFG_L2_NUM_BANKS), // B
-        VX_CFG_XLEN,                   // address bits
-        L2_CACHE_REQS,                 // request size
-        VX_CFG_L2_MEM_PORTS,           // memory ports
-        VX_CFG_L2_WRITEBACK,           // write-back
-        false,                  // write response
-        VX_CFG_L2_MSHR_SIZE,           // mshr size
-        VX_CFG_L2_LATENCY,             // pipeline latency
-        VX_CFG_L2_REPL_POLICY,         // replacement policy
-        (VX_CFG_L2_ENABLED != 0) && (VX_CFG_L3_ENABLED == 0), // is_llc
-        true,                          // non-cacheable bypass
-        (VX_CFG_L2_BANK_HASH != 0) && (VX_CFG_L2_NUM_BANKS > 1), // bank_hash
-        L2_SHARED_LLC,                 // shared_llc
-        VX_CFG_L2_LAZY_FETCH != 0,     // lazy_fetch
-        true,                          // core-response register (behind the bypass layer)
-        0,                             // read_merge
-        CP_ON_L2 != 0,                 // write_around
-        VX_CFG_L2_MRSQ_SIZE,      // memory-response queue
-        false,                         // memory-response slice
-        true,                          // next_is_poc
-        false,                         // line merging
-        true,                          // core-request skid
-        false, true, VX_CFG_L2_CRSQ_SIZE, VX_CFG_L2_MREQ_SIZE,
-        VX_CFG_L2_SLICE_BIND ? VX_CFG_L2_SLICE_GRANULE : 0,
-      });
+                                          !VX_CFG_L2_ENABLED,
+                                          VX_CFG_L2_SIZE,                                          // size
+                                          log2ceil(VX_CFG_L2_LINE_SIZE),                           // L
+                                          log2ceil(VX_CFG_L2_SECTOR_SIZE),                         // S
+                                          log2ceil(VX_CFG_L2_WORD_SIZE),                           // W
+                                          VX_CFG_L2_NUM_WAYS,                                      // ways
+                                          log2ceil(VX_CFG_L2_NUM_BANKS),                           // B
+                                          VX_CFG_XLEN,                                             // address bits
+                                          L2_CACHE_REQS,                                           // request size
+                                          VX_CFG_L2_MEM_PORTS,                                     // memory ports
+                                          VX_CFG_L2_WRITEBACK,                                     // write-back
+                                          false,                                                   // write response
+                                          VX_CFG_L2_MSHR_SIZE,                                     // mshr size
+                                          VX_CFG_L2_LATENCY,                                       // pipeline latency
+                                          VX_CFG_L2_REPL_POLICY,                                   // replacement policy
+                                          (VX_CFG_L2_ENABLED != 0) && (VX_CFG_L3_ENABLED == 0),    // is_llc
+                                          true,                                                    // non-cacheable bypass
+                                          (VX_CFG_L2_BANK_HASH != 0) && (VX_CFG_L2_NUM_BANKS > 1), // bank_hash
+                                          L2_SHARED_LLC,                                           // shared_llc
+                                          VX_CFG_L2_LAZY_FETCH != 0,                               // lazy_fetch
+                                          true,                                                    // core-response register (behind the bypass layer)
+                                          0,                                                       // read_merge
+                                          CP_ON_L2 != 0,                                           // write_around
+                                          VX_CFG_L2_MRSQ_SIZE,                                     // memory-response queue
+                                          false,                                                   // memory-response slice
+                                          true,                                                    // next_is_poc
+                                          false,                                                   // line merging
+                                          true,                                                    // core-request skid
+                                          false,
+                                          true,
+                                          VX_CFG_L2_CRSQ_SIZE,
+                                          VX_CFG_L2_MREQ_SIZE,
+                                          VX_CFG_L2_SLICE_BIND ? VX_CFG_L2_SLICE_GRANULE : 0,
+                                      });
     }
 
 
@@ -220,7 +223,7 @@ public:
       snprintf(sname, 100, "%s-noc-switch%d", name.c_str(), g);
       auto sw = NocSwitch::Create(sname, NOC_GROUP_PORTS, kLanes, log2ceil(VX_CFG_L2_WORD_SIZE));
       for (uint32_t i = 0; i < VX_CFG_NOC_GROUP_SIZE; ++i) {
-        auto& socket = sockets_.at(g * VX_CFG_NOC_GROUP_SIZE + i);
+        auto &socket = sockets_.at(g * VX_CFG_NOC_GROUP_SIZE + i);
         for (uint32_t j = 0; j < VX_CFG_L1_MEM_PORTS; ++j) {
           uint32_t in = i * VX_CFG_L1_MEM_PORTS + j;
           socket->mem_req_out.at(j)->bind(&sw->ReqIn.at(in));

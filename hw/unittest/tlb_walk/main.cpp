@@ -1,9 +1,9 @@
-#include "vl_simulator.h"
 #include "VVX_tlb_walk_top.h"
+#include "vl_simulator.h"
 #include <bitset>
 #include <cstdio>
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   vl_simulator<VVX_tlb_walk_top> sim;
   sim->req_valid = 0;

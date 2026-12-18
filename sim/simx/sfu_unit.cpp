@@ -467,13 +467,13 @@ void SfuUnit::on_tick() {
           continue;
         }
         ba = BarArrive{trace, now, false, WarpCtl()};
-				ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
-				continue;
-			}
-			if (now < ba.sent + 2 || output.full()) {
-				continue;
-			}
-		}
+        ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
+        continue;
+      }
+      if (now < ba.sent + 2 || output.full()) {
+        continue;
+      }
+    }
 
 #ifdef VX_CFG_EXT_TFU_ENABLE
     // Each SFU block has its own TFU serializer, as in the RTL.
@@ -510,11 +510,11 @@ void SfuUnit::on_tick() {
         } else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
           if (!this->mem_drained(trace->wid, scoped_bar(trace)))
             continue;
-				}
-			}
-		}
+        }
+      }
+    }
 
-		bool release_warp = trace->fetch_stall;
+    bool release_warp = trace->fetch_stall;
     WarpCtl ctl(trace->wid, WarpCtl::RELEASE);
     if (bar_arrive) {
       release_warp = bar_arrive_.at(b).release_warp;

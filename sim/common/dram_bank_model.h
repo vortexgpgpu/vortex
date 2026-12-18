@@ -557,17 +557,17 @@ public:
     uint32_t latency;      // core cycles added after a read's data departs
     uint32_t queue_size;   // requests in flight per channel; 0 = unbounded
     DramBankModel::Refresh refresh = DramBankModel::Refresh::Off;
-    uint32_t bank_groups = 4;    // per pseudo-channel (HBM)
-    uint32_t visit_bytes = 128;  // consecutive bytes in one bank
+    uint32_t bank_groups = 4;   // per pseudo-channel (HBM)
+    uint32_t visit_bytes = 128; // consecutive bytes in one bank
   };
 
   explicit DramBankSim(const Config& cfg) : DramBankSim(cfg, DramBankModel::Config()) {}
 
   // `policy` gives the controller's queues, horizon and write policy.
-  DramBankSim(const Config& cfg, const DramBankModel::Config& policy)
-    : cfg_(cfg)
-    , model_cfg_(DramBankModel::Config::make(cfg.type, cfg.data_rate, cfg.block_size, cfg.refresh,
-                                             cfg.bank_groups, cfg.visit_bytes)) {
+  DramBankSim(const Config &cfg, const DramBankModel::Config &policy)
+      : cfg_(cfg)
+      , model_cfg_(DramBankModel::Config::make(cfg.type, cfg.data_rate, cfg.block_size, cfg.refresh,
+                                               cfg.bank_groups, cfg.visit_bytes)) {
     model_cfg_.read_queue  = policy.read_queue;
     model_cfg_.write_queue = policy.write_queue;
     model_cfg_.wr_high     = policy.wr_high;

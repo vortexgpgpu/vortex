@@ -342,13 +342,13 @@ public:
   SimPortInArray<Type> In;
   SimPortOut<Type> Out;
 
-  RegMerge(const SimContext& ctx, const char* name, uint32_t num_inputs, uint32_t delay)
-    : SimObject<RegMerge<Type>>(ctx, name)
-    , In(this, num_inputs)
-    , Out(this)
-    , delay_(delay)
-    , sel_bits_(log2ceil(num_inputs))
-    , credits_(-1) {
+  RegMerge(const SimContext &ctx, const char *name, uint32_t num_inputs, uint32_t delay)
+      : SimObject<RegMerge<Type>>(ctx, name)
+      , In(this, num_inputs)
+      , Out(this)
+      , delay_(delay)
+      , sel_bits_(log2ceil(num_inputs))
+      , credits_(-1) {
     assert(delay >= 1 && "boundary stage requires a registered delay");
     assert(num_inputs >= 2 && "a merge has two inputs or more");
     Out.mark_boundary();
@@ -356,7 +356,7 @@ public:
 
 protected:
   void on_reset() {
-    SimPortInBase* endpoint = Out.endpoint();
+    SimPortInBase *endpoint = Out.endpoint();
     assert(endpoint->size() == 0 && "boundary refill with stale downstream packets");
     credits_ = static_cast<int32_t>(Out.capacity());
     endpoint->pop_callback([this]() {
@@ -404,16 +404,16 @@ public:
   SimPortIn<Type> In;
   SimPortOutArray<Type> Out;
 
-  RegSplit(const SimContext& ctx, const char* name, uint32_t num_outputs, uint32_t delay)
-    : SimObject<RegSplit<Type>>(ctx, name)
-    , In(this, 2)
-    , Out(this, num_outputs)
-    , delay_(delay)
-    , sel_bits_(log2ceil(num_outputs))
-    , credits_(num_outputs, -1) {
+  RegSplit(const SimContext &ctx, const char *name, uint32_t num_outputs, uint32_t delay)
+      : SimObject<RegSplit<Type>>(ctx, name)
+      , In(this, 2)
+      , Out(this, num_outputs)
+      , delay_(delay)
+      , sel_bits_(log2ceil(num_outputs))
+      , credits_(num_outputs, -1) {
     assert(delay >= 1 && "boundary stage requires a registered delay");
     assert(num_outputs >= 2 && "a split has two outputs or more");
-    for (auto& out : Out) {
+    for (auto &out : Out) {
       out.mark_boundary();
     }
   }
@@ -421,7 +421,7 @@ public:
 protected:
   void on_reset() {
     for (uint32_t o = 0; o < Out.size(); ++o) {
-      SimPortInBase* endpoint = Out.at(o).endpoint();
+      SimPortInBase *endpoint = Out.at(o).endpoint();
       assert(endpoint->size() == 0 && "boundary refill with stale downstream packets");
       credits_.at(o) = static_cast<int32_t>(Out.at(o).capacity());
       endpoint->pop_callback([this, o]() {
@@ -703,8 +703,8 @@ public:
   SimPortOutArray<Req> ReqOut;
   SimPortInArray<Rsp>  RspIn;
 
-  TxRxArbiter(const SimContext& ctx,
-              const char* name,
+  TxRxArbiter(const SimContext &ctx,
+              const char *name,
               ArbiterType type,
               uint32_t num_inputs,
               uint32_t num_outputs,
@@ -712,15 +712,15 @@ public:
               uint32_t rsp_delay,
               uint32_t req_slots = 2,
               uint32_t rsp_slots = 2)
-    : SimObject<TxRxArbiter<Req, Rsp>>(ctx, name)
-    , ReqIn(this, num_inputs, req_slots)
-    , RspOut(this, num_inputs)
-    , ReqOut(this, num_outputs)
-    , RspIn(this, num_outputs, rsp_slots)
-    , req_delay_(req_delay)
-    , rsp_delay_(rsp_delay)
-    , lg2_num_reqs_(log2ceil((num_inputs + num_outputs - 1) / num_outputs))
-    , arbiters_(num_outputs, Arbiter(type, 1u << lg2_num_reqs_)) {
+      : SimObject<TxRxArbiter<Req, Rsp>>(ctx, name)
+      , ReqIn(this, num_inputs, req_slots)
+      , RspOut(this, num_inputs)
+      , ReqOut(this, num_outputs)
+      , RspIn(this, num_outputs, rsp_slots)
+      , req_delay_(req_delay)
+      , rsp_delay_(rsp_delay)
+      , lg2_num_reqs_(log2ceil((num_inputs + num_outputs - 1) / num_outputs))
+      , arbiters_(num_outputs, Arbiter(type, 1u << lg2_num_reqs_)) {
     assert(num_inputs <= 64 && num_outputs <= 64 && num_inputs >= num_outputs);
     // bypass mode
     if (num_inputs == num_outputs) {
@@ -811,25 +811,25 @@ public:
   SimPortOutArray<Req> ReqOut;
   SimPortInArray<Rsp>  RspIn;
 
-  TxRxCrossBar(const SimContext& ctx,
-               const char* name,
+  TxRxCrossBar(const SimContext &ctx,
+               const char *name,
                ArbiterType type,
                uint32_t num_inputs,
                uint32_t num_outputs,
-               std::function<uint32_t(const Req& req)> output_sel,
+               std::function<uint32_t(const Req &req)> output_sel,
                uint32_t req_delay,
                uint32_t rsp_delay,
                uint32_t rsp_slots = 2)
-    : SimObject<TxRxCrossBar<Req, Rsp>>(ctx, name)
-    , crossbar_(ReqXbar::Create(name, type, num_inputs, num_outputs, std::move(output_sel), req_delay))
-    , ReqIn(crossbar_->Inputs)
-    , RspOut(this, num_inputs)
-    , ReqOut(this, num_outputs)
-    , RspIn(this, num_outputs, rsp_slots)
-    , req_tagged_(this, num_outputs, 2)
-    , arbiter_(type, num_outputs)
-    , rsp_delay_(rsp_delay)
-    , lg2_inputs_(log2ceil(num_inputs)) {
+      : SimObject<TxRxCrossBar<Req, Rsp>>(ctx, name)
+      , crossbar_(ReqXbar::Create(name, type, num_inputs, num_outputs, std::move(output_sel), req_delay))
+      , ReqIn(crossbar_->Inputs)
+      , RspOut(this, num_inputs)
+      , ReqOut(this, num_outputs)
+      , RspIn(this, num_outputs, rsp_slots)
+      , req_tagged_(this, num_outputs, 2)
+      , arbiter_(type, num_outputs)
+      , rsp_delay_(rsp_delay)
+      , lg2_inputs_(log2ceil(num_inputs)) {
     for (uint32_t o = 0; o < num_outputs; ++o) {
       crossbar_->Outputs[o].bind(&req_tagged_[o]);
       req_tagged_[o].bypass_to(ReqOut[o], [lg2_inputs = lg2_inputs_](typename ReqXbar::RspType&& xbar_rsp) {

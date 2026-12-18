@@ -392,11 +392,11 @@ public:
       auto rsp_data = access_ram(ram_, mem_req);
 
       if (pre_send_hook_) {
-				pre_send_hook_(mem_req);
-			}
+        pre_send_hook_(mem_req);
+      }
 
-			// enqueue the request to the memory system
-			auto req_args = new DramCallbackArgs{this, mem_req, i, rsp_data};
+      // enqueue the request to the memory system
+      auto req_args = new DramCallbackArgs{this, mem_req, i, rsp_data};
       if (wrsp) {
         req_args->request.flags.strsp = 0;
         MemRsp ack{mem_req.tag, mem_req.hart_id, mem_req.uuid};

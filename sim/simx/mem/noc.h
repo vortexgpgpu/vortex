@@ -13,12 +13,12 @@
 
 #pragma once
 
+#include "stream_xbar.h"
+#include "types.h"
 #include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <vector>
-#include "types.h"
-#include "stream_xbar.h"
 
 namespace vortex {
 
@@ -43,41 +43,44 @@ class NocSwitch : public SimObject<NocSwitch> {
 public:
   using Ptr = std::shared_ptr<NocSwitch>;
 
-  SimPortInArray<MemReq> ReqIn;   // per port
+  SimPortInArray<MemReq> ReqIn; // per port
   SimPortOutArray<MemRsp> RspOut;
   struct Lane {
     SimPortOut<MemReq> out;
-    NocSwitch* owner;
+    NocSwitch *owner;
     uint32_t index;
-    Lane(NocSwitch* sw, uint32_t i) : out(sw), owner(sw), index(i) {}
-    bool try_send(const MemReq& req, uint32_t latency) {
+    Lane(NocSwitch *sw, uint32_t i)
+        : out(sw)
+        , owner(sw)
+        , index(i) {}
+    bool try_send(const MemReq &req, uint32_t latency) {
       if (!out.try_send(req, latency))
         return false;
       owner->at_l2_.at(index).push_back({uint32_t(req.tag) & ((1u << owner->port_bits_) - 1), req.flags.flush != 0});
       return true;
     }
   };
-  std::deque<Lane> ReqOut;  // per lane
+  std::deque<Lane> ReqOut; // per lane
   SimPortInArray<MemRsp> RspIn;
-  NocSwitch(const SimContext& ctx, const char* name, uint32_t ports, uint32_t lanes, uint32_t line_bits)
-    : SimObject<NocSwitch>(ctx, name)
-    , ReqIn(this, ports)
-    , RspOut(this, ports)
-    , RspIn(this, lanes)
-    , port_bits_(log2ceil(ports))
-    , lane_bits_(log2ceil(lanes))
-    , line_bits_(line_bits)
-    , req_xbar_(this, ports, lanes)
-    , rsp_xbar_(this, lanes, ports)
-    , in_flight_(ports, 0)
-    , token_out_(ports, false)
-    , at_l2_(lanes) {
+  NocSwitch(const SimContext &ctx, const char *name, uint32_t ports, uint32_t lanes, uint32_t line_bits)
+      : SimObject<NocSwitch>(ctx, name)
+      , ReqIn(this, ports)
+      , RspOut(this, ports)
+      , RspIn(this, lanes)
+      , port_bits_(log2ceil(ports))
+      , lane_bits_(log2ceil(lanes))
+      , line_bits_(line_bits)
+      , req_xbar_(this, ports, lanes)
+      , rsp_xbar_(this, lanes, ports)
+      , in_flight_(ports, 0)
+      , token_out_(ports, false)
+      , at_l2_(lanes) {
     VX_ASSERT(ispow2(lanes), "the lanes of an SM group are a power of two");
     // each input is its producer's registered buffer
-    for (auto& in : ReqIn) {
+    for (auto &in : ReqIn) {
       in.set_registered_ready(true);
     }
-    for (auto& in : RspIn) {
+    for (auto &in : RspIn) {
       in.set_registered_ready(true);
     }
     for (uint32_t l = 0; l < lanes; ++l) {
@@ -106,9 +109,9 @@ public:
     // after bind(), so the lane's endpoint exists by now.
     for (uint32_t l = 0; l < at_l2_.size(); ++l) {
       at_l2_[l].clear();
-      auto* endpoint = ReqOut.at(l).out.endpoint();
+      auto *endpoint = ReqOut.at(l).out.endpoint();
       endpoint->pop_callback([this, l]() {
-        auto& q = at_l2_.at(l);
+        auto &q = at_l2_.at(l);
         VX_ASSERT(!q.empty(), "the L2 took a request the lane did not carry");
         delivered_.push_back({q.front().port, SimPlatform::instance().cycles(), q.front().token});
         q.pop_front();
@@ -132,39 +135,20 @@ public:
       }
     }
 
-    bool req_busy = req_xbar_.tick(ReqIn, ReqOut,
-      [&](uint32_t p, const MemReq& req) {
-        return !token_out_.at(p) && !(req.flags.flush && in_flight_.at(p) != 0);
-      },
-      [&](const MemReq& req) {
-        return this->lane_of(req.addr);
-      },
-      [&](uint32_t p, const MemReq& req) {
+    bool req_busy = req_xbar_.tick(ReqIn, ReqOut, [&](uint32_t p, const MemReq &req) { return !token_out_.at(p) && !(req.flags.flush && in_flight_.at(p) != 0); }, [&](const MemReq &req) { return this->lane_of(req.addr); }, [&](uint32_t p, const MemReq &req) {
         ++in_flight_.at(p);
-        token_out_.at(p) = req.flags.flush;
-      },
-      [&](uint32_t p, const MemReq& req) {
+        token_out_.at(p) = req.flags.flush; }, [&](uint32_t p, const MemReq &req) {
         MemReq out(req);
         if (port_bits_ != 0) {
           VX_ASSERT((uint64_t(req.tag) >> (32 - port_bits_)) == 0, "the port bits overflow the tag");
           out.tag = (req.tag << port_bits_) | p;
         }
-        return out;
-      });
+        return out; });
 
-    bool rsp_busy = rsp_xbar_.tick(RspIn, RspOut,
-      [](uint32_t, const MemRsp&) {
-        return true;
-      },
-      [&](const MemRsp& rsp) {
-        return uint32_t(rsp.tag) & ((1u << port_bits_) - 1);
-      },
-      [](uint32_t, const MemRsp&) {},
-      [&](uint32_t, const MemRsp& rsp) {
+    bool rsp_busy = rsp_xbar_.tick(RspIn, RspOut, [](uint32_t, const MemRsp &) { return true; }, [&](const MemRsp &rsp) { return uint32_t(rsp.tag) & ((1u << port_bits_) - 1); }, [](uint32_t, const MemRsp &) {}, [&](uint32_t, const MemRsp &rsp) {
         MemRsp out(rsp);
         out.tag = rsp.tag >> port_bits_;
-        return out;
-      });
+        return out; });
 
     active_ = req_busy || rsp_busy;
   }
@@ -185,7 +169,7 @@ private:
   struct Delivery {
     uint32_t port;
     uint64_t cycle;
-    bool     token;
+    bool token;
   };
 
   bool active_ = false;
@@ -195,12 +179,12 @@ private:
   StreamXbar<MemReq> req_xbar_;
   StreamXbar<MemRsp> rsp_xbar_;
   std::vector<uint32_t> in_flight_;
-  std::vector<bool>     token_out_;
-  std::deque<Delivery>  delivered_;
+  std::vector<bool> token_out_;
+  std::deque<Delivery> delivered_;
   // per lane: the port and kind of each request waiting at the L2's input
   struct Arrival {
     uint32_t port;
-    bool     token;
+    bool token;
   };
   std::vector<std::deque<Arrival>> at_l2_;
 

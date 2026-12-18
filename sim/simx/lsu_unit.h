@@ -168,23 +168,23 @@ private:
   using lane_list_t = std::array<mem_addr_size_t, VX_CFG_NUM_LSU_LANES>;
 
   struct pending_req_t {
-    instr_trace_t* trace;
-		uint32_t count;
-		bool eop;
+    instr_trace_t *trace;
+    uint32_t count;
+    bool eop;
     lane_list_t lanes;
     IntrLsuArgs lsu_args;
-		bool        is_load;
-		// Lanes answered by the fragments returned so far: the request
-		// leaves the outstanding-load count whole, with its last fragment.
-		uint32_t    returned   = 0;
-		// The instruction's response-tracking slot.
-		uint32_t    track      = 0;
-		// TCU metadata client entry: response fragments are forwarded to
-		// TcuRspOut with client_tag restored instead of written to registers.
-		bool        is_tcu     = false;
-		uint32_t    client_tag = 0;
-		// Register-pair atomic beat: one thread's 64-bit operation.
-		pair_state_t* pair     = nullptr;
+    bool is_load;
+    // Lanes answered by the fragments returned so far: the request
+    // leaves the outstanding-load count whole, with its last fragment.
+    uint32_t returned = 0;
+    // The instruction's response-tracking slot.
+    uint32_t track = 0;
+    // TCU metadata client entry: response fragments are forwarded to
+    // TcuRspOut with client_tag restored instead of written to registers.
+    bool is_tcu = false;
+    uint32_t client_tag = 0;
+    // Register-pair atomic beat: one thread's 64-bit operation.
+    pair_state_t *pair = nullptr;
     // A fence's flush token: its response retires the fence and opens the
     // block's input.
     bool is_flush = false;
@@ -199,7 +199,7 @@ private:
 
   static constexpr uint32_t kNoTrack = -1u;
 
-	// Per-block LSU state. Each member is a named hardware sub-block.
+  // Per-block LSU state. Each member is a named hardware sub-block.
   struct lsu_state_t {
     RingQueue<instr_trace_t *> req_queue{VX_CFG_LSU_QUEUE_IN_SIZE};
     // the cycle each req_queue entry entered it (where the load latency counts from)

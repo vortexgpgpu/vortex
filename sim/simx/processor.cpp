@@ -59,23 +59,11 @@ ProcessorImpl::ProcessorImpl()
   SimPlatform::instance().initialize();
   static_assert(!VX_CFG_L2_SLICE_BIND || (VX_CFG_NUM_CLUSTERS == 1 && VX_CFG_L2_ENABLED && !VX_CFG_L3_ENABLED),
                 "slice binding requires a single cluster with L2 as the LLC");
-  static_assert(!VX_CFG_L2_SLICE_BIND || (ispow2(VX_CFG_PLATFORM_MEMORY_NUM_BANKS)
-                                        && VX_CFG_PLATFORM_MEMORY_NUM_BANKS <= 64
-                                        && VX_CFG_L2_NUM_BANKS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS
-                                        && VX_CFG_L2_MEM_PORTS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS
-                                        && VX_CFG_L3_MEM_PORTS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS),
+  static_assert(!VX_CFG_L2_SLICE_BIND || (ispow2(VX_CFG_PLATFORM_MEMORY_NUM_BANKS) && VX_CFG_PLATFORM_MEMORY_NUM_BANKS <= 64 && VX_CFG_L2_NUM_BANKS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS && VX_CFG_L2_MEM_PORTS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS && VX_CFG_L3_MEM_PORTS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS),
                 "slice binding requires equal power-of-two counts of L2 banks, memory ports, and DRAM channels");
-  static_assert(!VX_CFG_L2_SLICE_BIND || (ispow2(VX_CFG_L2_SLICE_GRANULE)
-                                        && VX_CFG_L2_SLICE_GRANULE >= VX_CFG_L2_LINE_SIZE
-                                        && VX_CFG_L2_SLICE_GRANULE >= VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-                                        && ispow2(VX_CFG_PLATFORM_MEMORY_DATA_SIZE)
-                                        && VX_CFG_PLATFORM_MEMORY_DATA_SIZE == VX_CFG_MEM_BLOCK_SIZE
-                                        && VX_CFG_L2_SECTOR_SIZE == VX_CFG_MEM_BLOCK_SIZE
-                                        && VX_CFG_L3_SECTOR_SIZE == VX_CFG_L2_SECTOR_SIZE),
+  static_assert(!VX_CFG_L2_SLICE_BIND || (ispow2(VX_CFG_L2_SLICE_GRANULE) && VX_CFG_L2_SLICE_GRANULE >= VX_CFG_L2_LINE_SIZE && VX_CFG_L2_SLICE_GRANULE >= VX_CFG_PLATFORM_MEMORY_DATA_SIZE && ispow2(VX_CFG_PLATFORM_MEMORY_DATA_SIZE) && VX_CFG_PLATFORM_MEMORY_DATA_SIZE == VX_CFG_MEM_BLOCK_SIZE && VX_CFG_L2_SECTOR_SIZE == VX_CFG_MEM_BLOCK_SIZE && VX_CFG_L3_SECTOR_SIZE == VX_CFG_L2_SECTOR_SIZE),
                 "slice binding requires a granule of at least one line and matching memory transfer sizes");
-  static_assert(!VX_CFG_L2_SLICE_BIND || (log2ceil(VX_CFG_L2_SLICE_GRANULE)
-                                        + log2ceil(VX_CFG_PLATFORM_MEMORY_NUM_BANKS)
-                                        + (VX_CFG_PLATFORM_MEMORY_NUM_BANKS > 1) <= VX_CFG_MEM_ADDR_WIDTH),
+  static_assert(!VX_CFG_L2_SLICE_BIND || (log2ceil(VX_CFG_L2_SLICE_GRANULE) + log2ceil(VX_CFG_PLATFORM_MEMORY_NUM_BANKS) + (VX_CFG_PLATFORM_MEMORY_NUM_BANKS > 1) <= VX_CFG_MEM_ADDR_WIDTH),
                 "slice binding granule and channel bits must fit the physical address");
 
   SimPlatform::instance().set_num_workers(SIMX_NUM_WORKERS);
@@ -177,33 +165,39 @@ ProcessorImpl::ProcessorImpl()
   {
     SimPlatform::LaunchKeepScope keep(CP_ON_L2 != 0 || CP_ON_L3 != 0);
     l3cache_ = Cache::Create("l3cache", Cache::Config{
-      !VX_CFG_L3_ENABLED,
-      VX_CFG_L3_SIZE,            // size
-      log2ceil(VX_CFG_L3_LINE_SIZE),   // L
-      log2ceil(VX_CFG_L3_SECTOR_SIZE), // S
-      log2ceil(VX_CFG_L2_SECTOR_SIZE), // W
-      VX_CFG_L3_NUM_WAYS,              // ways
-      log2ceil(VX_CFG_L3_NUM_BANKS),   // B
-      VX_CFG_XLEN,                     // address bits
-      L3_CACHE_REQS,                   // request size
-      VX_CFG_L3_MEM_PORTS,             // memory ports
-      VX_CFG_L3_WRITEBACK,             // write-back
-      false,                    // write response
-      VX_CFG_L3_MSHR_SIZE,             // mshr size
-      VX_CFG_L3_LATENCY,               // pipeline latency
-      VX_CFG_L3_REPL_POLICY,           // replacement policy
-      VX_CFG_L3_ENABLED != 0,          // is_llc when L3 is the LLC
-      true,                            // non-cacheable bypass
-      false,                           // bank_hash
-      L3_SHARED_LLC,                   // shared_llc
-      VX_CFG_L3_LAZY_FETCH != 0,       // lazy_fetch
-      true,                            // core-response register (behind the bypass layer)
-      0,                               // read_merge
-      CP_ON_L3 != 0,                   // write_around
-      VX_CFG_L3_MRSQ_SIZE,        // memory-response queue
-      false, true, false, false, false, true, VX_CFG_L3_CRSQ_SIZE, VX_CFG_L3_MREQ_SIZE,
-      }
-    );
+                                            !VX_CFG_L3_ENABLED,
+                                            VX_CFG_L3_SIZE,                  // size
+                                            log2ceil(VX_CFG_L3_LINE_SIZE),   // L
+                                            log2ceil(VX_CFG_L3_SECTOR_SIZE), // S
+                                            log2ceil(VX_CFG_L2_SECTOR_SIZE), // W
+                                            VX_CFG_L3_NUM_WAYS,              // ways
+                                            log2ceil(VX_CFG_L3_NUM_BANKS),   // B
+                                            VX_CFG_XLEN,                     // address bits
+                                            L3_CACHE_REQS,                   // request size
+                                            VX_CFG_L3_MEM_PORTS,             // memory ports
+                                            VX_CFG_L3_WRITEBACK,             // write-back
+                                            false,                           // write response
+                                            VX_CFG_L3_MSHR_SIZE,             // mshr size
+                                            VX_CFG_L3_LATENCY,               // pipeline latency
+                                            VX_CFG_L3_REPL_POLICY,           // replacement policy
+                                            VX_CFG_L3_ENABLED != 0,          // is_llc when L3 is the LLC
+                                            true,                            // non-cacheable bypass
+                                            false,                           // bank_hash
+                                            L3_SHARED_LLC,                   // shared_llc
+                                            VX_CFG_L3_LAZY_FETCH != 0,       // lazy_fetch
+                                            true,                            // core-response register (behind the bypass layer)
+                                            0,                               // read_merge
+                                            CP_ON_L3 != 0,                   // write_around
+                                            VX_CFG_L3_MRSQ_SIZE,             // memory-response queue
+                                            false,
+                                            true,
+                                            false,
+                                            false,
+                                            false,
+                                            true,
+                                            VX_CFG_L3_CRSQ_SIZE,
+                                            VX_CFG_L3_MREQ_SIZE,
+                                        });
   }
 
 #if VX_CFG_EXT_A_ENABLED

@@ -11,19 +11,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <VX_types.h>
 #include "mem.h"
-#include <algorithm>
-#include <cstring>
-#include <vector>
-#include <iostream>
-#include <fstream>
-#include <iterator>
-#include <assert.h>
 #include "util.h"
-#include <vxbin.h>
 #include <VX_config.h>
+#include <VX_types.h>
+#include <algorithm>
+#include <assert.h>
 #include <bitset>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <vector>
+#include <vxbin.h>
 
 using namespace vortex;
 
