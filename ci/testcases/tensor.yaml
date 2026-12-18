@@ -352,3 +352,11 @@ tests:
   # several times the size, and a hosted CI runner cannot build it in a job.
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_EXT_LDST_MATRIX_ENABLE
   touches: [hw/rtl/tcu, hw/rtl/core/VX_uop_packld.sv, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, hw/rtl/VX_gpu_pkg.sv, sw/kernel/include/vx_tensor, sw/kernel/include/vx_intrinsics.h]
+# The CUTLASS two-stage tensor-op SGEMM twin (sgemmx_tcu): 2 x 4 warps of WMMA
+# tiles, two shared-memory stages filled through registers.
+- id: model_parity-sgemmx-tcu
+  check: model_parity
+  via: blackbox
+  app: sgemmx_tcu
+  args: -m64 -n64 -k128
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE
