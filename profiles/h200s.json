@@ -4,6 +4,7 @@
   "description": "22 SMs on a single HBM3E stack with 16 channels and 800 GB/s nominal bandwidth.",
   "core": {
     "VX_CFG_TCU_SWIZZLE_ENABLE": false,
+    "VX_CFG_LANE_DISPATCH_INDEPENDENT": 1,
     "VX_CFG_DCACHE_MSHR_SIZE": 512,
     "VX_CFG_LSU_PENDING_LIMIT": 512,
     "VX_CFG_DTLB_SIZE": 256,
@@ -62,6 +63,7 @@
     "dram_bandwidth_gbs": 800
   },
   "sources": {
+    "LANE_DISPATCH_INDEPENDENT": "Single-batch execution blocks can start their next instructions independently.",
     "NUM_CORES": "One of six equal groups of 22 SMs.",
     "PLATFORM_MEMORY_TYPE, PLATFORM_MEMORY_NUM_BANKS, PLATFORM_MEMORY_DATA_RATE, PLATFORM_MEMORY_PEAK_BW": "Sixteen 64-bit channels at 6250 MT/s per pin.",
     "L2_REPL_POLICY": "Tree pseudo-LRU replacement.",

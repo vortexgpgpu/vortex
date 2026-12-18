@@ -192,6 +192,9 @@ VX_CFG_OPC_MERGE_BUF = 1
 # Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch
 # credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS).
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
+
+# In SimX, let a single batch use the RTL's independent per-block iterators.
+VX_CFG_LANE_DISPATCH_INDEPENDENT = 0
 # A power of two: a warp's issue slice is the low bits of its id.
 VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
 # Fetch slices, each scheduling and fetching its own warps through its own

@@ -170,7 +170,8 @@ void Dispatcher::on_tick() {
         new_trace = new (trace_alloc) instr_trace_t(*trace);
         block_pids_.at(b) = start + 1;
       } else {
-        block_pids_.at(b) = -1; // mark block as processed
+        // With no batch selection, each block reads its own queue.
+        block_pids_.at(b) = (VX_CFG_LANE_DISPATCH_INDEPENDENT && num_blocks_ == 1) ? 0 : -1;
         // The iterator's output register holds the op's header with its
         // packet, and whether a take is the op's last is known from the take
         // before: an op of several packets leaves its slot queue as its last
