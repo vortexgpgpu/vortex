@@ -20,15 +20,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   single-context worker accept the next line as its pending line leaves.
 - **[Local memory](docs/designs/lsu_pipeline_design.md).** `VX_CFG_LMEM_WR_MERGE` combines disjoint byte writes to a
   bank word. `VX_CFG_LMEM_WR_ROW` lets LSU blocks write disjoint banks in parallel. `VX_CFG_LMEM_RD_ROW` extends that
-  mode to plain loads. `VX_CFG_LMEM_TCU_RDPORT` allows tensor reads alongside independent DMA writes.
-  `VX_CFG_BAR_DRAIN_SCOPE` lets a blocking barrier leave unrelated load responses in flight. All default to 0.
+  mode to plain loads. `VX_CFG_LMEM_TCU_RDPORT` allows tensor reads alongside independent DMA writes. All default to 0.
+- **Barrier drain.** `VX_CFG_BAR_DRAIN_SCOPE` (off) lets a blocking barrier leave unrelated load responses in flight.
 - **[Launch placement](docs/designs/cta_dispatch_architecture.md).** Eight words starting at `VX_DCR_KMU_CORE_DISABLE0`
   mask compute cores per launch. The scheduler weights each destination by its enabled
   core count. A zero mask retains the usual assignment.
 - **Fetch and issue.** `VX_CFG_FETCH_INFLIGHT` (1) lets a lone runnable warp fetch ahead with fixed-width instructions
   and single-instruction fetch groups. Each pick reserves an instruction-buffer slot until issue or squash.
-  Set `VX_CFG_BRANCH_REG`, `VX_CFG_FETCH_REQ_BUF`, `VX_CFG_FLUSH_REQ_BUF` or `VX_CFG_OPC_MERGE_BUF` to 0 to bypass
-  the corresponding branch, scheduler, flush or operand-merge register. All four default to 1.
+- **Pipeline registers.** Set `VX_CFG_BRANCH_REG`, `VX_CFG_FETCH_REQ_BUF`, `VX_CFG_FLUSH_REQ_BUF` or `VX_CFG_OPC_MERGE_BUF`
+  to 0 to bypass the corresponding branch, scheduler, flush or operand-merge register. All four default to 1.
 
 - **[Tensor memory](docs/designs/tensor_memory.md) (`VX_CFG_TCU_TMEM_ENABLE`, off).** The `tc.*` engine accumulates in
   per-core storage so a warp can issue matrix operations without holding the output tile in registers. The default
