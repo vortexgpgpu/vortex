@@ -2555,8 +2555,6 @@ public:
       std::cout << "Error: a full-K sparse step requires a K-major B descriptor (ldm != 0)" << std::endl;
       std::abort();
     }
-    // load_lmem_word distinguishes A from B by descriptor base.
-    cur_a_desc_base_ = is_a_smem ? sd_a.base : ~uint64_t(0);
     cur_is_sparse_ = is_sparse;
     cur_xtile_n_ = xtile_n;
 
@@ -2953,7 +2951,7 @@ private:
   uint32_t load_lmem_word(const lmem_desc_t& desc, uint32_t row, uint32_t col,
                           uint32_t fmt_s, bool pack_along_row, bool sparse_b) const {
     auto& tbuf = simobject_->tbuf();
-    if (desc.base == cur_a_desc_base_) {
+    if (!pack_along_row) {
       uint32_t b = cur_block_;
       return gather_word([&](uint64_t addr) { return tbuf->read_a(b, addr); },
                          desc, row, col, fmt_s, pack_along_row, false,
@@ -3047,9 +3045,6 @@ private:
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> in_wgmma_;
   // Current block index, set before delegating to wgmma().
   uint32_t cur_block_ = 0;
-  // B buffer slot read by the current MMA.
-  // A-descriptor base for the current wgmma(); distinguishes A from B in load_lmem_word.
-  uint64_t cur_a_desc_base_ = ~uint64_t(0);
   bool cur_is_sparse_ = false;
   // xtileN for the active WGMMA (derived from NRC).
   uint32_t cur_xtile_n_ = 8;
