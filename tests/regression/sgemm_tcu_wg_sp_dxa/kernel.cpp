@@ -81,10 +81,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       vx_dxa_issue_2d_wg(kDescB, bar.id(), B_smem, tile_col, k);
     }
 
-    // Wait for DXA completion (all warps participate).
-    bar.arrive_and_wait();
-
-    // Each warp consumes its A section from smem and metadata from global memory.
+    // Each warp consumes its A section from smem and metadata from global
+    // memory. The metadata is not staged, so its load overlaps the transfers.
     auto A_warp = reinterpret_cast<ctx::input_t*>(smem_base + warp_rank * per_warp_section);
     uint32_t tile_row_idx_w = blockIdx.y * num_warps + warp_rank;
     auto pMetaSp = reinterpret_cast<const uint32_t*>(arg->meta_sp_addr);
@@ -97,6 +95,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     // both RS and SS sparse WGMMA use the same metadata path.
     ctx::fragment_a fragA;
     ctx::load_sp_metadata(fragA, meta_sp);
+
+    // Wait for DXA completion (all warps participate).
+    bar.arrive_and_wait();
 
   #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
     // RS: A from registers, B from smem (NRC <= 16 only)
