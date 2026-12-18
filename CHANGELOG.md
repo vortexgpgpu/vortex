@@ -245,6 +245,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **`sgemm_tcu_wg_sp_dxa` packs its sparse metadata under `VX_CFG_TCU_FEDP2K` (the `h100` profile).** The host packed none,
+  so every output was 0. `wgmma_config_t::sparse_k_steps` (`sw/common/tensor_cfg.h`) now gives the sparse K steps to both
+  sparse WGMMA tests. Case: `sgemm_tcu_wg_sp_dxa-fedp2k` (`dxa`).
 - **A write to any byte of a reserved local-memory bank word breaks the reservation in SimX, as in the RTL.** SimX keyed
   LR/SC reservations by byte address and spared the writer's own, so another hart's `sb` into the word let the `SC` succeed.
   DMA row writes leave reservations in place in both models (documented). Case: `amo` test `lrsc_word_lmem` (`isa:base`).
