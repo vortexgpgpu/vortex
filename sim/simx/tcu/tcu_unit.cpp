@@ -1069,7 +1069,7 @@ public:
       req.step_k       = tpuArgs.step_k;
       req.cd_nregs     = tpuArgs.cd_nregs;
       req.fmt_s        = tpuArgs.fmt_s;
-      req.desc_b       = wgmma_desc_[wid][1];
+      req.desc_b = wgmma_desc_[wid][1];
       // A block ahead of another leaves the B buffer to it.
       if (b_ahead_.at(b)) {
         continue;
