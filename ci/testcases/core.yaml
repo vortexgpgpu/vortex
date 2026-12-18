@@ -1212,3 +1212,63 @@ tests:
     -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_ISSUE_WIDTH=4
     -DVX_CFG_FETCH_INFLIGHT=4
     -DVX_CFG_PLATFORM_MEMORY_LATENCY=300
+
+# Multiplies beside adds from eight warps on one issue slot, so the ALU block's
+# integer and multiply/divide results meet at its result switch every few
+# cycles: the switch alternates, and an integer result that waits there holds
+# the integer unit and the block's input. Tighter than the default: without
+# either, SimX runs 0.24% fast here.
+- id: parity-warp-rate-mul-add
+  check: model_parity
+  tolerance: 0.002
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k13 -w8 -i16
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=1 -DWR_MUL_ADD_ENABLE
+# One warp fetches ahead while a 16-lane ALU processes each instruction in two passes.
+- id: parity-warp-rate-alu-lanes-gapless-slice
+  check: model_parity
+  tolerance: 0.005
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k2 -w1 -i32
+  configs: -DVX_CFG_LANE_DISPATCH_INDEPENDENT=1 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_FETCH_INFLIGHT=4
+# 32-thread warps on a 16-lane ALU, each op split into two passes through the
+# lane dispatch's packet register: independent integer adds, one warp per issue
+# slice fetching ahead, and four warps per slice, whose ALU blocks take their
+# next op independently of each other.
+- id: parity-warp-rate-alu-lanes
+  check: model_parity
+  tolerance: 0.002
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k2 -w4 -i32
+  configs: -DVX_CFG_LANE_DISPATCH_INDEPENDENT=1 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_FETCH_INFLIGHT=4
+- id: parity-warp-rate-alu-lanes-shared
+  check: model_parity
+  tolerance: 0.01
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k2 -w16 -i16
+  configs: -DVX_CFG_LANE_DISPATCH_INDEPENDENT=1 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=16
+# Four consecutive LSU packets carry one warp of stores or loads.
+- id: parity-warp-rate-lsu-lanes-store-gapless
+  check: model_parity
+  tolerance: 0.005
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k11 -w1 -i32
+  configs: -DVX_CFG_LANE_DISPATCH_INDEPENDENT=1 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_FETCH_INFLIGHT=4
+- id: parity-warp-rate-lsu-lanes-load-gapless
+  check: model_parity
+  tolerance: 0.005
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k12 -w1 -i32
+  configs: -DVX_CFG_LANE_DISPATCH_INDEPENDENT=1 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_FETCH_INFLIGHT=4
