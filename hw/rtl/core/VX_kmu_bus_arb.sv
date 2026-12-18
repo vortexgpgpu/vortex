@@ -305,15 +305,14 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
             wire bind_grant = rr_upper_valid ? rr_upper_oh[o]
                             : rr_any_valid ? rr_any_oh[o]
                             : ((rr_ptr == SEL_O'(o)) && bind_ok[o] && out_enabled[o]);
-            wire routed = lock_v ? (lock_sel == SEL_O'(o)) : (dest_sel == SEL_O'(o));
+            wire routed = (sel == SEL_O'(o));
             assign out_valid[o] = m_valid && (do_bind ? bind_grant : routed);
             assign out_data[o]  = m_data;
             `RUNTIME_ASSERT(~(out_valid[o] && out_ready[o]) || m_ready,
                 ("%t: launch beat pushed to output %0d without leaving the input", $time, o))
         end
         // At least one eligible output always wins, even on credit reload.
-        assign m_ready = do_bind ? (| elig)
-                       : lock_v ? out_ready[lock_sel] : out_ready[dest_sel];
+        assign m_ready = do_bind ? (| elig) : out_ready[sel];
 
         wire m_fire = m_valid && m_ready;
         wire [SEL_O-1:0] rr_next = (sel == SEL_O'(NUM_OUTPUTS - 1)) ? '0 : (sel + SEL_O'(1));
