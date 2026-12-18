@@ -1242,6 +1242,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 .empty    (port_arb_empty[i])
             );
 
+            `ASSERT_STALL_HOLD(mem_bus_if[i].req_valid, mem_bus_if[i].req_ready, mem_bus_if[i].req_data)
+
             VX_mem_bus_connect out_connect (
                 .bus_in_if(port_arb_out_if[0]),
                 .bus_out_if(mem_bus_if[i])

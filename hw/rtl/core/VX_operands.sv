@@ -134,6 +134,8 @@ module VX_operands import VX_gpu_pkg::*; #(
         `UNUSED_PIN (sel_out)
     );
 
+    `ASSERT_STALL_HOLD(operands_if.valid, operands_if.ready, operands_if.data)
+
 `ifdef PERF_ENABLE
     wire [PERF_CTR_BITS-1:0] perf_stalls_w;
     VX_reduce_tree #(

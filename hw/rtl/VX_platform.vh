@@ -54,6 +54,11 @@
         end                       \
     end
 
+`define ASSERT_STALL_HOLD(vld, rdy, payload) \
+    assert property (@(posedge clk) disable iff (reset) \
+        (vld && !rdy) |=> (vld && $stable(payload))) \
+        else $error("%t: %m: stalled transfer changed", $time);
+
 `ifndef TRACING_ALL
 `define TRACING_ON      /* verilator tracing_on */
 `define TRACING_OFF     /* verilator tracing_off */
@@ -152,6 +157,7 @@
 `define PACKAGE_ASSERT(cond)
 `define ERROR(msg)                  //
 `define ASSERT(cond, msg)           //
+`define ASSERT_STALL_HOLD(vld, rdy, payload)
 `define RUNTIME_ASSERT(cond, msg)
 
 `define DEBUG_BLOCK(x)

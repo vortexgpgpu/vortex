@@ -421,6 +421,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         .ready_out (schedule_if.ready)
     );
 
+    `ASSERT_STALL_HOLD(schedule_if.valid, schedule_if.ready, sched_data_out)
+
     wire schedule_if_fire = schedule_if.valid && schedule_if.ready;
 
     // status

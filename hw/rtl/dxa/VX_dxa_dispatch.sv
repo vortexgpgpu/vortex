@@ -49,6 +49,7 @@ module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     for (genvar i = 0; i < NUM_OUTPUTS; ++i) begin : g_outputs
         assign req_out[i].valid = valid_out[i];
         assign {req_out[i].req_data, req_out[i].desc_data} = data_out[i];
+        `ASSERT_STALL_HOLD(valid_out[i], ready_raw[i], data_out[i])
         assign ready_raw[i] = req_out[i].ready;
     end
 
