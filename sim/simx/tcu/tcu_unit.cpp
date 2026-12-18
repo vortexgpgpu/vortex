@@ -935,24 +935,17 @@ public:
     bool     kmajor = false;
     bool     sparse = false;
     uint64_t row = 0;       // block-major: LMEM address of the bank row
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-    uint64_t tile = 0; // K-major: LMEM address of the B tile
-#endif
     int32_t  cta = -1;      // K-major: the (cta, step_k, step_n) block
     uint32_t step_k = 0;
     uint32_t step_n = 0;
+    uint32_t desc = 0;      // K-major with several blocks: the operand's descriptor
 
     bool same_row(const bbuf_slot_t& key) const {
       if (kmajor != key.kmajor || sparse != key.sparse) {
         return false;
       }
       if (kmajor) {
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-        if (tile != key.tile) {
-          return false;
-        }
-#endif
-        return cta == key.cta && step_k == key.step_k && step_n == key.step_n;
+        return cta == key.cta && step_k == key.step_k && step_n == key.step_n && desc == key.desc;
       }
       return row == key.row;
     }
@@ -1154,7 +1147,11 @@ public:
         continue;
       }
       auto& p = reqs.at(rep);
-      bool key_match = (vt::smem_desc_offset(r.desc_b) == vt::smem_desc_offset(p.desc_b))
+      // Where either block is K-major, the stride must match too.
+      bool kmajor = (vt::smem_desc_stride(r.desc_b) | vt::smem_desc_stride(p.desc_b)) != 0;
+      bool same_desc = kmajor ? (r.desc_b == p.desc_b)
+                              : (vt::smem_desc_offset(r.desc_b) == vt::smem_desc_offset(p.desc_b));
+      bool key_match = same_desc
                     && r.step_k == p.step_k
                     && r.step_n == p.step_n
                     && r.cd_nregs == p.cd_nregs;
@@ -1210,9 +1207,8 @@ public:
       key.cta    = req.cta;
       key.step_k = req.step_k;
       key.step_n = req.step_n;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-      key.tile = sd_b.base;
-#endif
+      // a lone block's WGMMAs are in order, and each one's first uop refetches
+      key.desc   = (VX_CFG_NUM_TCU_BLOCKS > 1) ? req.desc_b : 0;
     } else {
       uint32_t n_steps = xtile_n_of(req.cd_nregs) / cfg::tcN;
       uint32_t blk = req.step_k * n_steps + req.step_n;

@@ -441,7 +441,7 @@ inline typename T::dtype generate_B_value() {
 using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, WGMMA_NRC>;
 
 static constexpr uint32_t per_warp_M = wg_cfg::xtileM;
-static constexpr uint32_t per_warp_N = wg_cfg::xtileN;
+static constexpr uint32_t per_warp_N = wg_cfg::xtileN * N_TILES;
 
 using itype_t = typename vt::ITYPE::dtype;
 using otype_t = typename vt::OTYPE::dtype;

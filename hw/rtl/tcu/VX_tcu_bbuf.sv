@@ -41,7 +41,9 @@
 module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID     = "",
     parameter         NUM_BANKS       = 4,
-    parameter         BANK_ADDR_WIDTH = 12
+    parameter         BANK_ADDR_WIDTH = 12,
+    // the K-major row key's LMEM word-address bits (slot_km_key); 0: no key
+    parameter         KM_KEY_OFF_W    = 0
 ) (
     input  wire clk,
     input  wire reset,
@@ -65,6 +67,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input  wire [NCTA_WIDTH-1:0]    req_cta_id,
     input  wire [`VX_CFG_XLEN-1:0]  req_desc_b,
     input  wire [UUID_WIDTH-1:0]    req_uuid,
+    // the request's descriptor matches the resident K-major row's key
+    input  wire                     req_desc_match,
+    output wire [KM_KEY_OFF_W+31-TCU_SMEM_DESC_OFF_BITS:0] slot_km_key,
 
     // LMEM bank-parallel read port
     VX_mem_bus_if.master            tcu_lmem_if,
@@ -211,11 +216,6 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [3:0]                 slot_step_k_r;
     logic [3:0]                 slot_step_n_r;
     logic [NCTA_WIDTH-1:0]      slot_cta_id_r;
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // Consecutive WGMMAs of a CTA can overlap across the blocks, so a K-major
-    // hit also compares the B tile the block came from.
-    logic [TCU_SMEM_DESC_OFF_BITS-1:0] slot_desc_b_off_r;
-`endif
     // A WGMMA's first uops may use the slot only after a fetch made for one of
     // them: its B tile, in either layout, can be rewritten between WGMMAs and
     // kernels. Set by that fetch and cleared by a last uop, so one refetch
@@ -268,14 +268,12 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // the slot pair. For sparse, both slots must be filled because sparse B
     // is split across the two dense candidate streams.
     wire bank_row_resident_kmajor =
-        slot_a_valid_r && slot_row_major_r
+        slot_a_valid_r && slot_row_major_r && req_desc_match
+        && (slot_is_sparse_r == req_is_sparse)
         && (!slot_is_sparse_r || slot_b_valid_r)
         && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_cta_id_r == req_cta_id)
         && (slot_step_k_r == req_step_k)
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
-        && (slot_desc_b_off_r == req_desc_b[TCU_SMEM_DESC_OFF_BITS-1:0])
-    `endif
         && (slot_step_n_r == req_step_n);
 
     // Block-major residency is the existing dense/sparse branch; K-major
@@ -571,9 +569,6 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             slot_step_k_r       <= req_step_k;
                             slot_step_n_r       <= req_step_n;
                             slot_cta_id_r       <= req_cta_id;
-                        `ifdef VX_CFG_TCU_ASYNC_ENABLE
-                            slot_desc_b_off_r   <= req_desc_b[TCU_SMEM_DESC_OFF_BITS-1:0];
-                        `endif
                             km_req_ctr_r        <= '0;
                             km_rsp_ctr_r        <= '0;
                             km_word_off_req_r   <= km_word_off_init;
@@ -611,6 +606,25 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 endcase
             end
         end
+    end
+
+    // A K-major row's key is the descriptor bits its fetch reads: the base's
+    // LMEM word address (row base and in-row word) and the row stride.
+    `STATIC_ASSERT (KM_KEY_OFF_W == 0
+                    || KM_KEY_OFF_W == `MIN(TCU_SMEM_DESC_OFF_BITS - 2, BANK_ADDR_WIDTH + BANK_ROW_WORDS_LOG2),
+                    ("VX_tcu_bbuf: KM_KEY_OFF_W must be the LMEM word-address width"))
+    if (KM_KEY_OFF_W != 0) begin : g_km_key
+        reg [BANK_ROW_WORDS_LOG2-1:0] slot_inrow_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                slot_inrow_r <= '0;
+            end else if ((fsm_state_r == S_IDLE) && alloc_en) begin
+                slot_inrow_r <= desc_b_inrow;
+            end
+        end
+        assign slot_km_key = {slot_ldm_words_r, KM_KEY_OFF_W'({slot_desc_b_row_base_r, slot_inrow_r})};
+    end else begin : g_no_km_key
+        assign slot_km_key = '0;
     end
 
     // -----------------------------------------------------------------------
@@ -861,6 +875,22 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             if (last_rsp)
                 `TRACE(3, ("%t: %s bbuf: bank-row READY\n", $time, INSTANCE_ID))
         end
+    end
+`endif
+
+`ifdef SIMULATION
+    // A K-major hit carries the full descriptor of the row's fetch.
+    if (KM_KEY_OFF_W != 0) begin : g_km_key_check
+        reg [31:0] fetch_desc_b_r;
+        always @(posedge clk) begin
+            if ((fsm_state_r == S_IDLE) && alloc_en) begin
+                fetch_desc_b_r <= req_desc_b[31:0];
+            end
+        end
+        `RUNTIME_ASSERT (~(req_valid && req_wants_kmajor && bank_row_resident
+                         && (req_desc_b[31:0] != fetch_desc_b_r)),
+            ("%t: *** %s: K-major B hit with descriptor 0x%0h on a row fetched for 0x%0h", $time, INSTANCE_ID,
+             req_desc_b[31:0], fetch_desc_b_r))
     end
 `endif
 

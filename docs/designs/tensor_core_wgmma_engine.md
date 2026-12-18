@@ -281,8 +281,9 @@ scoreboard bit, releasing the dependent MMA.
 
 ### 3.4 ④ CTA lock
 
-A warpgroup is `Q` warps issuing the same micro-op in the same cycle; each has
-its own A and all share one B. `VX_tcu_cta_lock` (in `VX_tcu_wgmma`) lets one
+A warpgroup is `Q` warps, one per block, issuing the same micro-ops; the
+blocks issue them independently, so one can run ahead of another. Each warp
+has its own A and all share one B. `VX_tcu_cta_lock` (in `VX_tcu_wgmma`) lets one
 CTA at a time own the shared B buffer: a block records its CTA on its first
 compute micro-op and releases on its last, across memory-stall gaps. A block
 of another CTA is deferred (`cta_conflict`) while an expansion is in
@@ -307,6 +308,14 @@ downstream ready; a simulation assertion catches a missing mask.
   `ROW_RATIO` B rows. Each core's `b_off` selects its block. A request whose
   row is resident is served without a refill, except on a WGMMA's first
   micro-ops, which always refetch.
+
+The lowest block with a micro-op drives the B buffer (with asynchronous
+issue, the block furthest behind, §3.10); a block whose key differs waits.
+A K-major row also matches its descriptor's local-memory word address and
+row stride, the bits its fetch reads: blocks in consecutive WGMMAs of a CTA
+can meet at one `(k, n)` of different tiles. Each block's key is compared
+with the resident row's before the driving block is chosen, and a block on
+a different K-major tile waits.
 
 The `Q + 1` buffers share one bank-parallel local-memory read port through a
 fixed-priority arbiter in `VX_tcu_tbuf`, A buffers first. Only an A buffer's
@@ -430,7 +439,8 @@ them (§4.3):
   tiles take turns, one B block each. The order is one registered flag per block
   in [`VX_tcu_tbuf.sv`](../../hw/rtl/tcu/VX_tcu_tbuf.sv), and it only ranks
   blocks that have a micro-op waiting, so it never holds them all.
-- The row-major residency check (§3.5) also compares the B tile's offset.
+- The K-major residency check compares the descriptor key, as it does
+  without asynchronous issue (§3.5).
 
 ## 4. How is it made fast and efficient
 
@@ -475,9 +485,10 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 
 - **Problem:** in WGMMA every warp of a warpgroup multiplies the same B. If
   each block fetched its own B, local-memory reads for B would grow with `Q`.
-- **Mechanism:** the CTA lock (④, §3.4) keeps the `Q` warps on the same
-  micro-op, and the single B buffer (⑤b, §3.5) drives all `Q` cores from one
-  fetch. WGMMA expansion runs `m` innermost, so `M_STEPS` consecutive
+- **Mechanism:** the CTA lock (④, §3.4) keeps one CTA's warps on the B
+  buffer, and the single B buffer (⑤b, §3.5) drives every block whose key
+  matches the driving block's from one fetch; a block a few micro-ops or a
+  WGMMA away waits. WGMMA expansion runs `m` innermost, so `M_STEPS` consecutive
   micro-ops use the same B block, and one bank-row refill holds `ROW_RATIO`
   B rows ([`VX_tcu_bbuf.sv`](../../hw/rtl/tcu/VX_tcu_bbuf.sv)).
 - **Gain:** not measured as an A/B. Basis: B reads fall by a factor of `Q`
@@ -485,8 +496,9 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   16 warps or fewer, where only the micro-op reuse applies.
   `TCU_TBUF_CACHE_HITS` (0xB04) counts the cycles a request was served by a
   resident row.
-- **Cost:** one CTA at a time owns the buffer (§5); the gate's comparators;
-  the B buffer stores both layouts.
+- **Cost:** one CTA at a time owns the buffer (§5); the gate's comparators,
+  and with several blocks one K-major key comparator per block; the B buffer
+  stores both layouts.
 
 ### 4.4 Descriptor carried by the first compute micro-op
 
@@ -649,7 +661,8 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 
 - Output formats: fp32 or int32 only.
 - WGMMA shared memory: 256 KB (18-bit offset); descriptors must meet §2.4.
-- One CTA at a time owns the B buffer.
+- One CTA at a time owns the B buffer. Blocks on different B tiles at one
+  `(k, n)` take turns refetching it.
 - No prefetch of the next k-stripe and no ping-pong B buffer: a `k`
   transition pays a refill.
 - The B buffer implements both layouts (block-major and row-major), roughly

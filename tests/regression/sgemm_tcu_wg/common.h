@@ -57,6 +57,12 @@
 #ifndef B_RELAYOUT
 #define B_RELAYOUT 0
 #endif
+// N_TILES: each CTA computes N_TILES column tiles, one accumulator and one
+// K-major B tile each, issuing their WGMMAs back to back with no barrier in
+// between, so the warps of a warpgroup can run apart across WGMMAs.
+#ifndef N_TILES
+#define N_TILES 1
+#endif
 
 typedef struct {
   uint32_t M, N, K;
