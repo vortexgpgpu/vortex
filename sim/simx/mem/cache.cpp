@@ -3995,7 +3995,11 @@ public:
     }
     if (bank_core_xbar_) {
       const bool direct = num_banks == 1 && config_.num_inputs == 1;
-      bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, direct ? crsq : 2);
+      // SimPort counts in-flight responses. The crossbar sends before the
+      // cache takes the head, so each registered level needs its own slot
+      // in addition to the response at the bypass arbiter.
+      const uint32_t slots = use_nc_arb() && config_.core_out_buf ? core_rsp_delay_ + 1 : 2;
+      bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, direct ? crsq : slots);
       if (direct && VX_CFG_CACHE_QUEUE_MODEL) {
         bank_rsp_in_.at(0).set_registered_ready(true);
       }
