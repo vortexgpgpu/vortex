@@ -30,9 +30,15 @@ TESTS := test_basic test_async test_timeline_events test_module_kernel test_rect
 # own (run-import-<driver>) rather than in every driver's sweep.
 IMPORT_TESTS ?= test_import_host test_import_reuse
 
-.PHONY: all run run-simx run-rtlsim run-xrt clean
+.PHONY: all run run-simx run-rtlsim run-xrt clean FORCE
 
 all: $(TESTS) $(IMPORT_TESTS)
+
+# A previous app may have built the shared stub with different flags.
+$(RT_DIR)/libvortex.so: FORCE
+	CONFIGS="$(CONFIGS)" $(MAKE) -C $(ROOT_DIR)/sw/runtime/stub DESTDIR=$(RT_DIR)
+
+$(TESTS) $(IMPORT_TESTS): $(RT_DIR)/libvortex.so
 
 test_basic: $(VORTEX_HOME)/tests/runtime/test_basic.cpp
 	$(CXX) $(CXXFLAGS) $< $(LDFLAGS) -o $@
