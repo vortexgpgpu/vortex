@@ -250,6 +250,8 @@ public:
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       lmem_switch_.at(b)->ReqOutLmem.bind(&local_mem_->ReqIn.at(b));
       local_mem_->RspOut.at(b).bind(&lmem_switch_.at(b)->RspInLmem);
+      // the switch buffer's ready: local memory's registered take of it
+      local_mem_->ReqReadyOut.at(b).bind(&lsu->lmem_ready_in.at(b), 1);
     }
 
     // Per-channel request/response endpoints facing the dcache ports.

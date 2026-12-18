@@ -264,6 +264,7 @@ LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
     , dc_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
     , lmem_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
     , mem_rsp_in(this, VX_CFG_NUM_LSU_BLOCKS, 1)
+    , lmem_ready_in(this, VX_CFG_NUM_LSU_BLOCKS)
     , drained_out(this)
     , rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , no_rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
@@ -326,6 +327,10 @@ void LsuUnit::on_reset() {
 	}
 	pending_loads_ = 0;
   drained_sent_ = true;
+  // local memory resets with its arbiter idle: only a single block's
+  // request goes straight to the engine
+  lmem_ready_.fill(VX_CFG_NUM_LSU_BLOCKS == 1);
+  lmem_sent_cycle_.fill(-1ull);
 }
 
 bool LsuUnit::is_pair_amo(const instr_trace_t* trace) {
@@ -1049,7 +1054,19 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held, bo
 }
 
 bool LsuUnit::req_ready(uint32_t b, bool to_dc, bool to_lmem) {
-  return !(to_dc && dc_req_out[b].full()) && !(to_lmem && lmem_req_out[b].full());
+  if (to_dc && dc_req_out[b].full()) {
+    return false;
+  }
+  if (!to_lmem) {
+    return true;
+  }
+  // The switch's local buffer holds one request, with a combinational ready:
+  // it takes the next when empty, or as local memory takes the one it holds.
+  auto &out = lmem_req_out[b];
+  if (out.size() == 0) {
+    return true;
+  }
+  return (out.size() == 1) && lmem_ready_.at(b) && (lmem_sent_cycle_.at(b) != SimPlatform::instance().cycles());
 }
 
 void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
@@ -1082,6 +1099,7 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
   }
   if (lmem_req.mask.any()) {
     lmem_req_out[b].send(lmem_req);
+    lmem_sent_cycle_.at(b) = SimPlatform::instance().cycles();
     DT(4, this->name() << " lmem-req: " << lmem_req);
   }
 }
@@ -1522,6 +1540,14 @@ void LsuUnit::process_request_step(uint32_t b) {
 
 void LsuUnit::on_tick() {
   perf_.load_latency += pending_loads_;
+
+  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+    auto &in = lmem_ready_in[b];
+    while (!in.empty()) {
+      lmem_ready_.at(b) = in.peek();
+      in.pop();
+    }
+  }
 
   for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
 		// Drain-before-fill ordering: consume responses, dispatch from req_queue
