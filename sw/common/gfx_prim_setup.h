@@ -8,10 +8,12 @@
 // add the memory-reading helpers and the scan/bin stages around it) and the
 // SimX model of the fixed-function geometry front end (sim/simx/raster), which
 // builds with GFX_SETUP_DEVICE_CVT so float-to-integer conversions saturate as
-// RISC-V's do. The setup math reads no memory. The per-primitive fetch helpers
-// at the end (primitive assembly, the vertex words setup takes, the viewport
-// slot) read through a memory accessor each producer supplies: the kernel's
-// dereferences device pointers, the model's reads its vertex line buffer.
+// RISC-V's do, and with GFX_SETUP_GEOM_DIV so a setup job divides as the unit's
+// setup engine does (pipe_setup_div). The setup math reads no memory. The
+// per-primitive fetch helpers at the end (primitive assembly, the vertex words
+// setup takes, the viewport slot) read through a memory accessor each producer
+// supplies: the kernel's dereferences device pointers, the model's reads its
+// vertex line buffer.
 
 #include <gfx_frontend_abi.h> // pipe_arg_t, setup types, SETUP_*
 #include <gfx_setup.h>        // gfx_setup::{clip_near, setup_triangle}
@@ -29,6 +31,15 @@ using gfx_setup::rast_prim_t;
 using gfx_setup::setup_triangle;
 using vortex::graphics::FloatA;
 using vortex::graphics::rast_bin_header_t;
+
+// How the setup jobs (setup_triangle) divide: the C operators, or in a host
+// model of the geometry unit (GFX_SETUP_GEOM_DIV) its setup engine's table
+// reciprocal (gfx_setup.h).
+#ifdef GFX_SETUP_GEOM_DIV
+using pipe_setup_div = gfx_setup::setup_div_geom;
+#else
+using pipe_setup_div = gfx_setup::setup_div_ieee;
+#endif
 
 static inline uint32_t pipe_umin(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
@@ -78,8 +89,9 @@ pipe_setup_triangle(const setup_vertex_t &a, const setup_vertex_t &b, const setu
     setup_bbox_t &bb = bbox_out[kept];
     pipe_zero(prim);
     pipe_zero(bb);
-    if (setup_triangle(p0, p1, p2, W, H, SETUP_NEAR, SETUP_FAR, prim, bb, arg->cull_mode, vp,
-                       arg->front_face, coverage_only, &arg->depth_bias)) {
+    if (setup_triangle<pipe_setup_div>(p0, p1, p2, W, H, SETUP_NEAR, SETUP_FAR, prim, bb,
+                                       arg->cull_mode, vp, arg->front_face, coverage_only,
+                                       &arg->depth_bias)) {
       ++kept;
     }
   };
@@ -116,9 +128,9 @@ pipe_setup_quad(const setup_vertex_t &a0, const setup_vertex_t &a1,
   for (int s = 0; s < 2; ++s) {
     rast_prim_t prim{};
     setup_bbox_t bb{};
-    if (setup_triangle(*tri[s][0], *tri[s][1], *tri[s][2], W, H, SETUP_NEAR, SETUP_FAR,
-                       prim, bb, SETUP_CULL_NONE, vp, SETUP_FRONT_POSITIVE, true, nullptr,
-                       zbias)) {
+    if (setup_triangle<pipe_setup_div>(*tri[s][0], *tri[s][1], *tri[s][2], W, H, SETUP_NEAR,
+                                       SETUP_FAR, prim, bb, SETUP_CULL_NONE, vp,
+                                       SETUP_FRONT_POSITIVE, true, nullptr, zbias)) {
       prim.facing = facing;
       prim_out[kept] = prim;
       bbox_out[kept] = bb;

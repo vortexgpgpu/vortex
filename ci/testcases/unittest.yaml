@@ -165,7 +165,9 @@ tests:
   - id: hw-raster-geom
     via: script
     run: "make -C hw/unittest run-geom"
-    touches: [hw/rtl/raster, hw/rtl/fpu, hw/scripts/geom_setup_gen.py, hw/unittest/raster_]
+    touches: [hw/rtl/raster, hw/rtl/fpu, hw/scripts/geom_setup_gen.py, hw/unittest/raster_,
+              hw/rtl/libs/VX_fp_rcp.sv, hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/rtl/libs/VX_fp_interp,
+              sw/common/gfx_setup.h, sw/common/tfu.cpp, sw/common/tfu_tables.h, VX_types.toml]
   # Command processor (fetch/unpack/engine/arbiters/DMA/DCR proxy/launch
   # sequencer/full core): the `hw` lane only builds these; this lane executes
   # them so a CP RTL change is gated against its cycle-level unit models.

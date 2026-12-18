@@ -148,8 +148,9 @@ Without GEOM, SIMT kernels (`setup_k`, `binning_k`; one fused `frontend_k` launc
 and per-tile bins to memory, which the raster engines read through the rcache
 ([software stack](graphics_software_stack.md),
 [rasterizer](rasterizer_architecture.md)). With GEOM armed, each raster engine
-fetches vertices, clips and sets up primitives itself in IEEE binary32,
-bit-identical to the SIMT set-up, and walks them in primitive order
+fetches vertices, clips and sets up primitives itself in IEEE binary32, as the
+SIMT set-up does except that triangle setup divides on the TFU's table
+reciprocal, and walks them in primitive order
 ([geometry](geometry_pipeline_architecture.md)).
 
 ### 3.3 ③ Rasterize
@@ -233,7 +234,9 @@ after the draw orders every export before it.
   ocache gives early-Z coherence for free.
 - **Fixed point.** RASTER's walk, TEX and OM use no floating-point unit (TEX's
   wide filter is integer arithmetic on half-float fields). GEOM uses binary32
-  to match the SIMT set-up bit for bit; the RTU traverses in FP32.
+  as the SIMT set-up does, except that triangle setup's reciprocals are the
+  TFU's table ([geometry §3](geometry_pipeline_architecture.md#3-how-does-it-work));
+  the RTU traverses in FP32.
 
 ---
 

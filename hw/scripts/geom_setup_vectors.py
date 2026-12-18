@@ -39,6 +39,17 @@ def lib(path):
 _path = [None]
 
 
+def golden(path):
+    """frcp, fmadd and fnmsub on binary32 bit patterns, as the C reference computes
+    them (geom_setup_ref.cpp: the TFU's reciprocal, fmaf), for evaluate()."""
+    L = lib(path)
+    fns = {'frcp': (L.geom_setup_rcp, 1), 'fmadd': (L.geom_setup_fmadd, 3), 'fnmsub': (L.geom_setup_fnmsub, 3)}
+    for fn, n in fns.values():
+        fn.restype = ctypes.c_uint32
+        fn.argtypes = [ctypes.c_uint32] * n
+    return {k: fn for k, (fn, _) in fns.items()}
+
+
 def gen_vectors(n, seed, path=None):
     L = lib(path or _path[0])
     buf = (ctypes.c_uint32 * len(IN_NAMES))()

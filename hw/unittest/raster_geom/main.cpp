@@ -25,6 +25,7 @@
 //   raster_geom [-p passes] [-s seed] [-e] [-v]
 
 #define GFX_SETUP_DEVICE_CVT 1 // the reference decides as the device (and the SimX model) do
+#define GFX_SETUP_GEOM_DIV 1   // and divides as the unit's setup engine does
 #include "VVX_raster_geom.h"
 #include "vl_simulator.h"
 #include <cstddef>

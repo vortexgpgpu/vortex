@@ -1145,7 +1145,7 @@ Parameterized arithmetic units supporting various area/performance trade-offs.
 - `VX_fp_rcp_reduce` then `VX_fp_interp` with the 128-entry reciprocal ROM; no divider
 - ±0 and subnormal operands give ±inf, ±inf gives ±0, NaN gives `0x7fc00000`; results below 2^-126 are subnormal
 - Golden model `vortex::tfu::eval(FN_RCP, x)` (`sw/common/tfu.cpp`); `hw/unittest/fp_rcp` checks it
-- Used by the RTU's ray setup and triangle test (see [floating_point_unit.md §7.9](designs/floating_point_unit.md#79-the-shared-reciprocal-vx_fp_rcp))
+- Used by the RTU's ray setup and triangle test and by the geometry front end's setup engine (see [floating_point_unit.md §7.9](designs/floating_point_unit.md#79-the-shared-reciprocal-vx_fp_rcp))
 
 ---
 
