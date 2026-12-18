@@ -78,7 +78,7 @@ clean-protocol:
 
 protocol:
 	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --binary --assert -j $(THREADS) --top-module VX_tcu_protocol \
-	    -DSIMULATION -DSV_DPI -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) -DVX_CFG_NUM_THREADS=8 \
+	    -DSIMULATION -DSV_DPI -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) -DVX_CFG_NUM_THREADS=16 \
 	    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TMEM_ENABLE \
 	    -DVX_CFG_TCU_TYPE_DSP $(RTL_INCLUDE) -I$(RTL_DIR)/tcu/dsp \
 	    $(RTL_PKGS) $(SRC_DIR)/VX_tcu_protocol.sv $(SRC_DIR)/protocol.cpp $(filter-out $(SRC_DIR)/main.cpp,$(SRCS)) \
