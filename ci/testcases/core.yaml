@@ -972,3 +972,71 @@ tests:
   app: demo
   configs: -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4 -DVX_CFG_NOC_GROUP_SIZE=18
   shape: {cores: 18, l2cache: true}
+
+# A launch masked to cores 1 and 3 of two two-core sockets: compute CTAs skip
+# the masked cores at the socket fan-out, and the round-robin pointer starts
+# on a masked one. -T fails the run if a CTA reports a masked core.
+- id: parity-bwstream-coremask
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: bwstream
+  args: -n1024 -M1,3 -T
+  configs: -DVX_CFG_SOCKET_SIZE=2
+  shape:
+    cores: 4
+    l2cache: true
+# The same shape with cores 0, 1 and 3: the sockets have two and one enabled
+# cores, so the cluster-level round-robin is weighted 2:1 and every enabled
+# core gets four CTAs; socket 1's pointer starts on masked core 2. -T fails
+# the run if the enabled cores' counts differ by more than one.
+- id: parity-bwstream-coremask-uneven
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: bwstream
+  args: -n1024 -M0,1,3 -T
+  configs: -DVX_CFG_SOCKET_SIZE=2
+  shape:
+    cores: 4
+    l2cache: true
+# Cores 0, 1 and 2: the weighted socket is the second, and its pointer starts
+# on an enabled core.
+- id: parity-bwstream-coremask-uneven012
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: bwstream
+  args: -n1024 -M0,1,2 -T
+  configs: -DVX_CFG_SOCKET_SIZE=2
+  shape:
+    cores: 4
+    l2cache: true
+# Three launches of ten CTAs on cores 0, 1 and 2: a launch ends part-way into
+# a credit window, and the next resumes it, as the round-robin pointers and
+# credits are device state. Summed over the launches each core gets ten; a
+# model that reset them per launch would give 9, 9, 12, which -T fails.
+- id: parity-bwstream-coremask-relaunch
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: bwstream
+  args: -n256 -g10 -R3 -M0,1,2 -T
+  configs: -DVX_CFG_SOCKET_SIZE=2
+  shape:
+    cores: 4
+    l2cache: true
+# Two clusters of two two-core sockets, cores 0, 1, 2 and 4: the device level
+# is weighted 3:1 and cluster 0's 2:1, so both weighted levels must agree for
+# each enabled core to get four CTAs.
+- id: parity-bwstream-coremask-uneven-clusters
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: bwstream
+  args: -n256 -M0,1,2,4 -T
+  configs: -DVX_CFG_SOCKET_SIZE=2
+  shape:
+    clusters: 2
+    cores: 4
+    l2cache: true
