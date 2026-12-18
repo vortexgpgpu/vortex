@@ -462,3 +462,15 @@ builds:
     -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
     -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
+
+# One SM with the H200 memory hierarchy and tensor data path.
+- id: gpu_h200s
+  platforms: [fpga]
+  group: gpu
+  opt_in: true
+  dut: top
+  interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
+  xlen: 64
+  profile: h200s
+  configs: >-
+    -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_CLUSTERS=1
