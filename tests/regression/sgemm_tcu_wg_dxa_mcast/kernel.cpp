@@ -70,6 +70,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
   for (uint32_t k = 0; k < K; k += ctx::tileK) {
     if (is_loader_warp) {
+      // The previous tile's group has read this CTA's operands: its smem may
+      // restage. The CTA's other warps pass the staging barriers only after
+      // this wait, and rank 0 multicasts B only after every member's loader
+      // has joined the rendezvous, so every member's B is free too.
+      cg.wait_group<0>();
       local_A.expect_tx(1);                        // A: per-CTA, manual
 
       // dxa_multicast_2d ctor does local_B.expect_tx(1) + pre-computes the
@@ -101,11 +106,6 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
     cg.commit_group();
-    cg.wait_group<0>();
-
-    // Sync before next iteration's DXA can overwrite SMEM.
-    local_A.arrive_and_wait();
-    local_B.arrive_and_wait();
   }
 
   auto pTileC = pC + (tile_row + warp_rank * ctx::xtileM) * N + tile_col;

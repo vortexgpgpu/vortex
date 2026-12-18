@@ -23,6 +23,10 @@ static constexpr uint32_t per_warp_section =
      / smem_bank_bytes)
     * smem_bank_bytes;
 
+// Staging moves 32-bit words of K-adjacent elements.
+static constexpr uint32_t kWordElems = 4 / sizeof(ctx::input_t);
+static_assert(((ctx::tileK / 2) % kWordElems) == 0, "a sparse A row holds whole words");
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto pA  = reinterpret_cast<ctx::input_t *>(arg->A_addr);   // compressed A
   auto pB  = reinterpret_cast<ctx::input_t *>(arg->B_addr);   // dense B
@@ -30,14 +34,15 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   size_t N = arg->N;
   size_t K = arg->K;
 
+  // The CTA is one warp per issue slot (main.cpp): its shape is a compile-time
+  // constant, so the staging loops below unroll with constant smem offsets.
+  constexpr uint32_t num_warps = VX_CFG_ISSUE_WIDTH;
+  constexpr uint32_t num_threads = num_warps * VX_CFG_NUM_THREADS;
+  constexpr uint32_t cta_M = num_warps * ctx::xtileM;
   uint32_t tid = threadIdx.x;
+  __builtin_assume(tid < num_threads);
   uint32_t lane = tid % VX_CFG_NUM_THREADS;
-  uint32_t num_threads = blockDim.x;
   uint32_t warp_rank = tid / VX_CFG_NUM_THREADS;
-  uint32_t num_warps = num_threads / VX_CFG_NUM_THREADS;
-
-  // CTA tile dimensions
-  uint32_t cta_M = num_warps * ctx::xtileM;
   size_t tile_row = blockIdx.y * cta_M;
   size_t tile_col = blockIdx.x * ctx::xtileN;
 
@@ -71,20 +76,42 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     // Each warp loads its compressed A tile into its private TBUF section.
     auto A_smem_w = reinterpret_cast<ctx::input_t*>(
         smem_base + warp_rank * per_warp_section);
-    for (size_t i = lane; i < smem_a_elems; i += VX_CFG_NUM_THREADS) {
-      size_t r = i / (ctx::tileK / 2);
-      size_t c = i % (ctx::tileK / 2);
-      A_smem_w[i] =
-          pA[(tile_row + warp_rank * ctx::xtileM + r) * a_sp_stride
-             + (k / 2 + c)];
+    // Staging moves 32-bit words of K-adjacent elements: A rows are
+    // K-contiguous in memory and in smem.
+    constexpr uint32_t a_words = smem_a_elems / kWordElems;
+  #pragma unroll
+    for (uint32_t i = lane; i < a_words; i += VX_CFG_NUM_THREADS) {
+      uint32_t idx = i * kWordElems;
+      uint32_t r = idx / (ctx::tileK / 2);
+      uint32_t c = idx % (ctx::tileK / 2);
+      auto src = pA + (tile_row + warp_rank * ctx::xtileM + r) * a_sp_stride + (k / 2 + c);
+      if constexpr (kWordElems > 1) {
+        reinterpret_cast<uint32_t *>(A_smem_w)[i] = *reinterpret_cast<const uint32_t *>(src);
+      } else {
+        A_smem_w[i] = *src;
+      }
     }
 
     // Cooperative load: K-major B, matching the TBUF's strided descriptor.
-    for (size_t i = tid; i < smem_b_elems; i += num_threads) {
-      size_t r = i / ctx::xtileN;
-      size_t c = i % ctx::xtileN;
-      B_smem[c * ctx::tileK + r] =
-          pB[(k + r) * N + (tile_col + c)];
+    // B is N-contiguous in memory: a thread loads kWordElems rows of one
+    // column and stores them as one K-contiguous word.
+    constexpr uint32_t b_words = smem_b_elems / kWordElems;
+  #pragma unroll
+    for (uint32_t i = tid; i < b_words; i += num_threads) {
+      uint32_t r = (i / ctx::xtileN) * kWordElems;
+      uint32_t c = i % ctx::xtileN;
+      auto src = pB + (k + r) * N + (tile_col + c);
+      if constexpr (kWordElems > 1) {
+        ctx::input_t e[kWordElems];
+        for (uint32_t j = 0; j < kWordElems; ++j) {
+          e[j] = src[j * N];
+        }
+        uint32_t word;
+        __builtin_memcpy(&word, e, sizeof(word));
+        *reinterpret_cast<uint32_t *>(B_smem + c * ctx::tileK + r) = word;
+      } else {
+        B_smem[c * ctx::tileK + r] = *src;
+      }
     }
 
     __syncthreads();
@@ -113,10 +140,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
 
-    // The next K tile overwrites this tile's operands.
+    // The next K tile overwrites this tile's operands: the group's wait
+    // covers every warp's reads, so it also stands for the CTA barrier.
     cg.commit_group();
     cg.wait_group<0>();
-    __syncthreads();
   }
 
   // Store C tile to global memory

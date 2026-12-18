@@ -188,20 +188,20 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
 #ifdef DXA_DOUBLE_BUFFER
   // Software pipeline over the two buffers: stage tile i+1 into the OTHER
-  // buffer, wait for tile i, compute it, release its buffer, toggle.
-  // Barrier phase protocol per buffer id (unchanged): wait #1 = staging
-  // complete (expect_tx events + all warps), wait #2 = all readers done, so
-  // the buffer may be re-staged. Loop-carried state is {A_cur, B_cur,
-  // bar_cur} mutated by XOR — no arrays, no unrolling, no object reloads.
+  // buffer, wait for tile i, compute it, toggle. A buffer's barrier completes
+  // once per staging (expect_tx events + all warps); its readers are released
+  // by the commit-group wait before it is re-staged. Loop-carried state is
+  // {A_cur, B_cur, bar_cur} mutated by XOR — no arrays, no unrolling, no
+  // object reloads.
   load_tile(A_cur, B_cur, bar_cur, 0);
 #if KUNROLL > 1
 #pragma unroll KUNROLL
 #endif
   for (uint32_t i = 0; i < num_k_tiles; ++i) {
     if (i + 1 < num_k_tiles) {
-      // Prefetch tile i+1 into the other buffer while tile i is computed.
-      // Its buffer's readers were released at iteration i-1 (or it is
-      // untouched when i == 0), so staging may begin immediately.
+      // Prefetch tile i+1 into the other buffer, tile i-1's, while tile i
+      // waits and is computed: tile i-1's group has read its operands.
+      cg.wait_group<0>();
       load_tile(reinterpret_cast<ctx::input_t*>(
                     reinterpret_cast<uintptr_t>(A_cur) ^ a_tog),
                 reinterpret_cast<ctx::input_t*>(
@@ -210,10 +210,6 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     }
     vx_barrier(bar_cur, num_bar_warps);   // tile i staged
     compute_tile(A_cur, B_cur);
-    cg.wait_group<0>(); // tile i's operands read
-    if (i + 2 < num_k_tiles) {
-      vx_barrier(bar_cur, num_bar_warps); // readers done: buffer may restage
-    }
     A_cur = reinterpret_cast<ctx::input_t*>(
                 reinterpret_cast<uintptr_t>(A_cur) ^ a_tog);
     B_cur = reinterpret_cast<ctx::input_t*>(
@@ -228,14 +224,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
   for (uint32_t i = 0; i < num_k_tiles; ++i) {
     if (i != 0) {
+      cg.wait_group<0>(); // tile i-1's operands read: buf0 may restage
       load_tile(A_cur, B_cur, bar_cur, i * ctx::tileK);
     }
     vx_barrier(bar_cur, num_bar_warps);   // tile i staged
     compute_tile(A_cur, B_cur);
-    cg.wait_group<0>(); // tile i's operands read
-    if (i + 1 < num_k_tiles) {
-      vx_barrier(bar_cur, num_bar_warps); // release buf0 for tile i+1
-    }
   }
 #endif
 

@@ -21,11 +21,14 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
   size_t N = arg->N;
   size_t K = arg->K;
+  // The CTA is one warp per issue slot (main.cpp): its shape is a compile-time
+  // constant, so the staging loops below unroll with constant smem offsets.
+  constexpr uint32_t num_warps = VX_CFG_ISSUE_WIDTH;
+  constexpr uint32_t num_threads = num_warps * VX_CFG_NUM_THREADS;
+  constexpr uint32_t cta_m = num_warps * ctx::xtileM;
   uint32_t tid = threadIdx.x;
-  uint32_t num_threads = blockDim.x;
+  __builtin_assume(tid < num_threads);
   uint32_t warp_rank = tid / VX_CFG_NUM_THREADS;
-  uint32_t num_warps = num_threads / VX_CFG_NUM_THREADS;
-  uint32_t cta_m = num_warps * ctx::xtileM;
   size_t tile_row = blockIdx.y * cta_m;
   size_t tile_col = blockIdx.x * ctx::xtileN;
   uint32_t num_k_tiles = K / ctx::tileK;
@@ -49,17 +52,25 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
   for (size_t k = 0; k < K; k += ctx::tileK) {
     uint32_t k_tile = k / ctx::tileK;
-    uint32_t a_bytes = cta_m * ctx::tileK;
-    for (size_t idx = tid; idx < a_bytes; idx += num_threads) {
-      size_t row = idx / ctx::tileK;
-      size_t col = idx % ctx::tileK;
-      A_smem[idx] = pA[(tile_row + row) * K + k + col];
+    // Stage A (row-major) and B (K-major) a word at a time: both are
+    // K-contiguous in memory and in smem, and K and tileK are word multiples.
+    static_assert((ctx::tileK % 4) == 0, "a K tile holds whole words");
+    constexpr uint32_t k_words = ctx::tileK / 4;
+    constexpr uint32_t a_words = cta_m * k_words;
+  #pragma unroll
+    for (uint32_t idx = tid; idx < a_words; idx += num_threads) {
+      uint32_t row = idx / k_words;
+      uint32_t col = idx % k_words;
+      reinterpret_cast<uint32_t *>(A_smem)[idx] =
+          *reinterpret_cast<const uint32_t *>(pA + (tile_row + row) * K + k + col * 4);
     }
-    uint32_t b_bytes = ctx::xtileN * ctx::tileK;
-    for (size_t idx = tid; idx < b_bytes; idx += num_threads) {
-      size_t col = idx / ctx::tileK;
-      size_t k_byte = idx % ctx::tileK;
-      B_smem[idx] = pB[(tile_col + col) * K + k + k_byte];
+    constexpr uint32_t b_words = ctx::xtileN * k_words;
+  #pragma unroll
+    for (uint32_t idx = tid; idx < b_words; idx += num_threads) {
+      uint32_t col = idx / k_words;
+      uint32_t k_word = idx % k_words;
+      reinterpret_cast<uint32_t *>(B_smem)[idx] =
+          *reinterpret_cast<const uint32_t *>(pB + (tile_col + col) * K + k + k_word * 4);
     }
     __syncthreads();
 
@@ -78,10 +89,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     auto desc_a = vt::vx_make_smem_desc(A_warp, ctx::tileK);
     ctx::mma_async(fragC, desc_a, desc_b, fragC);
 #endif
-    // The next K tile overwrites this tile's operands.
+    // The next K tile overwrites this tile's operands: the group's wait
+    // covers every warp's reads, so it also stands for the CTA barrier.
     cg.commit_group();
     cg.wait_group<0>();
-    __syncthreads();
   }
 
 #ifdef TCU_MX_TLS

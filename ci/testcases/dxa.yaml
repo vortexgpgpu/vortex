@@ -570,9 +570,9 @@ tests:
     warps: 8
 # Each K tile one warp starts its WGMMA late, so the warps drift apart, with
 # K-major B resident across the skew; the DXA warp poisons a buffer before it
-# reloads it. A lost release hangs. The tile's draining barrier also orders the
-# reads, so an early release is caught by sgemmx_tcu_wg-late instead. LATE
-# spins on mcycle, so the instruction count follows timing: a functional case.
+# reloads it. A lost release hangs. The commit-group wait alone orders the reads
+# before a buffer is re-staged. LATE spins on mcycle, so the instruction count
+# follows timing: a functional case.
 - id: sgemm_tcu_wg_dxa-late
   via: blackbox
   drivers:

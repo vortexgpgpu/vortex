@@ -15,6 +15,11 @@ using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, W
 [[maybe_unused]] static constexpr uint32_t ldb = ctx::tileK * (1 + B_PAD_K);
 [[maybe_unused]] static constexpr uint32_t b_off = ctx::tileK * B_OFF_K;
 static_assert(a_off + ctx::tileK <= lda && B_OFF_K <= B_PAD_K, "an offset row must fit its padded stride");
+// Staging moves 32-bit words of K-adjacent elements; an A offset that is not
+// word aligned (A_OFF_ELEMS) falls back to single elements.
+static constexpr uint32_t kWordElems = 4 / sizeof(ctx::input_t);
+static constexpr uint32_t kAWordElems = ((a_off % kWordElems) == 0 && (lda % kWordElems) == 0) ? kWordElems : 1;
+static_assert((ctx::tileK % kWordElems) == 0, "a K tile holds whole words");
 #if B_RELAYOUT
 #ifdef WGMMA_KMAJOR_B
 #error "B_RELAYOUT picks the B layout per K tile; do not combine it with WGMMA_KMAJOR_B"
@@ -32,13 +37,14 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint32_t N = arg->N;
   uint32_t K = arg->K;
 
+  // The CTA is one warp per issue slot (main.cpp): its shape is a compile-time
+  // constant, so the staging loops below unroll with constant smem offsets.
+  constexpr uint32_t num_warps = VX_CFG_ISSUE_WIDTH;
+  constexpr uint32_t num_threads = num_warps * VX_CFG_NUM_THREADS;
+  constexpr uint32_t cta_M = num_warps * ctx::xtileM;
   uint32_t tid = threadIdx.x;
-  uint32_t num_threads = blockDim.x;  // warps * VX_CFG_NUM_THREADS
+  __builtin_assume(tid < num_threads);
   uint32_t warp_rank = tid / VX_CFG_NUM_THREADS;
-  uint32_t num_warps = num_threads / VX_CFG_NUM_THREADS;
-
-  // CTA tile dimensions
-  uint32_t cta_M = num_warps * ctx::xtileM;
   uint32_t tile_row = blockIdx.y * cta_M;
   uint32_t tile_col = blockIdx.x * ctx::xtileN * N_TILES;
 
@@ -85,41 +91,71 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     //   K-inner, matching the abuf row-major fetch (ldm = tileK). This is
     //   the same layout the DXA worker produces, used to isolate whether
     //   the abuf row-major path is correct independent of the DXA writer.
-    uint32_t a_size = cta_M * ctx::tileK;
-    for (uint32_t i = 0; i < a_size; i += num_threads) {
-      uint32_t idx = i + tid;
+    // Both loops stage a 32-bit word of kWordElems K-adjacent elements per
+    // store: K is contiguous within an smem row in every layout here.
+  #ifdef WGMMA_RMAJOR_A
+    auto a_at = [&](uint32_t r, uint32_t c) { return r * lda + a_off + c; };
+  #else
+    auto a_at = [&](uint32_t r, uint32_t c) { return ctx::a_blockmajor_idx(r, c); };
+  #endif
+    constexpr uint32_t a_words = cta_M * ctx::tileK / kAWordElems;
+  #pragma unroll
+    for (uint32_t i = 0; i < a_words; i += num_threads) {
+      if ((a_words % num_threads) != 0 && i + tid >= a_words) {
+        break;
+      }
+      uint32_t idx = (i + tid) * kAWordElems;
       uint32_t r = idx / ctx::tileK;
       uint32_t c = idx % ctx::tileK;
-    #ifdef WGMMA_RMAJOR_A
-      A_smem[r * lda + a_off + c] = pA[(tile_row + r) * K + (k + c)];
-    #else
-      A_smem[ctx::a_blockmajor_idx(r, c)] = pA[(tile_row + r) * K + (k + c)];
-    #endif
+      auto src = pA + (tile_row + r) * K + (k + c);
+      auto dst = A_smem + a_at(r, c);
+      if constexpr (kAWordElems > 1) {
+        *reinterpret_cast<uint32_t *>(dst) = *reinterpret_cast<const uint32_t *>(src);
+      } else {
+        *dst = *src;
+      }
     }
 
     // Cooperatively load B into smem:
     //   Default (block-major):  B_smem[(k_blk*N_STEPS + n_blk)*BW + n_in*tcK + k_in]
     //   WGMMA_KMAJOR_B:         B_smem[c * ldb + b_off + r] — N-outer, K-inner.
-    uint32_t b_size = ctx::tileK * ctx::xtileN * N_TILES;
+    // B is N-contiguous in memory: a thread loads kWordElems rows of one
+    // column and stores them as one K-contiguous word.
   #if B_RELAYOUT
     bool b_kmajor = ((k / ctx::tileK) & 1) == 0;
     auto B_tile = b_kmajor ? B_smem : (B_smem + b_relayout_off);
   #endif
-    for (uint32_t i = 0; i < b_size; i += num_threads) {
-      uint32_t idx = i + tid;
-      uint32_t r = idx / (ctx::xtileN * N_TILES);
-      uint32_t c = idx % (ctx::xtileN * N_TILES);
+    auto b_at = [&](uint32_t r, uint32_t c) {
     #ifdef WGMMA_KMAJOR_B
-      B_smem[c * ldb + b_off + r] = pB[(k + r) * N + (tile_col + c)];
+      return B_smem + c * ldb + b_off + r;
     #elif B_RELAYOUT
-      if (b_kmajor) {
-        B_tile[c * ctx::tileK + r] = pB[(k + r) * N + (tile_col + c)];
-      } else {
-        B_tile[ctx::b_blockmajor_idx(r, c)] = pB[(k + r) * N + (tile_col + c)];
-      }
+      return b_kmajor ? (B_tile + c * ctx::tileK + r) : (B_tile + ctx::b_blockmajor_idx(r, c));
     #else
-      B_smem[ctx::b_blockmajor_idx(r, c)] = pB[(k + r) * N + (tile_col + c)];
+      return B_smem + ctx::b_blockmajor_idx(r, c);
     #endif
+    };
+    constexpr uint32_t b_cols = ctx::xtileN * N_TILES;
+    constexpr uint32_t b_words = ctx::tileK * b_cols / kWordElems;
+  #pragma unroll
+    for (uint32_t i = 0; i < b_words; i += num_threads) {
+      if ((b_words % num_threads) != 0 && i + tid >= b_words) {
+        break;
+      }
+      uint32_t idx = i + tid;
+      uint32_t r = (idx / b_cols) * kWordElems;
+      uint32_t c = idx % b_cols;
+      auto src = pB + (k + r) * N + (tile_col + c);
+      if constexpr (kWordElems > 1) {
+        ctx::input_t e[kWordElems];
+        for (uint32_t j = 0; j < kWordElems; ++j) {
+          e[j] = src[j * N];
+        }
+        uint32_t word;
+        __builtin_memcpy(&word, e, sizeof(word));
+        *reinterpret_cast<uint32_t *>(b_at(r, c)) = word;
+      } else {
+        *b_at(r, c) = *src;
+      }
     }
 
     __syncthreads();
@@ -168,11 +204,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     auto desc_a = vt::vx_make_smem_desc(A_warp, a_ldm * sizeof(ctx::input_t));
     ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
-    // The next K tile overwrites this tile's operands.
+    // The next K tile overwrites this tile's operands: the group's wait
+    // covers every warp's reads, so it also stands for the CTA barrier.
     cg.commit_group();
     cg.wait_group<0>();
-
-    __syncthreads();
   }
 
   // Store C tile using wgmma_context's n-major store
