@@ -253,7 +253,16 @@ private:
       set_hbm_device(memory_system["DRAM"], config_);
     }
     auto controller = memory_system["Controller"];
-    controller["impl"] = "Generic";
+    // Ramulator's controller chooses among 32 read and 32 write bursts; the
+    // windowed build of the same controller (third_party/Makefile) takes the
+    // count, which a part fed by thousands of streams needs larger.
+    if (config_.sched_window == 32) {
+      controller["impl"] = "Generic";
+    } else {
+      controller["impl"] = "Windowed";
+      controller["read_buffer_size"] = config_.sched_window;
+      controller["write_buffer_size"] = config_.sched_window;
+    }
     controller["Scheduler"]["impl"] = "FRFCFS";
     // No refresh is modelled: Ramulator's refresh manager refreshes per rank
     // and these devices have no rank level. GPU controllers hide refresh with
@@ -457,6 +466,7 @@ DramSim::Config DramSim::platform_config() {
   config.latency      = VX_CFG_PLATFORM_MEMORY_LATENCY;
   config.queue_size   = VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE;
   config.bank_groups  = VX_CFG_PLATFORM_MEMORY_BANK_GROUPS;
+  config.sched_window = VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW;
   return config;
 }
 
