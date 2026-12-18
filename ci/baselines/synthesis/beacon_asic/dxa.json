@@ -5,16 +5,16 @@
     "configs": "",
     "dut": "dxa",
     "result": {
-      "build_time_s": 15,
-      "cells": 85210,
-      "endpoints": 11408,
+      "build_time_s": 40,
+      "cells": 85066,
+      "endpoints": 11434,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 25280,
+      "ff": 25388,
       "fmax_mhz": 977.5,
       "macros": 0,
       "max_stages": 33,

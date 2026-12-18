@@ -9,9 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
-- **arrive.expect_tx in one instruction (`VX_CFG_BAR_ARRIVE_TX_ENABLE`, off; DXA).** `vx_barrier_arrive_expect_tx` adds a local
-  barrier's transactions and arrives. *Why:* one warp-control round trip less per stage: `sgemm2_dxa_ring` -1.56% (rtlsim,
-  2026-12-17), +4 LUTs, +8 FFs, same depth. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md) §4.
+- **arrive.expect_tx in one instruction (`VX_CFG_BAR_ARRIVE_TX_ENABLE`, off; DXA).** `vx_barrier_arrive_expect_tx` (two
+  instructions without the knob) adds a barrier's transactions and arrives. *Why:* -1.56% on a two-stage ring SGEMM, -0.2% on
+  `sgemmx_tcu_wg` (rtlsim, 2026-12-18); +4 LUTs, +8 FFs, same depth. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §4.
 - **Asynchronous WGMMA (`VX_CFG_TCU_WGMMA_ENABLE`).** A WGMMA holds only the slice's TCU; `WG_COMMIT` arrives once its WGMMAs
   have read their operands; `rs2[4]` is reserved. *Why:* -9.2% / -10.2% cycles vs FU-locked issue (SimX, 2026-12-17); +≤628 LUT
   on WGMMA builds that lacked the old knob. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §4.13.
@@ -24,9 +24,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Fast math on the TFU.** With `VX_CFG_EXT_TFU_ENABLE`, the Vortex kernel makefiles add `xvortextfu`: `-ffast-math` lowers
   f32 exp/log/sin/cos/tanh to the TFU, `-mrecip` also `/`, `1/sqrtf`. *Why:* `expf` 6,327,678 -> 125,082 cycles per 4096 points;
   divide stays `fdiv.s`, 109,096 vs 155,616 on rcp (SimX, 2026-12-17). See [FPU doc](docs/designs/floating_point_unit.md) §2.3.
-- **DXA transfer contexts (`VX_CFG_DXA_CONTEXTS`, default 1 = off).** A DXA worker fetches the next transfers while earlier
-  ones drain. *Why:* at 2 contexts tiled wgmma goes 71,836 -> 68,026 cycles (RTL, 2026-12-17) for +1.1% DXA FFs; off until the
-  TCU keeps a CTA's micro-ops together (wgmma-dxa +0.6%, wg-async +1.9%); [§4.1](docs/designs/dxa_async_copy_multicast.md).
+- **DXA transfer contexts (`VX_CFG_DXA_CONTEXTS`, default 2).** A DXA worker fetches the next transfers while earlier ones
+  drain. *Why:* against 1 context, wg-dxa-kmajor 72,127 -> 62,785 cycles (-13.0%), wgmma-sp-dxa -3.9%, mcast-nt16 -3.0%, no
+  dxa perf_gate case slower (rtlsim, 2026-12-18), for +1% DXA FFs; [§4.1](docs/designs/dxa_async_copy_multicast.md).
 - **TFU rate in the ISA caps (`VX_ISA_TFU_RCP_FAST`, `VX_ISA_TFU_RSQRT_FAST`).** Set where TFU rcp / rsqrt keep pace with
   the FP divider / square root. *Why:* tells drivers when fast-math divide and 1/sqrt may move to the TFU at no throughput
   cost. See [floating_point_unit.md](docs/designs/floating_point_unit.md) §2.3.

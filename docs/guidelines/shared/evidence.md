@@ -63,6 +63,14 @@ Check: review against the PR template.
 Why: the gates see only a change's net delta, and a new unit has no baseline at all, so a mechanism bundled with a real gain, or measured where it is not built, lands on argument (principles 1 and 5).
 Check: review of the PR's evidence table; the `rtl-review` skill.
 
+### X-EV-9 · MUST · Cover a change by extending existing tests first
+- A feature, knob or fix is covered first by the tests already in the tree: existing kernels moved onto the new operation or API, a new check or round inside an existing kernel, a new argument, or a `configs` variant of an existing CI case.
+- A new regression app, or a new CI case for an app, is added only when no existing test can reach the behaviour without losing what it already checks. The PR names the existing tests it considered and why none fits.
+- A kernel written only to measure a mechanism (X-EV-8) stays out of the tree; the measurement and its numbers go in the PR and the design doc.
+
+Why: every app and case is built and run by CI for the life of the repository, so a near-duplicate costs on every change after it; an existing kernel moved onto the new operation also tests it on code that already matters.
+Check: review of the PR's test list; the `code-review` skill.
+
 ## What to run
 
 ### X-EV-7 · SHOULD · Run the evidence the change needs, and nothing whose outcome is already known

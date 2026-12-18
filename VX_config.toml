@@ -785,7 +785,7 @@ VX_CFG_DXA_QUEUE_SIZE = 16
 # DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2.
 VX_CFG_DXA_MAX_INFLIGHT = 8
 # DXA: transfers each engine runs at once, at least 1; above 1, a row-major unicast copy issues its reads while earlier ones still drain.
-VX_CFG_DXA_CONTEXTS = 1
+VX_CFG_DXA_CONTEXTS = 2
 
 [rtu]
 # RTU (Ray-Tracing Unit)

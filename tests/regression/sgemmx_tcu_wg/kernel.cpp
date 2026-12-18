@@ -105,8 +105,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 #endif
         }
         const uint32_t full = bar_id(kBarFull + s);
-        vx_barrier_expect_tx(full, 2);
-        vx_barrier_arrive(full, 1);
+        vx_barrier_arrive_expect_tx(full, 1, 2);
         auto stage = smem + s * kStage;
         vx_dxa_issue_2d_wg(kDescA, full, stage, ks * BK, trow);
         vx_dxa_issue_2d_wg(kDescB, full, stage + kStageA, ks * BK, tcol);

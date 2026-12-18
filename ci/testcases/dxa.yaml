@@ -282,28 +282,6 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE
   xlen:
   - 32
-# SGEMM staged through a full/empty ring of two stages: only the copying warp
-# arrives on a stage's full barrier, with expect_tx and arrive, or with one
-# arrive.expect_tx (VX_CFG_BAR_ARRIVE_TX_ENABLE), and only it waits on empty.
-- id: sgemm2_dxa_ring
-  via: blackbox
-  drivers:
-  - simx
-  app: sgemm2_dxa_ring
-  args: -n32 -t4 -c4
-  configs: -DVX_CFG_EXT_DXA_ENABLE
-  touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_wctl_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv,
-    sim/simx/barrier_unit.cpp, sim/simx/wctl_unit.cpp, sim/simx/types.h, sw/kernel/include/vx_intrinsics.h, sw/kernel/include/vx_barrier.h, tests/regression/sgemm2_dxa_ring]
-# The ring with arrive.expect_tx: rtlsim against its perf baseline, SimX
-# against the same run.
-- id: perf_gate-sgemm2-dxa-ring
-  check: perf_gate
-  via: blackbox
-  app: sgemm2_dxa_ring
-  args: -n32 -t4 -c4
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_BAR_ARRIVE_TX_ENABLE
-  touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_wctl_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv,
-    sim/simx/barrier_unit.cpp, sim/simx/wctl_unit.cpp, sim/simx/types.h, sw/kernel/include/vx_intrinsics.h, sw/kernel/include/vx_barrier.h, tests/regression/sgemm2_dxa_ring]
 - id: sgemm2_dxa_mcast-wide
   via: blackbox
   drivers:
@@ -905,6 +883,24 @@ tests:
     -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor,
     tests/regression/sgemmx_tcu_wg/]
+  shape:
+    threads: 8
+    warps: 16
+# The -late case with arrive.expect_tx (VX_CFG_BAR_ARRIVE_TX_ENABLE): the
+# producer registers a stage's two transfers and arrives on its full barrier
+# in one instruction. An arrival that completed the phase before its
+# transfers attached would release the consumers onto the poisoned stage.
+- id: sgemmx_tcu_wg-late-arrive-tx
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemmx_tcu_wg
+  args: -m128 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DLATE=400 -DVX_CFG_BAR_ARRIVE_TX_ENABLE
+  touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_wctl_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv,
+    sim/simx/barrier_unit.cpp, sim/simx/wctl_unit.cpp, sim/simx/types.h, sw/kernel/include/vx_intrinsics.h, sw/kernel/include/vx_barrier.h, tests/regression/sgemmx_tcu_wg/]
   shape:
     threads: 8
     warps: 16

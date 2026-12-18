@@ -180,7 +180,7 @@
     "dut": "gfx",
     "result": {
       "bram": 161.5,
-      "build_time_s": 545,
+      "build_time_s": 1098,
       "deep_endpoints": 3572,
       "deepest_paths": [
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
@@ -195,21 +195,21 @@
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[43]"
       ],
       "dsp": 550,
-      "endpoints": 388273,
+      "endpoints": 388390,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 455961,
+      "ff": 456078,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 458978,
+      "lut": 459718,
       "lutram": 22361,
       "max_levels": 16,
       "pred_fmax_mhz": 256.6,
-      "risk_endpoints": 267,
+      "risk_endpoints": 265,
       "tied_bits": 1076,
       "tied_ports": [
         {
@@ -498,7 +498,7 @@
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 9
       },
       "uram": 0,
-      "watch_endpoints": 25874,
+      "watch_endpoints": 25810,
       "watch_levels": 8
     }
   },
@@ -509,8 +509,8 @@
     "dut": "gfxvm",
     "result": {
       "bram": 237.5,
-      "build_time_s": 535,
-      "deep_endpoints": 3587,
+      "build_time_s": 1283,
+      "deep_endpoints": 3576,
       "deepest_paths": [
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[47]",
@@ -523,22 +523,22 @@
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[42]",
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[43]"
       ],
-      "dsp": 545,
-      "endpoints": 476506,
+      "dsp": 550,
+      "endpoints": 473938,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 556351,
+      "ff": 553351,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 538685,
+      "lut": 540028,
       "lutram": 26888,
       "max_levels": 16,
       "pred_fmax_mhz": 242.7,
-      "risk_endpoints": 472,
+      "risk_endpoints": 469,
       "tied_bits": 1078,
       "tied_ports": [
         {
@@ -667,7 +667,7 @@
         "graphics/g_om_steer_*_om_steer/om_req_buf/g_eb2_stream_buffer": 8,
         "graphics/g_om_steer_*_steer_pending": 8,
         "graphics/g_raster_core_*_raster_core/geom/core": 10,
-        "graphics/g_raster_core_*_raster_core/geom/core/prep": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep": 10,
         "graphics/g_raster_core_*_raster_core/geom/core/prep/fcvt0/pipe_reg3": 9,
         "graphics/g_raster_core_*_raster_core/geom/core/prep/fcvt0/pipe_reg5": 8,
         "graphics/g_raster_core_*_raster_core/geom/core/prep/fdiv0/conv_reg": 14,
@@ -742,10 +742,6 @@
         "graphics/g_raster_core_*_raster_core/geom/core/setup/fcvt0/pipe_reg2": 8,
         "graphics/g_raster_core_*_raster_core/geom/core/setup/fcvt0/pipe_reg3": 9,
         "graphics/g_raster_core_*_raster_core/geom/core/setup/fcvt0/pipe_reg5": 8,
-        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/conv_reg": 14,
-        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/ini_reg": 10,
-        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/nrm_reg": 9,
-        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/pre_reg": 13,
         "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/g_mul_dsp_pm": 10,
         "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_acc": 16,
         "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_aln": 15,
@@ -782,6 +778,12 @@
         "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_rnd": 8,
         "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_rnd1": 12,
         "graphics/g_raster_core_*_raster_core/geom/core/setup/imul0/g_dsp_pipe_reg": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/rcp0/interp/mul1/pipe_reg": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/rcp0/interp/mul2/pipe_reg": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/rcp0/interp/s3_reg": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/rcp0/interp/s4b_reg": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/rcp0/interp/s6_reg": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/rcp0/interp/s7_reg": 9,
         "graphics/g_raster_core_*_raster_core/geom/core/stip_cvt/pipe_reg3": 9,
         "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_acc": 16,
         "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_aln": 15,
@@ -833,7 +835,7 @@
         "ummu/tlb/mshr": 8
       },
       "uram": 0,
-      "watch_endpoints": 32440,
+      "watch_endpoints": 32424,
       "watch_levels": 8
     }
   },

@@ -72,8 +72,8 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
 - **Config** ([`VX_config.toml:40-58`](../../VX_config.toml#L40)):
   `VX_CFG_NUM_DXA_UNITS = max(1, ceil(NUM_CORES/8))`,
   `VX_CFG_DXA_QUEUE_SIZE = 16`, `VX_CFG_DXA_MAX_INFLIGHT = 8`,
-  `VX_CFG_DXA_CONTEXTS = 1` (transfers per worker, any count of at least 1;
-  off by default until CTA-aware TCU dispatch lands, §4.1),
+  `VX_CFG_DXA_CONTEXTS = 2` (transfers per worker, any count of at least 1;
+  §4.1),
   `VX_DCR_DXA_DESC_COUNT = 16`.
 - **Perf CSRs** `[csr_mpm_dxa]` 0xB03–0xB08 (transfers, gmem_reads,
   gmem_dedup, lmem_writes, gmem_latency, noslot_stalls),
@@ -182,18 +182,19 @@ DXA; `beacon_asic`: 51 cells, same Fmax; 2026-12-17). Global barriers are
 excluded: copy completions release local barriers only, and the RTL and
 SimX assert it.
 
-The mechanism alone is measured with `sgemm2_dxa_ring`'s staging moved
+The mechanism alone was measured on a two-stage full/empty ring SGEMM, a
+measurement kernel not kept in the tree (X-EV-9), with its staging moved
 out of line, so the consumer loop is the same code with and without the
 knob: `-n32 -t4 -c4` runs in 499,987 cycles instead of 507,908 (-1.56%;
 -0.95% with `-c8`; rtlsim), and every SimX point from `-n32 -c2` to
-`-n128 -c8` is faster (-0.4% to -1.8%). In the natural inline form of the
-kernel (as committed) the saving is within the variation that register
+`-n128 -c8` is faster (-0.4% to -1.8%). In the kernel's natural inline
+form the saving is within the variation that register
 allocation causes, because the Vortex LLVM backend does not allocate
 registers by GPR bank: removing one producer instruction reshuffles the
 consumer loop's registers and can put two of its operands in one bank.
 Knob off to on, cycles (SimX, `-t4`, 2026-12-17):
 
-| point | raw intrinsics | `vortex::barrier` (committed) | raw, K loop unrolled by 2 |
+| point | raw intrinsics | `vortex::barrier` | raw, K loop unrolled by 2 |
 |---|---|---|---|
 | `-n32 -c2` | -1.52% | -0.44% | -1.60% |
 | `-n32 -c4` | -1.00% | -0.22% (rtlsim +0.46%) | -0.24% |
@@ -265,25 +266,23 @@ A worker sets up one transfer at a time, so one core issuing short copies back
 to back keeps about four in flight, and four cores sharing a worker about seven
 (`dxa_overlap`, SimX, 2026-12-17); counts past 8 add area and no overlap.
 
-**Default 1.** With 1 context the worker is the single-transfer engine, cycle
-for cycle. At 2 contexts the dxa perf_gate kernels run faster on rtlsim
-(2026-12-17, MAX_INFLIGHT 8):
+**Default 2.** With 1 context the worker is the single-transfer engine, cycle
+for cycle. At 2 contexts no dxa perf_gate kernel gets slower on rtlsim
+(2026-12-18, MAX_INFLIGHT 8), for +1% DXA FFs (Beacon):
 
 | case | 1 context | 2 contexts |
 |---|---|---|
-| perf_gate-wg-dxa-kmajor | 71836 | 68026 (-5.3%) |
-| perf_gate-wgmma-sp-dxa | 46896 | 45068 (-3.9%) |
-| perf_gate-wgmma-dxa-mcast-nt16 | 73399 | 71197 (-3.0%) |
-| perf_gate-wgmma-dxa-mcast-nt4 | 325409 | 323430 (-0.6%) |
-| perf_gate-wgmma-dxa | 27611 | 27763 (+0.6%) |
+| perf_gate-wg-dxa-kmajor | 72127 | 62785 (-13.0%) |
+| perf_gate-wgmma-sp-dxa | 46764 | 44947 (-3.9%) |
+| perf_gate-wgmma-dxa-mcast-nt16 | 76194 | 73939 (-3.0%) |
+| perf_gate-copy-nt16 | 1759 | 1747 (-0.7%) |
+| perf_gate-wgmma-dxa | 27979 | 27931 (-0.2%) |
+| perf_gate-wgmma-dxa-mcast-nt4 | 346415 | 346229 (-0.1%) |
 
-perf_gate-wgmma-dxa gets slower, and the TCU, not the DXA, sets its pace. The TCU's
-shared B buffer holds one bank row, and a WGMMA micro-op of another CTA
-evicts it. On wgmma-dxa-mcast-nt4 the RTL switches CTA between consecutive
-TCU micro-ops 51% of the time against 44% in SimX and reads 24% more B rows
-(14501 vs 11719), which also holds that case's SimX gap at 6%. Earlier DXA
-completions change which CTA reaches the TCU next. The default moves to 2
-once the TCU's micro-op scheduling keeps a CTA's micro-ops together.
+Before the TCU kept a CTA's WGMMA micro-ops together, earlier DXA completions
+changed which CTA reached the TCU next, and its shared B row was evicted more
+often: perf_gate-wgmma-dxa ran 0.6% slower at 2 contexts. Asynchronous WGMMA
+with the least-advanced B-row rule removed that loss.
 
 ---
 
@@ -312,11 +311,11 @@ intrinsics `vx_dxa_issue_{1..5}d_wg` and `..._multicast_wg`, plus the C++
 `vortex::dxa_multicast_{1..5}d` helper classes
 ([`:321-468`](../../sw/kernel/include/vx_dxa.h#L321)) that bundle
 `expect_tx` + mask + `group_barrier` rendezvous and issue from
-`get_cluster_rank()==0`. With `VX_CFG_BAR_ARRIVE_TX_ENABLE`,
-`vx_barrier_arrive_expect_tx` (`vx_intrinsics.h`) and
-`vortex::barrier::arrive_expect_tx` register a stage's copies and arrive in
-one instruction; `tests/regression/sgemm2_dxa_ring` is a full/empty ring of
-two stages that uses it when the knob is set.
+`get_cluster_rank()==0`. `vx_barrier_arrive_expect_tx` (`vx_intrinsics.h`)
+and `vortex::barrier::arrive_expect_tx` register a stage's copies and arrive:
+one instruction with `VX_CFG_BAR_ARRIVE_TX_ENABLE`, `expect_tx` then `arrive`
+without it. `sgemmx_tcu_wg`'s producer warp arrives on each stage's full
+barrier this way.
 [`sw/runtime/include/dxa.h`](../../sw/runtime/include/dxa.h): host
 descriptor programming `vortex::dxa::program_{1..5}d`,
 `vortex::dxa::set_multicast`, and

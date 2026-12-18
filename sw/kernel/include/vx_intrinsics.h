@@ -613,12 +613,12 @@ inline void vx_barrier_expect_tx(int barrier_id, int count) {
     (void)discard;
 }
 
-#if defined(VX_CFG_BAR_ARRIVE_TX_ENABLE) && defined(VX_CFG_EXT_DXA_ENABLE)
 // Async Transaction Expect and Arrive (PTX mbarrier.arrive.expect_tx): register
-// `count` pending transaction events, then arrive once, in one instruction
-// (rs2[30]). The phase completes once all `num_arrivals` arrivals and every
-// registered transaction have completed. A transaction is one asynchronous
-// copy's completion, not a byte count.
+// `count` pending transaction events, then arrive once: one instruction
+// (rs2[30]) with VX_CFG_BAR_ARRIVE_TX_ENABLE, else expect_tx then arrive. The
+// phase completes once all `num_arrivals` arrivals and every registered
+// transaction have completed. A transaction is one asynchronous copy's
+// completion, not a byte count.
 // barrier_id: identifier of a local barrier (transaction completions release
 //   local barriers only)
 // num_arrivals: arrivals that complete the barrier, as vx_barrier_arrive's
@@ -628,13 +628,17 @@ inline void vx_barrier_expect_tx(int barrier_id, int count) {
 // returns: the barrier phase, sampled before this arrival, for vx_barrier_wait
 // (rd is a real register: decode tells an arrive from a wait by rd != x0)
 inline int vx_barrier_arrive_expect_tx(int barrier_id, int num_arrivals, int count) {
+#if defined(VX_CFG_BAR_ARRIVE_TX_ENABLE) && defined(VX_CFG_EXT_DXA_ENABLE)
   int phase;
   int rs2 = (count & 0xffff) | ((num_arrivals & 0x3fff) << 16) | 0xC0000000;
   __asm__ volatile(
       ".insn r %1, 6, 0, %0, %2, %3" : "=r"(phase) : "i"(RISCV_CUSTOM0), "r"(barrier_id), "r"(rs2) : "memory");
   return phase;
-}
+#else
+  vx_barrier_expect_tx(barrier_id, count);
+  return vx_barrier_arrive(barrier_id, num_arrivals);
 #endif
+}
 
 //
 // Load Bytes Packing Extension

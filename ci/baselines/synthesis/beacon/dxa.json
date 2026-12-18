@@ -6,8 +6,8 @@
     "dut": "dxa",
     "result": {
       "bram": 0.0,
-      "build_time_s": 15,
-      "deep_endpoints": 2017,
+      "build_time_s": 20,
+      "deep_endpoints": 2081,
       "deepest_paths": [
         "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[8]",
         "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[9]",
@@ -21,20 +21,20 @@
         "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[4]"
       ],
       "dsp": 9,
-      "endpoints": 11408,
+      "endpoints": 11434,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 9328,
+      "ff": 9428,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 10686,
-      "lutram": 568,
+      "lut": 10669,
+      "lutram": 569,
       "max_levels": 15,
-      "pred_fmax_mhz": 302.8,
+      "pred_fmax_mhz": 300.2,
       "risk_endpoints": 0,
       "tied_bits": 1,
       "tied_ports": [
@@ -52,7 +52,7 @@
         "dxa_core/g_workers_*_worker/smem_wr": 15
       },
       "uram": 0,
-      "watch_endpoints": 4354,
+      "watch_endpoints": 4353,
       "watch_levels": 8
     }
   }

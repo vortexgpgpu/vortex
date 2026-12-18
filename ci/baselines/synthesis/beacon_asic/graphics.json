@@ -31,16 +31,16 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfx",
     "result": {
-      "build_time_s": 430,
-      "cells": 2878789,
-      "endpoints": 342771,
+      "build_time_s": 941,
+      "cells": 2879562,
+      "endpoints": 342888,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 551466,
+      "ff": 551583,
       "fmax_mhz": 1001.0,
       "macros": 67,
       "max_stages": 32,
@@ -108,16 +108,16 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfxvm",
     "result": {
-      "build_time_s": 430,
-      "cells": 3420965,
-      "endpoints": 430273,
+      "build_time_s": 981,
+      "cells": 3418660,
+      "endpoints": 427705,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 741832,
+      "ff": 738832,
       "fmax_mhz": 1001.0,
       "macros": 83,
       "max_stages": 32,

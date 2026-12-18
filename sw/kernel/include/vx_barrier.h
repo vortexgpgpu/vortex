@@ -51,13 +51,12 @@ public:
     vx_barrier_expect_tx(bar_id_, count);
   }
 
-#if defined(VX_CFG_BAR_ARRIVE_TX_ENABLE) && defined(VX_CFG_EXT_DXA_ENABLE)
-  // expect_tx(count) and arrive() in one instruction (arrive.expect_tx).
+  // expect_tx(count) then arrive(): one instruction with
+  // VX_CFG_BAR_ARRIVE_TX_ENABLE (arrive.expect_tx).
   // Returns: the barrier's phase bit, sampled before this arrival is applied
   uint32_t arrive_expect_tx(uint32_t count = 1) {
     return vx_barrier_arrive_expect_tx(bar_id_, num_warps_, count);
   }
-#endif
 
   // Packed barrier id (for passing to DXA issue instructions)
   uint32_t id() const { return bar_id_; }

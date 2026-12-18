@@ -31,16 +31,16 @@
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tensor",
     "result": {
-      "build_time_s": 145,
-      "cells": 854587,
-      "endpoints": 92209,
+      "build_time_s": 345,
+      "cells": 859207,
+      "endpoints": 92347,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 177543,
+      "ff": 177779,
       "fmax_mhz": 977.5,
       "macros": 34,
       "max_stages": 33,

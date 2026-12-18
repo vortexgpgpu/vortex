@@ -123,7 +123,6 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       sum += TYPE(1);
     }
   }
-#ifdef VX_CFG_BAR_ARRIVE_TX_ENABLE
   // Barrier-4: warp 0's arrive.expect_tx is one of every warp's arrivals,
   // the last one in round 0 and the first in round 1. Either way the
   // generation completes once, with the copy.
@@ -162,7 +161,6 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       }
     }
   }
-#endif
 #endif
 
   C_ptr[g_row * size + g_col] = sum + local_acc - local_acc;

@@ -70,8 +70,8 @@
     "dut": "tensor",
     "result": {
       "bram": 114.5,
-      "build_time_s": 135,
-      "deep_endpoints": 2051,
+      "build_time_s": 387,
+      "deep_endpoints": 2115,
       "deepest_paths": [
         "16  g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
         "16  g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[9]",
@@ -85,21 +85,21 @@
         "16  g_cores_1.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_1.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[12]"
       ],
       "dsp": 267,
-      "endpoints": 174974,
+      "endpoints": 175108,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 168585,
+      "ff": 168763,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 259519,
-      "lutram": 13279,
+      "lut": 259713,
+      "lutram": 13296,
       "max_levels": 16,
       "pred_fmax_mhz": 261.3,
-      "risk_endpoints": 161,
+      "risk_endpoints": 210,
       "tied_bits": 4,
       "tied_ports": [
         {
@@ -129,6 +129,8 @@
         "dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
         "dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mem_req_queue/g_depth_n_dp_ram": 8,
         "dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 8,
+        "dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
+        "dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
         "dxa_core/desc_table/desc_store": 8,
         "dxa_core/g_workers_*_worker/addr_gen": 15,
         "dxa_core/g_workers_*_worker/gmem_req": 9,
@@ -181,7 +183,7 @@
         "l2cache/g_cache_cache/g_core_req_skid_*_req_skid": 8
       },
       "uram": 0,
-      "watch_endpoints": 24794,
+      "watch_endpoints": 24828,
       "watch_levels": 8
     }
   }

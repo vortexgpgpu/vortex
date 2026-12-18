@@ -126,7 +126,7 @@ made there and reaches the stacked PRs by rebase.
 | `build-surface` | the installed tree and the toolchain it names are checked from a clean `make install` |
 | `toolchain-pins` | H-1; an LLVM release move also moves `CLANG_FORMAT_MAJOR` in `ci/check_cpp_format.sh` and the `clang-format` pin of the CI `style` job |
 | `workflow-trust` | the exposure is intended and stated; no self-hosted runner is reachable from a fork |
-| `test-coverage` | X-EV-2 |
+| `test-coverage` | X-EV-2; a new case, and a new app under `tests/`, X-EV-9 |
 | `golden-values` | X-EV-1 |
 | `pipeline-stage` | the V-ISO-6 justification ([pipeline_isolation.md](../guidelines/verilog/pipeline_isolation.md)); a hosted instance (V-ISO-2) needs none, and a fix of the stage's own bug needs only the bug-fix obligations |
 | `clocking` | the rule it relies on: V-CRP-1, V-CRP-7/8 (with the gate-and-wake case) or V-CRP-9; anything else is reworked |
@@ -139,6 +139,8 @@ These report; they never raise a change above R2.
 - **SimX/RTL lockstep** (X-EV-3).
 - **Golden-data provenance** (X-EV-1).
 - **Silenced tests** (X-EV-2).
+- **New tests** (X-EV-9): a new app or case names the existing tests it
+  considered.
 - **Toolchain pin** (H-1).
 - **configure-copied files.** A Makefile, `*.mk` or `*.in` changed; tests ran
   from a re-configured build tree.
