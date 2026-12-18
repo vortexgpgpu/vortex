@@ -34,6 +34,11 @@ tests:
     needs: [beacon]
     run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ram_fold.py"
     touches: [hw/scripts/ram_fold.py, ci/test_ram_fold.py]
+  - id: hw-lmem-dma-row
+    via: script
+    xlen: [32]
+    run: "make -C hw/unittest/lmem_dma_row run"
+    touches: [hw/rtl/mem/VX_lmem_unit.sv, hw/unittest/lmem_unit, hw/unittest/lmem_dma_row, sim/simx/mem/local_mem.cpp, sim/simx/dxa/dxa_core.cpp]
   - id: hw-mmu-park
     via: script
     run: "make -C hw/unittest/mmu_park run"

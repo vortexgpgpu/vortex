@@ -411,11 +411,21 @@ protected:
     return this->bank_word(addr) >> config_.B;
   }
 
+  uint64_t dma_write_row(const MemReq& req) const {
+    // DXA aligns the payload to a block but enables bytes in only one row.
+    if constexpr (DMA_ROW_SIZE < VX_CFG_MEM_BLOCK_SIZE) {
+      if (req.byteen) {
+        return this->row_of(req.addr | __builtin_ctzll(req.byteen));
+      }
+    }
+    return this->row_of(req.addr);
+  }
+
   bool dma_hit(uint32_t bank, uint64_t row) const {
     for (uint32_t c = 0; c < config_.dma_clients; ++c) {
       uint32_t part = bank * config_.word_size / VX_CFG_MEM_BLOCK_SIZE;
       auto &in = simobject_->DmaInputs.at(c * DMA_PORTS + part);
-      if (!in.empty() && in.peek().is_write() && this->row_of(in.peek().addr) == row) {
+      if (!in.empty() && in.peek().is_write() && this->dma_write_row(in.peek()) == row) {
         return true;
       }
     }
@@ -454,7 +464,7 @@ protected:
       }
     }
     for (auto &wr : simobject_->DmaInputs) {
-      if (!wr.empty() && wr.peek().is_write() && this->row_of(wr.peek().addr) == row) {
+      if (!wr.empty() && wr.peek().is_write() && this->dma_write_row(wr.peek()) == row) {
         return true;
       }
     }
