@@ -3696,12 +3696,13 @@ public:
       VX_ASSERT(config_.core_out_buf, "read merging needs a registered core-response port");
       core_rsp_delay_ = 1;
     } else if (config_.core_out_buf) {
-      bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel, 0, 0);
+      bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel, 0,
+                                               use_nc_arb() ? omega_stages(num_banks, config_.num_inputs) : 0);
       core_rsp_delay_ = omega_stages(num_banks, config_.num_inputs);
     } else {
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel);
     }
-    if (config_.nc_enable) {
+    if (config_.nc_enable && !VX_CFG_CACHE_NC_ARB) {
       ++core_rsp_delay_;
     }
     if (port_arb_->merge_bits() != 0) {
@@ -3709,7 +3710,9 @@ public:
                                          core_rsp_delay_, config_.port_stages);
       mcast_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 2);
       for (uint32_t i = 0; i < config_.num_inputs; ++i) {
-        mcast_rsp_in_.at(i).bypass_to(core_rsp_out_.at(i));
+        if (!use_nc_arb()) {
+          mcast_rsp_in_.at(i).bypass_to(core_rsp_out_.at(i));
+        }
         rsp_mcast_->RspOut.at(i).bind(&mcast_rsp_in_.at(i));
       }
     }
@@ -3751,6 +3754,7 @@ public:
     // coherent, so it does not walk them again.
     init_cycles_ = SimPlatform::instance().launch_resetting() ? 0 : params_.sets_per_bank;
     port_arb_->set_init_cycles(init_cycles_);
+    last_nc_ = false;
   }
 
   // The line initialization, a flush in progress, or a flush token at a port's
@@ -3771,11 +3775,33 @@ public:
       return;
     }
 
-    // handle cache bypasss responses
+    // A single grant covers every port, including merged responses.
+    auto& cached = rsp_mcast_ ? mcast_rsp_in_ : bank_rsp_in_;
+    bool grant_nc = true;
+    if (use_nc_arb()) {
+      bool nc = false, hit = false, ready = false;
+      for (auto& port : nc_rsp_in_)
+        nc |= !port.empty();
+      for (auto& port : cached)
+        hit |= !port.empty();
+      grant_nc = nc && (!hit || !last_nc_);
+      if (nc || hit) {
+        for (auto& out : core_rsp_out_) {
+          if (!out.full()) {
+            ready = true;
+            break;
+          }
+        }
+      }
+      if (ready) {
+        last_nc_ = grant_nc;
+      }
+    }
+
     for (uint32_t i = 0, n = config_.mem_ports; i < n; ++i) {
       // Forward non-cacheable arbiter's output (1) to core response ports
       auto &bypass = nc_rsp_in_.at(i);
-      if (!bypass.empty()) {
+      if (grant_nc && !bypass.empty()) {
         auto &mem_rsp = bypass.peek();
         if (this->processBypassResponse(mem_rsp)) {
           bypass.pop();
@@ -3794,12 +3820,14 @@ public:
     }
 
     // schedule core responses
-    for (uint32_t req_id = 0, n = rsp_mcast_ ? 0 : config_.num_inputs; req_id < n; ++req_id) {
-      auto &bank_rsp = bank_rsp_in_.at(req_id);
+    const bool grant_cached = use_nc_arb() ? !grant_nc : !rsp_mcast_;
+    const unsigned delay = use_nc_arb() ? unsigned(config_.core_out_buf) : core_rsp_delay_;
+    for (uint32_t req_id = 0; grant_cached && req_id < config_.num_inputs; ++req_id) {
+      auto &bank_rsp = cached.at(req_id);
       if (bank_rsp.empty())
         continue;
       auto &core_rsp = bank_rsp.peek();
-      if (simobject_->core_rsp_out.at(req_id)->try_send(core_rsp, core_rsp_delay_)) {
+      if (simobject_->core_rsp_out.at(req_id)->try_send(core_rsp, delay)) {
         DT(3, simobject_->name() << " core-rsp: " << core_rsp);
         bank_rsp.pop();
       }
@@ -4052,6 +4080,9 @@ public:
 
 private:
 
+  bool last_nc_ = false;
+  bool use_nc_arb() const { return VX_CFG_CACHE_NC_ARB && config_.nc_enable; }
+
   bool processBypassResponse(const MemRsp &mem_rsp) {
     // core response backpressure check
     uint32_t req_id = mem_rsp.tag & ((1 << params_.log2_num_inputs) - 1);
@@ -4060,7 +4091,7 @@ private:
     uint64_t tag = mem_rsp.tag >> params_.log2_num_inputs;
     MemRsp core_rsp{tag, mem_rsp.hart_id, mem_rsp.uuid};
     core_rsp.data = mem_rsp.data;  // forward TLM payload through bypass
-    simobject_->core_rsp_out.at(req_id)->send(core_rsp, 0);
+    simobject_->core_rsp_out.at(req_id)->send(core_rsp, unsigned(use_nc_arb() && config_.core_out_buf));
     DT(3, simobject_->name() << " bypass-core-rsp: " << core_rsp);
     return true;
   }
