@@ -233,6 +233,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **WGMMA blocks on different K-major B tiles no longer share a B buffer row.** With several TCU blocks, blocks of consecutive
+  WGMMAs at the same `(k, n)` were served the other tile's row (SimX aborted on a buffer miss). Case:
+  `tensor_wg:sgemm_tcu_wg-kmajor-ntiles`. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §3.5.
 - **Shuffles reach the whole warp when the ALU is narrower.** SHFL stopped at the `NUM_ALU_LANES` lanes of its packet, so
   `vx_shfl_*` and the Vulkan subgroup shuffles, reductions and scans were wrong (a100, h100, v100, rtx2060 profiles).
   Cases: `regression:shfl-*`, `vulkan:subgroup-alu2`. See [microarchitecture.md](docs/designs/microarchitecture.md).

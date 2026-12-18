@@ -40,7 +40,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // CTA tile dimensions
   uint32_t cta_M = num_warps * ctx::xtileM;
   uint32_t tile_row = blockIdx.y * cta_M;
-  uint32_t tile_col = blockIdx.x * ctx::xtileN;
+  uint32_t tile_col = blockIdx.x * ctx::xtileN * N_TILES;
 
   // Shared memory layout: A [cta_M × lda] then B [tileK × per_warp_N]
   auto smem   = reinterpret_cast<ctx::input_t *>(__local_mem());
@@ -50,8 +50,19 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   B_smem += arg->b_shift;
 #endif
 
+#if N_TILES > 1
+  static_assert(!B_RELAYOUT && !B_RELAUNCH, "N_TILES takes the plain K-major B staging");
+#ifndef WGMMA_KMAJOR_B
+#error "N_TILES > 1 needs WGMMA_KMAJOR_B"
+#endif
+  ctx::fragment_acc fragCs[N_TILES];
+  for (uint32_t j = 0; j < N_TILES; ++j) {
+    ctx::fill_fragment(fragCs[j], 0);
+  }
+#else
   ctx::fragment_acc fragC;
   ctx::fill_fragment(fragC, 0);
+#endif
 
 #ifdef WGMMA_RMAJOR_A
   constexpr uint32_t a_ldm = lda;         // row-major A: ldm = row stride in elements
@@ -87,15 +98,15 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     // Cooperatively load B into smem:
     //   Default (block-major):  B_smem[(k_blk*N_STEPS + n_blk)*BW + n_in*tcK + k_in]
     //   WGMMA_KMAJOR_B:         B_smem[c * ldb + b_off + r] — N-outer, K-inner.
-    uint32_t b_size = ctx::tileK * ctx::xtileN;
+    uint32_t b_size = ctx::tileK * ctx::xtileN * N_TILES;
   #if B_RELAYOUT
     bool b_kmajor = ((k / ctx::tileK) & 1) == 0;
     auto B_tile = b_kmajor ? B_smem : (B_smem + b_relayout_off);
   #endif
     for (uint32_t i = 0; i < b_size; i += num_threads) {
       uint32_t idx = i + tid;
-      uint32_t r = idx / ctx::xtileN;
-      uint32_t c = idx % ctx::xtileN;
+      uint32_t r = idx / (ctx::xtileN * N_TILES);
+      uint32_t c = idx % (ctx::xtileN * N_TILES);
     #ifdef WGMMA_KMAJOR_B
       B_smem[c * ldb + b_off + r] = pB[(k + r) * N + (tile_col + c)];
     #elif B_RELAYOUT
@@ -129,7 +140,23 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   #endif
   #endif
 
+  #if N_TILES > 1
   #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
+    ctx::fragment_a fragA;
+    ctx::load_matrix_sync(fragA, A_warp, a_ldm, a_lane_off);
+  #else
+    auto desc_a = vt::vx_make_smem_desc(A_warp, a_ldm * sizeof(ctx::input_t));
+  #endif
+    for (uint32_t j = 0; j < N_TILES; ++j) {
+      auto desc_bj = vt::vx_make_smem_desc(B_smem + j * ctx::xtileN * ldb + b_off, ldb * sizeof(ctx::input_t));
+    #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
+      ctx::wgmma_sync(fragCs[j], fragA, desc_bj, fragCs[j]);
+    #else
+      ctx::wgmma_sync(fragCs[j], desc_a, desc_bj, fragCs[j]);
+    #endif
+    }
+    (void)desc_b;
+  #elif defined(WGMMA_RS) && (WGMMA_NRC <= 16)
     // RS: A from registers, B from smem (NRC <= 16 only).
     ctx::fragment_a fragA;
     ctx::load_matrix_sync(fragA, A_warp, a_ldm, a_lane_off);
@@ -145,5 +172,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
   // Store C tile using wgmma_context's n-major store
   auto out = pC + (tile_row + warp_rank * ctx::xtileM) * N + tile_col;
+#if N_TILES > 1
+  for (uint32_t j = 0; j < N_TILES; ++j) {
+    ctx::store_matrix_sync(out + j * ctx::xtileN, fragCs[j], N);
+  }
+#else
   ctx::store_matrix_sync(out, fragC, N);
+#endif
 }
