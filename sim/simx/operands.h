@@ -24,7 +24,8 @@ class Scheduler;
 class Operands : public SimObject<Operands> {
 public:
   SimPortIn<instr_trace_t*> Input;
-  SimPortOut<instr_trace_t*> Output;
+  static constexpr uint32_t kOutputs = VX_CFG_OPC_MERGE_BUF ? 1 : VX_CFG_NUM_OPCS;
+  SimPortOutArray<instr_trace_t *> Outputs;
 
   Operands(const SimContext &ctx, const char *name, const Scheduler &sched);
 

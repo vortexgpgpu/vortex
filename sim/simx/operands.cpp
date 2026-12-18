@@ -89,7 +89,7 @@ inline void log_src_operand(uint32_t src_index,
 Operands::Operands(const SimContext &ctx, const char *name, const Scheduler &sched)
     : SimObject<Operands>(ctx, name)
     , Input(this)
-    , Output(this)
+    , Outputs(this, kOutputs)
     , sched_(sched)
     , opc_units_(VX_CFG_NUM_OPCS)
     , merge_in_(this, VX_CFG_NUM_OPCS, 2)
@@ -129,8 +129,8 @@ void Operands::on_tick() {
     auto& opc = *opc_units_[i];
     // forward held uop once its collection phase has elapsed
     if (opc.cur_trace_ != nullptr && cur_cycle >= opc.release_cycle_) {
-      if (VX_CFG_NUM_OPCS == 1) {
-        if (!Output.try_send(opc.cur_trace_, 1))
+      if (VX_CFG_NUM_OPCS == 1 || !VX_CFG_OPC_MERGE_BUF) {
+        if (!Outputs.at(i).try_send(opc.cur_trace_, 1))
           continue;
       } else {
         if (merge_in_[i].full())
@@ -152,11 +152,11 @@ void Operands::on_tick() {
       head_ready_ = cur_cycle + 1;
     }
   }
-  if (VX_CFG_NUM_OPCS > 1) {
+  if (VX_CFG_NUM_OPCS > 1 && VX_CFG_OPC_MERGE_BUF) {
     uint64_t requests = merge_in_.ready_mask();
-    if (requests != 0 && !Output.full()) {
+    if (requests != 0 && !Outputs.at(0).full()) {
       uint32_t g = merge_arb_.select(requests);
-      Output.send(merge_in_[g].pop(), 1);
+      Outputs.at(0).send(merge_in_[g].pop(), 1);
       merge_arb_.commit(g);
     }
   }

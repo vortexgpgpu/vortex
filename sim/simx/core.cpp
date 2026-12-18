@@ -176,8 +176,11 @@ public:
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       snprintf(sname, 100, "%s-operand%d", name.c_str(), iw);
       operands_.at(iw) = Operands::Create(sname, *scheduler_);
-      operand_ports_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
-      operands_.at(iw)->Output.bind(operand_ports_.back().get());
+      operand_arbs_.emplace_back(ArbiterType::RoundRobin, Operands::kOutputs);
+      operand_ports_.emplace_back(std::make_unique<SimPortInArray<instr_trace_t *>>(simobject_, Operands::kOutputs, 2));
+      for (uint32_t i = 0; i < Operands::kOutputs; ++i) {
+        operands_.at(iw)->Outputs.at(i).bind(&operand_ports_.back()->at(i));
+      }
       operand_out_.emplace_back(std::make_unique<SimPortOut<instr_trace_t*>>(simobject_));
       operand_out_.back()->bind(&operands_.at(iw)->Input);
     }
@@ -525,6 +528,9 @@ public:
   PcProfTable* pc_prof() const { return pc_prof_.get(); }
 
   void reset() {
+    for (auto &arb : operand_arbs_) {
+      arb.reset();
+    }
     for (auto& arb : ibuffer_arbs_) {
       arb.reset();
     }
@@ -1120,15 +1126,20 @@ public:
           break;
         }
       }
-      auto& operand = operand_ports_.at(iw);
       if (stalled == FUType::Count) {
-        if (operand->empty()) {
+        // Without a merge register, grant only when the dispatch side takes
+        // the winner. A blocked offer stays in its own collector.
+        auto &ports = *operand_ports_.at(iw);
+        auto requests = ports.ready_mask();
+        if (requests == 0) {
           continue;
         }
-        auto trace = operand->peek();
-        // The collector's output register adds a cycle before the slot queue.
+        auto &arb = operand_arbs_.at(iw);
+        auto g = arb.select(requests);
+        auto trace = ports.at(g).peek();
         if (dispatch_out_.at((int)trace->fu_type)->at(iw).try_send(trace, 2)) {
-          operand->pop();
+          ports.at(g).pop();
+          arb.commit(g);
           continue;
         }
         stalled = trace->fu_type;
@@ -1852,7 +1863,8 @@ private:
   Scoreboard::Ptr scoreboard_;
   std::vector<Operands::Ptr> operands_;
   // Ops leaving the operand collectors.
-  std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> operand_ports_;
+  std::vector<std::unique_ptr<SimPortInArray<instr_trace_t *>>> operand_ports_;
+  std::vector<Arbiter> operand_arbs_;
   std::vector<std::unique_ptr<SimPortOut<instr_trace_t*>>> operand_out_;
   std::vector<Dispatcher::Ptr> dispatchers_;
   // Ops leaving a dispatcher's slot queue, returning their issue credits.
