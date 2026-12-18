@@ -31,8 +31,9 @@ int main() {
   dut.repl_valid = 1;
   dut.eval();
   bool forwarded = dut.repl_way == 4;
-  if (!forwarded)
+  if (!forwarded) {
     fprintf(stderr, "same-set hit on way 0, victim %u (expected 4)\n", dut.repl_way);
+  }
 
   // Touching way 4 points to an empty subtree on its side.
   dut.repl_valid = 0;
@@ -46,14 +47,16 @@ int main() {
   dut.repl_valid = 1;
   dut.eval();
   bool pruned = dut.repl_way == 4;
-  if (!pruned)
+  if (!pruned) {
     fprintf(stderr, "partial tree chose way %u (expected 4)\n", dut.repl_way);
+  }
 
   dut.way_valid = 0b11101;
   dut.eval();
   bool free_first = dut.repl_way == 1;
-  if (!free_first)
+  if (!free_first) {
     fprintf(stderr, "evicted way %u while way 1 was free\n", dut.repl_way);
+  }
   dut.final();
   return !(forwarded && pruned && free_first);
 }

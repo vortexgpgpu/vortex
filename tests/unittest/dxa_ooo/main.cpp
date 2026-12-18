@@ -49,8 +49,9 @@ public:
   PortProbe(const SimContext &ctx, const char *name, bool noc)
       : SimObject<PortProbe>(ctx, name) {
     DxaReqPort port(name, noc);
-    for (unsigned i = 0; i < 2; ++i)
+    for (unsigned i = 0; i < 2; ++i) {
       sources.at(i).bind(&port.merge->In.at(i));
+    }
     port.out->bind(&result);
   }
 
@@ -170,22 +171,26 @@ int main() {
   direct->offer(0);
   noc->offer(0);
   tick();
-  if (direct->result.empty() || !noc->result.empty())
+  if (direct->result.empty() || !noc->result.empty()) {
     fail("shared NoC port needs one extra cycle");
+  }
   direct->offer(1);
   tick();
-  if (noc->result.empty())
+  if (noc->result.empty()) {
     fail("NoC request missing after registered stage");
+  }
   noc->result.pop();
   direct->offer(0);
   tick();
   direct->result.pop();
   tick(3);
-  if (direct->result.empty() || direct->result.pop().tag != 1)
+  if (direct->result.empty() || direct->result.pop().tag != 1) {
     fail("stalled DXA grant was displaced by D-cache");
+  }
   tick(3);
-  if (direct->result.empty() || direct->result.pop().tag != 0)
+  if (direct->result.empty() || direct->result.pop().tag != 0) {
     fail("D-cache did not follow the held DXA request");
+  }
 
   constexpr uint32_t slot = 0;
   constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;

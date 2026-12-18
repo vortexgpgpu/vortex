@@ -30,8 +30,9 @@ int main() {
   tick();
   dut.mma = 0;
   dut.eval();
-  for (int wait = 0; !dut.load && wait < 12; ++wait)
+  for (int wait = 0; !dut.load && wait < 12; ++wait) {
     tick();
+  }
   printf("first load %d\n", cycle);
   for (int step = 0; step < 16; ++step) {
     check(dut.load, "early step stall");
@@ -63,8 +64,9 @@ int main() {
   tick();
   dut.copy = 0;
   dut.eval();
-  for (int wait = 0; !dut.cp_request && wait < 12; ++wait)
+  for (int wait = 0; !dut.cp_request && wait < 12; ++wait) {
     tick();
+  }
   check(dut.cp_request, "missing copy request");
   tick();
   dut.cp_response = 1;

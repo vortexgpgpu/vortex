@@ -285,26 +285,31 @@ vx_result_t Queue::enqueue_copy(Buffer* dst, uint64_t do_, Buffer* src,
 static vx_result_t check_tmem_cluster(Device* device, uint32_t cols,
                                       uint64_t block, uint64_t nt, uint64_t nw,
                                       const std::array<uint32_t, 3>& cluster) {
-    if (!cols || !block || (cluster[0] == 1 && cluster[1] == 1 && cluster[2] == 1))
+    if (!cols || !block || (cluster[0] == 1 && cluster[1] == 1 && cluster[2] == 1)) {
         return VX_SUCCESS;
+    }
     uint64_t width = 0;
     auto result = device->query_caps(VX_CAPS_ISSUE_WIDTH, &width);
-    if (result != VX_SUCCESS)
+    if (result != VX_SUCCESS) {
         return result;
+    }
     uint64_t available = 0;
     result = device->query_caps(VX_CAPS_TMEM_COLS, &available);
-    if (result != VX_SUCCESS)
+    if (result != VX_SUCCESS) {
         return result;
+    }
     uint64_t capacity = nw / width;
     for (auto dim : cluster) {
         capacity /= dim;
         available /= dim;
     }
     uint64_t budget = 32;
-    while (budget < cols)
+    while (budget < cols) {
         budget <<= 1;
-    if (budget > available || (block - 1) / (nt * width) >= capacity)
+    }
+    if (budget > available || (block - 1) / (nt * width) >= capacity) {
         return VX_ERR_INVALID_VALUE;
+    }
     return VX_SUCCESS;
 }
 
@@ -403,7 +408,9 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
         }
         r = check_tmem_cluster(device_, tmem_cols, block_size, nt, nw, lg_in);
         if (r != VX_SUCCESS) {
-            if (kernel) kernel->release();
+            if (kernel) {
+                kernel->release();
+            }
             return r;
         }
         if (lmem_size > lmem_cap) {
@@ -771,8 +778,9 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
                 r.cluster[d] = lg;
             }
             auto fit = check_tmem_cluster(device, r.tmem_cols, block_size, nt, nw, r.cluster);
-            if (fit != VX_SUCCESS)
+            if (fit != VX_SUCCESS) {
                 return fail(fit);
+            }
             if (info->next != nullptr) {
                 auto re = cmd_parse_launch_ext(device, info, r);
                 if (re != VX_SUCCESS) {
