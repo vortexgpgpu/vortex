@@ -4,7 +4,8 @@
 warpgroup MMA), 2:4 structured sparsity, block-scaled (MX) formats and the
 metadata loads that feed them. RTL: [`hw/rtl/tcu/`](../../hw/rtl/tcu/). SimX:
 [`sim/simx/tcu/`](../../sim/simx/tcu/). Software:
-[`sw/kernel/include/vx_tensor.h`](../../sw/kernel/include/vx_tensor.h),
+[`sw/kernel/include/vx_tensor.h`](../../sw/kernel/include/vx_tensor.h) (which
+includes `vx_tensor_common.h`, `vx_tensor_wmma.h` and `vx_tensor_wgmma.h`),
 [`sw/common/tensor_cfg.h`](../../sw/common/tensor_cfg.h),
 [`sw/common/fedp.h`](../../sw/common/fedp.h). The micro-op sequencer and the
 rules every extension follows are in

@@ -1,0 +1,328 @@
+// Copyright © 2019-2023
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+#pragma once
+
+#include <tensor_cfg.h>
+#include <vx_intrinsics.h>
+
+namespace vortex {
+namespace tensor {
+
+enum mem_layout {
+  row_major,
+  col_major
+};
+
+// Shared-memory matrix descriptor (layout in smem_desc_pack).
+struct smem_matrix_desc {
+  uint32_t value;
+};
+
+// Build a smem descriptor from a pointer and a row stride in bytes, a multiple of 4.
+// The TCU fetches only aligned operands (smem_desc_check), checked by wgmma_sync:
+//   row-major (leading_bytes != 0): ptr and leading_bytes are multiples of the
+//     operand's K-slice, fedpK words (sparse: tcK words for A, 2*tcK for B).
+//     A multiple of one tile row (tileK elements, tileK/2 for sparse A) holds
+//     in every configuration, so stepping a descriptor along K by tileK does.
+//   block-major (leading_bytes == 0): ptr starts an LMEM bank row,
+//     NUM_THREADS * XLEN/8 bytes.
+static inline __attribute__((always_inline)) smem_matrix_desc vx_make_smem_desc(const void* ptr, uint32_t leading_bytes) {
+  assert((leading_bytes % 4) == 0 && "smem descriptor stride must be a multiple of 4 bytes");
+  size_t lmem_base = csr_read_nv(VX_CSR_LOCAL_MEM_BASE);
+  uint32_t offset = static_cast<uint32_t>(static_cast<size_t>(reinterpret_cast<uintptr_t>(ptr)) - lmem_base);
+  return {smem_desc_pack(offset, leading_bytes)};
+}
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+
+// The operands of a wg_commit. Make them ahead of the WGMMAs the commit
+// follows: the warp reaches code placed after a WGMMA only once its last
+// micro-op has issued.
+struct wg_arrival {
+  uint32_t bar_id;
+  uint32_t arg; // {phase, num_warps}
+};
+
+// An arrival on local barrier `bar_id`, which completes when `num_warps`
+// arrivals and its expected transactions are in, as for vx_barrier_arrive.
+// `phase` (0 or 1) is the barrier's phase while this generation is open; a
+// barrier in the other phase is a program error the simulators report.
+static inline __attribute__((always_inline)) wg_arrival wg_make_arrival(uint32_t bar_id, uint32_t num_warps, uint32_t phase) {
+  return {bar_id, num_warps | (phase << 31)};
+}
+
+// Arrive once the warp's earlier WGMMAs have read their operands, without
+// blocking the warp: their shared memory may then be refilled. Their results
+// need no arrival, because a read of an accumulator waits for its result.
+static inline __attribute__((always_inline)) void wg_commit(wg_arrival arrival) {
+  __asm__ volatile(".insn r %0, 3, 2, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(arrival.bar_id), "r"(arrival.arg)
+                   : "memory");
+}
+
+// Wait until the barrier's generation opened in `phase` completes. Unlike
+// vx_barrier_wait it does not wait for the warp's own earlier instructions, so
+// it neither drains the warp's WGMMAs nor orders its global-memory accesses.
+static inline __attribute__((always_inline)) void wg_wait(uint32_t bar_id, uint32_t phase) {
+  __asm__ volatile(".insn r %0, 4, 2, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(bar_id), "r"(phase)
+                   : "memory");
+}
+
+// Complete one generation of a local barrier and return the phase p the next one
+// opens in: a barrier keeps its phase between CTAs and kernels. Generation g
+// from here on opens in phase p ^ (g & 1). Every warp that shares the barrier
+// calls this once, before its first use.
+static inline __attribute__((always_inline)) uint32_t wg_barrier_init(uint32_t bar_id, uint32_t num_warps) {
+  int phase = vx_barrier_arrive(bar_id, num_warps);
+  vx_barrier_wait(bar_id, phase);
+  return static_cast<uint32_t>(phase) ^ 1;
+}
+
+// PTX wgmma.commit_group / wgmma.wait_group<N> on a ring of local barriers.
+//
+// A group is the WGMMAs a member warp issued since its previous commit_group.
+// Group g arrives on barrier g % Depth, so up to Depth groups are in flight.
+// Every member commits the same sequence of groups, and group g's barrier
+// completes once all members' group g have read their operands: as in PTX,
+// where the group belongs to the warpgroup, a wait covers every member. The
+// group's shared-memory operands may then be overwritten; its accumulators
+// need no wait, because the scoreboard orders their reads.
+// Before group g + Depth is committed, group g must have completed:
+// wait_group<N> with N < Depth after each commit_group, or a wait on another
+// barrier that implies it. The simulators report a premature reuse.
+template <uint32_t Depth>
+class wg_groups {
+  static_assert(Depth >= 1 && Depth <= 32, "wg_groups: 1 to 32 barriers");
+
+public:
+  // Barriers first_id .. first_id + Depth - 1 of the CTA. `members` warps
+  // commit groups; all `num_warps` warps that use the ring (members, and
+  // observers that only wait, such as a producer warp) construct it once,
+  // before its first use.
+  wg_groups(uint32_t first_id, uint32_t members, uint32_t num_warps)
+      : first_((first_id << 8) | get_local_group_id())
+      , members_(members)
+      , slot_(0)
+      , open_(0) {
+    for (uint32_t i = 0; i < Depth; ++i) {
+      open_ |= wg_barrier_init(first_ + (i << 8), num_warps) << i;
+    }
+    init_ = open_;
+    next_ = wg_make_arrival(first_, members_, open_ & 1);
+  }
+
+  // Close the group: every WGMMA this warp issued since its previous
+  // commit_group. Does not block.
+  void commit_group() {
+    wg_commit(next_);
+    open_ ^= 1u << slot_;
+    slot_ = (slot_ + 1 == Depth) ? 0 : slot_ + 1;
+    next_ = wg_make_arrival(first_ + (slot_ << 8), members_, (open_ >> slot_) & 1);
+  }
+
+  // Wait until at most N of this warp's committed groups have not read their
+  // operands. Returns at once if fewer than N + 1 were committed.
+  template <uint32_t N>
+  void wait_group() const {
+    static_assert(N < Depth, "wait_group<N>: the ring holds Depth groups");
+    // The group committed N + 1 commits ago: its slot was toggled at that
+    // commit, so its generation opened in the other phase. A slot never
+    // committed waits on the completed initial generation.
+    uint32_t i = slot_ + (Depth - 1 - N);
+    i = (i >= Depth) ? i - Depth : i;
+    wg_wait(first_ + (i << 8), ((open_ >> i) & 1) ^ 1);
+  }
+
+  // Wait until group g (counted from 0) has read its operands, for any warp
+  // that constructed the ring. Valid while g is one of the last Depth groups.
+  void wait(uint32_t g) const {
+    const uint32_t i = g % Depth;
+    wg_wait(first_ + (i << 8), ((init_ >> i) ^ (g / Depth)) & 1);
+  }
+
+private:
+  uint32_t first_;   // barrier id of slot 0
+  uint32_t members_; // arrivals per group
+  uint32_t slot_;    // slot of the next group
+  uint32_t open_;    // bit i: phase of slot i's open generation
+  uint32_t init_;    // bit i: phase of slot i's first generation
+  wg_arrival next_;  // the next commit's operands, made ahead of the WGMMAs
+};
+
+#endif // VX_CFG_TCU_ASYNC_ENABLE
+
+namespace detail {
+
+  enum class frag_use_t { matrix_a, matrix_b, accumulator };
+
+  template <typename F, std::size_t... Is>
+  __attribute__((always_inline))
+  constexpr void unroll_for_impl(std::index_sequence<Is...>, F&& f) {
+    (f(std::integral_constant<std::size_t, Is>{}), ...);
+  }
+
+  template <std::size_t N, typename F>
+  __attribute__((always_inline))
+  constexpr void unroll_for(F&& f) {
+    unroll_for_impl(std::make_index_sequence<N>{}, std::forward<F>(f));
+  }
+
+  template <typename T>
+  struct raw_unsigned {
+    using type = std::conditional_t<(sizeof(T) == 1), uint8_t,
+      std::conditional_t<(sizeof(T) == 2), uint16_t,
+        std::conditional_t<(sizeof(T) == 4), uint32_t,
+          uint64_t>>>;
+  };
+  template <typename T>
+  using raw_unsigned_t = typename raw_unsigned<T>::type;
+
+  template <typename T, typename D>
+  struct data_accessor_t {
+    using Type = typename T::dtype;
+
+    static __attribute__((always_inline)) D bit_fill(Type src) {
+      static_assert(sizeof(D) % sizeof(Type) == 0, "D must be a multiple of Type in size");
+      if constexpr (std::is_same_v<Type, D>) {
+        return src; // passthrough
+      } else {
+        constexpr uint32_t count = sizeof(D) / sizeof(Type);
+        constexpr uint32_t bits = 8 * sizeof(Type);
+        using US = raw_unsigned_t<Type>;
+        using UD = raw_unsigned_t<D>;
+        auto src_u = *reinterpret_cast<const US*>(&src); // unsigned cast
+        auto src_d = static_cast<UD>(src_u); // zero-extend
+        UD result_u(0);
+        detail::unroll_for<count>([&](auto i) {
+          result_u |= (src_d << (i * bits));
+        });
+        return *reinterpret_cast<const D*>(&result_u);
+      }
+    }
+
+    static __attribute__((always_inline)) D pack_row(const Type *base, size_t ldm) {
+      static_assert(sizeof(D) % sizeof(Type) == 0, "D must be a multiple of Type in size");
+      if constexpr (sizeof(Type) == 1 && sizeof(D) == 4) {
+        // 4 × 1-byte strided loads → single pack-load byte instruction
+        return vx_packlb_f(base, ldm);
+      } else if constexpr (sizeof(Type) == 2 && sizeof(D) == 4) {
+        // 2 × 2-byte strided loads → single pack-load halfword instruction
+        return vx_packlh_f(base, ldm * 2u);
+      } else {
+        constexpr uint32_t count = sizeof(D) / sizeof(Type);
+        constexpr uint32_t bits = 8 * sizeof(Type);
+        using US = raw_unsigned_t<Type>;
+        using UD = raw_unsigned_t<D>;
+        UD result_u(0);
+        detail::unroll_for<count>([&](auto i) {
+          auto src_u = *reinterpret_cast<const US*>(base); // unsigned cast
+          auto src_d = static_cast<UD>(src_u); // zero-extend
+          result_u |= (src_d << (i * bits));
+          base += ldm; // next row
+        });
+        return *reinterpret_cast<const D*>(&result_u);
+      }
+    }
+  };
+
+  template <typename D>
+  struct data_accessor_t<int4, D> {
+
+    static __attribute__((always_inline)) D bit_fill(uint8_t src) {
+      constexpr uint32_t count = sizeof(D);
+      assert((src & 0xf0) == 0 && "src must be a 4-bit value");
+      using UD = raw_unsigned_t<D>;
+      uint8_t src_u8 = (src << 4) | src; // pack 2 nibbles
+      auto src_d = static_cast<UD>(src_u8); // zero-extend
+      UD result_u(0);
+      detail::unroll_for<count>([&](auto i) {
+        result_u |= (src_d << (i * 8));
+      });
+      return *reinterpret_cast<const D*>(&result_u);
+    }
+  };
+
+  template <typename D>
+  struct data_accessor_t<uint4, D> {
+
+    static __attribute__((always_inline)) D bit_fill(uint8_t src) {
+      constexpr uint32_t count = sizeof(D);
+      assert((src & 0xf0) == 0 && "src must be a 4-bit value");
+      using UD = raw_unsigned_t<D>;
+      uint8_t src_u8 = (src << 4) | src; // pack 2 nibbles
+      auto src_d = static_cast<UD>(src_u8); // zero-extend
+      UD result_u(0);
+      detail::unroll_for<count>([&](auto i) {
+        result_u |= (src_d << (i * 8));
+      });
+      return *reinterpret_cast<const D*>(&result_u);
+    }
+  };
+
+  // vx_ldm/vx_stm fragment shapes; LDM_NONE marks a fragment without one
+  enum ldm_shape_t : int32_t {
+    LDM_NONE = -1,
+    LDM_A    = VX_LDM_A,
+    LDM_A_SP = VX_LDM_A_SP,
+    LDM_B    = VX_LDM_B,
+    LDM_B_SP = VX_LDM_B_SP,
+    LDM_C    = VX_LDM_C,
+    LDM_WG_C = VX_LDM_WG_C
+  };
+
+  // vx_ldm/vx_stm, reached through a context's ldst_matrix flag: a context
+  // without it compiles for a device without the matrix loads and stores.
+  template <bool enable>
+  struct ldst_matrix_ops {
+    static_assert(!enable, "ldst_matrix needs VX_CFG_EXT_LDST_MATRIX_ENABLE");
+  };
+
+#ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+  template <>
+  struct ldst_matrix_ops<true> {
+    template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
+    static __attribute__((always_inline)) void ldm(float (&v)[NR], const uintptr_t (&g)[J]) {
+      vx_ldm<FD, NR, J, Q, IMM>(v, g);
+    }
+
+    template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
+    static __attribute__((always_inline)) void stm(const float (&v)[NR], const uintptr_t (&g)[J]) {
+      vx_stm<FD, NR, J, Q, IMM>(v, g);
+    }
+  };
+#endif
+
+  // The immediate of a fragment access at byte offset off from the group: off
+  // folds in when it is a multiple of 8 and of the column span (the OR with
+  // the uops' column offsets is then an add).
+  template <int32_t off, uint32_t span>
+  inline constexpr bool ldm_folds = (off % 8 == 0) && (off % int32_t(span) == 0)
+                                 && (off >= -2048) && (off <= 2040);
+}
+
+// The ldst_matrix flag of a context for this device: fragments move with
+// vx_ldm/vx_stm where the device has them.
+#ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+constexpr bool ldst_matrix_enabled = true;
+#else
+constexpr bool ldst_matrix_enabled = false;
+#endif
+
+// Hoist detail::frag_use_t into the enclosing tensor namespace
+using detail::frag_use_t;
+// Compile-time loop, e.g. over the K tiles of an unrolled K loop
+using detail::unroll_for;
+
+} // namespace tensor
+} // namespace vortex
