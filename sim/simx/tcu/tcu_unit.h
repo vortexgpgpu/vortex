@@ -94,7 +94,7 @@ public:
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
   // WG_COMMIT arrivals, to the core's barrier unit.
-  SimPortOut<TcuBarArrive> bar_arrive_out;
+  SimPortOut<BarArrive> bar_arrive_out;
 #endif
 
   // Per block: the cycles its lane-gather buffer refuses a result (its ready

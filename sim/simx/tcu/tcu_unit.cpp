@@ -827,7 +827,7 @@ public:
   static constexpr uint32_t kArrivalDelay = 3;
 
   struct commit_state_t {
-    std::deque<TcuBarArrive> queue;
+    std::deque<BarArrive> queue;
     bool full = false; // as of the last cycle
   };
   std::array<commit_state_t, VX_CFG_NUM_TCU_BLOCKS> commits_;
@@ -836,7 +836,7 @@ public:
     if (tcu_type != TcuType::WG_COMMIT) {
       return;
     }
-    TcuBarArrive arrive;
+    BarArrive arrive;
     uint32_t t = VX_CFG_NUM_THREADS - 1; // the last active thread's operands
     while (t != 0 && !trace.tmask.test(t)) {
       --t;

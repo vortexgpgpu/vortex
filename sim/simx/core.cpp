@@ -391,7 +391,7 @@ public:
     tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_, *scheduler_);
     func_units_.at((int)FUType::TCU) = tcu_unit_;
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
-    tcu_unit_->bar_arrive_out.bind(&scheduler_->barrier_unit().tcu_arrive_in);
+    tcu_unit_->bar_arrive_out.bind(&scheduler_->barrier_unit().arrive_in);
     // Created after the TCU so it ticks after it: a fill the TCU starts sends
     // its first read in the same cycle, seen by the LMEM the next.
     snprintf(sname, 100, "%s-tcu-tbuf", name.c_str());
@@ -1909,7 +1909,7 @@ Core::Core(const SimContext &ctx,
   barrier_unit.gbar_arrive_out.bind(&gbar_arrive_out);
   gbar_resume_in.bind(&barrier_unit.gbar_resume_in);
 #ifdef VX_CFG_EXT_DXA_ENABLE
-  dxa_bar_release_in.bind(&barrier_unit.dxa_release_in);
+  dxa_bar_release_in.bind(&barrier_unit.release_in);
 #endif
 }
 
