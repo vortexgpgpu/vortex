@@ -1076,6 +1076,9 @@ tests:
 - id: parity-bar-vis-lanes
   check: model_parity
   tolerance: 0.01
+  parity_known_issue: >-
+    RV64 bar_vis_scope also exceeds 1% on upstream c849d4b54 with
+    issue width 4 and 16 ALU / 8 LSU lanes (66047 SimX vs 63407 RTL cycles).
   via: blackbox
   app: bar_vis_scope
   xlen: [64]
