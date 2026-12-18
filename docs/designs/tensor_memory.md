@@ -129,6 +129,11 @@ The engine runs the queue head:
   every block, then reads one bank row at a time through the tile buffers'
   LMEM port.
 
+`VX_CFG_TCU_TMEM_B_AHEAD` counts dense K-major B blocks fetched ahead of
+the current N step. Zero (the default) keeps demand fetch. A positive
+value adds one slot per block ahead. Each MMA starts a new walk, even
+when its descriptor matches a previous use of the same staging address.
+
 Each block writes its steps back in order. A queue of the steps loaded and
 not yet written back by every block (as deep as a core's admission, at
 most 16) gives each block the D row of its next write-back and the row

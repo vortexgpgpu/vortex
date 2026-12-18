@@ -1757,6 +1757,9 @@ public:
     bool a_fetching = false;
     bool b_valid = false;
     bool b_fetching = false;
+    uint32_t b_req = 0;
+    uint32_t b_avail = 0;
+    std::vector<uint64_t> b_cum;
     uint32_t b_n = 0;
     bool copying = false;
   };
@@ -2285,8 +2288,31 @@ public:
       }
     }
 
-    // B: the step's N block, refetched when the step moves to the next one.
-    if (job.b_fetching) {
+    constexpr uint32_t kBAhead = VX_CFG_TCU_TMEM_B_AHEAD;
+    bool b_deep = (kBAhead > 0) && !job.sparse && job.ldb != 0;
+    if (b_deep) {
+      // Blocks up to kBAhead past the one in use are requested as the walk
+      // frees their slots; a block is resident once all its lines returned.
+      uint32_t before = job.b_avail;
+      while (job.b_avail < job.b_req && tbuf->done_b() >= job.b_cum.at(job.b_avail)) {
+        ++job.b_avail;
+      }
+      landed |= (before <= job.n && job.n < job.b_avail);
+      while (job.b_req < job.n_frag && job.b_req <= job.n + kBAhead) {
+        auto reads = this->b_refill(this->job_req(job, 0, job.b_req));
+        uint64_t lines = job.b_cum.empty() ? 0 : job.b_cum.back();
+        for (auto &r : reads) {
+          lines += r.addrs.size();
+        }
+        job.b_cum.push_back(lines);
+        if (job.b_req == 0) {
+          tbuf->fill_b(std::move(reads), kBAhead * this->job_b_inflight(job));
+        } else {
+          tbuf->prefetch_b(std::move(reads));
+        }
+        ++job.b_req;
+      }
+    } else if (job.b_fetching) {
       if (!tbuf->filling_b()) {
         job.b_fetching = false;
         job.b_valid = true;
@@ -2298,7 +2324,7 @@ public:
       job.b_valid = false;
       job.b_n = job.n;
     }
-    bool b_ready = job.b_valid && job.b_n == job.n;
+    bool b_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
 
     // A step presents the cycle after its operands land.
     if (!job.a_valid || !b_ready || landed) {

@@ -741,6 +741,9 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic             e_m_r;
     logic [7:0]       e_sn_r;
     logic             e_first_r;
+    logic [TCU_TBUF_PF_W-1:0] e_pf_n_r;
+    `STATIC_ASSERT (TCU_TMEM_B_AHEAD >= 0 && TCU_TMEM_B_AHEAD < (1 << TCU_TBUF_N_W),
+                    ("TCU_TMEM_B_AHEAD must fit the N block index"))
     logic             e_zero_r;
     logic [UUID_WIDTH-1:0] e_uuid_r;
     logic [NW_WIDTH-1:0]   e_wid_r;
@@ -802,6 +805,7 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     wire load_m_last = (run_m_r == 1'(M_STEPS - 1));
     wire load_last   = load_m_last && (run_n_r == r_n_last);
+    wire [7:0] n_left = r_n_last - run_n_r;
     assign run_open  = is_mma_run && ~load_last;
     // the op's commits go out with its last step
     wire cmq_room2   = (cmq_count_r + (CMQW+1)'(rj.ncommit)) <= CMQ;
@@ -1061,6 +1065,7 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             tr.is_sparse    = e_sparse_r;
         `endif
             tr.is_first_uop = e_first_r;
+            tr.pf_n         = e_pf_n_r;
             tr.is_last_uop  = e_last_r;
         end
         assign job_data[b] = jd;
@@ -1318,6 +1323,8 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     e_a_off_r[b] <= r_a_off + 18'(32'(b) * XM * 32'(r_lda));
                 end
                 e_b_off_r      <= r_b_off;
+                e_pf_n_r       <= (n_left > 8'(TCU_TMEM_B_AHEAD)) ? TCU_TBUF_PF_W'(TCU_TMEM_B_AHEAD)
+                                                                    : TCU_TBUF_PF_W'(n_left);
                 e_first_r      <= (run_m_r == 1'b0) && (run_n_r == 8'd0);
                 e_zero_r       <= r_acc_init;
             end else if (e_done) begin

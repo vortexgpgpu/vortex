@@ -554,6 +554,9 @@ package VX_tcu_pkg;
     // issue stage, rounded up to a power of two.
     localparam TCU_CORE_ADMIT_DEPTH = 1 << $clog2(`VX_CFG_TCU_LATENCY + 1);
 
+    localparam TCU_TMEM_B_AHEAD = `VX_CFG_TCU_TMEM_ENABLED ? `VX_CFG_TCU_TMEM_B_AHEAD : 0;
+    localparam TCU_TBUF_PF_W = (TCU_TMEM_B_AHEAD == 0) ? 1 : $clog2(TCU_TMEM_B_AHEAD + 1);
+
     // tcu_tbuf_req_t — per-block uop request packed for VX_tcu_tbuf.
     // `valid` is pre-gated to WGMMA and masked by `cta_conflict`.
     typedef struct packed {
@@ -574,6 +577,7 @@ package VX_tcu_pkg;
         // step_m/step_n/step_k at every consumer.
         logic                       is_first_uop;
         logic                       is_last_uop;
+        logic [TCU_TBUF_PF_W-1:0]   pf_n;
         logic                       setup_fire;
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
         logic                       pass_fire; // fires the last uop of its (step_k, step_n) B block

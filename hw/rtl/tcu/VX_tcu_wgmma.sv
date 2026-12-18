@@ -163,6 +163,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                           && !needs_setup_b_w[bi];
         assign req[bi].desc_b       = use_live_desc ? exec_if[bi].data.rs2_data[0] : desc_b_r[bi];
         assign req[bi].is_first_uop = exec_if[bi].data.op_args.tcu.is_first_uop;
+        assign req[bi].pf_n         = '0;
         assign req[bi].is_last_uop  = exec_if[bi].data.op_args.tcu.is_last_uop;
         assign req[bi].setup_fire   = exec_if[bi].valid && exec_if[bi].ready && is_setup_uop;
         assign req[bi].pass_fire    = exec_fire_b_w[bi] && is_wgmma_b_w[bi]

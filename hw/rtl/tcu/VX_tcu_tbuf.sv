@@ -123,6 +123,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire                          bbuf_req_setup;
     wire                          bbuf_req_is_first_uop;
     wire                          bbuf_req_is_last_uop;
+    wire [TCU_TBUF_PF_W-1:0]      bbuf_req_pf_n;
     wire                          bbuf_req_is_sparse;
     wire [3:0]                    bbuf_req_step_m;
     wire [3:0]                    bbuf_req_step_k;
@@ -151,6 +152,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign bbuf_req_setup        = req[0].setup_fire;
         assign bbuf_req_is_first_uop = req[0].is_first_uop;
         assign bbuf_req_is_last_uop  = req[0].is_last_uop;
+        assign bbuf_req_pf_n  = req[0].pf_n;
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         assign bbuf_req_is_sparse    = req[0].is_sparse;
     `else
@@ -221,6 +223,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // One-hot mux of the representative's fields.
         logic              sel_is_first_uop;
         logic              sel_is_last_uop;
+        logic [TCU_TBUF_PF_W-1:0] sel_pf_n;
         logic              sel_is_sparse;
         logic [3:0]        sel_step_m;
         logic [3:0]        sel_step_k;
@@ -239,6 +242,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         always_comb begin
             sel_is_first_uop = 1'b0;
             sel_is_last_uop  = 1'b0;
+            sel_pf_n  = '0;
             sel_is_sparse    = 1'b0;
             sel_step_m       = '0;
             sel_step_k       = '0;
@@ -252,6 +256,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 if (bbuf_sel_oh[b]) begin
                     sel_is_first_uop = req[b].is_first_uop;
                     sel_is_last_uop  = req[b].is_last_uop;
+                    sel_pf_n  = req[b].pf_n;
                 `ifdef VX_CFG_TCU_SPARSE_ENABLE
                     sel_is_sparse = req[b].is_sparse;
                 `endif
@@ -272,6 +277,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign bbuf_req_setup        = |req_setup_v;
         assign bbuf_req_is_first_uop = sel_is_first_uop;
         assign bbuf_req_is_last_uop  = sel_is_last_uop;
+        assign bbuf_req_pf_n  = sel_pf_n;
         assign bbuf_req_is_sparse    = sel_is_sparse;
         assign bbuf_req_step_m       = sel_step_m;
         assign bbuf_req_step_k       = sel_step_k;
@@ -299,6 +305,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .req_setup        (bbuf_req_setup),
         .req_is_first_uop (bbuf_req_is_first_uop),
         .req_is_last_uop  (bbuf_req_is_last_uop),
+        .req_pf_n  (bbuf_req_pf_n),
         .req_is_sparse    (bbuf_req_is_sparse),
         .req_step_m       (bbuf_req_step_m),
         .req_step_k       (bbuf_req_step_k),

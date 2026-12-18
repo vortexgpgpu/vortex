@@ -63,6 +63,8 @@ public:
   // block issues its row reads back to back).
   void fill_b(std::vector<LmemRead> reads, uint32_t max_inflight = 1);
 
+  void prefetch_b(std::vector<LmemRead> reads);
+  uint64_t done_b() const;
   bool filling_a(uint32_t b) const;
   bool filling_b() const;
 
