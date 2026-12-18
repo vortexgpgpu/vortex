@@ -679,6 +679,9 @@ private:
       }
     }
 
+    // A single-context worker can refill pend as it moves to the fill buffer.
+    if (VX_CFG_DXA_LINE_PER_CYCLE && VX_CFG_DXA_CONTEXTS == 1 && w.drain_slot == UINT32_MAX)
+      pend_busy = false;
     uint32_t slot = UINT32_MAX;
     bool from_oob = false;
     if (!ch.empty()) {

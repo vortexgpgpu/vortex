@@ -843,6 +843,8 @@ VX_CFG_TCU_TMEM_COLS = 128
 VX_CFG_TCU_WMMA_ENABLE = true
 
 [dxa]
+# Accept another line when the pending line enters the fill buffer.
+VX_CFG_DXA_LINE_PER_CYCLE = 0
 # Pack disjoint worker writes into one bank row.
 VX_CFG_DXA_LMEM_ROW = 0
 # Socket memory ports shared with DXA below the data cache.
