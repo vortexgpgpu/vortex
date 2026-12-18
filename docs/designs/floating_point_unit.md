@@ -839,7 +839,8 @@ grid.
 ### 7.9 The shared reciprocal, `VX_fp_rcp`
 
 [`VX_fp_rcp`](../../hw/rtl/libs/VX_fp_rcp.sv) is the TFU's rcp for the
-graphics units (the ray-tracing unit's `1/dir`, `1/dir[kz]` and `1/det`):
+graphics units (the ray-tracing unit's `1/dir`, `1/dir[kz]` and `1/det`; the
+geometry front end's triangle setup, which builds no divider):
 `VX_fp_rcp_reduce` on its input, then `VX_fp_interp` with a ROM of the rcp
 table alone (128 × 72 bits) and no lg2 path. It needs no stage 0, which
 exists for the ex2 and sin/cos argument shift, so it is 8 stages

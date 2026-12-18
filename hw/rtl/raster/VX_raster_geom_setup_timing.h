@@ -3,4 +3,4 @@
 #pragma once
 
 #define VX_GEOM_SETUP_II 64
-#define VX_GEOM_SETUP_LATENCY 383
+#define VX_GEOM_SETUP_LATENCY 369

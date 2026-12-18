@@ -13,6 +13,9 @@
 #include <stdint.h>
 #include <vx_gfx_abi.h>        // vortex::graphics::{rast_prim_t, vec3e_t, FloatE, FloatA}
 #include <gfx_frontend_abi.h>  // setup_vertex_t, setup_bbox_t, clip_tri_t, SETUP_*
+#ifdef GFX_SETUP_GEOM_DIV
+#include <tfu.h> // vortex::tfu::eval (setup_div_geom)
+#endif
 
 // A parameter every lane of a warp passes the same value for: the draw's
 // target size, depth range, cull and winding modes and depth bias. Out of line,
@@ -165,6 +168,36 @@ static inline int   imin2(int a, int b)     { return a < b ? a : b; }
 static inline float fsat_a(float v) { return fmax2(fmin2(v, 127.99999f), -127.99999f); }
 static inline int   imax2(int a, int b)     { return a > b ? a : b; }
 
+// How setup_triangle divides: rcp(x) is 1/x, div(a, b) a quotient, div_rn(a, b)
+// a quotient that must come out exact whenever it is representable.
+// setup_div_ieee is the C operators, what the SIMT front end and every host
+// build run.
+struct setup_div_ieee {
+  static inline float rcp(float x) { return 1.0f / x; }
+  static inline float div(float a, float b) { return a / b; }
+  static inline float div_rn(float a, float b) { return a / b; }
+};
+
+// The geometry unit's setup engine, which builds no divider: a reciprocal is
+// the TFU's table one (within 0.834 ULP, tfu::eval FN_RCP), a quotient
+// a * rcp(b), and div_rn one Newton step on it with fused multiply-adds, which
+// lands on a representable quotient exactly. Host models of that engine define
+// GFX_SETUP_GEOM_DIV and link tfu.cpp.
+#ifdef GFX_SETUP_GEOM_DIV
+struct setup_div_geom {
+  static inline float rcp(float x) {
+    return __builtin_bit_cast(float, vortex::tfu::eval(vortex::tfu::FN_RCP,
+                                                       __builtin_bit_cast(uint32_t, x)));
+  }
+  static inline float div(float a, float b) { return a * rcp(b); }
+  static inline float div_rn(float a, float b) {
+    const float r = rcp(b);
+    const float q = a * r;
+    return __builtin_fmaf(__builtin_fmaf(-b, q, a), r, q);
+  }
+};
+#endif
+
 // The sub-pixel grid the Vulkan driver advertises
 // (VkPhysicalDeviceLimits::subPixelPrecisionBits, llvmpipe's 8). A triangle the
 // device front end sets up for coverage alone (vortexpipe, coverage_only) has
@@ -198,6 +231,7 @@ static inline float snap_subpixel(float s) {
 // Viewport bounds are float so a fractional / y-flipped (top>bottom) app
 // viewport transforms exactly; a full-framebuffer viewport passes integer
 // bounds unchanged.
+template <typename D = setup_div_ieee>
 static inline vec4f ClipToHDC(const vec4f &in, float left, float right,
                               float top, float bottom, float near, float far,
                               bool halfz = false, bool snap = false) {
@@ -213,7 +247,7 @@ static inline vec4f ClipToHDC(const vec4f &in, float left, float right,
   // With `snap`, the screen position hx/w, hy/w on the sub-pixel grid. Only a
   // vertex in front of the eye has one; the near clip leaves no other here.
   if (snap && in.w > 0.0f) {
-    const float rw = 1.0f / in.w;
+    const float rw = D::rcp(in.w);
     hx = snap_subpixel(hx * rw) * in.w;
     hy = snap_subpixel(hy * rw) * in.w;
   }
@@ -221,10 +255,11 @@ static inline vec4f ClipToHDC(const vec4f &in, float left, float right,
 }
 
 // Clip-space -> screen space (perspective divide then viewport).
+template <typename D = setup_div_ieee>
 static inline vec4f ClipToScreen(const vec4f &in, float left, float right,
                                  float top, float bottom, float near, float far,
                                  bool halfz = false, bool snap = false) {
-  float rhw = (in.w != 0.0f) ? (1.0f / in.w) : 0.0f;
+  float rhw = (in.w != 0.0f) ? D::rcp(in.w) : 0.0f;
   float nx = in.x * rhw, ny = in.y * rhw, nz = in.z * rhw;
   float minX   = (left + right) * 0.5f;
   float scaleX = (right - left) * 0.5f;
@@ -294,11 +329,12 @@ static inline bool EdgeEquation(vec3f edges[3], const vec4f &v0,
 // convert to exactly negated fixed-point coefficients in both (they see the same
 // |a|,|b|, and the conversion truncates symmetrically), so the top-left rule
 // assigns every sample on it to exactly one of them.
+template <typename D = setup_div_ieee>
 static inline void EdgeToFixed(vec3e_t out[3], const vec3f in[3], bool per_edge = false) {
   if (per_edge) {
     for (int i = 0; i < 3; ++i) {
       float m = fmax2(__builtin_fabsf(in[i].x), __builtin_fabsf(in[i].y));
-      float scale = (m != 0.0f) ? (1.0f / m) : 1.0f;
+      float scale = (m != 0.0f) ? D::rcp(m) : 1.0f;
       out[i].x = GFX_FIXED_E(in[i].x * scale);
       out[i].y = GFX_FIXED_E(in[i].y * scale);
       out[i].z = GFX_FIXED_E(in[i].z * scale);
@@ -311,7 +347,7 @@ static inline void EdgeToFixed(vec3e_t out[3], const vec3f in[3], bool per_edge 
   maxVal = fmax2(maxVal, __builtin_fabsf(in[0].y));
   maxVal = fmax2(maxVal, __builtin_fabsf(in[1].y));
   maxVal = fmax2(maxVal, __builtin_fabsf(in[2].y));
-  float scale = (maxVal != 0.0f) ? (1.0f / maxVal) : 1.0f;
+  float scale = (maxVal != 0.0f) ? D::rcp(maxVal) : 1.0f;
   for (int i = 0; i < 3; ++i) {
     out[i].x = GFX_FIXED_E(in[i].x * scale);
     out[i].y = GFX_FIXED_E(in[i].y * scale);
@@ -566,10 +602,11 @@ static inline void setup_vary_planes(const setup_vertex_t &v0, const setup_verte
 
 // The window-depth gradients (dz/dx, dz/dy) of the plane through three screen
 // vertices; zero for a degenerate triangle.
+template <typename D = setup_div_ieee>
 static inline void depth_plane_slopes(const vec4f &ps0, const vec4f &ps1, const vec4f &ps2,
                                       float &za, float &zb) {
   const float twice_area = (ps1.x - ps0.x) * (ps2.y - ps0.y) - (ps2.x - ps0.x) * (ps1.y - ps0.y);
-  const float inv = (twice_area != 0.0f) ? (1.0f / twice_area) : 0.0f;
+  const float inv = (twice_area != 0.0f) ? D::rcp(twice_area) : 0.0f;
   za = ((ps1.z - ps0.z) * (ps2.y - ps0.y) - (ps2.z - ps0.z) * (ps1.y - ps0.y)) * inv;
   zb = ((ps2.z - ps0.z) * (ps1.x - ps0.x) - (ps1.z - ps0.z) * (ps2.x - ps0.x)) * inv;
 }
@@ -584,6 +621,7 @@ static inline void depth_plane_slopes(const vec4f &ps0, const vec4f &ps1, const 
 // vertex's depth and misses the depth on screen by up to 1e-3. kc is the plane
 // at the screen origin, inside the viewport. False, with nothing written, when
 // the system is singular or out of float range.
+template <typename D = setup_div_ieee>
 static inline bool depth_plane_homogeneous(const vec4f &h0, const vec4f &h1, const vec4f &h2,
                                            float &ka, float &kb, float &kc) {
   // Adjugate columns: c_i = (vertex j) x (vertex k), (i, j, k) cyclic.
@@ -606,11 +644,11 @@ static inline bool depth_plane_homogeneous(const vec4f &h0, const vec4f &h1, con
   const vec4f &hr = (__builtin_fabsf(h1.w) > __builtin_fabsf(h0.w))
                         ? ((__builtin_fabsf(h2.w) > __builtin_fabsf(h1.w)) ? h2 : h1)
                         : ((__builtin_fabsf(h2.w) > __builtin_fabsf(h0.w)) ? h2 : h0);
-  const float zr = hr.z / hr.w;
+  const float zr = D::div_rn(hr.z, hr.w);
   const float r0 = h0.z - zr * h0.w, r1 = h1.z - zr * h1.w, r2 = h2.z - zr * h2.w;
-  const float a = (r0 * c0x + r1 * c1x + r2 * c2x) / det;
-  const float b = (r0 * c0y + r1 * c1y + r2 * c2y) / det;
-  const float c = zr + (r0 * c0w + r1 * c1w + r2 * c2w) / det;
+  const float a = D::div(r0 * c0x + r1 * c1x + r2 * c2x, det);
+  const float b = D::div(r0 * c0y + r1 * c1y + r2 * c2y, det);
+  const float c = zr + D::div(r0 * c0w + r1 * c1w + r2 * c2w, det);
   if (!__builtin_isfinite(a) || !__builtin_isfinite(b) || !__builtin_isfinite(c)) {
     return false;
   }
@@ -756,6 +794,7 @@ static inline int snapped_edges_fixed(vec3e_t out[3], const vec4f &s0, const vec
 // takes its source triangle's), added to the one `bias` describes.
 // vp carries the app viewport transform; nullptr => the default full-framebuffer
 // y-down viewport (screen = ndc mapped onto [0,width] x [0,height], y-down).
+template <typename D = setup_div_ieee>
 static inline bool setup_triangle(const setup_vertex_t &v0,
                                   const setup_vertex_t &v1,
                                   const setup_vertex_t &v2,
@@ -780,9 +819,9 @@ static inline bool setup_triangle(const setup_vertex_t &v0,
   // Edge equations in HDC.
   vec3f edges[3];
   bool back = false;
-  const vec4f ph0 = ClipToHDC(p0, L, R, T, B, zn, zf, halfz, coverage_only);
-  const vec4f ph1 = ClipToHDC(p1, L, R, T, B, zn, zf, halfz, coverage_only);
-  const vec4f ph2 = ClipToHDC(p2, L, R, T, B, zn, zf, halfz, coverage_only);
+  const vec4f ph0 = ClipToHDC<D>(p0, L, R, T, B, zn, zf, halfz, coverage_only);
+  const vec4f ph1 = ClipToHDC<D>(p1, L, R, T, B, zn, zf, halfz, coverage_only);
+  const vec4f ph2 = ClipToHDC<D>(p2, L, R, T, B, zn, zf, halfz, coverage_only);
   if (!EdgeEquation(edges, ph0, ph1, ph2, cull_mode, &back, front_face)) {
     return false; // degenerate or face-culled
   }
@@ -791,9 +830,9 @@ static inline bool setup_triangle(const setup_vertex_t &v0,
   out_prim.scissor_y = RAST_SCISSOR_PACK(0, height);
 
   // Screen-space bbox (clamped to render target).
-  vec4f ps0 = ClipToScreen(p0, L, R, T, B, zn, zf, halfz, coverage_only);
-  vec4f ps1 = ClipToScreen(p1, L, R, T, B, zn, zf, halfz, coverage_only);
-  vec4f ps2 = ClipToScreen(p2, L, R, T, B, zn, zf, halfz, coverage_only);
+  vec4f ps0 = ClipToScreen<D>(p0, L, R, T, B, zn, zf, halfz, coverage_only);
+  vec4f ps1 = ClipToScreen<D>(p1, L, R, T, B, zn, zf, halfz, coverage_only);
+  vec4f ps2 = ClipToScreen<D>(p2, L, R, T, B, zn, zf, halfz, coverage_only);
   {
     float left   = fmin2(ps0.x, fmin2(ps1.x, ps2.x));
     float right  = fmax2(ps0.x, fmax2(ps1.x, ps2.x));
@@ -845,7 +884,7 @@ static inline bool setup_triangle(const setup_vertex_t &v0,
     edges[0].z += edges[0].x * 0.5f + edges[0].y * 0.5f;
     edges[1].z += edges[1].x * 0.5f + edges[1].y * 0.5f;
     edges[2].z += edges[2].x * 0.5f + edges[2].y * 0.5f;
-    EdgeToFixed(out_prim.edges, edges, coverage_only);
+    EdgeToFixed<D>(out_prim.edges, edges, coverage_only);
   }
 
   // Affine attribute deltas (a0-a2, a1-a2, a2) in Q7.24.
@@ -869,9 +908,9 @@ static inline bool setup_triangle(const setup_vertex_t &v0,
     // centre of the bbox's first pixel, the float plane's origin. Host
     // Binning() keeps the plane through the screen vertices, relative to vertex 0.
     float kc = 0.0f;
-    const bool hom = coverage_only && depth_plane_homogeneous(ph0, ph1, ph2, za, zb, kc);
+    const bool hom = coverage_only && depth_plane_homogeneous<D>(ph0, ph1, ph2, za, zb, kc);
     if (!hom) {
-      depth_plane_slopes(ps0, ps1, ps2, za, zb);
+      depth_plane_slopes<D>(ps0, ps1, ps2, za, zb);
     }
     const float ox = hom ? (float)out_bbox.bbL : ps0.x - 0.5f;
     const float oy = hom ? (float)out_bbox.bbT : ps0.y - 0.5f;
@@ -914,16 +953,16 @@ static inline bool setup_triangle(const setup_vertex_t &v0,
   // interpolated 1/w to recover the perspective-correct attribute. 1/w is
   // constant across a screen-aligned triangle, so this reduces exactly to affine
   // interpolation there. Depth (attribs.z) stays a pure screen-space plane.
-  float rhw0 = (p0.w != 0.0f) ? (1.0f / p0.w) : 0.0f;
-  float rhw1 = (p1.w != 0.0f) ? (1.0f / p1.w) : 0.0f;
-  float rhw2 = (p2.w != 0.0f) ? (1.0f / p2.w) : 0.0f;
+  float rhw0 = (p0.w != 0.0f) ? D::rcp(p0.w) : 0.0f;
+  float rhw1 = (p1.w != 0.0f) ? D::rcp(p1.w) : 0.0f;
+  float rhw2 = (p2.w != 0.0f) ? D::rcp(p2.w) : 0.0f;
   // Normalize the three 1/w by their max magnitude before storing: 1/w is
   // unbounded as w->0 (the near clip bounds z+w, not w), so raw a·(1/w) / (1/w)
   // would overflow the Q7.24 range for near geometry. The common scale cancels
   // in the FS divide interp(a/w)/interp(1/w), so this is exact — not lossy.
   float rhw_max = fmax2(fmax2(__builtin_fabsf(rhw0), __builtin_fabsf(rhw1)),
                         __builtin_fabsf(rhw2));
-  float rhw_scale = (rhw_max != 0.0f) ? (1.0f / rhw_max) : 0.0f;
+  float rhw_scale = (rhw_max != 0.0f) ? D::rcp(rhw_max) : 0.0f;
   rhw0 *= rhw_scale; rhw1 *= rhw_scale; rhw2 *= rhw_scale;
   // Guard the fixed-point range of the premultiplied planes. Colours are <=1, but
   // texcoords (tiling/wrap UV well beyond 1.0) can drive a*(1/w) past FloatA's

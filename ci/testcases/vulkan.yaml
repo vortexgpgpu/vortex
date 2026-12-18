@@ -877,18 +877,18 @@ tests:
 # record-coherence rule for the fragment stage, and the guard-band fallback to
 # float edges. Each has a known-bad control below that must fail it.
 - {id: gfx-geom-smallcull, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c smallcull"}, touches: [sim/simx/raster/, sw/common/gfx_prim_setup.h, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c smallcull"}, touches: [sim/simx/raster/, sw/common/tfu.cpp, sw/common/gfx_prim_setup.h, tests/vulkan/geomff]}
 - {id: gfx-geomorder, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomorder"}, touches: [sim/simx/raster/, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomorder"}, touches: [sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 - {id: gfx-geomcoherent, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sim/simx/mem/, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sw/common/tfu.cpp, sim/simx/mem/, tests/vulkan/geomff]}
 # The coherence rule on a device with an L2: the record writes are acknowledged
 # by the L2.
 - {id: gfx-geomcoherent-l2, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2", vars: {GEOM: 1, OPTS: "-c geomcoherent"},
-   touches: [sim/simx/raster/, sim/simx/mem/, tests/vulkan/geomff]}
+   touches: [sim/simx/raster/, sw/common/tfu.cpp, sim/simx/mem/, tests/vulkan/geomff]}
 - {id: gfx-geom-guardband, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c guardband"}, touches: [sw/common/gfx_setup.h, sim/simx/raster/, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c guardband"}, touches: [sw/common/gfx_setup.h, sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 # The same cases through the SIMT front end (the guard-band fallback is shared code).
 - {id: gfx-geomff-simt, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], vars: {OPTS: "-c guardband"}, touches: [sw/common/gfx_setup.h, sw/gfx/, tests/vulkan/geomff]}
@@ -932,18 +932,18 @@ tests:
 # Known-bad controls: each must fail its case.
 - {id: ctl-geom-smallcull-1x, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SMALL_CULL_1X", vars: {GEOM: 1, OPTS: "-c smallcull"},
-   touches: [sim/simx/raster/, tests/vulkan/geomff]}
+   touches: [sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 - {id: ctl-geomorder-swap-pairs, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SWAP_PAIRS", vars: {GEOM: 1, OPTS: "-c geomorder"},
-   touches: [sim/simx/raster/, tests/vulkan/geomff]}
+   touches: [sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 # The release window: a record released on its own writes alone (the next records
 # of its line not yet written) lets a fragment cache their stale bytes.
 - {id: ctl-geomcoherent-release-ahead0, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_DBG_GEOM_RELEASE_AHEAD=0",
-   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sim/simx/mem/, tests/vulkan/geomff]}
+   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sw/common/tfu.cpp, sim/simx/mem/, tests/vulkan/geomff]}
 - {id: ctl-geom-guardband-nofallback, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_NO_EDGE_FALLBACK", vars: {GEOM: 1, OPTS: "-c guardband"},
-   touches: [sw/common/gfx_setup.h, sim/simx/raster/, tests/vulkan/geomff]}
+   touches: [sw/common/gfx_setup.h, sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 # The unit in RTL (rtlsim): its record writes acknowledged by the L2 (VX_cache's
 # is_wrsp response) or, on a device with no cache level, at the memory port
 # (VX_mem_wrsp). Each case has an RTL known-bad control below that must fail it.

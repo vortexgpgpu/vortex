@@ -62,8 +62,8 @@ ifneq ($(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)),)
 endif
 
 # The table-interpolated functions' golden model: the TFU's, and the reciprocal
-# the RTU shares with it.
-ifneq ($(or $(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)),$(filter -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS))),)
+# the RTU and the geometry front end's setup engine share with it.
+ifneq ($(or $(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)),$(filter -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS)),$(filter -DVX_CFG_EXT_GEOM_ENABLE, $(XCONFIGS))),)
 	SRCS += $(SW_COMMON_DIR)/tfu.cpp
 endif
 

@@ -15,11 +15,13 @@
 
 // The setup math runs the SIMT front end's own source (gfx_prim_setup.h) in
 // IEEE binary32 with no contraction (this file builds with -ffp-contract=off,
-// the device kernel likewise), and float-to-int conversions saturate as the
-// device's do. The per-primitive fetch (primitive assembly, the vertex words,
-// the viewport slot) is the kernel's own source too, run through this model's
-// line-buffer accessor.
+// the device kernel likewise), float-to-int conversions saturate as the
+// device's do, and a setup job divides as the setup engine does, on the TFU's
+// table reciprocal (setup_div_geom). The per-primitive fetch (primitive
+// assembly, the vertex words, the viewport slot) is the kernel's own source
+// too, run through this model's line-buffer accessor.
 #define GFX_SETUP_DEVICE_CVT 1
+#define GFX_SETUP_GEOM_DIV 1
 #ifdef VX_DBG_GEOM_NO_EDGE_FALLBACK
 // Known-bad control: a triangle whose snapped vertices leave the fixed-point
 // edge range is dropped instead of falling back to the float edges.

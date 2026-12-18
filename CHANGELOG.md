@@ -164,6 +164,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **RTU reciprocals (ray `1/dir`, triangle `1/dir[kz]` and `1/det`) run on the TFU's table datapath `VX_fp_rcp`** (8 cycles,
   0.834 ULP); `VX_CFG_RTU_RECIP_DSP_SEED` and `VX_CFG_RTU_FDIV_LATENCY` are removed. *Why:* RTU −6.5% FF, triangle PE
   92→74 cycles (Beacon `rtu`, 2026-12-16). See [floating_point_unit.md](docs/designs/floating_point_unit.md) §7.9.
+- **GEOM triangle setup divides on `VX_fp_rcp`** instead of an IEEE divider, so its records can differ from the SIMT front
+  end's in the last bits. *Why:* setup 383→369 cycles, FF −4.2%, ASIC cells −0.4%, for +5 DSPs (Beacon `geom`, 2026-12-17).
+  See [geometry_pipeline_architecture.md](docs/designs/geometry_pipeline_architecture.md) §3.
 - **The raster packer closes a partial fragment warp only when the draw drains**, not after 32 idle cycles. *Why:* the warp
   count, so the instruction count, depended on timing and split SimX from rtlsim; draw3d NT=16 now launches 2 fewer warps,
   −0.3% cycles (rtlsim). See [rasterizer_architecture.md](docs/designs/rasterizer_architecture.md) §3.8.

@@ -16,19 +16,21 @@ geometry front end (VX_raster_geom).
 
 The engine computes exactly what gfx_setup::setup_triangle (sw/common/
 gfx_setup.h) computes for a coverage-only triangle (the vortexpipe device front
-end), followed by gfx_setup::setup_scissor. The C source is transcribed below
-operation by operation, in the C evaluation order (the kernel and the SimX model
-build with -ffp-contract=off): every float add, subtract, multiply, divide and
-conversion is one IEEE binary32 operation rounded to nearest even with
-subnormals, as the C performs it. Branches become selects: both sides are
+end), followed by gfx_setup::setup_scissor, with the setup engine's division
+policy (setup_div_geom: reciprocals on the TFU's table, VX_fp_rcp). The C source
+is transcribed below operation by operation, in the C evaluation order (the
+kernel and the SimX model build with -ffp-contract=off): every float add,
+subtract, multiply, divide, fused multiply-add and conversion is one IEEE
+binary32 operation rounded to nearest even with subnormals, as the C performs
+it, and a reciprocal is the TFU's, bit for bit (sw/common/tfu.cpp). Branches become selects: both sides are
 computed and the condition picks one, which is exact because the operations
 have no side effects. IEEE add and multiply are commutative bit for bit, so
 operands are put in a canonical order and equal operations are shared.
 
 The datapath is a modulo-scheduled pipeline with initiation interval II: a new
-triangle enters every II cycles. Each expensive operation class (add/sub/mul on
-VX_fma_unit_rtl used without fusion, divide on VX_fdiv_unit_rtl, conversions on
-VX_fcvt_unit, 64-bit integer multiply) has ceil(ops/II) units, each running one
+triangle enters every II cycles. Each expensive operation class (add/sub/mul and
+fused multiply-add on VX_fma_unit_rtl, divide on VX_fdiv_unit_rtl, reciprocal on
+VX_fp_rcp, conversions on VX_fcvt_unit, 64-bit integer multiply) has ceil(ops/II) units, each running one
 operation per phase of the II-cycle round; compares, selects, sign and integer
 logic are spatial (one small circuit each, one cycle). A value produced in
 round r and read in round r+k sits in a k-deep chain of registers that shifts
@@ -48,6 +50,8 @@ once per round. A whole-engine clock enable stalls everything at once.
 import argparse, os, struct, sys
 
 F32_ONE = 0x3f800000
+BOOL_FANIN = 4  # most values one boolean register takes (its write mux sits behind a compare)
+RCP_LAT = 8   # VX_fp_rcp's fixed depth, VX_FP_RCP_LATENCY (the module asserts it)
 
 
 def f2b(x):
@@ -63,8 +67,8 @@ def b2f(b):
 # ---------------------------------------------------------------------------
 
 SHARED = {  # op -> unit class
-    'fadd': 'FMA', 'fsub': 'FMA', 'fmul': 'FMA',
-    'fdiv': 'FDIV', 'fsqrt': 'FSQRT',
+    'fadd': 'FMA', 'fsub': 'FMA', 'fmul': 'FMA', 'fmadd': 'FMA', 'fnmsub': 'FMA',
+    'fdiv': 'FDIV', 'fsqrt': 'FSQRT', 'frcp': 'RCP',
     'f2i': 'FCVT', 'i2f': 'FCVT', 'i2fu': 'FCVT',
     'imul': 'IMUL',
 }
@@ -129,8 +133,11 @@ class Graph:
     def fadd(self, a, b): return self.mk('fadd', (a, b), 'f')
     def fsub(self, a, b): return self.mk('fsub', (a, b), 'f')
     def fmul(self, a, b): return self.mk('fmul', (a, b), 'f')
+    def fmadd(self, a, b, c): return self.mk('fmadd', (a, b, c), 'f')    # a*b + c, one rounding
+    def fnmsub(self, a, b, c): return self.mk('fnmsub', (a, b, c), 'f')  # c - a*b, one rounding
     def fdiv(self, a, b): return self.mk('fdiv', (a, b), 'f')
     def fsqrt(self, a): return self.mk('fsqrt', (a,), 'f')
+    def frcp(self, a): return self.mk('frcp', (a,), 'f')            # the TFU's table 1/x (VX_fp_rcp)
     def fabs(self, a): return self.mk('fabs', (a,), 'f')
     def fneg(self, a): return self.mk('fneg', (a,), 'f')            # C unary minus: sign flip
     def i2fu(self, a): return self.mk('i2fu', (a,), 'f')            # uint32 -> float, RNE
@@ -235,7 +242,7 @@ def build(bin_log=7):
         hx = g.fadd(g.fmul(x, scaleX), g.fmul(w, minX))
         hy = g.fadd(g.fmul(y, scaleY), g.fmul(w, minY))
         wpos = g.flt(zero, w)
-        rw = g.fdiv(one, w)
+        rw = g.frcp(w)
         hx = g.fsel(wpos, g.fmul(snap_subpixel(g.fmul(hx, rw)), w), hx)
         hy = g.fsel(wpos, g.fmul(snap_subpixel(g.fmul(hy, rw)), w), hy)
         hz = g.fadd(g.fmul(z, scaleZ), g.fmul(w, minZ))
@@ -243,7 +250,7 @@ def build(bin_log=7):
 
     def clip_to_screen(p):   # ClipToScreen(..., snap = true)
         x, y, z, w = p
-        rhw = g.fsel(g.fne(w, zero), g.fdiv(one, w), zero)
+        rhw = g.fsel(g.fne(w, zero), g.frcp(w), zero)
         nx, ny, nz = g.fmul(x, rhw), g.fmul(y, rhw), g.fmul(z, rhw)
         sx = g.fadd(g.fmul(nx, scaleX), minX)
         sy = g.fadd(g.fmul(ny, scaleY), minY)
@@ -347,7 +354,7 @@ def build(bin_log=7):
     for ex, ey, ez in tedges:
         ez2 = g.fadd(ez, g.fadd(g.fmul(ex, half), g.fmul(ey, half)))
         m = g.fmax2(g.fabs(ex), g.fabs(ey))
-        scale = g.fsel(g.fne(m, zero), g.fdiv(one, m), one)
+        scale = g.fsel(g.fne(m, zero), g.frcp(m), one)
         fedges.append([g.f2i(g.fmul(g.fmul(v, scale), g.fc(65536.0)), 'rtz') for v in (ex, ey, ez2)])
     out_edges = [[g.isel(far, fedges[i][c], sedges[i][c]) for c in range(3)] for i in range(3)]
 
@@ -371,15 +378,19 @@ def build(bin_log=7):
     pick2 = g.bsel(s10, s21, s20)
     hrz = g.fsel(pick2, h2[Z], g.fsel(s10, h1[Z], h0[Z]))
     hrw = g.fsel(pick2, h2[Wc], g.fsel(s10, h1[Wc], h0[Wc]))
-    zr = g.fdiv(hrz, hrw)
+    # setup_div_geom::div_rn: one Newton step on the table quotient
+    rr = g.frcp(hrw)
+    q0 = g.fmul(hrz, rr)
+    zr = g.fmadd(g.fnmsub(hrw, q0, hrz), rr, q0)
     r0 = g.fsub(h0[Z], g.fmul(zr, h0[Wc]))
     r1 = g.fsub(h1[Z], g.fmul(zr, h1[Wc]))
     r2 = g.fsub(h2[Z], g.fmul(zr, h2[Wc]))
     def dot3(p, q, r, s, t, u):
         return g.fadd(g.fadd(g.fmul(p, q), g.fmul(r, s)), g.fmul(t, u))
-    ha = g.fdiv(dot3(r0, c0x, r1, c1x, r2, c2x), hdet)
-    hb = g.fdiv(dot3(r0, c0y, r1, c1y, r2, c2y), hdet)
-    hc = g.fadd(zr, g.fdiv(dot3(r0, c0w, r1, c1w, r2, c2w), hdet))
+    rdet = g.frcp(hdet)
+    ha = g.fmul(dot3(r0, c0x, r1, c1x, r2, c2x), rdet)
+    hb = g.fmul(dot3(r0, c0y, r1, c1y, r2, c2y), rdet)
+    hc = g.fadd(zr, g.fmul(dot3(r0, c0w, r1, c1w, r2, c2w), rdet))
     hom = g.band(g.bnot(hbad), g.fisfinite(ha), g.fisfinite(hb), g.fisfinite(hc))
 
     # depth_plane_slopes(ps0, ps1, ps2, za, zb)
@@ -387,7 +398,7 @@ def build(bin_log=7):
     dx1, dy1, dz1 = g.fsub(s1[X], s0[X]), g.fsub(s1[Y], s0[Y]), g.fsub(s1[Z], s0[Z])
     dx2, dy2, dz2 = g.fsub(s2[X], s0[X]), g.fsub(s2[Y], s0[Y]), g.fsub(s2[Z], s0[Z])
     twice = g.fsub(g.fmul(dx1, dy2), g.fmul(dx2, dy1))
-    inv = g.fsel(g.fne(twice, zero), g.fdiv(one, twice), zero)
+    inv = g.fsel(g.fne(twice, zero), g.frcp(twice), zero)
     za_s = g.fmul(g.fsub(g.fmul(dz1, dy2), g.fmul(dz2, dy1)), inv)
     zb_s = g.fmul(g.fsub(g.fmul(dz2, dx1), g.fmul(dz1, dx2)), inv)
 
@@ -442,6 +453,11 @@ def build(bin_log=7):
 # Reference evaluation (numpy binary32; ints exact)
 # ---------------------------------------------------------------------------
 
+# frcp, fmadd and fnmsub on binary32 bit patterns, from the reference library
+# (geom_setup_vectors.golden): numpy has neither the TFU's reciprocal nor a
+# single-rounding fused multiply-add.
+GOLDEN = {}
+
 def evaluate(g, inp):
     import numpy as np
     f32 = np.float32
@@ -471,6 +487,12 @@ def evaluate(g, inp):
             elif o == 'fsub': v = f32(F(a[0]) - F(a[1]))
             elif o == 'fmul': v = f32(F(a[0]) * F(a[1]))
             elif o == 'fdiv': v = f32(F(a[0]) / F(a[1]))
+            elif o in ('frcp', 'fmadd', 'fnmsub'):
+                # the C reference's own functions (tfu.cpp, fmaf), through --ref
+                if o not in GOLDEN:
+                    sys.exit(f"evaluate: '{o}' needs the reference library: "
+                             "GOLDEN.update(geom_setup_vectors.golden(path)) first (--ref)")
+                v = fromb(GOLDEN[o](*[fbits(F(x)) for x in a]))
             elif o == 'fsqrt': v = np.sqrt(F(a[0]))
             elif o == 'fabs': v = fromb(fbits(F(a[0])) & 0x7fffffff)
             elif o == 'flt': v = int(bool(F(a[0]) < F(a[1])))
@@ -676,7 +698,10 @@ class Sched:
 # full middle registers stay private. A shared register takes each of its
 # values at that value's capture phase (or, for a tail, at the round end from
 # the value's previous register), so it costs a write mux of one input per
-# value it holds; every reader still reads one fixed register.
+# value it holds; every reader still reads one fixed register. A boolean
+# register takes at most BOOL_FANIN values: its write mux sits behind the
+# compare that computes the value in the same cycle, and a wider mux makes
+# that the engine's deepest path.
 
 def reg_class(n):
     if n.ty == 'b':
@@ -721,6 +746,7 @@ class Share:
             return (s.t[n.id] + s.lat[c]) % ii if c else s.t[n.id] % ii
         phases = {}
         for cls, lst in segs.items():
+            cap = BOOL_FANIN if cls == 1 else max_fanin
             lst.sort(key=lambda x: (x[0], x[1]))
             free = []   # [last end, reg index, fanin]
             for lo, hi, n, k in lst:
@@ -730,7 +756,7 @@ class Share:
                         continue
                     # known-bad control (--ctl-share-overlap): let a value take a register in the
                     # cycle the previous one is last read, so the capture clobbers it
-                    if (e[0] <= lo if ctl_overlap else e[0] < lo) and (not max_fanin or e[2] < max_fanin):
+                    if (e[0] <= lo if ctl_overlap else e[0] < lo) and (not cap or e[2] < cap):
                         if pick is None or e[0] > pick[0]:   # best fit: the latest free
                             pick = e
                 if pick is None:
@@ -865,6 +891,8 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
     else:
         w('    `UNUSED_PARAM (II)')
         w('    `UNUSED_PARAM (LATENCY)')
+    if 'RCP' in s.nunits:
+        w(f'    `STATIC_ASSERT(`VX_FP_RCP_LATENCY == {ulat("RCP")}, ("VX_FP_RCP_LATENCY=%0d, the schedule takes {ulat("RCP")}", `VX_FP_RCP_LATENCY))')
     w('')
     w('    // IEEE binary32 compares (quiet: false on NaN; -0 == +0)')
     w('    function automatic logic f_nan(input logic [30:0] a);')
@@ -992,32 +1020,60 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
             nm = f'{c.lower()}{u}'
             ue = cen(ucopy.get(nm, 0))
             if c == 'FMA':
+                # Only a unit that runs a fused multiply-add gets the third operand.
+                fused = any(n is not None and n.op in ('fmadd', 'fnmsub') for n in slots)
                 w(f'    logic [31:0] {nm}_a, {nm}_b, {nm}_r;')
+                if fused:
+                    w(f'    logic [31:0] {nm}_c;')
                 w(f'    logic [`FP_FLAGS_BITS-1:0] {nm}_ff;')
                 w(f'    logic [INST_FPU_BITS-1:0] {nm}_op;')
                 w(f'    logic {nm}_sub;')
                 w('    always_comb begin')
-                w(f"        {nm}_a = 'x; {nm}_b = 'x; {nm}_op = INST_FPU_ADD; {nm}_sub = 1'b0;")
+                cdef = f" {nm}_c = 'x;" if fused else ''
+                w(f"        {nm}_a = 'x; {nm}_b = 'x;{cdef} {nm}_op = INST_FPU_ADD; {nm}_sub = 1'b0;")
+                w('        case (phase)')
+                arms = []
+                # fnmsub is -(a*b) + c: NMADD negates the product and, with op_mod, not c.
+                fop = {'fmul': 'INST_FPU_MUL', 'fmadd': 'INST_FPU_MADD', 'fnmsub': 'INST_FPU_NMADD'}
+                for p, n in enumerate(slots):
+                    if n is None:
+                        continue
+                    t = s.t[n.id]
+                    op = fop.get(n.op, 'INST_FPU_ADD')
+                    sub = "1'b1" if n.op in ('fsub', 'fnmsub') else "1'b0"
+                    cop = ''
+                    if fused:   # c is unused by add, subtract and multiply
+                        csrc = ref(n.args[2], t) if len(n.args) > 2 else "'x"
+                        cop = f' {nm}_c = {csrc};'
+                    arms.append((p, f"begin {nm}_a = {ref(n.args[0], t)}; {nm}_b = {ref(n.args[1], t)};{cop} {nm}_op = {op}; {nm}_sub = {sub}; end"))
+                emit_arms(w, arms, PB)
+                w('        endcase')
+                w('    end')
+                Q = oreg(w, ue, [(f'{nm}_a', 'logic [31:0]'), (f'{nm}_b', 'logic [31:0]')] +
+                         ([(f'{nm}_c', 'logic [31:0]')] if fused else []) +
+                         [(f'{nm}_op', 'logic [INST_FPU_BITS-1:0]'), (f'{nm}_sub', 'logic')])
+                inst(w, 'VX_fma_unit_rtl',
+                     [('LATENCY', ulat("FMA")), ('MAN_BITS', 23), ('EXP_BITS', 8), ('USE_DSP', 'USE_DSP')], nm,
+                     [('clk', 'clk'), ('reset', 'reset'), ('enable', ue), ('mask', "1'b1"), ('op_type', Q(nm + '_op')),
+                      ('op_mod', Q(nm + '_sub')), ('frm', 'INST_FRM_RNE'), ('dataa', Q(nm + '_a')), ('datab', Q(nm + '_b')),
+                      ('datac', Q(nm + '_c') if fused else "32'h0"), ('result', f'{nm}_r'), ('fflags', f'{nm}_ff')])
+                w(f'    `UNUSED_VAR ({nm}_ff)')
+            elif c == 'RCP':
+                w(f'    logic [31:0] {nm}_a, {nm}_r;')
+                w('    always_comb begin')
+                w(f"        {nm}_a = 'x;")
                 w('        case (phase)')
                 arms = []
                 for p, n in enumerate(slots):
                     if n is None:
                         continue
-                    t = s.t[n.id]
-                    op = 'INST_FPU_MUL' if n.op == 'fmul' else 'INST_FPU_ADD'
-                    sub = "1'b1" if n.op == 'fsub' else "1'b0"
-                    arms.append((p, f"begin {nm}_a = {ref(n.args[0], t)}; {nm}_b = {ref(n.args[1], t)}; {nm}_op = {op}; {nm}_sub = {sub}; end"))
+                    arms.append((p, f"begin {nm}_a = {ref(n.args[0], s.t[n.id])}; end"))
                 emit_arms(w, arms, PB)
                 w('        endcase')
                 w('    end')
-                Q = oreg(w, ue, [(f'{nm}_a', 'logic [31:0]'), (f'{nm}_b', 'logic [31:0]'),
-                             (f'{nm}_op', 'logic [INST_FPU_BITS-1:0]'), (f'{nm}_sub', 'logic')])
-                inst(w, 'VX_fma_unit_rtl',
-                     [('LATENCY', ulat("FMA")), ('MAN_BITS', 23), ('EXP_BITS', 8), ('USE_DSP', 'USE_DSP')], nm,
-                     [('clk', 'clk'), ('reset', 'reset'), ('enable', ue), ('mask', "1'b1"), ('op_type', Q(nm + '_op')),
-                      ('op_mod', Q(nm + '_sub')), ('frm', 'INST_FRM_RNE'), ('dataa', Q(nm + '_a')), ('datab', Q(nm + '_b')),
-                      ('datac', "32'h0"), ('result', f'{nm}_r'), ('fflags', f'{nm}_ff')])
-                w(f'    `UNUSED_VAR ({nm}_ff)')
+                Q = oreg(w, ue, [(f'{nm}_a', 'logic [31:0]')])
+                inst(w, 'VX_fp_rcp', [], nm,
+                     [('clk', 'clk'), ('reset', 'reset'), ('enable', ue), ('dataa', Q(nm + '_a')), ('result', f'{nm}_r')])
             elif c in ('FDIV', 'FSQRT'):
                 mod = 'VX_fdiv_unit_rtl' if c == 'FDIV' else 'VX_fsqrt_unit_rtl'
                 w(f'    logic [31:0] {nm}_a, {nm}_b, {nm}_r;')
@@ -1335,11 +1391,14 @@ def ce_plan(s, share):
 
 def inst(w, mod, params, name, ports):
     """Write a module instance, one parameter and one port per line, aligned."""
-    pw = max(len(k) for k, _ in params)
-    w(f'    {mod} #(')
-    for i, (k, v) in enumerate(params):
-        w(f'        .{k.ljust(pw)} ({v})' + (',' if i < len(params) - 1 else ''))
-    w(f'    ) {name} (')
+    if params:
+        pw = max(len(k) for k, _ in params)
+        w(f'    {mod} #(')
+        for i, (k, v) in enumerate(params):
+            w(f'        .{k.ljust(pw)} ({v})' + (',' if i < len(params) - 1 else ''))
+        w(f'    ) {name} (')
+    else:
+        w(f'    {mod} {name} (')
     qw = max(len(k) for k, _ in ports)
     for i, (k, v) in enumerate(ports):
         w(f'        .{k.ljust(qw)} ({v})' + (',' if i < len(ports) - 1 else ''))
@@ -1537,6 +1596,7 @@ def main():
     if a.check_prim:
         sys.path.insert(0, __import__('os').path.dirname(__file__))
         import geom_prep_prog, geom_setup_vectors as V
+        GOLDEN.update(V.golden(a.ref))
         gs, gp = build(a.bin_log), geom_prep_prog.build_prep(sys.modules[__name__])
         bad, cats = 0, {}
         for i in range(a.check_prim):
@@ -1560,11 +1620,13 @@ def main():
         g = geom_prep_prog.build_prep(sys.modules[__name__])
     else:
         g = build(a.bin_log)
-    lat = {'FMA': a.fma_lat, 'FDIV': a.fdiv_lat, 'FSQRT': a.fsqrt_lat, 'FCVT': a.fcvt_lat, 'IMUL': a.imul_lat}
+    lat = {'FMA': a.fma_lat, 'FDIV': a.fdiv_lat, 'FSQRT': a.fsqrt_lat, 'RCP': RCP_LAT, 'FCVT': a.fcvt_lat,
+           'IMUL': a.imul_lat}
     lat = {c: v + OREG[0] for c, v in lat.items()}   # the schedule's unit latency includes the operand register
     if a.check:
         sys.path.insert(0, __import__('os').path.dirname(__file__))
-        from geom_setup_vectors import gen_vectors, run_ref, compare
+        from geom_setup_vectors import gen_vectors, run_ref, compare, golden
+        GOLDEN.update(golden(a.ref))
         bad = 0
         for i, inp in enumerate(gen_vectors(a.check, a.seed, a.ref)):
             r = run_ref(a.ref, inp)

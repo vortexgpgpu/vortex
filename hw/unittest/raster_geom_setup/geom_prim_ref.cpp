@@ -19,6 +19,7 @@
 // points.
 
 #define GFX_SETUP_DEVICE_CVT 1
+#define GFX_SETUP_GEOM_DIV 1
 #include "geom_prim_ref.h"
 #include <cstddef>
 #include <gfx_prim_setup.h>

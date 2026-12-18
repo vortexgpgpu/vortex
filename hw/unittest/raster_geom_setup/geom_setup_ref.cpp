@@ -15,11 +15,13 @@
 // triangle setup engine (VX_raster_geom_setup). The reference is the setup
 // source itself (gfx_setup::setup_triangle, coverage only, then setup_scissor),
 // built as the SimX model builds it: binary32, no contraction, conversions
-// saturating as the device's (GFX_SETUP_DEVICE_CVT). Shared by the Verilator
+// saturating as the device's (GFX_SETUP_DEVICE_CVT), divisions as the engine's
+// (setup_div_geom). Shared by the Verilator
 // testbench (main.cpp) and the generator's own transcription check
 // (hw/scripts/geom_setup_gen.py --check, through ctypes).
 
 #define GFX_SETUP_DEVICE_CVT 1
+#define GFX_SETUP_GEOM_DIV 1
 #include "geom_setup_ref.h"
 #include <gfx_setup.h>
 
@@ -68,11 +70,10 @@ extern "C" void geom_setup_ref(const uint32_t *in, uint32_t *out) {
   b.clamp = f(in[GS_IN_BIAS_CLAMP]);
   rast_prim_t prim{}; // all zero bits, as pipe_zero leaves a record
   setup_bbox_t bb{};
-  bool kept = setup_triangle(v[0], v[1], v[2], (int)in[GS_IN_WIDTH], (int)in[GS_IN_HEIGHT],
-                             SETUP_NEAR, SETUP_FAR, prim, bb, in[GS_IN_CULL],
-                             in[GS_IN_VP_EN] ? &vp : nullptr,
-                             in[GS_IN_FRONT_NEG] ? SETUP_FRONT_NEGATIVE : SETUP_FRONT_POSITIVE,
-                             true, &b, f(in[GS_IN_ZBIAS]));
+  bool kept = setup_triangle<setup_div_geom>(
+      v[0], v[1], v[2], (int)in[GS_IN_WIDTH], (int)in[GS_IN_HEIGHT], SETUP_NEAR, SETUP_FAR, prim, bb,
+      in[GS_IN_CULL], in[GS_IN_VP_EN] ? &vp : nullptr,
+      in[GS_IN_FRONT_NEG] ? SETUP_FRONT_NEGATIVE : SETUP_FRONT_POSITIVE, true, &b, f(in[GS_IN_ZBIAS]));
   if (kept) {
     kept = setup_scissor(prim, bb, in[GS_IN_SCISSOR_X], in[GS_IN_SCISSOR_Y]);
   }
@@ -97,6 +98,16 @@ extern "C" void geom_setup_ref(const uint32_t *in, uint32_t *out) {
   out[GS_OUT_ZF_C] = (uint32_t)SETUP_PRIM_ZFLOAT_PLANE(prim).z.data();
   out[GS_OUT_ZO_X] = (uint32_t)SETUP_PRIM_ZFLOAT_ORIGIN(prim).x.data();
   out[GS_OUT_ZO_Y] = (uint32_t)SETUP_PRIM_ZFLOAT_ORIGIN(prim).y.data();
+}
+
+// The engine's reciprocal and fused multiply-adds on bit patterns, for the
+// generator's numpy evaluation (geom_setup_vectors.golden).
+extern "C" uint32_t geom_setup_rcp(uint32_t a) { return u(setup_div_geom::rcp(f(a))); }
+extern "C" uint32_t geom_setup_fmadd(uint32_t a, uint32_t b, uint32_t c) {
+  return u(__builtin_fmaf(f(a), f(b), f(c)));
+}
+extern "C" uint32_t geom_setup_fnmsub(uint32_t a, uint32_t b, uint32_t c) {
+  return u(__builtin_fmaf(-f(a), f(b), f(c)));
 }
 
 // Which outputs differ (bit i set for output i), with float outputs compared as

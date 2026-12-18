@@ -9,7 +9,7 @@ SRC_DIR := $(VORTEX_HOME)/hw/unittest/$(PROJECT)
 CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR) -I$(ROOT_DIR)/sw
 CXXFLAGS += -Wno-class-memaccess -Wno-unused-function -ffp-contract=off
 
-SRCS := $(SRC_DIR)/main.cpp
+SRCS := $(SRC_DIR)/main.cpp $(SW_COMMON_DIR)/tfu.cpp
 
 VL_FLAGS += -DVX_CFG_EXT_RASTER_ENABLE
 PARAMS += -Wno-UNUSEDPARAM
