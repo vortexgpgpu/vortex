@@ -155,7 +155,7 @@ a request takes effect at the same distance from its instruction either way.
 | IW = 4, `FETCH_WIDTH=1` | — | 4 | 1 | 4, 4 | backend slices |
 
 The NVIDIA profiles from Maxwell on (`gtx1080`, `p100`, `v100`, `rtx2060`,
-`a100`, `a100_lite`, `h100`, `rtx5080` and the profiles that extend them) give
+`a100`, `h100`, `rtx5080` and the profiles that extend them) give
 the SFU one block per issue slice, as the part gives each processing block its
 own special-function units, so they build compute slices; each SFU block holds
 its share of the part's TFU lanes. `gtx480` and `keplertitan` keep one SFU

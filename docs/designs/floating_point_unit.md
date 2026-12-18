@@ -258,7 +258,7 @@ cycles: rtlsim x32, on the 12 `perf_gate` cases whose kernels execute
 
 The default stays 1. Profiles that model a part whose divide runs on its
 special-function units set the ratio from that unit's rate (for example
-`a100_lite` 16, `h100` 8).
+`h100` 8).
 
 ![Format sharing](../assets/img/fpu_format_sharing.svg)
 
