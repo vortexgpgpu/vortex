@@ -329,11 +329,8 @@ private:
   friend class SimObject<RegSlice<Type>>;
 };
 
-// A RegSlice whose input side is a combinational priority arbiter: each cycle
-// it registers the first non-empty input, its index appended to the tag's low
-// bits. Input 0 sees exactly a RegSlice (the same slots, the same cycle), so a
-// port that gains a second, lower-priority client keeps its timing while that
-// client is idle.
+// A priority merge appends the selected input to the low tag bits.
+// An unbuffered arbiter must retain the selected input through a stall.
 template <typename Type>
 class RegMerge : public SimObject<RegMerge<Type>> {
 public:
@@ -342,12 +339,13 @@ public:
   SimPortInArray<Type> In;
   SimPortOut<Type> Out;
 
-  RegMerge(const SimContext &ctx, const char *name, uint32_t num_inputs, uint32_t delay)
+  RegMerge(const SimContext &ctx, const char *name, uint32_t num_inputs, uint32_t delay, bool hold_grant = false)
       : SimObject<RegMerge<Type>>(ctx, name)
       , In(this, num_inputs)
       , Out(this)
       , delay_(delay)
       , sel_bits_(log2ceil(num_inputs))
+      , hold_grant_(hold_grant)
       , credits_(-1) {
     assert(delay >= 1 && "boundary stage requires a registered delay");
     assert(num_inputs >= 2 && "a merge has two inputs or more");
@@ -356,6 +354,7 @@ public:
 
 protected:
   void on_reset() {
+    held_ = Arbiter::kNone;
     SimPortInBase *endpoint = Out.endpoint();
     assert(endpoint->size() == 0 && "boundary refill with stale downstream packets");
     credits_ = static_cast<int32_t>(Out.capacity());
@@ -371,7 +370,7 @@ protected:
 
   void on_tick() {
     assert(credits_ >= 0 && "boundary credit underflow");
-    for (uint32_t i = 0; i < In.size(); ++i) {
+    for (uint32_t i = held_ == Arbiter::kNone ? 0 : held_; i < In.size(); ++i) {
       if (In.at(i).empty()) {
         continue;
       }
@@ -381,6 +380,9 @@ protected:
         Out.send(pkt, delay_);
         --credits_;
         In.at(i).pop();
+        held_ = Arbiter::kNone;
+      } else if (hold_grant_) {
+        held_ = i;
       }
       break;
     }
@@ -389,6 +391,8 @@ protected:
 private:
   uint32_t delay_;
   uint32_t sel_bits_;
+  bool hold_grant_;
+  uint32_t held_ = Arbiter::kNone;
   int32_t credits_;
 
   friend class SimObject<RegMerge<Type>>;

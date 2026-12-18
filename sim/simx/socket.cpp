@@ -316,11 +316,18 @@ public:
     for (uint32_t i = 1; i < VX_CFG_L1_MEM_PORTS; ++i) {
 #ifdef VX_CFG_EXT_DXA_ENABLE
       if (i < VX_CFG_DXA_GMEM_PORTS) {
-        // The port's registered stages take the DXA's port i below the
-        // dcache's, as the RTL's combinational 2:1 arbiter in front of them:
-        // the dcache's path keeps its slots and cycles.
+        // The NoC arbiter has its own two-entry output buffer ahead of
+        // the socket boundary. The direct path holds its grant on stall.
         snprintf(sname, 100, "%s-breq%d", name.c_str(), i);
-        auto breq = MemReqMerge::Create(sname, 2, 1);
+        auto breq = MemReqMerge::Create(sname, 2, 1, VX_CFG_NOC_GROUP_SIZE == 0);
+        if constexpr (VX_CFG_NOC_GROUP_SIZE != 0) {
+          snprintf(sname, 100, "%s-noc-req%d", name.c_str(), i);
+          auto slice = MemReqSlice::Create(sname, 1);
+          breq->Out.bind(&slice->In);
+          simobject_->mem_req_out.at(i) = &slice->Out;
+        } else {
+          simobject_->mem_req_out.at(i) = &breq->Out;
+        }
         snprintf(sname, 100, "%s-brsp%d", name.c_str(), i);
         dcaches_->mem_req_out.at(i)->bind(&breq->In.at(0));
 #ifdef SIMX_SOCKET_UNIT_MMU
@@ -332,7 +339,6 @@ public:
         dxa_core_->gmem_req_out.at(i)->bind(&breq->In.at(1));
         auto &dxa_rsp = *dxa_core_->gmem_rsp_in.at(i);
 #endif
-        simobject_->mem_req_out.at(i) = &breq->Out;
         SimPlatform::DomainScope uncore_scope(0u);
 #if VX_CFG_CACHE_QUEUE_MODEL
         if (dcaches_->bind_response_peer(i, dxa_rsp)) {

@@ -1155,6 +1155,22 @@ tests:
     -DVX_CFG_L2_LINK_LATENCY=20
   shape: {cores: 4, l2cache: true}
 
+# With DXA idle, the D-cache still crosses the shared NoC arbiter on port 1.
+- id: model_parity-dxa-idle-shared-port
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: sgemm
+  args: -n64
+  touches: [hw/rtl/VX_socket.sv, sim/simx/socket.cpp, sim/common/simobject_lib.h]
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8
+    -DVX_CFG_NUM_OPCS=2 -DVX_CFG_OPC_MERGE_BUF=0 -DVX_CFG_DISPATCH_QUEUE_SIZE=2
+    -DVX_CFG_NUM_ALU_LANES=4 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
+    -DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_DXA_GMEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1
+    -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_LINE_PER_CYCLE=1 -DVX_CFG_NOC_GROUP_SIZE=1
+    -DVX_CFG_NOC_UPLINK_PORTS=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+  shape: {l2cache: true}
+
 - id: model_parity-bwstream-dxa-group
   check: model_parity
   xlen: [64]
