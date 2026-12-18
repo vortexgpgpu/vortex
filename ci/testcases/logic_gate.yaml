@@ -315,7 +315,7 @@ builds:
   clock_mhz: 250
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
-# --- gpu (opt-in): the whole processor, every feature on and as two parts -------
+# --- gpu (opt-in): the whole processor, every feature on and as the rtx5080 ----
 #
 # The per-unit DUTs above miss what only the assembled GPU has: the
 # cluster/socket/L2 crossbars at full width, the kernel launch path into every
@@ -361,13 +361,14 @@ builds:
     -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
-# The profile entries build their part as the profile models it, at four cores:
+# The profile entry builds its part as the profile models it, at four cores:
 # the units the part has and no others (gpu_full* are the every-feature builds).
 # The TEX flags are the U55C TEX every Xilinx TEX entry sets (ci/testcase.py
-# lint_gate_tex); both parts have texture units.
+# lint_gate_tex). rtx5080 is the reference part: a scaled-down GPU with every
+# unit class Vortex builds (graphics, ray tracing, tensor).
 #
 # RTX 5080's SM: 48 warps x 32 threads, the graphics pipeline (geometry front
-# end, raster, output merger), ray tracing, MX/FP4 tensor formats, a 32-bank L2
+# end, raster, output merger), ray tracing, MX/FP4 tensor formats, a 64-bank L2
 # -- at XLEN 64 with D.
 - id: gpu_rtx5080
   group: gpu
@@ -377,21 +378,6 @@ builds:
   interfaces: VX_core VX_socket VX_cluster
   xlen: 64
   profile: rtx5080
-  configs: >-
-    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
-    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
-    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
-
-# H100's SM: 64 warps, WGMMA and the DXA, texture units but no graphics
-# pipeline and no ray tracing (the profile's compute machine).
-- id: gpu_h100
-  group: gpu
-  opt_in: true
-  dut: vortex
-  clock_mhz: 300
-  interfaces: VX_core VX_socket VX_cluster
-  xlen: 64
-  profile: h100
   configs: >-
     -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
     -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
