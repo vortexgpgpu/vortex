@@ -501,6 +501,139 @@ tests:
   app: lmem_access
   args: -n16 -s
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2
+# Store lanes that write different bytes of one bank word share its access
+# (VX_CFG_LMEM_WR_MERGE), and each LSU block's stores have a pass engine of
+# their own, the engines sharing a cycle on different banks
+# (VX_CFG_LMEM_WR_ROW): stores of every size whose lanes meet in one word,
+# then streams of 4-byte-spaced and word-spaced stores from every warp.
+- id: parity-lmem-wr-merge
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_wr_merge
+  args: -w4
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_LMEM_WR_MERGE=1
+- id: parity-lmem-wr-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_wr_merge
+  args: -w4
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_LMEM_WR_ROW=1
+- id: parity-lmem-wr-merge-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_wr_merge
+  args: -w8
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1
+- id: parity-smem-rate-sts4-merge-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: smem_rate
+  args: -k13 -w8 -i16
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1
+- id: parity-smem-rate-sts-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: smem_rate
+  args: -k11 -w8 -i16
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_ROW=1
+- id: parity-smem-rate-lds4-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: smem_rate
+  args: -k20 -w8 -i16
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1
+# A plain store from another LSU block between a warp's load-reserved and
+# store-conditional on a shared word breaks the reservation, through the first
+# engine and through a store engine.
+- id: parity-lmem-lrsc-store
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_lrsc_store
+  args: -w4
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_A_ENABLE
+- id: parity-lmem-lrsc-store-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_lrsc_store
+  args: -w4
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_LMEM_WR_ROW=1
+# Every plain request through its LSU block's own engine (VX_CFG_LMEM_RD_ROW):
+# loads and stores of one warp to the same words in program order with an
+# atomic between, stores whose lanes meet in one word, the reservation against
+# a foreign store, streams of loads and of stores, and a block storing beside
+# three loading, where neither kind may take more than half again the other's
+# time.
+- id: parity-lmem-rd-row-order
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_rw_order
+  args: -w8
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1 -DVX_CFG_LMEM_RD_ROW=1
+- id: parity-lmem-rd-row-order-noamo
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_rw_order
+  args: -w8
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1 -DVX_CFG_LMEM_RD_ROW=1
+- id: parity-lmem-rd-row-access
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_access
+  args: -n16 -s
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1 -DVX_CFG_LMEM_RD_ROW=1
+- id: parity-lmem-rd-row-merge
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_wr_merge
+  args: -w8
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1 -DVX_CFG_LMEM_RD_ROW=1
+- id: parity-lmem-rd-row-lrsc-store
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lmem_lrsc_store
+  args: -w4
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1 -DVX_CFG_LMEM_RD_ROW=1
+- id: parity-smem-rate-lds4-rd-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: smem_rate
+  args: -k14 -w8 -i16
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1 -DVX_CFG_LMEM_RD_ROW=1
+- id: parity-smem-rate-lds-rd-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: smem_rate
+  args: -k9 -w8 -i16
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1 -DVX_CFG_LMEM_RD_ROW=1
+- id: parity-smem-rate-sts4-rd-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: smem_rate
+  args: -k13 -w8 -i16
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1 -DVX_CFG_LMEM_RD_ROW=1
+- id: parity-smem-rate-mix-rd-row
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: smem_rate
+  args: -k22 -w8 -i16 -f150
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_WR_MERGE=1 -DVX_CFG_LMEM_WR_ROW=1 -DVX_CFG_LMEM_RD_ROW=1
 # Wide loads and stores: SimX and RTL serve a wide load's slots in the same
 # passes and phases, expand a wide store alike, and time both alike.
 - id: parity-ldst-wide
