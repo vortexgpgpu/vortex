@@ -129,6 +129,7 @@ protected:
   bool dma_slot_;     // a DMA request was seen the cycle before
   bool dma_rd_first_; // the shared port's round-robin choice
   std::vector<uint64_t> stores_;
+  std::vector<uint64_t> reads_;
   mutable PerfStats perf_stats_;
 
   uint64_t to_local_addr(uint64_t addr) const {
@@ -409,6 +410,17 @@ protected:
     return this->bank_word(addr) >> config_.B;
   }
 
+  bool dma_hit(uint32_t bank, uint64_t row) const {
+    for (uint32_t c = 0; c < config_.dma_clients; ++c) {
+      uint32_t part = bank * config_.word_size / VX_CFG_MEM_BLOCK_SIZE;
+      auto &in = simobject_->DmaInputs.at(c * DMA_PORTS + part);
+      if (!in.empty() && in.peek().is_write() && this->row_of(in.peek().addr) == row) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool tcu_conflict() const {
     for (auto &in : simobject_->DmaInputs) {
       if (in.empty() || in.peek().is_write()) {
@@ -472,6 +484,13 @@ protected:
       is_write |= (uint32_t(w) << c);
       if (w && !stores_.empty()) {
         can &= ~(1u << c);
+      }
+      if (VX_CFG_LMEM_DMA_RD_OVERLAP && !reads_.empty()) {
+        for (auto addr : reads_) {
+          if (!w || this->dma_hit(this->bank_of(addr), this->row_of(addr))) {
+            can &= ~(1u << c);
+          }
+        }
       }
     }
     if (VX_CFG_LMEM_TCU_RDPORT) {
@@ -550,6 +569,9 @@ protected:
         }
         if (VX_CFG_LMEM_TCU_RDPORT && req.is_write() && !req.is_amo()) {
           stores_.push_back(this->row_of(req.addrs.at(i)));
+        }
+        if (VX_CFG_LMEM_DMA_RD_OVERLAP && is_plain_read(req)) {
+          reads_.push_back(req.addrs.at(i));
         }
         auto data = this->access(req, i);
 #if VX_CFG_EXT_A_ENABLED
@@ -724,6 +746,7 @@ public:
     engine_.rsp_empty = 0;
     first_ = 0;
     stores_.clear();
+    reads_.clear();
     for (auto &e : rows_) {
       e = Engine();
       e.pending = BitVector<>(config_.num_lanes);
@@ -765,6 +788,28 @@ public:
 
   void tick_rows() {
     uint64_t now = SimPlatform::instance().cycles();
+    std::vector<bool> read_allow(config_.num_blocks, false);
+    if (VX_CFG_LMEM_DMA_RD_OVERLAP && !stall_cycles_ && this->dma_pending()) {
+      bool write_only = true;
+      for (auto &in : simobject_->DmaInputs) {
+        write_only &= in.empty() || in.peek().is_write();
+      }
+      for (uint32_t b = 0; write_only && b < config_.num_blocks; ++b) {
+        auto &e = rows_.at(b);
+        if (!e.s1_valid || !e.ready || !is_plain_read(e.s1.ctx[0].req)) {
+          continue;
+        }
+        auto &req = e.s1.ctx[0].req;
+        auto served = this->select_pass(e.s1, e.pending);
+        read_allow.at(b) = true;
+        for (uint32_t i = 0; i < config_.num_lanes; ++i) {
+          if (served.test(i) && this->dma_hit(this->bank_of(req.addrs.at(i)), this->row_of(req.addrs.at(i)))) {
+            read_allow.at(b) = false;
+            break;
+          }
+        }
+      }
+    }
     bool store_slot = !stall_cycles_ && this->tcu_store_slot();
     bool can_issue = !stall_cycles_ && !this->dma_pending();
     bool dma_blocked = !stall_cycles_ && !can_issue;
@@ -779,6 +824,7 @@ public:
     }
 
     stores_.clear();
+    reads_.clear();
     const uint32_t count = config_.num_blocks;
     const uint32_t start = first_;
     BitVector<> used(1u << config_.B);
@@ -799,7 +845,7 @@ public:
       bool s0_ready = e.s0.size() < S0_SIZE;
       if (e.s1_valid && !e.ready) {
         e.ready = true;
-      } else if (e.s1_valid && (can_issue || (store_slot && e.s1.ctx[0].req.is_write() && !e.s1.ctx[0].req.is_amo()))) {
+      } else if (e.s1_valid && (can_issue || read_allow.at(b) || (store_slot && e.s1.ctx[0].req.is_write() && !e.s1.ctx[0].req.is_amo()))) {
         const auto &req = e.s1.ctx[0].req;
         bool exclusive = req.is_amo() || (!VX_CFG_LMEM_RD_ROW && is_plain_read(req));
         bool credit = (req.is_write() && !req.is_amo()) || credits_used < RSP_QUEUE_SIZE;
@@ -898,6 +944,7 @@ public:
       }
       dma_slot_ = dma_valid;
       stores_.clear();
+      reads_.clear();
       bool has_read = false;
       for (uint32_t c = 0; can_pass && c < e.s1.n; ++c) {
         has_read |= is_plain_read(e.s1.ctx[c].req);

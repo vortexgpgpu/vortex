@@ -101,6 +101,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     localparam BLOCK_BITS      = `CLOG2(NUM_BLOCKS);
     localparam BLOCK_WIDTH     = `UP(BLOCK_BITS);
     localparam TCU_PORT = (`VX_CFG_LMEM_TCU_RDPORT != 0) && DMA_RD_ENABLE;
+    localparam DMA_OVERLAP = (`VX_CFG_LMEM_DMA_RD_OVERLAP != 0) && DMA_WR_ENABLE;
     localparam DMA_SHARED      = DMA_WR_ENABLE && DMA_RD_ENABLE;
     // the blocks' requests the engine takes a cycle
     localparam NUM_CTX         = ((MULTI_REQ != 0) && (NUM_BLOCKS > 1)) ? 2 : 1;
@@ -190,11 +191,13 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     localparam ROW = (`VX_CFG_LMEM_WR_ROW != 0);
     localparam RD_ROW = (`VX_CFG_LMEM_RD_ROW != 0);
     `STATIC_ASSERT(!RD_ROW || ROW, ("LMEM_RD_ROW requires LMEM_WR_ROW"))
+    `STATIC_ASSERT(!DMA_OVERLAP || RD_ROW, ("LMEM_DMA_RD_OVERLAP requires LMEM_RD_ROW"))
     `STATIC_ASSERT(!ROW || !MULTI_REQ, ("independent engines cannot pair blocks"))
     localparam ENGINES = ROW ? NUM_BLOCKS : 1;
     localparam ENG_WIDTH = `UP(`CLOG2(ENGINES));
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] a_bank_rdata;
     wire [ENGINES-1:0][NUM_BANKS-1:0] want_banks;
+    wire [ENGINES-1:0][NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] want_addr;
     wire [ENGINES-1:0] want_amo, want_read, grant, pass_allow;
     wire [ENGINES-1:0]  e_pass_amo;
 
@@ -451,6 +454,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .holds_write  (e_holds_write[e]),
             .pass_en      (grant[e]),
             .want_banks   (want_banks[e]),
+            .want_addr    (want_addr[e]),
             .want_read    (want_read[e]),
             .want_amo     (want_amo[e]),
             .pass_amo     (e_pass_amo[e]),
@@ -635,9 +639,9 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // response pipe-buffer has space.
 
     wire dma_rsp_buf_ready;
-    wire dma_write_busy = TCU_PORT && (| (a_bank_rw & a_bank_valid));
-    wire dma_wr_can = dma_slot_r && dma_wr_valid && !dma_write_busy;
-    wire dma_rd_can = dma_slot_r && dma_rd_req_valid && dma_rsp_buf_ready;
+    wire dma_hold_wr, dma_hold_rd;
+    wire dma_wr_can = dma_slot_r && dma_wr_valid && !dma_hold_wr;
+    wire dma_rd_can = dma_slot_r && dma_rd_req_valid && dma_rsp_buf_ready && !dma_hold_rd;
     wire dma_wr_grant;
     wire dma_rd_grant;
     wire dma_wr_fire = dma_wr_can && dma_wr_grant;
@@ -653,7 +657,26 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // Yield the write port after a collision to let a waiting read see the new row.
     wire tcu_conflict = (| tcu_store_hit) || (dma_wr_can && (| tcu_dma_hit));
     wire tcu_store_slot = TCU_PORT && dma_rd_valid && !dma_wr_valid && !amo_stall && !tcu_conflict;
-    assign pass_allow = {ENGINES{pass_en}} | ({ENGINES{tcu_store_slot}} & ~(want_amo | want_read));
+    // A granted pass arrives at the SRAM one cycle later. A newly presented
+    // DMA beat must yield to a read already granted on its row.
+    wire [NUM_BANKS-1:0] active_read = a_bank_valid & ~a_bank_rw;
+    wire [NUM_BANKS-1:0] read_hit;
+    wire [ENGINES-1:0] read_allow;
+    for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_dma_hit
+        assign read_hit[b] = active_read[b] && (a_bank_addr[b] == dma_wr_addr_bank[b]);
+    end
+    assign dma_hold_wr = (TCU_PORT && (| (a_bank_rw & a_bank_valid))) || (DMA_OVERLAP && (| read_hit));
+    assign dma_hold_rd = DMA_OVERLAP && (| active_read);
+    for (genvar e = 0; e < ENGINES; ++e) begin : g_dma_load
+        wire [NUM_BANKS-1:0] hit;
+        for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_bank
+            assign hit[b] = want_banks[e][b] && (want_addr[e][b] == dma_wr_addr_bank[b]);
+        end
+        assign read_allow[e] = DMA_OVERLAP && dma_wr_valid && !dma_rd_valid
+                            && !amo_stall && want_read[e] && !(| hit);
+    end
+    assign pass_allow = {ENGINES{pass_en}} | read_allow
+                      | ({ENGINES{tcu_store_slot}} & ~(want_amo | want_read));
     if (TCU_PORT) begin : g_tcu_port
         reg rd_wait;
         always @(posedge clk) begin
@@ -689,7 +712,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_wr_if.req_data.rw)
         `UNUSED_VAR (dma_wr_if.rsp_ready)
         `RUNTIME_ASSERT(~dma_wr_if.req_valid || dma_wr_if.req_data.rw, ("%t: *** %s DMA row-write port given a read", $time, INSTANCE_ID))
-        assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant && !dma_write_busy;
+        assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant && !dma_hold_wr;
         assign dma_wr_if.rsp_valid = 1'b0;
         assign dma_wr_if.rsp_data  = '0;
     end else begin : g_no_dma_wr
@@ -718,7 +741,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             `UNUSED_VAR (dma_rd_if.req_data.data)
         end
         assign dma_rd_tag          = dma_rd_if.req_data.tag;
-        assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant;
+        assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant && !dma_hold_rd;
 
         // the tag follows the SRAM read to its output register
         VX_pipe_buffer #(
@@ -908,12 +931,13 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_data_store
         wire dma_acc = dma_wr_fire || dma_rd_fire;
-        `RUNTIME_ASSERT(~(dma_acc && a_bank_valid[i] && !(TCU_PORT && dma_rd_fire && a_bank_rw[i])), ("%t: *** %s bank %0d: DMA access meets a pass", $time, INSTANCE_ID, i))
+        `RUNTIME_ASSERT(~(dma_acc && a_bank_valid[i] && !(TCU_PORT && dma_rd_fire && a_bank_rw[i])
+                           && !(DMA_OVERLAP && dma_wr_fire && !a_bank_rw[i] && !read_hit[i])), ("%t: *** %s bank %0d: DMA access meets a pass", $time, INSTANCE_ID, i))
         VX_lmem_bank #(
             .SIZE          (WORDS_PER_BANK),
             .WORD_SIZE     (WORD_SIZE),
             .DMA_ENABLE    (DMA_WR_ENABLE || DMA_RD_ENABLE),
-            .DUAL_PORT     (TCU_PORT),
+            .DUAL_PORT     (TCU_PORT || DMA_OVERLAP),
             .AMO_ENABLE    (AMO_ENABLE),
             .PAYLOAD_WIDTH (PAYLOAD_WIDTH),
             .ATTR_WIDTH    (ATTR_WIDTH)

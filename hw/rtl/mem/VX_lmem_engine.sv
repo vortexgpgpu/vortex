@@ -105,6 +105,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     // the banks are free for a pass this cycle
     input wire                                       pass_en,
     output wire [NUM_BANKS-1:0]                      want_banks,
+    output wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] want_addr,
     output wire                                      want_amo,
     output wire                                      want_read,
     // an atomic pass went out
@@ -530,6 +531,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
 
         assign want_banks[b] = pass_ready && (| sel);
         wire [BANK_ADDR_WIDTH-1:0] sel_addr;
+        assign want_addr[b] = sel_addr;
         wire [PAYLOAD_WIDTH-1:0]   sel_payload;
 
         if (MULTI) begin : g_rw
