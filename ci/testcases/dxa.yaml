@@ -576,6 +576,23 @@ tests:
   shape:
     threads: 8
     warps: 16
+# The same drift through vortex::tensor::wg_groups (commit_group and
+# wait_group<N>): the consumers keep one stage in flight, the producer waits on
+# the groups' ring before each refill.
+- id: sgemm_tcu_wg_async-groups
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  args: -m64 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DLATE=400 -DB_KMAJOR=1 -DASYNC=3 -DWAITN=1
+  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor.h]
+  shape:
+    threads: 8
+    warps: 16
 # Three stages of one WGMMA, two warpgroups: two consumers share each block,
 # and up to three commits per warp are in flight.
 - id: sgemm_tcu_wg_async-wgs2
