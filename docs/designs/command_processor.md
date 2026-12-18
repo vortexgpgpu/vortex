@@ -452,7 +452,7 @@ the CP and consumed identically by every backend:
   the CP regfile on every backend.
 
 The duplicated capability blocks have been removed from both AFU shells —
-neither `VX_afu_wrap.sv` nor `vortex_afu.sv` mentions caps any more, so the
+neither `Vortex_gpu.sv` nor `vortex_afu.sv` mentions caps any more, so the
 CP regfile is the only producer on every target.
 
 **`GPU_DEV_CAPS`** (`0x018`/`0x01C`) — producers and decoder agree exactly:
@@ -603,7 +603,7 @@ plain `VX_pipe_register`s on `start` (a pulse), `dcr_rsp` (valid-only), and
 
 Because that is the whole interface, everything the CP configures — KMU
 launch geometry, TEX/RASTER/OM/RTU state, cache maintenance, the display
-engine — is just DCR traffic. With `VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap`
+engine — is just DCR traffic. With `VX_CFG_DISPLAY_ENABLE`, `Vortex_gpu`
 routes DCRs `0x300–0x319` to the display engine beside the CP instead of to
 Vortex, and ORs its read responses into `dcr_rsp`
 ([kria_port.md §2.2](kria_port.md#22-dcr-routing)). The CP knows nothing about what any DCR means; the meanings live
@@ -807,7 +807,7 @@ host-side instead. They become usable once queues get independent rings.
 
 ### 9.1 FPGA backends
 
-- **XRT and AVED** ([`hw/rtl/afu/common/VX_afu_wrap.sv`](../../hw/rtl/afu/common/VX_afu_wrap.sv),
+- **XRT and AVED** ([`hw/rtl/afu/common/Vortex_gpu.sv`](../../hw/rtl/afu/common/Vortex_gpu.sv),
   wrapped by `afu/xrt/vortex_afu.v` and `afu/aved/vortex_afu.v`) —
   AXI-Lite is split on bit 12: `0x000–0x0FFF` → a minimal `VX_afu_ctrl`
   ap_ctrl stub + SCOPE; `0x1000–0x1FFF` → the CP regfile. The legacy

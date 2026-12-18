@@ -75,7 +75,7 @@ The board fixes two design decisions:
 
 | Knob | Where | Meaning |
 |---|---|---|
-| `VX_CFG_DISPLAY_ENABLE` | `VX_config.toml` `[platform]`, default off | Instantiate the display engine in `VX_afu_wrap`; the CP reports it in `CP_DEV_CAPS[30]` |
+| `VX_CFG_DISPLAY_ENABLE` | `VX_config.toml` `[platform]`, default off | Instantiate the display engine in `Vortex_gpu`; the CP reports it in `CP_DEV_CAPS[30]` |
 | `kv260` card | [`hw/syn/xilinx/platforms/kv260.toml`](../../hw/syn/xilinx/platforms/kv260.toml), flow `kria` | Two memory banks, 32-bit device addresses, no interleave, no memory offset, display on, 200 MHz |
 
 `gen_platform.py --flow=kria --card=kv260 --emit=mk` turns the card into the
@@ -100,7 +100,7 @@ their platforms have no video output.
 
 [`hw/rtl/afu/kria/vortex_afu.v`](../../hw/rtl/afu/kria/vortex_afu.v) is a thin
 top, like the XRT and AVED ones, around the shared
-[`VX_afu_wrap`](../../hw/rtl/afu/common/VX_afu_wrap.sv):
+[`Vortex_gpu`](../../hw/rtl/afu/common/Vortex_gpu.sv):
 
 | Port | Width | Connects to |
 |---|---|---|
@@ -136,7 +136,7 @@ The runtime polls `Q_SEQNUM` and does not depend on the interrupt; the driver
 exposes it as `VXK_IOC_WAIT_IRQ`.
 
 **Addressing.** The card selects two banks without interleaving, so
-`m_axi_mem_i` carries the device addresses of half *i* unchanged (`VX_afu_wrap`
+`m_axi_mem_i` carries the device addresses of half *i* unchanged (`Vortex_gpu`
 emits a port's addresses as-is when `PLATFORM_MEMORY_INTERLEAVE` is 0) and
 `PLATFORM_MEMORY_OFFSET` is 0. Every master therefore emits device addresses,
 and one IOVA map serves all of them (§4).
@@ -144,7 +144,7 @@ and one IOVA map serves all of them (§4).
 ### 2.2 DCR routing
 
 The CP's DCR bus is the display engine's register interface. With
-`VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap` decodes the request address:
+`VX_CFG_DISPLAY_ENABLE`, `Vortex_gpu` decodes the request address:
 
 - `[VX_DCR_DISP_STATE_BEGIN, VX_DCR_DISP_STATUS_END)` = `0x300–0x319` goes to
   the display engine, and `dcr_req_valid` to Vortex is held low;
@@ -160,7 +160,7 @@ screen.
 
 A kernel driver owns a display without going through a command queue, so the
 same registers are also memory-mapped: AXI-Lite `0x2000 + 4·(DCR − 0x300)`
-reaches every display register. `VX_afu_wrap` splits AXI-Lite by bit 13 ahead of
+reaches every display register. `Vortex_gpu` splits AXI-Lite by bit 13 ahead of
 the existing bit-12 split (AFU control at `0x0000`, CP at `0x1000`), and
 [`VX_display_axil`](../../hw/rtl/display/VX_display_axil.sv) turns one
 transaction at a time into a register access; a write completes once the

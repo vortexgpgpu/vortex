@@ -42,15 +42,15 @@ refused. The CP regfile is in [command_processor.md](command_processor.md).
 
 The port count N is a literal in each kernel top. Every flow derives it from
 its own flags with [`afu_mem_ports.sh`](../../hw/scripts/afu_mem_ports.sh);
-`VX_afu_wrap` asserts it matches, `package_kernel.tcl` checks the packaged
+`Vortex_gpu` asserts it matches, `package_kernel.tcl` checks the packaged
 master count, and the XRT Makefile generates the `--connectivity.sp` lines
 from it.
 
 The Kria KV260 top, [`afu/kria/vortex_afu.v`](../../hw/rtl/afu/kria/vortex_afu.v),
-is a third thin top over the same `VX_afu_wrap`, for the Zynq UltraScale+ SoC:
+is a third thin top over the same `Vortex_gpu`, for the Zynq UltraScale+ SoC:
 its masters are PS slave ports (the memory banks on HP0/HP1, the CP host master
 on the coherent HPC0), it exports the display engine's scanout master
-(`m_axi_disp`) and video port, which `VX_afu_wrap` has only with
+(`m_axi_disp`) and video port, which `Vortex_gpu` has only with
 `VX_CFG_DISPLAY_ENABLE`, drives constant AXI cache and protection attributes,
 and holds the interrupt pulse for the GIC. The XRT and AVED tops reject
 `VX_CFG_DISPLAY_ENABLE`. See [kria_port.md §2](kria_port.md#2-the-kria-afu).
@@ -174,7 +174,7 @@ one port's share is served by that port's channels alone.
 adapter can sit in different super logic regions (SLRs); a combinational
 path or a combinational ready across the boundary limits Fmax.
 
-**Mechanism.** In [`VX_afu_wrap.sv`](../../hw/rtl/afu/common/VX_afu_wrap.sv)
+**Mechanism.** In [`Vortex_gpu.sv`](../../hw/rtl/afu/common/Vortex_gpu.sv)
 each GPU memory port's data adapter is fully registered in both directions
 (`REQ_OUT_BUF`/`RSP_OUT_BUF` = 3: a 2-entry skid buffer plus an output
 register), the bank adapter adds 2-entry buffers when there is more than one

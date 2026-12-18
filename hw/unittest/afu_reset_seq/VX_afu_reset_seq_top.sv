@@ -14,7 +14,7 @@
 `include "vortex_afu.vh"
 
 // Harness for the AFU soft-reset path: the real VX_afu_reset_seq and the real
-// VX_afu_axi_drain, plus the same reset-delay shift register VX_afu_wrap uses,
+// VX_afu_axi_drain, plus the same reset-delay shift register Vortex_gpu uses,
 // so the RELEASE handshake is exercised exactly as it is in the AFU.
 //
 // TIMEOUT_CYCLES is small here so the refusal path is reachable in a test.
@@ -38,7 +38,7 @@ module VX_afu_reset_seq_top #(
 
     // A real request gate driven by the sequencer's stop_req, with the
     // testbench playing the AFU-internal master (gate_in_*) and the shell
-    // (gate_out_*). This is how VX_afu_wrap wires every AW/AR channel.
+    // (gate_out_*). This is how Vortex_gpu wires every AW/AR channel.
     input  wire gate_in_valid,
     input  wire gate_out_ready,
     output wire gate_in_ready,
@@ -106,7 +106,7 @@ module VX_afu_reset_seq_top #(
         `UNUSED_PIN (dbg_r_count)
     );
 
-    // Mirrors VX_afu_wrap: the platform reset reloads the shift register
+    // Mirrors Vortex_gpu: the platform reset reloads the shift register
     // directly, a soft reset only through the sequencer.
     reg [RESET_DELAY-1:0] vx_reset_shift_r;
     always @(posedge clk) begin

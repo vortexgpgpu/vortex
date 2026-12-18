@@ -123,7 +123,7 @@
   <text x="704" y="104" class="gt" fill="#3a7d44">Programmable logic — the Kria app (hw/syn/xilinx/kria block design)</text>
 
   <rect x="710" y="122" width="846" height="566" rx="6" class="gpu"/>
-  <text x="722" y="144" class="th">vortex_afu (hw/rtl/afu/kria) → VX_afu_wrap (shared with the XRT and AVED tops)</text>
+  <text x="722" y="144" class="th">vortex_afu (hw/rtl/afu/kria) → Vortex_gpu (shared with the XRT and AVED tops)</text>
 
   <rect x="730" y="164" width="250" height="150" rx="5" class="unit"/>
   <text x="742" y="186" class="th">AXI-Lite demux (bits 13, 12)</text>

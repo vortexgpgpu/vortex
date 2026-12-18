@@ -57,14 +57,14 @@ module vortex_afu_shim #(
     `AXI_MEM_BUSES (C_M_AXI_MEM_NUM_BANKS)
     `MP_REPEAT (`AFU_MEM_PORTS, AXI_MEM_TO_BUS, MP_SEMI);
 
-    VX_afu_wrap #(
+    Vortex_gpu #(
 		.C_S_AXI_CTRL_ADDR_WIDTH (C_S_AXI_CTRL_ADDR_WIDTH),
 		.C_S_AXI_CTRL_DATA_WIDTH (C_S_AXI_CTRL_DATA_WIDTH),
 		.C_M_AXI_MEM_ID_WIDTH    (C_M_AXI_MEM_ID_WIDTH),
 		.C_M_AXI_MEM_DATA_WIDTH  (C_M_AXI_MEM_DATA_WIDTH),
 		.C_M_AXI_MEM_ADDR_WIDTH  (C_M_AXI_MEM_ADDR_WIDTH),
 		.C_M_AXI_MEM_NUM_BANKS   (C_M_AXI_MEM_NUM_BANKS)
-	) afu_wrap (
+	) gpu (
 		.clk             	(ap_clk),
 		.reset           	(~ap_rst_n),
 

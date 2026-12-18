@@ -329,7 +329,7 @@ incdirs:
 # the constant-parameter failure that ruled flattening out for Verilator is an
 # elaboration behaviour, not a synthesis one.
 
-# The shared AFU shell (VX_afu_wrap and its control, demux, drain and reset
+# The shared AFU shell (Vortex_gpu and its control, demux, drain and reset
 # modules) is a second kernel top. It arrives here only because its directory is
 # on the include path for the shared port macros in vortex_afu.vh, and leaving it
 # in gives Vivado two candidate tops, which makes it elaborate modules standalone

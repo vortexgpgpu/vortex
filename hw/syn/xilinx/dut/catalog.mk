@@ -198,7 +198,7 @@ tex_CFG := -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_
 tex_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/tex -I$(UNITTEST_DIR)/tex_core
 tex_PKG  = $(RTL_DIR)/tex/VX_tex_pkg.sv
 
-top_PRJ := VX_afu_wrap
+top_PRJ := Vortex_gpu
 top_IP  := 1
 top_EXT := 1
 top_AFU := 1

@@ -446,7 +446,7 @@ The compute shell maps the AFU's device-memory port at `0x40_0000_0000` in
 both build flavours (the BRAM model in simulation, HBM in hardware). Vortex's
 allocator is based at `VX_MEM_USER_BASE_ADDR` and a 32-bit core cannot emit
 the aperture base, so `PLATFORM_MEMORY_OFFSET` rebases every device access
-once, at the bank port in `VX_afu_wrap.sv`, for the cores and the CP alike.
+once, at the bank port in `Vortex_gpu.sv`, for the cores and the CP alike.
 The CP's device addresses come from the same allocator and pass through to
 the arbiter unmodified. The define is a sized Verilog literal; a decimal
 constant of that size is silently truncated to 0 by the Vivado front-end.

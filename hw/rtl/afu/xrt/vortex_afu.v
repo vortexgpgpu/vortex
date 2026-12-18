@@ -15,7 +15,7 @@
 
 module vortex_afu #(
 	// 16 bits: the AFU routes s_axi_ctrl by address bit 12 (legacy block
-	// vs. Command Processor AXI-Lite window) — must match VX_afu_wrap.
+	// vs. Command Processor AXI-Lite window) — must match Vortex_gpu.
 	parameter C_S_AXI_CTRL_ADDR_WIDTH = 16,
 	parameter C_S_AXI_CTRL_DATA_WIDTH = 32,
 	parameter C_M_AXI_MEM_ID_WIDTH 	  = `PLATFORM_MEMORY_ID_WIDTH,
@@ -72,14 +72,14 @@ module vortex_afu #(
 	`AXI_MEM_BUSES (C_M_AXI_MEM_NUM_BANKS)
 	`MP_REPEAT (`AFU_MEM_PORTS, AXI_MEM_TO_BUS, MP_SEMI);
 
-	VX_afu_wrap #(
+	Vortex_gpu #(
 		.C_S_AXI_CTRL_ADDR_WIDTH (C_S_AXI_CTRL_ADDR_WIDTH),
 		.C_S_AXI_CTRL_DATA_WIDTH (C_S_AXI_CTRL_DATA_WIDTH),
 		.C_M_AXI_MEM_ID_WIDTH    (C_M_AXI_MEM_ID_WIDTH),
 		.C_M_AXI_MEM_ADDR_WIDTH  (C_M_AXI_MEM_ADDR_WIDTH),
 		.C_M_AXI_MEM_DATA_WIDTH  (C_M_AXI_MEM_DATA_WIDTH),
 		.C_M_AXI_MEM_NUM_BANKS   (C_M_AXI_MEM_NUM_BANKS)
-	) afu_wrap (
+	) gpu (
 		.clk             	(ap_clk),
 		.reset           	(reset_r),
 		`AXI_MEM_BUS_ARGS,

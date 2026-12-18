@@ -30,7 +30,7 @@
   <text x="24" y="34" class="tb" font-size="20">AFU shell — one host command and its memory traffic</text>
 
   <rect x="24" y="56" width="1252" height="560" class="grp"/>
-  <text x="36" y="78" class="tt">VX_afu_wrap (XRT, AVED); the OPAE shell differs where noted</text>
+  <text x="36" y="78" class="tt">Vortex_gpu (XRT, AVED); the OPAE shell differs where noted</text>
 
   <rect x="40" y="96" width="300" height="150" rx="6" class="unit"/>
   <text x="52" y="122" class="num">①</text><text x="78" y="121" class="tb">control demux</text>

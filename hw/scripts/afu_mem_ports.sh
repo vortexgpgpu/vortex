@@ -20,7 +20,7 @@
 # The count follows the GPU's memory ports, which only the elaborated RTL
 # package knows; a platform top must nevertheless spell its ports out
 # literally. Elaborating a one-line probe against the same flags as the build
-# hands the build the exact value VX_afu_wrap checks it against.
+# hands the build the exact value Vortex_gpu checks it against.
 #
 # With -c, the result is cached under <cache-dir>, keyed on the flags and on
 # the contents of every package and configuration header they name, so a

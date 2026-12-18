@@ -13,7 +13,7 @@
 
 `include "vortex_afu.vh"
 
-// Harness for VX_afu_axil_demux, wired exactly as VX_afu_wrap wires it:
+// Harness for VX_afu_axil_demux, wired exactly as Vortex_gpu wires it:
 //   port 0 = the real VX_afu_ctrl
 //   port 1 = a model of VX_cp_axil_regfile's write channel, whose ready
 //            equations are copied verbatim from that file — the CP accepts a
