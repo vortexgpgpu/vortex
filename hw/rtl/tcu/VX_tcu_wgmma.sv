@@ -60,8 +60,8 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `UNUSED_SPARAM (INSTANCE_ID)
 
     // -----------------------------------------------------------------------
-    // CTA lock. is_first_uop / is_last_uop come from op_args.tcu,
-    // set by VX_tcu_uops alongside fu_lock/fu_unlock.
+    // CTA lock. is_first_uop / is_last_uop come from op_args.tcu, set by
+    // VX_tcu_uops. A WGMMA holds only the slice's TCU, never the FU lock.
     // -----------------------------------------------------------------------
     wire [BLOCK_SIZE-1:0]                  is_wgmma_b_w;
     wire [BLOCK_SIZE-1:0][NCTA_WIDTH-1:0]  new_cta_b_w;
