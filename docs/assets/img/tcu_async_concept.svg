@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 734" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="#fbecea"/>
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#d98c84" stroke-width="2.5"/>
+    </pattern>
+    <pattern id="hatchg" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="#f1f3f5"/>
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#b5bec7" stroke-width="2.5"/>
+    </pattern>
+  </defs>
+
+  <style>
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .cm      { fill:#f3e6f0; stroke:#8e4a7e; stroke-width:1.5; }
+    .blk     { fill:url(#hatch); stroke:#c0392b; stroke-width:1.2; }
+    .wait    { fill:url(#hatchg); stroke:#8899aa; stroke-width:1.2; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .th      { fill:#1b2733; font-size:13.5px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .c       { fill:#1b2733; font-size:12px; text-anchor:middle; }
+    .ax      { fill:#7a8691; font-size:11px; text-anchor:middle; }
+    .bl      { fill:#a93226; font-size:12px; font-weight:bold; }
+    .rule    { stroke:#d5dce3; stroke-width:1; }
+    .ms      { stroke:#1c6ca8; stroke-width:1.6; stroke-dasharray:5 3; fill:none; }
+    .mk      { fill:#1c6ca8; }
+    .mkt     { fill:#ffffff; font-size:13px; font-weight:bold; text-anchor:middle; }
+  </style>
+
+  <rect x="0" y="0" width="1560" height="734" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Asynchronous WGMMA — what one issue slice does while a WGMMA's micro-ops wait on the tensor core</text>
+  <text x="24" y="54" class="tt">Illustrative schedule of issue slice 0, which holds warps w0 (DXA producer), w4 and w8 (consumers). w4 issues a WGMMA of 8 micro-ops u0–u7.</text>
+
+  <!-- ===================== the schedule ===================== -->
+  <g transform="translate(0,-306)">
+  <rect x="24" y="374" width="1512" height="388" class="grp"/>
+  <text x="40" y="400" class="tb">The WGMMA holds only the slice's TCU lock: the other warps keep issuing to every other unit</text>
+
+  <!-- milestone lines of w4's WGMMA, behind the rows -->
+  <path d="M 846 432 L 846 600" class="ms"/>
+  <path d="M 1204 432 L 1204 600" class="ms"/>
+  <path d="M 1300 432 L 1300 600" class="ms"/>
+  <text x="40" y="422" class="ts">issue cycle</text>
+  <text x="292" y="422" class="ax">0</text><text x="340" y="422" class="ax">1</text><text x="388" y="422" class="ax">2</text><text x="436" y="422" class="ax">3</text>
+  <text x="484" y="422" class="ax">4</text><text x="532" y="422" class="ax">5</text><text x="580" y="422" class="ax">6</text><text x="628" y="422" class="ax">7</text>
+  <text x="676" y="422" class="ax">8</text><text x="724" y="422" class="ax">9</text><text x="772" y="422" class="ax">10</text><text x="820" y="422" class="ax">11</text>
+  <text x="868" y="422" class="ax">12</text><text x="916" y="422" class="ax">13</text><text x="964" y="422" class="ax">14</text><text x="1012" y="422" class="ax">15</text>
+  <text x="1060" y="422" class="ax">16</text><text x="1108" y="422" class="ax">17</text><text x="1156" y="422" class="ax">18</text><text x="1204" y="422" class="ax">19</text>
+  <text x="1252" y="422" class="ax">20</text><text x="1300" y="422" class="ax">21</text><text x="1348" y="422" class="ax">22</text><text x="1396" y="422" class="ax">23</text>
+
+  <!-- w0 -->
+  <text x="40" y="449" class="t">w0 · producer</text>
+  <rect x="464" y="430" width="44" height="28" rx="3" class="sw"/><text x="486" y="449" class="c">wait</text>
+  <rect x="560" y="430" width="44" height="28" rx="3" class="sw"/><text x="582" y="449" class="c">arv</text>
+  <rect x="608" y="430" width="44" height="28" rx="3" class="sw"/><text x="630" y="449" class="c">dxa</text>
+  <rect x="944" y="430" width="44" height="28" rx="3" class="sw"/><text x="966" y="449" class="c">dxa</text>
+
+  <!-- w4 -->
+  <text x="40" y="487" class="t">w4 · consumer</text>
+  <rect x="272" y="468" width="44" height="28" rx="3" class="unit"/><text x="294" y="487" class="c">u0</text>
+  <rect x="320" y="468" width="44" height="28" rx="3" class="unit"/><text x="342" y="487" class="c">u1</text>
+  <rect x="368" y="468" width="44" height="28" rx="3" class="unit"/><text x="390" y="487" class="c">u2</text>
+  <rect x="416" y="468" width="44" height="28" rx="3" class="unit"/><text x="438" y="487" class="c">u3</text>
+  <rect x="464" y="468" width="188" height="28" class="wait"/>
+  <text x="558" y="487" class="c">TCU queue full</text>
+  <rect x="656" y="468" width="44" height="28" rx="3" class="unit"/><text x="678" y="487" class="c">u4</text>
+  <rect x="704" y="468" width="44" height="28" rx="3" class="unit"/><text x="726" y="487" class="c">u5</text>
+  <rect x="752" y="468" width="44" height="28" rx="3" class="unit"/><text x="774" y="487" class="c">u6</text>
+  <rect x="800" y="468" width="44" height="28" rx="3" class="unit"/><text x="822" y="487" class="c">u7</text>
+  <rect x="848" y="468" width="44" height="28" rx="3" class="cm"/><text x="870" y="487" class="c">C</text>
+
+  <!-- w8 -->
+  <text x="40" y="525" class="t">w8 · consumer</text>
+  <rect x="512" y="506" width="44" height="28" rx="3" class="sw"/><text x="534" y="525" class="c">st</text>
+  <rect x="560" y="506" width="332" height="28" class="blk"/>
+  <text x="726" y="525" class="bl" text-anchor="middle">WGMMA waits: TCU lock</text>
+  <rect x="896" y="506" width="44" height="28" rx="3" class="unit"/><text x="918" y="525" class="c">u0</text>
+
+  <line x1="40" y1="544" x2="1520" y2="544" class="rule"/>
+
+  <!-- TCU block 0 (b) -->
+  <text x="40" y="569" class="t">TCU block 0 · array</text>
+  <rect x="416" y="550" width="236" height="28" class="mem"/><text x="534" y="569" class="c">refill A stripe, B row</text>
+  <rect x="656" y="550" width="44" height="28" rx="3" class="unit"/><text x="678" y="569" class="c">u0</text>
+  <rect x="704" y="550" width="44" height="28" rx="3" class="unit"/><text x="726" y="569" class="c">u1</text>
+  <rect x="752" y="550" width="44" height="28" rx="3" class="unit"/><text x="774" y="569" class="c">u2</text>
+  <rect x="800" y="550" width="44" height="28" rx="3" class="unit"/><text x="822" y="569" class="c">u3</text>
+  <rect x="848" y="550" width="44" height="28" rx="3" class="unit"/><text x="870" y="569" class="c">u4</text>
+  <rect x="896" y="550" width="44" height="28" rx="3" class="unit"/><text x="918" y="569" class="c">u5</text>
+  <rect x="944" y="550" width="44" height="28" rx="3" class="unit"/><text x="966" y="569" class="c">u6</text>
+  <rect x="992" y="550" width="44" height="28" rx="3" class="unit"/><text x="1014" y="569" class="c">u7</text>
+  <rect x="1040" y="550" width="44" height="28" rx="3" class="cm"/><text x="1062" y="569" class="c">C</text>
+  <rect x="1088" y="550" width="332" height="28" class="mem"/><text x="1254" y="569" class="c">w8: refill for its own A stripe</text>
+
+  <!-- milestones of w4's WGMMA -->
+  <circle cx="846" cy="612" r="11" class="mk"/><text x="846" y="617" class="mkt">A</text>
+  <circle cx="1204" cy="612" r="11" class="mk"/><text x="1204" y="617" class="mkt">B</text>
+  <circle cx="1300" cy="612" r="11" class="mk"/><text x="1300" y="617" class="mkt">C</text>
+
+  <circle cx="52" cy="650" r="11" class="mk"/><text x="52" y="655" class="mkt">A</text>
+  <text x="72" y="655" class="t"><tspan font-weight="bold">issued</tspan>, end of cycle 11: u7 has issued. w4 goes on (its WG_COMMIT at cycle 12), and the TCU lock opens: w8's WGMMA issues at cycle 13.</text>
+  <circle cx="52" cy="682" r="11" class="mk"/><text x="52" y="687" class="mkt">B</text>
+  <text x="72" y="687" class="t"><tspan font-weight="bold">operands read</tspan>, cycle 19: the array took w4's WG_COMMIT at cycle 16, behind u7; its arrival reaches the barrier 3 cycles later.</text>
+  <circle cx="52" cy="714" r="11" class="mk"/><text x="52" y="719" class="mkt">C</text>
+  <text x="72" y="719" class="t"><tspan font-weight="bold">result written</tspan>, cycle 21: u7 entered the array at cycle 15; its accumulator is written FEDP latency + 1 = 6 cycles later (TFR on ASIC).</text>
+  <text x="40" y="748" class="tt">C = WG_COMMIT · wait, arv = barrier wait and arrive · dxa = DXA copy issue · st = store (the previous tile's epilogue)</text>
+
+  <!-- ===================== milestone table ===================== -->
+  <text x="24" y="800" class="tb">The three milestones of a WGMMA and the mechanism that signals each</text>
+  <text x="40" y="830" class="th">milestone</text>
+  <text x="230" y="830" class="th">what then holds</text>
+  <text x="700" y="830" class="th">signal</text>
+  <text x="1100" y="830" class="th">who waits for it</text>
+  <line x1="24" y1="840" x2="1536" y2="840" class="rule"/>
+
+  <circle cx="52" cy="862" r="10" class="mk"/><text x="52" y="867" class="mkt">A</text>
+  <text x="72" y="867" class="t">issued</text>
+  <text x="230" y="867" class="t">every micro-op has left the slice's scoreboard</text>
+  <text x="700" y="867" class="t">the warp's next instruction issues; TCU lock opens</text>
+  <text x="1100" y="867" class="t">nothing: it is how the warp continues</text>
+  <line x1="24" y1="882" x2="1536" y2="882" class="rule"/>
+
+  <circle cx="52" cy="904" r="10" class="mk"/><text x="52" y="909" class="mkt">B</text>
+  <text x="72" y="909" class="t">operands read</text>
+  <text x="230" y="909" class="t">the A and B tiles in shared memory may be overwritten</text>
+  <text x="700" y="909" class="t">WG_COMMIT arrival on a local barrier</text>
+  <text x="1100" y="909" class="t">wait_group / wait (WG_WAIT); the producer's refill</text>
+  <line x1="24" y1="924" x2="1536" y2="924" class="rule"/>
+
+  <circle cx="52" cy="946" r="10" class="mk"/><text x="52" y="951" class="mkt">C</text>
+  <text x="72" y="951" class="t">result written</text>
+  <text x="230" y="951" class="t">the accumulator registers hold D</text>
+  <text x="700" y="951" class="t">writeback clears the register in the scoreboard</text>
+  <text x="1100" y="951" class="t">any instruction that reads D (store, next WGMMA)</text>
+  <line x1="24" y1="966" x2="1536" y2="966" class="rule"/>
+
+  <!-- legend -->
+  <rect x="24" y="990" width="30" height="16" rx="3" class="unit"/><text x="62" y="1003" class="ts">TCU micro-op</text>
+  <rect x="170" y="990" width="30" height="16" rx="3" class="cm"/><text x="208" y="1003" class="ts">WG_COMMIT</text>
+  <rect x="300" y="990" width="30" height="16" rx="3" class="sw"/><text x="338" y="1003" class="ts">other units (barrier, DXA, LSU)</text>
+  <rect x="560" y="990" width="30" height="16" class="blk"/><text x="598" y="1003" class="ts">ready but blocked by a lock</text>
+  <rect x="790" y="990" width="30" height="16" class="wait"/><text x="828" y="1003" class="ts">waits for a TCU dispatch credit</text>
+  <rect x="1050" y="990" width="30" height="16" class="mem"/><text x="1088" y="1003" class="ts">tile-buffer refill from shared memory</text>
+  <text x="24" y="1028" class="tt">Cycle counts are illustrative; the fixed latencies (3-cycle arrival, FEDP latency + 1) are the hardware's.</text>
+  </g>
+</svg>

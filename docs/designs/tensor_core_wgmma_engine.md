@@ -1,8 +1,11 @@
 # Tensor Core Unit (TCU)
 
 **Scope:** the matrix-multiply-accumulate unit behind WMMA and WGMMA (warp and
-warpgroup MMA), 2:4 structured sparsity, block-scaled (MX) formats and the
-metadata loads that feed them. RTL: [`hw/rtl/tcu/`](../../hw/rtl/tcu/). SimX:
+warpgroup MMA), the asynchronous issue of WGMMA and its commits, 2:4
+structured sparsity, block-scaled (MX) formats and the metadata loads that
+feed them. RTL: [`hw/rtl/tcu/`](../../hw/rtl/tcu/), plus the TCU lock in
+[`VX_scoreboard.sv`](../../hw/rtl/core/VX_scoreboard.sv) and the barrier path
+in [`VX_warp_shared_unit.sv`](../../hw/rtl/core/VX_warp_shared_unit.sv). SimX:
 [`sim/simx/tcu/`](../../sim/simx/tcu/). Software:
 [`sw/kernel/include/vx_tensor.h`](../../sw/kernel/include/vx_tensor.h) (which
 includes `vx_tensor_common.h`, `vx_tensor_wmma.h` and `vx_tensor_wgmma.h`),
@@ -21,18 +24,70 @@ Hub: [microarchitecture.md](microarchitecture.md).
 
 ## 1. What does it do
 
-One tensor instruction computes `C += A · B` over an `M × N × K` tile. Decode
-expands it into micro-ops, one per register-sized **block**; the unit in the
-execute stage runs each block on a grid of fused element dot products (FEDP)
-and writes the accumulator registers like any other instruction.
+One tensor instruction computes `C += A · B` over an `M × N × K` tile. The
+instruction buffer expands it into **micro-ops**, one per **block**, the
+`TC_M × TC_N × TC_K` piece whose A, B and C each fit one register. The unit in
+the execute stage runs each micro-op on a grid of fused element dot products
+(**FEDP**) and writes the accumulator registers like any other instruction.
+
+### 1.1 Two engines: WMMA and WGMMA
+
+A **warpgroup** is `Q = ISSUE_WIDTH` consecutive warps. Warp `w` issues on
+issue slice `w % ISSUE_WIDTH`, so a warpgroup has one warp on each slice, and
+each slice owns one TCU block.
+
+| | WMMA | WGMMA |
+|---|---|---|
+| scope | one warp | a warpgroup; each warp computes its own rows of C |
+| A | registers | registers (`cd_nregs ≤ 16`) or shared memory |
+| B | registers | shared memory, one copy for the whole warpgroup |
+| C, D | registers | registers, 8, 16 or 32 per warp |
+| issue | each micro-op issues alone | asynchronous (§1.2): the warp goes on after the last micro-op issues |
+| when may the operands change | when the instruction has issued | after a commit covering it completes (§2.6) |
+| when is D ready | the scoreboard holds a read of D until written | the same |
+| knob | `VX_CFG_EXT_TCU_ENABLE` | `VX_CFG_TCU_WGMMA_ENABLE` |
+
+### 1.2 Asynchronous WGMMA
+
+![Asynchronous WGMMA: one issue slice, three milestones](../assets/img/tcu_async_concept.svg)
+
+A WGMMA of `cd_nregs = 8` at `NUM_THREADS = 16` is 16 micro-ops; at 32
+accumulator registers it is 64. They reach a TCU block faster than the block
+can take them: the block waits for its tile-buffer refills, and the dispatch
+queue in front of it holds 4 micro-ops.
+
+Meanwhile the WGMMA holds only the **TCU lock** of its slice (②): from its
+first micro-op to its last, no other warp of the slice issues to the TCU, but
+every other unit stays open to them. In the figure, the producer w0 issues its
+DXA copies at cycles 7 and 14 while w4's WGMMA is still issuing. The lock keeps one WGMMA at a time
+in each block, because the block's tile buffers and descriptor serve one
+WGMMA.
+
+A WGMMA then passes three milestones, and each has its own signal:
+
+| milestone | what then holds | signal | who waits for it |
+|---|---|---|---|
+| A, **issued** | every micro-op has left the scoreboard | the warp's next instruction issues; the TCU lock opens | nothing |
+| B, **operands read** | the A and B tiles in shared memory may be overwritten | a `WG_COMMIT` arrival on a local barrier | `wait_group`, `wait`, a producer's refill |
+| C, **result written** | the accumulator registers hold D | writeback clears the registers in the scoreboard | any instruction that reads D |
+
+A **commit** (`WG_COMMIT`, ⑩) is an instruction that arrives on a local
+barrier once the warp's earlier WGMMAs have read their operands. A **local
+barrier** is a per-CTA barrier of the barrier unit; a **generation** of it
+completes when its expected arrivals are in, and then its **phase** bit flips.
+A program waits for milestone B with `WG_WAIT` (⑫), a barrier wait that does
+not drain the warp's pipeline. Milestone C needs no instruction: accumulators
+are ordinary scoreboarded registers.
+
+### 1.3 Features
 
 | Feature | Knob |
 |---|---|
 | WMMA: A, B, C in registers | `VX_CFG_EXT_TCU_ENABLE` |
-| WGMMA: a warpgroup of `Q` warps shares B from shared memory; A from registers or shared memory. It issues asynchronously: the warp's slice stays open to other warps, and barriers report when a warp's WGMMAs have read their operands | `VX_CFG_TCU_WGMMA_ENABLE` |
+| WGMMA: B from shared memory, A from registers or shared memory, asynchronous issue, `WG_COMMIT`, `WG_WAIT` | `VX_CFG_TCU_WGMMA_ENABLE` |
 | 2:4 structured sparsity of A | `VX_CFG_TCU_SPARSE_ENABLE` |
-| block-scaled formats (mxfp8, mxbf8, mxfp4, nvfp4) | `VX_CFG_TCU_MX_ENABLE` |
-| zero gate: drop terms with a zero operand (`TFR` only) | `VX_CFG_TCU_ZERO_GATE_ENABLE` |
+| block-scaled formats (mxfp8, mxbf8, mxfp4, nvfp4, lnsf4) | `VX_CFG_TCU_MX_ENABLE` |
+| zero gate: a dot-product term whose A or B element is zero is dropped, to save dynamic energy (`TFR` backend only) | `VX_CFG_TCU_ZERO_GATE_ENABLE` |
 
 The extension is reported as `VX_ISA_EXT_TCU` (bit 9 of `VX_CFG_MISA_EXT`) in
 the device ISA caps.
@@ -54,21 +109,21 @@ All tensor instructions are R-type on opcode `0x0B` (custom-0) with
 | 4 | WG_WAIT | 0 | **register**: barrier id | **register**: phase |
 
 Any other `funct3`, WGMMA, WG_COMMIT and WG_WAIT on a core built without
-WGMMA, an MMA with the sparse
-flag on a core built without sparse and TCU_LD on a core with neither sparse nor
-MX formats raise an illegal-instruction exception.
+WGMMA, an MMA with the sparse flag on a core built without sparse and TCU_LD on
+a core with neither sparse nor MX formats raise an illegal-instruction
+exception.
 
 | flag bit | meaning |
 |---|---|
 | `rs2[0]` | sparse: selects the `_SP` operation (`VX_CFG_TCU_SPARSE_ENABLE`) |
 | `rs2[2:1]` | `cd_nregs`, accumulator registers: 0 = 8, 1 = 16, 2 = 32 |
 | `rs2[3]` | `a_from_smem`: A from shared memory (WGMMA B always is) |
-| `rs2[4]` | WGMMA only: reserved, must be 1. Every WGMMA issues asynchronously (§2.6); decode ignores the bit |
+| `rs2[4]` | WGMMA only: reserved, `mma_async` sets it to 1; decode ignores it |
 
 Op types ([`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)): `INST_TCU_WMMA` 0,
 `INST_TCU_WGMMA` 1, `INST_TCU_WMMA_SP` 3, `INST_TCU_WGMMA_SP` 4,
-`INST_TCU_LD` 5, `INST_TCU_WG_COMMIT` 6. WG_WAIT is decoded to the SFU's barrier
-wait.
+`INST_TCU_LD` 5, `INST_TCU_WG_COMMIT` 6. WG_COMMIT goes to the TCU; WG_WAIT is
+decoded to the SFU's barrier wait with the drain skipped (⑫).
 
 `fmt_d` is fp32 for float and MX inputs and int32 for integer inputs; there is
 no other output format. `vx_tensor.h` rejects any other output type with a
@@ -109,6 +164,10 @@ NVFP4:
 | C, accumulator | from `f0` | from `f0`, 8 / 16 / 32 registers |
 | A | from `f10` | `f24`–`f27` (sparse: `f24`, `f25`), or shared memory |
 | B | from `f24` or `f28` | shared memory only |
+
+A WGMMA with A in registers needs `cd_nregs ≤ 16`: a 32-register accumulator
+covers `f0`–`f31`, A's registers included. `vx_tensor_wgmma.h` rejects it with
+a `static_assert`.
 
 `TCU_LD` loads metadata, which is not an architectural register. `rd[4]`
 selects the namespace and the scoreboard tracks each with an extra bit:
@@ -155,10 +214,11 @@ in debug kernel builds.
 
 | API ([`vx_tensor.h`](../../sw/kernel/include/vx_tensor.h)) | purpose |
 |---|---|
-| `wmma_context`, `wgmma_context` | tile geometry and instruction emitters for a format pair |
+| `wmma_context<…>`, `wgmma_context<NT, It, Ot, is_sparse, NRC, ldst_matrix>` | tile geometry and instruction emitters for a format pair; `NRC` is `cd_nregs` |
 | `vx_make_smem_desc(ptr, leading_bytes)` | build a descriptor (§2.4); zero stride = block-major |
-| `wmma_context::mma_sync` | WMMA: the result is in D when D is read |
-| `wgmma_context::mma_async`, `commit_groups<Depth>`, `commit`; `make_arrival`, `barrier_wait`, `barrier_init` | asynchronous WGMMA and its completion (§2.6) |
+| `wmma_context::mma_sync(D, A, B, C)` | WMMA, all operands in registers |
+| `wgmma_context::mma_async(D, A, B, C)` | WGMMA: A a register fragment or a descriptor, B a descriptor |
+| `commit_groups<Depth>`, `commit`, `make_arrival`, `barrier_wait`, `barrier_init` | completion of asynchronous WGMMAs (§2.6) |
 | `load_sp_metadata`, `load_mx_metadata` | emit the `TCU_LD`s for a fragment |
 | `a_blockmajor_idx`, `b_blockmajor_idx`, `a_sp_blockmajor_idx` | position of element `(r, c)` in a block-major slab |
 
@@ -168,77 +228,108 @@ is a compile-time constant on both sides.
 
 ### 2.6 Asynchronous WGMMA
 
-Every WGMMA is asynchronous, as on Hopper: `wgmma_context::mma_async` takes
-the operands of `wmma_context::mma_sync` (A from registers or shared memory, B
-from shared memory) and leaves the issue slot open to the slice's other
-warps. Its shared-memory operands are released through commits on local
-barriers, with these members and helpers of
-[`vx_tensor.h`](../../sw/kernel/include/vx_tensor.h):
+`mma_async` returns once the WGMMA's last micro-op has issued (milestone A of
+§1.2). Its shared-memory operands may change only after a commit that covers it
+has completed (milestone B). These helpers, in
+[`vx_tensor_common.h`](../../sw/kernel/include/vx_tensor_common.h), build the
+commits; `ctx` is a `wgmma_context`:
 
 | API | effect |
 |---|---|
-| `ctx::commit_groups<Depth> g(first_bar, members, num_warps)` | PTX `wgmma.commit_group` / `wait_group<N>` on a ring of `Depth` local barriers from `first_bar`: `g.commit_group()` commits the warp's WGMMAs since its last one, `g.wait_group<N>()` waits until at most `N` of its groups have not read their operands, and `g.wait(i)` lets a warp that does not commit, such as a producer, wait for group `i`. Every one of the `num_warps` warps constructs it once. |
-| `barrier_init(bar, n)` | completes one generation and returns the phase `p` the next one opens in, as a barrier keeps its phase between CTAs; every warp calls it once |
-| `make_arrival(bar, n, phase)` | a commit's operands: one of `n` arrivals on `bar`, open in `phase` |
-| `ctx::commit(arrival)` | arrives, without blocking, when the warp's earlier WGMMAs have read their operands |
-| `barrier_wait(bar, phase)` | blocks until the generation opened in `phase` completes; unlike `vx_barrier_wait` it does not wait for the warp's own instructions |
+| `ctx::commit_groups<Depth> g(first, members, num_warps)` | a ring of `Depth` local barriers `first … first + Depth − 1` (1 ≤ `Depth` ≤ 32), PTX `wgmma.commit_group` / `wait_group` on them. `members` warps commit; all `num_warps` warps that use the ring, members and waiting-only warps such as a producer, construct it once |
+| `g.commit_group()` | closes the warp's **group**: the WGMMAs it issued since its previous `commit_group`. One `WG_COMMIT`; does not block |
+| `g.wait_group<N>()` | waits until at most `N` of the warp's groups have not read their operands (`N < Depth`) |
+| `g.wait(i)` | waits until group `i`, counted from 0, has read its operands; for any warp of the ring, while `i` is one of the last `Depth` groups |
+| `make_arrival(bar, n, phase)` | the operands of one commit: one of `n` arrivals on `bar`, whose open generation is in `phase` |
+| `ctx::commit(arrival)` | a single `WG_COMMIT` on any local barrier |
+| `barrier_wait(bar, phase)` | `WG_WAIT`: blocks until the generation opened in `phase` completes; unlike `vx_barrier_wait` it does not wait for the warp's own instructions |
+| `barrier_init(bar, n)` | completes one generation with `n` warps and returns the phase `p` the next one opens in; generation `g` then opens in `p ^ (g & 1)` |
 
-A synchronous use is `mma_async`, then `g.commit_group()` and
-`g.wait_group<0>()` before the operands are overwritten. A pipelined kernel
-commits one group per K stage and waits only before that stage's shared
-memory is refilled:
+The ring puts group `g` on slot `g % Depth`. A slot's barrier completes a
+generation when all `members` warps' group `g` have arrived, so a wait covers
+the whole warpgroup, as in PTX. Figure §3.10 (b) works an example.
 
-```cpp
-ctx::commit_groups<STAGES> g(kEmpty, consumers, num_warps);
-...
-barrier_wait(full[s], phase);         // stage s has landed
-ctx::mma_async(C, a0, b0, C);
-ctx::mma_async(C, a1, b1, C);
-g.commit_group();                     // the producer may refill stage s once it completes
-g.wait_group<STAGES - 1>();
-```
-
-One commit covers every WGMMA before it. In a shared-memory ring that a
-producer warp fills with DXA, the consumers run one stage as:
+**Synchronous use.** One group per K tile, waited at once
+([`sgemm_tcu_wg`](../../tests/regression/sgemm_tcu_wg/kernel.cpp)):
 
 ```cpp
-auto release = make_arrival(empty[s], consumers, phase);
-barrier_wait(full[s], phase);         // stage s has landed
-ctx::mma_async(C, a0, b0, C);
-ctx::mma_async(C, a1, b1, C);
-ctx::commit(release);                 // the producer may refill stage s
+ctx::commit_groups<1> cg(1, num_warps, num_warps);
+for (each K tile) {
+  // fill the tile, barrier
+  ctx::mma_async(fragC, desc_a, desc_b, fragC);
+  cg.commit_group();
+  cg.wait_group<0>();               // the tile may be refilled
+}
 ```
 
-- **Phase.** It is `p ^ (n & 1)` for the barrier's `n`-th generation, here
-  `n = g / STAGES` at step `g`.
-- **No arrive.** A warpgroup's warps need not line up before a WGMMA: the B
-  buffer keeps the blocks together (§3.10).
-- **Operands first.** A warp reaches the code after a WGMMA once its last
-  micro-op has issued. A commit's operands are therefore made before the
-  WGMMAs, and no branch stands between the last one and the commit.
-- **Accumulators** stay scoreboarded registers: reading one waits for its
-  result, so a commit marks only the operands read. Hopper's
-  `wgmma.wait_group` also covers the results, because its accumulators are not
-  scoreboarded.
+**Pipelined use.** A producer warp fills a ring of shared-memory stages with
+DXA; consumer warpgroups release each stage with one group per K step
+([`sgemmx_tcu_wg`](../../tests/regression/sgemmx_tcu_wg/kernel.cpp), the
+figure below):
 
-A program must wait for each generation of a barrier before it opens the next
-and before the CTA exits: a warp's exit does not wait for its commits, and an
-arrival that comes later counts for the slot's next CTA. It must not write an
-operand before a completed commit covers it. Simulation reports
-a commit in the wrong phase, on a global or out-of-range barrier, or on a
-barrier whose transactions are still pending.
+```cpp
+// consumer warp
+ctx::commit_groups<STAGES> ring(kBarRing, kWG, kWG + 1);
+for (each k-step g) {
+  barrier_wait(full[g % STAGES], phase);   // the stage has landed
+  for (k in KSUB) ctx::mma_async(fragC, desc_a[k], desc_b[k], fragC);
+  ring.commit_group();                     // releases the stage once read
+  ring.wait_group<1>();                    // at most one stage held besides
+}
+// producer warp, constructs the same ring
+for (each k-step g) {
+  if (g >= STAGES) ring.wait(g - STAGES);  // the stage's last reader is done
+  vx_barrier_expect_tx(full[s], 2);
+  vx_barrier_arrive(full[s], 1);
+  vx_dxa_issue_2d_wg(A → stage s);  vx_dxa_issue_2d_wg(B → stage s);
+}
+```
+
+![A pipelined WGMMA GEMM](../assets/img/tcu_wgmma_pipeline.svg)
+
+**A single arrival.** `ctx::commit(make_arrival(bar, n, phase))` arrives once
+on any barrier, as `sgemmx_tcu_wg` does on its order barriers to let the other
+consumer warpgroup start its next tile.
+
+Rules:
+
+- **Operands first.** A warp reaches code after a WGMMA only once its last
+  micro-op has issued, so the commit's operands are made before the WGMMAs:
+  `commit_groups` builds the next arrival at the previous `commit_group`.
+- **No warpgroup arrive.** The warps of a warpgroup need not line up before a
+  WGMMA. The blocks run independently, and the B buffer serves whichever block
+  is furthest behind (§3.6).
+- **A ring holds `Depth` groups.** Group `g` must complete before group
+  `g + Depth` is committed: `wait_group<N>` after each `commit_group`, or a
+  wait on another barrier that implies it.
+- **Accumulators** need no commit: reading one waits in the scoreboard for its
+  result. A commit marks only the operands read. Hopper's `wgmma.wait_group`
+  also covers the results, because its accumulators are not scoreboarded.
+- **CTA exit.** A program waits for every group, and for every generation of a
+  barrier it opened, before the CTA exits. A warp's exit does not wait for its
+  commits, and an arrival that comes later counts for the barrier slot's next
+  CTA.
+- Simulation reports a commit in the wrong phase, on a global or out-of-range
+  barrier, with 0 or more than `NUM_WARPS` arrivals, and an arrival on a
+  barrier whose previous generation still waits for transactions.
 
 ## 3. How does it work
 
-The figure at the top shows the tensor core unit between the decode stage, the LSU, local memory and commit; the steps below walk one micro-op through it.
+The figure at the top shows the unit between the issue slice, local memory,
+the copy engine and the barrier unit. The steps below follow one WGMMA in the
+figure's order. A WMMA takes the steps without the WGMMA tag, with all
+operands from registers; a `TCU_LD` takes ① to ④.
 
-### 3.1 ① Expand
+### 3.1 ① VX_ibuffer: micro-op expansion
 
 ![Tile geometry](../assets/img/tcu_tile_geometry.svg)
 
-Geometry comes from `NUM_THREADS` in
-[`VX_tcu_pkg.sv`](../../hw/rtl/tcu/VX_tcu_pkg.sv), counted in 32-bit words (a
-narrower format packs `32 ÷ bits` elements per word):
+Each warp's instruction buffer
+([`VX_ibuffer.sv`](../../hw/rtl/core/VX_ibuffer.sv)) holds a
+`VX_uop_sequencer` with the TCU expander
+[`VX_tcu_uops.sv`](../../hw/rtl/tcu/VX_tcu_uops.sv). Geometry comes from
+`NUM_THREADS` in [`VX_tcu_pkg.sv`](../../hw/rtl/tcu/VX_tcu_pkg.sv), counted in
+32-bit words (a narrower format packs `32 ÷ bits` elements per word):
 
 | quantity | value |
 |---|---|
@@ -246,38 +337,73 @@ narrower format packs `32 ÷ bits` elements per word):
 | block `TC_M × TC_N` | most nearly square power-of-two split, `M ≥ N` |
 | `TC_K` | `1 << (clog2(NUM_THREADS) / 2)` |
 | WMMA tile | `NUM_THREADS × 8` words, split the same way |
+| WGMMA tile per warp | `M = 2 · TC_M`, `K = 2 · TC_K` words, `N` from `cd_nregs` |
 | steps | tile ÷ block per axis |
 
-[`VX_tcu_uops.sv`](../../hw/rtl/tcu/VX_tcu_uops.sv) emits micro-ops
-k outer: WGMMA runs n middle, m inner
-(`ctr = k·N_STEPS·M_STEPS + n·M_STEPS + m`); WMMA runs m middle, n inner (§4.1
-and §4.3 give the reasons). Sparse instructions take
-half the micro-ops (2:4 halves the stored `K`), except a symmetric WMMA block
-(`TC_M = TC_N`), which keeps the count and changes the lane layout. The A, B
-and C register offsets are a fixed function of `(m, n, k)` that software
-shares (`mtx_ra_off`, `mtx_rb_off`, `mtx_rc_off` in
-[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv); §4.2).
+The expander emits micro-ops `k` outer: WGMMA runs `n` middle, `m` inner
+(`ctr = k·N_STEPS·M_STEPS + n·M_STEPS + m`); WMMA runs `m` middle, `n` inner
+(§4.1 and §4.3 give the reasons). Sparse instructions take half the micro-ops
+(2:4 halves the stored `K`), except a symmetric WMMA block (`TC_M = TC_N`),
+which keeps the count and changes the lane layout. The A, B and C register
+offsets are a fixed function of `(m, n, k)` that software shares
+(`mtx_ra_off`, `mtx_rb_off`, `mtx_rc_off` in
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv); §4.2). WGMMA accumulators
+start at `f0`, A registers at `f24`.
 
 A micro-op carries `step_m/n/k`, `fmt_s`, `fmt_d`, `cd_nregs`, `a_from_smem`,
-`is_first_uop`/`is_last_uop` (first and last **compute** micro-op) and
-`fu_unlock` on the last micro-op of the sequence, which differ only when the
-sequence starts with a setup micro-op (§3.5). A WGMMA's micro-ops leave
-`fu_lock` clear: they hold only the slice's TCU, from the first to the one
-with `fu_unlock` (§3.10). Every other tensor micro-op issues alone.
+`is_first_uop` / `is_last_uop` (first and last **compute** micro-op; they
+differ from the sequence's ends only when it starts with a setup micro-op,
+§3.6) and two issue hints for the scoreboard:
 
-### 3.2 ② Dispatch and split
+| instruction | `fu_lock` | `fu_unlock` | effect at ② |
+|---|---|---|---|
+| WGMMA | 0 on every micro-op | 1 on the last | holds the slice's TCU from the first to the last |
+| WMMA, TCU_LD | 1 | 1 | each micro-op issues alone; nothing is held |
+| WG_COMMIT, other instructions | 1 | 1 (the buffer's default) | one micro-op |
+
+The sequencer holds the warp's next instruction until the last micro-op has
+left: milestone A of §1.2.
+
+### 3.2 ② VX_scoreboard: TCU lock
+
+The scoreboard ([`VX_scoreboard.sv`](../../hw/rtl/core/VX_scoreboard.sv))
+grants one warp of the slice per cycle. With WGMMA built
+(`TCU_ISSUE_LOCK_ENABLE` in [`VX_define.vh`](../../hw/rtl/VX_define.vh)), a
+warp's TCU micro-op without `fu_unlock` closes the slice's TCU to the other
+warps until that warp's micro-op with `fu_unlock` issues.
+
+- Other warps keep issuing to every other unit: the ALU, FPU, LSU, SFU and the
+  DXA.
+- Their WMMA, WGMMA and `TCU_LD` micro-ops wait. `WG_COMMIT` passes, as it
+  uses no WGMMA state.
+- The per-warp wait is registered, decided one cycle ahead. A simulation
+  assertion catches a TCU micro-op issued inside another warp's WGMMA.
+- Accumulators are ordinary registers: a WGMMA micro-op marks its accumulator
+  in use, and an instruction that reads it waits for the writeback
+  (milestone C).
+
+The lock keeps one WGMMA at a time per block, so each block needs one
+descriptor, one A buffer and one CTA-lock entry.
+
+### 3.3 ③ VX_lane_dispatch
+
+[`VX_operands.sv`](../../hw/rtl/core/VX_operands.sv) gives each warp a fixed
+operand collector, so a warp's micro-ops reach the dispatcher in program
+order. The dispatcher's TCU queue holds `VX_CFG_DISPATCH_QUEUE_SIZE` = 4
+credits; a `WG_COMMIT` takes one like a micro-op.
 
 [`VX_tcu_unit.sv`](../../hw/rtl/tcu/VX_tcu_unit.sv) has `Q = NUM_TCU_BLOCKS`
 blocks ([`VX_tcu_block.sv`](../../hw/rtl/tcu/VX_tcu_block.sv)), one per issue
-slot. `VX_lane_dispatch` feeds each block; inside it, `op_type` steers
-`TCU_LD` to the block's address generator and every MMA micro-op to its
-`VX_tcu_core`, and muxes `ready` accordingly. Each block also holds its A
-buffer (§3.5). `VX_tcu_shared` (in `VX_core`) holds `VX_tcu_wgmma`, which
+slice. `VX_lane_dispatch` (output buffer of 3) feeds each block its slice's
+micro-ops; inside the block, `op_type` steers `TCU_LD` to the address
+generator (④) and every other micro-op, `WG_COMMIT` included, to its
+`VX_tcu_core`. `VX_tcu_shared` (in `VX_core`) holds `VX_tcu_wgmma`, which
 **observes** every block's execute interface, builds the B-buffer requests and
 returns the B operand, a ready and the CTA lock, but never drives the
-handshake. `VX_lane_gather` merges both consumers' results.
+handshake. `VX_lane_gather` (output buffer of 3) returns the blocks' results
+to commit.
 
-### 3.3 ③ Metadata load
+### 3.4 ④ Metadata
 
 [`VX_tcu_agu.sv`](../../hw/rtl/tcu/VX_tcu_agu.sv), one per block, issues one
 warp-wide fetch per `TCU_LD`: lane `T` loads word `T` of the metadata tile at
@@ -297,47 +423,56 @@ reads its metadata there; the read address is the registered warp id, so the
 RAM is read combinationally in the issue cycle. The load commits with its
 scoreboard bit, releasing the dependent MMA.
 
-### 3.4 ④ CTA lock
+### 3.5 ⑤ CTA lock
 
-A warpgroup is `Q` warps, one per block, issuing the same micro-ops; the
-blocks issue them independently, so one can run ahead of another. Each warp
-has its own A and all share one B. `VX_tcu_cta_lock` (in `VX_tcu_wgmma`) lets one
-CTA at a time own the shared B buffer: a block records its CTA on its first
-compute micro-op and releases on its last, across memory-stall gaps. A block
-of another CTA is deferred (`cta_conflict`) while an expansion is in
-progress. The consumer ANDs `cta_conflict` into the buffer request and the
-downstream ready; a simulation assertion catches a missing mask.
+The warps of a warpgroup issue the same micro-ops, one warp per block, but the
+blocks take them independently, so one block can run ahead of another. Each
+warp has its own A and all share one B. `VX_tcu_cta_lock` (in
+`VX_tcu_wgmma`) lets one CTA at a time own the shared B buffer: a block
+records its CTA when its first compute micro-op fires and releases it on its
+last, across memory-stall gaps. A block of another CTA is deferred
+(`cta_conflict`) while an expansion is in progress. The block ANDs
+`cta_conflict` into its A-buffer request, the B-buffer request and the
+downstream ready; a simulation assertion catches a missing mask. The state is
+registered.
 
-### 3.5 ⑤ Tile-buffer fetch
+### 3.6 ⑥a VX_tcu_abuf and ⑥b VX_tcu_bbuf
 
 ![WGMMA operand sourcing](../assets/img/tcu_wgmma_operands.svg)
 
-- **⑤a `VX_tcu_abuf`, one per block, in `VX_tcu_block`:** one k-stripe (the
+- **⑥a `VX_tcu_abuf`, one per block, in `VX_tcu_block`:** one k-stripe (the
   `M_STEPS` A blocks of the current `k`), keyed `{descriptor, step_k}`,
   serving the block selected by `step_m`. It refetches on the first compute
   micro-op of every WGMMA, because a K-tile loop rewrites the slab in place
   and reissues the same descriptor.
-- **⑤b `VX_tcu_bbuf`, one per unit, in
+- **⑥b `VX_tcu_bbuf`, one per core, in
   [`VX_tcu_tbuf.sv`](../../hw/rtl/tcu/VX_tcu_tbuf.sv):** the B row holding
-  block `(k, n)`, keyed
-  `{descriptor, B-row index}`, driving all `Q` cores from the same storage. A
-  B row is one TCU block (`TCU_BLOCK_CAP` words) of `B_SUB_BLOCKS`
-  consecutive blocks; a bank row (`NUM_BANKS × XLEN` bits) carries
-  `ROW_RATIO` B rows. Each core's `b_off` selects its block. A request whose
-  row is resident is served without a refill, except on a WGMMA's first
+  block `(k, n)`, keyed `{descriptor, B-row index}`, driving all `Q` cores
+  from the same storage. A B row is one TCU block (`TCU_BLOCK_CAP` words) of
+  `B_SUB_BLOCKS` consecutive blocks; a bank row (`NUM_BANKS × XLEN` bits)
+  carries `ROW_RATIO` B rows. Each core's `b_off` selects its block. A request
+  whose row is resident is served without a refill, except on a WGMMA's first
   micro-ops, which always refetch.
 
-The lowest of the blocks furthest behind drives the B buffer (§3.10); a
-block whose key differs waits.
-A K-major row also matches its descriptor's local-memory word address and
-row stride, the bits its fetch reads: blocks in consecutive WGMMAs of a CTA
-can meet at one `(k, n)` of different tiles. Each block's key is compared
-with the resident row's before the driving block is chosen, and a block on
-a different K-major tile waits.
+**Which block drives the B buffer.** Blocks of one warpgroup start a few
+micro-ops apart, and consecutive WGMMAs of one warpgroup overlap. If the
+lowest block always chose the row, its next row would evict the one the others
+still read, and the blocks would run one after another. Instead the block
+furthest behind chooses: among blocks with a micro-op waiting, a registered
+flag per block marks those **ahead** (on the same B tile, at a later `(k, n)`;
+on different B tiles, the blocks take turns one B block each), and the lowest
+block not ahead drives. When every waiting block is ahead, the order is
+dropped, so the rule never holds them all. A block whose key differs from the
+resident row waits. A K-major row also matches its descriptor's local-memory
+word address and row stride, the bits its fetch reads: blocks in consecutive
+WGMMAs of a CTA can meet at one `(k, n)` of different tiles.
 
-The `Q + 1` buffers share one bank-parallel local-memory read port through a
-fixed-priority arbiter in `VX_tcu_tbuf`, A buffers first. Only an A buffer's
-refill leaves its block. Sub-word extraction happens in the core.
+The `Q + 1` buffers share the local memory's DMA row-read port through a
+fixed-priority arbiter in `VX_tcu_tbuf`, A buffers first. The copy engine
+writes through the separate DMA row-write port; with both pending, a row write
+and a row read alternate ([`VX_lmem_unit.sv`](../../hw/rtl/mem/VX_lmem_unit.sv)).
+Only an A buffer's refill leaves its block. Sub-word extraction happens in the
+core.
 
 Descriptors are latched when the first compute micro-op fires, so the refill
 starts without a bubble. One case needs a **setup micro-op**, which has no
@@ -352,7 +487,10 @@ and the B descriptor would both need `rs2`.
 | register A, sparse | compute, `x11` fused | compressed A (`TC_K` words even with FEDP2K) | `x11` on the first only |
 | memory A | compute, `x10` and `x11` fused | `x10` on the first only | `x11` on the first only |
 
-### 3.6 ⑥ Operand select
+A compute micro-op fires only when its A and B buffers are ready and no CTA
+conflict holds it; it reads both buffers as it fires.
+
+### 3.7 ⑦ Operand select, lane conditioning
 
 [`VX_tcu_core.sv`](../../hw/rtl/tcu/VX_tcu_core.sv) resolves every WMMA/WGMMA
 difference here; nothing downstream tests which it is.
@@ -363,15 +501,14 @@ difference here; nothing downstream tests which it is.
 | B | `rs2` | the B buffer | the B buffer |
 | C | `rs3` | `rs3` | `rs3` |
 
-The register arm of B is padded to the B buffer's width.
-
-### 3.7 ⑦ Lane conditioning
+The register arm of B is padded to the B buffer's width. The operands then
+pass the enabled conditioning stages:
 
 | stage | knob | does |
 |---|---|---|
 | sparse gather (`VX_tcu_sp_sel` in the core, `VX_tcu_sp_mux` per element) | `TCU_SPARSE_ENABLE` | picks, per dot product, the two of every four B candidates the validity metadata marks |
 | MX scale addressing (in `VX_tcu_core`) | `TCU_MX_ENABLE` | addresses the scale byte of each lane's block for A and B |
-| zero gate (`VX_tcu_tfr_zero_gate`) | `TCU_ZERO_GATE_ENABLE` | masks a lane whose A or B element is zero |
+| zero gate (`VX_tcu_tfr_zero_gate`, in `VX_tcu_pe`) | `TCU_ZERO_GATE_ENABLE`, `TFR` only | marks each term whose A or B element is zero, so the `TFR` datapath drops it |
 
 Sparse WGMMA reads B K-major from shared memory and sparse WMMA reads it
 N-major from registers; each has its own gather-index formula.
@@ -398,6 +535,10 @@ exactly, aligns to the largest exponent, adds as integers and rounds once, in
 the `TFR` datapath, its numerics contract and its per-target depth are in
 [tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md).
 
+A `WG_COMMIT` enters the array's input like a micro-op and is taken under the
+same admission rule, without waiting for the tile buffers: `commit_fire` is
+the cycle the array takes it (⑩).
+
 ### 3.9 ⑨ Landing queue
 
 The grid has no back-pressure enable (§4.11). Instead admission reserves a
@@ -410,53 +551,102 @@ slot in a result landing queue, so a completing result always lands:
 | header queue | carries each micro-op's header beside the grid, popped with its result |
 | admission stall | holds new micro-ops while a completed result waits, so a chained MMA never queues behind other warps |
 
-An fp32 result on a 64-bit build is NaN-boxed. `VX_lane_gather` returns the
-result to commit.
+A `WG_COMMIT` takes a result slot like a micro-op, carries no data and writes
+no register, so results still leave in order. An fp32 result on a 64-bit
+build is NaN-boxed. `VX_lane_gather` returns the result to commit, whose
+writeback releases the accumulator in the scoreboard (milestone C).
 
-### 3.10 ⑩ Asynchronous issue and commits
+### 3.10 ⑩ VX_tcu_wg_bar
 
-A WGMMA takes only the **TCU lock** in
-[`VX_scoreboard.sv`](../../hw/rtl/core/VX_scoreboard.sv), not the slice's FU
-lock: the slice's other warps issue to every unit, and to the TCU only
-`WG_COMMIT`s, which use no WGMMA state. A block therefore still runs one WGMMA
-at a time: one descriptor, one A buffer and one B buffer serve it, and the CTA
-lock is held for one WGMMA at a time.
+![WG_COMMIT hardware path and the commit-group ring](../assets/img/tcu_commit_groups.svg)
 
-[`VX_tcu_wg_bar.sv`](../../hw/rtl/tcu/VX_tcu_wg_bar.sv), one per block, turns a
-`WG_COMMIT` into a barrier arrival. A
-block takes micro-ops in order, reads their tile-buffer operands as it takes
-them, and returns results in order. The commit travels among them as a
-micro-op without a writeback, so its own position marks the WGMMAs before it:
-it arrives as the array takes it, when their operands have been read. No
-per-warp count of outstanding WGMMAs exists. The module queues the arrivals of
-two commits, in order; a third commit waits at the block's input until one has
-left.
+A block takes micro-ops one at a time, in the order its slice issued them, and
+a compute micro-op reads its tile-buffer operands as the array takes it. A
+`WG_COMMIT` travels in the same stream, so when the array takes it, every
+earlier WGMMA micro-op of that warp in this block has read its operands. That
+moment is milestone B, and the commit's position in the stream is the only
+record: no per-warp count of outstanding WGMMAs exists. Panel (a) of the
+figure shows the path.
 
-The arrivals of the `Q` blocks are arbitrated in `VX_tcu_shared`, join the copy
-engine's completions on the `VX_txbar_bus_if` path behind them, as those cannot
-wait, and reach the barrier unit
-([`VX_bar_unit.sv`](../../hw/rtl/core/VX_bar_unit.sv)) as ordinary arrivals.
-`WG_WAIT` is a barrier wait that skips the drain of the warp's pipeline
-([`VX_wctl_unit.sv`](../../hw/rtl/core/VX_wctl_unit.sv)).
+[`VX_tcu_wg_bar.sv`](../../hw/rtl/tcu/VX_tcu_wg_bar.sv), one per block, turns
+the commit into one posted barrier update (`txbar_t` in
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)), from the operands of the last
+active lane:
 
-**Forward progress.** The TCU lock and the CTA lock are each
-released by later micro-ops of the warp that holds them, and those wait only
-for that warp's registers, the tile buffers and free slots downstream. None
-waits for another warp. Blocks of one CTA never exclude each other, so a warp
-that starts late delays only itself. An arrival needs only a free cycle of the
-barrier unit.
+| field | value |
+|---|---|
+| `addr` | the barrier: CTA slot `rs1[NW_BITS−1:0]`, id `rs1[8 +: NB_BITS]` |
+| `is_arrive` | 1: an arrival |
+| `is_done` | 0 (1 marks a copy engine's transaction completion) |
+| `phase` | `rs2[31]`, the phase the program expects |
+| `size_m1` | the arrivals of `rs2` minus one, in `BAR_SIZE_W` bits: the arrivals that complete the generation (at most `NUM_WARPS`) |
 
-**Sharing B.** Without the FU lock and the warps' barriers, the blocks start a
-few micro-ops apart, and WGMMAs of one warpgroup overlap. With the lowest block
-always first, its next row would evict the one the others still read, and the
-blocks would run one after another. Two rules keep one B fetch serving all of
-them (§4.3):
+The updates wait in a 2-entry FIFO. While it is full, the next `WG_COMMIT`
+waits at the block's input, and the micro-ops behind it with it. A simulation
+assertion checks the operands: a local barrier (`rs1[31] = 0`), a slot below
+`NUM_WARPS`, an id below `NUM_BARRIERS`, and 1 to `NUM_WARPS` arrivals.
 
-- The block furthest behind in a B tile chooses the row; blocks on different B
-  tiles take turns, one B block each. The order is one registered flag per block
-  in [`VX_tcu_tbuf.sv`](../../hw/rtl/tcu/VX_tcu_tbuf.sv), and it only ranks
-  blocks that have a micro-op waiting, so it never holds them all.
-- The K-major residency check compares the descriptor key (§3.5).
+### 3.11 ⑪ WG_COMMIT arrivals
+
+The arrival travels as a posted update to the barrier unit:
+
+1. `VX_txbar_arb` in `VX_tcu_shared` takes the `Q` blocks' FIFOs round-robin
+   into one output register.
+2. `VX_txbar_arb` in [`VX_core.sv`](../../hw/rtl/core/VX_core.sv) merges them
+   with the copy engine's completions at fixed priority, completions first:
+   a completion cannot wait, as `VX_dxa_completion` queues at most
+   `NUM_WARPS` of them.
+3. [`VX_warp_shared_unit.sv`](../../hw/rtl/core/VX_warp_shared_unit.sv)
+   registers the update and hands it to
+   [`VX_bar_unit.sv`](../../hw/rtl/core/VX_bar_unit.sv) in a cycle with no warp
+   barrier request, as an ordinary arrival.
+
+The barrier sees the arrival 3 cycles after the array takes the commit: one in
+the block's FIFO, one in the shared arbiter's register, one in the request
+register. The barrier unit keeps, per CTA slot and barrier, the arrival count,
+the pending transaction count (`events`), the phase and the mask of waiting
+warps. A generation completes when the count reaches its size and no
+transaction is pending; the phase then flips and the waiting warps resume.
+Simulation reports an arrival whose phase differs from the barrier's, and an
+arrival on a barrier whose previous generation still waits for transactions.
+
+### 3.12 ⑫ VX_wctl_unit
+
+`WG_WAIT` is the SFU's barrier wait with the drain skipped
+([`VX_wctl_unit.sv`](../../hw/rtl/core/VX_wctl_unit.sv)): `vx_barrier_wait`
+first waits until the warp's own instructions have finished, which would wait
+for its WGMMAs' results; `WG_WAIT` does not. If the barrier's phase already
+differs from the one given, the generation has completed and the warp goes on
+at once; otherwise the warp joins the wait mask and stalls until the
+generation completes.
+
+`commit_groups` (§2.6) is software over ⑩ to ⑫; panel (b) of the figure above
+shows a ring of depth 3 after a warp's fifth commit. Group `g` uses slot
+`s = g % Depth` in generation `n = g / Depth`, whose phase is `p[s] ^ (n & 1)`,
+`p[s]` being the phase `barrier_init` returned for the slot.
+`wait_group<N>()` waits on the slot of the group committed `N + 1` commits
+ago; `wait(g)` computes the slot and phase from `g` alone, so a producer that
+never commits can wait for the stage it wants to refill.
+
+### 3.13 Forward progress
+
+The TCU lock and the CTA lock are each released by later micro-ops of the warp
+that holds them, and those wait only for that warp's registers, the tile
+buffers and free slots downstream. None waits for another warp. Blocks of one
+CTA never exclude each other, so a warp that starts late delays only itself.
+A `WG_COMMIT` waits only for its block's 2-entry FIFO, which drains as the
+barrier unit has free cycles, and an arrival needs no barrier state to be
+free. A completion from the copy engine never waits behind a commit.
+
+### 3.14 Decisions
+
+| decision | chosen | alternative | why |
+|---|---|---|---|
+| how to signal operands read | a `WG_COMMIT` marker in the block's stream, arriving on a local barrier | per-warp counters of outstanding WGMMA groups | no per-warp state; reuses the barrier unit and its waits |
+| how to signal results | the scoreboard, as for any register | a commit milestone for results | the scoreboard already orders every read of D; a second milestone would add a result-tracking path to every block |
+| who drives the B buffer | the block furthest behind | the lowest block | blocks a few micro-ops apart keep sharing one B fetch (§3.6) |
+| warpgroup synchronization before a WGMMA | none | a warpgroup arrive or fence, as `wgmma.fence` | the B rule above keeps the blocks together without one |
+| WG_WAIT | the SFU barrier wait without the drain | `vx_barrier_wait` | the drain waits for the warp's own WGMMA results, milestone C |
 
 ## 4. How is it made fast and efficient
 
@@ -501,10 +691,10 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 
 - **Problem:** in WGMMA every warp of a warpgroup multiplies the same B. If
   each block fetched its own B, local-memory reads for B would grow with `Q`.
-- **Mechanism:** the CTA lock (④, §3.4) keeps one CTA's warps on the B
-  buffer, and the single B buffer (⑤b, §3.5) drives every block whose key
-  matches the driving block's from one fetch; a block a few micro-ops or a
-  WGMMA away waits. WGMMA expansion runs `m` innermost, so `M_STEPS` consecutive
+- **Mechanism:** the CTA lock (⑤, §3.5) keeps one CTA's warps on the B
+  buffer, and the single B buffer (⑥b, §3.6) drives every block whose key
+  matches the driving block's from one fetch; the block furthest behind
+  drives. WGMMA expansion runs `m` innermost, so `M_STEPS` consecutive
   micro-ops use the same B block, and one bank-row refill holds `ROW_RATIO`
   B rows ([`VX_tcu_bbuf.sv`](../../hw/rtl/tcu/VX_tcu_bbuf.sv)).
 - **Gain:** not measured as an A/B. Basis: B reads fall by a factor of `Q`
@@ -512,9 +702,9 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   16 warps or fewer, where only the micro-op reuse applies.
   `TCU_TBUF_CACHE_HITS` (0xB04) counts the cycles a request was served by a
   resident row.
-- **Cost:** one CTA at a time owns the buffer (§5); the gate's comparators,
-  and with several blocks one K-major key comparator per block; the B buffer
-  stores both layouts.
+- **Cost:** one CTA at a time owns the buffer (§5); the CTA lock's
+  comparators, one registered order flag and, with several blocks, one
+  K-major key comparator per block; the B buffer stores both layouts.
 
 ### 4.4 Descriptor carried by the first compute micro-op
 
@@ -522,7 +712,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   would take an issue slot and delay the first refill.
 - **Mechanism:** the first compute micro-op carries `x10`/`x11` in the
   register slots it does not need, and the tile buffers latch them when it
-  fires (⑤, §3.5). A setup micro-op is added only for
+  fires (⑥, §3.6). A setup micro-op is added only for
   `FEDP2K ∧ register A ∧ dense`, where both source slots hold A.
 - **Gain:** one micro-op saved per WGMMA: 1 of 17 issue slots at 8
   accumulator registers, 1 of 65 at 32 (micro-op counts above).
@@ -533,7 +723,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 
 - **Problem:** sparse and MX instructions need per-warp metadata; a private
   memory path would add a port to the cache or local memory.
-- **Mechanism:** the AGU (③, §3.3) is a second client of its slot's LSU
+- **Mechanism:** the AGU (④, §3.4) is a second client of its slot's LSU
   scheduler, and the metadata RAM is read in the issue cycle, so the MMA adds
   no pipeline stage ([`VX_tcu_agu.sv`](../../hw/rtl/tcu/VX_tcu_agu.sv),
   [`VX_tcu_meta.sv`](../../hw/rtl/tcu/VX_tcu_meta.sv)).
@@ -590,18 +780,19 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 - **Cost:** throughput ÷ `R`, plus `(R − 1) × TC_M × TC_N / R` words of slice
   registers.
 
-### 4.10 Zero-operand masking (`TCU_ZERO_GATE_ENABLE`)
+### 4.10 Zero gate (`TCU_ZERO_GATE_ENABLE`)
 
 - **Problem:** activations and pruned weights hold many zeros; their products
   still switch the multipliers and the reduction.
-- **Mechanism:** `VX_tcu_tfr_zero_gate` (⑦, §3.7) flags each element whose A or B is
-  zero, and the `TFR` datapath drops those terms
+- **Mechanism:** `VX_tcu_tfr_zero_gate` (⑦, §3.7) marks each term whose A or
+  B element is zero, and the `TFR` datapath drops those terms
   ([`VX_tcu_pe.sv`](../../hw/rtl/tcu/VX_tcu_pe.sv),
   [FEDP §4.8](tensor_core_fused_dot_product_unit.md#48-masked-lanes-tcu_zero_gate_enable)).
 - **Gain:** dynamic energy only; not measured (no gate measures power).
   Cycles do not change.
 - **Cost:** zero detectors and one register of `FEDP_K × 8` mask bits per
-  element; `TFR` only. Off by default.
+  element. `TFR` backend only: `VX_define.vh` stops the build if the knob is
+  set without `TCU_TYPE_TFR`. Off by default.
 
 ### 4.11 A landing queue instead of a grid-wide enable
 
@@ -623,7 +814,12 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 - **Peak per block:** `TC_M × TC_N × TC_K` word-MACs per `R` cycles
   (`2 × TC_K` for dense WGMMA with FEDP2K), times `32 ÷ element bits`
   elements per word. At `NUM_THREADS = 16`, fp16: 128 MACs per cycle.
-- **Latency:** `FEDP latency + 1` cycles from fire to result (§3.8).
+- **Latency:** `FEDP latency + 1` cycles from fire to result (§3.8); a commit
+  reaches its barrier 3 cycles after the array takes it (§3.11).
+- **Bottleneck of a pipelined WGMMA kernel:** the tile-buffer refills, which
+  share one local-memory read port among the `Q + 1` buffers and alternate
+  with the copy engine's writes (§3.6). `TCU_TBUF_STALLS` counts the cycles
+  they cost.
 - **Area and timing** are gated in
   [`ci/testcases/fpga_gate.yaml`](../../ci/testcases/fpga_gate.yaml) and
   [`asic_gate.yaml`](../../ci/testcases/asic_gate.yaml): `tcu` (the unit;
@@ -642,47 +838,42 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 
 ### 4.13 Asynchronous issue
 
-- **Problem:** a WGMMA that held its issue slot for every micro-op would keep
-  the slot's other warps from setting up the next stage meanwhile.
-- **Mechanism:** the TCU lock and `WG_COMMIT` on event barriers (§3.10); the
-  block furthest behind picks the B row.
-- **Gain:** SimX (2026-12-17), one core with 8 threads, 16 warps and 4 slices, running
-  a WGMMA sgemm with a producer warp, 8 consumer warps (two per slice)
-  and a 2-stage DXA pipeline; geomean of 3 sizes, against WGMMAs that held the
-  FU lock for every micro-op, with the same staging:
-
-  | `TCU_PE_RATIO` | async issue, draining arrive | async issue, `WG_COMMIT` + `WG_WAIT` |
-  |---|---|---|
-  | 1 | -14.6% | -9.2% |
-  | 4 | -10.7% | -10.2% |
-
-  In this kernel the commits gain nothing over a draining arrive: a warp
-  that does not drain runs into its next stage while its partner is still on
-  the last one, and their WGMMAs then use different B tiles.
-- **Cost:** Beacon, 4-slice core with WGMMA and DXA: +628 LUTs, +129 FFs, +37
-  LUTRAM, 22 levels as without the knob, measured with a second, results
-  milestone in the commit path that has since been removed, so an upper bound.
-  The predicted Fmax drops from 244.5 to 238.4 MHz (-2.5%): the worst path
-  moves to the TCU dispatch buffers, through the commit's ready and the B-row
-  rule. Per-warp counters of outstanding WGMMA groups, the alternative to the
-  barriers, cost +1015 LUTs and +1029 FFs and put their registers 18 levels
-  deep.
-- **Limit:** a warp's exit does not wait for its commits' arrivals (§2.6). One
-  that arrives after its CTA has exited counts for the barrier slot's next CTA,
-  which a correct program never allows. DXA completions have the same window on
-  the same port; no barrier clear at CTA launch or exit closes it, as the late
-  arrival comes after the clear.
+- **Problem:** a WGMMA's micro-ops wait for TCU dispatch credits and
+  tile-buffer refills for many cycles, while the same issue slice holds the
+  producer and other consumers that have work for other units (§1.2).
+- **Mechanism:** the TCU lock (②, §3.2) closes only the slice's TCU, so the
+  other warps keep issuing to every other unit; `WG_COMMIT` arrivals on local
+  barriers (⑩ to ⑫) tell a producer when a stage's operands have been read,
+  and the B buffer is driven by the block furthest behind (⑥b, §3.6).
+- **Gain:** during a WGMMA the slice issues DXA copies, barrier operations,
+  stores and the next WGMMA's setup (figure, §1.2); the kernels' cycle counts
+  are the `perf_gate` baselines (§6).
+- **Cost:** Beacon, `tcu` entry (one block, `NUM_THREADS = 16`, `TFR`):
+  `VX_tcu_wg_bar` takes 99 LUTs, 9 LUTRAM and 7 FFs per block, and the
+  `VX_txbar_arb` output register in `VX_tcu_shared` 11 LUTs and 32 FFs:
+  0.1% of the unit's 116,183 LUTs. The predicted clocks are 283.0 MHz (FPGA)
+  and 1026 MHz (ASIC). The TCU lock lives in `VX_scoreboard`, outside this
+  entry.
 
 ## 5. What are its limits
 
 - Output formats: fp32 or int32 only.
 - WGMMA shared memory: 256 KB (18-bit offset); descriptors must meet §2.4.
+- A WGMMA with A in registers needs `cd_nregs ≤ 16` (§2.3).
+- One WGMMA at a time per block: the TCU lock holds a slice's other warps'
+  tensor instructions until the WGMMA's last micro-op has issued.
 - One CTA at a time owns the B buffer. Blocks on different B tiles at one
   `(k, n)` take turns refetching it.
 - No prefetch of the next k-stripe and no ping-pong B buffer: a `k`
   transition pays a refill.
 - The B buffer implements both layouts (block-major and row-major), roughly
   doubling it.
+- A block queues the arrivals of 2 commits; a third waits at its input.
+- A commit ring of depth `Depth` uses `Depth` local barriers of the CTA, out of
+  `NUM_BARRIERS` (default 8). `sgemmx_tcu_wg` needs 15 and builds with 16.
+- A warp's exit does not wait for its commits' arrivals; an arrival after its
+  CTA has exited counts for the barrier slot's next CTA (§2.6). Copy-engine
+  completions have the same window on the same path.
 - Metadata: one fetch per `TCU_LD`, single-buffered; the tile must not lie in
   the interleaved stack window.
 - MX formats use the floating-point path; there are no MX integer formats.
@@ -702,23 +893,30 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | `VX_CFG_NUM_TCU_BLOCKS` | `ISSUE_WIDTH` | `Q` |
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |
 | `VX_CFG_TCU_LATENCY` | per backend | FEDP depth |
-| `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, CTA lock, asynchronous issue, WG_COMMIT and WG_WAIT |
+| `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, CTA lock, TCU lock, `WG_COMMIT` and `WG_WAIT` |
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K` |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op (§3.8) |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
-| `VX_CFG_TCU_ZERO_GATE_ENABLE` | false | zero gate (`TFR` only) |
+| `VX_CFG_TCU_ZERO_GATE_ENABLE` | false | zero gate, `TFR` only (§4.10) |
 | `VX_CFG_TCU_MX_ENABLE` | false | block-scaled formats |
 | `VX_CFG_TCU_{FP16,TF32,FP8,FP4,INT8,INT4,MXFP4,NVFP4,LNSF4}_ENABLE` | FP16 only | per-format datapaths |
 | `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | 5 | fraction bits of the LNSF4 antilog table (2..8) |
 
-The metadata path exists when sparsity or MX is enabled (`TCU_META_ENABLE`,
-derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh)).
+Derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh): the metadata path
+(`TCU_META_ENABLE`) exists when sparsity or MX is enabled; the TCU lock
+(`TCU_ISSUE_LOCK_ENABLE`) with WGMMA; the posted barrier path
+(`VX_TXBAR_ENABLE`) with WGMMA or DXA. The barrier count is
+`VX_CFG_NUM_BARRIERS`, per CTA.
 
 | test ([`ci/testcases/`](../../ci/testcases/)) | covers |
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
-| `tensor_wg` | WGMMA, register and memory A, with and without FEDP2K |
-| `dxa` (`model_parity-wgmma-dxa-late`) | asynchronous WGMMA: a late warp per K tile, a released buffer overwritten before its reload, `commit_groups` |
+| `tensor_wg` | WGMMA (`sgemm_tcu_wg`, one commit group per K tile), register and memory A, with and without FEDP2K, K-major B, across thread counts and issue widths |
+| `dxa` `model_parity-sgemmx-tcu-wg` | the pipelined kernel of §2.6: a DXA producer warp, two consumer warpgroups alternating tiles, 4 stages released by `commit_groups<4>`, the producer's `wait(g)`, persistent CTAs; SimX against rtlsim |
+| `dxa` `sgemmx_tcu_wg-late` | the same kernel with one warp of each consumer warpgroup late per k-step, and each released stage poisoned before its reload: a stage released before every reader has read it gives a wrong result, a lost arrival hangs; simx and rtlsim |
+| `dxa` `perf_gate-sgemmx-tcu-wg` | rtlsim cycles of that kernel against its baseline: stages released by commit groups alone |
+| `dxa` `sgemm_tcu_wg_dxa-late` | one warp per K tile starts its WGMMA late, with K-major B resident across the skew, and the DXA warp poisons a buffer before it reloads it: a lost release hangs; simx and rtlsim |
+| `dxa` `sgemm_tcu_wg_dxa-pe2` | asynchronous WGMMA with commit groups at `TCU_PE_RATIO = 2`, 32 accumulator registers |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
 | `hw-tcu`, `hw-tcu-dsp` (`unittest.yaml`) | FEDP datapath per format, native TFR and DSP mapping, vs a windowed reference |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` |
@@ -730,11 +928,12 @@ derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh)).
 
 | RTL | SimX |
 |---|---|
-| `VX_tcu_uops` | `TcuUopGen`, same order and setup predicate |
+| `VX_tcu_uops` | `TcuUopGen`, same order, setup predicate and lock hints |
+| TCU lock in `VX_scoreboard` | the same rule at issue (`core.cpp`) |
 | `VX_tcu_core`, `VX_tcu_agu` | `TcuUnit` |
 | `VX_tcu_tbuf`, `abuf`, `bbuf` | `TcuTbuf`: `Q` A buffers and one B over one local-memory channel |
 | `VX_tcu_cta_lock` | the same ownership rule |
-| `VX_tcu_wg_bar` | `TcuUnit`: a commit's arrival follows its acceptance or its result |
+| `VX_tcu_wg_bar`, `VX_txbar_arb` | `TcuUnit`: the arrival is queued when the commit is accepted, 2 per block, sent round-robin one per cycle, and reaches `BarrierUnit` 3 cycles after acceptance; `BarrierUnit` takes it only in a cycle with no warp-control request |
 | `VX_tcu_meta` | separate sparse and MX metadata stores |
 
 Operand loads go through simulation channels. A compute micro-op leaves the
@@ -743,3 +942,5 @@ tile buffers ready, no result waiting on a stalled commit) and its result is
 due `FEDP latency + 1` cycles later. Under `TFR` each dot product is
 `TfrFedp`; otherwise it is a discrete fp32 multiply-add, in the DPI backend's
 order for unscaled formats and per element for block-scaled ones.
+
+Rejected alternatives are in §3.14, with the reasons.

@@ -395,6 +395,12 @@ and gates every other warp's issue until the release. A single-micro-op
 instruction carries both, which is the scoreboard's default and locks
 nothing.
 
+A unit that only needs its own input held can hold less. A WGMMA leaves
+`fu_lock` clear on every micro-op and sets `fu_unlock` on the last; with WGMMA
+built, the scoreboard then closes only the slice's tensor unit to the other
+warps, which keep issuing to every other unit
+([tensor core §3.2](tensor_core_wgmma_engine.md)).
+
 The accelerator's input side then needs **one** hold register, not one per
 warp.
 

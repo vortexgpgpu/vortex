@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 1160" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 1215" font-family="Helvetica, Arial, sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
@@ -9,178 +9,337 @@
     <marker id="arrg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#b58900"/>
     </marker>
+    <marker id="arrp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8e4a7e"/>
+    </marker>
   </defs>
 
   <style>
     .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
     .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
     .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
-    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
     .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
-    .pe      { fill:#ffffff; stroke:#2e5e82; stroke-width:1.2; }
-    .none    { fill:#fafafa; stroke:#9aa5af; stroke-width:1.2; stroke-dasharray:5 4; }
     .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
-    .t       { fill:#1b2733; font-size:15px; }
+    .tag     { fill:#2a8c82; stroke:none; }
+    .tagt    { fill:#ffffff; font-size:10px; font-weight:bold; text-anchor:middle; }
     .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
     .th      { fill:#1b2733; font-size:13.5px; font-weight:bold; }
     .ts      { fill:#44525f; font-size:12.5px; }
     .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
-    .mono    { font-family:'SF Mono',Consolas,monospace; font-size:12px; fill:#1b2733; }
     .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
-    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); }
     .flowg   { stroke:#b58900; stroke-width:1.8; fill:none; marker-end:url(#arrg); }
+    .flowp   { stroke:#8e4a7e; stroke-width:1.8; fill:none; marker-end:url(#arrp); }
     .lbl     { fill:#1c6ca8; font-size:12px; }
     .lbg     { fill:#8a6d00; font-size:12px; }
+    .lbp     { fill:#7a3b6b; font-size:12px; }
     .lbk     { fill:#44525f; font-size:12px; }
-    .rule    { stroke:#d5dce3; stroke-width:1; }
-    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .num     { fill:#c0392b; font-size:18px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1560" height="1160" fill="#ffffff"/>
-  <text x="24" y="34" class="tb" font-size="20">Vortex tensor core unit — micro-op expansion, operand sourcing, and the FEDP grid</text>
+  <rect x="0" y="0" width="1560" height="1215" fill="#ffffff"/>
+  <text x="24" y="30" class="tb" font-size="20">Tensor core unit: one WGMMA from issue to its commit, step by step</text>
 
-  <rect x="24" y="56" width="1512" height="194" class="grp"/>
-  <text x="40" y="86" class="tb">decode stage</text>
-  <text x="40" y="110" class="ts">VX_uop_sequencer</text>
-  <text x="40" y="134" class="ts">one macro instruction</text>
-  <text x="40" y="150" class="ts">becomes a sequence of</text>
-  <text x="40" y="166" class="ts">micro-ops</text>
-  <rect x="270" y="72" width="300" height="162" rx="6" class="core"/>
-  <text x="282" y="94" class="tb">macro instruction</text>
-  <text x="282" y="116" class="ts">WMMA, WGMMA and their sparse variants;</text>
-  <text x="282" y="132" class="ts">TCU_LD for metadata</text>
-  <text x="282" y="156" class="ts">fmt_s, fmt_d, cd_nregs, operand source</text>
-  <text x="282" y="172" class="ts">in the instruction word</text>
-  <rect x="600" y="72" width="420" height="162" rx="6" class="unit"/>
-  <text x="612" y="94" class="tb"><tspan class="num">①</tspan> expand — VX_tcu_uops</text>
-  <text x="612" y="116" class="ts">walks the tile: k outer, n middle, m inner</text>
-  <text x="612" y="132" class="ts">each micro-op names its step (m, n, k) and the</text>
-  <text x="612" y="148" class="ts">registers it reads and accumulates into</text>
-  <text x="612" y="172" class="ts">marks the first and last micro-op; holds the</text>
-  <text x="612" y="188" class="ts">functional unit for the whole sequence</text>
-  <rect x="1050" y="72" width="486" height="162" rx="6" class="box"/>
-  <text x="1062" y="94" class="tb">what a micro-op carries</text>
-  <text x="1062" y="116" class="ts">op_type · fmt_s · fmt_d · step_m · step_n · step_k</text>
-  <text x="1062" y="132" class="ts">cd_nregs · a_from_smem · is_first_uop · is_last_uop</text>
-  <text x="1062" y="148" class="ts">rs1 = A block, rs2 = B block, rs3 = C accumulator</text>
-  <text x="1062" y="164" class="ts">rd = the same accumulator register</text>
-  <text x="1062" y="188" class="ts">fu_lock / fu_unlock bracket the sequence</text>
-  <path d="M 570 152 L 600 152" class="flow"/>
-  <path d="M 1020 152 L 1050 152" class="flow"/>
-  <rect x="24" y="296" width="1512" height="664" class="grp"/>
-  <text x="40" y="326" class="tb">VX_tcu_unit</text>
-  <text x="40" y="350" class="ts">execute stage</text>
-  <text x="40" y="374" class="ts">Q = NUM_TCU_BLOCKS</text>
-  <text x="40" y="390" class="ts">blocks, one per issue</text>
-  <text x="40" y="406" class="ts">slot</text>
-  <rect x="270" y="312" width="1266" height="64" rx="6" class="core"/>
-  <text x="282" y="334" class="tb"><tspan class="num">②</tspan> dispatch and split — VX_lane_dispatch</text>
-  <text x="640" y="334" class="ts">issue slots → per-block execute interfaces; each block is then split by op_type between the two consumers below</text>
-  <text x="640" y="356" class="tt">ready is muxed by op_type, so exactly one consumer drives a block at a time</text>
-  <rect x="270" y="412" width="380" height="400" rx="6" class="unit"/>
-  <text x="282" y="434" class="tb">metadata path — TCU_LD</text>
-  <rect x="282" y="448" width="356" height="150" rx="4" class="box"/>
-  <text x="294" y="470" class="t"><tspan class="num">③</tspan> metadata load — VX_tcu_agu</text>
-  <text x="294" y="492" class="ts">one warp-level fetch per TCU_LD:</text>
-  <text x="294" y="508" class="ts">lane T loads word T of the metadata tile</text>
-  <text x="294" y="532" class="ts">a client of the core's LSU scheduler,</text>
-  <text x="294" y="548" class="ts">so it reuses the LSU's memory port</text>
-  <rect x="282" y="612" width="356" height="186" rx="4" class="mem"/>
-  <text x="294" y="634" class="t">VX_tcu_meta</text>
-  <text x="294" y="656" class="ts">one warp-indexed RAM per block, written by</text>
-  <text x="294" y="672" class="ts">the same block's AGU</text>
-  <text x="294" y="696" class="ts">namespaces selected by the destination</text>
-  <text x="294" y="712" class="ts">register: sparse lane-validity, MX scales</text>
-  <text x="294" y="728" class="ts">for A, MX scales for B</text>
-  <text x="294" y="786" class="tt">read combinationally at issue</text>
-  <path d="M 460 598 L 460 612" class="flow"/>
-  <rect x="680" y="412" width="420" height="400" rx="6" class="unit"/>
-  <text x="692" y="434" class="tb">shared-memory operands — VX_tcu_wgmma</text>
-  <rect x="692" y="448" width="396" height="96" rx="4" class="box"/>
-  <text x="704" y="470" class="t"><tspan class="num">④</tspan> CTA lock — VX_tcu_cta_lock</text>
-  <text x="704" y="492" class="ts">one CTA at a time owns the shared B buffer;</text>
-  <text x="704" y="508" class="ts">a block of another CTA waits for the last</text>
-  <text x="704" y="524" class="ts">micro-op of the resident one</text>
-  <rect x="692" y="558" width="190" height="150" rx="4" class="mem"/>
-  <text x="704" y="580" class="t"><tspan class="num">⑤a</tspan> VX_tcu_abuf × Q</text>
-  <text x="704" y="602" class="ts">in each VX_tcu_block</text>
-  <text x="704" y="626" class="ts">one k-stripe of A:</text>
-  <text x="704" y="642" class="ts">M_STEPS blocks</text>
-  <rect x="898" y="558" width="190" height="150" rx="4" class="mem"/>
-  <text x="910" y="580" class="t"><tspan class="num">⑤b</tspan> VX_tcu_bbuf × 1</text>
-  <text x="910" y="602" class="ts">shared by all blocks</text>
-  <text x="910" y="626" class="ts">the row of B holding</text>
-  <text x="910" y="642" class="ts">block (k, n)</text>
-  <rect x="692" y="722" width="396" height="76" rx="4" class="box"/>
-  <text x="704" y="744" class="t">memory arbiter</text>
-  <text x="704" y="766" class="ts">Q + 1 masters → one bank-parallel local-memory port</text>
-  <path d="M 787 708 L 787 722" class="flow"/>
-  <path d="M 993 708 L 993 722" class="flow"/>
-  <rect x="1130" y="412" width="406" height="400" rx="6" class="unit"/>
-  <text x="1142" y="434" class="tb">VX_tcu_core × Q</text>
-  <rect x="1142" y="448" width="382" height="76" rx="4" class="box"/>
-  <text x="1154" y="470" class="t"><tspan class="num">⑥</tspan> operand select</text>
-  <text x="1154" y="492" class="ts">A and B from the register file, or from the tile</text>
-  <text x="1154" y="508" class="ts">buffers (dashed) when the source is shared memory</text>
-  <rect x="1142" y="538" width="382" height="92" rx="4" class="box"/>
-  <text x="1154" y="560" class="t"><tspan class="num">⑦</tspan> lane conditioning</text>
-  <text x="1154" y="582" class="ts">sparse: 2:4 gather of B by the validity metadata</text>
-  <text x="1154" y="598" class="ts">MX: per-block scale bytes for A and B</text>
-  <text x="1154" y="614" class="ts">zero gate: drop lanes whose operand is zero</text>
-  <rect x="1142" y="644" width="382" height="92" rx="4" class="pe"/>
-  <text x="1154" y="666" class="t"><tspan class="num">⑧</tspan> FEDP grid</text>
-  <text x="1154" y="688" class="ts">TC_M × TC_N fused dot products, each</text>
-  <text x="1154" y="704" class="ts">Σ a·b over K elements, plus the accumulator c</text>
-  <text x="1154" y="720" class="ts">free-running: no back-pressure enable</text>
-  <rect x="1142" y="750" width="382" height="48" rx="4" class="box"/>
-  <text x="1154" y="772" class="t"><tspan class="num">⑨</tspan> landing queue</text>
-  <text x="1290" y="772" class="tt">a slot is reserved at admission</text>
-  <path d="M 1333 524 L 1333 538" class="flow"/>
-  <path d="M 1333 630 L 1333 644" class="flow"/>
-  <path d="M 1333 736 L 1333 750" class="flow"/>
-  <path d="M 460 376 L 460 412" class="flow"/>
-  <text x="470" y="398" class="lbk">TCU_LD</text>
-  <path d="M 890 376 L 890 412" class="flow"/>
-  <text x="900" y="398" class="lbk">observes WGMMA micro-ops</text>
-  <path d="M 1333 376 L 1333 412" class="flow"/>
-  <text x="1343" y="398" class="lbk">every MMA micro-op</text>
-  <path d="M 638 712 L 665 712 L 665 832 L 1120 832 L 1120 584 L 1142 584" class="flowb"/>
-  <text x="905" y="846" class="lbl">sparse validity and MX scales, read by warp</text>
-  <path d="M 1088 632 L 1108 632 L 1108 486 L 1142 486" class="flowb"/>
-  <rect x="270" y="862" width="380" height="82" rx="6" class="box"/>
-  <text x="282" y="884" class="t">to the LSU scheduler</text>
-  <text x="282" y="906" class="ts">VX_lsu_sched_if — the LSU block of the same slot</text>
-  <rect x="680" y="862" width="420" height="82" rx="6" class="box"/>
-  <text x="692" y="884" class="t">to local memory</text>
-  <text x="692" y="906" class="ts">bank-parallel read port, shared with the DXA</text>
-  <rect x="1130" y="862" width="406" height="82" rx="6" class="core"/>
-  <text x="1142" y="884" class="t">VX_lane_gather</text>
-  <text x="1142" y="906" class="ts">results of both consumers → commit</text>
-  <path d="M 460 812 L 460 862" class="flowg"/>
-  <path d="M 890 812 L 890 862" class="flowg"/>
-  <path d="M 1333 812 L 1333 862" class="flow"/>
-  <rect x="24" y="972" width="1512" height="112" class="grp"/>
-  <text x="40" y="998" class="t"><tspan class="num">⑩</tspan> asynchronous issue and commits</text>
-  <text x="40" y="1022" class="ts">VX_scoreboard: the TCU lock holds the slice's TCU</text>
-  <text x="40" y="1038" class="ts">for one warp's WGMMA; other warps issue to every</text>
-  <text x="40" y="1054" class="ts">other unit, and WG_COMMITs pass</text>
-  <rect x="460" y="986" width="300" height="84" rx="4" class="box"/>
-  <text x="472" y="1008" class="t">VX_tcu_wg_bar × Q</text>
-  <text x="472" y="1030" class="ts">a WG_COMMIT arrives as its block</text>
-  <text x="472" y="1046" class="ts">takes it: operands of earlier</text>
-  <text x="472" y="1062" class="ts">WGMMAs read; 2 arrivals queued</text>
-  <rect x="800" y="986" width="300" height="84" rx="4" class="box"/>
-  <text x="812" y="1008" class="t">arbiters</text>
-  <text x="812" y="1030" class="ts">VX_tcu_shared: Q blocks → one;</text>
-  <text x="812" y="1046" class="ts">VX_core: DXA completions first,</text>
-  <text x="812" y="1062" class="ts">then the commits' arrivals</text>
-  <rect x="1140" y="986" width="384" height="84" rx="4" class="core"/>
-  <text x="1152" y="1008" class="t">VX_bar_unit</text>
-  <text x="1152" y="1030" class="ts">an ordinary arrival on a local barrier;</text>
-  <text x="1152" y="1046" class="ts">WG_WAIT waits on it without draining</text>
-  <text x="1152" y="1062" class="ts">the warp</text>
-  <path d="M 760 1028 L 800 1028" class="flow"/>
-  <path d="M 1100 1028 L 1140 1028" class="flow"/>
-  <text x="24" y="1108" class="tt">Purple = pipeline glue · blue = tensor logic · gold = storage · white = the arithmetic array · dashed blue = operands and metadata into the core · gold arrows = memory traffic.</text>
-  <text x="24" y="1130" class="tt">VX_tcu_wgmma, the tile buffers, the CTA lock and ⑩ exist only with VX_CFG_TCU_WGMMA_ENABLE; the metadata path exists only with sparse or MX formats enabled.</text>
+  <!-- ===================== band 1: issue slice ===================== -->
+  <rect x="24" y="44" width="1512" height="178" class="grp"/>
+  <text x="40" y="68" class="th">issue slice × ISSUE_WIDTH (warp w on slice w % ISSUE_WIDTH)</text>
+
+  <!-- writeback lane -->
+  <path d="M 1425 92 L 1425 66 L 688 66 L 688 90" class="flow"/>
+  <path d="M 967 66 L 967 90" class="flow"/>
+  <text x="1010" y="60" class="lbk">results: register writeback, scoreboard release</text>
+
+  <rect x="40" y="92" width="150" height="114" rx="6" class="box"/>
+  <text x="52" y="114" class="th">VX_decode</text>
+  <text x="52" y="136" class="ts">custom-0, funct7 2</text>
+  <text x="52" y="154" class="ts">MMA, TCU_LD,</text>
+  <text x="52" y="170" class="ts">WG_COMMIT → TCU</text>
+  <text x="52" y="188" class="ts">WG_WAIT → SFU</text>
+
+  <rect x="214" y="92" width="300" height="114" rx="6" class="box"/>
+  <text x="226" y="114" class="th"><tspan class="num">①</tspan> VX_ibuffer, one per warp</text>
+  <text x="226" y="134" class="ts">VX_uop_sequencer + VX_tcu_uops: one</text>
+  <text x="226" y="150" class="ts">micro-op per (m, n, k) block, k outermost</text>
+  <text x="226" y="168" class="ts">WGMMA: fu_lock 0, fu_unlock on the last</text>
+  <text x="226" y="184" class="ts">WMMA, TCU_LD: each micro-op issues alone</text>
+  <text x="226" y="200" class="ts">the warp's next instruction follows the last</text>
+
+  <rect x="538" y="92" width="300" height="114" rx="6" class="box"/>
+  <text x="550" y="114" class="th"><tspan class="num">②</tspan> VX_scoreboard: TCU lock</text>
+  <text x="550" y="134" class="ts">a WGMMA's first micro-op closes the slice's</text>
+  <text x="550" y="150" class="ts">TCU to its other warps; the last reopens it</text>
+  <text x="550" y="168" class="ts">other warps keep issuing to every other</text>
+  <text x="550" y="184" class="ts">unit; WG_COMMIT passes the lock</text>
+  <text x="550" y="200" class="ts">accumulators: scoreboarded registers</text>
+
+  <rect x="862" y="92" width="210" height="114" rx="6" class="box"/>
+  <text x="874" y="114" class="th">VX_operands</text>
+  <text x="874" y="136" class="ts">register-file reads</text>
+  <text x="874" y="154" class="ts">one collector per warp,</text>
+  <text x="874" y="170" class="ts">so a warp's instructions</text>
+  <text x="874" y="186" class="ts">keep their order</text>
+
+  <rect x="1096" y="92" width="190" height="114" rx="6" class="box"/>
+  <text x="1108" y="114" class="th">VX_dispatcher</text>
+  <text x="1108" y="136" class="ts">TCU queue: 4 credits</text>
+  <text x="1108" y="152" class="ts">(DISPATCH_QUEUE_SIZE);</text>
+  <text x="1108" y="168" class="ts">a WG_COMMIT takes one</text>
+  <text x="1108" y="186" class="ts">WG_WAIT → SFU</text>
+
+  <rect x="1330" y="92" width="190" height="114" rx="6" class="box"/>
+  <text x="1342" y="114" class="th">VX_commit</text>
+  <text x="1342" y="136" class="ts">accumulators written</text>
+  <text x="1342" y="152" class="ts">back, in each block's</text>
+  <text x="1342" y="168" class="ts">order; a WG_COMMIT</text>
+  <text x="1342" y="184" class="ts">writes no register</text>
+
+  <path d="M 190 104 L 212 104" class="flow"/>
+  <path d="M 514 104 L 536 104" class="flow"/>
+  <path d="M 838 104 L 860 104" class="flow"/>
+  <path d="M 1072 104 L 1094 104" class="flow"/>
+  <text x="202" y="86" class="lbk" text-anchor="middle">instruction</text>
+  <text x="526" y="86" class="lbk" text-anchor="middle">micro-ops</text>
+  <text x="850" y="86" class="lbk" text-anchor="middle">issued</text>
+  <text x="1084" y="86" class="lbk" text-anchor="middle">rs1–rs3</text>
+
+  <!-- dispatcher → TCU ; gather → commit -->
+  <path d="M 1191 206 L 1191 282" class="flow"/>
+  <text x="1199" y="240" class="lbk">TCU micro-ops, in warp order</text>
+  <path d="M 1435 284 L 1435 208" class="flow"/>
+  <text x="1443" y="240" class="lbk">results</text>
+
+  <!-- ===================== band 2: VX_tcu_unit ===================== -->
+  <rect x="24" y="250" width="1512" height="470" class="grp"/>
+  <text x="40" y="272" class="th">VX_tcu_unit</text>
+
+  <rect x="56" y="284" width="1244" height="46" rx="6" class="unit"/>
+  <text x="70" y="312" class="th"><tspan class="num">③</tspan> VX_lane_dispatch</text>
+  <text x="272" y="312" class="ts">each micro-op to the block of its warp's slice; a block takes its micro-ops in order (output buffer of 3)</text>
+
+  <!-- block group -->
+  <rect x="40" y="346" width="1290" height="360" class="grp"/>
+  <text x="170" y="366" class="th">VX_tcu_block × Q, one per issue slice</text>
+  <path d="M 141 330 L 141 382" class="flow"/>
+  <text x="60" y="362" class="lbk">TCU_LD</text>
+  <path d="M 596 330 L 596 398" class="flow"/>
+  <text x="604" y="362" class="lbk">MMA, WG_COMMIT</text>
+
+  <!-- ④ metadata -->
+  <rect x="56" y="384" width="170" height="156" rx="6" class="unit"/>
+  <text x="66" y="406" class="th"><tspan class="num">④</tspan> metadata</text>
+  <text x="66" y="428" class="ts">VX_tcu_agu: one</text>
+  <text x="66" y="444" class="ts">warp-wide load per</text>
+  <text x="66" y="460" class="ts">TCU_LD, into</text>
+  <text x="66" y="476" class="ts">VX_tcu_meta, a per-</text>
+  <text x="66" y="492" class="ts">warp RAM in the core</text>
+  <text x="66" y="510" class="ts">read in the issue cycle</text>
+  <text x="66" y="528" class="tt">sparse or MX only</text>
+  <path d="M 226 416 L 450 416" class="flow"/>
+  <text x="234" y="410" class="lbk">validity, MX scales</text>
+
+  <!-- ⑥a abuf -->
+  <rect x="246" y="432" width="170" height="116" rx="6" class="unit"/>
+  <rect x="356" y="437" width="54" height="15" rx="3" class="tag"/><text x="383" y="448" class="tagt">WGMMA</text>
+  <text x="256" y="470" class="th"><tspan class="num">⑥a</tspan> VX_tcu_abuf</text>
+  <text x="256" y="490" class="ts">one k-stripe of A,</text>
+  <text x="256" y="506" class="ts">for A in LMEM; key</text>
+  <text x="256" y="522" class="ts">{desc_a, step_k}</text>
+  <text x="256" y="538" class="ts">refetched per WGMMA</text>
+  <path d="M 416 490 L 450 490" class="flowb"/>
+  <text x="424" y="508" class="lbl">A</text>
+
+  <!-- core group -->
+  <rect x="436" y="372" width="878" height="200" class="grp"/>
+  <text x="1030" y="390" class="th">VX_tcu_core</text>
+
+  <!-- ⑦ -->
+  <rect x="452" y="400" width="288" height="160" rx="6" class="unit"/>
+  <text x="462" y="420" class="th"><tspan class="num">⑦</tspan> operand select, lane conditioning</text>
+  <text x="462" y="440" class="ts">A: rs1, or the A buffer</text>
+  <text x="462" y="456" class="ts">B: rs2 (WMMA), or the B buffer</text>
+  <text x="462" y="472" class="ts">C: rs3</text>
+  <text x="462" y="492" class="ts">sparse: 2:4 gather of B (VX_tcu_sp_sel)</text>
+  <text x="462" y="508" class="ts">MX: the scale of each lane's block</text>
+  <text x="462" y="528" class="ts">zero gate (TFR only): drops a term</text>
+  <text x="462" y="544" class="ts">whose A or B element is zero</text>
+
+  <!-- ⑧ -->
+  <rect x="760" y="400" width="240" height="160" rx="6" class="unit"/>
+  <text x="770" y="420" class="th"><tspan class="num">⑧</tspan> FEDP grid</text>
+  <text x="770" y="440" class="ts">TC_M × TC_N / R fused dot</text>
+  <text x="770" y="456" class="ts">products over TC_K words</text>
+  <text x="770" y="472" class="ts">(2 · TC_K with FEDP2K)</text>
+  <text x="770" y="492" class="ts">no stall input; a result is</text>
+  <text x="770" y="508" class="ts">due FEDP latency + 1 cycles</text>
+  <text x="770" y="524" class="ts">after its micro-op fires</text>
+  <text x="770" y="544" class="ts">WG_COMMIT: taken in order</text>
+
+  <!-- ⑨ -->
+  <rect x="1020" y="400" width="278" height="160" rx="6" class="unit"/>
+  <text x="1030" y="420" class="th"><tspan class="num">⑨</tspan> landing queue</text>
+  <text x="1030" y="440" class="ts">credits reserve a result slot at</text>
+  <text x="1030" y="456" class="ts">admission, so a completing result</text>
+  <text x="1030" y="472" class="ts">always lands; an unblocked one</text>
+  <text x="1030" y="488" class="ts">bypasses the queue</text>
+  <text x="1030" y="508" class="ts">results leave in order; a</text>
+  <text x="1030" y="524" class="ts">WG_COMMIT holds a slot but</text>
+  <text x="1030" y="540" class="ts">carries no data</text>
+
+  <path d="M 740 480 L 758 480" class="flow"/>
+  <path d="M 1000 480 L 1018 480" class="flow"/>
+  <path d="M 1298 480 L 1348 480" class="flow"/>
+  <text x="1306" y="472" class="lbk">results</text>
+
+  <!-- ⑩ wg_bar -->
+  <rect x="1020" y="590" width="278" height="100" rx="6" class="core"/>
+  <rect x="1238" y="595" width="54" height="15" rx="3" class="tag"/><text x="1265" y="606" class="tagt">WGMMA</text>
+  <text x="1030" y="610" class="th"><tspan class="num">⑩</tspan> VX_tcu_wg_bar</text>
+  <text x="1030" y="632" class="ts">the array takes a WG_COMMIT: the</text>
+  <text x="1030" y="648" class="ts">warp's earlier WGMMAs here have</text>
+  <text x="1030" y="664" class="ts">read their operands → one arrival</text>
+  <text x="1030" y="680" class="ts">into a 2-entry FIFO</text>
+  <path d="M 880 560 L 880 640 L 1018 640" class="flowp"/>
+  <text x="888" y="630" class="lbp">commit_fire</text>
+
+  <!-- ⑤ arrows -->
+  <path d="M 236 548 L 236 778" class="flow"/>
+  <text x="230" y="588" class="lbk" text-anchor="end">first / last</text>
+  <text x="230" y="604" class="lbk" text-anchor="end">micro-op,</text>
+  <text x="230" y="620" class="lbk" text-anchor="end">CTA id</text>
+  <path d="M 300 778 L 300 550" class="flow"/>
+  <text x="306" y="660" class="lbk">cta_conflict</text>
+
+  <!-- A refill -->
+  <path d="M 450 830 L 400 830 L 400 550" class="flowg"/>
+  <text x="406" y="740" class="lbg">A refills</text>
+
+  <!-- B row to ⑦ -->
+  <path d="M 720 780 L 720 562" class="flowb"/>
+  <text x="728" y="600" class="lbl">B row, to all Q cores</text>
+
+  <!-- lane gather -->
+  <rect x="1350" y="284" width="170" height="422" rx="6" class="unit"/>
+  <text x="1362" y="306" class="th">VX_lane_gather</text>
+  <text x="1362" y="328" class="ts">the Q blocks' results</text>
+  <text x="1362" y="344" class="ts">→ commit</text>
+
+  <!-- ===================== band 3: VX_tcu_shared ===================== -->
+  <rect x="200" y="750" width="1120" height="160" class="grp"/>
+  <text x="956" y="770" class="th">VX_tcu_shared</text>
+
+  <rect x="216" y="780" width="164" height="114" rx="6" class="unit"/>
+  <rect x="320" y="785" width="54" height="15" rx="3" class="tag"/><text x="347" y="796" class="tagt">WGMMA</text>
+  <text x="226" y="818" class="th"><tspan class="num">⑤</tspan> CTA lock</text>
+  <text x="226" y="838" class="ts">one CTA owns the</text>
+  <text x="226" y="854" class="ts">B buffer from a block's</text>
+  <text x="226" y="870" class="ts">first to its last micro-op;</text>
+  <text x="226" y="886" class="ts">other CTAs: deferred</text>
+
+  <rect x="450" y="780" width="230" height="114" rx="6" class="unit"/>
+  <rect x="620" y="785" width="54" height="15" rx="3" class="tag"/><text x="647" y="796" class="tagt">WGMMA</text>
+  <text x="460" y="818" class="th">VX_tcu_tbuf arbiter</text>
+  <text x="460" y="838" class="ts">Q A buffers + 1 B buffer</text>
+  <text x="460" y="854" class="ts">share one LMEM read</text>
+  <text x="460" y="870" class="ts">port, A buffers first</text>
+  <path d="M 680 837 L 698 837" class="flowg"/>
+
+  <rect x="700" y="780" width="240" height="114" rx="6" class="unit"/>
+  <rect x="880" y="785" width="54" height="15" rx="3" class="tag"/><text x="907" y="796" class="tagt">WGMMA</text>
+  <text x="732" y="818" class="th"><tspan class="num">⑥b</tspan> VX_tcu_bbuf</text>
+  <text x="732" y="838" class="ts">one B row for all Q</text>
+  <text x="732" y="854" class="ts">blocks; key {desc_b, row}</text>
+  <text x="732" y="870" class="ts">the block furthest behind</text>
+  <text x="732" y="886" class="ts">picks the row</text>
+
+  <rect x="1000" y="780" width="300" height="114" rx="6" class="core"/>
+  <rect x="1240" y="785" width="54" height="15" rx="3" class="tag"/><text x="1267" y="796" class="tagt">WGMMA</text>
+  <text x="1010" y="818" class="th">VX_txbar_arb</text>
+  <text x="1010" y="838" class="ts">the Q blocks' arrivals → 1,</text>
+  <text x="1010" y="854" class="ts">round-robin, one output register</text>
+  <text x="1010" y="874" class="tt">about 3 cycles from the array</text>
+  <text x="1010" y="888" class="tt">taking the commit to the barrier</text>
+
+  <path d="M 1150 690 L 1150 778" class="flowp"/>
+  <text x="1158" y="740" class="lbp"><tspan class="num">⑪</tspan> WG_COMMIT arrivals</text>
+
+  <!-- AGU fetch -->
+  <path d="M 100 540 L 100 958" class="flow"/>
+  <text x="108" y="740" class="lbk">TCU_LD fetch</text>
+
+  <!-- ===================== band 4 ===================== -->
+  <rect x="24" y="960" width="156" height="140" rx="6" class="mem"/>
+  <text x="34" y="982" class="th">LSU scheduler</text>
+  <text x="34" y="1002" class="ts">of the slice; the</text>
+  <text x="34" y="1018" class="ts">AGU is its second</text>
+  <text x="34" y="1034" class="ts">client</text>
+
+  <rect x="200" y="960" width="320" height="140" rx="6" class="mem"/>
+  <text x="210" y="982" class="th">VX_lmem_unit (LMEM)</text>
+  <text x="210" y="1002" class="ts">banked shared memory</text>
+  <text x="210" y="1020" class="ts">DMA row-read port: the tile buffers</text>
+  <text x="210" y="1036" class="ts">DMA row-write port: DXA</text>
+  <text x="210" y="1054" class="ts">a row write and a row read alternate</text>
+  <text x="210" y="1070" class="ts">when both are pending</text>
+  <path d="M 480 958 L 480 896" class="flowg"/>
+  <text x="488" y="930" class="lbg">bank rows</text>
+
+  <rect x="580" y="960" width="230" height="140" rx="6" class="mem"/>
+  <text x="590" y="982" class="th">DXA copy engine</text>
+  <text x="590" y="1002" class="ts">tiles, global → LMEM</text>
+  <text x="590" y="1022" class="ts">VX_dxa_completion: one</text>
+  <text x="590" y="1038" class="ts">completion per copy, queue</text>
+  <text x="590" y="1054" class="ts">of NUM_WARPS; never waits</text>
+  <path d="M 580 1030 L 522 1030" class="flowg"/>
+  <text x="530" y="1022" class="lbg">writes</text>
+  <path d="M 810 1030 L 868 1030" class="flowp"/>
+  <text x="818" y="1022" class="lbp">done</text>
+
+  <rect x="870" y="960" width="190" height="140" rx="6" class="core"/>
+  <text x="880" y="982" class="th">VX_txbar_arb</text>
+  <text x="880" y="1000" class="ts">in VX_core</text>
+  <text x="880" y="1020" class="ts">fixed priority: DXA</text>
+  <text x="880" y="1036" class="ts">completions first,</text>
+  <text x="880" y="1052" class="ts">then TCU arrivals</text>
+  <path d="M 1030 894 L 1030 958" class="flowp"/>
+  <text x="1038" y="930" class="lbp">arrivals</text>
+  <path d="M 1060 1030 L 1118 1030" class="flowp"/>
+  <text x="1068" y="1022" class="lbp">posted</text>
+  <text x="1066" y="1046" class="lbp">updates</text>
+
+  <rect x="1120" y="960" width="200" height="140" rx="6" class="core"/>
+  <text x="1130" y="982" class="th">VX_bar_unit</text>
+  <text x="1130" y="1000" class="ts">in VX_warp_shared_unit</text>
+  <text x="1130" y="1020" class="ts">count, events, phase and</text>
+  <text x="1130" y="1036" class="ts">wait mask per barrier; a</text>
+  <text x="1130" y="1052" class="ts">completed generation</text>
+  <text x="1130" y="1068" class="ts">flips the phase and</text>
+  <text x="1130" y="1084" class="ts">releases its waiters</text>
+
+  <rect x="1380" y="960" width="156" height="140" rx="6" class="core"/>
+  <text x="1390" y="982" class="th"><tspan class="num">⑫</tspan> VX_wctl_unit</text>
+  <text x="1390" y="1002" class="ts">WG_WAIT: a barrier</text>
+  <text x="1390" y="1018" class="ts">wait without the</text>
+  <text x="1390" y="1034" class="ts">drain; returns at</text>
+  <text x="1390" y="1050" class="ts">once if the phase</text>
+  <text x="1390" y="1066" class="ts">has moved on</text>
+  <path d="M 1380 1030 L 1322 1030" class="flowp"/>
+  <text x="1330" y="1022" class="lbp">wait</text>
+  <path d="M 1458 926 L 1458 958" class="flow"/>
+  <text x="1344" y="940" class="lbk">WG_WAIT (SFU)</text>
+
+  <!-- ===================== legend ===================== -->
+  <line x1="24" y1="1118" x2="1536" y2="1118" stroke="#d5dce3" stroke-width="1"/>
+  <text x="24" y="1145" class="num" style="font-size:14px">①–⑫</text><text x="78" y="1145" class="lbk">steps, in §3 order</text>
+  <rect x="236" y="1131" width="34" height="18" rx="3" class="box"/><text x="278" y="1145" class="lbk">issue pipeline</text>
+  <rect x="380" y="1131" width="34" height="18" rx="3" class="unit"/><text x="422" y="1145" class="lbk">tensor logic</text>
+  <rect x="516" y="1131" width="34" height="18" rx="3" class="mem"/><text x="558" y="1145" class="lbk">memory, LSU, DXA</text>
+  <rect x="690" y="1131" width="34" height="18" rx="3" class="core"/><text x="732" y="1145" class="lbk">barrier side</text>
+  <rect x="836" y="1132" width="54" height="15" rx="3" class="tag"/><text x="863" y="1143" class="tagt">WGMMA</text>
+  <text x="898" y="1145" class="lbk">built only with VX_CFG_TCU_WGMMA_ENABLE</text>
+
+  <path d="M 24 1172 L 70 1172" class="flow"/><text x="78" y="1177" class="lbk">micro-ops, operands, results</text>
+  <path d="M 270 1172 L 316 1172" class="flowb"/><text x="324" y="1177" class="lbk">tile-buffer operands</text>
+  <path d="M 470 1172 L 516 1172" class="flowg"/><text x="524" y="1177" class="lbk">LMEM traffic</text>
+  <path d="M 630 1172 L 676 1172" class="flowp"/><text x="684" y="1177" class="lbk">barrier traffic</text>
+  <text x="24" y="1203" class="tt">A WMMA takes the steps without a WGMMA tag, with A, B and C from registers; a TCU_LD stops at the metadata step. A block runs one WGMMA at a time. Q = ISSUE_WIDTH.</text>
 </svg>
