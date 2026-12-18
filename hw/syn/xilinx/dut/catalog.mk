@@ -202,7 +202,10 @@ top_IP  := 1
 top_EXT := 1
 top_AFU := 1
 top_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache \
-           -I$(RTL_DIR)/cp -I$(AFU_DIR) -I$(AFU_COMMON_DIR) $(FPU_INC)
+           -I$(RTL_DIR)/cp -I$(RTL_DIR)/display -I$(AFU_DIR) -I$(AFU_COMMON_DIR) $(FPU_INC)
+# With the display engine on (as in the whole-GPU profiles), its pixel clock,
+# as for the display DUT.
+top_CLOCKS = $(if $(filter -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_DISPLAY_ENABLE=1,$(CONFIGS)),vid_clk=148.5)
 # The extension packages extensions.mk appends import VX_gpu_pkg types, so the
 # AFU port probe must read VX_gpu_pkg first.
 top_PKG  = $(RTL_DIR)/VX_gpu_pkg.sv

@@ -4,9 +4,11 @@
   "description": "fullgpu64 at XLEN 32: every hardware feature of the 32-bit machine (no D; with AMO64, the .D atomics of a 32-bit hart).",
   "xlen": 32,
   "core": {
-    "VX_CFG_EXT_AMO64_ENABLE": true
+    "VX_CFG_EXT_AMO64_ENABLE": true,
+    "VX_CFG_LMEM_NUM_BANKS": 32
   },
   "sources": {
-    "xlen": "The 32-bit counterpart of fullgpu64; D follows XLEN, so it is off here, and AMO64 (XLEN 32 only) is on"
+    "xlen": "The 32-bit counterpart of fullgpu64; D follows XLEN, so it is off here, and AMO64 (XLEN 32 only) is on",
+    "LMEM_NUM_BANKS": "Vortex banks are XLEN wide: 32 banks of 4 B keep fullgpu64's (and the rtx5080's) 128 B per clock, and a bank-row holds a whole 32-word TCU B row (VX_tcu_bbuf)"
   }
 }
