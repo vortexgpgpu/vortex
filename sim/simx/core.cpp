@@ -1114,6 +1114,13 @@ public:
     trace->ibuf_time = SimPlatform::instance().cycles();
     ibuffer->push(trace, 1);
 
+    // An empty buffer can pass a non-macro instruction straight into
+    // the staging register and return its credit on this cycle.
+    if (VX_CFG_FETCH_INFLIGHT > 1 && !head_staged_.at(trace->wid) && ibuf_queued_.at(trace->wid) == 1 && !instr->is_macro_op()) {
+      head_staged_.at(trace->wid) = true;
+      this->ibuf_release(trace->wid);
+    }
+
     return group_more;
   }
 
