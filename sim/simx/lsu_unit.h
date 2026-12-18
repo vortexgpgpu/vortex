@@ -82,6 +82,7 @@ public:
 
   // The blocks' drained levels, bit b for block b, sent whenever one changes.
   SimPortOut<uint32_t> drained_out;
+  SimPortOut<uint32_t> requests_sent_out;
 
   // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
@@ -363,6 +364,7 @@ private:
 
   // The levels last sent on drained_out.
   uint32_t drained_sent_;
+  uint32_t requests_sent_ = LSU_BLOCKS_MASK;
 
   // The newest level from lmem_ready_in, and the cycle a block last sent a
   // request toward local memory.

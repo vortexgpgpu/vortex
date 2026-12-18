@@ -39,6 +39,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
     // This is the CUDA __syncthreads / OpenCL barrier(CLK_LOCAL_MEM_FENCE)
     // contract.
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent;
     wire [MMU_EMPTY_W-1:0] mmu_empty;
 
     // Each LSU block's store path has handed its requests to the L1 and local
@@ -63,6 +64,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
         output sjoin,
         input  warp_pending_alm_empty,
         input  lsu_sched_empty,
+        input  lsu_sched_sent,
         input  lsu_store_empty,
         input  mmu_empty,
         output dvstack_wid,
@@ -81,6 +83,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
         input  sjoin,
         output warp_pending_alm_empty,
         output lsu_sched_empty,
+        output lsu_sched_sent,
         output lsu_store_empty,
         output mmu_empty,
         input  dvstack_wid,

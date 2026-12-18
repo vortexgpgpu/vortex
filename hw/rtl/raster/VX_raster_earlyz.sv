@@ -431,6 +431,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
         `UNUSED_PIN (core_req_ready_rd),
         `UNUSED_PIN (core_req_ready_wr),
         `UNUSED_PIN (req_queue_empty),
+        `UNUSED_PIN (req_queue_sent),
         `UNUSED_PIN (req_queue_rw_notify),
 
         // Output response

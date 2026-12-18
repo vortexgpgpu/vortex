@@ -89,6 +89,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     VX_lsu_mem_if.slave lsu_mem_if [NUM_BLOCKS],
 
     // DMA row writes and row reads
+    output wire store_empty,
     VX_mem_bus_if.slave dma_wr_if,
     VX_mem_bus_if.slave dma_rd_if
 );
@@ -478,7 +479,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .perf_held    (e_perf_held[e])
         );
     end
-    `UNUSED_VAR ({e_busy, e_holds_write})
+    `UNUSED_VAR (e_busy)
+    assign store_empty = ~(| (in_valid & ~in_read)) && ~(| e_holds_write);
     wire a_pass_amo = | e_pass_amo;
     logic [NUM_BANKS-1:0] a_bank_valid, a_bank_rw;
     logic a_bank_amo;

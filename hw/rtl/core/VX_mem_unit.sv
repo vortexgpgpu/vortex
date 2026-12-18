@@ -43,6 +43,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
     input fence_op_t        flush_op,
     VX_mem_bus_if.master    dcache_bus_if [DCACHE_NUM_REQS],
 
+    output wire             lmem_store_empty,
     // a flush lane holds a request at the D-cache port
     output wire             busy
 );
@@ -169,6 +170,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
         .lmem_perf     (lmem_perf),
     `endif
         .lsu_mem_if    (lmem_if),
+        .store_empty   (lmem_store_empty),
         .dma_wr_if     (lmem_dma_wr_if),
         .dma_rd_if     (lmem_dma_rd_if)
     );
@@ -178,6 +180,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
 `ifdef PERF_ENABLE
     assign lmem_perf = '0;
 `endif
+    assign lmem_store_empty = 1'b1;
 
 `endif
 

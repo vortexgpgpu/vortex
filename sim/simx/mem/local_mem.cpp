@@ -989,6 +989,39 @@ public:
     this->send_ready();
   }
 
+  bool holds_store() const {
+    auto pending_write = [](const Engine &e) {
+      auto has_write = [](const Request &r) {
+        for (uint32_t c = 0; c < r.n; ++c) {
+          if (!is_plain_read(r.ctx[c].req)) {
+            return true;
+          }
+        }
+        return false;
+      };
+      if (e.s1_valid && has_write(e.s1)) {
+        return true;
+      }
+      for (const auto &r : e.s0) {
+        if (has_write(r)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    for (auto &in : simobject_->ReqIn) {
+      if (!in.empty() && !is_plain_read(in.peek())) {
+        return true;
+      }
+    }
+    for (const auto &e : rows_) {
+      if (pending_write(e)) {
+        return true;
+      }
+    }
+    return pending_write(engine_);
+  }
+
   bool busy() const {
     bool idle = (stall_cycles_ == 0) && !dma_slot_ && !sel_valid_ && !pair_ && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
     for (auto& r : rsp_regs_) {
@@ -1012,6 +1045,7 @@ LocalMem::LocalMem(const SimContext &ctx, const char *name, const Config &config
     , ReqIn(this, config.num_blocks, 2)
     , RspOut(this, config.num_blocks)
     , ReqReadyOut(this, config.num_blocks)
+    , StoreEmptyOut(this)
     , DmaInputs(this, config.dma_clients * DMA_PORTS, 2)
     , DmaOutputs(this, config.dma_clients * DMA_PORTS)
     , impl_(new Impl(this, config)) {}
@@ -1022,10 +1056,18 @@ LocalMem::~LocalMem() {
 
 void LocalMem::on_reset() {
   impl_->reset();
+  store_empty_ = true;
 }
 
 void LocalMem::on_tick() {
   impl_->tick();
+  if (VX_CFG_BAR_DRAIN_SCOPE != 0) {
+    bool empty = !impl_->holds_store();
+    if (store_empty_ != empty) {
+      StoreEmptyOut.send(empty);
+      store_empty_ = empty;
+    }
+  }
 }
 
 bool LocalMem::busy() const {

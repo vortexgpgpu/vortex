@@ -221,6 +221,7 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
         `UNUSED_PIN (lmem_perf),
     `endif
         .lsu_mem_if (lsu_mem_if),
+        `UNUSED_PIN (store_empty),
         .dma_wr_if  (dma_wr_if),
         .dma_rd_if  (dma_rd_if)
     );

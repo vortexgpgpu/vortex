@@ -266,6 +266,7 @@ LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
     , mem_rsp_in(this, VX_CFG_NUM_LSU_BLOCKS, 1)
     , lmem_ready_in(this, VX_CFG_NUM_LSU_BLOCKS)
     , drained_out(this)
+    , requests_sent_out(this)
     , rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , no_rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , pending_loads_(0)
@@ -327,6 +328,7 @@ void LsuUnit::on_reset() {
 	}
 	pending_loads_ = 0;
   drained_sent_ = LSU_BLOCKS_MASK;
+  requests_sent_ = LSU_BLOCKS_MASK;
   // local memory resets with its arbiter idle: only a single block's
   // request goes straight to the engine
   lmem_ready_.fill(VX_CFG_NUM_LSU_BLOCKS == 1 || VX_CFG_LMEM_WR_ROW);
@@ -1567,8 +1569,19 @@ void LsuUnit::on_tick() {
   }
 
   uint32_t drained = 0;
+  uint32_t sent = 0;
   for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
     drained |= uint32_t(this->drained(b)) << b;
+    if (VX_CFG_BAR_DRAIN_SCOPE != 0) {
+      const auto &state = states_.at(b);
+      if (state.req_queue.empty() && state.agu_stage[0].empty() && state.agu_stage[1].empty()) {
+        sent |= 1u << b;
+      }
+    }
+  }
+  if (VX_CFG_BAR_DRAIN_SCOPE != 0 && sent != requests_sent_) {
+    requests_sent_out.send(sent);
+    requests_sent_ = sent;
   }
   if (drained != drained_sent_) {
     drained_out.send(drained);

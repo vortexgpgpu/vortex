@@ -391,6 +391,8 @@ public:
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_csr_wr_out.bind(&simobject_->sched_csr_wr_in);
     // The drained level is combinational from the LSU's queue state; the SFU,
     // created after the LSU, sees it in the cycle the LSU drives it.
+    lsu->requests_sent_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->requests_sent_in, 0);
+    local_mem_->StoreEmptyOut.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->store_empty_in, 0);
     lsu->drained_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->lsu_drained_in, 0);
 #ifdef VX_CFG_EXT_TCU_ENABLE
     snprintf(sname, 100, "%s-tcu", name.c_str());

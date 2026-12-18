@@ -47,6 +47,8 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , sched_unlock_out(this)
     , sched_csr_wr_out(this)
     , lsu_drained_in(this, 2)
+    , requests_sent_in(this, 2)
+    , store_empty_in(this, 2)
 #ifdef VX_CFG_VM_ENABLE
     , dcache_path_idle_in(this, DCACHE_PATH_NUM_LEVELS, 2)
 #endif
@@ -178,17 +180,31 @@ static uint32_t warp_lsu_blocks(uint32_t wid) {
 // a barrier that waited on them would hold its SFU block's queue, and the
 // warps of its issue slot behind it, for as long as other slots keep their
 // own blocks busy.
-bool SfuUnit::mem_drained(uint32_t wid) const {
+bool SfuUnit::mem_drained(uint32_t wid, bool scoped) const {
 #ifdef VX_CFG_VM_ENABLE
   if (dcache_path_busy_ != 0) {
     return false;
   }
 #endif
   uint32_t blocks = warp_lsu_blocks(wid);
-  return pending_alm_empty_.at(wid) && (lsu_drained_ & blocks) == blocks && core_->mem_req_drained(blocks);
+  uint32_t ready = scoped ? requests_sent_ : lsu_drained_;
+  return pending_alm_empty_.at(wid) && (ready & blocks) == blocks && (!scoped || store_empty_) && core_->mem_req_drained(blocks);
+}
+
+bool SfuUnit::scoped_bar(const instr_trace_t *trace) const {
+  auto op = std::get_if<WctlType>(&trace->op_type);
+  return VX_CFG_BAR_DRAIN_SCOPE != 0 && op && *op == WctlType::BAR && !std::get<IntrWctlArgs>(trace->instr_ptr->get_args()).is_bar_arrive;
 }
 
 void SfuUnit::on_tick() {
+  while (!store_empty_in.empty()) {
+    store_empty_ = store_empty_in.peek();
+    store_empty_in.pop();
+  }
+  while (!requests_sent_in.empty()) {
+    requests_sent_ = requests_sent_in.peek();
+    requests_sent_in.pop();
+  }
   while (!lsu_drained_in.empty()) {
     lsu_drained_ = lsu_drained_in.peek();
     lsu_drained_in.pop();
@@ -447,10 +463,10 @@ void SfuUnit::on_tick() {
 			auto& ba = bar_arrive_.at(b);
 			uint64_t now = SimPlatform::instance().cycles();
 			if (ba.trace != trace) {
-				if (!this->mem_drained(trace->wid)) {
-					continue;
-				}
-				ba = BarArrive{trace, now, false, WarpCtl()};
+        if (!this->mem_drained(trace->wid, scoped_bar(trace))) {
+          continue;
+        }
+        ba = BarArrive{trace, now, false, WarpCtl()};
 				ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
 				continue;
 			}
@@ -492,8 +508,8 @@ void SfuUnit::on_tick() {
 					if (!pending_alm_empty_.at(trace->wid))
 						continue; // wait for the warp's prior instrs to retire
         } else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
-					if (!this->mem_drained(trace->wid))
-						continue;
+          if (!this->mem_drained(trace->wid, scoped_bar(trace)))
+            continue;
 				}
 			}
 		}
@@ -576,6 +592,8 @@ void SfuUnit::on_reset() {
 #endif
   bar_arrive_.fill(BarArrive{});
   lsu_drained_ = ~0u;
+  requests_sent_ = ~0u;
+  store_empty_ = true;
 #ifdef VX_CFG_VM_ENABLE
   dcache_path_idle_.fill(true);
   dcache_path_busy_ = 0;
@@ -670,7 +688,8 @@ SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 		}
     if ((*wctl_p == WctlType::BAR || *wctl_p == WctlType::FRAG_RELEASE) && trace->eop) {
       uint32_t blocks = warp_lsu_blocks(trace->wid);
-      if ((lsu_drained_ & blocks) != blocks) {
+      uint32_t ready = scoped_bar(trace) ? requests_sent_ : lsu_drained_;
+      if ((ready & blocks) != blocks) {
         return RES_NONE;
       }
     }

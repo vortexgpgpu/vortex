@@ -81,6 +81,7 @@ public:
   // cycle if the arbiter chose the block and stage 0 has room, both
   // registers, so the level leaves at the end of the tick.
   SimPortOutArray<bool> ReqReadyOut;
+  SimPortOut<bool> StoreEmptyOut;
 
   // DMA port: client c uses channels [c * DMA_PORTS, (c + 1) * DMA_PORTS).
   SimPortInArray<MemReq> DmaInputs;
@@ -99,6 +100,7 @@ protected:
 
   class Impl;
   Impl* impl_;
+  bool store_empty_ = true;
 
   friend class SimObject<LocalMem>;
 };

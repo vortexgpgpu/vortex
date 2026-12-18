@@ -171,6 +171,8 @@ VX_CFG_NUM_THREADS = 4
 VX_CFG_NUM_BARRIERS = 8
 # Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width.
 VX_CFG_MAX_BAR_EVENTS = 32
+# A blocking barrier can leave unrelated read responses in flight after request drain.
+VX_CFG_BAR_DRAIN_SCOPE = 0
 # A local barrier's expect_tx with rs2[30] set also arrives on it, after adding its transactions: arrive.expect_tx in one
 # instruction (operand fields: docs/designs/barrier_unit.md §2). Part of DXA, which completes transactions.
 VX_CFG_BAR_ARRIVE_TX_ENABLE = false
