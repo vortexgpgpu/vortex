@@ -39,6 +39,7 @@ namespace vt = vortex::tensor;
 using cfg    = vt::wmma_config_t<VX_CFG_NUM_THREADS>;
 using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::fp32, vt::fp32>;
 static constexpr uint32_t kFedpWords = wg_cfg::fedpK;
+static constexpr uint32_t kMaxFedpWords = std::max<uint32_t>(kFedpWords, wg_cfg::sp_k_words);
 #ifdef VX_CFG_TCU_FEDP2K
 static constexpr bool kFedp2K = true;
 #else
@@ -227,24 +228,25 @@ static_assert(kTfrW >= 25 && kTfrW <= 49, "VX_CFG_TCU_ALIGN_BITS_MAX must be 24.
 template <typename It, typename Ot>
 struct FEDP {
   using itype = typename It::dtype;
-  static uint32_t eval(const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val) {
-    return eval_n(a_row, b_col, c_val, cfg::tcK);
+  static uint32_t eval(TfrFedp &tfr, const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val) {
+    return eval_n(tfr, a_row, b_col, c_val, cfg::tcK);
   }
 
-  static uint32_t eval_n(const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val, uint32_t k_words) {
+  static uint32_t eval_n([[maybe_unused]] TfrFedp &tfr, const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val, uint32_t k_words) {
     constexpr uint32_t i_ratio = sizeof(uint32_t) / sizeof(itype);
     static_assert(i_ratio * sizeof(itype) == sizeof(uint32_t), "FEDP: tcK * i_ratio must be <= 32");
 #ifdef VX_CFG_TCU_TYPE_TFR
     if constexpr (std::is_same_v<Ot, vt::fp32> && TfrFormat<It>::valid) {
-      std::vector<uint32_t> a(k_words), b(k_words);
+      assert(k_words <= kMaxFedpWords);
+      std::array<uint32_t, kMaxFedpWords> a, b;
       for (uint32_t z = 0; z < k_words; ++z) {
         a[z] = a_row[z].u32;
         b[z] = b_col[z].u32;
       }
-      TfrFedp fedp(TfrFormat<It>::eb, TfrFormat<It>::sb, kTfrFrm, kTfrW, false, false, TfrFormat<It>::align);
+      tfr.set_format(TfrFormat<It>::eb, TfrFormat<It>::sb, TfrFormat<It>::align);
       float c;
       std::memcpy(&c, &c_val, sizeof(c));
-      float d = fedp(a.data(), b.data(), c, k_words);
+      float d = tfr(a.data(), b.data(), c, k_words);
       uint32_t d_bits;
       std::memcpy(&d_bits, &d, sizeof(d_bits));
       return d_bits;
@@ -279,11 +281,11 @@ struct FEDP {
 
 template <>
 struct FEDP<vt::int4, vt::int32>{
-  static uint32_t eval(const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val) {
-    return eval_n(a_row, b_col, c_val, cfg::tcK);
+  static uint32_t eval(TfrFedp &tfr, const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val) {
+    return eval_n(tfr, a_row, b_col, c_val, cfg::tcK);
   }
 
-  static uint32_t eval_n(const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val, uint32_t k_words) {
+  static uint32_t eval_n([[maybe_unused]] TfrFedp &tfr, const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val, uint32_t k_words) {
     auto acc = bit_cast<int32_t>(c_val);
     for (uint32_t z = 0; z < k_words; ++z) {
       auto a = a_row[z].u32;
@@ -306,11 +308,11 @@ struct FEDP<vt::int4, vt::int32>{
 
 template <>
 struct FEDP<vt::uint4, vt::int32>{
-  static uint32_t eval(const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val) {
-    return eval_n(a_row, b_col, c_val, cfg::tcK);
+  static uint32_t eval(TfrFedp &tfr, const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val) {
+    return eval_n(tfr, a_row, b_col, c_val, cfg::tcK);
   }
 
-  static uint32_t eval_n(const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val, uint32_t k_words) {
+  static uint32_t eval_n([[maybe_unused]] TfrFedp &tfr, const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val, uint32_t k_words) {
     auto acc = bit_cast<int32_t>(c_val);
     for (uint32_t z = 0; z < k_words; ++z) {
       auto a = a_row[z].u32;
@@ -325,7 +327,7 @@ struct FEDP<vt::uint4, vt::int32>{
   }
 };
 
-using PFN_FEDP_N = uint32_t (*)(const reg_data_t*, const reg_data_t*, uint32_t, uint32_t);
+using PFN_FEDP_N = uint32_t (*)(TfrFedp &, const reg_data_t *, const reg_data_t *, uint32_t, uint32_t);
 
 static PFN_FEDP_N select_FEDP_N(uint32_t IT, uint32_t OT) {
   switch (OT) {
@@ -2756,8 +2758,9 @@ private:
           std::abort();
         }
         uint32_t sparse_ratio = is_sparse ? 2 : 1;
-        std::vector<uint32_t> a(fedp_words), b(fedp_words);
-        std::vector<uint8_t> sf_a(2 * fedp_words), sf_b(2 * fedp_words);
+        assert(fedp_words <= kMaxFedpWords);
+        std::array<uint32_t, kMaxFedpWords> a, b;
+        std::array<uint8_t, 2 * kMaxFedpWords> sf_a, sf_b;
         for (uint32_t z = 0; z < fedp_words; ++z) {
           a[z] = a_row[z].u32;
           b[z] = b_col[z].u32;
@@ -2779,10 +2782,10 @@ private:
 #endif
         uint32_t slot_lanes = std::min<uint32_t>(4 / kSlotSparse, 2 * kFedpWords);
         uint32_t sf_slots = std::max<uint32_t>(1, (2 * fedp_words) / slot_lanes);
-        TfrFedp fedp(eb, sb, kTfrFrm, kTfrW);
+        tfr_.set_format(eb, sb);
         float c;
         std::memcpy(&c, &c_val, sizeof(c));
-        float d = fedp(a.data(), b.data(), c, fedp_words, sf_a.data(), sf_b.data(), scale, sf_slots,
+        float d = tfr_(a.data(), b.data(), c, fedp_words, sf_a.data(), sf_b.data(), scale, sf_slots,
                        VX_CFG_TCU_LNSF4_ANTILOG_BITS);
         uint32_t d_bits;
         std::memcpy(&d_bits, &d, sizeof(d_bits));
@@ -3011,10 +3014,10 @@ private:
         auto b_col = &b_tile[(i * cfg::tcN + j) * k_words];
 
         uint32_t d_val = vt::mx_scale_format(fmt_s)
-                       ? eval_mx_fedp(wid, fmt_s, fmt_d, step_m, step_n, step_k,
-                                      i, j, a_row, b_col, c_val, is_sparse,
-                                      fedp_words, tile_k_words)
-                       : fedp(a_row, b_col, c_val, k_words);
+                             ? eval_mx_fedp(wid, fmt_s, fmt_d, step_m, step_n, step_k,
+                                            i, j, a_row, b_col, c_val, is_sparse,
+                                            fedp_words, tile_k_words)
+                             : fedp(tfr_, a_row, b_col, c_val, k_words);
 
         rd_data.at(t).u64 = nan_box(d_val);
         DTH(3, simobject_->name() << " FEDP"
@@ -3031,6 +3034,7 @@ private:
   Core*         core_;
   // Read for a warp's CTA id.
   const Scheduler &sched_;
+  mutable TfrFedp tfr_{5, 10, kTfrFrm, kTfrW};
   // VORTEX_TCU_TRACE=1: CSV trace of the sparse metadata path on stderr.
   const bool tcu_trace_ = [] {
     const char *p = std::getenv("VORTEX_TCU_TRACE");

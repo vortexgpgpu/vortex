@@ -59,6 +59,16 @@ public:
     assert(W_ >= 25 && W_ <= 49 && trunc_ >= 0 && trunc_ < W_);
   }
 
+  void set_format(int exp_bits, int sig_bits, int align_bits = -1) {
+    exp_bits_ = exp_bits;
+    sig_bits_ = sig_bits;
+    trunc_ = (align_bits < 0) ? 0 : (W_ - 1) - align_bits;
+    req_id_ = 0;
+    assert(exp_bits_ > 0 && exp_bits_ <= 8);
+    assert(sig_bits_ > 0 && sig_bits_ <= 10);
+    assert(trunc_ >= 0 && trunc_ < W_);
+  }
+
   // Block-scale encodings: E8M0 (MXFP8/MXBF8/MXFP4), UE4M3 (NVFP4) or LNS8
   // (LNSF4: a Q4.3 log2 scale).
   enum class Scale {
@@ -97,15 +107,15 @@ public:
     const auto c_dec = decode_input(c_enc, 8, 23);
     const auto c_term = decodeC_to_common(c_dec);
 
-    const auto mul_res = (exp_bits_ == 2 && sig_bits_ == 1)
-                       ? multiply_f4(a, b, n, c_term)
-                       : multiply_to_common(decode_inputs(a, b, n), c_term);
+    const auto &mul_res = (exp_bits_ == 2 && sig_bits_ == 1)
+                              ? multiply_f4(a, b, n, c_term)
+                              : multiply_to_common(decode_inputs(a, b, n), c_term);
 
     rtl_watch_s1(mul_res, c_term, c_enc);
 
     HR_ = 32 - lzcN(mul_res.terms.size() - 1, 32);
 
-    const auto aln = alignment(mul_res);
+    const auto &aln = alignment(mul_res);
 
     rtl_watch_s2(aln, mul_res, c_term, c_enc);
 
@@ -323,11 +333,12 @@ private:
     return d;
   }
 
-  std::vector<std::array<dec_t, 2>> decode_inputs(const uint32_t *a, const uint32_t *b, uint32_t n) {
+  const std::vector<std::array<dec_t, 2>> &decode_inputs(const uint32_t *a, const uint32_t *b, uint32_t n) {
     const uint32_t width = 1u + exp_bits_ + sig_bits_;
     const bool packed = (width <= 16u) && ((32u % width) == 0u);
     const uint32_t epw = packed ? (32u / width) : 1u;
-    std::vector<std::array<dec_t, 2>> out(n * epw);
+    auto &out = decoded_;
+    out.resize(n * epw);
     for (uint32_t w = 0; w < n; ++w) {
       uint32_t aw = a[w], bw = b[w];
       for (uint32_t i = 0; i < epw; ++i) {
@@ -350,12 +361,16 @@ private:
     return {c.sign, Mc, eC, cls, sp};
   }
 
-  mul_res_t multiply_to_common(const std::vector<std::array<dec_t, 2>> &v, const cterm_t &c_term) {
+  const mul_res_t &multiply_to_common(const std::vector<std::array<dec_t, 2>> &v, const cterm_t &c_term) {
     const int sb = sig_bits_, eb = exp_bits_;
-    std::vector<pterm_t> out;
-    std::vector<int> eps; // per-term *window LSB exponent* (not raw Ep/Ec)
-    std::vector<int> sel_eps;
-    std::vector<bool> nonzero;
+    auto &out = mul_.terms;
+    auto &eps = eps_;
+    auto &sel_eps = sel_eps_;
+    auto &nonzero = nonzero_;
+    out.clear();
+    eps.clear();
+    sel_eps.clear();
+    nonzero.clear();
     out.reserve(v.size() + 1);
     eps.reserve(v.size() + 1);
 
@@ -423,8 +438,10 @@ private:
 
     // FP8/BF8: reduce product terms pairwise
     if ((1 + eb + sb) <= 8) {
-      std::vector<pterm_t> red_out;
-      std::vector<int> red_eps;
+      auto &red_out = red_out_;
+      auto &red_eps = red_eps_;
+      red_out.clear();
+      red_eps.clear();
       red_out.reserve((out.size() + 1) / 2);
       red_eps.reserve((eps.size() + 1) / 2);
 
@@ -458,11 +475,13 @@ private:
       eps.swap(red_eps);
     }
 
-    return add_c_term(std::move(out), std::move(eps), c_term, flags);
+    return add_c_term(c_term, flags);
   }
 
   // Append the C term and take every term's shift to the largest exponent.
-  mul_res_t add_c_term(std::vector<pterm_t> out, std::vector<int> eps, const cterm_t &c_term, uint8_t flags) {
+  const mul_res_t &add_c_term(const cterm_t &c_term, uint8_t flags) {
+    auto &out = mul_.terms;
+    auto &eps = eps_;
     bool c_is_zero = (c_term.cls == 0 && c_term.sp == 0);
     int Ec = c_term.Ec + F32_BIAS + EXP_POS_BIAS + 24 - W_;
     if (c_is_zero) {
@@ -478,13 +497,16 @@ private:
 
     int L = *std::max_element(eps.begin(), eps.end());
 
-    std::vector<int> shifts;
+    auto &shifts = mul_.shifts;
+    shifts.clear();
     shifts.reserve(out.size());
     for (size_t i = 0; i < out.size(); ++i) {
       shifts.push_back(L - eps[i]);
     }
 
-    return {out, L , shifts, flags};
+    mul_.L = L;
+    mul_.flags = flags;
+    return mul_;
   }
 
   // Block-scaled fp4 (E2M1). Each element product is an exact integer in
@@ -499,7 +521,7 @@ private:
   //   LNSF4: grouped like NVFP4; the slot's LNS8 scales add as Q4.3 values,
   //   the integer octave joins the exponent and the fraction k selects
   //   round(2^(k/8) * 2^AL) for the one multiply. No NaN.
-  mul_res_t multiply_f4(const uint32_t *a, const uint32_t *b, uint32_t n, const cterm_t &c_term) {
+  const mul_res_t &multiply_f4(const uint32_t *a, const uint32_t *b, uint32_t n, const cterm_t &c_term) {
     assert(sf_a_ && sf_b_ && "fp4 needs block scales");
     const uint32_t lanes = 2 * n;
     // the lane exponent the datapath emits is 10 bits wide; this
@@ -522,8 +544,10 @@ private:
       }
       return dot;
     };
-    std::vector<pterm_t> out(lanes, pterm_t{0, 0});
-    std::vector<int> eps(lanes, kZeroE);
+    auto &out = mul_.terms;
+    auto &eps = eps_;
+    out.assign(lanes, pterm_t{0, 0});
+    eps.assign(lanes, kZeroE);
     uint8_t flags = 0;
     if (c_term.sp == 3) flags |= FL_NAN;
     if (c_term.sp == 1) flags |= FL_PINF;
@@ -543,7 +567,7 @@ private:
         out[lane] = {dot < 0, (std::abs(dot) << 7) & 0xffffff};
         eps[lane] = lane_exp - (WA - 1);
       }
-      return add_c_term(std::move(out), std::move(eps), c_term, flags);
+      return add_c_term(c_term, flags);
     }
 
     assert(sf_slots_ > 0 && (lanes % sf_slots_) == 0);
@@ -584,7 +608,7 @@ private:
       out[lead] = {dot < 0, int(mag & 0xffffff)};
       eps[lead] = lane_exp - (WA - 1);
     }
-    return add_c_term(std::move(out), std::move(eps), c_term, flags);
+    return add_c_term(c_term, flags);
   }
 
   // One fp8 lane: its two products, aligned to the one the datapath picks as
@@ -644,7 +668,7 @@ private:
     return {{s, (int)P}, E};
   }
 
-  align_t alignment(const mul_res_t &res) {
+  const align_t &alignment(const mul_res_t &res) {
     const auto& t = res.terms;
     int L = res.L;
     const auto& shifts = res.shifts;
@@ -654,9 +678,12 @@ private:
     // the window keeps align_bits fraction bits: every term, C included,
     // truncates its lower trunc_ bits
     const uint64_t keep = ~((1ULL << trunc_) - 1);
-    std::vector<uint64_t> dbg_aln_sigs;
-    std::vector<int> dbg_sticky_bits;
-    std::vector<uint64_t> Ts;
+    auto &dbg_aln_sigs = aligned_.dbg_aln_sigs;
+    auto &dbg_sticky_bits = aligned_.dbg_sticky_bits;
+    auto &Ts = aligned_.terms;
+    dbg_aln_sigs.clear();
+    dbg_sticky_bits.clear();
+    Ts.clear();
     int global_sticky = 0;
 
     for (size_t i = 0; i < t.size(); ++i) {
@@ -704,7 +731,10 @@ private:
       global_sticky |= s_bit;
     }
 
-    return {Ts, global_sticky, L, res.flags, dbg_aln_sigs, dbg_sticky_bits};
+    aligned_.sticky = global_sticky;
+    aligned_.L = L;
+    aligned_.flags = res.flags;
+    return aligned_;
   }
 
   acc_t accumulate(const align_t &a) {
@@ -809,7 +839,14 @@ private:
     return s_bit | ((be & 0xff) << 23) | (kept_rounded & 0x7FFFFFu);
   }
 
-  // members --------
+  // Reuse the per-lane scratch across dot products of different formats.
+  std::vector<std::array<dec_t, 2>> decoded_;
+  std::vector<int> eps_, sel_eps_, red_eps_;
+  std::vector<uint8_t> nonzero_;
+  std::vector<pterm_t> red_out_;
+  mul_res_t mul_;
+  align_t aligned_;
+
   int exp_bits_, sig_bits_, frm_, W_, trunc_, HR_;
   bool renorm_, no_window_;
   const uint8_t *sf_a_ = nullptr; // per-lane block scales, null when unscaled
