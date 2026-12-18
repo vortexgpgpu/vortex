@@ -728,6 +728,8 @@ VX_CFG_LMEM_NUM_BANKS = "expr: $VX_CFG_NUM_LSU_LANES"
 VX_CFG_LMEM_STORE_MERGE_ENABLE = false
 # Local (shared) memory multi-request: the engine takes the requests of two LSU blocks in one cycle and serves them together, each bank going to the lowest pending lane of either; an atomic goes alone. Builds nothing with one LSU block.
 VX_CFG_LMEM_MULTI_REQ_ENABLE = false
+# Merge disjoint byte masks even within a four-byte store unit.
+VX_CFG_LMEM_WR_MERGE = 0
 # Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power.
 VX_CFG_LMEM_LOG_SIZE = "expr: clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))"
 # Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a

@@ -143,9 +143,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     localparam CREDIT_WIDTH   = `CLOG2(RSP_QUEUE_SIZE + 1);
     localparam RSP_DATAW      = BLOCK_WIDTH + NUM_LANES + NUM_LANES * WORD_WIDTH + TAG_WIDTH;
     // the 4-byte units of a bank word; a one-unit word has nothing to merge
-    localparam UNIT_SIZE      = 4;
+    localparam UNIT_SIZE      = `VX_CFG_LMEM_WR_MERGE != 0 ? 1 : 4;
     localparam NUM_UNITS      = `UP(WORD_SIZE / UNIT_SIZE);
-    localparam MERGE_ENABLE   = (STORE_MERGE != 0) && (NUM_UNITS > 1);
+    localparam MERGE_ENABLE   = (STORE_MERGE != 0 || `VX_CFG_LMEM_WR_MERGE != 0) && (NUM_UNITS > 1);
     // the lanes of all contexts, context 0's first
     localparam NL             = NUM_CTX * NUM_LANES;
     localparam MULTI          = (NUM_CTX > 1);

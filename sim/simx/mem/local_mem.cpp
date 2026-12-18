@@ -48,7 +48,7 @@ protected:
   // response from its response register
   static constexpr uint32_t RSP_QUEUE_SIZE = 8;
   // a 4-byte bank word has nothing to merge
-  static constexpr bool STORE_MERGE = VX_CFG_LMEM_STORE_MERGE_ENABLED && (VX_CFG_XLEN == 64);
+  static constexpr bool STORE_MERGE = VX_CFG_LMEM_WR_MERGE || (VX_CFG_LMEM_STORE_MERGE_ENABLED && VX_CFG_XLEN == 64);
 #if VX_CFG_EXT_A_ENABLED
   // An atomic reads its word, registers it, then writes the new value back:
   // the two cycles after its pass the banks take nothing else.
@@ -150,6 +150,9 @@ protected:
   uint32_t lane_units(const LsuReq& req, uint32_t i) const {
     uint32_t word_offset = req.addrs.at(i) & (VX_CFG_MEM_BLOCK_SIZE - 1) & ~(config_.word_size - 1);
     uint64_t byteen = req.byteen.at(i) >> word_offset;
+    if (VX_CFG_LMEM_WR_MERGE) {
+      return uint32_t(byteen & ((1u << config_.word_size) - 1));
+    }
     return uint32_t((byteen & 0x0f) != 0) | (uint32_t((byteen & 0xf0) != 0) << 1);
   }
 
