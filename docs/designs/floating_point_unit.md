@@ -265,8 +265,8 @@ special-function units set the ratio from that unit's rate (for example
 **Formats.** The active format comes from `dst_fmt`, never the operand width. Every unit
 NaN-boxes F32 results and reads an unboxed F32 operand as the canonical quiet
 NaN (the STD and DSP FMA and div/sqrt inputs through `fp_unbox_s` /
-`fp_unbox_fmt` in `VX_fpu_pkg`; FPnew through a wrapper in front of the PULP
-divider). Only the FMA keeps separate F32 and F64 datapaths (§4.3); DIV/SQRT,
+`fp_unbox_fmt` in `VX_fpu_pkg`; FPnew's div/sqrt does not, §5). Only the FMA
+keeps separate F32 and F64 datapaths (§4.3); DIV/SQRT,
 CVT and NCP each use one unit sized for the widest format (§4.5).
 
 **FMA.** ![FMA pipeline](../assets/img/fpu_fma_pipeline.svg)
@@ -623,10 +623,17 @@ the Beacon all-features configuration.
   `frm` restores it, and one that reads `fflags` clears them first.
 - **D needs `XLEN = 64`.**
 - **Half precision** is conversion and moves only (Zfhmin).
-- **FPNEW narrowing of infinity:** the pinned cvfpu treats an infinite F2F
-  source as overflow, so `RTZ` and `RDN`/`RUP` toward zero return the largest
-  finite value (`FCVT.S.D`, `FCVT.H.S`, `FCVT.H.D`), and `FCVT.H.S` of a
-  signaling NaN does not raise NV. DPI, STD and DSP are correct.
+- **FPNEW follows the pinned cvfpu**, whose bugs Vortex does not patch (DPI, STD
+  and DSP are correct):
+  - an infinite F2F source is treated as overflow, so `RTZ` and `RDN`/`RUP`
+    toward zero return the largest finite value and raise NX (`FCVT.S.D`,
+    `FCVT.H.S`, `FCVT.H.D`), and `FCVT.H.S` of a signaling NaN does not raise NV;
+  - F2F detects tininess at subnormal precision, not after rounding with an
+    unbounded exponent, so UF differs at the smallest-normal boundary;
+  - div/sqrt uses an unboxed F32 operand as a number, not as the canonical
+    NaN (`XLEN = 64`), and 0/0 raises DZ as well as NV;
+  - with `XLEN = 64` and no D, the 64-bit integer conversions (`FCVT.S.L`,
+    `FCVT.L.S`) return wrong results.
 - **TFU:** FP32 only, subnormal inputs read as zero (subnormal results are
   returned), results within the §7 bounds only, no flags, one rounding (half up).
 

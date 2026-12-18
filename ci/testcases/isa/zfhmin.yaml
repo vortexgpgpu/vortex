@@ -45,6 +45,7 @@ tests:
   app: zfhmin
   args: -n256
   configs: -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FPU_TYPE_FPNEW
+  known_issue: "cvfpu F2F: an infinite source rounds like an overflow; tininess is taken at subnormal precision (#631)"
 # Wide warp with a single FPU lane: conversions split into one packet per thread.
 - id: zfhmin-nt16-fpu1
   via: blackbox
