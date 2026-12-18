@@ -241,7 +241,7 @@ void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
 }
 
 // The raw id carries the CTA in its low byte and the barrier above it.
-void BarrierUnit::on_release(const uint32_t& raw_bar_id) {
+void BarrierUnit::on_release(const uint32_t &raw_bar_id) {
   this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
 }
 
