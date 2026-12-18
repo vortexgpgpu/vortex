@@ -1,62 +1,102 @@
 # Logic-level regression gate (Beacon): the deepest end point of every RTL
-# unit must not get deeper than a checked-in golden result
-# (ci/baselines/synthesis/beacon/<group>.json). See ci/logic_gate.py.
+# unit, and each design's area, must not move past a checked-in golden result.
+# See ci/logic_gate.py and docs/designs/continuous_integration.md 3.5.
 #
-# Sibling of fpga_gate (fpga_gate.yaml) and asic_gate (asic_gate.yaml): same
-# discipline -- golden baseline, results only ever re-recorded by the update command (X-EV-1) --
-# over Beacon (orcaslab/beacon) instead of a synthesis tool. It counts logic
-# levels as Vivado counts them on DEVICE's family (LUTs, CARRY8s, DSP cells,
-# distributed-RAM reads) on the CIRCT netlist the Xilinx flow elaborates, so
-# it gates depth, not Fmax: wires are not in it.
+# This file is the whole gate, in three blocks:
+#
+#   platforms: where a build is measured, and every attribute that measurement
+#              takes: its flow, its device or library, its clock, what it
+#              gates and how tightly, where its baselines live.
+#   tests:     what pytest/CI sees -- the cases, whose `run:` is literally the
+#              command CI executes, one per platform and selection.
+#   builds:    what ci/logic_gate.py reads -- the DUT entries, then the
+#              whole-GPU entries. Each lists the platforms it is measured on.
+#
+# Same discipline as fpga_gate and asic_gate: golden baselines, re-recorded
+# only by the update command (X-EV-1).
 #
 #   - Per unit. A unit is an end point's instance path with generate indices
 #     folded (g_banks_3_bank -> g_banks_*_bank). Every unit at or above the
-#     watch threshold (8 levels at 300 MHz) is recorded; a unit that gets deeper
-#     fails, and so does a new unit at or above the fix threshold (12).
-#   - No tolerance. Beacon is deterministic, so any change in depth is a
+#     watch depth is recorded; a unit that gets deeper fails, and so does a new
+#     unit at or above the fix depth.
+#   - No depth tolerance. Beacon is deterministic, so any change in depth is a
 #     real one; a shallower unit reads IMPROVED, to be locked in by a re-record.
 #   - The tool versions (CIRCT, Beacon) are part of config_hash: a new model
 #     reads STALE, not as a regression.
 #
-# ---------------------------------------------------------------------------
-# Two blocks, two consumers, as in the synthesis gates:
+# On a pull request ci.yml also passes the merge base (BEACON_AGAINST_REV, the
+# default of --against-rev): each build is compared register by register with
+# the same build on the merge base's RTL, so a baseline the pull request
+# re-records cannot hide its own deltas.
 #
-#   tests:   what pytest/CI sees -- ONE case, whose `run:` is literally the
-#            command CI executes.
-#   builds:  what ci/logic_gate.py reads -- the build list. The pytest loader
-#            ignores this key.
-#
-# The builds are fpga_gate.yaml's, DUT for DUT and config for config (`top` as
-# its Vortex core, see below), so where both gates run a DUT they measure the same RTL, and a unit this gate flags
-# can be read against the Fmax gate's critical paths. clock_mhz is the Fmax
-# gate's target, recorded for that comparison; Beacon's thresholds are
-# 300 MHz ones.
-#
-# The gate runs with perf_gate: a perf_gate regression is cycles, this one is
-# depth and area, and both are asserted on every change to the RTL. Its cases
-# are on the rtlsim driver at tier smoke, so ci.yml plans its cell exactly when
-# it plans perf_gate's rtlsim cells (every pull request, every push that
-# touches the RTL or the config). The cell installs Beacon (`needs`).
-#
-# Two cases, one cell: `gate` measures the builds below on the FPGA flow, and
-# `gate_asic` measures asic_gate.yaml's builds on the ASIC flow
-# (--tool beacon_asic, ASAP7 cell stages, flip-flops and SRAM macros; its
-# baselines are ci/baselines/synthesis/beacon_asic/). On a pull request ci.yml
-# also passes the merge base (BEACON_AGAINST_REV, the default of
-# --against-rev): each build is compared register by register with the same
-# build on the merge base's RTL, so a baseline the pull request re-records
-# cannot hide its own deltas. Both stream their output, so the verdict table
-# is in the CI log.
-#
-# Run one by name:  ci/logic_gate.py -b tcu
+# Run one by name:  ci/logic_gate.py -b tcu                  (fpga)
+#                   ci/logic_gate.py --tool beacon_asic -b tcu (asic)
 # Against master:   ci/logic_gate.py -b tcu --against-rev $(git merge-base HEAD origin/master)
 # By hand, no gate: make -C hw/syn/xilinx/dut tcu-beacon
-# Re-record:        ci/logic_gate.py --update-baseline   (human-reviewed, never CI)
-#                   In a pull request, add --against-rev <merge base>: the
-#                   regressions against it are recorded as accepted, and the
-#                   baseline diff is their review.
+# Re-record:        ci/logic_gate.py [--tool beacon_asic] --update-baseline
+#                   (human-reviewed, never CI). In a pull request, add
+#                   --against-rev <merge base>: the regressions against it are
+#                   recorded as accepted, and the baseline diff is their review.
 # ---------------------------------------------------------------------------
 category: logic_gate
+
+# ---------------------------------------------------------------------------
+# platforms -- read by ci/synth_gate.py, ignored by the pytest catalog loader.
+#
+#   tool        the --tool of ci/logic_gate.py that measures this platform
+#   flow        the DUT tree, relative to a configured build tree; its
+#               dut/catalog.mk names each DUT's top, includes and defines
+#   clock_mhz   the clock a build is held to, unless the build overrides it
+#   gated       metrics asserted against the baseline (all are recorded)
+#   tolerance   the fraction any other metric --gate names may move
+#   thresholds  per gated metric, the fraction it may move from its baseline
+#               (0: any change fails); a build's own `thresholds` win
+#   baselines   where the golden results live, one <group>.json per group
+# ---------------------------------------------------------------------------
+platforms:
+  # Logic levels as Vivado counts them on the part's family (LUTs, CARRY8s,
+  # DSP cells, distributed-RAM reads), on the CIRCT netlist the Xilinx flow
+  # elaborates, and the area as Vivado places it (LUTs, flip-flops,
+  # distributed, block and UltraRAM, DSPs). It gates depth, not Fmax: wires
+  # are not in it.
+  fpga:
+    tool: beacon
+    flow: hw/syn/xilinx/dut
+    part: xcu55c-fsvh2892-2L-e
+    clock_mhz: 300
+    # Levels at the platform clock: a unit at or above `watch` is recorded and
+    # its paths listed; a new one at or above `fix` fails.
+    depth: {watch: 8, fix: 12}
+    gated: [max_levels, lut, ff, lutram, bram, uram, dsp]
+    tolerance: 0.0
+    thresholds: {max_levels: 0.0, lut: 0.05, ff: 0.05, lutram: 0.05, bram: 0.05,
+                 uram: 0.05, dsp: 0.05}
+    baselines: ci/baselines/synthesis/beacon
+
+  # Cell stages on Beacon's ASAP7 model (7.5-track, RVT, TT), converted to a
+  # period with the library's delays; cells, flip-flops and SRAM macros, a
+  # memory without a macro as flip-flops. Flip-flops and cells are held to the
+  # baseline, so a memory that leaves its SRAM macro fails here. The depth
+  # thresholds of the reference diff are the stages that fit 90 % (watch) and
+  # 100 % (fix) of the clock period.
+  asic:
+    tool: beacon_asic
+    flow: hw/syn/yosys/dut
+    pdk: asap7
+    clock_mhz: 1000
+    # The predicted Fmax fails only more than this fraction below the clock: a
+    # backstop for a path far too deep to close, not a timing verdict. Beacon's
+    # period runs 0.59-1.05x OpenSTA's on the 14 DUTs (it prices vm's L2 TLB MRU
+    # update at 46 stages where STA closes it at 1266 MHz). Over every validated
+    # (design, target) pair, the lowest prediction of a design STA closes is
+    # 0.749 of its target, and the highest of one that misses badly is 0.615;
+    # 0.32 splits that gap evenly in ratio and holds at 800 MHz and at 1 GHz.
+    fmax_band: 0.32
+    gated: [ff, cells]
+    tolerance: 0.05
+    thresholds: {ff: 0.05, cells: 0.05}
+    baselines: ci/baselines/synthesis/beacon_asic
+
 defaults:
   # 32-bit only, as the synthesis gates.
   xlen:
@@ -65,22 +105,29 @@ defaults:
   # Any RTL change can move depth.
   touches:
   - hw/rtl/
+
+# ---------------------------------------------------------------------------
+# tests -- the cases CI runs.
+#
+# `trigger: rtl` plans a case with perf_gate's rtlsim cells (every pull
+# request, every push whose diff reaches the RTL or the gate's own flow):
+# perf_gate catches a change that costs cycles, this gate one that costs
+# depth or area. The cases share one cell, which installs Beacon (`needs`),
+# and stream their output, so the verdict table is in the CI log.
+# ---------------------------------------------------------------------------
 tests:
-# Seconds to minutes per DUT: the whole catalog runs in one cell.
+# Every non-opt-in build on each platform: seconds to minutes per DUT.
 - id: gate
   tier: smoke
-  driver: rtlsim
+  trigger: rtl
   needs:
   - beacon
   stream: true
   run: ci/logic_gate.py -j 2 --report logic_gate.json
 
-# asic_gate.yaml's 16 builds (14 of them took 7 minutes at -j 2, 5.4 GB peak per
-# build). Their predicted Fmax is held to their clock_mhz with a wide band, as a
-# backstop; flip-flops and cells to the baseline.
 - id: gate_asic
   tier: smoke
-  driver: rtlsim
+  trigger: rtl
   needs:
   - beacon
   stream: true
@@ -93,7 +140,7 @@ tests:
 # pull request the merge base's build with the same flags gates the depth.
 - id: l1-sector
   tier: smoke
-  driver: rtlsim
+  trigger: rtl
   needs:
   - beacon
   stream: true
@@ -104,20 +151,26 @@ tests:
   - VX_config.toml
   run: ci/logic_gate.py -b vm -b tensor -j 2 --configs="-DVX_CFG_L1_SECTOR_SIZE=32" --report logic_gate_l1_sector.json
 
-# The full-GPU builds (group gpu, below): ~30 min and ~95 GB of memory each,
-# so one at a time, on a large self-hosted machine -- never a hosted runner.
-# Its opt-in tier keeps every CI sweep from picking it up.
+# The whole-GPU builds (group gpu, below), one at a time on a large
+# self-hosted machine: 36-43 GB of memory each on the fpga platform, more than
+# a hosted runner has. Their opt-in tier keeps every CI sweep from picking
+# them up; .github/workflows/logic_gate.yml dispatches them.
 - id: gpu
   tier: timing_gpu
   run: ci/logic_gate.py -b gpu -j 1 --timeout 7200
 
+- id: gpu_asic
+  tier: timing_gpu
+  run: ci/logic_gate.py --tool beacon_asic -b gpu -j 1 --timeout 7200
+
 # ---------------------------------------------------------------------------
-# builds — read by ci/logic_gate.py, ignored by the pytest catalog loader.
+# builds -- read by ci/logic_gate.py, ignored by the pytest catalog loader.
 #
-#   dut         hw/syn/xilinx/dut/catalog.mk target to measure
-#   clock_mhz   the Fmax gate's target for this DUT (recorded, not asserted)
+#   platforms   the platforms (above) this build is measured on
+#   dut         the DUT each platform's flow builds (its dut/catalog.mk target)
 #   configs     EXTRA defines, appended to the catalog's
 #   group       which golden file the results land in
+#   fpga, asic  per-platform overrides of clock_mhz, known_issue, thresholds
 #   xlen        ISA width, when not the gate's default (32); the build runs in
 #               that width's own build tree
 #   profile     hardware profile (profiles/<name>.json) under the configs;
@@ -126,9 +179,14 @@ tests:
 #   interfaces  modules whose outputs must be registered (space separated):
 #               an output bit a combinational path from outside the
 #               instance reaches is recorded, and one more than the
-#               baseline fails
+#               baseline fails (fpga)
 #   known_issue tracked expected failure: still measures and reports, does not
 #               fail the run
+#
+# The fpga builds are fpga_gate.yaml's, DUT for DUT and config for config
+# (`top_vortex` as its Vortex core, see below), so a unit this gate flags can
+# be read against the Fmax gate's critical paths; a build's fpga clock_mhz is
+# the Fmax gate's target, recorded for that comparison.
 # ---------------------------------------------------------------------------
 builds:
 
@@ -136,26 +194,26 @@ builds:
 
 # L1/LLC datapath with atomics: tag/data pipeline, MSHR, AMO unit.
 - id: cache
+  platforms: [fpga, asic]
   group: core
   dut: cache
-  clock_mhz: 300
   configs: -DVX_CFG_EXT_A_ENABLE
 
 # Wide-SIMD core: issue/operand-collect/LSU/FPU at NT=NW=16, plus the RVC
 # decompressor and atomics.
 - id: core
+  platforms: [fpga, asic]
   group: core
   dut: core
-  clock_mhz: 300
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
   interfaces: VX_core
 
 # The same core with wide and matrix loads and stores: the packed-load uop
 # expander and the issue arbiter's hint for its unlocked uop sequences.
 - id: core_ldst
+  platforms: [fpga, asic]
   group: core
   dut: core
-  clock_mhz: 300
   configs: >-
     -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
     -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE
@@ -164,9 +222,9 @@ builds:
 # Warp-wide local memory with two LSU blocks: the one pass engine's block
 # arbitration, the single-ported banks, and the atomic logic.
 - id: lmem
+  platforms: [fpga, asic]
   group: core
   dut: lmem
-  clock_mhz: 300
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE
 
 # fpga_gate's `top` at its config, without the AFU shell: CIRCT's import
@@ -175,9 +233,10 @@ builds:
 # same cross-module paths (socket arbiters, socket MMU, cluster mem network)
 # the per-unit DUTs cut at their ports.
 - id: top_vortex
+  platforms: [fpga, asic]
   group: core
   dut: vortex
-  clock_mhz: 250
+  fpga: {clock_mhz: 250}
   interfaces: VX_core VX_socket VX_cluster
   configs: >-
     -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4
@@ -189,131 +248,142 @@ builds:
 
 # DXA engine: descriptor queue, address generation, multicast distribution.
 - id: dxa
+  platforms: [fpga, asic]
   group: dxa
   dut: dxa
-  clock_mhz: 300
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+
+# --- tfu ---------------------------------------------------------------------
+
+# Special-function datapath at its default single lane, serialized from a
+# 16-lane SFU: the 9-stage table+polynomial pipeline and the 512x72 table ROM.
+- id: tfu
+  platforms: [fpga, asic]
+  group: tfu
+  dut: tfu
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # --- tensor ------------------------------------------------------------------
 
 # TFR tensor core with every datatype plus sparsity and WGMMA.
 - id: tcu
+  platforms: [fpga, asic]
   group: tensor
   dut: tcu
-  clock_mhz: 300
   configs: >-
     -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TCU_TYPE_TFR
     -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT8_ENABLE
     -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_TF32_ENABLE
     -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
 
+# Full tensor subsystem in one wrapper: TCU (WGMMA + MX) + dxa behind a shared L2,
+# 2 cores / socket. Enables come from the flow's tensor DUT.
+- id: tensor
+  platforms: [fpga, asic]
+  group: tensor
+  dut: tensor
+  fpga: {clock_mhz: 250}
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+
 # --- graphics ----------------------------------------------------------------
 
 # Ray-tracing unit: CW-BVH4 walker, box/triangle PEs, short stack.
 - id: rtu
+  platforms: [fpga, asic]
   group: graphics
   dut: rtu
-  clock_mhz: 300
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # Rasterizer: bin/block/quad walker, edge evaluators, rcache port.
 - id: raster
+  platforms: [fpga, asic]
   group: graphics
   dut: raster
-  clock_mhz: 300
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # Output merger: depth/stencil test, blend, ocache port.
 - id: om
+  platforms: [fpga, asic]
   group: graphics
   dut: om
-  clock_mhz: 300
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # Texture unit: address generation, LOD, bilinear filter, tcache port.
 - id: tex
+  platforms: [fpga, asic]
   group: graphics
   dut: tex
-  clock_mhz: 300
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # Geometry front end: vertex fetch, transform engines, cull, primitive writer
 # (VX_raster_geom), the RASTER front end GEOM adds.
 - id: geom
+  platforms: [fpga, asic]
   group: graphics
   dut: geom
-  clock_mhz: 300
   configs: ""
+
+# Full graphics subsystem in one wrapper: raster + om + tex + rtu + dxa behind a
+# shared L2, 2 cores / socket. Closes the graphics cross-unit boundaries that the
+# per-unit DUTs above do not. Subsystem enables come from gfx_CFG in each
+# flow's dut/catalog.mk (every graphics feature).
+- id: gfx
+  platforms: [fpga, asic]
+  group: graphics
+  dut: gfx
+  fpga: {clock_mhz: 250}
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+
+# The same slice under VM: the unit MMUs in front of the graphics caches and the
+# DXA, which neither gfx (VM off) nor vm (no units) builds.
+- id: gfxvm
+  platforms: [fpga, asic]
+  group: graphics
+  dut: gfxvm
+  fpga: {clock_mhz: 250}
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- cp: the command processor ----------------------------------------------
 
 # The DMA engine (CMD_MEM_WRITE/READ/COPY): chunk sizing, the realigner into the
 # chunk buffer, both AXI masters; with VM, the page walk of its operands.
 - id: cp_dma
+  platforms: [fpga, asic]
   group: cp
   dut: cp_dma
-  clock_mhz: 300
   configs: ""
 
 - id: cp_dma_vm
+  platforms: [fpga, asic]
   group: cp
   dut: cp_dma
-  clock_mhz: 300
   configs: -DVX_CFG_VM_ENABLE
 
 # --- vm ----------------------------------------------------------------------
 
 # Standalone MMU network: dTLB + iTLB, pooled L1 TLB MSHR, L2 TLB, PTW walker
 # hierarchy, fed by a shared L2. The memory-translation bellwether; the rest of
-# the extension config comes from hw/syn/xilinx/dut/vm/Makefile.
+# the extension config comes from the flow's vm DUT.
 - id: vm
+  platforms: [fpga, asic]
   group: vm
   dut: vm
-  clock_mhz: 250
+  fpga: {clock_mhz: 250}
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2
 
 # --- display -----------------------------------------------------------------
 
 # Scanout engine: burst planner and AXI reader on clk, the CRTC on the pixel
-# clock, the dual-clock line buffer between them. Its RAMs are screened as
-# written (the catalog's display_BEACON_MEM): CIRCT's read retiming rejects a
-# dual-clock RAM, so the line buffer's read counts as a distributed-RAM read
-# though Beacon's area, like Vivado, places it in block RAM.
+# clock, the dual-clock line buffer between them. On the fpga platform its RAMs
+# are screened as written (the catalog's display_BEACON_MEM): CIRCT's read
+# retiming rejects a dual-clock RAM, so the line buffer's read counts as a
+# distributed-RAM read though Beacon's area, like Vivado, places it in block
+# RAM.
 - id: display
+  platforms: [fpga, asic]
   group: display
   dut: display
-  clock_mhz: 300
   configs: ""
-
-# --- graphics (combined subsystem) -------------------------------------------
-
-# Full graphics subsystem in one wrapper: raster + om + tex + rtu + dxa behind a
-# shared L2, 2 cores / socket. Closes the graphics cross-unit boundaries that the
-# per-unit DUTs above do not. Subsystem enables come from gfx_CFG in
-# hw/syn/xilinx/dut/catalog.mk (every graphics feature).
-- id: gfx
-  group: graphics
-  dut: gfx
-  clock_mhz: 250
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
-
-# The same slice under VM: the unit MMUs in front of the graphics caches and the
-# DXA, which neither gfx (VM off) nor vm (no units) builds.
-- id: gfxvm
-  group: graphics
-  dut: gfxvm
-  clock_mhz: 250
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
-
-# --- tensor (combined subsystem) ---------------------------------------------
-
-# Full tensor subsystem in one wrapper: TCU (WGMMA + MX) + dxa behind a shared L2,
-# 2 cores / socket. Enables come from hw/syn/xilinx/dut/tensor/Makefile.
-- id: tensor
-  group: tensor
-  dut: tensor
-  clock_mhz: 250
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # --- gpu (opt-in): the whole processor, every feature on and as the rtx5080 ----
 #
@@ -325,13 +395,13 @@ builds:
 # misses the launch and scan-out paths. Vivado
 # needs 48 h and more on these; Beacon ~30 min. Four cores, not the products'
 # 84-132: core count widens only the arbiters and crossbars -- the deepest path
-# was the same 43 levels at 1, 2, 4 and 8 cores -- while memory grows with it
-# (~95 GB at 4, 121 GB at 8). Run with `ci/logic_gate.py -b gpu -j 1`.
-# The TEX decoder and wide-filter stages are the tex entry's U55C ones, as on
-# gfx and gfxvm, and the FPGA registers (TEX_XCUTS, the RTU's DSP reciprocal
-# seed) come from the toml on this Xilinx flow: Beacon counts U55C levels, so
-# these builds are the U55C TEX and RTU (ci/testcase.py lint holds the TEX
-# entries equal).
+# was the same 43 levels at 1, 2, 4 and 8 cores -- while memory grows with it.
+# Run with `ci/logic_gate.py [--tool beacon_asic] -b gpu -j 1`.
+# The TEX decoder and wide-filter stages are the tex entry's, as on gfx and
+# gfxvm, and the FPGA registers (TEX_XCUTS, the RTU's DSP reciprocal seed) come
+# from the toml on the Xilinx flow: Beacon counts U55C levels, so on the fpga
+# platform these builds are the U55C TEX and RTU (ci/testcase.py lint holds the
+# TEX entries equal).
 
 # The every-feature machine, from the fullgpu32/fullgpu64 profiles: every
 # extension and tensor format, VM, DXA and DMA, the graphics pipeline, ray
@@ -342,10 +412,10 @@ builds:
 # lower (LLHD signals left in VX_sp_ram); 32 MB makes it the rtx5080 L2's RAM.
 # XLEN 64 adds D, XLEN 32 adds AMO64.
 - id: gpu_full64
+  platforms: [fpga, asic]
   group: gpu
   opt_in: true
   dut: top
-  clock_mhz: 300
   interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
   xlen: 64
   profile: fullgpu64
@@ -355,10 +425,10 @@ builds:
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
 - id: gpu_full32
+  platforms: [fpga, asic]
   group: gpu
   opt_in: true
   dut: top
-  clock_mhz: 300
   interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
   xlen: 32
   profile: fullgpu32
@@ -377,10 +447,10 @@ builds:
 # end, raster, output merger), ray tracing, MX/FP4 tensor formats, a 64-bank L2
 # -- at XLEN 64 with D.
 - id: gpu_rtx5080
+  platforms: [fpga, asic]
   group: gpu
   opt_in: true
   dut: top
-  clock_mhz: 300
   interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
   xlen: 64
   profile: rtx5080

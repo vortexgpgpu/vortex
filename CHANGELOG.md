@@ -170,6 +170,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`VX_mem_from_axi` keeps `MAX_PENDING` transactions in flight** (default 1, cycle-identical to before): bursts become line
   requests, reads return in order through a reorder buffer, B follows the last line. *Why:* OPAE's ports take the CP's bursts
   with 16 in flight, so `Vortex_gpu` stays platform-agnostic. See [hardware_library.md](docs/hardware_library.md).
+- **`logic_gate.yaml` states what the gate runs.** A `platforms:` manifest (fpga, asic) replaces the tools' constants, every
+  build lists its `platforms`, and the asic half measures these builds, not `asic_gate.yaml`'s; cases plan by `trigger: rtl`.
+  *Why:* one file says what runs where. See [continuous_integration.md](docs/designs/continuous_integration.md) §3.5.
 - **WGMMA is asynchronous only (`vx_tensor.h`).** `wgmma_context::wgmma_sync`/`wgmma_async` become `mma_async`; completion
   is `ctx::commit_groups<D>` (`commit_group`, `wait_group<N>`) or `ctx::commit`; `wg_*` helpers lose the prefix. *Why:* the
   Hopper model, one WGMMA path. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §2.6.

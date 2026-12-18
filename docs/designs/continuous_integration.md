@@ -342,13 +342,13 @@ and without synthesis.
 
 | | `fpga_gate` | `asic_gate` | `logic_gate` |
 |---|---|---|---|
-| flow | Vivado synthesis, place and route | Yosys (slang frontend) → ABC → OpenSTA, on ASAP7 | CIRCT → Beacon (`beacon-estimate-timing`) (logic levels as Vivado counts them on `DEVICE`'s family; ASAP7 cell stages with `--tool beacon_asic`) and `foldsim-estimate-area` (its cells, memories and DSPs) |
-| design tree | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` | `hw/syn/xilinx/dut` (`fpga_gate`'s builds) and `hw/syn/yosys/dut` (`asic_gate`'s), target `beacon` |
+| flow | Vivado synthesis, place and route | Yosys (slang frontend) → ABC → OpenSTA, on ASAP7 | CIRCT → Beacon (`beacon-estimate-timing`) (`fpga` platform: logic levels as Vivado counts them on the part's family; `asic` platform, `--tool beacon_asic`: ASAP7 cell stages) and `foldsim-estimate-area` (its cells, memories and DSPs) |
+| design tree | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` | each platform's `flow` (`hw/syn/xilinx/dut`, `hw/syn/yosys/dut`), target `beacon`, for the builds that list the platform |
 | gated | `fmax_mhz` against the target clock, `lut` against `lut_budget`, `aux_wns_ns` ≥ 0 | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2`, `aux_wns_ns` ≥ 0 | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
 | also recorded | `wns_ns`, `lutram`, `ff`, `bram`, `uram`, `dsp`, critical paths, high-fanout nets | `wns_ns`, `tns_ns`, `seq_area_um2`, `sram_area_um2`, `cell_count`, `power_mw` | end point bits at ≥ 12 and ≥ 8 levels, the deepest paths, the calibrated `p_fmax`; ASIC: stages, period, SRAM macros |
 | comparable when | same device, optimization level, xlen | same PDK, VT, corner, xlen | same CIRCT, foldsim, device or PDK, xlen |
-| runner | self-hosted, licensed Vivado | hosted, one job per design | hosted, one `ci.yml` cell for both catalogs, planned with `perf_gate`; the opt-in `gpu` group self-hosted |
-| default tolerance | Fmax 2 %, LUT 5 % | Fmax 2 %, cell area 5 % | depth none: Beacon is deterministic; area 5 %; ASIC predicted Fmax 32 % |
+| runner | self-hosted, licensed Vivado | hosted, one job per design | hosted, one `ci.yml` cell for both platforms, planned with `perf_gate`; the opt-in `gpu` group self-hosted |
+| default tolerance | Fmax 2 %, LUT 5 % | Fmax 2 %, cell area 5 % | the `platforms:` manifest's: depth none (Beacon is deterministic); area 5 %; ASIC predicted Fmax 32 % |
 
 The synthesis gates are not pytest cells. A cell is a build tree plus a driver;
 a synthesis build is neither, and it is hours long. They are standalone scripts
@@ -357,14 +357,19 @@ selection means "everything a cell can run", which excludes them.
 
 `logic_gate` is a cell, because it guards what `perf_gate` guards from the
 other side: perf_gate catches a change that costs cycles, logic_gate one that
-costs depth or area. Its `gate` (FPGA flow) and `gate_asic` (ASIC flow)
-cases are script cases on the rtlsim driver at tier smoke, so the planner
-schedules its cell exactly when it schedules perf_gate's rtlsim cells: every
-pull request, and every push whose diff forces rtlsim in (the RTL or the
-config). The cell installs foldsim and pyslang (`needs: foldsim`). Only its
-`gpu` case stays opt-in, in tier `timing_gpu`. Both cases set `stream`, so
-their output, the verdict table among it, is in the job log rather than in
-pytest's capture, which shows a passing case's output nowhere.
+costs depth or area. Its `gate` (`fpga` platform) and `gate_asic` (`asic`
+platform) cases are driverless script cases at tier smoke with `trigger: rtl`:
+the planner schedules a triggered case with the cells of the driver its
+trigger names (`TRIGGERS` in `ci/testcase.py`; `rtl` follows rtlsim), so the
+cell (`logic_gate`, `host`) runs exactly when perf_gate's rtlsim cells do:
+every pull request, and every push whose diff forces rtlsim in (the RTL or the
+config). A push that changes only the gate's own inputs (the DUT wrappers, the
+flows, the spec, the gate or its baselines) forces `rtl` alone
+(`_DRIVER_PATHS`). The cell installs Beacon and pyslang (`needs: beacon`).
+Only its `gpu` and `gpu_asic` cases stay opt-in, in tier `timing_gpu`. The
+cases set `stream`, so their output, the verdict table among it, is in the job
+log rather than in pytest's capture, which shows a passing case's output
+nowhere.
 
 The opt-in tier `long` holds pytest cases that no hosted job can hold: each
 outlives the tests job's 180 minutes, and most outlive a hosted runner's 6 h.
@@ -393,16 +398,39 @@ entry points that pin the tool.
 
 | file | written by | holds |
 |---|---|---|
-| `ci/testcases/{fpga,asic,logic}_gate.yaml` | a person | per build: a design, a target clock, an area budget (synthesis gates), `CONFIGS`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile` and `opt_in` |
+| `ci/testcases/{fpga,asic,logic}_gate.yaml` | a person | per build: a design, a target clock, an area budget (synthesis gates), `CONFIGS`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile` and `opt_in`; `logic_gate.yaml` also its `platforms:` manifest, and per build the platforms it runs on |
 | `ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the config hash, the tool versions and environment |
 
-Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu` and `vm`,
-plus `logic_gate`'s opt-in `gpu`. `asic_gate` uses the
+Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu`, `cp` and
+`vm`, plus `logic_gate`'s opt-in `gpu`. `asic_gate` uses the
 same group names and gates a subset of the builds (§4.5), so where the two
 gates share a design, a divergence between the tools on the same module is a
-finding, not noise. `logic_gate` measures exactly `fpga_gate`'s builds, so a
-unit it flags can be read against the Fmax gate's critical paths; its `gpu`
-group adds builds no synthesis gate can afford.
+finding, not noise. `logic_gate`'s builds are `fpga_gate`'s, so a
+unit it flags on the `fpga` platform can be read against the Fmax gate's
+critical paths; its `gpu` group adds builds no synthesis gate can afford.
+
+#### Platforms
+
+`logic_gate.yaml` states everything the gate runs. Its `platforms:` manifest
+holds each platform's attributes, which `ci/synth_gate.py` reads instead of
+constants of its own:
+
+| | `fpga` (`--tool beacon`) | `asic` (`--tool beacon_asic`) |
+|---|---|---|
+| `flow` | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` |
+| device | `part`: `xcu55c-fsvh2892-2L-e` | `pdk`: `asap7` (Beacon's 7.5-track RVT TT model) |
+| `clock_mhz` | 300 | 1000 |
+| depth | `depth`: watch 8, fix 12 levels | the stages that fit 90 % and 100 % of the period |
+| `gated`, `thresholds` | `max_levels` 0, `lut` `ff` `lutram` `bram` `uram` `dsp` 5 % | `ff`, `cells` 5 %; `fmax_band` 0.32 |
+| `baselines` | `ci/baselines/synthesis/beacon` | `ci/baselines/synthesis/beacon_asic` |
+
+Every build lists its `platforms`, and runs on each with the same DUT and
+`CONFIGS` through that platform's flow. Its clock is the platform's unless
+the build overrides it under a key named after the platform
+(`fpga: {clock_mhz: 250}`), which may also carry `known_issue` and
+`thresholds`. `ci/testcase.py lint` holds every build to a non-empty
+platform list of manifest platforms, and every override to a platform the
+build lists.
 
 A build may pin its own `xlen`, and runs in that width's build tree
 (`build<xlen>_<gate>`); `profile` folds a hardware profile
@@ -467,9 +495,9 @@ Beacon ([beacon.md](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md)
 slack: it does not see wires, so it gates depth, which it predicts (Spearman
 0.50–0.93 against Vivado per register on the V80 gates), and leaves Fmax to
 `fpga_gate`. It counts them for the family of
-the DUT flow's `DEVICE` (the U55C by default), which
+the `fpga` platform's `part` (the U55C), which
 `gen_platform.py --emit=family` reads from `hw/syn/xilinx/platforms`; the
-device is part of the baseline fingerprint, as it is for `fpga_gate`.
+part is part of the baseline fingerprint, as it is for `fpga_gate`.
 Beacon has a profile for every Xilinx family (Versal and the UltraScale+
 families) and for ASAP7, and fails on any other target; the learned
 calibration exists for the U55C only. A
@@ -545,7 +573,7 @@ still fails; a re-record without `--against-rev` accepts nothing. The
 acceptance lapses once it lands: when the merge base's own baseline carries
 it, the regression is part of the merge base.
 
-The cell writes `logic_gate.json` and `logic_gate_asic.json`, renders them
+The cell writes `logic_gate.json`, `logic_gate_asic.json` and `logic_gate_l1_sector.json`, renders them
 into the job summary, and uploads per build its log, `beacon_diff.txt`,
 `beacon_area.txt`, `beacon_risk.txt` and `beacon_paths.txt` (the ASIC
 flow's `beacon/report.txt` and `beacon/area.txt`) as the
@@ -565,7 +593,8 @@ by unit, with source lines, and a failing build names it.
 The `gpu` group runs Beacon on the whole GPU at its shipping top (`top` DUT,
 Vortex_gpu: Vortex with the command processor and, when on, the display
 engine): the every-feature machines of the `fullgpu64` and `fullgpu32`
-profiles, and the `rtx5080` profile, the reference part. It catches
+profiles, and the `rtx5080` profile, the reference part. Each runs on both
+platforms (cases `gpu` and `gpu_asic`). It catches
 what the per-unit DUTs cannot: the cluster, socket and L2 crossbars at full
 width, the kernel launch path into every core, and every extension at once.
 Vivado needs 48 hours and more on these designs; Beacon needs about 30 minutes.
@@ -780,17 +809,17 @@ adding it: an over-budget design costs a silent job kill, not a red gate.
 
 Manual dispatch only: the gate itself runs in `ci.yml` as the `logic_gate`
 cell (§3.5). A dispatch runs Beacon on the catalog, or on the builds it names,
-in one hosted job: it restores the toolchain, installs foldsim
-(`ci/toolchain_install.sh --foldsim`), runs the catalog's `run:` command
+in one hosted job: it restores the toolchain, installs Beacon
+(`ci/toolchain_install.sh --beacon`), runs the catalog's `run:` command
 (`gate`, or `gate_asic` with `asic: true`; `against` adds `--against-rev`),
 and renders its report with
 [`synth_report.py`](../../ci/synth_report.py) into the workflow summary. The
 artifacts are the report and, per design, the build log, the summary,
 Beacon's deepest paths and the diff against the reference.
 
-A manual dispatch with `gpu: true` runs the catalog's `gpu` case instead, on
-the self-hosted machine: one build at a time, up to two hours each, since each
-needs about 95 GB of memory.
+A manual dispatch with `gpu: true` runs the catalog's `gpu` case instead
+(`gpu_asic` with `asic: true`), on the self-hosted machine: one build at a
+time, up to two hours each, since each needs 36-43 GB of memory.
 
 ---
 
