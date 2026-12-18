@@ -332,7 +332,7 @@ builds:
 
 # The every-feature machine, from the fullgpu32/fullgpu64 profiles: every
 # extension and tensor format, VM, DXA and DMA, the graphics pipeline, ray
-# tracing, 64 warps x 32 threads, a 4-wide frontend and issue, every unit 4
+# tracing, 32 warps x 32 threads, a 4-wide frontend and issue, every unit 4
 # blocks x 32 lanes, L3 in place of L2. Built at one socket (four cores) like
 # the parts below; XLEN 64 adds D, XLEN 32 adds AMO64.
 - id: gpu_full64
