@@ -143,6 +143,7 @@ tests:
 # a hosted runner has. Their opt-in tier keeps every CI sweep from picking
 # them up; .github/workflows/logic_gate.yml dispatches them.
 - id: gpu
+  touches: [hw/rtl/, VX_config.toml, profiles/]
   tier: timing_gpu
   run: ci/logic_gate.py -b gpu -j 1 --timeout 7200
 
