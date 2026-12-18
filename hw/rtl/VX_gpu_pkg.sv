@@ -2417,7 +2417,7 @@ package VX_gpu_pkg;
     } lsu_rsp_data_t;
 
     // DXA lmem tag and attr widths on the LMEM DMA row-write port.
-    localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + 1);
+    localparam DXA_LMEM_DONE_W = (BAR_ADDR_W + 1);
     localparam DXA_LMEM_ENGINE_TAG_W = UUID_WIDTH + 1;
     localparam DXA_LMEM_TAG_W = DXA_LMEM_ENGINE_TAG_W + NC_BITS;
     localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
@@ -2435,6 +2435,10 @@ package VX_gpu_pkg;
     localparam LMEM_DMA_EN         = (`VX_CFG_EXT_DXA_ENABLED + `VX_CFG_TCU_WGMMA_ENABLED) != 0;
     localparam LMEM_DMA_DATA_SIZE  = `VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE;
     localparam LMEM_DMA_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(`VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE);
+    localparam DXA_LMEM_PARTS      = (`VX_CFG_EXT_DXA_ENABLED && (`VX_CFG_DXA_LMEM_ROW != 0)
+                                      && (LMEM_DMA_DATA_SIZE > `VX_CFG_MEM_BLOCK_SIZE))
+                                   ? (LMEM_DMA_DATA_SIZE / `VX_CFG_MEM_BLOCK_SIZE) : 1;
+    localparam DXA_LMEM_ATTR_W     = DXA_LMEM_DONE_W + (DXA_LMEM_PARTS - 1) * LMEM_DMA_ADDR_WIDTH;
     localparam LMEM_DMA_ATTR_W     = `MAX(DXA_LMEM_ATTR_W, TCU_LMEM_ATTR_W);
     localparam LMEM_DMA_WR_TAG_W   = DXA_LMEM_OUT_TAG_W;  // DXA row writes
     localparam LMEM_DMA_RD_TAG_W   = TCU_LMEM_TAG_W;      // TCU row reads

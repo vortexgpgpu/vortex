@@ -246,26 +246,45 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         end
     end
 
-    VX_mem_bus_arb #(
-        .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
-        .NUM_OUTPUTS (1),
-        .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
-        .TAG_WIDTH   (DXA_LMEM_TAG_W),
-        .TAG_SEL_IDX (DXA_LMEM_TAG_W - UUID_WIDTH),
-        .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
-        .ADDR_WIDTH  (DXA_LMEM_ADDR_W),
-        .ARBITER     ("R"),
-        // Register the SMEM write request at the DXA boundary: the tiled
-        // dest-address is a deep cone whose sink is the far-away core LMEM BRAM,
-        // so terminate it at a local flop to keep placement compact and isolate
-        // the long DXA→core route into its own cycle.
-        .REQ_OUT_BUF (3)
-    ) lmem_arb (
-        .clk        (clk),
-        .reset      (reset),
-        .bus_in_if  (worker_smem_bus_if),
-        .bus_out_if (smem_bus_if)
-    );
+    // Register the SMEM write request at the DXA boundary: the tiled
+    // dest-address is a deep cone whose sink is the far-away core LMEM BRAM,
+    // so terminate it at a local flop to keep placement compact and isolate
+    // the long DXA→core route into its own cycle.
+    if (DXA_LMEM_PARTS > 1) begin : g_lmem_row_arb
+        VX_dxa_lmem_arb #(
+            .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
+            .PARTS       (DXA_LMEM_PARTS),
+            .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
+            .ADDR_WIDTH  (DXA_LMEM_ADDR_W),
+            .TAG_WIDTH   (DXA_LMEM_TAG_W),
+            .TAG_SEL_IDX (DXA_LMEM_TAG_W - UUID_WIDTH),
+            .DONE_WIDTH  (DXA_LMEM_DONE_W),
+            .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+            .REQ_OUT_BUF (3)
+        ) lmem_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (worker_smem_bus_if),
+            .bus_out_if (smem_bus_if)
+        );
+    end else begin : g_lmem_arb
+        VX_mem_bus_arb #(
+            .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
+            .NUM_OUTPUTS (1),
+            .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
+            .TAG_WIDTH   (DXA_LMEM_TAG_W),
+            .TAG_SEL_IDX (DXA_LMEM_TAG_W - UUID_WIDTH),
+            .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+            .ADDR_WIDTH  (DXA_LMEM_ADDR_W),
+            .ARBITER     ("R"),
+            .REQ_OUT_BUF (3)
+        ) lmem_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (worker_smem_bus_if),
+            .bus_out_if (smem_bus_if)
+        );
+    end
 
     // ================================================================
     // Busy / perf

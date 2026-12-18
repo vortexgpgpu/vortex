@@ -106,12 +106,12 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
     VX_dxa_completion #(
         .INSTANCE_ID (`SFORMATF(("%s-lmem-dma-compl_det", INSTANCE_ID))),
         .NUM_BANKS   (`VX_CFG_LMEM_NUM_BANKS),
-        .ATTR_WIDTH  (DXA_LMEM_ATTR_W)
+        .ATTR_WIDTH  (DXA_LMEM_DONE_W)
     ) dxa_completion_detect (
         .clk           (clk),
         .reset         (reset),
         .bank_wr_fire  (dxa_bank_wr_fire),
-        .bank_wr_attr  (DXA_LMEM_ATTR_W'(lmem_dma_wr_if.req_data.attr)),
+        .bank_wr_attr  (DXA_LMEM_DONE_W'(lmem_dma_wr_if.req_data.attr)),
         .txbar_bus_if  (dxa_txbar_bus_if)
     );
 

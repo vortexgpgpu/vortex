@@ -184,6 +184,7 @@ public:
 
   void reset() {
     cycle_ = 0;
+    rr_write_ = 0;
     queue_.clear();
     // perf_stats_ survives: the MPM counters run from device reset.
     for (auto& w : workers_) {
@@ -263,7 +264,11 @@ public:
     // for a capture in the same cycle. gmem_arb_ already routes responses
     // back to RspOut[worker_id] (its input index) and restores the user's tag
     // (the per-worker slot id).
-    for (uint32_t worker_id = 0; worker_id < workers_.size(); ++worker_id) {
+    const auto first = rr_write_;
+    lead_core_ = UINT32_MAX;
+    used_parts_.fill(false);
+    for (uint32_t j = 0; j < workers_.size(); ++j) {
+      uint32_t worker_id = (first + j) % workers_.size();
       auto& w = workers_[worker_id];
       perf_stats_.active += (w.state == WState::RUNNING);
       perf_stats_.outstanding += w.reads_out;
@@ -273,6 +278,14 @@ public:
       capture_line(w, simobject_->worker_rsp_in.at(worker_id));
       if (w.state == WState::RUNNING) {
         tick_worker_gmem_req(w);
+      }
+    }
+
+    if constexpr (pack_rows) {
+      if (lead_core_ != UINT32_MAX) {
+        for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+          simobject_->lmem_req_out.at(lead_core_ * DxaCore::LMEM_PORTS_PER_CORE + p).send(row_parts_[p]);
+        }
       }
     }
 
@@ -818,9 +831,13 @@ private:
     // Determine destination core's LMEM port group.
     uint32_t socket_local_cid = x.req.core->id() % kCoresPerSocket;
 
+    const bool partner = pack_rows && lead_core_ != UINT32_MAX;
+    if (partner && (socket_local_cid != lead_core_ || lead_last_))
+      return;
+
     // One drain beat per cycle writes one aligned LMEM row
     // (DxaCore::LMEM_ROW_SIZE bytes, the bank row the RTL's SMEM writer drains
-    // per beat) from one line only: a row-major line takes a beat per row it
+    // per beat) per worker: a row-major line takes a beat per row it
     // touches, a scatter line a beat per element. The LocalMem model's byteen
     // scope is one VX_CFG_MEM_BLOCK_SIZE block, so a row wider than a block is
     // written as LMEM_PORTS_PER_CORE same-cycle block writes, one per DMA
@@ -828,7 +845,7 @@ private:
     // touch with no byte enabled, so the channels stay in step and LocalMem
     // never takes two beats in one cycle.
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
-      if (simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full())
+      if (!partner && simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full())
         return;
     }
 
@@ -893,6 +910,18 @@ private:
     const bool notify = line_done && completes_xfer(w, lw) && (x.is_multicast || is_last_replay);
 
     const uint64_t row = beg & kRowMask;
+    if constexpr (pack_rows) {
+      if (partner) {
+        const auto part = (beg - row) / kLmemWordSize;
+        if (notify || used_parts_[part] || (end - 1 - row) / kLmemWordSize != part) {
+          return;
+        }
+      } else {
+        lead_core_ = socket_local_cid;
+        lead_last_ = notify;
+        rr_write_ = (w.worker_id + 1) % workers_.size();
+      }
+    }
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
       // A row narrower than a block lies in one block; a wider row is
       // block-aligned, its p-th block on channel p.
@@ -945,7 +974,14 @@ private:
           req.flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
         }
       }
-      simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(req);
+      if constexpr (pack_rows) {
+        if (!partner || lo < hi) {
+          row_parts_[p] = req;
+          used_parts_[p] = lo < hi;
+        }
+      } else {
+        simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(req);
+      }
     }
     if (notify) {
       simobject_->bar_release_out.at(socket_local_cid).send(x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u), DxaCore::LMEM_WRITE_DELAY);
@@ -995,6 +1031,12 @@ private:
   std::array<Descriptor, VX_DCR_DXA_DESC_COUNT> descriptors_;
   std::deque<DxaReq>     queue_;
   std::vector<Worker>    workers_;
+  static constexpr bool pack_rows = VX_CFG_DXA_LMEM_ROW && DxaCore::LMEM_PORTS_PER_CORE > 1;
+  uint32_t rr_write_ = 0;
+  uint32_t lead_core_ = UINT32_MAX;
+  bool lead_last_ = false;
+  std::array<MemReq, DxaCore::LMEM_PORTS_PER_CORE> row_parts_{};
+  std::array<bool, DxaCore::LMEM_PORTS_PER_CORE> used_parts_{};
   uint32_t               rr_req_ = 0;
   uint64_t               cycle_;
   DxaCore::PerfStats     perf_stats_;
