@@ -165,12 +165,14 @@ private:
 	bool process_pair_uop(uint32_t b, instr_trace_t* trace);
 	bool process_pair_response(uint32_t b);
 
- 	struct pending_req_t {
-		instr_trace_t* trace;
+  using lane_list_t = std::array<mem_addr_size_t, VX_CFG_NUM_LSU_LANES>;
+
+  struct pending_req_t {
+    instr_trace_t* trace;
 		uint32_t count;
 		bool eop;
-		std::vector<mem_addr_size_t> lanes;
-		IntrLsuArgs lsu_args;
+    lane_list_t lanes;
+    IntrLsuArgs lsu_args;
 		bool        is_load;
 		// Lanes answered by the fragments returned so far: the request
 		// leaves the outstanding-load count whole, with its last fragment.
@@ -193,9 +195,9 @@ private:
     int beat_pid = -1;
     uint32_t beat_phase = 0;
 #endif
-	};
+  };
 
-	static constexpr uint32_t kNoTrack = -1u;
+  static constexpr uint32_t kNoTrack = -1u;
 
 	// Per-block LSU state. Each member is a named hardware sub-block.
   struct lsu_state_t {
@@ -238,7 +240,12 @@ private:
     // A fence entered req_queue and is not yet answered: the block takes no
     // other request until its response.
     bool fence_lock = false;
+#ifdef LSU_WIDE_ENABLE
+    // A wide load can occupy several slots per thread.
     std::vector<mem_addr_size_t> addr_list;
+#else
+    FixedVector<mem_addr_size_t, VX_CFG_NUM_THREADS> addr_list;
+#endif
     uint32_t remain_addrs = 0;
     // Misaligned atomics (check_amo): the atomic last checked, whether a
     // packet of the open instruction faulted (its later packets fault
