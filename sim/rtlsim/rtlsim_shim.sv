@@ -39,6 +39,7 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
     input wire [MEM_DATA_WIDTH-1:0]         mem_rsp_data [MEM_NUM_BANKS],
     input wire [MEM_TAG_WIDTH-1:0]          mem_rsp_tag [MEM_NUM_BANKS],
     output wire                             mem_rsp_ready [MEM_NUM_BANKS],
+    output wire                             mem_split_rsp_fire [VX_MEM_PORTS],
 
     // DCR write/read request
     input  wire                             dcr_req_valid,
@@ -151,6 +152,29 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
 
     // Adjust memory data width to match AXI interface
     for (genvar i = 0; i < VX_MEM_PORTS; i++) begin : g_mem_adapter
+        wire adapter_req_valid, adapter_req_ready;
+        if (SRC_LDATAW > DST_LDATAW) begin : g_split
+            // The converter has a single response assembly counter. The next
+            // wide read can reuse it after its final beat is consumed.
+            reg read_pending;
+            wire can_issue = !read_pending || vx_mem_req_rw[i];
+            assign adapter_req_valid = vx_mem_req_valid[i] && can_issue;
+            assign vx_mem_req_ready[i] = adapter_req_ready && can_issue;
+            assign mem_split_rsp_fire[i] = mem_rsp_valid_a[i] && mem_rsp_ready_a[i];
+            always @(posedge clk) begin
+                if (reset) begin
+                    read_pending <= 1'b0;
+                end else if (adapter_req_valid && adapter_req_ready && !vx_mem_req_rw[i]) begin
+                    read_pending <= 1'b1;
+                end else if (vx_mem_rsp_valid[i] && vx_mem_rsp_ready[i]) begin
+                    read_pending <= 1'b0;
+                end
+            end
+        end else begin : g_unsplit
+            assign adapter_req_valid = vx_mem_req_valid[i];
+            assign vx_mem_req_ready[i] = adapter_req_ready;
+            assign mem_split_rsp_fire[i] = 1'b0;
+        end
         VX_mem_data_adapter #(
             .SRC_DATA_WIDTH (VX_MEM_DATA_WIDTH),
             .DST_DATA_WIDTH (MEM_DATA_WIDTH),
@@ -164,13 +188,13 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
             .clk                (clk),
             .reset              (reset),
 
-            .mem_req_valid_in   (vx_mem_req_valid[i]),
+            .mem_req_valid_in   (adapter_req_valid),
             .mem_req_addr_in    (vx_mem_req_addr[i]),
             .mem_req_rw_in      (vx_mem_req_rw[i]),
             .mem_req_byteen_in  (vx_mem_req_byteen[i]),
             .mem_req_data_in    (vx_mem_req_data[i]),
             .mem_req_tag_in     (vx_mem_req_tag[i]),
-            .mem_req_ready_in   (vx_mem_req_ready[i]),
+            .mem_req_ready_in   (adapter_req_ready),
 
             .mem_rsp_valid_in   (vx_mem_rsp_valid[i]),
             .mem_rsp_data_in    (vx_mem_rsp_data[i]),

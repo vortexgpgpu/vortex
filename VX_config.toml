@@ -253,6 +253,7 @@ VX_CFG_PLATFORM_MEMORY_LATENCY = 0
 VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE = 0
 VX_CFG_PLATFORM_MEMORY_BANK_GROUPS = 4
 VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW = 32
+VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE = "expr: $VX_CFG_PLATFORM_MEMORY_DATA_SIZE"
 # Little's law: the bytes the chip keeps in flight to sustain its peak memory
 # bandwidth (MB/s over MHz is bytes per clock) across the memory latency. The
 # miss-tracking depths derive from it and stay at their floors when the

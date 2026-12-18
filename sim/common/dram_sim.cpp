@@ -503,6 +503,7 @@ DramSim::Config DramSim::platform_config() {
   config.queue_size   = VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE;
   config.bank_groups  = VX_CFG_PLATFORM_MEMORY_BANK_GROUPS;
   config.sched_window = VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW;
+  config.interleave = VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE;
   return config;
 }
 
