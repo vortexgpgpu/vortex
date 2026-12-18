@@ -492,6 +492,10 @@ tests:
       - sim/simx/processor.cpp
       - tests/unittest/mem_adapter
 
+  - id: cache-bound
+    via: script
+    run: "make -C tests/unittest/cache_bound run"
+    touches: [hw/rtl/cache, hw/unittest/cache, sim/common/simobject.h, sim/common/simobject_lib.h, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_bound]
   - id: cache-lazy-fair
     via: script
     run: "make -C tests/unittest/cache_lazy_fair run-simx run-rtl"

@@ -3842,16 +3842,17 @@ public:
                               ? 1u << log2ceil(std::max(2 * pipe, dirty) + config_.mreq_size)
                               : 2;
     const uint32_t mrsq = VX_CFG_CACHE_QUEUE_MODEL && config_.mrsq_size ? config_.mrsq_size : 2;
+    // With direct bank wiring only input zero owns the bank request FIFO.
+    const uint32_t cached_slots = num_banks == config_.mem_ports ? mreq : 2;
+    const uint32_t bypass_slots = params_.slice_map ? 2 : cached_slots;
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
       snprintf(sname, 100, "%s-nc_arb%d", simobject->name().c_str(), i);
       nc_mem_arbs_.at(i) = MemArbiter::Create(sname, params_.slice_map ? ArbiterType::RoundRobin : ArbiterType::Priority, 2, 1, 0, 0,
-                                              num_banks == config_.mem_ports ? mreq : 2, mrsq);
+                                              bypass_slots, mrsq, cached_slots);
     }
     nc_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.mem_ports, 2);
-    nc_bypass_out_ = SimPortOutArray<MemReq>(simobject, config_.mem_ports);
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
       nc_mem_arbs_.at(i)->RspOut.at(1).bind(&nc_rsp_in_.at(i));
-      nc_bypass_out_.at(i).bind(&nc_mem_arbs_.at(i)->ReqIn.at(1));
     }
 
     // Bank memory arbiter delays. Each level of the memory-side request
@@ -3859,7 +3860,7 @@ public:
     // buffers the levels the arbiter's own register does not cover in
     // mem_req_net_.
     uint32_t mem_arb_delay = ((num_banks != config_.mem_ports) && (num_banks > 2 || config_.mem_ports > 2)) ? 1 : 0;
-    uint32_t mem_net_delay = omega_stages(num_banks, config_.mem_ports) - 1;
+    uint32_t mem_net_delay = params_.slice_map ? 0 : omega_stages(num_banks, config_.mem_ports) - 1;
     uint32_t mem_net_extra = (mem_net_delay > mem_arb_delay) ? (mem_net_delay - mem_arb_delay) : 0;
     uint32_t mem_arb_rsp_delay = (num_banks != config_.mem_ports) ? (mem_arb_delay + mem_net_extra) : 0;
     VX_ASSERT(num_banks >= config_.mem_ports, "a cache needs a bank per memory port");
@@ -3867,7 +3868,8 @@ public:
     // A memory response reaches its bank through the port's response queue,
     // when there is one, and a response network registered at every level.
     // The taps carry what the bank arbiter's response delay does not.
-    uint32_t mem_rsp_regs = omega_stages(config_.mem_ports, num_banks) + (config_.mrsq_size ? 1 : 0);
+    uint32_t mem_rsp_regs = (params_.slice_map ? 0 : omega_stages(config_.mem_ports, num_banks))
+                          + (config_.mrsq_size ? 1 : 0);
     uint32_t mem_rsp_credit = mem_arb_rsp_delay + (config_.mem_rsp_slice ? 1 : 0);
     VX_ASSERT(mem_rsp_regs >= mem_rsp_credit, "memory response path shorter than its arbiter");
     uint32_t tap_delay = mem_rsp_regs - mem_rsp_credit;
@@ -3988,12 +3990,20 @@ public:
     // arbiter's non-cacheable requests on ports of its own.
     if (params_.slice_map) {
       bound_.emplace(simobject, config_);
-    }
-    io_req_in_ = SimPortInArray<MemReq>(simobject, port_arb_->IoOut.size(), 2);
-    for (uint32_t i = 0; i < io_req_in_.size(); ++i) {
-      port_arb_->IoOut.at(i).bind(&io_req_in_.at(i));
-      if (bound_) {
-        io_req_in_.at(i).set_registered_ready(true);
+      // The NC crossbar output is the arbiter input, with no queue between.
+      for (uint32_t i = 0; i < config_.mem_ports; ++i) {
+        auto &nc = nc_mem_arbs_.at(i)->ReqIn.at(1);
+        nc.set_registered_ready(true);
+        port_arb_->IoOut.at(i).bind(&nc);
+      }
+    } else {
+      nc_bypass_out_ = SimPortOutArray<MemReq>(simobject, config_.mem_ports);
+      for (uint32_t i = 0; i < config_.mem_ports; ++i) {
+        nc_bypass_out_.at(i).bind(&nc_mem_arbs_.at(i)->ReqIn.at(1));
+      }
+      io_req_in_ = SimPortInArray<MemReq>(simobject, port_arb_->IoOut.size(), 2);
+      for (uint32_t i = 0; i < io_req_in_.size(); ++i) {
+        port_arb_->IoOut.at(i).bind(&io_req_in_.at(i));
       }
     }
     if (bank_core_xbar_) {
@@ -4110,12 +4120,6 @@ public:
     }
 
     if (bound_) {
-      for (uint32_t channel = 0; channel < config_.mem_ports; ++channel) {
-        auto &in = io_req_in_.at(channel);
-        if (!in.empty() && nc_bypass_out_.at(channel).try_send(in.peek(), 0)) {
-          in.pop();
-        }
-      }
       return;
     }
 

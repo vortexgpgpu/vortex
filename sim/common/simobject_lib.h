@@ -711,9 +711,10 @@ public:
               uint32_t req_delay,
               uint32_t rsp_delay,
               uint32_t req_slots = 2,
-              uint32_t rsp_slots = 2)
+              uint32_t rsp_slots = 2,
+              uint32_t first_req_slots = 0)
       : SimObject<TxRxArbiter<Req, Rsp>>(ctx, name)
-      , ReqIn(this, num_inputs, req_slots)
+      , ReqIn(this, num_inputs, req_slots, first_req_slots)
       , RspOut(this, num_inputs)
       , ReqOut(this, num_outputs)
       , RspIn(this, num_outputs, rsp_slots)

@@ -82,6 +82,7 @@ module VX_cache_top import VX_gpu_pkg::*; #(
     parameter BANK_HASH             = (NUM_BANKS >= 4),
     // Hashed set index
     parameter SET_HASH              = `VX_CFG_DCACHE_SET_HASH,
+    parameter NC_ENABLE             = 0,
     parameter bit SLICE_BIND            = 0,
     parameter SLICE_GRANULE         = L2_SLICE_GRANULE,
 
@@ -200,6 +201,7 @@ module VX_cache_top import VX_gpu_pkg::*; #(
         .IS_LLC         (IS_LLC),
         .BANK_HASH      (BANK_HASH),
         .SET_HASH       (SLICE_BIND ? 0 : SET_HASH),
+        .NC_ENABLE      (NC_ENABLE),
         .SLICE_BIND     (SLICE_BIND),
         .SLICE_GRANULE  (SLICE_GRANULE),
         .CORE_OUT_BUF   (CORE_OUT_BUF),
