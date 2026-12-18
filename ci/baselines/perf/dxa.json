@@ -89,8 +89,8 @@
   },
   "dxa:perf_gate-wg-dxa-kmajor:rtlsim": {
     "32": {
-      "cycles": 62913,
-      "instrs": 54976
+      "cycles": 62724,
+      "instrs": 52816
     },
     "app": "sgemm_tcu_wg_dxa",
     "args": "-m128 -n128 -k128",
@@ -100,8 +100,8 @@
   },
   "dxa:perf_gate-wgmma-dxa-lsu2:rtlsim": {
     "32": {
-      "cycles": 39754,
-      "instrs": 7120
+      "cycles": 39752,
+      "instrs": 7048
     },
     "app": "sgemm_tcu_wg_dxa",
     "args": "-m 128 -n 128 -k 64",
@@ -133,8 +133,8 @@
   },
   "dxa:perf_gate-wgmma-dxa:rtlsim": {
     "32": {
-      "cycles": 27612,
-      "instrs": 9408
+      "cycles": 27607,
+      "instrs": 9192
     },
     "app": "sgemm_tcu_wg_dxa",
     "args": "-m 128 -n 128 -k 64",
@@ -144,7 +144,7 @@
   },
   "dxa:perf_gate-wgmma-sp-dxa:rtlsim": {
     "32": {
-      "cycles": 45253,
+      "cycles": 44813,
       "instrs": 9936
     },
     "app": "sgemm_tcu_wg_sp_dxa",
