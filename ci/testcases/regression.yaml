@@ -1428,3 +1428,68 @@ tests:
   configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
     -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=4 -DVX_CFG_L1_LINK_LATENCY=8
   args: -w4 -r64 -s1 -d0
+
+# Wrong-path fetches: control transfers followed in memory by instructions
+# that must not execute, a fetch that overtakes an older one, FP flag reads
+# between FP operations and a barrier; with one fetch in flight per warp and
+# with a lone warp fetching ahead (VX_CFG_FETCH_INFLIGHT) and FP flags
+# accumulated, one warp per frontend slice and two.
+- id: fetch-squash
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  args: -w2 -i8
+- id: fetch-squash-ahead
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+  args: -w4 -i8
+- id: fetch-squash-ahead-shared
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_INFLIGHT=2
+  args: -w8 -i8
+# The same with one warp per frontend slice (no warp bits in the fetch tag
+# store's address), and under VM, where a fetch ahead stays in its page.
+- id: fetch-squash-ahead-lone
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  configs: -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+  args: -w4 -i8
+- id: fetch-squash-ahead-vm
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  configs: -DVX_CFG_VM_ENABLE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+  args: -w1 -i8
+# Two images run in turn from one address: each launch's cache flush must
+# invalidate the instruction cache, once through the flush injector's buffer
+# and once merged without it (VX_CFG_FLUSH_REQ_BUF=0).
+- id: icache_flush-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: icache_flush
+- id: icache_flush-2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: icache_flush
+  configs: -DVX_CFG_FLUSH_REQ_BUF=0
+  shape:
+    cores: 2

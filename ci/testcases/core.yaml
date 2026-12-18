@@ -1091,3 +1091,124 @@ tests:
   xlen: [64]
   args: -b -g1 -w4 -r64 -n1048576
   configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_NUM_ALU_LANES=16
+
+# A lone warp fetching ahead of its decode (VX_CFG_FETCH_INFLIGHT) with FP
+# flags accumulated: independent integer adds and
+# fmadds, a taken branch every four instructions, and shared-memory loads,
+# one warp per frontend slice; then two warps per slice, where no warp
+# fetches ahead.
+- id: parity-warp-rate-ahead-int
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k2 -w4 -i256
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+- id: parity-warp-rate-ahead-fma
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k5 -w4 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+- id: parity-warp-rate-ahead-branch
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k7 -w4 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+- id: parity-warp-rate-ahead-lds
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k9 -w1 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_INFLIGHT=2
+- id: parity-warp-rate-ahead-shared
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k5 -w8 -i64
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+# A resolved branch sent to the scheduler from the ALU's result register,
+# without the branch register (VX_CFG_BRANCH_REG=0): a taken branch every
+# instruction, with one fetch in flight and with a lone warp fetching ahead.
+- id: parity-warp-rate-branch-noreg
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k6 -w8 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_BRANCH_REG=0
+- id: parity-warp-rate-branch-noreg-ahead
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k8 -w4 -i256
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_BRANCH_REG=0 -DVX_CFG_FETCH_INFLIGHT=4
+# A fetch pick sent straight into the fetch unit's request buffer
+# (VX_CFG_FETCH_REQ_BUF=0): a taken branch every instruction with one fetch in
+# flight, and a lone warp fetching ahead.
+- id: parity-warp-rate-fetch-nobuf
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k6 -w8 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_REQ_BUF=0
+- id: parity-warp-rate-fetch-nobuf-ahead
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k7 -w4 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_REQ_BUF=0 -DVX_CFG_FETCH_INFLIGHT=4
+# The first frontend slice's fetches merged with the cache flush without the
+# injector's buffer (VX_CFG_FLUSH_REQ_BUF=0): one warp, on that slice, takes a
+# branch every instruction, then fetches ahead.
+- id: parity-warp-rate-flush-nobuf
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k6 -w1 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FLUSH_REQ_BUF=0
+- id: parity-warp-rate-flush-nobuf-ahead
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k0 -w1 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FLUSH_REQ_BUF=0 -DVX_CFG_FETCH_INFLIGHT=4
+# Two operand collectors per issue slice merged without a register
+# (VX_CFG_OPC_MERGE_BUF=0): independent integer operations from both
+# collectors, and loads that fill the LSU's dispatch queue.
+- id: parity-warp-rate-opc-merge-nobuf
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k2 -w8 -i64
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_OPCS=2 -DVX_CFG_OPC_MERGE_BUF=0
+- id: parity-warp-rate-opc-merge-nobuf-lds
+  check: model_parity
+  via: blackbox
+  app: warp_rate
+  xlen: [64]
+  args: -k9 -w8 -i64
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_OPCS=2 -DVX_CFG_OPC_MERGE_BUF=0
+# Slow memory lets dependent loads fill every warp's instruction buffer.
+- id: parity-bwstream-fetch-credit
+  check: model_parity
+  tolerance: 0.005
+  via: blackbox
+  app: bwstream
+  xlen: [64]
+  args: -n256 -u4 -b32
+  configs: >-
+    -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_ISSUE_WIDTH=4
+    -DVX_CFG_FETCH_INFLIGHT=4
+    -DVX_CFG_PLATFORM_MEMORY_LATENCY=300
