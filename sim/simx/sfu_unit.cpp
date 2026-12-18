@@ -49,7 +49,7 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , lsu_drained_in(this, 2)
     , requests_sent_in(this, 2)
     , store_empty_in(this, 2)
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
     , dcache_path_idle_in(this, DCACHE_PATH_NUM_LEVELS, 2)
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
@@ -181,7 +181,7 @@ static uint32_t warp_lsu_blocks(uint32_t wid) {
 // warps of its issue slot behind it, for as long as other slots keep their
 // own blocks busy.
 bool SfuUnit::mem_drained(uint32_t wid, bool scoped) const {
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
   if (dcache_path_busy_ != 0) {
     return false;
   }
@@ -209,7 +209,7 @@ void SfuUnit::on_tick() {
     lsu_drained_ = lsu_drained_in.peek();
     lsu_drained_in.pop();
   }
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
   for (uint32_t i = 0; i < DCACHE_PATH_NUM_LEVELS; ++i) {
     auto &in = dcache_path_idle_in.at(i);
     while (!in.empty()) {
@@ -594,7 +594,7 @@ void SfuUnit::on_reset() {
   lsu_drained_ = ~0u;
   requests_sent_ = ~0u;
   store_empty_ = true;
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
   dcache_path_idle_.fill(true);
   dcache_path_busy_ = 0;
 #endif

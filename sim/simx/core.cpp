@@ -305,7 +305,7 @@ public:
       snprintf(sname, 100, "%s-dcache_flush_buf%d", name.c_str(), p);
       dcache_flush_bufs_.at(p) = TxBuffer<MemReq>::Create(sname, 2);
       dc_req_out.at(p)->bind(&dcache_flush_bufs_.at(p)->In);
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
       dcache_buf_feeds_.push_back(dc_req_out.at(p));
 #endif
       dc_req_out.at(p) = &dcache_flush_bufs_.at(p)->Out;
@@ -536,7 +536,7 @@ public:
     for (auto& arb : ibuffer_arbs_) {
       arb.reset();
     }
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
     for (auto *out : simobject_->dcache_req_out) {
       if (out != nullptr && out->endpoint() != nullptr) {
         out->track_taken();
@@ -1775,10 +1775,8 @@ public:
         return false;
       }
     }
-#ifdef VX_CFG_VM_ENABLE
-    // Under VM the core also fences the requests its data-cache ports offer
-    // the dMMU, up to the cycle the dMMU takes them: those still on their way
-    // into the ports' output buffers, and those sent from the ports.
+#ifdef FENCE_DCACHE_PATH
+    // Fence the core's output buffers until the dMMU or link accepts them.
     for (auto *out : dcache_buf_feeds_) {
       if (out->size() != 0) {
         return false;
@@ -1903,7 +1901,7 @@ private:
   // Without a coalescer, the per-block lane adapters into the data cache.
   std::vector<LsuMemAdapter::Ptr> dcache_adapters_;
   std::vector<TxBuffer<MemReq>::Ptr> dcache_flush_bufs_;
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
   // The ports that feed the data-cache output buffers.
   std::vector<SimPortOut<MemReq> *> dcache_buf_feeds_;
 #endif

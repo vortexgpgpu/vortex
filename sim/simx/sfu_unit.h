@@ -78,7 +78,7 @@ public:
   SimPortIn<uint32_t> lsu_drained_in;
   SimPortIn<uint32_t> requests_sent_in;
   SimPortIn<bool> store_empty_in;
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
   // The idle levels of this core's dcache path past the core, which a
   // barrier also waits on, indexed as DCACHE_PATH_NUM_LEVELS describes.
   SimPortInArray<bool> dcache_path_idle_in;
@@ -212,7 +212,7 @@ private:
   uint32_t lsu_drained_ = ~0u;
   uint32_t requests_sent_ = ~0u;
   bool store_empty_ = true;
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
   // The newest level seen on each dcache_path_idle_in port, and how many
   // of them are busy.
   std::array<bool, DCACHE_PATH_NUM_LEVELS> dcache_path_idle_;
