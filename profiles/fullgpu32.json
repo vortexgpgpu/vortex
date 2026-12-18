@@ -1,0 +1,12 @@
+{
+  "name": "fullgpu32",
+  "extends": "fullgpu64",
+  "description": "fullgpu64 at XLEN 32: every hardware feature of the 32-bit machine (no D; with AMO64, the .D atomics of a 32-bit hart).",
+  "xlen": 32,
+  "core": {
+    "VX_CFG_EXT_AMO64_ENABLE": true
+  },
+  "sources": {
+    "xlen": "The 32-bit counterpart of fullgpu64; D follows XLEN, so it is off here, and AMO64 (XLEN 32 only) is on"
+  }
+}

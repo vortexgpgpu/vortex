@@ -330,35 +330,39 @@ builds:
 # these builds are the U55C TEX and RTU (ci/testcase.py lint holds the TEX
 # entries equal).
 
-# Everything the 32-bit machine has: every extension and tensor format, VM,
-# DXA and DMA, the graphics pipeline, ray tracing with TLAS, a 4-wide
-# frontend and issue. (D is 64-bit only.)
-- id: gpu32_full
+# The every-feature machine, from the fullgpu32/fullgpu64 profiles: every
+# extension and tensor format, VM, DXA and DMA, the graphics pipeline, ray
+# tracing, 64 warps x 32 threads, a 4-wide frontend and issue, every unit 4
+# blocks x 32 lanes, L3 in place of L2. Built at one socket (four cores) like
+# the parts below; XLEN 64 adds D, XLEN 32 adds AMO64.
+- id: gpu_full64
   group: gpu
   opt_in: true
   dut: vortex
   clock_mhz: 300
   interfaces: VX_core VX_socket VX_cluster
+  xlen: 64
+  profile: fullgpu64
   configs: >-
     -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
-    -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
-    -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4
-    -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE
-    -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_VM_ENABLE
-    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP16_ENABLE
-    -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_INT8_ENABLE
-    -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE
-    -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
-    -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DMA_ENABLE
-    -DVX_CFG_EXT_RTU_ENABLE
-    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
-    -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
-    -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
-    -DVX_CFG_L2_ENABLE
     -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
+
+- id: gpu_full32
+  group: gpu
+  opt_in: true
+  dut: vortex
+  clock_mhz: 300
+  interfaces: VX_core VX_socket VX_cluster
+  xlen: 32
+  profile: fullgpu32
+  configs: >-
+    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
+    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
 # The profile entries build their part as the profile models it, at four cores:
-# the units the part has and no others (gpu32_full is the every-feature build).
+# the units the part has and no others (gpu_full* are the every-feature builds).
 # The TEX flags are the U55C TEX every Xilinx TEX entry sets (ci/testcase.py
 # lint_gate_tex); both parts have texture units.
 #
