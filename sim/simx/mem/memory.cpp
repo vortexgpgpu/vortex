@@ -108,8 +108,9 @@ private:
       return true;
     }
 
-    void tick() {
-      if (presented && pin.size() == 0) {
+    bool tick() {
+      const bool consumed = presented && pin.size() == 0;
+      if (consumed) {
         queue.set_registered_ready(pin.held());
         queue.pop();
         presented = false;
@@ -117,6 +118,7 @@ private:
       if (!presented && !queue.empty()) {
         presented = pin.try_send(queue.peek(), 0);
       }
+      return consumed;
     }
 
     SimPortIn<MemRsp> queue;
@@ -135,6 +137,7 @@ private:
   RAM *ram_;
   Memory::PreSendHook pre_send_hook_;
   PerfStats perf_stats_;
+  uint64_t pending_reads_ = 0;
   std::deque<std::pair<uint32_t, MemRsp>> wr_acks_;
 
 public:
@@ -181,6 +184,7 @@ public:
 
   void reset() {
     adapter_.reset();
+    pending_reads_ = 0;
     wr_acks_.clear();
     if (req_xbar_) {
       req_xbar_->reset();
@@ -196,6 +200,7 @@ public:
   }
 
   void tick() {
+    perf_stats_.latency += pending_reads_;
     while (!wr_acks_.empty()) {
       const auto &ack = wr_acks_.front();
       if (!outputs_[ack.first].try_send(ack.second, 1))
@@ -205,20 +210,27 @@ public:
     if (rsp_buffers_.empty()) {
       for (uint32_t i = 0; i < config_.num_ports; ++i) {
         if (presented_[i] && outputs_[i].size() == 0) {
+          --pending_reads_;
           adapter_.pop_response(i);
           presented_[i] = false;
         }
       }
     } else {
       for (auto &out : rsp_buffers_) {
-        out.tick();
+        if (out.tick()) {
+          --pending_reads_;
+        }
       }
       rsp_xbar_->tick(rsp_pins_, rsp_buffers_, [](uint32_t, const auto &) { return true; }, [](const auto &rsp) { return rsp.source; }, [&](uint32_t pin, const auto &rsp) {
 					__unused(pin, rsp);
 					DT(3, simobject_->name() << " mem-rsp" << pin << ": " << rsp.packet); }, [](uint32_t, const auto &rsp) { return rsp.packet; });
     }
     if (req_xbar_) {
-      req_xbar_->tick(inputs_, req_buffers_, [](uint32_t, const auto &) { return true; }, [&](const MemReq &req) { return Adapter::physical_port(config_.dram, req.addr); }, [](uint32_t, const auto &) {}, [](uint32_t source, const MemReq &req) { return RoutedMemoryPacket<MemReq>{req, source}; });
+      req_xbar_->tick(inputs_, req_buffers_,
+                      [](uint32_t, const auto &) { return true; },
+                      [&](const MemReq &req) { return Adapter::physical_port(config_.dram, req.addr); },
+                      [&](uint32_t, const MemReq &req) { pending_reads_ += !req.is_write(); },
+                      [](uint32_t source, const MemReq &req) { return RoutedMemoryPacket<MemReq>{req, source}; });
       perf_stats_.bank_stalls += req_xbar_->collisions();
     }
     auto direct_source = [&](uint32_t pin) { return config_.num_ports == 1 ? 0u : pin; };
@@ -256,6 +268,9 @@ public:
 				adapter_.write(address);
 			} else {
 				++perf_stats_.reads;
+        if (!req_xbar_) {
+          ++pending_reads_;
+        }
 				adapter_.read(i, address, {MemRsp(mem_req.tag, mem_req.hart_id, mem_req.uuid, rsp_data), source});
 			}
 
@@ -265,7 +280,6 @@ public:
 			} else {
 				req_buffers_[i].pop();
 			} });
-    perf_stats_.latency += adapter_.pending_reads();
     adapter_.tick();
     if (rsp_buffers_.empty()) {
       for (uint32_t i = 0; i < config_.num_ports; ++i) {

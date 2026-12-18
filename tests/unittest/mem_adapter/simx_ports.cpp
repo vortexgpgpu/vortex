@@ -156,12 +156,46 @@ unsigned admitted_writes(unsigned window) {
   return admitted;
 }
 
+bool stalled_latency(bool bound) {
+  auto config = DramSim::platform_config();
+  config.num_channels = 2;
+  config.slice_bind = bound;
+  config.interleave = 1024;
+  auto memory = Memory::Create("stopped", Memory::Config{2, config});
+  auto sink = Receiver::Create("stalled-sink");
+  for (unsigned i = 0; i < 2; ++i) {
+    memory->mem_rsp_out[i]->bind(&sink->input[i]);
+  }
+  auto &platform = SimPlatform::instance();
+  platform.reset();
+  memory->mem_req_in[0]->push(MemReq{}, 0);
+  for (unsigned i = 0; i < 1000 && sink->input[0].empty(); ++i) {
+    platform.tick();
+  }
+  if (sink->input[0].empty()) {
+    return false;
+  }
+  auto start = memory->perf_stats().latency;
+  for (unsigned i = 0; i < 17; ++i) {
+    platform.tick();
+  }
+  auto delta = memory->perf_stats().latency - start;
+  std::cout << "Bound " << bound << " latency during 17 stalled cycles: " << delta << '\n';
+  sink->input[0].pop();
+  platform.tick();
+  auto drained = memory->perf_stats().latency;
+  platform.tick();
+  return delta == 17 && drained == start + 18 && drained == memory->perf_stats().latency;
+}
+
 } // namespace
 
 int main() {
   auto narrow = admitted_writes(32);
   auto wide = admitted_writes(256);
   std::cout << "Admitted writes with 32/256 burst slots: " << narrow << "/" << wide << '\n';
-  return narrow < wide && persistent_traffic(true) && persistent_traffic(false) && stopped_capacity(12, 2) && stopped_capacity(16, 6)
+  bool mixed = stalled_latency(false);
+  bool bound = stalled_latency(true);
+  return mixed && bound && narrow < wide && persistent_traffic(true) && persistent_traffic(false) && stopped_capacity(12, 2) && stopped_capacity(16, 6)
       && stopped_capacity(65, 20) && stopped_capacity(129, 42) ? 0 : 1;
 }

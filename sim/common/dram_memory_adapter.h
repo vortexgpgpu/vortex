@@ -113,8 +113,6 @@ public:
     output.reset();
   }
 
-  size_t pending_reads() const { return pending_.size(); }
-
   void tick() { dram_.tick(); }
 
   void reset() {
