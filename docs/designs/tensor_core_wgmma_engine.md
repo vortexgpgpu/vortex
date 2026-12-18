@@ -149,7 +149,7 @@ The 18-bit offset limits the shared memory WGMMA can address to 256 KB.
 The K-slice divides a bank row in every configuration, and one tile row is a
 multiple of it, so a descriptor stepped along K by `tileK` stays legal.
 `smem_desc_check` in [`tensor_cfg.h`](../../sw/common/tensor_cfg.h) states the
-rule; SimX aborts on a descriptor that breaks it and `wgmma_sync` asserts it
+rule; SimX aborts on a descriptor that breaks it and `mma_async` asserts it
 in debug kernel builds.
 
 ### 2.5 Kernel API
@@ -158,7 +158,8 @@ in debug kernel builds.
 |---|---|
 | `wmma_context`, `wgmma_context` | tile geometry and instruction emitters for a format pair |
 | `vx_make_smem_desc(ptr, leading_bytes)` | build a descriptor (§2.4); zero stride = block-major |
-| `wgmma_async`, `wg_make_arrival`, `wg_commit`, `wg_wait`, `wg_barrier_init` | asynchronous WGMMA (§2.6) |
+| `wmma_context::mma_sync` | WMMA: the result is in D when D is read |
+| `wgmma_context::mma_async`, `groups<Depth>`, `commit`; `make_arrival`, `barrier_wait`, `barrier_init` | asynchronous WGMMA and its completion (§2.6) |
 | `load_sp_metadata`, `load_mx_metadata` | emit the `TCU_LD`s for a fragment |
 | `a_blockmajor_idx`, `b_blockmajor_idx`, `a_sp_blockmajor_idx` | position of element `(r, c)` in a block-major slab |
 
@@ -168,28 +169,45 @@ is a compile-time constant on both sides.
 
 ### 2.6 Asynchronous WGMMA
 
-With `VX_CFG_TCU_ASYNC_ENABLE`, `wgmma_async` takes the same operands as
-`wgmma_sync` and leaves the issue slot open to the slice's other warps. These
-helpers in [`vx_tensor.h`](../../sw/kernel/include/vx_tensor.h) tie it to a
-local barrier:
+Every WGMMA is asynchronous, as on Hopper: `wgmma_context::mma_async` takes
+the operands of `wmma_context::mma_sync` (A from registers or shared memory, B
+from shared memory) and leaves the issue slot open to the slice's other
+warps. Its shared-memory operands are released through commits on local
+barriers, with these members and helpers of
+[`vx_tensor.h`](../../sw/kernel/include/vx_tensor.h):
 
-| helper | effect |
+| API | effect |
 |---|---|
-| `wg_barrier_init(bar, n)` | completes one generation and returns the phase `p` the next one opens in, as a barrier keeps its phase between CTAs; every warp calls it once |
-| `wg_make_arrival(bar, n, phase)` | a commit's operands: one of `n` arrivals on `bar`, open in `phase` |
-| `wg_commit(arrival)` | arrives, without blocking, when the warp's earlier WGMMAs have read their operands |
-| `wg_wait(bar, phase)` | blocks until the generation opened in `phase` completes; unlike `vx_barrier_wait` it does not wait for the warp's own instructions |
-| `wg_groups<Depth>` | PTX `wgmma.commit_group` / `wait_group<N>` on a ring of `Depth` local barriers: `commit_group()` commits the warp's WGMMAs since its last one, `wait_group<N>()` waits until at most `N` of its groups have not read their operands, and `wait(g)` lets a warp that does not commit, such as a producer, wait for group `g` |
+| `ctx::groups<Depth> g(first_bar, members, num_warps)` | PTX `wgmma.commit_group` / `wait_group<N>` on a ring of `Depth` local barriers from `first_bar`: `g.commit_group()` commits the warp's WGMMAs since its last one, `g.wait_group<N>()` waits until at most `N` of its groups have not read their operands, and `g.wait(i)` lets a warp that does not commit, such as a producer, wait for group `i`. Every one of the `num_warps` warps constructs it once. |
+| `barrier_init(bar, n)` | completes one generation and returns the phase `p` the next one opens in, as a barrier keeps its phase between CTAs; every warp calls it once |
+| `make_arrival(bar, n, phase)` | a commit's operands: one of `n` arrivals on `bar`, open in `phase` |
+| `ctx::commit(arrival)` | arrives, without blocking, when the warp's earlier WGMMAs have read their operands |
+| `barrier_wait(bar, phase)` | blocks until the generation opened in `phase` completes; unlike `vx_barrier_wait` it does not wait for the warp's own instructions |
+
+A synchronous use is `mma_async`, then `g.commit_group()` and
+`g.wait_group<0>()` before the operands are overwritten. A pipelined kernel
+commits one group per K stage and waits only before that stage's shared
+memory is refilled:
+
+```cpp
+ctx::groups<STAGES> g(kEmpty, consumers, num_warps);
+...
+barrier_wait(full[s], phase);         // stage s has landed
+ctx::mma_async(C, a0, b0, C);
+ctx::mma_async(C, a1, b1, C);
+g.commit_group();                     // the producer may refill stage s once it completes
+g.wait_group<STAGES - 1>();
+```
 
 One commit covers every WGMMA before it. In a shared-memory ring that a
 producer warp fills with DXA, the consumers run one stage as:
 
 ```cpp
-auto release = wg_make_arrival(empty[s], consumers, phase);
-wg_wait(full[s], phase);              // stage s has landed
-ctx::wgmma_async(C, a0, b0, C);
-ctx::wgmma_async(C, a1, b1, C);
-wg_commit(release);                   // the producer may refill stage s
+auto release = make_arrival(empty[s], consumers, phase);
+barrier_wait(full[s], phase);         // stage s has landed
+ctx::mma_async(C, a0, b0, C);
+ctx::mma_async(C, a1, b1, C);
+ctx::commit(release);                 // the producer may refill stage s
 ```
 
 - **Phase.** It is `p ^ (n & 1)` for the barrier's `n`-th generation, here
@@ -704,7 +722,7 @@ derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh)).
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA, register and memory A, with and without FEDP2K |
-| `dxa` (`sgemm_tcu_wg_async-*`) | asynchronous WGMMA: late warps, groups (`wg_groups`), CTA turnover, two warpgroups, `TCU_PE_RATIO = 2` |
+| `dxa` (`model_parity-wgmma-dxa-late`) | asynchronous WGMMA: a late warp per K tile, a released buffer overwritten before its reload, `groups` |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
 | `hw-tcu`, `hw-tcu-dsp` (`unittest.yaml`) | FEDP datapath per format, native TFR and DSP mapping, vs a windowed reference |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` |
