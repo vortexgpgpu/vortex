@@ -77,6 +77,20 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   gmem_dedup, lmem_writes, gmem_latency, noslot_stalls),
   `VX_DCR_MPM_CLASS_DXA = 16`
   ([`VX_types.toml:767-780`](../../VX_types.toml#L767)).
+- **Transaction barrier operands.** A copy completes on a local barrier
+  that `expect_tx` has prepared: the warp-control `bar` arrive (custom-0
+  `funct7=0x0`, `rd != x0`, rs1 = barrier id) with `rs2[31]` set. The
+  `rs2` fields:
+
+  | Form | `rs2[31]` | `rs2[30]` | `rs2[29:16]` | low field |
+  |---|---|---|---|---|
+  | arrive | 0 | 0 | 0 | arrival count (warps; cores for a global barrier) |
+  | expect_tx | 1 | 0 | 0 | `rs2[15:0]` = N transactions |
+  | arrive.expect_tx (`VX_CFG_BAR_ARRIVE_TX_ENABLE`) | 1 | 1 | arrival count | `rs2[15:0]` = N transactions |
+
+  N is 1 to `VX_CFG_MAX_BAR_EVENTS`, and the arrival count 1 to the number
+  of warps; SimX asserts both ranges. arrive.expect_tx takes local barriers
+  only, and is built only with DXA (`VX_CFG_EXT_DXA_ENABLE`).
 - **Cluster dispatch** (multicast prerequisite):
   `VX_CSR_CTA_CLUSTER_SIZE = 0xCE0`,
   `VX_DCR_KMU_CLUSTER_DIM_{X,Y,Z}`
@@ -113,7 +127,9 @@ queue out to `NUM_DXA_UNITS` workers.
    `.insn r` (custom0/funct7=3) → `VX_decode.sv:698` → `INST_SFU_DXA`.
 2. **Per-core front end.** `VX_sfu_unit` → `VX_dxa_unit`: decodes lanes,
    computes LMEM-relative `smem_addr`, emits `dxa_req_data_t`, frees the
-   warp. `expect_tx` is software (`vx_barrier.h`).
+   warp. `expect_tx` is software (`vx_barrier.h`), and with
+   `VX_CFG_BAR_ARRIVE_TX_ENABLE` one instruction can also arrive (see
+   **Transaction barriers** below).
 3. **Cluster engine.** `VX_dxa_core`: `req_arb` (N cores:1) → `req_queue`
    (16) → desc-table read by `meta[desc_slot]` → `dispatch` to the first
    idle worker.
@@ -140,6 +156,60 @@ queue out to `NUM_DXA_UNITS` workers.
    the bank fire, reads the attr, and releases barriers via `txbar_bus_if`
    (shared with the tensor core's `WG_COMMIT` arrivals when `VX_CFG_TCU_ASYNC_ENABLE` is set);
    software `arrive_and_wait` unblocks the consumer.
+
+**Transaction barriers.** A copy names a local barrier; `expect_tx(N)`
+adds N pending transactions to it and each copy's completion releases one
+(per receiver, for a multicast). A phase completes once every arrival has
+come and no transaction is pending. With `VX_CFG_BAR_ARRIVE_TX_ENABLE` (off by
+default; built only with DXA) an expect_tx with `rs2[30]` set also arrives,
+after adding its transactions: PTX's `mbarrier.arrive.expect_tx` in one
+instruction (`vx_barrier_arrive_expect_tx(bar, num_arrivals, N)`,
+`vortex::barrier::arrive_expect_tx(N)`; operand fields in §2). It carries
+the barrier's arrival count, so the barrier may take several arrivals, as
+a plain arrive's. The transactions it adds are pending when the arrival
+applies, so the arrival never completes the phase itself; the last copy
+does. A producer that stages a ring of buffers then spends one barrier
+instruction per stage instead of two, and one warp-control round trip
+(each barrier instruction drains the warp's memory operations first).
+It costs 4 LUTs and 8 flip-flops with no deeper path (Beacon `core` with
+DXA; `beacon_asic`: 51 cells, same Fmax; 2026-12-17). Global barriers are
+excluded: copy completions release local barriers only, and the RTL and
+SimX assert it.
+
+The mechanism alone is measured with `sgemm2_dxa_ring`'s staging moved
+out of line, so the consumer loop is the same code with and without the
+knob: `-n32 -t4 -c4` runs in 499,987 cycles instead of 507,908 (-1.56%;
+-0.95% with `-c8`; rtlsim), and every SimX point from `-n32 -c2` to
+`-n128 -c8` is faster (-0.4% to -1.8%). In the natural inline form of the
+kernel (as committed) the saving is within the variation that register
+allocation causes, because the Vortex LLVM backend does not allocate
+registers by GPR bank: removing one producer instruction reshuffles the
+consumer loop's registers and can put two of its operands in one bank.
+Knob off to on, cycles (SimX, `-t4`, 2026-12-17):
+
+| point | raw intrinsics | `vortex::barrier` (committed) | raw, K loop unrolled by 2 |
+|---|---|---|---|
+| `-n32 -c2` | -1.52% | -0.44% | -1.60% |
+| `-n32 -c4` | -1.00% | -0.22% (rtlsim +0.46%) | -0.24% |
+| `-n32 -c8` | -0.45% | -2.25% | +0.07% |
+| `-n64 -c4` | -0.25% | -0.34% | -0.73% |
+| `-n64 -c8` | +0.29% | -0.35% | -0.95% |
+| `-n64 -c16` | +0.74% | -2.17% (rtlsim -1.03%) | -0.54% |
+| `-n128 -c8` | +0.01% | -0.51% | +0.09% |
+
+Bank-aware register allocation in the Vortex LLVM backend would remove
+that variation.
+
+The count is in transactions, not bytes as NVIDIA's is. A copy completes
+as a whole: `VX_dxa_completion` signals once, when the copy's last LMEM
+write drains, so a byte count would add nothing the issuer does not know
+(it issues the copies) and would cost a byte field on every completion and
+a byte counter in each barrier entry (17 bits for 64 KiB, against
+`clog2(VX_CFG_MAX_BAR_EVENTS + 1)` = 6 by default), in the barrier store's
+read-modify-write loop: the counter alone costs 48 LUTs, 11 flip-flops and
+25 LUTRAMs (Beacon `core` with `VX_CFG_MAX_BAR_EVENTS` 65536, 2026-12-17).
+NVIDIA counts bytes because a TMA copy can complete in parts; a port of
+CUDA code turns each `cp.async.bulk.tensor` into one transaction.
 
 **K-major / TCU tie-in.** `dest_kmajor` produces the transposed SMEM
 layout `smem[i0·tile1 + i1]` that the WGMMA B-tile path consumes directly
@@ -171,7 +241,11 @@ intrinsics `vx_dxa_issue_{1..5}d_wg` and `..._multicast_wg`, plus the C++
 `vortex::dxa_multicast_{1..5}d` helper classes
 ([`:321-468`](../../sw/kernel/include/vx_dxa.h#L321)) that bundle
 `expect_tx` + mask + `group_barrier` rendezvous and issue from
-`get_cluster_rank()==0`.
+`get_cluster_rank()==0`. With `VX_CFG_BAR_ARRIVE_TX_ENABLE`,
+`vx_barrier_arrive_expect_tx` (`vx_intrinsics.h`) and
+`vortex::barrier::arrive_expect_tx` register a stage's copies and arrive in
+one instruction; `tests/regression/sgemm2_dxa_ring` is a full/empty ring of
+two stages that uses it when the knob is set.
 [`sw/runtime/include/dxa.h`](../../sw/runtime/include/dxa.h): host
 descriptor programming `vortex::dxa::program_{1..5}d`,
 `vortex::dxa::set_multicast`, and

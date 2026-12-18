@@ -123,6 +123,46 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       sum += TYPE(1);
     }
   }
+#ifdef VX_CFG_BAR_ARRIVE_TX_ENABLE
+  // Barrier-4: warp 0's arrive.expect_tx is one of every warp's arrivals,
+  // the last one in round 0 and the first in round 1. Either way the
+  // generation completes once, with the copy.
+  {
+    vortex::barrier bar4(4);
+    uint32_t phase_prev = bar4.arrive();
+    bar4.wait(phase_prev);
+
+    uint32_t slice = (blockIdx.y * gridDim.x + blockIdx.x) * threads_per_block;
+    bool is_copier = (get_sub_group_id() == 0);
+    for (uint32_t round = 0; round < 2; ++round) {
+      TYPE* tile = (round == 0) ? local_A0 : local_B0;
+      bool is_early = (is_copier == (round == 1));
+      uint32_t phase = 0;
+      // a generation that completed before its copy would leave this value
+      tile[l_tid] = TYPE(-1);
+      bar2.arrive_and_wait();
+      for (uint32_t turn = 0; turn < 2; ++turn) {
+        if (is_early == (turn == 0)) {
+          if (is_copier) {
+            phase = bar4.arrive_expect_tx(1);
+            // the other warps, released early, would read the tile first
+            for (volatile uint32_t i = 0; i < 64; ++i) {}
+            vx_dxa_issue_1d_wg(kDescSrc, bar4.id(), tile, slice);
+          } else {
+            phase = bar4.arrive();
+          }
+        }
+        if (turn == 0) {
+          bar2.arrive_and_wait();
+        }
+      }
+      bar4.wait(phase);
+      if (phase != (phase_prev ^ 1 ^ round) || tile[l_tid] != A_ptr[slice + l_tid]) {
+        sum += TYPE(1);
+      }
+    }
+  }
+#endif
 #endif
 
   C_ptr[g_row * size + g_col] = sum + local_acc - local_acc;

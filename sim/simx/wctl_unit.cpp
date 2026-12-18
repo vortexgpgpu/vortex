@@ -156,9 +156,29 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
       }
     }
     if (trace->eop) {
-      if (is_tx_expect) {
+      const bool has_tx_arrive = is_tx_expect && ((arg2 >> 30) & 0x1);
+#ifdef BAR_ARRIVE_TX_ENABLE
+      const bool is_tx_arrive = has_tx_arrive;
+#else
+      VX_ASSERT(!has_tx_arrive, "barrier arrive.expect_tx (rs2[30]) needs VX_CFG_BAR_ARRIVE_TX_ENABLE and DXA");
+      const bool is_tx_arrive = false;
+#endif
+      if (is_tx_arrive) {
+        // arrive.expect_tx: rs2[15:0] transactions, then one arrival on a
+        // local barrier of rs2[29:16] arrivals; transaction completions
+        // release local barriers only
+        uint32_t tx_count = arg2 & 0xffff;
+        uint32_t arrivals = (arg2 >> 16) & 0x3fff;
+        // the RTL decodes the count modulo its event counter
+        VX_ASSERT(tx_count >= 1 && tx_count <= VX_CFG_MAX_BAR_EVENTS, "arrive.expect_tx count outside 1..VX_CFG_MAX_BAR_EVENTS");
+        VX_ASSERT(arrivals >= 1 && arrivals <= VX_CFG_NUM_WARPS, "arrive.expect_tx arrival count outside 1..VX_CFG_NUM_WARPS");
+        VX_ASSERT((arg1 >> 31) == 0, "arrive.expect_tx on a global barrier");
+        bar_req_out_.send({BarReq::ARRIVE, bar_id, arrivals, trace->wid, false, tx_count}, 1);
+      } else if (is_tx_expect) {
         // Pre-register pending transaction event(s); does not advance arrival count.
         uint32_t tx_count = arg2 & 0x7fffffff;
+        // the RTL decodes the count modulo its event counter
+        VX_ASSERT(tx_count >= 1 && tx_count <= VX_CFG_MAX_BAR_EVENTS, "expect_tx count outside 1..VX_CFG_MAX_BAR_EVENTS");
         bar_req_out_.send({BarReq::ATTACH, bar_id, tx_count, trace->wid, false}, 1);
       } else if (trace->wb || is_sync_bar) {
         bar_req_out_.send({BarReq::ARRIVE, bar_id, arg2, trace->wid, is_sync_bar}, 1);

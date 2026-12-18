@@ -1322,7 +1322,14 @@ struct BarReq {
   uint32_t wid = 0;
   // ARRIVE: the warp waits for the barrier's release.
   bool is_sync = false;
+  // ARRIVE: transactions added before the arrival (arrive.expect_tx).
+  uint32_t tx = 0;
 };
+
+// arrive.expect_tx waits for transactions, which only DXA copies complete.
+#if defined(VX_CFG_BAR_ARRIVE_TX_ENABLE) && defined(VX_CFG_EXT_DXA_ENABLE)
+#define BAR_ARRIVE_TX_ENABLE
+#endif
 
 // A WG_COMMIT's arrival, from a TCU block to the barrier unit.
 struct TcuBarArrive {

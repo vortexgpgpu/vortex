@@ -97,6 +97,13 @@
     `define VX_TXBAR_ENABLE
 `endif
 
+// arrive.expect_tx waits for transactions, which only DXA copies complete.
+`ifdef VX_CFG_BAR_ARRIVE_TX_ENABLE
+`ifdef VX_CFG_EXT_DXA_ENABLE
+    `define VX_BAR_ARRIVE_TX_ENABLE
+`endif
+`endif
+
 // Cluster-resident graphics units: RASTER and OM (and their caches) live at
 // cluster level; TEX, RTU and DXA are socket-resident.
 `ifdef VX_CFG_EXT_RASTER_ENABLE

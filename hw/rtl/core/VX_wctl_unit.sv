@@ -163,8 +163,19 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     assign bar.is_event = is_tx_expect;
     assign bar.is_sync  = execute_if.data.op_args.wctl.is_sync_bar;
     assign bar.is_global= rs1_data[31];
+`ifdef VX_BAR_ARRIVE_TX_ENABLE
+    // an expect_tx with rs2[30] also arrives, after adding its transactions;
+    // rs2[29:16] is the barrier's arrival count (arrive.expect_tx)
+    localparam ARRIVE_TX_SHIFT = 16;
+    `STATIC_ASSERT(BAR_SIZE_W <= ARRIVE_TX_SHIFT && NW_WIDTH <= 14, ("arrive.expect_tx fields overlap"))
+    wire is_tx_arrive   = is_tx_expect && rs2_data[30];
+    assign bar.is_arrive= (execute_if.data.op_args.wctl.is_bar_arrive && ~rs2_data[31]) || execute_if.data.op_args.wctl.is_sync_bar
+                       || is_tx_arrive;
+    assign bar.arrive_m1= rs2_data[ARRIVE_TX_SHIFT +: NW_WIDTH] - NW_WIDTH'(1);
+`else
     // expect_tx is not a normal arrival (it does not advance arrive_count)
     assign bar.is_arrive= (execute_if.data.op_args.wctl.is_bar_arrive && ~rs2_data[31]) || execute_if.data.op_args.wctl.is_sync_bar;
+`endif
     // expect_tx → phase=1 (attach/increment)
     assign bar.phase    = is_tx_expect ? 1'b1 : rs2_data[0];
     // For expect_tx: size_m1 carries (count - 1); for normal arrive: (num_warps - 1).

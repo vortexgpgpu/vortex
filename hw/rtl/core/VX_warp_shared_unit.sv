@@ -143,6 +143,9 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
     assign txbar_req_w.phase     = ~txbar_bus_if.data.is_done;
     assign txbar_req_w.size_m1   = '0;
 `endif
+`ifdef VX_BAR_ARRIVE_TX_ENABLE
+    assign txbar_req_w.arrive_m1 = '0;
+`endif
     VX_pipe_register #(
         .DATAW  (1 + $bits(barrier_t)),
         .RESETW (1)
