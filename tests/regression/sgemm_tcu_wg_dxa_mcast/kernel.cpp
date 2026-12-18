@@ -59,7 +59,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   vortex::group_barrier group_B(2, mc_group_size);
   const bool is_loader_warp = (get_sub_group_id() == 0);
   // One WGMMA group per K tile, on barrier 3.
-  ctx::commit_groups<1> cg(3, num_warps, num_warps);
+  ctx::commit_groups<1> cg(3, get_local_group_id(), num_warps, num_warps);
 
 #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
   size_t a_lane_off = ctx::lane_offset<ctx::fragment_a>(ctx::tileK);

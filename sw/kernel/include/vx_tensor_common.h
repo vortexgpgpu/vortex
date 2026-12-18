@@ -96,12 +96,14 @@ class commit_groups {
   static_assert(Depth >= 1 && Depth <= 32, "commit_groups: 1 to 32 barriers");
 
 public:
-  // Barriers first_id .. first_id + Depth - 1 of the CTA. `members` warps
-  // commit groups; all `num_warps` warps that use the ring (members, and
-  // observers that only wait, such as a producer warp) construct it once,
-  // before its first use.
-  commit_groups(uint32_t first_id, uint32_t members, uint32_t num_warps)
-      : first_((first_id << 8) | get_local_group_id())
+  // Barriers first_id .. first_id + Depth - 1 of the CTA in slot `cta`: the
+  // get_local_group_id() of the spawn header the kernel uses, as the two
+  // spawn APIs number their CTA slots differently. `members` warps commit
+  // groups; all `num_warps` warps that use the ring (members, and observers
+  // that only wait, such as a producer warp) construct it once, before its
+  // first use.
+  commit_groups(uint32_t first_id, uint32_t cta, uint32_t members, uint32_t num_warps)
+      : first_((first_id << 8) | cta)
       , members_(members)
       , slot_(0)
       , open_(0) {

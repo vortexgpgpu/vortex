@@ -179,7 +179,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const auto warp_row = warp_rank * ctx::xtileM;
 
   // One WGMMA group per MMA, on barrier 1 (__syncthreads uses 0).
-  ctx::commit_groups<1> cg(1, cta_warps, cta_warps);
+  ctx::commit_groups<1> cg(1, get_local_group_id(), cta_warps, cta_warps);
 
   // KV-block loop
   for (uint32_t j = 0; j < seq_len; j += Bc) {

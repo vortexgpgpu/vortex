@@ -73,8 +73,8 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 
   if (wg == 0) {
     // the producer: both consumers' rings, which it waits on to refill a stage
-    ring_t ring0(kBarRing, kWG, kWG + 1);
-    ring_t ring1(kBarRing + STAGES, kWG, kWG + 1);
+    ring_t ring0(kBarRing, get_local_group_id(), kWG, kWG + 1);
+    ring_t ring1(kBarRing + STAGES, get_local_group_id(), kWG, kWG + 1);
     uint32_t g = 0;
     for (uint32_t j = 0; j < my_tiles; ++j) {
       const uint32_t t = cta_lin + j * ncta;
@@ -117,7 +117,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   // a consumer: tiles j = c, c + 2, ... of the CTA's
   const uint32_t c = wg - 1;
   const uint32_t wm = warp_rank % kWG;
-  ring_t ring(kBarRing + c * STAGES, kWG, kWG + 1);
+  ring_t ring(kBarRing + c * STAGES, get_local_group_id(), kWG, kWG + 1);
   // bit c: the phase order[c]'s first generation opens in
   uint32_t order_ph = 0;
   for (uint32_t o = 0; o < 2; ++o) {

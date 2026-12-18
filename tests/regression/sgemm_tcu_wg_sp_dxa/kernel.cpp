@@ -49,7 +49,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // Transaction barrier for DXA completion + CTA synchronization.
   vortex::barrier bar(0);
   // One WGMMA group per K tile, on barrier 1.
-  ctx::commit_groups<1> cg(1, num_warps, num_warps);
+  ctx::commit_groups<1> cg(1, get_local_group_id(), num_warps, num_warps);
 
   // Only the first warp in the CTA issues DXA commands.
   const bool is_dxa_warp = (get_sub_group_id() == 0);

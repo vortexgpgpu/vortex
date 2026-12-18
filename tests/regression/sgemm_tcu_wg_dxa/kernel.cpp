@@ -153,7 +153,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
 
   // One WGMMA group per K tile, on barrier 2 (the staging barriers use 0 and 1).
-  ctx::commit_groups<1> cg(2, num_bar_warps, num_bar_warps);
+  ctx::commit_groups<1> cg(2, get_local_group_id(), num_bar_warps, num_bar_warps);
 
 #if LATE
   uint32_t late_step = 0;
