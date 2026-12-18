@@ -78,7 +78,7 @@
   },
   "dxa:perf_gate-wg-async:rtlsim": {
     "32": {
-      "cycles": 25674,
+      "cycles": 25450,
       "instrs": 24528
     },
     "app": "sgemm_tcu_wg_async",
