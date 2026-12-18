@@ -1720,8 +1720,9 @@ private:
 
     auto &line = set.lines.at(line_id);
     line.tag     = addr_tag;
-    if (!is_refill)
+    if (!is_refill) {
       set.update_plru(line_id);
+    }
     auto &sec    = line.sectors.at(sector_id);
     if (bank_req.nodata) {
       sec.valid      = true;
@@ -2178,8 +2179,9 @@ private:
         if (!this->commitAmo(bank_req, set, hit_id, set_id))
           return; // stall
         this->amo_release(bank_req);
-        if (hit_id != -1)
+        if (hit_id != -1) {
           set.update_plru(hit_id);
+        }
         pipe_req_.pop();
         return;
       }
@@ -2220,8 +2222,9 @@ private:
         crsp_sent_ = true;
         DT(3, this->name() << " replay-rsp: " << rsp);
       }
-      if (hit_id != -1)
+      if (hit_id != -1) {
         set.update_plru(hit_id);
+      }
 
       pipe_req_.pop();
     } break;
@@ -2286,8 +2289,9 @@ private:
           assert(config_.is_llc && "AMO Core+hit reached non-LLC bank");
           if (!this->commitAmo(bank_req, set, hit_id, set_id))
             return; // stall
-          if (hit_id != -1)
+          if (hit_id != -1) {
             set.update_plru(hit_id);
+          }
           --pending_mshr_size_;
           this->pipeLineErase(set_id, addr_tag, bank_req);
           pipe_req_.pop();
@@ -2423,8 +2427,9 @@ private:
         else                ++perf_stats_.read_misses;
       }
 
-      if (hit_id != -1)
+      if (hit_id != -1) {
         set.update_plru(hit_id);
+      }
       --pending_mshr_size_;
       this->pipeLineErase(set_id, addr_tag, bank_req);
       pipe_req_.pop();
@@ -2981,8 +2986,9 @@ protected:
 
   void on_reset() {
     asleep_ = false;
-    if (nc_requests_)
+    if (nc_requests_) {
       nc_requests_->reset();
+    }
     for (auto &rr : rr_) {
       std::fill(rr.begin(), rr.end(), 0);
     }
@@ -3131,8 +3137,9 @@ protected:
     wants.assign(nb, 0);
     bool bound_io = false;
     for (uint32_t i = 0; i < n; ++i) {
-      if (nc_requests_)
+      if (nc_requests_) {
         nc_heads_[i] = false;
+      }
       auto& in = ReqIn.at(i);
       if (in.empty() || followers.at(i)) {
         continue;
@@ -3985,8 +3992,9 @@ public:
     io_req_in_ = SimPortInArray<MemReq>(simobject, port_arb_->IoOut.size(), 2);
     for (uint32_t i = 0; i < io_req_in_.size(); ++i) {
       port_arb_->IoOut.at(i).bind(&io_req_in_.at(i));
-      if (bound_)
+      if (bound_) {
         io_req_in_.at(i).set_registered_ready(true);
+      }
     }
     if (bank_core_xbar_) {
       const bool direct = num_banks == 1 && config_.num_inputs == 1;
@@ -4046,10 +4054,12 @@ public:
     } else if (use_nc_arb()) {
       // The unbound switch grants one class across all ports.
       bool nc = false, hit = false, ready = false;
-      for (auto &port : nc_rsp_in_)
+      for (auto &port : nc_rsp_in_) {
         nc |= !port.empty();
-      for (auto &port : cached)
+      }
+      for (auto &port : cached) {
         hit |= !port.empty();
+      }
       grant_nc = nc && (!hit || !last_nc_);
       if (nc || hit) {
         for (auto &out : core_rsp_out_) {
@@ -4102,8 +4112,9 @@ public:
     if (bound_) {
       for (uint32_t channel = 0; channel < config_.mem_ports; ++channel) {
         auto &in = io_req_in_.at(channel);
-        if (!in.empty() && nc_bypass_out_.at(channel).try_send(in.peek(), 0))
+        if (!in.empty() && nc_bypass_out_.at(channel).try_send(in.peek(), 0)) {
           in.pop();
+        }
       }
       return;
     }
@@ -4362,8 +4373,9 @@ private:
         : responses(owner, config.mem_ports, config.num_inputs, false)
         , stage(owner, config.num_inputs, 2)
         , last_nc(config.num_inputs) {
-      for (auto &port : stage)
+      for (auto &port : stage) {
         port.set_registered_ready(true);
+      }
     }
 
     StreamXbar<MemRsp> responses;

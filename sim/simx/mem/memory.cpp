@@ -203,8 +203,9 @@ public:
     perf_stats_.latency += pending_reads_;
     while (!wr_acks_.empty()) {
       const auto &ack = wr_acks_.front();
-      if (!outputs_[ack.first].try_send(ack.second, 1))
+      if (!outputs_[ack.first].try_send(ack.second, 1)) {
         break;
+      }
       wr_acks_.pop_front();
     }
     if (rsp_buffers_.empty()) {

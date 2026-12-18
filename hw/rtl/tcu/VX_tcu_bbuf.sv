@@ -405,8 +405,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     function automatic logic [TCU_TC_N-1:0][KM_TH_W-1:0] km_thr_of(input int ldm);
         km_thr_of = '0;
         for (int d = 1; d < TCU_TC_N; ++d) begin
-            if (d * ldm + KM_LAST < BANK_ROW_WORDS)
+            if (d * ldm + KM_LAST < BANK_ROW_WORDS) begin
                 km_thr_of[d] = KM_TH_W'(BANK_ROW_WORDS - KM_LAST - d * ldm);
+            end
         end
     endfunction
     wire [TCU_TC_N-1:0][KM_TH_W-1:0] km_thr_tab [BANK_ROW_WORDS];
@@ -680,8 +681,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             end else begin
                 if (rsp_cur)
                     req_inflight_r <= 1'b0;
-                if (can_issue && tcu_lmem_if.req_ready)
+                if (can_issue && tcu_lmem_if.req_ready) begin
                     req_inflight_r <= 1'b1;
+                end
 
                 if (last_rsp && req_is_first_uop)
                     refetched_for_first_uop_r <= 1'b1;
@@ -1198,8 +1200,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     pf_rot_ok[jj][x] = (int'(pf_lane[jj]) + x < BANK_ROW_WORDS);
                     pf_rot[jj][x]    = '0;
                     for (int i = x; i < BANK_ROW_WORDS; ++i) begin
-                        if (int'(pf_lane[jj]) == i - x)
+                        if (int'(pf_lane[jj]) == i - x) begin
                             pf_rot[jj][x] = tcu_lmem_if.rsp_data.data[i * 32 +: 32];
+                        end
                     end
                 end
             end
@@ -1273,8 +1276,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         always_comb begin
             pf_row_spill = 1'b0;
             for (int jj = 0; jj < TCU_TC_N; ++jj) begin
-                if (pf_rsp && pf_rs_in[jj] && !pf_rot_ok[jj][TCU_WG_FEDP_K - 1])
+                if (pf_rsp && pf_rs_in[jj] && !pf_rot_ok[jj][TCU_WG_FEDP_K - 1]) begin
                     pf_row_spill = 1'b1;
+                end
             end
         end
         `RUNTIME_ASSERT (~pf_row_spill,

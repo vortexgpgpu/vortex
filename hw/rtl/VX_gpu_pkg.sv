@@ -441,8 +441,9 @@ package VX_gpu_pkg;
 
     function automatic logic [63:0] l2_slice_channel(input logic [63:0] addr, input integer granule_bits, input integer channel_bits);
         logic [63:0] swapped;
-        if (channel_bits == 0)
+        if (channel_bits == 0) begin
             return '0;
+        end
         swapped = l2_slice_swap_bits(addr, granule_bits);
         return ((swapped >> (granule_bits + 1)) & ((64'd1 << channel_bits) - 1))
              ^ l2_slice_fold(addr >> (granule_bits + channel_bits + 1), channel_bits);
@@ -450,8 +451,9 @@ package VX_gpu_pkg;
 
     function automatic logic [63:0] l2_slice_local_addr(input logic [63:0] addr, input integer granule_bits, input integer channel_bits);
         logic [63:0] swapped;
-        if (channel_bits == 0)
+        if (channel_bits == 0) begin
             return addr;
+        end
         swapped = l2_slice_swap_bits(addr, granule_bits);
         return ((addr >> (granule_bits + channel_bits + 1)) << (granule_bits + 1))
              | (swapped & ((64'd1 << (granule_bits + 1)) - 1));
@@ -464,8 +466,9 @@ package VX_gpu_pkg;
         input integer channel_bits
     );
         logic [63:0] high, swapped;
-        if (channel_bits == 0)
+        if (channel_bits == 0) begin
             return local_addr;
+        end
         high = local_addr >> (granule_bits + 1);
         swapped = (high << (granule_bits + channel_bits + 1))
                 | ((channel ^ l2_slice_fold(high, channel_bits)) << (granule_bits + 1))
@@ -1670,8 +1673,9 @@ package VX_gpu_pkg;
         slots = lmem_slots_fit(req.aligned_lmem_size);
     `ifdef VX_CFG_TCU_TMEM_ENABLE
         // The TMEM budget can only narrow the slots the LMEM footprint fits.
-        if (req.tmem)
+        if (req.tmem) begin
             return (req.lmem_slots & ~slots) == '0;
+        end
     `endif
         return req.lmem_slots == slots;
     endfunction

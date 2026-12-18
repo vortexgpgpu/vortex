@@ -86,8 +86,9 @@ public:
       , output(this)
       , arb_(ArbiterType::RoundRobin, count)
       , bits_(log2ceil(count)) {
-    if (count == 1)
+    if (count == 1) {
       inputs[0].bypass_to(output);
+    }
   }
 
 protected:
@@ -95,11 +96,13 @@ protected:
   bool busy() const { return false; }
 
   void on_tick() {
-    if (inputs[0].bypassed())
+    if (inputs[0].bypassed()) {
       return;
+    }
     auto mask = inputs.ready_mask();
-    if (!mask || output.full())
+    if (!mask || output.full()) {
       return;
+    }
     auto winner = arb_.select(mask);
     auto req = inputs[winner].pop();
     req.tag = (req.tag << bits_) | winner;
@@ -327,8 +330,9 @@ public:
       const bool routed = !rsp.empty() && !served[port] &&
                           (bits == 0 || (rsp.peek().tag & ((1u << bits) - 1)) == worker_id / kDxaMemPorts);
       capture_line(w, routed ? &rsp : nullptr, bits);
-      if (kDxaMemPorts > 1 && routed)
+      if (kDxaMemPorts > 1 && routed) {
         served[port] = true;
+      }
       if (w.state == WState::RUNNING) {
         tick_worker_gmem_req(w);
       }
@@ -346,8 +350,9 @@ public:
     //    the worker's setup engine take the next request.
     bool prefer_idle = false;
     if constexpr (VX_CFG_DXA_PREFER_IDLE != 0) {
-      for (const auto &w : workers_)
+      for (const auto &w : workers_) {
         prefer_idle |= !w.staged && w.state == WState::IDLE;
+      }
     }
     bool dispatched = false;
     for (auto& w : workers_) {
@@ -732,8 +737,9 @@ private:
     }
 
     // A single-context worker can refill pend as it moves to the fill buffer.
-    if (VX_CFG_DXA_LINE_PER_CYCLE && VX_CFG_DXA_CONTEXTS == 1 && w.drain_slot == UINT32_MAX)
+    if (VX_CFG_DXA_LINE_PER_CYCLE && VX_CFG_DXA_CONTEXTS == 1 && w.drain_slot == UINT32_MAX) {
       pend_busy = false;
+    }
     uint32_t slot = UINT32_MAX;
     bool from_oob = false;
     if (ch != nullptr) {
@@ -887,8 +893,9 @@ private:
     uint32_t socket_local_cid = x.req.core->id() % kCoresPerSocket;
 
     const bool partner = pack_rows && lead_core_ != UINT32_MAX;
-    if (partner && (socket_local_cid != lead_core_ || lead_last_))
+    if (partner && (socket_local_cid != lead_core_ || lead_last_)) {
       return;
+    }
 
     // One drain beat per cycle writes one aligned LMEM row
     // (DxaCore::LMEM_ROW_SIZE bytes, the bank row the RTL's SMEM writer drains
@@ -900,8 +907,9 @@ private:
     // touch with no byte enabled, so the channels stay in step and LocalMem
     // never takes two beats in one cycle.
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
-      if (!partner && simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full())
+      if (!partner && simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full()) {
         return;
+      }
     }
 
     constexpr uint64_t kRowMask = ~uint64_t(DxaCore::LMEM_ROW_SIZE - 1);
@@ -1127,8 +1135,9 @@ DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
     } else {
       snprintf(sname, 100, "%s-gmem-arb%d", name, i);
       auto arb = DxaReadArb::Create(sname, port_workers(i));
-      for (uint32_t j = 0; j < port_workers(i); ++j)
+      for (uint32_t j = 0; j < port_workers(i); ++j) {
         worker_req_out.at(i + j * kDxaMemPorts).bind(&arb->inputs.at(j));
+      }
       gmem_req_out.at(i) = &arb->output;
       gmem_rsp_in.at(i) = &worker_rsp_in.at(i);
     }

@@ -130,8 +130,9 @@ void Operands::on_tick() {
     // forward held uop once its collection phase has elapsed
     if (opc.cur_trace_ != nullptr && cur_cycle >= opc.release_cycle_) {
       if (VX_CFG_NUM_OPCS == 1 || !VX_CFG_OPC_MERGE_BUF) {
-        if (!Outputs.at(i).try_send(opc.cur_trace_, 1))
+        if (!Outputs.at(i).try_send(opc.cur_trace_, 1)) {
           continue;
+        }
       } else {
         if (merge_in_[i].full())
           continue;

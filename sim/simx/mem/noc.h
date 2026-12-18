@@ -54,8 +54,9 @@ public:
         , owner(sw)
         , index(i) {}
     bool try_send(const MemReq &req, uint32_t latency) {
-      if (!out.try_send(req, latency))
+      if (!out.try_send(req, latency)) {
         return false;
+      }
       owner->at_l2_.at(index).push_back({uint32_t(req.tag) & ((1u << owner->port_bits_) - 1), req.flags.flush != 0});
       return true;
     }

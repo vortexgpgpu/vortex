@@ -1387,8 +1387,9 @@ void LsuUnit::process_request_step(uint32_t b) {
     lane_list_t lane_entries{};
     for (uint32_t i = 0; i < beat_n; ++i) {
       auto &entry = state.addr_list.at(t0 + i);
-      if (entry.size == 0)
+      if (entry.size == 0) {
         continue; // inactive tid: keep the lane hole (tid-stable mapping)
+      }
                   // A pair atomic rides its thread's own lane, which keeps it behind
       // the thread's older accesses to the same word.
       const uint32_t lane = is_pair ? (entry.tid % VX_CFG_NUM_LSU_LANES) : i;

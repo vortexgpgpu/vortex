@@ -387,18 +387,20 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
                 automatic integer k = (integer'(first) + j) % ENGINES;
                 if (pass_allow[k] && (| want_banks[k]) && !(| (used & want_banks[k]))
                     && (!(want_amo[k] || (!RD_ROW && want_read[k])) || !(| used))) begin
-                    if (!(| used))
+                    if (!(| used)) begin
                         next_first = ENG_WIDTH'((k + 1) % ENGINES);
+                    end
                     chosen[k] = 1'b1;
                     used |= (want_amo[k] || (!RD_ROW && want_read[k])) ? '1 : want_banks[k];
                 end
             end
         end
         always @(posedge clk) begin
-            if (reset)
+            if (reset) begin
                 first <= '0;
-            else if (| chosen)
+            end else if (| chosen) begin
                 first <= next_first;
+            end
         end
         assign grant = chosen;
     end else begin : g_shared
@@ -699,10 +701,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     if (TCU_PORT) begin : g_tcu_port
         reg rd_wait;
         always @(posedge clk) begin
-            if (reset)
+            if (reset) begin
                 rd_wait <= 1'b0;
-            else
+            end else begin
                 rd_wait <= dma_rd_can && tcu_conflict && !rd_wait;
+            end
         end
         assign dma_wr_grant = !(rd_wait && dma_rd_can);
         assign dma_rd_grant = !tcu_conflict || rd_wait;

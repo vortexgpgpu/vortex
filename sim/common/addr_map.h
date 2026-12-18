@@ -62,16 +62,18 @@ private:
 
   // Keep the bit just above the first slice-select bit in the channel address.
   constexpr uint64_t exchange_slice_bit(uint64_t addr) const {
-    if (slice_bits_ == 0)
+    if (slice_bits_ == 0) {
       return addr;
+    }
     uint64_t change = (addr ^ (addr >> 1)) & (uint64_t(1) << (local_low_bits_ - 1));
     return addr ^ change ^ (change << 1);
   }
 
   // Only retained bits participate in the XOR so the removed bits can be recovered.
   constexpr uint32_t fold(uint64_t high) const {
-    if (slice_bits_ == 0)
+    if (slice_bits_ == 0) {
       return 0;
+    }
     uint32_t folded = 0;
     for (; high != 0; high >>= slice_bits_) {
       folded ^= high & slice_mask_;

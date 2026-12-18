@@ -24,8 +24,9 @@ template <typename Pkt>
 class StreamXbar {
 public:
   static bool send(SimPortIn<Pkt> &dst, const Pkt &pkt, unsigned delay) {
-    if (dst.full())
+    if (dst.full()) {
       return false;
+    }
     dst.push(pkt, delay);
     return true;
   }

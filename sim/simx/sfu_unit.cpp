@@ -508,8 +508,9 @@ void SfuUnit::on_tick() {
 					if (!pending_alm_empty_.at(trace->wid))
 						continue; // wait for the warp's prior instrs to retire
         } else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
-          if (!this->mem_drained(trace->wid, scoped_bar(trace)))
+          if (!this->mem_drained(trace->wid, scoped_bar(trace))) {
             continue;
+          }
         }
       }
     }

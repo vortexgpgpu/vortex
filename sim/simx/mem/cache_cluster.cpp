@@ -224,8 +224,9 @@ CacheCluster::CacheCluster(const SimContext &ctx,
                          ? MemArbiter::Create(sname, ArbiterType::RoundRobin, num_units, 1,
                                               unsigned(num_units > 2), unsigned(num_units > 1))
                          : MemArbiter::Create(sname, ArbiterType::RoundRobin, num_units, 1);
-    if (VX_CFG_CACHE_QUEUE_MODEL && num_units > 1)
+    if (VX_CFG_CACHE_QUEUE_MODEL && num_units > 1) {
       mem_arbs.at(i)->RspIn.at(0).set_registered_ready(true);
+    }
     this->mem_req_out.at(i) = &mem_arbs.at(i)->ReqOut.at(0);
     this->mem_rsp_in.at(i) = &mem_arbs.at(i)->RspIn.at(0);
   }
@@ -268,8 +269,9 @@ public:
 private:
   bool route(MemRsp &rsp) {
     auto &dst = output.at(rsp.tag & 1);
-    if (dst.full())
+    if (dst.full()) {
       return false;
+    }
     rsp.tag >>= 1;
     dst.send(std::move(rsp), 0);
     return true;

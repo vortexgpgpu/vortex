@@ -1480,16 +1480,20 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
 `ifdef DBG_TRACE_TCU
     always @(posedge clk) begin
-        if (c_push && c_mma)
+        if (c_push && c_mma) begin
             `TRACE(3, ("%t: %s tc-mma: cta=%0d, idesc=0x%0h, a=0x%0h, b=0x%0h\n",
                 $time, INSTANCE_ID, cop.header.cta_id, cs1, cs2, cs3))
-        if (c_push && c_cp)
+        end
+        if (c_push && c_cp) begin
             `TRACE(3, ("%t: %s tc-cp: cta=%0d, cols=%0d, taddr=%0d\n",
                 $time, INSTANCE_ID, cop.header.cta_id, cs1[31:16], cs1[15:0]))
-        if (cm_fire)
+        end
+        if (cm_fire) begin
             `TRACE(3, ("%t: %s tc-commit: addr=%0d\n", $time, INSTANCE_ID, bar_req.addr))
-        if (start)
+        end
+        if (start) begin
             `TRACE(3, ("%t: %s tc-run: cta=%0d\n", $time, INSTANCE_ID, head.cta))
+        end
     end
 `endif
 
