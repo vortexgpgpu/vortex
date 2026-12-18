@@ -1272,3 +1272,116 @@ tests:
   touches: [hw/rtl/tex/VX_tex_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
   expect_fail: true
   est_s: 300
+
+# The same orders through SM groups: two groups of two cores, two lanes
+# each. A port's requests take different lanes by address, and
+# its fence token must still reach the L2 behind every earlier one and ahead
+# of every later one; atomics and same-word order ride one lane.
+- id: fence-noc
+  xlen: [64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fence
+  configs: -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape:
+    cores: 4
+    l2cache: true
+- id: fence_mp-noc-1
+  xlen: [64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fence_mp
+  args: -n64 -m1
+  configs: -DVX_CFG_EXT_A_ENABLE -DDBG_MEM_BANK0_WDELAY -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape:
+    cores: 4
+    l2cache: true
+- id: fence_mp-noc-2
+  xlen: [64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fence_mp
+  args: -n64 -m2
+  configs: -DVX_CFG_EXT_A_ENABLE -DDBG_MEM_BANK0_WDELAY -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape:
+    cores: 4
+    l2cache: true
+- id: flush_coherence-noc
+  xlen: [64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: flush_coherence
+  args: -n2048 -r16 -c
+  configs: -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape:
+    cores: 4
+    l2cache: true
+- id: amo-noc
+  xlen: [64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: amo
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape:
+    cores: 4
+    l2cache: true
+- id: war_order-noc
+  xlen: [64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: war_order
+  configs: -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape:
+    cores: 4
+    l2cache: true
+# A group of one single-port socket: the lanes' tags carry no port bits, and
+# every delivery is that port's.
+- id: fence-noc-one-port
+  xlen: [64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fence
+  configs: -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=1 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape:
+    l2cache: true
+# A fence inside a kernel, on a small dcache, with the L2's inputs stalled at
+# random (DBG_FLUSH_STALL): the switch's hold keeps the token behind the
+# port's stores on another lane, or the switch's assertion stops the run.
+- id: fence-noc-stress
+  xlen: [64]
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: fence
+  configs: -DDBG_FLUSH_STALL -DVX_CFG_EXT_A_ENABLE -DVX_CFG_DCACHE_SIZE=4096 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape:
+    cores: 4
+    l2cache: true
+# The store-burst flush test through the groups under the same stalls. It
+# does not reach the hold: at a launch boundary the token is sent only once
+# the cluster is idle, the switch included.
+- id: flush_coherence-noc-stress
+  xlen: [64]
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: flush_coherence
+  args: -n2048 -r8 -b16
+  configs: -DDBG_FLUSH_STALL -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape:
+    cores: 4
+    l2cache: true

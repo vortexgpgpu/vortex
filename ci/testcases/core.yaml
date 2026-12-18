@@ -925,3 +925,50 @@ tests:
     -DVX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE=1024 -DVX_CFG_PLATFORM_CLOCK_RATE=1980
   env:
     VORTEX_VM_MEGAPAGE_HEAP: 1
+
+# L2-hit latency through an SM group's switch in place of the private link:
+# the switch's cycle each way.
+- id: parity-chase-noc
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: chase
+  args: -b262144 -w1 -i512
+  configs: -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=1 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape: {l2cache: true}
+# The device PTW remains an L2 client outside the grouped socket ports.
+- id: parity-chase-noc-ptw
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: chase
+  args: -b262144 -w1 -i512
+  configs: -DVX_CFG_VM_ENABLE -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape: {cores: 4, l2cache: true}
+# The arbitration state persists through repeated launches.
+- id: parity-bwstream-noc-relaunch
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: bwstream
+  args: -n128 -u4 -g5 -R3
+  configs: -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape: {cores: 4, l2cache: true}
+# Two groups of four cores with four memory ports each: 16 ports per switch,
+# which each lane arbitrates in two registered slices.
+- id: parity-bwstream-noc-slices
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: bwstream
+  args: -n256 -u4 -b4
+  configs: -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4 -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=4 -DVX_CFG_NOC_UPLINK_PORTS=4
+  shape: {cores: 8, l2cache: true}
+# Four ports per socket give 72 inputs and 128 default uplink lanes.
+- id: noc-recursive-fanin
+  via: blackbox
+  drivers: [simx]
+  xlen: [64]
+  app: demo
+  configs: -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4 -DVX_CFG_NOC_GROUP_SIZE=18
+  shape: {cores: 18, l2cache: true}
