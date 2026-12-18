@@ -175,7 +175,7 @@ public:
     // previous one is taken: the highest-priority buffer with reads left. A
     // fill's first read is sent in the cycle the fill starts, seen by the LMEM
     // the next. An abuf issues its next read in the cycle its previous one
-    // returns; the bbuf issues it the cycle after.
+    // returns. The single-read B and copy paths issue the cycle after.
     for (uint32_t p = 0; p < LMEM_PORTS; ++p) {
       if (simobject_->lmem_req_out.at(p).size() != 0) {
         return;
@@ -186,7 +186,7 @@ public:
       if (b.pending_.empty() || b.inflight_.size() >= b.max_inflight_) {
         continue;
       }
-      if (s == kBOffset && b.rsp_seen_ && b.max_inflight_ == 1) {
+      if ((s == kBOffset || s == kCOffset) && b.rsp_seen_ && b.max_inflight_ == 1) {
         continue;
       }
       this->issue(s, b);
