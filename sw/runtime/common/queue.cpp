@@ -291,10 +291,21 @@ static vx_result_t check_tmem_cluster(Device* device, uint32_t cols,
     auto result = device->query_caps(VX_CAPS_ISSUE_WIDTH, &width);
     if (result != VX_SUCCESS)
         return result;
+    uint64_t available = 0;
+    result = device->query_caps(VX_CAPS_TMEM_COLS, &available);
+    if (result != VX_SUCCESS)
+        return result;
     uint64_t capacity = nw / width;
-    for (auto dim : cluster)
+    for (auto dim : cluster) {
         capacity /= dim;
-    return (block - 1) / (nt * width) < capacity ? VX_SUCCESS : VX_ERR_INVALID_VALUE;
+        available /= dim;
+    }
+    uint64_t budget = 32;
+    while (budget < cols)
+        budget <<= 1;
+    if (budget > available || (block - 1) / (nt * width) >= capacity)
+        return VX_ERR_INVALID_VALUE;
+    return VX_SUCCESS;
 }
 
 vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,

@@ -390,7 +390,11 @@ int main(int argc, char** argv) {
 #else
         EXPECT(((de >> 8) & 0xF) == 0, "T11: GPU_DEV_CAPS_EXT RTU trace depth");
 #endif
-        EXPECT(((uint32_t)de >> 12) == 0, "T11: GPU_DEV_CAPS_EXT reserved bits set");
+#ifdef VX_CFG_TCU_TMEM_ENABLE
+        EXPECT((de >> 12) == VX_CFG_TCU_TMEM_COLS, "T11: GPU_DEV_CAPS_EXT TMEM capacity");
+#else
+        EXPECT((de >> 12) == 0, "T11: GPU_DEV_CAPS_EXT reserved bits set");
+#endif
         // isa_caps XLEN field [31:30] = clog2(XLEN)-4, so 1 (RV32) or 2 (RV64).
         uint32_t xlen_field = (uint32_t)((isa_caps >> 30) & 0x3);
         EXPECT(xlen_field == 1 || xlen_field == 2, "T11: isa_caps XLEN field");

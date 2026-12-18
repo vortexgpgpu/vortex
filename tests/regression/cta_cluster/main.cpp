@@ -192,7 +192,9 @@ static int run_launch(uint32_t K, uint32_t G, uint32_t lmem_size,
         // can deliver scale[cluster_id] to all of them in one shot.
         li.cluster_dim[0] = K;
 #ifdef TMEM_CLUSTER_CHECK
-        li.tmem_cols = 32;
+        li.tmem_cols = TMEM_CLUSTER_CHECK;
+#endif
+#if defined(TMEM_CLUSTER_CHECK) && !defined(TMEM_CLUSTER_FITS)
         vx_command_t cmd = {};
         cmd.type = VX_COMMAND_LAUNCH;
         cmd.data.launch = &li;
@@ -204,7 +206,7 @@ static int run_launch(uint32_t K, uint32_t G, uint32_t lmem_size,
             release_buffers();
             return 0;
         }
-        std::cerr << "Expected rejection of an oversubscribed TMEM slice, got " << result << std::endl;
+        std::cerr << "Expected rejection of an oversubscribed TMEM cluster, got " << result << std::endl;
         if (result == VX_SUCCESS) {
             RT_CHECK(vx_event_wait_value(launch_ev, 1, VX_TIMEOUT_INFINITE));
             vx_event_release(launch_ev);

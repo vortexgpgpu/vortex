@@ -60,7 +60,12 @@ uint32_t gpu_dev_caps_ext() {
     const unsigned rtu_trace_depth = 0;
 #endif
     static_assert(VX_CFG_RTU_TRACE_DEPTH < 16, "GPU_DEV_CAPS_EXT holds the trace depth in 4 bits");
-    return uint32_t(VX_CFG_SOCKET_SIZE) | (uint32_t(rtu_trace_depth) << 8);
+    uint32_t caps = uint32_t(VX_CFG_SOCKET_SIZE) | (uint32_t(rtu_trace_depth) << 8);
+#ifdef VX_CFG_TCU_TMEM_ENABLE
+    static_assert(VX_CFG_TCU_TMEM_COLS < 2048, "TMEM capacity field overflow");
+    caps |= uint32_t(VX_CFG_TCU_TMEM_COLS) << 12;
+#endif
+    return caps;
 }
 uint64_t gpu_isa_caps() {
     return  (uint64_t(VX_CFG_MISA_EXT) << 32)

@@ -77,6 +77,7 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_CP_INDIRECT         0x12  // 1 if launches accept vx_launch_indirect_t, else 0
 #define VX_CAPS_RTU_TRACE_DEPTH 0x13      // ray traces a warp may hold open at once; 0 without an RTU
 #define VX_CAPS_DISPLAY             0x14  // 1 if the device has a display engine, else 0
+#define VX_CAPS_TMEM_COLS           0x15  // tensor-memory columns per core
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
