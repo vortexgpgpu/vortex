@@ -3166,16 +3166,11 @@ protected:
     }
     if (bound_io) {
       // Only arbitrate the original heads, even if a cached request just left.
-      nc_requests_->tick(ReqIn, IoOut,
-          [this](uint32_t i, const MemReq &) { return nc_heads_[i]; },
-          [this](const MemReq &req) { return params_.addr_bank_id(req.addr); },
-          [](uint32_t, const MemReq &) {},
-          [this](uint32_t i, MemReq req) {
+      nc_requests_->tick(ReqIn, IoOut, [this](uint32_t i, const MemReq &) { return nc_heads_[i]; }, [this](const MemReq &req) { return params_.addr_bank_id(req.addr); }, [](uint32_t, const MemReq &) {}, [this](uint32_t i, MemReq req) {
             uint64_t tag = (uint64_t(req.tag) << lg2_inputs_) | i;
             VX_ASSERT((tag >> 32) == 0, "uncached request tag overflow");
             req.tag = uint32_t(tag);
-            return req;
-          });
+            return req; });
     }
     // each bank's arbiter, or each slice of its tree, grants one port per cycle
     for (uint32_t b = 0; b < nb; ++b) {
@@ -4387,14 +4382,9 @@ private:
         bound_->last_nc[i] = take_nc;
       }
     }
-    bound_->responses.tick(nc_rsp_in_, bound_->stage,
-        [](uint32_t, const MemRsp &) { return true; },
-        [this](const MemRsp &rsp) { return rsp.tag & ((1u << params_.log2_num_inputs) - 1); },
-        [](uint32_t, const MemRsp &) {},
-        [this](uint32_t, MemRsp rsp) {
+    bound_->responses.tick(nc_rsp_in_, bound_->stage, [](uint32_t, const MemRsp &) { return true; }, [this](const MemRsp &rsp) { return rsp.tag & ((1u << params_.log2_num_inputs) - 1); }, [](uint32_t, const MemRsp &) {}, [this](uint32_t, MemRsp rsp) {
           rsp.tag >>= params_.log2_num_inputs;
-          return rsp;
-        });
+          return rsp; });
   }
 
   bool processBypassResponse(const MemRsp &mem_rsp) {
