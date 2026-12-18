@@ -843,6 +843,8 @@ VX_CFG_TCU_TMEM_COLS = 128
 VX_CFG_TCU_WMMA_ENABLE = true
 
 [dxa]
+# Prefer workers without an active transfer when dispatching a descriptor.
+VX_CFG_DXA_PREFER_IDLE = 0
 # DXA: copy workers in each socket's DXA engine (one engine per socket).
 VX_CFG_NUM_DXA_CORES = "expr: max(1, up($VX_CFG_NUM_CORES / 8))"
 # DXA: memory ports of the socket's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet.

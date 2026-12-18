@@ -278,11 +278,19 @@ public:
 
     // 3) Start a set-up transfer once the worker can take it; otherwise let
     //    the worker's setup engine take the next request.
+    bool prefer_idle = false;
+    if constexpr (VX_CFG_DXA_PREFER_IDLE != 0) {
+      for (const auto &w : workers_)
+        prefer_idle |= !w.staged && w.state == WState::IDLE;
+    }
+    bool dispatched = false;
     for (auto& w : workers_) {
       if (w.staged && can_start(w) && cycle_ >= w.staged_ready) {
         w.staged = false;
         start_worker(w, w.staged_req);
-      } else if (!w.staged && !queue_.empty()) {
+      } else if (!w.staged && !queue_.empty() && !dispatched
+                 && (!prefer_idle || w.state == WState::IDLE)) {
+        dispatched = VX_CFG_DXA_PREFER_IDLE != 0;
         w.staged_req   = queue_.front();
         w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
         w.staged       = true;
