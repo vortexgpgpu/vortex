@@ -347,6 +347,7 @@ const mem_block_t *TcuTbuf::line_b(uint64_t line_addr) const {
 void TcuTbuf::fill_c(std::vector<LmemRead> reads) {
   impl_->buf(kCOffset).fill(std::move(reads));
 }
+uint64_t TcuTbuf::done_c() const { return impl_->buf(kCOffset).done_; }
 bool TcuTbuf::filling_c() const { return impl_->buf(kCOffset).filling(); }
 std::shared_ptr<mem_block_t> TcuTbuf::read_c(uint64_t line_addr) const {
   return impl_->buf(kCOffset).read(line_addr);

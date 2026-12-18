@@ -70,6 +70,7 @@ public:
 
 #ifdef VX_CFG_TCU_TMEM_ENABLE
   void fill_c(std::vector<LmemRead> reads);
+  uint64_t done_c() const;
   bool filling_c() const;
   std::shared_ptr<mem_block_t> read_c(uint64_t line_addr) const;
 #endif

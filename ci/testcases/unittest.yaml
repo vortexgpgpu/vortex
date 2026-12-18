@@ -554,3 +554,7 @@ tests:
     via: script
     run: "make -C hw/unittest/tlb_walk run"
     touches: [hw/rtl/vm, hw/rtl/libs/VX_rr_arbiter.sv, hw/unittest/tlb_walk]
+  - id: simx-tmem-contract
+    via: script
+    run: "make -C tests/unittest/tmem_contract run"
+    touches: [sim/simx/tcu, tests/unittest/tmem_contract, hw/rtl/tcu/VX_tcu_tmem.sv]

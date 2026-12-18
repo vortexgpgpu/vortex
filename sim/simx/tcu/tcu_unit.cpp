@@ -711,13 +711,14 @@ public:
         auto wtrace = alloc_wait_.at(b);
         uint32_t k = wtrace->src_data[0].at(scalar_thread(wtrace)).u / kAllocCols;
         uint32_t first = this->alloc_fit(k);
-        if (first != ~0u && simobject_->Outputs.at(b).try_send(wtrace, 1)) {
+        if (first != ~0u && !simobject_->Outputs.at(b).full()) {
           wtrace->dst_data.assign(VX_CFG_NUM_THREADS, reg_data_t{});
           this->alloc_take(wtrace, first, k);
           tj_port_busy_ = true;
           due.push_back(now + 1);
           alloc_wait_.at(b) = nullptr;
           DT(3, simobject_->name() << " execute: op=" << TcuType::TMEM_ALLOC << ", " << *wtrace);
+          simobject_->Outputs.at(b).send(wtrace, 1);
           continue;
         }
       }
@@ -892,7 +893,7 @@ public:
           // thread) or of one (fragment).
           uint32_t port_ops = 1;
           // A step's D write-back has the write port before a tmem.st.
-          if (!is_ld && port_ops != 0 && this->job_writing(now)) {
+          if (!is_ld && port_ops != 0 && this->job_writing(now, b)) {
             ++perf_stats_.tmem_stalls;
             continue;
           }
@@ -1704,6 +1705,7 @@ public:
   static_assert(kTmemCols % kFragCols == 0, "TMEM columns are whole fragment groups");
   static_assert(kFedpWords % kFragCols == 0, "a K step of A from TMEM is whole fragment groups");
   static constexpr uint32_t kTmemReadLatency = 1;
+  static constexpr uint32_t kWritebackDepth = std::min(16u, 1u << log2ceil(kFedpLatency + 1));
   static constexpr uint32_t kOpQueue = 4;       // tc.mma / tc.cp / tc.commit
   static constexpr uint32_t kOpCommits = 2;     // commits an op carries
   static constexpr uint32_t kTcCommitQueue = 4; // commits waiting for their steps
@@ -1791,6 +1793,7 @@ public:
     std::vector<uint64_t> b_cum;
     uint32_t b_n = 0;
     bool copying = false;
+    uint32_t rows_written = 0;
   };
 
   // An op whose TMEM columns are not settled yet, for the contract checker:
@@ -1914,14 +1917,14 @@ public:
     return reads;
   }
 
-  void copy_write(const tj_t &job) {
+  void copy_write(const tj_t &job, uint32_t row) {
     auto &tbuf = simobject_->tbuf();
-    uint32_t words = job.cols * kTmemLanes;
-    for (uint32_t w = 0; w < words; ++w) {
+    for (uint32_t w = row * kCpRowWords; w < (row + 1) * kCpRowWords; ++w) {
       uint32_t frag = w / VX_CFG_NUM_THREADS;
       uint32_t t = w % VX_CFG_NUM_THREADS;
       uint32_t m = frag % wg_cfg::m_steps;
       uint32_t b = (frag / wg_cfg::m_steps) % VX_CFG_NUM_TCU_BLOCKS;
+      copy_writes_.at(b) = true;
       uint32_t g = frag / (wg_cfg::m_steps * VX_CFG_NUM_TCU_BLOCKS);
       uint32_t lane = b * wg_cfg::xtileM + m * wg_cfg::tcM + t / wg_cfg::tcN;
       uint32_t col = job.taddr + g * kFragCols + t % wg_cfg::tcN;
@@ -2045,8 +2048,8 @@ public:
     }
   }
 
-  bool job_writing(uint64_t now) const {
-    return !step_wb_.empty() && step_wb_.front().due == now;
+  bool job_writing(uint64_t now, uint32_t block) const {
+    return copy_writes_.at(block) || (!step_wb_.empty() && step_wb_.front().due == now);
   }
 
   // Consecutive MMAs on the same accumulators: a step waits while its C
@@ -2091,13 +2094,13 @@ public:
   // check: an earlier op still writing them breaks the ordering contract.
   void pro_check(const tj_t &job) {
     this->span_settle();
-    bool side = job.sparse || vt::mx_scale_format(job.fmt_s);
+    uint32_t side = side_cols(job);
     for (auto &s : spans_) {
       if (s.seq >= job.seq) {
         continue;
       }
       bool a_hit = job.a_tmem && job.a_base < s.d_hi && s.d_lo < job.a_base + kFedpWords;
-      bool s_hit = side && job.side < s.d_hi && s.d_lo < job.side + kFragCols;
+      bool s_hit = side && job.side < s.d_hi && s.d_lo < job.side + side;
       if (a_hit || s_hit) {
         std::cout << "Error: TMEM contract violation: tc.mma " << job.seq << " (cta=" << job.cta
                   << ") reads its " << (a_hit ? "A" : "metadata") << " columns while tensor op " << s.seq
@@ -2105,6 +2108,10 @@ public:
         std::abort();
       }
     }
+  }
+
+  static uint32_t side_cols(const tj_t &job) {
+    return vt::mx_scale_format(job.fmt_s) ? mx_side_cols(job.n_frag) : (job.sparse ? kFragCols : 0);
   }
 
   void span_post(const tj_t &job) {
@@ -2119,9 +2126,9 @@ public:
         s.a_lo = job.a_base;
         s.a_hi = job.a_base + kFedpWords;
       }
-      if (job.sparse) {
+      if (auto cols = side_cols(job)) {
         s.s_lo = job.side;
-        s.s_hi = job.side + kFragCols;
+        s.s_hi = job.side + cols;
       }
     }
     spans_.push_back(s);
@@ -2199,6 +2206,7 @@ public:
 
   void job_step() {
     uint64_t now = SimPlatform::instance().cycles();
+    copy_writes_.fill(false);
     this->steps_retire(now);
     this->job_bar_op();
 
@@ -2258,13 +2266,19 @@ public:
       }
       return;
     }
+    // A bank row may span multiple memory blocks. Its last response
+    // occupies only the write ports of the blocks mapped to this row.
+    constexpr uint32_t lines = (kCpRowWords * 4 + VX_CFG_MEM_BLOCK_SIZE - 1) / VX_CFG_MEM_BLOCK_SIZE;
+    if (run_.rows_written < tbuf->done_c() / lines) {
+      this->copy_write(run_, run_.rows_written++);
+      return;
+    }
     if (tbuf->filling_c()) {
       return;
     }
     if (!this->job_post_commits(run_)) {
       return;
     }
-    this->copy_write(run_);
     this->span_ran(run_.seq);
     run_valid_ = false;
   }
@@ -2364,7 +2378,7 @@ public:
     uint32_t col0 = job.taddr + job.n * wg_cfg::tcN;
     bool zero_c = job.acc_init;
     bool last_step = (job.m + 1 == wg_cfg::m_steps) && (job.n + 1 == job.n_frag);
-    if (rd_taken || (!zero_c && this->row_hazard(job.m, col0)) || (last_step && tc_commits_.size() + job.ncommit > kTcCommitQueue)) {
+    if (step_wb_.size() >= kWritebackDepth || rd_taken || (!zero_c && this->row_hazard(job.m, col0)) || (last_step && tc_commits_.size() + job.ncommit > kTcCommitQueue)) {
       cyc_.other = true;
       return;
     }
@@ -3143,6 +3157,7 @@ private:
   tj_t run_;                     // the op the engine runs
   bool run_valid_ = false;
   std::deque<tc_commit_t> tc_commits_;
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> copy_writes_{};
   std::deque<tc_wb_t> step_wb_; // in-flight steps' D write-backs, in order
   std::deque<tc_span_t> spans_; // unsettled ops, for the contract checker
   uint64_t steps_issued_ = 0;

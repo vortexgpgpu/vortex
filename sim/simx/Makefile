@@ -337,9 +337,18 @@ clean-libvortex-gem5:
 	rm -f $(DESTDIR)/$(VORTEX_GEM5_LIB)
 
 clean-exe:
-	rm -f $(DESTDIR)/$(PROJECT) $(DXA_OOO_TEST) $(TLB_ORDER_TEST) $(CACHE_FLUSH_TEST) $(CACHE_REPLAY_EVICT_TEST)
+	rm -f $(DESTDIR)/$(PROJECT) $(DESTDIR)/tmem_contract $(DXA_OOO_TEST) $(TLB_ORDER_TEST) $(CACHE_FLUSH_TEST) $(CACHE_REPLAY_EVICT_TEST)
 
 clean-obj:
 	rm -rf $(OBJ_DIR)
 
 clean: clean-lib clean-libvortex clean-libvortex-gem5 clean-exe clean-obj
+
+TMEM_TEST_OBJ := $(OBJ_DIR)/tests/tmem_contract.o
+-include $(TMEM_TEST_OBJ:.o=.d)
+$(TMEM_TEST_OBJ): $(VORTEX_HOME)/tests/unittest/tmem_contract/main.cpp $(CONFIG_FILE)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -fno-access-control -c $< -o $@
+
+$(DESTDIR)/tmem_contract: $(filter-out $(OBJ_DIR)/tcu/tcu_unit.o,$(OBJS)) $(TMEM_TEST_OBJ)
+	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
