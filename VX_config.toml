@@ -274,8 +274,11 @@ VX_CFG_PLATFORM_MEMORY_DATA_RATE = "expr: 2 * $VX_CFG_PLATFORM_CLOCK_RATE"
 VX_CFG_PLATFORM_MEMORY_LATENCY = 0
 # Requests each simulated DRAM channel holds in flight; 0 means unbounded. Simulation only.
 VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE = 0
+# Bank groups per simulated HBM pseudo-channel at fixed channel capacity.
 VX_CFG_PLATFORM_MEMORY_BANK_GROUPS = 4
+# Bursts per read queue and per write queue in each Ramulator channel scheduler.
 VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW = 32
+# Bytes per interleaving unit in the simulated DRAM channel map.
 VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE = "expr: $VX_CFG_PLATFORM_MEMORY_DATA_SIZE"
 # Little's law: the bytes the chip keeps in flight to sustain its peak memory
 # bandwidth (MB/s over MHz is bytes per clock) across the memory latency. The
@@ -322,7 +325,8 @@ VX_CFG_LSU_LINE_SIZE = "expr: min($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN / 8), $V
 VX_CFG_LSU_QUEUE_IN_SIZE = "expr: max(4, 2 * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_LSU_LANES))"
 # Outstanding-load pool (MLP depth): decoupled from the input staging queue and
 # provisioned for miss-latency hiding (~2 in-flight loads per warp), bounded by
-# LSU_PENDING_LIMIT.
+# VX_CFG_LSU_PENDING_LIMIT, the per-block share of memory in flight in full
+# packets (32 to 256 unless a profile specifies a different limit).
 VX_CFG_LSU_PENDING_SIZE = "expr: min($VX_CFG_LSU_PENDING_LIMIT, max(8, 2 * $VX_CFG_NUM_WARPS * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_LSU_LANES)))"
 # Derived: the pool's bound, an LSU block's share of the memory bytes in flight, in
 # full packets, and at least 32, which keeps the slot id cheap in the dcache tag.
@@ -678,7 +682,6 @@ VX_CFG_L2_LATENCY = "expr: 4 + max(0, clog2($VX_CFG_L2_SIZE) - clog2(1048576))"
 # throughput, so an L2 hit's round trip grows by twice it. It stands for a
 # large GPU's SM-to-L2 network, which L2_LATENCY (the bank pipeline) is not.
 VX_CFG_L2_LINK_LATENCY = 0
-# L2 cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue.
 # SM groups (a GPC of a large GPU) between the sockets and the L2. 0 keeps
 # every socket port's private link to the L2. With NOC_GROUP_SIZE sockets per
 # group (it divides the socket count), each socket port reaches its group's
@@ -687,19 +690,24 @@ VX_CFG_L2_LINK_LATENCY = 0
 # address selects. The switch adds a cycle each way, plus one per registered
 # slice level for more than 12 inputs. L2_LINK_LATENCY does not apply here.
 VX_CFG_NOC_GROUP_SIZE = 0
+# Bidirectional lanes from each socket group to L2, a power of two.
 VX_CFG_NOC_UPLINK_PORTS = "expr: pow(2, clog2(max(1, $VX_CFG_NOC_GROUP_SIZE * $VX_CFG_L1_MEM_PORTS)))"
+# L2 cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue.
 VX_CFG_L2_MRSQ_SIZE = 4
 # L2 cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only.
 VX_CFG_L2_MREQ_SIZE = 0
 # L2 cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two.
 VX_CFG_L2_CRSQ_SIZE = 0
 
-# L2 cache: number of banks, a power of two up to 16, derived from the upstream request ports.
 # Fixed slice-to-channel wiring with one L2 slice per memory channel.
 VX_CFG_L2_SLICE_BIND = 0
+# Bytes per slice selection unit when L2_SLICE_BIND is on, a power of two at least as large as an L2 line.
 VX_CFG_L2_SLICE_GRANULE = 256
 # The numeric knob is defined at both 0 and 1, so the header must test its value.
 l2_unbound_banks = "expr: pow(2, clog2(min($VX_CFG_L2_BANK_REQS, 16)))"
+# L2 banks. The default is one per memory channel with L2_SLICE_BIND, otherwise
+# the request count before socket grouping (VX_CFG_L2_BANK_REQS) rounded up to
+# a power of two and capped at 16.
 VX_CFG_L2_NUM_BANKS = "expr: $l2_unbound_banks + bool($VX_CFG_L2_SLICE_BIND) * ($VX_CFG_PLATFORM_MEMORY_NUM_BANKS - $l2_unbound_banks)"
 # On at every bank count: unlike the dcache, a 2-bank L2 measured neutral
 # (sgemm-mc-nt4 -0.6%, fp16-mc-nt4 +0.1%), and it gains from 4 banks up.
@@ -855,6 +863,7 @@ VX_CFG_TCU_ALIGN_BITS_MAX = "expr: max(24, max($VX_CFG_TCU_ALIGN_BITS_TF32, max(
 # Tensor memory: a per-core accumulator of (TCU blocks x WGMMA M) lanes by
 # TMEM_COLS 32-bit columns, written by the TCU's single-thread MMA engine.
 VX_CFG_TCU_TMEM_ENABLE = false
+# Number of 32-bit columns per lane in tensor memory.
 VX_CFG_TCU_TMEM_COLS = 128
 # Dense K-major B blocks requested ahead of the current tensor step.
 VX_CFG_TCU_TMEM_B_AHEAD = 0
