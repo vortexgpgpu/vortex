@@ -259,7 +259,10 @@ requests, or a same-lane access could overtake an older one on the hit path
 (§3.5). Only a lane with requests of its own in the station needs that order,
 so a data-side lane joins only while its parked count (§3.5) is non-zero; an
 instruction-side
-lane never joins, since a warp has one fetch in flight. Any other lane takes a
+lane never joins. By default a warp has one fetch in flight. With
+`VX_CFG_FETCH_INFLIGHT` above 1 the only ready warp in a slice can fetch
+ahead within the same page. Decode drops an instruction that overtakes a
+parked fetch and restarts at the missing instruction. Any other lane takes a
 hit as soon as the fill lands: joining would funnel every access to a hot page
 through the one-token-per-cycle drain, lowest lane first, and starve the
 others. `ummu` and `cmmu` (`ALWAYS_JOIN`) keep strict same-page order: their

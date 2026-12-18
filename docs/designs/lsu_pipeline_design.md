@@ -349,7 +349,7 @@ banks in program order. A request without bank conflicts takes the banks for a
 single cycle, so one such request issues every cycle; the response
 carries every lane the pass served.
 
-The banks are single-ported, for area and power, and one engine serves every
+By default the banks are single-ported and one engine serves every
 LSU block. With several blocks, the engine's block is chosen a cycle ahead, so
 the ready a block sees comes from a register.
 
@@ -450,6 +450,26 @@ engine widening. It also gains less, because it pairs only packets of one
 instruction: 1.9% and 1.7% (SimX, 2026-12-18, over 21 workloads with four
 transposes), against 8.9% and 7.9% for this design in that comparison.
 
+**Byte merging and row access.** The shared two-context engine and
+per-block row engines are mutually exclusive.
+ The following switches all default to 0.
+
+- `VX_CFG_LMEM_WR_MERGE` lets lanes writing disjoint bytes of a bank word
+  share a pass. Overlapping writes retain lane order. Atomics issue separately.
+- `VX_CFG_LMEM_WR_ROW` gives each LSU block a pass engine. A rotating arbiter
+  can grant several store passes together when they use disjoint banks.
+  Each granted pass reserves all its banks. Each block keeps its request order.
+- `VX_CFG_LMEM_RD_ROW` requires `LMEM_WR_ROW` and allows load passes to
+  join the same arbitration. Together the engines move up to one bank
+  row per cycle. An atomic pass takes the banks exclusively.
+- `VX_CFG_LMEM_TCU_RDPORT` lets the tensor unit read a row while DXA or
+  an LSU store writes a different row. The two DMA buses remain separate.
+  A collision delays the read so it sees the new data.
+- `VX_CFG_LMEM_DMA_RD_OVERLAP` requires `LMEM_RD_ROW` with DXA. An LSU
+  load may share a cycle with a DXA write when their bank addresses do
+  not conflict. A new write waits for a previously granted read of the
+  same location. DMA reads and atomic operations block overlap.
+
 ### 5.3 Global path
 
 | stage | role |
@@ -463,19 +483,37 @@ word is wider than an LSU word; otherwise the path is a pass-through that
 asserts the cache's tag can hold the pool's slot index. An atomic lane is
 marked `no_merge`: two read-modify-writes to one word are two operations.
 
-The number of cache ports follows from the word sizes:
+The number of cache ports is a knob (`VX_CFG_DCACHE_CHANNELS`) whose default
+follows from the word sizes:
 
 ```
-DCACHE_CHANNELS = max(1, NUM_LSU_LANES × LSU_WORD_SIZE / DCACHE_WORD_SIZE)
+DCACHE_CHANNELS = max(1, NUM_LSU_LANES × LSU_WORD_SIZE / DCACHE_WORD_SIZE)   (default)
 DCACHE_NUM_REQS = NUM_LSU_BLOCKS × DCACHE_CHANNELS
 ```
 
+Channel `o` serves the fixed lane group `[o·G, (o+1)·G)`, `G = NUM_LSU_LANES /
+DCACHE_CHANNELS`. Each round, every group takes its lowest lane not yet sent
+and, with it, the group's other unsent lanes in the same cache word; the
+round goes out on all channels at once, and the request leaves the coalescer
+with its last round. A round that is not a request's last counts one
+coalescer miss. Above the default, `G` is smaller than a word's lane count:
+a block whose groups each touch one word goes out in one round, and when
+two groups read one word (a line-aligned stream) the cache's read merge
+serves both channels with one bank access.
+
 ### 5.4 Busy reporting
 
-The block reports **empty** only when no store is in flight anywhere on the
-global path — not in the coalescer, and not in the adapter's request buffer.
-That signal folds into the core's `busy`, so the end-of-kernel cache flush is
-ordered strictly behind the last store.
+A global request can remain in the coalescer or the adapter after the
+scheduler has sent it. The core also checks the socket dMMU and the link
+to the dcache. The per-core `dcache_path_fenced` signal accounts for a
+request accepted on the sampling edge.
+
+By default a blocking barrier waits for the LSU schedulers to empty.
+With `VX_CFG_BAR_DRAIN_SCOPE=1`, it waits for all schedulers to send their
+requests and for local stores and atomics to drain. Other warps may still
+have load responses in flight. The barrier still checks its own warp's
+pending count, the store paths and the MMU. Barrier arrival and fragment
+release keep the full drain. The warp-group wait retains its own rules.
 
 ---
 

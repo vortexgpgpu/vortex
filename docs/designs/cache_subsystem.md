@@ -281,11 +281,29 @@ The memory side transacts in sectors, so the memory address carries
 `CS_LINE_SECTOR_ADDR_WIDTH`). With one sector per line these collapse back to the
 line-granular widths, which is why the unsectored L1 path costs nothing.
 
+With `VX_CFG_L2_SLICE_BIND=1`, L2 uses one slice and one port for each DRAM
+channel. For more than one slice, the map starts at physical bit
+`log2(granule)`, skips the next bit, then takes the remaining selector bits.
+It XOR-folds the higher address into that selector. The channel-local byte
+address removes the selected bits, and its
+line number supplies the set and tag. The inverse recovers the removed bits
+from the channel and retained address. The granule contains whole L2 lines.
+
+The cached memory-side path wires slice `i` to port `i` in both directions.
+Uncached requests select their destination by physical address and retain the
+requester in the return tag. Vortex carries physical addresses to the native
+RTL simulation shim, which supplies channel-local addresses to DRAM timing.
+The harness reconstructs physical addresses for the shared backing RAM.
+SimX uses the same split. The binding requires a single-cluster L2 LLC,
+matching memory ports and transfer widths, and a power-of-two channel count.
+AXI and FPGA adapters use independent memory mapping.
+
 ### 3.2 Dcache banking for memory-level parallelism
 
-Dcache banks come from the coalescer **word size**, not the line: a warp's
+By default the coalescer **word size** sets the dcache channel count. A warp's
 coalesced footprint (`lanes × XLEN/8`) is split into `footprint/WORD` requests,
-one per bank (`NUM_BANKS = NUM_REQS`, no over-provisioning). The word is reduced
+with at least one per block. An explicit `VX_CFG_DCACHE_CHANNELS` divides
+the lanes into equal groups without changing the word size. The default word is reduced
 roughly `sqrt(lanes)` below the block so the bank count scales with thread count
 while the word and bus stay moderate. With `MEM_BLOCK = 64B`, `XLEN = 32`:
 
@@ -1101,13 +1119,23 @@ than adding arrays. Diminishing returns past 8 for typical GPU workloads.
 The way count need not be a power of two (3 or 6 ways give 48 KB, 192 KB or
 6 MB with power-of-two sets), but `SIZE / (LINE × WAYS × BANKS)`, the sets per
 bank, must be one (static assert). The replacement state and the write-back
-flush walk skip the unused way codes: FIFO wraps at the last way, and a random
-or PLRU pick past it folds back onto a real way.
+flush walk skip the unused way codes. FIFO wraps at the last way, random folds
+an unused code onto a real way, and PLRU skips subtrees with no physical ways.
 
 **`*_REPL_POLICY`** (`fifo` everywhere) — `0` random, `1` FIFO, `2` PLRU. PLRU
-gives the best hit rate on reuse-heavy workloads but stores per-set tree bits;
-FIFO is a single counter per set and within a few percent on streaming GPU
-workloads; random is cheapest and degrades gracefully.
+uses the lowest-numbered invalid way first and keeps per-set tree bits for full
+sets. A lookup hit or a new-line fill makes its way recent. FIFO uses a single
+counter per set and stays within a few percent on streaming GPU workloads.
+Random is the cheapest policy.
+
+**`CACHE_LAZY_FAIR`** (default 0) gives a waiting lazy refetch the next
+contested turn after an accepted memory fill. By default memory fills
+have priority. SimX and RTL use the same choice.
+
+Two SimX switches default to 0. `CACHE_QUEUE_MODEL` sizes bank and
+client queues from the configured cache geometry and buffering.
+`CACHE_NC_ARB` arbitrates cached and bypass replies together, including
+replies to merged reads.
 
 **`*_MSHR_SIZE`** — outstanding **missed requests** per bank (see
 [§4.5](#45-mshr-and-same-line-chaining) — *not* distinct lines). Total MLP per
@@ -1196,6 +1224,30 @@ and the LSU's pending pool, which wait on both crossings, size from
 `PLATFORM_MEMORY_LATENCY + 2 × L2_LINK_LATENCY`; the L2 and L3 MSHRs from the
 memory latency alone.
 
+**`NOC_GROUP_SIZE`** (`0`) — SM groups (a GPC of a large GPU) between the sockets
+and the L2. At `0` every socket port keeps its private link. Otherwise the sockets
+form groups of this many (it must divide the socket count), and each group reaches
+the L2 through a `VX_noc_switch` on **`NOC_UPLINK_PORTS`** lanes (a power of two;
+default the next one at or above the group's ports), so the L2 has
+groups × lanes socket inputs instead of sockets × `L1_MEM_PORTS`, and its tag
+carries the port within the group. The L2 bank count follows the flat client count, including the page walker when
+it uses L2. The lanes change the number of input ports. A socket port connects
+straight to the switch and a lane straight to the L2; `L2_LINK_LATENCY` does not
+apply to the groups.
+- A request takes the lane an XOR fold of its line address selects, so requests
+  of one line keep their order. The switch is a `VX_stream_xbar` in each
+  direction: a round-robin arbiter per output and a registered output, a cycle,
+  plus a cycle for each recursive level of registered 8-input slices above
+  the direct arbitration limit of 12 inputs.
+- A flush token (a fence) must stay behind its port's earlier requests and ahead
+  of its later ones, which separate lanes do not give. The switch counts each
+  port's requests between itself and the L2: a token waits until the port has
+  none in flight, and the port's later requests wait until the token has entered
+  the L2.
+- The command processor's and the walker's L2 ports stay outside the groups.
+  Builds with the cluster-resident graphics caches do not support groups.
+SimX models the switch with `NocSwitch` (`sim/simx/mem/noc.h`).
+
 **`L1_LINK_LATENCY`** (`0`) — the link between each core's memory ports and the
 dcache, in cycles **each way**. On some GPUs (Fermi, Kepler, Maxwell, Pascal) a
 global load goes through the L1/texture pipeline and an L1 hit takes 35 to 96
@@ -1240,7 +1292,11 @@ slice and a 4-byte word; its line and sector are the L1's. The L3 has no
 |---|---|---|
 | `VX_CFG_DCACHE_WORD_SIZE` | `min(L1_SECTOR_SIZE, (XLEN/8) × pow(2, (clog2(NUM_LSU_LANES)+1)/2))` | Coalescer output granule. Sets `NUM_REQS` and therefore the bank count. Smaller words → more banks (more MLP, more crossbar area); larger words → wider single-bank access. The `pow(2, (clog2(lanes)+1)/2)` term is a power-of-two rounding of a square root — there is no `sqrt` helper in the generator. |
 | `VX_CFG_DCACHE_NUM_BANKS` | `pow(2, clog2(min(DCACHE_NUM_REQS, 16)))` | Bank count. |
-| `VX_CFG_L2_NUM_BANKS` / `VX_CFG_L3_NUM_BANKS` | `pow(2, clog2(min(<L>_NUM_REQS, 16)))` | Identical form; `NUM_REQS` counts upstream sockets/clusters. |
+| `VX_CFG_DCACHE_CHANNELS` | At least one, otherwise LSU lane bytes divided by the dcache word size | Coalescer outputs per LSU block. |
+| `VX_CFG_L2_NUM_BANKS` | Flat client count rounded up to a power of two, capped at 16 | Defaults to the DRAM channel count with slice binding enabled. |
+| `VX_CFG_L3_NUM_BANKS` | `pow(2, clog2(min(L3_NUM_REQS, 16)))` | Counts upstream request lanes. |
+| `VX_CFG_L2_SLICE_BIND` | 0 | Fixed L2 slice-to-channel binding in SimX and native rtlsim. |
+| `VX_CFG_L2_SLICE_GRANULE` | 256 B | Power-of-two slice selection unit spanning whole L2 lines. |
 | `VX_CFG_L1_MEM_PORTS` | `min(DCACHE_NUM_BANKS, PLATFORM_MEMORY_NUM_BANKS)` when either L1 is enabled | Concurrent transactions presented downstream. |
 | `VX_CFG_L2_MEM_PORTS` / `VX_CFG_L3_MEM_PORTS` | `min(<L>_NUM_BANKS, PLATFORM_MEMORY_NUM_BANKS)` when enabled | Same. |
 | `VX_CFG_NUM_ICACHES` / `VX_CFG_NUM_DCACHES` | `up(SOCKET_SIZE / 4)` if enabled, else `0` | L1 instances per socket. `up()` clamps to 1, so `SOCKET_SIZE < 4` still yields one cache — the `0` branch is reserved for the disable case. |

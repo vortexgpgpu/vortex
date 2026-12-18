@@ -311,7 +311,7 @@ High associativity is how current NVIDIA L1s avoid these conflicts (Accel-Sim mo
 **Mechanism.** The way count is any number; the sets per bank stay a power of two and fill the size (`VX_cache` asserts both). The way code keeps its power-of-two width, and the codes past the last way are never used:
 - FIFO wraps from the last way to way 0.
 - Random folds a pick past the last way back onto a real way (pick − `NUM_WAYS`).
-- PLRU keeps a tree over the next power of two of ways, and folds a leaf past the last way down by the number of unused leaves.
+- PLRU uses a tree over the next power of two of ways and skips subtrees beyond the last way.
 - The flush walk stops at the last real way.
 
 These are in `VX_cache_repl` and `VX_cache_flush`. SimX's cache model takes the size in bytes and the way count instead of their log2. At a power-of-two way count the unused-code logic is not generated. The way count is set per cache with `VX_CFG_*_NUM_WAYS`.
@@ -409,7 +409,7 @@ Controlled by `VX_CFG_{DCACHE,L2,L3}_LAZY_FETCH`. It is on in whichever cache is
 
 **Problem.** With sectored lines, a line arrives in several fills: the first installs the line, the others are sector refills into a line already present. A replacement state that steps on every fill moves the FIFO pointer once per sector. A stream reading both sectors of each 2-sector line then steps twice per line, so only every other way is ever chosen as a victim, and a new line is evicted while older lines in the skipped ways stay. The random policy steps its generator on refills too.
 
-**Mechanism.** `VX_cache_bank` drives the replacement update (`VX_cache_repl`) only on a fill that brings in a new line: not on a sector refill, a refetch, or a pass-through fill. FIFO then steps once per line, and every way takes its turn. PLRU, which updates on hits, is unaffected. SimX's cache model applies the same rule.
+**Mechanism.** `VX_cache_bank` drives the replacement update (`VX_cache_repl`) only on a fill that brings in a new line: not on a sector refill, a refetch, or a pass-through fill. FIFO then steps once per line, and every way takes its turn. PLRU updates on allocating fills and lookup hits. SimX's cache model applies the same rule.
 
 **Gain:** one thread filling a set to its way count, re-reading it and adding one more line: 8 same-set lines cost 25 memory reads with the update on every fill and 9 with it on new lines only, the same as a spread-out control (simx and rtlsim).
 
@@ -464,7 +464,7 @@ At 16 threads, dcache reads fall 25% and bank stalls 55%.
 
 ![Icache same-line merge](../assets/img/mlp_icache_merge.svg)
 
-**Problem.** With several fetch slices, the front end fetches up to one instruction per slice per cycle. A dense kernel's inner loop often spans only a few cache lines (sgemm: 3). So the slices keep requesting the same line and take turns at its bank, losing 1 to 2 of 4 fetch slots every cycle even with a 100% hit rate. A warp has only one fetch in flight, so each cycle of waiting lowers its fetch rate directly.
+**Problem.** With several fetch slices, the front end fetches up to one instruction per slice per cycle. A dense kernel's inner loop often spans only a few cache lines (sgemm: 3). So the slices keep requesting the same line and take turns at its bank, losing 1 to 2 of 4 fetch slots every cycle even with a 100% hit rate. By default each warp has one fetch in flight. With `VX_CFG_FETCH_INFLIGHT` above 1, the only ready warp in a slice can fetch ahead within the same page.
 
 **Mechanism.** Reads of the same icache line from different fetch slices in the same cycle become one bank access. The bank returns each slice the word it asked for. This differs from the dcache merge: the slices want different words of one line, not the same word. Controlled by `VX_CFG_ICACHE_READ_MERGE`. It acts only with the [fetch L0](#fetch-l0) off and more than one fetch slice: with the L0 the slices share one icache port, so no two fetches reach the icache in the same cycle.
 
@@ -615,10 +615,10 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 **Mechanism:**
 - `VX_lmem_unit` takes a whole warp request per cycle and serves it in passes (`VX_lmem_engine`). In each pass every bank goes to the lowest pending lane that maps to it, and every pending read lane of the same word rides along. Lanes left over replay in the next pass.
 - With `VX_CFG_LMEM_STORE_MERGE_ENABLE` (off by default, XLEN 64 only), store lanes writing the two halves of one bank word also share a pass ([LSU pipeline](lsu_pipeline_design.md#52-local-path)).
-- A request retires before the next one starts, so the banks see every lane in program order.
-- The banks are single-ported (`VX_sp_ram`), for area and power, and one engine serves every LSU block.
+- `VX_CFG_LMEM_WR_MERGE` lets disjoint byte writes to the same bank word share a pass.
+- By default one engine serves every LSU block in order on single-ported banks. With `VX_CFG_LMEM_WR_ROW`, each block has an engine and stores to disjoint banks can issue together. `VX_CFG_LMEM_RD_ROW` extends this to loads. All three options default to 0.
 - Each block's response leaves from its own register; the response queue is bypassed when it is empty, so no latency is added.
-- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. The two share the banks' one port and alternate.
+- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. By default they share the banks' one port and alternate.
 - SimX (`LocalMem`) models the same passes, engine and response registers.
 
 **Gain:**
