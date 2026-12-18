@@ -582,6 +582,14 @@ build time.
 
 ## 12. Known limitations
 
+- **Not on `Vortex_gpu` yet.** The target is Vortex behind its own wrapper,
+  with the runtime's software model of the command processor, where the XRT,
+  Kria, AVED and OPAE targets run
+  [`Vortex_gpu`](../../hw/rtl/afu/common/Vortex_gpu.sv) and its hardware
+  command processor. Moving over needs two bridges the fork lacks: one that
+  drives the AXI4-Lite control port `s_axi_ctrl` from the host, and a
+  host-memory path for `m_axi_host` (a second FASED region loaded through
+  LoadMem, or a host-served AXI4 slave).
 - **No RTL `$display`/asserts on `hw`** (§6.2); the metasim
   compiles them out too (no DPI linked). RTL-message debugging belongs to
   `TARGET=sim`/`hw_emu` or rtlsim.

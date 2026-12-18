@@ -148,6 +148,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A build stops on a `-DVX_CFG_*` that names no knob.** `ci/gen_config.py` rejected only read-only symbols, so a renamed
   or removed knob built the default silently; it now exits with the name (other `-D` flags pass). Fixed the dead flags this
   found in the Xilinx sandbox Makefile and two docs. See [the build doc](docs/designs/build_configuration_system.md) §4.4.
+- **One GPU top, `Vortex_gpu`, under every platform and OPAE.** `VX_afu_wrap` renamed; OPAE runs it on CCI-P with the display
+  engine and the hardware command processor. *Why:* one top for every device as it ships. See
+  [fpga_afu_shell.md](docs/designs/fpga_afu_shell.md).
 - **`VX_mem_from_axi` keeps `MAX_PENDING` transactions in flight** (default 1, cycle-identical to before): bursts become line
   requests, reads return in order through a reorder buffer, B follows the last line. *Why:* OPAE's ports take the CP's bursts
   with 16 in flight, so `Vortex_gpu` stays platform-agnostic. See [hardware_library.md](docs/hardware_library.md).
