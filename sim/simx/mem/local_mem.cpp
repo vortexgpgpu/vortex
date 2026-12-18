@@ -102,6 +102,7 @@ protected:
   uint32_t arb_last_;            // the round-robin arbiter's last choice
   bool sel_valid_;               // the block the engine takes from next cycle
   uint32_t sel_block_;
+  std::vector<bool> ready_sent_; // per block, the level last sent on ReqReadyOut
   bool dma_slot_;     // a DMA request was seen the cycle before
   bool dma_rd_first_; // the shared port's round-robin choice
   mutable PerfStats perf_stats_;
@@ -468,6 +469,7 @@ public:
       , arb_last_(0)
       , sel_valid_(false)
       , sel_block_(0)
+      , ready_sent_(config.num_blocks, false)
       , dma_slot_(false)
       , dma_rd_first_(false) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
@@ -494,6 +496,25 @@ public:
     sel_block_ = 0;
     dma_slot_ = false;
     dma_rd_first_ = false;
+    for (uint32_t b = 0; b < config_.num_blocks; ++b) {
+      ready_sent_.at(b) = this->req_ready(b);
+    }
+  }
+
+  // The engine takes block b's waiting request next cycle.
+  bool req_ready(uint32_t b) const {
+    bool chosen = (config_.num_blocks == 1) || (sel_valid_ && sel_block_ == b);
+    return chosen && (engine_.s0.size() < S0_SIZE);
+  }
+
+  void send_ready() {
+    for (uint32_t b = 0; b < config_.num_blocks; ++b) {
+      bool ready = this->req_ready(b);
+      if (ready != ready_sent_.at(b)) {
+        simobject_->ReqReadyOut.at(b).send(ready);
+        ready_sent_.at(b) = ready;
+      }
+    }
   }
 
   void tick() {
@@ -567,6 +588,7 @@ public:
     } else {
       this->arbitrate(s0_ready);
     }
+    this->send_ready();
   }
 
   bool busy() const {
@@ -584,14 +606,14 @@ public:
 
 ///////////////////////////////////////////////////////////////////////////////
 
-LocalMem::LocalMem(const SimContext& ctx, const char* name, const Config& config)
-  : SimObject<LocalMem>(ctx, name)
-  , ReqIn(this, config.num_blocks, 2)
-  , RspOut(this, config.num_blocks)
-  , DmaInputs(this, config.dma_clients * DMA_PORTS, 2)
-  , DmaOutputs(this, config.dma_clients * DMA_PORTS)
-  , impl_(new Impl(this, config))
-{}
+LocalMem::LocalMem(const SimContext &ctx, const char *name, const Config &config)
+    : SimObject<LocalMem>(ctx, name)
+    , ReqIn(this, config.num_blocks, 2)
+    , RspOut(this, config.num_blocks)
+    , ReqReadyOut(this, config.num_blocks)
+    , DmaInputs(this, config.dma_clients * DMA_PORTS, 2)
+    , DmaOutputs(this, config.dma_clients * DMA_PORTS)
+    , impl_(new Impl(this, config)) {}
 
 LocalMem::~LocalMem() {
   delete impl_;

@@ -57,6 +57,12 @@ public:
   SimPortInArray<LsuReq> ReqIn;
   SimPortOutArray<LsuRsp> RspOut;
 
+  // Per block: the ready of the request the block's switch buffer holds, a
+  // level sent when it changes. The engine takes that request in the next
+  // cycle if the arbiter chose the block and stage 0 has room, both
+  // registers, so the level leaves at the end of the tick.
+  SimPortOutArray<bool> ReqReadyOut;
+
   // DMA port: client c uses channels [c * DMA_PORTS, (c + 1) * DMA_PORTS).
   SimPortInArray<MemReq> DmaInputs;
   SimPortOutArray<MemRsp> DmaOutputs;

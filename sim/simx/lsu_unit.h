@@ -74,6 +74,10 @@ public:
   SimPortOutArray<LsuReq> lmem_req_out;
   SimPortInArray<LsuRsp> mem_rsp_in;
 
+  // Per block: whether local memory takes the request the switch's local
+  // buffer holds this cycle, a level local memory sends when it changes.
+  SimPortInArray<bool> lmem_ready_in;
+
   // The drained level, sent whenever it changes.
   SimPortOut<bool> drained_out;
 
@@ -354,6 +358,11 @@ private:
 
   // The level last sent on drained_out.
   bool drained_sent_;
+
+  // The newest level from lmem_ready_in, and the cycle a block last sent a
+  // request toward local memory.
+  std::array<bool, VX_CFG_NUM_LSU_BLOCKS> lmem_ready_;
+  std::array<uint64_t, VX_CFG_NUM_LSU_BLOCKS> lmem_sent_cycle_;
 };
 
 }
