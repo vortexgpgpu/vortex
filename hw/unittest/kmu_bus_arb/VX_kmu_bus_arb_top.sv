@@ -26,7 +26,7 @@ module VX_kmu_bus_arb_top import VX_gpu_pkg::*; #(
     input  wire                    in_kind,
     input  wire                    in_eop,
     input  wire                    in_tail,
-    input  wire [KMU_DEST_W-1:0]   in_dest,
+    input  wire [31:0]             in_dest,
     input  wire [31:0]             in_seed,
     input  wire [NUM_OUTPUTS-1:0]  out_ready,
     output wire [NUM_OUTPUTS-1:0]  out_valid,
@@ -38,12 +38,16 @@ module VX_kmu_bus_arb_top import VX_gpu_pkg::*; #(
     VX_kmu_bus_if out_if[NUM_OUTPUTS]();
     VX_kmu_bus_if out_ref_if[NUM_OUTPUTS]();
 
+    // The host supplies a full random word. Narrow it before packing the bus.
+    wire [KMU_DEST_W-1:0] dest = KMU_DEST_W'(in_dest);
+    `UNUSED_VAR (in_dest)
+
     wire [KMU_DATAW-1:0] data = KMU_DATAW'({((KMU_DATAW + 31) / 32){in_seed}});
 
     assign in_if[0].valid = in_valid;      assign in_ref_if[0].valid = in_valid;
     assign in_if[0].kind  = in_kind;       assign in_ref_if[0].kind  = in_kind;
     assign in_if[0].eop   = in_eop;        assign in_ref_if[0].eop   = in_eop;
-    assign in_if[0].dest  = in_dest;       assign in_ref_if[0].dest  = in_dest;
+    assign in_if[0].dest  = dest;          assign in_ref_if[0].dest  = dest;
     assign in_if[0].tail  = in_tail;       assign in_ref_if[0].tail  = in_tail;
     assign in_if[0].data  = data;          assign in_ref_if[0].data  = data;
 
