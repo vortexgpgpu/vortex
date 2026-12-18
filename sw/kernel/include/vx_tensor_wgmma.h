@@ -63,7 +63,7 @@ private:
   //   bit 0     : is_sparse
   //   bits [2:1]: cd_nregs — 0=8, 1=16, 2=32
   //   bit 3     : a_from_smem
-  //   bit 4     : asynchronous (VX_CFG_TCU_ASYNC_ENABLE)
+  //   bit 4     : asynchronous
   static constexpr int cd_nregs_code = (NRC_ == 8) ? 0 : (NRC_ == 16) ? 1
                                                                       : 2;
 
@@ -374,19 +374,30 @@ public:
     wgmma_issue<false>(frag_d, op_a, op_b, frag_c);
   }
 
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-  // wgmma_sync whose micro-ops let the issue slot's other warps run between
-  // them. fragD stays an ordinary scoreboarded register group: a read of it
-  // waits for its result. The warp must not write the operands in shared
-  // memory before a wg_commit covering it has completed.
+  // D = A x B + C, issued asynchronously: the warp continues once the last
+  // micro-op has issued, and the issue slot's other warps run between them.
+  // A is a fragment_a (RS, NRC <= 16) or a smem_matrix_desc (SS); B is a
+  // smem_matrix_desc. D stays an ordinary scoreboarded register group: a read
+  // of it waits for its result. Shared-memory operands must not be written
+  // before a commit covering the MMA has completed (groups, commit).
   template <typename OpA, typename OpB, typename FragD, typename FragC>
-  static __attribute__((always_inline)) void wgmma_async(FragD &frag_d,
-                                                         const OpA &op_a,
-                                                         const OpB &op_b,
-                                                         const FragC &frag_c) {
+  static __attribute__((always_inline)) void mma_async(FragD &frag_d,
+                                                       const OpA &op_a,
+                                                       const OpB &op_b,
+                                                       const FragC &frag_c) {
     wgmma_issue<true>(frag_d, op_a, op_b, frag_c);
   }
-#endif
+
+  // WG_COMMIT: arrive on a.bar_id, without blocking the warp, once its
+  // earlier MMAs have read their operands. Their results need no arrival.
+  static __attribute__((always_inline)) void commit(arrival a) {
+    __asm__ volatile(".insn r %0, 3, 2, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(a.bar_id), "r"(a.arg)
+                     : "memory");
+  }
+
+  // commit_group / wait_group<N> over Depth local barriers (commit_groups).
+  template <uint32_t Depth>
+  using groups = commit_groups<wgmma_context, Depth>;
 
 private:
   template <bool is_async, typename OpA, typename OpB, typename FragD, typename FragC>
