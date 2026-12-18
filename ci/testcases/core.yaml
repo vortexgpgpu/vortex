@@ -234,6 +234,14 @@ tests:
   app: sgemmx
   args: -n64
   configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2
+# The CUTLASS SIMT SGEMM twin: 32-thread warps take sgemmx's 64 x 64 x 8 CTA
+# of eight 16 x 32 warp tiles.
+- id: parity-sgemmx-nt32
+  check: model_parity
+  via: blackbox
+  app: sgemmx
+  args: -n64
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
 # ALU- and FPU-bound, 16 warps in one slice: the largest gain.
 - id: parity-dispatch-credits-w16
   check: model_parity
