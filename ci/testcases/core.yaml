@@ -242,6 +242,7 @@ tests:
   app: sgemmx
   args: -n64
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
+  touches: [sim/simx/, hw/rtl/, tests/regression/sgemmx/]
 # ALU- and FPU-bound, 16 warps in one slice: the largest gain.
 - id: parity-dispatch-credits-w16
   check: model_parity
