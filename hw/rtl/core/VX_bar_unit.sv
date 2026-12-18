@@ -118,6 +118,18 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
                     unlock_mask_n = mask_r;
                     phase_n = next_phase; // advance phase
                 end
+            `ifdef VX_BAR_ARRIVE_TX_ENABLE
+                // arrive.expect_tx: the arrival follows its own transactions,
+                // which are still pending, so it never completes the phase
+                if (req_data.is_arrive) begin
+                    if (count_r == COUNT_W'(req_data.arrive_m1)) begin
+                        count_n = '0;
+                        arrived_n = 1;
+                    end else begin
+                        count_n = next_count;
+                    end
+                end
+            `endif
             end else if (req_data.is_arrive) begin
                 // barrier arrival
                 if (count_r == COUNT_W'(NW_WIDTH'(req_data.size_m1))) begin
@@ -436,12 +448,31 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
         ("%t: *** %s arrival on a barrier whose last generation still waits for transactions: bar=0x%0h", $time, INSTANCE_ID, store_waddr))
 `endif
 
+`ifdef VX_BAR_ARRIVE_TX_ENABLE
+    // transaction completions release local barriers only
+    `RUNTIME_ASSERT(~(req_valid && req_data.is_global && req_data.is_event && req_data.is_arrive),
+        ("%t: *** %s arrive.expect_tx on a global barrier: id=%0d", $time, INSTANCE_ID, req_data.id))
+`ifndef VX_CFG_TCU_ASYNC_ENABLE
+    // a ring producer may arrive.expect_tx on a stage whose copies are still in flight
+    `RUNTIME_ASSERT (~(req_valid && req_data.is_event && req_data.phase
+                    && ((32'(events_r) + 32'(req_data.size_m1) + 1) > `VX_CFG_MAX_BAR_EVENTS)),
+        ("%t: *** %s barrier event count overflow: bar=0x%0h", $time, INSTANCE_ID, store_waddr))
+    `RUNTIME_ASSERT (~(req_valid && req_data.is_arrive && ~req_data.is_global && arrived_r),
+        ("%t: *** %s arrival on a barrier whose last generation still waits for transactions: bar=0x%0h", $time, INSTANCE_ID, store_waddr))
+`endif
+`endif
+
 `ifdef DBG_TRACE_PIPELINE
     always @(posedge clk) begin
         if (req_valid) begin
             `TRACE(2, ("%t: %s req: wid=%0d, bar_id=%0d, is_global=%b, is_event=%b, is_arrive=%b, is_sync=%b, phase=%b, size_m1=%0d\n",
                 $time, INSTANCE_ID, req_wid, req_data.id, req_data.is_global, req_data.is_event, req_data.is_arrive, req_data.is_sync, req_data.phase, req_data.size_m1))
         end
+    `ifdef VX_BAR_ARRIVE_TX_ENABLE
+        if (req_valid && req_data.is_event && req_data.is_arrive) begin
+            `TRACE(2, ("%t: %s arrive-tx: bar_id=%0d, arrive_m1=%0d\n", $time, INSTANCE_ID, req_data.id, req_data.arrive_m1))
+        end
+    `endif
         if (USE_GBAR && gbar_bus_if.req_valid && gbar_bus_if.req_ready) begin
             `TRACE(2, ("%t: %s global-req: bar_id=%0d, size_m1=%0d\n",
                 $time, INSTANCE_ID, gbar_bus_if.req_data.id, gbar_bus_if.req_data.size_m1))

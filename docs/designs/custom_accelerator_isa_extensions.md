@@ -230,7 +230,7 @@ the table in the same change.
 
 | Opcode | Split by | Value | Extension | Format |
 |---|---|---|---|---|
-| custom-0 `0x0B` | `funct7` | `0x00` | warp control (`tmc`, `wspawn`, `split`, `join`, `bar`, `pred`, `wsync`) | R |
+| custom-0 `0x0B` | `funct7` | `0x00` | warp control (`tmc`, `wspawn`, `split`, `join`, `bar`, `pred`, `wsync`); `bar` with `rs2[31]` is expect_tx, and with `rs2[30]` too (`VX_CFG_BAR_ARRIVE_TX_ENABLE`) arrive.expect_tx: [operand fields](dxa_async_copy_multicast.md#2-isa-descriptor-and-configuration) | R |
 | | | `0x01` | vote / shuffle | R |
 | | | `0x02` | tensor core (WMMA/WGMMA, `WG_COMMIT`, `WG_WAIT`) | R |
 | | | `0x03` | DXA async copy | R |

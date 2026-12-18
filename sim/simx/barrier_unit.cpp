@@ -123,7 +123,14 @@ void BarrierUnit::on_tick() {
   while (!req_in.empty()) {
     auto& req = req_in.peek();
     switch (req.op) {
-    case BarReq::ARRIVE: this->arrive(req.bar_id, req.arg, req.wid, req.is_sync); break;
+    case BarReq::ARRIVE:
+      // arrive.expect_tx: its transactions are pending when the arrival
+      // applies, so the arrival never completes the phase
+      if (req.tx != 0) {
+        this->event_attach(req.bar_id, req.tx);
+      }
+      this->arrive(req.bar_id, req.arg, req.wid, req.is_sync);
+      break;
     case BarReq::WAIT:   this->wait(req.bar_id, req.arg, req.wid); break;
     case BarReq::ATTACH: this->event_attach(req.bar_id, req.arg); break;
     }

@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **arrive.expect_tx in one instruction (`VX_CFG_BAR_ARRIVE_TX_ENABLE`, off; DXA).** `vx_barrier_arrive_expect_tx` adds a local
+  barrier's transactions and arrives. *Why:* one warp-control round trip less per stage: `sgemm2_dxa_ring` -1.56% (rtlsim,
+  2026-12-17), +4 LUTs, +8 FFs, same depth. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md) §4.
 - **Asynchronous WGMMA (`VX_CFG_TCU_ASYNC_ENABLE`, off).** `wgmma_async` holds only the slice's TCU; `WG_COMMIT` arrives on a
   barrier once the WGMMAs have read their operands. *Why:* -9.2% / -10.2% cycles at PE_RATIO 1 / 4 vs `wgmma_sync` (SimX,
   2026-12-17), at most +628 LUTs (Beacon). See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §4.13.
