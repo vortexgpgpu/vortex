@@ -39,6 +39,10 @@ tests:
     xlen: [32]
     run: "make -C hw/unittest/lmem_dma_row run"
     touches: [hw/rtl/mem/VX_lmem_unit.sv, hw/unittest/lmem_unit, hw/unittest/lmem_dma_row, sim/simx/mem/local_mem.cpp, sim/simx/dxa/dxa_core.cpp]
+  - id: hw-stall-hold
+    via: script
+    run: "make -C hw/unittest/stall_hold run"
+    touches: [hw/rtl/core, hw/rtl/libs, hw/rtl/mem, hw/rtl/VX_socket.sv, hw/rtl/dxa, hw/unittest/stall_hold]
   - id: hw-mmu-park
     via: script
     run: "make -C hw/unittest/mmu_park run"

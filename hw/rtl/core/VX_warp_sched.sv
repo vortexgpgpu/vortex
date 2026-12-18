@@ -366,9 +366,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 
     wire [NCTA_WIDTH-1:0] cand_cta_id = port_cta_id[32'(cand_lid) % NPS];
 
-    // fetch request, registered at the slice boundary; without the buffer the
-    // pick goes straight to the fetch unit's request buffer, whose ready is a
-    // register
     wire sched_ready;
     assign sched_fire = cand_valid && sched_ready;
 
@@ -406,20 +403,36 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     end
     assign {schedule_if.data.tmask, schedule_if.data.PC, schedule_if.data.wid, schedule_if.data.cta_id, schedule_if.data.uuid} = sched_data_out[SCHED_DATAW-1:0];
 
-    VX_elastic_buffer #(
-        .DATAW   (SCHED_DATAW + SPEC_DATAW),
-        .SIZE    ((`VX_CFG_FETCH_REQ_BUF != 0) ? 2 : 0),
-        .OUT_REG (1)
-    ) sched_buf (
-        .clk       (clk),
-        .reset     (reset),
-        .valid_in  (cand_valid),
-        .ready_in  (sched_ready),
-        .data_in   (sched_data_in),
-        .data_out  (sched_data_out),
-        .valid_out (schedule_if.valid),
-        .ready_out (schedule_if.ready)
-    );
+    if (`VX_CFG_FETCH_REQ_BUF != 0) begin : g_registered
+        VX_elastic_buffer #(
+            .DATAW   (SCHED_DATAW + SPEC_DATAW),
+            .SIZE    (2),
+            .OUT_REG (1)
+        ) sched_buf (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (cand_valid),
+            .ready_in  (sched_ready),
+            .data_in   (sched_data_in),
+            .data_out  (sched_data_out),
+            .valid_out (schedule_if.valid),
+            .ready_out (schedule_if.ready)
+        );
+    end else begin : g_bypass
+        // A stalled pick must survive a higher-priority warp waking up.
+        VX_bypass_buffer #(
+            .DATAW (SCHED_DATAW + SPEC_DATAW)
+        ) sched_buf (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (cand_valid),
+            .ready_in  (sched_ready),
+            .data_in   (sched_data_in),
+            .data_out  (sched_data_out),
+            .valid_out (schedule_if.valid),
+            .ready_out (schedule_if.ready)
+        );
+    end
 
     `ASSERT_STALL_HOLD(schedule_if.valid, schedule_if.ready, sched_data_out)
 

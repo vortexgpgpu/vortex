@@ -198,7 +198,7 @@ VX_CFG_BAR_ARRIVE_TX_ENABLE = false
 VX_CFG_IBUF_SIZE = 4
 # Per-warp window of single-word fetches between pick and decode, a power of two.
 VX_CFG_FETCH_INFLIGHT = 1
-# Register the scheduler pick before the fetch unit request buffer.
+# Register the scheduler pick, or bypass with one skid entry on a stall.
 VX_CFG_FETCH_REQ_BUF = 1
 # Register port zero after the I-cache flush arbiter.
 VX_CFG_FLUSH_REQ_BUF = 1
@@ -898,7 +898,7 @@ VX_CFG_DXA_LINE_PER_CYCLE = 0
 VX_CFG_DXA_LMEM_ROW = 0
 # Socket memory ports shared with DXA below the data cache.
 VX_CFG_DXA_GMEM_PORTS = 1
-# Prefer workers without an active transfer when dispatching a descriptor.
+# Prefer workers without an active transfer among registered free setup slots.
 VX_CFG_DXA_PREFER_IDLE = 0
 # DXA: copy workers in each socket's DXA engine (one engine per socket).
 VX_CFG_NUM_DXA_CORES = "expr: max(1, up($VX_CFG_NUM_CORES / 8))"

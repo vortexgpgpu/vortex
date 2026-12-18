@@ -121,6 +121,7 @@ module VX_operands import VX_gpu_pkg::*; #(
         .DATAW       (OUT_DATAW),
         .ARBITER     ("R"),
         .STICKY      (OUT_ARB_STICKY),
+        .HOLD_STALL  (`VX_CFG_OPC_MERGE_BUF == 0),
         .OUT_BUF     (((`VX_CFG_NUM_OPCS > 1) && (`VX_CFG_OPC_MERGE_BUF != 0)) ? 3 : 0)
     ) output_arb (
         .clk       (clk),

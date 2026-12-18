@@ -1,0 +1,7 @@
+`verilator_config
+// Standalone fixture observes only selected channels of the core interfaces.
+lint_off -rule UNUSEDSIGNAL -file "*/VX_schedule_if.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/VX_decode_sched_if.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/VX_slice_sched_if.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/VX_mem_bus_if.sv"
+lint_off -rule UNUSEDPARAM -file "*/VX_dxa_pkg.sv"

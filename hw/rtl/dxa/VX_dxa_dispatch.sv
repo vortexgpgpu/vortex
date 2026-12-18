@@ -13,10 +13,8 @@
 
 `include "VX_define.vh"
 
-// DXA dispatch: route request+descriptor to the first ready worker, taking
-// one of the preferred ones (no transfer running) while any is ready. A worker
-// is ready whenever its setup stage is free, so without the preference a
-// request is staged behind worker 0's running transfer while others idle.
+// A ready setup slot can sit behind an active transfer. Prefer a worker
+// without one when selecting among the sampled free slots.
 
 module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter NUM_INPUTS  = 1,
@@ -37,7 +35,6 @@ module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [NUM_INPUTS-1:0]              ready_in;
     wire [NUM_OUTPUTS-1:0]             valid_out;
     wire [NUM_OUTPUTS-1:0][DATAW-1:0]  data_out;
-    wire [NUM_OUTPUTS-1:0]             ready_out;
     wire [NUM_OUTPUTS-1:0]             ready_raw;
 
     for (genvar i = 0; i < NUM_INPUTS; ++i) begin : g_inputs
@@ -53,24 +50,86 @@ module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign ready_raw[i] = req_out[i].ready;
     end
 
-    wire [NUM_OUTPUTS-1:0] ready_pref = ready_raw & prefer;
-    assign ready_out = ((`VX_CFG_DXA_PREFER_IDLE != 0) && (|ready_pref)) ? ready_pref : ready_raw;
+    if (`VX_CFG_DXA_PREFER_IDLE != 0) begin : g_prefer
+        wire arb_valid, arb_ready, req_valid, req_ready;
+        wire [DATAW-1:0] arb_data, req_data;
+        VX_stream_arb #(
+            .NUM_INPUTS (NUM_INPUTS),
+            .DATAW      (DATAW),
+            .ARBITER    ("R"),
+            .HOLD_STALL (1)
+        ) input_arb (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (valid_in),
+            .data_in   (data_in),
+            .ready_in  (ready_in),
+            .valid_out (arb_valid),
+            .data_out  (arb_data),
+            .ready_out (arb_ready),
+            `UNUSED_PIN (sel_out)
+        );
 
-    VX_stream_dispatch #(
-        .NUM_INPUTS  (NUM_INPUTS),
-        .NUM_OUTPUTS (NUM_OUTPUTS),
-        .DATAW       (DATAW),
-        .ARBITER     ("R"),
-        .BUFFERED    (BUFFERED)
-    ) dispatch (
-        .clk       (clk),
-        .reset     (reset),
-        .valid_in  (valid_in),
-        .data_in   (data_in),
-        .ready_in  (ready_in),
-        .valid_out (valid_out),
-        .data_out  (data_out),
-        .ready_out (ready_out)
-    );
+        VX_elastic_buffer #(
+            .DATAW (DATAW),
+            .SIZE  (BUFFERED)
+        ) fifo_buf (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (arb_valid),
+            .data_in   (arb_data),
+            .ready_in  (arb_ready),
+            .valid_out (req_valid),
+            .data_out  (req_data),
+            .ready_out (req_ready)
+        );
+
+        // Setup accepts only one job before going busy. Do not count the
+        // slot consumed on this edge in the next availability snapshot.
+        reg [NUM_OUTPUTS-1:0] available_r, held_r;
+        wire [NUM_OUTPUTS-1:0] preferred = available_r & prefer;
+        wire [NUM_OUTPUTS-1:0] picked;
+        VX_priority_encoder #(
+            .N (NUM_OUTPUTS)
+        ) idle_sel (
+            .data_in    ((|preferred) ? preferred : available_r),
+            .onehot_out (picked),
+            `UNUSED_PIN (index_out),
+            `UNUSED_PIN (valid_out)
+        );
+
+        wire [NUM_OUTPUTS-1:0] selected = (|held_r) ? held_r : picked;
+        assign valid_out = {NUM_OUTPUTS{req_valid}} & selected;
+        assign data_out = {NUM_OUTPUTS{req_data}};
+        assign req_ready = |(selected & ready_raw);
+
+        always @(posedge clk) begin
+            if (reset) begin
+                available_r <= '1;
+                held_r <= '0;
+            end else begin
+                available_r <= ready_raw & ~valid_out;
+                held_r <= valid_out & ~ready_raw;
+            end
+        end
+    end else begin : g_first_ready
+        `UNUSED_VAR (prefer)
+        VX_stream_dispatch #(
+            .NUM_INPUTS  (NUM_INPUTS),
+            .NUM_OUTPUTS (NUM_OUTPUTS),
+            .DATAW       (DATAW),
+            .ARBITER     ("R"),
+            .BUFFERED    (BUFFERED)
+        ) dispatch (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (valid_in),
+            .data_in   (data_in),
+            .ready_in  (ready_in),
+            .valid_out (valid_out),
+            .data_out  (data_out),
+            .ready_out (ready_raw)
+        );
+    end
 
 endmodule

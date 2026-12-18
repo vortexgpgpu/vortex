@@ -140,7 +140,7 @@ public:
     // per frontend slice: scheduler-to-fetch and fetch-to-decode latches, and the
     // icache tags of the slice's in-flight fetches
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
-      fetch_latch_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
+      fetch_latch_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, VX_CFG_FETCH_REQ_BUF ? 2 : 1));
       decode_latch_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
       pending_icache_.emplace_back(PER_FETCH_WARPS * VX_CFG_FETCH_INFLIGHT);
     }
@@ -753,13 +753,9 @@ public:
         }
       }
 
-      bool held = VX_CFG_FETCH_REQ_BUF ? fetch_latch->full()
-                                       : (fetch_req_out_.at(f).full() || pending_icache_.at(f).full());
+      bool held = VX_CFG_FETCH_REQ_BUF ? fetch_latch->full() : fetch_skid_busy_.at(f);
       if (held) {
         bool ready = scheduler_->has_ready(warp_mask, warp_mask);
-        if (!VX_CFG_FETCH_REQ_BUF && ready) {
-          ++perf_stats_.fetch_stalls;
-        }
         any_cand |= ready;
         continue;
       }
@@ -772,11 +768,9 @@ public:
 
       if (VX_CFG_FETCH_REQ_BUF) {
         fetch_latch->push(trace, 1);
-      } else {
-        bool sent = this->send_fetch(f, trace, trace->PC);
-        if (!sent) {
-          std::abort();
-        }
+      } else if (pending_icache_.at(f).full() || !this->send_fetch(f, trace, trace->PC)) {
+        fetch_latch->push(trace, 1);
+        ++perf_stats_.fetch_stalls;
       }
       DT(3, simobject_->name() << "-pipeline schedule: " << *trace);
       if (VX_CFG_FETCH_INFLIGHT == 1) {
@@ -811,6 +805,8 @@ public:
   void fetch() {
     perf_stats_.ifetch_latency += pending_ifetches_;
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
+      // The bypass buffer cannot accept another pick on the drain cycle.
+      fetch_skid_busy_.at(f) = !fetch_latch_.at(f)->empty();
       this->fetch_slice(f);
     }
   }
@@ -1914,6 +1910,7 @@ private:
 #endif
 
   std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> fetch_latch_;
+  std::array<bool, VX_CFG_FETCH_WIDTH> fetch_skid_busy_{};
   std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> decode_latch_;
 
   // Fetch ahead, the decode side: per warp, the current stream,
