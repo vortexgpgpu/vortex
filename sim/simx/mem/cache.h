@@ -59,6 +59,7 @@ public:
     bool port_stages = true;       // a request stage at the ports over more than four, and with read merging a response stage over more than two
     uint32_t crsq_size = 0;
     uint32_t mreq_size = 0;
+    uint32_t slice_granule = 0;
   };
 
   struct PerfStats {

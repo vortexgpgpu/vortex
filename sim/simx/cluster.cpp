@@ -116,6 +116,7 @@ public:
         false,                         // line merging
         true,                          // core-request skid
         false, true, VX_CFG_L2_CRSQ_SIZE, VX_CFG_L2_MREQ_SIZE,
+        VX_CFG_L2_SLICE_BIND ? VX_CFG_L2_SLICE_GRANULE : 0,
       });
     }
 

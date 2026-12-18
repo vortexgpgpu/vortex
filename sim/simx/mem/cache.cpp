@@ -15,6 +15,8 @@
 #include "mem_block_pool.h"
 #include "debug.h"
 #include "types.h"
+#include <addr_map.h>
+#include <optional>
 #include "addr_hash.h"
 #if VX_CFG_EXT_A_ENABLED
 #include "amo_unit.h"
@@ -94,6 +96,8 @@ struct params_t {
 
   bool bank_hash;
   bool set_hash;
+  std::optional<L2SliceMap> slice_map;
+  uint32_t local_tag_start;
 
   params_t(const Cache::Config &config) : bank_hash(config.bank_hash), set_hash(config.set_hash) {
     int32_t offset_bits = config.L - config.W;
@@ -134,7 +138,13 @@ struct params_t {
     // Tag select
     this->tag_select_addr_start = (1 + this->set_select_addr_end);
     this->tag_select_addr_end = (config.addr_width - 1);
-    assert(!bank_hash || (config.B != 0 && config.B <= 8));
+    this->local_tag_start = config.L + index_bits;
+    if (config.slice_granule != 0) {
+      VX_ASSERT(!config.bypass && !set_hash && config.mem_ports <= 64 && (1u << config.B) == config.mem_ports,
+               "slice binding needs a cache with one memory port per bank and an unmodified local set index");
+      this->slice_map.emplace(1u << config.B, config.slice_granule, 1u << config.L, sets);
+    }
+    assert(slice_map || !bank_hash || (config.B != 0 && config.B <= 8));
     assert(!set_hash || index_bits <= 16);
   }
 
@@ -159,6 +169,9 @@ struct params_t {
   }
 
   uint32_t addr_bank_id(uint64_t addr) const {
+    if (slice_map) {
+      return slice_map->locate(addr).channel;
+    }
     if (bank_select_addr_end < bank_select_addr_start) {
       return 0;
     }
@@ -182,6 +195,9 @@ struct params_t {
   }
 
   uint32_t addr_set_id(uint64_t addr) const {
+    if (slice_map) {
+      return slice_map->locate(addr).set;
+    }
     if (set_select_addr_end >= set_select_addr_start)
       return (uint32_t)bit_getw(addr, set_select_addr_start, set_select_addr_end) ^ set_xor(addr_tag(addr));
     else
@@ -189,6 +205,9 @@ struct params_t {
   }
 
   uint64_t addr_tag(uint64_t addr) const {
+    if (slice_map) {
+      return slice_map->locate(addr).addr >> local_tag_start;
+    }
     if (tag_select_addr_end >= tag_select_addr_start)
       return bit_getw(addr, tag_select_addr_start, tag_select_addr_end);
     else
@@ -203,6 +222,10 @@ struct params_t {
   }
 
   uint64_t mem_addr(uint32_t bank_id, uint32_t set_id, uint64_t tag) const {
+    if (slice_map) {
+      uint64_t local = (tag << local_tag_start) | (uint64_t(set_id) << bank_select_addr_start);
+      return slice_map->physical(bank_id, local);
+    }
     uint64_t addr(0);
     if (bank_select_addr_end >= bank_select_addr_start)
       addr = bit_setw(addr, bank_select_addr_start, bank_select_addr_end, bank_id);
@@ -3746,6 +3769,7 @@ public:
 
     // The cache reads the core-response crossbar's outputs and the port
     // arbiter's non-cacheable requests on ports of its own.
+    if (params_.slice_map) nc_next_.assign(config_.mem_ports, 0);
     io_req_in_ = SimPortInArray<MemReq>(simobject, config_.num_inputs, 2);
     if (bank_core_xbar_) {
       const bool direct = num_banks == 1 && config_.num_inputs == 1;
@@ -3847,6 +3871,24 @@ public:
         DT(3, simobject_->name() << " core-rsp: " << core_rsp);
         bank_rsp.pop();
       }
+    }
+
+    if (params_.slice_map) {
+      for (uint32_t channel = 0; channel < config_.mem_ports; ++channel) {
+        auto &next = nc_next_.at(channel);
+        for (uint32_t k = 0; k < config_.num_inputs; ++k) {
+          uint32_t id = (next + k) % config_.num_inputs;
+          auto &in = io_req_in_.at(id);
+          if (in.empty() || params_.addr_bank_id(in.peek().addr) != channel)
+            continue;
+          if (processBypassRequest(in.peek(), id)) {
+            in.pop();
+            next = (id + 1) % config_.num_inputs;
+          }
+          break;
+        }
+      }
+      return;
     }
 
     // non-cacheable core requests split off by the port arbiter
@@ -3966,7 +4008,7 @@ public:
         // the token for port i is a read of the port's first line, sent down
         // bank i's lane (bank i maps to port i) behind its write-backs
         MemReq token;
-        token.addr = uint64_t(i) << config_.L;
+        token.addr = params_.slice_map ? params_.slice_map->physical(i, 0) : uint64_t(i) << config_.L;
         token.flags.flush = 1;
         token.flags.fence_op = fwd_op_;
         token.tag = 0;
@@ -4114,7 +4156,7 @@ private:
 
   bool processBypassRequest(const MemReq &core_req, uint32_t req_id) {
     // Push core request to non-cacheable arbiter's input (1)
-    uint32_t mem = req_id % config_.mem_ports;
+    uint32_t mem = params_.slice_map ? params_.addr_bank_id(core_req.addr) : req_id % config_.mem_ports;
     if (nc_bypass_out_.at(mem).full())
       return false; // stall
     MemReq mem_req(core_req);
@@ -4152,6 +4194,7 @@ private:
   SimPortOutArray<MemReq> net_out_;       // [mem port] their next hop
   SimPortOutArray<MemReq> token_out_;     // [bank lane] flush tokens
   SimPortInArray<MemRsp>  bank_rsp_in_;   // [core port] crossbar outputs
+  std::vector<uint32_t> nc_next_;
   SimPortInArray<MemReq>  io_req_in_;     // [core port] non-cacheable requests
   SimPortOutArray<MemRsp> core_rsp_out_;  // [core port] core responses
   SimPortInArray<MemRsp>  mcast_rsp_in_;  // [core port] wires from the response network

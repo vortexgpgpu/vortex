@@ -17,6 +17,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID= "",
     parameter BANK_HASH         = 0,        // hashed bank select (cache_bank_hash)
     parameter SET_HASH          = 0,        // hashed set index (cache_set_hash)
+    parameter bit SLICE_BIND        = 0,
+    parameter SLICE_GRANULE     = 1,
     parameter NUM_REQS          = 1,
     parameter CACHE_SIZE        = 1024,     // cache size in bytes
     parameter LINE_SIZE         = 16,       // line size in bytes
@@ -1175,6 +1177,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .INSTANCE_ID (`SFORMATF(("%s-mshr", INSTANCE_ID))),
         .BANK_HASH   (BANK_HASH),
         .SET_HASH    (SET_HASH),
+        .SLICE_BIND  (SLICE_BIND),
+        .SLICE_GRANULE(SLICE_GRANULE),
         .CACHE_SIZE  (CACHE_SIZE),
         .NUM_WAYS    (NUM_WAYS),
         .LINE_SIZE   (LINE_SIZE),

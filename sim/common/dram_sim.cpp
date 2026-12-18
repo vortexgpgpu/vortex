@@ -504,6 +504,8 @@ DramSim::Config DramSim::platform_config() {
   config.bank_groups  = VX_CFG_PLATFORM_MEMORY_BANK_GROUPS;
   config.sched_window = VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW;
   config.interleave = VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE;
+  config.slice_bind = VX_CFG_L2_SLICE_BIND;
+  config.slice_granule = VX_CFG_L2_SLICE_GRANULE;
   return config;
 }
 
