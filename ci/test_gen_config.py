@@ -61,6 +61,18 @@ def test_two_channels_can_serve_one_wide_word():
                       "-DVX_CFG_DCACHE_CHANNELS=2", xlen=64)
 
 
+@pytest.mark.parametrize("threads", [4, 8, 16, 32])
+def test_fedp2k_needs_space_for_a_double_width_b_block(threads):
+    flags = f"-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_NUM_THREADS={threads}"
+    gc.resolve_config(VX_CONFIG, flags, xlen=64)
+    flags += " -DVX_CFG_TCU_FEDP2K"
+    if threads in (4, 16):
+        with pytest.raises(ValueError, match="VX_CFG_TCU_FEDP2K"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=64)
+    else:
+        gc.resolve_config(VX_CONFIG, flags, xlen=64)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],
