@@ -112,6 +112,8 @@ protected:
 #endif
   uint32_t  stall_cycles_;
   Engine engine_;
+  std::vector<Engine> rows_;
+  uint32_t first_ = 0;
   struct RspReg {
     bool valid = false;
     LsuRsp   rsp;
@@ -635,6 +637,9 @@ public:
       , dma_rd_first_(false) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
     engine_.pending = BitVector<>(config.num_lanes * MAX_CTX);
+    if (VX_CFG_LMEM_WR_ROW) {
+      rows_.resize(config.num_blocks);
+    }
   }
 
   virtual ~Impl() {}
@@ -650,6 +655,11 @@ public:
     engine_.pending.reset();
     engine_.rsp_queue.clear();
     engine_.rsp_empty = 0;
+    first_ = 0;
+    for (auto &e : rows_) {
+      e = Engine();
+      e.pending = BitVector<>(config_.num_lanes);
+    }
     for (auto& r : rsp_regs_) {
       r.valid = false;
     }
@@ -665,9 +675,11 @@ public:
     }
   }
 
-  // The engine takes block b's waiting request next cycle; with
-  // multi-request, also the second block's, when the two go as a pair.
+  // The engine takes block b's waiting request next cycle.
   bool req_ready(uint32_t b) const {
+    if (VX_CFG_LMEM_WR_ROW) {
+      return rows_.at(b).s0.size() < S0_SIZE;
+    }
     bool chosen = (config_.num_blocks == 1)
                || (sel_valid_ && (sel_block_ == b || (pair_ && sel2_block_ == b)));
     return chosen && (engine_.s0.size() < S0_SIZE);
@@ -683,7 +695,84 @@ public:
     }
   }
 
+  void tick_rows() {
+    uint64_t now = SimPlatform::instance().cycles();
+    bool can_issue = !stall_cycles_ && !this->dma_pending();
+    bool dma_blocked = !stall_cycles_ && !can_issue;
+    if (stall_cycles_) {
+      --stall_cycles_;
+      dma_slot_ = false;
+    } else {
+      if (dma_slot_) {
+        this->dma_fire();
+      }
+      dma_slot_ = !can_issue;
+    }
+
+    const uint32_t count = config_.num_blocks;
+    const uint32_t start = first_;
+    BitVector<> used(1u << config_.B);
+    for (uint32_t j = 0; j < count; ++j) {
+      uint32_t b = (start + j) % count;
+      auto &e = rows_.at(b);
+      auto &r = rsp_regs_.at(b);
+      uint32_t credits_used = e.rsp_queue.size() + r.valid;
+      if (r.valid && simobject_->RspOut.at(b).try_send(r.rsp, 0)) {
+        r.valid = false;
+      }
+      if (!r.valid && !e.rsp_queue.empty() && e.rsp_queue.front().ready <= now) {
+        r.valid = true;
+        r.rsp = std::move(e.rsp_queue.front().rsp);
+        e.rsp_queue.pop_front();
+      }
+
+      bool s0_ready = e.s0.size() < S0_SIZE;
+      if (e.s1_valid && !e.ready) {
+        e.ready = true;
+      } else if (e.s1_valid && dma_blocked && this->pass_has_credit(e, credits_used)) {
+        ++perf_stats_.pass_dma_stalls;
+        dma_blocked = false;
+      } else if (e.s1_valid && can_issue) {
+        const auto &req = e.s1.ctx[0].req;
+        bool exclusive = req.is_amo() || is_plain_read(req);
+        bool credit = (req.is_write() && !req.is_amo()) || credits_used < RSP_QUEUE_SIZE;
+        if (credit && (!exclusive || used.none())) {
+          auto served = this->select_pass(e.s1, e.pending);
+          BitVector<> banks(1u << config_.B);
+          for (uint32_t lane = 0; lane < config_.num_lanes; ++lane) {
+            if (served.test(lane)) {
+              banks.set(this->bank_of(req.addrs.at(lane)));
+            }
+          }
+          if ((banks & used).none()) {
+            if (used.none()) {
+              first_ = (b + 1) % count;
+            }
+            used |= banks;
+            this->issue_pass(e, credits_used);
+            can_issue = !exclusive;
+          }
+        }
+      }
+      if (!e.s1_valid && !e.s0.empty()) {
+        e.s1 = std::move(e.s0.front());
+        e.s0.pop_front();
+        e.s1_valid = true;
+        e.pending = e.s1.ctx[0].req.mask;
+        e.ready = true;
+      }
+      if (s0_ready && !simobject_->ReqIn.at(b).empty()) {
+        this->take(e, b);
+      }
+    }
+    this->send_ready();
+  }
+
   void tick() {
+    if (VX_CFG_LMEM_WR_ROW) {
+      this->tick_rows();
+      return;
+    }
     auto &e = engine_;
     uint64_t now = SimPlatform::instance().cycles();
 
@@ -781,6 +870,9 @@ public:
     bool idle = (stall_cycles_ == 0) && !dma_slot_ && !sel_valid_ && !pair_ && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
     for (auto& r : rsp_regs_) {
       idle = idle && !r.valid;
+    }
+    for (const auto &e : rows_) {
+      idle = idle && e.s0.empty() && !e.s1_valid && e.rsp_queue.empty();
     }
     return !idle || this->dma_pending();
   }

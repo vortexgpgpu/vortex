@@ -329,7 +329,7 @@ void LsuUnit::on_reset() {
   drained_sent_ = LSU_BLOCKS_MASK;
   // local memory resets with its arbiter idle: only a single block's
   // request goes straight to the engine
-  lmem_ready_.fill(VX_CFG_NUM_LSU_BLOCKS == 1);
+  lmem_ready_.fill(VX_CFG_NUM_LSU_BLOCKS == 1 || VX_CFG_LMEM_WR_ROW);
   lmem_sent_cycle_.fill(-1ull);
 }
 

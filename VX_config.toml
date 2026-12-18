@@ -158,6 +158,10 @@ error = "Fetch ahead requires fixed-width instructions and single-instruction gr
 rule = "expr: not ($VX_CFG_TCU_SWIZZLE_ENABLE and $VX_CFG_TCU_TMEM_ENABLE)"
 error = "TCU_SWIZZLE_ENABLE requires warp-issued WGMMA and cannot be combined with TCU_TMEM_ENABLE"
 
+[[check]]
+rule = "expr: not ($VX_CFG_LMEM_MULTI_REQ_ENABLE and $VX_CFG_LMEM_WR_ROW)"
+error = "LMEM_MULTI_REQ_ENABLE and LMEM_WR_ROW select different LSU request engines"
+
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
 VX_CFG_NUM_WARPS = 4
@@ -730,6 +734,8 @@ VX_CFG_LMEM_STORE_MERGE_ENABLE = false
 VX_CFG_LMEM_MULTI_REQ_ENABLE = false
 # Merge disjoint byte masks even within a four-byte store unit.
 VX_CFG_LMEM_WR_MERGE = 0
+# Give LSU blocks independent engines for concurrent disjoint stores.
+VX_CFG_LMEM_WR_ROW = 0
 # Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power.
 VX_CFG_LMEM_LOG_SIZE = "expr: clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))"
 # Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a

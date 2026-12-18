@@ -104,6 +104,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
 
     // the banks are free for a pass this cycle
     input wire                                       pass_en,
+    output wire [NUM_BANKS-1:0]                      want_banks,
+    output wire                                      want_amo,
+    output wire                                      want_read,
     // an atomic pass went out
     output wire                                      pass_amo,
 
@@ -380,7 +383,15 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         assign credit_ok = ~has_rsp[0] || (credits != '0);
     end
 
-    wire pass_fire  = s1_valid && s1_ready && pass_en && credit_ok;
+    wire pass_ready = s1_valid && s1_ready && credit_ok;
+    wire pass_fire  = pass_ready && pass_en;
+    // A mixed pair needs both ports, so it cannot overlap a DMA read.
+    assign want_amo = pass_ready && s1_amo;
+    if (MULTI) begin : g_pair_read
+        assign want_read = pass_ready && (s1_read[0] || (s1_pair && s1_read[1]));
+    end else begin : g_only_read
+        assign want_read = pass_ready && s1_read[0];
+    end
     wire s1_release = pass_fire && s1_last;
     assign s1_free  = ~s1_valid || s1_release;
     wire   s1_load  = s0_valid && s1_free;
@@ -517,6 +528,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             assign sel[i] = s1_winners[i] && (s1_bank[i] == BANK_SEL_WIDTH'(b));
         end
 
+        assign want_banks[b] = pass_ready && (| sel);
         wire [BANK_ADDR_WIDTH-1:0] sel_addr;
         wire [PAYLOAD_WIDTH-1:0]   sel_payload;
 
