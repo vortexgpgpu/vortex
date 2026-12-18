@@ -872,6 +872,7 @@ protected:
     pending_read_reqs_ = 0;
     pending_write_reqs_ = 0;
     pending_fill_reqs_ = 0;
+    prefer_lazy_ = false;
     rand_ctr_ = 0;
     adm_seq_ctr_ = 0;
   #ifdef DBG_MEM_BANK0_WDELAY
@@ -1069,7 +1070,8 @@ private:
 #else
     const bool wbq_full = false;
 #endif
-    if (!this->mem_rsp_in.empty() && !fwd_active_ && !wbq_full) {
+    const bool lazy_turn = VX_CFG_CACHE_LAZY_FAIR && prefer_lazy_ && !lazy_q_.empty();
+    if (!this->mem_rsp_in.empty() && !lazy_turn && !fwd_active_ && !wbq_full) {
       auto &mem_rsp = this->mem_rsp_in.peek();
 #if VX_CFG_EXT_A_ENABLED
       // Non-LLC AMO passthrough response: it takes the fill slot and
@@ -1093,6 +1095,7 @@ private:
         amo_rsp_q_.push_back(pid);
         DT(3, this->name() << " amo-passthru-fill: pid=" << pid);
         this->mem_rsp_in.pop();
+        prefer_lazy_ = true;
         --pending_fill_reqs_;
         return;
       }
@@ -1137,6 +1140,7 @@ private:
         }
         DT(3, this->name() << " fill-rsp: " << mem_rsp);
         this->mem_rsp_in.pop();
+        prefer_lazy_ = true;
         --pending_fill_reqs_;
         return;
       }
@@ -1176,6 +1180,7 @@ private:
         }
         DT(3, this->name() << " lazy-fill: " << bank_req);
         lazy_q_.pop();
+        prefer_lazy_ = false;
         return;
       }
     }
@@ -2406,6 +2411,7 @@ private:
 
   SimPortIn<bank_req_t> pipe_req_;
   SimPortIn<uint32_t>   lazy_q_;   // roots awaiting a data-less fill: write misses and written refetches
+  bool prefer_lazy_;
 
   Cache::PerfStats perf_stats_;
 

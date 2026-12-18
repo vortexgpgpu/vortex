@@ -635,6 +635,8 @@ VX_CFG_L2_WRITEBACK = "expr: int($l2_is_llc and $single_cluster)"
 VX_CFG_L2_DIRTYBYTES = "expr: $VX_CFG_L2_LAZY_FETCH"
 # L2 cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC.
 VX_CFG_L2_LAZY_FETCH = "expr: int($VX_CFG_L2_WRITEBACK and $l2_is_llc)"
+# Alternate normal and data-less fills when both queues are ready.
+VX_CFG_CACHE_LAZY_FAIR = 0
 # L2 cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU.
 VX_CFG_L2_REPL_POLICY = "expr: $__cache_repl_fifo"
 # L2 cache: MSHR entries per bank, the missed requests a bank can keep outstanding; derived from the memory bytes in flight, 16 to 256.
