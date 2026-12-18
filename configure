@@ -214,6 +214,11 @@ SUBDIRS=("." "!ci" "!perf" "hw*" "sw*" "sim*" "tests*")
 # Get the directory of the script
 SOURCE_DIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 
+# Unresolved headers defer checks until make. Reject an invalid initial
+# profile or CONFIGS before writing the build tree as well.
+python3 "$SOURCE_DIR/ci/gen_config.py" --config="$SOURCE_DIR/VX_config.toml" \
+    --profile="$PROFILE" --xlen="$XLEN" --cflags="${CONFIGS:-} -DVX_CFG_XLEN=$XLEN" >/dev/null || exit 1
+
 THIRD_PARTY_DIR=$SOURCE_DIR/third_party
 
 # load version pins (VORTEX_VERSION, TOOLCHAIN_REV, GEM5_REV, FIRESIM_REV)
