@@ -245,6 +245,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A hart's own store or atomic into its reserved LLC line breaks its LR/SC reservation in SimX, as in the RTL.** SimX's LLC
+  spared the writer's own reservation, so its `SC` succeeded after it wrote the line itself. Case: `amo` test `lrsc_own_line`.
 - **`sgemm_tcu_wg_sp_dxa` packs its sparse metadata under `VX_CFG_TCU_FEDP2K` (the `h100` profile).** The host packed none,
   so every output was 0. `wgmma_config_t::sparse_k_steps` (`sw/common/tensor_cfg.h`) now gives the sparse K steps to both
   sparse WGMMA tests. Case: `sgemm_tcu_wg_sp_dxa-fedp2k` (`dxa`).

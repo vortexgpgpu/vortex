@@ -39,17 +39,6 @@ bool AmoUnit::check(uint32_t hart_id, uint64_t line_addr) const {
   return it != reservations_.end() && it->second == line_addr;
 }
 
-void AmoUnit::invalidate(uint64_t line_addr, uint32_t except_hart_id) {
-  // Break every other hart's reservation on this line.
-  for (auto it = reservations_.begin(); it != reservations_.end(); ) {
-    if (it->second == line_addr && it->first != except_hart_id) {
-      it = reservations_.erase(it);
-    } else {
-      ++it;
-    }
-  }
-}
-
 void AmoUnit::invalidate_all(uint64_t line_addr) {
   for (auto it = reservations_.begin(); it != reservations_.end();) {
     if (it->second == line_addr) {

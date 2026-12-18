@@ -90,7 +90,8 @@ int main(int argc, char *argv[]) {
   // per hart (shared + hart_id*64) to test issuer self-consistency
   // WITHOUT false sharing. Size to the larger of the two needs.
   // plus room for one word per thread a dcache bank stride apart (store_amo)
-  // and the scattered and bursting atomics' lines
+  // and the scattered and bursting atomics' lines, which also hold
+  // lrsc_own_line's 2 KB past the per-hart lines
   const size_t shared_bytes  = (size_t)num_harts * 64
                              + std::max((size_t)num_threads * 2048, (size_t)AMO_SCATTER_LINES * 64);
   const size_t per_hart_bytes = num_harts * sizeof(uint32_t);

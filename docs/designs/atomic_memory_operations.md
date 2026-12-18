@@ -340,7 +340,7 @@ RISC-V allows `SC` to fail for any reason, so capacity eviction, an index
 conflict between two lines, and a refused `LR` are all conforming. What the
 specification forbids is a spurious **success**, and every path that can
 write the line — an atomic's store, a plain store arriving write-through
-from above, the LLC's own write hit — drives `res_invalidate`. The one
+from above, the LLC's own write hit or miss — drives `res_invalidate`. The one
 exception is a DMA row write into local memory (§7). Forward
 progress is the system property the hold credit exists to preserve: one hart
 wins each round.
@@ -527,7 +527,9 @@ Two of these differences matter when mirroring logic between the models:
   loop runs a different number of iterations in each model. **An application
   that uses `LR`/`SC` cannot host a `model_parity` case**, which requires an
   exact retired-instruction match. The read-modify-write atomics and
-  compare-and-swap have no retry loop and are unaffected.
+  compare-and-swap have no retry loop and are unaffected. Invalidation
+  agrees: a committed write breaks every reservation on its line (on its
+  bank word in local memory), the writer's own included.
 
 ---
 
@@ -580,9 +582,11 @@ is the LLC.
 | 11 | `atomic_critical` | a spinlock around a plain load/store critical section, one thread per warp |
 | 12 | `self_consistency` | a hart reads back its own atomic through a plain load |
 | 13, 14 | `amoadd_lmem`, `lrsc_lmem` | cases 0 and 7 on local memory |
-| 15, 16 | `cas_ladder`, `cas_lmem` | every hart races compare-and-swap for each slot; compiled only with Zacas |
-| 17, 18 | `cas_counter`, `cas_counter_lmem` | compare-and-swap increment from a nonzero base |
+| 15 | `amo_ops_lmem` | every other atomic operation on local memory |
+| 16, 17 | `cas_ladder`, `cas_lmem` | every hart races compare-and-swap for each slot; compiled only with Zacas |
+| 18, 19 | `cas_counter`, `cas_counter_lmem` | compare-and-swap increment from a nonzero base |
 | `lrsc_word_lmem` | between a local-memory `LR` and its `SC`, another hart stores a byte, a half-word or a word, or adds atomically; or the reserving hart stores | the `SC` fails exactly when the write fell in the reserved bank word, and the word agrees with each outcome |
+| `lrsc_own_line` | between a global-memory `LR` and its `SC`, the reserving hart stores a byte or a word, or adds atomically, inside or outside the reserved line | the `SC` fails exactly when the write fell in the reserved LLC line, and the word agrees with each outcome |
 | `amo64_*` | `arith`, `bits` (global and local), `cas_counter`, `cas_counter_lmem`, `cas_ladder` | every 64-bit atomic, contended; operands that make each half matter, and every returned old value checked; on a 64-bit hart, or a 32-bit one with AMO64 |
 | `amo64_illegal` | a 32-bit hart's refused `.D` encodings | `LR.D`, an odd `rd` or `rs2` pair (AMO64) or any `.D` atomic (without), trap with `mcause` 2 and leave memory alone |
 | `amo64_war`, `amo64_war_lmem` | a load into `rd+1` that misses, then `amoadd.d` | the atomic waits for the older write of `rd+1`; every old value decodable and the counter exact |
@@ -594,8 +598,9 @@ is the LLC.
 
 The `amo` suite in [`ci/testcases/isa/amo.yaml`](../../ci/testcases/isa/amo.yaml)
 runs them on both simulators at both `XLEN`s, with and without Zacas, on a
-write-back LLC, at 8 threads, and across the 4-core L2 and L2+L3 hierarchies,
-alongside the `rv32ua` / `rv64ua` ISA conformance tests.
+write-back LLC and (the `LR`/`SC` cases, on SimX) a write-through one, at 8
+threads, and across the 4-core L2 and L2+L3 hierarchies, alongside the
+`rv32ua` / `rv64ua` ISA conformance tests.
 
 Unsigned min/max cases need operands above `0x7fffffff`. With small positive
 values the signed and unsigned compares agree, and a test cannot tell the two
@@ -612,9 +617,6 @@ variants apart.
 - **Reservation-policy convergence** between SimX and RTL (§8). Converging
   means adopting the bounded station set in SimX; until then `LR`/`SC`
   applications are excluded from `model_parity`.
-- **The writer's own reservation at the LLC.** A store or atomic that commits
-  at the LLC breaks every reservation on the line in the RTL, its writer's
-  included; SimX's LLC spares the writer's own. Local memory agrees.
 - **DMA writes and local-memory reservations.** A DXA row write into a
   reserved local-memory word leaves the reservation valid in both models,
   against the RISC-V rule for writes from devices other than harts (§7).

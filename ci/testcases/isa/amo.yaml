@@ -215,6 +215,14 @@ tests:
     app: amo
     drivers: [simx]
     configs+: "-DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_NUM_WAYS=4"
+  # A write-through LLC (as an L2 LLC is across clusters): stores commit and
+  # break reservations on the write-through path.
+  - id: wt
+    app: amo
+    drivers: [simx]
+    xlen: [32]
+    configs+: "-DVX_CFG_DCACHE_WRITEBACK=0"
+    args: "-t lrsc_counter -t lrsc_hart_isolation -t lrsc_own_line -t atomic_critical"
   # A warp issued over two LSU packets (2 lanes, 4 threads), the LLC on the L2:
   # each thread keeps its own LR/SC reservation (lrsc_hart_isolation*).
   - id: narrow-lsu

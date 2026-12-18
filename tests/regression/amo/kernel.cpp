@@ -1306,6 +1306,49 @@ void kernel_lrsc_word_lmem(kernel_arg_t *__UNIFORM__ arg) {
   }
 }
 
+// 23) The reserving hart's own write into its reserved line breaks the
+//   reservation (19 without Zacas). Thread 0 of block 0 alone reserves a word
+//   of global memory past the lines other cases reserve; per case it stores,
+//   or adds atomically, inside or outside the word's last-level cache line,
+//   then issues its store-conditional. It records which store-conditionals
+//   failed, and in which cases the word disagrees with the reported outcome.
+static uint32_t lrsc_own_line(volatile uint8_t *base) {
+  auto word = (volatile int32_t *)base;
+  uint32_t fails = 0;
+  uint32_t wrong = 0;
+  for (uint32_t c = 0; c < LRSC_LINE_CASES; ++c) {
+    const auto &k = lrsc_line_cases[c];
+    const int32_t mark = (int32_t)(LRSC_LINE_MARK + c);
+    int32_t old;
+    asm volatile("lr.w %0, (%1)" : "=r"(old) : "r"(word) : "memory");
+    (void)old;
+    auto wr = base + k.wr_off;
+    if (k.amo) {
+      uint32_t prev;
+      asm volatile("amoadd.w %0, %2, (%1)" : "=r"(prev) : "r"(wr), "r"(LRSC_WORD_ADD) : "memory");
+      (void)prev;
+    } else if (k.wr_size == 1) {
+      *wr = (uint8_t)LRSC_WORD_DATA;
+    } else {
+      *(volatile uint32_t *)wr = LRSC_WORD_DATA;
+    }
+    vx_fence(); // the write has reached the last-level cache
+    int32_t sc_fail;
+    asm volatile("sc.w %0, %2, (%1)" : "=r"(sc_fail) : "r"(word), "r"(mark) : "memory");
+    fails |= (sc_fail != 0) << c;
+    wrong |= ((*word == mark) == (sc_fail != 0)) << c;
+  }
+  return fails | (wrong << 16);
+}
+
+void kernel_lrsc_own_line(kernel_arg_t *__UNIFORM__ arg) {
+  if (blockIdx.x == 0 && threadIdx.x == 0) {
+    const uint64_t past_lines = arg->shared_addr + (uint64_t)arg->num_harts * 64;
+    const uint64_t base = (past_lines + LRSC_LINE_FAR - 1) & ~(uint64_t)(LRSC_LINE_FAR - 1);
+    ((uint32_t *)arg->per_hart_addr)[0] = lrsc_own_line((volatile uint8_t *)(uintptr_t)base);
+  }
+}
+
 #if VX_CFG_XLEN == 32 && VX_CFG_EXT_AMO64_ENABLED
 // Misaligned register-pair atomics (word aligned, not doubleword aligned) trap
 // as a word atomic does, and their high-half uop retires exactly where the
@@ -1415,6 +1458,7 @@ static const PFN_Kernel sc_tests[] = {
     kernel_lrsc_hart_isolation,      // 20 (16 without Zacas)  SC without a reservation fails
     kernel_lrsc_hart_isolation_lmem, // 21 (17 without Zacas)  the same on local memory
     kernel_lrsc_word_lmem,           // 22 (18 without Zacas)  a store into a reserved bank word
+    kernel_lrsc_own_line,            // 23 (19 without Zacas)  the reserver's own write into its line
 #if AMO64_TESTS
   kernel_amo64_arith,        // 64-bit add/min/max (global)
   kernel_amo64_arith_lmem,   // the same on local memory
