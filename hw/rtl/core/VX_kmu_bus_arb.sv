@@ -250,7 +250,7 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
 
         wire [NUM_OUTPUTS-1:0] elig        = out_ready & out_enabled & bind_ok;
         wire [NUM_OUTPUTS-1:0] elig_credit = elig & has_credit;
-        wire use_credit = weighted_r && (elig_credit != '0);
+        wire use_credit = (DEST_DIV > 1) && weighted_r && (elig_credit != '0);
 
         wire [NUM_OUTPUTS-1:0] rr_open = use_credit ? elig_credit : elig;
 
@@ -271,13 +271,12 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         end
         wire [SEL_O-1:0] rr_upper_idx, rr_any_idx;
         wire rr_upper_valid, rr_any_valid;
-        wire [NUM_OUTPUTS-1:0] rr_upper_oh, rr_any_oh;
 
         VX_priority_encoder #(
             .N (NUM_OUTPUTS)
         ) rr_upper_pe (
             .data_in    (rr_upper),
-            .onehot_out (rr_upper_oh),
+            `UNUSED_PIN (onehot_out),
             .index_out  (rr_upper_idx),
             .valid_out  (rr_upper_valid)
         );
@@ -286,7 +285,7 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
             .N (NUM_OUTPUTS)
         ) rr_any_pe (
             .data_in    (rr_open),
-            .onehot_out (rr_any_oh),
+            `UNUSED_PIN (onehot_out),
             .index_out  (rr_any_idx),
             .valid_out  (rr_any_valid)
         );
@@ -300,26 +299,29 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         // A binding header enters only a skid that can bind it: with no output
         // open, sel falls back to rr_ptr and nothing moves.
         for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_sel
-            // Drive the skids directly from the grants, without encoding
-            // and decoding the selected output on the same path.
-            wire bind_grant = rr_upper_valid ? rr_upper_oh[o]
-                            : rr_any_valid ? rr_any_oh[o]
-                            : ((rr_ptr == SEL_O'(o)) && bind_ok[o] && out_enabled[o]);
-            wire routed = (sel == SEL_O'(o));
-            assign out_valid[o] = m_valid && (do_bind ? bind_grant : routed);
+            assign out_valid[o] = m_valid && (sel == SEL_O'(o)) && (~do_bind || (bind_ok[o] && out_enabled[o]));
             assign out_data[o]  = m_data;
             `RUNTIME_ASSERT(~(out_valid[o] && out_ready[o]) || m_ready,
                 ("%t: launch beat pushed to output %0d without leaving the input", $time, o))
         end
-        // At least one eligible output always wins, even on credit reload.
-        assign m_ready = do_bind ? (| elig) : out_ready[sel];
+        assign m_ready = do_bind ? rr_open[sel] : out_ready[sel];
 
         wire m_fire = m_valid && m_ready;
-        wire [SEL_O-1:0] rr_next = (sel == SEL_O'(NUM_OUTPUTS - 1)) ? '0 : (sel + SEL_O'(1));
+        // Encode the successor directly from the accepted output so a mask
+        // change need not share a path with a variable-width increment.
+        reg [SEL_O-1:0] rr_next;
+        always @(*) begin
+            rr_next = '0;
+            for (integer o = 0; o < NUM_OUTPUTS - 1; ++o) begin
+                if (out_valid[o] && out_ready[o]) begin
+                    rr_next |= SEL_O'(o + 1);
+                end
+            end
+        end
 
         // A message takes one credit at its header; the granted output is
         // enabled, so a reload leaves it at least one to take.
-        wire credit_fire = m_fire && ~lock_v && ~is_frag && weighted_r;
+        wire credit_fire = (DEST_DIV > 1) && m_fire && ~lock_v && ~is_frag && weighted_r;
 
         always @(posedge clk) begin
             if (reset) begin
