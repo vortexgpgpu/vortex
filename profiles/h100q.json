@@ -1,0 +1,30 @@
+{
+  "name": "h100q",
+  "extends": "h100",
+  "description": "33 H100 SMs with a quarter of the L2 capacity and nominal HBM3 bandwidth.",
+  "core": {
+    "VX_CFG_DCACHE_MSHR_SIZE": 64,
+    "VX_CFG_LSU_PENDING_LIMIT": 64,
+    "VX_CFG_DTLB_SIZE": 64
+  },
+  "chip": {
+    "VX_CFG_NUM_CORES": 33,
+    "VX_CFG_L2_SIZE": 13107200,
+    "VX_CFG_L2_NUM_BANKS": 16,
+    "VX_CFG_L2_TLB_MEGA_SIZE": 64
+  },
+  "platform": {
+    "VX_CFG_PLATFORM_MEMORY_NUM_BANKS": 8,
+    "VX_CFG_PLATFORM_MEMORY_PEAK_BW": 837500
+  },
+  "reference": {
+    "fp32_lanes": 4224,
+    "dram_bandwidth_gbs": 837.5
+  },
+  "sources": {
+    "NUM_CORES, L2_SIZE, L2_NUM_BANKS, PLATFORM_MEMORY_NUM_BANKS, PLATFORM_MEMORY_PEAK_BW": "Scaled core count, cache capacity and bandwidth from the parent profile.",
+    "DCACHE_MSHR_SIZE, LSU_PENDING_LIMIT": "Model settings for dcache mshr size, lsu pending limit.",
+    "DTLB_SIZE, L2_TLB_MEGA_SIZE": "Model settings for dtlb size, l2 tlb mega size.",
+    "reference": "Nominal bandwidth and FP32 lane count follow the configured channel and core counts."
+  }
+}

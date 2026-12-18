@@ -1,0 +1,34 @@
+{
+  "name": "h200q",
+  "extends": "h100q",
+  "description": "33 H100 SMs with a quarter of the nominal H200 memory bandwidth.",
+  "core": {
+    "VX_CFG_DCACHE_MSHR_SIZE": 128,
+    "VX_CFG_LSU_PENDING_LIMIT": 128,
+    "VX_CFG_DTLB_SIZE": 256,
+    "VX_CFG_FPU_QUEUE_SIZE": 16,
+    "VX_CFG_DISPATCH_QUEUE_SIZE": 8,
+    "VX_CFG_NUM_GPR_BANKS": 8
+  },
+  "chip": {
+    "VX_CFG_L2_NUM_BANKS": 64,
+    "VX_CFG_L2_TLB_MEGA_SIZE": 256
+  },
+  "platform": {
+    "VX_CFG_PLATFORM_MEMORY_NUM_BANKS": 64,
+    "VX_CFG_PLATFORM_MEMORY_PEAK_BW": 1200000,
+    "VX_CFG_PLATFORM_MEMORY_DATA_RATE": 9375
+  },
+  "reference": {
+    "dram_bandwidth_gbs": 1200
+  },
+  "sources": {
+    "PLATFORM_MEMORY_PEAK_BW, PLATFORM_MEMORY_DATA_RATE": "Model settings for platform memory peak bw, platform memory data rate.",
+    "PLATFORM_MEMORY_NUM_BANKS, L2_NUM_BANKS": "Model settings for platform memory num banks, l2 num banks.",
+    "DCACHE_MSHR_SIZE, LSU_PENDING_LIMIT": "Model settings for dcache mshr size, lsu pending limit.",
+    "FPU_QUEUE_SIZE, DISPATCH_QUEUE_SIZE, NUM_GPR_BANKS": "Model settings for fpu queue size, dispatch queue size, num gpr banks.",
+    "DTLB_SIZE, L2_TLB_MEGA_SIZE": "Model settings for dtlb size, l2 tlb mega size.",
+    "SM, NUM_CORES, L2, latencies": "Inherited core geometry and link latencies.",
+    "reference": "Nominal bandwidth and FP32 lane count follow the configured channel and core counts."
+  }
+}
