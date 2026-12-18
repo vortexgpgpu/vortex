@@ -319,7 +319,10 @@ builds:
 #
 # The per-unit DUTs above miss what only the assembled GPU has: the
 # cluster/socket/L2 crossbars at full width, the kernel launch path into every
-# core, and the cross-unit boundaries with every extension on at once. Vivado
+# core, and the cross-unit boundaries with every extension on at once. The top
+# is VX_afu_wrap (dut top), not Vortex: the command processor (VX_cp_core) and
+# the display engine sit beside Vortex in the AFU, and a GPU build without them
+# misses the launch and scan-out paths. Vivado
 # needs 48 h and more on these; Beacon ~30 min. Four cores, not the products'
 # 84-132: core count widens only the arbiters and crossbars -- the deepest path
 # was the same 43 levels at 1, 2, 4 and 8 cores -- while memory grows with it
@@ -338,9 +341,9 @@ builds:
 - id: gpu_full64
   group: gpu
   opt_in: true
-  dut: vortex
+  dut: top
   clock_mhz: 300
-  interfaces: VX_core VX_socket VX_cluster
+  interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
   xlen: 64
   profile: fullgpu64
   configs: >-
@@ -351,9 +354,9 @@ builds:
 - id: gpu_full32
   group: gpu
   opt_in: true
-  dut: vortex
+  dut: top
   clock_mhz: 300
-  interfaces: VX_core VX_socket VX_cluster
+  interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
   xlen: 32
   profile: fullgpu32
   configs: >-
@@ -373,9 +376,9 @@ builds:
 - id: gpu_rtx5080
   group: gpu
   opt_in: true
-  dut: vortex
+  dut: top
   clock_mhz: 300
-  interfaces: VX_core VX_socket VX_cluster
+  interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
   xlen: 64
   profile: rtx5080
   configs: >-
