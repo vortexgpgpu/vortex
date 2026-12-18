@@ -128,6 +128,7 @@ protected:
   std::vector<bool> ready_sent_; // per block, the level last sent on ReqReadyOut
   bool dma_slot_;     // a DMA request was seen the cycle before
   bool dma_rd_first_; // the shared port's round-robin choice
+  std::vector<uint64_t> stores_;
   mutable PerfStats perf_stats_;
 
   uint64_t to_local_addr(uint64_t addr) const {
@@ -404,9 +405,61 @@ protected:
     }
   }
 
-  // Serve the DMA clients, the cycle after a DMA request was seen. Each client only
-  // writes (DXA) or only reads (TCU). The banks are single-ported, so row
-  // writes and row reads alternate.
+  uint64_t row_of(uint64_t addr) const {
+    return this->bank_word(addr) >> config_.B;
+  }
+
+  bool tcu_conflict() const {
+    for (auto &in : simobject_->DmaInputs) {
+      if (in.empty() || in.peek().is_write()) {
+        continue;
+      }
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+      if (in.peek().byteen != 0) {
+        // A gather tests a different row at each bank.
+        for (uint32_t off = 0; off < DMA_PORT_BYTES; off += config_.word_size) {
+          uint64_t row = 0;
+          std::memcpy(&row, in.peek().data->data() + off, config_.word_size);
+          if (this->tcu_row_conflict(row)) {
+            return true;
+          }
+        }
+        continue;
+      }
+#endif
+      if (this->tcu_row_conflict(this->row_of(in.peek().addr))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool tcu_row_conflict(uint64_t row) const {
+    for (auto store : stores_) {
+      if (store == row) {
+        return true;
+      }
+    }
+    for (auto &wr : simobject_->DmaInputs) {
+      if (!wr.empty() && wr.peek().is_write() && this->row_of(wr.peek().addr) == row) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool tcu_store_slot() const {
+    if (!VX_CFG_LMEM_TCU_RDPORT || !this->dma_pending() || this->tcu_conflict()) {
+      return false;
+    }
+    for (auto &in : simobject_->DmaInputs) {
+      if (!in.empty() && in.peek().is_write()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void dma_fire() {
     uint32_t n = config_.dma_clients;
     uint32_t can = 0;      // bit c: client c is served this cycle
@@ -417,8 +470,19 @@ protected:
         can |= (1u << c);
       }
       is_write |= (uint32_t(w) << c);
+      if (w && !stores_.empty()) {
+        can &= ~(1u << c);
+      }
     }
-    if (can != 0) {
+    if (VX_CFG_LMEM_TCU_RDPORT) {
+      bool wait = (can & ~is_write) && this->tcu_conflict() && !dma_rd_first_;
+      if (wait) {
+        can &= is_write;
+      } else if (dma_rd_first_ && (can & ~is_write)) {
+        can &= ~is_write;
+      }
+      dma_rd_first_ = wait;
+    } else if (can != 0) {
       // the side served last yields to the other
       if ((can & (can - 1)) != 0) {
         uint32_t lost = can & (dma_rd_first_ ? is_write : ~is_write);
@@ -483,6 +547,9 @@ protected:
       for (uint32_t i = 0; i < L; ++i) {
         if (!served.test(c * L + i)) {
           continue;
+        }
+        if (VX_CFG_LMEM_TCU_RDPORT && req.is_write() && !req.is_amo()) {
+          stores_.push_back(this->row_of(req.addrs.at(i)));
         }
         auto data = this->access(req, i);
 #if VX_CFG_EXT_A_ENABLED
@@ -656,6 +723,7 @@ public:
     engine_.rsp_queue.clear();
     engine_.rsp_empty = 0;
     first_ = 0;
+    stores_.clear();
     for (auto &e : rows_) {
       e = Engine();
       e.pending = BitVector<>(config_.num_lanes);
@@ -697,6 +765,7 @@ public:
 
   void tick_rows() {
     uint64_t now = SimPlatform::instance().cycles();
+    bool store_slot = !stall_cycles_ && this->tcu_store_slot();
     bool can_issue = !stall_cycles_ && !this->dma_pending();
     bool dma_blocked = !stall_cycles_ && !can_issue;
     if (stall_cycles_) {
@@ -709,6 +778,7 @@ public:
       dma_slot_ = !can_issue;
     }
 
+    stores_.clear();
     const uint32_t count = config_.num_blocks;
     const uint32_t start = first_;
     BitVector<> used(1u << config_.B);
@@ -729,10 +799,7 @@ public:
       bool s0_ready = e.s0.size() < S0_SIZE;
       if (e.s1_valid && !e.ready) {
         e.ready = true;
-      } else if (e.s1_valid && dma_blocked && this->pass_has_credit(e, credits_used)) {
-        ++perf_stats_.pass_dma_stalls;
-        dma_blocked = false;
-      } else if (e.s1_valid && can_issue) {
+      } else if (e.s1_valid && (can_issue || (store_slot && e.s1.ctx[0].req.is_write() && !e.s1.ctx[0].req.is_amo()))) {
         const auto &req = e.s1.ctx[0].req;
         bool exclusive = req.is_amo() || (!VX_CFG_LMEM_RD_ROW && is_plain_read(req));
         bool credit = (req.is_write() && !req.is_amo()) || credits_used < RSP_QUEUE_SIZE;
@@ -750,9 +817,12 @@ public:
             }
             used |= banks;
             this->issue_pass(e, credits_used);
-            can_issue = !exclusive;
+            can_issue &= !exclusive;
           }
         }
+      } else if (e.s1_valid && dma_blocked && this->pass_has_credit(e, credits_used)) {
+        ++perf_stats_.pass_dma_stalls;
+        dma_blocked = false;
       }
       if (!e.s1_valid && !e.s0.empty()) {
         e.s1 = std::move(e.s0.front());
@@ -822,11 +892,17 @@ public:
       dma_slot_ = false;
     } else {
       bool dma_valid = this->dma_pending();
+      bool store_slot = this->tcu_store_slot();
       if (dma_slot_) {
         this->dma_fire();
       }
       dma_slot_ = dma_valid;
-      if (!dma_valid && can_pass) {
+      stores_.clear();
+      bool has_read = false;
+      for (uint32_t c = 0; can_pass && c < e.s1.n; ++c) {
+        has_read |= is_plain_read(e.s1.ctx[c].req);
+      }
+      if (can_pass && (!dma_valid || (store_slot && !has_read && !e.s1.ctx[0].req.is_amo()))) {
         s1_ready = this->issue_pass(e, rsp_count);
       } else if (dma_valid && can_pass && this->pass_has_credit(e, rsp_count)) {
         ++perf_stats_.pass_dma_stalls;

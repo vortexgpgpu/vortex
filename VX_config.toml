@@ -738,6 +738,8 @@ VX_CFG_LMEM_WR_MERGE = 0
 VX_CFG_LMEM_WR_ROW = 0
 # Permit disjoint read passes on the block engines.
 VX_CFG_LMEM_RD_ROW = 0
+# Use independent read and write ports for TCU and disjoint stores.
+VX_CFG_LMEM_TCU_RDPORT = 0
 # Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power.
 VX_CFG_LMEM_LOG_SIZE = "expr: clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))"
 # Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a
