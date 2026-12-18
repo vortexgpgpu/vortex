@@ -106,9 +106,9 @@ static constexpr uint32_t kBSubBlocks =
 // when their rows fit in one read.
 static constexpr uint32_t kSwizzleBlocks = (kSwizzleCols >= kBSubBlocks * cfg::tcN) ? kBSubBlocks : 1;
 #endif
-// A sparse B block spanning two 32-bit bank rows takes two reads.
+// Two logical B rows need two reads only when a bank row holds just one.
 static constexpr bool kBSparseTwoFetch =
-    (kBBlockWordsSp == 2 * kLmemBanks) && (VX_CFG_XLEN == 32);
+    (kBBlockWordsSp == 2 * VX_CFG_NUM_THREADS) && (kBankRowWords == VX_CFG_NUM_THREADS);
 // A block-major A stripe is m_steps blocks, each padded to whole bank rows.
 static constexpr uint32_t a_stripe_reads(uint32_t block_words) {
   return (wg_cfg::m_steps * ((block_words + kLmemBanks - 1) / kLmemBanks) * kLmemBanks
