@@ -1592,6 +1592,33 @@ public:
     }
 #endif
 
+#ifdef VX_CFG_TCU_TMEM_ENABLE
+    if (VX_CFG_TCU_TMEM_A_BANKROW != 0 && sd_a.ldm != 0 && req.wid >= kJobKeyBase) {
+      // One read per run of rows that start in the same bank row.
+      constexpr uint64_t kBankRowBytes = uint64_t(kLmemBanks) * (VX_CFG_XLEN / 8);
+      std::vector<TcuTbuf::LmemRead> reads;
+      uint64_t prev_row = ~uint64_t(0);
+      for (uint32_t row = 0; row < wg_cfg::m_steps * cfg::tcM; ++row) {
+        uint32_t k_elem0 = req.step_k * k_words * ratio;
+        uint64_t start = sd_a.base + elem_offset(sd_a, row, k_elem0, e_bits, xtile_n,
+                                                 false, false, sparse_a) *
+                                         e_bits / 8;
+        if (start / kBankRowBytes != prev_row) {
+          reads.emplace_back();
+          prev_row = start / kBankRowBytes;
+        }
+        auto &read = reads.back().addrs;
+        for (uint64_t b = 0; b < uint64_t(k_words) * 4; b += 4) {
+          uint64_t line = (start + b) & kLineMask;
+          if (std::find(read.begin(), read.end(), line) == read.end()) {
+            read.push_back(line);
+          }
+        }
+      }
+      return reads;
+    }
+#endif
+
     std::vector<uint64_t> lines;
     for (uint32_t row = 0; row < wg_cfg::m_steps * cfg::tcM; ++row) {
       for (uint32_t z = 0; z < k_words; ++z) {

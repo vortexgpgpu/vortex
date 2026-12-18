@@ -839,6 +839,8 @@ VX_CFG_TCU_TMEM_ENABLE = false
 VX_CFG_TCU_TMEM_COLS = 128
 # Dense K-major B blocks requested ahead of the current tensor step.
 VX_CFG_TCU_TMEM_B_AHEAD = 0
+# Combine consecutive A rows in the same LMEM bank row.
+VX_CFG_TCU_TMEM_A_BANKROW = 0
 # Per-warp MMAs (tcu.wmma, and tcu.ld for their sparse and MX metadata). A
 # tensor-memory build can drop them, as its MMAs are tc.mma: the TCU then keeps
 # no register-operand path, result landing queue or metadata store.
