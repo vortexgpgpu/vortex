@@ -12,6 +12,7 @@
 // limitations under the License.
 
 #include "dram_sim.h"
+#include "addr_map.h"
 #include "dram_bank_model.h"
 #include "util.h"
 #include <dram_timing.h>
@@ -105,7 +106,7 @@ class BankDram : public DramSim::Impl {
 public:
   explicit BankDram(const DramSim::Config& c)
     : sim_(DramBankSim::Config{c.type, c.num_channels, c.block_size, c.core_clock, c.data_rate,
-                               c.latency, c.queue_size, refresh_mode(), c.bank_groups}) {}
+                               c.latency, c.queue_size, refresh_mode(), c.bank_groups, c.visit_bytes()}) {}
   void reset() override { sim_.reset(); }
   void tick() override { sim_.tick(); }
   bool can_accept(uint32_t channel) const override { return sim_.can_accept(channel); }
@@ -358,7 +359,7 @@ public:
     : config_(config)
     , channels_(config.num_channels)
     , settle_cycles_(settle_cycles(config)) {
-    auto geometry = dram_timing::geometry(config.type, config.bank_groups);
+    auto geometry = dram_timing::geometry(config.type, config.bank_groups, config.visit_bytes());
     row_visit_bits_ = geometry.log2_visit;
     bank_bits_ = geometry.bank_bits();
     column_bits_ = geometry.log2_row_bursts;
@@ -468,6 +469,41 @@ DramSim::Config DramSim::platform_config() {
   config.bank_groups  = VX_CFG_PLATFORM_MEMORY_BANK_GROUPS;
   config.sched_window = VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW;
   return config;
+}
+
+DramSim::Config::Location DramSim::Config::locate(uint64_t addr) const {
+  if (slice_bind) {
+    auto location = L2SliceMap(num_channels, slice_granule, block_size).locate(addr);
+    return {location.channel, location.addr};
+  }
+  const uint32_t lg_block = log2ceil(block_size);
+  if (!this->mixed()) {
+    uint64_t block = addr >> lg_block;
+    return {uint32_t(block % num_channels), (block / num_channels) << lg_block};
+  }
+  if (!ispow2(interleave) || !ispow2(num_channels)) {
+    throw std::invalid_argument("dram_sim: a mixed interleave needs a power-of-two unit and channel count");
+  }
+  const uint32_t lg_unit = log2ceil(interleave);
+  const uint32_t lg_ch = log2ceil(num_channels);
+  const uint32_t bank_bits = dram_timing::geometry(type, bank_groups, this->visit_bytes()).bank_bits();
+  const uint32_t bits = lg_ch + bank_bits;
+  const uint64_t unit = addr >> lg_unit;
+  const uint64_t up = unit >> bits;
+  const uint64_t cb = (unit ^ ((up * 0x9E3779B97F4A7C15ull) >> (64 - bits))) & ((uint64_t(1) << bits) - 1);
+  // The channel folds its rows onto the bank (dram_addr); folding the block
+  // index here first leaves the hashed bank in place when a unit is a row.
+  uint64_t bank = cb >> lg_ch;
+  for (uint64_t x = up; x != 0; x >>= bank_bits) {
+    bank ^= x & ((uint64_t(1) << bank_bits) - 1);
+  }
+  uint64_t offset = addr & (uint64_t(interleave) - 1) & ~(uint64_t(block_size) - 1);
+  return {uint32_t(cb & (num_channels - 1)), (((up << bank_bits) | bank) << lg_unit) | offset};
+}
+
+uint64_t DramSim::Config::bound_physical(uint32_t channel, uint64_t addr) const {
+  assert(slice_bind);
+  return L2SliceMap(num_channels, slice_granule, block_size).physical(channel, addr);
 }
 
 static DramSim::Impl* make_backend(const DramSim::Config& config) {
