@@ -871,3 +871,35 @@ tests:
   shape:
     threads: 8
     warps: 16
+# The same with one warp of each consumer warpgroup late per k-step and each
+# released stage poisoned before its reload: a stage released by its commit
+# group before every reader has read it gives a wrong result; a lost arrival
+# hangs. LATE spins on mcycle, so the instruction count follows timing.
+- id: sgemmx_tcu_wg-late
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemmx_tcu_wg
+  args: -m128 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DLATE=400
+  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor,
+    tests/regression/sgemmx_tcu_wg/]
+  shape:
+    threads: 8
+    warps: 16
+# Its rtlsim cycles against a baseline: the only WGMMA gate whose stages are
+# released by commit groups alone, with no draining barrier per k-step.
+- id: perf_gate-sgemmx-tcu-wg
+  check: perf_gate
+  via: blackbox
+  app: sgemmx_tcu_wg
+  args: -m128 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor,
+    tests/regression/sgemmx_tcu_wg/]
+  shape:
+    threads: 8
+    warps: 16

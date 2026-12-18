@@ -35,6 +35,14 @@
 #define KSUB 4
 #endif
 
+// LATE = cycles: each k-step one warp of each consumer warpgroup starts late,
+// and the producer poisons a released stage before its reload, so a stage
+// released before all its readers have read it gives a wrong result. The delay
+// spins on mcycle, so the instruction count follows timing.
+#ifndef LATE
+#define LATE 0
+#endif
+
 // Persistent CTAs: 0 = one CTA per output tile; N = N CTAs per core, each
 // looping over tiles with the stage ring running on across tiles.
 #ifndef PERSIST

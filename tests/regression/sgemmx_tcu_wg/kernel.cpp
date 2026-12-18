@@ -92,6 +92,15 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           } else {
             ring0.wait(gl);
           }
+#if LATE
+          // the stage is released: poison it, so a release before every
+          // consumer warp's WGMMAs have read it gives a wrong result
+          auto words = reinterpret_cast<volatile uint32_t *>(smem + s * kStage);
+          for (uint32_t i = vx_thread_id(); i < kStage * sizeof(ctx::input_t) / 4; i += VX_CFG_NUM_THREADS) {
+            words[i] = 0x5a5a5a5a;
+          }
+          vx_fence(); // before the reload
+#endif
         }
         const uint32_t full = bar_id(kBarFull + s);
         vx_barrier_expect_tx(full, 2);
@@ -143,6 +152,15 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       const uint32_t s = g % STAGES;
       vt::barrier_wait(bar_id(kBarFull + s), ((full_ph >> s) ^ (g / STAGES)) & 1);
       auto stage = smem + s * kStage;
+#if LATE
+      // one warp of the warpgroup starts the step late, so its group
+      // completes only after that warp's WGMMAs have read the stage
+      if (g % kWG == wm) {
+        const uint32_t t0 = csr_read(VX_CSR_MCYCLE);
+        while (uint32_t(csr_read(VX_CSR_MCYCLE)) - t0 < LATE) {
+        }
+      }
+#endif
       vt::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
         constexpr uint32_t k = decltype(kk_v)::value * ctx::tileK;
         const auto desc_a = vt::vx_make_smem_desc(stage + a_off + k, BK * sizeof(ctx::input_t));
