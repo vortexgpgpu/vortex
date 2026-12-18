@@ -2382,7 +2382,9 @@ public:
         for (uint32_t i = 0; i < cfg::tcM; ++i) {
           for (uint32_t z = 0; z < cfg::tcK; ++z) {
             a_lo.at(i * cfg::tcK + z) = this->tmem_at(lane0 + i, job.a_base + z);
-            a_hi.at(i * cfg::tcK + z) = this->tmem_at(lane0 + i, job.a_base + cfg::tcK + z);
+            if constexpr (kFedpWords > cfg::tcK) {
+              a_hi.at(i * cfg::tcK + z) = this->tmem_at(lane0 + i, job.a_base + cfg::tcK + z);
+            }
           }
         }
       }

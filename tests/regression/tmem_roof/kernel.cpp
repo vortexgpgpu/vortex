@@ -55,7 +55,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
   vx_barrier(sync_bar, num_warps);
   const uint32_t taddr = *tmem_slot;
+#ifdef TMEM_A_LAST
+  const uint32_t a_col = taddr + tmem_cols - a_cols;
+#else
   const uint32_t a_col = taddr + N;
+#endif
 
   if (warp_rank == 0) {
     const uint32_t a_off = tm::smem_offset(smem);
