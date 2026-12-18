@@ -135,6 +135,13 @@ tests:
     via: script
     run: "make -C tests/unittest/tlb_issue_order run"
     touches: [sim/simx/mem, tests/unittest/tlb_issue_order]
+  # A device reset drops the DRAM reads in flight; the SimX memory model frees
+  # the request it kept for each callback, so nothing from before the reset
+  # stays alive.
+  - id: simx-memory-reset
+    via: script
+    run: "make -C tests/unittest/memory_reset run"
+    touches: [sim/simx/mem, sim/common/dram_sim.cpp, tests/unittest/memory_reset]
   # A full flush of a write-back last-level cache writes back each dirty line
   # once and leaves no line valid, as the RTL flush does: a read after it
   # misses. Every host write after a flush goes through the cache it would
