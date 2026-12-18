@@ -54,10 +54,12 @@ Kmu::Kmu(const SimContext &ctx, const char *name, uint32_t num_cores, uint32_t n
   span_.resize(fanout_.size());
   routers_.resize(fanout_.size());
   links_.resize(fanout_.size());
+  occupancy_.resize(fanout_.size());
   for (uint32_t l = 0; l < fanout_.size(); ++l) {
     routers_[l].assign(nodes, router_t{0, false, 0, std::vector<uint32_t>(fanout_[l], 0), std::vector<bool>(fanout_[l], false)});
     if (l != 0) {
       links_[l].resize(nodes);
+      occupancy_[l].resize(nodes);
     }
     nodes *= fanout_[l];
   }
@@ -243,20 +245,19 @@ void Kmu::route_masked() {
   // router sees the room a link had at the start of the cycle, and a CTA
   // pushed into a link this cycle leaves it next cycle, so the levels step
   // from the cores up.
-  std::vector<std::vector<uint32_t>> occupancy(links_.size());
   for (uint32_t l = 1; l < links_.size(); ++l) {
-    for (auto &link : links_[l]) {
-      occupancy[l].push_back(link.size());
+    for (uint32_t i = 0; i < links_[l].size(); ++i) {
+      occupancy_[l][i] = links_[l][i].size();
     }
   }
   for (uint32_t l = fanout_.size(); l-- > 0;) {
     for (uint32_t node = 0; node < routers_[l].size(); ++node) {
-      this->route(l, node, occupancy);
+      this->route(l, node);
     }
   }
 }
 
-void Kmu::route(uint32_t lvl, uint32_t node, const std::vector<std::vector<uint32_t>> &occupancy) {
+void Kmu::route(uint32_t lvl, uint32_t node) {
   const bool last = (lvl + 1 == fanout_.size());
   const bool valid = lvl == 0 ? running_ : !links_[lvl][node].empty();
   // An output takes a new message while some core below it is unmasked; a
@@ -274,7 +275,7 @@ void Kmu::route(uint32_t lvl, uint32_t node, const std::vector<std::vector<uint3
     if (last) {
       return !bus_out.at(child).full() && inflight_[child] < LAUNCH_CREDITS && (!late_bind || (inflight_[child] == 0 && idle_ready_[child]));
     }
-    const auto count = occupancy[lvl + 1][child];
+    const auto count = occupancy_[lvl + 1][child];
     return count < LINK_DEPTH && (!late_bind || (count == 0 && r.idle_ready[child % n]));
   };
   // A message's later members follow its first; a new message goes to the
@@ -313,7 +314,7 @@ void Kmu::route(uint32_t lvl, uint32_t node, const std::vector<std::vector<uint3
   if (!last) {
     for (uint32_t o = 0; o < n; ++o) {
       uint32_t child = node * n + o;
-      r.idle_ready[o] = occupancy[lvl + 1][child] == 0 && routers_[lvl + 1][child].ready;
+      r.idle_ready[o] = occupancy_[lvl + 1][child] == 0 && routers_[lvl + 1][child].ready;
     }
   }
   if (!valid || !r.ready) {

@@ -140,7 +140,7 @@ private:
   };
 
   void update_weights();
-  void route(uint32_t lvl, uint32_t node, const std::vector<std::vector<uint32_t>> &occupancy);
+  void route(uint32_t lvl, uint32_t node);
   void route_masked();
   uint32_t pending_links_ = 0;
   uint32_t core_disable_[VX_DCR_KMU_CORE_DISABLE_WORDS] = {};
@@ -151,6 +151,7 @@ private:
   // below each output. Every output holds LINK_DEPTH CTAs; at the last level
   // that buffer is the lane's credits, above it a link_ queue.
   static constexpr uint32_t LINK_DEPTH = 2;
+  std::vector<std::vector<uint32_t>> occupancy_;
   std::vector<uint32_t> fanout_;
   std::vector<uint32_t> span_;
   std::vector<std::vector<router_t>> routers_;         // [level][node]
