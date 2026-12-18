@@ -282,7 +282,8 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Rows the request being issued and the response being received carry.
     wire [FETCH_CTR_W-1:0] req_rows, rsp_rows;
     wire last_rsp      = in_fetch && tcu_lmem_if.rsp_valid
-                      && (rsp_ctr_r + rsp_rows >= target_fetches);
+                      && (A_MERGE ? (rsp_ctr_r + rsp_rows >= target_fetches)
+                                  : (rsp_ctr_r == target_fetches - FETCH_CTR_W'(1)));
 
     // Per-row 32-bit-word offset (relative to fetch_base_r * BANK_ROW_WORDS).
     // Width = LDM (row stride) + counter + a bit for step_k*TC_K headroom.
@@ -333,10 +334,8 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             mrg_rsp_in[j] = rsp_run;
         end
     end
-    assign req_rows = FETCH_CTR_W'($countones(mrg_req_in));
-    assign rsp_rows = FETCH_CTR_W'($countones(mrg_rsp_in));
-    wire [ROW_OFF_W-1:0] row_word_off_req_next = mrg_req_off[req_rows];
-    wire [ROW_OFF_W-1:0] row_word_off_rsp_next = mrg_rsp_off[rsp_rows];
+    assign req_rows = A_MERGE ? FETCH_CTR_W'($countones(mrg_req_in)) : FETCH_CTR_W'(1);
+    assign rsp_rows = A_MERGE ? FETCH_CTR_W'($countones(mrg_rsp_in)) : FETCH_CTR_W'(1);
 
     // LMEM master driver
     assign tcu_lmem_if.req_valid       = can_issue;
@@ -423,7 +422,8 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     S_FETCH: begin
                         if (tcu_lmem_if.req_valid && tcu_lmem_if.req_ready) begin
                             req_ctr_r <= req_ctr_r + req_rows;
-                            row_word_off_req_r <= row_word_off_req_next;
+                            row_word_off_req_r <= A_MERGE ? mrg_req_off[req_rows]
+                                 : row_word_off_req_r + row_word_off_step;
                         end
                         if (last_rsp) begin
                             fsm_state_r     <= S_IDLE;
@@ -432,7 +432,8 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             req_inflight_r  <= 1'b0;
                         end else if (tcu_lmem_if.rsp_valid) begin
                             rsp_ctr_r <= rsp_ctr_r + rsp_rows;
-                            row_word_off_rsp_r <= row_word_off_rsp_next;
+                            row_word_off_rsp_r <= A_MERGE ? mrg_rsp_off[rsp_rows]
+                                 : row_word_off_rsp_r + row_word_off_step;
                         end
                     end
                     default: fsm_state_r <= S_IDLE;
