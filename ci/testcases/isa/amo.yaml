@@ -144,6 +144,14 @@ tests:
     app: amo
     xlen: [32]
     args: "-n32 -t amoadd_scatter"
+  # Atomics whose lanes split between local and global memory, the local part
+  # held up by bank-conflicted stores: both parts leave the switch in one cycle.
+  - id: parity-amo-mixed
+    check: model_parity
+    via: blackbox
+    app: amo
+    xlen: [32]
+    args: "-n32 -t amoadd_mixed"
   # The misaligned-atomic trap in cycles: the atomic's alignment check (an ALU
   # branch-port uop) resolves its warp's fetch stall and traps; the LSU drops
   # the atomic. SimX must trap and release the warp at the RTL's point.

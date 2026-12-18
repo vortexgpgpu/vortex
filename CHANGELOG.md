@@ -245,6 +245,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **An LSU request split between local and global memory is sent once per part.** `VX_lmem_switch` resent the accepted part
+  every cycle the other part stalled (duplicate atomics, LSU assertion); both parts now enter their buffers in one cycle, as
+  SimX models it. Cases: `amo` test `amoadd_mixed` (`isa:base`), `isa:parity-amo-mixed`.
 - **RTL builds at XLEN 64 with C on and D off.** Verilator stopped on the unused compressed FP load/store opcodes in
   `VX_decompressor`; they are marked unused in that configuration.
 - **WGMMA blocks on different K-major B tiles no longer share a B buffer row.** With several TCU blocks, blocks of consecutive

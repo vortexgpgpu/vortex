@@ -996,6 +996,33 @@ void kernel_amo_line_burst(kernel_arg_t* __UNIFORM__ arg) {
   }
 }
 
+// Atomics whose lanes split between local and global memory within one
+// instruction: on each iteration, the lanes of one parity add into the shared
+// global word and the others into a local word a lane pair shares, swapping
+// every iteration. Before each atomic, two stores whose lanes all hit one local
+// bank keep local memory busy for several passes, so the atomic's local part
+// waits while its global part could go. Every hart adds `iters` on each side;
+// it publishes 0 when its local word holds the count of its pair.
+#define AMO_MIXED_BUSY_STRIDE (2 * VX_CFG_LMEM_NUM_BANKS)
+void kernel_amoadd_mixed(kernel_arg_t* __UNIFORM__ arg) {
+  auto shared   = (int32_t*)arg->shared_addr;
+  auto lmem     = (int32_t*)__local_mem();
+  auto per_hart = (uint32_t*)arg->per_hart_addr;
+  const uint32_t t = threadIdx.x;
+  auto busy = (volatile int32_t*)&lmem[blockDim.x + (t % 8) * AMO_MIXED_BUSY_STRIDE];
+  lmem[t] = 0;
+  __syncthreads();
+  for (uint32_t i = 0; i < 2 * arg->iters; ++i) {
+    busy[0] = i;
+    busy[0] = i;
+    int32_t* p = ((t ^ i) & 1) ? shared : &lmem[t & ~1u];
+    __atomic_fetch_add(p, 1, __ATOMIC_RELAXED);
+  }
+  __syncthreads();
+  const uint32_t pair = ((t | 1u) < blockDim.x) ? 2u : 1u;
+  per_hart[hart_id()] = (uint32_t)lmem[t & ~1u] != pair * arg->iters;
+}
+
 #if AMO64_TESTS
 // Pair atomics streaming into local memory: each hart adds to four words of its
 // own, back to back, so the local memory serves one pair after another and its
@@ -1349,6 +1376,7 @@ static const PFN_Kernel sc_tests[] = {
 #endif
   kernel_amoadd_scatter,     // atomics spread over more lines than the dcache holds
   kernel_amo_line_burst,     // atomics to distinct words of cold lines, in bursts
+  kernel_amoadd_mixed,       // lanes of one atomic split between local and global memory
   kernel_amo_misaligned,     // misaligned atomics trap precisely
 #if AMO64_TESTS
   kernel_amo64_lmem_stream,  // pair atomics back to back into local memory

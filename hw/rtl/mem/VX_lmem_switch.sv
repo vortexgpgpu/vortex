@@ -14,16 +14,16 @@
 `include "VX_define.vh"
 
 // Splits an LSU request into a global-memory part and a local-memory
-// part using each lane's is_addr_local user bit. Both subsets fire
-// independently with masked-out lanes; lsu_in_if.req_ready waits for
-// whichever subset(s) are non-empty.
+// part using each lane's is_addr_local user bit, and takes the request
+// when every non-empty part has a buffer free. A request with both parts
+// enters both buffers in that one cycle, so each part is sent once.
 //
 // The local path carries the AMOs through to the LMEM banks, which perform the
 // read-modify-write in place and hold the LR/SC reservations.
 
 module VX_lmem_switch import VX_gpu_pkg::*; #(
-    parameter GLOBAL_OUT_BUF = 0,
-    parameter LOCAL_OUT_BUF = 0,
+    parameter GLOBAL_OUT_BUF = 1,
+    parameter LOCAL_OUT_BUF = 1,
     parameter RSP_OUT_BUF = 0,
     parameter `STRING ARBITER = "R"
 ) (
@@ -51,9 +51,17 @@ module VX_lmem_switch import VX_gpu_pkg::*; #(
     wire req_global_ready;
     wire req_local_ready;
 
-    // Both subsets must be accepted before we release the LSU input.
-    assign lsu_in_if.req_ready = (!is_addr_global || req_global_ready)
-                              && (!is_addr_local  || req_local_ready);
+    // A part waits for the other part's buffer. That buffer drains into its
+    // own memory, and the two memories share only the response arbiter, which
+    // drains without this input. Each part needs its buffer, which holds the
+    // part's valid up while the other part's ready drops.
+    `STATIC_ASSERT((`TO_OUT_BUF_SIZE(GLOBAL_OUT_BUF) != 0) && (`TO_OUT_BUF_SIZE(LOCAL_OUT_BUF) != 0),
+        ("invalid parameter: GLOBAL_OUT_BUF=%0d LOCAL_OUT_BUF=%0d", GLOBAL_OUT_BUF, LOCAL_OUT_BUF))
+
+    wire req_global_ok = !is_addr_global || req_global_ready;
+    wire req_local_ok  = !is_addr_local  || req_local_ready;
+
+    assign lsu_in_if.req_ready = req_global_ok && req_local_ok;
 
     VX_elastic_buffer #(
         .DATAW   (REQ_DATAW),
@@ -62,7 +70,7 @@ module VX_lmem_switch import VX_gpu_pkg::*; #(
     ) req_global_buf (
         .clk       (clk),
         .reset     (reset),
-        .valid_in  (lsu_in_if.req_valid && is_addr_global),
+        .valid_in  (lsu_in_if.req_valid && is_addr_global && req_local_ok),
         .data_in   ({
             global_mask,
             lsu_in_if.req_data.rw,
@@ -90,7 +98,7 @@ module VX_lmem_switch import VX_gpu_pkg::*; #(
     ) req_local_buf (
         .clk       (clk),
         .reset     (reset),
-        .valid_in  (lsu_in_if.req_valid && is_addr_local),
+        .valid_in  (lsu_in_if.req_valid && is_addr_local && req_global_ok),
         .data_in   ({
             local_mask,
             lsu_in_if.req_data.rw,
