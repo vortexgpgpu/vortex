@@ -625,13 +625,16 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     wire dma_wr_valid = DMA_WR_ENABLE && dma_wr_if.req_valid;
     wire dma_rd_valid = DMA_RD_ENABLE && dma_rd_if.req_valid;
-    // A DMA request of either port keeps passes off the banks, so the next
-    // cycle the banks are free for it.
+    // A pending row read gets first use of the read port, then alternates
+    // with LSU loads. A granted load reaches the banks one cycle later.
+    reg  read_held_r;
     reg  dma_slot_r;
     always @(posedge clk) begin
         if (reset) begin
+            read_held_r <= 1'b0;
             dma_slot_r <= 1'b0;
         end else begin
+            read_held_r <= TCU_PORT && dma_rd_valid && ~read_held_r;
             dma_slot_r <= (dma_wr_valid || dma_rd_valid) && ~amo_stall;
         end
     end
@@ -662,12 +665,13 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     wire [NUM_BANKS-1:0] tcu_store_hit, tcu_dma_hit;
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_rd_hit
-        assign tcu_store_hit[i] = a_bank_valid[i] && (a_bank_addr[i] == dma_rd_addr[i]);
+        assign tcu_store_hit[i] = a_bank_valid[i] && a_bank_rw[i] && (a_bank_addr[i] == dma_rd_addr[i]);
         assign tcu_dma_hit[i] = (| dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE])
                               && (dma_wr_addr_bank[i] == dma_rd_addr[i]);
     end
     // Yield the write port after a collision to let a waiting read see the new row.
     wire tcu_conflict = (| tcu_store_hit) || (dma_wr_can && (| tcu_dma_hit));
+    wire tcu_load_slot = TCU_PORT && dma_rd_valid && !dma_wr_valid && !amo_stall && read_held_r;
     wire tcu_store_slot = TCU_PORT && dma_rd_valid && !dma_wr_valid && !amo_stall && !tcu_conflict;
     // A granted pass arrives at the SRAM one cycle later. A newly presented
     // DMA beat must yield to a read already granted on its row.
@@ -677,8 +681,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_dma_hit
         assign read_hit[b] = active_read[b] && (a_bank_addr[b] == dma_wr_addr_bank[b]);
     end
-    assign dma_hold_wr = (TCU_PORT && (| (a_bank_rw & a_bank_valid))) || (DMA_OVERLAP && (| read_hit));
-    assign dma_hold_rd = DMA_OVERLAP && (| active_read);
+    assign dma_hold_wr = (TCU_PORT && (| (a_bank_rw & a_bank_valid)))
+                      || (TCU_PORT && !DMA_OVERLAP && (| active_read))
+                      || (DMA_OVERLAP && (| read_hit));
+    assign dma_hold_rd = (DMA_OVERLAP || TCU_PORT) && (| active_read);
     for (genvar e = 0; e < ENGINES; ++e) begin : g_dma_load
         wire [NUM_BANKS-1:0] hit;
         for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_bank
@@ -688,6 +694,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
                             && !amo_stall && want_read[e] && !(| hit);
     end
     assign pass_allow = {ENGINES{pass_en}} | read_allow
+                      | ({ENGINES{tcu_load_slot}} & want_read)
                       | ({ENGINES{tcu_store_slot}} & ~(want_amo | want_read));
     if (TCU_PORT) begin : g_tcu_port
         reg rd_wait;

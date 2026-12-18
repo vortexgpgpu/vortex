@@ -127,6 +127,7 @@ protected:
   uint32_t sel2_block_ = 0;
   std::vector<bool> ready_sent_; // per block, the level last sent on ReqReadyOut
   bool dma_slot_;     // a DMA request was seen the cycle before
+  bool read_held_;
   bool dma_rd_first_; // the shared port's round-robin choice
   std::vector<uint64_t> stores_;
   std::vector<uint64_t> reads_;
@@ -460,16 +461,21 @@ protected:
     return false;
   }
 
-  bool tcu_store_slot() const {
-    if (!VX_CFG_LMEM_TCU_RDPORT || !this->dma_pending() || this->tcu_conflict()) {
-      return false;
-    }
-    for (auto &in : simobject_->DmaInputs) {
-      if (!in.empty() && in.peek().is_write()) {
-        return false;
+  void tcu_slots(bool& load_slot, bool& store_slot) {
+    bool rd_valid = false;
+    bool wr_valid = false;
+    if (VX_CFG_LMEM_TCU_RDPORT) {
+      for (auto &in : simobject_->DmaInputs) {
+        if (!in.empty()) {
+          wr_valid |= in.peek().is_write();
+          rd_valid |= !in.peek().is_write();
+        }
       }
     }
-    return true;
+    bool read_only = rd_valid && !wr_valid && !stall_cycles_;
+    load_slot = read_only && read_held_;
+    store_slot = read_only && !this->tcu_conflict();
+    read_held_ = rd_valid && !read_held_;
   }
 
   void dma_fire() {
@@ -485,7 +491,9 @@ protected:
       if (w && !stores_.empty()) {
         can &= ~(1u << c);
       }
-      if (VX_CFG_LMEM_DMA_RD_OVERLAP && !reads_.empty()) {
+      if (VX_CFG_LMEM_TCU_RDPORT && !VX_CFG_LMEM_DMA_RD_OVERLAP && !reads_.empty()) {
+        can &= ~(1u << c);
+      } else if (VX_CFG_LMEM_DMA_RD_OVERLAP && !reads_.empty()) {
         for (auto addr : reads_) {
           if (!w || this->dma_hit(this->bank_of(addr), this->row_of(addr))) {
             can &= ~(1u << c);
@@ -570,7 +578,7 @@ protected:
         if (VX_CFG_LMEM_TCU_RDPORT && req.is_write() && !req.is_amo()) {
           stores_.push_back(this->row_of(req.addrs.at(i)));
         }
-        if (VX_CFG_LMEM_DMA_RD_OVERLAP && is_plain_read(req)) {
+        if ((VX_CFG_LMEM_DMA_RD_OVERLAP || VX_CFG_LMEM_TCU_RDPORT) && is_plain_read(req)) {
           reads_.push_back(req.addrs.at(i));
         }
         auto data = this->access(req, i);
@@ -723,6 +731,7 @@ public:
       , sel_block_(0)
       , ready_sent_(config.num_blocks, false)
       , dma_slot_(false)
+      , read_held_(false)
       , dma_rd_first_(false) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
     engine_.pending = BitVector<>(config.num_lanes * MAX_CTX);
@@ -760,6 +769,7 @@ public:
     pair_ = false;
     sel2_block_ = 0;
     dma_slot_ = false;
+    read_held_ = false;
     dma_rd_first_ = false;
     for (uint32_t b = 0; b < config_.num_blocks; ++b) {
       ready_sent_.at(b) = this->req_ready(b);
@@ -786,7 +796,7 @@ public:
     }
   }
 
-  void tick_rows() {
+  void tick_rows(bool load_slot, bool store_slot) {
     uint64_t now = SimPlatform::instance().cycles();
     std::vector<bool> read_allow(config_.num_blocks, false);
     if (VX_CFG_LMEM_DMA_RD_OVERLAP && !stall_cycles_ && this->dma_pending()) {
@@ -810,7 +820,6 @@ public:
         }
       }
     }
-    bool store_slot = !stall_cycles_ && this->tcu_store_slot();
     bool can_issue = !stall_cycles_ && !this->dma_pending();
     bool dma_blocked = !stall_cycles_ && !can_issue;
     if (stall_cycles_) {
@@ -845,7 +854,9 @@ public:
       bool s0_ready = e.s0.size() < S0_SIZE;
       if (e.s1_valid && !e.ready) {
         e.ready = true;
-      } else if (e.s1_valid && (can_issue || read_allow.at(b) || (store_slot && e.s1.ctx[0].req.is_write() && !e.s1.ctx[0].req.is_amo()))) {
+      } else if (e.s1_valid && (can_issue || read_allow.at(b)
+                           || (load_slot && is_plain_read(e.s1.ctx[0].req))
+                           || (store_slot && e.s1.ctx[0].req.is_write() && !e.s1.ctx[0].req.is_amo()))) {
         const auto &req = e.s1.ctx[0].req;
         bool exclusive = req.is_amo() || (!VX_CFG_LMEM_RD_ROW && is_plain_read(req));
         bool credit = (req.is_write() && !req.is_amo()) || credits_used < RSP_QUEUE_SIZE;
@@ -885,8 +896,10 @@ public:
   }
 
   void tick() {
+    bool load_slot, store_slot;
+    this->tcu_slots(load_slot, store_slot);
     if (VX_CFG_LMEM_WR_ROW) {
-      this->tick_rows();
+      this->tick_rows(load_slot, store_slot);
       return;
     }
     auto &e = engine_;
@@ -938,7 +951,6 @@ public:
       dma_slot_ = false;
     } else {
       bool dma_valid = this->dma_pending();
-      bool store_slot = this->tcu_store_slot();
       if (dma_slot_) {
         this->dma_fire();
       }
@@ -949,7 +961,8 @@ public:
       for (uint32_t c = 0; can_pass && c < e.s1.n; ++c) {
         has_read |= is_plain_read(e.s1.ctx[c].req);
       }
-      if (can_pass && (!dma_valid || (store_slot && !has_read && !e.s1.ctx[0].req.is_amo()))) {
+      if (can_pass && (!dma_valid || (load_slot && has_read)
+                    || (store_slot && !has_read && !e.s1.ctx[0].req.is_amo()))) {
         s1_ready = this->issue_pass(e, rsp_count);
       } else if (dma_valid && can_pass && this->pass_has_credit(e, rsp_count)) {
         ++perf_stats_.pass_dma_stalls;
