@@ -330,7 +330,9 @@ asserts that the two never coincide on one slot.
 ### 5.1 `VX_lmem_switch`
 
 Splits the lanes of **one** request by `is_addr_local`. Both subsets may be
-non-empty: a request is accepted when whichever subsets exist are accepted.
+non-empty: a request is accepted when the buffers of whichever subsets exist
+can take them, and both subsets enter their buffers in that one cycle, so
+neither is sent twice while the other waits.
 The attribute passes through untouched on both paths.
 
 ### 5.2 Local path

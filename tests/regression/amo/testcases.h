@@ -1167,6 +1167,32 @@ public:
   }
 };
 
+// Atomics split between local and global memory within one instruction: the
+// global word counts every hart's global adds, and each hart reports whether
+// its local word holds its lane pair's adds.
+class Test_AMOADD_MIXED : public ITestCase {
+public:
+  Test_AMOADD_MIXED(TestSuite* s) : ITestCase(s, "amoadd_mixed") {}
+  void setup(uint32_t n, uint32_t* shared, uint32_t* per_hart) override {
+    *shared = 0;
+    for (uint32_t h = 0; h < n; ++h) per_hart[h] = ~0u;
+  }
+  int verify(uint32_t n, uint32_t iters, const uint32_t* shared, const uint32_t* per_hart) override {
+    int errors = 0;
+    if (*shared != n * iters) {
+      std::cout << "  shared=" << *shared << " expected=" << (n * iters) << std::endl;
+      ++errors;
+    }
+    uint32_t bad_harts = 0;
+    for (uint32_t h = 0; h < n; ++h) {
+      if (per_hart[h] != 0 && bad_harts++ < 4) {
+        std::cout << "  hart " << h << ": local word wrong (" << per_hart[h] << ")" << std::endl;
+      }
+    }
+    return errors + (int)bad_harts;
+  }
+};
+
 // Misaligned atomics trap precisely and change nothing from the LSU packet
 // holding the first misaligned lane on; aligned ones still run.
 class Test_AMO_MISALIGNED : public ITestCase {
@@ -1275,6 +1301,7 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
 #endif
   add_test(new Test_AMOADD_SCATTER(this));
   add_test(new Test_AMO_LINE_BURST(this));
+  add_test(new Test_AMOADD_MIXED(this));
   add_test(new Test_AMO_MISALIGNED(this, (uint32_t)num_threads));
 #if AMO64_TESTS
   add_test(new Test_AMO64_LMEM_STREAM(this));
