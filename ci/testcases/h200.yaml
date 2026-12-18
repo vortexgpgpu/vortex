@@ -1,0 +1,82 @@
+# The single-SM RTL build alone takes over an hour. Keep these profile
+# checks on the self-hosted long tier, including the two-group SimX runs.
+category: h200
+defaults:
+  tier: long
+  via: blackbox
+  xlen: [64]
+tests:
+- id: parity-h200s-fetch-squash
+  check: model_parity
+  xlen: [64]
+  app: fetch_squash
+  flags: --profile=h200s
+  shape: {cores: 1}
+  env: {VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -w2 -i8
+  touches: [profiles/, VX_config.toml, hw/rtl/core/, sim/simx/, tests/regression/fetch_squash/]
+
+- id: parity-h200s-ldstream
+  check: model_parity
+  xlen: [64]
+  app: ldstream
+  flags: --profile=h200s
+  shape: {cores: 1}
+  env: {VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -t2048 -b8 -u8 -m1 -a -l
+  touches: [profiles/, VX_config.toml, hw/rtl/core/, hw/rtl/cache/, hw/rtl/mem/, sim/simx/, tests/regression/ldstream/]
+
+- id: parity-h200s-smem-rate
+  check: model_parity
+  xlen: [64]
+  app: smem_rate
+  flags: --profile=h200s
+  shape: {cores: 1}
+  env: {VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -k22 -w64 -i2 -f150
+  touches: [profiles/, VX_config.toml, hw/rtl/mem/, sim/simx/mem/, tests/regression/smem_rate/]
+
+- id: parity-h200s-bwstream-dxa
+  check: model_parity
+  xlen: [64]
+  app: bwstream_dxa
+  flags: --profile=h200s
+  shape: {cores: 1}
+  env: {VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -e4096 -n4 -d2 -c0
+  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/dxa/, sim/simx/mem/, tests/regression/bwstream_dxa/]
+
+- id: parity-h200s-gemm-block
+  check: model_parity
+  xlen: [64]
+  app: gemm_block
+  flags: --profile=h200s
+  shape: {cores: 1}
+  env: {VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -m16 -n64 -k128 -s1
+  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/tcu/, sim/simx/dxa/, sim/simx/tcu/, tests/regression/gemm_block/]
+
+- id: h200s-tmem-roof
+  drivers: [simx]
+  app: tmem_roof
+  flags: --profile=h200s
+  shape: {cores: 1}
+  env: {VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -n512 -i4
+  touches: [profiles/, VX_config.toml, hw/rtl/tcu/, sim/simx/tcu/, tests/regression/tmem_roof/]
+
+- id: h200g2-ldstream
+  drivers: [simx]
+  app: ldstream
+  flags: --profile=h200g2
+  env: {VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -t2048 -b8 -u8 -m1 -a -l -g32
+  touches: [profiles/, VX_config.toml, hw/rtl/cache/, hw/rtl/mem/, sim/simx/, tests/regression/ldstream/]
+
+- id: h200g2-bwstream-dxa
+  drivers: [simx]
+  app: bwstream_dxa
+  flags: --profile=h200g2
+  env: {VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -e256 -n4 -d2 -c1 -g32
+  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/dxa/, sim/simx/mem/, tests/regression/bwstream_dxa/]
