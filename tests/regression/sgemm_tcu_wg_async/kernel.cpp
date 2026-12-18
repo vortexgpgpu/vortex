@@ -46,18 +46,33 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   constexpr uint32_t kEmpty = STAGES;
   auto bar_of = [](uint32_t kind, uint32_t g) { return ((kind + g % STAGES) << 8) | get_local_group_id(); };
 
+#if ASYNC == 3
+  // `empty` is a ring of WGMMA groups: the consumers' group g is k-step g.
+  constexpr uint32_t kOwnBarriers = STAGES;
+  vt::wg_groups<STAGES> groups(kEmpty, num_consumers, num_warps);
+#else
+  constexpr uint32_t kOwnBarriers = 2 * STAGES;
+#endif
+
   // bit b: the phase barrier b's first generation opens in
   uint32_t phases = 0;
-  for (uint32_t b = 0; b < 2 * STAGES; ++b) {
+  for (uint32_t b = 0; b < kOwnBarriers; ++b) {
     phases |= vt::wg_barrier_init(bar_of(b, 0), num_warps) << b;
   }
   auto phase_of = [&](uint32_t kind, uint32_t g) { return ((phases >> (kind + g % STAGES)) ^ (g / STAGES)) & 1; };
 
   auto wait = [&](uint32_t kind, uint32_t g) {
-#if ASYNC == 2
+#if ASYNC >= 2
     vt::wg_wait(bar_of(kind, g), phase_of(kind, g));
 #else
     vx_barrier_wait(bar_of(kind, g), phase_of(kind, g));
+#endif
+  };
+  auto wait_empty = [&](uint32_t g) {
+#if ASYNC == 3
+    groups.wait(g);
+#else
+    wait(kEmpty, g);
 #endif
   };
 
@@ -74,7 +89,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       vx_barrier_expect_tx(full, 2);
       vx_barrier_arrive(full, 1);
       if (g >= STAGES) {
-        wait(kEmpty, g - STAGES);
+        wait_empty(g - STAGES);
 #if LATE
         auto words = reinterpret_cast<volatile uint32_t *>(stage_a(s));
         const uint32_t count = stage_elems * sizeof(ctx::input_t) / sizeof(uint32_t);
@@ -93,7 +108,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     }
     // Every generation is waited for, so the next CTA finds the barriers idle.
     for (uint32_t g = (num_steps > STAGES) ? num_steps - STAGES : 0; g < num_steps; ++g) {
-      wait(kEmpty, g);
+      wait_empty(g);
     }
     return;
   }
@@ -105,9 +120,10 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 
   for (uint32_t g = 0; g < num_steps; ++g) {
     const uint32_t s = g % STAGES;
-    const uint32_t empty = bar_of(kEmpty, g);
 #if ASYNC == 2
-    const auto release = vt::wg_make_arrival(empty, num_consumers, phase_of(kEmpty, g));
+    const auto release = vt::wg_make_arrival(bar_of(kEmpty, g), num_consumers, phase_of(kEmpty, g));
+#elif ASYNC < 2
+    const uint32_t empty = bar_of(kEmpty, g);
 #endif
     wait(kFull, g);
 
@@ -136,7 +152,12 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 
     // Unconditional: a branch here would resolve, and the commit be fetched,
     // only after the WGMMA before it has issued.
-#if ASYNC == 2
+#if ASYNC == 3
+    groups.commit_group();
+#if WAITN >= 0
+    groups.wait_group<WAITN>();
+#endif
+#elif ASYNC == 2
     vt::wg_commit(release);
 #else
     vx_barrier_arrive(empty, num_consumers);

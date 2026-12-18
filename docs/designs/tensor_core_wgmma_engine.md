@@ -178,6 +178,7 @@ local barrier:
 | `wg_make_arrival(bar, n, phase)` | a commit's operands: one of `n` arrivals on `bar`, open in `phase` |
 | `wg_commit(arrival)` | arrives, without blocking, when the warp's earlier WGMMAs have read their operands |
 | `wg_wait(bar, phase)` | blocks until the generation opened in `phase` completes; unlike `vx_barrier_wait` it does not wait for the warp's own instructions |
+| `wg_groups<Depth>` | PTX `wgmma.commit_group` / `wait_group<N>` on a ring of `Depth` local barriers: `commit_group()` commits the warp's WGMMAs since its last one, `wait_group<N>()` waits until at most `N` of its groups have not read their operands, and `wait(g)` lets a warp that does not commit, such as a producer, wait for group `g` |
 
 One commit covers every WGMMA before it. In a shared-memory ring that a
 producer warp fills with DXA, the consumers run one stage as:
@@ -689,7 +690,7 @@ derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh)).
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA, register and memory A, with and without FEDP2K |
-| `dxa` (`sgemm_tcu_wg_async-*`) | asynchronous WGMMA: late warps, CTA turnover, two warpgroups, `TCU_PE_RATIO = 2` |
+| `dxa` (`sgemm_tcu_wg_async-*`) | asynchronous WGMMA: late warps, groups (`wg_groups`), CTA turnover, two warpgroups, `TCU_PE_RATIO = 2` |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
 | `hw-tcu`, `hw-tcu-dsp` (`unittest.yaml`) | FEDP datapath per format, native TFR and DSP mapping, vs a windowed reference |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` |

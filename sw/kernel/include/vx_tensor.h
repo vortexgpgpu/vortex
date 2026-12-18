@@ -88,6 +88,77 @@ static inline __attribute__((always_inline)) uint32_t wg_barrier_init(uint32_t b
   return static_cast<uint32_t>(phase) ^ 1;
 }
 
+// PTX wgmma.commit_group / wgmma.wait_group<N> on a ring of local barriers.
+//
+// A group is the WGMMAs a member warp issued since its previous commit_group.
+// Group g arrives on barrier g % Depth, so up to Depth groups are in flight.
+// Every member commits the same sequence of groups, and group g's barrier
+// completes once all members' group g have read their operands: as in PTX,
+// where the group belongs to the warpgroup, a wait covers every member. The
+// group's shared-memory operands may then be overwritten; its accumulators
+// need no wait, because the scoreboard orders their reads.
+// Before group g + Depth is committed, group g must have completed:
+// wait_group<N> with N < Depth after each commit_group, or a wait on another
+// barrier that implies it. The simulators report a premature reuse.
+template <uint32_t Depth>
+class wg_groups {
+  static_assert(Depth >= 1 && Depth <= 32, "wg_groups: 1 to 32 barriers");
+
+public:
+  // Barriers first_id .. first_id + Depth - 1 of the CTA. `members` warps
+  // commit groups; all `num_warps` warps that use the ring (members, and
+  // observers that only wait, such as a producer warp) construct it once,
+  // before its first use.
+  wg_groups(uint32_t first_id, uint32_t members, uint32_t num_warps)
+      : first_((first_id << 8) | get_local_group_id())
+      , members_(members)
+      , slot_(0)
+      , open_(0) {
+    for (uint32_t i = 0; i < Depth; ++i) {
+      open_ |= wg_barrier_init(first_ + (i << 8), num_warps) << i;
+    }
+    init_ = open_;
+    next_ = wg_make_arrival(first_, members_, open_ & 1);
+  }
+
+  // Close the group: every WGMMA this warp issued since its previous
+  // commit_group. Does not block.
+  void commit_group() {
+    wg_commit(next_);
+    open_ ^= 1u << slot_;
+    slot_ = (slot_ + 1 == Depth) ? 0 : slot_ + 1;
+    next_ = wg_make_arrival(first_ + (slot_ << 8), members_, (open_ >> slot_) & 1);
+  }
+
+  // Wait until at most N of this warp's committed groups have not read their
+  // operands. Returns at once if fewer than N + 1 were committed.
+  template <uint32_t N>
+  void wait_group() const {
+    static_assert(N < Depth, "wait_group<N>: the ring holds Depth groups");
+    // The group committed N + 1 commits ago: its slot was toggled at that
+    // commit, so its generation opened in the other phase. A slot never
+    // committed waits on the completed initial generation.
+    uint32_t i = slot_ + (Depth - 1 - N);
+    i = (i >= Depth) ? i - Depth : i;
+    wg_wait(first_ + (i << 8), ((open_ >> i) & 1) ^ 1);
+  }
+
+  // Wait until group g (counted from 0) has read its operands, for any warp
+  // that constructed the ring. Valid while g is one of the last Depth groups.
+  void wait(uint32_t g) const {
+    const uint32_t i = g % Depth;
+    wg_wait(first_ + (i << 8), ((init_ >> i) ^ (g / Depth)) & 1);
+  }
+
+private:
+  uint32_t first_;   // barrier id of slot 0
+  uint32_t members_; // arrivals per group
+  uint32_t slot_;    // slot of the next group
+  uint32_t open_;    // bit i: phase of slot i's open generation
+  uint32_t init_;    // bit i: phase of slot i's first generation
+  wg_arrival next_;  // the next commit's operands, made ahead of the WGMMAs
+};
+
 #endif // VX_CFG_TCU_ASYNC_ENABLE
 
 namespace detail {
