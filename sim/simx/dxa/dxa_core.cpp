@@ -200,6 +200,7 @@ public:
 
     // setup engine: the next transfer is set up while this one drains
     bool                    staged = false;
+    bool                    dispatch_ready = true;
     DxaReq                  staged_req;
     uint64_t                staged_ready = 0;
 
@@ -234,6 +235,7 @@ public:
     cycle_ = 0;
     rr_write_ = 0;
     queue_.clear();
+    desc_present_ = false;
     // perf_stats_ survives: the MPM counters run from device reset.
     for (auto& w : workers_) {
       w.state = WState::IDLE;
@@ -246,6 +248,7 @@ public:
       w.inflight.clear();
       w.oob_queue.clear();
       w.staged = false;
+      w.dispatch_ready = true;
       w.ag_idx = 0;
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
@@ -351,22 +354,30 @@ public:
     bool prefer_idle = false;
     if constexpr (VX_CFG_DXA_PREFER_IDLE != 0) {
       for (const auto &w : workers_) {
-        prefer_idle |= !w.staged && w.state == WState::IDLE;
+        prefer_idle |= w.dispatch_ready && w.state == WState::IDLE;
       }
     }
     bool dispatched = false;
     for (auto& w : workers_) {
+      // A setup slot becomes selectable one cycle after it becomes idle.
+      const bool eligible = !VX_CFG_DXA_PREFER_IDLE || (desc_present_ && w.dispatch_ready);
+      w.dispatch_ready = !w.staged;
       if (w.staged && can_start(w) && cycle_ >= w.staged_ready) {
         w.staged = false;
         start_worker(w, w.staged_req);
-      } else if (!w.staged && !queue_.empty() && !dispatched && (!prefer_idle || w.state == WState::IDLE)) {
+      } else if (eligible && !w.staged && !queue_.empty() && !dispatched && (!prefer_idle || w.state == WState::IDLE)) {
         dispatched = VX_CFG_DXA_PREFER_IDLE != 0;
+        w.dispatch_ready = false;
         w.staged_req   = queue_.front();
         w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
         w.staged       = true;
         queue_.pop_front();
       }
     }
+
+    // The shared registered descriptor read holds the head until accepted.
+    // A pop returns the port to idle even if another request is queued.
+    desc_present_ = !dispatched && !queue_.empty();
 
     // 4) Drain DxaUnit channels → req queue (round-robin).
     drain_req_in();
@@ -1050,6 +1061,7 @@ private:
       simobject_->bar_release_out.at(socket_local_cid).send(x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u), DxaCore::LMEM_WRITE_DELAY);
     }
     ++x.writes_emitted;
+    // Each worker counts its beat before the row arbiter packs partners.
     ++perf_stats_.lmem_writes;
     w.km_elem_idx = next;
 
@@ -1093,6 +1105,7 @@ private:
   DxaCore*    simobject_;
   std::array<Descriptor, VX_DCR_DXA_DESC_COUNT> descriptors_;
   std::deque<DxaReq>     queue_;
+  bool                   desc_present_ = false;
   std::vector<Worker>    workers_;
   static constexpr bool pack_rows = VX_CFG_DXA_LMEM_ROW && DxaCore::LMEM_PORTS_PER_CORE > 1;
   uint32_t rr_write_ = 0;

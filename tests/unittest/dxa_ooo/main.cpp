@@ -45,7 +45,7 @@ void tick(uint32_t cycles = 1) {
 class Driver : public SimObject<Driver> {
 public:
   SimPortOut<DxaReq> req_out{this};
-  SimPortOut<MemRsp> rsp_out{this};
+  SimPortOutArray<MemRsp> rsp_out{this, VX_CFG_DXA_GMEM_PORTS};
   using SimObject::SimObject;
 };
 
@@ -106,7 +106,7 @@ std::shared_ptr<mem_block_t> make_response_data(uint8_t value) {
 }
 
 void send_response(Driver *driver, const MemReq &request, uint8_t value) {
-  driver->rsp_out.send(MemRsp(request.tag, 0, 1, make_response_data(value)));
+  driver->rsp_out.at(0).send(MemRsp(request.tag, 0, 1, make_response_data(value)));
 }
 
 void check_write(const MemReq &write, uint64_t expected_addr,
@@ -130,7 +130,9 @@ int main() {
                            uint32_t(dxa->lmem_req_out.size()));
 
   driver->req_out.bind(&dxa->dxa_req_in.at(0));
-  driver->rsp_out.bind(dxa->gmem_rsp_in.at(0));
+  for (uint32_t i = 0; i < dxa->gmem_rsp_in.size(); ++i) {
+    driver->rsp_out.at(i).bind(dxa->gmem_rsp_in.at(i));
+  }
   for (uint32_t i = 0; i < dxa->gmem_req_out.size(); ++i) {
     dxa->gmem_req_out.at(i)->bind(&sink->gmem_in.at(i));
   }
@@ -163,6 +165,40 @@ int main() {
   req.cta_mask = 1;
   req.smem_addr = smem_base;
   driver->req_out.send(req);
+
+  if constexpr (VX_CFG_DXA_GMEM_PORTS == 2 && VX_CFG_DXA_PREFER_IDLE && VX_CFG_DXA_LMEM_ROW) {
+    tick();
+    req.uuid = 2;
+    req.smem_addr += 5 * line_size;
+    driver->req_out.send(req);
+    uint32_t first[2] = {};
+    for (uint32_t cycle = 1; cycle <= 100; ++cycle) {
+      tick();
+      for (unsigned i = 0; i < 2; ++i) {
+        if (!first[i] && !sink->gmem.at(i).empty()) {
+          first[i] = cycle;
+        }
+      }
+    }
+    if (!first[0] || !first[1]) {
+      fail("missing first read on a worker");
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+      auto &read = sink->gmem.at(i).front();
+      driver->rsp_out.at(i).send(MemRsp(read.tag, 0, 1, make_response_data(0xaa)));
+    }
+    tick(8);
+    auto writes = dxa->perf_stats().lmem_writes;
+    std::cout << "First read cycles " << first[0] << " " << first[1] << ", worker writes " << writes << std::endl;
+    if (first[1] != first[0] + 2) {
+      fail("descriptor fetch needs one cycle between dispatches");
+    }
+    if (sink->lmem.at(0).size() != 1 || sink->lmem.at(1).size() != 1 || writes != 2) {
+      fail("two packed worker writes must both count");
+    }
+    std::cout << "PASSED" << std::endl;
+    return 0;
+  }
 
   std::vector<MemReq> reads;
   for (uint32_t i = 0; i < 100 && reads.size() < 3; ++i) {
