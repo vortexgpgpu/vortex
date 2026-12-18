@@ -959,7 +959,8 @@ public:
             this->alloc_take(trace, first, k);
           } else {
             uint32_t first = col / kAllocCols;
-            bool owned = (col % ncols) == 0 && (tmem_used_ & (mask << first)) == (mask << first);
+            bool owned = col <= kTmemCols - ncols && (col % ncols) == 0
+                      && (tmem_used_ & (mask << first)) == (mask << first);
             for (uint32_t i = first; owned && i < first + k; ++i) {
               owned = (tmem_owner_.at(i) == cta);
             }

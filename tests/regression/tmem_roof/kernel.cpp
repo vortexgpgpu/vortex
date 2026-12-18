@@ -166,6 +166,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
   vx_barrier(sync_bar, num_warps);
   if (warp_rank == 0) {
+#ifdef TMEM_BAD_FREE
+    tm::dealloc(taddr + TMEM_BAD_FREE, 32);
+#else
     tm::dealloc(taddr, tmem_cols);
+#endif
   }
 }

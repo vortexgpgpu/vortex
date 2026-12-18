@@ -642,7 +642,8 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [ACW-1:0] free_idx = ACW'(cs1 / ACOLS);
     logic free_owned;
     always_comb begin
-        free_owned = ((cs1 % (c_nck * ACOLS)) == 0) && ((amap_r & (c_amask << free_idx)) == (c_amask << free_idx));
+        free_owned = (cs1 <= COLS - c_ncols)
+                  && ((cs1 % (c_nck * ACOLS)) == 0) && ((amap_r & (c_amask << free_idx)) == (c_amask << free_idx));
         for (int i = 0; i < ACHUNKS; ++i) begin
             if (1'(((c_amask << free_idx) >> i) & ACHUNKS'(1))) begin
                 free_owned &= (aown_r[i] == cop.header.cta_id);
