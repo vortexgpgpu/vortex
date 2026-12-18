@@ -472,6 +472,11 @@ tests:
     expect_fail: true
     touches: [hw/rtl/rtu, hw/unittest/rtu_tri_pe, hw/unittest/rtu_box_pe, hw/unittest/rtu_xform]
 
+  - id: scheduler-barrier-timeout
+    via: script
+    run: "make -C tests/unittest/bar_timeout run"
+    touches: [sim/simx/scheduler.cpp, sim/simx/scheduler.h, sim/simx/barrier_unit.cpp, sim/simx/barrier_unit.h, tests/unittest/bar_timeout]
+
   - id: dram-memory-adapter
     via: script
     run: "make -C tests/unittest/mem_adapter run"

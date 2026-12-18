@@ -35,6 +35,13 @@ public:
   // posted arrivals from units outside the warp-control path (WG_COMMIT),
   // taken one per cycle when no warp-control op comes
   SimPortIn<BarArrive> arrive_in;
+  // The watchdog observes activity when the barrier store applies the request.
+  // Multiple SFU blocks add an output register. A DXA completion crosses the
+  // completion queue and a register. Each path can advance once per cycle.
+  static constexpr uint32_t kOpApplyLag = VX_CFG_NUM_SFU_BLOCKS > 1 ? 1 : 0;
+  static constexpr uint32_t kEventApplyLag = 2;
+  static constexpr uint32_t kActivitySlots = (kOpApplyLag + 1) + (kEventApplyLag + 1);
+  SimPortOut<bool> active_out;
   // warps a local barrier releases, to the core's warp scheduler
   SimPortOut<uint32_t> unlock_out;
   // Global barriers, through the core's links to the cluster: this core's

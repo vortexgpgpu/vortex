@@ -21,15 +21,6 @@
 
 using namespace vortex;
 
-// Cycles from a barrier op's arrival on req_in to its effect in the barrier
-// store: req_in registers the op a cycle after it read the store, and with
-// several SFU blocks the request is also registered out of its block. A
-// transaction-barrier completion crosses the completion queue and a register
-// before it applies; a global-barrier release applies as it arrives. A release
-// then reaches the warp scheduler registered.
-static constexpr uint32_t kOpApplyLag    = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
-static constexpr uint32_t kEventApplyLag = 2;
-
 // With one core no other core takes part in a global barrier: the core
 // completes it itself, as it does a local barrier, and the device unit is unused.
 static constexpr bool kSingleCore = (VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS) == 1;
@@ -44,6 +35,7 @@ BarrierUnit::BarrierUnit(const SimContext &ctx, const char *name, Core *core, Sc
     : SimObject<BarrierUnit>(ctx, name)
     , req_in(this, 2)
     , arrive_in(this, 4 * VX_CFG_ISSUE_WIDTH)
+    , active_out(this)
     , unlock_out(this)
     , gbar_arrive_out(this)
     , gbar_resume_in(this)
@@ -106,6 +98,9 @@ void BarrierUnit::posted_arrive(const BarArrive &req) {
 }
 
 void BarrierUnit::on_tick() {
+  if (!req_in.empty() || !arrive_in.empty()) {
+    active_out.send(true, kOpApplyLag);
+  }
   if (req_in.empty() && !arrive_in.empty()) {
     this->posted_arrive(arrive_in.peek());
     arrive_in.pop();
@@ -242,6 +237,7 @@ void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
 
 // The raw id carries the CTA in its low byte and the barrier above it.
 void BarrierUnit::on_release(const uint32_t &raw_bar_id) {
+  active_out.send(true, kEventApplyLag);
   this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
 }
 

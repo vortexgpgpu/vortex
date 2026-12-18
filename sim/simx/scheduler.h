@@ -235,7 +235,7 @@ public:
     return active_warps_.none() && cta_fire_cnt_ == 0 && !wspawn_.valid
         && !wspawn_next_.valid && !single_warp_r_
         && stalled_warps_ == stalled_warps_next_ && cta_active_view_ == active_warps_
-        && cta_dispatcher_->settled();
+        && bar_active_in_.size() == 0 && cta_dispatcher_->settled();
   }
 
 protected:
@@ -260,6 +260,7 @@ private:
 
   CtaDispatcher::Ptr cta_dispatcher_;
   BarrierUnit::Ptr   barrier_unit_;
+  SimPortIn<bool> bar_active_in_;
 
   std::vector<warp_t> warps_;
   WarpMask active_warps_;

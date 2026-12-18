@@ -72,6 +72,7 @@ void warp_t::reset(bool launch) {
 Scheduler::Scheduler(const SimContext& ctx, const char* name, Core* core)
     : SimObject<Scheduler>(ctx, name)
     , core_(core)
+    , bar_active_in_(core, BarrierUnit::kActivitySlots)
     , warps_(VX_CFG_NUM_WARPS, VX_CFG_NUM_THREADS)
     , ipdom_size_(VX_CFG_NUM_THREADS - 1)
 {
@@ -82,6 +83,7 @@ Scheduler::Scheduler(const SimContext& ctx, const char* name, Core* core)
   cta_dispatcher_ = SimPlatform::instance().create_object<CtaDispatcher>(sname, core);
   snprintf(sname, sizeof(sname), "%s-barrier", name);
   barrier_unit_ = SimPlatform::instance().create_object<BarrierUnit>(sname, core, this);
+  barrier_unit_->active_out.bind(&bar_active_in_);
 }
 
 Scheduler::~Scheduler() {}
@@ -353,7 +355,11 @@ void Scheduler::check_stall_timeout() {
     timeout_enable_ = true;
   }
   bool all_stalled = active_warps_.any() && (active_warps_ == stalled_warps_);
-  if (!timeout_enable_ || !all_stalled) {
+  const bool bar_active = !bar_active_in_.empty();
+  while (!bar_active_in_.empty()) {
+    bar_active_in_.pop();
+  }
+  if (!timeout_enable_ || !all_stalled || bar_active) {
     timeout_ctr_ = 0;
     return;
   }
