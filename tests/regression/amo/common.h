@@ -59,6 +59,32 @@ static inline bool lrsc_word_breaks(uint32_t c) {
 #define LRSC_WORD_ADD   0x01010101u
 #define LRSC_WORD_MARK  0x5d000000u
 
+// lrsc_own_line: per case, the byte offset from the reserved word of the
+// reserving hart's own write between its load-reserved and its
+// store-conditional, the write's size in bytes, and whether it is an atomic
+// add. The reservation set is the last-level cache line, so the write breaks
+// the reservation exactly when it falls in that line. LRSC_LINE_FAR is past
+// any cache line.
+#define LRSC_LINE_FAR 1024u
+typedef struct {
+  uint16_t wr_off;
+  uint8_t wr_size;
+  uint8_t amo;
+} lrsc_line_case_t;
+static const lrsc_line_case_t lrsc_line_cases[] = {
+    {0, 4, 0},             // the reserved word
+    {1, 1, 0},             // a byte of it
+    {8, 4, 0},             // another word of the line
+    {8, 4, 1},             // an atomic on another word of the line
+    {LRSC_LINE_FAR, 4, 0}, // another line
+    {LRSC_LINE_FAR, 4, 1}, // an atomic on another line
+};
+#define LRSC_LINE_CASES (sizeof(lrsc_line_cases) / sizeof(lrsc_line_cases[0]))
+static inline bool lrsc_line_breaks(uint32_t c) {
+  return lrsc_line_cases[c].wr_off < LRSC_LINE_FAR;
+}
+#define LRSC_LINE_MARK 0x5e000000u
+
 // Starting value of the compare-and-swap counters: nonzero, so no comparand a
 // swap uses is ever zero.
 #define CAS_COUNTER_BASE    0x5a000000u

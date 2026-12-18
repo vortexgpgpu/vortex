@@ -619,6 +619,52 @@ private:
   uint32_t num_cores_;
 };
 
+// 23) LR/SC reservation set on global memory (19 without Zacas): a store or
+//     an atomic of the reserving hart itself into its reserved line makes the
+//     store-conditional fail, and one outside the line does not; the word
+//     agrees with each reported outcome. Thread 0 of block 0 alone runs it
+//     and reports in the first slot.
+class Test_LRSC_OWN_LINE : public ITestCase {
+public:
+  Test_LRSC_OWN_LINE(TestSuite *s)
+      : ITestCase(s, "lrsc_own_line") {}
+  void setup(uint32_t n, uint32_t * /*shared*/, uint32_t *per_hart) override {
+    for (uint32_t h = 0; h < n; ++h) {
+      per_hart[h] = SENTINEL;
+    }
+  }
+  int verify(uint32_t n, uint32_t /*iters*/,
+             const uint32_t * /*shared*/, const uint32_t *per_hart) override {
+    uint32_t expected = 0;
+    for (uint32_t c = 0; c < LRSC_LINE_CASES; ++c) {
+      expected |= (lrsc_line_breaks(c) ? 1u : 0u) << c;
+    }
+    int errors = 0;
+    for (uint32_t h = 1; h < n; ++h) {
+      if (per_hart[h] != SENTINEL) {
+        std::cout << "  slot " << h << " written, only the first slot is" << std::endl;
+        ++errors;
+        break;
+      }
+    }
+    if (per_hart[0] == SENTINEL) {
+      std::cout << "  thread 0 of block 0 did not report" << std::endl;
+      return errors + 1;
+    }
+    const uint32_t fails = per_hart[0] & 0xffff;
+    const uint32_t wrong = per_hart[0] >> 16;
+    if (fails != expected || wrong != 0) {
+      std::cout << "  SC failures 0x" << std::hex << fails << " expected 0x" << expected
+                << ", word disagrees in 0x" << wrong << std::dec << std::endl;
+      ++errors;
+    }
+    return errors;
+  }
+
+private:
+  static constexpr uint32_t SENTINEL = 0xdeadbeefu;
+};
+
 // 17) Compare-and-swap counter on global memory: each hart adds iters by
 //     read/compare-and-swap retries from a nonzero base, so the final word is
 //     base + n * iters only if every swap compared against the word it read.
@@ -1331,6 +1377,7 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   add_test(new Test_LRSC_HART_ISOLATION(this, "lrsc_hart_isolation", (uint32_t)num_threads, false));
   add_test(new Test_LRSC_HART_ISOLATION(this, "lrsc_hart_isolation_lmem", (uint32_t)num_threads, true));
   add_test(new Test_LRSC_WORD_LMEM(this, (uint32_t)num_cores));
+  add_test(new Test_LRSC_OWN_LINE(this));
 #if AMO64_TESTS
   add_test(new Test_AMO64_ARITH(this));
   add_test(new Test_AMO64_ARITH_LMEM(this));

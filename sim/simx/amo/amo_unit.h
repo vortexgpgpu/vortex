@@ -22,12 +22,10 @@ namespace vortex {
 
 // Per-LLC-bank AMO helper: the RVA RMW kernel + a reservation set.
 // Reservations are tracked per hart — each hart owns at most one
-// reservation, which only another hart's committed write to the same
-// line can break. A hart's reservation is never displaced by another
+// reservation, which any committed write to the same line breaks, its
+// own hart's included. A hart's reservation is never displaced by another
 // hart's LR, so a contended LR/SC retry loop always has a winner each
-// round (forward progress); the prior fixed-size CAM could evict a
-// hart's reservation between its own LR and SC and livelock when the
-// number of contending harts exceeded the table size. Owned
+// round (forward progress), however many harts contend. Owned
 // synchronously by CacheBank and exercised from processRequests() in
 // the same cycle as a write-hit.
 class AmoUnit {
@@ -43,24 +41,18 @@ public:
                            bool unsigned_minmax = false,
                            uint64_t cmp = 0) const;
 
-  // LR installs a reservation for (hart_id, line_addr). LRU eviction
-  // when the table is full.
+  // LR installs a reservation for (hart_id, line_addr), replacing the
+  // hart's previous one.
   void reserve(uint32_t hart_id, uint64_t line_addr);
 
   // SC's success criterion: an entry exists for (hart_id, line_addr).
   bool check(uint32_t hart_id, uint64_t line_addr) const;
 
-  // Break reservations on `line_addr` belonging to harts other than
-  // `except_hart_id`. Triggered on every committed write reaching the
-  // LLC bank's tag array (writethroughs from above + AMO commits +
-  // LLC's own write-back write-hit commits).
-  void invalidate(uint64_t line_addr, uint32_t except_hart_id);
-
   // Break every reservation on `line_addr`, the writer's own included.
   void invalidate_all(uint64_t line_addr);
 
-  // Drop the reservation matching this entry. Called on a successful
-  // SC to consume the lock.
+  // Drop the reservation matching this entry. Called on every SC,
+  // whether it succeeds or fails.
   void clear(uint32_t hart_id, uint64_t line_addr);
 
   void reset();

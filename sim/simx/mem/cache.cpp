@@ -1710,12 +1710,12 @@ private:
                                             : rmw.ret_word;
     amo_store_word(rsp_block->data(), byte_off, width, rsp_word);
 
-    // Reservation update before commit so a same-cycle invalidate
-    // from the store path doesn't kill our just-installed entry.
+    // An SC gives up its reservation whether it succeeds or fails; an LR
+    // claims one and stores nothing. A storing commit then breaks every
+    // reservation on the line.
     if (op == MemOp::AMO_LR) {
       amo_unit_.reserve(hid, line_addr);
     } else if (op == MemOp::AMO_SC) {
-      // RVA: SC always invalidates the reservation, success or fail.
       amo_unit_.clear(hid, line_addr);
     }
 
@@ -1741,8 +1741,7 @@ private:
         this->send_mem_req(w);
         DT(3, this->name() << " amo-writethrough: " << w);
       }
-      // Break other harts' reservations on this line.
-      amo_unit_.invalidate(line_addr, /*except=*/hid);
+      amo_unit_.invalidate_all(line_addr);
     }
 
     // A stored result is written back into the line through the pipe, from
@@ -1807,10 +1806,10 @@ private:
     this->send_mem_req(w);
     DT(3, this->name() << " writethrough: " << w);
 #if VX_CFG_EXT_A_ENABLED
-    // Committed write: break other harts' reservations.
+    // A committed write breaks every reservation on its line.
     if (config_.is_llc) {
       uint64_t line_addr = (full_addr >> config_.L) << config_.L;
-      amo_unit_.invalidate(line_addr, /*except=*/hart_id);
+      amo_unit_.invalidate_all(line_addr);
     }
 #endif
     if (need_rsp) {
@@ -2062,12 +2061,12 @@ private:
           hit_sec.dirty_mask |= bank_req.byteen;
         }
 #if VX_CFG_EXT_A_ENABLED
-        // Write-back write-miss replay reaching the LLC tag array:
-        // break other harts' reservations. For the WT wt-merge replay,
+        // Write-back write-miss replay reaching the LLC tag array: break
+        // every reservation on the line. For the WT wt-merge replay,
         // invalidation already fired at miss time.
         if (config_.is_llc && config_.write_back) {
           uint64_t line_addr = (bank_req.addr >> config_.L) << config_.L;
-          amo_unit_.invalidate(line_addr, /*except=*/bank_req.hart_id);
+          amo_unit_.invalidate_all(line_addr);
         }
 #endif
       }
@@ -2182,18 +2181,18 @@ private:
             this->send_mem_req(w);
             DT(3, this->name() << " writethrough: " << w);
 #if VX_CFG_EXT_A_ENABLED
-            // Writethrough commit: break other harts' reservations.
+            // Writethrough commit: break every reservation on the line.
             if (config_.is_llc) {
               uint64_t line_addr = (bank_req.addr >> config_.L) << config_.L;
-              amo_unit_.invalidate(line_addr, /*except=*/bank_req.hart_id);
+              amo_unit_.invalidate_all(line_addr);
             }
 #endif
           }
 #if VX_CFG_EXT_A_ENABLED
-          // Write-back write-hit at LLC: break other harts' reservations.
+          // Write-back write-hit at LLC: break every reservation on the line.
           if (config_.is_llc && config_.write_back) {
             uint64_t line_addr = (bank_req.addr >> config_.L) << config_.L;
-            amo_unit_.invalidate(line_addr, /*except=*/bank_req.hart_id);
+            amo_unit_.invalidate_all(line_addr);
           }
 #endif
         }
