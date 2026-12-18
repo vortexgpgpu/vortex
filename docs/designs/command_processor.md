@@ -480,8 +480,13 @@ before they existed.
 
 **`GPU_DEV_CAPS_EXT`** (`0x00C`) carries the exact counts that no longer fit
 in `GPU_DEV_CAPS`: `[7:0]` socket_size (`VX_CAPS_SOCKET_SIZE`), `[11:8]` the
-RTU trace depth (`VX_CAPS_RTU_TRACE_DEPTH`, 0 without an RTU), the rest zero.
-It reads zero on devices built before it existed, so the decoder falls back to
+RTU trace depth (`VX_CAPS_RTU_TRACE_DEPTH`, 0 without an RTU), and
+`[22:12]` the number of TMEM columns per core (`VX_CAPS_TMEM_COLS`, 0 without
+TMEM). Bits `[31:23]` are reserved and read as zero. To admit a cluster
+requesting TMEM, the runtime requires a reported capacity large enough
+for every CTA's rounded allocation budget and enough slots on issue slice
+zero for every CTA's slice-aligned warps.
+The extension word reads zero on older devices, so the decoder falls back to
 the log2 socket_size field `[16:14]`.
 
 `VX_CAPS_NUM_CORES` is derived, not a field:
