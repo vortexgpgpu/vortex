@@ -36,6 +36,7 @@ public:
     uint32_t data_rate;     // MT/s per pin
     uint32_t latency;       // fixed read latency added in core cycles (PHY, controller, NoC)
     uint32_t queue_size;    // requests a channel holds in flight; 0 = unbounded
+    uint32_t bank_groups = 4;  // per HBM pseudo-channel
   };
 
   // The memory configured in VX_config.toml.

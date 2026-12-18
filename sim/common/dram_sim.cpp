@@ -105,7 +105,7 @@ class BankDram : public DramSim::Impl {
 public:
   explicit BankDram(const DramSim::Config& c)
     : sim_(DramBankSim::Config{c.type, c.num_channels, c.block_size, c.core_clock, c.data_rate,
-                               c.latency, c.queue_size, refresh_mode()}) {}
+                               c.latency, c.queue_size, refresh_mode(), c.bank_groups}) {}
   void reset() override { sim_.reset(); }
   void tick() override { sim_.tick(); }
   bool can_accept(uint32_t channel) const override { return sim_.can_accept(channel); }
@@ -207,12 +207,22 @@ private:
     // Ramulator's 8 Gb organization: 2 pseudo-channels x 4 bank groups x 4
     // banks, 1 KB rows; a 128-bit channel width with the 2n prefetch makes a
     // transaction one 32 B pseudo-channel burst.
-    dram["impl"] = (config.type == Type::HBM3) ? "HBM3" : "HBM2";
-    dram["org"]["preset"] = (config.type == Type::HBM3) ? "HBM3_8Gb" : "HBM2_8Gb";
+    // HBM3E keeps that width as the address granularity only: its 32 B burst
+    // is four clocks (dram_timing::hbm3e_bus_timing), a 64-bit channel's rate.
+    dram["impl"] = (config.type == Type::HBM2) ? "HBM2" : "HBM3";
+    dram["org"]["preset"] = (config.type == Type::HBM2) ? "HBM2_8Gb" : "HBM3_8Gb";
     dram["org"]["density"] = 8192;
     dram["org"]["channel"] = 1;
     dram["org"]["channel_width"] = 128;
-    set_timing(dram["timing"], config.data_rate, dram_timing::hbm_bus_timing, dram_timing::hbm_array_timing);
+    if (config.bank_groups != 4) {
+      // More bank groups at the channel's size: the rows per bank shrink.
+      dram["org"]["bankgroup"] = config.bank_groups;
+      dram["org"]["row"] = (1 << 17) / config.bank_groups;
+    }
+    set_timing(dram["timing"], config.data_rate, dram_timing::hbm_bus(config.type), dram_timing::hbm_array_timing);
+    if (config.type == Type::HBM3E) {
+      dram["timing"]["nCCDL"] = dram_timing::hbm3e_ccdl(config.data_rate);
+    }
   }
 
   static void set_gddr6_device(YAML::Node dram, const Config& config) {
@@ -339,7 +349,7 @@ public:
     : config_(config)
     , channels_(config.num_channels)
     , settle_cycles_(settle_cycles(config)) {
-    auto geometry = dram_timing::geometry(config.type);
+    auto geometry = dram_timing::geometry(config.type, config.bank_groups);
     row_visit_bits_ = geometry.log2_visit;
     bank_bits_ = geometry.bank_bits();
     column_bits_ = geometry.log2_row_bursts;
@@ -446,6 +456,7 @@ DramSim::Config DramSim::platform_config() {
   config.data_rate    = VX_CFG_PLATFORM_MEMORY_DATA_RATE;
   config.latency      = VX_CFG_PLATFORM_MEMORY_LATENCY;
   config.queue_size   = VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE;
+  config.bank_groups  = VX_CFG_PLATFORM_MEMORY_BANK_GROUPS;
   return config;
 }
 
