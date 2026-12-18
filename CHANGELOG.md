@@ -151,6 +151,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **WGMMA is asynchronous only (`vx_tensor.h`).** `wgmma_context::wgmma_sync`/`wgmma_async` become `mma_async`; completion
   is `ctx::commit_groups<D>` (`commit_group`, `wait_group<N>`) or `ctx::commit`; `wg_*` helpers lose the prefix. *Why:* the
   Hopper model, one WGMMA path. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §2.6.
+- **`VX_CFG_TCU_DSM_ENABLE` renamed `VX_CFG_TCU_ZERO_GATE_ENABLE`.** `VX_tcu_dsm` is `tcu/tfr/VX_tcu_tfr_zero_gate`; a non-TFR
+  backend now fails to build. *Why:* DSM reads as distributed shared memory, and the gate is TFR-only, not sparsity. Same RTL.
+  See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md) §4.8.
 - **`VX_fpu_fpnew` no longer patches cvfpu:** F2F infinity/tininess, div/sqrt NaN-boxing, 0/0 DZ and FP32-only int64
   conversions come from cvfpu as is. *Why:* FPnew is optional (STD is the default); its bugs belong upstream. See
   [floating_point_unit.md](docs/designs/floating_point_unit.md) §5.

@@ -32,7 +32,7 @@ and writes the accumulator registers like any other instruction.
 | WGMMA: a warpgroup of `Q` warps shares B from shared memory; A from registers or shared memory. It issues asynchronously: the warp's slice stays open to other warps, and barriers report when a warp's WGMMAs have read their operands | `VX_CFG_TCU_WGMMA_ENABLE` |
 | 2:4 structured sparsity of A | `VX_CFG_TCU_SPARSE_ENABLE` |
 | block-scaled formats (mxfp8, mxbf8, mxfp4, nvfp4) | `VX_CFG_TCU_MX_ENABLE` |
-| dynamic masking of zero operands | `VX_CFG_TCU_DSM_ENABLE` |
+| zero gate: drop terms with a zero operand (`TFR` only) | `VX_CFG_TCU_ZERO_GATE_ENABLE` |
 
 The extension is reported as `VX_ISA_EXT_TCU` (bit 9 of `VX_CFG_MISA_EXT`) in
 the device ISA caps.
@@ -371,7 +371,7 @@ The register arm of B is padded to the B buffer's width.
 |---|---|---|
 | sparse gather (`VX_tcu_sp_sel` in the core, `VX_tcu_sp_mux` per element) | `TCU_SPARSE_ENABLE` | picks, per dot product, the two of every four B candidates the validity metadata marks |
 | MX scale addressing (in `VX_tcu_core`) | `TCU_MX_ENABLE` | addresses the scale byte of each lane's block for A and B |
-| dynamic sparsity mask (`VX_tcu_dsm`) | `TCU_DSM_ENABLE` | masks a lane whose A or B element is zero |
+| zero gate (`VX_tcu_tfr_zero_gate`) | `TCU_ZERO_GATE_ENABLE` | masks a lane whose A or B element is zero |
 
 Sparse WGMMA reads B K-major from shared memory and sparse WMMA reads it
 N-major from registers; each has its own gather-index formula.
@@ -590,14 +590,14 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 - **Cost:** throughput ÷ `R`, plus `(R − 1) × TC_M × TC_N / R` words of slice
   registers.
 
-### 4.10 Zero-operand masking (`TCU_DSM_ENABLE`)
+### 4.10 Zero-operand masking (`TCU_ZERO_GATE_ENABLE`)
 
 - **Problem:** activations and pruned weights hold many zeros; their products
   still switch the multipliers and the reduction.
-- **Mechanism:** `VX_tcu_dsm` (⑦, §3.7) flags each element whose A or B is
+- **Mechanism:** `VX_tcu_tfr_zero_gate` (⑦, §3.7) flags each element whose A or B is
   zero, and the `TFR` datapath drops those terms
   ([`VX_tcu_pe.sv`](../../hw/rtl/tcu/VX_tcu_pe.sv),
-  [FEDP §4.8](tensor_core_fused_dot_product_unit.md#48-masked-lanes-tcu_dsm_enable)).
+  [FEDP §4.8](tensor_core_fused_dot_product_unit.md#48-masked-lanes-tcu_zero_gate_enable)).
 - **Gain:** dynamic energy only; not measured (no gate measures power).
   Cycles do not change.
 - **Cost:** zero detectors and one register of `FEDP_K × 8` mask bits per
@@ -706,7 +706,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K` |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op (§3.8) |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
-| `VX_CFG_TCU_DSM_ENABLE` | false | dynamic sparsity mask |
+| `VX_CFG_TCU_ZERO_GATE_ENABLE` | false | zero gate (`TFR` only) |
 | `VX_CFG_TCU_MX_ENABLE` | false | block-scaled formats |
 | `VX_CFG_TCU_{FP16,TF32,FP8,FP4,INT8,INT4,MXFP4,NVFP4,LNSF4}_ENABLE` | FP16 only | per-format datapaths |
 | `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | 5 | fraction bits of the LNSF4 antilog table (2..8) |

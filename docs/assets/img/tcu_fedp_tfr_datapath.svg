@@ -43,9 +43,9 @@
   <text x="422" y="128" class="ts">one scale byte of A and one of B</text>
   <text x="422" y="144" class="ts">per scale slot (SF slots)</text>
   <rect x="780" y="86" width="380" height="72" rx="6" class="core"/>
-  <text x="792" y="108" class="th">zero-operand mask — VX_tcu_dsm</text>
+  <text x="792" y="108" class="th">zero gate — VX_tcu_tfr_zero_gate</text>
   <text x="792" y="128" class="ts">one valid bit per 4-bit element slot</text>
-  <text x="792" y="144" class="ts">TCU_DSM_ENABLE; all ones otherwise</text>
+  <text x="792" y="144" class="ts">TCU_ZERO_GATE_ENABLE; all ones otherwise</text>
 
   <!-- oracle note -->
   <rect x="1210" y="52" width="326" height="190" rx="6" class="none"/>

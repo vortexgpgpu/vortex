@@ -746,8 +746,8 @@ VX_CFG_TCU_LNSF4_ENABLE = false
 VX_CFG_TCU_LNSF4_ANTILOG_BITS = 5
 # Tensor core: 2:4 structured sparsity, with metadata selecting which B elements meet each compressed A element.
 VX_CFG_TCU_SPARSE_ENABLE = false
-# Tensor core: dynamic sparsity mask that disables dot-product terms whose A or B element is zero (TFR backend).
-VX_CFG_TCU_DSM_ENABLE = false
+# Tensor core: zero gate that drops dot-product terms whose A or B element is zero, to save dynamic energy (TFR backend only).
+VX_CFG_TCU_ZERO_GATE_ENABLE = false
 # Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the lock that gives the shared one to one CTA at a time.
 # WGMMA issues asynchronously: its micro-ops hold only the slice's tensor core, WG_COMMIT arrives on a local barrier
 # once the warp's earlier WGMMAs have read their operands, and WG_WAIT waits on that barrier without draining the warp.

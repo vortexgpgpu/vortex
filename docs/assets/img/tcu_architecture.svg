@@ -126,7 +126,7 @@
   <text x="1154" y="560" class="t"><tspan class="num">⑦</tspan> lane conditioning</text>
   <text x="1154" y="582" class="ts">sparse: 2:4 gather of B by the validity metadata</text>
   <text x="1154" y="598" class="ts">MX: per-block scale bytes for A and B</text>
-  <text x="1154" y="614" class="ts">DSM: mask lanes whose operand is zero</text>
+  <text x="1154" y="614" class="ts">zero gate: drop lanes whose operand is zero</text>
   <rect x="1142" y="644" width="382" height="92" rx="4" class="pe"/>
   <text x="1154" y="666" class="t"><tspan class="num">⑧</tspan> FEDP grid</text>
   <text x="1154" y="688" class="ts">TC_M × TC_N fused dot products, each</text>
