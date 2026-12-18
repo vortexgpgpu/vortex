@@ -171,10 +171,13 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       ring.commit_group();
       ring.wait_group<1>();
     }
-    // the other consumer may start its tile: arrives once this tile's
-    // WGMMAs have read their operands
+    // the other consumer may start its next tile, j + 1: arrives once this
+    // tile's WGMMAs have read their operands. With no tile j + 1 nobody waits,
+    // so no arrival is left in flight when the CTA exits.
     const uint32_t o = 1 - c;
-    ctx::commit(vt::make_arrival(bar_id(kBarOrder + o), kWG, ((order_ph >> o) ^ i) & 1));
+    if (j + 1 < my_tiles) {
+      ctx::commit(vt::make_arrival(bar_id(kBarOrder + o), kWG, ((order_ph >> o) ^ i) & 1));
+    }
     const uint32_t t = cta_lin + j * ncta;
     auto pT = pC + ((t / tiles_x) * kCtaM + wm * ctx::xtileM) * N + (t % tiles_x) * kCtaN;
     ctx::store_matrix_sync(pT, fragC, N);
