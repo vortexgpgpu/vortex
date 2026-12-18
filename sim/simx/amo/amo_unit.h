@@ -56,6 +56,9 @@ public:
   // LLC's own write-back write-hit commits).
   void invalidate(uint64_t line_addr, uint32_t except_hart_id);
 
+  // Break every reservation on `line_addr`, the writer's own included.
+  void invalidate_all(uint64_t line_addr);
+
   // Drop the reservation matching this entry. Called on a successful
   // SC to consume the lock.
   void clear(uint32_t hart_id, uint64_t line_addr);

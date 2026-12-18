@@ -340,7 +340,8 @@ RISC-V allows `SC` to fail for any reason, so capacity eviction, an index
 conflict between two lines, and a refused `LR` are all conforming. What the
 specification forbids is a spurious **success**, and every path that can
 write the line — an atomic's store, a plain store arriving write-through
-from above, the LLC's own write hit — drives `res_invalidate`. Forward
+from above, the LLC's own write hit — drives `res_invalidate`. The one
+exception is a DMA row write into local memory (§7). Forward
 progress is the system property the hold credit exists to preserve: one hart
 wins each round.
 
@@ -462,7 +463,19 @@ as success for every upper-lane `SC`.
 
 A plain store reaches the reservation stage the same way an atomic does, one
 cycle after acceptance, so a plain store to a reserved word breaks the
-reservation.
+reservation. The reservation set is the bank word (`XLEN` bits): a store or
+an atomic to any of its bytes breaks it, whichever hart makes it, so on a
+64-bit hart a write to one 32-bit half breaks a reservation on the other.
+
+**A DMA row write leaves reservations in place.** DXA row writes take the
+bank's port without passing the reservation stage, so an `SC` still succeeds
+after a DMA write into its reserved word. RISC-V requires that `SC` to fail
+(a write from a device other than a hart between the `LR` and the `SC`); this
+is a documented departure (§11). As with an asynchronous copy into shared
+memory on NVIDIA GPUs, a program orders such a write against its atomics
+through the copy's completion barrier, never through a reservation. Breaking
+them would cost a register per bank and +108 LUTs (+0.75%) on the `lmem`
+Beacon DUT (`logic_gate`, 2026-12-18), with the depth unchanged.
 
 **Wide atomics (AMO64).** The two words of a 64-bit atomic on a 32-bit hart sit
 in adjacent banks on one row, and arrive as one warp request whose two lanes
@@ -569,6 +582,7 @@ is the LLC.
 | 13, 14 | `amoadd_lmem`, `lrsc_lmem` | cases 0 and 7 on local memory |
 | 15, 16 | `cas_ladder`, `cas_lmem` | every hart races compare-and-swap for each slot; compiled only with Zacas |
 | 17, 18 | `cas_counter`, `cas_counter_lmem` | compare-and-swap increment from a nonzero base |
+| `lrsc_word_lmem` | between a local-memory `LR` and its `SC`, another hart stores a byte, a half-word or a word, or adds atomically; or the reserving hart stores | the `SC` fails exactly when the write fell in the reserved bank word, and the word agrees with each outcome |
 | `amo64_*` | `arith`, `bits` (global and local), `cas_counter`, `cas_counter_lmem`, `cas_ladder` | every 64-bit atomic, contended; operands that make each half matter, and every returned old value checked; on a 64-bit hart, or a 32-bit one with AMO64 |
 | `amo64_illegal` | a 32-bit hart's refused `.D` encodings | `LR.D`, an odd `rd` or `rs2` pair (AMO64) or any `.D` atomic (without), trap with `mcause` 2 and leave memory alone |
 | `amo64_war`, `amo64_war_lmem` | a load into `rd+1` that misses, then `amoadd.d` | the atomic waits for the older write of `rd+1`; every old value decodable and the counter exact |
@@ -598,7 +612,9 @@ variants apart.
 - **Reservation-policy convergence** between SimX and RTL (§8). Converging
   means adopting the bounded station set in SimX; until then `LR`/`SC`
   applications are excluded from `model_parity`.
-- **Local-memory reservation granularity.** The RTL local-memory bank
-  reserves and invalidates on the bank word; SimX keys on the request's byte
-  address. They agree for operations on the same address and can differ for
-  a store to a different byte of the same word.
+- **The writer's own reservation at the LLC.** A store or atomic that commits
+  at the LLC breaks every reservation on the line in the RTL, its writer's
+  included; SimX's LLC spares the writer's own. Local memory agrees.
+- **DMA writes and local-memory reservations.** A DXA row write into a
+  reserved local-memory word leaves the reservation valid in both models,
+  against the RISC-V rule for writes from devices other than harts (§7).

@@ -568,6 +568,57 @@ private:
   bool lmem_;
 };
 
+// 22) LR/SC reservation set on local memory (18 without Zacas): in each
+//     block, a store or an atomic of another hart, or a store of the reserving
+//     hart, into the reserved bank word makes the store-conditional fail, and
+//     one outside it does not; the word agrees with each reported outcome.
+//     Thread 0 of each block, one block per core, reports in its block's slot.
+class Test_LRSC_WORD_LMEM : public ITestCase {
+public:
+  Test_LRSC_WORD_LMEM(TestSuite *s, uint32_t num_cores)
+      : ITestCase(s, "lrsc_word_lmem")
+      , num_cores_(num_cores) {}
+  void setup(uint32_t n, uint32_t * /*shared*/, uint32_t *per_hart) override {
+    for (uint32_t h = 0; h < n; ++h) {
+      per_hart[h] = SENTINEL;
+    }
+  }
+  int verify(uint32_t n, uint32_t /*iters*/,
+             const uint32_t * /*shared*/, const uint32_t *per_hart) override {
+    uint32_t expected = 0;
+    for (uint32_t c = 0; c < LRSC_WORD_CASES; ++c) {
+      expected |= (lrsc_word_breaks(c) ? 1u : 0u) << c;
+    }
+    int errors = 0;
+    uint32_t records = 0;
+    for (uint32_t b = 0; b < n; ++b) {
+      if (per_hart[b] == SENTINEL) {
+        continue;
+      }
+      ++records;
+      const uint32_t fails = per_hart[b] & 0xffff;
+      const uint32_t wrong = per_hart[b] >> 16;
+      if (b >= num_cores_ || fails != expected || wrong != 0) {
+        if (errors < 8) {
+          std::cout << "  block " << b << ": SC failures 0x" << std::hex << fails
+                    << " expected 0x" << expected << ", word disagrees in 0x" << wrong
+                    << std::dec << std::endl;
+        }
+        ++errors;
+      }
+    }
+    if (records != num_cores_) {
+      std::cout << "  " << records << " blocks reported, expected " << num_cores_ << std::endl;
+      ++errors;
+    }
+    return errors;
+  }
+
+private:
+  static constexpr uint32_t SENTINEL = 0xdeadbeefu;
+  uint32_t num_cores_;
+};
+
 // 17) Compare-and-swap counter on global memory: each hart adds iters by
 //     read/compare-and-swap retries from a nonzero base, so the final word is
 //     base + n * iters only if every swap compared against the word it read.
@@ -1249,6 +1300,8 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   // expected count; query it from the device caps.
   uint64_t num_threads = 0;
   vx_dev_caps(device, VX_CAPS_NUM_THREADS, &num_threads);
+  uint64_t num_cores = 0;
+  vx_dev_caps(device, VX_CAPS_NUM_CORES, &num_cores);
 
   add_test(new Test_AMOADD(this));
   add_test(new Test_AMOOR(this));
@@ -1277,6 +1330,7 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
 #endif
   add_test(new Test_LRSC_HART_ISOLATION(this, "lrsc_hart_isolation", (uint32_t)num_threads, false));
   add_test(new Test_LRSC_HART_ISOLATION(this, "lrsc_hart_isolation_lmem", (uint32_t)num_threads, true));
+  add_test(new Test_LRSC_WORD_LMEM(this, (uint32_t)num_cores));
 #if AMO64_TESTS
   add_test(new Test_AMO64_ARITH(this));
   add_test(new Test_AMO64_ARITH_LMEM(this));

@@ -50,6 +50,16 @@ void AmoUnit::invalidate(uint64_t line_addr, uint32_t except_hart_id) {
   }
 }
 
+void AmoUnit::invalidate_all(uint64_t line_addr) {
+  for (auto it = reservations_.begin(); it != reservations_.end();) {
+    if (it->second == line_addr) {
+      it = reservations_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
 void AmoUnit::clear(uint32_t hart_id, uint64_t line_addr) {
   auto it = reservations_.find(hart_id);
   if (it != reservations_.end() && it->second == line_addr) {

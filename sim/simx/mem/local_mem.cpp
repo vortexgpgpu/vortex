@@ -186,7 +186,7 @@ protected:
     uint32_t hart_id = make_hart_id(req.cid, req.wid, req.tids.at(i));
     if (req.is_amo()) {
       // Shared-memory atomics read-modify-write in place and return the old
-      // word; LR/SC reservations are kept per hart.
+      // word; LR/SC reservations are kept per hart, each on a bank word.
       const uint32_t bmask    = VX_CFG_MEM_BLOCK_SIZE - 1;
       const uint32_t byte_off = (uint32_t)(la & bmask);
       const uint64_t byteen   = req.byteen.at(i);
@@ -195,7 +195,8 @@ protected:
       const bool     is_wide  = this->is_wide_amo(req, i);
       const bool     is_lr    = (req.op == MemOp::AMO_LR);
       const bool     is_sc    = (req.op == MemOp::AMO_SC);
-      const bool     sc_fail  = is_sc && !amo_unit_.check(hart_id, la);
+      const uint64_t res_word = this->bank_word(req.addrs.at(i));
+      const bool     sc_fail  = is_sc && !amo_unit_.check(hart_id, res_word);
       const bool     do_store = !is_lr && !sc_fail;
 
       uint8_t obuf[8] = {0};
@@ -212,22 +213,22 @@ protected:
       amo_store_word(rsp_data->data(), byte_off, width, ret_word);
 
       // An SC gives up its own reservation whether it succeeds or fails; an
-      // LR claims one. A committed store breaks every other hart's
-      // reservation on the word, or a second hart's stale reservation would
-      // survive the first hart's successful SC and one update would be lost.
+      // LR claims one. A committed store breaks every reservation on the
+      // word, or a second hart's stale reservation would survive the first
+      // hart's successful SC and one update would be lost.
       if (is_lr) {
-        amo_unit_.reserve(hart_id, la);
+        amo_unit_.reserve(hart_id, res_word);
       } else if (is_sc) {
-        amo_unit_.clear(hart_id, la);
+        amo_unit_.clear(hart_id, res_word);
       }
       if (do_store) {
         uint8_t sbuf[8];
         amo_store_word(sbuf, 0, width, rmw.new_word);
         ram_.write(sbuf, la, wbytes);
-        amo_unit_.invalidate(la, hart_id);
+        amo_unit_.invalidate_all(res_word);
         // a 64-bit atomic on a 32-bit hart writes the words of two banks
         if (is_wide) {
-          amo_unit_.invalidate(la + (1u << lg2_word_), hart_id);
+          amo_unit_.invalidate_all(res_word + 1);
         }
       }
       // an atomic responds, so it counts as a read, of each bank it reads
@@ -243,10 +244,9 @@ protected:
         }
       }
 #if VX_CFG_EXT_A_ENABLED
-      // A plain store breaks a reservation on the word it writes, as an
-      // atomic's commit does, or a store between a hart's load-reserved and
-      // its store-conditional would go unnoticed.
-      amo_unit_.invalidate(la, hart_id);
+      // A plain store breaks every reservation on the bank word it writes, as
+      // an atomic's commit does, whichever of the word's bytes it writes.
+      amo_unit_.invalidate_all(this->bank_word(req.addrs.at(i)));
 #endif
       ++perf_stats_.writes;
       return nullptr;
@@ -312,9 +312,7 @@ protected:
             ram_.write(&value, line_addr + b, 1);
           }
         }
-#if VX_CFG_EXT_A_ENABLED
-        amo_unit_.invalidate(to_local_addr(req.addr), req.hart_id);
-#endif
+        // A row write leaves every LR/SC reservation in place.
       } else {
         MemRsp rsp{req.tag, req.hart_id, req.uuid};
         auto rsp_data = make_mem_block();
