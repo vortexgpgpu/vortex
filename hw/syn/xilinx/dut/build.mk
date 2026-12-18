@@ -25,9 +25,11 @@ FPU_IP            = $($(DUT)_IP)
 override CONFIGS += $($(DUT)_CFG)
 
 # The DUT's clocks besides clk (project.tcl constrains them), and how Beacon's
-# elaboration treats its RAMs (circt_elaborate.sh -m).
+# elaboration treats its RAMs (circt_elaborate.sh -m) and which modules it
+# leaves as black boxes (-b).
 export EXTRA_CLOCKS := $($(DUT)_CLOCKS)
 BEACON_MEM_MODE := $(or $($(DUT)_BEACON_MEM),off)
+BEACON_BLACKBOX := $($(DUT)_BEACON_BLACKBOX)
 
 include ../common.mk
 
