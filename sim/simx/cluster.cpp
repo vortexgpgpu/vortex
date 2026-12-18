@@ -107,11 +107,12 @@ public:
         true,                          // core-response register (behind the bypass layer)
         0,                             // read_merge
         CP_ON_L2 != 0,                 // write_around
-        VX_CFG_L2_MRSQ_SIZE != 0,      // memory-response queue
+        VX_CFG_L2_MRSQ_SIZE,      // memory-response queue
         false,                         // memory-response slice
         true,                          // next_is_poc
         false,                         // line merging
         true,                          // core-request skid
+        false, true, VX_CFG_L2_CRSQ_SIZE, VX_CFG_L2_MREQ_SIZE,
       });
     }
 

@@ -602,6 +602,9 @@ VX_CFG_DCACHE_MREQ_SIZE = 0
 # Data cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two.
 VX_CFG_DCACHE_CRSQ_SIZE = 0
 
+# Model the configured bank FIFOs and the private-cache response skid in SimX.
+VX_CFG_CACHE_QUEUE_MODEL = 0
+
 # Instruction cache instances per socket, shared by its cores; 0 when the icache is disabled.
 VX_CFG_NUM_ICACHES = "expr: up($VX_CFG_SOCKET_SIZE / 4) if $VX_CFG_ICACHE_ENABLE else 0"
 # Data cache instances per socket, shared by its cores; 0 when the dcache is disabled.

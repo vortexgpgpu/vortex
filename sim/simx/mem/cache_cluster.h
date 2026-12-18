@@ -31,6 +31,7 @@ public:
 							uint32_t num_units,
 							const Cache::Config& cache_config);
 	~CacheCluster();
+	bool bind_response_peer(unsigned port, SimPortIn<MemRsp>& peer);
 
 	Cache::PerfStats perf_stats() const;
 

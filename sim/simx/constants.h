@@ -89,6 +89,10 @@ static_assert(DCACHE_CHANNELS != 0 && (VX_CFG_NUM_LSU_LANES % DCACHE_CHANNELS) =
 static_assert((VX_CFG_NUM_LSU_LANES > 1 && DCACHE_WORD_SIZE > LSU_WORD_SIZE)
            || DCACHE_CHANNELS == VX_CFG_NUM_LSU_LANES,
               "without a coalescer, DCACHE_CHANNELS must equal NUM_LSU_LANES");
+// A private, directly linked cache holds a merged read in its own register.
+inline constexpr uint32_t DCACHE_CLIENT_RSP_SLOTS =
+    (VX_CFG_CACHE_QUEUE_MODEL && VX_CFG_DCACHE_ENABLED && VX_CFG_NUM_DCACHES == VX_CFG_SOCKET_SIZE
+     && VX_CFG_L1_LINK_LATENCY == 0 && VX_CFG_DCACHE_READ_MERGE && DCACHE_CHANNELS > 1) ? 2 : 3;
 inline constexpr uint32_t VX_CFG_DCACHE_NUM_REQS	= (VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS);
 
 inline constexpr uint32_t NUM_SOCKETS     = __UP(VX_CFG_NUM_CORES / VX_CFG_SOCKET_SIZE);

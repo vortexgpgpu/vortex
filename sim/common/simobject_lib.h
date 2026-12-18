@@ -580,12 +580,14 @@ public:
               uint32_t num_inputs,
               uint32_t num_outputs,
               uint32_t req_delay,
-              uint32_t rsp_delay)
+              uint32_t rsp_delay,
+              uint32_t req_slots = 2,
+              uint32_t rsp_slots = 2)
     : SimObject<TxRxArbiter<Req, Rsp>>(ctx, name)
-    , ReqIn(this, num_inputs, 2)
+    , ReqIn(this, num_inputs, req_slots)
     , RspOut(this, num_inputs)
     , ReqOut(this, num_outputs)
-    , RspIn(this, num_outputs, 2)
+    , RspIn(this, num_outputs, rsp_slots)
     , req_delay_(req_delay)
     , rsp_delay_(rsp_delay)
     , lg2_num_reqs_(log2ceil((num_inputs + num_outputs - 1) / num_outputs))
@@ -687,13 +689,14 @@ public:
                uint32_t num_outputs,
                std::function<uint32_t(const Req& req)> output_sel,
                uint32_t req_delay,
-               uint32_t rsp_delay)
+               uint32_t rsp_delay,
+               uint32_t rsp_slots = 2)
     : SimObject<TxRxCrossBar<Req, Rsp>>(ctx, name)
     , crossbar_(ReqXbar::Create(name, type, num_inputs, num_outputs, std::move(output_sel), req_delay))
     , ReqIn(crossbar_->Inputs)
     , RspOut(this, num_inputs)
     , ReqOut(this, num_outputs)
-    , RspIn(this, num_outputs, 2)
+    , RspIn(this, num_outputs, rsp_slots)
     , req_tagged_(this, num_outputs, 2)
     , arbiter_(type, num_outputs)
     , rsp_delay_(rsp_delay)

@@ -3368,9 +3368,9 @@ public:
 
   CacheRspMcast(const SimContext &ctx, const char *name, uint32_t num_banks,
                 uint32_t num_outputs, uint32_t merge_group, bool merge_line,
-                uint32_t out_delay, bool port_stages)
+                uint32_t out_delay, bool port_stages, uint32_t rsp_slots)
       : SimObject<CacheRspMcast>(ctx, name)
-      , RspIn(this, num_banks, 2)
+      , RspIn(this, num_banks, rsp_slots)
       , RspOut(this, num_outputs)
       , lg2_outputs_(log2ceil(num_outputs))
       , merge_group_(merge_group)
@@ -3596,9 +3596,16 @@ public:
     }
 
     // create non-cacheable arbiter
+    const uint32_t crsq = VX_CFG_CACHE_QUEUE_MODEL ? 1u << log2ceil(2 + config_.crsq_size) : 2;
+    const uint32_t pipe = config_.latency;
+    const uint32_t dirty = config_.write_back ? std::max(config_.mshr_size * 1u, (pipe + 2) * params_.sectors_per_line) : 0;
+    const uint32_t mreq = VX_CFG_CACHE_QUEUE_MODEL
+        ? 1u << log2ceil(std::max(2 * pipe, dirty) + config_.mreq_size) : 2;
+    const uint32_t mrsq = VX_CFG_CACHE_QUEUE_MODEL && config_.mrsq_size ? config_.mrsq_size : 2;
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
       snprintf(sname, 100, "%s-nc_arb%d", simobject->name().c_str(), i);
-      nc_mem_arbs_.at(i) = MemArbiter::Create(sname, ArbiterType::Priority, 2, 1);
+      nc_mem_arbs_.at(i) = MemArbiter::Create(sname, ArbiterType::Priority, 2, 1, 0, 0,
+                                              num_banks == config_.mem_ports ? mreq : 2, mrsq);
     }
     nc_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.mem_ports, 2);
     nc_bypass_out_ = SimPortOutArray<MemReq>(simobject, config_.mem_ports);
@@ -3620,7 +3627,7 @@ public:
     // A memory response reaches its bank through the port's response queue,
     // when there is one, and a response network registered at every level.
     // The taps carry what the bank arbiter's response delay does not.
-    uint32_t mem_rsp_regs = omega_stages(config_.mem_ports, num_banks) + (config_.mem_rsp_queue ? 1 : 0);
+    uint32_t mem_rsp_regs = omega_stages(config_.mem_ports, num_banks) + (config_.mrsq_size ? 1 : 0);
     uint32_t mem_rsp_credit = mem_arb_rsp_delay + (config_.mem_rsp_slice ? 1 : 0);
     VX_ASSERT(mem_rsp_regs >= mem_rsp_credit, "memory response path shorter than its arbiter");
     uint32_t tap_delay = mem_rsp_regs - mem_rsp_credit;
@@ -3642,7 +3649,7 @@ public:
 
     snprintf(sname, 100, "%s-mem_arb", simobject->name().c_str());
     auto bank_mem_arb = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_banks, config_.mem_ports,
-                                           mem_arb_delay + mem_net_extra, mem_arb_rsp_delay);
+                                           mem_arb_delay + mem_net_extra, mem_arb_rsp_delay, mreq);
 
     // Connect bank's memory arbiter to non-cacheable arbiter's input port 0
     if (mem_net_extra != 0) {
@@ -3697,17 +3704,18 @@ public:
       core_rsp_delay_ = 1;
     } else if (config_.core_out_buf) {
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel, 0,
-                                               use_nc_arb() ? omega_stages(num_banks, config_.num_inputs) : 0);
+                                               use_nc_arb() ? omega_stages(num_banks, config_.num_inputs) : 0, crsq);
       core_rsp_delay_ = omega_stages(num_banks, config_.num_inputs);
     } else {
-      bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel);
+      bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel,
+          default_delay(config_.num_inputs, num_banks), default_delay(config_.num_inputs, num_banks), crsq);
     }
     if (config_.nc_enable && !VX_CFG_CACHE_NC_ARB) {
       ++core_rsp_delay_;
     }
     if (port_arb_->merge_bits() != 0) {
       rsp_mcast_ = CacheRspMcast::Create(sname, num_banks, config_.num_inputs, port_arb_->merge_bits(), merge_line,
-                                         core_rsp_delay_, config_.port_stages);
+                                         core_rsp_delay_, config_.port_stages, crsq);
       mcast_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 2);
       for (uint32_t i = 0; i < config_.num_inputs; ++i) {
         if (!use_nc_arb()) {
@@ -3725,7 +3733,11 @@ public:
       // bind core ports
       port_arb_->ReqOut.at(i).bind(&banks_.at(i)->core_req_in);
       port_arb_->attach_bank(i, &banks_.at(i)->core_req_in);
-      banks_.at(i)->core_rsp_out.bind(rsp_mcast_ ? &rsp_mcast_->RspIn.at(i) : &bank_core_xbar_->RspIn.at(i));
+      auto& queue = rsp_mcast_ ? rsp_mcast_->RspIn.at(i) : bank_core_xbar_->RspIn.at(i);
+      if (VX_CFG_CACHE_QUEUE_MODEL) {
+        queue.set_registered_ready(true);
+      }
+      banks_.at(i)->core_rsp_out.bind(&queue);
 
       // bind memory ports
       banks_.at(i)->mem_req_out.bind(&bank_mem_arb->ReqIn.at(this->bank_lane(i)));
@@ -3736,7 +3748,11 @@ public:
     // arbiter's non-cacheable requests on ports of its own.
     io_req_in_ = SimPortInArray<MemReq>(simobject, config_.num_inputs, 2);
     if (bank_core_xbar_) {
-      bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 2);
+      const bool direct = num_banks == 1 && config_.num_inputs == 1;
+      bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, direct ? crsq : 2);
+      if (direct && VX_CFG_CACHE_QUEUE_MODEL) {
+        bank_rsp_in_.at(0).set_registered_ready(true);
+      }
     }
     for (uint32_t i = 0; i < config_.num_inputs; ++i) {
       if (bank_core_xbar_) {

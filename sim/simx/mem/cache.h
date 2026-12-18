@@ -50,13 +50,15 @@ public:
 		bool    core_out_buf = false; // registered core-response port
 		uint8_t read_merge = 0;	// merge same-word reads within groups of this many adjacent ports (0: off)
 		bool    write_around = false; // a no-allocate write miss goes to memory (write-back only)
-		bool    mem_rsp_queue = false; // memory responses enter through a response queue
+		uint32_t mrsq_size = 0; // memory responses enter through a response queue
 		bool    mem_rsp_slice = false; // a registered boundary ahead of the memory-response port stands for that queue's register
 		bool    next_is_poc = true;    // the next level is the point of coherence: an acquire alone stops here
 		bool    merge_line = false;    // read merging takes any read of the same line, each merged port keeping its own tag and word
 		bool    core_req_skid = false; // banks behind a combinational request crossbar take requests through a skid register
 		bool    set_hash = false;      // hashed set index
     bool port_stages = true;       // a request stage at the ports over more than four, and with read merging a response stage over more than two
+    uint32_t crsq_size = 0;
+    uint32_t mreq_size = 0;
   };
 
   struct PerfStats {
