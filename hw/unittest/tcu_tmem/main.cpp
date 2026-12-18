@@ -1,0 +1,83 @@
+#include "VVX_tcu_tmem_top.h"
+#include <cstdlib>
+#include <cstdio>
+
+int main() {
+  VVX_tcu_tmem_top dut;
+  int cycle = 0;
+  auto tick = [&]() {
+    dut.clk = 1;
+    dut.eval();
+    dut.clk = 0;
+    dut.eval();
+    ++cycle;
+  };
+  auto check = [&](bool ok, const char* what) {
+    if (!ok) {
+      fprintf(stderr, "cycle %d: %s\n", cycle, what);
+      std::exit(1);
+    }
+  };
+  dut.clk = 0;
+  dut.reset = 1;
+  dut.copy = dut.mma = dut.stores = dut.results = dut.cp_response = 0;
+  dut.eval();
+  tick();
+  dut.reset = 0;
+  dut.mma = 1;
+  dut.eval();
+  check(dut.ready == 1, "MMA not accepted");
+  tick();
+  dut.mma = 0;
+  dut.eval();
+  for (int wait = 0; !dut.load && wait < 12; ++wait)
+    tick();
+  printf("first load %d\n", cycle);
+  for (int step = 0; step < 16; ++step) {
+    check(dut.load, "early step stall");
+    tick();
+    check(dut.jobs == 3, "step not presented to both blocks");
+  }
+  printf("full %d\n", cycle);
+  check(!dut.load, "step 17 loaded with no results");
+  tick();
+  dut.results = 1;
+  dut.eval();
+  check(!dut.load, "step 17 loaded with only block 0 returning");
+  tick();
+  dut.results = 2;
+  dut.eval();
+  check(!dut.load, "last result bypassed the pending register");
+  tick();
+  dut.results = 0;
+  dut.eval();
+  check(dut.load, "step 17 did not resume after both results");
+  printf("resumed %d\n", cycle);
+
+  dut.reset = 1;
+  tick();
+  dut.reset = 0;
+  dut.copy = 1;
+  dut.eval();
+  check(dut.ready == 1, "copy not accepted");
+  tick();
+  dut.copy = 0;
+  dut.eval();
+  for (int wait = 0; !dut.cp_request && wait < 12; ++wait)
+    tick();
+  check(dut.cp_request, "missing copy request");
+  tick();
+  dut.cp_response = 1;
+  dut.stores = 3;
+  dut.eval();
+  check(dut.cp_accept && dut.ready == 2, "row zero must block only store zero");
+  printf("copy response %d, store mask %u\n", cycle, dut.ready);
+  tick();
+  dut.cp_response = 0;
+  dut.stores = 1;
+  dut.eval();
+  check(dut.ready == 1, "store zero did not resume");
+  printf("next cycle %d, store mask %u\n", cycle, dut.ready);
+  tick();
+  dut.final();
+}
