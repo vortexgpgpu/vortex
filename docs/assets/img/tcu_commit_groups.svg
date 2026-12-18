@@ -174,7 +174,7 @@
 
   <rect x="40" y="696" width="390" height="210" rx="6" class="sw"/>
   <text x="52" y="718" class="th">a consumer warp (vx_tensor_common.h)</text>
-  <text x="52" y="742" class="mono">ctx::commit_groups&lt;3&gt; ring(first, Q, Q + 1);</text>
+  <text x="52" y="742" class="mono">ctx::commit_groups&lt;3&gt; ring(first, cta, Q, Q + 1);</text>
   <text x="52" y="764" class="mono">for (g = 0; ; ++g) {</text>
   <text x="72" y="784" class="mono">barrier_wait(full[s], …);</text>
   <text x="72" y="804" class="mono">ctx::mma_async(D, a, b, D);  // × KSUB</text>

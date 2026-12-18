@@ -6,10 +6,12 @@
 namespace vt = vortex::tensor;
 using ctx = vt::wmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, 8, 0, vt::ldst_matrix_enabled>;
 
-constexpr uint32_t kThreads   = WM * WN * VX_CFG_NUM_THREADS;
-constexpr uint32_t kCtaM      = WM * ctx::tileM;
-constexpr uint32_t kCtaN      = WN * ctx::tileN;
-constexpr uint32_t kBK        = KT * ctx::tileK;
+static_assert(ctx::tileM == sgemmx_tile::cfg::tileM && ctx::tileN == sgemmx_tile::cfg::tileN
+              && ctx::tileK == sgemmx_tile::cfg::tileK, "common.h tiles on the context's WMMA tile");
+constexpr uint32_t kThreads   = kWM * kWN * VX_CFG_NUM_THREADS;
+constexpr uint32_t kCtaM      = kWM * ctx::tileM;
+constexpr uint32_t kCtaN      = kWN * ctx::tileN;
+constexpr uint32_t kBK        = kKT * ctx::tileK;
 constexpr uint32_t kLD        = kBK + PAD;                         // smem row pitch
 constexpr uint32_t kStage     = (kCtaM + kCtaN) * kLD;
 constexpr uint32_t kVec       = sizeof(uint64_t) / sizeof(ctx::input_t);
@@ -30,8 +32,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
   const uint32_t tid  = threadIdx.x;
   const uint32_t warp = tid / VX_CFG_NUM_THREADS;
-  const uint32_t wm   = warp % WM;
-  const uint32_t wn   = warp / WM;
+  const uint32_t wm   = warp % kWM;
+  const uint32_t wn   = warp / kWM;
   const uint32_t tile_row = blockIdx.y * kCtaM;
   const uint32_t tile_col = blockIdx.x * kCtaN;
   const uint32_t steps = K / kBK;  // even (host check)
@@ -99,7 +101,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   };
   auto compute = [&](uintptr_t st) __attribute__((always_inline)) {
     auto cur = reinterpret_cast<const ctx::input_t*>(sbase + st);
-    vt::unroll_for<KT>([&](auto kt) __attribute__((always_inline)) {
+    vt::unroll_for<kKT>([&](auto kt) __attribute__((always_inline)) {
       constexpr int32_t k_off = decltype(kt)::value * ctx::tileK;
       ctx::load_matrix_sync<vt::row_major, k_off>(fragA, cur + a_warp, kLD, a_lane_off);
       ctx::load_matrix_sync<vt::col_major, k_off>(fragB, cur + b_warp, kLD, b_lane_off);
