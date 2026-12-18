@@ -111,51 +111,88 @@ static inline setup_vertex_t vertex_lerp(const setup_vertex_t& a,
   return r;
 }
 
+// The planes clip_near clips a triangle against, near and far. Each adds at
+// most one vertex to a polygon whose distances to it change sign at most twice
+// around it, so the clipped triangle has at most CLIP_MAX_VERTS vertices and
+// fans into SETUP_MAX_SUB subtriangles.
+constexpr int CLIP_PLANES = 2;
+constexpr int CLIP_MAX_VERTS = 3 + CLIP_PLANES;
+static_assert(CLIP_MAX_VERTS - 2 == SETUP_MAX_SUB,
+              "the clipped triangle's fan is SETUP_MAX_SUB subtriangles");
+
+// A vertex of the polygon being clipped, with its signed distance to the far
+// plane.
+struct clip_vertex_t {
+  setup_vertex_t v;
+  float far;
+};
+
+// The far distance of v, cut from edge (a, b) whose ends' far distances are fa
+// and fb, on the side of the far plane both ends are on when they share one.
+// From v's rounded position alone, v can land on the other side, and the
+// near-clipped triangle's far distances then change sign four times: the far
+// clip yields 6 vertices. On its ends' side, v keeps the sign changes of the
+// triangle's own vertices, at most two.
+static inline float far_dist_cut(const setup_vertex_t &v, float fa, float fb) {
+  const float f = far_dist(v);
+  if (fa >= 0.0f && fb >= 0.0f) {
+    return f >= 0.0f ? f : 0.0f;
+  }
+  if (!(fa >= 0.0f) && !(fb >= 0.0f)) {
+    return f < 0.0f ? f : -__FLT_MIN__;
+  }
+  return f;
+}
+
 // Sutherland-Hodgman clip of polygon in[0..n) against one plane, the signed
-// distance of a vertex being dist(v); writes out[] and returns its size (at
-// most n + 1).
+// distance of a vertex being dist(v); writes out[] and returns its size, at
+// most n + 1 when the distances change sign at most twice around the polygon.
 template <typename Dist>
-static inline int clip_poly_plane(const setup_vertex_t *in, int n, setup_vertex_t *out,
+static inline int clip_poly_plane(const clip_vertex_t *in, int n, clip_vertex_t *out,
                                   Dist dist) {
   int pn = 0;
   for (int i = 0; i < n; ++i) {
-    const setup_vertex_t& cur = in[i];
-    const setup_vertex_t &nxt = in[(i + 1) % n];
+    const clip_vertex_t &cur = in[i];
+    const clip_vertex_t &nxt = in[(i + 1) % n];
     float fc = dist(cur), fn = dist(nxt);
     bool cur_in = fc >= 0.0f, nxt_in = fn >= 0.0f;
     if (cur_in) {
       out[pn++] = cur;
     }
-    if (cur_in != nxt_in)
-      out[pn++] = vertex_lerp(cur, nxt, fc / (fc - fn)); // crossing: dist == 0
+    if (cur_in != nxt_in) {
+      const setup_vertex_t v = vertex_lerp(cur.v, nxt.v, fc / (fc - fn)); // crossing: dist == 0
+      out[pn++] = {v, far_dist_cut(v, cur.far, nxt.far)};
+    }
   }
   return pn;
 }
 
 // Sutherland-Hodgman clip of triangle (a,b,c) against the near plane and, when
 // that clips, the far plane (far_dist), then fan-triangulate the result
-// (3 to 5 vertices). Writes up to SETUP_MAX_SUB subtriangles to out[] and
-// returns the count (0 to 3). Vertex order is preserved so winding is
+// (3 to CLIP_MAX_VERTS vertices). Writes up to SETUP_MAX_SUB subtriangles to
+// out[] and returns the count (0 to 3). Vertex order is preserved so winding is
 // consistent (setup_triangle normalizes it anyway).
 static inline int clip_near(const setup_vertex_t &a, const setup_vertex_t &b,
                             const setup_vertex_t &c, clip_tri_t out[SETUP_MAX_SUB],
                             bool halfz = false, bool near_clip_off = false) {
-  const setup_vertex_t in[3] = {a, b, c};
-  setup_vertex_t poly0[4];
-  setup_vertex_t poly[5];
-  int pn = clip_poly_plane(in, 3, poly0, [&](const setup_vertex_t &v) {
-    return near_dist(v, halfz, near_clip_off);
+  const clip_vertex_t in[3] = {{a, far_dist(a)}, {b, far_dist(b)}, {c, far_dist(c)}};
+  clip_vertex_t poly0[CLIP_MAX_VERTS - 1];
+  clip_vertex_t poly[CLIP_MAX_VERTS];
+  int pn = clip_poly_plane(in, 3, poly0, [&](const clip_vertex_t &cv) {
+    return near_dist(cv.v, halfz, near_clip_off);
   });
   if (near_clip_off) {
     for (int i = 0; i < pn; ++i) {
       poly[i] = poly0[i];
     }
   } else {
-    pn = clip_poly_plane(poly0, pn, poly, [](const setup_vertex_t &v) { return far_dist(v); });
+    pn = clip_poly_plane(poly0, pn, poly, [](const clip_vertex_t &cv) { return cv.far; });
   }
   int k = 0;
   for (int i = 1; i + 1 < pn; ++i) { // fan from poly[0]: pn=3 -> 1, 4 -> 2, 5 -> 3
-    out[k].v[0] = poly[0]; out[k].v[1] = poly[i]; out[k].v[2] = poly[i + 1];
+    out[k].v[0] = poly[0].v;
+    out[k].v[1] = poly[i].v;
+    out[k].v[2] = poly[i + 1].v;
     ++k;
   }
   return k;

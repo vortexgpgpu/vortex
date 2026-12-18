@@ -98,11 +98,18 @@ def build_prep(G):
     def far_dist(v):
         return g.fsub(v[W], v[Z])
 
+    def far_dist_cut(v, fa, fb):   # far_dist_cut: on the side of the far plane the edge's ends share, if they share one
+        f = far_dist(v)
+        a_in, b_in = g.fle(zero, fa), g.fle(zero, fb)
+        return g.fsel(g.band(a_in, b_in), g.fsel(g.fle(zero, f), f, zero),
+                      g.fsel(g.band(g.bnot(a_in), g.bnot(b_in)), g.fsel(g.flt(f, zero), f, g.fc(-1.1754943508222875e-38)), f))
+
     def lerp(a, b, t):   # vertex_lerp, positions (the other fields are zero in a VS-record draw)
         return [g.fadd(a[i], g.fmul(t, g.fsub(b[i], a[i]))) for i in range(4)]
 
     def vsel(c, a, b):
-        return [g.fsel(c, a[i], b[i]) for i in range(4)]
+        assert len(a) == len(b)
+        return [g.fsel(c, x, y) for x, y in zip(a, b)]
 
     def vmux3(k, vs):    # vs[k] for k in 0..2
         return vsel(ieqc(k, 0), vs[0], vsel(ieqc(k, 1), vs[1], vs[2]))
@@ -314,7 +321,8 @@ def build_prep(G):
 
     # ── triangle: near/far clip, fanned ───────────────────────────────
     def clip_poly(inp, valid, dist, nmax):
-        # Sutherland-Hodgman over a polygon of up to len(inp) vertices (valid[i]: i < n)
+        # Sutherland-Hodgman over a polygon of up to len(inp) vertices (valid[i]: i < n),
+        # each x, y, z, w and its far distance (clip_vertex_t)
         cands = []   # (vertex, valid)
         n = len(inp)
         for i in range(n):
@@ -327,7 +335,8 @@ def build_prep(G):
             fc, fn = dist(cur), dist(nxt)
             ci, ni = g.fle(zero, fc), g.fle(zero, fn)
             cands.append((cur, g.band(valid[i], ci)))
-            cands.append((lerp(cur, nxt, g.fdiv(fc, g.fsub(fc, fn))), g.band(valid[i], g.bxor(ci, ni))))
+            cut = lerp(cur, nxt, g.fdiv(fc, g.fsub(fc, fn)))
+            cands.append((cut + [far_dist_cut(cut, cur[4], nxt[4])], g.band(valid[i], g.bxor(ci, ni))))
         # compact: output slot j takes the j-th valid candidate
         pos, outs, cnt = g.ic(0, 4), [], None
         posl = []
@@ -346,9 +355,9 @@ def build_prep(G):
             outok.append(okj)
         return outv, outok
 
-    p0, ok0 = clip_poly(V, [g.bc(1)] * 3, near_dist, 4)
-    p1, ok1 = clip_poly(p0, ok0, far_dist, 5)
-    poly = [vsel(near_off, p0[i] if i < 4 else p0[0], p1[i]) for i in range(5)]
+    p0, ok0 = clip_poly([v + [far_dist(v)] for v in V], [g.bc(1)] * 3, near_dist, 4)
+    p1, ok1 = clip_poly(p0, ok0, lambda v: v[4], 5)
+    poly = [vsel(near_off, p0[i] if i < 4 else p0[0], p1[i])[:4] for i in range(5)]
     pok_ = [g.bsel(near_off, ok0[i] if i < 4 else g.bc(0), ok1[i]) for i in range(5)]
     tjobs = [(poly[0], poly[j + 1], poly[j + 2], pok_[j + 2]) for j in range(3)]
     tvary = vary_planes(*V)
