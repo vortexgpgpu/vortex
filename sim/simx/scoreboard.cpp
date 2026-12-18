@@ -16,11 +16,13 @@
 
 using namespace vortex;
 
-Scoreboard::Scoreboard(const SimContext& ctx, const char* name)
-  : SimObject<Scoreboard>(ctx, name)
-  , in_use_regs_(VX_CFG_NUM_WARPS)
-  , in_use_fcsr_(VX_CFG_NUM_WARPS, 0)
-  , in_use_fflags_acc_(VX_CFG_NUM_WARPS, 0) {
+Scoreboard::Scoreboard(const SimContext &ctx, const char *name)
+    : SimObject<Scoreboard>(ctx, name)
+    , in_use_regs_(VX_CFG_NUM_WARPS)
+    , in_use_fcsr_(VX_CFG_NUM_WARPS, 0)
+    , in_use_fflags_acc_(VX_CFG_NUM_WARPS, 0)
+    , owners_(VX_CFG_NUM_WARPS << RegOpd::ID_BITS, nullptr)
+    , commit_counts_(VX_CFG_NUM_WARPS << RegOpd::ID_BITS, 0) {
   for (auto& in_use_reg : in_use_regs_) {
     in_use_reg.resize((int)RegType::Count);
   }
@@ -38,8 +40,8 @@ void Scoreboard::on_reset() {
   }
   std::fill(in_use_fcsr_.begin(), in_use_fcsr_.end(), 0);
   std::fill(in_use_fflags_acc_.begin(), in_use_fflags_acc_.end(), 0);
-  owners_.clear();
-  commit_counts_.clear();
+  std::fill(owners_.begin(), owners_.end(), nullptr);
+  std::fill(commit_counts_.begin(), commit_counts_.end(), 0);
   pending_releases_.clear();
 }
 
@@ -54,7 +56,7 @@ void Scoreboard::on_tick() {
       }
       in_use_fcsr_.at(r.wid) &= ~(r.fcsr & ~Instr::FCSR_FFLAGS_ACC);
     } else {
-      owners_.erase(get_reg_id(r.reg, r.wid));
+      owners_[get_reg_id(r.reg, r.wid)] = nullptr;
       in_use_regs_.at(r.wid).at((int)r.reg.type).reset(r.reg.idx);
     }
     pending_releases_.pop_front();
@@ -131,7 +133,7 @@ void Scoreboard::reserve(instr_trace_t* trace) {
   uint32_t reg_id = get_reg_id(trace->dst_reg, trace->wid);
   assert(trace->wb);
   in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type).set(trace->dst_reg.idx);
-  assert(owners_.count(reg_id) == 0);
+  assert(owners_[reg_id] == nullptr);
   owners_[reg_id] = trace;
 #ifdef LSU_WIDE_ENABLE
   for (uint32_t k = 1; k < trace->dst_cnt; ++k) {
@@ -146,8 +148,8 @@ void Scoreboard::release(instr_trace_t* trace) {
   uint32_t reg_id = get_reg_id(trace->dst_reg, trace->wid);
   assert(trace->wb);
   assert(in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type).test(trace->dst_reg.idx));
-  assert(owners_.count(reg_id) != 0);
-  commit_counts_.erase(reg_id);
+  assert(owners_[reg_id] != nullptr);
+  commit_counts_[reg_id] = 0;
   pending_releases_.push_back({trace->wid, trace->dst_reg, 0,
                                SimPlatform::instance().cycles() + kReleaseDelay});
 #ifdef LSU_WIDE_ENABLE
@@ -188,7 +190,7 @@ bool Scoreboard::commit_packet(instr_trace_t* trace) {
   auto& n = commit_counts_[reg_id];
   ++n;
   if (n >= trace->num_pkts) {
-    // All packets committed; release() will erase the counter entry.
+    // All packets committed; release() will clear the counter.
     return true;
   }
   return false;

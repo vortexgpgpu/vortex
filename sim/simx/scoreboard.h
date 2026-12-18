@@ -13,10 +13,9 @@
 
 #pragma once
 
-#include "types.h"
 #include "instr_trace.h"
+#include "types.h"
 #include <deque>
-#include <unordered_map>
 #include <vector>
 
 namespace vortex {
@@ -89,8 +88,8 @@ private:
   std::vector<uint8_t> in_use_fcsr_;
   std::vector<uint32_t> in_use_fflags_acc_;
   std::deque<pending_release_t> pending_releases_;
-  std::unordered_map<uint32_t, instr_trace_t*> owners_;
-  std::unordered_map<uint32_t, uint32_t> commit_counts_;
+  std::vector<instr_trace_t *> owners_;
+  std::vector<uint32_t> commit_counts_;
 
   friend class SimObject<Scoreboard>;
 };
