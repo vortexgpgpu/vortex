@@ -276,9 +276,8 @@ for cycle. At 2 contexts the dxa perf_gate kernels run faster on rtlsim
 | perf_gate-wgmma-dxa-mcast-nt16 | 73399 | 71197 (-3.0%) |
 | perf_gate-wgmma-dxa-mcast-nt4 | 325409 | 323430 (-0.6%) |
 | perf_gate-wgmma-dxa | 27611 | 27763 (+0.6%) |
-| perf_gate-wg-async | 25450 | 25940 (+1.9%) |
 
-Two cases get slower, and the TCU, not the DXA, sets their pace. The TCU's
+perf_gate-wgmma-dxa gets slower, and the TCU, not the DXA, sets its pace. The TCU's
 shared B buffer holds one bank row, and a WGMMA micro-op of another CTA
 evicts it. On wgmma-dxa-mcast-nt4 the RTL switches CTA between consecutive
 TCU micro-ops 51% of the time against 44% in SimX and reads 24% more B rows

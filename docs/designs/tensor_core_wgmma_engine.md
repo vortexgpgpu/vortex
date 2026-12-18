@@ -236,7 +236,7 @@ commits; `ctx` is a `wgmma_context`:
 
 | API | effect |
 |---|---|
-| `ctx::commit_groups<Depth> g(first, members, num_warps)` | a ring of `Depth` local barriers `first … first + Depth − 1` (1 ≤ `Depth` ≤ 32), PTX `wgmma.commit_group` / `wait_group` on them. `members` warps commit; all `num_warps` warps that use the ring, members and waiting-only warps such as a producer, construct it once |
+| `ctx::commit_groups<Depth> g(first, cta, members, num_warps)` | a ring of `Depth` local barriers `first … first + Depth − 1` (1 ≤ `Depth` ≤ 32) of CTA slot `cta` (the kernel's `get_local_group_id()`), PTX `wgmma.commit_group` / `wait_group` on them. `members` warps commit; all `num_warps` warps that use the ring, members and waiting-only warps such as a producer, construct it once |
 | `g.commit_group()` | closes the warp's **group**: the WGMMAs it issued since its previous `commit_group`. One `WG_COMMIT`; does not block |
 | `g.wait_group<N>()` | waits until at most `N` of the warp's groups have not read their operands (`N < Depth`) |
 | `g.wait(i)` | waits until group `i`, counted from 0, has read its operands; for any warp of the ring, while `i` is one of the last `Depth` groups |
@@ -253,7 +253,7 @@ the whole warpgroup, as in PTX. Figure §3.10 (b) works an example.
 ([`sgemm_tcu_wg`](../../tests/regression/sgemm_tcu_wg/kernel.cpp)):
 
 ```cpp
-ctx::commit_groups<1> cg(1, num_warps, num_warps);
+ctx::commit_groups<1> cg(1, get_local_group_id(), num_warps, num_warps);
 for (each K tile) {
   // fill the tile, barrier
   ctx::mma_async(fragC, desc_a, desc_b, fragC);
@@ -269,7 +269,7 @@ figure below):
 
 ```cpp
 // consumer warp
-ctx::commit_groups<STAGES> ring(kBarRing, kWG, kWG + 1);
+ctx::commit_groups<STAGES> ring(kBarRing, get_local_group_id(), kWG, kWG + 1);
 for (each k-step g) {
   barrier_wait(full[g % STAGES], phase);   // the stage has landed
   for (k in KSUB) ctx::mma_async(fragC, desc_a[k], desc_b[k], fragC);
