@@ -32,6 +32,8 @@ those registers, and patches the sources it was given:
     current values, as non-blocking assignments do);
   - a port on the cone gets a twin port, connected at every instantiation;
   - an interface signal gets a twin member;
+  - a twin no copied always block drives is a net, as text that reads it
+    also runs in instances off the cone, where nothing drives it;
   - the RAM takes the twin address and the registered-address form, reading
     every cycle.
 
@@ -768,6 +770,8 @@ class Fold:
         _, vs, ve = self.srcs.span(sym.syntax.sourceRange)
         data = self.srcs.bytes(path)
         prefix = data[ds:self.srcs.span(decl.declarators[0].sourceRange)[1]].decode()
+        if decl.kind == pyslang.syntax.SyntaxKind.DataDeclaration and self.net_twin(sym, inst, decl):
+            prefix = "wire " + re.sub(r"^(logic|reg)\b", "", self.srcs.text(decl.type.sourceRange)).strip()
         dims = "".join(str(x) for x in sym.syntax.dimensions).strip()
         init = ""
         if sym.kind == SK.Net and sym.initializer is not None:
@@ -777,6 +781,27 @@ class Fold:
         self.edits.add(("decl", path, de, name), path, de, de, text)
         if inst.isInterface:
             self.modports(sym, inst, name)
+
+    def net_twin(self, sym, inst, decl):
+        """Whether the twin of variable sym is declared a net.
+
+        A twin is read wherever the text that reads it is, which every
+        instance of its module shares, but driven only where the address cone
+        went: not in an instance whose generate branch drives the original
+        another way, nor, for an interface signal, in an interface instance
+        whose connected modules are off the cone. A net with no driver is z to
+        every tool; a variable with none is one CIRCT cannot lower (it keeps it
+        an LLHD signal). A twin that a copied always block drives stays a
+        variable; an interface signal's must be a net."""
+        csym, _ = self.canon(sym)
+        drivers = list(self.d.am.getDrivers(csym))
+        if inst.isInterface:
+            drivers += [drv for drv, _, _ in self.iface_drivers(sym, inst)]
+        net = not len(decl.modifiers) and sym.type.isFourState and \
+            not any(drv.containingSymbol.kind == SK.ProceduralBlock for drv in drivers)
+        if inst.isInterface and not net:
+            raise Unsupported("interface signal '%s' cannot have a net twin" % sym.hierarchicalPath)
+        return net
 
     def declare_port(self, port, name):
         syn = port.syntax

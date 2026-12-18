@@ -7,7 +7,9 @@ address that comes from registers in other modules: a library pipe register
 with a partial reset, reached through an interface array, a function, a
 concatenated assign target and a declaration initializer, plus a hand-written
 always_ff register. The four RAMs live in instances of one module, so slang
-analyzes one body and the pass maps the other three onto it. A fifth RAM
+analyzes one body and the pass maps the other three onto it. The interface
+passes through a module, and the bias through a generate branch, that one
+more instance off every address cone shares. A fifth RAM
 shares a gated clock with its address register, which is gated off at random.
 
 Needs Verilator (VERILATOR or PATH), circt-verilog (CIRCT_VERILOG or PATH) and
@@ -66,6 +68,35 @@ module rf_src (
         .data_in  ({din, din2}),
         .data_out ({o.addr, o.pair})
     );
+endmodule
+
+// a pass-through shared by the lanes on the address cone and by one whose
+// source is a top-level input: the twins the fold adds to its body are read
+// there too, where no fold drives them
+module rf_conn (
+    rf_if a,
+    rf_if b
+);
+    assign b.addr = a.addr;
+    assign b.pair = a.pair;
+endmodule
+
+// one generate branch per instance: the twins the fold adds for the
+// instance on the address cone are read, undriven, in the other one
+module rf_sel #(
+    parameter PASS = 1
+) (
+    input wire [7:0]  a,
+    input wire [7:0]  b,
+    output wire [7:0] y
+);
+    logic [7:0] v;
+    if (PASS) begin : g_pass
+        assign v = a;
+    end else begin : g_mix
+        assign v = a ^ b;
+    end
+    assign y = v;
 endmodule
 
 module rf_leaf #(
@@ -330,7 +361,8 @@ module rf_top (
     input wire        write,
     input wire [7:0]  waddr,
     input wire [15:0] wdata,
-    output wire [11:0][15:0] rdata
+    output wire [11:0][15:0] rdata,
+    output wire [7:0]  spare
 );
     wire gated_clk;
     rf_gate cg (
@@ -352,6 +384,22 @@ module rf_top (
     always_ff @(posedge clk) begin
         bias_r <= bias_in;
     end
+    wire [7:0] bias_sel, spare_sel;
+    rf_sel #(
+        .PASS (1)
+    ) bias_pick (
+        .a (bias_r),
+        .b (din1),
+        .y (bias_sel)
+    );
+    rf_sel #(
+        .PASS (0)
+    ) spare_pick (
+        .a (din0),
+        .b (din1),
+        .y (spare_sel)
+    );
+    rf_if srcs [4] ();
     rf_if ifs [4] ();
     for (genvar g = 0; g < 4; ++g) begin : g_lane
         rf_src src (
@@ -360,13 +408,17 @@ module rf_top (
             .en    (en),
             .din   (din0 + 8'(g)),
             .din2  (g[0] ? din1 : din2),
-            .o     (ifs[g])
+            .o     (srcs[g])
+        );
+        rf_conn conn (
+            .a (srcs[g]),
+            .b (ifs[g])
         );
         rf_mid mid (
             .clk   (clk),
             .reset (reset),
             .i     (ifs[g]),
-            .bias  (bias_r),
+            .bias  (bias_sel),
             .write (write),
             .waddr (waddr),
             .wdata (wdata),
@@ -401,6 +453,15 @@ module rf_top (
         .wdata (wdata),
         .rdata (rdata[9:7])
     );
+    rf_if spare_in ();
+    rf_if spare_out ();
+    assign spare_in.addr = top_addr;
+    assign spare_in.pair = din2;
+    rf_conn spare_conn (
+        .a (spare_in),
+        .b (spare_out)
+    );
+    assign spare = spare_out.addr ^ spare_out.pair ^ spare_sel;
     // read straight from a top-level input: nothing to fold
     rf_leaf_in direct (
         .clk   (clk),
@@ -421,6 +482,7 @@ module tb;
     reg [7:0] din0 = 0, din1 = 0, din2 = 0, bias_in = 0, top_addr = 0, waddr = 0;
     reg [15:0] wdata = 0;
     wire [11:0][15:0] rdata;
+    wire [7:0] spare;
     rf_top dut (.*);
     always #5 clk = ~clk;
     always #7 clk2 = ~clk2;
@@ -435,7 +497,7 @@ module tb;
         end
         for (c = 0; c < 20000; c = c + 1) begin
             @(negedge clk);
-            $fwrite(f, "%0d %h\n", c, rdata);
+            $fwrite(f, "%0d %h %h\n", c, rdata, spare);
             en = $urandom_range(3) != 0;
             write = $urandom_range(1);
             din0 = 8'($urandom); din1 = 8'($urandom); din2 = 8'($urandom);
@@ -555,24 +617,45 @@ class RamFoldTest(unittest.TestCase):
         self.assertEqual(trace_o.count("\n"), 20000)
         self.assertTrue(trace_o == trace_c, "folded design diverges from the original")
 
+    def synthesis_sources(self):
+        """The sources the synthesis flows read: preprocessed for synthesis
+        (modports stripped), then folded."""
+        syn = self.tmp / "syn"
+        if not syn.exists():
+            env = dict(os.environ, CIRCT_VERILOG=CIRCT, RAM_FOLD_PYTHON=PYTHON)
+            r = subprocess.run(["bash", str(GEN), "-DSYNTHESIS", "-DYOSYS", "-I" + str(self.tmp / "rtl"),
+                                "-P", "-F", "-Trf_top", "-C" + str(syn)],
+                               cwd=self.tmp, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout.count("fold "), 5, r.stdout)
+        return syn
+
     @unittest.skipUnless(YOSYS, "needs yosys")
     def test_synthesis_patch_elaborates_in_yosys(self):
         # read_slang, unlike circt-verilog, rejects $bits of an interface
         # member (a hierarchical reference): rf_src's twin of its interface
         # outputs must be sized without one
-        syn = self.tmp / "syn"
-        env = dict(os.environ, CIRCT_VERILOG=CIRCT, RAM_FOLD_PYTHON=PYTHON)
-        r = subprocess.run(["bash", str(GEN), "-DSYNTHESIS", "-DYOSYS", "-I" + str(self.tmp / "rtl"),
-                            "-P", "-F", "-Trf_top", "-C" + str(syn)],
-                           cwd=self.tmp, env=env, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(r.stdout.count("fold "), 5, r.stdout)
+        syn = self.synthesis_sources()
         self.assertIn("pr_data_out__nx", (syn / "rf_design.sv").read_text())
         files = " ".join(sorted(str(p) for p in syn.glob("*.sv")))
         r = subprocess.run([YOSYS, "-p", "read_slang --top rf_top --ignore-assertions %s; "
                             "hierarchy -check -top rf_top" % files],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
+
+    def test_synthesis_patch_lowers_in_circt(self):
+        # rf_conn's twin assigns run in spare_conn too, and rf_sel's in
+        # spare_pick, off every address cone, where no fold drives the twins
+        # they read: CIRCT (Beacon's front end) must still lower them to HW,
+        # not leave them LLHD signals
+        syn = self.synthesis_sources()
+        out = self.tmp / "syn.mlir"
+        r = subprocess.run([CIRCT, "--ir-hw", "--top=rf_top", "--allow-use-before-declare",
+                            *sorted(str(p) for p in syn.glob("*.sv")), "-o", str(out)],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
+        left = [l.strip() for l in out.read_text().splitlines() if "llhd." in l and "__nx" in l]
+        self.assertEqual(left, [], "twins left as LLHD signals")
 
     def test_known_bad_patch_is_caught(self):
         # read the counter's current value instead of its next one: a fold off by a cycle
