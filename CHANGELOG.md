@@ -138,7 +138,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* a Fmax regression is named on the change that causes it, not by the nightly FPGA gate.
 - **`[[check]]` rules between knob values in `VX_config.toml`.** A configuration that breaks one stops make with its error;
   the first rejects `FPU_TYPE` FPNEW with any `*_PE_RATIO` other than 1. *Why:* FPnew has no serializer, and profiles such
-  as `a100_lite` set ratios. See [build_configuration_system.md](docs/designs/build_configuration_system.md) §4.5.
+  as `h100` set ratios. See [build_configuration_system.md](docs/designs/build_configuration_system.md) §4.5.
 
 - **TFR rounding (`VX_CFG_TCU_ROUND_MODE`: `RNE` default, or `RTZ`) and window bits (`VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}`).**
   *Why:* `a100`/`h100` model those parts' numerics; see [the FEDP doc](docs/designs/tensor_core_fused_dot_product_unit.md).

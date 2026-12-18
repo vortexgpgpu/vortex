@@ -315,11 +315,14 @@ builds:
   clock_mhz: 250
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
-# --- gpu (opt-in): the whole processor with every feature on ------------------
+# --- gpu (opt-in): the whole processor, every feature on and as the rtx5080 ----
 #
 # The per-unit DUTs above miss what only the assembled GPU has: the
 # cluster/socket/L2 crossbars at full width, the kernel launch path into every
-# core, and the cross-unit boundaries with every extension on at once. Vivado
+# core, and the cross-unit boundaries with every extension on at once. The top
+# is VX_afu_wrap (dut top), not Vortex: the command processor (VX_cp_core) and
+# the display engine sit beside Vortex in the AFU, and a GPU build without them
+# misses the launch and scan-out paths. Vivado
 # needs 48 h and more on these; Beacon ~30 min. Four cores, not the products'
 # 84-132: core count widens only the arbiters and crossbars -- the deepest path
 # was the same 43 levels at 1, 2, 4 and 8 cores -- while memory grows with it
@@ -330,68 +333,58 @@ builds:
 # these builds are the U55C TEX and RTU (ci/testcase.py lint holds the TEX
 # entries equal).
 
-# Everything the 32-bit machine has: every extension and tensor format, VM,
-# DXA and DMA, the graphics pipeline, ray tracing with TLAS, a 4-wide
-# frontend and issue. (D is 64-bit only.)
-- id: gpu32_full
+# The every-feature machine, from the fullgpu32/fullgpu64 profiles: every
+# extension and tensor format, VM, DXA and DMA, the graphics pipeline, ray
+# tracing, 32 warps x 32 threads, a 4-wide frontend and issue, ALU/FPU/LSU/SFU/
+# TCU at 4 blocks x 32 lanes, L3 in place of L2. Built at four cores (one
+# socket) like the part below, and at half the L3 (32 MB): at 64 MB over 16
+# banks a data RAM is 32768 x 512 bits (2^24), which CIRCT's import cannot
+# lower (LLHD signals left in VX_sp_ram); 32 MB makes it the rtx5080 L2's RAM.
+# XLEN 64 adds D, XLEN 32 adds AMO64.
+- id: gpu_full64
   group: gpu
   opt_in: true
-  dut: vortex
+  dut: top
   clock_mhz: 300
-  interfaces: VX_core VX_socket VX_cluster
+  interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
+  xlen: 64
+  profile: fullgpu64
   configs: >-
-    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
-    -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
-    -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4
-    -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE
-    -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_VM_ENABLE
-    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP16_ENABLE
-    -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_INT8_ENABLE
-    -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE
-    -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
-    -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DMA_ENABLE
-    -DVX_CFG_EXT_RTU_ENABLE
-    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
-    -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
-    -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
-    -DVX_CFG_L2_ENABLE
+    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_L3_SIZE=33554432
     -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
-# RTX 5080's SM: 48 warps x 32 threads, the graphics pipeline, ray tracing,
-# MX/FP4 tensor formats, a 32-bank L2 -- at XLEN 64 with D.
+- id: gpu_full32
+  group: gpu
+  opt_in: true
+  dut: top
+  clock_mhz: 300
+  interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
+  xlen: 32
+  profile: fullgpu32
+  configs: >-
+    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_L3_SIZE=33554432
+    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
+
+# The profile entry builds its part as the profile models it, at four cores:
+# the units the part has and no others (gpu_full* are the every-feature builds).
+# The TEX flags are the U55C TEX every Xilinx TEX entry sets (ci/testcase.py
+# lint_gate_tex). rtx5080 is the reference part: a scaled-down GPU with every
+# unit class Vortex builds (graphics, ray tracing, tensor).
+#
+# RTX 5080's SM: 48 warps x 32 threads, the graphics pipeline (geometry front
+# end, raster, output merger), ray tracing, MX/FP4 tensor formats, a 64-bank L2
+# -- at XLEN 64 with D.
 - id: gpu_rtx5080
   group: gpu
   opt_in: true
-  dut: vortex
+  dut: top
   clock_mhz: 300
-  interfaces: VX_core VX_socket VX_cluster
+  interfaces: VX_core VX_socket VX_cluster Vortex VX_cp_core
   xlen: 64
   profile: rtx5080
   configs: >-
     -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
     -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
-    -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
-    -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
-    -DVX_CFG_EXT_RTU_ENABLE
-    -DVX_CFG_EXT_DXA_ENABLE
-
-# H100's SM: 64 warps and WGMMA, which the RTX 5080 profile does not have.
-# Both profiles build every graphics feature of the S2 set on top (ci/testcase.py
-# ALLFEAT_CONFIGS), so the whole-GPU gate measures the graphics units as shipped.
-- id: gpu_h100
-  group: gpu
-  opt_in: true
-  dut: vortex
-  clock_mhz: 300
-  interfaces: VX_core VX_socket VX_cluster
-  xlen: 64
-  profile: h100
-  configs: >-
-    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
-    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
-    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
-    -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
-    -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
-    -DVX_CFG_EXT_RTU_ENABLE
-    -DVX_CFG_EXT_DXA_ENABLE

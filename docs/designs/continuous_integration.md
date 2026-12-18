@@ -552,23 +552,25 @@ by unit, with source lines, and a failing build names it.
 
 #### Full-GPU builds
 
-The `gpu` group runs Beacon on the whole processor (`vortex` DUT) with every
-feature on: the 32-bit machine with every extension, tensor format and
-graphics unit, and the `rtx5080` and `h100` profiles at XLEN 64. It catches
+The `gpu` group runs Beacon on the whole GPU at its shipping top (`top` DUT,
+VX_afu_wrap: Vortex with the command processor and, when on, the display
+engine): the every-feature machines of the `fullgpu64` and `fullgpu32`
+profiles, and the `rtx5080` profile, the reference part. It catches
 what the per-unit DUTs cannot: the cluster, socket and L2 crossbars at full
 width, the kernel launch path into every core, and every extension at once.
 Vivado needs 48 hours and more on these designs; Beacon needs about 30 minutes.
 
-| cores | time | peak memory | end points |
+| build | time | peak memory | end points |
 |---|---|---|---|
-| 1 | 37 min | 101 GB | 7.1 M |
-| 2 | 24 min | 90 GB | 13.2 M |
-| 4 | 32 min | 94 GB | 25.4 M |
-| 8 | 49 min | 121 GB | 50.1 M |
+| `gpu_rtx5080` | 53 min | 20.4 GiB | 12.6 M |
+| `gpu_full64` | 50 min | 28.9 GiB | 13.1 M |
+| `gpu_full32` | 37 min | 25.1 GiB | 9.7 M |
 
-Measured with the `rtx5080` features at XLEN 64 on a loaded machine. The
-builds use 4 cores: the core count widens only the arbiters and crossbars,
-and the deepest path was the same at every count, while memory grows with it.
+Measured at the `top` DUT, 4 cores each, one build at a time on a loaded
+machine (Beacon bf6d2b5ac); none fits a 16 GB hosted runner. The builds use 4
+cores: the core count widens only the arbiters and crossbars, and in an
+earlier sweep of 1 to 8 cores the deepest path was the same at every count,
+while memory grows with it.
 The group is opt-in in the gate (`ci/logic_gate.py -b gpu -j 1`) and its own
 tier, `timing_gpu`, in the catalog, so no CI sweep picks it up.
 

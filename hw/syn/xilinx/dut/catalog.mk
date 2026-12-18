@@ -10,7 +10,8 @@
 # Add a DUT: append its name to DUTS and define the five variables. No new
 # directory, no dispatcher edit. Optional: <dut>_CLOCKS, its clock ports besides
 # clk as <port>=<MHz>, each constrained asynchronous to clk; <dut>_BEACON_MEM,
-# circt_elaborate.sh's -m for Beacon (default off).
+# circt_elaborate.sh's -m for Beacon (default off); <dut>_BEACON_BLACKBOX,
+# modules Beacon leaves as black boxes (circt_elaborate.sh -b).
 
 DUTS := cache core cp cp_dma display dxa fpu geom gfx gfxvm issue lmem mem_unit tfu om om_unit raster raster_ez raster_geom rtu \
         scope tcu tensor tex top vm vortex
@@ -202,7 +203,15 @@ top_IP  := 1
 top_EXT := 1
 top_AFU := 1
 top_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache \
-           -I$(RTL_DIR)/cp -I$(AFU_DIR) -I$(AFU_COMMON_DIR) $(FPU_INC)
+           -I$(RTL_DIR)/cp -I$(RTL_DIR)/display -I$(AFU_DIR) -I$(AFU_COMMON_DIR) $(FPU_INC)
+# With the display engine on (as in the whole-GPU profiles), its pixel clock,
+# as for the display DUT. Its line FIFO's dual-clock RAM (VX_async_ram) is a
+# read CIRCT's retiming rejects (see display_BEACON_MEM); rather than leave
+# every cache and LMEM read asynchronous with -m none, Beacon black-boxes that
+# one RAM (one line buffer's storage uncounted; its FIFO logic is counted).
+top_display = $(filter -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_DISPLAY_ENABLE=1,$(CONFIGS))
+top_CLOCKS = $(if $(top_display),vid_clk=148.5)
+top_BEACON_BLACKBOX = $(if $(top_display),VX_async_ram)
 # The extension packages extensions.mk appends import VX_gpu_pkg types, so the
 # AFU port probe must read VX_gpu_pkg first.
 top_PKG  = $(RTL_DIR)/VX_gpu_pkg.sv

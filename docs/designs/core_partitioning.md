@@ -150,9 +150,16 @@ a request takes effect at the same distance from its instruction either way.
 | default | 4–16 | 1 | 1 | 1, 1 | one compute slice |
 | `logic_gate` core (`NT=NW=16`) | 16 | 1 | 1 | 1, 1 | one compute slice |
 | U55C image C (`ISSUE_WIDTH=4`) | 8 | 4 | 4 | 4, 1 | stage-sliced |
-| `rtx5080` profile | 48 | 4 | 4 | 4, 1 | stage-sliced |
-| `rtx5080` with `NUM_SFU_BLOCKS=4` | 48 | 4 | 4 | 4, 4 | 4 compute slices |
+| `rtx5080` with `NUM_SFU_BLOCKS=1` | 48 | 4 | 4 | 4, 1 | stage-sliced |
+| `rtx5080` profile | 48 | 4 | 4 | 4, 4 | 4 compute slices |
 | IW = 4, `FETCH_WIDTH=1` | — | 4 | 1 | 4, 4 | backend slices |
+
+The NVIDIA profiles from Maxwell on (`gtx1080`, `p100`, `v100`, `rtx2060`,
+`a100`, `h100`, `rtx5080` and the profiles that extend them) give
+the SFU one block per issue slice, as the part gives each processing block its
+own special-function units, so they build compute slices; each SFU block holds
+its share of the part's TFU lanes. `gtx480` and `keplertitan` keep one SFU
+block: their SMs share one pool of special-function units.
 
 To get compute slices at IW > 1, give the SFU one block per issue slice
 (`-DVX_CFG_NUM_SFU_BLOCKS=<IW>`). Lowering a block count below IW trades that
