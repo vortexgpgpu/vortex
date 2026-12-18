@@ -14,8 +14,8 @@ TESTS := \
     flash_attn flash_attn_tcu_wg                                      \
     sgemm_tcu sgemm_tcu_mx sgemm_tcu_sp_mx sgemm_tcu_wg sgemm_tcu_wg_mx sgemm_tcu_sp sgemm_tcu_wg_sp  \
     sgemm2_dxa sgemm2_tcu sgemmx_tcu sgemm_tcu_wg_dxa sgemmx_tcu_wg sgemm_tcu_wg_sp_dxa \
-    sgemm2_dxa_mcast sgemm_tcu_wg_dxa_mcast                           \
-    dxa_copy dxa_copy_mcast dxa_kmajor_check dxa_lane dxa_overlap     \
+    sgemm2_dxa_mcast sgemm2_dxa_ring sgemm_tcu_wg_dxa_mcast           \
+    dxa_copy dxa_copy_mcast dxa_kmajor_check dxa_rowmix dxa_lane dxa_overlap     \
     async_barrier async_gbarrier gbar_phase gbar_retire bar_slot_phase bar_vis packld wgather wsync vote shfl fmaf quad_lod \
     occupancy multikernel indirect reopen module_reload module_reloc single_cta \
     flush_coherence lazy_fetch sector_merge raw_order cache_ways chase \
