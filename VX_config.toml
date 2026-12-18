@@ -676,6 +676,15 @@ VX_CFG_L2_LATENCY = "expr: 4 + max(0, clog2($VX_CFG_L2_SIZE) - clog2(1048576))"
 # large GPU's SM-to-L2 network, which L2_LATENCY (the bank pipeline) is not.
 VX_CFG_L2_LINK_LATENCY = 0
 # L2 cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue.
+# SM groups (a GPC of a large GPU) between the sockets and the L2. 0 keeps
+# every socket port's private link to the L2. With NOC_GROUP_SIZE sockets per
+# group (it divides the socket count), each socket port reaches its group's
+# switch, and the switch reaches the L2 over NOC_UPLINK_PORTS lanes (a power
+# of two), each a line per cycle each way. A request takes the lane its line
+# address selects. The switch adds a cycle each way, plus one per registered
+# slice level for more than 12 inputs. L2_LINK_LATENCY does not apply here.
+VX_CFG_NOC_GROUP_SIZE = 0
+VX_CFG_NOC_UPLINK_PORTS = "expr: pow(2, clog2(max(1, $VX_CFG_NOC_GROUP_SIZE * $VX_CFG_L1_MEM_PORTS)))"
 VX_CFG_L2_MRSQ_SIZE = 4
 # L2 cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only.
 VX_CFG_L2_MREQ_SIZE = 0
@@ -683,7 +692,7 @@ VX_CFG_L2_MREQ_SIZE = 0
 VX_CFG_L2_CRSQ_SIZE = 0
 
 # L2 cache: number of banks, a power of two up to 16, derived from the upstream request ports.
-VX_CFG_L2_NUM_BANKS = "expr: pow(2, clog2(min($VX_CFG_L2_NUM_REQS, 16)))"
+VX_CFG_L2_NUM_BANKS = "expr: pow(2, clog2(min($VX_CFG_L2_BANK_REQS, 16)))"
 # On at every bank count: unlike the dcache, a 2-bank L2 measured neutral
 # (sgemm-mc-nt4 -0.6%, fp16-mc-nt4 +0.1%), and it gains from 4 banks up.
 VX_CFG_L2_BANK_HASH = 1
@@ -1100,6 +1109,7 @@ VX_CFG_BAR_ARRIVE_TX_ENABLE = "VX_CFG_EXT_DXA_ENABLE"
 [[param]]
 VX_CFG_DCACHE_NUM_REQS = "int"
 VX_CFG_L2_NUM_REQS = "int"
+VX_CFG_L2_BANK_REQS = "int"
 VX_CFG_L3_NUM_REQS = "int"
 
 [[builtin]]

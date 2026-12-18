@@ -12,6 +12,9 @@
 // limitations under the License.
 
 #include "cluster.h"
+#if VX_CFG_NOC_GROUP_SIZE != 0
+#include "mem/noc.h"
+#endif
 #include <algorithm>
 #include "socket.h"
 #include "core.h"
@@ -205,6 +208,31 @@ public:
     for (uint32_t i = 0; i < VX_CFG_L2_DEMAND_REQS; ++i) {
       l2arb->ReqOut.at(i).bind(l2cache_->core_req_in.at(i));
       l2cache_->core_rsp_out.at(i)->bind(&l2arb->RspIn.at(i));
+    }
+#elif VX_CFG_NOC_GROUP_SIZE != 0
+    // SM groups: a group's socket ports reach its switch, and the switch
+    // reaches the L2 over the group's uplink lanes.
+    __unused(bind_l2_link);
+    static_assert(ispow2(VX_CFG_NOC_UPLINK_PORTS), "NOC_UPLINK_PORTS must be a power of two");
+    constexpr uint32_t kLanes = VX_CFG_NOC_UPLINK_PORTS;
+    for (uint32_t g = 0; g < NOC_NUM_GROUPS; ++g) {
+      snprintf(sname, 100, "%s-noc-switch%d", name.c_str(), g);
+      auto sw = NocSwitch::Create(sname, NOC_GROUP_PORTS, kLanes, log2ceil(VX_CFG_L2_WORD_SIZE));
+      for (uint32_t i = 0; i < VX_CFG_NOC_GROUP_SIZE; ++i) {
+        auto& socket = sockets_.at(g * VX_CFG_NOC_GROUP_SIZE + i);
+        for (uint32_t j = 0; j < VX_CFG_L1_MEM_PORTS; ++j) {
+          uint32_t in = i * VX_CFG_L1_MEM_PORTS + j;
+          socket->mem_req_out.at(j)->bind(&sw->ReqIn.at(in));
+          socket->mem_rsp_in.at(j)->set_registered_ready(true);
+          sw->RspOut.at(in).bind(socket->mem_rsp_in.at(j));
+        }
+      }
+      for (uint32_t u = 0; u < kLanes; ++u) {
+        uint32_t lane = g * kLanes + u;
+        l2cache_->core_req_in.at(lane)->set_registered_ready(true);
+        sw->ReqOut.at(u).out.bind(l2cache_->core_req_in.at(lane));
+        l2cache_->core_rsp_out.at(lane)->bind(&sw->RspIn.at(u));
+      }
     }
 #else
     // No cluster-resident gfx caches: direct sockets → L2.

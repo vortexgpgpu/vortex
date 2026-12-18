@@ -1184,7 +1184,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 .TAG_WIDTH  (SOCKET_MEM_TAG_WIDTH),
                 .TAG_SEL_IDX(0),
                 .ARBITER    ("P"), // dcache first
-                .REQ_OUT_BUF(0),
+                .REQ_OUT_BUF((`VX_CFG_NOC_GROUP_SIZE != 0) ? 3 : 0),
                 .RSP_OUT_BUF(0)
             ) mem_arb (
                 .clk        (clk),
