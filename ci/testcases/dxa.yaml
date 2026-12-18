@@ -606,6 +606,21 @@ tests:
   shape:
     threads: 8
     warps: 16
+# Asynchronous WGMMAs and their commit groups through a time-multiplexed array.
+- id: sgemm_tcu_wg_dxa-pe2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa
+  args: -m64 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DVX_CFG_TCU_PE_RATIO=2 -DWGMMA_NRC=32
+  touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu_wg_dxa/]
+  shape:
+    threads: 8
+    warps: 16
 # Doubled-K FEDP: the DXA block-major producer must follow the consumer's
 # block K extent, which the descriptor conveys explicitly.
 - id: sgemm_tcu_wg_dxa-fedp2k
