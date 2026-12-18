@@ -405,7 +405,7 @@ void Mmu::on_tick() {
     if (ReqIn.at(p).empty()) {
       continue;
     }
-    MemReq req = ReqIn.at(p).peek();
+    const auto &req = ReqIn.at(p).peek();
 
     if (!needs_translation(req)) {
       // A flush token reaches the cache behind its port's parked requests
@@ -448,7 +448,7 @@ void Mmu::on_tick() {
       MemReq translated = req;
       translated.addr = (res.ppn << VX_VM_PAGE_LOG2_SIZE) |
                         (req.addr & ((1ULL << VX_VM_PAGE_LOG2_SIZE) - 1));
-      if (!replaying && ReqOut.at(p).try_send(translated, 1 + INPUT_STAGE_LATENCY)) {
+      if (!replaying && ReqOut.at(p).try_send(std::move(translated), 1 + INPUT_STAGE_LATENCY)) {
         ReqIn.at(p).pop();
       }
     } else {
