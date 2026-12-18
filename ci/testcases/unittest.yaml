@@ -496,6 +496,10 @@ tests:
     via: script
     run: "make -C tests/unittest/cache_bound run"
     touches: [hw/rtl/cache, hw/unittest/cache, sim/common/simobject.h, sim/common/simobject_lib.h, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_bound]
+  - id: cache-plru
+    via: script
+    run: "make -C hw/unittest/cache run PROJECT=cache_plru"
+    touches: [hw/rtl/cache, hw/unittest/cache]
   - id: cache-lazy-fair
     via: script
     run: "make -C tests/unittest/cache_lazy_fair run-simx run-rtl"

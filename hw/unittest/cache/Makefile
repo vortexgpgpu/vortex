@@ -31,6 +31,12 @@ PARAMS += -GLINE_SIZE=64 -GSECTOR_SIZE=64 -GWORD_SIZE=64 -GLATENCY=2 -GMSHR_SIZE
 PARAMS += -GWRITEBACK=1 -GDIRTY_BYTES=1 -GLAZY_FETCH=1 -GAMO_ENABLE=0 -GREAD_MERGE=0
 endif
 
+ifeq ($(PROJECT),cache_plru)
+TOP := VX_cache_repl
+SRCS := $(SRC_DIR)/plru.cpp
+PARAMS += --Mdir obj_plru -GNUM_WAYS=5 -GCACHE_SIZE=5120 -GREPL_POLICY=2
+endif
+
 ifneq (,$(filter cache_bound_2 cache_bound_8,$(PROJECT)))
 CHANNELS := $(lastword $(subst _, ,$(PROJECT)))
 SRCS := $(VORTEX_HOME)/tests/unittest/cache_bound/rtl.cpp
