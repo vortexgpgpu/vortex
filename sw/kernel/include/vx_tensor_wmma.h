@@ -69,15 +69,6 @@ public:
   static constexpr uint32_t sparse_regs = cfg::m_steps * sparse_k_steps;
   static constexpr uint32_t a_k_stride_sp = tileK / 2;
 
-  // WGMMA_SP smem metadata layout constants (smem stored immediately after compressed A)
-  // meta_row_w: bits per tcM row = tcK * 2 * (32/It::bits)
-  // wg_meta_stride_bytes: bytes per (step_m, step_k) bank = ceil(tcM * meta_row_w / 32) * 4
-  static constexpr uint32_t wg_meta_banks = cfg::m_steps * (cfg::k_steps / 2);
-  static constexpr uint32_t wg_meta_row_bits = cfg::tcK * 2 * sp_rtl_i_ratio;
-  static constexpr uint32_t wg_meta_stride_words = (cfg::tcM * wg_meta_row_bits + 31) / 32;
-  static constexpr uint32_t wg_meta_stride_bytes = wg_meta_stride_words * 4;
-  static constexpr uint32_t wg_meta_total_bytes = wg_meta_banks * wg_meta_stride_bytes;
-
   using fragment_a = fragment_t<frag_use_t::matrix_a, input_t, cfg::NRA>;
   using fragment_b = fragment_t<frag_use_t::matrix_b, input_t, cfg::NRB>;
   using fragment_acc = fragment_t<frag_use_t::accumulator, output_t, cfg::NRC>;
