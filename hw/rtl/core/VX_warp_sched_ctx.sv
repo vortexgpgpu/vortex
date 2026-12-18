@@ -52,6 +52,9 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // decode
     input wire              dec_hit,
     input wire              dec_unlock,
+    input wire              dec_drop,
+    input wire              dec_squash,
+    input wire [PC_BITS-1:0] dec_PC,
     input wire              dec_group_next,
     input wire              dec_fs_dirty,
 `ifdef VX_CFG_EXT_C_ENABLE
@@ -154,7 +157,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     reg stalled_r, stalled_n;
     reg [`VX_CFG_NUM_THREADS-1:0] tmask_r, tmask_n;
     reg [PC_BITS-1:0] pc_r;
-    wire [PC_BITS-1:0] pc_n;
+    wire [PC_BITS-1:0] pc_selected;
+    wire [PC_BITS-1:0] pc_n = (FETCH_AHEAD && dec_hit && dec_squash) ? dec_PC : pc_selected;
 
     assign mstatus = mstatus_value(mstatus_mie_r, mstatus_mpie_r, mstatus_fs_r);
     assign mepc    = {mepc_r, MEPC_LSB'(0)};
@@ -233,7 +237,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         .data_in  ({pc_inc, br_pc, join_pc, wspawn_pc,
                     (cta_init ? cta_PC : pc_rewind), pc_r}),
         .sel_in   (pc_win),
-        .data_out (pc_n)
+        .data_out (pc_selected)
     );
 
     always @(*) begin
@@ -246,7 +250,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             tmask_n  = cta_tmask;
         end
 
-        if (dec_hit && dec_unlock) begin
+        if (!FETCH_AHEAD && dec_hit && dec_unlock) begin
             stalled_n = 0;
         end
 
@@ -310,7 +314,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
 
         // stall the warp until decode stage (without C, the PC advances here;
         // with C it advances at decode)
-        if (sched_fire && sched_sel) begin
+        if ((!FETCH_AHEAD && sched_fire && sched_sel) || (FETCH_AHEAD && dec_hit && dec_squash && !dec_drop)) begin
             stalled_n = 1;
         end
 
@@ -352,7 +356,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
                 mscratch_r <= csr_wr.data;
             end
 
-            if (dec_hit && dec_fs_dirty) begin
+            if (dec_hit && !dec_drop && dec_fs_dirty) begin
                 mstatus_fs_r <= 2'b11;
             end
 
@@ -402,11 +406,13 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // the registered size (equal, one below, one above the capacity).
     wire [IBUF_CW-1:0] ibuf_size_p1 = ibuf_size_r + IBUF_CW'(1);
     wire [IBUF_CW-1:0] ibuf_size_m1 = ibuf_size_r - IBUF_CW'(1);
-    assign ibuf_size_n = (ibuf_incr == ibuf_pop) ? ibuf_size_r : (ibuf_incr ? ibuf_size_p1 : ibuf_size_m1);
+    wire ibuf_drop = FETCH_AHEAD && dec_hit && dec_drop;
+    assign ibuf_size_n = ibuf_drop ? ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop) - IBUF_CW'(1)
+                                  : (ibuf_incr == ibuf_pop) ? ibuf_size_r : (ibuf_incr ? ibuf_size_p1 : ibuf_size_m1);
     wire size_eq  = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE));
     wire size_eqm = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE - 1));
     wire size_eqp = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE + 1));
-    wire ibuf_full_n = (ibuf_incr == ibuf_pop) ? size_eq : (ibuf_incr ? size_eqm : size_eqp);
+    wire ibuf_full_n = ibuf_drop ? (ibuf_size_n == IBUF_CW'(`VX_CFG_IBUF_SIZE)) : (ibuf_incr == ibuf_pop) ? size_eq : (ibuf_incr ? size_eqm : size_eqp);
     always @(posedge clk) begin
         if (reset) begin
             ibuf_size_r <= '0;

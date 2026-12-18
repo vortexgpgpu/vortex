@@ -30,11 +30,19 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     // per slice warp: the instruction buffer has room for one more than those
     // fetched for it
     wire [PER_FETCH_WARPS-1:0] ibuf_room;
+    // fetch ahead: the fetch was dropped; the warp's fetches in flight are
+    // squashed and its stream restarts at PC
+    wire                drop;
+    wire                squash;
+    wire [PC_BITS-1:0]  PC;
 
     modport master (
         output valid,
         output unlock,
         output group_next,
+        output drop,
+        output squash,
+        output PC,
     `ifdef VX_CFG_EXT_C_ENABLE
         output is_rvc,
     `endif
@@ -48,6 +56,9 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         input valid,
         input unlock,
         input group_next,
+        input drop,
+        input squash,
+        input PC,
     `ifdef VX_CFG_EXT_C_ENABLE
         input is_rvc,
     `endif

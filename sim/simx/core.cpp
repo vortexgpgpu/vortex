@@ -141,7 +141,7 @@ public:
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
       fetch_latch_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
       decode_latch_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
-      pending_icache_.emplace_back(PER_FETCH_WARPS);
+      pending_icache_.emplace_back(PER_FETCH_WARPS * VX_CFG_FETCH_INFLIGHT);
     }
 
     // create scheduler (SimObject) — also creates the CTA dispatcher.
@@ -726,7 +726,7 @@ public:
     // buffer is full at exactly IBUF_SIZE entries, a flag registered at the end
     // of the previous cycle. With an L1, once every warp's buffer is full any
     // ready warp may fetch, its instruction waiting at decode.
-    bool all_full = (VX_CFG_ICACHE_ENABLED || VX_CFG_DCACHE_ENABLED);
+    bool all_full = VX_CFG_FETCH_INFLIGHT == 1 && (VX_CFG_ICACHE_ENABLED || VX_CFG_DCACHE_ENABLED);
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS && all_full; ++w) {
       all_full = ibuf_full_r_.at(w);
     }
@@ -742,11 +742,11 @@ public:
       }
 
       if (fetch_latch->full()) {
-        any_cand |= scheduler_->has_ready(warp_mask);
+        any_cand |= scheduler_->has_ready(warp_mask, warp_mask);
         continue;
       }
 
-      auto trace = scheduler_->schedule(warp_mask);
+      auto trace = scheduler_->schedule(warp_mask, warp_mask);
       if (trace == nullptr) {
         continue;
       }
@@ -754,7 +754,9 @@ public:
 
       fetch_latch->push(trace, 1);
       DT(3, simobject_->name() << "-pipeline schedule: " << *trace);
-      this->pending_add(trace->wid);
+      if (VX_CFG_FETCH_INFLIGHT == 1) {
+        this->pending_add(trace->wid);
+      }
       ++ibuf_inflight_.at(trace->wid);
       perf_stats_.issued_warps += 1;
       perf_stats_.issued_threads += trace->tmask.count();
@@ -801,8 +803,39 @@ public:
     auto& icache_rsp = fetch_rsp_in_.at(f);
     auto& icache_req = fetch_req_out_.at(f);
 
+    bool rsp_dropped = false;
+    if (VX_CFG_FETCH_INFLIGHT > 1 && !icache_rsp.empty()) {
+      auto &mem_rsp = icache_rsp.peek();
+      auto trace = pending_icache.at(mem_rsp.tag);
+      auto &fd = fetch_dec_.at(trace->wid);
+      bool stale = (trace->fetch_strm != fd.strm);
+      // a fetch that follows in a run is the next instruction only if the run
+      // is the one whose first fetch was decoded last, with no squash since
+      bool in_run = fd.open && (trace->fetch_run == fd.run);
+      uint32_t ahead = (trace->fetch_seq + VX_CFG_FETCH_INFLIGHT - (in_run ? fd.head : 0)) % VX_CFG_FETCH_INFLIGHT;
+      bool overtook = !stale && !trace->fetch_first && (!in_run || ahead != 0);
+      if (stale || overtook) {
+        DT(3, simobject_->name() << " icache-rsp drop: " << *trace);
+        if (overtook) {
+          // the stream is sequential: the overtaken fetch is `ahead` words back
+          assert(trace->PC - 4 * ahead == scheduler_->warp(trace->wid).PC);
+          fd.strm ^= 1;
+          fd.open = false;
+        }
+        auto &drop = fetch_drop_.at(f);
+        assert(!drop.valid);
+        drop = {true, trace->wid, overtook};
+        pending_icache.release(mem_rsp.tag);
+        icache_rsp.pop();
+        --pending_ifetches_;
+        trace->~instr_trace_t();
+        trace_pool_.deallocate(trace, 1);
+        rsp_dropped = true;
+      }
+    }
+
     // handle icache response — extract instruction word from the TLM line payload
-    if (!icache_rsp.empty()){
+    if (!rsp_dropped && !icache_rsp.empty()) {
       auto& mem_rsp = icache_rsp.peek();
       auto trace = pending_icache.at(mem_rsp.tag);
       assert(mem_rsp.data && "icache response must carry line payload");
@@ -842,6 +875,14 @@ public:
         if (emit) {
           trace->log_once(false);
           ++ibuf_queued_.at(trace->wid);
+          if (VX_CFG_FETCH_INFLIGHT > 1) {
+            auto &fd = fetch_dec_.at(trace->wid);
+            fd.head = (trace->fetch_seq + 1) % VX_CFG_FETCH_INFLIGHT;
+            if (trace->fetch_first) {
+              fd.run = trace->fetch_run;
+              fd.open = true;
+            }
+          }
           DP(1, "Fetch: code=0x" << std::hex << trace->code << std::dec << ", cid=" << trace->cid
                  << ", wid=" << trace->wid << ", tmask=" << trace->tmask
                  << ", PC=0x" << std::hex << trace->PC << " (#" << std::dec << trace->uuid << ")");
@@ -937,6 +978,14 @@ public:
   // icache response.
   void decode_slice(uint32_t f) {
     auto &decode_latch = *decode_latch_.at(f);
+    auto &drop = fetch_drop_.at(f);
+    if (drop.valid) {
+      assert(decode_latch.empty());
+      scheduler_->fetch_leave(drop.wid, drop.squash);
+      assert(ibuf_inflight_.at(drop.wid) > 0);
+      --ibuf_inflight_.at(drop.wid);
+      drop.valid = false;
+    }
     auto &group_next = group_next_.at(f);
     if (auto trace = group_next) {
       group_next = nullptr;
@@ -1010,7 +1059,17 @@ public:
     // A fetch group keeps its warp suspended up to its last instruction, a
     // stalling one, or the room in the warp's buffer.
     bool group_more = FETCH_GROUP > 1 && !trace->fetch_stall && !group_last(trace) && ibuf_room_r_.at(trace->wid);
-    if (!trace->fetch_stall && !group_more) {
+    if (VX_CFG_FETCH_INFLIGHT > 1) {
+      // A stalling instruction holds its warp from here, and what was fetched
+      // behind it is squashed.
+      this->pending_add(trace->wid);
+      scheduler_->fetch_leave(trace->wid, trace->fetch_stall);
+      if (trace->fetch_stall) {
+        fetch_dec_.at(trace->wid).strm ^= 1;
+        fetch_dec_.at(trace->wid).open = false;
+        scheduler_->suspend(trace->wid);
+      }
+    } else if (!trace->fetch_stall && !group_more) {
       scheduler_->resume(trace->wid);
     }
 
@@ -1606,7 +1665,7 @@ public:
 
   bool running() const {
     // committed stores wait in the LSU request queue until sent to memory
-    return scheduler_->running() || pending_total_ != 0 || !this->lsu_drained();
+    return scheduler_->running() || pending_total_ != 0 || !this->lsu_drained() || (VX_CFG_FETCH_INFLIGHT > 1 && scheduler_->fetch_pending());
   }
 
 
@@ -1722,6 +1781,12 @@ public:
   }
   void dtm_set_pc(uint32_t wid, Word pc) {
     scheduler_->warp(wid).PC = pc;
+    if (VX_CFG_FETCH_INFLIGHT > 1) {
+      // the warp's fetches in flight are of the old PC
+      fetch_dec_.at(wid).strm ^= 1;
+      fetch_dec_.at(wid).open = false;
+      scheduler_->fetch_redirect(wid);
+    }
   }
   Word dtm_get_ireg(uint32_t wid, uint32_t reg) {
     return operands_.at(wid % VX_CFG_ISSUE_WIDTH)->dtm_ireg(wid, reg);
@@ -1790,6 +1855,23 @@ private:
   std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> fetch_latch_;
   std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> decode_latch_;
 
+  // Fetch ahead, the decode side: per warp, the current stream,
+  // the run whose first fetch was decoded last, whether no squash followed
+  // it, and the position of the next instruction in it; per frontend slice, the
+  // response dropped last cycle.
+  struct FetchDec {
+    uint32_t strm = 0;
+    uint32_t run = 0;
+    bool open = false;
+    uint32_t head = 0;
+  };
+  struct FetchDrop {
+    bool valid = false;
+    uint32_t wid = 0;
+    bool squash = false;
+  };
+  std::vector<FetchDec> fetch_dec_ = std::vector<FetchDec>(VX_CFG_NUM_WARPS);
+  std::vector<FetchDrop> fetch_drop_ = std::vector<FetchDrop>(VX_CFG_FETCH_WIDTH);
   std::vector<HashTable<instr_trace_t*>> pending_icache_;
   // Scheduled, not yet committed: a macro until its last micro-op issues, then
   // each micro-op until it commits.

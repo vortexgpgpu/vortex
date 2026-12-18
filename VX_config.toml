@@ -151,6 +151,10 @@ rule = "expr: $VX_CFG_ICACHE_L0_FETCH_GROUP == 1 or ($VX_CFG_ICACHE_L0_FETCH_GRO
 error = "VX_CFG_ICACHE_L0_FETCH_GROUP is 1 or 2, and 2 requires VX_CFG_ICACHE_L0_ENABLE and no VX_CFG_EXT_C_ENABLE"
 
 [[check]]
+rule = "expr: $VX_CFG_FETCH_INFLIGHT == 1 or ($VX_CFG_FETCH_INFLIGHT > 1 and not $VX_CFG_EXT_C_ENABLE and $VX_CFG_ICACHE_L0_FETCH_GROUP == 1)"
+error = "Fetch ahead requires fixed-width instructions and single-instruction groups"
+
+[[check]]
 rule = "expr: not ($VX_CFG_TCU_SWIZZLE_ENABLE and $VX_CFG_TCU_TMEM_ENABLE)"
 error = "TCU_SWIZZLE_ENABLE requires warp-issued WGMMA and cannot be combined with TCU_TMEM_ENABLE"
 
@@ -169,6 +173,8 @@ VX_CFG_BAR_ARRIVE_TX_ENABLE = false
 
 # Instruction buffer entries per warp between decode and issue.
 VX_CFG_IBUF_SIZE = 4
+# Per-warp window of single-word fetches between pick and decode, a power of two.
+VX_CFG_FETCH_INFLIGHT = 1
 # Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch
 # credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS).
 VX_CFG_DISPATCH_QUEUE_SIZE = 4

@@ -107,6 +107,22 @@ struct warp_t {
   // Per-warp MSCRATCH (holds kernel arg pointer, set at CTA dispatch)
   Word                              mscratch;
 
+  // Sequential fetch ahead (FETCH_INFLIGHT > 1), the scheduler's per-warp
+  // state: the next fetch address, the fetches between pick and decode,
+  // the position of the next fetch in its run, the run, the stream, which a
+  // squash changes, and
+  // whether fetches of an older stream may still be in flight. PC stays the
+  // architectural next PC, advanced at decode. Decode's events reach the
+  // scheduler registered: they apply at the end of the cycle they arrive in.
+  Word fetch_PC;
+  uint32_t fetch_inflight;
+  uint32_t fetch_seq;
+  uint32_t fetch_run;
+  uint32_t fetch_strm;
+  bool fetch_drain;
+  bool fetch_leave_pending;
+  bool fetch_squash_pending;
+
   // Per-warp machine-mode trap CSRs, held masked to their writable bits.
   // Synchronous traps stack mstatus.MIE and snapshot the trapping PC and
   // cause here; MRET restores the PC from mepc. mtvec is core-wide
@@ -141,13 +157,15 @@ public:
   void schedule_begin();
 
   // One frontend slice's pick: its lowest ready warp in warp_mask.
-  instr_trace_t* schedule(const WarpMask& warp_mask);
+  // warp_mask: the warps the slice may pick; room_mask: those with a free
+  // instruction-buffer slot, which a fetch ahead needs.
+  instr_trace_t *schedule(const WarpMask &warp_mask, const WarpMask &room_mask);
 
   // The trace id of the warp's next instruction; 0 in a release build.
   uint64_t take_uuid(uint32_t wid);
 
   // Whether warp_mask holds a ready warp, without picking it.
-  bool has_ready(const WarpMask& warp_mask) const;
+  bool has_ready(const WarpMask &warp_mask, const WarpMask &room_mask) const;
 
   // Once per cycle, after the picks: clock the registered warp state.
   void schedule_end();
@@ -157,6 +175,17 @@ public:
   // depending on is_rvc; mirrors the hardware warp-PC update at decode).
   void advance_pc(const instr_trace_t* trace, uint32_t inc);
   bool running() const;
+
+  // Fetch ahead (FETCH_INFLIGHT > 1). A fetch leaves the front end once
+  // decoded or dropped; a squash makes the warp's fetches in flight stale and
+  // restarts its stream at its PC.
+  void fetch_leave(uint32_t wid, bool squash);
+  // a PC written from outside the pipeline (debugger)
+  void fetch_redirect(uint32_t wid);
+  bool pickable(uint32_t wid, const WarpMask &warp_mask, const WarpMask &room_mask) const;
+  // whether any warp has a fetch between pick and decode
+  bool fetch_pending() const;
+
   // Apply a resolved branch to its warp and release it (see BranchCtl).
   void branch_ctl(const BranchCtl &ctl);
   // Apply a resolved warp-control op to its warp (see WarpCtl).
