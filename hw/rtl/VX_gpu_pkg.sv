@@ -2781,7 +2781,7 @@ package VX_gpu_pkg;
     localparam UMMU_TCACHE_IDX      = 0;
     localparam UMMU_RTCACHE_IDX     = UMMU_TCACHE_IDX + `VX_CFG_EXT_TEX_ENABLED;
     localparam UMMU_DXA_IDX         = UMMU_RTCACHE_IDX + `VX_CFG_EXT_RTU_ENABLED;
-    localparam UMMU_NUM_REQS        = `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_RTU_ENABLED + `VX_CFG_EXT_DXA_ENABLED;
+    localparam UMMU_NUM_REQS        = `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_RTU_ENABLED + `VX_CFG_EXT_DXA_ENABLED * `VX_CFG_DXA_GMEM_PORTS;
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
     // A DXA read's tag says where its line lands (VX_dxa_pkg::dxa_line_tag_t:
@@ -2789,7 +2789,7 @@ package VX_gpu_pkg;
     // its transfer context, above the worker select of the DXA's memory port.
     localparam DXA_GMEM_TAG_WIDTH   = UUID_WIDTH + `VX_CFG_LMEM_LOG_SIZE + 2 * `CLOG2(`VX_CFG_L2_WORD_SIZE)
                                     + `LOG2UP(`VX_CFG_DXA_CONTEXTS)
-                                    + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
+                                    + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, `VX_CFG_DXA_GMEM_PORTS);
 `else
     localparam DXA_GMEM_TAG_WIDTH   = 0;
 `endif

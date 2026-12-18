@@ -306,8 +306,45 @@ public:
   #endif
     bind_mem_port(0, sock_arb->ReqOut.at(0), sock_arb->RspIn.at(0));
 
-    // Remaining ports: extra dcache banks straight through.
+    // Remaining ports: extra dcache banks, straight through or, on a port the
+    // DXA also uses, ahead of it.
     for (uint32_t i = 1; i < VX_CFG_L1_MEM_PORTS; ++i) {
+    #ifdef VX_CFG_EXT_DXA_ENABLE
+      if (i < VX_CFG_DXA_GMEM_PORTS) {
+        // The port's registered stages take the DXA's port i below the
+        // dcache's, as the RTL's combinational 2:1 arbiter in front of them:
+        // the dcache's path keeps its slots and cycles.
+        snprintf(sname, 100, "%s-breq%d", name.c_str(), i);
+        auto breq = MemReqMerge::Create(sname, 2, 1);
+        snprintf(sname, 100, "%s-brsp%d", name.c_str(), i);
+        dcaches_->mem_req_out.at(i)->bind(&breq->In.at(0));
+      #ifdef SIMX_SOCKET_UNIT_MMU
+        dxa_core_->gmem_req_out.at(i)->bind(&unit_mmu_->ReqIn.at(UMMU_DXA_IDX + i));
+        unit_mmu_->RspOut.at(UMMU_DXA_IDX + i).bind(dxa_core_->gmem_rsp_in.at(i));
+        unit_mmu_->ReqOut.at(UMMU_DXA_IDX + i).bind(&breq->In.at(1));
+        auto& dxa_rsp = unit_mmu_->RspIn.at(UMMU_DXA_IDX + i);
+      #else
+        dxa_core_->gmem_req_out.at(i)->bind(&breq->In.at(1));
+        auto& dxa_rsp = *dxa_core_->gmem_rsp_in.at(i);
+      #endif
+        simobject_->mem_req_out.at(i) = &breq->Out;
+        SimPlatform::DomainScope uncore_scope(0u);
+      #if VX_CFG_CACHE_QUEUE_MODEL
+        if (dcaches_->bind_response_peer(i, dxa_rsp)) {
+          auto brsp = MemRspSlice::Create(sname, 1);
+          simobject_->mem_rsp_in.at(i) = &brsp->In;
+          brsp->Out.bind(dcaches_->mem_rsp_in.at(i));
+        } else
+      #endif
+        {
+          auto brsp = MemRspSplit::Create(sname, 2, 1);
+          simobject_->mem_rsp_in.at(i) = &brsp->In;
+          brsp->Out.at(0).bind(dcaches_->mem_rsp_in.at(i));
+          brsp->Out.at(1).bind(&dxa_rsp);
+        }
+        continue;
+      }
+    #endif
       bind_mem_port(i, *dcaches_->mem_req_out.at(i), *dcaches_->mem_rsp_in.at(i));
     }
 #else

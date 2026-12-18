@@ -843,6 +843,8 @@ VX_CFG_TCU_TMEM_COLS = 128
 VX_CFG_TCU_WMMA_ENABLE = true
 
 [dxa]
+# Socket memory ports shared with DXA below the data cache.
+VX_CFG_DXA_GMEM_PORTS = 1
 # Prefer workers without an active transfer when dispatching a descriptor.
 VX_CFG_DXA_PREFER_IDLE = 0
 # DXA: copy workers in each socket's DXA engine (one engine per socket).

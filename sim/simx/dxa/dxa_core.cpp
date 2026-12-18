@@ -32,8 +32,8 @@ static_assert(VX_CFG_DXA_CONTEXTS >= 1, "a DXA worker needs at least one transfe
 
 namespace {
 
-// One GMEM port: the DXA joins its socket's L2-facing arb as a single peer.
-constexpr uint32_t kDxaMemPorts = 1;
+constexpr uint32_t kDxaMemPorts = VX_CFG_DXA_GMEM_PORTS;
+static_assert(kDxaMemPorts > 0 && kDxaMemPorts <= VX_CFG_NUM_DXA_CORES && kDxaMemPorts <= VX_CFG_L1_MEM_PORTS);
 
 // LMEM "word" granularity for splitting DXA writes. The LocalMem bank
 // model applies byteen relative to a VX_CFG_MEM_BLOCK_SIZE-aligned address,
@@ -1016,29 +1016,29 @@ DxaCore::DxaCore(const SimContext& ctx, const char* name, Socket* socket)
 {
   __unused(socket);
 
-  // Build the GMEM arbiter (VX_CFG_NUM_DXA_CORES workers → kDxaMemPorts L2-facing).
-  // Tag layout used by workers: high bit packs worker_id, low bits the
-  // line's tag. We pass TAG_SEL_IDX so the arb can route
-  // responses back to the right input.
   char sname[100];
-  snprintf(sname, 100, "%s-gmem-arb", name);
-  gmem_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, VX_CFG_NUM_DXA_CORES, kDxaMemPorts);
   for (uint32_t i = 0; i < kDxaMemPorts; ++i) {
+    // Stripe consecutive workers across independently arbitrated ports.
+    const uint32_t size = (VX_CFG_NUM_DXA_CORES - i + kDxaMemPorts - 1) / kDxaMemPorts;
+    snprintf(sname, 100, "%s-gmem-arb%d", name, i);
+    auto arb = MemArbiter::Create(sname, ArbiterType::RoundRobin, size, 1);
+    gmem_arbs_.push_back(arb);
+    for (uint32_t j = 0; j < size; ++j) {
+      uint32_t w = i + j * kDxaMemPorts;
+      worker_req_out.at(w).bind(&arb->ReqIn.at(j));
+      arb->RspOut.at(j).bind(&worker_rsp_in.at(w));
+    }
   #ifdef SIMX_SOCKET_UNIT_MMU
     // The unit MMU's lookup starts from a registered request: the DXA owns it.
     snprintf(sname, 100, "%s-gmem-out%d", name, i);
     auto out_reg = MemReqSlice::Create(sname, 1);
-    gmem_arb_->ReqOut.at(i).bind(&out_reg->In);
+    arb->ReqOut.at(0).bind(&out_reg->In);
     gmem_req_out.at(i) = &out_reg->Out;
     gmem_out_regs_.push_back(out_reg);
   #else
-    gmem_req_out.at(i) = &gmem_arb_->ReqOut.at(i);
+    gmem_req_out.at(i) = &arb->ReqOut.at(0);
   #endif
-    gmem_rsp_in.at(i) = &gmem_arb_->RspIn.at(i);
-  }
-  for (uint32_t w = 0; w < VX_CFG_NUM_DXA_CORES; ++w) {
-    worker_req_out.at(w).bind(&gmem_arb_->ReqIn.at(w));
-    gmem_arb_->RspOut.at(w).bind(&worker_rsp_in.at(w));
+    gmem_rsp_in.at(i) = &arb->RspIn.at(0);
   }
 
   impl_ = new Impl(this);
