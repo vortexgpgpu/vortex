@@ -912,9 +912,8 @@ Derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh): the metadata path
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA (`sgemm_tcu_wg`, one commit group per K tile), register and memory A, with and without FEDP2K, K-major B, across thread counts and issue widths |
-| `dxa` `model_parity-sgemmx-tcu-wg` | the pipelined kernel of §2.6: a DXA producer warp, two consumer warpgroups alternating tiles, 4 stages released by `commit_groups<4>`, the producer's `wait(g)`, persistent CTAs; SimX against rtlsim |
+| `dxa` `perf_gate-sgemmx-tcu-wg` | the pipelined kernel of §2.6: a DXA producer warp, two consumer warpgroups alternating tiles, 4 stages released by `commit_groups<4>` alone, the producer's `wait(g)`, persistent CTAs; rtlsim cycles against its baseline, and SimX against rtlsim in the same run |
 | `dxa` `sgemmx_tcu_wg-late` | the same kernel with one warp of each consumer warpgroup late per k-step, and each released stage poisoned before its reload: a stage released before every reader has read it gives a wrong result, a lost arrival hangs; simx and rtlsim |
-| `dxa` `perf_gate-sgemmx-tcu-wg` | rtlsim cycles of that kernel against its baseline: stages released by commit groups alone |
 | `dxa` `sgemm_tcu_wg_dxa-late` | one warp per K tile starts its WGMMA late, with K-major B resident across the skew, and the DXA warp poisons a buffer before it reloads it: a lost release hangs; simx and rtlsim |
 | `dxa` `sgemm_tcu_wg_dxa-pe2` | asynchronous WGMMA with commit groups at `TCU_PE_RATIO = 2`, 32 accumulator registers |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
