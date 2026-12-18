@@ -55,7 +55,7 @@ VALID_CHECK = {"model_parity", "perf_gate"}
 # nightly), and everything is what ci.yml's matrix can run as a CELL -- these
 # cannot be. `fpga` needs a licensed Vivado and hours of a whole machine;
 # `asic` needs 1-2 hours PER DUT, which is a fan-out of standalone jobs, not one
-# cell; `timing_gpu` (Beacon on the whole GPU) needs ~95 GB per build. Each has
+# cell; `timing_gpu` (Beacon on the whole GPU) needs 36-43 GB per build. Each has
 # its own workflow (.github/workflows/{fpga,asic,logic}_gate.yml). `apps` runs
 # third-party application binaries (the PowerVR SDK examples) that a hosted
 # runner does not have. `long` holds cases that each outlive a hosted runner's
@@ -63,6 +63,12 @@ VALID_CHECK = {"model_parity", "perf_gate"}
 # on the self-hosted runner (.github/workflows/long_tier.yml). Opting in is
 # explicit, never implied.
 OPT_IN_TIERS = {"fpga", "asic", "timing_gpu", "apps", "long"}
+
+# A driverless case's `trigger`: the planner selector it is planned with, and
+# the driver whose cells it follows. `rtl` runs whenever the RTL is exercised
+# (the rtlsim cells: every pull request, a push whose diff forces rtlsim in),
+# and _DRIVER_PATHS also forces it in by itself for the gates' own inputs.
+TRIGGERS = {"rtl": "rtlsim"}
 
 # simx<->rtlsim cycle-parity default: both timing models must agree within 5%.
 DEFAULT_PARITY_TOLERANCE = 0.05
@@ -201,6 +207,7 @@ class Spec:
         # the runner, so a run shows which of the case's flags it overrode)
         self.allfeat_note = entry.get("_allfeat_note", "")
         self.authored_drivers = ("driver" in entry) or ("drivers" in entry)
+        self.trigger = entry.get("trigger", defaults.get("trigger", ""))
         # make-run / script fields
         self.dir = entry.get("dir", "")
         self.target = entry.get("target", "")
@@ -426,8 +433,10 @@ def gfx_cfg_features(catalog):
     return {t for t in m.group(1).split() if _macro(t) not in _DUT_SHAPE_FLAGS}
 
 
-# Each synthesis gate and the catalog its builds are made from.
-_GATE_FLOWS = (("fpga_gate", "xilinx"), ("logic_gate", "xilinx"), ("asic_gate", "yosys"))
+# Each synthesis gate and the catalog its builds are made from; logic_gate's
+# builds are made from the flow of each platform they list.
+_GATE_FLOWS = (("fpga_gate", "xilinx"), ("asic_gate", "yosys"))
+_PLATFORM_GATE = "logic_gate"
 # The TEX build knobs every TEX entry of one flow sets alike: on the Xilinx flow
 # explicitly (the U55C TEX), on the ASIC flow at the toml defaults.
 _TEX_KNOBS = ("VX_CFG_TEX_DEC_STAGES", "VX_CFG_TEX_WIDE_STAGES")
@@ -477,6 +486,38 @@ def _profile_defines(root, name):
     return d
 
 
+def _gate_build_sets(root):
+    """(label, flow, builds) per synthesis gate, and per platform of the
+    platform gate: the builds each flow's catalog makes."""
+    out = []
+    for gate, flow in _GATE_FLOWS:
+        spec = os.path.join(root, "ci", "testcases", gate + ".yaml")
+        if os.path.exists(spec):
+            with open(spec) as fh:
+                out.append((gate, flow, yaml.safe_load(fh).get("builds") or []))
+    spec = os.path.join(root, "ci", "testcases", _PLATFORM_GATE + ".yaml")
+    if os.path.exists(spec):
+        with open(spec) as fh:
+            doc = yaml.safe_load(fh)
+        for name, p in (doc.get("platforms") or {}).items():
+            m = re.fullmatch(r"hw/syn/(\w+)/dut", str((p or {}).get("flow", "")))
+            if m:
+                out.append(("{}[{}]".format(_PLATFORM_GATE, name), m.group(1),
+                            [b for b in doc.get("builds") or []
+                             if name in (b.get("platforms") or ())]))
+    return out
+
+
+def lint_platforms(root):
+    """The platform gate's manifest, and each build's platforms and per-platform
+    overrides (ci/synth_gate.py platform_errors)."""
+    import synth_gate
+    spec = os.path.join(root, "ci", "testcases", _PLATFORM_GATE + ".yaml")
+    with open(spec) as fh:
+        doc = yaml.safe_load(fh)
+    return ["{}: {}".format(_PLATFORM_GATE, e) for e in synth_gate.platform_errors(doc)]
+
+
 def lint_config_knobs(cases, root):
     """Every -DVX_CFG_* a case or a gate entry sets names a knob of VX_config.toml.
 
@@ -486,12 +527,19 @@ def lint_config_knobs(cases, root):
     import gen_config
     cfg = gen_config._load_config(os.path.join(root, "VX_config.toml"))
     sources = [(c.id, _subst(c.configs, c.xlens[0])) for c in cases]
-    for gate, _flow in _GATE_FLOWS:
-        spec = os.path.join(root, "ci", "testcases", gate + ".yaml")
-        if os.path.exists(spec):
-            with open(spec) as fh:
-                for b in yaml.safe_load(fh).get("builds") or []:
-                    sources.append(("{}:{}".format(gate, b["id"]), b.get("configs") or ""))
+    seen = set()
+    for gate, _flow, builds in _gate_build_sets(root):
+        gate = gate.split("[")[0]
+        for b in builds:
+            where = "{}:{}".format(gate, b["id"])
+            if where in seen:
+                continue
+            seen.add(where)
+            sources.append((where, b.get("configs") or ""))
+            for plat in ("fpga", "asic"):
+                over = b.get(plat)
+                if isinstance(over, dict) and over.get("configs"):
+                    sources.append(("{}[{}]".format(where, plat), over["configs"]))
     errors = []
     for where, configs in sources:
         for knob in gen_config.unknown_knobs(cfg, gen_config._parse_defines(configs.split())):
@@ -505,14 +553,11 @@ def lint_gate_tex(root):
     entry sets a knob the toml derives from the target."""
     errors = []
     want = _defines(t for t in ALLFEAT_CONFIGS.split() if "_TEX_" in t)
-    for gate, flow in _GATE_FLOWS:
-        spec = os.path.join(root, "ci", "testcases", gate + ".yaml")
+    for gate, flow, builds in _gate_build_sets(root):
         cat = os.path.join(root, "hw", "syn", flow, "dut", "catalog.mk")
-        if not (os.path.exists(spec) and os.path.exists(cat)):
+        if not os.path.exists(cat):
             continue
         cfgs = catalog_cfgs(cat)
-        with open(spec) as fh:
-            builds = yaml.safe_load(fh).get("builds") or []
         knobs = {}
         for b in builds:
             d = _profile_defines(root, b.get("profile"))
@@ -697,12 +742,22 @@ _DRIVER_PATHS = [
     ("profiles/", ("rtlsim",)),
     ("VX_types.toml", ("rtlsim",)),
     ("vortex_opae.toml", ("opae",)),
+    # The logic gate's DUT wrappers, flows, spec and baselines: its cases
+    # (trigger: rtl) without the rtlsim cells.
+    ("hw/unittest/", ("rtl",)),
+    ("hw/syn/xilinx/", ("rtl",)),
+    ("hw/syn/yosys/", ("rtl",)),
+    ("hw/syn/libs/", ("rtl",)),
+    ("ci/synth_gate.py", ("rtl",)),
+    ("ci/logic_gate.py", ("rtl",)),
+    ("ci/testcases/logic_gate.yaml", ("rtl",)),
+    ("ci/baselines/synthesis/beacon", ("rtl",)),
 ]
 
 
 def drivers_for_changes(changed):
-    """Driver markers a diff forces in (path->driver escalation): the names
-    `matrix --drivers` selects cells by."""
+    """Driver markers and triggers a diff forces in (path->driver escalation):
+    the names `matrix --drivers` selects cells by."""
     out = set()
     for f in changed:
         for prefix, drvs in _DRIVER_PATHS:
@@ -734,7 +789,9 @@ def _filter(cases, args):
     changed = _changed_files(args.changed_from) if getattr(args, "changed_from", None) else None
     out = []
     for c in cases:
-        if drivers and c.marker_driver not in drivers:
+        # A triggered case is planned with its trigger's driver, or by name.
+        if drivers and (c.trigger not in drivers and TRIGGERS.get(c.trigger) not in drivers
+                        if c.trigger else c.marker_driver not in drivers):
             continue
         # An opt-in tier is never swept in by the "everything" default (an empty
         # --tier): it needs hardware or a licensed tool a hosted runner lacks.
@@ -1060,7 +1117,8 @@ def cmd_lint(args):
     # many suites, never a file or a category: a name collision would let a
     # category rename decide whether a gate runs at all. A driver or tier name
     # is a marker too, so `-m "<category> and <driver>"` must not repeat one.
-    reserved = VALID_CHECK | set(DRIVER_MARKERS) | {"host"} | {c.tier for c in cases}
+    reserved = VALID_CHECK | set(DRIVER_MARKERS) | set(TRIGGERS) | {"host"} | \
+        {c.tier for c in cases}
     files = testcase_files()
     tops = {name for path, name in files if os.path.dirname(path) == TESTCASES_DIR}
     for path, name in files:
@@ -1106,6 +1164,13 @@ def cmd_lint(args):
             errors.append("{}: invalid via {!r}".format(c.id, c.via))
         if c.driver is not None and c.driver not in VALID_DRIVERS:
             errors.append("{}: invalid driver {!r}".format(c.id, c.driver))
+        if c.trigger:
+            if c.trigger not in TRIGGERS:
+                errors.append("{}: invalid trigger {!r} (one of {})".format(
+                    c.id, c.trigger, ", ".join(sorted(TRIGGERS))))
+            # A driver case is planned by its driver; a check by its cell.
+            if c.authored_drivers or c.check:
+                errors.append("{}: trigger is for driverless cases".format(c.id))
         if c.via == "blackbox" and not c.app:
             errors.append("{}: blackbox case missing 'app'".format(c.id))
         if c.via == "make-run" and not (c.dir and c.target):
@@ -1181,6 +1246,7 @@ def cmd_lint(args):
                 os.path.relpath(cat, root), sorted(have - want), sorted(want - have)))
     errors.extend(lint_config_knobs(cases, root))
     errors.extend(lint_gate_tex(root))
+    errors.extend(lint_platforms(root))
     if errors:
         for e in errors:
             sys.stderr.write("LINT ERROR: " + e + "\n")

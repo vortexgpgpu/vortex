@@ -573,8 +573,9 @@ TFU: `VX_TFU_LATENCY` = 9 cycles in the PE; a request occupies the SFU for
 Area and timing gates: the FPU is measured inside the `core` entries of
 [`ci/testcases/fpga_gate.yaml`](../../ci/testcases/fpga_gate.yaml) and
 [`asic_gate.yaml`](../../ci/testcases/asic_gate.yaml). The TFU has its own
-`tfu` entries (FPGA 300 MHz at `NUM_THREADS = 16`; ASIC 1000 MHz), baselines
-`ci/baselines/synthesis/{xilinx,yosys,beacon_asic}/tfu.json`, and is part of
+`tfu` entries there and in [`logic_gate.yaml`](../../ci/testcases/logic_gate.yaml)
+(FPGA 300 MHz at `NUM_THREADS = 16`; ASIC 1000 MHz), baselines
+`ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/tfu.json`, and is part of
 the Beacon all-features configuration.
 
 ### 4.13 A narrow FP64 datapath (`VX_CFG_NUM_FP64_LANES`)
