@@ -5,6 +5,7 @@ all:
 	$(MAKE) -C generic_queue
 	$(MAKE) -C mem_scheduler
 	$(MAKE) -C mmu_park
+	$(MAKE) -C tlb_walk
 	$(MAKE) -C mem_wrsp
 	$(MAKE) -C cache
 	$(MAKE) -C cache_mem_bp
@@ -70,6 +71,7 @@ run:
 	$(MAKE) -C generic_queue run
 	$(MAKE) -C mem_scheduler run
 	$(MAKE) -C mmu_park run
+	$(MAKE) -C tlb_walk run
 	$(MAKE) -C mem_wrsp run
 	$(MAKE) -C cache run
 	$(MAKE) -C cache_mem_bp run
@@ -424,6 +426,7 @@ clean:
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
 	$(MAKE) -C mmu_park clean
+	$(MAKE) -C tlb_walk clean
 	$(MAKE) -C mem_wrsp clean
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
