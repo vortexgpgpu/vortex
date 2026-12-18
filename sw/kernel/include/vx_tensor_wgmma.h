@@ -64,7 +64,8 @@ private:
   //   bit 0     : is_sparse
   //   bits [2:1]: cd_nregs — 0=8, 1=16, 2=32
   //   bit 3     : a_from_smem
-  //   bit 4     : asynchronous
+  //   bit 4     : reserved, must be 1 (decode ignores it; set so binaries
+  //               built before the bit was retired keep one encoding)
   static constexpr int cd_nregs_code = (NRC_ == 8) ? 0 : (NRC_ == 16) ? 1
                                                                       : 2;
 
