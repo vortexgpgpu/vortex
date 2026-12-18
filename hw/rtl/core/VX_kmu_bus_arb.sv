@@ -58,7 +58,12 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
     // folding the launch-link `valid` into its own busy (see VX_socket/VX_cluster/
     // Vortex/VX_graphics), so the transport itself carries no busy or occupancy state.
     VX_kmu_bus_if.slave  bus_in_if [NUM_INPUTS],
-    VX_kmu_bus_if.master bus_out_if [NUM_OUTPUTS]
+    VX_kmu_bus_if.master bus_out_if [NUM_OUTPUTS],
+
+    // Enabled cores below each output. Static for a launch: the core mask is
+    // written between launches through the KMU's DCRs.
+    input wire [NUM_OUTPUTS-1:0][`CLOG2(DEST_DIV+1)-1:0] out_cores,
+    input wire mask_active
 );
     // Single-stage router only: a merge (N->1) or a distribute (1->M), never a
     // crossbar. A genuine N->M would chain the fan-in arbiter and the fan-out mux
@@ -75,6 +80,7 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
     localparam LOG_O = `CLOG2(NUM_OUTPUTS);
     localparam SEL_I = `UP(LOG_I);
     localparam SEL_O = `UP(LOG_O);
+    localparam CORES_W = `CLOG2(DEST_DIV+1);
 
     // field offsets within a packed beat
     localparam PW_DEST = KMU_DATAW;
@@ -201,7 +207,52 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
             assign bind_ok[o] = ~tail_r || (idle_ready_r[o] && ~bus_out_if[o].valid);
         end
         wire do_bind = ~lock_v && ~is_frag;
-        wire [NUM_OUTPUTS-1:0] rr_open = out_ready & bind_ok;
+        reg [NUM_OUTPUTS-1:0][CORES_W-1:0] credit;
+        reg weighted;
+        always @(*) begin
+            weighted = 1'b0;
+            for (integer i = 0; i < NUM_OUTPUTS; ++i) begin
+                for (integer j = i + 1; j < NUM_OUTPUTS; ++j) begin
+                    if ((out_cores[i] != '0) && (out_cores[j] != '0) && (out_cores[i] != out_cores[j])) begin
+                        weighted = 1'b1;
+                    end
+                end
+            end
+        end
+
+        // The counts and the weighted select are registered to keep the
+        // popcounts and comparisons out of the ready path. They change only on
+        // a mask DCR write, which precedes the launch it applies to by many
+        // cycles, so no CTA sees the cycle of lag.
+        reg [NUM_OUTPUTS-1:0][CORES_W-1:0] cores_r;
+        reg weighted_r;
+        reg mask_active_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                cores_r       <= {NUM_OUTPUTS{CORES_W'(DEST_DIV)}};
+                weighted_r    <= 1'b0;
+                mask_active_r <= 1'b0;
+            end else begin
+                cores_r       <= out_cores;
+                weighted_r    <= weighted;
+                mask_active_r <= mask_active;
+            end
+        end
+        wire cores_changed = (out_cores != cores_r);
+        wire mask_activated = mask_active && !mask_active_r;
+
+        wire [NUM_OUTPUTS-1:0] out_enabled;
+        wire [NUM_OUTPUTS-1:0] has_credit;
+        for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_enabled
+            assign out_enabled[o] = (cores_r[o] != '0);
+            assign has_credit[o]  = (credit[o] != '0);
+        end
+
+        wire [NUM_OUTPUTS-1:0] elig        = out_ready & out_enabled & bind_ok;
+        wire [NUM_OUTPUTS-1:0] elig_credit = elig & has_credit;
+        wire use_credit = weighted_r && (elig_credit != '0);
+
+        wire [NUM_OUTPUTS-1:0] rr_open = use_credit ? elig_credit : elig;
 
         wire [SEL_O-1:0] dest_sel = SEL_O'((32'(m_data[PW_DEST +: KMU_DEST_W]) / DEST_DIV) % NUM_OUTPUTS);
 
@@ -248,7 +299,7 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         // A binding header enters only a skid that can bind it: with no output
         // open, sel falls back to rr_ptr and nothing moves.
         for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_sel
-            assign out_valid[o] = m_valid && (sel == SEL_O'(o)) && (~do_bind || bind_ok[o]);
+            assign out_valid[o] = m_valid && (sel == SEL_O'(o)) && (~do_bind || (bind_ok[o] && out_enabled[o]));
             assign out_data[o]  = m_data;
             `RUNTIME_ASSERT(~(out_valid[o] && out_ready[o]) || m_ready,
                 ("%t: launch beat pushed to output %0d without leaving the input", $time, o))
@@ -258,16 +309,35 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
         wire m_fire = m_valid && m_ready;
         wire [SEL_O-1:0] rr_next = (sel == SEL_O'(NUM_OUTPUTS - 1)) ? '0 : (sel + SEL_O'(1));
 
+        // A message takes one credit at its header; the granted output is
+        // enabled, so a reload leaves it at least one to take.
+        wire credit_fire = m_fire && ~lock_v && ~is_frag && weighted_r;
+
         always @(posedge clk) begin
             if (reset) begin
                 lock_v   <= 1'b0;
                 lock_sel <= '0;
                 rr_ptr   <= '0;
-            end else if (m_fire) begin
-                lock_v   <= ~m_data[PW_EOP];
-                lock_sel <= sel;
-                if (m_data[PW_EOP]) begin
-                    rr_ptr <= rr_next;
+                credit   <= '0;
+            end else begin
+                if (m_fire) begin
+                    lock_v   <= ~m_data[PW_EOP];
+                    lock_sel <= sel;
+                    if (m_data[PW_EOP]) begin
+                        rr_ptr <= rr_next;
+                    end
+                    if (credit_fire) begin
+                        for (integer o = 0; o < NUM_OUTPUTS; ++o) begin
+                            credit[o] <= (use_credit ? credit[o] : cores_r[o])
+                                       - CORES_W'(sel == SEL_O'(o));
+                        end
+                    end
+                end
+                if (mask_activated) begin
+                    rr_ptr <= '0;
+                end
+                if (mask_activated || cores_changed) begin
+                    credit <= '0;
                 end
             end
         end
@@ -295,10 +365,21 @@ module VX_kmu_bus_arb import VX_gpu_pkg::*; #(
 
     end else begin : g_fanout_1
 
-        `UNUSED_PARAM (DEST_DIV)
-        assign out_valid[0] = m_valid;
+        `UNUSED_VAR(mask_active)
+        // Registered as at a wider level. The mask is static for a launch, so
+        // gating each compute beat gates whole messages.
+        reg enabled_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                enabled_r <= 1'b1;
+            end else begin
+                enabled_r <= (out_cores[0] != '0);
+            end
+        end
+        wire sel_ok = (m_data[PW_KIND] == KMU_KIND_FRAGMENT) || enabled_r;
+        assign out_valid[0] = m_valid && sel_ok;
         assign out_data[0]  = m_data;
-        assign m_ready      = out_ready[0];
+        assign m_ready      = out_ready[0] && sel_ok;
 
     end
 

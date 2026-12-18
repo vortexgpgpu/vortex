@@ -224,6 +224,27 @@ descending from `rr_ptr` so the nearest ready output wins. Since a compute
 message is a whole cluster (§4.5), `rr_ptr` advances once per *cluster* — so
 clusters, not CTAs, are the unit of load balancing.
 
+A launch can be kept off some cores: the KMU's `VX_DCR_KMU_CORE_DISABLE*`
+words hold the mask for core IDs 0–255. Higher IDs stay enabled. Each fan-out
+level receives the number of enabled cores below each output (`out_cores`). An output with none takes no
+compute message. When the enabled outputs hold different numbers of enabled
+cores, a plain round-robin would give each subtree an equal share, so a core
+alone in its socket would take as many CTAs as a full socket. The round-robin
+is then weighted: each output has a credit counter, a new compute message
+goes to the nearest ready, enabled output from `rr_ptr` that still has
+credit and takes one, and when no ready, enabled output has credit left all
+counters reload to `out_cores` and the message goes to the nearest ready,
+enabled output in the same cycle. With every output equally ready, each
+reload window gives every output one message per enabled core below it, so
+each enabled core gets an equal share. When the counts are equal,
+the unmasked case among them, the plain round-robin runs. Each level
+registers its counts (they change only on a mask write, which precedes the
+launch by many cycles) and clears its credits when they change. Activating
+the mask starts a new tree arbitration window. Credits and the pointer carry
+over between masked launches. SimX uses its flat dispatch for a zero mask. Fragment routing
+ignores the mask. The mask is kept across launches; with every core masked no
+compute message is ever accepted, so the launch does not finish.
+
 Both rules are the same idea: affinity that must not be load-balanced is
 expressed as message length, and the arb never has to unpack `data` to
 honour it.
@@ -525,10 +546,11 @@ Two preconditions make this sound, both already enforced:
 
 SimX has no bus, so its `Kmu` carries the routing itself: the destination is
 fixed **before** a message is sent — a locked cluster's remaining members go
-only to the core that took the first, and a new message goes to the nearest
-ready core from the round-robin pointer, as the RTL fan-out picks the nearest
-ready output
-([`kmu.cpp:122-156`](../../sim/simx/kmu/kmu.cpp#L122)).
+only to the core that took the first. An unmasked launch goes to the nearest
+ready core from the round-robin pointer. For masked launches,
+[`Kmu::route`](../../sim/simx/kmu/kmu.cpp) walks the RTL fan-out tree. Each
+router filters disabled children and applies its own credits, round-robin
+pointer and registered idle readiness for late binding.
 
 **Why this is load-bearing rather than an optimisation.** The obvious
 consequence of a split cluster is that LMEM peers resolve to another CTA's

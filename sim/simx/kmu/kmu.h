@@ -17,6 +17,7 @@
 #include "types.h"
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <vector>
 
 namespace vortex {
@@ -91,7 +92,7 @@ public:
   void start();
 
   // True while CTAs remain to be issued.
-  bool running() const { return running_; }
+  bool running() const { return running_ || pending_links_ != 0; }
 
   // A grid-less launch is a delegated draw launch: the KMU walks no CTAs and
   // kicks the raster engines instead.
@@ -109,7 +110,7 @@ protected:
   void on_tick();
   // CTAs remain and a lane can take one now or once a slot frees next cycle;
   // a credit or a lane pop wakes it otherwise.
-  bool busy() const { return running_ && !blocked_; }
+  bool busy() const { return running() && !blocked_; }
 
 private:
   // Fill *req with the next CTA for `core_id`; false when the grid is
@@ -117,6 +118,48 @@ private:
   // owning core.
   bool next_cta(kmu_req_t* req, uint32_t core_id);
 
+  // A CTA on its way down the fan-out tree; `eop` marks a cluster's last
+  // member, which ends the message every router holds its choice for.
+  struct beat_t {
+    kmu_req_t req;
+    bool eop;
+    bool tail;
+  };
+
+  // One router of the fan-out tree: its round-robin pointer, the output it
+  // holds while a message (a cluster of CTAs) passes, and each output's
+  // credits for the weighted round-robin.
+  struct router_t {
+    uint32_t rr;
+    bool locked;
+    uint32_t lock_sel;
+    std::vector<uint32_t> credit;
+    std::vector<bool> idle_ready;
+    bool ready = false;
+    bool tail = true;
+  };
+
+  void update_weights();
+  void route(uint32_t lvl, uint32_t node, const std::vector<std::vector<uint32_t>> &occupancy);
+  void route_masked();
+  uint32_t pending_links_ = 0;
+  uint32_t core_disable_[VX_DCR_KMU_CORE_DISABLE_WORDS] = {};
+  bool masked_ = false;
+  // The masked launch fan-out tree (device -> clusters -> sockets -> cores), with
+  // the levels that have a single output left out: they pass a CTA straight
+  // through. fanout_[l] is the outputs of a level-l router, span_[l] the cores
+  // below each output. Every output holds LINK_DEPTH CTAs; at the last level
+  // that buffer is the lane's credits, above it a link_ queue.
+  static constexpr uint32_t LINK_DEPTH = 2;
+  std::vector<uint32_t> fanout_;
+  std::vector<uint32_t> span_;
+  std::vector<std::vector<router_t>> routers_;         // [level][node]
+  std::vector<std::vector<std::deque<beat_t>>> links_; // [level][node] input, level >= 1
+  // Enabled cores below each output ([level][node * fanout + output]), and
+  // whether a router's enabled outputs hold different numbers of them, which
+  // weights its round-robin ([level][node]).
+  std::vector<std::vector<uint32_t>> out_cores_;
+  std::vector<std::vector<bool>> weighted_;
   uint64_t PC_;
   uint64_t entry_;
   uint64_t param_;

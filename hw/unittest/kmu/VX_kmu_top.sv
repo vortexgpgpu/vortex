@@ -89,7 +89,8 @@ module VX_kmu_top import VX_gpu_pkg::*;
         .clk        (clk),
         .reset      (reset),
         .bus_in_if  (merge_in_if),
-        .bus_out_if (merge_out_if)
+        .bus_out_if (merge_out_if),
+        .out_cores (1'b1), .mask_active (1'b0)
     );
 
     assign out_valid = merge_out_if[0].valid;
@@ -117,7 +118,8 @@ module VX_kmu_top import VX_gpu_pkg::*;
         .start         (start),
         .busy          (busy),
         .raster_launch_if (raster_launch_if),
-        .kmu_bus_if    (kmu_bus_if)
+        .kmu_bus_if    (kmu_bus_if),
+        `UNUSED_PIN (core_disable)
     );
 
 endmodule

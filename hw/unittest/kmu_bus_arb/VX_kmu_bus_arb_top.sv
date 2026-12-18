@@ -50,7 +50,8 @@ module VX_kmu_bus_arb_top import VX_gpu_pkg::*; #(
     VX_kmu_bus_arb #(
         .NUM_INPUTS (1), .NUM_OUTPUTS (NUM_OUTPUTS), .DEST_DIV (DEST_DIV), .OUT_BUF (OUT_BUF)
     ) dut (
-        .clk (clk), .reset (reset), .bus_in_if (in_if), .bus_out_if (out_if)
+        .clk (clk), .reset (reset), .bus_in_if (in_if), .bus_out_if (out_if),
+        .out_cores ('1), .mask_active (1'b0)
     );
 
     VX_kmu_bus_arb_ref #(
