@@ -734,7 +734,7 @@ public:
         dma_blocked = false;
       } else if (e.s1_valid && can_issue) {
         const auto &req = e.s1.ctx[0].req;
-        bool exclusive = req.is_amo() || is_plain_read(req);
+        bool exclusive = req.is_amo() || (!VX_CFG_LMEM_RD_ROW && is_plain_read(req));
         bool credit = (req.is_write() && !req.is_amo()) || credits_used < RSP_QUEUE_SIZE;
         if (credit && (!exclusive || used.none())) {
           auto served = this->select_pass(e.s1, e.pending);

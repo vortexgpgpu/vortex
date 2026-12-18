@@ -186,6 +186,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     wire  pass_en;
     localparam ROW = (`VX_CFG_LMEM_WR_ROW != 0);
+    localparam RD_ROW = (`VX_CFG_LMEM_RD_ROW != 0);
+    `STATIC_ASSERT(!RD_ROW || ROW, ("LMEM_RD_ROW requires LMEM_WR_ROW"))
     `STATIC_ASSERT(!ROW || !MULTI_REQ, ("independent engines cannot pair blocks"))
     localparam ENGINES = ROW ? NUM_BLOCKS : 1;
     localparam ENG_WIDTH = `UP(`CLOG2(ENGINES));
@@ -378,11 +380,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             for (integer j = 0; j < ENGINES; ++j) begin
                 automatic integer k = (integer'(first) + j) % ENGINES;
                 if ((| want_banks[k]) && !(| (used & want_banks[k]))
-                    && (!(want_amo[k] || want_read[k]) || !(| used))) begin
+                    && (!(want_amo[k] || (!RD_ROW && want_read[k])) || !(| used))) begin
                     if (!(| used))
                         next_first = ENG_WIDTH'((k + 1) % ENGINES);
                     chosen[k] = 1'b1;
-                    used |= (want_amo[k] || want_read[k]) ? '1 : want_banks[k];
+                    used |= (want_amo[k] || (!RD_ROW && want_read[k])) ? '1 : want_banks[k];
                 end
             end
         end
