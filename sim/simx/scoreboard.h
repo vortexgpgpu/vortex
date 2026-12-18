@@ -35,6 +35,7 @@ public:
   ~Scoreboard();
 
   bool in_use(instr_trace_t* trace) const;
+  uint32_t release_gen(uint32_t wid) const { return release_gen_[wid]; }
 
   std::vector<reg_use_t> get_uses(instr_trace_t* trace) const;
 
@@ -87,6 +88,7 @@ private:
   std::vector<std::vector<RegMask>> in_use_regs_;
   std::vector<uint8_t> in_use_fcsr_;
   std::vector<uint32_t> in_use_fflags_acc_;
+  std::vector<uint32_t> release_gen_;
   std::deque<pending_release_t> pending_releases_;
   std::vector<instr_trace_t *> owners_;
   std::vector<uint32_t> commit_counts_;

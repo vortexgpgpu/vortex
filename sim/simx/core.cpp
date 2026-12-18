@@ -562,6 +562,7 @@ public:
     std::fill(pending_instrs_.begin(), pending_instrs_.end(), 0);
     std::fill(pending_alm_empty_sent_.begin(), pending_alm_empty_sent_.end(), true);
     pending_total_ = 0;
+    std::fill(scrb_waits_.begin(), scrb_waits_.end(), ScrbWait());
     pending_ifetches_ = 0;
 
     for (auto& holds : gather_holds_) {
@@ -1116,6 +1117,21 @@ public:
     return group_more;
   }
 
+  // Whether the scoreboard blocks the warp's staged micro-op. A micro-op found
+  // blocked stays blocked until the scoreboard frees one of the warp's
+  // registers, so the answer is kept until then.
+  bool scrb_blocked(uint32_t wid, instr_trace_t *uop_trace) {
+    auto &wait = scrb_waits_[wid];
+    uint32_t gen = scoreboard_->release_gen(wid);
+    if (wait.uop == uop_trace && wait.gen == gen) {
+      return true;
+    }
+    bool blocked = scoreboard_->in_use(uop_trace);
+    wait.uop = blocked ? uop_trace : nullptr;
+    wait.gen = gen;
+    return blocked;
+  }
+
   void issue() {
     // dispatch operands
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
@@ -1211,7 +1227,7 @@ public:
 
         this->check_issue_timeout(iw, wid, trace, uop_trace);
 
-        if (scoreboard_->in_use(uop_trace)) {
+        if (this->scrb_blocked(wid, uop_trace)) {
           if (!uop_trace->log_once(true) && 4 <= VX_DBG_DEBUG_LEVEL) {
             // The dependents are listed for the trace once per stall.
             auto uses = scoreboard_->get_uses(uop_trace);
@@ -1917,6 +1933,13 @@ private:
   // each micro-op until it commits.
   std::vector<uint32_t> pending_instrs_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
   std::vector<bool> pending_alm_empty_sent_ = std::vector<bool>(VX_CFG_NUM_WARPS, true);
+  // [wid] the micro-op the scoreboard last blocked, and the warp's release
+  // generation then
+  struct ScrbWait {
+    const instr_trace_t *uop = nullptr;
+    uint32_t gen = 0;
+  };
+  std::vector<ScrbWait> scrb_waits_ = std::vector<ScrbWait>(VX_CFG_NUM_WARPS);
   uint32_t pending_total_ = 0;
 
   uint64_t pending_ifetches_;

@@ -21,6 +21,7 @@ Scoreboard::Scoreboard(const SimContext &ctx, const char *name)
     , in_use_regs_(VX_CFG_NUM_WARPS)
     , in_use_fcsr_(VX_CFG_NUM_WARPS, 0)
     , in_use_fflags_acc_(VX_CFG_NUM_WARPS, 0)
+    , release_gen_(VX_CFG_NUM_WARPS, 0)
     , owners_(VX_CFG_NUM_WARPS << RegOpd::ID_BITS, nullptr)
     , commit_counts_(VX_CFG_NUM_WARPS << RegOpd::ID_BITS, 0) {
   for (auto& in_use_reg : in_use_regs_) {
@@ -43,12 +44,16 @@ void Scoreboard::on_reset() {
   std::fill(owners_.begin(), owners_.end(), nullptr);
   std::fill(commit_counts_.begin(), commit_counts_.end(), 0);
   pending_releases_.clear();
+  for (auto &gen : release_gen_) {
+    ++gen;
+  }
 }
 
 void Scoreboard::on_tick() {
   uint64_t now = SimPlatform::instance().cycles();
   while (!pending_releases_.empty() && pending_releases_.front().due <= now) {
     auto& r = pending_releases_.front();
+    ++release_gen_.at(r.wid);
     if (r.fcsr != 0) {
       if (r.fcsr & Instr::FCSR_FFLAGS_ACC) {
         assert(in_use_fflags_acc_.at(r.wid) > 0);
