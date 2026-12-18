@@ -316,7 +316,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // the next k-th slice and that slice's lane, and it stops before the first
     // rank whose slice has no free warp or past the warps left. Every start is
     // evaluated in parallel and the run's start, one-hot, picks among them.
-    // A cluster's later members start exactly at slice_rr_r, waiting for it,
+    // Without TMEM alignment, a cluster's later members start at slice_rr_r, waiting for it,
     // so a cluster's warps take consecutive slices from its first member's.
     // A waiting rank is released by a warp of its slice retiring. A launched
     // warp never waits on a CTA still being launched, except a cluster member
@@ -326,6 +326,8 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // warps of earlier CTAs, which never wait on it. Stressed by clusters of
     // multi-warp CTAs that fill the core at ISSUE_WIDTH > FETCH_WIDTH
     // (sgemm_tcu_wg_dxa_mcast-iw4).
+    // TMEM restarts each member on slice zero. The runtime checks that
+    // all members fit that most heavily occupied slice before submission.
     reg [NW_WIDTH:0] cta_size_r;
     reg              cta_follow_r;  // a cluster member after the first
     always @(posedge clk) begin

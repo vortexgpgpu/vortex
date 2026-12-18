@@ -261,6 +261,7 @@ typedef struct {
     uint32_t     cluster_dim[3];
     // Tensor-memory columns each CTA may allocate (tmem::alloc), counted
     // against the core's TMEM to bound co-resident CTAs. 0 = none.
+    // Cluster members must also fit concurrently with warp rank zero on slice zero.
     uint32_t tmem_cols;
 } vx_launch_info_t;
 

@@ -280,6 +280,23 @@ vx_result_t Queue::enqueue_copy(Buffer* dst, uint64_t do_, Buffer* src,
     return r;
 }
 
+// TMEM places the first warp of every CTA on slice zero. All members
+// must fit together before the cluster can leave its launch barrier.
+static vx_result_t check_tmem_cluster(Device* device, uint32_t cols,
+                                      uint64_t block, uint64_t nt, uint64_t nw,
+                                      const std::array<uint32_t, 3>& cluster) {
+    if (!cols || !block || (cluster[0] == 1 && cluster[1] == 1 && cluster[2] == 1))
+        return VX_SUCCESS;
+    uint64_t width = 0;
+    auto result = device->query_caps(VX_CAPS_ISSUE_WIDTH, &width);
+    if (result != VX_SUCCESS)
+        return result;
+    uint64_t capacity = nw / width;
+    for (auto dim : cluster)
+        capacity /= dim;
+    return (block - 1) / (nt * width) < capacity ? VX_SUCCESS : VX_ERR_INVALID_VALUE;
+}
+
 vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                                   uint32_t nw, const vx_event_h* w,
                                   vx_event_h* out) {
@@ -372,6 +389,11 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
         if (block_size > (uint32_t)(nt * nw)) {
             if (kernel) kernel->release();
             return VX_ERR_INVALID_VALUE;
+        }
+        r = check_tmem_cluster(device_, tmem_cols, block_size, nt, nw, lg_in);
+        if (r != VX_SUCCESS) {
+            if (kernel) kernel->release();
+            return r;
         }
         if (lmem_size > lmem_cap) {
             if (kernel) kernel->release();
@@ -737,6 +759,9 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
                 if (r.grid[d] % lg != 0) return fail(VX_ERR_INVALID_VALUE);
                 r.cluster[d] = lg;
             }
+            auto fit = check_tmem_cluster(device, r.tmem_cols, block_size, nt, nw, r.cluster);
+            if (fit != VX_SUCCESS)
+                return fail(fit);
             if (info->next != nullptr) {
                 auto re = cmd_parse_launch_ext(device, info, r);
                 if (re != VX_SUCCESS) {
