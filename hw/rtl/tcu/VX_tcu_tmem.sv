@@ -412,8 +412,12 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                         for (int s = 0; s < RG; ++s) begin
                             automatic int d = (j - s * TPL + TC_N) % TC_N;
                             if (d < TPL) begin
-                                if (~tp_en || int'(tp_sel) == s) tp_data = op_data[b].rs2_data[L + XM * d][31:0];
-                                if (int'(tp_sel) == s) tp_en = 1'b1;
+                                if (~tp_en || int'(tp_sel) == s) begin
+                                    tp_data = op_data[b].rs2_data[L + XM * d][31:0];
+                                end
+                                if (int'(tp_sel) == s) begin
+                                    tp_en = 1'b1;
+                                end
                             end
                         end
                     end
@@ -432,7 +436,9 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             for (int t = 0; t < NT; ++t) begin
                 rd_value[t] = ram_rdata[b][0][t];
                 for (int mm = 1; mm < M_STEPS; ++mm) begin
-                    if (int'(rd_src_r) == mm) rd_value[t] = ram_rdata[b][mm][t];
+                    if (int'(rd_src_r) == mm) begin
+                        rd_value[t] = ram_rdata[b][mm][t];
+                    end
                 end
                 for (int s = 0; s < RG; ++s) begin
                     if (int'(rd_src_r) == M_STEPS + s) begin
@@ -446,8 +452,12 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             if (reset) begin
                 rsp_valid_r <= 1'b0;
             end else begin
-                if (rsp_fire) rsp_valid_r <= 1'b0;
-                if (xfer_fire[b]) rsp_valid_r <= 1'b1;
+                if (rsp_fire) begin
+                    rsp_valid_r <= 1'b0;
+                end
+                if (xfer_fire[b]) begin
+                    rsp_valid_r <= 1'b1;
+                end
             end
             if (xfer_fire[b]) begin
                 rsp_header_r <= x_header;
@@ -514,7 +524,9 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     function automatic logic [CLSW-1:0] size_class(input logic [31:0] nck);
         size_class = '0;
         for (int c = 0; c < NCLS; ++c) begin
-            if (nck == (32'(1) << c)) size_class = CLSW'(c);
+            if (nck == (32'(1) << c)) begin
+                size_class = CLSW'(c);
+            end
         end
     endfunction
 
@@ -655,7 +667,9 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
         if (c_go && c_alloc) begin
             for (int i = 0; i < ACHUNKS; ++i) begin
-                if (1'(((c_amask << afit_idx) >> i) & ACHUNKS'(1))) aown_blk_r[i] <= slot_blk_r[cop.header.cta_id];
+                if (1'(((c_amask << afit_idx) >> i) & ACHUNKS'(1))) begin
+                    aown_blk_r[i] <= slot_blk_r[cop.header.cta_id];
+                end
             end
         end
     end
@@ -800,7 +814,9 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     always_comb begin
         row_hazard = 1'b0;
         for (int i = 0; i < WQ_DEPTH; ++i) begin
-            if ((|wb_pend_r[i]) && wb_key_r[i] == {run_m_r, load_g}) row_hazard = 1'b1;
+            if ((|wb_pend_r[i]) && wb_key_r[i] == {run_m_r, load_g}) begin
+                row_hazard = 1'b1;
+            end
         end
     end
 
@@ -820,7 +836,9 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     always_comb begin
         cp_drained = 1'b1;
         for (int b = 0; b < BLOCK_SIZE; ++b) begin
-            if (steps_done_r[b] != steps_loaded_r) cp_drained = 1'b0;
+            if (steps_done_r[b] != steps_loaded_r) begin
+                cp_drained = 1'b0;
+            end
         end
     end
     wire cp_issue = is_cp_run && run_go_r && cp_drained && (cp_req_r < cp_rows) && ~cp_inflight_r;
@@ -848,7 +866,9 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         always_comb begin
             hit = 1'b0;
             for (int q = 0; q < CP_FRAGS; ++q) begin
-                if (((cp_f0 + 32'(q)) / 2) % BLOCK_SIZE == b) hit = 1'b1;
+                if (((cp_f0 + 32'(q)) / 2) % BLOCK_SIZE == b) begin
+                    hit = 1'b1;
+                end
             end
         end
         assign cp_wr_blk[b] = cp_rsp && hit;
@@ -1173,7 +1193,9 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         for (int b = 0; b < BLOCK_SIZE; ++b) begin
             logic [SCNTW-1:0] slack;
             slack = steps_done_r[b] - cmq_head_tgt;    // >= 0 once its steps are done
-            if (slack[SCNTW-1]) cm_steps_done = 1'b0;
+            if (slack[SCNTW-1]) begin
+                cm_steps_done = 1'b0;
+            end
         end
     end
     wire cm_ready = (cmq_count_r != 0) && cm_steps_done;
@@ -1234,7 +1256,9 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             if (c_go && c_alloc) begin
                 amap_r <= amap_r | (c_amask << afit_idx);
                 for (int i = 0; i < ACHUNKS; ++i) begin
-                    if (1'(((c_amask << afit_idx) >> i) & ACHUNKS'(1))) aown_r[i] <= cop.header.cta_id;
+                    if (1'(((c_amask << afit_idx) >> i) & ACHUNKS'(1))) begin
+                        aown_r[i] <= cop.header.cta_id;
+                    end
                 end
             end else if (c_go && c_free) begin
                 amap_r <= amap_r & ~(c_amask << free_idx);
@@ -1434,10 +1458,15 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             perf_idle_r  <= '0;
             perf_xfers_r <= '0;
         end else begin
-            if (perf_fire)          perf_busy_r  <= perf_busy_r + PERF_CTR_BITS'($countones(step_fire));
-            else if (perf_is_opnd)  perf_opnd_r  <= perf_opnd_r + PERF_CTR_BITS'(1);
-            else if (perf_is_other) perf_other_r <= perf_other_r + PERF_CTR_BITS'(1);
-            else                    perf_idle_r  <= perf_idle_r + PERF_CTR_BITS'(1);
+            if (perf_fire) begin
+                perf_busy_r  <= perf_busy_r + PERF_CTR_BITS'($countones(step_fire));
+            end else if (perf_is_opnd) begin
+                perf_opnd_r  <= perf_opnd_r + PERF_CTR_BITS'(1);
+            end else if (perf_is_other) begin
+                perf_other_r <= perf_other_r + PERF_CTR_BITS'(1);
+            end else begin
+                perf_idle_r  <= perf_idle_r + PERF_CTR_BITS'(1);
+            end
             perf_xfers_r <= perf_xfers_r + PERF_CTR_BITS'($countones(xfer_fire));
         end
     end

@@ -220,7 +220,10 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             ) slice_bus_if[SIZE]();
 
             for (genvar j = 0; j < SIZE; ++j) begin : g_slice
-                VX_mem_bus_connect worker_connect (.bus_in_if(worker_gmem_bus_if[p + j * GMEM_OUT_PORTS]), .bus_out_if(slice_bus_if[j]));
+                VX_mem_bus_connect worker_connect (
+                    .bus_in_if(worker_gmem_bus_if[p + j * GMEM_OUT_PORTS]),
+                    .bus_out_if(slice_bus_if[j])
+                );
             end
 
             VX_mem_bus_if #(
@@ -242,7 +245,10 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 .bus_out_if (port_bus_if)
             );
 
-            VX_mem_bus_connect port_connect (.bus_in_if(port_bus_if[0]), .bus_out_if(gmem_bus_if[p]));
+            VX_mem_bus_connect port_connect (
+                .bus_in_if(port_bus_if[0]),
+                .bus_out_if(gmem_bus_if[p])
+            );
         end
     end
 

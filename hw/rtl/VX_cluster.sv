@@ -374,7 +374,10 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
             wire switch_req_empty, switch_rsp_empty;
 
             for (genvar p = 0; p < NOC_GROUP_PORTS; ++p) begin : g_sm_ports
-                VX_mem_bus_connect port_connect (.bus_in_if (l2_link_bus_if[g * NOC_GROUP_PORTS + p]), .bus_out_if (sm_bus_if[p]));
+                VX_mem_bus_connect port_connect (
+                    .bus_in_if (l2_link_bus_if[g * NOC_GROUP_PORTS + p]),
+                    .bus_out_if (sm_bus_if[p])
+                );
             end
 
             wire [NOC_LANES-1:0]                          deliver_valid;
@@ -400,7 +403,10 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
             for (genvar l = 0; l < NOC_LANES; ++l) begin : g_uplink
                 localparam LANE = g * NOC_LANES + l;
-                VX_mem_bus_connect lane_connect (.bus_in_if (lane_bus_if[l]), .bus_out_if (per_socket_mem_bus_if[LANE]));
+                VX_mem_bus_connect lane_connect (
+                    .bus_in_if (lane_bus_if[l]),
+                    .bus_out_if (per_socket_mem_bus_if[LANE])
+                );
                 assign deliver_valid[l] = per_socket_mem_bus_if[LANE].req_valid && per_socket_mem_bus_if[LANE].req_ready;
                 assign deliver_port[l]  = `UP(NOC_PORT_BITS)'(per_socket_mem_bus_if[LANE].req_data.tag);
                 assign deliver_token[l] = per_socket_mem_bus_if[LANE].req_data.attr[MEM_ATTR_FLUSH_OFFS];

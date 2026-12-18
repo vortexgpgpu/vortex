@@ -1180,12 +1180,21 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 .TAG_WIDTH (PORT_ARB_TAG_WIDTH)
             ) port_arb_out_if[1]();
 
-            VX_mem_bus_connect d_connect (.bus_in_if(dcache_l2_bus_if[i]), .bus_out_if(port_arb_in_if[0]));
+            VX_mem_bus_connect d_connect (
+                .bus_in_if(dcache_l2_bus_if[i]),
+                .bus_out_if(port_arb_in_if[0])
+            );
         `ifdef VX_CFG_EXT_DXA_ENABLE
         `ifdef SOCKET_UNIT_MMU_ENABLE
-            VX_mem_bus_connect dxa_connect (.bus_in_if(unit_phys_bus_if[UMMU_DXA_IDX + i]), .bus_out_if(port_arb_in_if[1]));
+            VX_mem_bus_connect dxa_connect (
+                .bus_in_if(unit_phys_bus_if[UMMU_DXA_IDX + i]),
+                .bus_out_if(port_arb_in_if[1])
+            );
         `else
-            VX_mem_bus_connect dxa_connect (.bus_in_if(dxa_gmem_bus_if[i]), .bus_out_if(port_arb_in_if[1]));
+            VX_mem_bus_connect dxa_connect (
+                .bus_in_if(dxa_gmem_bus_if[i]),
+                .bus_out_if(port_arb_in_if[1])
+            );
         `endif
         `endif
 
@@ -1220,7 +1229,10 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 .empty    (port_arb_empty[i])
             );
 
-            VX_mem_bus_connect out_connect (.bus_in_if(port_arb_out_if[0]), .bus_out_if(mem_bus_if[i]));
+            VX_mem_bus_connect out_connect (
+                .bus_in_if(port_arb_out_if[0]),
+                .bus_out_if(mem_bus_if[i])
+            );
         end else begin : g_i
             assign port_arb_empty[i] = 1'b1;
             VX_mem_bus_if #(

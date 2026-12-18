@@ -1067,14 +1067,22 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             pf_rq_ctr_next = pf_rq_ctr_r;
             pf_rs_ctr_next = pf_rs_ctr_r;
             for (int jj = 0; jj < TCU_TC_N; ++jj) begin
-                if (pf_rq_in[jj]) pf_rq_ctr_next = pf_rq_ctr_next + KM_CTR_W'(1);
-                if (pf_rs_in[jj]) pf_rs_ctr_next = pf_rs_ctr_next + KM_CTR_W'(1);
+                if (pf_rq_in[jj]) begin
+                    pf_rq_ctr_next = pf_rq_ctr_next + KM_CTR_W'(1);
+                end
+                if (pf_rs_in[jj]) begin
+                    pf_rs_ctr_next = pf_rs_ctr_next + KM_CTR_W'(1);
+                end
             end
             pf_rq_off_next = pf_rq_off_r;
             pf_rs_off_next = pf_rs_off_r;
             for (int jj = 0; jj < TCU_TC_N; ++jj) begin
-                if (KM_CTR_W'(jj) == pf_rq_ctr_next) pf_rq_off_next = pf_rq_row_off[jj];
-                if (KM_CTR_W'(jj) == pf_rs_ctr_next) pf_rs_off_next = pf_rs_row_off[jj];
+                if (KM_CTR_W'(jj) == pf_rq_ctr_next) begin
+                    pf_rq_off_next = pf_rq_row_off[jj];
+                end
+                if (KM_CTR_W'(jj) == pf_rs_ctr_next) begin
+                    pf_rs_off_next = pf_rs_row_off[jj];
+                end
             end
         end
         wire pf_rq_blk_last = (pf_rq_ctr_next == KM_CTR_W'(TCU_TC_N));
@@ -1249,7 +1257,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         always_comb begin
             pf_rdata_mux = '0;
             for (int sl = 0; sl < PF_SLOTS; ++sl) begin
-                if (pf_hit[sl]) pf_rdata_mux |= pf_slot_rdata[sl];
+                if (pf_hit[sl]) begin
+                    pf_rdata_mux |= pf_slot_rdata[sl];
+                end
             end
         end
         assign pf_rdata = pf_rdata_mux;

@@ -95,7 +95,9 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     function automatic logic [31:0] tmem_budget(input logic [31:0] cols);
         tmem_budget = 32;
         for (integer i = 0; i < 6; ++i) begin
-            if (tmem_budget < cols) tmem_budget = tmem_budget << 1;
+            if (tmem_budget < cols) begin
+                tmem_budget = tmem_budget << 1;
+            end
         end
     endfunction
     function automatic logic [`VX_CFG_NUM_WARPS-1:0] tmem_slots_fit(input logic [31:0] cols);
