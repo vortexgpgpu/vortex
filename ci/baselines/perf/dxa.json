@@ -76,6 +76,17 @@
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
+  "dxa:perf_gate-sgemm2-dxa-ring:rtlsim": {
+    "32": {
+      "cycles": 482095,
+      "instrs": 179152
+    },
+    "app": "sgemm2_dxa_ring",
+    "args": "-n32 -t4 -c4",
+    "config_hash": "19761199e7e8da95",
+    "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_BAR_ARRIVE_TX_ENABLE",
+    "driver": "rtlsim"
+  },
   "dxa:perf_gate-wg-async:rtlsim": {
     "32": {
       "cycles": 25450,
