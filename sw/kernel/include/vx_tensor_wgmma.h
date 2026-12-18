@@ -11,7 +11,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
 #pragma once
 
 #include <vx_tensor_wmma.h>
@@ -55,15 +54,18 @@ private:
   using vreg_t = float;
 
   // Type trait for smem descriptors
-  template <typename T> struct is_smem_desc : std::false_type {};
-  template <> struct is_smem_desc<smem_matrix_desc> : std::true_type {};
+  template <typename T>
+  struct is_smem_desc : std::false_type {};
+  template <>
+  struct is_smem_desc<smem_matrix_desc> : std::true_type {};
 
   // WGMMA flags encoding (rs2 field):
   //   bit 0     : is_sparse
   //   bits [2:1]: cd_nregs — 0=8, 1=16, 2=32
   //   bit 3     : a_from_smem
   //   bit 4     : asynchronous (VX_CFG_TCU_ASYNC_ENABLE)
-  static constexpr int cd_nregs_code = (NRC_ == 8) ? 0 : (NRC_ == 16) ? 1 : 2;
+  static constexpr int cd_nregs_code = (NRC_ == 8) ? 0 : (NRC_ == 16) ? 1
+                                                                      : 2;
 
   template <bool a_is_smem, bool is_async>
   static constexpr int wgmma_flags() {
@@ -80,13 +82,13 @@ private:
 
 public:
   // Types
-  using input_t  = typename ctx_c::input_t;
+  using input_t = typename ctx_c::input_t;
   using output_t = typename ctx_c::output_t;
 
   // Fragments
   using fragment_acc = typename ctx_c::fragment_acc;
-  using fragment_a   = typename ctx_a::fragment_a;
-  using fragment_b   = typename ctx_c::fragment_b;
+  using fragment_a = typename ctx_a::fragment_a;
+  using fragment_b = typename ctx_c::fragment_b;
 
   static constexpr bool input_is_mx = mx_scale_format(It::id);
 
@@ -107,31 +109,29 @@ public:
   static constexpr uint32_t m_steps = 2;
   static constexpr uint32_t k_steps = (2 * tcK) / fedpK;
   static constexpr uint32_t a_reg_k_steps = 2;
-  static constexpr uint32_t xtileM  = m_steps * tcM;
-  static constexpr uint32_t xtileN  = (NRC_ * NT) / xtileM;
-  static constexpr uint32_t tileK   = k_steps * fedpK * i_ratio;
+  static constexpr uint32_t xtileM = m_steps * tcM;
+  static constexpr uint32_t xtileN = (NRC_ * NT) / xtileM;
+  static constexpr uint32_t tileK = k_steps * fedpK * i_ratio;
   static constexpr uint32_t n_steps = xtileN / tcN;
 
   // Block-major SMEM constants.
   // BLOCK = micro-tile (tcM × tcK or tcK × tcN), measured in input_t element units.
-  static constexpr uint32_t a_blk_elems  = tcM * fedpK * i_ratio; // elements per A block
-  static constexpr uint32_t a_warp_elems = xtileM * tileK;      // elements per warp's A slice
-  static constexpr uint32_t b_blk_k      = fedpK * i_ratio;     // K elements per B block
-  static constexpr uint32_t b_blk_elems  = b_blk_k * tcN;       // elements per B block
+  static constexpr uint32_t a_blk_elems = tcM * fedpK * i_ratio; // elements per A block
+  static constexpr uint32_t a_warp_elems = xtileM * tileK;       // elements per warp's A slice
+  static constexpr uint32_t b_blk_k = fedpK * i_ratio;           // K elements per B block
+  static constexpr uint32_t b_blk_elems = b_blk_k * tcN;         // elements per B block
 
   // Cooperative-load index into A_smem for an (r, c) target in the
   // row-major-equivalent A view (r ∈ [0, cta_M), c ∈ [0, tileK)).
   // Block layout: k outermost, m next, then within-block (i × K-elem).
   static __attribute__((always_inline)) uint32_t a_blockmajor_idx(uint32_t r, uint32_t c) {
-    uint32_t warp_idx  = r / xtileM;
+    uint32_t warp_idx = r / xtileM;
     uint32_t r_in_warp = r % xtileM;
-    uint32_t m_blk     = r_in_warp / tcM;
-    uint32_t i_in      = r_in_warp % tcM;
-    uint32_t k_blk     = c / (fedpK * i_ratio);
-    uint32_t k_in      = c % (fedpK * i_ratio);
-    return warp_idx * a_warp_elems
-         + (k_blk * m_steps + m_blk) * a_blk_elems
-         + i_in * (fedpK * i_ratio) + k_in;
+    uint32_t m_blk = r_in_warp / tcM;
+    uint32_t i_in = r_in_warp % tcM;
+    uint32_t k_blk = c / (fedpK * i_ratio);
+    uint32_t k_in = c % (fedpK * i_ratio);
+    return warp_idx * a_warp_elems + (k_blk * m_steps + m_blk) * a_blk_elems + i_in * (fedpK * i_ratio) + k_in;
   }
 
   // Cooperative-load index into B_smem for an (r, c) target in the
@@ -140,11 +140,10 @@ public:
   // K-elements at one (j, k_word) cell, matching tcu_core's b_off + j*TC_K + k.
   static __attribute__((always_inline)) uint32_t b_blockmajor_idx(uint32_t r, uint32_t c) {
     uint32_t k_blk = r / b_blk_k;
-    uint32_t r_in  = r % b_blk_k;
+    uint32_t r_in = r % b_blk_k;
     uint32_t n_blk = c / tcN;
-    uint32_t n_in  = c % tcN;
-    return (k_blk * n_steps + n_blk) * b_blk_elems
-         + n_in * b_blk_k + r_in;
+    uint32_t n_in = c % tcN;
+    return (k_blk * n_steps + n_blk) * b_blk_elems + n_in * b_blk_k + r_in;
   }
 
   // Flat sparse-B SMEM layout: per (k_blk, n_blk) block, words are stored
@@ -164,14 +163,13 @@ public:
     static_assert(tcK == tcN, "DXA Flat producer assumes tcK == tcN");
     constexpr uint32_t b_tcK_words = tcK * 2;
     uint32_t k_word = r / i_ratio;
-    uint32_t elem   = r % i_ratio;
-    uint32_t k_blk  = k_word / b_tcK_words;
-    uint32_t kw_in  = k_word % b_tcK_words;
-    uint32_t n_blk  = c / tcN;
-    uint32_t n_in   = c % tcN;
+    uint32_t elem = r % i_ratio;
+    uint32_t k_blk = k_word / b_tcK_words;
+    uint32_t kw_in = k_word % b_tcK_words;
+    uint32_t n_blk = c / tcN;
+    uint32_t n_in = c % tcN;
     constexpr uint32_t blk_words = tcN * b_tcK_words;
-    uint32_t word_off = (k_blk * n_steps + n_blk) * blk_words
-                      + (kw_in * tcN + n_in);
+    uint32_t word_off = (k_blk * n_steps + n_blk) * blk_words + (kw_in * tcN + n_in);
     return word_off * i_ratio + elem;
   }
 
@@ -182,11 +180,10 @@ public:
   static __attribute__((always_inline)) uint32_t a_sp_blockmajor_idx(uint32_t r, uint32_t c) {
     constexpr uint32_t sparse_blk_elems = tcM * tcK * i_ratio;
     uint32_t half_k_blk = c / (tcK * i_ratio);
-    uint32_t k_in_elem  = c % (tcK * i_ratio);
-    uint32_t m_blk      = r / tcM;
-    uint32_t i_in       = r % tcM;
-    return (half_k_blk * m_steps + m_blk) * sparse_blk_elems
-         + i_in * (tcK * i_ratio) + k_in_elem;
+    uint32_t k_in_elem = c % (tcK * i_ratio);
+    uint32_t m_blk = r / tcM;
+    uint32_t i_in = r % tcM;
+    return (half_k_blk * m_steps + m_blk) * sparse_blk_elems + i_in * (tcK * i_ratio) + k_in_elem;
   }
 
   static constexpr uint32_t NRC = NRC_;
@@ -195,14 +192,14 @@ public:
   // Each TCU_LD covers one NT-word slot; one TCU_LD is issued per K-tile,
   // so wg_meta_total_bytes = NT*4. Unused SRAM cells are packed with zero
   // to keep the load shape uniform.
-  static constexpr uint32_t sp_rtl_i_ratio       = 32 / It::bits;
-  static constexpr uint32_t sparse_k_steps       = (k_steps > 1) ? (k_steps / 2) : 1;
-  static constexpr uint32_t wg_meta_banks        = m_steps * sparse_k_steps;
-  static constexpr uint32_t wg_meta_row_bits     = tcK * 2 * sp_rtl_i_ratio;
+  static constexpr uint32_t sp_rtl_i_ratio = 32 / It::bits;
+  static constexpr uint32_t sparse_k_steps = (k_steps > 1) ? (k_steps / 2) : 1;
+  static constexpr uint32_t wg_meta_banks = m_steps * sparse_k_steps;
+  static constexpr uint32_t wg_meta_row_bits = tcK * 2 * sp_rtl_i_ratio;
   static constexpr uint32_t wg_meta_stride_words = (tcM * wg_meta_row_bits + 31) / 32;
   static constexpr uint32_t wg_meta_stride_bytes = wg_meta_stride_words * 4;
-  static constexpr uint32_t wg_meta_total_bytes  = NT * 4;
-  static constexpr uint32_t a_k_stride_sp        = tileK / 2;
+  static constexpr uint32_t wg_meta_total_bytes = NT * 4;
+  static constexpr uint32_t a_k_stride_sp = tileK / 2;
 
   // ---- Delegated operations ----
 
@@ -216,8 +213,8 @@ public:
   static __attribute__((always_inline)) size_t lane_offset(size_t ldm) {
     static_assert(Frag::Use == frag_use_t::matrix_a, "only matrix_a fragment can be loaded from registers in wgmma context");
     static_assert(layout == row_major, "wgmma block-major load only accepts row_major caller hint");
-    uint32_t lane      = vx_thread_id();
-    uint32_t i_in      = lane / tcK;
+    uint32_t lane = vx_thread_id();
+    uint32_t i_in = lane / tcK;
     uint32_t k_in_elem = (lane % tcK) * i_ratio;
     if (ldm == 0) {
       // Block-major: a single-K-step dense block holds fedpK elements per row
@@ -262,13 +259,13 @@ public:
         // Row-major SMEM: standard row*ldm + col.
         elem_off = (m_blk * tcM) * ldm + k_blk * k_row_elems + lane_off;
       }
-      return *reinterpret_cast<const vreg_t*>(
-                 reinterpret_cast<const input_t*>(src) + elem_off);
+      return *reinterpret_cast<const vreg_t *>(
+          reinterpret_cast<const input_t *>(src) + elem_off);
     };
 
     if constexpr (is_sparse) {
       constexpr uint32_t sp_k_steps_local = sparse_k_steps;
-      constexpr uint32_t a_regs           = m_steps * sp_k_steps_local;
+      constexpr uint32_t a_regs = m_steps * sp_k_steps_local;
       detail::unroll_for<a_regs>([&](auto r) {
         uint32_t m_blk = r / sp_k_steps_local;
         uint32_t k_blk = r % sp_k_steps_local;
@@ -285,8 +282,8 @@ public:
           } else {
             elem_off = (m_blk * tcM) * ldm + k_blk * k_row_elems + lane_off;
           }
-          dst.data[r] = *reinterpret_cast<const vreg_t*>(
-                           reinterpret_cast<const input_t*>(src) + elem_off);
+          dst.data[r] = *reinterpret_cast<const vreg_t *>(
+              reinterpret_cast<const input_t *>(src) + elem_off);
         } else {
           dst.data[r] = load_reg(m_blk, k_blk);
         }
@@ -301,24 +298,23 @@ public:
   // written to it. The sparse scoreboard hazard serializes a subsequent
   // wmma_sp/wgmma_sp behind this TCU_LD.
   template <typename Frag>
-  static __attribute__((always_inline)) void load_sp_metadata(Frag& frag, const void* meta_sp_ptr) {
+  static __attribute__((always_inline)) void load_sp_metadata(Frag &frag, const void *meta_sp_ptr) {
     static_assert(Frag::Use == frag_use_t::matrix_a, "sparse metadata load is only valid for matrix_a fragment");
     (void)frag;
     uintptr_t addr = reinterpret_cast<uintptr_t>(meta_sp_ptr);
     // .insn r CUSTOM-1, funct3=2, funct7=2, rd=slot, rs1=base, rs2=fmt
     //   rs2[4:0] = fmt_s (input format id) — immediate-style, no register read.
     //   rd[3:0]  = slot selector — immediate-style, no GPR writeback.
-    __asm__ volatile (".insn r %[insn], 2, 2, x0, %[base], x%[fmt]"
-      :
-      : [insn]"i"(RISCV_CUSTOM0),
-        [base]"r"(addr),
-        [fmt]"i"(It::id)
-      : "memory"
-    );
+    __asm__ volatile(".insn r %[insn], 2, 2, x0, %[base], x%[fmt]"
+                     :
+                     : [insn] "i"(RISCV_CUSTOM0),
+                       [base] "r"(addr),
+                       [fmt] "i"(It::id)
+                     : "memory");
   }
 
   template <typename Frag>
-  static __attribute__((always_inline)) void load_mx_metadata(Frag& frag, const void* meta_mx_ptr) {
+  static __attribute__((always_inline)) void load_mx_metadata(Frag &frag, const void *meta_mx_ptr) {
     ctx_c::load_mx_metadata(frag, meta_mx_ptr);
   }
 
@@ -329,7 +325,7 @@ public:
     uint32_t lane = vx_thread_id();
     uint32_t base_row = lane / tcN;
     uint32_t base_col = lane % tcN;
-    auto base = reinterpret_cast<output_t*>(dst) + base_row * ldm + base_col;
+    auto base = reinterpret_cast<output_t *>(dst) + base_row * ldm + base_col;
     if constexpr (ldst_matrix && dst_layout == row_major) {
       // one vx_stm per 8-register chunk; chunk q holds columns 4q..4q+3
       constexpr uint32_t chunk_bytes = 4 * tcN * sizeof(output_t);
@@ -344,13 +340,13 @@ public:
           v[r] = src.data[chunk * 8 + r];
         });
         detail::ldst_matrix_ops<ldst_matrix>::template stm<chunk * 8, 8, 2, 28,
-            int32_t(chunk * chunk_bytes) | detail::LDM_WG_C>(v, g);
+                                                           int32_t(chunk * chunk_bytes) | detail::LDM_WG_C>(v, g);
       });
       return;
     }
     detail::unroll_for<Frag::NR>([&](auto r) {
-      uint32_t block_m = r % m_steps;       // n-major: m is inner
-      uint32_t block_n = r / m_steps;       // n-major: n is outer
+      uint32_t block_m = r % m_steps; // n-major: m is inner
+      uint32_t block_n = r / m_steps; // n-major: n is outer
       uint32_t elem_row = block_m * tcM;
       uint32_t elem_col = block_n * tcN;
       if constexpr (dst_layout == col_major) {
@@ -358,10 +354,10 @@ public:
       }
       auto ptr = base + elem_row * ldm + elem_col;
       if constexpr (sizeof(vreg_t) == sizeof(output_t)) {
-        *reinterpret_cast<vreg_t*>(ptr) = src.data[r];
+        *reinterpret_cast<vreg_t *>(ptr) = src.data[r];
       } else {
         vreg_t tmp(src.data[r]);
-        *ptr = *reinterpret_cast<const output_t*>(&tmp);
+        *ptr = *reinterpret_cast<const output_t *>(&tmp);
       }
     });
   }
@@ -372,9 +368,9 @@ public:
 
   template <typename OpA, typename OpB, typename FragD, typename FragC>
   static __attribute__((always_inline)) void wgmma_sync(FragD &frag_d,
-                                                         const OpA &op_a,
-                                                         const OpB &op_b,
-                                                         const FragC &frag_c) {
+                                                        const OpA &op_a,
+                                                        const OpB &op_b,
+                                                        const FragC &frag_c) {
     wgmma_issue<false>(frag_d, op_a, op_b, frag_c);
   }
 
@@ -427,16 +423,16 @@ private:
       register uint32_t rb __asm__("a1") = op_b.value;
 
       if constexpr (NRC_ == 32) {
-        register float fd0  __asm__("f0")  = frag_c.data[0];
-        register float fd1  __asm__("f1")  = frag_c.data[1];
-        register float fd2  __asm__("f2")  = frag_c.data[2];
-        register float fd3  __asm__("f3")  = frag_c.data[3];
-        register float fd4  __asm__("f4")  = frag_c.data[4];
-        register float fd5  __asm__("f5")  = frag_c.data[5];
-        register float fd6  __asm__("f6")  = frag_c.data[6];
-        register float fd7  __asm__("f7")  = frag_c.data[7];
-        register float fd8  __asm__("f8")  = frag_c.data[8];
-        register float fd9  __asm__("f9")  = frag_c.data[9];
+        register float fd0 __asm__("f0") = frag_c.data[0];
+        register float fd1 __asm__("f1") = frag_c.data[1];
+        register float fd2 __asm__("f2") = frag_c.data[2];
+        register float fd3 __asm__("f3") = frag_c.data[3];
+        register float fd4 __asm__("f4") = frag_c.data[4];
+        register float fd5 __asm__("f5") = frag_c.data[5];
+        register float fd6 __asm__("f6") = frag_c.data[6];
+        register float fd7 __asm__("f7") = frag_c.data[7];
+        register float fd8 __asm__("f8") = frag_c.data[8];
+        register float fd9 __asm__("f9") = frag_c.data[9];
         register float fd10 __asm__("f10") = frag_c.data[10];
         register float fd11 __asm__("f11") = frag_c.data[11];
         register float fd12 __asm__("f12") = frag_c.data[12];
@@ -460,35 +456,33 @@ private:
         register float fd30 __asm__("f30") = frag_c.data[30];
         register float fd31 __asm__("f31") = frag_c.data[31];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0),  "+f"(fd1),  "+f"(fd2),  "+f"(fd3),
-            "+f"(fd4),  "+f"(fd5),  "+f"(fd6),  "+f"(fd7),
-            "+f"(fd8),  "+f"(fd9),  "+f"(fd10), "+f"(fd11),
-            "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15),
-            "+f"(fd16), "+f"(fd17), "+f"(fd18), "+f"(fd19),
-            "+f"(fd20), "+f"(fd21), "+f"(fd22), "+f"(fd23),
-            "+f"(fd24), "+f"(fd25), "+f"(fd26), "+f"(fd27),
-            "+f"(fd28), "+f"(fd29), "+f"(fd30), "+f"(fd31)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags), "r"(ra), "r"(rb)
-        );
+        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
+                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
+                           "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
+                           "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15),
+                           "+f"(fd16), "+f"(fd17), "+f"(fd18), "+f"(fd19),
+                           "+f"(fd20), "+f"(fd21), "+f"(fd22), "+f"(fd23),
+                           "+f"(fd24), "+f"(fd25), "+f"(fd26), "+f"(fd27),
+                           "+f"(fd28), "+f"(fd29), "+f"(fd30), "+f"(fd31)
+                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags), "r"(ra), "r"(rb));
 
         frag_d.data = {
-          fd0,  fd1,  fd2,  fd3,  fd4,  fd5,  fd6,  fd7,
-          fd8,  fd9,  fd10, fd11, fd12, fd13, fd14, fd15,
-          fd16, fd17, fd18, fd19, fd20, fd21, fd22, fd23,
-          fd24, fd25, fd26, fd27, fd28, fd29, fd30, fd31
-        };
+            fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7,
+            fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15,
+            fd16, fd17, fd18, fd19, fd20, fd21, fd22, fd23,
+            fd24, fd25, fd26, fd27, fd28, fd29, fd30, fd31};
       } else if constexpr (NRC_ == 16) {
-        register float fd0  __asm__("f0")  = frag_c.data[0];
-        register float fd1  __asm__("f1")  = frag_c.data[1];
-        register float fd2  __asm__("f2")  = frag_c.data[2];
-        register float fd3  __asm__("f3")  = frag_c.data[3];
-        register float fd4  __asm__("f4")  = frag_c.data[4];
-        register float fd5  __asm__("f5")  = frag_c.data[5];
-        register float fd6  __asm__("f6")  = frag_c.data[6];
-        register float fd7  __asm__("f7")  = frag_c.data[7];
-        register float fd8  __asm__("f8")  = frag_c.data[8];
-        register float fd9  __asm__("f9")  = frag_c.data[9];
+        register float fd0 __asm__("f0") = frag_c.data[0];
+        register float fd1 __asm__("f1") = frag_c.data[1];
+        register float fd2 __asm__("f2") = frag_c.data[2];
+        register float fd3 __asm__("f3") = frag_c.data[3];
+        register float fd4 __asm__("f4") = frag_c.data[4];
+        register float fd5 __asm__("f5") = frag_c.data[5];
+        register float fd6 __asm__("f6") = frag_c.data[6];
+        register float fd7 __asm__("f7") = frag_c.data[7];
+        register float fd8 __asm__("f8") = frag_c.data[8];
+        register float fd9 __asm__("f9") = frag_c.data[9];
         register float fd10 __asm__("f10") = frag_c.data[10];
         register float fd11 __asm__("f11") = frag_c.data[11];
         register float fd12 __asm__("f12") = frag_c.data[12];
@@ -496,19 +490,17 @@ private:
         register float fd14 __asm__("f14") = frag_c.data[14];
         register float fd15 __asm__("f15") = frag_c.data[15];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0),  "+f"(fd1),  "+f"(fd2),  "+f"(fd3),
-            "+f"(fd4),  "+f"(fd5),  "+f"(fd6),  "+f"(fd7),
-            "+f"(fd8),  "+f"(fd9),  "+f"(fd10), "+f"(fd11),
-            "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-            "r"(ra), "r"(rb)
-        );
+        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
+                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
+                           "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
+                           "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
+                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
+                           "r"(ra), "r"(rb));
 
         frag_d.data = {
-          fd0,  fd1,  fd2,  fd3,  fd4,  fd5,  fd6,  fd7,
-          fd8,  fd9,  fd10, fd11, fd12, fd13, fd14, fd15
-        };
+            fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7,
+            fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15};
       } else { // NRC == 8
         register float fd0 __asm__("f0") = frag_c.data[0];
         register float fd1 __asm__("f1") = frag_c.data[1];
@@ -519,12 +511,11 @@ private:
         register float fd6 __asm__("f6") = frag_c.data[6];
         register float fd7 __asm__("f7") = frag_c.data[7];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
-            "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-            "r"(ra), "r"(rb)
-        );
+        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
+                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
+                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
+                           "r"(ra), "r"(rb));
 
         frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7};
       }
@@ -535,16 +526,16 @@ private:
       register uint32_t rb __asm__("a1") = op_b.value;
 
       if constexpr (NRC_ == 16) {
-        register float fd0  __asm__("f0")  = frag_c.data[0];
-        register float fd1  __asm__("f1")  = frag_c.data[1];
-        register float fd2  __asm__("f2")  = frag_c.data[2];
-        register float fd3  __asm__("f3")  = frag_c.data[3];
-        register float fd4  __asm__("f4")  = frag_c.data[4];
-        register float fd5  __asm__("f5")  = frag_c.data[5];
-        register float fd6  __asm__("f6")  = frag_c.data[6];
-        register float fd7  __asm__("f7")  = frag_c.data[7];
-        register float fd8  __asm__("f8")  = frag_c.data[8];
-        register float fd9  __asm__("f9")  = frag_c.data[9];
+        register float fd0 __asm__("f0") = frag_c.data[0];
+        register float fd1 __asm__("f1") = frag_c.data[1];
+        register float fd2 __asm__("f2") = frag_c.data[2];
+        register float fd3 __asm__("f3") = frag_c.data[3];
+        register float fd4 __asm__("f4") = frag_c.data[4];
+        register float fd5 __asm__("f5") = frag_c.data[5];
+        register float fd6 __asm__("f6") = frag_c.data[6];
+        register float fd7 __asm__("f7") = frag_c.data[7];
+        register float fd8 __asm__("f8") = frag_c.data[8];
+        register float fd9 __asm__("f9") = frag_c.data[9];
         register float fd10 __asm__("f10") = frag_c.data[10];
         register float fd11 __asm__("f11") = frag_c.data[11];
         register float fd12 __asm__("f12") = frag_c.data[12];
@@ -557,20 +548,18 @@ private:
         register float fa2 __asm__("f26") = op_a.data[2];
         register float fa3 __asm__("f27") = op_a.data[3];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0),  "+f"(fd1),  "+f"(fd2),  "+f"(fd3),
-            "+f"(fd4),  "+f"(fd5),  "+f"(fd6),  "+f"(fd7),
-            "+f"(fd8),  "+f"(fd9),  "+f"(fd10), "+f"(fd11),
-            "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-            "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
-            "r"(rb)
-        );
+        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
+                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
+                           "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
+                           "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
+                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
+                           "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
+                           "r"(rb));
 
         frag_d.data = {
-          fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7,
-          fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15
-        };
+            fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7,
+            fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15};
       } else { // NRC == 8
         register float fd0 __asm__("f0") = frag_c.data[0];
         register float fd1 __asm__("f1") = frag_c.data[1];
@@ -586,13 +575,12 @@ private:
         register float fa2 __asm__("f26") = op_a.data[2];
         register float fa3 __asm__("f27") = op_a.data[3];
 
-        __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
-            "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-          : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-            "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
-            "r"(rb)
-        );
+        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
+                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
+                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
+                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
+                           "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
+                           "r"(rb));
 
         frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7};
       }

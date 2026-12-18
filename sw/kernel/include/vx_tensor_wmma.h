@@ -11,7 +11,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
 #pragma once
 
 #include <vx_tensor_common.h>
@@ -19,13 +18,13 @@
 namespace vortex {
 namespace tensor {
 
-template <uint32_t NT,              // number of threads per warp
-          typename It,              // input type (A,B)
-          typename Ot,              // output type (C,D)
-          bool is_sparse = false,   // sparse mode flag
-          uint32_t NR_ = 8,         // registers per C/D fragment
-          uint32_t DK_ = 0,         // K dimension of the tile
-          bool ldst_matrix = false  // move fragments with vx_ldm/vx_stm where they have a shape
+template <uint32_t NT,             // number of threads per warp
+          typename It,             // input type (A,B)
+          typename Ot,             // output type (C,D)
+          bool is_sparse = false,  // sparse mode flag
+          uint32_t NR_ = 8,        // registers per C/D fragment
+          uint32_t DK_ = 0,        // K dimension of the tile
+          bool ldst_matrix = false // move fragments with vx_ldm/vx_stm where they have a shape
           >
 struct wmma_context {
 private:
@@ -42,11 +41,10 @@ private:
   };
 
 public:
-
   static_assert(tcu_output_valid(It::id, Ot::id),
                 "TCU output type must be fp32 (int32 for integer inputs)");
 
-  using input_t  = typename It::dtype;
+  using input_t = typename It::dtype;
   using output_t = typename Ot::dtype;
 
   using input_acessor_t = detail::data_accessor_t<It, vreg_t>;
@@ -74,64 +72,60 @@ public:
   // WGMMA_SP smem metadata layout constants (smem stored immediately after compressed A)
   // meta_row_w: bits per tcM row = tcK * 2 * (32/It::bits)
   // wg_meta_stride_bytes: bytes per (step_m, step_k) bank = ceil(tcM * meta_row_w / 32) * 4
-  static constexpr uint32_t wg_meta_banks        = cfg::m_steps * (cfg::k_steps / 2);
-  static constexpr uint32_t wg_meta_row_bits      = cfg::tcK * 2 * sp_rtl_i_ratio;
-  static constexpr uint32_t wg_meta_stride_words  = (cfg::tcM * wg_meta_row_bits + 31) / 32;
-  static constexpr uint32_t wg_meta_stride_bytes  = wg_meta_stride_words * 4;
-  static constexpr uint32_t wg_meta_total_bytes   = wg_meta_banks * wg_meta_stride_bytes;
+  static constexpr uint32_t wg_meta_banks = cfg::m_steps * (cfg::k_steps / 2);
+  static constexpr uint32_t wg_meta_row_bits = cfg::tcK * 2 * sp_rtl_i_ratio;
+  static constexpr uint32_t wg_meta_stride_words = (cfg::tcM * wg_meta_row_bits + 31) / 32;
+  static constexpr uint32_t wg_meta_stride_bytes = wg_meta_stride_words * 4;
+  static constexpr uint32_t wg_meta_total_bytes = wg_meta_banks * wg_meta_stride_bytes;
 
-  using fragment_a   = fragment_t<frag_use_t::matrix_a, input_t, cfg::NRA>;
-  using fragment_b   = fragment_t<frag_use_t::matrix_b, input_t, cfg::NRB>;
+  using fragment_a = fragment_t<frag_use_t::matrix_a, input_t, cfg::NRA>;
+  using fragment_b = fragment_t<frag_use_t::matrix_b, input_t, cfg::NRB>;
   using fragment_acc = fragment_t<frag_use_t::accumulator, output_t, cfg::NRC>;
 
   // Emits one TCU_LD per metadata-load batch; for sp_num_meta_loads == 2,
   // emits two TCU_LDs into separate slots to match the sparse-meta-phase counter.
   template <typename Frag>
-  static __attribute__((always_inline)) void load_sp_metadata(Frag& frag, const void* meta_sp_ptr) {
+  static __attribute__((always_inline)) void load_sp_metadata(Frag &frag, const void *meta_sp_ptr) {
     static_assert(is_sparse, "load_sp_metadata requires sparse configuration");
     static_assert(Frag::Use == frag_use_t::matrix_a, "sparse metadata load is only valid for matrix_a fragment");
     (void)frag;
     uintptr_t addr = reinterpret_cast<uintptr_t>(meta_sp_ptr);
-    __asm__ volatile (".insn r %[insn], 2, 2, x0, %[base], x%[fmt]"
-      :
-      : [insn]"i"(RISCV_CUSTOM0),
-        [base]"r"(addr),
-        [fmt]"i"(It::id)
-      : "memory"
-    );
+    __asm__ volatile(".insn r %[insn], 2, 2, x0, %[base], x%[fmt]"
+                     :
+                     : [insn] "i"(RISCV_CUSTOM0),
+                       [base] "r"(addr),
+                       [fmt] "i"(It::id)
+                     : "memory");
     if constexpr (sp_num_meta_loads == 2) {
       uintptr_t addr2 = addr + (NT * sizeof(float));
-      __asm__ volatile (".insn r %[insn], 2, 2, x1, %[base], x%[fmt]"
-        :
-        : [insn]"i"(RISCV_CUSTOM0),
-          [base]"r"(addr2),
-          [fmt]"i"(It::id)
-        : "memory"
-      );
+      __asm__ volatile(".insn r %[insn], 2, 2, x1, %[base], x%[fmt]"
+                       :
+                       : [insn] "i"(RISCV_CUSTOM0),
+                         [base] "r"(addr2),
+                         [fmt] "i"(It::id)
+                       : "memory");
     }
   }
 
   // Load one warp-wide packed MX scale array into the independent A or B
   // metadata SRAM. rd[4] selects the MX namespace; rd[0] selects the axis.
   template <typename Frag>
-  static __attribute__((always_inline)) void load_mx_metadata(Frag& frag, const void* meta_mx_ptr) {
+  static __attribute__((always_inline)) void load_mx_metadata(Frag &frag, const void *meta_mx_ptr) {
     static_assert(input_is_mx, "load_mx_metadata requires an MX input format");
     static_assert(Frag::Use == frag_use_t::matrix_a || Frag::Use == frag_use_t::matrix_b,
                   "MX metadata load is only valid for matrix_a or matrix_b fragments");
     (void)frag;
     uintptr_t addr = reinterpret_cast<uintptr_t>(meta_mx_ptr);
     if constexpr (Frag::Use == frag_use_t::matrix_a) {
-      __asm__ volatile (".insn r %[insn], 2, 2, x16, %[base], x%[fmt]"
-        :
-        : [insn]"i"(RISCV_CUSTOM0), [base]"r"(addr), [fmt]"i"(It::id)
-        : "memory"
-      );
+      __asm__ volatile(".insn r %[insn], 2, 2, x16, %[base], x%[fmt]"
+                       :
+                       : [insn] "i"(RISCV_CUSTOM0), [base] "r"(addr), [fmt] "i"(It::id)
+                       : "memory");
     } else {
-      __asm__ volatile (".insn r %[insn], 2, 2, x17, %[base], x%[fmt]"
-        :
-        : [insn]"i"(RISCV_CUSTOM0), [base]"r"(addr), [fmt]"i"(It::id)
-        : "memory"
-      );
+      __asm__ volatile(".insn r %[insn], 2, 2, x17, %[base], x%[fmt]"
+                       :
+                       : [insn] "i"(RISCV_CUSTOM0), [base] "r"(addr), [fmt] "i"(It::id)
+                       : "memory");
     }
   }
 
@@ -145,7 +139,7 @@ public:
     }
     detail::unroll_for<Frag::NR>([&](auto r) {
       vreg_t tmp;
-      __asm__ volatile("fmv.s %0, %1" : "=f"(tmp): "f"(fill_data));
+      __asm__ volatile("fmv.s %0, %1" : "=f"(tmp) : "f"(fill_data));
       dst.data[r] = tmp;
     });
   }
@@ -168,7 +162,7 @@ public:
     if constexpr (ldst_matrix && ldm_shape<Frag, src_layout>() != detail::LDM_NONE) {
       ldm_load<src_layout, 0>(dst, src, row * ldm + col, ldm);
     } else {
-      load_fragment<src_layout>(dst, reinterpret_cast<const frag_elem_t<Frag>*>(src) + row * ldm + col, ldm);
+      load_fragment<src_layout>(dst, reinterpret_cast<const frag_elem_t<Frag> *>(src) + row * ldm + col, ldm);
     }
   }
 
@@ -179,12 +173,11 @@ public:
     if constexpr (ldst_matrix && ldm_shape<Frag, src_layout>() != detail::LDM_NONE) {
       ldm_load<src_layout, k_off>(dst, src, lane_off, ldm);
     } else {
-      load_fragment<src_layout>(dst, reinterpret_cast<const frag_elem_t<Frag>*>(src) + lane_off + k_off, ldm);
+      load_fragment<src_layout>(dst, reinterpret_cast<const frag_elem_t<Frag> *>(src) + lane_off + k_off, ldm);
     }
   }
 
 private:
-
   template <typename Frag>
   using frag_elem_t = std::conditional_t<Frag::Use == frag_use_t::accumulator, output_t, input_t>;
 
@@ -218,9 +211,9 @@ private:
   // fragment must sit in registers in that order. These map a register offset
   // back to the logical fragment index it holds.
   static constexpr uint32_t b_sub_eff = is_sparse ? cfg::b_sub_blocks_sp : cfg::b_sub_blocks;
-  static constexpr bool bcfree_sp = is_sparse && !cfg::sym_sparse;      // sparse non-sym
-  static constexpr bool bcfree_a  = !is_sparse && (b_sub_eff == 1);     // dense pattern A
-  static constexpr bool bcfree_b  = !is_sparse && (b_sub_eff > 1);      // dense pattern B
+  static constexpr bool bcfree_sp = is_sparse && !cfg::sym_sparse; // sparse non-sym
+  static constexpr bool bcfree_a = !is_sparse && (b_sub_eff == 1); // dense pattern A
+  static constexpr bool bcfree_b = !is_sparse && (b_sub_eff > 1);  // dense pattern B
 
   // A inverse: physical offset → logical fragment index
   static constexpr uint32_t ra_idx(uint32_t off) {
@@ -301,16 +294,18 @@ private:
     static constexpr bool is_a = (Frag::Use == frag_use_t::matrix_a);
     static constexpr bool is_b = (Frag::Use == frag_use_t::matrix_b);
     static constexpr uint32_t NR = (is_a && is_sparse) ? sparse_regs : Frag::NR;
-    static constexpr uint32_t J = is_a ? cfg::m_steps
-                                : is_b ? (is_sparse ? Frag::NR : cfg::b_sub_steps)
-                                : cfg::m_steps;
-    static constexpr uint32_t row_step = is_a ? (cfg::a_sub_blocks * cfg::tcM)
-                                       : is_b ? (is_sparse ? (cfg::tcN / 2) : (cfg::b_sub_blocks * cfg::tcN))
-                                       : cfg::tcM;
+    static constexpr uint32_t J = is_a   ? cfg::m_steps
+                                  : is_b ? (is_sparse ? Frag::NR : cfg::b_sub_steps)
+                                         : cfg::m_steps;
+    static constexpr uint32_t row_step = is_a   ? (cfg::a_sub_blocks * cfg::tcM)
+                                         : is_b ? (is_sparse ? (cfg::tcN / 2) : (cfg::b_sub_blocks * cfg::tcN))
+                                                : cfg::tcM;
     static constexpr uint32_t col_bytes = (is_b && is_sparse) ? 4
-                                        : (is_a || is_b) ? (cfg::tcK * 4) : (cfg::tcN * 4);
+                                          : (is_a || is_b)    ? (cfg::tcK * 4)
+                                                              : (cfg::tcN * 4);
     static constexpr uint32_t span = (NR / J) * col_bytes;
-    static constexpr uint32_t FD = is_a ? 10 : is_b ? ((Frag::NR == 8) ? 24 : 28) : 0;
+    static constexpr uint32_t FD = is_a ? 10 : is_b ? ((Frag::NR == 8) ? 24 : 28)
+                                                    : 0;
     static constexpr uint32_t Q = is_b ? 12 : 28;
   };
 
@@ -394,7 +389,7 @@ private:
     ldm_group<Frag, off_bytes>(g, src, lane_off, ldm);
     float v[geom::NR];
     detail::ldst_matrix_ops<ldst_matrix>::template ldm<geom::FD, geom::NR, geom::J, geom::Q,
-        ldm_imm<Frag, off_bytes, ldm_shape<Frag, src_layout>()>()>(v, g);
+                                                       ldm_imm<Frag, off_bytes, ldm_shape<Frag, src_layout>()>()>(v, g);
     detail::unroll_for<geom::NR>([&](auto r) {
       dst.data[ldm_idx<Frag>(r)] = v[r];
     });
@@ -405,15 +400,15 @@ private:
   static __attribute__((always_inline)) void load_fragment(Frag &dst, const frag_elem_t<Frag> *base, size_t ldm) {
     if constexpr (Frag::Use == frag_use_t::matrix_a) {
       // Load row-major matrix A
-      uint32_t m_stride  = cfg::a_sub_blocks * cfg::tcM;
-      uint32_t k_stride  = cfg::tcK * i_ratio;
+      uint32_t m_stride = cfg::a_sub_blocks * cfg::tcM;
+      uint32_t k_stride = cfg::tcK * i_ratio;
       if constexpr (is_sparse) {
         // Sparse A load: only load half the K-steps (compressed A)
         constexpr uint32_t sparse_k_steps = cfg::k_steps / 2;
         constexpr uint32_t sparse_regs = cfg::m_steps * sparse_k_steps;
         detail::unroll_for<sparse_regs>([&](auto r) {
-          uint32_t block_m  = r / sparse_k_steps;
-          uint32_t block_k  = r % sparse_k_steps;
+          uint32_t block_m = r / sparse_k_steps;
+          uint32_t block_k = r % sparse_k_steps;
           uint32_t elem_row = block_m * m_stride;
           uint32_t elem_col = block_k * k_stride;
           if constexpr (src_layout == col_major) {
@@ -421,7 +416,7 @@ private:
             std::swap(elem_row, elem_col);
             auto ptr = base + elem_row * ldm + elem_col;
             if constexpr (sizeof(vreg_t) == sizeof(input_t) && !input_is_subbyte) {
-              dst.data[r] = *reinterpret_cast<const vreg_t*>(ptr);
+              dst.data[r] = *reinterpret_cast<const vreg_t *>(ptr);
             } else {
               dst.data[r] = input_acessor_t::pack_row(ptr, ldm);
             }
@@ -435,8 +430,8 @@ private:
       } else {
         // Dense A load: load all K-steps
         detail::unroll_for<Frag::NR>([&](auto r) {
-          uint32_t block_m  = r / cfg::k_steps;
-          uint32_t block_k  = r % cfg::k_steps;
+          uint32_t block_m = r / cfg::k_steps;
+          uint32_t block_k = r % cfg::k_steps;
           uint32_t elem_row = block_m * m_stride;
           uint32_t elem_col = block_k * k_stride;
           if constexpr (src_layout == col_major) {
@@ -444,7 +439,7 @@ private:
             std::swap(elem_row, elem_col);
             auto ptr = base + elem_row * ldm + elem_col;
             if constexpr (sizeof(vreg_t) == sizeof(input_t) && !input_is_subbyte) {
-              dst.data[r] = *reinterpret_cast<const vreg_t*>(ptr);
+              dst.data[r] = *reinterpret_cast<const vreg_t *>(ptr);
             } else {
               dst.data[r] = input_acessor_t::pack_row(ptr, ldm);
             }
@@ -463,14 +458,14 @@ private:
         constexpr uint32_t b_tcK = cfg::tcK * 2;
         // NT=16 sparse: each register = 2 columns × full K (n_stride=2, no K iteration)
         // NT=8/32 sparse: standard interleaved layout
-        uint32_t n_stride  = cfg::sym_sparse ? (cfg::tcN / 2) : (cfg::b_sub_blocks_sp * cfg::tcN);
-        uint32_t k_stride  = b_tcK * i_ratio;
+        uint32_t n_stride = cfg::sym_sparse ? (cfg::tcN / 2) : (cfg::b_sub_blocks_sp * cfg::tcN);
+        uint32_t k_stride = b_tcK * i_ratio;
 
         if constexpr (src_layout == row_major) {
           static_assert(input_is_subbyte == false, "row_major layout is not supported for sub-byte matrix_b");
           // Pre-compute k-group base pointers (elem_row * ldm varies by k-group)
           constexpr uint32_t num_k_groups = cfg::sym_sparse ? 1 : (Frag::NR / cfg::b_sub_steps_sp);
-          const input_t* k_bases[num_k_groups];
+          const input_t *k_bases[num_k_groups];
           k_bases[0] = base;
           if constexpr (num_k_groups >= 2) {
             asm volatile("" : "+r"(k_bases[0])); // prevent reverse strength reduction
@@ -481,12 +476,17 @@ private:
           }
           detail::unroll_for<Frag::NR>([&](auto r) {
             uint32_t block_k, block_n;
-            if constexpr (cfg::sym_sparse) { block_k = 0; block_n = r; }
-            else { block_k = r / cfg::b_sub_steps_sp; block_n = r % cfg::b_sub_steps_sp; }
+            if constexpr (cfg::sym_sparse) {
+              block_k = 0;
+              block_n = r;
+            } else {
+              block_k = r / cfg::b_sub_steps_sp;
+              block_n = r % cfg::b_sub_steps_sp;
+            }
             uint32_t elem_col = block_n * n_stride;
             auto ptr = k_bases[block_k] + elem_col;
             if constexpr (sizeof(vreg_t) == sizeof(input_t) && !input_is_subbyte) {
-              dst.data[r] = *reinterpret_cast<const vreg_t*>(ptr);
+              dst.data[r] = *reinterpret_cast<const vreg_t *>(ptr);
             } else {
               dst.data[r] = input_acessor_t::pack_row(ptr, ldm);
             }
@@ -495,7 +495,7 @@ private:
           // col_major: after swap, elem_row = block_n * n_stride, elem_col = block_k * k_stride
           // NT=16 sparse: each register = separate column group, so num_n_groups = NRB
           constexpr uint32_t num_n_groups = cfg::sym_sparse ? Frag::NR : cfg::b_sub_steps_sp;
-          const input_t* n_bases[num_n_groups];
+          const input_t *n_bases[num_n_groups];
           n_bases[0] = base;
           if constexpr (num_n_groups >= 2) {
             asm volatile("" : "+r"(n_bases[0])); // prevent reverse strength reduction
@@ -506,8 +506,13 @@ private:
           }
           detail::unroll_for<Frag::NR>([&](auto r) {
             uint32_t block_k, block_n;
-            if constexpr (cfg::sym_sparse) { block_k = 0; block_n = r; }
-            else { block_k = r / cfg::b_sub_steps_sp; block_n = r % cfg::b_sub_steps_sp; }
+            if constexpr (cfg::sym_sparse) {
+              block_k = 0;
+              block_n = r;
+            } else {
+              block_k = r / cfg::b_sub_steps_sp;
+              block_n = r % cfg::b_sub_steps_sp;
+            }
             uint32_t elem_col = block_k * k_stride;
             auto ptr = n_bases[block_n] + elem_col;
             assert(reinterpret_cast<uintptr_t>(ptr) % alignof(vreg_t) == 0 && "pointer must be aligned to 4 bytes");
@@ -516,8 +521,8 @@ private:
         }
       } else {
         // Dense B load
-        uint32_t n_stride  = cfg::b_sub_blocks * cfg::tcN;
-        uint32_t k_stride  = cfg::tcK * i_ratio;
+        uint32_t n_stride = cfg::b_sub_blocks * cfg::tcN;
+        uint32_t k_stride = cfg::tcK * i_ratio;
         detail::unroll_for<Frag::NR>([&](auto r) {
           uint32_t block_k = r / cfg::b_sub_steps;
           uint32_t block_n = r % cfg::b_sub_steps;
@@ -527,7 +532,7 @@ private:
             static_assert(input_is_subbyte == false, "row_major layout is not supported for sub-byte matrix_b");
             auto ptr = base + elem_row * ldm + elem_col;
             if constexpr (sizeof(vreg_t) == sizeof(input_t) && !input_is_subbyte) {
-              dst.data[r] = *reinterpret_cast<const vreg_t*>(ptr);
+              dst.data[r] = *reinterpret_cast<const vreg_t *>(ptr);
             } else {
               dst.data[r] = input_acessor_t::pack_row(ptr, ldm);
             }
@@ -546,8 +551,8 @@ private:
       uint32_t m_stride = cfg::tcM;
       uint32_t n_stride = cfg::tcN;
       detail::unroll_for<Frag::NR>([&](auto r) {
-        uint32_t block_m  = r / cfg::n_steps;
-        uint32_t block_n  = r % cfg::n_steps;
+        uint32_t block_m = r / cfg::n_steps;
+        uint32_t block_n = r % cfg::n_steps;
         uint32_t elem_row = block_m * m_stride;
         uint32_t elem_col = block_n * n_stride;
         if constexpr (src_layout == col_major) {
@@ -558,7 +563,7 @@ private:
           dst.data[r] = *reinterpret_cast<const vreg_t *>(ptr);
         } else {
           vreg_t tmp(0);
-          *reinterpret_cast<output_t*>(&tmp) = *ptr;
+          *reinterpret_cast<output_t *>(&tmp) = *ptr;
           dst.data[r] = tmp;
         }
       });
@@ -566,15 +571,14 @@ private:
   }
 
 public:
-
   template <mem_layout dst_layout = row_major, typename Frag>
   static __attribute__((always_inline)) void store_matrix_sync(void *dst, const Frag &src, size_t ldm) {
     static_assert(Frag::Use == frag_use_t::accumulator, "only accumulator fragment can be stored");
     uint32_t block_row, block_col;
     lane_coords<Frag, dst_layout>(block_row, block_col);
-    uint32_t m_stride  = cfg::tcM;
-    uint32_t n_stride  = cfg::tcN;
-    auto base = reinterpret_cast<output_t*>(dst) + block_row * ldm + block_col;
+    uint32_t m_stride = cfg::tcM;
+    uint32_t n_stride = cfg::tcN;
+    auto base = reinterpret_cast<output_t *>(dst) + block_row * ldm + block_col;
     if constexpr (ldst_matrix && ldm_shape<Frag, dst_layout>() != detail::LDM_NONE) {
       using geom = ldm_geom<Frag>;
       uintptr_t g[geom::J];
@@ -587,8 +591,8 @@ public:
       return;
     }
     detail::unroll_for<Frag::NR>([&](auto r) {
-      uint32_t block_m  = r / cfg::n_steps;
-      uint32_t block_n  = r % cfg::n_steps;
+      uint32_t block_m = r / cfg::n_steps;
+      uint32_t block_n = r % cfg::n_steps;
       uint32_t elem_row = block_m * m_stride;
       uint32_t elem_col = block_n * n_stride;
       if constexpr (dst_layout == col_major) {
@@ -596,10 +600,10 @@ public:
       }
       auto ptr = base + elem_row * ldm + elem_col;
       if constexpr (sizeof(vreg_t) == sizeof(output_t)) {
-        *reinterpret_cast<vreg_t*>(ptr) = src.data[r];
+        *reinterpret_cast<vreg_t *>(ptr) = src.data[r];
       } else {
         vreg_t tmp(src.data[r]);
-        *ptr = *reinterpret_cast<const output_t*>(&tmp);
+        *ptr = *reinterpret_cast<const output_t *>(&tmp);
       }
     });
   }
@@ -635,21 +639,20 @@ public:
     if constexpr (FragB::NR == 8) {
 
       // frag_b: caller-saved registers (f24-f31)
-      register float fb0 __asm__("f24")  = frag_b.data[rb_idx(0)];
-      register float fb1 __asm__("f25")  = frag_b.data[rb_idx(1)];
-      register float fb2 __asm__("f26")  = frag_b.data[rb_idx(2)];
-      register float fb3 __asm__("f27")  = frag_b.data[rb_idx(3)];
-      register float fb4 __asm__("f28")  = frag_b.data[rb_idx(4)];
-      register float fb5 __asm__("f29")  = frag_b.data[rb_idx(5)];
-      register float fb6 __asm__("f30")  = frag_b.data[rb_idx(6)];
-      register float fb7 __asm__("f31")  = frag_b.data[rb_idx(7)];
+      register float fb0 __asm__("f24") = frag_b.data[rb_idx(0)];
+      register float fb1 __asm__("f25") = frag_b.data[rb_idx(1)];
+      register float fb2 __asm__("f26") = frag_b.data[rb_idx(2)];
+      register float fb3 __asm__("f27") = frag_b.data[rb_idx(3)];
+      register float fb4 __asm__("f28") = frag_b.data[rb_idx(4)];
+      register float fb5 __asm__("f29") = frag_b.data[rb_idx(5)];
+      register float fb6 __asm__("f30") = frag_b.data[rb_idx(6)];
+      register float fb7 __asm__("f31") = frag_b.data[rb_idx(7)];
 
-      __asm__ volatile (".insn r %[insn], 0, 2, x%[fmd], x%[fms], x%[flags]"
-        : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3), "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-        : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-          "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3), "f"(fa4), "f"(fa5), "f"(fa6), "f"(fa7),
-          "f"(fb0), "f"(fb1), "f"(fb2), "f"(fb3), "f"(fb4), "f"(fb5), "f"(fb6), "f"(fb7)
-      );
+      __asm__ volatile(".insn r %[insn], 0, 2, x%[fmd], x%[fms], x%[flags]"
+                       : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3), "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
+                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
+                         "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3), "f"(fa4), "f"(fa5), "f"(fa6), "f"(fa7),
+                         "f"(fb0), "f"(fb1), "f"(fb2), "f"(fb3), "f"(fb4), "f"(fb5), "f"(fb6), "f"(fb7));
     } else {
       static_assert(FragB::NR == 4, "Unsupported number of registers for FragB");
 
@@ -659,12 +662,11 @@ public:
       register float fb2 __asm__("f30") = frag_b.data[rb_idx(2)];
       register float fb3 __asm__("f31") = frag_b.data[rb_idx(3)];
 
-      __asm__ volatile (".insn r %[insn], 0, 2, x%[fmd], x%[fms], x%[flags]"
-        : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3), "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-        : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-          "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3), "f"(fa4), "f"(fa5), "f"(fa6), "f"(fa7),
-          "f"(fb0), "f"(fb1), "f"(fb2), "f"(fb3)
-      );
+      __asm__ volatile(".insn r %[insn], 0, 2, x%[fmd], x%[fms], x%[flags]"
+                       : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3), "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
+                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
+                         "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3), "f"(fa4), "f"(fa5), "f"(fa6), "f"(fa7),
+                         "f"(fb0), "f"(fb1), "f"(fb2), "f"(fb3));
     }
 
     // Write results to frag_d (inverse-permute back to logical order)

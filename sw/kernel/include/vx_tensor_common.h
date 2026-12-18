@@ -11,7 +11,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
 #pragma once
 
 #include <tensor_cfg.h>
@@ -38,7 +37,7 @@ struct smem_matrix_desc {
 //     in every configuration, so stepping a descriptor along K by tileK does.
 //   block-major (leading_bytes == 0): ptr starts an LMEM bank row,
 //     NUM_THREADS * XLEN/8 bytes.
-static inline __attribute__((always_inline)) smem_matrix_desc vx_make_smem_desc(const void* ptr, uint32_t leading_bytes) {
+static inline __attribute__((always_inline)) smem_matrix_desc vx_make_smem_desc(const void *ptr, uint32_t leading_bytes) {
   assert((leading_bytes % 4) == 0 && "smem descriptor stride must be a multiple of 4 bytes");
   size_t lmem_base = csr_read_nv(VX_CSR_LOCAL_MEM_BASE);
   uint32_t offset = static_cast<uint32_t>(static_cast<size_t>(reinterpret_cast<uintptr_t>(ptr)) - lmem_base);
@@ -164,152 +163,151 @@ private:
 
 namespace detail {
 
-  enum class frag_use_t { matrix_a, matrix_b, accumulator };
+enum class frag_use_t { matrix_a,
+                        matrix_b,
+                        accumulator };
 
-  template <typename F, std::size_t... Is>
-  __attribute__((always_inline))
-  constexpr void unroll_for_impl(std::index_sequence<Is...>, F&& f) {
-    (f(std::integral_constant<std::size_t, Is>{}), ...);
-  }
+template <typename F, std::size_t... Is>
+__attribute__((always_inline)) constexpr void unroll_for_impl(std::index_sequence<Is...>, F &&f) {
+  (f(std::integral_constant<std::size_t, Is>{}), ...);
+}
 
-  template <std::size_t N, typename F>
-  __attribute__((always_inline))
-  constexpr void unroll_for(F&& f) {
-    unroll_for_impl(std::make_index_sequence<N>{}, std::forward<F>(f));
-  }
+template <std::size_t N, typename F>
+__attribute__((always_inline)) constexpr void unroll_for(F &&f) {
+  unroll_for_impl(std::make_index_sequence<N>{}, std::forward<F>(f));
+}
 
-  template <typename T>
-  struct raw_unsigned {
-    using type = std::conditional_t<(sizeof(T) == 1), uint8_t,
-      std::conditional_t<(sizeof(T) == 2), uint16_t,
-        std::conditional_t<(sizeof(T) == 4), uint32_t,
-          uint64_t>>>;
-  };
-  template <typename T>
-  using raw_unsigned_t = typename raw_unsigned<T>::type;
+template <typename T>
+struct raw_unsigned {
+  using type = std::conditional_t<(sizeof(T) == 1), uint8_t,
+                                  std::conditional_t<(sizeof(T) == 2), uint16_t,
+                                                     std::conditional_t<(sizeof(T) == 4), uint32_t,
+                                                                        uint64_t>>>;
+};
+template <typename T>
+using raw_unsigned_t = typename raw_unsigned<T>::type;
 
-  template <typename T, typename D>
-  struct data_accessor_t {
-    using Type = typename T::dtype;
+template <typename T, typename D>
+struct data_accessor_t {
+  using Type = typename T::dtype;
 
-    static __attribute__((always_inline)) D bit_fill(Type src) {
-      static_assert(sizeof(D) % sizeof(Type) == 0, "D must be a multiple of Type in size");
-      if constexpr (std::is_same_v<Type, D>) {
-        return src; // passthrough
-      } else {
-        constexpr uint32_t count = sizeof(D) / sizeof(Type);
-        constexpr uint32_t bits = 8 * sizeof(Type);
-        using US = raw_unsigned_t<Type>;
-        using UD = raw_unsigned_t<D>;
-        auto src_u = *reinterpret_cast<const US*>(&src); // unsigned cast
-        auto src_d = static_cast<UD>(src_u); // zero-extend
-        UD result_u(0);
-        detail::unroll_for<count>([&](auto i) {
-          result_u |= (src_d << (i * bits));
-        });
-        return *reinterpret_cast<const D*>(&result_u);
-      }
-    }
-
-    static __attribute__((always_inline)) D pack_row(const Type *base, size_t ldm) {
-      static_assert(sizeof(D) % sizeof(Type) == 0, "D must be a multiple of Type in size");
-      if constexpr (sizeof(Type) == 1 && sizeof(D) == 4) {
-        // 4 × 1-byte strided loads → single pack-load byte instruction
-        return vx_packlb_f(base, ldm);
-      } else if constexpr (sizeof(Type) == 2 && sizeof(D) == 4) {
-        // 2 × 2-byte strided loads → single pack-load halfword instruction
-        return vx_packlh_f(base, ldm * 2u);
-      } else {
-        constexpr uint32_t count = sizeof(D) / sizeof(Type);
-        constexpr uint32_t bits = 8 * sizeof(Type);
-        using US = raw_unsigned_t<Type>;
-        using UD = raw_unsigned_t<D>;
-        UD result_u(0);
-        detail::unroll_for<count>([&](auto i) {
-          auto src_u = *reinterpret_cast<const US*>(base); // unsigned cast
-          auto src_d = static_cast<UD>(src_u); // zero-extend
-          result_u |= (src_d << (i * bits));
-          base += ldm; // next row
-        });
-        return *reinterpret_cast<const D*>(&result_u);
-      }
-    }
-  };
-
-  template <typename D>
-  struct data_accessor_t<int4, D> {
-
-    static __attribute__((always_inline)) D bit_fill(uint8_t src) {
-      constexpr uint32_t count = sizeof(D);
-      assert((src & 0xf0) == 0 && "src must be a 4-bit value");
+  static __attribute__((always_inline)) D bit_fill(Type src) {
+    static_assert(sizeof(D) % sizeof(Type) == 0, "D must be a multiple of Type in size");
+    if constexpr (std::is_same_v<Type, D>) {
+      return src; // passthrough
+    } else {
+      constexpr uint32_t count = sizeof(D) / sizeof(Type);
+      constexpr uint32_t bits = 8 * sizeof(Type);
+      using US = raw_unsigned_t<Type>;
       using UD = raw_unsigned_t<D>;
-      uint8_t src_u8 = (src << 4) | src; // pack 2 nibbles
-      auto src_d = static_cast<UD>(src_u8); // zero-extend
+      auto src_u = *reinterpret_cast<const US *>(&src); // unsigned cast
+      auto src_d = static_cast<UD>(src_u);              // zero-extend
       UD result_u(0);
       detail::unroll_for<count>([&](auto i) {
-        result_u |= (src_d << (i * 8));
+        result_u |= (src_d << (i * bits));
       });
-      return *reinterpret_cast<const D*>(&result_u);
+      return *reinterpret_cast<const D *>(&result_u);
     }
-  };
+  }
 
-  template <typename D>
-  struct data_accessor_t<uint4, D> {
-
-    static __attribute__((always_inline)) D bit_fill(uint8_t src) {
-      constexpr uint32_t count = sizeof(D);
-      assert((src & 0xf0) == 0 && "src must be a 4-bit value");
+  static __attribute__((always_inline)) D pack_row(const Type *base, size_t ldm) {
+    static_assert(sizeof(D) % sizeof(Type) == 0, "D must be a multiple of Type in size");
+    if constexpr (sizeof(Type) == 1 && sizeof(D) == 4) {
+      // 4 × 1-byte strided loads → single pack-load byte instruction
+      return vx_packlb_f(base, ldm);
+    } else if constexpr (sizeof(Type) == 2 && sizeof(D) == 4) {
+      // 2 × 2-byte strided loads → single pack-load halfword instruction
+      return vx_packlh_f(base, ldm * 2u);
+    } else {
+      constexpr uint32_t count = sizeof(D) / sizeof(Type);
+      constexpr uint32_t bits = 8 * sizeof(Type);
+      using US = raw_unsigned_t<Type>;
       using UD = raw_unsigned_t<D>;
-      uint8_t src_u8 = (src << 4) | src; // pack 2 nibbles
-      auto src_d = static_cast<UD>(src_u8); // zero-extend
       UD result_u(0);
       detail::unroll_for<count>([&](auto i) {
-        result_u |= (src_d << (i * 8));
+        auto src_u = *reinterpret_cast<const US *>(base); // unsigned cast
+        auto src_d = static_cast<UD>(src_u);              // zero-extend
+        result_u |= (src_d << (i * bits));
+        base += ldm; // next row
       });
-      return *reinterpret_cast<const D*>(&result_u);
+      return *reinterpret_cast<const D *>(&result_u);
     }
-  };
+  }
+};
 
-  // vx_ldm/vx_stm fragment shapes; LDM_NONE marks a fragment without one
-  enum ldm_shape_t : int32_t {
-    LDM_NONE = -1,
-    LDM_A    = VX_LDM_A,
-    LDM_A_SP = VX_LDM_A_SP,
-    LDM_B    = VX_LDM_B,
-    LDM_B_SP = VX_LDM_B_SP,
-    LDM_C    = VX_LDM_C,
-    LDM_WG_C = VX_LDM_WG_C
-  };
+template <typename D>
+struct data_accessor_t<int4, D> {
 
-  // vx_ldm/vx_stm, reached through a context's ldst_matrix flag: a context
-  // without it compiles for a device without the matrix loads and stores.
-  template <bool enable>
-  struct ldst_matrix_ops {
-    static_assert(!enable, "ldst_matrix needs VX_CFG_EXT_LDST_MATRIX_ENABLE");
-  };
+  static __attribute__((always_inline)) D bit_fill(uint8_t src) {
+    constexpr uint32_t count = sizeof(D);
+    assert((src & 0xf0) == 0 && "src must be a 4-bit value");
+    using UD = raw_unsigned_t<D>;
+    uint8_t src_u8 = (src << 4) | src;    // pack 2 nibbles
+    auto src_d = static_cast<UD>(src_u8); // zero-extend
+    UD result_u(0);
+    detail::unroll_for<count>([&](auto i) {
+      result_u |= (src_d << (i * 8));
+    });
+    return *reinterpret_cast<const D *>(&result_u);
+  }
+};
+
+template <typename D>
+struct data_accessor_t<uint4, D> {
+
+  static __attribute__((always_inline)) D bit_fill(uint8_t src) {
+    constexpr uint32_t count = sizeof(D);
+    assert((src & 0xf0) == 0 && "src must be a 4-bit value");
+    using UD = raw_unsigned_t<D>;
+    uint8_t src_u8 = (src << 4) | src;    // pack 2 nibbles
+    auto src_d = static_cast<UD>(src_u8); // zero-extend
+    UD result_u(0);
+    detail::unroll_for<count>([&](auto i) {
+      result_u |= (src_d << (i * 8));
+    });
+    return *reinterpret_cast<const D *>(&result_u);
+  }
+};
+
+// vx_ldm/vx_stm fragment shapes; LDM_NONE marks a fragment without one
+enum ldm_shape_t : int32_t {
+  LDM_NONE = -1,
+  LDM_A = VX_LDM_A,
+  LDM_A_SP = VX_LDM_A_SP,
+  LDM_B = VX_LDM_B,
+  LDM_B_SP = VX_LDM_B_SP,
+  LDM_C = VX_LDM_C,
+  LDM_WG_C = VX_LDM_WG_C
+};
+
+// vx_ldm/vx_stm, reached through a context's ldst_matrix flag: a context
+// without it compiles for a device without the matrix loads and stores.
+template <bool enable>
+struct ldst_matrix_ops {
+  static_assert(!enable, "ldst_matrix needs VX_CFG_EXT_LDST_MATRIX_ENABLE");
+};
 
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
-  template <>
-  struct ldst_matrix_ops<true> {
-    template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
-    static __attribute__((always_inline)) void ldm(float (&v)[NR], const uintptr_t (&g)[J]) {
-      vx_ldm<FD, NR, J, Q, IMM>(v, g);
-    }
+template <>
+struct ldst_matrix_ops<true> {
+  template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
+  static __attribute__((always_inline)) void ldm(float (&v)[NR], const uintptr_t (&g)[J]) {
+    vx_ldm<FD, NR, J, Q, IMM>(v, g);
+  }
 
-    template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
-    static __attribute__((always_inline)) void stm(const float (&v)[NR], const uintptr_t (&g)[J]) {
-      vx_stm<FD, NR, J, Q, IMM>(v, g);
-    }
-  };
+  template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
+  static __attribute__((always_inline)) void stm(const float (&v)[NR], const uintptr_t (&g)[J]) {
+    vx_stm<FD, NR, J, Q, IMM>(v, g);
+  }
+};
 #endif
 
-  // The immediate of a fragment access at byte offset off from the group: off
-  // folds in when it is a multiple of 8 and of the column span (the OR with
-  // the uops' column offsets is then an add).
-  template <int32_t off, uint32_t span>
-  inline constexpr bool ldm_folds = (off % 8 == 0) && (off % int32_t(span) == 0)
-                                 && (off >= -2048) && (off <= 2040);
-}
+// The immediate of a fragment access at byte offset off from the group: off
+// folds in when it is a multiple of 8 and of the column span (the OR with
+// the uops' column offsets is then an add).
+template <int32_t off, uint32_t span>
+inline constexpr bool ldm_folds = (off % 8 == 0) && (off % int32_t(span) == 0) && (off >= -2048) && (off <= 2040);
+} // namespace detail
 
 // The ldst_matrix flag of a context for this device: fragments move with
 // vx_ldm/vx_stm where the device has them.
