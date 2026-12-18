@@ -237,6 +237,9 @@ int main(int argc, char *argv[]) {
   li.block_dim[1] = 1;
   li.lmem_size    = TMEM_SLOT_BYTES + cta_elems * sizeof(itype_t);
   li.tmem_cols    = tmem_cols;
+#ifdef TMEM_BAD_BUDGET
+  li.tmem_cols = 0x80000001u;
+#endif
 
   std::vector<float> h_C(sizeC);
   std::vector<uint64_t> h_cycles(grid * 2);

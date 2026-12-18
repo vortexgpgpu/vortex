@@ -481,7 +481,7 @@ bool Kmu::next_cta(kmu_req_t* req, uint32_t core_id) {
   // A CTA's TMEM budget, a power-of-two run of 32-column chunks, counts
   // toward occupancy like its LMEM: the resident CTAs' allocations fit.
   if (tmem_cols_ != 0) {
-    uint32_t budget = 32;
+    uint64_t budget = 32;
     while (budget < tmem_cols_) {
       budget <<= 1;
     }
