@@ -436,7 +436,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
 
     end
 
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
     // Arrivals and transaction completions come from other units, unordered
     // with the warps that open the next generation.
     `RUNTIME_ASSERT (~(req_valid && req_data.is_event && ~req_data.phase && (events_r == 0)),

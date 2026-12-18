@@ -85,7 +85,7 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign txbar_bus_if.valid        = ~fifo_empty;
     assign txbar_bus_if.data.addr    = fifo_dout;
     assign txbar_bus_if.data.is_done = 1'b1;
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
     assign txbar_bus_if.data.is_arrive = 1'b0;
     assign txbar_bus_if.data.phase     = 1'b0;
     assign txbar_bus_if.data.size_m1   = '0;

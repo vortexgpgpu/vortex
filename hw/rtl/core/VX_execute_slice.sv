@@ -80,9 +80,7 @@ import VX_tcu_pkg::*;
     input wire              tcu_bbuf_ready,
     input wire              tcu_cta_conflict,
     VX_mem_bus_if.master    tcu_abuf_lmem_if,
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
     VX_txbar_bus_if.master  tcu_txbar_bus_if,
-`endif
 `ifdef PERF_ENABLE
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_stalls,
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads,
@@ -396,9 +394,7 @@ import VX_tcu_pkg::*;
         .bbuf_ready       (tcu_bbuf_ready),
         .cta_conflict     (tcu_cta_conflict),
         .abuf_lmem_if     (tcu_abuf_lmem_if),
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
         .txbar_bus_if     (tcu_txbar_bus_if),
-    `endif
     `ifdef PERF_ENABLE
         .abuf_stalls      (tcu_abuf_stalls),
         .abuf_lmem_reads  (tcu_abuf_lmem_reads),

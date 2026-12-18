@@ -181,7 +181,7 @@ module VX_decode import
             `else
                 is_fp_inst |= (funct7 == 7'h02);
             `endif
-            `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            `ifdef VX_CFG_TCU_WGMMA_ENABLE
                 // WG_COMMIT and WG_WAIT name a barrier
                 is_fp_inst &= ~((funct7 == 7'h02) && ((funct3 == 3'h3) || (funct3 == 3'h4)));
             `endif
@@ -975,7 +975,7 @@ module VX_decode import
                                 op_type = INST_OP_BITS'(INST_SFU_BAR);
                                 op_args.wctl.is_sync_bar = 1;
                                 op_args.wctl.is_bar_arrive = 0;
-                            `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                            `ifdef VX_CFG_TCU_WGMMA_ENABLE
                                 op_args.wctl.no_drain = 0;
                             `endif
                                 `USED_IREG (rs1);
@@ -991,7 +991,7 @@ module VX_decode import
                                 op_type = INST_OP_BITS'(INST_SFU_BAR);
                                 op_args.wctl.is_sync_bar = 0;
                                 op_args.wctl.is_bar_arrive = ~is_rd_zero;
-                            `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                            `ifdef VX_CFG_TCU_WGMMA_ENABLE
                                 op_args.wctl.no_drain = 0;
                             `endif
                                 `USED_IREG (rd);
@@ -1042,7 +1042,7 @@ module VX_decode import
                             `USED_IREG (rs1);
                         end else
                     `endif
-                    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                    `ifdef VX_CFG_TCU_WGMMA_ENABLE
                         if ((funct3 == 3'h3) && is_rd_zero) begin
                             // WG_COMMIT: rs1 = barrier, rs2 = {phase, participants}.
                             // It takes a result slot like an MMA, so it carries
@@ -1096,11 +1096,6 @@ module VX_decode import
                             op_args.tcu.fmt_s  = rs1[4:0];
                             op_args.tcu.fmt_d  = rd[4:0];
                             op_args.tcu.step_m = '0;
-                        `ifdef VX_CFG_TCU_ASYNC_ENABLE
-                            // the expander replaces the step fields, so the
-                            // macro-op's step_m[0] tells it the WGMMA is asynchronous
-                            op_args.tcu.step_m[0] = funct3[0] && rs2[4];
-                        `endif
                             op_args.tcu.step_n = '0;
                             op_args.tcu.step_k = '0;
                             op_args.tcu.is_first_uop = 1'b0;

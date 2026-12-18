@@ -92,7 +92,7 @@ public:
   SimPortInArray<LsuRsp> agu_rsp_in;
 #endif
 
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
   // WG_COMMIT arrivals, to the core's barrier unit.
   SimPortOut<TcuBarArrive> bar_arrive_out;
 #endif

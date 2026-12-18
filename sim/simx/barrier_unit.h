@@ -32,7 +32,7 @@ public:
 
   // barrier ops of the SFU's warp-control unit
   SimPortIn<BarReq> req_in;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
   // WG_COMMIT arrivals, taken one per cycle when no warp-control op comes
   SimPortIn<TcuBarArrive> tcu_arrive_in;
 #endif
@@ -68,7 +68,7 @@ private:
 #ifdef VX_CFG_EXT_DXA_ENABLE
   void on_dxa_release(const uint32_t& raw_bar_id);
 #endif
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
   void tcu_arrive(const TcuBarArrive &req);
 #endif
   void arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar);

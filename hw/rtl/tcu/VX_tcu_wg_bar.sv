@@ -13,7 +13,7 @@
 
 `include "VX_define.vh"
 
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
 
 // Warpgroup barrier commits of one TCU block.
 //

@@ -33,10 +33,8 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire              cta_conflict,
     // the A buffer's LMEM fill
     VX_mem_bus_if.master    abuf_lmem_if,
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
     // WG_COMMIT arrivals for the core's barrier unit
     VX_txbar_bus_if.master  txbar_bus_if,
-`endif
 `ifdef PERF_ENABLE
     output wire [PERF_CTR_BITS-1:0] abuf_stalls,
     output wire [PERF_CTR_BITS-1:0] abuf_lmem_reads,
@@ -225,7 +223,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire tbuf_ready = is_setup_uop || (abuf_ready && bbuf_ready && !cta_conflict);
 `endif
 
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
     wire commit_ready, commit_fire;
 
     VX_tcu_wg_bar #(
@@ -254,8 +252,6 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .tbuf_rs1_data (abuf_rs1_data),
         .tbuf_rs2_data (bbuf_rs2_data),
         .tbuf_ready    (tbuf_ready),
-    `endif
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
         .commit_ready  (commit_ready),
         .commit_fire   (commit_fire),
     `endif

@@ -132,7 +132,7 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
     assign txbar_req_w.id        = '0;
     assign txbar_req_w.is_sync   = 1'b0;
     assign txbar_req_w.is_global = 1'b0;
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
     assign txbar_req_w.is_event  = ~txbar_bus_if.data.is_arrive;
     assign txbar_req_w.is_arrive = txbar_bus_if.data.is_arrive;
     assign txbar_req_w.phase     = txbar_bus_if.data.is_arrive ? txbar_bus_if.data.phase : ~txbar_bus_if.data.is_done;
@@ -198,7 +198,7 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
         .unlock_mask  (bar_unlock_mask)
     );
 
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
     // The program names the phase a WG_COMMIT arrives in: a barrier reused
     // before its last generation completed, or with a lost or extra arrival,
     // is in the other one.

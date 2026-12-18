@@ -43,7 +43,7 @@ static bool all_arrived(const WarpMask &arrivals, const WarpMask &active_warps) 
 BarrierUnit::BarrierUnit(const SimContext &ctx, const char *name, Core *core, Scheduler *scheduler)
     : SimObject<BarrierUnit>(ctx, name)
     , req_in(this, 2)
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     , tcu_arrive_in(this, 4 * VX_CFG_NUM_TCU_BLOCKS)
 #endif
     , unlock_out(this)
@@ -95,7 +95,7 @@ void BarrierUnit::gbar_complete(uint32_t bar_id, uint32_t count, uint32_t lag) {
   barrier.phase ^= 1u;
 }
 
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
 // The kernel names the phase it commits into, so a barrier reused before its
 // previous generation completed, or with a lost or extra arrival, is caught here.
 void BarrierUnit::tcu_arrive(const TcuBarArrive &req) {
@@ -114,7 +114,7 @@ void BarrierUnit::tcu_arrive(const TcuBarArrive &req) {
 #endif
 
 void BarrierUnit::on_tick() {
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
   if (req_in.empty() && !tcu_arrive_in.empty()) {
     this->tcu_arrive(tcu_arrive_in.peek());
     tcu_arrive_in.pop();

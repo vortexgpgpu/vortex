@@ -1283,8 +1283,8 @@ package VX_gpu_pkg;
     // TCU_LD — warp-level load into a metadata SRAM namespace.
     localparam INST_TCU_LD         = 4'h5;
 `endif
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // WG_COMMIT: rd[0] is the milestone, 0 = results, 1 = operands read
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
+    // WG_COMMIT: a barrier arrival once the warp's earlier WGMMAs have read their operands
     localparam INST_TCU_WG_COMMIT  = 4'h6;
 `endif
     localparam INST_TCU_BITS = 4;
@@ -1366,7 +1366,7 @@ package VX_gpu_pkg;
     typedef struct packed {
         logic [BAR_ADDR_W-1:0] addr;
         logic                  is_done;
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+    `ifdef VX_CFG_TCU_WGMMA_ENABLE
         logic                  is_arrive; // WG_COMMIT arrival, not a transaction event
         logic                  phase;     // arrival: the phase the program expects
         logic [BAR_SIZE_W-1:0] size_m1;   // arrival: participants - 1
@@ -1780,7 +1780,7 @@ package VX_gpu_pkg;
     `PACKAGE_ASSERT($bits(csr_args_t) == INST_ARGS_BITS)
 
     typedef struct packed {
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+    `ifdef VX_CFG_TCU_WGMMA_ENABLE
         logic [(INST_ARGS_BITS-4)-1:0] __padding;
         logic no_drain; // WG_WAIT: a barrier wait that leaves earlier instructions in flight
     `else

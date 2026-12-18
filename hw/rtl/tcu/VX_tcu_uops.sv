@@ -411,14 +411,10 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         end
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         if (is_wgmma) begin
-        `ifdef VX_CFG_TCU_ASYNC_ENABLE
-            // Asynchronous: the uops take no FU lock, so the slice's other
-            // warps issue between them; VX_scoreboard keeps the TCU itself
-            // with the warp until the last one.
-            ibuf_r.fu_lock   = (uop_idx == '0) && ~ibuf_in.op_args.tcu.step_m[0];
-        `else
-            ibuf_r.fu_lock   = (uop_idx == '0);
-        `endif
+            // A WGMMA issues asynchronously: its uops take no FU lock, so the
+            // slice's other warps issue between them; VX_scoreboard keeps the
+            // TCU itself with the warp until the last one.
+            ibuf_r.fu_lock   = 1'b0;
             ibuf_r.fu_unlock = (uop_idx == (uop_count - UOP_CTR_W'(1)));
             // Expose first/last-uop predicates via op_args.tcu so downstream
             // consumers (bbuf, CTA lock) read a single source of truth.
@@ -426,7 +422,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             ibuf_r.op_args.tcu.is_last_uop  = !is_wg_setup_uop && (uop_idx == (uop_count - UOP_CTR_W'(1)));
         end
     `endif
-        // Other TCU uops retain 11 so they cannot enter a locked WGMMA sequence.
+        // Other TCU uops retain 11: each issues alone and holds no lock.
     end
 
     assign ibuf_out = ibuf_r;
