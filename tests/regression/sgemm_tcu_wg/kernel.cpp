@@ -20,6 +20,11 @@ static_assert(a_off + ctx::tileK <= lda && B_OFF_K <= B_PAD_K, "an offset row mu
 static constexpr uint32_t kWordElems = 4 / sizeof(ctx::input_t);
 static constexpr uint32_t kAWordElems = ((a_off % kWordElems) == 0 && (lda % kWordElems) == 0) ? kWordElems : 1;
 static_assert((ctx::tileK % kWordElems) == 0, "a K tile holds whole words");
+#if WGMMA_SWIZZLE
+#if !defined(WGMMA_RMAJOR_A) || !defined(WGMMA_KMAJOR_B) || !defined(WGMMA_SS)
+#error "WGMMA_SWIZZLE swizzles row-major A and K-major B of the SS form"
+#endif
+#endif
 #if B_RELAYOUT
 #ifdef WGMMA_KMAJOR_B
 #error "B_RELAYOUT picks the B layout per K tile; do not combine it with WGMMA_KMAJOR_B"
@@ -28,6 +33,15 @@ static_assert((ctx::tileK % kWordElems) == 0, "a K tile holds whole words");
 static constexpr uint32_t b_relayout_off = ctx::tileK * ctx::xtileN
     - (VX_CFG_NUM_THREADS * (__riscv_xlen / 8)) / sizeof(ctx::input_t);
 #endif
+
+// Where a staged row-major element goes: its swizzled place under WGMMA_SWIZZLE.
+static inline __attribute__((always_inline)) ctx::input_t *stage_ptr(ctx::input_t *ptr) {
+#if WGMMA_SWIZZLE
+  return ctx::swizzle(ptr);
+#else
+  return ptr;
+#endif
+}
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto pA = reinterpret_cast<ctx::input_t *>(arg->A_addr);
@@ -108,7 +122,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       uint32_t r = idx / ctx::tileK;
       uint32_t c = idx % ctx::tileK;
       auto src = pA + (tile_row + r) * K + (k + c);
-      auto dst = A_smem + a_at(r, c);
+      auto dst = stage_ptr(A_smem + a_at(r, c));
       if constexpr (kAWordElems > 1) {
         *reinterpret_cast<uint32_t *>(dst) = *reinterpret_cast<const uint32_t *>(src);
       } else {
@@ -126,9 +140,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     auto B_tile = b_kmajor ? B_smem : (B_smem + b_relayout_off);
   #endif
     auto b_at = [&](uint32_t r, uint32_t c) {
-    #ifdef WGMMA_KMAJOR_B
-      return B_smem + c * ldb + b_off + r;
-    #elif B_RELAYOUT
+#ifdef WGMMA_KMAJOR_B
+      return stage_ptr(B_smem + c * ldb + b_off + r);
+#elif B_RELAYOUT
       return b_kmajor ? (B_tile + c * ctx::tileK + r) : (B_tile + ctx::b_blockmajor_idx(r, c));
     #else
       return B_smem + ctx::b_blockmajor_idx(r, c);
@@ -169,8 +183,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     auto A_warp = A_smem + warp_rank * ctx::a_warp_elems;
   #endif
   #ifdef WGMMA_KMAJOR_B
-    auto desc_b = vt::vx_make_smem_desc(B_smem + b_off, ldb * sizeof(ctx::input_t));
-  #else
+    auto desc_b = vt::vx_make_smem_desc(B_smem + b_off, ldb * sizeof(ctx::input_t), WGMMA_SWIZZLE);
+#else
   #if B_RELAYOUT
     auto desc_b = vt::vx_make_smem_desc(B_tile, b_kmajor ? ctx::tileK * sizeof(ctx::input_t) : 0);
   #else
@@ -201,7 +215,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     ctx::mma_async(fragC, fragA, desc_b, fragC);
   #else
     // SS: both from smem
-    auto desc_a = vt::vx_make_smem_desc(A_warp, a_ldm * sizeof(ctx::input_t));
+    auto desc_a = vt::vx_make_smem_desc(A_warp, a_ldm * sizeof(ctx::input_t), WGMMA_SWIZZLE);
     ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
     // The next K tile overwrites this tile's operands: the group's wait

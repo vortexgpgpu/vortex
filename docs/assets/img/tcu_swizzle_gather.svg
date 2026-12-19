@@ -1,0 +1,205 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 600" role="img" aria-label="The WGMMA shared-memory swizzle. A bank row holds P K-slice columns and slice k of matrix row q is stored in column k XOR (q mod P), shown for P = 4 (h100) and P = 2 (default). In the plain layout the slices one micro-op needs from P rows share banks and take P accesses; swizzled, they sit in distinct columns and one gather with a bank-row address per bank reads them, and the tile buffer unswizzles. The DXA writes the layout by permuting the slices of each line, data and byte enables alike, by the bank-row address mod P. Bit 0 of the descriptor offset marks a swizzled operand.">
+  <title>The WGMMA shared-memory swizzle. A bank row holds P K-slice columns and slice k of matrix row q is stored in column k XOR (q mod P), shown for P = 4 (h100) and P = 2 (default). In the plain layout the slices one micro-op needs from P rows share banks and take P accesses; swizzled, they sit in distinct columns and one gather with a bank-row address per bank reads them, and the tile buffer unswizzles. The DXA writes the layout by permuting the slices of each line, data and byte enables alike, by the bank-row address mod P. Bit 0 of the descriptor offset marks a swizzled operand.</title>
+  <defs><marker id="tcuswz_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker></defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; fill: #1b2733; font-size: 11.5px; }
+    .dh { font-size: 13px; font-weight: bold; }
+    .dm { fill: #5a6772; font-size: 11px; }
+    .ds { font-size: 10.5px; }
+    .db { fill: #fbfcfd; stroke: #5a7184; stroke-width: 1.2; }
+    .dbad { fill: #fbe5e3; stroke: #b3261e; stroke-width: 1.2; }
+    .dgood { fill: #e3f3ea; stroke: #1f7a4d; stroke-width: 1.2; }
+    .didle { fill: #f3f5f8; stroke: #c9d1d9; stroke-width: 1.2; }
+    .ln { stroke: #1b2733; stroke-width: 1.1; fill: none; }
+    text.g-t { fill: #1f7a4d; }
+  </style>
+  <rect width="760" height="600" fill="#ffffff"/>
+  <text x="380.0" y="20" text-anchor="middle" class="dh">WGMMA shared-memory swizzle and gather reads (VX_CFG_TCU_SWIZZLE_ENABLE)</text>
+  <circle cx="26" cy="44" r="9" class="dgood"/><text x="26" y="48" text-anchor="middle" class="ds">1</text>
+  <text x="40" y="48" class="ds" font-weight="bold">Layout: slice k of matrix row q is stored in column k ^ (q mod P)</text>
+  <text x="40" y="64" class="dm">one matrix row per bank row (stride = R); r = row, k = K-slice</text>
+  <text x="186" y="88" text-anchor="middle" class="ds">h100: R = 16 banks × 8 B = 128 B, slice = 32 B, P = 4</text>
+  <text x="89.0" y="106" text-anchor="middle" class="dm">banks 0-3</text>
+  <text x="155.0" y="106" text-anchor="middle" class="dm">4-7</text>
+  <text x="221.0" y="106" text-anchor="middle" class="dm">8-11</text>
+  <text x="287.0" y="106" text-anchor="middle" class="dm">12-15</text>
+  <text x="50" y="128.0" text-anchor="end" class="dm">q=0</text>
+  <rect x="56" y="112" width="66" height="24" class="dgood"/>
+  <text x="89.0" y="128.0" text-anchor="middle" class="ds">r0·k0</text>
+  <rect x="122" y="112" width="66" height="24" class="db"/>
+  <text x="155.0" y="128.0" text-anchor="middle" class="ds">r0·k1</text>
+  <rect x="188" y="112" width="66" height="24" class="db"/>
+  <text x="221.0" y="128.0" text-anchor="middle" class="ds">r0·k2</text>
+  <rect x="254" y="112" width="66" height="24" class="db"/>
+  <text x="287.0" y="128.0" text-anchor="middle" class="ds">r0·k3</text>
+  <text x="50" y="152.0" text-anchor="end" class="dm">q=1</text>
+  <rect x="56" y="136" width="66" height="24" class="db"/>
+  <text x="89.0" y="152.0" text-anchor="middle" class="ds">r1·k1</text>
+  <rect x="122" y="136" width="66" height="24" class="dgood"/>
+  <text x="155.0" y="152.0" text-anchor="middle" class="ds">r1·k0</text>
+  <rect x="188" y="136" width="66" height="24" class="db"/>
+  <text x="221.0" y="152.0" text-anchor="middle" class="ds">r1·k3</text>
+  <rect x="254" y="136" width="66" height="24" class="db"/>
+  <text x="287.0" y="152.0" text-anchor="middle" class="ds">r1·k2</text>
+  <text x="50" y="176.0" text-anchor="end" class="dm">q=2</text>
+  <rect x="56" y="160" width="66" height="24" class="db"/>
+  <text x="89.0" y="176.0" text-anchor="middle" class="ds">r2·k2</text>
+  <rect x="122" y="160" width="66" height="24" class="db"/>
+  <text x="155.0" y="176.0" text-anchor="middle" class="ds">r2·k3</text>
+  <rect x="188" y="160" width="66" height="24" class="dgood"/>
+  <text x="221.0" y="176.0" text-anchor="middle" class="ds">r2·k0</text>
+  <rect x="254" y="160" width="66" height="24" class="db"/>
+  <text x="287.0" y="176.0" text-anchor="middle" class="ds">r2·k1</text>
+  <text x="50" y="200.0" text-anchor="end" class="dm">q=3</text>
+  <rect x="56" y="184" width="66" height="24" class="db"/>
+  <text x="89.0" y="200.0" text-anchor="middle" class="ds">r3·k3</text>
+  <rect x="122" y="184" width="66" height="24" class="db"/>
+  <text x="155.0" y="200.0" text-anchor="middle" class="ds">r3·k2</text>
+  <rect x="188" y="184" width="66" height="24" class="db"/>
+  <text x="221.0" y="200.0" text-anchor="middle" class="ds">r3·k1</text>
+  <rect x="254" y="184" width="66" height="24" class="dgood"/>
+  <text x="287.0" y="200.0" text-anchor="middle" class="ds">r3·k0</text>
+  <text x="186" y="228" text-anchor="middle" class="dm">slice k0 of rows 0-3 (green) sits in 4 different columns</text>
+  <text x="186" y="256" text-anchor="middle" class="ds">default: R = 4 banks × 4 B = 16 B, slice = 8 B, P = 2</text>
+  <text x="153.0" y="274" text-anchor="middle" class="dm">banks 0-1</text>
+  <text x="219.0" y="274" text-anchor="middle" class="dm">2-3</text>
+  <text x="114" y="296.0" text-anchor="end" class="dm">q=0</text>
+  <rect x="120" y="280" width="66" height="24" class="dgood"/>
+  <text x="153.0" y="296.0" text-anchor="middle" class="ds">r0·k0</text>
+  <rect x="186" y="280" width="66" height="24" class="db"/>
+  <text x="219.0" y="296.0" text-anchor="middle" class="ds">r0·k1</text>
+  <text x="114" y="320.0" text-anchor="end" class="dm">q=1</text>
+  <rect x="120" y="304" width="66" height="24" class="db"/>
+  <text x="153.0" y="320.0" text-anchor="middle" class="ds">r1·k1</text>
+  <rect x="186" y="304" width="66" height="24" class="dgood"/>
+  <text x="219.0" y="320.0" text-anchor="middle" class="ds">r1·k0</text>
+  <text x="114" y="344.0" text-anchor="end" class="dm">q=2</text>
+  <rect x="120" y="328" width="66" height="24" class="dgood"/>
+  <text x="153.0" y="344.0" text-anchor="middle" class="ds">r2·k0</text>
+  <rect x="186" y="328" width="66" height="24" class="db"/>
+  <text x="219.0" y="344.0" text-anchor="middle" class="ds">r2·k1</text>
+  <text x="114" y="368.0" text-anchor="end" class="dm">q=3</text>
+  <rect x="120" y="352" width="66" height="24" class="db"/>
+  <text x="153.0" y="368.0" text-anchor="middle" class="ds">r3·k1</text>
+  <rect x="186" y="352" width="66" height="24" class="dgood"/>
+  <text x="219.0" y="368.0" text-anchor="middle" class="ds">r3·k0</text>
+  <text x="186" y="396" text-anchor="middle" class="dm">the permutation repeats every P bank rows</text>
+  <circle cx="410" cy="44" r="9" class="dgood"/><text x="410" y="48" text-anchor="middle" class="ds">2</text>
+  <text x="424" y="48" class="ds" font-weight="bold">Plain layout: one row per LMEM access</text>
+  <text x="456.0" y="76" text-anchor="middle" class="dm">0-3</text>
+  <text x="508.0" y="76" text-anchor="middle" class="dm">4-7</text>
+  <text x="560.0" y="76" text-anchor="middle" class="dm">8-11</text>
+  <text x="612.0" y="76" text-anchor="middle" class="dm">12-15</text>
+  <text x="424" y="97.0" text-anchor="end" class="dm">q=0</text>
+  <rect x="430" y="82" width="52" height="22" class="dbad"/>
+  <text x="456.0" y="97.0" text-anchor="middle" class="ds">r0·k0</text>
+  <rect x="482" y="82" width="52" height="22" class="db"/>
+  <text x="508.0" y="97.0" text-anchor="middle" class="ds">r0·k1</text>
+  <rect x="534" y="82" width="52" height="22" class="db"/>
+  <text x="560.0" y="97.0" text-anchor="middle" class="ds">r0·k2</text>
+  <rect x="586" y="82" width="52" height="22" class="db"/>
+  <text x="612.0" y="97.0" text-anchor="middle" class="ds">r0·k3</text>
+  <text x="424" y="119.0" text-anchor="end" class="dm">q=1</text>
+  <rect x="430" y="104" width="52" height="22" class="dbad"/>
+  <text x="456.0" y="119.0" text-anchor="middle" class="ds">r1·k0</text>
+  <rect x="482" y="104" width="52" height="22" class="db"/>
+  <text x="508.0" y="119.0" text-anchor="middle" class="ds">r1·k1</text>
+  <rect x="534" y="104" width="52" height="22" class="db"/>
+  <text x="560.0" y="119.0" text-anchor="middle" class="ds">r1·k2</text>
+  <rect x="586" y="104" width="52" height="22" class="db"/>
+  <text x="612.0" y="119.0" text-anchor="middle" class="ds">r1·k3</text>
+  <text x="424" y="141.0" text-anchor="end" class="dm">q=2</text>
+  <rect x="430" y="126" width="52" height="22" class="dbad"/>
+  <text x="456.0" y="141.0" text-anchor="middle" class="ds">r2·k0</text>
+  <rect x="482" y="126" width="52" height="22" class="db"/>
+  <text x="508.0" y="141.0" text-anchor="middle" class="ds">r2·k1</text>
+  <rect x="534" y="126" width="52" height="22" class="db"/>
+  <text x="560.0" y="141.0" text-anchor="middle" class="ds">r2·k2</text>
+  <rect x="586" y="126" width="52" height="22" class="db"/>
+  <text x="612.0" y="141.0" text-anchor="middle" class="ds">r2·k3</text>
+  <text x="424" y="163.0" text-anchor="end" class="dm">q=3</text>
+  <rect x="430" y="148" width="52" height="22" class="dbad"/>
+  <text x="456.0" y="163.0" text-anchor="middle" class="ds">r3·k0</text>
+  <rect x="482" y="148" width="52" height="22" class="db"/>
+  <text x="508.0" y="163.0" text-anchor="middle" class="ds">r3·k1</text>
+  <rect x="534" y="148" width="52" height="22" class="db"/>
+  <text x="560.0" y="163.0" text-anchor="middle" class="ds">r3·k2</text>
+  <rect x="586" y="148" width="52" height="22" class="db"/>
+  <text x="612.0" y="163.0" text-anchor="middle" class="ds">r3·k3</text>
+  <text x="650" y="100" class="dm">a micro-op needs k0</text>
+  <text x="650" y="114" class="dm">of 4 rows: all in</text>
+  <text x="650" y="128" class="dm">banks 0-3, so 4</text>
+  <text x="650" y="142" class="dm">accesses, one per</text>
+  <text x="650" y="156" class="dm">bank row</text>
+  <circle cx="410" cy="196" r="9" class="dgood"/><text x="410" y="200" text-anchor="middle" class="ds">3</text>
+  <text x="424" y="200" class="ds" font-weight="bold">Swizzled: one gather reads P rows</text>
+  <text x="424" y="216" class="dm">the read carries a bank-row address per bank</text>
+  <text x="424" y="230" class="dm">(VX_tcu_swizzle → VX_lmem_unit data lanes):</text>
+  <rect x="424" y="246" width="66" height="18" class="didle"/>
+  <text x="457" y="259" text-anchor="middle" class="ds">banks 0-3</text>
+  <line x1="492" y1="255" x2="528" y2="255" class="ln" marker-end="url(#tcuswz_a)"/>
+  <rect x="530" y="246" width="96" height="18" class="dgood"/>
+  <text x="578" y="259" text-anchor="middle" class="ds">row q=0 → r0·k0</text>
+  <rect x="424" y="268" width="66" height="18" class="didle"/>
+  <text x="457" y="281" text-anchor="middle" class="ds">banks 4-7</text>
+  <line x1="492" y1="277" x2="528" y2="277" class="ln" marker-end="url(#tcuswz_a)"/>
+  <rect x="530" y="268" width="96" height="18" class="dgood"/>
+  <text x="578" y="281" text-anchor="middle" class="ds">row q=1 → r1·k0</text>
+  <rect x="424" y="290" width="66" height="18" class="didle"/>
+  <text x="457" y="303" text-anchor="middle" class="ds">banks 8-11</text>
+  <line x1="492" y1="299" x2="528" y2="299" class="ln" marker-end="url(#tcuswz_a)"/>
+  <rect x="530" y="290" width="96" height="18" class="dgood"/>
+  <text x="578" y="303" text-anchor="middle" class="ds">row q=2 → r2·k0</text>
+  <rect x="424" y="312" width="66" height="18" class="didle"/>
+  <text x="457" y="325" text-anchor="middle" class="ds">banks 12-15</text>
+  <line x1="492" y1="321" x2="528" y2="321" class="ln" marker-end="url(#tcuswz_a)"/>
+  <rect x="530" y="312" width="96" height="18" class="dgood"/>
+  <text x="578" y="325" text-anchor="middle" class="ds">row q=3 → r3·k0</text>
+  <text x="424" y="346" class="dm">column j holds row j ^ k for slice k (k = 0 here)</text>
+  <circle cx="652" cy="270" r="9" class="dgood"/><text x="652" y="274" text-anchor="middle" class="ds">4</text>
+  <text x="666" y="266" class="ds">tile buffer</text>
+  <text x="666" y="280" class="ds">unswizzles:</text>
+  <text x="666" y="294" class="ds">row i ← column</text>
+  <text x="666" y="308" class="ds">i ^ k</text>
+  <text x="666" y="330" class="g-t">1 access</text>
+  <text x="666" y="344" class="g-t">instead of P</text>
+  <circle cx="26" cy="420" r="9" class="dgood"/><text x="26" y="424" text-anchor="middle" class="ds">5</text>
+  <text x="40" y="424" class="ds" font-weight="bold">DXA write (dxa::Swizzle::Wgmma): output slice c ← input slice c ^ key, data and byte enables alike</text>
+  <text x="100" y="454" text-anchor="end" class="dm">line → bank row</text>
+  <text x="100" y="516" text-anchor="end" class="dm">LMEM write</text>
+  <rect x="110" y="440" width="64" height="22" class="db"/>
+  <text x="142.0" y="455" text-anchor="middle" class="ds">s0 · be0</text>
+  <rect x="180" y="440" width="64" height="22" class="db"/>
+  <text x="212.0" y="455" text-anchor="middle" class="ds">s1 · be1</text>
+  <rect x="250" y="440" width="64" height="22" class="db"/>
+  <text x="282.0" y="455" text-anchor="middle" class="ds">s2 · be2</text>
+  <rect x="320" y="440" width="64" height="22" class="db"/>
+  <text x="352.0" y="455" text-anchor="middle" class="ds">s3 · be3</text>
+  <line x1="212.0" y1="464" x2="142.0" y2="498" class="ln" marker-end="url(#tcuswz_a)"/>
+  <rect x="110" y="500" width="64" height="22" class="dgood"/>
+  <text x="142.0" y="515" text-anchor="middle" class="ds">s1 · be1</text>
+  <line x1="142.0" y1="464" x2="212.0" y2="498" class="ln" marker-end="url(#tcuswz_a)"/>
+  <rect x="180" y="500" width="64" height="22" class="dgood"/>
+  <text x="212.0" y="515" text-anchor="middle" class="ds">s0 · be0</text>
+  <line x1="352.0" y1="464" x2="282.0" y2="498" class="ln" marker-end="url(#tcuswz_a)"/>
+  <rect x="250" y="500" width="64" height="22" class="dgood"/>
+  <text x="282.0" y="515" text-anchor="middle" class="ds">s3 · be3</text>
+  <line x1="282.0" y1="464" x2="352.0" y2="498" class="ln" marker-end="url(#tcuswz_a)"/>
+  <rect x="320" y="500" width="64" height="22" class="dgood"/>
+  <text x="352.0" y="515" text-anchor="middle" class="ds">s2 · be2</text>
+  <circle cx="400" cy="450" r="9" class="dgood"/><text x="400" y="454" text-anchor="middle" class="ds">6</text>
+  <text x="414" y="454" class="ds">key = bank-row address mod P (here q = 1, P = 4)</text>
+  <text x="414" y="470" class="dm">taken from the registered write address in</text>
+  <text x="414" y="484" class="dm">VX_dxa_smem_wr: a mux on the existing word,</text>
+  <text x="414" y="498" class="dm">no added stage on the response path</text>
+  <circle cx="26" cy="574" r="9" class="dgood"/><text x="26" y="578" text-anchor="middle" class="ds">7</text>
+  <text x="40" y="578" class="ds" font-weight="bold">descriptor</text>
+  <rect x="116" y="562" width="200" height="22" class="db"/>
+  <text x="216" y="577" text-anchor="middle" class="ds">[31:18] stride (32-bit words)</text>
+  <rect x="316" y="562" width="190" height="22" class="db"/>
+  <text x="411" y="577" text-anchor="middle" class="ds">[17:1] offset (bytes)</text>
+  <rect x="506" y="562" width="70" height="22" class="dgood"/>
+  <text x="541" y="577" text-anchor="middle" class="ds">[0] swizzle</text>
+  <text x="586" y="573" class="dm">a plain offset is word aligned,</text>
+  <text x="586" y="587" class="dm">so bit 0 is free: one layout</text>
+</svg>

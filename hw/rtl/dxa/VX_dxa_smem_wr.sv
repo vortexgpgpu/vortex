@@ -254,6 +254,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire                       fb_last;  // its drain completes the transfer
     wire [CTX_W-1:0]           fb_ctx;   // its transfer context
     wire dxa_ctx_meta_t        fb_meta;  // and that context's metadata
+    wire dxa_ctx_meta_t        fb_load_meta; // the metadata of the line loading into fb
     reg [FILL_CAP*8-1:0]       fb_data_r;
     reg [FILL_W-1:0]           fb_level_r;
     reg [SMEM_ADDR_WIDTH-1:0]  fb_word_addr_r;
@@ -319,24 +320,29 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [SMEM_DATAW-1:0] km_elem_data_shifted =
         SMEM_DATAW'(km_elem_bytes_slice) << ({3'b000, km_in_word_off} << 3);
 
-    wire [SMEM_DATAW-1:0] fb_word_data = scatter ? km_elem_data_shifted
-                                                 : fb_data_r[SMEM_DATAW-1:0];
+    // Row-major word data and byte enables, in the WGMMA swizzled layout when
+    // the line's transfer asks for it (below).
+    wire [SMEM_DATAW-1:0]     rm_data;
+    wire [SMEM_WORD_SIZE-1:0] rm_byteen;
+
+    wire [SMEM_DATAW-1:0] fb_word_data = scatter ? km_elem_data_shifted : rm_data;
 
     // K-major byteen: `elem_bytes` contiguous bytes at km_in_word_off.
     wire [SMEM_WORD_SIZE-1:0] km_elem_mask_raw =
         SMEM_WORD_SIZE'((SMEM_WORD_SIZE'(1) << elem_bytes_q) - SMEM_WORD_SIZE'(1));
     wire [SMEM_WORD_SIZE-1:0] km_byteen = km_elem_mask_raw << km_in_word_off;
 
-    wire [SMEM_WORD_SIZE-1:0] rm_byteen;
+    wire [SMEM_WORD_SIZE-1:0] rm_byteen_lin;
     for (genvar i = 0; i < SMEM_WORD_SIZE; ++i) begin : g_byteen
         wire byte_has_data = (FILL_W'(i) < fb_level_r);
         if (i < SMEM_WORD_SIZE - 1) begin : g_with_offset
             wire byte_is_offset = is_first_word && (SMEM_OFF_W'(i) < fb_byte_offset_r);
-            assign rm_byteen[i] = byte_has_data && !byte_is_offset;
+            assign rm_byteen_lin[i] = byte_has_data && !byte_is_offset;
         end else begin : g_no_offset
-            assign rm_byteen[i] = byte_has_data;
+            assign rm_byteen_lin[i] = byte_has_data;
         end
     end
+
     wire [SMEM_WORD_SIZE-1:0] fb_word_byteen = scatter ? km_byteen : rm_byteen;
 
     // ════════════════════════════════════════════════════════════════════
@@ -397,6 +403,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign fb_last = fb_last_r;
         assign fb_ctx  = '0;
         assign fb_meta = ctx_meta[0];
+        assign fb_load_meta = ctx_meta[0];
         `UNUSED_VAR (sw_ctx)
         `UNUSED_VAR (ctx_last)
     end else begin : g_ctxn
@@ -437,6 +444,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign fb_last = ctx_last[fb_ctx_r];
         assign fb_ctx  = fb_ctx_r;
         assign fb_meta = fb_meta_r;
+        assign fb_load_meta = ctx_meta[fb_load_ctx];
         `UNUSED_VAR (sw_last)
         `UNUSED_VAR (sw_outstanding)
     end
@@ -522,6 +530,57 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
     // With several contexts a new transfer starts beside draining lines.
     wire line_reset = reset || ((CTXS == 1) && transfer_start);
+
+    // The WGMMA swizzled layout (VX_CFG_TCU_SWIZZLE_ENABLE): a word is one LMEM
+    // bank row of SWZ_COLS K-slices, and the slice in column c of bank row q
+    // lands in column c ^ (q mod SWZ_COLS). A multicast receiver is a whole
+    // number of slot pitches away, each a multiple of SWZ_COLS rows, so the
+    // word address before the replay offset gives every receiver's q mod SWZ_COLS.
+    localparam SWZ_COLS = TCU_SWZ_COLS;
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    wire swz_line = fb_meta.swizzle;
+    wire swz_load_line = fb_load_meta.swizzle;
+`else
+    wire swz_line = 1'b0;
+    wire swz_load_line = 1'b0;
+`endif
+    `UNUSED_VAR (fb_load_meta) // only its swizzle flag is read
+    if (SWZ_COLS > 1) begin : g_swizzle
+        localparam SWZ_COLS_W = $clog2(SWZ_COLS);
+        localparam SLICE_SIZE = SMEM_WORD_SIZE / SWZ_COLS;
+        `STATIC_ASSERT (SMEM_WORD_SIZE == LMEM_DMA_DATA_SIZE, ("a DXA SMEM word must be one LMEM bank row"))
+        `STATIC_ASSERT ((LMEM_SLOT_ALIGN % (SMEM_WORD_SIZE * SWZ_COLS)) == 0,
+                        ("the CTA slot pitch must keep the swizzle's period"))
+        // The key is registered, with the line's flag folded in, so the
+        // permutation's select comes straight from a register: it steps with
+        // fb_word_addr_r and is 0 for a line that is not swizzled.
+        reg [SWZ_COLS_W-1:0] swz_key_r;
+        always @(posedge clk) begin
+            if (line_reset) begin
+                swz_key_r <= '0;
+            end else if (fb_load_now) begin
+                swz_key_r <= swz_load_line ? new_start_word[SWZ_COLS_W-1:0] : '0;
+            end else if (drain_fire && ~drain_will_empty && ~scatter) begin
+                swz_key_r <= swz_key_r + SWZ_COLS_W'(swz_line);
+            end
+        end
+        wire [SWZ_COLS_W-1:0] swz_key = swz_key_r;
+        wire [SWZ_COLS-1:0][SLICE_SIZE*8-1:0] lin_data   = fb_data_r[SMEM_DATAW-1:0];
+        wire [SWZ_COLS-1:0][SLICE_SIZE-1:0]   lin_byteen = rm_byteen_lin;
+        wire [SWZ_COLS-1:0][SLICE_SIZE*8-1:0] swz_data;
+        wire [SWZ_COLS-1:0][SLICE_SIZE-1:0]   swz_byteen;
+        for (genvar c = 0; c < SWZ_COLS; ++c) begin : g_cols
+            assign swz_data[c]   = lin_data[SWZ_COLS_W'(c) ^ swz_key];
+            assign swz_byteen[c] = lin_byteen[SWZ_COLS_W'(c) ^ swz_key];
+        end
+        assign rm_data   = swz_data;
+        assign rm_byteen = swz_byteen;
+    end else begin : g_linear
+        assign rm_data   = fb_data_r[SMEM_DATAW-1:0];
+        assign rm_byteen = rm_byteen_lin;
+        `UNUSED_VAR (swz_line)
+        `UNUSED_VAR (swz_load_line)
+    end
 
     always @(posedge clk) begin
         if (line_reset) begin

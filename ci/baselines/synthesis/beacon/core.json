@@ -56,6 +56,17 @@
     }
   },
   "core": {
+    "accepted": {
+      "against": "2be4bfa5e9c996c936d29a29e3216f143dbc17e1",
+      "regressions": [
+        {
+          "after": 29,
+          "before": null,
+          "kind": "new",
+          "name": "core/tcu_shared/wgmma/tbuf/bbuf/slot_swizzled.d"
+        }
+      ]
+    },
     "clock_mhz": 300,
     "config_hash": "f025a22d51afdd77",
     "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
@@ -63,8 +74,8 @@
     "profile": "fullgpu64",
     "result": {
       "bram": 580.0,
-      "build_time_s": 645,
-      "deep_endpoints": 173687,
+      "build_time_s": 435,
+      "deep_endpoints": 173689,
       "deepest_paths": [
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[0]",
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[1]",
@@ -78,14 +89,14 @@
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[9]"
       ],
       "dsp": 73094,
-      "endpoints": 2308547,
+      "endpoints": 2308630,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 4388167,
+      "ff": 4388244,
       "fix_levels": 12,
       "interfaces": {
         "core.dcache_bus_if_0_rsp_ready": 1,
@@ -123,11 +134,11 @@
         "core.icache_bus_if_0_rsp_ready": 1,
         "core.kmu_bus_if_ready": 1
       },
-      "lut": 10426494,
+      "lut": 10429879,
       "lutram": 123724,
       "max_levels": 30,
       "pred_fmax_mhz": 226.1,
-      "risk_endpoints": 1732,
+      "risk_endpoints": 1733,
       "tied_bits": 16,
       "tied_ports": [
         {
@@ -271,11 +282,11 @@
         "core/tcu_shared/wgmma/lockstep": 25,
         "core/tcu_shared/wgmma/tbuf": 28,
         "core/tcu_shared/wgmma/tbuf/bbuf": 30,
-        "core/tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 12,
+        "core/tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 11,
         "core/tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 11
       },
       "uram": 0,
-      "watch_endpoints": 406224,
+      "watch_endpoints": 406246,
       "watch_levels": 8
     }
   },
@@ -481,7 +492,7 @@
     "profile": "fullgpu64",
     "result": {
       "bram": 32.0,
-      "build_time_s": 85,
+      "build_time_s": 65,
       "deep_endpoints": 512,
       "deepest_paths": [
         "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[32]",
@@ -496,17 +507,17 @@
         "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[41]"
       ],
       "dsp": 0,
-      "endpoints": 73848,
+      "endpoints": 73999,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 66080,
+      "ff": 66241,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 69859,
+      "lut": 70015,
       "lutram": 1409,
       "max_levels": 12,
       "pred_fmax_mhz": 312.5,

@@ -6,16 +6,16 @@
     "dut": "dxa",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 50,
-      "cells": 196246,
-      "endpoints": 25371,
+      "build_time_s": 40,
+      "cells": 201438,
+      "endpoints": 25383,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 64
       },
-      "ff": 38511,
+      "ff": 38523,
       "fmax_mhz": 977.5,
       "macros": 0,
       "max_stages": 33,

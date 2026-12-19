@@ -6,8 +6,8 @@
     "dut": "tcu",
     "result": {
       "bram": 0.0,
-      "build_time_s": 245,
-      "deep_endpoints": 35384,
+      "build_time_s": 170,
+      "deep_endpoints": 35383,
       "deepest_paths": [
         "24  tcu_unit/lane_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6172] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/pipe_fedp/g_pipe.g_no_reset.pipe.d[530]",
         "24  tcu_unit/lane_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6172] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/pipe_fedp/g_pipe.g_no_reset.pipe.d[531]",
@@ -31,7 +31,7 @@
       "ff": 605955,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 2053443,
+      "lut": 2053498,
       "lutram": 6500,
       "max_levels": 24,
       "pred_fmax_mhz": 236.0,
@@ -40,7 +40,7 @@
       "tied_ports": [],
       "units": {
         "tcu_shared/wgmma/tbuf/bbuf": 16,
-        "tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 12,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 11,
         "tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 11,
         "tcu_unit/g_blocks_*_tcu_block/abuf": 9,
         "tcu_unit/g_blocks_*_tcu_block/abuf/storage_ram": 9,

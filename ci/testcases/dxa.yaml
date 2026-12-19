@@ -616,6 +616,31 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DB_KMAJOR
+# Both operands DXA-staged in the WGMMA swizzled layout (dxa::Swizzle::Wgmma),
+# two transfer contexts in flight with the flag each; and A swizzled beside a
+# block-major B, a context that swizzles beside one that scatters.
+- id: sgemm_tcu_wg_dxa-swizzle
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DB_KMAJOR -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=3
+  touches: [hw/rtl/dxa, hw/rtl/tcu, sim/simx/dxa, sim/simx/tcu, sw/runtime/include/dxa.h, sw/common/lmem_slot.h, tests/regression/sgemm_tcu_wg_dxa/]
+- id: sgemm_tcu_wg_dxa-swizzle-a
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1
+  touches: [hw/rtl/dxa, hw/rtl/tcu, sim/simx/dxa, sim/simx/tcu, sw/runtime/include/dxa.h, sw/common/lmem_slot.h, tests/regression/sgemm_tcu_wg_dxa/]
 # K-major B with padded rows at 32 threads: a block has 4 rows of a 4-word
 # K-slice. A 24-element (12-word) row stride starts the blocks at bank-row lanes
 # 0, 4, 16 and 20 (by step_n, step_k), so at XLEN 32 (32-word bank row) their
@@ -973,6 +998,64 @@ tests:
     -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1
   touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor,
     tests/regression/sgemmx_tcu_wg/]
+  shape:
+    threads: 8
+    warps: 16
+# A 128-byte LMEM bank row (32 banks at XLEN 32, as the h100 profile's 16 at
+# XLEN 64): a staged row is one bank row, so an A block of the warp's 8 x 2-word
+# rows fills a quarter of it; the tile buffer keeps each M block in its own
+# bank-row place.
+- id: sgemmx_tcu_wg-bankrow128
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemmx_tcu_wg
+  args: -m128 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1
+    -DVX_CFG_LMEM_NUM_BANKS=32
+  touches: [hw/rtl/tcu/VX_tcu_abuf.sv, sim/simx/tcu, tests/regression/sgemmx_tcu_wg/]
+  shape:
+    threads: 8
+    warps: 16
+# The same machine with the swizzled stages (VX_CFG_TCU_SWIZZLE_ENABLE): the
+# DXA writes each stage in the WGMMA swizzled layout (sixteen 8-byte K-slices
+# per bank row) and the tile buffers gather sixteen rows per LMEM read. Its
+# rtlsim cycles against a baseline, and its SimX parity in the same run.
+- id: perf_gate-sgemmx-tcu-wg-swizzle
+  check: perf_gate
+  via: blackbox
+  xlen:
+  - 32
+  app: sgemmx_tcu_wg
+  args: -m128 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1
+    -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+    sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/runtime/include/dxa.h, sw/kernel/include/vx_tensor, tests/regression/sgemmx_tcu_wg/]
+  shape:
+    threads: 8
+    warps: 16
+# The LSU producer stores the swizzled stages in software, one swizzle per
+# lane and operand.
+- id: sgemmx_tcu_wg-swizzle-lsu
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemmx_tcu_wg
+  args: -m128 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp, sw/common/tensor_cfg.h,
+    sw/kernel/include/vx_tensor, tests/regression/sgemmx_tcu_wg/]
   shape:
     threads: 8
     warps: 16

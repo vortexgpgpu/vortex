@@ -157,6 +157,110 @@ tests:
   args: -m 64 -n 128 -k 64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_KMAJOR_B -DN_TILES=4 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# Swizzled row-major A and K-major B (VX_CFG_TCU_SWIZZLE_ENABLE): the tile
+# buffers gather a bank row's worth of rows per LMEM read. Each thread count
+# gives another column count (2 to 16 K-slices per bank row); 4 threads at
+# XLEN 32 with FEDP2K give one, where the layout and the reads are linear.
+- id: sgemm_tcu_wg-swizzle-4
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+            sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_RMAJOR_A -DWGMMA_KMAJOR_B -DWGMMA_SWIZZLE=1 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+- id: sgemm_tcu_wg-swizzle-8
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+            sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_RMAJOR_A -DWGMMA_KMAJOR_B -DWGMMA_SWIZZLE=1 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+- id: sgemm_tcu_wg-swizzle-16
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+            sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_RMAJOR_A -DWGMMA_KMAJOR_B -DWGMMA_SWIZZLE=1 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+- id: sgemm_tcu_wg-swizzle-32
+  via: blackbox
+  drivers:
+  - simx
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+            sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_RMAJOR_A -DWGMMA_KMAJOR_B -DWGMMA_SWIZZLE=1 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+- id: sgemm_tcu_wg-swizzle-fedp2k-8
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+            sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_RMAJOR_A -DWGMMA_KMAJOR_B -DWGMMA_SWIZZLE=1 -DVX_CFG_TCU_FEDP2K -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+- id: sgemm_tcu_wg-swizzle-fedp2k-4
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+            sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_RMAJOR_A -DWGMMA_KMAJOR_B -DWGMMA_SWIZZLE=1 -DVX_CFG_TCU_FEDP2K -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# A stride of two tile rows, each operand starting a tile row in: the
+# gather's first row is inside a bank row, at a column the stride skips.
+- id: sgemm_tcu_wg-swizzle-offset
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+            sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_RMAJOR_A -DWGMMA_KMAJOR_B -DWGMMA_SWIZZLE=1 -DA_PAD_K=1 -DA_OFF_K=1 -DB_PAD_K=1 -DB_OFF_K=1 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# With LMEM store merging: the staging stores of the swizzled tiles share bank
+# words, and the gather reads come between them on the row-read port.
+- id: sgemm_tcu_wg-swizzle-store-merge
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  touches: [hw/rtl/tcu, hw/rtl/mem, sim/simx/tcu, sim/simx/mem/local_mem.cpp, sw/common/tensor_cfg.h]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_RMAJOR_A -DWGMMA_KMAJOR_B -DWGMMA_SWIZZLE=1 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# The h100 profile's LMEM: 16 banks of 64 bits under 32 threads with FEDP2K,
+# four 32-byte K-slices per bank row.
+- id: sgemm_tcu_wg-swizzle-lmem16
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+            sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DWGMMA_RMAJOR_A -DWGMMA_KMAJOR_B -DWGMMA_SWIZZLE=1 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FEDP2K -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 # Two co-resident CTAs whose LMEM footprint is not a bank-row multiple (128 B
 # at 32 threads): the second CTA's block-major operands must still start a bank
 # row, so the dispatcher's slot pitch keeps the bank-row alignment.

@@ -17,18 +17,42 @@
 
 #pragma once
 
+#include "tensor_cfg.h"
 #include <stdint.h>
 
 namespace vortex {
 
+// Bytes of one LMEM bank row, what an LMEM DMA agent moves per access.
+inline constexpr uint32_t lmem_bank_row_bytes() {
+  return VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8);
+}
+
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+// The swizzled shared-memory layout (tensor_cfg.h smem_swizzle) of this
+// configuration: a WGMMA K-slice, and the slices side by side in a bank row.
+inline constexpr uint32_t lmem_swizzle_slice_bytes() {
+  return tensor::wgmma_config_t<VX_CFG_NUM_THREADS, tensor::fp32, tensor::fp32>::fedpK * 4;
+}
+#endif
+
+// 1 without the swizzle, or where it permutes nothing.
+inline constexpr uint32_t lmem_swizzle_columns() {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  return tensor::smem_swizzle_columns(lmem_swizzle_slice_bytes(), lmem_bank_row_bytes(), VX_CFG_XLEN / 8);
+#else
+  return 1;
+#endif
+}
+
 // Alignment of every CTA's LMEM slot, and so of its __local_mem() base. An
 // LMEM DMA agent (DXA, the WGMMA tile buffers) moves whole bank rows: a
 // block-major WGMMA operand must start one, and DXA multicast steps receivers
-// by whole rows.
+// by whole rows. The swizzle's permutation repeats every swizzle-columns bank
+// rows, so every slot starts its period.
 inline constexpr uint32_t lmem_slot_align() {
-  constexpr uint32_t bank_row = VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8);
   constexpr bool has_dma = VX_CFG_EXT_DXA_ENABLED || VX_CFG_TCU_WGMMA_ENABLED;
-  return (has_dma && bank_row > VX_CFG_MEM_BLOCK_SIZE) ? bank_row : VX_CFG_MEM_BLOCK_SIZE;
+  constexpr uint32_t step = lmem_bank_row_bytes() * lmem_swizzle_columns();
+  return (has_dma && step > VX_CFG_MEM_BLOCK_SIZE) ? step : VX_CFG_MEM_BLOCK_SIZE;
 }
 
 static_assert((lmem_slot_align() & (lmem_slot_align() - 1)) == 0,

@@ -63,6 +63,9 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // Enable the DMA row-write and row-read ports
     parameter DMA_WR_ENABLE = 0,
     parameter DMA_RD_ENABLE = 0,
+    // A row read takes each bank's own row address from that bank's word of
+    // req_data.data instead of one address for all banks
+    parameter DMA_RD_GATHER = 0,
     // Row-read tag size
     parameter DMA_TAG_WIDTH = 1,
 
@@ -506,7 +509,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     end
 
     wire                       dma_rd_req_valid;
-    wire [BANK_ADDR_WIDTH-1:0] dma_rd_addr;
+    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] dma_rd_addr;
     wire [DMA_TAG_WIDTH-1:0]   dma_rd_tag;
 
     wire dma_wr_valid = DMA_WR_ENABLE && dma_wr_if.req_valid;
@@ -574,13 +577,20 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     if (DMA_RD_ENABLE) begin : g_dma_rd
         `UNUSED_VAR (dma_rd_if.req_data.attr)
-        `UNUSED_VAR (dma_rd_if.req_data.data)
         `UNUSED_VAR (dma_rd_if.req_data.byteen)
         `UNUSED_VAR (dma_rd_if.req_data.rw)
         `RUNTIME_ASSERT(~dma_rd_if.req_valid || ~dma_rd_if.req_data.rw, ("%t: *** %s DMA row-read port given a write", $time, INSTANCE_ID))
 
         assign dma_rd_req_valid    = dma_rd_if.req_valid;
-        assign dma_rd_addr         = BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
+        if (DMA_RD_GATHER) begin : g_gather
+            for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_bank_addr
+                assign dma_rd_addr[i] = BANK_ADDR_WIDTH'(dma_rd_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]);
+            end
+            `UNUSED_VAR (dma_rd_if.req_data.addr)
+        end else begin : g_row
+            assign dma_rd_addr = {NUM_BANKS{BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr)}};
+            `UNUSED_VAR (dma_rd_if.req_data.data)
+        end
         assign dma_rd_tag          = dma_rd_if.req_data.tag;
         assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant;
 
@@ -786,7 +796,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .dma_fire     (dma_acc),
             .dma_rd_fire  (dma_rd_fire),
             .dma_rw       (dma_wr_fire),
-            .dma_addr     (dma_wr_fire ? dma_wr_addr : dma_rd_addr),
+            .dma_addr     (dma_wr_fire ? dma_wr_addr : dma_rd_addr[i]),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .a_valid      (a_bank_valid[i]),

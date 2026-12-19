@@ -187,8 +187,11 @@ writeback. `TCU_LD` writes no general register.
 
 | bits | field |
 |---|---|
-| `[17:0]` | byte offset of the slab in shared memory |
+| `[17:0]` | byte offset of the slab in shared memory; bit 0 marks a swizzled operand, bit 1 is zero |
 | `[31:18]` | row stride in 4-byte words; **0 selects block-major** |
+
+Every legal offset is a multiple of 4 bytes, so the two flag bits cost no
+address range, and the layout is the same whether the swizzle is built or not.
 
 The 18-bit offset limits the shared memory WGMMA can address to 256 KB.
 
@@ -196,6 +199,7 @@ The 18-bit offset limits the shared memory WGMMA can address to 256 KB.
 |---|---|---|
 | block-major (stride 0) | blocks in micro-op order, each contiguous | adjacent bank rows, a whole stripe at once |
 | row-major (stride ≠ 0) | row `r` at `r × stride`; the layout DXA writes | one read per row; dense B reads consecutive rows in one bank row at once |
+| swizzled row-major (bit 0) | row-major, each K-slice moved within its bank row (below) | one read per `P` rows |
 
 **Alignment.** Each local-memory access returns one bank row
 (`NUM_THREADS × XLEN/8` bytes), and a fetch must stay inside it:
@@ -207,6 +211,38 @@ The 18-bit offset limits the shared memory WGMMA can address to 256 KB.
 
 The K-slice divides a bank row in every configuration, and one tile row is a
 multiple of it, so a descriptor stepped along K by `tileK` stays legal.
+
+**Swizzle** (`VX_CFG_TCU_SWIZZLE_ENABLE`). A bank row of `R = LMEM_NUM_BANKS ×
+XLEN/8` bytes holds `P = R / C` K-slices of `C = fedpK × 4` bytes, so `P`
+follows from the bank count, XLEN and FEDP2K: 4 on `h100` (16 banks × 8 B,
+32-byte slices), 2 in the default configuration (4 banks × 4 B, 8-byte slices).
+
+![WGMMA shared-memory swizzle and gather reads](../assets/img/tcu_swizzle_gather.svg)
+
+The slice in column `c` of bank row `q` is stored in column `c ^ (q mod P)`
+(`smem_swizzle`, ①). In the plain layout the slice one micro-op needs from
+`P` consecutive rows sits in the same banks, one access per row (②). Swizzled,
+those slices sit in distinct columns, and one local-memory access with a row
+address per bank (`VX_tcu_swizzle`, carried in the read's data lanes) reads
+all of them (③); the tile buffer puts row `i` back from column `i ^ k` (④).
+The DXA writes the layout itself (⑤, ⑥; [DXA doc §4.3](dxa_async_copy_multicast.md)),
+and bit 0 of the descriptor offset marks the operand (⑦): a plain offset is
+word aligned, so the descriptor layout is the same with the extension or
+without it.
+
+Where `P` is 1 (a slice fills the bank row, as with 4 threads at XLEN 32 and
+FEDP2K, or is narrower than a bank word), the layout is the plain one and the
+flag changes nothing. A swizzled operand must be dense and row-major, with a
+stride of `2^j` slices up to one bank row. Below a bank row, the slices a
+WGMMA reads from its first row stay below the stride:
+`offset mod (P × stride) + k_steps × C ≤ stride`, where `k_steps` is the
+micro-op's K steps (each gather starts `step_k` slices in). Each group of `P`
+rows then takes `P` distinct columns. The flag without the extension, or on a
+sparse or block-major operand, is an error in SimX and an assertion in the RTL.
+With the extension each CTA slot starts a period of the permutation:
+`LMEM_SLOT_ALIGN` is `P` bank rows. Software stores an element at
+`wgmma_context::swizzle(ptr)`; a row-major DXA copy with
+`dxa::Swizzle::Wgmma` writes the layout.
 `smem_desc_check` in [`tensor_cfg.h`](../../sw/common/tensor_cfg.h) states the
 rule; SimX aborts on a descriptor that breaks it and `mma_async` asserts it
 in debug kernel builds.
@@ -216,7 +252,8 @@ in debug kernel builds.
 | API ([`vx_tensor.h`](../../sw/kernel/include/vx_tensor.h)) | purpose |
 |---|---|
 | `wmma_context<…>`, `wgmma_context<NT, It, Ot, is_sparse, NRC, ldst_matrix>` | tile geometry and instruction emitters for a format pair; `NRC` is `cd_nregs` |
-| `vx_make_smem_desc(ptr, leading_bytes)` | build a descriptor (§2.4); zero stride = block-major |
+| `vx_make_smem_desc(ptr, leading_bytes, swizzled)` | build a descriptor (§2.4); zero stride = block-major |
+| `wgmma_context::swizzle(ptr)`, `swizzle_columns` | where the swizzled layout stores the element at row-major `ptr`, and `P` |
 | `wmma_context::mma_sync(D, A, B, C)` | WMMA, all operands in registers |
 | `wgmma_context::mma_async(D, A, B, C)` | WGMMA: A a register fragment or a descriptor, B a descriptor |
 | `commit_groups<Depth>`, `commit`, `make_arrival`, `barrier_wait`, `barrier_init` | completion of asynchronous WGMMAs (§2.6) |
@@ -467,6 +504,13 @@ dropped, so the rule never holds them all. A block whose key differs from the
 resident row waits. A K-major row also matches its descriptor's local-memory
 word address and row stride, the bits its fetch reads: blocks in consecutive
 WGMMAs of a CTA can meet at one `(k, n)` of different tiles.
+
+A swizzled operand is gathered: `VX_tcu_swizzle` gives each bank the bank row
+of the slice it holds for the `P` rows, sent in the read's data lanes, and the
+buffer puts each row's slice back in column order. The A buffer reads a
+k-stripe in `2·tcM / P` gathers; the B buffer reads a block in `tcN / P`, or,
+where all its blocks' rows fit in one gather, the whole B row, as block-major
+does.
 
 The `Q + 1` buffers share the local memory's DMA row-read port through a
 fixed-priority arbiter in `VX_tcu_tbuf`, A buffers first. The copy engine
@@ -872,7 +916,9 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 - Metadata: one fetch per `TCU_LD`, single-buffered; the tile must not lie in
   the interleaved stack window.
 - MX formats use the floating-point path; there are no MX integer formats.
-- No bank-conflict swizzling of shared memory.
+- Swizzle: one pattern (XOR by bank row over `P` columns) for dense row-major
+  operands with a power-of-two stride of at most a bank row; a wider stride
+  (a stage row longer than a bank row) stays linear.
 - `NUM_THREADS` must be a power of two; `TCU_PE_RATIO` a power of two
   dividing it.
 

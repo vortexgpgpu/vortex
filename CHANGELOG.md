@@ -12,6 +12,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **LMEM bank-sharing counters.** `--perf=16` also prints a `dxa-lmem` line (MPM CSRs 0xB0D-0xB12, RTL and SimX, summed over
   the cores): the bank rows the LSU passes, DXA row writes and TCU row reads got, and the cycles each lost to another. See
   [DXA doc](docs/designs/dxa_async_copy_multicast.md) §2.
+- **WGMMA shared-memory swizzle with gather reads (`VX_CFG_TCU_SWIZZLE_ENABLE`, on in `h100`/`fullgpu64`).** Descriptor bit 0
+  marks a swizzled operand; the DXA writes it (`dxa::Swizzle::Wgmma`). *Why:* `sgemmx_tcu_wg` 512^3 (h100, SimX) -24.6% on 1 core,
+  -16.1% on 16. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §2.4.
 - **DXA occupancy counters.** `--perf=16` also prints `active`, `port_stalls`, `drain_stalls` and `outstanding` (MPM CSRs
   0xB09-0xB0C, RTL and SimX), summed over the DXA workers per cycle: how busy the engine is and whether memory
   back-pressure or the LMEM writer holds it. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §2.
@@ -305,6 +308,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   now reject such a tile at compile time.
 - **`psum` checks each group's sum exactly, in the kernel's tree order.** It compared a serial CPU sum with the sum of the
   group sums within 6 ULPs, which some inputs exceed (`h100` at `-n1024`, `a100` and `h100` at `-n4096`, SimX).
+- **WGMMA row-major A where an A block is narrower than an LMEM bank row.** The tile buffer stored a row at its packed place,
+  not the padded M-block place its output select reads: half of `sgemmx_tcu_wg`'s output was wrong in RTL with 8 threads and a
+  128-byte bank row. Rows now land in the padded place.
 - **Design Compiler synthesis keeps interface modports, and `VX_tcu_unit_top` measures the WGMMA tile buffers.** Stripped
   modports made every interface port inout (multiply-driven nets, a false 800 ns path); the wrapper's tied-off LMEM tag and
   WGMMA uop fields let DC delete the tile buffers (+111 um2 for WGMMA, now +2,938 um2; ASAP7, 1 GHz, NT=32).

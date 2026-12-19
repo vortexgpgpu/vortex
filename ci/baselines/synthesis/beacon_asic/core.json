@@ -27,22 +27,33 @@
     }
   },
   "core": {
+    "accepted": {
+      "against": "2be4bfa5e9c996c936d29a29e3216f143dbc17e1",
+      "regressions": [
+        {
+          "after": 47,
+          "before": null,
+          "kind": "new",
+          "name": "core/tcu_shared/wgmma/tbuf/bbuf/slot_swizzled.d"
+        }
+      ]
+    },
     "clock_mhz": 1000,
     "config_hash": "1884e3bf387a2e4e",
     "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "core",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 655,
-      "cells": 144769847,
-      "endpoints": 3576621,
+      "build_time_s": 485,
+      "cells": 144786243,
+      "endpoints": 3576704,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 64
       },
-      "ff": 5755613,
+      "ff": 5755690,
       "fmax_mhz": 698.8,
       "macros": 177,
       "max_stages": 50,
@@ -192,16 +203,16 @@
     "dut": "lmem",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 90,
-      "cells": 446102,
-      "endpoints": 73704,
+      "build_time_s": 70,
+      "cells": 446417,
+      "endpoints": 73855,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 64
       },
-      "ff": 84320,
+      "ff": 84481,
       "fmax_mhz": 1508.3,
       "macros": 16,
       "max_stages": 18,

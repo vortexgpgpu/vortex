@@ -79,7 +79,14 @@ private:
 
   static bool smem_desc_valid(smem_matrix_desc desc, bool is_b) {
     uint32_t slice_words = wgmma_slice_words(is_b, is_sparse, tcK, fedpK);
-    return smem_desc_check(desc.value, slice_words, smem_bank_row_bytes) == smem_desc_fault::none;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    // the swizzle follows the bank row itself, which need not be one bank per thread
+    if (smem_desc_swizzled(desc.value)) {
+      return smem_desc_check(desc.value, slice_words, swizzle_row_bytes,
+                             is_sparse ? 0 : swizzle_columns, k_steps) == smem_desc_fault::none;
+    }
+#endif
+    return smem_desc_check(desc.value, slice_words, smem_bank_row_bytes, 0) == smem_desc_fault::none;
   }
 
 public:
@@ -117,6 +124,20 @@ public:
   static constexpr uint32_t n_steps = xtileN / tcN;
   static_assert(mx_tile_scales_fit(It::id, It::bits, NT, xtileM, tileK) && mx_tile_scales_fit(It::id, It::bits, NT, xtileN, tileK),
                 "the MX scales of a warp tile must fit one metadata load (4 per thread): lower NRC");
+
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // Swizzled SMEM layout (smem_swizzle): the K-slices in an LMEM bank row, 1
+  // where this configuration has nothing to permute.
+  static constexpr uint32_t swizzle_row_bytes = VX_CFG_LMEM_NUM_BANKS * (__riscv_xlen / 8);
+  static constexpr uint32_t swizzle_columns =
+      smem_swizzle_columns(fedpK * XB, swizzle_row_bytes, __riscv_xlen / 8);
+
+  // Where the swizzled layout stores the element at row-major address `ptr`.
+  template <typename T>
+  static __attribute__((always_inline)) T *swizzle(T *ptr) {
+    return reinterpret_cast<T *>(smem_swizzle(reinterpret_cast<uintptr_t>(ptr), fedpK * XB, swizzle_columns));
+  }
+#endif
 
   // Block-major SMEM constants.
   // BLOCK = micro-tile (tcM × tcK or tcK × tcN), measured in input_t element units.

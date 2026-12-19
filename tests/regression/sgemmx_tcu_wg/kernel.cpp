@@ -48,6 +48,31 @@ constexpr uint32_t kP = kProd * VX_CFG_NUM_THREADS;
 
 using ring_t = ctx::commit_groups<kSTAGES>;
 
+#if defined(SWIZZLE) && SWIZZLE && !defined(VX_CFG_TCU_SWIZZLE_ENABLE)
+#error "SWIZZLE=1 needs VX_CFG_TCU_SWIZZLE_ENABLE"
+#endif
+static_assert(!kSwizzle || kSwizzleFits, "a swizzled operand's rows are at most an LMEM bank row apart");
+
+#if !USE_DXA
+// Where the LSU producer stores the staged word at row-major place `p`.
+static inline __attribute__((always_inline)) uint32_t *stage_word(uint32_t *p) {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  if constexpr (kSwizzle) {
+    return ctx::swizzle(p);
+  }
+#endif
+  return p;
+}
+// The swizzle's permutation repeats every period of bank rows: a lane's words,
+// kP apart, then move alike, and one place per lane and operand serves them all.
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+constexpr uint32_t kSwizzlePeriod = ctx::swizzle_columns * ctx::swizzle_row_bytes;
+#else
+constexpr uint32_t kSwizzlePeriod = 4;
+#endif
+constexpr bool kLaneSwizzle = (kP * 4) % kSwizzlePeriod == 0;
+#endif
+
 __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const uint32_t N = arg->N;
   const uint32_t K = arg->K;
@@ -133,18 +158,20 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           auto gA = reinterpret_cast<const uint32_t *>(uintptr_t(arg->A_addr)) + trow * ldw + ks * kRowW;
           auto gB = reinterpret_cast<const uint32_t *>(uintptr_t(arg->B_addr)) + tcol * ldw + ks * kRowW;
           auto sw = reinterpret_cast<uint32_t *>(smem + s * kStage);
-        #pragma unroll
+          auto dA = stage_word(sw + prod_lane);
+          auto dB = stage_word(sw + kAw + prod_lane);
+#pragma unroll
           for (uint32_t i = 0; i < (kAw + kP - 1) / kP; ++i) {
             const uint32_t w = prod_lane + i * kP;
             if (kAw % kP == 0 || w < kAw) {
-              sw[w] = gA[(w / kRowW) * ldw + (w % kRowW)];
+              *(kLaneSwizzle ? dA + i * kP : stage_word(sw + w)) = gA[(w / kRowW) * ldw + (w % kRowW)];
             }
           }
         #pragma unroll
           for (uint32_t i = 0; i < (kBw + kP - 1) / kP; ++i) {
             const uint32_t w = prod_lane + i * kP;
             if (kBw % kP == 0 || w < kBw) {
-              sw[kAw + w] = gB[(w / kRowW) * ldw + (w % kRowW)];
+              *(kLaneSwizzle ? dB + i * kP : stage_word(sw + kAw + w)) = gB[(w / kRowW) * ldw + (w % kRowW)];
             }
           }
           vx_fence(); // the stage's stores land before the arrival
@@ -206,8 +233,8 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 #endif
       vt::unroll_for<kKSUB>([&](auto kk_v) __attribute__((always_inline)) {
         constexpr uint32_t k = decltype(kk_v)::value * ctx::tileK;
-        const auto desc_a = vt::vx_make_smem_desc(stage + a_off + k, BK * sizeof(ctx::input_t));
-        const auto desc_b = vt::vx_make_smem_desc(stage + kStageA + k, BK * sizeof(ctx::input_t));
+        const auto desc_a = vt::vx_make_smem_desc(stage + a_off + k, BK * sizeof(ctx::input_t), kSwizzle);
+        const auto desc_b = vt::vx_make_smem_desc(stage + kStageA + k, BK * sizeof(ctx::input_t), kSwizzle);
         ctx::mma_async(fragC, desc_a, desc_b, fragC);
       });
       // the step's group releases its stage once its WGMMAs have read it

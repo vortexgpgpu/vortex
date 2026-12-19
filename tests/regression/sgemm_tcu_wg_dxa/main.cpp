@@ -426,6 +426,10 @@ int main(int argc, char *argv[]) {
     /*stride0_bytes=*/K * sizeof(itype_t),
     /*tile0=*/cfg::tileK, /*tile1=*/cta_M,
     /*elem_bytes=*/sizeof(itype_t)));
+#if (SWIZZLE & 1)
+  RT_CHECK(vortex::dxa::set_layout(device, kDescA,
+                                   vortex::dxa::Layout::RowMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t), vortex::dxa::Swizzle::Wgmma));
+#endif
 
   // Descriptor B: fetches tileN columns x tileK rows from B[k, col].
   //   dim0 = N-axis (tile0 = tileN), dim1 = K-axis (tile1 = tileK)
@@ -442,7 +446,8 @@ int main(int argc, char *argv[]) {
     /*tile0=*/b_ldm, /*tile1=*/cfg::xtileN,
     /*elem_bytes=*/sizeof(itype_t)));
   RT_CHECK(vortex::dxa::set_layout(device, kDescB,
-    vortex::dxa::Layout::RowMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t)));
+                                   vortex::dxa::Layout::RowMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t),
+                                   (SWIZZLE & 2) ? vortex::dxa::Swizzle::Wgmma : vortex::dxa::Swizzle::None));
 #else
   RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
     /*size0=*/N, /*size1=*/K,

@@ -21,6 +21,16 @@ using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, W
 #if !defined(B_KMAJOR) && (B_LDM_PAD != 0)
 #error "B_LDM_PAD pads the K-major B rows; it needs B_KMAJOR"
 #endif
+#if SWIZZLE
+#ifndef VX_CFG_TCU_SWIZZLE_ENABLE
+#error "SWIZZLE needs VX_CFG_TCU_SWIZZLE_ENABLE"
+#endif
+#if ((SWIZZLE & 1) && (defined(SW_LOAD_A) || (defined(WGMMA_RS) && (WGMMA_NRC <= 16)))) || ((SWIZZLE & 2) && !defined(B_KMAJOR))
+#error "SWIZZLE swizzles DXA-staged shared-memory A and K-major B"
+#endif
+#endif
+[[maybe_unused]] constexpr bool kSwizzleA = (SWIZZLE & 1) != 0;
+constexpr bool kSwizzleB = (SWIZZLE & 2) != 0;
 #ifdef B_KMAJOR
 constexpr uint32_t kBLdm      = ctx::tileK + B_LDM_PAD;
 constexpr uint32_t kBLdmBytes = kBLdm * sizeof(ctx::input_t);
@@ -170,15 +180,15 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   #endif
     auto A_warp = A_smem + warp_rank * ctx::xtileM * ctx::tileK;
     // B layout in SMEM: block-major (stride 0), or K-major under B_KMAJOR.
-    auto desc_b = vt::vx_make_smem_desc(B_smem, kBLdmBytes);
-  #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
+    auto desc_b = vt::vx_make_smem_desc(B_smem, kBLdmBytes, kSwizzleB);
+#if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
     // RS: A from registers, B from smem (NRC <= 16 only)
     ctx::fragment_a fragA;
     ctx::load_matrix_sync(fragA, A_warp, ctx::tileK, a_lane_off);
     ctx::mma_async(fragC, fragA, desc_b, fragC);
   #else
     // SS: both from smem
-    auto desc_a = vt::vx_make_smem_desc(A_warp, ctx::tileK * sizeof(ctx::input_t));
+    auto desc_a = vt::vx_make_smem_desc(A_warp, ctx::tileK * sizeof(ctx::input_t), kSwizzleA);
     ctx::mma_async(fragC, desc_a, desc_b, fragC);
   #endif
     cg.commit_group();

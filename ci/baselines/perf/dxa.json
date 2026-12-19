@@ -87,6 +87,17 @@
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
+  "dxa:perf_gate-sgemmx-tcu-wg-swizzle:rtlsim": {
+    "32": {
+      "cycles": 35078,
+      "instrs": 44101
+    },
+    "app": "sgemmx_tcu_wg",
+    "args": "-m128 -n64 -k128",
+    "config_hash": "fbaf7350c450795c",
+    "configs": "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8",
+    "driver": "rtlsim"
+  },
   "dxa:perf_gate-sgemmx-tcu-wg:rtlsim": {
     "32": {
       "cycles": 53581,

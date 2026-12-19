@@ -41,6 +41,18 @@ constexpr uint32_t kDxaMemPorts = 1;
 // region. mem_block granularity is the byteen-mask scope.
 constexpr uint32_t kLmemWordSize = VX_CFG_MEM_BLOCK_SIZE;
 
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+// The WGMMA swizzled layout a row-major destination may take (dxa.h Swizzle).
+constexpr uint32_t kSwizzleSlice = lmem_swizzle_slice_bytes();
+constexpr uint32_t kSwizzleCols = lmem_swizzle_columns();
+static_assert(DxaCore::LMEM_ROW_SIZE == lmem_bank_row_bytes(), "a DXA row beat is one LMEM bank row");
+
+// Where the swizzled layout stores the byte at LMEM address `addr`.
+inline uint64_t swizzled_byte(uint64_t addr) {
+  return tensor::smem_swizzle(addr, kSwizzleSlice, kSwizzleCols);
+}
+#endif
+
 // GMEM line size + mask.
 constexpr uint32_t kGmemLineSize = VX_CFG_L2_WORD_SIZE;
 constexpr uint64_t kGmemLineMask = ~uint64_t(VX_CFG_L2_WORD_SIZE - 1);
@@ -128,6 +140,7 @@ public:
     bool issue_done = false;     // every line issued
     uint32_t outstanding = 0;    // lines issued and not yet written
     uint32_t writes_emitted = 0; // count for perf
+    bool swizzled = false;       // row-major, written in the WGMMA swizzled layout
   };
 
   struct Worker {
@@ -319,6 +332,15 @@ private:
     return l == DestLayout::Flat || l == DestLayout::BlockMajor;
   }
 
+  // Swizzle of the destination (2-bit SWIZZLE meta field). Mirrors dxa.h::Swizzle.
+  enum class DestSwizzle : uint32_t { None = 0,
+                                      Wgmma = 1 };
+
+  static DestSwizzle desc_swizzle(uint32_t meta) {
+    uint32_t v = (meta >> DXA_DESC_META_SWIZZLE_LSB) & ((1u << DXA_DESC_META_SWIZZLE_BITS) - 1u);
+    return DestSwizzle(v);
+  }
+
   // WGMMA tile geometry conveyed by set_tile_geometry() via ESTRIDE2:
   // tcN in [15:0], the dense B block K extent (elements) in [31:16].
   static uint32_t desc_geo_tcn(const Descriptor& d) {
@@ -445,6 +467,15 @@ private:
     x.smem_stride = x.desc.smem_stride;
     uint32_t rank = desc_rank(x.desc.meta);
     VX_ASSERT(rank >= 1 && rank <= 5, "invalid DXA rank " << rank << " in descriptor slot " << req.desc_slot);
+    DestSwizzle swizzle = desc_swizzle(x.desc.meta);
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    VX_ASSERT(swizzle == DestSwizzle::None || (swizzle == DestSwizzle::Wgmma && desc_layout(x.desc.meta) == DestLayout::RowMajor),
+              "DXA descriptor slot " << req.desc_slot << ": the WGMMA swizzle takes a row-major destination");
+    x.swizzled = (swizzle == DestSwizzle::Wgmma);
+#else
+    VX_ASSERT(swizzle == DestSwizzle::None,
+              "DXA descriptor slot " << req.desc_slot << ": a swizzled destination needs VX_CFG_TCU_SWIZZLE_ENABLE");
+#endif
 
     enumerate_work_list(w);
     assert(!w.work_list.empty());
@@ -860,8 +891,6 @@ private:
       const uint64_t dword = (DxaCore::LMEM_PORTS_PER_CORE > 1)
                                  ? (row + uint64_t(p) * kLmemWordSize)
                                  : (beg & ~uint64_t(kLmemWordSize - 1));
-      const uint64_t lo = std::max(beg, dword);
-      const uint64_t hi = std::min(end, dword + kLmemWordSize);
 
       MemReq req;
       req.addr = dword;
@@ -869,21 +898,41 @@ private:
       req.tag = x.req.core->id(); // routing tag
       req.hart_id = x.req.core->id();
       req.uuid = x.req.uuid;
-      if (lo < hi) {
-        const uint32_t doff = uint32_t(lo - dword);
-        const uint32_t len = uint32_t(hi - lo);
-        const uint32_t soff = src + uint32_t(lo - beg);
-        auto blk = make_mem_block();
-        if (s.rsp_data) {
-          std::memcpy(blk->data() + doff, s.rsp_data->data() + soff, len);
-        } else {
-          // An out-of-bounds line reads as cfill repeated over the cache line.
-          for (uint32_t b = 0; b < len; ++b)
-            (*blk)[doff + b] = uint8_t((lw.cfill >> (((soff + b) & 3) * 8)) & 0xff);
+      uint64_t byteen = 0;
+      auto blk = make_mem_block();
+      // The beat's bytes, one piece at a time: a swizzled span moves each
+      // K-slice to its swizzled place in the same bank row, so a piece is
+      // at most one slice; any other span is one piece.
+      for (uint64_t a = beg; a < end;) {
+        uint32_t len = uint32_t(end - a);
+        uint64_t place = a;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+        if (x.swizzled) {
+          len = std::min<uint32_t>(len, kSwizzleSlice - uint32_t(a % kSwizzleSlice));
+          place = swizzled_byte(a);
         }
-        req.byteen = ((len >= 64) ? ~uint64_t(0) : ((uint64_t(1) << len) - 1ull)) << doff;
+#endif
+        const uint64_t lo = std::max(place, dword);
+        const uint64_t hi = std::min(place + len, dword + kLmemWordSize);
+        if (lo < hi) {
+          const uint32_t doff = uint32_t(lo - dword);
+          const uint32_t plen = uint32_t(hi - lo);
+          const uint32_t soff = src + uint32_t(a - beg) + uint32_t(lo - place);
+          if (s.rsp_data) {
+            std::memcpy(blk->data() + doff, s.rsp_data->data() + soff, plen);
+          } else {
+            // An out-of-bounds line reads as cfill repeated over the cache line.
+            for (uint32_t b = 0; b < plen; ++b)
+              (*blk)[doff + b] = uint8_t((lw.cfill >> (((soff + b) & 3) * 8)) & 0xff);
+          }
+          byteen |= ((plen >= 64) ? ~uint64_t(0) : ((uint64_t(1) << plen) - 1ull)) << doff;
+        }
+        a += len;
+      }
+      if (byteen != 0) {
+        req.byteen = byteen;
         req.data = blk;
-        if (notify && !req.flags.dxa_notify_done) {
+        if (notify) {
           req.flags.dxa_notify_done = 1;
           req.flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
         }

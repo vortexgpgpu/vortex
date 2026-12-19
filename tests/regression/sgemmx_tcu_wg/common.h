@@ -64,6 +64,27 @@ constexpr uint32_t kSTAGES = sgemmx_wg_tile::fit_stages(4, kKSUB);
 #define USE_DXA 0
 #endif
 
+// SWIZZLE=1: A and B are staged in the WGMMA swizzled shared-memory layout
+// (VX_CFG_TCU_SWIZZLE_ENABLE): the DXA writes it, or the LSU producer stores
+// each word at its swizzled place, and the descriptors mark it, so the tile
+// buffers read a bank row's worth of matrix rows per LMEM access. 0 stages
+// them row-major. By default the DXA stages are swizzled where the
+// configuration has the swizzle and a staged row fits an LMEM bank row; the
+// LSU producer's are not: at 512^3 on h100 its swizzled stores cost more
+// than the gather saves.
+#include <lmem_slot.h>
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+constexpr bool kSwizzleFits =
+    kKSUB * sgemmx_wg_tile::cfg::tileK * sizeof(vortex::tensor::ITYPE::dtype) <= vortex::lmem_bank_row_bytes();
+#else
+constexpr bool kSwizzleFits = false;
+#endif
+#ifdef SWIZZLE
+constexpr bool kSwizzle = SWIZZLE;
+#else
+constexpr bool kSwizzle = USE_DXA && kSwizzleFits;
+#endif
+
 // Producer warpgroups: the DXA producer is one warp of one warpgroup; the LSU
 // producer takes up to two, as many as the consumers, from the warpgroups
 // they leave free.
