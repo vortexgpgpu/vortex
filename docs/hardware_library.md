@@ -1404,6 +1404,11 @@ cycle (`read` tied high), which reads exactly what the combinational read did:
   is a combinational copy of its clocked block that keeps only the assignments
   to that register; their right-hand sides still read current values. Ports
   and interface signals on the path get twin ports and members.
+- A twin that no copied clocked block drives is a net. The code that reads it
+  is shared by every instance of its module, also those off the path (another
+  generate branch, an interface instance no fold reached), where nothing
+  drives it: an undriven net is `z` to every tool, an undriven variable is one
+  CIRCT cannot lower.
 - The edits only add code, except the RAM's parameters and address
   connection. The patched sources are elaborated again, and the patch is
   dropped if it adds an error.
@@ -1420,6 +1425,8 @@ cycle (`read` tied high), which reads exactly what the combinational read did:
   edits the statement, which all its instances share;
 - a register on the path is written by more than one block, inside a
   concatenation, or on a clock other than the RAM's;
+- an interface signal on the path is written by an always block, or is a
+  2-state or `var` variable: its twin must be a net;
 - the address reaches a signal through a module body slang analyzed only as
   another instance and the signal lies outside it, or a signal on the path has
   no driver.
