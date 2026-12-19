@@ -34,8 +34,8 @@
   },
   "dxa:perf_gate-sgemm2-dxa-mcast-nt16:rtlsim": {
     "32": {
-      "cycles": 6926025,
-      "instrs": 3829776
+      "cycles": 6949813,
+      "instrs": 3843088
     },
     "app": "sgemm2_dxa_mcast",
     "args": "-n128",
@@ -45,8 +45,8 @@
   },
   "dxa:perf_gate-sgemm2-dxa-mcast-nt4:rtlsim": {
     "32": {
-      "cycles": 6925017,
-      "instrs": 3829776
+      "cycles": 6947932,
+      "instrs": 3843088
     },
     "app": "sgemm2_dxa_mcast",
     "args": "-n128",
