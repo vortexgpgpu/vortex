@@ -6,8 +6,8 @@
     "dut": "tcu",
     "result": {
       "bram": 0.0,
-      "build_time_s": 25,
-      "deep_endpoints": 1293,
+      "build_time_s": 60,
+      "deep_endpoints": 1300,
       "deepest_paths": [
         "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
         "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[9]",
@@ -21,28 +21,28 @@
         "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[7]"
       ],
       "dsp": 513,
-      "endpoints": 43356,
+      "endpoints": 44517,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 47626,
+      "ff": 47665,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 116073,
-      "lutram": 2084,
+      "lut": 116183,
+      "lutram": 2092,
       "max_levels": 16,
-      "pred_fmax_mhz": 282.6,
-      "risk_endpoints": 33,
+      "pred_fmax_mhz": 272.0,
+      "risk_endpoints": 18,
       "tied_bits": 0,
       "tied_ports": [],
       "units": {
-        "tcu_shared/wgmma": 10,
         "tcu_shared/wgmma/tbuf/bbuf": 16,
-        "tcu_unit/g_blocks_*_tcu_block": 10,
-        "tcu_unit/g_blocks_*_tcu_block/abuf": 11,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 10,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 10,
+        "tcu_unit/g_blocks_*_tcu_block/abuf": 8,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core": 10,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/norm_round/pipe_cut": 10,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 11,
@@ -59,7 +59,7 @@
         "tcu_unit/lane_dispatch/g_blocks_*_buf_out/g_eb2_stream_buffer": 10
       },
       "uram": 0,
-      "watch_endpoints": 14492,
+      "watch_endpoints": 15419,
       "watch_levels": 8
     }
   },
@@ -70,8 +70,8 @@
     "dut": "tensor",
     "result": {
       "bram": 114.5,
-      "build_time_s": 387,
-      "deep_endpoints": 2115,
+      "build_time_s": 165,
+      "deep_endpoints": 67,
       "deepest_paths": [
         "16  g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
         "16  g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[9]",
@@ -85,20 +85,20 @@
         "16  g_cores_1.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_1.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[12]"
       ],
       "dsp": 267,
-      "endpoints": 175108,
+      "endpoints": 173944,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 168763,
+      "ff": 167658,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 259713,
-      "lutram": 13296,
+      "lut": 259537,
+      "lutram": 13305,
       "max_levels": 16,
-      "pred_fmax_mhz": 261.3,
+      "pred_fmax_mhz": 260.9,
       "risk_endpoints": 210,
       "tied_bits": 4,
       "tied_ports": [
@@ -132,19 +132,16 @@
         "dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
         "dxa_core/desc_table/desc_store": 8,
-        "dxa_core/g_workers_*_worker/addr_gen": 15,
-        "dxa_core/g_workers_*_worker/gmem_req": 9,
-        "dxa_core/g_workers_*_worker/setup": 12,
+        "dxa_core/g_workers_*_worker/addr_gen": 14,
+        "dxa_core/g_workers_*_worker/setup": 11,
         "dxa_core/g_workers_*_worker/smem_wr": 15,
         "g_cores_*_g_lsu_mem_path_*_mem_path/g_coalescing_mem_coalescer/req_ibuf/allocator": 10,
         "g_cores_*_g_lsu_mem_path_*_mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue": 9,
         "g_cores_*_g_lsu_mem_path_*_mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 10,
         "g_cores_*_mem_unit/lmem_unit/g_data_store_*_bank/lmem_store": 9,
-        "g_cores_*_tcu_shared/wgmma": 9,
         "g_cores_*_tcu_shared/wgmma/tbuf/bbuf": 16,
         "g_cores_*_tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 11,
-        "g_cores_*_tcu_unit/g_blocks_*_tcu_block": 9,
-        "g_cores_*_tcu_unit/g_blocks_*_tcu_block/abuf": 9,
+        "g_cores_*_tcu_unit/g_blocks_*_tcu_block/abuf": 8,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core": 9,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/norm_round/pipe_cut": 10,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 11,
@@ -183,7 +180,7 @@
         "l2cache/g_cache_cache/g_core_req_skid_*_req_skid": 8
       },
       "uram": 0,
-      "watch_endpoints": 24828,
+      "watch_endpoints": 23899,
       "watch_levels": 8
     }
   }
