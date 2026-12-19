@@ -58,15 +58,15 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire                          dxa_req_ready,
 
     // -----------------------------------------------------------------------
-    // LMEM bank-write bus (master, SOCKET_SIZE ports)
+    // LMEM bank-write bus (master): one port, as VX_cluster gives each DXA worker
     // -----------------------------------------------------------------------
-    output wire [`VX_CFG_SOCKET_SIZE-1:0]                       lmem_req_valid,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0]                       lmem_req_rw,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_ADDR_W-1:0]  lmem_req_addr,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_WORD_SIZE*8-1:0] lmem_req_data,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_WORD_SIZE-1:0] lmem_req_byteen,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_ATTR_W-1:0]  lmem_req_attr,
-    input  wire [`VX_CFG_SOCKET_SIZE-1:0]                       lmem_req_ready,
+    output wire [0:0]                       lmem_req_valid,
+    output wire [0:0]                       lmem_req_rw,
+    output wire [0:0][DXA_LMEM_ADDR_W-1:0]  lmem_req_addr,
+    output wire [0:0][DXA_LMEM_WORD_SIZE*8-1:0] lmem_req_data,
+    output wire [0:0][DXA_LMEM_WORD_SIZE-1:0] lmem_req_byteen,
+    output wire [0:0][DXA_LMEM_ATTR_W-1:0]  lmem_req_attr,
+    input  wire [0:0]                       lmem_req_ready,
 
     // -----------------------------------------------------------------------
     // Global memory bus (master, GMEM_OUT_PORTS ports)
@@ -110,9 +110,9 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .TAG_WIDTH   (DXA_LMEM_TAG_W),
         .ATTR_WIDTH (DXA_LMEM_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
-    ) lmem_bus_if[`VX_CFG_SOCKET_SIZE]();
+    ) lmem_bus_if[1]();
 
-    for (genvar i = 0; i < `VX_CFG_SOCKET_SIZE; i++) begin
+    for (genvar i = 0; i < 1; i++) begin
         assign lmem_req_valid[i]         = lmem_bus_if[i].req_valid;
         assign lmem_req_rw[i]            = lmem_bus_if[i].req_data.rw;
         assign lmem_req_addr[i]          = lmem_bus_if[i].req_data.addr;

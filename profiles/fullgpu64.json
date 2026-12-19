@@ -1,6 +1,6 @@
 {
   "name": "fullgpu64",
-  "description": "Synthetic every-feature machine for the gates, not a real part: every hardware feature on at XLEN 64 (with D), 32 warps x 32 threads, 4-wide fetch and issue, ALU, FPU, LSU, SFU and TCU at 4 blocks x 32 lanes (TFU 32 lanes), 4 clusters x 4 sockets x 4 cores (64 cores), one L1 per socket, no L2 and an L3 in its place. Memory system from the rtx5080 profile, the reference part that has every unit class fullgpu enables (graphics, ray tracing, tensor): its L1/shared memory, its 64 MB L2 as the L3, its GDDR7 platform. Not for performance comparison: one L1 serves four cores, and the L3 is capped at 16 banks (the part's L2 has 64) with no link latency.",
+  "description": "Synthetic every-feature machine for the gates, not a real part: every hardware feature on at XLEN 64 (with D), 32 warps x 32 threads, 4-wide fetch and issue, ALU, FPU, LSU, SFU and TCU at 4 blocks x 32 lanes (TFU 32 lanes), 4 clusters x 4 sockets x 4 cores (64 cores), one L1 per socket, an L2 per cluster and no L3. Memory system from the rtx5080 profile, the reference part that has every unit class fullgpu enables (graphics, ray tracing, tensor): its L1/shared memory, its 64 MB L2 split over the four clusters, its GDDR7 platform. Not for performance comparison: one L1 serves four cores, and the L2 has no link latency.",
   "xlen": 64,
   "core": {
     "VX_CFG_NUM_WARPS": 32,
@@ -66,12 +66,14 @@
     "VX_CFG_NUM_CLUSTERS": 4,
     "VX_CFG_NUM_CORES": 16,
     "VX_CFG_SOCKET_SIZE": 4,
-    "VX_CFG_L2_ENABLE": false,
-    "VX_CFG_L3_ENABLE": true,
-    "VX_CFG_L3_SIZE": 67108864,
-    "VX_CFG_L3_NUM_WAYS": 16,
-    "VX_CFG_L3_NUM_BANKS": 16,
-    "VX_CFG_L3_MSHR_SIZE": 192,
+    "VX_CFG_L2_ENABLE": true,
+    "VX_CFG_L3_ENABLE": false,
+    "VX_CFG_L2_SIZE": 16777216,
+    "VX_CFG_L2_NUM_WAYS": 16,
+    "VX_CFG_L2_NUM_BANKS": 16,
+    "VX_CFG_L2_MSHR_SIZE": 192,
+    "VX_CFG_L2_LINE_SIZE": 128,
+    "VX_CFG_L2_SECTOR_SIZE": 64,
     "VX_CFG_NUM_DXA_CORES": 2,
     "VX_CFG_DXA_CONTEXTS": 2,
     "VX_CFG_DISPLAY_ENABLE": true
@@ -81,7 +83,7 @@
     "features": "Every VX_CFG_EXT_* and its sub-features on, including the display engine; off: CLOCK_GATING (ASIC flows only, the Xilinx flow refuses it), the DPI models (simulation stand-ins), VPU (no RTL yet), AMO64 (XLEN 32 only: fullgpu32)",
     "NUM_DXA_CORES, DXA_CONTEXTS": "Two DXA engines per cluster, two transfers each",
     "SOCKET_SIZE": "Four cores per socket share its L1 caches (one icache and one dcache per four cores)",
-    "L3_SIZE, L3_NUM_WAYS, L3_NUM_BANKS, L3_MSHR_SIZE": "RTX 5080's 64 MB L2 as the last-level cache: 16 banks x 2048 sets x 16 ways x 128 B (the L3's bank count is at most 16; the part has 64 L2 banks), 192 MSHR entries as the rtx5080 profile's L2. The L3's default 128 B line and 64 B sector equal the rtx5080 L2's",
+    "L2_SIZE, L2_NUM_WAYS, L2_NUM_BANKS, L2_MSHR_SIZE, L2_LINE_SIZE, L2_SECTOR_SIZE": "RTX 5080's 64 MB L2 split over the four clusters' L2s, the last-level cache (no L3): 16 MB and 16 banks per cluster, 64 MB and 64 banks over the chip as the rtx5080 profile's L2; 16 ways, 192 MSHR entries, 128 B line and 64 B sector as that L2. A bank's data RAM is 8192 x 1024 bits, which CIRCT's import lowers. No L2 link latency (the rtx5080 profile's SimX calibration), so no delay chain in the RTL",
     "DCACHE_SIZE, DCACHE_MSHR_SIZE, LMEM_*, L1_*": "As the rtx5080 profile (see its sources), per socket here instead of per SM",
     "platform": "As the rtx5080 profile (see its sources): 32 GDDR7 channels, 960 GB/s, 2295 MHz"
   },

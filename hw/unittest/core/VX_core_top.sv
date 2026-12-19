@@ -117,9 +117,10 @@ module VX_core_top import VX_gpu_pkg::*;
     // cluster; the standalone DUT sinks the master directions and drives the
     // slave/response directions idle.
 `ifdef VX_CFG_EXT_TEX_ENABLE
+    // A core's buses carry its SFU block in the tag, as VX_socket's per-core ones.
     VX_tex_bus_if #(
         .NUM_LANES (`VX_CFG_NUM_SFU_LANES),
-        .TAG_WIDTH (TEX_REQ_TAG_WIDTH)
+        .TAG_WIDTH (TEX_CORE_TAG_WIDTH)
     ) tex_bus_if();
     assign tex_bus_if.req_ready = 1'b1;
     assign tex_bus_if.rsp_valid = 1'b0;
@@ -132,7 +133,8 @@ module VX_core_top import VX_gpu_pkg::*;
 `ifdef VX_CFG_EXT_RTU_ENABLE
     VX_rtu_bus_if #(
         .NUM_LANES (`VX_CFG_NUM_SFU_LANES),
-        .TAG_WIDTH (RTU_REQ_TAG_WIDTH)
+        .TAG_WIDTH (RTU_CORE_TAG_WIDTH),
+        .SRC_WIDTH (1)
     ) rtu_bus_if();
     assign rtu_bus_if.arm_ready = 1'b1;
     assign rtu_bus_if.req_ready = 1'b1;

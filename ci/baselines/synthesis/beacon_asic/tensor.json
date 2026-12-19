@@ -1,73 +1,37 @@
 {
   "tcu": {
     "clock_mhz": 1000,
-    "config_hash": "85aee8c795f4624b",
-    "configs": "",
+    "config_hash": "af5e418a972b6e1f",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
     "dut": "tcu",
     "result": {
-      "build_time_s": 35,
-      "cells": 1282218,
-      "endpoints": 44539,
+      "build_time_s": 325,
+      "cells": 27131638,
+      "endpoints": 203785,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
-        "xlen": 32
+        "xlen": 64
       },
-      "ff": 67273,
-      "fmax_mhz": 1025.6,
-      "macros": 0,
-      "max_stages": 31,
+      "ff": 498759,
+      "fmax_mhz": 839.6,
+      "macros": 1,
+      "max_stages": 40,
       "overhead_ps": 231,
-      "period_ps": 975,
+      "period_ps": 1191,
       "stage_ps": 24,
-      "tied_bits": 0,
-      "tied_ports": []
-    }
-  },
-  "tensor": {
-    "clock_mhz": 1000,
-    "config_hash": "fc48faddabd202d5",
-    "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
-    "dut": "tensor",
-    "result": {
-      "build_time_s": 345,
-      "cells": 859207,
-      "endpoints": 92347,
-      "env": {
-        "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
-        "pdk": "asap7",
-        "xlen": 32
-      },
-      "ff": 177779,
-      "fmax_mhz": 977.5,
-      "macros": 34,
-      "max_stages": 33,
-      "overhead_ps": 231,
-      "period_ps": 1023,
-      "stage_ps": 24,
-      "tied_bits": 4,
+      "tied_bits": 12598,
       "tied_ports": [
         {
-          "bits": 1,
-          "port": "g_cores_0.mem_unit.dcr_flush_if_req",
-          "width": 1
+          "bits": 6299,
+          "port": "tcu_shared.exec_if_0_data__nx",
+          "width": 6272
         },
         {
-          "bits": 1,
-          "port": "g_cores_1.mem_unit.dcr_flush_if_req",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_req_valid",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_rsp_ready",
-          "width": 1
+          "bits": 6299,
+          "port": "tcu_unit.exec_if_0_data__nx",
+          "width": 6272
         }
       ]
     }

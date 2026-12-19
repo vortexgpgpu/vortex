@@ -211,8 +211,8 @@ builds:
 # --- vm ----------------------------------------------------------------------
 
 # Standalone MMU network: dTLB + iTLB, pooled L1 TLB MSHR, L2 TLB, PTW walker
-# hierarchy, fed by a shared L2. The memory-translation bellwether; the rest of
-# the extension config comes from hw/syn/xilinx/dut/vm/Makefile.
+# hierarchy, without the caches (the cache build's). The memory-translation
+# bellwether; the rest of its config is the catalog's vm_CFG.
 - id: vm
   group: vm
   dut: vm

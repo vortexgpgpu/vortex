@@ -16,32 +16,31 @@
 // Standalone MMU-network synthesis sandbox.
 //
 // Reproduces one cluster's address-translation subsystem exactly as
-// VX_socket/VX_cluster wire it, with the cores/FPU/graphics removed:
+// VX_socket/VX_cluster wire it, with the cores, caches and graphics removed:
 //
 //   per socket (NUM_SOCKETS, from config):
 //     VX_mmu_snoop  -> vm_active + L1 TLB flush (from the DCR / satp.MODE)
-//     VX_mmu dmmu   : translation lane between the request stream and L1 dcache
-//     VX_mmu immu   : instruction-side translation into L1 icache (INCLUDE_IMMU)
-//     VX_cache_cluster dcache / icache : the real L1 caches the MMU drives
-//     VX_tlb_bus_arb : folds the dTLB/iTLB miss ports into the cluster fabric
+//     VX_mmu dmmu   : translation lanes on the request stream of the L1 dcache
+//     VX_mmu immu   : instruction-side translation for the L1 icache (INCLUDE_IMMU)
+//     VX_mmu ummu   : the socket unit MMU (SOCKET_UNIT_MMU_ENABLE): the tcache,
+//                     rtcache and DXA ports, its misses on the third tlb_bus
+//     VX_tlb_bus_arb : folds the MMUs' miss ports into the cluster fabric
 //   per cluster:
 //     VX_tlb_bus_arb : folds all sockets' miss ports -> the L2 TLB client bus
 //     VX_tlb_l2      : shared L2 TLB
 //   at the device (topologically identical at one cluster):
 //     VX_tlb_bus_arb : folds the clusters' L2-TLB miss buses -> the walker
 //     VX_ptw         : device-level page-table walker (fed satp; PTE reads on
-//                      a dedicated LLC-client port, NOT through the L2)
-//     VX_cache_wrap  : the shared L2, fed by the sockets' L1 mem ports
+//                      a dedicated LLC-client port)
 //
-// Memory hierarchy: the L1 dcaches are clients of the shared L2 (the real
-// L2_NUM_REQS client set, minus graphics), so the L2 input-arb carries
-// realistic timing. The icaches' memory side, the L2's memory side, and the
-// walker's LLC-client port exit to top-level ports.
+// Each MMU's physical side, which enters an L1 in the GPU, and the walker's
+// LLC-client port exit to top-level ports. The caches are the cache and llc
+// builds'.
 //
-// Fidelity: every MMU/PTW timing boundary is present and loaded by its real
-// neighbour (MMU->real L1 cache, PTW->real L2). What is removed (cores/FPU/
-// graphics) never drove an MMU boundary net. All widths follow the production
-// VX_gpu_pkg localparams so structure matches the real RTL.
+// Fidelity: every MMU/PTW timing boundary is present; requests reach each MMU
+// from a registered buffer, as from a core. What is removed (cores, caches,
+// graphics) holds no MMU state. All widths follow the production VX_gpu_pkg
+// localparams so structure matches the real RTL.
 //
 // No component may be optimized out: every DUT input is driven by a top-level
 // port (no constant folding of satp / requests / flush) and every DUT output is
@@ -57,7 +56,19 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter DC_ADDR_W     = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DCACHE_WORD_SIZE),
     parameter IC_ADDR_W     = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_L1_WORD_SIZE),
     parameter IC_MEM_ADDR_W = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_SECTOR_SIZE),
-    parameter L2_MEM_ADDR_W = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(L2_SECTOR_SIZE)
+    parameter L2_MEM_ADDR_W = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(L2_SECTOR_SIZE),
+    // an MMU's physical request and response: its L1's core bus
+    parameter DPHYS_REQ_W   = 1 + DC_ADDR_W + DCACHE_WORD_SIZE * 9 + `UP(MEM_ATTR_WIDTH) + DCACHE_TAG_WIDTH,
+    parameter DPHYS_RSP_W   = DCACHE_WORD_SIZE * 8 + DCACHE_TAG_WIDTH,
+    parameter IPHYS_REQ_W   = 1 + IC_ADDR_W + ICACHE_L1_WORD_SIZE * 9 + `UP(MEM_ATTR_WIDTH) + ICACHE_L1_TAG_WIDTH,
+    parameter IPHYS_RSP_W   = ICACHE_L1_WORD_SIZE * 8 + ICACHE_L1_TAG_WIDTH
+`ifdef SOCKET_UNIT_MMU_ENABLE
+    ,
+    parameter UMMU_REQS     = NUM_SOCKETS * UMMU_NUM_REQS,
+    parameter UMMU_REQ_W    = 1 + (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(`VX_CFG_L2_WORD_SIZE))
+                            + `VX_CFG_L2_WORD_SIZE * 9 + `UP(MEM_ATTR_WIDTH) + SOCKET_MEM_TAG_WIDTH,
+    parameter UMMU_RSP_W    = `VX_CFG_L2_WORD_SIZE * 8 + SOCKET_MEM_TAG_WIDTH
+`endif
 ) (
     input  wire clk,
     input  wire reset,
@@ -108,33 +119,22 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     input  wire [IMMU_REQS-1:0]                          immu_rsp_ready,
 
     // -----------------------------------------------------------------------
-    // L1 icache memory side (master), all sockets flattened
+    // Each MMU's physical side (an L1's core bus in the GPU), all sockets
+    // flattened
     // -----------------------------------------------------------------------
-    output wire [IC_MEM_PORTS-1:0]                       ic_mem_req_valid,
-    output wire [IC_MEM_PORTS-1:0][IC_MEM_ADDR_W-1:0]    ic_mem_req_addr,
-    output wire [IC_MEM_PORTS-1:0][ICACHE_MEM_TAG_WIDTH-1:0] ic_mem_req_tag,
-    input  wire [IC_MEM_PORTS-1:0]                       ic_mem_req_ready,
+    output wire [DMMU_REQS-1:0]                          dmmu_mem_req_valid,
+    output wire [DMMU_REQS-1:0][DPHYS_REQ_W-1:0]         dmmu_mem_req_data,
+    input  wire [DMMU_REQS-1:0]                          dmmu_mem_req_ready,
+    input  wire [DMMU_REQS-1:0]                          dmmu_mem_rsp_valid,
+    input  wire [DMMU_REQS-1:0][DPHYS_RSP_W-1:0]         dmmu_mem_rsp_data,
+    output wire [DMMU_REQS-1:0]                          dmmu_mem_rsp_ready,
 
-    input  wire [IC_MEM_PORTS-1:0]                       ic_mem_rsp_valid,
-    input  wire [IC_MEM_PORTS-1:0][ICACHE_SECTOR_SIZE*8-1:0] ic_mem_rsp_data,
-    input  wire [IC_MEM_PORTS-1:0][ICACHE_MEM_TAG_WIDTH-1:0] ic_mem_rsp_tag,
-    output wire [IC_MEM_PORTS-1:0]                       ic_mem_rsp_ready,
-
-    // -----------------------------------------------------------------------
-    // L2 memory side (master): L1 dcache traffic reaches memory here
-    // -----------------------------------------------------------------------
-    output wire [L2_MEM_PORTS-1:0]                       l2_mem_req_valid,
-    output wire [L2_MEM_PORTS-1:0]                       l2_mem_req_rw,
-    output wire [L2_MEM_PORTS-1:0][L2_SECTOR_SIZE-1:0]   l2_mem_req_byteen,
-    output wire [L2_MEM_PORTS-1:0][L2_MEM_ADDR_W-1:0]    l2_mem_req_addr,
-    output wire [L2_MEM_PORTS-1:0][L2_MEM_TAG_WIDTH-1:0] l2_mem_req_tag,
-    output wire [L2_MEM_PORTS-1:0][L2_SECTOR_SIZE*8-1:0] l2_mem_req_data,
-    input  wire [L2_MEM_PORTS-1:0]                       l2_mem_req_ready,
-
-    input  wire [L2_MEM_PORTS-1:0]                       l2_mem_rsp_valid,
-    input  wire [L2_MEM_PORTS-1:0][L2_SECTOR_SIZE*8-1:0] l2_mem_rsp_data,
-    input  wire [L2_MEM_PORTS-1:0][L2_MEM_TAG_WIDTH-1:0] l2_mem_rsp_tag,
-    output wire [L2_MEM_PORTS-1:0]                       l2_mem_rsp_ready,
+    output wire [IMMU_REQS-1:0]                          immu_mem_req_valid,
+    output wire [IMMU_REQS-1:0][IPHYS_REQ_W-1:0]         immu_mem_req_data,
+    input  wire [IMMU_REQS-1:0]                          immu_mem_req_ready,
+    input  wire [IMMU_REQS-1:0]                          immu_mem_rsp_valid,
+    input  wire [IMMU_REQS-1:0][IPHYS_RSP_W-1:0]         immu_mem_rsp_data,
+    output wire [IMMU_REQS-1:0]                          immu_mem_rsp_ready,
 
     // -----------------------------------------------------------------------
     // Device walker LLC-client port (master): PTE fetches exit here, at the
@@ -156,6 +156,27 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // -----------------------------------------------------------------------
     // Page-fault sideband (from the walker) + drain
     // -----------------------------------------------------------------------
+`ifdef SOCKET_UNIT_MMU_ENABLE
+    // -----------------------------------------------------------------------
+    // Socket unit MMU (tcache/rtcache misses, DXA gmem reads), all sockets
+    // flattened: the units' virtual requests in, physical requests out to
+    // the socket memory arbiter
+    // -----------------------------------------------------------------------
+    input  wire [UMMU_REQS-1:0]                          ummu_req_valid,
+    input  wire [UMMU_REQS-1:0][UMMU_REQ_W-1:0]          ummu_req_data,
+    output wire [UMMU_REQS-1:0]                          ummu_req_ready,
+    output wire [UMMU_REQS-1:0]                          ummu_rsp_valid,
+    output wire [UMMU_REQS-1:0][UMMU_RSP_W-1:0]          ummu_rsp_data,
+    input  wire [UMMU_REQS-1:0]                          ummu_rsp_ready,
+
+    output wire [UMMU_REQS-1:0]                          ummu_mem_req_valid,
+    output wire [UMMU_REQS-1:0][UMMU_REQ_W-1:0]          ummu_mem_req_data,
+    input  wire [UMMU_REQS-1:0]                          ummu_mem_req_ready,
+    input  wire [UMMU_REQS-1:0]                          ummu_mem_rsp_valid,
+    input  wire [UMMU_REQS-1:0][UMMU_RSP_W-1:0]          ummu_mem_rsp_data,
+    output wire [UMMU_REQS-1:0]                          ummu_mem_rsp_ready,
+`endif
+
     output wire                         fault_valid,
     output wire [`VX_CFG_XLEN-1:0]      fault_va,
     output wire [1:0]                   fault_access,
@@ -182,18 +203,13 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     assign mmu_flush_done   = l2_flush_if.done && ptw_flush_if.done;
 
     // ------------------------------------------------------------------------
-    // Per-socket miss ports into the cluster fabric + L1 dcache memory ports
+    // Per-socket miss ports into the cluster fabric
     // ------------------------------------------------------------------------
     VX_tlb_bus_if #(.ID_WIDTH (TLB_SOCKET_ID_WIDTH))
         per_socket_tlb_bus_if [NS] ();
 
-    // Every socket's L1 dcache memory ports, collected for the shared L2.
-    VX_mem_bus_if #(
-        .DATA_SIZE (DCACHE_SECTOR_SIZE),
-        .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH)
-    ) all_dc_mem_if [NS * L1_MEM_PORTS] ();
 
-    wire [NS-1:0] dmmu_empty, immu_empty;
+    wire [NS-1:0] dmmu_empty, immu_empty, ummu_empty;
 
     // ========================================================================
     // Per-socket MMU + L1 caches
@@ -244,6 +260,13 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         VX_dcr_bus_if   socket_dcr_out_if ();
         VX_tlb_flush_if dmmu_flush_if ();
         VX_tlb_flush_if immu_flush_if ();
+    `ifdef SOCKET_UNIT_MMU_ENABLE
+        VX_tlb_flush_if ummu_flush_if ();
+        VX_dcr_flush_if ucache_flush_if ();
+        // no unit cache here to invalidate
+        assign ucache_flush_if.done = 1'b1;
+        `UNUSED_VAR (ucache_flush_if.req)
+    `endif
         VX_mmu_fault_if dmmu_fault_if ();
 
         assign dcr_in_if[s].req_valid = dcr_req_valid;
@@ -258,6 +281,10 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             .dcr_bus_out_if (socket_dcr_out_if),
             .vm_active      (vm_active),
             .dmmu_flush_if  (dmmu_flush_if),
+        `ifdef SOCKET_UNIT_MMU_ENABLE
+            .ummu_flush_if  (ummu_flush_if),
+            .ucache_flush_if (ucache_flush_if),
+        `endif
             .immu_flush_if  (immu_flush_if)
         );
         assign dcr_out_valid[s] = socket_dcr_out_if.req_valid;
@@ -296,42 +323,15 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         `UNUSED_VAR (dmmu_fault_if.access)
         `UNUSED_VAR (dmmu_fault_if.amo)
 
-        VX_cache_cluster #(
-            .INSTANCE_ID    (`SFORMATF(("%s-dcache%0d", INSTANCE_ID, s))),
-            .NUM_UNITS      (`VX_CFG_NUM_DCACHES),
-            .NUM_INPUTS     (SS),
-            .TAG_SEL_IDX    (0),
-            .CACHE_SIZE     (`VX_CFG_DCACHE_SIZE),
-            .LINE_SIZE      (DCACHE_LINE_SIZE),
-            .SECTOR_SIZE    (DCACHE_SECTOR_SIZE),
-            .NUM_BANKS      (DCACHE_NUM_BANKS),
-            .NUM_WAYS       (`VX_CFG_DCACHE_NUM_WAYS),
-            .WORD_SIZE      (DCACHE_WORD_SIZE),
-            .NUM_REQS       (DCACHE_NUM_REQS),
-            .MEM_PORTS      (L1_MEM_PORTS),
-            .CRSQ_SIZE      (`VX_CFG_DCACHE_CRSQ_SIZE),
-            .MSHR_SIZE      (`VX_CFG_DCACHE_MSHR_SIZE),
-            .MRSQ_SIZE      (`VX_CFG_DCACHE_MRSQ_SIZE),
-            .MREQ_SIZE      (`VX_CFG_DCACHE_MREQ_SIZE),
-            .LATENCY        (`VX_CFG_DCACHE_LATENCY),
-            .TAG_WIDTH      (DCACHE_TAG_WIDTH),
-            .WRITE_ENABLE   (1),
-            .WRITEBACK      (`VX_CFG_DCACHE_WRITEBACK),
-            .DIRTY_BYTES    (`VX_CFG_DCACHE_DIRTYBYTES),
-            .LAZY_FETCH     (`VX_CFG_DCACHE_LAZY_FETCH),
-            .REPL_POLICY    (`VX_CFG_DCACHE_REPL_POLICY),
-            .NC_ENABLE      (1),
-            .CORE_OUT_BUF   (3),
-            .MEM_OUT_BUF    (3),
-            .IS_LLC         (DCACHE_IS_LLC),
-            .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED)
-        ) dcache (
-            .clk            (clk),
-            .reset          (reset),
-            .core_bus_if    (dmmu_phys_if),
-            .mem_bus_if     (all_dc_mem_if[s * L1_MEM_PORTS +: L1_MEM_PORTS]),
-            `UNUSED_PIN (req_empty)
-        );
+        for (genvar i = 0; i < D_LANES; ++i) begin : g_dmmu_mem
+            localparam g = s * D_LANES + i;
+            assign dmmu_mem_req_valid[g]      = dmmu_phys_if[i].req_valid;
+            assign dmmu_mem_req_data[g]       = dmmu_phys_if[i].req_data;
+            assign dmmu_phys_if[i].req_ready  = dmmu_mem_req_ready[g];
+            assign dmmu_phys_if[i].rsp_valid  = dmmu_mem_rsp_valid[g];
+            assign dmmu_phys_if[i].rsp_data   = dmmu_mem_rsp_data[g];
+            assign dmmu_mem_rsp_ready[g]      = dmmu_phys_if[i].rsp_ready;
+        end
 
         if (INCLUDE_IMMU != 0) begin : g_immu
             VX_mem_bus_if #(
@@ -396,23 +396,6 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
 
             VX_mmu_fault_if immu_fault_if ();
 
-            VX_mem_bus_if #(
-                .DATA_SIZE (ICACHE_SECTOR_SIZE),
-                .TAG_WIDTH (ICACHE_MEM_TAG_WIDTH)
-            ) ic_mem_if [1] ();
-
-            assign ic_mem_req_valid[s]        = ic_mem_if[0].req_valid;
-            assign ic_mem_req_addr[s]         = ic_mem_if[0].req_data.addr;
-            assign ic_mem_req_tag[s]          = ic_mem_if[0].req_data.tag;
-            assign ic_mem_if[0].req_ready     = ic_mem_req_ready[s];
-            assign ic_mem_if[0].rsp_valid     = ic_mem_rsp_valid[s];
-            assign ic_mem_if[0].rsp_data.data = ic_mem_rsp_data[s];
-            assign ic_mem_if[0].rsp_data.tag  = ic_mem_rsp_tag[s];
-            assign ic_mem_rsp_ready[s]        = ic_mem_if[0].rsp_ready;
-            `UNUSED_VAR (ic_mem_if[0].req_data.rw)
-            `UNUSED_VAR (ic_mem_if[0].req_data.byteen)
-            `UNUSED_VAR (ic_mem_if[0].req_data.data)
-            `UNUSED_VAR (ic_mem_if[0].req_data.attr)
 
             VX_mmu #(
                 .INSTANCE_ID ("immu"),
@@ -439,38 +422,15 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             `UNUSED_VAR (immu_fault_if.access)
             `UNUSED_VAR (immu_fault_if.amo)
 
-            VX_cache_cluster #(
-                .INSTANCE_ID    (`SFORMATF(("%s-icache%0d", INSTANCE_ID, s))),
-                .NUM_UNITS      (`VX_CFG_NUM_ICACHES),
-                .NUM_INPUTS     (SS),
-                .TAG_SEL_IDX    (0),
-                .CACHE_SIZE     (`VX_CFG_ICACHE_SIZE),
-                .LINE_SIZE      (ICACHE_LINE_SIZE),
-                .SECTOR_SIZE    (ICACHE_SECTOR_SIZE),
-                .NUM_BANKS      (1),
-                .NUM_WAYS       (`VX_CFG_ICACHE_NUM_WAYS),
-                .WORD_SIZE      (ICACHE_L1_WORD_SIZE),
-                .NUM_REQS       (1),
-                .MEM_PORTS      (1),
-                .CRSQ_SIZE      (`VX_CFG_ICACHE_CRSQ_SIZE),
-                .MSHR_SIZE      (`VX_CFG_ICACHE_MSHR_SIZE),
-                .MRSQ_SIZE      (`VX_CFG_ICACHE_MRSQ_SIZE),
-                .MREQ_SIZE      (`VX_CFG_ICACHE_MREQ_SIZE),
-                .LATENCY        (`VX_CFG_ICACHE_LATENCY),
-                .TAG_WIDTH      (ICACHE_L1_TAG_WIDTH),
-                .WRITE_ENABLE   (0),
-                .REPL_POLICY    (`VX_CFG_ICACHE_REPL_POLICY),
-                .NC_ENABLE      (0),
-                .FLUSH_FORWARD  (0),
-                .CORE_OUT_BUF   (3),
-                .MEM_OUT_BUF    (3)
-            ) icache (
-                .clk            (clk),
-                .reset          (reset),
-                .core_bus_if    (immu_phys_if),
-                .mem_bus_if     (ic_mem_if),
-                `UNUSED_PIN (req_empty)
-            );
+            for (genvar i = 0; i < I_LANES; ++i) begin : g_immu_mem
+                localparam g = s * I_LANES + i;
+                assign immu_mem_req_valid[g]     = immu_phys_if[i].req_valid;
+                assign immu_mem_req_data[g]      = immu_phys_if[i].req_data;
+                assign immu_phys_if[i].req_ready = immu_mem_req_ready[g];
+                assign immu_phys_if[i].rsp_valid = immu_mem_rsp_valid[g];
+                assign immu_phys_if[i].rsp_data  = immu_mem_rsp_data[g];
+                assign immu_mem_rsp_ready[g]     = immu_phys_if[i].rsp_ready;
+            end
         end else begin : g_no_immu
             // Keep the socket arbiter at the package's width (so
             // TLB_SOCKET_ID_WIDTH matches) with the iTLB port idle.
@@ -492,26 +452,79 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                 `UNUSED_VAR (immu_req_tag[g])
                 `UNUSED_VAR (immu_rsp_ready[g])
             end
-            assign ic_mem_req_valid[s] = 1'b0;
-            assign ic_mem_req_addr[s]  = '0;
-            assign ic_mem_req_tag[s]   = '0;
-            assign ic_mem_rsp_ready[s] = 1'b0;
-            `UNUSED_VAR (ic_mem_req_ready[s])
-            `UNUSED_VAR (ic_mem_rsp_valid[s])
-            `UNUSED_VAR (ic_mem_rsp_data[s])
-            `UNUSED_VAR (ic_mem_rsp_tag[s])
+            for (genvar i = 0; i < I_LANES; ++i) begin : g_immu_mem_tie
+                localparam g = s * I_LANES + i;
+                assign immu_mem_req_valid[g] = 1'b0;
+                assign immu_mem_req_data[g]  = '0;
+                assign immu_mem_rsp_ready[g] = 1'b0;
+                `UNUSED_VAR (immu_mem_req_ready[g])
+                `UNUSED_VAR (immu_mem_rsp_valid[g])
+                `UNUSED_VAR (immu_mem_rsp_data[g])
+            end
         end
 
-        // A build with socket units adds the unit MMU's port (SOCKET_NUM_MMUS);
-        // this sandbox has no units, so that port idles.
-        for (genvar t = 2; t < SOCKET_NUM_MMUS; ++t) begin : g_unit_tlb_idle
-            assign socket_tlb_bus_if[t].req_valid = 1'b0;
-            assign socket_tlb_bus_if[t].req_data  = '0;
-            assign socket_tlb_bus_if[t].rsp_ready = 1'b0;
-            `UNUSED_VAR (socket_tlb_bus_if[t].req_ready)
-            `UNUSED_VAR (socket_tlb_bus_if[t].rsp_valid)
-            `UNUSED_VAR (socket_tlb_bus_if[t].rsp_data)
+    `ifdef SOCKET_UNIT_MMU_ENABLE
+        // --- the socket unit MMU, as VX_socket builds it: the third tlb_bus ---
+        VX_mem_bus_if #(
+            .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+            .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
+        ) unit_mem_bus_if [UMMU_NUM_REQS] ();
+
+        VX_mem_bus_if #(
+            .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+            .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
+        ) unit_phys_bus_if [UMMU_NUM_REQS] ();
+
+        for (genvar i = 0; i < UMMU_NUM_REQS; ++i) begin : g_ummu_bind
+            localparam g = s * UMMU_NUM_REQS + i;
+            assign unit_mem_bus_if[i].req_valid  = ummu_req_valid[g];
+            assign unit_mem_bus_if[i].req_data   = ummu_req_data[g];
+            assign ummu_req_ready[g]             = unit_mem_bus_if[i].req_ready;
+            assign ummu_rsp_valid[g]             = unit_mem_bus_if[i].rsp_valid;
+            assign ummu_rsp_data[g]              = unit_mem_bus_if[i].rsp_data;
+            assign unit_mem_bus_if[i].rsp_ready  = ummu_rsp_ready[g];
+
+            assign ummu_mem_req_valid[g]         = unit_phys_bus_if[i].req_valid;
+            assign ummu_mem_req_data[g]          = unit_phys_bus_if[i].req_data;
+            assign unit_phys_bus_if[i].req_ready = ummu_mem_req_ready[g];
+            assign unit_phys_bus_if[i].rsp_valid = ummu_mem_rsp_valid[g];
+            assign unit_phys_bus_if[i].rsp_data  = ummu_mem_rsp_data[g];
+            assign ummu_mem_rsp_ready[g]         = unit_phys_bus_if[i].rsp_ready;
         end
+
+        VX_mmu_fault_if ummu_fault_if ();
+
+        VX_mmu #(
+            .INSTANCE_ID  ("ummu"),
+            .NUM_REQS     (UMMU_NUM_REQS),
+            .TLB_SIZE     (`VX_CFG_UTLB_SIZE),
+            .EXEC_SIDE    (0),
+            .WRITE_ENABLE (`VX_CFG_EXT_RTU_ENABLED),
+            .FLUSH_ORDER  (0),
+            .RSP_OUT_BUF  (2),
+            .ALWAYS_JOIN  (1),
+            .DATA_SIZE    (`VX_CFG_L2_WORD_SIZE),
+            .TAG_WIDTH    (SOCKET_MEM_TAG_WIDTH)
+        ) ummu (
+            .clk         (clk),
+            .reset       (reset),
+            .vm_active   (vm_active),
+            .core_bus_if (unit_mem_bus_if),
+            .mem_bus_if  (unit_phys_bus_if),
+            .tlb_bus_if  (socket_tlb_bus_if[2]),
+            .flush_if    (ummu_flush_if),
+            .fault_if    (ummu_fault_if),
+            `UNUSED_PIN (lane_idle),
+            .empty       (ummu_empty[s])
+        );
+
+        `UNUSED_VAR (ummu_fault_if.valid)
+        `UNUSED_VAR (ummu_fault_if.va)
+        `UNUSED_VAR (ummu_fault_if.access)
+        `UNUSED_VAR (ummu_fault_if.amo)
+    `else
+        assign ummu_empty[s] = 1'b1;
+    `endif
 
         // --- socket TLB arbiter: {dTLB, iTLB[, unit]} -> cluster fabric ---
         VX_tlb_bus_arb #(
@@ -614,97 +627,7 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     assign fault_access = ptw_fault_if.access;
     assign fault_amo    = ptw_fault_if.amo;
 
-    // ========================================================================
-    // Shared L2: sockets' L1 dcache mem ports (the real client set, minus
-    // graphics; the walker is an LLC client, not an L2 client) -> memory ports
-    // ========================================================================
-    VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
-        .TAG_WIDTH (L2_TAG_WIDTH)
-    ) l2_core_if [L2_NUM_REQS] ();
 
-    for (genvar i = 0; i < L2_NUM_REQS; ++i) begin : g_l2_clients
-        if (i < L2_SOCKET_REQS) begin : g_socket
-            // socket L1 mem port (dcache) on the L2 word, widened to the L2 client tag width
-            VX_mem_bus_if #(
-                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
-                .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
-            ) dc_l2_if ();
-            VX_mem_bus_widen dc_widen (
-                .bus_in_if  (all_dc_mem_if[i]),
-                .bus_out_if (dc_l2_if)
-            );
-            VX_mem_bus_connect l2_core_connect (
-                .bus_in_if  (dc_l2_if),
-                .bus_out_if (l2_core_if[i])
-            );
-        end else begin : g_tie
-            // graphics client slots (unused in this DUT)
-            assign l2_core_if[i].req_valid = 1'b0;
-            assign l2_core_if[i].req_data  = '0;
-            assign l2_core_if[i].rsp_ready = 1'b0;
-            `UNUSED_VAR (l2_core_if[i].req_ready)
-            `UNUSED_VAR (l2_core_if[i].rsp_valid)
-            `UNUSED_VAR (l2_core_if[i].rsp_data)
-        end
-    end
-
-    VX_mem_bus_if #(
-        .DATA_SIZE (L2_SECTOR_SIZE),
-        .TAG_WIDTH (L2_MEM_TAG_WIDTH)
-    ) l2_mem_if [L2_MEM_PORTS] ();
-
-    for (genvar i = 0; i < L2_MEM_PORTS; ++i) begin : g_l2_mem_bind
-        assign l2_mem_req_valid[i]     = l2_mem_if[i].req_valid;
-        assign l2_mem_req_rw[i]        = l2_mem_if[i].req_data.rw;
-        assign l2_mem_req_byteen[i]    = l2_mem_if[i].req_data.byteen;
-        assign l2_mem_req_addr[i]      = l2_mem_if[i].req_data.addr;
-        assign l2_mem_req_tag[i]       = l2_mem_if[i].req_data.tag;
-        assign l2_mem_req_data[i]      = l2_mem_if[i].req_data.data;
-        assign l2_mem_if[i].req_ready  = l2_mem_req_ready[i];
-        assign l2_mem_if[i].rsp_valid  = l2_mem_rsp_valid[i];
-        assign l2_mem_if[i].rsp_data.data = l2_mem_rsp_data[i];
-        assign l2_mem_if[i].rsp_data.tag  = l2_mem_rsp_tag[i];
-        assign l2_mem_rsp_ready[i]     = l2_mem_if[i].rsp_ready;
-        `UNUSED_VAR (l2_mem_if[i].req_data.attr)
-    end
-
-    VX_cache_wrap #(
-        .INSTANCE_ID    (`SFORMATF(("%s-l2cache", INSTANCE_ID))),
-        .CACHE_SIZE     (`VX_CFG_L2_SIZE),
-        .LINE_SIZE      (`VX_CFG_L2_LINE_SIZE),
-        .SECTOR_SIZE    (L2_SECTOR_SIZE),
-        .NUM_BANKS      (L2_NUM_BANKS),
-        .NUM_WAYS       (`VX_CFG_L2_NUM_WAYS),
-        .WORD_SIZE      (L2_WORD_SIZE),
-        .NUM_REQS       (L2_NUM_REQS),
-        .MEM_PORTS      (L2_MEM_PORTS),
-        .CRSQ_SIZE      (`VX_CFG_L2_CRSQ_SIZE),
-        .MSHR_SIZE      (`VX_CFG_L2_MSHR_SIZE),
-        .MRSQ_SIZE      (`VX_CFG_L2_MRSQ_SIZE),
-        .MREQ_SIZE      (`VX_CFG_L2_MREQ_SIZE),
-        .LATENCY        (`VX_CFG_L2_LATENCY),
-        .TAG_WIDTH      (L2_TAG_WIDTH),
-        .WRITE_ENABLE   (1),
-        .WRITEBACK      (`VX_CFG_L2_WRITEBACK),
-        .DIRTY_BYTES    (`VX_CFG_L2_DIRTYBYTES),
-        .LAZY_FETCH     (`VX_CFG_L2_LAZY_FETCH),
-        .REPL_POLICY    (`VX_CFG_L2_REPL_POLICY),
-        .CORE_OUT_BUF   (3),
-        .MEM_OUT_BUF    (3),
-        .CORE_REQ_SKID  (1),
-        .NC_ENABLE      (1),
-        .PASSTHRU       (!`VX_CFG_L2_ENABLED),
-        .IS_LLC         (L2_IS_LLC),
-        .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED)
-    ) l2cache (
-        .clk            (clk),
-        .reset          (reset),
-        .core_bus_if    (l2_core_if),
-        .mem_bus_if     (l2_mem_if),
-        `UNUSED_PIN (req_empty)
-    );
-
-    assign empty = (& dmmu_empty) && (& immu_empty) && l2tlb_empty && ptw_empty;
+    assign empty = (& dmmu_empty) && (& immu_empty) && (& ummu_empty) && l2tlb_empty && ptw_empty;
 
 endmodule

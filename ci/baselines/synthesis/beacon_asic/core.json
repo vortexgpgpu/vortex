@@ -1,25 +1,26 @@
 {
   "cache": {
     "clock_mhz": 1000,
-    "config_hash": "39467677b4b4e463",
-    "configs": "",
+    "config_hash": "bf9b6ad167de7444",
+    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "cache",
+    "profile": "fullgpu64",
     "result": {
-      "build_time_s": 35,
-      "cells": 291550,
-      "endpoints": 33525,
+      "build_time_s": 85,
+      "cells": 482460,
+      "endpoints": 57988,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
-        "xlen": 32
+        "xlen": 64
       },
-      "ff": 94230,
-      "fmax_mhz": 1564.9,
-      "macros": 36,
-      "max_stages": 17,
+      "ff": 127946,
+      "fmax_mhz": 1455.6,
+      "macros": 20,
+      "max_stages": 19,
       "overhead_ps": 231,
-      "period_ps": 639,
+      "period_ps": 687,
       "stage_ps": 24,
       "tied_bits": 0,
       "tied_ports": []
@@ -27,146 +28,192 @@
   },
   "core": {
     "clock_mhz": 1000,
-    "config_hash": "ae430c28ee1db6b3",
-    "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
+    "config_hash": "1884e3bf387a2e4e",
+    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "core",
+    "profile": "fullgpu64",
     "result": {
-      "build_time_s": 80,
-      "cells": 754310,
-      "endpoints": 69175,
+      "build_time_s": 655,
+      "cells": 144769847,
+      "endpoints": 3576621,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
-        "xlen": 32
+        "xlen": 64
       },
-      "ff": 102309,
-      "fmax_mhz": 1078.7,
-      "macros": 14,
-      "max_stages": 29,
+      "ff": 5755613,
+      "fmax_mhz": 698.8,
+      "macros": 177,
+      "max_stages": 50,
       "overhead_ps": 231,
-      "period_ps": 927,
+      "period_ps": 1431,
       "stage_ps": 24,
-      "tied_bits": 2,
+      "tied_bits": 16,
       "tied_ports": [
         {
-          "bits": 1,
+          "bits": 6,
           "port": "core.core_id",
+          "width": 6
+        },
+        {
+          "bits": 1,
+          "port": "core.cluster_flush_if_done",
           "width": 1
         },
         {
           "bits": 1,
           "port": "core.dcache_path_drained",
           "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.dxa_lmem_bus_if_req_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.dxa_lmem_bus_if_rsp_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.dxa_req_bus_if_req_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.rtu_bus_if_arm_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.rtu_bus_if_req_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.rtu_bus_if_win_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.tex_bus_if_req_ready",
+          "width": 1
         }
       ]
+    }
+  },
+  "fpu": {
+    "clock_mhz": 1000,
+    "config_hash": "5a4c22c0dcebfcdd",
+    "configs": "-DVX_CFG_FPU_TYPE_STD -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "dut": "fpu_unit",
+    "profile": "fullgpu64",
+    "result": {
+      "build_time_s": 320,
+      "cells": 28880358,
+      "endpoints": 1541076,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 90c5fd313",
+        "pdk": "asap7",
+        "xlen": 64
+      },
+      "ff": 1650516,
+      "fmax_mhz": 913.2,
+      "macros": 0,
+      "max_stages": 36,
+      "overhead_ps": 231,
+      "period_ps": 1095,
+      "stage_ps": 24,
+      "tied_bits": 0,
+      "tied_ports": []
+    }
+  },
+  "kmu": {
+    "clock_mhz": 1000,
+    "config_hash": "a1bc1561c78823b2",
+    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "dut": "kmu",
+    "profile": "fullgpu64",
+    "result": {
+      "build_time_s": 25,
+      "cells": 9065,
+      "endpoints": 1318,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 90c5fd313",
+        "pdk": "asap7",
+        "xlen": 64
+      },
+      "ff": 858,
+      "fmax_mhz": 1360.5,
+      "macros": 0,
+      "max_stages": 21,
+      "overhead_ps": 231,
+      "period_ps": 735,
+      "stage_ps": 24,
+      "tied_bits": 0,
+      "tied_ports": []
+    }
+  },
+  "llc": {
+    "clock_mhz": 1000,
+    "config_hash": "e5c308bd4d12153e",
+    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "dut": "llc",
+    "profile": "fullgpu64",
+    "result": {
+      "build_time_s": 1110,
+      "cells": 33458269,
+      "endpoints": 1786133,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 90c5fd313",
+        "pdk": "asap7",
+        "xlen": 64
+      },
+      "ff": 2568672,
+      "fmax_mhz": 977.5,
+      "macros": 96,
+      "max_stages": 33,
+      "overhead_ps": 231,
+      "period_ps": 1023,
+      "stage_ps": 24,
+      "tied_bits": 0,
+      "tied_ports": []
     }
   },
   "lmem": {
     "clock_mhz": 1000,
-    "config_hash": "b6eeea1e09997929",
-    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE",
+    "config_hash": "b0a3beb0a0219b58",
+    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "lmem",
+    "profile": "fullgpu64",
     "result": {
-      "build_time_s": 15,
-      "cells": 95478,
-      "endpoints": 14438,
+      "build_time_s": 90,
+      "cells": 446102,
+      "endpoints": 73704,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
-        "xlen": 32
+        "xlen": 64
       },
-      "ff": 17283,
-      "fmax_mhz": 1841.6,
+      "ff": 84320,
+      "fmax_mhz": 1508.3,
       "macros": 16,
-      "max_stages": 13,
+      "max_stages": 18,
       "overhead_ps": 231,
-      "period_ps": 543,
+      "period_ps": 663,
       "stage_ps": 24,
-      "tied_bits": 17,
+      "tied_bits": 92,
       "tied_ports": [
         {
-          "bits": 17,
+          "bits": 92,
           "port": "dma_rd_buf.data_in",
-          "width": 31
-        }
-      ]
-    }
-  },
-  "top": {
-    "clock_mhz": 1000,
-    "config_hash": "4bfc51dbcbe7e66a",
-    "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
-    "dut": "top",
-    "result": {
-      "build_time_s": 165,
-      "cells": 1364402,
-      "endpoints": 179731,
-      "env": {
-        "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
-        "pdk": "asap7",
-        "xlen": 32
-      },
-      "ff": 257028,
-      "fmax_mhz": 777.0,
-      "macros": 74,
-      "max_stages": 44,
-      "overhead_ps": 231,
-      "period_ps": 1287,
-      "stage_ps": 24,
-      "tied_bits": 630,
-      "tied_ports": [
-        {
-          "bits": 512,
-          "port": "g_multi_port.vortex.cp_mem_req_data",
-          "width": 512
-        },
-        {
-          "bits": 64,
-          "port": "g_multi_port.vortex.cp_mem_req_byteen",
-          "width": 64
-        },
-        {
-          "bits": 26,
-          "port": "g_multi_port.vortex.cp_mem_req_addr",
-          "width": 26
-        },
-        {
-          "bits": 12,
-          "port": "cp_core.dbg_host_r_counts",
-          "width": 32
-        },
-        {
-          "bits": 9,
-          "port": "g_multi_port.vortex.cp_mem_req_tag",
-          "width": 9
-        },
-        {
-          "bits": 2,
-          "port": "cp_core.dbg_host_w_counts",
-          "width": 32
-        },
-        {
-          "bits": 1,
-          "port": "cp_core.gpu_if_dcr_req_ready",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "g_multi_port.vortex.cp_mem_req_noalloc",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "g_multi_port.vortex.cp_mem_req_rw",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "g_multi_port.vortex.cp_mem_req_valid",
-          "width": 1
+          "width": 108
         }
       ]
     }

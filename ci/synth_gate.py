@@ -13,10 +13,15 @@ what does it call its numbers" is shared:
   --tool=xilinx       Vivado synthesis + place-and-route   -> ci/fpga_gate.py
   --tool=yosys        Yosys + OpenSTA on an ASIC PDK       -> ci/asic_gate.py
   --tool=beacon       logic levels per RTL unit, no synthesis -> ci/logic_gate.py
-  --tool=beacon_asic  Beacon's cell stages on asic_gate's builds (ASAP7)
+  --tool=beacon_asic  Beacon's cell stages on ASAP7       -> ci/logic_gate.py
 
   Spec      : ci/testcases/<gate>.yaml                  (what to build)
   Baselines : ci/baselines/synthesis/<tool>/<group>.json (last accepted metrics)
+
+The two Beacon tools measure one spec, logic_gate.yaml, on its two platforms
+(fpga, asic): its `platforms:` manifest holds each platform's flow, device or
+library, clock, gated metrics, thresholds and baseline directory, and each
+build lists the platforms it runs on.
   Metrics   : <build>/synth_summary.csv (beacon_summary.csv for Beacon),
               written by the flow itself
 
@@ -98,8 +103,18 @@ class Tool:
 
     name = ""          # --tool value, and ci/baselines/synthesis/<name>/
     gate = ""          # ci/testcases/<gate>.yaml, and the build-dir/prefix/stamp name
-    spec = ""          # another gate's ci/testcases/<spec>.yaml, if not the gate's own
+    spec = ""          # the ci/testcases/<spec>.yaml it reads, if not <gate>.yaml
     flow = ""          # DUT entry point, relative to a configured build tree
+    # The spec's `platforms:` entry this tool measures. A platform tool takes
+    # its flow, clock, gating and baseline directory from that entry
+    # (configure()) and runs the builds that list the platform.
+    platform = ""
+    baselines = ""     # baseline directory relative to the source root, if not
+                       # ci/baselines/synthesis/<name>
+    clock_mhz = 0      # a platform's clock, for builds that set none
+    # Whether the build's `interfaces` are an input of this tool's measurement,
+    # and so of config_hash.
+    reads_interfaces = True
 
     metrics = ()       # recorded, in report order; build_time_s is bookkeeping
     gated = ()         # asserted by default (--gate overrides)
@@ -143,6 +158,15 @@ class Tool:
     elab_fail = ""
     elab_label = "elaboration"
     error_re = re.compile(r"^ERROR:")
+
+    def configure(self, platform):
+        """Take the platform's attributes (validated by load_platforms())."""
+        self.flow = platform["flow"]
+        self.clock_mhz = platform["clock_mhz"]
+        self.gated = tuple(platform["gated"])
+        self.tolerance = float(platform["tolerance"])
+        self.metric_tolerance = {k: float(v) for k, v in platform["thresholds"].items()}
+        self.baselines = platform["baselines"]
 
     def check_env(self):
         """Fail fast if the tool is not on this machine."""
@@ -598,32 +622,34 @@ class Beacon(Tool):
     seconds per DUT, so it can run on every change where the Fmax gate runs
     nightly.
 
-    Depth is deterministic -- the same RTL and tools give the same levels -- so
-    the gate has no tolerance: a unit that gets deeper fails, by name, until it
-    is fixed or re-recorded per X-EV-1. Area is as deterministic, but a feature
-    adds some by design, so a resource of the design fails past its baseline
-    by more than fpga_gate's LUT tolerance (metric_tolerance), and a memory
-    that moves between distributed and block RAM shows as both columns
-    moving. What it gates is depth and cells, not Fmax or placement: Beacon
-    does not see wires (docs/designs/continuous_integration.md 3.5).
+    Depth is deterministic -- the same RTL and tools give the same levels --
+    so a unit that gets deeper fails, by name, until it is fixed or
+    re-recorded per X-EV-1. Area is as deterministic, but a feature adds some
+    by design, so a resource of the design fails past its baseline by more
+    than its platform threshold, and a memory that moves between distributed
+    and block RAM shows as both columns moving. What it gates is depth and
+    cells, not Fmax or placement: Beacon does not see wires
+    (docs/designs/continuous_integration.md 3.5).
+
+    The part, the depth thresholds, the gated metrics and their thresholds
+    are the logic_gate.yaml `fpga` platform's.
     """
 
     name = "beacon"
     gate = "logic_gate"
-    flow = "hw/syn/xilinx/dut"
+    platform = "fpga"
 
     area_metrics = ("lut", "ff", "lutram", "bram", "uram", "dsp")
     metrics = ("max_levels", "deep_endpoints", "watch_endpoints",
                "endpoints") + area_metrics + ("pred_fmax_mhz", "risk_endpoints",
                                               "build_time_s")
-    gated = ("max_levels",) + area_metrics
     integral = ("max_levels", "deep_endpoints", "watch_endpoints",
                 "endpoints", "lut", "ff", "lutram", "uram", "dsp",
                 "risk_endpoints", "build_time_s")
     key_metric = "max_levels"
     summary = "beacon_summary.csv"
-    tolerance = 0.0
-    metric_tolerance = dict.fromkeys(area_metrics, 0.05)
+    part = ""
+    watch_levels = fix_levels = 0
     columns = (("max_lv", "max_levels", "%d", 7),
                ("deep", "deep_endpoints", "%d", 9),
                ("watch", "watch_endpoints", "%d", 9),
@@ -635,13 +661,16 @@ class Beacon(Tool):
                ("risk", "risk_endpoints", "%d", 6),
                ("tied", "tied_bits", "%d", 6))
 
-    # Elaboration and mapping of the widest DUTs; the level count itself is
-    # seconds.
-    weights = {"top": 600, "vortex": 600, "gfx": 600, "core": 300,
-               "tensor": 300, "tcu": 300}
+    # Elaboration and mapping of the widest DUTs at fullgpu64 (seconds
+    # measured at four make jobs); the level count itself is seconds.
+    weights = {"top": 600, "llc": 1140, "core": 740, "raster": 430, "geom": 420,
+               "fpu_unit": 370, "rtu": 320, "tfu": 280, "tcu": 260, "vm": 360,
+               "tex": 150}
     fallback_weight = 120
-    # Measured peaks: together they exceed a 16 GB hosted runner.
-    mem_gb = {"gfx": 9.5, "gfxvm": 10.0}
+    # Measured peaks plus ~10 %. llc is over the budget of a 16 GB hosted runner
+    # (85 %), so it runs alone; the rest pair under it.
+    mem_gb = {"llc": 14.5, "core": 6.0, "rtu": 3.5, "tfu": 3.5, "tcu": 3.5,
+              "raster": 3.0, "geom": 3.0, "fpu_unit": 2.7, "vm": 4.2}
     job_label = "make"
 
     # The netlist exists once `beacon run` starts mapping it; a typo in a
@@ -666,13 +695,19 @@ class Beacon(Tool):
     CALIBRATIONS = {"xcu55c": "u55c.json"}
     RISK_ROWS = 40
 
+    def configure(self, platform):
+        Tool.configure(self, platform)
+        self.part = platform["part"]
+        self.watch_levels = int(platform["depth"]["watch"])
+        self.fix_levels = int(platform["depth"]["fix"])
+
     def env(self, args):
         return {"circt": tool_version("circt-verilog", "--version",
                                       package="circt", line_prefix="CIRCT"),
                 "beacon": tool_version("beacon-opt", "--version",
                                        package="beacon",
                                        line_prefix="beacon"),
-                "device": os.environ.get("DEVICE", "xcu55c-fsvh2892-2L-e"),
+                "device": self.part,
                 "xlen": args.xlen}
 
     def hash_key(self, env):
@@ -702,8 +737,12 @@ class Beacon(Tool):
         shutil.copy2(os.path.join(dut_root, "build.mk"),
                      os.path.join(work, "Makefile"))
         return ["make", "-C", work, "beacon"], dict(
-            DUT=build["dut"], CONFIGS=build["configs"],
+            DUT=build["dut"], CONFIGS=build["configs"], DEVICE=self.part,
+            BEACON_PATH_LEVELS=str(self.watch_levels),
             BEACON_INTERFACES=build.get("interfaces", ""))
+
+    def diff_levels(self, build, metrics):
+        return self.watch_levels, self.fix_levels
 
     def extras(self, work):
         try:
@@ -711,6 +750,14 @@ class Beacon(Tool):
                 doc = json.load(fh)
         except (OSError, ValueError):
             return {}
+        # Beacon's summary sets the depths it counts at; they must be the
+        # platform's, or every deep/watch count means something else.
+        counted = (doc.get("watch_levels"), doc.get("fix_levels"))
+        if counted != (self.watch_levels, self.fix_levels):
+            raise BuildError("Beacon's summary counts at watch %s / fix %s levels, "
+                             "the fpga platform declares %d / %d "
+                             "(ci/testcases/logic_gate.yaml)"
+                             % (counted + (self.watch_levels, self.fix_levels)))
         out = {"units": doc.get("units", {}),
                "interfaces": doc.get("interfaces", {}),
                "deepest_paths": doc.get("deepest_paths", []),
@@ -726,9 +773,8 @@ class Beacon(Tool):
         miss what wires decide (a wide enable driven across instances); the
         calibration reads width, fan-out and span as well, and ranks a design's
         registers far better than levels do. Advisory: its Fmax is not gated."""
-        device = os.environ.get("DEVICE", "xcu55c-fsvh2892-2L-e")
         cal = next((f for d, f in self.CALIBRATIONS.items()
-                    if device.startswith(d)), None)
+                    if self.part.startswith(d)), None)
         run = os.path.join(work, "beacon")
         if cal is None or not os.path.isdir(run):
             return {}
@@ -831,8 +877,8 @@ class Beacon(Tool):
 
 class BeaconAsic(Tool):
     """Beacon on the ASIC flow (hw/syn/yosys/dut, target `beacon`,
-    target=$(PDK)): asic_gate's builds, DUT for DUT and config for config, in
-    minutes instead of hours.
+    target=$(PDK)): the logic_gate.yaml builds that list the `asic` platform,
+    in minutes where synthesis takes hours.
 
     Beacon's beacon-estimate-timing counts cell stages (Beacon's
     docs/beacon.md 4.3) and converts the deepest path to a period with the
@@ -840,17 +886,22 @@ class BeaconAsic(Tool):
     without a macro as flip-flops. Flip-flops and cells are held to the
     baseline (5 %), so a memory that leaves its SRAM macro, or one Yosys must
     build from flip-flops, fails here before the nightly synthesis. The
-    predicted Fmax is held to the build's clock_mhz with a wide band (see
-    FMAX_BAND): a backstop for a path far too deep to close, not a timing
-    verdict. The sensitive timing check is register by register against a
-    reference (--against-rev), where a path that got deeper fails by name.
+    predicted Fmax is held to the build's clock_mhz with a wide band (the
+    platform's fmax_band): a backstop for a path far too deep to close, not a
+    timing verdict. The sensitive timing check is register by register against
+    a reference (--against-rev), where a path that got deeper fails by name.
+
+    The PDK, the clock, the band, the gated metrics and their thresholds are
+    the logic_gate.yaml `asic` platform's.
     """
 
     name = "beacon_asic"
     gate = "logic_gate_asic"
-    spec = "asic_gate"
-    flow = "hw/syn/yosys/dut"
+    spec = "logic_gate"
+    platform = "asic"
     top_var = "_TOP"
+    # The flow keeps no instance's ports through mapping.
+    reads_interfaces = False
 
     metrics = ("fmax_mhz", "period_ps", "max_stages", "cells", "ff", "macros",
                "endpoints", "stage_ps", "overhead_ps", "build_time_s")
@@ -859,17 +910,7 @@ class BeaconAsic(Tool):
                 "endpoints", "stage_ps", "overhead_ps", "build_time_s")
     key_metric = "period_ps"
     summary = "beacon_asic_summary.csv"
-    # The predicted Fmax fails only more than FMAX_BAND below clock_mhz.
-    # Beacon's period runs 0.59-1.05x OpenSTA's on the 14 DUTs (it prices
-    # vm's L2 TLB MRU update at 46 stages where STA closes it at 1266 MHz),
-    # so a tight band fails designs that close. Over every validated (design,
-    # target) pair, the lowest prediction of a design STA closes is 0.749 of
-    # its target (vm and the fixed top, 749 MHz at 1 GHz), and the highest of
-    # one that misses badly is 0.615 (core and top before their FPU fixes,
-    # 492 MHz at 800). 0.32 splits that gap evenly in ratio (about 10 % margin
-    # each side) and holds at both the 800 MHz and the 1 GHz target.
-    FMAX_BAND = 0.32
-    metric_tolerance = {"fmax_mhz": FMAX_BAND}
+    pdk = ""
     # Beacon reads no clock: the target only sets the band and the stage
     # thresholds, so a new target must not invalidate the measurements.
     clock_in_hash = False
@@ -880,8 +921,12 @@ class BeaconAsic(Tool):
                ("ff", "ff", "%d", 8),
                ("macros", "macros", "%d", 7),
                ("tied", "tied_bits", "%d", 6))
-    weights = {"top": 600, "gfx": 600, "core": 300, "tensor": 300, "vm": 300}
+    weights = {"top": 600, "llc": 1110, "core": 740, "raster": 410, "geom": 390,
+               "rtu": 370, "tcu": 330, "fpu_unit": 330, "vm": 340, "tex": 160}
     fallback_weight = 120
+    # Measured peaks at fullgpu64 plus ~10 %; llc runs alone on a 16 GB runner.
+    mem_gb = {"llc": 14.0, "core": 11.0, "tcu": 4.5, "rtu": 4.2, "fpu_unit": 3.2,
+              "raster": 2.7, "geom": 2.7, "vm": 4.2}
     job_label = "make"
     elab_done = "beacon run"
     phases = (
@@ -895,13 +940,19 @@ class BeaconAsic(Tool):
     REPORT = os.path.join("beacon", "report.txt")
     AREA = os.path.join("beacon", "area.txt")
 
+    def configure(self, platform):
+        Tool.configure(self, platform)
+        self.pdk = platform["pdk"]
+        # The predicted Fmax fails only more than the band below clock_mhz.
+        self.metric_tolerance["fmax_mhz"] = float(platform["fmax_band"])
+
     def env(self, args):
         return {"circt": tool_version("circt-verilog", "--version",
                                       package="circt", line_prefix="CIRCT"),
                 "beacon": tool_version("beacon-opt", "--version",
                                        package="beacon",
                                        line_prefix="beacon"),
-                "pdk": os.environ.get("PDK", "asap7"),
+                "pdk": self.pdk,
                 "xlen": args.xlen}
 
     def hash_key(self, env):
@@ -925,7 +976,7 @@ class BeaconAsic(Tool):
 
     def _make(self, dut_root, build, target):
         return ["make", "-C", dut_root, build["dut"], "TARGET=" + target,
-                "PREFIX=%s_%s" % (self.gate, build["id"]),
+                "PREFIX=%s_%s" % (self.gate, build["id"]), "PDK=" + self.pdk,
                 "CONFIGS=" + build["configs"]]
 
     def clean(self, dut_root, work, build, benv):
@@ -1036,11 +1087,103 @@ def spec_path(root, gate):
     return os.path.join(root, "ci", "testcases", gate + ".yaml")
 
 
+# The spec holding the platform manifest, and what each platform entry gives.
+PLATFORM_SPEC = "logic_gate"
+PLATFORM_KEYS = {"tool", "flow", "clock_mhz", "gated", "tolerance", "thresholds",
+                 "baselines"}
+PLATFORM_TOOL_KEYS = {"beacon": {"part", "depth"}, "beacon_asic": {"pdk", "fmax_band"}}
+# What a build may override for one platform, under a key named after it.
+PLATFORM_OVERRIDES = {"clock_mhz", "known_issue", "thresholds"}
+
+
+def platform_errors(doc):
+    """What is wrong with a spec's `platforms:` manifest ([] if nothing)."""
+    errors = []
+    platforms = doc.get("platforms")
+    if not isinstance(platforms, dict) or not platforms:
+        return ["no `platforms:` manifest"]
+    tools = {}
+    for name, p in platforms.items():
+        if not isinstance(p, dict):
+            errors.append("platform %s: not a mapping" % name)
+            continue
+        tool = p.get("tool")
+        want = PLATFORM_KEYS | PLATFORM_TOOL_KEYS.get(tool, set())
+        if tool not in PLATFORM_TOOL_KEYS:
+            errors.append("platform %s: tool %r is not one of %s"
+                          % (name, tool, ", ".join(sorted(PLATFORM_TOOL_KEYS))))
+        elif tool in tools:
+            errors.append("platform %s: tool %s already measures platform %s"
+                          % (name, tool, tools[tool]))
+        else:
+            tools[tool] = name
+        for key in sorted(want - set(p)):
+            errors.append("platform %s: missing %s" % (name, key))
+        for key in sorted(set(p) - want):
+            errors.append("platform %s: unknown key %s" % (name, key))
+        if tool in TOOLS and isinstance(p.get("gated"), list):
+            bad = [m for m in p["gated"] if m not in TOOLS[tool].metrics]
+            if bad:
+                errors.append("platform %s: %s measures no %s"
+                              % (name, tool, ", ".join(bad)))
+            unset = [m for m in p["gated"] if m not in (p.get("thresholds") or {})]
+            if unset:
+                errors.append("platform %s: no threshold for gated %s"
+                              % (name, ", ".join(unset)))
+        if "depth" in want and set(p.get("depth") or {}) != {"watch", "fix"}:
+            errors.append("platform %s: depth needs watch and fix" % name)
+    for entry in doc.get("builds") or ():
+        where = "build %s" % entry.get("id")
+        names = entry.get("platforms")
+        if not isinstance(names, list) or not names:
+            errors.append("%s: no `platforms:` list" % where)
+            continue
+        for name in names:
+            if name not in platforms:
+                errors.append("%s: platform %r is not in the manifest (%s)"
+                              % (where, name, ", ".join(sorted(platforms))))
+        if len(set(names)) != len(names):
+            errors.append("%s: a platform listed twice" % where)
+        # One clock per platform: a bare clock_mhz would set every platform's.
+        if "clock_mhz" in entry:
+            errors.append("%s: clock_mhz belongs to a platform (<platform>: "
+                          "{clock_mhz: ...}); the manifest sets each one's"
+                          % where)
+        for name in platforms:
+            if name not in entry:
+                continue
+            over = entry[name]
+            if not isinstance(over, dict) or set(over) - PLATFORM_OVERRIDES:
+                errors.append("%s: `%s:` overrides only %s"
+                              % (where, name, ", ".join(sorted(PLATFORM_OVERRIDES))))
+            elif name not in names:
+                errors.append("%s: overrides platform %s, which it does not list"
+                              % (where, name))
+    return errors
+
+
+def load_platforms(root):
+    """Configure every tool the platform manifest names from its entry."""
+    path = spec_path(root, PLATFORM_SPEC)
+    with open(path) as fh:
+        doc = yaml.safe_load(fh)
+    errors = platform_errors(doc)
+    if errors:
+        sys.exit("ERROR: %s: %s" % (path, "; ".join(errors)))
+    for name, p in doc["platforms"].items():
+        if TOOLS[p["tool"]].platform != name:
+            sys.exit("ERROR: %s: platform %s: tool %s measures platform %s"
+                     % (path, name, p["tool"], TOOLS[p["tool"]].platform))
+        TOOLS[p["tool"]].configure(p)
+
+
 def baseline_dir(root, tool, override=None):
-    """ci/baselines/synthesis/<tool>, or <override>/<tool> to read and write
-    proposed baselines outside the tree."""
-    return os.path.join(override or os.path.join(root, "ci", "baselines",
-                                                 "synthesis"), tool)
+    """The tool's baseline directory (its platform's `baselines`, else
+    ci/baselines/synthesis/<tool>), or <override>/<its name> to read and
+    write proposed baselines outside the tree."""
+    rel = tool.baselines or os.path.join("ci", "baselines", "synthesis", tool.name)
+    return os.path.join(override, os.path.basename(rel)) if override \
+        else os.path.join(root, rel)
 
 
 def baseline_path(root, tool, group, override=None):
@@ -1056,34 +1199,47 @@ def load_catalog(root, tool, xlen=32, baselines_from=None):
     accepted answer was (and is machine-written). Neither file can be mistaken
     for the other's job.
 
-    A tool that measures another gate's builds (`spec`) takes their designs
-    and targets, not their verdict policy: that gate's `known_issue` and
-    `thresholds` describe its own tool's numbers.
+    A platform tool reads the builds that list its platform: the clock is the
+    platform's unless the build overrides it for that platform
+    (`<platform>: {clock_mhz: ...}`), as it may `known_issue` and
+    `thresholds`.
     """
-    with open(spec_path(root, tool.spec or tool.gate)) as fh:
+    path = spec_path(root, tool.spec or tool.gate)
+    with open(path) as fh:
         doc = yaml.safe_load(fh)
     defaults = doc.get("defaults") or {}
     # `builds:`, not `tests:` -- a synthesis build is not a pytest case (no
     # driver, no sim build tree, no xlen expansion, no app). The catalog's
-    # `tests:` block holds the ONE case that invokes this script; the build list
+    # `tests:` block holds the cases that invoke this script; the build list
     # is ours.
     spec = doc.get("builds")
     if not spec:
-        sys.exit("ERROR: no `builds:` block in %s" % spec_path(root, tool.spec or tool.gate))
+        sys.exit("ERROR: no `builds:` block in %s" % path)
+    if tool.platform:
+        if not tool.flow:
+            sys.exit("ERROR: platform %s is not configured (load_platforms)"
+                     % tool.platform)
+        resolved = []
+        for entry in spec:
+            if tool.platform not in (entry.get("platforms") or ()):
+                continue
+            entry = dict(entry, **(entry.get(tool.platform) or {}))
+            entry.setdefault("clock_mhz", tool.clock_mhz)
+            resolved.append(entry)
+        spec = resolved
 
     baselines = {}
     for group in {e.get("group", "default") for e in spec}:
-        path = baseline_path(root, tool.name, group, baselines_from)
-        if os.path.exists(path):
-            with open(path) as fh:
+        base = baseline_path(root, tool, group, baselines_from)
+        if os.path.exists(base):
+            with open(base) as fh:
                 baselines[group] = json.load(fh)
 
     builds = {}
     for entry in spec:
         bid = entry["id"]
         if bid in builds:
-            sys.exit("ERROR: duplicate build id '%s' in %s"
-                     % (bid, spec_path(root, tool.spec or tool.gate)))
+            sys.exit("ERROR: duplicate build id '%s' in %s" % (bid, path))
         missing = {"dut", "clock_mhz", "configs"} - set(entry)
         if missing:
             sys.exit("ERROR: %s: missing %s" % (bid, ", ".join(sorted(missing))))
@@ -1101,11 +1257,10 @@ def load_catalog(root, tool, xlen=32, baselines_from=None):
         build["xlen"] = entry.get("xlen", xlen)
         build["profile"] = entry.get("profile", "")
         build["opt_in"] = bool(entry.get("opt_in", False))
-        borrowed = bool(tool.spec)
-        build["known_issue"] = "" if borrowed else entry.get(
-            "known_issue", defaults.get("known_issue", ""))
-        build["thresholds"] = {} if borrowed else entry.get(
-            "thresholds", defaults.get("thresholds", {}))
+        build["known_issue"] = entry.get("known_issue",
+                                         defaults.get("known_issue", ""))
+        build["thresholds"] = entry.get("thresholds",
+                                        defaults.get("thresholds", {}))
         recorded = baselines.get(group, {}).get(bid, {})
         result = recorded.get("result") or {}
         # An all-null skeleton means "never recorded" -- the file ships with the
@@ -1157,7 +1312,7 @@ def config_hash(build, env, tool):
         key += "|" + build["impl_strategy"]
     if build.get("profile"):
         key += "|profile=" + build["profile"]
-    if build.get("interfaces"):
+    if build.get("interfaces") and tool.reads_interfaces:
         key += "|interfaces=" + build["interfaces"]
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
@@ -1179,9 +1334,9 @@ def save_baselines(root, tool, results, env, override=None):
     by_group = {}
     for r in results:
         by_group.setdefault(r["build"]["group"], []).append(r)
-    os.makedirs(baseline_dir(root, tool.name, override), exist_ok=True)
+    os.makedirs(baseline_dir(root, tool, override), exist_ok=True)
     for group, rs in by_group.items():
-        path = baseline_path(root, tool.name, group, override)
+        path = baseline_path(root, tool, group, override)
         entries = {}
         if os.path.exists(path):
             with open(path) as fh:
@@ -2090,7 +2245,7 @@ def live_acceptance(build, root, rev, tool):
     accepted = build.get("accepted") or {}
     if not accepted or not rev:
         return accepted
-    path = "ci/baselines/synthesis/%s/%s.json" % (tool.name, build["group"])
+    path = os.path.relpath(baseline_path(root, tool, build["group"]), root)
     try:
         landed = json.loads(git(root, "show", "%s:%s" % (rev, path)))
     except (subprocess.CalledProcessError, ValueError):
@@ -2316,6 +2471,10 @@ def merge_against(results):
 # ---------------------------------------------------------------------------
 
 def main(argv=None, default_tool="xilinx"):
+    root = source_root()
+    # A platform tool's gated metrics and thresholds come from the manifest.
+    if TOOLS[default_tool].platform:
+        load_platforms(root)
     tool = TOOLS[default_tool]
     ap = argparse.ArgumentParser(
         description="Synthesis-regression gate (Fmax vs target clock, area vs budget)")
@@ -2329,8 +2488,9 @@ def main(argv=None, default_tool="xilinx"):
                          "%d..%d). Vivado only." % (MIN_TOOL_JOBS, MAX_TOOL_JOBS))
     ap.add_argument("--tool", default=default_tool, choices=sorted(TOOLS),
                     help="synthesis toolchain; selects the spec "
-                         "ci/testcases/<gate>.yaml and the golden file tree "
-                         "ci/baselines/synthesis/<tool>/ (default: %s)"
+                         "ci/testcases/<gate>.yaml (logic_gate.yaml's "
+                         "platform for the Beacon tools) and the golden file "
+                         "tree ci/baselines/synthesis/<tool>/ (default: %s)"
                          % default_tool)
     ap.add_argument("--threshold", type=float, default=None, metavar="F",
                     help="global gate tolerance, fraction (default: the "
@@ -2414,6 +2574,8 @@ def main(argv=None, default_tool="xilinx"):
                     help="print the schedule without running the tool")
     args = ap.parse_args(argv)
     tool = TOOLS[args.tool]
+    if tool.platform and not tool.flow:
+        load_platforms(root)
     if args.threshold is None:
         args.threshold = tool.tolerance
 
@@ -2431,7 +2593,6 @@ def main(argv=None, default_tool="xilinx"):
         overrides[metric] = float(value)
     args.metric_threshold = overrides
 
-    root = source_root()
     builds = load_catalog(root, tool, args.xlen, args.baseline_dir)
 
     if args.matrix:

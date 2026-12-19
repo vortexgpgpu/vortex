@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       drivers:
-        description: "comma list: simx,rtlsim,xrtsim,opaesim (blank = all)"
+        description: "comma list: simx,rtlsim,xrtsim,opaesim,rtl (blank = all; rtl: the logic gate alone)"
         default: ""
       tier:
         description: "comma list: smoke,full,nightly (blank = all)"
@@ -489,7 +489,7 @@ jobs:
       - name: Summarize logic_gate
         if: always() && matrix.category == 'logic_gate'
         run: |
-          for r in build${{ matrix.xlen }}/logic_gate.json build${{ matrix.xlen }}/logic_gate_asic.json build${{ matrix.xlen }}/logic_gate_l1_sector.json; do
+          for r in build${{ matrix.xlen }}/logic_gate.json build${{ matrix.xlen }}/logic_gate_asic.json; do
             [ -f "$r" ] && python3 ci/synth_report.py "$r" >> "$GITHUB_STEP_SUMMARY" || true
           done
       - uses: actions/upload-artifact@v4

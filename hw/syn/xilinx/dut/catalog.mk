@@ -13,7 +13,7 @@
 # circt_elaborate.sh's -m for Beacon (default off); <dut>_BEACON_BLACKBOX,
 # modules Beacon leaves as black boxes (circt_elaborate.sh -b).
 
-DUTS := cache core cp cp_dma display dxa fpu geom gfx gfxvm issue lmem mem_unit tfu om om_unit raster raster_ez raster_geom rtu \
+DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom gfx gfxvm issue kmu llc lmem mem_unit tfu om om_unit raster raster_ez raster_geom rtu \
         scope tcu tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
@@ -52,6 +52,10 @@ TCU_PKG = $(if $(filter -DVX_CFG_TCU_TYPE_FPNEW,$(XCONFIGS)),\
 
 cache_PRJ := VX_cache_top
 cache_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache -I$(UNITTEST_DIR)/cache
+
+# The last-level cache: VX_cluster's L2 instance with its ports flattened.
+llc_PRJ := VX_llc_top
+llc_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache -I$(UNITTEST_DIR)/llc
 
 core_PRJ  := VX_core_top
 core_IP   := 1
@@ -110,6 +114,12 @@ gfxvm_PKG  = $(gfx_PKG) $(RTL_DIR)/vm/VX_tlb_pkg.sv
 
 # NOTE: the original issue/Makefile listed $(FPU_INCLUDE) twice; a duplicate -I
 # is a no-op, so it is listed once here.
+# The core's FPU unit (lane dispatch, FPU blocks, lane gather) at the STD FPU.
+fpu_unit_PRJ := VX_fpu_unit_top
+fpu_unit_CFG := -DVX_CFG_FPU_TYPE_STD
+fpu_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm $(FPU_INC) -I$(UNITTEST_DIR)/fpu_unit
+fpu_unit_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
+
 issue_PRJ := VX_issue_top
 issue_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm $(FPU_INC) -I$(UNITTEST_DIR)/issue
 
@@ -143,6 +153,11 @@ om_unit_CFG := -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
 om_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/om -I$(UNITTEST_DIR)/om_core
 om_unit_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv
 
+# The kernel launch unit alone: DCR state, grid walk, launch stream and draw kick.
+kmu_PRJ := VX_kmu_unit_top
+kmu_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/kmu_unit
+kmu_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+
 raster_PRJ := VX_raster_core_top
 raster_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
 raster_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
@@ -151,8 +166,9 @@ raster_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RT
 # The geometry front end alone (VX_raster_geom: fetch, engines, cull, writer).
 geom_PRJ := VX_raster_geom
 geom_CFG := -DVX_CFG_EXT_RASTER_ENABLE
-geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/fpu
-geom_PKG  = $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+# VX_raster_pkg imports VX_om_pkg (early-Z state) when OM is on, as in raster.
+geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu
+geom_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 
 # The raster engine with its geometry front end (VX_CFG_EXT_GEOM_ENABLE).
 raster_geom_PRJ := VX_raster_core_top
@@ -217,11 +233,12 @@ top_BEACON_BLACKBOX = $(if $(top_display),VX_async_ram)
 top_PKG  = $(RTL_DIR)/VX_gpu_pkg.sv
 
 vm_PRJ := VX_vm_top
-vm_CFG := -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_NUM_CORES=2 \
-          -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 \
-          -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 -DVX_CFG_L2_ENABLE \
-          -DVX_CFG_L2_SIZE=262144 -DVX_CFG_DCACHE_LATENCY=3
-vm_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/cache -I$(RTL_DIR)/vm -I$(UNITTEST_DIR)/vm
+# The MMU network alone (no caches). The two-core shape is for builds without
+# a hardware profile: this catalog sets its flags over a build's, and a
+# profile's machine is the build's shape.
+vm_SHAPE := -DVX_CFG_NUM_CORES=2 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+vm_CFG   = -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_A_ENABLE $(if $(PROFILE),,$(vm_SHAPE))
+vm_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(UNITTEST_DIR)/vm
 vm_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
 
 vortex_PRJ := Vortex

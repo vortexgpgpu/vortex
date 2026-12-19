@@ -423,7 +423,7 @@ per OM core.
 
 - area, depth, Fmax: key `om` in
   `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`; the
-  whole graphics cluster in keys `gfx` and `gfxvm`;
+  whole graphics cluster in keys `gfx` and `gfxvm` (`xilinx` and `yosys` only);
 - cycles: `graphics:perf_gate-om-nt4:rtlsim` and
   `graphics:perf_gate-om-nt16:rtlsim` in `ci/baselines/perf/graphics.json`.
 

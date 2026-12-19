@@ -489,7 +489,7 @@ pipelines.
 
 - area, depth, Fmax: key `tex` in
   `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`; the
-  whole graphics cluster in keys `gfx` and `gfxvm`;
+  whole graphics cluster in keys `gfx` and `gfxvm` (`xilinx` and `yosys` only);
 - cycles: `graphics:perf_gate-tex-nt4:rtlsim` and
   `graphics:perf_gate-tex-nt16:rtlsim` in `ci/baselines/perf/graphics.json`.
 
