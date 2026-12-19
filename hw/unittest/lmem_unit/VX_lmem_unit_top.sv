@@ -186,7 +186,8 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
         .DMA_RD_ENABLE (1),
         .DMA_TAG_WIDTH (DMA_TAG_WIDTH),
         .AMO_ENABLE  (`VX_CFG_EXT_A_ENABLED),
-        .STORE_MERGE (`VX_CFG_LMEM_STORE_MERGE_ENABLED)
+        .STORE_MERGE (`VX_CFG_LMEM_STORE_MERGE_ENABLED),
+        .MULTI_REQ   (`VX_CFG_LMEM_MULTI_REQ_ENABLED)
     ) lmem_unit (
         .clk        (clk),
         .reset      (reset),

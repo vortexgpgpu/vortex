@@ -16,6 +16,7 @@
 #include <mem.h>
 #include <bitmanip.h>
 #include <vector>
+#include <array>
 #include <deque>
 #include <cstring>
 #if VX_CFG_EXT_A_ENABLED
@@ -58,10 +59,26 @@ protected:
   static constexpr uint32_t AMO_WIDE_STALL_CYCLES = 3;
 #endif
 
-  struct Request {
+  // Multi-request: the engine takes the requests of two blocks at once, as
+  // one request of two contexts, and a pass serves lanes of both, context 0's
+  // first.
+  static constexpr bool MULTI_REQ = VX_CFG_LMEM_MULTI_REQ_ENABLED;
+  static constexpr uint32_t MAX_CTX = MULTI_REQ ? 2 : 1;
+
+  struct Ctx {
     LsuReq   req;
     uint32_t block;
-    Request() : req(0), block(0) {}
+    // its lanes go in one pass on their own
+    bool     one_pass;
+    Ctx() : req(0), block(0), one_pass(false) {}
+  };
+
+  struct Request {
+    std::array<Ctx, MAX_CTX> ctx;
+    uint32_t n = 0;
+    // two contexts that each go in one pass on their own but not together:
+    // the first pass serves context 0, the second context 1
+    bool split = false;
   };
 
   struct RspEntry {
@@ -81,6 +98,8 @@ protected:
     // pending is followed by a cycle that finds the next ones
     bool        ready = false;
     std::deque<RspEntry> rsp_queue;
+    // response slots of the last cycle's pass that it had nothing to answer for
+    uint32_t    rsp_empty = 0;
   };
 
   LocalMem* simobject_;
@@ -102,6 +121,8 @@ protected:
   uint32_t arb_last_;            // the round-robin arbiter's last choice
   bool sel_valid_;               // the block the engine takes from next cycle
   uint32_t sel_block_;
+  bool sel2_valid_ = false;      // multi-request: the second block
+  uint32_t sel2_block_ = 0;
   std::vector<bool> ready_sent_; // per block, the level last sent on ReqReadyOut
   bool dma_slot_;     // a DMA request was seen the cycle before
   bool dma_rd_first_; // the shared port's round-robin choice
@@ -138,37 +159,76 @@ protected:
   // in lane order and the highest lane's bytes are the ones left. With store
   // merging, a store's lane also goes when every lower pending lane of its bank
   // writes the other unit of the same word.
-  BitVector<> select_pass(const LsuReq& req, const BitVector<>& pending) const {
+  // Lanes are numbered across the contexts, context 0's first. Lanes from
+  // win_lanes on take no bank and go only as reads of a winner's word.
+  BitVector<> select_pass(const Request& r, const BitVector<>& pending, uint32_t win_lanes = ~0u) const {
     constexpr uint32_t OTHER_WORD = 1u << 31;
+    uint32_t L = config_.num_lanes;
     uint32_t num_banks = 1u << config_.B;
     std::vector<int32_t> winner(num_banks, -1);
     BitVector<> served(pending.size());
-    bool join = is_plain_read(req);
-    bool merge = STORE_MERGE && req.is_write() && !req.is_amo();
     // per bank, the units its lower pending lanes write, and whether one of
-    // them is on another word than the first
-    std::vector<uint32_t> written(merge ? num_banks : 0, 0);
-    for (uint32_t i = 0; i < pending.size(); ++i) {
-      if (!pending.test(i)) {
+    // them is on another word than the first or does not store
+    std::vector<uint32_t> written(STORE_MERGE ? num_banks : 0, 0);
+    for (uint32_t k = 0; k < pending.size(); ++k) {
+      if (!pending.test(k)) {
         continue;
       }
+      const LsuReq& req = r.ctx[k / L].req;
+      uint32_t i = k % L;
       uint32_t b = this->bank_of(req.addrs.at(i));
       bool first = (winner.at(b) == -1);
-      if (first) {
-        winner.at(b) = i;
+      if (k >= win_lanes) {
+        if (!first) {
+          const LsuReq& wreq = r.ctx[winner.at(b) / L].req;
+          uint32_t wi = winner.at(b) % L;
+          if (is_plain_read(req) && is_plain_read(wreq)
+           && this->bank_word(req.addrs.at(i)) == this->bank_word(wreq.addrs.at(wi))) {
+            served.set(k);
+          }
+        }
+        continue;
       }
-      bool same_word = this->bank_word(req.addrs.at(i)) == this->bank_word(req.addrs.at(winner.at(b)));
-      bool shares = join && same_word;
-      if (merge) {
-        uint32_t units = this->lane_units(req, i);
-        shares = same_word && (written.at(b) & (units | OTHER_WORD)) == 0;
-        written.at(b) |= same_word ? units : OTHER_WORD;
+      if (first) {
+        winner.at(b) = k;
+      }
+      const LsuReq& wreq = r.ctx[winner.at(b) / L].req;
+      uint32_t wi = winner.at(b) % L;
+      bool same_word = this->bank_word(req.addrs.at(i)) == this->bank_word(wreq.addrs.at(wi));
+      bool shares = is_plain_read(req) && is_plain_read(wreq) && same_word;
+      if (STORE_MERGE) {
+        if (req.is_write() && !req.is_amo()) {
+          uint32_t units = this->lane_units(req, i);
+          shares = same_word && (written.at(b) & (units | OTHER_WORD)) == 0;
+          written.at(b) |= same_word ? units : OTHER_WORD;
+        } else {
+          written.at(b) |= OTHER_WORD;
+        }
       }
       if (first || shares) {
-        served.set(i);
+        served.set(k);
       }
     }
     return served;
+  }
+
+  // whether a context's lanes go in one pass on their own
+  bool one_pass(const Ctx& c) const {
+    Request r;
+    r.ctx[0] = c;
+    r.n = 1;
+    BitVector<> pending(config_.num_lanes * MAX_CTX);
+    for (uint32_t i = 0; i < config_.num_lanes; ++i) {
+      if (c.req.mask.test(i)) {
+        pending.set(i);
+      }
+    }
+    return this->select_pass(r, pending) == pending;
+  }
+
+  // Two requests share passes unless one is an atomic, which goes alone.
+  static bool can_pair(const LsuReq& a, const LsuReq& b) {
+    return !a.is_amo() && !b.is_amo();
   }
 
 #if VX_CFG_EXT_A_ENABLED
@@ -369,71 +429,139 @@ protected:
     }
   }
 
-  // The engine's pass has room for its response, if it returns one.
+  // The engine's pass has a response slot for each context that responds.
   bool pass_has_credit(const Engine& e, uint32_t rsp_count) const {
-    auto& req = e.s1.req;
-    bool has_rsp = !req.is_write() || req.is_amo();
-    return !has_rsp || rsp_count < RSP_QUEUE_SIZE;
+    uint32_t need = 0;
+    for (uint32_t c = 0; c < e.s1.n; ++c) {
+      auto& req = e.s1.ctx[c].req;
+      need += (!req.is_write() || req.is_amo());
+    }
+    return need == 0 || rsp_count + need <= RSP_QUEUE_SIZE;
   }
 
   // Issue the engine's next pass. Returns true when it was the request's last,
   // which frees S1 for a new request in the same cycle. The response queue
   // occupancy is the one from the start of the cycle.
   bool issue_pass(Engine& e, uint32_t rsp_count) {
-    auto& req = e.s1.req;
-    bool has_rsp = !req.is_write() || req.is_amo();
+    auto& r = e.s1;
+    uint32_t L = config_.num_lanes;
     if (!this->pass_has_credit(e, rsp_count)) {
       return false;
     }
-    auto served = this->select_pass(req, e.pending);
+    // a split pair's first pass: context 1's lanes take no bank
+    auto served = this->select_pass(r, e.pending, r.split ? L : ~0u);
+    r.split = false;
     ++perf_stats_.pass_rows;
+    uint64_t ready = SimPlatform::instance().cycles() + RSP_LATENCY;
+    for (uint32_t c = 0; c < r.n; ++c) {
+      auto& req = r.ctx[c].req;
+      bool has_rsp = !req.is_write() || req.is_amo();
 #if VX_CFG_EXT_A_ENABLED
-    bool wide = false;
+      bool wide = false;
 #endif
-    LsuRsp rsp(config_.num_lanes);
-    rsp.tag  = req.tag;
-    rsp.cid  = req.cid;
-    rsp.uuid = req.uuid;
-    for (uint32_t i = 0; i < config_.num_lanes; ++i) {
-      if (!served.test(i)) {
-        continue;
+      LsuRsp rsp(L);
+      rsp.tag  = req.tag;
+      rsp.cid  = req.cid;
+      rsp.uuid = req.uuid;
+      for (uint32_t i = 0; i < L; ++i) {
+        if (!served.test(c * L + i)) {
+          continue;
+        }
+        auto data = this->access(req, i);
+#if VX_CFG_EXT_A_ENABLED
+        wide = wide || this->is_wide_amo(req, i);
+#endif
+        if (has_rsp) {
+          rsp.mask.set(i);
+          rsp.data.at(i) = data;
+        }
+        e.pending.reset(c * L + i);
       }
-      auto data = this->access(req, i);
-#if VX_CFG_EXT_A_ENABLED
-      wide = wide || this->is_wide_amo(req, i);
-#endif
-      if (has_rsp) {
-        rsp.mask.set(i);
-        rsp.data.at(i) = data;
+      DT(4, simobject_->name() << " pass: served=" << served << ", " << req);
+      // A context none of whose lanes went has nothing to answer; its slot
+      // is given back a cycle later.
+      if (has_rsp && rsp.mask.any()) {
+        e.rsp_queue.push_back({ready, r.ctx[c].block, std::move(rsp)});
+      } else if (has_rsp) {
+        ++e.rsp_empty;
       }
-      e.pending.reset(i);
-    }
-    DT(4, simobject_->name() << " pass: served=" << served << ", " << req);
-    if (has_rsp) {
-      e.rsp_queue.push_back({SimPlatform::instance().cycles() + RSP_LATENCY, e.s1.block, std::move(rsp)});
-    }
 #if VX_CFG_EXT_A_ENABLED
-    if (req.is_amo()) {
-      stall_cycles_ = wide ? AMO_WIDE_STALL_CYCLES : AMO_STALL_CYCLES;
-    }
+      if (req.is_amo()) {
+        stall_cycles_ = wide ? AMO_WIDE_STALL_CYCLES : AMO_STALL_CYCLES;
+      }
 #endif
+    }
     if (e.pending.none()) {
       e.s1_valid = false;
       return true;
     }
     ++perf_stats_.bank_stalls;
-    e.ready = false;
+    // A pair of contexts that each go in one pass on their own leaves only the
+    // second's lanes, whose winners are known: the next pass follows at once.
+    // Otherwise the next cycle finds the next winners.
+    bool known = (r.n > 1);
+    for (uint32_t c = 0; c < r.n; ++c) {
+      known = known && r.ctx[c].one_pass;
+    }
+    e.ready = known;
     return false;
   }
 
-  void take(Engine& e, uint32_t b) {
+  // block b's next request, off its port, as a context
+  Ctx pop_ctx(uint32_t b) {
     auto& in = simobject_->ReqIn.at(b);
-    Request r;
-    r.req = in.peek();
-    r.block = b;
-    DT(4, simobject_->name() << "-req" << b << ": " << r.req);
-    e.s0.push_back(std::move(r));
+    Ctx c;
+    c.req = in.peek();
+    c.block = b;
+    DT(4, simobject_->name() << "-req" << b << ": " << c.req);
     in.pop();
+    if (MAX_CTX > 1) {
+      c.one_pass = this->one_pass(c);
+    }
+    return c;
+  }
+
+  void take(Engine& e, uint32_t b) {
+    Request r;
+    r.ctx[0] = this->pop_ctx(b);
+    r.n = 1;
+    e.s0.push_back(std::move(r));
+  }
+
+  // Multi-request: the engine takes the two blocks chosen the cycle before,
+  // as one request of two contexts when they can share passes, else the
+  // first alone. The first choice is the single arbiter's, and the second is
+  // the next requesting block after it; a pair taken moves the order past
+  // its second block. A second block left out is then the next first choice.
+  void arbitrate_multi(bool s0_ready) {
+    uint32_t n = config_.num_blocks;
+    std::vector<bool> in_valid(n);
+    for (uint32_t b = 0; b < n; ++b) {
+      in_valid.at(b) = !simobject_->ReqIn.at(b).empty();
+    }
+    if (sel_valid_ && s0_ready && in_valid.at(sel_block_)) {
+      Request r;
+      r.ctx[0] = this->pop_ctx(sel_block_);
+      r.n = 1;
+      if (sel2_valid_ && in_valid.at(sel2_block_)
+       && can_pair(r.ctx[0].req, simobject_->ReqIn.at(sel2_block_).peek())) {
+        r.ctx[1] = this->pop_ctx(sel2_block_);
+        r.n = 2;
+        arb_last_ = sel2_block_;
+      }
+      engine_.s0.push_back(std::move(r));
+    }
+    int32_t next = this->pick(in_valid, arb_last_);
+    sel_valid_ = (next != -1);
+    sel_block_ = (next != -1) ? next : 0;
+    int32_t next2 = -1;
+    if (next != -1) {
+      uint32_t last = next;
+      in_valid.at(next) = false;
+      next2 = this->pick(in_valid, last);
+    }
+    sel2_valid_ = (next2 != -1);
+    sel2_block_ = (next2 != -1) ? next2 : 0;
   }
 
   // The lowest eligible block after the last one chosen, round-robin.
@@ -484,7 +612,7 @@ public:
       , dma_slot_(false)
       , dma_rd_first_(false) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
-    engine_.pending = BitVector<>(config.num_lanes);
+    engine_.pending = BitVector<>(config.num_lanes * MAX_CTX);
   }
 
   virtual ~Impl() {}
@@ -499,12 +627,15 @@ public:
     engine_.s1_valid = false;
     engine_.pending.reset();
     engine_.rsp_queue.clear();
+    engine_.rsp_empty = 0;
     for (auto& r : rsp_regs_) {
       r.valid = false;
     }
     arb_last_ = config_.num_blocks - 1;
     sel_valid_ = false;
     sel_block_ = 0;
+    sel2_valid_ = false;
+    sel2_block_ = 0;
     dma_slot_ = false;
     dma_rd_first_ = false;
     for (uint32_t b = 0; b < config_.num_blocks; ++b) {
@@ -513,8 +644,20 @@ public:
   }
 
   // The engine takes block b's waiting request next cycle.
+  // With multi-request, the second block's request goes with the first
+  // block's when both are there next cycle and neither is an atomic. A
+  // request still on its way here is taken not to be an atomic: the hardware
+  // decides on it in the cycle it arrives.
   bool req_ready(uint32_t b) const {
     bool chosen = (config_.num_blocks == 1) || (sel_valid_ && sel_block_ == b);
+    if (MULTI_REQ && !chosen && sel_valid_ && sel2_valid_ && sel2_block_ == b) {
+      auto& first = simobject_->ReqIn.at(sel_block_);
+      auto& second = simobject_->ReqIn.at(sel2_block_);
+      auto pairs = [](const SimPortIn<LsuReq>& in) {
+        return in.empty() ? (in.size() != 0) : !in.peek().is_amo();
+      };
+      chosen = pairs(first) && pairs(second);
+    }
     return chosen && (engine_.s0.size() < S0_SIZE);
   }
 
@@ -535,7 +678,8 @@ public:
     // Responses. Each block's response register goes to the block; a free
     // one then takes the engine's queue head. The engine's slots count the
     // responses in its queue and in the registers.
-    uint32_t rsp_count = e.rsp_queue.size();
+    uint32_t rsp_count = e.rsp_queue.size() + e.rsp_empty;
+    e.rsp_empty = 0;
     for (auto& r : rsp_regs_) {
       rsp_count += r.valid;
     }
@@ -546,13 +690,18 @@ public:
         r.valid = false;
       }
     }
-    if (!e.rsp_queue.empty() && e.rsp_queue.front().ready <= now) {
-      auto& r = rsp_regs_.at(e.rsp_queue.front().block);
-      if (!r.valid) {
-        r.valid = true;
-        r.rsp = std::move(e.rsp_queue.front().rsp);
-        e.rsp_queue.pop_front();
+    // with two contexts a pass, up to two responses a cycle, in order
+    for (uint32_t j = 0; j < MAX_CTX; ++j) {
+      if (e.rsp_queue.empty() || e.rsp_queue.front().ready > now) {
+        break;
       }
+      auto& r = rsp_regs_.at(e.rsp_queue.front().block);
+      if (r.valid) {
+        break;
+      }
+      r.valid = true;
+      r.rsp = std::move(e.rsp_queue.front().rsp);
+      e.rsp_queue.pop_front();
     }
 
     // the arbiter's view of the engine, as registered at the cycle start
@@ -588,8 +737,18 @@ public:
       e.s1 = std::move(e.s0.front());
       e.s0.pop_front();
       e.s1_valid = true;
-      e.pending = e.s1.req.mask;
+      e.pending.reset();
+      for (uint32_t c = 0; c < e.s1.n; ++c) {
+        for (uint32_t i = 0; i < config_.num_lanes; ++i) {
+          if (e.s1.ctx[c].req.mask.test(i)) {
+            e.pending.set(c * config_.num_lanes + i);
+          }
+        }
+      }
       e.ready = true;
+      if (e.s1.n > 1 && e.s1.ctx[0].one_pass && e.s1.ctx[1].one_pass) {
+        e.s1.split = (this->select_pass(e.s1, e.pending) != e.pending);
+      }
     }
 
     if (config_.num_blocks == 1) {
@@ -598,6 +757,8 @@ public:
       if (s0_ready && !in.empty()) {
         this->take(e, 0);
       }
+    } else if (MULTI_REQ) {
+      this->arbitrate_multi(s0_ready);
     } else {
       this->arbitrate(s0_ready);
     }
@@ -605,7 +766,7 @@ public:
   }
 
   bool busy() const {
-    bool idle = (stall_cycles_ == 0) && !dma_slot_ && !sel_valid_ && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
+    bool idle = (stall_cycles_ == 0) && !dma_slot_ && !sel_valid_ && !sel2_valid_ && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
     for (auto& r : rsp_regs_) {
       idle = idle && !r.valid;
     }

@@ -387,6 +387,55 @@ the LSU lanes and several blocks share the engine. On one core (SimX,
 unit it costs 1.4% more LUTs and no register or logic level (Beacon, `lmem`,
 2026-12-17).
 
+**Multi-request** (`VX_CFG_LMEM_MULTI_REQ_ENABLE`, off by default). With
+several LSU blocks the engine takes one request a cycle, and a request whose
+lanes are fewer than the banks leaves banks idle: at 8 lanes and 16 banks, a
+conflict-free request uses half of them. With the knob the engine takes the
+requests of two blocks in one cycle and serves them as one request of two
+contexts:
+
+1. The arbiter chooses two blocks a cycle ahead. The first choice is the
+   single arbiter's; the second is the next requesting block after it. A pair
+   taken moves the round-robin order past its second block. An atomic goes
+   alone, and a block it leaves out is the next first choice, so a stream of
+   atomics sees the order it sees without the knob.
+2. The two requests' lanes are numbered across both, the first block's first,
+   and compared pairwise once, as one request's are. Each bank goes to the
+   lowest pending lane of either; a read lane joins only a read winner of its
+   word, and only stores merge. Every bank still serves its lanes in program
+   order: the first request's lanes come before the second's.
+3. Each bank register carries its own direction, so a pass may read some banks
+   and write others. When each request alone goes in one pass but the two
+   conflict, the first pass serves the first request and the second pass,
+   with no replay bubble, the second. Each request then answers in one
+   response, as it would alone; serving the second's free banks in the first
+   pass instead split its response in two and slowed the LSU (a padded-tile
+   transpose of 8-byte words at pitch 33: 7% more cycles than without the
+   knob).
+4. A pass answers each request it served lanes of, so it may push two
+   responses. The response queue is two interleaved queues, which take and give
+   two responses a cycle in order, and the second response goes to its block's
+   register in the cycle the first does, if the blocks differ.
+
+With one LSU block the knob builds nothing, so the default configuration
+runs the same cycles with it, at 1 and at 16 cores. In the `h100` profile
+(SimX, 2026-12-18), over 21 LMEM workloads it saves 8.9% of the cycles
+(geomean) at 1 core and 7.9% at 16 cores, 12.6% and 10.6% with store merging;
+5.6% and 4.1% without the four transpose microbenchmarks. `sgemm2 -n128 -t16`
+drops from 530,994 to 402,648 cycles (1 core). On the 4-block, 8-lane, 16-bank
+unit it costs 46% more LUTs and 26% more flip-flops (Beacon, `lmem`), 1.2% of
+the LUTs of a core of that shape (Beacon, `core`, 16 warps). It adds no ASIC
+stage, and the FPGA estimate falls from 333.6 to 316.6 MHz. A few
+barrier-bound OpenCL kernels run up to 1.2% slower (`hotspot`, 16 cores): LMEM
+time falls there, but the order in which warps reach a barrier changes, and
+the sign of the change flips with the input size. Store merging alone does the
+same.
+
+The alternative, gathering a block's consecutive requests over cycles before
+the engine (temporal), needs a gathering register per block on top of the same
+engine widening. It also gains less, because it pairs only packets of one
+instruction: 1.9% and 1.7% in the same comparison.
+
 ### 5.3 Global path
 
 | stage | role |

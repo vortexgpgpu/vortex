@@ -18,7 +18,7 @@
 namespace vortex {
 
 // Warp-wide local memory, single-ported banks. It takes whole warp requests
-// from the LSU blocks, one per cycle, and serves
+// from the LSU blocks, one per cycle (two with multi-request), and serves
 // each in passes: each pass gives every bank to the lowest pending lane that
 // maps to it, and every pending read lane of the same word rides along. Lanes
 // left over replay in later passes, one every other cycle, and a request
