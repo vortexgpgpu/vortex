@@ -73,8 +73,9 @@ A WGMMA then passes three milestones, and each has its own signal:
 
 A **commit** (`WG_COMMIT`, ⑩) is an instruction that arrives on a local
 barrier once the warp's earlier WGMMAs have read their operands. A **local
-barrier** is a per-CTA barrier of the barrier unit; a **generation** of it
-completes when its expected arrivals are in, and then its **phase** bit flips.
+barrier** is a per-CTA barrier of the [barrier unit](barrier_unit.md); a
+**generation** of it completes when its expected arrivals are in, and then its
+**phase** bit flips.
 A program waits for milestone B with `WG_WAIT` (⑫), a barrier wait that does
 not drain the warp's pipeline. Milestone C needs no instruction: accumulators
 are ordinary scoreboarded registers.
@@ -592,23 +593,17 @@ The arrival travels as a posted update to the barrier unit:
 
 1. `VX_txbar_arb` in `VX_tcu_shared` takes the `Q` blocks' FIFOs round-robin
    into one output register.
-2. `VX_txbar_arb` in [`VX_core.sv`](../../hw/rtl/core/VX_core.sv) merges them
-   with the copy engine's completions at fixed priority, completions first:
-   a completion cannot wait, as `VX_dxa_completion` queues at most
-   `NUM_WARPS` of them.
-3. [`VX_warp_shared_unit.sv`](../../hw/rtl/core/VX_warp_shared_unit.sv)
-   registers the update and hands it to
-   [`VX_bar_unit.sv`](../../hw/rtl/core/VX_bar_unit.sv) in a cycle with no warp
-   barrier request, as an ordinary arrival.
+2. The barrier unit takes it as a posted update: the core's `VX_txbar_arb`
+   merges it with the copy engine's completions, completions first, and the
+   shared unit applies it as an ordinary arrival in a cycle with no warp
+   barrier request ([barrier unit ①b, ②](barrier_unit.md#32-b-vx_txbar_arb)).
 
 The barrier sees the arrival 3 cycles after the array takes the commit: one in
 the block's FIFO, one in the shared arbiter's register, one in the request
-register. The barrier unit keeps, per CTA slot and barrier, the arrival count,
-the pending transaction count (`events`), the phase and the mask of waiting
-warps. A generation completes when the count reaches its size and no
-transaction is pending; the phase then flips and the waiting warps resume.
-Simulation reports an arrival whose phase differs from the barrier's, and an
-arrival on a barrier whose previous generation still waits for transactions.
+register. How the arrival completes a generation is in the
+[barrier unit §3.5](barrier_unit.md#35--update). Simulation reports an arrival
+whose phase differs from the barrier's, and an arrival on a barrier whose
+previous generation still waits for transactions.
 
 ### 3.12 ⑫ VX_wctl_unit
 

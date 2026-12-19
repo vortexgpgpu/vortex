@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 520" role="img" aria-label="Barrier unit architecture. 1a: VX_wctl_unit decodes a barrier instruction into a barrier request and the barrier entry address, after draining the warp's memory operations. 1b: posted updates, a DXA copy's completion and a tensor-core WG_COMMIT arrival, merge in the core's VX_txbar_arb, completions first. 2: VX_warp_shared_unit takes one request a cycle, a warp's request first; a posted update is registered and waits for a free cycle; the entry's read address leaves one cycle ahead. 3: VX_bar_unit reads the entry, arrived flag, wait mask, arrival count and pending transactions, from a LUTRAM state store, and its phase bit. 4: the update rules apply the request and write the entry back. 5: when a generation completes, the phase flips and the waiting warps' mask leaves through a register to the warp scheduler; an arrive returns the phase read before it in rd. 6: a global barrier, once the core's active warps have arrived and no transaction is pending, queues a request that crosses VX_gbar_arb at the socket, cluster and device to VX_gbar_unit, which counts one arrival per core for each barrier id and broadcasts the release to every core.">
+  <title>Barrier unit architecture. 1a: VX_wctl_unit decodes a barrier instruction into a barrier request and the barrier entry address, after draining the warp's memory operations. 1b: posted updates, a DXA copy's completion and a tensor-core WG_COMMIT arrival, merge in the core's VX_txbar_arb, completions first. 2: VX_warp_shared_unit takes one request a cycle, a warp's request first; a posted update is registered and waits for a free cycle; the entry's read address leaves one cycle ahead. 3: VX_bar_unit reads the entry, arrived flag, wait mask, arrival count and pending transactions, from a LUTRAM state store, and its phase bit. 4: the update rules apply the request and write the entry back. 5: when a generation completes, the phase flips and the waiting warps' mask leaves through a register to the warp scheduler; an arrive returns the phase read before it in rd. 6: a global barrier, once the core's active warps have arrived and no transaction is pending, queues a request that crosses VX_gbar_arb at the socket, cluster and device to VX_gbar_unit, which counts one arrival per core for each barrier id and broadcasts the release to every core.</title>
+  <defs><marker id="barun_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker><marker id="barun_g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f7a4d"/></marker></defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; fill: #1b2733; font-size: 11.5px; }
+    .dh { font-size: 13px; font-weight: bold; }
+    .dt { font-size: 11.5px; font-weight: bold; }
+    .dm { fill: #5a6772; font-size: 11px; }
+    .ds { font-size: 10.5px; }
+    .dc { font-family: Menlo, Consolas, monospace; font-size: 11px; font-weight: bold; }
+    .db { fill: #fbfcfd; stroke: #5a7184; stroke-width: 1.2; }
+    .dgood { fill: #e3f3ea; stroke: #1f7a4d; stroke-width: 1.2; }
+    .didle { fill: #f3f5f8; stroke: #c9d1d9; stroke-width: 1.2; }
+    .ln { stroke: #1b2733; stroke-width: 1.3; fill: none; }
+    .lg { stroke: #1f7a4d; stroke-width: 1.5; fill: none; }
+    text.g-t { fill: #1f7a4d; }
+  </style>
+  <rect width="1000" height="520" fill="#ffffff"/>
+  <text x="500" y="20" class="dh" text-anchor="middle">Barrier unit: one request a cycle per core</text>
+
+  <text x="290" y="35" class="ds">phase read before the arrival → rd of the arrive</text>
+
+  <!-- 1a decode -->
+  <path d="M60,30 L60,58" class="ln" marker-end="url(#barun_a)"/>
+  <text x="66" y="40" class="dm">from issue</text>
+  <rect x="16" y="60" width="220" height="86" class="db"/>
+  <circle cx="34" cy="78" r="10" class="dgood"/><text x="34" y="82" text-anchor="middle" class="ds">1a</text>
+  <text x="50" y="82" class="dc">VX_wctl_unit</text>
+  <text x="26" y="102" class="ds">decode barrier_t from rs1, rs2</text>
+  <text x="26" y="117" class="ds">address = {CTA slot, id}</text>
+  <text x="26" y="132" class="ds">drain the warp's memory operations</text>
+
+  <!-- posted sources -->
+  <text x="16" y="240" class="dm">posted updates</text>
+  <rect x="16" y="250" width="104" height="44" class="didle"/>
+  <text x="24" y="268" class="ds">DXA completion</text>
+  <text x="24" y="284" class="ds">copy's last write</text>
+  <rect x="132" y="250" width="104" height="44" class="didle"/>
+  <text x="140" y="268" class="ds">TCU WG_COMMIT</text>
+  <text x="140" y="284" class="ds">operands read</text>
+  <path d="M68,294 L68,348" class="ln" marker-end="url(#barun_a)"/>
+  <path d="M184,294 L184,348" class="ln" marker-end="url(#barun_a)"/>
+
+  <!-- 1b txbar arb -->
+  <rect x="16" y="350" width="220" height="76" class="db"/>
+  <circle cx="34" cy="368" r="10" class="dgood"/><text x="34" y="372" text-anchor="middle" class="ds">1b</text>
+  <text x="50" y="372" class="dc">VX_txbar_arb</text>
+  <text x="26" y="392" class="ds">completions first, then the TCU</text>
+  <text x="26" y="407" class="ds">txbar_t: addr, is_arrive, is_done,</text>
+  <text x="26" y="421" class="ds">phase, size_m1</text>
+
+  <!-- 1a -> 2, 1b -> 2 -->
+  <path d="M236,100 L360,100 L360,148" class="ln" marker-end="url(#barun_a)"/>
+  <text x="244" y="93" class="ds">barrier_t, address, warp</text>
+  <path d="M236,388 L360,388 L360,288" class="ln" marker-end="url(#barun_a)"/>
+  <text x="244" y="381" class="ds">txbar_t</text>
+
+  <!-- 2 warp shared unit -->
+  <rect x="270" y="150" width="180" height="136" class="db"/>
+  <circle cx="288" cy="168" r="10" class="dgood"/><text x="288" y="172" text-anchor="middle" class="ds">2</text>
+  <text x="304" y="172" class="dc">VX_warp_shared_unit</text>
+  <text x="280" y="194" class="ds">a warp's request first;</text>
+  <text x="280" y="209" class="ds">a posted update is registered</text>
+  <text x="280" y="224" class="ds">and waits for a free cycle</text>
+  <text x="280" y="244" class="ds">read address one cycle ahead:</text>
+  <text x="280" y="259" class="ds">the request applies the cycle</text>
+  <text x="280" y="274" class="ds">after its entry is read</text>
+  <text x="458" y="169" class="ds">request</text>
+
+  <!-- bar unit -->
+  <rect x="510" y="56" width="340" height="270" class="didle"/>
+  <text x="524" y="76" class="dc">VX_bar_unit</text>
+  <text x="610" y="76" class="dm">NUM_WARPS × NUM_BARRIERS entries</text>
+  <path d="M524,110 L490,110 L490,40 L200,40 L200,58" class="ln" marker-end="url(#barun_a)"/>
+  <path d="M450,176 L522,176" class="ln" marker-end="url(#barun_a)"/>
+
+  <!-- 3 state read -->
+  <rect x="524" y="92" width="146" height="100" class="db"/>
+  <circle cx="542" cy="110" r="10" class="dgood"/><text x="542" y="114" text-anchor="middle" class="ds">3</text>
+  <text x="558" y="114" class="dt">state read</text>
+  <text x="532" y="134" class="ds">entry {CTA slot, id}:</text>
+  <text x="532" y="149" class="ds">arrived, mask, count,</text>
+  <text x="532" y="164" class="ds">events (LUTRAM)</text>
+  <text x="532" y="179" class="ds">and a phase-bit store</text>
+
+  <!-- 4 update -->
+  <rect x="706" y="92" width="130" height="100" class="db"/>
+  <circle cx="724" cy="110" r="10" class="dgood"/><text x="724" y="114" text-anchor="middle" class="ds">4</text>
+  <text x="740" y="114" class="dt">update</text>
+  <text x="714" y="134" class="ds">arrive: count + 1</text>
+  <text x="714" y="149" class="ds">wait: test the phase</text>
+  <text x="714" y="164" class="ds">expect_tx: events + N</text>
+  <text x="714" y="179" class="ds">done: events − 1</text>
+  <path d="M670,122 L704,122" class="ln" marker-end="url(#barun_a)"/>
+  <text x="675" y="116" class="ds">read</text>
+  <path d="M706,166 L672,166" class="ln" marker-end="url(#barun_a)"/>
+  <text x="674" y="160" class="ds">write</text>
+
+  <!-- 5 release -->
+  <path d="M771,192 L771,212" class="lg" marker-end="url(#barun_g)"/>
+  <rect x="706" y="214" width="130" height="96" class="dgood"/>
+  <circle cx="724" cy="232" r="10" class="dgood"/><text x="724" y="236" text-anchor="middle" class="ds">5</text>
+  <text x="740" y="236" class="dt">release</text>
+  <text x="714" y="256" class="ds">phase flips;</text>
+  <text x="714" y="271" class="ds">waiting warps' mask</text>
+  <text x="714" y="286" class="ds">through a register</text>
+  <path d="M836,262 L868,262" class="lg" marker-end="url(#barun_g)"/>
+  <text x="840" y="254" class="ds g-t">mask</text>
+  <rect x="870" y="232" width="114" height="60" class="db"/>
+  <text x="880" y="252" class="ds">warp scheduler:</text>
+  <text x="880" y="267" class="ds">the released warps</text>
+  <text x="880" y="282" class="ds">resume</text>
+
+  <!-- 6 global -->
+  <path d="M706,184 L688,184 L688,262 L672,262" class="ln" marker-end="url(#barun_a)"/>
+  <text x="674" y="282" class="ds">global</text>
+  <rect x="524" y="214" width="146" height="96" class="db"/>
+  <circle cx="542" cy="232" r="10" class="dgood"/><text x="542" y="236" text-anchor="middle" class="ds">6</text>
+  <text x="558" y="236" class="dt">global</text>
+  <text x="532" y="256" class="ds">core done: active warps</text>
+  <text x="532" y="271" class="ds">in, no events pending</text>
+  <text x="532" y="286" class="ds">→ request queue</text>
+  <path d="M597,310 L597,348" class="ln" marker-end="url(#barun_a)"/>
+  <text x="603" y="340" class="ds">id, cores</text>
+  <rect x="524" y="350" width="146" height="40" class="db"/>
+  <text x="532" y="366" class="dc">VX_gbar_arb</text>
+  <text x="532" y="382" class="ds">socket, cluster, device</text>
+  <path d="M597,390 L597,418" class="ln" marker-end="url(#barun_a)"/>
+  <rect x="524" y="420" width="146" height="54" class="db"/>
+  <text x="532" y="438" class="dc">VX_gbar_unit</text>
+  <text x="532" y="454" class="ds">one arrival count</text>
+  <text x="532" y="468" class="ds">per barrier id</text>
+  <path d="M670,447 L771,447 L771,312" class="lg" marker-end="url(#barun_g)"/>
+  <text x="780" y="400" class="ds g-t">release id,</text>
+  <text x="780" y="414" class="ds g-t">to every core</text>
+
+  <text x="16" y="505" class="dm">Each entry is read, updated and written back in one request's pass; the phase-bit store also takes the global release.</text>
+</svg>

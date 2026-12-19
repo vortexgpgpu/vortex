@@ -29,7 +29,7 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
     - `JOIN`: pop IPDOM stack to restore thread mask
     - `PRED` *predicate, restore_mask*: thread predicate instruction
 - **Warp Synchronization**
-  - `BAR` *id, count*: stall warps entering barrier *id* until count is reached
+  - `BAR` *id, count*: stall warps entering barrier *id* until count is reached ([Barrier Unit](barrier_unit.md))
 
 ### Vortex Pipeline/Datapath
 
