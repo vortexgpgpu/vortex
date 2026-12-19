@@ -42,6 +42,9 @@ tests:
   - rtlsim
   dir: tests/graphics/gfx_draw3d
   target: run-{driver}
+# isa-6..10 were the SATP BARE-mode runs of isa-1..5. VX_types.toml fixes the
+# address mode by XLEN (VX_VM_ADDR_MODE), so no build flag selects BARE and
+# these cases repeat isa-1..5 until BARE is selectable again.
 - id: isa-6
   via: make-run
   drivers:
@@ -49,7 +52,6 @@ tests:
   - rtlsim
   dir: tests/regression/sgemm
   target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
 - id: isa-7
   via: make-run
   drivers:
@@ -57,7 +59,6 @@ tests:
   - rtlsim
   dir: tests/regression/diverge
   target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
 - id: isa-8
   via: make-run
   drivers:
@@ -65,7 +66,6 @@ tests:
   - rtlsim
   dir: tests/regression/dogfood
   target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
 - id: isa-9
   via: make-run
   drivers:
@@ -73,7 +73,6 @@ tests:
   - rtlsim
   dir: tests/regression/raycast
   target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
 - id: isa-10
   via: make-run
   drivers:
@@ -81,7 +80,6 @@ tests:
   - rtlsim
   dir: tests/graphics/gfx_draw3d
   target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
 - id: tlb-stress-l1
   via: make-run
   drivers:

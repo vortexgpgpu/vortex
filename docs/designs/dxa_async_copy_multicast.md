@@ -69,8 +69,8 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   `LAYOUT` (1b @5, row-major vs K-major). `SWIZZLE`/`INTERLEAVE`/`L2PROMO`
   fields are allocated but unwired
   ([`VX_types.toml:278-291`](../../VX_types.toml#L278)) — see §7.
-- **Config** ([`VX_config.toml:40-58`](../../VX_config.toml#L40)):
-  `VX_CFG_NUM_DXA_UNITS = max(1, ceil(NUM_CORES/8))`,
+- **Config** ([`VX_config.toml:778-788`](../../VX_config.toml#L778)):
+  `VX_CFG_NUM_DXA_CORES = max(1, ceil(NUM_CORES/8))` (workers per engine),
   `VX_CFG_DXA_QUEUE_SIZE = 16`, `VX_CFG_DXA_MAX_INFLIGHT = 8`,
   `VX_CFG_DXA_CONTEXTS = 2` (transfers per worker, any count of at least 1;
   §4.1),
@@ -104,9 +104,9 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
 
 ## 3. RTL module inventory
 
-DXA is **cluster-shared**: one `VX_dxa_core` per cluster
-([`VX_cluster.sv:241`](../../hw/rtl/VX_cluster.sv#L241)) fans a single
-queue out to `NUM_DXA_UNITS` workers.
+DXA is **socket-shared**: one `VX_dxa_core` per socket
+([`VX_socket.sv:887`](../../hw/rtl/VX_socket.sv#L887)) fans a single
+queue out to `NUM_DXA_CORES` workers.
 
 | Module | Role |
 |---|---|
