@@ -28,6 +28,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // WG_COMMIT: the block's barrier unit can take one; the array takes it
     input wire          commit_ready,
     output wire         commit_fire,
+    output wire         setup_fire,
 `endif
 
     // Metadata write port from the block's VX_tcu_agu.
@@ -311,6 +312,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // deepest input of execute_if.ready.
     wire commit_unblocked;
     assign commit_fire = execute_if.valid && is_wg_commit && commit_ready && commit_unblocked;
+    // A setup micro-op reads no tile buffer either.
+    assign setup_fire = execute_if.valid && is_wgmma_setup && commit_unblocked && setup_ready;
+    `RUNTIME_ASSERT (setup_fire == (execute_fire && is_wgmma_setup),
+        ("%t: %s: setup acceptance out of step with the micro-op", $time, INSTANCE_ID))
     `RUNTIME_ASSERT (commit_fire == (execute_fire && is_wg_commit),
         ("%t: %s: WG_COMMIT acceptance out of step with the micro-op", $time, INSTANCE_ID))
 `endif
