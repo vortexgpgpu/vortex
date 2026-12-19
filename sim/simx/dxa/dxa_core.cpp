@@ -539,10 +539,10 @@ private:
                                    ? (req.smem_addr + uint64_t(outer[0]) * elem_bytes)
                                    : (req.smem_addr + uint64_t(row * row_elems) * elem_bytes);
 
-      // Walk dim-0 elements; each LineWork carries one MemReq write of at
-      // most one LMEM word AND at most one GMEM CL (so byteen fits in the
-      // 64-byte mem_block payload). K-major scatters each element to its
-      // own SMEM destination (lane stride = tile1 * elem_bytes).
+      // Walk dim-0 elements; each LineWork is one GMEM read of at most one
+      // cache line of one tile row, as the RTL's read tag. The drain splits
+      // it into LMEM row writes. K-major scatters each element to its own
+      // SMEM destination (lane stride = tile1 * elem_bytes).
       for (uint32_t e0 = 0; e0 < row_elems; ) {
         uint64_t gaddr_e = row_gbase + uint64_t(e0) * elem_bytes;
         uint64_t saddr_e;
@@ -558,19 +558,16 @@ private:
         uint64_t sword   = saddr_e & ~uint64_t(kLmemWordSize - 1);
         uint32_t cl_off  = uint32_t(gaddr_e - cl_addr);
         uint32_t s_off   = uint32_t(saddr_e - sword);
-        uint32_t cl_room  = kGmemLineSize - cl_off;
-        uint32_t sw_room  = kLmemWordSize - s_off;
+        uint32_t cl_room = kGmemLineSize - cl_off;
         uint32_t row_room = (row_elems - e0) * elem_bytes;
         // The GMEM read span is ALWAYS coalesced to the cache line: dim-0
         // elements are contiguous in global memory, so one cache-line read
         // covers as many as fit. K-major then SCATTERS those elements to
         // strided SMEM destinations (one read → km_num_elems writes); row-major
-        // writes them contiguously (bounded by the SMEM word). This mirrors the
-        // hardware address generator, which reads per cache line and never
+        // writes them contiguously, one LMEM row per drain beat. This mirrors
+        // the hardware address generator, which reads per cache line and never
         // re-reads per element.
-        uint32_t gspan = scatter
-            ? std::min({cl_room, row_room, uint32_t(VX_CFG_MEM_BLOCK_SIZE)})
-            : std::min({cl_room, sw_room, row_room, uint32_t(VX_CFG_MEM_BLOCK_SIZE)});
+        uint32_t gspan = std::min({cl_room, row_room, uint32_t(VX_CFG_MEM_BLOCK_SIZE)});
         // Round to a whole-element multiple — ensures e0 advances by an
         // integer count and avoids off-by-one element splits.
         gspan -= gspan % elem_bytes;
@@ -782,168 +779,123 @@ private:
     // Determine destination core's LMEM port group.
     uint32_t socket_local_cid = x.req.core->id() % kCoresPerSocket;
 
-    // One drain beat per cycle covers one aligned LMEM row
-    // (DxaCore::LMEM_ROW_SIZE bytes — the full banked row the RTL writes in
-    // a single cycle). A row wider than the 64B mem_block byteen scope is
-    // emitted as LMEM_PORTS_PER_CORE same-cycle block writes, one per row
-    // half on its own LMEM DMA channel. A row narrower than a block
-    // (small NT) bounds the per-beat gather instead.
-
-    // A banked-row write is committed atomically, byte enables aside, so a row is
-    // never half-written. The row spans LMEM_PORTS_PER_CORE channels that fill
-    // independently, so gate the beat on the whole group being ready instead of
-    // stranding the half already sent.
+    // One drain beat per cycle writes one aligned LMEM row
+    // (DxaCore::LMEM_ROW_SIZE bytes, the bank row the RTL's SMEM writer drains
+    // per beat) from one line only: a row-major line takes a beat per row it
+    // touches, a scatter line a beat per element. The LocalMem model's byteen
+    // scope is one VX_CFG_MEM_BLOCK_SIZE block, so a row wider than a block is
+    // written as LMEM_PORTS_PER_CORE same-cycle block writes, one per DMA
+    // channel. Every beat writes every channel of the row, those it does not
+    // touch with no byte enabled, so the channels stay in step and LocalMem
+    // never takes two beats in one cycle.
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
       if (simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full())
         return;
     }
 
     constexpr uint64_t kRowMask = ~uint64_t(DxaCore::LMEM_ROW_SIZE - 1);
-    uint64_t beat_row = UINT64_MAX;
+    auto &s = w.inflight[slot];
+    const LineWork &lw = s.work;
+
+    // Cursor into the line: its next element (scatter) or byte (row-major).
     // Multicast replays each beat to every receiver before the next beat, as
-    // the RTL replays each drained word (VX_dxa_smem_wr replay_vec). Receivers
-    // are whole rows apart, so every receiver's beat covers the same elements:
-    // the element cursor rewinds to the beat start until the last receiver.
+    // the RTL replays each drained word (VX_dxa_smem_wr replay_vec); receivers
+    // are whole rows apart, so the cursor rewinds to the beat start until the
+    // last receiver.
     const uint32_t beat_e0 = w.km_elem_idx;
-    bool beat_sent = false;
-    bool line_done = false;
+    const uint32_t num_elems = lw.km_num_elems ? lw.km_num_elems : 1;
+    const uint32_t wlen = lw.valid_length;
 
-    for (uint32_t emitted = 0; emitted < DxaCore::LMEM_PORTS_PER_CORE; ++emitted) {
-      auto& s = w.inflight[slot];
+    uint32_t cta_warp_idx = 0;
+    uint64_t cta_off = 0;
+    if (x.is_multicast) {
+      cta_warp_idx = x.cta_indices.at(w.mc_cta_idx);
+      cta_off = uint64_t(cta_warp_idx) * x.smem_stride;
+    }
 
-      const LineWork& lw = s.work;
-
-      // One cache-line read fans out to its scattered writes, one element per
-      // beat: the scatter destinations are not contiguous, so each element is
-      // its own byte-masked write. Cursors: km_elem_idx advances one element
-      // per beat; mc_cta_idx replays each beat to each multicast receiver.
-      const uint32_t num_elems = lw.km_num_elems ? lw.km_num_elems : 1;
-      const uint32_t e0        = w.km_elem_idx;
-      const uint32_t wlen      = lw.valid_length;
-
-      uint32_t cta_warp_idx = 0;
-      uint64_t cta_off = 0;
-      if (x.is_multicast) {
-        cta_warp_idx = x.cta_indices.at(w.mc_cta_idx);
-        cta_off = uint64_t(cta_warp_idx) * x.smem_stride;
+    // Per-element SMEM byte destination. K-major: uniform lane stride from a
+    // span base. Tiled (Flat/BlockMajor): permuted index from the WGMMA
+    // B-buffer layout formula (idx = within-span dim-0 offset → N = base+idx).
+    const bool tiled = desc_dest_tiled(x.desc.meta);
+    const uint32_t t_eb = desc_elem_bytes(x.desc.meta);
+    const uint32_t t_ratio = tiled ? std::max<uint32_t>(1u, 4u / t_eb) : 1u;
+    const uint32_t t_tcN = tiled ? desc_geo_tcn(x.desc) : 1u;
+    const uint32_t t_bkK = tiled ? desc_geo_bkk(x.desc) : 1u;
+    const uint32_t t_nsteps = tiled ? std::max<uint32_t>(1u, uint32_t(x.desc.tile_sizes[0]) / t_tcN) : 1u;
+    auto dest_byte_of = [&](uint32_t idx) -> uint64_t {
+      if (tiled) {
+        uint32_t de = tiled_dest_elem(DestLayout(lw.dest_layout), lw.tile_k_row,
+                                      lw.tile_n_base + idx, t_ratio, t_tcN, t_nsteps, t_bkK);
+        return x.req.smem_addr + uint64_t(de) * t_eb + cta_off;
       }
+      return lw.smem_word_addr + lw.smem_byte_offset + uint64_t(idx) * lw.km_lane_stride + cta_off;
+    };
 
-      // Per-element SMEM byte destination. K-major: uniform lane stride from a
-      // span base. Tiled (Flat/BlockMajor): permuted index from the WGMMA
-      // B-buffer layout formula (idx = within-span dim-0 offset → N = base+idx).
-      const bool tiled = desc_dest_tiled(x.desc.meta);
-      const uint32_t t_eb = desc_elem_bytes(x.desc.meta);
-      const uint32_t t_ratio  = tiled ? std::max<uint32_t>(1u, 4u / t_eb) : 1u;
-      const uint32_t t_tcN = tiled ? desc_geo_tcn(x.desc) : 1u;
-      const uint32_t t_bkK = tiled ? desc_geo_bkk(x.desc) : 1u;
-      const uint32_t t_nsteps = tiled ? std::max<uint32_t>(1u, uint32_t(x.desc.tile_sizes[0]) / t_tcN) : 1u;
-      auto dest_byte_of = [&](uint32_t idx) -> uint64_t {
-        if (tiled) {
-          uint32_t de = tiled_dest_elem(DestLayout(lw.dest_layout), lw.tile_k_row,
-                                        lw.tile_n_base + idx, t_ratio, t_tcN, t_nsteps, t_bkK);
-          return x.req.smem_addr + uint64_t(de) * t_eb + cta_off;
-        }
-        return lw.smem_word_addr + lw.smem_byte_offset
-             + uint64_t(idx) * lw.km_lane_stride + cta_off;
-      };
+    // This beat's LMEM byte range [beg, end) and its source offset in the line.
+    uint64_t beg, end;
+    uint32_t src, next;
+    if (lw.scatter) {
+      beg = dest_byte_of(beat_e0);
+      end = beg + wlen;
+      src = lw.cl_byte_offset + beat_e0 * wlen;
+      next = beat_e0 + 1;
+    } else {
+      const uint64_t line0 = dest_byte_of(0);
+      beg = line0 + beat_e0;
+      end = std::min(line0 + wlen, (beg & kRowMask) + DxaCore::LMEM_ROW_SIZE);
+      src = lw.cl_byte_offset + beat_e0;
+      next = beat_e0 + uint32_t(end - beg);
+    }
+    const bool line_done = lw.scatter ? (next == num_elems) : (next == wlen);
+    assert((beg & kRowMask) == ((end - 1) & kRowMask));
 
-      // The block targeted this write = the block of scatter element e0.
-      uint64_t base_byte0 = dest_byte_of(e0);
-      uint64_t dword = base_byte0 & ~uint64_t(kLmemWordSize - 1);
+    // notify_done on the transfer's last beat, per receiver.
+    const bool is_last_replay = !x.is_multicast || (w.mc_cta_idx + 1 == x.cta_indices.size());
+    const bool notify = line_done && completes_xfer(w, lw) && (x.is_multicast || is_last_replay);
 
-      // Row constraint: every write of this beat stays in one aligned LMEM row.
-      uint64_t row = base_byte0 & kRowMask;
-      if (beat_row == UINT64_MAX) {
-        beat_row = row;
-      } else if (row != beat_row) {
-        break; // next block lands in a different row — next cycle's beat
-      }
+    const uint64_t row = beg & kRowMask;
+    for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+      // A row narrower than a block lies in one block; a wider row is
+      // block-aligned, its p-th block on channel p.
+      const uint64_t dword = (DxaCore::LMEM_PORTS_PER_CORE > 1)
+                                 ? (row + uint64_t(p) * kLmemWordSize)
+                                 : (beg & ~uint64_t(kLmemWordSize - 1));
+      const uint64_t lo = std::max(beg, dword);
+      const uint64_t hi = std::min(end, dword + kLmemWordSize);
 
-      // Route this row half to its own LMEM DMA channel.
-      uint32_t half = (DxaCore::LMEM_PORTS_PER_CORE > 1)
-          ? uint32_t((dword / kLmemWordSize) & (DxaCore::LMEM_PORTS_PER_CORE - 1))
-          : 0u;
-      auto& lmem_ch = simobject_->lmem_req_out.at(
-          socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + half);
-      if (lmem_ch.full()) {
-        break; // backpressure
-      }
-
-      // Build LMEM MemReq with TLM payload.
       MemReq req;
-      req.addr   = dword;
+      req.addr = dword;
       req.op = MemOp::ST;
       req.tag = x.req.core->id(); // routing tag
       req.hart_id = x.req.core->id();
       req.uuid = x.req.uuid;
-      uint64_t byteen = 0;
-      auto blk = make_mem_block();
-      const uint32_t pat = lw.cfill;
-
-      // A contiguous span is one write; a scatter span writes element e0.
-      const bool     beat_scatter = lw.scatter;
-      const uint32_t e_end = beat_scatter ? (e0 + 1) : num_elems;
-      uint32_t ee = e0;
-      for (; ee < e_end; ++ee) {
-        uint64_t dest_byte = dest_byte_of(ee);
-        if ((dest_byte & ~uint64_t(kLmemWordSize - 1)) != dword) break;
-        if ((dest_byte & kRowMask) != row) {
-          break;
-        }
-        uint32_t doff  = uint32_t(dest_byte - dword);
-        uint64_t emask = (wlen >= 64) ? ~uint64_t(0) : ((uint64_t(1) << wlen) - 1ull);
-        byteen |= emask << doff;
+      if (lo < hi) {
+        const uint32_t doff = uint32_t(lo - dword);
+        const uint32_t len = uint32_t(hi - lo);
+        const uint32_t soff = src + uint32_t(lo - beg);
+        auto blk = make_mem_block();
         if (s.rsp_data) {
-          std::memcpy(blk->data() + doff,
-                      s.rsp_data->data() + lw.cl_byte_offset + ee * wlen,
-                      wlen);
+          std::memcpy(blk->data() + doff, s.rsp_data->data() + soff, len);
         } else {
-          for (uint32_t b = 0; b < wlen; ++b)
-            (*blk)[doff + b] = uint8_t((pat >> ((b & 3) * 8)) & 0xff);
+          // An out-of-bounds line reads as cfill repeated over the cache line.
+          for (uint32_t b = 0; b < len; ++b)
+            (*blk)[doff + b] = uint8_t((lw.cfill >> (((soff + b) & 3) * 8)) & 0xff);
+        }
+        req.byteen = ((len >= 64) ? ~uint64_t(0) : ((uint64_t(1) << len) - 1ull)) << doff;
+        req.data = blk;
+        if (notify && !req.flags.dxa_notify_done) {
+          req.flags.dxa_notify_done = 1;
+          req.flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
         }
       }
-      req.byteen = byteen;
-      req.data = blk;
-
-      // notify_done on the LAST block write of the transfer — when the write
-      // reached the last scatter element of the last work item, per receiver.
-      bool is_last_elem   = (ee == num_elems);
-      bool is_last_work = completes_xfer(w, lw);
-      bool is_last_replay = !x.is_multicast || (w.mc_cta_idx + 1 == x.cta_indices.size());
-      if (is_last_work && is_last_elem && (x.is_multicast || is_last_replay)) {
-        req.flags.dxa_notify_done   = 1;
-        req.flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
-      }
-
-      lmem_ch.send(req);
-      beat_sent = true;
-      if (req.flags.dxa_notify_done) {
-        simobject_->bar_release_out.at(socket_local_cid).send(req.flags.dxa_notify_bar_id,
-                                                              DxaCore::LMEM_WRITE_DELAY);
-      }
-      ++x.writes_emitted;
-      // Count write transactions, not port requests: one per banked-row beat.
-      // A beat spans LMEM_PORTS_PER_CORE ports of the same row, so only its
-      // first emission is counted.
-      if (0 == emitted) {
-        ++perf_stats_.lmem_writes;
-      }
-
-      // Advance the scatter cursor to the next unwritten element; the beat
-      // ends at the line's last element.
-      if (!is_last_elem) {
-        w.km_elem_idx = ee;
-      } else {
-        line_done = true;
-        break;
-      }
-      if (beat_scatter) {
-        break; // a scatter beat writes one element
-      }
-    } // per-tick row-beat emission loop
-
-    if (!beat_sent)
-      return;
+      simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(req);
+    }
+    if (notify) {
+      simobject_->bar_release_out.at(socket_local_cid).send(x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u), DxaCore::LMEM_WRITE_DELAY);
+    }
+    ++x.writes_emitted;
+    ++perf_stats_.lmem_writes;
+    w.km_elem_idx = next;
 
     // Next multicast receiver: replay the same beat. After the last receiver
     // (or for a unicast), move on; at the line's end release the slot.
