@@ -3812,6 +3812,97 @@ private:
   friend class SimObject<FlushTap>;
 };
 
+// Even replies for different ports can contend in the earlier switches of
+// VX_stream_omega. Their order determines which DXA beats can share a row.
+class CacheRspOmega {
+public:
+  CacheRspOmega(Cache *owner, uint32_t banks, uint32_t ports, uint32_t crsq)
+      : flush_(owner, 2)
+      , port_bits_(log2ceil(ports))
+      , stages_(omega_stages(banks, ports))
+      , width_(1u << stages_)
+      , last_(stages_ * width_, 1) {
+    flush_.set_registered_ready(true);
+    links_.emplace_back(owner, banks, crsq);
+    // VX_cache_wrap uses a pipe register before the bypass. With three
+    // or more stages VX_stream_omega registers ready on the inner links.
+    const bool skid = stages_ >= 3;
+    for (uint32_t s = 1; s < stages_; ++s) {
+      links_.emplace_back(owner, width_, skid ? 2 : 1);
+      for (auto &q : links_.back()) {
+        q.set_registered_ready(skid);
+      }
+    }
+  }
+
+  void reset() { std::fill(last_.begin(), last_.end(), 1); }
+
+  SimPortIn<MemRsp> &input(uint32_t bank) { return links_.front().at(bank); }
+
+  bool enqueue_flush(MemRsp rsp, uint32_t port) {
+    if (flush_.full()) {
+      return false;
+    }
+    rsp.tag = (rsp.tag << port_bits_) | port;
+    flush_.push(std::move(rsp), 1);
+    return true;
+  }
+
+  void tick(SimPortInArray<MemRsp> &outputs) {
+    const uint32_t mask = (1u << port_bits_) - 1;
+    for (uint32_t s = stages_; s-- > 0;) {
+      const bool final_stage = (s + 1 == stages_);
+      auto &src = links_[s];
+      auto &dst = final_stage ? outputs : links_[s + 1];
+      for (uint32_t base = 0; base < dst.size(); base += 2) {
+        // The perfect shuffle rotates the input lane left one bit.
+        SimPortIn<MemRsp> *in[2] = {};
+        for (uint32_t k = 0; k < 2; ++k) {
+          uint32_t lane = base / 2 + k * (width_ / 2);
+          if (lane < src.size() && !src.at(lane).empty()) {
+            in[k] = &src.at(lane);
+          } else if (s == 0 && lane == 0 && !flush_.empty()) {
+            in[k] = &flush_;
+          }
+        }
+        for (uint32_t p = 0; p < 2 && base + p < dst.size(); ++p) {
+          auto &out = dst.at(base + p);
+          if (out.full()) {
+            continue;
+          }
+          auto &last = last_[s * width_ + base + p];
+          for (uint32_t n = 1; n <= 2; ++n) {
+            uint32_t k = (last + n) % 2;
+            if (!in[k]) {
+              continue;
+            }
+            uint32_t port = in[k]->peek().tag & mask;
+            if (((port >> (stages_ - 1 - s)) & 1) != p) {
+              continue;
+            }
+            auto rsp = in[k]->pop();
+            if (final_stage) {
+              rsp.tag >>= port_bits_;
+            }
+            out.push(std::move(rsp), 1);
+            in[k] = nullptr;
+            last = k;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+private:
+  SimPortIn<MemRsp> flush_;
+  uint32_t port_bits_;
+  uint32_t stages_;
+  uint32_t width_;
+  std::vector<uint8_t> last_;
+  std::vector<SimPortInArray<MemRsp>> links_;
+};
+
 class Cache::Impl {
 public:
   Impl(Cache *simobject, const Config &config)
@@ -3933,9 +4024,8 @@ public:
       simobject->core_rsp_out.at(i) = &core_rsp_out_.at(i);
     }
 
-    // Create bank's core crossbar; it carries the bank responses back to the
-    // core ports. A registered core-response port is a network registered at
-    // every level, applied as the response leaves the cache.
+    // A flat crossbar charges the network latency at its output. The
+    // staged network takes those cycles at its switches instead.
     snprintf(sname, 100, "%s-core_xbar", simobject->name().c_str());
     auto bank_sel = [&](const MemCrossBar::ReqType &req) {
       return params_.addr_bank_id(req.addr);
@@ -3944,6 +4034,10 @@ public:
       // one buffered arbiter per core port over the bank lanes
       VX_ASSERT(config_.core_out_buf, "read merging needs a registered core-response port");
       core_rsp_delay_ = 1;
+    } else if (config_.model_rsp_omega && config_.nc_enable && config_.core_out_buf
+               && (num_banks > 2 || config_.num_inputs > 2)) {
+      omega_.emplace(simobject, num_banks, config_.num_inputs, crsq);
+      bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 1);
     } else if (config_.core_out_buf) {
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel, 0,
                                             use_nc_arb() ? omega_stages(num_banks, config_.num_inputs) : 0, crsq);
@@ -3975,7 +4069,8 @@ public:
       // bind core ports
       port_arb_->ReqOut.at(i).bind(&banks_.at(i)->core_req_in);
       port_arb_->attach_bank(i, &banks_.at(i)->core_req_in);
-      auto &queue = rsp_mcast_ ? rsp_mcast_->RspIn.at(i) : bank_core_xbar_->RspIn.at(i);
+      auto &queue = omega_ ? omega_->input(i)
+                          : rsp_mcast_ ? rsp_mcast_->RspIn.at(i) : bank_core_xbar_->RspIn.at(i);
       if (VX_CFG_CACHE_QUEUE_MODEL) {
         queue.set_registered_ready(true);
       }
@@ -4033,6 +4128,9 @@ public:
     init_cycles_ = SimPlatform::instance().launch_resetting() ? 0 : params_.sets_per_bank;
     port_arb_->set_init_cycles(init_cycles_);
     last_nc_ = false;
+    if (omega_) {
+      omega_->reset();
+    }
     if (bound_) {
       bound_->responses.reset();
       std::fill(bound_->last_nc.begin(), bound_->last_nc.end(), false);
@@ -4119,6 +4217,9 @@ public:
       }
     }
 
+    if (omega_) {
+      omega_->tick(bank_rsp_in_);
+    }
     if (bound_) {
       return;
     }
@@ -4272,7 +4373,8 @@ public:
       MemRsp rsp{token.tag, token.hart_id, token.uuid};
       // the answer reaches the response path through a registered buffer, a
       // cycle after the token is taken
-      if (simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_ + 1)) {
+      if (omega_ ? omega_->enqueue_flush(rsp, i)
+                 : simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_ + 1)) {
         DT(3, simobject_->name() << " flush-rsp: " << rsp);
         if (std::find(next + 1, rsp_pending_.end(), true) == rsp_pending_.end()) {
           flush_state_ = FlushState::Idle;
@@ -4436,6 +4538,7 @@ private:
   std::vector<MemArbiter::Ptr> nc_mem_arbs_;
   CachePortArb::Ptr port_arb_;
   MemCrossBar::Ptr bank_core_xbar_;
+  std::optional<CacheRspOmega> omega_;
   CacheRspMcast::Ptr rsp_mcast_;
   // the core-response network's levels, then the non-cacheable bypass
   // layer's response arbiter
