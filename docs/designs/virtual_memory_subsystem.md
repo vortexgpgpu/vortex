@@ -867,8 +867,8 @@ Testing knobs: `VORTEX_RANDOMIZE_VA=0|1` and `VORTEX_VA_SEED=N` (§8.4);
 identity VA, as GPU drivers back allocations with 2 MB pages, so a buffer costs
 no TLB entry per 4 KB page (per-buffer access flags are not enforced, and it
 cannot be combined with `VORTEX_RANDOMIZE_VA`);
-`VX_CFG_VM_ADDR_MODE=BARE` in `CONFIGS` builds the VM hardware but runs
-untranslated.
+No build flag selects SATP BARE mode: `VX_VM_ADDR_MODE` (`VX_types.toml`)
+is fixed by XLEN (SV32 or SV39).
 
 ---
 
@@ -906,7 +906,7 @@ sizes must be powers of two ≥ 2 (static asserts).
 | case | app / mode | exercises |
 |---|---|---|
 | `isa-1..5` | sgemm, diverge, dogfood, raycast, gfx_draw3d | translated ISA and graphics workloads |
-| `isa-6..10` | same, `VX_CFG_VM_ADDR_MODE=BARE` | VM hardware built, translation off |
+| `isa-6..10` | same as `isa-1..5` (BARE is not selectable) | repeats `isa-1..5` |
 | `tlb-stress-l1/l2/walk` | `vm_test -t0 -p1/32/128` | strided pages fitting L1 / L2 / neither, randomized VA |
 | `vm-fence` | `vm_test -t1` | stores + fence + peer reads across pages |
 | `vm-drain` | `vm_test -t2` | trailing stores visible to the host with no fence |

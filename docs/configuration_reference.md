@@ -344,7 +344,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 
 | knob | default | description |
 |---|---|---|
-| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | Cluster-level DXA engine count, decoupled from cores/socket size. |
+| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | DXA: copy workers in each socket's DXA engine (one engine per socket). |
 | `VX_CFG_DXA_MEM_PORTS` | `min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)` | DXA: memory ports of the cluster's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |
 | `VX_CFG_DXA_MAX_INFLIGHT` | `8` | DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2. |

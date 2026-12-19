@@ -251,6 +251,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Design Compiler synthesis keeps interface modports, and `VX_tcu_unit_top` measures the WGMMA tile buffers.** Stripped
   modports made every interface port inout (multiply-driven nets, a false 800 ns path); the wrapper's tied-off LMEM tag and
   WGMMA uop fields let DC delete the tile buffers (+111 um2 for WGMMA, now +2,938 um2; ASAP7, 1 GHz, NT=32).
+- **CI cases set only knobs `VX_config.toml` defines.** Ten `sgemm2_dxa` cases set the renamed `VX_CFG_NUM_DXA_UNITS=4` and
+  built one DXA worker; they now set `VX_CFG_NUM_DXA_CORES=4`. `ci/testcase.py lint` rejects a `-DVX_CFG_*` the toml lacks;
+  `isa-6..10` dropped the dead `VX_CFG_VM_ADDR_MODE=BARE` (BARE is not selectable, so they repeat `isa-1..5`).
 - **The near/far triangle clip makes at most 3 subtriangles.** A vertex the near plane cut could round onto the other side of
   the far plane than both ends of its edge: SIMT and SimX setup then wrote past their buffers, GEOM dropped a subtriangle. The
   vertex now takes its edge's side. Cases: `gfx_clip` (`unittest:sw`), `raster_geom_core` (`unittest:hw-raster-geom`).

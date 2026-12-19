@@ -776,7 +776,7 @@ VX_CFG_TCU_ALIGN_BITS_FP8 = 24
 VX_CFG_TCU_ALIGN_BITS_MAX = "expr: max(24, max($VX_CFG_TCU_ALIGN_BITS_TF32, max($VX_CFG_TCU_ALIGN_BITS_FP16, $VX_CFG_TCU_ALIGN_BITS_FP8)))"
 
 [dxa]
-# Cluster-level DXA engine count, decoupled from cores/socket size.
+# DXA: copy workers in each socket's DXA engine (one engine per socket).
 VX_CFG_NUM_DXA_CORES = "expr: max(1, up($VX_CFG_NUM_CORES / 8))"
 # DXA: memory ports of the cluster's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet.
 VX_CFG_DXA_MEM_PORTS = "expr: min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)"
