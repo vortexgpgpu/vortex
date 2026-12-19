@@ -294,6 +294,12 @@ inline void vx_dxa_issue_5d_multicast_wg(uint32_t desc_slot,
 //  co-resident on one core in contiguous cta_local_id slots starting at
 //  the issuer's id. Without this contract the helper is correctness-fragile
 //  on grids larger than one cluster.
+//
+//  group_bar must count this cluster's members only. When several clusters
+//  can be resident on one core, construct it in the issuer's slot
+//  (vortex::group_barrier's cta_slot): on a shared barrier one cluster's
+//  arrivals complete another's generation, and an issuer can multicast
+//  before its own receivers are ready.
 // ════════════════════════════════════════════════════════════════════════
 #ifdef __cplusplus
 

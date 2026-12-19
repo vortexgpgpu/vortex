@@ -311,8 +311,11 @@ intrinsics `vx_dxa_issue_{1..5}d_wg` and `..._multicast_wg`, plus the C++
 `vortex::dxa_multicast_{1..5}d` helper classes
 ([`:321-468`](../../sw/kernel/include/vx_dxa.h#L321)) that bundle
 `expect_tx` + mask + `group_barrier` rendezvous and issue from
-`get_cluster_rank()==0`. `vx_barrier_arrive_expect_tx` (`vx_intrinsics.h`)
-and `vortex::barrier::arrive_expect_tx` register a stage's copies and arrive:
+`get_cluster_rank()==0`. The rendezvous must count one cluster only: when
+clusters share a core, each passes its rank-0 slot as the barrier's
+`cta_slot`
+([cta_dispatch_architecture.md §4.5](cta_dispatch_architecture.md#45-what-actually-keeps-a-cluster-on-one-core)).
+`vx_barrier_arrive_expect_tx` (`vx_intrinsics.h`) and `vortex::barrier::arrive_expect_tx` register a stage's copies and arrive:
 one instruction with `VX_CFG_BAR_ARRIVE_TX_ENABLE`, `expect_tx` then `arrive`
 without it. `sgemmx_tcu_wg`'s producer warp arrives on each stage's full
 barrier this way.
