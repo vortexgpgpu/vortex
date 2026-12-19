@@ -71,7 +71,7 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   ([`VX_types.toml:278-291`](../../VX_types.toml#L278)) — see §7.
 - **Config** ([`VX_config.toml:778-788`](../../VX_config.toml#L778)):
   `VX_CFG_NUM_DXA_CORES = max(1, ceil(NUM_CORES/8))` (workers per engine),
-  `VX_CFG_DXA_QUEUE_SIZE = 16`, `VX_CFG_DXA_MAX_INFLIGHT = 8`,
+  `VX_CFG_DXA_QUEUE_SIZE = 16`,
   `VX_CFG_DXA_CONTEXTS = 2` (transfers per worker, any count of at least 1;
   §4.1),
   `VX_DCR_DXA_DESC_COUNT = 16`.
@@ -117,8 +117,8 @@ queue out to `NUM_DXA_CORES` workers.
 | [`VX_dxa_desc_table.sv`](../../hw/rtl/dxa/VX_dxa_desc_table.sv) | DCR-written descriptor RAM, single read port. |
 | [`VX_dxa_worker.sv`](../../hw/rtl/dxa/VX_dxa_worker.sv) | Structural wiring of the active pipeline + watchdog. |
 | [`VX_dxa_setup.sv`](../../hw/rtl/dxa/VX_dxa_setup.sv) | Transfer contexts (active bits, per-context metadata, §4.1) + decoupled setup engine (overlaps setup with prior drain); 3 DSP multipliers compute rolling-cursor deltas, OOB limits, K-major params. |
-| [`VX_dxa_addr_gen.sv`](../../hw/rtl/dxa/VX_dxa_addr_gen.sv) | Single rolling-cursor `gmem_cursor_r` + 4-level ripple odometer; one beat/cycle. |
-| [`VX_dxa_gmem_req.sv`](../../hw/rtl/dxa/VX_dxa_gmem_req.sv) | Issues GMEM reads; `slot_table_r[MAX_OUTSTANDING]` per-tag credit model (≤8 inflight); tags each line with its context and counts each context's lines; direct-drains responses to smem_wr. |
+| [`VX_dxa_addr_gen.sv`](../../hw/rtl/dxa/VX_dxa_addr_gen.sv) | Single rolling-cursor `gmem_cursor_r` + 4-level ripple odometer; one beat/cycle; tags each line with where it lands (§4.2). |
+| [`VX_dxa_gmem_req.sv`](../../hw/rtl/dxa/VX_dxa_gmem_req.sv) | Issues GMEM reads tagless (§4.2): the tag carries where the line lands and its context, so nothing is kept per read and only the memory's backpressure bounds the reads in flight; out-of-bounds lines queue their tags; counts each context's lines. |
 | [`VX_dxa_smem_wr.sv`](../../hw/rtl/dxa/VX_dxa_smem_wr.sv) | Barrel-shift drain → 1 LMEM word/beat; K-major per-element scatter; serial multicast replay; completion flag on last write. |
 | [`VX_dxa_completion.sv`](../../hw/rtl/dxa/VX_dxa_completion.sv) | Instantiated **per core** in [`VX_mem_unit.sv:183`](../../hw/rtl/core/VX_mem_unit.sv#L183) (LMEM side): snoops bank writes, reads the completion attr, pushes `bar_addr` into a FIFO deep enough for the larger of a multicast burst (`NUM_WARPS`) and one completion per context of every worker → `txbar_bus_if`. |
 | [`VX_dxa_watchdog.sv`](../../hw/rtl/dxa/VX_dxa_watchdog.sv) | `RUNTIME_ASSERT` on `STALL_TIMEOUT` cycles of no progress. |
@@ -143,11 +143,11 @@ queue out to `NUM_DXA_CORES` workers.
    Setup overlaps the previous transfer's drain (staged → active); the staged
    transfer takes a transfer context (§4.1).
 5. **Address gen.** `VX_dxa_addr_gen` emits one
-   `(cl_addr, smem_byte_addr, byte_offset, valid_length, oob, last)` per
-   cycle from the rolling cursor + ripple odometer.
-6. **GMEM read.** `VX_dxa_gmem_req` allocates a `slot_table_r` tag
-   (≤ `DXA_MAX_INFLIGHT=8`) and issues the read (OOB lines synthesize
-   immediate arrival, no bus traffic), direct-draining the response.
+   `(cl_addr, tag, oob, last)` per cycle from the rolling cursor + ripple
+   odometer, the tag saying where the line lands.
+6. **GMEM read.** `VX_dxa_gmem_req` issues the read with that tag and its
+   context (OOB lines read nothing and queue their tag), and turns each
+   response's tag into its destination, offset and length (§4.2).
 7. **SMEM write.** `VX_dxa_smem_wr` barrel-shift-aligns and drains one
    LMEM word/beat. The transfer's final write carries the completion flag:
    with one context the last cache line is deferred until it is alone, with
@@ -227,15 +227,15 @@ slower (1 element/beat) but is amortized over many WGMMA micro-ops.
 
 With one transfer at a time, a worker issues no read of the next transfer
 until the last line of the current one is written: every transfer pays a
-memory round trip with the read slots draining. `VX_CFG_DXA_CONTEXTS` lets a
+memory round trip with its reads draining. `VX_CFG_DXA_CONTEXTS` lets a
 worker run several transfers at once, without a second address generator,
-slot table or write port:
+read path or write port:
 
 ![DXA transfer contexts](../assets/img/dxa_transfer_contexts.svg)
 
 The staged transfer (①) takes a context (②) under the start rule below; the
-address generator (③) issues the lines of one context at a time into the
-shared read slots (④); lines drain in arrival order (⑤) while each context
+address generator (③) issues the lines of one context at a time as reads
+tagged with their context (④); lines drain in arrival order (⑤) while each context
 counts its own (⑥); the write that empties a context completes it (⑦).
 
 - **Start.** The one staged transfer starts in the lowest idle context, or in
@@ -244,8 +244,8 @@ counts its own (⑥); the write that empties a context completes it (⑦).
   the running transfers are row-major unicast. Any other transfer (multicast,
   K-major, Flat, BlockMajor) starts on an idle worker and runs alone, so the
   replay and scatter state is not replicated.
-- **Read slots** are shared by all contexts. Each slot records its line's
-  context.
+- **Reads in flight** are shared by all contexts. Each read's tag names its
+  line's context (§4.2).
 - **Completion.** Each context counts its lines in flight and knows when all
   are issued; the write that finishes its only remaining line completes it.
   Lines therefore drain in arrival order and no line waits for being last; the
@@ -253,22 +253,22 @@ counts its own (⑥); the write that empties a context completes it (⑦).
 - **State per context:** core, uuid, barrier, notify and fill value
   (`dxa_ctx_meta_t`), an active bit, an issued bit and a line count. Contexts
   are compared by index, never decoded from address bits, so any count works.
-- **Forward progress.** A context releases only after its last write, reads of
-  older transfers always hold their slots, and a multicast or scatter transfer
+- **Forward progress.** A context releases only after its last write, a read
+  waits on the memory alone, never on another transfer's lines, and a multicast
+  or scatter transfer
   starts once the running ones drain; no new transfer passes a staged one.
 - **Write order.** Two transfers in flight to overlapping local memory have
   no defined order between their writes, as with PTX bulk copies: software
   waits on a transfer's barrier before it reuses or rewrites its buffer.
 
-Contexts shorten the gap between transfers; the number of reads in flight
-stays `VX_CFG_DXA_MAX_INFLIGHT`, which bounds the throughput of long copies.
-A worker sets up one transfer at a time, so one core issuing short copies back
+Contexts shorten the gap between transfers; the reads in flight of long
+copies are bounded by the memory system alone (§4.2). A worker sets up one transfer at a time, so one core issuing short copies back
 to back keeps about four in flight, and four cores sharing a worker about seven
 (`dxa_overlap`, SimX, 2026-12-17); counts past 8 add area and no overlap.
 
 **Default 2.** With 1 context the worker is the single-transfer engine, cycle
 for cycle. At 2 contexts no dxa perf_gate kernel gets slower on rtlsim
-(2026-12-18, MAX_INFLIGHT 8), for +1% DXA FFs (Beacon):
+(2026-12-18, 8 reads in flight), for +1% DXA FFs (Beacon):
 
 | case | 1 context | 2 contexts |
 |---|---|---|
@@ -283,6 +283,41 @@ Before the TCU kept a CTA's WGMMA micro-ops together, earlier DXA completions
 changed which CTA reached the TCU next, and its shared B row was evicted more
 often: perf_gate-wgmma-dxa ran 0.6% slower at 2 contexts. Asynchronous WGMMA
 with the least-advanced B-row rule removed that loss.
+
+### 4.2 Tagless reads
+
+A read stores nothing per line: its tag says where its line lands, for every
+layout (row-major of any rank, rows off line boundaries, out of bounds,
+K-major, Flat, BlockMajor, multicast), so the DXA sets no bound on its reads
+in flight; the memory system's backpressure does. There is no in-flight knob.
+
+- **Tag** (`dxa_line_tag_t`, `LMEM_LOG_SIZE + 12` bits, under the transfer
+  context): the line's LMEM byte address, and the offset and length of its
+  bytes in the line (a whole line encoded as zero length). For Flat and
+  BlockMajor the address field holds `{K-row, N}` instead, N the index of
+  the line's first element, `lg_tcN + lg_nsteps` bits wide (such a row is a
+  power of two of elements). With one context the context bit marks the
+  transfer's last line.
+- **Request side.** The address generator already walks each line's LMEM
+  address, offset and length (the row-major address advances by the length,
+  N by the length's elements), so the tag costs no arithmetic. The request
+  leaves through a two-entry buffer of its address and tag only; the data,
+  byte enables and attributes of a read are constants set past it.
+- **Response side.** No arithmetic: the tag's fields are the line's
+  placement, as the slot read it replaces. The SMEM writer splits a Flat or
+  BlockMajor place into its K-row and N with the transfer's row width.
+- **Out-of-bounds lines** read nothing: their tags wait in a two-entry queue
+  for a cycle with no response.
+- **Counts.** Each context counts its lines between issue and drain
+  (`LMEM_LOG_SIZE + 1` bits: each line writes a byte of the tile).
+- **Width.** The DXA's read tag sets the socket's memory tag where it is
+  the widest (`DXA_GMEM_TAG_WIDTH`), and every tag store below it widens with
+  it: a 4-socket GPU with a 4-bank L2 spends about 3.1K LUTs and 6.3K FFs on
+  the 19 extra bits, against 2.1K LUTs and 6.1K FFs the DXAs save; a DXA with
+  more workers, or a deeper in-flight need, saves proportionally more.
+- **Alignment.** The DXA API states no alignment for the base, the strides or
+  the local memory address, and none is needed: a row's offset in its first
+  line and its length place any byte. K-major keeps element-aligned lines.
 
 ---
 
@@ -300,7 +335,9 @@ with K-major and serial multicast replay modeled. The SimX worker is a
 not the RTL's per-stage objects — it matches RTL behavior and the three
 SimX design rules, but not module-by-module structure (see §7). Its transfer
 contexts follow §4.1, including the two-cycle handover of the address
-generator to a transfer that starts beside running ones.
+generator to a transfer that starts beside running ones, and its reads follow
+§4.2: no bound on the reads in flight, and out-of-bounds lines through a
+two-entry queue from the cycle after their issue.
 
 ---
 

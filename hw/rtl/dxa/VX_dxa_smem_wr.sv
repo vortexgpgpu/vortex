@@ -29,7 +29,6 @@
 `include "VX_define.vh"
 
 module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
-    parameter MAX_OUTSTANDING = 8,
     parameter CL_SIZE         = `VX_CFG_L2_WORD_SIZE,
     parameter SMEM_WORD_SIZE  = DXA_LMEM_WORD_SIZE,
     parameter SMEM_ADDR_WIDTH = DXA_LMEM_ADDR_W,
@@ -37,8 +36,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter CTXS            = 1,
     localparam CTX_W          = `LOG2UP(CTXS),
     localparam CL_OFF_BITS    = `CLOG2(CL_SIZE),
-    localparam TAG_W          = `CLOG2(MAX_OUTSTANDING),
-    localparam SEQ_W          = `CLOG2(MAX_OUTSTANDING + 1)
+    localparam SEQ_W          = DXA_LINE_CNT_W
 ) (
     input  wire                        clk,
     input  wire                        reset,
@@ -54,22 +52,18 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Direct drain channel (from gmem_req).
     input  wire                        sw_valid,
     output wire                        sw_ready,
-    input  wire [TAG_W-1:0]            sw_tag,
     input  wire [GMEM_DATAW-1:0]       sw_data,
-    input  wire [DXA_SMEM_ADDR_W-1:0]  sw_smem_byte_addr,
+    input  wire [DXA_SMEM_ADDR_W-1:0]  sw_smem_byte_addr, // tiled: {K-row, N}
     input  wire [CL_OFF_BITS-1:0]      sw_byte_offset,
     input  wire [CL_OFF_BITS:0]        sw_valid_length,
     input  wire                        sw_oob,
     input  wire                        sw_last,
-    input  wire [15:0]                 sw_k_row,    // tiled scatter
-    input  wire [15:0]                 sw_n_base,   // tiled scatter
     input  wire [SEQ_W-1:0]            sw_outstanding,
     input  wire [CTX_W-1:0]            sw_ctx,      // transfer context of the CL
     input  wire [CTXS-1:0]             ctx_last,    // every line issued, one left in flight
 
-    // Resource release to gmem_req (per-tag, OOO).
+    // A line drained, and its context (to gmem_req).
     output wire                        release_en,
-    output wire [TAG_W-1:0]            release_tag,
     output wire [CTX_W-1:0]            release_ctx,
 
     // SMEM bus interface (writes only).
@@ -176,6 +170,9 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [15:0]                intra_khi_mask_q, intra_klo_mask_q;
     reg [4:0]                 intra_khi_sh_q, intra_n_sh_q;
     reg [3:0]                 esize_q;
+    // A tiled line's place is {K-row, N}, N lg_tcN + lg_nsteps bits wide.
+    reg [3:0]                 lg_row_q;
+    reg [DXA_SMEM_ADDR_W-1:0] n_mask_q;
     wire is_flat_w = (dest_mode_q == DXA_DEST_FLAT);
     wire [15:0] tcn_mask_w = (16'd1 << lg_tcN_q) - 16'd1;
     wire [4:0] step_sh_w = is_flat_w ? (5'(lg_ratio_q) + 5'(esize))
@@ -202,6 +199,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         intra_n_sh_q     <= step_sh_w;
         intra_klo_mask_q <= (16'd1 << (is_flat_w ? lg_ratio_q : lg_bkK_q)) - 16'd1;
         esize_q          <= esize;
+        lg_row_q         <= lg_tcN_q + lg_nsteps_q;
+        n_mask_q         <= (DXA_SMEM_ADDR_W'(1) << (lg_tcN_q + lg_nsteps_q)) - DXA_SMEM_ADDR_W'(1);
     end
 
     // ════════════════════════════════════════════════════════════════════
@@ -216,7 +215,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Pending slot (1-deep skid from sw channel).
     // ════════════════════════════════════════════════════════════════════
     reg                       pend_valid_r;
-    reg [TAG_W-1:0]           pend_tag_r;
     reg [DXA_SMEM_ADDR_W-1:0] pend_smem_byte_addr_r;
     reg [CL_OFF_BITS:0]       pend_valid_length_r;
     // Tiled scatter: the CL's raw (k, n) captured from the sw channel, its n
@@ -224,7 +222,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // shared permute one cycle after capture (pend_calc_r marks it pending;
     // fb-load waits on it — a CL drains over many beats, so the extra cycle
     // is off the steady state).
-    reg [15:0]                pend_k_r, pend_n_r;
+    reg [DXA_SMEM_ADDR_W-1:0] pend_k_r, pend_n_r;
     reg [DXA_SMEM_ADDR_W-1:0] pend_dest_addr_r;
     reg [15:0]                pend_n_in_r;
     reg                       pend_calc_r;
@@ -239,12 +237,11 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // drain ahead of it. CTXS > 1: takes a CL while pend is occupied.
     // ════════════════════════════════════════════════════════════════════
     reg                       defer_valid_r;
-    reg [TAG_W-1:0]           defer_tag_r;
     reg [DXA_SMEM_ADDR_W-1:0] defer_smem_byte_addr_r;
     reg [CL_OFF_BITS:0]       defer_valid_length_r;
     reg [FILL_CAP*8-1:0]      defer_data_r;   // fine-positioned (see pend_data_r)
     reg [COARSE_W-1:0]        defer_coarse_r; // coarse word count (see pend_coarse_r)
-    reg [15:0]                defer_k_r, defer_n_r;
+    reg [DXA_SMEM_ADDR_W-1:0] defer_k_r, defer_n_r;
     reg [DXA_SMEM_ADDR_W-1:0] defer_dest_addr_r;
     reg [15:0]                defer_n_in_r;
     reg                       defer_calc_r;
@@ -254,7 +251,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Drain fill buffer
     // ════════════════════════════════════════════════════════════════════
     reg                        fb_active_r;
-    reg [TAG_W-1:0]            fb_tag_r;
     wire                       fb_last;  // its drain completes the transfer
     wire [CTX_W-1:0]           fb_ctx;   // its transfer context
     wire dxa_ctx_meta_t        fb_meta;  // and that context's metadata
@@ -452,7 +448,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [FILL_CAP*8-1:0]      fb_load_data            = fb_load_fine >> {fb_load_coarse, {SMEM_DATAW_LOG{1'b0}}};
     wire [DXA_SMEM_ADDR_W-1:0] fb_load_smem_byte_addr  = use_pend_for_fb ? pend_smem_byte_addr_r : defer_smem_byte_addr_r;
     wire [CL_OFF_BITS:0]       fb_load_valid_length    = use_pend_for_fb ? pend_valid_length_r : defer_valid_length_r;
-    wire [TAG_W-1:0]           fb_load_tag             = use_pend_for_fb ? pend_tag_r : defer_tag_r;
     wire [DXA_SMEM_ADDR_W-1:0] fb_load_dest_addr       = use_pend_for_fb ? pend_dest_addr_r : defer_dest_addr_r;
     wire [15:0]                fb_load_n_in            = use_pend_for_fb ? pend_n_in_r : defer_n_in_r;
 
@@ -491,8 +486,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // cycle apart, so one shared pipeline serves both slots, pend first.
     wire calc_pend  = pend_calc_r;
     wire calc_defer = defer_calc_r && ~pend_calc_r;
-    wire [15:0] calc_k = calc_pend ? pend_k_r : defer_k_r;
-    wire [15:0] calc_n = calc_pend ? pend_n_r : defer_n_r;
+    wire [15:0] calc_k = 16'(calc_pend ? pend_k_r : defer_k_r);
+    wire [15:0] calc_n = 16'(calc_pend ? pend_n_r : defer_n_r);
 
     wire [15:0] calc_n_blk   = calc_n >> lg_tcN_q;
     wire [15:0] calc_n_in    = calc_n & tcn_mask_q;
@@ -512,13 +507,15 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [DXA_SMEM_ADDR_W-1:0] calc_dest_addr = smem_base_q
         + DXA_SMEM_ADDR_W'((calc_blk_r << calc_sh2_q) + calc_intra_r);
 
-    wire [15:0] sw_n_in = sw_n_base & tcn_mask_q;
+    wire [DXA_SMEM_ADDR_W-1:0] sw_k_row = sw_smem_byte_addr >> lg_row_q;
+    wire [DXA_SMEM_ADDR_W-1:0] sw_n_base = sw_smem_byte_addr & n_mask_q;
+    // N's phase in its n-block (tcN divides the row).
+    wire [15:0] sw_n_in = 16'(sw_smem_byte_addr) & tcn_mask_q;
 
     wire [GMEM_DATAW-1:0] sw_payload      = sw_oob ? cfill_replicated : sw_data;
     wire [FILL_CAP*8-1:0] sw_padded       = (FILL_CAP*8)'(sw_payload) << (POS_BIAS*8);
     // Capture applies the fine shift only; coarse follows at fb-load.
-    wire [FILL_CAP*8-1:0] sw_fine_shifted = (sw_valid_length != 0)
-        ? (sw_padded >> {sw_fine_amt, 3'b000}) : '0;
+    wire [FILL_CAP*8-1:0] sw_fine_shifted = sw_padded >> {sw_fine_amt, 3'b000};
 
     // ════════════════════════════════════════════════════════════════════
     // Sequential update
@@ -545,7 +542,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             km_rd_off_r      <= '0;
             fb_n_in_r        <= '0;
             fb_n_wrap_r      <= 1'b0;
-            fb_tag_r         <= '0;
         end else begin
             // ── Drain advance (mid-CL beat) ──
             if (drain_fire && ~drain_will_empty) begin
@@ -582,7 +578,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 km_rd_off_r      <= '0;
                 fb_n_in_r        <= fb_load_n_in;
                 fb_n_wrap_r      <= (fb_load_n_in == tcn_mask_q);
-                fb_tag_r         <= fb_load_tag;
                 fb_active_r      <= 1'b1;
             end else if (drain_emptying_now) begin
                 fb_data_r   <= '0;
@@ -614,7 +609,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
             // ── pend slot management ──
             if (sw_pend_path) begin
-                pend_tag_r            <= sw_tag;
                 pend_smem_byte_addr_r <= sw_smem_byte_addr;
                 pend_valid_length_r   <= sw_valid_length;
                 pend_data_r           <= sw_fine_shifted;
@@ -631,7 +625,6 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
             // ── defer slot management ──
             if (sw_defer_path) begin
-                defer_tag_r            <= sw_tag;
                 defer_smem_byte_addr_r <= sw_smem_byte_addr;
                 defer_valid_length_r   <= sw_valid_length;
                 defer_data_r           <= sw_fine_shifted;
@@ -649,12 +642,11 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
 
     // ════════════════════════════════════════════════════════════════════
-    // Resource release (per-tag, OOO)
+    // Line drained
     // ════════════════════════════════════════════════════════════════════
     wire drain_complete = drain_fire && drain_will_empty;
 
     assign release_en  = drain_complete;
-    assign release_tag = fb_tag_r;
     assign release_ctx = fb_ctx;
 
     // ════════════════════════════════════════════════════════════════════
@@ -839,8 +831,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     always @(posedge clk) begin
         if (~reset) begin
             if (sw_accept) begin
-                $write("DXA_PIPE,%0d,SW_RX,tag=%0d,oob=%0d,last=%0d,path=%s\n",
-                    $time, sw_tag, sw_oob, sw_last,
+                $write("DXA_PIPE,%0d,SW_RX,ctx=%0d,smem=0x%0h,oob=%0d,last=%0d,path=%s\n",
+                    $time, sw_ctx, sw_smem_byte_addr, sw_oob, sw_last,
                     sw_defer_path ? "defer" : "pend");
             end
             if (smem_req_fire) begin

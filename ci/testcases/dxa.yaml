@@ -755,7 +755,7 @@ tests:
   check: model_parity
   via: blackbox
   app: dxa_overlap
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_DXA_CONTEXTS=8 -DVX_CFG_DXA_MAX_INFLIGHT=32
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_DXA_CONTEXTS=8
   shape:
     cores: 4
 - id: model_parity-dxa_overlap-ctx16

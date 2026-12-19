@@ -28,9 +28,6 @@
 
 using namespace vortex;
 
-// response tags index the in-flight slots by masking
-static_assert(VX_CFG_DXA_MAX_INFLIGHT >= 2 && (VX_CFG_DXA_MAX_INFLIGHT & (VX_CFG_DXA_MAX_INFLIGHT - 1)) == 0,
-              "DXA_MAX_INFLIGHT must be a power of two of at least 2");
 static_assert(VX_CFG_DXA_CONTEXTS >= 1, "a DXA worker needs at least one transfer context");
 
 namespace {
@@ -55,6 +52,9 @@ constexpr uint32_t kSmemWrLatency = 2;
 // The address generator takes a transfer that starts beside running ones two
 // cycles after its last line of the previous one.
 constexpr uint32_t kAguHandover = 2;
+// Out-of-bounds lines read nothing: they wait in a queue for a cycle with no
+// response, from the cycle after their issue.
+constexpr uint32_t kOobQueueDepth = 2;
 
 } // namespace
 
@@ -99,16 +99,16 @@ public:
     uint32_t ctx;              // transfer context the line belongs to
   };
 
-  // ── Inflight slot for a GMEM read ──────────────────────────────────
+  // ── A line between its issue and its last write ─────────────────────
+  // The hardware keeps nothing of it: its read's tag says where it lands.
+  // The model's entry stands for that tag.
   struct InflightSlot {
     bool      allocated = false;
-    bool      rsp_arrived = false;
-    bool      oob_pending = false;  // OOB line waiting for its turn into smem_wr
+    bool rsp_arrived = false;
     bool deferred = false;          // in the second line register (see capture_line)
     uint64_t capture_cycle = 0;     // cycle the line entered its line register
     uint64_t  ready_cycle = 0;  // first cycle the line can be written to SMEM
-    uint64_t  free_cycle = 0;   // first cycle the slot can carry a new read
-    LineWork  work;            // captured at allocation
+    LineWork work;              // what its tag says
     std::shared_ptr<mem_block_t> rsp_data;
   };
 
@@ -147,10 +147,11 @@ public:
     uint32_t                ag_idx = 0;          // next entry to issue (gmem_req)
     uint64_t ag_done_cycle = 0;                  // cycle the last entry was issued
 
-    // gmem_req → smem_wr inflight bookkeeping.
-    std::array<InflightSlot, VX_CFG_DXA_MAX_INFLIGHT> inflight;
-    std::deque<uint32_t>    issued_order;        // outstanding tags in issue order
+    // gmem_req → smem_wr: the lines between issue and their last write.
+    std::vector<InflightSlot> inflight;
+    std::deque<uint32_t> issued_order;               // lines not yet written, in issue order
     uint32_t                drain_slot = UINT32_MAX; // slot currently draining
+    std::deque<std::pair<uint32_t, uint64_t>> oob_queue; // out-of-bounds lines and their ready cycle
 
     // smem_wr multicast replay state.
     uint32_t                mc_cta_idx = 0;      // 0..cta_indices.size()
@@ -179,7 +180,8 @@ public:
       }
       w.issued_order.clear();
       w.drain_slot = UINT32_MAX;
-      for (auto& s : w.inflight) { s = InflightSlot(); }
+      w.inflight.clear();
+      w.oob_queue.clear();
       w.staged = false;
       w.ag_idx = 0;
       w.mc_cta_idx = 0;
@@ -608,7 +610,7 @@ private:
   }
 
   // ── smem_wr capture: one line per cycle into its line registers ───────
-  // A GMEM response has priority over a pending OOB line. smem_wr holds one
+  // A GMEM response has priority over a queued OOB line. smem_wr holds one
   // line being written and one captured behind it. A second register holds the
   // transfer's last line while others are outstanding, or, with several
   // transfer contexts, any line that finds the first register taken. A
@@ -617,26 +619,22 @@ private:
   void capture_line(Worker& w, SimPortIn<MemRsp>& ch) {
     bool pend_busy  = false;
     bool defer_busy = false;
-    uint32_t oob_slot = UINT32_MAX;
     for (uint32_t i = 0; i < w.inflight.size(); ++i) {
       const auto& s = w.inflight[i];
       if (s.rsp_arrived && i != w.drain_slot) {
         (s.deferred ? defer_busy : pend_busy) = true;
       }
-      if (s.oob_pending && oob_slot == UINT32_MAX) {
-        oob_slot = i;
-      }
     }
 
-    uint32_t slot = oob_slot;
+    uint32_t slot = UINT32_MAX;
+    bool from_oob = false;
     if (!ch.empty()) {
-      slot = uint32_t(ch.peek().tag) & (VX_CFG_DXA_MAX_INFLIGHT - 1);
-      if (!w.inflight[slot].allocated) {
-        ch.pop();
-        return;
-      }
-    }
-    if (slot == UINT32_MAX) {
+      slot = uint32_t(ch.peek().tag);
+      assert(slot < w.inflight.size() && w.inflight[slot].allocated);
+    } else if (!w.oob_queue.empty() && cycle_ >= w.oob_queue.front().second) {
+      slot = w.oob_queue.front().first;
+      from_oob = true;
+    } else {
       return;
     }
 
@@ -646,55 +644,44 @@ private:
     if (defer ? defer_busy : pend_busy) {
       return;
     }
-    if (!ch.empty()) {
+    if (from_oob) {
+      w.oob_queue.pop_front();
+    } else {
       s.rsp_data = ch.peek().data;
       ch.pop();
     }
-    s.oob_pending = false;
     s.rsp_arrived = true;
     s.deferred    = defer;
     s.capture_cycle = cycle_;
     s.ready_cycle = cycle_ + kSmemWrLatency;
   }
 
-  // ── gmem_req: issue MemReqs with available inflight slots ────────────
+  // ── gmem_req: issue one line per cycle ──────────────────────────────
   void tick_worker_gmem_req(Worker& w) {
     // One AGU step per cycle: advance ag_idx by at most one, issuing at most
     // one GMEM read to this worker's ReqIn port (or one OOB skip). A while-loop
-    // here would issue many reads to a single port in one cycle.
+    // here would issue many reads to a single port in one cycle. Only the
+    // memory's backpressure bounds the reads in flight.
     if (w.ag_idx >= w.work_list.size())
       return;
 
-    // Find a free slot.
-    uint32_t slot = UINT32_MAX;
-    for (uint32_t s = 0; s < w.inflight.size(); ++s) {
-      if (!w.inflight[s].allocated && cycle_ >= w.inflight[s].free_cycle) {
-        slot = s;
-        break;
-      }
-    }
-
     const LineWork& lw = w.work_list[w.ag_idx];
+    uint32_t slot = free_slot(w);
 
-    if (slot == UINT32_MAX) {
-      // All slots in flight. Out-of-bounds lines issue no read, so they are
-      // excluded: this counts only reads the slot pool actually held back.
-      if (!lw.oob) {
+    // OOB lines skip the GMEM request; they wait in the OOB queue for a cycle
+    // with no GMEM response (rsp data left null — smem_wr will use cfill).
+    if (lw.oob) {
+      if (w.oob_queue.size() < kOobQueueDepth) {
+        allocate_slot(w, slot, lw);
+        w.oob_queue.emplace_back(slot, cycle_ + 1);
+      } else {
         ++perf_stats_.noslot_stalls;
       }
       return;
     }
 
-    // OOB lines skip the GMEM request entirely; smem_wr takes them in a cycle
-    // with no GMEM response (rsp data left null — smem_wr will use cfill).
-    if (lw.oob) {
-      allocate_slot(w, slot, lw);
-      return;
-    }
-
-    // Issue real GMEM read. Tag = per-worker slot id (gmem_arb_ prepends
-    // its own input-index bits for response routing — we only see slot
-    // bits coming back).
+    // Issue a GMEM read. Its tag stands for where the line lands (gmem_arb_
+    // prepends its own input-index bits for response routing).
     MemReq mreq;
     mreq.addr  = lw.gmem_cl_addr;
     mreq.tag   = slot;
@@ -707,12 +694,21 @@ private:
     allocate_slot(w, slot, lw);
   }
 
-  // The slot takes the line; the address generator steps on.
+  uint32_t free_slot(Worker &w) {
+    for (uint32_t s = 0; s < w.inflight.size(); ++s) {
+      if (!w.inflight[s].allocated) {
+        return s;
+      }
+    }
+    w.inflight.emplace_back();
+    return uint32_t(w.inflight.size() - 1);
+  }
+
+  // The line enters the pipeline; the address generator steps on.
   void allocate_slot(Worker &w, uint32_t slot, const LineWork &lw) {
     auto &s = w.inflight[slot];
     s.allocated = true;
     s.rsp_arrived = false;
-    s.oob_pending = lw.oob;
     s.deferred = false;
     s.rsp_data.reset();
     s.work = lw;
@@ -954,7 +950,6 @@ private:
       s.allocated = false;
       s.rsp_arrived = false;
       s.deferred = false;
-      s.free_cycle = cycle_ + 1;
       s.rsp_data.reset();
       auto it = std::find(w.issued_order.begin(), w.issued_order.end(), w.drain_slot);
       if (it != w.issued_order.end())
@@ -1005,7 +1000,7 @@ DxaCore::DxaCore(const SimContext& ctx, const char* name, Socket* socket)
 
   // Build the GMEM arbiter (VX_CFG_NUM_DXA_CORES workers → kDxaMemPorts L2-facing).
   // Tag layout used by workers: high bit packs worker_id, low bits the
-  // per-worker inflight slot. We pass TAG_SEL_IDX so the arb can route
+  // line's tag. We pass TAG_SEL_IDX so the arb can route
   // responses back to the right input.
   char sname[100];
   snprintf(sname, 100, "%s-gmem-arb", name);
