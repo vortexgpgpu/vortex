@@ -148,6 +148,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A build stops on a `-DVX_CFG_*` that names no knob.** `ci/gen_config.py` rejected only read-only symbols, so a renamed
   or removed knob built the default silently; it now exits with the name (other `-D` flags pass). Fixed the dead flags this
   found in the Xilinx sandbox Makefile and two docs. See [the build doc](docs/designs/build_configuration_system.md) §4.4.
+- **Foldsim simulates `Vortex_gpu` (the XRT top) with its command processor.** The Foldsim runtime is a HAL under the common
+  runtime core. *Why:* Foldsim runs the device as it ships. Needs toolchain v3.0.12 (memory endpoints that take AXI4 bursts);
+  V80 Foldsim refused. See [foldsim.md](docs/designs/foldsim.md).
 - **One GPU top, `Vortex_gpu`, under every platform and OPAE.** `VX_afu_wrap` renamed; OPAE runs it on CCI-P with the display
   engine and the hardware command processor. *Why:* one top for every device as it ships. See
   [fpga_afu_shell.md](docs/designs/fpga_afu_shell.md).

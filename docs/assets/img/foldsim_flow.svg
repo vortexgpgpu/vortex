@@ -40,7 +40,7 @@
 
   <rect x="336" y="90" width="270" height="110" rx="6" class="unit"/>
   <text x="338" y="114" class="tb"><tspan class="num">②</tspan> compile</text>
-  <text x="348" y="136" class="ts">foldsim driver on foldsim_target:</text>
+  <text x="348" y="136" class="ts">foldsim driver on XRT vortex_afu:</text>
   <text x="348" y="152" class="ts">discovered classes, FOLDSIM_FLAGS</text>
   <text x="348" y="168" class="ts">→ foldsim_sim.sv, .json, .vh</text>
 

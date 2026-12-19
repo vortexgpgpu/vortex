@@ -584,7 +584,7 @@ build time.
 
 - **Not on `Vortex_gpu` yet.** The target is Vortex behind its own wrapper,
   with the runtime's software model of the command processor, where the XRT,
-  Kria, AVED and OPAE targets run
+  Kria, AVED, OPAE and Foldsim targets run
   [`Vortex_gpu`](../../hw/rtl/afu/common/Vortex_gpu.sv) and its hardware
   command processor. Moving over needs two bridges the fork lacks: one that
   drives the AXI4-Lite control port `s_axi_ctrl` from the host, and a

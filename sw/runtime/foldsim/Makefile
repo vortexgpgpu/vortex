@@ -37,7 +37,7 @@ CXXFLAGS += $(CONFIGS)
 
 LDFLAGS += -shared -pthread -Wl,-rpath,'$$ORIGIN'
 
-SRCS := $(SRC_DIR)/vortex.cpp $(RT_COMMON_DIR)/utils.cpp $(SIM_COMMON_DIR)/cmd_processor.cpp
+SRCS := $(SRC_DIR)/vortex.cpp $(RT_COMMON_DIR)/utils.cpp
 
 ifeq ($(TARGET), avedsim)
 CXXFLAGS += -DFOLDSIM_EMUL

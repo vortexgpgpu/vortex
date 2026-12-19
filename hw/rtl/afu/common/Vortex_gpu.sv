@@ -20,8 +20,8 @@
 // (VX_CFG_DISPLAY_ENABLE), Vortex with its caches, and the host adapters
 // (reset sequencer, request gates, per-port AXI memory masters). Every FPGA
 // platform top (hw/rtl/afu/<platform>/vortex_afu.v, opae's vortex_afu.sv) and
-// every simulator of the shipped device (xrtsim, kriasim, avedsim, opaesim)
-// instantiates it; rtlsim, Foldsim and FireSim simulate Vortex without it.
+// every simulator of the shipped device (xrtsim, kriasim, avedsim, opaesim,
+// Foldsim) instantiates it; rtlsim and FireSim simulate Vortex without it.
 // The Command Processor is the sole command path.
 //
 // It lives beside its building blocks (VX_afu_*) and their header
