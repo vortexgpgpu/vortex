@@ -580,8 +580,9 @@ merge's waits and the waits granted while an older ticket was held.
 
 **Measured:** cycles in `ci/baselines/perf/graphics.json`
 (`graphics:perf_gate-raster-nt4/nt16:rtlsim`, `…-draw3d-*`, `…-om-*`,
-`…-tex-*`); area and Fmax under key `raster` (and `gfx`, `gfxvm`) in
-`ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`. At
+`…-tex-*`); area and Fmax under key `raster` in
+`ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json` (and `gfx`, `gfxvm` in the
+`xilinx` and `yosys` ones). At
 c4a8d1956 (NT = 16, W = 16): Vivado 16,226 LUT, 15,082 FF, 38 DSP, 8 BRAM at
 306.5 MHz; Yosys ASAP7 19,053 µm² at 1,067 MHz.
 

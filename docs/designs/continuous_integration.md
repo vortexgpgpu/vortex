@@ -405,9 +405,20 @@ Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu`, `cp` and
 `vm`, plus `logic_gate`'s opt-in `gpu`. `asic_gate` uses the
 same group names and gates a subset of the builds (§4.5), so where the two
 gates share a design, a divergence between the tools on the same module is a
-finding, not noise. `logic_gate`'s builds are `fpga_gate`'s, so a
-unit it flags on the `fpga` platform can be read against the Fmax gate's
-critical paths; its `gpu` group adds builds no synthesis gate can afford.
+finding, not noise. `logic_gate` builds only component DUTs, each at the
+`fullgpu64` profile (XLEN 64), the every-feature machine the `gpu` group
+builds whole: `core`, `fpu` (the core's FPU unit, STD FPU), `cache` (L1), `llc` (a
+cluster's L2 with every port it serves), `lmem`, `vm` (TLB and page walker),
+`dxa`, `tfu`, `tcu`, `rtu`, `raster`, `om`, `tex`, `geom`, `cp` (the command
+processor), `kmu` (the kernel launch unit) and `display`. A unit is measured
+at the width and with the features the GPU has, and one profile, not
+per-build flags, says what "every feature" is. Two builds narrow it:
+`tcu`, whose wrapper is one TCU block at issue width one, takes the profile's
+tensor settings without the profile, and `vm` builds a cluster's MMU network
+without its L1 caches and L2, which `cache` and `llc`
+measure. What joins the units (socket and cluster networks, the graphics and
+tensor subsystems) is the `gpu` group's: it needs the self-hosted machine, so
+a pull request's gate does not see it.
 
 #### Platforms
 
@@ -573,7 +584,7 @@ still fails; a re-record without `--against-rev` accepts nothing. The
 acceptance lapses once it lands: when the merge base's own baseline carries
 it, the regression is part of the merge base.
 
-The cell writes `logic_gate.json`, `logic_gate_asic.json` and `logic_gate_l1_sector.json`, renders them
+The cell writes `logic_gate.json` and `logic_gate_asic.json`, renders them
 into the job summary, and uploads per build its log, `beacon_diff.txt`,
 `beacon_area.txt`, `beacon_risk.txt` and `beacon_paths.txt` (the ASIC
 flow's `beacon/report.txt` and `beacon/area.txt`) as the
@@ -604,6 +615,9 @@ Vivado needs 48 hours and more on these designs; Beacon needs about 30 minutes.
 | `gpu_rtx5080` | 53 min | 20.4 GiB | 12.6 M |
 | `gpu_full64` | 50 min | 28.9 GiB | 13.1 M |
 | `gpu_full32` | 37 min | 25.1 GiB | 9.7 M |
+
+The `gpu_full*` rows were measured when the fullgpu profiles put the LLC in an L3; they now have
+a 16 MB L2 per cluster and no L3, and are re-measured with the gpu group's re-record.
 
 Measured at the `top` DUT, 4 cores each, one build at a time on a loaded
 machine (Beacon bf6d2b5ac); none fits a 16 GB hosted runner. The builds use 4

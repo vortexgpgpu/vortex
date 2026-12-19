@@ -44,10 +44,8 @@
 # DUTs are gated at NT=NW=8, and `top` and `gfx` at NT=NW=4: at 8/8 they peak
 # at 18.6 and 19.5 GB. fpga_gate.yaml gates the full-width configurations.
 #
-# `vm` once passed a hosted nightly at 1.0M cells in 11 minutes only because its
-# L2 was a BYPASS: VX_vm_top wires the L2 as
-# `VX_cache_wrap #(.PASSTHRU(!`VX_CFG_L2_ENABLED))`, and the Yosys catalog was
-# missing L2_ENABLE. It now carries the real 256 KB L2, as `gfx` and `tensor` do.
+# `vm` is the MMU network alone: VX_vm_top builds no L1 caches and no L2, which
+# the cache build and logic_gate's llc measure.
 #
 # logic_gate.yaml's `asic` platform (ci/logic_gate.py --tool beacon_asic)
 # screens the same DUTs with Beacon on every pull request, in minutes, at
@@ -273,7 +271,7 @@ builds:
 # --- vm ----------------------------------------------------------------------
 
 # Standalone MMU network: dTLB + iTLB, pooled L1 TLB MSHR, L2 TLB, PTW walker
-# hierarchy, fed by a 256 KB shared L2.
+# hierarchy, without the caches (the cache build's).
 - id: vm
   group: vm
   dut: vm

@@ -661,13 +661,16 @@ class Beacon(Tool):
                ("risk", "risk_endpoints", "%d", 6),
                ("tied", "tied_bits", "%d", 6))
 
-    # Elaboration and mapping of the widest DUTs; the level count itself is
-    # seconds.
-    weights = {"top": 600, "vortex": 600, "gfx": 600, "core": 300,
-               "tensor": 300, "tcu": 300}
+    # Elaboration and mapping of the widest DUTs at fullgpu64 (seconds
+    # measured at four make jobs); the level count itself is seconds.
+    weights = {"top": 600, "llc": 1140, "core": 740, "raster": 430, "geom": 420,
+               "fpu_unit": 370, "rtu": 320, "tfu": 280, "tcu": 260, "vm": 360,
+               "tex": 150}
     fallback_weight = 120
-    # Measured peaks: together they exceed a 16 GB hosted runner.
-    mem_gb = {"gfx": 9.5, "gfxvm": 10.0}
+    # Measured peaks plus ~10 %. llc is over the budget of a 16 GB hosted runner
+    # (85 %), so it runs alone; the rest pair under it.
+    mem_gb = {"llc": 14.5, "core": 6.0, "rtu": 3.5, "tfu": 3.5, "tcu": 3.5,
+              "raster": 3.0, "geom": 3.0, "fpu_unit": 2.7, "vm": 4.2}
     job_label = "make"
 
     # The netlist exists once `beacon run` starts mapping it; a typo in a
@@ -918,8 +921,12 @@ class BeaconAsic(Tool):
                ("ff", "ff", "%d", 8),
                ("macros", "macros", "%d", 7),
                ("tied", "tied_bits", "%d", 6))
-    weights = {"top": 600, "gfx": 600, "core": 300, "tensor": 300, "vm": 300}
+    weights = {"top": 600, "llc": 1110, "core": 740, "raster": 410, "geom": 390,
+               "rtu": 370, "tcu": 330, "fpu_unit": 330, "vm": 340, "tex": 160}
     fallback_weight = 120
+    # Measured peaks at fullgpu64 plus ~10 %; llc runs alone on a 16 GB runner.
+    mem_gb = {"llc": 14.0, "core": 11.0, "tcu": 4.5, "rtu": 4.2, "fpu_unit": 3.2,
+              "raster": 2.7, "geom": 2.7, "vm": 4.2}
     job_label = "make"
     elab_done = "beacon run"
     phases = (

@@ -34,8 +34,18 @@ LIBS = [ROOT / "hw/rtl/VX_platform.vh", ROOT / "hw/rtl/VX_scope.vh",
 DESIGN = r'''
 `include "VX_platform.vh"
 
+// a union in the interface's struct: CIRCT cannot lower an undriven net of
+// this type, so the pass ties the twins no fold drives
+typedef union packed {
+    logic [3:0] nib;
+    struct packed {
+        logic [1:0] a;
+        logic [1:0] b;
+    } halves;
+} rf_nib_t;
+
 typedef struct packed {
-    logic [3:0] hi;
+    rf_nib_t    hi;
     logic [3:0] lo;
 } rf_pair_t;
 
@@ -592,6 +602,10 @@ class RamFoldTest(unittest.TestCase):
         self.assertIn("not the RAM's clock", why["rf_top.odd.u_slow"])
         self.assertIn("assigned as part of", why["rf_top.odd.u_cat"])
         self.assertIn("procedural blocks", why["rf_top.odd.u_two"])
+        # spare_in's struct twin, which holds a union, has no driver: tied to zero
+        ties = [l for l in self.report.splitlines() if l.startswith("tie ")]
+        self.assertEqual(ties, ["tie rf_top.spare_in.pair__nx: no copied driver reaches it"], self.report)
+        self.assertNotIn("untied", self.report)
 
     def test_flow_patch_is_the_pass_patch(self):
         # gen_sources.sh -F folds exactly as the pass does on its own
@@ -606,6 +620,7 @@ class RamFoldTest(unittest.TestCase):
 
     def test_rams_take_the_registered_address_form(self):
         leaf = (self.tmp / "chk" / "rf_design.sv").read_text()
+        self.assertIn("assign spare_in.pair__nx = '0;", leaf)
         self.assertIn(".OUT_REG (1)", leaf)
         self.assertIn('.RDW_MODE ("W")', leaf)
         self.assertIn(".raddr (raddr__nx)", leaf)
@@ -646,7 +661,7 @@ class RamFoldTest(unittest.TestCase):
     def test_synthesis_patch_lowers_in_circt(self):
         # rf_conn's twin assigns run in spare_conn too, and rf_sel's in
         # spare_pick, off every address cone, where no fold drives the twins
-        # they read: CIRCT (Beacon's front end) must still lower them to HW,
+        # they read (spare_in's, of a type holding a union, tied): CIRCT (Beacon's front end) must still lower them to HW,
         # not leave them LLHD signals
         syn = self.synthesis_sources()
         out = self.tmp / "syn.mlir"

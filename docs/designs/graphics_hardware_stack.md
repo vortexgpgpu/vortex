@@ -308,8 +308,10 @@ The sections below are the ones that span units.
 
 - area, depth, Fmax of the whole graphics configuration: keys `gfx` and
   `gfxvm` (with VM) in
-  `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`;
-  per-unit keys `geom`, `raster`, `tex`, `om`, `rtu` in the same files;
+  `ci/baselines/synthesis/{xilinx,yosys}/graphics.json` (the logic gate measures
+  it in its `gpu` group);
+  per-unit keys `geom`, `raster`, `tex`, `om`, `rtu` in those and in
+  `ci/baselines/synthesis/{beacon,beacon_asic}/graphics.json`;
 - cycles of a full draw: `graphics:perf_gate-draw3d-nt4:rtlsim`,
   `graphics:perf_gate-draw3d-nt16:rtlsim` and
   `graphics:perf_gate-draw3d-mc:rtlsim` in `ci/baselines/perf/graphics.json`.

@@ -217,7 +217,7 @@ Measured numbers are kept in gate baselines, not here:
 |---|---|
 | Performance ([`ci/baselines/perf/graphics.json`](../../ci/baselines/perf/graphics.json)) | `graphics:perf_gate-{draw3d,raster,tex,om}-{nt4,nt16}:rtlsim`, `graphics:perf_gate-draw3d-mc:rtlsim` |
 | Performance ([`ci/baselines/perf/raytracing.json`](../../ci/baselines/perf/raytracing.json)) | `raytracing:perf_gate-rt_raycast-{nt4,nt16,mc}:rtlsim` |
-| Synthesis (`ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`) | `geom`, `gfx`, `gfxvm`, `om`, `raster`, `rtu`, `tex` |
+| Synthesis (`ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`) | `geom`, `om`, `raster`, `rtu`, `tex`; also `gfx`, `gfxvm` in `xilinx` and `yosys` |
 
 These entries run native test apps; no gate measures the Vulkan driver. Its
 host costs are in [vortexpipe §4.9](vortexpipe_architecture.md#49-cost-model).

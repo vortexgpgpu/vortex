@@ -12,7 +12,7 @@
 # Optional: <dut>_CLOCKS, the DUT's clock ports besides clk as <port>=<MHz>,
 # each constrained asynchronous to clk (project.sdc), as in the Xilinx catalog.
 
-DUTS := cache core cp_dma lmem tcu gfx gfxvm tex raster om rtu geom dxa tfu vm tensor top vortex display
+DUTS := cache core cp cp_dma fpu_unit kmu llc lmem tcu gfx gfxvm tex raster om rtu geom dxa tfu vm tensor top vortex display
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -21,9 +21,20 @@ cache_TOP := VX_cache_top
 cache_INC := -I$(UNITTEST_DIR)/cache
 cache_CFG := -DVX_CFG_EXT_A_ENABLE
 
+# The last-level cache: VX_cluster's L2 instance with its ports flattened.
+llc_TOP := VX_llc_top
+llc_INC := -I$(UNITTEST_DIR)/llc
+llc_CFG :=
+
 core_TOP := VX_core_top
 core_INC := -I$(UNITTEST_DIR)/core
 core_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
+
+# The whole command processor (fetch, engine, DMA, launch, completion, AXI-Lite
+# registers), as the Xilinx catalog's cp.
+cp_TOP := VX_cp_core_top
+cp_INC := -I$(VORTEX_HOME)/hw/rtl/cp -I$(UNITTEST_DIR)/cp_core
+cp_CFG :=
 
 cp_dma_TOP := VX_cp_dma_top
 cp_dma_INC := -I$(VORTEX_HOME)/hw/rtl/cp -I$(UNITTEST_DIR)/cp_dma
@@ -66,6 +77,11 @@ tex_TOP := VX_tex_core_top
 tex_INC := -I$(UNITTEST_DIR)/tex_core
 tex_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
+# The kernel launch unit alone: DCR state, grid walk, launch stream and draw kick.
+kmu_TOP := VX_kmu_unit_top
+kmu_INC := -I$(UNITTEST_DIR)/kmu_unit
+kmu_CFG :=
+
 raster_TOP := VX_raster_core_top
 raster_INC := -I$(UNITTEST_DIR)/raster_core
 raster_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE \
@@ -95,22 +111,21 @@ dxa_TOP := VX_dxa_core_top
 dxa_INC := -I$(UNITTEST_DIR)/dxa_core
 dxa_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_DXA_ENABLE
 
+# The core's FPU unit at the STD FPU, as the Xilinx catalog's fpu_unit.
+fpu_unit_TOP := VX_fpu_unit_top
+fpu_unit_INC := -I$(UNITTEST_DIR)/fpu_unit
+fpu_unit_CFG := -DVX_CFG_FPU_TYPE_STD
+
 tfu_TOP := VX_tfu_unit_top
 tfu_INC := -I$(UNITTEST_DIR)/tfu_unit
 tfu_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TFU_ENABLE
 
 vm_TOP := VX_vm_top
 vm_INC := -I$(UNITTEST_DIR)/vm
-# Mirrors hw/syn/xilinx/dut/catalog.mk's vm_CFG. L2_ENABLE is load-bearing, not
-# decoration: VX_vm_top instantiates the L2 as
-# `VX_cache_wrap #(.PASSTHRU(!`VX_CFG_L2_ENABLED))`, and VX_cache_wrap guards its
-# whole cache body behind `if (PASSTHRU == 0)`. Without it the L2 the DUT exists
-# to load the PTW and the L1 mem ports against degenerates to a bypass -- no
-# tags, no data arrays -- and CACHE_SIZE is handed to a module that discards it.
-vm_CFG := -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_NUM_CORES=2 \
-          -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 \
-          -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 -DVX_CFG_L2_ENABLE \
-          -DVX_CFG_L2_SIZE=262144 -DVX_CFG_DCACHE_LATENCY=3
+# Mirrors hw/syn/xilinx/dut/catalog.mk's vm_CFG: the MMU network alone (no
+# caches); the two-core shape is for builds without a hardware profile.
+vm_SHAPE := -DVX_CFG_NUM_CORES=2 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+vm_CFG   = -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_A_ENABLE $(if $(PROFILE),,$(vm_SHAPE))
 
 tensor_TOP := VX_tensor_top
 tensor_INC := -I$(UNITTEST_DIR)/tensor

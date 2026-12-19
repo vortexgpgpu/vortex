@@ -116,13 +116,17 @@ defaults:
 # and stream their output, so the verdict table is in the CI log.
 # ---------------------------------------------------------------------------
 tests:
-# Every non-opt-in build on each platform: seconds to minutes per DUT.
+# Every non-opt-in build on each platform: seconds to minutes per DUT. est_s
+# is one platform's measured wall at -j 2 (about 50 minutes, llc's 19 alone) plus
+# the merge base's reference builds (about 27), so each platform plans a shard
+# of its own until ci/runtimes.json records them.
 - id: gate
   tier: smoke
   trigger: rtl
   needs:
   - beacon
   stream: true
+  est_s: 4800
   run: ci/logic_gate.py -j 2 --report logic_gate.json
 
 - id: gate_asic
@@ -131,25 +135,8 @@ tests:
   needs:
   - beacon
   stream: true
+  est_s: 4800
   run: ci/logic_gate.py --tool beacon_asic -j 2 --report logic_gate_asic.json
-
-# The vm and tensor slices with 32 B L1 sectors on the 64 B L2 word: their
-# dcache memory ports ride the L2 word through VX_mem_bus_widen outside
-# VX_socket, which no catalog build reaches. --configs leaves the catalog
-# baselines ungated: a build that fails to elaborate fails the case, and on a
-# pull request the merge base's build with the same flags gates the depth.
-- id: l1-sector
-  tier: smoke
-  trigger: rtl
-  needs:
-  - beacon
-  stream: true
-  touches:
-  - hw/rtl/
-  - hw/unittest/vm/
-  - hw/unittest/tensor/
-  - VX_config.toml
-  run: ci/logic_gate.py -b vm -b tensor -j 2 --configs="-DVX_CFG_L1_SECTOR_SIZE=32" --report logic_gate_l1_sector.json
 
 # The whole-GPU builds (group gpu, below), one at a time on a large
 # self-hosted machine: 36-43 GB of memory each on the fpga platform, more than
@@ -183,12 +170,16 @@ tests:
 #   known_issue tracked expected failure: still measures and reports, does not
 #               fail the run
 #
-# The fpga builds are fpga_gate.yaml's, DUT for DUT and config for config
-# (`top_vortex` as its Vortex core, see below), so a unit this gate flags can
-# be read against the Fmax gate's critical paths; a build's fpga clock_mhz is
-# the Fmax gate's target, recorded for that comparison.
 # ---------------------------------------------------------------------------
 builds:
+
+# Component DUTs only, each at the fullgpu64 profile (XLEN 64): the every-
+# feature machine gpu_full64 builds, so each unit is measured at the width and
+# with the features the whole GPU has (tcu and vm keep their wrappers' shape,
+# see them). TEX is on in every one, so each carries the tex entry's decoder
+# and wide-filter stages (ci/testcase.py lint). What joins the units (socket
+# and cluster networks, the graphics and tensor subsystems) is measured by the
+# gpu group below, which needs a large self-hosted machine.
 
 # --- core: the base pipeline and its memory system ---------------------------
 
@@ -197,52 +188,61 @@ builds:
   platforms: [fpga, asic]
   group: core
   dut: cache
-  configs: -DVX_CFG_EXT_A_ENABLE
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
-# Wide-SIMD core: issue/operand-collect/LSU/FPU at NT=NW=16, plus the RVC
-# decompressor and atomics.
+# The kernel launch unit: DCR state, the grid walk, the launch stream to the
+# cores and the draw kick to the rasterizers.
+- id: kmu
+  platforms: [fpga, asic]
+  group: core
+  dut: kmu
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+
+# The last-level cache: a cluster's L2 (16 MB, 16 banks) with every port it
+# serves -- the sockets, graphics, page walker and command processor.
+- id: llc
+  platforms: [fpga, asic]
+  group: core
+  dut: llc
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+
+# The core: fetch, decode, issue, operand collect and every execute unit at
+# 32 warps x 32 threads, 4-wide, with wide and matrix loads and stores.
 - id: core
   platforms: [fpga, asic]
   group: core
   dut: core
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
   interfaces: VX_core
 
-# The same core with wide and matrix loads and stores: the packed-load uop
-# expander and the issue arbiter's hint for its unlocked uop sequences.
-- id: core_ldst
-  platforms: [fpga, asic]
-  group: core
-  dut: core
-  configs: >-
-    -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
-    -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE
-  interfaces: VX_core
-
-# Warp-wide local memory with two LSU blocks: the one pass engine's block
-# arbitration, the single-ported banks, and the atomic logic.
+# Warp-wide local memory: the one pass engine's block arbitration, the
+# single-ported banks, and the atomic logic.
 - id: lmem
   platforms: [fpga, asic]
   group: core
   dut: lmem
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
-# fpga_gate's `top` at its config, without the AFU shell: CIRCT's import
-# leaves the command processor's AXI-Lite response ports (VX_cp_core) as LLHD
-# references, which no HW/Comb/Seq tool reads. The Vortex core of it closes the
-# same cross-module paths (socket arbiters, socket MMU, cluster mem network)
-# the per-unit DUTs cut at their ports.
-- id: top_vortex
+# The core's FPU unit at the STD FPU: lane dispatch, the FPU blocks (4 x 32
+# lanes; FP registers stay 32-bit at XLEN 64), lane gather. Its own build, so an FPU change is not
+# read through the whole core's numbers.
+- id: fpu
   platforms: [fpga, asic]
   group: core
-  dut: vortex
-  fpga: {clock_mhz: 250}
-  interfaces: VX_core VX_socket VX_cluster
-  configs: >-
-    -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4
-    -DVX_CFG_NUM_CORES=2
-    -DVX_CFG_EXT_A_ENABLE -DVX_CFG_VM_ENABLE
-    -DVX_CFG_DCACHE_LATENCY=3
+  dut: fpu_unit
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_FPU_TYPE_STD -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- dxa ---------------------------------------------------------------------
 
@@ -251,39 +251,39 @@ builds:
   platforms: [fpga, asic]
   group: dxa
   dut: dxa
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- tfu ---------------------------------------------------------------------
 
-# Special-function datapath at its default single lane, serialized from a
-# 16-lane SFU: the 9-stage table+polynomial pipeline and the 512x72 table ROM.
+# Special-function datapath: the table+polynomial pipeline and its table ROM.
 - id: tfu
   platforms: [fpga, asic]
   group: tfu
   dut: tfu
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- tensor ------------------------------------------------------------------
 
-# TFR tensor core with every datatype plus sparsity and WGMMA.
+# TFR tensor core at fullgpu64's tensor settings: every datatype, sparsity,
+# WGMMA, FEDP2K and the zero gate, 32 lanes, the profile's LMEM. Not the whole
+# profile: the wrapper is one unit on one issue slot (one TCU block, one LSU
+# block) and is built without F, which the profile's graphics, TFU and wide
+# loads need; none of them is in the unit.
 - id: tcu
   platforms: [fpga, asic]
   group: tensor
   dut: tcu
+  xlen: 64
   configs: >-
-    -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TCU_TYPE_TFR
-    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT8_ENABLE
-    -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_TF32_ENABLE
-    -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
-
-# Full tensor subsystem in one wrapper: TCU (WGMMA + MX) + dxa behind a shared L2,
-# 2 cores / socket. Enables come from the flow's tensor DUT.
-- id: tensor
-  platforms: [fpga, asic]
-  group: tensor
-  dut: tensor
-  fpga: {clock_mhz: 250}
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+    -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_TYPE_TFR
+    -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
+    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE
+    -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
+    -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
 
 # --- graphics ----------------------------------------------------------------
 
@@ -292,28 +292,36 @@ builds:
   platforms: [fpga, asic]
   group: graphics
   dut: rtu
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # Rasterizer: bin/block/quad walker, edge evaluators, rcache port.
 - id: raster
   platforms: [fpga, asic]
   group: graphics
   dut: raster
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # Output merger: depth/stencil test, blend, ocache port.
 - id: om
   platforms: [fpga, asic]
   group: graphics
   dut: om
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # Texture unit: address generation, LOD, bilinear filter, tcache port.
 - id: tex
   platforms: [fpga, asic]
   group: graphics
   dut: tex
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # Geometry front end: vertex fetch, transform engines, cull, primitive writer
 # (VX_raster_geom), the RASTER front end GEOM adds.
@@ -321,55 +329,39 @@ builds:
   platforms: [fpga, asic]
   group: graphics
   dut: geom
-  configs: ""
-
-# Full graphics subsystem in one wrapper: raster + om + tex + rtu + dxa behind a
-# shared L2, 2 cores / socket. Closes the graphics cross-unit boundaries that the
-# per-unit DUTs above do not. Subsystem enables come from gfx_CFG in each
-# flow's dut/catalog.mk (every graphics feature).
-- id: gfx
-  platforms: [fpga, asic]
-  group: graphics
-  dut: gfx
-  fpga: {clock_mhz: 250}
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
-
-# The same slice under VM: the unit MMUs in front of the graphics caches and the
-# DXA, which neither gfx (VM off) nor vm (no units) builds.
-- id: gfxvm
-  platforms: [fpga, asic]
-  group: graphics
-  dut: gfxvm
-  fpga: {clock_mhz: 250}
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- cp: the command processor ----------------------------------------------
 
-# The DMA engine (CMD_MEM_WRITE/READ/COPY): chunk sizing, the realigner into the
-# chunk buffer, both AXI masters; with VM, the page walk of its operands.
-- id: cp_dma
+# The whole command processor beside Vortex in Vortex_gpu: ring fetch, unpack,
+# engines and arbiter, the DMA (chunked bursts, byte realigner, both AXI
+# masters), launch sequencer, DCR proxy, completion and events, the AXI-Lite
+# registers; VM on, so the DMA translates its operands.
+- id: cp
   platforms: [fpga, asic]
   group: cp
-  dut: cp_dma
-  configs: ""
-
-- id: cp_dma_vm
-  platforms: [fpga, asic]
-  group: cp
-  dut: cp_dma
-  configs: -DVX_CFG_VM_ENABLE
+  dut: cp
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- vm ----------------------------------------------------------------------
 
-# Standalone MMU network: dTLB + iTLB, pooled L1 TLB MSHR, L2 TLB, PTW walker
-# hierarchy, fed by a shared L2. The memory-translation bellwether; the rest of
-# the extension config comes from the flow's vm DUT.
+# The MMU network of one cluster (4 sockets x 4 cores): per socket the dMMU,
+# iMMU and unit MMU with their TLBs, then the L2 TLB and the page walker.
+# Without the L1 caches and the L2, which cache and llc measure. Sv39 walks
+# at XLEN 64.
 - id: vm
   platforms: [fpga, asic]
   group: vm
   dut: vm
+  profile: fullgpu64
+  xlen: 64
   fpga: {clock_mhz: 250}
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2
+  configs: >-
+    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- display -----------------------------------------------------------------
 
@@ -383,7 +375,9 @@ builds:
   platforms: [fpga, asic]
   group: display
   dut: display
-  configs: ""
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- gpu (opt-in): the whole processor, every feature on and as the rtx5080 ----
 #
@@ -397,8 +391,8 @@ builds:
 # 84-132: core count widens only the arbiters and crossbars -- the deepest path
 # was the same 43 levels at 1, 2, 4 and 8 cores -- while memory grows with it.
 # Run with `ci/logic_gate.py [--tool beacon_asic] -b gpu -j 1`.
-# The TEX decoder and wide-filter stages are the tex entry's, as on gfx and
-# gfxvm, and the FPGA registers (TEX_XCUTS, the RTU's DSP reciprocal seed) come
+# The TEX decoder and wide-filter stages are the tex entry's, as on every
+# component build, and the FPGA registers (TEX_XCUTS, the RTU's DSP reciprocal seed) come
 # from the toml on the Xilinx flow: Beacon counts U55C levels, so on the fpga
 # platform these builds are the U55C TEX and RTU (ci/testcase.py lint holds the
 # TEX entries equal).
@@ -406,10 +400,8 @@ builds:
 # The every-feature machine, from the fullgpu32/fullgpu64 profiles: every
 # extension and tensor format, VM, DXA and DMA, the graphics pipeline, ray
 # tracing, 32 warps x 32 threads, a 4-wide frontend and issue, ALU/FPU/LSU/SFU/
-# TCU at 4 blocks x 32 lanes, L3 in place of L2. Built at four cores (one
-# socket) like the part below, and at half the L3 (32 MB): at 64 MB over 16
-# banks a data RAM is 32768 x 512 bits (2^24), which CIRCT's import cannot
-# lower (LLHD signals left in VX_sp_ram); 32 MB makes it the rtx5080 L2's RAM.
+# TCU at 4 blocks x 32 lanes, a 16 MB L2 per cluster and no L3. Built at four
+# cores (one socket, one cluster) like the part below.
 # XLEN 64 adds D, XLEN 32 adds AMO64.
 - id: gpu_full64
   platforms: [fpga, asic]
@@ -420,7 +412,7 @@ builds:
   xlen: 64
   profile: fullgpu64
   configs: >-
-    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_L3_SIZE=33554432
+    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
     -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
@@ -433,7 +425,7 @@ builds:
   xlen: 32
   profile: fullgpu32
   configs: >-
-    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_L3_SIZE=33554432
+    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
     -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 

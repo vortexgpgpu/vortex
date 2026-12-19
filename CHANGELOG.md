@@ -173,6 +173,21 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`logic_gate.yaml` states what the gate runs.** A `platforms:` manifest (fpga, asic) replaces the tools' constants, every
   build lists its `platforms`, and the asic half measures these builds, not `asic_gate.yaml`'s; cases plan by `trigger: rtl`.
   *Why:* one file says what runs where. See [continuous_integration.md](docs/designs/continuous_integration.md) §3.5.
+- **`logic_gate` builds 17 component DUTs, each at the `fullgpu64` profile.** Gone: `core_ldst`, `top_vortex`, `tensor`, `gfx`,
+  `gfxvm`, `cp_dma`, `cp_dma_vm`, `l1-sector`; new: `fpu`, `llc` (a cluster's L2), `kmu`, `cp`. *Why:* one profile defines
+  "every feature"; the opt-in `gpu` group measures what joins the units. Component baselines re-recorded on both platforms.
+- **Unit-test wrappers fit the `fullgpu64` shape.** `VX_core_top` tags TEX/RTU per core, `VX_dxa_core_top` has one LMEM
+  port, `VX_cp_core_top`'s debug taps are simulation-only; new `VX_llc_top` and `VX_kmu_unit_top`. *Why:* the wider
+  shape failed elaboration or CIRCT lowering.
+- **`VX_vm_top` is the MMU network alone, with the socket unit MMU.** No L1s or L2 (the `cache`/`llc` builds'); the `vm`
+  catalog keeps a two-core shape without a profile. *Why:* with its caches, `vm` at `fullgpu64` passed 16 GB.
+- **Each `logic_gate` platform plans its own CI shard** (`est_s`, about 80 minutes with the merge-base reference). *Why:*
+  both platforms in one cell would pass the 170-minute interrupt.
+- **`ram_fold.py` ties interface twins of a type holding a union where no fold drives them.** *Why:* CIRCT keeps an
+  undriven net of such a type an LLHD signal, which failed `tcu` on ASIC once its metadata RAM grew to fold size.
+- **`fullgpu64`/`fullgpu32`: the LLC is an L2 per cluster (16 MB, 16 banks), no L3.** Four clusters give rtx5080's 64 MB
+  and 64 banks. *Why:* L3 stays off in every Vortex configuration; a bank's RAM now fits CIRCT, so the gpu builds drop
+  their 32 MB override.
 - **WGMMA is asynchronous only (`vx_tensor.h`).** `wgmma_context::wgmma_sync`/`wgmma_async` become `mma_async`; completion
   is `ctx::commit_groups<D>` (`commit_group`, `wait_group<N>`) or `ctx::commit`; `wg_*` helpers lose the prefix. *Why:* the
   Hopper model, one WGMMA path. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §2.6.
