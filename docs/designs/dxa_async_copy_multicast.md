@@ -188,6 +188,17 @@ DXA; `beacon_asic`: 51 cells, same Fmax; 2026-12-17). Global barriers are
 excluded: copy completions release local barriers only, and the RTL and
 SimX assert it.
 
+![Transaction barrier phase](../assets/img/bar_arrive_expect_tx.svg)
+
+Each local barrier entry of `VX_bar_unit` holds the transactions pending,
+the arrivals so far, the waiting warps and the phase bit. Without the knob a
+producer adds its transactions with `expect_tx` (①) and arrives with a second
+instruction (②); with it, `arrive.expect_tx` does both, transactions first
+(③). Each copy's completion removes one transaction (④). The phase flips, and
+the waiting warps are released, only when no arrival is left and no
+transaction is pending (⑤): the last plain arrive finds none pending, or the
+completion that empties the count finds every arrival in.
+
 The mechanism alone was measured on a two-stage full/empty ring SGEMM, a
 measurement kernel not kept in the tree (X-EV-9), with its staging moved
 out of line, so the consumer loop is the same code with and without the
@@ -296,6 +307,17 @@ A read stores nothing per line: its tag says where its line lands, for every
 layout (row-major of any rank, rows off line boundaries, out of bounds,
 K-major, Flat, BlockMajor, multicast), so the DXA sets no bound on its reads
 in flight; the memory system's backpressure does. There is no in-flight knob.
+
+![DXA tagless reads](../assets/img/dxa_tagless_reads.svg)
+
+The per-read slot table, its free-slot finder and `VX_CFG_DXA_MAX_INFLIGHT`
+are gone (top). The address generator (①) emits each line's address with a
+tag that holds its context and its placement; the read leaves through a
+two-entry request buffer (②); an out-of-bounds line reads nothing and only
+queues its tag (③); a returning line's tag is its placement, written to local
+memory with no lookup (④); each context counts its lines, and the write of
+its last line completes the transfer (⑤); memory backpressure alone stops the
+address generator (⑥).
 
 - **Tag** (`dxa_line_tag_t`, `LMEM_LOG_SIZE + 12` bits, under the transfer
   context): the line's LMEM byte address, and the offset and length of its
