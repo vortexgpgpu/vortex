@@ -12,6 +12,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **LMEM bank-sharing counters.** `--perf=16` also prints a `dxa-lmem` line (MPM CSRs 0xB0D-0xB12, RTL and SimX, summed over
   the cores): the bank rows the LSU passes, DXA row writes and TCU row reads got, and the cycles each lost to another. See
   [DXA doc](docs/designs/dxa_async_copy_multicast.md) §2.
+- **WGMMA shared-memory swizzle with gather reads (`VX_CFG_TCU_SWIZZLE_ENABLE`, on in `h100`/`fullgpu64`).** Descriptor bit 0
+  marks a swizzled operand; the DXA writes it (`dxa::Swizzle::Wgmma`). *Why:* `sgemmx_tcu_wg` 512^3 (h100, SimX) -24.6% on 1 core,
+  -16.1% on 16. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §2.4.
 - **DXA occupancy counters.** `--perf=16` also prints `active`, `port_stalls`, `drain_stalls` and `outstanding` (MPM CSRs
   0xB09-0xB0C, RTL and SimX), summed over the DXA workers per cycle: how busy the engine is and whether memory
   back-pressure or the LMEM writer holds it. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §2.

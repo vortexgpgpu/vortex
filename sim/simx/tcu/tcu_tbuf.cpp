@@ -14,9 +14,11 @@
 #include "tcu_tbuf.h"
 #include "constants.h"
 #include "debug.h"
-#include <unordered_map>
-#include <deque>
+#include "mem_block_pool.h"
 #include <array>
+#include <cstring>
+#include <deque>
+#include <unordered_map>
 
 using namespace vortex;
 
@@ -34,6 +36,10 @@ constexpr uint32_t kBOffset    = VX_CFG_NUM_TCU_BLOCKS;
 struct Buffer {
   std::deque<TcuTbuf::LmemRead> pending_;
   std::unordered_map<uint32_t, uint64_t> inflight_;   // tag → line
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // tag → the K-slices a gather read returns on that port
+  std::unordered_map<uint32_t, TcuTbuf::LmemRead> gathers_;
+#endif
   std::unordered_map<uint64_t, std::shared_ptr<mem_block_t>> lines_;
   bool     rsp_seen_ = false;   // a response arrived this cycle
   uint32_t next_tag_ = 0;
@@ -63,6 +69,9 @@ struct Buffer {
   void invalidate() {
     pending_.clear();
     inflight_.clear();
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    gathers_.clear();
+#endif
     lines_.clear();
   }
 
@@ -128,7 +137,14 @@ public:
         auto& b = bufs_.at(source);
         auto it = b.inflight_.find(unpack_sub_tag(r.tag));
         if (it != b.inflight_.end()) {
-          if (r.data) {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+          auto git = b.gathers_.find(it->first);
+          if (git != b.gathers_.end()) {
+            this->take_gather(b, git->second, *r.data);
+            b.gathers_.erase(git);
+          } else
+#endif
+              if (r.data) {
             b.lines_[it->second] = r.data;
           }
           b.inflight_.erase(it);
@@ -166,7 +182,13 @@ public:
 
 private:
   void issue(uint32_t source, Buffer& b) {
-    auto& lines = b.pending_.front();
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    if (b.pending_.front().slice_bytes != 0) {
+      this->issue_gather(source, b);
+      return;
+    }
+#endif
+    auto &lines = b.pending_.front().addrs;
     uint32_t n = std::min<uint32_t>(lines.size(), LMEM_PORTS);
     for (uint32_t p = 0; p < n; ++p) {
       if (simobject_->lmem_req_out.at(p).full()) {
@@ -195,6 +217,63 @@ private:
     }
     ++b.reads_;
   }
+
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // Send a gather read: the bank row of every bank a K-slice lies in, over all
+  // the ports in the same cycle.
+  void issue_gather(uint32_t source, Buffer &b) {
+    constexpr uint32_t kRowBytes = LocalMem::DMA_ROW_SIZE;
+    constexpr uint32_t kPortBytes = LocalMem::DMA_PORT_BYTES;
+    constexpr uint32_t kWordBytes = VX_CFG_XLEN / 8;
+    for (uint32_t p = 0; p < LMEM_PORTS; ++p) {
+      if (simobject_->lmem_req_out.at(p).full()) {
+        return;
+      }
+    }
+    auto read = std::move(b.pending_.front());
+    b.pending_.pop_front();
+    for (uint32_t p = 0; p < LMEM_PORTS; ++p) {
+      auto rows = make_mem_block();
+      std::memset(rows->data(), 0, rows->size());
+      LmemRead slices;
+      slices.slice_bytes = read.slice_bytes;
+      for (uint64_t addr : read.addrs) {
+        uint32_t off = addr % kRowBytes;
+        if (off / kPortBytes != p) {
+          continue;
+        }
+        uint64_t row = (addr - VX_MEM_LMEM_BASE_ADDR) / kRowBytes;
+        for (uint32_t w = 0; w < read.slice_bytes; w += kWordBytes) {
+          std::memcpy(rows->data() + (off + w) % kPortBytes, &row, kWordBytes);
+        }
+        slices.addrs.push_back(addr);
+      }
+      uint32_t sub_tag = (b.next_tag_++) & kSubTagMask;
+      MemReq m(MemOp::LD, read.addrs.front(), rows, /*byteen*/ ~uint64_t(0),
+               pack_tag(source, sub_tag), /*hart_id*/ 0, /*uuid*/ 0);
+      m.flags.local = 1;
+      simobject_->lmem_req_out.at(p).send(m, 1);
+      b.inflight_[sub_tag] = read.addrs.front() & kLineMask;
+      b.gathers_[sub_tag] = std::move(slices);
+    }
+    DT(3, simobject_->name() << " " << this->buf_name(source)
+                             << ": gather_req addr=0x" << std::hex << read.addrs.front() << std::dec
+                             << ", slices=" << read.addrs.size());
+    ++b.reads_;
+  }
+
+  // Put a gather response's K-slices in the lines they belong to.
+  static void take_gather(Buffer &b, const LmemRead &read, const mem_block_t &data) {
+    for (uint64_t addr : read.addrs) {
+      auto &line = b.lines_[addr & kLineMask];
+      if (!line) {
+        line = make_mem_block();
+      }
+      std::memcpy(line->data() + (addr & ~kLineMask),
+                  data.data() + addr % LocalMem::DMA_PORT_BYTES, read.slice_bytes);
+    }
+  }
+#endif
 
   std::string buf_name(uint32_t source) const {
     return (source == kBOffset) ? std::string("bbuf")

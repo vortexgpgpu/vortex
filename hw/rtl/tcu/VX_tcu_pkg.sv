@@ -101,8 +101,10 @@ package VX_tcu_pkg;
     localparam TCU_WG_B_SUB_BLOCKS = TCU_BLOCK_CAP / TCU_WG_B_BLOCK_SIZE;
 
     // WGMMA shared-memory descriptor: the slab's local-memory byte offset,
-    // and above it the row stride in 32-bit words.
+    // and above it the row stride in 32-bit words. The offset's bit 0, which a
+    // word-aligned slab leaves zero, marks a swizzled operand.
     localparam TCU_SMEM_DESC_OFF_BITS = 18;
+    localparam TCU_SMEM_DESC_SWZ_BIT  = 0;
 
     // Symmetric sparse flag (NT=4, NT=16: block_em == block_en). It selects the
     // WMMA_SP layout only: WGMMA_SP always reads the full interleaved layout.
@@ -165,6 +167,20 @@ package VX_tcu_pkg;
     localparam TCU_LG_N    = MTX_LG_N;
     localparam TCU_LG_K    = MTX_LG_K;
     localparam TCU_LG_B_SB = MTX_LG_B_SB;
+
+    // A swizzled operand: the row stride is a power-of-two number of K-slices
+    // up to a bank-row, and the first row starts a group of TCU_SWZ_COLS rows
+    // early enough that the K steps' slices of each row stay below the stride
+    // (any bank-row starts one when the stride is a bank-row).
+    function automatic logic tcu_swizzle_legal(input logic [31:0] desc);
+        automatic int unsigned base   = 32'(desc[TCU_SMEM_DESC_OFF_BITS-1:0]) >> 2;
+        automatic int unsigned stride = 32'(desc[31:TCU_SMEM_DESC_OFF_BITS]);
+        return (stride != 0) && ((stride & (stride - 1)) == 0)
+            && (stride >= TCU_WG_FEDP_K) && (stride <= TCU_SWZ_COLS * TCU_WG_FEDP_K)
+            && (base % TCU_WG_FEDP_K == 0)
+            && ((stride == TCU_SWZ_COLS * TCU_WG_FEDP_K)
+             || (base % (TCU_SWZ_COLS * stride) + TCU_WG_K_STEPS * TCU_WG_FEDP_K <= stride));
+    endfunction
 
     function automatic int unsigned mx_fedp_sf_count(
         input int unsigned data_bits,

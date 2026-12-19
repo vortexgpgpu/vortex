@@ -123,6 +123,13 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // 32-bit-word offset width for K-major address arithmetic.
     //   step_n × TCU_TC_N + j has ≤ 4+4 bits; × ldm_words adds LDM_W.
     localparam KM_OFF_W           = LDM_W + 4 + 4;
+    // A gather of a swizzled operand takes SWZ_COLS rows: SWZ_ROWS of each
+    // block, and every block of the B row when they all fit in it.
+    localparam SWZ_COLS           = TCU_SWZ_COLS;
+    localparam SWZ_COLS_W         = $clog2(SWZ_COLS);
+    localparam SWZ_ROWS           = (SWZ_COLS < TCU_TC_N) ? SWZ_COLS : TCU_TC_N;
+    localparam SWZ_BLOCKS         = (SWZ_COLS >= TCU_WG_B_SUB_BLOCKS * TCU_TC_N) ? TCU_WG_B_SUB_BLOCKS : 1;
+    localparam LG_SWZ_BLOCKS      = $clog2(SWZ_BLOCKS);
 
     // -----------------------------------------------------------------------
     // Block-index compute (variable N_STEPS via cd_nregs).
@@ -183,6 +190,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // The base's 32-bit-word offset inside its bank row; K-major row offsets
     // start from it, as SimX reads B from the exact base.
     wire [BANK_ROW_WORDS_LOG2-1:0] desc_b_inrow = BANK_ROW_WORDS_LOG2'(req_desc_b[TCU_SMEM_DESC_OFF_BITS-1:0] >> 2);
+    wire desc_b_swizzled = (SWZ_COLS > 1) && req_desc_b[TCU_SMEM_DESC_SWZ_BIT];
     if (`VX_CFG_XLEN > 32) begin : g_desc_b_upper_unused
         `UNUSED_VAR (req_desc_b[`VX_CFG_XLEN-1:32])
     end
@@ -213,6 +221,8 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // latched when its fetch is allocated.
     logic                       slot_row_major_r;
     logic [LDM_W-1:0]           slot_ldm_words_r;
+    // the slot holds a swizzled operand (a constant where nothing is permuted)
+    logic                       slot_swizzled;
     logic [3:0]                 slot_step_k_r;
     logic [3:0]                 slot_step_n_r;
     logic [NCTA_WIDTH-1:0]      slot_cta_id_r;
@@ -267,6 +277,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // K-major residency (dense + sparse): same (step_k, step_n) already in
     // the slot pair. For sparse, both slots must be filled because sparse B
     // is split across the two dense candidate streams.
+    // A swizzled gather holds the rows of SWZ_BLOCKS consecutive blocks.
     wire bank_row_resident_kmajor =
         slot_a_valid_r && slot_row_major_r && req_desc_match
         && (slot_is_sparse_r == req_is_sparse)
@@ -274,7 +285,8 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_cta_id_r == req_cta_id)
         && (slot_step_k_r == req_step_k)
-        && (slot_step_n_r == req_step_n);
+        && ((slot_step_n_r == req_step_n)
+         || (slot_swizzled && ((slot_step_n_r >> LG_SWZ_BLOCKS) == (req_step_n >> LG_SWZ_BLOCKS))));
 
     // Block-major residency is the existing dense/sparse branch; K-major
     // overrides it when the request's descriptor selects K-major.
@@ -320,8 +332,12 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // request-address and response-lane paths.
     wire [3:0] km_k_words_alloc = req_is_sparse ? 4'(TCU_TC_K) : 4'(TCU_WG_FEDP_K);
 
+    // a swizzled fetch starts at the first of the blocks its gather takes
+    wire [3:0] km_step_n_alloc = desc_b_swizzled ? 4'((req_step_n >> LG_SWZ_BLOCKS) << LG_SWZ_BLOCKS)
+                                                 : req_step_n;
+
     wire [KM_OFF_W-1:0] km_word_off_init =
-        KM_OFF_W'(req_step_n) * KM_OFF_W'(TCU_TC_N) * KM_OFF_W'(desc_b_ldm_words)
+        KM_OFF_W'(km_step_n_alloc) * KM_OFF_W'(TCU_TC_N) * KM_OFF_W'(desc_b_ldm_words)
       + KM_OFF_W'(req_step_k) * KM_OFF_W'(km_k_words_alloc)
       + KM_OFF_W'(desc_b_inrow);
 
@@ -358,8 +374,17 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign km_thr_tab[l] = km_thr_of(l);
     end
     wire km_ldm_far = (desc_b_ldm_words >> BANK_ROW_WORDS_LOG2) != '0;
+    // A gather of a swizzled operand serves SWZ_ROWS rows whatever their bank
+    // rows: a threshold no lane reaches for each of them.
+    function automatic logic [TCU_TC_N-1:0][KM_TH_W-1:0] km_thr_swz();
+        km_thr_swz = '0;
+        for (int d = 1; d < SWZ_ROWS; ++d) begin
+            km_thr_swz[d] = KM_TH_W'(BANK_ROW_WORDS);
+        end
+    endfunction
     wire [TCU_TC_N-1:0][KM_TH_W-1:0] km_thr_alloc =
-        (req_is_sparse || km_ldm_far) ? '0
+        desc_b_swizzled ? km_thr_swz()
+      : (req_is_sparse || km_ldm_far) ? '0
       : km_thr_tab[desc_b_ldm_words[BANK_ROW_WORDS_LOG2-1:0]];
     logic [TCU_TC_N-1:0][KM_TH_W-1:0] km_thr_r;
     wire [KM_OFF_W-1:0] km_ldm_mul [TCU_TC_N + 1];
@@ -392,17 +417,92 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // 0's offset; the first response comes a cycle after the first request
     // at the earliest.
     logic [TCU_TC_N-1:0][BANK_ROW_WORDS_LOG2:0] km_lane;
+    // the column permutation of each row of a swizzled block, in lane bits
+    wire [TCU_TC_N-1:0][BANK_ROW_WORDS_LOG2-1:0] km_lane_key;
+    // the rows a gather takes of the B row's blocks past the first
+    wire [B_BUF_WORDS-1:0][31:0] swz_blk_words;
     always_ff @(posedge clk) begin
         if (km_fresh_r) begin
             for (int jj = 0; jj < TCU_TC_N; ++jj) begin
                 km_lane[jj] <= (BANK_ROW_WORDS_LOG2+1)'(BANK_ROW_WORDS_LOG2'(
                     KM_LN_W'(BANK_ROW_WORDS_LOG2'(km_word_off_rsp_r))
-                  + KM_LN_W'(jj) * KM_LN_W'(slot_ldm_words_r)));
+                  + KM_LN_W'(jj) * KM_LN_W'(slot_ldm_words_r)) ^ km_lane_key[jj]);
             end
+        end
+    end
+    if (SWZ_COLS > 1) begin : g_swizzle
+        localparam SLICE_W      = BANK_ROW_WORDS_LOG2 - SWZ_COLS_W; // log2 of a slice's words
+        localparam SWZ_STRIDE_W = SWZ_COLS_W + 1;
+        localparam KM_ROW_LSB_W = BANK_ROW_WORDS_LOG2 + SWZ_COLS_W; // offset bits the key needs
+        wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] swz_bank_row;
+
+        VX_tcu_swizzle #(
+            .NUM_BANKS       (NUM_BANKS),
+            .BANK_ADDR_WIDTH (BANK_ADDR_WIDTH),
+            .NUM_COLS        (SWZ_COLS)
+        ) swizzle (
+            .first_row      (km_lmem_addr),
+            .first_row_next (km_lmem_addr + BANK_ADDR_WIDTH'(SWZ_COLS)),
+            .first_col      (km_word_off_req_r[SLICE_W +: SWZ_COLS_W]),
+            .stride         (slot_ldm_words_r[SLICE_W +: SWZ_STRIDE_W]),
+            .bank_row       (swz_bank_row),
+            `UNUSED_PIN (row_col)
+        );
+
+        for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_bank_row
+            assign tcu_lmem_if.req_data.data[i * `VX_CFG_XLEN +: `VX_CFG_XLEN] = `VX_CFG_XLEN'(
+                slot_swizzled ? swz_bank_row[i] : tcu_lmem_if.req_data.addr);
+        end
+
+        // The slice holding each row: its bank-row's low bits, and its column.
+        wire [SWZ_BLOCKS*TCU_TC_N-1:0][SWZ_COLS_W-1:0] row_key, row_col;
+        for (genvar r = 0; r < SWZ_BLOCKS * TCU_TC_N; ++r) begin : g_rows
+            wire [KM_ROW_LSB_W-1:0] off = KM_ROW_LSB_W'(km_word_off_rsp_r)
+                                        + KM_ROW_LSB_W'(r) * KM_ROW_LSB_W'(slot_ldm_words_r);
+            `UNUSED_VAR (off[SLICE_W-1:0])
+            assign row_key[r] = off[BANK_ROW_WORDS_LOG2 +: SWZ_COLS_W]
+                              + slot_desc_b_row_base_r[SWZ_COLS_W-1:0];
+            assign row_col[r] = off[SLICE_W +: SWZ_COLS_W] ^ row_key[r];
+        end
+        for (genvar jj = 0; jj < TCU_TC_N; ++jj) begin : g_lane_key
+            assign km_lane_key[jj] = slot_swizzled ? (BANK_ROW_WORDS_LOG2'(row_key[jj]) << SLICE_W) : '0;
+        end
+
+        wire [SWZ_COLS-1:0][TCU_WG_FEDP_K-1:0][31:0] rsp_slices = tcu_lmem_if.rsp_data.data;
+        assign swz_blk_words[B_BLOCK_WORDS-1:0] = '0;
+        for (genvar r = TCU_TC_N; r < B_BUF_WORDS / TCU_WG_FEDP_K; ++r) begin : g_blk_rows
+            if (SWZ_BLOCKS > 1) begin : g_gather
+                reg [SWZ_COLS_W-1:0] row_col_r;
+                always_ff @(posedge clk) begin
+                    if (km_fresh_r) begin
+                        row_col_r <= row_col[r];
+                    end
+                end
+                assign swz_blk_words[r * TCU_WG_FEDP_K +: TCU_WG_FEDP_K] = rsp_slices[row_col_r];
+            end else begin : g_none
+                assign swz_blk_words[r * TCU_WG_FEDP_K +: TCU_WG_FEDP_K] = '0;
+            end
+        end
+        if (SWZ_BLOCKS == 1) begin : g_blk_unused
+            `UNUSED_VAR (rsp_slices)
+        end
+        `UNUSED_VAR (row_col)
+
+        `RUNTIME_ASSERT (~(req_valid && desc_b_swizzled)
+                       || (~req_is_sparse && tcu_swizzle_legal(req_desc_b[31:0])),
+            ("%t: *** %s: B descriptor 0x%0h cannot be swizzled", $time, INSTANCE_ID, req_desc_b[31:0]))
+    end else begin : g_no_swizzle
+        assign km_lane_key = '0;
+        assign swz_blk_words = '0;
+        `UNUSED_VAR (swz_blk_words)
+        for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_bank_row
+            assign tcu_lmem_if.req_data.data[i * `VX_CFG_XLEN +: `VX_CFG_XLEN] =
+                `VX_CFG_TCU_SWIZZLE_ENABLED ? `VX_CFG_XLEN'(tcu_lmem_if.req_data.addr) : '0;
         end
     end
     // the run is a prefix: row jj is in it iff it is the pointer's row or its
     // own d is (thresholds fall with d); row 0 is only ever the pointer's row
+    // (a gather's thresholds take the SWZ_ROWS rows from the pointer's)
     assign km_row_in_rsp[0] = (km_rsp_ctr_r == '0);
     for (genvar jj = 1; jj < TCU_TC_N; ++jj) begin : g_km_rows
         wire [KM_CTR_W-1:0] d = KM_CTR_W'(jj) - km_rsp_ctr_r;
@@ -442,6 +542,18 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire in_fetch_a = (fsm_state_r == S_FETCH_A);
     wire in_fetch_b = (fsm_state_r == S_FETCH_B);
     wire in_fetch   = in_fetch_a || in_fetch_b;
+
+    if (SWZ_COLS > 1) begin : g_slot_swizzled
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                slot_swizzled <= 1'b0;
+            end else if (!req_setup && (fsm_state_r == S_IDLE) && alloc_en) begin
+                slot_swizzled <= desc_b_swizzled;
+            end
+        end
+    end else begin : g_slot_linear
+        assign slot_swizzled = 1'b0;
+    end
     logic req_inflight_r;
 
     // K-major: counter-gated multi-fire (up to TC_N requests per uop).
@@ -469,7 +581,6 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign tcu_lmem_if.req_valid       = can_issue;
     assign tcu_lmem_if.req_data.rw     = 1'b0;
     assign tcu_lmem_if.req_data.addr   = active_lmem_addr;
-    assign tcu_lmem_if.req_data.data   = '0;
     assign tcu_lmem_if.req_data.byteen = '0;
     assign tcu_lmem_if.req_data.attr   = '0;
     assign tcu_lmem_if.req_data.tag.uuid  = req_uuid;
@@ -716,9 +827,11 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     automatic int jj = (w % B_BLOCK_WORDS) / TCU_WG_FEDP_K;
                     automatic int k  = w % TCU_WG_FEDP_K;
                     storage_a_wren[w] = in_fetch_a && km_rot_ok[jj][k]
-                                     && (int'(km_b_off) == sb * B_BLOCK_WORDS)
+                                     && ((slot_swizzled && (SWZ_BLOCKS > 1))
+                                      || (int'(km_b_off) == sb * B_BLOCK_WORDS))
                                      && km_row_in_rsp[jj];
-                    storage_a_wdata[w * 32 +: 32] = km_rot[jj][k];
+                    storage_a_wdata[w * 32 +: 32] = (slot_swizzled && (SWZ_BLOCKS > 1) && (sb != 0))
+                                                  ? swz_blk_words[w] : km_rot[jj][k];
                 end
             end else begin
                 for (int b = 0; b < B_BUF_WORDS; ++b) begin
@@ -896,6 +1009,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     // A block-major B operand must start an LMEM bank row: the fetch drops the
     // offset inside the row.
+    `RUNTIME_ASSERT (~(req_valid && req_desc_b[TCU_SMEM_DESC_SWZ_BIT]) || `VX_CFG_TCU_SWIZZLE_ENABLED,
+        ("%t: *** %s: swizzled B descriptor 0x%0h without the swizzle extension", $time, INSTANCE_ID, req_desc_b[31:0]))
+
     `RUNTIME_ASSERT (~(req_valid && ~req_wants_kmajor
                      && (req_desc_b[BANK_ROW_WORDS_LOG2+1:0] != '0)),
         ("%t: *** %s: block-major B base 0x%0h is not bank-row aligned", $time, INSTANCE_ID,

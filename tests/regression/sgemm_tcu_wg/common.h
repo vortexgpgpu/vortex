@@ -39,6 +39,11 @@
 #ifndef B_OFF_K
 #define B_OFF_K 0
 #endif
+// WGMMA_SWIZZLE: stage A and B in the swizzled shared-memory layout and mark
+// their descriptors. Each row stride must then be a power of two K-slices.
+#ifndef WGMMA_SWIZZLE
+#define WGMMA_SWIZZLE 0
+#endif
 // Extra per-CTA LMEM in bytes: a footprint that is not a multiple of an LMEM
 // bank row still gives every co-resident CTA a bank-row aligned base.
 #ifndef SMEM_PAD_BYTES

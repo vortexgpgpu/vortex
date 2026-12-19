@@ -2369,10 +2369,25 @@ package VX_gpu_pkg;
     localparam LMEM_DMA_WR_TAG_W   = DXA_LMEM_OUT_TAG_W;  // DXA row writes
     localparam LMEM_DMA_RD_TAG_W   = TCU_LMEM_TAG_W;      // TCU row reads
 
+    // Swizzled WGMMA operands: the K-slices (one row of a dense micro-op, in
+    // bytes) side by side in an LMEM bank row. One column leaves nothing to
+    // permute: the extension is off, a slice fills the bank row, or a slice is
+    // narrower than a bank word.
+`ifdef VX_CFG_TCU_FEDP2K
+    localparam TCU_SWZ_SLICE_SIZE = 2 * MTX_TC_K * 4;
+`else
+    localparam TCU_SWZ_SLICE_SIZE = MTX_TC_K * 4;
+`endif
+    localparam TCU_SWZ_COLS       = (`VX_CFG_TCU_SWIZZLE_ENABLED
+                                  && (TCU_SWZ_SLICE_SIZE >= LSU_WORD_SIZE)
+                                  && (TCU_SWZ_SLICE_SIZE < LMEM_DMA_DATA_SIZE))
+                                  ? (LMEM_DMA_DATA_SIZE / TCU_SWZ_SLICE_SIZE) : 1;
+
     // Alignment of every CTA's LMEM slot, and so of its LMEM base. A DMA agent
     // moves whole bank rows: a block-major WGMMA operand must start one, and
-    // DXA multicast steps receivers by whole rows.
-    localparam LMEM_SLOT_ALIGN = LMEM_DMA_EN ? `MAX(`VX_CFG_MEM_BLOCK_SIZE, LMEM_DMA_DATA_SIZE)
+    // DXA multicast steps receivers by whole rows. The swizzle's permutation
+    // repeats every TCU_SWZ_COLS bank rows, so every slot starts its period.
+    localparam LMEM_SLOT_ALIGN = LMEM_DMA_EN ? `MAX(`VX_CFG_MEM_BLOCK_SIZE, LMEM_DMA_DATA_SIZE * TCU_SWZ_COLS)
                                              : `VX_CFG_MEM_BLOCK_SIZE;
 
     ////////////////////////// Icache Parameters //////////////////////////////

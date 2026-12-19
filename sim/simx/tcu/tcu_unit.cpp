@@ -12,22 +12,23 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <VX_types.h>
 #include "tcu_unit.h"
-#include "tensor_cfg.h"
-#include "fragment_layout.h"
-#include <rvfloats.h>
-#include <fedp.h>
 #include "core.h"
-#include "scheduler.h"
+#include "fragment_layout.h"
+#include "lmem_slot.h"
 #include "local_mem.h"
-#include "processor_impl.h"
 #include "mem/memory.h"
+#include "processor_impl.h"
+#include "scheduler.h"
 #include "stack_interleave.h"
+#include "tensor_cfg.h"
+#include <VX_types.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fedp.h>
 #include <limits>
+#include <rvfloats.h>
 #include <type_traits>
 
 using namespace vortex;
@@ -69,11 +70,24 @@ static constexpr uint32_t kBankRowWords  = kLmemBanks * (VX_CFG_XLEN / 32);
 static_assert((kBankRowWords % kFedpWords) == 0 && (kBankRowWords % (2 * cfg::tcK)) == 0,
               "a WGMMA K-slice must divide an LMEM bank row");
 #endif
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+// K-slices side by side in an LMEM bank row: the swizzle's columns, and the
+// rows one gather read returns.
+static constexpr uint32_t kSliceBytes = vortex::lmem_swizzle_slice_bytes();
+static constexpr uint32_t kSwizzleCols = vortex::lmem_swizzle_columns();
+static_assert(kSliceBytes == kFedpWords * 4 && vortex::lmem_bank_row_bytes() == kBankRowWords * 4,
+              "the swizzle's slice and bank row are the tile buffers'");
+#endif
 static constexpr uint32_t kBBlockWords  = kFedpWords * cfg::tcN;
 static constexpr uint32_t kBBlockWordsSp = cfg::tcK * cfg::tcN * 2;
 // One bank row holds kBSubBlocks consecutive dense B blocks.
 static constexpr uint32_t kBSubBlocks =
     (VX_CFG_NUM_THREADS > kBBlockWords) ? (VX_CFG_NUM_THREADS / kBBlockWords) : 1;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+// B blocks a gather read of a swizzled operand brings in: all the buffer holds,
+// when their rows fit in one read.
+static constexpr uint32_t kSwizzleBlocks = (kSwizzleCols >= kBSubBlocks * cfg::tcN) ? kBSubBlocks : 1;
+#endif
 // A sparse B block spanning two 32-bit bank rows takes two reads.
 static constexpr bool kBSparseTwoFetch =
     (kBBlockWordsSp == 2 * kLmemBanks) && (VX_CFG_XLEN == 32);
@@ -372,6 +386,7 @@ public:
     uint64_t base = 0;
     uint32_t ldm = 0;
     bool col_major = false;
+    bool swizzled = false;
   };
 
   Impl(TcuUnit *simobject, Core *core, const Scheduler &sched)
@@ -881,7 +896,12 @@ public:
   // so SimX must not read it from its exact address either.
   static void check_desc(uint32_t desc, bool is_b, bool is_sparse) {
     uint32_t slice_words = vt::wgmma_slice_words(is_b, is_sparse, cfg::tcK, kFedpWords);
-    auto fault = vt::smem_desc_check(desc, slice_words, kBankRowWords * 4);
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    uint32_t swizzle_columns = is_sparse ? 0 : kSwizzleCols;
+#else
+    uint32_t swizzle_columns = 0;
+#endif
+    auto fault = vt::smem_desc_check(desc, slice_words, kBankRowWords * 4, swizzle_columns, wg_cfg::k_steps);
     if (fault == vt::smem_desc_fault::none) {
       return;
     }
@@ -893,6 +913,16 @@ public:
       break;
     case vt::smem_desc_fault::row_base:
       std::cerr << "a row-major base must be a multiple of the " << (slice_words * 4) << "-byte K-slice";
+      break;
+    case vt::smem_desc_fault::swizzle:
+      if (swizzle_columns == 0) {
+        std::cerr << "swizzled operands are dense and need VX_CFG_TCU_SWIZZLE_ENABLE";
+      } else {
+        std::cerr << "a swizzled operand is row-major, its stride a power-of-two number of " << (slice_words * 4)
+                  << "-byte K-slices up to a bank row (" << (kBankRowWords * 4) << " B), and below a bank row "
+                  << "the " << wg_cfg::k_steps << " slices read from its first row lie below the stride, in a group of "
+                  << swizzle_columns << " rows";
+      }
       break;
     default:
       std::cerr << "a row-major stride must be a multiple of the " << (slice_words * 4) << "-byte K-slice";
@@ -909,10 +939,10 @@ public:
     uint32_t b_desc = wgmma_desc_[wid][1];
     if (is_a_smem) {
       check_desc(a_desc, false, is_sparse);
-      lmem_desc_[wid][0] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(a_desc), vt::smem_desc_stride(a_desc) * 8 / e_bits, false};
+      lmem_desc_[wid][0] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(a_desc), vt::smem_desc_stride(a_desc) * 8 / e_bits, false, vt::smem_desc_swizzled(a_desc)};
     }
     check_desc(b_desc, true, is_sparse);
-    lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false};
+    lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false, vt::smem_desc_swizzled(b_desc)};
   }
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -1198,6 +1228,11 @@ public:
       key.step_n = req.step_n;
       // a lone block's WGMMAs are in order, and each one's first uop refetches
       key.desc   = (VX_CFG_NUM_TCU_BLOCKS > 1) ? req.desc_b : 0;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+      if (sd_b.swizzled) {
+        key.step_n -= req.step_n % kSwizzleBlocks;
+      }
+#endif
     } else {
       uint32_t n_steps = xtile_n_of(req.cd_nregs) / cfg::tcN;
       uint32_t blk = req.step_k * n_steps + req.step_n;
@@ -1221,6 +1256,13 @@ public:
     uint32_t k_words = req.is_sparse ? cfg::tcK : kFedpWords;
     bool kmajor = (sd_b.ldm != 0);
 
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    if (sd_b.swizzled && kSwizzleCols > 1) {
+      uint32_t first_n = req.step_n - (req.step_n % kSwizzleBlocks);
+      return gather_reads(sd_b, e_bits, first_n * cfg::tcN, kSwizzleBlocks * cfg::tcN, req.step_k);
+    }
+#endif
+
     // (step_k, step_n) blocks this refill brings in.
     uint32_t blk = req.step_k * n_steps + req.step_n;
     uint32_t blks = (kmajor || req.is_sparse) ? 1 : kBSubBlocks;
@@ -1238,7 +1280,7 @@ public:
           for (uint32_t e = 0; e < k_elems; ++e) {
             uint64_t off = elem_offset(sd_b, k_elem + e, col, e_bits, xtile_n,
                                        true, req.is_sparse, false);
-            lines.push_back((sd_b.base + off * e_bits / 8) & kLineMask);
+            lines.push_back(operand_addr(sd_b, off * e_bits / 8) & kLineMask);
           }
         }
       }
@@ -1277,6 +1319,12 @@ public:
     uint32_t xtile_n = xtile_n_of(req.cd_nregs);
     uint32_t k_words = req.is_sparse ? cfg::tcK : kFedpWords;
 
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    if (sd_a.swizzled && kSwizzleCols > 1) {
+      return gather_reads(sd_a, e_bits, 0, wg_cfg::m_steps * cfg::tcM, req.step_k);
+    }
+#endif
+
     std::vector<uint64_t> lines;
     for (uint32_t row = 0; row < wg_cfg::m_steps * cfg::tcM; ++row) {
       for (uint32_t z = 0; z < k_words; ++z) {
@@ -1284,7 +1332,7 @@ public:
         for (uint32_t e = 0; e < ratio; ++e) {
           uint64_t off = elem_offset(sd_a, row, k_elem + e, e_bits, xtile_n,
                                      false, false, req.is_sparse);
-          lines.push_back((sd_a.base + off * e_bits / 8) & kLineMask);
+          lines.push_back(operand_addr(sd_a, off * e_bits / 8) & kLineMask);
         }
       }
     }
@@ -1293,6 +1341,23 @@ public:
                        : req.is_sparse ? kAStripeReadsSp : kAStripeReads;
     return split_reads(std::move(lines), num_reads);
   }
+
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // Gather reads of rows [first_row, first_row + num_rows) of K step `step_k`,
+  // one K-slice a row.
+  static std::vector<TcuTbuf::LmemRead> gather_reads(const lmem_desc_t &desc, uint32_t e_bits,
+                                                     uint32_t first_row, uint32_t num_rows,
+                                                     uint32_t step_k) {
+    uint64_t stride = uint64_t(desc.ldm) * e_bits / 8;
+    std::vector<TcuTbuf::LmemRead> reads((num_rows + kSwizzleCols - 1) / kSwizzleCols);
+    for (uint32_t r = 0; r < num_rows; ++r) {
+      auto &read = reads.at(r / kSwizzleCols);
+      read.slice_bytes = kSliceBytes;
+      read.addrs.push_back(operand_addr(desc, (first_row + r) * stride + step_k * kSliceBytes));
+    }
+    return reads;
+  }
+#endif
 
   // Spread a refill's distinct lines over the hardware's read count.
   static std::vector<TcuTbuf::LmemRead> split_reads(std::vector<uint64_t> lines,
@@ -1306,10 +1371,10 @@ public:
     std::vector<TcuTbuf::LmemRead> reads(num_reads);
     for (uint32_t i = 0; i < num_reads; ++i) {
       if (n >= num_reads) {
-        reads.at(i).assign(lines.begin() + (uint64_t(i) * n) / num_reads,
-                           lines.begin() + (uint64_t(i + 1) * n) / num_reads);
+        reads.at(i).addrs.assign(lines.begin() + (uint64_t(i) * n) / num_reads,
+                                 lines.begin() + (uint64_t(i + 1) * n) / num_reads);
       } else {
-        reads.at(i).push_back(lines.at(i % n));
+        reads.at(i).addrs.push_back(lines.at(i % n));
       }
     }
     return reads;
@@ -1753,6 +1818,17 @@ private:
     return elem_off;
   }
 
+  // LMEM address of the byte at `offset` from an operand's base.
+  static uint64_t operand_addr(const lmem_desc_t &desc, uint64_t offset) {
+    uint64_t addr = desc.base + offset;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    if (desc.swizzled) {
+      return vt::smem_swizzle(addr, kSliceBytes, kSwizzleCols);
+    }
+#endif
+    return addr;
+  }
+
   // Gather one 32-bit operand word from a TCU line cache.
   // `read_line` is supplied by the caller and routes to the right per-role
   // buffer inside TcuTbuf (A → read_a, B → read_b). For sub-32-bit formats,
@@ -1771,7 +1847,7 @@ private:
       uint32_t cur_col = pack_along_row ? col       : (col + r);
       uint64_t elem_off = elem_offset(desc, cur_row, cur_col, e_bits, cur_xtile_n_,
                                       pack_along_row, sparse_b, sparse_a_layout);
-      uint64_t byte_addr = desc.base + elem_off * e_bits / 8;
+      uint64_t byte_addr = operand_addr(desc, elem_off * e_bits / 8);
       auto line = read_line(byte_addr);
       if (!line) {
         std::cout << "Error: TCU buffer miss at 0x" << std::hex << byte_addr

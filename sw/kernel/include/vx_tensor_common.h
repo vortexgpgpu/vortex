@@ -37,11 +37,18 @@ struct smem_matrix_desc {
 //     in every configuration, so stepping a descriptor along K by tileK does.
 //   block-major (leading_bytes == 0): ptr starts an LMEM bank row,
 //     NUM_THREADS * XLEN/8 bytes.
-static inline __attribute__((always_inline)) smem_matrix_desc vx_make_smem_desc(const void *ptr, uint32_t leading_bytes) {
+//   swizzled (VX_CFG_TCU_SWIZZLE_ENABLE): a dense row-major operand whose every
+//     element is stored at wgmma_context::swizzle() of its row-major address;
+//     ptr is the row-major address. leading_bytes is a power-of-two number of
+//     K-slices up to a bank row, and below a bank row the slices a WGMMA reads
+//     from its first row lie below the stride, in a group of swizzle_columns
+//     rows (smem_desc_check).
+static inline __attribute__((always_inline)) smem_matrix_desc vx_make_smem_desc(const void *ptr, uint32_t leading_bytes,
+                                                                                bool swizzled = false) {
   assert((leading_bytes % 4) == 0 && "smem descriptor stride must be a multiple of 4 bytes");
   size_t lmem_base = csr_read_nv(VX_CSR_LOCAL_MEM_BASE);
   uint32_t offset = static_cast<uint32_t>(static_cast<size_t>(reinterpret_cast<uintptr_t>(ptr)) - lmem_base);
-  return {smem_desc_pack(offset, leading_bytes)};
+  return {smem_desc_pack(offset, leading_bytes, swizzled)};
 }
 
 // The operands of a commit. Make them ahead of the MMAs the commit follows:

@@ -466,6 +466,13 @@ int main(int argc, char *argv[]) {
                                    /*stride0_bytes=*/K * sizeof(itype_t),
                                    /*tile0=*/BK, /*tile1=*/cta_N,
                                    /*elem_bytes=*/sizeof(itype_t)));
+  if (kSwizzle) {
+    // Both land in the WGMMA swizzled layout.
+    for (uint32_t slot : {kDescA, kDescB}) {
+      RT_CHECK(vortex::dxa::set_layout(device, slot, vortex::dxa::Layout::RowMajor, /*rank=*/2,
+                                       /*elem_bytes=*/sizeof(itype_t), vortex::dxa::Swizzle::Wgmma));
+    }
+  }
 #endif
 
 

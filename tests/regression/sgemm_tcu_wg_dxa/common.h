@@ -28,6 +28,14 @@
 #define B_LDM_PAD 0
 #endif
 
+// SWIZZLE, a mask of the operands that land in the WGMMA swizzled
+// shared-memory layout (VX_CFG_TCU_SWIZZLE_ENABLE, dxa::Swizzle::Wgmma) and
+// whose descriptors mark it: 1 A, 2 B (with B_KMAJOR), 3 both. The tile
+// buffers then read a bank row's worth of its rows per access.
+#ifndef SWIZZLE
+#define SWIZZLE 0
+#endif
+
 // One warp of each CTA, a different one per K tile, starts its WGMMA this
 // many cycles late, and the DXA warp overwrites a buffer released by the
 // WGMMA group before it reloads it. A buffer released before every warp has

@@ -42,8 +42,12 @@ public:
   // adjacent LMEM DMA channels.
   static constexpr uint32_t LMEM_PORTS = LocalMem::DMA_PORTS;
 
-  // Lines of one bank-row read.
-  using LmemRead = std::vector<uint64_t>;
+  // One bank-row read: the lines it returns, or for a gather read the K-slices
+  // it returns, each from its own bank row.
+  struct LmemRead {
+    std::vector<uint64_t> addrs;
+    uint32_t slice_bytes = 0; // gather read: size of a K-slice
+  };
 
   SimPortOutArray<MemReq> lmem_req_out;
   SimPortInArray<MemRsp> lmem_rsp_in;

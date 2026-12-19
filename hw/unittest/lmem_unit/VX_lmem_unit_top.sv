@@ -81,10 +81,11 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
 );
     localparam REQ_DATAW = NUM_LANES + 1 + NUM_LANES * (LSU_ADDR_WIDTH + WORD_WIDTH + WORD_SIZE + MEM_ATTR_WIDTH) + TAG_WIDTH;
     localparam DMA_REQ_DATAW = 1 + DMA_ADDR_WIDTH + DMA_DATA_SIZE * 8 + DMA_DATA_SIZE + MEM_ATTR_WIDTH + DMA_TAG_WIDTH;
-    // a row read's data and byte enables are unused: only the fields the unit
+    // A row read's data holds each bank's row address when the unit gathers;
+    // otherwise it and the byte enables are unused. Only the fields the unit
     // reads go through the register, the rest come from the ports unregistered
     // so that synthesis can neither count them as registers nor fold them as
-    // constants
+    // constants.
     localparam DMA_RD_REQ_DATAW = 1 + DMA_ADDR_WIDTH + MEM_ATTR_WIDTH + DMA_TAG_WIDTH;
 
     VX_lsu_mem_if #(
@@ -165,7 +166,31 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
         .valid_out (dma_rd_if.req_valid),
         .ready_out (dma_rd_if.req_ready)
     );
-    assign dma_rd_if.req_data.data   = dma_req_data;
+    if (`VX_CFG_TCU_SWIZZLE_ENABLED) begin : g_dma_rd_rows
+        wire [NUM_BANKS-1:0][DMA_ADDR_WIDTH-1:0] bank_rows_in, bank_rows_out;
+        VX_elastic_buffer #(
+            .DATAW   (NUM_BANKS * DMA_ADDR_WIDTH),
+            .SIZE    (1)
+        ) dma_rd_rows_buf (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (dma_req_valid),
+            `UNUSED_PIN (ready_in),
+            .data_in   (bank_rows_in),
+            .data_out  (bank_rows_out),
+            `UNUSED_PIN (valid_out),
+            .ready_out (dma_rd_if.req_ready)
+        );
+        for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_rows
+            assign bank_rows_in[i] = dma_req_data[i * WORD_WIDTH +: DMA_ADDR_WIDTH];
+            assign dma_rd_if.req_data.data[i * WORD_WIDTH +: WORD_WIDTH] = {
+                dma_req_data[i * WORD_WIDTH + DMA_ADDR_WIDTH +: WORD_WIDTH - DMA_ADDR_WIDTH],
+                bank_rows_out[i]
+            };
+        end
+    end else begin : g_dma_rd_data
+        assign dma_rd_if.req_data.data = dma_req_data;
+    end
     assign dma_rd_if.req_data.byteen = dma_req_byteen;
 
     assign dma_rsp_valid              = dma_rd_if.rsp_valid;
@@ -184,6 +209,7 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
         .TAG_WIDTH   (TAG_WIDTH),
         .DMA_WR_ENABLE (1),
         .DMA_RD_ENABLE (1),
+        .DMA_RD_GATHER (`VX_CFG_TCU_SWIZZLE_ENABLED),
         .DMA_TAG_WIDTH (DMA_TAG_WIDTH),
         .AMO_ENABLE  (`VX_CFG_EXT_A_ENABLED),
         .STORE_MERGE (`VX_CFG_LMEM_STORE_MERGE_ENABLED),

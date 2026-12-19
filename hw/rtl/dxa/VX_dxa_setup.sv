@@ -114,6 +114,13 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [1:0] dec_dest_mode =
         desc_data.meta[DXA_DESC_META_LAYOUT_LSB +: DXA_DESC_META_LAYOUT_BITS];
     wire dec_dest_kmajor = (dec_dest_mode == DXA_DEST_KMAJOR);
+    // SWIZZLE field: the WGMMA swizzled layout, row-major only. Without the
+    // swizzle, or where it permutes nothing, the layout is row-major itself.
+    wire [DXA_DESC_META_SWIZZLE_BITS-1:0] dec_swizzle_mode =
+        desc_data.meta[DXA_DESC_META_SWIZZLE_LSB +: DXA_DESC_META_SWIZZLE_BITS];
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    wire dec_swizzle = (TCU_SWZ_COLS > 1) && (dec_swizzle_mode == DXA_SWIZZLE_WGMMA);
+`endif
 
     // Tiled (Flat/BlockMajor) geometry — log shift amounts (computed below,
     // after dec_tile0). tcN rides ESTRIDE2[15:0] and the dense B block K
@@ -169,6 +176,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     `RUNTIME_ASSERT(!launch_accept || (dec_rank >= 1 && dec_rank <= 5), ("invalid DXA rank: %0d", dec_rank))
     `RUNTIME_ASSERT(!launch_accept || !dec_dest_kmajor || (dec_rank <= 2),
         ("DXA K-major (LAYOUT=1) requires rank ≤ 2, got rank=%0d", dec_rank))
+    `RUNTIME_ASSERT(!launch_accept || (dec_swizzle_mode == DXA_SWIZZLE_NONE)
+                 || (`VX_CFG_TCU_SWIZZLE_ENABLED && (dec_swizzle_mode == DXA_SWIZZLE_WGMMA)
+                  && (dec_dest_mode == DXA_DEST_ROWMAJOR)),
+        ("invalid DXA swizzle %0d: the WGMMA swizzle needs VX_CFG_TCU_SWIZZLE_ENABLE and a row-major destination", dec_swizzle_mode))
 
     // K-major per-lane SMEM stride = tile1 * elem_bytes. Since elem_bytes is
     // always a power of 2 (encoded as esize_enc), this collapses to a shift.
@@ -239,6 +250,9 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     s_dim_tiles;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     s_oob_limit;
     reg [31:0]                             s_cfill;
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    reg                                    s_swizzle;
+`endif
     reg                                    s_dest_kmajor;
     reg [15:0]                             s_per_lane_stride_bytes;
     reg [3:0]                              s_elem_bytes;
@@ -454,6 +468,9 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 ctx_meta_r[c].uuid     <= '0;
                 ctx_meta_r[c].bar_addr <= '0;
                 ctx_meta_r[c].notify   <= 1'b0;
+            `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+                ctx_meta_r[c].swizzle  <= 1'b0;
+            `endif
             end
             r_wid              <= '0;
             // dest_kmajor / elem_bytes / per_lane_stride feed mux selectors
@@ -491,6 +508,9 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 ctx_meta_r[new_ctx].bar_addr <= s_bar_addr;
                 ctx_meta_r[new_ctx].notify   <= s_notify_smem_done;
                 ctx_meta_r[new_ctx].cfill    <= s_cfill;
+            `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+                ctx_meta_r[new_ctx].swizzle  <= s_swizzle;
+            `endif
                 r_wid               <= s_wid;
                 r_is_multicast      <= s_is_multicast;
                 r_cta_mask          <= s_cta_mask;
@@ -532,6 +552,9 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                     s_smem_stride       <= desc_smem_pitch;
                     s_initial_smem_base <= req_data.smem_addr;
                     s_cfill             <= desc_data.cfill;
+                `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+                    s_swizzle           <= dec_swizzle;
+                `endif
                     s_dest_kmajor       <= dec_dest_kmajor;
                     s_per_lane_stride_bytes <= dec_per_lane_stride_bytes;
                     s_elem_bytes        <= 4'(dec_elem_bytes);

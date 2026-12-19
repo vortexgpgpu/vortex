@@ -168,20 +168,46 @@ inline const char* fmt_string(uint32_t fmt) {
 
 // WGMMA shared-memory matrix descriptor (32-bit): the slab's byte offset from
 // the local memory base in [17:0], and its row stride in 4-byte words in
-// [31:18], 0 selecting the block-major layout.
+// [31:18], 0 selecting the block-major layout. Every legal base is a multiple
+// of 4 bytes, so the offset's two low bits are flags: [0] marks a swizzled
+// row-major slab (smem_swizzle), [1] is zero.
 constexpr uint32_t smem_desc_offset_bits = 18;
 constexpr uint32_t smem_desc_stride_lg   = 2;
+constexpr uint32_t smem_desc_flag_bits = 2;
+constexpr uint32_t smem_desc_swizzle_bit = 0;
 
-inline constexpr uint32_t smem_desc_pack(uint32_t offset, uint32_t stride) {
-  return ((stride >> smem_desc_stride_lg) << smem_desc_offset_bits) | offset;
+inline constexpr uint32_t smem_desc_pack(uint32_t offset, uint32_t stride, bool swizzle = false) {
+  return ((stride >> smem_desc_stride_lg) << smem_desc_offset_bits) | offset | (uint32_t(swizzle) << smem_desc_swizzle_bit);
 }
 
 inline constexpr uint32_t smem_desc_offset(uint32_t desc) {
-  return desc & ((1u << smem_desc_offset_bits) - 1);
+  return desc & ((1u << smem_desc_offset_bits) - (1u << smem_desc_flag_bits));
+}
+
+inline constexpr bool smem_desc_swizzled(uint32_t desc) {
+  return ((desc >> smem_desc_swizzle_bit) & 1) != 0;
 }
 
 inline constexpr uint32_t smem_desc_stride(uint32_t desc) {
   return (desc >> smem_desc_offset_bits) << smem_desc_stride_lg;
+}
+
+// Shared-memory swizzle of a dense row-major operand. An LMEM bank row holds
+// `columns` K-slices side by side; the slice in column c of bank row r is
+// stored in column c ^ (r % columns). The K-slices of `columns` consecutive
+// matrix rows then sit in different banks, and one LMEM access with a row
+// address per bank reads them all. One column (a bank row of one K-slice, or a
+// K-slice narrower than a bank word) leaves the layout unchanged.
+inline constexpr uint32_t smem_swizzle_columns(uint32_t slice_bytes, uint32_t bank_row_bytes,
+                                               uint32_t bank_word_bytes) {
+  return (slice_bytes >= bank_word_bytes) ? (bank_row_bytes / slice_bytes) : 1;
+}
+
+// LMEM address of the byte a swizzled slab would hold at `addr` unswizzled. It
+// depends on the address alone, so a descriptor may point inside a slab.
+template <typename T>
+inline constexpr T smem_swizzle(T addr, uint32_t slice_bytes, uint32_t columns) {
+  return addr ^ (((addr / (slice_bytes * columns)) & (columns - 1)) * slice_bytes);
 }
 
 // 32-bit words of its K dimension one row of a row-major operand supplies to
@@ -196,25 +222,47 @@ inline constexpr uint32_t wgmma_slice_words(bool is_b, bool is_sparse,
 // read one row per LMEM access, so each row's K-slice must lie in one bank
 // row: the base and the stride must be multiples of the slice. A block-major
 // operand (stride == 0) is read in whole bank rows, so its base must start one.
+//
+// A swizzled operand is read `columns` rows per access, so those rows must lie in
+// distinct columns: the stride is a power-of-two number of slices up to a
+// bank row, and below a bank row the base starts a group of `columns` rows, at
+// a slice inside the first one, far enough below the stride that the
+// `k_slices` slices a WGMMA reads from each row stay inside it. With one
+// column the rule is the linear one.
 enum class smem_desc_fault {
   none,
-  block_base,     // block-major base not aligned to an LMEM bank row
-  row_base,       // row-major base not a multiple of the K-slice
-  row_stride      // row-major stride not a multiple of the K-slice
+  block_base, // block-major base not aligned to an LMEM bank row
+  row_base,   // row-major base not a multiple of the K-slice
+  row_stride, // row-major stride not a multiple of the K-slice
+  swizzle     // an operand the swizzle does not cover
 };
 
+// `swizzle_columns` is 0 where a swizzled operand is not supported: without the
+// extension and for a sparse operand.
 inline constexpr smem_desc_fault smem_desc_check(uint32_t desc, uint32_t slice_words,
-                                                 uint32_t bank_row_bytes) {
+                                                 uint32_t bank_row_bytes, uint32_t swizzle_columns,
+                                                 uint32_t k_slices = 1) {
   uint32_t offset = smem_desc_offset(desc);
-  uint32_t stride_words = smem_desc_stride(desc) >> smem_desc_stride_lg;
-  if (stride_words == 0) {
-    return (offset % bank_row_bytes) ? smem_desc_fault::block_base : smem_desc_fault::none;
+  uint32_t stride = smem_desc_stride(desc);
+  uint32_t slice_bytes = slice_words * 4;
+  bool swizzled = smem_desc_swizzled(desc);
+  bool reserved = (desc & ((1u << smem_desc_flag_bits) - 1) & ~(1u << smem_desc_swizzle_bit)) != 0;
+  if (swizzled && (swizzle_columns == 0 || stride == 0)) {
+    return smem_desc_fault::swizzle;
   }
-  if (offset % (slice_words * 4)) {
+  if (stride == 0) {
+    return (reserved || (offset % bank_row_bytes)) ? smem_desc_fault::block_base : smem_desc_fault::none;
+  }
+  if (reserved || (offset % slice_bytes)) {
     return smem_desc_fault::row_base;
   }
-  if (stride_words % slice_words) {
+  if (stride % slice_bytes) {
     return smem_desc_fault::row_stride;
+  }
+  if (swizzled && swizzle_columns > 1) {
+    if ((stride & (stride - 1)) || stride > bank_row_bytes || (stride != bank_row_bytes && (offset % (swizzle_columns * stride)) + k_slices * slice_bytes > stride)) {
+      return smem_desc_fault::swizzle;
+    }
   }
   return smem_desc_fault::none;
 }

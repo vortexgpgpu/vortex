@@ -66,9 +66,10 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   host over a DCR block `[dcr_dxa]` at 0x100, 16 descriptors
   ([`VX_types.toml:87-123`](../../VX_types.toml#L87)).
 - **META subfields** `[dxa_desc_meta]`: `DIM` (3b), `ELEMSZ` (2b),
-  `LAYOUT` (1b @5, row-major vs K-major). `SWIZZLE`/`INTERLEAVE`/`L2PROMO`
-  fields are allocated but unwired
-  ([`VX_types.toml:278-291`](../../VX_types.toml#L278)) — see §7.
+  `LAYOUT` (2b @5: row-major, K-major, Flat, BlockMajor), `SWIZZLE` (2b @7:
+  none, or the WGMMA swizzled layout, §4.3). `INTERLEAVE`/`L2PROMO` are
+  allocated but unwired
+  ([`dxa_meta.h`](../../sw/common/dxa_meta.h)) — see §7.
 - **Config** ([`VX_config.toml:778-788`](../../VX_config.toml#L778)):
   `VX_CFG_NUM_DXA_CORES = max(1, ceil(NUM_CORES/8))` (workers per engine),
   `VX_CFG_DXA_QUEUE_SIZE = 16`,
@@ -283,6 +284,32 @@ address generator (⑥).
   the local memory address, and none is needed: a row's offset in its first
   line and its length place any byte. K-major keeps element-aligned lines.
 
+### 4.3 Swizzled destination
+
+With `VX_CFG_TCU_SWIZZLE_ENABLE`, a row-major transfer whose `SWIZZLE` field
+is `Wgmma` lands in the layout a swizzled WGMMA descriptor reads
+([tensor_core_wgmma_engine.md §2.4](tensor_core_wgmma_engine.md)): the byte at
+row-major LMEM address `a` goes to `a ^ (((a / R) mod P) * S)`, `S` the WGMMA
+K-slice, `R` the LMEM bank row and `P = R / S` (1 when a slice is narrower
+than a bank word, where the layout is the row-major one).
+The [swizzle figure](../assets/img/tcu_swizzle_gather.svg) shows the
+permutation (⑤, ⑥) beside the layout and the gather it serves.
+
+- **Where.** The SMEM writer permutes a word's `P` slices of data and byte
+  enables by the word's bank-row index (`c -> c ^ (row mod P)`), on the
+  registered word it already drives to the LMEM arbiter: a mux level on that
+  path, no stage, nothing on the response path. A row-major beat is one
+  bank row, so the permutation never crosses words.
+- **Per context.** The flag rides in the transfer context's meta beside
+  the other placement fields, so two contexts of a worker may stage a
+  swizzled and a row-major operand at once.
+- **Multicast.** The receivers' slots are a multiple of `P` bank rows apart
+  (`LMEM_SLOT_ALIGN` counts the swizzle period), so every receiver sees the
+  same permutation.
+- **Errors.** A `Wgmma` swizzle on a K-major, Flat or BlockMajor transfer, or
+  any swizzle without the knob, is a descriptor error (RTL assertion, SimX
+  check).
+
 ---
 
 ## 5. SimX model
@@ -325,7 +352,8 @@ clusters share a core, each passes its rank-0 slot as the barrier's
 [`sw/runtime/include/dxa.h`](../../sw/runtime/include/dxa.h): host
 descriptor programming `vortex::dxa::program_{1..5}d`,
 `vortex::dxa::set_multicast`, and
-`vortex::dxa::set_layout` (`Layout::RowMajor` / `Layout::KMajor`,
+`vortex::dxa::set_layout` (`Layout::RowMajor` / `Layout::KMajor`, and
+`Swizzle::Wgmma` for §4.3,
 [`:71-71`](../../sw/runtime/include/dxa.h#L71),
 [`:263-273`](../../sw/runtime/include/dxa.h#L263)).
 
@@ -351,9 +379,9 @@ descriptor programming `vortex::dxa::program_{1..5}d`,
    replace the flat `work_list` engine with Setup/AddrGen/GmemReq/RspBuf/
    SmemWr sub-objects for true RTL module-correspondence and on-demand
    address generation.
-4. **Reserved META extension fields** `SWIZZLE`/`INTERLEAVE`/`L2PROMO`
-   ([`VX_types.toml:282-291`](../../VX_types.toml#L282)) — allocated but
-   wired nowhere; placeholders for SMEM swizzling / L2 prefetch promotion.
+4. **Reserved META extension fields** `INTERLEAVE`/`L2PROMO`
+   ([`dxa_meta.h`](../../sw/common/dxa_meta.h)) — allocated but wired
+   nowhere; placeholders for L2 prefetch promotion.
 5. **Cross-issuer multicast** (`dxa_multicast_from(rank)`) and the
    Hopper-style cross-core DSMEM path, plus a
    zero-arg `dxa_multicast` overload now feasible against the

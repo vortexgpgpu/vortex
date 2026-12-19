@@ -197,6 +197,12 @@
     `endif
 `endif
 
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    `ifndef VX_CFG_TCU_WGMMA_ENABLE
+        `error "VX_CFG_TCU_SWIZZLE_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
+    `endif
+`endif
+
 `ifdef VX_CFG_EXT_DXA_ENABLE
     `ifndef VX_CFG_LMEM_ENABLE
         `error "VX_CFG_EXT_DXA_ENABLE requires VX_CFG_LMEM_ENABLE"

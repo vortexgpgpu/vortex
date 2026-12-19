@@ -88,6 +88,9 @@ package VX_dxa_pkg;
         logic [BAR_ADDR_W-1:0] bar_addr;
         logic                  notify;
         logic [31:0]           cfill;
+    `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+        logic                  swizzle;   // row-major, in the WGMMA swizzled layout
+    `endif
     } dxa_ctx_meta_t;
 
     // Destination SMEM layout (2-bit LAYOUT meta field). Mirrors dxa.h::Layout
@@ -96,6 +99,10 @@ package VX_dxa_pkg;
     localparam DXA_DEST_KMAJOR     = 2'd1;
     localparam DXA_DEST_FLAT       = 2'd2;  // sparse B candidate-pair (b_sp_flat_idx)
     localparam DXA_DEST_BLOCKMAJOR = 2'd3;  // dense B block-major (b_blockmajor_idx)
+
+    // Destination swizzle (2-bit SWIZZLE meta field).
+    localparam DXA_SWIZZLE_NONE    = 2'd0;
+    localparam DXA_SWIZZLE_WGMMA   = 2'd1;  // the WGMMA swizzled layout (TCU_SWZ_COLS)
 
     // ── Line-granularity types ──────────────────────────────────────────
 

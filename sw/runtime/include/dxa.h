@@ -83,6 +83,19 @@ enum class Layout : uint32_t {
   BlockMajor = 3,  // dense B block-major (vx_tensor.h::b_blockmajor_idx)
 };
 
+// ── Destination swizzle ───────────────────────────────────────────
+//
+// WGMMA (VX_CFG_TCU_SWIZZLE_ENABLE, ROW_MAJOR only): the tile lands in the
+//   swizzled layout a WGMMA descriptor marks (vx_make_smem_desc(..., true)):
+//   each byte goes to tensor_cfg.h smem_swizzle() of its row-major address,
+//   K-slices XOR-permuted across the LMEM banks by bank row. Like TMA's
+//   CU_TENSOR_MAP_SWIZZLE_128B with the slice and the period taken from the
+//   device's bank row and WGMMA K-slice.
+enum class Swizzle : uint32_t {
+  None = 0,
+  Wgmma = 1,
+};
+
 // ── Public API ─────────────────────────────────────────────────────
 //
 // Each function writes only the DCR registers needed for its rank.
@@ -268,18 +281,17 @@ inline int set_multicast(
 }
 
 // Override the destination SMEM layout for an already-programmed descriptor.
-// META is rewritten from scratch (rank + elem_bytes + layout); call AFTER
-// program_Nd, passing the same rank and elem_bytes you used. (DCR is
+// META is rewritten from scratch (rank + elem_bytes + layout + swizzle); call
+// AFTER program_Nd, passing the same rank and elem_bytes you used. (DCR is
 // write-only on most paths — we don't read-modify-write META; we re-pack
 // it locally.)
 inline int set_layout(
     vx_device_h dev, uint32_t slot,
     Layout layout,
-    uint32_t rank, uint32_t elem_bytes) {
+    uint32_t rank, uint32_t elem_bytes,
+    Swizzle swizzle = Swizzle::None) {
   uint32_t dcr  = VX_DCR_DXA_DESC_BASE + slot * VX_DCR_DXA_DESC_STRIDE;
-  uint32_t meta = detail::pack_meta(rank, detail::elem_size_enc(elem_bytes))
-                | ((static_cast<uint32_t>(layout) & ((1u << DXA_DESC_META_LAYOUT_BITS) - 1u))
-                   << DXA_DESC_META_LAYOUT_LSB);
+  uint32_t meta = detail::pack_meta(rank, detail::elem_size_enc(elem_bytes)) | ((static_cast<uint32_t>(layout) & ((1u << DXA_DESC_META_LAYOUT_BITS) - 1u)) << DXA_DESC_META_LAYOUT_LSB) | ((static_cast<uint32_t>(swizzle) & ((1u << DXA_DESC_META_SWIZZLE_BITS) - 1u)) << DXA_DESC_META_SWIZZLE_LSB);
   return vx_dcr_write(dev, dcr + VX_DCR_DXA_DESC_META_OFF, meta);
 }
 
