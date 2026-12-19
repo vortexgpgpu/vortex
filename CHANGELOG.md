@@ -305,6 +305,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   now reject such a tile at compile time.
 - **`psum` checks each group's sum exactly, in the kernel's tree order.** It compared a serial CPU sum with the sum of the
   group sums within 6 ULPs, which some inputs exceed (`h100` at `-n1024`, `a100` and `h100` at `-n4096`, SimX).
+- **WGMMA row-major A where an A block is narrower than an LMEM bank row.** The tile buffer stored a row at its packed place,
+  not the padded M-block place its output select reads: half of `sgemmx_tcu_wg`'s output was wrong in RTL with 8 threads and a
+  128-byte bank row. Rows now land in the padded place.
 - **Design Compiler synthesis keeps interface modports, and `VX_tcu_unit_top` measures the WGMMA tile buffers.** Stripped
   modports made every interface port inout (multiply-driven nets, a false 800 ns path); the wrapper's tied-off LMEM tag and
   WGMMA uop fields let DC delete the tile buffers (+111 um2 for WGMMA, now +2,938 um2; ASAP7, 1 GHz, NT=32).

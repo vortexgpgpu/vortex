@@ -976,6 +976,26 @@ tests:
   shape:
     threads: 8
     warps: 16
+# A 128-byte LMEM bank row (32 banks at XLEN 32, as the h100 profile's 16 at
+# XLEN 64): a staged row is one bank row, so an A block of the warp's 8 x 2-word
+# rows fills a quarter of it; the tile buffer keeps each M block in its own
+# bank-row place.
+- id: sgemmx_tcu_wg-bankrow128
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemmx_tcu_wg
+  args: -m128 -n64 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1
+    -DVX_CFG_LMEM_NUM_BANKS=32
+  touches: [hw/rtl/tcu/VX_tcu_abuf.sv, sim/simx/tcu, tests/regression/sgemmx_tcu_wg/]
+  shape:
+    threads: 8
+    warps: 16
 # The -late case with arrive.expect_tx (VX_CFG_BAR_ARRIVE_TX_ENABLE): the
 # producer registers a stage's two transfers and arrives on its full barrier
 # in one instruction. An arrival that completed the phase before its

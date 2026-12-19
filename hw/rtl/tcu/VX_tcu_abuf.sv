@@ -387,17 +387,23 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     // Stripe word w has one source per mode: response word w % BANK_ROW_WORDS
     // (block-major) or row word w % k_words (row-major). The write data is
-    // therefore fixed wiring, and only the enables decode rsp_ctr_r.
+    // therefore fixed wiring, and only the enables decode rsp_ctr_r. Row-major
+    // rows land in the M blocks' padded places the output select reads; a
+    // word past a block's rows is padding, never written.
     for (genvar w = 0; w < A_STRIPE_WORDS; ++w) begin : g_storage_wr
-        localparam DN_ROW = w / TCU_WG_FEDP_K;
-        localparam DN_K   = w % TCU_WG_FEDP_K;
-        localparam SP_ROW = w / TCU_TC_K;
-        localparam SP_K   = w % TCU_TC_K;
+        localparam DN_I   = w % BLOCK_WORDS_PADDED;
+        localparam DN_ROW = (w / BLOCK_WORDS_PADDED) * TCU_TC_M + DN_I / TCU_WG_FEDP_K;
+        localparam DN_K   = DN_I % TCU_WG_FEDP_K;
+        localparam DN_PAD = (DN_I >= A_BLOCK_WORDS);
+        localparam SP_I   = w % BLOCK_WORDS_PADDED_SP;
+        localparam SP_ROW = (w / BLOCK_WORDS_PADDED_SP) * TCU_TC_M + SP_I / TCU_TC_K;
+        localparam SP_K   = SP_I % TCU_TC_K;
+        localparam SP_PAD = (SP_I >= A_BLOCK_WORDS_SP);
         localparam BM_ROW = w / BANK_ROW_WORDS;
         localparam BM_B   = w % BANK_ROW_WORDS;
 
-        wire dn_wren = (int'(rsp_ctr_r) == DN_ROW) && (int'(row_lane_rsp) + DN_K < BANK_ROW_WORDS);
-        wire sp_wren = (int'(rsp_ctr_r) == SP_ROW) && (int'(row_lane_rsp) + SP_K < BANK_ROW_WORDS);
+        wire dn_wren = !DN_PAD && (int'(rsp_ctr_r) == DN_ROW) && (int'(row_lane_rsp) + DN_K < BANK_ROW_WORDS);
+        wire sp_wren = !SP_PAD && (int'(rsp_ctr_r) == SP_ROW) && (int'(row_lane_rsp) + SP_K < BANK_ROW_WORDS);
         wire bm_wren = (int'(rsp_ctr_r) == BM_ROW);
 
         assign storage_wren[w] = storage_write
