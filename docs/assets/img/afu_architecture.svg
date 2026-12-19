@@ -30,7 +30,7 @@
   <text x="24" y="34" class="tb" font-size="20">AFU shell — one host command and its memory traffic</text>
 
   <rect x="24" y="56" width="1252" height="560" class="grp"/>
-  <text x="36" y="78" class="tt">Vortex_gpu (XRT, AVED); the OPAE shell differs where noted</text>
+  <text x="36" y="78" class="tt">Vortex_gpu (XRT, AVED, Kria, OPAE); OPAE differs where noted</text>
 
   <rect x="40" y="96" width="300" height="150" rx="6" class="unit"/>
   <text x="52" y="122" class="num">①</text><text x="78" y="121" class="tb">control demux</text>
@@ -38,7 +38,7 @@
   <text x="52" y="162" class="ts">(ap_ctrl, SCOPE), 1 → CP regfile</text>
   <text x="52" y="178" class="ts">one write and one read in flight;</text>
   <text x="52" y="194" class="ts">W follows an AW accepted that cycle</text>
-  <text x="52" y="222" class="tt">OPAE: MMIO address bit 10 (byte 0x1000)</text>
+  <text x="52" y="222" class="tt">OPAE: the same map at MMIO byte 0x10000</text>
 
   <rect x="380" y="96" width="300" height="150" rx="6" class="unit"/>
   <text x="392" y="122" class="num">②</text><text x="418" y="121" class="tb">CP host master</text>
@@ -56,13 +56,13 @@
   <text x="392" y="396" class="ts">N ports: Vortex's ports + axi_dev</text>
   <text x="392" y="412" class="ts">(VX_membus_from_axi) into one bank</text>
   <text x="392" y="428" class="ts">adapter, VX_mem_to_axi</text>
-  <text x="392" y="456" class="tt">OPAE: VX_mem_bus_arb on Vortex port 0</text>
-  <text x="392" y="472" class="tt">(Vortex first) → VX_mem_to_avs</text>
+  <text x="392" y="456" class="tt">OPAE: the same; VX_mem_from_axi per</text>
+  <text x="392" y="472" class="tt">port (16 in flight) → VX_mem_to_avs</text>
 
   <rect x="40" y="290" width="300" height="200" rx="6" class="core"/>
   <text x="52" y="316" class="tb">Vortex</text>
-  <text x="52" y="338" class="ts">Vortex_axi (XRT/AVED, 1 port)</text>
-  <text x="52" y="354" class="ts">Vortex (N ports, OPAE)</text>
+  <text x="52" y="338" class="ts">Vortex_axi (1 port)</text>
+  <text x="52" y="354" class="ts">Vortex (N ports)</text>
   <text x="52" y="378" class="ts">start, busy and DCRs from the CP</text>
 
   <rect x="720" y="290" width="270" height="200" rx="6" class="unit"/>
@@ -90,7 +90,7 @@
   <text x="1042" y="258" class="ts">shift register</text>
   <text x="1042" y="282" class="ts">timeout: ERROR, no reset,</text>
   <text x="1042" y="298" class="ts">ap_ctrl bit 5 set</text>
-  <text x="1042" y="330" class="tt">OPAE: platform reset only</text>
+  <text x="1042" y="330" class="tt">OPAE: the same, through ap_ctrl</text>
 
   <rect x="40" y="530" width="950" height="64" rx="6" class="mem"/>
   <text x="52" y="556" class="tb">platform: host memory (left) · device memory channels m_axi_mem_&lt;i&gt; (right)</text>

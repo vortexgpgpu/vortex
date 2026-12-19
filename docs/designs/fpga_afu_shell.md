@@ -5,8 +5,9 @@ Vortex and its command processor to a host platform: control access, the host
 and device memory masters, the interrupt and the soft reset. The XRT
 ([`hw/rtl/afu/xrt/`](../../hw/rtl/afu/xrt/)) and AVED/V80
 ([`hw/rtl/afu/aved/`](../../hw/rtl/afu/aved/)) kernel tops wrap one shared
-shell, [`hw/rtl/afu/common/`](../../hw/rtl/afu/common/); the Intel OPAE shell
-is [`hw/rtl/afu/opae/vortex_afu.sv`](../../hw/rtl/afu/opae/vortex_afu.sv).
+shell, [`hw/rtl/afu/common/`](../../hw/rtl/afu/common/) (`Vortex_gpu`); the
+Intel OPAE top, [`hw/rtl/afu/opae/vortex_afu.sv`](../../hw/rtl/afu/opae/vortex_afu.sv),
+puts the same `Vortex_gpu` on CCI-P and Avalon local memory.
 Siblings: the command processor these shells host,
 [command_processor.md](command_processor.md); the memory-port features
 measured in [mlp_optimizations.md](mlp_optimizations.md#fpga-memory-interface);
@@ -27,8 +28,8 @@ platform's memory ports, and resets Vortex without breaking the interconnect.
 
 | Control window | XRT, AVED | OPAE |
 |---|---|---|
-| shell registers | AXI-Lite `addr[12]` = 0: `ap_ctrl` at 0x00, SCOPE pair at 0x28/0x2C | MMIO bytes 0x000–0xFFF: AFU device-feature header, SCOPE |
-| CP regfile | `addr[12]` = 1, CP offsets from 0x000 | MMIO bytes 0x1000 and up (address bit 10) |
+| shell registers | AXI-Lite `addr[12]` = 0: `ap_ctrl` at 0x00, SCOPE pair at 0x28/0x2C | the same at MMIO bytes 0x10000 + offset; bytes 0x000–0xFFF hold the AFU device-feature header |
+| CP regfile | `addr[12]` = 1, CP offsets from 0x000 | MMIO bytes 0x11000 and up |
 
 `ap_ctrl` (`VX_afu_ctrl`): bit 4 requests a soft reset; bit 2 (`ap_idle`)
 reads 0 while the reset sequence runs; bit 5 is set when the last request was
@@ -39,6 +40,7 @@ refused. The CP regfile is in [command_processor.md](command_processor.md).
 | host memory | `m_axi_host` (AXI4) | CCI-P c0/c1 |
 | device memory | `m_axi_mem_<i>`, i < N (§3.4) | Avalon local-memory banks |
 | interrupt | `interrupt` ← CP | none |
+| display | XRT, AVED: none | with `VX_CFG_DISPLAY_ENABLE`, scanout on its own local-memory port; video clock = the AFU clock, no video output |
 
 The port count N is a literal in each kernel top. Every flow derives it from
 its own flags with [`afu_mem_ports.sh`](../../hw/scripts/afu_mem_ports.sh);
@@ -65,14 +67,17 @@ The figure at the top shows one host command and its memory traffic through the 
 AXI-Lite on `addr[12]` and holds one write and one read in flight. W is routed
 by an AW accepted in the same cycle as well as by the latched route, because
 AXI4 lets write data arrive with or before its address. The CP regfile sees
-its own 0x000-based space. OPAE splits CCI-P MMIO on address bit 10 and
-returns responses through one multiplexer.
+its own 0x000-based space. OPAE sends CCI-P MMIO at bytes 0x10000 and up
+(address bit 14) to `Vortex_gpu`'s AXI-Lite slave, one 32-bit transaction
+per access: writes, which CCI-P posts without backpressure, queue (16) and
+leave AW and W each held until taken; reads queue (4) with their tid and
+answer on c2 behind the device-feature header's answers.
 
 ### 3.2 ② CP host master
 
 XRT and AVED give the CP a dedicated `m_axi_host` for its command ring and
-host DMA. OPAE bridges the CP's host master (`VX_membus_from_axi`) to CCI-P
-c0 reads and c1 writes, one transaction at a time.
+host DMA. OPAE bridges `Vortex_gpu`'s `m_axi_host` ([`VX_mem_from_axi`](../../hw/rtl/libs/VX_mem_from_axi.sv))
+to CCI-P c0 reads and c1 writes, one line at a time.
 
 ### 3.3 ③ Memory merge
 
@@ -80,10 +85,21 @@ c0 reads and c1 writes, one transaction at a time.
 |---|---|---|
 | XRT, AVED | 1 | `Vortex_axi` and the CP's `axi_dev` share the port through a 2:1 [`VX_mm_axi_arb`](../../hw/rtl/libs/VX_mm_axi_arb.sv) with `MULTI_OUT=1`: the top ID bit names the source, and each source keeps many transactions in flight. CP bursts stay bursts; writes keep AW order on the shared W channel. |
 | XRT, AVED | N > 1 | `Vortex`'s memory ports and `axi_dev` (through [`VX_membus_from_axi`](../../hw/rtl/mem/VX_membus_from_axi.sv)) are inputs of one bank adapter, [`VX_mem_to_axi`](../../hw/rtl/libs/VX_mem_to_axi.sv), so the CP reaches every port. |
-| OPAE | any | [`VX_mem_bus_arb`](../../hw/rtl/mem/VX_mem_bus_arb.sv) puts the CP on Vortex's port 0, Vortex first, ahead of [`VX_mem_to_avs`](../../hw/rtl/libs/VX_mem_to_avs.sv). |
+| OPAE | N | `Vortex_gpu` merges as above. Each of its ports (the CP's DMA bursts unchanged among Vortex's single beats) becomes line requests through [`VX_mem_from_axi`](../../hw/rtl/libs/VX_mem_from_axi.sv), 16 transactions in flight (as many as Vortex's AXI adapter keeps per port), and [`VX_mem_to_avs`](../../hw/rtl/libs/VX_mem_to_avs.sv) routes them to the Avalon banks by address. |
 
 In every case the CP enters before bank selection, and each port carries as
 many reads and writes in flight as its masters issue.
+
+The CP launches a kernel once its copies have their B. Where an AXI burst
+becomes Vortex requests (`VX_membus_from_axi` on N ports, OPAE's
+`VX_mem_from_axi`), B leaves once the burst's last line is accepted, and the
+memory behind performs the requests it accepts for one address in the order
+it accepted them (`VX_mem_to_axi`'s write tracker, `VX_mem_to_avs`'s
+in-order banks, the last-level cache), so every later read of that line, the
+kernel's included, returns the copy. The last-level cache's CP slot accepts
+through one register stage, which drains into the cache while the GPU, idle
+until the launch, sends it nothing. Elsewhere B comes from the platform
+memory itself.
 
 ### 3.4 ④ Memory ports
 
@@ -113,7 +129,7 @@ a master owes nothing, including a write burst started ahead of its AW. When
 all are idle the sequencer reloads Vortex's reset-delay shift register; on a
 timeout it refuses, asserts no reset, and sets `ap_ctrl` bit 5. The AXI-Lite
 path stays on the platform reset so it can finish the write that started the
-sequence. OPAE has no soft reset.
+sequence. OPAE reaches the same `ap_ctrl` through its window.
 
 ## 4. How is it made fast and efficient
 
@@ -196,8 +212,9 @@ gate entry of its own; the CP is the `cp` entry of `ci/testcases/fpga_gate.yaml`
 
 ## 5. What are its limits
 
-- OPAE host DMA is one transaction at a time over CCI-P, and OPAE has no
-  interrupt and no soft reset.
+- OPAE host DMA is one line at a time over CCI-P, OPAE has no interrupt, and
+  its display scanout has no video output; its line reads go 16 in flight
+  through `VX_mem_from_axi`, as on the memory ports.
 - A soft reset is refused, not forced, when a master does not drain.
 - Writes to one port complete in order (one AXI ID), and at most 8 are
   outstanding per port.

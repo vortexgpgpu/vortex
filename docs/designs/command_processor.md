@@ -822,17 +822,14 @@ host-side instead. They become usable once queues get independent rings.
   offset-relative like Vortex's own, and `PLATFORM_MEMORY_OFFSET` is added
   once, at the bank port, for both masters.
 - **OPAE** ([`hw/rtl/afu/opae/vortex_afu.sv`](../../hw/rtl/afu/opae/vortex_afu.sv)) —
-  `VX_cp_core` instantiated at [`:325`](../../hw/rtl/afu/opae/vortex_afu.sv#L325).
-  MMIO uses a word-address bit-10 demux (the 0x1000 byte boundary) to the
-  CP regfile; CCI-P packs AW+W into one `mmioWrValid` pulse and has no B
-  channel, so the shim presents them together and ties `bready` high.
-  `axi_host` reaches host memory over CCI-P through `VX_membus_from_axi`
-  ([`:369`](../../hw/rtl/afu/opae/vortex_afu.sv#L369)); `axi_dev` is
-  bridged to `VX_mem_bus` and shares local memory with Vortex's bank-0
-  port. The CCI-P AFU has no platform interrupt pin, so the CP's `irq` is
-  left unconsumed. The runtime
+  the same `Vortex_gpu` on CCI-P: MMIO bytes 0x10000 and up are its
+  AXI-Lite map, one 32-bit transaction per access (CCI-P posts writes with
+  no B channel, so the top queues them and absorbs B); `m_axi_host` reaches
+  host memory over CCI-P c0/c1 one line at a time; the memory masters reach
+  the Avalon banks through `VX_mem_to_avs`. The CCI-P AFU has no platform
+  interrupt pin, so `interrupt` is left unconsumed. The runtime
   ([`sw/runtime/opae/vortex.cpp`](../../sw/runtime/opae/vortex.cpp))
-  implements `cp_reg_*` at `CP_BASE=0x1000` and `host_mem_alloc`.
+  implements `cp_reg_*` at `CP_BASE=0x11000` and `host_mem_alloc`.
 
 ---
 
