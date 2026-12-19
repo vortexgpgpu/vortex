@@ -906,7 +906,6 @@ sizes must be powers of two ≥ 2 (static asserts).
 | case | app / mode | exercises |
 |---|---|---|
 | `isa-1..5` | sgemm, diverge, dogfood, raycast, gfx_draw3d | translated ISA and graphics workloads |
-| `isa-6..10` | same as `isa-1..5` (BARE is not selectable) | repeats `isa-1..5` |
 | `tlb-stress-l1/l2/walk` | `vm_test -t0 -p1/32/128` | strided pages fitting L1 / L2 / neither, randomized VA |
 | `vm-fence` | `vm_test -t1` | stores + fence + peer reads across pages |
 | `vm-drain` | `vm_test -t2` | trailing stores visible to the host with no fence |
