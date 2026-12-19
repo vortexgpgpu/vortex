@@ -800,6 +800,14 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   shape:
     threads: [4, 16]
+# DXA bandwidth: the copy benchmark on a 128 KB array (32 tiles of 4 KB). At 4
+# threads a 64-byte line drains as four 16-byte LMEM row writes.
+- id: perf_gate-copy-bench
+  check: perf_gate
+  via: blackbox
+  app: dxa_copy
+  args: -d2 -s1 64
+  configs: -DVX_CFG_EXT_DXA_ENABLE
 # Multicast DXA copy: intra-core multicast handshake microbench (work is
 # num_recv x tile by design; rtlsim determinism makes the small run gateable).
 - id: perf_gate-copy-mcast

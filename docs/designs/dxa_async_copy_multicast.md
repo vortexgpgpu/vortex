@@ -301,7 +301,10 @@ SimX design rules, but not module-by-module structure (see §7). Its transfer
 contexts follow §4.1, including the two-cycle handover of the address
 generator to a transfer that starts beside running ones, and its reads follow
 §4.2: no bound on the reads in flight, and out-of-bounds lines through a
-two-entry queue from the cycle after their issue.
+two-entry queue from the cycle after their issue. A work item is one read per
+tile row and cache line, as the RTL's read tag, and its drain writes one LMEM
+bank row per cycle from that line alone, as `VX_dxa_smem_wr` does: a 64-byte
+line takes four beats into a 16-byte row (4 threads).
 
 ---
 
