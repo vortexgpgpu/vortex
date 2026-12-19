@@ -2,8 +2,9 @@
 
 **Scope:** what Vortex builds around Foldsim, the CIRCT-based threaded FPGA
 simulator of the [`orcaslab/foldsim`](https://github.com/orcaslab/foldsim)
-project: the target wrapper
-([`hw/rtl/afu/foldsim/target/`](../../hw/rtl/afu/foldsim/target/)), the image
+project: the target, Vortex's XRT top
+([`hw/rtl/afu/xrt/vortex_afu.v`](../../hw/rtl/afu/xrt/vortex_afu.v) around
+[`Vortex_gpu`](../../hw/rtl/afu/common/Vortex_gpu.sv)), the image
 flow ([`hw/syn/foldsim/`](../../hw/syn/foldsim/)), the in-process kernel
 ([`sim/foldsim/`](../../sim/foldsim/)), the runtime driver
 ([`sw/runtime/foldsim/`](../../sw/runtime/foldsim/)) and its CI check
@@ -37,8 +38,9 @@ the runtime driver and the parity check; everything design-independent
 (compiler, class discovery, boundary lifting, shell, bank model, host
 emulation) comes from the Foldsim toolchain at `$(TOOLDIR)/foldsim`
 (`FOLDSIM_PATH` in `config.mk`), with CIRCT at `$(TOOLDIR)/circt`. The flow
-uses no Yosys or sv2v. CI checks that a Foldsim run retires the same
-instructions in the same cycles as rtlsim on the same DRAM model.
+uses no Yosys or sv2v. A Foldsim run is cycle-exact to the top it compiles;
+rtlsim, which runs Vortex without that top, retires the same instructions
+(§5).
 
 ![What Vortex holds and what the Foldsim toolchain holds](../assets/img/foldsim_system.svg)
 
@@ -97,9 +99,11 @@ and, before lifting:
 
 ### 3.2 ② Compile
 
-The `foldsim` driver compiles `foldsim_target`
-([`foldsim_target.sv`](../../hw/rtl/afu/foldsim/target/foldsim_target.sv):
-Vortex with its AXI4 memory ports, DCR, start and busy as plain ports) with
+The `foldsim` driver compiles `vortex_afu`, the XRT top
+([`vortex_afu.v`](../../hw/rtl/afu/xrt/vortex_afu.v): `Vortex_gpu`, the
+command processor, Vortex and the AXI4-Lite control map every platform
+uses, with its device-memory masters, the host-memory master `m_axi_host`,
+the control port `s_axi_ctrl` and the interrupt) with
 the classes it discovers (`--discover`) into `foldsim_sim`, plus `foldsim_sim.json`
 (ports, threads per class) and `foldsim_sim.vh`. The flow's default
 `FOLDSIM_FLAGS` cut the threaded models' critical paths without changing
@@ -119,15 +123,27 @@ simulator. Each option is defined in Foldsim's
 ### 3.3 ③ Kernel
 
 `foldsim_flow.py` (from the toolchain) writes `gen/foldsim_afu.sv` (the
-shell's top with the control endpoint bound to the target), the kernel header
+shell's top with the target bound by port name: `ap_rst_n` to the shell's
+reset, `s_axi_ctrl` to the target-control endpoint `foldsim_tctl` (the
+shell's `TGT` register window, `0x8000`), `m_axi_host` to the host-memory
+endpoint `foldsim_hmem`, `interrupt` to a sink), the kernel header
 `gen/foldsim_kernel.vh` and `kernel_srcs.f`, which the image and the
-in-process kernel both build from. The target has one memory port per
-platform memory bank (`VX_CFG_PLATFORM_MEMORY_NUM_BANKS`: a power of two up
-to the shell's 32, so the a100 and h100 profiles' 32 banks; default 2), each an HBM master `m_axi_mem_<p>` timed by its own bank-model
-channel. Vortex's AXI adapter puts the GPU memory-port index above its tag
-buffer's 4 index bits, so the flow sets the AXI id width
-(`PLATFORM_MEMORY_ID_WIDTH`) to 4 + log2(ports), and passes the port count
-and the shift to a port's channel.
+in-process kernel both build from. The target has `Vortex_gpu`'s memory
+ports (`AFU_MEM_PORTS_OF`: the GPU's memory ports rounded up to a power of
+two, at most one per bank of `VX_CFG_PLATFORM_MEMORY_NUM_BANKS`, a power of
+two up to the shell's 32; `hw/scripts/afu_mem_ports.sh` reads it from the
+elaborated package), each an HBM master `m_axi_mem_<p>` timed by its own
+bank-model channel. Vortex's AXI adapter puts the GPU memory-port index
+above its tag buffer's 4 index bits; with one port the command processor's
+device master shares it through an arbiter that adds an id bit. The flow
+sets the AXI id width (`PLATFORM_MEMORY_ID_WIDTH`) to fit both (with one
+port, one more than the wider of the adapter's 4 + log2(banks) and the
+command processor's `VX_CP_AXI_TID_WIDTH`; otherwise the larger of
+4 + log2(banks) and 4 + log2(ports) + 1) and passes the port count and the
+shift to a port's channel. The shell's memory endpoints take AXI4 INCR
+bursts, as an XRT HBM port does, so the memory ports connect to them
+unchanged: Vortex's single beats and the command processor's DMA bursts
+alike.
 A simulator whose memory ports are folded (`foldsim --fold-ports`,
 `FOLDSIM_PORTS` in `foldsim_sim.vh`) has one memory endpoint for all of
 them, `foldsim_mem_fold` around the threaded endpoint (`FOLDSIM_THREADED`, a
@@ -163,22 +179,24 @@ Verilator, with `xilinx_fp_models.sv` standing in for the encrypted FP cores
 ### 3.5 ⑤ Open
 
 [`sw/runtime/foldsim/vortex.cpp`](../../sw/runtime/foldsim/vortex.cpp) is a
-transport under the runtime's software command-processor model:
-`TARGET=hw` reaches the card through its transport: on the V80 the kernel's
-registers through VRT (`vrt::Kernel`) and device memory through a QDMA queue;
-on an XRT card the registers through `xrt::ip` and device memory in an
-`xrt::bo` whose address is `MEM_BASE` (the kernel is parked before a load and
-at exit, and each region master's window `MWIN` points at its copy); on the
-KV260 the registers and device memory mapped into the process by
-`vortex-kria` (device ranges at `VXK_MMAP_DEV`, `MEM_BASE` 0, the SMMU
-mapping the target's addresses; the runtime is built with
-`HOST_ARCH=aarch64` and runs on the board); `TARGET=avedsim` (the default) loads the
-in-process kernel, with a sparse device memory and each register access
-costing the kernel cycles a PCIe access would. `TARGET=cpu` runs the target
-compiled by Foldsim's CPU backend (`sim/foldsim_cpu`,
-`make -C hw/syn/foldsim TARGET=cpu cpu`) behind the same emulator interface:
-Foldsim's CPU host plays the control block and times each memory port with
-the same bank model. Register names come from the
+HAL under the runtime's common core, the one the XRT and OPAE drivers use:
+the core drives the hardware command processor through `cp_reg_write` and
+`cp_reg_read`, which the driver sends to the shell's `TGT` window at
+`0x8000 + 0x1000 + offset`, and stages copies and the launch in host memory
+that the command processor reads and writes through `m_axi_host`. `TARGET=hw`
+reaches the card through its transport: on an XRT card the registers through
+`xrt::ip`, device memory in an `xrt::bo` whose address is `MEM_BASE` (the
+kernel is parked before a load and at exit, and each region master's window
+`MWIN` points at its copy) and host memory in host-only `xrt::bo`s; on the
+KV260 the registers and memory mapped into the process by `vortex-kria`
+(device ranges at `VXK_MMAP_DEV`, `MEM_BASE` 0, host buffers from
+`VXK_IOC_HOST_ALLOC`, the SMMU mapping the target's addresses; the runtime
+is built with `HOST_ARCH=aarch64` and runs on the board). The V80 has no
+host-memory path the shell shares (aved's host memory is staged through
+HBM), so the driver refuses it until the shell gains one. `TARGET=avedsim`
+(the default) loads the in-process kernel, with a sparse device memory, host
+memory served from the process, and each register access costing the
+kernel cycles a PCIe access would. Register names come from the
 installed shell's `include/foldsim_regs.h`. On open the runtime:
 
 1. checks the kernel's ID and `VERSION` against the header;
@@ -194,15 +212,15 @@ installed shell's `include/foldsim_regs.h`. On open the runtime:
 
 ### 3.6 ⑥ Launch
 
-DCR writes and reads, start and busy become control commands; device memory
-is DMA at `kMemBase` (`0x40_0000_0000` on the V80; the bo's address on an
-XRT card; plain loads and stores on the KV260) plus the target address. The hooks of
-the command-processor model return no status, so the runtime latches a device
-error (memory error, failed access, or a timeout) and fails every later
-register access and the launch, DCR access or copy that hit it. A launch
-longer than `VORTEX_FOLDSIM_TIMEOUT_S` seconds (no limit by default) is such
-an error, as is a command not taken, a DCR read not answered, or a reset not
-finished while target cycles stop advancing for that time (60 s when unset).
+The common core writes the command ring, DCR writes, copies and the launch
+as command-processor commands in host memory and polls the processor's
+registers for completion, as on every other platform; the command processor
+moves device memory by DMA. A failed register access, a memory error (a
+transaction a memory endpoint does not take) or a shell command not taken fails the
+access and every later one. The launch's timeout is the common core's
+(`VORTEX_CP_POLL_TIMEOUT_S`); a shell command (reset, register access) not
+finished while target cycles stop advancing for `VORTEX_FOLDSIM_TIMEOUT_S`
+seconds (60 when unset) is an error.
 
 ### 3.7 ⑦ Close
 
@@ -273,8 +291,8 @@ since; the tinygpu row is dated 2026-10-13.
 
 ### 4.5 Performance model
 
-Cycle counts are exact by construction: CI holds instruction and cycle counts
-equal to rtlsim on the same bank model (§6).
+Cycle counts are exact to the compiled top by construction; rtlsim runs
+Vortex without it and is a reference for instruction counts (§5).
 
 | configuration | where | Fmax | kernel size | host cycles per target cycle |
 |---|---|---:|---|---:|
@@ -295,6 +313,9 @@ write stream differently from Ramulator's per-clock scheduler.
 
 ## 5. What are its limits
 
+- **Host memory on the V80:** the target's `m_axi_host` has no V80 binding
+  (`xrt-link --host` binds an XRT card's `HOST[0]`, the Kria a PS port), so
+  the runtime refuses the V80 card; its image still builds.
 - **Three cards: the V80, the U55C and the KV260.** The other Xilinx
   platforms Vortex builds for
   ([`hw/syn/xilinx/platforms/`](../../hw/syn/xilinx/platforms/): U50, U200,
@@ -314,9 +335,13 @@ write stream differently from Ramulator's per-clock scheduler.
 
   Without a card, the in-process Verilator kernel (`TARGET=avedsim`) runs the
   same RTL cycle-exactly.
-- **Single-beat AXI only**, as Vortex issues: a burst sets the memory error
-  and stops the endpoint until reset. No two reads of one id may be
-  outstanding (Vortex's adapter never has them).
+- **AXI4 INCR bursts** on the device-memory masters, as on XRT: the
+  command processor's DMA bursts reach the endpoints unchanged (toolchain
+  v3.0.12; an earlier shell's endpoint takes single beats only, and a burst
+  sets its memory error). The host-memory master's bursts go to
+  `foldsim_hmem`, which takes them. No two reads of one id may be
+  outstanding (Vortex's adapter never has them, and the command
+  processor's DMA has one burst in flight).
 - **Memory ports:** a power of two up to 32, each with its own bank-model
   engine (about 11k LUTs each; 32 take about 350k of the V80's). The shell's
   register map, device-memory masters and in-process host hold 32, in the
@@ -331,11 +356,19 @@ write stream differently from Ramulator's per-clock scheduler.
 - **Register hole:** the V80 PCIe block answers offsets `0x40`–`0xBF` of the
   first kernel's BAR itself (MSI-X table), so the shell places no register
   there.
-- **rtlsim comparison** needs rtlsim's AXI id width set to the kernel's
-  (`PLATFORM_MEMORY_ID_WIDTH`, 5 for 2 channels): at rtlsim's default of 32
-  the adapter needs no tag buffer and times reads differently. rtlsim's
-  harness starts the kernel 8 cycles after reset while the L1s still
-  invalidate, so a standalone rtlsim run reads 8 cycles more.
+- **rtlsim comparison:** rtlsim runs Vortex alone, without `Vortex_gpu`:
+  no command processor or its arbiter on the memory port, and memory loaded
+  and the kernel started by the harness rather than by command-processor
+  DMA and commands, which leave the DRAM rows in another state. Instruction
+  counts match; cycles come close only on the same memory topology (one bank,
+  and Vortex's id width below the arbiter's, `PLATFORM_MEMORY_ID_WIDTH` 6 at
+  tinygpu): vecadd 4,513 cycles against rtlsim's 4,536, sgemm `-n16` 50,887
+  against 50,875, demo 5,456 against 5,430 (2026-12-18), so CI holds cycles
+  to 1 % (§6). The host program must also issue its copies in one order: an
+  upload queued before a synchronous module load races the load's DMA on
+  the command processor's ring, and Foldsim's cycles then change run to run
+  (demo, loading after its uploads, gave 5,456, 5,889 and 5,904); demo and
+  the other regression apps load their module first.
 
 ## 6. How is it checked and configured
 
@@ -351,16 +384,21 @@ write stream differently from Ramulator's per-clock scheduler.
 |---|---|---|
 | `VORTEX_DRAM_REFRESH` | off | `bank` or `all` refresh in the bank model |
 | `VORTEX_FOLDSIM_CLOCK_HZ` | image rate | lower kernel clock on hardware |
-| `VORTEX_FOLDSIM_TIMEOUT_S` | none (60 s for commands) | launch timeout |
+| `VORTEX_FOLDSIM_TIMEOUT_S` | 60 | shell-command timeout (target cycles stalled) |
+| `VORTEX_CP_POLL_TIMEOUT_S` | common core's | launch timeout |
 | `VRT_VBIN_PATH`, `VRT_DEVICE_BDF` | — | image and card on the V80 |
 | `XCLBIN_PATH`, `XRT_DEVICE_INDEX` | —, 0 | image and card on an XRT card |
 | `VORTEX_KRIA_DEV` | `/dev/vortex-kria0` | the device on the KV260 |
 
 **CI** ([`ci/testcases/foldsim.yaml`](../../ci/testcases/foldsim.yaml),
 category `foldsim`, tier `full`, needs the Foldsim prebuilt and pyslang):
-`parity-demo` and `parity-sgemm` (`-n16`) on tinygpu with `FPU_TYPE_STD`,
-check `model_parity` with legs `[foldsim, rtlsim]` at tolerance 0; rtlsim
-runs with `AXI_BUS=1 AXI_MEM_MODEL=bank` and `PLATFORM_MEMORY_ID_WIDTH=5`.
+`parity-demo` and `parity-sgemm` (`-n16`) on tinygpu with `FPU_TYPE_STD`
+and one memory bank, and `parity-sgemm-32ch` on 16 cores of one per socket
+at 4 threads, whose 32 GPU memory ports give the top its 32; check
+`model_parity` with legs `[foldsim, rtlsim]`: instructions equal, cycles
+within 1 % (§5, rtlsim comparison). rtlsim runs with `AXI_BUS=1
+AXI_MEM_MODEL=bank` at Vortex's id width below the arbiter,
+`PLATFORM_MEMORY_ID_WIDTH` 6 (9 at 32 ports).
 The shell's endpoint tests, the token co-simulation and the compiler's lit
 tests run in the Foldsim repository (see its
 [verification_guide.md](https://github.com/orcaslab/foldsim/blob/main/docs/verification_guide.md));

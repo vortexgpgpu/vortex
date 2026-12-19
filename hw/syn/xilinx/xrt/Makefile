@@ -121,7 +121,7 @@ $(error cannot resolve the AFU memory port count for this configuration)
 endif
 CFLAGS += -DAFU_MEM_PORTS=$(AFU_MEM_PORTS)
 
-# Port i owns the i-th contiguous 1/N of device memory (VX_afu_wrap). Bind it
+# Port i owns the i-th contiguous 1/N of device memory (Vortex_gpu). Bind it
 # to the matching contiguous group of the platform's memory channels, so each
 # port reaches only its own channels and no two ports share one.
 ifdef PLATFORM_MEMORY_TAG

@@ -82,7 +82,7 @@ proc run_setup {} {
     source ${tool_dir}/xilinx_ip_gen.tcl
   }
 
-  # Module-interface registration gate for the full-system DUTs (VX_afu_wrap /
+  # Module-interface registration gate for the full-system DUTs (Vortex_gpu /
   # Vortex): run the same elaboration DRC the XRT gen_xo flow runs, so a top or
   # vortex synthesis fails fast on an unregistered SLR-crossing boundary rather
   # than after a multi-hour implementation. It stands up a throwaway -rtl
@@ -90,7 +90,7 @@ proc run_setup {} {
   # and aborts the batch on a violation. Interior DUTs (fpu, cache, ...)
   # instantiate none of the checked boundary blocks, so the gate is scoped to the
   # two full-system tops. Severity via MODULE_INTERFACE_CHECK (default error).
-  if {$top_module eq "VX_afu_wrap" || $top_module eq "Vortex"} {
+  if {$top_module eq "Vortex_gpu" || $top_module eq "Vortex"} {
     # Source at global scope (uplevel #0): xilinx_interface_check.tcl sets
     # MODULE_INTERFACE_BLOCKS as a global its check proc reads back, so it must
     # not land in this proc's local frame. krnl_name/build_dir are the inputs the
@@ -117,7 +117,7 @@ proc run_setup {} {
 
   # Use manual compile order so the explicit top module set below is honored.
   # In automatic-hierarchy mode Vivado can fail to validate a parameterized
-  # top (e.g. VX_afu_wrap) and silently substitute a different root module.
+  # top (e.g. Vortex_gpu) and silently substitute a different root module.
   set_property source_mgmt_mode None [current_project]
 
   # Synthesis optimization level (OPT_LEVEL env, set by the Makefile):

@@ -51,6 +51,19 @@ ifeq ($(DEVICE_FAMILY), arria10)
     CONFIGS += -DALTERA_A10
 endif
 
+# The card's local-memory banks (the PAC's 2 on Arria 10, the D5005's 4 on
+# Stratix 10): vortex_afu.sv requires the configuration's bank count to be the
+# platform's, so a configuration that does not set it gets the card's.
+OPAE_LMEM_BANKS_arria10   := 2
+OPAE_LMEM_BANKS_stratix10 := 4
+OPAE_LMEM_BANKS ?= $(OPAE_LMEM_BANKS_$(DEVICE_FAMILY))
+ifeq ($(OPAE_LMEM_BANKS),)
+$(error DEVICE_FAMILY=$(DEVICE_FAMILY): unknown local-memory bank count; set OPAE_LMEM_BANKS)
+endif
+ifeq ($(filter -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=%,$(CONFIGS)),)
+    CONFIGS += -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=$(OPAE_LMEM_BANKS)
+endif
+
 ifdef NUM_CORES
 # cluster configuration
 CONFIGS_1c  := -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1
@@ -87,6 +100,9 @@ RTL_INCLUDE += $(FPU_INCLUDE)
 RTL_PKGS += $(RTL_DIR)/cp/VX_cp_pkg.sv
 RTL_INCLUDE += -I$(RTL_DIR)/cp
 
+# Vortex_gpu and its blocks, and the display engine.
+RTL_INCLUDE += -I$(RTL_DIR)/afu/common -I$(RTL_DIR)/display
+
 # Per-extension RTL sources (TCU/DXA/V/RTU/TEX/RASTER/OM) —
 # single source of truth, appended based on the resolved XCONFIGS.
 include $(VORTEX_HOME)/hw/syn/extensions.mk
@@ -121,7 +137,8 @@ ifdef PERF
 endif
 
 # ast dump flags
-XML_CFLAGS = $(filter-out -DSYNTHESIS -DQUARTUS, $(CFLAGS)) $(RTL_PKGS) -I$(AFU_DIR)/ccip -I$(DPI_DIR) -DPLATFORM_PROVIDES_LOCAL_MEMORY -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 -DNOPAE -DSV_DPI
+XML_CFLAGS = $(filter-out -DSYNTHESIS -DQUARTUS, $(CFLAGS)) $(RTL_PKGS) -I$(AFU_DIR)/ccip -I$(DPI_DIR) -DPLATFORM_PROVIDES_LOCAL_MEMORY -DNOPAE -DSV_DPI \
+             -GNUM_LOCAL_MEM_BANKS=$(lastword $(patsubst -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=%,%,$(filter -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=%,$(CONFIGS))))
 
 all: swconfig ip-gen setup build
 
@@ -178,13 +195,13 @@ else
 	cd $(BUILD_DIR)/synth && $(RUN_SYNTH)
 endif
 
-gen-ast: $(BUILD_DIR)/vortex.xml
-$(BUILD_DIR)/vortex.xml: setup
-	$(VERILATOR_PATH)/bin/verilator --xml-only -O0 $(XML_CFLAGS) vortex_afu.sv --xml-output $(BUILD_DIR)/vortex.xml
+gen-ast: $(BUILD_DIR)/vortex.json
+$(BUILD_DIR)/vortex.json: setup
+	$(VERILATOR_PATH)/bin/verilator --json-only -O0 -Wno-REDEFMACRO $(XML_CFLAGS) $(AFU_DIR)/vortex_afu.sv --json-only-output $(BUILD_DIR)/vortex.json
 
 scope-json: $(BUILD_DIR)/scope.json
-$(BUILD_DIR)/scope.json: $(BUILD_DIR)/vortex.xml
-	$(SCRIPT_DIR)/scope.py $(BUILD_DIR)/vortex.xml -o $(BUILD_DIR)/scope.json
+$(BUILD_DIR)/scope.json: $(BUILD_DIR)/vortex.json
+	$(SCRIPT_DIR)/scope.py $(BUILD_DIR)/vortex.json -o $(BUILD_DIR)/scope.json
 
 clean:
 	rm -rf vortex_opae.h $(BUILD_DIR)

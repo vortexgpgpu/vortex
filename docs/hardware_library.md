@@ -1672,6 +1672,30 @@ Complex adapter modules for interfacing between different memory bus protocols a
 
 ---
 
+### VX_mem_from_axi
+
+**File:** `VX_mem_from_axi.sv`  
+**Purpose:** AXI4 slave to Vortex request/response memory master; the inverse of `VX_mem_to_axi`. `VX_membus_from_axi` (`hw/rtl/mem/`) wraps it on a `VX_mem_axi_if`.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `ADDR_W` | 64 | AXI byte address width |
+| `DATA_W` | 512 | Data width; one beat is one line |
+| `ID_W` | 6 | AXI ID width |
+| `MEM_ADDR_W` | `ADDR_W - log2(DATA_W/8)` | Line address width out |
+| `MAX_PENDING` | 1 | Transactions accepted per direction, and line reads in flight (power of 2) |
+| `TAG_W` | `ID_W` | Memory tag width, at least `log2(MAX_PENDING)` |
+
+**Features:**
+- INCR bursts of full-width beats (`AxLEN` up to 255) become one request per line; W beats pass through as requests.
+- A burst must stay inside its 4 KB page, as AXI4 requires: only the line's offset in the page counts up, so a burst that crosses a page wraps to the page's start. Simulation asserts against it; the CP's DMA and the display scanout split their bursts at pages.
+- Reads: each line read holds a reorder-buffer slot (its tag) from issue to its R beat; the memory may answer in any order, R leaves in issue order with RLAST per burst, and the response port never backpressures.
+- Writes: a burst's B (in AW order) is queued once the memory has accepted its last line. A Vortex memory answers no write and performs the requests it accepts for one address in acceptance order, so a master that waits for B before a dependent access sees the write.
+- With `MAX_PENDING > 1` a waiting line read and W beat take turns; at 1 writes go first, one transaction at a time per direction.
+- Users: the CP's device master on several memory ports (`Vortex_gpu`), OPAE's host bridge and scanout (1), and OPAE's local-memory ports (16).
+
+---
+
 ### VX_axi_write_ack
 
 **File:** `VX_axi_write_ack.sv`  

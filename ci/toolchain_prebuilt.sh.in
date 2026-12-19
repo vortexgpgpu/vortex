@@ -150,14 +150,13 @@ circt()
 }
 
 # Foldsim's runtime (ci/foldsim_install.sh), in parts as circt: bin/ (the
-# driver, foldsim-opt, foldsim-lift, foldsim_cpu.py, the --copies auto
-# calibration), libexec/foldsim_cpu (the CPU backend's circt-opt, arcilator, opt
-# and llc, from the CIRCT Foldsim is built on) and share/foldsim (the FPGA shell
-# hw/syn/foldsim compiles in, the CPU host). lib/ only serves builds on Foldsim.
+# driver, foldsim-opt, foldsim-lift, the --copies auto calibration) and
+# share/foldsim (the FPGA shell hw/syn/foldsim compiles in). lib/ only serves
+# builds on Foldsim, as does libexec/.
 foldsim()
 {
     echo "prebuilt foldsim..."
-    tar -C $TOOLDIR -cvjf foldsim.tar.bz2 foldsim/bin foldsim/libexec foldsim/share
+    tar -C $TOOLDIR -cvjf foldsim.tar.bz2 foldsim/bin foldsim/share
     split -b 50M foldsim.tar.bz2 "foldsim.tar.bz2.part"
     mkdir -p ./foldsim/$OSVERSION
     rm -f ./foldsim/$OSVERSION/foldsim.tar.bz2*  # no stale part or whole tarball

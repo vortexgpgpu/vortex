@@ -320,7 +320,7 @@ builds:
 # The per-unit DUTs above miss what only the assembled GPU has: the
 # cluster/socket/L2 crossbars at full width, the kernel launch path into every
 # core, and the cross-unit boundaries with every extension on at once. The top
-# is VX_afu_wrap (dut top), not Vortex: the command processor (VX_cp_core) and
+# is Vortex_gpu (dut top), not Vortex: the command processor (VX_cp_core) and
 # the display engine sit beside Vortex in the AFU, and a GPU build without them
 # misses the launch and scan-out paths. Vivado
 # needs 48 h and more on these; Beacon ~30 min. Four cores, not the products'

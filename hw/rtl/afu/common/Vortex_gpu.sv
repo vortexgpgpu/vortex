@@ -16,7 +16,17 @@
 `include "vortex_afu.vh"
 
 // ============================================================================
-// XRT AFU shim. The Command Processor is the sole command path.
+// Vortex_gpu: the GPU as it ships. The Command Processor, the display engine
+// (VX_CFG_DISPLAY_ENABLE), Vortex with its caches, and the host adapters
+// (reset sequencer, request gates, per-port AXI memory masters). Every FPGA
+// platform top (hw/rtl/afu/<platform>/vortex_afu.v, opae's vortex_afu.sv) and
+// every simulator of the shipped device (xrtsim, kriasim, avedsim, opaesim,
+// Foldsim) instantiates it; rtlsim and FireSim simulate Vortex without it.
+// The Command Processor is the sole command path.
+//
+// It lives beside its building blocks (VX_afu_*) and their header
+// (vortex_afu.vh): flows that build Vortex alone never put this directory on
+// their source path, so they never see it.
 //
 // AXI-Lite address space:
 //   0x0000..0x0FFF — VX_afu_ctrl: a minimal ap_ctrl stub (0x00) plus the
@@ -40,7 +50,7 @@
 // Launch / DCR: driven solely by the CP through cp_gpu_if (start + DCR).
 // ============================================================================
 
-module VX_afu_wrap import VX_gpu_pkg::*; #(
+module Vortex_gpu import VX_gpu_pkg::*; #(
     parameter C_S_AXI_CTRL_ADDR_WIDTH = 16,
     parameter C_S_AXI_CTRL_DATA_WIDTH = 32,
     parameter C_M_AXI_MEM_ID_WIDTH    = `PLATFORM_MEMORY_ID_WIDTH,

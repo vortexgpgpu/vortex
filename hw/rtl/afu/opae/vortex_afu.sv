@@ -12,6 +12,7 @@
 // limitations under the License.
 
 `include "VX_define.vh"
+`include "vortex_afu.vh"
 
 `ifndef NOPAE
 `include "afu_json_info.vh"
@@ -20,18 +21,26 @@
 `endif
 
 // ============================================================================
-// OPAE AFU shim — thin adapter. The Command Processor is the sole command
-// path and the sole DMA engine:
+// OPAE AFU: Vortex_gpu on CCI-P and the Avalon local memory.
 //
-//   * MMIO  — CCI-P c0 MMIO. Host byte 0x000-page = the AFU Device Feature
-//             Header (required by OPAE) + the SCOPE register pair. Host byte
-//             0x1000+ (mmio address bit 10) = the CP regfile (cp_axil).
-//   * Device memory — Vortex's banks + the CP's axi_dev master share the
-//             Avalon local-memory subsystem through VX_mem_bus_arb.
-//   * Host memory — the CP's axi_host master reaches host memory over CCI-P
-//             (c0 reads / c1 writes) via VX_membus_from_axi + a small
-//             CCI-P bridge. This is the only user of CCI-P c0/c1, and the
-//             only host<->device DMA on the platform.
+//   * MMIO: host bytes 0x0000..0x0FFF hold the AFU Device Feature Header
+//     OPAE requires; host bytes 0x10000..0x1FFFF are Vortex_gpu's AXI-Lite
+//     control map (VX_WINDOW: AFU control and SCOPE at 0x10000, the Command
+//     Processor at 0x11000, the display engine at 0x12000). Each MMIO access
+//     in the window is one 32-bit AXI-Lite transaction; a 64-bit MMIO write
+//     carries its register's value in the low half.
+//   * Device memory: Vortex_gpu's AXI4 memory masters (the Command
+//     Processor's DMA bursts included), and with VX_CFG_DISPLAY_ENABLE its
+//     scanout master, share the local-memory banks through VX_mem_to_avs;
+//     VX_mem_from_axi turns each master's transactions into line requests.
+//   * Host memory: Vortex_gpu's m_axi_host (the CP's command ring and the
+//     host side of its DMA) reaches host memory over CCI-P, c0 reads and c1
+//     writes, one cache line at a time.
+//   * The display engine's video clock is the AFU clock and its video output
+//     goes nowhere: the card has no video output. Its registers and scanout
+//     still run, so software sees the same device as on every platform.
+//   * CCI-P has no interrupt line here: the CP's and the display's stay
+//     unconnected, and the runtime polls.
 // ============================================================================
 
 module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_gpu_pkg::*; #(
@@ -56,247 +65,222 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
     output  t_local_mem_burst_cnt avs_burstcount [NUM_LOCAL_MEM_BANKS],
     input   wire                  avs_readdatavalid [NUM_LOCAL_MEM_BANKS]
 );
-    localparam LMEM_DATA_WIDTH    = $bits(t_local_mem_data);
-    localparam LMEM_DATA_SIZE     = LMEM_DATA_WIDTH / 8;
-    localparam LMEM_ADDR_WIDTH    = $bits(t_local_mem_addr);
-    localparam LMEM_BURST_CTRW    = $bits(t_local_mem_burst_cnt);
+    localparam LMEM_DATA_WIDTH = $bits(t_local_mem_data);
+    localparam LMEM_ADDR_WIDTH = $bits(t_local_mem_addr);
+    localparam LMEM_BURST_CTRW = $bits(t_local_mem_burst_cnt);
 
-    localparam CCI_VX_ADDR_WIDTH  = VX_MEM_ADDR_WIDTH + ($clog2(VX_MEM_DATA_WIDTH) - $clog2(LMEM_DATA_WIDTH));
+    localparam CCI_DATA_WIDTH  = $bits(t_ccip_clData);
 
-    localparam CCI_DATA_WIDTH     = $bits(t_ccip_clData);
-    localparam CCI_ADDR_WIDTH     = $bits(t_ccip_clAddr);
+    localparam AXI_ADDR_W      = 64;
+    localparam AXI_DATA_W      = `VX_CFG_PLATFORM_MEMORY_DATA_SIZE * 8;
+    localparam AXI_ID_W        = `PLATFORM_MEMORY_ID_WIDTH;
+    localparam CTRL_ADDR_W     = 16;
+    localparam CTRL_DATA_W     = 32;
+    localparam MEM_PORTS       = `AFU_MEM_PORTS_OF(VX_MEM_PORTS);
 
-    localparam AVS_RD_QUEUE_SIZE  = 32;
-    localparam VX_AVS_REQ_TAGW    = VX_MEM_TAG_WIDTH + `CLOG2(LMEM_DATA_WIDTH) - `CLOG2(VX_MEM_DATA_WIDTH);
-    localparam VX_AVS_REQ_TAGW2   = `MAX(VX_MEM_TAG_WIDTH, VX_AVS_REQ_TAGW);
-    localparam CCI_VX_TAG_WIDTH   = `MAX(VX_AVS_REQ_TAGW2, CCI_ADDR_WIDTH);
-    localparam AVS_TAG_WIDTH      = CCI_VX_TAG_WIDTH + 1; // 1 arbiter bit (2 inputs: Vortex + CP)
+`ifdef VX_CFG_DISPLAY_ENABLE
+    localparam AVS_PORTS       = MEM_PORTS + 1;   // the last one is the scanout
+`else
+    localparam AVS_PORTS       = MEM_PORTS;
+`endif
+    // Line address into the banks: the local memory's, plus the bank index.
+    localparam AVS_ADDR_IN_W   = LMEM_ADDR_WIDTH + `CLOG2(NUM_LOCAL_MEM_BANKS);
+    localparam AVS_RD_QUEUE_SIZE = 32;
+    // Transactions in flight per memory master: as many as Vortex's AXI
+    // adapter keeps per port (its tag buffer's 16 entries).
+    localparam AVS_PORT_PENDING = 16;
+    localparam AVS_TAG_W       = `CLOG2(AVS_PORT_PENDING);
 
-    localparam AFU_ID_L           = 16'h0002;      // AFU ID Lower
-    localparam AFU_ID_H           = 16'h0004;      // AFU ID Higher
+    // Host byte 0x10000 = MMIO dword address 0x4000.
+    localparam VX_WINDOW_BIT   = 14;
+
+    `STATIC_ASSERT(AXI_DATA_W == LMEM_DATA_WIDTH,
+        ("the GPU's memory width (%0d) must be the local memory's (%0d)", AXI_DATA_W, LMEM_DATA_WIDTH))
+    `STATIC_ASSERT(AXI_DATA_W == CCI_DATA_WIDTH,
+        ("the GPU's host-memory width (%0d) must be a CCI-P line (%0d)", AXI_DATA_W, CCI_DATA_WIDTH))
+    `STATIC_ASSERT(NUM_LOCAL_MEM_BANKS == `VX_CFG_PLATFORM_MEMORY_NUM_BANKS,
+        ("local memory banks (%0d) must be the configuration's (%0d)", NUM_LOCAL_MEM_BANKS, `VX_CFG_PLATFORM_MEMORY_NUM_BANKS))
+
+    localparam AFU_ID_L = 16'h0002;      // AFU ID Lower
+    localparam AFU_ID_H = 16'h0004;      // AFU ID Higher
 
     wire [127:0] afu_id = `AFU_ACCEL_UUID;
 
-    localparam CLUSTER_SIZE = `VX_CFG_NUM_CORES / `VX_CFG_SOCKET_SIZE;
-    `STATIC_ASSERT((CLUSTER_SIZE * `VX_CFG_SOCKET_SIZE) == `VX_CFG_NUM_CORES, ("NUM_CORES must be a multiple of SOCKET_SIZE"));
-
-    // Vortex memory ports ////////////////////////////////////////////////////
-
-    wire                            vx_mem_req_valid [VX_MEM_PORTS];
-    wire                            vx_mem_req_rw [VX_MEM_PORTS];
-    wire [VX_MEM_BYTEEN_WIDTH-1:0]  vx_mem_req_byteen [VX_MEM_PORTS];
-    wire [VX_MEM_ADDR_WIDTH-1:0]    vx_mem_req_addr [VX_MEM_PORTS];
-    wire [VX_MEM_DATA_WIDTH-1:0]    vx_mem_req_data [VX_MEM_PORTS];
-    wire [VX_MEM_TAG_WIDTH-1:0]     vx_mem_req_tag [VX_MEM_PORTS];
-    wire                            vx_mem_req_ready [VX_MEM_PORTS];
-
-    wire                            vx_mem_rsp_valid [VX_MEM_PORTS];
-    wire [VX_MEM_DATA_WIDTH-1:0]    vx_mem_rsp_data [VX_MEM_PORTS];
-    wire [VX_MEM_TAG_WIDTH-1:0]     vx_mem_rsp_tag [VX_MEM_PORTS];
-    wire                            vx_mem_rsp_ready [VX_MEM_PORTS];
-
-    // MMIO controller ////////////////////////////////////////////////////////
+    // MMIO ///////////////////////////////////////////////////////////////////
 
     t_ccip_c0_ReqMmioHdr mmio_req_hdr;
     assign mmio_req_hdr = t_ccip_c0_ReqMmioHdr'(cp2af_sRxPort.c0.hdr[$bits(t_ccip_c0_ReqMmioHdr)-1:0]);
     `UNUSED_VAR (mmio_req_hdr)
 
-    t_if_ccip_c2_Tx mmio_rsp;
+    wire is_vx_mmio = mmio_req_hdr.address[VX_WINDOW_BIT];
+    wire vx_mmio_wr = cp2af_sRxPort.c0.mmioWrValid && is_vx_mmio;
+    wire vx_mmio_rd = cp2af_sRxPort.c0.mmioRdValid && is_vx_mmio;
+    wire [CTRL_ADDR_W-1:0] vx_mmio_addr = {mmio_req_hdr.address[VX_WINDOW_BIT-1:0], 2'b00};
 
-    // MMIO response mux: the DFH handler drives `mmio_rsp` on the next cycle
-    // for non-CP reads; the CP regfile drives `cp_mmio_rsp` on its slave's
-    // rvalid pulse. They never fire together — the DFH handler is gated on
-    // `!is_cp_mmio_req`.
-    t_if_ccip_c2_Tx cp_mmio_rsp;
-    assign af2cp_sTxPort.c2 = cp_mmio_rsp.mmioRdValid ? cp_mmio_rsp : mmio_rsp;
+    // Vortex_gpu's AXI-Lite slave
+    wire                        s_axi_ctrl_awvalid, s_axi_ctrl_awready;
+    wire [CTRL_ADDR_W-1:0]      s_axi_ctrl_awaddr;
+    wire                        s_axi_ctrl_wvalid, s_axi_ctrl_wready;
+    wire [CTRL_DATA_W-1:0]      s_axi_ctrl_wdata;
+    wire [CTRL_DATA_W/8-1:0]    s_axi_ctrl_wstrb;
+    wire                        s_axi_ctrl_bvalid, s_axi_ctrl_bready;
+    wire [1:0]                  s_axi_ctrl_bresp;
+    wire                        s_axi_ctrl_arvalid, s_axi_ctrl_arready;
+    wire [CTRL_ADDR_W-1:0]      s_axi_ctrl_araddr;
+    wire                        s_axi_ctrl_rvalid, s_axi_ctrl_rready;
+    wire [CTRL_DATA_W-1:0]      s_axi_ctrl_rdata;
+    wire [1:0]                  s_axi_ctrl_rresp;
 
-    // ========================================================================
-    // Command Processor MMIO demux. mmio_req_hdr.address is in 4-byte units;
-    // bit 10 (= 0x400) corresponds to host byte address 0x1000.
-    //   host byte 0x000..0xFFF  (address[10]=0) -> AFU DFH / SCOPE handler
-    //   host byte 0x1000+       (address[10]=1) -> CP regfile (cp_axil)
-    // ========================================================================
-    wire is_cp_mmio_req = mmio_req_hdr.address[10];
-    wire cp_mmio_wr     = cp2af_sRxPort.c0.mmioWrValid && is_cp_mmio_req;
-    wire cp_mmio_rd     = cp2af_sRxPort.c0.mmioRdValid && is_cp_mmio_req;
+    // CCI-P posts MMIO writes without backpressure: they queue here and leave
+    // as AXI-Lite writes, AW and W each held until taken, one at a time. The
+    // queue cannot overflow because a read waits for every earlier write
+    // (below) and the runtime reads after every 8 writes in a row
+    // (sw/runtime/opae/vortex.cpp); in simulation an overflow is an error.
+    // Reads queue as deep as CCI-P lets them be outstanding, 64.
+    localparam MMIO_WQ_DEPTH = 16;
+    localparam MMIO_RQ_DEPTH = 64;
 
-    VX_cp_axil_s_if #(.ADDR_W(16)) cp_axil ();
+    wire                   wq_empty, wq_full;
+    wire [CTRL_ADDR_W-1:0] wq_addr;
+    wire [CTRL_DATA_W-1:0] wq_data;
+    reg                    wq_aw_done, wq_w_done, wq_b_wait;
 
-    // CCIP packs AW + W into one mmioWrValid pulse — present them together
-    // to the AXI-Lite slave. Truncate the host's 64-bit data to the low 32
-    // bits (every CP register is 32-bit).
-    assign cp_axil.awvalid = cp_mmio_wr;
-    assign cp_axil.awaddr  = {4'd0, mmio_req_hdr.address[9:0], 2'd0};
-    assign cp_axil.wvalid  = cp_mmio_wr;
-    assign cp_axil.wdata   = cp2af_sRxPort.c0.data[31:0];
-    assign cp_axil.wstrb   = 4'hF;
-    assign cp_axil.bready  = 1'b1;                 // CCIP has no B channel
-    `UNUSED_VAR (cp_axil.bvalid)
-    `UNUSED_VAR (cp_axil.bresp)
+    wire wq_aw_fire = s_axi_ctrl_awvalid && s_axi_ctrl_awready;
+    wire wq_w_fire  = s_axi_ctrl_wvalid && s_axi_ctrl_wready;
+    wire wq_b_fire  = s_axi_ctrl_bvalid && s_axi_ctrl_bready;
+    wire wq_pop     = wq_b_fire;
 
-    assign cp_axil.arvalid = cp_mmio_rd;
-    assign cp_axil.araddr  = {4'd0, mmio_req_hdr.address[9:0], 2'd0};
-    assign cp_axil.rready  = 1'b1;
-    `UNUSED_VAR (cp_axil.rresp)
-
-    // Latch the read tid when a CP read fires; present the CP regfile's
-    // rdata on the CCIP response channel when its rvalid arrives.
-    reg        cp_rd_pending;
-    t_ccip_tid cp_rd_tid;
-    always @(posedge clk) begin
-        if (reset) begin
-            cp_rd_pending <= 1'b0;
-            cp_rd_tid     <= '0;
-        end else begin
-            if (cp_mmio_rd) begin
-                cp_rd_pending <= 1'b1;
-                cp_rd_tid     <= mmio_req_hdr.tid;
-            end else if (cp_axil.rvalid) begin
-                cp_rd_pending <= 1'b0;
-            end
-        end
-    end
-    `UNUSED_VAR (cp_rd_pending)
-
-    always @(*) begin
-        cp_mmio_rsp = '0;
-        if (cp_axil.rvalid) begin
-            cp_mmio_rsp.mmioRdValid = 1'b1;
-            cp_mmio_rsp.hdr.tid     = cp_rd_tid;
-            cp_mmio_rsp.data        = 64'(cp_axil.rdata);
-        end
-    end
-
-    // Device soft reset //////////////////////////////////////////////////////
-
-    localparam MMIO_RESET = `AFU_IMAGE_MMIO_RESET;
-
-    reg [`VX_CFG_RESET_DELAY-1:0] vx_reset_shift_r;
-    wire vx_reset;
-
-    initial begin
-        vx_reset_shift_r = {`VX_CFG_RESET_DELAY{1'b1}};
-    end
-    assign vx_reset = vx_reset_shift_r[`VX_CFG_RESET_DELAY-1];
-
-    // Host soft-reset request — MMIO write to MMIO_RESET with bit 0 set.
-    // Reads of the same register return 1 while the sequence is in flight.
-    reg soft_reset_r;
-    always @(posedge clk) begin
-        if (reset) begin
-            soft_reset_r <= 1'b0;
-        end else begin
-            soft_reset_r <= cp2af_sRxPort.c0.mmioWrValid
-                         && (MMIO_RESET == mmio_req_hdr.address)
-                         && cp2af_sRxPort.c0.data[0];
-        end
-    end
-
-    // Vortex reset-delay shift register, reloaded by the platform reset or
-    // by a host soft-reset request.
-    always @(posedge clk) begin
-        if (reset || soft_reset_r) begin
-            vx_reset_shift_r <= {`VX_CFG_RESET_DELAY{1'b1}};
-        end else begin
-            vx_reset_shift_r <= {vx_reset_shift_r[`VX_CFG_RESET_DELAY-2:0], 1'b0};
-        end
-    end
-
-    // Soft-resettable subsystem domain: every block holding state that must
-    // clear on a device soft reset (CP command state, shared memory
-    // plumbing). The MMIO path stays on `reset` alone so the reset status
-    // register remains readable during the sequence.
-    wire subsys_reset = reset || vx_reset;
-
-`ifdef SCOPE
-
-    localparam MMIO_SCOPE_READ  = `AFU_IMAGE_MMIO_SCOPE_READ;
-    localparam MMIO_SCOPE_WRITE = `AFU_IMAGE_MMIO_SCOPE_WRITE;
-
-    reg [63:0] cmd_scope_rdata;
-    reg [63:0] cmd_scope_wdata;
-    reg cmd_scope_reading;
-    reg cmd_scope_writing;
-    reg  scope_bus_in;
-    wire scope_bus_out;
-    reg [5:0] scope_bus_ctr;
-    wire scope_reset = reset;
+    VX_fifo_queue #(
+        .DATAW (CTRL_ADDR_W + CTRL_DATA_W),
+        .DEPTH (MMIO_WQ_DEPTH)
+    ) mmio_wq (
+        .clk      (clk),
+        .reset    (reset),
+        .push     (vx_mmio_wr),
+        .pop      (wq_pop),
+        .data_in  ({vx_mmio_addr, cp2af_sRxPort.c0.data[CTRL_DATA_W-1:0]}),
+        .data_out ({wq_addr, wq_data}),
+        .empty    (wq_empty),
+        `UNUSED_PIN (alm_empty),
+        .full     (wq_full),
+        `UNUSED_PIN (alm_full),
+        `UNUSED_PIN (size)
+    );
 
     always @(posedge clk) begin
         if (reset) begin
-            cmd_scope_reading <= 0;
-            cmd_scope_writing <= 0;
-            scope_bus_in      <= 0;
+            wq_aw_done <= 1'b0;
+            wq_w_done  <= 1'b0;
+            wq_b_wait  <= 1'b0;
         end else begin
-            scope_bus_in <= 0;
-            if (scope_bus_out) begin
-                cmd_scope_reading <= 1;
-                scope_bus_ctr     <= 63;
-            end
-            if (cp2af_sRxPort.c0.mmioWrValid
-             && (MMIO_SCOPE_WRITE == mmio_req_hdr.address)) begin
-                cmd_scope_wdata   <= 64'(cp2af_sRxPort.c0.data);
-                cmd_scope_writing <= 1;
-                scope_bus_ctr     <= 63;
-                scope_bus_in      <= 1;
-            end
-            if (cmd_scope_writing) begin
-                scope_bus_in  <= cmd_scope_wdata[scope_bus_ctr];
-                scope_bus_ctr <= scope_bus_ctr - 6'd1;
-                if (scope_bus_ctr == 0) begin
-                    cmd_scope_writing <= 0;
-                    scope_bus_ctr <= 0;
+            if (wq_b_fire) begin
+                wq_aw_done <= 1'b0;
+                wq_w_done  <= 1'b0;
+                wq_b_wait  <= 1'b0;
+            end else begin
+                if (wq_aw_fire) begin
+                    wq_aw_done <= 1'b1;
                 end
-            end
-            if (cmd_scope_reading) begin
-                cmd_scope_rdata <= {cmd_scope_rdata[62:0], scope_bus_out};
-                scope_bus_ctr   <= scope_bus_ctr - 6'd1;
-                if (scope_bus_ctr == 0) begin
-                    cmd_scope_reading <= 0;
-                    scope_bus_ctr <= 0;
+                if (wq_w_fire) begin
+                    wq_w_done <= 1'b1;
+                end
+                if ((wq_aw_done || wq_aw_fire) && (wq_w_done || wq_w_fire)) begin
+                    wq_b_wait <= 1'b1;
                 end
             end
         end
     end
 
-`endif
+    assign s_axi_ctrl_awvalid = ~wq_empty && ~wq_aw_done && ~wq_b_wait;
+    assign s_axi_ctrl_awaddr  = wq_addr;
+    assign s_axi_ctrl_wvalid  = ~wq_empty && ~wq_w_done && ~wq_b_wait;
+    assign s_axi_ctrl_wdata   = wq_data;
+    assign s_axi_ctrl_wstrb   = '1;
+    assign s_axi_ctrl_bready  = 1'b1;
+    `UNUSED_VAR (s_axi_ctrl_bresp)
+
+    // MMIO reads in the window queue with their tid; one is in flight at a
+    // time and its R answers it on c2. As on PCIe, a read never passes a
+    // write: it is offered only once every queued write has been answered.
+    wire                   rq_empty, rq_full;
+    wire [CTRL_ADDR_W-1:0] rq_addr;
+    t_ccip_tid             rq_tid;
+    reg                    rq_busy;
+    reg                    rq_ar_hold;   // AR offered and not yet taken: keep it
+    t_ccip_tid             rq_tid_r;
+
+    wire rq_ar_fire = s_axi_ctrl_arvalid && s_axi_ctrl_arready;
+
+    VX_fifo_queue #(
+        .DATAW ($bits(t_ccip_tid) + CTRL_ADDR_W),
+        .DEPTH (MMIO_RQ_DEPTH)
+    ) mmio_rq (
+        .clk      (clk),
+        .reset    (reset),
+        .push     (vx_mmio_rd),
+        .pop      (rq_ar_fire),
+        .data_in  ({mmio_req_hdr.tid, vx_mmio_addr}),
+        .data_out ({rq_tid, rq_addr}),
+        .empty    (rq_empty),
+        `UNUSED_PIN (alm_empty),
+        .full     (rq_full),
+        `UNUSED_PIN (alm_full),
+        `UNUSED_PIN (size)
+    );
+
+    // The DFH answer goes out the cycle after its request; an R arriving then
+    // waits a cycle.
+    reg dfh_rsp_valid;
+
+    always @(posedge clk) begin
+        if (reset) begin
+            rq_busy    <= 1'b0;
+            rq_ar_hold <= 1'b0;
+            rq_tid_r   <= '0;
+        end else begin
+            rq_ar_hold <= s_axi_ctrl_arvalid && ~s_axi_ctrl_arready;
+            if (rq_ar_fire) begin
+                rq_busy  <= 1'b1;
+                rq_tid_r <= rq_tid;
+            end else if (s_axi_ctrl_rvalid && s_axi_ctrl_rready) begin
+                rq_busy  <= 1'b0;
+            end
+        end
+    end
+
+    // A write queued after the AR was offered does not withdraw it.
+    assign s_axi_ctrl_arvalid = ~rq_empty && ~rq_busy && (wq_empty || rq_ar_hold);
+    assign s_axi_ctrl_araddr  = rq_addr;
+    assign s_axi_ctrl_rready  = ~dfh_rsp_valid;
+    `UNUSED_VAR (s_axi_ctrl_rresp)
 
 `ifdef SIMULATION
-`ifndef VERILATOR
-    reg [`CLOG2(`VX_CFG_RESET_DELAY+1)-1:0] assert_delay_ctr;
-    initial begin
-        $assertoff;
-    end
     always @(posedge clk) begin
-        if (reset || vx_reset) begin
-            assert_delay_ctr <= '0;
-            $assertoff;
-        end else begin
-            assert_delay_ctr <= assert_delay_ctr + $bits(assert_delay_ctr)'(1);
-            if (assert_delay_ctr == (`VX_CFG_RESET_DELAY-1)) begin
-                $asserton;
+        if (~reset) begin
+            if (vx_mmio_wr && wq_full) begin
+                `ERROR(("%t: AFU: MMIO write queue overflow", $time));
+            end
+            if (vx_mmio_rd && rq_full) begin
+                `ERROR(("%t: AFU: MMIO read queue overflow", $time));
             end
         end
     end
 `endif
-`endif
 
-    // Handle MMIO read requests — AFU Device Feature Header + SCOPE. The CP
-    // range is answered via the cp_mmio_rsp path, so suppress the DFH
-    // response for those addresses.
+    // The Device Feature Header page.
+    t_ccip_mmioData dfh_rsp_data;
+    t_ccip_tid      dfh_rsp_tid;
+
     always @(posedge clk) begin
         if (reset) begin
-            mmio_rsp.mmioRdValid <= 0;
+            dfh_rsp_valid <= 1'b0;
         end else begin
-            mmio_rsp.mmioRdValid <= cp2af_sRxPort.c0.mmioRdValid && !is_cp_mmio_req;
+            dfh_rsp_valid <= cp2af_sRxPort.c0.mmioRdValid && ~is_vx_mmio;
         end
-
-        mmio_rsp.hdr.tid <= mmio_req_hdr.tid;
-
+        dfh_rsp_tid <= mmio_req_hdr.tid;
         if (cp2af_sRxPort.c0.mmioRdValid) begin
             case (mmio_req_hdr.address)
-            // AFU header
-            16'h0000: mmio_rsp.data <= {
+            16'h0000: dfh_rsp_data <= {
                 4'b0001, // Feature type = AFU
                 8'b0,    // reserved
                 4'b0,    // afu minor revision = 0
@@ -306,108 +290,235 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
                 4'b0,    // afu major revision = 0
                 12'b0    // feature ID = 0
             };
-            AFU_ID_L: mmio_rsp.data <= afu_id[63:0];   // afu id low
-            AFU_ID_H: mmio_rsp.data <= afu_id[127:64]; // afu id hi
-            16'h0006: mmio_rsp.data <= 64'h0; // next AFU
-            16'h0008: mmio_rsp.data <= 64'h0; // reserved
-        `ifdef SCOPE
-            MMIO_SCOPE_READ: begin
-                mmio_rsp.data <= cmd_scope_rdata;
-            end
-        `endif
-            MMIO_RESET: begin
-                mmio_rsp.data <= 64'(vx_reset || soft_reset_r);
-            end
-            default: begin
-                mmio_rsp.data <= 64'h0;
-            `ifdef DBG_TRACE_AFU
-                `TRACE(2, ("%t: AFU: Unknown MMIO Rd: addr=0x%0h\n", $time, mmio_req_hdr.address))
-            `endif
-            end
+            AFU_ID_L: dfh_rsp_data <= afu_id[63:0];   // afu id low
+            AFU_ID_H: dfh_rsp_data <= afu_id[127:64]; // afu id hi
+            default:  dfh_rsp_data <= 64'h0;          // next AFU, reserved
             endcase
+        end
+    end
+
+    always @(*) begin
+        af2cp_sTxPort.c2 = '0;
+        if (dfh_rsp_valid) begin
+            af2cp_sTxPort.c2.mmioRdValid = 1'b1;
+            af2cp_sTxPort.c2.hdr.tid     = dfh_rsp_tid;
+            af2cp_sTxPort.c2.data        = dfh_rsp_data;
+        end else if (s_axi_ctrl_rvalid) begin
+            af2cp_sTxPort.c2.mmioRdValid = 1'b1;
+            af2cp_sTxPort.c2.hdr.tid     = rq_tid_r;
+            af2cp_sTxPort.c2.data        = t_ccip_mmioData'(s_axi_ctrl_rdata);
         end
     end
 
 `ifdef DBG_TRACE_AFU
     always @(posedge clk) begin
-        if (cp2af_sRxPort.c0.mmioWrValid && !is_cp_mmio_req) begin
+        if (cp2af_sRxPort.c0.mmioWrValid) begin
             `TRACE(2, ("%t: AFU: MMIO Wr: addr=0x%0h, data=0x%h\n", $time, mmio_req_hdr.address, 64'(cp2af_sRxPort.c0.data)))
+        end
+        if (cp2af_sRxPort.c0.mmioRdValid) begin
+            `TRACE(2, ("%t: AFU: MMIO Rd: addr=0x%0h\n", $time, mmio_req_hdr.address))
         end
     end
 `endif
 
-    // Command Processor //////////////////////////////////////////////////////
+    // Vortex_gpu ////////////////////////////////////////////////////////////
 
-    wire vx_start;
-    wire vx_busy;
+    wire [MEM_PORTS-1:0]                m_axi_mem_awvalid_bus, m_axi_mem_awready_bus;
+    wire [MEM_PORTS*AXI_ADDR_W-1:0]     m_axi_mem_awaddr_bus;
+    wire [MEM_PORTS*AXI_ID_W-1:0]       m_axi_mem_awid_bus;
+    wire [MEM_PORTS*8-1:0]              m_axi_mem_awlen_bus;
+    wire [MEM_PORTS-1:0]                m_axi_mem_wvalid_bus, m_axi_mem_wready_bus;
+    wire [MEM_PORTS*AXI_DATA_W-1:0]     m_axi_mem_wdata_bus;
+    wire [MEM_PORTS*(AXI_DATA_W/8)-1:0] m_axi_mem_wstrb_bus;
+    wire [MEM_PORTS-1:0]                m_axi_mem_wlast_bus;
+    wire [MEM_PORTS-1:0]                m_axi_mem_bvalid_bus, m_axi_mem_bready_bus;
+    wire [MEM_PORTS*AXI_ID_W-1:0]       m_axi_mem_bid_bus;
+    wire [MEM_PORTS*2-1:0]              m_axi_mem_bresp_bus;
+    wire [MEM_PORTS-1:0]                m_axi_mem_arvalid_bus, m_axi_mem_arready_bus;
+    wire [MEM_PORTS*AXI_ADDR_W-1:0]     m_axi_mem_araddr_bus;
+    wire [MEM_PORTS*AXI_ID_W-1:0]       m_axi_mem_arid_bus;
+    wire [MEM_PORTS*8-1:0]              m_axi_mem_arlen_bus;
+    wire [MEM_PORTS-1:0]                m_axi_mem_rvalid_bus, m_axi_mem_rready_bus;
+    wire [MEM_PORTS*AXI_DATA_W-1:0]     m_axi_mem_rdata_bus;
+    wire [MEM_PORTS-1:0]                m_axi_mem_rlast_bus;
+    wire [MEM_PORTS*AXI_ID_W-1:0]       m_axi_mem_rid_bus;
+    wire [MEM_PORTS*2-1:0]              m_axi_mem_rresp_bus;
 
-    VX_cp_gpu_if cp_gpu_if ();
-    VX_mem_axi_if #(.ADDR_W(64), .DATA_W(LMEM_DATA_WIDTH), .ID_W(`VX_CP_AXI_TID_WIDTH)) cp_axi_dev  ();
-    VX_mem_axi_if #(.ADDR_W(64), .DATA_W(CCI_DATA_WIDTH),  .ID_W(`VX_CP_AXI_TID_WIDTH)) cp_axi_host ();
+    wire                    m_axi_host_awvalid, m_axi_host_awready;
+    wire [AXI_ADDR_W-1:0]   m_axi_host_awaddr;
+    wire [AXI_ID_W-1:0]     m_axi_host_awid;
+    wire [7:0]              m_axi_host_awlen;
+    wire                    m_axi_host_wvalid, m_axi_host_wready;
+    wire [AXI_DATA_W-1:0]   m_axi_host_wdata;
+    wire [AXI_DATA_W/8-1:0] m_axi_host_wstrb;
+    wire                    m_axi_host_wlast;
+    wire                    m_axi_host_bvalid, m_axi_host_bready;
+    wire [AXI_ID_W-1:0]     m_axi_host_bid;
+    wire [1:0]              m_axi_host_bresp;
+    wire                    m_axi_host_arvalid, m_axi_host_arready;
+    wire [AXI_ADDR_W-1:0]   m_axi_host_araddr;
+    wire [AXI_ID_W-1:0]     m_axi_host_arid;
+    wire [7:0]              m_axi_host_arlen;
+    wire                    m_axi_host_rvalid, m_axi_host_rready;
+    wire [AXI_DATA_W-1:0]   m_axi_host_rdata;
+    wire                    m_axi_host_rlast;
+    wire [AXI_ID_W-1:0]     m_axi_host_rid;
+    wire [1:0]              m_axi_host_rresp;
 
-    // The CCI-P AFU has no dedicated platform interrupt pin — the CP
-    // interrupt stays unconsumed here.
-    wire cp_interrupt;
-    wire [63:0] cp_cycle;
-    `UNUSED_VAR (cp_interrupt)
-    `UNUSED_VAR (cp_cycle)
+`ifdef VX_CFG_DISPLAY_ENABLE
+    wire                    m_axi_disp_awvalid, m_axi_disp_awready;
+    wire [AXI_ADDR_W-1:0]   m_axi_disp_awaddr;
+    wire [AXI_ID_W-1:0]     m_axi_disp_awid;
+    wire [7:0]              m_axi_disp_awlen;
+    wire                    m_axi_disp_wvalid, m_axi_disp_wready;
+    wire [AXI_DATA_W-1:0]   m_axi_disp_wdata;
+    wire [AXI_DATA_W/8-1:0] m_axi_disp_wstrb;
+    wire                    m_axi_disp_wlast;
+    wire                    m_axi_disp_bvalid, m_axi_disp_bready;
+    wire [AXI_ID_W-1:0]     m_axi_disp_bid;
+    wire [1:0]              m_axi_disp_bresp;
+    wire                    m_axi_disp_arvalid, m_axi_disp_arready;
+    wire [AXI_ADDR_W-1:0]   m_axi_disp_araddr;
+    wire [AXI_ID_W-1:0]     m_axi_disp_arid;
+    wire [7:0]              m_axi_disp_arlen;
+    wire                    m_axi_disp_rvalid, m_axi_disp_rready;
+    wire [AXI_DATA_W-1:0]   m_axi_disp_rdata;
+    wire                    m_axi_disp_rlast;
+    wire [AXI_ID_W-1:0]     m_axi_disp_rid;
+    wire [1:0]              m_axi_disp_rresp;
 
-    VX_cp_core cp_core (
-        .clk        (clk),
-        .reset      (subsys_reset),
-        .axil_s     (cp_axil),
-        .axi_host   (cp_axi_host),
-        .axi_dev    (cp_axi_dev),
-        // CCI-P has no AXI host port, so there are no drain counters to report.
-        .dbg_host_w_counts ('0),
-        .dbg_host_r_counts ('0),
-        .gpu_if     (cp_gpu_if),
-        .irq        (cp_interrupt),
-        .cycle      (cp_cycle)
+    wire [23:0] vid_rgb;
+    wire        vid_de, vid_hsync, vid_vsync;
+    wire        disp_interrupt;
+    `UNUSED_VAR ({vid_rgb, vid_de, vid_hsync, vid_vsync, disp_interrupt})
+`endif
+
+    wire gpu_interrupt;
+    `UNUSED_VAR (gpu_interrupt)
+
+    Vortex_gpu #(
+        .C_S_AXI_CTRL_ADDR_WIDTH (CTRL_ADDR_W),
+        .C_S_AXI_CTRL_DATA_WIDTH (CTRL_DATA_W),
+        .C_M_AXI_MEM_ID_WIDTH    (AXI_ID_W),
+        .C_M_AXI_MEM_ADDR_WIDTH  (AXI_ADDR_W),
+        .C_M_AXI_MEM_DATA_WIDTH  (AXI_DATA_W),
+        .C_M_AXI_MEM_NUM_BANKS   (MEM_PORTS)
+    ) gpu (
+        .clk                (clk),
+        .reset              (reset),
+
+        .m_axi_mem_awvalid_bus (m_axi_mem_awvalid_bus),
+        .m_axi_mem_awready_bus (m_axi_mem_awready_bus),
+        .m_axi_mem_awaddr_bus  (m_axi_mem_awaddr_bus),
+        .m_axi_mem_awid_bus    (m_axi_mem_awid_bus),
+        .m_axi_mem_awlen_bus   (m_axi_mem_awlen_bus),
+        .m_axi_mem_wvalid_bus  (m_axi_mem_wvalid_bus),
+        .m_axi_mem_wready_bus  (m_axi_mem_wready_bus),
+        .m_axi_mem_wdata_bus   (m_axi_mem_wdata_bus),
+        .m_axi_mem_wstrb_bus   (m_axi_mem_wstrb_bus),
+        .m_axi_mem_wlast_bus   (m_axi_mem_wlast_bus),
+        .m_axi_mem_bvalid_bus  (m_axi_mem_bvalid_bus),
+        .m_axi_mem_bready_bus  (m_axi_mem_bready_bus),
+        .m_axi_mem_bid_bus     (m_axi_mem_bid_bus),
+        .m_axi_mem_bresp_bus   (m_axi_mem_bresp_bus),
+        .m_axi_mem_arvalid_bus (m_axi_mem_arvalid_bus),
+        .m_axi_mem_arready_bus (m_axi_mem_arready_bus),
+        .m_axi_mem_araddr_bus  (m_axi_mem_araddr_bus),
+        .m_axi_mem_arid_bus    (m_axi_mem_arid_bus),
+        .m_axi_mem_arlen_bus   (m_axi_mem_arlen_bus),
+        .m_axi_mem_rvalid_bus  (m_axi_mem_rvalid_bus),
+        .m_axi_mem_rready_bus  (m_axi_mem_rready_bus),
+        .m_axi_mem_rdata_bus   (m_axi_mem_rdata_bus),
+        .m_axi_mem_rlast_bus   (m_axi_mem_rlast_bus),
+        .m_axi_mem_rid_bus     (m_axi_mem_rid_bus),
+        .m_axi_mem_rresp_bus   (m_axi_mem_rresp_bus),
+
+        `AXI_HOST_ARGS,
+    `ifdef VX_CFG_DISPLAY_ENABLE
+        `AXI_DISP_ARGS,
+    `endif
+
+        .s_axi_ctrl_awvalid (s_axi_ctrl_awvalid),
+        .s_axi_ctrl_awready (s_axi_ctrl_awready),
+        .s_axi_ctrl_awaddr  (s_axi_ctrl_awaddr),
+        .s_axi_ctrl_wvalid  (s_axi_ctrl_wvalid),
+        .s_axi_ctrl_wready  (s_axi_ctrl_wready),
+        .s_axi_ctrl_wdata   (s_axi_ctrl_wdata),
+        .s_axi_ctrl_wstrb   (s_axi_ctrl_wstrb),
+        .s_axi_ctrl_arvalid (s_axi_ctrl_arvalid),
+        .s_axi_ctrl_arready (s_axi_ctrl_arready),
+        .s_axi_ctrl_araddr  (s_axi_ctrl_araddr),
+        .s_axi_ctrl_rvalid  (s_axi_ctrl_rvalid),
+        .s_axi_ctrl_rready  (s_axi_ctrl_rready),
+        .s_axi_ctrl_rdata   (s_axi_ctrl_rdata),
+        .s_axi_ctrl_rresp   (s_axi_ctrl_rresp),
+        .s_axi_ctrl_bvalid  (s_axi_ctrl_bvalid),
+        .s_axi_ctrl_bready  (s_axi_ctrl_bready),
+        .s_axi_ctrl_bresp   (s_axi_ctrl_bresp),
+
+    `ifdef VX_CFG_DISPLAY_ENABLE
+        .vid_clk            (clk),
+        .vid_reset          (reset),
+        .vid_rgb            (vid_rgb),
+        .vid_de             (vid_de),
+        .vid_hsync          (vid_hsync),
+        .vid_vsync          (vid_vsync),
+        .disp_interrupt     (disp_interrupt),
+    `endif
+
+        .interrupt          (gpu_interrupt)
     );
 
-    // The CP is the sole launch + DCR source.
-    assign vx_start = cp_gpu_if.start;
-    assign cp_gpu_if.busy = vx_busy;
+    // Host memory over CCI-P ////////////////////////////////////////////////
+    // m_axi_host -> VX_mem_from_axi (bursts as line requests, one at a
+    // time) -> one CCI-P line read (c0) or write (c1) per request.
 
-    wire                         vx_dcr_req_valid = cp_gpu_if.dcr_req_valid;
-    wire                         vx_dcr_req_rw    = cp_gpu_if.dcr_req_rw;
-    wire [VX_DCR_ADDR_WIDTH-1:0] vx_dcr_req_addr  = cp_gpu_if.dcr_req_addr;
-    wire [VX_DCR_DATA_WIDTH-1:0] vx_dcr_req_data  = cp_gpu_if.dcr_req_data;
-    wire                         vx_dcr_rsp_valid;
-    wire [VX_DCR_DATA_WIDTH-1:0] vx_dcr_rsp_data;
+    localparam HB_ADDR_W = AXI_ADDR_W - `CLOG2(AXI_DATA_W/8);
 
-    assign cp_gpu_if.dcr_req_ready = 1'b1;          // Vortex DCR always accepts
-    assign cp_gpu_if.dcr_rsp_valid = vx_dcr_rsp_valid;
-    assign cp_gpu_if.dcr_rsp_data  = vx_dcr_rsp_data;
+    wire                    hb_req_valid;
+    wire                    hb_req_rw;
+    wire [HB_ADDR_W-1:0]    hb_req_addr;
+    wire [AXI_DATA_W-1:0]   hb_req_data;
+    wire [AXI_DATA_W/8-1:0] hb_req_byteen;
+    wire [AXI_ID_W-1:0]     hb_req_tag;
+    wire                    hb_req_ready;
+    wire                    hb_rsp_valid;
+    wire [AXI_DATA_W-1:0]   hb_rsp_data;
+    wire [AXI_ID_W-1:0]     hb_rsp_tag;
+    wire                    hb_rsp_ready;
 
-    // ========================================================================
-    // CP host-memory bridge — axi_host -> VX_membus_from_axi -> CCI-P.
-    // Single outstanding request at a time; the CP fetches/DMA-stages one
-    // cache line per CCI-P transaction.
-    // ========================================================================
-    localparam HB_ADDR_W = 64 - $clog2(CCI_DATA_WIDTH/8);
-
-    wire                            hb_req_valid;
-    wire                            hb_req_rw;
-    wire [HB_ADDR_W-1:0]            hb_req_addr;
-    wire [CCI_DATA_WIDTH-1:0]       hb_req_data;
-    wire [CCI_DATA_WIDTH/8-1:0]     hb_req_byteen;
-    wire [`VX_CP_AXI_TID_WIDTH-1:0] hb_req_tag;
-    wire                            hb_req_ready;
-    wire                            hb_rsp_valid;
-    wire [CCI_DATA_WIDTH-1:0]       hb_rsp_data;
-    wire [`VX_CP_AXI_TID_WIDTH-1:0] hb_rsp_tag;
-    wire                            hb_rsp_ready;
-
-    VX_membus_from_axi #(
-        .ADDR_W (64),
-        .DATA_W (CCI_DATA_WIDTH),
-        .ID_W   (`VX_CP_AXI_TID_WIDTH)
-    ) u_cp_host_bridge (
+    VX_mem_from_axi #(
+        .ADDR_W (AXI_ADDR_W),
+        .DATA_W (AXI_DATA_W),
+        .ID_W   (AXI_ID_W)
+    ) host_bridge (
         .clk            (clk),
-        .reset          (subsys_reset),
-        .axi_s          (cp_axi_host),
+        .reset          (reset),
+        .s_awvalid      (m_axi_host_awvalid),
+        .s_awready      (m_axi_host_awready),
+        .s_awaddr       (m_axi_host_awaddr),
+        .s_awid         (m_axi_host_awid),
+        .s_awlen        (m_axi_host_awlen),
+        .s_wvalid       (m_axi_host_wvalid),
+        .s_wready       (m_axi_host_wready),
+        .s_wdata        (m_axi_host_wdata),
+        .s_wstrb        (m_axi_host_wstrb),
+        .s_wlast        (m_axi_host_wlast),
+        .s_bvalid       (m_axi_host_bvalid),
+        .s_bready       (m_axi_host_bready),
+        .s_bid          (m_axi_host_bid),
+        .s_bresp        (m_axi_host_bresp),
+        .s_arvalid      (m_axi_host_arvalid),
+        .s_arready      (m_axi_host_arready),
+        .s_araddr       (m_axi_host_araddr),
+        .s_arid         (m_axi_host_arid),
+        .s_arlen        (m_axi_host_arlen),
+        .s_rvalid       (m_axi_host_rvalid),
+        .s_rready       (m_axi_host_rready),
+        .s_rdata        (m_axi_host_rdata),
+        .s_rid          (m_axi_host_rid),
+        .s_rlast        (m_axi_host_rlast),
+        .s_rresp        (m_axi_host_rresp),
         .mem_req_valid  (hb_req_valid),
         .mem_req_rw     (hb_req_rw),
         .mem_req_addr   (hb_req_addr),
@@ -421,12 +532,12 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
         .mem_rsp_ready  (hb_rsp_ready)
     );
     `UNUSED_VAR (hb_req_byteen)   // CCI-P writes whole cache lines
-    `UNUSED_VAR (hb_req_tag)
-    `UNUSED_VAR (hb_req_addr)     // high bits beyond t_ccip_clAddr are zero
+    `UNUSED_VAR (hb_req_addr)     // bits above t_ccip_clAddr are zero
 
     localparam [1:0] HB_IDLE = 2'd0, HB_RD = 2'd1, HB_RD_RSP = 2'd2, HB_WR = 2'd3;
-    reg [1:0]                hb_state;
-    reg [CCI_DATA_WIDTH-1:0] hb_data_r;
+    reg [1:0]               hb_state;
+    reg [AXI_DATA_W-1:0]    hb_data_r;
+    reg [AXI_ID_W-1:0]      hb_tag_r;
 
     wire hb_c0_rsp = cp2af_sRxPort.c0.rspValid
                   && (cp2af_sRxPort.c0.hdr.resp_type == eRSP_RDLINE);
@@ -439,14 +550,19 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
                  && !cp2af_sRxPort.c1TxAlmFull;
 
     always @(posedge clk) begin
-        if (subsys_reset) begin
+        if (reset) begin
             hb_state  <= HB_IDLE;
             hb_data_r <= '0;
+            hb_tag_r  <= '0;
         end else begin
             case (hb_state)
             HB_IDLE: begin
-                if (hb_rd_go)      hb_state <= HB_RD;
-                else if (hb_wr_go) hb_state <= HB_WR;
+                if (hb_rd_go) begin
+                    hb_state <= HB_RD;
+                    hb_tag_r <= hb_req_tag;
+                end else if (hb_wr_go) begin
+                    hb_state <= HB_WR;
+                end
             end
             HB_RD: begin
                 if (hb_c0_rsp) begin
@@ -465,221 +581,161 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
         end
     end
 
-    // membus handshake back to VX_membus_from_axi.
     assign hb_req_ready = hb_rd_go || (hb_state == HB_WR && hb_c1_rsp);
     assign hb_rsp_valid = (hb_state == HB_RD_RSP);
     assign hb_rsp_data  = hb_data_r;
-    assign hb_rsp_tag   = '0;
+    assign hb_rsp_tag   = hb_tag_r;
 
-    // CCI-P TX channels c0 (reads) / c1 (writes).
     always @(*) begin
-        af2cp_sTxPort.c0         = '0;
-        af2cp_sTxPort.c0.valid   = hb_rd_go;
-        af2cp_sTxPort.c0.hdr     = t_ccip_c0_ReqMemHdr'(0);
+        af2cp_sTxPort.c0             = '0;
+        af2cp_sTxPort.c0.valid       = hb_rd_go;
+        af2cp_sTxPort.c0.hdr         = t_ccip_c0_ReqMemHdr'(0);
         af2cp_sTxPort.c0.hdr.address = t_ccip_clAddr'(hb_req_addr);
 
-        af2cp_sTxPort.c1         = '0;
-        af2cp_sTxPort.c1.valid   = hb_wr_go;
-        af2cp_sTxPort.c1.hdr     = t_ccip_c1_ReqMemHdr'(0);
-        af2cp_sTxPort.c1.hdr.sop = 1'b1;            // single-line write
+        af2cp_sTxPort.c1             = '0;
+        af2cp_sTxPort.c1.valid       = hb_wr_go;
+        af2cp_sTxPort.c1.hdr         = t_ccip_c1_ReqMemHdr'(0);
+        af2cp_sTxPort.c1.hdr.sop     = 1'b1;            // single-line write
         af2cp_sTxPort.c1.hdr.address = t_ccip_clAddr'(hb_req_addr);
-        af2cp_sTxPort.c1.data    = t_ccip_clData'(hb_req_data);
+        af2cp_sTxPort.c1.data        = t_ccip_clData'(hb_req_data);
     end
 
-    // Device memory subsystem ////////////////////////////////////////////////
-    // Vortex's bank-0 port and the CP's axi_dev master share local memory
-    // through a 2-input arbiter; banks 1..N-1 pass straight through.
+    // Device memory /////////////////////////////////////////////////////////
+    // Each of Vortex_gpu's memory masters (and the scanout master) becomes a
+    // request/response port of the local-memory adapter, which picks a
+    // request's bank from its address (the masters carry full addresses).
 
-    VX_mem_bus_if #(
-        .DATA_SIZE  (LMEM_DATA_SIZE),
-        .ADDR_WIDTH (CCI_VX_ADDR_WIDTH),
-        .TAG_WIDTH  (CCI_VX_TAG_WIDTH)
-    ) vx_mem_bus_if[VX_MEM_PORTS]();
+    wire                     mem_req_valid [AVS_PORTS];
+    wire                     mem_req_rw [AVS_PORTS];
+    wire [AVS_ADDR_IN_W-1:0] mem_req_addr [AVS_PORTS];
+    wire [AXI_DATA_W/8-1:0]  mem_req_byteen [AVS_PORTS];
+    wire [AXI_DATA_W-1:0]    mem_req_data [AVS_PORTS];
+    wire [AVS_TAG_W-1:0]     mem_req_tag [AVS_PORTS];
+    wire                     mem_req_ready [AVS_PORTS];
 
-    for (genvar i = 0; i < VX_MEM_PORTS; ++i) begin : g_vx_mem_adapter
-        VX_mem_data_adapter #(
-            .SRC_DATA_WIDTH (VX_MEM_DATA_WIDTH),
-            .DST_DATA_WIDTH (LMEM_DATA_WIDTH),
-            .SRC_ADDR_WIDTH (VX_MEM_ADDR_WIDTH),
-            .DST_ADDR_WIDTH (CCI_VX_ADDR_WIDTH),
-            .SRC_TAG_WIDTH  (VX_MEM_TAG_WIDTH),
-            .DST_TAG_WIDTH  (CCI_VX_TAG_WIDTH),
-            .REQ_OUT_BUF    (0),
-            .RSP_OUT_BUF    (2)
-        ) vx_mem_data_adapter (
-            .clk                (clk),
-            .reset              (subsys_reset),
+    wire                     mem_rsp_valid [AVS_PORTS];
+    wire [AXI_DATA_W-1:0]    mem_rsp_data [AVS_PORTS];
+    wire [AVS_TAG_W-1:0]     mem_rsp_tag [AVS_PORTS];
+    wire                     mem_rsp_ready [AVS_PORTS];
 
-            .mem_req_valid_in   (vx_mem_req_valid[i]),
-            .mem_req_addr_in    (vx_mem_req_addr[i]),
-            .mem_req_rw_in      (vx_mem_req_rw[i]),
-            .mem_req_byteen_in  (vx_mem_req_byteen[i]),
-            .mem_req_data_in    (vx_mem_req_data[i]),
-            .mem_req_tag_in     (vx_mem_req_tag[i]),
-            .mem_req_ready_in   (vx_mem_req_ready[i]),
-
-            .mem_rsp_valid_in   (vx_mem_rsp_valid[i]),
-            .mem_rsp_data_in    (vx_mem_rsp_data[i]),
-            .mem_rsp_tag_in     (vx_mem_rsp_tag[i]),
-            .mem_rsp_ready_in   (vx_mem_rsp_ready[i]),
-
-            .mem_req_valid_out  (vx_mem_bus_if[i].req_valid),
-            .mem_req_addr_out   (vx_mem_bus_if[i].req_data.addr),
-            .mem_req_rw_out     (vx_mem_bus_if[i].req_data.rw),
-            .mem_req_byteen_out (vx_mem_bus_if[i].req_data.byteen),
-            .mem_req_data_out   (vx_mem_bus_if[i].req_data.data),
-            .mem_req_tag_out    (vx_mem_bus_if[i].req_data.tag),
-            .mem_req_ready_out  (vx_mem_bus_if[i].req_ready),
-
-            .mem_rsp_valid_out  (vx_mem_bus_if[i].rsp_valid),
-            .mem_rsp_data_out   (vx_mem_bus_if[i].rsp_data.data),
-            .mem_rsp_tag_out    (vx_mem_bus_if[i].rsp_data.tag),
-            .mem_rsp_ready_out  (vx_mem_bus_if[i].rsp_ready)
+    for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_mem_ports
+        VX_mem_from_axi #(
+            .ADDR_W      (AXI_ADDR_W),
+            .DATA_W      (AXI_DATA_W),
+            .ID_W        (AXI_ID_W),
+            .MEM_ADDR_W  (AVS_ADDR_IN_W),
+            .MAX_PENDING (AVS_PORT_PENDING),
+            .TAG_W       (AVS_TAG_W)
+        ) axi_to_mem (
+            .clk            (clk),
+            .reset          (reset),
+            .s_awvalid      (m_axi_mem_awvalid_bus[i]),
+            .s_awready      (m_axi_mem_awready_bus[i]),
+            .s_awaddr       (m_axi_mem_awaddr_bus[i * AXI_ADDR_W +: AXI_ADDR_W]),
+            .s_awid         (m_axi_mem_awid_bus[i * AXI_ID_W +: AXI_ID_W]),
+            .s_awlen        (m_axi_mem_awlen_bus[i * 8 +: 8]),
+            .s_wvalid       (m_axi_mem_wvalid_bus[i]),
+            .s_wready       (m_axi_mem_wready_bus[i]),
+            .s_wdata        (m_axi_mem_wdata_bus[i * AXI_DATA_W +: AXI_DATA_W]),
+            .s_wstrb        (m_axi_mem_wstrb_bus[i * (AXI_DATA_W/8) +: (AXI_DATA_W/8)]),
+            .s_wlast        (m_axi_mem_wlast_bus[i]),
+            .s_bvalid       (m_axi_mem_bvalid_bus[i]),
+            .s_bready       (m_axi_mem_bready_bus[i]),
+            .s_bid          (m_axi_mem_bid_bus[i * AXI_ID_W +: AXI_ID_W]),
+            .s_bresp        (m_axi_mem_bresp_bus[i * 2 +: 2]),
+            .s_arvalid      (m_axi_mem_arvalid_bus[i]),
+            .s_arready      (m_axi_mem_arready_bus[i]),
+            .s_araddr       (m_axi_mem_araddr_bus[i * AXI_ADDR_W +: AXI_ADDR_W]),
+            .s_arid         (m_axi_mem_arid_bus[i * AXI_ID_W +: AXI_ID_W]),
+            .s_arlen        (m_axi_mem_arlen_bus[i * 8 +: 8]),
+            .s_rvalid       (m_axi_mem_rvalid_bus[i]),
+            .s_rready       (m_axi_mem_rready_bus[i]),
+            .s_rdata        (m_axi_mem_rdata_bus[i * AXI_DATA_W +: AXI_DATA_W]),
+            .s_rid          (m_axi_mem_rid_bus[i * AXI_ID_W +: AXI_ID_W]),
+            .s_rlast        (m_axi_mem_rlast_bus[i]),
+            .s_rresp        (m_axi_mem_rresp_bus[i * 2 +: 2]),
+            .mem_req_valid  (mem_req_valid[i]),
+            .mem_req_rw     (mem_req_rw[i]),
+            .mem_req_addr   (mem_req_addr[i]),
+            .mem_req_data   (mem_req_data[i]),
+            .mem_req_byteen (mem_req_byteen[i]),
+            .mem_req_tag    (mem_req_tag[i]),
+            .mem_req_ready  (mem_req_ready[i]),
+            .mem_rsp_valid  (mem_rsp_valid[i]),
+            .mem_rsp_data   (mem_rsp_data[i]),
+            .mem_rsp_tag    (mem_rsp_tag[i]),
+            .mem_rsp_ready  (mem_rsp_ready[i])
         );
-        assign vx_mem_bus_if[i].req_data.attr = '0;
     end
 
-    // CP axi_dev -> VX_mem_bus bridge.
-    VX_mem_bus_if #(
-        .DATA_SIZE  (LMEM_DATA_SIZE),
-        .ADDR_WIDTH (CCI_VX_ADDR_WIDTH),
-        .TAG_WIDTH  (CCI_VX_TAG_WIDTH)
-    ) cp_vx_mem_arb_in_if[2]();   // [0] = Vortex bank0, [1] = CP axi_dev
+`ifdef VX_CFG_DISPLAY_ENABLE
+    // The scanout reads in bursts; VX_mem_from_axi splits them into lines,
+    // AVS_PORT_PENDING in flight as on the memory ports.
+    localparam DISP_PORT = MEM_PORTS;
+    wire [HB_ADDR_W-1:0] disp_req_addr;
 
-    wire                              cp_membus_req_valid;
-    wire                              cp_membus_req_rw;
-    wire [64 - $clog2(LMEM_DATA_WIDTH/8) - 1:0] cp_membus_req_addr_full;
-    wire [LMEM_DATA_WIDTH-1:0]        cp_membus_req_data;
-    wire [LMEM_DATA_WIDTH/8-1:0]      cp_membus_req_byteen;
-    wire [`VX_CP_AXI_TID_WIDTH-1:0]   cp_membus_req_tag;
-    wire                              cp_membus_req_ready;
-    wire                              cp_membus_rsp_valid;
-    wire [LMEM_DATA_WIDTH-1:0]        cp_membus_rsp_data;
-    wire [`VX_CP_AXI_TID_WIDTH-1:0]   cp_membus_rsp_tag;
-    wire                              cp_membus_rsp_ready;
-
-    VX_membus_from_axi #(
-        .ADDR_W   (64),
-        .DATA_W   (LMEM_DATA_WIDTH),
-        .ID_W     (`VX_CP_AXI_TID_WIDTH)
-    ) u_cp_dev_bridge (
+    VX_mem_from_axi #(
+        .ADDR_W      (AXI_ADDR_W),
+        .DATA_W      (AXI_DATA_W),
+        .ID_W        (AXI_ID_W),
+        .MAX_PENDING (AVS_PORT_PENDING),
+        .TAG_W       (AVS_TAG_W)
+    ) disp_bridge (
         .clk            (clk),
-        .reset          (subsys_reset),
-        .axi_s          (cp_axi_dev),
-        .mem_req_valid  (cp_membus_req_valid),
-        .mem_req_rw     (cp_membus_req_rw),
-        .mem_req_addr   (cp_membus_req_addr_full),
-        .mem_req_data   (cp_membus_req_data),
-        .mem_req_byteen (cp_membus_req_byteen),
-        .mem_req_tag    (cp_membus_req_tag),
-        .mem_req_ready  (cp_membus_req_ready),
-        .mem_rsp_valid  (cp_membus_rsp_valid),
-        .mem_rsp_data   (cp_membus_rsp_data),
-        .mem_rsp_tag    (cp_membus_rsp_tag),
-        .mem_rsp_ready  (cp_membus_rsp_ready)
+        .reset          (reset),
+        .s_awvalid      (m_axi_disp_awvalid),
+        .s_awready      (m_axi_disp_awready),
+        .s_awaddr       (m_axi_disp_awaddr),
+        .s_awid         (m_axi_disp_awid),
+        .s_awlen        (m_axi_disp_awlen),
+        .s_wvalid       (m_axi_disp_wvalid),
+        .s_wready       (m_axi_disp_wready),
+        .s_wdata        (m_axi_disp_wdata),
+        .s_wstrb        (m_axi_disp_wstrb),
+        .s_wlast        (m_axi_disp_wlast),
+        .s_bvalid       (m_axi_disp_bvalid),
+        .s_bready       (m_axi_disp_bready),
+        .s_bid          (m_axi_disp_bid),
+        .s_bresp        (m_axi_disp_bresp),
+        .s_arvalid      (m_axi_disp_arvalid),
+        .s_arready      (m_axi_disp_arready),
+        .s_araddr       (m_axi_disp_araddr),
+        .s_arid         (m_axi_disp_arid),
+        .s_arlen        (m_axi_disp_arlen),
+        .s_rvalid       (m_axi_disp_rvalid),
+        .s_rready       (m_axi_disp_rready),
+        .s_rdata        (m_axi_disp_rdata),
+        .s_rid          (m_axi_disp_rid),
+        .s_rlast        (m_axi_disp_rlast),
+        .s_rresp        (m_axi_disp_rresp),
+        .mem_req_valid  (mem_req_valid[DISP_PORT]),
+        .mem_req_rw     (mem_req_rw[DISP_PORT]),
+        .mem_req_addr   (disp_req_addr),
+        .mem_req_data   (mem_req_data[DISP_PORT]),
+        .mem_req_byteen (mem_req_byteen[DISP_PORT]),
+        .mem_req_tag    (mem_req_tag[DISP_PORT]),
+        .mem_req_ready  (mem_req_ready[DISP_PORT]),
+        .mem_rsp_valid  (mem_rsp_valid[DISP_PORT]),
+        .mem_rsp_data   (mem_rsp_data[DISP_PORT]),
+        .mem_rsp_tag    (mem_rsp_tag[DISP_PORT]),
+        .mem_rsp_ready  (mem_rsp_ready[DISP_PORT])
     );
-
-    VX_mem_bus_connect cp_vx_mem_arb_in_0_connect (
-        .bus_in_if  (vx_mem_bus_if[0]),
-        .bus_out_if (cp_vx_mem_arb_in_if[0])
-    );
-
-    assign cp_vx_mem_arb_in_if[1].req_valid       = cp_membus_req_valid;
-    assign cp_vx_mem_arb_in_if[1].req_data.rw     = cp_membus_req_rw;
-    assign cp_vx_mem_arb_in_if[1].req_data.addr   = cp_membus_req_addr_full[CCI_VX_ADDR_WIDTH-1:0];
-    assign cp_vx_mem_arb_in_if[1].req_data.data   = cp_membus_req_data;
-    assign cp_vx_mem_arb_in_if[1].req_data.byteen = cp_membus_req_byteen;
-    assign cp_vx_mem_arb_in_if[1].req_data.tag    = CCI_VX_TAG_WIDTH'(cp_membus_req_tag);
-    assign cp_vx_mem_arb_in_if[1].req_data.attr   = '0;
-    assign cp_membus_req_ready                    = cp_vx_mem_arb_in_if[1].req_ready;
-    assign cp_membus_rsp_valid = cp_vx_mem_arb_in_if[1].rsp_valid;
-    assign cp_membus_rsp_data  = cp_vx_mem_arb_in_if[1].rsp_data.data;
-    assign cp_membus_rsp_tag   = cp_vx_mem_arb_in_if[1].rsp_data.tag[`VX_CP_AXI_TID_WIDTH-1:0];
-    assign cp_vx_mem_arb_in_if[1].rsp_ready = cp_membus_rsp_ready;
-
-    // High bits of the byte->CL address are unused (CP buffers fit in low
-    // device memory) — pin them sink-side so lint stays clean.
-    `UNUSED_VAR (cp_membus_req_addr_full[64 - $clog2(LMEM_DATA_WIDTH/8) - 1 : CCI_VX_ADDR_WIDTH])
-
-    VX_mem_bus_if #(
-        .DATA_SIZE  (LMEM_DATA_SIZE),
-        .ADDR_WIDTH (CCI_VX_ADDR_WIDTH),
-        .TAG_WIDTH  (AVS_TAG_WIDTH)
-    ) cp_vx_mem_arb_out_if[1]();
-
-    VX_mem_bus_arb #(
-        .NUM_INPUTS  (2),
-        .NUM_OUTPUTS (1),
-        .DATA_SIZE   (LMEM_DATA_SIZE),
-        .ADDR_WIDTH  (CCI_VX_ADDR_WIDTH),
-        .TAG_WIDTH   (CCI_VX_TAG_WIDTH),
-        .ARBITER     ("P"), // prioritize Vortex requests; CP shares lower priority
-        .REQ_OUT_BUF (0),
-        .RSP_OUT_BUF (0)
-    ) mem_arb (
-        .clk        (clk),
-        .reset      (subsys_reset),
-        .bus_in_if  (cp_vx_mem_arb_in_if),
-        .bus_out_if (cp_vx_mem_arb_out_if)
-    );
-    `UNUSED_VAR (cp_vx_mem_arb_out_if[0].req_data.attr)
-
-    // final merged memory interface
-    wire                         mem_req_valid [VX_MEM_PORTS];
-    wire                         mem_req_rw [VX_MEM_PORTS];
-    wire [CCI_VX_ADDR_WIDTH-1:0] mem_req_addr [VX_MEM_PORTS];
-    wire [LMEM_DATA_SIZE-1:0]    mem_req_byteen [VX_MEM_PORTS];
-    wire [LMEM_DATA_WIDTH-1:0]   mem_req_data [VX_MEM_PORTS];
-    wire [AVS_TAG_WIDTH-1:0]     mem_req_tag [VX_MEM_PORTS];
-    wire                         mem_req_ready [VX_MEM_PORTS];
-
-    wire                         mem_rsp_valid [VX_MEM_PORTS];
-    wire [LMEM_DATA_WIDTH-1:0]   mem_rsp_data [VX_MEM_PORTS];
-    wire [AVS_TAG_WIDTH-1:0]     mem_rsp_tag [VX_MEM_PORTS];
-    wire                         mem_rsp_ready [VX_MEM_PORTS];
-
-    for (genvar i = 0; i < VX_MEM_PORTS; ++i) begin : g_mem_bus_if
-        if (i == 0) begin : g_i0
-            assign mem_req_valid[i] = cp_vx_mem_arb_out_if[i].req_valid;
-            assign mem_req_rw[i]    = cp_vx_mem_arb_out_if[i].req_data.rw;
-            assign mem_req_addr[i]  = cp_vx_mem_arb_out_if[i].req_data.addr;
-            assign mem_req_byteen[i]= cp_vx_mem_arb_out_if[i].req_data.byteen;
-            assign mem_req_data[i]  = cp_vx_mem_arb_out_if[i].req_data.data;
-            assign mem_req_tag[i]   = cp_vx_mem_arb_out_if[i].req_data.tag;
-            assign cp_vx_mem_arb_out_if[i].req_ready = mem_req_ready[i];
-
-            assign cp_vx_mem_arb_out_if[i].rsp_valid     = mem_rsp_valid[i];
-            assign cp_vx_mem_arb_out_if[i].rsp_data.data = mem_rsp_data[i];
-            assign cp_vx_mem_arb_out_if[i].rsp_data.tag  = mem_rsp_tag[i];
-            assign mem_rsp_ready[i] = cp_vx_mem_arb_out_if[i].rsp_ready;
-        end else begin : g_i
-            assign mem_req_valid[i] = vx_mem_bus_if[i].req_valid;
-            assign mem_req_rw[i]    = vx_mem_bus_if[i].req_data.rw;
-            assign mem_req_addr[i]  = vx_mem_bus_if[i].req_data.addr;
-            assign mem_req_byteen[i]= vx_mem_bus_if[i].req_data.byteen;
-            assign mem_req_data[i]  = vx_mem_bus_if[i].req_data.data;
-            assign mem_req_tag[i]   = AVS_TAG_WIDTH'(vx_mem_bus_if[i].req_data.tag);
-            assign vx_mem_bus_if[i].req_ready = mem_req_ready[i];
-
-            assign vx_mem_bus_if[i].rsp_valid     = mem_rsp_valid[i];
-            assign vx_mem_bus_if[i].rsp_data.data = mem_rsp_data[i];
-            assign vx_mem_bus_if[i].rsp_data.tag  = CCI_VX_TAG_WIDTH'(mem_rsp_tag[i]);
-            assign mem_rsp_ready[i] = vx_mem_bus_if[i].rsp_ready;
-        end
-    end
+    assign mem_req_addr[DISP_PORT] = AVS_ADDR_IN_W'(disp_req_addr);
+    `UNUSED_VAR (disp_req_addr)
+`endif
 
     VX_mem_to_avs #(
-        .DATA_WIDTH    (LMEM_DATA_WIDTH),
-        .ADDR_WIDTH_IN (CCI_VX_ADDR_WIDTH),
-        .ADDR_WIDTH_OUT(LMEM_ADDR_WIDTH),
-        .BURST_WIDTH   (LMEM_BURST_CTRW),
-        .NUM_PORTS_IN  (VX_MEM_PORTS),
-        .NUM_BANKS_OUT (NUM_LOCAL_MEM_BANKS),
-        .TAG_WIDTH     (AVS_TAG_WIDTH),
-        .RD_QUEUE_SIZE (AVS_RD_QUEUE_SIZE),
-        .INTERLEAVE    (`VX_CFG_PLATFORM_MEMORY_INTERLEAVE),
-        .REQ_OUT_BUF   (2),
-        .RSP_OUT_BUF   ((VX_MEM_PORTS > 1 || NUM_LOCAL_MEM_BANKS > 1) ? 2 : 0)
+        .DATA_WIDTH     (LMEM_DATA_WIDTH),
+        .ADDR_WIDTH_IN  (AVS_ADDR_IN_W),
+        .ADDR_WIDTH_OUT (LMEM_ADDR_WIDTH),
+        .BURST_WIDTH    (LMEM_BURST_CTRW),
+        .NUM_PORTS_IN   (AVS_PORTS),
+        .NUM_BANKS_OUT  (NUM_LOCAL_MEM_BANKS),
+        .TAG_WIDTH      (AVS_TAG_W),
+        .RD_QUEUE_SIZE  (AVS_RD_QUEUE_SIZE),
+        .INTERLEAVE     (`VX_CFG_PLATFORM_MEMORY_INTERLEAVE),
+        .REQ_OUT_BUF    (2),
+        .RSP_OUT_BUF    ((AVS_PORTS > 1 || NUM_LOCAL_MEM_BANKS > 1) ? 2 : 0)
     ) avs_adapter (
         .clk              (clk),
         .reset            (reset),
@@ -707,105 +763,6 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
         .avs_burstcount   (avs_burstcount),
         .avs_readdatavalid(avs_readdatavalid)
     );
-
-    // Vortex /////////////////////////////////////////////////////////////////
-
-    reg [VX_DCR_DATA_WIDTH-1:0] dcr_rsp_data_r;
-    always @(posedge clk) begin
-        if (vx_dcr_rsp_valid) begin
-            dcr_rsp_data_r <= vx_dcr_rsp_data;
-        end
-    end
-    `UNUSED_VAR (dcr_rsp_data_r)
-
-    `SCOPE_IO_SWITCH (2);
-
-    Vortex vortex (
-        `SCOPE_IO_BIND  (1)
-
-        .clk            (clk),
-        .reset          (vx_reset),
-
-        .mem_req_valid  (vx_mem_req_valid),
-        .mem_req_rw     (vx_mem_req_rw),
-        .mem_req_byteen (vx_mem_req_byteen),
-        .mem_req_addr   (vx_mem_req_addr),
-        .mem_req_data   (vx_mem_req_data),
-        .mem_req_tag    (vx_mem_req_tag),
-        .mem_req_ready  (vx_mem_req_ready),
-
-        .mem_rsp_valid  (vx_mem_rsp_valid),
-        .mem_rsp_data   (vx_mem_rsp_data),
-        .mem_rsp_tag    (vx_mem_rsp_tag),
-        .mem_rsp_ready  (vx_mem_rsp_ready),
-
-        .dcr_req_valid  (vx_dcr_req_valid),
-        .dcr_req_rw     (vx_dcr_req_rw),
-        .dcr_req_addr   (vx_dcr_req_addr),
-        .dcr_req_data   (vx_dcr_req_data),
-        .dcr_rsp_valid  (vx_dcr_rsp_valid),
-        .dcr_rsp_data   (vx_dcr_rsp_data),
-
-        .cp_mem_req_valid   (1'b0),
-        .cp_mem_req_rw      (1'b0),
-        .cp_mem_req_noalloc (1'b0),
-        .cp_mem_req_addr    ('0),
-        .cp_mem_req_data    ('0),
-        .cp_mem_req_byteen  ('0),
-        .cp_mem_req_tag     ('0),
-        `UNUSED_PIN (cp_mem_req_ready),
-        `UNUSED_PIN (cp_mem_rsp_valid),
-        `UNUSED_PIN (cp_mem_rsp_data),
-        `UNUSED_PIN (cp_mem_rsp_tag),
-        .cp_mem_rsp_ready   (1'b1),
-
-        .start          (vx_start),
-        .busy           (vx_busy)
-    );
-
-    // SCOPE //////////////////////////////////////////////////////////////////
-
-`ifdef DBG_SCOPE_AFU
-    wire vx_mem_req_fire = vx_mem_req_valid[0] && vx_mem_req_ready[0];
-    wire vx_mem_rsp_fire = vx_mem_rsp_valid[0] && vx_mem_rsp_ready[0];
-    wire reset_negedge;
-    `NEG_EDGE (reset_negedge, reset);
-    `SCOPE_TAP (0, 0, {
-            vx_reset,
-            vx_busy,
-            vx_start,
-            vx_mem_req_valid[0],
-            vx_mem_req_ready[0],
-            vx_mem_rsp_valid[0],
-            vx_mem_rsp_ready[0],
-            af2cp_sTxPort.c0.valid,
-            af2cp_sTxPort.c1.valid,
-            cp2af_sRxPort.c0.rspValid,
-            cp2af_sRxPort.c1.rspValid,
-            cp2af_sRxPort.c0TxAlmFull,
-            cp2af_sRxPort.c1TxAlmFull
-        },{
-            vx_dcr_req_valid,
-            cp2af_sRxPort.c0.mmioRdValid,
-            cp2af_sRxPort.c0.mmioWrValid,
-            af2cp_sTxPort.c2.mmioRdValid,
-            vx_mem_req_fire,
-            vx_mem_rsp_fire
-        },{
-            vx_mem_req_rw[0],
-            vx_mem_req_addr[0],
-            vx_mem_req_tag[0],
-            vx_dcr_req_addr,
-            vx_dcr_req_data,
-            mmio_req_hdr.address,
-            af2cp_sTxPort.c0.hdr.address,
-            af2cp_sTxPort.c1.hdr.address
-        },
-        reset_negedge, 1'b0, 4096
-    );
-`else
-    `SCOPE_IO_UNUSED(0)
-`endif
 
 `ifdef DBG_TRACE_AFU
     always @(posedge clk) begin

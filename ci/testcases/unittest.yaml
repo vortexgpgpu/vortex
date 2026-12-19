@@ -323,6 +323,13 @@ tests:
     via: script
     run: "make -C hw/unittest/mm_axi_arb run"
     touches: [hw/rtl/libs/VX_mm_axi_arb.sv, hw/unittest/mm_axi_arb]
+  # The AXI4 slave to Vortex memory bridge (command processor, display
+  # scanout, OPAE ports): bursts, MAX_PENDING transactions in flight, a
+  # memory that answers out of order, and back-pressure on every channel.
+  - id: hw-mem-from-axi
+    via: script
+    run: "make -C hw/unittest/mem_from_axi run"
+    touches: [hw/rtl/libs/VX_mem_from_axi.sv, hw/unittest/mem_from_axi]
   # Texel blend (VX_tex_lerp, both forms the sampler uses) against the C model
   # the SW sampler and SimX share, and the exact Vulkan f/256 blend, over every
   # input.

@@ -30,6 +30,7 @@ all:
 	$(MAKE) -C afu_axil_demux
 	$(MAKE) -C afu_reset_seq
 	$(MAKE) -C mm_axi_arb
+	$(MAKE) -C mem_from_axi
 	$(MAKE) -C cp_axi_path
 	$(MAKE) -C cp_dma
 	$(MAKE) -C cp_event
@@ -96,6 +97,7 @@ run:
 	$(MAKE) -C afu_axil_demux run
 	$(MAKE) -C afu_reset_seq run
 	$(MAKE) -C mm_axi_arb run
+	$(MAKE) -C mem_from_axi run
 	$(MAKE) -C cp_axi_path run
 	$(MAKE) -C cp_dma run
 	$(MAKE) -C cp_event run
@@ -450,6 +452,7 @@ clean:
 	$(MAKE) -C stream_arb clean
 	$(MAKE) -C sticky_arb clean
 	$(MAKE) -C mm_axi_arb clean
+	$(MAKE) -C mem_from_axi clean
 	$(MAKE) -C cp_core clean
 	$(MAKE) -C fma_unit clean
 	$(MAKE) -C fdiv_unit clean

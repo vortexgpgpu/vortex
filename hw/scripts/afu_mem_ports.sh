@@ -15,12 +15,15 @@
 
 # Prints how many AXI memory masters the AFU exposes for a configuration.
 #
-# Usage: afu_mem_ports.sh [-c <cache-dir>] <verilator> <verilator flags: defines, includes, packages>
+# Usage: afu_mem_ports.sh [-c <cache-dir>] [-g] <verilator> <verilator flags: defines, includes, packages>
+#
+# With -g, prints the GPU's memory ports (VX_MEM_PORTS) instead: the inputs,
+# besides the command processor, of the fabric in front of the AXI masters.
 #
 # The count follows the GPU's memory ports, which only the elaborated RTL
 # package knows; a platform top must nevertheless spell its ports out
 # literally. Elaborating a one-line probe against the same flags as the build
-# hands the build the exact value VX_afu_wrap checks it against.
+# hands the build the exact value Vortex_gpu checks it against.
 #
 # With -c, the result is cached under <cache-dir>, keyed on the flags and on
 # the contents of every package and configuration header they name, so a
@@ -32,6 +35,11 @@ cache_dir=""
 if [ "$1" = "-c" ]; then
     cache_dir=$2
     shift 2
+fi
+what=AFU_MEM_PORTS
+if [ "$1" = "-g" ]; then
+    what=GPU_MEM_PORTS
+    shift
 fi
 
 VERILATOR=$1
@@ -49,7 +57,7 @@ if [ -n "$cache_dir" ]; then
             esac
         done
     } | sha1sum | cut -d' ' -f1)
-    cache_file="$cache_dir/afu_mem_ports.$key"
+    cache_file="$cache_dir/afu_mem_ports.$what.$key"
     if [ -s "$cache_file" ]; then
         cat "$cache_file"
         exit 0
@@ -64,6 +72,7 @@ cat > "$tmp_dir/VX_afu_mem_ports_probe.sv" <<'EOF_PROBE'
 `include "vortex_afu.vh"
 module VX_afu_mem_ports_probe import VX_gpu_pkg::*; ();
     $info("AFU_MEM_PORTS=%0d", `AFU_MEM_PORTS_OF(VX_MEM_PORTS));
+    $info("GPU_MEM_PORTS=%0d", VX_MEM_PORTS);
 endmodule
 EOF_PROBE
 
@@ -74,7 +83,7 @@ if ! out=$("$VERILATOR" --lint-only -Wno-fatal "$@" --top-module VX_afu_mem_port
     exit 1
 fi
 
-count=$(echo "$out" | grep -o 'AFU_MEM_PORTS=[0-9][0-9]*' | head -1 | cut -d= -f2 || true)
+count=$(echo "$out" | grep -o "$what=[0-9][0-9]*" | head -1 | cut -d= -f2 || true)
 if [ -z "$count" ]; then
     echo "$out" >&2
     echo "afu_mem_ports.sh: the probe reported no port count" >&2

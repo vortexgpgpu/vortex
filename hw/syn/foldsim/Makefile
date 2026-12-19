@@ -21,17 +21,13 @@
 # through one physical copy (FAME-5), the rest of the target a model of its
 # own, and every channel between them in one token fabric. Foldsim's shell
 # (FOLDSIM_SHELL, part of the Foldsim installation) adds the memory and
-# control endpoints around it; Vortex supplies only the target wrapper
-# (hw/rtl/afu/foldsim/target) and this flow. The image lands in
+# control endpoints around it; Vortex supplies its target, the XRT platform
+# top (hw/rtl/afu/xrt/vortex_afu.v: Vortex_gpu with flat AXI ports, the
+# Command Processor and its AXI4-Lite control port and host-memory master
+# included), and this flow. The image lands in
 # $(BUILD_DIR)/bin/foldsim.vbin; run it with
 #   FPGA_BIN_DIR=<that bin> ./ci/blackbox.sh --driver=foldsim --target=hw ...
 # The runtime's avedsim target simulates the same generated design in-process.
-#
-#   make TARGET=cpu [CONFIGS=...]
-#
-# builds Vortex for Foldsim's CPU backend instead: the classes' models
-# compiled by foldsim_cpu.py into $(BUILD_DIR)/cpu, which sim/foldsim_cpu links
-# into the runtime's cpu target (--driver=foldsim --target=cpu).
 
 ROOT_DIR := $(realpath ../../..)
 include $(ROOT_DIR)/config.mk
@@ -40,9 +36,10 @@ include $(VORTEX_HOME)/hw/syn/common.mk
 SRC_DIR := $(VORTEX_HOME)/hw/syn/foldsim
 RTL_DIR := $(VORTEX_HOME)/hw/rtl
 SCRIPT_DIR := $(VORTEX_HOME)/hw/scripts
-# The shell's RTL, and the wrapper that gives Vortex the shell's target ports.
+# The shell's RTL, and the target's top: the XRT platform top, flat ports
+# around Vortex_gpu (the shell channelizes flat ports).
 FOLDSIM_RTL_DIR := $(FOLDSIM_SHELL)/rtl
-FOLDSIM_TARGET_DIR := $(RTL_DIR)/afu/foldsim/target
+FOLDSIM_TARGET_DIR := $(RTL_DIR)/afu/xrt
 VIVADO := $(XILINX_VIVADO)/bin/vivado
 SLASHKIT ?= slashkit
 # Parallel link runs; each Vivado of a large simulator needs tens of GB.
@@ -71,10 +68,8 @@ $(error PLATFORM=$(PLATFORM): the card names no Vitis platform; set XSA=<platfor
 endif
 
 # hw: the V80 image (the runtime's avedsim target simulates the same design).
-# cpu: Foldsim-CPU, the same front end compiled into a CPU simulator (foldsim_cpu.py):
-#      each class one compiled copy, every instance its own state (make cpu).
-ifeq ($(filter hw cpu,$(TARGET)),)
-$(error TARGET must be hw or cpu)
+ifneq ($(TARGET),hw)
+$(error TARGET must be hw)
 endif
 
 BUILD_DIR := $(abspath $(PREFIX)_foldsim$(if $(filter-out v80,$(PLATFORM)),_$(PLATFORM))_$(TARGET))
@@ -124,20 +119,21 @@ FOLDSIM_REGION ?= $(filter u55c kv260,$(PLATFORM))
 # Its stamp: a change of card regenerates the simulator.
 FOLDSIM_FLAGS_STAMPED = $(FOLDSIM_FLAGS)$(if $(FOLDSIM_REGION), | region $(FOLDSIM_REGION))
 
-# The target: Vortex with its AXI4 port, DCR, start and busy as plain ports.
-TARGET_TOP := foldsim_target
+# The target: Vortex_gpu in the XRT top. The shell binds its ports by name:
+# ap_rst_n (the control endpoint's reset), s_axi_ctrl (the target's AXI4-Lite
+# control port, at the kernel's 0x8000 window), m_axi_mem_<i> (the memory
+# endpoints), m_axi_host (the host-memory endpoint) and interrupt (a sink).
+TARGET_TOP := vortex_afu
 
 # The same tree the native synthesis flows elaborate.
 CONFIGS ?=
+# The AXI id width is the flow's (below): a caller's, such as the one an
+# rtlsim comparison passes to its own leg, would not fit the top.
+override CONFIGS := $(filter-out -DPLATFORM_MEMORY_ID_WIDTH=%,$(CONFIGS))
 RTL_INCLUDE := -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs \
                -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm \
-               -I$(RTL_DIR)/cache -I$(RTL_DIR)/fpu -I$(RTL_DIR)/afu/common -I$(FOLDSIM_TARGET_DIR)
+               -I$(RTL_DIR)/cache -I$(RTL_DIR)/fpu -I$(RTL_DIR)/cp -I$(RTL_DIR)/afu/common -I$(FOLDSIM_TARGET_DIR)
 SYNTH_DEFINES := -DSYNTHESIS -DVIVADO -DNDEBUG
-# A CPU simulator holds no vendor cores: the synthesizable RTL without VIVADO,
-# whose floating-point cores are the portable ones (VX_fma_unit and the rest).
-ifeq ($(TARGET),cpu)
-SYNTH_DEFINES := -DSYNTHESIS -DNDEBUG
-endif
 ifdef PERF
 PLATFORM_DEFINES := -DPERF_ENABLE
 endif
@@ -150,27 +146,51 @@ endif
 XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN) $(SYNTH_DEFINES) $(PLATFORM_DEFINES))
 TYPE_DEFINES := $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
 cfg_value = $(lastword $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(XCONFIGS))))
-# One memory port per memory bank of the configuration, each its own memory
-# endpoint and DRAM channel. AXI ids are what Vortex drives with its tag
-# buffer engaged: the buffer's 4 index bits, and above them the index of the
-# GPU's memory port the read came from, of which there are at most as many as
-# memory ports. The shell holds up to 32: its register map, its device-memory
+# The extensions' packages and include paths, as every synthesis flow finds
+# them.
+include $(VORTEX_HOME)/hw/syn/extensions.mk
+# The Command Processor's package, as the native Xilinx flows list it.
+RTL_PKGS += $(RTL_DIR)/cp/VX_cp_pkg.sv
+# The memory ports: the top's AXI4 masters, one per GPU memory port, rounded
+# up to a power of two and at most one per bank (AFU_MEM_PORTS_OF), which the
+# top spells out literally, so the elaborated package decides them, as in the
+# XRT flow (hw/scripts/afu_mem_ports.sh). Each is its own memory endpoint and
+# DRAM channel. The shell holds up to 32: its register map, its device-memory
 # masters and its in-process host's AXI binding.
 FOLDSIM_MAX_MEM_PORTS := 32
-MEM_PORTS := $(call cfg_value,VX_CFG_PLATFORM_MEMORY_NUM_BANKS)
-ifneq ($(shell python3 -c 'p = int("0$(MEM_PORTS)"); print(int(0 < p <= $(FOLDSIM_MAX_MEM_PORTS) and p & (p - 1) == 0))'),1)
-$(error the foldsim kernel has a power of two up to $(FOLDSIM_MAX_MEM_PORTS) memory ports (VX_CFG_PLATFORM_MEMORY_NUM_BANKS=$(MEM_PORTS)))
+MEM_BANKS := $(call cfg_value,VX_CFG_PLATFORM_MEMORY_NUM_BANKS)
+ifneq ($(shell python3 -c 'p = int("0$(MEM_BANKS)"); print(int(0 < p <= $(FOLDSIM_MAX_MEM_PORTS) and p & (p - 1) == 0))'),1)
+$(error the foldsim kernel has a power of two up to $(FOLDSIM_MAX_MEM_PORTS) memory ports (VX_CFG_PLATFORM_MEMORY_NUM_BANKS=$(MEM_BANKS)))
 endif
-MEM_ID_W := $(shell python3 -c 'print(4 + ($(MEM_PORTS) - 1).bit_length())')
-PLATFORM_DEFINES += -DPLATFORM_MEMORY_ID_WIDTH=$(MEM_ID_W)
+MEM_PORTS := $(shell $(SCRIPT_DIR)/afu_mem_ports.sh -c $(BUILD_DIR)/.afu_mem_ports $(VERILATOR_PATH)/bin/verilator \
+	$(filter-out -DSYNTHESIS -DVIVADO,-DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) $(CONFIGS) $(TYPE_DEFINES) $(PLATFORM_DEFINES) \
+	$(SYNTH_DEFINES) $(filter-out -J%,$(RTL_INCLUDE))) $(RTL_DIR)/VX_gpu_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv $(RTL_PKGS))
+ifeq ($(MEM_PORTS),)
+$(error cannot resolve the top's memory ports (hw/scripts/afu_mem_ports.sh))
+endif
+# AXI ids are what Vortex drives with its tag buffer engaged: the buffer's 4
+# index bits, and above them the index of the GPU's memory port the read came
+# from, of which there are at most as many as banks. On a single port
+# Vortex_gpu's arbiter shares the port with the CP's device master (its ids
+# VX_CP_AXI_TID_WIDTH wide) and takes one bit more to tell them apart; on
+# several, the bank adapter's ids hold the tag buffer's index and the port of
+# the fabric: one per GPU memory port (VX_MEM_PORTS, which can exceed the AXI
+# ports) and the CP's, so clog2(VX_MEM_PORTS + 1) bits.
+CP_TID_W := $(shell sed -n 's/^`define VX_CP_AXI_TID_WIDTH \([0-9]*\).*/\1/p' $(RTL_DIR)/VX_define.vh)
+GPU_MEM_PORTS := $(shell $(SCRIPT_DIR)/afu_mem_ports.sh -c $(BUILD_DIR)/.afu_mem_ports -g $(VERILATOR_PATH)/bin/verilator \
+	$(filter-out -DSYNTHESIS -DVIVADO,-DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) $(CONFIGS) $(TYPE_DEFINES) $(PLATFORM_DEFINES) \
+	$(SYNTH_DEFINES) $(filter-out -J%,$(RTL_INCLUDE))) $(RTL_DIR)/VX_gpu_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv $(RTL_PKGS))
+ifeq ($(GPU_MEM_PORTS),)
+$(error cannot resolve the GPU's memory ports (hw/scripts/afu_mem_ports.sh -g))
+endif
+MEM_ID_W := $(shell python3 -c 'b = 4 + ($(MEM_BANKS) - 1).bit_length(); p = $(MEM_PORTS); \
+	print(max(b, $(CP_TID_W)) + 1 if p == 1 else max(b, 4 + ($(GPU_MEM_PORTS)).bit_length()))')
+PLATFORM_DEFINES += -DAFU_MEM_PORTS=$(MEM_PORTS) -DPLATFORM_MEMORY_ID_WIDTH=$(MEM_ID_W)
 # The shift that takes an address to its memory port's channel: the ports
 # interleave by block, or (INTERLEAVE=0) split the space, where every port's
 # channel holds the address as it is.
 MEM_CH_SHIFT := $(strip $(if $(filter 1,$(call cfg_value,VX_CFG_PLATFORM_MEMORY_INTERLEAVE)), \
                 $(shell python3 -c 'print(($(MEM_PORTS) - 1).bit_length())'),0))
-# The extensions' packages and include paths, as every synthesis flow finds
-# them.
-include $(VORTEX_HOME)/hw/syn/extensions.mk
 GEN_CFLAGS := -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) $(CONFIGS) $(TYPE_DEFINES) $(PLATFORM_DEFINES) \
               $(SYNTH_DEFINES) $(RTL_INCLUDE)
 
@@ -203,19 +223,8 @@ CARD_FILE := $(BIN_DIR)/foldsim.card
 RTL_SRCS := $(shell find $(RTL_DIR) -name '*.sv' -o -name '*.v' -o -name '*.vh') \
             $(wildcard $(ROOT_DIR)/hw/VX_config.vh) $(wildcard $(ROOT_DIR)/hw/VX_types.vh) \
             $(firstword $(MAKEFILE_LIST)) $(CONFIG_STAMP)
-# The AFU shells of the native flows are second tops.
-SHELL_MODULES := $(notdir $(wildcard $(RTL_DIR)/afu/common/*.sv))
 
 .PHONY: all sources generate kernel-srcs package-ip package-xo ooc clean FORCE
-# TARGET=cpu builds the engine (make cpu) and nothing of the image.
-ifeq ($(TARGET),cpu)
-.DEFAULT_GOAL := cpu
-ifneq ($(filter all kernel-srcs generate package-ip package-xo ooc $(VBIN) $(XCLBIN),$(MAKECMDGOALS)),)
-$(error TARGET=cpu builds the CPU engine (make cpu, models or sources), not the image goals $(filter all kernel-srcs generate package-ip package-xo ooc $(VBIN) $(XCLBIN),$(MAKECMDGOALS)))
-endif
-else ifneq ($(filter cpu models,$(MAKECMDGOALS)),)
-$(error make $(filter cpu models,$(MAKECMDGOALS)) builds the CPU engine: it needs TARGET=cpu)
-endif
 kernel-srcs: $(KERNEL_SRCS)
 
 all: $(IMAGE) $(CARD_FILE)
@@ -233,24 +242,14 @@ IP_STUBS := $(SCRIPT_DIR)/xilinx_ip_stubs.sv
 sources: $(SRCS_LIST)
 $(SRCS_LIST): $(RTL_SRCS) $(IP_STUBS) $(SCRIPT_DIR)/xilinx_ip_gen.tcl
 	rm -rf $(SRCS_DIR) $@ $@.tmp
-ifeq ($(TARGET),hw)
 	python3 $(SCRIPT_DIR)/check_ip_contracts.py --cflags '$(GEN_CFLAGS)'
-endif
 	cd $(BUILD_DIR) && $(SCRIPT_DIR)/gen_sources.sh -P $(GEN_CFLAGS) -T$(TARGET_TOP) -C$(SRCS_NAME) \
 		-O$(SRCS_NAME).f.tmp $(RTL_PKGS)
-ifeq ($(TARGET),hw)
 	cp $(IP_STUBS) $(SRCS_DIR)/ && echo "$(SRCS_DIR)/$(notdir $(IP_STUBS))" >> $@.tmp
-endif
-	@for f in $(SHELL_MODULES); do \
-		rm -f $(SRCS_DIR)/$$f; \
-		grep -v "/$$f$$" $@.tmp > $@.tmp2 && mv $@.tmp2 $@.tmp; \
-	done
-ifeq ($(TARGET),hw)
 	@# the RAM fold runs here, not in gen_sources.sh (-F), so it patches the sources as read
-	@# (block RAM reads synchronously; a CPU simulator needs no fold)
+	@# (block RAM reads synchronously)
 	$(RAM_FOLD_PYTHON) $(SCRIPT_DIR)/ram_fold.py --top $(TARGET_TOP) --report $(SRCS_DIR)/ram_fold.rpt \
 		--diff $(SRCS_DIR)/ram_fold.diff $$(grep -E '\.s?v$$' $@.tmp)
-endif
 	@if grep -qE 'localparam +VX_MEM_PORTS *= *0 *;' $(SRCS_DIR)/VX_gpu_pkg.sv; then \
 		echo "ERROR: generated sources resolve VX_MEM_PORTS to 0 (no memory interface)"; exit 1; \
 	fi
@@ -269,42 +268,17 @@ $(GEN_SV): $(TARGET_SRCS) $(FOLDSIM_TOOLS) $(CLASSES_STAMP)
 		$(if $(CIRCT_BIN),--circt-bin $(CIRCT_BIN)) \
 		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS)) $(FOLDSIM_FLAGS)
 
-# Foldsim-CPU: the classes' models as foldsim extracts them (--models-only:
-# no schedule, no simulator), compiled by foldsim_cpu.py into the engine
-# sim/foldsim_cpu links with Foldsim's CPU host. circt-opt, arcilator, opt and
-# llc are the Foldsim installation's (libexec/foldsim_cpu: the CIRCT it is
-# built on, whose IR the models are); FOLDSIM_CPU_CIRCT_BIN names others. A
-# rebuilt tool regenerates the models or the engine, as it does the simulator.
-MODELS := $(GEN_DIR)/models.mlir
-CPU_DIR := $(BUILD_DIR)/cpu
-FOLDSIM_CPU ?= $(FOLDSIM_PATH)/bin/foldsim_cpu.py
-FOLDSIM_CPU_CIRCT_BIN ?=
-FOLDSIM_CPU_JOBS ?= $(shell nproc)
-.PHONY: models cpu
-models: $(MODELS)
-cpu: $(CPU_DIR)/engine.cpp
-$(MODELS): $(TARGET_SRCS) $(FOLDSIM_TOOLS) $(CLASSES_STAMP)
-	$(FOLDSIM) --discover --lift-python $(LIFT_PYTHON) \
-		--srcs $(TARGET_SRCS) --top $(TARGET_TOP) --out $(GEN_DIR) \
-		$(if $(CIRCT_BIN),--circt-bin $(CIRCT_BIN)) \
-		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS)) \
-		--static --models-only $(FOLDSIM_FLAGS)
-FOLDSIM_CPU_TOOLS := $(FOLDSIM_CPU) $(wildcard $(addprefix $(or $(FOLDSIM_CPU_CIRCT_BIN),$(FOLDSIM_PATH)/libexec/foldsim_cpu)/,circt-opt arcilator opt llc))
-$(CPU_DIR)/engine.cpp: $(MODELS) $(FOLDSIM_CPU_TOOLS)
-	python3 $(FOLDSIM_CPU) --models $(MODELS) --top $(TARGET_TOP) --out $(CPU_DIR) \
-		$(if $(FOLDSIM_CPU_CIRCT_BIN),--circt-bin $(FOLDSIM_CPU_CIRCT_BIN)) --jobs $(FOLDSIM_CPU_JOBS) \
-		--define FSCPU_MEM_CHANNEL_SHIFT=$(MEM_CH_SHIFT)
-
 # The kernel around the simulator comes from Foldsim's design-independent
 # flow (foldsim_flow.py, in the Foldsim installation): the
 # kernel header (memory ports, their masters, the virtual memories' masters:
 # FOLDSIM_VMEM_MASTERS fewer, shared; FOLDSIM_VMEM_CACHE_ROWS the rows of each
-# controller's host cache), the kernel's top (the control endpoint bound by
-# name: the target wrapper's reset, start, busy and dcr_* ports are the
-# endpoint's own names), its source list (the shell, FOLDSIM_RTL_DIR;
-# the threaded endpoint of folded memory ports from FOLDSIM_THREADED, a
-# snapshot of the flow's flow/v80/portfold_gen.sh) and the linker config. Vortex keeps its sources
-# and its target wrapper (target/foldsim_target.sv).
+# controller's host cache), the kernel's top (the target's ports bound by
+# name: !ap_rst_n the control endpoint's reset, s_axi_ctrl the target-control
+# endpoint, m_axi_host the host-memory endpoint, interrupt a sink), its source
+# list (the shell, FOLDSIM_RTL_DIR; the threaded endpoint of folded memory
+# ports from FOLDSIM_THREADED, a snapshot of the flow's
+# flow/v80/portfold_gen.sh) and the linker config. Vortex keeps its sources
+# and its target, the XRT top.
 # The memory ports' count, AXI id width and channel shift are this build's
 # (its CONFIGS).
 # --axi-spec in FOLDSIM_FLAGS sets the endpoint's AXI4 speculation depth.
@@ -409,14 +383,15 @@ $(XO): $(XO_SRCS) $(KERNEL_VH) $(wildcard $(FOLDSIM_RTL_DIR)/*) $(FOLDSIM_PATH)/
 # The connectivity: every m_axi_mem master the kernel has (foldsim_flow.py cfg
 # counts them), the memory ports' first (FOLDSIM_MEM_MASTERS), the virtual
 # memories' region masters after them; a profile ring's master, last, shares
-# the target's banks.
+# the target's banks; the host-memory master m_axi_host (FOLDSIM_HOST_PORT) on
+# the card's host bridge.
 $(LINK_CFG): $(KERNEL_VH) $(CFG)
 	N=$$(grep -c '\.m_axi_mem_' $(CFG)); P=$$(sed -n 's/^`define FOLDSIM_MEM_MASTERS \([0-9]*\)/\1/p' $(KERNEL_VH)); \
 	HM=$$(sed -n 's/^`define FOLDSIM_HBM_MASTERS \([0-9]*\)/\1/p' $(KERNEL_VH)); \
 	PR=$$(grep -q '^`define FOLDSIM_PROF_RING_PORT' $(KERNEL_VH) && echo 1 || echo 0); \
 	python3 $(FOLDSIM_PATH)/bin/flow/platform/gen_platform.py --card $(PLATFORM) --emit xrt-link --kernel foldsim_afu \
 		--mem-ports $$N --port-masters $$P --region-masters $$((N - P - PR)) --hbm-masters $${HM:-0} \
-		--target-bytes $(TARGET_BYTES) -o $@
+		--target-bytes $(TARGET_BYTES) $$(grep -q '^`define FOLDSIM_HOST_PORT$$' $(KERNEL_VH) && echo --host) -o $@
 $(PLACE_CFG): FORCE
 	@$(FOLDSIM_FLOW) xrt-cfg -o $@.tmp
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
@@ -437,7 +412,8 @@ $(XCLBIN): $(XO) $(LINK_CFG) $(PLACE_CFG)
 # board: its control port on HPM0 at 0xA000_0000, its masters (every m_axi_mem
 # the kernel has, foldsim_flow.py cfg counts them) one per PS port in
 # KRIA_PORTS' order, no interrupt and no video. HP0/HP1 come first, the ports the
-# Vortex AFU's device memory uses; the masters' addresses are IOVAs the SMMU
+# Vortex AFU's device memory uses; the host-memory master m_axi_host takes
+# HPC0, the coherent port, as in the Vortex AFU; the masters' addresses are IOVAs the SMMU
 # translates (sw/driver/kria). The block design's module reference is
 # foldsim_afu_bd, a Verilog-2001 top verilog_top.py writes over the
 # SystemVerilog foldsim_afu (Vivado takes a reference's top file only as
@@ -467,10 +443,11 @@ $(KRIA_SRCS): $(KERNEL_SRCS) $(KERNEL_VH) $(KRIA_DIR)/verilog_top.py
 	python3 $(KRIA_DIR)/verilog_top.py --verilator $(VERILATOR_PATH)/bin/verilator --top foldsim_afu \
 		--name foldsim_afu_bd -f $(KERNEL_SRCS) -o $(KRIA_TOP)
 	{ cat $(KERNEL_SRCS); echo $(KRIA_TOP); } > $@
-$(KRIA_XSA): $(KRIA_SRCS) $(CFG) $(KRIA_WORK)/ip/.done $(KRIA_DIR)/kria_platform.tcl
-	N=$$(grep -c '\.m_axi_mem_' $(CFG)); set -- $(KRIA_PORTS); \
-	if [ $$N -gt $$# ]; then echo "the kernel has $$N masters, the Kria platform $$# ports ($(KRIA_PORTS))" >&2; exit 1; fi; \
-	M=""; i=0; while [ $$i -lt $$N ]; do M="$$M m_axi_mem_$$i:$$1"; shift; i=$$((i + 1)); done; \
+$(KRIA_XSA): $(KRIA_SRCS) $(CFG) $(KERNEL_VH) $(KRIA_WORK)/ip/.done $(KRIA_DIR)/kria_platform.tcl
+	N=$$(grep -c '\.m_axi_mem_' $(CFG)); set -- $(KRIA_PORTS); M=""; \
+	if grep -q '^`define FOLDSIM_HOST_PORT$$' $(KERNEL_VH); then M="m_axi_host:HPC0"; set -- $(filter-out HPC0,$(KRIA_PORTS)); fi; \
+	if [ $$N -gt $$# ]; then echo "the kernel has $$N device-memory masters, the Kria platform $$# ports left ($$*)" >&2; exit 1; fi; \
+	i=0; while [ $$i -lt $$N ]; do M="$$M m_axi_mem_$$i:$$1"; shift; i=$$((i + 1)); done; \
 	cd $(KRIA_WORK) && TOOL_DIR=$(SCRIPT_DIR) KRIA_PART=$(DEVICE) KRIA_BOARD="$(call KRIA_BOARD_FACT,board)" \
 		KRIA_BOARD_CONNECTIONS="$(call KRIA_BOARD_FACT,board_connections)" KERNEL_FREQ=$(FOLDSIM_FREQ) \
 		AFU_MODULE=foldsim_afu_bd AFU_CTRL=s_axi_control AFU_MASTERS="$$M" AFU_IRQS= AFU_VIDEO=0 \
