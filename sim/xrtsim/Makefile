@@ -24,6 +24,15 @@ CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/ext/spdlog/include
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/ext/yaml-cpp/include
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/src
 CXXFLAGS += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN)
+
+# XRTSIM_MEM_MODEL=bank: each device port is Foldsim's memory endpoint, cycle
+# for cycle (the DRAM bank model behind an AXI4 port with bursts), for
+# model_parity against Foldsim; the default is DramSim behind the AXI glue.
+ifeq ($(XRTSIM_MEM_MODEL), bank)
+CXXFLAGS += -DXRTSIM_MEM_BANK
+else ifneq ($(filter-out dramsim,$(XRTSIM_MEM_MODEL)),)
+$(error XRTSIM_MEM_MODEL must be dramsim or bank (got '$(XRTSIM_MEM_MODEL)'))
+endif
 CXXFLAGS += $(CONFIGS)
 
 LDFLAGS += -shared $(THIRD_PARTY_DIR)/softfloat/build/Linux-x86_64-GCC/softfloat.a

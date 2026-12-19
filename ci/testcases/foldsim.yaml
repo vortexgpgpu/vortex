@@ -1,40 +1,48 @@
 # Foldsim suite: the threaded simulator hw/syn/foldsim compiles from Vortex
 # (docs/designs/foldsim.md), checked against the RTL it was compiled from.
 #
-#   check: model_parity with legs [foldsim, rtlsim]. Foldsim compiles the XRT
-#     top (Vortex_gpu: the command processor, its arbiter on the memory ports,
-#     Vortex), while rtlsim runs Vortex alone behind the AXI4 adapter on the
-#     same DRAM bank model (AXI_BUS=1 AXI_MEM_MODEL=bank; the env reaches only
-#     rtlsim's build), its memory loaded and its kernel started by the
-#     harness. Retired instructions must be identical. Cycles agree within
-#     tolerance 0.01: the command processor's DMA and commands, and its slot on
-#     the memory port, are what rtlsim lacks; measured gaps on this topology
-#     are below 0.6 % (docs/designs/foldsim.md §5). The host program must
-#     issue its copies in one order: demo loads its module before queueing its
-#     uploads, since an upload queued first races the load's DMA on the CP's
-#     ring and moves Foldsim's cycles run to run. Foldsim itself is
-#     cycle-exact, so a defect in it shows as a gap of percents or as an
-#     instruction mismatch. The tight bound holds only because the memory
-#     topology matches; rtlsim cannot run Vortex_gpu.
+#   check: model_parity with legs [foldsim, xrt], tolerance 0. Both legs
+#     simulate the same top, the XRT vortex_afu -> Vortex_gpu (the command
+#     processor, its arbiter on the memory ports, Vortex), and xrtsim runs each
+#     device port as Foldsim's memory endpoint (XRTSIM_MEM_MODEL=bank: the
+#     shell's DRAM bank model behind an AXI4 port with bursts,
+#     sim/common/dram_bank_model.h). Retired instructions and cycles must be
+#     identical. The cycles are the cores' busy cycles (VX_CSR_MCYCLE counts
+#     only while the core is busy), so the host's side -- xrtsim's host thread
+#     against avedsim's per-access kernel cycles, host-memory latency (0
+#     against foldsim_hmem's 64), AXI4-Lite handshakes -- does not reach them:
+#     the command processor's ring serializes the launch behind the copies,
+#     and the bank model keeps no state an idle gap changes (refresh off).
+#     Measured 2026-12-18 (Foldsim shell VERSION 8): vecadd 4513/4513, demo
+#     5456/5456, sgemm -n16 50887/50887, repeated runs identical. The host
+#     program must still issue its copies in one order (demo loads its module
+#     first): copies racing on the ring change the DRAM rows the launch finds.
 #
 # The configuration is tinygpu but for choices of the test:
 #   - FPU_TYPE_STD: the toml's FPU under Vivado synthesis is the Xilinx cores,
 #     whose simulation models need a Vivado install.
 #   - PLATFORM_MEMORY_NUM_BANKS=1: Foldsim gives each of the top's memory
-#     ports, one at tinygpu, its own DRAM channel, so rtlsim's bank model runs
-#     one channel too.
-#   - PLATFORM_MEMORY_ID_WIDTH=6 for rtlsim (the Foldsim flow sets its own):
-#     the id Vortex drives below Vortex_gpu's arbiter, which takes one bit of
-#     the flow's 7 to tell it from the command processor, so both legs run
-#     Vortex's tag buffer at the same width.
+#     ports, one at tinygpu, its own DRAM channel; xrtsim's bank endpoint is
+#     per port too.
+#   - PLATFORM_MEMORY_ID_WIDTH=7 for xrtsim (the Foldsim flow drops it and
+#     sets its own, hw/syn/foldsim MEM_ID_W: Vortex's 4-bit tag index or the
+#     CP's 6-bit id, plus the arbiter's bit at one port), so both legs
+#     elaborate the same top. At tinygpu xrtsim's default of 32 gave the same
+#     cycles (vecadd 4513, sgemm 50887); it is matched anyway, since the id
+#     width sizes Vortex's AXI tag handling and the arbiter.
 #
 # parity-sgemm-32ch takes the shell's most memory ports, 32 (the a100 and h100
 # profiles' banks): every repeat-macro line of the kernel header, the 10-bit
 # AXI ids and the 5-bit channel shift. The top has one memory port per GPU
 # memory port, so the GPU needs 32: 16 cores of one per socket at 4 threads
-# have 2 each. rtlsim runs the same 32 channels at id width 9, Vortex's tag
-# buffer index and its 32 ports, as the top's bank adapter does below the
-# command processor's fabric slot.
+# have 2 each. xrtsim runs the same 32 endpoints at id width 10 (the flow's
+# max(4 + banks' bits, 4 + ports' bits)) and channel shift 5: 7616
+# instructions and 6228 cycles on both legs (2026-12-19), the Foldsim leg
+# about 90 minutes, most of it its build and the perf-counter reads at
+# release. Still open: at two ports in the default configuration (caches on,
+# id width 6, channel shift 1) xrtsim gave vecadd 1196 against Foldsim's 1228
+# and sgemm -n16 12809 against 13518 (2026-12-18), cause not yet traced; no
+# case runs that configuration.
 #
 # needs: foldsim -- the foldsim prebuilt and pyslang (the boundary lifting); ci.yml
 # installs them in a cell whose cases need them. circt is in the lite toolchain.
@@ -47,29 +55,27 @@ defaults:
   - foldsim
   legs:
   - foldsim
-  - rtlsim
-  tolerance: 0.01
+  - xrt
+  tolerance: 0
   configs: >-
     -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=2
     -DVX_CFG_NUM_THREADS=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE
     -DVX_CFG_LMEM_DISABLE -DVX_CFG_FPU_TYPE_STD -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
-    -DPLATFORM_MEMORY_ID_WIDTH=6
+    -DPLATFORM_MEMORY_ID_WIDTH=7
 tests:
 - id: parity-demo
   check: model_parity
   via: blackbox
   app: demo
   env:
-    AXI_BUS: 1
-    AXI_MEM_MODEL: bank
+    XRTSIM_MEM_MODEL: bank
 - id: parity-sgemm
   check: model_parity
   via: blackbox
   app: sgemm
   args: -n16
   env:
-    AXI_BUS: 1
-    AXI_MEM_MODEL: bank
+    XRTSIM_MEM_MODEL: bank
 - id: parity-sgemm-32ch
   check: model_parity
   via: blackbox
@@ -79,7 +85,6 @@ tests:
     -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=16 -DVX_CFG_SOCKET_SIZE=1
     -DVX_CFG_NUM_WARPS=2 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_ICACHE_DISABLE
     -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE -DVX_CFG_FPU_TYPE_STD
-    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DPLATFORM_MEMORY_ID_WIDTH=9
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DPLATFORM_MEMORY_ID_WIDTH=10
   env:
-    AXI_BUS: 1
-    AXI_MEM_MODEL: bank
+    XRTSIM_MEM_MODEL: bank

@@ -54,10 +54,11 @@ namespace vortex {
 //
 // Foldsim's memory endpoint (its shell's rtl/foldsim_mem_bank.sv) implements
 // the same decisions; the normative copy of this model is the shell's
-// model/dram_bank_model.h, and this one gives Vortex's simulators the same
-// timing (rtlsim's AXI_MEM_MODEL=bank, against which ci/testcases/foldsim.yaml
-// holds Foldsim cycle-exact). The faces below put it behind DramSim's
-// interface and behind an AXI4 port.
+// model/dram_bank_model.h (this one is its VERSION 8 copy, bursts included),
+// and this one gives Vortex's simulators the same timing: rtlsim's
+// AXI_MEM_MODEL=bank, and xrtsim's XRTSIM_MEM_MODEL=bank, against which
+// ci/testcases/foldsim.yaml holds Foldsim cycle-exact. The faces below put it
+// behind DramSim's interface and behind an AXI4 port.
 class DramBankModel {
 public:
   enum class Refresh { Off, PerBank, AllBank };
@@ -539,7 +540,7 @@ private:
 
 ///////////////////////////////////////////////////////////////////////////////
 
-// The bank model behind DramSim's interface (sim/common/dram_sim.h): one
+// The bank model behind a host simulator's DRAM interface (Vortex's sim/common/dram_sim.h): one
 // channel per memory bank, the same core-clock credit loop, one request
 // reserved per bursts' worth of DRAM clocks per channel, the fixed latency
 // after a read's data departs, and responses in completion order per channel.
@@ -668,10 +669,27 @@ private:
 ///////////////////////////////////////////////////////////////////////////////
 
 // The bank model as one AXI4 memory port, in AxiLatencyPipe's style
-// (sim/common/axi_latency_pipe.h): every output is a function of registered
+// (Vortex's sim/common/axi_latency_pipe.h): every output is a function of registered
 // state, the caller samples the request side before the clock edge and calls
-// step() after it. Single-beat transactions; a burst sets the error, and from
-// the next cycle on the port is ready for nothing.
+// step() after it.
+//
+// Without `bursts` (the CPU backend's port): single-beat transactions; a burst
+// sets the error, and from the next cycle on the port is ready for nothing.
+// With `bursts` (foldsim_mem's SPEC 0 endpoint): AXI4 INCR bursts of AxLEN
+// 0..255 beats of `beat` bytes, each beat a request of its own -- the model
+// below, on the beat's block. An AR or AW burst takes its first beat in its
+// handshake's cycle, as a single beat does, and the rest one a cycle after it,
+// each when a single beat of it would be taken (a read slot and room; a write
+// slot and room); AR's (AW's) ready is low until the burst's last beat is in.
+// Every W beat is one W; the n-th W beat and the n-th AW beat form a write,
+// whose WLAST must be the AW beat's last (else the error). B answers a burst
+// once, when its last beat's write is acknowledged: the acknowledgements of
+// its other beats are taken by the port, one a cycle, as B would take them.
+// A burst that crosses a 4 KiB boundary sets the error and goes nowhere.
+// Addresses are then the target's: the model takes each beat's block within
+// the port's channel itself (`ch_shift`, as foldsim_mem's CH_SHIFT).
+// R's order within an id is foldsim_mem's to keep (it hands a read's slot the
+// id's oldest read's data); the model's R is the timing of it.
 //
 // A read takes the lowest free read slot from acceptance until R takes it; it
 // reaches the channel in the cycle after it was accepted, and is ready to
@@ -692,6 +710,9 @@ public:
     uint32_t queue      = 0;     // requests in flight; 0 = only the slots bound them
     uint32_t read_slots = 32;
     uint32_t write_slots = 16;   // AWs, and Ws, accepted and not acknowledged on B
+    bool     bursts = false;     // AXI4 INCR bursts (above); else single beats only
+    uint32_t beat = 64;          // bytes a beat, with bursts
+    uint32_t ch_shift = 0;       // with bursts: the port is one of 2^ch_shift, blocks interleaved
   };
 
   struct Inputs {
@@ -725,6 +746,11 @@ public:
     pending_aw_ = 0;
     pending_w_ = 0;
     aw_queue_.clear();
+    w_last_q_.clear();
+    form_last_.clear();
+    rb_ = Burst();
+    wb_ = Burst();
+    cur_b_last_ = true;
     ready_reads_.clear();
     uncounted_ = 0;
     acks_.clear();
@@ -733,14 +759,15 @@ public:
     full_cycles_ = 0;
   }
 
-  bool ar_ready() const { return !error_ && this->room() && slots_used_ < cfg_.read_slots; }
-  bool aw_ready() const { return !error_ && this->room() && pending_aw_ < cfg_.write_slots; }
+  bool ar_ready() const { return this->ar_room() && !rb_.active; }
+  bool aw_ready() const { return this->aw_room() && !wb_.active; }
   bool w_ready()  const { return !error_ && pending_w_ < cfg_.write_slots; }
 
   bool     r_valid() const { return cur_r_valid_; }
   uint32_t r_id()    const { return cur_r_id_; }
   uint32_t r_slot()  const { return cur_r_slot_; }
-  bool     b_valid() const { return cur_b_valid_; }
+  // B as the target sees it: a burst's beats but its last are answered to the port.
+  bool     b_valid() const { return cur_b_valid_ && cur_b_last_; }
   uint32_t b_id()    const { return cur_b_id_; }
   bool     error()   const { return error_; }
   // Target cycles the port could take no read: no slot, or no room.
@@ -755,19 +782,73 @@ public:
   }
   // Nothing accepted is unanswered.
   bool idle() const {
-    return slots_used_ == 0 && pending_aw_ == 0 && pending_w_ == 0;
+    return slots_used_ == 0 && pending_aw_ == 0 && pending_w_ == 0 && !rb_.active && !wb_.active;
+  }
+
+  // A burst that crosses a 4 KiB boundary, from its (target) address and AxLEN.
+  bool crosses_4k(uint64_t addr, uint32_t len) const {
+    return (addr & 4095) / cfg_.beat + len >= 4096 / cfg_.beat;
   }
 
   void step(const Inputs& in) {
     const bool ar_hs = in.ar_valid && this->ar_ready();
     const bool aw_hs = in.aw_valid && this->aw_ready();
     const bool w_hs  = in.w_valid && this->w_ready();
-    const bool burst = (ar_hs && in.ar_len != 0) || (aw_hs && in.aw_len != 0) || (w_hs && !in.w_last);
-    const bool ar_fire = ar_hs && in.ar_len == 0;
-    const bool aw_fire = aw_hs && in.aw_len == 0;
-    const bool w_fire  = w_hs && in.w_last;
+    bool burst;
+    bool ar_fire, aw_fire, w_fire;
+    // The read and the write beats this cycle takes: id, address (the channel's), last beat, of a burst.
+    uint32_t ar_id = in.ar_id, aw_id = in.aw_id;
+    uint64_t ar_addr = in.ar_addr, aw_addr = in.aw_addr;
+    bool ar_last = true, aw_last = true;
+    if (!cfg_.bursts) {
+      burst = (ar_hs && in.ar_len != 0) || (aw_hs && in.aw_len != 0) || (w_hs && !in.w_last);
+      ar_fire = ar_hs && in.ar_len == 0;
+      aw_fire = aw_hs && in.aw_len == 0;
+      w_fire  = w_hs && in.w_last;
+    } else {
+      const bool ar_x = ar_hs && this->crosses_4k(in.ar_addr, in.ar_len);
+      const bool aw_x = aw_hs && this->crosses_4k(in.aw_addr, in.aw_len);
+      const bool rb_go = rb_.active && this->ar_room();
+      const bool wb_go = wb_.active && this->aw_room();
+      burst = ar_x || aw_x;
+      ar_fire = (ar_hs && !ar_x) || rb_go;
+      aw_fire = (aw_hs && !aw_x) || wb_go;
+      w_fire  = w_hs;
+      if (rb_.active) {
+        ar_id = rb_.id;
+        ar_addr = rb_.addr;
+        ar_last = rb_.left == 0;
+      } else {
+        ar_last = in.ar_len == 0;
+      }
+      if (wb_.active) {
+        aw_id = wb_.id;
+        aw_addr = wb_.addr;
+        aw_last = wb_.left == 0;
+      } else {
+        aw_last = in.aw_len == 0;
+      }
+      // The bursts' next beats.
+      auto advance = [&](Burst& b, bool hs, bool x, uint32_t id, uint64_t addr, uint32_t len, bool go) {
+        if (hs && !x && len != 0) {
+          b.active = true;
+          b.id = id;
+          b.addr = (addr & ~uint64_t(cfg_.beat - 1)) + cfg_.beat;
+          b.left = len - 1;
+        } else if (go) {
+          b.active = b.left != 0;
+          b.addr += cfg_.beat;
+          --b.left;
+        }
+      };
+      advance(rb_, ar_hs, ar_x, in.ar_id, in.ar_addr, in.ar_len, rb_go);
+      advance(wb_, aw_hs, aw_x, in.aw_id, in.aw_addr, in.aw_len, wb_go);
+      ar_addr = this->channel_addr(ar_addr);
+      aw_addr = this->channel_addr(aw_addr);
+    }
     const bool r_fire  = cur_r_valid_ && in.r_ready;
-    const bool b_fire  = cur_b_valid_ && in.b_ready;
+    // A burst's beats but its last are acknowledged to the port, which takes them.
+    const bool b_fire  = cur_b_valid_ && (!cur_b_last_ || in.b_ready);
     if (!(this->room() && slots_used_ < cfg_.read_slots)) {
       ++full_cycles_;
     }
@@ -808,6 +889,12 @@ public:
       cur_b_valid_ = true;
       cur_b_id_ = acks_.front();
       acks_.pop_front();
+      // Writes are acknowledged in the order they formed.
+      cur_b_last_ = true;
+      if (cfg_.bursts && !form_last_.empty()) {
+        cur_b_last_ = form_last_.front();
+        form_last_.pop_front();
+      }
     }
 
     // Requests: writes form from an AW and its W, then join the channel ahead
@@ -816,21 +903,38 @@ public:
                         || (pending_w_ < pending_aw_ && w_fire)
                         || (aw_fire && w_fire);
     if (aw_fire) {
-      aw_queue_.push_back({in.aw_id, in.aw_addr});
+      aw_queue_.push_back({aw_id, aw_addr, aw_last});
+    }
+    if (w_fire && cfg_.bursts) {
+      w_last_q_.push_back(in.w_last);
     }
     if (new_write) {
       auto aw = aw_queue_.front();
       aw_queue_.pop_front();
-      model_.push(aw.id, true, aw.addr);
+      bool ok = true;
+      if (cfg_.bursts) {
+        // WLAST on the AW beat's last, and only there.
+        ok = w_last_q_.front() == aw.last;
+        w_last_q_.pop_front();
+        if (ok) {
+          form_last_.push_back(aw.last);
+        } else {
+          burst = true;
+        }
+      }
+      if (ok) {
+        model_.push(aw.id, true, aw.addr);
+      }
     }
     if (ar_fire) {
       uint32_t s = 0;
       while (slot_busy_[s]) ++s;
       slot_busy_[s] = true;
-      slot_id_[s] = in.ar_id;
+      slot_id_[s] = ar_id;
       ++slots_used_;
-      model_.push(s, false, in.ar_addr);
+      model_.push(s, false, ar_addr);
     }
+    (void)ar_last;
     inflight_ += uint32_t(ar_fire) + uint32_t(aw_fire);
     pending_aw_ = pending_aw_ + uint32_t(aw_fire) - uint32_t(b_fire && pending_aw_ != 0);
     pending_w_  = pending_w_ + uint32_t(w_fire) - uint32_t(b_fire && pending_w_ != 0);
@@ -849,9 +953,25 @@ private:
   struct Aw {
     uint32_t id;
     uint64_t addr;
+    bool last;
+  };
+
+  // A burst's beats after its first: the next beat's (target) address, and the beats after it.
+  struct Burst {
+    bool active = false;
+    uint32_t id = 0;
+    uint64_t addr = 0;
+    uint32_t left = 0;
   };
 
   bool room() const { return cfg_.queue == 0 || inflight_ < cfg_.queue; }
+  // A read beat, a write beat may be taken (AR's and AW's ready but for a burst under way).
+  bool ar_room() const { return !error_ && this->room() && slots_used_ < cfg_.read_slots; }
+  bool aw_room() const { return !error_ && this->room() && pending_aw_ < cfg_.write_slots; }
+  uint64_t channel_addr(uint64_t a) const {
+    const uint64_t b = cfg_.beat;
+    return ((a / b) >> cfg_.ch_shift) * b + (a % b);
+  }
 
   Config cfg_;
   DramBankModel model_;
@@ -863,7 +983,11 @@ private:
   std::vector<uint32_t> slot_id_;
   uint32_t slots_used_;
   uint32_t pending_aw_, pending_w_;
-  std::deque<Aw> aw_queue_;
+  std::deque<Aw> aw_queue_;      // AW beats not formed into a write yet
+  std::deque<bool> w_last_q_;    // with bursts: W beats' WLAST, not formed yet
+  std::deque<bool> form_last_;   // with bursts: writes formed and not acknowledged, a burst's last beat
+  Burst rb_, wb_;
+  bool cur_b_last_ = true;
   std::deque<Ready> ready_reads_;  // reads departed; the first `uncounted_` are ready next cycle
   size_t uncounted_;
   std::deque<uint32_t> acks_;
