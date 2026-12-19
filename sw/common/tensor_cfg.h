@@ -252,6 +252,20 @@ inline constexpr uint32_t mx_scale_block_size(uint32_t fmt) {
   }
 }
 
+// An MX tile's scales reach the TCU in one metadata load: one 32-bit word per
+// thread, four 8-bit scales a word. tile_rows rows (A) or columns (B) of
+// tile_k stored elements each need ceil(K / block) scales.
+inline constexpr bool mx_tile_scales_fit(uint32_t fmt, uint32_t bits, uint32_t nt,
+                                         uint32_t tile_rows, uint32_t tile_k) {
+  if (!mx_scale_format(fmt)) {
+    return true;
+  }
+  uint32_t k_elems = tile_k * ((bits < 8) ? (8 / bits) : 1);
+  uint32_t block = mx_scale_block_size(fmt);
+  uint32_t blocks = (k_elems + block - 1) / block;
+  return tile_rows * ((blocks != 0) ? blocks : 1) <= 4 * nt;
+}
+
 inline constexpr bool sparse_format_supported(uint32_t fmt) {
   switch (fmt) {
   case tf32::id:
@@ -437,6 +451,9 @@ public:
   static constexpr uint32_t sparse_k_steps = (k_steps > 1) ? (k_steps / 2) : 1;
   static constexpr uint32_t b_blk_k = fedpK * i_ratio; // K elements per dense B block
   static constexpr uint32_t NRC = NRC_;
+
+  static_assert(mx_tile_scales_fit(It::id, It::bits, NT, xtileM, tileK) && mx_tile_scales_fit(It::id, It::bits, NT, xtileN, tileK),
+                "the MX scales of a warp tile must fit one metadata load (4 per thread): lower NRC");
 };
 
 } // namespace tensor

@@ -115,6 +115,8 @@ public:
   static constexpr uint32_t xtileN = (NRC_ * NT) / xtileM;
   static constexpr uint32_t tileK = k_steps * fedpK * i_ratio;
   static constexpr uint32_t n_steps = xtileN / tcN;
+  static_assert(mx_tile_scales_fit(It::id, It::bits, NT, xtileM, tileK) && mx_tile_scales_fit(It::id, It::bits, NT, xtileN, tileK),
+                "the MX scales of a warp tile must fit one metadata load (4 per thread): lower NRC");
 
   // Block-major SMEM constants.
   // BLOCK = micro-tile (tcM × tcK or tcK × tcN), measured in input_t element units.
