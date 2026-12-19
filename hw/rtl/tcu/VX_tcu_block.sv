@@ -171,14 +171,14 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             1'b0
         `endif
             ;
-    wire exec_fire     = core_execute_if.valid && core_execute_if.ready;
+    wire setup_fire; // the core takes a setup micro-op
     wire use_live_desc = is_wgmma && core_execute_if.data.op_args.tcu.is_first_uop && !needs_setup;
 
     reg [`VX_CFG_XLEN-1:0] desc_a_r;
     always @(posedge clk) begin
         if (reset) begin
             desc_a_r <= '0;
-        end else if (exec_fire && (is_setup_uop || use_live_desc)
+        end else if (core_execute_if.valid && (is_setup_uop || use_live_desc)
                   && core_execute_if.data.op_args.tcu.a_from_smem) begin
             desc_a_r <= core_execute_if.data.rs1_data[0];
         end
@@ -206,7 +206,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `endif
         .req_wid        (core_execute_if.data.header.wid),
         .req_valid      (core_execute_if.valid && is_wgmma && !is_setup_uop && !cta_conflict),
-        .req_setup      (exec_fire && is_setup_uop),
+        .req_setup      (setup_fire),
         .req_step_m     (core_execute_if.data.op_args.tcu.step_m),
         .req_step_n     (core_execute_if.data.op_args.tcu.step_n),
         .req_step_k     (core_execute_if.data.op_args.tcu.step_k),
@@ -254,6 +254,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .tbuf_ready    (tbuf_ready),
         .commit_ready  (commit_ready),
         .commit_fire   (commit_fire),
+        .setup_fire    (setup_fire),
     `endif
     `ifdef TCU_META_ENABLE
         .ext_meta_wr_en   (meta_wr_en),

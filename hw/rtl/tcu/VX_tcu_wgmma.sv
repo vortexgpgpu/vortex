@@ -66,6 +66,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0]                  is_wgmma_b_w;
     wire [BLOCK_SIZE-1:0][NCTA_WIDTH-1:0]  new_cta_b_w;
     wire [BLOCK_SIZE-1:0]                  exec_fire_b_w;
+    wire [BLOCK_SIZE-1:0]                  exec_valid_b_w;
     wire [BLOCK_SIZE-1:0]                  is_first_uop_b_w;
     wire [BLOCK_SIZE-1:0]                  is_last_uop_b_w;
     wire [BLOCK_SIZE-1:0]                  is_setup_uop_b_w;
@@ -94,6 +95,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign is_wgmma_b_w[bi]     = exec_if[bi].valid && is_wgmma_op && !is_setup_uop_b_w[bi];
         assign new_cta_b_w[bi]      = exec_if[bi].data.header.cta_id;
         assign exec_fire_b_w[bi]    = exec_if[bi].valid && exec_if[bi].ready;
+        assign exec_valid_b_w[bi]   = exec_if[bi].valid;
         assign is_first_uop_b_w[bi] = is_wgmma_op && exec_if[bi].data.op_args.tcu.is_first_uop;
         assign is_last_uop_b_w[bi]  = is_wgmma_op && exec_if[bi].data.op_args.tcu.is_last_uop;
         assign desc_b_b_w[bi]       = exec_if[bi].data.rs2_data[0];
@@ -104,7 +106,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             desc_b_r <= '0;
         end else begin
             for (int bi = 0; bi < BLOCK_SIZE; ++bi) begin
-                if (exec_fire_b_w[bi]
+                if (exec_valid_b_w[bi]
                  && (is_setup_uop_b_w[bi]
                   || (is_first_uop_b_w[bi] && !needs_setup_b_w[bi]))) begin
                     desc_b_r[bi] <= desc_b_b_w[bi];
