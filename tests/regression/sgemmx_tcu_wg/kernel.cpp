@@ -36,15 +36,14 @@ constexpr uint32_t kBarRing = kBarFull + kSTAGES;
 constexpr uint32_t kBarOrder = kBarRing + 2 * kSTAGES;
 static_assert(kBarOrder + 2 <= VX_CFG_NUM_BARRIERS, "kSTAGES exceeds the barrier count");
 static_assert((kSTAGES & (kSTAGES - 1)) == 0, "kSTAGES is a power of two");
-constexpr uint32_t kProd = USE_DXA ? 1 : kWG; // producer warps
+constexpr uint32_t kProd = USE_DXA ? 1 : kProdWG * kWG; // producer warps
 #if !USE_DXA
-// the LSU producer's stage copy: thread p of the producer warpgroup owns
-// words p, p + kP, ... of the stage's A rows and of its B rows
+// the LSU producer's stage copy: producer thread p owns words p, p + kP, ...
+// of the stage's A rows and of its B rows
 constexpr uint32_t kRowW = BK * sizeof(ctx::input_t) / 4; // words per staged row
 constexpr uint32_t kAw = kCtaM * kRowW;
 constexpr uint32_t kBw = kCtaN * kRowW;
 constexpr uint32_t kP = kProd * VX_CFG_NUM_THREADS;
-static_assert(kAw % kP == 0 && kBw % kP == 0, "the producer threads split a stage evenly");
 #endif
 
 using ring_t = ctx::commit_groups<kSTAGES>;
@@ -54,7 +53,10 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const uint32_t K = arg->K;
   const uint32_t warp_rank = threadIdx.x / VX_CFG_NUM_THREADS;
   const uint32_t wg = warp_rank / kWG;
-  if (wg == 0 && warp_rank >= kProd) {
+  // warpgroups 1 and 2 consume; warpgroup 0 and, without DXA, warpgroup 3 produce
+  const bool producer = wg == 0 || (!USE_DXA && wg > 2);
+  const uint32_t prod_warp = (USE_DXA || wg == 0) ? warp_rank : warp_rank - 2 * kWG;
+  if (producer && prod_warp >= kProd) {
     return;
   }
   constexpr uint32_t kUsers = kProd + 2 * kWG;  // warps that use the full barriers
@@ -85,12 +87,12 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     full_ph |= vt::barrier_init(bar_id(kBarFull + s), kUsers) << s;
   }
 
-  if (wg == 0) {
+  if (producer) {
     // the producer: both consumers' rings, which it waits on to refill a stage
     ring_t ring0(kBarRing, get_local_group_id(), kWG, kWG + kProd);
     ring_t ring1(kBarRing + kSTAGES, get_local_group_id(), kWG, kWG + kProd);
 #if !USE_DXA
-    const uint32_t prod_lane = warp_rank * VX_CFG_NUM_THREADS + vx_thread_id();
+    const uint32_t prod_lane = prod_warp * VX_CFG_NUM_THREADS + vx_thread_id();
 #endif
     uint32_t g = 0;
     for (uint32_t j = 0; j < my_tiles; ++j) {
@@ -113,20 +115,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           // the stage is released: poison it, so a release before every
           // consumer warp's WGMMAs have read it gives a wrong result
           auto words = reinterpret_cast<volatile uint32_t *>(smem + s * kStage);
-#if USE_DXA
           for (uint32_t i = vx_thread_id(); i < kStage * sizeof(ctx::input_t) / 4; i += VX_CFG_NUM_THREADS) {
             words[i] = 0x5a5a5a5a;
           }
-#else
-          // only this thread's words: another producer warp may already be
-          // copying its share of the reload
-          for (uint32_t w = prod_lane; w < kAw; w += kP) {
-            words[w] = 0x5a5a5a5a;
-          }
-          for (uint32_t w = prod_lane; w < kBw; w += kP) {
-            words[kAw + w] = 0x5a5a5a5a;
-          }
-#endif
           vx_fence(); // before the reload
 #endif
         }
@@ -143,14 +134,18 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           auto gB = reinterpret_cast<const uint32_t *>(uintptr_t(arg->B_addr)) + tcol * ldw + ks * kRowW;
           auto sw = reinterpret_cast<uint32_t *>(smem + s * kStage);
         #pragma unroll
-          for (uint32_t i = 0; i < kAw / kP; ++i) {
+          for (uint32_t i = 0; i < (kAw + kP - 1) / kP; ++i) {
             const uint32_t w = prod_lane + i * kP;
-            sw[w] = gA[(w / kRowW) * ldw + (w % kRowW)];
+            if (kAw % kP == 0 || w < kAw) {
+              sw[w] = gA[(w / kRowW) * ldw + (w % kRowW)];
+            }
           }
         #pragma unroll
-          for (uint32_t i = 0; i < kBw / kP; ++i) {
+          for (uint32_t i = 0; i < (kBw + kP - 1) / kP; ++i) {
             const uint32_t w = prod_lane + i * kP;
-            sw[kAw + w] = gB[(w / kRowW) * ldw + (w % kRowW)];
+            if (kBw % kP == 0 || w < kBw) {
+              sw[kAw + w] = gB[(w / kRowW) * ldw + (w % kRowW)];
+            }
           }
           vx_fence(); // the stage's stores land before the arrival
           vx_barrier_arrive(bar_id(kBarFull + s), kProd);

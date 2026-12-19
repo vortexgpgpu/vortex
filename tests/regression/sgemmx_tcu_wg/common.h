@@ -4,9 +4,11 @@
 #include <stdint.h>
 
 // Warp-specialized ping-pong GEMM, the structure of CUTLASS's SM90
-// KernelTmaWarpSpecializedPingpong: the CTA is three warpgroups. Warpgroup 0
-// is the producer: its first warp issues every stage's DXA loads (TMA) once
-// the stage is released; its other warps exit. Warpgroups 1 and 2 are
+// KernelTmaWarpSpecializedPingpong. With USE_DXA, the CTA is three warpgroups
+// and warpgroup 0 is the producer: its first warp issues every stage's DXA
+// loads (TMA) once the stage is released; its other warps exit. Without DXA,
+// up to two producer warpgroups (warpgroup 0 and warpgroup 3) copy each
+// released stage through the LSU. Warpgroups 1 and 2 are
 // consumers, each on its own output tile, taking the CTA's tiles in turn with
 // asynchronous WGMMAs; their k loops alternate through two order barriers. The
 // stage ring runs in tile order across both consumers. At 32-thread warps
@@ -56,11 +58,17 @@ constexpr uint32_t kSTAGES = STAGES;
 constexpr uint32_t kSTAGES = sgemmx_wg_tile::fit_stages(4, kKSUB);
 #endif
 
-// 1: a producer warp stages A and B with DXA transfers. 0: a producer
-// warpgroup copies them through the LSU, as 32-bit words.
+// 0: producer warpgroups copy A and B into each stage through the LSU, as
+// 32-bit words. 1: a producer warp stages them with DXA transfers.
 #ifndef USE_DXA
-#define USE_DXA 1
+#define USE_DXA 0
 #endif
+
+// Producer warpgroups: the DXA producer is one warp of one warpgroup; the LSU
+// producer takes up to two, as many as the consumers, from the warpgroups
+// they leave free.
+constexpr uint32_t kProdWG = USE_DXA ? 1 : (VX_CFG_NUM_WARPS / VX_CFG_ISSUE_WIDTH - 2 < 2 ? VX_CFG_NUM_WARPS / VX_CFG_ISSUE_WIDTH - 2 : 2);
+static_assert(kProdWG >= 1, "a producer and two consumer warpgroups fit the core");
 
 // LATE = cycles: each k-step one warp of each consumer warpgroup starts late,
 // and the producer poisons a released stage before its reload, so a stage
@@ -69,6 +77,9 @@ constexpr uint32_t kSTAGES = sgemmx_wg_tile::fit_stages(4, kKSUB);
 #ifndef LATE
 #define LATE 0
 #endif
+// The LSU producer never runs a stage ahead of its consumers, so an early
+// release could not reach a poisoned stage: LATE checks the DXA producer only.
+static_assert(!(LATE && !USE_DXA), "LATE needs USE_DXA=1");
 
 // Persistent CTAs: 0 = one CTA per output tile; N = N CTAs per core, each
 // looping over tiles with the stage ring running on across tiles.

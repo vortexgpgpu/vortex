@@ -219,7 +219,7 @@ const char *kernel_file = "kernel.vxbin";
 uint32_t xm = 64;
 uint32_t xn = 64;
 uint32_t xk = 128;
-// `warps` (= warps per CTA = three warpgroups of ISSUE_WIDTH warps) is
+// `warps` (= warps per CTA = 2 + kProdWG warpgroups of ISSUE_WIDTH warps) is
 // derived at runtime from VX_CAPS_ISSUE_WIDTH after the device opens.
 uint32_t warps = 0;
 
@@ -302,12 +302,14 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
+#if USE_DXA
   // Check DXA extension
   if ((isa_flags & VX_ISA_EXT_DXA) == 0) {
     std::cerr << "Error: DXA ISA extension is disabled." << std::endl;
     cleanup();
     return -1;
   }
+#endif
 
   uint64_t NT;
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &NT));
@@ -320,14 +322,14 @@ int main(int argc, char *argv[]) {
   uint64_t num_warps;
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_WARPS, &num_warps));
 
-  // A warpgroup is ISSUE_WIDTH warps, one per TCU block: the producer's and
-  // the two consumers'.
+  // A warpgroup is ISSUE_WIDTH warps, one per TCU block: the producer's
+  // (kProdWG of them) and the two consumers'.
   uint64_t issue_width;
   RT_CHECK(vx_device_query(device, VX_CAPS_ISSUE_WIDTH, &issue_width));
-  warps = (uint32_t)issue_width * 3;
+  warps = (uint32_t)issue_width * (2 + kProdWG);
   if (warps > num_warps) {
-    std::cout << "Error: CTA warps (" << warps
-              << " = 3 x VX_CFG_ISSUE_WIDTH) exceed the device's per-core warp count ("
+    std::cout << "Error: CTA warps (" << warps << " = " << (2 + kProdWG)
+              << " x VX_CFG_ISSUE_WIDTH) exceed the device's per-core warp count ("
               << num_warps << ")" << std::endl;
     return -1;
   }

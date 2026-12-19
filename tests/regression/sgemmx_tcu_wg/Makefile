@@ -2,7 +2,10 @@ ROOT_DIR := $(realpath ../../..)
 include $(ROOT_DIR)/config.mk
 
 CONFIGS := $(if $(findstring -DVX_CFG_EXT_TCU_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_TCU_ENABLE)
+# USE_DXA=1 stages through DXA (the default copies through the LSU)
+ifneq ($(findstring -DUSE_DXA=1,$(CONFIGS)),)
 CONFIGS := $(if $(findstring -DVX_CFG_EXT_DXA_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_DXA_ENABLE)
+endif
 
 PROJECT := sgemmx_tcu_wg
 
