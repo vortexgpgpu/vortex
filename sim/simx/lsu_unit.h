@@ -40,6 +40,10 @@
 
 namespace vortex {
 
+// One bit per LSU block, as drained_out carries them.
+static_assert(VX_CFG_NUM_LSU_BLOCKS <= 32, "drained_out carries one bit per LSU block");
+constexpr uint32_t LSU_BLOCKS_MASK = uint32_t((1ull << VX_CFG_NUM_LSU_BLOCKS) - 1);
+
 // Micro-op generator for packed-load macro instructions (PACKLB.F / PACKLH.F).
 class LsuUopGen {
 public:
@@ -78,11 +82,14 @@ public:
   // buffer holds this cycle, a level local memory sends when it changes.
   SimPortInArray<bool> lmem_ready_in;
 
-  // The drained level, sent whenever it changes.
-  SimPortOut<bool> drained_out;
+  // The blocks' drained levels, bit b for block b, sent whenever one changes.
+  SimPortOut<uint32_t> drained_out;
 
   // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
+
+  // Returns true when LSU block b has no in-flight requests.
+  bool drained(uint32_t b) const;
 
 	// A 64-bit atomic on a 32-bit hart: a register-pair atomic.
 	static bool is_pair_amo(const instr_trace_t* trace);
@@ -356,8 +363,8 @@ private:
 
   uint64_t pending_loads_;
 
-  // The level last sent on drained_out.
-  bool drained_sent_;
+  // The levels last sent on drained_out.
+  uint32_t drained_sent_;
 
   // The newest level from lmem_ready_in, and the cycle a block last sent a
   // request toward local memory.

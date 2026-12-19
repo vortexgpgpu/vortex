@@ -291,6 +291,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A barrier waits only on its warp's own LSU blocks (RTL and SimX).** Waiting on every block held its SFU block's queue, so
+  at one SFU block per slot (`h100`) `lmem_access`'s LR/SC phase hit the issue watchdog (1 core, `-n16`, `-n4`); now 12,998,636
+  and 11,997,273 cycles (SimX). Gated as `lmem-access-amo-sfu4`. See [barrier unit](docs/designs/barrier_unit.md) §2.1.
 - **SimX drains DXA lines at the RTL's LMEM row rate.** It wrote up to a 64-byte block per cycle where the RTL writes one bank
   row, so SimX overstated DXA bandwidth when the row is narrower than a line (`dxa_copy -d2 -s1 64`, 4 threads: 8,193 cycles,
   rtlsim 13,182; now 13,188). Gated as `perf_gate-copy-bench`. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §5.

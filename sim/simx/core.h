@@ -114,9 +114,10 @@ public:
   void icache_l0_flush();
 #endif
 
-  // Every request has left the LSU blocks' paths to the data cache and the
-  // local memory's block inputs (a barrier's memory drain).
-  bool mem_req_drained() const;
+  // Every request has left the paths of the given LSU blocks (bit b for
+  // block b) to the data cache and the local memory's inputs of those blocks
+  // (a barrier's memory drain).
+  bool mem_req_drained(uint32_t blocks) const;
 
   uint32_t id() const {
     return core_id_;

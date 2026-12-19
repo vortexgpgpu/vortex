@@ -73,8 +73,9 @@ public:
   // Writes of the scheduler-held CSRs, registered toward the scheduler.
   SimPortOut<SchedCsrWrite> sched_csr_wr_out;
 
-  // The LSU's drained level, which a barrier waits on.
-  SimPortIn<bool> lsu_drained_in;
+  // The LSU blocks' drained levels, one bit per block, which a barrier
+  // waits on.
+  SimPortIn<uint32_t> lsu_drained_in;
 #ifdef VX_CFG_VM_ENABLE
   // The idle levels of this core's dcache path past the core, which a
   // barrier also waits on, indexed as DCACHE_PATH_NUM_LEVELS describes.
@@ -204,8 +205,8 @@ private:
     WarpCtl ctl;
   };
   std::array<BarArrive, VX_CFG_NUM_SFU_BLOCKS> bar_arrive_{};
-  // The newest level seen on lsu_drained_in.
-  bool lsu_drained_ = true;
+  // The newest levels seen on lsu_drained_in.
+  uint32_t lsu_drained_ = ~0u;
 #ifdef VX_CFG_VM_ENABLE
   // The newest level seen on each dcache_path_idle_in port, and how many
   // of them are busy.

@@ -102,6 +102,22 @@ tests:
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2
   shape:
     threads: 16
+# Atomics with four issue slots, each with its own SFU and LSU block (the h100
+# core's layout): warps that leave the LR/SC loop early arrive at the barrier
+# while other warps of their slot still retry. The arrival waits only on its
+# own slot's LSU block; one that waited on every block would hold its SFU
+# block's queue, and the slot's looping warps behind it, past the issue
+# watchdog.
+- id: lmem-access-amo-sfu4
+  via: blackbox
+  drivers:
+  - simx
+  app: lmem_access
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4
+  args: -n4
+  shape:
+    threads: 32
+    warps: 32
 # Store merging next to atomics and LR/SC: lanes storing to the two 4-byte
 # halves of an 8-byte bank word share its access, lanes storing to one half
 # land in lane order, atomics never merge, and a merged store breaks a live
