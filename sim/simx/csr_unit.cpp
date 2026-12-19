@@ -293,6 +293,7 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
 #ifdef VX_CFG_EXT_DXA_ENABLE
   case VX_DCR_MPM_CLASS_DXA: {
     auto cluster_perf = core_->socket()->cluster()->perf_stats();
+    auto lmem_perf = core_->local_mem()->perf_stats();
     switch (addr) {
       CSR_READ_64(VX_CSR_MPM_DXA_TRANSFERS, cluster_perf.dxa.transfers);
       CSR_READ_64(VX_CSR_MPM_DXA_GMEM_READS, cluster_perf.dxa.gmem_reads);
@@ -304,6 +305,12 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
       CSR_READ_64(VX_CSR_MPM_DXA_PORT_STALLS, cluster_perf.dxa.port_stalls);
       CSR_READ_64(VX_CSR_MPM_DXA_DRAIN_STALLS, cluster_perf.dxa.drain_stalls);
       CSR_READ_64(VX_CSR_MPM_DXA_OUTSTANDING, cluster_perf.dxa.outstanding);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_PASS_ROWS, lmem_perf.pass_rows);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_PASS_STALLS, lmem_perf.pass_dma_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WR_ROWS, lmem_perf.dma_wr_rows);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WR_STALLS, lmem_perf.dma_wr_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_RD_ROWS, lmem_perf.dma_rd_rows);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_RD_STALLS, lmem_perf.dma_rd_stalls);
     }
   } break;
 #endif

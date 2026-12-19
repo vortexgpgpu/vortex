@@ -45,11 +45,24 @@ public:
     uint64_t reads = 0;
     uint64_t writes = 0;
     uint64_t bank_stalls = 0;
+    // bank-row sharing: rows each agent got, and cycles it waited on another
+    uint64_t pass_rows = 0;
+    uint64_t pass_dma_stalls = 0;
+    uint64_t dma_wr_rows = 0;
+    uint64_t dma_wr_stalls = 0;
+    uint64_t dma_rd_rows = 0;
+    uint64_t dma_rd_stalls = 0;
 
     PerfStats& operator+=(const PerfStats& rhs) {
       this->reads += rhs.reads;
       this->writes += rhs.writes;
       this->bank_stalls += rhs.bank_stalls;
+      this->pass_rows += rhs.pass_rows;
+      this->pass_dma_stalls += rhs.pass_dma_stalls;
+      this->dma_wr_rows += rhs.dma_wr_rows;
+      this->dma_wr_stalls += rhs.dma_wr_stalls;
+      this->dma_rd_rows += rhs.dma_rd_rows;
+      this->dma_rd_stalls += rhs.dma_rd_stalls;
       return *this;
     }
   };

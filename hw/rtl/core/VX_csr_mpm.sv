@@ -186,6 +186,12 @@ module VX_csr_mpm import VX_gpu_pkg::*; #(
                         `CSR_READ_64(`VX_CSR_MPM_DXA_PORT_STALLS,  dcr_data_w, sysmem_perf.dxa.port_stalls);
                         `CSR_READ_64(`VX_CSR_MPM_DXA_DRAIN_STALLS, dcr_data_w, sysmem_perf.dxa.drain_stalls);
                         `CSR_READ_64(`VX_CSR_MPM_DXA_OUTSTANDING,  dcr_data_w, sysmem_perf.dxa.outstanding);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_PASS_ROWS,   dcr_data_w, sysmem_perf.lmem.pass_rows);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_PASS_STALLS, dcr_data_w, sysmem_perf.lmem.pass_dma_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_WR_ROWS,     dcr_data_w, sysmem_perf.lmem.dma_wr_rows);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_WR_STALLS,   dcr_data_w, sysmem_perf.lmem.dma_wr_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_RD_ROWS,     dcr_data_w, sysmem_perf.lmem.dma_rd_rows);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_RD_STALLS,   dcr_data_w, sysmem_perf.lmem.dma_rd_stalls);
                         default:;
                         endcase
                     end

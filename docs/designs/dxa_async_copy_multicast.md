@@ -84,9 +84,14 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   running; port_stalls, a read is ready but its GMEM port refuses it (memory
   back-pressure); drain_stalls, a returned line waits for the LMEM writer;
   outstanding adds the GMEM reads in flight, so outstanding / active is the
-  average a running worker keeps,
+  average a running worker keeps. 0xB0D–0xB12 count, per core, how the
+  single-ported LMEM banks are shared, one row a cycle: the rows the LSU
+  passes, the DXA row writes and the TCU row reads got, and the cycles each
+  waited on another (a pass held off by a row request; a row write and a row
+  read losing their round-robin turn to each other). The runtime sums them
+  over the cores,
   `VX_DCR_MPM_CLASS_DXA = 16`
-  ([`VX_types.toml:767-780`](../../VX_types.toml#L767)).
+  ([`VX_types.toml:1250-1286`](../../VX_types.toml#L1250)).
 - **Transaction barriers.** A copy completes on a local barrier that
   `expect_tx` (or `arrive.expect_tx`) has prepared; the operand fields are in
   [Barrier unit §2](barrier_unit.md#2-how-do-you-use-it).
