@@ -7,7 +7,7 @@
     "profile": "fullgpu64",
     "result": {
       "bram": 0.0,
-      "build_time_s": 40,
+      "build_time_s": 30,
       "deep_endpoints": 4156,
       "deepest_paths": [
         "17  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/smem_wr/replay_is_last_r.d[0]",
@@ -22,17 +22,17 @@
         "15  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/smem_wr/replay_onehot_r.d[30]"
       ],
       "dsp": 18,
-      "endpoints": 25371,
+      "endpoints": 25383,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 22207,
+      "ff": 22219,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 27763,
+      "lut": 28644,
       "lutram": 581,
       "max_levels": 17,
       "pred_fmax_mhz": 285.1,
@@ -53,7 +53,7 @@
         "dxa_core/lmem_arb/req_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8
       },
       "uram": 0,
-      "watch_endpoints": 12503,
+      "watch_endpoints": 12540,
       "watch_levels": 8
     }
   }
