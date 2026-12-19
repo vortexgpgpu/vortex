@@ -1,25 +1,40 @@
 # Foldsim suite: the threaded simulator hw/syn/foldsim compiles from Vortex
 # (docs/designs/foldsim.md), checked against the RTL it was compiled from.
 #
-#   check: model_parity with legs [foldsim, rtlsim] and tolerance 0. Foldsim is
-#     cycle-exact by construction, so retired instructions AND cycles must be
-#     identical. The reference is rtlsim behind the AXI4 adapter on the same
-#     DRAM bank model (AXI_BUS=1 AXI_MEM_MODEL=bank); the env reaches only
-#     rtlsim's build. Exactness holds at any workload size, so the configuration
-#     is the smallest: tinygpu, generated and simulated in Verilator by the
-#     foldsim driver's in-process target.
+#   check: model_parity with legs [foldsim, rtlsim]. Foldsim compiles the XRT
+#     top (Vortex_gpu: the command processor, its arbiter on the memory ports,
+#     Vortex), while rtlsim runs Vortex alone behind the AXI4 adapter on the
+#     same DRAM bank model (AXI_BUS=1 AXI_MEM_MODEL=bank; the env reaches only
+#     rtlsim's build), its memory loaded and its kernel started by the
+#     harness. Retired instructions must be identical. Cycles agree within
+#     tolerance 0.01: the command processor's DMA and commands, and its slot on
+#     the memory port, are what rtlsim lacks; measured gaps on this topology
+#     are below 0.6 % (docs/designs/foldsim.md §5). The host program must
+#     issue its copies in one order: demo loads its module before queueing its
+#     uploads, since an upload queued first races the load's DMA on the CP's
+#     ring and moves Foldsim's cycles run to run. Foldsim itself is
+#     cycle-exact, so a defect in it shows as a gap of percents or as an
+#     instruction mismatch. The tight bound holds only because the memory
+#     topology matches; rtlsim cannot run Vortex_gpu.
 #
-# The configuration is the toml's but for two choices of the test:
+# The configuration is tinygpu but for choices of the test:
 #   - FPU_TYPE_STD: the toml's FPU under Vivado synthesis is the Xilinx cores,
 #     whose simulation models need a Vivado install.
-#   - PLATFORM_MEMORY_ID_WIDTH=5 for rtlsim: the AXI id width the Foldsim kernel
-#     drives with Vortex's tag buffer engaged, 4 + log2(memory banks), which the
-#     flow derives from the toml's 2 banks. At rtlsim's default of 32 there is no
-#     tag buffer and cycles differ.
+#   - PLATFORM_MEMORY_NUM_BANKS=1: Foldsim gives each of the top's memory
+#     ports, one at tinygpu, its own DRAM channel, so rtlsim's bank model runs
+#     one channel too.
+#   - PLATFORM_MEMORY_ID_WIDTH=6 for rtlsim (the Foldsim flow sets its own):
+#     the id Vortex drives below Vortex_gpu's arbiter, which takes one bit of
+#     the flow's 7 to tell it from the command processor, so both legs run
+#     Vortex's tag buffer at the same width.
 #
 # parity-sgemm-32ch takes the shell's most memory ports, 32 (the a100 and h100
-# profiles' banks): every repeat-macro line of the kernel header, the 9-bit AXI
-# ids and the 5-bit channel shift.
+# profiles' banks): every repeat-macro line of the kernel header, the 10-bit
+# AXI ids and the 5-bit channel shift. The top has one memory port per GPU
+# memory port, so the GPU needs 32: 16 cores of one per socket at 4 threads
+# have 2 each. rtlsim runs the same 32 channels at id width 9, Vortex's tag
+# buffer index and its 32 ports, as the top's bank adapter does below the
+# command processor's fabric slot.
 #
 # needs: foldsim -- the foldsim prebuilt and pyslang (the boundary lifting); ci.yml
 # installs them in a cell whose cases need them. circt is in the lite toolchain.
@@ -33,11 +48,12 @@ defaults:
   legs:
   - foldsim
   - rtlsim
-  tolerance: 0
+  tolerance: 0.01
   configs: >-
     -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=2
     -DVX_CFG_NUM_THREADS=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE
-    -DVX_CFG_LMEM_DISABLE -DVX_CFG_FPU_TYPE_STD -DPLATFORM_MEMORY_ID_WIDTH=5
+    -DVX_CFG_LMEM_DISABLE -DVX_CFG_FPU_TYPE_STD -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
+    -DPLATFORM_MEMORY_ID_WIDTH=6
 tests:
 - id: parity-demo
   check: model_parity
@@ -60,10 +76,10 @@ tests:
   app: sgemm
   args: -n16
   configs: >-
-    -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=2
-    -DVX_CFG_NUM_THREADS=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE
-    -DVX_CFG_LMEM_DISABLE -DVX_CFG_FPU_TYPE_STD -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32
-    -DPLATFORM_MEMORY_ID_WIDTH=9
+    -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=16 -DVX_CFG_SOCKET_SIZE=1
+    -DVX_CFG_NUM_WARPS=2 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_ICACHE_DISABLE
+    -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE -DVX_CFG_FPU_TYPE_STD
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DPLATFORM_MEMORY_ID_WIDTH=9
   env:
     AXI_BUS: 1
     AXI_MEM_MODEL: bank

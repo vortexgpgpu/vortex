@@ -191,6 +191,13 @@ int main(int argc, char *argv[]) {
     h_src1[i] = Comparator<TYPE>::generate();
   }
 
+  // load kernel module, before any upload is queued: the load is synchronous,
+  // and on a command-processor device it shares the CP's ring with the queue's
+  // worker, so loading after the uploads would order their DMAs by thread timing.
+  std::cout << "load kernel module" << std::endl;
+  RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
+  RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
+
   // upload source buffer0
   std::cout << "upload source buffer0" << std::endl;
   RT_CHECK(vx_enqueue_write(queue, src0_buffer, 0, h_src0.data(), buf_size, 0, nullptr, nullptr));
@@ -198,11 +205,6 @@ int main(int argc, char *argv[]) {
   // upload source buffer1
   std::cout << "upload source buffer1" << std::endl;
   RT_CHECK(vx_enqueue_write(queue, src1_buffer, 0, h_src1.data(), buf_size, 0, nullptr, nullptr));
-
-  // load kernel module
-  std::cout << "load kernel module" << std::endl;
-  RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
-  RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
 
   // launch kernel — args passed as a host blob (UVA), no args device buffer
   std::cout << "launch kernel" << std::endl;

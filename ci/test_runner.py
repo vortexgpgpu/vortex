@@ -21,7 +21,9 @@ A `check: model_parity` case runs the same app/args/configs on its two `legs`
 cycles=…` summary: retired instructions must match exactly (both are
 deterministic ISA-level executions, so any delta is functional divergence) and
 cycles must agree within the case's `tolerance` (SimX is the timing model of the
-RTL, not just a functional oracle; Foldsim is cycle-exact, so its tolerance is 0).
+RTL, not just a functional oracle; Foldsim runs the whole device, command
+processor included, which rtlsim lacks, so its cases carry a tolerance of their
+own).
 A case with `parity_counters` also compares that MPM class's counters.
 A case with `parity_geom` also compares the geometry front end's passes:
 records and small-primitive culls exactly, busy cycles within the tolerance.

@@ -363,7 +363,12 @@ write stream differently from Ramulator's per-clock scheduler.
   counts match; cycles come close only on the same memory topology (one bank,
   and Vortex's id width below the arbiter's, `PLATFORM_MEMORY_ID_WIDTH` 6 at
   tinygpu): vecadd 4,513 cycles against rtlsim's 4,536, sgemm `-n16` 50,887
-  against 50,875 (2026-12-18).
+  against 50,875, demo 5,456 against 5,430 (2026-12-18), so CI holds cycles
+  to 1 % (§6). The host program must also issue its copies in one order: an
+  upload queued before a synchronous module load races the load's DMA on
+  the command processor's ring, and Foldsim's cycles then change run to run
+  (demo, loading after its uploads, gave 5,456, 5,889 and 5,904); demo and
+  the other regression apps load their module first.
 
 ## 6. How is it checked and configured
 
@@ -387,9 +392,13 @@ write stream differently from Ramulator's per-clock scheduler.
 
 **CI** ([`ci/testcases/foldsim.yaml`](../../ci/testcases/foldsim.yaml),
 category `foldsim`, tier `full`, needs the Foldsim prebuilt and pyslang):
-`parity-demo` and `parity-sgemm` (`-n16`) on tinygpu with `FPU_TYPE_STD`,
-check `model_parity` with legs `[foldsim, rtlsim]` at tolerance 0; rtlsim
-runs with `AXI_BUS=1 AXI_MEM_MODEL=bank` and `PLATFORM_MEMORY_ID_WIDTH=5`.
+`parity-demo` and `parity-sgemm` (`-n16`) on tinygpu with `FPU_TYPE_STD`
+and one memory bank, and `parity-sgemm-32ch` on 16 cores of one per socket
+at 4 threads, whose 32 GPU memory ports give the top its 32; check
+`model_parity` with legs `[foldsim, rtlsim]`: instructions equal, cycles
+within 1 % (§5, rtlsim comparison). rtlsim runs with `AXI_BUS=1
+AXI_MEM_MODEL=bank` at Vortex's id width below the arbiter,
+`PLATFORM_MEMORY_ID_WIDTH` 6 (9 at 32 ports).
 The shell's endpoint tests, the token co-simulation and the compiler's lit
 tests run in the Foldsim repository (see its
 [verification_guide.md](https://github.com/orcaslab/foldsim/blob/main/docs/verification_guide.md));
