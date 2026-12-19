@@ -29,9 +29,12 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     output wire                                             tcu_lmem_req_valid,
     input  wire                                             tcu_lmem_req_ready,
     output wire [`VX_CFG_LMEM_LOG_SIZE-`CLOG2(LSU_WORD_SIZE)-`CLOG2(`VX_CFG_LMEM_NUM_BANKS)-1:0] tcu_lmem_req_addr,
+    output wire [TCU_LMEM_TAG_W-1:0]                        tcu_lmem_req_tag,
     // LMEM response (input — driven by testbench)
     input  wire                                             tcu_lmem_rsp_valid,
     input  wire [`VX_CFG_LMEM_NUM_BANKS*`VX_CFG_XLEN-1:0]               tcu_lmem_rsp_data,
+    // LMEM echoes the request tag; it routes each row back to its tile buffer
+    input  wire [TCU_LMEM_TAG_W-1:0]                        tcu_lmem_rsp_tag,
     // WG_COMMIT arrivals
     output wire                             txbar_valid,
     output txbar_t                          txbar_data,
@@ -68,6 +71,14 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     input  wire [3:0]                          dispatch_step_m,
     input  wire [3:0]                          dispatch_step_n,
     input  wire [3:0]                          dispatch_step_k,
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
+    // WGMMA uop fields: A source, C/D register count, uop expansion bounds, CTA
+    input  wire                                dispatch_a_from_smem,
+    input  wire [1:0]                          dispatch_cd_nregs,
+    input  wire                                dispatch_is_first_uop,
+    input  wire                                dispatch_is_last_uop,
+    input  wire [NCTA_WIDTH-1:0]               dispatch_cta_id,
+`endif
     input  wire [`VX_CFG_SIMD_WIDTH*`VX_CFG_XLEN-1:0]       dispatch_rs1_data,
     input  wire [`VX_CFG_SIMD_WIDTH*`VX_CFG_XLEN-1:0]       dispatch_rs2_data,
     input  wire [`VX_CFG_SIMD_WIDTH*`VX_CFG_XLEN-1:0]       dispatch_rs3_data,
@@ -105,9 +116,10 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     assign tcu_lmem_req_valid         = tcu_lmem_if.req_valid;
     assign tcu_lmem_if.req_ready      = tcu_lmem_req_ready;
     assign tcu_lmem_req_addr          = tcu_lmem_if.req_data.addr;
+    assign tcu_lmem_req_tag           = tcu_lmem_if.req_data.tag;
     assign tcu_lmem_if.rsp_valid      = tcu_lmem_rsp_valid;
     assign tcu_lmem_if.rsp_data.data  = tcu_lmem_rsp_data;
-    assign tcu_lmem_if.rsp_data.tag   = '0;
+    assign tcu_lmem_if.rsp_data.tag   = tcu_lmem_rsp_tag;
 `endif
 
 `ifdef TCU_META_ENABLE
@@ -144,6 +156,13 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
         dispatch_if[0].data.op_args.tcu.step_m  = dispatch_step_m;
         dispatch_if[0].data.op_args.tcu.step_n  = dispatch_step_n;
         dispatch_if[0].data.op_args.tcu.step_k  = dispatch_step_k;
+    `ifdef VX_CFG_TCU_WGMMA_ENABLE
+        dispatch_if[0].data.op_args.tcu.a_from_smem  = dispatch_a_from_smem;
+        dispatch_if[0].data.op_args.tcu.cd_nregs     = dispatch_cd_nregs;
+        dispatch_if[0].data.op_args.tcu.is_first_uop = dispatch_is_first_uop;
+        dispatch_if[0].data.op_args.tcu.is_last_uop  = dispatch_is_last_uop;
+        dispatch_if[0].data.cta_id                   = dispatch_cta_id;
+    `endif
         dispatch_if[0].data.rs1_data            = dispatch_rs1_data;
         dispatch_if[0].data.rs2_data            = dispatch_rs2_data;
         dispatch_if[0].data.rs3_data            = dispatch_rs3_data;
