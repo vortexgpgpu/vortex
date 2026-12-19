@@ -47,7 +47,7 @@ Vortex tests are **declarative data run by pytest**.
 4. A **planner** reads the same catalog, with no build environment, and
    emits the matrix of cells a GitHub workflow runs.
 
-The catalog holds 648 cases in 35 categories. It is the single source of
+The catalog holds 2113 cases in 32 categories. It is the single source of
 truth: the same files drive a developer's local run and every CI cell, so the
 two cannot drift.
 
@@ -360,8 +360,9 @@ other side: perf_gate catches a change that costs cycles, logic_gate one that
 costs depth or area. Its `gate` (`fpga` platform) and `gate_asic` (`asic`
 platform) cases are driverless script cases at tier smoke with `trigger: rtl`:
 the planner schedules a triggered case with the cells of the driver its
-trigger names (`TRIGGERS` in `ci/testcase.py`; `rtl` follows rtlsim), so the
-cell (`logic_gate`, `host`) runs exactly when perf_gate's rtlsim cells do:
+trigger names (`TRIGGERS` in `ci/testcase.py`; `rtl` follows rtlsim, and
+`profile`, §3.6, follows none), so the cell (`logic_gate`, `host`) runs
+exactly when perf_gate's rtlsim cells do:
 every pull request, and every push whose diff forces rtlsim in (the RTL or the
 config). A push that changes only the gate's own inputs (the DUT wrappers, the
 flows, the spec, the gate or its baselines) forces `rtl` alone
@@ -653,6 +654,29 @@ not timing closed. A design that meets its target still has a worst path,
 and watching where it sits across commits turns an Fmax regression from a
 number into a location. They are never gated.
 
+### 3.6 Hardware profiles
+
+A hardware profile (`profiles/<name>.json`) is a full configuration of the
+machine: core count, warps, threads, issue width, caches and memory. Most
+cases build the default machine, so a profile can stop building, or its
+geometry can break a kernel, with every other cell green. The `profiles`
+category ([`ci/testcases/profiles.yaml`](../../ci/testcases/profiles.yaml))
+holds one case per profile. Each builds SimX with the profile on one SM (one
+cluster of one socket of one core) and runs two kernels that fill it:
+`vecadd -n4096` and `sgemm` at its default `-n64`, 4096 threads each, twice
+the largest profile's 2048 per core.
+
+| aspect | rule |
+|---|---|
+| driver | SimX only. A profile's rtlsim model needs 17-29 GiB and 30-55 minutes to build, more than a hosted runner has |
+| shape | one SM whatever the part's core count, so a case fits a hosted runner: 1.7 GiB at most and about 3.5 minutes (measured on 4 cores: SimX build 1-2 minutes, both runs about 2) |
+| width | the XLEN the profile models (`fullgpu32` and `tinygpu` 32, the others 64), in that width's build tree |
+| when | `trigger: profile`, which follows no driver: the cells run when a diff forces it in through `_DRIVER_PATHS` (`profiles/`, `VX_config.toml`, `sim/simx/`, the category's file), when the diff is indeterminate or the toolchain cache missed, in the weekly full run, and on a dispatch that names it |
+| coverage | `ci/testcase.py lint` requires exactly one case per profile file, named after it, at its XLEN: a profile added without a case fails the plan |
+
+The cases are driverless `script` cases, so a cell rebuilds SimX once per
+case, as the profile requires; `est_s` weighs the build and both runs.
+
 ---
 
 ## 4. Workflows
@@ -719,7 +743,8 @@ The event policy is a floor. Two conditions raise it:
 | the diff touches RTL, DPI models, a simulator's own sources, or a configuration TOML | the driver that elaborates it is added | SimX is a separate C++ model and cannot exercise the RTL; an RTL change with SimX-only coverage is untested |
 | the diff is indeterminate — no passing run to compare against | every driver | there is no base to compare against |
 
-AFU paths additionally force the `xrtsim` and `opaesim` drivers.
+AFU paths additionally force the `xrtsim` and `opaesim` drivers. `profiles/`,
+`VX_config.toml` and `sim/simx/` also force the `profile` trigger (§3.6).
 
 A push diffs from the last commit CI passed (`ci/last_green.py`), not from
 the previous push. A run that failed, was cancelled, or stopped before a

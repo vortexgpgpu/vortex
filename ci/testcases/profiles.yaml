@@ -1,0 +1,65 @@
+# Every hardware profile (profiles/<name>.json) builds SimX and runs two kernels
+# on one SM (1 cluster, 1 socket, 1 core): vecadd and sgemm. A profile that stops
+# building, or whose core geometry (warps, threads, issue width, caches) breaks
+# a kernel, fails here, in the pull request that broke it.
+#
+#   - One case per profile. Each is a distinct configuration of the same SimX
+#     model; none is implied by another.
+#   - SimX only. A profile's rtlsim model needs 17-29 GiB and 30-55 minutes to
+#     build, more than a hosted runner has.
+#   - One SM, so a case fits a hosted runner (under 2 GiB) whatever the
+#     part's core count. The workloads fill that SM: vecadd -n4096 and sgemm
+#     -n64 (its default) each launch 4096 threads, twice the largest core
+#     (64 warps x 32 threads, 32 x 64).
+#   - trigger: profile. The cells run only when a diff forces `profile` in
+#     (ci/testcase.py _DRIVER_PATHS: profiles/, VX_config.toml, sim/simx/ and
+#     this file), and in the weekly full run. Other pull requests do not run
+#     them.
+#   - xlen: the width each profile models; a 64-bit profile is rejected in a
+#     32-bit tree. tinygpu names none and runs at 32.
+#
+# Run one from a configured build tree of the profile's width:
+#   VX_XLEN=64 pytest ci -m profiles -k rtx5080
+category: profiles
+defaults:
+  via: script
+  tier: smoke
+  trigger: profile
+  xlen: [64]
+  # Measured on 4 cores of a loaded host: 174-223 s per case (SimX build
+  # 56-107 s, both runs about 115 s), at most 1.7 GiB (cgroup peak).
+  est_s: 210
+  timeout: 1200
+  # One SM: a cluster of one socket of one core. The socket size is set too,
+  # for the profiles whose sockets hold several cores (fullgpu*).
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+  # SimX builds with every core of the runner (4 on a hosted one): serially it
+  # takes twice as long as both runs together.
+  run: >-
+    export MAKEFLAGS=-j$(nproc) &&
+    ./ci/blackbox.sh --driver=simx --profile=$PROFILE --app=vecadd --args=-n4096 &&
+    ./ci/blackbox.sh --driver=simx --profile=$PROFILE --app=sgemm
+tests:
+- {id: a100, env: {PROFILE: a100}}
+- {id: fullgpu32, env: {PROFILE: fullgpu32}, xlen: [32]}
+- {id: fullgpu64, env: {PROFILE: fullgpu64}}
+- {id: gtx1060, env: {PROFILE: gtx1060}}
+- {id: gtx1080, env: {PROFILE: gtx1080}}
+- {id: gtx1080ti, env: {PROFILE: gtx1080ti}}
+- {id: gtx480, env: {PROFILE: gtx480}}
+- {id: gtx980, env: {PROFILE: gtx980}}
+- {id: h100, env: {PROFILE: h100}}
+- {id: h200, env: {PROFILE: h200}}
+- {id: keplertitan, env: {PROFILE: keplertitan}}
+- {id: mi300a, env: {PROFILE: mi300a}}
+- {id: mi300x, env: {PROFILE: mi300x}}
+- {id: p100, env: {PROFILE: p100}}
+- {id: qv100, env: {PROFILE: qv100}}
+- {id: rtx2060, env: {PROFILE: rtx2060}}
+- {id: rtx2060s, env: {PROFILE: rtx2060s}}
+- {id: rtx5080, env: {PROFILE: rtx5080}}
+- {id: t4, env: {PROFILE: t4}}
+- {id: tinygpu, env: {PROFILE: tinygpu}, xlen: [32], est_s: 100}
+- {id: titanv, env: {PROFILE: titanv}}
+- {id: titanx, env: {PROFILE: titanx}}
+- {id: v100, env: {PROFILE: v100}}

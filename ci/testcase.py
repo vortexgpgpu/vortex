@@ -65,10 +65,13 @@ VALID_CHECK = {"model_parity", "perf_gate"}
 OPT_IN_TIERS = {"fpga", "asic", "timing_gpu", "apps", "long"}
 
 # A driverless case's `trigger`: the planner selector it is planned with, and
-# the driver whose cells it follows. `rtl` runs whenever the RTL is exercised
-# (the rtlsim cells: every pull request, a push whose diff forces rtlsim in),
-# and _DRIVER_PATHS also forces it in by itself for the gates' own inputs.
-TRIGGERS = {"rtl": "rtlsim"}
+# the driver whose cells it follows (None: none). `rtl` runs whenever the RTL is
+# exercised (the rtlsim cells: every pull request, a push whose diff forces
+# rtlsim in), and _DRIVER_PATHS also forces it in by itself for the gates' own
+# inputs. `profile` (the SimX build of every hardware profile) follows no
+# driver: it runs only when _DRIVER_PATHS forces it in, or in a run that
+# selects every driver.
+TRIGGERS = {"rtl": "rtlsim", "profile": None}
 
 # simx<->rtlsim cycle-parity default: both timing models must agree within 5%.
 DEFAULT_PARITY_TOLERANCE = 0.05
@@ -156,12 +159,13 @@ class Spec:
         self.fail_match = entry.get("fail_match", "")
         # A case without its own `timeout` takes VX_CI_CASE_TIMEOUT (seconds) when
         # set, so one hang cannot hold a whole run (a gate's per-case cap).
-        self.timeout = int(entry.get("timeout", 0)) or int(os.environ.get("VX_CI_CASE_TIMEOUT", "0") or 0)
+        self.timeout = int(entry.get("timeout", defaults.get("timeout", 0))) or \
+            int(os.environ.get("VX_CI_CASE_TIMEOUT", "0") or 0)
         # est_s: the wall time (seconds; one figure or {xlen: seconds}) the planner
         # weighs the case with until ci/runtimes.json records it from a CI run, so
         # a long case added under a new id still gets a cell of its own. An
         # -allfeat variant takes its authored case's `allfeat_est_s`.
-        est = entry.get("est_s", 0)
+        est = entry.get("est_s", defaults.get("est_s", 0))
         if isinstance(est, dict):
             self.est_s = {int(k): int(v) for k, v in est.items()}
         else:
@@ -211,7 +215,7 @@ class Spec:
         # make-run / script fields
         self.dir = entry.get("dir", "")
         self.target = entry.get("target", "")
-        self.run = entry.get("run", "")
+        self.run = entry.get("run", defaults.get("run", ""))
         self.vars = dict(entry.get("vars", {}))
         # Extra environment for the run step (e.g. runtime test knobs like
         # VORTEX_RANDOMIZE_VA). Merged over the CONFIGS env; values are
@@ -587,6 +591,37 @@ def lint_gate_tex(root):
     return errors
 
 
+_PROFILES_CATEGORY = "profiles"
+
+
+def lint_profiles(cases, root):
+    """The profiles category holds one case per profiles/<name>.json, named
+    after it, at the XLEN the profile models (32 when it names none), so a
+    profile added without a case cannot go unbuilt."""
+    import gen_config
+    names = sorted(os.path.basename(p)[:-len(".json")]
+                   for p in glob.glob(os.path.join(root, "profiles", "*.json")))
+    errors, seen = [], set()
+    for c in cases:
+        if c.category != _PROFILES_CATEGORY:
+            continue
+        name = c.id.split(":")[1]
+        seen.add(name)
+        if c.env.get("PROFILE") != name:
+            errors.append("{}: env PROFILE must name its profile, {!r}".format(c.id, name))
+        if name not in names:
+            errors.append("{}: no profiles/{}.json".format(c.id, name))
+            continue
+        want = gen_config.load_profile(name, os.path.join(root, "profiles")).xlen or 32
+        if c.xlens != [want]:
+            errors.append("{}: xlen {} but the profile models {}".format(c.id, c.xlens, want))
+    for name in names:
+        if name not in seen:
+            errors.append("profiles/{}.json has no case in ci/testcases/{}.yaml".format(
+                name, _PROFILES_CATEGORY))
+    return errors
+
+
 def load_category(path):
     """Expand one testcases YAML file into concrete cases."""
     with open(path) as fh:
@@ -737,9 +772,10 @@ _DRIVER_PATHS = [
     ("sim/opaesim/", ("opae",)),
     ("third_party/cvfpu/", ("rtlsim",)),
     ("third_party/hardfloat/", ("rtlsim",)),
-    # Config inputs regenerate the RTL parameters, so exercise the RTL too.
-    ("VX_config.toml", ("rtlsim",)),
-    ("profiles/", ("rtlsim",)),
+    # Config inputs regenerate the RTL parameters, so exercise the RTL too, and
+    # can break a hardware profile's build.
+    ("VX_config.toml", ("rtlsim", "profile")),
+    ("profiles/", ("rtlsim", "profile")),
     ("VX_types.toml", ("rtlsim",)),
     ("vortex_opae.toml", ("opae",)),
     # The logic gate's DUT wrappers, flows, spec and baselines: its cases
@@ -752,6 +788,9 @@ _DRIVER_PATHS = [
     ("ci/logic_gate.py", ("rtl",)),
     ("ci/testcases/logic_gate.yaml", ("rtl",)),
     ("ci/baselines/synthesis/beacon", ("rtl",)),
+    # Every hardware profile's SimX build and its kernels (trigger: profile).
+    ("sim/simx/", ("profile",)),
+    ("ci/testcases/profiles.yaml", ("profile",)),
 ]
 
 
@@ -1247,6 +1286,7 @@ def cmd_lint(args):
     errors.extend(lint_config_knobs(cases, root))
     errors.extend(lint_gate_tex(root))
     errors.extend(lint_platforms(root))
+    errors.extend(lint_profiles(cases, root))
     if errors:
         for e in errors:
             sys.stderr.write("LINT ERROR: " + e + "\n")
