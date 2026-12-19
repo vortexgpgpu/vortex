@@ -111,8 +111,8 @@
   },
   "dxa:perf_gate-wgmma-dxa-mcast-nt16:rtlsim": {
     "32": {
-      "cycles": 71414,
-      "instrs": 29376
+      "cycles": 71847,
+      "instrs": 30528
     },
     "app": "sgemm_tcu_wg_dxa_mcast",
     "args": "-m 128 -n 128 -k 64",
@@ -122,8 +122,8 @@
   },
   "dxa:perf_gate-wgmma-dxa-mcast-nt4:rtlsim": {
     "32": {
-      "cycles": 296118,
-      "instrs": 187968
+      "cycles": 296651,
+      "instrs": 192576
     },
     "app": "sgemm_tcu_wg_dxa_mcast",
     "args": "-m 128 -n 128 -k 64",
