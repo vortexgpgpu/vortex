@@ -19,7 +19,7 @@ A warp issues a single instruction that launches an asynchronous,
 multi-cycle, tiled **global→shared (GMEM→LMEM) copy** described by a
 pre-programmed descriptor. The issuing warp is freed immediately; a
 barrier "transaction" (tx) is released to the LMEM-side completion logic
-when the copy lands. Operations:
+when the copy lands ([barrier unit](barrier_unit.md)). Operations:
 
 - **Async tiled copy** GMEM→LMEM, ranks 1–5, with out-of-bounds clamp and
   constant fill (`cfill`).
@@ -87,20 +87,9 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   average a running worker keeps,
   `VX_DCR_MPM_CLASS_DXA = 16`
   ([`VX_types.toml:767-780`](../../VX_types.toml#L767)).
-- **Transaction barrier operands.** A copy completes on a local barrier
-  that `expect_tx` has prepared: the warp-control `bar` arrive (custom-0
-  `funct7=0x0`, `rd != x0`, rs1 = barrier id) with `rs2[31]` set. The
-  `rs2` fields:
-
-  | Form | `rs2[31]` | `rs2[30]` | `rs2[29:16]` | low field |
-  |---|---|---|---|---|
-  | arrive | 0 | 0 | 0 | arrival count (warps; cores for a global barrier) |
-  | expect_tx | 1 | 0 | 0 | `rs2[15:0]` = N transactions |
-  | arrive.expect_tx (`VX_CFG_BAR_ARRIVE_TX_ENABLE`) | 1 | 1 | arrival count | `rs2[15:0]` = N transactions |
-
-  N is 1 to `VX_CFG_MAX_BAR_EVENTS`, and the arrival count 1 to the number
-  of warps; SimX asserts both ranges. arrive.expect_tx takes local barriers
-  only, and is built only with DXA (`VX_CFG_EXT_DXA_ENABLE`).
+- **Transaction barriers.** A copy completes on a local barrier that
+  `expect_tx` (or `arrive.expect_tx`) has prepared; the operand fields are in
+  [Barrier unit §2](barrier_unit.md#2-how-do-you-use-it).
 - **Cluster dispatch** (multicast prerequisite):
   `VX_CSR_CTA_CLUSTER_SIZE = 0xCE0`,
   `VX_DCR_KMU_CLUSTER_DIM_{X,Y,Z}`
@@ -137,9 +126,9 @@ queue out to `NUM_DXA_CORES` workers.
    `.insn r` (custom0/funct7=3) → `VX_decode.sv:698` → `INST_SFU_DXA`.
 2. **Per-core front end.** `VX_sfu_unit` → `VX_dxa_unit`: decodes lanes,
    computes LMEM-relative `smem_addr`, emits `dxa_req_data_t`, frees the
-   warp. `expect_tx` is software (`vx_barrier.h`), and with
-   `VX_CFG_BAR_ARRIVE_TX_ENABLE` one instruction can also arrive (see
-   **Transaction barriers** below).
+   warp. `expect_tx` is software (`vx_barrier.h`); with
+   `VX_CFG_BAR_ARRIVE_TX_ENABLE` one instruction can also arrive
+   ([barrier unit §4.3](barrier_unit.md#43-arriveexpect_tx)).
 3. **Cluster engine.** `VX_dxa_core`: `req_arb` (N cores:1) → `req_queue`
    (16) → desc-table read by `meta[desc_slot]` → `dispatch` to the first
    idle worker.
@@ -170,59 +159,12 @@ queue out to `NUM_DXA_CORES` workers.
    software `arrive_and_wait` unblocks the consumer.
 
 **Transaction barriers.** A copy names a local barrier; `expect_tx(N)`
-adds N pending transactions to it and each copy's completion releases one
-(per receiver, for a multicast). A phase completes once every arrival has
-come and no transaction is pending. With `VX_CFG_BAR_ARRIVE_TX_ENABLE` (off by
-default; built only with DXA) an expect_tx with `rs2[30]` set also arrives,
-after adding its transactions: PTX's `mbarrier.arrive.expect_tx` in one
-instruction (`vx_barrier_arrive_expect_tx(bar, num_arrivals, N)`,
-`vortex::barrier::arrive_expect_tx(N)`; operand fields in §2). It carries
-the barrier's arrival count, so the barrier may take several arrivals, as
-a plain arrive's. The transactions it adds are pending when the arrival
-applies, so the arrival never completes the phase itself; the last copy
-does. A producer that stages a ring of buffers then spends one barrier
-instruction per stage instead of two, and one warp-control round trip
-(each barrier instruction drains the warp's memory operations first).
-It costs 4 LUTs and 8 flip-flops with no deeper path (Beacon `core` with
-DXA; `beacon_asic`: 51 cells, same Fmax; 2026-12-17). Global barriers are
-excluded: copy completions release local barriers only, and the RTL and
-SimX assert it.
-
-The mechanism alone was measured on a two-stage full/empty ring SGEMM, a
-measurement kernel not kept in the tree (X-EV-9), with its staging moved
-out of line, so the consumer loop is the same code with and without the
-knob: `-n32 -t4 -c4` runs in 499,987 cycles instead of 507,908 (-1.56%;
--0.95% with `-c8`; rtlsim), and every SimX point from `-n32 -c2` to
-`-n128 -c8` is faster (-0.4% to -1.8%). In the kernel's natural inline
-form the saving is within the variation that register
-allocation causes, because the Vortex LLVM backend does not allocate
-registers by GPR bank: removing one producer instruction reshuffles the
-consumer loop's registers and can put two of its operands in one bank.
-Knob off to on, cycles (SimX, `-t4`, 2026-12-17):
-
-| point | raw intrinsics | `vortex::barrier` | raw, K loop unrolled by 2 |
-|---|---|---|---|
-| `-n32 -c2` | -1.52% | -0.44% | -1.60% |
-| `-n32 -c4` | -1.00% | -0.22% (rtlsim +0.46%) | -0.24% |
-| `-n32 -c8` | -0.45% | -2.25% | +0.07% |
-| `-n64 -c4` | -0.25% | -0.34% | -0.73% |
-| `-n64 -c8` | +0.29% | -0.35% | -0.95% |
-| `-n64 -c16` | +0.74% | -2.17% (rtlsim -1.03%) | -0.54% |
-| `-n128 -c8` | +0.01% | -0.51% | +0.09% |
-
-Bank-aware register allocation in the Vortex LLVM backend would remove
-that variation.
-
-The count is in transactions, not bytes as NVIDIA's is. A copy completes
-as a whole: `VX_dxa_completion` signals once, when the copy's last LMEM
-write drains, so a byte count would add nothing the issuer does not know
-(it issues the copies) and would cost a byte field on every completion and
-a byte counter in each barrier entry (17 bits for 64 KiB, against
-`clog2(VX_CFG_MAX_BAR_EVENTS + 1)` = 6 by default), in the barrier store's
-read-modify-write loop: the counter alone costs 48 LUTs, 11 flip-flops and
-25 LUTRAMs (Beacon `core` with `VX_CFG_MAX_BAR_EVENTS` 65536, 2026-12-17).
-NVIDIA counts bytes because a TMA copy can complete in parts; a port of
-CUDA code turns each `cp.async.bulk.tensor` into one transaction.
+adds N pending transactions to it and each copy's completion removes one (per
+receiver, for a multicast), posted by `VX_dxa_completion` when the copy's last
+LMEM write drains. A phase completes once every arrival has come and no
+transaction is pending. The counting rules, `arrive.expect_tx` and why the
+count is in transactions rather than bytes are in the
+[barrier unit design](barrier_unit.md#43-arriveexpect_tx).
 
 **K-major / TCU tie-in.** `dest_kmajor` produces the transposed SMEM
 layout `smem[i0·tile1 + i1]` that the WGMMA B-tile path consumes directly
@@ -297,6 +239,17 @@ layout (row-major of any rank, rows off line boundaries, out of bounds,
 K-major, Flat, BlockMajor, multicast), so the DXA sets no bound on its reads
 in flight; the memory system's backpressure does. There is no in-flight knob.
 
+![DXA tagless reads](../assets/img/dxa_tagless_reads.svg)
+
+The per-read slot table, its free-slot finder and `VX_CFG_DXA_MAX_INFLIGHT`
+are gone (top). The address generator (①) emits each line's address with a
+tag that holds its context and its placement; the read leaves through a
+two-entry request buffer (②); an out-of-bounds line reads nothing and only
+queues its tag (③); a returning line's tag is its placement, written to local
+memory with no lookup (④); each context counts its lines, and the write of
+its last line completes the transfer (⑤); memory backpressure alone stops the
+address generator (⑥).
+
 - **Tag** (`dxa_line_tag_t`, `LMEM_LOG_SIZE + 12` bits, under the transfer
   context): the line's LMEM byte address, and the offset and length of its
   bytes in the line (a whole line encoded as zero length). For Flat and
@@ -358,10 +311,9 @@ intrinsics `vx_dxa_issue_{1..5}d_wg` and `..._multicast_wg`, plus the C++
 clusters share a core, each passes its rank-0 slot as the barrier's
 `cta_slot`
 ([cta_dispatch_architecture.md §4.5](cta_dispatch_architecture.md#45-what-actually-keeps-a-cluster-on-one-core)).
-`vx_barrier_arrive_expect_tx` (`vx_intrinsics.h`) and `vortex::barrier::arrive_expect_tx` register a stage's copies and arrive:
-one instruction with `VX_CFG_BAR_ARRIVE_TX_ENABLE`, `expect_tx` then `arrive`
-without it. `sgemmx_tcu_wg`'s producer warp arrives on each stage's full
-barrier this way.
+`vortex::barrier::arrive_expect_tx` registers a stage's copies and arrives
+([barrier unit §2](barrier_unit.md#2-how-do-you-use-it));
+`sgemmx_tcu_wg`'s producer warp arrives on each stage's full barrier this way.
 [`sw/runtime/include/dxa.h`](../../sw/runtime/include/dxa.h): host
 descriptor programming `vortex::dxa::program_{1..5}d`,
 `vortex::dxa::set_multicast`, and
