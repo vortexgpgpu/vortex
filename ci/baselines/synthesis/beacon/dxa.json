@@ -6,35 +6,35 @@
     "dut": "dxa",
     "result": {
       "bram": 0.0,
-      "build_time_s": 20,
-      "deep_endpoints": 2081,
+      "build_time_s": 15,
+      "deep_endpoints": 33,
       "deepest_paths": [
-        "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[8]",
-        "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[9]",
-        "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[10]",
-        "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[11]",
-        "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[12]",
-        "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[13]",
-        "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[14]",
         "15  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/smem_wr/replay_is_last_r.d[0]",
-        "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[3]",
-        "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[4]"
+        "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[8]",
+        "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[9]",
+        "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[10]",
+        "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[11]",
+        "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[12]",
+        "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[13]",
+        "14  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[14]",
+        "13  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[3]",
+        "13  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[4]"
       ],
       "dsp": 9,
-      "endpoints": 11434,
+      "endpoints": 9264,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 9428,
+      "ff": 7849,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 10669,
-      "lutram": 569,
+      "lut": 10215,
+      "lutram": 568,
       "max_levels": 15,
-      "pred_fmax_mhz": 300.2,
+      "pred_fmax_mhz": 307.6,
       "risk_endpoints": 0,
       "tied_bits": 1,
       "tied_ports": [
@@ -46,13 +46,12 @@
       ],
       "units": {
         "dxa_core/desc_table/desc_store": 8,
-        "dxa_core/g_workers_*_worker/addr_gen": 15,
-        "dxa_core/g_workers_*_worker/gmem_req": 9,
-        "dxa_core/g_workers_*_worker/setup": 12,
+        "dxa_core/g_workers_*_worker/addr_gen": 14,
+        "dxa_core/g_workers_*_worker/setup": 11,
         "dxa_core/g_workers_*_worker/smem_wr": 15
       },
       "uram": 0,
-      "watch_endpoints": 4353,
+      "watch_endpoints": 3638,
       "watch_levels": 8
     }
   }
