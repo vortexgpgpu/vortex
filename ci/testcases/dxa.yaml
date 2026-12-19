@@ -14,7 +14,7 @@ tests:
   - simx
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
-  args: -d1
+  args: -d1 -1
   flags: --debug=3 --perf=6
 - id: dxa_copy-2
   via: blackbox
@@ -22,7 +22,7 @@ tests:
   - simx
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
-  args: -d2
+  args: -d2 -1
   flags: --perf=6
 - id: dxa_copy-3
   via: blackbox
@@ -32,28 +32,28 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   shape:
     cores: 2
-  args: -d3
+  args: -d3 -1
 - id: dxa_copy-4
   via: blackbox
   drivers:
   - simx
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
-  args: -d4
+  args: -d4 -1
 - id: dxa_copy-5
   via: blackbox
   drivers:
   - simx
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
-  args: -d5
+  args: -d5 -1
 - id: dxa_copy-6
   via: blackbox
   drivers:
   - rtlsim
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
-  args: -d1
+  args: -d1 -1
   flags: --debug=3 --perf=6
 - id: dxa_copy-7
   via: blackbox
@@ -61,7 +61,7 @@ tests:
   - rtlsim
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
-  args: -d2
+  args: -d2 -1
   flags: --perf=6
 - id: dxa_copy-8
   via: blackbox
@@ -71,21 +71,21 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   shape:
     cores: 2
-  args: -d3
+  args: -d3 -1
 - id: dxa_copy-9
   via: blackbox
   drivers:
   - rtlsim
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
-  args: -d4
+  args: -d4 -1
 - id: dxa_copy-10
   via: blackbox
   drivers:
   - rtlsim
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
-  args: -d5
+  args: -d5 -1
 # A 16-lane ALU under a 32-thread warp (the h100 and rtx2060 profiles): the
 # masked-issue section issues the copy from the warp's last thread alone, so the
 # descriptor's WGATHER leaves the first ALU packet unwritten and the DXA must
@@ -102,7 +102,6 @@ tests:
 # dim, tiles that are not powers of two, rows spanning two lines, partial
 # lines. The 5-D tile steps every outer dim past a wrap of all the dims below
 # it, which the address generator's rolling-cursor deltas must undo.
-# -m checks the copied tiles (dxa_copy checks nothing without it).
 - id: dxa_copy-unaligned
   via: blackbox
   drivers:
@@ -130,7 +129,32 @@ tests:
     clusters: 2
     cores: 2
     l2cache: true
-  args: -d3
+  args: -d3 -1
+# The bandwidth benchmark (dxa_copy's default): persistent one-warp CTAs stream
+# row-major tiles of whole 64-byte lines through their buffers, a few words of
+# every tile checked. -r re-streams an array small enough to stay in the L2. The
+# 5-D run checks every word of every tile.
+- id: dxa_copy-bench
+  via: blackbox
+  drivers:
+  - simx
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  args: -d2
+- id: dxa_copy-bench-resident
+  via: blackbox
+  drivers:
+  - simx
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_L2_ENABLE
+  args: -d2 -r 65536
+- id: dxa_copy-bench-full
+  via: blackbox
+  drivers:
+  - simx
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
+  args: -d5 -V -n 32768
 # A copy whose completion event drains before any warp arrives at its barrier:
 # the event alone must not complete a generation (async_barrier's barrier-3).
 - id: async_barrier-dxa
@@ -772,7 +796,7 @@ tests:
   check: perf_gate
   via: blackbox
   app: dxa_copy
-  args: -d1
+  args: -d1 -1
   configs: -DVX_CFG_EXT_DXA_ENABLE
   shape:
     threads: [4, 16]

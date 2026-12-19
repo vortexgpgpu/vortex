@@ -295,7 +295,7 @@ tests:
 
 # Socket unit MMU: the RTU's BVH fetches and the DXA's global reads translate,
 # so a scene or a tile source at a minted VA (!= PA) is read correctly (both
-# apps check their results; dxa_copy does not).
+# apps check their results).
 - id: vm-rtu
   via: blackbox
   drivers:
@@ -429,7 +429,7 @@ tests:
   via: blackbox
   app: dxa_copy
   configs+: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-  args: -d3
+  args: -d3 -1
 - id: parity-vm-gfx_tex
   check: model_parity
   via: blackbox
