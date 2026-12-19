@@ -11,33 +11,30 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// DXA GMEM Request Issuer & In-Flight Tracker.
+// DXA GMEM Request Issuer & Response Placement.
 //
-// Manages a slot-table-indexed pool of MAX_OUTSTANDING in-flight tags. On
-// each accept, allocates a free slot and writes per-tag metadata. GMEM
-// responses (out-of-order from the L1) are streamed directly to smem_wr
-// via the `sw_*` channel — no rsp_buf BRAM. OOB entries skip the bus and
-// are presented to smem_wr via an oob_pending[] bitvector.
+// Tagless reads: a read's tag carries where its line lands (dxa_line_tag_t:
+// the line's LMEM place, and the offset and length of its bytes in the line)
+// and its transfer context, so nothing is kept per read and the DXA sets no
+// bound on the reads in flight; the memory system's backpressure does.
 //
-// Tag reuse is per-slot via a busy[] bitvector and outstanding counter;
-// release order is independent of issue order (OOO drain in smem_wr).
+// Out-of-bounds lines read nothing: their tags wait in a two-line queue for a
+// cycle with no response.
 //
-// With several transfer contexts each tag records its line's context, and each
-// context counts its lines in flight: ctx_last tells that the only line left is
-// the one that completes the transfer.
+// With several transfer contexts each context counts its lines between issue
+// and drain: ctx_last tells that the only line left is the one that completes
+// the transfer. With one, the tag's top bit marks the transfer's last line.
 
 `include "VX_define.vh"
 
 module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
-    parameter MAX_OUTSTANDING = 8,
     parameter GMEM_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(`VX_CFG_L2_WORD_SIZE),
     parameter GMEM_TAG_WIDTH  = SOCKET_MEM_TAG_WIDTH,
     parameter CL_OFF_BITS     = `CLOG2(`VX_CFG_L2_WORD_SIZE),
     parameter SMEM_ADDR_W     = DXA_SMEM_ADDR_W,
     parameter CTXS            = 1,
     localparam CTX_W          = `LOG2UP(CTXS),
-    localparam TAG_W          = `CLOG2(MAX_OUTSTANDING),
-    localparam SEQ_W          = `CLOG2(MAX_OUTSTANDING + 1),
+    localparam SEQ_W          = DXA_LINE_CNT_W,
     localparam GMEM_BYTES     = 2**CL_OFF_BITS,
     localparam GMEM_DATAW     = GMEM_BYTES * 8
 ) (
@@ -53,37 +50,29 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     input  wire                        ag_valid,
     output wire                        ag_ready,
     input  wire [GMEM_ADDR_WIDTH-1:0]  ag_cl_addr,
-    input  wire [SMEM_ADDR_W-1:0]      ag_smem_byte_addr,
-    input  wire [CL_OFF_BITS-1:0]      ag_byte_offset,
-    input  wire [CL_OFF_BITS:0]        ag_valid_length,
+    input  dxa_line_tag_t              ag_tag,
     input  wire                        ag_oob,
     input  wire                        ag_last,
-    input  wire [15:0]                 ag_k_row,    // tiled scatter: K-row of this CL
-    input  wire [15:0]                 ag_n_base,   // tiled scatter: N index of CL element 0
     input  wire [CTX_W-1:0]            ag_ctx,      // transfer context of the line
 
     // GMEM bus interface (reads only).
     VX_mem_bus_if.master               gmem_bus_if,
 
-    // Direct drain channel to smem_wr (replaces rsp_buf + FIFO).
+    // Line channel to smem_wr.
     output wire                        sw_valid,
     input  wire                        sw_ready,
-    output wire [TAG_W-1:0]            sw_tag,
     output wire [GMEM_DATAW-1:0]       sw_data,
     output wire [SMEM_ADDR_W-1:0]      sw_smem_byte_addr,
     output wire [CL_OFF_BITS-1:0]      sw_byte_offset,
     output wire [CL_OFF_BITS:0]        sw_valid_length,
     output wire                        sw_oob,
     output wire                        sw_last,
-    output wire [15:0]                 sw_k_row,
-    output wire [15:0]                 sw_n_base,
-    output wire [SEQ_W-1:0]            sw_outstanding,  // # slots busy (incl. presented-to-smem_wr).
+    output wire [SEQ_W-1:0]            sw_outstanding,  // lines between issue and drain
     output wire [CTX_W-1:0]            sw_ctx,
     output wire [CTXS-1:0]             ctx_last,    // every line issued, one left in flight
 
-    // Resource release (from smem_wr) — per-tag, OOO.
+    // A line drained (from smem_wr), and its context.
     input  wire                        release_en,
-    input  wire [TAG_W-1:0]            release_tag,
     input  wire [CTX_W-1:0]            release_ctx,
 
     // Progress events.
@@ -97,187 +86,126 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 `endif
 );
     localparam GMEM_TAG_VALUEW = GMEM_TAG_WIDTH - UUID_WIDTH;
+    localparam LINE_TAG_W      = $bits(dxa_line_tag_t);
+    localparam TAG_W           = CTX_W + LINE_TAG_W;   // context (or last) over the line's tag
+    localparam REQ_W           = GMEM_ADDR_WIDTH + UUID_WIDTH + TAG_W;
 
-    // Pre-register bus: the combinational request datapath drives this, then a
-    // register slice flops it out onto gmem_bus_if so this module presents a
-    // clean registered producer boundary (terminates the addr-gen cone here).
-    VX_mem_bus_if #(
-        .DATA_SIZE (GMEM_BYTES),
-        .TAG_WIDTH (GMEM_TAG_WIDTH)
-    ) mem_bus_w ();
-
-    `STATIC_ASSERT(GMEM_TAG_VALUEW >= TAG_W, ("gmem tag too narrow for slot encoding"))
+    `STATIC_ASSERT(GMEM_TAG_VALUEW >= TAG_W, ("gmem tag too narrow for the line tag"))
+    `STATIC_ASSERT(CL_OFF_BITS == DXA_LINE_OFF_W, ("the GMEM line must be the L2 word"))
 
     // ════════════════════════════════════════════════════════════════════
-    // Slot table: per-tag metadata.
+    // Issue: a read leaves through a registered request buffer; an
+    // out-of-bounds line through its queue.
     // ════════════════════════════════════════════════════════════════════
-    typedef struct packed {
-        logic [SMEM_ADDR_W-1:0]   smem_byte_addr;
-        logic [CL_OFF_BITS-1:0]   byte_offset;
-        logic [CL_OFF_BITS:0]     valid_length;
-        logic                     oob;
-        logic                     last;
-        logic [15:0]              k_row;     // tiled scatter
-        logic [15:0]              n_base;    // tiled scatter
-    } slot_t;
+    // With one context the tag's top bit marks the transfer's last line.
+    wire [CTX_W-1:0] ag_tag_hi = (CTXS > 1) ? ag_ctx : CTX_W'(ag_last);
+    wire [TAG_W-1:0] ag_tag_value = {ag_tag_hi, ag_tag};
 
-    slot_t slot_table_r [MAX_OUTSTANDING];
-
-    // ════════════════════════════════════════════════════════════════════
-    // Per-tag occupancy bookkeeping.
-    //   busy[T]         : slot is currently in flight (issued, not released).
-    //   oob_pending[T]  : OOB slot that hasn't been presented to smem_wr yet.
-    //   outstanding_count_r : # of set bits in busy.
-    // ════════════════════════════════════════════════════════════════════
-    reg [MAX_OUTSTANDING-1:0] busy_r;
-    reg [MAX_OUTSTANDING-1:0] oob_pending_r;
-    reg [SEQ_W-1:0]           outstanding_count_r;
-
-    // Free-tag picker: priority-encode the inverse of busy_r.
-    wire [TAG_W-1:0] free_tag;
-    wire             have_free_tag;
-    VX_priority_encoder #(
-        .N (MAX_OUTSTANDING)
-    ) free_pe (
-        .data_in   (~busy_r),
-        .index_out (free_tag),
-        .valid_out (have_free_tag),
-        `UNUSED_PIN (onehot_out)
-    );
-
-    // OOB-tag picker: priority-encode oob_pending_r.
-    wire [TAG_W-1:0] oob_tag;
-    wire             have_oob;
-    VX_priority_encoder #(
-        .N (MAX_OUTSTANDING)
-    ) oob_pe (
-        .data_in   (oob_pending_r),
-        .index_out (oob_tag),
-        .valid_out (have_oob),
-        `UNUSED_PIN (onehot_out)
-    );
-
-    // ════════════════════════════════════════════════════════════════════
-    // Issue logic
-    // ════════════════════════════════════════════════════════════════════
-
-    wire can_alloc = have_free_tag;
-
-    wire normal_fire = ag_valid && ~ag_oob && can_alloc && mem_bus_w.req_ready;
-    wire oob_fire    = ag_valid &&  ag_oob && can_alloc;
+    wire req_ready;
+    wire oobq_ready;
+    wire normal_fire = ag_valid && ~ag_oob && req_ready;
+    wire oob_fire    = ag_valid &&  ag_oob && oobq_ready;
     wire accept      = normal_fire || oob_fire;
-
-    wire [TAG_W-1:0] alloc_tag = free_tag;
 
     assign ag_ready      = accept;
     assign gmem_req_fire = normal_fire;
-    assign stall_no_slot = ag_valid && ~ag_oob && ~have_free_tag;
+    assign stall_no_slot = ag_valid && ag_oob && ~oobq_ready;   // out-of-bounds queue full
+
+    // Only the address and the tag vary: a read's data, byte enables and
+    // attributes are constants, set past the buffer.
+    wire [GMEM_ADDR_WIDTH-1:0] req_addr;
+    wire [UUID_WIDTH-1:0]      req_uuid;
+    wire [TAG_W-1:0]           req_tag;
+    VX_elastic_buffer #(
+        .DATAW   (REQ_W),
+        .SIZE    (`TO_OUT_BUF_SIZE(3)),
+        .OUT_REG (`TO_OUT_BUF_REG(3))
+    ) req_buf (
+        .clk       (clk),
+        .reset     (reset),
+        .valid_in  (ag_valid && ~ag_oob),
+        .ready_in  (req_ready),
+        .data_in   ({ag_cl_addr, active_uuid, ag_tag_value}),
+        .data_out  ({req_addr, req_uuid, req_tag}),
+        .valid_out (gmem_bus_if.req_valid),
+        .ready_out (gmem_bus_if.req_ready)
+    );
+    assign gmem_bus_if.req_data.rw        = 1'b0;
+    assign gmem_bus_if.req_data.addr      = req_addr;
+    assign gmem_bus_if.req_data.data      = '0;
+    assign gmem_bus_if.req_data.byteen    = {GMEM_BYTES{1'b1}};
+    assign gmem_bus_if.req_data.attr      = '0;
+    assign gmem_bus_if.req_data.tag.uuid  = req_uuid;
+    assign gmem_bus_if.req_data.tag.value = GMEM_TAG_VALUEW'(req_tag);
+
+    wire             oobq_valid;
+    wire             oobq_pop;
+    wire [TAG_W-1:0] oobq_tag;
+    VX_elastic_buffer #(
+        .DATAW (TAG_W),
+        .SIZE  (2)
+    ) oob_queue (
+        .clk       (clk),
+        .reset     (reset),
+        .valid_in  (ag_valid && ag_oob),
+        .ready_in  (oobq_ready),
+        .data_in   (ag_tag_value),
+        .data_out  (oobq_tag),
+        .ready_out (oobq_pop),
+        .valid_out (oobq_valid)
+    );
 
     // ════════════════════════════════════════════════════════════════════
-    // Direct-drain channel arbitration.
-    // Prefer real GMEM responses (so the bus never stalls when smem_wr is
-    // ready). OOB-synthetic CLs fill in cycles when there's no bus rsp.
+    // Response: a read's, else an out-of-bounds line's (a read never waits).
     // ════════════════════════════════════════════════════════════════════
+    wire bus_rsp = gmem_bus_if.rsp_valid;
+    wire oob_rsp = ~bus_rsp && oobq_valid;
+    assign gmem_bus_if.rsp_ready = sw_ready;
+    assign oobq_pop = oob_rsp && sw_ready;
 
-    wire bus_rsp_present = mem_bus_w.rsp_valid;
-    wire [TAG_W-1:0] bus_rsp_tag = TAG_W'(mem_bus_w.rsp_data.tag.value);
-    wire             present_oob = ~bus_rsp_present && have_oob;
-
-    wire [TAG_W-1:0] present_tag = bus_rsp_present ? bus_rsp_tag : oob_tag;
-    slot_t           present_slot;
-    assign present_slot = slot_table_r[present_tag];
-
-    assign sw_valid          = bus_rsp_present || present_oob;
-    assign sw_tag            = present_tag;
-    assign sw_data           = mem_bus_w.rsp_data.data;  // don't-care when sw_oob.
-    assign sw_smem_byte_addr = present_slot.smem_byte_addr;
-    assign sw_byte_offset    = present_slot.byte_offset;
-    assign sw_valid_length   = present_slot.valid_length;
-    assign sw_oob            = present_slot.oob;
-    assign sw_last           = present_slot.last;
-    assign sw_k_row          = present_slot.k_row;
-    assign sw_n_base         = present_slot.n_base;
-    assign sw_outstanding    = outstanding_count_r;
-
-    // The bus is accepted by smem_wr (via sw_ready) only when we present
-    // a real rsp; OOB presentations don't touch the bus port.
-    assign mem_bus_w.rsp_ready = sw_ready && bus_rsp_present;
-
-    // ════════════════════════════════════════════════════════════════════
-    // GMEM bus wiring (read-only requests)
-    // ════════════════════════════════════════════════════════════════════
-    assign mem_bus_w.req_valid       = ag_valid && ~ag_oob && can_alloc;
-    assign mem_bus_w.req_data.rw     = 1'b0;
-    assign mem_bus_w.req_data.addr   = ag_cl_addr;
-    assign mem_bus_w.req_data.data   = '0;
-    assign mem_bus_w.req_data.byteen = {GMEM_BYTES{1'b1}};
-    assign mem_bus_w.req_data.attr   = '0;
-    assign mem_bus_w.req_data.tag.uuid  = active_uuid;
-    assign mem_bus_w.req_data.tag.value = GMEM_TAG_VALUEW'(alloc_tag);
-
-    // ════════════════════════════════════════════════════════════════════
-    // Sequential update
-    // ════════════════════════════════════════════════════════════════════
-    wire oob_present_fire = present_oob && sw_ready;
-    wire [MAX_OUTSTANDING-1:0] busy_set        = accept ? (MAX_OUTSTANDING'(1) << alloc_tag) : '0;
-    wire [MAX_OUTSTANDING-1:0] busy_clr        = release_en ? (MAX_OUTSTANDING'(1) << release_tag) : '0;
-    wire [MAX_OUTSTANDING-1:0] oob_pending_set = oob_fire   ? (MAX_OUTSTANDING'(1) << alloc_tag) : '0;
-    wire [MAX_OUTSTANDING-1:0] oob_pending_clr = oob_present_fire ? (MAX_OUTSTANDING'(1) << oob_tag) : '0;
-
-    always @(posedge clk) begin
-        if (reset) begin
-            busy_r              <= '0;
-            oob_pending_r       <= '0;
-            outstanding_count_r <= '0;
-        end else begin
-            if (accept) begin
-                slot_table_r[alloc_tag].smem_byte_addr <= ag_smem_byte_addr;
-                slot_table_r[alloc_tag].byte_offset    <= ag_byte_offset;
-                slot_table_r[alloc_tag].valid_length   <= ag_valid_length;
-                slot_table_r[alloc_tag].oob            <= ag_oob;
-                slot_table_r[alloc_tag].last           <= ag_last;
-                slot_table_r[alloc_tag].k_row          <= ag_k_row;
-                slot_table_r[alloc_tag].n_base         <= ag_n_base;
-            end
-
-            busy_r        <= (busy_r        | busy_set       ) & ~busy_clr;
-            oob_pending_r <= (oob_pending_r | oob_pending_set) & ~oob_pending_clr;
-
-            // Outstanding count: increments on accept, decrements on release.
-            case ({accept, release_en})
-                2'b10: outstanding_count_r <= outstanding_count_r + SEQ_W'(1);
-                2'b01: outstanding_count_r <= outstanding_count_r - SEQ_W'(1);
-                default: ;
-            endcase
-        end
+    wire [TAG_W-1:0] rsp_tag = bus_rsp ? TAG_W'(gmem_bus_if.rsp_data.tag.value) : oobq_tag;
+    if (GMEM_TAG_VALUEW > TAG_W) begin : g_tag_hi_unused
+        `UNUSED_VAR (gmem_bus_if.rsp_data.tag.value[GMEM_TAG_VALUEW-1:TAG_W])
     end
+    `UNUSED_VAR (gmem_bus_if.rsp_data.tag.uuid)
+
+    dxa_line_tag_t   p_tag;
+    wire [CTX_W-1:0] p_hi;
+    assign {p_hi, p_tag} = rsp_tag;
+    wire [CTX_W-1:0] p_ctx = (CTXS > 1) ? p_hi : '0;
+
+    assign sw_valid          = bus_rsp || oob_rsp;
+    assign sw_data           = gmem_bus_if.rsp_data.data;  // don't-care when sw_oob
+    assign sw_smem_byte_addr = p_tag.place;
+    assign sw_byte_offset    = p_tag.off;
+    assign sw_valid_length   = {(p_tag.len == '0), p_tag.len};
+    assign sw_oob            = ~bus_rsp;
+    assign sw_ctx            = p_ctx;
 
     // ════════════════════════════════════════════════════════════════════
-    // Transfer contexts
+    // Lines between issue and drain.
     // ════════════════════════════════════════════════════════════════════
     if (CTXS == 1) begin : g_ctx1
-        assign sw_ctx   = '0;
-        assign ctx_last = '0;
-        `UNUSED_VAR (ag_ctx)
+        reg [SEQ_W-1:0] outstanding_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                outstanding_r <= '0;
+            end else begin
+                case ({accept, release_en})
+                    2'b10: outstanding_r <= outstanding_r + SEQ_W'(1);
+                    2'b01: outstanding_r <= outstanding_r - SEQ_W'(1);
+                    default: ;
+                endcase
+            end
+        end
+        assign sw_last        = p_hi[0];
+        assign sw_outstanding = outstanding_r;
+        assign ctx_last       = '0;
         `UNUSED_VAR (release_ctx)
+        `UNUSED_VAR (transfer_start)
     end else begin : g_ctxn
-        // The context of each read slot, written with the slot entry.
-        VX_dp_ram #(
-            .DATAW    (CTX_W),
-            .SIZE     (MAX_OUTSTANDING),
-            .LUTRAM   (1),
-            .RDW_MODE ("R")
-        ) slot_ctx_ram (
-            .clk   (clk),
-            .reset (reset),
-            .read  (1'b1),
-            .write (~reset && accept),
-            .wren  (1'b1),
-            .waddr (alloc_tag),
-            .wdata (ag_ctx),
-            .raddr (present_tag),
-            .rdata (sw_ctx)
-        );
+        assign sw_last        = 1'b0;
+        assign sw_outstanding = '0;
 
         reg [CTXS-1:0][SEQ_W-1:0] ctx_count_r;
         reg [CTXS-1:0]            ctx_issued_r;
@@ -310,20 +238,8 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         end
         assign ctx_last = ctx_last_r;
         `RUNTIME_ASSERT(~(release_en && (ctx_count_r[release_ctx] == '0)),
-            ("%t: release with no line of the context in flight; ctx=%0d, tag=%0d", $time, release_ctx, release_tag))
+            ("%t: release with no line of the context in flight; ctx=%0d", $time, release_ctx))
     end
-
-    VX_mem_bus_slice #(
-        .DATA_SIZE   (GMEM_BYTES),
-        .TAG_WIDTH   (GMEM_TAG_WIDTH),
-        .REQ_OUT_BUF (3),
-        .RSP_OUT_BUF (0)
-    ) gmem_out_slice (
-        .clk        (clk),
-        .reset      (reset),
-        .bus_in_if  (mem_bus_w),
-        .bus_out_if (gmem_bus_if)
-    );
 
 `ifdef PERF_ENABLE
     reg [31:0] rdp_total_gmem_req_r;
@@ -363,21 +279,17 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     always @(posedge clk) begin
         if (~reset && transfer_active) begin
             if (normal_fire) begin
-                $write("DXA_PIPE,%0d,GMEM_REQ,addr=0x%0h,tag=%0d,smem=0x%0h\n",
-                    $time, ag_cl_addr, alloc_tag, ag_smem_byte_addr);
+                $write("DXA_PIPE,%0d,GMEM_REQ,addr=0x%0h,ctx=%0d,place=0x%0h\n",
+                    $time, ag_cl_addr, ag_ctx, ag_tag.place);
             end
             if (oob_fire) begin
-                $write("DXA_PIPE,%0d,GMEM_OOB,tag=%0d,smem=0x%0h,last=%0d\n",
-                    $time, alloc_tag, ag_smem_byte_addr, ag_last);
+                $write("DXA_PIPE,%0d,GMEM_OOB,ctx=%0d,place=0x%0h,last=%0d\n",
+                    $time, ag_ctx, ag_tag.place, ag_last);
             end
         end
     end
 `endif
 
     `UNUSED_VAR (transfer_active)
-    `UNUSED_VAR (transfer_start)
-    if (GMEM_TAG_VALUEW > TAG_W) begin : g_tag_hi_unused
-        `UNUSED_VAR (mem_bus_w.req_data.tag.value[GMEM_TAG_VALUEW-1:TAG_W])
-    end
 
 endmodule

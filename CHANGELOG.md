@@ -148,6 +148,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **DXA reads are tagless; `VX_CFG_DXA_MAX_INFLIGHT` is removed.** A read's tag says where its line lands, so the DXA keeps no
+  slot table and bounds no reads in flight. *Why:* h100 `sgemmx_tcu_wg` 128³, 1 core: 69,625 -> 24,320 cycles (SimX); DXA -4%
+  LUT, -17% FF (Beacon); wider memory tag, full GPU +0.4% LUT. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §4.2.
 - **A build stops on a `-DVX_CFG_*` that names no knob.** `ci/gen_config.py` rejected only read-only symbols, so a renamed
   or removed knob built the default silently; it now exits with the name (other `-D` flags pass). Fixed the dead flags this
   found in the Xilinx sandbox Makefile and two docs. See [the build doc](docs/designs/build_configuration_system.md) §4.4.
