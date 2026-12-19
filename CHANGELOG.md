@@ -25,10 +25,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   have read their operands; `rs2[4]` is reserved. *Why:* -9.2% / -10.2% cycles vs FU-locked issue (SimX, 2026-12-17); +≤628 LUT
   on WGMMA builds that lacked the old knob. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §4.13.
 - **Local-memory multi-request (`VX_CFG_LMEM_MULTI_REQ_ENABLE`, off by default).** With several LSU blocks, the engine
-  takes two blocks' requests in one cycle and serves them in shared passes; an atomic goes alone. *Why:* -8.9% / -7.9%
-  cycles geomean over 21 LMEM workloads in the `h100` profile at 1 / 16 cores, -12.6% / -10.6% with store merging (SimX,
-  2026-12-18); the default configuration has one LSU block and is unchanged. Costs +46% LMEM LUTs, 1.2% of a 4-block
-  core (Beacon). Gathering a block's packets gained 1.9% / 1.7%.
+  takes two blocks' requests in one cycle and serves them in shared passes; an atomic goes alone. *Why:* -6.4% / -4.1%
+  cycles geomean over 15 LMEM workloads in the `h100` profile at 1 / 16 cores, -7.6% / -4.9% with store merging (SimX,
+  2026-12-19); the default configuration has one LSU block and is unchanged. Costs +46% LMEM LUTs, 1.2% of a 4-block
+  core (Beacon). Gathering a block's packets instead gained a fifth as much.
   See [lsu_pipeline_design.md](docs/designs/lsu_pipeline_design.md#52-local-path) §5.2.
 - **Local-memory store merging (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default).** At XLEN 64, store lanes writing the two
   halves of one 8-byte bank word share its access. *Why:* sgemm2 -n128, 531,159 -> 469,364 cycles (`h100`, 1 core, SimX,

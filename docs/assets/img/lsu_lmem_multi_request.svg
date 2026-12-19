@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" role="img" aria-label="Local-memory multi-request. Two LSU blocks' requests enter one shared 16-lane pass as contexts 0 and 1; each bank goes to the lowest pending lane, context 0's first. Two requests that each fit one pass alone but conflict together are served back to back, one per pass, so each answers in one response. Atomics and LR/SC go alone.">
+  <title>Local-memory multi-request. Two LSU blocks' requests enter one shared 16-lane pass as contexts 0 and 1; each bank goes to the lowest pending lane, context 0's first. Two requests that each fit one pass alone but conflict together are served back to back, one per pass, so each answers in one response. Atomics and LR/SC go alone.</title>
+  <defs><marker id="lmemmr_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker><marker id="lmemmr_g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f7a4d"/></marker><marker id="lmemmr_b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b3261e"/></marker></defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; fill: #1b2733; font-size: 11.5px; }
+    .dh { font-size: 13px; font-weight: bold; }
+    .dm { fill: #5a6772; font-size: 11px; }
+    .ds { font-size: 10px; }
+    .db { fill: #fbfcfd; stroke: #5a7184; stroke-width: 1.2; }
+    .c0 { fill: #e4eef8; stroke: #2f6aa3; stroke-width: 1.2; }
+    .c1 { fill: #fdf0dc; stroke: #b5701c; stroke-width: 1.2; }
+    .dbad { fill: #fbe5e3; stroke: #b3261e; stroke-width: 1.2; }
+    .dgood { fill: #e3f3ea; stroke: #1f7a4d; stroke-width: 1.2; }
+    .didle { fill: #f3f5f8; stroke: #c9d1d9; stroke-width: 1.2; }
+    .dwait { fill: #fbe5e3; stroke: #b3261e; stroke-width: 1.2; stroke-dasharray: 4 3; }
+    .ln { stroke: #1b2733; stroke-width: 1.3; fill: none; }
+    .lb { stroke: #b3261e; stroke-width: 1.5; fill: none; }
+    .lg { stroke: #1f7a4d; stroke-width: 1.5; fill: none; }
+    .sep { stroke: #c9d1d9; stroke-width: 1; stroke-dasharray: 2 4; }
+    .mk { fill: #1b2733; }
+    text.mkt { fill: #ffffff; font-size: 11px; font-weight: bold; }
+    text.db-t { fill: #b3261e; } text.g-t { fill: #1f7a4d; } text.c0-t { fill: #2f6aa3; } text.c1-t { fill: #b5701c; }
+  </style>
+  <rect width="800" height="520" fill="#ffffff"/>
+<path d="M400,30 L400,510" class="sep"/>
+<path d="M10,262 L790,262" class="sep"/>
+<circle cx="22" cy="18" r="9" class="mk"/><text x="22" y="22" text-anchor="middle" class="mkt">1</text>
+<text x="38" y="22" class="dh" text-anchor="start">Two blocks' requests, one 16-lane pass</text>
+<rect x="20" y="40" width="150" height="24" class="c0"/>
+<text x="95" y="56" class="ds" text-anchor="middle">LSU block A · 8 lanes</text>
+<rect x="20" y="74" width="150" height="24" class="c1"/>
+<text x="95" y="90" class="ds" text-anchor="middle">LSU block B · 8 lanes</text>
+<text x="20" y="118" class="dm" text-anchor="start">chosen a cycle ahead, as a pair</text>
+<path d="M172,52 L214,66" class="ln" marker-end="url(#lmemmr_a)"/>
+<path d="M172,86 L214,76" class="ln" marker-end="url(#lmemmr_a)"/>
+<rect x="218.0" y="58" width="10" height="26" class="c0"/>
+<rect x="228.5" y="58" width="10" height="26" class="c0"/>
+<rect x="239.0" y="58" width="10" height="26" class="c0"/>
+<rect x="249.5" y="58" width="10" height="26" class="c0"/>
+<rect x="260.0" y="58" width="10" height="26" class="c0"/>
+<rect x="270.5" y="58" width="10" height="26" class="c0"/>
+<rect x="281.0" y="58" width="10" height="26" class="c0"/>
+<rect x="291.5" y="58" width="10" height="26" class="c0"/>
+<rect x="302.0" y="58" width="10" height="26" class="c1"/>
+<rect x="312.5" y="58" width="10" height="26" class="c1"/>
+<rect x="323.0" y="58" width="10" height="26" class="c1"/>
+<rect x="333.5" y="58" width="10" height="26" class="c1"/>
+<rect x="344.0" y="58" width="10" height="26" class="c1"/>
+<rect x="354.5" y="58" width="10" height="26" class="c1"/>
+<rect x="365.0" y="58" width="10" height="26" class="c1"/>
+<rect x="375.5" y="58" width="10" height="26" class="c1"/>
+<text x="218" y="50" class="ds c0-t" text-anchor="start">ctx 0: lanes 0-7</text>
+<text x="386" y="50" class="ds c1-t" text-anchor="end">ctx 1: lanes 8-15</text>
+<text x="302" y="100" class="dm" text-anchor="middle">one request, two contexts</text>
+<text x="302" y="114" class="dm" text-anchor="middle">own tag, op, mask, response</text>
+<path d="M302,120 L302,140" class="ln" marker-end="url(#lmemmr_a)"/>
+<rect x="218.0" y="144" width="10" height="20" class="db"/>
+<rect x="228.5" y="144" width="10" height="20" class="db"/>
+<rect x="239.0" y="144" width="10" height="20" class="db"/>
+<rect x="249.5" y="144" width="10" height="20" class="db"/>
+<rect x="260.0" y="144" width="10" height="20" class="db"/>
+<rect x="270.5" y="144" width="10" height="20" class="db"/>
+<rect x="281.0" y="144" width="10" height="20" class="db"/>
+<rect x="291.5" y="144" width="10" height="20" class="db"/>
+<rect x="302.0" y="144" width="10" height="20" class="db"/>
+<rect x="312.5" y="144" width="10" height="20" class="db"/>
+<rect x="323.0" y="144" width="10" height="20" class="db"/>
+<rect x="333.5" y="144" width="10" height="20" class="db"/>
+<rect x="344.0" y="144" width="10" height="20" class="db"/>
+<rect x="354.5" y="144" width="10" height="20" class="db"/>
+<rect x="365.0" y="144" width="10" height="20" class="db"/>
+<rect x="375.5" y="144" width="10" height="20" class="db"/>
+<text x="302" y="180" class="dm" text-anchor="middle">16 banks of 8 B</text>
+<text x="20" y="170" class="ds" text-anchor="start">8 lanes alone use at most</text>
+<text x="20" y="184" class="ds" text-anchor="start">8 of the 16 banks; the pair</text>
+<text x="20" y="198" class="ds" text-anchor="start">fills them in one pass.</text>
+<text x="20" y="218" class="ds" text-anchor="start">Two responses a cycle</text>
+<text x="20" y="232" class="ds" text-anchor="start">return to the two blocks.</text>
+<rect x="218" y="204" width="80" height="22" class="c0"/>
+<text x="258" y="219" class="ds" text-anchor="middle">rsp → A</text>
+<rect x="304" y="204" width="80" height="22" class="c1"/>
+<text x="344" y="219" class="ds" text-anchor="middle">rsp → B</text>
+<path d="M258,166 L258,202" class="lg" marker-end="url(#lmemmr_g)"/>
+<path d="M344,166 L344,202" class="lg" marker-end="url(#lmemmr_g)"/>
+<circle cx="422" cy="18" r="9" class="mk"/><text x="422" y="22" text-anchor="middle" class="mkt">2</text>
+<text x="438" y="22" class="dh" text-anchor="start">Per bank: lowest pending lane, context 0 first</text>
+<rect x="420" y="40" width="130" height="24" class="c0"/>
+<text x="485" y="56" class="ds" text-anchor="middle">ctx0 L2: ld X</text>
+<rect x="420" y="72" width="130" height="24" class="c1"/>
+<text x="485" y="88" class="ds" text-anchor="middle">ctx1 L10: ld X</text>
+<rect x="420" y="104" width="130" height="24" class="c1"/>
+<text x="485" y="120" class="ds" text-anchor="middle">ctx1 L13: ld Y</text>
+<rect x="640" y="72" width="110" height="40" class="db"/>
+<text x="695" y="90" class="ds" text-anchor="middle">bank 3</text>
+<text x="695" y="104" class="dm" text-anchor="middle">holds X, Y</text>
+<path d="M552,52 L636,84" class="lg" marker-end="url(#lmemmr_g)"/>
+<path d="M552,84 L636,92" class="lg" marker-end="url(#lmemmr_g)"/>
+<path d="M552,116 L636,104" class="lb" marker-end="url(#lmemmr_b)"/>
+<text x="640" y="128" class="ds g-t" text-anchor="start">L2 wins the bank;</text>
+<text x="640" y="141" class="ds g-t" text-anchor="start">L10 joins (reads X);</text>
+<text x="640" y="154" class="ds db-t" text-anchor="start">L13 (word Y) replays.</text>
+<text x="420" y="178" class="ds" text-anchor="start">Lanes are numbered across both requests, context 0's first,</text>
+<text x="420" y="192" class="ds" text-anchor="start">so a bank serves context 0 before context 1: each bank keeps</text>
+<text x="420" y="206" class="ds" text-anchor="start">program order. A read joins only a read of its word; only</text>
+<text x="420" y="220" class="ds" text-anchor="start">stores merge. Each bank has its own direction, so one pass</text>
+<text x="420" y="234" class="ds" text-anchor="start">can read some banks and write others.</text>
+<circle cx="22" cy="282" r="9" class="mk"/><text x="22" y="286" text-anchor="middle" class="mkt">3</text>
+<text x="38" y="286" class="dh" text-anchor="start">Split pair: one pass each, back to back</text>
+<text x="20" y="306" class="ds" text-anchor="start">Each fits one pass alone; together banks 4-7 conflict (other words).</text>
+<text x="78" y="326" class="dm" text-anchor="middle">0</text>
+<text x="93" y="326" class="dm" text-anchor="middle">1</text>
+<text x="108" y="326" class="dm" text-anchor="middle">2</text>
+<text x="123" y="326" class="dm" text-anchor="middle">3</text>
+<text x="138" y="326" class="dm" text-anchor="middle">4</text>
+<text x="153" y="326" class="dm" text-anchor="middle">5</text>
+<text x="168" y="326" class="dm" text-anchor="middle">6</text>
+<text x="183" y="326" class="dm" text-anchor="middle">7</text>
+<text x="198" y="326" class="dm" text-anchor="middle">8</text>
+<text x="213" y="326" class="dm" text-anchor="middle">9</text>
+<text x="228" y="326" class="dm" text-anchor="middle">10</text>
+<text x="243" y="326" class="dm" text-anchor="middle">11</text>
+<text x="20" y="326" class="dm" text-anchor="start">bank</text>
+<text x="20" y="344" class="ds c0-t" text-anchor="start">ctx 0 (A)</text>
+<rect x="70" y="332" width="14" height="16" class="c0"/>
+<rect x="85" y="332" width="14" height="16" class="c0"/>
+<rect x="100" y="332" width="14" height="16" class="c0"/>
+<rect x="115" y="332" width="14" height="16" class="c0"/>
+<rect x="130" y="332" width="14" height="16" class="c0"/>
+<rect x="145" y="332" width="14" height="16" class="c0"/>
+<rect x="160" y="332" width="14" height="16" class="c0"/>
+<rect x="175" y="332" width="14" height="16" class="c0"/>
+<text x="20" y="364" class="ds c1-t" text-anchor="start">ctx 1 (B)</text>
+<rect x="130" y="352" width="14" height="16" class="c1"/>
+<rect x="145" y="352" width="14" height="16" class="c1"/>
+<rect x="160" y="352" width="14" height="16" class="c1"/>
+<rect x="175" y="352" width="14" height="16" class="c1"/>
+<rect x="190" y="352" width="14" height="16" class="c1"/>
+<rect x="205" y="352" width="14" height="16" class="c1"/>
+<rect x="220" y="352" width="14" height="16" class="c1"/>
+<rect x="235" y="352" width="14" height="16" class="c1"/>
+<text x="20" y="396" class="dm" text-anchor="start">cycle 1</text>
+<rect x="70" y="384" width="14" height="16" class="dgood"/>
+<rect x="85" y="384" width="14" height="16" class="dgood"/>
+<rect x="100" y="384" width="14" height="16" class="dgood"/>
+<rect x="115" y="384" width="14" height="16" class="dgood"/>
+<rect x="130" y="384" width="14" height="16" class="dgood"/>
+<rect x="145" y="384" width="14" height="16" class="dgood"/>
+<rect x="160" y="384" width="14" height="16" class="dgood"/>
+<rect x="175" y="384" width="14" height="16" class="dgood"/>
+<text x="258" y="396" class="ds g-t" text-anchor="start">pass 1: A, one response</text>
+<text x="20" y="418" class="dm" text-anchor="start">cycle 2</text>
+<rect x="130" y="406" width="14" height="16" class="dgood"/>
+<rect x="145" y="406" width="14" height="16" class="dgood"/>
+<rect x="160" y="406" width="14" height="16" class="dgood"/>
+<rect x="175" y="406" width="14" height="16" class="dgood"/>
+<rect x="190" y="406" width="14" height="16" class="dgood"/>
+<rect x="205" y="406" width="14" height="16" class="dgood"/>
+<rect x="220" y="406" width="14" height="16" class="dgood"/>
+<rect x="235" y="406" width="14" height="16" class="dgood"/>
+<text x="258" y="418" class="ds g-t" text-anchor="start">pass 2: B, one response</text>
+<text x="20" y="446" class="ds db-t" text-anchor="start">Not: B's free banks 8-11 in pass 1, banks 4-7 in pass 2:</text>
+<rect x="190" y="454" width="14" height="16" class="dwait"/>
+<rect x="205" y="454" width="14" height="16" class="dwait"/>
+<rect x="220" y="454" width="14" height="16" class="dwait"/>
+<rect x="235" y="454" width="14" height="16" class="dwait"/>
+<rect x="130" y="474" width="14" height="16" class="dwait"/>
+<rect x="145" y="474" width="14" height="16" class="dwait"/>
+<rect x="160" y="474" width="14" height="16" class="dwait"/>
+<rect x="175" y="474" width="14" height="16" class="dwait"/>
+<text x="258" y="474" class="ds db-t" text-anchor="start">B answers twice</text>
+<text x="20" y="506" class="dm" text-anchor="start">Same 2 passes as without the knob; B still answers once.</text>
+<circle cx="422" cy="282" r="9" class="mk"/><text x="422" y="286" text-anchor="middle" class="mkt">4</text>
+<text x="438" y="286" class="dh" text-anchor="start">Atomics and LR/SC go alone</text>
+<rect x="420" y="304" width="120" height="24" class="c0"/>
+<text x="480" y="320" class="ds" text-anchor="middle">A: amoadd</text>
+<rect x="420" y="336" width="120" height="24" class="c1"/>
+<text x="480" y="352" class="ds" text-anchor="middle">B: ld</text>
+<path d="M542,316 L598,330" class="ln" marker-end="url(#lmemmr_a)"/>
+<rect x="602" y="318" width="140" height="26" class="c0"/>
+<text x="672" y="335" class="ds" text-anchor="middle">cycle t: A alone</text>
+<path d="M542,348 L598,374" class="lb" marker-end="url(#lmemmr_b)"/>
+<rect x="602" y="362" width="140" height="26" class="c1"/>
+<text x="672" y="379" class="ds" text-anchor="middle">cycle t+1: B first</text>
+<text x="420" y="412" class="ds" text-anchor="start">An atomic or an LR/SC pair never shares a pass; the</text>
+<text x="420" y="426" class="ds" text-anchor="start">block it leaves out is the next first choice, so an</text>
+<text x="420" y="440" class="ds" text-anchor="start">atomic stream sees the single arbiter's order.</text>
+<text x="420" y="462" class="ds" text-anchor="start">Both readies come from registers: blocks pair only if</text>
+<text x="420" y="476" class="ds" text-anchor="start">both requests waiting at the choice stay, untaken, and</text>
+<text x="420" y="490" class="ds" text-anchor="start">neither is an atomic; a request that arrives in that</text>
+<text x="420" y="504" class="ds" text-anchor="start">cycle goes alone.</text>
+</svg>

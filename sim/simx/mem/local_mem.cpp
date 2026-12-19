@@ -121,7 +121,7 @@ protected:
   uint32_t arb_last_;            // the round-robin arbiter's last choice
   bool sel_valid_;               // the block the engine takes from next cycle
   uint32_t sel_block_;
-  bool sel2_valid_ = false;      // multi-request: the second block
+  bool pair_ = false;            // multi-request: the second block goes too
   uint32_t sel2_block_ = 0;
   std::vector<bool> ready_sent_; // per block, the level last sent on ReqReadyOut
   bool dma_slot_;     // a DMA request was seen the cycle before
@@ -529,10 +529,13 @@ protected:
   }
 
   // Multi-request: the engine takes the two blocks chosen the cycle before,
-  // as one request of two contexts when they can share passes, else the
+  // as one request of two contexts when they were chosen as a pair, else the
   // first alone. The first choice is the single arbiter's, and the second is
   // the next requesting block after it; a pair taken moves the order past
   // its second block. A second block left out is then the next first choice.
+  // The two are a pair only if both requests waiting now stay for the next
+  // cycle, untaken, and neither is an atomic: a request that arrives next
+  // cycle is not known now.
   void arbitrate_multi(bool s0_ready) {
     uint32_t n = config_.num_blocks;
     std::vector<bool> in_valid(n);
@@ -543,8 +546,8 @@ protected:
       Request r;
       r.ctx[0] = this->pop_ctx(sel_block_);
       r.n = 1;
-      if (sel2_valid_ && in_valid.at(sel2_block_)
-       && can_pair(r.ctx[0].req, simobject_->ReqIn.at(sel2_block_).peek())) {
+      if (pair_) {
+        VX_ASSERT(can_pair(r.ctx[0].req, simobject_->ReqIn.at(sel2_block_).peek()), "a pair's requests changed");
         r.ctx[1] = this->pop_ctx(sel2_block_);
         r.n = 2;
         arb_last_ = sel2_block_;
@@ -560,7 +563,11 @@ protected:
       in_valid.at(next) = false;
       next2 = this->pick(in_valid, last);
     }
-    sel2_valid_ = (next2 != -1);
+    auto stays = [&](int32_t b) {
+      auto& in = simobject_->ReqIn.at(b);
+      return !in.empty() && !in.peek().is_amo();
+    };
+    pair_ = (next2 != -1) && stays(next) && stays(next2);
     sel2_block_ = (next2 != -1) ? next2 : 0;
   }
 
@@ -634,7 +641,7 @@ public:
     arb_last_ = config_.num_blocks - 1;
     sel_valid_ = false;
     sel_block_ = 0;
-    sel2_valid_ = false;
+    pair_ = false;
     sel2_block_ = 0;
     dma_slot_ = false;
     dma_rd_first_ = false;
@@ -643,21 +650,11 @@ public:
     }
   }
 
-  // The engine takes block b's waiting request next cycle.
-  // With multi-request, the second block's request goes with the first
-  // block's when both are there next cycle and neither is an atomic. A
-  // request still on its way here is taken not to be an atomic: the hardware
-  // decides on it in the cycle it arrives.
+  // The engine takes block b's waiting request next cycle; with
+  // multi-request, also the second block's, when the two go as a pair.
   bool req_ready(uint32_t b) const {
-    bool chosen = (config_.num_blocks == 1) || (sel_valid_ && sel_block_ == b);
-    if (MULTI_REQ && !chosen && sel_valid_ && sel2_valid_ && sel2_block_ == b) {
-      auto& first = simobject_->ReqIn.at(sel_block_);
-      auto& second = simobject_->ReqIn.at(sel2_block_);
-      auto pairs = [](const SimPortIn<LsuReq>& in) {
-        return in.empty() ? (in.size() != 0) : !in.peek().is_amo();
-      };
-      chosen = pairs(first) && pairs(second);
-    }
+    bool chosen = (config_.num_blocks == 1)
+               || (sel_valid_ && (sel_block_ == b || (pair_ && sel2_block_ == b)));
     return chosen && (engine_.s0.size() < S0_SIZE);
   }
 
@@ -766,7 +763,7 @@ public:
   }
 
   bool busy() const {
-    bool idle = (stall_cycles_ == 0) && !dma_slot_ && !sel_valid_ && !sel2_valid_ && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
+    bool idle = (stall_cycles_ == 0) && !dma_slot_ && !sel_valid_ && !pair_ && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
     for (auto& r : rsp_regs_) {
       idle = idle && !r.valid;
     }

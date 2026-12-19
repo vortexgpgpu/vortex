@@ -37,10 +37,11 @@
 //
 // With multi-request (MULTI_REQ), the engine takes two blocks' requests in one
 // cycle, as one request of two contexts, and arbitrates the banks among the
-// lanes of both. The arbiter chooses two blocks a cycle ahead; an atomic goes
-// alone, and a block it leaves out comes first in the next choice. The
-// round-robin order moves past the blocks taken only. Two responses a cycle
-// reach the blocks' response registers.
+// lanes of both. The arbiter chooses two blocks a cycle ahead, and pairs them
+// only if both requests waiting then stay for the next cycle and neither is an
+// atomic, which goes alone; a second block left out comes first in the next
+// choice. The round-robin order moves past the blocks taken only. Two
+// responses a cycle reach the blocks' response registers.
 module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
 
@@ -234,24 +235,23 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     if (NUM_CTX > 1) begin : g_pair_arb
 
-        // the two blocks the engine takes from next, and the round-robin
-        // order's last choice
+        // the two blocks the engine takes from next, whether it takes them as
+        // a pair, and the round-robin order's last choice
         reg                   sel_valid_r;
-        reg                   sel2_valid_r;
+        reg                   pair_r;
         reg [BLOCK_WIDTH-1:0] sel_r;
         reg [BLOCK_WIDTH-1:0] sel2_r;
         reg [BLOCK_WIDTH-1:0] last_r;
 
-        wire take = sel_valid_r && a_req_ready && in_valid[sel_r];
-        // an atomic goes alone
-        wire pair = take && sel2_valid_r && in_valid[sel2_r] && ~in_amo[sel_r] && ~in_amo[sel2_r];
+        wire take_ready = sel_valid_r && a_req_ready;
+        wire pair = take_ready && pair_r;
 
         for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_ready
-            assign in_ready[k] = (take && (sel_r == BLOCK_WIDTH'(k)))
+            assign in_ready[k] = (take_ready && (sel_r == BLOCK_WIDTH'(k)))
                               || (pair && (sel2_r == BLOCK_WIDTH'(k)));
         end
 
-        assign a_req_valid = take;
+        assign a_req_valid = take_ready && in_valid[sel_r];
         assign a_req_pair  = pair;
         assign a_req_block = {sel2_r, sel_r};
 
@@ -290,15 +290,22 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             end
         end
 
+        // The two go as a pair only if both requests waiting now stay for the
+        // next cycle, untaken, and neither is an atomic, which goes alone. A
+        // request that arrives next cycle is not known now: its block goes
+        // alone.
+        wire next_stays  = in_valid[next] && ~in_ready[next] && ~in_amo[next];
+        wire next2_stays = in_valid[next2] && ~in_ready[next2] && ~in_amo[next2];
+
         always @(posedge clk) begin
             if (reset) begin
-                sel_valid_r  <= 1'b0;
-                sel2_valid_r <= 1'b0;
-                last_r       <= BLOCK_WIDTH'(NUM_BLOCKS - 1);
+                sel_valid_r <= 1'b0;
+                pair_r      <= 1'b0;
+                last_r      <= BLOCK_WIDTH'(NUM_BLOCKS - 1);
             end else begin
-                sel_valid_r  <= next_valid;
-                sel2_valid_r <= next2_valid;
-                last_r       <= next_valid ? next : last_n;
+                sel_valid_r <= next_valid;
+                pair_r      <= next2_valid && next_stays && next2_stays;
+                last_r      <= next_valid ? next : last_n;
             end
             sel_r  <= next;
             sel2_r <= next2;
