@@ -253,7 +253,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   WGMMA uop fields let DC delete the tile buffers (+111 um2 for WGMMA, now +2,938 um2; ASAP7, 1 GHz, NT=32).
 - **CI cases set only knobs `VX_config.toml` defines.** Ten `sgemm2_dxa` cases set the renamed `VX_CFG_NUM_DXA_UNITS=4` and
   built one DXA worker; they now set `VX_CFG_NUM_DXA_CORES=4`. `ci/testcase.py lint` rejects a `-DVX_CFG_*` the toml lacks;
-  `isa-6..10` dropped the dead `VX_CFG_VM_ADDR_MODE=BARE` (BARE is not selectable, so they repeat `isa-1..5`).
+  `isa-6..10` (`vm`) set the dead `VX_CFG_VM_ADDR_MODE=BARE`, so they repeated `isa-1..5`: removed (BARE is not selectable).
 - **Multicast clusters that share a core rendezvous on their own barrier.** `vortex::group_barrier` takes a CTA slot (default 0);
   `sgemm_tcu_wg_dxa_mcast` and `cta_cluster` pass their rank-0 slot. On one barrier per core, one group's arrivals released
   another's issuer early: wrong results at four groups of 2 per core. Case: `sgemm_tcu_wg_dxa_mcast-nw32` (`dxa`).
