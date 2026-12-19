@@ -151,6 +151,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Foldsim simulates `Vortex_gpu` (the XRT top) with its command processor.** The Foldsim runtime is a HAL under the common
   runtime core. *Why:* Foldsim runs the device as it ships. Needs toolchain v3.0.12 (memory endpoints that take AXI4 bursts);
   V80 Foldsim refused. See [foldsim.md](docs/designs/foldsim.md).
+- **Toolchain pinned to v3.0.11** (`TOOLCHAIN_REV`): v3.0.10 with the Foldsim 39017b8 bundle (orcaslab/foldsim #4: shell
+  `VERSION` 7, AXI4-Lite target control and a host-memory endpoint), which Foldsim on `Vortex_gpu` needs.
 - **One GPU top, `Vortex_gpu`, under every platform and OPAE.** `VX_afu_wrap` renamed; OPAE runs it on CCI-P with the display
   engine and the hardware command processor. *Why:* one top for every device as it ships. See
   [fpga_afu_shell.md](docs/designs/fpga_afu_shell.md).
