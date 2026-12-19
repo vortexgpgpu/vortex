@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <numeric>
 #include <unistd.h>
 #include <vector>
 
@@ -83,10 +84,12 @@ int main(int argc, char** argv) {
     const uint32_t global_dim[2] = {size, size};
     uint32_t grid[2], block[2];
     CHECK(vx_device_max_occupancy_grid(dev, 2, global_dim, grid, block));
-    if ((size % block[0]) || (size % block[1])) {
-        std::cerr << "matrix size " << size << " must divide block "
-                  << block[0] << "x" << block[1] << std::endl;
-        return -1;
+    // The kernel has no bounds checks, so the block must tile the matrix.
+    // gcd keeps each axis a divisor of the core's NUM_THREADS x NUM_WARPS
+    // too: whole blocks then fill the core at any warp count.
+    for (int i = 0; i < 2; ++i) {
+        block[i] = std::gcd(size, block[i]);
+        grid[i]  = size / block[i];
     }
 
     vx_buffer_h A_buf=nullptr, B_buf=nullptr, C_buf=nullptr;

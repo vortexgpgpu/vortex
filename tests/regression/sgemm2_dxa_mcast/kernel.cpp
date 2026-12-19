@@ -1,7 +1,7 @@
 // sgemm2_dxa_mcast — Intra-core DXA multicast variant of sgemm2_dxa.
 //
 // Layout:
-//   - `mc_group_size` (= VX_CFG_NUM_WARPS per core, at most 32) CTAs co-resident on one core.
+//   - `mc_group_size` (at most VX_CFG_NUM_WARPS, and at most 32) CTAs co-resident on one core.
 //   - Each CTA is single-warp (block_dim = tile_size × 1, exactly VX_CFG_NUM_THREADS).
 //   - Each CTA computes one row strip of C: (1 × tile_size) elements.
 //   - CTAs in the same column-block share the same B tile (chunk_k × tile_size)
