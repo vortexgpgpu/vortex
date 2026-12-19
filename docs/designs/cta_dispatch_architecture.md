@@ -539,6 +539,14 @@ K-member cluster across two cores and each core sees fewer than K arrivals
 against a `num_peers` of K, and both sides wait forever — before any
 multicast is issued.
 
+The same sharing is why a cluster smaller than the core's CTA capacity puts
+its rendezvous in its rank-0 CTA's slot (`group_barrier`'s `cta_slot`,
+`get_local_group_id() - get_cluster_rank()`): the window alignment makes that
+slot unique per resident cluster. On one slot for the whole core, one
+cluster's arrivals complete another's generation, and an issuer multicasts
+before its own receivers are ready (`sgemm_tcu_wg_dxa_mcast-nw32`, four
+clusters of 2 per core, computes wrong results that way).
+
 Verified on `cta_cluster` (K = `NUM_WARPS` = 4), which hangs at `--cores=2`
 without the message lock and passes with it, on both SimX and rtlsim. §11.
 

@@ -388,6 +388,15 @@ tests:
   shape:
     cores: 2
     l2cache: true
+# Groups of 2 at 8 CTAs per core: four groups share the core, each rendezvousing
+# on its own barrier (on one shared barrier this shape computes wrong results).
+- id: sgemm_tcu_wg_dxa_mcast-nw32
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu_wg_dxa_mcast
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=32
+  args: -m 96 -n 128 -k 128
 - id: sgemm_tcu-1
   via: blackbox
   drivers:

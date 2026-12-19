@@ -53,10 +53,18 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   //   local_B — per-CTA bar for B (receives the multicast release).
   //   group_B — local-group bar across the mc_group; the
   //             vortex::dxa_multicast_2d helper rendezvouses on it before
-  //             rank-0 fires the multicast each iteration.
+  //             rank-0 fires the multicast each iteration. It lives in the
+  //             rank-0 CTA's slot: a group smaller than the CTAs a core holds
+  //             shares the core with other groups. The dispatcher aligns a
+  //             group's slots to its size, so a power-of-two group finds that
+  //             slot with a mask instead of a divide.
+  const uint32_t cta_slot = get_local_group_id();
+  const uint32_t group_slot = (mc_group_size & (mc_group_size - 1)) == 0
+                            ? (cta_slot & ~(mc_group_size - 1))
+                            : (cta_slot - get_cluster_rank());
   vortex::barrier       local_A(0);
   vortex::barrier       local_B(1);
-  vortex::group_barrier group_B(2, mc_group_size);
+  vortex::group_barrier group_B(2, mc_group_size, group_slot);
   const bool is_loader_warp = (get_sub_group_id() == 0);
   // One WGMMA group per K tile, on barrier 3.
   ctx::commit_groups<1> cg(3, get_local_group_id(), num_warps, num_warps);

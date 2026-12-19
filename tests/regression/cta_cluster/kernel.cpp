@@ -34,8 +34,9 @@ __kernel void kernel_main(kernel_arg_t* arg) {
 
     // Per-CTA barrier — DXA "tx-complete" signal arrives here.
     vortex::barrier       local_scale(0);
-    // Cluster-wide barrier — K members rendezvous before rank-0 fires.
-    vortex::group_barrier group_scale(1, K);
+    // Cluster-wide barrier — K members rendezvous before rank-0 fires. It
+    // lives in rank 0's slot: clusters smaller than a core share the core.
+    vortex::group_barrier group_scale(1, K, get_local_group_id() - get_cluster_rank());
 
     const bool is_loader_warp = (get_sub_group_id() == 0);
 
