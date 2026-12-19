@@ -10,8 +10,6 @@
 #include <algorithm>
 #include <numeric>
 
-#define FLOAT_ULP 6
-
 #define KERNEL_NAME "parallelSum"
 
 #define CL_CHECK(_expr)                                                \
@@ -58,21 +56,16 @@ static int read_kernel_file(const char* filename, uint8_t** data, size_t* size) 
   return 0;
 }
 
-static bool compare_equal(float a, float b) {
-  union fi_t { float f; int32_t i; };
-  fi_t fa, fb;
-  fa.f = a;
-  fb.f = b;
-  auto d = std::abs(fa.i - fb.i);
-  return d <= FLOAT_ULP;
-}
-
-static float computeParallelSumCPU(float *A, int N) {
-  float sum = 0;
-  for (int i = 0; i < N; ++i) {
-      sum += A[i];
+// One group's sum, added in the kernel's tree order. Float addition is exact
+// in a given order, so the device must match it bit for bit.
+static float groupSumCPU(const float *A, uint32_t local_size) {
+  std::vector<float> temp(A, A + local_size);
+  for (uint32_t stride = local_size / 2; stride > 0; stride /= 2) {
+    for (uint32_t i = 0; i < stride; ++i) {
+      temp[i] += temp[i + stride];
+    }
   }
-  return sum;
+  return temp[0];
 }
 
 cl_device_id device_id = NULL;
@@ -206,15 +199,14 @@ int main (int argc, char **argv) {
 
   printf("Verify result\n");
   int errors = 0;
-  auto result = computeParallelSumCPU(h_c.data(), num_outputs);
-  auto gold = computeParallelSumCPU(h_a.data(), num_inputs);
-  if (!compare_equal(result, gold)) {
-    printf("*** error: expected=%f, actual=%f", gold, result);
-    for (uint32_t i = 0; i < num_outputs; ++i) {
-        printf(", output[%d]=%f", i, h_c[i]);
+  for (uint32_t i = 0; i < num_outputs; ++i) {
+    float gold = groupSumCPU(&h_a[i * local_size], local_size);
+    if (memcmp(&h_c[i], &gold, sizeof(float)) != 0) {
+      if (errors < 100) {
+        printf("*** error: output[%d] expected=%a, actual=%a\n", i, gold, h_c[i]);
+      }
+      ++errors;
     }
-    printf("\n");
-    errors = 1;
   }
   if (errors != 0) {
     printf("FAILED! - %d errors\n", errors);

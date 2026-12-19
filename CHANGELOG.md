@@ -300,6 +300,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX drains DXA lines at the RTL's LMEM row rate.** It wrote up to a 64-byte block per cycle where the RTL writes one bank
   row, so SimX overstated DXA bandwidth when the row is narrower than a line (`dxa_copy -d2 -s1 64`, 4 threads: 8,193 cycles,
   rtlsim 13,182; now 13,188). Gated as `perf_gate-copy-bench`. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §5.
+- **WGMMA MX tiles must fit one scale-metadata load.** The load carries 4 scales per thread, so at 4 threads a `WGMMA_NRC=32`
+  B tile (32 scales) did not fit: the host packer dropped half and SimX threw `out_of_range`. The host and kernel WGMMA configs
+  now reject such a tile at compile time.
+- **`psum` checks each group's sum exactly, in the kernel's tree order.** It compared a serial CPU sum with the sum of the
+  group sums within 6 ULPs, which some inputs exceed (`h100` at `-n1024`, `a100` and `h100` at `-n4096`, SimX).
 - **Design Compiler synthesis keeps interface modports, and `VX_tcu_unit_top` measures the WGMMA tile buffers.** Stripped
   modports made every interface port inout (multiply-driven nets, a false 800 ns path); the wrapper's tied-off LMEM tag and
   WGMMA uop fields let DC delete the tile buffers (+111 um2 for WGMMA, now +2,938 um2; ASAP7, 1 GHz, NT=32).
