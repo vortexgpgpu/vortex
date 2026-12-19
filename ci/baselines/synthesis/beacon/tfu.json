@@ -1,0 +1,55 @@
+{
+  "tfu": {
+    "clock_mhz": 300,
+    "config_hash": "4f4656815fadee27",
+    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "dut": "tfu",
+    "profile": "fullgpu64",
+    "result": {
+      "bram": 0.0,
+      "build_time_s": 265,
+      "deep_endpoints": 0,
+      "deepest_paths": [
+        "10  tfu_unit/g_pes_0.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_0.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[0]",
+        "10  tfu_unit/g_pes_0.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_0.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[1]",
+        "10  tfu_unit/g_pes_1.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_1.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[0]",
+        "10  tfu_unit/g_pes_1.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_1.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[1]",
+        "10  tfu_unit/g_pes_2.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_2.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[0]",
+        "10  tfu_unit/g_pes_2.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_2.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[1]",
+        "10  tfu_unit/g_pes_3.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_3.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[0]",
+        "10  tfu_unit/g_pes_3.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_3.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[1]",
+        "10  tfu_unit/g_pes_4.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_4.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[0]",
+        "10  tfu_unit/g_pes_4.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_4.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[1]"
+      ],
+      "dsp": 160,
+      "endpoints": 29237,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 90c5fd313",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 29522,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 159146,
+      "lutram": 0,
+      "max_levels": 10,
+      "pred_fmax_mhz": 334.1,
+      "risk_endpoints": 0,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "tfu_unit/g_pes_*_pe/interp/s1_reg": 9,
+        "tfu_unit/g_pes_*_pe/interp/s4b_reg": 9,
+        "tfu_unit/g_pes_*_pe/interp/s5_reg": 8,
+        "tfu_unit/g_pes_*_pe/interp/s6_reg": 10,
+        "tfu_unit/g_pes_*_pe/interp/s7_reg": 9,
+        "tfu_unit/g_pes_*_pe/s0_reg": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 4736,
+      "watch_levels": 8
+    }
+  }
+}

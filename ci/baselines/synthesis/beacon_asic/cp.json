@@ -1,0 +1,40 @@
+{
+  "cp": {
+    "clock_mhz": 1000,
+    "config_hash": "f0f17b3ef5424aa5",
+    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "dut": "cp",
+    "profile": "fullgpu64",
+    "result": {
+      "build_time_s": 60,
+      "cells": 136731,
+      "endpoints": 12385,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 90c5fd313",
+        "pdk": "asap7",
+        "xlen": 64
+      },
+      "ff": 10462,
+      "fmax_mhz": 777.0,
+      "macros": 1,
+      "max_stages": 44,
+      "overhead_ps": 231,
+      "period_ps": 1287,
+      "stage_ps": 24,
+      "tied_bits": 64,
+      "tied_ports": [
+        {
+          "bits": 32,
+          "port": "u_dut.dbg_host_r_counts",
+          "width": 32
+        },
+        {
+          "bits": 32,
+          "port": "u_dut.dbg_host_w_counts",
+          "width": 32
+        }
+      ]
+    }
+  }
+}

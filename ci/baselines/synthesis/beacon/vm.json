@@ -1,131 +1,109 @@
 {
   "vm": {
     "clock_mhz": 250,
-    "config_hash": "704e9337c8e2347d",
-    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2",
+    "config_hash": "29e11df45108b901",
+    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "vm",
+    "profile": "fullgpu64",
     "result": {
-      "bram": 159.0,
-      "build_time_s": 165,
-      "deep_endpoints": 0,
+      "bram": 0.0,
+      "build_time_s": 315,
+      "deep_endpoints": 5928,
       "deepest_paths": [
-        "10  l2tlb/mshr/drain_rr_r[0] -> l2tlb/mshr/reqpool/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram.ra[0]",
-        "10  l2tlb/mshr/drain_rr_r[0] -> l2tlb/mshr/reqpool/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram.ra[1]",
-        "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_way.d[0]",
-        "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_ppn.d[0]",
-        "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_ppn.d[1]",
-        "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_ppn.d[2]",
-        "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_ppn.d[3]",
-        "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_ppn.d[4]",
-        "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_ppn.d[5]",
-        "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_ppn.d[6]"
+        "31  g_sockets_0.dmmu/g_reserve.requests_r[0] -> g_sockets_0.dmmu/tlb/mshr/count_r.d[0]",
+        "31  g_sockets_0.dmmu/g_reserve.requests_r[0] -> g_sockets_0.dmmu/tlb/mshr/count_r.d[1]",
+        "31  g_sockets_0.dmmu/g_reserve.requests_r[0] -> g_sockets_0.dmmu/tlb/mshr/count_r.d[2]",
+        "31  g_sockets_0.dmmu/g_reserve.requests_r[0] -> g_sockets_0.dmmu/tlb/mshr/count_r.d[3]",
+        "31  g_sockets_0.dmmu/g_reserve.requests_r[0] -> g_sockets_0.dmmu/tlb/mshr/count_r.d[4]",
+        "31  g_sockets_0.dmmu/g_reserve.requests_r[0] -> g_sockets_0.dmmu/tlb/mshr/count_r.d[5]",
+        "31  g_sockets_0.dmmu/g_reserve.requests_r[0] -> g_sockets_0.dmmu/tlb/mshr/count_r.d[6]",
+        "31  g_sockets_0.dmmu/g_reserve.requests_r[0] -> g_sockets_0.dmmu/tlb/mshr/count_r.d[7]",
+        "31  g_sockets_1.dmmu/g_reserve.requests_r[0] -> g_sockets_1.dmmu/tlb/mshr/count_r.d[0]",
+        "31  g_sockets_1.dmmu/g_reserve.requests_r[0] -> g_sockets_1.dmmu/tlb/mshr/count_r.d[1]"
       ],
       "dsp": 0,
-      "endpoints": 160322,
+      "endpoints": 1826147,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
-        "xlen": 32
+        "xlen": 64
       },
-      "ff": 154402,
+      "ff": 1442077,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 195207,
-      "lutram": 14553,
-      "max_levels": 10,
-      "pred_fmax_mhz": 256.3,
-      "risk_endpoints": 230,
-      "tied_bits": 118,
+      "lut": 1187751,
+      "lutram": 10436,
+      "max_levels": 31,
+      "pred_fmax_mhz": 233.4,
+      "risk_endpoints": 4236,
+      "tied_bits": 2072,
       "tied_ports": [
         {
-          "bits": 32,
-          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.data_in",
-          "width": 32
-        },
-        {
-          "bits": 32,
-          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.data_in",
-          "width": 32
-        },
-        {
-          "bits": 20,
+          "bits": 92,
           "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.attr_in",
-          "width": 20
+          "width": 92
         },
         {
-          "bits": 20,
+          "bits": 92,
+          "port": "g_sockets_0.g_immu.g_immu_bind_1.g_fetch_req.fetch_req.attr_in",
+          "width": 92
+        },
+        {
+          "bits": 92,
+          "port": "g_sockets_0.g_immu.g_immu_bind_2.g_fetch_req.fetch_req.attr_in",
+          "width": 92
+        },
+        {
+          "bits": 92,
+          "port": "g_sockets_0.g_immu.g_immu_bind_3.g_fetch_req.fetch_req.attr_in",
+          "width": 92
+        },
+        {
+          "bits": 92,
           "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.attr_in",
-          "width": 20
+          "width": 92
         },
         {
-          "bits": 4,
-          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.byteen_in",
-          "width": 4
+          "bits": 92,
+          "port": "g_sockets_1.g_immu.g_immu_bind_1.g_fetch_req.fetch_req.attr_in",
+          "width": 92
         },
         {
-          "bits": 4,
-          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.byteen_in",
-          "width": 4
+          "bits": 92,
+          "port": "g_sockets_1.g_immu.g_immu_bind_2.g_fetch_req.fetch_req.attr_in",
+          "width": 92
         },
         {
-          "bits": 1,
-          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.rw_in",
-          "width": 1
+          "bits": 92,
+          "port": "g_sockets_1.g_immu.g_immu_bind_3.g_fetch_req.fetch_req.attr_in",
+          "width": 92
         },
         {
-          "bits": 1,
-          "port": "g_sockets_0.mmu_snoop.dcr_bus_out_if_rsp_valid",
-          "width": 1
+          "bits": 92,
+          "port": "g_sockets_2.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.attr_in",
+          "width": 92
         },
         {
-          "bits": 1,
-          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.rw_in",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "g_sockets_1.mmu_snoop.dcr_bus_out_if_rsp_valid",
-          "width": 1
+          "bits": 92,
+          "port": "g_sockets_2.g_immu.g_immu_bind_1.g_fetch_req.fetch_req.attr_in",
+          "width": 92
         }
       ],
       "units": {
-        "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 8,
-        "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 8,
-        "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
-        "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mem_req_queue/g_depth_n_dp_ram": 8,
-        "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 8,
-        "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
-        "g_sockets_*_dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
-        "g_sockets_*_dmmu": 9,
-        "g_sockets_*_dmmu/tlb/cam": 8,
-        "g_sockets_*_dmmu/tlb/mshr": 9,
-        "g_sockets_*_g_immu_icache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 8,
+        "<top>": 9,
+        "g_sockets_*_dmmu": 30,
+        "g_sockets_*_dmmu/g_pipe_*_out_pipe/g_eb2_stream_buffer": 10,
+        "g_sockets_*_dmmu/park_arb": 29,
+        "g_sockets_*_dmmu/tlb/cam": 9,
+        "g_sockets_*_dmmu/tlb/mshr": 31,
+        "g_sockets_*_dmmu/tlb/mshr/reqpool": 29,
         "g_sockets_*_g_immu_immu": 8,
-        "g_sockets_*_g_immu_immu/tlb/mshr": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_flush": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr/mshr_store": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/dirty_trans": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_dirty_store_dirty_store": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_partial_store_partial_store": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*_g_dirty___buffer_ex279": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*_g_dirty___buffer_ex280": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*_g_dirty___buffer_ex281": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/valid_store": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/g_amo_amo": 10,
-        "l2cache/g_cache_cache/g_banks_*_bank/g_amo_amo/g_commit_amo_unit": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue/g_depth_n_dp_ram": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/reg_s0": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/reg_s1": 8,
-        "l2cache/g_cache_cache/g_core_req_xbar_*_xbar_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
+        "g_sockets_*_g_immu_immu/park_arb": 8,
+        "g_sockets_*_g_immu_immu/tlb/mshr": 9,
+        "g_sockets_*_ummu": 8,
+        "g_sockets_*_ummu/tlb/cam": 9,
+        "g_sockets_*_ummu/tlb/mshr": 9,
         "l2tlb": 10,
         "l2tlb/mshr": 8,
         "l2tlb/mshr/payload_store": 8,
@@ -133,7 +111,7 @@
         "ptw/walk_cache": 8
       },
       "uram": 0,
-      "watch_endpoints": 5014,
+      "watch_endpoints": 60209,
       "watch_levels": 8
     }
   }
