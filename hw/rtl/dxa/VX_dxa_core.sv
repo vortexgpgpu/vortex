@@ -253,6 +253,10 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             dxa_perf.lmem_writes += worker_dxa_perf[w].lmem_writes;
             dxa_perf.gmem_latency += worker_dxa_perf[w].gmem_latency;
             dxa_perf.noslot_stalls += worker_dxa_perf[w].noslot_stalls;
+            dxa_perf.active       += worker_dxa_perf[w].active;
+            dxa_perf.port_stalls  += worker_dxa_perf[w].port_stalls;
+            dxa_perf.drain_stalls += worker_dxa_perf[w].drain_stalls;
+            dxa_perf.outstanding  += worker_dxa_perf[w].outstanding;
         end
     end
 `endif

@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **DXA occupancy counters.** `--perf=16` also prints `active`, `port_stalls`, `drain_stalls` and `outstanding` (MPM CSRs
+  0xB09-0xB0C, RTL and SimX), summed over the DXA workers per cycle: how busy the engine is and whether memory
+  back-pressure or the LMEM writer holds it. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §2.
 - **arrive.expect_tx in one instruction (`VX_CFG_BAR_ARRIVE_TX_ENABLE`, off; DXA).** `vx_barrier_arrive_expect_tx` (two
   instructions without the knob) adds a barrier's transactions and arrives. *Why:* -1.56% on a two-stage ring SGEMM, -0.2% on
   `sgemmx_tcu_wg` (rtlsim, 2026-12-18); +4 LUTs, +8 FFs, same depth. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §4.

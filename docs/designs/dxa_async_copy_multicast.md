@@ -75,10 +75,16 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   `VX_CFG_DXA_CONTEXTS = 2` (transfers per worker, any count of at least 1;
   §4.1),
   `VX_DCR_DXA_DESC_COUNT = 16`.
-- **Perf CSRs** `[csr_mpm_dxa]` 0xB03–0xB08 (transfers, gmem_reads,
-  gmem_dedup, lmem_writes, gmem_latency, noslot_stalls),
+- **Perf CSRs** `[csr_mpm_dxa]` 0xB03–0xB0C (transfers, gmem_reads,
+  gmem_dedup, lmem_writes, gmem_latency, noslot_stalls, active,
+  port_stalls, drain_stalls, outstanding),
   where gmem_latency sums each transfer's read span with one context and
-  each transfer's lifetime, from start to completion, with several,
+  each transfer's lifetime, from start to completion, with several. The last
+  four are summed over the workers, one per cycle: active, a transfer is
+  running; port_stalls, a read is ready but its GMEM port refuses it (memory
+  back-pressure); drain_stalls, a returned line waits for the LMEM writer;
+  outstanding adds the GMEM reads in flight, so outstanding / active is the
+  average a running worker keeps,
   `VX_DCR_MPM_CLASS_DXA = 16`
   ([`VX_types.toml:767-780`](../../VX_types.toml#L767)).
 - **Transaction barrier operands.** A copy completes on a local barrier
