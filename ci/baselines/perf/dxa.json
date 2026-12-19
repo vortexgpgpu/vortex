@@ -1,4 +1,15 @@
 {
+  "dxa:perf_gate-copy-bench:rtlsim": {
+    "32": {
+      "cycles": 13182,
+      "instrs": 3172
+    },
+    "app": "dxa_copy",
+    "args": "-d2 -s1 64",
+    "config_hash": "bcebc8ea541a2a9f",
+    "configs": "-DVX_CFG_EXT_DXA_ENABLE",
+    "driver": "rtlsim"
+  },
   "dxa:perf_gate-copy-mcast:rtlsim": {
     "32": {
       "cycles": 2959,
