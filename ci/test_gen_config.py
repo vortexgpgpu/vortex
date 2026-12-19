@@ -48,6 +48,27 @@ def test_cflags_of_a_rejected_configuration_exit_non_zero():
                                "(VX_config.toml [[check]])"
 
 
+def test_a_knob_the_toml_does_not_define_is_rejected():
+    # The knob VX_CFG_NUM_DXA_CORES replaced: nothing would read it.
+    with pytest.raises(ValueError, match="VX_CFG_NUM_DXA_UNITS"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_UNITS=4", xlen=32)
+    p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
+                        "--cflags=-DVX_CFG_NUM_DXA_UNITS=4 -DVX_CFG_XLEN=32"],
+                       capture_output=True, text=True, check=False)
+    assert p.returncode != 0
+    assert p.stdout == ""
+
+
+@pytest.mark.parametrize("cflags", [
+    "-DVX_CFG_EXT_DXA_DISABLE",              # X_DISABLE sets X_ENABLE
+    "-DVX_CFG_TCU_TYPE_DPI",                 # <ENUM>_<value> sets <ENUM>
+    "-DVX_CFG_NUM_DXA_CORES=4",              # a derived knob a case may set
+    "-DUSE_DXA=1 -DWGMMA_NRC=32",            # an app's own macros are not knobs
+])
+def test_flags_that_name_a_knob_or_no_knob_resolve(cflags):
+    gc.resolve_config(VX_CONFIG, cflags, xlen=64)
+
+
 def write_config(tmp_path, check, extra=""):
     path = tmp_path / "VX_config.toml"
     path.write_text(f"""\

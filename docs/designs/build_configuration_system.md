@@ -170,13 +170,19 @@ a generator error rather than a silent fallback.
 Builtins and params are read-only: assigning one in a config table, or
 overriding one with `-D`, is a generator error.
 
-### 4.4 Unrecognized overrides are not an error
+### 4.4 Unrecognized overrides
 
-The generator does not reject a `-D` naming a key it does not know — the flag
-may be meant for the compiler, not the configuration. The consequence is that
-a **misspelled or un-prefixed knob is silently ignored**: `-DL2_ENABLE` or
-`-DICACHE_DISABLE` changes nothing, because the keys are `VX_CFG_L2_ENABLE`
-and `VX_CFG_ICACHE_ENABLE`. Always spell the full prefix.
+A `-DVX_CFG_*` flag that names no knob of `VX_config.toml` is a generator
+error: nothing would read a renamed or removed knob, and the build would get the
+default without a word. The flag is read as an override is (`X_DISABLE` sets
+`X_ENABLE`, `<ENUM>_<value>` sets `<ENUM>`); `VX_CFG_XLEN` is always accepted,
+since the build passes it. `ci/testcase.py lint` applies the same rule
+(`gen_config.unknown_knobs`) to every test case and gate entry before any build.
+
+A `-D` without the `VX_CFG_` prefix passes untouched: it may be an app's own
+macro (`-DUSE_DXA=1`). So an un-prefixed knob is still silently ignored:
+`-DL2_ENABLE` or `-DICACHE_DISABLE` changes nothing, because the keys are
+`VX_CFG_L2_ENABLE` and `VX_CFG_ICACHE_ENABLE`. Always spell the full prefix.
 
 ### 4.5 Rules between knobs
 

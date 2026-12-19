@@ -732,7 +732,10 @@ def _canonical_define(tok: str, enums: Dict[str, EnumSpec]) -> Optional[str]:
   defs = _parse_defines([tok])
   if not defs:
     return None
-  d = defs[0]
+  return _define_knob(defs[0], enums)
+
+
+def _define_knob(d: Define, enums: Dict[str, EnumSpec]) -> str:
   if d.name.endswith("_DISABLE"):
     return d.name[:-len("_DISABLE")] + "_ENABLE"
   if d.name in enums:
@@ -1876,7 +1879,34 @@ def _load_checked_profile(c: _Config, config_path: str, name: str,
   return prof
 
 
+def unknown_knobs(c: _Config, defs: List[Define]) -> List[str]:
+  """The VX_CFG_* knobs these -D flags set that the config does not define.
+
+  Only a config that defines VX_CFG_* knobs owns the namespace (VX_types.toml
+  reads them as externs). A flag is read as _apply_overrides reads it: X_DISABLE
+  sets X_ENABLE, <ENUM>_<value> sets <ENUM>. Read-only symbols have their own error.
+  """
+  knobs = {k for k in c.toml_defs if _has_public_scope(k)} | set(c.enums)
+  if not any(k.startswith("VX_CFG_") for k in knobs):
+    return []
+  ro = c.params_set | set(c.builtins.keys()) | c.externs_set
+  unknown: List[str] = []
+  for d in defs:
+    knob = _define_knob(d, c.enums)
+    if re.fullmatch(r"VX_CFG_XLEN(_\d+)?", knob):
+      continue  # the build passes XLEN, declared or not
+    if knob.startswith("VX_CFG_") and knob not in knobs and knob not in ro and knob not in unknown:
+      unknown.append(knob)
+  return unknown
+
+
 def _checked_overrides(c: _Config, defs: List[Define]) -> Dict[str, Any]:
+  # Nothing reads a -D for a renamed or removed knob: the build would get the
+  # default without a word.
+  unknown = unknown_knobs(c, defs)
+  if unknown:
+    raise ValueError(f"-D for knob(s) the config does not define: {', '.join(unknown)} "
+                     "(renamed or removed?)")
   overrides, _explicit = _apply_overrides(defs, c.enums)
   # - A name declared under [[param]] / [[builtin]] / [[extern]] is a read-only symbol used only for expression evaluation.
   ro = c.params_set | set(c.builtins.keys()) | c.externs_set

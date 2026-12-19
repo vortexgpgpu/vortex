@@ -209,15 +209,15 @@ You can override these values at build time using the `CONFIGS` environment vari
 |-------------|-----------|---------|----------------|
 | L1 Data     | `VX_CFG_DCACHE_SIZE` | 16384 | `-DVX_CFG_DCACHE_SIZE=16384` |
 | L1 Instruction | `VX_CFG_ICACHE_SIZE` | 16384 | `-DVX_CFG_ICACHE_SIZE=16384` |
-| L2 Cache    | `VX_CFG_L2_CACHE_SIZE` | 1048576 | `-DVX_CFG_L2_CACHE_SIZE=1048576` |
-| L3 Cache    | `VX_CFG_L3_CACHE_SIZE` | 2097152 | `-DVX_CFG_L3_CACHE_SIZE=2097152` |
+| L2 Cache    | `VX_CFG_L2_SIZE` | 1048576 | `-DVX_CFG_L2_SIZE=1048576` |
+| L3 Cache    | `VX_CFG_L3_SIZE` | 2097152 | `-DVX_CFG_L3_SIZE=2097152` |
 
 **Note:** All sizes must be specified in **bytes**.
 
 **Example:** Running with custom cache sizes
 
 ```bash
-$ CONFIGS="-DVX_CFG_DCACHE_SIZE=16384 -DVX_CFG_L2_CACHE_SIZE=1048576 -DVX_CFG_L3_CACHE_SIZE=2097152" \
+$ CONFIGS="-DVX_CFG_DCACHE_SIZE=16384 -DVX_CFG_L2_SIZE=1048576 -DVX_CFG_L3_SIZE=2097152" \
 ./ci/blackbox.sh --driver=simx --clusters=1 --cores=4 --warps=4 --threads=4 --args="path-to-test-file"
 ```
 Output from terminal:

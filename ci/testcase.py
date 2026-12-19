@@ -480,14 +480,11 @@ def _profile_defines(root, name):
 def lint_config_knobs(cases, root):
     """Every -DVX_CFG_* a case or a gate entry sets names a knob of VX_config.toml.
 
-    gen_config.py passes a -D it does not know through to the compiler, where
-    nothing reads it: a case that names a renamed or removed knob builds the
-    default without a word. A flag is matched the way gen_config.py reads it
-    (X_DISABLE sets X_ENABLE, <ENUM>_<value> sets <ENUM>).
+    gen_config.py rejects such a build; the lint names the case before any
+    build, by the same rule (gen_config.unknown_knobs).
     """
     import gen_config
     cfg = gen_config._load_config(os.path.join(root, "VX_config.toml"))
-    knobs = {k for k in cfg.toml_defs if gen_config._has_public_scope(k)} | set(cfg.enums)
     sources = [(c.id, _subst(c.configs, c.xlens[0])) for c in cases]
     for gate, _flow in _GATE_FLOWS:
         spec = os.path.join(root, "ci", "testcases", gate + ".yaml")
@@ -497,13 +494,9 @@ def lint_config_knobs(cases, root):
                     sources.append(("{}:{}".format(gate, b["id"]), b.get("configs") or ""))
     errors = []
     for where, configs in sources:
-        for t in configs.split():
-            if not t.startswith("-DVX_CFG_"):
-                continue
-            knob = gen_config._canonical_define(t, cfg.enums)
-            if knob not in knobs:
-                errors.append("{}: configs set {}, which VX_config.toml does not define "
-                              "(a renamed or removed knob builds the default)".format(where, knob))
+        for knob in gen_config.unknown_knobs(cfg, gen_config._parse_defines(configs.split())):
+            errors.append("{}: configs set {}, which VX_config.toml does not define "
+                          "(renamed or removed?)".format(where, knob))
     return errors
 
 
