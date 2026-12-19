@@ -648,6 +648,19 @@ tests:
   tolerance: 0.02
   xlen:
   - 64
+# Multi-request: the four LSU blocks' tile loads and stores share the four
+# banks' passes, which saves 12% of the cycles at XLEN 64 (SimX, 210,146 ->
+# 184,844): the tolerance is below that, and a model that takes one request a
+# cycle fails.
+- id: parity-sgemm2-lmem-multi-req
+  check: model_parity
+  via: blackbox
+  app: sgemm2
+  args: -n64 -t16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_LMEM_MULTI_REQ_ENABLE
+  tolerance: 0.02
+  xlen:
+  - 64
 - id: parity-sgemm2-lmem-wide
   check: model_parity
   via: blackbox

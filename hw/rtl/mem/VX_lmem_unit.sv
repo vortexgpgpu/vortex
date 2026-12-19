@@ -34,6 +34,14 @@
 // computed apart, registered to keep the 64-bit ALU off the SRAM write path, and
 // written to both banks a cycle later than a word atomic's, so nothing reaches
 // the banks in the three cycles after a wide atomic's pass.
+//
+// With multi-request (MULTI_REQ), the engine takes two blocks' requests in one
+// cycle, as one request of two contexts, and arbitrates the banks among the
+// lanes of both. The arbiter chooses two blocks a cycle ahead, and pairs them
+// only if both requests waiting then stay for the next cycle and neither is an
+// atomic, which goes alone; a second block left out comes first in the next
+// choice. The round-robin order moves past the blocks taken only. Two
+// responses a cycle reach the blocks' response registers.
 module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
 
@@ -62,7 +70,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter AMO_ENABLE    = 0,
 
     // Plain stores to different 4-byte units of one bank word share its access
-    parameter STORE_MERGE   = 0
+    parameter STORE_MERGE   = 0,
+
+    // Take two blocks' requests a cycle, as one request
+    parameter MULTI_REQ     = 0
 ) (
     input wire clk,
     input wire reset,
@@ -87,6 +98,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     localparam BLOCK_BITS      = `CLOG2(NUM_BLOCKS);
     localparam BLOCK_WIDTH     = `UP(BLOCK_BITS);
     localparam DMA_SHARED      = DMA_WR_ENABLE && DMA_RD_ENABLE;
+    // the blocks' requests the engine takes a cycle
+    localparam NUM_CTX         = ((MULTI_REQ != 0) && (NUM_BLOCKS > 1)) ? 2 : 1;
     // A pass's response reaches its block's response register four cycles
     // after the pass at the earliest, and its slot is free for a pass the cycle
     // after the block takes it: eight slots keep one pass per cycle going.
@@ -175,34 +188,130 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire                   a_req_ready;
     wire                   a_busy;
     wire                   a_holds_write;
-    wire [BLOCK_WIDTH-1:0] a_req_block;
+    // the blocks of the request's contexts; the second holds one with a_req_pair
+    wire [NUM_CTX-1:0][BLOCK_WIDTH-1:0] a_req_block;
+    wire                   a_req_pair;
+
+    wire [NUM_CTX-1:0]                                   a_req_rw;
+    wire [NUM_CTX-1:0]                                   a_req_read;
+    wire [NUM_CTX-1:0][NUM_LANES-1:0]                    a_req_mask;
+    wire [NUM_CTX-1:0][NUM_LANES-1:0][ADDR_WIDTH-1:0]    a_req_addr;
+    wire [NUM_CTX-1:0][NUM_LANES-1:0][PAYLOAD_WIDTH-1:0] a_req_payload;
+    wire [NUM_CTX-1:0][TAG_WIDTH-1:0]                    a_req_tag;
+
+    for (genvar c = 0; c < NUM_CTX; ++c) begin : g_req_ctx
+        assign a_req_rw[c]      = in_rw[a_req_block[c]];
+        assign a_req_read[c]    = in_read[a_req_block[c]];
+        assign a_req_mask[c]    = in_mask[a_req_block[c]];
+        assign a_req_addr[c]    = in_addr[a_req_block[c]];
+        assign a_req_payload[c] = in_payload[a_req_block[c]];
+        assign a_req_tag[c]     = in_tag[a_req_block[c]];
+    end
 
     wire [NUM_BANKS-1:0]                      a_bank_valid;
-    wire                                      a_bank_rw;
+    wire [NUM_BANKS-1:0]                      a_bank_rw;
     wire                                      a_bank_amo;
     wire [ATTR_WIDTH-1:0]                     a_bank_attr;
     wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] a_bank_addr;
     wire [NUM_BANKS-1:0][PAYLOAD_WIDTH-1:0]   a_bank_payload;
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0]      a_bank_rdata;
 
-    wire                                 a_rsp_valid;
-    wire                                 a_rsp_take;
-    wire [DONE_WIDTH-1:0]                a_rsp_done;
-    wire [BLOCK_WIDTH-1:0]               a_rsp_block;
-    wire [NUM_LANES-1:0]                 a_rsp_mask;
-    wire [NUM_LANES-1:0][WORD_WIDTH-1:0] a_rsp_data;
-    wire [TAG_WIDTH-1:0]                 a_rsp_tag;
+    wire [NUM_CTX-1:0]                                a_rsp_valid;
+    wire [NUM_CTX-1:0]                                a_rsp_take;
+    wire [DONE_WIDTH-1:0]                             a_rsp_done;
+    wire [NUM_CTX-1:0][BLOCK_WIDTH-1:0]               a_rsp_block;
+    wire [NUM_CTX-1:0][NUM_LANES-1:0]                 a_rsp_mask;
+    wire [NUM_CTX-1:0][NUM_LANES-1:0][WORD_WIDTH-1:0] a_rsp_data;
+    wire [NUM_CTX-1:0][TAG_WIDTH-1:0]                 a_rsp_tag;
 
-    wire [NUM_LANES-1:0] a_perf_served;
-    wire                 a_perf_store;
-    wire                 a_perf_replay;
-    wire                 a_perf_held;
+    wire [NUM_CTX-1:0][NUM_LANES-1:0] a_perf_served;
+    wire [NUM_CTX-1:0]                a_perf_store;
+    wire                              a_perf_replay;
+    wire                              a_perf_held;
 
     // Block arbitration. The ready each block sees comes from a register only:
     // the engine's block is chosen a cycle ahead, from the requests waiting
     // then, and the engine takes it if it is still there.
 
-    if (NUM_BLOCKS > 1) begin : g_multi_arb
+    if (NUM_CTX > 1) begin : g_pair_arb
+
+        // the two blocks the engine takes from next, whether it takes them as
+        // a pair, and the round-robin order's last choice
+        reg                   sel_valid_r;
+        reg                   pair_r;
+        reg [BLOCK_WIDTH-1:0] sel_r;
+        reg [BLOCK_WIDTH-1:0] sel2_r;
+        reg [BLOCK_WIDTH-1:0] last_r;
+
+        wire take_ready = sel_valid_r && a_req_ready;
+        wire pair = take_ready && pair_r;
+
+        for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_ready
+            assign in_ready[k] = (take_ready && (sel_r == BLOCK_WIDTH'(k)))
+                              || (pair && (sel2_r == BLOCK_WIDTH'(k)));
+        end
+
+        assign a_req_valid = take_ready && in_valid[sel_r];
+        assign a_req_pair  = pair;
+        assign a_req_block = {sel2_r, sel_r};
+
+        // The first choice is the single arbiter's: the order moves to it
+        // every cycle. A pair taken moves the order past its second block; a
+        // second block left out is the next first choice.
+        wire [BLOCK_WIDTH-1:0] last_n = pair ? sel2_r : last_r;
+
+        // the first two requesting blocks after last_n, round-robin
+        reg                   next_valid;
+        reg                   next2_valid;
+        reg [BLOCK_WIDTH-1:0] next;
+        reg [BLOCK_WIDTH-1:0] next2;
+        always @(*) begin
+            next_valid  = 1'b0;
+            next2_valid = 1'b0;
+            next        = '0;
+            next2       = '0;
+            for (integer i = 1; i <= NUM_BLOCKS; ++i) begin
+                logic [BLOCK_WIDTH:0]   pos;
+                logic [BLOCK_WIDTH-1:0] blk;
+                pos = (BLOCK_WIDTH+1)'(last_n) + (BLOCK_WIDTH+1)'(i);
+                if (pos >= (BLOCK_WIDTH+1)'(NUM_BLOCKS)) begin
+                    pos = pos - (BLOCK_WIDTH+1)'(NUM_BLOCKS);
+                end
+                blk = pos[BLOCK_WIDTH-1:0];
+                if (in_valid[blk]) begin
+                    if (~next_valid) begin
+                        next_valid = 1'b1;
+                        next       = blk;
+                    end else if (~next2_valid) begin
+                        next2_valid = 1'b1;
+                        next2       = blk;
+                    end
+                end
+            end
+        end
+
+        // The two go as a pair only if both requests waiting now stay for the
+        // next cycle, untaken, and neither is an atomic, which goes alone. A
+        // request that arrives next cycle is not known now: its block goes
+        // alone.
+        wire next_stays  = in_valid[next] && ~in_ready[next] && ~in_amo[next];
+        wire next2_stays = in_valid[next2] && ~in_ready[next2] && ~in_amo[next2];
+
+        always @(posedge clk) begin
+            if (reset) begin
+                sel_valid_r <= 1'b0;
+                pair_r      <= 1'b0;
+                last_r      <= BLOCK_WIDTH'(NUM_BLOCKS - 1);
+            end else begin
+                sel_valid_r <= next_valid;
+                pair_r      <= next2_valid && next_stays && next2_stays;
+                last_r      <= next_valid ? next : last_n;
+            end
+            sel_r  <= next;
+            sel2_r <= next2;
+        end
+
+    end else if (NUM_BLOCKS > 1) begin : g_multi_arb
 
         reg                   sel_valid_r;
         reg [BLOCK_WIDTH-1:0] sel_r;
@@ -215,6 +324,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
         assign a_req_valid = take && in_valid[sel_r];
         assign a_req_block = sel_r;
+        assign a_req_pair  = 1'b0;
 
         wire                   next_valid;
         wire [BLOCK_WIDTH-1:0] next;
@@ -248,6 +358,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         // one block: its request goes straight to the engine
         assign a_req_valid = in_valid[0];
         assign a_req_block = '0;
+        assign a_req_pair  = 1'b0;
         assign in_ready[0] = a_req_ready;
 
     end
@@ -263,20 +374,22 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .ATTR_WIDTH     (ATTR_WIDTH),
         .NUM_BLOCKS     (NUM_BLOCKS),
         .RSP_QUEUE_SIZE (RSP_QUEUE_SIZE),
-        .STORE_MERGE    (STORE_MERGE)
+        .STORE_MERGE    (STORE_MERGE),
+        .NUM_CTX        (NUM_CTX)
     ) engine_a (
         .clk          (clk),
         .reset        (reset),
         .req_valid    (a_req_valid),
+        .req_pair     (a_req_pair),
         .req_block    (a_req_block),
-        .req_rw       (in_rw[a_req_block]),
-        .req_read     (in_read[a_req_block]),
-        .req_amo      (in_amo[a_req_block]),
-        .req_attr     (in_attr[a_req_block]),
-        .req_mask     (in_mask[a_req_block]),
-        .req_addr     (in_addr[a_req_block]),
-        .req_payload  (in_payload[a_req_block]),
-        .req_tag      (in_tag[a_req_block]),
+        .req_rw       (a_req_rw),
+        .req_read     (a_req_read),
+        .req_amo      (in_amo[a_req_block[0]]),
+        .req_attr     (in_attr[a_req_block[0]]),
+        .req_mask     (a_req_mask),
+        .req_addr     (a_req_addr),
+        .req_payload  (a_req_payload),
+        .req_tag      (a_req_tag),
         .req_ready    (a_req_ready),
         .busy         (a_busy),
         .holds_write  (a_holds_write),
@@ -304,10 +417,13 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     `UNUSED_VAR ({a_busy, a_holds_write})
 
     // Responses. Each block has a response register, which takes the engine's
-    // queue head when it is empty or is being emptied. A response's queue slot
-    // is free again once its block has taken it on.
+    // queue head when it is empty or is being emptied. With two contexts, the
+    // second entry goes to another block in the same cycle, if the first is
+    // taken. A response's queue slot is free again once its block has taken it
+    // on.
 
     wire [NUM_BLOCKS-1:0] a_load;
+    wire [NUM_BLOCKS-1:0] a_load2;
     wire [NUM_BLOCKS-1:0] a_done;
 
     for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_rsp
@@ -318,21 +434,40 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
         wire rsp_fire = rsp_valid_r && lsu_mem_if[k].rsp_ready;
         wire rsp_free = ~rsp_valid_r || lsu_mem_if[k].rsp_ready;
-        wire a_hit    = a_rsp_valid && (a_rsp_block == BLOCK_WIDTH'(k));
+        wire a_hit    = a_rsp_valid[0] && (a_rsp_block[0] == BLOCK_WIDTH'(k));
 
         assign a_load[k] = rsp_free && a_hit;
         assign a_done[k] = rsp_fire;
 
-        always @(posedge clk) begin
-            if (reset) begin
-                rsp_valid_r <= 1'b0;
-            end else if (rsp_free) begin
-                rsp_valid_r <= a_hit;
+        if (NUM_CTX > 1) begin : g_pair
+            wire a_hit2 = a_rsp_valid[1] && (a_rsp_block[1] == BLOCK_WIDTH'(k))
+                       && (a_rsp_block[0] != BLOCK_WIDTH'(k)) && a_rsp_take[0];
+            assign a_load2[k] = rsp_free && a_hit2;
+            always @(posedge clk) begin
+                if (reset) begin
+                    rsp_valid_r <= 1'b0;
+                end else if (rsp_free) begin
+                    rsp_valid_r <= a_hit || a_hit2;
+                end
+                if (rsp_free) begin
+                    rsp_mask_r <= a_hit2 ? a_rsp_mask[1] : a_rsp_mask[0];
+                    rsp_data_r <= a_hit2 ? a_rsp_data[1] : a_rsp_data[0];
+                    rsp_tag_r  <= a_hit2 ? a_rsp_tag[1]  : a_rsp_tag[0];
+                end
             end
-            if (rsp_free) begin
-                rsp_mask_r <= a_rsp_mask;
-                rsp_data_r <= a_rsp_data;
-                rsp_tag_r  <= a_rsp_tag;
+        end else begin : g_single
+            assign a_load2[k] = 1'b0;
+            always @(posedge clk) begin
+                if (reset) begin
+                    rsp_valid_r <= 1'b0;
+                end else if (rsp_free) begin
+                    rsp_valid_r <= a_hit;
+                end
+                if (rsp_free) begin
+                    rsp_mask_r <= a_rsp_mask[0];
+                    rsp_data_r <= a_rsp_data[0];
+                    rsp_tag_r  <= a_rsp_tag[0];
+                end
             end
         end
 
@@ -343,7 +478,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     end
 
     `POP_COUNT(a_rsp_done, a_done);
-    assign a_rsp_take = (| a_load);
+    assign a_rsp_take[0] = (| a_load);
+    if (NUM_CTX > 1) begin : g_rsp_take2
+        assign a_rsp_take[1] = (| a_load2);
+    end else begin : g_no_rsp_take2
+        `UNUSED_VAR (a_load2)
+    end
 
     // DMA and atomic slots
 
@@ -650,7 +790,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .a_valid      (a_bank_valid[i]),
-            .a_rw         (a_bank_rw),
+            .a_rw         (a_bank_rw[i]),
             .a_amo        (a_bank_amo),
             .a_attr       (a_bank_attr),
             .a_addr       (a_bank_addr[i]),
@@ -665,8 +805,25 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     end
 
 `ifdef PERF_ENABLE
-    wire [`CLOG2(NUM_LANES+1)-1:0] perf_a_served;
-    `POP_COUNT(perf_a_served, a_perf_served);
+    // the lanes served this cycle that read (or are atomics) and that store
+    localparam PERF_LANES_W = `CLOG2(NUM_CTX * NUM_LANES + 1);
+    wire [PERF_LANES_W-1:0] perf_a_reads;
+    wire [PERF_LANES_W-1:0] perf_a_writes;
+    if (NUM_CTX > 1) begin : g_perf_pair
+        wire [NUM_CTX-1:0][NUM_LANES-1:0] perf_rd_lanes;
+        wire [NUM_CTX-1:0][NUM_LANES-1:0] perf_wr_lanes;
+        for (genvar c = 0; c < NUM_CTX; ++c) begin : g_lanes
+            assign perf_rd_lanes[c] = a_perf_store[c] ? '0 : a_perf_served[c];
+            assign perf_wr_lanes[c] = a_perf_store[c] ? a_perf_served[c] : '0;
+        end
+        `POP_COUNT(perf_a_reads, perf_rd_lanes);
+        `POP_COUNT(perf_a_writes, perf_wr_lanes);
+    end else begin : g_perf_single
+        wire [PERF_LANES_W-1:0] perf_a_served;
+        `POP_COUNT(perf_a_served, a_perf_served);
+        assign perf_a_reads  = a_perf_store[0] ? '0 : perf_a_served;
+        assign perf_a_writes = a_perf_store[0] ? perf_a_served : '0;
+    end
 
     wire [NUM_BLOCKS-1:0] perf_crsp_stall_per_blk;
     for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_perf_crsp
@@ -703,8 +860,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             perf_dma_rd_rows     <= '0;
             perf_dma_rd_stalls   <= '0;
         end else begin
-            perf_reads       <= perf_reads + PERF_CTR_BITS'(a_perf_store ? 0 : perf_a_served);
-            perf_writes      <= perf_writes + PERF_CTR_BITS'(a_perf_store ? perf_a_served : 0);
+            perf_reads       <= perf_reads + PERF_CTR_BITS'(perf_a_reads);
+            perf_writes      <= perf_writes + PERF_CTR_BITS'(perf_a_writes);
             perf_bank_stalls <= perf_bank_stalls + PERF_CTR_BITS'(a_perf_replay);
             perf_crsp_stalls <= perf_crsp_stalls + PERF_CTR_BITS'(perf_crsp_stalls_per_cycle);
             perf_pass_rows       <= perf_pass_rows + PERF_CTR_BITS'(| a_perf_served);
