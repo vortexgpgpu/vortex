@@ -106,7 +106,8 @@ protected:
     auto winner = arb_.select(mask);
     auto req = inputs[winner].pop();
     req.tag = (req.tag << bits_) | winner;
-    output.send(std::move(req), default_delay(inputs.size(), 1));
+    // Every shared port registers its winner, including a two-worker port.
+    output.send(std::move(req), 1);
     arb_.commit(winner);
   }
 
@@ -1155,7 +1156,9 @@ DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
       gmem_rsp_in.at(i) = &worker_rsp_in.at(i);
     }
 #ifdef SIMX_SOCKET_UNIT_MMU
-    // The unit MMU's lookup starts from a registered request: the DXA owns it.
+    // A shared multiport arbiter already provides the MMU input register.
+    if (kDxaMemPorts > 1 && port_workers(i) > 1)
+      continue;
     snprintf(sname, 100, "%s-gmem-out%d", name, i);
     auto out_reg = MemReqSlice::Create(sname, 1);
     gmem_req_out.at(i)->bind(&out_reg->In);
