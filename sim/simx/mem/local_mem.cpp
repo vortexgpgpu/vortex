@@ -344,7 +344,10 @@ protected:
     if (can != 0) {
       // the side served last yields to the other
       if ((can & (can - 1)) != 0) {
-        can &= dma_rd_first_ ? ~is_write : is_write;
+        uint32_t lost = can & (dma_rd_first_ ? is_write : ~is_write);
+        perf_stats_.dma_wr_stalls += __builtin_popcount(lost & is_write);
+        perf_stats_.dma_rd_stalls += __builtin_popcount(lost & ~is_write);
+        can &= ~lost;
       }
       for (uint32_t c = 0; c < n; ++c) {
         if (can & (1u << c)) {
@@ -355,13 +358,22 @@ protected:
     for (uint32_t c = 0; c < n; ++c) {
       if ((can & ~is_write) & (1u << c)) {
         this->dma_serve(c);
+        ++perf_stats_.dma_rd_rows;
       }
     }
     for (uint32_t c = 0; c < n; ++c) {
       if ((can & is_write) & (1u << c)) {
         this->dma_serve(c);
+        ++perf_stats_.dma_wr_rows;
       }
     }
+  }
+
+  // The engine's pass has room for its response, if it returns one.
+  bool pass_has_credit(const Engine& e, uint32_t rsp_count) const {
+    auto& req = e.s1.req;
+    bool has_rsp = !req.is_write() || req.is_amo();
+    return !has_rsp || rsp_count < RSP_QUEUE_SIZE;
   }
 
   // Issue the engine's next pass. Returns true when it was the request's last,
@@ -370,10 +382,11 @@ protected:
   bool issue_pass(Engine& e, uint32_t rsp_count) {
     auto& req = e.s1.req;
     bool has_rsp = !req.is_write() || req.is_amo();
-    if (has_rsp && rsp_count >= RSP_QUEUE_SIZE) {
+    if (!this->pass_has_credit(e, rsp_count)) {
       return false;
     }
     auto served = this->select_pass(req, e.pending);
+    ++perf_stats_.pass_rows;
 #if VX_CFG_EXT_A_ENABLED
     bool wide = false;
 #endif
@@ -565,6 +578,8 @@ public:
       dma_slot_ = dma_valid;
       if (!dma_valid && can_pass) {
         s1_ready = this->issue_pass(e, rsp_count);
+      } else if (dma_valid && can_pass && this->pass_has_credit(e, rsp_count)) {
+        ++perf_stats_.pass_dma_stalls;
       }
     }
 

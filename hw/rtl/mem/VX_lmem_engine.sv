@@ -111,11 +111,12 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     input wire                                       rsp_take,
     input wire [DONE_WIDTH-1:0]                      rsp_done,
 
-    // perf: lanes served by this cycle's pass, whether they store, and
-    // whether lanes were left over
+    // perf: lanes served by this cycle's pass, whether they store, whether
+    // lanes were left over, and a pass ready but held off by ~pass_en
     output wire [NUM_LANES-1:0]                      perf_served,
     output wire                                      perf_store,
-    output wire                                      perf_replay
+    output wire                                      perf_replay,
+    output wire                                      perf_held
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -499,6 +500,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     assign perf_served = pass_fire ? served : '0;
     assign perf_store  = s1_rw;
     assign perf_replay = pass_fire && ~s1_last;
+    assign perf_held   = s1_valid && s1_ready && ~pass_en && (~has_rsp || (credits != '0));
 
 `ifdef DBG_TRACE_MEM
     always @(posedge clk) begin

@@ -749,6 +749,25 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       print_dxa((int)rep_core, v);
     }
     print_dxa(-1, tot);
+
+    // LMEM bank-row sharing counters are per core: sum every core.
+    static const uint32_t kLmemCsrs[] = {
+      VX_CSR_MPM_DXA_LMEM_PASS_ROWS, VX_CSR_MPM_DXA_LMEM_PASS_STALLS,
+      VX_CSR_MPM_DXA_LMEM_WR_ROWS, VX_CSR_MPM_DXA_LMEM_WR_STALLS,
+      VX_CSR_MPM_DXA_LMEM_RD_ROWS, VX_CSR_MPM_DXA_LMEM_RD_STALLS};
+    constexpr size_t kNumLmemCsrs = sizeof(kLmemCsrs) / sizeof(kLmemCsrs[0]);
+    uint64_t lmem[kNumLmemCsrs] = {};
+    for (uint32_t core = 0; core < num_cores; ++core) {
+      for (size_t i = 0; i < kNumLmemCsrs; ++i) {
+        uint64_t v = 0;
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, kLmemCsrs[i], core, &v), { return err; });
+        lmem[i] += v;
+      }
+    }
+    perf_print(stream, "dxa-lmem: pass_rows=%" PRIu64 ", pass_dma_stalls=%" PRIu64
+               ", wr_rows=%" PRIu64 ", wr_lost_to_rd=%" PRIu64
+               ", rd_rows=%" PRIu64 ", rd_lost_to_wr=%" PRIu64,
+               lmem[0], lmem[1], lmem[2], lmem[3], lmem[4], lmem[5]);
   } break;
 
   case VX_DCR_MPM_CLASS_TCU: {

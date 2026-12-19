@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **LMEM bank-sharing counters.** `--perf=16` also prints a `dxa-lmem` line (MPM CSRs 0xB0D-0xB12, RTL and SimX, summed over
+  the cores): the bank rows the LSU passes, DXA row writes and TCU row reads got, and the cycles each lost to another. See
+  [DXA doc](docs/designs/dxa_async_copy_multicast.md) §2.
 - **DXA occupancy counters.** `--perf=16` also prints `active`, `port_stalls`, `drain_stalls` and `outstanding` (MPM CSRs
   0xB09-0xB0C, RTL and SimX), summed over the DXA workers per cycle: how busy the engine is and whether memory
   back-pressure or the LMEM writer holds it. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §2.

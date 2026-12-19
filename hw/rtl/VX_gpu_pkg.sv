@@ -2120,6 +2120,12 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] writes;
         logic [PERF_CTR_BITS-1:0] bank_stalls;
         logic [PERF_CTR_BITS-1:0] crsp_stalls;
+        logic [PERF_CTR_BITS-1:0] pass_rows;        // rows the LSU passes got
+        logic [PERF_CTR_BITS-1:0] pass_dma_stalls;  // cycles: a pass held off by a DMA request
+        logic [PERF_CTR_BITS-1:0] dma_wr_rows;      // DXA row writes
+        logic [PERF_CTR_BITS-1:0] dma_wr_stalls;    // cycles: a row write losing to a row read
+        logic [PERF_CTR_BITS-1:0] dma_rd_rows;      // TCU row reads
+        logic [PERF_CTR_BITS-1:0] dma_rd_stalls;    // cycles: a row read losing to a row write
     } lmem_perf_t;
 
     typedef struct packed {

@@ -1270,6 +1270,20 @@ VX_CSR_MPM_DXA_DRAIN_STALLS  = 0xB0B  # cycles: a returned line waiting for the 
 VX_CSR_MPM_DXA_DRAIN_STALLS_H  = 0xB8B
 VX_CSR_MPM_DXA_OUTSTANDING  = 0xB0C  # sum over cycles of the GMEM reads in flight
 VX_CSR_MPM_DXA_OUTSTANDING_H  = 0xB8C
+# LMEM bank-row sharing, per core (sum over the cores): the banks serve one
+# row a cycle to the LSU passes, the DXA row writes or the TCU row reads.
+VX_CSR_MPM_DXA_LMEM_PASS_ROWS  = 0xB0D  # LSU passes on the banks
+VX_CSR_MPM_DXA_LMEM_PASS_ROWS_H  = 0xB8D
+VX_CSR_MPM_DXA_LMEM_PASS_STALLS  = 0xB0E  # cycles: a pass held off by a DXA or TCU row request
+VX_CSR_MPM_DXA_LMEM_PASS_STALLS_H  = 0xB8E
+VX_CSR_MPM_DXA_LMEM_WR_ROWS  = 0xB0F  # DXA row writes
+VX_CSR_MPM_DXA_LMEM_WR_ROWS_H  = 0xB8F
+VX_CSR_MPM_DXA_LMEM_WR_STALLS  = 0xB10  # cycles: a DXA row write losing to a TCU row read
+VX_CSR_MPM_DXA_LMEM_WR_STALLS_H  = 0xB90
+VX_CSR_MPM_DXA_LMEM_RD_ROWS  = 0xB11  # TCU row reads
+VX_CSR_MPM_DXA_LMEM_RD_ROWS_H  = 0xB91
+VX_CSR_MPM_DXA_LMEM_RD_STALLS  = 0xB12  # cycles: a TCU row read losing to a DXA row write
+VX_CSR_MPM_DXA_LMEM_RD_STALLS_H  = 0xB92
 
 [csr_mpm_tcu]
 # PERF: WGMMA tile-buffer (per-core; summed across blocks)

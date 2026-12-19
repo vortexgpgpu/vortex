@@ -196,6 +196,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [NUM_LANES-1:0] a_perf_served;
     wire                 a_perf_store;
     wire                 a_perf_replay;
+    wire                 a_perf_held;
 
     // Block arbitration. The ready each block sees comes from a register only:
     // the engine's block is chosen a cycle ahead, from the requests waiting
@@ -297,7 +298,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .rsp_done     (a_rsp_done),
         .perf_served  (a_perf_served),
         .perf_store   (a_perf_store),
-        .perf_replay  (a_perf_replay)
+        .perf_replay  (a_perf_replay),
+        .perf_held    (a_perf_held)
     );
     `UNUSED_VAR ({a_busy, a_holds_write})
 
@@ -678,17 +680,39 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     reg [PERF_CTR_BITS-1:0] perf_bank_stalls;
     reg [PERF_CTR_BITS-1:0] perf_crsp_stalls;
 
+    // Bank-row sharing: rows each agent got, and the cycles it waited while
+    // another agent held the banks. A pass waits on a DMA request; the DMA
+    // ports wait on each other's round-robin turn.
+    reg [PERF_CTR_BITS-1:0] perf_pass_rows;
+    reg [PERF_CTR_BITS-1:0] perf_pass_dma_stalls;
+    reg [PERF_CTR_BITS-1:0] perf_dma_wr_rows;
+    reg [PERF_CTR_BITS-1:0] perf_dma_wr_stalls;
+    reg [PERF_CTR_BITS-1:0] perf_dma_rd_rows;
+    reg [PERF_CTR_BITS-1:0] perf_dma_rd_stalls;
+
     always @(posedge clk) begin
         if (reset) begin
             perf_reads       <= '0;
             perf_writes      <= '0;
             perf_bank_stalls <= '0;
             perf_crsp_stalls <= '0;
+            perf_pass_rows       <= '0;
+            perf_pass_dma_stalls <= '0;
+            perf_dma_wr_rows     <= '0;
+            perf_dma_wr_stalls   <= '0;
+            perf_dma_rd_rows     <= '0;
+            perf_dma_rd_stalls   <= '0;
         end else begin
             perf_reads       <= perf_reads + PERF_CTR_BITS'(a_perf_store ? 0 : perf_a_served);
             perf_writes      <= perf_writes + PERF_CTR_BITS'(a_perf_store ? perf_a_served : 0);
             perf_bank_stalls <= perf_bank_stalls + PERF_CTR_BITS'(a_perf_replay);
             perf_crsp_stalls <= perf_crsp_stalls + PERF_CTR_BITS'(perf_crsp_stalls_per_cycle);
+            perf_pass_rows       <= perf_pass_rows + PERF_CTR_BITS'(| a_perf_served);
+            perf_pass_dma_stalls <= perf_pass_dma_stalls + PERF_CTR_BITS'(a_perf_held && ~amo_stall);
+            perf_dma_wr_rows     <= perf_dma_wr_rows + PERF_CTR_BITS'(dma_wr_fire);
+            perf_dma_wr_stalls   <= perf_dma_wr_stalls + PERF_CTR_BITS'(dma_wr_can && ~dma_wr_grant);
+            perf_dma_rd_rows     <= perf_dma_rd_rows + PERF_CTR_BITS'(dma_rd_fire);
+            perf_dma_rd_stalls   <= perf_dma_rd_stalls + PERF_CTR_BITS'(dma_rd_can && ~dma_rd_grant);
         end
     end
 
@@ -696,8 +720,14 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     assign lmem_perf.writes      = perf_writes;
     assign lmem_perf.bank_stalls = perf_bank_stalls;
     assign lmem_perf.crsp_stalls = perf_crsp_stalls;
+    assign lmem_perf.pass_rows       = perf_pass_rows;
+    assign lmem_perf.pass_dma_stalls = perf_pass_dma_stalls;
+    assign lmem_perf.dma_wr_rows     = perf_dma_wr_rows;
+    assign lmem_perf.dma_wr_stalls   = perf_dma_wr_stalls;
+    assign lmem_perf.dma_rd_rows     = perf_dma_rd_rows;
+    assign lmem_perf.dma_rd_stalls   = perf_dma_rd_stalls;
 `else
-    `UNUSED_VAR ({a_perf_served, a_perf_store, a_perf_replay})
+    `UNUSED_VAR ({a_perf_served, a_perf_store, a_perf_replay, a_perf_held})
 `endif
 
 `ifdef DBG_TRACE_MEM
