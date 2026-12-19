@@ -260,6 +260,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Multicast clusters that share a core rendezvous on their own barrier.** `vortex::group_barrier` takes a CTA slot (default 0);
   `sgemm_tcu_wg_dxa_mcast` and `cta_cluster` pass their rank-0 slot. On one barrier per core, one group's arrivals released
   another's issuer early: wrong results at four groups of 2 per core. Case: `sgemm_tcu_wg_dxa_mcast-nw32` (`dxa`).
+- **`sgemm2_dxa_mcast` caps its multicast group at 32 CTAs.** It made all of a core's warps one group (64 on `h100`), but a
+  multicast reaches 32 CTAs: the rest never got B and the kernel hung. Each group a core holds rendezvous on its own barrier
+  slot, which the host passes as a mask. Case: `sgemm2_dxa_mcast-nw64` (`dxa`).
 - **The near/far triangle clip makes at most 3 subtriangles.** A vertex the near plane cut could round onto the other side of
   the far plane than both ends of its edge: SIMT and SimX setup then wrote past their buffers, GEOM dropped a subtriangle. The
   vertex now takes its edge's side. Cases: `gfx_clip` (`unittest:sw`), `raster_geom_core` (`unittest:hw-raster-geom`).

@@ -1,7 +1,7 @@
 // sgemm2_dxa_mcast — Intra-core DXA multicast variant of sgemm2_dxa.
 //
 // Layout:
-//   - `mc_group_size` (= VX_CFG_NUM_WARPS per core) CTAs co-resident on one core.
+//   - `mc_group_size` (= VX_CFG_NUM_WARPS per core, at most 32) CTAs co-resident on one core.
 //   - Each CTA is single-warp (block_dim = tile_size × 1, exactly VX_CFG_NUM_THREADS).
 //   - Each CTA computes one row strip of C: (1 × tile_size) elements.
 //   - CTAs in the same column-block share the same B tile (chunk_k × tile_size)
@@ -44,7 +44,8 @@ __kernel void kernel_main(kernel_arg_t* arg) {
 
   vortex::barrier       local_A(0);
   vortex::barrier       local_B(1);
-  vortex::group_barrier group_B(2, mc_group_size);
+  // One rendezvous per resident group, in its rank-0 CTA's slot (see the host).
+  vortex::group_barrier group_B(2, mc_group_size, get_local_group_id() & arg->group_slot_mask);
   const bool is_loader_warp = (get_sub_group_id() == 0);
 
   if (is_loader_warp) {

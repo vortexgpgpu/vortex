@@ -310,6 +310,17 @@ tests:
   app: sgemm2_dxa_mcast
   configs: -DVX_CFG_EXT_DXA_ENABLE
   args: -n32 -t4
+# More warps than one multicast reaches (32 CTAs): the host caps the group, and
+# the two groups a core holds rendezvous on their own barriers.
+- id: sgemm2_dxa_mcast-nw64
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm2_dxa_mcast
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_LOG_SIZE=17
+  args: -n64 -t4
+  shape:
+    warps: 64
 - id: sgemm2_dxa_mcast-mc
   touches: [hw/rtl/VX_kmu.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv,
             hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/core/VX_cta_dispatch.sv,
