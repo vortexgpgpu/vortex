@@ -248,6 +248,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Design Compiler synthesis keeps interface modports, and `VX_tcu_unit_top` measures the WGMMA tile buffers.** Stripped
+  modports made every interface port inout (multiply-driven nets, a false 800 ns path); the wrapper's tied-off LMEM tag and
+  WGMMA uop fields let DC delete the tile buffers (+111 um2 for WGMMA, now +2,938 um2; ASAP7, 1 GHz, NT=32).
 - **The near/far triangle clip makes at most 3 subtriangles.** A vertex the near plane cut could round onto the other side of
   the far plane than both ends of its edge: SIMT and SimX setup then wrote past their buffers, GEOM dropped a subtriangle. The
   vertex now takes its edge's side. Cases: `gfx_clip` (`unittest:sw`), `raster_geom_core` (`unittest:hw-raster-geom`).
