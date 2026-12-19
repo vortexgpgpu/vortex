@@ -12,23 +12,23 @@
   },
   "dxa:perf_gate-copy-nt16:rtlsim": {
     "32": {
-      "cycles": 1747,
-      "instrs": 560
+      "cycles": 3222,
+      "instrs": 1080
     },
     "app": "dxa_copy",
-    "args": "-d1",
-    "config_hash": "bf5b7cff4b511ed1",
+    "args": "-d1 -1",
+    "config_hash": "ee4206da54016afc",
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
   "dxa:perf_gate-copy-nt4:rtlsim": {
     "32": {
-      "cycles": 6004,
-      "instrs": 1616
+      "cycles": 11294,
+      "instrs": 3576
     },
     "app": "dxa_copy",
-    "args": "-d1",
-    "config_hash": "7ea66c99a773d941",
+    "args": "-d1 -1",
+    "config_hash": "ad839168904bc931",
     "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
