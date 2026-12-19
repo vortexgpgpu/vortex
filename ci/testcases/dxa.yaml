@@ -98,6 +98,27 @@ tests:
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
   args: -d2 -t0 8 -t1 4 -m
+# Rows off line boundaries: strides that are not whole lines in every outer
+# dim, tiles that are not powers of two, rows spanning two lines, partial
+# lines. The 5-D tile steps every outer dim past a wrap of all the dims below
+# it, which the address generator's rolling-cursor deltas must undo.
+# -m checks the copied tiles (dxa_copy checks nothing without it).
+- id: dxa_copy-unaligned
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
+  args: -d3 -s0 26 -t0 13 -s1 6 -t1 3 -s2 6 -t2 3 -m
+- id: dxa_copy-unaligned5
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
+  args: -d5 -s0 10 -t0 5 -s1 4 -t1 2 -s2 4 -t2 2 -s3 4 -t3 2 -s4 6 -t4 3 -m
 - id: dxa_copy-2c2s
   via: blackbox
   drivers:
