@@ -305,12 +305,20 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
 
 `ifdef PERF_ENABLE
+    localparam PERF_READS_W = 16;
     reg [PERF_CTR_BITS-1:0] perf_transfers_r;
     reg [PERF_CTR_BITS-1:0] perf_gmem_reads_r;
     reg [PERF_CTR_BITS-1:0] perf_gmem_dedup_r;
     reg [PERF_CTR_BITS-1:0] perf_lmem_writes_r;
     reg [PERF_CTR_BITS-1:0] perf_gmem_lt_r;
     reg [PERF_CTR_BITS-1:0] perf_noslot_r;
+    reg [PERF_CTR_BITS-1:0] perf_active_r;
+    reg [PERF_CTR_BITS-1:0] perf_port_stalls_r;
+    reg [PERF_CTR_BITS-1:0] perf_drain_stalls_r;
+    reg [PERF_CTR_BITS-1:0] perf_outstanding_r;
+    reg [PERF_READS_W-1:0]  perf_reads_r;    // GMEM reads issued and not yet returned
+
+    wire perf_read_ret = gmem_bus_if.rsp_valid && gmem_bus_if.rsp_ready;
 
     // This cycle's contribution of each counter. One transfer at a time: its
     // totals, added at completion. Several overlap, so their events are added
@@ -320,7 +328,6 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign perf_gmem_reads_inc  = transfer_done ? perf_gmem_reqs : '0;
         assign perf_lmem_writes_inc = transfer_done ? perf_lmem_writes : '0;
         assign perf_gmem_lt_inc     = transfer_done ? perf_gmem_span_cycles : '0;
-        `UNUSED_VAR (ctx_active)
     end else begin : g_ctxn_perf
         assign perf_gmem_reads_inc  = 32'(gmem_req_fire);
         assign perf_lmem_writes_inc = 32'(smem_req_fire);
@@ -338,6 +345,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             perf_lmem_writes_r <= '0;
             perf_gmem_lt_r     <= '0;
             perf_noslot_r      <= '0;
+            perf_active_r      <= '0;
+            perf_port_stalls_r <= '0;
+            perf_drain_stalls_r <= '0;
+            perf_outstanding_r <= '0;
+            perf_reads_r       <= '0;
         end else begin
             if (stall_no_slot) begin
                 perf_noslot_r <= perf_noslot_r + PERF_CTR_BITS'(1);
@@ -346,6 +358,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             perf_gmem_reads_r  <= perf_gmem_reads_r + PERF_CTR_BITS'(perf_gmem_reads_inc);
             perf_lmem_writes_r <= perf_lmem_writes_r + PERF_CTR_BITS'(perf_lmem_writes_inc);
             perf_gmem_lt_r     <= perf_gmem_lt_r + PERF_CTR_BITS'(perf_gmem_lt_inc);
+            perf_active_r      <= perf_active_r + PERF_CTR_BITS'(|ctx_active);
+            perf_port_stalls_r <= perf_port_stalls_r + PERF_CTR_BITS'(ag_valid && ~ag_oob && ~ag_ready);
+            perf_drain_stalls_r <= perf_drain_stalls_r + PERF_CTR_BITS'(sw_valid && ~sw_ready);
+            perf_outstanding_r <= perf_outstanding_r + PERF_CTR_BITS'(perf_reads_r);
+            perf_reads_r       <= perf_reads_r + PERF_READS_W'(gmem_req_fire) - PERF_READS_W'(perf_read_ret);
         end
     end
     assign dxa_perf.transfers    = perf_transfers_r;
@@ -354,6 +371,10 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_perf.lmem_writes  = perf_lmem_writes_r;
     assign dxa_perf.gmem_latency = perf_gmem_lt_r;
     assign dxa_perf.noslot_stalls = perf_noslot_r;
+    assign dxa_perf.active       = perf_active_r;
+    assign dxa_perf.port_stalls  = perf_port_stalls_r;
+    assign dxa_perf.drain_stalls = perf_drain_stalls_r;
+    assign dxa_perf.outstanding  = perf_outstanding_r;
 `else
     `UNUSED_VAR (stall_no_slot)
     `UNUSED_VAR (ctx_active)

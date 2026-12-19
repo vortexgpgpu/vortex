@@ -710,37 +710,45 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
 
   case VX_DCR_MPM_CLASS_DXA: {
     // DXA counters are cluster-level; query representative core per cluster.
+    static const uint32_t kDxaCsrs[] = {
+      VX_CSR_MPM_DXA_TRANSFERS, VX_CSR_MPM_DXA_GMEM_READS, VX_CSR_MPM_DXA_GMEM_DEDUP,
+      VX_CSR_MPM_DXA_LMEM_WRITES, VX_CSR_MPM_DXA_GMEM_LT, VX_CSR_MPM_DXA_NOSLOT_STALLS,
+      VX_CSR_MPM_DXA_ACTIVE, VX_CSR_MPM_DXA_PORT_STALLS, VX_CSR_MPM_DXA_DRAIN_STALLS,
+      VX_CSR_MPM_DXA_OUTSTANDING};
+    constexpr size_t kNumDxaCsrs = sizeof(kDxaCsrs) / sizeof(kDxaCsrs[0]);
+    auto print_dxa = [&](int core, const uint64_t* v) {
+      // transfers, gmem_reads, gmem_dedup, lmem_writes, gmem_lt, noslot,
+      // active, port_stalls, drain_stalls, outstanding
+      double avg_lat = safe_div((double)v[4], (double)v[0]);
+      int dedup_pct  = calc_percent(v[2], v[1] + v[2]);
+      double avg_out = safe_div((double)v[9], (double)v[6]);
+      char line[384];
+      snprintf(line, sizeof(line),
+               "dxa: transfers=%" PRIu64 ", gmem_reads=%" PRIu64 ", gmem_dedup=%" PRIu64
+               " (rate=%d%%), lmem_writes=%" PRIu64 ", avg_gmem_lat=%.1f, noslot_stalls=%" PRIu64
+               ", active=%" PRIu64 ", port_stalls=%" PRIu64 ", drain_stalls=%" PRIu64
+               ", outstanding=%" PRIu64 " (avg=%.1f)",
+               v[0], v[1], v[2], dedup_pct, v[3], avg_lat, v[5], v[6], v[7], v[8], v[9], avg_out);
+      if (core >= 0) {
+        perf_print_core(stream, core, "%s", line);
+      } else {
+        perf_print(stream, "%s", line);
+      }
+    };
     uint64_t cores_per_cluster = (num_cores + num_clusters - 1) / num_clusters;
-    uint64_t tot_transfers = 0, tot_gmem_reads = 0, tot_gmem_dedup = 0;
-    uint64_t tot_lmem_writes = 0, tot_gmem_lt = 0, tot_noslot = 0;
+    uint64_t tot[kNumDxaCsrs] = {};
     for (uint32_t c = 0; c < num_clusters; ++c) {
       uint32_t rep_core = (uint32_t)(c * cores_per_cluster);
       if (rep_core >= num_cores)
         break;
-      uint64_t transfers = 0, gmem_reads = 0, gmem_dedup = 0, lmem_writes = 0, gmem_lt = 0, noslot = 0;
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_TRANSFERS,  rep_core, &transfers),  { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_GMEM_READS, rep_core, &gmem_reads), { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_GMEM_DEDUP, rep_core, &gmem_dedup), { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_LMEM_WRITES,rep_core, &lmem_writes),{ return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_GMEM_LT,    rep_core, &gmem_lt),    { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_NOSLOT_STALLS, rep_core, &noslot),   { return err; });
-      tot_transfers  += transfers;
-      tot_gmem_reads += gmem_reads;
-      tot_gmem_dedup += gmem_dedup;
-      tot_lmem_writes+= lmem_writes;
-      tot_gmem_lt    += gmem_lt;
-      tot_noslot     += noslot;
-      double avg_lat = safe_div((double)gmem_lt, (double)transfers);
-      int dedup_pct  = calc_percent(gmem_dedup, gmem_reads + gmem_dedup);
-      perf_print_core(stream, rep_core, "dxa: transfers=%" PRIu64 ", gmem_reads=%" PRIu64 ", gmem_dedup=%" PRIu64 " (rate=%d%%), lmem_writes=%" PRIu64 ", avg_gmem_lat=%.1f, noslot_stalls=%" PRIu64,
-                      transfers, gmem_reads, gmem_dedup, dedup_pct, lmem_writes, avg_lat, noslot);
+      uint64_t v[kNumDxaCsrs] = {};
+      for (size_t i = 0; i < kNumDxaCsrs; ++i) {
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, kDxaCsrs[i], rep_core, &v[i]), { return err; });
+        tot[i] += v[i];
+      }
+      print_dxa((int)rep_core, v);
     }
-    {
-      double avg_lat = safe_div((double)tot_gmem_lt, (double)tot_transfers);
-      int dedup_pct  = calc_percent(tot_gmem_dedup, tot_gmem_reads + tot_gmem_dedup);
-      perf_print(stream, "dxa: transfers=%" PRIu64 ", gmem_reads=%" PRIu64 ", gmem_dedup=%" PRIu64 " (rate=%d%%), lmem_writes=%" PRIu64 ", avg_gmem_lat=%.1f, noslot_stalls=%" PRIu64,
-                 tot_transfers, tot_gmem_reads, tot_gmem_dedup, dedup_pct, tot_lmem_writes, avg_lat, tot_noslot);
-    }
+    print_dxa(-1, tot);
   } break;
 
   case VX_DCR_MPM_CLASS_TCU: {

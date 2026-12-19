@@ -2168,6 +2168,10 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] lmem_writes;
         logic [PERF_CTR_BITS-1:0] gmem_latency;
         logic [PERF_CTR_BITS-1:0] noslot_stalls;
+        logic [PERF_CTR_BITS-1:0] active;
+        logic [PERF_CTR_BITS-1:0] port_stalls;
+        logic [PERF_CTR_BITS-1:0] drain_stalls;
+        logic [PERF_CTR_BITS-1:0] outstanding;
     } dxa_perf_t;
 `endif
 

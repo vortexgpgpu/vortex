@@ -300,6 +300,10 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
       CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WRITES, cluster_perf.dxa.lmem_writes);
       CSR_READ_64(VX_CSR_MPM_DXA_GMEM_LT, cluster_perf.dxa.total_latency);
       CSR_READ_64(VX_CSR_MPM_DXA_NOSLOT_STALLS, cluster_perf.dxa.noslot_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_ACTIVE, cluster_perf.dxa.active);
+      CSR_READ_64(VX_CSR_MPM_DXA_PORT_STALLS, cluster_perf.dxa.port_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_DRAIN_STALLS, cluster_perf.dxa.drain_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_OUTSTANDING, cluster_perf.dxa.outstanding);
     }
   } break;
 #endif

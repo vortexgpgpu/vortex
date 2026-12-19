@@ -135,6 +135,7 @@ public:
     uint32_t worker_id = 0;
     std::array<Xfer, VX_CFG_DXA_CONTEXTS> xfers;
     uint32_t agu_ctx = 0; // the transfer the address generator serves
+    uint32_t reads_out = 0; // GMEM reads issued and not yet returned
 
     // setup engine: the next transfer is set up while this one drains
     bool                    staged = false;
@@ -186,6 +187,7 @@ public:
       w.ag_idx = 0;
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
+      w.reads_out = 0;
     }
   }
 
@@ -250,6 +252,8 @@ public:
     // (the per-worker slot id).
     for (uint32_t worker_id = 0; worker_id < workers_.size(); ++worker_id) {
       auto& w = workers_[worker_id];
+      perf_stats_.active += (w.state == WState::RUNNING);
+      perf_stats_.outstanding += w.reads_out;
       if (w.state == WState::RUNNING) {
         tick_worker_smem_wr(w);
       }
@@ -642,6 +646,7 @@ private:
     bool defer = (VX_CFG_DXA_CONTEXTS == 1) ? (s.work.last && (w.issued_order.size() > 1))
                                             : pend_busy;
     if (defer ? defer_busy : pend_busy) {
+      ++perf_stats_.drain_stalls;
       return;
     }
     if (from_oob) {
@@ -649,6 +654,7 @@ private:
     } else {
       s.rsp_data = ch.peek().data;
       ch.pop();
+      --w.reads_out;
     }
     s.rsp_arrived = true;
     s.deferred    = defer;
@@ -689,8 +695,11 @@ private:
     mreq.uuid = w.xfers.at(w.agu_ctx).req.uuid;
 
     auto& ch = simobject_->worker_req_out.at(w.worker_id);
-    if (!ch.try_send(mreq)) return; // arb backpressure
-
+    if (!ch.try_send(mreq)) { // arb backpressure
+      ++perf_stats_.port_stalls;
+      return;
+    }
+    ++w.reads_out;
     allocate_slot(w, slot, lw);
   }
 

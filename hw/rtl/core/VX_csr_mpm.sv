@@ -182,6 +182,10 @@ module VX_csr_mpm import VX_gpu_pkg::*; #(
                         `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_WRITES,dcr_data_w, sysmem_perf.dxa.lmem_writes);
                         `CSR_READ_64(`VX_CSR_MPM_DXA_GMEM_LT,    dcr_data_w, sysmem_perf.dxa.gmem_latency);
                         `CSR_READ_64(`VX_CSR_MPM_DXA_NOSLOT_STALLS, dcr_data_w, sysmem_perf.dxa.noslot_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_ACTIVE,       dcr_data_w, sysmem_perf.dxa.active);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_PORT_STALLS,  dcr_data_w, sysmem_perf.dxa.port_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_DRAIN_STALLS, dcr_data_w, sysmem_perf.dxa.drain_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_OUTSTANDING,  dcr_data_w, sysmem_perf.dxa.outstanding);
                         default:;
                         endcase
                     end
