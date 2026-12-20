@@ -7,6 +7,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ## [Unreleased]
 
+- **Global barrier Core ID.** Queue the complete request payload so its Core ID follows the request data path
+  through the module-interface registration check in multi-socket FPGA builds.
+
 ### Added
 
 - **Every hardware profile builds in CI (`profiles`).** One SimX case per `profiles/*.json` runs vecadd and sgemm on one SM, when

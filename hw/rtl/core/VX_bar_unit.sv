@@ -47,7 +47,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
     // the count holds warps for a local barrier, cores for a global one
     localparam COUNT_W = `MAX(NW_WIDTH, CORE_ID_WIDTH);
     localparam BAR_STATEW = 1 + `VX_CFG_NUM_WARPS + COUNT_W + EVENT_WIDTH;
-    localparam GBAR_REQW = NB_WIDTH + CORE_ID_WIDTH;
+    localparam GBAR_REQW = $bits(gbar_req_t);
     localparam USE_GBAR = ((`VX_CFG_NUM_CORES * `VX_CFG_NUM_CLUSTERS) > 1);
 
     logic [`VX_CFG_NUM_WARPS-1:0] mask_r, mask_n;
@@ -391,7 +391,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
             .reset   (reset),
             .push    (gbar_enqueue),
             .pop     (req_pop),
-            .data_in ({gbar_enqueue_id, gbar_enqueue_size_m1}),
+            .data_in ({gbar_enqueue_id, gbar_enqueue_size_m1, core_id}),
             .data_out(req_queue_data),
             .empty   (req_empty),
             .alm_empty(req_alm_empty),
@@ -416,8 +416,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
         end
 
         assign gbar_bus_if.req_valid        = gbar_req_valid_r;
-        assign {gbar_bus_if.req_data.id, gbar_bus_if.req_data.size_m1} = req_queue_data;
-        assign gbar_bus_if.req_data.core_id = core_id;
+        assign gbar_bus_if.req_data         = gbar_req_t'(req_queue_data);
         assign gbar_bus_if.rsp_ready        = gbar_rsp_ready;
 
         `RUNTIME_ASSERT(~gbar_enqueue || ~gbar_pending_r[gbar_enqueue_id], ("%s duplicate global barrier generation: id=%0d", INSTANCE_ID, gbar_enqueue_id))
