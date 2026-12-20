@@ -17,7 +17,10 @@ non-Verilator build is `sim/engine.mk`):
 | `fsim` | Foldsim's cycle-based engine (`$(FOLDSIM_PATH)/bin/fsim`, in the toolchain's Foldsim prebuilt): each module class compiled once, 2-state, no waveform |
 
 Both engines run the same harness and RTL and give identical instruction and
-cycle counts. With `fsim`, `VCD`, `SAIF`, `DEBUG` and `SCOPE` stop the build
+cycle counts. One difference in what they can catch: fsim starts every
+register at zero, while the Verilator builds randomize registers that have no
+reset (`--x-initial unique`), so a missing reset that a random initial value
+would expose shows only on Verilator. With `fsim`, `VCD`, `SAIF`, `DEBUG` and `SCOPE` stop the build
 with an error naming Verilator. fsim builds the model from Verilator's own
 sources and defines; it does not lint. A Verilator build stops on any `-Wall`
 warning, so `make -C sim/<driver> lint` runs Verilator's `--lint-only` on the
