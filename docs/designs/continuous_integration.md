@@ -199,6 +199,7 @@ passes `ci` as the path.
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
 | `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory |
 | `lint-scope` | what of `rtl-lint` a diff needs: `full`, `changed` (test cases alone) or `none` |
+| `perf-varies` | the cases whose PERF totals vary from run to run on any engine (`perf_varies: <reason>`), and why |
 
 Selection is ordinary pytest:
 
@@ -728,6 +729,13 @@ nothing. Verilator stays where fsim cannot serve, an explicit list:
   `--lint-only` on each distinct RTL build the cells run on fsim (top, `CONFIGS`
   with the shape's defines, case environment), apart from the builds, which
   stay free of any Verilator elaboration.
+- a case whose PERF totals differ from run to run on either engine carries
+  `perf_varies: <reason>` and is compared on its result only; lint forbids a
+  `perf_gate` or `model_parity` check on it. `vulkan:rt-rtquery-full-rtl` is
+  one: its host side (the llvmpipe acceleration-structure build, or a table
+  keyed by pointer) makes a device program that depends on where the host's
+  allocations land, so its instructions move by up to 0.5% between any two
+  runs (exact only with ASLR off).
 
 fsim needs no install step: the Foldsim prebuilt, which carries fsim, is in
 the lite toolchain. A cell keeps fsim's class cache (`FOLDSIM_CPU_CACHE`, one

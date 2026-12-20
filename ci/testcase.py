@@ -235,6 +235,10 @@ class Spec:
         # differ in cycles from run to run on any engine; instructions and the
         # result stay exact.
         self.parity_cycles = entry.get("parity_cycles", defaults.get("parity_cycles", "gate"))
+        # `perf_varies: <reason>`: the run's PERF totals (instructions, cycles)
+        # differ from run to run on any engine, so they cannot be gated or
+        # compared between engines -- only the result is. No check may use them.
+        self.perf_varies = entry.get("perf_varies", defaults.get("perf_varies", ""))
         # an `-allfeat` variant: what it changed in the authored case (printed by
         # the runner, so a run shows which of the case's flags it overrode)
         self.allfeat_note = entry.get("_allfeat_note", "")
@@ -1300,6 +1304,16 @@ def cmd_engines(args):
     return 0
 
 
+def cmd_perf_varies(args):
+    """The cases whose PERF totals vary from run to run, with why: a
+    comparison of two runs (two engines, or a baseline) checks only their
+    result."""
+    for c in load_all():
+        if c.perf_varies:
+            print("{}\t{}".format(c.id, c.perf_varies))
+    return 0
+
+
 _SHAPE_DEFINES = {"clusters": "-DVX_CFG_NUM_CLUSTERS={}", "cores": "-DVX_CFG_NUM_CORES={}",
                   "warps": "-DVX_CFG_NUM_WARPS={}", "threads": "-DVX_CFG_NUM_THREADS={}",
                   "l2cache": "-DVX_CFG_L2_ENABLE", "l3cache": "-DVX_CFG_L3_ENABLE"}
@@ -1542,6 +1556,11 @@ def cmd_lint(args):
             errors.append("{}: parity_cycles is gate or report".format(c.id))
         elif c.parity_cycles != "gate" and c.check != "model_parity":
             errors.append("{}: parity_cycles needs check: model_parity".format(c.id))
+        if not isinstance(c.perf_varies, str):
+            errors.append("{}: perf_varies is a reason string".format(c.id))
+        elif c.perf_varies and c.check:
+            errors.append("{}: perf_varies: its PERF totals cannot be gated, so "
+                          "no {} check".format(c.id, c.check))
         if c.parity_geom and c.check != "model_parity":
             errors.append("{}: parity_geom needs check: model_parity".format(c.id))
         if c.parity_counters:
@@ -1615,6 +1634,9 @@ def main(argv=None):
     sub.add_parser("lint", help="validate the test cases").set_defaults(func=cmd_lint)
     sub.add_parser("engines", help="the cases that stay on Verilator, and why"
                    ).set_defaults(func=cmd_engines)
+    sub.add_parser("perf-varies", help="the cases whose PERF totals vary run to run, and why"
+                   ).set_defaults(func=cmd_perf_varies)
+
     ls = sub.add_parser("lint-scope", help="what of rtl-lint a diff needs: full, changed or none")
     ls.add_argument("--changed-from", dest="changed_from")
     ls.set_defaults(func=cmd_lint_scope)
