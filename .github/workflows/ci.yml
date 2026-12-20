@@ -63,6 +63,9 @@ jobs:
       profile: ${{ steps.q.outputs.profile }}
       toolchain: ${{ steps.vers.outputs.toolchain }}
       runtimes: ${{ steps.runtimes.outputs.cache-matched-key }}
+      rtl_lint: ${{ steps.q.outputs.rtl_lint }}
+      rtl_lint_from: ${{ steps.q.outputs.rtl_lint_from }}
+      rtl_lint_shards: ${{ steps.q.outputs.rtl_lint_shards }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -162,6 +165,15 @@ jobs:
           # CI passed, not from the previous push: a failed or cancelled run
           # verified nothing, so its changes must stay in the diff. An
           # indeterminate diff (no such commit, no base) escalates to full coverage.
+          # rtl-lint (below): all of it on every full run and push to the
+          # default branch, and for a change that reaches the RTL or this planner
+          # (or an indeterminate one); only the builds new since the base for a
+          # change to the test cases alone (testcase.py lint-scope); else none.
+          RTL_LINT=false; RTL_LINT_FROM=""
+          if [ "$EVENT" = "schedule" ] || [ -z "$TIER" ] || \
+             { [ "$EVENT" = "push" ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; }; then
+            RTL_LINT=true
+          fi
           if { [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; } && [ -n "$DRIVERS" ]; then
             BASE="$PR_BASE"
             if [ "$EVENT" = "push" ]; then
@@ -176,12 +188,22 @@ jobs:
               DRIVERS=$(printf '%s\n' "$DRIVERS" "$ESC" | tr ',' '\n' | grep . | sort -u | paste -sd,)
               echo "RTL-affecting change -> drivers=$DRIVERS"
             fi
+            if [ "$RTL_LINT" != true ]; then
+              case $(python3 ci/testcase.py lint-scope --changed-from="$BASE" || echo full) in
+                full)    RTL_LINT=true ;;
+                changed) RTL_LINT=true; RTL_LINT_FROM="$BASE" ;;
+              esac
+            fi
           fi
           F=""
           [ -n "$DRIVERS" ] && F="$F --drivers=$DRIVERS"
           [ -n "$TIER" ] && F="$F --tier=$TIER"
           cells=$(python3 ci/testcase.py matrix $F)
           echo "cells=$cells" >> "$GITHUB_OUTPUT"
+          echo "rtl_lint=$RTL_LINT" >> "$GITHUB_OUTPUT"
+          echo "rtl_lint_from=$RTL_LINT_FROM" >> "$GITHUB_OUTPUT"
+          [ -n "$RTL_LINT_FROM" ] && echo "rtl_lint_shards=[1]" >> "$GITHUB_OUTPUT" || echo "rtl_lint_shards=[1,2]" >> "$GITHUB_OUTPUT"
+          echo "rtl-lint: $RTL_LINT${RTL_LINT_FROM:+ (builds new since $RTL_LINT_FROM)}"
           [ "$cells" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
           # full toolchain (SST build + gem5) only when a cell needs sst or gem5
           if echo "$cells" | grep -qE '"needs": \[[^]]*"(sst|gem5)"'; then echo "profile=full" >> "$GITHUB_OUTPUT"; else echo "profile=lite" >> "$GITHUB_OUTPUT"; fi
@@ -344,20 +366,34 @@ jobs:
   # Verilator build stops on any -Wall warning, which is how each configuration
   # a case builds is linted; an fsim build does not lint, so the builds the
   # cells run on fsim are linted here instead, once per distinct top, CONFIGS
-  # and case environment (`ci/testcase.py rtl-lint --list` prints them).
+  # and case environment (`ci/testcase.py rtl-lint --list` prints them). A lint
+  # takes up to 12 GB (a wide tensor core): four run at a time, each under a
+  # quarter of the runner's memory, and one that needs more runs again alone.
+  # Two shards per XLEN keep each job near half an hour, beside the tests. All
+  # of it runs on a full run, a push to the default branch, and a change that
+  # reaches the RTL or the planner (or an indeterminate diff); a change to the
+  # test cases alone lints the builds it adds (one job per XLEN); any other
+  # change pays nothing.
   # ---------------------------------------------------------------------------
   rtl-lint:
     needs: [plan, build]
-    if: needs.plan.outputs.run == 'true'
+    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.rtl_lint == 'true'
+    name: rtl-lint (${{ matrix.xlen }}${{ needs.plan.outputs.rtl_lint_from && ', new builds' || format(', {0}/2', matrix.shard) }})
     strategy:
       fail-fast: false
       matrix:
         xlen: [32, 64]
+        shard: ${{ fromJSON(needs.plan.outputs.rtl_lint_shards || '[1,2]') }}
     runs-on: ubuntu-22.04
     env:
       VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
+      LINT_FROM: ${{ needs.plan.outputs.rtl_lint_from }}
+      LINT_SHARDS: ${{ needs.plan.outputs.rtl_lint_from && '1' || '2' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # --changed-from reads the base's test cases from history
+          fetch-depth: ${{ needs.plan.outputs.rtl_lint_from && '0' || '1' }}
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
@@ -371,7 +407,8 @@ jobs:
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
-          VX_XLEN=${{ matrix.xlen }} python3 ci/testcase.py rtl-lint
+          VX_XLEN=${{ matrix.xlen }} python3 ci/testcase.py rtl-lint --shard ${{ matrix.shard }}/$LINT_SHARDS \
+            ${LINT_FROM:+--changed-from "$LINT_FROM"}
 
   # ---------------------------------------------------------------------------
   # tests — one cell per (category, driver, xlen); pytest selects via markers.

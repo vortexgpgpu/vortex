@@ -1164,6 +1164,41 @@ def cmd_drivers(args):
     return 0
 
 
+def cmd_lint_scope(args):
+    """What of rtl-lint a diff needs: `full` when it reaches the RTL (a driver
+    it escalates), changes this planner or is indeterminate; `changed` when it
+    changes only test cases (a new or changed configuration can expose a
+    warning: `rtl-lint --changed-from` lints those); else `none`."""
+    ref = args.changed_from
+    changed = None if not ref or set(ref) <= set("0") else _changed_files(ref)
+    if changed is None or drivers_for_changes(changed) or "ci/testcase.py" in changed:
+        print("full")
+    elif any(f.startswith("ci/testcases/") for f in changed):
+        print("changed")
+    else:
+        print("none")
+    return 0
+
+
+def _testcases_at(ref, dest):
+    """ci/testcases at the merge base of `ref` and HEAD, extracted under
+    `dest`; None if git cannot."""
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if top.returncode != 0:
+        return None
+    top = top.stdout.strip()
+    # as _changed_files diffs: from the merge base, so the base's own later
+    # changes do not count as this change's
+    mb = subprocess.run(["git", "-C", top, "merge-base", ref, "HEAD"], capture_output=True, text=True)
+    arch = subprocess.run(["git", "-C", top, "archive", mb.stdout.strip() if mb.returncode == 0 else ref,
+                           "ci/testcases"], capture_output=True)
+    if arch.returncode != 0:
+        return None
+    if subprocess.run(["tar", "-x", "-C", dest], input=arch.stdout).returncode != 0:
+        return None
+    return os.path.join(dest, "ci", "testcases")
+
+
 def cmd_checks(args):
     """The check names. The workflow reads these to exclude a check's cases from
     every other category's cell, so a centralized check runs once, not twice.
@@ -1268,31 +1303,93 @@ def rtl_lint_set(cases, xlen):
     return points
 
 
+def _mem_available_kb():
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1])
+    return 0
+
+
 def cmd_rtl_lint(args):
     """Verilator's lint (`make -C sim/<driver> lint`) of every RTL build of the
-    run's cases that runs on another engine, in parallel; with --list, only
-    print them. Run from a build tree."""
-    xlen = int(args.xlen or os.environ.get("VX_XLEN", 32))
-    points = rtl_lint_set(load_all(), xlen)
-    if args.list:
-        for (sim_dir, env), cid in sorted(points.items()):
-            print("{}\t{}\t{}".format(cid, sim_dir, " ".join("{}={}".format(k, v) for k, v in env)))
-        return 0
+    run's cases that runs on another engine; with --list, only print them. Run
+    from a build tree.
+
+    A lint's memory goes from under 1 GB to 12 GB (a wide tensor core), so the
+    lints run --jobs at a time each under an equal share of the free memory
+    (RLIMIT_DATA), and one that stops on its share runs again alone, without one,
+    after the others: a runner's memory holds any one lint, never four large
+    ones. --shard i/n lints every n-th build, so the large ones spread out."""
+    import tempfile
+    import time
     from concurrent.futures import ThreadPoolExecutor
 
-    def lint(item):
-        (sim_dir, env), cid = item
-        r = subprocess.run(["make", "-s", "-C", sim_dir, "lint"], env={**os.environ, **dict(env)},
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        return cid, sim_dir, env, r.returncode, r.stdout
+    xlen = int(args.xlen or os.environ.get("VX_XLEN", 32))
+    points = rtl_lint_set(load_all(), xlen)
+    if args.changed_from:
+        # only the builds the test cases at that commit did not have; all of
+        # them if its test cases cannot be read
+        with tempfile.TemporaryDirectory() as tmp:
+            base_dir = _testcases_at(args.changed_from, tmp)
+            try:
+                base = rtl_lint_set(load_all(base_dir), xlen) if base_dir else None
+            except Exception as e:  # a catalog this planner no longer reads
+                print("rtl-lint: {}'s test cases unreadable ({}): linting all".format(args.changed_from, e))
+                base = None
+        if base is not None:
+            points = {k: v for k, v in points.items() if k not in base}
+            print("rtl-lint: {} builds new since {}".format(len(points), args.changed_from))
+    items = sorted(points.items())
+    if args.shard:
+        k, n = (int(v) for v in args.shard.split("/"))
+        items = items[k - 1::n]
+    if args.list:
+        for (sim_dir, env), cid in items:
+            print("{}\t{}\t{}".format(cid, sim_dir, " ".join("{}={}".format(k, v) for k, v in env)))
+        return 0
+    jobs = args.jobs or len(os.sched_getaffinity(0))
+    share = int((args.mem_gb * 2**20 if args.mem_gb else _mem_available_kb()) * 1024) // jobs
 
+    def lint(item, cap=None):
+        (sim_dir, env), cid = item
+        argv = ["make", "-s", "-C", sim_dir, "lint"]
+        if cap:   # RLIMIT_DATA (writable memory; reserved address space, which a
+            # many-threaded Verilator has plenty of, is not counted), set in a fresh
+            # shell: a forked Python already maps more than a share
+            argv = ["sh", "-c", 'ulimit -d {} && exec "$@"'.format(cap // 1024), "sh"] + argv
+        with tempfile.TemporaryFile(mode="w+") as out:
+            t0 = time.monotonic()
+            p = subprocess.Popen(argv, env={**os.environ, **dict(env)},
+                                 stdout=out, stderr=subprocess.STDOUT)
+            _, status, ru = os.wait4(p.pid, 0)
+            wall = time.monotonic() - t0
+            out.seek(0)
+            # ru_maxrss: the largest of make and the descendants it waited for (KB)
+            return item, os.waitstatus_to_exitcode(status), out.read(), wall, ru.ru_maxrss
+
+    rows, retry = [], []
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for r in pool.map(lambda it: lint(it, share if jobs > 1 else None), items):
+            (retry if r[1] and jobs > 1 else rows).append(r)
+    rows += [lint(r[0]) for r in retry]   # alone, with all of the memory
     failed = 0
-    with ThreadPoolExecutor(max_workers=args.jobs or os.cpu_count()) as pool:
-        for cid, sim_dir, env, rc, out in pool.map(lint, sorted(points.items())):
-            if rc:
-                failed += 1
-                print("FAIL {} ({} {}):\n{}".format(cid, sim_dir, " ".join("{}={}".format(k, v) for k, v in env), out))
-    print("rtl-lint: {} builds, {} failed (xlen {})".format(len(points), failed, xlen))
+    for ((sim_dir, env), cid), rc, out, wall, rss in rows:
+        if rc:
+            failed += 1
+            print("FAIL {} ({} {}):\n{}".format(cid, sim_dir, " ".join("{}={}".format(k, v) for k, v in env), out))
+    if args.report:
+        with open(args.report, "w") as f:
+            for ((sim_dir, env), cid), rc, out, wall, rss in rows:
+                f.write("{}\t{}\t{}\t{:.1f}\t{}\t{}\n".format(
+                    cid, sim_dir, rc, wall, rss, " ".join("{}={}".format(k, v) for k, v in env)))
+    if rows:
+        slow = max(rows, key=lambda r: r[3])
+        big = max(rows, key=lambda r: r[4])
+        print("rtl-lint: slowest {} {:.1f} s; largest {} {:.2f} GB; {} rerun alone over a {:.1f} GB share".format(
+            slow[0][1], slow[3], big[0][1], big[4] / 2**20, len(retry), share / 2**30))
+    print("rtl-lint: {} builds, {} failed (xlen {}{})".format(
+        len(rows), failed, xlen, ", shard " + args.shard if args.shard else ""))
     return 1 if failed else 0
 
 
@@ -1485,10 +1582,19 @@ def main(argv=None):
     sub.add_parser("engines", help="the cases that stay on Verilator, and why"
                    ).set_defaults(func=cmd_engines)
 
+    ls = sub.add_parser("lint-scope", help="what of rtl-lint a diff needs: full, changed or none")
+    ls.add_argument("--changed-from", dest="changed_from")
+    ls.set_defaults(func=cmd_lint_scope)
+
     r = sub.add_parser("rtl-lint", help="Verilator's lint of the RTL builds that run on another engine")
     r.add_argument("--xlen")
     r.add_argument("--list", action="store_true", help="print the builds, lint none")
     r.add_argument("-j", "--jobs", type=int)
+    r.add_argument("--shard", help="i/n: lint every n-th build from the i-th")
+    r.add_argument("--changed-from", dest="changed_from",
+                   help="lint only the builds the test cases at this commit did not have")
+    r.add_argument("--mem-gb", type=float, help="the memory the lints share (default: MemAvailable)")
+    r.add_argument("--report", help="write one row per lint: case, sim dir, status, seconds, max RSS (KB), environment")
     r.set_defaults(func=cmd_rtl_lint)
 
     args = p.parse_args(argv)
