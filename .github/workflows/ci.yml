@@ -340,6 +340,40 @@ jobs:
           path: build${{ matrix.xlen }}
 
   # ---------------------------------------------------------------------------
+  # rtl-lint — Verilator's lint of every RTL build the tests run on fsim. A
+  # Verilator build stops on any -Wall warning, which is how each configuration
+  # a case builds is linted; an fsim build does not lint, so the builds the
+  # cells run on fsim are linted here instead, once per distinct top, CONFIGS
+  # and case environment (`ci/testcase.py rtl-lint --list` prints them).
+  # ---------------------------------------------------------------------------
+  rtl-lint:
+    needs: [plan, build]
+    if: needs.plan.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        xlen: [32, 64]
+    runs-on: ubuntu-22.04
+    env:
+      VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Vortex
+        uses: ./.github/actions/setup-vortex
+        with:
+          profile: ${{ needs.plan.outputs.profile }}
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-${{ matrix.xlen }}
+          path: build${{ matrix.xlen }}
+      - name: Lint the fsim builds
+        run: |
+          cd build${{ matrix.xlen }}
+          chmod -R +x .
+          VX_XLEN=${{ matrix.xlen }} python3 ci/testcase.py rtl-lint
+
+  # ---------------------------------------------------------------------------
   # tests — one cell per (category, driver, xlen); pytest selects via markers.
   # A cell whose recorded runtime exceeds ci/testcase.py's SHARD_BUDGET_S is
   # planned as several shards (`shard` of `shards`), balanced on the per-case
@@ -650,7 +684,7 @@ jobs:
 
   complete:
     runs-on: ubuntu-22.04
-    needs: [plan, boundaries, setup, build, tests]
+    needs: [plan, boundaries, setup, build, rtl-lint, tests]
     if: always()
     steps:
       - name: Gate

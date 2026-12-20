@@ -13,3 +13,10 @@ SIM_TOOL ?= verilator
 ifeq ($(filter verilator fsim,$(SIM_TOOL)),)
 $(error SIM_TOOL must be verilator or fsim (got '$(SIM_TOOL)'))
 endif
+
+# `make lint`: Verilator's lint of the driver's top as its Verilator build sees
+# it (-Wall; the driver's VL_FLAGS without the build's own), whatever SIM_TOOL.
+# A Verilator build stops on any warning; an fsim build does not lint, so CI
+# lints the builds it runs on fsim apart (ci/testcase.py rtl-lint).
+VL_LINT = MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --lint-only \
+          $(filter-out --exe --cc --build --top-module -MAKEFLAGS OPT_% $(TOP),$(VL_FLAGS)) $(TOP) --top-module $(TOP)

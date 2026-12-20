@@ -197,6 +197,7 @@ passes `ci` as the path.
 | `select` | the categories whose `touches` a diff hits |
 | `checks` | the names of the cross-cutting checks |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
+| `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--list` prints them |
 
 Selection is ordinary pytest:
 
@@ -690,6 +691,7 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending, `check_geom_setup_gen.sh`, which regenerates the checked-in geometry setup engine and fails on a difference, and `check_foldsim_discovery.sh`, which fails on a Foldsim manifest, class list or lift list coming back: Foldsim discovers the classes in the RTL) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
+| `rtl-lint` | per XLEN, `testcase.py rtl-lint` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning) |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
 | `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
@@ -714,7 +716,11 @@ nothing. Verilator stays where fsim cannot serve, an explicit list:
 - the engine-parity cases (`ci/testcases/engine.yaml`, in the `model_parity`
   cell) run the same app on `rtlsim:verilator` and `rtlsim:fsim` (and xrt's
   two engines) and require identical instructions and cycles, so every run
-  still builds Verilator's models and checks the engines against each other.
+  still builds Verilator's models and checks the engines against each other;
+- the lint: an fsim build does not lint, so the `rtl-lint` job runs Verilator's
+  `--lint-only` on each distinct RTL build the cells run on fsim (top, `CONFIGS`
+  with the shape's defines, case environment), apart from the builds, which
+  stay free of any Verilator elaboration.
 
 fsim needs no install step: the Foldsim prebuilt, which carries fsim, is in
 the lite toolchain. A cell keeps fsim's class cache (`FOLDSIM_CPU_CACHE`, one

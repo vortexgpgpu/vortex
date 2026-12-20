@@ -1235,6 +1235,67 @@ def cmd_engines(args):
     return 0
 
 
+_SHAPE_DEFINES = {"clusters": "-DVX_CFG_NUM_CLUSTERS={}", "cores": "-DVX_CFG_NUM_CORES={}",
+                  "warps": "-DVX_CFG_NUM_WARPS={}", "threads": "-DVX_CFG_NUM_THREADS={}",
+                  "l2cache": "-DVX_CFG_L2_ENABLE", "l3cache": "-DVX_CFG_L3_ENABLE"}
+
+
+def rtl_lint_set(cases, xlen):
+    """The RTL builds that no Verilator build lints: one (sim dir, make
+    environment) per distinct top, CONFIGS (with the shape's defines, as
+    blackbox.sh adds them) and case environment that a leg runs on another
+    engine. A Verilator build stops on any -Wall warning; an fsim build does
+    not lint, so these are linted on their own (`rtl-lint`)."""
+    points = {}
+    for c in cases:
+        if not c.applies_to_xlen(xlen) or c.via == "script":
+            continue
+        for leg in (c.legs if c.check else [c.driver or ""]):
+            drv = split_leg(leg)[0]
+            if drv not in ENGINE_DRIVERS or c.sim_tool(leg) in (None, "verilator"):
+                continue
+            defs = _subst(c.configs, xlen).split()
+            if c.via == "blackbox":
+                for knob, fmt in _SHAPE_DEFINES.items():
+                    v = c.shape.get(knob)
+                    if v:
+                        defs.append(fmt.format(v))
+            env = dict(sorted(c.env.items()))
+            if defs:
+                env["CONFIGS"] = " ".join(defs)
+            key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(env.items())))
+            points.setdefault(key, c.id)
+    return points
+
+
+def cmd_rtl_lint(args):
+    """Verilator's lint (`make -C sim/<driver> lint`) of every RTL build of the
+    run's cases that runs on another engine, in parallel; with --list, only
+    print them. Run from a build tree."""
+    xlen = int(args.xlen or os.environ.get("VX_XLEN", 32))
+    points = rtl_lint_set(load_all(), xlen)
+    if args.list:
+        for (sim_dir, env), cid in sorted(points.items()):
+            print("{}\t{}\t{}".format(cid, sim_dir, " ".join("{}={}".format(k, v) for k, v in env)))
+        return 0
+    from concurrent.futures import ThreadPoolExecutor
+
+    def lint(item):
+        (sim_dir, env), cid = item
+        r = subprocess.run(["make", "-s", "-C", sim_dir, "lint"], env={**os.environ, **dict(env)},
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return cid, sim_dir, env, r.returncode, r.stdout
+
+    failed = 0
+    with ThreadPoolExecutor(max_workers=args.jobs or os.cpu_count()) as pool:
+        for cid, sim_dir, env, rc, out in pool.map(lint, sorted(points.items())):
+            if rc:
+                failed += 1
+                print("FAIL {} ({} {}):\n{}".format(cid, sim_dir, " ".join("{}={}".format(k, v) for k, v in env), out))
+    print("rtl-lint: {} builds, {} failed (xlen {})".format(len(points), failed, xlen))
+    return 1 if failed else 0
+
+
 def cmd_lint(args):
     cases = load_all()
     errors, seen = [], {}
@@ -1423,6 +1484,12 @@ def main(argv=None):
     sub.add_parser("lint", help="validate the test cases").set_defaults(func=cmd_lint)
     sub.add_parser("engines", help="the cases that stay on Verilator, and why"
                    ).set_defaults(func=cmd_engines)
+
+    r = sub.add_parser("rtl-lint", help="Verilator's lint of the RTL builds that run on another engine")
+    r.add_argument("--xlen")
+    r.add_argument("--list", action="store_true", help="print the builds, lint none")
+    r.add_argument("-j", "--jobs", type=int)
+    r.set_defaults(func=cmd_rtl_lint)
 
     args = p.parse_args(argv)
     return args.func(args)

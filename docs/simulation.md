@@ -19,8 +19,10 @@ non-Verilator build is `sim/engine.mk`):
 Both engines run the same harness and RTL and give identical instruction and
 cycle counts. With `fsim`, `VCD`, `SAIF`, `DEBUG` and `SCOPE` stop the build
 with an error naming Verilator. fsim builds the model from Verilator's own
-sources and defines, and Verilator lints the top beside it (`--lint-only`), so
-an fsim build stops on the warnings a Verilator build stops on. fsim's simulation threads come from `FSIM_THREADS` (default
+sources and defines; it does not lint. A Verilator build stops on any `-Wall`
+warning, so `make -C sim/<driver> lint` runs Verilator's `--lint-only` on the
+driver's top with the same flags, whatever the engine, and CI lints every build
+it runs on fsim that way (`ci/testcase.py rtl-lint`). fsim's simulation threads come from `FSIM_THREADS` (default
 1; behind rtlsim, whose host thread takes a CPU, use the CPU count minus one or
 two). `blackbox.sh --sim_tool=fsim` (or `SIM_TOOL=fsim` in the environment)
 selects it, and the test makefiles pass `SIM_TOOL` through like `CONFIGS`. An

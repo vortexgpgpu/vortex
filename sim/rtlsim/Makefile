@@ -242,9 +242,12 @@ endif
 
 PROJECT := rtlsim
 
-.PHONY: all force clean clean-lib clean-exe
+.PHONY: all lint force clean clean-lib clean-exe
 
 all: $(DESTDIR)/$(PROJECT)
+
+lint:
+	$(VL_LINT)
 
 # SIM_TOOL=fsim: the same top and harness on Foldsim's engine (sim/engine.mk);
 # processor.cpp includes the model's header in place of Verilator's.

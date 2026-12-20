@@ -241,9 +241,12 @@ CXXFLAGS += -DNOXRT
 
 PROJECT := libxrtsim.so
 
-.PHONY: all force clean
+.PHONY: all lint force clean
 
 all: $(DESTDIR)/$(PROJECT)
+
+lint:
+	$(VL_LINT)
 
 $(DESTDIR)/vortex.json: $(CONFIG_FILE)
 	$(VERILATOR_PATH)/bin/verilator --json-only -O0 $(VL_FLAGS) $(TOP) --json-only-output $@
