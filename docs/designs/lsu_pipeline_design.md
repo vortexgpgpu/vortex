@@ -393,7 +393,9 @@ request a cycle, and a request whose lanes are fewer than the banks leaves
 banks idle: at 8 lanes and 16 banks, a conflict-free request uses half of
 them. With the knob the engine takes the
 requests of two blocks in one cycle and serves them as one request of two
-contexts:
+contexts. The alternative `VX_CFG_LMEM_WR_ROW` topology uses one engine
+per LSU block, each with a single context. The two settings are mutually
+exclusive.
 
 ![Local-memory multi-request](../assets/img/lsu_lmem_multi_request.svg)
 
@@ -508,12 +510,14 @@ scheduler has sent it. The core also checks the socket dMMU and the link
 to the dcache. The per-core `dcache_path_fenced` signal accounts for a
 request accepted on the sampling edge.
 
-By default a blocking barrier waits for the LSU schedulers to empty.
-With `VX_CFG_BAR_DRAIN_SCOPE=1`, it waits for all schedulers to send their
-requests and for local stores and atomics to drain. Other warps may still
-have load responses in flight. The barrier still checks its own warp's
-pending count, the store paths and the MMU. Barrier arrival and fragment
-release keep the full drain. The warp-group wait retains its own rules.
+A blocking barrier selects the warp's LSU block and, when TCU metadata
+shares block zero across slots, that block too. By default it waits for
+the selected schedulers to empty. With `VX_CFG_BAR_DRAIN_SCOPE=1`, it
+waits for the selected schedulers to send their requests and for local
+stores and atomics to drain. Other warps may still have load responses in
+flight. The barrier still checks its own warp's pending count, the store
+paths and the MMU. Barrier arrival and fragment release still require the
+selected schedulers to empty. The warp-group wait retains its own rules.
 
 ---
 

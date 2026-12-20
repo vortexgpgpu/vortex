@@ -37,6 +37,7 @@ Conventions:
 | `VX_CFG_NUM_CLUSTERS` | `1` | Number of clusters in the device; each cluster holds NUM_CORES cores and its own L2 cache. |
 | `VX_CFG_NUM_CORES` | `1` | Cores per cluster; must be a multiple of SOCKET_SIZE. |
 | `VX_CFG_SOCKET_SIZE` | `1` | Cores per socket; the socket's cores share its L1 instruction and data caches, one of each per four cores. |
+| `VX_CFG_KMU_CORE_MASK_ENABLE` | `false` | Enable the KMU core-disable DCRs and weight compute launches by enabled core count. |
 | `VX_CFG_RESET_DELAY` | `8` | Cycles the platform wrappers hold the GPU in reset after a host reset; rtlsim also holds and settles reset for this many cycles. |
 | `VX_CFG_ICACHE_ENABLE` | `true` | Builds the L1 instruction caches; when false, NUM_ICACHES is 0 and fetches pass through uncached to the next level. |
 | `VX_CFG_DCACHE_ENABLE` | `true` | Builds the L1 data caches; when false, NUM_DCACHES is 0 and LSU requests pass through uncached to the next level. |
@@ -84,9 +85,16 @@ Conventions:
 | `VX_CFG_NUM_THREADS` | `4` | Threads per warp; a power of two. |
 | `VX_CFG_NUM_BARRIERS` | `8` | Barrier IDs per CTA in each core's barrier unit; the device-wide global barriers share the IDs of CTA slot 0's local barriers. |
 | `VX_CFG_MAX_BAR_EVENTS` | `32` | Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width. |
+| `VX_CFG_BAR_DRAIN_SCOPE` | `0` | A blocking barrier can leave unrelated read responses in flight after request drain. |
 | `VX_CFG_BAR_ARRIVE_TX_ENABLE` | `false` | A local barrier's expect_tx with rs2[30] set also arrives on it, after adding its transactions: arrive.expect_tx in one instruction (operand fields: docs/designs/barrier_unit.md §2). Part of DXA, which completes transactions. |
 | `VX_CFG_IBUF_SIZE` | `4` | Instruction buffer entries per warp between decode and issue. |
+| `VX_CFG_FETCH_INFLIGHT` | `1` | Per-warp window of single-word fetches between pick and decode, a power of two. |
+| `VX_CFG_FETCH_REQ_BUF` | `1` | Register the scheduler pick, or bypass with one skid entry on a stall. |
+| `VX_CFG_FLUSH_REQ_BUF` | `1` | Register port zero after the I-cache flush arbiter. |
+| `VX_CFG_BRANCH_REG` | `1` | Register the ALU branch redirect before it reaches the warp scheduler. |
+| `VX_CFG_OPC_MERGE_BUF` | `1` | Register the round-robin merge of multiple operand collectors. |
 | `VX_CFG_DISPATCH_QUEUE_SIZE` | `4` | Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS). |
+| `VX_CFG_LANE_DISPATCH_INDEPENDENT` | `0` | In SimX, let a single batch use the RTL's independent per-block iterators. |
 | `VX_CFG_ISSUE_WIDTH` | `pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))` | A power of two: a warp's issue slice is the low bits of its id. |
 | `VX_CFG_FETCH_WIDTH` | `$VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH` | Fetch slices, each scheduling and fetching its own warps through its own fetch L0, or its own icache port with the L0 off: a power of two that divides ISSUE_WIDTH. One per issue slice by default (the largest power of two dividing ISSUE_WIDTH). |
 | `VX_CFG_DISPATCH_ALU_CREDITS` | `max($VX_CFG_DISPATCH_QUEUE_SIZE, min(8, ($VX_CFG_NUM_WARPS // $VX_CFG_ISSUE_WIDTH) & -8))` | Dispatch credits of the ALU per issue slice, at least DISPATCH_QUEUE_SIZE: ops in flight from issue until the unit takes them, through the operand read as well as the queue. More credits than queue entries keep the unit fed through the operand read; an op that then finds its queue full waits at the operand collector's output. With 8 or more warps per issue slice the default is 8; with fewer it is the queue depth. Units without their own knob keep one per entry. |
@@ -120,10 +128,13 @@ Conventions:
 | `VX_CFG_PLATFORM_MEMORY_INTERLEAVE` | `1` | 1 selects the memory bank from the low block-address bits (block interleaving); 0 from the top bits, one contiguous range per bank. |
 | `VX_CFG_PLATFORM_MEMORY_PEAK_BW` | `460000` | 460 GB/s |
 | `VX_CFG_PLATFORM_CLOCK_RATE` | `400` | Core clock in MHz, reported to software as the device clock rate and used by the DRAM model and the miss-tracking depth sizing. |
-| `VX_CFG_PLATFORM_MEMORY_TYPE` | `"HBM2"` | DRAM the simulators model behind each memory bank (one channel per bank), as a data sheet gives it: the JEDEC standard, its data rate (MT/s per pin), the fixed read latency added for the PHY, controller and interconnect (core cycles), and the requests a channel holds in flight (0 = unbounded). Simulation-only: the RTL never reads them. The default clocks the DRAM with the core: 14 cycles for an idle open-row read, 26 for a row conflict, one 64 B block per cycle at peak; profiles set their own. Values: `"HBM2", "HBM3", "GDDR6"`. |
+| `VX_CFG_PLATFORM_MEMORY_TYPE` | `"HBM2"` | DRAM the simulators model behind each memory bank (one channel per bank), as a data sheet gives it: the JEDEC standard, its data rate (MT/s per pin), the fixed read latency added for the PHY, controller and interconnect (core cycles), and the requests a channel holds in flight (0 = unbounded). Simulation-only: the RTL never reads them. The default clocks the DRAM with the core: 14 cycles for an idle open-row read, 26 for a row conflict, one 64 B block per cycle at peak; profiles set their own. Values: `"HBM2", "HBM3", "HBM3E", "GDDR6"`. |
 | `VX_CFG_PLATFORM_MEMORY_DATA_RATE` | `2 * $VX_CFG_PLATFORM_CLOCK_RATE` | Simulated DRAM data rate in MT/s per pin; simulation only, default twice the core clock. |
 | `VX_CFG_PLATFORM_MEMORY_LATENCY` | `0` | Fixed read latency in core cycles the simulated DRAM adds for PHY, controller and interconnect; also sizes the miss-tracking depths. |
 | `VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE` | `0` | Requests each simulated DRAM channel holds in flight; 0 means unbounded. Simulation only. |
+| `VX_CFG_PLATFORM_MEMORY_BANK_GROUPS` | `4` | Bank groups per simulated HBM pseudo-channel, a power of two at fixed channel capacity. Ramulator and the bank model use a fixed four groups for GDDR6. |
+| `VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW` | `32` | Bursts per read queue and per write queue in each simulated DRAM channel scheduler, for both Ramulator and the bank model. The bank model requires room for all bursts of one request in each queue. |
+| `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE` | `$VX_CFG_PLATFORM_MEMORY_DATA_SIZE` | Bytes per channel interleave unit for Ramulator and the bank model. At most one block selects plain striping and 128-byte bank visits. Larger units set the visit size and require a power of two fitting one row. With L2_SLICE_BIND, L2_SLICE_GRANULE selects the channel and this knob still sets the visit size. |
 
 ## `[alu]`
 
@@ -152,7 +163,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` | `true` | Interleave the per-thread stacks by word, so a warp-wide access to one frame slot fills a single line instead of one same-bank line per thread. |
 | `VX_CFG_LSU_LINE_SIZE` | `min($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN / 8), $VX_CFG_L1_LINE_SIZE)` | LSU packet size in bytes, min(lanes x XLEN/8, L1 line); sizes the LSU memory-side queue and the outstanding-load pool limit. |
 | `VX_CFG_LSU_QUEUE_IN_SIZE` | `max(4, 2 * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_LSU_LANES))` | Depth of each LSU block's input staging queue, in whole requests with every lane's address and data. |
-| `VX_CFG_LSU_PENDING_SIZE` | `min($VX_CFG_LSU_PENDING_LIMIT, max(8, 2 * $VX_CFG_NUM_WARPS * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_LSU_LANES)))` | Outstanding-load pool (MLP depth): decoupled from the input staging queue and provisioned for miss-latency hiding (~2 in-flight loads per warp), bounded by LSU_PENDING_LIMIT. |
+| `VX_CFG_LSU_PENDING_SIZE` | `min($VX_CFG_LSU_PENDING_LIMIT, max(8, 2 * $VX_CFG_NUM_WARPS * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_LSU_LANES)))` | Outstanding-load pool (MLP depth): decoupled from the input staging queue and provisioned for miss-latency hiding (~2 in-flight loads per warp), bounded by VX_CFG_LSU_PENDING_LIMIT, the per-block share of memory in flight in full packets (32 to 256 unless a profile specifies a different limit). |
 
 ## `[fpu]`
 
@@ -246,6 +257,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DCACHE_SIZE` | `16384` | Data cache: total capacity in bytes. |
 | `VX_CFG_DCACHE_NUM_WAYS` | `4` | Data cache: set associativity, in ways. |
 | `VX_CFG_DCACHE_WORD_SIZE` | `min($VX_CFG_L1_SECTOR_SIZE, (($VX_CFG_XLEN / 8) * pow(2, (clog2($VX_CFG_NUM_LSU_LANES) + 1) / 2)))` | Coalescer/bank granule (banks = footprint/word, NUM_BANKS = NUM_REQS). Word is reduced ~sqrt(lanes) below the block so banks scale for MLP while the word/bus stays moderate: NT 1/2/4/8/16/32/64 -> word 4/8/8/16/16/32/32, banks 1/1/2/2/4/4/8. |
+| `VX_CFG_DCACHE_CHANNELS` | `up(($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN // 8)) // $VX_CFG_DCACHE_WORD_SIZE)` | Coalescer output channels per LSU block, each one word wide. The coalescer splits the block's lanes into this many equal groups, and a group's lanes that share a word go out together on its channel. The default is the lanes' bytes in words. More channels let a block whose lanes touch several words issue them in one round when each group touches one, at the cost of more dcache ports; same-word reads on a block's channels share one bank access (DCACHE_READ_MERGE). Must divide NUM_LSU_LANES, and equal it when the word is no wider than a lane's (no coalescer). |
 | `VX_CFG_DCACHE_WRITEBACK` | `int($dcache_is_llc and $single_core)` | Data cache: 1 = write-back, 0 = write-through; derived on only when the dcache is the last-level cache of a single-core build. |
 | `VX_CFG_DCACHE_DIRTYBYTES` | `$VX_CFG_DCACHE_LAZY_FETCH` | LAZY_FETCH: a store miss allocates its line without a fill and a later read fetches and merges under the dirty bytes (write-validate, as GPU L2s do). It is on wherever the cache is a write-back LLC, the only place it is legal. It needs the per-byte dirty masks, so it turns DIRTYBYTES on; DIRTYBYTES alone keeps fetch-on-write. The same pair exists for L2 and L3. |
 | `VX_CFG_DCACHE_LAZY_FETCH` | `int($VX_CFG_DCACHE_WRITEBACK and $dcache_is_llc)` | Data cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC. |
@@ -256,6 +268,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DCACHE_MRSQ_SIZE` | `4` | Data cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue. |
 | `VX_CFG_DCACHE_MREQ_SIZE` | `0` | Data cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only. |
 | `VX_CFG_DCACHE_CRSQ_SIZE` | `0` | Data cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two. |
+| `VX_CFG_CACHE_QUEUE_MODEL` | `0` | Model the configured bank FIFOs and the private-cache response skid in SimX. |
 | `VX_CFG_NUM_ICACHES` | `up($VX_CFG_SOCKET_SIZE / 4) if $VX_CFG_ICACHE_ENABLE else 0` | Instruction cache instances per socket, shared by its cores; 0 when the icache is disabled. |
 | `VX_CFG_NUM_DCACHES` | `up($VX_CFG_SOCKET_SIZE / 4) if $VX_CFG_DCACHE_ENABLE else 0` | Data cache instances per socket, shared by its cores; 0 when the dcache is disabled. |
 | `VX_CFG_DCACHE_NUM_BANKS` | `pow(2, clog2(min($VX_CFG_DCACHE_NUM_REQS, 16)))` | Data cache: number of banks, a power of two up to 16, derived from the coalesced request count. |
@@ -273,14 +286,20 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_L2_WRITEBACK` | `int($l2_is_llc and $single_cluster)` | L2 cache: 1 = write-back, 0 = write-through; derived on only when the L2 is the last-level cache of a single-cluster build. |
 | `VX_CFG_L2_DIRTYBYTES` | `$VX_CFG_L2_LAZY_FETCH` | L2 cache: keep per-byte dirty masks so evictions write back only the modified bytes; requires write-back and is on with LAZY_FETCH. |
 | `VX_CFG_L2_LAZY_FETCH` | `int($VX_CFG_L2_WRITEBACK and $l2_is_llc)` | L2 cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC. |
+| `VX_CFG_CACHE_LAZY_FAIR` | `0` | Alternate normal and data-less fills when both queues are ready. |
+| `VX_CFG_CACHE_NC_ARB` | `0` | Model the shared cached/bypass response grant in SimX. |
 | `VX_CFG_L2_REPL_POLICY` | `$__cache_repl_fifo` | L2 cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU. |
 | `VX_CFG_L2_MSHR_SIZE` | `clamp(pow(2, clog2(($mem_bytes_in_flight + $l2_inflight_bytes - 1) // $l2_inflight_bytes)), 16, 256) if $VX_CFG_L2_ENABLE else 16` | L2 cache: MSHR entries per bank, the missed requests a bank can keep outstanding; derived from the memory bytes in flight, 16 to 256. |
 | `VX_CFG_L2_LATENCY` | `4 + max(0, clog2($VX_CFG_L2_SIZE) - clog2(1048576))` | L2 cache: bank pipeline depth in cycles; 4 at 1 MB, plus one per doubling of size above that. |
-| `VX_CFG_L2_LINK_LATENCY` | `0` | The link between the sockets and the L2, in cycles each way: a request reaches the L2, and its response the socket, this many cycles later, at full throughput, so an L2 hit's round trip grows by twice it. It stands for a large GPU's SM-to-L2 network, which L2_LATENCY (the bank pipeline) is not. |
+| `VX_CFG_L2_LINK_LATENCY` | `0` | Cycles each way on private socket-to-L2 links when NOC_GROUP_SIZE is zero. With or without grouping, twice this latency enters the bandwidth-delay product used to size DCACHE_MSHR_SIZE and LSU_PENDING_LIMIT. |
+| `VX_CFG_NOC_GROUP_SIZE` | `0` | SM groups (a GPC of a large GPU) between the sockets and the L2. 0 keeps every socket port's private link to the L2. With NOC_GROUP_SIZE sockets per group (it divides the socket count), each socket port reaches its group's switch, and the switch reaches the L2 over NOC_UPLINK_PORTS lanes (a power of two), each a line per cycle each way. A request takes the lane its line address selects. The switch adds a cycle each way, plus one per registered slice level for more than 12 inputs. Grouping bypasses the private link stages but retains L2_LINK_LATENCY for D-cache and LSU sizing. |
+| `VX_CFG_NOC_UPLINK_PORTS` | `pow(2, clog2(max(1, $VX_CFG_NOC_GROUP_SIZE * $VX_CFG_L1_MEM_PORTS)))` | Bidirectional lanes from each socket group to L2, a power of two. |
 | `VX_CFG_L2_MRSQ_SIZE` | `4` | L2 cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue. |
 | `VX_CFG_L2_MREQ_SIZE` | `0` | L2 cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only. |
 | `VX_CFG_L2_CRSQ_SIZE` | `0` | L2 cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two. |
-| `VX_CFG_L2_NUM_BANKS` | `pow(2, clog2(min($VX_CFG_L2_NUM_REQS, 16)))` | L2 cache: number of banks, a power of two up to 16, derived from the upstream request ports. |
+| `VX_CFG_L2_SLICE_BIND` | `0` | Fixed slice-to-channel wiring with one L2 slice per memory channel. |
+| `VX_CFG_L2_SLICE_GRANULE` | `256` | Bytes per slice selection unit when L2_SLICE_BIND is on, a power of two at least as large as an L2 line. |
+| `VX_CFG_L2_NUM_BANKS` | `$l2_unbound_banks + bool($VX_CFG_L2_SLICE_BIND) * ($VX_CFG_PLATFORM_MEMORY_NUM_BANKS - $l2_unbound_banks)` | L2 banks. The default is one per memory channel with L2_SLICE_BIND, otherwise the request count before socket grouping (VX_CFG_L2_BANK_REQS) rounded up to a power of two and capped at 16. |
 | `VX_CFG_L2_BANK_HASH` | `1` | On at every bank count: unlike the dcache, a 2-bank L2 measured neutral (sgemm-mc-nt4 -0.6%, fp16-mc-nt4 +0.1%), and it gains from 4 banks up. |
 | `VX_CFG_L2_MEM_PORTS` | `min($VX_CFG_L2_NUM_BANKS, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS) if $VX_CFG_L2_ENABLE else min($VX_CFG_L2_NUM_REQS, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS)` | L2 cache: memory-side ports to the next level, at most the L2 banks and the platform memory banks. |
 
@@ -309,6 +328,11 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_LMEM_NUM_BANKS` | `$VX_CFG_NUM_LSU_LANES` | Local (shared) memory: number of banks per core; defaults to the LSU lane count. |
 | `VX_CFG_LMEM_STORE_MERGE_ENABLE` | `false` | Local (shared) memory store merging: lanes of one plain store that write different 4-byte units of one 8-byte bank word share its bank access; lanes writing one unit still land in lane order, and atomics never merge. Builds nothing at XLEN 32, whose bank words are 4 bytes. |
 | `VX_CFG_LMEM_MULTI_REQ_ENABLE` | `false` | Local (shared) memory multi-request: the engine takes the requests of two LSU blocks in one cycle and serves them together, each bank going to the lowest pending lane of either; an atomic goes alone. Builds nothing with one LSU block. |
+| `VX_CFG_LMEM_WR_MERGE` | `0` | Merge disjoint byte masks even within a four-byte store unit. |
+| `VX_CFG_LMEM_WR_ROW` | `0` | Give LSU blocks independent engines for concurrent disjoint stores. |
+| `VX_CFG_LMEM_RD_ROW` | `0` | Permit disjoint read passes on the block engines. |
+| `VX_CFG_LMEM_TCU_RDPORT` | `0` | Use independent read and write ports for TCU and disjoint stores. |
+| `VX_CFG_LMEM_DMA_RD_OVERLAP` | `0` | Permit LSU loads during DXA writes to independent bank rows. |
 | `VX_CFG_LMEM_LOG_SIZE` | `clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))` | Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power. |
 | `VX_CFG_LMEM_SIZE` | `pow(2, $VX_CFG_LMEM_LOG_SIZE)` | Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)). |
 
@@ -341,11 +365,20 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_ALIGN_BITS_TF32` | `24` | Tensor core: fraction bits the TFR aligned window keeps below the largest term's exponent (2 integer bits above them), per input format class. Each term, the C addend included, is truncated there. 24 is the multipliers' own width, so 24 adds no hardware; a wider value widens the align and accumulate stages (up to 48, the reference model's 64-bit limit), a narrower one (at least 1) masks off low bits. The accumulator width follows: align bits + 2 + clog2(terms + 1), plus a sign bit. |
 | `VX_CFG_TCU_ALIGN_BITS_FP16` | `24` | FP16 and BF16 inputs. |
 | `VX_CFG_TCU_ALIGN_BITS_FP8` | `24` | FP8 (E4M3) and BF8 (E5M2) inputs. Other formats (MX, FP4, integer) keep the full window. |
+| `VX_CFG_TCU_TMEM_ENABLE` | `false` | Tensor memory: a per-core accumulator of (TCU blocks x WGMMA M) lanes by TMEM_COLS 32-bit columns, written by the TCU's single-thread MMA engine. |
+| `VX_CFG_TCU_TMEM_COLS` | `128` | Number of 32-bit columns per lane in each core when TCU_TMEM_ENABLE is on. |
+| `VX_CFG_TCU_TMEM_B_AHEAD` | `0` | Dense K-major B blocks requested ahead of the current tensor step. |
+| `VX_CFG_TCU_TMEM_A_BANKROW` | `0` | Combine consecutive A rows in the same LMEM bank row. |
+| `VX_CFG_TCU_WMMA_ENABLE` | `true` | Per-warp MMAs (tcu.wmma, and tcu.ld for their sparse and MX metadata). A tensor-memory build can drop them, as its MMAs are tc.mma: the TCU then keeps no register-operand path, result landing queue or metadata store. |
 
 ## `[dxa]`
 
 | knob | default | description |
 |---|---|---|
+| `VX_CFG_DXA_LINE_PER_CYCLE` | `0` | Accept another line when the pending line enters the fill buffer. |
+| `VX_CFG_DXA_LMEM_ROW` | `0` | Pack disjoint worker writes into one bank row. |
+| `VX_CFG_DXA_GMEM_PORTS` | `1` | Socket memory ports shared with DXA below the data cache. |
+| `VX_CFG_DXA_PREFER_IDLE` | `0` | Prefer workers without an active transfer among registered free setup slots. |
 | `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | DXA: copy workers in each socket's DXA engine (one engine per socket). |
 | `VX_CFG_DXA_MEM_PORTS` | `min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)` | DXA: memory ports of the socket's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |
