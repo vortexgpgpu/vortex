@@ -319,7 +319,6 @@ public:
     std::array<bool, kDxaMemPorts> served{};
     const auto first = rr_write_;
     lead_core_ = UINT32_MAX;
-    used_parts_.fill(false);
     for (uint32_t j = 0; j < workers_.size(); ++j) {
       uint32_t worker_id = (first + j) % workers_.size();
       auto& w = workers_[worker_id];
@@ -985,10 +984,11 @@ private:
     const bool notify = line_done && completes_xfer(w, lw) && (x.is_multicast || is_last_replay);
 
     const uint64_t row = beg & kRowMask;
+    MemReq partner_req;
+    uint32_t partner_part = UINT32_MAX;
     if constexpr (pack_rows) {
       if (partner) {
-        const auto part = (beg - row) / kLmemWordSize;
-        if (notify || used_parts_[part] || (end - 1 - row) / kLmemWordSize != part) {
+        if (notify) {
           return;
         }
       } else {
@@ -1050,13 +1050,23 @@ private:
         }
       }
       if constexpr (pack_rows) {
-        if (!partner || lo < hi) {
+        if (!partner) {
           row_parts_[p] = req;
-          used_parts_[p] = lo < hi;
+        } else if (byteen != 0) {
+          // A swizzle can move a slice to a different part of the row.
+          if (partner_part != UINT32_MAX || row_parts_[p].byteen != 0) {
+            return;
+          }
+          partner_part = p;
+          partner_req = req;
         }
       } else {
         simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(req);
       }
+    }
+    if (partner) {
+      assert(partner_part != UINT32_MAX);
+      row_parts_[partner_part] = std::move(partner_req);
     }
     if (notify) {
       simobject_->bar_release_out.at(socket_local_cid).send(x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u), DxaCore::LMEM_WRITE_DELAY);
@@ -1113,7 +1123,6 @@ private:
   uint32_t lead_core_ = UINT32_MAX;
   bool lead_last_ = false;
   std::array<MemReq, DxaCore::LMEM_PORTS_PER_CORE> row_parts_{};
-  std::array<bool, DxaCore::LMEM_PORTS_PER_CORE> used_parts_{};
   uint32_t               rr_req_ = 0;
   uint64_t               cycle_;
   DxaCore::PerfStats     perf_stats_;

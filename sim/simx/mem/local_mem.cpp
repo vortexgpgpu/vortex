@@ -433,43 +433,60 @@ protected:
   }
 
   bool tcu_conflict() const {
-    for (auto &in : simobject_->DmaInputs) {
+    for (uint32_t i = 0; i < config_.dma_clients * DMA_PORTS; ++i) {
+      auto &in = simobject_->DmaInputs.at(i);
       if (in.empty() || in.peek().is_write()) {
         continue;
       }
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
       if (in.peek().byteen != 0) {
         // A gather tests a different row at each bank.
+        uint32_t part = i % DMA_PORTS;
         for (uint32_t off = 0; off < DMA_PORT_BYTES; off += config_.word_size) {
           uint64_t row = 0;
           std::memcpy(&row, in.peek().data->data() + off, config_.word_size);
-          if (this->tcu_row_conflict(row)) {
+          uint64_t addr = row * DMA_ROW_SIZE + part * DMA_PORT_BYTES + off;
+          if (this->tcu_word_conflict(addr, part)) {
             return true;
           }
         }
         continue;
       }
 #endif
-      if (this->tcu_row_conflict(this->row_of(in.peek().addr))) {
-        return true;
+      auto row = this->row_of(in.peek().addr);
+      for (auto store : stores_) {
+        if (this->row_of(store) == row) {
+          return true;
+        }
+      }
+      for (auto &wr : simobject_->DmaInputs) {
+        if (!wr.empty() && wr.peek().is_write() && this->dma_write_row(wr.peek()) == row) {
+          return true;
+        }
       }
     }
     return false;
   }
 
-  bool tcu_row_conflict(uint64_t row) const {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  bool tcu_word_conflict(uint64_t addr, uint32_t part) const {
     for (auto store : stores_) {
-      if (store == row) {
+      if (this->bank_word(store) == this->bank_word(addr)) {
         return true;
       }
     }
-    for (auto &wr : simobject_->DmaInputs) {
-      if (!wr.empty() && wr.peek().is_write() && this->dma_write_row(wr.peek()) == row) {
+    uint64_t offset = addr & (VX_CFG_MEM_BLOCK_SIZE - 1);
+    uint64_t mask = ((1ull << config_.word_size) - 1) << offset;
+    for (uint32_t c = 0; c < config_.dma_clients; ++c) {
+      auto &wr = simobject_->DmaInputs.at(c * DMA_PORTS + part);
+      if (!wr.empty() && wr.peek().is_write() && (wr.peek().byteen & mask)
+          && this->dma_write_row(wr.peek()) == this->row_of(addr)) {
         return true;
       }
     }
     return false;
   }
+#endif
 
   void tcu_slots(bool &load_slot, bool &store_slot) {
     bool rd_valid = false;
@@ -586,7 +603,7 @@ protected:
           continue;
         }
         if (VX_CFG_LMEM_TCU_RDPORT && req.is_write() && !req.is_amo()) {
-          stores_.push_back(this->row_of(req.addrs.at(i)));
+          stores_.push_back(req.addrs.at(i));
         }
         if ((VX_CFG_LMEM_DMA_RD_OVERLAP || VX_CFG_LMEM_TCU_RDPORT) && is_plain_read(req)) {
           reads_.push_back(req.addrs.at(i));
