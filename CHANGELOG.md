@@ -303,6 +303,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A DXA engine's worker count follows its socket.** `VX_CFG_NUM_DXA_CORES` counted the cluster's cores (2 per one-core
+  socket at 16 cores, 17 in `h100`); it is now `max(1, ⌈SOCKET_SIZE/8⌉)` in every profile, and the unread `VX_CFG_DXA_MEM_PORTS`
+  is removed. No gated case or synthesis build changes count. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §3.
 - **A barrier waits only on its warp's own LSU blocks (RTL and SimX).** Waiting on every block held its SFU block's queue, so
   at one SFU block per slot (`h100`) `lmem_access`'s LR/SC phase hit the issue watchdog (1 core, `-n16`, `-n4`); now 12,998,636
   and 11,997,273 cycles (SimX). Gated as `lmem-access-amo-sfu4`. See [barrier unit](docs/designs/barrier_unit.md) §2.1.
