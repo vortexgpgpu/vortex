@@ -85,6 +85,11 @@ public:
   // DMA port: client c uses channels [c * DMA_PORTS, (c + 1) * DMA_PORTS).
   SimPortInArray<MemReq> DmaInputs;
   SimPortOutArray<MemRsp> DmaOutputs;
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  // The barrier of a DXA transfer whose last row was just written to the
+  // banks: the transfer completes when its data is visible.
+  SimEventLink<uint32_t> DxaReleaseOut;
+#endif
 
   LocalMem(const SimContext& ctx, const char* name, const Config& config);
   virtual ~LocalMem();

@@ -341,7 +341,10 @@ tile row and cache line, as the RTL's read tag, and its drain writes one LMEM
 bank row per cycle from that line alone, as `VX_dxa_smem_wr` does: a 64-byte
 line takes four beats into a 16-byte row (4 threads). The workers share one
 LMEM write port, as `lmem_arb`: one row a cycle, granted round-robin from the
-worker after the last one granted.
+worker after the last one granted. A transfer completes when its last row is
+written to the banks, as `VX_dxa_completion` sees it: the core's `LocalMem`
+releases the barrier the row's `dxa_notify_bar_id` names, not the DXA when it
+sends the row.
 
 ---
 

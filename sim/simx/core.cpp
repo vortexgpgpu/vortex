@@ -232,6 +232,9 @@ public:
       log2ceil(VX_CFG_LMEM_NUM_BANKS),
       VX_CFG_EXT_DXA_ENABLED + VX_CFG_TCU_WGMMA_ENABLED
     });
+#ifdef VX_CFG_EXT_DXA_ENABLE
+    local_mem_->DxaReleaseOut.bind(&simobject_->dxa_bar_release_in);
+#endif
 
     // create lmem switch
     auto lsu = std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU));
