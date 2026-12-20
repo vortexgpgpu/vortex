@@ -154,7 +154,10 @@ tests:
   # long as misses arrive. No model_parity case can show the core-side order:
   # a run that backs a core's misses up is bound by walker throughput, which
   # the order does not change, so it moves SimX cycles by under 1%. The test
-  # holds each station's output and checks the order directly.
+  # holds each station's output and checks the order directly. It also checks
+  # that an L1 TLB lane forwards one hit a cycle into a two-entry registered
+  # input, as the RTL's does: a system run shows a lane at two in three only
+  # where one lane streams (DXA reads under VM), at a cost of about 1.8%.
   - id: simx-tlb-issue-order
     via: script
     run: "make -C tests/unittest/tlb_issue_order run"
