@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       drivers:
-        description: "comma list: simx,rtlsim,xrtsim,opaesim,rtl (blank = all; rtl: the logic gate alone)"
+        description: "comma list: simx,rtlsim,xrtsim,opaesim,rtl,profile (blank = all; rtl: the logic gate alone; profile: every hardware profile on SimX)"
         default: ""
       tier:
         description: "comma list: smoke,full,nightly (blank = all)"
