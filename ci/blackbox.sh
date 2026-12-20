@@ -150,8 +150,20 @@ build_driver() {
     # different model that the run then discards and rebuilds.
     cmd_opts=$(add_option "$cmd_opts" "make -C \"$APP_PATH\" runtime-$DRIVER > /dev/null")
     echo "Running: $cmd_opts"
+    local t0 t1 secs
+    t0=$(date +%s.%N)
     eval "$cmd_opts"
     status=$?
+    t1=$(date +%s.%N)
+    # The driver build's time (an up-to-date driver takes about none), on a
+    # line of its own and, with VX_BUILD_TIMES=<file>, as a row of that file:
+    # driver, engine, seconds, exit status, app, CONFIGS.
+    secs=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')
+    echo "driver build: $DRIVER (${SIM_TOOL:-verilator}) ${secs} s, status $status"
+    if [ -n "${VX_BUILD_TIMES:-}" ]; then
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$DRIVER" "${SIM_TOOL:-verilator}" "$secs" "$status" \
+            "$(basename "$APP_PATH")" "$CONFIGS" >> "$VX_BUILD_TIMES"
+    fi
     if [ $status -ne 0 ]; then
         echo "Error building driver: $DRIVER (via $APP_PATH)"
         exit $status
