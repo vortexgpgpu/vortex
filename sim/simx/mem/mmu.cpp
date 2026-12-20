@@ -449,6 +449,7 @@ void Mmu::on_tick() {
       translated.addr = (res.ppn << VX_VM_PAGE_LOG2_SIZE) |
                         (req.addr & ((1ULL << VX_VM_PAGE_LOG2_SIZE) - 1));
       if (!replaying && ReqOut.at(p).try_send(translated, 1 + INPUT_STAGE_LATENCY)) {
+        tlb_.hit(res.index);
         ReqIn.at(p).pop();
       }
     } else {
@@ -479,6 +480,7 @@ void Mmu::on_tick() {
     if (!held) {
       mshr_[id].parked.emplace_back(port, req);
       mshr_[id].clients |= uint64_t(1) << client_of(port);
+      tlb_.miss();
       // The RTL's read-only MMU parks no write data.
       VX_ASSERT(write_enable_ || !req.is_write(),
                 this->name() << " read-only MMU parked a write, addr=0x" << std::hex << req.addr << std::dec);
