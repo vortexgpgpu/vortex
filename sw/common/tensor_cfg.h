@@ -533,8 +533,11 @@ public:
   static constexpr uint32_t b_blk_k = fedpK * i_ratio; // K elements per dense B block
   static constexpr uint32_t NRC = NRC_;
 
+#ifndef VX_CFG_TCU_TMEM_ENABLE
+  // TMEM copies the scale image across columns instead of one warp metadata load.
   static_assert(mx_tile_scales_fit(It::id, It::bits, NT, xtileM, tileK) && mx_tile_scales_fit(It::id, It::bits, NT, xtileN, tileK),
                 "the MX scales of a warp tile must fit one metadata load (4 per thread): lower NRC");
+#endif
 
   // Sparse (2:4) K coverage of a tensor op's step. With tensor memory and
   // FEDP2K a sparse step drives every FEDP lane with compressed A (fedpK
