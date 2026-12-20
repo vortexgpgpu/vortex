@@ -494,6 +494,22 @@ tests:
   configs+: -DVX_CFG_L1_LINK_LATENCY=4
   args: -r64 -j4
   tolerance: 0.015
+# The h100 profile's WGMMA with DXA-staged operands on one core and one DXA
+# worker: every DXA global read crosses a socket unit-MMU lane, which takes one
+# request a cycle, so the DXA's busy cycles follow the RTL's.
+- id: parity-vm-wgmma-dxa-h100
+  check: model_parity
+  via: blackbox
+  xlen:
+  - 64
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k64
+  configs+: -DVX_CFG_NUM_CORES=1 -DWGMMA_NRC=32
+  flags: --profile=h100 --perf=16
+  tolerance: 0.01
+  parity_counters:
+    prefix: dxa
+    tolerance: [active]
 # The RTL command processor's DMA walks the page table for every upload and
 # download; only xrt runs it (simx and rtlsim use the C++ command processor).
 - id: cp-dma-walk

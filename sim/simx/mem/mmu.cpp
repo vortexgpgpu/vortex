@@ -45,6 +45,7 @@ Mmu::Mmu(const SimContext& ctx,
   , tlb_(tlb_size)
   , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
   , replay_(num_ports)
+  , looked_up_(num_ports)
   , fault_rsp_(num_ports)
     , pf_slot_(num_ports)
   , client_idle_sent_(num_clients, true) {
@@ -63,6 +64,9 @@ void Mmu::on_reset() {
   }
   for (auto& q : replay_) {
     q = {};
+  }
+  for (auto &r : looked_up_) {
+    r.reset();
   }
   for (auto& q : fault_rsp_) {
     q = {};
@@ -108,6 +112,11 @@ bool Mmu::empty() const {
       return false;
     }
   }
+  for (auto &r : looked_up_) {
+    if (r) {
+      return false;
+    }
+  }
   for (auto& q : fault_rsp_) {
     if (!q.empty()) {
       return false;
@@ -124,7 +133,7 @@ bool Mmu::empty() const {
 bool Mmu::client_idle(uint32_t client) const {
   uint32_t first = client * ports_per_client_;
   for (uint32_t p = first; p < first + ports_per_client_; ++p) {
-    if (!replay_.at(p).empty() || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
+    if (!replay_.at(p).empty() || looked_up_.at(p) || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
       return false;
     }
     // A request in the input stage, or in the output register (a hit, a
@@ -401,8 +410,14 @@ void Mmu::on_tick() {
     if (replaying && ReqOut.at(p).try_send(replay_.at(p).front())) {
       replay_.at(p).pop();
     }
+    // A request looked up last cycle takes the output register now; the port
+    // takes no new request while it waits there.
+    auto &looked_up = looked_up_.at(p);
+    if (looked_up && !replaying && ReqOut.at(p).try_send(*looked_up)) {
+      looked_up.reset();
+    }
 
-    if (ReqIn.at(p).empty()) {
+    if (looked_up || ReqIn.at(p).empty()) {
       continue;
     }
     MemReq req = ReqIn.at(p).peek();
@@ -414,7 +429,8 @@ void Mmu::on_tick() {
       if (req.flags.flush && flush_order_ && !exec_side_ && port_parked(p)) {
         continue;
       }
-      if (!replaying && ReqOut.at(p).try_send(req, 1 + INPUT_STAGE_LATENCY)) {
+      if (!replaying) {
+        looked_up = req;
         ReqIn.at(p).pop();
       }
       continue;
@@ -448,7 +464,8 @@ void Mmu::on_tick() {
       MemReq translated = req;
       translated.addr = (res.ppn << VX_VM_PAGE_LOG2_SIZE) |
                         (req.addr & ((1ULL << VX_VM_PAGE_LOG2_SIZE) - 1));
-      if (!replaying && ReqOut.at(p).try_send(translated, 1 + INPUT_STAGE_LATENCY)) {
+      if (!replaying) {
+        looked_up = translated;
         tlb_.hit(res.index);
         ReqIn.at(p).pop();
       }
