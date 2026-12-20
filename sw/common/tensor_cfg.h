@@ -301,8 +301,13 @@ inline constexpr uint32_t mx_scale_block_size(uint32_t fmt) {
 }
 
 // An MX tile's scales reach the TCU in one metadata load: one 32-bit word per
-// thread, four 8-bit scales a word. tile_rows rows (A) or columns (B) of
-// tile_k stored elements each need ceil(K / block) scales.
+// thread, four 8-bit scales a word.
+inline constexpr uint32_t mx_scales_per_load(uint32_t nt) {
+  return nt * (sizeof(uint32_t) / sizeof(uint8_t));
+}
+
+// tile_rows rows (A) or columns (B) of tile_k stored elements each need
+// ceil(K / block) scales, all from one metadata load.
 inline constexpr bool mx_tile_scales_fit(uint32_t fmt, uint32_t bits, uint32_t nt,
                                          uint32_t tile_rows, uint32_t tile_k) {
   if (!mx_scale_format(fmt)) {
@@ -311,7 +316,14 @@ inline constexpr bool mx_tile_scales_fit(uint32_t fmt, uint32_t bits, uint32_t n
   uint32_t k_elems = tile_k * ((bits < 8) ? (8 / bits) : 1);
   uint32_t block = mx_scale_block_size(fmt);
   uint32_t blocks = (k_elems + block - 1) / block;
-  return tile_rows * ((blocks != 0) ? blocks : 1) <= 4 * nt;
+  return tile_rows * ((blocks != 0) ? blocks : 1) <= mx_scales_per_load(nt);
+}
+
+// A warp tile's A (xtile_m rows) and B (xtile_n columns) scales each fit one
+// metadata load.
+inline constexpr bool mx_warp_tile_scales_fit(uint32_t fmt, uint32_t bits, uint32_t nt,
+                                              uint32_t xtile_m, uint32_t xtile_n, uint32_t tile_k) {
+  return mx_tile_scales_fit(fmt, bits, nt, xtile_m, tile_k) && mx_tile_scales_fit(fmt, bits, nt, xtile_n, tile_k);
 }
 
 inline constexpr bool sparse_format_supported(uint32_t fmt) {
@@ -500,8 +512,8 @@ public:
   static constexpr uint32_t b_blk_k = fedpK * i_ratio; // K elements per dense B block
   static constexpr uint32_t NRC = NRC_;
 
-  static_assert(mx_tile_scales_fit(It::id, It::bits, NT, xtileM, tileK) && mx_tile_scales_fit(It::id, It::bits, NT, xtileN, tileK),
-                "the MX scales of a warp tile must fit one metadata load (4 per thread): lower NRC");
+  static_assert(mx_warp_tile_scales_fit(It::id, It::bits, NT, xtileM, xtileN, tileK),
+                "the MX scales of a warp tile must fit one metadata load (mx_scales_per_load): lower NRC");
 };
 
 } // namespace tensor
