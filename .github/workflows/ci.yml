@@ -438,6 +438,13 @@ jobs:
       FOLDSIM_CPU_CACHE: ${{ github.workspace }}/.fsim_classes
       FOLDSIM_CPU_CACHE_MAX: 2G
       FOLDSIM_CPU_MARCH: x86-64-v3
+      # A hung case fails alone instead of running into the job's limit: each
+      # case is killed after 4x the wall time CI recorded for it (ci/runtimes.json,
+      # else its est_s), never under 30 min, and a device command the CP leaves
+      # unretired for half of that aborts with the driver's queue diagnostic
+      # (VORTEX_CP_POLL_TIMEOUT_S, set per case by ci/testcase.py).
+      VX_CI_CASE_TIMEOUT_FACTOR: 4
+      VX_CI_CASE_TIMEOUT_MIN: 1800
       # one row per driver build: driver, engine, seconds, status, app, CONFIGS
       VX_BUILD_TIMES: ${{ github.workspace }}/build-times-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}.tsv
     steps:

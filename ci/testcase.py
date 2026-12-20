@@ -333,6 +333,12 @@ class Spec:
         overrides the case's own driver (the cycle-parity runner uses it to
         drive both legs of one case; a leg may name its engine, `rtlsim:fsim`)."""
         env = {"CONFIGS": _subst(self.configs, xlen)} if self.configs else {}
+        # Under a case time limit, a command the device's CP leaves unretired
+        # for half of it aborts the run with the driver's diagnostic (queue,
+        # ring and CP state) instead of spinning until the kill.
+        limit = case_timeout(self, xlen)
+        if limit and "VORTEX_CP_POLL_TIMEOUT_S" not in os.environ:
+            env["VORTEX_CP_POLL_TIMEOUT_S"] = str(limit // 2)
         env.update(self.env)
         engine = self.sim_tool(driver)
         if engine:
@@ -894,6 +900,25 @@ def _filter(cases, args):
             continue
         out.append(c)
     return out
+
+
+def case_timeout(case, xlen):
+    """Seconds after which a run of `case` is killed, or None for no limit: the
+    case's own `timeout` (or VX_CI_CASE_TIMEOUT), else, with
+    VX_CI_CASE_TIMEOUT_FACTOR set, that multiple of the wall time CI recorded
+    for the case (ci/runtimes.json, else its est_s) plus its sim group's build,
+    which the case may be the one to pay, and no less than
+    VX_CI_CASE_TIMEOUT_MIN (default 1800 s), so a hang fails its case, not the
+    job."""
+    if case.timeout:
+        return case.timeout
+    factor = float(os.environ.get("VX_CI_CASE_TIMEOUT_FACTOR", "0") or 0)
+    if not factor:
+        return None
+    base = load_runtimes(xlen).get(case.id) or case.est_s.get(int(xlen), 0)
+    group, build, _, _ = _recorded_costs(xlen)
+    base += build.get(group.get(case.id), 0)
+    return max(int(os.environ.get("VX_CI_CASE_TIMEOUT_MIN", "1800") or 1800), int(factor * base))
 
 
 def load_runtimes(xlen):
@@ -1590,7 +1615,6 @@ def main(argv=None):
     sub.add_parser("lint", help="validate the test cases").set_defaults(func=cmd_lint)
     sub.add_parser("engines", help="the cases that stay on Verilator, and why"
                    ).set_defaults(func=cmd_engines)
-
     ls = sub.add_parser("lint-scope", help="what of rtl-lint a diff needs: full, changed or none")
     ls.add_argument("--changed-from", dest="changed_from")
     ls.set_defaults(func=cmd_lint_scope)

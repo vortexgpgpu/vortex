@@ -207,6 +207,10 @@ VX_XLEN=32 pytest ci -m "cache and simx and smoke" --strict-markers
 pytest ci --collect-only -q -m "simx"          # what would run
 ```
 
+`VX_XLEN` must name the XLEN the build tree is configured for (`config.mk`):
+pytest stops at once on a mismatch, instead of running every case against the
+other width's build.
+
 #### Serial within a cell
 
 Successive `CONFIGS` build into the same `sim/` output, so two build keys
@@ -752,6 +756,14 @@ exists. A sharded cell restores that same entry before `pytest --shard`, so
 the plan and the shards split identically. A cell's pytest is interrupted at
 170 minutes, before the job's 180-minute timeout, so it still writes its junit
 report and a shard that ran too long records what it finished.
+
+**A hung case fails alone.** Each case is killed (its whole process group)
+after `VX_CI_CASE_TIMEOUT_FACTOR` (4) times the wall time CI recorded for it,
+plus its sim group's build, never under `VX_CI_CASE_TIMEOUT_MIN` (1800 s); a
+case's own `timeout:` wins (`testcase.case_timeout`). Under that limit the case
+also gets `VORTEX_CP_POLL_TIMEOUT_S` of half of it, so a device command the CP
+leaves unretired aborts with the driver's queue and CP diagnostic instead of
+spinning until the kill. Both engines run under the same limits.
 
 A shard compiles a sim once for the cases that share it, in the first of them
 it runs, so the planner weighs a sim build once per shard, not per case. The
