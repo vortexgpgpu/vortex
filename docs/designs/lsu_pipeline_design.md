@@ -357,10 +357,10 @@ The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows on the first port: a DMA request seen in one cycle stops the
 passes and gets the banks the next.
 
-**Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default). A store
-lane takes its bank alone, so at XLEN 64 two FP32 lanes that write the two
-halves of one 8-byte bank word need two passes, three cycles with the replay's
-bubble. With the knob they share one:
+**Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default, on in the
+`a100` and `h100` profiles). A store lane takes its bank alone, so at XLEN 64
+two FP32 lanes that write the two halves of one 8-byte bank word need two
+passes, three cycles with the replay's bubble. With the knob they share one:
 
 ![Store merging](../assets/img/lsu_store_merge.svg)
 
@@ -387,10 +387,11 @@ the LSU lanes and several blocks share the engine. On one core (SimX,
 unit it costs 1.4% more LUTs and no register or logic level (Beacon, `lmem`,
 2026-12-17).
 
-**Multi-request** (`VX_CFG_LMEM_MULTI_REQ_ENABLE`, off by default). With
-several LSU blocks the engine takes one request a cycle, and a request whose
-lanes are fewer than the banks leaves banks idle: at 8 lanes and 16 banks, a
-conflict-free request uses half of them. With the knob the engine takes the
+**Multi-request** (`VX_CFG_LMEM_MULTI_REQ_ENABLE`, off by default, on in the
+`a100` and `h100` profiles). With several LSU blocks the engine takes one
+request a cycle, and a request whose lanes are fewer than the banks leaves
+banks idle: at 8 lanes and 16 banks, a conflict-free request uses half of
+them. With the knob the engine takes the
 requests of two blocks in one cycle and serves them as one request of two
 contexts:
 
