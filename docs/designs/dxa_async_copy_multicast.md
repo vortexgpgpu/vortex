@@ -331,7 +331,9 @@ generator to a transfer that starts beside running ones, and its reads follow
 two-entry queue from the cycle after their issue. A work item is one read per
 tile row and cache line, as the RTL's read tag, and its drain writes one LMEM
 bank row per cycle from that line alone, as `VX_dxa_smem_wr` does: a 64-byte
-line takes four beats into a 16-byte row (4 threads).
+line takes four beats into a 16-byte row (4 threads). The workers share one
+LMEM write port, as `lmem_arb`: one row a cycle, granted round-robin from the
+worker after the last one granted.
 
 ---
 
