@@ -829,6 +829,10 @@ _DRIVER_PATHS = [
     ("sim/kriasim/", ("kria",)),
     ("sim/common/video_sink", ("kria",)),
     ("sim/opaesim/", ("opae",)),
+    # The RTL engines' build rules and the Verilator flags (and lint) every
+    # driver build takes.
+    ("sim/engine.mk", ("rtlsim", "xrt", "opae")),
+    ("sim/common.mk", ("rtlsim", "xrt", "opae")),
     ("third_party/cvfpu/", ("rtlsim",)),
     ("third_party/hardfloat/", ("rtlsim",)),
     # Config inputs regenerate the RTL parameters, so exercise the RTL too, and
@@ -1199,13 +1203,16 @@ def cmd_drivers(args):
 
 
 def cmd_lint_scope(args):
-    """What of rtl-lint a diff needs: `full` when it reaches the RTL (a driver
-    it escalates), changes this planner or is indeterminate; `changed` when it
-    changes only test cases (a new or changed configuration can expose a
-    warning: `rtl-lint --changed-from` lints those); else `none`."""
+    """What of rtl-lint a diff needs: `full` when it reaches the RTL (it
+    escalates a driver that runs on an RTL engine), changes this planner or is
+    indeterminate; `changed` when it changes only test cases (a new or changed
+    configuration can expose a warning: `rtl-lint --changed-from` lints those);
+    else `none`. A change that escalates only SimX, the hardware profiles or
+    the logic gate needs none."""
     ref = args.changed_from
     changed = None if not ref or set(ref) <= set("0") else _changed_files(ref)
-    if changed is None or drivers_for_changes(changed) or "ci/testcase.py" in changed:
+    engines = {driver_marker(d) for d in ENGINE_DRIVERS}
+    if changed is None or drivers_for_changes(changed) & engines or "ci/testcase.py" in changed:
         print("full")
     elif any(f.startswith("ci/testcases/") for f in changed):
         print("changed")
