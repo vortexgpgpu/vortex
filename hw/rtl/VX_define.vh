@@ -198,6 +198,9 @@
 `endif
 
 `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    `ifdef VX_CFG_TCU_TMEM_ENABLE
+        `error "VX_CFG_TCU_SWIZZLE_ENABLE requires warp-issued WGMMA"
+    `endif
     `ifndef VX_CFG_TCU_WGMMA_ENABLE
         `error "VX_CFG_TCU_SWIZZLE_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
     `endif

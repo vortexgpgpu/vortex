@@ -1,5 +1,5 @@
 # Every hardware profile (profiles/<name>.json) builds SimX and runs two kernels
-# on one SM (1 cluster, 1 socket, 1 core): vecadd and sgemm. A profile that stops
+# on one SM unless the interconnect requires a group: vecadd and sgemm. A profile that stops
 # building, or whose core geometry (warps, threads, issue width, caches) breaks
 # a kernel, fails here, in the pull request that broke it.
 #
@@ -50,7 +50,10 @@ tests:
 - {id: gtx980, env: {PROFILE: gtx980}}
 - {id: h100, env: {PROFILE: h100}}
 - {id: h200, env: {PROFILE: h200}}
-- {id: h200g2, env: {PROFILE: h200g2}}
+# Both 16-socket groups must be present to exercise the slice-bound uplinks.
+- id: h200g2
+  env: {PROFILE: h200g2}
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=32 -DVX_CFG_SOCKET_SIZE=1
 - {id: h200s, env: {PROFILE: h200s}}
 - {id: keplertitan, env: {PROFILE: keplertitan}}
 - {id: mi300a, env: {PROFILE: mi300a}}

@@ -73,6 +73,19 @@ def test_fedp2k_needs_space_for_a_double_width_b_block(threads):
         gc.resolve_config(VX_CONFIG, flags, xlen=64)
 
 
+@pytest.mark.parametrize("base, first, second", [
+    ("-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE",
+     "TCU_SWIZZLE_ENABLE", "TCU_TMEM_ENABLE"),
+    ("", "LMEM_MULTI_REQ_ENABLE", "LMEM_WR_ROW=1"),
+])
+def test_exclusive_memory_paths(base, first, second):
+    flags = [f"-DVX_CFG_{key}" for key in (first, second)]
+    for flag in flags:
+        gc.resolve_config(VX_CONFIG, f"{base} {flag}", xlen=64)
+    with pytest.raises(ValueError, match=first):
+        gc.resolve_config(VX_CONFIG, " ".join([base, *flags]), xlen=64)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],
