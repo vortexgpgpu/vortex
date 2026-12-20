@@ -166,10 +166,10 @@ rule = "expr: $VX_CFG_DCACHE_CHANNELS > 0 and $VX_CFG_NUM_LSU_LANES % $VX_CFG_DC
 error = "VX_CFG_DCACHE_CHANNELS must divide VX_CFG_NUM_LSU_LANES and equal it when the LSU bypasses the coalescer"
 
 [[check]]
-# The B row holds NUM_THREADS words. Only a rectangular microtile leaves
+# The TMEM B row holds NUM_THREADS words. Only a rectangular microtile leaves
 # space for twice TC_K * TC_N words in that row.
-rule = "expr: not ($VX_CFG_EXT_TCU_ENABLE and $VX_CFG_TCU_WGMMA_ENABLE and $VX_CFG_TCU_FEDP2K) or clog2($VX_CFG_NUM_THREADS) % 2 == 1"
-error = "VX_CFG_TCU_FEDP2K requires a WGMMA B row wide enough for doubled K. Use a power of two with odd log2 for VX_CFG_NUM_THREADS (e.g. 8 or 32)"
+rule = "expr: not ($VX_CFG_EXT_TCU_ENABLE and $VX_CFG_TCU_TMEM_ENABLE and $VX_CFG_TCU_FEDP2K) or clog2($VX_CFG_NUM_THREADS) % 2 == 1"
+error = "VX_CFG_TCU_FEDP2K requires a TMEM B row wide enough for doubled K. Use a power of two with odd log2 for VX_CFG_NUM_THREADS (e.g. 8 or 32)"
 
 [[check]]
 rule = "expr: not ($VX_CFG_TCU_SWIZZLE_ENABLE and $VX_CFG_TCU_TMEM_ENABLE)"

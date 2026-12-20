@@ -66,6 +66,9 @@ def test_fedp2k_needs_space_for_a_double_width_b_block(threads):
     flags = f"-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_NUM_THREADS={threads}"
     gc.resolve_config(VX_CONFIG, flags, xlen=64)
     flags += " -DVX_CFG_TCU_FEDP2K"
+    # SimX can gather a WGMMA B block wider than a single RTL buffer row.
+    gc.resolve_config(VX_CONFIG, flags + " -DVX_CFG_TCU_SWIZZLE_ENABLE", xlen=32)
+    flags += " -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TMEM_ENABLE"
     if threads in (4, 16):
         with pytest.raises(ValueError, match="VX_CFG_TCU_FEDP2K"):
             gc.resolve_config(VX_CONFIG, flags, xlen=64)
