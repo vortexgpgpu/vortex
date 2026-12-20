@@ -377,18 +377,17 @@ protected:
         MemRsp rsp{req.tag, req.hart_id, req.uuid};
         auto rsp_data = make_mem_block();
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-        if (req.byteen != 0) {
-          uint32_t word_size = config_.word_size;
-          for (uint32_t off = 0; off < DMA_PORT_BYTES; off += word_size) {
-            uint64_t row = 0;
-            std::memcpy(&row, req.data->data() + off, word_size);
-            ram_.read(rsp_data->data() + off, row * DMA_ROW_SIZE + p * DMA_PORT_BYTES + off, word_size);
-          }
-        } else
-#endif
-        {
-          ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+        // Every read is a gather: each bank reads the row its word of the
+        // request's data names, at the bank's own column of the row.
+        uint32_t word_size = config_.word_size;
+        for (uint32_t off = 0; off < VX_CFG_MEM_BLOCK_SIZE; off += word_size) {
+          uint64_t row = 0;
+          std::memcpy(&row, req.data->data() + off, word_size);
+          ram_.read(rsp_data->data() + off, row * DMA_ROW_SIZE + (p * DMA_PORT_BYTES + off) % DMA_ROW_SIZE, word_size);
         }
+#else
+        ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+#endif
         rsp.data = rsp_data;
         // The request arrived over a registered channel; the read data
         // returns the cycle after it was issued.
