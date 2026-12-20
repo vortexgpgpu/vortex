@@ -1202,19 +1202,25 @@ def cmd_drivers(args):
     return 0
 
 
+def _test_makefile(f):
+    """A test's Makefile or make include: it can add to the CONFIGS its
+    driver is built with."""
+    return f.startswith("tests/") and (os.path.basename(f) == "Makefile" or f.endswith(".mk"))
+
+
 def cmd_lint_scope(args):
     """What of rtl-lint a diff needs: `full` when it reaches the RTL (it
     escalates a driver that runs on an RTL engine), changes this planner or is
-    indeterminate; `changed` when it changes only test cases (a new or changed
-    configuration can expose a warning: `rtl-lint --changed-from` lints those);
-    else `none`. A change that escalates only SimX, the hardware profiles or
-    the logic gate needs none."""
+    indeterminate; `changed` when it changes only test cases or test Makefiles
+    (a new or changed configuration can expose a warning: `rtl-lint
+    --changed-from` lints those); else `none`. A change that escalates only
+    SimX, the hardware profiles or the logic gate needs none."""
     ref = args.changed_from
     changed = None if not ref or set(ref) <= set("0") else _changed_files(ref)
     engines = {driver_marker(d) for d in ENGINE_DRIVERS}
     if changed is None or drivers_for_changes(changed) & engines or "ci/testcase.py" in changed:
         print("full")
-    elif any(f.startswith("ci/testcases/") for f in changed):
+    elif any(f.startswith("ci/testcases/") or _test_makefile(f) for f in changed):
         print("changed")
     else:
         print("none")
@@ -1326,13 +1332,59 @@ _SHAPE_DEFINES = {"clusters": "-DVX_CFG_NUM_CLUSTERS={}", "cores": "-DVX_CFG_NUM
                   "l2cache": "-DVX_CFG_L2_ENABLE", "l3cache": "-DVX_CFG_L3_ENABLE"}
 
 
-def rtl_lint_set(cases, xlen):
+_APP_DIRS = ("", "regression", "raytracing", "graphics", "mpi", "opencl", "hip")
+
+
+def _app_dir(c, root):
+    """The directory whose Makefile builds a case's driver: blackbox.sh's
+    --app lookup, or a make-run case's dir."""
+    if c.via != "blackbox":
+        return os.path.join(root, c.dir)
+    if os.path.isdir(os.path.join(root, c.app)):
+        return os.path.join(root, c.app)
+    for sub in _APP_DIRS:
+        d = os.path.join(root, "tests", sub, c.app)
+        if os.path.isdir(d):
+            return d
+    return None
+
+
+_RESOLVED = {}
+
+
+def _resolved_configs(app_dir, configs, make_vars, env):
+    """The CONFIGS an app's Makefile hands its driver build (RUNTIME_ARGS),
+    and whether it passes PERF: the app adds defines of its own (a profile
+    merged in, a test's `CONFIGS +=`, -DPERF_ENABLE for the counters it
+    checks). None if the Makefile cannot be read."""
+    key = (app_dir, configs, make_vars, env)
+    if key not in _RESOLVED:
+        argv = ["make", "-s", "--no-print-directory", "-C", app_dir] + list(make_vars) + [
+            "--eval=__vx_driver_configs: ; @echo 'CONFIGS=$(CONFIGS)'; echo 'PERF=$(PERF)'",
+            "__vx_driver_configs"]
+        try:
+            out = subprocess.run(argv, env={**os.environ, **dict(env), "CONFIGS": configs},
+                                 capture_output=True, text=True, timeout=120).stdout
+            got = dict(l.split("=", 1) for l in out.splitlines() if l.startswith(("CONFIGS=", "PERF=")))
+            _RESOLVED[key] = (got["CONFIGS"], got.get("PERF", "").strip()) if "CONFIGS" in got else None
+        except (OSError, subprocess.SubprocessError):
+            _RESOLVED[key] = None
+    return _RESOLVED[key]
+
+
+def rtl_lint_set(cases, xlen, root=None):
     """The RTL builds that no Verilator build lints: one (sim dir, make
-    environment) per distinct top, CONFIGS (with the shape's defines, as
-    blackbox.sh adds them) and case environment that a leg runs on another
-    engine. A Verilator build stops on any -Wall warning; an fsim build does
-    not lint, so these are linted on their own (`rtl-lint`)."""
-    points = {}
+    environment) per distinct top, CONFIGS and case environment that a leg runs
+    on another engine. A Verilator build stops on any -Wall warning; an fsim
+    build does not lint, so these are linted on their own (`rtl-lint`).
+
+    The CONFIGS are those the driver is really built with: blackbox.sh's (the
+    case's, the shape's defines, -DPERF_ENABLE for --perf) as the app's Makefile
+    resolves them, read from that Makefile in the build tree `root` (the
+    working directory). A Makefile that cannot be read keeps the case's own."""
+    from concurrent.futures import ThreadPoolExecutor
+    root = root or os.getcwd()
+    todo = []
     for c in cases:
         if not c.applies_to_xlen(xlen) or c.via == "script":
             continue
@@ -1341,16 +1393,33 @@ def rtl_lint_set(cases, xlen):
             if drv not in ENGINE_DRIVERS or c.sim_tool(leg) in (None, "verilator"):
                 continue
             defs = _subst(c.configs, xlen).split()
+            make_vars = ()
             if c.via == "blackbox":
                 for knob, fmt in _SHAPE_DEFINES.items():
                     v = c.shape.get(knob)
                     if v:
                         defs.append(fmt.format(v))
-            env = dict(sorted(c.env.items()))
-            if defs:
-                env["CONFIGS"] = " ".join(defs)
-            key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(env.items())))
-            points.setdefault(key, c.id)
+                if re.search(r"(^|\s)--perf=", c.flags):
+                    defs.append("-DPERF_ENABLE")
+            else:
+                make_vars = tuple("{}={}".format(k, v) for k, v in c.vars.items())
+            env = tuple(sorted(c.env.items()))
+            todo.append((c.id, drv, _app_dir(c, root), " ".join(dict.fromkeys(defs)), make_vars, env))
+    jobs = min(16, len(os.sched_getaffinity(0)) * 2)
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        resolved = list(pool.map(
+            lambda t: _resolved_configs(t[2], t[3], t[4], t[5]) if t[2] else None, todo))
+    points = {}
+    for (cid, drv, _, defs, _, env), r in zip(todo, resolved):
+        configs, perf = r if r else (defs, "")
+        toks = list(dict.fromkeys(configs.split()))
+        if perf and "-DPERF_ENABLE" not in toks:
+            toks.append("-DPERF_ENABLE")
+        menv = dict(env)
+        if toks:
+            menv["CONFIGS"] = " ".join(toks)
+        key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(menv.items())))
+        points.setdefault(key, cid)
     return points
 
 
@@ -1380,11 +1449,23 @@ def cmd_rtl_lint(args):
     points = rtl_lint_set(load_all(), xlen)
     if args.changed_from:
         # only the builds the test cases at that commit did not have; all of
-        # them if its test cases cannot be read
+        # them if its test cases cannot be read. A changed test Makefile or
+        # include changes the CONFIGS of every case built under its directory,
+        # which resolving the base's cases with today's Makefiles cannot show,
+        # so those base cases count as having had no build.
+        dirs = {os.path.dirname(f) for f in (_changed_files(args.changed_from) or [])
+                if _test_makefile(f)}
+
+        def unchanged(c):
+            d = _app_dir(c, ".") if c.via != "script" else None
+            d = os.path.relpath(d) if d else ""
+            return not any(d == m or d.startswith(m + os.sep) for m in dirs)
+
         with tempfile.TemporaryDirectory() as tmp:
             base_dir = _testcases_at(args.changed_from, tmp)
             try:
-                base = rtl_lint_set(load_all(base_dir), xlen) if base_dir else None
+                base = rtl_lint_set([c for c in load_all(base_dir) if unchanged(c)],
+                                    xlen) if base_dir else None
             except Exception as e:  # a catalog this planner no longer reads
                 print("rtl-lint: {}'s test cases unreadable ({}): linting all".format(args.changed_from, e))
                 base = None

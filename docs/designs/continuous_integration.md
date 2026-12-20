@@ -198,7 +198,7 @@ passes `ci` as the path.
 | `checks` | the names of the cross-cutting checks |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
 | `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory |
-| `lint-scope` | what of `rtl-lint` a diff needs: `full` (it escalates rtlsim, xrtsim or opaesim, changes the planner or is indeterminate), `changed` (test cases alone) or `none` |
+| `lint-scope` | what of `rtl-lint` a diff needs: `full` (it escalates rtlsim, xrtsim or opaesim, changes the planner or is indeterminate), `changed` (test cases or test Makefiles alone) or `none` |
 | `perf-varies` | the cases whose PERF totals vary from run to run on any engine (`perf_varies: <reason>`), and why |
 
 Selection is ordinary pytest:
@@ -697,7 +697,7 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending, `check_geom_setup_gen.sh`, which regenerates the checked-in geometry setup engine and fails on a difference, and `check_foldsim_discovery.sh`, which fails on a Foldsim manifest, class list or lift list coming back: Foldsim discovers the classes in the RTL) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
-| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run, a push to the default branch and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`) |
+| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run, a push to the default branch and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`) |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
 | `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
@@ -726,9 +726,14 @@ nothing. Verilator stays where fsim cannot serve, an explicit list:
   ticker moves them from run to run on either engine), so every run
   still builds Verilator's models and checks the engines against each other;
 - the lint: an fsim build does not lint, so the `rtl-lint` job runs Verilator's
-  `--lint-only` on each distinct RTL build the cells run on fsim (top, `CONFIGS`
-  with the shape's defines, case environment), apart from the builds, which
-  stay free of any Verilator elaboration.
+  `--lint-only` on each distinct RTL build the cells run on fsim (top, `CONFIGS`,
+  case environment), apart from the builds, which stay free of any Verilator
+  elaboration. The `CONFIGS` are those the driver is really built with: the
+  case's, the shape's defines and `-DPERF_ENABLE` for `--perf` (as blackbox.sh
+  adds them), as the app's Makefile then resolves them (a profile merged in, a
+  test's own `CONFIGS +=`, `PERF`), read from that Makefile with `make --eval`.
+  With `--changed-from`, a changed test Makefile or include counts the cases
+  under its directory as new.
 - a case whose PERF totals differ from run to run on either engine carries
   `perf_varies: <reason>` and is compared on its result only; lint forbids a
   `perf_gate` or `model_parity` check on it. `vulkan:rt-rtquery-full-rtl` is
