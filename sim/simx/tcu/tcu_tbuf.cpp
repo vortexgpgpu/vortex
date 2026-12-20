@@ -188,15 +188,28 @@ private:
       return;
     }
 #endif
+    // The lines of one cycle take distinct ports; the rest finish as a further
+    // read.
     auto &lines = b.pending_.front().addrs;
-    uint32_t n = std::min<uint32_t>(lines.size(), LMEM_PORTS);
-    for (uint32_t p = 0; p < n; ++p) {
-      if (simobject_->lmem_req_out.at(p).full()) {
+    std::array<uint32_t, LMEM_PORTS> ports;
+    uint32_t n = 0;
+    uint32_t used = 0;
+    while (n < lines.size() && n < LMEM_PORTS) {
+      uint32_t p = line_port(lines.at(n), n);
+      if ((used >> p) & 1) {
+        break;
+      }
+      used |= 1u << p;
+      ports[n++] = p;
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+      if (simobject_->lmem_req_out.at(ports[i]).full()) {
         return;
       }
     }
-    for (uint32_t p = 0; p < n; ++p) {
-      uint64_t addr = lines.at(p);
+    for (uint32_t i = 0; i < n; ++i) {
+      uint32_t p = ports[i];
+      uint64_t addr = lines.at(i);
       // inflight_ is keyed by the tag as it appears on the wire, so the
       // counter must be masked here and not only inside pack_tag().
       uint32_t sub_tag = (b.next_tag_++) & kSubTagMask;
@@ -222,6 +235,19 @@ private:
       b.pending_.pop_front();
     }
     ++b.reads_;
+  }
+
+  // The LMEM port that carries the i-th line of a read, at addr. A gather
+  // port reads its own banks' part of the bank row, so under the swizzle knob
+  // a line goes out on the port of its part.
+  static uint32_t line_port(uint64_t addr, uint32_t i) {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    __unused(i);
+    return uint32_t(((addr - VX_MEM_LMEM_BASE_ADDR) % LocalMem::DMA_ROW_SIZE) / LocalMem::DMA_PORT_BYTES);
+#else
+    __unused(addr);
+    return i;
+#endif
   }
 
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
