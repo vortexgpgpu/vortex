@@ -153,7 +153,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     `STATIC_ASSERT(ADDR_WIDTH > BANK_SEL_BITS, ("invalid parameter"))
     `STATIC_ASSERT(!MERGE_ENABLE || (PAYLOAD_WIDTH >= WORD_WIDTH + WORD_SIZE), ("invalid parameter"))
     `STATIC_ASSERT((NUM_CTX == 1) || (NUM_CTX == 2), ("invalid parameter"))
-    `STATIC_ASSERT(!MULTI || ((RSP_QUEUE_SIZE % 2) == 0), ("invalid parameter"))
+    // the paired response queue indexes its two RAMs' rows by pointer bits
+    `STATIC_ASSERT(!MULTI || ((RSP_QUEUE_SIZE >= 4) && `IS_POW2(RSP_QUEUE_SIZE)), ("invalid parameter"))
 
     // S0: the engine's input queue. Holding two requests, it takes one in any
     // cycle that starts with at most one, so its ready is a register and the
@@ -358,8 +359,16 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     end
 
     // A pass takes a response slot for each context that responds. With two
-    // contexts, the slot of a context the pass served no lane of is given back
-    // a cycle later, and whether one or two slots are free is registered.
+    // contexts:
+    // - release: a slot comes back when the LSU takes the response from its
+    //   block's response register (rsp_done), or a cycle after the pass for a
+    //   context the pass served no lane of (rsp_drop);
+    // - no wait cycle: credit_ge1_r and credit_ge2_r are registered from
+    //   credits_n, so they hold this cycle's count exactly;
+    // - no deadlock: the block registers drain to the LSU whatever the engine
+    //   does, so a pair waiting for two slots gets them;
+    // - stress case: 4 blocks, mostly reads, RSP_QUEUE_SIZE = 4, the smallest
+    //   queue (lmem_access, as in regression:lmem-access-amo-multi-req-merge).
     reg [CREDIT_WIDTH-1:0] credits;
     wire credit_ok;
     wire [CREDIT_WIDTH-1:0] credits_n;
