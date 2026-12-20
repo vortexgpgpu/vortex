@@ -212,6 +212,11 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         assign s0_lread[k]  = s0_read[k / NUM_LANES];
         assign s0_lstore[k] = s0_rw[k / NUM_LANES] && ~s0_amo;
     end
+    // the per-lane reads tell two contexts' lanes apart (below): unused with
+    // one context, or with one lane, which has no pair
+    if (!MULTI || NL == 1) begin : g_no_lread
+        `UNUSED_VAR (s0_lread)
+    end
 
     // store merging: the units of its word each lane writes
     wire [NL-1:0][NUM_UNITS-1:0] s0_units;
