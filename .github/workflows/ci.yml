@@ -560,13 +560,13 @@ jobs:
             fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-
             fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}
             fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-
-      # What the cell restored: the entries the save below compares against,
-      # and the time from which an entry counts as used by this cell.
+      # What the cell restored: the entries the save below compares against.
+      # (Nothing per run goes into an FSIM_* or FOLDSIM_* variable: fsim keys
+      # its models on those as build settings.)
       - name: List the restored fsim classes
         if: env.VX_SIM_TOOL == 'fsim'
         run: |
           mkdir -p .fsim_classes
-          echo "FSIM_CACHE_START=$(date +%s)" >> "$GITHUB_ENV"
           (cd .fsim_classes && find o a -mindepth 2 -maxdepth 2 2>/dev/null | sort) > "$RUNNER_TEMP/fsim_classes_before"
           echo "fsim class cache: $(wc -l < "$RUNNER_TEMP/fsim_classes_before") entries and aliases restored"
       - name: Run cell
@@ -669,10 +669,11 @@ jobs:
           path: .beacon_ref
           key: beacon-ref-${{ steps.mb.outputs.base }}-${{ steps.mb.outputs.flow }}-${{ steps.refsave.outputs.id }}
 
-      # Saved when the cell compiled a class the restored store lacked, and
-      # holding only what this cell used: the entries it did not touch (another
-      # cell's, or another toolchain's that a fallback key restored) are pruned,
-      # so a cell's store stays the size of its own working set. Entries are
+      # Saved when the cell compiled a class or model the restored store
+      # lacked, trimmed to FOLDSIM_CPU_CACHE_MAX, least recently used first.
+      # Only by size: a model taken whole from the store does not touch the
+      # classes it was built from, and a trim by last use would drop them, so
+      # the next RTL change would compile those classes again. Entries are
       # immutable, so every save is a new key; a restore takes the newest.
       - name: Trim the fsim class cache
         id: fsimsave
@@ -681,7 +682,7 @@ jobs:
           FSIM=$GITHUB_WORKSPACE/tools/foldsim/bin/fsim
           [ -x "$FSIM" ] && [ -d .fsim_classes/o ] || exit 0
           "$FSIM" cache stats .fsim_classes
-          "$FSIM" cache prune .fsim_classes --used-before "$FSIM_CACHE_START" --max "$FOLDSIM_CPU_CACHE_MAX"
+          "$FSIM" cache prune .fsim_classes --max "$FOLDSIM_CPU_CACHE_MAX"
           (cd .fsim_classes && find o a -mindepth 2 -maxdepth 2 2>/dev/null | sort) > "$RUNNER_TEMP/fsim_classes_after"
           if comm -13 "$RUNNER_TEMP/fsim_classes_before" "$RUNNER_TEMP/fsim_classes_after" | grep -q .; then
             echo "save=true" >> "$GITHUB_OUTPUT"

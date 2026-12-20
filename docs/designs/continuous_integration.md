@@ -749,10 +749,15 @@ digests) across runs:
   is reused, never what is built;
 - every class compiles for `x86-64-v3` (`FOLDSIM_CPU_MARCH`), so runners of
   different CPUs share entries;
-- after the cell, the entries it did not use are pruned
-  (`fsim cache prune --used-before <start>`, capped at `FOLDSIM_CPU_CACHE_MAX`),
-  and the store is saved under a new key only when the cell compiled a class
-  the restored store lacked. `FSIM_THREADS=2`: a hosted runner's 4 vCPUs are 2 cores,
+- after the cell, the store is trimmed by size alone, least recently used
+  first, to `FOLDSIM_CPU_CACHE_MAX` (`fsim cache prune --max`): a model taken
+  whole from the store does not touch the classes it was built from, so a trim
+  by last use would drop the classes the next RTL change needs. It is saved
+  under a new key only when the cell compiled a class or model the restored
+  store lacked;
+- nothing that changes per run is set in an `FSIM_*` or `FOLDSIM_*` variable:
+  fsim takes those as build settings and keys its models on them, so a per-run
+  value would miss the model cache every time. `FSIM_THREADS=2`: a hosted runner's 4 vCPUs are 2 cores,
 one of which rtlsim's host thread holds. Every cell writes its driver builds
 to `build-times-<cell>.tsv` (uploaded with its JUnit report) and their count
 and time per engine to the job summary.
