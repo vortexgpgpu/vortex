@@ -200,8 +200,14 @@ private:
       // inflight_ is keyed by the tag as it appears on the wire, so the
       // counter must be masked here and not only inside pack_tag().
       uint32_t sub_tag = (b.next_tag_++) & kSubTagMask;
-      MemReq m(MemOp::LD, addr, /*data*/nullptr, /*byteen*/0,
-               pack_tag(source, sub_tag), /*hart_id*/0, /*uuid*/0);
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+      // Every LMEM read is a gather: each bank's word names the line's row.
+      auto rows = linear_rows(addr, p);
+#else
+      std::shared_ptr<mem_block_t> rows;
+#endif
+      MemReq m(MemOp::LD, addr, rows, /*byteen*/ 0,
+               pack_tag(source, sub_tag), /*hart_id*/ 0, /*uuid*/ 0);
       m.flags.local = 1;
       simobject_->lmem_req_out.at(p).send(m, 1);
       b.inflight_[sub_tag] = addr;
@@ -219,6 +225,21 @@ private:
   }
 
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // The row of every word of a linear read of the line at addr on port p.
+  static std::shared_ptr<mem_block_t> linear_rows(uint64_t addr, uint32_t p) {
+    constexpr uint32_t kRowBytes = LocalMem::DMA_ROW_SIZE;
+    constexpr uint32_t kPortBytes = LocalMem::DMA_PORT_BYTES;
+    constexpr uint32_t kWordBytes = VX_CFG_XLEN / 8;
+    uint64_t la = addr - VX_MEM_LMEM_BASE_ADDR;
+    VX_ASSERT((la % kRowBytes) == (uint64_t(p) * kPortBytes) % kRowBytes, "a row's lines go out on their own ports");
+    auto rows = make_mem_block();
+    for (uint32_t off = 0; off < VX_CFG_MEM_BLOCK_SIZE; off += kWordBytes) {
+      uint64_t row = (la + off) / kRowBytes;
+      std::memcpy(rows->data() + off, &row, kWordBytes);
+    }
+    return rows;
+  }
+
   // Send a gather read: the bank row of every bank a K-slice lies in, over all
   // the ports in the same cycle.
   void issue_gather(uint32_t source, Buffer &b) {
@@ -249,7 +270,7 @@ private:
         slices.addrs.push_back(addr);
       }
       uint32_t sub_tag = (b.next_tag_++) & kSubTagMask;
-      MemReq m(MemOp::LD, read.addrs.front(), rows, /*byteen*/ ~uint64_t(0),
+      MemReq m(MemOp::LD, read.addrs.front(), rows, /*byteen*/ 0,
                pack_tag(source, sub_tag), /*hart_id*/ 0, /*uuid*/ 0);
       m.flags.local = 1;
       simobject_->lmem_req_out.at(p).send(m, 1);

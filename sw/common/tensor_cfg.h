@@ -196,12 +196,13 @@ inline constexpr uint32_t smem_desc_stride(uint32_t desc) {
 // `columns` K-slices side by side; the slice in column c of bank row r is
 // stored in column c ^ (r % columns). The K-slices of `columns` consecutive
 // matrix rows then sit in different banks, and one LMEM access with a row
-// address per bank reads them all. One column (a bank row of one K-slice, or a
-// K-slice narrower than a bank word) leaves the layout unchanged.
+// address per bank reads them all. One column (a K-slice that fills or exceeds
+// the bank row, or one narrower than a bank word) leaves the layout unchanged.
 inline constexpr uint32_t smem_swizzle_columns(uint32_t slice_bytes, uint32_t bank_row_bytes,
                                                uint32_t bank_word_bytes) {
-  return (slice_bytes >= bank_word_bytes) ? (bank_row_bytes / slice_bytes) : 1;
+  return (slice_bytes >= bank_word_bytes && slice_bytes < bank_row_bytes) ? (bank_row_bytes / slice_bytes) : 1;
 }
+static_assert(smem_swizzle_columns(64, 32, 4) == 1, "a K-slice wider than the bank row has one column");
 
 // LMEM address of the byte a swizzled slab would hold at `addr` unswizzled. It
 // depends on the address alone, so a descriptor may point inside a slab.
