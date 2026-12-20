@@ -445,9 +445,9 @@ estimate falls from 322.3 to 310.7 MHz. Per mechanism:
 - the full-address compares between the two requests' lanes take 2%: comparing
   them by bank only, so that a read of a word the other request also reads
   waits for the next pass, saves 270 LUTs of 37,326 and no logic level or MHz,
-  and costs up to 13% of the cycles (SimX, `h100`, 2026-12-19, `sgemm2`: 5% at
-  1 core and 13% at 16, 10% at 1 core with store merging), so the
-  full-address compares stay;
+  and costs up to 15% of the cycles (SimX, `h100`, 2026-12-19, `sgemm2`: 5% at
+  1 core and 13% at 16, 10% and 15% with store merging), so the full-address
+  compares stay;
 - the FPGA estimate falls because S0's output register drives twice the lanes,
   not because of the compares' width.
 
