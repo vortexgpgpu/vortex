@@ -366,6 +366,13 @@ tests:
   args: -n64 -t4
   shape:
     warps: 64
+# A warp count that does not divide the rows: the multicast group shrinks to one that does.
+- id: sgemm2_dxa_mcast-4
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm2_dxa_mcast
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=12
 - id: sgemm2_dxa_mcast-mc
   touches: [hw/rtl/VX_kmu.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv,
             hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/core/VX_cta_dispatch.sv,

@@ -124,16 +124,13 @@ int main(int argc, char* argv[]) {
     return -1;
   }
 
-  // `mc_group_size` CTAs co-resident on one core. With single-warp CTAs,
-  // this == VX_CFG_NUM_WARPS, capped at one multicast group. The grid is laid
+  // `mc_group_size` single-warp CTAs co-resident on one core. The grid is laid
   // out so blockIdx.x walks rows and every mc_group_size consecutive rows form
-  // a multicast group sharing B.
-  const uint32_t mc_group_size = std::min<uint32_t>((uint32_t)num_warps, kDxaMcastMaxCtas);
-  if (size % mc_group_size != 0) {
-    std::cout << "Error: size must be divisible by mc_group_size ("
-              << mc_group_size << ")\n";
-    cleanup();
-    return -1;
+  // a multicast group sharing B: the largest group that divides the rows and
+  // fits both the core's warps and one multicast group (kDxaMcastMaxCtas).
+  uint32_t mc_group_size = std::min<uint32_t>((uint32_t)num_warps, kDxaMcastMaxCtas);
+  while (size % mc_group_size != 0) {
+    --mc_group_size;
   }
 
   const uint32_t chunk_k = size;  // full-K (matches descriptor below)
