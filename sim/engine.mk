@@ -60,6 +60,11 @@ endif
 
 MODEL_STAMP := "$(MODEL_FLAGS)" "$(MODEL_TOOLS)"
 
+# The harness's objects compile through OBJCACHE, as Verilator's makefile
+# compiles a Verilator build's (verilated.mk: OBJCACHE ?= ccache); OBJCACHE=
+# turns it off.
+OBJCACHE ?= $(if $(shell command -v ccache 2>/dev/null),ccache)
+
 model_obj = $(MODEL_OBJ_DIR)/$(basename $(notdir $(1))).o
 MODEL_OBJS := $(foreach s,$(MODEL_SRCS),$(call model_obj,$(s)))
 
@@ -76,7 +81,7 @@ $(MODEL_LIB): $(CONFIG_FILE) $(RTL_SRCS) $(MODEL_TOOLS)
 define model_obj_rule
 $(call model_obj,$(1)): $(1) $(CONFIG_FILE) $(if $(filter $(1),$(MODEL_HEADER_SRCS)),$(MODEL_LIB))
 	@mkdir -p $$(@D)
-	$$(CXX) $$(MODEL_CXXFLAGS) -c $$< -o $$@
+	$$(OBJCACHE) $$(CXX) $$(MODEL_CXXFLAGS) -c $$< -o $$@
 endef
 $(foreach s,$(MODEL_SRCS),$(eval $(call model_obj_rule,$(s))))
 endif
