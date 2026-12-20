@@ -38,9 +38,9 @@ the runtime driver and the parity check; everything design-independent
 (compiler, class discovery, boundary lifting, shell, bank model, host
 emulation) comes from the Foldsim toolchain at `$(TOOLDIR)/foldsim`
 (`FOLDSIM_PATH` in `config.mk`), with CIRCT at `$(TOOLDIR)/circt`. The flow
-uses no Yosys or sv2v. A Foldsim run is cycle-exact to the top it compiles;
-rtlsim, which runs Vortex without that top, retires the same instructions
-(§5).
+uses no Yosys or sv2v. A Foldsim run is cycle-exact to the top it compiles,
+and xrtsim, simulating the same top on the same memory endpoint, gives the
+same cycles (§5).
 
 ![What Vortex holds and what the Foldsim toolchain holds](../assets/img/foldsim_system.svg)
 
@@ -356,19 +356,40 @@ write stream differently from Ramulator's per-clock scheduler.
 - **Register hole:** the V80 PCIe block answers offsets `0x40`–`0xBF` of the
   first kernel's BAR itself (MSI-X table), so the shell places no register
   there.
-- **rtlsim comparison:** rtlsim runs Vortex alone, without `Vortex_gpu`:
-  no command processor or its arbiter on the memory port, and memory loaded
-  and the kernel started by the harness rather than by command-processor
-  DMA and commands, which leave the DRAM rows in another state. Instruction
-  counts match; cycles come close only on the same memory topology (one bank,
-  and Vortex's id width below the arbiter's, `PLATFORM_MEMORY_ID_WIDTH` 6 at
-  tinygpu): vecadd 4,513 cycles against rtlsim's 4,536, sgemm `-n16` 50,887
-  against 50,875, demo 5,456 against 5,430 (2026-12-18), so CI holds cycles
-  to 1 % (§6). The host program must also issue its copies in one order: an
-  upload queued before a synchronous module load races the load's DMA on
-  the command processor's ring, and Foldsim's cycles then change run to run
-  (demo, loading after its uploads, gave 5,456, 5,889 and 5,904); demo and
-  the other regression apps load their module first.
+- **xrtsim comparison:** xrtsim simulates the same top (`vortex_afu` ->
+  `Vortex_gpu`) and, with `XRTSIM_MEM_MODEL=bank`, runs each device port as
+  this shell's memory endpoint: `DramBankAxi` with bursts from the shell's
+  normative `model/dram_bank_model.h` (its VERSION 8 copy in
+  `sim/common/dram_bank_model.h`), with the queues, slots and channel shift
+  the runtime and the flow give the endpoint. At the flow's id width
+  (`PLATFORM_MEMORY_ID_WIDTH` 7 at one port, so both elaborate the same top;
+  xrtsim's default 32 gave the same cycles here) they are identical at
+  tinygpu, one bank: vecadd 4,513, demo 5,456, sgemm `-n16` 50,887 on both, repeated runs
+  identical (2026-12-18); at 32 ports (`parity-sgemm-32ch`, id width 10,
+  channel shift 5) sgemm `-n16` takes 6,228 cycles on both (2026-12-19).
+  Open: at two memory ports in the default configuration (caches on, id
+  width 6, channel shift 1) xrtsim gives vecadd 1,196 against 1,228 and
+  sgemm 12,809 against 13,518, cause not yet traced. What differs between
+  the two does not reach the reported cycles, which are the cores' busy
+  cycles: xrtsim's host-memory port answers at once where `foldsim_hmem`
+  takes 64 target cycles, its
+  AXI4-Lite master takes AW and W in turn where the target window offers both
+  together, and its device runs free on a host thread where avedsim advances
+  the kernel only in register accesses (250 kernel cycles each). The command
+  ring serializes the launch behind the copies, the bank model keeps no state
+  an idle gap changes, and refresh is off; with refresh on
+  (`VORTEX_DRAM_REFRESH`) host timing before the launch moves the cycles and
+  the two match only from a common reset. xrtsim's default memory
+  (DramSim behind its own AXI glue: per-port in-order responses, one DRAM
+  request per write burst) is not this endpoint: sgemm `-n16` takes 55,708
+  cycles there on the bank backend (`VORTEX_DRAM_MODEL=bank`) and 55,721 on
+  Ramulator. The host program must also issue its copies in one order: an
+  upload queued before a synchronous module load races the load's DMA on the
+  command processor's ring, and the cycles then change run to run (demo,
+  loading after its uploads, gave 5,456, 5,889 and 5,904); demo and the other
+  regression apps load their module first. rtlsim runs Vortex alone, without
+  `Vortex_gpu`, and comes within 0.6 % on the same topology (vecadd 4,536,
+  sgemm 50,875, demo 5,430).
 
 ## 6. How is it checked and configured
 
@@ -395,10 +416,9 @@ category `foldsim`, tier `full`, needs the Foldsim prebuilt and pyslang):
 `parity-demo` and `parity-sgemm` (`-n16`) on tinygpu with `FPU_TYPE_STD`
 and one memory bank, and `parity-sgemm-32ch` on 16 cores of one per socket
 at 4 threads, whose 32 GPU memory ports give the top its 32; check
-`model_parity` with legs `[foldsim, rtlsim]`: instructions equal, cycles
-within 1 % (§5, rtlsim comparison). rtlsim runs with `AXI_BUS=1
-AXI_MEM_MODEL=bank` at Vortex's id width below the arbiter,
-`PLATFORM_MEMORY_ID_WIDTH` 6 (9 at 32 ports).
+`model_parity` with legs `[foldsim, xrt]`: instructions and cycles equal,
+tolerance 0 (§5, xrtsim comparison). xrtsim runs with `XRTSIM_MEM_MODEL=bank`
+at the flow's id width, `PLATFORM_MEMORY_ID_WIDTH` 7 (10 at 32 ports).
 The shell's endpoint tests, the token co-simulation and the compiler's lit
 tests run in the Foldsim repository (see its
 [verification_guide.md](https://github.com/orcaslab/foldsim/blob/main/docs/verification_guide.md));

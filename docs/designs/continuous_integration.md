@@ -218,9 +218,9 @@ A check is an assertion across runs rather than a clean exit.
 
 | | `model_parity` | `perf_gate` |
 |---|---|---|
-| compares | a model against rtlsim, same case (SimX by default; Foldsim) | rtlsim against a checked-in baseline, and SimX against that same run |
+| compares | a model against a reference, same case (SimX against rtlsim by default; Foldsim against xrtsim) | rtlsim against a checked-in baseline, and SimX against that same run |
 | asserts | instructions equal; cycles within tolerance | cycles within tolerance; instructions equal; and the parity checks |
-| tolerance | 5 %, overridable per case or per category (1 % for Foldsim) | 2 %, one constant (its parity half uses the parity tolerance) |
+| tolerance | 5 %, overridable per case or per category (0 for Foldsim: cycle-exact) | 2 %, one constant (its parity half uses the parity tolerance) |
 | golden data | none | `ci/baselines/perf/<category>.json` |
 | tier | `full` | `full` |
 | pinned to | the rtlsim driver, which elaborates the RTL | the rtlsim driver |
@@ -264,20 +264,18 @@ kernel is all boot and dispatch skew, and its gap ratio is noise.
 
 A case's `legs:` names its two drivers, the model and then the reference;
 the default is `[simx, rtlsim]`. `ci/testcases/foldsim.yaml` runs
-`[foldsim, rtlsim]`: Foldsim is compiled from the RTL and is cycle-exact to
-the top it compiles, `Vortex_gpu` with its command processor, while rtlsim
-runs Vortex alone, its memory loaded and its kernel started by the harness.
-Instructions must match exactly; cycles agree within 1 %, on the same memory
-topology (one DRAM channel per memory port, the same id width below the
-command processor's arbiter). The gap left is what the command processor
-does that rtlsim does not: its DMA leaves the DRAM rows open where its last
-copies went, and it shares the memory port. A tiny configuration is enough
-there. Its reference is rtlsim behind the AXI4 adapter on the same DRAM bank
-model (`AXI_BUS=1 AXI_MEM_MODEL=bank`). A case's host program must issue its
-copies in one order: an app that queues an upload and then loads its module
-synchronously races the two on the command ring, which leaves the rows in a
-state that changes run to run, and its Foldsim cycles with it; the regression
-apps, `demo` included, load their module first.
+`[foldsim, xrt]` at tolerance 0: both legs simulate the same top, the XRT
+`vortex_afu` -> `Vortex_gpu` with its command processor, and xrtsim runs each
+device port as Foldsim's memory endpoint (`XRTSIM_MEM_MODEL=bank`, the
+shell's DRAM bank model behind an AXI4 port with bursts) at the Foldsim
+flow's AXI id width (`PLATFORM_MEMORY_ID_WIDTH`, 7 at one port). Instructions
+and cycles must be identical. The cycles are the cores' busy cycles, so the
+host's side (host thread against simulated host, host-memory latency, AXI4-Lite
+handshakes) does not reach them. A tiny configuration is enough there. A case's
+host program must issue its copies in one order: an app that queues an upload
+and then loads its module synchronously races the two on the command ring,
+which leaves the DRAM rows in a state that changes run to run, and its cycles
+with it; the regression apps, `demo` included, load their module first.
 
 **Never widen a tolerance to absorb a divergence.** Model the behavior, or
 mark the case `known_issue` while it is investigated.

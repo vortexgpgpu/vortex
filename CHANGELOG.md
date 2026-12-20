@@ -175,6 +175,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Foldsim simulates `Vortex_gpu` (the XRT top) with its command processor.** The Foldsim runtime is a HAL under the common
   runtime core. *Why:* Foldsim runs the device as it ships. Needs toolchain v3.0.12 (memory endpoints that take AXI4 bursts);
   V80 Foldsim refused. See [foldsim.md](docs/designs/foldsim.md).
+- **Foldsim parity is checked against xrtsim, cycle-exact.** `XRTSIM_MEM_MODEL=bank` runs each port as Foldsim's memory
+  endpoint; legs `[foldsim, xrt]`, tolerance 0 (was rtlsim, 1 %). *Why:* same top, so any gap is a defect; exact at 1 and
+  32 ports. A 2.6-5.2 % gap at 2 ports with caches on is untraced. See [foldsim.md](docs/designs/foldsim.md) §5.
 - **Toolchain pinned to v3.0.11** (`TOOLCHAIN_REV`): v3.0.10 with the Foldsim 39017b8 bundle (orcaslab/foldsim #4: shell
   `VERSION` 7, AXI4-Lite target control and a host-memory endpoint), which Foldsim on `Vortex_gpu` needs.
 - **Toolchain pinned to v3.0.12** (`TOOLCHAIN_REV`): the Foldsim shell's memory endpoints take AXI4 INCR bursts, so the
