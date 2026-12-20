@@ -230,6 +230,11 @@ class Spec:
         # against SimX too. A measured, triaged parity failure is named here:
         # the parity checks still run and are reported, but do not fail CI.
         self.parity_known_issue = entry.get("parity_known_issue", "")
+        # `report`: a parity case's cycles are printed, not checked -- legs whose
+        # host paces the device by wall-clock time (xrtsim's free-running ticker)
+        # differ in cycles from run to run on any engine; instructions and the
+        # result stay exact.
+        self.parity_cycles = entry.get("parity_cycles", defaults.get("parity_cycles", "gate"))
         # an `-allfeat` variant: what it changed in the authored case (printed by
         # the runner, so a run shows which of the case's flags it overrode)
         self.allfeat_note = entry.get("_allfeat_note", "")
@@ -1508,6 +1513,10 @@ def cmd_lint(args):
                                      or not isinstance(c.parity_known_issue, str)):
             errors.append("{}: parity_known_issue is a reason string, on a "
                           "perf_gate or model_parity case".format(c.id))
+        if c.parity_cycles not in ("gate", "report"):
+            errors.append("{}: parity_cycles is gate or report".format(c.id))
+        elif c.parity_cycles != "gate" and c.check != "model_parity":
+            errors.append("{}: parity_cycles needs check: model_parity".format(c.id))
         if c.parity_geom and c.check != "model_parity":
             errors.append("{}: parity_geom needs check: model_parity".format(c.id))
         if c.parity_counters:

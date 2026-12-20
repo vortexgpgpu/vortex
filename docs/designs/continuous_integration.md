@@ -715,8 +715,10 @@ nothing. Verilator stays where fsim cannot serve, an explicit list:
   `verilator_only: <reason>`; `testcase.py lint` fails such a case without one,
   so the list is complete, and `testcase.py engines` prints it;
 - the engine-parity cases (`ci/testcases/engine.yaml`, in the `model_parity`
-  cell) run the same app on `rtlsim:verilator` and `rtlsim:fsim` (and xrt's
-  two engines) and require identical instructions and cycles, so every run
+  cell) run the same app on `rtlsim:verilator` and `rtlsim:fsim` and require
+  identical instructions and cycles (xrt's two engines: identical instructions,
+  cycles reported only, `parity_cycles: report`, as xrtsim's free-running
+  ticker moves them from run to run on either engine), so every run
   still builds Verilator's models and checks the engines against each other;
 - the lint: an fsim build does not lint, so the `rtl-lint` job runs Verilator's
   `--lint-only` on each distinct RTL build the cells run on fsim (top, `CONFIGS`

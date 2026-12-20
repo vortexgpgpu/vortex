@@ -244,10 +244,13 @@ def _parity_checks(case, legs, results, v):
                 "" if model_instrs == ref_instrs
                 else " (functional divergence, not a timing gap)", m=model, r=ref),
             known)
-    v.check("parity cycles", gap <= case.tolerance,
-            "{m}={} {r}={} gap={:.2%} (tolerance {:.0%})".format(
-                model_cycles, ref_cycles, gap, case.tolerance, m=model, r=ref),
-            known)
+    if case.parity_cycles == "report":
+        print("PARITY: {}: cycles reported, not gated (parity_cycles: report)".format(case.id))
+    else:
+        v.check("parity cycles", gap <= case.tolerance,
+                "{m}={} {r}={} gap={:.2%} (tolerance {:.0%})".format(
+                    model_cycles, ref_cycles, gap, case.tolerance, m=model, r=ref),
+                known)
     if case.parity_counters:
         fails = _counter_failures(case, (model, model_out, model_cycles),
                                   (ref, ref_out, ref_cycles))
