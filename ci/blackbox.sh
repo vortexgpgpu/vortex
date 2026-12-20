@@ -19,7 +19,7 @@ ROOT_DIR=$SCRIPT_DIR/..
 show_usage()
 {
     echo "Vortex BlackBox Test Driver v1.0"
-    echo "Usage: $0 [[--profile=#name] [--clusters=#n] [--cores=#n] [--warps=#n] [--threads=#n] [--l2cache] [--l3cache] [[--driver=#name] [--target=#name] [--app=#app] [--args=#args] [--debug=#level] [--scope] [--vcd] [--saif] [--perf=#class] [--vcd_file=#file] [--saif_file=#file] [--log=logfile] [--nohup] [--help]]"
+    echo "Usage: $0 [[--profile=#name] [--clusters=#n] [--cores=#n] [--warps=#n] [--threads=#n] [--l2cache] [--l3cache] [[--driver=#name] [--target=#name] [--sim_tool=#name] [--app=#app] [--args=#args] [--debug=#level] [--scope] [--vcd] [--saif] [--perf=#class] [--vcd_file=#file] [--saif_file=#file] [--log=logfile] [--nohup] [--help]]"
 }
 
 show_help()
@@ -34,6 +34,8 @@ show_help()
     echo "          avedsim need no image, the others run FPGA_BIN_DIR's (hw/syn/firesim)"
     echo "          foldsim: avedsim (default) simulates the kernel in Verilator, built"
     echo "          by the run; hw runs FPGA_BIN_DIR's foldsim.vbin (hw/syn/foldsim)"
+    echo "--sim_tool: RTL engine (rtlsim, xrtsim, avedsim, opaesim): verilator (default) or fsim (env SIM_TOOL);"
+    echo "          only verilator has waveforms, SAIF and debug traces (--vcd/--saif/--debug)"
     echo "--app: any subfolder test under regression, graphics, mpi, opencl, or hip"
     echo "--perf: 0=disable, 1=core, 3=icache, 4=dcache, 5=l2cache, 6=l3cache, 7=mem,"
     echo "        11=tcu, 12=raster, 13=tex, 14=om, 15=rtu, 16=dxa"
@@ -61,6 +63,8 @@ DEFAULTS() {
     HAS_NP=0
     PERF_CLASS=0
     CONFIGS="$CONFIGS"
+    SIM_TOOL="$SIM_TOOL"
+    SIM_TOOL_ARG=0
     TEMPBUILD=0
     LOGFILE=run.log
     VCD_FILE=$PWD/trace.vcd
@@ -74,6 +78,7 @@ parse_args() {
             --driver=*) DRIVER=${i#*=} ;;
             --profile=*) export PROFILE=${i#*=} ;;
             --target=*) TARGET=${i#*=} ;;
+            --sim_tool=*) SIM_TOOL=${i#*=}; SIM_TOOL_ARG=1 ;;
             --app=*)    APP=${i#*=} ;;
             --clusters=*) CONFIGS=$(add_option "$CONFIGS" "-DVX_CFG_NUM_CLUSTERS=${i#*=}") ;;
             --cores=*)  CONFIGS=$(add_option "$CONFIGS" "-DVX_CFG_NUM_CORES=${i#*=}") ;;
@@ -137,6 +142,7 @@ build_driver() {
     [ $VCD -eq 1 ] && cmd_opts=$(add_option "$cmd_opts" "VCD=1")
     [ $SAIF -eq 1 ] && cmd_opts=$(add_option "$cmd_opts" "SAIF=1")
     [ -n "$TARGET" ] && cmd_opts=$(add_option "$cmd_opts" "TARGET=$TARGET")
+    [ -n "$SIM_TOOL" ] && cmd_opts=$(add_option "$cmd_opts" "SIM_TOOL=$SIM_TOOL")
     [ $TEMPBUILD -eq 1 ] && cmd_opts=$(add_option "$cmd_opts" "VORTEX_RT_LIB=\"$TEMPDIR\"")
     [ -n "$CONFIGS" ] && cmd_opts=$(add_option "$cmd_opts" "CONFIGS=\"$CONFIGS\"")
     # Through the app's Makefile, not the driver's: an app resolves its own
@@ -165,6 +171,7 @@ run_app() {
     [ $VCD -eq 1 ] && cmd_opts=$(add_option "$cmd_opts" "VCD=1")
     [ $SAIF -eq 1 ] && cmd_opts=$(add_option "$cmd_opts" "SAIF=1")
     [ -n "$TARGET" ] && cmd_opts=$(add_option "$cmd_opts" "TARGET=$TARGET")
+    [ -n "$SIM_TOOL" ] && cmd_opts=$(add_option "$cmd_opts" "SIM_TOOL=$SIM_TOOL")
     [ $TEMPBUILD -eq 1 ] && cmd_opts=$(add_option "$cmd_opts" "VORTEX_RT_LIB=\"$TEMPDIR\"")
     [ $HAS_ARGS -eq 1 ] && cmd_opts=$(add_option "$cmd_opts" "OPTS=\"$ARGS\"")
     [ -n "$CONFIGS" ] && cmd_opts=$(add_option "$cmd_opts" "CONFIGS=\"$CONFIGS\"")
@@ -207,6 +214,16 @@ main() {
 
     if [ -n "$CONFIGS" ]; then
         echo "CONFIGS=$CONFIGS"
+    fi
+
+    # An engine the environment names (SIM_TOOL, e.g. the one a CI run selects
+    # for its rtlsim cells) yields to Verilator for a run that needs what only
+    # Verilator has. One named by --sim_tool stays: its build reports the
+    # conflict.
+    if [ -n "$SIM_TOOL" ] && [ "$SIM_TOOL" != verilator ] && [ $SIM_TOOL_ARG -eq 0 ] \
+       && { [ $DEBUG -ne 0 ] || [ $SCOPE -eq 1 ] || [ $VCD -eq 1 ] || [ $SAIF -eq 1 ]; }; then
+        echo "SIM_TOOL=$SIM_TOOL from the environment has no debug trace, scope or waveform: this run uses verilator"
+        SIM_TOOL=verilator
     fi
 
     export VORTEX_PROFILING=$PERF_CLASS
