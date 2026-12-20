@@ -1,0 +1,55 @@
+# Engine parity: the RTL engines (SIM_TOOL, docs/simulation.md) run the same
+# harness and RTL, so a run retires the same instructions in the same cycles on
+# each. CI runs its rtlsim, xrtsim and opaesim cells on fsim (VX_SIM_TOOL); these
+# cases keep Verilator in every run and check the two engines against each
+# other on the memory interfaces and units the cells exercise: the default
+# configuration, rtlsim's AXI bus on the DRAM bank model, several cores behind
+# an L2, the tensor core, and xrtsim's AFU top. rtlsim's host is lock-step with
+# the device, so its cases are exact (tolerance 0).
+category: engine
+defaults:
+  xlen:
+  - 32
+  tier: smoke
+  legs:
+  - rtlsim:verilator
+  - rtlsim:fsim
+  tolerance: 0
+tests:
+- id: parity-sgemm
+  check: model_parity
+  via: blackbox
+  app: sgemm
+- id: parity-demo-axi
+  check: model_parity
+  via: blackbox
+  app: demo
+  args: -n1
+  env:
+    AXI_BUS: 1
+    AXI_MEM_MODEL: bank
+- id: parity-sgemm-l2
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  configs: -DVX_CFG_SOCKET_SIZE=1
+  shape:
+    cores: 2
+    l2cache: true
+- id: parity-sgemm_tcu
+  check: model_parity
+  via: blackbox
+  app: sgemm_tcu
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
+# xrtsim's device runs in a free-running ticker thread and the host's MMIO
+# lands between ticks at points the OS schedules, so its cycles move by one
+# from run to run on either engine: cycles within 0.1 %, instructions exact.
+- id: parity-demo-xrt
+  check: model_parity
+  via: blackbox
+  app: demo
+  args: -n1
+  legs:
+  - xrt:verilator
+  - xrt:fsim
+  tolerance: 0.001

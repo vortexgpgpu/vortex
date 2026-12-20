@@ -33,6 +33,7 @@ tests:
     l3cache: true
   args: -n1
   flags: --debug=1 --perf=1
+  verilator_only: "--debug: the debug trace is Verilator's"
 - id: demo-4
   via: blackbox
   drivers:
@@ -46,6 +47,7 @@ tests:
     l3cache: true
   args: -n1
   flags: --debug=1 --perf=1
+  verilator_only: "--debug: the debug trace is Verilator's"
 - id: demo-5
   via: blackbox
   drivers:
@@ -79,6 +81,7 @@ tests:
   shape:
     l2cache: true
   flags: --debug=3 --log=run_rtlsim.log
+  verilator_only: "--debug: the debug trace is Verilator's"
   release_parity: true
 - id: simx_mt-1
   via: blackbox

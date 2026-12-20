@@ -73,6 +73,27 @@ OPT_IN_TIERS = {"fpga", "asic", "timing_gpu", "apps", "long"}
 # selects every driver.
 TRIGGERS = {"rtl": "rtlsim", "profile": None}
 
+# The RTL engine (SIM_TOOL, sim/common.mk) of the drivers that simulate the RTL
+# behind their own harness. A run gives its cases the engine VX_SIM_TOOL names
+# (CI: fsim); unset, the harness default (verilator). Every engine runs the
+# same harness and RTL, so instructions and cycles are identical. A case that
+# needs what only Verilator has (debug traces, the scope analyzer, waveforms)
+# says why with `verilator_only: <reason>` and runs on Verilator whatever the
+# run's engine; `testcase.py engines` lists them. A parity leg may name its
+# engine (`rtlsim:verilator`), so one case compares the engines.
+ENGINE_DRIVERS = {"rtlsim", "xrt", "opae"}
+SIM_TOOLS = ("verilator", "fsim")
+# Flags and make variables a case can only run with on Verilator.
+_VERILATOR_FLAGS = re.compile(r"--(debug|scope|vcd|saif)\b")
+_VERILATOR_VARS = {"DEBUG", "SCOPE", "VCD", "SAIF"}
+
+
+def split_leg(leg):
+    """(driver, engine or None) of a parity leg: `rtlsim:fsim` names both."""
+    drv, _, engine = leg.partition(":")
+    return drv, (engine or None)
+
+
 # simx<->rtlsim cycle-parity default: both timing models must agree within 5%.
 DEFAULT_PARITY_TOLERANCE = 0.05
 DEFAULT_PARITY_LEGS = ["simx", "rtlsim"]
@@ -132,6 +153,8 @@ class Spec:
         # Verbatim extra blackbox flags the structured fields don't model
         # (e.g. --debug=3 --perf=6 --scope --nohup --log=...).
         self.flags = entry.get("flags", "")
+        # Why the case runs on Verilator whatever the run's engine (ENGINE_DRIVERS).
+        self.verilator_only = entry.get("verilator_only", defaults.get("verilator_only", ""))
         self.shape = dict(entry.get("shape", {}))
         self.tier = entry.get("tier", defaults.get("tier", "smoke"))
         self.needs = list(entry.get("needs", defaults.get("needs", [])))
@@ -244,12 +267,25 @@ class Spec:
     def sim_dir(self):
         return "sim/" + _DRIVER_TO_SIMDIR[self.driver]
 
+    def sim_tool(self, driver=None):
+        """The engine (SIM_TOOL) a run of this case under `driver` (default its
+        own) gives the driver, or None to leave it to the harness's default.
+        A parity leg that names its engine (`rtlsim:fsim`) gets that one."""
+        drv, engine = split_leg(driver or self.driver or "")
+        if drv not in ENGINE_DRIVERS:
+            return None
+        if engine:
+            return engine
+        if self.verilator_only:
+            return "verilator"
+        return os.environ.get("VX_SIM_TOOL") or None
+
     def build_key(self):
         """What determines a *sim build*. `via` is deliberately excluded so a
         make-run case and a blackbox case with the same (driver, configs) share
         one sim build. xlen is implicit in the ambient tree.
         """
-        return (self.driver, self.configs)
+        return (self.driver, self.configs, self.sim_tool())
 
     def sim_signature(self, xlen):
         """What a run of this case compiles its sim with, or None if it builds
@@ -261,8 +297,9 @@ class Spec:
             return None
         configs = _subst(self.configs, xlen)
         if self.via == "blackbox":
-            return (self.driver, configs, tuple(_shape_flags(self.shape)), self.flags)
-        return (self.driver, configs)
+            return (self.driver, configs, tuple(_shape_flags(self.shape)), self.flags,
+                    self.sim_tool())
+        return (self.driver, configs, self.sim_tool())
 
     def markers(self):
         """pytest marker names for `-m` selection (one per value)."""
@@ -282,14 +319,21 @@ class Spec:
     def build_command(self, xlen):
         """argv + env to build this case's sim once (shared across build_key)."""
         env = {"CONFIGS": _subst(self.configs, xlen)} if self.configs else {}
+        if self.sim_tool():
+            env["SIM_TOOL"] = self.sim_tool()
         return ["make", "-C", self.sim_dir], env
 
     def run_command(self, xlen, driver=None):
         """argv + env to execute this case at the given ambient xlen. `driver`
         overrides the case's own driver (the cycle-parity runner uses it to
-        drive both legs of one case)."""
+        drive both legs of one case; a leg may name its engine, `rtlsim:fsim`)."""
         env = {"CONFIGS": _subst(self.configs, xlen)} if self.configs else {}
         env.update(self.env)
+        engine = self.sim_tool(driver)
+        if engine:
+            env["SIM_TOOL"] = engine
+        if driver:
+            driver = split_leg(driver)[0]
         if self.via == "blackbox":
             argv = ["./ci/blackbox.sh", "--driver=" + (driver or self.driver),
                     "--app=" + self.app]
@@ -1147,6 +1191,50 @@ def effective_run(case):
             tuple(sorted(case.env.items())))
 
 
+def needs_verilator(case):
+    """What in a case only Verilator can run (its flags, make variables or
+    shape), or "" when any engine can."""
+    m = _VERILATOR_FLAGS.search(case.flags)
+    if m:
+        return m.group(0)
+    if case.shape.get("scope"):
+        return "shape scope"
+    v = sorted(_VERILATOR_VARS & set(case.vars))
+    if v:
+        return v[0]
+    return ""
+
+
+def runs_engine(case):
+    """Whether a case's run reaches a driver that takes an engine."""
+    legs = case.legs if case.check else [case.driver or ""]
+    return any(split_leg(leg)[0] in ENGINE_DRIVERS for leg in legs)
+
+
+def lint_engine(c):
+    """A case on an engine driver that needs Verilator must say so, with a
+    reason, so the cases that stay on Verilator are an explicit list."""
+    errors = []
+    if not isinstance(c.verilator_only, str):
+        errors.append("{}: verilator_only is a reason string".format(c.id))
+    elif c.verilator_only and not runs_engine(c):
+        errors.append("{}: verilator_only on a case no engine driver runs".format(c.id))
+    elif not c.verilator_only and runs_engine(c) and c.via != "script":
+        why = needs_verilator(c)
+        if why:
+            errors.append("{}: runs with {}, which only Verilator has -- add "
+                          "verilator_only: <reason>".format(c.id, why))
+    return errors
+
+
+def cmd_engines(args):
+    """The cases that run on Verilator whatever the run's engine, with why."""
+    for c in load_all():
+        if c.verilator_only and runs_engine(c):
+            print("{}\t{}".format(c.id, c.verilator_only))
+    return 0
+
+
 def cmd_lint(args):
     cases = load_all()
     errors, seen = [], {}
@@ -1238,19 +1326,26 @@ def cmd_lint(args):
             if c.authored_drivers:
                 errors.append("{}: check cases must not set driver/drivers "
                               "(the runner drives the legs itself)".format(c.id))
+            legs = [split_leg(leg) for leg in c.legs]
             if len(c.legs) != 2 or len(set(c.legs)) != 2 or \
-                    not set(c.legs) <= PARITY_DRIVERS:
+                    not {d for d, _ in legs} <= PARITY_DRIVERS:
                 errors.append("{}: legs must be two distinct drivers of {}".format(
                     c.id, sorted(PARITY_DRIVERS)))
+            for d, e in legs:
+                if e and (d not in ENGINE_DRIVERS or e not in SIM_TOOLS):
+                    errors.append("{}: leg {}:{} -- an engine ({}) is named on a "
+                                  "driver of {} only".format(c.id, d, e, "/".join(SIM_TOOLS),
+                                                             sorted(ENGINE_DRIVERS)))
             # 0 asks for exact cycles, from a model that is cycle-exact by
             # construction.
             if not (0.0 <= c.tolerance < 1.0):
                 errors.append("{}: tolerance must be in [0, 1)".format(c.id))
             # The perf baseline is an rtlsim number, so a perf case's parity
             # reference leg is its rtlsim run.
-            if c.check == "perf_gate" and c.legs[-1] != "rtlsim":
+            if c.check == "perf_gate" and split_leg(c.legs[-1])[0] != "rtlsim":
                 errors.append("{}: a perf_gate case's parity legs must end with "
                               "rtlsim, the run its baseline measures".format(c.id))
+        errors.extend(lint_engine(c))
         if c.parity_known_issue and (not c.check
                                      or not isinstance(c.parity_known_issue, str)):
             errors.append("{}: parity_known_issue is a reason string, on a "
@@ -1326,6 +1421,8 @@ def main(argv=None):
     e.set_defaults(func=cmd_expr)
 
     sub.add_parser("lint", help="validate the test cases").set_defaults(func=cmd_lint)
+    sub.add_parser("engines", help="the cases that stay on Verilator, and why"
+                   ).set_defaults(func=cmd_engines)
 
     args = p.parse_args(argv)
     return args.func(args)

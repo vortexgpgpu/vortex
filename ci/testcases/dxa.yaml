@@ -55,6 +55,7 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   args: -d1 -1
   flags: --debug=3 --perf=6
+  verilator_only: "--debug: the debug trace is Verilator's"
 - id: dxa_copy-7
   via: blackbox
   drivers:
