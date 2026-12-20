@@ -177,7 +177,9 @@ circt()
     rm -rf circt circt.tar.bz2*
 }
 # Foldsim: the FAME-5 simulator compiler of hw/syn/foldsim (the Foldsim
-# driver and foldsim-opt), built on CIRCT, packaged in parts as circt is.
+# driver and foldsim-opt) and fsim, the RTL engine of SIM_TOOL=fsim
+# (sim/engine.mk) with the tools it compiles each class with, built on CIRCT,
+# packaged in parts as circt is.
 foldsim()
 {
     fetch_parts foldsim foldsim/$OSVERSION
@@ -233,8 +235,10 @@ gem5()
     rm -rf gem5 gem5.tar.bz2
 }
 
-# Every component but the optional ones, Foldsim and gem5 — the default when
-# the script is run with no arguments, and the shared body of --all.
+# Every component but the optional ones, Beacon and gem5 — the default when
+# the script is run with no arguments, and the shared body of --all. Foldsim
+# is part of it: its fsim is the RTL engine of CI's rtlsim cells
+# (SIM_TOOL=fsim).
 install_base()
 {
     pocl
@@ -248,6 +252,7 @@ install_base()
     riscv32
     riscv64
     circt
+    foldsim
     yosys
     sta
     mesa
@@ -261,10 +266,9 @@ show_usage()
 {
     echo "Install Pre-built Vortex Toolchain"
     echo "Usage: $0 [--pocl] [--chipstar] [--mesa] [--vulkan-loader] [--verilator] [--riscv32] [--riscv64] [--llvm] [--libcrt32] [--libcrt64] [--libc32] [--libc64] [--circt] [--foldsim] [--beacon] [--yosys] [--sta] [--gem5] [--all] [-h|--help]"
-    echo "  (no arguments: install all components except Foldsim, Beacon and gem5)"
-    echo "  Foldsim, Beacon and gem5 are opt-in: Foldsim serves only the Foldsim flow,"
-    echo "  Beacon only the logic gate, and gem5 is a large source build. --all"
-    echo "  installs them too."
+    echo "  (no arguments: install all components except Beacon and gem5)"
+    echo "  Beacon and gem5 are opt-in: Beacon serves only the logic gate, and gem5"
+    echo "  is a large source build. --all installs them too."
 }
 
 # Default with no arguments: install every component except the opt-in ones.
@@ -312,7 +316,6 @@ while [ "$1" != "" ]; do
         --gem5 ) gem5
                 ;;
         --all ) install_base
-                foldsim
                 beacon
                 gem5
                 ;;
