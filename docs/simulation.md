@@ -4,6 +4,45 @@
 
 [Verilator](https://www.veripool.org/projects/verilator/wiki) is a Verilog/SystemVerilog design simulator that converts the Verilog HDL to single- or mult-ithreaded C++/SystemC code to perform the design simulation. An installation guide for Verilator is located [here.](https://www.veripool.org/projects/verilator/wiki/Installing)
 
+#### The engine: `SIM_TOOL`
+
+A driver that simulates the RTL (rtlsim, and the FPGA platform drivers xrt,
+aved and opae on their simulated targets xrtsim, avedsim and opaesim) keeps its
+own top and harness and takes the engine from `SIM_TOOL` (`sim/common.mk`; the
+non-Verilator build is `sim/engine.mk`):
+
+| `SIM_TOOL` | engine |
+|---|---|
+| `verilator` (default) | Verilator; the engine for waveforms (`VCD=1`), SAIF (`SAIF=1`), debug builds (`DEBUG`) and the scope analyzer (`SCOPE`) |
+| `fsim` | Foldsim's cycle-based engine (`$(FOLDSIM_PATH)/bin/fsim`, in the toolchain's Foldsim prebuilt): each module class compiled once, 2-state, no waveform |
+
+Both engines run the same harness and RTL and give identical instruction and
+cycle counts. With `fsim`, `VCD`, `SAIF`, `DEBUG` and `SCOPE` stop the build
+with an error naming Verilator. fsim builds the model from Verilator's own
+sources and defines, and Verilator lints the top beside it (`--lint-only`), so
+an fsim build stops on the warnings a Verilator build stops on. fsim's simulation threads come from `FSIM_THREADS` (default
+1; behind rtlsim, whose host thread takes a CPU, use the CPU count minus one or
+two). `blackbox.sh --sim_tool=fsim` (or `SIM_TOOL=fsim` in the environment)
+selects it, and the test makefiles pass `SIM_TOOL` through like `CONFIGS`. An
+engine named only by the environment yields to Verilator for a `blackbox.sh`
+run with `--debug`, `--scope`, `--vcd` or `--saif`; one named by `--sim_tool`
+stops the build as above. `blackbox.sh` prints each driver build's time
+(`driver build: rtlsim (fsim) 12.3 s, status 0`) and, with
+`VX_BUILD_TIMES=<file>`, appends it to that file as a row (driver, engine,
+seconds, status, app, `CONFIGS`).
+
+```bash
+$ ./ci/blackbox.sh --driver=rtlsim --sim_tool=fsim --app=sgemm
+```
+
+CI runs its rtlsim, xrtsim and opaesim cases on fsim (`VX_SIM_TOOL=fsim`, read
+by `ci/testcase.py`). The cases that stay on Verilator, each with its reason
+(`verilator_only:` in `ci/testcases/`), are listed by
+`python3 ci/testcase.py engines`: those run with `--debug` (the debug trace)
+and the scope cases (the scope analyzer). The engine-parity cases
+(`ci/testcases/engine.yaml`) run the same app on both engines and require
+identical instructions and cycles.
+
 ### Cycle-Approximate Simulation
 
 SimX is a C++ cycle-level in-house simulator developed for Vortex. Its sources are in [`sim/simx`](../sim/simx/); the [top-level README](../README.md) shows how to build and run it, and [simx_simulator_architecture.md](designs/simx_simulator_architecture.md) describes the model.
@@ -171,6 +210,7 @@ Running tests under specific drivers (rtlsim,simx,fpga) is done using the script
 - *L2cache* - used to enable the shared l2cache among the Vortex cores.
 - *L3cache* - used to enable the shared l3cache among the Vortex clusters.
 - *Driver* - used to specify which driver to run the Vortex simulation (either rtlsim, opae, xrt, aved, kria, simx, firesim, foldsim).
+- *Sim_tool* - the engine of an RTL-simulating driver (rtlsim; xrt, aved and opae on their simulated targets): verilator (default) or fsim (see "The engine: `SIM_TOOL`" above).
 - *Debug* - used to enable debug mode for the Vortex simulation.
 - *Perf* - used to enable the detailed performance counters within the Vortex simulation.
 - *App* - used to specify which test/benchmark to run in the Vortex simulation. The main choices are vecadd, sgemm, basic, demo, and dogfood. Other tests/benchmarks are located in the `/benchmarks/opencl` folder though not all of them work wit the current version of Vortex.

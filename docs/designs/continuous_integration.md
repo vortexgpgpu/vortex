@@ -184,7 +184,7 @@ passes `ci` as the path.
 |---|---|
 | case → test matrix | `pytest_generate_tests` parametrizes from the data |
 | selection | one marker per value, `-m "cache and simx and smoke"` |
-| build once, run many | a fixture keyed on `(driver, CONFIGS)` |
+| build once, run many | a fixture keyed on `(driver, CONFIGS, engine)` |
 | report | `--junitxml` |
 | dry run | `--collect-only` |
 | typo protection | `--strict-markers` — markers come from the data, so an unknown one is an error |
@@ -196,6 +196,7 @@ passes `ci` as the path.
 | `drivers` | the drivers a diff forces in (§4.1) |
 | `select` | the categories whose `touches` a diff hits |
 | `checks` | the names of the cross-cutting checks |
+| `engines` | the cases that stay on Verilator, and why (§4.1) |
 
 Selection is ordinary pytest:
 
@@ -696,6 +697,44 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 
 `setup` exists so that a cold cache prepares the toolchain once, not once per
 XLEN.
+
+**The RTL engine of a case.** The cases on rtlsim, xrtsim and opaesim run on
+fsim, Foldsim's cycle-based engine, which runs the same harness and RTL as
+Verilator and gives the same instructions and cycles
+([simulation.md](../simulation.md), "The engine: `SIM_TOOL`"). The `tests` job
+sets `VX_SIM_TOOL=fsim` (the dispatch input `sim_tool`, else the repository
+variable `VX_SIM_TOOL`, can set `verilator` for a whole run), and
+`Spec.sim_tool()` hands it to each case's driver as `SIM_TOOL`; a driver
+without an engine (SimX, kriasim, the Foldsim leg of a parity case) gets
+nothing. Verilator stays where fsim cannot serve, an explicit list:
+
+- a case run with `--debug` (the debug trace) or on the scope analyzer carries
+  `verilator_only: <reason>`; `testcase.py lint` fails such a case without one,
+  so the list is complete, and `testcase.py engines` prints it;
+- the engine-parity cases (`ci/testcases/engine.yaml`, in the `model_parity`
+  cell) run the same app on `rtlsim:verilator` and `rtlsim:fsim` (and xrt's
+  two engines) and require identical instructions and cycles, so every run
+  still builds Verilator's models and checks the engines against each other.
+
+fsim needs no install step: the Foldsim prebuilt, which carries fsim, is in
+the lite toolchain. A cell keeps fsim's class cache (`FOLDSIM_CPU_CACHE`, one
+directory of compiled classes keyed on their prepared IR and the tools'
+digests) across runs:
+
+- it restores the newest store saved by the same cell on the same toolchain
+  (`fsim-classes-<os>-<toolchain>-x86-64-v3-<cell>-`), else one of the same
+  category, driver and XLEN, else any on that toolchain. The store checks every
+  entry against the tools that read it, so a restore key decides only how much
+  is reused, never what is built;
+- every class compiles for `x86-64-v3` (`FOLDSIM_CPU_MARCH`), so runners of
+  different CPUs share entries;
+- after the cell, the entries it did not use are pruned
+  (`fsim cache prune --used-before <start>`, capped at `FOLDSIM_CPU_CACHE_MAX`),
+  and the store is saved under a new key only when the cell compiled a class
+  the restored store lacked. `FSIM_THREADS=2`: a hosted runner's 4 vCPUs are 2 cores,
+one of which rtlsim's host thread holds. Every cell writes its driver builds
+to `build-times-<cell>.tsv` (uploaded with its JUnit report) and their count
+and time per engine to the job summary.
 
 **Shards are balanced on recorded times.** `plan` splits a cell whose recorded
 time exceeds its budget into shards (`testcase.py shard_plan`), on the newest

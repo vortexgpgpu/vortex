@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
+  and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
+  traces, waveforms, SAIF and scope (`ci/testcase.py engines`); the Foldsim prebuilt carries fsim. See docs/simulation.md.
 - **Every hardware profile builds in CI (`profiles`).** One SimX case per `profiles/*.json` runs vecadd and sgemm on one SM, when
   a diff touches `profiles/`, `VX_config.toml` or `sim/simx/` (`trigger: profile`); lint requires a case for each profile. See
   [CI design](docs/designs/continuous_integration.md) §3.6.
