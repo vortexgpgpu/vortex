@@ -12,12 +12,13 @@
 // limitations under the License.
 
 #include "sfu_unit.h"
-#include "core.h"
-#include "socket.h"
 #include "cluster.h"
-#include "scheduler.h"
-#include "mem/local_mem.h"
+#include "core.h"
 #include "debug.h"
+#include "lsu_unit.h"
+#include "mem/local_mem.h"
+#include "scheduler.h"
+#include "socket.h"
 #ifdef VX_CFG_EXT_RTU_ENABLE
 #include <VX_types.h>
 #endif
@@ -156,18 +157,35 @@ void SfuUnit::send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass
 	q.insert(it, OutPe{arrive, pe});
 }
 
+// The LSU blocks that can hold a warp's memory requests: the block of its
+// issue slot, and block 0 when the TCU blocks share that block's port.
+static uint32_t warp_lsu_blocks(uint32_t wid) {
+  uint32_t blocks = 1u << (wid % VX_CFG_NUM_LSU_BLOCKS);
+#ifdef TCU_META_ENABLE
+  if (TCU_AGU_PORTS == 1) {
+    blocks |= 1u;
+  }
+#endif
+  return blocks;
+}
+
 // BAR (vx_barrier and vx_barrier_arrive) is also a workgroup-scope memory
 // barrier (CUDA __syncthreads, OpenCL barrier(CLK_LOCAL_MEM_FENCE)): the
-// warp's earlier instructions must have reached the LSU and every request must
-// have left the LSU blocks for the data cache, or been taken in by the local
-// memory's engines.
+// warp's earlier instructions must have reached the LSU and every request of
+// the LSU blocks that serve the warp must have left them for the data cache,
+// or been taken in by the local memory's engines. Another block's requests
+// are other warps' and order nothing of this warp's, so they do not hold it:
+// a barrier that waited on them would hold its SFU block's queue, and the
+// warps of its issue slot behind it, for as long as other slots keep their
+// own blocks busy.
 bool SfuUnit::mem_drained(uint32_t wid) const {
 #ifdef VX_CFG_VM_ENABLE
   if (dcache_path_busy_ != 0) {
     return false;
   }
 #endif
-  return pending_alm_empty_.at(wid) && lsu_drained_ && core_->mem_req_drained();
+  uint32_t blocks = warp_lsu_blocks(wid);
+  return pending_alm_empty_.at(wid) && (lsu_drained_ & blocks) == blocks && core_->mem_req_drained(blocks);
 }
 
 void SfuUnit::on_tick() {
@@ -557,7 +575,7 @@ void SfuUnit::on_reset() {
   rtu_beats_.fill(RtuBeats{});
 #endif
   bar_arrive_.fill(BarArrive{});
-  lsu_drained_ = true;
+  lsu_drained_ = ~0u;
 #ifdef VX_CFG_VM_ENABLE
   dcache_path_idle_.fill(true);
   dcache_path_busy_ = 0;
@@ -650,8 +668,11 @@ SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 		if (!bar_arrive && Outputs.at(block).full()) {
 			return RES_NONE;
 		}
-    if ((*wctl_p == WctlType::BAR || *wctl_p == WctlType::FRAG_RELEASE) && trace->eop && !lsu_drained_) {
-      return RES_NONE;
+    if ((*wctl_p == WctlType::BAR || *wctl_p == WctlType::FRAG_RELEASE) && trace->eop) {
+      uint32_t blocks = warp_lsu_blocks(trace->wid);
+      if ((lsu_drained_ & blocks) != blocks) {
+        return RES_NONE;
+      }
     }
     if (wctl_unit_->is_shared(trace)) {
 			return RES_WCTL;

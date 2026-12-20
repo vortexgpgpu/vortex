@@ -269,7 +269,7 @@ LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
     , rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , no_rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , pending_loads_(0)
-    , drained_sent_(true) {
+    , drained_sent_(LSU_BLOCKS_MASK) {
 	// the lane-dispatch skid buffer's ready is registered
 	for (auto& input : Inputs) {
 		input.set_registered_ready(true);
@@ -298,25 +298,25 @@ void LsuUnit::arbitrate_results(uint32_t b) {
 LsuUnit::~LsuUnit()
 {}
 
-// Returns true when no block holds an instruction with requests still to send
+// Returns true when block b holds no instruction with requests still to send
 // or a read awaiting its response; ops still in the dispatch buffer do not hold
-// a barrier.
-bool LsuUnit::drained() const {
+// a barrier. A TCU metadata port is part of the LSU block it enters.
+bool LsuUnit::drained(uint32_t b) const {
 #ifdef TCU_META_ENABLE
 	// TcuRspOut forwards to the TCU's endpoint, so query via size().
-	for (uint32_t p = 0; p < TCU_AGU_PORTS; ++p) {
-		if (!TcuReqIn.at(p).empty() || TcuRspOut.at(p).size() != 0) {
-			return false;
-		}
-	}
+  if (b < TCU_AGU_PORTS && (!TcuReqIn.at(b).empty() || TcuRspOut.at(b).size() != 0)) {
+    return false;
+  }
 #endif
-	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-		if (!states_.at(b).req_queue.empty()) return false;
-    if (!states_.at(b).agu_stage[0].empty() || !states_.at(b).agu_stage[1].empty()) {
+  auto &state = states_.at(b);
+  return state.req_queue.empty() && state.agu_stage[0].empty() && state.agu_stage[1].empty() && state.pending_reqs.empty();
+}
+
+bool LsuUnit::drained() const {
+  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+    if (!this->drained(b)) {
       return false;
     }
-    if (!states_.at(b).pending_reqs.empty())
-      return false;
   }
   return true;
 }
@@ -326,7 +326,7 @@ void LsuUnit::on_reset() {
 		state.reset();
 	}
 	pending_loads_ = 0;
-  drained_sent_ = true;
+  drained_sent_ = LSU_BLOCKS_MASK;
   // local memory resets with its arbiter idle: only a single block's
   // request goes straight to the engine
   lmem_ready_.fill(VX_CFG_NUM_LSU_BLOCKS == 1);
@@ -1566,7 +1566,10 @@ void LsuUnit::on_tick() {
     this->ingest_inputs(b, queue_room, reads_held, fence_held);
   }
 
-  bool drained = this->drained();
+  uint32_t drained = 0;
+  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+    drained |= uint32_t(this->drained(b)) << b;
+  }
   if (drained != drained_sent_) {
     drained_out.send(drained);
     drained_sent_ = drained;

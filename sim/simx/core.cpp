@@ -1625,16 +1625,19 @@ public:
     return std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU))->drained();
   }
 
-  // No request is on its way from the LSU blocks to the local memory or the
-  // data cache: the switch and the coalescer or lane adapter have handed every
+  // No request is on its way from the given LSU blocks to the local memory or
+  // the data cache: the switch and the coalescer or lane adapter have handed every
   // one over (the share past the core is the SFU's dcache_path_idle_in), and
   // the local memory has taken every one off its block inputs. What the data
   // cache has accepted and what
   // the local memory's engines hold they keep in order per line; the requests
   // still waiting at the local memory's inputs are arbitrated across blocks,
   // where a later read of another block can be taken ahead of an earlier store.
-  bool mem_req_drained() const {
+  bool mem_req_drained(uint32_t blocks) const {
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+      if (!(blocks & (1u << b))) {
+        continue;
+      }
       // The switch's request inputs are wires: their size is that of the
       // port they end in, a request still on its way included.
       if (lmem_switch_.at(b)->ReqInDC.size() != 0 || !mem_coalescers_.at(b)->drained()) {
@@ -1929,8 +1932,8 @@ bool Core::running() const {
   return impl_->running();
 }
 
-bool Core::mem_req_drained() const {
-  return impl_->mem_req_drained();
+bool Core::mem_req_drained(uint32_t blocks) const {
+  return impl_->mem_req_drained(blocks);
 }
 
 void Core::resume(uint32_t wid) {

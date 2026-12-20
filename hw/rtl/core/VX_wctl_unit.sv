@@ -210,9 +210,31 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     // arbitration to a load another block issues after the barrier.
     // FRAG_RELEASE hands the pixel to the next fragment, so the merge it closes
     // must have drained the same way.
+    // Only the LSU blocks that serve the warp hold its requests: the block of
+    // its issue slot, and block 0 when the TCU blocks share that block's port.
+    // Another block's requests are other warps' and order nothing of this
+    // warp's; waiting on them would hold this SFU block's queue, and the warps
+    // of the issue slot behind it, while other slots keep their blocks busy.
+    // The warp's own blocks release the hold: their requests wait only on
+    // memory, never on an SFU op queued behind the barrier.
+    localparam LSU_BLOCK_BITS = `CLOG2(`VX_CFG_NUM_LSU_BLOCKS);
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] warp_lsu_blocks;
+    if (LSU_BLOCK_BITS != 0) begin : g_warp_lsu_blocks
+        wire [LSU_BLOCK_BITS-1:0] lsu_block = execute_if.data.header.wid[LSU_BLOCK_BITS-1:0];
+        for (genvar i = 0; i < `VX_CFG_NUM_LSU_BLOCKS; ++i) begin : g_block
+        `ifdef TCU_META_ENABLE
+            localparam TCU_SHARED = (i == 0) && (`VX_CFG_NUM_LSU_BLOCKS != `VX_CFG_NUM_TCU_BLOCKS);
+        `else
+            localparam TCU_SHARED = 0;
+        `endif
+            assign warp_lsu_blocks[i] = (lsu_block == LSU_BLOCK_BITS'(i)) || TCU_SHARED;
+        end
+    end else begin : g_warp_lsu_block
+        assign warp_lsu_blocks = 1'b1;
+    end
     wire mem_drained = pending_alm_empty
-                    && (& warp_ctl_if.lsu_sched_empty)
-                    && (& warp_ctl_if.lsu_store_empty)
+                    && (& (warp_ctl_if.lsu_sched_empty | ~warp_lsu_blocks))
+                    && (& (warp_ctl_if.lsu_store_empty | ~warp_lsu_blocks))
                     && (& warp_ctl_if.mmu_empty);
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     // WG_WAIT orders nothing of its own warp's, so the warp's WGMMAs stay in flight.

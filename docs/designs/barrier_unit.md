@@ -76,7 +76,11 @@ asserts both ranges. Decode tells an arrive from a wait by `rd ≠ x0`, so
 Every barrier instruction is also a workgroup-scope memory barrier: it issues
 once the warp's earlier instructions have issued, its loads and stores have
 left the LSU for the L1 or been taken by local memory, and the MMU holds none
-of them. The tensor core's `WG_WAIT` is a wait without this drain
+of them. The LSU part waits only on the LSU blocks that serve the warp: the
+block of its issue slot, and block 0 when the TCU blocks share that block's
+port. A barrier that waited on every block would hold its SFU block's queue,
+and the warps of its issue slot behind it, while other slots keep their own
+blocks busy. The tensor core's `WG_WAIT` is a wait without this drain
 ([tensor core §3.12](tensor_core_wgmma_engine.md#312--vx_wctl_unit)).
 
 ### 2.2 Posted updates
@@ -341,6 +345,7 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `bar_slot_phase` | a count-1 arrival advances its own slot's phase, with another slot busy |
 | `bar_vis` | a barrier orders the stores before it ahead of the loads after it, across LSU blocks and local memory |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |
+| `lmem-access-amo-sfu4` | a barrier drains only its own slot's LSU block, with other slots' LR/SC loops busy, at one SFU block per slot |
 | `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx |
 | `async_gbarrier`, `gbar_phase`, `gbar_retire` | global barriers across cores and clusters, phase advance, a warp that exits after arriving |
 | `model_parity-async-gbarrier*`, `model_parity-bar-vis`, `parity-vm-bar-vis*` | SimX against RTL cycles |
