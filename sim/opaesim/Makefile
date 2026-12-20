@@ -230,15 +230,33 @@ $(DESTDIR)/vortex.json: $(CONFIG_FILE)
 $(DESTDIR)/scope.json: $(DESTDIR)/vortex.json
 	$(SCRIPT_DIR)/scope.py $^ -o $@
 
+# SIM_TOOL=fsim: the same top and harness on Foldsim's engine (sim/engine.mk);
+# opae_sim.cpp includes the model's header in place of Verilator's.
+ifneq ($(SIM_TOOL),verilator)
+SIM_TOOLS := fsim
+MODEL_SRCS := $(SRCS)
+MODEL_HEADER_SRCS := $(SRC_DIR)/opae_sim.cpp
+MODEL_TARGETS := $(DESTDIR)/$(PROJECT)
+include $(VORTEX_HOME)/sim/engine.mk
+
+ifdef MODEL_INNER
+$(DESTDIR)/$(PROJECT): $(MODEL_OBJS) $(MODEL_LIB)
+	$(CXX) $(MODEL_CXXFLAGS) $(MODEL_OBJS) $(MODEL_LIB) $(LDFLAGS) -o $@
+endif
+
+else
+
 # verilator --build runs its own make (parallelized by -j in VL_FLAGS) that
 # cannot reach this make's jobserver, so it gets a clean MAKEFLAGS.
 $(DESTDIR)/$(PROJECT): $(SRCS) $(SCOPE_JSON) $(CONFIG_FILE) $(RTL_SRCS)
 	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build --exe $(VL_FLAGS) --cc $(TOP) --top-module $(TOP) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --Mdir $@.obj_dir -o $@
 
+endif
+
 # updates the timestamp when flags changed.
 $(CONFIG_FILE): force
 	@mkdir -p $(@D)
-	@printf '%s\n' "$(VL_FLAGS)" "$(CXXFLAGS)" > $@.tmp
+	@printf '%s\n' "SIM_TOOL=$(SIM_TOOL)" "$(VL_FLAGS)" "$(CXXFLAGS)" $(MODEL_STAMP) > $@.tmp
 	@if ! cmp -s $@.tmp $@; then \
 	  mv $@.tmp $@; \
 	  rm -rf $(DESTDIR)/$(PROJECT).obj_dir; \
@@ -247,5 +265,5 @@ $(CONFIG_FILE): force
 	fi
 
 clean:
-	rm -rf $(DESTDIR)/$(PROJECT).obj_dir
+	rm -rf $(DESTDIR)/$(PROJECT).obj_dir $(DESTDIR)/$(basename $(PROJECT))_fsim $(DESTDIR)/$(basename $(PROJECT))_fsim_obj
 	rm -f $(DESTDIR)/vortex.json $(DESTDIR)/scope.json $(DESTDIR)/$(PROJECT)
