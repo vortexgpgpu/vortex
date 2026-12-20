@@ -22,12 +22,24 @@ on:
       tier:
         description: "comma list: smoke,full,nightly (blank = all)"
         default: ""
+      sim_tool:
+        description: "RTL engine of the rtlsim, xrtsim and opaesim cases: fsim or verilator (blank = the repository variable VX_SIM_TOOL, else fsim)"
+        default: ""
 
 # ccache stays on: a hosted runner starts every job with an empty cache, so it
 # cannot serve an object built against other headers (the stale-object class
 # seen on persistent machines), and within a job it turns a cell's repeated sim
 # builds and its config-invariant objects (Verilator runtime, host driver) into
 # cache hits.
+
+# The RTL engine. Cases on rtlsim, xrtsim and opaesim run on fsim, Foldsim's
+# cycle-based engine (VX_SIM_TOOL, ci/testcase.py), which gives the same
+# instructions and cycles as Verilator from the same harness. Verilator stays
+# the engine of the cases that need it (verilator_only: debug traces, the scope
+# analyzer; `ci/testcase.py engines` lists them), and of the engine-parity cases
+# (ci/testcases/engine.yaml), which compare the two engines exactly. The
+# dispatch input sim_tool, else the repository variable VX_SIM_TOOL, can put a
+# whole run back on Verilator.
 
 # A new push supersedes the run of the previous one on the same pull request or
 # branch. The default branch keys each run by its commit, so none is cancelled.
@@ -345,6 +357,18 @@ jobs:
     timeout-minutes: 180
     env:
       CELL: ${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}
+      VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
+      # fsim's simulation threads: a hosted runner's 4 vCPUs are 2 cores, and
+      # rtlsim's host thread takes one of them.
+      FSIM_THREADS: 2
+      # fsim's class cache (restored and saved below): every class compiled for
+      # x86-64-v3, which every hosted runner runs, so runners of different CPUs
+      # share its entries.
+      FOLDSIM_CPU_CACHE: ${{ github.workspace }}/.fsim_classes
+      FOLDSIM_CPU_CACHE_MAX: 2G
+      FOLDSIM_CPU_MARCH: x86-64-v3
+      # one row per driver build: driver, engine, seconds, status, app, CONFIGS
+      VX_BUILD_TIMES: ${{ github.workspace }}/build-times-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}.tsv
     steps:
       - uses: actions/checkout@v4
         with:
@@ -394,11 +418,6 @@ jobs:
         with:
           path: build${{ matrix.xlen }}/hw/syn/libs/asap7/downloads
           key: asap7-downloads-${{ hashFiles('hw/syn/libs/asap7/manifest.txt') }}
-      - name: Per-case tools
-        if: contains(matrix.needs, 'foldsim')
-        run: |
-          (cd build${{ matrix.xlen }} && bash ci/toolchain_install.sh --foldsim)
-          pip install --quiet "pyslang>=11,<13"
       - name: Per-case tools (Beacon)
         if: contains(matrix.needs, 'beacon')
         run: |
@@ -449,6 +468,29 @@ jobs:
       - name: List the restored reference builds
         if: steps.mb.outputs.base
         run: python3 -c "import sys; sys.path.insert(0, 'ci'); import synth_gate; print('\n'.join(synth_gate.reference_cache_done('.beacon_ref')))" > "$RUNNER_TEMP/beacon_ref_done"
+      # The newest store this cell saved on this toolchain, else the newest of
+      # its category, driver and XLEN, else any on this toolchain. The store
+      # checks every entry against the tools that read it, so a restore key
+      # decides only how much is reused, never what is built.
+      - name: Restore the fsim class cache
+        if: env.VX_SIM_TOOL == 'fsim'
+        uses: actions/cache/restore@v4
+        with:
+          path: .fsim_classes
+          key: fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-
+          restore-keys: |
+            fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-
+            fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}
+            fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-
+      # What the cell restored: the entries the save below compares against,
+      # and the time from which an entry counts as used by this cell.
+      - name: List the restored fsim classes
+        if: env.VX_SIM_TOOL == 'fsim'
+        run: |
+          mkdir -p .fsim_classes
+          echo "FSIM_CACHE_START=$(date +%s)" >> "$GITHUB_ENV"
+          (cd .fsim_classes && find o a -mindepth 2 -maxdepth 2 2>/dev/null | sort) > "$RUNNER_TEMP/fsim_classes_before"
+          echo "fsim class cache: $(wc -l < "$RUNNER_TEMP/fsim_classes_before") entries and aliases restored"
       - name: Run cell
         run: |
           cd build${{ matrix.xlen }}
@@ -468,7 +510,18 @@ jobs:
         if: always()
         with:
           name: junit-${{ env.CELL }}
-          path: junit-*.xml
+          path: |
+            junit-*.xml
+            build-times-*.tsv
+      # The cell's driver builds (count, time, engine) in the job summary: the
+      # share of a cell its sim builds take.
+      - name: Summarize the driver builds
+        if: always()
+        run: |
+          [ -f "$VX_BUILD_TIMES" ] || exit 0
+          awk -F'\t' '{ n[$2]++; t[$2] += $3; if ($3 >= 1) b[$2]++ }
+            END { print "| engine | driver builds | rebuilt (>= 1 s) | build time |"; print "|---|---|---|---|";
+                  for (e in n) printf "| %s | %d | %d | %.0f s |\n", e, n[e], b[e], t[e] }' "$VX_BUILD_TIMES" >> "$GITHUB_STEP_SUMMARY"
       # What the gate cases measured: every verdict in the job summary, and the
       # values in the baseline format (gate_results/perf), which
       # `ci/perf_baseline.py merge` folds into ci/baselines/perf.
@@ -537,6 +590,32 @@ jobs:
         with:
           path: .beacon_ref
           key: beacon-ref-${{ steps.mb.outputs.base }}-${{ steps.mb.outputs.flow }}-${{ steps.refsave.outputs.id }}
+
+      # Saved when the cell compiled a class the restored store lacked, and
+      # holding only what this cell used: the entries it did not touch (another
+      # cell's, or another toolchain's that a fallback key restored) are pruned,
+      # so a cell's store stays the size of its own working set. Entries are
+      # immutable, so every save is a new key; a restore takes the newest.
+      - name: Trim the fsim class cache
+        id: fsimsave
+        if: always() && env.VX_SIM_TOOL == 'fsim'
+        run: |
+          FSIM=$GITHUB_WORKSPACE/tools/foldsim/bin/fsim
+          [ -x "$FSIM" ] && [ -d .fsim_classes/o ] || exit 0
+          "$FSIM" cache stats .fsim_classes
+          "$FSIM" cache prune .fsim_classes --used-before "$FSIM_CACHE_START" --max "$FOLDSIM_CPU_CACHE_MAX"
+          (cd .fsim_classes && find o a -mindepth 2 -maxdepth 2 2>/dev/null | sort) > "$RUNNER_TEMP/fsim_classes_after"
+          if comm -13 "$RUNNER_TEMP/fsim_classes_before" "$RUNNER_TEMP/fsim_classes_after" | grep -q .; then
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no class compiled that the restored store lacked; nothing to save"
+          fi
+      - name: Save the fsim class cache
+        if: always() && steps.fsimsave.outputs.save
+        uses: actions/cache/save@v4
+        with:
+          path: .fsim_classes
+          key: fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   # ---------------------------------------------------------------------------
   # runtimes — a default-branch push records the case times its cells measured,
