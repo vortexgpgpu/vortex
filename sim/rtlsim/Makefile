@@ -189,8 +189,13 @@ RTL_DIRS := $(patsubst -I%,%,$(filter -I%,$(RTL_INCLUDE)))
 RTL_SRCS := $(shell find $(RTL_DIRS) -type d -name syn -prune -o -type f \( -name '*.v' -o -name '*.vh' -o -name '*.sv' -o -name '*.vi' \) -print)
 
 # Enable Verilator multithreaded simulation
-THREADS ?= $(shell python3 -c 'import multiprocessing as mp; print(mp.cpu_count())')
-VL_FLAGS += -j $(THREADS)
+# The build's jobs: the CPUs this process may run on (nproc follows the
+# affinity mask, as a taskset or a cgroup cpuset gives it; the machine's CPU
+# count oversubscribes them). Kept out of VL_FLAGS, which the config stamp
+# records: how many jobs build the model does not change the model, so a build
+# with other CPUs (a run pinned to fewer than the build had) does not rebuild it.
+THREADS ?= $(shell nproc)
+VL_JOBS := -j $(THREADS)
 #VL_FLAGS += --threads $(THREADS)
 
 # Debugging
@@ -241,13 +246,13 @@ PROJECT := rtlsim
 
 all: $(DESTDIR)/$(PROJECT)
 
-# verilator --build runs its own make (parallelized by -j in VL_FLAGS) that
+# verilator --build runs its own make (parallelized by VL_JOBS) that
 # cannot reach this make's jobserver, so it gets a clean MAKEFLAGS.
 $(DESTDIR)/$(PROJECT): $(SRCS) $(SRC_DIR)/main.cpp $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
-	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) $(SRC_DIR)/main.cpp -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_JOBS) $(VL_FLAGS) $(SRCS) $(SRC_DIR)/main.cpp -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
 
 $(DESTDIR)/lib$(PROJECT).so: $(SRCS) $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
-	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '-shared $(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_JOBS) $(VL_FLAGS) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '-shared $(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
 
 # The port recorders, generated from each module's preprocessed header.
 saif_port_src = $(firstword $(foreach d,$(RTL_DIRS),$(wildcard $(d)/$(1).sv)))
