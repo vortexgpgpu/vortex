@@ -185,6 +185,7 @@ public:
   void reset() {
     cycle_ = 0;
     queue_.clear();
+    rr_wr_ = 0;
     // perf_stats_ survives: the MPM counters run from device reset.
     for (auto& w : workers_) {
       w.state = WState::IDLE;
@@ -263,13 +264,24 @@ public:
     // for a capture in the same cycle. gmem_arb_ already routes responses
     // back to RspOut[worker_id] (its input index) and restores the user's tag
     // (the per-worker slot id).
-    for (uint32_t worker_id = 0; worker_id < workers_.size(); ++worker_id) {
-      auto& w = workers_[worker_id];
+    // The workers share one LMEM write port: one row a cycle, granted
+    // round-robin from the worker after the last one granted.
+    const uint32_t num_workers = uint32_t(workers_.size());
+    for (auto &w : workers_) {
       perf_stats_.active += (w.state == WState::RUNNING);
       perf_stats_.outstanding += w.reads_out;
-      if (w.state == WState::RUNNING) {
-        tick_worker_smem_wr(w);
+    }
+    bool port_free = true;
+    for (uint32_t k = 0; k < num_workers; ++k) {
+      const uint32_t worker_id = (rr_wr_ + k) % num_workers;
+      auto &w = workers_[worker_id];
+      if (w.state == WState::RUNNING && tick_worker_smem_wr(w, port_free)) {
+        port_free = false;
+        rr_wr_ = (worker_id + 1) % num_workers;
       }
+    }
+    for (uint32_t worker_id = 0; worker_id < num_workers; ++worker_id) {
+      auto &w = workers_[worker_id];
       capture_line(w, simobject_->worker_rsp_in.at(worker_id));
       if (w.state == WState::RUNNING) {
         tick_worker_gmem_req(w);
@@ -760,15 +772,17 @@ private:
   }
 
   // ── smem_wr: drain ready slots, build LMEM MemReqs ───────────────────
-  void tick_worker_smem_wr(Worker& w) {
+  // Drains one LMEM row of the worker's current line if the workers' shared
+  // write port is free; returns whether it wrote one.
+  bool tick_worker_smem_wr(Worker &w, bool port_free) {
     // A transfer is finished once its lines are all issued and written.
     for (auto &x : w.xfers) {
       if (x.active && x.issue_done && x.outstanding == 0) {
         finish_xfer(w, x);
       }
     }
-    if (w.issued_order.empty()) {
-      return;
+    if (w.issued_order.empty() || !port_free) {
+      return false;
     }
 
     // Match the RTL's OoO direct-drain behavior: select any ready non-last
@@ -801,7 +815,9 @@ private:
           slot = last_slot;
       }
 
-      if (slot == UINT32_MAX) return;
+      if (slot == UINT32_MAX) {
+        return false;
+      }
       w.drain_slot = slot;
     }
 
@@ -820,8 +836,9 @@ private:
     // touch with no byte enabled, so the channels stay in step and LocalMem
     // never takes two beats in one cycle.
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
-      if (simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full())
-        return;
+      if (simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full()) {
+        return false;
+      }
     }
 
     constexpr uint64_t kRowMask = ~uint64_t(DxaCore::LMEM_ROW_SIZE - 1);
@@ -951,7 +968,7 @@ private:
     if (x.is_multicast && (w.mc_cta_idx + 1) < x.cta_indices.size()) {
       ++w.mc_cta_idx;
       w.km_elem_idx = beat_e0;
-      return;
+      return true;
     }
     w.mc_cta_idx = 0;
     if (line_done) {
@@ -967,6 +984,7 @@ private:
       --x.outstanding;
       w.drain_slot = UINT32_MAX;
     }
+    return true;
   }
 
   void finish_xfer(Worker &w, Xfer &x) {
@@ -988,6 +1006,8 @@ private:
   std::deque<DxaReq>     queue_;
   std::vector<Worker>    workers_;
   uint32_t               rr_req_ = 0;
+  // The worker the shared LMEM write port grants first.
+  uint32_t rr_wr_ = 0;
   uint64_t               cycle_;
   DxaCore::PerfStats     perf_stats_;
 };
