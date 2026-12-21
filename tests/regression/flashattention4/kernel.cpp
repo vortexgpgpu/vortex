@@ -8,7 +8,7 @@
 #include <vx_tfu.h>
 
 namespace vt = vortex::tensor;
-namespace tm = vortex::umma;
+namespace tm = vortex::tmem;
 using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, WGMMA_NRC>;
 using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, WGMMA_NRC>;
 
@@ -86,15 +86,15 @@ static inline __attribute__((always_inline)) void mma_steps(
     const uint32_t b_base = a_off + b_off;
     for (uint32_t kt = 0; kt < kSteps; ++kt) {
       const uint32_t gk = (k / kBK) * kSteps + kt;
-      const auto idesc = tm::make_idesc<vt::ITYPE>(n_frag, taddr, acc_init && gk == 0);
-      const auto b = tm::smem_desc(b_base + kt * kKtBytes, kLd);
+      const auto idesc = vt::make_idesc<vt::ITYPE>(n_frag, taddr, acc_init && gk == 0);
+      const auto b = vt::smem_desc(b_base + kt * kKtBytes, kLd);
       if (a_tmem) {
-        tm::mma(idesc, tm::tmem_col{a_col + gk * wg_cfg::fedpK}, b);
+        vortex::umma::mma(idesc, tm::tmem_col{a_col + gk * wg_cfg::fedpK}, b);
       } else {
-        tm::mma(idesc, tm::smem_desc(a_off + kt * kKtBytes, kLd), b);
+        vortex::umma::mma(idesc, vt::smem_desc(a_off + kt * kKtBytes, kLd), b);
       }
     }
-    tm::commit(cta_id | ((kPipeN + s) << 8), 2);
+    vortex::umma::commit(cta_id | ((kPipeN + s) << 8), 2);
   }
 }
 
@@ -170,7 +170,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // Both MMAs share one stage ring: S = Q.K_T stages A (Q) then B (K_T), and
   // O += P.V stages only B (V_T), as P is in TMEM.
   const uint32_t stage_elems = kTileM * kBK + kBK * (L > N ? L : N);
-  const uint32_t smem_base   = tm::smem_offset(smem);
+  const uint32_t smem_base   = vt::smem_offset(smem);
   const uint32_t q_bytes     = kTileM * kBK * sizeof(ctx::input_t);
   const uint32_t stage_bytes = stage_elems * sizeof(ctx::input_t);
 
@@ -208,7 +208,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     uint32_t i = 0;
     for (uint32_t tile = 0; tile < kTiles; ++tile) {
       mma_steps(i, D, cta_id, true, s_col(tile), L / ctx::tcN, 0, false, smem_base, stage_bytes, q_bytes);
-      tm::commit(bar(kBarDone + tile), 1 + kGroupWarps);
+      vortex::umma::commit(bar(kBarDone + tile), 1 + kGroupWarps);
     }
     for (uint32_t b = 0; b < NB; ++b) {
       for (uint32_t tile = 0; tile < kTiles; ++tile) {
@@ -217,7 +217,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
         if (b + 1 < NB) {
           mma_steps(i, D, cta_id, true, s_col(tile), L / ctx::tcN, 0, false, smem_base, stage_bytes, q_bytes);
         }
-        tm::commit(bar(kBarDone + tile), 1 + kGroupWarps);
+        vortex::umma::commit(bar(kBarDone + tile), 1 + kGroupWarps);
       }
     }
     vx_barrier(all_bar, kWarps);

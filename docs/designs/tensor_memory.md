@@ -41,14 +41,16 @@ up to a power of two, with a minimum of 32 columns. The cluster's CTAs must
 fit together. A single CTA must also fit. The [KMU](../../hw/rtl/VX_kmu.sv)
 uses the budget when it computes occupancy.
 
-The budget reserves capacity. The kernel still calls `umma::alloc` to
+The budget reserves capacity. The kernel still calls `tmem::alloc` to
 obtain a column index. One warp shares thread 0's result with the CTA.
-Use `umma::warp_lane()` for the issuing warp's first hardware lane.
-Wait for all users to finish and call `umma::dealloc` before CTA exit.
+Use `tmem::warp_lane()` for the issuing warp's first hardware lane.
+Wait for all users to finish and call `tmem::dealloc` before CTA exit.
 
 ### Instructions
 
-[Kernel helpers](../../sw/kernel/include/vx_umma.h) live in `vortex::umma`.
+[Kernel helpers](../../sw/kernel/include/vx_umma.h) use three namespaces.
+`vortex::umma` provides `mma`, `cp` and `commit`. Use `vortex::tensor` to build
+descriptors and `vortex::tmem` for storage, including `load`, `store` and `wait_st`.
 All encodings use [custom-0](custom_accelerator_isa_extensions.md).
 The allocation and asynchronous instructions consume thread 0's operands.
 Loads and stores require all threads of the warp.
@@ -63,11 +65,11 @@ Loads and stores require all threads of the warp.
 | `tc.cp` | 0x06 | 2 | rs1 count in bits 31:16 and first column in 15:0, rs2 shared-memory byte offset. Copy packed rows to TMEM. |
 | `tc.commit` | 0x06 | 1 | rs1 barrier, rs2 arrival count. Signal completion of prior matrix and copy operations. |
 
-`umma::make_idesc` packs the instruction descriptor. Results are FP32 for
+`tensor::make_idesc` packs the instruction descriptor. Results are FP32 for
 floating-point inputs or INT32 for integer inputs. Accumulate by issuing
 one instruction per K step, setting `acc_init` only on the first step.
 For shared memory, use `tensor::smem_matrix_desc` with a nonzero byte stride.
-A is row-major and B is K-major. To read A from TMEM pass `umma::tmem_col`.
+A is row-major and B is K-major. To read A from TMEM pass `tmem::tmem_col`.
 
 | Bits | Meaning |
 |---|---|
@@ -82,7 +84,7 @@ A is row-major and B is K-major. To read A from TMEM pass `umma::tmem_col`.
 ### Packed data
 
 Let NT be the thread count per warp. A fragment spans NT words in
-`tcM` rows and `tcN` columns, where `tcN = umma::frag_cols()` and
+`tcM` rows and `tcN` columns, where `tcN = tmem::frag_cols()` and
 `tcM = NT / tcN`. Each block has `xtileM = 2 * tcM` lanes.
 A column group is `tcN` consecutive columns. For `tc.cp`, pack data in
 column group, block, M step, row, column order, with the column varying
@@ -179,7 +181,7 @@ The TCU class in [VX_types.toml](../../VX_types.toml) defines these
 
 Software orders accesses to overlapping columns. Use `tc.commit` and a
 barrier wait before reading D with a warp load or reusing D as A or
-metadata. Stores are posted. Each writing warp calls `umma::wait_st()`
+metadata. Stores are posted. Each writing warp calls `tmem::wait_st()`
 before a barrier hands its columns to an asynchronous operation. SimX
 checks for races with outstanding operations. Hardware has no general
 range interlock.

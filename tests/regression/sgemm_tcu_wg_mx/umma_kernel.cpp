@@ -10,7 +10,7 @@
 // TMEM (vx_umma.h, MX scales), copied in once with tc.cp.
 
 namespace vt = vortex::tensor;
-namespace tm = vortex::umma;
+namespace tm = vortex::tmem;
 using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE,
                               false, WGMMA_NRC, vt::ldst_matrix_enabled>;
 using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, WGMMA_NRC>;
@@ -63,7 +63,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t taddr  = *tmem_slot;
   const uint32_t sf_col = taddr + kTileN;
   if (warp_rank == 0 && vx_thread_id() == 0) {
-    tm::cp(sf_col, img_smem, ksteps * arg->sf_cols);
+    vortex::umma::cp(sf_col, img_smem, ksteps * arg->sf_cols);
   }
 
   const uint32_t n_frag = kTileN / wg_cfg::tcN;
@@ -80,17 +80,17 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     }
     vx_barrier(load_bar, num_warps);
     if (warp_rank == 0 && vx_thread_id() == 0) {
-      const uint32_t a_off = tm::smem_offset(A_smem);
-      const uint32_t b_off = tm::smem_offset(B_smem);
+      const uint32_t a_off = vt::smem_offset(A_smem);
+      const uint32_t b_off = vt::smem_offset(B_smem);
       for (uint32_t kt = 0; kt < ctx::tileK / kStepB; ++kt) {
         const uint32_t gk = k / kStepB + kt;
-        const auto idesc = tm::make_idesc<vt::ITYPE>(n_frag, taddr, gk == 0, false,
+        const auto idesc = vt::make_idesc<vt::ITYPE>(n_frag, taddr, gk == 0, false,
                                                      sf_col + gk * arg->sf_cols);
-        tm::mma(idesc, tm::smem_desc(a_off + kt * kStepB, ctx::tileK),
-                tm::smem_desc(b_off + kt * kStepB, ctx::tileK));
+        vortex::umma::mma(idesc, vt::smem_desc(a_off + kt * kStepB, ctx::tileK),
+                vt::smem_desc(b_off + kt * kStepB, ctx::tileK));
       }
       // The tiles are refilled only once these MMAs have read them.
-      tm::commit(mma_bar, num_warps + 1);
+      vortex::umma::commit(mma_bar, num_warps + 1);
     }
     vx_barrier(mma_bar, num_warps + 1);
   }

@@ -544,7 +544,7 @@ int main(int argc, char *argv[]) {
   smem_size += TMEM_SLOT_BYTES;
 
   // The CTA's TMEM budget, as kernel.cpp allocates it: D, then A (TMEM_A),
-  // then the metadata, each rounded to whole umma::store fragments.
+  // then the metadata, each rounded to whole tmem::store fragments.
   auto round_store = [](uint32_t cols) { return (cols + kStoreCols - 1) / kStoreCols * kStoreCols; };
   const uint32_t k_steps_total = (K / kTileK) * (kSparse ? 1 : cfg::k_steps);
   uint32_t tmem_cols = tile_n + (kATmem ? round_store(k_steps_total * cfg::fedpK) : 0)

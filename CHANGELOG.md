@@ -9,8 +9,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
-- **[UMMA and tensor memory](docs/designs/tensor_memory.md).** `vx_umma.h` exposes `tc.mma`, `tc.cp`, `tc.commit` and
-  `tmem.ld/st/alloc/dealloc`. *Why:* A single thread can issue matrix work across blocks and keep accumulators in tensor memory.
+- **[UMMA and tensor memory](docs/designs/tensor_memory.md).** `vx_umma.h` exposes `tc.mma`, `tc.cp` and `tc.commit`
+  in `vortex::umma`, descriptor helpers in `vortex::tensor` and storage operations in `vortex::tmem`. *Why:* A single thread can issue matrix work across blocks and keep accumulators in tensor memory.
 - **Launch budgets.** Chain `vx_launch_tmem_t` (`VX_STRUCT_TYPE_LAUNCH_TMEM`) with `tmem_cols`.
   Query `VX_CAPS_TMEM_COLS` and `VX_CAPS_TCU_BLOCKS`.
   *Why:* Check that all CTAs in a cluster fit before launch without changing the layout of `vx_launch_info_t`.

@@ -7,7 +7,7 @@
 #include <vx_barrier.h>
 
 namespace vt = vortex::tensor;
-namespace tm = vortex::umma;
+namespace tm = vortex::tmem;
 using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, WGMMA_NRC>;
 using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, WGMMA_NRC>;
 
@@ -73,7 +73,7 @@ static_assert(kMetaCols <= kFragCols, "a K step's metadata fits a fragment group
 // One tc.mma K step: fedpK words of A (compressed when sparse) and of B per
 // K-major row (twice that when sparse).
 constexpr uint32_t kKtBytes = wg_cfg::fedpK * 4;
-// umma::store writes whole fragments.
+// tmem::store writes whole fragments.
 constexpr uint32_t kStoreCols = ctx::fragment_acc::NR * kThreadsPerLane;
 
 // Warp `lane` group: copy `cols` columns from global words [row][col] into TMEM.
@@ -202,8 +202,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     if constexpr (kCopyMeta) {
       // The copy runs ahead of every tc.mma; the stages that hold the staged
       // metadata are refilled only once it completes.
-      tm::cp(meta_col, smem, meta_words);
-      tm::commit(load_bar, 2);
+      vortex::umma::cp(meta_col, smem, meta_words);
+      vortex::umma::commit(load_bar, 2);
       vx_barrier(load_bar, 2);
     }
   }
@@ -243,20 +243,20 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
         fetch(i, s);
       int phase = vx_barrier_arrive(full_bar(s), num_warps == 1 ? 1 : 2);
       vx_barrier_wait(full_bar(s), phase);
-      const uint32_t a_off = tm::smem_offset(stage_A(s));
-      const uint32_t b_off = tm::smem_offset(stage_B(s));
+      const uint32_t a_off = vt::smem_offset(stage_A(s));
+      const uint32_t b_off = vt::smem_offset(stage_B(s));
       for (uint32_t kt = 0; kt < kSteps; ++kt) {
         const uint32_t gk = i * kSteps + kt;
-        const auto idesc = tm::make_idesc<vt::ITYPE>(kTileN / ctx::tcN, taddr, gk == 0,
+        const auto idesc = vt::make_idesc<vt::ITYPE>(kTileN / ctx::tcN, taddr, gk == 0,
                                                      kSparse, kSparse ? (meta_col + gk * kFragCols) : 0);
-        const auto b = tm::smem_desc(b_off + kt * kBStepBytes, kBLdmBytes);
+        const auto b = vt::smem_desc(b_off + kt * kBStepBytes, kBLdmBytes);
         if constexpr (kATmem) {
-          tm::mma(idesc, tm::tmem_col{a_col + gk * wg_cfg::fedpK}, b);
+          vortex::umma::mma(idesc, tm::tmem_col{a_col + gk * wg_cfg::fedpK}, b);
         } else {
-          tm::mma(idesc, tm::smem_desc(a_off + kt * kKtBytes, kALd), b);
+          vortex::umma::mma(idesc, vt::smem_desc(a_off + kt * kKtBytes, kALd), b);
         }
       }
-      tm::commit(empty_bar(s), 2);
+      vortex::umma::commit(empty_bar(s), 2);
       if (num_warps == 1)
         vx_barrier(empty_bar(s), 2);
     }
@@ -265,7 +265,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     // (a marker) and arrives once every step loaded so far is written back.
     for (volatile uint32_t d = 0; d < 64; d = d + 1) {}
   #endif
-    tm::commit(done_bar, num_warps + 1);
+    vortex::umma::commit(done_bar, num_warps + 1);
   }
 #ifdef UMMA_MIX_WMMA
   bool mix_ok = true;

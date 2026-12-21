@@ -10,7 +10,7 @@
 // a K step that reads its A and B from shared memory again and accumulates
 // into the same TMEM columns. One tc.commit after the last op signals completion.
 namespace vt = vortex::tensor;
-namespace tm = vortex::umma;
+namespace tm = vortex::tmem;
 using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, UMMA_NRC>;
 using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, UMMA_NRC>;
 
@@ -61,7 +61,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
 
   if (warp_rank == 0) {
-    const uint32_t a_off = tm::smem_offset(smem);
+    const uint32_t a_off = vt::smem_offset(smem);
     const uint32_t b_off = a_off + slabs * a_bytes;
     const uint32_t ldb = kStepBytes;
     const uint32_t b_step = b_bytes;
@@ -75,25 +75,25 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #ifdef UMMA_CP_OVERRUN
           const auto last_row = csr_read_nv(VX_CSR_LOCAL_MEM_BASE) + VX_CFG_LMEM_SIZE
                               - VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8);
-          tm::cp(a_col, reinterpret_cast<void*>(last_row), wg_cfg::fedpK);
+          vortex::umma::cp(a_col, reinterpret_cast<void*>(last_row), wg_cfg::fedpK);
 #else
-          tm::cp(a_col + s * wg_cfg::fedpK, reinterpret_cast<uint8_t*>(smem) + s * a_bytes,
+          vortex::umma::cp(a_col + s * wg_cfg::fedpK, reinterpret_cast<uint8_t*>(smem) + s * a_bytes,
                  cp_batch * wg_cfg::fedpK);
 #endif
         }
-        tm::mma(tm::make_idesc<vt::ITYPE>(n_frag, taddr, i == 0),
+        vortex::umma::mma(vt::make_idesc<vt::ITYPE>(n_frag, taddr, i == 0),
                 tm::tmem_col{a_col + s * wg_cfg::fedpK},
-                tm::smem_desc(b_off + s * b_step, ldb));
+                vt::smem_desc(b_off + s * b_step, ldb));
       }
     } else {
       for (uint32_t i = 0; i < iters; ++i) {
         uint32_t s = i & (slabs - 1);
-        tm::mma(tm::make_idesc<vt::ITYPE>(n_frag, taddr, i == 0),
-                tm::smem_desc(a_off + s * a_bytes, kStepBytes),
-                tm::smem_desc(b_off + s * b_step, ldb));
+        vortex::umma::mma(vt::make_idesc<vt::ITYPE>(n_frag, taddr, i == 0),
+                vt::smem_desc(a_off + s * a_bytes, kStepBytes),
+                vt::smem_desc(b_off + s * b_step, ldb));
       }
     }
-    tm::commit(done_bar, num_warps + 1);
+    vortex::umma::commit(done_bar, num_warps + 1);
   }
   vx_barrier(done_bar, num_warps + 1);
 

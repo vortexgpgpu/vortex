@@ -1725,7 +1725,7 @@ public:
   // tile-buffer port. A tc.commit at the head marks the steps issued so far
   // and leaves; it arrives on its barrier once they have been written back.
   // tmem.ld/st go to the issuing warp's own block. Their ordering with the
-  // MMAs is the software's (tc.commit, a barrier wait, umma::wait_st); the
+  // MMAs is the software's (tc.commit, a barrier wait, tmem::wait_st); the
   // contract checker below reports a transfer that breaks it.
   static constexpr uint32_t kTmemLanes = VX_CFG_NUM_TCU_BLOCKS * wg_cfg::xtileM;
   static constexpr uint32_t kTmemCols = VX_CFG_TCU_TMEM_COLS;
@@ -2125,7 +2125,7 @@ public:
       if (d_hit || (is_write && r_hit)) {
         std::cout << "Error: TMEM contract violation: " << op << " (cta=" << cta << ") of columns ["
                   << lo << ", " << hi << ") while tensor op " << s.seq
-                  << " still uses them; wait for its tc.commit barrier (and umma::wait_st before an MMA reads stored columns)" << std::endl;
+                  << " still uses them; wait for its tc.commit barrier (and tmem::wait_st before an MMA reads stored columns)" << std::endl;
         std::abort();
       }
     }

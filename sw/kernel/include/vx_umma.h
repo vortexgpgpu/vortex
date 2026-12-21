@@ -28,7 +28,7 @@
 // element.
 
 namespace vortex {
-namespace umma {
+namespace tmem {
 
 // Columns of a fragment row (the WGMMA tile's TC_N): TMEM is stored
 // fragment-major, so D, metadata and A-from-TMEM columns and tmem.ld/st column
@@ -56,49 +56,11 @@ inline uint32_t warp_lane() {
   return (vx_warp_id() % VX_CFG_NUM_TCU_BLOCKS) * block_lanes();
 }
 
-// tc.mma instruction descriptor: one K step of D (n_frag fragments of TC_N
-// columns from column d_col) = A . B (+ D unless acc_init), IType inputs
-// (fp32 out, int32 for integer inputs).
-// sparse: A is 2:4 compressed and side_col is the first TMEM column of the
-// step's metadata: a lane holds, from bit 0, the 2:4 selects for the
-// step's lower then upper TC_K words.
-// MX IType: side_col is the first TMEM column of the step's scales,
-// tensor::mx_max_fedp_sf(fedpK) per A row and B column, laid out as in
-// the tensor memory layout (A: lane = row, byte s at column side + s/4;
-// B: a dense byte stream over M step 1 of the blocks from group side/TC_N + 1).
-struct idesc_t {
-  uint32_t value;
-};
-
-template <typename IType>
-inline constexpr idesc_t make_idesc(uint32_t n_frag, uint32_t d_col, bool acc_init,
-                                    bool sparse = false, uint32_t side_col = 0) {
-  // Fragment alignment frees bit 0 for column bit 9 in large TMEM builds.
-  if constexpr (VX_CFG_TCU_TMEM_COLS > 512) {
-    side_col = (side_col & 0x1fe) | ((side_col >> 9) & 1);
-  }
-  return {(IType::id & 0x1f) | ((sparse ? 1u : 0u) << 5) | ((acc_init ? 1u : 0u) << 7) | (((n_frag - 1) & 0x7f) << 8) | (((d_col / frag_cols()) & 0xff) << 15) | ((side_col & 0x1ff) << 23)};
-}
-
 // A's TMEM column, for an MMA that reads A from TMEM: a lane is an M row, the
 // step's fedpK K-packed words.
 struct tmem_col {
   uint32_t value;
 };
-
-// Shared-memory byte offset of a pointer, as the descriptors expect.
-inline uint32_t smem_offset(const void *ptr) {
-  size_t lmem_base = csr_read_nv(VX_CSR_LOCAL_MEM_BASE);
-  return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(ptr) - lmem_base);
-}
-
-// Shared-memory matrix descriptor (tensor::smem_matrix_desc) from a byte
-// offset and the leading bytes (row stride; nonzero: A is row-major, B K-major). The
-// offset form keeps the LMEM base read out of a K loop; vx_make_smem_desc
-// builds one from a pointer.
-inline constexpr tensor::smem_matrix_desc smem_desc(uint32_t offset, uint32_t leading_bytes) {
-  return {tensor::smem_desc_pack(offset, leading_bytes)};
-}
 
 // tmem.ld/st register layouts (funct3 bit 2).
 enum : uint32_t {
@@ -140,35 +102,6 @@ inline uint32_t alloc(uint32_t ncols) {
 // (tc.commit and a barrier wait).
 inline void dealloc(uint32_t col, uint32_t ncols) {
   __asm__ volatile(".insn r %0, 7, 5, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(col), "r"(ncols) : "memory");
-}
-
-// tc.mma: one K step D (+)= A . B, issued asynchronously by a single
-// thread (thread 0, which must be active). A is in shared memory or, with a
-// tmem_col, in TMEM; B is in shared memory. A core's tc.mma, tc.cp and
-// tc.commit run in issue order.
-inline void mma(idesc_t idesc, tensor::smem_matrix_desc a, tensor::smem_matrix_desc b) {
-  __asm__ volatile(".insn r %0, 4, 6, %1, %2, %3" ::"i"(RISCV_CUSTOM0), "r"(b.value), "r"(idesc.value), "r"(a.value) : "memory");
-}
-
-inline void mma(idesc_t idesc, tmem_col a, tensor::smem_matrix_desc b) {
-  __asm__ volatile(".insn r %0, 4, 6, %1, %2, %3" ::"i"(RISCV_CUSTOM0), "r"(b.value), "r"(idesc.value | (1u << 6)), "r"(a.value) : "memory");
-}
-
-// tc.commit: arrive on barrier `bar`, as one of its `count` participants,
-// once the core's earlier tc.mma and tc.cp ops have completed.
-inline void commit(uint32_t bar, uint32_t count) {
-  __asm__ volatile(".insn r %0, 1, 6, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(bar), "r"(count) : "memory");
-}
-
-// tc.cp: copy columns [col, col + cols) of every TMEM lane from `src`
-// in shared memory, pre-packed in TMEM's storage order: column group by
-// column group (frag_cols() columns), TCU block by block, M step by M step,
-// NT words each, word i * frag_cols() + j holding lane m * TC_M + i of the
-// block, column j of the group. col and cols are multiples of frag_cols();
-// src and the copy are whole LMEM bank rows. In order with tc.mma.
-inline void cp(uint32_t col, const void *src, uint32_t cols) {
-  uint32_t w = (col & 0xffff) | (cols << 16);
-  __asm__ volatile(".insn r %0, 2, 6, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(w), "r"(smem_offset(src)) : "memory");
 }
 
 // Register lists for transfers of NR = 8, 16 or 32 FP registers: a
@@ -246,6 +179,81 @@ inline __attribute__((always_inline)) void store(uint32_t taddr, const Frag &fra
 // before a barrier hands their columns to a job.
 inline void wait_st() {
   vx_wsync();
+}
+
+} // namespace tmem
+
+namespace tensor {
+
+// tc.mma instruction descriptor: one K step of D (n_frag fragments of TC_N
+// columns from column d_col) = A . B (+ D unless acc_init), IType inputs
+// (fp32 out, int32 for integer inputs).
+// sparse: A is 2:4 compressed and side_col is the first TMEM column of the
+// step's metadata: a lane holds, from bit 0, the 2:4 selects for the
+// step's lower then upper TC_K words.
+// MX IType: side_col is the first TMEM column of the step's scales,
+// tensor::mx_max_fedp_sf(fedpK) per A row and B column, laid out as in
+// the tensor memory layout (A: lane = row, byte s at column side + s/4;
+// B: a dense byte stream over M step 1 of the blocks from group side/TC_N + 1).
+struct idesc_t {
+  uint32_t value;
+};
+
+template <typename IType>
+inline constexpr idesc_t make_idesc(uint32_t n_frag, uint32_t d_col, bool acc_init,
+                                    bool sparse = false, uint32_t side_col = 0) {
+  // Fragment alignment frees bit 0 for column bit 9 in large TMEM builds.
+  if constexpr (VX_CFG_TCU_TMEM_COLS > 512) {
+    side_col = (side_col & 0x1fe) | ((side_col >> 9) & 1);
+  }
+  return {(IType::id & 0x1f) | ((sparse ? 1u : 0u) << 5) | ((acc_init ? 1u : 0u) << 7) | (((n_frag - 1) & 0x7f) << 8) | (((d_col / tmem::frag_cols()) & 0xff) << 15) | ((side_col & 0x1ff) << 23)};
+}
+
+// Shared-memory byte offset of a pointer, as the descriptors expect.
+inline uint32_t smem_offset(const void *ptr) {
+  size_t lmem_base = csr_read_nv(VX_CSR_LOCAL_MEM_BASE);
+  return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(ptr) - lmem_base);
+}
+
+// Shared-memory matrix descriptor (tensor::smem_matrix_desc) from a byte
+// offset and the leading bytes (row stride; nonzero: A is row-major, B K-major). The
+// offset form keeps the LMEM base read out of a K loop; vx_make_smem_desc
+// builds one from a pointer.
+inline constexpr tensor::smem_matrix_desc smem_desc(uint32_t offset, uint32_t leading_bytes) {
+  return {tensor::smem_desc_pack(offset, leading_bytes)};
+}
+
+} // namespace tensor
+
+namespace umma {
+
+// tc.mma: one K step D (+)= A . B, issued asynchronously by a single
+// thread (thread 0, which must be active). A is in shared memory or, with a
+// tmem::tmem_col, in TMEM; B is in shared memory. A core's tc.mma, tc.cp and
+// tc.commit run in issue order.
+inline void mma(tensor::idesc_t idesc, tensor::smem_matrix_desc a, tensor::smem_matrix_desc b) {
+  __asm__ volatile(".insn r %0, 4, 6, %1, %2, %3" ::"i"(RISCV_CUSTOM0), "r"(b.value), "r"(idesc.value), "r"(a.value) : "memory");
+}
+
+inline void mma(tensor::idesc_t idesc, tmem::tmem_col a, tensor::smem_matrix_desc b) {
+  __asm__ volatile(".insn r %0, 4, 6, %1, %2, %3" ::"i"(RISCV_CUSTOM0), "r"(b.value), "r"(idesc.value | (1u << 6)), "r"(a.value) : "memory");
+}
+
+// tc.commit: arrive on barrier `bar`, as one of its `count` participants,
+// once the core's earlier tc.mma and tc.cp ops have completed.
+inline void commit(uint32_t bar, uint32_t count) {
+  __asm__ volatile(".insn r %0, 1, 6, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(bar), "r"(count) : "memory");
+}
+
+// tc.cp: copy columns [col, col + cols) of every TMEM lane from `src`
+// in shared memory, pre-packed in TMEM's storage order: column group by
+// column group (tmem::frag_cols() columns), TCU block by block, M step by M step,
+// NT words each, word i * tmem::frag_cols() + j holding lane m * TC_M + i of the
+// block, column j of the group. col and cols are multiples of tmem::frag_cols();
+// src and the copy are whole LMEM bank rows. In order with tc.mma.
+inline void cp(uint32_t col, const void *src, uint32_t cols) {
+  uint32_t w = (col & 0xffff) | (cols << 16);
+  __asm__ volatile(".insn r %0, 2, 6, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(w), "r"(tensor::smem_offset(src)) : "memory");
 }
 
 } // namespace umma

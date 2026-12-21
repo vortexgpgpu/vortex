@@ -21,7 +21,7 @@
 #include <vx_umma.h>
 
 static void check_alloc_wait() {
-    using namespace vortex::umma;
+    using namespace vortex::tmem;
     const auto rank = get_cluster_rank();
     const auto base = get_local_group_id() - rank;
     vortex::group_barrier all(2, 4, base);
