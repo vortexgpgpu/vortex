@@ -235,6 +235,8 @@ the table in the same change.
 | | | `0x02` | tensor core (WMMA/WGMMA, `WG_COMMIT`, `WG_WAIT`) | R |
 | | | `0x03` | DXA async copy | R |
 | | | `0x04` | packed loads (`vx_packl*`) | R |
+| | | `0x05` | [TMEM storage operations](tensor_memory.md#2-software-interface) (`tmem.ld`, `tmem.st`, `tmem.alloc`, `tmem.dealloc`) | R |
+| | | `0x06` | [UMMA asynchronous instructions](tensor_memory.md#2-software-interface) (`tc.mma`, `tc.cp`, `tc.commit`) | R |
 | custom-1 `0x2B` | `funct3` | `0` | `vx_wgather` | R4 |
 | | | `3` | `vx_om_export` | R4 |
 | | | `5` | `vx_tex` | R4 |

@@ -61,7 +61,7 @@ def test_a_knob_the_toml_does_not_define_is_rejected():
 
 @pytest.mark.parametrize("cflags", [
     "-DVX_CFG_EXT_DXA_DISABLE",              # X_DISABLE sets X_ENABLE
-    "-DVX_CFG_TCU_TYPE_DPI",                 # <ENUM>_<value> sets <ENUM>
+    "-DVX_CFG_TCU_FEDP_TYPE_DPI",                 # <ENUM>_<value> sets <ENUM>
     "-DVX_CFG_NUM_DXA_CORES=4",              # a derived knob a case may set
     "-DUSE_DXA=1 -DWGMMA_NRC=32",            # an app's own macros are not knobs
 ])
@@ -106,3 +106,44 @@ def test_a_broken_check_raises_its_error(tmp_path):
     gc.resolve_config(path)
     with pytest.raises(ValueError, match="A must be 1"):
         gc.resolve_config(path, "-DVX_CFG_A=2")
+
+
+@pytest.mark.parametrize("arch, buffers, engine", [
+    ("WMMA", False, False),
+    ("WGMMA", True, False),
+    ("UMMA", True, True),
+])
+def test_tcu_architecture_and_fedp_are_independent(arch, buffers, engine):
+    cfg = gc.resolve_config(VX_CONFIG, f"-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE "
+                            f"-DVX_CFG_TCU_TYPE_{arch} -DVX_CFG_TCU_FEDP_TYPE_DPI "
+                            "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_LMEM_NUM_BANKS=8", xlen=64)
+    assert cfg.values["VX_CFG_TCU_FEDP_TYPE"] == "DPI"
+    assert cfg.values["VX_CFG_TCU_WGMMA_ENABLE"] is buffers
+    assert cfg.values["VX_CFG_TCU_UMMA_ENABLE"] is engine
+
+
+def test_umma_copy_rejects_an_oversized_bank_row():
+    flags = ("-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA "
+             "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=16")
+    with pytest.raises(ValueError, match="whole bank rows"):
+        gc.resolve_config(VX_CONFIG, flags, xlen=64)
+    gc.resolve_config(VX_CONFIG, flags, xlen=32)
+
+
+def test_only_umma_can_drop_the_warp_datapath():
+    with pytest.raises(ValueError, match="Disabling warp MMA"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_TCU_WMMA_DISABLE", xlen=32)
+
+
+@pytest.mark.parametrize("threads", [4, 8, 16, 32])
+def test_doubled_k_row_limit_is_specific_to_umma(threads):
+    flags = (f"-DVX_CFG_NUM_THREADS={threads} -DVX_CFG_EXT_TCU_ENABLE "
+             "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_ISSUE_WIDTH=4 "
+             f"-DVX_CFG_LMEM_NUM_BANKS={threads // 2}")
+    gc.resolve_config(VX_CONFIG, flags + " -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE", xlen=64)
+    flags += " -DVX_CFG_TCU_TYPE_UMMA"
+    if threads in (4, 16):
+        with pytest.raises(ValueError, match="doubled K"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=64)
+    else:
+        gc.resolve_config(VX_CONFIG, flags, xlen=64)

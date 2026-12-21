@@ -74,7 +74,12 @@ cannot reach host memory return `VX_ERR_NOT_SUPPORTED`.
 | `lmem_size` | local memory per CTA |
 | `next` | extension chain; each extension starts `{struct_size, next, type}` |
 
-The one extension is `vx_launch_indirect_t`
+Chain a `vx_launch_tmem_t` (`VX_STRUCT_TYPE_LAUNCH_TMEM`) to set the
+per-CTA tensor memory budget in `tmem_cols`. Omitting it requests zero.
+`VX_CAPS_TMEM_COLS` gives the per-core limit. The runtime checks that the
+cluster fits. See [UMMA launch and allocation](tensor_memory.md#2-software-interface).
+
+Use `vx_launch_indirect_t` for indirect launches
 (`VX_STRUCT_TYPE_LAUNCH_INDIRECT`, needs `VX_CAPS_CP_INDIRECT`, else the
 launch returns `VX_ERR_NOT_SUPPORTED`). The CP reads a grid record and a
 predicate from device memory and skips the launch, and `skip_count` following

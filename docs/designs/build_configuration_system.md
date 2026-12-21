@@ -262,9 +262,9 @@ Two details are load-bearing:
   the included header; putting the full resolved list on the command line
   would pin every derived key to a constant and fight the header's own
   derivations. Raw `CONFIGS` carries an enum override only as a value
-  (`VX_CFG_TCU_TYPE=DPI`), which leaves the RTL's `` `ifdef `` selectors
+  (`VX_CFG_TCU_FEDP_TYPE=DPI`), which leaves the RTL's `` `ifdef `` selectors
   unmatched — so the Makefile adds back exactly the enum companions
-  (`-DVX_CFG_TCU_TYPE_%`, `-DVX_CFG_FPU_TYPE_%`) the generator resolved.
+  (`-DVX_CFG_TCU_FEDP_TYPE_%`, `-DVX_CFG_FPU_TYPE_%`) the generator resolved.
 - **The application and the driver resolve independently.** `blackbox.sh`
   rebuilds only the driver. A kernel compiled with one `CONFIGS` and run
   against a driver built with another disagrees about the hardware shape with

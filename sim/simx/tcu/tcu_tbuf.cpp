@@ -26,12 +26,18 @@ namespace {
 
 constexpr uint64_t kLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
 
-// Q+1 buffers share one LMEM port. Buffer IDs, in priority order:
+// The buffers share one LMEM port. Buffer IDs, in priority order:
 //   0 .. VX_CFG_NUM_TCU_BLOCKS-1   → abuf[b]
 //   VX_CFG_NUM_TCU_BLOCKS          → bbuf
+//   VX_CFG_NUM_TCU_BLOCKS + 1      → cbuf (UMMA builds)
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+constexpr uint32_t kNumBuffers = VX_CFG_NUM_TCU_BLOCKS + 2;
+#else
 constexpr uint32_t kNumBuffers = VX_CFG_NUM_TCU_BLOCKS + 1;
+#endif
 constexpr uint32_t kAOffset    = 0;
 constexpr uint32_t kBOffset    = VX_CFG_NUM_TCU_BLOCKS;
+[[maybe_unused]] constexpr uint32_t kCOffset = VX_CFG_NUM_TCU_BLOCKS + 1;
 
 struct Buffer {
   std::deque<TcuTbuf::LmemRead> pending_;
@@ -45,6 +51,7 @@ struct Buffer {
   uint32_t next_tag_ = 0;
   uint64_t reads_ = 0;
   uint32_t max_inflight_ = 1;
+  uint64_t done_ = 0;
 
   bool filling() const {
     return !pending_.empty() || !inflight_.empty();
@@ -73,6 +80,7 @@ struct Buffer {
     gathers_.clear();
 #endif
     lines_.clear();
+    done_ = 0;
   }
 
   void reset() {
@@ -148,6 +156,7 @@ public:
             b.lines_[it->second] = r.data;
           }
           b.inflight_.erase(it);
+          ++b.done_;
           b.rsp_seen_ = true;
           if (!b.filling()) {
             DT(3, simobject_->name() << " " << this->buf_name(source) << ": READY");
@@ -161,7 +170,7 @@ public:
     // previous one is taken: the highest-priority buffer with reads left. A
     // fill's first read is sent in the cycle the fill starts, seen by the LMEM
     // the next. An abuf issues its next read in the cycle its previous one
-    // returns; the bbuf issues it the cycle after.
+    // returns. The single-read B and copy paths issue the cycle after.
     for (uint32_t p = 0; p < LMEM_PORTS; ++p) {
       if (simobject_->lmem_req_out.at(p).size() != 0) {
         return;
@@ -172,7 +181,7 @@ public:
       if (b.pending_.empty() || b.inflight_.size() >= b.max_inflight_) {
         continue;
       }
-      if (s == kBOffset && b.rsp_seen_ && b.max_inflight_ == 1) {
+      if ((s == kBOffset || s == kCOffset) && b.rsp_seen_ && b.max_inflight_ == 1) {
         continue;
       }
       this->issue(s, b);
@@ -323,8 +332,13 @@ private:
 #endif
 
   std::string buf_name(uint32_t source) const {
-    return (source == kBOffset) ? std::string("bbuf")
-                                : ("abuf" + std::to_string(source - kAOffset));
+    if (source == kBOffset) {
+      return "bbuf";
+    }
+    if (source > kBOffset) {
+      return "cbuf";
+    }
+    return "abuf" + std::to_string(source - kAOffset);
   }
 
   TcuTbuf* simobject_;
@@ -352,6 +366,15 @@ void TcuTbuf::fill_b(std::vector<LmemRead> reads, uint32_t max_inflight) {
   b.max_inflight_ = max_inflight;
 }
 
+void TcuTbuf::prefetch_b(std::vector<LmemRead> reads) {
+  auto &b = impl_->buf(kBOffset);
+  for (auto &r : reads) {
+    b.pending_.push_back(std::move(r));
+  }
+}
+
+uint64_t TcuTbuf::done_b() const { return impl_->buf(kBOffset).done_; }
+
 bool TcuTbuf::filling_a(uint32_t b) const { return impl_->buf(kAOffset + b).filling(); }
 bool TcuTbuf::filling_b() const           { return impl_->buf(kBOffset).filling(); }
 
@@ -361,6 +384,17 @@ std::shared_ptr<mem_block_t> TcuTbuf::read_a(uint32_t b, uint64_t line_addr) con
 std::shared_ptr<mem_block_t> TcuTbuf::read_b(uint64_t line_addr) const {
   return impl_->buf(kBOffset).read(line_addr);
 }
+
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+void TcuTbuf::fill_c(std::vector<LmemRead> reads) {
+  impl_->buf(kCOffset).fill(std::move(reads));
+}
+uint64_t TcuTbuf::done_c() const { return impl_->buf(kCOffset).done_; }
+bool TcuTbuf::filling_c() const { return impl_->buf(kCOffset).filling(); }
+std::shared_ptr<mem_block_t> TcuTbuf::read_c(uint64_t line_addr) const {
+  return impl_->buf(kCOffset).read(line_addr);
+}
+#endif
 
 void TcuTbuf::invalidate_a(uint32_t b) { impl_->buf(kAOffset + b).invalidate(); }
 void TcuTbuf::invalidate_b()           { impl_->buf(kBOffset).invalidate(); }

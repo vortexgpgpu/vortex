@@ -122,8 +122,11 @@ public:
   static constexpr uint32_t xtileN = (NRC_ * NT) / xtileM;
   static constexpr uint32_t tileK = k_steps * fedpK * i_ratio;
   static constexpr uint32_t n_steps = xtileN / tcN;
+#ifndef VX_CFG_TCU_UMMA_ENABLE
+  // UMMA copies scale images across columns instead of using one warp load.
   static_assert(mx_warp_tile_scales_fit(It::id, It::bits, NT, xtileM, xtileN, tileK),
                 "the MX scales of a warp tile must fit one metadata load (mx_scales_per_load): lower NRC");
+#endif
 
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
   // Swizzled SMEM layout (smem_swizzle): the K-slices in an LMEM bank row, 1

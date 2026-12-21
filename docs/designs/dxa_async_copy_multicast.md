@@ -169,7 +169,7 @@ more cycles); the ratio is one rule for every profile.
 9. **LMEM + completion.** Writes go to the LMEM's DMA row-write port; the
    TCU reads on the row-read port. `VX_dxa_completion` snoops
    the bank fire, reads the attr, and releases barriers via `txbar_bus_if`
-   (shared with the tensor core's `WG_COMMIT` arrivals when `VX_CFG_TCU_WGMMA_ENABLE` is set);
+   (shared with the tensor core's `WG_COMMIT` arrivals with `VX_CFG_TCU_TYPE_WGMMA`);
    software `arrive_and_wait` unblocks the consumer.
 
 **Transaction barriers.** A copy names a local barrier; `expect_tx(N)`

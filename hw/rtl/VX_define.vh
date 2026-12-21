@@ -192,8 +192,8 @@
 `endif
 
 `ifdef VX_CFG_TCU_ZERO_GATE_ENABLE
-    `ifndef VX_CFG_TCU_TYPE_TFR
-        `error "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_TYPE_TFR"
+    `ifndef VX_CFG_TCU_FEDP_TYPE_TFR
+        `error "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_FEDP_TYPE_TFR"
     `endif
 `endif
 
@@ -226,7 +226,10 @@
 // WGMMA issues asynchronously: the scoreboard holds a slice's TCU for one
 // warp's unlocked WGMMA micro-ops, from the first to the last. Internal derived macro.
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifndef VX_CFG_TCU_UMMA_ENABLE
+    `define TCU_WARP_WGMMA
     `define TCU_ISSUE_LOCK_ENABLE
+`endif
 `endif
 
 // A launch master supplies its warp's lane launch words: the raster engine's
@@ -267,10 +270,22 @@
 // not a VX_CFG_* knob. Without the tensor core nothing drives the LSU
 // scheduler's metadata client, so the format knobs alone must not add it.
 `ifdef VX_CFG_EXT_TCU_ENABLE
+`ifdef VX_CFG_TCU_WMMA_ENABLE
 `ifdef VX_CFG_TCU_MX_ENABLE
     `define TCU_META_ENABLE
 `elsif VX_CFG_TCU_SPARSE_ENABLE
     `define TCU_META_ENABLE
+`endif
+`endif
+`endif
+
+// A tensor op's sparse step fills the doubled-K FEDP with compressed A (both
+// half-K metadata banks of its m-step). Internal derived macro.
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+`ifdef VX_CFG_TCU_SPARSE_ENABLE
+`ifdef VX_CFG_TCU_FEDP2K
+    `define TCU_SP_FULLK
+`endif
 `endif
 `endif
 

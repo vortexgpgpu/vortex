@@ -449,7 +449,7 @@ static uint32_t to_fp32(typename It::dtype x) {
 // The other datapaths add each word's products in fp32, then the words, then c.
 template <typename It>
 static uint32_t fedp_uop(const uint32_t *a, const uint32_t *b, uint32_t c, uint32_t words) {
-#ifdef VX_CFG_TCU_TYPE_TFR
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
 #ifdef VX_CFG_TCU_ROUND_MODE_RTZ
   constexpr int frm = 1;
 #else

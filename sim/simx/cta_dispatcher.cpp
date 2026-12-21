@@ -11,13 +11,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <VX_types.h>
 #include "cta_dispatcher.h"
-#include <lmem_slot.h>
 #include "core.h"
 #include <VX_config.h>
+#include <VX_types.h>
+#include <algorithm>
 #include <cassert>
 #include <iostream>
+#include <lmem_slot.h>
 
 using namespace vortex;
 
@@ -204,6 +205,9 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     // same way to stay consistent.
     uint32_t stride = lmem_slot_pitch(next.lmem_size);
     uint32_t max_slots = usable_slots(stride);
+    if (next.slot_limit != 0) {
+      max_slots = std::min(max_slots, next.slot_limit);
+    }
 
     uint32_t k = next.cluster_dim[0]
                * next.cluster_dim[1]

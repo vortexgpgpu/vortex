@@ -109,7 +109,7 @@ Vortex has a 6-stage pipeline:
     - Handle warp control operations
     - Handle Control Status Registers (CSRs) operations
   - TCU Unit
-    - Handle warp matrix multiply accumulate operations
+    - Execute warp and warpgroup matrix instructions or [UMMA with tensor memory](tensor_memory.md)
     - See [tensor_core_wgmma_engine.md](tensor_core_wgmma_engine.md); its
       dot-product unit is in
       [tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md)

@@ -136,6 +136,38 @@ VX_CFG_EXT_GEOM_ENABLE = "VX_CFG_EXT_RASTER_ENABLE"
 # The swizzle is a layout of WGMMA's shared-memory operands.
 VX_CFG_TCU_SWIZZLE_ENABLE = "VX_CFG_TCU_WGMMA_ENABLE"
 
+[[check]]
+rule = "expr: $VX_CFG_TCU_WGMMA_ENABLE == ($VX_CFG_TCU_TYPE_WGMMA or $VX_CFG_TCU_TYPE_UMMA) and $VX_CFG_TCU_UMMA_ENABLE == $VX_CFG_TCU_TYPE_UMMA"
+error = "Select the TCU architecture with VX_CFG_TCU_TYPE, not the derived tile-buffer or UMMA flags"
+
+[[check]]
+rule = "expr: $VX_CFG_TCU_WMMA_ENABLE or $VX_CFG_TCU_TYPE_UMMA"
+error = "Disabling warp MMA requires VX_CFG_TCU_TYPE=UMMA"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_EXT_TCU_ENABLE and $VX_CFG_EXT_DXA_ENABLE and not $VX_CFG_TCU_SWIZZLE_ENABLE)"
+error = "UMMA requires TCU and DXA support and does not support WGMMA swizzling"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_TCU_PE_RATIO == 1 and $VX_CFG_NUM_TCU_BLOCKS == $VX_CFG_ISSUE_WIDTH and $VX_CFG_FETCH_WIDTH == $VX_CFG_ISSUE_WIDTH)"
+error = "UMMA requires PE ratio 1 and one fetch lane and TCU block per issue slice"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_NUM_THREADS >= 4 and (1 << clog2($VX_CFG_NUM_THREADS)) == $VX_CFG_NUM_THREADS and (not $VX_CFG_TCU_FEDP2K or clog2($VX_CFG_NUM_THREADS) % 2 == 1))"
+error = "UMMA requires a power-of-two warp of at least four threads and doubled K requires odd log2(NUM_THREADS)"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($umma_row_words % $VX_CFG_NUM_THREADS == 0 and (2 * $VX_CFG_NUM_TCU_BLOCKS * $VX_CFG_NUM_THREADS) % $umma_row_words == 0)"
+error = "UMMA copy requires whole fragment rows per LMEM bank row and whole bank rows per column group"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_TCU_TMEM_COLS >= 32 and $VX_CFG_TCU_TMEM_COLS % 32 == 0 and $VX_CFG_TCU_TMEM_COLS <= min(1024, 256 * $tcu_tc_k) and $VX_CFG_TCU_TMEM_COLS % $tcu_tc_k == 0)"
+error = "TMEM capacity must fit the 8-bit destination group and contain whole 32-column chunks and fragment groups"
+
+[[check]]
+rule = "expr: $VX_CFG_TCU_UMMA_B_AHEAD >= 0 and $VX_CFG_TCU_UMMA_B_AHEAD < 256 and $VX_CFG_TCU_UMMA_A_BANKROW >= 0 and $VX_CFG_TCU_UMMA_A_BANKROW <= 1"
+error = "UMMA B lookahead must fit eight bits and A bank-row merging must be 0 or 1"
+
 # Rules between knob values. gen_config.py checks them whenever it resolves a
 # configuration, and every Makefile resolves its CONFIGS through config.mk's
 # vx_xconfigs, so a build that breaks one stops with its error. The RTL that
@@ -698,7 +730,7 @@ VX_CFG_LMEM_SIZE = "expr: pow(2, $VX_CFG_LMEM_LOG_SIZE)"
 [tcu]
 # string enum: 'DPI'|'DSP'|'BHF'|'TFR'|'FPNEW'; TFR is the universal default. On
 # FPGA its FEDP multipliers map onto DSP48 via VX_CFG_TCU_USE_DSP below.
-VX_CFG_TCU_TYPE = "TFR"
+VX_CFG_TCU_FEDP_TYPE = "TFR"
 # Derived: tensor core lanes per TCU block, always the thread count (VX_tcu_block asserts full-warp execution).
 VX_CFG_NUM_TCU_LANES = "expr: $VX_CFG_NUM_THREADS"
 # Tensor core: TCU blocks per core, one per issue slot; defaults to the issue width.
@@ -720,8 +752,8 @@ tcu_latency_dpi   = 4
 # so it takes a second cycle there (6); the align and accumulate stages stay
 # under it in one.
 tcu_latency_tfr   = "expr: (5 + int($tcu_tc_k >= 4)) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
-# Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_TYPE; each backend checks it at elaboration.
-VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_TYPE_DPI else $tcu_latency_tfr)))"
+# Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_FEDP_TYPE; each backend checks it at elaboration.
+VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_FEDP_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_FEDP_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_FEDP_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_FEDP_TYPE_DPI else $tcu_latency_tfr)))"
 # Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot
 # products and a micro-op occupies it for `ratio` cycles. A power of two that
 # divides TC_M x TC_N (= NUM_THREADS); VX_tcu_core and SimX reject any other.
@@ -752,13 +784,25 @@ VX_CFG_TCU_LNSF4_ANTILOG_BITS = 5
 VX_CFG_TCU_SPARSE_ENABLE = false
 # Tensor core: zero gate that drops dot-product terms whose A or B element is zero, to save dynamic energy (TFR backend only).
 VX_CFG_TCU_ZERO_GATE_ENABLE = false
-# Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the lock that gives the shared one to one CTA at a time.
-# WGMMA issues asynchronously: its micro-ops hold only the slice's tensor core, WG_COMMIT arrives on a local barrier
-# once the warp's earlier WGMMAs have read their operands, and WG_WAIT waits on that barrier without draining the warp.
-VX_CFG_TCU_WGMMA_ENABLE = false
+# Instruction architecture. WGMMA adds warpgroup instructions to WMMA.
+# UMMA uses the same shared operand buffers with a single-thread issuer.
+VX_CFG_TCU_TYPE = "WMMA"
+# Shared tile-buffer path for both descriptor-based architectures.
+VX_CFG_TCU_WGMMA_ENABLE = "expr: $VX_CFG_TCU_TYPE_WGMMA or $VX_CFG_TCU_TYPE_UMMA"
+# Single-thread matrix instructions with tensor memory accumulators.
+VX_CFG_TCU_UMMA_ENABLE = "expr: $VX_CFG_TCU_TYPE_UMMA"
+# Keep warp MMA and its metadata instructions alongside UMMA.
+VX_CFG_TCU_WMMA_ENABLE = true
+# Tensor memory capacity in 32-bit columns per lane.
+VX_CFG_TCU_TMEM_COLS = 128
+# Dense K-major B blocks to request ahead of the current UMMA step.
+VX_CFG_TCU_UMMA_B_AHEAD = 0
+# Combine consecutive rows of A in the same local memory bank row.
+VX_CFG_TCU_UMMA_A_BANKROW = 0
+umma_row_words = "expr: $VX_CFG_LMEM_NUM_BANKS * ($VX_CFG_XLEN // 32)"
 # Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op.
 VX_CFG_TCU_FEDP2K = false
-# Tensor core: shared-memory swizzle. A WGMMA descriptor can mark its dense row-major operand as swizzled (K-slices XOR-permuted across the LMEM banks by bank row), and the tile buffers read a bank row's worth of its matrix rows in one LMEM access through a row address per bank. Requires TCU_WGMMA_ENABLE.
+# Tensor core: shared-memory swizzle. A WGMMA descriptor can mark its dense row-major operand as swizzled (K-slices XOR-permuted across the LMEM banks by bank row), and the tile buffers read a bank row's worth of its matrix rows in one LMEM access through a row address per bank. Requires TCU_TYPE=WGMMA.
 VX_CFG_TCU_SWIZZLE_ENABLE = false
 # Tensor core: TFR dot-product rounding, 'RNE'|'RTZ'. RNE rounds the final
 # FP32 result to nearest-even, with a sticky bit over every bit that alignment or
@@ -1013,7 +1057,8 @@ VX_DBG_DEBUG_LEVEL = 3
 VX_CFG_XLEN = [32, 64]
 VX_CFG_FLEN = [32, 64]
 VX_CFG_FPU_TYPE = ["DPI", "DSP", "FPNEW", "STD"]
-VX_CFG_TCU_TYPE = ["DPI", "DSP", "BHF", "TFR", "FPNEW"]
+VX_CFG_TCU_TYPE = ["WMMA", "WGMMA", "UMMA"]
+VX_CFG_TCU_FEDP_TYPE = ["DPI", "DSP", "BHF", "TFR", "FPNEW"]
 VX_CFG_TCU_ROUND_MODE = ["RNE", "RTZ"]
 VX_CFG_PLATFORM_MEMORY_TYPE = ["HBM2", "HBM3", "GDDR6"]
 
