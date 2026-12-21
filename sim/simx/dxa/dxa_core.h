@@ -89,10 +89,6 @@ public:
   SimPortOutArray<MemReq>  lmem_req_out;
   static constexpr uint32_t LMEM_WRITE_DELAY = 1;
 
-  // Per-core barrier release (size = VX_CFG_SOCKET_SIZE): the raw barrier id
-  // of a transfer's notify_done write, delivered as LMEM receives the write.
-  std::vector<SimEventLink<uint32_t>> bar_release_out;
-
   DxaCore(const SimContext& ctx, const char* name, Socket* socket);
   virtual ~DxaCore();
 

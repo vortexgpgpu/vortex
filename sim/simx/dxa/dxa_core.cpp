@@ -956,9 +956,6 @@ private:
       }
       simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(req);
     }
-    if (notify) {
-      simobject_->bar_release_out.at(socket_local_cid).send(x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u), DxaCore::LMEM_WRITE_DELAY);
-    }
     ++x.writes_emitted;
     ++perf_stats_.lmem_writes;
     w.km_elem_idx = next;
@@ -1024,7 +1021,6 @@ DxaCore::DxaCore(const SimContext& ctx, const char* name, Socket* socket)
   , worker_req_out(this, VX_CFG_NUM_DXA_CORES)
   , worker_rsp_in(this, VX_CFG_NUM_DXA_CORES, 2)
   , lmem_req_out(this, kCoresPerSocket * LMEM_PORTS_PER_CORE)
-  , bar_release_out(kCoresPerSocket, this)
 {
   __unused(socket);
 
