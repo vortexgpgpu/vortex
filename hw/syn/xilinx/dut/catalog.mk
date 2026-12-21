@@ -23,10 +23,11 @@ DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom gfx gfxvm issue kmu l
 BASE_INC = -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/interfaces
 
 # The geometry front end's sources, and the RTL configure generates for it into
-# the build tree (its prep engine). A build configured by a tree without that
-# generator, such as an --against-rev reference that predates it, has no such
-# directory, and circt-verilog fails on a missing include directory.
-GEOM_INC = -I$(RTL_DIR)/geom $(addprefix -I,$(wildcard $(ROOT_DIR)/hw/geom))
+# the build tree (its prep engine), each directory only where it exists:
+# circt-verilog fails on a missing include directory. An --against-rev
+# reference can predate the generator (no generated directory) or keep the unit
+# under raster/ (VX_raster_geom*, its prep in <build>/hw/raster).
+GEOM_INC = $(addprefix -I,$(wildcard $(RTL_DIR)/geom $(ROOT_DIR)/hw/geom $(ROOT_DIR)/hw/raster))
 
 # cvfpu's headers are -J (library) paths, added only for the FPNEW backend.
 FPU_INC = -I$(RTL_DIR)/fpu $(if $(filter -DVX_CFG_FPU_TYPE_FPNEW,$(XCONFIGS)),\
@@ -163,8 +164,10 @@ raster_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_
 raster_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEOM_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
 raster_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 
-# The geometry front end alone (VX_geom_pipe: fetch, engines, cull, writer).
-geom_PRJ := VX_geom_pipe
+# The geometry front end alone (VX_geom_pipe: fetch, engines, cull, writer;
+# VX_raster_geom in a tree that keeps it under raster/, such as an
+# --against-rev reference). Read when used: VORTEX_HOME comes with common.mk.
+geom_PRJ = $(if $(wildcard $(VORTEX_HOME)/hw/rtl/geom/VX_geom_pipe.sv),VX_geom_pipe,VX_raster_geom)
 geom_CFG := -DVX_CFG_EXT_RASTER_ENABLE
 # VX_raster_pkg imports VX_om_pkg (early-Z state) when OM is on, as in raster.
 geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEOM_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu
