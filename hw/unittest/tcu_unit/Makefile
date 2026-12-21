@@ -31,17 +31,17 @@ RTL_PKGS := $(RTL_DIR)/VX_gpu_pkg.sv $(RTL_DIR)/tcu/VX_tcu_pkg.sv
 RTL_INCLUDE := -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(DPI_DIR) -I$(RTL_DIR)/libs
 RTL_INCLUDE += -I$(RTL_DIR)/tcu -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(SRC_DIR)
 
-ifneq (,$(filter -DVX_CFG_TCU_TYPE_DPI, $(XCONFIGS)))
+ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_DPI, $(XCONFIGS)))
 RTL_INCLUDE += -I$(RTL_DIR)/tcu/dpi
 TOP := VX_tcu_fedp_dpi
 endif
 
-ifneq (,$(filter -DVX_CFG_TCU_TYPE_DSP, $(XCONFIGS)))
+ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_DSP, $(XCONFIGS)))
 RTL_INCLUDE += -I$(RTL_DIR)/tcu/dsp
 TOP := VX_tcu_fedp_dsp
 endif
 
-ifneq (,$(filter -DVX_CFG_TCU_TYPE_BHF, $(XCONFIGS)))
+ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_BHF, $(XCONFIGS)))
 RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/fNToRecFN.v
 RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/addRecFN.v
 RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/bsg_hardfloat_pkg.sv
@@ -57,7 +57,7 @@ TOP := VX_tcu_fedp_bhf
 endif
 
 # the native TFR datapath is checked against tcu_fedp's windowed FEDP model
-ifneq (,$(filter -DVX_CFG_TCU_TYPE_TFR, $(XCONFIGS)))
+ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_TFR, $(XCONFIGS)))
 RTL_INCLUDE += -I$(RTL_DIR)/tcu/tfr
 CXXFLAGS += -DUSE_FEDP
 CXXFLAGS += $(filter -DVX_CFG_TCU_ROUND_MODE_% -DVX_CFG_TCU_ALIGN_BITS_%, $(XCONFIGS))

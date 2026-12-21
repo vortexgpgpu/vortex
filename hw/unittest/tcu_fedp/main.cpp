@@ -11,16 +11,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#if defined(VX_CFG_TCU_TYPE_TFR)
+#if defined(VX_CFG_TCU_FEDP_TYPE_TFR)
 #include "VVX_tcu_fedp_tfr.h"
 #define MODULE VVX_tcu_fedp_tfr
-#elif defined(VX_CFG_TCU_TYPE_BHF)
+#elif defined(VX_CFG_TCU_FEDP_TYPE_BHF)
 #include "VVX_tcu_fedp_bhf.h"
 #define MODULE VVX_tcu_fedp_bhf
-#elif defined(VX_CFG_TCU_TYPE_FPNEW)
+#elif defined(VX_CFG_TCU_FEDP_TYPE_FPNEW)
 #include "VVX_tcu_fedp_fpnew.h"
 #define MODULE VVX_tcu_fedp_fpnew
-#elif defined(VX_CFG_TCU_TYPE_DSP)
+#elif defined(VX_CFG_TCU_FEDP_TYPE_DSP)
 #include "VVX_tcu_fedp_dsp.h"
 #define MODULE VVX_tcu_fedp_dsp
 #else
@@ -185,7 +185,7 @@ static_assert(NUM_REGS * 8 <= 64, "vld_mask wider than 64 bits");
 // The datapath's aligned-window fraction bits for a source format: the
 // format classes the build truncates, the full window (-1) otherwise.
 static int tfr_align_bits([[maybe_unused]] uint32_t fmt) {
-#ifdef VX_CFG_TCU_TYPE_TFR
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
   switch (fmt) {
   case 1:
     return VX_CFG_TCU_ALIGN_BITS_TF32;
@@ -221,12 +221,12 @@ struct TestConfig {
       "zeros"};
   int exp_bits = 0; // Exponent bits
   int sig_bits = 0; // Significand bits
-#if defined(VX_CFG_TCU_TYPE_TFR) && defined(VX_CFG_TCU_ROUND_MODE_RTZ)
+#if defined(VX_CFG_TCU_FEDP_TYPE_TFR) && defined(VX_CFG_TCU_ROUND_MODE_RTZ)
   RoundingMode frm = RoundingMode::RTZ; // Rounding mode
 #else
   RoundingMode frm = RoundingMode::RNE; // Rounding mode
 #endif
-#ifdef VX_CFG_TCU_TYPE_TFR
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
   int W = VX_CFG_TCU_ALIGN_BITS_MAX + 1; // Accumulator window width
 #else
   int W = 53; // Accumulator window width
@@ -716,7 +716,7 @@ public:
     dut_->clk = 0;
     dut_->reset = 0;
     dut_->enable = 0;
-  #ifdef VX_CFG_TCU_TYPE_TFR
+  #ifdef VX_CFG_TCU_FEDP_TYPE_TFR
     dut_->vld_mask = 0;
   #endif
     dut_->fmt_s = config_.fmt_s;
@@ -793,14 +793,14 @@ public:
       dut_->c_val = c_value;
       dut_->fmt_s = config_.fmt_s;
       dut_->enable = 1;
-    #ifdef VX_CFG_TCU_TYPE_TFR
+    #ifdef VX_CFG_TCU_FEDP_TYPE_TFR
       dut_->vld_mask = current_vld_mask;
     #endif
 
       // Run for latency cycles
       for (int i = 0; i < LATENCY; i++) {
         tick();
-      #ifdef VX_CFG_TCU_TYPE_TFR
+      #ifdef VX_CFG_TCU_FEDP_TYPE_TFR
         dut_->vld_mask = 0;
       #endif
       }
@@ -991,14 +991,14 @@ public:
     dut_->c_val = c_bits;
     dut_->fmt_s = config_.fmt_s;
     dut_->enable = 1;
-#ifdef VX_CFG_TCU_TYPE_TFR
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
     dut_->vld_mask = vld_mask;
 #else
     (void)vld_mask;
 #endif
     for (int i = 0; i < LATENCY; i++) {
       tick();
-#ifdef VX_CFG_TCU_TYPE_TFR
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
       dut_->vld_mask = 0;
 #endif
     }

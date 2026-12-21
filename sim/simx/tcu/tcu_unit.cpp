@@ -217,7 +217,7 @@ struct FEDP {
   static uint32_t eval_n(const reg_data_t *a_row, const reg_data_t *b_col, uint32_t c_val, uint32_t k_words) {
     constexpr uint32_t i_ratio = sizeof(uint32_t) / sizeof(itype);
     static_assert(i_ratio * sizeof(itype) == sizeof(uint32_t), "FEDP: tcK * i_ratio must be <= 32");
-#ifdef VX_CFG_TCU_TYPE_TFR
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
     if constexpr (std::is_same_v<Ot, vt::fp32> && TfrFormat<It>::valid) {
       std::vector<uint32_t> a(k_words), b(k_words);
       for (uint32_t z = 0; z < k_words; ++z) {
@@ -1662,7 +1662,7 @@ private:
     };
 
     if (fmt_d == vt::fp32::id) {
-#ifdef VX_CFG_TCU_TYPE_TFR
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
       // The native datapath: the TfrFedp model, with each lane's (16 bits of
       // a register) scales taken at its first element.
       {

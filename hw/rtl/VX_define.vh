@@ -192,8 +192,8 @@
 `endif
 
 `ifdef VX_CFG_TCU_ZERO_GATE_ENABLE
-    `ifndef VX_CFG_TCU_TYPE_TFR
-        `error "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_TYPE_TFR"
+    `ifndef VX_CFG_TCU_FEDP_TYPE_TFR
+        `error "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_FEDP_TYPE_TFR"
     `endif
 `endif
 

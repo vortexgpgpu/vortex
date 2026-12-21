@@ -572,7 +572,7 @@ its leading slices enter and fires with the last; its result completes
 register each (`(R − 1) × TC_M × TC_N / R` words).
 
 Each element is one fused dot-product unit (FEDP), fully pipelined with no
-stall input. `TCU_TYPE` selects its backend: the default `TFR` multiplies
+stall input. `TCU_FEDP_TYPE` selects its backend: the default `TFR` multiplies
 exactly, aligns to the largest exponent, adds as integers and rounds once, in
 `TCU_LATENCY` = 4 cycles in simulation, 5 on ASIC and 5 or 6 on FPGA; `DPI`,
 `BHF`, `DSP` and `FPNEW` round every multiply and add. `TfrFedp` in
@@ -831,7 +831,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   Cycles do not change.
 - **Cost:** zero detectors and one register of `FEDP_K × 8` mask bits per
   element. `TFR` backend only: `VX_define.vh` stops the build if the knob is
-  set without `TCU_TYPE_TFR`. Off by default.
+  set without `TCU_FEDP_TYPE_TFR`. Off by default.
 
 ### 4.11 A landing queue instead of a grid-wide enable
 
@@ -929,7 +929,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | knob | default | meaning |
 |---|---|---|
 | `VX_CFG_EXT_TCU_ENABLE` | false | the extension |
-| `VX_CFG_TCU_TYPE` | `TFR` | FEDP backend ([FEDP doc](tensor_core_fused_dot_product_unit.md)) |
+| `VX_CFG_TCU_FEDP_TYPE` | `TFR` | FEDP backend ([FEDP doc](tensor_core_fused_dot_product_unit.md)) |
 | `VX_CFG_TCU_USE_DSP` | 1 on FPGA synthesis | multipliers on DSP blocks |
 | `VX_CFG_NUM_TCU_BLOCKS` | `ISSUE_WIDTH` | `Q` |
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |

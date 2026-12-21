@@ -47,7 +47,7 @@ You can execute the default opncl suite by running the following commands at the
 `blackbox.sh` takes the common knobs as flags: `--clusters=`, `--cores=`, `--warps=`, `--threads=`, `--l2cache`, `--l3cache`, `--debug=`, `--vcd`, `--perf=`. Anything else goes through `CONFIGS="-D..."` with the `VX_CFG_*` prefix. Defaults live in `VX_config.toml`; edit it only for a change to every build, then re-`configure`.
 
     $ ./ci/blackbox.sh --driver=simx --app=sgemm --clusters=1 --cores=2 --warps=4 --threads=4 --l2cache
-    $ CONFIGS="-DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_TFR -DITYPE=bf16 -DOTYPE=fp32" ./ci/blackbox.sh --driver=rtlsim --app=sgemm_tcu
+    $ CONFIGS="-DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_TFR -DITYPE=bf16 -DOTYPE=fp32" ./ci/blackbox.sh --driver=rtlsim --app=sgemm_tcu
 
 `blackbox.sh` rebuilds only the driver. An app built with other `CONFIGS` must be rebuilt with the same ones first:
 

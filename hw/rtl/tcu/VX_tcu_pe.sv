@@ -107,7 +107,7 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Zero gate: the TFR datapath drops a term whose A or B element is zero.
     // The mask is computed from the unregistered operands and registered with
     // them, so it adds no logic in front of the multipliers.
-`ifdef VX_CFG_TCU_TYPE_TFR
+`ifdef VX_CFG_TCU_FEDP_TYPE_TFR
     wire [FEDP_K * TCU_MAX_ELT_RATIO-1:0] vld_mask_r;
 `ifdef VX_CFG_TCU_ZERO_GATE_ENABLE
     wire [FEDP_K * TCU_MAX_ELT_RATIO-1:0] vld_mask;
@@ -165,7 +165,7 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     );
 `endif
 
-`ifdef VX_CFG_TCU_TYPE_DPI
+`ifdef VX_CFG_TCU_FEDP_TYPE_DPI
     VX_tcu_fedp_dpi #(
         .INSTANCE_ID (INSTANCE_ID),
         .LATENCY (FEDP_LATENCY),
@@ -186,7 +186,7 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .c_val (c_val_r),
         .d_val (d_val)
     );
-`elsif VX_CFG_TCU_TYPE_BHF
+`elsif VX_CFG_TCU_FEDP_TYPE_BHF
     VX_tcu_fedp_bhf #(
         .INSTANCE_ID (INSTANCE_ID),
         .LATENCY (FEDP_LATENCY),
@@ -202,7 +202,7 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .c_val (c_val_r),
         .d_val (d_val)
     );
-`elsif VX_CFG_TCU_TYPE_FPNEW
+`elsif VX_CFG_TCU_FEDP_TYPE_FPNEW
     VX_tcu_fedp_fpnew #(
         .INSTANCE_ID (INSTANCE_ID),
         .LATENCY (FEDP_LATENCY),
@@ -218,7 +218,7 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .c_val (c_val_r),
         .d_val (d_val)
     );
-`elsif VX_CFG_TCU_TYPE_TFR
+`elsif VX_CFG_TCU_FEDP_TYPE_TFR
     VX_tcu_fedp_tfr #(
         .INSTANCE_ID (INSTANCE_ID),
         .LATENCY (FEDP_LATENCY),
@@ -241,7 +241,7 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .c_val (c_val_r),
         .d_val (d_val)
     );
-`elsif VX_CFG_TCU_TYPE_DSP
+`elsif VX_CFG_TCU_FEDP_TYPE_DSP
     VX_tcu_fedp_dsp #(
         .INSTANCE_ID (INSTANCE_ID),
         .LATENCY (FEDP_LATENCY),

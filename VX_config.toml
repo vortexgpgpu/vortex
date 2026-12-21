@@ -698,7 +698,7 @@ VX_CFG_LMEM_SIZE = "expr: pow(2, $VX_CFG_LMEM_LOG_SIZE)"
 [tcu]
 # string enum: 'DPI'|'DSP'|'BHF'|'TFR'|'FPNEW'; TFR is the universal default. On
 # FPGA its FEDP multipliers map onto DSP48 via VX_CFG_TCU_USE_DSP below.
-VX_CFG_TCU_TYPE = "TFR"
+VX_CFG_TCU_FEDP_TYPE = "TFR"
 # Derived: tensor core lanes per TCU block, always the thread count (VX_tcu_block asserts full-warp execution).
 VX_CFG_NUM_TCU_LANES = "expr: $VX_CFG_NUM_THREADS"
 # Tensor core: TCU blocks per core, one per issue slot; defaults to the issue width.
@@ -720,8 +720,8 @@ tcu_latency_dpi   = 4
 # so it takes a second cycle there (6); the align and accumulate stages stay
 # under it in one.
 tcu_latency_tfr   = "expr: (5 + int($tcu_tc_k >= 4)) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
-# Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_TYPE; each backend checks it at elaboration.
-VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_TYPE_DPI else $tcu_latency_tfr)))"
+# Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_FEDP_TYPE; each backend checks it at elaboration.
+VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_FEDP_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_FEDP_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_FEDP_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_FEDP_TYPE_DPI else $tcu_latency_tfr)))"
 # Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot
 # products and a micro-op occupies it for `ratio` cycles. A power of two that
 # divides TC_M x TC_N (= NUM_THREADS); VX_tcu_core and SimX reject any other.
@@ -1013,7 +1013,7 @@ VX_DBG_DEBUG_LEVEL = 3
 VX_CFG_XLEN = [32, 64]
 VX_CFG_FLEN = [32, 64]
 VX_CFG_FPU_TYPE = ["DPI", "DSP", "FPNEW", "STD"]
-VX_CFG_TCU_TYPE = ["DPI", "DSP", "BHF", "TFR", "FPNEW"]
+VX_CFG_TCU_FEDP_TYPE = ["DPI", "DSP", "BHF", "TFR", "FPNEW"]
 VX_CFG_TCU_ROUND_MODE = ["RNE", "RTZ"]
 VX_CFG_PLATFORM_MEMORY_TYPE = ["HBM2", "HBM3", "GDDR6"]
 

@@ -61,7 +61,7 @@ def test_a_knob_the_toml_does_not_define_is_rejected():
 
 @pytest.mark.parametrize("cflags", [
     "-DVX_CFG_EXT_DXA_DISABLE",              # X_DISABLE sets X_ENABLE
-    "-DVX_CFG_TCU_TYPE_DPI",                 # <ENUM>_<value> sets <ENUM>
+    "-DVX_CFG_TCU_FEDP_TYPE_DPI",                 # <ENUM>_<value> sets <ENUM>
     "-DVX_CFG_NUM_DXA_CORES=4",              # a derived knob a case may set
     "-DUSE_DXA=1 -DWGMMA_NRC=32",            # an app's own macros are not knobs
 ])
