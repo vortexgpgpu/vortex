@@ -306,6 +306,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX waits for every packet of a split load before it retires the instruction.** With fewer LSU lanes than threads,
+  the packet marked last could return first, so a program could end with a load still in flight. Gated as `lsu-tail-1`.
+- **The FP8 dot product no longer shifts by a negative amount (`sw/common/fedp.h`).** A zero product could carry the larger
+  exponent; it now contributes exactly zero. Gated by the `fedp_f8` unit test, built with `-fsanitize=undefined`.
+- **SimX reads WGMMA B from B's tile buffer when A and B share an address.** It told them apart by descriptor base, so B was
+  read from A's buffer. Gated as `sgemm_tcu_wg-ab-alias`.
 - **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a
   live way; a five-way tree mapped a padded leaf into the wrong subtree; and a hit in the same cycle as a victim read used
   stale state. FIFO stays the default. Gated as `cache-plru` (`hw/unittest/cache`) and `parity-chase-l2-plru`.
