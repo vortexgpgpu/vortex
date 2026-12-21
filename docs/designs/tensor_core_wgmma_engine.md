@@ -302,8 +302,8 @@ for (each K tile) {
 
 **Pipelined use.** A producer warp fills a ring of shared-memory stages with
 DXA; consumer warpgroups release each stage with one group per K step
-([`sgemmx_tcu_wg`](../../tests/regression/sgemmx_tcu_wg/kernel.cpp), the
-figure below):
+([`sgemm_tcu_wg`](../../tests/regression/sgemm_tcu_wg/kernel.cpp) with
+`USE_DXA=1`, the figure below):
 
 ```cpp
 // consumer warp
@@ -326,7 +326,7 @@ for (each k-step g) {
 ![A pipelined WGMMA GEMM](../assets/img/tcu_wgmma_pipeline.svg)
 
 **A single arrival.** `ctx::commit(make_arrival(bar, n, phase))` arrives once
-on any barrier, as `sgemmx_tcu_wg` does on its order barriers to let the other
+on any barrier, as `sgemm_tcu_wg` does on its order barriers to let the other
 consumer warpgroup start its next tile.
 
 Rules:
@@ -909,7 +909,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   doubling it.
 - A block queues the arrivals of 2 commits; a third waits at its input.
 - A commit ring of depth `Depth` uses `Depth` local barriers of the CTA, out of
-  `NUM_BARRIERS` (default 8). `sgemmx_tcu_wg` needs 15 and builds with 16.
+  `NUM_BARRIERS` (default 8). `sgemm_tcu_wg` needs 15 and builds with 16.
 - A warp's exit does not wait for its commits' arrivals; an arrival after its
   CTA has exited counts for the barrier slot's next CTA (§2.6). Copy-engine
   completions have the same window on the same path.
@@ -954,9 +954,10 @@ Derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh): the metadata path
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA (`sgemm_tcu_wg`, one commit group per K tile), register and memory A, with and without FEDP2K, K-major B, across thread counts and issue widths |
 | `dxa` `perf_gate-sgemmx-tcu-wg` | the pipelined kernel of §2.6: a DXA producer warp, two consumer warpgroups alternating tiles, 4 stages released by `commit_groups<4>` alone, the producer's `wait(g)`, persistent CTAs; rtlsim cycles against its baseline, and SimX against rtlsim in the same run |
-| `dxa` `sgemmx_tcu_wg-late` | the same kernel with one warp of each consumer warpgroup late per k-step, and each released stage poisoned before its reload: a stage released before every reader has read it gives a wrong result, a lost arrival hangs; simx and rtlsim |
-| `dxa` `sgemm_tcu_wg_dxa-late` | one warp per K tile starts its WGMMA late, with K-major B resident across the skew, and the DXA warp poisons a buffer before it reloads it: a lost release hangs; simx and rtlsim |
-| `dxa` `sgemm_tcu_wg_dxa-pe2` | asynchronous WGMMA with commit groups at `TCU_PE_RATIO = 2`, 32 accumulator registers |
+| `dxa` `sgemm_tcu_wg-x-late` | the same kernel with one warp of each consumer warpgroup late per k-step, and each released stage poisoned before its reload: a stage released before every reader has read it gives a wrong result, a lost arrival hangs; simx and rtlsim |
+| `dxa` `sgemm_tcu_wg-x-late-split-tx` | the same, the producer registering a stage's transfers and arriving in separate instructions (`VX_CFG_BAR_ARRIVE_TX_DISABLE`); simx and rtlsim |
+| `dxa` `sgemm_tcu_wg-dxa-late` | the same lateness and poisoning at M = 64; simx and rtlsim |
+| `dxa` `sgemm_tcu_wg-dxa-pe2` | asynchronous WGMMA with commit groups at `TCU_PE_RATIO = 2`, 32 accumulator registers |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
 | `hw-tcu`, `hw-tcu-dsp` (`unittest.yaml`) | FEDP datapath per format, native TFR and DSP mapping, vs a windowed reference |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` |

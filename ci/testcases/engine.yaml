@@ -41,6 +41,7 @@ tests:
   via: blackbox
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
+  args: -m 64 -n 64 -k 64
 # xrtsim's device runs in a free-running ticker thread and the host's MMIO
 # lands between ticks at points the OS schedules, so its cycles move from run
 # to run on either engine (up to a few percent when the host talks to the

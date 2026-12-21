@@ -325,7 +325,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // by warp count fits it by slice, and its waiting ranks are released by
     // warps of earlier CTAs, which never wait on it. Stressed by clusters of
     // multi-warp CTAs that fill the core at ISSUE_WIDTH > FETCH_WIDTH
-    // (sgemm_tcu_wg_dxa_mcast-iw4).
+    // (sgemm_tcu_wg-mcast-iw4).
     reg [NW_WIDTH:0] cta_size_r;
     reg              cta_follow_r;  // a cluster member after the first
     always @(posedge clk) begin
