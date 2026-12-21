@@ -24,22 +24,30 @@ static constexpr uint32_t VPN_LEVEL_BITS = TLB_VPN_LEVEL_BITS;
 static_assert((VX_VM_PT_SIZE / VX_VM_PTE_SIZE) == (1u << VPN_LEVEL_BITS),
               "TLB_VPN_LEVEL_BITS must match the page-table fan-out");
 
-Tlb::Result Tlb::lookup(uint64_t vpn) {
-  ++reads_;
-  for (auto& e : entries_) {
+Tlb::Result Tlb::lookup(uint64_t vpn) const {
+  for (uint32_t i = 0; i < entries_.size(); ++i) {
+    const auto &e = entries_[i];
     if (!e.valid) {
       continue;
     }
     uint32_t shift = e.level * VPN_LEVEL_BITS;
     if ((e.vpn >> shift) == (vpn >> shift)) {
-      e.mru = true;
-      ++hits_;
       uint64_t low_mask = (uint64_t(1) << shift) - 1;
-      return {true, e.ppn | (vpn & low_mask), e.flags, e.level};
+      return {true, e.ppn | (vpn & low_mask), e.flags, e.level, i};
     }
   }
-  ++misses_;
   return {};
+}
+
+void Tlb::hit(uint32_t index) {
+  entries_.at(index).mru = true;
+  ++reads_;
+  ++hits_;
+}
+
+void Tlb::miss() {
+  ++reads_;
+  ++misses_;
 }
 
 void Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {

@@ -552,6 +552,7 @@ public:
     std::fill(pending_alm_empty_sent_.begin(), pending_alm_empty_sent_.end(), true);
     pending_total_ = 0;
     pending_ifetches_ = 0;
+    ifetches_sent_ = 0;
 
     for (auto& holds : gather_holds_) {
       std::fill(holds.begin(), holds.end(), GatherHold());
@@ -782,7 +783,10 @@ public:
 #endif
 
   void fetch() {
-    perf_stats_.ifetch_latency += pending_ifetches_;
+    // A fetch counts from the cycle it leaves the request register for the
+    // icache to its response.
+    perf_stats_.ifetch_latency += pending_ifetches_ - ifetches_sent_;
+    ifetches_sent_ = 0;
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
       this->fetch_slice(f);
     }
@@ -900,6 +904,7 @@ public:
     #endif
       ++perf_stats_.ifetches;
       ++pending_ifetches_;
+      ++ifetches_sent_;
     } else {
       pending_icache.release(tag);
       ++perf_stats_.fetch_stalls;
@@ -1798,6 +1803,7 @@ private:
   uint32_t pending_total_ = 0;
 
   uint64_t pending_ifetches_;
+  uint32_t ifetches_sent_ = 0; // sent by the last fetch, still in the request register
 
   mutable PerfStats perf_stats_;
 

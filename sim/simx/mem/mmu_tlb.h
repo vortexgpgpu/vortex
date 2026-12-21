@@ -28,10 +28,19 @@ public:
                           // splice the vpn low bits back in)
     uint16_t flags = 0;
     uint8_t  level = 0;
+    uint32_t index = 0; // the hit entry
   };
 
-  // Increments `reads_` on every call and `hits_` on a successful lookup.
-  Result lookup(uint64_t vpn);
+  // The translation of a page, if an entry holds it; changes nothing.
+  Result lookup(uint64_t vpn) const;
+
+  // A hit whose request is forwarded: one read and one hit, and its entry
+  // becomes most recently used. A hit the request does not leave on this
+  // cycle is looked up again and counts when it leaves.
+  void hit(uint32_t index);
+
+  // A miss that parks: one read and one miss.
+  void miss();
 
   // Install a new translation at the given page level (0 = base page,
   // 1 = mega, 2 = giga); one superpage entry covers its whole range.
