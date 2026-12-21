@@ -1926,7 +1926,7 @@ public:
       err = "copy source must be whole LMEM bank rows";
     } else if (job.taddr + job.cols > kTmemCols) {
       err = "copy columns exceed TMEM";
-    } else if (uint64_t(job.a_base) + uint64_t(words) * 4 > VX_CFG_LMEM_SIZE) {
+    } else if (uint64_t(job.a_base) + uint64_t(words) * 4 > uint64_t(VX_CFG_LMEM_SIZE)) {
       err = "copy source exceeds LMEM";
     }
     if (err) {
@@ -2351,6 +2351,24 @@ public:
       return;
     }
 
+    uint32_t col0 = job.taddr + job.n * wg_cfg::tcN;
+    bool zero_c = job.acc_init;
+    bool last_step = (job.m + 1 == wg_cfg::m_steps) && (job.n + 1 == job.n_frag);
+    if (!step_pending_) {
+      if (step_wb_.size() >= kWritebackDepth || rd_taken
+       || (!zero_c && this->row_hazard(job.m, col0))
+       || (last_step && tc_commits_.size() + job.ncommit > kTcCommitQueue)) {
+        cyc_.other = true;
+        return;
+      }
+      step_pending_ = true;
+    }
+    // Presenting the step requests its operands. It has priority over a
+    // new warp MMA even while the tile buffers hold the core's ready low.
+    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+      step_offer_[b] = !step_taken_[b];
+    }
+
     bool landed = false;
     if (!job.a_valid) {
       if (!job.a_fetching) {
@@ -2409,19 +2427,9 @@ public:
     }
     bool b_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
 
-    // A step presents the cycle after its operands land.
     if (!job.a_valid || !b_ready || landed) {
       ++perf_stats_.tbuf_stalls;
       cyc_.opnd = true;
-      return;
-    }
-    uint32_t col0 = job.taddr + job.n * wg_cfg::tcN;
-    bool zero_c = job.acc_init;
-    bool last_step = (job.m + 1 == wg_cfg::m_steps) && (job.n + 1 == job.n_frag);
-    if (step_wb_.size() >= kWritebackDepth || (rd_taken && !step_pending_)
-     || (!zero_c && this->row_hazard(job.m, col0))
-     || (last_step && tc_commits_.size() + job.ncommit > kTcCommitQueue)) {
-      cyc_.other = true;
       return;
     }
 
@@ -2436,7 +2444,6 @@ public:
       if (step_taken_[b]) {
         continue;
       }
-      step_offer_[b] = true;
       if (core_blocked_[b]) {
         cyc_.other = true;
         continue;

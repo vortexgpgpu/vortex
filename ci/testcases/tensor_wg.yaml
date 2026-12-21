@@ -803,7 +803,7 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
     -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=mxfp8 -DOTYPE=fp32 -DWGMMA_NRC=32
-# TMEM builds without per-warp MMAs (VX_CFG_TCU_WMMA_DISABLE): no landing
+# UMMA builds without per-warp MMAs (VX_CFG_TCU_WMMA_DISABLE): no landing
 # queue or metadata store; sparse metadata and MX scales come from TMEM.
 - id: sgemm_tcu_wg-umma-nowmma-sparse-cp
   via: blackbox
