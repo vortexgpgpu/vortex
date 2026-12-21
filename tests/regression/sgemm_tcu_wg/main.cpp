@@ -306,6 +306,13 @@ static bool generate(host_data_t &h, uint32_t M, uint32_t N, uint32_t K) {
     for (auto &v : h.B) {
       v = Comparator<IT>::generate();
     }
+    if constexpr (kABAlias) {
+      for (uint32_t k = 0; k < K; ++k) {
+        for (uint32_t n = 0; n < N; ++n) {
+          h.B[k * N + n] = h.A[n * K + k];
+        }
+      }
+    }
     if constexpr (kSparse) {
       if (!sgemm_sp::prepare(h.A, h.A_dev, h.meta_A, M, K)) {
         return false;
@@ -412,8 +419,17 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
-  const uint32_t M = xm;
-  const uint32_t N = xn;
+  uint32_t M = xm;
+  uint32_t N = xn;
+  if constexpr (kABAlias) {
+    // B comes out of A's staged tile: one CTA, whose B columns are the first
+    // rows of its A tile
+    if (M != kCtaM || N != kCtaN) {
+      std::cout << "Note: WGMMA_AB_ALIAS runs one CTA: M=" << kCtaM << " N=" << kCtaN << std::endl;
+      M = kCtaM;
+      N = kCtaN;
+    }
+  }
   // K counts elements; an MX 4-bit operand stores two per byte
   const uint32_t K_logical = xk;
   const uint32_t K = kMX ? K_logical / sgemm_mx::kElemsPerByte : K_logical;

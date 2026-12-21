@@ -49,6 +49,11 @@ static_assert(!(B_RELAYOUT || B_RELAUNCH) || (kSTAGES == 1 && !USE_DXA && !kSpar
 static_assert(!B_RELAYOUT || !kBBlock, "B_RELAYOUT picks the B layout per k-step");
 static_assert(!B_RELAUNCH || kBBlock, "B_RELAUNCH shifts a block-major B");
 static_assert(kMcast >= 1 && (kMcast & (kMcast - 1)) == 0, "MCAST is a power of two");
+static_assert(!kABAlias || (!kRS && !kABlock && !kBBlock && !kSparse && !kMX && !USE_DXA && N_TILES == 1
+                            && A_PAD_K == B_PAD_K && A_OFF_K == B_OFF_K && kSwizzleA == kSwizzleB
+                            && !B_RELAYOUT && !B_RELAUNCH && kMcast == 1 && kCtaN <= kCtaM),
+              "WGMMA_AB_ALIAS needs both operands in shared memory, row-major A and K-major B with the same rows, "
+              "through the LSU producer");
 static_assert(kMcast == 1 || (USE_DXA != 0 && PERSIST != 0), "MCAST multicasts B through DXA to a persistent cluster");
 
 // Barriers: full[s], stage s landed (the producer's arrival and its
@@ -285,7 +290,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
                                                    [](uint32_t n, uint32_t k) { return b_place(n, k, true); });
           } else
 #endif
-          {
+          if constexpr (!kABAlias) {
             copy_rows<kCtaN, kRowWB, kBPlain, kSwizzleB>(stage_b, gB, ldwB, prod_lane,
                                                          [](uint32_t n, uint32_t k) { return b_place(n, k, kBBlock); });
           }
@@ -349,7 +354,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       const uint32_t s = g % kSTAGES;
       vt::barrier_wait(bar_id(kBarFull + s), ((full_ph >> s) ^ (g / kSTAGES)) & 1);
       auto stage = smem + s * kStage;
-      auto stage_b = stage + kStageA + b_shift;
+      auto stage_b = kABAlias ? stage : stage + kStageA + b_shift;
       [[maybe_unused]] const uint32_t ks = g - j * psteps;
       bool b_block = kBBlock;
 #if B_RELAYOUT

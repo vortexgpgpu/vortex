@@ -219,6 +219,15 @@ static_assert(!(LATE && !USE_DXA), "LATE needs USE_DXA=1");
 #define B_RELAUNCH 0
 #endif
 
+// WGMMA_AB_ALIAS: B is read out of the CTA's staged A tile, its column n
+// being A's row n, so the first warp's A descriptor and the B descriptor are
+// the same: one CTA, its LSU producer staging A alone.
+#ifdef WGMMA_AB_ALIAS
+constexpr bool kABAlias = true;
+#else
+constexpr bool kABAlias = false;
+#endif
+
 // Bytes of local memory left unused below the stages (LMEM_PAD), so the stages
 // and their descriptors sit above an LMEM offset, and above them
 // (SMEM_PAD_BYTES): a footprint that is not a multiple of an LMEM bank row

@@ -607,9 +607,9 @@ private:
 
     int diff = max_E - min_E;
 
-    // Align smaller term
+    // A zero product may carry the larger exponent, giving a negative shift.
     int64_t aligned = 0;
-    if (diff >= 32) {
+    if (diff < 0 || diff >= 32) {
       aligned = 0;
     } else if (diff == 0) {
       aligned = min_P;
