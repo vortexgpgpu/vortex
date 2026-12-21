@@ -97,9 +97,9 @@ om_TOP := VX_om_core_top
 om_INC := -I$(UNITTEST_DIR)/om_core
 om_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
 
-# The geometry front end (VX_raster_geom, the a64s point) alone; RASTER's
+# The geometry front end (VX_geom_pipe, the a64s point) alone; RASTER's
 # package and defines, the unit needs no GEOM define of its own.
-geom_TOP := VX_raster_geom
+geom_TOP := VX_geom_pipe
 geom_INC :=
 geom_CFG := -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_EXT_RASTER_ENABLE
 

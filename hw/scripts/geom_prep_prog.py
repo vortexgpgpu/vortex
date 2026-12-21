@@ -14,7 +14,7 @@
 --kernel prep): gfx_pipe::pipe_prim_setup (sw/common/gfx_prim_setup.h) for a
 coverage-only primitive up to the setup_triangle calls it makes, transcribed
 operation by operation in the C order. It turns one primitive into at most three
-setup jobs, the triangles the setup engine (VX_raster_geom_setup) then sets up:
+setup jobs, the triangles the setup engine (VX_geom_setup) then sets up:
 
   triangle   the near/far clip (clip_near: Sutherland-Hodgman, fanned), 1-3 jobs
   line       clip_line_near, then a Bresenham, rectangular or smooth quad, 2 jobs

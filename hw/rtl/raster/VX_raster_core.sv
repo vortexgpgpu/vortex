@@ -42,9 +42,9 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     VX_mem_bus_if.master    cache_bus_if [RCACHE_NUM_REQS],
 
 `ifdef VX_CFG_EXT_GEOM_ENABLE
-    // Geometry front end: its own L1-line-wide port to the L2 (vertex/descriptor
-    // loads, and record writes the L2 acknowledges once performed).
-    VX_mem_bus_if.master    geom_bus_if,
+    // The cluster geometry front end's records, in primitive order: the walk's
+    // source when the frame's GEOM_ARG is non-zero.
+    VX_geom_rec_if.slave    geom_rec_if,
 `endif
 
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
@@ -122,14 +122,8 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 `endif
     wire [`VX_RASTER_PID_BITS-1:0] rm_pid;
 `ifdef VX_CFG_EXT_GEOM_ENABLE
-    logic [63:0] geom_arg;      // VX_DCR_GEOM_ARG
+    logic [1:0]  geom_arg_set;  // VX_DCR_GEOM_ARG's halves are non-zero
     logic        geom_mode;     // this frame's records come from the geometry front end
-    wire         geom_req_wrsp;
-    wire         geom_req_rw;
-    wire [`VX_CFG_MEM_ADDR_WIDTH-`CLOG2(`VX_CFG_L2_WORD_SIZE)-1:0] geom_req_addr;
-    wire [`VX_CFG_L2_WORD_SIZE*8-1:0] geom_req_data;
-    wire [`VX_CFG_L2_WORD_SIZE-1:0] geom_req_byteen;
-    wire [7:0]   geom_req_tag;
 `endif
 
     // Frame kick — the KMU's delegated draw launch (true push). The launch
@@ -206,90 +200,29 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     );
 
 `ifdef VX_CFG_EXT_GEOM_ENABLE
-    // ── geometry front end ─────────────────────────────────────────────
-    // VX_DCR_GEOM_ARG (lo/hi): when non-zero at the kick, the frame's records come
-    // from the front end (its pipe_arg_t at that address) instead of the bin lists.
+    // ── records from the geometry front end ───────────────────────────
+    // VX_DCR_GEOM_ARG (lo/hi): when non-zero at the kick, the frame's records
+    // come from the cluster's geometry front end instead of the bin lists.
     always @(posedge clk) begin
         if (reset) begin
-            geom_arg  <= '0;
-            geom_mode <= 1'b0;
+            geom_arg_set <= '0;
+            geom_mode    <= 1'b0;
         end else begin
             if (dcr_bus_if.req_valid && dcr_bus_if.req_data.rw) begin
                 if (dcr_bus_if.req_data.addr == `VX_DCR_GEOM_ARG_LO) begin
-                    geom_arg[31:0]  <= dcr_bus_if.req_data.data;
+                    geom_arg_set[0] <= (dcr_bus_if.req_data.data != '0);
                 end
                 if (dcr_bus_if.req_data.addr == `VX_DCR_GEOM_ARG_HI) begin
-                    geom_arg[63:32] <= dcr_bus_if.req_data.data;
+                    geom_arg_set[1] <= (dcr_bus_if.req_data.data != '0);
                 end
             end
             if (frame_kick) begin
-                geom_mode <= (geom_arg != '0);
+                geom_mode <= (geom_arg_set != '0);
             end
         end
     end
 
-    wire g_valid, g_ready, g_busy, gb_busy;
-    wire [`VX_RASTER_PID_BITS-1:0] g_pid;
-    wire [13:0][31:0] g_head;
-    wire [3:0][15:0]  g_bbox;
-    wire [15:0]       g_bin_cols;
-    wire g_perf_record, g_perf_culled;
-    localparam GEOM_LINE = `VX_CFG_L2_WORD_SIZE;
-
-    VX_raster_geom #(
-        .LINE_SIZE   (GEOM_LINE),
-        .ADDR_WIDTH  (`VX_CFG_MEM_ADDR_WIDTH),
-        .TAG_WIDTH   (8),
-        .OUT_FIFO    (`VX_CFG_GEOM_OUT_FIFO),
-        .STORE_QUEUE (`VX_CFG_GEOM_STORE_QUEUE),
-        .LINE_BUF    (`VX_CFG_GEOM_LINE_BUF)
-    ) geom (
-        .clk   (clk),
-        .reset (reset),
-        .start    (mem_unit_start && geom_mode),
-        .arg_addr (`VX_CFG_MEM_ADDR_WIDTH'(geom_arg)),
-        .msaa        (raster_dcrs.msaa),
-        .small_cull  (`VX_CFG_GEOM_SMALL_CULL != 0),
-        .sc_left  (16'(raster_dcrs.dst_xmin)),
-        .sc_right (16'(raster_dcrs.dst_xmax)),
-        .sc_top    (16'(raster_dcrs.dst_ymin)),
-        .sc_bottom (16'(raster_dcrs.dst_ymax)),
-        .busy     (g_busy),
-        .bin_cols (g_bin_cols),
-        .mem_req_valid (geom_bus_if.req_valid),
-        .mem_req_rw    (geom_req_rw),
-        .mem_req_addr (geom_req_addr),
-        .mem_req_data (geom_req_data),
-        .mem_req_byteen (geom_req_byteen),
-        .mem_req_wrsp   (geom_req_wrsp),
-        .mem_req_tag   (geom_req_tag),
-        .mem_req_ready (geom_bus_if.req_ready),
-        .mem_rsp_valid (geom_bus_if.rsp_valid),
-        .mem_rsp_data  (geom_bus_if.rsp_data.data),
-        .mem_rsp_tag   (geom_bus_if.rsp_data.tag.value),
-        .mem_rsp_ready (geom_bus_if.rsp_ready),
-        .out_valid (g_valid),
-        .out_pid   (g_pid),
-        .out_head  (g_head),
-        .out_bbox  (g_bbox),
-        .out_ready (g_ready),
-        .perf_record (g_perf_record),
-        .perf_culled (g_perf_culled)
-    );
-    // a write asks the L2 for its acknowledgement (mem_bus_attr_t::is_wrsp)
-    // one process writes the whole request: CIRCT keeps a struct driven field by field from several as an LLHD signal
-    always_comb begin
-        geom_bus_if.req_data = '0;
-        geom_bus_if.req_data.rw        = geom_req_rw;
-        geom_bus_if.req_data.addr      = geom_req_addr;
-        geom_bus_if.req_data.data      = geom_req_data;
-        geom_bus_if.req_data.byteen    = geom_req_byteen;
-        geom_bus_if.req_data.attr[MEM_ATTR_WRSP_OFFS] = geom_req_wrsp;
-        geom_bus_if.req_data.tag.value = geom_req_tag;
-    end
-    `UNUSED_VAR ({geom_bus_if.rsp_data.tag.uuid, g_perf_record, g_perf_culled})
-
-    wire gb_valid, gb_ready;
+    wire gb_valid, gb_ready, gb_busy;
     wire [`VX_RASTER_DIM_BITS-1:0] gb_xloc, gb_yloc;
     wire [2:0][2:0][`RASTER_DATA_BITS-1:0] gb_edges;
     raster_rect_t gb_scissor;
@@ -299,20 +232,20 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     assign dst_rect.xmin = raster_dcrs.dst_xmin; assign dst_rect.xmax = raster_dcrs.dst_xmax;
     assign dst_rect.ymin = raster_dcrs.dst_ymin; assign dst_rect.ymax = raster_dcrs.dst_ymax;
 
-    VX_raster_geom_bins #(
+    VX_raster_bins #(
         .NUM_INSTANCES (NUM_INSTANCES),
         .TILE_LOGSIZE  (TILE_LOGSIZE)
     ) geom_bins (
         .clk   (clk),
         .reset (reset),
         .instance_idx (instance_idx),
-        .bin_cols     (g_bin_cols),
+        .bin_cols     (geom_rec_if.bin_cols),
         .dst          (dst_rect),
-        .in_valid (g_valid),
-        .in_ready (g_ready),
-        .in_pid   (g_pid),
-        .in_head  (g_head),
-        .in_bbox  (g_bbox),
+        .in_valid (geom_rec_if.valid),
+        .in_ready (geom_rec_if.ready),
+        .in_pid   (geom_rec_if.data.pid),
+        .in_head  (geom_rec_if.data.head),
+        .in_bbox  (geom_rec_if.data.bbox),
         .valid_out (gb_valid),
         .xloc_out  (gb_xloc),
         .yloc_out  (gb_yloc),
@@ -338,7 +271,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     assign mem_pid        = geom_mode ? gb_pid : rm_pid;
     assign rm_ready       = ~geom_mode && mem_unit_ready;
     assign gb_ready       = geom_mode && mem_unit_ready;
-    assign mem_unit_busy  = rm_busy || g_busy || gb_busy;
+    assign mem_unit_busy  = rm_busy || geom_rec_if.busy || gb_busy;
 `else
     assign mem_unit_valid = rm_valid;
     assign mem_xloc       = rm_xloc;

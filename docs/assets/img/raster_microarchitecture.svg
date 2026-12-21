@@ -126,12 +126,12 @@
 
   <!-- GEOM-mode source (no step marker: it replaces the bin-list fetch) -->
   <rect x="560" y="700" width="272" height="140" rx="6" class="sw"/>
-  <text x="572" y="722" class="tb">GEOM mode — VX_raster_geom</text>
+  <text x="572" y="722" class="tb">GEOM mode — VX_geom_rec_if</text>
   <text x="572" y="744" class="ts">GEOM_ARG ≠ 0 at the kick: replaces</text>
   <text x="572" y="760" class="ts">the bin-list fetch; records set up</text>
   <text x="572" y="776" class="ts">on the fly, in primitive order;</text>
   <text x="572" y="792" class="ts">bins b with b mod N = this engine</text>
-  <text x="572" y="822" class="tt">own L2 port · geometry doc</text>
+  <text x="572" y="822" class="tt">cluster's VX_geom_core · geometry doc</text>
   <path d="M 692 700 L 692 660" class="flow"/>
   <text x="700" y="684" class="lbl">record, per bin</text>
 

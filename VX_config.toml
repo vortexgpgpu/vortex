@@ -92,10 +92,10 @@ VX_CFG_EXT_TEX_FMT_ENABLE = "expr: $VX_CFG_EXT_TEX_ENABLE"
 VX_CFG_TEX_FMT_BPTC_ENABLE = true
 # Builds the cluster-level rasterizer units that generate fragments and launch them on the cores, with their raster caches.
 VX_CFG_EXT_RASTER_ENABLE = false
-# Fixed-function geometry front end in the RASTER unit: the engine reads a
-# draw's pipe_arg_t (VX_DCR_GEOM_ARG), assembles, clips, culls and sets up its
-# primitives itself and walks them in API order, in place of the SIMT setup and
-# binning launches. A build option independent of RASTER being on (RASTER
+# Fixed-function geometry front end, one per cluster beside its raster engines:
+# it reads a draw's pipe_arg_t (VX_DCR_GEOM_ARG), assembles, clips, culls and
+# sets up its primitives and hands them to every engine, which walks its own
+# bins in API order, in place of the SIMT setup and binning launches. A build option independent of RASTER being on (RASTER
 # without it keeps the SIMT setup path), but it requires RASTER (a [[require]]
 # rule: GEOM without RASTER stops at the generated config header). The
 # driver uses it only when the device reports VX_ISA_EXT_GEOM (misa 32+21)
@@ -131,7 +131,7 @@ VX_CFG_EXT_ZACAS_ENABLE = "VX_CFG_EXT_A_ENABLE"
 VX_CFG_EXT_OM_SRGB_ENABLE = "VX_CFG_EXT_OM_ENABLE"
 # The format extension decodes inside the TEX unit's fetch and filter.
 VX_CFG_EXT_TEX_FMT_ENABLE = "VX_CFG_EXT_TEX_ENABLE"
-# The geometry front end lives inside the rasterizer.
+# The geometry front end feeds the rasterizer's walk.
 VX_CFG_EXT_GEOM_ENABLE = "VX_CFG_EXT_RASTER_ENABLE"
 # The swizzle is a layout of WGMMA's shared-memory operands.
 VX_CFG_TCU_SWIZZLE_ENABLE = "VX_CFG_TCU_WGMMA_ENABLE"

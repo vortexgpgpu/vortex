@@ -166,6 +166,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **One geometry front end per cluster (`VX_geom_core`, SimX `GeomCore`), not one per raster engine.** It feeds every engine.
+  *Why:* K engines ran K identical copies; Beacon at 4 engines: graphics -38% LUT, -26% FF, -165 DSP; cycles the same (1 engine
+  identical, 2-4 within 0.2%, rtlsim). See [geometry doc](docs/designs/geometry_pipeline_architecture.md) §3.8.
 - **DXA reads are tagless; `VX_CFG_DXA_MAX_INFLIGHT` is removed.** A read's tag says where its line lands, so the DXA keeps no
   slot table and bounds no reads in flight. *Why:* h100 `sgemmx_tcu_wg` 128³, 1 core: 69,625 -> 24,320 cycles (SimX); DXA -4%
   LUT, -17% FF (Beacon); wider memory tag, full GPU +0.4% LUT. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §4.2.

@@ -33,7 +33,7 @@
   <text x="36" y="66" class="tb">Driver + CP</text>
   <text x="36" y="86" class="ts">writes pipe_arg_t, then DCR GEOM_ARG</text>
   <text x="36" y="102" class="ts">grid-less KMU launch = frame kick,</text>
-  <text x="36" y="118" class="ts">forked to every raster engine</text>
+  <text x="36" y="118" class="ts">forked to GEOM and every raster engine</text>
   <path d="M 304 90 L 330 90" class="flow"/>
 
   <rect x="330" y="44" width="1046" height="92" rx="6" class="mem"/>
@@ -45,7 +45,7 @@
   <text x="700" y="102" class="ts">rast_vary_t[P], meta (P, stipple run)</text>
   <text x="700" y="118" class="ts">— the records the fragment shaders load by pid</text>
   <text x="1060" y="86" class="tt">every cluster L2 ↔ memory;</text>
-  <text x="1060" y="102" class="tt">all engines write the same bytes</text>
+  <text x="1060" y="102" class="tt">every cluster's GEOM writes the same bytes</text>
   <path d="M 1240 136 L 1240 160" class="flow" marker-start="url(#arr)"/>
 
   <path d="M 50 136 L 50 316 L 80 316" class="flowb"/>
@@ -57,7 +57,7 @@
     <text x="156" y="67" class="t">cluster L2 — the front end's line port (a load goes before a store; through the cluster MMU under VM)</text>
 
     <rect x="60" y="96" width="1270" height="494" class="grp"/>
-    <text x="860" y="116" class="tt">VX_raster_geom in raster engine i of N (N = clusters × engines per cluster)</text>
+    <text x="860" y="116" class="tt">VX_geom_core, one per cluster (①–⑦: VX_geom_pipe); ⑧ in each raster engine</text>
 
     <!-- ① fetch -->
     <rect x="80" y="130" width="250" height="170" rx="6" class="unit"/>
@@ -176,11 +176,11 @@
     <text x="92" y="478" class="ts">one bin per cycle</text>
     <text x="92" y="498" class="ts">passes on bin b only if</text>
     <text x="92" y="514" class="ts">b mod N = this engine</text>
-    <text x="92" y="540" class="tt">VX_raster_geom_bins</text>
+    <text x="92" y="540" class="tt">VX_raster_bins</text>
     <path d="M 400 480 L 330 480" class="flow"/>
-    <text x="336" y="470" class="lbl">record</text>
+    <text x="336" y="470" class="lbl">record ×K</text>
 
-    <text x="400" y="578" class="tt">Every engine of every cluster runs this whole pass (same reads, same record writes through its own L2); only the bins passed on differ.</text>
+    <text x="400" y="578" class="tt">Each cluster's front end runs this whole pass (same reads and record writes, through its own L2) for all its engines; only the bins passed on differ.</text>
   </g>
 
   <!-- ══════════ consumers (bottom) ══════════ -->

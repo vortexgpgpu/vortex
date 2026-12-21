@@ -18,7 +18,7 @@ SRC_DIR = $(VORTEX_HOME)/sim/simx
 
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wfatal-errors -Werror
 CXXFLAGS += -fPIC
-CXXFLAGS += -I$(SRC_DIR) -I$(SRC_DIR)/dxa -I$(SRC_DIR)/tex -I$(SRC_DIR)/om -I$(SRC_DIR)/raster -I$(SRC_DIR)/rtu -I$(SRC_DIR)/kmu -I$(SRC_DIR)/mem -I$(SRC_DIR)/dtm -I$(SW_COMMON_DIR) -I$(SIM_COMMON_DIR) -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(THIRD_PARTY_DIR)
+CXXFLAGS += -I$(SRC_DIR) -I$(SRC_DIR)/dxa -I$(SRC_DIR)/tex -I$(SRC_DIR)/om -I$(SRC_DIR)/raster -I$(SRC_DIR)/geom -I$(SRC_DIR)/rtu -I$(SRC_DIR)/kmu -I$(SRC_DIR)/mem -I$(SRC_DIR)/dtm -I$(SW_COMMON_DIR) -I$(SIM_COMMON_DIR) -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(THIRD_PARTY_DIR)
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/softfloat/source/include
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/ext/spdlog/include
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/ext/yaml-cpp/include
@@ -105,15 +105,16 @@ ifneq ($(filter -DVX_CFG_EXT_RASTER_ENABLE, $(XCONFIGS)),)
 	SRCS += $(SRC_DIR)/raster/frag_order.cpp
 endif
 
-# Add the geometry front end (in the RASTER engine). Its setup math must round
-# as the device's does: IEEE binary32, no contraction.
+# Add the geometry front end (one per cluster, beside the RASTER engine). Its
+# setup math must round as the device's does: IEEE binary32, no contraction.
 ifneq ($(filter -DVX_CFG_EXT_GEOM_ENABLE, $(XCONFIGS)),)
-	SRCS += $(SRC_DIR)/raster/raster_geom.cpp
+	SRCS += $(SRC_DIR)/geom/geom_core.cpp
+	SRCS += $(SRC_DIR)/geom/geom_frontend.cpp
 endif
-$(OBJ_DIR)/raster/raster_geom.o: CXXFLAGS += -ffp-contract=off
+$(OBJ_DIR)/geom/geom_frontend.o: CXXFLAGS += -ffp-contract=off
 # the generated geometry engines' timing: setup's beside its checked-in RTL,
 # prep's beside the RTL configure generates
-$(OBJ_DIR)/raster/raster_geom.o: CXXFLAGS += -I$(VORTEX_HOME)/hw/rtl/raster -I$(ROOT_DIR)/hw/raster
+$(OBJ_DIR)/geom/geom_frontend.o: CXXFLAGS += -I$(VORTEX_HOME)/hw/rtl/geom -I$(ROOT_DIR)/hw/geom
 
 # Add RTU extension sources
 ifneq ($(filter -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS)),)

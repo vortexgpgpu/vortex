@@ -214,7 +214,7 @@ builds:
   configs: "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8"
 
 # Geometry front end: vertex fetch, transform engines, cull, primitive writer
-# (VX_raster_geom), the RASTER front end GEOM adds.
+# (VX_geom_pipe), the RASTER front end GEOM adds.
 - id: geom
   group: graphics
   dut: geom

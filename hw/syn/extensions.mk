@@ -77,7 +77,7 @@ endif
 ifneq (,$(filter -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RASTER_ENABLE=1 -DVX_CFG_EXT_RASTER_ENABLED=1, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/raster/VX_raster_pkg.sv
 # The RTL configure generates; a build of a tree without the generator has none.
-	RTL_INCLUDE += -I$(RTL_DIR)/raster $(addprefix -I,$(wildcard $(ROOT_DIR)/hw/raster))
+	RTL_INCLUDE += -I$(RTL_DIR)/raster -I$(RTL_DIR)/geom $(addprefix -I,$(wildcard $(ROOT_DIR)/hw/geom))
 endif
 
 # Add TEX extension sources

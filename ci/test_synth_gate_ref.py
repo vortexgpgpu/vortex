@@ -25,12 +25,12 @@ import synth_gate  # noqa: E402
 
 CONFIGURE = r'''#!/bin/bash
 SOURCE_DIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
-mkdir -p hw/raster
+mkdir -p hw/geom
 python3 "$SOURCE_DIR/ci/gen_config.py" "$SOURCE_DIR/VX_config.toml" "$SOURCE_DIR/profiles/p.json" > hw/VX_config.vh
-python3 "$SOURCE_DIR/hw/scripts/geom_setup_gen.py" @OPTS@ > hw/raster/VX_raster_geom_prep.sv
+python3 "$SOURCE_DIR/hw/scripts/geom_setup_gen.py" @OPTS@ > hw/geom/VX_geom_prep.sv
 '''
 GEN = '''import sys
-print("module VX_raster_geom_prep; localparam STAGES = %d; // %s\\nendmodule"
+print("module VX_geom_prep; localparam STAGES = %d; // %s\\nendmodule"
       % (@STAGES@, " ".join(sys.argv[1:])))
 '''
 GEN_CONFIG = '''import sys
@@ -79,7 +79,7 @@ def configured(src, build):
     build.mkdir()
     subprocess.run([str(src / "configure")], cwd=build, check=True)
     return {rel: (build / rel).read_text()
-            for rel in ("hw/VX_config.vh", "hw/raster/VX_raster_geom_prep.sv")}
+            for rel in ("hw/VX_config.vh", "hw/geom/VX_geom_prep.sv")}
 
 
 @pytest.mark.parametrize("change", ["generator", "options", "profile", "gen_config"])
