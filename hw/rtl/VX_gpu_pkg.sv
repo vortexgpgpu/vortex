@@ -1287,6 +1287,19 @@ package VX_gpu_pkg;
     // WG_COMMIT: a barrier arrival once the warp's earlier WGMMAs have read their operands
     localparam INST_TCU_WG_COMMIT  = 4'h6;
 `endif
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    // TMEM transfers (one uop per register), allocation and tcgen05-style ops.
+    // op_args.tcu: fmt_s = register count - 1 (macro), fmt_d = register index
+    // (uop), a_from_smem = the transfer shape (fragment, else one lane per
+    // thread).
+    localparam INST_TCU_TMEM_LD    = 4'h9;
+    localparam INST_TCU_TMEM_ST    = 4'h7;
+    localparam INST_TCU_TC_CP      = 4'h8;
+    localparam INST_TCU_TMEM_ALLOC   = 4'hA;
+    localparam INST_TCU_TMEM_DEALLOC = 4'hB;
+    localparam INST_TCU_TC_MMA       = 4'hC;
+    localparam INST_TCU_TC_COMMIT    = 4'hD;
+`endif
     localparam INST_TCU_BITS = 4;
 `endif
 
@@ -1535,7 +1548,10 @@ package VX_gpu_pkg;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] param;
         logic [KMU_CTX_ID_BITS-1:0]        ctx_id;
         logic [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size;
-        logic [`VX_CFG_NUM_WARPS-1:0]      lmem_slots; // see lmem_slots_fit
+        logic [`VX_CFG_NUM_WARPS-1:0]      lmem_slots; // see lmem_slots_fit (and the TMEM budget)
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        logic                              tmem;   // TMEM can further restrict CTA admission
+    `endif
         kmu_compute_args_t                 args;
     `ifdef KMU_LANE_PAYLOAD_ENABLE
         logic                              has_lane_payload;
@@ -1552,6 +1568,18 @@ package VX_gpu_pkg;
             lmem_slots_fit[m-1] = (m == 1) || (stride == '0)
                 || ((`VX_CFG_LMEM_LOG_SIZE+NW_WIDTH+2)'(stride) <= (`VX_CFG_LMEM_LOG_SIZE+NW_WIDTH+2)'(`VX_CFG_LMEM_SIZE / m));
         end
+    endfunction
+
+    function automatic logic kmu_slots_valid(input kmu_req_t req);
+        logic [`VX_CFG_NUM_WARPS-1:0] slots;
+        slots = lmem_slots_fit(req.aligned_lmem_size);
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        // The TMEM budget can only narrow the slots the LMEM footprint fits.
+        if (req.tmem) begin
+            return (req.lmem_slots & ~slots) == '0;
+        end
+    `endif
+        return req.lmem_slots == slots;
     endfunction
 
     // ── KMU launch messages ──────────────────────────────────────────────
@@ -2157,6 +2185,13 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] wgmma_stalls;      // cycles: WGMMA valid but stalled (tbuf or mdata)
         logic [PERF_CTR_BITS-1:0] wgmma_instrs;      // WGMMA µops executed
         logic [PERF_CTR_BITS-1:0] tbuf_stalls;         // cycles: WGMMA valid but stalled (uop cannot enter TCU core because tbuf data not ready)
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        logic [PERF_CTR_BITS-1:0] mma_busy;          // block-cycles a tensor-op MMA step fired
+        logic [PERF_CTR_BITS-1:0] opnd_waits;        // cycles a running tensor op waits on operands
+        logic [PERF_CTR_BITS-1:0] job_other;         // cycles of op drain or tc.cp only
+        logic [PERF_CTR_BITS-1:0] idle;              // cycles with no tensor-op work
+        logic [PERF_CTR_BITS-1:0] tmem_xfers;        // tmem.ld/st transfers
+    `endif
     } tcu_perf_t;
 `endif
 
@@ -2351,13 +2386,12 @@ package VX_gpu_pkg;
     localparam DXA_LMEM_TAG_W = DXA_LMEM_ENGINE_TAG_W + NC_BITS;
     localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
 
-    // TCU lmem tag and attr widths on the LMEM DMA row-read port.
-    // Masters into the TCU LMEM port: BLOCK_SIZE abufs + 1 shared bbuf.
-    // (Sparse metadata does not fetch from LMEM — it preloads into the
-    // VX_tcu_sp_meta SRAM via TCU_LD ahead of the MMA dispatch.)
+    // TCU lmem tag and attr widths for DMA arb.
+    // Masters into the TCU LMEM port: BLOCK_SIZE abufs + 1 shared bbuf, and
+    // the tensor-job copy engine in UMMA builds.
     localparam TCU_LMEM_ATTR_W = 1;
     localparam TCU_LMEM_BLK_TAG_W = UUID_WIDTH + 1;
-    localparam TCU_LMEM_NUM_MASTERS = `VX_CFG_NUM_TCU_BLOCKS + 1;
+    localparam TCU_LMEM_NUM_MASTERS = `VX_CFG_NUM_TCU_BLOCKS + 1 + `VX_CFG_TCU_UMMA_ENABLED;
     localparam TCU_LMEM_TAG_W = TCU_LMEM_BLK_TAG_W + arb_sel_bits(TCU_LMEM_NUM_MASTERS, 1);
 
     // LMEM DMA port parameters. (The raster FWD needs no LMEM DMA agent —

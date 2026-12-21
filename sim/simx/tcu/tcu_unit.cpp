@@ -26,6 +26,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <deque>
 #include <fedp.h>
 #include <limits>
 #include <rvfloats.h>
@@ -41,6 +43,21 @@ static constexpr uint32_t kFedpWords = wg_cfg::fedpK;
 static constexpr bool kFedp2K = true;
 #else
 static constexpr bool kFedp2K = false;
+#endif
+// A tensor op's sparse step covers fedpK compressed A words (UMMA builds with
+// FEDP2K), as Blackwell's sparse tcgen05.mma; a warp WGMMA_SP uop covers tcK.
+static constexpr bool kSpFullK = (wg_cfg::sp_k_mult > 1);
+// Dense FEDP2K RS uops read A from both rs1 and rs2, so they carry the B
+// descriptor in a leading setup uop.
+static constexpr bool wgmma_needs_setup(bool is_a_smem, bool is_sparse) {
+  return kFedp2K && !is_a_smem && !is_sparse;
+}
+
+#if defined(VX_CFG_TCU_UMMA_ENABLE) && !defined(VX_CFG_TCU_WGMMA_ENABLE)
+#error "VX_CFG_TCU_UMMA_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
+#endif
+#if !defined(VX_CFG_TCU_WMMA_ENABLE) && !defined(VX_CFG_TCU_UMMA_ENABLE)
+#error "disabling VX_CFG_TCU_WMMA_ENABLE requires VX_CFG_TCU_UMMA_ENABLE"
 #endif
 
 // Dot-product pipeline depth of the configured tensor-PE type.
@@ -88,9 +105,9 @@ static constexpr uint32_t kBSubBlocks =
 // when their rows fit in one read.
 static constexpr uint32_t kSwizzleBlocks = (kSwizzleCols >= kBSubBlocks * cfg::tcN) ? kBSubBlocks : 1;
 #endif
-// A sparse B block spanning two 32-bit bank rows takes two reads.
+// Two logical B rows need two reads only when a bank row holds just one.
 static constexpr bool kBSparseTwoFetch =
-    (kBBlockWordsSp == 2 * kLmemBanks) && (VX_CFG_XLEN == 32);
+    (kBBlockWordsSp == 2 * VX_CFG_NUM_THREADS) && (kBankRowWords == VX_CFG_NUM_THREADS);
 // A block-major A stripe is m_steps blocks, each padded to whole bank rows.
 static constexpr uint32_t a_stripe_reads(uint32_t block_words) {
   return (wg_cfg::m_steps * ((block_words + kLmemBanks - 1) / kLmemBanks) * kLmemBanks
@@ -393,7 +410,7 @@ public:
       : simobject_(simobject)
       , core_(core)
       , sched_(sched)
-      , sparse_meta_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(kMetaBanks * kMaxMetaCols, 0))
+      , sparse_meta_(kMetaSlots, std::vector<uint32_t>(kMetaBanks * kMaxMetaCols, 0))
 #ifdef VX_CFG_TCU_MX_ENABLE
       , mx_meta_a_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
       , mx_meta_b_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
@@ -403,6 +420,9 @@ public:
     slices_.fill(0);
     in_wgmma_.fill(false);
     wgmma_desc_.fill({0, 0});
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    tmem_.assign(kTmemLanes * kTmemCols, reg_data_t{});
+#endif
   }
 
   ~Impl() {}
@@ -440,10 +460,32 @@ public:
     bbuf_ = bbuf_slot_t{};
   #endif
     cur_block_ = 0;
-  #ifdef TCU_META_ENABLE
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    std::fill(tmem_.begin(), tmem_.end(), reg_data_t{});
+    tmem_used_ = 0;
+    tmem_owner_.fill(-1);
+    alloc_wait_.fill(nullptr);
+    ops_.clear();
+    run_valid_ = false;
+    tc_commits_.clear();
+    step_wb_.clear();
+    spans_.clear();
+    steps_issued_ = 0;
+    steps_done_ = 0;
+    for (auto& queue : op_skid_) {
+      queue.clear();
+    }
+    transfer_ready_.fill(0);
+    step_taken_.fill(false);
+    step_pending_ = false;
+    skid_done_.fill(false);
+    hold_warp_.fill(false);
+    tmem_rd_taken_ = false;
+#endif
+#ifdef TCU_META_ENABLE
     agu_.fill(agu_state_t{});
     agu_issue_rr_ = 0;
-  #endif
+#endif
   }
 
 #ifdef TCU_META_ENABLE
@@ -631,24 +673,20 @@ public:
 #endif // TCU_META_ENABLE
 
   void tick() {
-  #ifdef TCU_META_ENABLE
+    cyc_ = {};
+#ifdef TCU_META_ENABLE
     this->agu_collect();
-  #endif
-  #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#endif
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     uint32_t wgmma_ready = this->tbuf_step();
     uint32_t setup_fired = 0;
-  #endif
-
-#ifdef VX_CFG_TCU_WGMMA_ENABLE
-    this->send_arrivals();
 #endif
-
+    std::array<bool, VX_CFG_NUM_TCU_BLOCKS> stalled{};
     uint64_t now = SimPlatform::instance().cycles();
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       // A result completing in a cycle the result port refuses it holds
       // admission for the cycle. The port refuses while the lane-gather
-      // buffer is full and, in VX_tcu_block, while the AGU's TCU_LD result
-      // takes it.
+      // buffer is full or an AGU result takes priority.
       auto& due = result_due_.at(b);
       due.erase(std::remove_if(due.begin(), due.end(), [now](uint64_t t) { return t < now; }), due.end());
       bool completing = std::any_of(due.begin(), due.end(), [now](uint64_t t) { return t == now; });
@@ -661,10 +699,37 @@ public:
     #ifdef TCU_META_ENABLE
       result_ready &= !agu_.at(b).complete;
     #endif
-      auto& input = simobject_->Inputs.at(b);
-      if (input.empty())
-        continue;
-      auto trace = input.peek();
+      stalled[b] = completing && !result_ready;
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      core_blocked_[b] = stalled[b] || hold_warp_[b];
+#endif
+    }
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    step_offer_.fill(false);
+    this->job_step();
+    tj_port_busy_ = false;
+#endif
+
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
+    this->send_arrivals();
+#endif
+
+    auto issue = [&](uint32_t b, instr_trace_t* trace, [[maybe_unused]] bool from_skid) {
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      bool& executed = from_skid ? skid_done_[b] : exec_done_[b];
+#else
+      bool& executed = exec_done_[b];
+#endif
+      auto consume = [&]() {
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+        if (from_skid) {
+          op_skid_[b].pop_front();
+          return;
+        }
+#endif
+        simobject_->Inputs.at(b).pop();
+      };
+      auto& due = result_due_.at(b);
       auto tcu_type = std::get<TcuType>(trace->op_type);
       auto tpuArgs = std::get<IntrTcuArgs>(trace->instr_ptr->get_args());
 
@@ -677,33 +742,52 @@ public:
           auto& rs1_data = trace->src_data[0];
           uint64_t base_addr = rs1_data.empty() ? 0 : rs1_data.at(0).u64;
           this->agu_start(b, trace->wid, tpuArgs.fmt_d, base_addr, trace);
-          input.pop();
+          consume();
         }
-        continue;
+        return;
       }
     #endif
 
-      if (completing && !result_ready) {
-        continue;
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      if (tcu_is_wmma(tcu_type) && !executed) {
+        // The engine wins a new tie. A warp already presented to a stalled
+        // block keeps it until acceptance, even if an engine step arrives.
+        if (step_offer_[b] && !hold_warp_[b]) {
+          return;
+        }
+        hold_warp_[b] = stalled[b];
+      }
+#endif
+      if (stalled[b]) {
+        return;
       }
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
       if ((tcu_type == TcuType::WG_COMMIT) && commits_.at(b).full) {
-        continue;
+        return;
       }
+#endif
+
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      bool is_tj_op = tcu_is_tj_op(tcu_type);
+      if (tcu_is_tmem(tcu_type) && now < transfer_ready_[b]) {
+        return;
+      }
+#else
+      constexpr bool is_tj_op = false;
 #endif
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
       // A WGMMA compute uop fires once its tile-buffer operands are ready.
       if (tcu_is_wgmma(tcu_type) && !tpuArgs.is_setup_uop
-       && !exec_done_.at(b) && !((wgmma_ready >> b) & 1u)) {
-        continue;
+       && !executed && !((wgmma_ready >> b) & 1u)) {
+        cyc_.opnd = true;
+        return;
       }
 #endif
 
-      // Execute once per trace; results persist across backpressure retries
-      // via exec_done_[b].
-      if (!exec_done_.at(b)) {
+      // Keep computed results across output backpressure retries.
+      if (!executed) {
         uint32_t wid = trace->wid;
         uint32_t num_threads = VX_CFG_NUM_THREADS;
         auto& rs1_data = trace->src_data[0];
@@ -712,7 +796,7 @@ public:
         trace->dst_data.assign(num_threads, reg_data_t{});
         auto& rd_data = trace->dst_data;
 
-        if (!vt::tcu_output_valid(tpuArgs.fmt_s, tpuArgs.fmt_d)) {
+        if (!is_tj_op && !vt::tcu_output_valid(tpuArgs.fmt_s, tpuArgs.fmt_d)) {
           std::cerr << "*** TCU output format " << tpuArgs.fmt_d << " for input format " << tpuArgs.fmt_s
                     << " is not supported: the TCU returns fp32 (int32 for integer inputs)" << std::endl;
           std::abort();
@@ -769,30 +853,177 @@ public:
       #endif
         case TcuType::WG_COMMIT:
           break;
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+        case TcuType::TMEM_LD:
+        case TcuType::TMEM_ST: {
+          // A warp's transfers go to its own block's TMEM lanes, through the
+          // block's port. taddr = {lane [31:16], column [15:0]}; the lane is
+          // the block's first. Lane per thread: thread t holds lane
+          // + t % xtileM and register r column + r * kTmemThreadsPerLane
+          // + t / xtileM. Fragment: register r is the fragment of M step
+          // r % m_steps, columns + (r / m_steps) * tcN: thread t holds lane
+          // + m * tcM + t / tcN, column + t % tcN (the WGMMA accumulator layout).
+          uint32_t taddr = rs1_data.at(0).u;
+          uint32_t r = tpuArgs.tmem_idx;
+          uint32_t lane0 = taddr >> 16;
+          uint32_t col0 = taddr & 0xffff;
+          uint32_t cols = kTmemThreadsPerLane;
+          if (tpuArgs.tmem_row) {
+            lane0 += (r % wg_cfg::m_steps) * wg_cfg::tcM;
+            col0 += (r / wg_cfg::m_steps) * wg_cfg::tcN;
+            cols = wg_cfg::tcN;
+          } else {
+            col0 += r * kTmemThreadsPerLane;
+          }
+          bool is_ld = (tcu_type == TcuType::TMEM_LD);
+          if ((taddr >> 16) != b * wg_cfg::xtileM || ((taddr & 0xffff) % kFragCols) != 0 || col0 + cols > kTmemCols) {
+            std::cout << "Error: tmem." << (is_ld ? "ld" : "st") << " of lane " << (taddr >> 16)
+                      << " column " << (taddr & 0xffff) << " from a warp of block " << b
+                      << " (its lanes start at " << b * wg_cfg::xtileM << ", columns are whole groups of "
+                      << kFragCols << " below " << kTmemCols << ")" << std::endl;
+            std::abort();
+          }
+          // A transfer is warp-wide, as tcgen05.ld/st are .sync.aligned.
+          if (trace->tmask.count() != VX_CFG_NUM_THREADS) {
+            std::cout << "Error: tmem." << (is_ld ? "ld" : "st") << " with inactive threads" << std::endl;
+            std::abort();
+          }
+          // The TMEM RAM outputs hold C until every block takes the step.
+          if ((is_ld && step_pending_ && !run_.acc_init) || (!is_ld && this->job_writing(now, b))) {
+            ++perf_stats_.tmem_stalls;
+            return;
+          }
+          tmem_rd_taken_ |= is_ld;
+          int32_t cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
+          this->contract_check(is_ld ? "tmem.ld" : "tmem.st", cta, col0, col0 + cols, !is_ld);
+          ++perf_stats_.tmem_xfers;
+          if (is_ld) {
+            rd_data.resize(VX_CFG_NUM_THREADS);
+          }
+          for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+            auto &cell = tpuArgs.tmem_row
+                             ? this->tmem_at(lane0 + t / wg_cfg::tcN, col0 + t % wg_cfg::tcN)
+                             : this->tmem_at(lane0 + t % wg_cfg::xtileM, col0 + t / wg_cfg::xtileM);
+            if (is_ld) {
+              rd_data.at(t).u64 = nan_box(cell.u32);
+            } else {
+              cell.u64 = nan_box(rs2_data.at(t).u32);
+            }
+          }
+        } break;
+        case TcuType::TMEM_ALLOC:
+        case TcuType::TMEM_DEALLOC: {
+          if (tj_port_busy_) {
+            return;
+          }
+          uint32_t t0 = scalar_thread(trace);
+          uint32_t col = rs1_data.at(t0).u;
+          uint32_t ncols = (tcu_type == TcuType::TMEM_ALLOC) ? col : rs2_data.at(t0).u;
+          int32_t cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
+          if (ncols < kAllocCols || ncols > kTmemCols || (ncols & (ncols - 1)) != 0) {
+            std::cout << "Error: TMEM allocation of " << ncols << " columns (a power of two from "
+                      << kAllocCols << " to " << kTmemCols << ")" << std::endl;
+            std::abort();
+          }
+          uint32_t k = ncols / kAllocCols;
+          uint32_t mask = (k == 32) ? ~0u : ((1u << k) - 1);
+          if (tcu_type == TcuType::TMEM_ALLOC) {
+            // Waits until a run fits; the launch budget keeps the resident
+            // CTAs' allocations within TMEM. A waiting allocation leaves the
+            // block's input to the ops behind it; a second one waits there.
+            uint32_t first = this->alloc_fit(k);
+            if (first == ~0u) {
+              ++perf_stats_.tmem_stalls;
+              if (alloc_wait_.at(b) == nullptr) {
+                alloc_wait_.at(b) = trace;
+                consume();
+              }
+              return;
+            }
+            this->alloc_take(trace, first, k);
+          } else {
+            uint32_t first = col / kAllocCols;
+            bool owned = col <= kTmemCols - ncols && (col % ncols) == 0
+                      && (tmem_used_ & (mask << first)) == (mask << first);
+            for (uint32_t i = first; owned && i < first + k; ++i) {
+              owned = (tmem_owner_.at(i) == cta);
+            }
+            if (!owned) {
+              std::cout << "Error: TMEM dealloc of " << ncols << " columns at column " << col
+                        << " that the CTA does not own" << std::endl;
+              std::abort();
+            }
+            this->contract_check("tmem.dealloc", cta, col, col + ncols, true);
+            tmem_used_ &= ~(mask << first);
+          }
+          tj_port_busy_ = true;
+        } break;
+        case TcuType::TC_MMA:
+        case TcuType::TC_CP:
+        case TcuType::TC_COMMIT: {
+          // One op per cycle into the in-order queue: scalars only.
+          if (tj_port_busy_ || (tcu_type == TcuType::TC_COMMIT ? !this->tc_commit_ready()
+                                                               : ops_.size() >= kOpQueue)) {
+            return;
+          }
+          tj_port_busy_ = true;
+          tj_t job;
+          job.cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
+          job.wid = wid;
+          job.seq = tj_seq_++;
+          uint32_t t0 = scalar_thread(trace);
+          uint32_t s1 = rs1_data.at(t0).u;
+          uint32_t s2 = rs2_data.at(t0).u;
+          if (tcu_type == TcuType::TC_COMMIT) {
+            this->tc_commit(job.cta, wid, s1, s2);
+            break;
+          } else if (tcu_type == TcuType::TC_CP) {
+            job.kind = tc_kind_t::CP;
+            job.taddr = s1 & 0xffff;
+            job.cols = s1 >> 16;
+            job.a_base = s2;
+            this->copy_check(job);
+            this->span_post(job);
+          } else {
+            job.kind = tc_kind_t::MMA;
+            this->job_decode(job, s1, s2, rs3_data.at(t0).u);
+            this->span_post(job);
+          }
+          ops_.push_back(job);
+        } break;
+#endif
         default:
           std::abort();
         }
-        exec_done_.at(b) = true;
+        executed = true;
       }
 
       // A compute uop holds its input while its leading output slices go
       // through the FEDP array, under the admission conditions of its fire,
       // and leaves with the last one.
-      if (kPeRatio > 1 && !tpuArgs.is_setup_uop && slices_.at(b) + 1 < kPeRatio) {
-      #ifdef VX_CFG_TCU_WGMMA_ENABLE
+      if (kPeRatio > 1 && !is_tj_op && !tpuArgs.is_setup_uop && slices_.at(b) + 1 < kPeRatio) {
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
         bool tbuf_ready = !tcu_is_wgmma(tcu_type) || ((wgmma_ready >> b) & 1u);
-      #else
+#else
         bool tbuf_ready = true;
-      #endif
+#endif
         if (tbuf_ready && !simobject_->Outputs.at(b).full()) {
           ++slices_.at(b);
         }
-        continue;
+        return;
       }
 
-      if (simobject_->Outputs.at(b).try_send(trace, kMmaLatency)) {
-        due.push_back(now + kMmaLatency);
-        exec_done_.at(b) = false;
+      uint32_t delay = kMmaLatency;
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      if (is_tj_op) {
+        delay = (tcu_type == TcuType::TMEM_LD) ? (kTmemReadLatency + 1) : 1;
+        // Transfer response admission uses the registered empty indication.
+        transfer_ready_[b] = now + 2;
+      }
+#endif
+      if (simobject_->Outputs.at(b).try_send(trace, delay)) {
+        due.push_back(now + delay);
+        executed = false;
         slices_.at(b) = 0;
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
         this->commit_accept(b, tcu_type, *trace);
@@ -801,7 +1032,55 @@ public:
         }
 #endif
         DT(3, simobject_->name() << " execute: op=" << tcu_type << ", " << *trace);
-        input.pop();
+        consume();
+      }
+    };
+
+    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+      auto& input = simobject_->Inputs.at(b);
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      auto& skid = op_skid_[b];
+      bool registered = !skid.empty();
+      // The core and metadata AGU can accept an input independently of
+      // the UMMA skid. Only a direct TMEM store waits for the skid to drain.
+      bool direct = false;
+      if (!input.empty()) {
+        auto type = std::get<TcuType>(input.peek()->op_type);
+        if (!tcu_is_tj_op(type)) {
+          direct = true;
+        } else if (type != TcuType::TMEM_ST && skid.size() < 2) {
+          skid.push_back(input.peek());
+          input.pop();
+        }
+      }
+      bool served = false;
+      // The waiting allocation takes the central port and the block's
+      // response once a run of its size is free.
+      if (alloc_wait_.at(b) != nullptr && !tj_port_busy_ && !stalled[b]) {
+        auto wtrace = alloc_wait_.at(b);
+        uint32_t k = wtrace->src_data[0].at(scalar_thread(wtrace)).u / kAllocCols;
+        uint32_t first = this->alloc_fit(k);
+        if (first != ~0u && !simobject_->Outputs.at(b).full()) {
+          wtrace->dst_data.assign(VX_CFG_NUM_THREADS, reg_data_t{});
+          this->alloc_take(wtrace, first, k);
+          tj_port_busy_ = true;
+          result_due_.at(b).push_back(now + 1);
+          transfer_ready_[b] = now + 2;
+          alloc_wait_.at(b) = nullptr;
+          DT(3, simobject_->name() << " execute: op=" << TcuType::TMEM_ALLOC << ", " << *wtrace);
+          simobject_->Outputs.at(b).send(wtrace, 1);
+          served = true;
+        }
+      }
+      if (registered && !served) {
+        issue(b, skid.front(), true);
+      }
+      if (!direct && (served || registered || !skid.empty())) {
+        continue;
+      }
+#endif
+      if (!input.empty()) {
+        issue(b, input.peek(), false);
       }
     }
 
@@ -827,6 +1106,18 @@ public:
       }
       bbuf_ = bbuf_slot_t{};
       tbuf->invalidate_b();
+    }
+#endif
+
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    if (cyc_.busy_blocks != 0) {
+      perf_stats_.mma_busy += cyc_.busy_blocks;
+    } else if (cyc_.opnd) {
+      ++perf_stats_.opnd_waits;
+    } else if (cyc_.other) {
+      ++perf_stats_.job_other;
+    } else {
+      ++perf_stats_.idle;
     }
 #endif
   }
@@ -991,6 +1282,7 @@ public:
     uint32_t step_n = 0;
     uint32_t step_k = 0;
     uint32_t cd_nregs = 0;
+    uint32_t xtile_n = 0;
     uint32_t fmt_s = 0;
     uint32_t desc_b = 0;
     bool passed = false; // fired the last uop of its B block this cycle
@@ -1076,7 +1368,7 @@ public:
       }
 
       bool is_sparse = (tcu_type == TcuType::WGMMA_SP);
-      bool needs_setup = kFedp2K && !tpuArgs.is_a_smem && !is_sparse;
+      bool needs_setup = wgmma_needs_setup(tpuArgs.is_a_smem, is_sparse);
       if (tpuArgs.is_first_uop && !needs_setup) {
         // The first compute uop carries the live descriptors.
         if (tpuArgs.is_a_smem) {
@@ -1098,6 +1390,7 @@ public:
       req.step_n       = tpuArgs.step_n;
       req.step_k       = tpuArgs.step_k;
       req.cd_nregs     = tpuArgs.cd_nregs;
+      req.xtile_n = xtile_n_of(tpuArgs.cd_nregs);
       req.fmt_s        = tpuArgs.fmt_s;
       req.desc_b = wgmma_desc_[wid][1];
       // A block ahead of another leaves the B buffer to it.
@@ -1108,6 +1401,13 @@ public:
         rep = b;
       }
     }
+
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    if (rep >= 0 && (run_valid_ || !ops_.empty())) {
+      std::cout << "Error: WGMMA issued while a tensor job owns the tile buffers" << std::endl;
+      std::abort();
+    }
+#endif
 
     // Shared B buffer, keyed by the lowest candidate block.
     bool bbuf_ready = true;
@@ -1234,7 +1534,7 @@ public:
       }
 #endif
     } else {
-      uint32_t n_steps = xtile_n_of(req.cd_nregs) / cfg::tcN;
+      uint32_t n_steps = req.xtile_n / cfg::tcN;
       uint32_t blk = req.step_k * n_steps + req.step_n;
       uint32_t blk_bytes = req.is_sparse ? (kBBlockWordsSp * 4) : (kBBlockWords * 4);
       uint32_t blks_per_row = req.is_sparse ? 1 : kBSubBlocks;
@@ -1245,15 +1545,15 @@ public:
 
   // LMEM reads that refill the B buffer for `req`: one bank row for a
   // block-major row (two when a sparse block spans two rows); in K-major
-  // layout one per N-row of a sparse block and one per bank row the N-rows
-  // of a dense block span (consecutive rows sharing a bank row read at once).
+  // layout consecutive N-rows sharing a bank row read at once, except for
+  // sparse blocks outside UMMA mode.
   std::vector<TcuTbuf::LmemRead> b_refill(const tbuf_req_t& req) {
     const auto& sd_b = lmem_desc_[req.wid][1];
     uint32_t e_bits  = elem_bits(req.fmt_s);
     uint32_t ratio   = 32 / e_bits;
-    uint32_t xtile_n = xtile_n_of(req.cd_nregs);
+    uint32_t xtile_n = req.xtile_n;
     uint32_t n_steps = xtile_n / cfg::tcN;
-    uint32_t k_words = req.is_sparse ? cfg::tcK : kFedpWords;
+    uint32_t k_words = req.is_sparse ? wg_cfg::sp_k_words : kFedpWords;
     bool kmajor = (sd_b.ldm != 0);
 
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
@@ -1288,20 +1588,20 @@ public:
 
     uint32_t num_reads = kmajor ? cfg::tcN
                        : (req.is_sparse && kBSparseTwoFetch) ? 2 : 1;
-    if (kmajor && !req.is_sparse) {
-      // A row joins the current read when all its k_words lie in that read's
-      // bank row; otherwise it starts the next read.
+    if (kmajor && (VX_CFG_TCU_UMMA_ENABLED || !req.is_sparse)) {
+      // The tensor-job port groups rows by their first word. WGMMA
+      // requires the entire K slice to fit in the current read.
       constexpr uint64_t kBankRowBytes = uint64_t(kBankRowWords) * 4;
-      uint32_t k_elem = req.step_k * k_words * ratio;
+      uint32_t k_elem = req.step_k * k_words * ratio * (req.is_sparse ? 2 : 1);
       uint64_t read_row = ~uint64_t(0);
       num_reads = 0;
       for (uint32_t j = 0; j < cfg::tcN; ++j) {
         uint64_t off = elem_offset(sd_b, k_elem, req.step_n * cfg::tcN + j, e_bits, xtile_n,
-                                   true, false, false);
+                                   true, req.is_sparse, false);
         uint64_t first = sd_b.base + off * e_bits / 8;
         uint64_t row = first / kBankRowBytes;
         uint64_t last_row = (first + k_words * 4 - 1) / kBankRowBytes;
-        if (row != read_row || last_row != read_row) {
+        if (row != read_row || (!VX_CFG_TCU_UMMA_ENABLED && last_row != read_row)) {
           ++num_reads;
           read_row = row;
         }
@@ -1316,12 +1616,41 @@ public:
     const auto& sd_a = lmem_desc_[req.wid][0];
     uint32_t e_bits  = elem_bits(req.fmt_s);
     uint32_t ratio   = 32 / e_bits;
-    uint32_t xtile_n = xtile_n_of(req.cd_nregs);
-    uint32_t k_words = req.is_sparse ? cfg::tcK : kFedpWords;
+    uint32_t xtile_n = req.xtile_n;
+    // A full-K sparse step's compressed A has the dense shape (fedpK words).
+    bool sparse_a = req.is_sparse && !kSpFullK;
+    uint32_t k_words = sparse_a ? cfg::tcK : kFedpWords;
 
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
     if (sd_a.swizzled && kSwizzleCols > 1) {
       return gather_reads(sd_a, e_bits, 0, wg_cfg::m_steps * cfg::tcM, req.step_k);
+    }
+#endif
+
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    if (VX_CFG_TCU_UMMA_A_BANKROW != 0 && sd_a.ldm != 0 && req.wid >= kJobKeyBase) {
+      // One read per run of rows that start in the same bank row.
+      constexpr uint64_t kBankRowBytes = uint64_t(kLmemBanks) * (VX_CFG_XLEN / 8);
+      std::vector<TcuTbuf::LmemRead> reads;
+      uint64_t prev_row = ~uint64_t(0);
+      for (uint32_t row = 0; row < wg_cfg::m_steps * cfg::tcM; ++row) {
+        uint32_t k_elem0 = req.step_k * k_words * ratio;
+        uint64_t start = sd_a.base + elem_offset(sd_a, row, k_elem0, e_bits, xtile_n,
+                                                 false, false, sparse_a) *
+                                         e_bits / 8;
+        if (start / kBankRowBytes != prev_row) {
+          reads.emplace_back();
+          prev_row = start / kBankRowBytes;
+        }
+        auto &read = reads.back().addrs;
+        for (uint64_t b = 0; b < uint64_t(k_words) * 4; b += 4) {
+          uint64_t line = (start + b) & kLineMask;
+          if (std::find(read.begin(), read.end(), line) == read.end()) {
+            read.push_back(line);
+          }
+        }
+      }
+      return reads;
     }
 #endif
 
@@ -1331,14 +1660,15 @@ public:
         uint32_t k_elem = (req.step_k * k_words + z) * ratio;
         for (uint32_t e = 0; e < ratio; ++e) {
           uint64_t off = elem_offset(sd_a, row, k_elem + e, e_bits, xtile_n,
-                                     false, false, req.is_sparse);
+                                     false, false, sparse_a);
           lines.push_back(operand_addr(sd_a, off * e_bits / 8) & kLineMask);
         }
       }
     }
 
     uint32_t num_reads = (sd_a.ldm != 0) ? (wg_cfg::m_steps * cfg::tcM)
-                       : req.is_sparse ? kAStripeReadsSp : kAStripeReads;
+                         : sparse_a      ? kAStripeReadsSp
+                                         : kAStripeReads;
     return split_reads(std::move(lines), num_reads);
   }
 
@@ -1379,6 +1709,831 @@ public:
     }
     return reads;
   }
+
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  // Tensor memory: VX_CFG_NUM_TCU_BLOCKS * xtileM lanes by kTmemCols 32-bit
+  // columns. Block b owns lanes [b*xtileM, (b+1)*xtileM), the M rows it
+  // computes, and holds them fragment-major: a row of its storage is one C/D
+  // fragment, tcM lanes by tcN columns, and the two M steps of a column group
+  // sit in two RAMs, so an MMA step reads and writes one row of one RAM and a
+  // thread-per-row transfer reads both RAMs once.
+  //
+  // tc.mma, tc.cp and tc.commit enter one in-order queue per core, with their
+  // scalars only. The engine runs the head op: a tc.mma is one K step, walked
+  // (m, n) on all blocks in lockstep with C read from and D written back to
+  // TMEM; a tc.cp copies whole LMEM bank rows of pre-packed data through the
+  // tile-buffer port. A tc.commit at the head marks the steps issued so far
+  // and leaves; it arrives on its barrier once they have been written back.
+  // tmem.ld/st go to the issuing warp's own block. Their ordering with the
+  // MMAs is the software's (tc.commit, a barrier wait, umma::wait_st); the
+  // contract checker below reports a transfer that breaks it.
+  static constexpr uint32_t kTmemLanes = VX_CFG_NUM_TCU_BLOCKS * wg_cfg::xtileM;
+  static constexpr uint32_t kTmemCols = VX_CFG_TCU_TMEM_COLS;
+  static constexpr uint32_t kTmemThreadsPerLane = VX_CFG_NUM_THREADS / wg_cfg::xtileM;
+  static constexpr uint32_t kFragCols = wg_cfg::tcN; // columns of a fragment row
+  static_assert(VX_CFG_NUM_THREADS % wg_cfg::xtileM == 0, "UMMA needs NUM_THREADS to be a multiple of WGMMA M");
+  static_assert(wg_cfg::tcM * wg_cfg::tcN == VX_CFG_NUM_THREADS, "C fragment must span the warp");
+  static_assert(kPeRatio == 1, "UMMA requires VX_CFG_TCU_PE_RATIO=1");
+  static_assert(VX_CFG_FETCH_WIDTH == VX_CFG_ISSUE_WIDTH, "UMMA needs one launch lane per TCU block");
+  static_assert(kTmemCols % kFragCols == 0, "TMEM columns are whole fragment groups");
+  static_assert(kFedpWords % kFragCols == 0, "a K step of A from TMEM is whole fragment groups");
+  static constexpr uint32_t kTmemReadLatency = 1;
+  static constexpr uint32_t kWritebackDepth = std::min(16u, 1u << log2ceil(kFedpLatency + 1));
+  static constexpr uint32_t kOpQueue = 4;       // tc.mma / tc.cp / tc.commit
+  static constexpr uint32_t kOpCommits = 2;     // commits an op carries
+  static constexpr uint32_t kTcCommitQueue = 4; // commits waiting for their steps
+  static constexpr uint32_t kAllocCols = 32;
+  static constexpr uint32_t kAllocChunks = kTmemCols / kAllocCols;
+  static_assert(kTmemCols % kAllocCols == 0 && kAllocChunks <= 32, "TMEM_COLS must be a multiple of 32 up to 1024");
+  // tc.mma's D group field is 8 bits and its side column field 9 bits.
+  static_assert(kTmemCols / kFragCols <= 256, "tc.mma D group field");
+  static_assert(kTmemCols <= 512 || kFragCols % 2 == 0, "tc.mma side column alignment");
+  // tc.cp moves whole LMEM bank rows.
+  static constexpr uint32_t kCpRowWords = kLmemBanks * (VX_CFG_XLEN / 32);
+  static_assert(kCpRowWords % VX_CFG_NUM_THREADS == 0, "a bank row holds whole fragment rows");
+  static constexpr uint32_t kJobKeyBase = 0x10000; // lmem_desc_ key of block 0
+
+  // Instruction descriptor of a tc.mma (rs1): fmt_s [4:0], sparse [5],
+  // a_tmem [6], acc_init [7], n_frag - 1 [14:8], D fragment group [22:15],
+  // side-operand column [31:23] (sparse metadata).
+  struct idesc_t {
+    uint32_t fmt_s, n_frag, d_col, side_col;
+    bool sparse, a_tmem, acc_init;
+  };
+  static idesc_t idesc_decode(uint32_t w) {
+    idesc_t d;
+    d.fmt_s = w & 0x1f;
+    d.sparse = (w >> 5) & 1;
+    d.a_tmem = (w >> 6) & 1;
+    d.acc_init = (w >> 7) & 1;
+    d.n_frag = ((w >> 8) & 0x7f) + 1;
+    d.d_col = ((w >> 15) & 0xff) * kFragCols;
+    d.side_col = w >> 23;
+    if constexpr (kTmemCols > 512) {
+      d.side_col = (d.side_col & 0x1fe) | ((d.side_col & 1) << 9);
+    }
+    return d;
+  }
+
+  reg_data_t &tmem_at(uint32_t lane, uint32_t col) {
+    return tmem_.at(lane * kTmemCols + col);
+  }
+
+  const reg_data_t &tmem_at(uint32_t lane, uint32_t col) const {
+    return tmem_.at(lane * kTmemCols + col);
+  }
+
+  enum class tc_kind_t { MMA,
+                         CP,
+                         COMMIT };
+
+  struct tj_t {
+    tc_kind_t kind = tc_kind_t::MMA;
+    int32_t cta = -1;
+    uint32_t wid = 0;
+    uint64_t seq = 0;
+    // tc.mma
+    uint32_t fmt_s = 0;
+    uint32_t fmt_d = 0;
+    uint32_t n_frag = 0;
+    bool acc_init = false;
+    bool sparse = false;
+    bool a_tmem = false; // a_base is A's first TMEM column
+    uint32_t taddr = 0;  // D's first column (tc.cp: the first column written)
+    uint32_t side = 0;   // metadata column
+    uint32_t a_base = 0; // shared-memory byte offset, or TMEM column
+    uint32_t b_base = 0;
+    uint32_t lda = 0; // leading bytes
+    uint32_t ldb = 0;
+    // tc.cp: cols columns of every lane from a_base
+    uint32_t cols = 0;
+    // tc.commit, or the commits that follow the op: they arrive once its
+    // steps (and every earlier op's) are written back.
+    uint32_t ncommit = 0;
+    uint32_t bar[2] = {};
+    uint32_t cnt[2] = {};
+    // MMA walk
+    uint32_t n = 0;
+    uint32_t m = 0;
+    uint64_t start_at = 0;
+    uint32_t pro_done = 0;
+    bool a_valid = false;
+    bool a_fetching = false;
+    bool b_valid = false;
+    bool b_fetching = false;
+    uint32_t b_req = 0;
+    uint32_t b_avail = 0;
+    std::vector<uint64_t> b_cum;
+    uint32_t b_n = 0;
+    bool copying = false;
+    uint32_t rows_written = 0;
+  };
+
+  // An op whose TMEM columns are not settled yet, for the contract checker:
+  // D (or tc.cp's columns) [d_lo, d_hi), A [a_lo, a_hi), metadata [s_lo, s_hi).
+  struct tc_span_t {
+    int32_t cta;
+    uint64_t seq;
+    uint32_t d_lo, d_hi, a_lo, a_hi, s_lo, s_hi;
+    uint64_t steps = ~uint64_t(0); // steps_issued_ after its last step; ~0 while it runs
+  };
+
+  struct tc_wb_t {
+    uint64_t due;
+    uint32_t m, col0;
+    std::array<uint64_t, VX_CFG_NUM_TCU_BLOCKS> block_due;
+  };
+
+  struct tc_commit_t {
+    uint32_t bar, cnt, wid;
+    uint64_t target;
+  };
+
+  // Columns of one K step's metadata per lane: a lane holds, from bit 0, the
+  // 2:4 selections of the step's lower then upper TC_K words.
+  uint32_t job_meta_cols(const tj_t &job) const {
+    return std::max(1u, kFedpWords * 2 * elem_ratio(job.fmt_s) / 32);
+  }
+
+  static uint32_t scalar_thread(const instr_trace_t *trace) {
+    if (!trace->tmask.test(0)) {
+      std::cout << "Error: UMMA instruction without thread 0" << std::endl;
+      std::abort();
+    }
+    return 0;
+  }
+
+  static void tc_error(const char *op, int32_t cta, const char *err) {
+    std::cout << "Error: " << op << " (cta=" << cta << "): " << err << std::endl;
+    std::abort();
+  }
+
+  void job_decode(tj_t &job, uint32_t w, uint32_t a, uint32_t b) {
+    auto d = idesc_decode(w);
+    job.fmt_s = d.fmt_s;
+    job.fmt_d = vt::tcu_output_fmt(d.fmt_s);
+    job.sparse = d.sparse;
+    job.a_tmem = d.a_tmem;
+    job.acc_init = d.acc_init;
+    job.n_frag = d.n_frag;
+    job.taddr = d.d_col;
+    job.side = d.side_col;
+    job.a_base = d.a_tmem ? a : vt::smem_desc_offset(a);
+    job.lda = d.a_tmem ? 0 : vt::smem_desc_stride(a);
+    job.b_base = vt::smem_desc_offset(b);
+    job.ldb = vt::smem_desc_stride(b);
+
+    uint32_t d_end = job.taddr + job.n_frag * wg_cfg::tcN;
+    auto bad_columns = [&](uint32_t base, uint32_t cols) {
+      return (base % kFragCols) != 0 || base + cols > kTmemCols || (base < d_end && job.taddr < base + cols);
+    };
+    const char *err = nullptr;
+    if (job.sparse && !vt::sparse_format_supported(job.fmt_s)) {
+      err = "sparse MMA with an unsupported input format";
+    } else if (job.sparse && bad_columns(job.side, kFragCols)) {
+      err = "metadata columns misaligned, past TMEM or overlapping D";
+    } else if (vt::mx_scale_format(job.fmt_s) && bad_columns(job.side, this->mx_side_cols(job.n_frag))) {
+      err = "scale columns misaligned, past TMEM or overlapping D";
+    } else if (job.a_tmem && bad_columns(job.a_base, kFedpWords)) {
+      err = "A columns misaligned, past TMEM or overlapping D";
+    } else if (!job.a_tmem && job.lda == 0) {
+      err = "A must be row-major (a nonzero leading dimension)";
+    } else if (job.ldb == 0) {
+      err = "B must be K-major (a nonzero leading dimension)";
+    } else if (d_end > kTmemCols) {
+      err = "D columns exceed TMEM";
+    } else if (!vt::tcu_output_valid(job.fmt_s, job.fmt_d)) {
+      err = "unsupported input format";
+    }
+    if (err) {
+      tc_error("tc.mma", job.cta, err);
+    }
+    DT(3, simobject_->name() << " tc-mma: cta=" << job.cta << ", n_frag=" << job.n_frag
+                             << ", taddr=" << job.taddr << ", acc_init=" << job.acc_init
+                             << ", a_base=0x" << std::hex << job.a_base << ", b_base=0x" << job.b_base
+                             << ", lda=0x" << job.lda << ", ldb=0x" << job.ldb << std::dec);
+  }
+
+  // tc.cp source: the pre-packed fragment rows of columns [taddr, taddr + cols)
+  // in storage order, column group by column group, block by block, M step by M
+  // step, NT words each (word i*tcN + j is lane m*tcM + i, column j of the group).
+  void copy_check(const tj_t &job) {
+    const char *err = nullptr;
+    uint32_t words = job.cols * kTmemLanes;
+    if (job.cols == 0 || (job.cols % kFragCols) != 0 || (job.taddr % kFragCols) != 0) {
+      err = "copy columns must be whole fragment groups";
+    } else if ((job.a_base % (kCpRowWords * 4)) != 0 || (words % kCpRowWords) != 0) {
+      err = "copy source must be whole LMEM bank rows";
+    } else if (job.taddr + job.cols > kTmemCols) {
+      err = "copy columns exceed TMEM";
+    } else if (uint64_t(job.a_base) + uint64_t(words) * 4 > VX_CFG_LMEM_SIZE) {
+      err = "copy source exceeds LMEM";
+    }
+    if (err) {
+      tc_error("tc.cp", job.cta, err);
+    }
+    DT(3, simobject_->name() << " tc-cp: cta=" << job.cta << ", cols=" << job.cols
+                             << ", taddr=" << job.taddr << ", src=0x" << std::hex << job.a_base << std::dec);
+  }
+
+  // One read per LMEM bank row.
+  std::vector<TcuTbuf::LmemRead> copy_reads(const tj_t &job) const {
+    std::vector<TcuTbuf::LmemRead> reads;
+    uint32_t rows = job.cols * kTmemLanes / kCpRowWords;
+    for (uint32_t r = 0; r < rows; ++r) {
+      uint64_t addr = uint64_t(VX_MEM_LMEM_BASE_ADDR) + job.a_base + uint64_t(r) * kCpRowWords * 4;
+      TcuTbuf::LmemRead read;
+      for (uint32_t off = 0; off < kCpRowWords * 4; off += VX_CFG_MEM_BLOCK_SIZE) {
+        read.addrs.push_back((addr + off) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1));
+      }
+      std::sort(read.addrs.begin(), read.addrs.end());
+      read.addrs.erase(std::unique(read.addrs.begin(), read.addrs.end()), read.addrs.end());
+      reads.push_back(std::move(read));
+    }
+    return reads;
+  }
+
+  void copy_write(const tj_t &job, uint32_t row) {
+    auto &tbuf = simobject_->tbuf();
+    for (uint32_t w = row * kCpRowWords; w < (row + 1) * kCpRowWords; ++w) {
+      uint32_t frag = w / VX_CFG_NUM_THREADS;
+      uint32_t t = w % VX_CFG_NUM_THREADS;
+      uint32_t m = frag % wg_cfg::m_steps;
+      uint32_t b = (frag / wg_cfg::m_steps) % VX_CFG_NUM_TCU_BLOCKS;
+      copy_writes_.at(b) = true;
+      uint32_t g = frag / (wg_cfg::m_steps * VX_CFG_NUM_TCU_BLOCKS);
+      uint32_t lane = b * wg_cfg::xtileM + m * wg_cfg::tcM + t / wg_cfg::tcN;
+      uint32_t col = job.taddr + g * kFragCols + t % wg_cfg::tcN;
+      uint64_t addr = uint64_t(VX_MEM_LMEM_BASE_ADDR) + job.a_base + uint64_t(w) * 4;
+      auto line = tbuf->read_c(addr & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1));
+      if (!line) {
+        std::cout << "Error: tc.cp source line 0x" << std::hex << addr << std::dec << " was not read" << std::endl;
+        std::abort();
+      }
+      uint32_t word;
+      std::memcpy(&word, line->data() + (addr & (VX_CFG_MEM_BLOCK_SIZE - 1)), 4);
+      this->tmem_at(lane, col).u64 = nan_box(word);
+    }
+  }
+
+  // MX scales of a tensor op's step, kMxSf bytes per A row and B column (scale
+  // s covers the step's K elements from s * step_elems / kMxSf). A: lane l,
+  // columns side + s/4, byte s%4. B: byte q = col * kMxSf + s of a dense
+  // stream of NT*4-byte rows; row r is M step 1
+  // of block r % NUM_TCU_BLOCKS at group side/TC_N + 1 + r / NUM_TCU_BLOCKS.
+  static constexpr uint32_t kMxSf = vt::mx_max_fedp_sf(kFedpWords);
+  struct job_mx_t {
+    bool active = false;
+    uint32_t side = 0, m = 0, n = 0, block = 0;
+  };
+  job_mx_t job_mx_;
+
+  // Columns of an MX op's scales: the A scales' group, then the B scale
+  // rows, NUM_TCU_BLOCKS per group.
+  static uint32_t mx_side_cols(uint32_t n_frag) {
+    constexpr uint32_t kRowBytes = VX_CFG_NUM_THREADS * 4;
+    uint32_t rows = (n_frag * cfg::tcN * kMxSf + kRowBytes - 1) / kRowBytes;
+    return (1 + (rows + VX_CFG_NUM_TCU_BLOCKS - 1) / VX_CFG_NUM_TCU_BLOCKS) * cfg::tcN;
+  }
+
+  uint32_t tmem_scale_a(uint32_t i, uint32_t s) const {
+    uint32_t lane = job_mx_.block * wg_cfg::xtileM + job_mx_.m * cfg::tcM + i;
+    uint32_t word = this->tmem_at(lane, job_mx_.side + s / 4).u32;
+    return (word >> (8 * (s % 4))) & 0xff;
+  }
+
+  uint32_t tmem_scale_b(uint32_t j, uint32_t s) const {
+    constexpr uint32_t kRowBytes = VX_CFG_NUM_THREADS * 4;
+    uint32_t q = (job_mx_.n * cfg::tcN + j) * kMxSf + s;
+    uint32_t r = q / kRowBytes;
+    uint32_t o = q % kRowBytes;
+    uint32_t blk = r % VX_CFG_NUM_TCU_BLOCKS;
+    uint32_t g = job_mx_.side / cfg::tcN + 1 + r / VX_CFG_NUM_TCU_BLOCKS;
+    uint32_t w = o / 4;
+    uint32_t lane = blk * wg_cfg::xtileM + cfg::tcM + w / cfg::tcN;
+    uint32_t word = this->tmem_at(lane, g * cfg::tcN + w % cfg::tcN).u32;
+    return (word >> (8 * (o % 4))) & 0xff;
+  }
+
+  // Latch the op's metadata from TMEM into each block's job metadata slot, in
+  // the bank layout mma_lmem reads: one fragment group, both M steps, once.
+  void job_load_meta(const tj_t &job) {
+    uint32_t row_w = cfg::tcK * 2 * elem_ratio(job.fmt_s);
+    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+      auto &meta = sparse_meta_.at(this->meta_slot(kJobKeyBase + b));
+      std::fill(meta.begin(), meta.end(), 0);
+      for (uint32_t lane = 0; lane < wg_cfg::xtileM; ++lane) {
+        uint32_t m = lane / cfg::tcM;
+        uint32_t i = lane % cfg::tcM;
+        for (uint32_t h = 0; h < kFedpWords / cfg::tcK; ++h) {
+          for (uint32_t bit = 0; bit < row_w; ++bit) {
+            uint32_t src = h * row_w + bit;
+            uint32_t word = this->tmem_at(b * wg_cfg::xtileM + lane, job.side + src / 32).u32;
+            uint32_t dst = i * row_w + bit;
+            uint32_t bank = m * (cfg::k_steps / 2) + h;
+            meta.at(bank * kMaxMetaCols + dst / 32) |= ((word >> (src % 32)) & 1u) << (dst % 32);
+          }
+        }
+      }
+    }
+  }
+
+  // Point each block's LMEM descriptors at the op's K step.
+  void job_set_descs(const tj_t &job) {
+    uint32_t e_bits = elem_bits(job.fmt_s);
+    uint64_t a_addr = uint64_t(VX_MEM_LMEM_BASE_ADDR) + job.a_base;
+    uint64_t b_addr = uint64_t(VX_MEM_LMEM_BASE_ADDR) + job.b_base;
+    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+      auto &d = lmem_desc_[kJobKeyBase + b];
+      d[0] = {a_addr + uint64_t(b) * wg_cfg::xtileM * job.lda, job.lda * 8 / e_bits, false};
+      d[1] = {b_addr, job.ldb * 8 / e_bits, false};
+    }
+  }
+
+  // A dense K-major block's row reads stay in flight together.
+  static uint32_t job_b_inflight(const tj_t &job) {
+    return (!job.sparse && job.ldb != 0) ? cfg::tcN : 1;
+  }
+
+  tbuf_req_t job_req(const tj_t &job, uint32_t b, uint32_t n = 0) const {
+    tbuf_req_t req;
+    req.valid = true;
+    req.wid = kJobKeyBase + b;
+    req.cta = job.cta;
+    req.a_is_smem = !job.a_tmem;
+    req.is_sparse = job.sparse;
+    req.step_m = job.m;
+    req.step_n = n;
+    req.xtile_n = job.n_frag * cfg::tcN;
+    req.fmt_s = job.fmt_s;
+    return req;
+  }
+
+  // TMEM reads ahead of an MMA's first step: the metadata row, then A, one
+  // fragment group (both M steps) per read.
+  uint32_t job_pro_reads(const tj_t &job) const {
+    bool side = job.sparse || vt::mx_scale_format(job.fmt_s);
+    return (side ? 1 : 0) + (job.a_tmem ? kFedpWords / kFragCols : 0);
+  }
+
+  // A step retires after the last block writes back.
+  void steps_retire(uint64_t now) {
+    while (!step_wb_.empty() && step_wb_.front().due < now) {
+      step_wb_.pop_front();
+      ++steps_done_;
+    }
+  }
+
+  bool job_writing(uint64_t now, uint32_t block) const {
+    if (copy_writes_.at(block) || (step_taken_[block] && step_due_[block] == now)) {
+      return true;
+    }
+    return std::any_of(step_wb_.begin(), step_wb_.end(), [block, now](const tc_wb_t& wb) {
+      return wb.block_due[block] == now;
+    });
+  }
+
+  // Consecutive MMAs on the same accumulators: a step waits while its C
+  // fragment's D write-back is still in flight.
+  bool row_hazard(uint32_t m, uint32_t col0) const {
+    for (auto &wb : step_wb_) {
+      if (wb.m == m && wb.col0 == col0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // ---- contract checker ----
+
+  void span_settle() {
+    while (!spans_.empty() && spans_.front().steps <= steps_done_) {
+      spans_.pop_front();
+    }
+  }
+
+  // A transfer or dealloc of the CTA's columns [lo, hi) while an op of the CTA
+  // that reads or writes them is unsettled breaks the tcgen05 ordering contract.
+  void contract_check(const char *op, int32_t cta, uint32_t lo, uint32_t hi, bool is_write) {
+    this->span_settle();
+    for (auto &s : spans_) {
+      if (s.cta != cta) {
+        continue;
+      }
+      bool d_hit = lo < s.d_hi && s.d_lo < hi;
+      bool r_hit = (lo < s.a_hi && s.a_lo < hi) || (lo < s.s_hi && s.s_lo < hi);
+      if (d_hit || (is_write && r_hit)) {
+        std::cout << "Error: TMEM contract violation: " << op << " (cta=" << cta << ") of columns ["
+                  << lo << ", " << hi << ") while tensor op " << s.seq
+                  << " still uses them; wait for its tc.commit barrier (and umma::wait_st before an MMA reads stored columns)" << std::endl;
+        std::abort();
+      }
+    }
+  }
+
+  // An MMA's prologue reads its A and metadata columns with no write-back
+  // check: an earlier op still writing them breaks the ordering contract.
+  void pro_check(const tj_t &job) {
+    this->span_settle();
+    uint32_t side = side_cols(job);
+    for (auto &s : spans_) {
+      if (s.seq >= job.seq) {
+        continue;
+      }
+      bool a_hit = job.a_tmem && job.a_base < s.d_hi && s.d_lo < job.a_base + kFedpWords;
+      bool s_hit = side && job.side < s.d_hi && s.d_lo < job.side + side;
+      if (a_hit || s_hit) {
+        std::cout << "Error: TMEM contract violation: tc.mma " << job.seq << " (cta=" << job.cta
+                  << ") reads its " << (a_hit ? "A" : "metadata") << " columns while tensor op " << s.seq
+                  << " still writes them; wait for its tc.commit barrier" << std::endl;
+        std::abort();
+      }
+    }
+  }
+
+  static uint32_t side_cols(const tj_t &job) {
+    return vt::mx_scale_format(job.fmt_s) ? mx_side_cols(job.n_frag) : (job.sparse ? kFragCols : 0);
+  }
+
+  void span_post(const tj_t &job) {
+    tc_span_t s{job.cta, job.seq, 0, 0, 0, 0, 0, 0};
+    if (job.kind == tc_kind_t::CP) {
+      s.d_lo = job.taddr;
+      s.d_hi = job.taddr + job.cols;
+    } else {
+      s.d_lo = job.taddr;
+      s.d_hi = job.taddr + job.n_frag * wg_cfg::tcN;
+      if (job.a_tmem) {
+        s.a_lo = job.a_base;
+        s.a_hi = job.a_base + kFedpWords;
+      }
+      if (auto cols = side_cols(job)) {
+        s.s_lo = job.side;
+        s.s_hi = job.side + cols;
+      }
+    }
+    spans_.push_back(s);
+  }
+
+  void span_ran(uint64_t seq) {
+    for (auto &s : spans_) {
+      if (s.seq == seq) {
+        s.steps = steps_issued_;
+      }
+    }
+  }
+
+  // ---- engine ----
+
+  // One commit arrival per cycle, the oldest first, once its steps are written.
+  void job_bar_op() {
+    if (tc_commits_.empty() || tc_commits_.front().target > steps_done_) {
+      return;
+    }
+    auto &c = tc_commits_.front();
+    DT(3, simobject_->name() << " tc-commit: bar=0x" << std::hex << c.bar << std::dec);
+    BarArrive arrive;
+    arrive.bar_id = bar_decode_id(c.bar, VX_CFG_NUM_BARRIERS);
+    arrive.count = c.cnt;
+    arrive.wid = c.wid;
+    arrive.check_phase = false;
+    if (!simobject_->bar_arrive_out.try_send(arrive, kArrivalDelay - 1)) {
+      return;
+    }
+    tc_commits_.pop_front();
+  }
+
+  // An op leaving the engine posts its commits, marking the steps issued so far.
+  bool job_post_commits(const tj_t &job) {
+    if (tc_commits_.size() + job.ncommit > kTcCommitQueue) {
+      return false;
+    }
+    for (uint32_t c = 0; c < job.ncommit; ++c) {
+      tc_commits_.push_back({job.bar[c], job.cnt[c], job.wid, steps_issued_});
+    }
+    return true;
+  }
+
+  // A tc.commit rides on the youngest op not yet out of the engine, or posts
+  // at once when there is none; else it queues as an op of its own.
+  // The running op takes one only while it is a tc.mma short of its last step.
+  bool run_open() const {
+    return run_valid_ && run_.kind == tc_kind_t::MMA && !(run_.m + 1 == wg_cfg::m_steps && run_.n + 1 == run_.n_frag);
+  }
+
+  void tc_commit(int32_t cta, uint32_t wid, uint32_t bar, uint32_t cnt) {
+    tj_t *young = !ops_.empty() ? &ops_.back() : (this->run_open() ? &run_ : nullptr);
+    if (young != nullptr && young->ncommit < kOpCommits) {
+      young->bar[young->ncommit] = bar;
+      young->cnt[young->ncommit] = cnt;
+      ++young->ncommit;
+      return;
+    }
+    tj_t job;
+    job.kind = tc_kind_t::COMMIT;
+    job.cta = cta;
+    job.wid = wid;
+    job.seq = tj_seq_++;
+    job.ncommit = 1;
+    job.bar[0] = bar;
+    job.cnt[0] = cnt;
+    ops_.push_back(job);
+  }
+
+  bool tc_commit_ready() const {
+    tj_t const *young = !ops_.empty() ? &ops_.back() : (this->run_open() ? &run_ : nullptr);
+    return (young != nullptr && young->ncommit < kOpCommits) || ops_.size() < kOpQueue;
+  }
+
+  void job_step() {
+    uint64_t now = SimPlatform::instance().cycles();
+    copy_writes_.fill(false);
+    this->steps_retire(now);
+    this->job_bar_op();
+
+    if (!tc_commits_.empty() || (run_valid_ && run_.kind == tc_kind_t::CP)) {
+      cyc_.other = true;
+    }
+
+    // A tmem.ld has priority over the running op's TMEM reads; the op loses
+    // the cycle after the transfer's.
+    bool rd_taken = tmem_rd_taken_;
+    tmem_rd_taken_ = false;
+
+    if (run_valid_) {
+      if (run_.kind == tc_kind_t::CP) {
+        this->job_copy(now);
+      } else {
+        this->job_run(run_, rd_taken);
+      }
+      if (run_valid_) {
+        return;
+      }
+    }
+    // The datapath is free: the head op takes it in the same cycle.
+    if (ops_.empty()) {
+      return;
+    }
+    auto &head = ops_.front();
+    if (head.kind == tc_kind_t::COMMIT) {
+      if (this->job_post_commits(head)) {
+        ops_.pop_front();
+      }
+      return;
+    }
+    run_ = head;
+    run_valid_ = true;
+    ops_.pop_front();
+    cyc_.other = true;
+    if (run_.kind == tc_kind_t::CP) {
+      DT(3, simobject_->name() << " tc-cp-run: cta=" << run_.cta);
+      run_.start_at = now + 1;
+    } else {
+      DT(3, simobject_->name() << " tc-run: cta=" << run_.cta);
+      run_.start_at = now + 1;
+      this->job_set_descs(run_);
+    }
+  }
+
+  // The copy's rows land in TMEM once read; the op then leaves the engine.
+  // It starts once the steps in flight are written back, as its rows share
+  // the write port with them.
+  void job_copy(uint64_t now) {
+    auto &tbuf = simobject_->tbuf();
+    if (!run_.copying) {
+      if (now >= run_.start_at && steps_done_ == steps_issued_) {
+        tbuf->fill_c(this->copy_reads(run_));
+        run_.copying = true;
+      }
+      return;
+    }
+    // A bank row may span multiple memory blocks. Its last response
+    // occupies only the write ports of the blocks mapped to this row.
+    constexpr uint32_t lines = (kCpRowWords * 4 + VX_CFG_MEM_BLOCK_SIZE - 1) / VX_CFG_MEM_BLOCK_SIZE;
+    if (run_.rows_written < tbuf->done_c() / lines) {
+      this->copy_write(run_, run_.rows_written++);
+      return;
+    }
+    if (tbuf->filling_c()) {
+      return;
+    }
+    if (!this->job_post_commits(run_)) {
+      return;
+    }
+    this->span_ran(run_.seq);
+    run_valid_ = false;
+  }
+
+  // Each block takes a step once. Advance after the last block accepts it.
+  void job_run(tj_t &job, bool rd_taken) {
+    auto &tbuf = simobject_->tbuf();
+    uint64_t now = SimPlatform::instance().cycles();
+    if (now < job.start_at) {
+      cyc_.other = true;
+      return;
+    }
+
+    // Prologue: metadata and A come over the TMEM read port, all blocks in
+    // parallel, ahead of the first step.
+    uint32_t pro_reads = this->job_pro_reads(job);
+    if (job.pro_done < pro_reads) {
+      if (job.pro_done == 0) {
+        this->pro_check(job);
+      }
+      if (!rd_taken && ++job.pro_done == pro_reads) {
+        if (job.sparse) {
+          this->job_load_meta(job);
+        }
+        job.a_valid = job.a_tmem;
+      }
+      ++perf_stats_.tbuf_stalls;
+      cyc_.opnd = true;
+      return;
+    }
+
+    bool landed = false;
+    if (!job.a_valid) {
+      if (!job.a_fetching) {
+        for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+          tbuf->fill_a(b, this->a_refill(this->job_req(job, b)));
+        }
+        job.a_fetching = true;
+      } else {
+        bool filling = false;
+        for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+          filling |= tbuf->filling_a(b);
+        }
+        if (!filling) {
+          job.a_fetching = false;
+          job.a_valid = true;
+          landed = true;
+        }
+      }
+    }
+
+    constexpr uint32_t kBAhead = VX_CFG_TCU_UMMA_B_AHEAD;
+    bool b_deep = (kBAhead > 0) && !job.sparse && job.ldb != 0;
+    if (b_deep) {
+      // Blocks up to kBAhead past the one in use are requested as the walk
+      // frees their slots; a block is resident once all its lines returned.
+      uint32_t before = job.b_avail;
+      while (job.b_avail < job.b_req && tbuf->done_b() >= job.b_cum.at(job.b_avail)) {
+        ++job.b_avail;
+      }
+      landed |= (before <= job.n && job.n < job.b_avail);
+      while (job.b_req < job.n_frag && job.b_req <= job.n + kBAhead) {
+        auto reads = this->b_refill(this->job_req(job, 0, job.b_req));
+        uint64_t lines = job.b_cum.empty() ? 0 : job.b_cum.back();
+        for (auto &r : reads) {
+          lines += r.addrs.size();
+        }
+        job.b_cum.push_back(lines);
+        if (job.b_req == 0) {
+          tbuf->fill_b(std::move(reads), kBAhead * this->job_b_inflight(job));
+        } else {
+          tbuf->prefetch_b(std::move(reads));
+        }
+        ++job.b_req;
+      }
+    } else if (job.b_fetching) {
+      if (!tbuf->filling_b()) {
+        job.b_fetching = false;
+        job.b_valid = true;
+        landed = (job.b_n == job.n);
+      }
+    } else if (!job.b_valid || job.b_n != job.n) {
+      tbuf->fill_b(this->b_refill(this->job_req(job, 0, job.n)), this->job_b_inflight(job));
+      job.b_fetching = true;
+      job.b_valid = false;
+      job.b_n = job.n;
+    }
+    bool b_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
+
+    // A step presents the cycle after its operands land.
+    if (!job.a_valid || !b_ready || landed) {
+      ++perf_stats_.tbuf_stalls;
+      cyc_.opnd = true;
+      return;
+    }
+    uint32_t col0 = job.taddr + job.n * wg_cfg::tcN;
+    bool zero_c = job.acc_init;
+    bool last_step = (job.m + 1 == wg_cfg::m_steps) && (job.n + 1 == job.n_frag);
+    if (step_wb_.size() >= kWritebackDepth || (rd_taken && !step_pending_)
+     || (!zero_c && this->row_hazard(job.m, col0))
+     || (last_step && tc_commits_.size() + job.ncommit > kTcCommitQueue)) {
+      cyc_.other = true;
+      return;
+    }
+
+    // Thread t of fragment (m, n) is M row m*tcM + t/tcN, N column n*tcN + t%tcN.
+    uint32_t xtile_n = job.n_frag * cfg::tcN;
+    static const RegDataVec kNone;
+    RegDataVec c_frag(VX_CFG_NUM_THREADS);
+    RegDataVec d_frag(VX_CFG_NUM_THREADS);
+    RegDataVec a_lo(VX_CFG_NUM_THREADS);
+    RegDataVec a_hi(VX_CFG_NUM_THREADS);
+    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+      if (step_taken_[b]) {
+        continue;
+      }
+      step_offer_[b] = true;
+      if (core_blocked_[b]) {
+        cyc_.other = true;
+        continue;
+      }
+      step_taken_[b] = true;
+      step_due_[b] = now + kFedpLatency;
+      ++cyc_.busy_blocks;
+      uint32_t lane0 = b * wg_cfg::xtileM + job.m * wg_cfg::tcM;
+      if (job.a_tmem) {
+        // The operand layout of the register-A path: rs1 lower, rs2 upper K words.
+        for (uint32_t i = 0; i < cfg::tcM; ++i) {
+          for (uint32_t z = 0; z < cfg::tcK; ++z) {
+            a_lo.at(i * cfg::tcK + z) = this->tmem_at(lane0 + i, job.a_base + z);
+            if constexpr (kFedpWords > cfg::tcK) {
+              a_hi.at(i * cfg::tcK + z) = this->tmem_at(lane0 + i, job.a_base + cfg::tcK + z);
+            }
+          }
+        }
+      }
+      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+        c_frag.at(t) = zero_c ? reg_data_t{}
+                              : this->tmem_at(lane0 + t / wg_cfg::tcN, col0 + t % wg_cfg::tcN);
+      }
+      cur_block_ = b;
+      job_mx_ = {vt::mx_scale_format(job.fmt_s), job.side, job.m, job.n, b};
+      this->mma_lmem(kJobKeyBase + b, job.fmt_s, job.fmt_d, job.m, job.n, 0,
+                     job.a_tmem ? a_lo : kNone, job.a_tmem ? a_hi : kNone, c_frag, d_frag,
+                     job.sparse, !job.a_tmem, xtile_n);
+      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+        this->tmem_at(lane0 + t / wg_cfg::tcN, col0 + t % wg_cfg::tcN) = d_frag.at(t);
+      }
+    }
+    step_pending_ = !std::all_of(step_taken_.begin(), step_taken_.end(), [](bool taken) { return taken; });
+    if (step_pending_) {
+      return;
+    }
+    step_taken_.fill(false);
+    ++perf_stats_.tj_mma_uops;
+    ++steps_issued_;
+    step_wb_.push_back({now + kFedpLatency, job.m, col0, step_due_});
+
+    if (++job.m < wg_cfg::m_steps) {
+      return;
+    }
+    job.m = 0;
+    if (++job.n < job.n_frag) {
+      return;
+    }
+    // Last step issued: the op leaves the engine and posts its commits; its
+    // write-backs settle it.
+    this->job_post_commits(job);
+    this->span_ran(job.seq);
+    run_valid_ = false;
+  }
+
+  // ---- allocation ----
+
+  // The lowest free run of `chunks` chunks aligned to its size, or ~0.
+  uint32_t alloc_fit(uint32_t chunks) const {
+    uint32_t mask = (chunks == 32) ? ~0u : ((1u << chunks) - 1);
+    for (uint32_t i = 0; i + chunks <= kAllocChunks; i += chunks) {
+      if ((tmem_used_ & (mask << i)) == 0) {
+        return i;
+      }
+    }
+    return ~0u;
+  }
+
+  // Allocates the run of k chunks from chunk first to the trace's CTA, the
+  // column to thread 0; the other threads get a poison value, an address no
+  // transfer accepts. A CTA deallocates its columns before it exits, so its
+  // slot holds none of its previous CTA's.
+  void alloc_take(instr_trace_t *trace, uint32_t first, uint32_t k) {
+    auto &csrs = sched_.warp(trace->wid).cta_csrs;
+    int32_t cta = (int32_t)csrs.cta_id;
+    std::array<uint32_t, 3> blk{csrs.block_idx[0], csrs.block_idx[1], csrs.block_idx[2]};
+    for (uint32_t i = 0; i < kAllocChunks; ++i) {
+      if (((tmem_used_ >> i) & 1u) && tmem_owner_.at(i) == cta && tmem_owner_blk_.at(i) != blk) {
+        std::cout << "Error: TMEM columns of CTA slot " << cta
+                  << "'s previous CTA were never deallocated" << std::endl;
+        std::abort();
+      }
+    }
+    uint32_t mask = (k == 32) ? ~0u : ((1u << k) - 1);
+    tmem_used_ |= mask << first;
+    for (uint32_t i = first; i < first + k; ++i) {
+      tmem_owner_.at(i) = cta;
+      tmem_owner_blk_.at(i) = blk;
+    }
+    auto &rd_data = trace->dst_data;
+    rd_data.resize(VX_CFG_NUM_THREADS);
+    for (auto &rd : rd_data) {
+      rd.u = ~0u;
+    }
+    rd_data.at(0).u = first * kAllocCols;
+  }
+#endif // VX_CFG_TCU_UMMA_ENABLE
 #endif // VX_CFG_TCU_WGMMA_ENABLE
 
 
@@ -1482,27 +2637,54 @@ public:
       std::abort();
     }
 
-    uint32_t ratio   = elem_ratio(fmt_s);
-    uint32_t k_words = is_sparse ? cfg::tcK : kFedpWords;
+    // NRC: cd_nregs 0/1/2 → 8/16/32; xtileN = NRC * NT / xtileM.
+    uint32_t nrc = (cd_nregs == 0) ? 8 : (cd_nregs == 1) ? 16
+                                                         : 32;
+    uint32_t xtile_n = (nrc * VX_CFG_NUM_THREADS) / wg_cfg::xtileM;
 
     // Decode smem descriptors (B always from smem, A optionally).
     if (is_setup_uop) {
       wgmma_desc_[wid][0] = a_desc;
       wgmma_desc_[wid][1] = b_desc;
       this->decode_descs(wid, fmt_s, is_a_smem, is_sparse);
-      uint32_t nrc = (cd_nregs == 0) ? 8 : (cd_nregs == 1) ? 16 : 32;
-      cur_xtile_n_ = (nrc * VX_CFG_NUM_THREADS) / wg_cfg::xtileM;
+      cur_xtile_n_ = xtile_n;
       return;
     }
 
-    lmem_desc_t sd_a = lmem_desc_[wid][0];
-    lmem_desc_t sd_b = lmem_desc_[wid][1];
-    cur_is_sparse_ = is_sparse;
-    // NRC: cd_nregs 0/1/2 → 8/16/32; xtileN = NRC * NT / xtileM.
-    {
-      uint32_t nrc = (cd_nregs == 0) ? 8 : (cd_nregs == 1) ? 16 : 32;
-      cur_xtile_n_ = (nrc * VX_CFG_NUM_THREADS) / wg_cfg::xtileM;
+    this->mma_lmem(wid, fmt_s, fmt_d, step_m, step_n, step_k,
+                   rs1_data, rs2_data, rs3_data, rd_data,
+                   is_sparse, is_a_smem, xtile_n);
+    __unused(b_desc);
+  }
+
+  // One WGMMA compute uop with B (and A when is_a_smem) read through the tile
+  // buffers. `key` selects the decoded LMEM descriptors.
+  void mma_lmem(uint32_t key,
+                uint32_t fmt_s,
+                uint32_t fmt_d,
+                uint32_t step_m,
+                uint32_t step_n,
+                uint32_t step_k,
+                const RegDataVec &rs1_data,
+                const RegDataVec &rs2_data,
+                const RegDataVec &rs3_data,
+                RegDataVec &rd_data,
+                bool is_sparse,
+                bool is_a_smem,
+                uint32_t xtile_n) {
+    uint32_t wid = key;
+    uint32_t ratio = elem_ratio(fmt_s);
+    uint32_t k_words = is_sparse ? wg_cfg::sp_k_words : kFedpWords;
+    lmem_desc_t sd_a = lmem_desc_[key][0];
+    lmem_desc_t sd_b = lmem_desc_[key][1];
+    if (is_sparse && kSpFullK && sd_b.ldm == 0) {
+      // A block-major sparse B block holds tcK K words, not the fedpK a
+      // full-K sparse step consumes.
+      std::cout << "Error: a full-K sparse step requires a K-major B descriptor (ldm != 0)" << std::endl;
+      std::abort();
     }
+    cur_is_sparse_ = is_sparse;
+    cur_xtile_n_ = xtile_n;
 
     reg_data_t a_tile[cfg::tcM * kFedpWords] = {};
     for (uint32_t i = 0; i < cfg::tcM; ++i) {
@@ -1526,13 +2708,15 @@ public:
     if (is_sparse) {
       uint32_t ebits       = elem_bits(fmt_s);
       uint32_t rtl_i_ratio = 32 / ebits;
-      uint32_t meta_row_w  = k_words * 2 * rtl_i_ratio;
-      // Bank encoding {step_m, step_k_half}: m=1 → bank (cfg::k_steps/2).
-      uint32_t wg_bank = step_m * (cfg::k_steps / 2) + step_k;
+      // One metadata bank per tcK compressed words: bank {step_m,
+      // step_k_half}, m=1 -> bank (cfg::k_steps/2). A full-K sparse step spans
+      // two banks (its upper FEDP half reads {step_m, 1}).
+      uint32_t meta_row_w = cfg::tcK * 2 * rtl_i_ratio;
+      uint32_t wg_bank = 0;
       // Metadata is preloaded into sparse_meta_ via TCU_LD before dispatch.
       auto meta_bit_wg = [&](uint32_t bit_idx) -> uint32_t {
         uint32_t word_idx = wg_bank * kMaxMetaCols + bit_idx / 32;
-        uint32_t word_val = sparse_meta_.at(wid).at(word_idx);
+        uint32_t word_val = sparse_meta_.at(this->meta_slot(wid)).at(word_idx);
         // Trace: META_RD (CSV: wid,step_m,step_k,bank,value).
         if (const char* p = std::getenv("VORTEX_TCU_TRACE")) {
           if (p[0] == '1' && (bit_idx % 32) == 0) {
@@ -1547,10 +2731,12 @@ public:
         for (uint32_t j = 0; j < cfg::tcN; ++j) {
           uint32_t b_col_idx = step_n * cfg::tcN + j;
           for (uint32_t z = 0; z < k_words; ++z) {
+            uint32_t zz = z % cfg::tcK;
+            wg_bank = step_m * (cfg::k_steps / 2) + step_k + z / cfg::tcK;
             uint32_t lo = 0, hi = 0;
             for (uint32_t b = 0; b < rtl_i_ratio; ++b) {
-              lo |= meta_bit_wg(row_base + rtl_i_ratio * z              + b) << b;
-              hi |= meta_bit_wg(row_base + rtl_i_ratio * (k_words + z) + b) << b;
+              lo |= meta_bit_wg(row_base + rtl_i_ratio * zz + b) << b;
+              hi |= meta_bit_wg(row_base + rtl_i_ratio * (cfg::tcK + zz) + b) << b;
             }
             constexpr uint32_t kCompression = 2;
             uint32_t k_elem_b0 = (step_k * k_words + z) * ratio * kCompression;
@@ -1586,7 +2772,6 @@ public:
               a_tile, b_tile, rs3_data, rd_data,
               is_sparse, k_words, k_words,
               wg_cfg::k_steps * wg_cfg::fedpK);
-    __unused(b_desc);
   }
 
   const PerfStats& perf_stats() const {
@@ -1652,11 +2837,26 @@ private:
     uint32_t ratio = elem_ratio(fmt_s);
     uint32_t scale_blocks_k = mx_tile_scale_blocks(fmt_s, tile_k_words);
     uint32_t block_size = vt::mx_scale_block_size(fmt_s);
-    auto scale_a = [&](uint32_t elem_k) {
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    // A tensor op's step reads its scales from TMEM (tmem_scale_a/b).
+    bool job_mx = (wid >= kJobKeyBase) && job_mx_.active;
+    uint32_t step_elems = fedp_words * ratio * (is_sparse ? 2 : 1);
+#endif
+    auto scale_a = [&](uint32_t elem_k) -> uint32_t {
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      if (job_mx) {
+        return this->tmem_scale_a(i, elem_k * kMxSf / step_elems);
+      }
+#endif
       uint32_t row = step_m * cfg::tcM + i;
       return meta_byte(mx_meta_a_.at(wid), row * scale_blocks_k + elem_k / block_size);
     };
-    auto scale_b = [&](uint32_t elem_k) {
+    auto scale_b = [&](uint32_t elem_k) -> uint32_t {
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      if (job_mx) {
+        return this->tmem_scale_b(j, elem_k * kMxSf / step_elems);
+      }
+#endif
       uint32_t col = step_n * cfg::tcN + j;
       return meta_byte(mx_meta_b_.at(wid), col * scale_blocks_k + elem_k / block_size);
     };
@@ -1882,7 +3082,8 @@ private:
     if (!pack_along_row) {
       uint32_t b = cur_block_;
       return gather_word([&](uint64_t addr) { return tbuf->read_a(b, addr); },
-                         desc, row, col, fmt_s, pack_along_row, false, cur_is_sparse_);
+                         desc, row, col, fmt_s, pack_along_row, false,
+                         cur_is_sparse_ && !kSpFullK);
     }
     return gather_word([&](uint64_t addr) { return tbuf->read_b(addr); },
                        desc, row, col, fmt_s, pack_along_row, sparse_b, false);
@@ -1891,6 +3092,16 @@ private:
   static constexpr uint32_t kSparseKSteps = cfg::k_steps / 2;
   static constexpr uint32_t kMetaBanks = cfg::m_steps * kSparseKSteps;
   static constexpr uint32_t kMaxMetaCols = VX_CFG_NUM_THREADS / 2;
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  // Tensor jobs hold one K-tile's metadata per block, after the warps' slots.
+  static constexpr uint32_t kMetaSlots = VX_CFG_NUM_WARPS + VX_CFG_NUM_TCU_BLOCKS;
+  uint32_t meta_slot(uint32_t key) const {
+    return (key >= kJobKeyBase) ? (VX_CFG_NUM_WARPS + key - kJobKeyBase) : key;
+  }
+#else
+  static constexpr uint32_t kMetaSlots = VX_CFG_NUM_WARPS;
+  uint32_t meta_slot(uint32_t key) const { return key; }
+#endif
 
   // FEDP tile computation for both WMMA and WGMMA.
   // a_tile: [tcM][k_words] flat array of pre-loaded A operand words.
@@ -1945,6 +3156,11 @@ private:
   std::unordered_map<uint32_t, lmem_desc_t[2]> lmem_desc_;
   std::array<std::array<uint32_t, 2>, VX_CFG_NUM_WARPS> wgmma_desc_;
   mutable PerfStats perf_stats_;
+  // This cycle's MMA activity, for the busy/wait breakdown.
+  struct {
+    uint32_t busy_blocks;
+    bool opnd, other;
+  } cyc_ = {};
   // Per-block guard: execute already happened for this trace; reset on pop().
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> exec_done_;
   // Output slices of the head uop already through the FEDP array.
@@ -1964,6 +3180,34 @@ private:
   std::array<abuf_slot_t, VX_CFG_NUM_TCU_BLOCKS> abuf_;
   bbuf_slot_t bbuf_;
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> b_ahead_{}; // another block is behind this one, as of the last cycle
+#endif
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  std::vector<reg_data_t> tmem_; // [lane][column]
+  std::deque<tj_t> ops_;         // posted tc.mma / tc.cp / tc.commit, in order
+  tj_t run_;                     // the op the engine runs
+  bool run_valid_ = false;
+  std::deque<tc_commit_t> tc_commits_;
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> copy_writes_{};
+  std::deque<tc_wb_t> step_wb_; // in-flight steps' D write-backs, in order
+  std::deque<tc_span_t> spans_; // unsettled ops, for the contract checker
+  uint64_t steps_issued_ = 0;
+  uint64_t steps_done_ = 0;
+  bool tj_port_busy_ = false;
+  bool tmem_rd_taken_ = false;
+  std::array<std::deque<instr_trace_t*>, VX_CFG_NUM_TCU_BLOCKS> op_skid_;
+  std::array<uint64_t, VX_CFG_NUM_TCU_BLOCKS> transfer_ready_{};
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> skid_done_{};
+  bool step_pending_ = false;
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> step_taken_{};
+  std::array<uint64_t, VX_CFG_NUM_TCU_BLOCKS> step_due_{};
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> hold_warp_{};
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> core_blocked_{};
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> step_offer_{};
+  uint64_t tj_seq_ = 0;
+  std::array<int32_t, kAllocChunks> tmem_owner_{};
+  std::array<std::array<uint32_t, 3>, kAllocChunks> tmem_owner_blk_{}; // the owner CTA's block index
+  std::array<instr_trace_t *, VX_CFG_NUM_TCU_BLOCKS> alloc_wait_{};    // a waiting allocation per block
+  uint32_t tmem_used_ = 0;                                             // allocated kAllocCols-column chunks, bit per chunk
 #endif
 };
 
@@ -1990,6 +3234,20 @@ op_string_t TcuUnit::op_string(TcuType tcu_type, IntrTcuArgs args) {
              + std::string(vt::fmt_string(args.fmt_s)) + ".slot" + std::to_string(args.fmt_d & 0xf), ""};
   case TcuType::WG_COMMIT:
     return {"WG_COMMIT", ""};
+  case TcuType::TMEM_LD:
+    return {std::string(args.tmem_row ? "TMEM_LD.F." : "TMEM_LD.") + std::to_string(args.tmem_n) + "." + std::to_string(args.tmem_idx), ""};
+  case TcuType::TMEM_ST:
+    return {std::string(args.tmem_row ? "TMEM_ST.F." : "TMEM_ST.") + std::to_string(args.tmem_n) + "." + std::to_string(args.tmem_idx), ""};
+  case TcuType::TMEM_ALLOC:
+    return {"TMEM_ALLOC", ""};
+  case TcuType::TMEM_DEALLOC:
+    return {"TMEM_DEALLOC", ""};
+  case TcuType::TC_MMA:
+    return {"TC_MMA", ""};
+  case TcuType::TC_COMMIT:
+    return {"TC_COMMIT", ""};
+  case TcuType::TC_CP:
+    return {"TC_CP", ""};
   default:
     std::abort();
   }
@@ -2006,6 +3264,12 @@ uint32_t TcuUopGen::uop_count(const Instr& instr) {
   auto args = std::get<IntrTcuArgs>(instr.get_args());
 #endif
 
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  if (tcu_is_tmem(tcu_type)) {
+    return std::get<IntrTcuArgs>(instr.get_args()).tmem_n;
+  }
+#endif
+
   if (tcu_is_wmma(tcu_type)) {
     using wmma = vt::wmma_config_t<VX_CFG_NUM_THREADS>;
     bool is_sparse = tcu_is_sparse(tcu_type);
@@ -2020,7 +3284,7 @@ uint32_t TcuUopGen::uop_count(const Instr& instr) {
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
   if (tcu_is_wgmma(tcu_type)) {
     bool is_sparse = tcu_is_sparse(tcu_type);
-    bool needs_setup = kFedp2K && !args.is_a_smem && !is_sparse;
+    bool needs_setup = wgmma_needs_setup(args.is_a_smem, is_sparse);
     uint32_t nrc = (args.cd_nregs == 0) ? 8 : (args.cd_nregs == 1) ? 16 : 32;
     uint32_t k_count = is_sparse ? std::max(1u, wg_cfg::k_steps / 2) : wg_cfg::k_steps;
     uint32_t mma_uops = k_count * nrc;
@@ -2042,6 +3306,29 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::TCU);
   uop_instr->set_parent_uuid(parent_uuid);
   uop_instr->set_fcsr_use(macro_instr.fcsr_reads(), macro_instr.fcsr_writes());
+
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  if (tcu_is_tmem(tcu_type)) {
+    // Uop i moves FP register (f + i) to or from its TMEM columns.
+    uint32_t freg = (tcu_type == TcuType::TMEM_LD) ? args.fmt_d : args.fmt_s;
+    if (freg + args.tmem_n > 32) {
+      std::cout << "Error: TMEM transfer of " << args.tmem_n << " registers from f"
+                << freg << " exceeds the register file" << std::endl;
+      std::abort();
+    }
+    IntrTcuArgs uop_args = args;
+    uop_args.tmem_idx = uop_index;
+    uop_instr->set_op_type(tcu_type);
+    uop_instr->set_args(uop_args);
+    uop_instr->set_src_reg(0, macro_instr.get_src_reg(0).idx, RegType::Integer);
+    if (tcu_type == TcuType::TMEM_LD) {
+      uop_instr->set_dest_reg(freg + uop_index, RegType::Float);
+    } else {
+      uop_instr->set_src_reg(1, freg + uop_index, RegType::Float);
+    }
+    return uop_instr;
+  }
+#endif
 
   if (tcu_is_wmma(tcu_type)) {
     using wmma = vt::wmma_config_t<VX_CFG_NUM_THREADS>;
@@ -2070,7 +3357,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
         uint32_t actual_n = lg_k ? (n_sp >> lg_k) : n_sp;
         uint32_t reg_rs3 = rc_base + (mma_idx >> 1);
         uop_instr->set_op_type(TcuType::WMMA_SP);
-        uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, m_sp, actual_n, 0, 0, 0, 0});
+        uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, m_sp, actual_n, 0, 0, 0, 0, 0, 0, 0});
         uop_instr->set_dest_reg(reg_rs3, RegType::Float);
         uop_instr->set_src_reg(0, ra_base + m_sp, RegType::Float);
         uop_instr->set_src_reg(1, rb_base + n_sp, RegType::Float);
@@ -2105,7 +3392,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
           reg_rs3 = rc_base + frag::rc_off(m, n);
         }
         uop_instr->set_op_type(is_sparse ? TcuType::WMMA_SP : TcuType::WMMA);
-        uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, m, n, k, 0, 0, 0});
+        uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, m, n, k, 0, 0, 0, 0, 0, 0});
         uop_instr->set_dest_reg(reg_rs3, RegType::Float);
         uop_instr->set_src_reg(0, reg_rs1, RegType::Float);
         uop_instr->set_src_reg(1, reg_rs2, RegType::Float);
@@ -2122,7 +3409,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     uint32_t fmt_d = args.fmt_d;
     bool is_sparse = tcu_is_sparse(tcu_type);
     bool is_a_smem = args.is_a_smem;
-    bool needs_setup = kFedp2K && !is_a_smem && !is_sparse;
+    bool needs_setup = wgmma_needs_setup(is_a_smem, is_sparse);
     uint32_t cd_nregs = args.cd_nregs;
     uint32_t k_count = is_sparse ? std::max(1u, k_steps / 2) : k_steps;
     uint32_t total = uop_count(macro_instr);
@@ -2133,7 +3420,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
       if (needs_setup && uop_index == 0) {
         uop_instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs,
-                                       fmt_s, fmt_d, 0, 0, 0, 1, 0, 1});
+                                        fmt_s, fmt_d, 0, 0, 0, 1, 0, 1, 0, 0, 0});
         uop_instr->set_src_reg(0, a0, RegType::Integer);
         uop_instr->set_src_reg(1, a1, RegType::Integer);
         uop_instr->set_fu_lock(false);
@@ -2160,7 +3447,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       bool first = (mma_idx == 0);
       bool last  = (uop_index == (total - 1));
       uop_instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs,
-                                     fmt_s, fmt_d, m, n, k, first ? 1u : 0u, last ? 1u : 0u, 0});
+                                      fmt_s, fmt_d, m, n, k, first ? 1u : 0u, last ? 1u : 0u, 0, 0, 0, 0});
       uop_instr->set_dest_reg(r, RegType::Float);
       if (!is_a_smem) {
         uint32_t rs1_off = is_sparse ? m : (m * a_reg_k_steps + k);

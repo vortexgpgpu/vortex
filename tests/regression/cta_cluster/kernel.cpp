@@ -17,9 +17,60 @@
 
 #include "common.h"
 
+#ifdef TMEM_ALLOC_WAIT
+#include <vx_umma.h>
+
+static void check_alloc_wait() {
+    using namespace vortex::umma;
+    const auto rank = get_cluster_rank();
+    const auto base = get_local_group_id() - rank;
+    vortex::group_barrier all(2, 4, base);
+    vortex::group_barrier peers(3, 3, base);
+    uint32_t first = 0, second = 0;
+
+    // Place the four CTAs' 32-column chunks in order 0,1,2,3,0,1,3,_.
+    for (uint32_t i = 0; i < 4; ++i) {
+        if (rank == i)
+            first = alloc(32);
+        all.arrive_and_wait();
+    }
+    for (uint32_t i = 0; i < 4; ++i) {
+        if (rank == i && i != 2)
+            second = alloc(32);
+        all.arrive_and_wait();
+    }
+    if (rank == 0) {
+        dealloc(first, 32);
+        dealloc(second, 32);
+    }
+    all.arrive_and_wait();
+
+    // Chunks 0,4,7 are free. Rank 0 must wait for an aligned pair.
+    // Rank 1 can release that pair only after rank 2 gets a single chunk.
+    if (rank == 0) {
+        auto pair = alloc(64);
+        dealloc(pair, 64);
+    } else {
+        peers.arrive_and_wait();
+        if (rank == 2) {
+            second = alloc(32);
+            dealloc(second, 32);
+        }
+        peers.arrive_and_wait();
+        if (rank != 2)
+            dealloc(second, 32);
+        dealloc(first, 32);
+    }
+    all.arrive_and_wait();
+}
+#endif
+
 constexpr uint32_t kDescScale = 0;
 
 __kernel void kernel_main(kernel_arg_t* arg) {
+#ifdef TMEM_ALLOC_WAIT
+    check_alloc_wait();
+#endif
     const TYPE* x         = reinterpret_cast<const TYPE*>(arg->x_addr);
     const TYPE* y         = reinterpret_cast<const TYPE*>(arg->y_addr);
     TYPE*       out       = reinterpret_cast<TYPE*>      (arg->out_addr);

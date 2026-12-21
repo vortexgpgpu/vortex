@@ -113,6 +113,7 @@ module VX_scheduler import VX_gpu_pkg::*; #(
     // core-wide warp-control resources
     wire bar_unlock_valid;
     wire [`VX_CFG_NUM_WARPS-1:0] bar_unlock_mask;
+    wire bar_active;
     wire wspawn_apply;
     wire [`VX_CFG_NUM_WARPS-1:0] wspawn_wmask;
     wire [PC_BITS-1:0] wspawn_pc;
@@ -131,6 +132,7 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         .txbar_bus_if    (txbar_bus_if),
     `endif
         .active_warps    (active_warps),
+        .bar_active      (bar_active),
         .bar_unlock_valid(bar_unlock_valid),
         .bar_unlock_mask (bar_unlock_mask),
         .gbar_bus_if     (gbar_bus_if),
@@ -310,9 +312,10 @@ module VX_scheduler import VX_gpu_pkg::*; #(
             if (| cta_fire) begin
                 timeout_enable <= 1;
             end
-            if (timeout_enable && active_warps !=0 && active_warps == stalled_warps) begin
+            // Barrier traffic from async units (DXA, tc.commit) is progress while every warp waits.
+            if (timeout_enable && active_warps !=0 && active_warps == stalled_warps && !bar_active) begin
                 timeout_ctr <= timeout_ctr + 1;
-            end else if (active_warps == 0 || active_warps != stalled_warps) begin
+            end else if (active_warps == 0 || active_warps != stalled_warps || bar_active) begin
                 timeout_ctr <= '0;
             end
         end

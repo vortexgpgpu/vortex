@@ -98,7 +98,8 @@ HDR_FLAGS := $(filter -march=% -mabi=%,$(CFLAGS)) -std=c++17 -fsyntax-only -Wall
 HDR_CHECKED := vx_tensor.h vx_tensor_common.h vx_tensor_wmma.h vx_tensor_wgmma.h
 HDR_CFG_notcu :=
 HDR_CFG_wmma  := -DVX_CFG_EXT_TCU_ENABLE
-HDR_CFG_wgmma := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+HDR_CFG_wgmma := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
+HDR_CFG_umma  := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA
 HDR_CFG_ldsm  := -DVX_CFG_EXT_LDST_MATRIX_ENABLE
 
 define hdr_check
@@ -108,6 +109,7 @@ define hdr_check
 endef
 
 check-headers:
+	$(call hdr_check,umma,vx_umma.h)
 	$(foreach v,notcu wmma wgmma ldsm,$(foreach h,$(HDR_CHECKED),$(call hdr_check,$(v),$(h))))
 
 .PHONY: all force clean check-headers

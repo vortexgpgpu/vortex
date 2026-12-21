@@ -20,7 +20,7 @@ CONFIGS := $(if $(findstring -DVX_CFG_NUM_WARPS=,$(CONFIGS)),$(CONFIGS),$(CONFIG
 CONFIGS := $(if $(findstring -DVX_CFG_ISSUE_WIDTH=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_ISSUE_WIDTH=4)
 # STAGES full barriers, the two consumers' STAGES-deep commit-group rings and their two order barriers
 CONFIGS := $(if $(findstring -DVX_CFG_NUM_BARRIERS=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_NUM_BARRIERS=16)
-CONFIGS += -DVX_CFG_TCU_WGMMA_ENABLE
+CONFIGS += -DVX_CFG_TCU_TYPE_WGMMA
 
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/softfloat/source/include
 

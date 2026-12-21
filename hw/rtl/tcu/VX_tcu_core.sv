@@ -25,10 +25,12 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
     input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0] tbuf_rs2_data,
     input wire          tbuf_ready,
+`ifdef TCU_WARP_WGMMA
     // WG_COMMIT: the block's barrier unit can take one; the array takes it
     input wire          commit_ready,
     output wire         commit_fire,
     output wire         setup_fire,
+`endif
 `endif
 
     // Metadata write port from the block's VX_tcu_agu.
@@ -38,6 +40,18 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire [4:0]               ext_meta_wr_idx,
     input wire [TCU_BLOCK_CAP-1:0] ext_meta_wr_mask,
     input wire [TCU_BLOCK_CAP-1:0][31:0] ext_meta_wr_data,
+`endif
+
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+`ifdef VX_CFG_TCU_SPARSE_ENABLE
+    // A tensor job's K-tile metadata; warps do not issue WGMMA_SP with UMMA.
+    input wire [TCU_MAX_META_BLOCK_WIDTH-1:0] job_meta,
+    input wire [TCU_MAX_META_BLOCK_WIDTH-1:0] job_meta_hi,
+`endif
+`ifdef VX_CFG_TCU_MX_ENABLE
+    // A tensor job's MX scales: TC_M A rows, then TC_N B columns.
+    input wire [TCU_TC_M+TCU_TC_N-1:0][TCU_MX_MAX_SF-1:0][7:0] job_sf,
+`endif
 `endif
 
     // Inputs
@@ -57,13 +71,15 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     // FEDP dot-product width in 32-bit words (doubles under FEDP2K).
     localparam FEDP_K = TCU_WG_FEDP_K;
+    `STATIC_ASSERT (TCU_WG_SP_FULLK == 0 || TCU_WG_FEDP_K == 2 * TCU_TC_K,
+                    ("a full-K sparse tensor-op step requires VX_CFG_TCU_FEDP2K"))
 
     // Total FEDP latency of the configured TCU type; each FEDP variant
     // asserts it against its internal stage structure.
     localparam FEDP_LATENCY = `VX_CFG_TCU_LATENCY;
 
     localparam PIPE_LATENCY = FEDP_LATENCY + 1;
-    localparam MDATA_QUEUE_DEPTH = 1 << $clog2(PIPE_LATENCY);
+    localparam MDATA_QUEUE_DEPTH = TCU_CORE_ADMIT_DEPTH;
 
     localparam LG_A_BS    = $clog2(TCU_A_BLOCK_SIZE);
     localparam LG_B_BS    = $clog2(TCU_B_BLOCK_SIZE);
@@ -130,7 +146,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [TCU_BLOCK_CAP-1:0][`VX_CFG_XLEN-1:0] rs2_data;
 `endif
     wire exe_ready_extra; // additional ready gating (tbuf_ready)
-`ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef TCU_WARP_WGMMA
     wire is_wg_commit = (execute_if.data.op_type == INST_TCU_WG_COMMIT);
 `endif
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
@@ -138,12 +154,24 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef VX_CFG_TCU_WMMA_ENABLE
     wire is_wgmma = (execute_if.data.op_type == INST_TCU_WGMMA)
               `ifdef VX_CFG_TCU_SPARSE_ENABLE
                  || (execute_if.data.op_type == INST_TCU_WGMMA_SP)
               `endif
                  ;
+`else
+    // Without per-warp MMAs every op is a tensor op's step.
+    wire is_wgmma = 1'b1;
+`endif
+`ifdef TCU_WARP_WGMMA
     wire wg_a_smem = execute_if.data.op_args.tcu.a_from_smem;
+`else
+    // A tensor job's step reads A from the tile buffer (shared memory or TMEM).
+    wire wg_a_smem = 1'b1;
+    `RUNTIME_ASSERT (~execute_if.valid || ~is_wgmma || execute_if.data.op_args.tcu.a_from_smem,
+        ("%t: *** %s WGMMA step with A from registers in a UMMA build", $time, INSTANCE_ID))
+`endif
 
     // A/B operand mux: tile buffer (smem) or register file. The
     // RF-side rs2_data is NUM_THREADS lanes wide; the WGMMA bbuf can be
@@ -158,17 +186,28 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
   `ifdef VX_CFG_TCU_SPARSE_ENABLE
     // Sparse metadata lives in VX_tcu_sp_meta SRAM, preloaded via TCU_LD.
-    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block = wmma_sp_meta;
+  `ifdef VX_CFG_TCU_UMMA_ENABLE
+    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block    = is_wgmma ? job_meta : wmma_sp_meta;
+    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block_hi = job_meta_hi;
+  `else
+    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block    = wmma_sp_meta;
+    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block_hi = '0;
+  `endif
   `endif
 
+`ifdef TCU_WARP_WGMMA
     // A WG_COMMIT is never a WGMMA: two independent terms, no select on is_wgmma.
     assign exe_ready_extra = (~is_wgmma || tbuf_ready) && (~is_wg_commit || commit_ready);
+`else
+    assign exe_ready_extra = !is_wgmma || tbuf_ready;
+`endif
 `else
     // FEDP2K widens rs1_data past the RF operand; the upper half stays zero.
     assign rs1_data = $bits(rs1_data)'(execute_if.data.rs1_data);
     assign rs2_data = execute_if.data.rs2_data;
   `ifdef VX_CFG_TCU_SPARSE_ENABLE
-    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block = wmma_sp_meta;
+    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block    = wmma_sp_meta;
+    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block_hi = '0;
   `endif
     assign exe_ready_extra = 1'b1;
 `endif
@@ -181,14 +220,14 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [4:0] fmt_d = execute_if.data.op_args.tcu.fmt_d;
 
     wire execute_fire = execute_if.valid && execute_if.ready;
-`ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef TCU_WARP_WGMMA
     wire is_wgmma_setup = is_wgmma && !execute_if.data.header.wb;
 `else
     wire is_wgmma_setup = 1'b0;
 `endif
     // A result slot is taken by a compute micro-op, and by a WG_COMMIT, which
     // keeps its place among the results and carries no data.
-`ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef TCU_WARP_WGMMA
     wire takes_result_slot = execute_if.data.header.wb || is_wg_commit;
 `else
     wire takes_result_slot = execute_if.data.header.wb;
@@ -239,9 +278,11 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // in the result landing queue, so a completing result always has a place
     // to land and no per-register enable network spans the grid.
 
+`ifdef VX_CFG_TCU_WMMA_ENABLE
     // Landing capacity matches the header FIFO: credits bound the results
     // outstanding, so both queues share one occupancy invariant.
     localparam LANDQ_SIZE = MDATA_QUEUE_DEPTH;
+`endif
 
     wire mdata_queue_full;
 
@@ -283,6 +324,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire fedp_done = fedp_delay_pipe[0];
 
     wire landq_credits_full;
+`ifdef VX_CFG_TCU_WMMA_ENABLE
     VX_pending_size #(
         .SIZE (LANDQ_SIZE)
     ) landq_credits (
@@ -296,6 +338,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         `UNUSED_PIN (alm_full),
         `UNUSED_PIN (size)
     );
+`else
+    // Tensor memory takes every result as it completes: nothing lands.
+    assign landq_credits_full = 1'b0;
+`endif
 
     // Admission stalls while a completed result waits on the consumer: this
     // keeps the landing queue shallow so a chained MMA never sees queueing
@@ -307,7 +353,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     && (~fedp_done || result_if.ready)
                     && exe_ready_extra;
 
-`ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef TCU_WARP_WGMMA
     // The commit's own acceptance, without the tile buffers' ready, the
     // deepest input of execute_if.ready.
     wire commit_unblocked;
@@ -391,6 +437,14 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         , .meta_b   (mx_meta_b)
     `endif
     );
+`else
+`ifdef VX_CFG_TCU_SPARSE_ENABLE
+    assign wmma_sp_meta    = '0;
+`endif
+`ifdef VX_CFG_TCU_MX_ENABLE
+    assign mx_meta_a = '0;
+    assign mx_meta_b = '0;
+`endif
 `endif
 
 `ifdef VX_CFG_TCU_MX_ENABLE
@@ -435,11 +489,47 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     wire [TCU_TC_M-1:0][FEDP_SF-1:0][7:0] mx_sf_a;
     wire [TCU_TC_N-1:0][FEDP_SF-1:0][7:0] mx_sf_b;
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    // Per-format constants are tabulated: computed from fmt_s at run time they
+    // build dividers (a 187-level path in an every-format UMMA build).
+    localparam MX_NFMT = 1 << TCU_FMT_WIDTH;
+    function automatic logic [MX_NFMT-1:0][MX_SCALE_LG2_W-1:0] mx_lg2_table(input int unsigned tile_k_words);
+        logic [MX_NFMT-1:0][MX_SCALE_LG2_W-1:0] t;
+        for (int f = 0; f < MX_NFMT; ++f) begin
+            t[f] = MX_SCALE_LG2_W'(mx_scale_blocks_k_lg2(TCU_FMT_WIDTH'(f), tile_k_words));
+        end
+        return t;
+    endfunction
+    function automatic logic [MX_NFMT-1:0][3:0] mx_epw_table();
+        logic [MX_NFMT-1:0][3:0] t;
+        for (int f = 0; f < MX_NFMT; ++f) begin
+            automatic int unsigned w = tcu_fmt_width(TCU_FMT_WIDTH'(f));
+            t[f] = (w != 0) ? 4'(32 / w) : 4'd0;
+        end
+        return t;
+    endfunction
+    localparam logic [MX_NFMT-1:0][3:0] MX_EPW = mx_epw_table();
+    localparam logic [MX_NFMT-1:0][MX_SCALE_LG2_W-1:0] MX_LG2_TILE = mx_lg2_table(TCU_TILE_K);
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
+    localparam logic [MX_NFMT-1:0][MX_SCALE_LG2_W-1:0] MX_LG2_WG = mx_lg2_table(TCU_WG_K_STEPS * TCU_WG_FEDP_K);
+`endif
+
+    wire [3:0] mx_elems_per_word = MX_EPW[fmt_s];
+`else
     wire [3:0] mx_elems_per_word = 4'(32 / tcu_fmt_width(fmt_s));
+`endif
     `STATIC_ASSERT ((TCU_TILE_K & (TCU_TILE_K - 1)) == 0, ("the MX scale row shift needs a power-of-two TCU_TILE_K"))
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     `STATIC_ASSERT ((TCU_WG_K_STEPS * TCU_WG_FEDP_K & (TCU_WG_K_STEPS * TCU_WG_FEDP_K - 1)) == 0, ("the MX scale row shift needs a power-of-two WGMMA K"))
 `endif
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    wire [MX_SCALE_LG2_W-1:0] mx_blocks_k_lg2 =
+    `ifdef VX_CFG_TCU_WGMMA_ENABLE
+        is_wgmma ? MX_LG2_WG[fmt_s] : MX_LG2_TILE[fmt_s];
+    `else
+        MX_LG2_TILE[fmt_s];
+    `endif
+`else
     wire [MX_SCALE_LG2_W-1:0] mx_blocks_k_lg2 =
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         is_wgmma ? MX_SCALE_LG2_W'(mx_scale_blocks_k_lg2(fmt_s, TCU_WG_K_STEPS * TCU_WG_FEDP_K))
@@ -447,6 +537,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `else
         MX_SCALE_LG2_W'(mx_scale_blocks_k_lg2(fmt_s, TCU_TILE_K));
     `endif
+`endif
     wire mx_blocks_k_nz = (tcu_fmt_width(fmt_s) != 0);
     wire [MX_K_IDX_W:0] mx_uop_k_words =
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -466,7 +557,13 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire [MX_IDX_W-1:0] mx_a_idx = MX_IDX_W'(step_m) * MX_IDX_W'(TCU_TC_M) + MX_IDX_W'(i);
         for (genvar s = 0; s < FEDP_SF; ++s) begin : g_s
             wire [MX_K_IDX_W-1:0] mx_k_idx = mx_k_base_idx + MX_K_IDX_W'((s * mx_fedp_k_elems) / FEDP_SF);
+        `ifdef VX_CFG_TCU_UMMA_ENABLE
+            // Warps issue no WGMMA with UMMA: a WGMMA step is a tensor job's.
+            assign mx_sf_a[i][s] = is_wgmma ? job_sf[i][s]
+                                 : mx_scale_at(mx_meta_a, fmt_s, mx_blocks_k_lg2, mx_blocks_k_nz, mx_a_idx, mx_k_idx);
+        `else
             assign mx_sf_a[i][s] = mx_scale_at(mx_meta_a, fmt_s, mx_blocks_k_lg2, mx_blocks_k_nz, mx_a_idx, mx_k_idx);
+        `endif
         end
     end
 
@@ -474,7 +571,12 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire [MX_IDX_W-1:0] mx_b_idx = MX_IDX_W'(step_n) * MX_IDX_W'(TCU_TC_N) + MX_IDX_W'(j);
         for (genvar s = 0; s < FEDP_SF; ++s) begin : g_s
             wire [MX_K_IDX_W-1:0] mx_k_idx = mx_k_base_idx + MX_K_IDX_W'((s * mx_fedp_k_elems) / FEDP_SF);
+        `ifdef VX_CFG_TCU_UMMA_ENABLE
+            assign mx_sf_b[j][s] = is_wgmma ? job_sf[TCU_TC_M + j][s]
+                                 : mx_scale_at(mx_meta_b, fmt_s, mx_blocks_k_lg2, mx_blocks_k_nz, mx_b_idx, mx_k_idx);
+        `else
             assign mx_sf_b[j][s] = mx_scale_at(mx_meta_b, fmt_s, mx_blocks_k_lg2, mx_blocks_k_nz, mx_b_idx, mx_k_idx);
+        `endif
         end
     end
 `endif
@@ -507,7 +609,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     for (genvar i = 0; i < PE_M; ++i) begin : g_i
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         // The row's candidate selects, shared by its FEDPs (all columns).
-        wire [TCU_TC_K-1:0][7:0][5:0] sp_sel;
+        wire [TCU_TC_K-1:0][7:0][5:0] sp_sel, sp_sel_hi;
         VX_tcu_sp_sel #(
             .ROW_IDX    (i),
             .ROW_STRIDE (PE_M),
@@ -518,6 +620,24 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .vld_mask (vld_meta_block),
             .sel      (sp_sel)
         );
+    `ifdef TCU_SP_FULLK
+        begin : g_sp_sel_hi
+            VX_tcu_sp_sel #(
+                .ROW_IDX    (i),
+                .ROW_STRIDE (PE_M),
+                .ROW_SELS   (PE_RATIO_M)
+            ) tcu_sp_sel_hi (
+                .row_sel  (slice_m),
+                .fmt_s    (fmt_s),
+                .vld_mask (vld_meta_block_hi),
+                .sel      (sp_sel_hi)
+            );
+        end
+    `else
+        assign sp_sel_hi = '0;
+        `UNUSED_VAR (sp_sel_hi)
+        `UNUSED_VAR (vld_meta_block_hi)
+    `endif
     `endif
         for (genvar j = 0; j < PE_N; ++j) begin : g_j
             // the output element (row_i, col_j) this PE computes this cycle
@@ -575,7 +695,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     `endif
                     assign a_row[k_idx] = (is_wgmma
                         `ifdef VX_CFG_TCU_SPARSE_ENABLE
-                            && !is_sparse
+                            && (!is_sparse || (TCU_WG_SP_FULLK != 0))
                         `endif
                         ) ? (wg_a_smem ? a_wgmma_smem : a_wgmma_reg) : 32'b0;
                 `else
@@ -623,6 +743,16 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
             wire [31:0] c_val = 32'(execute_if.data.rs3_data[row_i * TCU_TC_N + col_j]);
 
+        `ifdef TCU_SP_FULLK
+            // A full-K sparse step: the upper FEDP half selects its B candidates
+            // from the second K-word group with the upper half-K metadata.
+            wire [TCU_TC_K-1:0][31:0] b_col_1_hi, b_col_2_hi;
+            for (genvar k_idx = 0; k_idx < TCU_TC_K; ++k_idx) begin : g_hi_slice
+                assign b_col_1_hi[k_idx] = 32'(rs2_data[(TCU_TC_K + k_idx) * TCU_TC_N * 2 + col_j * 2]);
+                assign b_col_2_hi[k_idx] = 32'(rs2_data[(TCU_TC_K + k_idx) * TCU_TC_N * 2 + col_j * 2 + 1]);
+            end
+        `endif
+
             VX_tcu_pe #(
                 .INSTANCE_ID  (INSTANCE_ID),
                 .FEDP_K       (FEDP_K),
@@ -642,6 +772,12 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 .sp_sel      (sp_sel),
                 .b_col_1     (b_col_1),
                 .b_col_2     (b_col_2),
+            `ifdef TCU_SP_FULLK
+                .sp_hi_en    (is_wgmma),
+                .sp_sel_hi   (sp_sel_hi),
+                .b_col_1_hi  (b_col_1_hi),
+                .b_col_2_hi  (b_col_2_hi),
+            `endif
             `else
                 .b_col_dense (b_col),
             `endif
@@ -704,7 +840,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire slice_blocked = landq_credits_full || (fedp_done && ~result_if.ready)
                           || (takes_result_slot && ~slice_last);
         assign execute_if.ready = ~slice_blocked && exe_ready_extra && setup_ready;
-    `ifdef VX_CFG_TCU_WGMMA_ENABLE
+    `ifdef TCU_WARP_WGMMA
         assign commit_unblocked = ~slice_blocked;
     `endif
         wire slice_issue = execute_if.valid && ~is_wgmma_setup && ~landq_credits_full
@@ -772,7 +908,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     end else begin : g_no_slices
         assign execute_if.ready = admit_ready && setup_ready;
-    `ifdef VX_CFG_TCU_WGMMA_ENABLE
+    `ifdef TCU_WARP_WGMMA
         assign commit_unblocked = ~mdata_queue_full && ~landq_credits_full
                                && (~fedp_done || result_if.ready);
     `endif
@@ -790,6 +926,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     localparam RESULT_DATAW = TCU_TC_M * TCU_TC_N * 32;
 
+`ifdef VX_CFG_TCU_WMMA_ENABLE
     wire [RESULT_DATAW-1:0] landq_data;
     wire landq_empty, landq_full;
 
@@ -823,6 +960,11 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [RESULT_DATAW-1:0] result_data = landq_empty ? RESULT_DATAW'(d_val) : landq_data;
 
     `RUNTIME_ASSERT (~(landq_push && landq_full), ("%t: %s: result landing queue overflow", $time, INSTANCE_ID))
+`else
+    assign result_if.valid = setup_valid_r || fedp_done;
+    wire [RESULT_DATAW-1:0] result_data = RESULT_DATAW'(d_val);
+    `RUNTIME_ASSERT (~fedp_done || result_if.ready, ("%t: %s: a result stalled with no landing queue", $time, INSTANCE_ID))
+`endif
 
     // NaN-box the fp32 results for XLEN=64: upper 32 bits must be all-1s per RVF spec.
     for (genvar e = 0; e < TCU_TC_M * TCU_TC_N; ++e) begin : g_result

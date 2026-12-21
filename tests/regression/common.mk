@@ -17,7 +17,7 @@ KERNEL_LIB ?= vortex
 # explicit -DWGMMA_RS both win. Defined once here rather than per app: the
 # WGMMA tests previously carried three different hand-rolled variants of
 # this default and two had lost it entirely.
-ifneq ($(findstring -DVX_CFG_TCU_WGMMA_ENABLE,$(CONFIGS)),)
+ifneq ($(findstring -DVX_CFG_TCU_TYPE_WGMMA,$(CONFIGS)),)
 CONFIGS := $(if $(findstring -DWGMMA_RS,$(CONFIGS))$(findstring -DWGMMA_SS,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DWGMMA_RS)
 endif
 

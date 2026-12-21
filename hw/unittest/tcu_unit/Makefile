@@ -69,3 +69,20 @@ OPTS ?= --fmt=2
 TOP := VX_tcu_unit_top
 
 include ../common.mk
+
+.PHONY: protocol
+clean: clean-protocol
+.PHONY: clean-protocol
+clean-protocol:
+	rm -rf obj_protocol
+
+protocol:
+	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --binary --assert -j $(THREADS) --top-module VX_tcu_protocol \
+	    -DSIMULATION -DSV_DPI -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) -DVX_CFG_NUM_THREADS=16 \
+	    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA \
+	    -DVX_CFG_TCU_FEDP_TYPE_DSP $(RTL_INCLUDE) -I$(RTL_DIR)/tcu/dsp \
+	    $(RTL_PKGS) $(SRC_DIR)/VX_tcu_protocol.sv $(SRC_DIR)/protocol.cpp $(filter-out $(SRC_DIR)/main.cpp,$(SRCS)) \
+	    -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --Mdir obj_protocol
+	./obj_protocol/VVX_tcu_protocol +depth
+	./obj_protocol/VVX_tcu_protocol +input
+	./obj_protocol/VVX_tcu_protocol

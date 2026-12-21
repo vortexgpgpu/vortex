@@ -39,6 +39,7 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
     input wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
 
     // barrier release
+    output wire             bar_active,
     output wire             bar_unlock_valid,
     output wire [`VX_CFG_NUM_WARPS-1:0] bar_unlock_mask,
     VX_gbar_bus_if.master   gbar_bus_if,
@@ -172,6 +173,8 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
 
     wire bar_read_phase;
 
+    assign bar_active = bar_valid_r || txbar_req_valid;
+
     // Registered completions take the phase from the store's output register.
     VX_bar_unit #(
         .INSTANCE_ID (`SFORMATF(("%s-barrier", INSTANCE_ID))),
@@ -180,7 +183,7 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
         .clk          (clk),
         .reset        (reset),
         .core_id      (core_id),
-        .req_valid    (bar_valid_r || txbar_req_valid),
+        .req_valid    (bar_active),
         .req_wid      (bar_wid_r),
         .req_data     (bar_valid_r ? bar_r : txbar_req),
         .read_addr    (bar_read_addr),
@@ -191,7 +194,7 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
         .unlock_mask  (bar_unlock_mask)
     );
 
-`ifdef VX_TXBAR_ENABLE
+`ifdef TCU_WARP_WGMMA
     // The program names the phase a posted arrival (WG_COMMIT) arrives in: a
     // barrier reused before its last generation completed, or with a lost or
     // extra arrival, is in the other one.

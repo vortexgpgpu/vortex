@@ -335,6 +335,8 @@ run-tcu:
 TCU_UNIT_TFR := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_TF32_ENABLE
 TCU_UNIT_DPI := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_DPI
 run-tcu-unit:
+	$(MAKE) -C tcu_umma run
+	$(MAKE) -C tcu_unit protocol
 	$(MAKE) -C tcu_unit clean
 	$(MAKE) -C tcu_unit CONFIGS="$(TCU_UNIT_TFR)"
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR)" OPTS="--fmt=1 --ulp=0 --no-trace"
@@ -421,6 +423,7 @@ run-tcu-dsp:
 	$(call tcu_tfr_suite)
 
 clean:
+	$(MAKE) -C tcu_umma clean
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
 	$(MAKE) -C mmu_park clean
