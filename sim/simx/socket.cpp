@@ -39,20 +39,10 @@
 
 using namespace vortex;
 
-#if defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE) || defined(VX_CFG_EXT_DXA_ENABLE)
-// The last input carries DXA. Under VM the MMU charges its lookup cycle
-// on the outgoing channel, in addition to the two slots in out_pipe.
-#if defined(SIMX_SOCKET_UNIT_MMU) && defined(VX_CFG_EXT_DXA_ENABLE)
-static constexpr uint32_t kLastReqSlots = 3;
-#else
-static constexpr uint32_t kLastReqSlots = 2;
-#endif
-#endif
-
 #ifdef VX_CFG_EXT_DXA_ENABLE
 MemReqMerge::Ptr Socket::dxa_req_port(const char* name, bool noc) {
   // Only the direct, unbuffered arbiter has to hold a stalled grant.
-  return MemReqMerge::Create(name, 2, 1, !noc, kLastReqSlots);
+  return MemReqMerge::Create(name, 2, 1, !noc);
 }
 #endif
 
@@ -285,9 +275,7 @@ public:
     constexpr uint32_t kSocketArbIns = 2
         + VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED + VX_CFG_EXT_DXA_ENABLED;
     snprintf(sname, 100, "%s-mem_arb0", name.c_str());
-    auto delay = default_delay(kSocketArbIns, 1);
-    auto sock_arb = MemArbiter::Create(sname, ArbiterType::Priority, kSocketArbIns, 1,
-                                        delay, delay, 2, 2, 0, kLastReqSlots);
+    auto sock_arb = MemArbiter::Create(sname, ArbiterType::Priority, kSocketArbIns, 1);
     icaches_->mem_req_out.at(0)->bind(&sock_arb->ReqIn.at(0));
     sock_arb->RspOut.at(0).bind(icaches_->mem_rsp_in.at(0));
     dcaches_->mem_req_out.at(0)->bind(&sock_arb->ReqIn.at(1));
