@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <fedp.h>
 #include <iostream>
 #include <rvfloats.h>
 #include <string.h>
@@ -30,7 +31,7 @@
 // bound, K * (n + 1) / (5 * n) and never below FLOAT_ULP, is 1.2x the model and
 // at least 13% above each measured maximum. The datapath itself is checked bit
 // for bit against its reference by hw/unittest/tcu_fedp.
-static uint32_t g_float_ulp = FLOAT_ULP;
+static uint32_t g_float_ulp = FLOAT_ULP;  // 0 for the sparse float reference, which is bit-exact
 static uint32_t g_max_ulp = 0;
 
 #define RT_CHECK(_expr)                                      \
@@ -330,6 +331,17 @@ public:
     return static_cast<float>(rand()) / RAND_MAX;
   }
   static bool compare(float a, float b, int index, int errors) {
+    if (g_float_ulp == 0) {
+      // The reference applies the device's own arithmetic: the bits must match.
+      if (bit_cast<uint32_t>(a) != bit_cast<uint32_t>(b)) {
+        if (errors < MAX_ERRORS) {
+          printf("*** error: [%d] expected=%f(0x%x), actual=%f(0x%x)\n", index, b, bit_cast<uint32_t>(b), a,
+                 bit_cast<uint32_t>(a));
+        }
+        return false;
+      }
+      return true;
+    }
     if constexpr (std::is_same<vt::ITYPE, vt::fp8>::value || std::is_same<vt::ITYPE, vt::bf8>::value) {
       if (a == 0.0f && b == 0.0f) {
         return true;
@@ -496,6 +508,102 @@ static void matmul_cpu(otype_t *C, const itype_t *A, const itype_t *B, uint32_t 
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+
+// SPARSE with fp32 output: the reference applies the device's own
+// arithmetic, so the bits must match (g_float_ulp = 0).
+// Exponent and mantissa widths of the float inputs on the TFR datapath.
+template <typename It> struct tfr_format;
+template <> struct tfr_format<vt::fp16> { static constexpr int eb = 5, sb = 10, align = VX_CFG_TCU_ALIGN_BITS_FP16; };
+template <> struct tfr_format<vt::bf16> { static constexpr int eb = 8, sb = 7,  align = VX_CFG_TCU_ALIGN_BITS_FP16; };
+template <> struct tfr_format<vt::fp8>  { static constexpr int eb = 4, sb = 3,  align = VX_CFG_TCU_ALIGN_BITS_FP8; };
+template <> struct tfr_format<vt::bf8>  { static constexpr int eb = 5, sb = 2,  align = VX_CFG_TCU_ALIGN_BITS_FP8; };
+template <> struct tfr_format<vt::tf32> { static constexpr int eb = 8, sb = 10, align = VX_CFG_TCU_ALIGN_BITS_TF32; };
+
+template <typename It>
+static uint32_t to_fp32(typename It::dtype x) {
+  if constexpr (std::is_same_v<It, vt::fp16>) {
+    return rv_htof_s(x, 0, nullptr);
+  } else if constexpr (std::is_same_v<It, vt::bf16>) {
+    return rv_btof_s(x, 0, nullptr);
+  } else if constexpr (std::is_same_v<It, vt::fp8>) {
+    return rv_e4m3tof_s(x, 0, nullptr);
+  } else if constexpr (std::is_same_v<It, vt::bf8>) {
+    return rv_e5m2tof_s(x, 0, nullptr);
+  } else {
+    static_assert(std::is_same_v<It, vt::tf32>, "unsupported float input");
+    return rv_tf32tof_s(x, 0, nullptr);
+  }
+}
+
+// One FEDP uop: d = c + sum(a[z] . b[z]) over `words` packed input words.
+// The TFR datapath aligns the products to the largest exponent in a fixed
+// window, sums them as integers, and rounds once (TfrFedp, which the RTL is
+// checked against); bits below the window are dropped, so each uop truncates.
+// The other datapaths add each word's products in fp32, then the words, then c.
+template <typename It>
+static uint32_t fedp_uop(const uint32_t *a, const uint32_t *b, uint32_t c, uint32_t words) {
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
+#ifdef VX_CFG_TCU_ROUND_MODE_RTZ
+  constexpr int frm = 1;
+#else
+  constexpr int frm = 0;
+#endif
+  TfrFedp fedp(tfr_format<It>::eb, tfr_format<It>::sb, frm, VX_CFG_TCU_ALIGN_BITS_MAX + 1, false, false,
+               tfr_format<It>::align);
+  return bit_cast<uint32_t>(fedp(a, b, bit_cast<float>(c), words));
+#else
+  constexpr uint32_t ebits = It::bits;
+  constexpr uint32_t emask = (ebits < 32) ? ((1u << (ebits % 32)) - 1) : ~0u;
+  uint32_t acc = 0;
+  for (uint32_t z = 0; z < words; ++z) {
+    uint32_t prod = 0;
+    for (uint32_t e = 0; e < cfg::i_ratio; ++e) {
+      auto av = static_cast<typename It::dtype>((a[z] >> (e * ebits)) & emask);
+      auto bv = static_cast<typename It::dtype>((b[z] >> (e * ebits)) & emask);
+      auto p = rv_fmul_s(to_fp32<It>(av), to_fp32<It>(bv), 0, nullptr);
+      prod = rv_fadd_s(p, prod, 0, nullptr);
+    }
+    acc = rv_fadd_s(prod, acc, 0, nullptr);
+  }
+  return rv_fadd_s(c, acc, 0, nullptr);
+#endif
+}
+
+// The device's arithmetic, uop by uop: a uop reduces tcK words of compressed A
+// against the B elements the 2:4 masks select, in a FEDP fedpK words wide (the
+// unused words are zero), and adds the running C; the uops chain over K in
+// order. The result drifts from the exact dot product as K grows, so only the
+// device's own arithmetic is exact.
+template <typename It = vt::ITYPE>
+static void matmul_sp_cpu(otype_t *C, const itype_t *A_comp, const std::vector<uint8_t> &masks, const itype_t *B,
+                          uint32_t M, uint32_t N, uint32_t K) {
+  using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::fp32, vt::fp32>;
+  constexpr uint32_t fedp_words = wg_cfg::fedpK;
+  constexpr uint32_t uop_elems = cfg::tcK * cfg::i_ratio;
+  static_assert(fedp_words >= cfg::tcK, "FEDP narrower than a uop");
+  uint32_t KC = K / 2;
+  uint32_t groups = K / 4;
+  for (uint32_t m = 0; m < M; ++m) {
+    for (uint32_t n = 0; n < N; ++n) {
+      uint32_t c = 0;
+      for (uint32_t u = 0; u < KC; u += uop_elems) {
+        uint32_t a[fedp_words] = {};
+        uint32_t b[fedp_words] = {};
+        for (uint32_t t = 0; t < uop_elems; ++t) {
+          uint32_t idx = u + t;
+          uint32_t mask = masks[m * groups + idx / 2];
+          uint32_t pos = (idx % 2) ? (31 - __builtin_clz(mask)) : __builtin_ctz(mask);
+          uint32_t k = (idx / 2) * 4 + pos;
+          uint32_t shift = (t % cfg::i_ratio) * vt::ITYPE::bits;
+          a[t / cfg::i_ratio] |= uint32_t(data_accessor_t<vt::ITYPE>::read(A_comp, m * KC + idx)) << shift;
+          b[t / cfg::i_ratio] |= uint32_t(data_accessor_t<vt::ITYPE>::read(B, k * N + n)) << shift;
+        }
+        c = fedp_uop<It>(a, b, c, fedp_words);
+      }
+      data_accessor_t<vt::OTYPE>::write(C, m * N + n, bit_cast<float>(c));
+    }
+  }
+}
 
 const char *kernel_file = "kernel.vxbin";
 
@@ -730,8 +838,9 @@ int main(int argc, char *argv[]) {
   // SPARSE: A pruned to 2:4 in place (the reference's), compressed for the device
   std::vector<itype_t> h_A_sp;
   std::vector<uint32_t> h_sp_meta;
+  std::vector<uint8_t> h_sp_masks;
   if constexpr (kSparse) {
-    if (!sgemm_sp::prepare(h_A.data(), h_A_sp, h_sp_meta, M, K)) {
+    if (!sgemm_sp::prepare(h_A.data(), h_A_sp, h_sp_meta, h_sp_masks, M, K)) {
       std::cout << "Error: 2:4 sparse preparation failed!" << std::endl;
       cleanup();
       return -1;
@@ -864,6 +973,9 @@ int main(int argc, char *argv[]) {
   if constexpr (kMX) {
     h_ref_abs.resize(sizeC);
     sgemm_mx::matmul_cpu<vt::ITYPE>(h_ref.data(), h_ref_abs.data(), mx, M, N, K_logical);
+  } else if constexpr (kSparse && std::is_same_v<vt::OTYPE, vt::fp32>) {
+    matmul_sp_cpu(h_ref.data(), h_A_sp.data(), h_sp_masks, h_B.data(), M, N, K);
+    g_float_ulp = 0;
   } else {
     matmul_cpu(h_ref.data(), h_A.data(), h_B.data(), M, N, K);
   }

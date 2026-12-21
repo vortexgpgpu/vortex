@@ -71,14 +71,14 @@ inline void pack_metadata(std::vector<uint32_t> &meta, const std::vector<uint8_t
 }
 
 // Prune A (M x K stored units) to 2:4 in place, the reference's operand;
-// compress it to A_sp (M x K/2) and pack its metadata.
+// compress it to A_sp (M x K/2), keep its 2:4 masks and pack its metadata.
 template <typename T>
-inline bool prepare(T *A, std::vector<T> &A_sp, std::vector<uint32_t> &meta, uint32_t M, uint32_t K) {
+inline bool prepare(T *A, std::vector<T> &A_sp, std::vector<uint32_t> &meta, std::vector<uint8_t> &masks,
+                    uint32_t M, uint32_t K) {
   if (!vt::prune_2to4_matrix<vt::ITYPE>(A, M, K)) {
     return false;
   }
   A_sp.assign(M * (K / 2), 0);
-  std::vector<uint8_t> masks;
   if (!vt::compress_2to4_matrix<vt::ITYPE>(A_sp.data(), A, masks, M, K)) {
     return false;
   }

@@ -59,6 +59,19 @@ struct Comparator {};
 template <>
 struct Comparator<vt::fp32> {
   static bool compare(float a, float b, int index, int errors) {
+    if constexpr (std::is_same<vt::ITYPE, vt::fp8>::value || std::is_same<vt::ITYPE, vt::bf8>::value) {
+      // fp8/bf8 inputs: a relative tolerance, as the other TCU tests use.
+      if (a == 0.0f && b == 0.0f) {
+        return true;
+      }
+      if (std::abs((a - b) / b) < 0.01f) {
+        return true;
+      }
+      if (errors < MAX_ERRORS) {
+        printf("*** error: [%d] expected=%f, actual=%f\n", index, b, a);
+      }
+      return false;
+    }
     union fi_t {
       float f;
       int32_t i;
@@ -163,6 +176,8 @@ constexpr bool kSwizzleB = (kSwizzle & 2) != 0;
 constexpr bool kBKN = USE_DXA && kBBlock;
 constexpr uint32_t kGPadA = USE_DXA ? A_PAD_K * kTK : 0;
 constexpr uint32_t kGPadB = USE_DXA ? B_PAD_K * kTK + B_PAD_E : 0;
+// MX operands are uploaded unpadded (generate()), so their DXA rows carry no pad.
+static_assert(!kMX || (kGPadA == 0 && kGPadB == 0), "MX inputs take no A_PAD_K, B_PAD_K or B_PAD_E with USE_DXA");
 
 static_assert(vt::tcu_output_valid(vt::ITYPE::id, vt::OTYPE::id),
               "TCU output type must be fp32 (int32 for integer inputs)");

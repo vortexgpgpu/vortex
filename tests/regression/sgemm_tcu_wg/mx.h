@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <rvfloats.h>
 #include <tensor_mx.h>
@@ -65,6 +66,12 @@ inline void pack_metadata(std::vector<uint32_t> &packed, uint32_t tiles, uint32_
         for (uint32_t kb = 0; kb < tile_blocks; ++kb) {
           tile_scales.push_back(scale(t * tile_rows + r, first_block + kb));
         }
+      }
+      if (tile_scales.size() > size_t(kScalePack) * VX_CFG_NUM_THREADS) {
+        // One load per (row tile, k-tile) carries NUM_THREADS words of scales.
+        printf("Error: %zu MX scales per tile exceed the %u a scale load carries\n", tile_scales.size(),
+               kScalePack * VX_CFG_NUM_THREADS);
+        exit(-1);
       }
       const uint32_t base = (t * num_k_tiles + kt) * VX_CFG_NUM_THREADS;
       for (uint32_t w = 0; w < VX_CFG_NUM_THREADS && (w * kScalePack) < tile_scales.size(); ++w) {
