@@ -37,6 +37,7 @@ No feature needs compiler support.
 | [Per-slice fetch](#per-slice-fetch) | `FETCH_WIDTH` fetch slices, each with scheduler, fetch, decode and icache port (or fetch L0) | `VX_CFG_FETCH_WIDTH` | lowest set bit of the issue width | sgemm IW4 −31.6%; SimX profiles −29.7% / −40.7% | n/m |
 | [Fetch L0](#fetch-l0) | A 32-line two-way instruction cache per fetch slice in front of one shared icache port; one icache bank | `VX_CFG_ICACHE_L0_ENABLE`, `VX_CFG_ICACHE_L0_LINES` | on, 32 lines | SimX geomean −17.6% (4 warps × 4 threads), −17.5% (16 warps, issue width 4); rtlsim perf_gate geomean −15.8% (2026-12-09) | Beacon core LUT +0.6%, FF +0.9%, BRAM 39 → 40; `core:sgemv-nt16` +1.0% (2026-12-09) |
 | [Fetch groups](#fetch-groups) | A fetch L0 hit hands decode the aligned pair of instructions, one a cycle | `VX_CFG_ICACHE_L0_FETCH_GROUP` | 1 (off) | SimX geomean at 2: −6.5% (2 warps), −2.8% (4 warps), −0.6% (8 warps) (2026-12-17) | mixed from 8 warps per slice up: sgemm at 8 warps up to +2.9%; Beacon `top_vortex` LUT +0.1%, FF +0.1% |
+| [Sequential fetch ahead](#sequential-fetch-ahead) | Overlap sequential requests from a single runnable warp | `VX_CFG_FETCH_INFLIGHT` | 1 (off) | Workload dependent | One tag-store slot per warp per window entry |
 | [Sectored L2/L3](#sectored-l2-and-l3-caches) | One tag per two bus granules, a valid bit per sector | `VX_CFG_{L2,L3}_SECTOR_SIZE` | one bus granule | LLC tags halved | — |
 | [Dcache banking](#dcache-banks-follow-the-request-count) | Banks follow the dcache request count | `VX_CFG_DCACHE_NUM_BANKS`, `VX_CFG_DCACHE_WORD_SIZE` | derived | banks scale with LSU lanes and blocks | n/m |
 | [Hashed bank select](#hashed-bank-select) | Bank = low line bits XOR an IPOLY fold of the upper bits | `VX_CFG_DCACHE_BANK_HASH`, `VX_CFG_L2_BANK_HASH` | L2 on; dcache on at ≥ 4 banks | sgemv −32.8%, fp16 tensor −13.8%, WGMMA+DXA −13.5% | cache DUT 281.4 vs 278.8 MHz |
@@ -231,6 +232,35 @@ Measured in SimX and not kept, each against that loss: taking the second instruc
 Paths behind the L0 response get deeper at 2: in `core`, response to decode to instruction buffer goes from 7 to 9 levels at its buffer RAM and from 8 to 9 at its output register and at the scheduler's buffer count; in `top_vortex`, 59 buffer output bits go from 10 to 11 levels, the depth of the design's deepest path. At 1 the hardware is the one without the knob: LUT, FF, LUTRAM, BRAM and depth are equal in Beacon `core` and `top_vortex`, and so are the ASIC flow's flip-flops, macros and stages.
 
 **Tests.** The `parity-l0-fg2-*` cases in [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) hold SimX to rtlsim within 3% (at most 2.0% on 2026-12-17) at two warps, at two fetch slices with four lines, and at one warp with a two-entry buffer; the `l0-fg2-*` cases in [`ci/testcases/regression.yaml`](../../ci/testcases/regression.yaml) run traps, branches, splits and joins at XLEN 32 and 64.
+
+### Sequential fetch ahead
+
+A warp normally waits for decode before the scheduler can fetch its next
+instruction. Other ready warps can use those cycles. When a slice has just
+one runnable warp, `VX_CFG_FETCH_INFLIGHT=4` lets it have up to four requests
+between scheduling and decode, subject to instruction-buffer space. The
+default of 1 keeps the existing scheduling and tag widths.
+
+- The scheduler reserves a buffer slot at each pick. Each request carries
+  its position within the window. The tag store holds the PC, thread mask,
+  CTA and ordering state until the response arrives.
+- Decode accepts only the next instruction. If a younger response arrives
+  first, decode discards it and restarts from the missing instruction.
+  A warp-stalling instruction also cancels younger requests. Discarded
+  responses release their slots without entering the instruction buffer.
+- A warp drains canceled requests before starting a new stream. This keeps
+  the one-bit stream identifier from aliasing an old response. Under VM,
+  speculative requests stop at a page boundary to avoid a wrong-path fault.
+
+The window must be a positive power of two. Values above 1 work with or
+without the fetch L0 and require `VX_CFG_ICACHE_L0_FETCH_GROUP=1` and no
+C extension. Fetch groups reuse the other word of one L0 read. Fetch ahead
+issues separate requests, so short runs between branches can waste fetch
+bandwidth.
+
+The `fetch_squash` test checks control transfers, overtaking responses,
+barriers and FP flags. The `parity-warp-rate-ahead-*` cases exercise integer,
+floating-point, branch and shared-memory loops on RTL and SimX.
 
 ---
 

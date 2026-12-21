@@ -51,6 +51,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `VX_CFG_TCU_WMMA_ENABLE` configure storage, operand reads and warp support. *Why:* TCU MPM counters separate busy blocks,
   operand waits, other work, idle cycles and tensor memory transfers. See [UMMA](docs/designs/tensor_memory.md).
 
+- **[Sequential fetch ahead](docs/designs/mlp_optimizations.md#sequential-fetch-ahead).** A fetch slice can request the next word
+  while its only runnable warp waits for an earlier instruction. Set `VX_CFG_FETCH_INFLIGHT` to a power of two to bound
+  requests per warp. The default of 1 keeps the existing front end. Larger windows require fixed-width instructions
+  and a fetch group of one.
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
   traces, waveforms, SAIF and scope (`ci/testcase.py engines`); the Foldsim prebuilt carries fsim. See docs/simulation.md.

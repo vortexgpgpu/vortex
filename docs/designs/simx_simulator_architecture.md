@@ -69,6 +69,12 @@ slice's next response. With the C extension, the per-slice
 `Decompressor` keeps the per-warp half-word buffer and refetch queue for
 instructions that straddle a fetch.
 
+With [sequential fetch ahead](mlp_optimizations.md#sequential-fetch-ahead),
+the scheduler tracks a speculative PC separately from the warp PC. A
+discarded fetch returns its instruction-buffer credit without adding an
+instruction to the pending count. The core drains outstanding requests
+before reporting completion.
+
 ### 3.3 ③ Decode
 
 `Decoder` ([`decode.cpp`](../../sim/simx/decode.cpp)) turns the word into an
