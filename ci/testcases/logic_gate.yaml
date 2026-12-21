@@ -176,8 +176,8 @@ builds:
 # Component DUTs only, each at the fullgpu64 profile (XLEN 64): the every-
 # feature machine gpu_full64 builds, so each unit is measured at the width and
 # with the features the whole GPU has (tcu and vm keep their wrappers' shape,
-# see them). TEX is on in every one, so each carries the tex entry's decoder
-# and wide-filter stages (ci/testcase.py lint). What joins the units (socket
+# see them). TEX is on in every one, at the toml's decoder and wide-filter
+# stages (ci/testcase.py lint holds the TEX entries equal). What joins the units (socket
 # and cluster networks, the graphics and tensor subsystems) is measured by the
 # gpu group below, which needs a large self-hosted machine.
 
@@ -190,7 +190,7 @@ builds:
   dut: cache
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # The kernel launch unit: DCR state, the grid walk, the launch stream to the
 # cores and the draw kick to the rasterizers.
@@ -200,7 +200,7 @@ builds:
   dut: kmu
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # The last-level cache: a cluster's L2 (16 MB, 16 banks) with every port it
 # serves -- the sockets, graphics, page walker and command processor.
@@ -210,7 +210,7 @@ builds:
   dut: llc
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # The core: fetch, decode, issue, operand collect and every execute unit at
 # 32 warps x 32 threads, 4-wide, with wide and matrix loads and stores.
@@ -220,7 +220,7 @@ builds:
   dut: core
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
   interfaces: VX_core
 
 # Warp-wide local memory: the one pass engine's block arbitration, the
@@ -231,7 +231,7 @@ builds:
   dut: lmem
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # The core's FPU unit at the STD FPU: lane dispatch, the FPU blocks (4 x 32
 # lanes; FP registers stay 32-bit at XLEN 64), lane gather. Its own build, so an FPU change is not
@@ -242,7 +242,7 @@ builds:
   dut: fpu_unit
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_FPU_TYPE_STD -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: -DVX_CFG_FPU_TYPE_STD
 
 # --- dxa ---------------------------------------------------------------------
 
@@ -253,7 +253,7 @@ builds:
   dut: dxa
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # --- tfu ---------------------------------------------------------------------
 
@@ -264,7 +264,7 @@ builds:
   dut: tfu
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # --- tensor ------------------------------------------------------------------
 
@@ -294,7 +294,7 @@ builds:
   dut: rtu
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # Rasterizer: bin/block/quad walker, edge evaluators, rcache port.
 - id: raster
@@ -303,7 +303,7 @@ builds:
   dut: raster
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # Output merger: depth/stencil test, blend, ocache port.
 - id: om
@@ -312,7 +312,7 @@ builds:
   dut: om
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # Texture unit: address generation, LOD, bilinear filter, tcache port.
 - id: tex
@@ -321,7 +321,7 @@ builds:
   dut: tex
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # Geometry front end: vertex fetch, transform engines, cull, primitive writer
 # (VX_raster_geom), the RASTER front end GEOM adds.
@@ -331,7 +331,7 @@ builds:
   dut: geom
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # --- cp: the command processor ----------------------------------------------
 
@@ -345,7 +345,7 @@ builds:
   dut: cp
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # --- vm ----------------------------------------------------------------------
 
@@ -360,8 +360,7 @@ builds:
   profile: fullgpu64
   xlen: 64
   fpga: {clock_mhz: 250}
-  configs: >-
-    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # --- display -----------------------------------------------------------------
 
@@ -377,7 +376,7 @@ builds:
   dut: display
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+  configs: ""
 
 # --- gpu (opt-in): the whole processor, every feature on and as the rtx5080 ----
 #
@@ -391,11 +390,10 @@ builds:
 # 84-132: core count widens only the arbiters and crossbars -- the deepest path
 # was the same 43 levels at 1, 2, 4 and 8 cores -- while memory grows with it.
 # Run with `ci/logic_gate.py [--tool beacon_asic] -b gpu -j 1`.
-# The TEX decoder and wide-filter stages are the tex entry's, as on every
-# component build, and the FPGA registers (TEX_XCUTS, the RTU's DSP reciprocal seed) come
-# from the toml on the Xilinx flow: Beacon counts U55C levels, so on the fpga
-# platform these builds are the U55C TEX and RTU (ci/testcase.py lint holds the
-# TEX entries equal).
+# The TEX decoder and wide-filter stages are the toml's, as on every component
+# build, and the FPGA registers (TEX_XCUTS) come from the toml on the Xilinx
+# flow: Beacon counts U55C levels, so on the fpga platform these builds are the
+# U55C TEX (ci/testcase.py lint holds the TEX entries equal).
 
 # The every-feature machine, from the fullgpu32/fullgpu64 profiles: every
 # extension and tensor format, VM, DXA and DMA, the graphics pipeline, ray
@@ -413,7 +411,6 @@ builds:
   profile: fullgpu64
   configs: >-
     -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
-    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
 - id: gpu_full32
@@ -426,13 +423,12 @@ builds:
   profile: fullgpu32
   configs: >-
     -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
-    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
 # The profile entry builds its part as the profile models it, at four cores:
 # the units the part has and no others (gpu_full* are the every-feature builds).
-# The TEX flags are the U55C TEX every Xilinx TEX entry sets (ci/testcase.py
-# lint_gate_tex). rtx5080 is the reference part: a scaled-down GPU with every
+# The TEX flags are the format extension every TEX gate entry builds
+# (ci/testcase.py lint_gate_tex). rtx5080 is the reference part: a scaled-down GPU with every
 # unit class Vortex builds (graphics, ray tracing, tensor).
 #
 # RTX 5080's SM: 48 warps x 32 threads, the graphics pipeline (geometry front
@@ -448,5 +444,4 @@ builds:
   profile: rtx5080
   configs: >-
     -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
-    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
