@@ -1,13 +1,13 @@
 {
   "tfu": {
     "clock_mhz": 300,
-    "config_hash": "4f4656815fadee27",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "434ca75f7c529886",
+    "configs": "",
     "dut": "tfu",
     "profile": "fullgpu64",
     "result": {
       "bram": 0.0,
-      "build_time_s": 265,
+      "build_time_s": 160,
       "deep_endpoints": 0,
       "deepest_paths": [
         "10  tfu_unit/g_pes_0.pe/interp/s5_reg/g_pipe.g_no_reset.pipe[3] -> tfu_unit/g_pes_0.pe/interp/s6_reg/g_pipe.g_no_reset.pipe.d[0]",
@@ -25,7 +25,7 @@
       "endpoints": 29237,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
