@@ -107,8 +107,11 @@ inline constexpr uint32_t SOCKET_IMMU_IDX = 1;
 inline constexpr uint32_t SOCKET_NUM_L1_MMUS = 2;
 inline constexpr uint32_t SOCKET_UMMU_IDX = SOCKET_NUM_L1_MMUS;
 
-// Under VM, the idle levels of a core's dcache path that its barrier waits
-// on: its lanes of the socket dMMU, then, with an L1 link, each lane's
+#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_BAR_DRAIN_SCOPE && VX_CFG_L1_LINK_LATENCY)
+#define FENCE_DCACHE_PATH
+#endif
+
+// Level 0 stays idle without a dMMU. Each link reports its
 // request and response buffers (lane j's at 1 + 2j and 2 + 2j).
 inline constexpr uint32_t DCACHE_PATH_DMMU_LEVEL = 0;
 inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS =

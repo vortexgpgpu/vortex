@@ -231,8 +231,13 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     end else begin : g_warp_lsu_block
         assign warp_lsu_blocks = 1'b1;
     end
+    // Arrive does not stall its warp. Only a blocking barrier can leave
+    // other warps' reads in flight once all requests have been accepted.
+    wire scoped_bar = (`VX_CFG_BAR_DRAIN_SCOPE != 0) && is_bar && !execute_if.data.op_args.wctl.is_bar_arrive;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] sched_drained = scoped_bar ? warp_ctl_if.lsu_sched_sent
+                                                               : warp_ctl_if.lsu_sched_empty;
     wire mem_drained = pending_alm_empty
-                    && (& (warp_ctl_if.lsu_sched_empty | ~warp_lsu_blocks))
+                    && (& (sched_drained | ~warp_lsu_blocks))
                     && (& (warp_ctl_if.lsu_store_empty | ~warp_lsu_blocks))
                     && (& warp_ctl_if.mmu_empty);
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
