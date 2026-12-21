@@ -334,7 +334,7 @@ cycle (a register) when either side is wider than 2, zero otherwise.
 |---|---|
 | `TxBuffer<T>` | registered elastic buffer: `In` holds `size` entries; the head moves to `Out` one cycle later |
 | `DelayBuffer<T>` | fixed latency at full throughput: a packet reaching `In` at *t* arrives at *t + latency*; a full buffer back-pressures; an optional `EmptyOut` level reports when nothing is inside and `Out` holds nothing (`held()`) |
-| `RegSlice<T>` | registered, credit-gated boundary stage (§7): `delay >= 1`, credits returned through `pop_callback` one cycle later |
+| `RegSlice<T>` | registered, credit-gated boundary stage (§7): `delay >= 1`, credits returned through `pop_callback` one cycle later; `SimPortOut::set_boundary()` gives an already registered output the same gate in place |
 | `TxArbiter<T>` | `Inputs` to `Outputs`: output *o* serves inputs `[o·R, o·R + R)`, *R* the next power of two of ⌈inputs / outputs⌉; each output packet is a `RspType{data, input}` |
 | `TxCrossBar<T>` | each input goes to output `output_sel(pkt)`; priority or round robin per output; outputs are `RspType{data, input}`; `collisions()` counts contended grants |
 | `TxRxArbiter<Req, Rsp>` | `ReqIn`/`RspOut` to `ReqOut`/`RspIn`: arbitrates requests, appending the group index to `tag`; responses route back on those bits, which are stripped |
@@ -381,6 +381,19 @@ RegSlice<uint8_t>::Ptr cslice;
 }
 dispatcher->credit_out.bind(&cslice->In);
 cslice->Out.bind(&kmu_->credit_in.at(i));
+```
+
+**Boundary output.** An output whose packets already leave through a
+pipeline register, sent with a latency of at least one cycle, can be the
+boundary itself: `set_boundary()`, called once the output is bound, gives it
+a `RegSlice`'s credit gate without the slice's extra cycle. `full()` then
+reads a local count of the reader's free slots, and each pop at the reader
+returns its credit one cycle later (a registered ready). A socket MMU's
+miss/fill link to the cluster TLB crosses this way (`cluster.cpp`):
+
+```cpp
+socket->tlb_miss_out(mmu).bind(&l2tlb_->ReqIn.at(client));
+socket->tlb_miss_out(mmu).set_boundary();     // sent with latency >= 1
 ```
 
 **One-way arbiter.** `TxArbiter` and `TxCrossBar` emit `RspType{data, input}`,
@@ -521,16 +534,16 @@ partition, and every unit created inside inherits it: domain 0 is the uncore
 state, even through a `const` accessor, only within its own domain.
 
 **Crossing a domain.** Every output whose reader is in another domain is the
-output of a `RegSlice`, created in the sending domain, with a latency of at
-least one cycle (§5 shows the code). An event link is the other way to act on
-a unit in another domain (§4). The first reset reports a crossing without a
-`RegSlice` (`SIMX-MT: unregistered cross-domain edge`) and keeps the run on
-one thread.
+output of a `RegSlice`, created in the sending domain, or a boundary output
+(`set_boundary()`), always with a latency of at least one cycle (§5 shows the
+code). An event link is the other way to act on a unit in another domain
+(§4). The first reset reports a crossing that is neither
+(`SIMX-MT: unregistered cross-domain edge`) and keeps the run on one thread.
 
 | a unit may | a unit may not |
 |---|---|
 | change its own state | touch another unit's fields or call its methods across a domain |
-| send on its own outputs (across domains: through a `RegSlice`, latency ≥ 1) | read `full()`/`size()` of a port in another domain |
+| send on its own outputs (across domains: through a `RegSlice` or a boundary output, latency ≥ 1) | read `full()`/`size()` of a port in another domain |
 | declare event-link ends, bind handlers, send on its own ends | use `cross_call`, `run_in_domain`, `domain()`, `std::atomic`, threads or locks ([C-SIM-4](guidelines/cpp/simx_modelling.md)) |
 | (host context, between cycles) read any unit's state | hand-roll quiescence tests: use `idle()` |
 

@@ -89,9 +89,12 @@ public:
     // running on the async sim thread; park the host's MMIO poll on the
     // future (bounded) instead of spinning a full core. Completion unblocks
     // immediately, and a ready future returns without waiting, so DMA-only
-    // polling is never throttled.
+    // polling is never throttled. The bound only sets how often the host
+    // wakes while the kernel runs, and each wake takes a CPU from the SimX
+    // workers (SIMX_MT): with a worker on every CPU it preempts one, and the
+    // others wait for it at the next cycle barrier.
     if (cp_.busy() && future_.valid()) {
-      (void)future_.wait_for(std::chrono::microseconds(50));
+      (void)future_.wait_for(std::chrono::milliseconds(1));
     }
     *value = cp_.mmio_read(off);
     return 0;

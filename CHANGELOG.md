@@ -309,6 +309,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX shares the DXA workers' LMEM write port as the RTL does.** With several workers each wrote a row a cycle while
   the core's write queue had room, lowest worker first; `lmem_arb` grants one row a cycle round-robin (`sgemm_tcu_wg_sp_dxa`, 4
   workers: SimX 45,866 cycles, rtlsim 41,862; now 41,622). Gated as `model_parity-wgmma-sp-dxa-w4`.
+- **SimX runs VM profiles on `SIMX_MT` threads.** They fell back to one thread: the socket MMUs' L2 TLB links crossed domains
+  with a combinational ready. They are boundary outputs now (`SimPortOut::set_boundary()`), credit-gated like the RTL's OUT_BUF=3
+  arbiters; MT matches serial. *Why:* fullgpu32 sgemm 256: 47.3 s -> 9.4 s on 12 threads. See [SimObject](docs/simobject.md) §5.
 - **SimX drains DXA lines at the RTL's LMEM row rate.** It wrote up to a 64-byte block per cycle where the RTL writes one bank
   row, so SimX overstated DXA bandwidth when the row is narrower than a line (`dxa_copy -d2 -s1 64`, 4 threads: 8,193 cycles,
   rtlsim 13,182; now 13,188). Gated as `perf_gate-copy-bench`. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §5.
