@@ -306,6 +306,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a
+  live way; a five-way tree mapped a padded leaf into the wrong subtree; and a hit in the same cycle as a victim read used
+  stale state. FIFO stays the default. Gated as `cache-plru` (`hw/unittest/cache`) and `parity-chase-l2-plru`.
+- **A device reset releases the DRAM reads in flight (SimX).** The DRAM model and the SimX memory model now drop the
+  callbacks of reads accepted before the reset and free the data they kept, so nothing from the previous launch stays alive.
+  Gated as `simx-memory-reset` and the `dram_sim` unit test.
 - **A DXA engine's worker count follows its socket.** `VX_CFG_NUM_DXA_CORES` counted the cluster's cores (2 per one-core
   socket at 16 cores, 17 in `h100`); it is now `max(1, ⌈SOCKET_SIZE/8⌉)` in every profile, and the unread `VX_CFG_DXA_MEM_PORTS`
   is removed. No gated case or synthesis build changes count. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §3.
