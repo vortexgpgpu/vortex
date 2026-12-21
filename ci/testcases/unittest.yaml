@@ -527,3 +527,29 @@ tests:
     run: "rc=0; for t in rtu_tri_pe rtu_box_pe rtu_xform; do make -C hw/unittest/$t clean; if CONFIGS=-DVX_DBG_RTU_PE_FAULT make -C hw/unittest/$t run; then echo \"CONTROL: $t passed with the fault\"; rc=1; fi; make -C hw/unittest/$t clean; done; [ $rc -eq 0 ] && exit 1 || exit 0"
     expect_fail: true
     touches: [hw/rtl/rtu, hw/unittest/rtu_tri_pe, hw/unittest/rtu_box_pe, hw/unittest/rtu_xform]
+
+  - id: dram-memory-adapter
+    via: script
+    run: "make -C tests/unittest/mem_adapter run"
+    touches:
+      - sim/common/dram_memory_adapter.h
+      - sim/common/dram_sim.cpp
+      - sim/common/dram_sim.h
+      - sim/rtlsim/processor.cpp
+      - sim/rtlsim/rtlsim_shim.sv
+      - sim/rtlsim/split_read_responses.h
+      - sim/simx/mem/memory.cpp
+      - sim/simx/mem/stream_xbar.h
+      - sim/simx/processor.cpp
+      - tests/unittest/mem_adapter
+
+  - id: dram-controller
+    via: script
+    run: "VORTEX_DRAM_MODEL=ramulator make -C tests/unittest/dram_sim run"
+    touches:
+      - sim/common/dram_sim.cpp
+      - sim/common/dram_sim.h
+      - sw/common/dram_timing.h
+      - third_party/Makefile
+      - third_party/ramulator_vortex
+      - tests/unittest/dram_sim

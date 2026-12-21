@@ -316,6 +316,18 @@ VX_CFG_PLATFORM_MEMORY_DATA_RATE = "expr: 2 * $VX_CFG_PLATFORM_CLOCK_RATE"
 VX_CFG_PLATFORM_MEMORY_LATENCY = 0
 # Requests each simulated DRAM channel holds in flight; 0 means unbounded. Simulation only.
 VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE = 0
+# Bank groups per simulated HBM pseudo-channel, a power of two at fixed channel capacity.
+# Ramulator and the bank model use a fixed four groups for GDDR6.
+VX_CFG_PLATFORM_MEMORY_BANK_GROUPS = 4
+# Bursts per read queue and per write queue in each simulated DRAM channel
+# scheduler, for both Ramulator and the bank model. The bank model requires
+# room for all bursts of one request in each queue.
+VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW = 32
+# Bytes per channel interleave unit for Ramulator and the bank model. At most
+# one block selects plain striping and 128-byte bank visits. Larger units set
+# the visit size and require a power of two fitting one row. With L2_SLICE_BIND,
+# L2_SLICE_GRANULE selects the channel and this knob still sets the visit size.
+VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE = "expr: $VX_CFG_PLATFORM_MEMORY_DATA_SIZE"
 # Little's law: the bytes the chip keeps in flight to sustain its peak memory
 # bandwidth (MB/s over MHz is bytes per clock) across the memory latency. The
 # miss-tracking depths derive from it and stay at their floors when the
@@ -1127,7 +1139,7 @@ VX_CFG_FPU_TYPE = ["DPI", "DSP", "FPNEW", "STD"]
 VX_CFG_TCU_TYPE = ["WMMA", "WGMMA", "UMMA"]
 VX_CFG_TCU_FEDP_TYPE = ["DPI", "DSP", "BHF", "TFR", "FPNEW"]
 VX_CFG_TCU_ROUND_MODE = ["RNE", "RTZ"]
-VX_CFG_PLATFORM_MEMORY_TYPE = ["HBM2", "HBM3", "GDDR6"]
+VX_CFG_PLATFORM_MEMORY_TYPE = ["HBM2", "HBM3", "HBM3E", "GDDR6"]
 
 [[part_of]]
 VX_CFG_BAR_ARRIVE_TX_ENABLE = "VX_CFG_EXT_DXA_ENABLE"

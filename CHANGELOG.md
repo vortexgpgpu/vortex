@@ -20,6 +20,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Data cache channels.** `VX_CFG_DCACHE_CHANNELS` lets disjoint lane groups issue different words together without narrowing the cache word. The default follows the lane payload and word size.
 - **Lazy fills.** `VX_CFG_CACHE_LAZY_FAIR=1` prevents a stream of memory responses from starving queued data-less fills. Memory fills have priority by default.
 - **SimX timing.** Cache hits and bypass responses now share the output grant, cache queues use the configured depths, and independent dispatch blocks can advance on different cycles.
+- **HBM3E timing.** Select `VX_CFG_PLATFORM_MEMORY_TYPE=HBM3E` to model individual 64-bit channels and four-clock bursts. Existing HBM3 profiles keep their paired channels.
+- **DRAM scheduling and mapping.** `VX_CFG_PLATFORM_MEMORY_BANK_GROUPS`, `VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW` and `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE` control bank parallelism, queue depth and consecutive bytes per channel. See [DRAM configuration](docs/simulation.md#configuring-the-dram-model).
 
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of

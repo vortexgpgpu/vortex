@@ -120,10 +120,13 @@ Conventions:
 | `VX_CFG_PLATFORM_MEMORY_INTERLEAVE` | `1` | 1 selects the memory bank from the low block-address bits (block interleaving); 0 from the top bits, one contiguous range per bank. |
 | `VX_CFG_PLATFORM_MEMORY_PEAK_BW` | `460000` | 460 GB/s |
 | `VX_CFG_PLATFORM_CLOCK_RATE` | `400` | Core clock in MHz, reported to software as the device clock rate and used by the DRAM model and the miss-tracking depth sizing. |
-| `VX_CFG_PLATFORM_MEMORY_TYPE` | `"HBM2"` | DRAM the simulators model behind each memory bank (one channel per bank), as a data sheet gives it: the JEDEC standard, its data rate (MT/s per pin), the fixed read latency added for the PHY, controller and interconnect (core cycles), and the requests a channel holds in flight (0 = unbounded). Simulation-only: the RTL never reads them. The default clocks the DRAM with the core: 14 cycles for an idle open-row read, 26 for a row conflict, one 64 B block per cycle at peak; profiles set their own. Values: `"HBM2", "HBM3", "GDDR6"`. |
+| `VX_CFG_PLATFORM_MEMORY_TYPE` | `"HBM2"` | DRAM the simulators model behind each memory bank (one channel per bank), as a data sheet gives it: the JEDEC standard, its data rate (MT/s per pin), the fixed read latency added for the PHY, controller and interconnect (core cycles), and the requests a channel holds in flight (0 = unbounded). Simulation-only: the RTL never reads them. The default clocks the DRAM with the core: 14 cycles for an idle open-row read, 26 for a row conflict, one 64 B block per cycle at peak; profiles set their own. Values: `"HBM2", "HBM3", "HBM3E", "GDDR6"`. |
 | `VX_CFG_PLATFORM_MEMORY_DATA_RATE` | `2 * $VX_CFG_PLATFORM_CLOCK_RATE` | Simulated DRAM data rate in MT/s per pin; simulation only, default twice the core clock. |
 | `VX_CFG_PLATFORM_MEMORY_LATENCY` | `0` | Fixed read latency in core cycles the simulated DRAM adds for PHY, controller and interconnect; also sizes the miss-tracking depths. |
 | `VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE` | `0` | Requests each simulated DRAM channel holds in flight; 0 means unbounded. Simulation only. |
+| `VX_CFG_PLATFORM_MEMORY_BANK_GROUPS` | `4` | Bank groups per simulated HBM pseudo-channel, a power of two at fixed channel capacity. Ramulator and the bank model use a fixed four groups for GDDR6. |
+| `VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW` | `32` | Bursts per read queue and per write queue in each simulated DRAM channel scheduler, for both Ramulator and the bank model. The bank model requires room for all bursts of one request in each queue. |
+| `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE` | `$VX_CFG_PLATFORM_MEMORY_DATA_SIZE` | Bytes per channel interleave unit for Ramulator and the bank model. At most one block selects plain striping and 128-byte bank visits. Larger units set the visit size and require a power of two fitting one row. With L2_SLICE_BIND, L2_SLICE_GRANULE selects the channel and this knob still sets the visit size. |
 
 ## `[alu]`
 
