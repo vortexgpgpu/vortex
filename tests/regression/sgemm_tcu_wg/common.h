@@ -110,9 +110,6 @@ constexpr bool swizzle_rows(uint32_t ksub, uint32_t mask, uint32_t pad_a, uint32
 constexpr uint32_t fit_row(uint32_t ksub, uint32_t mask, uint32_t pad_a, uint32_t pad_b) {
   return (ksub <= 1 || swizzle_rows(ksub, mask, pad_a, pad_b)) ? ksub : fit_row(ksub / 2, mask, pad_a, pad_b);
 }
-constexpr uint32_t fit_stages(uint32_t stages, uint32_t ksub) {
-  return (stages <= 1 || stages * stage_bytes(ksub) <= lmem_budget) ? stages : fit_stages(stages / 2, ksub);
-}
 } // namespace sgemm_wg_tile
 #ifdef KSUB
 constexpr uint32_t kKSUB = KSUB;
@@ -123,11 +120,6 @@ constexpr uint32_t kKSUB = sgemm_wg_tile::fit_row(
 #else
 constexpr uint32_t kKSUB = sgemm_wg_tile::fit_ksub((64 / sgemm_wg_tile::cfg::tileK) ? (64 / sgemm_wg_tile::cfg::tileK) : 1);
 #endif
-#endif
-#ifdef STAGES
-constexpr uint32_t kSTAGES = STAGES;
-#else
-constexpr uint32_t kSTAGES = sgemm_wg_tile::fit_stages(4, kKSUB);
 #endif
 
 // 0: producer warpgroups copy A and B into each stage through the LSU.
@@ -276,7 +268,10 @@ constexpr uint32_t kLdb = BK + B_PAD_K * kTK + B_PAD_E;
 constexpr uint32_t kBOff = B_OFF_K * kTK;
 // a sparse A: one section per warp, its rows then the TCU's metadata row,
 // aligned so the next warp's rows start a bank row
-constexpr uint32_t kSecBytes = align_up(sgemm_wg_tile::cfg::xtileM * kAK * sizeof(sgemm_wg_tile::in_t) + kMetaBytes);
+// (never swizzled: a bank row, not the swizzle period)
+constexpr uint32_t kSecAlign = (VX_CFG_MEM_BLOCK_SIZE > kTcuRowBytes) ? VX_CFG_MEM_BLOCK_SIZE : kTcuRowBytes;
+constexpr uint32_t kSecBytes = (sgemm_wg_tile::cfg::xtileM * kAK * sizeof(sgemm_wg_tile::in_t) + kMetaBytes + kSecAlign - 1)
+                             / kSecAlign * kSecAlign;
 constexpr uint32_t kSecElems = kSecBytes / sizeof(sgemm_wg_tile::in_t);
 constexpr uint32_t kStageABytes = align_up(kSparse ? kWG * kSecBytes
                                                    : (kABlock ? kCtaM * BK : kCtaM * kLda) * sizeof(sgemm_wg_tile::in_t));
@@ -287,6 +282,18 @@ constexpr uint32_t kStageBBytes = align_up((kRelayOff + (kBBlock ? kBTile : kCta
 constexpr uint32_t kStageBytes = kStageABytes + kStageBBytes;
 constexpr uint32_t kStage = kStageBytes / sizeof(sgemm_wg_tile::in_t);
 constexpr uint32_t kStageA = kStageABytes / sizeof(sgemm_wg_tile::in_t);
+
+// The most stages, a power of two up to four, whose footprint (aligned stages
+// and pads) leaves every one of MCAST co-resident CTAs an LMEM slot.
+constexpr uint32_t fit_stages(uint32_t stages) {
+  return (stages <= 1 || vortex::lmem_slot_pitch(LMEM_PAD + stages * kStageBytes + SMEM_PAD_BYTES) <= sgemm_wg_tile::lmem_budget)
+       ? stages : fit_stages(stages / 2);
+}
+#ifdef STAGES
+constexpr uint32_t kSTAGES = STAGES;
+#else
+constexpr uint32_t kSTAGES = fit_stages(4);
+#endif
 
 typedef struct {
   uint32_t M, N, K;

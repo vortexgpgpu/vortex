@@ -5,6 +5,12 @@ include $(ROOT_DIR)/config.mk
 named = $(findstring -D$(1)_,$(CONFIGS))
 
 CONFIGS := $(if $(findstring -DVX_CFG_EXT_TCU_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_TCU_ENABLE)
+# MX inputs take the TCU's MX path and its FP8 datapath, which the MX formats
+# have always been built and tested with, unless the configuration names them.
+ifneq ($(filter -DITYPE=mxfp8 -DITYPE=mxbf8 -DITYPE=mxfp4 -DITYPE=nvfp4 -DITYPE=lnsf4,$(CONFIGS)),)
+CONFIGS := $(if $(findstring -DVX_CFG_TCU_MX_,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_TCU_MX_ENABLE)
+CONFIGS := $(if $(findstring -DVX_CFG_TCU_FP8_,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_TCU_FP8_ENABLE)
+endif
 CONFIGS := $(if $(call named,VX_CFG_TCU_WGMMA),$(CONFIGS),$(CONFIGS) -DVX_CFG_TCU_WGMMA_ENABLE)
 # Fragments move with vx_ldm/vx_stm, wide loads and stores on.
 CONFIGS := $(if $(call named,VX_CFG_EXT_LDST_MATRIX),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_LDST_MATRIX_ENABLE)
