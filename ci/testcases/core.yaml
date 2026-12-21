@@ -421,6 +421,18 @@ tests:
   app: chase
   args: -b8192 -w1 -i512
   configs: -DVX_CFG_L1_LINK_LATENCY=20
+# Tree PLRU on a three-way L2: two dependent lines per set fit, so they must
+# stay resident and SimX and RTL must pick the same victims.
+- id: parity-chase-l2-plru
+  check: model_parity
+  via: blackbox
+  app: chase
+  xlen: [64]
+  args: -b512 -w1 -i512
+  configs: >-
+    -DVX_CFG_DCACHE_DISABLE -DVX_CFG_L2_NUM_BANKS=1 -DVX_CFG_L2_NUM_WAYS=3
+    -DVX_CFG_L2_SIZE=768 -DVX_CFG_L2_REPL_POLICY=2 -DVX_CFG_PLATFORM_MEMORY_LATENCY=100
+  shape: {l2cache: true}
 # SGEMM on two frontend slices feeding four issue slices: per-slice fetch on a
 # two-port icache (the fetch L0 off), CTAs as wide as the core, a 16-port dcache.
 - id: parity-sgemm-fw2

@@ -16,6 +16,7 @@
 #include <deque>
 #include <dram_sim.h>
 #include <iostream>
+#include <list>
 #include <queue>
 #include <sstream>
 #include <stdlib.h>
@@ -60,7 +61,9 @@ private:
 		MemReq request;
 		uint32_t bank_id;
 		std::shared_ptr<mem_block_t> rsp_data;  // captured at request time for reads
+		std::list<DramCallbackArgs>::iterator self;
 	};
+	std::list<DramCallbackArgs> callbacks_;
 
 public:
 	Impl(Memory* simobject, const Config& config)
@@ -100,6 +103,7 @@ public:
 	// flight.
 	void reset() {
 		dram_sim_.reset();
+		callbacks_.clear();
     wr_acks_.clear();
 		if (!SimPlatform::instance().launch_resetting()) {
 			pending_reads_.add(-int64_t(pending_reads_.value()));
@@ -165,7 +169,9 @@ public:
 			}
 
 			// enqueue the request to the memory system
-			auto req_args = new DramCallbackArgs{this, mem_req, i, rsp_data};
+			auto pending = callbacks_.insert(callbacks_.end(), DramCallbackArgs{this, mem_req, i, rsp_data, {}});
+			pending->self = pending;
+			auto *req_args = &*pending;
       if (wrsp) {
         req_args->request.flags.strsp = 0;
         MemRsp ack{mem_req.tag, mem_req.hart_id, mem_req.uuid};
@@ -184,7 +190,7 @@ public:
 				[](void* arg)->bool {
 					auto rsp_args = reinterpret_cast<const DramCallbackArgs*>(arg);
 					if (rsp_args->request.is_write()) {
-						delete rsp_args;
+						rsp_args->memsim->callbacks_.erase(rsp_args->self);
 						return true;
 					} else {
 								MemRsp mem_rsp{rsp_args->request.tag, rsp_args->request.hart_id, rsp_args->request.uuid};
@@ -192,7 +198,7 @@ public:
 						if (rsp_args->memsim->bank_rsp_out_.at(rsp_args->bank_id).try_send(mem_rsp, RSP_BOUNDARY_DELAY)) {
 							rsp_args->memsim->pending_reads_.add(-1);
 							DT(3, rsp_args->memsim->simobject_->name() << " mem-rsp" << rsp_args->bank_id << ": " << mem_rsp);
-							delete rsp_args;
+							rsp_args->memsim->callbacks_.erase(rsp_args->self);
 							return true;
 						}
 					}

@@ -1272,3 +1272,14 @@ tests:
   touches: [hw/rtl/tex/VX_tex_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
   expect_fail: true
   est_s: 300
+
+# A warp that exits behind a load whose packets return out of order (fewer LSU
+# lanes than SIMD lanes): the late packet still has to be committed.
+- id: lsu-tail-1
+  via: blackbox
+  drivers:
+  - simx
+  app: lsu_tail
+  configs: -DVX_CFG_NUM_LSU_LANES=4
+  shape:
+    threads: 16
