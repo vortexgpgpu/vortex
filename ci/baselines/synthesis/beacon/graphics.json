@@ -1,13 +1,13 @@
 {
   "geom": {
     "clock_mhz": 300,
-    "config_hash": "79d7d2b6f8547295",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "ea375d89364619f3",
+    "configs": "",
     "dut": "geom",
     "profile": "fullgpu64",
     "result": {
       "bram": 0.0,
-      "build_time_s": 400,
+      "build_time_s": 295,
       "deep_endpoints": 1949,
       "deepest_paths": [
         "16  fetch/lb_age[56] -> fetch/victim_r.d[0]",
@@ -25,14 +25,14 @@
       "endpoints": 75606,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
       "ff": 72955,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 120565,
+      "lut": 120198,
       "lutram": 2030,
       "max_levels": 16,
       "pred_fmax_mhz": 283.7,
@@ -175,47 +175,47 @@
         "writer": 11
       },
       "uram": 0,
-      "watch_endpoints": 5852,
+      "watch_endpoints": 5820,
       "watch_levels": 8
     }
   },
   "om": {
     "clock_mhz": 300,
-    "config_hash": "ce82fcd895ab9b56",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "236a024b7bc7031d",
+    "configs": "",
     "dut": "om",
     "profile": "fullgpu64",
     "result": {
       "bram": 0.0,
-      "build_time_s": 25,
-      "deep_endpoints": 43,
+      "build_time_s": 15,
+      "deep_endpoints": 45,
       "deepest_paths": [
         "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[138] -> om_core/om_ds/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[141]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[0]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[1]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[2]",
         "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[9]",
         "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[14]",
         "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[15]",
         "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[17]",
         "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[23]",
-        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[41]",
-        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[46]",
-        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[47]",
-        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[49]"
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[32]"
       ],
       "dsp": 10,
       "endpoints": 6816,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
       "ff": 5862,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 11782,
+      "lut": 10629,
       "lutram": 585,
       "max_levels": 13,
-      "pred_fmax_mhz": 326.4,
+      "pred_fmax_mhz": 327.8,
       "risk_endpoints": 0,
       "tied_bits": 1,
       "tied_ports": [
@@ -244,13 +244,13 @@
   },
   "raster": {
     "clock_mhz": 300,
-    "config_hash": "ac9f58ad4dca9501",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "3b4e4845c6ec5cb9",
+    "configs": "",
     "dut": "raster",
     "profile": "fullgpu64",
     "result": {
       "bram": 8.0,
-      "build_time_s": 415,
+      "build_time_s": 315,
       "deep_endpoints": 2098,
       "deepest_paths": [
         "16  raster_core/geom/fetch/lb_age[56] -> raster_core/geom/fetch/victim_r.d[0]",
@@ -268,14 +268,14 @@
       "endpoints": 97032,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
       "ff": 94078,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 138306,
+      "lut": 137821,
       "lutram": 3971,
       "max_levels": 16,
       "pred_fmax_mhz": 275.0,
@@ -445,19 +445,19 @@
         "raster_core/slice_req_arb/g_out_buf_*_out_buf/g_eb2_stream_buffer": 8
       },
       "uram": 0,
-      "watch_endpoints": 8765,
+      "watch_endpoints": 8733,
       "watch_levels": 8
     }
   },
   "rtu": {
     "clock_mhz": 300,
-    "config_hash": "69ee2680b543b01b",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "cfcb3f9daa9535a5",
+    "configs": "",
     "dut": "rtu",
     "profile": "fullgpu64",
     "result": {
       "bram": 103.0,
-      "build_time_s": 301,
+      "build_time_s": 190,
       "deep_endpoints": 5222,
       "deepest_paths": [
         "17  rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[73] -> rtu_core/scheduler/g_slot_pick.slot_arbiter/g_lut4.state.d[0]",
@@ -475,18 +475,18 @@
       "endpoints": 134823,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
       "ff": 225991,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 250363,
+      "lut": 248376,
       "lutram": 958,
       "max_levels": 17,
       "pred_fmax_mhz": 284.8,
-      "risk_endpoints": 18,
+      "risk_endpoints": 20,
       "tied_bits": 6,
       "tied_ports": [
         {
@@ -520,20 +520,20 @@
         "rtu_core/scheduler/window_store": 11
       },
       "uram": 0,
-      "watch_endpoints": 10404,
+      "watch_endpoints": 8544,
       "watch_levels": 8
     }
   },
   "tex": {
     "clock_mhz": 300,
-    "config_hash": "abd29945a182bcdc",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "776e8af158b53813",
+    "configs": "",
     "dut": "tex",
     "profile": "fullgpu64",
     "result": {
       "bram": 5.5,
-      "build_time_s": 135,
-      "deep_endpoints": 1272,
+      "build_time_s": 80,
+      "deep_endpoints": 1288,
       "deepest_paths": [
         "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
         "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[47]",
@@ -550,14 +550,14 @@
       "endpoints": 126351,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
       "ff": 111140,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 127516,
+      "lut": 124690,
       "lutram": 12004,
       "max_levels": 16,
       "pred_fmax_mhz": 268.0,
@@ -576,7 +576,7 @@
         "tex_core/tex_addr/pipe_reg0": 8,
         "tex_core/tex_addr/pipe_reg1": 11,
         "tex_core/tex_addr/pipe_regf": 10,
-        "tex_core/tex_dcr": 9,
+        "tex_core/tex_dcr": 10,
         "tex_core/tex_desc": 11,
         "tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue": 8,
         "tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 8,
@@ -605,7 +605,7 @@
         "tex_core/tex_sampler/tex_wide/reg3": 15,
         "tex_core/tex_sampler/tex_wide/reg3a": 16,
         "tex_core/tex_sampler/tex_wide/reg4": 16,
-        "tex_core/tex_sampler/tex_wide/reg4a": 15,
+        "tex_core/tex_sampler/tex_wide/reg4a": 14,
         "tex_core/tex_sampler/tex_wide/reg5": 16,
         "tex_core/tex_sampler/tex_wide/reg5a": 15,
         "tex_core/tex_sampler/wide_in_reg": 8

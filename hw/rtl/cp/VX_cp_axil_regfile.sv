@@ -20,6 +20,8 @@
 //                            [29]DMA_LLC_CLIENT | [30]DISPLAY
 //     0x00C GPU_DEV_CAPS_EXT RO  device-config caps extension: [7:0]SOCKET_SIZE
 //                            [11:8]RTU_TRACE_DEPTH (0 without an RTU)
+//                            [22:12]TMEM_COLS (0 without TMEM)
+//                            [29:23]TCU blocks (0 without a TCU)
 //     0x010 CP_CYCLE_LO RO   free-running cycle counter low 32 bits
 //     0x014 CP_CYCLE_HI RO   high 32 bits
 //     0x018 GPU_DEV_CAPS_LO RO  device-config caps, low 32 bits
@@ -173,8 +175,18 @@ module VX_cp_axil_regfile
     8'(`VX_ISA_IMPL_ID)
   };
 
+`ifdef VX_CFG_EXT_TCU_ENABLE
+  `STATIC_ASSERT((`VX_CFG_NUM_TCU_BLOCKS < 128), ("GPU_DEV_CAPS_EXT holds the TCU block count in 7 bits"))
+`endif
+
   wire [31:0] gpu_dev_caps_ext = {
-    20'd0,
+    2'd0,
+    7'(`VX_CFG_EXT_TCU_ENABLED * `VX_CFG_NUM_TCU_BLOCKS),
+  `ifdef VX_CFG_TCU_UMMA_ENABLE
+    11'(`VX_CFG_TCU_TMEM_COLS),
+  `else
+    11'd0,
+  `endif
     4'(GPU_RTU_TRACE_DEPTH),
     8'(`VX_CFG_SOCKET_SIZE)
   };

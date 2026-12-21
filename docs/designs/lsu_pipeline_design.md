@@ -339,23 +339,23 @@ The attribute passes through untouched on both paths.
 
 Each LSU block hands its local requests whole to
 [`VX_lmem_unit`](../../hw/rtl/mem/VX_lmem_unit.sv), the warp-wide local
-memory. A block arbiter takes one request at a time into a pass engine
-([`VX_lmem_engine`](../../hw/rtl/mem/VX_lmem_engine.sv)), which compares the
-lanes' words once and then serves the request in bank-conflict-free passes:
-every bank goes to its lowest pending lane, every pending lane reading that
-lane's word rides along (a broadcast), and the remaining lanes replay. A
-request retires before the next one starts, so every lane's accesses reach the
-banks in program order. A request without bank conflicts takes the banks for a
-single cycle, so one such request issues every cycle; the response
-carries every lane the pass served.
+memory. By default, a block arbiter takes one request at a time into a
+pass engine ([`VX_lmem_engine`](../../hw/rtl/mem/VX_lmem_engine.sv)),
+which compares the lanes' words once and then serves the request in
+bank-conflict-free passes. Each bank goes to its lowest pending lane.
+All lanes reading that word share the result (a broadcast). The remaining
+lanes replay. The engine finishes a request before starting the next, so
+each lane's accesses reach the banks in program order. A conflict-free
+request takes one cycle at the banks. Each response carries all lanes
+served in that pass.
 
-The banks are single-ported, for area and power, and one engine serves every
-LSU block. With several blocks, the engine's block is chosen a cycle ahead, so
-the ready a block sees comes from a register.
+The default banks are single-ported. With several blocks sharing one engine,
+the arbiter chooses the block a cycle ahead, so the ready a block sees comes
+from a register.
 
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
-whole bank rows on the first port: a DMA request seen in one cycle stops the
-passes and gets the banks the next.
+whole bank rows. On single-ported banks, a DMA request seen in one cycle
+stops the passes and gets the banks the next.
 
 **Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default, on in the
 `a100` and `h100` profiles). A store lane takes its bank alone, so at XLEN 64
@@ -376,8 +376,9 @@ passes, three cycles with the replay's bubble. With the knob they share one:
    A.lo, B, A.hi take three passes, not two.
 
 Atomics never merge, and neither do 8-byte stores, which write both units. Two
-lanes on different rows of one bank still take two passes. At XLEN 32 a bank
-word is one unit, and the knob builds nothing.
+lanes on different rows of one bank still take two passes. With the default
+four-byte unit, a 32-bit bank word holds one unit and needs no merger.
+[Byte merging](#per-block-row-engines) also works on 32-bit words.
 
 It pays where the engine is the bottleneck, that is where a warp is wider than
 the LSU lanes and several blocks share the engine. On one core (SimX,
@@ -461,6 +462,112 @@ the engine (temporal), needs a gathering register per block on top of the same
 engine widening. It also gains less, because it pairs only packets of one
 instruction: 1.9% and 1.7% (SimX, 2026-12-18, over 21 workloads with four
 transposes), against 8.9% and 7.9% for this design in that comparison.
+
+#### Per-block row engines
+
+A single engine can leave banks idle while another block has work for
+them. With `VX_CFG_LMEM_WR_ROW_ENABLE`, each LSU block has its own pass engine,
+input queue and response credits. The engines share the banks. The row
+and tensor switches default to off. They exclude multi-request and
+four-byte store merging. A single LSU block keeps the shared engine.
+
+![Row engines, parallel bank claims and DMA overlap](../assets/img/lsu_lmem_row_engines.svg)
+
+**① One engine per block.** Each engine selects lanes for its next pass
+and presents its bank mask when it has room for the response. A pass
+takes all those banks or waits. With `VX_CFG_LMEM_WR_ROW_ENABLE` alone, stores
+to disjoint banks can issue together. Adding `VX_CFG_LMEM_RD_ROW_ENABLE` lets
+ordinary loads share a cycle with loads or stores to other banks. Atomics
+and LR/SC always go alone.
+
+A workgroup barrier waits for the last write pass in each engine used
+by the arriving warp. Accepting a store only queues it. Without this
+wait, another block could read a stale word between two passes of a
+bank-conflicting store. A shared engine already orders its queue.
+A wide atomic reserves its pair through writeback and holds off new
+passes for three cycles after issue.
+
+**② Parallel bank claims.** Each eligible engine compares its bank mask
+with every earlier eligible engine in round-robin order. An overlap
+blocks the later pass. An exclusive pass, such as an atomic, conflicts
+with every other pass. Priority rotates past the first eligible engine.
+
+In the figure, A and D win. B waits for A on bank 0. C waits for B on
+bank 1 even though B did not win. This can leave a bank idle, but each
+grant depends only on the masks and priorities, so the grants can be
+computed in parallel. The SimX [local memory](../../sim/simx/mem/local_mem.cpp)
+uses the same priority rule.
+
+**③ Tensor reads during writes.** With WGMMA enabled, `VX_CFG_LMEM_TCU_RDPORT_ENABLE` allows a
+tensor read to share a bank with an LSU store or DXA write to a different
+row. Each bank checks its own tensor address, since a swizzled operand
+can read different rows across banks. A collision delays the tensor read
+to let the write complete. Once the response buffer has room, the
+arbiter reserves the next read slot for that request. The LSU cannot
+issue another load into the reserved slot, so alternating loads and
+stores cannot postpone the read indefinitely.
+
+**Byte merging.** With `VX_CFG_LMEM_STORE_MERGE_ENABLE`, set
+`VX_CFG_LMEM_STORE_MERGE_UNIT` to 1 instead of the default 4 to compare
+individual bytes. This works with one engine or with
+per-block engines. Byte merging excludes multi-request mode.
+Within a request, ordinary stores to the same word
+can merge if their byte masks are disjoint. Two lanes writing bytes 0
+and 1 of one 32-bit word can therefore share a pass even at XLEN 32.
+Lanes writing the same byte still take turns in lane order.
+
+**Standalone LMEM measurements (2026-12-21).** The tests use one core,
+eight warps of eight threads, four issue slots, four eight-lane LSU blocks
+and 16 banks. Each count covers the entire kernel, including setup. The
+store and load tests use the external `smem_rate` kernels 11 and 12 with
+eight iterations. Both row engines and the shared multi-request engine
+give the same cycle counts on these inputs. Multi-request pairs two
+requests, while row engines can issue up to four independent passes.
+
+| RV64 workload | Configuration | SimX cycles | RTL cycles |
+|---|---|---:|---:|
+| Independent stores | Default | 11,351 | 11,354 |
+| Independent stores | MULTI_REQ_ENABLE | 8,766 | 8,792 |
+| Independent stores | WR_ROW_ENABLE | 8,766 | 8,792 |
+| Independent loads | Default | 11,385 | 11,409 |
+| Independent loads | WR_ROW_ENABLE | 11,382 | 11,406 |
+| Independent loads | MULTI_REQ_ENABLE | 8,790 | 8,816 |
+| Independent loads | WR_ROW_ENABLE + RD_ROW_ENABLE | 8,790 | 8,816 |
+| Double-buffered WGMMA | Default | 22,263 | 22,299 |
+| Double-buffered WGMMA | TCU_RDPORT_ENABLE | 20,597 | 20,615 |
+
+The WGMMA kernel is `sgemm_tcu_wg_dxa` with K-major B and shape 64 × 64 × 128.
+For the store merger, both columns below enable merging. Kernel 13
+pairs two 32-bit stores in a 64-bit word. Its RV32 variant writes
+distinct bytes in a 32-bit word and verifies them after the loop.
+
+| Workload | SimX cycles, 4 B → 1 B | RTL cycles, 4 B → 1 B |
+|---|---:|---:|
+| RV64 paired stores | 11,423 → 11,423 | 11,419 → 11,419 |
+| RV32 byte stores | 59,612 → 10,596 | 59,622 → 10,591 |
+
+Beacon models the LMEM unit with the same block, lane and bank counts.
+The FPGA columns give logic levels, LUTs and flip-flops. The ASIC columns
+give logic stages, cells and flip-flops with ASAP7.
+
+All rows use RV64 unless marked RV32. Each comparison changes only the
+named option. Both unit-size comparisons keep store merging enabled.
+
+| Option | FPGA before | FPGA after | ASIC before | ASIC after |
+|---|---:|---:|---:|---:|
+| MULTI_REQ_ENABLE | 12 / 25,701 / 24,073 | 12 / 37,032 / 29,165 | 18 / 159,061 / 29,833 | 22 / 240,319 / 34,925 |
+| WR_ROW_ENABLE | 12 / 25,701 / 24,073 | 12 / 52,698 / 46,446 | 18 / 159,061 / 29,833 | 20 / 352,702 / 64,878 |
+| RD_ROW_ENABLE (+WR_ROW_ENABLE) | 12 / 52,698 / 46,446 | 12 / 52,698 / 46,446 | 20 / 352,702 / 64,878 | 20 / 352,698 / 64,878 |
+| STORE_MERGE_ENABLE (4 B) | 12 / 25,701 / 24,073 | 12 / 26,067 / 24,073 | 18 / 159,061 / 29,833 | 18 / 160,775 / 29,833 |
+| STORE_MERGE_UNIT (4 B → 1 B) | 12 / 26,067 / 24,073 | 12 / 26,932 / 24,073 | 18 / 160,775 / 29,833 | 18 / 165,707 / 29,833 |
+| TCU_RDPORT_ENABLE | 12 / 25,701 / 24,073 | 12 / 25,860 / 24,074 | 18 / 159,061 / 29,833 | 18 / 160,201 / 29,834 |
+| RV32 STORE_MERGE_UNIT (4 B → 1 B) | 11 / 16,892 / 17,956 | 11 / 17,258 / 17,956 | 16 / 108,194 / 21,732 | 16 / 109,420 / 21,732 |
+
+For these independent stores and loads, the shared multi-request engine
+achieves the same throughput with fewer LUTs and flip-flops. The per-block
+design replicates request queues and response state, but its longest ASIC
+path is two stages shorter. Concurrent loads reuse the store engines.
+The tensor read port keeps the FPGA memory count at 32 BRAMs.
 
 ### 5.3 Global path
 
@@ -546,6 +653,10 @@ pool does.
 window top must be a multiple of `NUM_THREADS` stacks, and a stack access
 must fit a word (`FLEN ≤ XLEN`).
 
+The [local path](#per-block-row-engines) uses WR_ROW_ENABLE and
+RD_ROW_ENABLE to control concurrent passes. STORE_MERGE_UNIT selects
+the store granularity and TCU_RDPORT_ENABLE adds a read port for WGMMA.
+
 ---
 
 ## 9. SimX model and performance counters
@@ -557,6 +668,12 @@ the input from the fence's entry into the request queue until its token is
 answered (§3.3), and `LsuUopGen` for the packed-load micro-ops. The memory side
 follows the RTL module for module — `local_mem_switch`, `mem_coalescer`,
 `lsu_mem_adapter` ([`sim/simx/mem/`](../../sim/simx/mem/)).
+
+With the dedicated tensor read port, SimX tracks a refill at the
+granularity of one port. For example, eight RV32 banks hold a 32-byte
+row. A DXA write to the upper half of a 64-byte block can overlap a
+tensor read from the lower half. The tile buffer assembles both halves
+when both are requested.
 
 Perf: MPM class `MEM` — `MEM_READS` (0xB03), `MEM_WRITES` (0xB04), `MEM_LT`
 (0xB05, accumulated latency), `MEM_BANK_ST` (0xB06, bank conflicts),

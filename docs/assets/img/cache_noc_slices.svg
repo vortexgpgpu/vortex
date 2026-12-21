@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 350" role="img" aria-labelledby="title desc">
+  <title id="title">Two socket groups sharing four L2 slices</title>
+  <desc id="desc">Each pair of sockets shares a switch with two delayed uplinks. Any uplink can reach any slice. Each slice has its own channel.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0 0 L6 3 L0 6 Z" fill="#475569"/>
+    </marker>
+    <style>
+      text {font: 16px sans-serif; text-anchor: middle; fill: #11263a}
+      .step {font-weight: bold; fill: #164e63}
+      .wire {fill: none; stroke: #475569; stroke-width: 1.8; marker-end: url(#arrow)}
+    </style>
+  </defs>
+  <rect width="960" height="350" fill="#f8fafc" rx="12"/>
+  <text x="141" y="32" class="step">1. Select an uplink</text>
+  <text x="361" y="32" class="step">2. Cross the link</text>
+  <text x="604" y="32" class="step">3. Select a slice</text>
+  <text x="862" y="32" class="step">DRAM</text>
+  <rect x="158" y="57" width="100" height="112" rx="7" fill="#d0eff6" stroke="#64748b"/>
+  <text x="208" y="118">Switch 0</text>
+  <rect x="158" y="193" width="100" height="112" rx="7" fill="#d0eff6" stroke="#64748b"/>
+  <text x="208" y="254">Switch 1</text>
+  <rect x="474" y="57" width="110" height="248" rx="7" fill="#e3e7fb" stroke="#64748b"/>
+  <text x="529" y="186">L2 inputs</text>
+  <rect x="19" y="57" width="103" height="44" rx="7" fill="#e2e8f0" stroke="#64748b"/>
+  <text x="70" y="84">Socket 0</text>
+  <rect x="302" y="57" width="128" height="44" rx="7" fill="#d0eff6" stroke="#64748b"/>
+  <text x="366" y="84">Link delay 0</text>
+  <rect x="643" y="57" width="98" height="44" rx="7" fill="#e3e7fb" stroke="#64748b"/>
+  <text x="692" y="84">Slice 0</text>
+  <rect x="800" y="57" width="124" height="44" rx="7" fill="#c8f4e1" stroke="#64748b"/>
+  <text x="862" y="84">Channel 0</text>
+  <path class="wire" d="M122 79 L156 79"/>
+  <path class="wire" d="M258 79 L300 79"/>
+  <path class="wire" d="M430 79 L472 79"/>
+  <path class="wire" d="M584 79 L641 79"/>
+  <path class="wire" d="M741 79 L798 79"/>
+  <rect x="19" y="125" width="103" height="44" rx="7" fill="#e2e8f0" stroke="#64748b"/>
+  <text x="70" y="152">Socket 1</text>
+  <rect x="302" y="125" width="128" height="44" rx="7" fill="#d0eff6" stroke="#64748b"/>
+  <text x="366" y="152">Link delay 1</text>
+  <rect x="643" y="125" width="98" height="44" rx="7" fill="#e3e7fb" stroke="#64748b"/>
+  <text x="692" y="152">Slice 1</text>
+  <rect x="800" y="125" width="124" height="44" rx="7" fill="#c8f4e1" stroke="#64748b"/>
+  <text x="862" y="152">Channel 1</text>
+  <path class="wire" d="M122 147 L156 147"/>
+  <path class="wire" d="M258 147 L300 147"/>
+  <path class="wire" d="M430 147 L472 147"/>
+  <path class="wire" d="M584 147 L641 147"/>
+  <path class="wire" d="M741 147 L798 147"/>
+  <rect x="19" y="193" width="103" height="44" rx="7" fill="#e2e8f0" stroke="#64748b"/>
+  <text x="70" y="220">Socket 2</text>
+  <rect x="302" y="193" width="128" height="44" rx="7" fill="#d0eff6" stroke="#64748b"/>
+  <text x="366" y="220">Link delay 2</text>
+  <rect x="643" y="193" width="98" height="44" rx="7" fill="#e3e7fb" stroke="#64748b"/>
+  <text x="692" y="220">Slice 2</text>
+  <rect x="800" y="193" width="124" height="44" rx="7" fill="#c8f4e1" stroke="#64748b"/>
+  <text x="862" y="220">Channel 2</text>
+  <path class="wire" d="M122 215 L156 215"/>
+  <path class="wire" d="M258 215 L300 215"/>
+  <path class="wire" d="M430 215 L472 215"/>
+  <path class="wire" d="M584 215 L641 215"/>
+  <path class="wire" d="M741 215 L798 215"/>
+  <rect x="19" y="261" width="103" height="44" rx="7" fill="#e2e8f0" stroke="#64748b"/>
+  <text x="70" y="288">Socket 3</text>
+  <rect x="302" y="261" width="128" height="44" rx="7" fill="#d0eff6" stroke="#64748b"/>
+  <text x="366" y="288">Link delay 3</text>
+  <rect x="643" y="261" width="98" height="44" rx="7" fill="#e3e7fb" stroke="#64748b"/>
+  <text x="692" y="288">Slice 3</text>
+  <rect x="800" y="261" width="124" height="44" rx="7" fill="#c8f4e1" stroke="#64748b"/>
+  <text x="862" y="288">Channel 3</text>
+  <path class="wire" d="M122 283 L156 283"/>
+  <path class="wire" d="M258 283 L300 283"/>
+  <path class="wire" d="M430 283 L472 283"/>
+  <path class="wire" d="M584 283 L641 283"/>
+  <path class="wire" d="M741 283 L798 283"/>
+  <text x="480" y="334">Any uplink can reach any slice. Responses return by tag.</text>
+</svg>

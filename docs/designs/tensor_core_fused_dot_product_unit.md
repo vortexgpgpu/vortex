@@ -46,7 +46,7 @@ unit, and their multipliers and adders are most of its area.
 
 **`TFR` rounds once.** It multiplies exactly, aligns every product and C to
 the largest exponent, adds them as integers and normalizes and rounds once.
-The other backends round after every multiply and add. `VX_CFG_TCU_TYPE`
+The other backends round after every multiply and add. `VX_CFG_TCU_FEDP_TYPE`
 picks one per build; [`VX_tcu_pe.sv`](../../hw/rtl/tcu/VX_tcu_pe.sv)
 instantiates it:
 
@@ -338,7 +338,7 @@ doc does.
   ([tensor core §4.1](tensor_core_wgmma_engine.md#41-accumulator-reuse-spaced-by-the-micro-op-order),
   [§4.11](tensor_core_wgmma_engine.md#411-a-landing-queue-instead-of-a-grid-wide-enable)).
   Area against the other backends is not gated; a `tcu` `fpga_gate` run with
-  `-DVX_CFG_TCU_TYPE_BHF` would measure it.
+  `-DVX_CFG_TCU_FEDP_TYPE_BHF` would measure it.
 - **Cost:** the results differ from IEEE per-operation rounding (§2.2); a
   bit-exact model is needed as the oracle.
 
@@ -510,7 +510,7 @@ doc does.
 
 | knob | default | effect on the FEDP |
 |---|---|---|
-| `VX_CFG_TCU_TYPE` | `TFR` | backend (§1) |
+| `VX_CFG_TCU_FEDP_TYPE` | `TFR` | backend (§1) |
 | `VX_CFG_TCU_LATENCY` | per backend; `TFR` 4 / 5 / 6 (§4.7) | depth; each backend asserts it |
 | `VX_CFG_TCU_USE_DSP` | 1 on FPGA synthesis, else 0 | DSP-mapped multipliers (§4.6) |
 | `VX_CFG_TCU_{TF32,FP16,FP8,FP4,INT8,INT4}_ENABLE` | FP16 only | which banks of ② exist |
@@ -534,7 +534,7 @@ Elaboration checks: the configured latency against the stage sum, the
 
 ## Appendix A: SimX model
 
-SimX selects the FEDP model at compile time from `VX_CFG_TCU_TYPE_TFR`
+SimX selects the FEDP model at compile time from `VX_CFG_TCU_FEDP_TYPE_TFR`
 ([`tcu_unit.cpp`](../../sim/simx/tcu/tcu_unit.cpp)):
 
 | inputs, output | under `TFR` | otherwise |

@@ -500,8 +500,8 @@ def gfx_cfg_features(catalog):
 # builds are made from the flow of each platform they list.
 _GATE_FLOWS = (("fpga_gate", "xilinx"), ("asic_gate", "yosys"))
 _PLATFORM_GATE = "logic_gate"
-# The TEX build knobs every TEX entry of one flow sets alike: on the Xilinx flow
-# explicitly (the U55C TEX), on the ASIC flow at the toml defaults.
+# The TEX build knobs every TEX entry of one flow builds alike, the tex entry's;
+# an entry that does not set one builds the toml default.
 _TEX_KNOBS = ("VX_CFG_TEX_DEC_STAGES", "VX_CFG_TEX_WIDE_STAGES")
 # Knobs the toml derives from the flow's target ($VIVADO), as it does the FPU
 # latencies: a gate entry or catalog that set one would build another target's
@@ -614,6 +614,8 @@ def lint_config_knobs(cases, root):
 def lint_gate_tex(root):
     """TEX gate entries against ALLFEAT_CONFIGS and against each other; no gate
     entry sets a knob the toml derives from the target."""
+    import gen_config
+    toml_defs = gen_config._load_config(os.path.join(root, "VX_config.toml")).toml_defs
     errors = []
     want = _defines(t for t in ALLFEAT_CONFIGS.split() if "_TEX_" in t)
     for gate, flow, builds in _gate_build_sets(root):
@@ -636,12 +638,7 @@ def lint_gate_tex(root):
                 if d.get(k) != v:
                     errors.append("{}: TEX entry builds {}={}, ALLFEAT_CONFIGS has {}".format(
                         where, k, d.get(k, "(unset)"), v))
-            knobs[b["id"]] = tuple(d.get(k) for k in _TEX_KNOBS)
-            if flow == "xilinx":
-                unset = [k for k in _TEX_KNOBS if k not in d]
-                if unset:
-                    errors.append("{}: U55C TEX entry leaves {} to the toml".format(
-                        where, " ".join(unset)))
+            knobs[b["id"]] = tuple(d.get(k, str(toml_defs[k])) for k in _TEX_KNOBS)
         ref = knobs.get("tex")
         for bid, kv in knobs.items():
             if ref is not None and kv != ref:
@@ -1266,7 +1263,7 @@ def effective_run(case):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         gen_config.main(["-c", os.path.join(perf_baseline._source_root(), "VX_config.toml"),
-                         "--cflags=" + flags + " -DVX_CFG_XLEN=32"])
+                         "--cflags=" + flags + " -DVX_CFG_XLEN=" + str(case.xlens[0])])
     app_defines = sorted(t for t in flags.split() if not t.startswith("-DVX_CFG_"))
     return (case.app, case.args, case.flags, tuple(sorted(out.getvalue().split())),
             tuple(app_defines), tuple(case.xlens), tuple(case.legs),

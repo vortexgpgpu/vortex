@@ -250,7 +250,7 @@ run-cache-init:
 # exact reference (no window). Switches mirror ci/regression.sh's tensor() suite.
 TCU_BASE := -DSIMULATION -DSV_DPI -DVX_CFG_EXT_TCU_ENABLE
 # RTZ with the h100 per-format windows
-TCU_RTZ_W := -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_ROUND_MODE_RTZ \
+TCU_RTZ_W := -DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_ROUND_MODE_RTZ \
   -DVX_CFG_TCU_ALIGN_BITS_TF32=25 -DVX_CFG_TCU_ALIGN_BITS_FP16=25 -DVX_CFG_TCU_ALIGN_BITS_FP8=13
 # USE_DSP=1 maps the native-TFR FEDP multipliers onto DSP48 (vs the default
 # LUT/Wallace path). Forwarded to tcu_fedp; ignored by the non-TFR datapaths.
@@ -265,13 +265,13 @@ endef
 # $(1)=type $(2)=enable $(3)=fmtA $(4)=fmtB
 define tcu_int_pair
 	$(MAKE) -C tcu_fedp clean
-	$(MAKE) -C tcu_fedp USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE"
-	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(3)"
-	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(4)"
+	$(MAKE) -C tcu_fedp USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE"
+	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(3)"
+	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(4)"
 endef
 # Native-TFR int8 and int4 on one build with the 2-stage multiply: with USE_DSP
 # each byte's DSP48 serves both formats.
-TCU_INT_ALL := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_LATENCY=5
+TCU_INT_ALL := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_LATENCY=5
 define tcu_int_all
 	$(MAKE) -C tcu_fedp clean
 	$(MAKE) -C tcu_fedp USE_DSP=$(USE_DSP) CONFIGS="$(TCU_INT_ALL)"
@@ -285,16 +285,16 @@ endef
 # with lanes masked at random from one product to the next (--sparsity=50): a
 # masked lane adds nothing, not what its held register kept from an earlier one.
 define tcu_tfr_suite
-	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --W=25)
-	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP,--fmt=2 --W=25)
-	$(MAKE) -C tcu_fedp run NUM_REGS=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP" OPTS="--fmt=2 --W=25 --sparsity=50 --no-trace"
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP,--fmt=3 --W=25)
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --W=25)
-	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --W=25)
-	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=5,--fmt=2 --W=25)
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=6,--fmt=2 --W=25)
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=7,--fmt=2 --W=25)
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=8,--fmt=2 --W=25)
+	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --W=25)
+	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP,--fmt=2 --W=25)
+	$(MAKE) -C tcu_fedp run NUM_REGS=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP" OPTS="--fmt=2 --W=25 --sparsity=50 --no-trace"
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP,--fmt=3 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --W=25)
+	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --W=25)
+	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=5,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=6,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=7,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=8,--fmt=2 --W=25)
 	# RTZ with per-format windows (the h100 settings): truncation and the masked window, bit for bit
 	$(call tcu_case,4,$(TCU_RTZ_W),--fmt=2 --ulp=0 --no-trace)
 	$(MAKE) -C tcu_fedp run NUM_REGS=4 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_RTZ_W)" OPTS="--fmt=1 --ulp=0 --no-trace"
@@ -306,7 +306,7 @@ endef
 # HardFloat bf8: two cases whose only inexact step is rounding one pair sum
 # a0*b0 + a1*b1 to fp32, checked bit for bit. Random cases cannot use --ulp=0
 # here, as the reference adds the products in a different order.
-TCU_BHF := $(TCU_BASE) -DVX_CFG_TCU_TYPE_BHF -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_TF32_ENABLE
+TCU_BHF := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_BHF -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_TF32_ENABLE
 define tcu_bhf_bf8
 	$(MAKE) -C tcu_fedp clean
 	$(MAKE) -C tcu_fedp NUM_REGS=2 CONFIGS="$(TCU_BHF)"
@@ -316,11 +316,11 @@ run-tcu:
 	# native TFR — LUT/Wallace multipliers (USE_DSP=0)
 	$(call tcu_tfr_suite)
 	# DPI reference — float (discrete mul/add, --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI,--fmt=2 --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI,--fmt=3 --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI,--fmt=2 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI,--fmt=3 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --no-fused)
 	# DPI reference — integer
 	$(call tcu_int_pair,DPI,INT8,17,18)
 	$(call tcu_int_pair,DPI,INT4,19,20)
@@ -332,9 +332,11 @@ run-tcu:
 # the TfrFedp reference model, the DPI one against its discrete fp32 mul/add.
 # One build per tile shape and datapath: 4 threads (2x2) with tf32/fp16/bf16,
 # 8 threads (4x2) fp16 on DPI.
-TCU_UNIT_TFR := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_TF32_ENABLE
-TCU_UNIT_DPI := $(TCU_BASE) -DVX_CFG_TCU_TYPE_DPI
+TCU_UNIT_TFR := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_TF32_ENABLE
+TCU_UNIT_DPI := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_DPI
 run-tcu-unit:
+	$(MAKE) -C tcu_umma run
+	$(MAKE) -C tcu_unit protocol
 	$(MAKE) -C tcu_unit clean
 	$(MAKE) -C tcu_unit CONFIGS="$(TCU_UNIT_TFR)"
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR)" OPTS="--fmt=1 --ulp=0 --no-trace"
@@ -360,7 +362,7 @@ run-tcu-unit:
 # scales, and the LNS8 extremes (2^-16 and 2^15.75 together).
 # The NVFP4 scale sweep checks every UE4M3 scale, subnormals and zero included,
 # against its exact value instead of TfrFedp, which shares the decode.
-TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
+TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
           -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE
 # format:sf_a:sf_b
 TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38 12:0x40:0x40 12:0x3f:0x3f 12:0x47:0x05
@@ -421,6 +423,7 @@ run-tcu-dsp:
 	$(call tcu_tfr_suite)
 
 clean:
+	$(MAKE) -C tcu_umma clean
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
 	$(MAKE) -C mmu_park clean

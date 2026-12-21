@@ -265,6 +265,7 @@ LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
     , lmem_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
     , mem_rsp_in(this, VX_CFG_NUM_LSU_BLOCKS, 1)
     , lmem_ready_in(this, VX_CFG_NUM_LSU_BLOCKS)
+    , lmem_write_done_in(this, VX_CFG_NUM_LSU_BLOCKS)
     , drained_out(this)
     , rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , no_rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
@@ -299,8 +300,9 @@ LsuUnit::~LsuUnit()
 {}
 
 // Returns true when block b holds no instruction with requests still to send
-// or a read awaiting its response; ops still in the dispatch buffer do not hold
-// a barrier. A TCU metadata port is part of the LSU block it enters.
+// or a read awaiting its response. Row engines also drain accepted writes.
+// Operations in the dispatch buffer do not hold a barrier. A TCU metadata
+// port is part of the LSU block it enters.
 bool LsuUnit::drained(uint32_t b) const {
 #ifdef TCU_META_ENABLE
 	// TcuRspOut forwards to the TCU's endpoint, so query via size().
@@ -309,7 +311,8 @@ bool LsuUnit::drained(uint32_t b) const {
   }
 #endif
   auto &state = states_.at(b);
-  return state.req_queue.empty() && state.agu_stage[0].empty() && state.agu_stage[1].empty() && state.pending_reqs.empty();
+  return lmem_writes_.at(b) == 0 && state.req_queue.empty()
+      && state.agu_stage[0].empty() && state.agu_stage[1].empty() && state.pending_reqs.empty();
 }
 
 bool LsuUnit::drained() const {
@@ -327,10 +330,10 @@ void LsuUnit::on_reset() {
 	}
 	pending_loads_ = 0;
   drained_sent_ = LSU_BLOCKS_MASK;
-  // local memory resets with its arbiter idle: only a single block's
-  // request goes straight to the engine
-  lmem_ready_.fill(VX_CFG_NUM_LSU_BLOCKS == 1);
+  // A dedicated engine accepts its first request without arbitration.
+  lmem_ready_.fill(VX_CFG_NUM_LSU_BLOCKS == 1 || VX_CFG_LMEM_WR_ROW_ENABLED);
   lmem_sent_cycle_.fill(-1ull);
+  lmem_writes_.fill(0);
 }
 
 bool LsuUnit::is_pair_amo(const instr_trace_t* trace) {
@@ -1098,6 +1101,9 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
     DT(4, this->name() << " dc-req: " << dc_req);
   }
   if (lmem_req.mask.any()) {
+    if (VX_CFG_LMEM_WR_ROW_ENABLED && VX_CFG_NUM_LSU_BLOCKS > 1 && (req.is_write() || req.is_amo())) {
+      ++lmem_writes_.at(b);
+    }
     lmem_req_out[b].send(lmem_req);
     lmem_sent_cycle_.at(b) = SimPlatform::instance().cycles();
     DT(4, this->name() << " lmem-req: " << lmem_req);
@@ -1542,6 +1548,12 @@ void LsuUnit::on_tick() {
   perf_.load_latency += pending_loads_;
 
   for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+    auto &done = lmem_write_done_in[b];
+    while (!done.empty()) {
+      VX_ASSERT(lmem_writes_.at(b) != 0, "unexpected LMEM write completion");
+      --lmem_writes_.at(b);
+      done.pop();
+    }
     auto &in = lmem_ready_in[b];
     while (!in.empty()) {
       lmem_ready_.at(b) = in.peek();

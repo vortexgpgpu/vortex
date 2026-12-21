@@ -25,7 +25,8 @@ module VX_stream_arb #(
     parameter NUM_REQS      = (NUM_INPUTS > NUM_OUTPUTS) ? `CDIV(NUM_INPUTS, NUM_OUTPUTS) : `CDIV(NUM_OUTPUTS, NUM_INPUTS),
     parameter SEL_COUNT     = `MIN(NUM_INPUTS, NUM_OUTPUTS),
     parameter LOG_NUM_REQS  = `CLOG2(NUM_REQS),
-    parameter NUM_REQS_W    = `UP(LOG_NUM_REQS)
+    parameter NUM_REQS_W    = `UP(LOG_NUM_REQS),
+    parameter HOLD_STALL    = 0
 ) (
     input  wire clk,
     input  wire reset,
@@ -112,6 +113,7 @@ module VX_stream_arb #(
                 .ARBITER     (ARBITER),
                 .STICKY      (STICKY),
                 .MAX_FANOUT  (MAX_FANOUT),
+                .HOLD_STALL  (HOLD_STALL),
                 .OUT_BUF     (OUT_BUF)
             ) fanout_join_arb (
                 .clk       (clk),
@@ -151,6 +153,22 @@ module VX_stream_arb #(
                 assign arb_requests[r] = (| requests);
             end
 
+            wire [REQS-1:0] eligible;
+            if (HOLD_STALL != 0 && NUM_OUTPUTS == 1 && OUT_BUF == 0) begin : g_stall_lock
+                // STICKY tracks accepted grants, not the first stalled offer.
+                reg [REQS-1:0] held_r;
+                always @(posedge clk) begin
+                    if (reset || arb_ready || !arb_valid) begin
+                        held_r <= '0;
+                    end else begin
+                        held_r <= arb_onehot;
+                    end
+                end
+                assign eligible = arb_requests & ((|held_r) ? held_r : '1);
+            end else begin : g_no_stall_lock
+                assign eligible = arb_requests;
+            end
+
             VX_generic_arbiter #(
                 .NUM_REQS (REQS),
                 .TYPE     (ARBITER),
@@ -158,7 +176,7 @@ module VX_stream_arb #(
             ) arbiter (
                 .clk          (clk),
                 .reset        (reset),
-                .requests     (arb_requests),
+                .requests     (eligible),
                 .grant_valid  (arb_valid),
                 .grant_index  (arb_index),
                 .grant_onehot (arb_onehot),

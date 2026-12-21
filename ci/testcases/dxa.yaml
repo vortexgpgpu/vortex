@@ -394,7 +394,7 @@ tests:
   - simx
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-mcast-2
   via: blackbox
@@ -402,7 +402,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-mcast-3
   via: blackbox
@@ -410,7 +410,7 @@ tests:
   - simx
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
   args: -m 128 -n 64 -k 32
 - id: sgemm_tcu_wg-mcast-4
   via: blackbox
@@ -418,7 +418,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
   args: -m 128 -n 64 -k 32
 # Eight-warp CTAs (one consumer warpgroup) in a cluster that fills the core,
 # at four issue slices on two fetch lanes: a later member starts at the
@@ -430,7 +430,7 @@ tests:
   - simx
   - rtlsim
   app: sgemm_tcu_wg
-  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DWG_CONS=1
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DWG_CONS=1
   args: -m 128 -n 128 -k 32
 # A per-CTA LMEM size that is not a slot-pitch multiple, passed as the multicast
 # stride: the device rounds it to the pitch the receivers sit at.
@@ -441,7 +441,7 @@ tests:
   - simx
   - rtlsim
   app: sgemm_tcu_wg
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DSMEM_PAD_BYTES=16 -DVX_CFG_NUM_WARPS=32
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DSMEM_PAD_BYTES=16 -DVX_CFG_NUM_WARPS=32
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-mcast-mc
   touches: [hw/rtl/VX_kmu.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv,
@@ -453,7 +453,7 @@ tests:
   - simx
   - rtlsim
   app: sgemm_tcu_wg
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
   args: -m 64 -n 64 -k 64
   shape:
     cores: 2
@@ -468,7 +468,7 @@ tests:
   - simx
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DSTAGES=2 -DKSUB=1 -DPERSIST=4
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DSTAGES=2 -DKSUB=1 -DPERSIST=4
   args: -m 128 -n 128 -k 128
 - id: sgemm_tcu-1
   via: blackbox
@@ -485,7 +485,7 @@ tests:
   - rtlsim
   app: sgemm_tcu
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu/]
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE=DPI
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE=DPI
   args: -m 64 -n 64 -k 64
   shape:
     threads: 8
@@ -603,7 +603,7 @@ tests:
   - simx
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
   shape:
     threads: 32
@@ -614,7 +614,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_FETCH_WIDTH=2 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_FETCH_WIDTH=2 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
   shape:
     threads: 32
@@ -629,7 +629,7 @@ tests:
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
   args: -m128 -n128 -k128
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DUSE_DXA=1
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DUSE_DXA=1
 # Guards the K-major B fetch's cycles, and its SimX parity in the same run.
 - id: perf_gate-wg-dxa-kmajor
   check: perf_gate
@@ -637,7 +637,7 @@ tests:
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
   args: -m128 -n128 -k128
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DUSE_DXA=1
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DUSE_DXA=1
 # Both operands DXA-staged in the WGMMA swizzled layout (dxa::Swizzle::Wgmma),
 # two transfer contexts in flight with the flag each; and A swizzled beside a
 # block-major B, a context that swizzles beside one that scatters.
@@ -648,7 +648,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m128 -n128 -k128
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=3 -DUSE_DXA=1
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=3 -DUSE_DXA=1
   touches: [hw/rtl/dxa, hw/rtl/tcu, sim/simx/dxa, sim/simx/tcu, sw/runtime/include/dxa.h, sw/common/lmem_slot.h, tests/regression/sgemm_tcu_wg/]
 - id: sgemm_tcu_wg-dxa-swizzle-a
   via: blackbox
@@ -657,7 +657,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m128 -n128 -k128
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   touches: [hw/rtl/dxa, hw/rtl/tcu, sim/simx/dxa, sim/simx/tcu, sw/runtime/include/dxa.h, sw/common/lmem_slot.h, tests/regression/sgemm_tcu_wg/]
 # The same on a 128-byte bank row, two 64-byte LMEM ports: a gather port reads
 # its own banks, so each line of the block-major B's linear reads goes out on
@@ -671,7 +671,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m128 -n128 -k128
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   touches: [hw/rtl/tcu, sim/simx/tcu, sim/simx/mem/local_mem.cpp, tests/regression/sgemm_tcu_wg/]
 # K-major B with padded rows at 32 threads: a block has 4 rows of a 4-word
 # K-slice. A 24-element (12-word) row stride (one 16-element K-slice a stage,
@@ -686,7 +686,7 @@ tests:
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
   args: -m128 -n128 -k64
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DUSE_DXA=1 -DKSUB=1 -DB_PAD_E=8
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DUSE_DXA=1 -DKSUB=1 -DB_PAD_E=8
   shape:
     threads: 32
     warps: 8
@@ -702,7 +702,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m64 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DLATE=400 -DUSE_DXA=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DLATE=400 -DUSE_DXA=1
   touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu_wg/]
   shape:
     threads: 8
@@ -715,7 +715,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m64 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_PE_RATIO=2 -DWGMMA_NRC=32 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_PE_RATIO=2 -DWGMMA_NRC=32 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu_wg/]
   shape:
     threads: 8
@@ -729,7 +729,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
   shape:
     threads: 8
@@ -743,7 +743,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
   shape:
     threads: 8
@@ -757,7 +757,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_LOG_SIZE=17 -DLMEM_PAD=65536 -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_LOG_SIZE=17 -DLMEM_PAD=65536 -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
   shape:
     threads: 8
@@ -768,7 +768,7 @@ tests:
   - simx
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
   shape:
     threads: 32
@@ -779,7 +779,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_FETCH_WIDTH=4 -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_FETCH_WIDTH=4 -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
   shape:
     threads: 32
@@ -907,7 +907,7 @@ tests:
   args: -m 128 -n 128 -k 64
   # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
   # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   # Not warp-width swept: a warp-group MMA is defined over a 32-lane warp.
   shape: {threads: 32, warps: 8}
 # The same WGMMA consumer on two cores: a transfer completes when its last row
@@ -919,18 +919,54 @@ tests:
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
   args: -m 128 -n 128 -k 64
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   shape: {threads: 32, warps: 8, cores: 2}
-# Two LSU blocks: the TCU's operand reads use the local memory's second bank
-# port and run beside the DXA's writes.
+# Two LSU blocks still share the single-ported banks by default.
 - id: perf_gate-wgmma-dxa-lsu2
   check: perf_gate
   via: blackbox
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
   args: -m 128 -n 128 -k 64
-  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   shape: {threads: 32, warps: 8}
+# The dedicated read port lets WGMMA fetch operands alongside disjoint DXA writes.
+- id: model_parity-wgmma-dxa-rdport
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: sgemm_tcu_wg
+  touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
+  args: -m 128 -n 128 -k 64
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16
+    -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  shape: {threads: 32, warps: 8}
+# On RV32 the eight banks form a half-block row. Read collisions must use
+# the DXA byte enables for the correct half of the block.
+- id: model_parity-lmem-rdport-linear
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: sgemm_tcu_wg
+  touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DUSE_DXA=1 -DVX_CFG_TCU_SWIZZLE_DISABLE
+    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
+  shape: {threads: 8, warps: 16}
+- id: model_parity-lmem-rdport-swizzle
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: sgemm_tcu_wg
+  touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=3 -DUSE_DXA=1
+    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
+  shape: {threads: 8, warps: 16}
 # Sparse WGMMA consumer fed by a DXA producer pipeline.
 - id: model_parity-wgmma-sp-dxa-lsu2
   check: model_parity
@@ -938,7 +974,7 @@ tests:
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
   args: -m 128 -n 128 -k 128
-  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
   shape: {threads: 32, warps: 8}
 # Four DXA workers in the socket: their LMEM row writes share one round-robin
 # port, one row a cycle.
@@ -948,7 +984,7 @@ tests:
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
   args: -m 128 -n 128 -k 128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_NUM_DXA_CORES=4 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_NUM_DXA_CORES=4 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
   shape: {threads: 32, warps: 8}
 - id: perf_gate-wgmma-sp-dxa
   check: perf_gate
@@ -958,7 +994,7 @@ tests:
   args: -m 128 -n 128 -k 128
   # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
   # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
   shape: {threads: 32, warps: 8}
 # WGMMA + multicast DXA: the large shared operand is broadcast once. K=64 for
 # the same reference-tolerance reason as perf_gate-wgmma-dxa.
@@ -970,7 +1006,7 @@ tests:
   args: -m 128 -n 128 -k 64
   # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
   # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
   shape:
     threads: [4]
 - id: perf_gate-wgmma-dxa-mcast
@@ -981,7 +1017,7 @@ tests:
   args: -m 128 -n 128 -k 64
   # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
   # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_WGMMA_ENABLE -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DVX_CFG_NUM_WARPS=32
   shape:
     threads: [16]
 
@@ -992,7 +1028,7 @@ tests:
   drivers:
   - simx
   app: sgemm_tcu_wg
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
   shape: {threads: 32, warps: 8}
   touches: [hw/rtl/tcu, hw/rtl/core/VX_uop_packld.sv, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, hw/rtl/VX_gpu_pkg.sv, sw/kernel/include/vx_tensor, sw/kernel/include/vx_intrinsics.h, tests/regression/sgemm_tcu_wg/]
@@ -1010,7 +1046,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m128 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DLATE=400 -DUSE_DXA=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DLATE=400 -DUSE_DXA=1
   touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor,
     tests/regression/sgemm_tcu_wg/]
   shape:
@@ -1026,7 +1062,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m128 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   touches: [hw/rtl/tcu, hw/rtl/core, sim/simx/tcu, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor,
     tests/regression/sgemm_tcu_wg/]
   shape:
@@ -1040,7 +1076,7 @@ tests:
   via: blackbox
   app: sgemm_tcu_wg
   args: -m128 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1
   touches: [hw/rtl/tcu, hw/rtl/core, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/core.cpp, sw/kernel/include/vx_tensor,
     tests/regression/sgemm_tcu_wg/]
   shape:
@@ -1059,7 +1095,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m128 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DVX_CFG_LMEM_NUM_BANKS=32
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DVX_CFG_LMEM_NUM_BANKS=32
   touches: [hw/rtl/tcu/VX_tcu_abuf.sv, sim/simx/tcu, tests/regression/sgemm_tcu_wg/]
   shape:
     threads: 8
@@ -1075,7 +1111,7 @@ tests:
   - 32
   app: sgemm_tcu_wg
   args: -m128 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1
   touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/dxa, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
     sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/runtime/include/dxa.h, sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu_wg/]
   shape:
@@ -1092,7 +1128,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m128 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1
   touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp, sw/common/tensor_cfg.h,
     sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu_wg/]
   shape:
@@ -1109,9 +1145,78 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg
   args: -m128 -n64 -k128
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DLATE=400 -DVX_CFG_BAR_ARRIVE_TX_DISABLE -DUSE_DXA=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DLATE=400 -DVX_CFG_BAR_ARRIVE_TX_DISABLE -DUSE_DXA=1
   touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_wctl_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv,
     sim/simx/barrier_unit.cpp, sim/simx/wctl_unit.cpp, sim/simx/types.h, sw/kernel/include/vx_intrinsics.h, sw/kernel/include/vx_barrier.h, tests/regression/sgemm_tcu_wg/]
   shape:
     threads: 8
     warps: 16
+
+- id: dxa_rowmix-row
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_rowmix
+  args: -x8 -r3 -g4
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DCACHE_NUM_BANKS=2 -DVX_CFG_NUM_DXA_CORES=4
+    -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_CONTEXTS=1
+- id: dxa_rowmix-base
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_rowmix
+  args: -x8 -r3 -g4
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32
+# A row can hold two RV32 or four RV64 cache lines. Exercise both packed and isolated writes.
+- id: model_parity-rowmix-row
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: dxa_rowmix
+  args: -x8 -r16 -g8
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DCACHE_NUM_BANKS=2 -DVX_CFG_NUM_DXA_CORES=4
+    -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_CONTEXTS=1
+
+# With DXA idle, the D-cache still crosses the shared NoC arbiter on port 1.
+- id: model_parity-dxa-idle-shared-port
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: sgemm
+  args: -n64
+  touches: [hw/rtl/VX_socket.sv, sim/simx/socket.cpp, sim/common/simobject_lib.h]
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8
+    -DVX_CFG_NUM_OPCS=2 -DVX_CFG_DISPATCH_QUEUE_SIZE=2
+    -DVX_CFG_NUM_ALU_LANES=4 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
+    -DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1
+    -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_NOC_GROUP_SIZE=1
+    -DVX_CFG_NOC_UPLINK_PORTS=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+  shape: {l2cache: true}
+
+- id: model_parity-bwstream-dxa-group
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: bwstream_dxa
+  args: -e256 -n16 -d4 -c0
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
+    -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+    -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_L2_LINK_LATENCY=20
+    -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=4
+  shape: {cores: 4, l2cache: true}
+
+# Two workers on separate memory ports without the grouped interconnect.
+- id: model_parity-bwstream-dxa-ports
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: bwstream_dxa
+  args: -e256 -n32 -d4 -c0
+  flags: --perf=16
+  parity_counters: {prefix: dxa, exact: [transfers, gmem_reads, lmem_writes]}
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
+    -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+    -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_L2_LINK_LATENCY=20
+  shape: {cores: 4, l2cache: true}

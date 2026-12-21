@@ -17,6 +17,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID= "",
     parameter BANK_HASH         = 0,        // hashed bank select (cache_bank_hash)
     parameter SET_HASH          = 0,        // hashed set index (cache_set_hash)
+    parameter bit SLICE_BIND        = 0,
+    parameter SLICE_GRANULE     = 1,
     parameter NUM_REQS          = 1,
     parameter CACHE_SIZE        = 1024,     // cache size in bytes
     parameter LINE_SIZE         = 16,       // line size in bytes
@@ -368,7 +370,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 
     // ========================================================================
     // Input arbitration
-    //   priority: init > replay > fill(mem_rsp) > flush > core-req
+    //   priority: init > replay > fill > flush > core-req
     // replay maximizes utilization (guaranteed hit); fill precedes flush/creq to
     // avoid deadlock on a miss; flush precedes creq for consistency.
     // ========================================================================
@@ -398,7 +400,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire replay_link_hold = replay_link_hold_ns && ~pipe_stall;
 
     // Lazy fetch: a write-miss root's fill loops back (lazyq) as a data-less
-    // fill below memory fills. A load/AMO head of a partial chain parks and
+    // fill. A load/AMO head of a partial chain parks and
     // refetches. A refetch merges into its resident sector one stage late, at
     // stC; one whose sector was evicted installs nothing and retries as a
     // plain fill (nothing can dirty an absent sector, so its data is current).
@@ -406,7 +408,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // loops back as a data-less refetch instead of going to memory.
     wire lazyq_valid = ~lazyq_empty;
     wire [MSHR_ADDR_WIDTH-1:0] lazyq_id;
-    wire lazy_sel    = ~mem_rsp_valid && lazyq_valid;
+    wire prefer_lazy;
+    wire lazy_turn = lazyq_valid && prefer_lazy;
+    wire lazy_sel  = lazy_turn || (lazyq_valid && ~mem_rsp_valid);
     wire chain_partial, chain_retry;
     // Lazy-fetch request flavors, folded to constants when the feature is off.
     lazy_req_t lz_sel, lz_st0, lz_st1, lz_stc;
@@ -472,8 +476,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // out, since a stall also holds stage 0 and its lookups count for nothing
     assign replay_ready_ns = replay_grant && ~fwd_head_ns && ~replay_link_hold_ns && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full);
     assign replay_ready   = replay_grant && ~fwd_head_g && ~replay_link_hold_g && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
-    assign mem_rsp_ready  = fill_grant_ns && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full && ~refetch_inflight
+    wire   fill_ready     = fill_grant_ns && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full && ~refetch_inflight
                          && ~replay_block && ~pipe_stall;
+    assign mem_rsp_ready  = fill_ready && ~lazy_turn;
     assign flush_ready    = flush_grant_ns && ~(WRITEBACK && mreq_resv_alm_full) && ~pipe_stall;
     // a core request may become a write-miss root, which pushes to lazyq.
     wire   creq_alm_full  = mreq_resv_alm_full || lazyq_alm_full || replay_block;
@@ -497,8 +502,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire replay_mux_sf    = replay_valid && ~fwd_head_ns && ~replay_link_hold_ns;
     wire mem_rsp_ready_sf = replay_grant && ~replay_mux_sf && ~fwd_pending && ~replay_link_hold_ns && ~amo_wbq_full
                          && ~refetch_inflight && ~replay_block;
-    wire lazy_fire    = lazy_sel && (STALL_FREE_GRANTS ? mem_rsp_ready : (mem_rsp_ready_sf && ~pipe_stall));
-    wire fill_fire    = (mem_rsp_valid || lazyq_valid) && mem_rsp_ready;
+    wire lazy_fire    = lazy_sel && (STALL_FREE_GRANTS ? fill_ready : (mem_rsp_ready_sf && ~pipe_stall));
+    wire fill_fire    = (mem_rsp_valid || lazyq_valid) && fill_ready;
     wire park_fire    = replay_fire && park_sel;
     wire flush_fire   = flush_valid && flush_ready;
     // amo_wb_path already excludes the cycle a fresh AMO commits at S1, so the
@@ -1173,6 +1178,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .INSTANCE_ID (`SFORMATF(("%s-mshr", INSTANCE_ID))),
         .BANK_HASH   (BANK_HASH),
         .SET_HASH    (SET_HASH),
+        .SLICE_BIND  (SLICE_BIND),
+        .SLICE_GRANULE(SLICE_GRANULE),
         .CACHE_SIZE  (CACHE_SIZE),
         .NUM_WAYS    (NUM_WAYS),
         .LINE_SIZE   (LINE_SIZE),
@@ -1339,7 +1346,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             .mem_rsp_fire           (mem_rsp_fire),
             .mem_rsp_id             (mem_rsp_id),
             .mem_rsp_data           (mem_rsp_data),
-            .is_fill_sel            (fill_enable),
+            .is_fill_sel            (fill_enable && ((`VX_CFG_CACHE_LAZY_FAIR == 0) || ~lazy_sel)),
             .core_req_valid         (core_req_valid),
             .core_req_is_amo        (core_req_amo.amo_valid),
             .core_req_rw            (core_req_rw),
@@ -2050,6 +2057,16 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // Sized like the memory request queue's reservation: a core request is
     // admitted only while every request already in the pipe still fits.
     if (LAZY_FETCH != 0) begin : g_lazyq
+        reg prefer_lazy_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                prefer_lazy_r <= 1'b0;
+            end else if (fill_fire) begin
+                prefer_lazy_r <= ~lazy_sel;
+            end
+        end
+        assign prefer_lazy = (`VX_CFG_CACHE_LAZY_FAIR != 0) && prefer_lazy_r;
+
         // Room for twice the pipe, so a few queued entries leave the
         // reservation (and the refetch loopback, which needs it) open.
         localparam LAZYQ_SIZE = 1 << `CLOG2(2 * PIPELINE_STAGES);
@@ -2127,6 +2144,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `RUNTIME_ASSERT (~(do_fill_st0 && ~refetch_first_st0 && ~st0.req.is_passthru_fill && fill_resident_st0),
             ("%t: %s fill into a resident sector: addr=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(st0.req.addr, bank_id)))
     end else begin : g_no_lazyq
+        assign prefer_lazy    = 1'b0;
         assign lazyq_id       = '0;
         assign lazyq_empty    = 1'b1;
         assign lazyq_alm_full = 1'b0;

@@ -709,7 +709,7 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
   } break;
 
   case VX_DCR_MPM_CLASS_DXA: {
-    // DXA counters are cluster-level; query representative core per cluster.
+    // All cores in a socket expose the same DXA worker counters.
     static const uint32_t kDxaCsrs[] = {
       VX_CSR_MPM_DXA_TRANSFERS, VX_CSR_MPM_DXA_GMEM_READS, VX_CSR_MPM_DXA_GMEM_DEDUP,
       VX_CSR_MPM_DXA_LMEM_WRITES, VX_CSR_MPM_DXA_GMEM_LT, VX_CSR_MPM_DXA_NOSLOT_STALLS,
@@ -735,12 +735,13 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
         perf_print(stream, "%s", line);
       }
     };
-    uint64_t cores_per_cluster = (num_cores + num_clusters - 1) / num_clusters;
+    const uint64_t num_sockets = (num_cores + socket_size - 1) / socket_size;
     uint64_t tot[kNumDxaCsrs] = {};
-    for (uint32_t c = 0; c < num_clusters; ++c) {
-      uint32_t rep_core = (uint32_t)(c * cores_per_cluster);
-      if (rep_core >= num_cores)
+    for (uint32_t s = 0; s < num_sockets; ++s) {
+      uint32_t rep_core = s * (uint32_t)socket_size;
+      if (rep_core >= num_cores) {
         break;
+      }
       uint64_t v[kNumDxaCsrs] = {};
       for (size_t i = 0; i < kNumDxaCsrs; ++i) {
         CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, kDxaCsrs[i], rep_core, &v[i]), { return err; });
@@ -775,6 +776,9 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       perf_print(stream, "TCU not supported");
       break;
     }
+    uint64_t tmem_cols = 0, blocks = 0;
+    CHECK_ERR(vx_device_query(hdevice, VX_CAPS_TMEM_COLS, &tmem_cols), { return err; });
+    CHECK_ERR(vx_device_query(hdevice, VX_CAPS_TCU_BLOCKS, &blocks), { return err; });
     uint64_t tot_tbuf_stalls = 0, tot_tbuf_cache_hits = 0, tot_lmem_reads = 0;
     for (uint32_t core_id = 0; core_id < num_cores; ++core_id) {
       uint64_t tbuf_stalls = 0, tbuf_cache_hits = 0, lmem_reads = 0;
@@ -784,6 +788,19 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       perf_print_core(stream, core_id,
         "tcu: tbuf_stalls=%" PRIu64 ", tbuf_cache_hits=%" PRIu64 ", lmem_reads=%" PRIu64,
         tbuf_stalls, tbuf_cache_hits, lmem_reads);
+      if (tmem_cols) {
+        uint64_t cycles = 0, busy = 0, opnd = 0, other = 0, idle = 0, xfers = 0;
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MCYCLE, core_id, &cycles), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_MMA_BUSY, core_id, &busy), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_OPND_WAITS, core_id, &opnd), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_JOB_OTHER, core_id, &other), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_IDLE, core_id, &idle), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TMEM_XFERS, core_id, &xfers), { return err; });
+        perf_print_core(stream, core_id,
+                        "umma: mma_util=%d%%, busy_block_cycles=%" PRIu64 ", opnd_waits=%" PRIu64
+                        ", job_other=%" PRIu64 ", idle=%" PRIu64 ", tmem_xfers=%" PRIu64,
+                        calc_percent(busy, cycles * blocks), busy, opnd, other, idle, xfers);
+      }
       tot_tbuf_stalls  += tbuf_stalls;
       tot_tbuf_cache_hits += tbuf_cache_hits;
       tot_lmem_reads   += lmem_reads;

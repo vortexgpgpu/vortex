@@ -255,6 +255,7 @@ public:
       local_mem_->RspOut.at(b).bind(&lmem_switch_.at(b)->RspInLmem);
       // the switch buffer's ready: local memory's registered take of it
       local_mem_->ReqReadyOut.at(b).bind(&lsu->lmem_ready_in.at(b), 1);
+      local_mem_->WriteDoneOut.at(b).bind(&lsu->lmem_write_done_in.at(b), 1);
     }
 
     // Per-channel request/response endpoints facing the dcache ports.
@@ -1636,11 +1637,9 @@ public:
   // No request is on its way from the given LSU blocks to the local memory or
   // the data cache: the switch and the coalescer or lane adapter have handed every
   // one over (the share past the core is the SFU's dcache_path_idle_in), and
-  // the local memory has taken every one off its block inputs. What the data
-  // cache has accepted and what
-  // the local memory's engines hold they keep in order per line; the requests
-  // still waiting at the local memory's inputs are arbitrated across blocks,
-  // where a later read of another block can be taken ahead of an earlier store.
+  // the local memory has taken every one off its block inputs. A shared engine
+  // keeps them in order. For independent engines the LSU also counts writes
+  // until their last pass, when another block can no longer overtake them.
   bool mem_req_drained(uint32_t blocks) const {
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       if (!(blocks & (1u << b))) {

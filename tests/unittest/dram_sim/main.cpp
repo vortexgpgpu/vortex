@@ -14,6 +14,8 @@
 #include <dram_sim.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <random>
 #include <vector>
 
 using namespace vortex;
@@ -121,8 +123,92 @@ static void check(bool cond, const char* what, double got) {
   }
 }
 
+using CommandTrace = std::vector<std::pair<int, std::vector<int>>>;
+static CommandTrace* trace;
+bool force_windowed = false;
+
+void observe_command(int command, const std::vector<int>& address) {
+  if (trace) {
+    trace->emplace_back(command, address);
+  }
+}
+
+static CommandTrace random_stream(const DramSim::Config& config, bool windowed) {
+  force_windowed = windowed;
+  DramSim dram(config);
+  force_windowed = false;
+  CommandTrace commands;
+  trace = &commands;
+  std::mt19937 rng(13);
+  g_responses = 0;
+  for (unsigned i = 0; i < 512; ++i) {
+    uint64_t addr = (rng() % 4096) * config.block_size;
+    dram.send_request(0, addr, (rng() & 3) == 0, on_response, nullptr);
+    dram.tick();
+  }
+  for (unsigned i = 0; i < 100000 && g_responses < 512; ++i) {
+    dram.tick();
+  }
+  check(g_responses == 512, "mixed reads and writes complete", g_responses);
+  dram.reset();
+  trace = nullptr;
+  return commands;
+}
+
+static void check_controllers() {
+  DramSim::Config config{DramSim::Type::HBM3E, 1, 64, 1980, 6250, 0, 0};
+  config.bank_groups = 8;
+  auto generic = random_stream(config, false);
+  auto windowed = random_stream(config, true);
+  check(!generic.empty() && generic == windowed, "Generic and Windowed issue identical commands at 32", generic.size());
+
+  config.sched_window = 128;
+  DramSim dram(config);
+  g_responses = 0;
+  for (unsigned i = 0; i < 32; ++i) {
+    dram.send_request(0, i * 1024, (i & 1) != 0, on_response, nullptr);
+    dram.tick();
+  }
+  dram.reset();
+  CommandTrace commands;
+  trace = &commands;
+  g_responses = 0;
+  for (int i = 0; i < 512; ++i) {
+    dram.tick();
+  }
+  trace = nullptr;
+  bool idle = std::all_of(commands.begin(), commands.end(), [](const auto& c) { return c.first == -1; });
+  check(idle && g_responses == 0, "no old commands or callbacks after a busy reset", g_responses);
+  dram.send_request(0, 0, false, on_response, nullptr);
+  for (int i = 0; i < 2000; ++i) {
+    dram.tick();
+  }
+  check(g_responses == 1, "new read completes after reset", g_responses);
+}
+
 int main() {
+  const char* model = std::getenv("VORTEX_DRAM_MODEL");
+  if (!model || !*model || std::string(model) == "ramulator") {
+    check_controllers();
+  }
   auto a100 = a100_config();
+
+  auto bound = a100;
+  bound.slice_bind = true;
+  bound.interleave = 1024;
+  DramSim bound_dram(bound);
+  g_responses = 0;
+  bool round_trip = true;
+  for (uint32_t i = 0; i < bound.num_channels; ++i) {
+    uint64_t addr = 0x12400 + i * bound.slice_granule + bound.block_size;
+    auto loc = bound.locate(addr);
+    round_trip &= bound.bound_physical(loc.channel, loc.addr) == addr;
+    bound_dram.send_request(loc.channel, loc.addr, false, on_response, nullptr);
+  }
+  for (uint32_t tick = 0; tick < 4096 && g_responses < bound.num_channels; ++tick) {
+    bound_dram.tick();
+  }
+  check(round_trip && g_responses == bound.num_channels, "bound channels round trip and complete", g_responses);
 
   // Unloaded latency: open-row hits, then row conflicts (precharge + activate).
   double open = unloaded_latency(a100, [](int i) { return uint64_t(i % 8) * 128; });

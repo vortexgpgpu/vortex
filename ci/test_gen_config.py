@@ -38,6 +38,62 @@ def test_configurations_the_rule_allows_resolve(cflags):
     gc.resolve_config(VX_CONFIG, cflags, xlen=32)
 
 
+@pytest.mark.parametrize("shared", ["MULTI_REQ_ENABLE", "STORE_MERGE_ENABLE"])
+@pytest.mark.parametrize("option", ["WR_ROW_ENABLE", "TCU_RDPORT_ENABLE"])
+def test_lmem_exclusive_engines(shared, option):
+    flags = f"-DVX_CFG_LMEM_{option}"
+    gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    with pytest.raises(ValueError, match=f"LMEM_{shared}"):
+        gc.resolve_config(VX_CONFIG, flags + f" -DVX_CFG_LMEM_{shared}", xlen=32)
+
+
+def test_lmem_read_engines_require_write_engines():
+    with pytest.raises(ValueError, match="requires VX_CFG_LMEM_WR_ROW_ENABLE"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_LMEM_RD_ROW_ENABLE", xlen=32)
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_lmem_byte_merging(xlen):
+    unit = "-DVX_CFG_LMEM_STORE_MERGE_UNIT=1"
+    merge = "-DVX_CFG_LMEM_STORE_MERGE_ENABLE"
+    with pytest.raises(ValueError, match="LMEM_STORE_MERGE_UNIT"):
+        gc.resolve_config(VX_CONFIG, unit, xlen=xlen)
+    with pytest.raises(ValueError, match="LMEM_STORE_MERGE_UNIT"):
+        gc.resolve_config(VX_CONFIG, merge + " -DVX_CFG_LMEM_STORE_MERGE_UNIT=2", xlen=xlen)
+    with pytest.raises(ValueError, match="LMEM_MULTI_REQ_ENABLE"):
+        gc.resolve_config(VX_CONFIG, f"{merge} {unit} -DVX_CFG_LMEM_MULTI_REQ_ENABLE", xlen=xlen)
+    gc.resolve_config(VX_CONFIG, f"{merge} {unit} -DVX_CFG_LMEM_WR_ROW_ENABLE", xlen=xlen)
+
+
+@pytest.mark.parametrize("key, value", [
+    ("DCACHE_WORD_SIZE", 32),
+    ("DCACHE_WORD_SIZE", 0),
+    ("DCACHE_CHANNELS", 3),
+    ("DCACHE_CHANNELS", 0),
+])
+def test_invalid_coalescer_geometry_is_rejected(key, value):
+    with pytest.raises(ValueError, match="VX_CFG_" + key):
+        gc.resolve_config(VX_CONFIG, f"-DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_{key}={value}", xlen=32)
+
+
+def test_unmerged_lanes_need_one_channel_each():
+    flags = "-DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_DCACHE_WORD_SIZE=4"
+    gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    with pytest.raises(ValueError, match="VX_CFG_DCACHE_CHANNELS"):
+        gc.resolve_config(VX_CONFIG, flags + " -DVX_CFG_DCACHE_CHANNELS=2", xlen=32)
+
+
+def test_two_channels_can_serve_one_wide_word():
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_DCACHE_WORD_SIZE=64 "
+                      "-DVX_CFG_DCACHE_CHANNELS=2", xlen=64)
+
+
+def test_dxa_ports_only_need_socket_capacity_when_dxa_is_enabled():
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE", xlen=32)
+    with pytest.raises(ValueError, match="VX_CFG_DXA_MEM_PORTS"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_MEM_PORTS=2", xlen=32)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],
@@ -61,7 +117,7 @@ def test_a_knob_the_toml_does_not_define_is_rejected():
 
 @pytest.mark.parametrize("cflags", [
     "-DVX_CFG_EXT_DXA_DISABLE",              # X_DISABLE sets X_ENABLE
-    "-DVX_CFG_TCU_TYPE_DPI",                 # <ENUM>_<value> sets <ENUM>
+    "-DVX_CFG_TCU_FEDP_TYPE_DPI",                 # <ENUM>_<value> sets <ENUM>
     "-DVX_CFG_NUM_DXA_CORES=4",              # a derived knob a case may set
     "-DUSE_DXA=1 -DWGMMA_NRC=32",            # an app's own macros are not knobs
 ])
@@ -106,3 +162,44 @@ def test_a_broken_check_raises_its_error(tmp_path):
     gc.resolve_config(path)
     with pytest.raises(ValueError, match="A must be 1"):
         gc.resolve_config(path, "-DVX_CFG_A=2")
+
+
+@pytest.mark.parametrize("arch, buffers, engine", [
+    ("WMMA", False, False),
+    ("WGMMA", True, False),
+    ("UMMA", True, True),
+])
+def test_tcu_architecture_and_fedp_are_independent(arch, buffers, engine):
+    cfg = gc.resolve_config(VX_CONFIG, f"-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE "
+                            f"-DVX_CFG_TCU_TYPE_{arch} -DVX_CFG_TCU_FEDP_TYPE_DPI "
+                            "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_LMEM_NUM_BANKS=8", xlen=64)
+    assert cfg.values["VX_CFG_TCU_FEDP_TYPE"] == "DPI"
+    assert cfg.values["VX_CFG_TCU_WGMMA_ENABLE"] is buffers
+    assert cfg.values["VX_CFG_TCU_UMMA_ENABLE"] is engine
+
+
+def test_umma_copy_rejects_an_oversized_bank_row():
+    flags = ("-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA "
+             "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=16")
+    with pytest.raises(ValueError, match="whole bank rows"):
+        gc.resolve_config(VX_CONFIG, flags, xlen=64)
+    gc.resolve_config(VX_CONFIG, flags, xlen=32)
+
+
+def test_only_umma_can_drop_the_warp_datapath():
+    with pytest.raises(ValueError, match="Disabling warp MMA"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_TCU_WMMA_DISABLE", xlen=32)
+
+
+@pytest.mark.parametrize("threads", [4, 8, 16, 32])
+def test_doubled_k_row_limit_is_specific_to_umma(threads):
+    flags = (f"-DVX_CFG_NUM_THREADS={threads} -DVX_CFG_EXT_TCU_ENABLE "
+             "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_ISSUE_WIDTH=4 "
+             f"-DVX_CFG_LMEM_NUM_BANKS={threads // 2}")
+    gc.resolve_config(VX_CONFIG, flags + " -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE", xlen=64)
+    flags += " -DVX_CFG_TCU_TYPE_UMMA"
+    if threads in (4, 16):
+        with pytest.raises(ValueError, match="doubled K"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=64)
+    else:
+        gc.resolve_config(VX_CONFIG, flags, xlen=64)

@@ -1,5 +1,5 @@
 # Every hardware profile (profiles/<name>.json) builds SimX and runs two kernels
-# on one SM (1 cluster, 1 socket, 1 core): vecadd and sgemm. A profile that stops
+# with vecadd and sgemm. A profile that stops
 # building, or whose core geometry (warps, threads, issue width, caches) breaks
 # a kernel, fails here, in the pull request that broke it.
 #
@@ -7,7 +7,7 @@
 #     model; none is implied by another.
 #   - SimX only. A profile's rtlsim model needs 17-29 GiB and 30-55 minutes to
 #     build, more than a hosted runner has.
-#   - One SM, so a case fits a hosted runner (under 2 GiB) whatever the
+#   - Except for h200g2 (two full socket groups), run on one SM so a case fits a hosted runner (under 2 GiB) whatever the
 #     part's core count. The workloads fill that SM: vecadd -n4096 and sgemm
 #     -n64 (its default) each launch 4096 threads, twice the largest core
 #     (64 warps x 32 threads, 32 x 64).
@@ -50,6 +50,12 @@ tests:
 - {id: gtx980, env: {PROFILE: gtx980}}
 - {id: h100, env: {PROFILE: h100}}
 - {id: h200, env: {PROFILE: h200}}
+# Both groups must be present to route requests to the bound slices.
+- id: h200g2
+  env: {PROFILE: h200g2}
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=32 -DVX_CFG_SOCKET_SIZE=1
+  timeout: 3600
+- {id: h200s, env: {PROFILE: h200s}}
 - {id: keplertitan, env: {PROFILE: keplertitan}}
 - {id: mi300a, env: {PROFILE: mi300a}}
 - {id: mi300x, env: {PROFILE: mi300x}}

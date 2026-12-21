@@ -1,13 +1,13 @@
 {
   "vm": {
     "clock_mhz": 250,
-    "config_hash": "29e11df45108b901",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "cf2b70842ad53196",
+    "configs": "",
     "dut": "vm",
     "profile": "fullgpu64",
     "result": {
       "bram": 0.0,
-      "build_time_s": 315,
+      "build_time_s": 200,
       "deep_endpoints": 5928,
       "deepest_paths": [
         "31  g_sockets_0.dmmu/g_reserve.requests_r[0] -> g_sockets_0.dmmu/tlb/mshr/count_r.d[0]",
@@ -25,18 +25,18 @@
       "endpoints": 1826147,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
       "ff": 1442077,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 1187751,
+      "lut": 1187645,
       "lutram": 10436,
       "max_levels": 31,
       "pred_fmax_mhz": 233.4,
-      "risk_endpoints": 4236,
+      "risk_endpoints": 4241,
       "tied_bits": 2072,
       "tied_ports": [
         {
@@ -98,20 +98,22 @@
         "g_sockets_*_dmmu/tlb/cam": 9,
         "g_sockets_*_dmmu/tlb/mshr": 31,
         "g_sockets_*_dmmu/tlb/mshr/reqpool": 29,
-        "g_sockets_*_g_immu_immu": 8,
+        "g_sockets_*_g_immu_immu": 9,
         "g_sockets_*_g_immu_immu/park_arb": 8,
+        "g_sockets_*_g_immu_immu/tlb/cam": 8,
         "g_sockets_*_g_immu_immu/tlb/mshr": 9,
-        "g_sockets_*_ummu": 8,
+        "g_sockets_*_ummu": 9,
         "g_sockets_*_ummu/tlb/cam": 9,
         "g_sockets_*_ummu/tlb/mshr": 9,
         "l2tlb": 10,
+        "l2tlb/mega": 8,
         "l2tlb/mshr": 8,
         "l2tlb/mshr/payload_store": 8,
         "l2tlb/mshr/reqpool": 10,
         "ptw/walk_cache": 8
       },
       "uram": 0,
-      "watch_endpoints": 60209,
+      "watch_endpoints": 60165,
       "watch_levels": 8
     }
   }

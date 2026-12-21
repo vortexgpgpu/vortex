@@ -287,24 +287,31 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
       CSR_READ_64(VX_CSR_MPM_TCU_TBUF_STALLS, tcu_perf.tbuf_stalls);
       CSR_READ_64(VX_CSR_MPM_TCU_TBUF_CACHE_HITS, tcu_perf.tbuf_cache_hits);
       CSR_READ_64(VX_CSR_MPM_TCU_LMEM_READS, tcu_perf.lmem_reads);
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      CSR_READ_64(VX_CSR_MPM_TCU_MMA_BUSY, tcu_perf.mma_busy);
+      CSR_READ_64(VX_CSR_MPM_TCU_OPND_WAITS, tcu_perf.opnd_waits);
+      CSR_READ_64(VX_CSR_MPM_TCU_JOB_OTHER, tcu_perf.job_other);
+      CSR_READ_64(VX_CSR_MPM_TCU_IDLE, tcu_perf.idle);
+      CSR_READ_64(VX_CSR_MPM_TCU_TMEM_XFERS, tcu_perf.tmem_xfers);
+#endif
     }
   } break;
 #endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
   case VX_DCR_MPM_CLASS_DXA: {
-    auto cluster_perf = core_->socket()->cluster()->perf_stats();
+    auto socket_perf = core_->socket()->perf_stats();
     auto lmem_perf = core_->local_mem()->perf_stats();
     switch (addr) {
-      CSR_READ_64(VX_CSR_MPM_DXA_TRANSFERS, cluster_perf.dxa.transfers);
-      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_READS, cluster_perf.dxa.gmem_reads);
-      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_DEDUP, cluster_perf.dxa.gmem_dedup);
-      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WRITES, cluster_perf.dxa.lmem_writes);
-      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_LT, cluster_perf.dxa.total_latency);
-      CSR_READ_64(VX_CSR_MPM_DXA_NOSLOT_STALLS, cluster_perf.dxa.noslot_stalls);
-      CSR_READ_64(VX_CSR_MPM_DXA_ACTIVE, cluster_perf.dxa.active);
-      CSR_READ_64(VX_CSR_MPM_DXA_PORT_STALLS, cluster_perf.dxa.port_stalls);
-      CSR_READ_64(VX_CSR_MPM_DXA_DRAIN_STALLS, cluster_perf.dxa.drain_stalls);
-      CSR_READ_64(VX_CSR_MPM_DXA_OUTSTANDING, cluster_perf.dxa.outstanding);
+      CSR_READ_64(VX_CSR_MPM_DXA_TRANSFERS, socket_perf.dxa.transfers);
+      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_READS, socket_perf.dxa.gmem_reads);
+      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_DEDUP, socket_perf.dxa.gmem_dedup);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WRITES, socket_perf.dxa.lmem_writes);
+      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_LT, socket_perf.dxa.total_latency);
+      CSR_READ_64(VX_CSR_MPM_DXA_NOSLOT_STALLS, socket_perf.dxa.noslot_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_ACTIVE, socket_perf.dxa.active);
+      CSR_READ_64(VX_CSR_MPM_DXA_PORT_STALLS, socket_perf.dxa.port_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_DRAIN_STALLS, socket_perf.dxa.drain_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_OUTSTANDING, socket_perf.dxa.outstanding);
       CSR_READ_64(VX_CSR_MPM_DXA_LMEM_PASS_ROWS, lmem_perf.pass_rows);
       CSR_READ_64(VX_CSR_MPM_DXA_LMEM_PASS_STALLS, lmem_perf.pass_dma_stalls);
       CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WR_ROWS, lmem_perf.dma_wr_rows);

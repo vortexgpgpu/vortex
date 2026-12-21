@@ -298,6 +298,12 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
         return this->enqueue_commands(&c, 1, nw, w, out);
     }
 
+    uint64_t tmem_cap = 0;
+    auto caps_result = device_->query_caps(VX_CAPS_TMEM_COLS, &tmem_cap);
+    if (caps_result != VX_SUCCESS) {
+        return caps_result;
+    }
+
     // info->kernel is a vx_kernel_h (vx_module_get_kernel). NULL is the legacy
     // escape hatch — the caller pre-programmed the PC DCRs itself. Retain the
     // kernel for the worker's lifetime so the underlying module image
@@ -380,7 +386,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
 
     Command cmd;
     cmd.queued_ns = now_ns();
-    cmd.work = [this, kernel, ndim, lmem_size, grid_in, block_in, lg_in,
+    cmd.work = [this, kernel, ndim, lmem_size, tmem_cap, grid_in, block_in, lg_in,
                 args_blob = std::move(args_blob)](uint64_t* s, uint64_t* e) {
         // Launch PCs, derived from the retained kernel handle. has_kernel is
         // false on the legacy escape hatch (caller pre-programmed the DCRs).
@@ -487,6 +493,11 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                 WR(VX_DCR_KMU_CLUSTER_DIM_Y, lg_in[1]);
                 WR(VX_DCR_KMU_CLUSTER_DIM_Z, lg_in[2]);
             }
+            // Extended launches run through enqueue_commands. Clear their
+            // reservation even if an earlier batch only partially executed.
+            if (tmem_cap) {
+                WR(VX_DCR_KMU_TMEM_COLS, 0);
+            }
             #undef WR
 
             *s = now_ns();
@@ -534,6 +545,8 @@ struct CmdRec {
     std::vector<uint8_t>   args;
     uint32_t               ndim      = 0;
     uint32_t               lmem_size = 0;
+    uint32_t               tmem_cols = 0;
+    bool                   has_tmem  = false;
     std::array<uint32_t,3> grid      = {1, 1, 1};
     std::array<uint32_t,3> block     = {1, 1, 1};
     std::array<uint32_t,3> cluster   = {1, 1, 1};
@@ -576,12 +589,21 @@ vx_result_t cmd_parse_launch_ext(Device* device, const vx_launch_info_t* info,
         const void*      next;
         vx_struct_type_e type;
     };
+    bool seen_tmem = false;
     for (const void* p = info->next; p != nullptr; ) {
         const auto* hdr = static_cast<const ext_header_t*>(p);
         if (hdr->struct_size < sizeof(ext_header_t)) {
             return VX_ERR_INVALID_INFO;
         }
         switch (hdr->type) {
+        case VX_STRUCT_TYPE_LAUNCH_TMEM:
+            if (hdr->struct_size < sizeof(vx_launch_tmem_t) || seen_tmem) {
+                return VX_ERR_INVALID_INFO;
+            }
+            seen_tmem = true;
+            r.tmem_cols = static_cast<const vx_launch_tmem_t*>(p)->tmem_cols;
+            p = hdr->next;
+            continue;
         case VX_STRUCT_TYPE_LAUNCH_INDIRECT:
             break;
         default:
@@ -681,6 +703,10 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
     if (rq == VX_SUCCESS) {
         rq = device->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap);
     }
+    uint64_t tmem_cap = 0;
+    if (rq == VX_SUCCESS) {
+        rq = device->query_caps(VX_CAPS_TMEM_COLS, &tmem_cap);
+    }
     if (rq != VX_SUCCESS) {
         return rq;
     }
@@ -729,6 +755,22 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
                     return fail(re);
                 }
                 if (r.skip_cmds > count - 1 - i) {
+                    return fail(VX_ERR_INVALID_VALUE);
+                }
+            }
+            r.has_tmem = tmem_cap != 0;
+            if (r.tmem_cols) {
+                // All cluster members must fit concurrently. Divide the
+                // capacity to avoid overflowing a product of dimensions.
+                uint64_t available = tmem_cap;
+                for (auto dim : r.cluster) {
+                    available /= dim;
+                }
+                uint64_t budget = 32;
+                while (budget < r.tmem_cols) {
+                    budget <<= 1;
+                }
+                if (!r.ndim || budget > available) {
                     return fail(VX_ERR_INVALID_VALUE);
                 }
             }
@@ -817,6 +859,9 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
             put(VX_DCR_KMU_CLUSTER_DIM_X, rec.cluster[0]);
             put(VX_DCR_KMU_CLUSTER_DIM_Y, rec.cluster[1]);
             put(VX_DCR_KMU_CLUSTER_DIM_Z, rec.cluster[2]);
+        }
+        if (rec.has_tmem) {
+            put(VX_DCR_KMU_TMEM_COLS, rec.tmem_cols);
         }
         qmd[0] = uint32_t((qmd.size() - 2) / 2);   // pair count
 

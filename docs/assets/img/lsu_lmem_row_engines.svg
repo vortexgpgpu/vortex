@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 486" role="img" aria-labelledby="row_title row_desc">
+  <title id="row_title">Local memory with one pass engine per LSU block</title>
+  <desc id="row_desc">Four passes request banks in priority order A to D. A and D receive grants. B conflicts with A, and C waits for B even though B waits too. A separate example shows a DXA write and a tensor read sharing a bank at different rows.</desc>
+  <defs>
+    <marker id="row_arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#1b2733"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; font-size: 13px; fill: #1b2733; text-anchor: middle; }
+    .heading { text-anchor: start; font-size: 15px; font-weight: bold; }
+    .label { font-weight: bold; }
+    .number { font-weight: bold; fill: white; }
+    .small { font-size: 12px; fill: #465968; }
+    .block { fill: #e4eef8; stroke: #2f6aa3; }
+    .pass { fill: #e3f3ea; stroke: #1f7a4d; }
+    .hold { fill: #fdf0dc; stroke: #b5701c; }
+    .bank { fill: #f3f5f8; stroke: #5a7184; }
+    .line { stroke: #1b2733; fill: none; stroke-width: 1.4; marker-end: url(#row_arrow); }
+    .rule { stroke: #c9d1d9; stroke-dasharray: 3 4; }
+  </style>
+  <rect width="800" height="486" fill="white"/>
+  <circle cx="22" cy="22" r="11" fill="#1b2733"/>
+  <text x="22" y="26" class="number">1</text>
+  <text x="43" y="27" class="heading">One engine per block</text>
+  <g class="block">
+    <rect x="20" y="45" width="172" height="30" rx="4"/>
+    <rect x="216" y="45" width="172" height="30" rx="4"/>
+    <rect x="412" y="45" width="172" height="30" rx="4"/>
+    <rect x="608" y="45" width="172" height="30" rx="4"/>
+  </g>
+  <text x="106" y="65">LSU block A</text>
+  <text x="302" y="65">LSU block B</text>
+  <text x="498" y="65">LSU block C</text>
+  <text x="694" y="65">LSU block D</text>
+  <path d="M106 75V109" class="line"/>
+  <path d="M302 75V109" class="line"/>
+  <path d="M498 75V109" class="line"/>
+  <path d="M694 75V109" class="line"/>
+  <g class="small">
+    <text x="136" y="96">store</text>
+    <text x="332" y="96">store</text>
+    <text x="528" y="96">store</text>
+    <text x="724" y="96">store</text>
+  </g>
+  <g class="bank">
+    <rect x="20" y="111" width="172" height="50" rx="4"/>
+    <rect x="216" y="111" width="172" height="50" rx="4"/>
+    <rect x="412" y="111" width="172" height="50" rx="4"/>
+    <rect x="608" y="111" width="172" height="50" rx="4"/>
+  </g>
+  <g class="label">
+    <text x="106" y="131">Engine A</text>
+    <text x="302" y="131">Engine B</text>
+    <text x="498" y="131">Engine C</text>
+    <text x="694" y="131">Engine D</text>
+  </g>
+  <text x="106" y="150">Bank 0</text>
+  <text x="302" y="150">Banks 0, 1</text>
+  <text x="498" y="150">Bank 1</text>
+  <text x="694" y="150">Banks 2, 3</text>
+  <path d="M106 161V206" class="line"/>
+  <path d="M302 161V206" class="line"/>
+  <path d="M498 161V206" class="line"/>
+  <path d="M694 161V206" class="line"/>
+  <text x="136" y="188">mask</text>
+  <text x="332" y="188">mask</text>
+  <text x="528" y="188">mask</text>
+  <text x="724" y="188">mask</text>
+  <rect x="20" y="208" width="760" height="40" rx="4" class="block"/>
+  <circle cx="42" cy="228" r="11" fill="#1b2733"/>
+  <text x="42" y="232" class="number">2</text>
+  <text x="63" y="233" class="heading">Parallel bank claims</text>
+  <text x="583" y="233">Priority this cycle: A, B, C, D</text>
+  <rect x="20" y="259" width="172" height="32" rx="4" class="pass"/>
+  <rect x="216" y="259" width="172" height="32" rx="4" class="hold"/>
+  <rect x="412" y="259" width="172" height="32" rx="4" class="hold"/>
+  <rect x="608" y="259" width="172" height="32" rx="4" class="pass"/>
+  <text x="106" y="280">A writes bank 0</text>
+  <text x="302" y="280">B waits for A</text>
+  <text x="498" y="280">C waits for B</text>
+  <text x="694" y="280">D writes banks 2, 3</text>
+  <text x="400" y="315" class="small">B has first priority next cycle. Bank 1 stays idle this cycle because C conflicts with B.</text>
+  <path d="M20 332H780" class="rule"/>
+  <circle cx="22" cy="355" r="11" fill="#1b2733"/>
+  <text x="22" y="359" class="number">3</text>
+  <text x="43" y="360" class="heading">Tensor read during a DXA write</text>
+  <rect x="20" y="389" width="151" height="38" rx="4" class="block"/>
+  <text x="95" y="413">DXA write port</text>
+  <rect x="296" y="375" width="208" height="66" rx="4" class="bank"/>
+  <text x="400" y="394" class="label">Bank 0</text>
+  <rect x="307" y="402" width="86" height="29" rx="3" class="pass"/>
+  <text x="350" y="421">Row 7</text>
+  <rect x="407" y="402" width="86" height="29" rx="3" class="pass"/>
+  <text x="450" y="421">Row 9</text>
+  <rect x="629" y="389" width="151" height="38" rx="4" class="block"/>
+  <text x="704" y="413">TCU read port</text>
+  <path d="M171 416H305" class="line"/>
+  <text x="233" y="405">Write data</text>
+  <path d="M494 416H627" class="line"/>
+  <text x="566" y="405">Read data</text>
+  <text x="400" y="468" class="small">Different rows can use both ports together. A hit on any requested row delays the tensor read.</text>
+</svg>

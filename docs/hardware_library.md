@@ -1288,6 +1288,7 @@ Parameterized memory primitives with support for FPGA (LUTRAM/BRAM) and ASIC syn
 | `RDW_MODE` | "W" | Read-during-write mode: "W" (write-first), "R" (read-first) |
 | `INIT_ENABLE` | 0 | Enable initialization |
 | `INIT_FILE` | "" | Initialization memory file |
+| `ENABLE` | 1 | Set to 0 to omit storage in synthesis and drive `rdata` to zero. |
 
 **Features:**
 - Separate read and write ports with independent addresses
@@ -1315,6 +1316,7 @@ Parameterized memory primitives with support for FPGA (LUTRAM/BRAM) and ASIC syn
 | `RDW_MODE` | "W" | Read-during-write: "W" (write-first), "R" (read-first), "N" (no-change) |
 | `INIT_ENABLE` | 0 | Enable initialization |
 | `INIT_FILE` | "" | Initialization memory file |
+| `ENABLE` | 1 | Set to 0 to omit storage in synthesis and drive `rdata` to zero. |
 
 **Features:**
 - Single address shared between read and write

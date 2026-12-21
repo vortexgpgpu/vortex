@@ -39,8 +39,20 @@ $(RAMULATOR_EXT_DIR)/gddr6.o: ramulator/src/dram/impl/GDDR6.cpp | ramulator/libr
 	mkdir -p $(RAMULATOR_EXT_DIR)
 	$(CXX) $(RAMULATOR_EXT_CXXFLAGS) -c $< -o $@
 
-$(RAMULATOR_EXT_DIR)/libramulator-vortex.so: $(RAMULATOR_EXT_DIR)/gddr6.o ramulator/libramulator.so
-	$(CXX) -shared $(filter %.o,$^) -Lramulator -lramulator -o $@
+# Derive the sized controller from the same source as Generic, including
+# its scheduling policy and command plugins. Keep the submodule pristine.
+GENERIC_CONTROLLER := ramulator/src/dram_controller/impl/generic_dram_controller.cpp
+$(RAMULATOR_EXT_DIR)/windowed_controller.cpp: $(GENERIC_CONTROLLER) ramulator_vortex/windowed.py ramulator_vortex/LICENSE
+	mkdir -p $(RAMULATOR_EXT_DIR)
+	python3 ramulator_vortex/windowed.py $< ramulator_vortex/LICENSE > $@.tmp
+	mv $@.tmp $@
+
+$(RAMULATOR_EXT_DIR)/windowed_controller.o: $(RAMULATOR_EXT_DIR)/windowed_controller.cpp | ramulator/libramulator.so
+	$(CXX) $(RAMULATOR_EXT_CXXFLAGS) -c $< -o $@
+
+$(RAMULATOR_EXT_DIR)/libramulator-vortex.so: $(RAMULATOR_EXT_DIR)/gddr6.o $(RAMULATOR_EXT_DIR)/windowed_controller.o ramulator/libramulator.so
+	$(CXX) -shared $(filter %.o,$^) -Lramulator -lramulator -o $@.tmp
+	mv $@.tmp $@
 
 ramulator: ramulator/libramulator.so $(RAMULATOR_EXT_DIR)/libramulator-vortex.so
 
@@ -65,7 +77,7 @@ clean:
 	$(MAKE) -C $(SOFTFLOAT_DIR) clean
 	rm -f softfloat.opts
 	rm -rf ramulator/build ramulator/libramulator.so
-	rm -f $(RAMULATOR_EXT_DIR)/*.o $(RAMULATOR_EXT_DIR)/*.so
+	rm -f $(RAMULATOR_EXT_DIR)/windowed_controller.cpp $(RAMULATOR_EXT_DIR)/*.o $(RAMULATOR_EXT_DIR)/*.so
 	$(MAKE) -C cocogfx clean
 	rm -rf cocogfx_cross
 

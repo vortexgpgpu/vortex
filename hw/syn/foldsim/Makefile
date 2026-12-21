@@ -144,7 +144,7 @@ endif
 # one unthreaded copy of itself and a per-thread store of its results (foldsim
 # --fold-pipelines, by the pipeline contract xilinx_ip_stubs.sv declares).
 XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN) $(SYNTH_DEFINES) $(PLATFORM_DEFINES))
-TYPE_DEFINES := $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
+TYPE_DEFINES := $(filter -DVX_CFG_TCU_FEDP_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
 cfg_value = $(lastword $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(XCONFIGS))))
 # The extensions' packages and include paths, as every synthesis flow finds
 # them.
