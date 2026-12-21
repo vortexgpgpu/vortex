@@ -365,6 +365,10 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 
 | knob | default | description |
 |---|---|---|
+| `VX_CFG_DXA_MEM_PORTS` | `1` | Global read ports shared with the socket data cache, one per worker at most. |
+| `VX_CFG_DXA_PREFER_IDLE` | `0` | Prefer an idle worker over staging behind a running transfer. |
+| `VX_CFG_DXA_LMEM_ROW` | `0` | Pack non-completing beats into disjoint cache-line parts of a wide LMEM bank row. |
+| `VX_CFG_DXA_LINE_PER_CYCLE` | `0` | A single-context worker may refill its pending line when it moves into the fill buffer. |
 | `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_SOCKET_SIZE / 8))` | DXA: copy workers in each socket's DXA engine (one engine per socket), one per 8 cores of the socket. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |
 | `VX_CFG_DXA_CONTEXTS` | `2` | DXA: transfers each engine runs at once, at least 1; above 1, a row-major unicast copy issues its reads while earlier ones still drain. |

@@ -733,11 +733,22 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire dma_wr_fire = dma_wr_can && dma_wr_grant;
     wire dma_rd_fire = dma_rd_can && dma_rd_grant;
     wire [BANK_ADDR_WIDTH-1:0] dma_wr_addr = BANK_ADDR_WIDTH'(dma_wr_if.req_data.addr);
+    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] dma_wr_addr_bank;
+    for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_dma_wr_addr
+        localparam PART = i * WORD_SIZE / `VX_CFG_MEM_BLOCK_SIZE;
+        if (DMA_WR_ENABLE && (DXA_LMEM_PARTS > 1) && (PART > 0)) begin : g_extra
+            localparam OFFSET = DXA_LMEM_DONE_W + (PART - 1) * LMEM_DMA_ADDR_WIDTH;
+            assign dma_wr_addr_bank[i] = BANK_ADDR_WIDTH'(dma_wr_if.req_data.attr[OFFSET +: LMEM_DMA_ADDR_WIDTH]);
+        end else begin : g_first
+            assign dma_wr_addr_bank[i] = dma_wr_addr;
+        end
+    end
+
     wire [NUM_BANKS-1:0] tcu_store_hit, tcu_dma_hit;
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_rd_hit
         assign tcu_store_hit[i] = a_bank_valid[i] && a_bank_rw[i] && (a_bank_addr[i] == dma_rd_addr[i]);
         assign tcu_dma_hit[i] = (| dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE])
-                              && (dma_wr_addr == dma_rd_addr[i]);
+                              && (dma_wr_addr_bank[i] == dma_rd_addr[i]);
     end
     // Yield the write port after a collision to let a waiting read see the new row.
     wire tcu_conflict = (| tcu_store_hit) || (dma_wr_can && (| tcu_dma_hit));
@@ -1022,7 +1033,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .dma_fire     (dma_acc),
             .dma_rd_fire  (dma_rd_fire),
             .dma_rw       (dma_wr_fire),
-            .dma_addr     (dma_wr_fire ? dma_wr_addr : dma_rd_addr[i]),
+            .dma_addr     (dma_wr_fire ? dma_wr_addr_bank[i] : dma_rd_addr[i]),
             .dma_rd_addr  (dma_rd_addr[i]),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),

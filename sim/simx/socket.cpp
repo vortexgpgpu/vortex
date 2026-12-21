@@ -39,6 +39,13 @@
 
 using namespace vortex;
 
+#ifdef VX_CFG_EXT_DXA_ENABLE
+MemReqMerge::Ptr Socket::dxa_req_port(const char* name, bool noc) {
+  // Only the direct, unbuffered arbiter has to hold a stalled grant.
+  return MemReqMerge::Create(name, 2, 1, !noc);
+}
+#endif
+
 class Socket::Impl {
 public:
   Impl(Socket* simobject)
@@ -240,11 +247,7 @@ public:
     // find overlap
     uint32_t overlap = __MIN(VX_CFG_ICACHE_MEM_PORTS, VX_CFG_L1_MEM_PORTS);
 
-    // Registered socket memory interface: each direction of every socket mem
-    // port crosses the execution-domain boundary through a RegSlice owned by
-    // its producing domain (requests socket-side, responses uncore-side), so
-    // the crossing is never combinational regardless of the arbiter chain
-    // behind it.
+    // Ports without an existing boundary register use explicit slices.
     auto bind_mem_port = [&](uint32_t port,
                              SimPortOut<MemReq>& req_src,
                              SimPortIn<MemRsp>& rsp_dst) {
@@ -304,10 +307,48 @@ public:
     constexpr uint32_t kDxaArbIdx = 2 + VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED;
     bind_unit_port(kDxaArbIdx, UMMU_DXA_IDX, *dxa_core_->gmem_req_out.at(0), *dxa_core_->gmem_rsp_in.at(0));
   #endif
-    bind_mem_port(0, sock_arb->ReqOut.at(0), sock_arb->RspIn.at(0));
+    if constexpr (VX_CFG_EXT_DXA_ENABLED && VX_CFG_NOC_GROUP_SIZE != 0) {
+      // Port zero registers both directions. The switch has its own return
+      // register, so the two arbiters already cover the domain crossing.
+      simobject_->mem_req_out.at(0) = &sock_arb->ReqOut.at(0);
+      simobject_->mem_rsp_in.at(0) = &sock_arb->RspIn.at(0);
+    } else {
+      bind_mem_port(0, sock_arb->ReqOut.at(0), sock_arb->RspIn.at(0));
+    }
 
-    // Remaining ports: extra dcache banks straight through.
+    // Remaining ports: extra dcache banks, straight through or, on a port the
+    // DXA also uses, ahead of it.
     for (uint32_t i = 1; i < VX_CFG_L1_MEM_PORTS; ++i) {
+#ifdef VX_CFG_EXT_DXA_ENABLE
+      if (i < VX_CFG_DXA_MEM_PORTS) {
+        snprintf(sname, 100, "%s-breq%d", name.c_str(), i);
+        auto merge = Socket::dxa_req_port(sname, VX_CFG_NOC_GROUP_SIZE != 0);
+        simobject_->mem_req_out.at(i) = &merge->Out;
+        dcaches_->mem_req_out.at(i)->bind(&merge->In.at(0));
+#ifdef SIMX_SOCKET_UNIT_MMU
+        dxa_core_->gmem_req_out.at(i)->bind(&unit_mmu_->ReqIn.at(UMMU_DXA_IDX + i));
+        unit_mmu_->RspOut.at(UMMU_DXA_IDX + i).bind(dxa_core_->gmem_rsp_in.at(i));
+        unit_mmu_->ReqOut.at(UMMU_DXA_IDX + i).bind(&merge->In.at(1));
+        auto &dxa_rsp = unit_mmu_->RspIn.at(UMMU_DXA_IDX + i);
+#else
+        dxa_core_->gmem_req_out.at(i)->bind(&merge->In.at(1));
+        auto &dxa_rsp = *dxa_core_->gmem_rsp_in.at(i);
+#endif
+        dcaches_->bind_response_peer(i, dxa_rsp);
+        if constexpr (VX_CFG_NOC_GROUP_SIZE != 0) {
+          // Extra ports register only requests. The switch return register
+          // feeds the shared D-cache/DXA response selector directly.
+          simobject_->mem_rsp_in.at(i) = dcaches_->mem_rsp_in.at(i);
+        } else {
+          SimPlatform::DomainScope uncore_scope(0u);
+          snprintf(sname, 100, "%s-brsp%d", name.c_str(), i);
+          auto brsp = MemRspSlice::Create(sname, 1);
+          simobject_->mem_rsp_in.at(i) = &brsp->In;
+          brsp->Out.bind(dcaches_->mem_rsp_in.at(i));
+        }
+        continue;
+      }
+#endif
       bind_mem_port(i, *dcaches_->mem_req_out.at(i), *dcaches_->mem_rsp_in.at(i));
     }
 #else

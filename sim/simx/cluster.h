@@ -15,9 +15,6 @@
 
 #include "types.h"
 #include "cache.h"
-#ifdef VX_CFG_EXT_DXA_ENABLE
-#include "dxa_core.h"
-#endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
 #include "tex_core.h"
 #endif
@@ -45,9 +42,6 @@ class Cluster : public SimObject<Cluster> {
 public:
   struct PerfStats {
     Cache::PerfStats l2cache;
-#ifdef VX_CFG_EXT_DXA_ENABLE
-    DxaCore::PerfStats dxa;
-#endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
     TexCore::PerfStats tex;
     Cache::PerfStats   tcache;

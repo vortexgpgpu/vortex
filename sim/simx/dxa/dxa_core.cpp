@@ -32,8 +32,8 @@ static_assert(VX_CFG_DXA_CONTEXTS >= 1, "a DXA worker needs at least one transfe
 
 namespace {
 
-// One GMEM port: the DXA joins its socket's L2-facing arb as a single peer.
-constexpr uint32_t kDxaMemPorts = 1;
+constexpr uint32_t kDxaMemPorts = VX_CFG_DXA_MEM_PORTS;
+static_assert(kDxaMemPorts > 0 && kDxaMemPorts <= VX_CFG_NUM_DXA_CORES && kDxaMemPorts <= VX_CFG_L1_MEM_PORTS);
 
 // LMEM "word" granularity for splitting DXA writes. The LocalMem bank
 // model applies byteen relative to a VX_CFG_MEM_BLOCK_SIZE-aligned address,
@@ -67,6 +67,55 @@ constexpr uint32_t kAguHandover = 2;
 // Out-of-bounds lines read nothing: they wait in a queue for a cycle with no
 // response, from the cycle after their issue.
 constexpr uint32_t kOobQueueDepth = 2;
+
+constexpr uint32_t port_workers(uint32_t i) {
+  return (VX_CFG_NUM_DXA_CORES - i + kDxaMemPorts - 1) / kDxaMemPorts;
+}
+
+// On a shared return path the next worker cannot consume a response
+// while the head worker's fill registers are full. Arbitrate requests
+// alone and leave response ownership with DxaCore.
+class DxaReadArb : public SimObject<DxaReadArb> {
+public:
+  SimPortInArray<MemReq> inputs;
+  SimPortOut<MemReq> output;
+
+  DxaReadArb(const SimContext &ctx, const char *name, uint32_t count)
+      : SimObject<DxaReadArb>(ctx, name)
+      , inputs(this, count)
+      , output(this)
+      , arb_(ArbiterType::RoundRobin, count)
+      , bits_(log2ceil(count)) {
+    if (count == 1) {
+      inputs[0].bypass_to(output);
+    }
+  }
+
+protected:
+  void on_reset() { arb_.reset(); }
+  bool busy() const { return false; }
+
+  void on_tick() {
+    if (inputs[0].bypassed()) {
+      return;
+    }
+    auto mask = inputs.ready_mask();
+    if (!mask || output.full()) {
+      return;
+    }
+    auto winner = arb_.select(mask);
+    auto req = inputs[winner].pop();
+    req.tag = (req.tag << bits_) | winner;
+    // Every shared port registers its winner, including a two-worker port.
+    output.send(std::move(req), 1);
+    arb_.commit(winner);
+  }
+
+private:
+  Arbiter arb_;
+  uint32_t bits_;
+  friend class SimObject<DxaReadArb>;
+};
 
 } // namespace
 
@@ -152,6 +201,7 @@ public:
 
     // setup engine: the next transfer is set up while this one drains
     bool                    staged = false;
+    bool                    dispatch_ready = true;
     DxaReq                  staged_req;
     uint64_t                staged_ready = 0;
 
@@ -184,8 +234,9 @@ public:
 
   void reset() {
     cycle_ = 0;
+    rr_write_ = 0;
     queue_.clear();
-    rr_wr_ = 0;
+    desc_present_ = false;
     // perf_stats_ survives: the MPM counters run from device reset.
     for (auto& w : workers_) {
       w.state = WState::IDLE;
@@ -198,6 +249,7 @@ public:
       w.inflight.clear();
       w.oob_queue.clear();
       w.staged = false;
+      w.dispatch_ready = true;
       w.ag_idx = 0;
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
@@ -261,46 +313,71 @@ public:
 
     // 1) smem_wr drain, then 2) hand it one line per worker, then 3) issue
     // the next GMEM read. A line leaving pend for the fill buffer frees pend
-    // for a capture in the same cycle. gmem_arb_ already routes responses
-    // back to RspOut[worker_id] (its input index) and restores the user's tag
-    // (the per-worker slot id).
-    // The workers share one LMEM write port: one row a cycle, granted
-    // round-robin from the worker after the last one granted.
-    const uint32_t num_workers = uint32_t(workers_.size());
-    for (auto &w : workers_) {
+    // for a capture in the same cycle. The single-port arbiter returns each
+    // worker its slot tag directly. With multiple ports the port and low tag
+    // bits identify the worker, and the remaining tag identifies its slot.
+    std::array<bool, kDxaMemPorts> served{};
+    const auto first = rr_write_;
+    lead_core_ = UINT32_MAX;
+    for (uint32_t j = 0; j < workers_.size(); ++j) {
+      uint32_t worker_id = (first + j) % workers_.size();
+      auto& w = workers_[worker_id];
       perf_stats_.active += (w.state == WState::RUNNING);
       perf_stats_.outstanding += w.reads_out;
-    }
-    bool port_free = true;
-    for (uint32_t k = 0; k < num_workers; ++k) {
-      const uint32_t worker_id = (rr_wr_ + k) % num_workers;
-      auto &w = workers_[worker_id];
-      if (w.state == WState::RUNNING && tick_worker_smem_wr(w, port_free)) {
-        port_free = false;
-        rr_wr_ = (worker_id + 1) % num_workers;
+      if (w.state == WState::RUNNING) {
+        tick_worker_smem_wr(w);
       }
-    }
-    for (uint32_t worker_id = 0; worker_id < num_workers; ++worker_id) {
-      auto &w = workers_[worker_id];
-      capture_line(w, simobject_->worker_rsp_in.at(worker_id));
+      const uint32_t port = worker_id % kDxaMemPorts;
+      auto &rsp = simobject_->worker_rsp_in.at(kDxaMemPorts == 1 ? worker_id : port);
+      const auto bits = kDxaMemPorts == 1 ? 0u : log2ceil(port_workers(port));
+      const bool routed = !rsp.empty() && !served[port] &&
+                          (bits == 0 || (rsp.peek().tag & ((1u << bits) - 1)) == worker_id / kDxaMemPorts);
+      capture_line(w, routed ? &rsp : nullptr, bits);
+      if (kDxaMemPorts > 1 && routed) {
+        served[port] = true;
+      }
       if (w.state == WState::RUNNING) {
         tick_worker_gmem_req(w);
       }
     }
 
+    if constexpr (pack_rows) {
+      if (lead_core_ != UINT32_MAX) {
+        for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+          simobject_->lmem_req_out.at(lead_core_ * DxaCore::LMEM_PORTS_PER_CORE + p).send(row_parts_[p]);
+        }
+      }
+    }
+
     // 3) Start a set-up transfer once the worker can take it; otherwise let
     //    the worker's setup engine take the next request.
+    bool prefer_idle = false;
+    if constexpr (VX_CFG_DXA_PREFER_IDLE != 0) {
+      for (const auto &w : workers_) {
+        prefer_idle |= w.dispatch_ready && w.state == WState::IDLE;
+      }
+    }
+    bool dispatched = false;
     for (auto& w : workers_) {
+      // A setup slot becomes selectable one cycle after it becomes idle.
+      const bool eligible = !VX_CFG_DXA_PREFER_IDLE || (desc_present_ && w.dispatch_ready);
+      w.dispatch_ready = !w.staged;
       if (w.staged && can_start(w) && cycle_ >= w.staged_ready) {
         w.staged = false;
         start_worker(w, w.staged_req);
-      } else if (!w.staged && !queue_.empty()) {
+      } else if (eligible && !w.staged && !queue_.empty() && !dispatched && (!prefer_idle || w.state == WState::IDLE)) {
+        dispatched = VX_CFG_DXA_PREFER_IDLE != 0;
+        w.dispatch_ready = false;
         w.staged_req   = queue_.front();
         w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
         w.staged       = true;
         queue_.pop_front();
       }
     }
+
+    // The shared registered descriptor read holds the head until accepted.
+    // A pop returns the port to idle even if another request is queued.
+    desc_present_ = !dispatched && !queue_.empty();
 
     // 4) Drain DxaUnit channels → req queue (round-robin).
     drain_req_in();
@@ -660,20 +737,28 @@ private:
   // transfer contexts, any line that finds the first register taken. A
   // response it cannot take stays on the memory response path and holds the
   // responses queued behind it.
-  void capture_line(Worker& w, SimPortIn<MemRsp>& ch) {
+  void capture_line(Worker &w, SimPortIn<MemRsp> *ch, uint32_t bits) {
     bool pend_busy  = false;
     bool defer_busy = false;
     for (uint32_t i = 0; i < w.inflight.size(); ++i) {
       const auto& s = w.inflight[i];
       if (s.rsp_arrived && i != w.drain_slot) {
-        (s.deferred ? defer_busy : pend_busy) = true;
+        if (s.deferred) {
+          defer_busy = true;
+        } else if (VX_CFG_DXA_LINE_PER_CYCLE && VX_CFG_DXA_CONTEXTS == 1
+                   && w.drain_slot == UINT32_MAX && s.ready_cycle <= cycle_ + 1) {
+          // The pending line can move only when its first write is ready next cycle.
+          w.drain_slot = i;
+        } else {
+          pend_busy = true;
+        }
       }
     }
 
     uint32_t slot = UINT32_MAX;
     bool from_oob = false;
-    if (!ch.empty()) {
-      slot = uint32_t(ch.peek().tag);
+    if (ch != nullptr) {
+      slot = uint32_t(ch->peek().tag >> bits);
       assert(slot < w.inflight.size() && w.inflight[slot].allocated);
     } else if (!w.oob_queue.empty() && cycle_ >= w.oob_queue.front().second) {
       slot = w.oob_queue.front().first;
@@ -692,14 +777,22 @@ private:
     if (from_oob) {
       w.oob_queue.pop_front();
     } else {
-      s.rsp_data = ch.peek().data;
-      ch.pop();
+      s.rsp_data = ch->peek().data;
+      ch->pop();
       --w.reads_out;
     }
     s.rsp_arrived = true;
     s.deferred    = defer;
     s.capture_cycle = cycle_;
     s.ready_cycle = cycle_ + kSmemWrLatency;
+    if constexpr (VX_CFG_DXA_LINE_PER_CYCLE && VX_CFG_DXA_CONTEXTS == 1) {
+      // Flat and BlockMajor compute the first element's address in two stages
+      // before the pending line may move to the fill buffer.
+      const auto layout = DestLayout(s.work.dest_layout);
+      if (layout == DestLayout::Flat || layout == DestLayout::BlockMajor) {
+        s.ready_cycle += 2;
+      }
+    }
   }
 
   // ── gmem_req: issue one line per cycle ──────────────────────────────
@@ -772,17 +865,15 @@ private:
   }
 
   // ── smem_wr: drain ready slots, build LMEM MemReqs ───────────────────
-  // Drains one LMEM row of the worker's current line if the workers' shared
-  // write port is free; returns whether it wrote one.
-  bool tick_worker_smem_wr(Worker &w, bool port_free) {
+  void tick_worker_smem_wr(Worker& w) {
     // A transfer is finished once its lines are all issued and written.
     for (auto &x : w.xfers) {
       if (x.active && x.issue_done && x.outstanding == 0) {
         finish_xfer(w, x);
       }
     }
-    if (w.issued_order.empty() || !port_free) {
-      return false;
+    if (w.issued_order.empty()) {
+      return;
     }
 
     // Match the RTL's OoO direct-drain behavior: select any ready non-last
@@ -815,9 +906,7 @@ private:
           slot = last_slot;
       }
 
-      if (slot == UINT32_MAX) {
-        return false;
-      }
+      if (slot == UINT32_MAX) return;
       w.drain_slot = slot;
     }
 
@@ -826,9 +915,17 @@ private:
     // Determine destination core's LMEM port group.
     uint32_t socket_local_cid = x.req.core->id() % kCoresPerSocket;
 
+    if (!pack_rows && lead_core_ != UINT32_MAX) {
+      return;
+    }
+    const bool partner = pack_rows && lead_core_ != UINT32_MAX;
+    if (partner && (socket_local_cid != lead_core_ || lead_last_)) {
+      return;
+    }
+
     // One drain beat per cycle writes one aligned LMEM row
     // (DxaCore::LMEM_ROW_SIZE bytes, the bank row the RTL's SMEM writer drains
-    // per beat) from one line only: a row-major line takes a beat per row it
+    // per beat) per worker: a row-major line takes a beat per row it
     // touches, a scatter line a beat per element. The LocalMem model's byteen
     // scope is one VX_CFG_MEM_BLOCK_SIZE block, so a row wider than a block is
     // written as LMEM_PORTS_PER_CORE same-cycle block writes, one per DMA
@@ -836,8 +933,8 @@ private:
     // touch with no byte enabled, so the channels stay in step and LocalMem
     // never takes two beats in one cycle.
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
-      if (simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full()) {
-        return false;
+      if (!partner && simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full()) {
+        return;
       }
     }
 
@@ -902,6 +999,17 @@ private:
     const bool notify = line_done && completes_xfer(w, lw) && (x.is_multicast || is_last_replay);
 
     const uint64_t row = beg & kRowMask;
+    MemReq partner_req;
+    uint32_t partner_part = UINT32_MAX;
+    if (partner) {
+      if (notify) {
+        return;
+      }
+    } else {
+      lead_core_ = socket_local_cid;
+      lead_last_ = notify;
+      rr_write_ = (w.worker_id + 1) % workers_.size();
+    }
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
       // A row narrower than a block lies in one block; a wider row is
       // block-aligned, its p-th block on channel p.
@@ -954,9 +1062,27 @@ private:
           req.flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
         }
       }
-      simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(req);
+      if constexpr (pack_rows) {
+        if (!partner) {
+          row_parts_[p] = req;
+        } else if (byteen != 0) {
+          // A swizzle can move a slice to a different part of the row.
+          if (partner_part != UINT32_MAX || row_parts_[p].byteen != 0) {
+            return;
+          }
+          partner_part = p;
+          partner_req = req;
+        }
+      } else {
+        simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(req);
+      }
+    }
+    if (partner) {
+      assert(partner_part != UINT32_MAX);
+      row_parts_[partner_part] = std::move(partner_req);
     }
     ++x.writes_emitted;
+    // Each worker counts its beat before the row arbiter packs partners.
     ++perf_stats_.lmem_writes;
     w.km_elem_idx = next;
 
@@ -965,7 +1091,7 @@ private:
     if (x.is_multicast && (w.mc_cta_idx + 1) < x.cta_indices.size()) {
       ++w.mc_cta_idx;
       w.km_elem_idx = beat_e0;
-      return true;
+      return;
     }
     w.mc_cta_idx = 0;
     if (line_done) {
@@ -981,7 +1107,6 @@ private:
       --x.outstanding;
       w.drain_slot = UINT32_MAX;
     }
-    return true;
   }
 
   void finish_xfer(Worker &w, Xfer &x) {
@@ -1001,10 +1126,14 @@ private:
   DxaCore*    simobject_;
   std::array<Descriptor, VX_DCR_DXA_DESC_COUNT> descriptors_;
   std::deque<DxaReq>     queue_;
+  bool                   desc_present_ = false;
   std::vector<Worker>    workers_;
+  static constexpr bool pack_rows = VX_CFG_DXA_LMEM_ROW && DxaCore::LMEM_PORTS_PER_CORE > 1;
+  uint32_t rr_write_ = 0;
+  uint32_t lead_core_ = UINT32_MAX;
+  bool lead_last_ = false;
+  std::array<MemReq, DxaCore::LMEM_PORTS_PER_CORE> row_parts_{};
   uint32_t               rr_req_ = 0;
-  // The worker the shared LMEM write port grants first.
-  uint32_t rr_wr_ = 0;
   uint64_t               cycle_;
   DxaCore::PerfStats     perf_stats_;
 };
@@ -1013,40 +1142,48 @@ private:
 // DxaCore — wrappers
 // ════════════════════════════════════════════════════════════════════
 
-DxaCore::DxaCore(const SimContext& ctx, const char* name, Socket* socket)
-  : SimObject<DxaCore>(ctx, name)
-  , dxa_req_in(this, kCoresPerSocket, 2)
-  , gmem_req_out(kDxaMemPorts)
-  , gmem_rsp_in(kDxaMemPorts)
-  , worker_req_out(this, VX_CFG_NUM_DXA_CORES)
-  , worker_rsp_in(this, VX_CFG_NUM_DXA_CORES, 2)
-  , lmem_req_out(this, kCoresPerSocket * LMEM_PORTS_PER_CORE)
-{
+DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
+    : SimObject<DxaCore>(ctx, name)
+    , dxa_req_in(this, kCoresPerSocket, 2)
+    , gmem_req_out(kDxaMemPorts)
+    , gmem_rsp_in(kDxaMemPorts)
+    , worker_req_out(this, VX_CFG_NUM_DXA_CORES)
+    , worker_rsp_in(this, kDxaMemPorts == 1 ? VX_CFG_NUM_DXA_CORES : kDxaMemPorts, 2)
+    , lmem_req_out(this, kCoresPerSocket * LMEM_PORTS_PER_CORE)
+  {
   __unused(socket);
 
-  // Build the GMEM arbiter (VX_CFG_NUM_DXA_CORES workers → kDxaMemPorts L2-facing).
-  // Tag layout used by workers: high bit packs worker_id, low bits the
-  // line's tag. We pass TAG_SEL_IDX so the arb can route
-  // responses back to the right input.
   char sname[100];
-  snprintf(sname, 100, "%s-gmem-arb", name);
-  gmem_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, VX_CFG_NUM_DXA_CORES, kDxaMemPorts);
   for (uint32_t i = 0; i < kDxaMemPorts; ++i) {
-  #ifdef SIMX_SOCKET_UNIT_MMU
-    // The unit MMU's lookup starts from a registered request: the DXA owns it.
+    // Stripe consecutive workers across independently arbitrated ports.
+    if (kDxaMemPorts == 1) {
+      snprintf(sname, 100, "%s-gmem-arb", name);
+      gmem_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, VX_CFG_NUM_DXA_CORES, 1);
+      for (uint32_t w = 0; w < VX_CFG_NUM_DXA_CORES; ++w) {
+        worker_req_out.at(w).bind(&gmem_arb_->ReqIn.at(w));
+        gmem_arb_->RspOut.at(w).bind(&worker_rsp_in.at(w));
+      }
+      gmem_req_out.at(i) = &gmem_arb_->ReqOut.at(0);
+      gmem_rsp_in.at(i) = &gmem_arb_->RspIn.at(0);
+    } else {
+      snprintf(sname, 100, "%s-gmem-arb%d", name, i);
+      auto arb = DxaReadArb::Create(sname, port_workers(i));
+      for (uint32_t j = 0; j < port_workers(i); ++j) {
+        worker_req_out.at(i + j * kDxaMemPorts).bind(&arb->inputs.at(j));
+      }
+      gmem_req_out.at(i) = &arb->output;
+      gmem_rsp_in.at(i) = &worker_rsp_in.at(i);
+    }
+#ifdef SIMX_SOCKET_UNIT_MMU
+    // A shared multiport arbiter already provides the MMU input register.
+    if (kDxaMemPorts > 1 && port_workers(i) > 1)
+      continue;
     snprintf(sname, 100, "%s-gmem-out%d", name, i);
     auto out_reg = MemReqSlice::Create(sname, 1);
-    gmem_arb_->ReqOut.at(i).bind(&out_reg->In);
+    gmem_req_out.at(i)->bind(&out_reg->In);
     gmem_req_out.at(i) = &out_reg->Out;
     gmem_out_regs_.push_back(out_reg);
-  #else
-    gmem_req_out.at(i) = &gmem_arb_->ReqOut.at(i);
-  #endif
-    gmem_rsp_in.at(i) = &gmem_arb_->RspIn.at(i);
-  }
-  for (uint32_t w = 0; w < VX_CFG_NUM_DXA_CORES; ++w) {
-    worker_req_out.at(w).bind(&gmem_arb_->ReqIn.at(w));
-    gmem_arb_->RspOut.at(w).bind(&worker_rsp_in.at(w));
+#endif
   }
 
   impl_ = new Impl(this);

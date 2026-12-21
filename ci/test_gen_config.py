@@ -88,6 +88,12 @@ def test_two_channels_can_serve_one_wide_word():
                       "-DVX_CFG_DCACHE_CHANNELS=2", xlen=64)
 
 
+def test_dxa_ports_only_need_socket_capacity_when_dxa_is_enabled():
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE", xlen=32)
+    with pytest.raises(ValueError, match="VX_CFG_DXA_MEM_PORTS"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_MEM_PORTS=2", xlen=32)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],

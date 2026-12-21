@@ -16,6 +16,16 @@ tests:
     via: script
     run: "make -C tests/unittest/addr_map run"
     touches: [sim/common/addr_map.h, tests/unittest/addr_map]
+  - id: dxa-packed-workers
+    via: script
+    xlen: [64]
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa, sim/simx/socket.cpp, sim/simx/socket.h, sim/common/simobject_lib.h]
+    run: >-
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2
+      -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
+      -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2
+      -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1"
   - id: hw
     via: script
     run: "make -C hw/unittest"

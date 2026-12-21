@@ -110,20 +110,45 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
 
 DXA is **socket-shared**: one `VX_dxa_core` per socket
 ([`VX_socket.sv:887`](../../hw/rtl/VX_socket.sv#L887)) fans a single
-queue out to `NUM_DXA_CORES` workers, one per 8 cores of the socket: the
-count follows the cores the engine serves, not the GPU's. The
-workers of an engine share its GMEM port and each core's LMEM write port,
+queue out to `NUM_DXA_CORES` workers, by default one per eight cores of the
+socket. By default the workers share one GMEM port and each core's LMEM write port,
 so a second worker on a one-core socket helps where K-major transfers
 keep both busy (`sgemm_tcu_wg_dxa`, `h100`, 16 cores: 27% fewer cycles)
 and slows others (the same app on the default profile at 1 core: 5.7%
-more cycles); the ratio is one rule for every profile.
+more cycles).
+
+**Independent reads.** With `VX_CFG_DXA_MEM_PORTS=P` (default 1), worker
+`w` sends reads to port `w % P`. Each port arbitrates its own workers in
+round-robin order. The response tag identifies the worker within that
+port, so a blocked worker can hold up other responses on the same port.
+The port count cannot exceed either the worker count or the socket's L1
+port count. On additional ports, the data cache has priority over a new
+DXA request. A direct port holds its selection until the request is
+accepted. With grouped links the arbiter can select a new request once
+the previous one has entered its output buffer. Port zero registers both
+directions. The additional ports register requests and take responses
+directly from the switch.
+
+The DXA activity counters are shared by the cores of a socket. The
+runtime samples one core per socket for those counters and every core
+for the local-memory counters.
+
+**Packed writes.** With `VX_CFG_DXA_LMEM_ROW=1`, the
+[LMEM arbiter](../../hw/rtl/dxa/VX_dxa_lmem_arb.sv) can combine writes
+when one bank row holds more than one memory block. A round-robin winner
+claims its parts of the row first. For each free part, another worker
+targeting the same core may supply a beat contained in that part. Each
+part carries its own destination row address. A beat completing a transfer
+goes alone, so a bank write releases at most one barrier. The DXA write
+counter counts worker beats before packing. The LMEM counter counts the
+resulting bank-row writes.
 
 | Module | Role |
 |---|---|
 | [`VX_dxa_pkg.sv`](../../hw/rtl/dxa/VX_dxa_pkg.sv) | Types/params: `dxa_req_data_t`, `dxa_launch_t`, `dxa_desc_t`, `dxa_setup_params_t` (incl. `dest_kmajor`, `per_lane_stride_bytes`, `elem_bytes`). |
-| [`VX_dxa_core.sv`](../../hw/rtl/dxa/VX_dxa_core.sv) | Cluster engine top: `req_arb` (N:1) → `req_queue` (16) → desc-table read → `dispatch` (1:N) → workers → `gmem_arb` + `lmem_arb`. |
+| [`VX_dxa_core.sv`](../../hw/rtl/dxa/VX_dxa_core.sv) | Socket engine top: `req_arb` (N:1) → `req_queue` (16) → desc-table read → `dispatch` (1:N) → workers → `gmem_arb` + `lmem_arb`. |
 | [`VX_dxa_unit.sv`](../../hw/rtl/dxa/VX_dxa_unit.sv) | Per-core SFU front end: decodes the 4-lane wgather, strips `VX_MEM_LMEM_BASE_ADDR`, builds `dxa_req_data_t`, frees the warp via SFU result. `expect_tx` is software (no HW txbar attach). |
-| [`VX_dxa_dispatch.sv`](../../hw/rtl/dxa/VX_dxa_dispatch.sv) | `VX_stream_dispatch` routing req+desc to the first idle worker. |
+| [`VX_dxa_dispatch.sv`](../../hw/rtl/dxa/VX_dxa_dispatch.sv) | Routes the request and descriptor to a free setup slot, optionally preferring a worker with no active transfer. |
 | [`VX_dxa_desc_table.sv`](../../hw/rtl/dxa/VX_dxa_desc_table.sv) | DCR-written descriptor RAM, single read port. |
 | [`VX_dxa_worker.sv`](../../hw/rtl/dxa/VX_dxa_worker.sv) | Structural wiring of the active pipeline + watchdog. |
 | [`VX_dxa_setup.sv`](../../hw/rtl/dxa/VX_dxa_setup.sv) | Transfer contexts (active bits, per-context metadata, §4.1) + decoupled setup engine (overlaps setup with prior drain); 3 DSP multipliers compute rolling-cursor deltas, OOB limits, K-major params. |
@@ -144,9 +169,12 @@ more cycles); the ratio is one rule for every profile.
    warp. `expect_tx` is software (`vx_barrier.h`); with
    `VX_CFG_BAR_ARRIVE_TX_ENABLE` one instruction can also arrive
    ([barrier unit §4.3](barrier_unit.md#43-arriveexpect_tx)).
-3. **Cluster engine.** `VX_dxa_core`: `req_arb` (N cores:1) → `req_queue`
-   (16) → desc-table read by `meta[desc_slot]` → `dispatch` to the first
-   idle worker.
+3. **Socket engine.** A shared queue feeds a single descriptor read.
+   By default the dispatcher sends the result to a ready setup slot, even
+   when that worker is draining an earlier copy. With `VX_CFG_DXA_PREFER_IDLE=1`
+   it first tries workers with no active transfer. It uses the previous
+   cycle's availability, excluding slots just offered a request. A stalled
+   offer stays with the selected worker until it accepts the request.
 4. **Setup.** `VX_dxa_setup` latches metadata, decodes rank/elem/LAYOUT,
    computes the initial GMEM base, row length, rolling-cursor deltas, OOB
    limits, and (LAYOUT=1, rank ≤ 2) `dest_kmajor` + `per_lane_stride_bytes`.
@@ -229,8 +257,12 @@ copies are bounded by the memory system alone (§4.2). A worker sets up one tran
 to back keeps about four in flight, and four cores sharing a worker about seven
 (`dxa_overlap`, SimX, 2026-12-17); counts past 8 add area and no overlap.
 
-**Default 2.** With 1 context the worker is the single-transfer engine, cycle
-for cycle. At 2 contexts no dxa perf_gate kernel gets slower on rtlsim
+**Default 2.** With one context, `VX_CFG_DXA_LINE_PER_CYCLE=1` allows
+another response into the pending slot as its old contents move into the
+fill buffer. The buffer must be free or emptying, and the destination
+address must be ready. Flat and BlockMajor need two address calculation
+stages. The switch defaults to zero and has no effect with multiple contexts.
+At 2 contexts no dxa perf_gate kernel gets slower on rtlsim
 (2026-12-18, 8 reads in flight), for +1% DXA FFs (Beacon):
 
 | case | 1 context | 2 contexts |
@@ -341,8 +373,8 @@ two-entry queue from the cycle after their issue. A work item is one read per
 tile row and cache line, as the RTL's read tag, and its drain writes one LMEM
 bank row per cycle from that line alone, as `VX_dxa_smem_wr` does: a 64-byte
 line takes four beats into a 16-byte row (4 threads). The workers share one
-LMEM write port, as `lmem_arb`: one row a cycle, granted round-robin from the
-worker after the last one granted. A transfer completes when its last row is
+LMEM write port. Round-robin arbitration selects a lead beat and, when row
+packing is enabled, other workers may supply disjoint parts as described in §3. A transfer completes when its last row is
 written to the banks, as `VX_dxa_completion` sees it: the core's `LocalMem`
 releases the barrier the row's `dxa_notify_bar_id` names, not the DXA when it
 sends the row.

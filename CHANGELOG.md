@@ -23,6 +23,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **HBM3E timing.** Select `VX_CFG_PLATFORM_MEMORY_TYPE=HBM3E` to model individual 64-bit channels and four-clock bursts. Existing HBM3 profiles keep their paired channels.
 - **DRAM scheduling and mapping.** `VX_CFG_PLATFORM_MEMORY_BANK_GROUPS`, `VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW` and `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE` control bank parallelism, queue depth and consecutive bytes per channel. See [DRAM configuration](docs/simulation.md#configuring-the-dram-model).
 
+- **DXA worker selection.** `VX_CFG_DXA_PREFER_IDLE=1` lets a copy start on an idle worker while another worker drains.
+- **DXA read ports.** Raising `VX_CFG_DXA_MEM_PORTS` above one lets separate groups of workers issue reads concurrently.
+- **DXA row packing.** `VX_CFG_DXA_LMEM_ROW=1` lets workers share a wide LMEM write when their bank sets are disjoint.
+- **DXA line refill.** `VX_CFG_DXA_LINE_PER_CYCLE=1` lets a single-context worker accept a new line as the previous one enters the fill buffer.
+  See [DXA](docs/designs/dxa_async_copy_multicast.md#3-rtl-module-inventory).
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
   traces, waveforms, SAIF and scope (`ci/testcase.py engines`); the Foldsim prebuilt carries fsim. See docs/simulation.md.

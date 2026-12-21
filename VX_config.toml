@@ -182,6 +182,10 @@ rule = "expr: $VX_CFG_DCACHE_CHANNELS > 0 and $VX_CFG_NUM_LSU_LANES % $VX_CFG_DC
 error = "VX_CFG_DCACHE_CHANNELS must divide VX_CFG_NUM_LSU_LANES and equal it when the LSU bypasses the coalescer"
 
 [[check]]
+rule = "expr: 1 <= $VX_CFG_DXA_MEM_PORTS and (not $VX_CFG_EXT_DXA_ENABLE or $VX_CFG_DXA_MEM_PORTS <= min($VX_CFG_NUM_DXA_CORES, $VX_CFG_L1_MEM_PORTS))"
+error = "VX_CFG_DXA_MEM_PORTS must be positive and fit both the DXA workers and the socket memory ports"
+
+[[check]]
 # FPnew has no lane serializer: every lane gets its own processing element.
 rule = "expr: not $VX_CFG_FPU_TYPE_FPNEW or max($VX_CFG_FMA_PE_RATIO, $VX_CFG_FMA64_PE_RATIO, $VX_CFG_FDIV_PE_RATIO, $VX_CFG_FSQRT_PE_RATIO, $VX_CFG_FCVT_PE_RATIO, $VX_CFG_FNCP_PE_RATIO) == 1"
 error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the STD or DSP FPU for serialized lanes"
@@ -905,6 +909,14 @@ VX_CFG_TCU_ALIGN_BITS_FP8 = 24
 VX_CFG_TCU_ALIGN_BITS_MAX = "expr: max(24, max($VX_CFG_TCU_ALIGN_BITS_TF32, max($VX_CFG_TCU_ALIGN_BITS_FP16, $VX_CFG_TCU_ALIGN_BITS_FP8)))"
 
 [dxa]
+# Global read ports shared with the socket data cache, one per worker at most.
+VX_CFG_DXA_MEM_PORTS = 1
+# Prefer an idle worker over staging behind a running transfer.
+VX_CFG_DXA_PREFER_IDLE = 0
+# Pack non-completing beats into disjoint cache-line parts of a wide LMEM bank row.
+VX_CFG_DXA_LMEM_ROW = 0
+# A single-context worker may refill its pending line when it moves into the fill buffer.
+VX_CFG_DXA_LINE_PER_CYCLE = 0
 # DXA: copy workers in each socket's DXA engine (one engine per socket), one per 8 cores of the socket.
 VX_CFG_NUM_DXA_CORES = "expr: max(1, up($VX_CFG_SOCKET_SIZE / 8))"
 # DXA: depth of each engine's request queue, in copy requests waiting for the engine.

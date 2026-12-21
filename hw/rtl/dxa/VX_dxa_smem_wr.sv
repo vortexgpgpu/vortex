@@ -376,7 +376,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         // The `last` CL goes to defer while other CLs are outstanding, all
         // others to pend.
         assign sw_to_defer = sw_valid && sw_last && (sw_outstanding > SEQ_W'(1));
-        assign sw_ready    = sw_to_defer ? ~defer_valid_r : ~pend_valid_r;
+        wire pend_ready = ~pend_valid_r || ((`VX_CFG_DXA_LINE_PER_CYCLE != 0) && load_pend_to_fb);
+        assign sw_ready    = sw_to_defer ? ~defer_valid_r : pend_ready;
 
         // Deferred-CL promotion to fb: fires when fb is emptying and we are
         // about to be down to 1 outstanding (= just the deferred).
@@ -849,7 +850,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign smem_bus_if.req_data.addr   = smem_wr_addr;
     assign smem_bus_if.req_data.data   = fb_word_data;
     assign smem_bus_if.req_data.byteen = fb_word_byteen;
-    assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_bar};
+    assign smem_bus_if.req_data.attr   = DXA_LMEM_ATTR_W'({smem_wr_attr_last, smem_wr_attr_bar});
     assign smem_bus_if.req_data.tag.uuid  = fb_meta.uuid;  // tag DXA write with its issuing uuid
     assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W;
     assign smem_bus_if.rsp_ready       = 1'b0;

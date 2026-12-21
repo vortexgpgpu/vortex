@@ -120,7 +120,7 @@ public:
                                           VX_CFG_L2_CRSQ_SIZE,
                                           VX_CFG_L2_MREQ_SIZE,
                                           VX_CFG_L2_SLICE_BIND ? VX_CFG_L2_SLICE_GRANULE : 0,
-                                          false,
+                                          VX_CFG_EXT_DXA_ENABLED && VX_CFG_DXA_MEM_PORTS > 1,     // shared DXA return paths
                                       });
     }
 
@@ -229,6 +229,16 @@ public:
           socket->mem_req_out.at(j)->bind(&sw->ReqIn.at(in));
           socket->mem_rsp_in.at(j)->set_registered_ready(true);
           sw->RspOut.at(in).bind(socket->mem_rsp_in.at(j));
+#ifdef VX_CFG_EXT_DXA_ENABLE
+          if (j < VX_CFG_DXA_MEM_PORTS) {
+            // The extra ports' RegMerge owns its own credits. Port zero
+            // crosses on the socket arbiter's registered request instead.
+            if (j == 0) {
+              socket->mem_req_out.at(j)->set_boundary();
+            }
+            sw->RspOut.at(in).set_boundary();
+          }
+#endif
         }
       }
       for (uint32_t u = 0; u < kLanes; ++u) {
@@ -585,13 +595,10 @@ public:
     perf_stats.om     = om_core_->perf_stats();
     perf_stats.ocache = ocache_->perf_stats();
 #endif
-#if defined(VX_CFG_EXT_DXA_ENABLE) || defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE)
-    // Socket-resident units (TEX/RTU/DXA) aggregate across sockets.
+#if defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE)
+    // Socket-resident units (TEX/RTU) aggregate across sockets.
     for (auto& socket : sockets_) {
       auto socket_perf = socket->perf_stats();
-#ifdef VX_CFG_EXT_DXA_ENABLE
-      perf_stats.dxa += socket_perf.dxa;
-#endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
       perf_stats.tex    += socket_perf.tex;
       perf_stats.tcache += socket_perf.tcache;
