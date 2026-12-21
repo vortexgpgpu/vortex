@@ -139,6 +139,31 @@ tests:
   target: run-{driver}
   env:
     VORTEX_RANDOMIZE_VA: 1
+# SimX's parallel executor on a VM machine. Each socket MMU's link to the
+# cluster TLB crosses from the socket's execution domain to the uncore through
+# a boundary output, so four sockets run on four threads; an unregistered
+# crossing would fall back to one thread. Two clusters put a TLB link and an
+# L2 TLB in each, and the TLB-stress run backs the links up.
+- id: simx_mt-vm-sgemm
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm
+  configs+: -DSIMX_MT=4
+  shape:
+    clusters: 2
+    cores: 2
+    l2cache: true
+  args: -n128
+- id: simx_mt-vm-tlb-stress
+  via: blackbox
+  drivers:
+  - simx
+  app: vm_test
+  configs+: -DSIMX_MT=4 -DVX_CFG_NUM_CLUSTERS=2 -DVX_CFG_NUM_CORES=2
+  args: -t0 -n16 -p128
+  env:
+    VORTEX_RANDOMIZE_VA: 1
 - id: vm-amo
   via: make-run
   drivers:

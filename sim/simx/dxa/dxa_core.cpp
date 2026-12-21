@@ -234,9 +234,9 @@ public:
 
   void reset() {
     cycle_ = 0;
-    rr_write_ = 0;
     queue_.clear();
     desc_present_ = false;
+    rr_wr_ = 0;
     // perf_stats_ survives: the MPM counters run from device reset.
     for (auto& w : workers_) {
       w.state = WState::IDLE;
@@ -316,17 +316,29 @@ public:
     // for a capture in the same cycle. The single-port arbiter returns each
     // worker its slot tag directly. With multiple ports the port and low tag
     // bits identify the worker, and the remaining tag identifies its slot.
+    // The workers share one LMEM write port: one row a cycle, granted
+    // round-robin from the worker after the last one granted. With row
+    // packing (VX_CFG_DXA_LMEM_ROW) a later worker may fill a disjoint part
+    // of the granted (lead) row in the same cycle.
     std::array<bool, kDxaMemPorts> served{};
-    const auto first = rr_write_;
     lead_core_ = UINT32_MAX;
-    for (uint32_t j = 0; j < workers_.size(); ++j) {
-      uint32_t worker_id = (first + j) % workers_.size();
-      auto& w = workers_[worker_id];
+    const uint32_t num_workers = uint32_t(workers_.size());
+    for (auto &w : workers_) {
       perf_stats_.active += (w.state == WState::RUNNING);
       perf_stats_.outstanding += w.reads_out;
-      if (w.state == WState::RUNNING) {
-        tick_worker_smem_wr(w);
+    }
+    bool port_free = true;
+    for (uint32_t k = 0; k < num_workers; ++k) {
+      const uint32_t worker_id = (rr_wr_ + k) % num_workers;
+      auto &w = workers_[worker_id];
+      // A packing partner writes into the granted row; it moves no grant.
+      if (w.state == WState::RUNNING && tick_worker_smem_wr(w, port_free) && port_free) {
+        port_free = false;
+        rr_wr_ = (worker_id + 1) % num_workers;
       }
+    }
+    for (uint32_t worker_id = 0; worker_id < num_workers; ++worker_id) {
+      auto &w = workers_[worker_id];
       const uint32_t port = worker_id % kDxaMemPorts;
       auto &rsp = simobject_->worker_rsp_in.at(kDxaMemPorts == 1 ? worker_id : port);
       const auto bits = kDxaMemPorts == 1 ? 0u : log2ceil(port_workers(port));
@@ -853,15 +865,20 @@ private:
   }
 
   // ── smem_wr: drain ready slots, build LMEM MemReqs ───────────────────
-  void tick_worker_smem_wr(Worker& w) {
+  // Drains one LMEM row of the worker's current line if the workers' shared
+  // write port is free; returns whether it wrote one.
+  bool tick_worker_smem_wr(Worker &w, bool port_free) {
     // A transfer is finished once its lines are all issued and written.
     for (auto &x : w.xfers) {
       if (x.active && x.issue_done && x.outstanding == 0) {
         finish_xfer(w, x);
       }
     }
-    if (w.issued_order.empty()) {
-      return;
+    // With row packing the granted row's lead takes the port; a partner fills
+    // a disjoint part of the same row in the same cycle.
+    const bool partner = pack_rows && lead_core_ != UINT32_MAX;
+    if (w.issued_order.empty() || (!port_free && !partner)) {
+      return false;
     }
 
     // Match the RTL's OoO direct-drain behavior: select any ready non-last
@@ -894,7 +911,9 @@ private:
           slot = last_slot;
       }
 
-      if (slot == UINT32_MAX) return;
+      if (slot == UINT32_MAX) {
+        return false;
+      }
       w.drain_slot = slot;
     }
 
@@ -903,9 +922,8 @@ private:
     // Determine destination core's LMEM port group.
     uint32_t socket_local_cid = x.req.core->id() % kCoresPerSocket;
 
-    const bool partner = pack_rows && lead_core_ != UINT32_MAX;
     if (partner && (socket_local_cid != lead_core_ || lead_last_)) {
-      return;
+      return false;
     }
 
     // One drain beat per cycle writes one aligned LMEM row
@@ -919,7 +937,7 @@ private:
     // never takes two beats in one cycle.
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
       if (!partner && simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full()) {
-        return;
+        return false;
       }
     }
 
@@ -989,12 +1007,11 @@ private:
     if constexpr (pack_rows) {
       if (partner) {
         if (notify) {
-          return;
+          return false;
         }
       } else {
         lead_core_ = socket_local_cid;
         lead_last_ = notify;
-        rr_write_ = (w.worker_id + 1) % workers_.size();
       }
     }
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
@@ -1055,7 +1072,7 @@ private:
         } else if (byteen != 0) {
           // A swizzle can move a slice to a different part of the row.
           if (partner_part != UINT32_MAX || row_parts_[p].byteen != 0) {
-            return;
+            return false;
           }
           partner_part = p;
           partner_req = req;
@@ -1068,9 +1085,6 @@ private:
       assert(partner_part != UINT32_MAX);
       row_parts_[partner_part] = std::move(partner_req);
     }
-    if (notify) {
-      simobject_->bar_release_out.at(socket_local_cid).send(x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u), DxaCore::LMEM_WRITE_DELAY);
-    }
     ++x.writes_emitted;
     // Each worker counts its beat before the row arbiter packs partners.
     ++perf_stats_.lmem_writes;
@@ -1081,7 +1095,7 @@ private:
     if (x.is_multicast && (w.mc_cta_idx + 1) < x.cta_indices.size()) {
       ++w.mc_cta_idx;
       w.km_elem_idx = beat_e0;
-      return;
+      return true;
     }
     w.mc_cta_idx = 0;
     if (line_done) {
@@ -1097,6 +1111,7 @@ private:
       --x.outstanding;
       w.drain_slot = UINT32_MAX;
     }
+    return true;
   }
 
   void finish_xfer(Worker &w, Xfer &x) {
@@ -1119,11 +1134,12 @@ private:
   bool                   desc_present_ = false;
   std::vector<Worker>    workers_;
   static constexpr bool pack_rows = VX_CFG_DXA_LMEM_ROW && DxaCore::LMEM_PORTS_PER_CORE > 1;
-  uint32_t rr_write_ = 0;
   uint32_t lead_core_ = UINT32_MAX;
   bool lead_last_ = false;
   std::array<MemReq, DxaCore::LMEM_PORTS_PER_CORE> row_parts_{};
   uint32_t               rr_req_ = 0;
+  // The worker the shared LMEM write port grants first.
+  uint32_t rr_wr_ = 0;
   uint64_t               cycle_;
   DxaCore::PerfStats     perf_stats_;
 };
@@ -1139,8 +1155,7 @@ DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
     , gmem_rsp_in(kDxaMemPorts)
     , worker_req_out(this, VX_CFG_NUM_DXA_CORES)
     , worker_rsp_in(this, kDxaMemPorts == 1 ? VX_CFG_NUM_DXA_CORES : kDxaMemPorts, 2)
-    , lmem_req_out(this, kCoresPerSocket * LMEM_PORTS_PER_CORE)
-    , bar_release_out(kCoresPerSocket, this) {
+    , lmem_req_out(this, kCoresPerSocket * LMEM_PORTS_PER_CORE) {
   __unused(socket);
 
   char sname[100];

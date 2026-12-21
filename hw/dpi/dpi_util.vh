@@ -29,6 +29,6 @@ import "DPI-C" function void dpi_ldiv(input logic enable, input logic is_signed,
 import "DPI-C" function int dpi_register();
 import "DPI-C" function void dpi_assert(int inst, input logic cond, input int delay);
 
-import "DPI-C" function void dpi_trace(input int level, input string format /*verilator sformat*/);
+`include "dpi_trace.vh"
 
 `endif

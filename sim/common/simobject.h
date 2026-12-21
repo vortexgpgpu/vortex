@@ -55,7 +55,9 @@
 //                  port a wire to out's reader, pop_callback(fn) for a credit
 //                  return.
 //   SimPortOut<T>  a port of the unit that WRITES it: bind(&in, latency),
-//                  full(), send(pkt[, latency]), try_send(), size(), capacity()
+//                  full(), send(pkt[, latency]), try_send(), size(), capacity(),
+//                  set_boundary() for an already registered output that
+//                  crosses execution domains (credit-gated, no added cycle)
 //   SimPortInArray<T>, SimPortOutArray<T>
 //                  port arrays; ready_mask() for arbitration
 //
@@ -1176,8 +1178,13 @@ protected:
     SimPlatform::instance().outs_.push_back(this);
   }
 
+  // A credit-gated output (SimPortOut::set_boundary) refills its credits at
+  // a platform reset, from quiescence.
+  virtual void reset_credits() {}
+
   SimObjectBase* owner_;
   bool boundary_ = false;
+  bool credited_ = false;
 
   friend class vortex::SimPlatform;
 };
@@ -1448,10 +1455,26 @@ public:
     latency_ = latency;
   }
 
+  /// Make this output an execution-domain boundary in place. Its own send
+  /// latency, at least one cycle, is the registered stage, so the crossing
+  /// adds no cycle; back-pressure is credit-based, as at a RegSlice: full()
+  /// reads a local count of the reader's free slots, never the reader's
+  /// port, and each pop there returns its credit one cycle later (a
+  /// registered ready). For an output that already leaves through a pipeline
+  /// register; call it once bound, to a reader with no other pop callback.
+  void set_boundary() {
+    VX_ASSERT(sink_ != nullptr, "a boundary output must be bound first");
+    this->mark_boundary();
+    credited_ = true;
+  }
+
   /// The reader has no room now. The running unit or handler is then woken
   /// when it has.
   __attribute__((always_inline)) bool full() {
     this->resolve();
+    if (__builtin_expect(credited_, 0)) {
+      return this->credit_full();
+    }
     if (__builtin_expect(direct_ != nullptr ? direct_->has_room() : ep_->has_room(), 1)) {
       return false;
     }
@@ -1465,6 +1488,10 @@ public:
   /// Send with an explicit latency. Requires !full().
   void send(T pkt, uint32_t latency) {
     this->resolve();
+    if (__builtin_expect(credited_, 0)) {
+      VX_ASSERT(credits_ > 0, "send on a boundary output without a credit");
+      --credits_;
+    }
     if (direct_ != nullptr) {
       direct_->arrive(std::move(pkt), latency);
     } else {
@@ -1533,6 +1560,48 @@ private:
     detail::tl_blocked = true;
   }
 
+  // A boundary output is full when it holds no credit; the running unit or
+  // handler is woken by the next credit return.
+  __attribute__((noinline)) bool credit_full() {
+    if (credits_ > 0) {
+      return false;
+    }
+    SimTask *waiter = SimPlatform::instance().running_task();
+    bool listed = false;
+    for (uint32_t i = 0; i < num_credit_waiters_; ++i) {
+      listed |= (credit_waiters_[i] == waiter);
+    }
+    if (!listed) {
+      VX_ASSERT(num_credit_waiters_ < kMaxCreditWaiters, "too many producers waiting on one boundary output");
+      credit_waiters_[num_credit_waiters_++] = waiter;
+    }
+    detail::tl_blocked = true;
+    return true;
+  }
+
+  // Runs single-threaded, from quiescence: the reader's port is empty, and
+  // the platform reset dropped the credit returns in flight. A pop returns
+  // its credit to this output's domain, which takes it at the start of its
+  // next cycle.
+  void reset_credits() override {
+    this->resolve();
+    VX_ASSERT(direct_ != nullptr, "a boundary output needs a direct reader");
+    VX_ASSERT(ep_->size() == 0, "boundary refill with stale downstream packets");
+    credits_ = int32_t(std::min<uint32_t>(ep_->capacity(), uint32_t(std::numeric_limits<int32_t>::max())));
+    num_credit_waiters_ = 0;
+    ep_->pop_callback([this]() {
+      SimPlatform::instance().run_in_domain(owner_->domain(), [this]() { this->return_credit(); });
+    });
+  }
+
+  void return_credit() {
+    ++credits_;
+    for (uint32_t i = 0; i < num_credit_waiters_; ++i) {
+      SimPlatform::instance().wake(credit_waiters_[i]);
+    }
+    num_credit_waiters_ = 0;
+  }
+
   __attribute__((noinline, cold)) void resolve_first() const {
     VX_ASSERT(sink_ != nullptr, "send on an unbound output");
     SimPortIn<T>* in = sink_;
@@ -1554,6 +1623,11 @@ private:
   mutable SimPortIn<T>* conv_in_ = nullptr;   // otherwise, the converting wire
   mutable SimPortInBase* ep_ = nullptr;
   uint32_t latency_ = 1;
+  // Boundary outputs only (set_boundary).
+  static constexpr uint32_t kMaxCreditWaiters = 4;
+  int32_t credits_ = 0;
+  uint32_t num_credit_waiters_ = 0;
+  SimTask *credit_waiters_[kMaxCreditWaiters] = {};
 };
 
 namespace detail {
@@ -1773,6 +1847,11 @@ inline void SimPlatform::reset() {
   this->validate_topology();
   for (auto* unit : resets_) {
     unit->do_reset();
+  }
+  for (auto *out : outs_) {
+    if (out->credited_) {
+      out->reset_credits();
+    }
   }
   this->wake_all();
   // The lanes themselves are kept: workers index them once started.

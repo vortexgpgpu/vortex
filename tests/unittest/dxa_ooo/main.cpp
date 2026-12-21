@@ -96,8 +96,6 @@ public:
     lmem.at(port).push_back(req);
     return true;
   }
-
-  void on_bar_release(const uint32_t &) {}
 };
 
 bool pop_front(std::deque<MemReq> &queue, MemReq *req) {
@@ -159,9 +157,6 @@ int main() {
   }
   for (uint32_t i = 0; i < dxa->lmem_req_out.size(); ++i) {
     dxa->lmem_req_out.at(i).bind(&sink->lmem_in.at(i));
-  }
-  for (auto &link : dxa->bar_release_out) {
-    link.bind(sink.get(), &Sink::on_bar_release);
   }
 
   auto direct = PortProbe::Create("direct", false);

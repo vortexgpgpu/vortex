@@ -366,6 +366,9 @@ protected:
 
   // Serve one DMA client's row access.
   void dma_serve(uint32_t c) {
+#ifdef VX_CFG_EXT_DXA_ENABLE
+    bool released = false;
+#endif
     for (uint32_t p = 0; p < DMA_PORTS; ++p) {
       auto &in = simobject_->DmaInputs.at(c * DMA_PORTS + p);
       if (in.empty()) {
@@ -380,23 +383,29 @@ protected:
             ram_.write(&value, line_addr + b, 1);
           }
         }
-        // A row write leaves every LR/SC reservation in place.
+        // A row write leaves every LR/SC reservation in place. A row spans
+        // the ports; the one that ends a DXA transfer releases its barrier once.
+#ifdef VX_CFG_EXT_DXA_ENABLE
+        if (req.flags.dxa_notify_done && !released) {
+          simobject_->DxaReleaseOut.send(req.flags.dxa_notify_bar_id, 1);
+          released = true;
+        }
+#endif
       } else {
         MemRsp rsp{req.tag, req.hart_id, req.uuid};
         auto rsp_data = make_mem_block();
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-        if (req.byteen != 0) {
-          uint32_t word_size = config_.word_size;
-          for (uint32_t off = 0; off < DMA_PORT_BYTES; off += word_size) {
-            uint64_t row = 0;
-            std::memcpy(&row, req.data->data() + off, word_size);
-            ram_.read(rsp_data->data() + off, row * DMA_ROW_SIZE + p * DMA_PORT_BYTES + off, word_size);
-          }
-        } else
-#endif
-        {
-          ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+        // Every read is a gather: each bank reads the row its word of the
+        // request's data names, at the bank's own column of the row.
+        uint32_t word_size = config_.word_size;
+        for (uint32_t off = 0; off < VX_CFG_MEM_BLOCK_SIZE; off += word_size) {
+          uint64_t row = 0;
+          std::memcpy(&row, req.data->data() + off, word_size);
+          ram_.read(rsp_data->data() + off, row * DMA_ROW_SIZE + (p * DMA_PORT_BYTES + off) % DMA_ROW_SIZE, word_size);
         }
+#else
+        ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+#endif
         rsp.data = rsp_data;
         // The request arrived over a registered channel; the read data
         // returns the cycle after it was issued.
@@ -1085,6 +1094,9 @@ LocalMem::LocalMem(const SimContext &ctx, const char *name, const Config &config
     , StoreEmptyOut(this)
     , DmaInputs(this, config.dma_clients * DMA_PORTS, 2)
     , DmaOutputs(this, config.dma_clients * DMA_PORTS)
+#ifdef VX_CFG_EXT_DXA_ENABLE
+    , DxaReleaseOut(this)
+#endif
     , impl_(new Impl(this, config)) {}
 
 LocalMem::~LocalMem() {

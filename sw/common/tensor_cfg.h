@@ -196,12 +196,13 @@ inline constexpr uint32_t smem_desc_stride(uint32_t desc) {
 // `columns` K-slices side by side; the slice in column c of bank row r is
 // stored in column c ^ (r % columns). The K-slices of `columns` consecutive
 // matrix rows then sit in different banks, and one LMEM access with a row
-// address per bank reads them all. One column (a bank row of one K-slice, or a
-// K-slice narrower than a bank word) leaves the layout unchanged.
+// address per bank reads them all. One column (a K-slice that fills or exceeds
+// the bank row, or one narrower than a bank word) leaves the layout unchanged.
 inline constexpr uint32_t smem_swizzle_columns(uint32_t slice_bytes, uint32_t bank_row_bytes,
                                                uint32_t bank_word_bytes) {
-  return (slice_bytes >= bank_word_bytes) ? (bank_row_bytes / slice_bytes) : 1;
+  return (slice_bytes >= bank_word_bytes && slice_bytes < bank_row_bytes) ? (bank_row_bytes / slice_bytes) : 1;
 }
+static_assert(smem_swizzle_columns(64, 32, 4) == 1, "a K-slice wider than the bank row has one column");
 
 // LMEM address of the byte a swizzled slab would hold at `addr` unswizzled. It
 // depends on the address alone, so a descriptor may point inside a slab.
@@ -334,8 +335,13 @@ inline constexpr uint32_t mx_scale_block_size(uint32_t fmt) {
 }
 
 // An MX tile's scales reach the TCU in one metadata load: one 32-bit word per
-// thread, four 8-bit scales a word. tile_rows rows (A) or columns (B) of
-// tile_k stored elements each need ceil(K / block) scales.
+// thread, four 8-bit scales a word.
+inline constexpr uint32_t mx_scales_per_load(uint32_t nt) {
+  return nt * (sizeof(uint32_t) / sizeof(uint8_t));
+}
+
+// tile_rows rows (A) or columns (B) of tile_k stored elements each need
+// ceil(K / block) scales, all from one metadata load.
 inline constexpr bool mx_tile_scales_fit(uint32_t fmt, uint32_t bits, uint32_t nt,
                                          uint32_t tile_rows, uint32_t tile_k) {
   if (!mx_scale_format(fmt)) {
@@ -344,7 +350,14 @@ inline constexpr bool mx_tile_scales_fit(uint32_t fmt, uint32_t bits, uint32_t n
   uint32_t k_elems = tile_k * ((bits < 8) ? (8 / bits) : 1);
   uint32_t block = mx_scale_block_size(fmt);
   uint32_t blocks = (k_elems + block - 1) / block;
-  return tile_rows * ((blocks != 0) ? blocks : 1) <= 4 * nt;
+  return tile_rows * ((blocks != 0) ? blocks : 1) <= mx_scales_per_load(nt);
+}
+
+// A warp tile's A (xtile_m rows) and B (xtile_n columns) scales each fit one
+// metadata load.
+inline constexpr bool mx_warp_tile_scales_fit(uint32_t fmt, uint32_t bits, uint32_t nt,
+                                              uint32_t xtile_m, uint32_t xtile_n, uint32_t tile_k) {
+  return mx_tile_scales_fit(fmt, bits, nt, xtile_m, tile_k) && mx_tile_scales_fit(fmt, bits, nt, xtile_n, tile_k);
 }
 
 inline constexpr bool sparse_format_supported(uint32_t fmt) {
@@ -535,8 +548,8 @@ public:
 
 #ifndef VX_CFG_TCU_TMEM_ENABLE
   // TMEM copies the scale image across columns instead of one warp metadata load.
-  static_assert(mx_tile_scales_fit(It::id, It::bits, NT, xtileM, tileK) && mx_tile_scales_fit(It::id, It::bits, NT, xtileN, tileK),
-                "the MX scales of a warp tile must fit one metadata load (4 per thread): lower NRC");
+  static_assert(mx_warp_tile_scales_fit(It::id, It::bits, NT, xtileM, xtileN, tileK),
+                "the MX scales of a warp tile must fit one metadata load (mx_scales_per_load): lower NRC");
 #endif
 
   // Sparse (2:4) K coverage of a tensor op's step. With tensor memory and

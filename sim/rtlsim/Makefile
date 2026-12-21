@@ -189,8 +189,13 @@ RTL_DIRS := $(patsubst -I%,%,$(filter -I%,$(RTL_INCLUDE)))
 RTL_SRCS := $(shell find $(RTL_DIRS) -type d -name syn -prune -o -type f \( -name '*.v' -o -name '*.vh' -o -name '*.sv' -o -name '*.vi' \) -print)
 
 # Enable Verilator multithreaded simulation
-THREADS ?= $(shell python3 -c 'import multiprocessing as mp; print(mp.cpu_count())')
-VL_FLAGS += -j $(THREADS)
+# The build's jobs: the CPUs this process may run on (nproc follows the
+# affinity mask, as a taskset or a cgroup cpuset gives it; the machine's CPU
+# count oversubscribes them). Kept out of VL_FLAGS, which the config stamp
+# records: how many jobs build the model does not change the model, so a build
+# with other CPUs (a run pinned to fewer than the build had) does not rebuild it.
+THREADS ?= $(shell nproc)
+VL_JOBS := -j $(THREADS)
 #VL_FLAGS += --threads $(THREADS)
 
 # Debugging
@@ -237,17 +242,43 @@ endif
 
 PROJECT := rtlsim
 
-.PHONY: all force clean clean-lib clean-exe
+.PHONY: all lint force clean clean-lib clean-exe
 
 all: $(DESTDIR)/$(PROJECT)
 
-# verilator --build runs its own make (parallelized by -j in VL_FLAGS) that
+lint:
+	$(VL_LINT)
+
+# SIM_TOOL=fsim: the same top and harness on Foldsim's engine (sim/engine.mk);
+# processor.cpp includes the model's header in place of Verilator's.
+ifneq ($(SIM_TOOL),verilator)
+SIM_TOOLS := fsim
+MODEL_SRCS := $(SRCS) $(SRC_DIR)/main.cpp
+MODEL_HEADER_SRCS := $(SRC_DIR)/processor.cpp
+MODEL_TARGETS := $(DESTDIR)/$(PROJECT) $(DESTDIR)/lib$(PROJECT).so
+include $(VORTEX_HOME)/sim/engine.mk
+
+ifdef MODEL_INNER
+MODEL_LIB_OBJS := $(foreach s,$(SRCS),$(call model_obj,$(s)))
+
+$(DESTDIR)/$(PROJECT): $(MODEL_OBJS) $(MODEL_LIB)
+	$(CXX) $(MODEL_CXXFLAGS) $(MODEL_OBJS) $(MODEL_LIB) $(LDFLAGS) -pthread -o $@
+
+$(DESTDIR)/lib$(PROJECT).so: $(MODEL_LIB_OBJS) $(MODEL_LIB)
+	$(CXX) $(MODEL_CXXFLAGS) $(MODEL_LIB_OBJS) $(MODEL_LIB) -shared $(LDFLAGS) -pthread -o $@
+endif
+
+else
+
+# verilator --build runs its own make (parallelized by VL_JOBS) that
 # cannot reach this make's jobserver, so it gets a clean MAKEFLAGS.
 $(DESTDIR)/$(PROJECT): $(SRCS) $(SRC_DIR)/main.cpp $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
-	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) $(SRC_DIR)/main.cpp -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_JOBS) $(VL_FLAGS) $(SRCS) $(SRC_DIR)/main.cpp -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
 
 $(DESTDIR)/lib$(PROJECT).so: $(SRCS) $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
-	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '-shared $(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_JOBS) $(VL_FLAGS) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '-shared $(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+
+endif
 
 # The port recorders, generated from each module's preprocessed header.
 saif_port_src = $(firstword $(foreach d,$(RTL_DIRS),$(wildcard $(d)/$(1).sv)))
@@ -261,7 +292,7 @@ $(SAIF_PORTS_SV): $(CONFIG_FILE) $(SCRIPT_DIR)/saif_ports.py $(RTL_SRCS)
 # updates the timestamp when flags changed.
 $(CONFIG_FILE): force
 	@mkdir -p $(@D)
-	@printf '%s\n' "$(VL_FLAGS)" "$(CXXFLAGS)" > $@.tmp
+	@printf '%s\n' "SIM_TOOL=$(SIM_TOOL)" "$(VL_FLAGS)" "$(CXXFLAGS)" $(MODEL_STAMP) > $@.tmp
 	@if ! cmp -s $@.tmp $@; then \
 	  mv $@.tmp $@; \
 	  rm -rf $(DESTDIR)/$(PROJECT).obj_dir $(DESTDIR)/lib$(PROJECT).so.obj_dir; \
@@ -270,11 +301,11 @@ $(CONFIG_FILE): force
 	fi
 
 clean-lib:
-	rm -rf $(DESTDIR)/lib$(PROJECT).so.obj_dir
+	rm -rf $(DESTDIR)/lib$(PROJECT).so.obj_dir $(DESTDIR)/$(PROJECT)_fsim $(DESTDIR)/$(PROJECT)_fsim_obj
 	rm -f $(DESTDIR)/lib$(PROJECT).so
 
 clean-exe:
-	rm -rf $(DESTDIR)/$(PROJECT).obj_dir
+	rm -rf $(DESTDIR)/$(PROJECT).obj_dir $(DESTDIR)/$(PROJECT)_fsim $(DESTDIR)/$(PROJECT)_fsim_obj
 	rm -f $(DESTDIR)/$(PROJECT)
 
 clean: clean-lib clean-exe

@@ -55,6 +55,7 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   args: -d1 -1
   flags: --debug=3 --perf=6
+  verilator_only: "--debug: the debug trace is Verilator's"
 - id: dxa_copy-7
   via: blackbox
   drivers:
@@ -661,6 +662,22 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1
   touches: [hw/rtl/dxa, hw/rtl/tcu, sim/simx/dxa, sim/simx/tcu, sw/runtime/include/dxa.h, sw/common/lmem_slot.h, tests/regression/sgemm_tcu_wg_dxa/]
+# The same on a 128-byte bank row, two 64-byte LMEM ports: a gather port reads
+# its own banks, so each line of the block-major B's linear reads goes out on
+# the port of its half of the row.
+- id: sgemm_tcu_wg_dxa-swizzle-a-bankrow128
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1 -DVX_CFG_LMEM_NUM_BANKS=32
+  touches: [hw/rtl/tcu, sim/simx/tcu, sim/simx/mem/local_mem.cpp, tests/regression/sgemm_tcu_wg_dxa/]
 # K-major B with padded rows at 32 threads: a block has 4 rows of a 4-word
 # K-slice. A 24-element (12-word) row stride starts the blocks at bank-row lanes
 # 0, 4, 16 and 20 (by step_n, step_k), so at XLEN 32 (32-word bank row) their
@@ -894,6 +911,16 @@ tests:
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   # Not warp-width swept: a warp-group MMA is defined over a 32-lane warp.
   shape: {threads: 32, warps: 8}
+# The same WGMMA consumer on two cores: a transfer completes when its last row
+# is written to the LMEM banks, not when the DXA sends it; completing at the
+# send runs this case 25% fast.
+- id: model_parity-wgmma-dxa-c2
+  check: model_parity
+  via: blackbox
+  app: sgemm_tcu_wg_dxa
+  args: -m 128 -n 128 -k 64
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  shape: {threads: 32, warps: 8, cores: 2}
 # Two LSU blocks: the TCU's operand reads use the local memory's second bank
 # port and run beside the DXA's writes.
 - id: perf_gate-wgmma-dxa-lsu2
@@ -910,6 +937,15 @@ tests:
   app: sgemm_tcu_wg_sp_dxa
   args: -m 128 -n 128 -k 128
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
+  shape: {threads: 32, warps: 8}
+# Four DXA workers in the socket: their LMEM row writes share one round-robin
+# port, one row a cycle.
+- id: model_parity-wgmma-sp-dxa-w4
+  check: model_parity
+  via: blackbox
+  app: sgemm_tcu_wg_sp_dxa
+  args: -m 128 -n 128 -k 128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_NUM_DXA_CORES=4
   shape: {threads: 32, warps: 8}
 - id: perf_gate-wgmma-sp-dxa
   check: perf_gate

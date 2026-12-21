@@ -438,10 +438,22 @@ runs the same cycles with it, at 1 and at 16 cores. In the `h100` profile
 (SimX, 2026-12-19), over 15 LMEM workloads it saves 6.4% of the cycles
 (geomean) at 1 core and 4.1% at 16 cores, 7.6% and 4.9% with store merging
 against neither. `sgemm2 -n128 -t16` drops from 534,946 to 399,575 cycles
-(1 core). On the 4-block, 8-lane, 16-bank unit it costs 46% more LUTs and 26%
-more flip-flops (Beacon, `lmem`), 1.2% of the LUTs of a core of that shape
-(Beacon, `core`, 16 warps). It adds no ASIC stage, and the FPGA estimate falls
-from 333.6 to 317.2 MHz. A few barrier-bound OpenCL kernels run up to 1.6%
+(1 core). On the 4-block, 8-lane, 16-bank unit it costs 47% more LUTs and 21%
+more flip-flops (Beacon, `lmem`, 2026-12-19), 1.2% of the LUTs of a core of
+that shape (Beacon, `core`, 16 warps). It adds no ASIC stage, and the FPGA
+estimate falls from 322.3 to 310.7 MHz. Per mechanism:
+- the bank multiplexers, which choose among 16 lanes instead of 8, take 45%
+  of the added LUTs;
+- the full-address compares between the two requests' lanes take 2%: comparing
+  them by bank only, so that a read of a word the other request also reads
+  waits for the next pass, saves 270 LUTs of 37,326 and no logic level or MHz,
+  and costs up to 15% of the cycles (SimX, `h100`, 2026-12-19, `sgemm2`: 5% at
+  1 core and 13% at 16, 10% and 15% with store merging), so the full-address
+  compares stay;
+- the FPGA estimate falls because S0's output register drives twice the lanes,
+  not because of the compares' width.
+
+A few barrier-bound OpenCL kernels run up to 1.6%
 slower (`pathfinder` and `hotspot`, 1 core): LMEM time falls there, but the
 order in which warps reach a barrier changes, and the sign of the change flips
 with the input size. Store merging alone does the same.

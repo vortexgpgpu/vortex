@@ -70,8 +70,10 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   none, or the WGMMA swizzled layout, §4.3). `INTERLEAVE`/`L2PROMO` are
   allocated but unwired
   ([`dxa_meta.h`](../../sw/common/dxa_meta.h)) — see §7.
-- **Config** ([`VX_config.toml:778-788`](../../VX_config.toml#L778)):
-  `VX_CFG_NUM_DXA_CORES = max(1, ceil(NUM_CORES/8))` (workers per engine),
+- **Config** ([`VX_config.toml`](../../VX_config.toml) `[dxa]`):
+  `VX_CFG_NUM_DXA_CORES = max(1, ceil(SOCKET_SIZE/8))` (workers per engine:
+  one per 8 cores of the socket the engine serves, the same rule in every
+  profile, §3),
   `VX_CFG_DXA_QUEUE_SIZE = 16`,
   `VX_CFG_DXA_CONTEXTS = 2` (transfers per worker, any count of at least 1;
   §4.1),
@@ -107,7 +109,13 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
 
 DXA is **socket-shared**: one `VX_dxa_core` per socket
 ([`VX_socket.sv:887`](../../hw/rtl/VX_socket.sv#L887)) fans a single
-queue out to `NUM_DXA_CORES` workers.
+queue out to `NUM_DXA_CORES` workers, one per 8 cores of the socket: the
+count follows the cores the engine serves, not the GPU's. The
+workers of an engine share its GMEM port and each core's LMEM write port,
+so a second worker on a one-core socket helps where K-major transfers
+keep both busy (`sgemm_tcu_wg_dxa`, `h100`, 16 cores: 27% fewer cycles)
+and slows others (the same app on the default profile at 1 core: 5.7%
+more cycles); the ratio is one rule for every profile.
 
 | Module | Role |
 |---|---|
@@ -346,7 +354,12 @@ generator to a transfer that starts beside running ones, and its reads follow
 two-entry queue from the cycle after their issue. A work item is one read per
 tile row and cache line, as the RTL's read tag, and its drain writes one LMEM
 bank row per cycle from that line alone, as `VX_dxa_smem_wr` does: a 64-byte
-line takes four beats into a 16-byte row (4 threads).
+line takes four beats into a 16-byte row (4 threads). The workers share one
+LMEM write port, as `lmem_arb`: one row a cycle, granted round-robin from the
+worker after the last one granted. A transfer completes when its last row is
+written to the banks, as `VX_dxa_completion` sees it: the core's `LocalMem`
+releases the barrier the row's `dxa_notify_bar_id` names, not the DXA when it
+sends the row.
 
 ---
 

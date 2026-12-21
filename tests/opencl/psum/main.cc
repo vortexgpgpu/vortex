@@ -9,6 +9,7 @@
 #include <vector>
 #include <algorithm>
 #include <numeric>
+#include <random>
 
 #define KERNEL_NAME "parallelSum"
 
@@ -90,20 +91,24 @@ static void cleanup() {
 
 size_t size = 16;
 size_t local_size = 8;
+uint32_t seed = 1;
 
 static void show_usage() {
-  printf("Usage: [-n size] [-l local size] [-h: help]\n");
+  printf("Usage: [-n size] [-l local size, a power of two] [-s seed] [-h: help]\n");
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "n:l:h")) != -1) {
+  while ((c = getopt(argc, argv, "n:l:s:h")) != -1) {
     switch (c) {
     case 'n':
       size = atoi(optarg);
       break;
     case 'l':
       local_size = atoi(optarg);
+      break;
+    case 's':
+      seed = strtoul(optarg, NULL, 0);
       break;
     case 'h':
       show_usage();
@@ -120,7 +125,13 @@ int main (int argc, char **argv) {
   // parse command arguments
   parse_args(argc, argv);
 
-  printf("input size=%ld, local size=%ld\n", size, local_size);
+  printf("input size=%ld, local size=%ld, seed=%u\n", size, local_size, seed);
+  // The kernel's tree halves the group each step, so it adds every element
+  // only when the group is a power of two.
+  if (local_size == 0 || (local_size & (local_size - 1)) != 0) {
+    printf("Error: local size must be a power of two\n");
+    return -1;
+  }
   if ((size / local_size) * local_size != size) {
     printf("Error: input size must be a multiple of %ld\n", local_size);
     return -1;
@@ -176,8 +187,10 @@ int main (int argc, char **argv) {
  std::vector<float> h_c(num_outputs);
 
   // Generate input values
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<float> dist(0.0f, 1.0f);
   for (uint32_t i = 0; i < num_inputs; ++i) {
-    h_a[i] = static_cast<float>(rand()) / RAND_MAX;
+    h_a[i] = dist(rng);
   }
 
   // Creating command queue

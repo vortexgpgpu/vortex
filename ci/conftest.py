@@ -184,7 +184,21 @@ def _assert_config_current():
             "configuration that is no longer in the tree.".format(", ".join(stale)))
 
 
+def _assert_xlen_matches():
+    """Fail the session if VX_XLEN names another XLEN than the tree's: the
+    tree's configure decides the width every build and run takes, so a
+    mismatched VX_XLEN would otherwise run the other width under this one's
+    name (case selection, baselines, reports)."""
+    want = os.environ.get("VX_XLEN")
+    _, have = _build_vars()
+    if want and have and int(want) != int(have):
+        raise pytest.UsageError(
+            "VX_XLEN={} but this build tree is configured for XLEN={} (config.mk): "
+            "run from the build tree of that XLEN.".format(want, have))
+
+
 def pytest_configure(config):
+    _assert_xlen_matches()
     _assert_config_current()
     # Register every marker the test cases use, derived from the data — so adding
     # a category/driver needs no edit here. With --strict-markers this also makes

@@ -906,10 +906,8 @@ VX_CFG_DXA_LMEM_ROW = 0
 VX_CFG_DXA_GMEM_PORTS = 1
 # Prefer workers without an active transfer among registered free setup slots.
 VX_CFG_DXA_PREFER_IDLE = 0
-# DXA: copy workers in each socket's DXA engine (one engine per socket).
-VX_CFG_NUM_DXA_CORES = "expr: max(1, up($VX_CFG_NUM_CORES / 8))"
-# DXA: memory ports of the socket's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet.
-VX_CFG_DXA_MEM_PORTS = "expr: min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)"
+# DXA: copy workers in each socket's DXA engine (one engine per socket), one per 8 cores of the socket.
+VX_CFG_NUM_DXA_CORES = "expr: max(1, up($VX_CFG_SOCKET_SIZE / 8))"
 # DXA: depth of each engine's request queue, in copy requests waiting for the engine.
 VX_CFG_DXA_QUEUE_SIZE = 16
 # DXA: transfers each engine runs at once, at least 1; above 1, a row-major unicast copy issues its reads while earlier ones still drain.

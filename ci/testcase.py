@@ -73,6 +73,27 @@ OPT_IN_TIERS = {"fpga", "asic", "timing_gpu", "apps", "long"}
 # selects every driver.
 TRIGGERS = {"rtl": "rtlsim", "profile": None}
 
+# The RTL engine (SIM_TOOL, sim/common.mk) of the drivers that simulate the RTL
+# behind their own harness. A run gives its cases the engine VX_SIM_TOOL names
+# (CI: fsim); unset, the harness default (verilator). Every engine runs the
+# same harness and RTL, so instructions and cycles are identical. A case that
+# needs what only Verilator has (debug traces, the scope analyzer, waveforms)
+# says why with `verilator_only: <reason>` and runs on Verilator whatever the
+# run's engine; `testcase.py engines` lists them. A parity leg may name its
+# engine (`rtlsim:verilator`), so one case compares the engines.
+ENGINE_DRIVERS = {"rtlsim", "xrt", "opae"}
+SIM_TOOLS = ("verilator", "fsim")
+# Flags and make variables a case can only run with on Verilator.
+_VERILATOR_FLAGS = re.compile(r"--(debug|scope|vcd|saif)\b")
+_VERILATOR_VARS = {"DEBUG", "SCOPE", "VCD", "SAIF"}
+
+
+def split_leg(leg):
+    """(driver, engine or None) of a parity leg: `rtlsim:fsim` names both."""
+    drv, _, engine = leg.partition(":")
+    return drv, (engine or None)
+
+
 # simx<->rtlsim cycle-parity default: both timing models must agree within 5%.
 DEFAULT_PARITY_TOLERANCE = 0.05
 DEFAULT_PARITY_LEGS = ["simx", "rtlsim"]
@@ -132,6 +153,8 @@ class Spec:
         # Verbatim extra blackbox flags the structured fields don't model
         # (e.g. --debug=3 --perf=6 --scope --nohup --log=...).
         self.flags = entry.get("flags", "")
+        # Why the case runs on Verilator whatever the run's engine (ENGINE_DRIVERS).
+        self.verilator_only = entry.get("verilator_only", defaults.get("verilator_only", ""))
         self.shape = dict(entry.get("shape", {}))
         self.tier = entry.get("tier", defaults.get("tier", "smoke"))
         self.needs = list(entry.get("needs", defaults.get("needs", [])))
@@ -207,6 +230,15 @@ class Spec:
         # against SimX too. A measured, triaged parity failure is named here:
         # the parity checks still run and are reported, but do not fail CI.
         self.parity_known_issue = entry.get("parity_known_issue", "")
+        # `report`: a parity case's cycles are printed, not checked -- legs whose
+        # host paces the device by wall-clock time (xrtsim's free-running ticker)
+        # differ in cycles from run to run on any engine; instructions and the
+        # result stay exact.
+        self.parity_cycles = entry.get("parity_cycles", defaults.get("parity_cycles", "gate"))
+        # `perf_varies: <reason>`: the run's PERF totals (instructions, cycles)
+        # differ from run to run on any engine, so they cannot be gated or
+        # compared between engines -- only the result is. No check may use them.
+        self.perf_varies = entry.get("perf_varies", defaults.get("perf_varies", ""))
         # an `-allfeat` variant: what it changed in the authored case (printed by
         # the runner, so a run shows which of the case's flags it overrode)
         self.allfeat_note = entry.get("_allfeat_note", "")
@@ -244,12 +276,25 @@ class Spec:
     def sim_dir(self):
         return "sim/" + _DRIVER_TO_SIMDIR[self.driver]
 
+    def sim_tool(self, driver=None):
+        """The engine (SIM_TOOL) a run of this case under `driver` (default its
+        own) gives the driver, or None to leave it to the harness's default.
+        A parity leg that names its engine (`rtlsim:fsim`) gets that one."""
+        drv, engine = split_leg(driver or self.driver or "")
+        if drv not in ENGINE_DRIVERS:
+            return None
+        if engine:
+            return engine
+        if self.verilator_only:
+            return "verilator"
+        return os.environ.get("VX_SIM_TOOL") or None
+
     def build_key(self):
         """What determines a *sim build*. `via` is deliberately excluded so a
         make-run case and a blackbox case with the same (driver, configs) share
         one sim build. xlen is implicit in the ambient tree.
         """
-        return (self.driver, self.configs)
+        return (self.driver, self.configs, self.sim_tool())
 
     def sim_signature(self, xlen):
         """What a run of this case compiles its sim with, or None if it builds
@@ -261,8 +306,9 @@ class Spec:
             return None
         configs = _subst(self.configs, xlen)
         if self.via == "blackbox":
-            return (self.driver, configs, tuple(_shape_flags(self.shape)), self.flags)
-        return (self.driver, configs)
+            return (self.driver, configs, tuple(_shape_flags(self.shape)), self.flags,
+                    self.sim_tool())
+        return (self.driver, configs, self.sim_tool())
 
     def markers(self):
         """pytest marker names for `-m` selection (one per value)."""
@@ -282,14 +328,27 @@ class Spec:
     def build_command(self, xlen):
         """argv + env to build this case's sim once (shared across build_key)."""
         env = {"CONFIGS": _subst(self.configs, xlen)} if self.configs else {}
+        if self.sim_tool():
+            env["SIM_TOOL"] = self.sim_tool()
         return ["make", "-C", self.sim_dir], env
 
     def run_command(self, xlen, driver=None):
         """argv + env to execute this case at the given ambient xlen. `driver`
         overrides the case's own driver (the cycle-parity runner uses it to
-        drive both legs of one case)."""
+        drive both legs of one case; a leg may name its engine, `rtlsim:fsim`)."""
         env = {"CONFIGS": _subst(self.configs, xlen)} if self.configs else {}
+        # Under a case time limit, a command the device's CP leaves unretired
+        # for half of it aborts the run with the driver's diagnostic (queue,
+        # ring and CP state) instead of spinning until the kill.
+        limit = case_timeout(self, xlen)
+        if limit and "VORTEX_CP_POLL_TIMEOUT_S" not in os.environ:
+            env["VORTEX_CP_POLL_TIMEOUT_S"] = str(limit // 2)
         env.update(self.env)
+        engine = self.sim_tool(driver)
+        if engine:
+            env["SIM_TOOL"] = engine
+        if driver:
+            driver = split_leg(driver)[0]
         if self.via == "blackbox":
             argv = ["./ci/blackbox.sh", "--driver=" + (driver or self.driver),
                     "--app=" + self.app]
@@ -770,6 +829,10 @@ _DRIVER_PATHS = [
     ("sim/kriasim/", ("kria",)),
     ("sim/common/video_sink", ("kria",)),
     ("sim/opaesim/", ("opae",)),
+    # The RTL engines' build rules and the Verilator flags (and lint) every
+    # driver build takes.
+    ("sim/engine.mk", ("rtlsim", "xrt", "opae")),
+    ("sim/common.mk", ("rtlsim", "xrt", "opae")),
     ("third_party/cvfpu/", ("rtlsim",)),
     ("third_party/hardfloat/", ("rtlsim",)),
     # Config inputs regenerate the RTL parameters, so exercise the RTL too, and
@@ -845,6 +908,25 @@ def _filter(cases, args):
             continue
         out.append(c)
     return out
+
+
+def case_timeout(case, xlen):
+    """Seconds after which a run of `case` is killed, or None for no limit: the
+    case's own `timeout` (or VX_CI_CASE_TIMEOUT), else, with
+    VX_CI_CASE_TIMEOUT_FACTOR set, that multiple of the wall time CI recorded
+    for the case (ci/runtimes.json, else its est_s) plus its sim group's build,
+    which the case may be the one to pay, and no less than
+    VX_CI_CASE_TIMEOUT_MIN (default 1800 s), so a hang fails its case, not the
+    job."""
+    if case.timeout:
+        return case.timeout
+    factor = float(os.environ.get("VX_CI_CASE_TIMEOUT_FACTOR", "0") or 0)
+    if not factor:
+        return None
+    base = load_runtimes(xlen).get(case.id) or case.est_s.get(int(xlen), 0)
+    group, build, _, _ = _recorded_costs(xlen)
+    base += build.get(group.get(case.id), 0)
+    return max(int(os.environ.get("VX_CI_CASE_TIMEOUT_MIN", "1800") or 1800), int(factor * base))
 
 
 def load_runtimes(xlen):
@@ -1120,6 +1202,50 @@ def cmd_drivers(args):
     return 0
 
 
+def _test_makefile(f):
+    """A test's Makefile or make include: it can add to the CONFIGS its
+    driver is built with."""
+    return f.startswith("tests/") and (os.path.basename(f) == "Makefile" or f.endswith(".mk"))
+
+
+def cmd_lint_scope(args):
+    """What of rtl-lint a diff needs: `full` when it reaches the RTL (it
+    escalates a driver that runs on an RTL engine), changes this planner or is
+    indeterminate; `changed` when it changes only test cases or test Makefiles
+    (a new or changed configuration can expose a warning: `rtl-lint
+    --changed-from` lints those); else `none`. A change that escalates only
+    SimX, the hardware profiles or the logic gate needs none."""
+    ref = args.changed_from
+    changed = None if not ref or set(ref) <= set("0") else _changed_files(ref)
+    engines = {driver_marker(d) for d in ENGINE_DRIVERS}
+    if changed is None or drivers_for_changes(changed) & engines or "ci/testcase.py" in changed:
+        print("full")
+    elif any(f.startswith("ci/testcases/") or _test_makefile(f) for f in changed):
+        print("changed")
+    else:
+        print("none")
+    return 0
+
+
+def _testcases_at(ref, dest):
+    """ci/testcases at the merge base of `ref` and HEAD, extracted under
+    `dest`; None if git cannot."""
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if top.returncode != 0:
+        return None
+    top = top.stdout.strip()
+    # as _changed_files diffs: from the merge base, so the base's own later
+    # changes do not count as this change's
+    mb = subprocess.run(["git", "-C", top, "merge-base", ref, "HEAD"], capture_output=True, text=True)
+    arch = subprocess.run(["git", "-C", top, "archive", mb.stdout.strip() if mb.returncode == 0 else ref,
+                           "ci/testcases"], capture_output=True)
+    if arch.returncode != 0:
+        return None
+    if subprocess.run(["tar", "-x", "-C", dest], input=arch.stdout).returncode != 0:
+        return None
+    return os.path.join(dest, "ci", "testcases")
+
+
 def cmd_checks(args):
     """The check names. The workflow reads these to exclude a check's cases from
     every other category's cell, so a centralized check runs once, not twice.
@@ -1148,6 +1274,258 @@ def effective_run(case):
     return (case.app, case.args, case.flags, tuple(resolved),
             tuple(app_defines), tuple(case.xlens), tuple(case.legs),
             tuple(sorted(case.env.items())))
+
+
+def needs_verilator(case):
+    """What in a case only Verilator can run (its flags, make variables or
+    shape), or "" when any engine can."""
+    m = _VERILATOR_FLAGS.search(case.flags)
+    if m:
+        return m.group(0)
+    if case.shape.get("scope"):
+        return "shape scope"
+    v = sorted(_VERILATOR_VARS & set(case.vars))
+    if v:
+        return v[0]
+    return ""
+
+
+def runs_engine(case):
+    """Whether a case's run reaches a driver that takes an engine."""
+    legs = case.legs if case.check else [case.driver or ""]
+    return any(split_leg(leg)[0] in ENGINE_DRIVERS for leg in legs)
+
+
+def lint_engine(c):
+    """A case on an engine driver that needs Verilator must say so, with a
+    reason, so the cases that stay on Verilator are an explicit list."""
+    errors = []
+    if not isinstance(c.verilator_only, str):
+        errors.append("{}: verilator_only is a reason string".format(c.id))
+    elif c.verilator_only and not runs_engine(c):
+        errors.append("{}: verilator_only on a case no engine driver runs".format(c.id))
+    elif not c.verilator_only and runs_engine(c) and c.via != "script":
+        why = needs_verilator(c)
+        if why:
+            errors.append("{}: runs with {}, which only Verilator has -- add "
+                          "verilator_only: <reason>".format(c.id, why))
+    return errors
+
+
+def cmd_engines(args):
+    """The cases that run on Verilator whatever the run's engine, with why."""
+    for c in load_all():
+        if c.verilator_only and runs_engine(c):
+            print("{}\t{}".format(c.id, c.verilator_only))
+    return 0
+
+
+def cmd_perf_varies(args):
+    """The cases whose PERF totals vary from run to run, with why: a
+    comparison of two runs (two engines, or a baseline) checks only their
+    result."""
+    for c in load_all():
+        if c.perf_varies:
+            print("{}\t{}".format(c.id, c.perf_varies))
+    return 0
+
+
+_SHAPE_DEFINES = {"clusters": "-DVX_CFG_NUM_CLUSTERS={}", "cores": "-DVX_CFG_NUM_CORES={}",
+                  "warps": "-DVX_CFG_NUM_WARPS={}", "threads": "-DVX_CFG_NUM_THREADS={}",
+                  "l2cache": "-DVX_CFG_L2_ENABLE", "l3cache": "-DVX_CFG_L3_ENABLE"}
+
+
+_APP_DIRS = ("", "regression", "raytracing", "graphics", "mpi", "opencl", "hip")
+
+
+def _app_dir(c, root):
+    """The directory whose Makefile builds a case's driver: blackbox.sh's
+    --app lookup, or a make-run case's dir."""
+    if c.via != "blackbox":
+        return os.path.join(root, c.dir)
+    if os.path.isdir(os.path.join(root, c.app)):
+        return os.path.join(root, c.app)
+    for sub in _APP_DIRS:
+        d = os.path.join(root, "tests", sub, c.app)
+        if os.path.isdir(d):
+            return d
+    return None
+
+
+_RESOLVED = {}
+
+
+def _resolved_configs(app_dir, configs, make_vars, env):
+    """The CONFIGS an app's Makefile hands its driver build (RUNTIME_ARGS),
+    and whether it passes PERF: the app adds defines of its own (a profile
+    merged in, a test's `CONFIGS +=`, -DPERF_ENABLE for the counters it
+    checks). None if the Makefile cannot be read."""
+    key = (app_dir, configs, make_vars, env)
+    if key not in _RESOLVED:
+        argv = ["make", "-s", "--no-print-directory", "-C", app_dir] + list(make_vars) + [
+            "--eval=__vx_driver_configs: ; @echo 'CONFIGS=$(CONFIGS)'; echo 'PERF=$(PERF)'",
+            "__vx_driver_configs"]
+        try:
+            out = subprocess.run(argv, env={**os.environ, **dict(env), "CONFIGS": configs},
+                                 capture_output=True, text=True, timeout=120).stdout
+            got = dict(l.split("=", 1) for l in out.splitlines() if l.startswith(("CONFIGS=", "PERF=")))
+            _RESOLVED[key] = (got["CONFIGS"], got.get("PERF", "").strip()) if "CONFIGS" in got else None
+        except (OSError, subprocess.SubprocessError):
+            _RESOLVED[key] = None
+    return _RESOLVED[key]
+
+
+def rtl_lint_set(cases, xlen, root=None):
+    """The RTL builds that no Verilator build lints: one (sim dir, make
+    environment) per distinct top, CONFIGS and case environment that a leg runs
+    on another engine. A Verilator build stops on any -Wall warning; an fsim
+    build does not lint, so these are linted on their own (`rtl-lint`).
+
+    The CONFIGS are those the driver is really built with: blackbox.sh's (the
+    case's, the shape's defines, -DPERF_ENABLE for --perf) as the app's Makefile
+    resolves them, read from that Makefile in the build tree `root` (the
+    working directory). A Makefile that cannot be read keeps the case's own."""
+    from concurrent.futures import ThreadPoolExecutor
+    root = root or os.getcwd()
+    todo = []
+    for c in cases:
+        if not c.applies_to_xlen(xlen) or c.via == "script":
+            continue
+        for leg in (c.legs if c.check else [c.driver or ""]):
+            drv = split_leg(leg)[0]
+            if drv not in ENGINE_DRIVERS or c.sim_tool(leg) in (None, "verilator"):
+                continue
+            defs = _subst(c.configs, xlen).split()
+            make_vars = ()
+            if c.via == "blackbox":
+                for knob, fmt in _SHAPE_DEFINES.items():
+                    v = c.shape.get(knob)
+                    if v:
+                        defs.append(fmt.format(v))
+                if re.search(r"(^|\s)--perf=", c.flags):
+                    defs.append("-DPERF_ENABLE")
+            else:
+                make_vars = tuple("{}={}".format(k, v) for k, v in c.vars.items())
+            env = tuple(sorted(c.env.items()))
+            todo.append((c.id, drv, _app_dir(c, root), " ".join(dict.fromkeys(defs)), make_vars, env))
+    jobs = min(16, len(os.sched_getaffinity(0)) * 2)
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        resolved = list(pool.map(
+            lambda t: _resolved_configs(t[2], t[3], t[4], t[5]) if t[2] else None, todo))
+    points = {}
+    for (cid, drv, _, defs, _, env), r in zip(todo, resolved):
+        configs, perf = r if r else (defs, "")
+        toks = list(dict.fromkeys(configs.split()))
+        if perf and "-DPERF_ENABLE" not in toks:
+            toks.append("-DPERF_ENABLE")
+        menv = dict(env)
+        if toks:
+            menv["CONFIGS"] = " ".join(toks)
+        key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(menv.items())))
+        points.setdefault(key, cid)
+    return points
+
+
+def _mem_available_kb():
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1])
+    return 0
+
+
+def cmd_rtl_lint(args):
+    """Verilator's lint (`make -C sim/<driver> lint`) of every RTL build of the
+    run's cases that runs on another engine; with --list, only print them. Run
+    from a build tree.
+
+    A lint's memory goes from under 1 GB to 12 GB (a wide tensor core), so the
+    lints run --jobs at a time each under an equal share of the free memory
+    (RLIMIT_DATA), and one that stops on its share runs again alone, without one,
+    after the others: a runner's memory holds any one lint, never four large
+    ones. --shard i/n lints every n-th build, so the large ones spread out."""
+    import tempfile
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    xlen = int(args.xlen or os.environ.get("VX_XLEN", 32))
+    points = rtl_lint_set(load_all(), xlen)
+    if args.changed_from:
+        # only the builds the test cases at that commit did not have; all of
+        # them if its test cases cannot be read. A changed test Makefile or
+        # include changes the CONFIGS of every case built under its directory,
+        # which resolving the base's cases with today's Makefiles cannot show,
+        # so those base cases count as having had no build.
+        dirs = {os.path.dirname(f) for f in (_changed_files(args.changed_from) or [])
+                if _test_makefile(f)}
+
+        def unchanged(c):
+            d = _app_dir(c, ".") if c.via != "script" else None
+            d = os.path.relpath(d) if d else ""
+            return not any(d == m or d.startswith(m + os.sep) for m in dirs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_dir = _testcases_at(args.changed_from, tmp)
+            try:
+                base = rtl_lint_set([c for c in load_all(base_dir) if unchanged(c)],
+                                    xlen) if base_dir else None
+            except Exception as e:  # a catalog this planner no longer reads
+                print("rtl-lint: {}'s test cases unreadable ({}): linting all".format(args.changed_from, e))
+                base = None
+        if base is not None:
+            points = {k: v for k, v in points.items() if k not in base}
+            print("rtl-lint: {} builds new since {}".format(len(points), args.changed_from))
+    items = sorted(points.items())
+    if args.shard:
+        k, n = (int(v) for v in args.shard.split("/"))
+        items = items[k - 1::n]
+    if args.list:
+        for (sim_dir, env), cid in items:
+            print("{}\t{}\t{}".format(cid, sim_dir, " ".join("{}={}".format(k, v) for k, v in env)))
+        return 0
+    jobs = args.jobs or len(os.sched_getaffinity(0))
+    share = int((args.mem_gb * 2**20 if args.mem_gb else _mem_available_kb()) * 1024) // jobs
+
+    def lint(item, cap=None):
+        (sim_dir, env), cid = item
+        argv = ["make", "-s", "-C", sim_dir, "lint"]
+        if cap:   # RLIMIT_DATA (writable memory; reserved address space, which a
+            # many-threaded Verilator has plenty of, is not counted), set in a fresh
+            # shell: a forked Python already maps more than a share
+            argv = ["sh", "-c", 'ulimit -d {} && exec "$@"'.format(cap // 1024), "sh"] + argv
+        with tempfile.TemporaryFile(mode="w+") as out:
+            t0 = time.monotonic()
+            p = subprocess.Popen(argv, env={**os.environ, **dict(env)},
+                                 stdout=out, stderr=subprocess.STDOUT)
+            _, status, ru = os.wait4(p.pid, 0)
+            wall = time.monotonic() - t0
+            out.seek(0)
+            # ru_maxrss: the largest of make and the descendants it waited for (KB)
+            return item, os.waitstatus_to_exitcode(status), out.read(), wall, ru.ru_maxrss
+
+    rows, retry = [], []
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for r in pool.map(lambda it: lint(it, share if jobs > 1 else None), items):
+            (retry if r[1] and jobs > 1 else rows).append(r)
+    rows += [lint(r[0]) for r in retry]   # alone, with all of the memory
+    failed = 0
+    for ((sim_dir, env), cid), rc, out, wall, rss in rows:
+        if rc:
+            failed += 1
+            print("FAIL {} ({} {}):\n{}".format(cid, sim_dir, " ".join("{}={}".format(k, v) for k, v in env), out))
+    if args.report:
+        with open(args.report, "w") as f:
+            for ((sim_dir, env), cid), rc, out, wall, rss in rows:
+                f.write("{}\t{}\t{}\t{:.1f}\t{}\t{}\n".format(
+                    cid, sim_dir, rc, wall, rss, " ".join("{}={}".format(k, v) for k, v in env)))
+    if rows:
+        slow = max(rows, key=lambda r: r[3])
+        big = max(rows, key=lambda r: r[4])
+        print("rtl-lint: slowest {} {:.1f} s; largest {} {:.2f} GB; {} rerun alone over a {:.1f} GB share".format(
+            slow[0][1], slow[3], big[0][1], big[4] / 2**20, len(retry), share / 2**30))
+    print("rtl-lint: {} builds, {} failed (xlen {}{})".format(
+        len(rows), failed, xlen, ", shard " + args.shard if args.shard else ""))
+    return 1 if failed else 0
 
 
 def cmd_lint(args):
@@ -1241,23 +1619,39 @@ def cmd_lint(args):
             if c.authored_drivers:
                 errors.append("{}: check cases must not set driver/drivers "
                               "(the runner drives the legs itself)".format(c.id))
+            legs = [split_leg(leg) for leg in c.legs]
             if len(c.legs) != 2 or len(set(c.legs)) != 2 or \
-                    not set(c.legs) <= PARITY_DRIVERS:
+                    not {d for d, _ in legs} <= PARITY_DRIVERS:
                 errors.append("{}: legs must be two distinct drivers of {}".format(
                     c.id, sorted(PARITY_DRIVERS)))
+            for d, e in legs:
+                if e and (d not in ENGINE_DRIVERS or e not in SIM_TOOLS):
+                    errors.append("{}: leg {}:{} -- an engine ({}) is named on a "
+                                  "driver of {} only".format(c.id, d, e, "/".join(SIM_TOOLS),
+                                                             sorted(ENGINE_DRIVERS)))
             # 0 asks for exact cycles, from a model that is cycle-exact by
             # construction.
             if not (0.0 <= c.tolerance < 1.0):
                 errors.append("{}: tolerance must be in [0, 1)".format(c.id))
             # The perf baseline is an rtlsim number, so a perf case's parity
             # reference leg is its rtlsim run.
-            if c.check == "perf_gate" and c.legs[-1] != "rtlsim":
+            if c.check == "perf_gate" and split_leg(c.legs[-1])[0] != "rtlsim":
                 errors.append("{}: a perf_gate case's parity legs must end with "
                               "rtlsim, the run its baseline measures".format(c.id))
+        errors.extend(lint_engine(c))
         if c.parity_known_issue and (not c.check
                                      or not isinstance(c.parity_known_issue, str)):
             errors.append("{}: parity_known_issue is a reason string, on a "
                           "perf_gate or model_parity case".format(c.id))
+        if c.parity_cycles not in ("gate", "report"):
+            errors.append("{}: parity_cycles is gate or report".format(c.id))
+        elif c.parity_cycles != "gate" and c.check != "model_parity":
+            errors.append("{}: parity_cycles needs check: model_parity".format(c.id))
+        if not isinstance(c.perf_varies, str):
+            errors.append("{}: perf_varies is a reason string".format(c.id))
+        elif c.perf_varies and c.check:
+            errors.append("{}: perf_varies: its PERF totals cannot be gated, so "
+                          "no {} check".format(c.id, c.check))
         if c.parity_geom and c.check != "model_parity":
             errors.append("{}: parity_geom needs check: model_parity".format(c.id))
         if c.parity_counters:
@@ -1329,6 +1723,25 @@ def main(argv=None):
     e.set_defaults(func=cmd_expr)
 
     sub.add_parser("lint", help="validate the test cases").set_defaults(func=cmd_lint)
+    sub.add_parser("engines", help="the cases that stay on Verilator, and why"
+                   ).set_defaults(func=cmd_engines)
+    sub.add_parser("perf-varies", help="the cases whose PERF totals vary run to run, and why"
+                   ).set_defaults(func=cmd_perf_varies)
+
+    ls = sub.add_parser("lint-scope", help="what of rtl-lint a diff needs: full, changed or none")
+    ls.add_argument("--changed-from", dest="changed_from")
+    ls.set_defaults(func=cmd_lint_scope)
+
+    r = sub.add_parser("rtl-lint", help="Verilator's lint of the RTL builds that run on another engine")
+    r.add_argument("--xlen")
+    r.add_argument("--list", action="store_true", help="print the builds, lint none")
+    r.add_argument("-j", "--jobs", type=int)
+    r.add_argument("--shard", help="i/n: lint every n-th build from the i-th")
+    r.add_argument("--changed-from", dest="changed_from",
+                   help="lint only the builds the test cases at this commit did not have")
+    r.add_argument("--mem-gb", type=float, help="the memory the lints share (default: MemAvailable)")
+    r.add_argument("--report", help="write one row per lint: case, sim dir, status, seconds, max RSS (KB), environment")
+    r.set_defaults(func=cmd_rtl_lint)
 
     args = p.parse_args(argv)
     return args.func(args)

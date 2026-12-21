@@ -26,14 +26,13 @@ static constexpr uint32_t VPN_LEVEL_BITS = TLB_VPN_LEVEL_BITS;
 static_assert((VX_VM_PT_SIZE / VX_VM_PTE_SIZE) == (1u << VPN_LEVEL_BITS),
               "TLB_VPN_LEVEL_BITS must match the page-table fan-out");
 
-Tlb::Result Tlb::lookup(uint64_t vpn) {
-  ++reads_;
+Tlb::Result Tlb::lookup(uint64_t vpn) const {
   // An entry matches when its vpn and the lookup's agree above its level's
   // offset; of all matching entries the lowest index wins, as in a scan of
   // the array in index order.
   uint32_t best = UINT32_MAX;
   for (uint32_t level = 0, n = index_.size(); level < n; ++level) {
-    auto &li = index_[level];
+    const auto &li = index_[level];
     if (li.count == 0) {
       continue;
     }
@@ -43,14 +42,11 @@ Tlb::Result Tlb::lookup(uint64_t vpn) {
     }
   }
   if (best != UINT32_MAX) {
-    auto &e = entries_[best];
+    const auto &e = entries_[best];
     uint32_t shift = e.level * VPN_LEVEL_BITS;
-    e.mru = true;
-    ++hits_;
     uint64_t low_mask = (uint64_t(1) << shift) - 1;
-    return {true, e.ppn | (vpn & low_mask), e.flags, e.level};
+    return {true, e.ppn | (vpn & low_mask), e.flags, e.level, best};
   }
-  ++misses_;
   return {};
 }
 
@@ -78,6 +74,16 @@ void Tlb::index_erase(uint32_t id) {
   --li.count;
 }
 
+void Tlb::hit(uint32_t index) {
+  entries_.at(index).mru = true;
+  ++reads_;
+  ++hits_;
+}
+
+void Tlb::miss() {
+  ++reads_;
+  ++misses_;
+}
 void Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
   // Prefer an invalid slot; fall back to a non-MRU victim. If all slots
   // are valid AND every slot has mru=true, clear all MRU bits and evict slot 0.

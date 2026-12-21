@@ -13,7 +13,21 @@
 
 #include "xrt_sim.h"
 
+// The model of the top, by the build's engine (SIM_TOOL): Verilator's
+// (VERILATED_MODEL) or fsim's (SIM_TOOL_FSIM), the same ports as members of
+// its model class, of the same C++ types up to 64 bits.
+#ifdef SIM_TOOL_FSIM
+#include "vortex_afu_shim_model.h"
+typedef vortex_afu_shimModel Device;
+typedef uint8_t CData;
+typedef uint16_t SData;
+typedef uint32_t IData;
+typedef uint64_t QData;
+#else
+#define VERILATED_MODEL
 #include "Vvortex_afu_shim.h"
+typedef Vvortex_afu_shim Device;
+#endif
 
 #ifdef VCD_OUTPUT
 #include <verilated_vcd_c.h>
@@ -24,6 +38,10 @@
 
 #if defined(VCD_OUTPUT) && defined(SAIF_OUTPUT)
 #error "VCD_OUTPUT and SAIF_OUTPUT cannot both be defined"
+#endif
+
+#if !defined(VERILATED_MODEL) && (defined(VCD_OUTPUT) || defined(SAIF_OUTPUT))
+#error "only SIM_TOOL=verilator writes a waveform: VCD and SAIF need it"
 #endif
 
 #include <algorithm>
@@ -120,8 +138,10 @@ static inline uint64_t axi_beat_addr(uint64_t addr, uint32_t beat) {
        + uint64_t(beat) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
 }
 
-#if VX_CFG_PLATFORM_MEMORY_DATA_SIZE > 8
-  typedef VlWide<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE/4)> Vl_m_data_t;
+#ifndef VERILATED_MODEL
+typedef fsim::Bits<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE * 8)> Vl_m_data_t;
+#elif VX_CFG_PLATFORM_MEMORY_DATA_SIZE > 8
+typedef VlWide<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE / 4)> Vl_m_data_t;
 #else
 #if VX_CFG_PLATFORM_MEMORY_DATA_SIZE > 4
   typedef QData Vl_m_data_t;
@@ -245,28 +265,31 @@ public:
     // restart sim time so a re-created model registers at time zero
     timestamp = 0;
 
+#ifdef VERILATED_MODEL
     // force random values for uninitialized signals
     Verilated::randReset(VERILATOR_RESET_VALUE);
     Verilated::randSeed(50);
 
     Verilated::assertOn(false);
+#endif
+    // (fsim: 2-state, a register without a reset starts at 0)
 
-    device_ = new Vvortex_afu_shim();
+    device_ = new Device();
 
-  #ifdef VCD_OUTPUT
+#ifdef VCD_OUTPUT
     Verilated::traceEverOn(true);
     tfp_ = new VerilatedVcdC();
     device_->trace(tfp_, 99);
     const char* vcd_file = std::getenv("VCD_FILE");
     tfp_->open(vcd_file ? vcd_file : "trace.vcd");
-  #endif
-  #ifdef SAIF_OUTPUT
+#endif
+#ifdef SAIF_OUTPUT
     Verilated::traceEverOn(true);
     sfp_ = new VerilatedSaifC();
     device_->trace(sfp_, 99);
     const char* saif_file = std::getenv("SAIF_FILE");
     sfp_->open(saif_file ? saif_file : "trace.saif");
-  #endif
+#endif
 
     // Each AXI port owns an equal, contiguous share of device memory.
     mem_bank_size_ = (1ull << VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH) / AFU_MEM_PORTS;
@@ -309,8 +332,10 @@ public:
     // reset the device
     this->reset();
 
+#ifdef VERILATED_MODEL
     // Turn on assertion after reset
     Verilated::assertOn(true);
+#endif
 
     // launch execution thread
     future_ = std::async(std::launch::async, [&]{
@@ -1309,7 +1334,7 @@ private:
     Vl_m_id_t *bid;
   } m_axi_mem_t;
 
-  Vvortex_afu_shim* device_;
+  Device *device_;
   RAM* ram_[AXI_SLAVE_PORTS];
   RAM* host_ram_;
   MemoryAllocator* host_alloc_;

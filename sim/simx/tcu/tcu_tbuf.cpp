@@ -202,20 +202,39 @@ private:
       return;
     }
 #endif
+    // The lines of one cycle take distinct ports; the rest finish as a further
+    // read.
     auto &lines = b.pending_.front().addrs;
-    uint32_t n = std::min<uint32_t>(lines.size(), LMEM_PORTS);
-    for (uint32_t p = 0; p < n; ++p) {
-      if (simobject_->lmem_req_out.at(p).full()) {
+    std::array<uint32_t, LMEM_PORTS> ports;
+    uint32_t n = 0;
+    uint32_t used = 0;
+    while (n < lines.size() && n < LMEM_PORTS) {
+      uint32_t p = line_port(lines.at(n), n);
+      if ((used >> p) & 1) {
+        break;
+      }
+      used |= 1u << p;
+      ports[n++] = p;
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+      if (simobject_->lmem_req_out.at(ports[i]).full()) {
         return;
       }
     }
-    for (uint32_t p = 0; p < n; ++p) {
-      uint64_t addr = lines.at(p);
+    for (uint32_t i = 0; i < n; ++i) {
+      uint32_t p = ports[i];
+      uint64_t addr = lines.at(i);
       // inflight_ is keyed by the tag as it appears on the wire, so the
       // counter must be masked here and not only inside pack_tag().
       uint32_t sub_tag = (b.next_tag_++) & kSubTagMask;
-      MemReq m(MemOp::LD, addr, /*data*/nullptr, /*byteen*/0,
-               pack_tag(source, sub_tag), /*hart_id*/0, /*uuid*/0);
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+      // Every LMEM read is a gather: each bank's word names the line's row.
+      auto rows = linear_rows(addr, p);
+#else
+      std::shared_ptr<mem_block_t> rows;
+#endif
+      MemReq m(MemOp::LD, addr, rows, /*byteen*/ 0,
+               pack_tag(source, sub_tag), /*hart_id*/ 0, /*uuid*/ 0);
       m.flags.local = 1;
       simobject_->lmem_req_out.at(p).send(m, 1);
       b.inflight_[sub_tag] = addr;
@@ -232,7 +251,35 @@ private:
     ++b.reads_;
   }
 
+  // The LMEM port that carries the i-th line of a read, at addr. A gather
+  // port reads its own banks' part of the bank row, so under the swizzle knob
+  // a line goes out on the port of its part.
+  static uint32_t line_port(uint64_t addr, uint32_t i) {
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    __unused(i);
+    return uint32_t(((addr - VX_MEM_LMEM_BASE_ADDR) % LocalMem::DMA_ROW_SIZE) / LocalMem::DMA_PORT_BYTES);
+#else
+    __unused(addr);
+    return i;
+#endif
+  }
+
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // The row of every word of a linear read of the line at addr on port p.
+  static std::shared_ptr<mem_block_t> linear_rows(uint64_t addr, uint32_t p) {
+    constexpr uint32_t kRowBytes = LocalMem::DMA_ROW_SIZE;
+    constexpr uint32_t kPortBytes = LocalMem::DMA_PORT_BYTES;
+    constexpr uint32_t kWordBytes = VX_CFG_XLEN / 8;
+    uint64_t la = addr - VX_MEM_LMEM_BASE_ADDR;
+    VX_ASSERT((la % kRowBytes) == (uint64_t(p) * kPortBytes) % kRowBytes, "a row's lines go out on their own ports");
+    auto rows = make_mem_block();
+    for (uint32_t off = 0; off < VX_CFG_MEM_BLOCK_SIZE; off += kWordBytes) {
+      uint64_t row = (la + off) / kRowBytes;
+      std::memcpy(rows->data() + off, &row, kWordBytes);
+    }
+    return rows;
+  }
+
   // Send a gather read: the bank row of every bank a K-slice lies in, over all
   // the ports in the same cycle.
   void issue_gather(uint32_t source, Buffer &b) {
@@ -263,7 +310,7 @@ private:
         slices.addrs.push_back(addr);
       }
       uint32_t sub_tag = (b.next_tag_++) & kSubTagMask;
-      MemReq m(MemOp::LD, read.addrs.front(), rows, /*byteen*/ ~uint64_t(0),
+      MemReq m(MemOp::LD, read.addrs.front(), rows, /*byteen*/ 0,
                pack_tag(source, sub_tag), /*hart_id*/ 0, /*uuid*/ 0);
       m.flags.local = 1;
       simobject_->lmem_req_out.at(p).send(m, 1);

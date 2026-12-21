@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
+  and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
+  traces, waveforms, SAIF and scope (`ci/testcase.py engines`); the Foldsim prebuilt carries fsim. See docs/simulation.md.
 - **Every hardware profile builds in CI (`profiles`).** One SimX case per `profiles/*.json` runs vecadd and sgemm on one SM, when
   a diff touches `profiles/`, `VX_config.toml` or `sim/simx/` (`trigger: profile`); lint requires a case for each profile. See
   [CI design](docs/designs/continuous_integration.md) §3.6.
@@ -324,9 +327,24 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A DXA engine's worker count follows its socket.** `VX_CFG_NUM_DXA_CORES` counted the cluster's cores (2 per one-core
+  socket at 16 cores, 17 in `h100`); it is now `max(1, ⌈SOCKET_SIZE/8⌉)` in every profile, and the unread `VX_CFG_DXA_MEM_PORTS`
+  is removed. No gated case or synthesis build changes count. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §3.
+- **SimX completes a DXA transfer when its last row reaches the LMEM banks, as the RTL does.** It released the barrier when
+  the DXA sent the row (`sgemm_tcu_wg_dxa`, 2 cores: SimX 17,839 cycles, rtlsim 23,870; now 23,937). Gated as
+  `model_parity-wgmma-dxa-c2`. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §5.
+- **SimX sends each WGMMA linear-read line on the LMEM port of its part of the bank row.** Under `VX_CFG_TCU_SWIZZLE_ENABLE`
+  a port reads only its own banks, but lines went out in order, so a bank row wider than a line (`h100`) stopped SimX on an
+  assertion (`sgemm_tcu_wg_dxa`, 1 core, `WGMMA_NRC=32`). Gated as `sgemm_tcu_wg_dxa-swizzle-a-bankrow128`.
 - **A barrier waits only on its warp's own LSU blocks (RTL and SimX).** Waiting on every block held its SFU block's queue, so
   at one SFU block per slot (`h100`) `lmem_access`'s LR/SC phase hit the issue watchdog (1 core, `-n16`, `-n4`); now 12,998,636
   and 11,997,273 cycles (SimX). Gated as `lmem-access-amo-sfu4`. See [barrier unit](docs/designs/barrier_unit.md) §2.1.
+- **SimX shares the DXA workers' LMEM write port as the RTL does.** With several workers each wrote a row a cycle while
+  the core's write queue had room, lowest worker first; `lmem_arb` grants one row a cycle round-robin (`sgemm_tcu_wg_sp_dxa`, 4
+  workers: SimX 45,866 cycles, rtlsim 41,862; now 41,622). Gated as `model_parity-wgmma-sp-dxa-w4`.
+- **SimX runs VM profiles on `SIMX_MT` threads.** They fell back to one thread: the socket MMUs' L2 TLB links crossed domains
+  with a combinational ready. They are boundary outputs now (`SimPortOut::set_boundary()`), credit-gated like the RTL's OUT_BUF=3
+  arbiters; MT matches serial. *Why:* fullgpu32 sgemm 256: 47.3 s -> 9.4 s on 12 threads. See [SimObject](docs/simobject.md) §5.
 - **SimX drains DXA lines at the RTL's LMEM row rate.** It wrote up to a 64-byte block per cycle where the RTL writes one bank
   row, so SimX overstated DXA bandwidth when the row is narrower than a line (`dxa_copy -d2 -s1 64`, 4 threads: 8,193 cycles,
   rtlsim 13,182; now 13,188). Gated as `perf_gate-copy-bench`. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §5.

@@ -269,19 +269,27 @@ public:
     snprintf(sname, 100, "%s-l2tlb", name.c_str());
     l2tlb_ = L2Tlb::Create(sname, num_tlb_clients);
 
+    // A socket MMU's miss/fill link crosses from the socket's execution
+    // domain to the uncore. Both directions already leave through a
+    // registered stage (a miss after the MMU's input stage and link
+    // register, a fill after the L2 TLB's response register), so each
+    // output is itself the boundary: credit-gated, adding no cycle.
+    auto bind_tlb_link = [&](Socket::Ptr &socket, uint32_t mmu, uint32_t client) {
+      socket->tlb_miss_out(mmu).bind(&l2tlb_->ReqIn.at(client));
+      socket->tlb_miss_out(mmu).set_boundary();
+      l2tlb_->RspOut.at(client).bind(&socket->tlb_fill_in(mmu));
+      l2tlb_->RspOut.at(client).set_boundary();
+    };
     for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
       auto &socket = sockets_.at(s);
       for (uint32_t k = 0; k < SOCKET_NUM_L1_MMUS; ++k) {
-        uint32_t client = socket->l1_tlb_client() + k;
-        socket->tlb_miss_out(k).bind(&l2tlb_->ReqIn.at(client));
-        l2tlb_->RspOut.at(client).bind(&socket->tlb_fill_in(k));
+        bind_tlb_link(socket, k, socket->l1_tlb_client() + k);
       }
     }
   #ifdef SIMX_SOCKET_UNIT_MMU
     for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
       auto& socket = sockets_.at(s);
-      socket->tlb_miss_out(SOCKET_UMMU_IDX).bind(&l2tlb_->ReqIn.at(socket->unit_tlb_client()));
-      l2tlb_->RspOut.at(socket->unit_tlb_client()).bind(&socket->tlb_fill_in(SOCKET_UMMU_IDX));
+      bind_tlb_link(socket, SOCKET_UMMU_IDX, socket->unit_tlb_client());
     }
   #endif
   #ifdef SIMX_CLUSTER_UNIT_MMU

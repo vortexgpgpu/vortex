@@ -32,9 +32,9 @@ public:
   static constexpr uint32_t DMA_PORTS =
       (DMA_ROW_SIZE > VX_CFG_MEM_BLOCK_SIZE) ? (DMA_ROW_SIZE / VX_CFG_MEM_BLOCK_SIZE) : 1;
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-  // A row read with byte enables set is a gather: every bank takes its own row
-  // address, the bank's word of the request's data, and the response holds
-  // each bank's word of its row.
+  // Every row read is a gather: every bank takes its own row address, the
+  // bank's word of the request's data, and the response holds each bank's
+  // word of its row.
   static constexpr uint32_t DMA_PORT_BYTES = DMA_ROW_SIZE / DMA_PORTS;
 #endif
 
@@ -86,6 +86,11 @@ public:
   // DMA port: client c uses channels [c * DMA_PORTS, (c + 1) * DMA_PORTS).
   SimPortInArray<MemReq> DmaInputs;
   SimPortOutArray<MemRsp> DmaOutputs;
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  // The barrier of a DXA transfer whose last row was just written to the
+  // banks: the transfer completes when its data is visible.
+  SimEventLink<uint32_t> DxaReleaseOut;
+#endif
 
   LocalMem(const SimContext& ctx, const char* name, const Config& config);
   virtual ~LocalMem();

@@ -379,8 +379,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DXA_LMEM_ROW` | `0` | Pack disjoint worker writes into one bank row. |
 | `VX_CFG_DXA_GMEM_PORTS` | `1` | Socket memory ports shared with DXA below the data cache. |
 | `VX_CFG_DXA_PREFER_IDLE` | `0` | Prefer workers without an active transfer among registered free setup slots. |
-| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | DXA: copy workers in each socket's DXA engine (one engine per socket). |
-| `VX_CFG_DXA_MEM_PORTS` | `min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)` | DXA: memory ports of the socket's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet. |
+| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_SOCKET_SIZE / 8))` | DXA: copy workers in each socket's DXA engine (one engine per socket), one per 8 cores of the socket. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |
 | `VX_CFG_DXA_CONTEXTS` | `2` | DXA: transfers each engine runs at once, at least 1; above 1, a row-major unicast copy issues its reads while earlier ones still drain. |
 

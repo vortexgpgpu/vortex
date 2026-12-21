@@ -187,6 +187,25 @@ tests:
   args: -n64
   configs: -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_WORD_SIZE=64 -DVX_CFG_L2_LINE_SIZE=128
   shape: {l2cache: true}
+# The same geometry on the A100 profile's core: its tile loads keep several
+# sectors of a line in flight while their fills return. A fill waits only for
+# requests to its own sector, which link to its chain; one held for the whole
+# line runs 2.4% slow (2026-12-20: SimX 63,590 against 62,080 cycles), so the
+# tolerance is below that. Multi-request stays off: with it on, the LMEM passes
+# hide most of the difference. The case takes the whole profile: with its knobs
+# given as configs instead (threads, warps, issue width, LSU lanes, dcache banks,
+# size and ways, L2 sectors and link latency, LMEM banks, memory latency), the
+# two holds differ by at most 1.9% in SimX, too close to the tolerance to guard.
+- id: parity-sgemm2-a100-sector-fill
+  check: model_parity
+  via: blackbox
+  app: sgemm2
+  args: -n64 -t16
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_LMEM_MULTI_REQ_DISABLE
+  flags: --profile=a100
+  tolerance: 0.015
+  xlen:
+  - 64
 # FPU + LSU locality, multi-warp reuse (~1.29M cycles on the default shape).
 - id: parity-sgemm
   check: model_parity

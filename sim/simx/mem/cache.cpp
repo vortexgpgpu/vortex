@@ -1267,13 +1267,15 @@ private:
     // 2) fill only when no replay is pending and no forward drain is in
     // progress (a new fill would re-arm the window mid-chain). Each fill
     // carries its own sector down the pipe, so fills may follow each other
-    // back to back. The fill wakes its chain on accept, so a same-line core
-    // request still in the pipe must reach its chain first (the hardware
-    // links it at S0): the fill waits, and so does any further request to
-    // that line, which keeps a stream of them from starving the fill.
+    // back to back. The fill wakes its chain on accept, so a core request to
+    // the same sector still in the pipe must reach its chain first: the fill
+    // waits, and so does any further request to that sector, which keeps a
+    // stream of them from starving the fill. Chains are per sector, so a
+    // request to another sector of the line does not hold the fill.
     bool fill_held = false;
     uint32_t held_set_id = 0;
     uint64_t held_addr_tag = 0;
+    uint32_t held_sector_id = 0;
 #if VX_CFG_EXT_A_ENABLED
     const bool wbq_full = this->amo_wbq_full();
 #else
@@ -1314,10 +1316,11 @@ private:
       const uint32_t set_id    = root_peek.set_id;
       const uint64_t addr_tag  = root_peek.addr_tag;
       const uint32_t sector_id = root_peek.sector_id;
-      if (this->pipeLineBusy(set_id, addr_tag)) {
-        fill_held     = true;
-        held_set_id   = set_id;
+      if (this->pipeSectorBusy(set_id, addr_tag, sector_id)) {
+        fill_held = true;
+        held_set_id = set_id;
         held_addr_tag = addr_tag;
+        held_sector_id = sector_id;
       } else {
         bank_req_t bank_req;
         bank_req.reset();
@@ -1362,10 +1365,11 @@ private:
       const uint32_t set_id    = root_peek.set_id;
       const uint64_t addr_tag  = root_peek.addr_tag;
       const uint32_t sector_id = root_peek.sector_id;
-      if (this->pipeLineBusy(set_id, addr_tag)) {
-        fill_held     = true;
-        held_set_id   = set_id;
+      if (this->pipeSectorBusy(set_id, addr_tag, sector_id)) {
+        fill_held = true;
+        held_set_id = set_id;
         held_addr_tag = addr_tag;
+        held_sector_id = sector_id;
       } else {
         bank_req_t bank_req;
         bank_req.reset();
@@ -1420,9 +1424,7 @@ private:
       }
 #endif
       auto &core_req = this->core_req_in.peek();
-      if (fill_held
-       && params_.addr_set_id(core_req.addr) == held_set_id
-       && params_.addr_tag(core_req.addr) == held_addr_tag) {
+      if (fill_held && params_.addr_set_id(core_req.addr) == held_set_id && params_.addr_tag(core_req.addr) == held_addr_tag && params_.addr_sector_id(core_req.addr) == held_sector_id) {
         return;
       }
       // Conservative MSHR occupancy check: any request that may miss must
@@ -1610,7 +1612,8 @@ private:
       if (!is_amo_passthru) {
         ++pending_mshr_size_;
         pipe_core_lines_.push_back({params_.addr_set_id(core_req.addr),
-                                    params_.addr_tag(core_req.addr)});
+                                    params_.addr_tag(core_req.addr),
+                                    params_.addr_sector_id(core_req.addr)});
       }
 #if VX_CFG_EXT_A_ENABLED
       if (is_amo_passthru) ++pending_amo_probes_;
@@ -2280,7 +2283,7 @@ private:
             DT(3, this->name() << " mshr-defer: " << bank_req);
           }
           --pending_mshr_size_;
-          this->pipeLineErase(set_id, addr_tag, bank_req);
+          this->pipeLineErase(set_id, addr_tag, sector_id, bank_req);
           pipe_req_.pop();
           return;
         }
@@ -2293,7 +2296,7 @@ private:
             set.update_plru(hit_id);
           }
           --pending_mshr_size_;
-          this->pipeLineErase(set_id, addr_tag, bank_req);
+          this->pipeLineErase(set_id, addr_tag, sector_id, bank_req);
           pipe_req_.pop();
           return;
         }
@@ -2431,7 +2434,7 @@ private:
         set.update_plru(hit_id);
       }
       --pending_mshr_size_;
-      this->pipeLineErase(set_id, addr_tag, bank_req);
+      this->pipeLineErase(set_id, addr_tag, sector_id, bank_req);
       pipe_req_.pop();
     } break;
 
@@ -2561,12 +2564,14 @@ private:
   uint32_t pending_mshr_size_;
   uint32_t mshr_occupancy_;
   uint32_t pending_amo_probes_; // AmoProbe requests in the pipe, each holding a table reservation
-  // {set, tag} of Core requests inside the pipe: their MSHR entries exist
-  // only from pipe exit, so ordering checks against in-flight lines (the AMO
-  // admission defer) must consult this mirror as well.
+  // {set, tag, sector} of Core requests inside the pipe: their MSHR entries
+  // exist only from pipe exit, so ordering checks against in-flight lines
+  // (the AMO admission defer, per line) and sectors (the fill hold) must
+  // consult this mirror as well.
   struct pipe_line_t {
     uint32_t set_id;
     uint64_t addr_tag;
+    uint32_t sector_id;
   };
   std::vector<pipe_line_t> pipe_core_lines_;
 
@@ -2579,15 +2584,24 @@ private:
     return false;
   }
 
+  bool pipeSectorBusy(uint32_t set_id, uint64_t addr_tag, uint32_t sector_id) const {
+    for (const auto &l : pipe_core_lines_) {
+      if (l.set_id == set_id && l.addr_tag == addr_tag && l.sector_id == sector_id) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // The pipe is in order, so the oldest match is the request leaving it.
-  void pipeLineErase(uint32_t set_id, uint64_t addr_tag, const bank_req_t& bank_req) {
+  void pipeLineErase(uint32_t set_id, uint64_t addr_tag, uint32_t sector_id, const bank_req_t &bank_req) {
 #if VX_CFG_EXT_A_ENABLED
     this->amo_release(bank_req);
 #else
     __unused(bank_req);
 #endif
     for (auto it = pipe_core_lines_.begin(); it != pipe_core_lines_.end(); ++it) {
-      if (it->set_id == set_id && it->addr_tag == addr_tag) {
+      if (it->set_id == set_id && it->addr_tag == addr_tag && it->sector_id == sector_id) {
         pipe_core_lines_.erase(it);
         return;
       }

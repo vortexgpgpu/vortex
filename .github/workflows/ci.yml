@@ -22,12 +22,24 @@ on:
       tier:
         description: "comma list: smoke,full,nightly (blank = all)"
         default: ""
+      sim_tool:
+        description: "RTL engine of the rtlsim, xrtsim and opaesim cases: fsim or verilator (blank = the repository variable VX_SIM_TOOL, else fsim)"
+        default: ""
 
 # ccache stays on: a hosted runner starts every job with an empty cache, so it
 # cannot serve an object built against other headers (the stale-object class
 # seen on persistent machines), and within a job it turns a cell's repeated sim
 # builds and its config-invariant objects (Verilator runtime, host driver) into
 # cache hits.
+
+# The RTL engine. Cases on rtlsim, xrtsim and opaesim run on fsim, Foldsim's
+# cycle-based engine (VX_SIM_TOOL, ci/testcase.py), which gives the same
+# instructions and cycles as Verilator from the same harness. Verilator stays
+# the engine of the cases that need it (verilator_only: debug traces, the scope
+# analyzer; `ci/testcase.py engines` lists them), and of the engine-parity cases
+# (ci/testcases/engine.yaml), which compare the two engines exactly. The
+# dispatch input sim_tool, else the repository variable VX_SIM_TOOL, can put a
+# whole run back on Verilator.
 
 # A new push supersedes the run of the previous one on the same pull request or
 # branch. The default branch keys each run by its commit, so none is cancelled.
@@ -51,6 +63,9 @@ jobs:
       profile: ${{ steps.q.outputs.profile }}
       toolchain: ${{ steps.vers.outputs.toolchain }}
       runtimes: ${{ steps.runtimes.outputs.cache-matched-key }}
+      rtl_lint: ${{ steps.q.outputs.rtl_lint }}
+      rtl_lint_from: ${{ steps.q.outputs.rtl_lint_from }}
+      rtl_lint_shards: ${{ steps.q.outputs.rtl_lint_shards }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -150,6 +165,15 @@ jobs:
           # CI passed, not from the previous push: a failed or cancelled run
           # verified nothing, so its changes must stay in the diff. An
           # indeterminate diff (no such commit, no base) escalates to full coverage.
+          # rtl-lint (below): all of it on every full run and push to the
+          # default branch, and for a change that reaches the RTL or this planner
+          # (or an indeterminate one); only the builds new since the base for a
+          # change to the test cases alone (testcase.py lint-scope); else none.
+          RTL_LINT=false; RTL_LINT_FROM=""
+          if [ "$EVENT" = "schedule" ] || [ -z "$TIER" ] || \
+             { [ "$EVENT" = "push" ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; }; then
+            RTL_LINT=true
+          fi
           if { [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; } && [ -n "$DRIVERS" ]; then
             BASE="$PR_BASE"
             if [ "$EVENT" = "push" ]; then
@@ -164,12 +188,22 @@ jobs:
               DRIVERS=$(printf '%s\n' "$DRIVERS" "$ESC" | tr ',' '\n' | grep . | sort -u | paste -sd,)
               echo "RTL-affecting change -> drivers=$DRIVERS"
             fi
+            if [ "$RTL_LINT" != true ]; then
+              case $(python3 ci/testcase.py lint-scope --changed-from="$BASE" || echo full) in
+                full)    RTL_LINT=true ;;
+                changed) RTL_LINT=true; RTL_LINT_FROM="$BASE" ;;
+              esac
+            fi
           fi
           F=""
           [ -n "$DRIVERS" ] && F="$F --drivers=$DRIVERS"
           [ -n "$TIER" ] && F="$F --tier=$TIER"
           cells=$(python3 ci/testcase.py matrix $F)
           echo "cells=$cells" >> "$GITHUB_OUTPUT"
+          echo "rtl_lint=$RTL_LINT" >> "$GITHUB_OUTPUT"
+          echo "rtl_lint_from=$RTL_LINT_FROM" >> "$GITHUB_OUTPUT"
+          [ -n "$RTL_LINT_FROM" ] && echo "rtl_lint_shards=[1]" >> "$GITHUB_OUTPUT" || echo "rtl_lint_shards=[1,2]" >> "$GITHUB_OUTPUT"
+          echo "rtl-lint: $RTL_LINT${RTL_LINT_FROM:+ (builds new since $RTL_LINT_FROM)}"
           [ "$cells" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
           # full toolchain (SST build + gem5) only when a cell needs sst or gem5
           if echo "$cells" | grep -qE '"needs": \[[^]]*"(sst|gem5)"'; then echo "profile=full" >> "$GITHUB_OUTPUT"; else echo "profile=lite" >> "$GITHUB_OUTPUT"; fi
@@ -328,6 +362,55 @@ jobs:
           path: build${{ matrix.xlen }}
 
   # ---------------------------------------------------------------------------
+  # rtl-lint — Verilator's lint of every RTL build the tests run on fsim. A
+  # Verilator build stops on any -Wall warning, which is how each configuration
+  # a case builds is linted; an fsim build does not lint, so the builds the
+  # cells run on fsim are linted here instead, once per distinct top, CONFIGS
+  # and case environment (`ci/testcase.py rtl-lint --list` prints them). A lint
+  # takes up to 12 GB (a wide tensor core): four run at a time, each under a
+  # quarter of the runner's memory, and one that needs more runs again alone.
+  # Two shards per XLEN keep each job near half an hour, beside the tests. All
+  # of it runs on a full run, a push to the default branch, and a change that
+  # reaches the RTL or the planner (or an indeterminate diff); a change to the
+  # test cases alone lints the builds it adds (one job per XLEN); any other
+  # change pays nothing.
+  # ---------------------------------------------------------------------------
+  rtl-lint:
+    needs: [plan, build]
+    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.rtl_lint == 'true'
+    name: rtl-lint (${{ matrix.xlen }}${{ needs.plan.outputs.rtl_lint_from && ', new builds' || format(', {0}/2', matrix.shard) }})
+    strategy:
+      fail-fast: false
+      matrix:
+        xlen: [32, 64]
+        shard: ${{ fromJSON(needs.plan.outputs.rtl_lint_shards || '[1,2]') }}
+    runs-on: ubuntu-22.04
+    env:
+      VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
+      LINT_FROM: ${{ needs.plan.outputs.rtl_lint_from }}
+      LINT_SHARDS: ${{ needs.plan.outputs.rtl_lint_from && '1' || '2' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # --changed-from reads the base's test cases from history
+          fetch-depth: ${{ needs.plan.outputs.rtl_lint_from && '0' || '1' }}
+      - name: Setup Vortex
+        uses: ./.github/actions/setup-vortex
+        with:
+          profile: ${{ needs.plan.outputs.profile }}
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-${{ matrix.xlen }}
+          path: build${{ matrix.xlen }}
+      - name: Lint the fsim builds
+        run: |
+          cd build${{ matrix.xlen }}
+          chmod -R +x .
+          VX_XLEN=${{ matrix.xlen }} python3 ci/testcase.py rtl-lint --shard ${{ matrix.shard }}/$LINT_SHARDS \
+            ${LINT_FROM:+--changed-from "$LINT_FROM"}
+
+  # ---------------------------------------------------------------------------
   # tests — one cell per (category, driver, xlen); pytest selects via markers.
   # A cell whose recorded runtime exceeds ci/testcase.py's SHARD_BUDGET_S is
   # planned as several shards (`shard` of `shards`), balanced on the per-case
@@ -345,6 +428,25 @@ jobs:
     timeout-minutes: 180
     env:
       CELL: ${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}
+      VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
+      # fsim's simulation threads: a hosted runner's 4 vCPUs are 2 cores, and
+      # rtlsim's host thread takes one of them.
+      FSIM_THREADS: 2
+      # fsim's class cache (restored and saved below): every class compiled for
+      # x86-64-v3, which every hosted runner runs, so runners of different CPUs
+      # share its entries.
+      FOLDSIM_CPU_CACHE: ${{ github.workspace }}/.fsim_classes
+      FOLDSIM_CPU_CACHE_MAX: 2G
+      FOLDSIM_CPU_MARCH: x86-64-v3
+      # A hung case fails alone instead of running into the job's limit: each
+      # case is killed after 4x the wall time CI recorded for it (ci/runtimes.json,
+      # else its est_s), never under 30 min, and a device command the CP leaves
+      # unretired for half of that aborts with the driver's queue diagnostic
+      # (VORTEX_CP_POLL_TIMEOUT_S, set per case by ci/testcase.py).
+      VX_CI_CASE_TIMEOUT_FACTOR: 4
+      VX_CI_CASE_TIMEOUT_MIN: 1800
+      # one row per driver build: driver, engine, seconds, status, app, CONFIGS
+      VX_BUILD_TIMES: ${{ github.workspace }}/build-times-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}.tsv
     steps:
       - uses: actions/checkout@v4
         with:
@@ -394,11 +496,6 @@ jobs:
         with:
           path: build${{ matrix.xlen }}/hw/syn/libs/asap7/downloads
           key: asap7-downloads-${{ hashFiles('hw/syn/libs/asap7/manifest.txt') }}
-      - name: Per-case tools
-        if: contains(matrix.needs, 'foldsim')
-        run: |
-          (cd build${{ matrix.xlen }} && bash ci/toolchain_install.sh --foldsim)
-          pip install --quiet "pyslang>=11,<13"
       - name: Per-case tools (Beacon)
         if: contains(matrix.needs, 'beacon')
         run: |
@@ -449,6 +546,29 @@ jobs:
       - name: List the restored reference builds
         if: steps.mb.outputs.base
         run: python3 -c "import sys; sys.path.insert(0, 'ci'); import synth_gate; print('\n'.join(synth_gate.reference_cache_done('.beacon_ref')))" > "$RUNNER_TEMP/beacon_ref_done"
+      # The newest store this cell saved on this toolchain, else the newest of
+      # its category, driver and XLEN, else any on this toolchain. The store
+      # checks every entry against the tools that read it, so a restore key
+      # decides only how much is reused, never what is built.
+      - name: Restore the fsim class cache
+        if: env.VX_SIM_TOOL == 'fsim'
+        uses: actions/cache/restore@v4
+        with:
+          path: .fsim_classes
+          key: fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-
+          restore-keys: |
+            fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-
+            fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}
+            fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-
+      # What the cell restored: the entries the save below compares against.
+      # (Nothing per run goes into an FSIM_* or FOLDSIM_* variable: fsim keys
+      # its models on those as build settings.)
+      - name: List the restored fsim classes
+        if: env.VX_SIM_TOOL == 'fsim'
+        run: |
+          mkdir -p .fsim_classes
+          (cd .fsim_classes && find o a -mindepth 2 -maxdepth 2 2>/dev/null | sort) > "$RUNNER_TEMP/fsim_classes_before"
+          echo "fsim class cache: $(wc -l < "$RUNNER_TEMP/fsim_classes_before") entries and aliases restored"
       - name: Run cell
         run: |
           cd build${{ matrix.xlen }}
@@ -468,7 +588,18 @@ jobs:
         if: always()
         with:
           name: junit-${{ env.CELL }}
-          path: junit-*.xml
+          path: |
+            junit-*.xml
+            build-times-*.tsv
+      # The cell's driver builds (count, time, engine) in the job summary: the
+      # share of a cell its sim builds take.
+      - name: Summarize the driver builds
+        if: always()
+        run: |
+          [ -f "$VX_BUILD_TIMES" ] || exit 0
+          awk -F'\t' '{ n[$2]++; t[$2] += $3; if ($3 >= 1) b[$2]++ }
+            END { print "| engine | driver builds | rebuilt (>= 1 s) | build time |"; print "|---|---|---|---|";
+                  for (e in n) printf "| %s | %d | %d | %.0f s |\n", e, n[e], b[e], t[e] }' "$VX_BUILD_TIMES" >> "$GITHUB_STEP_SUMMARY"
       # What the gate cases measured: every verdict in the job summary, and the
       # values in the baseline format (gate_results/perf), which
       # `ci/perf_baseline.py merge` folds into ci/baselines/perf.
@@ -538,6 +669,33 @@ jobs:
           path: .beacon_ref
           key: beacon-ref-${{ steps.mb.outputs.base }}-${{ steps.mb.outputs.flow }}-${{ steps.refsave.outputs.id }}
 
+      # Saved when the cell compiled a class or model the restored store
+      # lacked, trimmed to FOLDSIM_CPU_CACHE_MAX, least recently used first.
+      # Only by size: a model taken whole from the store does not touch the
+      # classes it was built from, and a trim by last use would drop them, so
+      # the next RTL change would compile those classes again. Entries are
+      # immutable, so every save is a new key; a restore takes the newest.
+      - name: Trim the fsim class cache
+        id: fsimsave
+        if: always() && env.VX_SIM_TOOL == 'fsim'
+        run: |
+          FSIM=$GITHUB_WORKSPACE/tools/foldsim/bin/fsim
+          [ -x "$FSIM" ] && [ -d .fsim_classes/o ] || exit 0
+          "$FSIM" cache stats .fsim_classes
+          "$FSIM" cache prune .fsim_classes --max "$FOLDSIM_CPU_CACHE_MAX"
+          (cd .fsim_classes && find o a -mindepth 2 -maxdepth 2 2>/dev/null | sort) > "$RUNNER_TEMP/fsim_classes_after"
+          if comm -13 "$RUNNER_TEMP/fsim_classes_before" "$RUNNER_TEMP/fsim_classes_after" | grep -q .; then
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no class compiled that the restored store lacked; nothing to save"
+          fi
+      - name: Save the fsim class cache
+        if: always() && steps.fsimsave.outputs.save
+        uses: actions/cache/save@v4
+        with:
+          path: .fsim_classes
+          key: fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-${{ github.run_id }}-${{ github.run_attempt }}
+
   # ---------------------------------------------------------------------------
   # runtimes — a default-branch push records the case times its cells measured,
   # for the next plan to balance shards on. Cases the run did not report keep
@@ -571,7 +729,7 @@ jobs:
 
   complete:
     runs-on: ubuntu-22.04
-    needs: [plan, boundaries, setup, build, tests]
+    needs: [plan, boundaries, setup, build, rtl-lint, tests]
     if: always()
     steps:
       - name: Gate

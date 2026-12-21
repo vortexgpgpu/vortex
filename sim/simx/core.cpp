@@ -236,6 +236,9 @@ public:
       log2ceil(VX_CFG_LMEM_NUM_BANKS),
       VX_CFG_EXT_DXA_ENABLED + VX_CFG_TCU_WGMMA_ENABLED
     });
+#ifdef VX_CFG_EXT_DXA_ENABLE
+    local_mem_->DxaReleaseOut.bind(&simobject_->dxa_bar_release_in);
+#endif
 
     // create lmem switch
     auto lsu = std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU));
@@ -564,6 +567,7 @@ public:
     pending_total_ = 0;
     std::fill(scrb_waits_.begin(), scrb_waits_.end(), ScrbWait());
     pending_ifetches_ = 0;
+    ifetches_sent_ = 0;
 
     for (auto& holds : gather_holds_) {
       std::fill(holds.begin(), holds.end(), GatherHold());
@@ -803,7 +807,10 @@ public:
 #endif
 
   void fetch() {
-    perf_stats_.ifetch_latency += pending_ifetches_;
+    // A fetch counts from the cycle it leaves the request register for the
+    // icache to its response.
+    perf_stats_.ifetch_latency += pending_ifetches_ - ifetches_sent_;
+    ifetches_sent_ = 0;
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
       // The bypass buffer cannot accept another pick on the drain cycle.
       fetch_skid_busy_.at(f) = !fetch_latch_.at(f)->empty();
@@ -972,6 +979,7 @@ public:
       DT(3, simobject_->name() << " icache-req: addr=0x" << std::hex << mem_req.addr << ", tag=0x" << mem_req.tag << std::dec << ", " << *trace);
       ++perf_stats_.ifetches;
       ++pending_ifetches_;
+      ++ifetches_sent_;
       return true;
     }
     pending_icache.release(tag);
@@ -1945,6 +1953,7 @@ private:
   uint32_t pending_total_ = 0;
 
   uint64_t pending_ifetches_;
+  uint32_t ifetches_sent_ = 0; // sent by the last fetch, still in the request register
 
   mutable PerfStats perf_stats_;
 

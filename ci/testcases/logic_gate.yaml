@@ -270,10 +270,10 @@ builds:
 # --- tensor ------------------------------------------------------------------
 
 # TFR tensor core at fullgpu64's tensor settings: every datatype, sparsity,
-# WGMMA, FEDP2K and the zero gate, 32 lanes, the profile's LMEM. Not the whole
-# profile: the wrapper is one unit on one issue slot (one TCU block, one LSU
-# block) and is built without F, which the profile's graphics, TFU and wide
-# loads need; none of them is in the unit.
+# WGMMA, the swizzle, FEDP2K and the zero gate, 32 lanes, the profile's LMEM.
+# Not the whole profile: the wrapper is one unit on one issue slot (one TCU
+# block, one LSU block) and is built without F, which the profile's graphics,
+# TFU and wide loads need; none of them is in the unit.
 - id: tcu
   platforms: [fpga, asic]
   group: tensor
@@ -284,7 +284,7 @@ builds:
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
     -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE
     -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
-    -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
 
 # Tensor memory: the TCU at full issue width (VX_tcu_unit + VX_tcu_shared)
 # with TMEM, the TFR FEDP and FP16, 4 blocks of 8 threads.

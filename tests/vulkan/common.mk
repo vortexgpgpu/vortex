@@ -300,7 +300,7 @@ RUN_LD_PATH := $(VULKAN_LOADER_PATH)/lib:$(MESA_PATH)/lib:$(LLVM_PATH)/lib:$(ZST
 # that would crash the ICD (ci/vk_loader_check.sh).
 VK_LOADER_CHECK := LD_LIBRARY_PATH=$(RUN_LD_PATH) VK_ICD_FILENAMES=$(VK_ICD) bash $(VORTEX_HOME)/ci/vk_loader_check.sh
 
-RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE))
+RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(SIM_TOOL),SIM_TOOL=$(SIM_TOOL)) $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE))
 
 # Post-run sanity gates, applied to every run-* recipe via $(call check_run,$out,$status).
 # Catches the silent-green-light failure modes:
