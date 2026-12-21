@@ -312,6 +312,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX completes a DXA transfer when its last row reaches the LMEM banks, as the RTL does.** It released the barrier when
   the DXA sent the row (`sgemm_tcu_wg_dxa`, 2 cores: SimX 17,839 cycles, rtlsim 23,870; now 23,937). Gated as
   `model_parity-wgmma-dxa-c2`. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §5.
+- **SimX sends each WGMMA linear-read line on the LMEM port of its part of the bank row.** Under `VX_CFG_TCU_SWIZZLE_ENABLE`
+  a port reads only its own banks, but lines went out in order, so a bank row wider than a line (`h100`) stopped SimX on an
+  assertion (`sgemm_tcu_wg_dxa`, 1 core, `WGMMA_NRC=32`). Gated as `sgemm_tcu_wg_dxa-swizzle-a-bankrow128`.
 - **A barrier waits only on its warp's own LSU blocks (RTL and SimX).** Waiting on every block held its SFU block's queue, so
   at one SFU block per slot (`h100`) `lmem_access`'s LR/SC phase hit the issue watchdog (1 core, `-n16`, `-n4`); now 12,998,636
   and 11,997,273 cycles (SimX). Gated as `lmem-access-amo-sfu4`. See [barrier unit](docs/designs/barrier_unit.md) §2.1.
