@@ -376,8 +376,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         // The `last` CL goes to defer while other CLs are outstanding, all
         // others to pend.
         assign sw_to_defer = sw_valid && sw_last && (sw_outstanding > SEQ_W'(1));
-        wire pend_ready = ~pend_valid_r || ((`VX_CFG_DXA_LINE_PER_CYCLE != 0) && load_pend_to_fb);
-        assign sw_ready    = sw_to_defer ? ~defer_valid_r : pend_ready;
+        assign sw_ready    = sw_to_defer ? ~defer_valid_r : ~pend_valid_r;
 
         // Deferred-CL promotion to fb: fires when fb is emptying and we are
         // about to be down to 1 outstanding (= just the deferred).

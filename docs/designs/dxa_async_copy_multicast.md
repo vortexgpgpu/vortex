@@ -257,12 +257,7 @@ copies are bounded by the memory system alone (§4.2). A worker sets up one tran
 to back keeps about four in flight, and four cores sharing a worker about seven
 (`dxa_overlap`, SimX, 2026-12-17); counts past 8 add area and no overlap.
 
-**Default 2.** With one context, `VX_CFG_DXA_LINE_PER_CYCLE=1` allows
-another response into the pending slot as its old contents move into the
-fill buffer. The buffer must be free or emptying, and the destination
-address must be ready. Flat and BlockMajor need two address calculation
-stages. The switch defaults to zero and has no effect with multiple contexts.
-At 2 contexts no dxa perf_gate kernel gets slower on rtlsim
+**Default 2.** At 2 contexts no dxa perf_gate kernel gets slower on rtlsim
 (2026-12-18, 8 reads in flight), for +1% DXA FFs (Beacon):
 
 | case | 1 context | 2 contexts |

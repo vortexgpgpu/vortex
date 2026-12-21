@@ -745,10 +745,6 @@ private:
       if (s.rsp_arrived && i != w.drain_slot) {
         if (s.deferred) {
           defer_busy = true;
-        } else if (VX_CFG_DXA_LINE_PER_CYCLE && VX_CFG_DXA_CONTEXTS == 1
-                   && w.drain_slot == UINT32_MAX && s.ready_cycle <= cycle_ + 1) {
-          // The pending line can move only when its first write is ready next cycle.
-          w.drain_slot = i;
         } else {
           pend_busy = true;
         }
@@ -785,14 +781,6 @@ private:
     s.deferred    = defer;
     s.capture_cycle = cycle_;
     s.ready_cycle = cycle_ + kSmemWrLatency;
-    if constexpr (VX_CFG_DXA_LINE_PER_CYCLE && VX_CFG_DXA_CONTEXTS == 1) {
-      // Flat and BlockMajor compute the first element's address in two stages
-      // before the pending line may move to the fill buffer.
-      const auto layout = DestLayout(s.work.dest_layout);
-      if (layout == DestLayout::Flat || layout == DestLayout::BlockMajor) {
-        s.ready_cycle += 2;
-      }
-    }
   }
 
   // ── gmem_req: issue one line per cycle ──────────────────────────────
