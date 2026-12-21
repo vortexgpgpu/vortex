@@ -1296,3 +1296,55 @@ tests:
   configs: -DVX_CFG_NUM_LSU_LANES=4
   shape:
     threads: 16
+
+- id: fetch-squash
+  tier: full
+  xlen: [32, 64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  args: -w2 -i8
+- id: fetch-squash-ahead
+  tier: smoke
+  xlen: [32, 64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+  args: -w4 -i8
+- id: fetch-squash-ahead-shared
+  tier: full
+  xlen: [32, 64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_INFLIGHT=2
+  args: -w8 -i8
+# The same with one warp per frontend slice (no warp bits in the fetch tag
+# store's address), and under VM, where a fetch ahead stays in its page.
+- id: fetch-squash-ahead-lone
+  tier: full
+  xlen: [32, 64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  configs: -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+  args: -w4 -i8
+- id: fetch-squash-ahead-vm
+  tier: full
+  xlen: [32, 64]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fetch_squash
+  configs: -DVX_CFG_VM_ENABLE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+  args: -w1 -i8

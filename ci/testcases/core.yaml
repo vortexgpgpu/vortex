@@ -646,3 +646,48 @@ tests:
   via: blackbox
   app: lane_words
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2
+
+# A single warp can fetch ahead while the slice has no other ready warp.
+# The shared case launches two warps per slice.
+- id: parity-warp-rate-ahead-int
+  driver: rtlsim
+  via: blackbox
+  app: warp_rate
+  xlen: [32, 64]
+  args: -k2 -w4 -i256
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+- id: parity-warp-rate-ahead-fma
+  driver: rtlsim
+  via: blackbox
+  app: warp_rate
+  xlen: [32, 64]
+  args: -k5 -w4 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+- id: parity-warp-rate-ahead-branch
+  driver: rtlsim
+  via: blackbox
+  app: warp_rate
+  xlen: [32, 64]
+  args: -k7 -w4 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+- id: parity-warp-rate-ahead-lds
+  driver: rtlsim
+  via: blackbox
+  app: warp_rate
+  xlen: [32, 64]
+  args: -k9 -w1 -i128
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_INFLIGHT=2
+- id: parity-warp-rate-ahead-shared
+  driver: rtlsim
+  via: blackbox
+  app: warp_rate
+  xlen: [32, 64]
+  args: -k5 -w8 -i64
+  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
+- id: parity-fetch-squash
+  driver: rtlsim
+  via: blackbox
+  app: fetch_squash
+  xlen: [32, 64]
+  args: -w1 -i8
+  configs: -DVX_CFG_FETCH_INFLIGHT=4
