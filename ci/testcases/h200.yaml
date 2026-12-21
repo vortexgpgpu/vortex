@@ -1,0 +1,27 @@
+# The RTL build for a single SM exceeds the hosted test budget.
+category: h200
+defaults:
+  tier: long
+  via: blackbox
+  xlen: [64]
+tests:
+- id: parity-h200s-bwstream-dxa
+  check: model_parity
+  xlen: [64]
+  app: bwstream_dxa
+  flags: --profile=h200s --perf=16
+  parity_counters: {prefix: dxa, exact: [transfers, gmem_reads, lmem_writes]}
+  shape: {cores: 1}
+  env: {PROFILE: h200s, VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -e4096 -n32 -d2 -c0
+  timeout: 18000
+  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/bwstream_dxa/]
+
+- id: h200g2-bwstream-dxa
+  drivers: [simx]
+  app: bwstream_dxa
+  flags: --profile=h200g2
+  env: {PROFILE: h200g2, VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -e256 -n32 -d2 -c1 -g32
+  timeout: 3600
+  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/bwstream_dxa/]
