@@ -153,7 +153,16 @@ public:
           } else
 #endif
               if (r.data) {
-            b.lines_[it->second] = r.data;
+            if constexpr (LocalMem::TCU_READ_BYTES < VX_CFG_MEM_BLOCK_SIZE) {
+              // Assemble sub-block refills without overwriting an earlier row.
+              auto &line = b.lines_[it->second & kLineMask];
+              if (!line) {
+                line = make_mem_block();
+              }
+              std::memcpy(line->data() + (it->second & ~kLineMask), r.data->data(), LocalMem::TCU_READ_BYTES);
+            } else {
+              b.lines_[it->second] = r.data;
+            }
           }
           b.inflight_.erase(it);
           ++b.done_;

@@ -36,6 +36,11 @@ typedef Vrtlsim_shim Device;
 #ifdef AXI_BUS
 #include <axi_latency_pipe.h>
 #include <dram_bank_model.h>
+#else
+#include <dram_memory_adapter.h>
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+#include "split_read_responses.h"
+#endif
 #endif
 
 #ifdef VCD_OUTPUT
@@ -134,8 +139,14 @@ typedef uint64_t Word;
 using namespace vortex;
 
 #ifndef AXI_BUS
+#if VX_USE_DRAM_ADAPTER
+#if !VX_CFG_L2_SLICE_BIND && !VX_CFG_PLATFORM_MEMORY_INTERLEAVE
+static const uint32_t g_mem_bank_addr_width = (VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH - log2ceil(VX_CFG_PLATFORM_MEMORY_NUM_BANKS));
+#endif
+#else
 static uint64_t g_mem_done_seq = 0;
 static uint32_t g_mem_bank_addr_width = (VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH - log2ceil(VX_CFG_PLATFORM_MEMORY_NUM_BANKS));
+#endif
 #endif
 
 static uint64_t timestamp = 0;
@@ -163,7 +174,13 @@ public:
 #ifdef AXI_BUS
   Impl() {
 #else
+#if VX_USE_DRAM_ADAPTER
+  Impl()
+      : dram_config_(DramSim::platform_config())
+      , memory_(dram_config_) {
+#else
   Impl() : dram_sim_(DramSim::platform_config()) {
+#endif
 #endif
     // restart sim time so a re-created model registers at time zero
     timestamp = 0;
@@ -424,6 +441,12 @@ private:
     print_bufs_.clear();
 
 #ifndef AXI_BUS
+#if VX_USE_DRAM_ADAPTER
+    memory_.reset();
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+    split_reads_.reset();
+#endif
+#else
     for (auto& reqs : pending_mem_reqs_) {
       reqs.clear();
     }
@@ -432,6 +455,7 @@ private:
       std::queue<mem_req_t*> empty;
       std::swap(dram_queue_[b], empty);
     }
+#endif
 #endif
 
     device_->start = 0;
@@ -494,6 +518,10 @@ private:
     this->mem_bus_eval(1);
     this->cp_mem_eval(1);
 
+#if VX_USE_DRAM_ADAPTER
+    memory_.tick();
+    this->drive_mem_responses();
+#else
     dram_sim_.tick();
 
     for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
@@ -509,10 +537,10 @@ private:
         dram_queue_[b].pop();
       }
     }
-
-  #ifndef NDEBUG
+#endif
+#ifndef NDEBUG
     fflush(stdout);
-  #endif
+#endif
   }
 #endif
 
@@ -773,6 +801,108 @@ private:
     }
   }
 
+#if VX_USE_DRAM_ADAPTER
+  uint64_t physical_address(uint32_t port) const {
+    uint64_t beat = device_->mem_req_addr[port];
+#if VX_CFG_L2_SLICE_BIND
+    return dram_config_.bound_physical(port, beat * VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+#elif VX_CFG_PLATFORM_MEMORY_INTERLEAVE
+    return (beat * VX_CFG_PLATFORM_MEMORY_NUM_BANKS + port) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+#else
+    return (beat | (uint64_t(port) << g_mem_bank_addr_width)) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+#endif
+  }
+
+  void mem_bus_eval(bool clk) {
+    if (!clk) {
+      for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
+        device_->mem_req_ready[p] = !device_->mem_req_valid[p];
+      }
+      memory_.accept_requests([&](uint32_t p, uint64_t &addr) {
+        if (!device_->mem_req_valid[p]) {
+          return false;
+        }
+        addr = physical_address(p);
+        return true; }, [&](uint32_t p, uint64_t addr) {
+        device_->mem_req_ready[p] = 1;
+        this->take_mem_request(p, addr); });
+      // Settle the combinational ready path before sampling the rising edge.
+      device_->eval();
+      for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
+        mem_rd_rsp_ready_[p] = device_->mem_rsp_valid[p] && device_->mem_rsp_ready[p];
+      }
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+      for (uint32_t s = 0; s < split_sources; ++s) {
+        split_delivered_[s] = device_->mem_split_rsp_fire[s];
+      }
+#endif
+      return;
+    }
+    for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
+      if (mem_rd_rsp_ready_[p]) {
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+        split_reads_.accepted(p);
+#else
+        memory_.pop_response(p);
+#endif
+      }
+    }
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+    for (uint32_t s = 0; s < split_sources; ++s) {
+      if (split_delivered_[s]) {
+        split_reads_.delivered(s);
+      }
+    }
+#endif
+  }
+
+  void drive_mem_responses() {
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+    for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
+      if (const auto *rsp = memory_.response(p)) {
+        split_reads_.complete(rsp->split_ticket, *rsp);
+        memory_.pop_response(p);
+      }
+    }
+#endif
+    for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+      const auto *rsp = split_reads_.offer(p);
+#else
+      const auto *rsp = memory_.response(p);
+#endif
+      device_->mem_rsp_valid[p] = (rsp != nullptr);
+      if (rsp) {
+        device_->mem_rsp_tag[p] = rsp->tag;
+        memcpy(VDataCast<void *, VX_CFG_PLATFORM_MEMORY_DATA_SIZE>::get(device_->mem_rsp_data[p]),
+               rsp->data.data(), VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+      }
+    }
+  }
+
+  void take_mem_request(uint32_t port, uint64_t byte_addr) {
+    if (device_->mem_req_rw[port]) {
+      // Console writes also reach backing memory so the host can drain them.
+      auto byteen = device_->mem_req_byteen[port];
+      auto data = VDataCast<uint8_t *, VX_CFG_PLATFORM_MEMORY_DATA_SIZE>::get(device_->mem_req_data[port]);
+      for (int i = 0; i < VX_CFG_PLATFORM_MEMORY_DATA_SIZE; ++i) {
+        if ((byteen >> i) & 1) {
+          (*ram_)[byte_addr + i] = data[i];
+        }
+      }
+      memory_.write(byte_addr);
+    } else {
+      MemoryResponse rsp;
+      rsp.tag = device_->mem_req_tag[port];
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+      uint32_t source = rsp.tag & ((uint64_t(1) << log2ceil(split_sources)) - 1);
+      rsp.split_ticket = split_reads_.accept(source, byte_addr, port);
+#endif
+      ram_->read(rsp.data.data(), byte_addr, VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+      memory_.read(port, byte_addr, std::move(rsp));
+    }
+  }
+#else
   void mem_bus_eval(bool clk) {
     if (!clk) {
       for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
@@ -813,11 +943,11 @@ private:
 
       // process memory requests
       if (device_->mem_req_valid[b] && device_->mem_req_ready[b]) {
-      #if VX_CFG_PLATFORM_MEMORY_INTERLEAVE == 1
+#if VX_CFG_PLATFORM_MEMORY_INTERLEAVE == 1
         uint64_t byte_addr = (uint64_t(device_->mem_req_addr[b]) * VX_CFG_PLATFORM_MEMORY_NUM_BANKS + b) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
-      #else
+#else
         uint64_t byte_addr = (uint64_t(device_->mem_req_addr[b]) + (b << g_mem_bank_addr_width)) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
-      #endif
+#endif
         // check read/write
         if (device_->mem_req_rw[b]) {
           auto byteen = device_->mem_req_byteen[b];
@@ -864,6 +994,7 @@ private:
       }
     }
   }
+#endif
 #endif
 
   void dcr_bus_reset() {
@@ -967,6 +1098,26 @@ private:
   std::array<std::deque<std::vector<uint8_t>>, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_rd_data_;
   std::array<std::deque<uint64_t>, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_wr_addr_;
 #else
+#if VX_USE_DRAM_ADAPTER
+  struct MemoryResponse {
+    std::array<uint8_t, VX_CFG_PLATFORM_MEMORY_DATA_SIZE> data;
+    uint64_t tag;
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+    uint64_t split_ticket;
+#endif
+  };
+
+  std::array<bool, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> mem_rd_rsp_ready_;
+
+  DramSim::Config dram_config_;
+  DramMemoryAdapter<MemoryResponse> memory_;
+#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
+  static constexpr uint32_t split_sources = sizeof(Device::mem_split_rsp_fire) / sizeof(Device::mem_split_rsp_fire[0]);
+  SplitReadResponses<MemoryResponse> split_reads_{VX_CFG_PLATFORM_MEMORY_DATA_SIZE, VX_CFG_L3_SECTOR_SIZE,
+                                                  split_sources, VX_CFG_PLATFORM_MEMORY_NUM_BANKS};
+  std::array<bool, split_sources> split_delivered_;
+#endif
+#else
   typedef struct {
     std::array<uint8_t, VX_CFG_PLATFORM_MEMORY_DATA_SIZE> data;
     uint64_t addr;
@@ -984,6 +1135,7 @@ private:
   std::array<bool, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> mem_rd_rsp_ready_;
 
   DramSim dram_sim_;
+#endif
 #endif
 
 #ifdef VERILATED_MODEL

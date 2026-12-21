@@ -127,6 +127,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dispatch_in_if[0].desc_data = desc_read_data;
 
     VX_dxa_worker_req_if worker_req_if[`VX_CFG_NUM_DXA_CORES]();
+    wire [`VX_CFG_NUM_DXA_CORES-1:0] worker_xfer_idle;
 
     VX_dxa_dispatch #(
         .NUM_INPUTS  (1),
@@ -135,6 +136,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .clk       (clk),
         .reset     (reset),
         .req_in    (dispatch_in_if),
+        .prefer    (worker_xfer_idle),
         .req_out   (worker_req_if)
     );
 
@@ -171,6 +173,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             .dxa_perf       (worker_dxa_perf[i]),
         `endif
             .req_if         (worker_req_if[i]),
+            .xfer_idle      (worker_xfer_idle[i]),
             .gmem_bus_if    (worker_gmem_bus_if[i]),
             .smem_bus_if    (worker_smem_bus_if[i])
         );
@@ -184,42 +187,110 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 `else
     localparam GMEM_OUT_REG = 0;
 `endif
-    VX_mem_bus_arb #(
-        .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
-        .NUM_OUTPUTS (GMEM_OUT_PORTS),
-        .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
-        .TAG_WIDTH   (WORKER_GMEM_TAG_WIDTH),
-        .ARBITER     ("R"),
-        // Registered whenever its consumer needs a flop to start from: the
-        // arbiter's merge, or the unit MMU's TLB lookup under VM.
-        .REQ_OUT_BUF (((`VX_CFG_NUM_DXA_CORES > 1) || GMEM_OUT_REG) ? 3 : 0)
-    ) gmem_arb (
-        .clk        (clk),
-        .reset      (reset),
-        .bus_in_if  (worker_gmem_bus_if),
-        .bus_out_if (gmem_bus_if)
-    );
+    if (GMEM_OUT_PORTS == 1) begin : g_gmem_arb
+        VX_mem_bus_arb #(
+            .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
+            .NUM_OUTPUTS (1),
+            .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
+            .TAG_WIDTH   (WORKER_GMEM_TAG_WIDTH),
+            .ARBITER     ("R"),
+            // Registered whenever its consumer needs a flop to start from: the
+            // arbiter's merge, or the unit MMU's TLB lookup under VM.
+            .REQ_OUT_BUF (((`VX_CFG_NUM_DXA_CORES > 1) || GMEM_OUT_REG) ? 3 : 0)
+        ) gmem_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (worker_gmem_bus_if),
+            .bus_out_if (gmem_bus_if)
+        );
+    end else begin : g_gmem_ports
+        // Port p serves workers p, p + GMEM_OUT_PORTS, ... with an arbiter of
+        // its own, so the ports move independently (an N:P stream arbiter
+        // grants one group of workers across all its outputs per cycle) and a
+        // dispatch that fills the lowest idle workers first uses every port.
+        `STATIC_ASSERT((GMEM_OUT_PORTS <= `VX_CFG_NUM_DXA_CORES),
+            ("invalid parameter: DXA_MEM_PORTS=%0d leaves a port without a worker (NUM_DXA_CORES=%0d)", GMEM_OUT_PORTS, `VX_CFG_NUM_DXA_CORES))
+        for (genvar p = 0; p < GMEM_OUT_PORTS; ++p) begin : g_port
+            localparam SIZE = (`VX_CFG_NUM_DXA_CORES - p + GMEM_OUT_PORTS - 1) / GMEM_OUT_PORTS;
+            localparam PORT_TAG_WIDTH = WORKER_GMEM_TAG_WIDTH + arb_sel_bits(SIZE, 1);
 
-    VX_mem_bus_arb #(
-        .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
-        .NUM_OUTPUTS (1),
-        .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
-        .TAG_WIDTH   (DXA_LMEM_TAG_W),
-        .TAG_SEL_IDX (DXA_LMEM_TAG_W - UUID_WIDTH),
-        .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
-        .ADDR_WIDTH  (DXA_LMEM_ADDR_W),
-        .ARBITER     ("R"),
-        // Register the SMEM write request at the DXA boundary: the tiled
-        // dest-address is a deep cone whose sink is the far-away core LMEM BRAM,
-        // so terminate it at a local flop to keep placement compact and isolate
-        // the long DXA→core route into its own cycle.
-        .REQ_OUT_BUF (3)
-    ) lmem_arb (
-        .clk        (clk),
-        .reset      (reset),
-        .bus_in_if  (worker_smem_bus_if),
-        .bus_out_if (smem_bus_if)
-    );
+            VX_mem_bus_if #(
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+                .TAG_WIDTH (WORKER_GMEM_TAG_WIDTH)
+            ) slice_bus_if[SIZE]();
+
+            for (genvar j = 0; j < SIZE; ++j) begin : g_slice
+                VX_mem_bus_connect worker_connect (
+                    .bus_in_if(worker_gmem_bus_if[p + j * GMEM_OUT_PORTS]),
+                    .bus_out_if(slice_bus_if[j])
+                );
+            end
+
+            VX_mem_bus_if #(
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+                .TAG_WIDTH (PORT_TAG_WIDTH)
+            ) port_bus_if[1]();
+
+            VX_mem_bus_arb #(
+                .NUM_INPUTS  (SIZE),
+                .NUM_OUTPUTS (1),
+                .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
+                .TAG_WIDTH   (WORKER_GMEM_TAG_WIDTH),
+                .ARBITER     ("R"),
+                .REQ_OUT_BUF (((SIZE > 1) || GMEM_OUT_REG) ? 3 : 0)
+            ) gmem_arb (
+                .clk        (clk),
+                .reset      (reset),
+                .bus_in_if  (slice_bus_if),
+                .bus_out_if (port_bus_if)
+            );
+
+            VX_mem_bus_connect port_connect (
+                .bus_in_if(port_bus_if[0]),
+                .bus_out_if(gmem_bus_if[p])
+            );
+        end
+    end
+
+    // Register the SMEM write request at the DXA boundary: the tiled
+    // dest-address is a deep cone whose sink is the far-away core LMEM BRAM,
+    // so terminate it at a local flop to keep placement compact and isolate
+    // the long DXA→core route into its own cycle.
+    if (DXA_LMEM_PARTS > 1) begin : g_lmem_row_arb
+        VX_dxa_lmem_arb #(
+            .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
+            .PARTS       (DXA_LMEM_PARTS),
+            .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
+            .ADDR_WIDTH  (DXA_LMEM_ADDR_W),
+            .TAG_WIDTH   (DXA_LMEM_TAG_W),
+            .TAG_SEL_IDX (DXA_LMEM_TAG_W - UUID_WIDTH),
+            .DONE_WIDTH  (DXA_LMEM_DONE_W),
+            .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+            .REQ_OUT_BUF (3)
+        ) lmem_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (worker_smem_bus_if),
+            .bus_out_if (smem_bus_if)
+        );
+    end else begin : g_lmem_arb
+        VX_mem_bus_arb #(
+            .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
+            .NUM_OUTPUTS (1),
+            .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
+            .TAG_WIDTH   (DXA_LMEM_TAG_W),
+            .TAG_SEL_IDX (DXA_LMEM_TAG_W - UUID_WIDTH),
+            .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
+            .ADDR_WIDTH  (DXA_LMEM_ADDR_W),
+            .ARBITER     ("R"),
+            .REQ_OUT_BUF (3)
+        ) lmem_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (worker_smem_bus_if),
+            .bus_out_if (smem_bus_if)
+        );
+    end
 
     // ================================================================
     // Busy / perf

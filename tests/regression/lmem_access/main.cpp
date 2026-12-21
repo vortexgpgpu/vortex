@@ -83,6 +83,12 @@ int main(int argc, char** argv) {
       break;
     }
   }
+#ifdef LMEM_ROW_ORDER
+  if (nw < 2 || W < 2 || words < block) {
+    std::cerr << "Row ordering requires two or more warps, at least two lanes and one word per thread.\n";
+    return 1;
+  }
+#endif
   std::cout << "lmem_access: iters=" << num_iters << " block=" << block << " grid=" << grid
        << " words=" << words << std::endl;
   if (words * sizeof(uint32_t) > lmem_size) {

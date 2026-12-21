@@ -17,13 +17,10 @@
 
 namespace vortex {
 
-// Warp-wide local memory, single-ported banks. It takes whole warp requests
-// from the LSU blocks, one per cycle (two with multi-request), and serves
-// each in passes: each pass gives every bank to the lowest pending lane that
-// maps to it, and every pending read lane of the same word rides along. Lanes
-// left over replay in later passes, one every other cycle, and a request
-// retires before the next one starts, so the banks see every lane in program
-// order.
+// The shared engine takes one warp request per cycle (two with multi-request).
+// Row engines take one each and claim disjoint banks. A pass gives each
+// bank to its lowest pending lane and broadcasts reads of the same word.
+// Leftover lanes replay before the engine starts the next request.
 class LocalMem : public SimObject<LocalMem> {
 public:
   // A DMA access covers one full bank row. A row wider than a mem_block
@@ -31,12 +28,11 @@ public:
   static constexpr uint32_t DMA_ROW_SIZE = VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8);
   static constexpr uint32_t DMA_PORTS =
       (DMA_ROW_SIZE > VX_CFG_MEM_BLOCK_SIZE) ? (DMA_ROW_SIZE / VX_CFG_MEM_BLOCK_SIZE) : 1;
-#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-  // Every row read is a gather: every bank takes its own row address, the
-  // bank's word of the request's data, and the response holds each bank's
-  // word of its row.
   static constexpr uint32_t DMA_PORT_BYTES = DMA_ROW_SIZE / DMA_PORTS;
-#endif
+  // A dedicated read port arbitrates one bank row at a time, even when
+  // multiple rows share a memory block.
+  static constexpr uint32_t TCU_READ_BYTES = VX_CFG_LMEM_TCU_RDPORT_ENABLED && VX_CFG_TCU_WGMMA_ENABLED
+                                           ? DMA_PORT_BYTES : VX_CFG_MEM_BLOCK_SIZE;
 
   struct Config {
     uint32_t capacity;
@@ -81,6 +77,8 @@ public:
   // cycle if the arbiter chose the block and stage 0 has room, both
   // registers, so the level leaves at the end of the tick.
   SimPortOutArray<bool> ReqReadyOut;
+  // One completion for each row-engine store or atomic, after its last pass.
+  SimPortOutArray<bool> WriteDoneOut;
 
   // DMA port: client c uses channels [c * DMA_PORTS, (c + 1) * DMA_PORTS).
   SimPortInArray<MemReq> DmaInputs;

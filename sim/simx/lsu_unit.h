@@ -79,6 +79,7 @@ public:
   // Per block: whether local memory takes the request the switch's local
   // buffer holds this cycle, a level local memory sends when it changes.
   SimPortInArray<bool> lmem_ready_in;
+  SimPortInArray<bool> lmem_write_done_in;
 
   // The blocks' drained levels, bit b for block b, sent whenever one changes.
   SimPortOut<uint32_t> drained_out;
@@ -363,6 +364,9 @@ private:
 
   // The levels last sent on drained_out.
   uint32_t drained_sent_;
+
+  // Count from switch enqueue through the last pass to cover requests in transit.
+  std::array<uint32_t, VX_CFG_NUM_LSU_BLOCKS> lmem_writes_{};
 
   // The newest level from lmem_ready_in, and the cycle a block last sent a
   // request toward local memory.

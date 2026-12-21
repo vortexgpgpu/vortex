@@ -28,4 +28,28 @@ SRCS := $(SRC_DIR)/plru.cpp
 PARAMS += --Mdir obj_plru -GNUM_WAYS=5 -GCACHE_SIZE=5120 -GREPL_POLICY=2
 endif
 
+ifeq ($(PROJECT),cache_lazy_fair)
+SRCS := $(VORTEX_HOME)/tests/unittest/cache_lazy_fair/rtl.cpp
+PARAMS += --Mdir obj_lazy_fair
+CONFIGS += -DVX_CFG_CACHE_LAZY_FAIR=1
+PARAMS += -GNUM_REQS=1 -GNUM_BANKS=1 -GNUM_WAYS=1 -GCACHE_SIZE=2048
+PARAMS += -GLINE_SIZE=64 -GSECTOR_SIZE=64 -GWORD_SIZE=64 -GLATENCY=2 -GMSHR_SIZE=16
+PARAMS += -GWRITEBACK=1 -GDIRTY_BYTES=1 -GLAZY_FETCH=1 -GAMO_ENABLE=0 -GREAD_MERGE=0
+endif
+
+ifneq (,$(filter cache_bound_2 cache_bound_8,$(PROJECT)))
+CHANNELS := $(lastword $(subst _, ,$(PROJECT)))
+SRCS := $(VORTEX_HOME)/tests/unittest/cache_bound/rtl.cpp
+PARAMS += --Mdir obj_bound_$(CHANNELS)
+PARAMS += -GNUM_REQS=2 -GNUM_BANKS=$(CHANNELS) -GMEM_PORTS=$(CHANNELS) -GNUM_WAYS=1 -GCACHE_SIZE=16384
+PARAMS += -GLINE_SIZE=64 -GSECTOR_SIZE=64 -GWORD_SIZE=64 -GLATENCY=2 -GMSHR_SIZE=16 -GMRSQ_SIZE=4
+PARAMS += -GWRITEBACK=1 -GDIRTY_BYTES=1 -GLAZY_FETCH=0 -GAMO_ENABLE=0 -GREAD_MERGE=0
+PARAMS += -GNC_ENABLE=1 -GSLICE_BIND=1 -GSLICE_GRANULE=256 -GMEM_TAG_WIDTH=18
+CXXFLAGS += -DCHANNELS=$(CHANNELS)
+endif
+
 include ../common.mk
+
+ifeq ($(PROJECT),cache_lazy_fair)
+$(DESTDIR)/$(PROJECT): $(VORTEX_HOME)/tests/unittest/cache_lazy_fair/stimulus.h
+endif

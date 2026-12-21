@@ -146,6 +146,7 @@ module VX_mem_unit_top import VX_gpu_pkg::*; #(
     `endif
     `ifdef VX_CFG_LMEM_ENABLE
         .lmem_if       (lsu_lmem_if),
+        `UNUSED_PIN (lmem_store_empty),
     `endif
         .lsu_dcache_bus_if (lsu_dcache_bus_if),
         .dcr_flush_if  (dcr_flush_if),

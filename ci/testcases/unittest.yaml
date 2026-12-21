@@ -8,6 +8,30 @@ tests:
   - id: sw
     via: script
     run: "make -C tests/unittest run"
+  - id: cache-bound
+    via: script
+    run: "make -C tests/unittest/cache_bound run"
+    touches: [hw/rtl/cache, hw/unittest/cache, sim/common/simobject.h, sim/common/simobject_lib.h, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_bound]
+  - id: addr-map
+    via: script
+    run: "make -C tests/unittest/addr_map run"
+    touches: [sim/common/addr_map.h, tests/unittest/addr_map]
+  - id: dxa-ooo
+    via: script
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa, sim/simx/socket.cpp, sim/simx/socket.h, sim/common/simobject_lib.h]
+    run: >-
+      make -C tests/unittest/dxa_ooo run &&
+      make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1"
+  - id: dxa-packed-workers
+    via: script
+    xlen: [64]
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa, sim/simx/socket.cpp, sim/simx/socket.h, sim/common/simobject_lib.h]
+    run: >-
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2
+      -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
+      -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2
+      -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1"
   - id: hw
     via: script
     run: "make -C hw/unittest"
@@ -283,6 +307,33 @@ tests:
     via: script
     run: "make -C hw/unittest/cache_mshr run"
     touches: [hw/rtl/cache/VX_cache_mshr.sv, hw/unittest/cache_mshr]
+  - id: cache-lazy-fair
+    via: script
+    run: "make -C tests/unittest/cache_lazy_fair run-simx run-rtl"
+    touches: [hw/rtl/cache, hw/unittest/cache, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_lazy_fair]
+  - id: cache-nc-rsp
+    via: script
+    run: "make -C tests/unittest/cache_nc_rsp run"
+    touches: [sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_nc_rsp]
+  - id: cache-queue-boundaries
+    via: script
+    run: "make -C tests/unittest/cache_queues run"
+    touches:
+      - sim/common/simobject.h
+      - sim/simx/mem/cache.cpp
+      - sim/simx/mem/cache.h
+      - sim/simx/mem/cache_cluster.cpp
+      - sim/common/simobject_lib.h
+      - tests/unittest/cache_ports.h
+      - sim/simx/socket.cpp
+      - sim/simx/types.h
+      - tests/unittest/cache_simx.mk
+      - tests/unittest/cache_queues
+  - id: dcache-client-slots
+    via: script
+    run: "make -C tests/unittest/dcache_client_slots run"
+    touches: [sim/simx/constants.h, sim/simx/mem/mem_coalescer.h, sim/simx/mem/mem_coalescer.cpp, sim/simx/mem/lsu_mem_adapter.h, sim/simx/mem/lsu_mem_adapter.cpp, tests/unittest/dcache_client_slots]
+
   # TLB miss stations under a saturated walker: the L2 TLB's (and the dMMU's)
   # VX_tlb_mshr must issue every pending miss within a bounded number of walks.
   # A lowest-entry-first issue let the low entries recycle ahead of a waiting
@@ -492,3 +543,29 @@ tests:
     run: "rc=0; for t in rtu_tri_pe rtu_box_pe rtu_xform; do make -C hw/unittest/$t clean; if CONFIGS=-DVX_DBG_RTU_PE_FAULT make -C hw/unittest/$t run; then echo \"CONTROL: $t passed with the fault\"; rc=1; fi; make -C hw/unittest/$t clean; done; [ $rc -eq 0 ] && exit 1 || exit 0"
     expect_fail: true
     touches: [hw/rtl/rtu, hw/unittest/rtu_tri_pe, hw/unittest/rtu_box_pe, hw/unittest/rtu_xform]
+
+  - id: dram-memory-adapter
+    via: script
+    run: "make -C tests/unittest/mem_adapter run"
+    touches:
+      - sim/common/dram_memory_adapter.h
+      - sim/common/dram_sim.cpp
+      - sim/common/dram_sim.h
+      - sim/rtlsim/processor.cpp
+      - sim/rtlsim/rtlsim_shim.sv
+      - sim/rtlsim/split_read_responses.h
+      - sim/simx/mem/memory.cpp
+      - sim/simx/mem/stream_xbar.h
+      - sim/simx/processor.cpp
+      - tests/unittest/mem_adapter
+
+  - id: dram-controller
+    via: script
+    run: "VORTEX_DRAM_MODEL=ramulator make -C tests/unittest/dram_sim run"
+    touches:
+      - sim/common/dram_sim.cpp
+      - sim/common/dram_sim.h
+      - sw/common/dram_timing.h
+      - third_party/Makefile
+      - third_party/ramulator_vortex
+      - tests/unittest/dram_sim

@@ -59,6 +59,10 @@ public:
 #endif
   };
 
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  static MemReqMerge::Ptr dxa_req_port(const char* name, bool noc);
+#endif
+
   // The registered stages of the socket's memory ports.
   std::vector<SimPortOut<MemReq>*> mem_req_out;
   std::vector<SimPortIn<MemRsp>*>  mem_rsp_in;

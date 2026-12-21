@@ -443,7 +443,10 @@ to fetch and no level below: [`VX_lmem_unit.sv`](../../hw/rtl/mem/VX_lmem_unit.s
 commits in place. [`VX_lmem_switch.sv`](../../hw/rtl/mem/VX_lmem_switch.sv)
 passes the attribute through unchanged on the local path.
 
-The bank is single-ported, so an atomic owns it for three cycles:
+By default, each bank has a single port. Even with the optional TCU read
+port or [per-block row engines](lsu_pipeline_design.md#per-block-row-engines),
+an atomic retains exclusive access through write-back. A single-word atomic
+uses three cycles.
 
 | cycle | bank | reservation |
 |---|---|---|

@@ -866,7 +866,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_mem_bus_if #(
         .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
-    ) dxa_gmem_bus_if[1]();
+    ) dxa_gmem_bus_if[`VX_CFG_DXA_MEM_PORTS]();
+
+    `STATIC_ASSERT((`VX_CFG_DXA_MEM_PORTS >= 1) && (`VX_CFG_DXA_MEM_PORTS <= L1_MEM_PORTS), ("invalid DXA_MEM_PORTS"))
 
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
@@ -887,7 +889,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_dxa_core #(
         .INSTANCE_ID    (`SFORMATF(("%s-dxa", INSTANCE_ID))),
         .NUM_REQS       (`VX_CFG_SOCKET_SIZE),
-        .GMEM_OUT_PORTS (1)
+        .GMEM_OUT_PORTS (`VX_CFG_DXA_MEM_PORTS)
     ) dxa_core (
         .clk              (clk),
         .reset            (reset),
@@ -970,10 +972,12 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     );
 `endif
 `ifdef VX_CFG_EXT_DXA_ENABLE
-    VX_mem_bus_connect unit_mem_bus_ummu_dxa_idx_connect (
-        .bus_in_if  (dxa_gmem_bus_if[0]),
-        .bus_out_if (unit_mem_bus_if[UMMU_DXA_IDX])
-    );
+    for (genvar i = 0; i < `VX_CFG_DXA_MEM_PORTS; ++i) begin : g_ummu_dxa
+        VX_mem_bus_connect dxa_connect (
+            .bus_in_if  (dxa_gmem_bus_if[i]),
+            .bus_out_if (unit_mem_bus_if[UMMU_DXA_IDX + i])
+        );
+    end
 `endif
 
     VX_mmu_fault_if ummu_fault_if();
@@ -1025,7 +1029,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
     ///////////////////////////////////////////////////////////////////////////
 
-    wire mem_arb_empty;
+    wire [L1_MEM_PORTS-1:0] port_arb_empty;
+    wire mem_arb_empty = (& port_arb_empty);
 
     // The icache and dcache memory ports on the L2 word: a narrower L1 sector
     // rides its slot of the word.
@@ -1054,8 +1059,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // L2-facing memory ports. Port 0 arbitrates icache and dcache with the
     // socket-resident units' memory ports (tcache, rtcache, DXA gmem) as
     // peers; priority order keeps icache first and DXA bulk traffic last so
-    // it cannot starve core fetch/load traffic. Ports 1.. carry the extra
-    // dcache banks straight through.
+    // it cannot starve core fetch/load traffic. Each extra port gives its dcache bank priority over DXA.
     for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_mem_bus_if
         if (i == 0) begin : g_i0
             VX_mem_bus_if #(
@@ -1144,14 +1148,84 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 .reset    (reset),
                 .in_fire  (arb_in_fire),
                 .out_fire (socket_arb_out_if[0].req_valid && socket_arb_out_if[0].req_ready),
-                .empty    (mem_arb_empty)
+                .empty    (port_arb_empty[0])
             );
 
             VX_mem_bus_connect mem_bus_0_connect (
                 .bus_in_if  (socket_arb_out_if[0]),
                 .bus_out_if (mem_bus_if[0])
             );
+        end else if (`VX_CFG_EXT_DXA_ENABLED && (i < `VX_CFG_DXA_MEM_PORTS)) begin : g_i_dxa
+            // the dcache's port i ahead of the DXA's port i
+            localparam PORT_ARB_TAG_WIDTH = SOCKET_MEM_TAG_WIDTH + 1;
+            VX_mem_bus_if #(
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+                .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
+            ) port_arb_in_if[2]();
+
+            VX_mem_bus_if #(
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+                .TAG_WIDTH (PORT_ARB_TAG_WIDTH)
+            ) port_arb_out_if[1]();
+
+            VX_mem_bus_connect d_connect (
+                .bus_in_if(dcache_l2_bus_if[i]),
+                .bus_out_if(port_arb_in_if[0])
+            );
+        `ifdef VX_CFG_EXT_DXA_ENABLE
+        `ifdef SOCKET_UNIT_MMU_ENABLE
+            VX_mem_bus_connect dxa_connect (
+                .bus_in_if(unit_phys_bus_if[UMMU_DXA_IDX + i]),
+                .bus_out_if(port_arb_in_if[1])
+            );
+        `else
+            VX_mem_bus_connect dxa_connect (
+                .bus_in_if(dxa_gmem_bus_if[i]),
+                .bus_out_if(port_arb_in_if[1])
+            );
+        `endif
+        `endif
+
+            VX_mem_bus_arb #(
+                .NUM_INPUTS (2),
+                .NUM_OUTPUTS(1),
+                .DATA_SIZE  (`VX_CFG_L2_WORD_SIZE),
+                .TAG_WIDTH  (SOCKET_MEM_TAG_WIDTH),
+                .TAG_SEL_IDX(0),
+                .ARBITER    ("P"), // dcache first
+                .REQ_HOLD_STALL(1),
+                .REQ_OUT_BUF((`VX_CFG_NOC_GROUP_SIZE != 0) ? 3 : 0),
+                .RSP_OUT_BUF(0)
+            ) mem_arb (
+                .clk        (clk),
+                .reset      (reset),
+                .bus_in_if  (port_arb_in_if),
+                .bus_out_if (port_arb_out_if)
+            );
+
+            wire [1:0] arb_in_fire;
+            for (genvar j = 0; j < 2; ++j) begin : g_arb_in_fire
+                assign arb_in_fire[j] = port_arb_in_if[j].req_valid && port_arb_in_if[j].req_ready;
+            end
+            VX_mem_req_pending #(
+                .NUM_INPUTS  (2),
+                .NUM_OUTPUTS (1)
+            ) mem_arb_pending (
+                .clk      (clk),
+                .reset    (reset),
+                .in_fire  (arb_in_fire),
+                .out_fire (port_arb_out_if[0].req_valid && port_arb_out_if[0].req_ready),
+                .empty    (port_arb_empty[i])
+            );
+
+            `ASSERT_STALL_HOLD(mem_bus_if[i].req_valid, mem_bus_if[i].req_ready, mem_bus_if[i].req_data)
+
+            VX_mem_bus_connect out_connect (
+                .bus_in_if(port_arb_out_if[0]),
+                .bus_out_if(mem_bus_if[i])
+            );
         end else begin : g_i
+            assign port_arb_empty[i] = 1'b1;
             VX_mem_bus_if #(
                 .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
                 .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)

@@ -908,8 +908,7 @@ tests:
   args: -m 128 -n 128 -k 64
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 32, warps: 8, cores: 2}
-# Two LSU blocks: the TCU's operand reads use the local memory's second bank
-# port and run beside the DXA's writes.
+# Two LSU blocks still share the single-ported banks by default.
 - id: perf_gate-wgmma-dxa-lsu2
   check: perf_gate
   via: blackbox
@@ -917,6 +916,40 @@ tests:
   args: -m 128 -n 128 -k 64
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 32, warps: 8}
+# The dedicated read port lets WGMMA fetch operands alongside disjoint DXA writes.
+- id: model_parity-wgmma-dxa-rdport
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: sgemm_tcu_wg_dxa
+  args: -m 128 -n 128 -k 64
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16
+    -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_LMEM_TCU_RDPORT_ENABLE
+  shape: {threads: 32, warps: 8}
+# On RV32 the eight banks form a half-block row. Read collisions must use
+# the DXA byte enables for the correct half of the block.
+- id: model_parity-lmem-rdport-linear
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DB_KMAJOR
+    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
+  shape: {threads: 8, warps: 16}
+- id: model_parity-lmem-rdport-swizzle
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DB_KMAJOR -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=3
+    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
+  shape: {threads: 8, warps: 16}
 # Sparse WGMMA consumer fed by a DXA producer pipeline.
 - id: model_parity-wgmma-sp-dxa-lsu2
   check: model_parity
@@ -1120,3 +1153,72 @@ tests:
   shape:
     threads: 8
     warps: 16
+
+- id: dxa_rowmix-row
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_rowmix
+  args: -x8 -r3 -g4
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DCACHE_NUM_BANKS=2 -DVX_CFG_NUM_DXA_CORES=4
+    -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_CONTEXTS=1
+- id: dxa_rowmix-base
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_rowmix
+  args: -x8 -r3 -g4
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32
+# A row can hold two RV32 or four RV64 cache lines. Exercise both packed and isolated writes.
+- id: model_parity-rowmix-row
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: dxa_rowmix
+  args: -x8 -r16 -g8
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DCACHE_NUM_BANKS=2 -DVX_CFG_NUM_DXA_CORES=4
+    -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_CONTEXTS=1
+
+# With DXA idle, the D-cache still crosses the shared NoC arbiter on port 1.
+- id: model_parity-dxa-idle-shared-port
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: sgemm
+  args: -n64
+  touches: [hw/rtl/VX_socket.sv, sim/simx/socket.cpp, sim/common/simobject_lib.h]
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8
+    -DVX_CFG_NUM_OPCS=2 -DVX_CFG_DISPATCH_QUEUE_SIZE=2
+    -DVX_CFG_NUM_ALU_LANES=4 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
+    -DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1
+    -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_NOC_GROUP_SIZE=1
+    -DVX_CFG_NOC_UPLINK_PORTS=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+  shape: {l2cache: true}
+
+- id: model_parity-bwstream-dxa-group
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: bwstream_dxa
+  args: -e256 -n16 -d4 -c0
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
+    -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+    -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_L2_LINK_LATENCY=20
+    -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=4
+  shape: {cores: 4, l2cache: true}
+
+# Two workers on separate memory ports without the grouped interconnect.
+- id: model_parity-bwstream-dxa-ports
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: bwstream_dxa
+  args: -e256 -n32 -d4 -c0
+  flags: --perf=16
+  parity_counters: {prefix: dxa, exact: [transfers, gmem_reads, lmem_writes]}
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
+    -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+    -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_L2_LINK_LATENCY=20
+  shape: {cores: 4, l2cache: true}

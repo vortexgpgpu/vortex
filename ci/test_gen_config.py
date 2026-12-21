@@ -38,6 +38,62 @@ def test_configurations_the_rule_allows_resolve(cflags):
     gc.resolve_config(VX_CONFIG, cflags, xlen=32)
 
 
+@pytest.mark.parametrize("shared", ["MULTI_REQ_ENABLE", "STORE_MERGE_ENABLE"])
+@pytest.mark.parametrize("option", ["WR_ROW_ENABLE", "TCU_RDPORT_ENABLE"])
+def test_lmem_exclusive_engines(shared, option):
+    flags = f"-DVX_CFG_LMEM_{option}"
+    gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    with pytest.raises(ValueError, match=f"LMEM_{shared}"):
+        gc.resolve_config(VX_CONFIG, flags + f" -DVX_CFG_LMEM_{shared}", xlen=32)
+
+
+def test_lmem_read_engines_require_write_engines():
+    with pytest.raises(ValueError, match="requires VX_CFG_LMEM_WR_ROW_ENABLE"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_LMEM_RD_ROW_ENABLE", xlen=32)
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_lmem_byte_merging(xlen):
+    unit = "-DVX_CFG_LMEM_STORE_MERGE_UNIT=1"
+    merge = "-DVX_CFG_LMEM_STORE_MERGE_ENABLE"
+    with pytest.raises(ValueError, match="LMEM_STORE_MERGE_UNIT"):
+        gc.resolve_config(VX_CONFIG, unit, xlen=xlen)
+    with pytest.raises(ValueError, match="LMEM_STORE_MERGE_UNIT"):
+        gc.resolve_config(VX_CONFIG, merge + " -DVX_CFG_LMEM_STORE_MERGE_UNIT=2", xlen=xlen)
+    with pytest.raises(ValueError, match="LMEM_MULTI_REQ_ENABLE"):
+        gc.resolve_config(VX_CONFIG, f"{merge} {unit} -DVX_CFG_LMEM_MULTI_REQ_ENABLE", xlen=xlen)
+    gc.resolve_config(VX_CONFIG, f"{merge} {unit} -DVX_CFG_LMEM_WR_ROW_ENABLE", xlen=xlen)
+
+
+@pytest.mark.parametrize("key, value", [
+    ("DCACHE_WORD_SIZE", 32),
+    ("DCACHE_WORD_SIZE", 0),
+    ("DCACHE_CHANNELS", 3),
+    ("DCACHE_CHANNELS", 0),
+])
+def test_invalid_coalescer_geometry_is_rejected(key, value):
+    with pytest.raises(ValueError, match="VX_CFG_" + key):
+        gc.resolve_config(VX_CONFIG, f"-DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_{key}={value}", xlen=32)
+
+
+def test_unmerged_lanes_need_one_channel_each():
+    flags = "-DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_DCACHE_WORD_SIZE=4"
+    gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    with pytest.raises(ValueError, match="VX_CFG_DCACHE_CHANNELS"):
+        gc.resolve_config(VX_CONFIG, flags + " -DVX_CFG_DCACHE_CHANNELS=2", xlen=32)
+
+
+def test_two_channels_can_serve_one_wide_word():
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_DCACHE_WORD_SIZE=64 "
+                      "-DVX_CFG_DCACHE_CHANNELS=2", xlen=64)
+
+
+def test_dxa_ports_only_need_socket_capacity_when_dxa_is_enabled():
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE", xlen=32)
+    with pytest.raises(ValueError, match="VX_CFG_DXA_MEM_PORTS"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_MEM_PORTS=2", xlen=32)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],

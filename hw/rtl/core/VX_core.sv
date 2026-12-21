@@ -115,13 +115,23 @@ import VX_tcu_pkg::*;
 
     // the LSU blocks' memory paths
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_path_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lmem_store_empty;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty;
+    if (`VX_CFG_LMEM_ENABLED && `VX_CFG_LMEM_WR_ROW_ENABLED && (`VX_CFG_NUM_LSU_BLOCKS > 1)) begin : g_row_drain
+        assign lsu_store_empty = lsu_path_empty & lmem_store_empty;
+    end else begin : g_shared_drain
+        assign lsu_store_empty = lsu_path_empty;
+        `UNUSED_VAR (lmem_store_empty)
+    end
 `ifdef VX_CFG_LMEM_ENABLE
     VX_lsu_mem_if #(
         .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
         .DATA_SIZE (LSU_WORD_SIZE),
         .TAG_WIDTH (LSU_TAG_WIDTH)
     ) lsu_lmem_if[`VX_CFG_NUM_LSU_BLOCKS]();
+`else
+    assign lmem_store_empty = '1;
 `endif
     VX_mem_bus_if #(
         .DATA_SIZE (DCACHE_WORD_SIZE),
@@ -700,7 +710,7 @@ import VX_tcu_pkg::*;
                 .lsu_coalescer_misses (lsu_coalescer_misses[i]),
             `endif
                 .lsu_sched_empty      (lsu_sched_empty[i]),
-                .lsu_store_empty      (lsu_store_empty[i]),
+                .lsu_store_empty      (lsu_path_empty[i]),
                 .lsu_busy             (lsu_busy[i]),
             `ifdef VX_CFG_LMEM_ENABLE
                 .lmem_if              (lsu_lmem_if[i]),
@@ -940,7 +950,7 @@ import VX_tcu_pkg::*;
                     .lsu_coalescer_misses (lsu_coalescer_misses[i]),
                 `endif
                     .lsu_sched_empty      (lsu_sched_empty[i]),
-                    .lsu_store_empty      (lsu_store_empty[i]),
+                    .lsu_store_empty      (lsu_path_empty[i]),
                     .lsu_busy             (lsu_busy[i]),
                 `ifdef VX_CFG_LMEM_ENABLE
                     .lmem_if              (lsu_lmem_if[i]),
@@ -1030,7 +1040,7 @@ import VX_tcu_pkg::*;
                 .lsu_coalescer_misses (lsu_coalescer_misses),
             `endif
                 .lsu_sched_empty      (lsu_sched_empty),
-                .lsu_store_empty      (lsu_store_empty),
+                .lsu_store_empty      (lsu_path_empty),
                 .lsu_busy             (lsu_busy),
             `ifdef VX_CFG_LMEM_ENABLE
                 .lmem_if              (lsu_lmem_if),
@@ -1114,6 +1124,7 @@ import VX_tcu_pkg::*;
     `endif
     `ifdef VX_CFG_LMEM_ENABLE
         .lmem_if         (lsu_lmem_if),
+        .lmem_store_empty(lmem_store_empty),
     `endif
         .lsu_dcache_bus_if (lsu_dcache_bus_if),
         .dcr_flush_if    (dcr_flush_dcache_if),

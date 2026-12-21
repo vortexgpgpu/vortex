@@ -83,7 +83,16 @@ inline constexpr uint32_t LSU_QUEUE_OUT_SIZE = (VX_CFG_LSU_PENDING_SIZE > (VX_CF
 // is decoupled from LSU_LINE_SIZE via VX_CFG_DCACHE_WORD_SIZE so channels/banks
 // scale independently of the LSU pipe count (Feature A). Default = LSU_LINE_SIZE.
 inline constexpr uint32_t DCACHE_WORD_SIZE= VX_CFG_DCACHE_WORD_SIZE;
-inline constexpr uint32_t DCACHE_CHANNELS = __UP((VX_CFG_NUM_LSU_LANES * XLENB) / DCACHE_WORD_SIZE);
+inline constexpr uint32_t DCACHE_CHANNELS = VX_CFG_DCACHE_CHANNELS;
+static_assert(DCACHE_CHANNELS != 0 && (VX_CFG_NUM_LSU_LANES % DCACHE_CHANNELS) == 0,
+              "DCACHE_CHANNELS must divide NUM_LSU_LANES");
+static_assert((VX_CFG_NUM_LSU_LANES > 1 && DCACHE_WORD_SIZE > LSU_WORD_SIZE)
+           || DCACHE_CHANNELS == VX_CFG_NUM_LSU_LANES,
+              "without a coalescer, DCACHE_CHANNELS must equal NUM_LSU_LANES");
+// A private, directly linked cache holds a merged read in its own register.
+inline constexpr uint32_t DCACHE_CLIENT_RSP_SLOTS =
+    (VX_CFG_DCACHE_ENABLED && VX_CFG_NUM_DCACHES == VX_CFG_SOCKET_SIZE
+     && VX_CFG_L1_LINK_LATENCY == 0 && VX_CFG_DCACHE_READ_MERGE && DCACHE_CHANNELS > 1) ? 2 : 3;
 inline constexpr uint32_t VX_CFG_DCACHE_NUM_REQS	= (VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS);
 
 inline constexpr uint32_t NUM_SOCKETS     = __UP(VX_CFG_NUM_CORES / VX_CFG_SOCKET_SIZE);
@@ -114,7 +123,7 @@ inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS =
 inline constexpr uint32_t UMMU_TCACHE_IDX  = 0;
 inline constexpr uint32_t UMMU_RTCACHE_IDX = UMMU_TCACHE_IDX + VX_CFG_EXT_TEX_ENABLED;
 inline constexpr uint32_t UMMU_DXA_IDX     = UMMU_RTCACHE_IDX + VX_CFG_EXT_RTU_ENABLED;
-inline constexpr uint32_t UMMU_NUM_REQS    = VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED + VX_CFG_EXT_DXA_ENABLED;
+inline constexpr uint32_t UMMU_NUM_REQS = VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED + VX_CFG_EXT_DXA_ENABLED * VX_CFG_DXA_MEM_PORTS;
 
 // Under VM, the cluster unit MMU translates the rcache and ocache memory ports.
 #if defined(VX_CFG_VM_ENABLE) && (defined(VX_CFG_EXT_RASTER_ENABLE) || defined(VX_CFG_EXT_OM_ENABLE))
@@ -130,7 +139,18 @@ inline constexpr uint32_t CMMU_NUM_REQS = VX_CFG_EXT_RASTER_ENABLED + VX_CFG_EXT
 
 // Demand clients of the cluster L2 (sockets and gfx caches), excluding the
 // walker's PTE-fetch slot.
-inline constexpr uint32_t VX_CFG_L2_DEMAND_REQS  = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
+// With SM groups the L2 sees each group's uplink lanes instead of every
+// socket port.
+inline constexpr uint32_t NOC_GROUP_PORTS = VX_CFG_NOC_GROUP_SIZE * VX_CFG_L1_MEM_PORTS;
+inline constexpr uint32_t NOC_NUM_GROUPS  = (VX_CFG_NOC_GROUP_SIZE != 0) ? (NUM_SOCKETS / VX_CFG_NOC_GROUP_SIZE) : 0;
+inline constexpr uint32_t VX_CFG_L2_DEMAND_REQS  = (VX_CFG_NOC_GROUP_SIZE != 0)
+    ? NOC_NUM_GROUPS * VX_CFG_NOC_UPLINK_PORTS
+    : NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
+static_assert((VX_CFG_NOC_GROUP_SIZE == 0) || (NUM_SOCKETS % VX_CFG_NOC_GROUP_SIZE) == 0,
+              "NOC_GROUP_SIZE must divide the socket count");
+#if (VX_CFG_NOC_GROUP_SIZE != 0) && (defined(VX_CFG_EXT_OM_ENABLE) || defined(VX_CFG_EXT_RASTER_ENABLE))
+#error "SM groups do not carry the cluster-resident graphics caches"
+#endif
 #ifdef VX_CFG_VM_ENABLE
 // With one cluster, an L2 and no L3, the cluster L2 is the LLC and carries
 // the device walker's PTE fetches on one extra client slot; in every other
@@ -139,12 +159,14 @@ inline constexpr uint32_t PTW_ON_L2              = ((VX_CFG_NUM_CLUSTERS == 1)
                                                  && (VX_CFG_L2_ENABLED != 0)
                                                  && (VX_CFG_L3_ENABLED == 0)) ? 1 : 0;
 inline constexpr uint32_t VX_CFG_L2_NUM_REQS     = VX_CFG_L2_DEMAND_REQS + PTW_ON_L2;
+inline constexpr uint32_t VX_CFG_L2_BANK_REQS     = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS + PTW_ON_L2;
 inline constexpr uint32_t VX_CFG_L2_PTW_IDX      = VX_CFG_L2_DEMAND_REQS;
 inline constexpr uint32_t VX_CFG_L3_NUM_REQS     = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS
                                                  + ((PTW_ON_L2 == 0) ? 1u : 0u);
 inline constexpr uint32_t VX_CFG_L3_PTW_IDX      = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS;
 #else
 inline constexpr uint32_t VX_CFG_L2_NUM_REQS     = VX_CFG_L2_DEMAND_REQS;
+inline constexpr uint32_t VX_CFG_L2_BANK_REQS     = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
 inline constexpr uint32_t VX_CFG_L3_NUM_REQS     = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS;
 #endif
 

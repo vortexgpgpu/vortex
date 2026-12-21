@@ -519,8 +519,10 @@ does.
 
 The `Q + 1` buffers share the local memory's DMA row-read port through a
 fixed-priority arbiter in `VX_tcu_tbuf`, A buffers first. The copy engine
-writes through the separate DMA row-write port; with both pending, a row write
-and a row read alternate ([`VX_lmem_unit.sv`](../../hw/rtl/mem/VX_lmem_unit.sv)).
+writes through the separate DMA row-write port. By default, when both ports
+have work, [`VX_lmem_unit.sv`](../../hw/rtl/mem/VX_lmem_unit.sv) alternates
+reads and writes. The optional TCU read port lets a refill proceed during a
+write to another row (see [Per-block row engines](lsu_pipeline_design.md#per-block-row-engines)).
 Only an A buffer's refill leaves its block. Sub-word extraction happens in the
 core.
 

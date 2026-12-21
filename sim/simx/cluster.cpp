@@ -12,6 +12,9 @@
 // limitations under the License.
 
 #include "cluster.h"
+#if VX_CFG_NOC_GROUP_SIZE != 0
+#include "mem/noc.h"
+#endif
 #include <algorithm>
 #include "socket.h"
 #include "core.h"
@@ -84,35 +87,41 @@ public:
       // and a transfer's fills carry across the launch reset
       SimPlatform::LaunchKeepScope keep(CP_ON_L2 != 0);
       l2cache_ = Cache::Create(sname, Cache::Config{
-        !VX_CFG_L2_ENABLED,
-        VX_CFG_L2_SIZE,          // size
-        log2ceil(VX_CFG_L2_LINE_SIZE),// L
-        log2ceil(VX_CFG_L2_SECTOR_SIZE),// S
-        log2ceil(VX_CFG_L2_WORD_SIZE), // W
-        VX_CFG_L2_NUM_WAYS,            // ways
-        log2ceil(VX_CFG_L2_NUM_BANKS), // B
-        VX_CFG_XLEN,                   // address bits
-        L2_CACHE_REQS,                 // request size
-        VX_CFG_L2_MEM_PORTS,           // memory ports
-        VX_CFG_L2_WRITEBACK,           // write-back
-        false,                  // write response
-        VX_CFG_L2_MSHR_SIZE,           // mshr size
-        VX_CFG_L2_LATENCY,             // pipeline latency
-        VX_CFG_L2_REPL_POLICY,         // replacement policy
-        (VX_CFG_L2_ENABLED != 0) && (VX_CFG_L3_ENABLED == 0), // is_llc
-        true,                          // non-cacheable bypass
-        (VX_CFG_L2_BANK_HASH != 0) && (VX_CFG_L2_NUM_BANKS > 1), // bank_hash
-        L2_SHARED_LLC,                 // shared_llc
-        VX_CFG_L2_LAZY_FETCH != 0,     // lazy_fetch
-        true,                          // core-response register (behind the bypass layer)
-        0,                             // read_merge
-        CP_ON_L2 != 0,                 // write_around
-        VX_CFG_L2_MRSQ_SIZE != 0,      // memory-response queue
-        false,                         // memory-response slice
-        true,                          // next_is_poc
-        false,                         // line merging
-        true,                          // core-request skid
-      });
+                                          !VX_CFG_L2_ENABLED,
+                                          VX_CFG_L2_SIZE,                                          // size
+                                          log2ceil(VX_CFG_L2_LINE_SIZE),                           // L
+                                          log2ceil(VX_CFG_L2_SECTOR_SIZE),                         // S
+                                          log2ceil(VX_CFG_L2_WORD_SIZE),                           // W
+                                          VX_CFG_L2_NUM_WAYS,                                      // ways
+                                          log2ceil(VX_CFG_L2_NUM_BANKS),                           // B
+                                          VX_CFG_XLEN,                                             // address bits
+                                          L2_CACHE_REQS,                                           // request size
+                                          VX_CFG_L2_MEM_PORTS,                                     // memory ports
+                                          VX_CFG_L2_WRITEBACK,                                     // write-back
+                                          false,                                                   // write response
+                                          VX_CFG_L2_MSHR_SIZE,                                     // mshr size
+                                          VX_CFG_L2_LATENCY,                                       // pipeline latency
+                                          VX_CFG_L2_REPL_POLICY,                                   // replacement policy
+                                          (VX_CFG_L2_ENABLED != 0) && (VX_CFG_L3_ENABLED == 0),    // is_llc
+                                          true,                                                    // non-cacheable bypass
+                                          (VX_CFG_L2_BANK_HASH != 0) && (VX_CFG_L2_NUM_BANKS > 1), // bank_hash
+                                          L2_SHARED_LLC,                                           // shared_llc
+                                          VX_CFG_L2_LAZY_FETCH != 0,                               // lazy_fetch
+                                          true,                                                    // core-response register (behind the bypass layer)
+                                          0,                                                       // read_merge
+                                          CP_ON_L2 != 0,                                           // write_around
+                                          VX_CFG_L2_MRSQ_SIZE,                                     // memory-response queue
+                                          false,                                                   // memory-response slice
+                                          true,                                                    // next_is_poc
+                                          false,                                                   // line merging
+                                          true,                                                    // core-request skid
+                                          false,
+                                          true,
+                                          VX_CFG_L2_CRSQ_SIZE,
+                                          VX_CFG_L2_MREQ_SIZE,
+                                          VX_CFG_L2_SLICE_BIND ? VX_CFG_L2_SLICE_GRANULE : 0,
+                                          VX_CFG_EXT_DXA_ENABLED && VX_CFG_DXA_MEM_PORTS > 1,     // shared DXA return paths
+                                      });
     }
 
 
@@ -204,6 +213,41 @@ public:
     for (uint32_t i = 0; i < VX_CFG_L2_DEMAND_REQS; ++i) {
       l2arb->ReqOut.at(i).bind(l2cache_->core_req_in.at(i));
       l2cache_->core_rsp_out.at(i)->bind(&l2arb->RspIn.at(i));
+    }
+#elif VX_CFG_NOC_GROUP_SIZE != 0
+    // SM groups: a group's socket ports reach its switch, and the switch
+    // reaches the L2 over the group's uplink lanes.
+    static_assert(ispow2(VX_CFG_NOC_UPLINK_PORTS), "NOC_UPLINK_PORTS must be a power of two");
+    constexpr uint32_t kLanes = VX_CFG_NOC_UPLINK_PORTS;
+    for (uint32_t g = 0; g < NOC_NUM_GROUPS; ++g) {
+      snprintf(sname, 100, "%s-noc-switch%d", name.c_str(), g);
+      auto sw = NocSwitch::Create(sname, NOC_GROUP_PORTS, kLanes, log2ceil(VX_CFG_L2_WORD_SIZE));
+      for (uint32_t i = 0; i < VX_CFG_NOC_GROUP_SIZE; ++i) {
+        auto &socket = sockets_.at(g * VX_CFG_NOC_GROUP_SIZE + i);
+        for (uint32_t j = 0; j < VX_CFG_L1_MEM_PORTS; ++j) {
+          uint32_t in = i * VX_CFG_L1_MEM_PORTS + j;
+          socket->mem_req_out.at(j)->bind(&sw->ReqIn.at(in));
+          socket->mem_rsp_in.at(j)->set_registered_ready(true);
+          sw->RspOut.at(in).bind(socket->mem_rsp_in.at(j));
+#ifdef VX_CFG_EXT_DXA_ENABLE
+          if (j < VX_CFG_DXA_MEM_PORTS) {
+            // The extra ports' RegMerge owns its own credits. Port zero
+            // crosses on the socket arbiter's registered request instead.
+            if (j == 0) {
+              socket->mem_req_out.at(j)->set_boundary();
+            }
+            sw->RspOut.at(in).set_boundary();
+          }
+#endif
+        }
+      }
+      for (uint32_t u = 0; u < kLanes; ++u) {
+        uint32_t lane = g * kLanes + u;
+        auto &input = *l2cache_->core_req_in.at(lane);
+        input.set_registered_ready(true);
+        bind_l2_link(lane, sw->ReqOut.at(u).out, input, *l2cache_->core_rsp_out.at(lane), sw->RspIn.at(u));
+        sw->observe_delivery(u, input);
+      }
     }
 #else
     // No cluster-resident gfx caches: direct sockets → L2.
@@ -551,13 +595,10 @@ public:
     perf_stats.om     = om_core_->perf_stats();
     perf_stats.ocache = ocache_->perf_stats();
 #endif
-#if defined(VX_CFG_EXT_DXA_ENABLE) || defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE)
-    // Socket-resident units (TEX/RTU/DXA) aggregate across sockets.
+#if defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE)
+    // Socket-resident units (TEX/RTU) aggregate across sockets.
     for (auto& socket : sockets_) {
       auto socket_perf = socket->perf_stats();
-#ifdef VX_CFG_EXT_DXA_ENABLE
-      perf_stats.dxa += socket_perf.dxa;
-#endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
       perf_stats.tex    += socket_perf.tex;
       perf_stats.tcache += socket_perf.tcache;

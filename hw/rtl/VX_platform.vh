@@ -18,6 +18,15 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 
+// Keep a hard error when Verilator is invoked with -Wno-fatal.
+`ifdef VERILATOR
+`define ELABORATION_ERROR(msg) \
+    $fatal(1, msg); \
+    VX_invalid_elaboration_configuration invalid_configuration();
+`else
+`define ELABORATION_ERROR(msg) $fatal(1, msg);
+`endif
+
 `ifdef SIMULATION
 
 `define STATIC_ASSERT(cond, msg) \
@@ -43,6 +52,20 @@
         if (!reset) begin         \
             `ASSERT(cond, msg);   \
         end                       \
+    end
+
+// fsim evaluates clocked immediate assertions but skips concurrent properties.
+`define ASSERT_STALL_HOLD(vld, rdy, payload) \
+    if (1) begin : g_stall_hold_`__LINE__ \
+        reg stalled; \
+        reg [$bits(payload)-1:0] held; \
+        always @(posedge clk) begin \
+            if (!reset && stalled) begin \
+                `ASSERT((vld) && (payload) == held, ("%t: %m: stalled transfer changed", $time)); \
+            end \
+            stalled <= !reset && (vld) && !(rdy); \
+            held <= (payload); \
+        end \
     end
 
 `ifndef TRACING_ALL
@@ -143,6 +166,7 @@
 `define PACKAGE_ASSERT(cond)
 `define ERROR(msg)                  //
 `define ASSERT(cond, msg)           //
+`define ASSERT_STALL_HOLD(vld, rdy, payload)
 `define RUNTIME_ASSERT(cond, msg)
 
 `define DEBUG_BLOCK(x)
