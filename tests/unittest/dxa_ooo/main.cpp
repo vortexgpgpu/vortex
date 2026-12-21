@@ -129,14 +129,22 @@ void send_response(Driver *driver, const MemReq &request, uint8_t value) {
   driver->rsp_out.at(0).send(MemRsp(request.tag, 0, 1, make_response_data(value)));
 }
 
-void check_write(const MemReq &write, uint64_t expected_addr,
-                 uint8_t expected_data, bool expected_notify) {
-  if (write.addr != expected_addr)
-    fail("response wrote an unexpected LMEM address");
-  if (!write.data || write.data->at(0) != expected_data)
-    fail("response wrote unexpected data");
-  if (write.flags.dxa_notify_done != expected_notify)
-    fail("response carried an unexpected completion flag");
+void check_line(Sink *sink, uint64_t addr, uint8_t value, bool completes) {
+  // A line takes multiple writes when the LMEM bank row is narrower.
+  constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;
+  constexpr uint32_t beat = std::min(line_size, DxaCore::LMEM_ROW_SIZE);
+  for (uint32_t offset = 0; offset < line_size; offset += beat) {
+    auto write = wait_for_lmem_write(sink);
+    uint64_t mask = (~uint64_t(0) >> (64 - beat)) << offset;
+    if (write.addr != addr || write.byteen != mask)
+      fail("response wrote unexpected LMEM bytes");
+    if (!write.data || !std::all_of(write.data->begin() + offset,
+                                    write.data->begin() + offset + beat,
+                                    [value](uint8_t byte) { return byte == value; }))
+      fail("response wrote unexpected data");
+    if (write.flags.dxa_notify_done != (completes && offset + beat == line_size))
+      fail("response carried an unexpected completion flag");
+  }
 }
 
 } // namespace
@@ -271,23 +279,28 @@ int main() {
       reads.at(2).addr != gmem_base + 2 * line_size)
     fail("unexpected GMEM request addresses");
 
-  // C is the last work item. Even if it returns first, its completion write
-  // must remain deferred while A and B are outstanding.
+  // A single context reserves completion for the last issued line.
+  // Multiple contexts complete on the last outstanding line instead.
+  constexpr bool deferred = VX_CFG_DXA_CONTEXTS == 1;
   send_response(driver.get(), reads.at(2), 0xcc);
-  tick(8);
-  if (!sink->lmem.at(0).empty())
-    fail("last response drained before older outstanding requests");
+  if constexpr (deferred) {
+    tick(8);
+    if (!sink->lmem.at(0).empty())
+      fail("last response drained before older outstanding requests");
+  } else {
+    check_line(sink.get(), smem_base + 2 * line_size, 0xcc, false);
+  }
 
-  // B is ready and is not the last work item, so it must bypass A.
   send_response(driver.get(), reads.at(1), 0xbb);
-  check_write(wait_for_lmem_write(sink.get()), smem_base + line_size, 0xbb,
-              false);
-
-  // Once A completes, the previously deferred C response must drain last.
+  check_line(sink.get(), smem_base + line_size, 0xbb, false);
   send_response(driver.get(), reads.at(0), 0xaa);
-  check_write(wait_for_lmem_write(sink.get()), smem_base, 0xaa, false);
-  check_write(wait_for_lmem_write(sink.get()), smem_base + 2 * line_size, 0xcc,
-              true);
+  check_line(sink.get(), smem_base, 0xaa, !deferred);
+  if constexpr (deferred) {
+    check_line(sink.get(), smem_base + 2 * line_size, 0xcc, true);
+  }
+  tick(8);
+  if (!sink->lmem.at(0).empty() || !sink->gmem.at(0).empty())
+    fail("unexpected extra DXA traffic");
 
   std::cout << "PASSED" << std::endl;
   return 0;
