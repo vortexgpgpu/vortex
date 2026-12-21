@@ -2,7 +2,7 @@ ROOT_DIR := $(realpath ../../..)
 include $(ROOT_DIR)/config.mk
 
 SIMX := $(ROOT_DIR)/sim/simx
-TEST := $(SIMX)/tmem_contract
+TEST := $(SIMX)/umma_contract
 CONFIGS := -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 \
            -DVX_CFG_LMEM_NUM_BANKS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE \
            -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DSP \

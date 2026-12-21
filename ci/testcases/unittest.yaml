@@ -222,13 +222,15 @@ tests:
     run: "make -C hw/unittest run-tcu-dsp"
     touches: [hw/rtl/tcu, hw/unittest/tcu_fedp, sw/common/fedp.h]
   - id: hw-tcu-umma
+    tier: full
     via: script
     run: "make -C hw/unittest/tcu_umma run"
     touches: [hw/rtl/tcu/VX_tcu_umma.sv, hw/rtl/tcu/VX_tcu_pkg.sv, hw/unittest/tcu_umma]
-  - id: simx-tmem-contract
+  - id: simx-umma-contract
+    tier: full
     via: script
-    run: "make -C tests/unittest/tmem_contract run"
-    touches: [sim/simx/tcu, tests/unittest/tmem_contract, hw/rtl/tcu/VX_tcu_umma.sv]
+    run: "make -C tests/unittest/umma_contract run"
+    touches: [sim/simx/tcu, tests/unittest/umma_contract, hw/rtl/tcu/VX_tcu_umma.sv]
   # TCU_LD's metadata load: every lane written once with its own word before
   # the result releases, through responses in order, split and reversed.
   - id: hw-tcu-agu
