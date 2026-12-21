@@ -54,10 +54,19 @@
         end                       \
     end
 
+// fsim evaluates clocked immediate assertions but skips concurrent properties.
 `define ASSERT_STALL_HOLD(vld, rdy, payload) \
-    assert property (@(posedge clk) disable iff (reset) \
-        (vld && !rdy) |=> (vld && $stable(payload))) \
-        else $error("%t: %m: stalled transfer changed", $time);
+    if (1) begin : g_stall_hold_`__LINE__ \
+        reg stalled; \
+        reg [$bits(payload)-1:0] held; \
+        always @(posedge clk) begin \
+            if (!reset && stalled) begin \
+                `ASSERT((vld) && (payload) == held, ("%t: %m: stalled transfer changed", $time)); \
+            end \
+            stalled <= !reset && (vld) && !(rdy); \
+            held <= (payload); \
+        end \
+    end
 
 `ifndef TRACING_ALL
 `define TRACING_ON      /* verilator tracing_on */
