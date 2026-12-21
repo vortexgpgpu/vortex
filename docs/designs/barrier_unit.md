@@ -83,6 +83,27 @@ and the warps of its issue slot behind it, while other slots keep their own
 blocks busy. The tensor core's `WG_WAIT` is a wait without this drain
 ([tensor core §3.12](tensor_core_wgmma_engine.md#312--vx_wctl_unit)).
 
+#### Waiting for requests or responses
+
+Two warps can use the same LSU block even when they belong to different
+workgroups. By default a barrier waits for that block to return every load
+response. A cache miss from one workgroup can therefore delay a barrier in
+another.
+
+With `VX_CFG_BAR_DRAIN_SCOPE=1`, a blocking barrier waits for the issuing
+warp's earlier instructions to retire. The LSU blocks that serve the warp
+must have sent all their requests, including any still being coalesced.
+At that point any remaining load responses belong to other warps. Those
+responses can return after the barrier. Unsent requests from other warps
+in the same blocks can still delay it.
+
+A store can leave the LSU before it reaches memory. A local-memory row
+engine must finish the last bank pass of the store. With a pipelined L1
+link, the core also waits for its data request path to drain so that a
+load on another lane cannot overtake a stalled store. The VM path keeps
+this check in both modes. Nonblocking arrivals and transaction updates
+still wait for responses.
+
 ### 2.2 Posted updates
 
 Two units update a barrier without an instruction, through a posted
@@ -344,6 +365,9 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 |---|---|
 | `bar_slot_phase` | a count-1 arrival advances its own slot's phase, with another slot busy |
 | `bar_vis` | a barrier orders the stores before it ahead of the loads after it, across LSU blocks and local memory |
+| `parity-bar-vis-control`, `parity-bar-vis-bar-warp` | warps exchange global and local words while other workgroups stream reads |
+| `bar-vis-warp-scope-bank-stress-link`, `bar-vis-warp-scope-link-order` | stores and loads contend for one bank across an eight-cycle L1 link |
+| `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |
 | `lmem-access-amo-sfu4` | a barrier drains only its own slot's LSU block, with other slots' LR/SC loops busy, at one SFU block per slot |
 | `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx |
@@ -354,4 +378,5 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 |---|---|---|
 | `VX_CFG_NUM_BARRIERS` | 8 | barriers per CTA slot |
 | `VX_CFG_MAX_BAR_EVENTS` | 32 | transactions a barrier holds pending; sets the `events` width |
+| `VX_CFG_BAR_DRAIN_SCOPE` | 0 | set to 1 to let a blocking barrier proceed with other warps' load responses outstanding (§2.1) |
 | `VX_CFG_BAR_ARRIVE_TX_ENABLE` | off | arrive.expect_tx (§4.3); built only with DXA |
