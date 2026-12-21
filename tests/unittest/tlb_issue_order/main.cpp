@@ -23,6 +23,11 @@
 //
 // A system run barely shows the core-side order: a run that backs a core's
 // misses up is bound by walker throughput, which the order does not change.
+//
+// An L1 TLB lane also forwards one hit a cycle, as the RTL's does: its
+// two-entry input stage, whose ready is a register, feeds a two-entry output
+// buffer. A request that held an output slot through its input-stage cycle
+// would let the lane forward only two hits in three cycles.
 
 #include <cstdint>
 #include <cstdlib>
@@ -63,6 +68,45 @@ public:
   SimPortIn<T> in{this, 4, &Sink::take};
   using SimObject<Sink<T>>::SimObject;
   bool take(T &) { return true; }
+};
+
+// The next stage after an L1 TLB lane, as the socket's arbiter is: a two-entry
+// input read in its own tick, one request a cycle, so a slot it frees is seen
+// free a cycle later.
+class Drain : public SimObject<Drain> {
+public:
+  SimPortIn<MemReq> in{this, 2};
+  using SimObject<Drain>::SimObject;
+  void on_tick() {
+    if (in.empty()) {
+      return;
+    }
+    in.pop();
+    uint64_t cycle = SimPlatform::instance().cycles();
+    if (count++ == 0) {
+      first_cycle = cycle;
+    }
+    last_cycle = cycle;
+  }
+  uint64_t count = 0;
+  uint64_t first_cycle = 0;
+  uint64_t last_cycle = 0;
+};
+
+// A core that offers the lane `pending` accesses to one page from its own
+// tick, one whenever the lane's input has room.
+class Source : public SimObject<Source> {
+public:
+  SimPortOut<MemReq> req_out{this};
+  SimPortOut<MemRsp> rsp_out{this};
+  using SimObject<Source>::SimObject;
+  void on_tick() {
+    if (pending != 0 && !req_out.full()) {
+      req_out.send(MemReq(MemOp::LD, FIRST_VPN << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, pending));
+      --pending;
+    }
+  }
+  uint32_t pending = 0;
 };
 
 // The unit's request output ends here, in a one-entry port the test drains
@@ -137,6 +181,24 @@ struct L1Bench {
   }
 };
 
+// One L1 TLB lane in front of the next stage's two-entry input.
+struct L1RateBench {
+  Mmu::Ptr mmu = Mmu::Create("mmu", 1, VX_CFG_DTLB_SIZE, 0, false);
+  Source::Ptr core = Source::Create("core");
+  Drain::Ptr cache = Drain::Create("cache");
+  Sink<MemRsp>::Ptr rsp = Sink<MemRsp>::Create("rsp");
+  Stub<TlbReq, TlbRsp>::Ptr l2 = Stub<TlbReq, TlbRsp>::Create("l2tlb");
+
+  L1RateBench() {
+    core->req_out.bind(&mmu->ReqIn.at(0));
+    core->rsp_out.bind(&mmu->RspIn.at(0));
+    mmu->ReqOut.at(0).bind(&cache->in);
+    mmu->RspOut.at(0).bind(&rsp->in);
+    mmu->TlbMissOut.bind(&l2->held);
+    l2->rsp_out.bind(&mmu->TlbFillIn);
+  }
+};
+
 // The shared TLB's walk station, its link to the walker held by the test.
 struct L2Bench {
   L2Tlb::Ptr l2 = L2Tlb::Create("l2tlb", 1);
@@ -182,6 +244,36 @@ void test_l1_miss_issue(L1Bench &b) {
   check_rotation(order, size, "L1 TLB miss issue");
 }
 
+void test_l1_hit_rate(L1RateBench &b) {
+  constexpr uint32_t hits = 64;
+  b.mmu->set_satp(SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp());
+
+  // The page's translation fills the TLB; its first access replays.
+  b.core->pending = 1;
+  TlbReq req = wait_issue(b.l2->held, "L1 TLB hit rate");
+  b.l2->rsp_out.send(fill_for(req.slot, req.vpn));
+  tick(16);
+  if (b.cache->count != 1) {
+    fail("L1 TLB hit rate: the missed access was not replayed");
+  }
+
+  b.cache->count = 0;
+  b.core->pending = hits;
+  for (uint32_t i = 0; i < 8 * hits && b.cache->count < hits; ++i) {
+    tick();
+  }
+  if (b.cache->count < hits) {
+    fail("L1 TLB hit rate: " + std::to_string(b.cache->count) + " of " +
+         std::to_string(hits) + " hits forwarded");
+  }
+  uint64_t span = b.cache->last_cycle - b.cache->first_cycle + 1;
+  if (span != hits) {
+    fail("L1 TLB hit rate: " + std::to_string(hits) + " hits took " +
+         std::to_string(span) + " cycles, not one a cycle");
+  }
+  std::cout << "L1 TLB hit rate: " << hits << " hits in " << span << " cycles" << std::endl;
+}
+
 void test_l2_walk_issue(L2Bench &b) {
   constexpr uint32_t size = VX_CFG_L2_TLB_MSHR_SIZE;
 
@@ -219,9 +311,11 @@ void test_l2_walk_issue(L2Bench &b) {
 
 int main() {
   L1Bench l1;
+  L1RateBench l1_rate;
   L2Bench l2;
   SimPlatform::instance().reset();
   test_l1_miss_issue(l1);
+  test_l1_hit_rate(l1_rate);
   test_l2_walk_issue(l2);
   std::cout << "PASSED" << std::endl;
   return 0;

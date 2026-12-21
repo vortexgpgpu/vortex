@@ -339,10 +339,9 @@ public:
   SimPortInArray<Type> In;
   SimPortOut<Type> Out;
 
-  RegMerge(const SimContext &ctx, const char *name, uint32_t num_inputs, uint32_t delay,
-           bool hold_grant = false, uint32_t last_slots = 0)
+  RegMerge(const SimContext &ctx, const char *name, uint32_t num_inputs, uint32_t delay, bool hold_grant = false)
       : SimObject<RegMerge<Type>>(ctx, name)
-      , In(this, num_inputs, 2, 0, last_slots)
+      , In(this, num_inputs)
       , Out(this)
       , delay_(delay)
       , sel_bits_(log2ceil(num_inputs))
@@ -653,10 +652,9 @@ public:
               uint32_t rsp_delay,
               uint32_t req_slots = 2,
               uint32_t rsp_slots = 2,
-              uint32_t first_req_slots = 0,
-              uint32_t last_req_slots = 0)
+              uint32_t first_req_slots = 0)
       : SimObject<TxRxArbiter<Req, Rsp>>(ctx, name)
-      , ReqIn(this, num_inputs, req_slots, first_req_slots, last_req_slots)
+      , ReqIn(this, num_inputs, req_slots, first_req_slots)
       , RspOut(this, num_inputs)
       , ReqOut(this, num_outputs)
       , RspIn(this, num_outputs, rsp_slots)
