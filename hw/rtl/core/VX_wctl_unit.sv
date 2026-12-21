@@ -204,10 +204,9 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     // BAR (vx_barrier or vx_barrier_arrive) is a workgroup-scope memory barrier
     // too: the warp's earlier instructions must have reached the LSU, and every
     // request ahead of the barrier must have left the LSU blocks for the L1,
-    // and been taken by the local memory's engines, which keep a line's
-    // requests in order (lsu_store_empty covers both). Otherwise a store still
-    // in one LSU block's path, or waiting at its local-memory input, can lose
-    // arbitration to a load another block issues after the barrier.
+    // or reached the shared LMEM engine. With independent row engines,
+    // lsu_store_empty also waits for the last pass of each earlier write.
+    // Otherwise another block can read the old value between replays.
     // FRAG_RELEASE hands the pixel to the next fragment, so the merge it closes
     // must have drained the same way.
     // Only the LSU blocks that serve the warp hold its requests: the block of

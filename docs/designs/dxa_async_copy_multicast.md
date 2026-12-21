@@ -87,12 +87,13 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   running; port_stalls, a read is ready but its GMEM port refuses it (memory
   back-pressure); drain_stalls, a returned line waits for the LMEM writer;
   outstanding adds the GMEM reads in flight, so outstanding / active is the
-  average a running worker keeps. 0xB0D–0xB12 count, per core, how the
-  single-ported LMEM banks are shared, one row a cycle: the rows the LSU
-  passes, the DXA row writes and the TCU row reads got, and the cycles each
-  waited on another (a pass held off by a row request; a row write and a row
-  read losing their round-robin turn to each other). The runtime sums them
-  over the cores,
+  average a running worker keeps. 0xB0D–0xB12 count, per core, LSU passes,
+  DXA row writes, TCU row reads and the cycles each waited for a bank port.
+  By default, the banks are single-ported and row reads and writes alternate
+  when both are pending. With [Per-block row engines](lsu_pipeline_design.md#per-block-row-engines),
+  several LSU passes can count in one cycle. The optional TCU read port also
+  lets a read and a write to different rows count in the same cycle.
+  The runtime sums these counters over the cores in
   `VX_DCR_MPM_CLASS_DXA = 16`
   ([`VX_types.toml:1250-1286`](../../VX_types.toml#L1250)).
 - **Transaction barriers.** A copy completes on a local barrier that

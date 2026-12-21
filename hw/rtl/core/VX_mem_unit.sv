@@ -36,6 +36,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
     // the LSU blocks' memory paths
 `ifdef VX_CFG_LMEM_ENABLE
     VX_lsu_mem_if.slave     lmem_if [`VX_CFG_NUM_LSU_BLOCKS],
+    output wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lmem_store_empty,
 `endif
     VX_mem_bus_if.slave     lsu_dcache_bus_if [DCACHE_NUM_REQS],
 
@@ -161,7 +162,11 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
         .DMA_TAG_WIDTH (LMEM_DMA_RD_TAG_W),
         .AMO_ENABLE    (`VX_CFG_EXT_A_ENABLED),
         .STORE_MERGE   (`VX_CFG_LMEM_STORE_MERGE_ENABLED),
-        .MULTI_REQ     (`VX_CFG_LMEM_MULTI_REQ_ENABLED)
+        .MULTI_REQ     (`VX_CFG_LMEM_MULTI_REQ_ENABLED),
+        .WR_ROW        (`VX_CFG_LMEM_WR_ROW_ENABLED),
+        .RD_ROW        (`VX_CFG_LMEM_RD_ROW_ENABLED),
+        .MERGE_UNIT    (`VX_CFG_LMEM_STORE_MERGE_UNIT),
+        .TCU_RDPORT    (`VX_CFG_LMEM_TCU_RDPORT_ENABLED)
     ) lmem_unit (
         .clk           (clk),
         .reset         (reset),
@@ -169,6 +174,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
         .lmem_perf     (lmem_perf),
     `endif
         .lsu_mem_if    (lmem_if),
+        .store_empty   (lmem_store_empty),
         .dma_wr_if     (lmem_dma_wr_if),
         .dma_rd_if     (lmem_dma_rd_if)
     );

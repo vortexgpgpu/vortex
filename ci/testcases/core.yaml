@@ -532,6 +532,41 @@ tests:
   app: lmem_access
   args: -n16 -s
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2
+# The scattered stores in lmem_access exercise disjoint and overlapping byte
+# masks. LMEM_ROW_ORDER also checks barriers across LSU blocks and a store
+# by a different warp between LR and SC. Only the retry loop is skipped.
+- id: parity-lmem-byte-merge
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: lmem_access
+  args: -n16 -s
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
+    -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1
+- id: parity-lmem-wr-row
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: lmem_access
+  args: -n16 -s
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
+    -DVX_CFG_EXT_A_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE
+- id: parity-lmem-rd-row
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: lmem_access
+  args: -n16 -s
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
+    -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
+- id: parity-lmem-rd-row-amo
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: lmem_access
+  args: -n16 -s
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
+    -DVX_CFG_EXT_A_ENABLE -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1 -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
 # Wide loads and stores: SimX and RTL serve a wide load's slots in the same
 # passes and phases, expand a wide store alike, and time both alike.
 - id: parity-ldst-wide

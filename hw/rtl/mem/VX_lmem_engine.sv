@@ -36,7 +36,7 @@
 // winners in the cycle after a pass, so a conflicting request replays at one
 // pass per two cycles. The last pass frees S1 in its own cycle.
 //
-// With store merging (STORE_MERGE), plain stores to different 4-byte units of
+// Plain stores to different units (4 bytes or 1 byte) of
 // one bank word do not compete for the bank: they win it together, and the bank
 // mux ORs their disjoint bytes into one write. Lanes that share a unit still
 // land in lane order, and atomics never merge.
@@ -66,9 +66,11 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     parameter ATTR_WIDTH      = 1,
     parameter NUM_BLOCKS      = 1,
     parameter RSP_QUEUE_SIZE  = 8,
-    // plain stores to different 4-byte units of one bank word share its access;
+    // plain stores to different units of one bank word share its access;
     // the payload's low bits are then {byte enables, data}
     parameter STORE_MERGE     = 0,
+    parameter MERGE_UNIT      = 4,
+    parameter PREVIEW         = 0,
     // the blocks' requests one request carries: 1, or 2 with multi-request
     parameter NUM_CTX         = 1,
 
@@ -104,6 +106,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
 
     // the banks are free for a pass this cycle
     input wire                                       pass_en,
+    output wire [NUM_BANKS-1:0]                      want_banks,
+    output wire                                      want_amo,
+    output wire                                      want_read,
     // an atomic pass went out
     output wire                                      pass_amo,
 
@@ -142,9 +147,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     localparam BANK_SEL_WIDTH = `UP(BANK_SEL_BITS);
     localparam CREDIT_WIDTH   = `CLOG2(RSP_QUEUE_SIZE + 1);
     localparam RSP_DATAW      = BLOCK_WIDTH + NUM_LANES + NUM_LANES * WORD_WIDTH + TAG_WIDTH;
-    // the 4-byte units of a bank word; a one-unit word has nothing to merge
-    localparam UNIT_SIZE      = 4;
-    localparam NUM_UNITS      = `UP(WORD_SIZE / UNIT_SIZE);
+    localparam NUM_UNITS      = `UP(WORD_SIZE / MERGE_UNIT);
     localparam MERGE_ENABLE   = (STORE_MERGE != 0) && (NUM_UNITS > 1);
     // the lanes of all contexts, context 0's first
     localparam NL             = NUM_CTX * NUM_LANES;
@@ -223,7 +226,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     if (MERGE_ENABLE) begin : g_units
         for (genvar i = 0; i < NL; ++i) begin : g_lanes
             for (genvar u = 0; u < NUM_UNITS; ++u) begin : g_unit
-                assign s0_units[i][u] = (| s0_payload[i][WORD_WIDTH + u * UNIT_SIZE +: UNIT_SIZE]);
+                assign s0_units[i][u] = (| s0_payload[i][WORD_WIDTH + u * MERGE_UNIT +: MERGE_UNIT]);
             end
         end
     end else begin : g_no_units
@@ -395,6 +398,10 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     end
 
     wire pass_fire  = s1_valid && s1_ready && pass_en && credit_ok;
+    // Only single-context engines participate in bank and DMA arbitration.
+    wire pass_ready = PREVIEW && s1_valid && s1_ready && credit_ok;
+    assign want_amo = pass_ready && s1_amo;
+    assign want_read = pass_ready && s1_read[0];
     wire s1_release = pass_fire && s1_last;
     assign s1_free  = ~s1_valid || s1_release;
     wire   s1_load  = s0_valid && s1_free;
@@ -427,7 +434,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
                 for (integer i = 0; i < NL; ++i) begin
                     for (integer u = 0; u < NUM_UNITS; ++u) begin
                         if (~s0_units[i][u]) begin
-                            s1_payload[i][u * UNIT_SIZE * 8 +: UNIT_SIZE * 8] <= '0;
+                            s1_payload[i][u * MERGE_UNIT * 8 +: MERGE_UNIT * 8] <= '0;
                         end
                     end
                 end
@@ -531,6 +538,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             assign sel[i] = s1_winners[i] && (s1_bank[i] == BANK_SEL_WIDTH'(b));
         end
 
+        assign want_banks[b] = pass_ready && (| sel);
         wire [BANK_ADDR_WIDTH-1:0] sel_addr;
         wire [PAYLOAD_WIDTH-1:0]   sel_payload;
 
@@ -573,8 +581,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         end
         for (genvar i = 0; i < NL; ++i) begin : g_i
             for (genvar u = 0; u < NUM_UNITS; ++u) begin : g_unit
-                wire written = (| s1_payload[i][WORD_WIDTH + u * UNIT_SIZE +: UNIT_SIZE]);
-                wire cleared = (s1_payload[i][u * UNIT_SIZE * 8 +: UNIT_SIZE * 8] == '0);
+                wire written = (| s1_payload[i][WORD_WIDTH + u * MERGE_UNIT +: MERGE_UNIT]);
+                wire cleared = (s1_payload[i][u * MERGE_UNIT * 8 +: MERGE_UNIT * 8] == '0);
                 `RUNTIME_ASSERT(~(pass_fire && s1_rw[i / NUM_LANES] && s1_winners[i]) || written || cleared,
                     ("%t: *** %s lane %0d stores data in unit %0d, which it does not write", $time, INSTANCE_ID, i, u))
             end

@@ -334,6 +334,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
             .dxa_txbar_bus_if(dxa_txbar_bus_if),
         `endif
             .lmem_if         (lsu_lmem_if),
+            `UNUSED_PIN (lmem_store_empty),
             .lsu_dcache_bus_if (lsu_dcache_bus_if),
             .dcr_flush_if    (dcr_flush_dcache_if),
             .flush_op        (FENCE_OP_FULL),

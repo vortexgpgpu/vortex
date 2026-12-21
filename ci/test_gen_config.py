@@ -38,6 +38,33 @@ def test_configurations_the_rule_allows_resolve(cflags):
     gc.resolve_config(VX_CONFIG, cflags, xlen=32)
 
 
+@pytest.mark.parametrize("shared", ["MULTI_REQ_ENABLE", "STORE_MERGE_ENABLE"])
+@pytest.mark.parametrize("option", ["WR_ROW_ENABLE", "TCU_RDPORT_ENABLE"])
+def test_lmem_exclusive_engines(shared, option):
+    flags = f"-DVX_CFG_LMEM_{option}"
+    gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    with pytest.raises(ValueError, match=f"LMEM_{shared}"):
+        gc.resolve_config(VX_CONFIG, flags + f" -DVX_CFG_LMEM_{shared}", xlen=32)
+
+
+def test_lmem_read_engines_require_write_engines():
+    with pytest.raises(ValueError, match="requires VX_CFG_LMEM_WR_ROW_ENABLE"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_LMEM_RD_ROW_ENABLE", xlen=32)
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_lmem_byte_merging(xlen):
+    unit = "-DVX_CFG_LMEM_STORE_MERGE_UNIT=1"
+    merge = "-DVX_CFG_LMEM_STORE_MERGE_ENABLE"
+    with pytest.raises(ValueError, match="LMEM_STORE_MERGE_UNIT"):
+        gc.resolve_config(VX_CONFIG, unit, xlen=xlen)
+    with pytest.raises(ValueError, match="LMEM_STORE_MERGE_UNIT"):
+        gc.resolve_config(VX_CONFIG, merge + " -DVX_CFG_LMEM_STORE_MERGE_UNIT=2", xlen=xlen)
+    with pytest.raises(ValueError, match="LMEM_MULTI_REQ_ENABLE"):
+        gc.resolve_config(VX_CONFIG, f"{merge} {unit} -DVX_CFG_LMEM_MULTI_REQ_ENABLE", xlen=xlen)
+    gc.resolve_config(VX_CONFIG, f"{merge} {unit} -DVX_CFG_LMEM_WR_ROW_ENABLE", xlen=xlen)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],

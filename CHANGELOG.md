@@ -21,6 +21,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
   traces, waveforms, SAIF and scope (`ci/testcase.py engines`); the Foldsim prebuilt carries fsim. See docs/simulation.md.
+- **Per-block LMEM stores (`VX_CFG_LMEM_WR_ROW_ENABLE`).** *Why:* stores to disjoint banks can issue together.
+  Independent stores matched multi-request mode at 22.6% fewer RTL cycles than the default. See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
+- **Concurrent LMEM loads (`VX_CFG_LMEM_RD_ROW_ENABLE`).** *Why:* loads need only the banks they access.
+  Independent loads matched multi-request mode at 22.7% fewer RTL cycles than with store-only [row engines](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
+- **LMEM byte merging (`VX_CFG_LMEM_STORE_MERGE_UNIT`).** *Why:* lanes writing separate bytes of one word can share a pass.
+  RV32 byte stores took 82.2% fewer RTL cycles with 1-byte units than with 4-byte units. See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
+- **Tensor reads during LMEM writes (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** *Why:* WGMMA can fetch one tile while DXA writes the next.
+  A double-buffered GEMM took 7.6% fewer RTL cycles. See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
 - **Every hardware profile builds in CI (`profiles`).** One SimX case per `profiles/*.json` runs vecadd and sgemm on one SM, when
   a diff touches `profiles/`, `VX_config.toml` or `sim/simx/` (`trigger: profile`); lint requires a case for each profile. See
   [CI design](docs/designs/continuous_integration.md) §3.6.
