@@ -1,17 +1,17 @@
 {
   "geom": {
     "clock_mhz": 1000,
-    "config_hash": "3b465aa811b01636",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "b49e6a0ec9b4c2db",
+    "configs": "",
     "dut": "geom",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 380,
-      "cells": 775450,
+      "build_time_s": 305,
+      "cells": 775019,
       "endpoints": 75848,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
@@ -28,17 +28,17 @@
   },
   "om": {
     "clock_mhz": 1000,
-    "config_hash": "a994ebdb42a586c6",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "6dc0830682a708f4",
+    "configs": "",
     "dut": "om",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 35,
-      "cells": 60717,
+      "build_time_s": 20,
+      "cells": 73797,
       "endpoints": 6816,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
@@ -61,17 +61,17 @@
   },
   "raster": {
     "clock_mhz": 1000,
-    "config_hash": "1e2cfffbb5003eb0",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "f9d8946a2d363607",
+    "configs": "",
     "dut": "raster",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 405,
-      "cells": 937880,
+      "build_time_s": 315,
+      "cells": 937097,
       "endpoints": 97802,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
@@ -104,17 +104,17 @@
   },
   "rtu": {
     "clock_mhz": 1000,
-    "config_hash": "af34187d78d7ea94",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "e632dd76b20592a2",
+    "configs": "",
     "dut": "rtu",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 365,
-      "cells": 1855987,
+      "build_time_s": 245,
+      "cells": 1845970,
       "endpoints": 157494,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
@@ -137,17 +137,17 @@
   },
   "tex": {
     "clock_mhz": 1000,
-    "config_hash": "d6a3748b623e5216",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "bc9236927fef9706",
+    "configs": "",
     "dut": "tex",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 145,
-      "cells": 1181142,
+      "build_time_s": 105,
+      "cells": 1150147,
       "endpoints": 105904,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },

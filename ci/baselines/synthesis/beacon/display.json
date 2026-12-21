@@ -1,13 +1,13 @@
 {
   "display": {
     "clock_mhz": 300,
-    "config_hash": "9738758dabf3c8f8",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "75f9157346cadcca",
+    "configs": "",
     "dut": "display",
     "profile": "fullgpu64",
     "result": {
       "bram": 7.5,
-      "build_time_s": 15,
+      "build_time_s": 5,
       "deep_endpoints": 0,
       "deepest_paths": [
         "10  cycle_r[0] -> cycle_r.d[56]",
@@ -25,7 +25,7 @@
       "endpoints": 3777,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },

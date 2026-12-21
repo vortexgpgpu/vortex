@@ -1,17 +1,17 @@
 {
   "tfu": {
     "clock_mhz": 1000,
-    "config_hash": "21e63ff72fe3f594",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "4d30bdfaaa72b8c9",
+    "configs": "",
     "dut": "tfu",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 75,
+      "build_time_s": 45,
       "cells": 416782,
       "endpoints": 29237,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
