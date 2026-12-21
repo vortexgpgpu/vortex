@@ -203,3 +203,13 @@ def test_doubled_k_row_limit_is_specific_to_umma(threads):
             gc.resolve_config(VX_CONFIG, flags, xlen=64)
     else:
         gc.resolve_config(VX_CONFIG, flags, xlen=64)
+
+
+def test_dcache_banks_and_l1_ports_match_simx_for_32_threads():
+    # #735: 32 lanes x 4 B / 32 B word = 4 channels, 1 LSU block, so
+    # SimX/RTL build DCACHE_NUM_REQS=4, 4 banks, L1_MEM_PORTS=min(4, 2)=2.
+    # gen_config used to emit 1/1, evaluating the expressions over the
+    # valueless [[param]] VX_CFG_DCACHE_NUM_REQS.
+    cfg = gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_EXT_DXA_ENABLE", xlen=32)
+    assert cfg.values["VX_CFG_DCACHE_NUM_BANKS"] == 4
+    assert cfg.values["VX_CFG_L1_MEM_PORTS"] == 2

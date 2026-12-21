@@ -685,8 +685,14 @@ VX_CFG_NUM_ICACHES = "expr: up($VX_CFG_SOCKET_SIZE / 4) if $VX_CFG_ICACHE_ENABLE
 # Data cache instances per socket, shared by its cores; 0 when the dcache is disabled.
 VX_CFG_NUM_DCACHES = "expr: up($VX_CFG_SOCKET_SIZE / 4) if $VX_CFG_DCACHE_ENABLE else 0"
 
+# Coalesced dcache requests per socket, as SimX (constants.h) and RTL
+# (VX_gpu_pkg) derive it: LSU blocks x channels, a channel being one
+# dcache word of a warp footprint. A private local, not a [[param]]:
+# a param has no value, so resolved cflags evaluated banks/ports with
+# the type default 1 instead of the count the simulators build (#735).
+dcache_num_reqs = "expr: $VX_CFG_NUM_LSU_BLOCKS * up(($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN / 8)) / $VX_CFG_DCACHE_WORD_SIZE)"
 # Data cache: number of banks, a power of two up to 16, derived from the coalesced request count.
-VX_CFG_DCACHE_NUM_BANKS = "expr: pow(2, clog2(min($VX_CFG_DCACHE_NUM_REQS, 16)))"
+VX_CFG_DCACHE_NUM_BANKS = "expr: pow(2, clog2(min($dcache_num_reqs, 16)))"
 # XOR/IPOLY bank-select hash, so power-of-two strides spread over the banks.
 # With two banks it can only swap a line on parity, and the extra parallel
 # misses cost more in memory queuing than the spreading saves.
@@ -700,7 +706,7 @@ VX_CFG_DCACHE_SET_HASH = 1
 VX_CFG_DCACHE_READ_MERGE = 1
 
 # Socket memory ports to the next level, used by the dcache and shared with the icache; at most the dcache banks and platform memory banks.
-VX_CFG_L1_MEM_PORTS = "expr: min($VX_CFG_DCACHE_NUM_BANKS, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS) if ($VX_CFG_ICACHE_ENABLE or $VX_CFG_DCACHE_ENABLE) else min($VX_CFG_DCACHE_NUM_REQS, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS)"
+VX_CFG_L1_MEM_PORTS = "expr: min($VX_CFG_DCACHE_NUM_BANKS, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS) if ($VX_CFG_ICACHE_ENABLE or $VX_CFG_DCACHE_ENABLE) else min($dcache_num_reqs, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS)"
 
 [l2cache]
 # L2 cache: total capacity in bytes.
@@ -1155,7 +1161,6 @@ VX_CFG_PLATFORM_MEMORY_TYPE = ["HBM2", "HBM3", "HBM3E", "GDDR6"]
 VX_CFG_BAR_ARRIVE_TX_ENABLE = "VX_CFG_EXT_DXA_ENABLE"
 
 [[param]]
-VX_CFG_DCACHE_NUM_REQS = "int"
 VX_CFG_L2_NUM_REQS = "int"
 VX_CFG_L2_BANK_REQS = "int"
 VX_CFG_L3_NUM_REQS = "int"
