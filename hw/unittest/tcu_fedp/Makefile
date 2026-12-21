@@ -3,7 +3,7 @@ include $(ROOT_DIR)/config.mk
 
 NUM_REGS ?= 2
 # Map the TFR FEDP multipliers onto DSP48 (USE_DSP=1) vs LUT/Wallace (0). Only
-# the native TFR datapath has this parameter; ignored for the other TCU types.
+# the native TFR datapath has this parameter. Other FEDP backends ignore it.
 USE_DSP  ?= 0
 
 PROJECT := tcu_fedp

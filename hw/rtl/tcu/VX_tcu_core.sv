@@ -74,7 +74,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `STATIC_ASSERT (TCU_WG_SP_FULLK == 0 || TCU_WG_FEDP_K == 2 * TCU_TC_K,
                     ("a full-K sparse tensor-op step requires VX_CFG_TCU_FEDP2K"))
 
-    // Total FEDP latency of the configured TCU type; each FEDP variant
+    // Latency of the configured FEDP backend. Each variant
     // asserts it against its internal stage structure.
     localparam FEDP_LATENCY = `VX_CFG_TCU_LATENCY;
 
