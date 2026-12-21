@@ -38,6 +38,14 @@ warp_t::warp_t(uint32_t num_threads)
     , PC(0)
     , uuid(0)
     , mscratch(0)
+    , fetch_PC(0)
+    , fetch_inflight(0)
+    , fetch_seq(0)
+    , fetch_run(0)
+    , fetch_strm(0)
+    , fetch_drain(false)
+    , fetch_leave_pending(false)
+    , fetch_squash_pending(false)
     , cta_csrs()
     , lane_launch{} {
 }
@@ -184,16 +192,60 @@ void Scheduler::schedule_begin() {
   }
 }
 
-bool Scheduler::has_ready(const WarpMask& warp_mask) const {
-  return (active_warps_ & ~stalled_warps_ & warp_mask).any();
+// A warp is picked when it is runnable and has no fetch in flight. With fetch
+// ahead a warp with fetches in flight is picked again only while it is the one
+// runnable warp of its frontend slice, with room in its window and its buffer,
+// no squash to drain and, under VM, a next fetch in the page of the last: with
+// other warps runnable they fill its gaps, and the fetches it would drop at
+// its next branch would take icache bandwidth from them.
+bool Scheduler::pickable(uint32_t wid, const WarpMask &warp_mask, const WarpMask &room_mask) const {
+  if (!active_warps_.test(wid) || stalled_warps_.test(wid)) {
+    return false;
+  }
+  if (VX_CFG_FETCH_INFLIGHT == 1) {
+    return warp_mask.test(wid);
+  }
+  auto &warp = warps_.at(wid);
+  if (warp.fetch_inflight == 0 && warp_mask.test(wid)) {
+    return true;
+  }
+  if (!room_mask.test(wid) || warp.fetch_drain || warp.fetch_inflight == VX_CFG_FETCH_INFLIGHT) {
+    return false;
+  }
+#ifdef VX_CFG_VM_ENABLE
+  // A fetch that is later dropped must not take a translation fault, which
+  // the icache MMU reports and never answers.
+  if ((warp.fetch_PC & ((Word(1) << VX_VM_PAGE_LOG2_SIZE) - 1)) == 0) {
+    return false;
+  }
+#endif
+  for (uint32_t w = wid % VX_CFG_FETCH_WIDTH; w < VX_CFG_NUM_WARPS; w += VX_CFG_FETCH_WIDTH) {
+    if (w != wid && active_warps_.test(w) && !stalled_warps_.test(w)) {
+      return false;
+    }
+  }
+  return true;
 }
 
-instr_trace_t* Scheduler::schedule(const WarpMask& warp_mask) {
+bool Scheduler::has_ready(const WarpMask &warp_mask, const WarpMask &room_mask) const {
+  if (VX_CFG_FETCH_INFLIGHT == 1) {
+    // pickable() is then the intersection of three masks
+    return (active_warps_ & ~stalled_warps_ & warp_mask).any();
+  }
+  for (uint32_t wid = 0; wid < VX_CFG_NUM_WARPS; ++wid) {
+    if (this->pickable(wid, warp_mask, room_mask)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+instr_trace_t *Scheduler::schedule(const WarpMask &warp_mask, const WarpMask &room_mask) {
   int scheduled_warp = -1;
 
-  // pick next ready warp
-  for (size_t wid = 0, nw = VX_CFG_NUM_WARPS; wid < nw; ++wid) {
-    if (active_warps_.test(wid) && !stalled_warps_.test(wid) && warp_mask.test(wid)) {
+  // pick the lowest pickable warp
+  for (uint32_t wid = 0; wid < VX_CFG_NUM_WARPS; ++wid) {
+    if (this->pickable(wid, warp_mask, room_mask)) {
       scheduled_warp = wid;
       break;
     }
@@ -215,16 +267,35 @@ instr_trace_t* Scheduler::schedule(const WarpMask& warp_mask) {
     trace->cid    = core_->id();
     trace->wid    = scheduled_warp;
     trace->cta_id = warp.cta_csrs.cta_id;
-    trace->PC     = warp.PC;
     trace->tmask  = warp.tmask;
 
     // PC is advanced at decode (+2 for RVC, +4 otherwise) — matches
     // the hardware warp-PC update at decode.
     // Branch/JAL/JALR commit later overrides warp.PC with the
     // resolved target.
-
-    // Suspend warp until decode resumes it (non-stalling) or commit (stalling).
-    this->suspend(scheduled_warp);
+    if (VX_CFG_FETCH_INFLIGHT > 1) {
+      // Fetch ahead: the warp stays schedulable and fetches the next word; decode
+      // suspends it at a stalling instruction. With no fetch in flight the next
+      // fetch is at the warp's PC.
+      trace->fetch_first = (warp.fetch_inflight == 0);
+      if (trace->fetch_first) {
+        warp.fetch_PC = warp.PC;
+        warp.fetch_drain = false;
+        warp.fetch_seq = 0;
+        warp.fetch_run ^= 1;
+      }
+      trace->PC = warp.fetch_PC;
+      trace->fetch_seq = warp.fetch_seq;
+      trace->fetch_run = warp.fetch_run;
+      trace->fetch_strm = warp.fetch_strm;
+      warp.fetch_PC += 4;
+      warp.fetch_seq = (warp.fetch_seq + 1) % VX_CFG_FETCH_INFLIGHT;
+      ++warp.fetch_inflight;
+    } else {
+      trace->PC = warp.PC;
+      // Suspend warp until decode resumes it (non-stalling) or commit (stalling).
+      this->suspend(scheduled_warp);
+    }
   }
 
   return trace;
@@ -251,6 +322,20 @@ void Scheduler::schedule_end() {
     wspawn_next_.valid = false;
   }
   single_warp_r_ = (active_warps_.count() == 1);
+  if (VX_CFG_FETCH_INFLIGHT > 1) {
+    for (auto &warp : warps_) {
+      if (warp.fetch_leave_pending) {
+        assert(warp.fetch_inflight > 0);
+        --warp.fetch_inflight;
+        warp.fetch_leave_pending = false;
+      }
+      if (warp.fetch_squash_pending) {
+        warp.fetch_strm ^= 1;
+        warp.fetch_drain = true;
+        warp.fetch_squash_pending = false;
+      }
+    }
+  }
   cta_active_view_ = active_warps_;
   for (uint32_t i = 0; i < cta_fire_cnt_; ++i) {
     cta_active_view_.set(cta_fire_wids_[i]);
@@ -308,6 +393,35 @@ void Scheduler::resume(uint32_t wid) {
   assert(stalled_warps_next_.test(wid));
   stalled_warps_next_.reset(wid);
   DT(3, core_->name() << " warp-state: wid=" << wid << ", stalled=false");
+}
+
+#if (VX_CFG_FETCH_INFLIGHT > 1) && defined(VX_CFG_EXT_C_ENABLE)
+#error "VX_CFG_FETCH_INFLIGHT > 1 fetches 4-byte words ahead, which compressed instructions break"
+#endif
+#if (VX_CFG_FETCH_INFLIGHT < 1) || (VX_CFG_FETCH_INFLIGHT & (VX_CFG_FETCH_INFLIGHT - 1)) != 0
+#error "VX_CFG_FETCH_INFLIGHT must be a power of two"
+#endif
+
+void Scheduler::fetch_leave(uint32_t wid, bool squash) {
+  auto &warp = warps_.at(wid);
+  assert(!warp.fetch_leave_pending);
+  warp.fetch_leave_pending = true;
+  warp.fetch_squash_pending = squash;
+}
+
+void Scheduler::fetch_redirect(uint32_t wid) {
+  auto &warp = warps_.at(wid);
+  warp.fetch_strm ^= 1;
+  warp.fetch_drain = true;
+}
+
+bool Scheduler::fetch_pending() const {
+  for (auto &warp : warps_) {
+    if (warp.fetch_inflight != 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void Scheduler::advance_pc(const instr_trace_t* trace, uint32_t inc) {

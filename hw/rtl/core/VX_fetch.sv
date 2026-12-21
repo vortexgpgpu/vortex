@@ -41,8 +41,10 @@ module VX_fetch import VX_gpu_pkg::*; #(
     `UNUSED_VAR (reset)
 
     localparam WID_W = `LOG2UP(NUM_WARPS);
+    localparam TAG_W = WID_W + FETCH_SEQ_BITS;
+    `STATIC_ASSERT (!FETCH_AHEAD || FETCH_GROUP == 1, ("fetch ahead requires single-instruction groups"))
     localparam WORD_W = `CLOG2(FETCH_GROUP);
-    `STATIC_ASSERT ((WORD_W + WID_W) == ICACHE_TAG_ID_BITS, ("invalid parameter"))
+    `STATIC_ASSERT ((WORD_W + TAG_W) == ICACHE_TAG_ID_BITS, ("invalid parameter"))
     // A fetch group is one beat of the L0 and holds no 16-bit instruction.
     `STATIC_ASSERT ((FETCH_GROUP == 1) || ((FETCH_GROUP == 2) && (ICACHE_L0_LINES != 0)), ("invalid parameter: FETCH_GROUP=%0d", FETCH_GROUP))
 `ifdef VX_CFG_EXT_C_ENABLE
@@ -67,17 +69,51 @@ module VX_fetch import VX_gpu_pkg::*; #(
     wire [UUID_WIDTH-1:0]   rsp_uuid;
     wire [PC_BITS-1:0]      rsp_PC;
     wire [`VX_CFG_NUM_THREADS-1:0] rsp_tmask;
-    wire [WID_W-1:0]        req_tag;
-    wire [WID_W-1:0]        rsp_tag;
+    wire [TAG_W-1:0]        req_tag;
+    wire [TAG_W-1:0]        rsp_tag;
     wire [NCTA_WIDTH-1:0]   rsp_cta_id;
 
     wire icache_req_fire = icache_req_valid && icache_req_ready;
 
-    assign req_tag = sched_wid;
+    localparam STORE_DATAW = PC_BITS + `VX_CFG_NUM_THREADS + NCTA_WIDTH;
+    // the stream, run and first flags of a fetch ahead return with its response
+    localparam SPEC_DATAW  = FETCH_AHEAD ? (FETCH_STRM_W + 2) : 0;
+
+    // the tag store has an entry per warp and window slot
+    localparam STORE_SIZE  = NUM_WARPS * FETCH_INFLIGHT;
+    localparam STORE_ADDRW = `LOG2UP(STORE_SIZE);
+
+    wire [WID_W-1:0] rsp_tag_wid;
+    wire [STORE_ADDRW-1:0] store_waddr, store_raddr;
+    wire [STORE_DATAW+SPEC_DATAW-1:0] store_wdata, store_rdata;
+    wire [STORE_DATAW-1:0] sched_store_data = {schedule_if.data.PC, schedule_if.data.tmask, schedule_if.data.cta_id};
+    fetch_spec_t rsp_spec;
+    if (FETCH_AHEAD) begin : g_tag_ahead
+        assign req_tag      = {sched_wid, schedule_if.spec.seq};
+        assign rsp_tag_wid  = rsp_tag[FETCH_SEQ_BITS +: WID_W];
+        assign store_wdata  = {schedule_if.spec.strm, schedule_if.spec.run, schedule_if.spec.first, sched_store_data};
+        assign rsp_spec.seq = rsp_tag[FETCH_SEQ_BITS-1:0];
+        assign {rsp_spec.strm, rsp_spec.run, rsp_spec.first} = store_rdata[STORE_DATAW +: SPEC_DATAW];
+        // a lone warp's id takes a tag bit and no address bit
+        assign store_waddr  = req_tag[STORE_ADDRW-1:0];
+        assign store_raddr  = rsp_tag[STORE_ADDRW-1:0];
+        if (TAG_W > STORE_ADDRW) begin : g_tag_unused
+            `UNUSED_VAR (rsp_tag[TAG_W-1:STORE_ADDRW])
+        end
+    end else begin : g_tag_single
+        assign req_tag      = sched_wid;
+        assign rsp_tag_wid  = rsp_tag;
+        assign store_wdata  = sched_store_data;
+        assign rsp_spec     = '0;
+        assign store_waddr  = req_tag;
+        assign store_raddr  = rsp_tag;
+        `UNUSED_VAR (schedule_if.spec)
+    end
+    assign {rsp_PC, rsp_tmask, rsp_cta_id} = store_rdata[STORE_DATAW-1:0];
 
     VX_dp_ram #(
-        .DATAW (PC_BITS + `VX_CFG_NUM_THREADS + NCTA_WIDTH),
-        .SIZE  (NUM_WARPS),
+        .DATAW (STORE_DATAW + SPEC_DATAW),
+        .SIZE  (STORE_SIZE),
         .RDW_MODE ("R"),
         .LUTRAM (1)
     ) tag_store (
@@ -86,12 +122,13 @@ module VX_fetch import VX_gpu_pkg::*; #(
         .read  (1'b1),
         .write (icache_req_fire),
         .wren  (1'b1),
-        .waddr (req_tag),
-        .wdata ({schedule_if.data.PC, schedule_if.data.tmask, schedule_if.data.cta_id}),
-        .raddr (rsp_tag),
-        .rdata ({rsp_PC, rsp_tmask, rsp_cta_id})
+        .waddr (store_waddr),
+        .wdata (store_wdata),
+        .raddr (store_raddr),
+        .rdata (store_rdata)
     );
 
+    assign fetch_if.spec = rsp_spec;
     `RUNTIME_ASSERT((!schedule_if.valid || schedule_if.data.PC != 0),
         ("invalid PC=0x%0h, wid=%0d, tmask=%b (#%0d)", to_fullPC(schedule_if.data.PC), schedule_if.data.wid, schedule_if.data.tmask, schedule_if.data.uuid))
 
@@ -113,7 +150,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
     wire sched_buffered_match;
     wire sched_buffered;
     assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
-    assign rsp_wid = rsp_tag;
+    assign rsp_wid = rsp_tag_wid;
     `UNUSED_VAR (fetch_if.group_next)
 
     // One-outstanding-per-warp (Invariant B): a warp with an icache request in
@@ -269,7 +306,8 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
         `RUNTIME_ASSERT(~second || fetch_if.ready, ("%t: *** %s the fetch group's second instruction found its instruction buffer full, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
     end else begin : g_no_fetch_group
-        assign icache_req_tag      = {icache_req_uuid, icache_req_wid};
+        `UNUSED_VAR (icache_req_wid)
+        assign icache_req_tag      = {icache_req_uuid, req_tag};
         assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
         assign fetch_if.valid      = icache_bus_if.rsp_valid;
         assign fetch_if.data.PC    = rsp_PC;
@@ -279,7 +317,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
     end
 
     assign fetch_if.data.tmask  = rsp_tmask;
-    assign fetch_if.data.wid    = NW_WIDTH'(rsp_tag);
+    assign fetch_if.data.wid    = NW_WIDTH'(rsp_tag_wid);
     assign fetch_if.data.cta_id = rsp_cta_id;
     assign fetch_if.data.uuid   = rsp_uuid;
 `endif

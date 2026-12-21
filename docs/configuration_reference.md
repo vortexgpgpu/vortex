@@ -86,6 +86,7 @@ Conventions:
 | `VX_CFG_MAX_BAR_EVENTS` | `32` | Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width. |
 | `VX_CFG_BAR_ARRIVE_TX_ENABLE` | `false` | A local barrier's expect_tx with rs2[30] set also arrives on it, after adding its transactions: arrive.expect_tx in one instruction (operand fields: docs/designs/barrier_unit.md §2). Part of DXA, which completes transactions. |
 | `VX_CFG_IBUF_SIZE` | `4` | Instruction buffer entries per warp between decode and issue. |
+| `VX_CFG_FETCH_INFLIGHT` | `1` | Per-warp window of single-word fetches between pick and decode, a power of two. |
 | `VX_CFG_DISPATCH_QUEUE_SIZE` | `4` | Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS). |
 | `VX_CFG_ISSUE_WIDTH` | `pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))` | A power of two: a warp's issue slice is the low bits of its id. |
 | `VX_CFG_FETCH_WIDTH` | `$VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH` | Fetch slices, each scheduling and fetching its own warps through its own fetch L0, or its own icache port with the L0 off: a power of two that divides ISSUE_WIDTH. One per issue slice by default (the largest power of two dividing ISSUE_WIDTH). |

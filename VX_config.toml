@@ -223,6 +223,14 @@ error = "VX_CFG_NOC_UPLINK_PORTS must be a power of two"
 rule = "expr: not $VX_CFG_L2_SLICE_BIND or ($VX_CFG_NUM_CLUSTERS == 1 and $VX_CFG_L2_ENABLE and not $VX_CFG_L3_ENABLE and $VX_CFG_L2_SLICE_GRANULE >= $VX_CFG_L2_LINE_SIZE and pow(2, clog2($VX_CFG_L2_SLICE_GRANULE)) == $VX_CFG_L2_SLICE_GRANULE)"
 error = "VX_CFG_L2_SLICE_BIND needs a single cluster, an L2 LLC and a power-of-two granule of at least one line"
 
+[[check]]
+rule = "expr: $VX_CFG_FETCH_INFLIGHT > 0 and ($VX_CFG_FETCH_INFLIGHT & ($VX_CFG_FETCH_INFLIGHT - 1)) == 0"
+error = "VX_CFG_FETCH_INFLIGHT must be a positive power of two"
+
+[[check]]
+rule = "expr: $VX_CFG_FETCH_INFLIGHT == 1 or ($VX_CFG_FETCH_INFLIGHT > 1 and not $VX_CFG_EXT_C_ENABLE and $VX_CFG_ICACHE_L0_FETCH_GROUP == 1)"
+error = "Fetch ahead requires fixed-width instructions and single-instruction groups"
+
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
 VX_CFG_NUM_WARPS = 4
@@ -238,6 +246,8 @@ VX_CFG_BAR_ARRIVE_TX_ENABLE = false
 
 # Instruction buffer entries per warp between decode and issue.
 VX_CFG_IBUF_SIZE = 4
+# Per-warp window of single-word fetches between pick and decode, a power of two.
+VX_CFG_FETCH_INFLIGHT = 1
 # Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch
 # credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS).
 VX_CFG_DISPATCH_QUEUE_SIZE = 4

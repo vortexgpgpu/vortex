@@ -203,3 +203,15 @@ def test_doubled_k_row_limit_is_specific_to_umma(threads):
             gc.resolve_config(VX_CONFIG, flags, xlen=64)
     else:
         gc.resolve_config(VX_CONFIG, flags, xlen=64)
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+@pytest.mark.parametrize("flags", [
+    "-DVX_CFG_FETCH_INFLIGHT=0",
+    "-DVX_CFG_FETCH_INFLIGHT=3",
+    "-DVX_CFG_FETCH_INFLIGHT=2 -DVX_CFG_EXT_C_ENABLE",
+    "-DVX_CFG_FETCH_INFLIGHT=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2",
+])
+def test_invalid_fetch_window(flags, xlen):
+    with pytest.raises(ValueError, match="FETCH_INFLIGHT|Fetch ahead"):
+        gc.resolve_config(VX_CONFIG, flags, xlen=xlen)

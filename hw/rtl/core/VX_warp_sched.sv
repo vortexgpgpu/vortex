@@ -14,8 +14,8 @@
 `include "VX_define.vh"
 
 // The warp scheduler of one frontend slice: the state of the slice's warps
-// (wid = {wfs, slice_id}), its warp selection and a registered fetch request to
-// the slice's fetch unit, which names warps by wfs. FU block port q carries the
+// (wid = {wfs, slice_id}), its warp selection and a fetch request to the
+// slice's fetch unit, which names warps by wfs. FU block port q carries the
 // traffic of the local warps with wfs mod PORTS == q, addressed by core-wide wid;
 // core-wide events arrive through sched_if already localized.
 module VX_warp_sched import VX_gpu_pkg::*; #(
@@ -64,6 +64,12 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     localparam NPS_BITS = `CLOG2(NPS);
     localparam PSW     = SW / NPS;           // warps per SFU port
     localparam KW      = `LOG2UP(PSW);
+    localparam IFL_W   = $clog2(FETCH_INFLIGHT + 1);
+
+    `STATIC_ASSERT((FETCH_INFLIGHT >= 1) && `IS_POW2(FETCH_INFLIGHT), ("invalid parameter: VX_CFG_FETCH_INFLIGHT must be a power of two"))
+`ifdef VX_CFG_EXT_C_ENABLE
+    `STATIC_ASSERT(!FETCH_AHEAD, ("invalid parameter: VX_CFG_FETCH_INFLIGHT > 1 fetches 4-byte words ahead, which compressed instructions break"))
+`endif
 
     `UNUSED_VAR (schedule_if.ibuf_pop)
 
@@ -139,6 +145,10 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     wire          cand_valid;
     wire          sched_fire;
 
+    // fetch ahead, per warp: no fetch in flight; one more may be picked ahead
+    wire [SW-1:0] fetch_idle, fetch_ahead_ok;
+    wire fetch_spec_t [SW-1:0] fetch_specs;
+
     wire [SW-1:0][`VX_CFG_MEM_ADDR_WIDTH-1:0] mscratch;
     wire [SW-1:0][`VX_CFG_XLEN-1:0] mstatus, mepc;
     wire [SW-1:0][TRAP_CAUSE_BITS-1:0] mcause;
@@ -148,6 +158,64 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         localparam QA = l % NPA;
         localparam QS = l % NPS;
         localparam [KW-1:0] K = KW'(l / NPS);
+
+        if (FETCH_AHEAD) begin : g_fetch_ahead
+            // Fetches between pick and decode, the position of the next one in
+            // its run, the run, the warp's stream, and whether fetches of an
+            // older stream may still be in flight: the stream id is one bit,
+            // so a squashed warp is picked again only once they have all left.
+            reg [IFL_W-1:0]        inflight_r;
+            reg [FETCH_SEQ_W-1:0]  seq_r;
+            reg                    run_r;
+            reg [FETCH_STRM_W-1:0] strm_r;
+            reg                    drain_r;
+
+            wire fetch_pick   = sched_fire && cand_onehot[l];
+            wire fetch_leave  = decode_sched_if.valid && (dec_lid == LID);
+            wire fetch_squash = fetch_leave && decode_sched_if.squash;
+
+            always @(posedge clk) begin
+                if (reset) begin
+                    inflight_r <= '0;
+                    seq_r      <= '0;
+                    run_r      <= 1'b0;
+                    strm_r     <= '0;
+                    drain_r    <= 1'b0;
+                end else begin
+                    inflight_r <= inflight_r + IFL_W'(fetch_pick) - IFL_W'(fetch_leave);
+                    if (fetch_pick) begin
+                        seq_r   <= fetch_idle[l] ? FETCH_SEQ_W'(1) : (seq_r + FETCH_SEQ_W'(1));
+                        run_r   <= run_r ^ fetch_idle[l];
+                        drain_r <= 1'b0;
+                    end
+                    if (fetch_squash) begin
+                        strm_r  <= strm_r + FETCH_STRM_W'(1);
+                        drain_r <= 1'b1;
+                    end
+                end
+            end
+
+        `ifdef VX_CFG_VM_ENABLE
+            // A fetch ahead stays in the page of the fetch before it: one that is
+            // later dropped must not take a translation fault, which the MMU
+            // reports and never answers.
+            wire page_ok = (warp_pcs[l][`VX_VM_PAGE_LOG2_SIZE-(`VX_CFG_XLEN-PC_BITS)-1:0] != '0);
+        `else
+            wire page_ok = 1'b1;
+        `endif
+
+            assign fetch_idle[l]     = (inflight_r == '0);
+            assign fetch_ahead_ok[l] = ~drain_r && (inflight_r != IFL_W'(FETCH_INFLIGHT)) && page_ok;
+            assign fetch_specs[l]    = '{seq: fetch_idle[l] ? FETCH_SEQ_W'(0) : seq_r, strm: strm_r,
+                                         run: run_r ^ fetch_idle[l], first: fetch_idle[l]};
+
+            `RUNTIME_ASSERT(~fetch_leave || (inflight_r != '0),
+                ("%t: %s fetch left with none in flight, wid=%0d", $time, INSTANCE_ID, wfs_to_wid(LID, slice_id)))
+        end else begin : g_fetch_single
+            assign fetch_idle[l]     = 1'b1;
+            assign fetch_ahead_ok[l] = 1'b0;
+            assign fetch_specs[l]    = '0;
+        end
 
         VX_warp_sched_ctx #(
             .INSTANCE_ID (INSTANCE_ID)
@@ -171,6 +239,9 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .retire_hit        (sched_if.retire_valid && (sched_if.retire_lid == LID)),
             .mtvec             (sched_if.mtvec),
             .dec_hit           (decode_sched_if.valid && (dec_lid == LID)),
+            .dec_drop          (decode_sched_if.drop),
+            .dec_squash        (decode_sched_if.squash),
+            .dec_PC            (decode_sched_if.PC),
             .dec_unlock        (decode_sched_if.unlock),
             .dec_group_next    (decode_sched_if.group_next),
             .dec_fs_dirty      (decode_sched_if.fs_dirty),
@@ -221,16 +292,37 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     wire [SW-1:0] schedule_warps = preferred_warps;
     `UNUSED_VAR (sched_if.slice_ibuf_full)
 `else
-    // once every ibuffer of the core is full, any ready warp may fetch
-    wire [SW-1:0] full_warps     = ready_warps;
+    // With fetch ahead, reserve a slot for every pick so an arriving
+    // instruction cannot block other responses in the slice.
+    wire [SW-1:0] full_warps     = FETCH_AHEAD ? preferred_warps : ready_warps;
     wire [SW-1:0] schedule_warps = (& sched_if.slice_ibuf_full) ? full_warps : preferred_warps;
 `endif
+
+    // With fetch ahead a warp with a fetch in flight is not picked again, unless
+    // it is the only runnable warp of the slice, has room in its window and its
+    // buffer, and no squash to drain. With other warps runnable they fill its
+    // gaps, and the fetches it would drop at its next branch would take icache
+    // bandwidth from them.
+    wire [SW-1:0] pick_warps, pick_room_warps, pick_full_warps;
+    if (FETCH_AHEAD) begin : g_pick_ahead
+        wire one_ready = ((ready_warps & (ready_warps - SW'(1))) == '0);
+        wire [SW-1:0] ahead_warps = preferred_warps & fetch_ahead_ok & {SW{one_ready}};
+        assign pick_room_warps = (preferred_warps & fetch_idle) | ahead_warps;
+        assign pick_full_warps = (full_warps & fetch_idle) | ahead_warps;
+        assign pick_warps      = (schedule_warps & fetch_idle) | ahead_warps;
+    end else begin : g_pick_single
+        assign pick_room_warps = preferred_warps;
+        assign pick_full_warps = full_warps;
+        assign pick_warps      = schedule_warps;
+        `UNUSED_VAR ({fetch_idle, fetch_ahead_ok})
+        `UNUSED_VAR ({decode_sched_if.drop, decode_sched_if.squash, decode_sched_if.PC})
+    end
 
     wire [`UP(FETCH_WFS_BITS)-1:0] cand_index;
     VX_priority_encoder #(
         .N (SW)
     ) wid_select (
-        .data_in   (schedule_warps),
+        .data_in   (pick_warps),
         .index_out (cand_index),
         .valid_out (cand_valid),
         .onehot_out(cand_onehot)
@@ -273,7 +365,9 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 
     wire [NCTA_WIDTH-1:0] cand_cta_id = port_cta_id[32'(cand_lid) % NPS];
 
-    // fetch request, registered at the slice boundary
+    // fetch request, registered at the slice boundary; without the buffer the
+    // pick goes straight to the fetch unit's request buffer, whose ready is a
+    // register
     wire sched_ready;
     assign sched_fire = cand_valid && sched_ready;
 
@@ -296,8 +390,23 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     `UNUSED_VAR (core_id)
 `endif
 
+    localparam SCHED_DATAW = `VX_CFG_NUM_THREADS + PC_BITS + NW_WIDTH + NCTA_WIDTH + UUID_WIDTH;
+    localparam SPEC_DATAW  = FETCH_AHEAD ? $bits(fetch_spec_t) : 0;
+
+    wire [SCHED_DATAW+SPEC_DATAW-1:0] sched_data_in, sched_data_out;
+    wire [SCHED_DATAW-1:0] cand_data = {thread_masks[cand_lid], warp_pcs[cand_lid], NW_WIDTH'(cand_lid), cand_cta_id, sched_uuid};
+    if (FETCH_AHEAD) begin : g_sched_spec
+        assign sched_data_in    = {fetch_specs[cand_lid], cand_data};
+        assign schedule_if.spec = sched_data_out[SCHED_DATAW +: SPEC_DATAW];
+    end else begin : g_sched_nospec
+        assign sched_data_in    = cand_data;
+        assign schedule_if.spec = '0;
+        `UNUSED_VAR (fetch_specs)
+    end
+    assign {schedule_if.data.tmask, schedule_if.data.PC, schedule_if.data.wid, schedule_if.data.cta_id, schedule_if.data.uuid} = sched_data_out[SCHED_DATAW-1:0];
+
     VX_elastic_buffer #(
-        .DATAW   (`VX_CFG_NUM_THREADS + PC_BITS + NW_WIDTH + NCTA_WIDTH + UUID_WIDTH),
+        .DATAW   (SCHED_DATAW + SPEC_DATAW),
         .SIZE    (2),
         .OUT_REG (1)
     ) sched_buf (
@@ -305,11 +414,13 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         .reset     (reset),
         .valid_in  (cand_valid),
         .ready_in  (sched_ready),
-        .data_in   ({thread_masks[cand_lid], warp_pcs[cand_lid], NW_WIDTH'(cand_lid), cand_cta_id, sched_uuid}),
-        .data_out  ({schedule_if.data.tmask, schedule_if.data.PC, schedule_if.data.wid, schedule_if.data.cta_id, schedule_if.data.uuid}),
+        .data_in   (sched_data_in),
+        .data_out  (sched_data_out),
         .valid_out (schedule_if.valid),
         .ready_out (schedule_if.ready)
     );
+
+    `ASSERT_STALL_HOLD(schedule_if.valid, schedule_if.ready, sched_data_out)
 
     wire schedule_if_fire = schedule_if.valid && schedule_if.ready;
 
@@ -326,8 +437,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     for (genvar q = 0; q < NPS; ++q) begin : g_divergence
         assign sched_if.divergence[q] = wctl[q].split_valid && wctl[q].split.is_dvg;
     end
-    assign sched_if.sched_valid_room = (| preferred_warps);
-    assign sched_if.sched_valid_full = (| full_warps);
+    assign sched_if.sched_valid_room = (| pick_room_warps);
+    assign sched_if.sched_valid_full = (| pick_full_warps);
     assign sched_if.sched_fire    = schedule_if_fire;
     assign sched_if.sched_tmask   = schedule_if.data.tmask;
 
