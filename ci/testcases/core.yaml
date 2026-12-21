@@ -721,3 +721,12 @@ tests:
     -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_FPU_LANES=32 -DVX_CFG_NUM_LSU_LANES=8
     -DVX_CFG_NUM_GPR_BANKS=8 -DVX_CFG_DISPATCH_QUEUE_SIZE=8 -DVX_CFG_DCACHE_NUM_BANKS=4
     -DVX_CFG_BAR_DRAIN_SCOPE=1
+# With eight 64-bit banks the 16-word stride hits one bank on every pass.
+- id: parity-lmem-row-column-scoped
+  driver: rtlsim
+  xlen: [64]
+  via: blackbox
+  app: lmem_access
+  args: -n16 -s
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
+    -DVX_CFG_LMEM_NUM_BANKS=8 -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_BAR_DRAIN_SCOPE=1

@@ -37,7 +37,7 @@ static void check_split_load(kernel_arg_t* __UNIFORM__ arg, uint32_t gid,
 }
 
 // Odd CTAs stream unrelated reads while the even CTAs exchange both shared
-// and global words. Mode 1 only creates a store backlog within one CTA.
+// and global words.
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t T = blockDim.x;
   const uint32_t t = threadIdx.x;
