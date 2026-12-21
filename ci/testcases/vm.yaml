@@ -525,10 +525,19 @@ tests:
 
 # Stores must also pass the data MMU before the barrier releases.
 - id: parity-vm-bar-vis-bar-warp
+  xlen: [32, 64]
   driver: rtlsim
   via: blackbox
   app: bar_vis
   args: -w4
   configs+: -DBAR_VIS_SCOPE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1
+# Arrivals must keep the full drain when blocking waits use the scoped path.
+- id: vm-bar-arrive-scoped
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_slot_phase
+  configs+: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
   env:
     VORTEX_VM_MEGAPAGE_HEAP: 1

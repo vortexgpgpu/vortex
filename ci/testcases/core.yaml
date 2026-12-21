@@ -698,6 +698,26 @@ tests:
   driver: rtlsim
   via: blackbox
   app: bar_vis
-  xlen: [64]
+  xlen: [32, 64]
   args: -b -g2 -w4 -r8 -n65536
   configs: -DBAR_VIS_SCOPE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+# One CTA isolates the full drain of a load split across four packets.
+- id: parity-bar-vis-lsu-drain
+  driver: rtlsim
+  via: blackbox
+  app: bar_vis
+  xlen: [32, 64]
+  args: -b -g1 -w4 -r64 -n1048576
+  configs: -DBAR_VIS_SCOPE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=2
+    -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_NUM_ALU_LANES=16
+# Different execution widths with one checking CTA beside one streaming CTA.
+- id: parity-bar-vis-lanes
+  driver: rtlsim
+  via: blackbox
+  app: bar_vis
+  xlen: [32, 64]
+  args: -w4
+  configs: -DBAR_VIS_SCOPE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_ISSUE_WIDTH=4
+    -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_FPU_LANES=32 -DVX_CFG_NUM_LSU_LANES=8
+    -DVX_CFG_NUM_GPR_BANKS=8 -DVX_CFG_DISPATCH_QUEUE_SIZE=8 -DVX_CFG_DCACHE_NUM_BANKS=4
+    -DVX_CFG_BAR_DRAIN_SCOPE=1
