@@ -15,6 +15,81 @@
 #include <vx_intrinsics.h>
 #include <vx_spawn2.h>
 
+#ifdef BAR_VIS_SCOPE
+static void check_split_load(kernel_arg_t* __UNIFORM__ arg, uint32_t gid,
+                             uint32_t lane, uint32_t lanes) {
+  auto src = reinterpret_cast<const volatile uint32_t*>(arg->junk_addr);
+  uint32_t diff = src[gid] ^ gid;
+  __syncthreads();
+
+  // The first LSU packet misses while the later packets hit the warmed lines.
+  const bool cold = lane < lanes / 4;
+  const uint32_t stride = gridDim.x * blockDim.x * BAR_TEST_LINE_WORDS;
+  uint32_t cold_index = arg->noise_words / 2 + gid * BAR_TEST_LINE_WORDS;
+  for (uint32_t r = 0; r < arg->rounds; ++r) {
+    const uint32_t index = cold ? cold_index : gid;
+    const uint32_t value = src[index];
+    __syncthreads();
+    diff |= value ^ index;
+    cold_index += stride;
+  }
+  reinterpret_cast<uint32_t*>(arg->err_addr)[gid] = diff ? 2u : 0;
+}
+
+// Odd CTAs stream unrelated reads while the even CTAs exchange both shared
+// and global words. Mode 1 only creates a store backlog within one CTA.
+__kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
+  const uint32_t T = blockDim.x;
+  const uint32_t t = threadIdx.x;
+  const uint32_t W = get_num_sub_groups();
+  const uint32_t warp = get_sub_group_id();
+  const uint32_t gid = blockIdx.x * T + t;
+  const uint32_t lanes = T / W;
+
+  if (arg->split_load) {
+    check_split_load(arg, gid, t % lanes, lanes);
+    return;
+  }
+
+  if (blockIdx.x & 1) {
+    auto src = reinterpret_cast<const volatile uint32_t*>(arg->junk_addr);
+    uint32_t acc = 0;
+    uint32_t i = gid * BAR_TEST_LINE_WORDS;
+    for (uint32_t n = 0; n < arg->noise_loads; ++n) {
+      acc += src[i % arg->noise_words];
+      i += (T + 1) * BAR_TEST_LINE_WORDS;
+    }
+    reinterpret_cast<uint32_t*>(arg->err_addr)[gid] = acc;
+    return;
+  }
+
+  auto smem = reinterpret_cast<volatile uint32_t*>(__local_mem());
+  auto gmem = reinterpret_cast<volatile uint32_t*>(arg->buf_addr) + blockIdx.x * T;
+  uint32_t err = 0;
+  for (uint32_t r = 0; r < arg->rounds; ++r) {
+    uint32_t delay = ((r + warp) % arg->delay_sweep) * arg->delay_step;
+    __asm__ volatile(
+      "beqz %[n], 2f\n\t"
+      "1:\n\t"
+      "addi %[n], %[n], -1\n\t"
+      "bnez %[n], 1b\n\t"
+      "2:\n\t"
+      : [n] "+r"(delay) : : "memory");
+    const uint32_t v = (r << 24) ^ (blockIdx.x << 12) ^ t;
+    smem[t] = v;
+    gmem[t] = ~v;
+    __syncthreads();
+    const uint32_t o = (t + lanes * (1 + r % (W - 1))) % T;
+    const uint32_t w = (r << 24) ^ (blockIdx.x << 12) ^ o;
+    if (smem[o] != w)
+      err |= 1u;
+    if (gmem[o] != ~w)
+      err |= 2u;
+    __syncthreads();
+  }
+  reinterpret_cast<uint32_t*>(arg->err_addr)[gid] = err;
+}
+#else
 // Every round each thread stores its round number, the CTA meets at a barrier,
 // and each thread loads the word its lane stored in the neighbouring warp. Warp
 // w issues on slice w % ISSUE_WIDTH, so with two LSU blocks that warp is on the
@@ -93,3 +168,4 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
   reinterpret_cast<uint32_t*>(arg->err_addr)[blockIdx.x * T + tid] = stale;
 }
+#endif

@@ -646,3 +646,58 @@ tests:
   via: blackbox
   app: lane_words
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2
+
+# All lanes store a column and check the last word written by another warp.
+# A scoped barrier still has to drain the final bank pass of each store.
+- id: parity-lmem-wr-row-scoped
+  driver: rtlsim
+  xlen: [32, 64]
+  via: blackbox
+  app: lmem_access
+  args: -n16 -s
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
+    -DVX_CFG_EXT_A_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_BAR_DRAIN_SCOPE=1
+- id: parity-lmem-rd-row-scoped
+  driver: rtlsim
+  xlen: [32, 64]
+  via: blackbox
+  app: lmem_access
+  args: -n16 -s
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
+    -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_BAR_DRAIN_SCOPE=1
+- id: parity-sgemm2-lmem-iw2-bar-warp
+  driver: rtlsim
+  via: blackbox
+  app: sgemm2
+  args: -n64 -t16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+# Even CTAs exchange shared and global words while odd CTAs stream loads.
+- id: parity-bar-vis-control
+  driver: rtlsim
+  xlen: [32, 64]
+  via: blackbox
+  app: bar_vis
+  args: -w4
+  configs: -DBAR_VIS_SCOPE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2
+- id: parity-bar-vis-bar-warp
+  driver: rtlsim
+  xlen: [32, 64]
+  via: blackbox
+  app: bar_vis
+  args: -w4
+  configs: -DBAR_VIS_SCOPE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+- id: parity-bar-vis-bar-warp-link
+  driver: rtlsim
+  xlen: [32, 64]
+  via: blackbox
+  app: bar_vis
+  args: -w4
+  configs: -DBAR_VIS_SCOPE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_L1_LINK_LATENCY=8
+# The first packet misses while later packets of the same load hit.
+- id: parity-bar-vis-split-load
+  driver: rtlsim
+  via: blackbox
+  app: bar_vis
+  xlen: [64]
+  args: -b -g2 -w4 -r8 -n65536
+  configs: -DBAR_VIS_SCOPE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
