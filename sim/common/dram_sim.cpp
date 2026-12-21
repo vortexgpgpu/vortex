@@ -436,10 +436,18 @@ public:
   void reset() override {
     cycle_ = 0;
     clock_credit_ = 0;
-    for (auto& channel : channels_) {
-      // Ramulator has no queue reset. Retire accepted commands without
-      // delivering responses to the old requester. Leave open rows intact.
-      while (!channel.controller_empty()) {
+    for (size_t i = 0; i < channels_.size(); ++i) {
+      auto& channel = channels_[i];
+      // Ramulator has no queue reset. Allow each accepted burst a full
+      // timing interval for precharge, activate, access and read return.
+      const auto retired = channel.reads_done + channel.tracker->writes_retired;
+      const auto pending = channel.accepted > retired ? channel.accepted - retired : 0;
+      const uint64_t limit = pending * 4 * settle_cycles_;
+      for (uint64_t ticks = 0; !channel.controller_empty(); ++ticks) {
+        if (ticks >= limit) {
+          throw std::runtime_error("DRAM reset timed out draining channel " + std::to_string(i)
+                                   + " after " + std::to_string(ticks) + " DRAM ticks");
+        }
         channel.memory_system->tick();
       }
       channel.pending_txs = std::queue<mem_tx_t>();
