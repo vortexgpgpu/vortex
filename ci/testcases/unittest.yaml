@@ -186,6 +186,15 @@ tests:
     via: script
     run: "make -C tests/unittest/cache_replay_evict run"
     touches: [sim/simx/mem, tests/unittest/cache_replay_evict]
+  # A cache fill waits only for requests to its own sector still in the pipe,
+  # which link to its chain: a request to another sector of the line does not
+  # delay it, and one to its own sector is answered on the chain without a
+  # second fetch. A system run cannot isolate the few cycles a hold costs from
+  # the warp regrouping it causes at barriers.
+  - id: simx-cache-sector-fill-hold
+    via: script
+    run: "make -C tests/unittest/cache_sector_fill_hold run"
+    touches: [sim/simx/mem, tests/unittest/cache_sector_fill_hold]
   # FPU arithmetic units (VX_fma/fdiv/fsqrt/fcvt/fdivsqrt): the `hw` lane above only
   # builds the unit tests; this lane executes them so a softfloat-divergent
   # regression actually fails CI (each driver checks bit-exact result+fflags over

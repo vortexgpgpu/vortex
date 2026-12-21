@@ -390,6 +390,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A SimX MMU lane forwards one request a cycle, as the RTL's.** A hit spent its input-stage cycle in the output register, so
   a lane took two requests every three cycles and DXA reads under VM fell behind (`h100` `sgemm_tcu_wg_dxa`, 1 core: SimX
   28,413, rtlsim 27,917; now 28,097). Gated by `simx-tlb-issue-order`. See [VM doc](docs/designs/virtual_memory_subsystem.md).
+- **A SimX cache fill waits only for requests to its own sector.** Chains are per {line, sector}, as in the RTL's MSHR, but a
+  fill waited for any request to its line still in the pipe, and so did new requests to the line. Gated by
+  `simx-cache-sector-fill-hold`, which fails with the line-wide hold.
 - **SimX sends each WGMMA linear-read line on the LMEM port of its part of the bank row.** Under `VX_CFG_TCU_SWIZZLE_ENABLE`
   a port reads only its own banks, but lines went out in order, so a bank row wider than a line (`h100`) stopped SimX on an
   assertion (`sgemm_tcu_wg_dxa`, 1 core, `WGMMA_NRC=32`). Gated as `sgemm_tcu_wg_dxa-swizzle-a-bankrow128`.
