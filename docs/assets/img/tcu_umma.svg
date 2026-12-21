@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 496" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle">
+  <title>UMMA issue, execution and warp access to tensor memory</title>
+  <desc>One thread issues a matrix operation to the shared engine. Every block accepts the step, computes its rows, and writes them to its own RAMs. After the barrier, each warp reads its block's rows.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#2e5e82"/>
+    </marker>
+  </defs>
+  <style>
+    .unit { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5 }
+    .mem { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5 }
+    .core { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5 }
+    .path { fill:none; stroke:#2e5e82; stroke-width:2; marker-end:url(#a) }
+    .label { font-size:14px; fill:#2e5e82 }
+    .title { font-size:18px; font-weight:bold; fill:#1b2733 }
+  </style>
+  <rect width="1120" height="496" fill="white"/>
+  <rect x="28" y="44" width="170" height="80" rx="6" class="unit"/>
+  <text x="113" y="78" class="title">Issuing warp</text>
+  <text x="113" y="102">Thread 0</text>
+  <path class="path" d="M198 84H322"/>
+  <text x="260" y="72" class="label">tc.mma</text>
+  <rect x="324" y="44" width="200" height="80" rx="6" class="unit"/>
+  <text x="424" y="78" class="title">① Queue</text>
+  <text x="424" y="102">4 ordered entries</text>
+  <path class="path" d="M524 84H650"/>
+  <text x="587" y="72" class="label">Head op</text>
+  <rect x="652" y="44" width="190" height="80" rx="6" class="unit"/>
+  <text x="747" y="78" class="title">② UMMA engine</text>
+  <text x="747" y="102">Tile walk</text>
+  <path class="path" d="M842 84H955"/>
+  <text x="898" y="72" class="label">Arrival</text>
+  <rect x="957" y="44" width="136" height="80" rx="6" class="unit"/>
+  <text x="1025" y="89" class="title">Barrier</text>
+  <rect x="28" y="216" width="170" height="80" rx="6" class="mem"/>
+  <text x="113" y="251" class="title">Shared memory</text>
+  <text x="113" y="275">A and B</text>
+  <path class="path" d="M198 256H322"/>
+  <text x="260" y="245" class="label">Rows</text>
+  <rect x="324" y="216" width="200" height="80" rx="6" class="unit"/>
+  <text x="424" y="250" class="title">Tile buffers</text>
+  <text x="424" y="274">Local A, shared B</text>
+  <path class="path" d="M685 124V162H424V214"/>
+  <text x="536" y="152" class="label">Descriptors</text>
+  <path class="path" d="M524 256H650"/>
+  <text x="587" y="245" class="label">Operands</text>
+  <rect x="622" y="190" width="471" height="280" rx="8" fill="none" stroke="#8899aa" stroke-dasharray="5 4"/>
+  <text x="1008" y="215" class="label">Per TCU block</text>
+  <path class="path" d="M717 124V214"/>
+  <text x="745" y="153" class="label">Step</text>
+  <path class="path" d="M811 216V126"/>
+  <text x="875" y="153" class="label">Completion</text>
+  <rect x="652" y="216" width="190" height="80" rx="6" class="core"/>
+  <text x="747" y="250" class="title">③ FEDP array</text>
+  <text x="747" y="274">One block's rows</text>
+  <path class="path" d="M701 296V364"/>
+  <text x="681" y="337" class="label">D</text>
+  <path class="path" d="M795 366V298"/>
+  <text x="814" y="337" class="label">C</text>
+  <rect x="652" y="366" width="190" height="80" rx="6" class="mem"/>
+  <text x="747" y="400" class="title">④ TMEM</text>
+  <text x="747" y="424">Two fragment RAMs</text>
+  <path class="path" d="M842 404H932" marker-start="url(#a)"/>
+  <text x="887" y="392" class="label">FP words</text>
+  <rect x="934" y="366" width="142" height="80" rx="6" class="unit"/>
+  <text x="1005" y="399" class="title">⑤ Warp port</text>
+  <text x="1005" y="424">tmem.ld / st</text>
+  <path class="path" d="M652 406H424V298"/>
+  <text x="536" y="395" class="label">Optional A</text>
+</svg>

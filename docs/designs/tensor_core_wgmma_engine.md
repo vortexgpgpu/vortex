@@ -18,6 +18,11 @@ the copy engine that fills shared memory for WGMMA is in
 the metadata loads share is in [lsu_pipeline_design.md](lsu_pipeline_design.md);
 the dot-product unit of the grid, its backends and numerics are in
 [tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md).
+The [UMMA engine and tensor memory](tensor_memory.md) reuse the tile
+buffers and dot-product arrays. An issuing thread starts an asynchronous
+matrix operation across blocks and each block keeps its results in tensor
+memory. The rest of this document covers the warp-issued paths.
+
 Hub: [microarchitecture.md](microarchitecture.md).
 
 ![Tensor core unit architecture](../assets/img/tcu_architecture.svg)
@@ -45,7 +50,7 @@ each slice owns one TCU block.
 | issue | each micro-op issues alone | asynchronous (§1.2): the warp goes on after the last micro-op issues |
 | when may the operands change | when the instruction has issued | after a commit covering it completes (§2.6) |
 | when is D ready | the scoreboard holds a read of D until written | the same |
-| knob | `VX_CFG_EXT_TCU_ENABLE` | `VX_CFG_TCU_WGMMA_ENABLE` |
+| knob | `VX_CFG_EXT_TCU_ENABLE` | `VX_CFG_TCU_TYPE_WGMMA` |
 
 ### 1.2 Asynchronous WGMMA
 
@@ -85,7 +90,7 @@ are ordinary scoreboarded registers.
 | Feature | Knob |
 |---|---|
 | WMMA: A, B, C in registers | `VX_CFG_EXT_TCU_ENABLE` |
-| WGMMA: B from shared memory, A from registers or shared memory, asynchronous issue, `WG_COMMIT`, `WG_WAIT` | `VX_CFG_TCU_WGMMA_ENABLE` |
+| WGMMA: B from shared memory, A from registers or shared memory, asynchronous issue, `WG_COMMIT`, `WG_WAIT` | `VX_CFG_TCU_TYPE_WGMMA` |
 | 2:4 structured sparsity of A | `VX_CFG_TCU_SPARSE_ENABLE` |
 | block-scaled formats (mxfp8, mxbf8, mxfp4, nvfp4, lnsf4) | `VX_CFG_TCU_MX_ENABLE` |
 | zero gate: a dot-product term whose A or B element is zero is dropped, to save dynamic energy (`TFR` backend only) | `VX_CFG_TCU_ZERO_GATE_ENABLE` |
@@ -934,7 +939,8 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | `VX_CFG_NUM_TCU_BLOCKS` | `ISSUE_WIDTH` | `Q` |
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |
 | `VX_CFG_TCU_LATENCY` | per backend | FEDP depth |
-| `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, CTA lock, TCU lock, `WG_COMMIT` and `WG_WAIT` |
+| `VX_CFG_TCU_TYPE` | `WMMA` | `WMMA` for register fragments, `WGMMA` adds warpgroup issue, `UMMA` selects the [asynchronous engine](tensor_memory.md) |
+| `VX_CFG_TCU_WMMA_ENABLE` | true | Include warp WMMA. Only UMMA builds can omit it. |
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K` |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op (§3.8) |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |

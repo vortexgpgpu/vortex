@@ -399,7 +399,7 @@ KMU rounds it) because LMEM is block-addressed; a ragged stride would target
 the wrong block.
 
 When the core has an LMEM DMA agent (`VX_CFG_EXT_DXA_ENABLE` or
-`VX_CFG_TCU_WGMMA_ENABLE`) the KMU rounds the stride to a whole LMEM bank row
+a WGMMA or UMMA tile buffer) the KMU rounds the stride to a whole LMEM bank row
 (`LMEM_NUM_BANKS × XLEN/8` bytes) instead, when that is larger: the agents
 move whole bank rows, so DXA multicast steps receivers by whole rows and a
 block-major WGMMA operand at `__local_mem()` must start one

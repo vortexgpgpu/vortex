@@ -9,6 +9,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[UMMA and tensor memory](docs/designs/tensor_memory.md).** `vx_umma.h` exposes `tc.mma`, `tc.cp`, `tc.commit` and
+  `tmem.ld/st/alloc/dealloc`. *Why:* A single thread can issue matrix work across blocks and keep accumulators in tensor memory.
+- **Launch budgets.** Chain `vx_launch_tmem_t` (`VX_STRUCT_TYPE_LAUNCH_TMEM`) with `tmem_cols`.
+  Query `VX_CAPS_TMEM_COLS` and `VX_CAPS_TCU_BLOCKS`.
+  *Why:* Check that all CTAs in a cluster fit before launch without changing the layout of `vx_launch_info_t`.
+- **UMMA controls and counters.** `VX_CFG_TCU_TMEM_COLS`, `VX_CFG_TCU_UMMA_B_AHEAD`, `VX_CFG_TCU_UMMA_A_BANKROW` and
+  `VX_CFG_TCU_WMMA_ENABLE` configure storage, operand reads and warp support. *Why:* TCU MPM counters separate busy blocks,
+  operand waits, other work, idle cycles and tensor memory transfers. See [UMMA](docs/designs/tensor_memory.md).
+
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
   traces, waveforms, SAIF and scope (`ci/testcase.py engines`); the Foldsim prebuilt carries fsim. See docs/simulation.md.
@@ -30,7 +39,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **arrive.expect_tx in one instruction (`VX_CFG_BAR_ARRIVE_TX_ENABLE`, off; DXA).** `vx_barrier_arrive_expect_tx` (two
   instructions without the knob) adds a barrier's transactions and arrives. *Why:* -1.56% on a two-stage ring SGEMM, -0.2% on
   `sgemmx_tcu_wg` (rtlsim, 2026-12-18); +4 LUTs, +8 FFs, same depth. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §4.
-- **Asynchronous WGMMA (`VX_CFG_TCU_WGMMA_ENABLE`).** A WGMMA holds only the slice's TCU; `WG_COMMIT` arrives once its WGMMAs
+- **Asynchronous WGMMA (`VX_CFG_TCU_TYPE_WGMMA`).** A WGMMA holds only the slice's TCU; `WG_COMMIT` arrives once its WGMMAs
   have read their operands; `rs2[4]` is reserved. *Why:* -9.2% / -10.2% cycles vs FU-locked issue (SimX, 2026-12-17); +≤628 LUT
   on WGMMA builds that lacked the old knob. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §4.13.
 - **Local-memory multi-request (`VX_CFG_LMEM_MULTI_REQ_ENABLE`, off by default; on in the `a100` and `h100` profiles).**
@@ -165,6 +174,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
 
 ### Changed
+
+- **TCU selectors.** Move the old `VX_CFG_TCU_TYPE` backend to `VX_CFG_TCU_FEDP_TYPE` (default `TFR`). Use `VX_CFG_TCU_TYPE`
+  for `WMMA` (default), `WGMMA` or `UMMA`. Replace `-DVX_CFG_TCU_WGMMA_ENABLE` with `-DVX_CFG_TCU_TYPE_WGMMA`.
+  *Why:* Select the instruction set independently of the dot-product implementation.
 
 - **DXA reads are tagless; `VX_CFG_DXA_MAX_INFLIGHT` is removed.** A read's tag says where its line lands, so the DXA keeps no
   slot table and bounds no reads in flight. *Why:* h100 `sgemmx_tcu_wg` 128³, 1 core: 69,625 -> 24,320 cycles (SimX); DXA -4%

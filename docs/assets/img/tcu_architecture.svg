@@ -335,7 +335,7 @@
   <rect x="516" y="1131" width="34" height="18" rx="3" class="mem"/><text x="558" y="1145" class="lbk">memory, LSU, DXA</text>
   <rect x="690" y="1131" width="34" height="18" rx="3" class="core"/><text x="732" y="1145" class="lbk">barrier side</text>
   <rect x="836" y="1132" width="54" height="15" rx="3" class="tag"/><text x="863" y="1143" class="tagt">WGMMA</text>
-  <text x="898" y="1145" class="lbk">built only with VX_CFG_TCU_WGMMA_ENABLE</text>
+  <text x="898" y="1145" class="lbk">warpgroup path with VX_CFG_TCU_TYPE_WGMMA</text>
 
   <path d="M 24 1172 L 70 1172" class="flow"/><text x="78" y="1177" class="lbk">micro-ops, operands, results</text>
   <path d="M 270 1172 L 316 1172" class="flowb"/><text x="324" y="1177" class="lbk">tile-buffer operands</text>
