@@ -34,7 +34,10 @@ static_assert(!(kSparse && kMX), "MX inputs are dense");
 static_assert(!(USE_DXA && kABlock), "DXA stages A row-major");
 static_assert(!(USE_DXA && (A_OFF_K != 0 || B_OFF_K != 0)), "DXA writes a row from its start: the offsets need the LSU producer");
 static_assert(!(USE_DXA && kBBlock && N_TILES > 1), "a DXA block-major B is one WGMMA tile wide");
-static_assert(!(kABlock && (A_PAD_K != 0 || A_OFF_K != 0)) && !(kBBlock && (B_PAD_K != 0 || B_OFF_K != 0)), "pads and offsets are for row-major rows");
+static_assert(!(kABlock && (A_PAD_K != 0 || A_OFF_K != 0)) && !(kBBlock && (B_PAD_K != 0 || B_OFF_K != 0 || B_PAD_E != 0)),
+              "pads and offsets are for row-major rows");
+static_assert(!(kSwizzleB && B_PAD_E != 0) && (kLdb * sizeof(sgemm_wg_tile::in_t)) % 4 == 0,
+              "an element-padded B row is not swizzled and stays word aligned");
 static_assert(!(kSparse && (A_PAD_K != 0 || A_OFF_K != 0)), "a sparse A row is unpadded");
 static_assert(A_OFF_K <= A_PAD_K && B_OFF_K <= B_PAD_K, "an offset row fits its padded stride");
 static_assert(!(kSwizzleA && (kABlock || kRS || kSparse)) && !(kSwizzleB && (kBBlock || kSparse)),
@@ -50,7 +53,7 @@ static_assert(!B_RELAYOUT || !kBBlock, "B_RELAYOUT picks the B layout per k-step
 static_assert(!B_RELAUNCH || kBBlock, "B_RELAUNCH shifts a block-major B");
 static_assert(kMcast >= 1 && (kMcast & (kMcast - 1)) == 0, "MCAST is a power of two");
 static_assert(!kABAlias || (!kRS && !kABlock && !kBBlock && !kSparse && !kMX && !USE_DXA && N_TILES == 1
-                            && A_PAD_K == B_PAD_K && A_OFF_K == B_OFF_K && kSwizzleA == kSwizzleB
+                            && A_PAD_K == B_PAD_K && B_PAD_E == 0 && A_OFF_K == B_OFF_K && kSwizzleA == kSwizzleB
                             && !B_RELAYOUT && !B_RELAUNCH && kMcast == 1 && kCtaN <= kCtaM),
               "WGMMA_AB_ALIAS needs both operands in shared memory, row-major A and K-major B with the same rows, "
               "through the LSU producer");

@@ -52,6 +52,28 @@
 #define N_TILES 1
 #endif
 
+// Row-major A and K-major B rows padded by *_PAD_K WGMMA K-slices (tileK
+// elements), each operand starting *_OFF_K K-slices into its row: a
+// descriptor whose base need not be bank-row aligned. Through DXA a pad comes
+// from the host's padded global rows; the offsets need the LSU producer.
+// B_PAD_E pads a K-major B row by elements beyond that, for strides between
+// K-slice multiples (not swizzled).
+#ifndef A_PAD_K
+#define A_PAD_K 0
+#endif
+#ifndef A_OFF_K
+#define A_OFF_K 0
+#endif
+#ifndef B_PAD_K
+#define B_PAD_K 0
+#endif
+#ifndef B_OFF_K
+#define B_OFF_K 0
+#endif
+#ifndef B_PAD_E
+#define B_PAD_E 0
+#endif
+
 // The stage: kKSUB WGMMAs of K, CUTLASS's 64 at every warp size (the WGMMA
 // tile's K changes with it). The ring: as CUTLASS sizes its stage count from
 // shared memory (StageCountAutoCarveout), the most stages, a power of two up
@@ -126,23 +148,6 @@ constexpr uint32_t kSTAGES = sgemm_wg_tile::fit_stages(4, kKSUB);
 #define B_BLOCKMAJOR 0
 #endif
 
-// Row-major A and K-major B rows padded by *_PAD_K WGMMA K-slices (tileK
-// elements), each operand starting *_OFF_K K-slices into its row: a
-// descriptor whose base need not be bank-row aligned. Through DXA a pad comes
-// from the host's padded global rows; the offsets need the LSU producer.
-#ifndef A_PAD_K
-#define A_PAD_K 0
-#endif
-#ifndef A_OFF_K
-#define A_OFF_K 0
-#endif
-#ifndef B_PAD_K
-#define B_PAD_K 0
-#endif
-#ifndef B_OFF_K
-#define B_OFF_K 0
-#endif
-
 // WGMMA_RS: A from registers (ctx::load_matrix_sync), B from shared memory;
 // the register A fragment needs WGMMA_NRC <= 16. Without it both come from
 // shared memory.
@@ -162,7 +167,7 @@ constexpr bool kRS = false;
 // gather saves.
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
 constexpr bool kSwizzleFitsA = !SPARSE && !A_BLOCKMAJOR && !kRS && sgemm_wg_tile::swizzle_row(kKSUB + A_PAD_K);
-constexpr bool kSwizzleFitsB = !SPARSE && !B_BLOCKMAJOR && sgemm_wg_tile::swizzle_row(kKSUB + B_PAD_K);
+constexpr bool kSwizzleFitsB = !SPARSE && !B_BLOCKMAJOR && B_PAD_E == 0 && sgemm_wg_tile::swizzle_row(kKSUB + B_PAD_K);
 #else
 constexpr bool kSwizzleFitsA = false;
 constexpr bool kSwizzleFitsB = false;
@@ -267,7 +272,7 @@ constexpr uint32_t align_up(uint32_t bytes) { return (bytes + kAlign - 1) / kAli
 // A stage: A, then B, each aligned. Row strides in elements.
 constexpr uint32_t kLda = BK + A_PAD_K * kTK;
 constexpr uint32_t kAOff = A_OFF_K * kTK;
-constexpr uint32_t kLdb = BK + B_PAD_K * kTK;
+constexpr uint32_t kLdb = BK + B_PAD_K * kTK + B_PAD_E;
 constexpr uint32_t kBOff = B_OFF_K * kTK;
 // a sparse A: one section per warp, its rows then the TCU's metadata row,
 // aligned so the next warp's rows start a bank row

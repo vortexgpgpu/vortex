@@ -588,6 +588,11 @@ int main(int argc, char *argv[]) {
     std::cout << "Error: -u requires ITYPE=fp16 or an MX type!" << std::endl;
     return -1;
   }
+  // -z and fp16 -u set A after its 2:4 pruning would have run
+  if (kSparse && (xz || (xu && !kMX))) {
+    std::cout << "Error: -z and fp16 -u take a dense A!" << std::endl;
+    return -1;
+  }
 
   std::srand(50);
 

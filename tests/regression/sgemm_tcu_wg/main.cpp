@@ -124,12 +124,37 @@ struct Comparator<vt::int8> {
   static double value(int8_t a) { return a; }
 };
 
+template <>
+struct Comparator<vt::uint8> {
+  static uint8_t generate() { return static_cast<uint8_t>(rand()); }
+  static double value(uint8_t a) { return a; }
+};
+
+template <>
+struct Comparator<vt::fp8> {
+  static uint8_t generate() {
+    auto fvalue = float(rand()) / RAND_MAX;
+    return rv_ftoe4m3_s(bit_cast<uint32_t>(fvalue), 0, nullptr);
+  }
+  static double value(uint8_t a) { return bit_cast<float>(rv_e4m3tof_s(a, 0, nullptr)); }
+};
+
+template <>
+struct Comparator<vt::bf8> {
+  static uint8_t generate() {
+    auto fvalue = float(rand()) / RAND_MAX;
+    return rv_ftoe5m2_s(bit_cast<uint32_t>(fvalue), 0, nullptr);
+  }
+  static double value(uint8_t a) { return bit_cast<float>(rv_e5m2tof_s(a, 0, nullptr)); }
+};
+
 ///////////////////////////////////////////////////////////////////////////////
 
 using cfg = sgemm_wg_tile::cfg;
 using itype_t = typename vt::ITYPE::dtype;
 using otype_t = typename vt::OTYPE::dtype;
 constexpr bool kMX = vt::mx_scale_format(vt::ITYPE::id);
+static_assert(kMX || vt::ITYPE::bits >= 8, "sub-byte integer inputs pack two per byte: sgemm_tcu takes them");
 constexpr bool kSwizzleA = (kSwizzle & 1) != 0;
 constexpr bool kSwizzleB = (kSwizzle & 2) != 0;
 // The DXA's block-major (sparse: flat) B comes from B [K][N]; every other
@@ -137,7 +162,7 @@ constexpr bool kSwizzleB = (kSwizzle & 2) != 0;
 // rows, the pad zero.
 constexpr bool kBKN = USE_DXA && kBBlock;
 constexpr uint32_t kGPadA = USE_DXA ? A_PAD_K * kTK : 0;
-constexpr uint32_t kGPadB = USE_DXA ? B_PAD_K * kTK : 0;
+constexpr uint32_t kGPadB = USE_DXA ? B_PAD_K * kTK + B_PAD_E : 0;
 
 static_assert(vt::tcu_output_valid(vt::ITYPE::id, vt::OTYPE::id),
               "TCU output type must be fp32 (int32 for integer inputs)");
@@ -481,7 +506,8 @@ int main(int argc, char *argv[]) {
   // still runs on the core can then take warps of two hardware warpgroups and
   // share one with that CTA, and async WGMMA needs each warpgroup's warps in
   // one CTA. A CTA launches beside a running one when the core has warps and
-  // an LMEM slot to spare; then the grid must run in one wave (PERSIST).
+  // an LMEM slot to spare; then the grid must run in one wave (PERSIST),
+  // unless a warpgroup is one warp (ISSUE_WIDTH 1).
   {
     uint64_t lmem_size;
     RT_CHECK(vx_device_query(device, VX_CAPS_LOCAL_MEM_SIZE, &lmem_size));
@@ -494,7 +520,7 @@ int main(int argc, char *argv[]) {
                 << " bytes of local memory each), fewer than MCAST=" << kMcast << std::endl;
       return -1;
     }
-    if (slots > 1 && num_warps > warps && grid_dim[0] * grid_dim[1] > wave) {
+    if (kWG > 1 && slots > 1 && num_warps > warps && grid_dim[0] * grid_dim[1] > wave) {
       std::cout << "Error: async WGMMA grid (" << grid_dim[0] * grid_dim[1]
                 << " CTAs) exceeds one wave (" << wave << " CTAs); use PERSIST" << std::endl;
       return -1;

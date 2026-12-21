@@ -674,7 +674,8 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   touches: [hw/rtl/tcu, sim/simx/tcu, sim/simx/mem/local_mem.cpp, tests/regression/sgemm_tcu_wg/]
 # K-major B with padded rows at 32 threads: a block has 4 rows of a 4-word
-# K-slice. A 24-element (12-word) row stride starts the blocks at bank-row lanes
+# K-slice. A 24-element (12-word) row stride (one 16-element K-slice a stage,
+# 8 elements of pad) starts the blocks at bank-row lanes
 # 0, 4, 16 and 20 (by step_n, step_k), so at XLEN 32 (32-word bank row) their
 # rows split into reads of 3+1, 3+1, 2+2 and 1+3.
 - id: sgemm_tcu_wg-dxa-kmajor-pad
@@ -685,7 +686,7 @@ tests:
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
   args: -m128 -n128 -k64
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DUSE_DXA=1 -DB_PAD_K=1
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DUSE_DXA=1 -DKSUB=1 -DB_PAD_E=8
   shape:
     threads: 32
     warps: 8
