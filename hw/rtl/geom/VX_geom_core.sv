@@ -23,8 +23,8 @@
 // With one engine the record goes to it straight from the writer. With more,
 // the record leaves the writer once every engine's queue has room, so an engine
 // runs at most REC_QUEUE records ahead of the slowest. Two is enough: at four
-// engines, two, four and eight records give the same cycles within 0.01 %
-// (rtlsim, 2,048 random 6-pixel triangles), so the queue is two registers.
+// engines, four and eight records are no faster than two (rtlsim, 2,048 random
+// 6-pixel triangles: +0.01 % and +0.13 % cycles), so the queue is two registers.
 module VX_geom_core import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_OUTPUTS = 1,      // raster engines fed

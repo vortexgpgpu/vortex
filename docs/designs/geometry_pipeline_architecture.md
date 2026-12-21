@@ -496,8 +496,8 @@ still takes one prep round.
   Draws of many small primitives are bound by the 64-cycle round on any device.
   With K > 1 engines the record queues let an engine busy with a large
   primitive fall up to two records behind the others before the writer waits.
-  A deeper queue does not help: at K = 4 a 2-, 4- and 8-record queue give the
-  same cycles within 0.01 % (rtlsim, 2,048 random 6-pixel triangles).
+  A deeper queue does not help: at K = 4, 4 and 8 records take +0.01 % and
+  +0.13 % cycles against 2 (rtlsim, 2,048 random 6-pixel triangles).
 
 **Counters:** none. GEOM has no MPM counters (its record and cull pulses are
 not connected). Simulation prints per pass: the RTL
