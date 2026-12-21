@@ -17,6 +17,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **UMMA controls and counters.** `VX_CFG_TCU_TMEM_COLS`, `VX_CFG_TCU_UMMA_B_AHEAD`, `VX_CFG_TCU_UMMA_A_BANKROW` and
   `VX_CFG_TCU_WMMA_ENABLE` configure storage, operand reads and warp support. *Why:* TCU MPM counters separate busy blocks,
   operand waits, other work, idle cycles and tensor memory transfers. See [UMMA](docs/designs/tensor_memory.md).
+- **Data cache channels.** `VX_CFG_DCACHE_CHANNELS` lets disjoint lane groups issue different words together without narrowing the cache word. The default follows the lane payload and word size.
+- **Lazy fills.** `VX_CFG_CACHE_LAZY_FAIR=1` prevents a stream of memory responses from starving queued data-less fills. Memory fills have priority by default.
+- **SimX timing.** Cache hits and bypass responses now share the output grant, cache queues use the configured depths, and independent dispatch blocks can advance on different cycles.
 
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
@@ -29,6 +32,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   RV32 byte stores took 82.2% fewer RTL cycles with 1-byte units than with 4-byte units. See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
 - **Tensor reads during LMEM writes (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** *Why:* WGMMA can fetch one tile while DXA writes the next.
   A double-buffered GEMM took 7.6% fewer RTL cycles. See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
+- **Grouped L2 links (`VX_CFG_NOC_GROUP_SIZE`, `VX_CFG_NOC_UPLINK_PORTS`).** Sockets can share a limited number of uplinks.
+  Each lane keeps the configured L2 delay and orders flushes across the group’s lanes.
+- **Dedicated L2 channels (`VX_CFG_L2_SLICE_BIND`, `VX_CFG_L2_SLICE_GRANULE`).** Independent slices can send misses
+  directly to their own DRAM channels. See [L2 routing](docs/designs/cache_subsystem.md#13-grouped-uplinks-and-bound-l2-slices).
 - **Every hardware profile builds in CI (`profiles`).** One SimX case per `profiles/*.json` runs vecadd and sgemm on one SM, when
   a diff touches `profiles/`, `VX_config.toml` or `sim/simx/` (`trigger: profile`); lint requires a case for each profile. See
   [CI design](docs/designs/continuous_integration.md) §3.6.

@@ -415,6 +415,67 @@ package VX_gpu_pkg;
         return f;
     endfunction
 
+    // The channel field folds only bits retained in the local address.
+    function automatic logic [63:0] l2_slice_fold(input logic [63:0] high, input integer channel_bits);
+        logic [63:0] taps, folded;
+        folded = '0;
+        if (channel_bits != 0) begin
+            for (integer i = 0; i < 64; ++i) begin
+                taps[i] = ((i % channel_bits) == 0);
+            end
+            for (integer i = 0; i < 64; ++i) begin
+                if (i < channel_bits) begin
+                    folded[i] = ^(high & (taps << i));
+                end
+            end
+        end
+        return folded;
+    endfunction
+
+    // Keep the bit just above the first channel selector in the local address.
+    function automatic logic [63:0] l2_slice_swap_bits(input logic [63:0] addr, input integer granule_bits);
+        logic [63:0] differs;
+        differs = ((addr >> granule_bits) ^ (addr >> (granule_bits + 1))) & 64'd1;
+        return addr ^ ((differs | (differs << 1)) << granule_bits);
+    endfunction
+
+    function automatic logic [63:0] l2_slice_channel(input logic [63:0] addr, input integer granule_bits, input integer channel_bits);
+        logic [63:0] swapped;
+        if (channel_bits == 0) begin
+            return '0;
+        end
+        swapped = l2_slice_swap_bits(addr, granule_bits);
+        return ((swapped >> (granule_bits + 1)) & ((64'd1 << channel_bits) - 1))
+             ^ l2_slice_fold(addr >> (granule_bits + channel_bits + 1), channel_bits);
+    endfunction
+
+    function automatic logic [63:0] l2_slice_local_addr(input logic [63:0] addr, input integer granule_bits, input integer channel_bits);
+        logic [63:0] swapped;
+        if (channel_bits == 0) begin
+            return addr;
+        end
+        swapped = l2_slice_swap_bits(addr, granule_bits);
+        return ((addr >> (granule_bits + channel_bits + 1)) << (granule_bits + 1))
+             | (swapped & ((64'd1 << (granule_bits + 1)) - 1));
+    endfunction
+
+    function automatic logic [63:0] l2_slice_physical_addr(
+        input logic [63:0] local_addr,
+        input logic [63:0] channel,
+        input integer granule_bits,
+        input integer channel_bits
+    );
+        logic [63:0] high, swapped;
+        if (channel_bits == 0) begin
+            return local_addr;
+        end
+        high = local_addr >> (granule_bits + 1);
+        swapped = (high << (granule_bits + channel_bits + 1))
+                | ((channel ^ l2_slice_fold(high, channel_bits)) << (granule_bits + 1))
+                | (local_addr & ((64'd1 << (granule_bits + 1)) - 1));
+        return l2_slice_swap_bits(swapped, granule_bits);
+    endfunction
+
     // Cache set-index hash: XORed into the raw set bits, an XOR fold of the
     // line's tag, so a power-of-two stride that keeps the raw set fixed walks
     // the sets instead. The tag is stored unchanged, so XORing the same fold
@@ -2506,7 +2567,7 @@ package VX_gpu_pkg;
     localparam DCACHE_SECTOR_SIZE   = `VX_CFG_DCACHE_SECTOR_SIZE;
 
     // Input request size (using coalesced memory blocks)
-    localparam DCACHE_CHANNELS      = `UP((`VX_CFG_NUM_LSU_LANES * LSU_WORD_SIZE) / DCACHE_WORD_SIZE);
+    localparam DCACHE_CHANNELS      = `VX_CFG_DCACHE_CHANNELS;
     localparam DCACHE_NUM_REQS	    = `VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS;
     localparam DCACHE_NUM_BANKS     = `VX_CFG_DCACHE_NUM_BANKS;
     localparam L1_MEM_PORTS         = `VX_CFG_L1_MEM_PORTS;
@@ -2785,7 +2846,16 @@ package VX_gpu_pkg;
                  && (L2_SECTOR_SIZE <= `VX_CFG_MEM_BLOCK_SIZE) && (`VX_CFG_L3_SECTOR_SIZE <= `VX_CFG_MEM_BLOCK_SIZE))
 
     // Input request size — sockets (TEX/RTU/DXA traffic rides the socket ports)
-    localparam L2_SOCKET_REQS       = NUM_SOCKETS * L1_MEM_PORTS;
+    localparam SOCKET_MEM_PORTS     = NUM_SOCKETS * L1_MEM_PORTS;
+
+    // SM groups (VX_CFG_NOC_GROUP_SIZE != 0): each group's ports reach the L2
+    // through its switch, on the group's uplink lanes
+    localparam NOC_GROUP_PORTS      = `VX_CFG_NOC_GROUP_SIZE * L1_MEM_PORTS;
+    localparam NOC_NUM_GROUPS       = (`VX_CFG_NOC_GROUP_SIZE != 0) ? (NUM_SOCKETS / `UP(`VX_CFG_NOC_GROUP_SIZE)) : 0;
+    localparam NOC_PORT_BITS        = (`VX_CFG_NOC_GROUP_SIZE != 0) ? `CLOG2(NOC_GROUP_PORTS) : 0;
+
+    // Input request size — the sockets' ports, or their groups' lanes
+    localparam L2_SOCKET_REQS       = (`VX_CFG_NOC_GROUP_SIZE != 0) ? (NOC_NUM_GROUPS * `VX_CFG_NOC_UPLINK_PORTS) : SOCKET_MEM_PORTS;
 
     // Cluster-resident graphics caches add dedicated L2 input slots
     // (and the geometry front end's line port, VX_CFG_EXT_GEOM_ENABLE)
@@ -2811,6 +2881,7 @@ package VX_gpu_pkg;
     localparam L2_PTW_REQS          = PTW_ON_L2;
     localparam L2_PTW_IDX           = L2_SOCKET_REQS + L2_GFX_REQS;
 
+    localparam L2_BANK_REQS         = SOCKET_MEM_PORTS + L2_GFX_REQS + L2_PTW_REQS;
     localparam L2_NUM_REQS          = L2_SOCKET_REQS + L2_GFX_REQS + L2_PTW_REQS;
 
     // The command processor's DMA enters the shared LLC on one more client
@@ -2829,7 +2900,9 @@ package VX_gpu_pkg;
     localparam L2_MEM_PORTS         = `VX_CFG_L2_MEM_PORTS;
 
     // Core request tag bits (socket arb output width)
-    localparam L2_TAG_WIDTH         = SOCKET_MEM_ARB_TAG_WIDTH;
+    localparam L2_SLICE_BIND        = (`VX_CFG_L2_SLICE_BIND != 0);
+    localparam L2_SLICE_GRANULE     = `VX_CFG_L2_SLICE_GRANULE;
+    localparam L2_TAG_WIDTH         = SOCKET_MEM_ARB_TAG_WIDTH + NOC_PORT_BITS;
 
     // TLB miss/fill fabric id widths. The id starts as the L1 miss-station slot
     // and each arb level prepends its grant index so fills route back exactly.
@@ -2858,7 +2931,7 @@ package VX_gpu_pkg;
 
     // Memory request tag bits
 `ifdef VX_CFG_L2_ENABLE
-    localparam L2_MEM_TAG_WIDTH     = cache_nc_mem_tag_width(`VX_CFG_L2_MSHR_SIZE, L2_NUM_BANKS, L2_CACHE_REQS, L2_MEM_PORTS, L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH, UUID_WIDTH);
+    localparam L2_MEM_TAG_WIDTH     = `MAX(cache_mem_tag_width(`VX_CFG_L2_MSHR_SIZE, L2_NUM_BANKS, L2_MEM_PORTS, UUID_WIDTH), cache_bypass_tag_width(L2_CACHE_REQS, (L2_SLICE_BIND ? 1 : L2_MEM_PORTS), L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH)) + 1;
 `else
     localparam L2_MEM_TAG_WIDTH     = cache_bypass_tag_width(L2_CACHE_REQS, L2_MEM_PORTS, L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH);
 `endif

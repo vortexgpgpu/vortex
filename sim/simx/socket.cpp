@@ -81,13 +81,14 @@ public:
                                                                                      true,                                                  // core-response register
                                                                                      (VX_CFG_ICACHE_READ_MERGE != 0) ? ICACHE_NUM_REQS : 0, // read_merge: the core's fetch slices
                                                                                      false,                                                 // write_around
-                                                                                     VX_CFG_ICACHE_MRSQ_SIZE != 0,                          // memory-response queue
+                                                                                     VX_CFG_ICACHE_MRSQ_SIZE,                          // memory-response queue
                                                                                      true,                                                  // the socket's registered memory port
                                                                                      true,                                                  // next_is_poc
                                                                                      true,                                                  // merge_line: slices fetch different words of a line
                                                                                      false,                                                 // core_req_skid
                                                                                      false,                                                 // set_hash
                                                                                      false,                                                 // port_stages: the I-cache's port loop is short without them
+                                                                                     VX_CFG_ICACHE_CRSQ_SIZE, VX_CFG_ICACHE_MREQ_SIZE,
                                                                                  });
 
     snprintf(sname, 100, "%s-dcache", name.c_str());
@@ -116,12 +117,13 @@ public:
       true,                          // core-response register
       (VX_CFG_DCACHE_READ_MERGE != 0) ? DCACHE_CHANNELS : 0, // read_merge
       false,                         // write_around
-      VX_CFG_DCACHE_MRSQ_SIZE != 0,  // memory-response queue
+      VX_CFG_DCACHE_MRSQ_SIZE,  // memory-response queue
       true,                          // the socket's registered memory port
       DCACHE_NEXT_IS_POC,            // next_is_poc
       false,                         // line merging
       false,                         // core-request skid
       VX_CFG_DCACHE_SET_HASH != 0,   // set_hash
+      true, VX_CFG_DCACHE_CRSQ_SIZE, VX_CFG_DCACHE_MREQ_SIZE,
     });
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
@@ -152,7 +154,9 @@ public:
       uint8_t(VX_CFG_L2_REPL_POLICY),     // replacement policy (use L2 policy as default)
       false,                       // is_llc (TCACHE is auxiliary, not LLC)
     };
-    tcache_config.mem_rsp_queue = (VX_CFG_TCACHE_MRSQ_SIZE != 0);
+    tcache_config.mrsq_size = VX_CFG_TCACHE_MRSQ_SIZE;
+    tcache_config.crsq_size = VX_CFG_TCACHE_CRSQ_SIZE;
+    tcache_config.mreq_size = VX_CFG_TCACHE_MREQ_SIZE;
     tcache_config.mem_rsp_slice = true;
     auto tcache = Cache::Create(sname, tcache_config);
     tcache_ = tcache;
@@ -198,7 +202,9 @@ public:
       uint8_t(VX_CFG_L2_REPL_POLICY),     // replacement policy
       false,                              // is_llc
     };
-    rtcache_config.mem_rsp_queue = (VX_CFG_RTCACHE_MRSQ_SIZE != 0);
+    rtcache_config.mrsq_size = VX_CFG_RTCACHE_MRSQ_SIZE;
+    rtcache_config.crsq_size = VX_CFG_RTCACHE_CRSQ_SIZE;
+    rtcache_config.mreq_size = VX_CFG_RTCACHE_MREQ_SIZE;
     rtcache_config.mem_rsp_slice = true;
     auto rtcache = Cache::Create(sname, rtcache_config);
     rtcache_ = rtcache;

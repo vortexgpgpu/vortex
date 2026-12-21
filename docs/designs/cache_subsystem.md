@@ -101,6 +101,38 @@ their first *shared* level. With `cores > 1` and no L2, each socket drains to
 memory independently and stores are lost. The same argument makes L3 mandatory
 across clusters. See [multicache_amo_coherence.md](multicache_amo_coherence.md).
 
+### 1.3 Grouped uplinks and bound L2 slices
+
+By default each socket port has its own link to the L2 and the L2 banks
+share memory ports. Two independent controls change where requests compete.
+
+![Four sockets in two groups reach four L2 slices, each paired with one channel](../assets/img/cache_noc_slices.svg)
+
+1. **Select an uplink.** `VX_CFG_NOC_GROUP_SIZE` sets the number of sockets
+   per switch. Zero keeps private links. Each switch XOR-folds the L2 word
+   address (64-byte words by default) to select one of
+   `VX_CFG_NOC_UPLINK_PORTS` lanes. This count defaults to the group's port
+   count rounded up to a power of two. The switch arbitrates each lane
+   independently. A response carries the originating port in its tag.
+2. **Cross the link.** Each uplink retains `VX_CFG_L2_LINK_LATENCY` cycles
+   in each direction, in addition to the switch registers. A flush must
+   wait until the L2 has accepted the port's earlier requests on **all**
+   lanes. The switch blocks later requests from that port until the L2
+   accepts the flush. The page-table walker has its own L2 input.
+3. **Select a slice.** With `VX_CFG_L2_SLICE_BIND=1`, a physical address
+   selects the same L2 bank and DRAM channel regardless of the uplink.
+   `VX_CFG_L2_SLICE_GRANULE` defaults to 256 bytes. Its size must be a power
+   of two covering at least one L2 line. For four channels at 256 bytes,
+   the first channel bit comes from address bit 8 and the second from bit
+   10. Bit 9 stays local. Higher bits fold into the selector to spread
+   strided accesses. The [address map](../../sim/common/addr_map.h)
+   reconstructs the physical address from the local address and channel.
+
+Grouping requires a whole number of groups and excludes cluster graphics
+clients. Binding requires a single cluster with L2 as the last-level cache,
+matching channel and port counts, and matching sector and transfer sizes.
+SimX and rtlsim support this mapping. XRT and OPAE reject it.
+
 ---
 
 ## 2. Request ABI and operation set
@@ -283,7 +315,14 @@ line-granular widths, which is why the unsectored L1 path costs nothing.
 
 ### 3.2 Dcache banking for memory-level parallelism
 
-Dcache banks come from the coalescer **word size**, not the line: a warp's
+By default the coalescer uses one channel per cache word in the lane
+payload. Set `VX_CFG_DCACHE_CHANNELS` to divide the LSU lanes into more
+or fewer equal groups without changing the word size. Each group can
+issue one word per round. For example, eight RV64 lanes and a 64-byte
+word normally use one channel. Two channels let lanes 0–3 access one
+word while lanes 4–7 access another in the same round.
+
+In the default configuration a warp's
 coalesced footprint (`lanes × XLEN/8`) is split into `footprint/WORD` requests,
 one per bank (`NUM_BANKS = NUM_REQS`, no over-provisioning). The word is reduced
 roughly `sqrt(lanes)` below the block so the bank count scales with thread count
@@ -566,6 +605,11 @@ than the one it leaves, so the coverage handed from one counter to the next has
 no gap.
 
 ---
+
+With `VX_CFG_CACHE_LAZY_FAIR=0` (default), a memory fill takes priority
+over a queued data-less fill. With the option set to 1, each accepted
+fill gives the other queue priority next time. This lets a partial write
+make progress under a continuous stream of memory responses.
 
 ## 5. Parallelism and scaling
 

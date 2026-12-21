@@ -329,6 +329,75 @@ private:
   friend class SimObject<RegSlice<Type>>;
 };
 
+// A priority merge appends the selected input to the low tag bits.
+// An unbuffered arbiter must retain the selected input through a stall.
+template <typename Type>
+class RegMerge : public SimObject<RegMerge<Type>> {
+public:
+  using Ptr = std::shared_ptr<RegMerge<Type>>;
+
+  SimPortInArray<Type> In;
+  SimPortOut<Type> Out;
+
+  RegMerge(const SimContext &ctx, const char *name, uint32_t num_inputs, uint32_t delay, bool hold_grant = false)
+      : SimObject<RegMerge<Type>>(ctx, name)
+      , In(this, num_inputs)
+      , Out(this)
+      , delay_(delay)
+      , sel_bits_(log2ceil(num_inputs))
+      , hold_grant_(hold_grant)
+      , credits_(-1) {
+    assert(delay >= 1 && "boundary stage requires a registered delay");
+    assert(num_inputs >= 2 && "a merge has two inputs or more");
+    Out.mark_boundary();
+  }
+
+protected:
+  void on_reset() {
+    held_ = Arbiter::kNone;
+    SimPortInBase *endpoint = Out.endpoint();
+    assert(endpoint->size() == 0 && "boundary refill with stale downstream packets");
+    credits_ = static_cast<int32_t>(Out.capacity());
+    endpoint->pop_callback([this]() {
+      SimPlatform::instance().run_in_domain(this->domain(), [this]() {
+        ++credits_;
+        this->tick_wake();
+      });
+    });
+  }
+
+  bool busy() const { return false; }
+
+  void on_tick() {
+    assert(credits_ >= 0 && "boundary credit underflow");
+    for (uint32_t i = held_ == Arbiter::kNone ? 0 : held_; i < In.size(); ++i) {
+      if (In.at(i).empty()) {
+        continue;
+      }
+      if (credits_ > 0) {
+        Type pkt = In.at(i).peek();
+        pkt.tag = (pkt.tag << sel_bits_) | i;
+        Out.send(pkt, delay_);
+        --credits_;
+        In.at(i).pop();
+        held_ = Arbiter::kNone;
+      } else if (hold_grant_) {
+        held_ = i;
+      }
+      break;
+    }
+  }
+
+private:
+  uint32_t delay_;
+  uint32_t sel_bits_;
+  bool hold_grant_;
+  uint32_t held_ = Arbiter::kNone;
+  int32_t credits_;
+
+  friend class SimObject<RegMerge<Type>>;
+};
+
 /// Arbitrates groups of inputs onto outputs: output o serves inputs
 /// [o*R, o*R + R), R = the next power of two of ceil(inputs / outputs), one
 /// packet per output per cycle. Each output packet carries the input it came
@@ -574,22 +643,25 @@ public:
   SimPortOutArray<Req> ReqOut;
   SimPortInArray<Rsp>  RspIn;
 
-  TxRxArbiter(const SimContext& ctx,
-              const char* name,
+  TxRxArbiter(const SimContext &ctx,
+              const char *name,
               ArbiterType type,
               uint32_t num_inputs,
               uint32_t num_outputs,
               uint32_t req_delay,
-              uint32_t rsp_delay)
-    : SimObject<TxRxArbiter<Req, Rsp>>(ctx, name)
-    , ReqIn(this, num_inputs, 2)
-    , RspOut(this, num_inputs)
-    , ReqOut(this, num_outputs)
-    , RspIn(this, num_outputs, 2)
-    , req_delay_(req_delay)
-    , rsp_delay_(rsp_delay)
-    , lg2_num_reqs_(log2ceil((num_inputs + num_outputs - 1) / num_outputs))
-    , arbiters_(num_outputs, Arbiter(type, 1u << lg2_num_reqs_)) {
+              uint32_t rsp_delay,
+              uint32_t req_slots = 2,
+              uint32_t rsp_slots = 2,
+              uint32_t first_req_slots = 0)
+      : SimObject<TxRxArbiter<Req, Rsp>>(ctx, name)
+      , ReqIn(this, num_inputs, req_slots, first_req_slots)
+      , RspOut(this, num_inputs)
+      , ReqOut(this, num_outputs)
+      , RspIn(this, num_outputs, rsp_slots)
+      , req_delay_(req_delay)
+      , rsp_delay_(rsp_delay)
+      , lg2_num_reqs_(log2ceil((num_inputs + num_outputs - 1) / num_outputs))
+      , arbiters_(num_outputs, Arbiter(type, 1u << lg2_num_reqs_)) {
     assert(num_inputs <= 64 && num_outputs <= 64 && num_inputs >= num_outputs);
     // bypass mode
     if (num_inputs == num_outputs) {
@@ -680,24 +752,25 @@ public:
   SimPortOutArray<Req> ReqOut;
   SimPortInArray<Rsp>  RspIn;
 
-  TxRxCrossBar(const SimContext& ctx,
-               const char* name,
+  TxRxCrossBar(const SimContext &ctx,
+               const char *name,
                ArbiterType type,
                uint32_t num_inputs,
                uint32_t num_outputs,
-               std::function<uint32_t(const Req& req)> output_sel,
+               std::function<uint32_t(const Req &req)> output_sel,
                uint32_t req_delay,
-               uint32_t rsp_delay)
-    : SimObject<TxRxCrossBar<Req, Rsp>>(ctx, name)
-    , crossbar_(ReqXbar::Create(name, type, num_inputs, num_outputs, std::move(output_sel), req_delay))
-    , ReqIn(crossbar_->Inputs)
-    , RspOut(this, num_inputs)
-    , ReqOut(this, num_outputs)
-    , RspIn(this, num_outputs, 2)
-    , req_tagged_(this, num_outputs, 2)
-    , arbiter_(type, num_outputs)
-    , rsp_delay_(rsp_delay)
-    , lg2_inputs_(log2ceil(num_inputs)) {
+               uint32_t rsp_delay,
+               uint32_t rsp_slots = 2)
+      : SimObject<TxRxCrossBar<Req, Rsp>>(ctx, name)
+      , crossbar_(ReqXbar::Create(name, type, num_inputs, num_outputs, std::move(output_sel), req_delay))
+      , ReqIn(crossbar_->Inputs)
+      , RspOut(this, num_inputs)
+      , ReqOut(this, num_outputs)
+      , RspIn(this, num_outputs, rsp_slots)
+      , req_tagged_(this, num_outputs, 2)
+      , arbiter_(type, num_outputs)
+      , rsp_delay_(rsp_delay)
+      , lg2_inputs_(log2ceil(num_inputs)) {
     for (uint32_t o = 0; o < num_outputs; ++o) {
       crossbar_->Outputs[o].bind(&req_tagged_[o]);
       req_tagged_[o].bypass_to(ReqOut[o], [lg2_inputs = lg2_inputs_](typename ReqXbar::RspType&& xbar_rsp) {

@@ -195,14 +195,14 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // Socket memory output buses (socket arb output tag width)
     VX_mem_bus_if #(
         .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
-        .TAG_WIDTH (L2_TAG_WIDTH)
-    ) socket_mem_bus_if[L2_SOCKET_REQS]();
+        .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
+    ) socket_mem_bus_if[SOCKET_MEM_PORTS]();
 
     // L2 side of the sockets' trunk, ahead of the link to the L2
     VX_mem_bus_if #(
         .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
-        .TAG_WIDTH (L2_TAG_WIDTH)
-    ) l2_link_bus_if[L2_SOCKET_REQS]();
+        .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
+    ) l2_link_bus_if[SOCKET_MEM_PORTS]();
 
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     VX_mem_bus_if #(
@@ -261,6 +261,8 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .PASSTHRU       (!`VX_CFG_L2_ENABLED),
         .IS_LLC         (L2_IS_LLC),
         .SHARED_LLC     (L2_SHARED_LLC),
+        .SLICE_BIND     (L2_SLICE_BIND),
+        .SLICE_GRANULE  (L2_SLICE_GRANULE),
         .BANK_HASH      (`VX_CFG_L2_BANK_HASH),
         .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED),
         // the geometry front end's record writes ask the L2 for a response
@@ -304,7 +306,7 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) gfx_l2_out_bus_if [L2_SOCKET_REQS]();
 
-    for (genvar i = 0; i < L2_SOCKET_REQS; ++i) begin : g_socket_l2
+    for (genvar i = 0; i < SOCKET_MEM_PORTS; ++i) begin : g_socket_l2
         VX_mem_bus_connect l2_link_bus_connect (
             .bus_in_if  (gfx_l2_out_bus_if[i]),
             .bus_out_if (l2_link_bus_if[i])
@@ -313,7 +315,7 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `else
     // Sockets connect straight to their L2 input ports (TEX/RTU/DXA traffic
     // already merged at each socket's L2-facing arb).
-    for (genvar i = 0; i < L2_SOCKET_REQS; ++i) begin : g_socket_l2
+    for (genvar i = 0; i < SOCKET_MEM_PORTS; ++i) begin : g_socket_l2
         VX_mem_bus_connect l2_link_bus_connect (
             .bus_in_if  (socket_mem_bus_if[i]),
             .bus_out_if (l2_link_bus_if[i])
@@ -321,30 +323,117 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     end
 `endif
 
-    // The sockets' link to the L2: L2_LINK_LATENCY cycles each way.
-    wire [L2_SOCKET_REQS-1:0] l2_link_empty;
-    for (genvar i = 0; i < L2_SOCKET_REQS; ++i) begin : g_l2_link
-        if (`VX_CFG_L2_LINK_LATENCY != 0) begin : g_delay
-            VX_mem_bus_delay #(
+    wire l2_link_busy;
+
+    if (`VX_CFG_NOC_GROUP_SIZE != 0) begin : g_noc
+
+        // SM groups: a group's socket ports reach its switch, and the switch
+        // reaches the L2 over the group's uplink lanes.
+        `STATIC_ASSERT(`IS_DIVISBLE(NUM_SOCKETS, `VX_CFG_NOC_GROUP_SIZE), ("NOC_GROUP_SIZE must divide the socket count"))
+        `STATIC_ASSERT(L2_GFX_REQS == 0, ("SM groups do not carry the cluster-resident graphics caches"))
+
+        localparam NOC_LANES = `VX_CFG_NOC_UPLINK_PORTS;
+
+        wire [NOC_NUM_GROUPS-1:0] group_busy;
+
+        for (genvar g = 0; g < NOC_NUM_GROUPS; ++g) begin : g_groups
+
+            VX_mem_bus_if #(
                 .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
-                .TAG_WIDTH (L2_TAG_WIDTH),
-                .LATENCY   (`VX_CFG_L2_LINK_LATENCY)
-            ) link (
-                .clk        (clk),
-                .reset      (reset),
-                .bus_in_if  (l2_link_bus_if[i]),
-                .bus_out_if (per_socket_mem_bus_if[i]),
-                .empty      (l2_link_empty[i])
+                .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
+            ) sm_bus_if[NOC_GROUP_PORTS]();
+
+            VX_mem_bus_if #(
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+                .TAG_WIDTH (L2_TAG_WIDTH)
+            ) lane_bus_if[NOC_LANES]();
+
+            wire switch_req_empty, switch_rsp_empty;
+            wire [NOC_LANES-1:0] lane_empty;
+
+            for (genvar p = 0; p < NOC_GROUP_PORTS; ++p) begin : g_sm_ports
+                VX_mem_bus_connect port_connect (.bus_in_if (l2_link_bus_if[g * NOC_GROUP_PORTS + p]), .bus_out_if (sm_bus_if[p]));
+            end
+
+            wire [NOC_LANES-1:0]                          deliver_valid;
+            wire [NOC_LANES-1:0][`UP(NOC_PORT_BITS)-1:0]  deliver_port;
+            wire [NOC_LANES-1:0]                          deliver_token;
+
+            VX_noc_switch #(
+                .NUM_PORTS (NOC_GROUP_PORTS),
+                .NUM_LANES (NOC_LANES),
+                .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+                .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
+            ) noc_switch (
+                .clk           (clk),
+                .reset         (reset),
+                .port_bus_if   (sm_bus_if),
+                .lane_bus_if   (lane_bus_if),
+                .deliver_valid (deliver_valid),
+                .deliver_port  (deliver_port),
+                .deliver_token (deliver_token),
+                .req_empty     (switch_req_empty),
+                .rsp_empty     (switch_rsp_empty)
             );
-        end else begin : g_wire
-            VX_mem_bus_connect per_socket_mem_bus_connect (
-                .bus_in_if  (l2_link_bus_if[i]),
-                .bus_out_if (per_socket_mem_bus_if[i])
-            );
-            assign l2_link_empty[i] = 1'b1;
+
+            for (genvar l = 0; l < NOC_LANES; ++l) begin : g_uplink
+                localparam LANE = g * NOC_LANES + l;
+                if (`VX_CFG_L2_LINK_LATENCY != 0) begin : g_delay
+                    VX_mem_bus_delay #(
+                        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+                        .TAG_WIDTH (L2_TAG_WIDTH),
+                        .LATENCY   (`VX_CFG_L2_LINK_LATENCY)
+                    ) link (
+                        .clk        (clk),
+                        .reset      (reset),
+                        .bus_in_if  (lane_bus_if[l]),
+                        .bus_out_if (per_socket_mem_bus_if[LANE]),
+                        .empty      (lane_empty[l])
+                    );
+                end else begin : g_wire
+                    VX_mem_bus_connect lane_connect (
+                        .bus_in_if  (lane_bus_if[l]),
+                        .bus_out_if (per_socket_mem_bus_if[LANE])
+                    );
+                    assign lane_empty[l] = 1'b1;
+                end
+                assign deliver_valid[l] = per_socket_mem_bus_if[LANE].req_valid && per_socket_mem_bus_if[LANE].req_ready;
+                assign deliver_port[l]  = `UP(NOC_PORT_BITS)'(per_socket_mem_bus_if[LANE].req_data.tag);
+                assign deliver_token[l] = per_socket_mem_bus_if[LANE].req_data.attr[MEM_ATTR_FLUSH_OFFS];
+            end
+
+            assign group_busy[g] = ~(switch_req_empty && switch_rsp_empty && (& lane_empty));
         end
+
+        assign l2_link_busy = (| group_busy);
+
+    end else begin : g_l2_links
+
+        // The sockets' link to the L2: L2_LINK_LATENCY cycles each way.
+        wire [L2_SOCKET_REQS-1:0] l2_link_empty;
+        for (genvar i = 0; i < L2_SOCKET_REQS; ++i) begin : g_l2_link
+            if (`VX_CFG_L2_LINK_LATENCY != 0) begin : g_delay
+                VX_mem_bus_delay #(
+                    .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
+                    .TAG_WIDTH (L2_TAG_WIDTH),
+                    .LATENCY   (`VX_CFG_L2_LINK_LATENCY)
+                ) link (
+                    .clk        (clk),
+                    .reset      (reset),
+                    .bus_in_if  (l2_link_bus_if[i]),
+                    .bus_out_if (per_socket_mem_bus_if[i]),
+                    .empty      (l2_link_empty[i])
+                );
+            end else begin : g_wire
+                VX_mem_bus_connect per_socket_mem_bus_connect (
+                    .bus_in_if  (l2_link_bus_if[i]),
+                    .bus_out_if (per_socket_mem_bus_if[i])
+                );
+                assign l2_link_empty[i] = 1'b1;
+            end
+        end
+        assign l2_link_busy = ~(& l2_link_empty);
     end
-    wire l2_link_busy = ~(& l2_link_empty);
 
     for (genvar i = 0; i < L2_MEM_PORTS; ++i) begin : g_l2_mem_out
         VX_mem_bus_connect mem_bus_connect (

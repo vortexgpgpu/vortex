@@ -394,6 +394,32 @@ tests:
   args: -n64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_L2_LINK_LATENCY=20
   shape: {cores: 2, l2cache: true}
+- id: parity-chase-noc
+  xlen: [32, 64]
+  check: model_parity
+  via: blackbox
+  app: chase
+  args: -b262144 -w1 -i512
+  configs: -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_NOC_GROUP_SIZE=1 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape: {l2cache: true}
+# The device PTW remains an L2 client outside the grouped socket ports.
+- id: parity-chase-noc-ptw
+  xlen: [32, 64]
+  check: model_parity
+  via: blackbox
+  app: chase
+  args: -b262144 -w1 -i512
+  configs: -DVX_CFG_VM_ENABLE -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+  shape: {cores: 4, l2cache: true}
+# Two socket groups share four L2 slices across delayed uplinks.
+- id: parity-noc-l2-slices
+  xlen: [32, 64]
+  check: model_parity
+  via: blackbox
+  app: vecadd
+  args: -n16384
+  configs: -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2 -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_L2_SLICE_BIND=1 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+  shape: {cores: 4, l2cache: true}
 # L2-hit load-to-use latency through the link: a pointer chase that misses the
 # dcache and hits the L2, one dependent load at a time.
 - id: parity-chase-l2link
@@ -758,3 +784,31 @@ tests:
   shape:
     cores: 4
     l2cache: true
+
+# More coalescer channels than the lanes' bytes in words (VX_CFG_DCACHE_CHANNELS):
+# 8 lanes of 8 bytes on a 64-byte word, in two and in four lane groups. Lanes
+# in one, two, three and eight words, with one LSU block and with two.
+- id: parity-dcache-ch2-lane-words
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lane_words
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2
+- id: parity-dcache-ch2-lane-words-iw2
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lane_words
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2 -DVX_CFG_ISSUE_WIDTH=2
+- id: parity-dcache-ch4-lane-words
+  check: model_parity
+  xlen: [64]
+  via: blackbox
+  app: lane_words
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=4
+# Sixteen RV32 lanes provide one full 64-byte payload per block.
+- id: parity-dcache-ch2-lane-words-rv32
+  check: model_parity
+  via: blackbox
+  app: lane_words
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2

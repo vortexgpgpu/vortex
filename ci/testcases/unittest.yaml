@@ -8,6 +8,14 @@ tests:
   - id: sw
     via: script
     run: "make -C tests/unittest run"
+  - id: cache-bound
+    via: script
+    run: "make -C tests/unittest/cache_bound run"
+    touches: [hw/rtl/cache, hw/unittest/cache, sim/common/simobject.h, sim/common/simobject_lib.h, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_bound]
+  - id: addr-map
+    via: script
+    run: "make -C tests/unittest/addr_map run"
+    touches: [sim/common/addr_map.h, tests/unittest/addr_map]
   - id: hw
     via: script
     run: "make -C hw/unittest"
@@ -283,6 +291,33 @@ tests:
     via: script
     run: "make -C hw/unittest/cache_mshr run"
     touches: [hw/rtl/cache/VX_cache_mshr.sv, hw/unittest/cache_mshr]
+  - id: cache-lazy-fair
+    via: script
+    run: "make -C tests/unittest/cache_lazy_fair run-simx run-rtl"
+    touches: [hw/rtl/cache, hw/unittest/cache, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_lazy_fair]
+  - id: cache-nc-rsp
+    via: script
+    run: "make -C tests/unittest/cache_nc_rsp run"
+    touches: [sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_nc_rsp]
+  - id: cache-queue-boundaries
+    via: script
+    run: "make -C tests/unittest/cache_queues run"
+    touches:
+      - sim/common/simobject.h
+      - sim/simx/mem/cache.cpp
+      - sim/simx/mem/cache.h
+      - sim/simx/mem/cache_cluster.cpp
+      - sim/common/simobject_lib.h
+      - tests/unittest/cache_ports.h
+      - sim/simx/socket.cpp
+      - sim/simx/types.h
+      - tests/unittest/cache_simx.mk
+      - tests/unittest/cache_queues
+  - id: dcache-client-slots
+    via: script
+    run: "make -C tests/unittest/dcache_client_slots run"
+    touches: [sim/simx/constants.h, sim/simx/mem/mem_coalescer.h, sim/simx/mem/mem_coalescer.cpp, sim/simx/mem/lsu_mem_adapter.h, sim/simx/mem/lsu_mem_adapter.cpp, tests/unittest/dcache_client_slots]
+
   # TLB miss stations under a saturated walker: the L2 TLB's (and the dMMU's)
   # VX_tlb_mshr must issue every pending miss within a bounded number of walks.
   # A lowest-entry-first issue let the low entries recycle ahead of a waiting

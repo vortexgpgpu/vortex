@@ -220,7 +220,11 @@ CacheCluster::CacheCluster(const SimContext &ctx,
   std::vector<MemArbiter::Ptr> mem_arbs(cache_config.mem_ports);
   for (uint32_t i = 0; i < cache_config.mem_ports; ++i) {
     snprintf(sname, 100, "%s-mem-arb%d", name, i);
-    mem_arbs.at(i) = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_units, 1);
+    mem_arbs.at(i) = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_units, 1,
+                                        unsigned(num_units > 2), unsigned(num_units > 1));
+    if (num_units > 1) {
+      mem_arbs.at(i)->RspIn.at(0).set_registered_ready(true);
+    }
     this->mem_req_out.at(i) = &mem_arbs.at(i)->ReqOut.at(0);
     this->mem_rsp_in.at(i) = &mem_arbs.at(i)->RspIn.at(0);
   }
@@ -249,6 +253,37 @@ CacheCluster::CacheCluster(const SimContext &ctx,
 }
 
 CacheCluster::~CacheCluster() {}
+
+class CacheReturnSplit : public SimObject<CacheReturnSplit> {
+public:
+  SimPortIn<MemRsp> input{this, 2, &CacheReturnSplit::route};
+  SimPortOutArray<MemRsp> output{this, 2};
+
+  CacheReturnSplit(const SimContext &ctx, const char *name)
+      : SimObject(ctx, name) {
+    input.set_registered_ready(true);
+  }
+
+private:
+  bool route(MemRsp &rsp) {
+    auto &dst = output.at(rsp.tag & 1);
+    if (dst.full()) {
+      return false;
+    }
+    rsp.tag >>= 1;
+    dst.send(std::move(rsp), 0);
+    return true;
+  }
+};
+
+void CacheCluster::bind_response_peer(unsigned port, SimPortIn<MemRsp> &peer) {
+  // The socket's registered return link carries both tags to this domain.
+  SimPlatform::DomainScope local(this);
+  auto split = CacheReturnSplit::Create("cache-return-split");
+  split->output.at(0).bind(mem_rsp_in.at(port));
+  split->output.at(1).bind(&peer);
+  mem_rsp_in.at(port) = &split->input;
+}
 
 Cache::PerfStats CacheCluster::perf_stats() const {
 	Cache::PerfStats perf;

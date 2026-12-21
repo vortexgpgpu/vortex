@@ -173,6 +173,15 @@ error = "UMMA B lookahead must fit eight bits and A bank-row merging must be 0 o
 # vx_xconfigs, so a build that breaks one stops with its error. The RTL that
 # depends on a rule also asserts it.
 [[check]]
+# A coalesced request packs the lane payload into whole cache words.
+rule = "expr: $VX_CFG_DCACHE_WORD_SIZE > 0 and ($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN // 8)) % $VX_CFG_DCACHE_WORD_SIZE == 0"
+error = "VX_CFG_DCACHE_WORD_SIZE must be positive and divide the bytes in VX_CFG_NUM_LSU_LANES lanes at the configured XLEN"
+
+[[check]]
+rule = "expr: $VX_CFG_DCACHE_CHANNELS > 0 and $VX_CFG_NUM_LSU_LANES % $VX_CFG_DCACHE_CHANNELS == 0 and (($VX_CFG_NUM_LSU_LANES > 1 and $VX_CFG_DCACHE_WORD_SIZE > ($VX_CFG_XLEN // 8)) or $VX_CFG_DCACHE_CHANNELS == $VX_CFG_NUM_LSU_LANES)"
+error = "VX_CFG_DCACHE_CHANNELS must divide VX_CFG_NUM_LSU_LANES and equal it when the LSU bypasses the coalescer"
+
+[[check]]
 # FPnew has no lane serializer: every lane gets its own processing element.
 rule = "expr: not $VX_CFG_FPU_TYPE_FPNEW or max($VX_CFG_FMA_PE_RATIO, $VX_CFG_FMA64_PE_RATIO, $VX_CFG_FDIV_PE_RATIO, $VX_CFG_FSQRT_PE_RATIO, $VX_CFG_FCVT_PE_RATIO, $VX_CFG_FNCP_PE_RATIO) == 1"
 error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the STD or DSP FPU for serialized lanes"
@@ -197,6 +206,18 @@ error = "LMEM_MULTI_REQ_ENABLE cannot share the engine with row engines, a tenso
 [[check]]
 rule = "expr: not (($VX_CFG_LMEM_WR_ROW_ENABLE or $VX_CFG_LMEM_TCU_RDPORT_ENABLE) and $VX_CFG_LMEM_STORE_MERGE_ENABLE and $VX_CFG_LMEM_STORE_MERGE_UNIT == 4)"
 error = "LMEM row engines and the tensor read port require byte granularity when LMEM_STORE_MERGE_ENABLE is set"
+
+[[check]]
+rule = "expr: $VX_CFG_NOC_GROUP_SIZE == 0 or ($VX_CFG_NOC_GROUP_SIZE > 0 and ($VX_CFG_NUM_CORES // $VX_CFG_SOCKET_SIZE) % $VX_CFG_NOC_GROUP_SIZE == 0 and not $VX_CFG_EXT_OM_ENABLE and not $VX_CFG_EXT_RASTER_ENABLE)"
+error = "VX_CFG_NOC_GROUP_SIZE must divide the socket count and excludes cluster graphics caches"
+
+[[check]]
+rule = "expr: $VX_CFG_NOC_GROUP_SIZE == 0 or ($VX_CFG_NOC_UPLINK_PORTS > 0 and pow(2, clog2($VX_CFG_NOC_UPLINK_PORTS)) == $VX_CFG_NOC_UPLINK_PORTS)"
+error = "VX_CFG_NOC_UPLINK_PORTS must be a power of two"
+
+[[check]]
+rule = "expr: not $VX_CFG_L2_SLICE_BIND or ($VX_CFG_NUM_CLUSTERS == 1 and $VX_CFG_L2_ENABLE and not $VX_CFG_L3_ENABLE and $VX_CFG_L2_SLICE_GRANULE >= $VX_CFG_L2_LINE_SIZE and pow(2, clog2($VX_CFG_L2_SLICE_GRANULE)) == $VX_CFG_L2_SLICE_GRANULE)"
+error = "VX_CFG_L2_SLICE_BIND needs a single cluster, an L2 LLC and a power-of-two granule of at least one line"
 
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
@@ -592,6 +613,16 @@ VX_CFG_DCACHE_NUM_WAYS = 4
 # reduced ~sqrt(lanes) below the block so banks scale for MLP while the word/bus
 # stays moderate: NT 1/2/4/8/16/32/64 -> word 4/8/8/16/16/32/32, banks 1/1/2/2/4/4/8.
 VX_CFG_DCACHE_WORD_SIZE = "expr: min($VX_CFG_L1_SECTOR_SIZE, (($VX_CFG_XLEN / 8) * pow(2, (clog2($VX_CFG_NUM_LSU_LANES) + 1) / 2)))"
+
+# Coalescer output channels per LSU block, each one word wide. The coalescer
+# splits the block's lanes into this many equal groups, and a group's lanes
+# that share a word go out together on its channel. The default is the lanes'
+# bytes in words. More channels let a block whose lanes touch several words
+# issue them in one round when each group touches one, at the cost of more
+# dcache ports; same-word reads on a block's channels share one bank access
+# (DCACHE_READ_MERGE). Must divide NUM_LSU_LANES, and equal it when the word is
+# no wider than a lane's (no coalescer).
+VX_CFG_DCACHE_CHANNELS = "expr: up(($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN // 8)) // $VX_CFG_DCACHE_WORD_SIZE)"
 # Data cache: 1 = write-back, 0 = write-through; derived on only when the dcache is the last-level cache of a single-core build.
 VX_CFG_DCACHE_WRITEBACK = "expr: int($dcache_is_llc and $single_core)"
 # LAZY_FETCH: a store miss allocates its line without a fill and a later read
@@ -666,6 +697,8 @@ VX_CFG_L2_WRITEBACK = "expr: int($l2_is_llc and $single_cluster)"
 VX_CFG_L2_DIRTYBYTES = "expr: $VX_CFG_L2_LAZY_FETCH"
 # L2 cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC.
 VX_CFG_L2_LAZY_FETCH = "expr: int($VX_CFG_L2_WRITEBACK and $l2_is_llc)"
+# Alternate refetches of partially written lines with incoming fills when both are ready.
+VX_CFG_CACHE_LAZY_FAIR = 0
 # L2 cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU.
 VX_CFG_L2_REPL_POLICY = "expr: $__cache_repl_fifo"
 # L2 cache: MSHR entries per bank, the missed requests a bank can keep outstanding; derived from the memory bytes in flight, 16 to 256.
@@ -673,20 +706,30 @@ VX_CFG_L2_MSHR_SIZE = "expr: clamp(pow(2, clog2(($mem_bytes_in_flight + $l2_infl
 l2_inflight_bytes = "expr: $VX_CFG_NUM_CLUSTERS * $VX_CFG_L2_NUM_BANKS * $VX_CFG_L2_SECTOR_SIZE"
 # L2 cache: bank pipeline depth in cycles; 4 at 1 MB, plus one per doubling of size above that.
 VX_CFG_L2_LATENCY = "expr: 4 + max(0, clog2($VX_CFG_L2_SIZE) - clog2(1048576))"
-# The link between the sockets and the L2, in cycles each way: a request
-# reaches the L2, and its response the socket, this many cycles later, at full
-# throughput, so an L2 hit's round trip grows by twice it. It stands for a
-# large GPU's SM-to-L2 network, which L2_LATENCY (the bank pipeline) is not.
+# Cycles in each direction between a socket or group switch and the L2.
+# A hit encounters this delay twice, in addition to bank and switch latency.
 VX_CFG_L2_LINK_LATENCY = 0
-# L2 cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue.
+# Sockets per switch, dividing the socket count. Zero keeps private links.
+# Each switch adds a cycle each way plus one per registered arbitration level.
+VX_CFG_NOC_GROUP_SIZE = 0
+# Lanes per switch, a power of two. The switch folds the L2 word address
+# (64-byte words by default) to choose one lane per request.
+VX_CFG_NOC_UPLINK_PORTS = "expr: pow(2, clog2(max(1, $VX_CFG_NOC_GROUP_SIZE * $VX_CFG_L1_MEM_PORTS)))"
+# L2 memory response queue entries per port before the bank fill path. Zero bypasses the queue.
 VX_CFG_L2_MRSQ_SIZE = 4
 # L2 cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only.
 VX_CFG_L2_MREQ_SIZE = 0
 # L2 cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two.
 VX_CFG_L2_CRSQ_SIZE = 0
 
-# L2 cache: number of banks, a power of two up to 16, derived from the upstream request ports.
-VX_CFG_L2_NUM_BANKS = "expr: pow(2, clog2(min($VX_CFG_L2_NUM_REQS, 16)))"
+# Bind each L2 bank to one DRAM channel. Requires a single cluster with L2 as the LLC.
+VX_CFG_L2_SLICE_BIND = 0
+# Slice selection granule in bytes, a power of two at least as large as an L2 line.
+VX_CFG_L2_SLICE_GRANULE = 256
+# Unbound banks follow the request count before socket grouping, rounded up to a power of two and capped at 16.
+l2_unbound_banks = "expr: pow(2, clog2(min($VX_CFG_L2_BANK_REQS, 16)))"
+# Bound L2 uses one bank per channel. Otherwise use the ungrouped request count.
+VX_CFG_L2_NUM_BANKS = "expr: $l2_unbound_banks + bool($VX_CFG_L2_SLICE_BIND) * ($VX_CFG_PLATFORM_MEMORY_NUM_BANKS - $l2_unbound_banks)"
 # On at every bank count: unlike the dcache, a 2-bank L2 measured neutral
 # (sgemm-mc-nt4 -0.6%, fp16-mc-nt4 +0.1%), and it gains from 4 banks up.
 VX_CFG_L2_BANK_HASH = 1
@@ -1092,6 +1135,7 @@ VX_CFG_BAR_ARRIVE_TX_ENABLE = "VX_CFG_EXT_DXA_ENABLE"
 [[param]]
 VX_CFG_DCACHE_NUM_REQS = "int"
 VX_CFG_L2_NUM_REQS = "int"
+VX_CFG_L2_BANK_REQS = "int"
 VX_CFG_L3_NUM_REQS = "int"
 
 [[builtin]]

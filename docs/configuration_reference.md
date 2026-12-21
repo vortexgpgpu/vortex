@@ -246,6 +246,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DCACHE_SIZE` | `16384` | Data cache: total capacity in bytes. |
 | `VX_CFG_DCACHE_NUM_WAYS` | `4` | Data cache: set associativity, in ways. |
 | `VX_CFG_DCACHE_WORD_SIZE` | `min($VX_CFG_L1_SECTOR_SIZE, (($VX_CFG_XLEN / 8) * pow(2, (clog2($VX_CFG_NUM_LSU_LANES) + 1) / 2)))` | Coalescer/bank granule (banks = footprint/word, NUM_BANKS = NUM_REQS). Word is reduced ~sqrt(lanes) below the block so banks scale for MLP while the word/bus stays moderate: NT 1/2/4/8/16/32/64 -> word 4/8/8/16/16/32/32, banks 1/1/2/2/4/4/8. |
+| `VX_CFG_DCACHE_CHANNELS` | `up(($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN // 8)) // $VX_CFG_DCACHE_WORD_SIZE)` | Coalescer output channels per LSU block, each one word wide. The coalescer splits the block's lanes into this many equal groups, and a group's lanes that share a word go out together on its channel. The default is the lanes' bytes in words. More channels let a block whose lanes touch several words issue them in one round when each group touches one, at the cost of more dcache ports; same-word reads on a block's channels share one bank access (DCACHE_READ_MERGE). Must divide NUM_LSU_LANES, and equal it when the word is no wider than a lane's (no coalescer). |
 | `VX_CFG_DCACHE_WRITEBACK` | `int($dcache_is_llc and $single_core)` | Data cache: 1 = write-back, 0 = write-through; derived on only when the dcache is the last-level cache of a single-core build. |
 | `VX_CFG_DCACHE_DIRTYBYTES` | `$VX_CFG_DCACHE_LAZY_FETCH` | LAZY_FETCH: a store miss allocates its line without a fill and a later read fetches and merges under the dirty bytes (write-validate, as GPU L2s do). It is on wherever the cache is a write-back LLC, the only place it is legal. It needs the per-byte dirty masks, so it turns DIRTYBYTES on; DIRTYBYTES alone keeps fetch-on-write. The same pair exists for L2 and L3. |
 | `VX_CFG_DCACHE_LAZY_FETCH` | `int($VX_CFG_DCACHE_WRITEBACK and $dcache_is_llc)` | Data cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC. |
@@ -273,14 +274,19 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_L2_WRITEBACK` | `int($l2_is_llc and $single_cluster)` | L2 cache: 1 = write-back, 0 = write-through; derived on only when the L2 is the last-level cache of a single-cluster build. |
 | `VX_CFG_L2_DIRTYBYTES` | `$VX_CFG_L2_LAZY_FETCH` | L2 cache: keep per-byte dirty masks so evictions write back only the modified bytes; requires write-back and is on with LAZY_FETCH. |
 | `VX_CFG_L2_LAZY_FETCH` | `int($VX_CFG_L2_WRITEBACK and $l2_is_llc)` | L2 cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC. |
+| `VX_CFG_CACHE_LAZY_FAIR` | `0` | Alternate refetches of partially written lines with incoming fills when both are ready. |
 | `VX_CFG_L2_REPL_POLICY` | `$__cache_repl_fifo` | L2 cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU. |
 | `VX_CFG_L2_MSHR_SIZE` | `clamp(pow(2, clog2(($mem_bytes_in_flight + $l2_inflight_bytes - 1) // $l2_inflight_bytes)), 16, 256) if $VX_CFG_L2_ENABLE else 16` | L2 cache: MSHR entries per bank, the missed requests a bank can keep outstanding; derived from the memory bytes in flight, 16 to 256. |
 | `VX_CFG_L2_LATENCY` | `4 + max(0, clog2($VX_CFG_L2_SIZE) - clog2(1048576))` | L2 cache: bank pipeline depth in cycles; 4 at 1 MB, plus one per doubling of size above that. |
-| `VX_CFG_L2_LINK_LATENCY` | `0` | The link between the sockets and the L2, in cycles each way: a request reaches the L2, and its response the socket, this many cycles later, at full throughput, so an L2 hit's round trip grows by twice it. It stands for a large GPU's SM-to-L2 network, which L2_LATENCY (the bank pipeline) is not. |
-| `VX_CFG_L2_MRSQ_SIZE` | `4` | L2 cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue. |
+| `VX_CFG_L2_LINK_LATENCY` | `0` | Cycles in each direction between a socket or group switch and the L2. A hit encounters this delay twice, in addition to bank and switch latency. |
+| `VX_CFG_NOC_GROUP_SIZE` | `0` | Sockets per switch, dividing the socket count. Zero keeps private links. Each switch adds a cycle each way plus one per registered arbitration level. |
+| `VX_CFG_NOC_UPLINK_PORTS` | `pow(2, clog2(max(1, $VX_CFG_NOC_GROUP_SIZE * $VX_CFG_L1_MEM_PORTS)))` | Lanes per switch, a power of two. The switch folds the L2 word address (64-byte words by default) to choose one lane per request. |
+| `VX_CFG_L2_MRSQ_SIZE` | `4` | L2 memory response queue entries per port before the bank fill path. Zero bypasses the queue. |
 | `VX_CFG_L2_MREQ_SIZE` | `0` | L2 cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only. |
 | `VX_CFG_L2_CRSQ_SIZE` | `0` | L2 cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two. |
-| `VX_CFG_L2_NUM_BANKS` | `pow(2, clog2(min($VX_CFG_L2_NUM_REQS, 16)))` | L2 cache: number of banks, a power of two up to 16, derived from the upstream request ports. |
+| `VX_CFG_L2_SLICE_BIND` | `0` | Bind each L2 bank to one DRAM channel. Requires a single cluster with L2 as the LLC. |
+| `VX_CFG_L2_SLICE_GRANULE` | `256` | Slice selection granule in bytes, a power of two at least as large as an L2 line. |
+| `VX_CFG_L2_NUM_BANKS` | `$l2_unbound_banks + bool($VX_CFG_L2_SLICE_BIND) * ($VX_CFG_PLATFORM_MEMORY_NUM_BANKS - $l2_unbound_banks)` | Bound L2 uses one bank per channel. Otherwise use the ungrouped request count. |
 | `VX_CFG_L2_BANK_HASH` | `1` | On at every bank count: unlike the dcache, a 2-bank L2 measured neutral (sgemm-mc-nt4 -0.6%, fp16-mc-nt4 +0.1%), and it gains from 4 banks up. |
 | `VX_CFG_L2_MEM_PORTS` | `min($VX_CFG_L2_NUM_BANKS, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS) if $VX_CFG_L2_ENABLE else min($VX_CFG_L2_NUM_REQS, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS)` | L2 cache: memory-side ports to the next level, at most the L2 banks and the platform memory banks. |
 

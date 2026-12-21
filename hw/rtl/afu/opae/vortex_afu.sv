@@ -106,6 +106,10 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
 
     wire [127:0] afu_id = `AFU_ACCEL_UUID;
 
+    if (L2_SLICE_BIND) begin : g_unsupported_slice_binding
+        `ELABORATION_ERROR("L2 slice binding is unsupported by the OPAE memory adapter")
+    end
+
     // MMIO ///////////////////////////////////////////////////////////////////
 
     t_ccip_c0_ReqMmioHdr mmio_req_hdr;
