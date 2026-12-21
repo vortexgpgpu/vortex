@@ -1663,9 +1663,13 @@ private:
 template <typename T>
 class SimPortInArray {
 public:
-  SimPortInArray(SimObjectBase* owner, uint32_t count, uint32_t capacity = 2, uint32_t first_capacity = 0) {
+  SimPortInArray(SimObjectBase* owner, uint32_t count, uint32_t capacity = 2,
+                 uint32_t first_capacity = 0, uint32_t last_capacity = 0) {
     for (uint32_t i = 0; i < count; ++i) {
-      ports_.emplace_back(new SimPortIn<T>(owner, (i == 0 && first_capacity) ? first_capacity : capacity));
+      auto slots = (i == 0 && first_capacity) ? first_capacity : capacity;
+      if (i + 1 == count && last_capacity)
+        slots = last_capacity;
+      ports_.emplace_back(new SimPortIn<T>(owner, slots));
     }
   }
 
