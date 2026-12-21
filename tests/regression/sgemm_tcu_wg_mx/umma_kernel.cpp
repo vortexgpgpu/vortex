@@ -96,7 +96,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
 
   ctx::fragment_acc fragC;
-  tm::load<tm::FRAGMENT>(fragC, tm::make_taddr(tm::warp_lane(), taddr));
+  // CTA rank zero can start on any slice, so the TMEM lane determines the output row.
+  const uint32_t lane = tm::warp_lane();
+  tm::load<tm::FRAGMENT>(fragC, tm::make_taddr(lane, taddr));
 #ifdef TCU_MX_TLS
   if constexpr (std::is_same<vt::ITYPE, vt::nvfp4>::value) {
     auto pAts = reinterpret_cast<const float *>(arg->A_tensor_scale_addr);
@@ -106,7 +108,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       fragC.data[r] *= tensor_scale;
   }
 #endif
-  ctx::store_matrix_sync(pC + (tile_row + warp_rank * ctx::xtileM) * N + tile_col, fragC, N);
+  ctx::store_matrix_sync(pC + (tile_row + lane) * N + tile_col, fragC, N);
 
   vx_barrier(load_bar, num_warps);
   if (warp_rank == 0) {
