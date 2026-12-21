@@ -48,6 +48,7 @@ tests:
   app: sgemm_tcu_sp
   configs: -DVX_CFG_NUM_THREADS=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_INT4_ENABLE -DITYPE=int4 -DOTYPE=int32
   flags: --debug=3 --log=run_rtlsim.log
+  verilator_only: "--debug: the debug trace is Verilator's"
 - id: sgemm_tcu_sp-6
   via: blackbox
   drivers:

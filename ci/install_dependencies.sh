@@ -148,6 +148,12 @@ if [ "$enable_vulkan" -eq 1 ]; then
        && wget -qO /etc/apt/sources.list.d/lunarg-vulkan-jammy.list https://packages.lunarg.com/vulkan/lunarg-vulkan-jammy.list \
        && apt-get update -y; then
         apt-get install -y shaderc || echo "WARNING: shaderc (glslc) install failed" >&2
+        # Ubuntu 22.04's libvulkan-dev carries the 1.3.204 headers, which lack
+        # VK_INDEX_TYPE_UINT8_KHR (tests/vulkan/iaasm); LunarG's loader and its
+        # split vulkan-headers package are current. Take both now, not only on a
+        # second run of this script, which used to be the one that upgraded.
+        apt-get install -y libvulkan-dev vulkan-headers \
+            || echo "WARNING: LunarG libvulkan-dev/vulkan-headers install failed" >&2
     else
         echo "WARNING: LunarG repo unavailable; glslc may be missing" >&2
     fi
@@ -165,5 +171,8 @@ if [ "$enable_vulkan" -eq 1 ]; then
     if [ ! -f /usr/include/vulkan/vulkan.h ]; then
         echo "ERROR: vulkan/vulkan.h missing after Vulkan dependency install" >&2
         exit 1
+    fi
+    if ! grep -q VK_INDEX_TYPE_UINT8_KHR /usr/include/vulkan/vulkan_core.h; then
+        echo "WARNING: Vulkan headers older than VK_KHR_index_type_uint8; tests/vulkan/iaasm will not build" >&2
     fi
 fi

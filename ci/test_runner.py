@@ -74,7 +74,10 @@ def _run_one(case, xlen, driver):
     argv, env = case.run_command(xlen, driver=driver)
     if case.parity_geom:
         env = dict(env, VX_SIMX_LAUNCH_LOG="1")
-    rc, out = tc.execute_capture(argv, env)
+    limit = tc.case_timeout(case, xlen)
+    rc, out = tc.execute_capture(argv, env, timeout=limit)
+    if rc is None:
+        raise LegFailed("timed out after {} s: {}".format(limit, " ".join(argv)))
     if rc != 0:
         raise LegFailed("exit {}: {}".format(rc, " ".join(argv)))
     perf = _PERF_RE.findall(out)
@@ -201,9 +204,9 @@ def _release_parity(case, xlen):
     """Run the debug case, then (xlen 32) the same run built release; both
     must report identical instructions and cycles."""
     argv, env = case.run_command(xlen)
-    rc = tc.execute(argv, env, timeout=(case.timeout or None))
+    rc = tc.execute(argv, env, timeout=tc.case_timeout(case, xlen))
     assert rc is not None, "{} timed out after {} s: {}".format(
-        case.id, case.timeout, " ".join(argv))
+        case.id, tc.case_timeout(case, xlen), " ".join(argv))
     assert rc == 0, "{} failed (exit {}): {}".format(case.id, rc, " ".join(argv))
     if xlen != 32:
         return
@@ -244,10 +247,13 @@ def _parity_checks(case, legs, results, v):
                 "" if model_instrs == ref_instrs
                 else " (functional divergence, not a timing gap)", m=model, r=ref),
             known)
-    v.check("parity cycles", gap <= case.tolerance,
-            "{m}={} {r}={} gap={:.2%} (tolerance {:.0%})".format(
-                model_cycles, ref_cycles, gap, case.tolerance, m=model, r=ref),
-            known)
+    if case.parity_cycles == "report":
+        print("PARITY: {}: cycles reported, not gated (parity_cycles: report)".format(case.id))
+    else:
+        v.check("parity cycles", gap <= case.tolerance,
+                "{m}={} {r}={} gap={:.2%} (tolerance {:.0%})".format(
+                    model_cycles, ref_cycles, gap, case.tolerance, m=model, r=ref),
+                known)
     if case.parity_counters:
         fails = _counter_failures(case, (model, model_out, model_cycles),
                                   (ref, ref_out, ref_cycles))
@@ -363,15 +369,15 @@ def test_case(case, sim_build, request):
     def run():
         if case.stream and capture is not None:
             with capture.global_and_fixture_disabled():
-                return tc.execute(argv, env, timeout=(case.timeout or None))
-        return tc.execute(argv, env, timeout=(case.timeout or None))
+                return tc.execute(argv, env, timeout=tc.case_timeout(case, xlen))
+        return tc.execute(argv, env, timeout=tc.case_timeout(case, xlen))
 
     if case.expect_fail:
         if case.stream and capture is not None:
             with capture.global_and_fixture_disabled():
-                rc, out = tc.execute_capture(argv, env, timeout=(case.timeout or None))
+                rc, out = tc.execute_capture(argv, env, timeout=tc.case_timeout(case, xlen))
         else:
-            rc, out = tc.execute_capture(argv, env, timeout=(case.timeout or None))
+            rc, out = tc.execute_capture(argv, env, timeout=tc.case_timeout(case, xlen))
         print("NEGATIVE-CONTROL: {}: {}".format(
             case.id, "timed out" if rc is None else "exit {}".format(rc)))
         assert rc != 0, "{}: negative control passed — the check it guards " \
@@ -387,5 +393,5 @@ def test_case(case, sim_build, request):
         return
     rc = run()
     assert rc is not None, "{} timed out after {} s: {}".format(
-        case.id, case.timeout, " ".join(argv))
+        case.id, tc.case_timeout(case, xlen), " ".join(argv))
     assert rc == 0, "{} failed (exit {}): {}".format(case.id, rc, " ".join(argv))

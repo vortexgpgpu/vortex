@@ -44,8 +44,8 @@
 # and sgemm -n16 12809 against 13518 (2026-12-18), cause not yet traced; no
 # case runs that configuration.
 #
-# needs: foldsim -- the foldsim prebuilt and pyslang (the boundary lifting); ci.yml
-# installs them in a cell whose cases need them. circt is in the lite toolchain.
+# needs: foldsim -- the foldsim prebuilt and pyslang (the boundary lifting): the
+# lite toolchain carries the prebuilt, with circt, and setup-vortex pyslang.
 category: foldsim
 defaults:
   xlen:

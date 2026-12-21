@@ -18,6 +18,12 @@
 
 package VX_dxa_pkg;
 
+`ifdef SIMULATION
+`ifdef SV_DPI
+    `include "dpi_trace.vh"
+`endif
+`endif
+
     import VX_gpu_pkg::*;
 
     // DXA local-memory path: dimensioned to cover all banks in one request.

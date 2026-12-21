@@ -1977,6 +1977,7 @@ tests:
     threads: 4
   args: -w 8  -h 8  -t triangle.cgltrace -r triangle_ref_8.png
   flags: --debug=3
+  verilator_only: "--debug: the debug trace is Verilator's"
 - id: gfx_draw3d-16
   via: blackbox
   drivers:

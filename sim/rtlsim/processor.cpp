@@ -14,14 +14,28 @@
 #include <VX_types.h>
 #include "processor.h"
 
-#ifdef AXI_BUS
+// The model of the top, by the build's engine (SIM_TOOL): Verilator's
+// (VERILATED_MODEL) or fsim's (SIM_TOOL_FSIM), the same ports as members of
+// its model class.
+#if defined(SIM_TOOL_FSIM) && defined(AXI_BUS)
+#include "rtlsim_axi_shim_model.h"
+typedef rtlsim_axi_shimModel Device;
+#elif defined(SIM_TOOL_FSIM)
+#include "rtlsim_shim_model.h"
+typedef rtlsim_shimModel Device;
+#elif defined(AXI_BUS)
+#define VERILATED_MODEL
 #include "Vrtlsim_axi_shim.h"
-#include <axi_latency_pipe.h>
-#include <dram_bank_model.h>
 typedef Vrtlsim_axi_shim Device;
 #else
+#define VERILATED_MODEL
 #include "Vrtlsim_shim.h"
 typedef Vrtlsim_shim Device;
+#endif
+
+#ifdef AXI_BUS
+#include <axi_latency_pipe.h>
+#include <dram_bank_model.h>
 #endif
 
 #ifdef VCD_OUTPUT
@@ -36,6 +50,9 @@ typedef Vrtlsim_shim Device;
 #error "VCD_OUTPUT and SAIF_OUTPUT cannot both be defined"
 #endif
 
+#if !defined(VERILATED_MODEL) && (defined(VCD_OUTPUT) || defined(SAIF_OUTPUT))
+#error "only SIM_TOOL=verilator writes a waveform: VCD and SAIF need it"
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -151,6 +168,11 @@ public:
     // restart sim time so a re-created model registers at time zero
     timestamp = 0;
 
+#ifndef VERILATED_MODEL
+    // fsim: no context; 2-state, a register without a reset starts at 0.
+    device_ = new Device();
+#else
+
     // A context of our own rather than the process-wide default. A model
     // registers a trace callback on its context at construction, and
     // VerilatedContext::addModel has no counterpart -- the registration lives as
@@ -190,51 +212,56 @@ public:
 
     // create device instance
     device_ = new Device(context_);
+#endif
 
-  #ifdef VCD_OUTPUT
+#ifdef VCD_OUTPUT
     context_->traceEverOn(true);
     tfp_ = new VerilatedVcdC();
     device_->trace(tfp_, 99);
     const char* vcd_file = std::getenv("VCD_FILE");
     tfp_->open(vcd_file ? vcd_file : "trace.vcd");
-  #endif
+#endif
 
-  #ifdef SAIF_OUTPUT
+#ifdef SAIF_OUTPUT
     context_->traceEverOn(true);
     sfp_ = new VerilatedSaifC();
     device_->trace(sfp_, 99);
     const char* saif_file = std::getenv("SAIF_FILE");
     sfp_->open(saif_file ? saif_file : "trace.saif");
-  #endif
+#endif
 
     ram_ = nullptr;
 
     // reset the device
     this->reset();
 
+#ifdef VERILATED_MODEL
     // Turn on assertion after reset
     context_->assertOn(true);
+#endif
   }
 
   ~Impl() {
     this->cout_flush();
 
-  #ifdef VCD_OUTPUT
+#ifdef VCD_OUTPUT
     tfp_->close();
     delete tfp_;
-  #endif
-  #ifdef SAIF_OUTPUT
+#endif
+#ifdef SAIF_OUTPUT
     sfp_->close();
     delete sfp_;
     // Runs the port recorders' final blocks, which close their files.
     device_->final();
-  #endif
+#endif
 
     // Model before context: the model holds a reference to the context it was
     // built with, so releasing the context first would leave that reference
     // dangling through the model's own destruction.
     delete device_;
+#ifdef VERILATED_MODEL
     delete context_;
+#endif
   }
 
   void cout_flush() {
@@ -959,7 +986,9 @@ private:
   DramSim dram_sim_;
 #endif
 
+#ifdef VERILATED_MODEL
   VerilatedContext* context_;
+#endif
   Device* device_;
 
   RAM* ram_;

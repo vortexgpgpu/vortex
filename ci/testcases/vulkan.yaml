@@ -131,9 +131,15 @@ tests:
 # rtpipe's direct, indirect and indirect2 ones), while the acceleration-structure
 # builds -- 1024-wide workgroups -- fall back to llvmpipe. Every case traces one
 # ray per invocation at a time.
+# Its instruction and cycle counts move by up to 0.5% from run to run on either
+# engine (exact only with ASLR off): the host side -- the llvmpipe
+# acceleration-structure build, or a table keyed by pointer -- makes a device
+# program that depends on where the host's allocations land. Its PERF totals are
+# not gateable until that host side is address-independent.
 - {id: rt-rtquery-full-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rtquery_full,
    target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8",
    vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/30_draws=0/0},
+   perf_varies: "host side depends on host allocation addresses (llvmpipe AS build / pointer-keyed order)",
    touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, tests/vulkan/rtquery_full]}
 - {id: rt-rtpipe-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rtpipe,
    target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8",

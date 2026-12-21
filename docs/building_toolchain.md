@@ -1255,8 +1255,11 @@ cmake -G Ninja -S $CIRCT_SRC/llvm/llvm -B $CIRCT_SRC/build \
 
 **Purpose**: the compiler of the FAME-5 FPGA simulators (`hw/syn/foldsim`,
 [designs/foldsim.md](designs/foldsim.md)): the `foldsim` driver and
-`foldsim-opt`. Foldsim is its own project and builds on CIRCT, as POCL builds
-on LLVM.
+`foldsim-opt`; and `fsim`, the RTL engine of `SIM_TOOL=fsim`
+([simulation.md](simulation.md)), with the `circt-opt`, `arcilator`, `opt` and
+`llc` it compiles each class with (`libexec/foldsim_cpu`) and the headers a
+harness compiles against (`share/fsim`). Foldsim is its own project and builds
+on CIRCT, as POCL builds on LLVM.
 
 > **Baseline:** branch `main` of [`orcaslab/foldsim`](https://github.com/orcaslab/foldsim).
 
@@ -1292,9 +1295,8 @@ cmake -G Ninja -S $FOLDSIM_SRC -B $FOLDSIM_SRC/build \
   `--discover` runs `foldsim-lift` from beside it.
 - A CIRCT change Foldsim's passes rely on lands in CIRCT first; both
   prebuilts are refreshed together.
-- The prebuilt is opt-in: `./ci/toolchain_install.sh --foldsim` (or `--all`)
-  installs it; the default install leaves it out, since only the Foldsim
-  flow needs it.
+- The prebuilt is part of the default install (`./ci/toolchain_install.sh`,
+  or `--foldsim` alone): CI's rtlsim cells run on its `fsim`.
 
 ---
 
@@ -1415,7 +1417,7 @@ Both accept the same per-component flags:
 ```
 
 With no flag, `ci/toolchain_install.sh` installs every component but the
-opt-in `foldsim` and `gem5`; `--all` adds them.
+opt-in `beacon` and `gem5`; `--all` adds them.
 
 > **Note**: `--all` covers every component in this list except SST.
 > SST is intentionally not packaged as a prebuilt (autoconf bakes
@@ -1494,7 +1496,7 @@ split parts) from the `vortex-toolchain-prebuilt` repo at the
 directory:
 
 ```bash
-# install the toolchain (all but the opt-in foldsim and gem5):
+# install the toolchain (all but the opt-in beacon and gem5):
 ./ci/toolchain_install.sh
 
 # or refresh a single component (e.g. after a new POCL release):
