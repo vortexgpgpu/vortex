@@ -31,8 +31,8 @@ public:
   SimPortOut<MemReq> ReqOut; // to the L2
   SimPortIn<MemRsp> RspIn;
   SimPortOut<MemReq> OmOut;     // aperture stores -> OM ingress
-  SimPortOut<bool> FlushReqOut; // a flush token is held
-  SimPortIn<bool> FlushAckIn;   // the OM drained after the request
+  SimPortOut<uint32_t> FlushReqOut; // a flush token is held: its fence operation
+  SimPortIn<bool> FlushAckIn;       // the OM side was flushed after the request
 
   OmSteer(const SimContext &ctx, const char *name);
 

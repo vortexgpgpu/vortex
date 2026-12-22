@@ -457,7 +457,8 @@ per OM core.
 **SimX model** ([`sim/simx/om/`](../../sim/simx/om/)): the export runs through
 the modelled LSU, coalescer and L1 bypass as real IO stores. `OmSteer` separates
 aperture stores per trunk and holds flush tokens like `VX_om_steer`; `OmCore`
-rebuilds fragments a word per cycle (`VX_om_ingress`) and runs the same
+releases them through the same flush round as `VX_graphics` (drain, then one
+ocache flush token per OM input), rebuilds fragments a word per cycle (`VX_om_ingress`) and runs the same
 read → depth/stencil/blend → write flow against real ocache traffic, each access
 batch one cycle per word. Depth/stencil and blend use the shared reference
 models (`DepthTencil`, `Blender` in

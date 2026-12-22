@@ -16,8 +16,12 @@ module VX_tcu_umma_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     output wire cp_request,
     output wire cp_accept,
     output wire [1:0] ready,
-    output wire [1:0] jobs,
+    output wire [1:0] jobs
+`ifndef SYNTHESIS
+    ,
+    // Debug tap for the test bench: the run engine's load strobe
     output wire load
+`endif
 );
     VX_txbar_bus_if bar();
     assign bar.ready = 1'b1;
@@ -94,5 +98,8 @@ module VX_tcu_umma_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
         .tcu_bar_if(bar),
         .cp_lmem_if(cp)
     );
+    // Simulation only: CIRCT cannot lower a reference into the DUT.
+`ifndef SYNTHESIS
     assign load = dut.load;
+`endif
 endmodule

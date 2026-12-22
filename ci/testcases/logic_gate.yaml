@@ -510,11 +510,12 @@ builds:
   xlen: 64
   fpga: {opt_in: true}
   interfaces: VX_core
-  # Issue width 2, and the fetch width and ALU, FPU and LSU blocks that follow
-  # it, which fullgpu64 pins at 4.
+  # Issue width 2, and the fetch width and ALU, FPU, LSU and SFU blocks that
+  # follow it, which fullgpu64 pins at 4.
   configs: >-
     -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2
     -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2
+    -DVX_CFG_NUM_SFU_BLOCKS=2
     -DVX_CFG_EXT_TCU_DISABLE -DVX_CFG_TCU_TYPE_WMMA -DVX_CFG_TCU_SWIZZLE_DISABLE
     -DVX_CFG_TCU_SPARSE_DISABLE -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_ZERO_GATE_DISABLE
     -DVX_CFG_EXT_TFU_DISABLE

@@ -69,9 +69,10 @@ public:
   };
 
   // Per trunk input: its steer's aperture stores (posted), and the flush
-  // handshake that holds the trunk's flush tokens until the OM has drained.
+  // handshake that holds the trunk's flush tokens (their fence operation)
+  // until the OM side has been flushed.
   SimPortInArray<MemReq> aperture_in;
-  SimPortInArray<bool> flush_req_in;
+  SimPortInArray<uint32_t> flush_req_in;
   SimPortOutArray<bool> flush_ack_out;
 
   // Memory ports to the ocache. Size = OCACHE_NUM_REQS.

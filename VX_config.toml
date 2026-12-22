@@ -362,6 +362,10 @@ VX_CFG_NUM_SFU_LANES = "expr: $VX_CFG_SIMD_WIDTH"
 # SFU blocks per core; warp wid uses block wid mod NUM_SFU_BLOCKS. Defaults to 1.
 VX_CFG_NUM_SFU_BLOCKS = 1
 
+[[check]]
+rule = "expr: $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_ALU_BLOCKS == 0 and $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_LSU_BLOCKS == 0 and $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_SFU_BLOCKS == 0 and (not $VX_CFG_EXT_F_ENABLED or $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_FPU_BLOCKS == 0) and (not $VX_CFG_EXT_TCU_ENABLED or $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_TCU_BLOCKS == 0)"
+error = "Each execution unit's block count must divide VX_CFG_ISSUE_WIDTH: its lane dispatch spreads the issue slots evenly over the blocks"
+
 [lsu]
 # Lanes per LSU block, and the number of local-memory banks; must divide SIMD_WIDTH.
 VX_CFG_NUM_LSU_LANES = "expr: $VX_CFG_SIMD_WIDTH"
