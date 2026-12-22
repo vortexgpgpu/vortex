@@ -381,7 +381,7 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |
 | `lmem-access-amo-sfu4` | a barrier drains only its own slot's LSU block, with other slots' LR/SC loops busy, at one SFU block per slot |
-| `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx |
+| `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx; `async_barrier-umma-arrive-tx` with four warps and a `tc.commit` on a barrier of four events, so both arrival counts hold five |
 | `async_gbarrier`, `gbar_phase`, `gbar_retire` | global barriers across cores and clusters, phase advance, a warp that exits after arriving |
 | `model_parity-async-gbarrier*`, `model_parity-bar-vis`, `parity-vm-bar-vis*` | SimX against RTL cycles |
 

@@ -1408,7 +1408,7 @@ package VX_gpu_pkg;
         logic                   phase;
         logic [BAR_SIZE_W-1:0]  size_m1;
     `ifdef VX_BAR_ARRIVE_TX_ENABLE
-        logic [NW_WIDTH-1:0]    arrive_m1; // an arriving expect_tx: the arrival count - 1
+        logic [BAR_LOCAL_W-1:0] arrive_m1; // an arriving expect_tx: the arrival count - 1
     `endif
     } barrier_t;
 

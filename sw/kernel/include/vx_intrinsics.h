@@ -622,8 +622,7 @@ inline void vx_barrier_expect_tx(int barrier_id, int count) {
 // completion, not a byte count.
 // barrier_id: identifier of a local barrier (transaction completions release
 //   local barriers only)
-// num_arrivals: arrivals that complete the barrier, as vx_barrier_arrive's
-//   num_warps (1 to the number of warps)
+// num_arrivals: 1 to the number of warps, plus one for a UMMA tc.commit
 // count: transactions to register, 1 to the barrier's event capacity
 //   (VX_CFG_MAX_BAR_EVENTS)
 // returns: the barrier phase, sampled before this arrival, for vx_barrier_wait
