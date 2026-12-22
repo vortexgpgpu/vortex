@@ -371,6 +371,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **LMEM block arbitration.** The round-robin order moves only when the engine takes a request.
+  *Why:* An engine busy for a multiple of the LSU block count starved the other blocks (`sim_simt:amo64` timed out).
 - **DXA counters.** The runtime sums the hardware counters across all sockets.
   *Why:* Reading only the first socket undercounted transfers, global reads and local writes on multi-socket RTL runs.
 - **DRAM reset.** Drain accepted commands without delivering stale responses and report a timeout if the controller stalls.
