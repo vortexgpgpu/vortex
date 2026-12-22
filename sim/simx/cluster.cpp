@@ -136,8 +136,8 @@ public:
     // port has no slice of its own: its registered request and the
     // registered response returned to it cross the socket's domain.
     auto bind_l2_link = [&](uint32_t port,
-                            SimPortOut<MemReq>& req_src, SimPortIn<MemReq>& req_dst,
-                            SimPortOut<MemRsp>& rsp_src, SimPortIn<MemRsp>& rsp_dst,
+                            SimPortOut<MemReq> &req_src, SimPortIn<MemReq> &req_dst,
+                            SimPortOut<MemRsp> &rsp_src, SimPortIn<MemRsp> &rsp_dst,
                             bool boundary = false) {
       if constexpr (VX_CFG_L2_LINK_LATENCY != 0) {
         snprintf(sname, 100, "%s-l2link-req%d", name.c_str(), port);

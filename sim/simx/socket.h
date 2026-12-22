@@ -69,7 +69,7 @@ public:
   // port marks both crossings.
 #if defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE) || defined(VX_CFG_EXT_DXA_ENABLE)
   static constexpr bool kMemPort0Direct = (VX_CFG_NOC_GROUP_SIZE != 0) ? (VX_CFG_EXT_DXA_ENABLED != 0)
-                                                                      : (VX_CFG_EXT_OM_ENABLED != 0);
+                                                                       : (VX_CFG_EXT_OM_ENABLED != 0);
 #else
   static constexpr bool kMemPort0Direct = false;
 #endif
