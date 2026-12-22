@@ -500,7 +500,8 @@ c4a8d1956, Vivado: 118,157 LUT, 74,619 FF, 54 DSP, 0 BRAM at 302.5 MHz (the
 ### 4.12 One front end per cluster
 
 `VX_geom_core` holds the pass (`VX_geom_pipe`), a registered request buffer on
-its L2 line port (`VX_mem_bus_slice`), and the record fork (`VX_stream_fork`,
+its L2 line port (`VX_mem_bus_slice`; the response is the L2's registered
+output), and the record fork (`VX_stream_fork`,
 lockstep): one two-entry output buffer per engine (`VX_elastic_buffer`, SIZE 2,
 registered output). A record leaves the writer once every engine's buffer has
 room, so an engine runs at most two records ahead of the slowest. Every output
@@ -515,10 +516,10 @@ the unit drives (records, line requests, busy) comes from registers.
   ([§4.8](#48-release-window)) holds for every engine.
 - *Cost:* the fork's buffers (K × 2 records of 528 bits) and one cycle of
   record latency, against a pass of thousands of cycles. The Beacon key
-  `geom_core` gates the unit with K = 2: 121,853 LUT, 77,683 FF against the
-  pipe's 120,198 LUT, 72,955 FF. Cycles at 1, 2 and 4 engines stay within
-  0.3 % of one front end per engine (rtlsim: geomorder 8,956,067 against
-  8,962,008; geombench at 2 engines 5,954,104 against 5,936,420).
+  `geom_core` gates the unit with K = 2: 121,501 LUT, 76,639 FF against the
+  pipe's 120,198 LUT, 72,955 FF. Cycles at 1 and 2 engines stay within 0.7 %
+  of one front end per engine (rtlsim: geomorder 8,956,066 against 8,962,008;
+  geombench at 2 engines 5,972,598 against 5,936,420).
 - *Forward progress:* the slowest engine's pop frees the writer; an engine's
   walk waits only on its own buffer, and a bin's records stay in one engine,
   so no engine waits on another. Stress case: geombench at four engines

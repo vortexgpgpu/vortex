@@ -197,7 +197,7 @@ module VX_graphics import VX_gpu_pkg::*
         .busy       (geom_busy)
     );
 
-    // the unit buffers its line port in both directions (mem_req_slice)
+    // the unit registers its request; the L2 registers its response
     VX_mem_bus_connect geom_mem_bus_connect (
         .bus_in_if  (geom_core_bus_if),
         .bus_out_if (geom_mem_bus_if)

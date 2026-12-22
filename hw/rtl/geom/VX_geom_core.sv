@@ -195,14 +195,13 @@ module VX_geom_core import VX_gpu_pkg::*; #(
     end
     `UNUSED_VAR ({pipe_bus_if.rsp_data.tag.uuid, perf_record, perf_culled})
 
-    // The request is the unit's output, registered here. The response is
-    // registered on entry too, which keeps the line port's round trip the one
-    // SimX's geometry model times.
+    // The request is the unit's output, registered here; the response is the
+    // L2's output, registered at its source, as for the rcache and ocache.
     VX_mem_bus_slice #(
         .DATA_SIZE   (LINE_SIZE),
         .TAG_WIDTH   (TAG_WIDTH_BUS),
         .REQ_OUT_BUF (3),
-        .RSP_OUT_BUF (3)
+        .RSP_OUT_BUF (0)
     ) mem_req_slice (
         .clk        (clk),
         .reset      (reset),

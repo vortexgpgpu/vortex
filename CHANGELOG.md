@@ -233,7 +233,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   default. Master's UMMA (TMEM) kernels move unchanged to their own app, `sgemm_tcu_umma` (MX inputs: `mx_*`, formerly in `sgemm_tcu_wg_mx`); its cases are `sgemm_tcu_umma*`. *Why:* wide copy -10% cycles (128^3, 8 x 8 threads); `MCAST=2` 50,051 vs 102,052 cycles without it (SimX, 32 warps).
 - **One geometry front end per cluster (`VX_geom_core`, SimX `GeomCore`), not one per raster engine.** It feeds every engine
   through a registered record fork. *Why:* K engines ran K identical copies; Beacon at 4 engines: graphics -38% LUT, -26% FF,
-  -165 DSP; cycles within 0.3% at 1-4 engines (rtlsim). See [geometry doc](docs/designs/geometry_pipeline_architecture.md) §4.12.
+  -165 DSP; cycles within 0.7% at 1-4 engines (rtlsim). See [geometry doc](docs/designs/geometry_pipeline_architecture.md) §4.12.
 - **DXA reads are tagless; `VX_CFG_DXA_MAX_INFLIGHT` is removed.** A read's tag says where its line lands, so the DXA keeps no
   slot table and bounds no reads in flight. *Why:* h100 `sgemmx_tcu_wg` 128³, 1 core: 69,625 -> 24,320 cycles (SimX); DXA -4%
   LUT, -17% FF (Beacon); wider memory tag, full GPU +0.4% LUT. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §4.2.
