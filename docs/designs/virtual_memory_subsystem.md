@@ -812,7 +812,13 @@ and ahead of its cores so a response passes through in the cycle it arrives,
 are clients of the cluster `L2Tlb`, followed by each socket's unit
 `Mmu` ([`socket.cpp`](../../sim/simx/socket.cpp)) and the cluster's unit `Mmu`
 in front of the rcache / ocache, placed as in the RTL
-between the tcache / rtcache / DXA gmem ports and the socket arbiter; `set_satp`
+between the tcache / rtcache / DXA gmem ports and the socket arbiter. Each
+client's miss/fill link is bound with the RTL's registered stages: a miss
+pays the miss station's issue register plus one per arbiter level it climbs
+(the socket's, then the cluster's when it has more than one port), a fill
+the same arbiter levels on the way down; a miss parks from the cycle after
+it enters its input stage, and a filled entry drains from the cycle after
+its fill. `set_satp`
 flushes its TLB and invalidates the unit caches (`Cache::invalidate`; the
 ocache writes through and holds no write between launches); the `Ptw` shares L2-cache port 0
 with socket 0 through a **priority** arbiter that favours PTE fetches — every

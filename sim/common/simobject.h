@@ -1455,6 +1455,9 @@ public:
     latency_ = latency;
   }
 
+  /// The bound latency, the one send(pkt) uses.
+  uint32_t latency() const { return latency_; }
+
   /// Make this output an execution-domain boundary in place. Its own send
   /// latency, at least one cycle, is the registered stage, so the crossing
   /// adds no cycle; back-pressure is credit-based, as at a RegSlice: full()

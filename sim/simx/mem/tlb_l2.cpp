@@ -16,7 +16,10 @@ using namespace vortex;
 
 L2Tlb::L2Tlb(const SimContext& ctx, const char* name, uint32_t num_clients)
   : SimObject(ctx, name)
-  , ReqIn(this, num_clients, 2)
+  // Room for a miss per entry of a client's miss station, all it can have in
+  // flight: the link's two-entry stages take a miss a cycle, so the credits
+  // never hold one.
+  , ReqIn(this, num_clients, VX_CFG_L1_TLB_MSHR_SIZE)
   , RspOut(this, num_clients)
   , PtwReqOut(this)
   , PtwRspIn(this)
@@ -142,11 +145,12 @@ void L2Tlb::on_tick() {
     PtwRspIn.pop();
   }
 
-  // 2) Fan responses out, one per tick.
+  // 2) Fan responses out, one per tick, through each client link's response
+  // switches (its bound latency).
   if (!rsp_q_.empty()) {
     const TlbRsp& out = rsp_q_.front();
     if (!RspOut.at(out.client_id).full()) {
-      RspOut.at(out.client_id).send(out, 1);
+      RspOut.at(out.client_id).send(out);
       rsp_q_.pop();
     }
   }
