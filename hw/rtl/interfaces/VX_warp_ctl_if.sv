@@ -39,8 +39,13 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
     // This is the CUDA __syncthreads / OpenCL barrier(CLK_LOCAL_MEM_FENCE)
     // contract.
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
-    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent;
     wire [MMU_EMPTY_W-1:0] mmu_empty;
+
+    // Each LSU scheduler has sent all accepted requests. Only read replies
+    // may still be pending. With VX_CFG_BAR_DRAIN_SCOPE, a blocking BAR
+    // uses this instead of lsu_sched_empty because warp_pending_alm_empty
+    // covers the warp's own loads. Tied low when the option is off.
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent;
 
     // Each LSU block's store path has handed its requests to the L1 and local
     // memory, past the last point where two blocks' requests can reorder. BAR

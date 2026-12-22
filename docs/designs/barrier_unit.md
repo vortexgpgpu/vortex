@@ -369,6 +369,11 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `bar_slot_phase` | a count-1 arrival advances its own slot's phase, with another slot busy |
 | `bar_vis` | a barrier orders the stores before it ahead of the loads after it, across LSU blocks and local memory |
 | `parity-bar-vis-control`, `parity-bar-vis-bar-warp` | warps exchange global and local words while other workgroups stream reads |
+| `parity-bar-vis-split-load` | a barrier waits for a missed first packet even when later packets of the same load hit |
+| `parity-bar-vis-lsu-drain` | one workgroup drains all four packets of each load with scoped draining off |
+| `parity-bar-vis-lanes` | warps exchange words with different ALU, FPU and LSU widths |
+| `parity-vm-bar-vis-bar-warp` | warps exchange words under virtual memory while other workgroups stream reads |
+| `vm-bar-arrive-scoped` | nonblocking arrivals advance the correct slot's phase under virtual memory with scoped draining on |
 | `bar-vis-warp-scope-bank-stress-link`, `bar-vis-warp-scope-link-order` | stores and loads contend for one bank across an eight-cycle L1 link |
 | `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |

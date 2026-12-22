@@ -122,6 +122,7 @@ module VX_mem_scheduler #(
     `STATIC_ASSERT ((MEM_CHANNELS <= CORE_REQS), ("invalid parameter"))
     `STATIC_ASSERT (`IS_DIVISBLE(CORE_REQS * WORD_SIZE, LINE_SIZE), ("invalid parameter"))
     `STATIC_ASSERT ((TAG_WIDTH >= UUID_WIDTH), ("invalid parameter"))
+    `STATIC_ASSERT ((REPORT_SENT == 0) || (MEM_OUT_BUF == 0), ("REPORT_SENT requires an unbuffered memory request output"))
     `RUNTIME_ASSERT((~core_req_valid || core_req_mask != 0), ("invalid request mask"))
 
     wire                            ibuf_push;
