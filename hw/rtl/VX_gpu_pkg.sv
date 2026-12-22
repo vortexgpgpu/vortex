@@ -1279,6 +1279,15 @@ package VX_gpu_pkg;
         return u;
     endfunction
 
+    // The register uop e moves. A check at elaboration reads it through this
+    // rather than mtx_ldm_uop(...).reg_off: Vivado does not resolve a member
+    // of a function's result to a constant (Synth 8-279).
+    function automatic logic [2:0] mtx_ldm_uop_reg(input logic [2:0] idx, input logic [2:0] e);
+        mtx_ldm_uop_t u;
+        u = mtx_ldm_uop(idx, e);
+        return u.reg_off;
+    endfunction
+
     // The register holding element (grp, col) of a fragment, through the forward
     // permutations; -1 when (grp, col) is not an element of the fragment.
     function automatic int mtx_ldm_reg(input logic [2:0] idx, input mtx_ldm_uop_t u);
