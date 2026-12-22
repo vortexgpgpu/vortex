@@ -15,7 +15,6 @@
 #include <vx_intrinsics.h>
 #include <vx_spawn2.h>
 
-#ifdef BAR_VIS_SCOPE
 static void check_split_load(kernel_arg_t* __UNIFORM__ arg, uint32_t gid,
                              uint32_t lane, uint32_t lanes) {
   auto src = reinterpret_cast<const volatile uint32_t*>(arg->junk_addr);
@@ -38,7 +37,7 @@ static void check_split_load(kernel_arg_t* __UNIFORM__ arg, uint32_t gid,
 
 // Odd CTAs stream unrelated reads while the even CTAs exchange both shared
 // and global words.
-__kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
+static void check_stress(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t T = blockDim.x;
   const uint32_t t = threadIdx.x;
   const uint32_t W = get_num_sub_groups();
@@ -46,7 +45,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t gid = blockIdx.x * T + t;
   const uint32_t lanes = T / W;
 
-  if (arg->split_load) {
+  if (arg->mode == 4) {
     check_split_load(arg, gid, t % lanes, lanes);
     return;
   }
@@ -91,7 +90,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
   reinterpret_cast<uint32_t*>(arg->err_addr)[gid] = err;
 }
-#else
+
 // Every round each thread stores its round number, the CTA meets at a barrier,
 // and each thread loads the word its lane stored in the neighbouring warp. Warp
 // w issues on slice w % ISSUE_WIDTH, so with two LSU blocks that warp is on the
@@ -112,6 +111,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 // memory, so the read engine is busy when a store waits: the barrier must not
 // let warp 0's read be taken ahead of a store still waiting at an input.
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
+  if (arg->mode >= 3) {
+    check_stress(arg);
+    return;
+  }
   if (arg->mode == 2) {
     const uint32_t tid = threadIdx.x, T = blockDim.x, W = (uint32_t)vx_num_threads();
     const uint32_t warp = tid / W, NW = T / W / 2;
@@ -170,4 +173,3 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
   reinterpret_cast<uint32_t*>(arg->err_addr)[blockIdx.x * T + tid] = stale;
 }
-#endif

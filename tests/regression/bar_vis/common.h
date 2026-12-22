@@ -22,13 +22,12 @@ typedef struct {
   uint32_t mode;       // 1: only the even warps store ahead, to the exchange line's bank
                        // 2: workgroup memory, half the CTA storing a word per warp from
                        //    every lane and warp 0 reading them, the other half reading
-#ifdef BAR_VIS_SCOPE
+                       // 3: exchange with other CTAs streaming reads
+                       // 4: split load across cold and warm lines
   uint32_t delay_sweep;
   uint32_t delay_step;
   uint32_t noise_loads;
   uint32_t noise_words;
-  uint32_t split_load;
-#endif
   uint64_t junk_addr;  // store backlog or independent CTA read stream
   uint64_t buf_addr;   // uint32[2 * blockDim.x] per CTA, then the mode-1 stores
   uint64_t err_addr;   // uint32[gridDim.x * blockDim.x], stale reads per thread
