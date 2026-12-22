@@ -43,8 +43,9 @@ $ ./ci/blackbox.sh --driver=rtlsim --sim_tool=fsim --app=sgemm
 CI runs its rtlsim, xrtsim and opaesim cases on fsim (`VX_SIM_TOOL=fsim`, read
 by `ci/testcase.py`). The cases that stay on Verilator, each with its reason
 (`verilator_only:` in `ci/testcases/`), are listed by
-`python3 ci/testcase.py engines`: those run with `--debug` (the debug trace)
-and the scope cases (the scope analyzer). The engine-parity cases
+`python3 ci/testcase.py engines`: those run with `--debug` (the debug trace),
+the scope cases (the scope analyzer) and the 64-thread cases (fsim elaborates a
+64-thread core in about 25 GB, over a hosted runner's 16 GB). The engine-parity cases
 (`ci/testcases/engine.yaml`) run the same app on both engines and require
 identical instructions and cycles.
 

@@ -392,6 +392,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     wire             can_start;
     wire [CTX_W-1:0] new_ctx;
+    wire             promote_now = (setup_state_r == SS_STAGED) && can_start;
 
     if (CTXS == 1) begin : g_ctx1
         assign can_start = ~ctx_active_r[0] || transfer_done;
@@ -443,8 +444,6 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         `RUNTIME_ASSERT(~(promote_now && pipeline_start),
             ("%t: transfer promoted before the address generator took the previous one", $time))
     end
-
-    wire promote_now = (setup_state_r == SS_STAGED) && can_start;
 
     reg pipeline_start_r;
     assign pipeline_start = pipeline_start_r;

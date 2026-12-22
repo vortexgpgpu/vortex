@@ -187,6 +187,13 @@ tests:
   xlen: [64]
   drivers:
   - simx
+  app: sgemm_tcu
+  configs: -DVX_CFG_NUM_THREADS=64 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
+- id: sgemm_tcu-nt64
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  via: blackbox
+  xlen: [64]
+  drivers:
   - rtlsim
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=64 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32

@@ -307,6 +307,16 @@ tests:
   - 64
   drivers:
   - simx
+  app: shfl
+  configs: -DVX_CFG_NUM_ALU_LANES=16
+  shape:
+    threads: 64
+- id: shfl-nt64
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
   - rtlsim
   app: shfl
   configs: -DVX_CFG_NUM_ALU_LANES=16
