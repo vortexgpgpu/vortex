@@ -374,6 +374,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
+  *Why:* A debug build keeps the byte PC, so every upper-halfword instruction was fetched as the lower one (case: `isa:rvc-debug`).
 - **LMEM block arbitration.** The round-robin order moves only when the engine takes a request.
   *Why:* An engine busy for a multiple of the LSU block count starved the other blocks (`sim_simt:amo64` timed out).
 - **DXA counters.** The runtime sums the hardware counters across all sockets.

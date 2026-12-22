@@ -20,7 +20,9 @@ the icache. PC is packed at half-word granularity when RVC is enabled
 (`PC_BITS = XLEN-1`, `to_fullPC = {pc, 1'b0}`,
 [`VX_gpu_pkg.sv:114-135`](../../hw/rtl/VX_gpu_pkg.sv#L114)) so 2-byte-aligned
 branch targets survive; with RVC disabled the front-end keeps the direct
-icache path, `PC_BITS = XLEN-2`, and unconditional `+4`.
+icache path, `PC_BITS = XLEN-2`, and unconditional `+4`. A `--debug` build
+keeps the full byte PC (`PC_BITS = XLEN`) in both cases, so PC bit positions
+and steps are derived from `XLEN - PC_BITS`, never hard-coded.
 
 ---
 
