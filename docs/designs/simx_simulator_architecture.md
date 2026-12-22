@@ -69,6 +69,11 @@ slice's next response. With the C extension, the per-slice
 `Decompressor` keeps the per-warp half-word buffer and refetch queue for
 instructions that straddle a fetch.
 
+The L0 can hold one blocked lookup beyond the two request registers.
+A miss continues issuing reads even without a new request. The core
+ticks before its L0 so decode can free the single response register
+in the cycle that the L0 replaces its contents.
+
 With [sequential fetch ahead](mlp_optimizations.md#sequential-fetch-ahead),
 the scheduler tracks a speculative PC separately from the warp PC. A
 discarded fetch returns its instruction-buffer credit without adding an

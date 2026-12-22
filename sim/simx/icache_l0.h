@@ -43,7 +43,7 @@ protected:
   void on_reset();
   void on_tick();
   // A miss can still owe reads after its input has been consumed.
-  bool busy() const { return fill_valid_ || seq_left_ != 0; }
+  bool busy() const { return held_ || fill_valid_ || seq_left_ != 0; }
 
 private:
   struct Line {
@@ -65,6 +65,10 @@ private:
   // the lines, indexed {set, way}, and each set's way to replace next
   std::vector<Line> lines_;
   std::vector<uint32_t> lru_;
+
+  // A blocked lookup holds its request independently of the fetch register.
+  bool held_ = false;
+  MemReq held_req_;
 
   // the fill the L0 handles
   bool fill_valid_ = false;

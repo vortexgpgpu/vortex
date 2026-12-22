@@ -29,6 +29,7 @@ IcacheL0::IcacheL0(const SimContext &ctx, const char *name, uint32_t lines, uint
     , beat_mask_((1u << beats) - 1)
     , lines_(lines)
     , lru_(lines / 2) {
+  CoreReqIn.set_registered_ready(true);
   assert(ispow2(lines) && lines >= 4);
   assert(ispow2(beats) && beats <= 16);
 }
@@ -39,6 +40,7 @@ void IcacheL0::on_reset() {
     l.bvalid = beat_mask_;
   }
   std::fill(lru_.begin(), lru_.end(), 0);
+  held_ = false;
   fill_valid_ = false;
   seq_left_ = 0;
 }
@@ -88,8 +90,12 @@ void IcacheL0::on_tick() {
   uint32_t r_vidx = 0;
   uint32_t r_beat = 0;
   uint64_t r_line = 0;
-  if (!CoreReqIn.empty()) {
-    auto &req = CoreReqIn.peek();
+  if (!held_ && !CoreReqIn.empty()) {
+    held_req_ = CoreReqIn.pop();
+    held_ = true;
+  }
+  if (held_) {
+    const auto &req = held_req_;
     r_line = req.addr / VX_CFG_L1_LINE_SIZE;
     r_set = r_line & (nsets - 1);
     r_beat = (req.addr % VX_CFG_L1_LINE_SIZE) / (VX_CFG_L1_LINE_SIZE >> beat_bits_);
@@ -120,7 +126,7 @@ void IcacheL0::on_tick() {
         MemRsp rsp(req.tag, req.hart_id, req.uuid, data);
         CoreRspOut.send(rsp, 1);
         DT(3, this->name() << " hit: addr=0x" << std::hex << req.addr << ", tag=0x" << req.tag << std::dec);
-        CoreReqIn.pop();
+        held_ = false;
       }
     } else if (!line_hit && !this->pend(lines_.at(r_vidx)) && !seq_busy && !MemReqOut.full()) {
       this->send_beat(req, r_line, r_beat, r_vidx, true);
@@ -134,7 +140,7 @@ void IcacheL0::on_tick() {
       }
       lru_.at(r_set) = r_vway ^ 1;
       miss_fire = true;
-      CoreReqIn.pop();
+      held_ = false;
     }
   }
 

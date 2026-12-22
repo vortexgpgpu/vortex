@@ -57,6 +57,14 @@ void warp_t::reset(bool launch) {
   // register, and a launch is not a device reset. It is zero-initialized at
   // construction, and every activation path assigns the PC before it is read.
   this->uuid = 0;
+  fetch_PC = 0;
+  fetch_inflight = 0;
+  fetch_seq = 0;
+  fetch_run = 0;
+  fetch_strm = 0;
+  fetch_drain = false;
+  fetch_leave_pending = false;
+  fetch_squash_pending = false;
   // The trap CSRs are device state, as in the RTL: a device reset clears
   // them and a launch keeps them.
   if (!launch) {

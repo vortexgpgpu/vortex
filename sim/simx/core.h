@@ -103,6 +103,7 @@ public:
        Socket* socket
   );
 
+  static Ptr Create(const char *name, uint32_t core_id, Socket *socket);
   ~Core();
 
   bool running() const;
