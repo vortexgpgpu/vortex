@@ -6,7 +6,7 @@
     "dut": "geom",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 305,
+      "build_time_s": 582,
       "cells": 775019,
       "endpoints": 75848,
       "env": {
@@ -66,33 +66,28 @@
     "dut": "raster",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 315,
-      "cells": 937097,
-      "endpoints": 97802,
+      "build_time_s": 40,
+      "cells": 160962,
+      "endpoints": 22457,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
-      "ff": 135604,
-      "fmax_mhz": 1137.7,
+      "ff": 38509,
+      "fmax_mhz": 1239.2,
       "macros": 4,
-      "max_stages": 27,
+      "max_stages": 24,
       "overhead_ps": 231,
-      "period_ps": 879,
+      "period_ps": 807,
       "stage_ps": 24,
-      "tied_bits": 3,
+      "tied_bits": 2,
       "tied_ports": [
         {
           "bits": 1,
           "port": "raster_core.dcr_bus_if_req_data",
           "width": 45
-        },
-        {
-          "bits": 1,
-          "port": "raster_core.geom_bus_if_rsp_data",
-          "width": 521
         },
         {
           "bits": 1,
