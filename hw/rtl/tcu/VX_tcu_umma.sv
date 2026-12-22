@@ -1030,9 +1030,8 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_sf
         for (genvar i = 0; i < TC_M; ++i) begin : g_a
             for (genvar sx = 0; sx < SF; ++sx) begin : g_s
-                wire [SF_WORDS-1:0][3:0][7:0] row0 = sfa_r[b][i];
-                wire [SF_WORDS-1:0][3:0][7:0] row1 = sfa_r[b][TC_M + i];
-                assign job_sf[b][i][sx] = e_m_r ? row1[sx / 4][sx % 4] : row0[sx / 4][sx % 4];
+                assign job_sf[b][i][sx] = e_m_r ? sfa_r[b][TC_M + i][sx / 4][(sx % 4) * 8 +: 8]
+                                                : sfa_r[b][i][sx / 4][(sx % 4) * 8 +: 8];
             end
         end
         for (genvar j = 0; j < TC_N; ++j) begin : g_b
