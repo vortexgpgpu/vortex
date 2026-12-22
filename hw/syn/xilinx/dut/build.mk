@@ -41,9 +41,11 @@ BEACON_BLACKBOX := $($(DUT)_BEACON_BLACKBOX)
 RTL_INCLUDE = $($(DUT)_INC)
 RTL_PKGS   += $($(DUT)_PKG)
 
-ifeq ($($(DUT)_EXT),1)
+# Every DUT, as in the Yosys flow: BASE_INC copies hw/rtl/*.sv into each
+# project, and under a profile those files reference the package of every
+# extension the profile enables. Vivado analyzes every file it is given, so a
+# DUT without those packages fails on files its top never instantiates.
 include $(VORTEX_HOME)/hw/syn/extensions.mk
-endif
 
 # An AFU build reads the platform tops too, which declare one AXI master per
 # GPU memory port literally: resolve the count from the elaborated
