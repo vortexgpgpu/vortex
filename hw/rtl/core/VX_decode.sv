@@ -1513,8 +1513,17 @@ module VX_decode import
         assign rsp_squash = overtook || (~rsp_drop && is_wstall);
 
         // the stream is sequential: the overtaken fetch is `ahead` words back
-        wire [`VX_CFG_XLEN-1:0] squash_ofs = overtook ? (`VX_CFG_XLEN'(0) - (`VX_CFG_XLEN'(ahead) << 2)) : `VX_CFG_XLEN'(4);
-        assign squash_PC = fetch_if.data.PC + from_fullPC(squash_ofs);
+        // The displacement fits in a window. Compute the upper carry and
+        // borrow candidates in parallel with the ordering check.
+        localparam LO_W = FETCH_SEQ_W + 2 - (`VX_CFG_XLEN - PC_BITS);
+        localparam HI_W = PC_BITS - LO_W;
+        wire [LO_W-1:0] pc_lo = fetch_if.data.PC[LO_W-1:0];
+        wire [HI_W-1:0] pc_hi = fetch_if.data.PC[PC_BITS-1:LO_W];
+        wire [LO_W:0] rewind_lo = {1'b0, pc_lo} - (LO_W+1)'(from_fullPC(`VX_CFG_XLEN'(ahead) << 2));
+        wire [LO_W:0] next_lo = {1'b0, pc_lo} + (LO_W+1)'(from_fullPC(`VX_CFG_XLEN'(4)));
+        wire [HI_W-1:0] rewind_hi = rewind_lo[LO_W] ? pc_hi - HI_W'(1) : pc_hi;
+        wire [HI_W-1:0] next_hi = next_lo[LO_W] ? pc_hi + HI_W'(1) : pc_hi;
+        assign squash_PC = overtook ? {rewind_hi, rewind_lo[LO_W-1:0]} : {next_hi, next_lo[LO_W-1:0]};
 
         always @(posedge clk) begin
             if (reset) begin

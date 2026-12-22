@@ -365,9 +365,7 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 
     wire [NCTA_WIDTH-1:0] cand_cta_id = port_cta_id[32'(cand_lid) % NPS];
 
-    // fetch request, registered at the slice boundary; without the buffer the
-    // pick goes straight to the fetch unit's request buffer, whose ready is a
-    // register
+    // Register the selected warp at the slice boundary.
     wire sched_ready;
     assign sched_fire = cand_valid && sched_ready;
 
