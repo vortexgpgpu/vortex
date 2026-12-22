@@ -91,6 +91,7 @@ module VX_cp_axil_regfile_top
   wire [31:0] q_error_arr  [NUM_QUEUES];
   cpe_state_t q_state_arr  [NUM_QUEUES];
   logic       q_reset_arr  [NUM_QUEUES];
+  wire        q_clear_ack_arr [NUM_QUEUES];
 
   generate
     for (genvar i = 0; i < NUM_QUEUES; ++i) begin : g_pack
@@ -103,7 +104,6 @@ module VX_cp_axil_regfile_top
     end
   endgenerate
 
-  wire q_clear_ack_arr [NUM_QUEUES];
   wire [63:0] cycle;
   `UNUSED_VAR (cycle)
 

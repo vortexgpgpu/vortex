@@ -225,6 +225,9 @@ module VX_cp_core_top
   assign gpu_start         = gpu_if_inst.start;
   assign gpu_if_inst.busy  = gpu_busy;
 
+  wire [63:0] cp_cycle;
+  `UNUSED_VAR (cp_cycle)
+
   VX_cp_core #(
     .NUM_QUEUES (NUM_QUEUES),
     .ADDR_W     (ADDR_W),
@@ -243,9 +246,6 @@ module VX_cp_core_top
     .irq       (irq),
     .cycle     (cp_cycle)
   );
-
-  wire [63:0] cp_cycle;
-  `UNUSED_VAR (cp_cycle)
 
   // Debug taps — read q_state from the inner regfile hierarchically.
   // Cross-module references resolve at elaboration time. Simulation only:

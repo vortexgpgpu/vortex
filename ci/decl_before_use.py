@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Identifiers used before their declaration in the RTL (hw/rtl).
+"""Identifiers used before their declaration in the RTL (hw/rtl) and in the
+unit-test wrappers the synthesis DUTs build on (hw/unittest).
 
 IEEE 1800 requires a name to be declared before it is used (6.10, 23.8).
 Vivado follows it: an undeclared target of a continuous assignment or port
@@ -21,7 +22,7 @@ names through an instance.
 
     decl_before_use.py [--selftest] [--root VORTEX_HOME] [--build BUILD] [files...]
 
-With no files, every .sv under <root>/hw/rtl. Run from a configured build
+With no files, every .sv under <root>/hw/rtl and <root>/hw/unittest. Run from a configured build
 tree (its hw/ holds VX_types.vh), or pass --build. Exit 1 on any finding.
 """
 
@@ -196,7 +197,9 @@ def main(argv=None):
         return 2
     root = os.path.abspath(a.root or _source_root())
     build = os.path.abspath(a.build)
-    files = [os.path.abspath(f) for f in a.files] or sorted(glob.glob(os.path.join(root, "hw", "rtl", "**", "*.sv"), recursive=True))
+    files = [os.path.abspath(f) for f in a.files] or sorted(
+        f for d in ("rtl", "unittest")
+        for f in glob.glob(os.path.join(root, "hw", d, "**", "*.sv"), recursive=True))
     incdirs = sorted({os.path.dirname(f) for f in glob.glob(os.path.join(root, "hw", "rtl", "**", "*.*vh"),
                                                               recursive=True)}
                      | {os.path.join(root, "hw", "rtl"), os.path.join(root, "hw", "dpi")})
