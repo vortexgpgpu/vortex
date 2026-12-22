@@ -374,7 +374,9 @@ jobs:
   # and case environment (`ci/testcase.py rtl-lint --list` prints them). A lint
   # takes up to 12 GB (a wide tensor core): four run at a time, each under a
   # quarter of the runner's memory, and one that needs more runs again alone.
-  # Two shards per XLEN keep each job near half an hour, beside the tests. All
+  # The sim_gate images (25-81 GB each) are too large for a hosted runner: they
+  # lint nightly on the self-hosted one (sim_parts.yml; testcase.py
+  # SELF_HOSTED_LINT), so `--runner hosted` lints every other build. Two shards per XLEN keep each job near half an hour, beside the tests. All
   # of it runs on a full run, a push to the default branch, and a change that
   # reaches the RTL or the planner (or an indeterminate diff); a change to the
   # test cases alone lints the builds it adds (one job per XLEN); any other
@@ -412,7 +414,7 @@ jobs:
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
-          VX_XLEN=${{ matrix.xlen }} python3 ci/testcase.py rtl-lint --shard ${{ matrix.shard }}/$LINT_SHARDS \
+          VX_XLEN=${{ matrix.xlen }} python3 ci/testcase.py rtl-lint --runner hosted --shard ${{ matrix.shard }}/$LINT_SHARDS \
             ${LINT_FROM:+--changed-from "$LINT_FROM"}
 
   # ---------------------------------------------------------------------------

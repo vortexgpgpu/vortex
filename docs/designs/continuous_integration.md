@@ -196,7 +196,7 @@ passes `ci` as the path.
 | `drivers` | the drivers a diff forces in (§4.1) |
 | `select` | the categories whose `touches` a diff hits |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
-| `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory |
+| `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--runner hosted` (the default) lints every build but the `sim_gate` images', `--runner self-hosted` those images (`SELF_HOSTED_LINT`, §4.1); `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory |
 | `lint-scope` | what of `rtl-lint` a diff needs: `full` (it escalates rtlsim, xrtsim or opaesim, changes the planner or is indeterminate), `changed` (test cases or test Makefiles alone) or `none` |
 | `perf-varies` | the cases whose PERF totals vary from run to run on any engine (`perf_varies: <reason>`), and why |
 
@@ -261,7 +261,11 @@ and carry no baseline.
 (`ci/testcases/sim_parts.yaml`, `.github/workflows/sim_parts.yml`, tier
 `parts`): one tensor benchmark per data-center generation (v100, a100, h100,
 h200s) and the rtx5080 graphics pipeline, at 4 SMs so the L2 is shared, on a
-self-hosted runner. Their cases carry the same check.
+self-hosted runner. Their cases carry the same check. After them, its `lint`
+job runs Verilator's lint of every `sim_gate` image, the suites' and the
+parts', one at a time (`testcase.py rtl-lint --runner self-hosted --jobs 1`):
+a lint of these images takes 25-81 GB, more than `ci.yml`'s hosted `rtl-lint`
+has (§4.1).
 
 **Every verdict, failed once.** A check case evaluates all of its verdicts —
 the model instructions, cycle gap and counters, and the baseline configuration,
@@ -748,7 +752,7 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending, `check_geom_setup_gen.sh`, which regenerates the checked-in geometry setup engine and fails on a difference, and `check_foldsim_discovery.sh`, which fails on a Foldsim manifest, class list or lift list coming back: Foldsim discovers the classes in the RTL) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
-| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run, a push to the default branch and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`) |
+| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run, a push to the default branch and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`) |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
 | `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |

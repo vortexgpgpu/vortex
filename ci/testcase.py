@@ -61,6 +61,12 @@ SIM_GATE_SUITES = ("sim_simt", "sim_tensor", "sim_graphics")
 # variant, selected by the diff like the suites.
 SIM_GATE_VARIANTS = "sim_variants"
 SIM_GATE_PARTS = "sim_parts"
+# Images too large for hosted runners lint on the self-hosted job: Verilator's
+# lint of a sim_gate image (fullgpu64, a reference part) takes 25-81 GB, a
+# hosted runner has 16 GB. ci.yml's rtl-lint lints every other build;
+# sim_parts.yml lints these (`rtl-lint --runner self-hosted`).
+SELF_HOSTED_LINT = SIM_GATE_SUITES + (SIM_GATE_VARIANTS, SIM_GATE_PARTS)
+LINT_RUNNERS = ("hosted", "self-hosted")
 # Categories whose sim_gate cases check one simulator against another, not the
 # GPU (engine parity, Foldsim against xrtsim): Foldsim's CI owns them, and they
 # run here until it does.
@@ -1266,6 +1272,23 @@ def rtl_lint_set(cases, xlen, root=None):
     return points
 
 
+def lint_runner(case):
+    """The runner that lints a case's RTL builds (SELF_HOSTED_LINT)."""
+    return "self-hosted" if case.category in SELF_HOSTED_LINT else "hosted"
+
+
+def rtl_lint_plan(cases, xlen, runner, root=None):
+    """The builds of rtl_lint_set that one runner lints: on the hosted
+    runner, every build of the cases lint_runner gives it; on the self-hosted
+    runner, the builds of its cases that no hosted case also builds (the
+    hosted runner lints those)."""
+    hosted = rtl_lint_set([c for c in cases if lint_runner(c) == "hosted"], xlen, root)
+    if runner == "hosted":
+        return hosted
+    own = rtl_lint_set([c for c in cases if lint_runner(c) == runner], xlen, root)
+    return {k: v for k, v in own.items() if k not in hosted}
+
+
 def _mem_available_kb():
     with open("/proc/meminfo") as f:
         for line in f:
@@ -1283,13 +1306,14 @@ def cmd_rtl_lint(args):
     lints run --jobs at a time each under an equal share of the free memory
     (RLIMIT_DATA), and one that stops on its share runs again alone, without one,
     after the others: a runner's memory holds any one lint, never four large
-    ones. --shard i/n lints every n-th build, so the large ones spread out."""
+    ones. --shard i/n lints every n-th build, so the large ones spread out.
+    --runner picks the builds one runner lints (rtl_lint_plan)."""
     import tempfile
     import time
     from concurrent.futures import ThreadPoolExecutor
 
     xlen = int(args.xlen or os.environ.get("VX_XLEN", 32))
-    points = rtl_lint_set(load_all(), xlen)
+    points = rtl_lint_plan(load_all(), xlen, args.runner)
     if args.changed_from:
         # only the builds the test cases at that commit did not have; all of
         # them if its test cases cannot be read. A changed test Makefile or
@@ -1307,8 +1331,8 @@ def cmd_rtl_lint(args):
         with tempfile.TemporaryDirectory() as tmp:
             base_dir = _testcases_at(args.changed_from, tmp)
             try:
-                base = rtl_lint_set([c for c in load_all(base_dir) if unchanged(c)],
-                                    xlen) if base_dir else None
+                base = rtl_lint_plan([c for c in load_all(base_dir) if unchanged(c)],
+                                     xlen, args.runner) if base_dir else None
             except Exception as e:  # a catalog this planner no longer reads
                 print("rtl-lint: {}'s test cases unreadable ({}): linting all".format(args.changed_from, e))
                 base = None
@@ -1363,8 +1387,8 @@ def cmd_rtl_lint(args):
         big = max(rows, key=lambda r: r[4])
         print("rtl-lint: slowest {} {:.1f} s; largest {} {:.2f} GB; {} rerun alone over a {:.1f} GB share".format(
             slow[0][1], slow[3], big[0][1], big[4] / 2**20, len(retry), share / 2**30))
-    print("rtl-lint: {} builds, {} failed (xlen {}{})".format(
-        len(rows), failed, xlen, ", shard " + args.shard if args.shard else ""))
+    print("rtl-lint: {} builds, {} failed (xlen {}, {} runner{})".format(
+        len(rows), failed, xlen, args.runner, ", shard " + args.shard if args.shard else ""))
     return 1 if failed else 0
 
 
@@ -1560,6 +1584,9 @@ def main(argv=None):
     r = sub.add_parser("rtl-lint", help="Verilator's lint of the RTL builds that run on another engine")
     r.add_argument("--xlen")
     r.add_argument("--list", action="store_true", help="print the builds, lint none")
+    r.add_argument("--runner", choices=LINT_RUNNERS, default="hosted",
+                   help="lint the builds this runner lints: hosted (ci.yml), or self-hosted, the "
+                        "sim_gate images (sim_parts.yml)")
     r.add_argument("-j", "--jobs", type=int)
     r.add_argument("--shard", help="i/n: lint every n-th build from the i-th")
     r.add_argument("--changed-from", dest="changed_from",
