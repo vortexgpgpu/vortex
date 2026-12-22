@@ -53,4 +53,4 @@ tests:
   args: -n32 -t amoadd -t amoswap -t amoadd_scatter -t amoadd_mixed -t amo_misaligned
 - id: amo64
   app: amo
-  args: -n32 -t amo64_arith -t amo64_arith_lmem -t amo64_bits -t amo64_bits_lmem -t amo64_cas_ladder -t amo64_misaligned
+  args: -n32 -t amo64_arith -t amo64_arith_lmem -t amo64_bits -t amo64_bits_lmem -t amo64_cas_ladder

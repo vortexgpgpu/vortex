@@ -75,6 +75,32 @@ static void parse_args(int argc, char **argv) {
   }
 }
 
+// Every -t and -x name must be a test of the -s/-e range: a name that matches
+// nothing would otherwise be dropped without a word.
+static bool check_test_names() {
+  std::unordered_set<std::string> in_range;
+  for (int t = testid_s; t <= testid_e; ++t) {
+    in_range.insert(testSuite->get_test(t)->name());
+  }
+  bool ok = true;
+  for (auto* names : {&selected, &excluded}) {
+    for (auto& name : *names) {
+      if (in_range.count(name) == 0) {
+        std::cerr << "Error: no test '" << name << "' in the -s/-e range" << std::endl;
+        ok = false;
+      }
+    }
+  }
+  if (!ok) {
+    std::cerr << "Available tests:";
+    for (int t = testid_s; t <= testid_e; ++t) {
+      std::cerr << " " << testSuite->get_test(t)->name();
+    }
+    std::cerr << std::endl;
+  }
+  return ok;
+}
+
 void cleanup() {
   if (testSuite) {
     delete testSuite;
@@ -150,6 +176,10 @@ int main(int argc, char *argv[]) {
   testSuite = new TestSuite(device);
   if (testid_e == 0) {
     testid_e = (testSuite->size() - 1);
+  }
+  if (!check_test_names()) {
+    cleanup();
+    return 1;
   }
 
   // load kernel module
