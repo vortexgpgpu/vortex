@@ -76,6 +76,17 @@
     "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DITYPE=fp16 -DOTYPE=fp32",
     "driver": "rtlsim"
   },
+  "sim_tensor:wmma-mxfp8:rtlsim": {
+    "64": {
+      "config_hash": "921c513fefbdf626",
+      "cycles": 13160,
+      "instrs": 17568
+    },
+    "app": "sgemm_tcu",
+    "args": "-m 128 -n 128 -k 128",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DITYPE=mxfp8 -DOTYPE=fp32",
+    "driver": "rtlsim"
+  },
   "sim_tensor:wmma-sparse:rtlsim": {
     "64": {
       "config_hash": "0cae2ce70b942aaa",
