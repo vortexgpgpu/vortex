@@ -796,124 +796,176 @@ public:
     }
   }
 
-  // Frontend slice f: its icache response into its decode latch, then its next
-  // fetch request out of its fetch latch, on icache port f.
-  void fetch_slice(uint32_t f) {
-    auto& fetch_latch    = *fetch_latch_.at(f);
-    auto& decode_latch   = *decode_latch_.at(f);
+  // The instruction leaves fetch for its warp's buffer: decode takes it next cycle.
+  void fetch_emit(instr_trace_t* trace) {
+    trace->log_once(false);
+    ++ibuf_queued_.at(trace->wid);
+    DP(1, "Fetch: code=0x" << std::hex << trace->code << std::dec << ", cid=" << trace->cid
+           << ", wid=" << trace->wid << ", tmask=" << trace->tmask
+           << ", PC=0x" << std::hex << trace->PC << " (#" << std::dec << trace->uuid << ")");
+  }
+
+  // Decode passes an instruction straight into its warp's buffer, so a full
+  // buffer holds it at the fetch output. The buffer's full flag is registered:
+  // a slot it frees this cycle takes an instruction from the next.
+  bool fetch_offer(SimPortIn<instr_trace_t*>& decode_latch, instr_trace_t* trace) {
+    if (ibuf_queue_full_r_.at(trace->wid)) {
+      if (!trace->log_once(true)) {
+        DT(4, simobject_->name() << " ibuffer-stall: " << *trace);
+      }
+      ++perf_stats_.ibuf_stalls;
+      return false;
+    }
+    if (!try_stage(decode_latch, trace, 1)) {
+      return false;
+    }
+    this->fetch_emit(trace);
+    return true;
+  }
+
+  // A fetch request of slice f for the word at `addr`, on behalf of warp `wid`
+  // (and its scheduled fetch `trace`, if any).
+  bool fetch_send(uint32_t f, instr_trace_t* trace, uint32_t wid, Word addr) {
     auto& pending_icache = pending_icache_.at(f);
-  #ifdef VX_CFG_EXT_C_ENABLE
-    auto& decompressor   = decompressors_.at(f);
-  #endif
-
-    auto& icache_rsp = fetch_rsp_in_.at(f);
-    auto& icache_req = fetch_req_out_.at(f);
-
-    // handle icache response — extract instruction word from the TLM line payload
-    if (!icache_rsp.empty()){
-      auto& mem_rsp = icache_rsp.peek();
-      auto trace = pending_icache.at(mem_rsp.tag);
-      assert(mem_rsp.data && "icache response must carry line payload");
-
-      // Decode passes the response straight into its warp's buffer, so a full
-      // buffer holds it at the icache output, in front of the responses behind
-      // it. The buffer's full flag is registered: a slot it frees this cycle
-      // takes an instruction from the next.
-      bool ibuf_room = !ibuf_queue_full_r_.at(trace->wid);
-    #ifdef VX_CFG_EXT_C_ENABLE
-      // Decompressor classifies the rsp: emit-ready (sets trace->code) or
-      // queues a refetch internally for cross-word 32-bit completion.
-      bool emit = decompressor->on_icache_rsp(trace, *mem_rsp.data);
-      bool progressed = !emit || (ibuf_room && try_stage(decode_latch, trace, 1));
-      if (emit && progressed) {
-        decompressor->on_emit(trace);
-      }
-    #else
-      bool emit = true;
-      bool progressed = false;
-      if (ibuf_room && try_stage(decode_latch, trace, 1)) {
-        uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
-        std::memcpy(&trace->code, mem_rsp.data->data() + offset, sizeof(uint32_t));
-        if (FETCH_GROUP > 1 && !group_last(trace)) {
-          std::memcpy(&trace->group_code, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
-        }
-        progressed = true;
-      }
-    #endif
-      if (emit && !ibuf_room) {
-        if (!trace->log_once(true)) {
-          DT(4, simobject_->name() << " ibuffer-stall: " << *trace);
-        }
-        ++perf_stats_.ibuf_stalls;
-      }
-      if (progressed) {
-        if (emit) {
-          trace->log_once(false);
-          ++ibuf_queued_.at(trace->wid);
-          DP(1, "Fetch: code=0x" << std::hex << trace->code << std::dec << ", cid=" << trace->cid
-                 << ", wid=" << trace->wid << ", tmask=" << trace->tmask
-                 << ", PC=0x" << std::hex << trace->PC << " (#" << std::dec << trace->uuid << ")");
-        }
-        DT(3, simobject_->name() << " icache-rsp: addr=0x" << std::hex << trace->PC << ", tag=0x" << mem_rsp.tag << std::dec << ", " << *trace);
-        pending_icache.release(mem_rsp.tag);
-        icache_rsp.pop();
-        --pending_ifetches_;
-      }
-    }
-
-    // send icache request — under EXT_C the FSM drains pending refetches
-    // (cross-word completions) before fresh schedule traces.
-    instr_trace_t* trace = nullptr;
-    Word           req_addr = 0;
-  #ifdef VX_CFG_EXT_C_ENABLE
-    bool           from_refetch = false;
-    {
-      auto pick = decompressor->pick_request(fetch_latch.empty() ? nullptr
-                                                              : fetch_latch.peek());
-      trace        = pick.trace;
-      req_addr     = pick.addr;
-      from_refetch = pick.from_refetch;
-    }
-  #else
-    if (!fetch_latch.empty()) {
-      trace    = fetch_latch.peek();
-      req_addr = trace->PC;
-    }
-  #endif
-    if (trace == nullptr)
-      return;
-
     // Avoid leaking icache tags when the request port back-pressures.
     if (pending_icache.full()) {
       ++perf_stats_.fetch_stalls;
-      return;
+      return false;
     }
-
     MemReq mem_req;
     // Address goes downstream as VA. Under VM the socket iMMU substitutes the
     // PA before the icache; with VM off, this is just the PA.
-    mem_req.addr  = req_addr;
+    mem_req.addr  = addr;
     // op defaults to MemOp::LD — icache request is a load.
-    uint32_t tag = pending_icache.allocate(trace);
-    mem_req.tag   = tag;
-    mem_req.hart_id   = trace->cid;
-    mem_req.uuid  = trace->uuid;
-    if (icache_req.try_send(mem_req, 1)) {
-      DT(3, simobject_->name() << " icache-req: addr=0x" << std::hex << mem_req.addr << ", tag=0x" << mem_req.tag << std::dec << ", " << *trace);
-    #ifdef VX_CFG_EXT_C_ENABLE
-      decompressor->commit_request(from_refetch);
-      if (!from_refetch) { fetch_latch.pop(); }
-    #else
-      fetch_latch.pop();
-    #endif
-      ++perf_stats_.ifetches;
-      ++pending_ifetches_;
-      ++ifetches_sent_;
-    } else {
+    uint32_t tag = pending_icache.allocate({trace, wid, addr});
+    mem_req.tag     = tag;
+    mem_req.hart_id = simobject_->id();
+    mem_req.uuid    = trace ? trace->uuid : 0;
+    if (!fetch_req_out_.at(f).try_send(mem_req, 1)) {
       pending_icache.release(tag);
       ++perf_stats_.fetch_stalls;
+      return false;
+    }
+    DT(3, simobject_->name() << " icache-req: addr=0x" << std::hex << addr << ", tag=0x" << tag << std::dec << ", wid=" << wid);
+    ++perf_stats_.ifetches;
+    ++pending_ifetches_;
+    ++ifetches_sent_;
+    return true;
+  }
+
+  // The slice's icache response is consumed.
+  void fetch_rsp_taken(uint32_t f) {
+    auto& icache_rsp = fetch_rsp_in_.at(f);
+    auto tag = icache_rsp.peek().tag;
+    __unused(tag);
+    DT(3, simobject_->name() << " icache-rsp: addr=0x" << std::hex << pending_icache_.at(f).at(tag).addr
+          << ", tag=0x" << tag << std::dec << ", wid=" << pending_icache_.at(f).at(tag).wid);
+    pending_icache_.at(f).release(tag);
+    icache_rsp.pop();
+    --pending_ifetches_;
+  }
+
+#ifdef VX_CFG_EXT_C_ENABLE
+  // Frontend slice f, as VX_fetch and VX_decompressor build it: the stage-1
+  // instruction or a fast-path response to decode, stage 0 on the scheduler's
+  // fetch and the icache response, then the slice's next fetch request: a
+  // follow ahead of the scheduler's, which waits while its warp has a word
+  // buffered. The requests and the fast path see the registered state.
+  void fetch_slice(uint32_t f) {
+    auto& fetch_latch  = *fetch_latch_.at(f);
+    auto& decode_latch = *decode_latch_.at(f);
+    auto& decompressor = *decompressors_.at(f);
+    auto& icache_rsp   = fetch_rsp_in_.at(f);
+
+    instr_trace_t* sched = fetch_latch.empty() ? nullptr : fetch_latch.peek();
+    bool sched_buffered = sched && decompressor.buffered(sched->wid);
+    int follow = decompressor.follow_pick();
+
+    Decompressor::Response rsp{nullptr, 0, 0};
+    Word rsp_pc = 0;
+    bool rsp_valid = !icache_rsp.empty();
+    if (rsp_valid) {
+      auto& mem_rsp = icache_rsp.peek();
+      assert(mem_rsp.data && "icache response must carry line payload");
+      auto& ftag = pending_icache_.at(f).at(mem_rsp.tag);
+      rsp.trace = ftag.trace;
+      rsp.wid = ftag.wid;
+      std::memcpy(&rsp.word, mem_rsp.data->data() + (ftag.addr & (VX_CFG_MEM_BLOCK_SIZE - 1)), sizeof(uint32_t));
+      rsp_pc = ftag.trace ? ftag.trace->PC : 0;
+    }
+    bool fast = rsp_valid && rsp.trace && decompressor.fast_path(rsp, rsp_pc);
+
+    bool st0_advance = true;
+    if (auto trace = decompressor.s1()) {
+      if (this->fetch_offer(decode_latch, trace)) {
+        decompressor.s1_taken();
+      } else {
+        st0_advance = false;
+      }
+    }
+
+    if (st0_advance) {
+      auto st0 = decompressor.stage0(sched, rsp_valid ? &rsp : nullptr, rsp_pc);
+      if (st0.sched_taken) {
+        fetch_latch.pop();
+      }
+      if (st0.rsp_taken) {
+        decompressor.fetch_done(rsp.wid);
+        this->fetch_rsp_taken(f);
+      }
+    }
+
+    if (fast) {
+      // stage 0 takes no response the fast path takes
+      rsp.trace->code = rsp.word;
+      if (this->fetch_offer(decode_latch, rsp.trace)) {
+        decompressor.fetch_done(rsp.wid);
+        this->fetch_rsp_taken(f);
+      }
+    }
+
+    if (follow >= 0) {
+      uint32_t wid = follow;
+      if (this->fetch_send(f, nullptr, wid, decompressor.follow_addr(wid))) {
+        decompressor.fetch_sent(wid);
+      }
+    } else if (sched && !sched_buffered) {
+      if (this->fetch_send(f, sched, sched->wid, sched->PC & ~Word(3))) {
+        decompressor.fetch_sent(sched->wid);
+        fetch_latch.pop();
+      }
     }
   }
+#else
+  // Frontend slice f: its icache response into its decode latch, then its next
+  // fetch request out of its fetch latch, on icache port f.
+  void fetch_slice(uint32_t f) {
+    auto& fetch_latch  = *fetch_latch_.at(f);
+    auto& decode_latch = *decode_latch_.at(f);
+    auto& icache_rsp   = fetch_rsp_in_.at(f);
+
+    if (!icache_rsp.empty()) {
+      auto& mem_rsp = icache_rsp.peek();
+      auto trace = pending_icache_.at(f).at(mem_rsp.tag).trace;
+      assert(mem_rsp.data && "icache response must carry line payload");
+      uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
+      std::memcpy(&trace->code, mem_rsp.data->data() + offset, sizeof(uint32_t));
+      if (FETCH_GROUP > 1 && !group_last(trace)) {
+        std::memcpy(&trace->group_code, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
+      }
+      if (this->fetch_offer(decode_latch, trace)) {
+        this->fetch_rsp_taken(f);
+      }
+    }
+
+    if (!fetch_latch.empty()) {
+      auto trace = fetch_latch.peek();
+      if (this->fetch_send(f, trace, trace->wid, trace->PC)) {
+        fetch_latch.pop();
+      }
+    }
+  }
+#endif
 
   void decode() {
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
@@ -1797,7 +1849,14 @@ private:
   std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> fetch_latch_;
   std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> decode_latch_;
 
-  std::vector<HashTable<instr_trace_t*>> pending_icache_;
+  // A fetch in flight: the scheduled fetch it is for (none for a speculative
+  // RVC follow), its warp and the word it reads.
+  struct FetchTag {
+    instr_trace_t* trace;
+    uint32_t       wid;
+    Word           addr;
+  };
+  std::vector<HashTable<FetchTag>> pending_icache_;
   // Scheduled, not yet committed: a macro until its last micro-op issues, then
   // each micro-op until it commits.
   std::vector<uint32_t> pending_instrs_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
@@ -1885,8 +1944,7 @@ private:
   PoolAllocator<instr_trace_t, 64> trace_pool_;
 
 #ifdef VX_CFG_EXT_C_ENABLE
-  // RVC fetch SimObject per frontend slice (per-warp halfword buffer + refetch
-  // queue + pick/commit_request helpers). See decompressor.h.
+  // the RVC decompressor of each frontend slice
   std::vector<Decompressor::Ptr> decompressors_;
 #endif
 };

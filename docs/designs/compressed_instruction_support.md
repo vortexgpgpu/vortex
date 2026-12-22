@@ -58,10 +58,14 @@ path reuses `op_args.br`.
 
 [`sim/simx/decompressor.{cpp,h}`](../../sim/simx/decompressor.cpp) provides
 both a stateless `rvc_decompress(word) → {instr32, size, illegal}` and a
-`Decompressor` unit (per-warp halfword buffer + refetch queue).
-`Core::fetch()` always issues a 4-byte-aligned icache request; the
-`Decompressor`'s `on_icache_rsp` runs the same FSM and drains its refetch
-queue ahead of fresh fetches ([`core.cpp:347-414`](../../sim/simx/core.cpp#L347)).
+`Decompressor` unit per frontend slice, the timing twin of `VX_decompressor`:
+the same per-warp states (`EMPTY / RVC / HI32 / RDY32`), the zero-latency fast
+path for an aligned 32-bit instruction, the stage-1 register every other emit
+crosses (one cycle more), the scheduler-gated emit of a buffered RVC or
+speculative straddle with no icache fetch, the fetch held while its warp has a
+word buffered, and the lowest-warp follow arbiter ahead of the scheduler's
+fetch. `Core`'s fetch slice drives it once a cycle in `VX_fetch`'s order
+([`core.cpp`](../../sim/simx/core.cpp), `fetch_slice`).
 [`decode.cpp:463-467`](../../sim/simx/decode.cpp#L463) detects RVC from
 `code[1:0]` and decompresses inline, stamping `IntrBrArgs.is_rvc`. PC
 advance is `scheduler_->advance_pc(wid, is_rvc ? 2 : 4)`
