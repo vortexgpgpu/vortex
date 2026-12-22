@@ -107,7 +107,7 @@ inline constexpr uint32_t SOCKET_IMMU_IDX = 1;
 inline constexpr uint32_t SOCKET_NUM_L1_MMUS = 2;
 inline constexpr uint32_t SOCKET_UMMU_IDX = SOCKET_NUM_L1_MMUS;
 
-#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_BAR_DRAIN_SCOPE && VX_CFG_L1_LINK_LATENCY)
+#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0)
 #define FENCE_DCACHE_PATH
 #endif
 

@@ -210,10 +210,10 @@ import VX_tcu_pkg::*;
     // was idle and accepted none of this core's requests, so it never reports
     // a request-holding path as drained. The two bits go to the slices
     // uncombined, as the LSU blocks' do.
-    // Without translation a stalled link can still let another lane's
-    // post-barrier load overtake a store after a scoped drain.
+    // Without translation a pipelined link can still hold a store that another
+    // lane's post-barrier load would overtake.
     wire [MMU_EMPTY_W-1:0] mmu_empty;
-    if ((`VX_CFG_VM_ENABLED != 0) || ((`VX_CFG_BAR_DRAIN_SCOPE != 0) && (`VX_CFG_L1_LINK_LATENCY != 0))) begin : g_bar_path
+    if ((`VX_CFG_VM_ENABLED != 0) || (`VX_CFG_L1_LINK_LATENCY != 0)) begin : g_bar_path
         wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
         wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
         for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting

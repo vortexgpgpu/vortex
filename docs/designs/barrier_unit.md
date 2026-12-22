@@ -101,9 +101,9 @@ in the same blocks can still delay it.
 
 A store can leave the LSU before it reaches memory. A local-memory row
 engine must finish the last bank pass of the store. With a pipelined L1
-link, scoped mode also waits for the core's data request path to drain
-so a load on another lane cannot overtake a stalled store. With virtual
-memory enabled, both modes check this path. Nonblocking arrivals and
+link or virtual memory, both modes also wait for the core's data request
+path to drain, so a load on another lane cannot overtake a stalled
+store. Nonblocking arrivals and
 `expect_tx` still wait for responses. Issuing the barrier earlier does
 not change how many participants must arrive before it completes.
 

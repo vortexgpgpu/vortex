@@ -12,7 +12,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.
-- **[Scoped barrier drain](docs/designs/barrier_unit.md#waiting-for-requests-or-responses) (`VX_CFG_BAR_DRAIN_SCOPE`, default 0).**
+- **[Scoped barrier drain](docs/designs/barrier_unit.md#waiting-for-requests-or-responses) (`VX_CFG_BAR_DRAIN_SCOPE`, off).**
   *Why:* A load miss in one workgroup can delay a barrier in another. Allowing unrelated reads to finish later
   reduced RV32 RTL cycles by 13.2% in `bar_vis` with concurrent reads.
 - **[H200 memory profiles](docs/simulation.md).** `h200s` exercises a single stack and `h200g2` connects two groups to dedicated L2 slices.
