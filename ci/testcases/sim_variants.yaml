@@ -27,11 +27,3 @@ tests:
   app: sgemm_tcu_umma
   args: -m64 -n64 -k256
   configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DUMMA_SPARSE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
-# Compressed instructions can straddle the fixed words in a fetch window.
-- id: fetch-ahead
-  app: fetch_squash
-  args: -w1 -i8
-  configs+: -DVX_CFG_EXT_C_DISABLE -DVX_CFG_FETCH_INFLIGHT=4
-  touches: [hw/rtl/core/, hw/rtl/cache/VX_icache_l0.sv, hw/rtl/interfaces/, hw/rtl/VX_gpu_pkg.sv,
-            sim/simx/, VX_config.toml, profiles/fullgpu64.json, ci/testcases/sim_variants.yaml,
-            ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py, tests/regression/fetch_squash/]

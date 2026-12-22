@@ -264,8 +264,8 @@ issues separate requests, so short runs between branches can waste fetch
 bandwidth.
 
 The `fetch_squash` test checks control transfers, overtaking responses,
-barriers and FP flags. The `parity-warp-rate-ahead-*` cases exercise integer,
-floating-point, branch and shared-memory loops on RTL and SimX.
+barriers and FP flags on RTL and SimX. The `parity-warp-rate-ahead-*` cases
+run integer, floating-point, branch and shared-memory loops on RTL.
 
 ---
 

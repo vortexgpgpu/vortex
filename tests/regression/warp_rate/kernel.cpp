@@ -151,8 +151,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
 
   // every thread's final registers, which the host checks against its own
-  // evaluation of the class: a run that executed a different instruction stream
-  // gives a different value
+  // evaluation of the class: a run that executed a different stream of register
+  // operations gives a different value. The store class measures its rate only.
   float fv = f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7;
   uint32_t fbits;
   __builtin_memcpy(&fbits, &fv, sizeof(fbits));
