@@ -42,8 +42,8 @@ public:
 protected:
   void on_reset();
   void on_tick();
-  // a latched fill waits for the cycle it is handled in
-  bool busy() const { return fill_valid_; }
+  // A miss can still owe reads after its input has been consumed.
+  bool busy() const { return fill_valid_ || seq_left_ != 0; }
 
 private:
   struct Line {

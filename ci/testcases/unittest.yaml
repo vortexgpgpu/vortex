@@ -8,6 +8,10 @@ tests:
   - id: sw
     via: script
     run: "make -C tests/unittest run"
+  - id: icache-l0-beats
+    via: script
+    run: "make -C tests/unittest/icache_l0 run"
+    touches: [sim/common/simobject.h, sim/simx/icache_l0.cpp, sim/simx/icache_l0.h, tests/unittest/icache_l0]
   - id: cache-bound
     via: script
     run: "make -C tests/unittest/cache_bound run"
