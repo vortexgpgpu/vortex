@@ -305,7 +305,7 @@ public:
       snprintf(sname, 100, "%s-dcache_flush_buf%d", name.c_str(), p);
       dcache_flush_bufs_.at(p) = TxBuffer<MemReq>::Create(sname, 2);
       dc_req_out.at(p)->bind(&dcache_flush_bufs_.at(p)->In);
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
       dcache_buf_feeds_.push_back(dc_req_out.at(p));
 #endif
       dc_req_out.at(p) = &dcache_flush_bufs_.at(p)->Out;
@@ -380,16 +380,18 @@ public:
       create_fpu();
     }
     snprintf(sname, 100, "%s-sfu", name.c_str());
-    func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_, *scheduler_, perf_stats_);
-    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
-    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->bar_req_out.bind(&scheduler_->barrier_unit().req_in);
-    simobject_->pending_alm_empty_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->pending_alm_empty_in);
+    auto sfu = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_, *scheduler_, perf_stats_);
+    func_units_.at((int)FUType::SFU) = sfu;
+    sfu->warp_ctl_out.bind(&simobject_->warp_ctl_in);
+    sfu->bar_req_out.bind(&scheduler_->barrier_unit().req_in);
+    simobject_->pending_alm_empty_out.bind(&sfu->pending_alm_empty_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
-    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
-    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_csr_wr_out.bind(&simobject_->sched_csr_wr_in);
+    sfu->sched_unlock_out.bind(&simobject_->sched_unlock_in);
+    sfu->sched_csr_wr_out.bind(&simobject_->sched_csr_wr_in);
     // The drained level is combinational from the LSU's queue state; the SFU,
     // created after the LSU, sees it in the cycle the LSU drives it.
-    lsu->drained_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->lsu_drained_in, 0);
+    lsu->drained_out.bind(&sfu->lsu_drained_in, 0);
+    lsu->requests_sent_out.bind(&sfu->requests_sent_in, 0);
 #ifdef VX_CFG_EXT_TCU_ENABLE
     snprintf(sname, 100, "%s-tcu", name.c_str());
     tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_, *scheduler_);
@@ -460,7 +462,6 @@ public:
       std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU))->branch_ctl_out.bind(&simobject_->branch_ctl_in);
       // The CSR unit holds the FP CSRs and mtvec: the FPU reads frm and sends
       // its results' exception flags, and the scheduler reads mtvec.
-      auto sfu = std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU));
       auto fpu = std::static_pointer_cast<FpuUnit>(func_units_.at((int)FUType::FPU));
       fpu->set_csr_unit(&sfu->csr_unit());
       fpu->fflags_out.bind(&sfu->fflags_in);
@@ -529,7 +530,7 @@ public:
     for (auto& arb : ibuffer_arbs_) {
       arb.reset();
     }
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
     for (auto *out : simobject_->dcache_req_out) {
       if (out != nullptr && out->endpoint() != nullptr) {
         out->track_taken();
@@ -1713,10 +1714,8 @@ public:
         return false;
       }
     }
-#ifdef VX_CFG_VM_ENABLE
-    // Under VM the core also fences the requests its data-cache ports offer
-    // the dMMU, up to the cycle the dMMU takes them: those still on their way
-    // into the ports' output buffers, and those sent from the ports.
+#ifdef FENCE_DCACHE_PATH
+    // Fence the core's output buffers until the dMMU or link accepts them.
     for (auto *out : dcache_buf_feeds_) {
       if (out->size() != 0) {
         return false;
@@ -1834,7 +1833,7 @@ private:
   // Without a coalescer, the per-block lane adapters into the data cache.
   std::vector<LsuMemAdapter::Ptr> dcache_adapters_;
   std::vector<TxBuffer<MemReq>::Ptr> dcache_flush_bufs_;
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
   // The ports that feed the data-cache output buffers.
   std::vector<SimPortOut<MemReq> *> dcache_buf_feeds_;
 #endif

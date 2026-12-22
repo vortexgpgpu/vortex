@@ -76,7 +76,8 @@ public:
   // The LSU blocks' drained levels, one bit per block, which a barrier
   // waits on.
   SimPortIn<uint32_t> lsu_drained_in;
-#ifdef VX_CFG_VM_ENABLE
+  SimPortIn<uint32_t> requests_sent_in;
+#ifdef FENCE_DCACHE_PATH
   // The idle levels of this core's dcache path past the core, which a
   // barrier also waits on, indexed as DCACHE_PATH_NUM_LEVELS describes.
   SimPortInArray<bool> dcache_path_idle_in;
@@ -153,7 +154,8 @@ private:
 	bool pe_buf_full(uint32_t b, PeClass pe);
 	void send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass pe);
 	// A barrier's memory drain: see SfuUnit::mem_drained in sfu_unit.cpp.
-	bool mem_drained(uint32_t wid) const;
+  bool mem_drained(const instr_trace_t *trace) const;
+  bool lsu_ready(const instr_trace_t *trace, uint32_t blocks) const;
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   std::unique_ptr<FragOrder> frag_order_;
   // The fragment warps started in the last cycle, in launch order.
@@ -205,9 +207,10 @@ private:
     WarpCtl ctl;
   };
   std::array<BarArrive, VX_CFG_NUM_SFU_BLOCKS> bar_arrive_{};
-  // The newest levels seen on lsu_drained_in.
+  // The newest levels received from the LSU.
   uint32_t lsu_drained_ = ~0u;
-#ifdef VX_CFG_VM_ENABLE
+  uint32_t requests_sent_ = ~0u;
+#ifdef FENCE_DCACHE_PATH
   // The newest level seen on each dcache_path_idle_in port, and how many
   // of them are busy.
   std::array<bool, DCACHE_PATH_NUM_LEVELS> dcache_path_idle_;

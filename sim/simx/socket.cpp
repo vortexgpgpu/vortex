@@ -19,6 +19,8 @@
 #include "types.h"
 #ifdef VX_CFG_VM_ENABLE
 #include "mem/mmu.h"
+#endif
+#ifdef FENCE_DCACHE_PATH
 #include "sfu_unit.h"
 #endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
@@ -447,7 +449,7 @@ public:
       }
 
       SimPortInArray<bool> *path_idle = nullptr;
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
       path_idle = &cores_.at(i)->sfu_unit()->dcache_path_idle_in;
 #endif
       for (uint32_t j = 0; j < VX_CFG_DCACHE_NUM_REQS; ++j) {

@@ -117,6 +117,7 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_path_empty;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lmem_store_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty;
     if (`VX_CFG_LMEM_ENABLED && `VX_CFG_LMEM_WR_ROW_ENABLED && (`VX_CFG_NUM_LSU_BLOCKS > 1)) begin : g_row_drain
         assign lsu_store_empty = lsu_path_empty & lmem_store_empty;
@@ -196,7 +197,6 @@ import VX_tcu_pkg::*;
     wire mem_unit_empty = (& lsu_store_empty);
     wire mem_unit_busy;
 
-`ifdef VX_CFG_VM_ENABLE
     // A barrier fences this core's data requests on their way to the dcache:
     // none waits at the dMMU input, none is in this core's dMMU lanes or on the
     // link. Fetches order no data and other cores' requests belong to their own
@@ -210,24 +210,28 @@ import VX_tcu_pkg::*;
     // was idle and accepted none of this core's requests, so it never reports
     // a request-holding path as drained. The two bits go to the slices
     // uncombined, as the LSU blocks' do.
-    wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
-    wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
-    for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting
-        assign dcache_req_waiting[i] = dcache_bus_if[i].req_valid;
-        assign dcache_req_fire[i]    = dcache_bus_if[i].req_valid && dcache_bus_if[i].req_ready;
-    end
-    reg dcache_path_fenced;
-    always @(posedge clk) begin
-        if (reset) begin
-            dcache_path_fenced <= 1'b1;
-        end else begin
-            dcache_path_fenced <= dcache_path_drained && ~(| dcache_req_fire);
+    // Without translation a pipelined link can still hold a store that another
+    // lane's post-barrier load would overtake.
+    wire [MMU_EMPTY_W-1:0] mmu_empty;
+    if ((`VX_CFG_VM_ENABLED != 0) || (`VX_CFG_L1_LINK_LATENCY != 0)) begin : g_bar_path
+        wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
+        wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
+        for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting
+            assign dcache_req_waiting[i] = dcache_bus_if[i].req_valid;
+            assign dcache_req_fire[i]    = dcache_bus_if[i].req_valid && dcache_bus_if[i].req_ready;
         end
+        reg dcache_path_fenced;
+        always @(posedge clk) begin
+            if (reset) begin
+                dcache_path_fenced <= 1'b1;
+            end else begin
+                dcache_path_fenced <= dcache_path_drained && ~(| dcache_req_fire);
+            end
+        end
+        assign mmu_empty = {~(| dcache_req_waiting), dcache_path_fenced};
+    end else begin : g_bar_direct
+        assign mmu_empty = '1;
     end
-    wire [MMU_EMPTY_W-1:0] mmu_empty = {~(| dcache_req_waiting), dcache_path_fenced};
-`else
-    wire [MMU_EMPTY_W-1:0] mmu_empty = '1;
-`endif
 
 
     // Stores are ack-less and lag warp exit, so the dcache flush waits until every
@@ -691,6 +695,7 @@ import VX_tcu_pkg::*;
                 .instret              (sched_instret),
                 .active_warps         (sched_active_warps),
                 .all_lsu_sched_empty  (lsu_sched_empty),
+                .all_lsu_sched_sent   (lsu_sched_sent),
                 .all_lsu_store_empty  (lsu_store_empty),
                 .mmu_empty            (mmu_empty),
                 .cta_bcast            (cta_bcast),
@@ -710,6 +715,7 @@ import VX_tcu_pkg::*;
                 .lsu_coalescer_misses (lsu_coalescer_misses[i]),
             `endif
                 .lsu_sched_empty      (lsu_sched_empty[i]),
+                .lsu_sched_sent       (lsu_sched_sent[i]),
                 .lsu_store_empty      (lsu_path_empty[i]),
                 .lsu_busy             (lsu_busy[i]),
             `ifdef VX_CFG_LMEM_ENABLE
@@ -802,6 +808,7 @@ import VX_tcu_pkg::*;
             .instret              (sched_instret),
             .active_warps         (sched_active_warps),
             .lsu_sched_empty      (lsu_sched_empty),
+            .lsu_sched_sent       (lsu_sched_sent),
             .lsu_store_empty      (lsu_store_empty),
             .mmu_empty            (mmu_empty),
         `ifdef VX_CFG_VM_ENABLE
@@ -950,6 +957,7 @@ import VX_tcu_pkg::*;
                     .lsu_coalescer_misses (lsu_coalescer_misses[i]),
                 `endif
                     .lsu_sched_empty      (lsu_sched_empty[i]),
+                    .lsu_sched_sent       (lsu_sched_sent[i]),
                     .lsu_store_empty      (lsu_path_empty[i]),
                     .lsu_busy             (lsu_busy[i]),
                 `ifdef VX_CFG_LMEM_ENABLE
@@ -1040,6 +1048,7 @@ import VX_tcu_pkg::*;
                 .lsu_coalescer_misses (lsu_coalescer_misses),
             `endif
                 .lsu_sched_empty      (lsu_sched_empty),
+                .lsu_sched_sent       (lsu_sched_sent),
                 .lsu_store_empty      (lsu_path_empty),
                 .lsu_busy             (lsu_busy),
             `ifdef VX_CFG_LMEM_ENABLE

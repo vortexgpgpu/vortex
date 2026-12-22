@@ -83,6 +83,7 @@ public:
 
   // The blocks' drained levels, bit b for block b, sent whenever one changes.
   SimPortOut<uint32_t> drained_out;
+  SimPortOut<uint32_t> requests_sent_out;
 
   // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
@@ -362,8 +363,11 @@ private:
 
   uint64_t pending_loads_;
 
-  // The levels last sent on drained_out.
+  bool requests_sent(uint32_t b) const;
+
+  // The last levels sent to the SFU.
   uint32_t drained_sent_;
+  uint32_t requests_sent_ = LSU_BLOCKS_MASK;
 
   // Count from switch enqueue through the last pass to cover requests in transit.
   std::array<uint32_t, VX_CFG_NUM_LSU_BLOCKS> lmem_writes_{};

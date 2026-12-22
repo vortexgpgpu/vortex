@@ -522,3 +522,22 @@ tests:
   args: -n16
   env:
     VORTEX_VM_MEGAPAGE_HEAP: 1
+
+# Stores must also pass the data MMU before the barrier releases.
+- id: parity-vm-bar-vis-bar-warp
+  xlen: [32, 64]
+  driver: rtlsim
+  via: blackbox
+  app: bar_vis
+  args: -m3 -w4
+  configs+: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1
+# Check independent barrier phases under VM with scoped blocking waits.
+- id: vm-bar-arrive-scoped
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_slot_phase
+  configs+: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1

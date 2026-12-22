@@ -41,6 +41,12 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
     wire [MMU_EMPTY_W-1:0] mmu_empty;
 
+    // Each LSU scheduler has sent all accepted requests. Only read replies
+    // may still be pending. With VX_CFG_BAR_DRAIN_SCOPE, a blocking BAR
+    // uses this instead of lsu_sched_empty because warp_pending_alm_empty
+    // covers the warp's own loads. Tied low when the option is off.
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent;
+
     // Each LSU block's store path has handed its requests to the L1 and local
     // memory, past the last point where two blocks' requests can reorder. BAR
     // waits for it on the warp's blocks, so a peer warp past the barrier sees
@@ -63,6 +69,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
         output sjoin,
         input  warp_pending_alm_empty,
         input  lsu_sched_empty,
+        input  lsu_sched_sent,
         input  lsu_store_empty,
         input  mmu_empty,
         output dvstack_wid,
@@ -81,6 +88,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
         input  sjoin,
         output warp_pending_alm_empty,
         output lsu_sched_empty,
+        output lsu_sched_sent,
         output lsu_store_empty,
         output mmu_empty,
         input  dvstack_wid,

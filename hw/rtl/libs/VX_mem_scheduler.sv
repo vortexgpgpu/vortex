@@ -46,6 +46,7 @@ module VX_mem_scheduler #(
     // the pending table's allocator takes its next slot from registers only
     // (VX_allocator FREE_REG): the response handshake leaves its encoder
     parameter IBUF_FREE_REG = 0,
+    parameter REPORT_SENT   = 0,
 
     parameter WORD_WIDTH    = WORD_SIZE * 8,
     parameter LINE_WIDTH    = LINE_SIZE * 8,
@@ -77,8 +78,9 @@ module VX_mem_scheduler #(
     output wire                             core_req_ready_rd,
     output wire                             core_req_ready_wr,
 
-    // Core request queue
+    // REPORT_SENT distinguishes unsent requests from reads waiting for replies.
     output wire                             req_queue_empty,
+    output wire                             req_queue_sent,
     output wire                             req_queue_rw_notify,
 
     // Core response
@@ -120,6 +122,7 @@ module VX_mem_scheduler #(
     `STATIC_ASSERT ((MEM_CHANNELS <= CORE_REQS), ("invalid parameter"))
     `STATIC_ASSERT (`IS_DIVISBLE(CORE_REQS * WORD_SIZE, LINE_SIZE), ("invalid parameter"))
     `STATIC_ASSERT ((TAG_WIDTH >= UUID_WIDTH), ("invalid parameter"))
+    `STATIC_ASSERT ((REPORT_SENT == 0) || (MEM_OUT_BUF == 0), ("REPORT_SENT requires an unbuffered memory request output"))
     `RUNTIME_ASSERT((~core_req_valid || core_req_mask != 0), ("invalid request mask"))
 
     wire                            ibuf_push;
@@ -238,6 +241,7 @@ module VX_mem_scheduler #(
     wire coalescer_empty;
     assign req_queue_rw_notify = reqq_valid && reqq_ready && reqq_rw;
     assign req_queue_empty = !reqq_valid && ibuf_empty && coalescer_empty;
+    assign req_queue_sent  = (REPORT_SENT != 0) && !reqq_valid && coalescer_empty;
 
     // Index buffer ///////////////////////////////////////////////////////////
 

@@ -267,6 +267,7 @@ LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
     , lmem_ready_in(this, VX_CFG_NUM_LSU_BLOCKS)
     , lmem_write_done_in(this, VX_CFG_NUM_LSU_BLOCKS)
     , drained_out(this)
+    , requests_sent_out(this)
     , rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , no_rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
     , pending_loads_(0)
@@ -306,13 +307,21 @@ LsuUnit::~LsuUnit()
 bool LsuUnit::drained(uint32_t b) const {
 #ifdef TCU_META_ENABLE
 	// TcuRspOut forwards to the TCU's endpoint, so query via size().
-  if (b < TCU_AGU_PORTS && (!TcuReqIn.at(b).empty() || TcuRspOut.at(b).size() != 0)) {
+  if (b < TCU_AGU_PORTS && TcuRspOut.at(b).size() != 0) {
     return false;
   }
 #endif
-  auto &state = states_.at(b);
-  return lmem_writes_.at(b) == 0 && state.req_queue.empty()
-      && state.agu_stage[0].empty() && state.agu_stage[1].empty() && state.pending_reqs.empty();
+  return requests_sent(b) && states_.at(b).pending_reqs.empty();
+}
+
+bool LsuUnit::requests_sent(uint32_t b) const {
+#ifdef TCU_META_ENABLE
+  if (b < TCU_AGU_PORTS && !TcuReqIn.at(b).empty()) {
+    return false;
+  }
+#endif
+  const auto &state = states_.at(b);
+  return lmem_writes_.at(b) == 0 && state.req_queue.empty() && state.agu_stage[0].empty() && state.agu_stage[1].empty();
 }
 
 bool LsuUnit::drained() const {
@@ -330,6 +339,7 @@ void LsuUnit::on_reset() {
 	}
 	pending_loads_ = 0;
   drained_sent_ = LSU_BLOCKS_MASK;
+  requests_sent_ = LSU_BLOCKS_MASK;
   // A dedicated engine accepts its first request without arbitration.
   lmem_ready_.fill(VX_CFG_NUM_LSU_BLOCKS == 1 || VX_CFG_LMEM_WR_ROW_ENABLED);
   lmem_sent_cycle_.fill(-1ull);
@@ -1579,8 +1589,16 @@ void LsuUnit::on_tick() {
   }
 
   uint32_t drained = 0;
+  uint32_t sent = 0;
   for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
     drained |= uint32_t(this->drained(b)) << b;
+    if (VX_CFG_BAR_DRAIN_SCOPE != 0 && this->requests_sent(b)) {
+      sent |= 1u << b;
+    }
+  }
+  if (VX_CFG_BAR_DRAIN_SCOPE != 0 && sent != requests_sent_) {
+    requests_sent_out.send(sent);
+    requests_sent_ = sent;
   }
   if (drained != drained_sent_) {
     drained_out.send(drained);

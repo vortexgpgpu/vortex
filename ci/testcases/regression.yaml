@@ -1296,3 +1296,51 @@ tests:
   configs: -DVX_CFG_NUM_LSU_LANES=4
   shape:
     threads: 16
+
+# A single bank with eight MSHRs backpressures stores on the way to L1.
+- id: bar-vis-warp-scope-bank-stress
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+  args: -m3 -w4 -r64 -x1 -d0
+- id: bar-vis-control-bank-stress-link
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
+  args: -m3 -w4 -r64 -x1 -d0
+- id: bar-vis-warp-scope-bank-stress-link
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
+  args: -m3 -w4 -r64 -x1 -d0
+# Two warps per workgroup let a later load reach a different link lane while a store stalls.
+- id: bar-vis-control-link-order
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
+  args: -m3 -w2 -g6 -r64 -x1 -d0 -l128
+- id: bar-vis-warp-scope-link-order
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
+  args: -m3 -w2 -g6 -r64 -x1 -d0 -l128
