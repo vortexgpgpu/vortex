@@ -14,7 +14,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* Gate the image the card ships, not only its components.
 - **[Scoped barrier drain](docs/designs/barrier_unit.md#waiting-for-requests-or-responses) (`VX_CFG_BAR_DRAIN_SCOPE`, off).**
   *Why:* A load miss in one workgroup can delay a barrier in another. Allowing unrelated reads to finish later
-  reduced RV32 RTL cycles by 13.2% in `bar_vis` with concurrent reads.
+  reduced RV32 RTL cycles by 12.7% in `bar_vis -m3 -w4` with concurrent reads.
 - **[H200 memory profiles](docs/simulation.md).** `h200s` exercises a single stack and `h200g2` connects two groups to dedicated L2 slices.
   *Why:* Test concurrent copies and shared-memory traffic at two channel counts.
 - **Per-block LMEM stores (`VX_CFG_LMEM_WR_ROW_ENABLE`).** *Why:* stores to disjoint banks can issue together.
