@@ -357,16 +357,21 @@ public:
         prefer_idle |= w.dispatch_ready && w.state == WState::IDLE;
       }
     }
+    // One request is presented at a time, with its descriptor, and taken by
+    // one setup slot.
     bool dispatched = false;
     for (auto& w : workers_) {
-      // A setup slot becomes selectable one cycle after it becomes idle.
-      const bool eligible = !VX_CFG_DXA_PREFER_IDLE || (desc_present_ && w.dispatch_ready);
+      // Preferring idle workers, a setup slot becomes selectable one cycle
+      // after it becomes idle; otherwise the first idle one takes the request,
+      // even in the cycle its staged transfer starts and frees it.
+      const bool selectable = !VX_CFG_DXA_PREFER_IDLE || w.dispatch_ready;
       w.dispatch_ready = !w.staged;
       if (w.staged && can_start(w) && cycle_ >= w.staged_ready) {
         w.staged = false;
         start_worker(w, w.staged_req);
-      } else if (eligible && !w.staged && !queue_.empty() && !dispatched && (!prefer_idle || w.state == WState::IDLE)) {
-        dispatched = VX_CFG_DXA_PREFER_IDLE != 0;
+      }
+      if (desc_present_ && selectable && !w.staged && !queue_.empty() && !dispatched && (!prefer_idle || w.state == WState::IDLE)) {
+        dispatched = true;
         w.dispatch_ready = false;
         w.staged_req   = queue_.front();
         w.staged_ready = cycle_ + this->setup_latency(w.staged_req);

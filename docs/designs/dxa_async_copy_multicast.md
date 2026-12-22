@@ -360,7 +360,11 @@ with K-major and serial multicast replay modeled. The SimX worker is a
 **flat two-step** engine over a pre-enumerated `work_list`
 ([`enumerate_work_list`, `dxa_core.cpp:332`](../../sim/simx/dxa/dxa_core.cpp#L332)),
 not the RTL's per-stage objects — it matches RTL behavior and the three
-SimX design rules, but not module-by-module structure (see §7). Its transfer
+SimX design rules, but not module-by-module structure (see §7). Its dispatch
+follows §3 step 3 in either mode: a queued request is offered, with its
+descriptor, from the cycle after it reaches the queue head, one offer at a
+time, and a setup slot can take one in the cycle its staged transfer starts.
+Its transfer
 contexts follow §4.1, including the two-cycle handover of the address
 generator to a transfer that starts beside running ones, and its reads follow
 §4.2: no bound on the reads in flight, and out-of-bounds lines through a
