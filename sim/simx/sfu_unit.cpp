@@ -193,8 +193,7 @@ bool SfuUnit::mem_drained(const instr_trace_t *trace) const {
 bool SfuUnit::lsu_ready(const instr_trace_t *trace, uint32_t blocks) const {
   // Only a blocking barrier can leave other warps' reads in flight.
   auto op = std::get_if<WctlType>(&trace->op_type);
-  bool scoped = VX_CFG_BAR_DRAIN_SCOPE != 0 && op && *op == WctlType::BAR
-             && !std::get<IntrWctlArgs>(trace->instr_ptr->get_args()).is_bar_arrive;
+  bool scoped = VX_CFG_BAR_DRAIN_SCOPE != 0 && op && *op == WctlType::BAR && !std::get<IntrWctlArgs>(trace->instr_ptr->get_args()).is_bar_arrive;
   uint32_t ready = scoped ? requests_sent_ : lsu_drained_;
   return (ready & blocks) == blocks;
 }
@@ -462,17 +461,17 @@ void SfuUnit::on_tick() {
 			auto& ba = bar_arrive_.at(b);
 			uint64_t now = SimPlatform::instance().cycles();
 			if (ba.trace != trace) {
-				if (!this->mem_drained(trace)) {
-					continue;
-				}
-				ba = BarArrive{trace, now, false, WarpCtl()};
-				ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
-				continue;
-			}
-			if (now < ba.sent + 2 || output.full()) {
-				continue;
-			}
-		}
+        if (!this->mem_drained(trace)) {
+          continue;
+        }
+        ba = BarArrive{trace, now, false, WarpCtl()};
+        ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
+        continue;
+      }
+      if (now < ba.sent + 2 || output.full()) {
+        continue;
+      }
+    }
 
 #ifdef VX_CFG_EXT_TFU_ENABLE
     // Each SFU block has its own TFU serializer, as in the RTL.
@@ -507,13 +506,14 @@ void SfuUnit::on_tick() {
 					if (!pending_alm_empty_.at(trace->wid))
 						continue; // wait for the warp's prior instrs to retire
         } else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
-					if (!this->mem_drained(trace))
-						continue;
-				}
-			}
-		}
+          if (!this->mem_drained(trace)) {
+            continue;
+          }
+        }
+      }
+    }
 
-		bool release_warp = trace->fetch_stall;
+    bool release_warp = trace->fetch_stall;
     WarpCtl ctl(trace->wid, WarpCtl::RELEASE);
     if (bar_arrive) {
       release_warp = bar_arrive_.at(b).release_warp;

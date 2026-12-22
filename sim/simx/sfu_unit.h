@@ -154,7 +154,7 @@ private:
 	bool pe_buf_full(uint32_t b, PeClass pe);
 	void send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass pe);
 	// A barrier's memory drain: see SfuUnit::mem_drained in sfu_unit.cpp.
-	bool mem_drained(const instr_trace_t *trace) const;
+  bool mem_drained(const instr_trace_t *trace) const;
   bool lsu_ready(const instr_trace_t *trace, uint32_t blocks) const;
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   std::unique_ptr<FragOrder> frag_order_;

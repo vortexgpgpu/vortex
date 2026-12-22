@@ -81,10 +81,12 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     __syncthreads();
     const uint32_t o = (t + lanes * (1 + r % (W - 1))) % T;
     const uint32_t w = (r << 24) ^ (blockIdx.x << 12) ^ o;
-    if (smem[o] != w)
+    if (smem[o] != w) {
       err |= 1u;
-    if (gmem[o] != ~w)
+    }
+    if (gmem[o] != ~w) {
       err |= 2u;
+    }
     __syncthreads();
   }
   reinterpret_cast<uint32_t*>(arg->err_addr)[gid] = err;

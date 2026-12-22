@@ -321,8 +321,7 @@ bool LsuUnit::requests_sent(uint32_t b) const {
   }
 #endif
   const auto &state = states_.at(b);
-  return lmem_writes_.at(b) == 0 && state.req_queue.empty()
-      && state.agu_stage[0].empty() && state.agu_stage[1].empty();
+  return lmem_writes_.at(b) == 0 && state.req_queue.empty() && state.agu_stage[0].empty() && state.agu_stage[1].empty();
 }
 
 bool LsuUnit::drained() const {

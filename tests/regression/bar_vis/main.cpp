@@ -75,8 +75,12 @@ int main(int argc, char** argv) {
   RT_CHECK(vx_device_query(dev, VX_CAPS_NUM_WARPS, &nw));
   RT_CHECK(vx_device_query(dev, VX_CAPS_NUM_THREADS, &nt));
   RT_CHECK(vx_device_query(dev, VX_CAPS_NUM_CORES, &nc));
-  if (!grid) grid = 4 * nc;
-  if (!warps) warps = std::max<uint32_t>(2, nw / 2);
+  if (!grid) {
+    grid = 4 * nc;
+  }
+  if (!warps) {
+    warps = std::max<uint32_t>(2, nw / 2);
+  }
   block = warps * nt;
   const uint32_t cold_lines = (words - words / 2) / BAR_TEST_LINE_WORDS;
   if (warps < 2 || warps > nw || !rounds || !sweep || !words
@@ -114,7 +118,9 @@ int main(int argc, char** argv) {
   RT_CHECK(vx_buffer_address(err, &arg.err_addr));
 #ifdef BAR_VIS_SCOPE
   std::vector<uint32_t> noise(words);
-  for (uint32_t i = 0; i < words; ++i) noise[i] = i;
+  for (uint32_t i = 0; i < words; ++i) {
+    noise[i] = i;
+  }
   RT_CHECK(vx_buffer_create(dev, noise.size() * sizeof(uint32_t), VX_MEM_READ, &jb));
   RT_CHECK(vx_enqueue_write(q, jb, 0, noise.data(), noise.size() * sizeof(uint32_t), 0, nullptr, nullptr));
 #else
@@ -149,9 +155,12 @@ int main(int argc, char** argv) {
   uint64_t stale = 0;
   for (uint32_t i = 0; i < n; ++i) {
 #ifdef BAR_VIS_SCOPE
-    if (!split && ((i / block) & 1)) continue;
-    if (h[i] && stale < 16)
+    if (!split && ((i / block) & 1)) {
+      continue;
+    }
+    if (h[i] && stale < 16) {
       printf("CTA %u thread %u error mask %#x (1 shared, 2 global)\n", i / block, i % block, h[i]);
+    }
     stale += h[i] != 0;
 #else
     stale += h[i];
