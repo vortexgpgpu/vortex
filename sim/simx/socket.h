@@ -63,6 +63,17 @@ public:
   static MemReqMerge::Ptr dxa_req_port(const char* name, bool noc);
 #endif
 
+  // Port zero leaves on the socket memory arbiter's own registers, with no
+  // boundary slice, when the cluster returns its responses through a
+  // registered stage (an OM steer or an SM-group switch). Whoever binds the
+  // port marks both crossings.
+#if defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE) || defined(VX_CFG_EXT_DXA_ENABLE)
+  static constexpr bool kMemPort0Direct = (VX_CFG_NOC_GROUP_SIZE != 0) ? (VX_CFG_EXT_DXA_ENABLED != 0)
+                                                                      : (VX_CFG_EXT_OM_ENABLED != 0);
+#else
+  static constexpr bool kMemPort0Direct = false;
+#endif
+
   // The registered stages of the socket's memory ports.
   std::vector<SimPortOut<MemReq>*> mem_req_out;
   std::vector<SimPortIn<MemRsp>*>  mem_rsp_in;

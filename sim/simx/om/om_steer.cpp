@@ -31,8 +31,10 @@ void OmSteer::on_reset() {
 }
 
 void OmSteer::on_tick() {
-  // only the L2 leg answers: aperture stores are posted
-  if (!RspIn.empty() && RspOut.try_send(RspIn.peek(), 0)) {
+  // Only the L2 leg answers: aperture stores are posted. Its reader ticks
+  // before the steer and sees a response a cycle on either way; sending it
+  // registered lets it cross into the socket's domain.
+  if (!RspIn.empty() && RspOut.try_send(RspIn.peek(), 1)) {
     RspIn.pop();
   }
 
