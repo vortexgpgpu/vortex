@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
+  300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
+  *Why:* Gate the image the card ships, not only its components.
 - **[H200 memory profiles](docs/simulation.md).** `h200s` exercises a single stack and `h200g2` connects two groups to dedicated L2 slices.
   *Why:* Test concurrent copies and shared-memory traffic at two channel counts.
 - **Per-block LMEM stores (`VX_CFG_LMEM_WR_ROW_ENABLE`).** *Why:* stores to disjoint banks can issue together.
@@ -205,6 +208,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
+  *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one
   `fullgpu64` image (XLEN 64); profiles nightly in `sim_parts`; baselines per XLEN in `ci/baselines/sim_gate/`, re-recorded.
   *Why:* One run checks cost and model accuracy on the configuration the advanced features ship in.

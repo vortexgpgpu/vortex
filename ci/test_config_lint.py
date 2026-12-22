@@ -68,9 +68,18 @@ def test_tree_passes(tree_errors):
 
 
 def test_feature_off_without_exclusion(tree):
-    edit_profile(tree, "fullgpu64", lambda d: d["core"].pop("VX_CFG_BAR_ARRIVE_TX_ENABLE"))
+    edit_profile(tree, "fullgpu64", lambda d: d["core"].pop("VX_CFG_EXT_RTU_ENABLE"))
     errors = config_lint.errors(str(tree))
-    assert any("fullgpu64.json: feature VX_CFG_BAR_ARRIVE_TX_ENABLE is off" in e for e in errors)
+    assert any("fullgpu64.json: feature VX_CFG_EXT_RTU_ENABLE is off" in e for e in errors)
+
+
+def test_image_exclusion_names_its_build(tree, monkeypatch):
+    entry = dict(config_lint.EXCLUDED["VX_CFG_LMEM_WR_ROW_ENABLE"])
+    entry.pop("measured_by")
+    monkeypatch.setitem(config_lint.EXCLUDED, "VX_CFG_LMEM_WR_ROW_ENABLE", entry)
+    errors = config_lint.errors(str(tree))
+    assert any("VX_CFG_LMEM_WR_ROW_ENABLE: a image exclusion names what measures it" in e
+               for e in errors)
 
 
 def test_excluded_feature_turned_on(tree):
@@ -80,14 +89,16 @@ def test_excluded_feature_turned_on(tree):
 
 
 def test_stale_pin(tree):
-    edit_profile(tree, "fullgpu64", lambda d: d["core"].update(VX_CFG_FETCH_WIDTH=4))
+    # u55c at 32 warps derives issue width 2, and fetch width follows it.
+    edit_profile(tree, "u55c", lambda d: d["core"].update(VX_CFG_FETCH_WIDTH=2))
     errors = config_lint.errors(str(tree))
-    assert any("fullgpu64.json: pins VX_CFG_FETCH_WIDTH" in e for e in errors)
+    assert any("u55c.json: pins VX_CFG_FETCH_WIDTH" in e for e in errors)
 
 
-def test_inherited_pin_is_not_stale(tree):
+def test_inherited_pin_is_not_stale(tree, monkeypatch):
     # fullgpu32's LMEM_NUM_BANKS equals the toml's derivation, but without it
     # the profile would inherit fullgpu64's 16.
+    monkeypatch.setattr(config_lint, "PINNED_PROFILES", ("fullgpu32",))
     errors = config_lint.errors(str(tree))
     assert not any("fullgpu32.json: pins VX_CFG_LMEM_NUM_BANKS" in e for e in errors)
 

@@ -302,14 +302,17 @@ builds:
   interfaces: VX_core
 
 # Warp-wide local memory: the one pass engine's block arbitration, the
-# single-ported banks, and the atomic logic.
+# single-ported banks, and the atomic logic, with the row engines, the tensor
+# read port and word-granular store merging the sim_gate image leaves off.
 - id: lmem
   platforms: [fpga, asic, vivado, yosys]
   group: core
   dut: lmem
   profile: fullgpu64
   xlen: 64
-  configs: ""
+  configs: >-
+    -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
+    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1
 
 # The core's FPU unit at the STD FPU: lane dispatch, the FPU blocks (4 x 32
 # lanes; FP registers stay 32-bit at XLEN 64), lane gather. Its own build, so an
@@ -333,7 +336,8 @@ builds:
   dut: dxa
   profile: fullgpu64
   xlen: 64
-  configs: ""
+  # arrive.expect_tx, which the sim_gate image leaves off.
+  configs: -DVX_CFG_BAR_ARRIVE_TX_ENABLE
   interfaces: VX_dxa_core
 
 # --- tfu ---------------------------------------------------------------------
@@ -495,10 +499,11 @@ builds:
   xlen: 64
   fpga: {opt_in: true}
   interfaces: VX_core
-  # The issue width: fetch width and every unit's blocks follow it, but the
-  # SFU's, which fullgpu64 pins at 4.
+  # Issue width 2, and the fetch width and ALU, FPU and LSU blocks that follow
+  # it, which fullgpu64 pins at 4.
   configs: >-
-    -DVX_CFG_ISSUE_WIDTH=4
+    -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2
+    -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2
     -DVX_CFG_EXT_TCU_DISABLE -DVX_CFG_TCU_TYPE_WMMA -DVX_CFG_TCU_SWIZZLE_DISABLE
     -DVX_CFG_TCU_SPARSE_DISABLE -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_ZERO_GATE_DISABLE
     -DVX_CFG_EXT_TFU_DISABLE
@@ -522,8 +527,8 @@ builds:
   configs: -DVX_CFG_NUM_FPU_BLOCKS=1
 
 # The local memory with its multi-request engine, the other side of the
-# toml's exclusive choice fullgpu64 takes the other way (the row engines, the
-# tensor read port and byte merging; ci/config_lint.py EXCLUDED).
+# toml's exclusive choice the lmem build takes the other way (the row engines,
+# the tensor read port and byte merging; ci/config_lint.py EXCLUDED).
 - id: lmem_multi
   platforms: [vivado, yosys, fpga]
   group: split

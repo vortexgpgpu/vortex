@@ -11,8 +11,8 @@ strings, [] when it passes:
                 sets one side of one exclusive choice and what that side needs
   split         a synthesis build (vivado, yosys) turns a unit off, or narrows
                 its lanes, only if another build on the platform measures it
-  stale pins    fullgpu*.json and u55c.json pin no value their toml
-                derivation would produce anyway
+  stale pins    the PINNED_PROFILES pin no value their toml derivation
+                would produce anyway
   builds        logic_gate.yaml's manifest and builds (synth_gate.py
                 platform_errors), every -D flag a known knob, every build's
                 configuration one gen_config.py accepts on each platform, the
@@ -36,12 +36,15 @@ import synth_gate  # noqa: E402
 # The every-feature profile of each XLEN.
 EVERY_FEATURE = {64: "fullgpu64", 32: "fullgpu32"}
 
-# Profiles whose pins are held to the toml's derivations.
-PINNED_PROFILES = ("fullgpu64", "fullgpu32", "u55c")
+# Profiles whose pins are held to the toml's derivations. fullgpu64 and
+# fullgpu32 are not: they are the sim_gate image its suites are recorded at,
+# and a pin removed there is a re-record of every suite.
+PINNED_PROFILES = ("u55c",)
 
 # A feature knob the every-feature profile leaves off, by category, each with
 # its reason; `xlen` limits an entry to one width; `measured_by` names the
-# build or variant that measures the other side of an exclusive choice.
+# build or variant that measures the other side of an exclusive choice, or a
+# feature the sim_gate image leaves off (category `image`).
 EXCLUDED = {
     "VX_CFG_EXT_D_ENABLE": {
         "category": "xlen", "xlen": 32,
@@ -62,19 +65,36 @@ EXCLUDED = {
     "VX_CFG_LMEM_MULTI_REQ_ENABLE": {
         "category": "exclusive",
         "reason": "the multi-request engine excludes the row engines, the tensor "
-                  "read port and byte merging, which fullgpu64 builds",
+                  "read port and byte merging, the every-feature side the lmem "
+                  "build measures",
         "measured_by": "the lmem_multi build"},
+    "VX_CFG_LMEM_WR_ROW_ENABLE": {
+        "category": "image",
+        "reason": "the row write engine, off in the sim_gate image",
+        "measured_by": "the lmem build"},
+    "VX_CFG_LMEM_RD_ROW_ENABLE": {
+        "category": "image",
+        "reason": "the row read engine, off in the sim_gate image",
+        "measured_by": "the lmem build"},
+    "VX_CFG_LMEM_TCU_RDPORT_ENABLE": {
+        "category": "image",
+        "reason": "the tensor core's local-memory read port, off in the sim_gate image",
+        "measured_by": "the lmem build"},
+    "VX_CFG_BAR_ARRIVE_TX_ENABLE": {
+        "category": "image",
+        "reason": "arrive.expect_tx barriers, off in the sim_gate image",
+        "measured_by": "the dxa build"},
     "VX_CFG_CLOCK_GATING_ENABLE": {
         "category": "target",
         "reason": "ASIC flows only (integrated clock-gating cells); every other flow refuses it"},
     "VX_CFG_L3_ENABLE": {
         "category": "topology",
         "reason": "the cluster L2s are the last level; an L3 is a topology choice, not a feature"},
-    "VX_CFG_EXT_DMA_ENABLE": {
-        "category": "no RTL",
-        "reason": "reserved for a DMA extension that no RTL, SimX or software reads"},
 }
-CATEGORIES = {"xlen", "simulation", "exclusive", "debug", "target", "topology", "no RTL"}
+CATEGORIES = {"xlen", "simulation", "exclusive", "image", "debug", "target", "topology",
+              "no RTL"}
+# The categories whose entries name the build that measures the feature.
+MEASURED = {"exclusive", "image"}
 
 # The DUTs that measure a feature a synthesis build turns off, by knob (the
 # first pattern that matches); any other feature is the core's.
@@ -156,9 +176,9 @@ def completeness_errors(ctx):
         if entry.get("category") not in CATEGORIES:
             errors.append("config_lint EXCLUDED: %s: category %r is not one of %s"
                           % (name, entry.get("category"), ", ".join(sorted(CATEGORIES))))
-        if entry.get("category") == "exclusive" and not entry.get("measured_by"):
-            errors.append("config_lint EXCLUDED: %s: an exclusive choice names what "
-                          "measures it (measured_by)" % name)
+        if entry.get("category") in MEASURED and not entry.get("measured_by"):
+            errors.append("config_lint EXCLUDED: %s: a %s exclusion names what "
+                          "measures it (measured_by)" % (name, entry["category"]))
     for xlen, profile in sorted(EVERY_FEATURE.items()):
         try:
             values = ctx.resolve("", xlen, profile)

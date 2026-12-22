@@ -240,15 +240,15 @@ The whole core does not fit the U55C at `fullgpu64` (Beacon estimates 810 % of t
 
 | Build | DUT | What it measures |
 |-------|-----|------------------|
-| `core_simt` | `core` | the SIMT pipeline at `fullgpu64`, TCU, TFU, LMEM, DXA and M off, 4 FPU lanes per block |
+| `core_simt` | `core` | the SIMT pipeline at `fullgpu64`, issue width 2, TCU, TFU, LMEM, DXA and M off, 4 FPU lanes per block |
 | `fpu_block` | `fpu_unit` | one FPU block at 32 lanes, the platform's own FPU type (DSP on Vivado, STD on ASIC) |
-| `lmem_multi` | `lmem` | the multi-request local memory, which excludes the row engines `fullgpu64` uses |
+| `lmem_multi` | `lmem` | the multi-request local memory, which excludes the row engines the `lmem` build measures |
 | `tcu_arch_wmma`, `tcu_arch_wgmma` | `tcu` | the tensor unit, one block, FP16 |
 | `tcu_umma` | `tcu_umma` | the UMMA control and tensor memory (`VX_tcu_umma_top`) |
 | `tcu_fedp` | `tcu_fedp` | the FEDP datapath, every format, at `TCU_PE_RATIO=4` (`VX_tcu_core_top`) |
 | `gpu_shell` | `gpu_shell` | `Vortex_gpu` at `fullgpu64` with the units black-boxed (Vivado and Beacon only) |
 
-The unit DUTs (`cache`, `kmu`, `lmem`, `dxa`, `tfu`, `rtu`, `raster`, `om`, `tex`, `geom`, `cp`, `display`, and opt-in `llc` and `vm`) run on both synthesis platforms at the same configuration. `ci/config_lint.py`, run by `ci/testcase.py lint`, checks that every feature `fullgpu64` enables is measured by some split build or listed as an exclusion, that each layer sets only what it may, and that no profile pins a knob to its derived value.
+The unit DUTs (`cache`, `kmu`, `lmem`, `dxa`, `tfu`, `rtu`, `raster`, `om`, `tex`, `geom`, `cp`, `display`, and opt-in `llc` and `vm`) run on both synthesis platforms at the same configuration. `ci/config_lint.py`, run by `ci/testcase.py lint`, checks that every feature is on in `fullgpu64` or listed as an exclusion with its reason, that a feature a split build turns off is measured by another build, that each layer sets only what it may, and that `u55c` pins no knob to its derived value.
 
 A black-boxed module is named in the catalog's `<dut>_BLACKBOX`: the flow marks its declaration `(* black_box = "yes" *)` in the generated sources (`hw/scripts/black_box_modules.py`), and `pre_opt_hook.tcl` lowers the INBB-3 check to a warning. The build lists the modules in `interfaces:`, so their port lists are part of what the build measures.
 

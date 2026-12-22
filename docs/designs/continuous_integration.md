@@ -357,7 +357,7 @@ and without synthesis.
 | gated | `fmax_mhz` against the target clock, `lut` against `lut_budget`, `aux_wns_ns` ≥ 0 | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2`, `aux_wns_ns` ≥ 0 | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
 | also recorded | `wns_ns`, `lutram`, `ff`, `bram`, `uram`, `dsp`, critical paths, high-fanout nets | `wns_ns`, `tns_ns`, `seq_area_um2`, `sram_area_um2`, `cell_count`, `power_mw` | end point bits at ≥ 12 and ≥ 8 levels, the deepest paths, the calibrated `p_fmax`; ASIC: stages, period, SRAM macros |
 | comparable when | same device, optimization level, xlen | same PDK, VT, corner, xlen | same CIRCT, foldsim, device or PDK, xlen |
-| runner | self-hosted, licensed Vivado | hosted, one job per design | hosted, one `ci.yml` cell for both platforms, planned with `sim_gate`; the opt-in `gpu` group self-hosted |
+| runner | self-hosted, licensed Vivado; the U55C card for the image | hosted, one job per design | hosted, one `ci.yml` cell for both platforms, planned with `sim_gate`; the opt-in `gpu` and `split` groups self-hosted |
 | default tolerance | Fmax 2 %, LUT 5 % | Fmax 2 %, cell area 5 % | the `platforms:` manifest's: depth none (Beacon is deterministic); area 5 %; ASIC predicted Fmax 32 % |
 
 The synthesis gates are not pytest cells. A cell is a build tree plus a driver;
@@ -401,20 +401,24 @@ A tool adapter supplies only what differs: metric names, how the flow is
 invoked, what its log looks like, which environment fields make two runs
 comparable, and any assertion beyond the per-metric check (`logic_gate`'s
 per-unit depths). `fpga_gate.py`, `asic_gate.py` and `logic_gate.py` are
-entry points that pin the tool.
+entry points that pin the tool. Every tool reads one spec, `logic_gate.yaml`:
+each measures the builds that list its platform (`vivado`, `yosys`, `fpga`,
+`asic`).
 
 #### Spec and baseline
 
 | file | written by | holds |
 |---|---|---|
-| `ci/testcases/{fpga,asic,logic}_gate.yaml` | a person | per build: a design, a target clock, an area budget (synthesis gates), `CONFIGS`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile` and `opt_in`; `logic_gate.yaml` also its `platforms:` manifest, and per build the platforms it runs on |
-| `ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the config hash, the tool versions and environment |
+| `ci/testcases/logic_gate.yaml` | a person | the `platforms:` manifest; per build: the platforms it runs on, a design, a target clock, an area budget per synthesis platform (`lut_budget`, `area_budget_um2`), `configs`, optional `variants`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile`, `interfaces` and `opt_in` |
+| `ci/testcases/{fpga,asic}_gate.yaml` | a person | only the cases that run the gates; `fpga_gate.yaml` also the U55C image (`image:`) |
+| `ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the resolved configuration, the config hash, the tool versions and environment |
+| `ci/baselines/fpga_image/<profile>.json` | `ci/fpga_image_gate.py --update-baseline` | the image's card cycles per workload, its kernel clock slack and config hash |
 
 Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu`, `cp` and
-`vm`, plus `logic_gate`'s opt-in `gpu`. `asic_gate` uses the
-same group names and gates a subset of the builds (§4.5), so where the two
-gates share a design, a divergence between the tools on the same module is a
-finding, not noise. `logic_gate` builds only component DUTs, each at the
+`vm`, plus the opt-in `gpu` and the `split` builds. `fpga_gate` and
+`asic_gate` measure the same builds at the same resolved configuration, so a
+divergence between the tools on one module is a finding, not noise. The
+Beacon platforms build only component DUTs, each at the
 `fullgpu64` profile (XLEN 64), the every-feature machine the `gpu` group
 builds whole: `core`, `fpu` (the core's FPU unit, STD FPU), `cache` (L1), `llc` (a
 cluster's L2 with every port it serves), `lmem`, `vm` (TLB and page walker),
@@ -429,33 +433,78 @@ measure. What joins the units (socket and cluster networks, the graphics and
 tensor subsystems) is the `gpu` group's: it needs the self-hosted machine, so
 a pull request's gate does not see it.
 
+The synthesis platforms build the units at the same width, but the whole core
+does not fit the U55C at `fullgpu64` (Beacon: 810 % of the device), so they
+measure it split, group `split`. Each split build turns off a unit, or narrows
+it, only where another build on the platform measures it:
+
+| build | DUT | measures |
+|---|---|---|
+| `core_simt` | `core` | the SIMT pipeline at issue width 2, with the tensor core, TFU, local memory, DXA and M off and 4 FPU lanes per block |
+| `fpu_block` | `fpu_unit` | one FPU block at 32 lanes, at the target's own FPU type (vendor IP on Vivado, STD on Yosys) |
+| `lmem_multi` | `lmem` | the multi-request local memory, the other side of the row engines' exclusive choice |
+| `tcu_arch_wmma`, `tcu_arch_wgmma` | `tcu` | the tensor unit, one block, FP16 |
+| `tcu_umma` | `tcu_umma` | UMMA's control and tensor memory (`VX_tcu_umma_top`) |
+| `tcu_fedp` | `tcu_fedp` | the dot-product datapath, every format, at `TCU_PE_RATIO=4` (`VX_tcu_core_top`) |
+| `gpu_shell` | `gpu_shell` | `Vortex_gpu` at `fullgpu64` with the units black-boxed; Vivado and Beacon only |
+
+The split builds also run on Beacon's `fpga` platform, opt-in there (case
+`split`), so the pull request's cell keeps its component DUTs. The unit
+builds (`cache`, `kmu`, `lmem`, `dxa`, `tfu`, `rtu`, `raster`, `om`, `tex`,
+`geom`, `cp`, `display`) run on all four platforms; `llc` and `vm` are opt-in
+on the synthesis platforms, where they have not been fitted. A build that
+black-boxes modules lists them in `interfaces`: Vivado marks each
+declaration `black_box` (`<dut>_BLACKBOX` in the catalog), Beacon keeps its
+ports.
+
+`ci/config_lint.py`, run by `ci/testcase.py lint`, holds the list to the
+configuration rules: every feature knob is on in `fullgpu64` or excluded with
+a category and a reason (a width, simulation only, an exclusive choice with
+the build that measures the other side, a feature the `sim_gate` image leaves
+off with the build that measures it, a target, a topology); a platform
+`shape` sets shape knobs only; a variant takes one side of one exclusive
+choice; a split build turns off only what another build measures; and the
+`u55c` profile pins no value the toml derives.
+
 #### Platforms
 
 `logic_gate.yaml` states everything the gate runs. Its `platforms:` manifest
 holds each platform's attributes, which `ci/synth_gate.py` reads instead of
 constants of its own:
 
-| | `fpga` (`--tool beacon`) | `asic` (`--tool beacon_asic`) |
-|---|---|---|
-| `flow` | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` |
-| device | `part`: `xcu55c-fsvh2892-2L-e` | `pdk`: `asap7` (Beacon's 7.5-track RVT TT model) |
-| `clock_mhz` | 300 | 1000 |
-| depth | `depth`: watch 8, fix 12 levels | the stages that fit 90 % and 100 % of the period |
-| `gated`, `thresholds` | `max_levels` 0, `lut` `ff` `lutram` `bram` `uram` `dsp` 5 % | `ff`, `cells` 5 %; `fmax_band` 0.32 |
-| `baselines` | `ci/baselines/synthesis/beacon` | `ci/baselines/synthesis/beacon_asic` |
+| | `fpga` (`--tool beacon`) | `asic` (`--tool beacon_asic`) | `vivado` (`--tool xilinx`) | `yosys` (`--tool yosys`) |
+|---|---|---|---|---|
+| `flow` | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` |
+| device | `part`: `xcu55c-fsvh2892-2L-e` | `pdk`: `asap7` (Beacon's 7.5-track RVT TT model) | `part`: `xcu55c-fsvh2892-2L-e` | `pdk`: `asap7` |
+| `clock_mhz` | 300 | 1000 | 300 | 1000 |
+| depth | `depth`: watch 8, fix 12 levels | the stages that fit 90 % and 100 % of the period | - | - |
+| `gated`, `thresholds` | `max_levels` 0, `lut` `ff` `lutram` `bram` `uram` `dsp` 5 % | `ff`, `cells` 5 %; `fmax_band` 0.32 | `lut` 5 % over `lut_budget`, Fmax 2 % | `cell_area_um2` 5 % over `area_budget_um2`, Fmax 2 % |
+| `baselines` | `ci/baselines/synthesis/beacon` | `ci/baselines/synthesis/beacon_asic` | `ci/baselines/synthesis/xilinx` | `ci/baselines/synthesis/yosys` |
 
 Every build lists its `platforms`, and runs on each with the same DUT and
-`CONFIGS` through that platform's flow. Its clock is the platform's unless
+configuration through that platform's flow. Its clock is the platform's unless
 the build overrides it under a key named after the platform
-(`fpga: {clock_mhz: 250}`), which may also carry `known_issue` and
-`thresholds`. `ci/testcase.py lint` holds every build to a non-empty
-platform list of manifest platforms, and every override to a platform the
-build lists.
+(`fpga: {clock_mhz: 250}`), which may also carry `known_issue`,
+`thresholds`, `opt_in`, `impl_strategy` and the area budget. A build with
+`variants:` stands for one build per variant, `<id>_<variant>`; a variant is
+a flag string, or `{configs, <platform>: {overrides}}`. `ci/config_lint.py`
+holds every build to a non-empty platform list of manifest platforms, and
+every override to a platform the build lists.
+
+A build's configuration resolves in one order, lowest first: its `profile`,
+the flow's `<dut>_CFG` in `dut/catalog.mk` (the defines that enable the DUT's
+unit), the platform's `shape`, the variant, the build's `configs`, and a
+command line's `--configs`. The Yosys flow puts the profile over its catalog
+entry, since that catalog also shapes builds without a profile. The layers
+merge through `ci/gen_config.py --merge-configs`, one flag per knob, the
+last winning, in the gate and in both DUT flows. `--show-config <build>
+[--platform <p>]` prints each layer and the resolved flags; the gate writes
+the resolved flags next to the build's results and in its baseline.
 
 A build may pin its own `xlen`, and runs in that width's build tree
-(`build<xlen>_<gate>`); `profile` folds a hardware profile
-(`profiles/<name>.json`) under its `CONFIGS`, which win over it. Both are in
-the config hash. An `opt_in` build runs only when selected by id or group.
+(`build<xlen>_<gate>`). The resolved configuration and the xlen are in the
+config hash, so a change to any layer reads `STALE`. An `opt_in` build runs
+only when selected by id or group.
 
 The config hash ties the two files together: edit the spec, and the gate
 refuses to compare against numbers recorded for the old one. It matters only
@@ -862,19 +911,35 @@ container.
 ### 4.4 `fpga_gate.yml`
 
 On the self-hosted runner with Vivado. It **hard-pins `origin/master`**:
-what is gated is master's head.
+what is gated is master's head. It has two modes, one run at a time either way:
+
+| mode | runs | cadence |
+|---|---|---|
+| `components` | `ci/fpga_gate.py`: Vivado out of context on the `vivado` builds of `logic_gate.yaml` | nightly |
+| `image` | `ci/fpga_image_gate.py`: the `u55c` profile as the native XRT image, built at 300 MHz with `FREQ_SCALING=0`, then the `image:` workloads on the U55C, their card cycles against `ci/baselines/fpga_image/u55c.json` | weekly |
+
+The image gate never restarts a build: an interrupted one is reported, and
+the dispatch input `resume_from` (`--resume-from <vpl step>`) continues it
+with `--from_step` after copying its `prj.runs` aside. It refuses to start
+while another xrt run holds the card, and every refusal exits 2, a build
+error, so the run is not recorded as a verdict. Its verdicts are
+`BUILD-FAIL`, `TIMING` (the kernel clock check), `RUN-FAIL`, `FAIL` (cycles
+out of the band, or a workload with none recorded), `STALE`, `IMPROVED`,
+`NO-BASELINE` and `PASS`. Profile mode, a Foldsim image of a reference part
+on the card, is a placeholder that errors.
 
 GitHub cannot condition a schedule on the repository: a cron workflow that
 checks for changes leaves an empty run behind on every quiet night. So the
-workflow has **no schedule**. A nightly cron on the runner's host runs
-[`ci/fpga_gate_dispatch.sh`](../../ci/fpga_gate_dispatch.sh), which
-dispatches the workflow only when a synthesis input changed since the last
-gated commit, and only when the runner is up and no gate run is queued or in
-progress.
+workflow has **no schedule**. Cron on the runner's host runs
+[`ci/fpga_gate_dispatch.sh`](../../ci/fpga_gate_dispatch.sh) nightly and
+`ci/fpga_gate_dispatch.sh image` weekly; each dispatches its mode only when
+one of the mode's inputs changed since the mode's last gated commit (its own
+state file, `fpga_gate.<repo>.sha` or `fpga_gate.image.<repo>.sha`), and
+only when the runner is up and no gate run is queued or in progress.
 
 | behavior | detail |
 |---|---|
-| when it runs | the dispatcher found a change under `hw/`, the configuration TOMLs, `VERSION`, the gate's scripts, catalog or baselines, or the workflow itself; or a manual dispatch |
+| when it runs | `components`: the dispatcher found a change under `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `fpga_gate.yaml` or baselines, or the workflow itself. `image`: the same RTL and configuration inputs, plus `sw/` and `tests/`. Or a manual dispatch |
 | when the SHA is recorded | once the gate reaches a verdict, pass or regression. A red master is not re-synthesized every night — the failed run is the record. A build error does not record, so the next night's dispatcher retries |
 | host setup | the crontab line in the script's header, and `gh` authenticated with a token that can dispatch workflows |
 | diagnosis | the workflow summary is [`synth_report.py`](../../ci/synth_report.py)'s rendering of the report: every build's metrics against its baseline, the reason behind each verdict that is not a pass, and the critical paths and high-fanout nets |
@@ -884,8 +949,8 @@ progress.
 ### 4.5 `asic_gate.yml`
 
 Nightly, on hosted runners. It needs no license and no dedicated machine;
-what it needs is time — one to two hours per design — so its builds **fan
-out to one job each**.
+what it needs is time — one to two hours per design — so its builds, the
+`yosys` builds of `logic_gate.yaml`, **fan out to one job each**.
 
 | job | does |
 |---|---|
@@ -900,7 +965,7 @@ qualifying pushes, and a disabled workflow's schedule never fires:
 
 | step | where |
 |---|---|
-| arm | `ci.yml`'s `plan` job enables it on a push to master that touches `hw/`, the configuration TOMLs, `VERSION`, the gate's scripts, catalog or baselines, or the workflow; an indeterminate diff arms it too |
+| arm | `ci.yml`'s `plan` job enables it on a push to master that touches `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `asic_gate.yaml` or baselines, or the workflow; an indeterminate diff arms it too |
 | disarm | the scheduled run disables it as its first step, so a push that lands while it synthesizes re-arms the next night |
 | retry | a build error re-enables it; a pass or a regression is a verdict, and its run is the record |
 
@@ -916,9 +981,12 @@ every design failing at once.
 Yosys holds the whole elaborated netlist in memory and offers no cap, so a
 design that needs more does not fail — the VM is killed under it, and the
 job ends with no report, indistinguishable from an infrastructure outage.
-The largest designs — `top`, `gfx`, `tensor`, `vm` — are therefore gated on
-`fpga_gate` only, and `core` and `tex` are gated at a reduced width. Measure a design's peak memory before
-adding it: an over-budget design costs a silent job kill, not a red gate.
+The whole GPU and the whole core are not on the `yosys` platform, and `llc`
+and `vm` are opt-in there. The split builds run at `fullgpu64`'s 32 warps
+x 32 threads, and their peak memory is not yet measured: a whole core at
+16 x 16 already peaked at 20.7 GB. A build that does not fit is killed
+silently rather than failing red, so a build found over budget moves to the
+self-hosted runner.
 
 ### 4.6 `logic_gate.yml`
 
