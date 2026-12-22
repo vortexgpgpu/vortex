@@ -83,6 +83,10 @@ module VX_lsu_slice import VX_gpu_pkg::*; #(
         wire [MEM_ADDRW-1:0] io_addr_start = MEM_ADDRW'(`VX_CFG_XLEN'(`VX_MEM_IO_BASE_ADDR) >> MEM_ASHIFT);
         wire [MEM_ADDRW-1:0] io_addr_end = MEM_ADDRW'(`VX_CFG_XLEN'(`VX_MEM_IO_END_ADDR) >> MEM_ASHIFT);
         assign mem_req_attr_struct[i].is_flush  = req_is_fence;
+    `ifdef VX_CFG_EXT_DTCU_ENABLE
+        assign mem_req_attr_struct[i].wack      = 1'b0; // a core does not wait for its stores
+        assign mem_req_attr_struct[i].dstore    = 1'b0; // set by the socket DTCU only
+    `endif
         assign mem_req_attr_struct[i].is_addr_io = (block_addr >= io_addr_start) && (block_addr < io_addr_end);
     `ifdef VX_CFG_LMEM_ENABLE
         // is local memory address

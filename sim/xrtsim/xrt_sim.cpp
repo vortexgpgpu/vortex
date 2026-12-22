@@ -186,6 +186,11 @@ public:
   }
 
   int init() {
+    // A program may open a device, release it and open another one (the DTCU
+    // tests do, once per engine). Verilator refuses to add a model to a context
+    // whose time has advanced, so every device starts its own time at zero.
+    timestamp = 0;
+
     // force random values for uninitialized signals
     Verilated::randReset(VERILATOR_RESET_VALUE);
     Verilated::randSeed(50);

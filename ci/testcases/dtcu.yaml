@@ -1,0 +1,210 @@
+# Test cases for the disaggregated tensor cores (DTCU): the SimX model and the RTL.
+#
+# Rules this file follows.
+#  - xlen is [64] only. The RTL engines move 64-byte dcache words, which needs
+#    NUM_THREADS=32 at XLEN=64 (the paper machine); the apps have not been tried on RV32.
+#  - `configs` carries every flag the app Makefiles force (the engine, AMO for
+#    dtensor_check, L2 where the completion flag and the AMO meet), so the driver that
+#    blackbox.sh builds first is the one the app's run target would build.
+#  - Every rtlsim leg has -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32: the RTL array is
+#    built from the in-core TCU's 4-word FEDP, and the simulator Makefiles refuse a DTCU
+#    build without them. The apps' default NUM_THREADS=4 exists as a SimX leg only.
+#  - The rtlsim legs are `via: script` with a timeout. The kernels of dtcu_basic and
+#    dtcu_compare wait for the completion flag without a bound, and neither blackbox.sh nor
+#    the pytest harness has a timeout: a lost flag would run until the CI job is killed.
+#    The timeouts are several times the run times measured on a 64-core server (driver
+#    build 150 s for one core, 420 s for four; runs 10 s to 6.5 min).
+#  - No `check: model_parity` case. Parity needs equal retired instructions on simx and
+#    rtlsim, and these kernels busy-wait on the flag, so the count follows the engine's
+#    latency, which differs between the model and the RTL by design.
+category: dtcu
+defaults:
+  xlen: [64]
+  tier: smoke
+  configs: "-DVX_CFG_EXT_DTCU_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_L2_ENABLE"
+  touches:
+  - hw/rtl/dtcu
+  - hw/rtl/cache
+  - hw/rtl/VX_socket.sv
+  - hw/rtl/VX_cluster.sv
+  - hw/rtl/mem/VX_mem_bus_prio_arb.sv
+  - hw/unittest/dtcu_array
+  - hw/unittest/dtcu_load
+  - hw/unittest/dtcu_store
+  - hw/unittest/dtcu_arb
+  - hw/unittest/dtcu_ctrl
+  - hw/unittest/dtcu_engine
+  - hw/unittest/dtcu_unit
+  - hw/unittest/dtcu_lane
+  - hw/unittest/cache_wack
+  - sim/simx/dtcu
+  - sw/common/dtcu_cfg.h
+  - sw/kernel/include/vx_dtensor.h
+  - tests/regression/dtcu_basic
+  - tests/regression/dtcu_compare
+  - tests/regression/dtcu_xcore
+  - tests/regression/dtcu_multi
+  - tests/regression/dtcu_kdesc
+  - tests/regression/dtcu_sync
+tests:
+
+# ---------------------------------------------------------------------------------------
+# 1. Default shapes, SimX only (NUM_THREADS=4, 2-word FEDP).
+# ---------------------------------------------------------------------------------------
+# One native tile on each engine, ZERO_ACC, one K tile.
+- id: basic
+  via: blackbox
+  drivers: [simx]
+  app: dtcu_basic
+# D = C + A*B at 128x64x32 on the in-core TCU, the cluster engine and the socket engine.
+- id: compare
+  via: blackbox
+  drivers: [simx]
+  app: dtcu_compare
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE"
+# Completion seen by a core that did not submit: 4 cores in 2 sockets (the Makefile's shape).
+- id: xcore
+  via: blackbox
+  drivers: [simx]
+  app: dtcu_xcore
+  configs+: "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=2"
+
+# ---------------------------------------------------------------------------------------
+# 2. One core, 32 threads: the smallest shape the RTL is built for. SimX and RTL.
+# ---------------------------------------------------------------------------------------
+- id: basic-nt32
+  via: blackbox
+  drivers: [simx]
+  app: dtcu_basic
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+- id: basic-nt32-rtl
+  via: script
+  drivers: [rtlsim]
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+  run: "timeout -k 60 1200 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_basic"
+# -DNUM_THREADS=32: the host side of dtcu_compare sizes the in-core TCU launch from its own
+# NUM_THREADS macro (default 4), not from VX_CFG_NUM_THREADS.
+- id: compare-nt32
+  via: blackbox
+  drivers: [simx]
+  app: dtcu_compare
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32 -DNUM_THREADS=32"
+- id: compare-nt32-rtl
+  via: script
+  drivers: [rtlsim]
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32 -DNUM_THREADS=32"
+  run: "timeout -k 60 1200 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_compare"
+# The kernel writes its descriptors itself and orders them with an AMO read-back before
+# each start (the rule in vx_dtensor.h); four descriptors on each engine.
+- id: kdesc-nt32
+  via: blackbox
+  drivers: [simx]
+  app: dtcu_kdesc
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+- id: kdesc-nt32-rtl
+  via: script
+  drivers: [rtlsim]
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+  run: "timeout -k 60 1200 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_kdesc"
+# All 128 threads poll the completion flag without a pause. The engine shares an L2 lane
+# with them and must still get its requests through.
+- id: sync-nt32
+  via: blackbox
+  drivers: [simx]
+  app: dtcu_sync
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+- id: sync-nt32-rtl
+  via: script
+  drivers: [rtlsim]
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+  run: "timeout -k 60 1200 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_sync"
+# Many descriptors on both engines at once, four CTAs that keep their own memory traffic
+# going: queue-full answers, ragged shapes, D = C + A*B, NO_TMA, unaligned operands, and a
+# byte-exact check that nothing outside D changes.
+- id: multi-nt32
+  via: blackbox
+  drivers: [simx]
+  app: dtcu_multi
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+  args: -c4 -r2
+# -e adds one invalid descriptor per error code. Only the RTL reports the code in the
+# completion flag; SimX aborts on an invalid descriptor.
+- id: multi-nt32-rtl
+  via: script
+  drivers: [rtlsim]
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+  run: "timeout -k 60 1800 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_multi --args='-c4 -r2 -e'"
+
+# 60 descriptors: the test's memory no longer fits the 1 MB L2, so lines are evicted there
+# and the cores' AMOs miss and are replayed while engine stores wait at the L2's input.
+- id: multi-pressure-rtl
+  via: script
+  drivers: [rtlsim]
+  tier: full
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+  run: "timeout -k 60 1800 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_multi --args='-c3 -r5'"
+# All 32 threads of a warp execute every start instruction: one submission per warp
+# instruction and the same ticket in every thread.
+- id: multi-warp-rtl
+  via: script
+  drivers: [rtlsim]
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32"
+  run: "timeout -k 60 1200 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_multi --args='-w'"
+# A 32 KB dcache has one pipeline stage more (the paper machine's dcache). The kernels'
+# completion check is an AMO that passes through this cache on its way to the L2.
+- id: multi-dc32k-rtl
+  via: script
+  drivers: [rtlsim]
+  tier: full
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_DCACHE_SIZE=32768"
+  run: "timeout -k 60 2400 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_multi --args='-c4 -r5'"
+
+# ---------------------------------------------------------------------------------------
+# 3. Four cores in two sockets, 32 threads: two socket engines and the cluster engine.
+#    A launch of a single block on several cores also depends on the device's busy signal
+#    covering a block on its way to a core (hw/rtl/VX_socket.sv).
+# ---------------------------------------------------------------------------------------
+- id: xcore-nt32
+  via: blackbox
+  drivers: [simx]
+  tier: full
+  app: dtcu_xcore
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=2"
+- id: xcore-nt32-rtl
+  via: script
+  drivers: [rtlsim]
+  tier: full
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=2"
+  run: "timeout -k 60 3600 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_xcore"
+- id: multi-4c-rtl
+  via: script
+  drivers: [rtlsim]
+  tier: full
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=2"
+  run: "timeout -k 60 3600 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_multi --args='-r2 -e'"
+
+# Four sockets and two L2 banks, as on the paper machine. A core of another socket reads D
+# as soon as it sees the socket engine's completion flag, while the two remaining cores keep
+# L2 busy: the flag must not reach L2 before the D stores (hw/rtl/dtcu/VX_dtcu_fence.sv).
+# Building takes 8 minutes and the run 17.
+- id: sync-order-rtl
+  via: script
+  drivers: [rtlsim]
+  tier: nightly
+  configs+: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_NUM_BANKS=2 -DVX_CFG_L2_MEM_PORTS=2"
+  run: "timeout -k 60 7200 ./ci/blackbox.sh --driver=rtlsim --app=dtcu_sync --args='-m0 -g1 -r6 -n4 -t2'"
+
+# ---------------------------------------------------------------------------------------
+# 4. Unit tests (Verilator, no core): the engine's blocks and the whole engine on both
+#    engines, the start path, the memory paths shared with the cores, and the cache's
+#    write acknowledgement. About 30 minutes.
+#    `configs: ""` keeps the app flags out of the unit builds. The lane has
+#    `drivers: [rtlsim]` on purpose: a driverless case becomes a host cell, and host
+#    cells are dropped whenever the plan has a driver filter.
+# ---------------------------------------------------------------------------------------
+- id: unit
+  via: script
+  drivers: [rtlsim]
+  tier: full
+  configs: ""
+  run: "make -C hw/unittest dtcu"

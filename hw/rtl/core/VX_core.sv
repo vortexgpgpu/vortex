@@ -42,6 +42,10 @@ module VX_core import VX_gpu_pkg::*; #(
     VX_mem_bus_if.slave     dxa_lmem_bus_if,
 `endif
 
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    VX_dtcu_bus_if.master   dtcu_bus_if,
+`endif
+
 `ifdef VX_CFG_EXT_TEX_ENABLE
     VX_tex_bus_if.master    tex_bus_if,
 `endif
@@ -398,6 +402,9 @@ module VX_core import VX_gpu_pkg::*; #(
     `ifdef VX_CFG_EXT_DXA_ENABLE
         .dxa_req_bus_if (dxa_req_bus_if),
         .dxa_txbar_bus_if(dxa_txbar_bus_if),
+    `endif
+    `ifdef VX_CFG_EXT_DTCU_ENABLE
+        .dtcu_bus_if    (dtcu_bus_if),
     `endif
     `ifdef VX_CFG_EXT_TEX_ENABLE
         .tex_bus_if     (tex_bus_if),

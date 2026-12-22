@@ -261,6 +261,15 @@ package VX_trace_pkg;
                 INST_SFU_DXA: VX_dxa_pkg::trace_ex_op(level, op_type, op_args);
             `endif
                 INST_SFU_WSYNC: `TRACE(level, ("WSYNC"))
+            `ifdef VX_CFG_EXT_DTCU_ENABLE
+                INST_SFU_DTCU: begin
+                    if (op_args.dtcu.engine) begin
+                        `TRACE(level, ("DTENSOR.START.CLUSTER"))
+                    end else begin
+                        `TRACE(level, ("DTENSOR.START.SOCKET"))
+                    end
+                end
+            `endif
             `ifdef VX_CFG_EXT_TEX_ENABLE
                 INST_SFU_TEX: `TRACE(level, ("TEX"))
             `endif

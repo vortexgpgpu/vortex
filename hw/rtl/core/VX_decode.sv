@@ -851,6 +851,24 @@ module VX_decode import
                 default:;
                 endcase
             end
+        `ifdef VX_CFG_EXT_DTCU_ENABLE
+            INST_EXT3: begin
+                // DTENSOR.START: rs1 holds the address of a GEMM descriptor and
+                // rd receives the ticket (0: the engine's queue was full, the
+                // descriptor was not taken). funct3 names the engine: 1 socket,
+                // 2 cluster. The other funct3 values are not instructions.
+                case (funct3)
+                    3'h1, 3'h2: begin
+                        ex_type = EX_SFU;
+                        op_type = INST_OP_BITS'(INST_SFU_DTCU);
+                        op_args.dtcu.engine = funct3[1];
+                        `USED_IREG (rd);
+                        `USED_IREG (rs1);
+                    end
+                    default:;
+                endcase
+            end
+        `endif
             default:;
         endcase
     end

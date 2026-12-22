@@ -62,6 +62,45 @@ run-fpu:
 	$(MAKE) -C fcvt_unit run
 	$(MAKE) -C fdivsqrt_unit run
 
+# DTCU unit tests, both engines (0 = socket, 1 = cluster): the compute core
+# (PE array + operand buffer + accumulator), the load path, the store path, the
+# memory port arbiter, the control unit and the whole engine. The control unit
+# and the engine also run with the descriptor lookahead off and with the
+# done-flag load gate on (run-all). Then the pieces outside the engine: the
+# start path (the instruction in the SFU, the start bus arbiter and the engine
+# switch), the memory paths shared with the cores (the arbiter that cannot
+# starve an engine and the fence in front of the done flag) and the cache's
+# write acknowledgement, on a write-through and on a writeback cache. Not part
+# of all/run: they need the paper machine's FEDP width (NUM_THREADS=32).
+# $(1)=test directory
+# Each binary runs three times: with its own (random) initial values of the
+# registers without reset, with all zeros and with all ones, so that a missing
+# reset of a control bit shows whatever value it starts with.
+define dtcu_case
+	$(MAKE) -C $(1) clean
+	$(MAKE) -C $(1) ENGINE=0
+	$(MAKE) -C $(1) run ENGINE=0
+	DTCU_RAND_RESET=0 $(MAKE) -C $(1) run ENGINE=0
+	DTCU_RAND_RESET=1 $(MAKE) -C $(1) run ENGINE=0
+	$(MAKE) -C $(1) clean
+	$(MAKE) -C $(1) ENGINE=1
+	$(MAKE) -C $(1) run ENGINE=1
+	DTCU_RAND_RESET=0 $(MAKE) -C $(1) run ENGINE=1
+	DTCU_RAND_RESET=1 $(MAKE) -C $(1) run ENGINE=1
+endef
+dtcu:
+	$(call dtcu_case,dtcu_array)
+	$(call dtcu_case,dtcu_load)
+	$(call dtcu_case,dtcu_store)
+	$(call dtcu_case,dtcu_arb)
+	$(MAKE) -C dtcu_ctrl run-all ENGINE=0
+	$(MAKE) -C dtcu_ctrl run-all ENGINE=1
+	$(MAKE) -C dtcu_engine run-all ENGINE=0
+	$(MAKE) -C dtcu_engine run-all ENGINE=1
+	$(MAKE) -C dtcu_unit run-all
+	$(MAKE) -C dtcu_lane run-all
+	$(MAKE) -C cache_wack run-all
+
 # TCU FEDP datapath — executed per format so a tcu/tfr change is gated by CI.
 # Each format must enable its own RTL datapath (FP16-only is the default). Covers
 # the native TFR and the DPI reference. Float formats compare against the windowed

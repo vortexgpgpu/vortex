@@ -17,6 +17,9 @@ module VX_cluster import VX_gpu_pkg::*;
 `ifdef VX_CFG_EXT_DXA_ENABLE
     import VX_dxa_pkg::*;
 `endif
+`ifdef VX_CFG_EXT_DTCU_CLUSTER_ENABLE
+    import VX_dtcu_pkg::*;
+`endif
 #(
     parameter CLUSTER_ID = 0,
     parameter `STRING INSTANCE_ID = ""
@@ -60,6 +63,9 @@ module VX_cluster import VX_gpu_pkg::*;
 `ifdef VX_CFG_EXT_DXA_ENABLE
     dxa_perf_t dxa_core_perf;
 `endif
+`ifdef VX_CFG_EXT_DTCU_CLUSTER_ENABLE
+    dtcu_perf_t dtcu_cluster_perf;
+`endif
 `ifdef VX_CFG_EXT_TEX_ENABLE
     tex_perf_t   gfx_tex_perf;
     cache_perf_t gfx_tcache_perf;
@@ -77,6 +83,9 @@ module VX_cluster import VX_gpu_pkg::*;
         sysmem_perf_tmp.l2cache = l2_perf;
     `ifdef VX_CFG_EXT_DXA_ENABLE
         sysmem_perf_tmp.dxa = dxa_core_perf;
+    `endif
+    `ifdef VX_CFG_EXT_DTCU_CLUSTER_ENABLE
+        sysmem_perf_tmp.dtcu_cluster = dtcu_cluster_perf;
     `endif
     `ifdef VX_CFG_EXT_TEX_ENABLE
         sysmem_perf_tmp.tex    = gfx_tex_perf;
@@ -203,6 +212,33 @@ module VX_cluster import VX_gpu_pkg::*;
     ) per_socket_dxa_lmem_bus_if[NUM_SOCKETS]();
 `endif
 
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    // DTCU start requests of the sockets that name the cluster engine
+    VX_dtcu_bus_if #(
+        .TAG_WIDTH (DTCU_SOCKET_START_TAG_WIDTH)
+    ) per_socket_dtcu_bus_if[NUM_SOCKETS]();
+`endif
+
+`ifdef VX_CFG_EXT_DTCU_CLUSTER_ENABLE
+    // memory port of the cluster DTCU
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (DTCU_MEM_TAG_WIDTH)
+    ) dtcu_cluster_mem_bus_if();
+`endif
+
+`ifdef VX_CFG_EXT_DTCU_SOCKET_ENABLE
+    // read ports of the socket DTCUs and the one bus they are funnelled into
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (DTCU_MEM_TAG_WIDTH)
+    ) per_socket_dtcu_mem_bus_if[NUM_SOCKETS]();
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (DTCU_FUNNEL_TAG_WIDTH)
+    ) dtcu_funnel_bus_if[1]();
+`endif
+
     VX_mem_bus_if #(
         .DATA_SIZE (L2_SECTOR_SIZE),
         .TAG_WIDTH (L2_MEM_TAG_WIDTH)
@@ -317,6 +353,7 @@ module VX_cluster import VX_gpu_pkg::*;
         .bus_out_if (per_socket_dxa_lmem_bus_if)
     );
 
+`ifndef VX_CFG_EXT_DTCU_ENABLE
     // LSU+DXA arb: LSU gets priority ("P") to prevent DXA bulk traffic from
     // starving core icache/dcache at L2 and the shared memory bus.
     // Lower index = higher priority, so LSU is bound first.
@@ -361,13 +398,160 @@ module VX_cluster import VX_gpu_pkg::*;
         // are the graphics cache ports, bound separately below.
         .bus_out_if (per_socket_mem_bus_if[0 +: L2_SOCKET_REQS])
     );
+`endif // !VX_CFG_EXT_DTCU_ENABLE
 
 `else
+`ifndef VX_CFG_EXT_DTCU_ENABLE
     // No DXA: direct socket → L2
     for (genvar i = 0; i < L2_SOCKET_REQS; ++i) begin : g_no_dxa_l2
         `ASSIGN_VX_MEM_BUS_IF (per_socket_mem_bus_if[i], socket_mem_bus_if[i]);
     end
 `endif
+`endif
+
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Disaggregated tensor cores
+
+    // Start requests for the cluster engine, from all sockets.
+    VX_dtcu_bus_if #(
+        .TAG_WIDTH (DTCU_CLUSTER_START_TAG_WIDTH)
+    ) dtcu_cluster_start_bus_if();
+
+    VX_dtcu_bus_arb #(
+        .NUM_INPUTS  (NUM_SOCKETS),
+        .TAG_WIDTH   (DTCU_SOCKET_START_TAG_WIDTH),
+        .ARBITER     ("R"),
+        .OUT_BUF_REQ ((NUM_SOCKETS > 1) ? 3 : 0),
+        .OUT_BUF_RSP ((NUM_SOCKETS > 1) ? 3 : 0)
+    ) dtcu_start_arb (
+        .clk        (clk),
+        .reset      (reset),
+        .bus_in_if  (per_socket_dtcu_bus_if),
+        .bus_out_if (dtcu_cluster_start_bus_if)
+    );
+
+    wire dtcu_busy;
+
+`ifdef VX_CFG_EXT_DTCU_CLUSTER_ENABLE
+    `STATIC_ASSERT (`VX_CFG_L2_ENABLED != 0, ("the cluster DTCU needs the L2 cache: it stores D and the done flag there"))
+
+    // the cluster engine has no D port: everything goes through its one port
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (DTCU_MEM_TAG_WIDTH)
+    ) dtcu_cluster_d_bus_if();
+    `UNUSED_VX_MEM_BUS_IF (dtcu_cluster_d_bus_if)
+
+    VX_dtcu_wrap #(
+        .INSTANCE_ID     (`SFORMATF(("%s-dtcu", INSTANCE_ID))),
+        .ENGINE          (DTCU_ENGINE_CLUSTER),
+        .START_TAG_WIDTH (DTCU_CLUSTER_START_TAG_WIDTH)
+    ) dtcu_cluster (
+        .clk          (clk),
+        .reset        (reset),
+        .start_bus_if (dtcu_cluster_start_bus_if),
+        .mem_bus_if   (dtcu_cluster_mem_bus_if),
+        .d_bus_if     (dtcu_cluster_d_bus_if),
+    `ifdef PERF_ENABLE
+        .dtcu_perf    (dtcu_cluster_perf),
+    `endif
+        .busy         (dtcu_busy)
+    );
+`else
+    VX_dtcu_bus_nak #(
+        .TAG_WIDTH (DTCU_CLUSTER_START_TAG_WIDTH)
+    ) dtcu_cluster_nak (
+        .clk    (clk),
+        .reset  (reset),
+        .bus_if (dtcu_cluster_start_bus_if)
+    );
+    assign dtcu_busy = 1'b0;
+`endif
+
+`ifdef VX_CFG_EXT_DTCU_SOCKET_ENABLE
+    // The read ports of all socket engines share one row of L2 lane 0.
+    VX_mem_bus_arb #(
+        .NUM_INPUTS  (NUM_SOCKETS),
+        .NUM_OUTPUTS (1),
+        .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH   (DTCU_MEM_TAG_WIDTH),
+        .TAG_SEL_IDX (0),
+        .ARBITER     ("R"),
+        .REQ_OUT_BUF ((NUM_SOCKETS > 1) ? 3 : 0),
+        .RSP_OUT_BUF ((NUM_SOCKETS > 1) ? 3 : 0)
+    ) dtcu_funnel (
+        .clk        (clk),
+        .reset      (reset),
+        .bus_in_if  (per_socket_dtcu_mem_bus_if),
+        .bus_out_if (dtcu_funnel_bus_if)
+    );
+`endif
+
+    // Every L2 request lane has its own fixed-priority arbiter. The rows of
+    // a lane, highest priority first: the L1 of its socket, its DXA port,
+    // and on lane 0 the cluster DTCU and the funnel of the socket DTCUs.
+    // The cores come first so that bulk traffic of an engine cannot starve
+    // them, but at most DTCU_BYPASS_LIMIT of their requests go ahead of a
+    // waiting request of any other row. RSP_OUT_BUF=1 keeps a row that has
+    // gone quiet from holding the response path of the lane (see the DXA-only
+    // arbiter above).
+    for (genvar i = 0; i < L2_SOCKET_REQS; ++i) begin : g_l2_lane
+        localparam HAS_DXA   = (i < DXA_L2_GMEM_PORTS) ? 1 : 0;
+        localparam HAS_DTCUC = (i == 0) ? `VX_CFG_EXT_DTCU_CLUSTER_ENABLED : 0;
+        localparam HAS_DTCUS = (i == 0) ? `VX_CFG_EXT_DTCU_SOCKET_ENABLED : 0;
+        localparam ROWS      = 1 + HAS_DXA + HAS_DTCUC + HAS_DTCUS;
+        localparam LANE_TAG_WIDTH = L2_ARB_IN_TAG_WIDTH + `CLOG2(ROWS);
+
+        VX_mem_bus_if #(
+            .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+            .TAG_WIDTH (L2_ARB_IN_TAG_WIDTH)
+        ) row_bus_if[ROWS]();
+
+        VX_mem_bus_if #(
+            .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+            .TAG_WIDTH (LANE_TAG_WIDTH)
+        ) lane_bus_if[1]();
+
+        `ASSIGN_VX_MEM_BUS_IF_EX (row_bus_if[0], socket_mem_bus_if[i], L2_ARB_IN_TAG_WIDTH, L1_MEM_ARB_TAG_WIDTH, UUID_WIDTH);
+
+    `ifdef VX_CFG_EXT_DXA_ENABLE
+        if (HAS_DXA != 0) begin : g_dxa
+            `ASSIGN_VX_MEM_BUS_IF_EX (row_bus_if[1], dxa_gmem_bus_if[i], L2_ARB_IN_TAG_WIDTH, L1_MEM_ARB_TAG_WIDTH, UUID_WIDTH);
+        end
+    `endif
+
+    `ifdef VX_CFG_EXT_DTCU_CLUSTER_ENABLE
+        if (HAS_DTCUC != 0) begin : g_dtcuc
+            `ASSIGN_VX_MEM_BUS_IF_EX (row_bus_if[1 + HAS_DXA], dtcu_cluster_mem_bus_if, L2_ARB_IN_TAG_WIDTH, DTCU_MEM_TAG_WIDTH, UUID_WIDTH);
+        end
+    `endif
+
+    `ifdef VX_CFG_EXT_DTCU_SOCKET_ENABLE
+        if (HAS_DTCUS != 0) begin : g_dtcus
+            `ASSIGN_VX_MEM_BUS_IF_EX (row_bus_if[1 + HAS_DXA + HAS_DTCUC], dtcu_funnel_bus_if[0], L2_ARB_IN_TAG_WIDTH, DTCU_FUNNEL_TAG_WIDTH, UUID_WIDTH);
+        end
+    `endif
+
+        VX_mem_bus_prio_arb #(
+            .NUM_INPUTS   (ROWS),
+            .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
+            .TAG_WIDTH    (L2_ARB_IN_TAG_WIDTH),
+            .TAG_SEL_IDX  (0),
+            .BYPASS_LIMIT (DTCU_BYPASS_LIMIT),
+            .RSP_OUT_BUF  ((ROWS > 1) ? 1 : 0)
+        ) lane_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (row_bus_if),
+            .bus_out_if (lane_bus_if)
+        );
+
+        `ASSIGN_VX_MEM_BUS_IF_EX (per_socket_mem_bus_if[i], lane_bus_if[0], L2_TAG_WIDTH, LANE_TAG_WIDTH, UUID_WIDTH);
+    end
+
+`endif // VX_CFG_EXT_DTCU_ENABLE
 
     for (genvar i = 0; i < L2_MEM_PORTS; ++i) begin : g_l2_mem_out
         `ASSIGN_VX_MEM_BUS_IF (mem_bus_if[i], l2_mem_bus_if[i]);
@@ -413,6 +597,14 @@ module VX_cluster import VX_gpu_pkg::*;
         `ifdef VX_CFG_EXT_DXA_ENABLE
             .dxa_req_bus_if (per_socket_dxa_req_bus_if[socket_id]),
             .dxa_lmem_bus_if(per_socket_dxa_lmem_bus_if[socket_id +: 1]),
+        `endif
+
+        `ifdef VX_CFG_EXT_DTCU_ENABLE
+            .dtcu_bus_if    (per_socket_dtcu_bus_if[socket_id]),
+        `endif
+
+        `ifdef VX_CFG_EXT_DTCU_SOCKET_ENABLE
+            .dtcu_mem_bus_if (per_socket_dtcu_mem_bus_if[socket_id]),
         `endif
 
         `ifdef VX_CFG_EXT_TEX_ENABLE
@@ -519,11 +711,26 @@ module VX_cluster import VX_gpu_pkg::*;
 
 `endif // EXT_GFX_ANY_ENABLE
 
+    // A block on its way to a socket (see VX_socket): offered at this
+    // cluster's input or waiting in the dispatch arbiter's output buffers.
+    wire [NUM_SOCKETS-1:0] per_socket_kmu_valid;
+    for (genvar i = 0; i < NUM_SOCKETS; ++i) begin : g_per_socket_kmu_valid
+        assign per_socket_kmu_valid[i] = per_socket_kmu_bus_if[i].valid;
+    end
+    wire kmu_pending = kmu_bus_if[0].valid | (| per_socket_kmu_valid);
+
     wire busy_r;
-`ifdef EXT_GFX_ANY_ENABLE
-    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy) | gfx_busy, 1'b1, 1, (NUM_SOCKETS > 1));
+    wire engines_busy;
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    // a GEMM runs on after the instruction that submitted it has retired
+    assign engines_busy = dtcu_busy;
 `else
-    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy), 1'b1, 1, (NUM_SOCKETS > 1));
+    assign engines_busy = 1'b0;
+`endif
+`ifdef EXT_GFX_ANY_ENABLE
+    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy) | kmu_pending | gfx_busy | engines_busy, 1'b1, 1, (NUM_SOCKETS > 1));
+`else
+    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy) | kmu_pending | engines_busy, 1'b1, 1, (NUM_SOCKETS > 1));
 `endif
     assign busy = busy_r | dcr_bus_if.req_valid;
 

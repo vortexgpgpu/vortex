@@ -313,7 +313,7 @@ int main(int argc, char** argv) {
     std::cout << "Found " << total_errors << " error(s) across " << ran
               << " engine(s)!" << std::endl;
     std::cout << "FAILED!" << std::endl;
-    return total_errors;
+    return 1; // not the count: an exit status of 256 would read as 0
   }
   std::cout << "dtcu_xcore: " << ran << " engine(s) verified cross-core" << std::endl;
   std::cout << "PASSED!" << std::endl;

@@ -187,11 +187,39 @@ typedef struct {
   // than in engine state because the consumer is typically a different core than the
   // submitter, and only the descriptor is addressable by both. Read it with
   // dtensor_check() -- a plain load would cache a stale copy in the reader's L1.
+  // A kernel that writes the descriptor itself has to make sure its stores (this
+  // zero included) have reached the last-level cache before the start: vx_dtensor.h.
   uint32_t done;
 } dtensor_desc_t;
 
 // Byte offset of the completion flag, for the atomic accessor in vx_dtensor.h.
 #define DTENSOR_DONE_OFFSET 60
+
+// ---------------------------------------------------------------------------
+// Descriptors the RTL engines do not run.
+//
+// The RTL engines check a descriptor when they read it. One that fails a check is
+// not executed: D is not written, and the completion flag receives
+// DTENSOR_DONE_ERROR | code instead of DTENSOR_DONE_OK. A caller that waits for a
+// non-zero flag therefore still returns, and tells the two apart by the top bit.
+// When several checks fail the lowest code is reported.
+//
+// SimX does not make these checks. It aborts on a descriptor it cannot run, and it
+// computes two layouts the RTL rejects: operands that are not word aligned (code 7)
+// and overlapping rows of D (code 8). Software that must run on both keeps to the
+// rules below.
+// ---------------------------------------------------------------------------
+#define DTENSOR_DONE_OK    1u
+#define DTENSOR_DONE_ERROR 0x80000000u
+
+#define DTENSOR_ERR_DESC_ALIGN 1 // the descriptor does not start on a 64-byte boundary
+#define DTENSOR_ERR_DIM_ZERO   2 // M, N or K is zero
+#define DTENSOR_ERR_FLAGS      3 // a flag bit outside DTENSOR_FLAG_ALL is set
+#define DTENSOR_ERR_SHAPE_N    4 // shape_n_size is zero or larger than this engine's tile
+#define DTENSOR_ERR_SHAPE_POL  5 // shape_policy is not zero
+#define DTENSOR_ERR_FORMAT     6 // not fp16 sources with an fp32 destination (the RTL array's format)
+#define DTENSOR_ERR_WORD_ALIGN 7 // ptrA, ptrB, ptrD (and ptrC unless ZERO_ACC) are multiples of 4 bytes; ldmA and ldmB are even
+#define DTENSOR_ERR_LDM        8 // the rows of D overlap: M > 1 and ldmD < N
 
 #ifdef __cplusplus
 static_assert(sizeof(dtensor_desc_t) == 64, "dtensor_desc_t must be 64 bytes");

@@ -13,7 +13,7 @@ SAIF_INST ?=
 OPT_LEVEL ?= 3
 export OPT_LEVEL
 
-.PHONY: unittest scope mem_unit lmem cache fpu tcu dxa tex raster om rtu rtu_top cp core issue vortex top
+.PHONY: unittest scope mem_unit lmem cache fpu tcu dxa dtcu tex raster om rtu rtu_top cp core issue vortex top
 
 unittest:
 	mkdir -p unittest/$(BUILD_DIR)
@@ -74,6 +74,12 @@ dxa:
 	mkdir -p dxa/$(BUILD_DIR)
 	cp dxa/Makefile dxa/$(BUILD_DIR)
 	$(MAKE) -C dxa/$(BUILD_DIR) clean && $(MAKE) -C dxa/$(BUILD_DIR) > dxa/$(BUILD_DIR)/build.log 2>&1 &
+
+# one DTCU engine: ENGINE=socket (default) or ENGINE=cluster, see dtcu/Makefile
+dtcu:
+	mkdir -p dtcu/$(BUILD_DIR)
+	cp dtcu/Makefile dtcu/$(BUILD_DIR)
+	$(MAKE) -C dtcu/$(BUILD_DIR) clean && $(MAKE) -C dtcu/$(BUILD_DIR) > dtcu/$(BUILD_DIR)/build.log 2>&1 &
 
 cp:
 	mkdir -p cp/$(BUILD_DIR)

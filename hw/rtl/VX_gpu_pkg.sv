@@ -194,6 +194,17 @@ package VX_gpu_pkg;
     // Shared by every VX_mem_bus_if instance that carries attr.
     // is_flush at LSB so dcr_flush can drive it deterministically.
     typedef struct packed {
+    `ifdef VX_CFG_EXT_DTCU_ENABLE
+        // A D store of a socket DTCU. No cache acts on this bit, it travels
+        // with the write; the socket uses it to count these stores out when
+        // L2 takes them (VX_dtcu_fence).
+        logic                        dstore;       // MEM_ATTR_DSTORE_OFFS
+        // The requester waits for a response to this write (DTCU D stores).
+        // The first cache that takes the write answers it and clears the bit
+        // on everything it sends further down, so exactly one response comes
+        // back. Above the amo field: the offsets below do not move.
+        logic                        wack;         // MEM_ATTR_WACK_OFFS
+    `endif
         amo_req_t                    amo;          // at MEM_ATTR_AMO_OFFS=3 (valid + op + unsigned + hart_id)
         logic                        is_addr_local; // MEM_ATTR_LOCAL_OFFS = 2
         logic                        is_addr_io;    // MEM_ATTR_IO_OFFS    = 1
@@ -209,6 +220,10 @@ package VX_gpu_pkg;
     localparam MEM_ATTR_IO_OFFS     = 1;
     localparam MEM_ATTR_LOCAL_OFFS  = 2;
     localparam MEM_ATTR_AMO_OFFS    = 3;        // amo_req_t cast site (valid + op + unsigned + hart_id)
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    localparam MEM_ATTR_WACK_OFFS   = MEM_ATTR_AMO_OFFS + AMO_REQ_BITS;
+    localparam MEM_ATTR_DSTORE_OFFS = MEM_ATTR_WACK_OFFS + 1;
+`endif
 
     // Total width of the mem-bus attr field. Use this as the parameter
     // default for VX_mem_bus_if's ATTR_WIDTH parameter and as the
@@ -517,6 +532,9 @@ package VX_gpu_pkg;
 `ifdef EXT_GFX_ANY_ENABLE
     localparam INST_SFU_GFXW =   4'hE;  // shared graphics window (SETW/GETW/GETWF) + RTU trace ops
 `endif
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    localparam INST_SFU_DTCU =   4'hF;  // disaggregated tensor core: submit a GEMM descriptor
+`endif
     localparam INST_SFU_BITS =   4;
 
     function automatic logic [3:0] inst_sfu_csr(input logic [2:0] funct3);
@@ -783,6 +801,14 @@ package VX_gpu_pkg;
     `PACKAGE_ASSERT($bits(dxa_args_t) == INST_ARGS_BITS)
 `endif
 
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    typedef struct packed {
+        logic [INST_ARGS_BITS-2:0] __padding;
+        logic engine; // which engine takes the descriptor: 0 socket, 1 cluster
+    } dtcu_args_t;
+    `PACKAGE_ASSERT($bits(dtcu_args_t) == INST_ARGS_BITS)
+`endif
+
 `ifdef VX_CFG_EXT_TCU_ENABLE
     typedef struct packed {
         logic is_last_uop;    // WGMMA: set on last sub-uop of an expansion
@@ -860,6 +886,9 @@ package VX_gpu_pkg;
         wctl_args_t wctl;
     `ifdef VX_CFG_EXT_DXA_ENABLE
         dxa_args_t  dxa;
+    `endif
+    `ifdef VX_CFG_EXT_DTCU_ENABLE
+        dtcu_args_t dtcu;
     `endif
     `ifdef VX_CFG_EXT_TCU_ENABLE
         tcu_args_t  tcu;
@@ -1102,6 +1131,18 @@ package VX_gpu_pkg;
     } dxa_perf_t;
 `endif
 
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    // Counters of one DTCU engine. The other counters of the DTCU classes
+    // (VX_CSR_MPM_DTCU_*) describe SimX's timing model and read as zero.
+    typedef struct packed {
+        logic [PERF_CTR_BITS-1:0] op_reqs;          // operand lines requested (A, B, C)
+        logic [PERF_CTR_BITS-1:0] out_reqs;         // D lines stored
+        logic [PERF_CTR_BITS-1:0] instr_tcu;        // FEDP operations started
+        logic [PERF_CTR_BITS-1:0] busy_cycles;
+        logic [PERF_CTR_BITS-1:0] desc_wait_cycles; // waiting for a descriptor read
+    } dtcu_perf_t;
+`endif
+
 `ifdef VX_CFG_EXT_TEX_ENABLE
     typedef struct packed {
         logic [PERF_CTR_BITS-1:0] mem_reads;
@@ -1159,6 +1200,10 @@ package VX_gpu_pkg;
         mem_perf_t   mem;
     `ifdef VX_CFG_EXT_DXA_ENABLE
         dxa_perf_t   dxa;
+    `endif
+    `ifdef VX_CFG_EXT_DTCU_ENABLE
+        dtcu_perf_t  dtcu_cluster; // the engine of the core's cluster
+        dtcu_perf_t  dtcu_socket;  // the engine of the core's socket
     `endif
     `ifdef VX_CFG_EXT_TEX_ENABLE
         tex_perf_t   tex;
@@ -1350,13 +1395,49 @@ package VX_gpu_pkg;
     // Memory request data bits (mem transacts in sectors)
     localparam DCACHE_MEM_DATA_WIDTH = (DCACHE_SECTOR_SIZE * 8);
 
-    // Memory request tag bits (computed with DCACHE_TAG_WIDTH since
+    // Tag of a DTCU memory request: {kind, window slot} of the engine
+    // (VX_dtcu_pkg::DTCU_TAG_W) under the usual uuid field, which the engine
+    // leaves at zero.
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    localparam DTCU_MEM_TAG_BITS    = 6;
+    localparam DTCU_MEM_TAG_WIDTH   = UUID_WIDTH + DTCU_MEM_TAG_BITS;
+
+    // The cores go before the engines on the cache lanes they share, but at
+    // most this many of their requests go ahead of a waiting engine request
+    // (VX_mem_bus_prio_arb). SimX has the same bound for L2; there 0 switches
+    // it off. The RTL always has one: an AMO holds a bank of the last-level
+    // cache for several cycles here, so threads that poll a completion flag
+    // can fill a lane for ever, and without a bound the engine that has to
+    // set the flag is never served.
+    localparam DTCU_BYPASS_LIMIT    = (`VX_CFG_L2_ARB_ENGINE_BYPASS_LIMIT != 0) ? `VX_CFG_L2_ARB_ENGINE_BYPASS_LIMIT : 8;
+
+    // Tag of a DTCU start request. A core has one start in flight, so its own
+    // tag carries nothing; each arbiter on the way to the engine adds the
+    // index of the input it granted.
+    localparam DTCU_START_TAG_WIDTH         = 1;
+    localparam DTCU_SOCKET_START_TAG_WIDTH  = DTCU_START_TAG_WIDTH + `CLOG2(`VX_CFG_SOCKET_SIZE);
+    localparam DTCU_CLUSTER_START_TAG_WIDTH = DTCU_SOCKET_START_TAG_WIDTH + `CLOG2(NUM_SOCKETS);
+`endif
+
+    // Tag on the core side of the socket's dcache cluster. The D port of the
+    // socket DTCU shares request lane 0 of the socket's first core through a
+    // two-input arbiter in front of the cluster (VX_socket). The inputs of
+    // that arbiter carry whichever of the two tags is wider, and its select
+    // bit widens the tag the cluster sees by one.
+`ifdef VX_CFG_EXT_DTCU_SOCKET_ENABLE
+    localparam DCACHE_DPORT_TAG_WIDTH = `MAX(DCACHE_TAG_WIDTH, DTCU_MEM_TAG_WIDTH);
+    localparam DCACHE_BUS_TAG_WIDTH   = DCACHE_DPORT_TAG_WIDTH + 1;
+`else
+    localparam DCACHE_BUS_TAG_WIDTH   = DCACHE_TAG_WIDTH;
+`endif
+
+    // Memory request tag bits (computed with DCACHE_BUS_TAG_WIDTH since
     // VX_cache_cluster sees the post-arb tag width). The bypass tag encodes the
     // in-block offset at the mem granule, so it uses the sector, not the line.
 `ifdef VX_CFG_DCACHE_ENABLE
-    localparam DCACHE_MEM_TAG_WIDTH = `CACHE_CLUSTER_NC_MEM_TAG_WIDTH(`VX_CFG_DCACHE_MSHR_SIZE, DCACHE_NUM_BANKS, DCACHE_NUM_REQS, L1_MEM_PORTS, DCACHE_SECTOR_SIZE, DCACHE_WORD_SIZE, DCACHE_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_DCACHES, UUID_WIDTH);
+    localparam DCACHE_MEM_TAG_WIDTH = `CACHE_CLUSTER_NC_MEM_TAG_WIDTH(`VX_CFG_DCACHE_MSHR_SIZE, DCACHE_NUM_BANKS, DCACHE_NUM_REQS, L1_MEM_PORTS, DCACHE_SECTOR_SIZE, DCACHE_WORD_SIZE, DCACHE_BUS_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_DCACHES, UUID_WIDTH);
 `else
-    localparam DCACHE_MEM_TAG_WIDTH = `CACHE_CLUSTER_BYPASS_MEM_TAG_WIDTH(DCACHE_NUM_REQS, L1_MEM_PORTS, DCACHE_SECTOR_SIZE, DCACHE_WORD_SIZE, DCACHE_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_DCACHES);
+    localparam DCACHE_MEM_TAG_WIDTH = `CACHE_CLUSTER_BYPASS_MEM_TAG_WIDTH(DCACHE_NUM_REQS, L1_MEM_PORTS, DCACHE_SECTOR_SIZE, DCACHE_WORD_SIZE, DCACHE_BUS_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_DCACHES);
 `endif
 
     // L1 dcache is the LLC iff neither L2 nor L3 is enabled.
@@ -1544,7 +1625,20 @@ package VX_gpu_pkg;
     localparam DXA_L2_ARB_TAG_BITS  = `VX_CFG_EXT_DXA_ENABLED * `CLOG2(2);
 
     // Core request tag bits (includes DXA arb overhead when enabled)
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    // With the DTCU every L2 request lane has its own fixed-priority arbiter
+    // over the rows that share the lane: the socket's L1, a DXA port, and on
+    // lane 0 also the cluster DTCU and the funnel that collects the read ports
+    // of the socket DTCUs. All rows are widened to one tag width and every
+    // lane carries the select bits of the lane with the most rows.
+    localparam L2_DTCU_ROWS          = `VX_CFG_EXT_DTCU_CLUSTER_ENABLED + `VX_CFG_EXT_DTCU_SOCKET_ENABLED;
+    localparam L2_LANE0_ROWS         = 1 + `VX_CFG_EXT_DXA_ENABLED + L2_DTCU_ROWS;
+    localparam DTCU_FUNNEL_TAG_WIDTH = DTCU_MEM_TAG_WIDTH + `CLOG2(NUM_SOCKETS);
+    localparam L2_ARB_IN_TAG_WIDTH   = `MAX(L1_MEM_ARB_TAG_WIDTH, DTCU_FUNNEL_TAG_WIDTH);
+    localparam L2_TAG_WIDTH          = L2_ARB_IN_TAG_WIDTH + `CLOG2(L2_LANE0_ROWS);
+`else
     localparam L2_TAG_WIDTH         = L1_MEM_ARB_TAG_WIDTH + DXA_L2_ARB_TAG_BITS;
+`endif
 
     // Memory request data bits (mem transacts in sectors)
     localparam L2_MEM_DATA_WIDTH	= (L2_SECTOR_SIZE * 8);

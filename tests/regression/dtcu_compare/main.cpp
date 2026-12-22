@@ -509,7 +509,7 @@ int main(int argc, char** argv) {
               << " errors_dsock=" << errors_dsock
               << " cross_errors=" << cross_errors
               << " engine_errors=" << engine_errors << std::endl;
-    return total;
+    return 1; // not the count: an exit status of 256 would read as 0
   }
 
   std::cout << "PASSED!" << std::endl;

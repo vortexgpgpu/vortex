@@ -244,8 +244,15 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
             .busy               (per_cluster_busy[cluster_id])
         );
     end
+    // A block waiting in the output buffers of the dispatch arbiter is on its
+    // way to a cluster (see VX_socket).
+    wire [`VX_CFG_NUM_CLUSTERS-1:0] per_cluster_kmu_valid;
+    for (genvar i = 0; i < `VX_CFG_NUM_CLUSTERS; ++i) begin : g_per_cluster_kmu_valid
+        assign per_cluster_kmu_valid[i] = per_cluster_kmu_bus_if[i].valid;
+    end
+
     wire busy_r;
-    `BUFFER_EX(busy_r, kmu_busy | dcr_bus_if.req_valid | (|per_cluster_busy), 1'b1, 1, (`VX_CFG_NUM_CLUSTERS > 1));
+    `BUFFER_EX(busy_r, kmu_busy | dcr_bus_if.req_valid | (|per_cluster_busy) | (|per_cluster_kmu_valid), 1'b1, 1, (`VX_CFG_NUM_CLUSTERS > 1));
     assign busy = busy_r | kmu_busy | dcr_bus_if.req_valid;
 
 `ifdef PERF_ENABLE

@@ -382,6 +382,31 @@ import VX_fpu_pkg::*;
                         endcase
                     end
                 `endif
+                `ifdef VX_CFG_EXT_DTCU_ENABLE
+                    // One class per engine; both use the same counter numbers.
+                    // The counters of SimX's timing model that the RTL does
+                    // not keep read as zero.
+                    `VX_DCR_MPM_CLASS_DTCU_CLUSTER: begin
+                        case (read_addr)
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_OP_REQS,   read_data_ro_w, sysmem_perf.dtcu_cluster.op_reqs);
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_OUT_REQS,  read_data_ro_w, sysmem_perf.dtcu_cluster.out_reqs);
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_DESC_WAIT, read_data_ro_w, sysmem_perf.dtcu_cluster.desc_wait_cycles);
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_BUSY,      read_data_ro_w, sysmem_perf.dtcu_cluster.busy_cycles);
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_INSTR_TCU, read_data_ro_w, sysmem_perf.dtcu_cluster.instr_tcu);
+                        default:;
+                        endcase
+                    end
+                    `VX_DCR_MPM_CLASS_DTCU_SOCKET: begin
+                        case (read_addr)
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_OP_REQS,   read_data_ro_w, sysmem_perf.dtcu_socket.op_reqs);
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_OUT_REQS,  read_data_ro_w, sysmem_perf.dtcu_socket.out_reqs);
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_DESC_WAIT, read_data_ro_w, sysmem_perf.dtcu_socket.desc_wait_cycles);
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_BUSY,      read_data_ro_w, sysmem_perf.dtcu_socket.busy_cycles);
+                        `CSR_READ_64(`VX_CSR_MPM_DTCU_INSTR_TCU, read_data_ro_w, sysmem_perf.dtcu_socket.instr_tcu);
+                        default:;
+                        endcase
+                    end
+                `endif
                 `ifdef VX_CFG_EXT_TCU_ENABLE
                     `VX_DCR_MPM_CLASS_TCU: begin
                         case (read_addr)

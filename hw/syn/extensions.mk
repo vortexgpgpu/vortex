@@ -52,6 +52,27 @@ ifneq (,$(filter -DVX_CFG_EXT_DXA_ENABLE, $(XCONFIGS)))
 	RTL_INCLUDE += -I$(RTL_DIR)/dxa
 endif
 
+# Add DTCU extension sources. The engines are built from the in-core TCU's
+# FEDP and move 64-byte dcache words, so they need the TCU and 32 threads.
+ifneq (,$(filter -DVX_CFG_EXT_DTCU_ENABLE, $(XCONFIGS)))
+ifeq (,$(filter -DVX_CFG_EXT_TCU_ENABLE, $(XCONFIGS)))
+$(error VX_CFG_EXT_DTCU_ENABLE needs VX_CFG_EXT_TCU_ENABLE: the DTCU RTL is built from the in-core TCU's FEDP)
+endif
+ifeq (,$(filter -DVX_CFG_NUM_THREADS=32, $(XCONFIGS)))
+$(error VX_CFG_EXT_DTCU_ENABLE needs VX_CFG_NUM_THREADS=32: the DTCU RTL is written for the 4-word FEDP and 64-byte dcache words)
+endif
+ifeq (,$(filter -DVX_CFG_L2_ENABLE, $(XCONFIGS)))
+$(error VX_CFG_EXT_DTCU_ENABLE needs VX_CFG_L2_ENABLE: the engines read their operands and write the done flag at L2)
+endif
+ifneq (,$(filter -DVX_CFG_EXT_DTCU_SOCKET_ENABLE, $(XCONFIGS)))
+ifeq (,$(filter -DVX_CFG_DCACHE_WORD_SIZE=64, $(XCONFIGS)))
+$(error the socket DTCU stores whole 64-byte lines through the dcache, but the dcache word is narrower here (XLEN=32): add -DVX_CFG_DCACHE_WORD_SIZE=64, or leave the socket engine out with -DVX_CFG_EXT_DTCU_SOCKET_DISABLE)
+endif
+endif
+	RTL_PKGS += $(RTL_DIR)/dtcu/VX_dtcu_pkg.sv
+	RTL_INCLUDE += -I$(RTL_DIR)/dtcu
+endif
+
 # Add shared graphics-window sources (present for any graphics extension)
 ifneq (,$(filter -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/gfx/VX_gfx_window_pkg.sv

@@ -51,6 +51,26 @@ extern "C" {
 // output is visible, and a consumer distinguishes "finished" from "not started" by
 // that transition alone.
 //
+// The engine reads the descriptor, A and B at the last-level cache, not through the cache
+// of the core that submits. A store issued shortly before the start may still be on its
+// way there, and the start does not wait for it: the engine then runs with the old
+// contents and nothing reports it (the model and the RTL behave alike here). Descriptors
+// and operands that the host uploaded before the launch are safe. A kernel that writes a
+// descriptor itself must see its stores arrive before it submits: zero `done` with an
+// atomic exchange, then read the last words it wrote back with an atomic (as
+// dtensor_check does for the flag) until they hold the new values. An AMO resolves at
+// the last-level cache and takes the same way as the stores to that line, so every
+// earlier store to the line has arrived when it returns them. A fence in front of the
+// start is not enough, the start does not wait for the fence either.
+// tests/regression/dtcu_kdesc does exactly this.
+//
+// C is read where D goes: by the cluster engine at the last-level cache, by the socket
+// engine through the dcache of its socket, like a load of a core there. If something
+// outside that socket wrote C last (the cluster engine, another socket, the DXA) and this
+// dcache still holds an older copy of a line, the engine uses the older copy, even when
+// the writer's `done` has been seen. Drop such copies first: an atomic on the line (OR
+// with 0) from a core of that socket does it.
+//
 // Queued descriptors are independent of each other. The engine may fetch the operand
 // lines of a queued descriptor before the D of the one ahead of it has been stored (the
 // first tile's lines under the descriptor lookahead; every later line too when the
@@ -95,6 +115,12 @@ static inline uint32_t dtensor_cluster_start(uint64_t desc_addr) {
 // to `lw` plus a fence, which still hits the core's own cached copy. Only an AMO takes
 // the cache's AmoProbe path, which invalidates that copy and resolves at the LLC.
 // OR-with-zero is the read-only RMW -- it returns the value and changes nothing.
+//
+// Poll with one thread and pause between two checks. Each check is an AMO that keeps a
+// bank of the last-level cache busy for several cycles, and the engine needs that cache
+// for its operands. When many threads poll without a pause the RTL still guarantees that
+// the engine moves on, but it gets only a small share of the cache and runs many times
+// slower.
 static inline uint32_t dtensor_check(uint64_t desc_addr) {
   uint32_t* flag = (uint32_t*)(uintptr_t)(desc_addr + DTENSOR_DONE_OFFSET);
   return __atomic_fetch_or(flag, 0u, __ATOMIC_ACQUIRE);

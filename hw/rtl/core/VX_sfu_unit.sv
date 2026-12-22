@@ -41,6 +41,10 @@ import VX_raster_pkg::*;
     VX_txbar_bus_if.slave   dxa_txbar_bus_if,
 `endif
 
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    VX_dtcu_bus_if.master   dtcu_bus_if,
+`endif
+
 `ifdef VX_CFG_EXT_TEX_ENABLE
     VX_tex_bus_if.master    tex_bus_if,
 `endif
@@ -73,7 +77,7 @@ import VX_raster_pkg::*;
     `UNUSED_SPARAM (INSTANCE_ID)
     localparam BLOCK_SIZE   = 1;
     localparam NUM_LANES    = `VX_CFG_NUM_SFU_LANES;
-    localparam PE_COUNT     = 2 + `VX_CFG_EXT_DXA_ENABLED + `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_OM_ENABLED + `VX_CFG_EXT_RASTER_ENABLED + `EXT_GFX_ANY_ENABLED;
+    localparam PE_COUNT     = 2 + `VX_CFG_EXT_DXA_ENABLED + `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_OM_ENABLED + `VX_CFG_EXT_RASTER_ENABLED + `EXT_GFX_ANY_ENABLED + `VX_CFG_EXT_DTCU_ENABLED;
     localparam PE_SEL_BITS  = `CLOG2(PE_COUNT);
     localparam PE_IDX_WCTL  = 0;
     localparam PE_IDX_CSRS  = 1;
@@ -91,6 +95,9 @@ import VX_raster_pkg::*;
 `endif
 `ifdef EXT_GFX_ANY_ENABLE
     localparam PE_IDX_GFXW  = 2 + `VX_CFG_EXT_DXA_ENABLED + `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_OM_ENABLED + `VX_CFG_EXT_RASTER_ENABLED;
+`endif
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    localparam PE_IDX_DTCU  = 2 + `VX_CFG_EXT_DXA_ENABLED + `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_OM_ENABLED + `VX_CFG_EXT_RASTER_ENABLED + `EXT_GFX_ANY_ENABLED;
 `endif
 
     VX_execute_if #(
@@ -149,6 +156,11 @@ import VX_raster_pkg::*;
     `ifdef EXT_GFX_ANY_ENABLE
         if (per_block_execute_if[0].data.op_type == INST_SFU_GFXW) begin
             pe_select = PE_SEL_BITS'(PE_IDX_GFXW);
+        end
+    `endif
+    `ifdef VX_CFG_EXT_DTCU_ENABLE
+        if (per_block_execute_if[0].data.op_type == INST_SFU_DTCU) begin
+            pe_select = PE_SEL_BITS'(PE_IDX_DTCU);
         end
     `endif
     end
@@ -228,6 +240,19 @@ import VX_raster_pkg::*;
     assign txbar_bus_if.valid = 1'b0;
     assign txbar_bus_if.data = 'x;
     `UNUSED_VAR (txbar_bus_if.ready)
+`endif
+
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    VX_dtcu_unit #(
+        .INSTANCE_ID (`SFORMATF(("%s-dtcu", INSTANCE_ID))),
+        .NUM_LANES   (NUM_LANES)
+    ) dtcu_unit (
+        .clk         (clk),
+        .reset       (reset),
+        .execute_if  (pe_execute_if[PE_IDX_DTCU]),
+        .result_if   (pe_result_if[PE_IDX_DTCU]),
+        .dtcu_bus_if (dtcu_bus_if)
+    );
 `endif
 
 `ifdef EXT_GFX_ANY_ENABLE

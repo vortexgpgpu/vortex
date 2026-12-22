@@ -141,6 +141,22 @@ module VX_core_top import VX_gpu_pkg::*;
     assign rtu_bus_if.rsp_data  = '0;
 `endif
 
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    // There is no engine next to a standalone core: a start is answered like
+    // a full queue (ticket 0).
+    VX_dtcu_bus_if #(
+        .TAG_WIDTH (DTCU_START_TAG_WIDTH)
+    ) dtcu_bus_if();
+
+    VX_dtcu_bus_nak #(
+        .TAG_WIDTH (DTCU_START_TAG_WIDTH)
+    ) dtcu_nak (
+        .clk    (clk),
+        .reset  (reset),
+        .bus_if (dtcu_bus_if)
+    );
+`endif
+
 `ifdef EXT_GFX_ANY_ENABLE
     VX_dcr_flush_if cluster_flush_if();
     assign cluster_flush_if.done = 1'b1;
@@ -254,6 +270,9 @@ module VX_core_top import VX_gpu_pkg::*;
     `endif
     `ifdef EXT_GFX_ANY_ENABLE
         .cluster_flush_if(cluster_flush_if),
+    `endif
+    `ifdef VX_CFG_EXT_DTCU_ENABLE
+        .dtcu_bus_if    (dtcu_bus_if),
     `endif
 
         .kmu_bus_if     (kmu_bus_if),

@@ -13,6 +13,19 @@
 
 `include "VX_cache_define.vh"
 
+// VX_CACHE_ORDER_FIX closes two windows in which requests for the same bytes
+// are applied in the wrong order:
+//  - a core request for the line whose pending chain is being drained entered
+//    the pipeline before the rest of that chain (see creq_fwd_hold);
+//  - the write-back of an AMO entered the pipeline behind a store that was
+//    still on its way to the commit stage, and overwrote it (see amo_wb_wait).
+// It is on in builds with the DTCU and off elsewhere, so that other builds
+// keep their cycle counts until the fix is adopted for all of them. (SimX
+// has a knob of the same name for the same kind of problem in its model.)
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+`define VX_CACHE_ORDER_FIX
+`endif
+
 module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID= "",
     parameter BANK_ID           = 0,
@@ -311,7 +324,21 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // fill is held off while a forward drain is in progress so the staged
     // sector is not overwritten mid-chain.
     wire replay_mux    = replay_valid && ~fwd_head;
-    wire fill_mux      = mem_rsp_valid && ~fwd_pending && ~fill_inflight;
+    // The AMO engine of a last-level bank commits one line at a time: it has
+    // one compute stage, and its write-back queue holds the words of one line.
+    // Core requests wait while a commit is in flight, but a fill would bring
+    // the next chain, and an AMO of another line replayed from it overwrites
+    // the result in the compute stage or finds the queue full: the update of
+    // the first AMO is lost. So a fill waits as well. This cannot lock up: the
+    // commit needs an entry of the MSHR for its write-back, and the AMO that
+    // commits has just given one back.
+    wire fill_amo_hold;
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    assign fill_amo_hold = amo_commit_busy;
+`else
+    assign fill_amo_hold = 1'b0;
+`endif
+    wire fill_mux      = mem_rsp_valid && ~fwd_pending && ~fill_inflight && ~fill_amo_hold;
 
     wire replay_grant  = ~init_valid;
     wire replay_enable = replay_grant && replay_mux;
@@ -321,18 +348,64 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire flush_enable  = flush_grant && flush_valid;
     wire creq_grant    = flush_grant && ~flush_enable;
 
+    // While the forward port serves the reads at the head of a pending chain,
+    // the replay is masked from the arbiter and a core request can be granted.
+    // If that request is for the same line, it enters the pipeline ahead of
+    // the entries still in the chain: it hits the line that was just filled,
+    // and a store that waits in the chain is replayed after it. A younger
+    // load then misses the bytes of that older store, and a younger store is
+    // overwritten by it. Such a request waits until the chain has gone
+    // through; requests for other lines are not held.
+    // An AMO waits as well, whatever its line: the chain may hold an AMO, and
+    // replays are not held off by a commit in flight, so an AMO admitted here
+    // would still be in the compute stage when the replayed one arrives.
+    wire creq_fwd_hold;
+`ifdef VX_CACHE_ORDER_FIX
+    assign creq_fwd_hold = fwd_pending && ((core_req_addr == fbuf_addr_r) || core_req_amo.amo_valid);
+`else
+    assign creq_fwd_hold = 1'b0;
+`endif
+
     // A core-request slot fires from a real core_req or a pending LLC AMO
     // writeback (synthetic write injected after a commit); mutually exclusive.
     // amo_commit_busy/req_input_defer enforce AMO ordering (0 for non-AMO banks).
-    wire amo_creq_path = core_req_valid && ~amo_commit_busy && ~req_input_defer;
-    wire amo_wb_path   = amo_wb_pending && ~amo_hit_st1;
+    wire amo_creq_path = core_req_valid && ~amo_commit_busy && ~req_input_defer && ~creq_fwd_hold;
+    // The write-back of an AMO carries the bytes the AMO computed. A store to
+    // the same bytes that commits while the write-back still waits in its
+    // queue removes them from it. A store that is in the pipeline when the
+    // write-back enters behind it cannot do that any more: it commits first
+    // and the write-back then puts the older bytes over it (a store that
+    // follows an AMO in the same pending chain is lost this way, for example
+    // the DTCU's done flag behind a core's poll of it). So the write-back
+    // waits for an empty pipeline: every store has then either committed and
+    // taken its bytes out of the queue entry, or enters after the write-back.
+    wire amo_wb_wait;
+`ifdef VX_CACHE_ORDER_FIX
+    assign amo_wb_wait = pipe_inflight;
+`else
+    assign amo_wb_wait = 1'b0;
+`endif
+    wire amo_wb_path   = amo_wb_pending && ~amo_hit_st1 && ~amo_wb_wait;
     wire creq_enable   = creq_grant && (amo_creq_path || amo_wb_path);
 
-    assign replay_ready   = replay_grant && ~fwd_head && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
-    assign mem_rsp_ready  = fill_grant && ~fwd_pending && ~fill_inflight && ~(WRITEBACK && mreq_queue_alm_full) && ~pipe_stall;
+    // A write-through bank sends a store down on its first pass only; the
+    // replay of a store sends nothing (see mreq_queue_push). Waiting for room
+    // in the memory request queue is therefore not needed, and it is harmful:
+    // a pending replay keeps the bank from taking fills, the fills it does
+    // not take block the responses of the level below, and that level can in
+    // turn be what this bank's requests wait for.
+    wire replay_wait;
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    assign replay_wait = 1'b0;
+`else
+    assign replay_wait = !WRITEBACK && replay_rw && mreq_queue_alm_full;
+`endif
+    assign replay_ready   = replay_grant && ~fwd_head && ~replay_wait && ~pipe_stall;
+    assign mem_rsp_ready  = fill_grant && ~fwd_pending && ~fill_inflight && ~fill_amo_hold
+                         && ~(WRITEBACK && mreq_queue_alm_full) && ~pipe_stall;
     assign flush_ready    = flush_grant && ~(WRITEBACK && mreq_queue_alm_full) && ~pipe_stall;
     assign core_req_ready = creq_grant && ~mreq_queue_alm_full && ~mshr_alm_full && ~pipe_stall
-                         && ~amo_commit_busy && ~req_input_defer;
+                         && ~amo_commit_busy && ~req_input_defer && ~creq_fwd_hold;
 
     wire init_fire    = init_valid;
     wire replay_fire  = replay_valid && replay_ready;
@@ -425,6 +498,16 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         sel_req.req.is_passthru_fill = is_passthru_fill_sel;
         sel_req.req.rw       = replay_mux ? replay_rw : (amo_wb_pending ? 1'b1 : core_req_rw);
         sel_req.req.attr     = amo_wb_pending ? amo_wb_attr : (core_req_valid ? core_req_attr : '0);
+    `ifdef VX_CFG_EXT_DTCU_ENABLE
+        // The attr above is that of the request waiting at the input, also
+        // when a replay or a fill enters the pipeline instead of it. The
+        // wack attribute must not travel with such an entry: a replayed AMO
+        // would hand it on to its write-back request, and that request would
+        // then be acknowledged to a requester that never asked.
+        if (~(creq_grant && amo_creq_path)) begin
+            sel_req.req.attr[MEM_ATTR_WACK_OFFS] = 1'b0;
+        end
+    `endif
         sel_req.req.way_idx  = flush_way;
         sel_req.req.addr     = (init_valid | flush_valid) ? `CS_LINE_ADDR_WIDTH'(flush_sel)
                              : (replay_mux ? replay_addr : (fill_mux ? mem_rsp_addr
@@ -638,8 +721,14 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 
     // a passthru-AMO replay carries its result word instead of an installed
     // line, so it counts as a hit at the commit stage.
-    wire eff_hit_st1 = st1.lk.is_hit || is_amo_replay_st1;
     wire eff_hit_stc = stC.lk.is_hit || is_amo_replay_st1;
+    // The same for the request at S1, for the check below. is_amo_replay_st1
+    // describes the commit stage (the AMO engine is fed from stC), which is a
+    // later stage than S1 when LATENCY > 2: taken for S1 it made this check
+    // fail on every replayed AMO of a cache above the last level.
+    wire is_amo_replay_s1 = (AMO_ENABLE != 0) && (IS_LLC == 0)
+                         && st1.req.valid && st1.req.is_creq && st1.req.is_replay && st1.req.amo.amo_valid;
+    wire eff_hit_st1 = st1.lk.is_hit || is_amo_replay_s1;
     `RUNTIME_ASSERT (~(st1.req.valid && st1.req.is_replay && ~eff_hit_st1), ("missed mshr replay"))
 
     // ========================================================================
@@ -720,13 +809,19 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 
     // release the entry on a hit. A forwarded AMO keeps its entry until its
     // downstream response returns (fill/dequeue frees it), so never release it.
+    // The request in question is the one at S1. is_amo_fwd_st1 describes the
+    // commit stage, which is a later stage when LATENCY > 2: taken for S1 it
+    // kept the entry of whatever request followed a forwarded AMO (the entry
+    // was then never freed) and let go of the AMO's own entry on a hit.
+    wire is_amo_fwd_s1 = (AMO_ENABLE != 0) && (IS_LLC == 0)
+                      && st1.req.valid && st1.req.is_creq && ~st1.req.is_replay && st1.req.amo.amo_valid;
     wire mshr_release_st1;
     if (WRITEBACK) begin : g_mshr_release
-        assign mshr_release_st1 = st1.lk.is_hit && ~is_amo_fwd_st1;
+        assign mshr_release_st1 = st1.lk.is_hit && ~is_amo_fwd_s1;
     end else begin : g_mshr_release_ro
         // keep missed writes in MSHR if a pending entry exists for the line, so a
         // pending fill arriving without the write content replays them locally.
-        assign mshr_release_st1 = (st1.lk.is_hit || (st1.req.rw && ~st1.lk.mshr_pending)) && ~is_amo_fwd_st1;
+        assign mshr_release_st1 = (st1.lk.is_hit || (st1.req.rw && ~st1.lk.mshr_pending)) && ~is_amo_fwd_s1;
     end
     wire mshr_release_fire = mshr_finalize_st1 && mshr_release_st1 && ~pipe_stall;
 
@@ -929,7 +1024,26 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // not respond locally (its result returns via the passthru replay). Suppress
     // while a same-line AMO is chain-stalled so a held read enqueues once.
     // ========================================================================
-    wire crsp_queue_valid = do_read_stc && eff_hit_stc && ~is_amo_fwd_st1 && ~amo_chain_stall;
+    // Write acknowledgement. A write that carries the wack attribute is
+    // answered once, in the cycle it passes the commit stage for the first
+    // time: a write-through bank hands it to the memory request queue in that
+    // same cycle, and a writeback bank has either merged it into the line or
+    // parked it in the MSHR, where every later request for the line queues
+    // behind it. From this cycle on a read through this bank cannot return
+    // the bytes from before the write. The attribute is set only on the core
+    // request's own first pass (see the request select); a replay is excluded
+    // by name as well.
+    wire crsp_wack_stc;
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    if (WRITE_ENABLE != 0) begin : g_wack
+        assign crsp_wack_stc = do_write_stc && ~stC.req.is_replay && stC.req.attr[MEM_ATTR_WACK_OFFS];
+    end else begin : g_no_wack
+        assign crsp_wack_stc = 1'b0;
+    end
+`else
+    assign crsp_wack_stc = 1'b0;
+`endif
+    wire crsp_queue_valid = ((do_read_stc && eff_hit_stc && ~is_amo_fwd_st1) || crsp_wack_stc) && ~amo_chain_stall;
     wire crsp_queue_ready;
     // Plain-read responses byte-merge the AMO engine's in-flight writeback
     // bytes over the array word (stale until the writeback lands).
@@ -1167,6 +1281,15 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 
     assign mreq_queue_pop = mem_req_valid && mem_req_ready;
 
+    // A write acknowledgement is given by this bank (see the core response),
+    // so nothing it sends down asks for another one.
+    wire [`UP(MEM_ATTR_WIDTH)-1:0] mreq_queue_attr;
+`ifdef VX_CFG_EXT_DTCU_ENABLE
+    assign mreq_queue_attr = stC.req.attr & ~(`UP(MEM_ATTR_WIDTH)'(1) << MEM_ATTR_WACK_OFFS);
+`else
+    assign mreq_queue_attr = stC.req.attr;
+`endif
+
     VX_fifo_queue #(
         .DATAW    (1 + `CS_LINE_SECTOR_ADDR_WIDTH + SECTOR_SIZE + `CS_SECTOR_WIDTH + MEM_TAG_WIDTH + `UP(MEM_ATTR_WIDTH)),
         .DEPTH    (MREQ_QUEUE_SIZE),
@@ -1177,7 +1300,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .reset    (reset),
         .push     (mreq_queue_push),
         .pop      (mreq_queue_pop),
-        .data_in  ({mreq_queue_rw, mreq_queue_addr, mreq_queue_byteen, mreq_queue_data, mreq_queue_tag, stC.req.attr}),
+        .data_in  ({mreq_queue_rw, mreq_queue_addr, mreq_queue_byteen, mreq_queue_data, mreq_queue_tag, mreq_queue_attr}),
         .data_out ({mem_req_rw, mem_req_addr, mem_req_byteen, mem_req_data, mem_req_tag, mem_req_attr}),
         .empty    (mreq_queue_empty),
         .alm_full (mreq_queue_alm_full),
@@ -1272,7 +1395,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             `TRACE(3, ("%t: %s data-write: addr=0x%0h, way=%0d, line=%0d, wsel=%0d, byteen=0x%h (#%0d)\n", $time, INSTANCE_ID,
                 full_addr_st1, st1.req.way_idx, st1.req.addr[`CS_LINE_SEL_BITS-1:0], st1.req.word_idx, st1.req.byteen, req_uuid_st1))
         end
-        if (crsp_queue_fire) begin
+        if (crsp_queue_fire && crsp_wack_stc) begin
+            `TRACE(2, ("%t: %s core-wr-ack: addr=0x%0h, tag=0x%0h, req_idx=%0d (#%0d)\n", $time, INSTANCE_ID,
+                addr_stc, stC.req.tag, stC.req.req_idx, req_uuid_stc))
+        end else if (crsp_queue_fire) begin
             `TRACE(2, ("%t: %s core-rd-rsp: addr=0x%0h, tag=0x%0h, req_idx=%0d, data=0x%h (#%0d)\n", $time, INSTANCE_ID,
                 addr_stc, stC.req.tag, stC.req.req_idx, crsp_queue_data, req_uuid_stc))
         end

@@ -102,6 +102,11 @@ bool sim_trace_enabled() {
 class Processor::Impl {
 public:
   Impl() : dram_sim_(VX_CFG_PLATFORM_MEMORY_NUM_BANKS, VX_CFG_PLATFORM_MEMORY_DATA_SIZE, MEM_CLOCK_RATIO) {
+    // A program may open a device, release it and open another one (the DTCU
+    // tests do, once per engine). Verilator refuses to add a model to a context
+    // whose time has advanced, so every device starts its own time at zero.
+    timestamp = 0;
+
     // force random values for uninitialized signals
     Verilated::randReset(VERILATOR_RESET_VALUE);
     Verilated::randSeed(50);

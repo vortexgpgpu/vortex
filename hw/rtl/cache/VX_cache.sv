@@ -274,6 +274,14 @@ module VX_cache import VX_gpu_pkg::*; #(
         .NUM_OUTPUTS (NUM_BANKS),
         .DATAW       (CORE_REQ_DATAW),
         .PERF_CTR_BITS (PERF_CTR_BITS),
+    `ifdef VX_CFG_EXT_DTCU_SOCKET_ENABLE
+        // One queue per bank, whatever the number of requesters: a request
+        // accepted here reaches its bank before any that is accepted later.
+        // The done flag of the socket DTCU relies on it (VX_dtcu_fence). With
+        // a fan-out limit, more than 12 requesters would be split into groups
+        // with a queue each.
+        .MAX_FANOUT  (0),
+    `endif
         .ARBITER     ("R"),
         .OUT_BUF     (REQ_XBAR_BUF)
     ) core_req_xbar (

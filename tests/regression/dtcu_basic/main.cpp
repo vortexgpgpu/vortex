@@ -328,7 +328,7 @@ int main(int argc, char** argv) {
     std::cout << "Found " << std::dec << total_errors << " errors across "
               << ran << " engine(s)!" << std::endl;
     std::cout << "FAILED!" << std::endl;
-    return total_errors;
+    return 1; // not the count: an exit status of 256 would read as 0
   }
 
   std::cout << "dtcu_basic: " << ran << " engine(s) verified" << std::endl;
