@@ -22,15 +22,19 @@ PROJECT           = $($(DUT)_PRJ)
 TOP_LEVEL_ENTITY  = $(PROJECT)
 SRC_FILE          = $(PROJECT).sv
 FPU_IP            = $($(DUT)_IP)
-override CONFIGS += $($(DUT)_CFG)
+# The catalog's defines go under the caller's, so a build's own flags win
+# (config.mk folds the profile under both; common.mk merges them without one).
+override CONFIGS := $($(DUT)_CFG) $(CONFIGS)
 
 include ../common.mk
 
-# The DUT's clocks besides clk (project.tcl constrains them), and how Beacon's
-# elaboration treats its RAMs (circt_elaborate.sh -m) and which modules it
-# leaves as black boxes (-b). After common.mk: config.mk folds the PROFILE into
-# CONFIGS, which these may read.
+# The DUT's clocks besides clk (project.tcl constrains them), the modules
+# Vivado builds as black boxes (BLACKBOX), and how Beacon's elaboration treats
+# its RAMs (circt_elaborate.sh -m) and which modules it leaves as black boxes
+# (-b). After common.mk: config.mk folds the PROFILE into CONFIGS, which these
+# may read.
 export EXTRA_CLOCKS := $($(DUT)_CLOCKS)
+export BLACKBOX := $($(DUT)_BLACKBOX)
 BEACON_MEM_MODE := $(or $($(DUT)_BEACON_MEM),off)
 BEACON_BLACKBOX := $($(DUT)_BEACON_BLACKBOX)
 

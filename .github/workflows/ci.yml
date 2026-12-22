@@ -81,7 +81,7 @@ jobs:
           BASE: ${{ github.event.before }}
         run: |
           set -uo pipefail
-          INPUTS='^(hw/|VX_config\.toml$|VX_types\.toml$|VERSION$|ci/(asic_gate|synth_gate|synth_report)\.py$|ci/testcases/asic_gate\.yaml$|ci/baselines/synthesis/yosys/|\.github/workflows/asic_gate\.yml$)'
+          INPUTS='^(hw/|VX_config\.toml$|VX_types\.toml$|VERSION$|profiles/|ci/(asic_gate|synth_gate|synth_report|gen_config)\.py$|ci/testcases/(asic_gate|logic_gate)\.yaml$|ci/baselines/synthesis/yosys/|\.github/workflows/asic_gate\.yml$)'
           if git cat-file -e "${BASE}^{commit}" 2>/dev/null \
              && ! git diff --name-only "$BASE" HEAD | grep -qE "$INPUTS"; then
             echo "no synthesis input changed; the ASIC gate stays as it is"

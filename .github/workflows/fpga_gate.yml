@@ -2,15 +2,22 @@
 #
 # Licensed under the Apache License, Version 2.0 (the "License").
 #
-# fpga_gate — FPGA synthesis-regression gate on the self-hosted Vivado runner.
-# Synthesizes the DUT catalog (ci/testcases/fpga_gate.yaml) and asserts Fmax/LUT
-# against the golden results in ci/baselines/synthesis/xilinx/, so an RTL change
-# that costs timing closure or area cannot sit unnoticed on master.
+# fpga_gate — the FPGA gate on the self-hosted Vivado runner, in two modes:
 #
-# Builds are hours long, so the workflow has no schedule of its own: a nightly
-# cron on the runner's host runs ci/fpga_gate_dispatch.sh, which dispatches it
-# only when a synthesis input changed since the last gated commit (the state
-# file below). A quiet night creates no run. It always gates origin/master.
+#   components  Vivado out-of-context synthesis of the builds that list platform
+#               `vivado` in ci/testcases/logic_gate.yaml (the one component
+#               list), Fmax/LUT against ci/baselines/synthesis/xilinx/.
+#               Nightly.
+#   image       the u55c profile built as the native XRT image and run on the
+#               U55C (ci/fpga_image_gate.py, the `image:` block of
+#               ci/testcases/fpga_gate.yaml), card cycles against
+#               ci/baselines/fpga_image/u55c.json. Weekly.
+#
+# Builds are hours long, so the workflow has no schedule of its own: cron on the
+# runner's host runs ci/fpga_gate_dispatch.sh (nightly) and
+# ci/fpga_gate_dispatch.sh image (weekly), which dispatch it only when an input
+# changed since the last gated commit of that mode (the state files below). A
+# quiet night creates no run. It always gates origin/master.
 #
 # See docs/designs/continuous_integration.md §3.5.
 
@@ -19,15 +26,24 @@ name: FPGA Gate
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "components (Vivado OOC builds) or image (the u55c image on the card)"
+        type: choice
+        options: [components, image]
+        default: components
       builds:
-        description: "build ids/categories, space separated (blank = all)"
+        description: "components: build ids/groups, space separated (blank = all)"
         default: ""
       jobs:
-        description: "max parallel Vivado builds"
+        description: "components: max parallel Vivado builds"
         default: "2"
+      resume_from:
+        description: "image: resume an interrupted build from a vpl step (blank = none)"
+        default: ""
 
-# One synthesis sweep at a time: parallel Vivado runs would oversubscribe the
-# machine and make Fmax non-comparable. Never cancel a run in flight.
+# One run at a time, either mode: parallel Vivado runs would oversubscribe the
+# machine and make Fmax non-comparable, and the card takes one run at a time.
+# Never cancel a run in flight.
 concurrency:
   group: fpga-gate
   cancel-in-progress: false
@@ -35,7 +51,8 @@ concurrency:
 jobs:
   fpga_gate:
     runs-on: [self-hosted, linux, vivado]
-    timeout-minutes: 720
+    # The image's build alone takes most of a day.
+    timeout-minutes: ${{ github.event.inputs.mode == 'image' && 2160 || 720 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,7 +67,8 @@ jobs:
           set -euo pipefail
           SHA=$(git rev-parse HEAD)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "state=$HOME/.cache/vortex/fpga_gate.$(echo '${{ github.repository }}' | tr / _).sha" >> "$GITHUB_OUTPUT"
+          SUFFIX=$([ "${{ github.event.inputs.mode }}" = image ] && echo .image || true)
+          echo "state=$HOME/.cache/vortex/fpga_gate$SUFFIX.$(echo '${{ github.repository }}' | tr / _).sha" >> "$GITHUB_OUTPUT"
           echo "gating $SHA"
 
       # The synthesis flows fold asynchronous RAM reads into block RAM with
@@ -63,19 +81,20 @@ jobs:
         run: python3 -m pip install --quiet --user "pyslang>=11,<13"
 
       # The command is the one the catalog declares (ci/testcases/fpga_gate.yaml's
-      # single `run:` case), so what CI runs and what the catalog says cannot
-      # drift apart. Dispatch inputs only narrow it, and reach the shell through
-      # env vars: interpolating them into the script would let a dispatch value
+      # `xilinx` case), so what CI runs and what the catalog says cannot drift
+      # apart. Dispatch inputs only narrow it, and reach the shell through env
+      # vars: interpolating them into the script would let a dispatch value
       # execute arbitrary commands on the runner.
       - name: Run fpga_gate
         id: run
+        if: github.event.inputs.mode != 'image'
         env:
           IN_BUILDS: ${{ github.event.inputs.builds }}
           IN_JOBS: ${{ github.event.inputs.jobs }}
         run: |
           set -uo pipefail
           source ~/dev/xilinx_setup.sh
-          CMD=$(python3 -c "import yaml; print(yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'][0]['run'])")
+          CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'xilinx'))")
           ARGS=()
           for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
           [ -n "${IN_JOBS:-}" ] && ARGS+=(-j "$IN_JOBS")
@@ -84,11 +103,30 @@ jobs:
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 
+      # The image: built (or resumed), its kernel clock held at 300 MHz, its
+      # workloads run on the card. The command is the catalog's `image` case.
+      - name: Run the image
+        id: image
+        if: github.event.inputs.mode == 'image'
+        env:
+          IN_RESUME: ${{ github.event.inputs.resume_from }}
+        run: |
+          set -uo pipefail
+          source ~/dev/xilinx_setup.sh
+          CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'image'))")
+          ARGS=()
+          [ -n "${IN_RESUME:-}" ] && ARGS+=(--resume-from "$IN_RESUME")
+          rc=0
+          $CMD "${ARGS[@]}" --report fpga_image_report.json || rc=$?
+          [ -f fpga_image_report.json ] && python3 ci/fpga_image_gate.py --render fpga_image_report.json >> "$GITHUB_STEP_SUMMARY"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
       # Every build's metrics against its baseline, and why each build that did
       # not pass did not, on the run's own page. The same document is uploaded
       # below as a file a browser opens directly.
       - name: Summarize
-        if: always()
+        if: always() && github.event.inputs.mode != 'image'
         run: |
           set -uo pipefail
           python3 ci/synth_report.py --annotate error fpga_gate_report.json \
@@ -100,14 +138,14 @@ jobs:
       # The log is printed with workflow commands stopped, so nothing in it can
       # be read as one.
       - name: Failed build logs
-        if: always()
+        if: always() && github.event.inputs.mode != 'image'
         run: |
           set -uo pipefail
           TOKEN="log-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           python3 ci/synth_report.py --build-failed fpga_gate_report.json |
           while read -r id dut; do
-            log="build32_fpga_gate/hw/syn/xilinx/dut/fpga_gate_${id}_${dut}/build.log"
-            [ -f "$log" ] || continue
+            log=$(ls build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_${id}_${dut}/build.log 2>/dev/null | head -1)
+            [ -n "$log" ] || continue
             echo "::group::$id: last 200 lines of build.log"
             echo "::stop-commands::$TOKEN"
             tail -n 200 "$log"
@@ -120,37 +158,50 @@ jobs:
       # failed run is the record. An infra/build failure (2) does NOT record, so
       # the next night's dispatcher retries it.
       - name: Record gated SHA
-        if: steps.run.outputs.rc == '0' || steps.run.outputs.rc == '1'
+        if: >-
+          steps.run.outputs.rc == '0' || steps.run.outputs.rc == '1' ||
+          steps.image.outputs.rc == '0' || steps.image.outputs.rc == '1'
         run: |
           mkdir -p "$(dirname '${{ steps.gate.outputs.state }}')"
           echo "${{ steps.gate.outputs.sha }}" > "${{ steps.gate.outputs.state }}"
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event.inputs.mode != 'image'
         with:
           name: fpga-gate-report
           path: |
             fpga_gate_report.json
-            build32_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/build.log
-            build32_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/*.rpt
-            build32_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/synth_summary.csv
-            build32_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/ep.csv
+            build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/build.log
+            build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/*.rpt
+            build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/synth_summary.csv
+            build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/ep.csv
           # A build that dies in elaboration leaves only its build.log, so a
           # path matching nothing turns a red gate into a red X with no evidence.
           if-no-files-found: error
+
+      # The image's report, its build log and the routed timing summary.
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.inputs.mode == 'image'
+        with:
+          name: fpga-image-report
+          path: |
+            fpga_image_report.json
+            build*_fpga_image/hw/syn/xilinx/xrt/fpga_image_*.log
+            build*_fpga_image/hw/syn/xilinx/xrt/fpga_image_*/bin/*.rpt
+          if-no-files-found: warn
 
       # Unzipped, so the summary opens in the browser straight from the run
       # page, and the report it was rendered from downloads as itself. The
       # report holds everything a baseline records.
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && github.event.inputs.mode != 'image'
         with:
           path: fpga_gate_report.md
           archive: false
           overwrite: true
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && github.event.inputs.mode != 'image'
         with:
           path: fpga_gate_report.json
           archive: false
@@ -161,8 +212,8 @@ jobs:
       - name: Verdict
         if: always()
         run: |
-          case "${{ steps.run.outputs.rc }}" in
+          case "${{ steps.run.outputs.rc }}${{ steps.image.outputs.rc }}" in
             0) echo "fpga_gate passed" ;;
-            1) echo "::error::fpga_gate FAILED — Fmax/LUT moved beyond threshold vs baseline"; exit 1 ;;
+            1) echo "::error::fpga_gate FAILED — Fmax/LUT, the image's clock or card cycles moved beyond threshold, or a workload failed on the card"; exit 1 ;;
             *) echo "::error::fpga_gate build error (see logs)"; exit 1 ;;
           esac

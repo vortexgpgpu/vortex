@@ -1,8 +1,10 @@
 #!/bin/bash
-# Nightly dispatcher for the FPGA gate (.github/workflows/fpga_gate.yml), run
-# from cron on the host of the self-hosted Vivado runner:
+# Dispatcher for the FPGA gate (.github/workflows/fpga_gate.yml), run from cron
+# on the host of the self-hosted Vivado runner: the components nightly, the
+# u55c image on the card weekly.
 #
 #   0 3 * * *  <clone>/ci/fpga_gate_dispatch.sh >> ~/.cache/vortex/fpga_gate_dispatch.log 2>&1
+#   0 6 * * 6  <clone>/ci/fpga_gate_dispatch.sh image >> ~/.cache/vortex/fpga_gate_dispatch.log 2>&1
 #
 # GitHub cannot condition a schedule on the repository, so the workflow has no
 # schedule of its own. This dispatches it only when a synthesis input changed
@@ -16,11 +18,23 @@ set -euo pipefail
 
 REPO="${REPO:-vortexgpgpu/vortex}"
 CLONE="$(cd "$(dirname "$0")/.." && pwd)"
-STATE="$HOME/.cache/vortex/fpga_gate.${REPO//\//_}.sha"
-INPUTS='^(hw/|VX_config\.toml$|VX_types\.toml$|VERSION$|ci/(fpga_gate|synth_gate|synth_report)\.py$|ci/testcases/fpga_gate\.yaml$|ci/baselines/synthesis/xilinx/|\.github/workflows/fpga_gate\.yml$)'
+MODE="${1:-components}"
+case "$MODE" in
+components)
+    STATE="$HOME/.cache/vortex/fpga_gate.${REPO//\//_}.sha"
+    INPUTS='^(hw/|VX_config\.toml$|VX_types\.toml$|VERSION$|profiles/|ci/(fpga_gate|synth_gate|synth_report|gen_config)\.py$|ci/testcases/(fpga_gate|logic_gate)\.yaml$|ci/baselines/synthesis/xilinx/|\.github/workflows/fpga_gate\.yml$)' ;;
+image)
+    # The image runs software too: the runtime and kernel library (sw/) and
+    # the workloads (tests/) are inputs alongside the RTL.
+    STATE="$HOME/.cache/vortex/fpga_gate.image.${REPO//\//_}.sha"
+    INPUTS='^(hw/|sw/|tests/|VX_config\.toml$|VX_types\.toml$|VERSION$|profiles/u55c\.json$|ci/(fpga_image_gate\.py|gen_config\.py|blackbox\.sh)$|ci/testcases/fpga_gate\.yaml$|ci/baselines/fpga_image/|\.github/workflows/fpga_gate\.yml$)' ;;
+*)
+    echo "usage: $0 [components|image]" >&2
+    exit 2 ;;
+esac
 
 log() {
-    echo "$(date -u +%FT%TZ) fpga_gate_dispatch: $*"
+    echo "$(date -u +%FT%TZ) fpga_gate_dispatch $MODE: $*"
 }
 
 # A run nobody can pick up waits in the queue until GitHub cancels it.
@@ -54,5 +68,6 @@ if [ -n "$LAST" ] && git -C "$CLONE" cat-file -e "${LAST}^{commit}" 2>/dev/null;
     fi
 fi
 
-gh api -X POST "repos/$REPO/actions/workflows/fpga_gate.yml/dispatches" -f ref=master
+gh api -X POST "repos/$REPO/actions/workflows/fpga_gate.yml/dispatches" -f ref=master \
+    -f "inputs[mode]=$MODE"
 log "dispatched the gate for $TIP (last gated: ${LAST:-none})"

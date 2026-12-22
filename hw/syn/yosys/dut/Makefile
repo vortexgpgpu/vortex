@@ -30,15 +30,14 @@ include catalog.mk
 TARGET ?= timing
 PREFIX ?=
 
-# CONFIGS layers ON TOP OF the DUT's own defines, so a macro the caller sets
-# REPLACES the catalog's value rather than sitting beside it. Dropping the
-# losing copy is not tidiness: verilator's preprocessor makes a redefinition
-# with a different value an error, so `CONFIGS=-DVX_CFG_NUM_THREADS=4` against a
-# catalog entry that says 16 used to fail before synthesis instead of resizing
-# the DUT.
-define_name  = $(firstword $(subst =, ,$1))
-last_defines = $(foreach n,$(sort $(foreach d,$1,$(call define_name,$d))),\
-                 $(lastword $(filter $n $n=%,$1)))
+# CONFIGS (config.mk folds the profile into them) layers ON TOP OF the DUT's
+# own defines, so a knob the caller sets REPLACES the catalog's value rather
+# than sitting beside it: gen_config.py merges them as config.mk merges a
+# profile, by knob (X_DISABLE replaces X_ENABLE, X_<v> replaces X=<w>). Dropping
+# the losing copy is not tidiness: verilator's preprocessor makes a
+# redefinition with a different value an error, and a knob both enabled and
+# disabled builds whichever the RTL tests first.
+merge_defines = $(shell python3 $(VORTEX_HOME)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --merge-configs --cflags='$1')$(if $(filter 0,$(.SHELLSTATUS)),,$(error gen_config.py rejected the build's defines))
 
 .PHONY: list $(DUTS)
 
@@ -47,7 +46,7 @@ $(DUTS):
 	  TOP_LEVEL_ENTITY=$($@_TOP) \
 	  EXTRA_INCLUDE="$($@_INC)" \
 	  EXTRA_CLOCKS="$($@_CLOCKS)" \
-	  EXTRA_CONFIGS="$(call last_defines,$($@_CFG) $(CONFIGS))"
+	  EXTRA_CONFIGS="$(call merge_defines,$($@_CFG) $(CONFIGS))"
 
 list:
 	@echo $(DUTS) | tr ' ' '\n'

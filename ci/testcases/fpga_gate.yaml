@@ -1,34 +1,34 @@
-# FPGA synthesis-regression gate: post-implementation Fmax/area must not regress
-# past a threshold vs. a checked-in golden result
-# (ci/baselines/synthesis/xilinx/<group>.json).
+# FPGA gate: the U55C, in two halves.
 #
-# Sibling of the perf_gate (core.yaml): same discipline — golden baseline, hard
-# threshold, ratcheted improvements, results only ever re-recorded by the update command (X-EV-1) —
-# but it gates what SYNTHESIS costs (timing closure, area) rather than what
-# execution costs (cycles).
+#   components  Vivado out-of-context synthesis and implementation of the
+#               builds that list platform `vivado` in logic_gate.yaml, the one
+#               component list: post-implementation Fmax must hold the build's
+#               clock and LUT its budget (ci/baselines/synthesis/xilinx/).
+#               ci/fpga_gate.py, nightly.
+#   image       the u55c profile built as the native XRT image (direct mode):
+#               the kernel clock closes 300 MHz with no downscaling, the
+#               on-card workloads pass, and their card cycles stay within a
+#               band of ci/baselines/fpga_image/u55c.json.
+#               ci/fpga_image_gate.py, weekly.
 #
-# ---------------------------------------------------------------------------
-# Two blocks, two consumers. A Vivado build is NOT a pytest case: it has no
-# driver, no sim build tree, no xlen expansion, no app. Modelling nine of them as
-# nine cases would fake a shape they do not have AND lose the scheduler (the
-# builds must be ordered longest-first and run 2-up, which is a property of the
-# SET, not of any one build).
+# Sibling of the sim_gate (ci/sim_baseline.py): the same discipline -- golden
+# baseline, hard threshold, results re-recorded only by the update command
+# (X-EV-1) -- over what synthesis and the card cost rather than what the
+# simulated GPU costs.
 #
-#   tests:   what pytest/CI sees — ONE case, whose `run:` is literally the
-#            command CI executes. No second entry point, no divergence.
-#   builds:  what ci/fpga_gate.py reads — the build list, with its per-build
-#            `known_issue` and `thresholds`. The pytest loader ignores this key.
+# This file holds only the cases that run the two halves; the build list is
+# logic_gate.yaml's, the image block below is the image's.
 #
-# TIER `fpga` IS OPT-IN. An empty --tier means "everything", and everything is
-# what a HOSTED runner can run — which these cannot: they need a licensed Vivado
-# and hours of a whole machine. OPT_IN_TIERS in testcase.py keeps them out of
-# every hosted event (including the nightly); they run only on the self-hosted
-# runner's own workflow (.github/workflows/fpga_gate.yml), or by hand.
+# TIER `fpga` IS OPT-IN. Both halves need a licensed Vivado and hours of a whole
+# machine, and the image needs the card. OPT_IN_TIERS in testcase.py keeps them
+# out of every hosted event; they run only on the self-hosted runner's own
+# workflow (.github/workflows/fpga_gate.yml), or by hand.
 #
 # See docs/designs/continuous_integration.md §3.5.
 category: fpga_gate
 defaults:
-  # 32-bit only: synthesis results are recorded against RV32.
+  # The tree the cases run from; each build names its own xlen, and the gate
+  # configures that width's tree itself.
   xlen:
   - 32
   tier: fpga
@@ -37,242 +37,47 @@ defaults:
   touches:
   - hw/rtl/
 tests:
-# The gate is one command over the whole build set: ci/fpga_gate.py owns the
-# longest-first scheduling (a long build is always in flight, short ones fill the
-# headroom), the resume-from-checkpoint session, the RTL-elaboration watch that
-# fails a config typo in minutes rather than hours, and the per-build verdicts.
+# The components: one command over the whole vivado build set. ci/fpga_gate.py
+# owns the longest-first scheduling (a long build is always in flight, short
+# ones fill the headroom), the resume-from-checkpoint session, the
+# RTL-elaboration watch that fails a config typo in minutes rather than hours,
+# and the per-build verdicts.
 - id: xilinx
-  run: ci/fpga_gate.py --tool=xilinx -j 2
+  run: ci/fpga_gate.py -j 2
+
+# The image (direct mode). One card run at a time: the gate refuses to
+# start while another xrt run holds the card. An interrupted build is resumed
+# with --resume-from <vpl step>, never restarted.
+- id: image
+  run: ci/fpga_image_gate.py
 
 # ---------------------------------------------------------------------------
-# builds — read by ci/fpga_gate.py, ignored by the pytest catalog loader.
+# image -- read by ci/fpga_image_gate.py, ignored by the pytest catalog loader.
 #
-#   dut         hw/syn/xilinx/dut/<dut> target to synthesize
-#   clock_mhz   target clock, baked into the constraint via CLK_FREQ_MHZ. The
-#               gate fails when Fmax falls more than 2% below it.
-#   lut_budget  LUT ceiling: the gate fails when LUT grows more than 5% over
-#               it. Fixed here rather than taken from the baseline, so
-#               re-recording cannot creep it upward; raising it is a reviewed
-#               edit.
-#   group       which golden file the results land in
-#   impl_strategy  Vivado implementation strategy for this build (IMPL_STRATEGY
-#               env into project.tcl); absent = the OPT_LEVEL default. Part of
-#               the config fingerprint when set.
-#   thresholds  per-metric gate tolerance, overriding --metric-threshold and
-#               --threshold (e.g. {lut: 0.10} to allow 10% area growth)
-#   known_issue tracked expected failure: still builds and reports, does not fail
-#               the run (same contract as a known_issue: test case)
+#   profile     the hardware profile the image is built at (profiles/<p>.json):
+#               its configuration, and its xlen
+#   platform    the XRT platform (hw/syn/xilinx/xrt PLATFORM)
+#   clock_mhz   the kernel clock, held with FREQ_SCALING=0: a miss fails the
+#               build instead of programming a slower clock
+#   tolerance   card cycles band around the recorded baseline, as a fraction
+#   workloads   what runs on the card: id, app (tests/*/<app>), args; each
+#               must pass and print its PERF line
 #
-# Run one by name:  ci/fpga_gate.py -b tcu
-# Run a group:      ci/fpga_gate.py -b graphics
-# Re-record:        ci/fpga_gate.py --update-baseline   (human-reviewed, never CI)
+# Profile mode (a Foldsim image of a reference part on the U55C) is off until a
+# Foldsim U55C image has run on the card: --profile-mode errors.
 # ---------------------------------------------------------------------------
-builds:
-
-# --- core: the base pipeline and its memory system ---------------------------
-
-# L1/LLC datapath with atomics: tag/data pipeline, MSHR, AMO unit.
-- id: cache
-  group: core
-  dut: cache
+image:
+  profile: u55c
+  platform: xilinx_u55c_gen3x16_xdma_3_202210_1
   clock_mhz: 300
-  lut_budget: 30198
-  configs: -DVX_CFG_EXT_A_ENABLE
-
-# Wide-SIMD core: issue/operand-collect/LSU/FPU at NT=NW=16, plus the RVC
-# decompressor and atomics.
-- id: core
-  group: core
-  dut: core
-  clock_mhz: 300
-  lut_budget: 171712
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
-
-# Warp-wide local memory with two LSU blocks: the one pass engine's block
-# arbitration, the single-ported banks, and the atomic logic.
-- id: lmem
-  group: core
-  dut: lmem
-  clock_mhz: 300
-  lut_budget: 26822
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE
-
-# Multi-core system top: 2 cores at NT=NW=4, atomics + virtual memory (MMU).
-# Closes the cross-module boundaries (socket arbiters, socket MMU, cluster mem
-# network) that the per-unit DUTs do not; 250 MHz (routing-bound, misses 300).
-- id: top
-  group: core
-  dut: top
-  clock_mhz: 250
-  lut_budget: 136762
-  configs: >-
-    -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4
-    -DVX_CFG_NUM_CORES=2
-    -DVX_CFG_EXT_A_ENABLE -DVX_CFG_VM_ENABLE
-    -DVX_CFG_DCACHE_LATENCY=3
-
-# --- command processor ---------------------------------------------------------
-
-# Command processor: ring fetch/unpack, per-queue engine, resource arbiters,
-# DMA, event unit, DCR proxy and KMU launch sequencer behind the host and
-# device AXI crossbars.
-- id: cp
-  group: core
-  dut: cp
-  clock_mhz: 300
-  lut_budget: 12766
-  configs: ""
-
-# --- dxa ---------------------------------------------------------------------
-
-# DXA engine: descriptor queue, address generation, multicast distribution.
-- id: dxa
-  group: dxa
-  dut: dxa
-  clock_mhz: 300
-  lut_budget: 10102
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
-
-# --- tfu --------------------------------------------------------------------
-
-# Special-function datapath at its default single lane, serialized from a
-# 16-lane SFU: the 9-stage table+polynomial pipeline and the 512x72 table ROM.
-- id: tfu
-  group: tfu
-  dut: tfu
-  clock_mhz: 300
-  lut_budget: 2030
-  configs: "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16"
-
-# --- tensor ------------------------------------------------------------------
-
-# TFR tensor core with every datatype plus sparsity and WGMMA. Widest FEDP/DSP48
-# mapping in the tree, so it is the DSP + Fmax bellwether.
-- id: tcu
-  group: tensor
-  dut: tcu
-  clock_mhz: 300
-  lut_budget: 117377
-  configs: >-
-    -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TCU_FEDP_TYPE_TFR
-    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT8_ENABLE
-    -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_TF32_ENABLE
-    -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
-
-# --- graphics ----------------------------------------------------------------
-
-# Ray-tracing unit: CW-BVH4 walker, box/triangle PEs, short stack.
-#
-# An earlier 201 MHz / 94k LUT figure for this DUT is NOT a usable baseline — it
-# was measured before the wrapper forwarded the cache parameters, so it
-# synthesized an RTU whose RTCache tag path was 1 bit wide.
-- id: rtu
-  group: graphics
-  dut: rtu
-  clock_mhz: 300
-  lut_budget: 79272
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
-
-# Rasterizer: bin/block/quad walker, edge evaluators, rcache port.
-- id: raster
-  group: graphics
-  dut: raster
-  clock_mhz: 300
-  lut_budget: 16234
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
-
-# Output merger: depth/stencil test, blend, ocache port.
-- id: om
-  group: graphics
-  dut: om
-  clock_mhz: 300
-  lut_budget: 4102
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
-
-# Texture unit: address generation, LOD, bilinear filter, tcache port.
-- id: tex
-  group: graphics
-  dut: tex
-  clock_mhz: 300
-  lut_budget: 78155
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
-
-# Geometry front end: vertex fetch, transform engines, cull, primitive writer
-# (VX_raster_geom), the RASTER front end GEOM adds.
-- id: geom
-  group: graphics
-  dut: geom
-  clock_mhz: 300
-  # measured 115,956 LUT; 300 MHz is met under the default strategy
-  # (300.9 MHz on the U55C)
-  lut_budget: 116000
-  configs: ""
-
-# --- vm ----------------------------------------------------------------------
-
-# Standalone MMU network: dTLB + iTLB, pooled L1 TLB MSHR, L2 TLB, PTW walker
-# hierarchy, without the caches (the cache build's). The memory-translation
-# bellwether; the rest of its config is the catalog's vm_CFG.
-- id: vm
-  group: vm
-  dut: vm
-  clock_mhz: 250
-  lut_budget: 125964
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2
-
-# --- display -----------------------------------------------------------------
-
-# Scanout engine: register window, burst planner and AXI reader on the kernel
-# clock, the CRTC on the pixel clock (the catalog's display_CLOCKS: 148.5 MHz,
-# 1080p60, asynchronous to clk), the line buffer between them. Fmax is the
-# kernel clock's; the pixel clock must meet its fixed period (aux_wns_ns >= 0).
-- id: display
-  group: display
-  dut: display
-  clock_mhz: 300
-  lut_budget: 1596
-  configs: ""
-
-# --- graphics (combined subsystem) -------------------------------------------
-
-# Full graphics subsystem in one wrapper: raster + om + tex + rtu + dxa behind a
-# shared L2, 2 cores / socket. Closes the graphics cross-unit boundaries that the
-# per-unit DUTs above do not. Subsystem enables come from gfx_CFG in
-# hw/syn/xilinx/dut/catalog.mk (every graphics feature); the TEX stage counts
-# are the tex entry's U55C ones, and the FPGA registers (TEX_XCUTS) come from the
-# toml on this Vivado flow, so the slice is the units the U55C build ships.
-- id: gfx
-  group: graphics
-  dut: gfx
-  clock_mhz: 250
-  lut_budget: 357693
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
-
-# The same slice under VM: the unit MMUs in front of the graphics caches and the
-# DXA, which neither gfx (VM off) nor vm (no units) builds.
-- id: gfxvm
-  group: graphics
-  dut: gfxvm
-  clock_mhz: 250
-  # measured: gfx plus the unit MMUs (TLBs, the page-table walker, an MMU on
-  # every unit port), about +50K LUT over gfx
-  lut_budget: 408068
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
-
-# --- tensor (combined subsystem) ---------------------------------------------
-
-# Full tensor subsystem in one wrapper: TCU (WGMMA + MX) + dxa behind a shared L2,
-# 2 cores / socket. The DSP + Fmax bellwether at the subsystem level. Enables come
-# from hw/syn/xilinx/dut/tensor/Makefile.
-- id: tensor
-  group: tensor
-  dut: tensor
-  clock_mhz: 250
-  lut_budget: 239260
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
-  # Route-dominated at this size: identical-area netlists swung 207-242 MHz
-  # under the default strategy (placement variance), which no Fmax gate
-  # tolerance survives. The worst arc is 80%+ route (L1 tag way-decode to the
-  # data-store write enables), so the closure pick is the post-route physical
-  # optimizer: 251.8 vs 244.2 for NetDelay_high on the same netlist.
-  impl_strategy: Performance_ExplorePostRoutePhysOpt
+  # A first guess, to be set from the spread of the first recordings.
+  tolerance: 0.05
+  run_timeout_s: 1800
+  workloads:
+  # The SIMT pipeline and the memory system.
+  - {id: vecadd, app: vecadd, args: -n16384}
+  - {id: sgemm, app: sgemm, args: -n128}
+  # WGMMA through the tensor core, operands staged by the DXA.
+  - {id: sgemm_tcu_wg, app: sgemm_tcu_wg, args: -m 128 -n 128 -k 128}
+  # The DXA alone: a 2-D copy.
+  - {id: dxa_copy, app: dxa_copy, args: -d2 -s1 64}

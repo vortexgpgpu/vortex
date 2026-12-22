@@ -68,4 +68,6 @@ tests:
 - {id: tinygpu, env: {PROFILE: tinygpu}, xlen: [32], est_s: 100}
 - {id: titanv, env: {PROFILE: titanv}}
 - {id: titanx, env: {PROFILE: titanx}}
+# The U55C card image's machine (fpga_gate direct mode): one core already.
+- {id: u55c, env: {PROFILE: u55c}}
 - {id: v100, env: {PROFILE: v100}}
