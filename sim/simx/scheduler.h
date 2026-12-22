@@ -182,6 +182,8 @@ public:
   void fetch_leave(uint32_t wid, bool squash);
   // a PC written from outside the pipeline (debugger)
   void fetch_redirect(uint32_t wid);
+  // whether fetches canceled by a redirect are still in flight
+  bool fetch_draining(uint32_t wid) const;
   bool pickable(uint32_t wid, const WarpMask &warp_mask, const WarpMask &room_mask) const;
   // whether any warp has a fetch between pick and decode
   bool fetch_pending() const;

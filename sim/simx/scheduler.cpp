@@ -423,6 +423,11 @@ void Scheduler::fetch_redirect(uint32_t wid) {
   warp.fetch_drain = true;
 }
 
+bool Scheduler::fetch_draining(uint32_t wid) const {
+  auto &warp = warps_.at(wid);
+  return (warp.fetch_drain || warp.fetch_squash_pending) && warp.fetch_inflight != 0;
+}
+
 bool Scheduler::fetch_pending() const {
   for (auto &warp : warps_) {
     if (warp.fetch_inflight != 0) {

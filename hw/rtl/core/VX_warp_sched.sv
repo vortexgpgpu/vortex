@@ -426,7 +426,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     assign sched_if.active        = active_warps;
     assign sched_if.stalled       = stalled_warps;
     assign sched_if.ibuf_full     = (& ibuf_full);
-    assign sched_if.pending_empty = pending_empty;
+    // Canceled fetches can outlive their warp: the core stays busy until they return.
+    assign sched_if.pending_empty = pending_empty & fetch_idle;
 
     // performance events
     for (genvar q = 0; q < NPA; ++q) begin : g_branch_valid

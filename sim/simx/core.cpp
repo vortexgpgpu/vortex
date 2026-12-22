@@ -1806,8 +1806,10 @@ public:
   }
   void dtm_set_pc(uint32_t wid, Word pc) {
     scheduler_->warp(wid).PC = pc;
-    if (VX_CFG_FETCH_INFLIGHT > 1) {
-      // the warp's fetches in flight are of the old PC
+    // The warp's fetches in flight are of the old PC. While an earlier redirect
+    // still drains, they are already of the other stream: a second flip of the
+    // one-bit id would make them current again.
+    if (VX_CFG_FETCH_INFLIGHT > 1 && !scheduler_->fetch_draining(wid)) {
       fetch_dec_.at(wid).strm ^= 1;
       fetch_dec_.at(wid).open = false;
       scheduler_->fetch_redirect(wid);
