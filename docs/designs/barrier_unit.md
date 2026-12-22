@@ -90,6 +90,8 @@ workgroups. By default a barrier waits for that block to return every load
 response. A cache miss from one workgroup can therefore delay a barrier in
 another.
 
+![A blocking barrier issues before another warp receives its load response](../assets/img/bar_drain_scope.svg)
+
 With `VX_CFG_BAR_DRAIN_SCOPE=1`, a blocking barrier waits for the issuing
 warp's earlier instructions to retire. The LSU blocks that serve the warp
 must have sent all their requests, including any still being coalesced.
@@ -99,10 +101,11 @@ in the same blocks can still delay it.
 
 A store can leave the LSU before it reaches memory. A local-memory row
 engine must finish the last bank pass of the store. With a pipelined L1
-link, the core also waits for its data request path to drain so that a
-load on another lane cannot overtake a stalled store. The VM path keeps
-this check in both modes. Nonblocking arrivals and transaction updates
-still wait for responses.
+link, scoped mode also waits for the core's data request path to drain
+so a load on another lane cannot overtake a stalled store. With virtual
+memory enabled, both modes check this path. Nonblocking arrivals and
+`expect_tx` still wait for responses. Issuing the barrier earlier does
+not change how many participants must arrive before it completes.
 
 ### 2.2 Posted updates
 
