@@ -7,6 +7,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ## [Unreleased]
 
+- **Global barrier Core ID.** Queue the complete request payload so its Core ID follows the request data path
+  through the module-interface registration check in multi-socket FPGA builds.
+
 ### Added
 
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at

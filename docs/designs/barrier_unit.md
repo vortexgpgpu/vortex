@@ -233,7 +233,8 @@ sees the mask two cycles after the shared unit takes the last request.
 ### 3.7 ⑥ Global completion
 
 A core's completed global barrier enters a request queue of `NUM_BARRIERS`
-entries, which sends one request a cycle: the barrier id and the core count.
+entries, which sends one request a cycle: the barrier id, the core count and
+the issuing core id, all stored together in the queue.
 The requests cross `VX_gbar_arb` in the socket, the cluster and the device to
 the device's single [`VX_gbar_unit`](../../hw/rtl/mem/VX_gbar_unit.sv). It
 counts the requests per barrier id, and when the count reaches the core count
