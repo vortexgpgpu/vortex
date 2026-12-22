@@ -1,14 +1,14 @@
 # Continuous Integration — Design
 
 **Scope:** the Vortex test architecture — the declarative test catalog, the
-pytest harness that runs it, the cross-driver and baseline checks
-(`model_parity`, `perf_gate`), the synthesis gates (`fpga_gate`,
+pytest harness that runs it, the cross-driver and baseline check
+(`sim_gate`), the synthesis gates (`fpga_gate`,
 `asic_gate`), and the GitHub workflows that fan the catalog out. Covers the
 catalog ([`ci/testcases/`](../../ci/testcases/)), the harness
 ([`ci/testcase.py`](../../ci/testcase.py),
 [`ci/conftest.py`](../../ci/conftest.py),
 [`ci/test_runner.py`](../../ci/test_runner.py)), the gates
-([`ci/perf_baseline.py`](../../ci/perf_baseline.py),
+([`ci/sim_baseline.py`](../../ci/sim_baseline.py),
 [`ci/synth_gate.py`](../../ci/synth_gate.py)), the golden data
 ([`ci/baselines/`](../../ci/baselines/)), and the workflows
 ([`.github/workflows/`](../../.github/workflows/)).
@@ -29,8 +29,8 @@ document is the architecture underneath.
 - A **test** checks behaviour against its specification. A failed test is a
   bug.
 - A **gate** measures what the design costs and how faithfully SimX models it:
-  cycles (`perf_gate`), logic depth and area (`logic_gate`, `fpga_gate`,
-  `asic_gate`), and SimX against the RTL (`model_parity`). It compares each
+  cycles and SimX against the RTL (`sim_gate`), logic depth and area
+  (`logic_gate`, `fpga_gate`, `asic_gate`). It compares each
   number with a reference, either a recorded baseline or the other model. A
   red gate means a number moved: fix it in the culprit, or accept it and
   re-record it with evidence (X-EV-1).
@@ -195,7 +195,6 @@ passes `ci` as the path.
 | `matrix` | the cells for a driver and tier selection, as JSON |
 | `drivers` | the drivers a diff forces in (§4.1) |
 | `select` | the categories whose `touches` a diff hits |
-| `checks` | the names of the cross-cutting checks |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
 | `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory |
 | `lint-scope` | what of `rtl-lint` a diff needs: `full` (it escalates rtlsim, xrtsim or opaesim, changes the planner or is indeterminate), `changed` (test cases or test Makefiles alone) or `none` |
@@ -220,55 +219,63 @@ within a cell**, and parallelism is taken across GitHub matrix cells, each
 its own runner and build tree. An in-tree `pytest -n auto` was tried and
 raced the Verilator builds.
 
-### 3.3 Checks and `model_parity`
+### 3.3 `sim_gate`
 
-A check is an assertion across runs rather than a clean exit.
+A check is an assertion across runs rather than a clean exit. Vortex has one
+simulation check, `sim_gate`: it runs a case on SimX and on rtlsim as two legs
+of one execution and asserts, on the same pair of runs,
 
-| | `model_parity` | `perf_gate` |
+| | rule |
+|---|---|
+| instructions | SimX and rtlsim equal, and rtlsim equal to the baseline |
+| model cycles | SimX within the case tolerance of rtlsim (5 %, overridable per case; 0 for Foldsim: cycle-exact) |
+| baseline cycles | rtlsim within 2 % of `ci/baselines/sim_gate/<suite>.json` |
+| counters | the `parity_counters`, `parity_geom` rules where the case names them |
+| driver | rtlsim, which elaborates the RTL |
+
+**One image, few suites.** The PR-gating cases live in three suite files, each
+a category and a cell, all built on one image: the `fullgpu64` profile at XLEN
+64 with one cluster, one core and `SOCKET_SIZE` 1, so every advanced feature
+the image enables is under test and the build is shared by every case
+(Foldsim's class cache makes the later builds warm):
+
+| suite | file | content |
 |---|---|---|
-| compares | a model against a reference, same case (SimX against rtlsim by default; Foldsim against xrtsim) | rtlsim against a checked-in baseline, and SimX against that same run |
-| asserts | instructions equal; cycles within tolerance | cycles within tolerance; instructions equal; and the parity checks |
-| tolerance | 5 %, overridable per case or per category (0 for Foldsim: cycle-exact) | 2 %, one constant (its parity half uses the parity tolerance) |
-| golden data | none | `ci/baselines/perf/<category>.json` |
-| tier | `full` | `full` |
-| pinned to | the rtlsim driver, which elaborates the RTL | the rtlsim driver |
+| `sim_simt` | `ci/testcases/sim_simt.yaml` | SIMT kernels: GEMM, GEMV, stencil, softmax, atomics, shuffles, the global barrier, pointer chase |
+| `sim_tensor` | `ci/testcases/sim_tensor.yaml` | WMMA, WGMMA (fp16, int8, MX, sparse), DXA copy and multicast |
+| `sim_graphics` | `ci/testcases/sim_graphics.yaml` | the fixed-function pipeline (draw3d, TEX, raster, OM) and ray tracing |
+| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA) |
 
-**Every verdict, failed once.** A check case evaluates all of its checks —
-the parity instructions, cycle gap and counters, and the perf configuration,
+A suite runs when the diff touches what its cases name (`--gate-changed-from`
+on a push or pull request), and always on the weekly full run. `testcase.py
+lint` holds the layout (`lint_sim_gate`): a `sim_gate` case lives in a suite;
+it names `PROFILE`; it adds only shape knobs (and, in `sim_variants`, the
+variant's own knobs); every PR suite resolves to the same image; and a
+variant is that image plus its choice. Three kinds of case are exempt: an
+`expect_fail` negative control (a SimX-only fault the check must catch, which
+stays beside the feature it tests), and the engine-parity cases of
+`ci/testcases/engine.yaml` and `foldsim.yaml`, which compare two RTL engines
+and carry no baseline.
+
+**The profiles themselves** run nightly in `sim_parts`
+(`ci/testcases/sim_parts.yaml`, `.github/workflows/sim_parts.yml`, tier
+`parts`): one tensor benchmark per data-center generation (v100, a100, h100,
+h200s) and the rtx5080 graphics pipeline, at 4 SMs so the L2 is shared, on a
+self-hosted runner. Their cases carry the same check.
+
+**Every verdict, failed once.** A check case evaluates all of its verdicts —
+the model instructions, cycle gap and counters, and the baseline configuration,
 instructions and cycles — even after one fails, prints a `VERDICT:` line for
 each, and fails once listing every failed one (`ci/gate_report.py`). A first
 failure therefore never hides a second. At the end of the session the
 verdicts are written as a table to `gate_results/summary.md`, which CI appends
-to the job summary.
-
-**A check is a marker, never a file or a category.** Each check gets one cell
-of its own — `-m "<check> and rtlsim"` sweeps every such case catalog-wide —
-and every category cell excludes the check markers, so a check case runs
-exactly once. The workflow reads the check list from `testcase.py checks`
-rather than holding a copy.
-
-#### `model_parity`
-
-SimX is the RTL's timing model, not only a functional oracle. A parity case
-is **not** driver-expanded: the runner executes the same application,
-arguments and configuration on both drivers as two legs of one case, and
-compares the runtime's final `PERF: instrs=…, cycles=…` line.
+to the job summary. Every case prints a `PARITY:` line with both counts and
+the gap, so a green run still leaves a trend in the log.
 
 - **Instructions must match exactly.** Both drivers are deterministic
   ISA-level executions, so any difference is functional divergence.
-- **Cycles must agree within the tolerance.**
-
-Every case prints a `PARITY:` line with both counts and the gap, so a green
-run still leaves a trend in the log.
-
-Parity cases run at xlen 32, whatever their category file's default. A case
-whose feature exists only on the 64-bit machine, such as the FP64 datapath
-(FLEN 64), names its own `xlen` on its entry and runs in that width's cell.
-
-The pipeline cases live in `ci/testcases/core.yaml`. Each extension carries
-its own parity case with only that extension enabled, so a regression is
-attributable. Workloads are sized so that steady state dominates — a tiny
-kernel is all boot and dispatch skew, and its gap ratio is noise.
+- **Cycles must agree within the tolerance.** SimX is the RTL's timing model,
+  not only a functional oracle.
 
 A case's `legs:` names its two drivers, the model and then the reference;
 the default is `[simx, rtlsim]`. `ci/testcases/foldsim.yaml` runs
@@ -286,7 +293,15 @@ which leaves the DRAM rows in a state that changes run to run, and its cycles
 with it; the regression apps, `demo` included, load their module first.
 
 **Never widen a tolerance to absorb a divergence.** Model the behavior, or
-mark the case `known_issue` while it is investigated.
+mark the case `known_issue` while it is investigated. A measured, triaged
+model failure is named in `parity_known_issue:`: its verdicts still run and
+are reported, as known issues, but do not fail the case, and the entry is
+removed with the fix.
+
+**Feature cases outside the image.** A category file's functional cases run
+on rtlsim alone at the configuration they pin; cycle accuracy at that
+configuration is not asserted. The lint rejects two `sim_gate` cases that
+resolve to the same run.
 
 #### `release_parity`
 
@@ -300,46 +315,35 @@ cell. `debug:sgemm_tcu-2` carries it. That case is shaped to keep the data
 cache under pressure, with two channels whose same-word reads merge; a
 debug-only tag width reaching the read merge would show there.
 
-### 3.4 `perf_gate`
+### 3.4 Baselines
 
 rtlsim cycle counts are deterministic and host-independent, so the threshold
 absorbs only benign micro-changes; there is no noise to handle.
 
 | aspect | rule |
 |---|---|
-| staleness guards | a baseline entry carries a `config_hash` of the case and the workload's instruction count. An instruction mismatch is an error asking for regeneration. A `config_hash` mismatch fails only when the run moved too (instructions differ or cycles fall outside the tolerance); otherwise it passes, noting the change had no effect on that case |
-| `config_hash` | the app, its arguments and the configuration in effect: every resolved knob of `VX_config.toml` and `VX_types.toml`, without a feature that is off (`X_ENABLE = false`), the knobs of a feature that is off (named `X_*`, `VX_CFG_Y_*` for `VX_CFG_EXT_Y_ENABLE`, or listed under `[[part_of]]` in `VX_config.toml`), and the CSR and DCR numbers. A feature added off, a comment or a reordered flag keep it; switching a feature, or changing a knob in effect, moves it ([ci/test_perf_fingerprint.py](../../ci/test_perf_fingerprint.py)) |
+| staleness guards | a baseline entry carries, per XLEN, a `config_hash` of the case and the workload's instruction count. An instruction mismatch is an error asking for regeneration. A `config_hash` mismatch fails only when the run moved too (instructions differ or cycles fall outside the tolerance); otherwise it passes, noting the change had no effect on that case |
+| `config_hash` | the app, its arguments, the profile, the XLEN, the toolchain (`TOOLCHAIN_REV` in `VERSION`) and the configuration in effect: every resolved knob of `VX_config.toml` and `VX_types.toml`, without a feature that is off (`X_ENABLE = false`), the knobs of a feature that is off (named `X_*`, `VX_CFG_Y_*` for `VX_CFG_EXT_Y_ENABLE`, or listed under `[[part_of]]` in `VX_config.toml`), and the CSR and DCR numbers. A feature added off, a comment or a reordered flag keep it; switching a feature, or changing a knob in effect, moves it ([ci/test_perf_fingerprint.py](../../ci/test_perf_fingerprint.py)) |
 | regression | cycles above the baseline by more than the tolerance — fails |
 | improvement | cycles **below** by more than the tolerance — **also fails**, asking for the baseline to be updated, so that the gain is locked in and a later regression back to the old number is still caught |
-| updating | `pytest ci -m perf_gate --update-baselines`, run by a human or a delegated agent (X-EV-1), reviewed as a diff |
+| missing | a case without a baseline at its XLEN fails, naming the measured numbers |
+| updating | `pytest ci -m sim_gate --update-baselines`, run by a human or a delegated agent (X-EV-1), reviewed as a diff |
 
 **CI never passes `--update-baselines`.** An automatically updated baseline
 would absorb every regression. The same discipline applies to image goldens.
 
-**One execution, two assertions.** A perf case is also a parity case: the
-runner runs its `legs` (SimX, then rtlsim), checks the rtlsim run against the
-baseline, and checks SimX against that same run, with the parity case's
-tolerance and `parity_counters` rules. A measured, triaged parity failure is
-named in `parity_known_issue:`: the parity checks still run and are reported,
-as known issues, but do not fail the case, and the entry is removed with the
-fix. The lint
-rejects a `model_parity` case whose run, resolved the way the build resolves
-its configuration, repeats a perf case's: that case would simulate the RTL a
-second time for the same verdicts. `model_parity` cases cover the runs no perf
-case makes.
-
-**Every run publishes its numbers.** Each perf case's measurement is written,
-in the baseline format, to `gate_results/perf/<category>.json` in the build
-tree, whether it passed or not; CI uploads `gate_results/` as the cell's
-`gate-results-*` artifact. `python3 ci/perf_baseline.py merge <dir> [case ids]`
-folds such a directory into `ci/baselines/perf`, so recording a baseline —
-a new case's first one, or a re-record — needs no second run.
+**Every run publishes its numbers.** Each case's rtlsim measurement is
+written, in the baseline format, to `gate_results/sim_gate/<suite>.json` in
+the build tree, whether it passed or not; CI uploads `gate_results/` as the
+cell's `gate-results-*` artifact. `python3 ci/sim_baseline.py merge <dir>
+[case ids]` folds such a directory into `ci/baselines/sim_gate`, so recording
+a baseline — a new case's first one, or a re-record — needs no second run.
 
 ### 3.5 Synthesis gates
 
 ![Synthesis gates](../assets/img/ci_synth_gate.svg)
 
-`perf_gate` catches a change that costs cycles. The synthesis gates catch one
+`sim_gate` catches a change that costs cycles. The synthesis gates catch one
 that costs **timing closure or area**: they synthesize a catalog of designs
 and assert the results against the target clock and area budget each build
 declares, recording every run's metrics in golden baselines. `logic_gate`
@@ -353,7 +357,7 @@ and without synthesis.
 | gated | `fmax_mhz` against the target clock, `lut` against `lut_budget`, `aux_wns_ns` ≥ 0 | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2`, `aux_wns_ns` ≥ 0 | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
 | also recorded | `wns_ns`, `lutram`, `ff`, `bram`, `uram`, `dsp`, critical paths, high-fanout nets | `wns_ns`, `tns_ns`, `seq_area_um2`, `sram_area_um2`, `cell_count`, `power_mw` | end point bits at ≥ 12 and ≥ 8 levels, the deepest paths, the calibrated `p_fmax`; ASIC: stages, period, SRAM macros |
 | comparable when | same device, optimization level, xlen | same PDK, VT, corner, xlen | same CIRCT, foldsim, device or PDK, xlen |
-| runner | self-hosted, licensed Vivado | hosted, one job per design | hosted, one `ci.yml` cell for both platforms, planned with `perf_gate`; the opt-in `gpu` group self-hosted |
+| runner | self-hosted, licensed Vivado | hosted, one job per design | hosted, one `ci.yml` cell for both platforms, planned with `sim_gate`; the opt-in `gpu` group self-hosted |
 | default tolerance | Fmax 2 %, LUT 5 % | Fmax 2 %, cell area 5 % | the `platforms:` manifest's: depth none (Beacon is deterministic); area 5 %; ASIC predicted Fmax 32 % |
 
 The synthesis gates are not pytest cells. A cell is a build tree plus a driver;
@@ -361,14 +365,14 @@ a synthesis build is neither, and it is hours long. They are standalone scripts
 driven by their own workflows, and their tiers are **opt-in**: an empty tier
 selection means "everything a cell can run", which excludes them.
 
-`logic_gate` is a cell, because it guards what `perf_gate` guards from the
-other side: perf_gate catches a change that costs cycles, logic_gate one that
+`logic_gate` is a cell, because it guards what `sim_gate` guards from the
+other side: sim_gate catches a change that costs cycles, logic_gate one that
 costs depth or area. Its `gate` (`fpga` platform) and `gate_asic` (`asic`
 platform) cases are driverless script cases at tier smoke with `trigger: rtl`:
 the planner schedules a triggered case with the cells of the driver its
 trigger names (`TRIGGERS` in `ci/testcase.py`; `rtl` follows rtlsim, and
 `profile`, §3.6, follows none), so the cell (`logic_gate`, `host`) runs
-exactly when perf_gate's rtlsim cells do:
+exactly when sim_gate's rtlsim cells do:
 every pull request, and every push whose diff forces rtlsim in (the RTL or the
 config). A push that changes only the gate's own inputs (the DUT wrappers, the
 flows, the spec, the gate or its baselines) forces `rtl` alone
@@ -717,8 +721,8 @@ nothing. Verilator stays where fsim cannot serve, an explicit list:
 - a case run with `--debug` (the debug trace) or on the scope analyzer carries
   `verilator_only: <reason>`; `testcase.py lint` fails such a case without one,
   so the list is complete, and `testcase.py engines` prints it;
-- the engine-parity cases (`ci/testcases/engine.yaml`, in the `model_parity`
-  cell) run the same app on `rtlsim:verilator` and `rtlsim:fsim` and require
+- the engine-parity cases (`ci/testcases/engine.yaml`, `check: sim_gate`
+  without a baseline) run the same app on `rtlsim:verilator` and `rtlsim:fsim` and require
   identical instructions and cycles (xrt's two engines: identical instructions,
   cycles reported only, `parity_cycles: report`, as xrtsim's free-running
   ticker moves them from run to run on either engine), so every run
@@ -734,7 +738,7 @@ nothing. Verilator stays where fsim cannot serve, an explicit list:
   under its directory as new.
 - a case whose PERF totals differ from run to run on either engine carries
   `perf_varies: <reason>` and is compared on its result only; lint forbids a
-  `perf_gate` or `model_parity` check on it. `vulkan:rt-rtquery-full-rtl` is
+  `sim_gate` check on it. `vulkan:rt-rtquery-full-rtl` is
   one: its host side (the llvmpipe acceleration-structure build, or a table
   keyed by pointer) makes a device program that depends on where the host's
   allocations land, so its instructions move by up to 0.5% between any two
@@ -786,12 +790,10 @@ it runs, so the planner weighs a sim build once per shard, not per case. The
 cases of one sim stay in one shard; a group over the budget is cut into pieces
 that each carry the build. The recorder finds the case that paid each build
 from the order its shard ran the cases in, and records the build apart from
-that case's time. The budget is 60 minutes for `model_parity` and `perf_gate`
+that case's time. The budget is 120 minutes for the `sim_gate` suites
 and 90 minutes for the other cells: the same cases run up to 1.8 times slower
 on one runner than on another. A case no run has recorded on its XLEN weighs
-its `est_s`, else its time on the other XLEN, else the time of the case an
-`-allfeat` variant derives from (the variant's own estimate is the case's
-`allfeat_est_s`), else 120 seconds.
+its `est_s`, else its time on the other XLEN, else 120 seconds.
 
 **A new push supersedes the previous run** on the same pull request or
 branch, which is cancelled. A run on the default branch is keyed by its

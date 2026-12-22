@@ -590,4 +590,4 @@ a model:
   which changes the cycle count but not its determinism; around 100 is a good
   start, and the timed kernel rejects `Q > 1`;
 - cycle counts are monotonic but **non-physical**: a functional build never
-  feeds `perf_gate`, `model_parity` or baseline regeneration.
+  feeds `sim_gate` or baseline regeneration.

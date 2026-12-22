@@ -130,7 +130,7 @@ defaults:
 tests:
   - id: parity-sgemm
     app: sgemm
-    check: model_parity
+    check: sim_gate
     args: "-n64 -m32"
     tolerance: 0.03
 
@@ -280,8 +280,8 @@ BASE_TREE = {
     "sw/common/util.h": ABI.replace("rast_prim_t", "pair_t"),
     "VX_types.toml": TYPES,
     "ci/testcases/demo.yaml": TESTCASES,
-    "ci/baselines/perf/demo.json": '{"demo:sgemm:rtlsim": {"cycles": 1000}}\n',
-    "ci/perf_baseline.py": "TOLERANCE = 0.02  # +-2%\n",
+    "ci/baselines/sim_gate/demo.json": '{"demo:sgemm:rtlsim": {"cycles": 1000}}\n',
+    "ci/sim_baseline.py": "TOLERANCE = 0.02  # +-2%\n",
     ".github/workflows/demo.yml": WORKFLOW,
     ".github/workflows/later.yml": WORKFLOW_PUSH_FIRST,
     "VERSION": "VORTEX_VERSION=3.0\nTOOLCHAIN_REV=v3.0.1\nFIRESIM_REV=abc\n",
@@ -973,7 +973,7 @@ def test_case_removed_warns(scratch):
 
 
 def test_hand_edited_baseline_warns(scratch):
-    r = run(scratch, {"ci/baselines/perf/demo.json": '{"demo:sgemm:rtlsim": {"cycles": 1100}}\n'},
+    r = run(scratch, {"ci/baselines/sim_gate/demo.json": '{"demo:sgemm:rtlsim": {"cycles": 1100}}\n'},
             message="bump the sgemm number")
     assert r["class"] == "R3"
     assert contract(r, "golden-values").startswith("1 values raised")
@@ -983,10 +983,10 @@ def test_hand_edited_baseline_warns(scratch):
 
 
 def test_regenerated_baseline_is_info(scratch):
-    r = run(scratch, {"ci/baselines/perf/demo.json": '{"demo:sgemm:rtlsim": {"cycles": 900}}\n',
+    r = run(scratch, {"ci/baselines/sim_gate/demo.json": '{"demo:sgemm:rtlsim": {"cycles": 900}}\n',
                       "hw/rtl/core/VX_unit.sv": UNIT.replace("count_r + 1", "count_r + 2"),
                       "sim/simx/unit.cpp": SIMX.replace("delay_ = 2", "delay_ = 3")},
-            message="unit: count by two\n\npytest ci -m perf_gate --update-baselines")
+            message="unit: count by two\n\npytest ci -m sim_gate --update-baselines")
     assert checks(r, "warn") == set()
     assert "golden-provenance" in checks(r, "info")
 
@@ -1034,34 +1034,34 @@ def test_testcase_comment_is_r0(scratch):
 
 
 def test_baseline_lowered_is_r3(scratch):
-    r = run(scratch, {"ci/baselines/perf/demo.json": '{"demo:sgemm:rtlsim": {"cycles": 900}}\n'},
-            message="pytest ci -m perf_gate --update-baselines")
+    r = run(scratch, {"ci/baselines/sim_gate/demo.json": '{"demo:sgemm:rtlsim": {"cycles": 900}}\n'},
+            message="pytest ci -m sim_gate --update-baselines")
     assert r["class"] == "R3"
     assert contract(r, "golden-values").startswith("1 values lowered (e.g. demo:sgemm:rtlsim/cycles)")
 
 
 def test_baseline_entry_added_is_r2(scratch):
-    r = run(scratch, {"ci/baselines/perf/demo.json":
+    r = run(scratch, {"ci/baselines/sim_gate/demo.json":
                       '{"demo:sgemm:rtlsim": {"cycles": 1000}, "demo:vecadd:rtlsim": {"cycles": 50}}\n'},
-            message="pytest ci -m perf_gate --update-baselines")
+            message="pytest ci -m sim_gate --update-baselines")
     assert r["class"] == "R2"
     assert "golden-values" not in detectors(r)
 
 
 def test_baseline_entry_removed_is_r3(scratch):
-    r = run(scratch, {"ci/baselines/perf/demo.json": '{}\n'},
-            message="pytest ci -m perf_gate --update-baselines")
+    r = run(scratch, {"ci/baselines/sim_gate/demo.json": '{}\n'},
+            message="pytest ci -m sim_gate --update-baselines")
     assert "1 entries removed" in contract(r, "golden-values")
 
 
 def test_gate_tolerance_widened_is_r3(scratch):
-    r = run(scratch, {"ci/perf_baseline.py": "TOLERANCE = 0.03  # +-3%\n"})
+    r = run(scratch, {"ci/sim_baseline.py": "TOLERANCE = 0.03  # +-3%\n"})
     assert r["class"] == "R3"
     assert contract(r, "gate-thresholds") == "- TOLERANCE = 0.02; + TOLERANCE = 0.03"
 
 
 def test_gate_code_without_threshold_is_r2(scratch):
-    r = run(scratch, {"ci/perf_baseline.py": "TOLERANCE = 0.02  # +-2%\ntotal = 3\n\ndef load(path):\n    return path\n"})
+    r = run(scratch, {"ci/sim_baseline.py": "TOLERANCE = 0.02  # +-2%\ntotal = 3\n\ndef load(path):\n    return path\n"})
     assert r["class"] == "R2"
     assert "gate-thresholds" not in detectors(r)
 

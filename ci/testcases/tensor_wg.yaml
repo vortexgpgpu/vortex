@@ -455,7 +455,7 @@ tests:
   args: -m 64 -n 64 -k 128
 # Two LSU blocks stage the tiles directly, without a DXA writer.
 - id: model_parity-lmem-wgmma-rdport
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
   via: blackbox
   app: sgemm_tcu_wg
@@ -464,10 +464,10 @@ tests:
     -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8
     -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE
-# SimX<->rtlsim cycle parity on the WGMMA int8 datapath: same config on both
-# drivers, cycles must agree within tolerance (see core.yaml).
+# The WGMMA int8 datapath on rtlsim.
 - id: model_parity-wgmma-int8
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu_wg
   # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
@@ -478,33 +478,16 @@ tests:
 # long address loop, and each CTA's four warps start every WGMMA together once
 # the tile buffers fill, or a late one waits for the other CTA's WGMMA.
 - id: model_parity-wgmma-int8-m64
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu_wg
   args: -m64 -n64 -k64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32 -DWGMMA_NRC=32 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
 
-# Dense WGMMA fp16 SS datapath, cycles-vs-baseline.
-- id: perf_gate-wgmma-fp16-ss
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu_wg
-  args: -m 128 -n 128 -k 128
-  # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
-  # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
-
-- id: perf_gate-wgmma-fedp2k-rs
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu_wg
-  args: -m64 -n64 -k64
-  # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
-  # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_FEDP2K -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_RS -DB_BLOCKMAJOR=1
-
 - id: model_parity-wgmma-fedp2k-rs
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu_wg
   args: -m64 -n64 -k64
@@ -516,14 +499,6 @@ tests:
 # Cooperative sparse WGMMA (default fp16 operands, 2:4 structured sparsity).
   # Not warp-width swept: the tensor-core fragment layout is defined over a fixed
   # lane count, which the configs pin.
-- id: perf_gate-wgmma-sparse
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu_wg
-  args: -m 128 -n 128 -k 128
-  # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
-  # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SPARSE_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DSPARSE=1
 
   # Not warp-width swept: the tensor-core fragment layout is defined over a fixed
   # lane count, which the configs pin.
@@ -539,7 +514,8 @@ tests:
   args: -m 64 -n 64 -k 64
   touches: [hw/rtl/tcu, hw/rtl/core/VX_uop_packld.sv, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, hw/rtl/VX_gpu_pkg.sv, sw/kernel/include/vx_tensor, sw/kernel/include/vx_intrinsics.h, tests/regression/sgemm_tcu_wg/]
 - id: model_parity-wgmma-ldm
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu_wg
   args: -m64 -n64 -k64
@@ -548,9 +524,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
   touches: [hw/rtl/tcu, hw/rtl/core/VX_uop_packld.sv, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, hw/rtl/VX_gpu_pkg.sv, sw/kernel/include/vx_tensor, sw/kernel/include/vx_intrinsics.h, tests/regression/sgemm_tcu_wg/]
 # FlashAttention-2 with both GEMMs on WGMMA; the test pins ISSUE_WIDTH=4.
-# No model_parity case: the gate runs at XLEN=32 and needs equal retired
-# instructions, but RV32 has no D extension, so expf's double-precision steps
-# are soft-float calls whose length depends on the values.
 - id: flash_attn_tcu_wg-tf32
   via: blackbox
   drivers:
@@ -602,7 +575,7 @@ tests:
 # Warp MMAs (tcu.wmma) on two blocks while tc.mma streams on all four: the
 # blocks take steps at different times and write back in different cycles.
 - id: model_parity-umma-mixwmma
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -638,8 +611,8 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE
 - id: model_parity-umma-sparse
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -661,8 +634,8 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE -DUMMA_CP
 - id: model_parity-umma-sparse-cp
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -672,8 +645,8 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE -DUMMA_CP
 # A from TMEM: the MMA reads A over the TMEM port instead of loading a stage.
 - id: model_parity-umma-a
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -683,8 +656,8 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DTMEM_A
 # Sparse A from TMEM: compressed A and its tc.cp-copied metadata both in TMEM.
 - id: model_parity-umma-sparse-a
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -696,8 +669,8 @@ tests:
 # Tensor memory without FEDP2K: a tile spans two FEDP-width K-tiles, and a
 # sparse K-tile carries one metadata row. NT=16 is where FEDP2K cannot build.
 - id: model_parity-umma-nofedp2k
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -708,8 +681,8 @@ tests:
 # 512 columns keep every resident CTA's allocation from waiting on another's,
 # so the retired-instruction count does not depend on timing.
 - id: model_parity-umma-sparse-nofedp2k
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -718,8 +691,8 @@ tests:
     -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=512 -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE
 - id: model_parity-umma-nofedp2k-nt16
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -742,8 +715,8 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=512 -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32
 - id: model_parity-flashattention4
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: flashattention4
   xlen: [32, 64]
@@ -792,17 +765,6 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
     -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=nvfp4 -DOTYPE=fp32 -DWGMMA_NRC=32 -DTCU_MX_TLS
-- id: model_parity-umma-mx
-  tier: full
-  check: model_parity
-  via: blackbox
-  app: sgemm_tcu_umma
-  xlen: [32, 64]
-  args: -m32 -n64 -k128
-  configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
-    -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-    -DITYPE=mxfp8 -DOTYPE=fp32 -DWGMMA_NRC=32
 # UMMA builds without per-warp MMAs (VX_CFG_TCU_WMMA_DISABLE): no landing
 # queue or metadata store; sparse metadata and MX scales come from TMEM.
 - id: sgemm_tcu_umma-nowmma-sparse-cp
@@ -818,8 +780,8 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_WMMA_DISABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE -DUMMA_CP
 - id: model_parity-umma-nowmma
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -855,8 +817,8 @@ tests:
 # TMEM across warp widths and input types (fp16 at NT=8 is above). FEDP2K's
 # B block fills one LMEM bank row only at NT 8 and 32.
 - id: model_parity-umma-nt4-tf32
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -865,8 +827,8 @@ tests:
     -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DVX_CFG_TCU_TF32_ENABLE -DITYPE=tf32 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: model_parity-umma-nt16-int8
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -875,8 +837,8 @@ tests:
     -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: model_parity-umma-nt32-bf16
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -909,13 +871,12 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-ops
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: umma_ops
   xlen: [64]
   args: -n128 -i64
-  tolerance: 0.02
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 # B fetched two blocks ahead and A a bank row per read.
@@ -931,18 +892,17 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-ops-ahead
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: umma_ops
   xlen: [64]
   args: -n128 -i64
-  tolerance: 0.02
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-ahead
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [64]
@@ -952,18 +912,17 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 # 32 threads on 16 XLEN=64 LMEM banks (128 B rows): a bank row is one logical B row.
 - id: model_parity-umma-ops-32t
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: umma_ops
   xlen: [64]
   args: -n128 -i64
-  tolerance: 0.02
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=512 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-32t
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [64]
@@ -972,18 +931,17 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=512 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: model_parity-umma-ops-32t-ahead
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: umma_ops
   xlen: [64]
   args: -n128 -i64
-  tolerance: 0.02
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=512 -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-32t-ahead
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [64]
@@ -993,8 +951,8 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 # D and compressed A occupy columns 0 through 575, so the metadata needs bit 9.
 - id: model_parity-umma-32t-high-side
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [64]
@@ -1005,8 +963,8 @@ tests:
 # The ahead fetcher and bank-row A beside the paths they leave alone: sparse
 # tc.mma and tc.cp. Also check one and three blocks ahead.
 - id: model_parity-umma-sparse-ahead
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [64]
@@ -1015,18 +973,17 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE -DUMMA_CP
 - id: model_parity-umma-ops-cp-ahead
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: umma_ops
   xlen: [64]
   args: -m2 -n64 -i64 -c4
-  tolerance: 0.02
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-b-ahead1
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [64]
@@ -1035,13 +992,12 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=1 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: model_parity-umma-ops-ahead3
+  driver: rtlsim
   tier: full
-  check: model_parity
   via: blackbox
   app: umma_ops
   xlen: [64]
   args: -n128 -i64
-  tolerance: 0.02
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=3 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: tmem-cluster-slice-capacity
@@ -1124,16 +1080,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=128 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DEXT_SCHED_STALL_TIMEOUT=5000 -DTMEM_SKIP_FREE
   expect_fail: true
   fail_match: previous CTA were never deallocated
-
-- id: model_parity-umma
-  check: model_parity
-  via: blackbox
-  app: sgemm_tcu_umma
-  xlen: [32, 64]
-  args: -m64 -n64 -k256
-  configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 
 - id: sgemm_tcu_umma-single-block
   tier: full

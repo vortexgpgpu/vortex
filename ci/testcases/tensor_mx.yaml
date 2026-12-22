@@ -273,7 +273,8 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=mxfp8 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_DPI
   args: -m 64 -n 64 -k 64
 - id: model_parity-mxfp8-lsu-lanes
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=mxfp8 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_DPI
@@ -305,27 +306,21 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DITYPE=mxfp4 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_DPI
   args: -m 64 -n 64 -k 128 -u
 
-# SimX<->rtlsim cycle parity on the MX datapath: same config on both drivers,
-# cycles must agree within tolerance (see core.yaml).
+# The MX datapath on rtlsim.
 - id: model_parity-mxfp8
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=mxfp8 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_DPI
   args: -m 64 -n 64 -k 64
 - id: model_parity-lnsf4
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DITYPE=lnsf4 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_DPI
   args: -m 64 -n 64 -k 128
-
-- id: perf_gate-mxfp8
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu
-  args: -m 128 -n 128 -k 64
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=mxfp8 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_DPI
 
   # Not warp-width swept: the tensor-core fragment layout is defined over a fixed
   # lane count, which the configs pin.

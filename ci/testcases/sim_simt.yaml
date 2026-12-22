@@ -1,0 +1,56 @@
+# sim_gate, SIMT suite: the general-purpose core (pipeline, memory system,
+# synchronization, ISA extensions) on the every-feature machine.
+#
+# The three sim_gate suites (sim_simt, sim_tensor, sim_graphics) run ONE image:
+# the fullgpu64 profile at its full per-core shape (32 warps x 32 threads, XLEN
+# 64), with only the core count set below, the count a 16 GB hosted runner
+# builds and runs. Every case of every suite takes the same image, so the cell
+# builds it once and no case adds a hardware flag (testcase.py lint_sim_gate):
+# a case is a workload, an app with its arguments, and its variants are the
+# app's own defines and arguments.
+#
+# Each case runs once on SimX and once on the RTL (fsim) and takes every
+# verdict from those runs: the RTL's cycles against its baseline
+# (ci/baselines/sim_gate/<suite>.json), SimX against the RTL. Each workload
+# measures something no other workload does; a correctness test that measures
+# nothing is an ordinary test of its category, not a gate case.
+#
+# A pull request runs the suites its diff touches (`touches`); a change to the
+# shared core, memory system, configuration or harness runs all three.
+category: sim_simt
+defaults:
+  check: sim_gate
+  via: blackbox
+  tier: smoke
+  xlen: [64]
+  env: {PROFILE: fullgpu64}
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+  touches: [hw/rtl/, hw/dpi/, sim/simx/, sim/rtlsim/, sim/common/, sim/common.mk, sim/engine.mk,
+            sw/kernel/, sw/runtime/, sw/common/, VX_config.toml, VX_types.toml,
+            profiles/fullgpu64.json, third_party/cvfpu/, third_party/hardfloat/,
+            ci/blackbox.sh, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
+            ci/testcases/sim_simt.yaml, tests/regression/]
+tests:
+- {id: sgemm, app: sgemm, args: -n128}
+# local-memory tiling
+- {id: sgemmx, app: sgemmx, args: -n128}
+# wide loads and stores
+- {id: sgemm2-wide, app: sgemm2, args: -n64 -t4}
+# divergent control flow
+- {id: raycast, app: raycast}
+- {id: sgemv, app: sgemv, args: -m512 -n512}
+- {id: vecadd, app: vecadd, args: -n16384}
+- {id: softmax, app: softmax, args: -n64}
+- {id: stencil3d, app: stencil3d, args: -n32}
+- {id: mixfu, app: mixfu, args: -n32 -i128}
+- {id: mixfu-div, app: mixfu, args: -n40 -i32, configs+: -DMIXFU_DIV}
+- {id: chase, app: chase, args: -b262144 -w1 -i512}
+- {id: shfl, app: shfl, args: -s256}
+- {id: wgather, app: wgather}
+- {id: async_gbarrier, app: async_gbarrier}
+- id: amo
+  app: amo
+  args: -n32 -t amoadd -t amoswap -t amoadd_scatter -t amoadd_mixed -t amo_misaligned
+- id: amo64
+  app: amo
+  args: -n32 -t amo64_arith -t amo64_arith_lmem -t amo64_bits -t amo64_bits_lmem -t amo64_cas_ladder -t amo64_misaligned

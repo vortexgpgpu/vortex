@@ -215,8 +215,7 @@ Measured numbers are kept in gate baselines, not here:
 
 | Gate | Entries |
 |---|---|
-| Performance ([`ci/baselines/perf/graphics.json`](../../ci/baselines/perf/graphics.json)) | `graphics:perf_gate-{draw3d,raster,tex,om}-{nt4,nt16}:rtlsim`, `graphics:perf_gate-draw3d-mc:rtlsim` |
-| Performance ([`ci/baselines/perf/raytracing.json`](../../ci/baselines/perf/raytracing.json)) | `raytracing:perf_gate-rt_raycast-{nt4,nt16,mc}:rtlsim` |
+| Performance (`ci/baselines/sim_gate/sim_graphics.json`, cases in [`ci/testcases/sim_graphics.yaml`](../../ci/testcases/sim_graphics.yaml)) | `sim_graphics:{draw3d-evilskull,tex,raster,om,rt_raycast,rt_nested,rt_evict}:rtlsim` |
 | Synthesis (`ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`) | `geom`, `om`, `raster`, `rtu`, `tex`; also `gfx`, `gfxvm` in `xilinx` and `yosys` |
 
 These entries run native test apps; no gate measures the Vulkan driver. Its

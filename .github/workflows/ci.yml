@@ -196,6 +196,11 @@ jobs:
             fi
           fi
           F=""
+          # The sim_gate suites a pull request or push runs are those its diff
+          # touches (an indeterminate diff runs them all); a full run runs all.
+          if { [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; } && [ -n "${BASE:-}" ] && [ -n "$TIER" ]; then
+            F="$F --gate-changed-from=$BASE"
+          fi
           [ -n "$DRIVERS" ] && F="$F --drivers=$DRIVERS"
           [ -n "$TIER" ] && F="$F --tier=$TIER"
           cells=$(python3 ci/testcase.py matrix $F)
@@ -601,8 +606,8 @@ jobs:
             END { print "| engine | driver builds | rebuilt (>= 1 s) | build time |"; print "|---|---|---|---|";
                   for (e in n) printf "| %s | %d | %d | %.0f s |\n", e, n[e], b[e], t[e] }' "$VX_BUILD_TIMES" >> "$GITHUB_STEP_SUMMARY"
       # What the gate cases measured: every verdict in the job summary, and the
-      # values in the baseline format (gate_results/perf), which
-      # `ci/perf_baseline.py merge` folds into ci/baselines/perf.
+      # values in the baseline format (gate_results/sim_gate), which
+      # `ci/sim_baseline.py merge` folds into ci/baselines/sim_gate.
       - name: Summarize the gate verdicts
         if: always()
         run: |

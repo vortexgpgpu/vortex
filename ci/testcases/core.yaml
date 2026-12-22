@@ -1,45 +1,13 @@
-# Core-pipeline suite: the general GPU pipeline (no extensions), gated by both
-# cross-cutting checks. Merged from the former model_parity.yaml + perf_gate.yaml
-# — neither was a suite: `model_parity` and `perf_gate` are CHECKS, carried as a
-# marker by cases in every category file (tensor*, graphics, dxa, raytracing).
-# A file is named after the suite it holds, never after a check that asserts on it.
+# Core-pipeline suite: functional RTL coverage of the general GPU pipeline (no
+# extensions) at the configurations these cases pin.
 #
-# The two checks share these workloads deliberately — they are sized so steady
-# state dominates (>=~300k cycles), so the cycle number is real execution rather
-# than boot/dispatch skew:
-#
-#   check: model_parity  runs the SAME app/args/configs on BOTH drivers and
-#     asserts (a) retired instructions match EXACTLY (a mismatch is functional
-#     divergence, never tolerance-gated) and (b) cycle counts agree within
-#     `tolerance:` (default 5%). SimX is the timing model of the RTL, not just a
-#     functional oracle.
-#
-#   check: perf_gate     asserts rtlsim's cycles (HW truth) against a checked-in
-#     golden baseline (ci/baselines/perf/core.json — named after the `category:`
-#     below) within +/-2%, and checks SimX against that same run as a parity
-#     case does: one execution, two assertions. A triaged parity failure is
-#     named in `parity_known_issue:` (still run and reported, not failing).
-#     Baselines are regenerated only by
-#     `pytest ci -m perf_gate --update-baselines` (or merged from a run's
-#     gate_results/perf), human-reviewed via the JSON diff, and never written by
-#     CI.
-#
-# A model_parity case covers a run no perf case makes; the lint rejects one that
-# repeats a perf case's run. The perf ids are bare (`sgemm`) because the golden
-# baseline is keyed by them (`core:sgemm:rtlsim`); parity-only cases are prefixed
-# `parity-`. Perf cases additionally pin NUM_THREADS, so the gate measures a
-# fixed SIMD width rather than whatever the default happens to be.
-#
-# `tolerance:` (a fraction in (0,1)) widens a single parity case's cycle gap;
-# `defaults.tolerance:` moves it for the file. Only widen it for a case whose
-# SimX model genuinely cannot track the RTL to 5% — document why — never to paper
-# over a regression.
-#
-# See docs/designs/continuous_integration.md §3.3 (parity) and §3.4 (perf).
+# Cycle accuracy (SimX vs rtlsim) and the rtlsim cycle baselines are asserted by
+# check: sim_gate, which runs only in the suite files ci/testcases/sim_simt.yaml,
+# sim_tensor.yaml, sim_graphics.yaml and sim_variants.yaml on the one fullgpu64
+# image. The cases below run on rtlsim alone. See
+# docs/designs/continuous_integration.md.
 category: core
 defaults:
-  # 32-bit only: the SimX timing model and the perf baselines are both validated
-  # against RV32 rtlsim. (The planner also pins any check case to xlen 32.)
   xlen:
   - 32
   tier: full
@@ -49,109 +17,10 @@ defaults:
   - hw/rtl/
 tests:
 
-# ---------------------------------------------------------------------------
-# check: perf_gate — rtlsim cycles vs. ci/baselines/perf/core.json
-#
-# Each workload is swept over both SIMD widths via `shape.threads: [4, 16]`, so
-# the planner emits an -nt4 and an -nt16 case per app and a change that only
-# hurts wide-SIMD execution (LSU coalescing, cache bank conflicts, operand
-# collection) cannot land green. NUM_WARPS stays at its default so the sweep
-# isolates SIMD width from multi-warp latency hiding.
-# ---------------------------------------------------------------------------
-
-# ALU/LSU/branch streaming pipeline.
-- id: vecadd
-  check: perf_gate
-  via: blackbox
-  app: vecadd
-  args: -n16384
-  shape:
-    threads: [4, 16]
-# FPU + LSU locality, multi-warp reuse.
-- id: sgemm
-  check: perf_gate
-  via: blackbox
-  app: sgemm
-  args: -n128
-  shape:
-    threads: [4, 16]
-# Softmax: elementwise exp + reduction (FPU + reduction traffic).
-- id: softmax
-  check: perf_gate
-  via: blackbox
-  app: softmax
-  args: -n64
-  shape:
-    threads: [4, 16]
-# The same with a fetch group of two, which gains more than the gate's tolerance.
-- id: softmax-fg2
-  check: perf_gate
-  via: blackbox
-  app: softmax
-  args: -n64
-  configs: -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
-  shape:
-    threads: 16
-# SGEMV: FPU + streaming matrix-vector.
-- id: sgemv
-  check: perf_gate
-  via: blackbox
-  app: sgemv
-  args: -m512 -n512
-  shape:
-    threads: [4, 16]
-# SGEMM multi-core: NW=8 across 2 cores (shared L2 — multi-core needs it).
-- id: sgemm-mc
-  check: perf_gate
-  via: blackbox
-  app: sgemm
-  args: -n128
-  configs: -DVX_CFG_NUM_WARPS=8
-  shape: {cores: 2, l2cache: true, threads: [4, 16]}
-# SGEMM with local-memory tiling (kernel-managed shared memory).
-- id: sgemmx
-  check: perf_gate
-  via: blackbox
-  app: sgemmx
-  args: -n128
-  shape:
-    threads: [4, 16]
-# 3D stencil: neighbor-heavy strided LSU traffic + FPU. n32 keeps the rtlsim
-# run steady-state-sized (n64 is ~35M cycles, too heavy for the full tier).
-- id: stencil3d
-  check: perf_gate
-  via: blackbox
-  app: stencil3d
-  args: -n32
-  shape:
-    threads: [4, 16]
-# Software raycaster: divergent control flow + mixed ALU/FPU.
-- id: raycast
-  check: perf_gate
-  via: blackbox
-  app: raycast
-  shape:
-    threads: [4, 16]
-# Local-memory SGEMM with wide loads and stores (VX_CFG_EXT_LDST_WIDE_ENABLE):
-# a wide load is one LSU instruction served in passes; a wide store issues as
-# consecutive uops, which interleave with other warps' at the issue arbiter.
-- id: sgemm2-wide
-  check: perf_gate
-  via: blackbox
-  app: sgemm2
-  args: -n64 -t4
-  configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE
-  shape:
-    threads: 16
-
-# ---------------------------------------------------------------------------
-# check: model_parity — SimX vs rtlsim, same app/args/configs on both drivers
-# ---------------------------------------------------------------------------
-
 # Streaming stores into a lazy-fetch write-back L2: store misses allocate
 # through the bank loopback instead of a memory fill.
 - id: parity-vecadd-lazy-l2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: vecadd
   args: -n16384
@@ -160,7 +29,7 @@ tests:
 # Lazy-fetch refetch paths on the default write-back dcache: partial-sector
 # loads park and refetch, and same-set thrash evicts lines mid-refetch.
 - id: parity-lazy-fetch
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: lazy_fetch
   configs: -DVX_CFG_DCACHE_LAZY_FETCH=1
@@ -169,7 +38,7 @@ tests:
 # The CP DMA bypasses the L2, as in cache:lazy_fetch-4, so the host's
 # pre-pattern is not already resident and fully written at launch.
 - id: parity-lazy-fetch-full
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: lazy_fetch
   args: -f -n1
@@ -181,7 +50,7 @@ tests:
 # The NVIDIA profiles' geometry: 128 B L1 lines of 32 B sectors on a 64 B L2
 # word, so each sector miss rides its slot of the wider socket bus.
 - id: parity-sgemm-l1-sector
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
@@ -189,7 +58,7 @@ tests:
   shape: {l2cache: true}
 # FPU + LSU locality, multi-warp reuse (~1.29M cycles on the default shape).
 - id: parity-sgemm
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
@@ -197,39 +66,36 @@ tests:
 # does (a request is a collision when a higher port wants its bank and one of
 # the two is granted), from device reset.
 - id: parity-sgemm-bank-stalls
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32
   flags: --perf=4
-  parity_counters:
-    prefix: "core0: dcache"
-    tolerance: [bank_st]
 # Dispatch credits beyond the queue depth (the default at 8 or more warps per
 # issue slice): ALU and FPU ops wait at the operand collector's output for
 # their queue.
 - id: parity-dispatch-credits-sgemm
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
   configs: -DVX_CFG_NUM_WARPS=8
 - id: parity-dispatch-credits-sgemmx
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemmx
   args: -n64
   configs: -DVX_CFG_NUM_WARPS=8
 # The longest wait: a two-entry queue drained by half-width ALU and FPU lanes.
 - id: parity-dispatch-credits-q2-lanes
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n32
   configs: -DVX_CFG_DISPATCH_QUEUE_SIZE=2 -DVX_CFG_NUM_ALU_LANES=2 -DVX_CFG_NUM_FPU_LANES=2 -DVX_CFG_NUM_WARPS=8
 - id: parity-dispatch-credits-iw2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemmx
   args: -n64
@@ -237,7 +103,7 @@ tests:
 # The CUTLASS SIMT SGEMM twin: 32-thread warps take sgemmx's 64 x 64 x 8 CTA
 # of eight 16 x 32 warp tiles.
 - id: parity-sgemmx-nt32
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemmx
   args: -n64
@@ -245,7 +111,7 @@ tests:
   touches: [sim/simx/, hw/rtl/, tests/regression/sgemmx/]
 # ALU- and FPU-bound, 16 warps in one slice: the largest gain.
 - id: parity-dispatch-credits-w16
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: madmax
   args: -n16
@@ -254,19 +120,19 @@ tests:
 # slots its own exited warps freed, while its slowest warps still run; also
 # with four issue slices, two fetch slices and slice-side retirement.
 - id: parity-cta-reuse-vecadd-w16
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: vecadd
   args: -n16384
   configs: -DVX_CFG_NUM_WARPS=16
 - id: parity-cta-reuse-vecadd-w16-ml
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: vecadd
   args: -n16384
   configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=4
 - id: parity-cta-reuse-sgemm-w16
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
@@ -276,31 +142,31 @@ tests:
 # share the icache port; four lines, so softmax's kernel misses and evicts; and
 # the knob off.
 - id: parity-l0-sgemm-2w
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
   configs: -DVX_CFG_NUM_WARPS=2
 - id: parity-l0-vecadd-fw2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: vecadd
   args: -n16384
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2
 - id: parity-l0-sgemm-fw4
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n32
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_WARPS=8
 - id: parity-l0-softmax-4lines
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: softmax
   args: -n16
   configs: -DVX_CFG_ICACHE_L0_LINES=4
 - id: parity-l0-off
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
@@ -309,41 +175,35 @@ tests:
 # missed beat answers a group; and one warp with two buffer entries, so a
 # group ends on the room in the buffer.
 - id: parity-l0-fg2-sgemm-2w
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
-  tolerance: 0.03
   configs: -DVX_CFG_NUM_WARPS=2 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
 - id: parity-l0-fg2-softmax-fw2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: softmax
   args: -n16
-  tolerance: 0.03
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
 - id: parity-l0-fg2-sgemm-1w
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n32
-  tolerance: 0.03
   configs: -DVX_CFG_NUM_WARPS=1 -DVX_CFG_IBUF_SIZE=2 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
 # SGEMV: FPU + streaming matrix-vector.
 - id: parity-sgemv
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemv
   args: -m512 -n512
   # The load latency too (VX_CSR_MPM_LOAD_LT): both models count a read lane
   # from the cycle after it enters the LSU scheduler to its response.
   flags: --perf=1
-  parity_counters:
-    prefix: memory
-    tolerance: [load_lat]
 # SGEMM multi-core: NT=NW=8 across 2 cores (shared L2 — multi-core needs it).
 - id: parity-sgemm-mc
-  check: model_parity
+  driver: rtlsim
   # Tracks to ~3% since SimX models the contended issue-path serializers
   # (per-fragment load writeback beats, fixed-priority commit arbitration,
   # and the execution units' bounded in-flight windows).
@@ -355,12 +215,11 @@ tests:
 # The same shape at n64: L2 hits on a miss-heavy working set, two operand
 # collectors per issue slice, and the load-response path's exact entry counts.
 - id: parity-sgemm-mc64
-  check: model_parity
+  driver: rtlsim
   # Tighter than the default: the shape exercises those entries and the
   # collectors' output register exactly.
   # The CP DMA stays off the LLC: on it, the RTL settles into one of two
   # warp phasings (~145k or ~156k cycles) on an 8-cycle DRAM-latency change.
-  tolerance: 0.03
   via: blackbox
   app: sgemm
   args: -n64
@@ -369,15 +228,15 @@ tests:
 # The same shape behind a 20-cycle link to the L2, each way: both cores' L2
 # traffic, its fills and its back-pressure cross the link's delay buffers.
 - id: parity-sgemm-mc64-l2link
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_L2_LINK_LATENCY=20
   shape: {cores: 2, l2cache: true}
 - id: parity-chase-noc
+  driver: rtlsim
   xlen: [32, 64]
-  check: model_parity
   via: blackbox
   app: chase
   args: -b262144 -w1 -i512
@@ -385,8 +244,8 @@ tests:
   shape: {l2cache: true}
 # The device PTW remains an L2 client outside the grouped socket ports.
 - id: parity-chase-noc-ptw
+  driver: rtlsim
   xlen: [32, 64]
-  check: model_parity
   via: blackbox
   app: chase
   args: -b262144 -w1 -i512
@@ -394,8 +253,8 @@ tests:
   shape: {cores: 4, l2cache: true}
 # Two socket groups share four L2 slices across delayed uplinks.
 - id: parity-noc-l2-slices
+  driver: rtlsim
   xlen: [32, 64]
-  check: model_parity
   via: blackbox
   app: vecadd
   args: -n16384
@@ -404,7 +263,7 @@ tests:
 # L2-hit load-to-use latency through the link: a pointer chase that misses the
 # dcache and hits the L2, one dependent load at a time.
 - id: parity-chase-l2link
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: chase
   args: -b262144 -w1 -i512
@@ -414,7 +273,7 @@ tests:
 # way: both cores' lanes, their stores and the dcache back-pressure cross the
 # link's delay buffers, and each core's dcache flush waits for its lanes.
 - id: parity-sgemm-mc64-l1link
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
@@ -423,7 +282,7 @@ tests:
 # L1-hit load-to-use latency through the link: a pointer chase that hits the
 # dcache, one dependent load at a time.
 - id: parity-chase-l1link
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: chase
   args: -b8192 -w1 -i512
@@ -431,7 +290,7 @@ tests:
 # Tree PLRU on a three-way L2: two dependent lines per set fit, so they must
 # stay resident and SimX and RTL must pick the same victims.
 - id: parity-chase-l2-plru
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: chase
   xlen: [64]
@@ -443,10 +302,9 @@ tests:
 # SGEMM on two frontend slices feeding four issue slices: per-slice fetch on a
 # two-port icache (the fetch L0 off), CTAs as wide as the core, a 16-port dcache.
 - id: parity-sgemm-fw2
-  check: model_parity
+  driver: rtlsim
   # Tighter than the default: icache port 0, which carries the flush
   # injection, holds four requests, and the shape exercises all of them.
-  tolerance: 0.03
   via: blackbox
   app: sgemm
   args: -n128
@@ -454,7 +312,7 @@ tests:
 # Four frontend slices on a four-port icache (the fetch L0 off): every slice but
 # the first fetches through two request entries, the first through four.
 - id: parity-sgemm-fw4
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n128
@@ -462,18 +320,18 @@ tests:
 # Device printf: per-character IO ring stores, each published behind a fence
 # that drains, flushes and invalidates the data cache.
 - id: parity-printf
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: printf
 # The same fences on data caches with more banks than memory ports: every
 # port's flush token must be answered on that port.
 - id: parity-printf-iw2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: printf
   configs: -DVX_CFG_ISSUE_WIDTH=2
 - id: parity-printf-fw2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: printf
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2
@@ -481,7 +339,7 @@ tests:
 # handler's mepc write must be seen by its MRET, and each warp keeps its own
 # return PC and cause.
 - id: parity-trap-fw4
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: trap
   args: -n512 -i8
@@ -490,13 +348,13 @@ tests:
 # slices with an SFU block each, and across two frontend slices served by four
 # SFU blocks.
 - id: parity-trap-cs4
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: trap
   args: -n512 -i8
   configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4
 - id: parity-trap-fw2-sfu4
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: trap
   args: -n512 -i8
@@ -504,7 +362,7 @@ tests:
 # The same fences on a data cache shared by two cores, below an L2: each core's
 # token rides its own flush injection, and every fence walks the data cache.
 - id: parity-printf-ss2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: printf
   configs: -DVX_CFG_SOCKET_SIZE=2
@@ -514,7 +372,7 @@ tests:
 # Same-word reads from several coalescer channels of one warp, served by one
 # dcache bank access and returned to every channel.
 - id: parity-uniform-ld
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: uniform_ld
   configs: -DVX_CFG_NUM_THREADS=16
@@ -522,19 +380,19 @@ tests:
 # same-word stores, with one LSU block and with two, whose requests the one
 # engine on the single-ported banks takes in turn.
 - id: parity-lmem-access
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: lmem_access
   configs: -DVX_CFG_NUM_THREADS=16
 - id: parity-lmem-access-iw2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: lmem_access
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2
 # -s leaves out the LR/SC phase, whose retry count depends on timing; the
 # lmem-access-amo* regression cases run it.
 - id: parity-lmem-access-amo-iw2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: lmem_access
   args: -n16 -s
@@ -543,7 +401,7 @@ tests:
 # masks. LMEM_ROW_ORDER also checks barriers across LSU blocks and a store
 # by a different warp between LR and SC. Only the retry loop is skipped.
 - id: parity-lmem-byte-merge
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
   via: blackbox
   app: lmem_access
@@ -551,7 +409,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
     -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1
 - id: parity-lmem-wr-row
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
   via: blackbox
   app: lmem_access
@@ -559,7 +417,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
     -DVX_CFG_EXT_A_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE
 - id: parity-lmem-rd-row
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
   via: blackbox
   app: lmem_access
@@ -567,7 +425,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
     -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
 - id: parity-lmem-rd-row-amo
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
   via: blackbox
   app: lmem_access
@@ -577,35 +435,32 @@ tests:
 # Wide loads and stores: SimX and RTL serve a wide load's slots in the same
 # passes and phases, expand a wide store alike, and time both alike.
 - id: parity-ldst-wide
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: ldst_wide
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
 # On a 64-bit core a wide load's slots are 8 bytes: a .q takes two passes of
 # the packet, and each phase writes its threads' 4 registers NaN-boxed.
 - id: parity-ldst-wide-x64
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   xlen: [64]
   app: ldst_wide
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
 - id: parity-ldst-wide-lanes
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: ldst_wide
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_LSU_LANES=4
   # Load latency as on parity-sgemv; a wide load's passes enter the scheduler
   # queue one by one, and empty passes between active ones take a cycle each.
   flags: --perf=1
-  parity_counters:
-    prefix: memory
-    tolerance: [load_lat]
 # Half-width ALU, FPU and LSU on interleaved integer and FMA chains: every
 # instruction takes two passes, and each unit's lane gather commits the two in
 # one writeback beat. Multiplies, minimums and conversions return between the
 # chains' passes.
 - id: parity-mixfu-lanes
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: mixfu
   args: -n32 -i128
@@ -613,7 +468,7 @@ tests:
 # The same with two SIMD slices per warp: each slice commits in its own beat,
 # and the last block of each row runs half masked.
 - id: parity-mixfu-simd
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: mixfu
   args: -n40 -i64
@@ -622,7 +477,7 @@ tests:
 # warp's first packet all masked, which the ALU still sends (gathering from the
 # last active packet), so every lane of the result is written and checked.
 - id: parity-wgather-alu16
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: wgather
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
@@ -630,14 +485,14 @@ tests:
 # packets are cut, so a shuffle costs the cycles of any other two-packet
 # operation.
 - id: parity-shfl-alu16
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: shfl
   args: -s256
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
 # The same over two SIMD slices: the ALU holds a shuffle's packets to its last.
 - id: parity-shfl-simd
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: shfl
   args: -s256
@@ -645,7 +500,7 @@ tests:
 # FPU lane serialization: each FMA, conversion and minimum holds the FPU
 # block's input for 2, 4 and 8 cycles, and blocks the classes queued behind it.
 - id: parity-mixfu-pe-ratio
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: mixfu
   args: -n32 -i128
@@ -653,7 +508,7 @@ tests:
 # Divide and remainder chained through the loop: the cycles follow the order in
 # which the slot's matrix arbiter (past 8 warps) hands issue to its 16 warps.
 - id: parity-mixfu-div
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: mixfu
   args: -n40 -i32
@@ -662,7 +517,7 @@ tests:
 # flags count in flight instead of waiting for each other's writeback, so one
 # warp keeps several FMAs in the FPU.
 - id: parity-madmax-w1
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: madmax
   args: -n4
@@ -670,15 +525,15 @@ tests:
 # The same on four warps with an 8-entry FPU queue, a depth other than the
 # default, so SimX and the RTL are compared at a second tag-store size.
 - id: parity-madmax-fq8
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: madmax
   args: -n16
   configs: -DVX_CFG_NUM_WARPS=4 -DVX_CFG_FPU_QUEUE_SIZE=8
 # Division and square root at a quarter rate, as the GPU profiles set them.
-# The F64 FMA rate needs XLEN 64, which the parity gate does not run.
+# The F64 FMA rate is left out: it needs XLEN 64, and this case runs at XLEN 32.
 - id: parity-raycast-fdiv4
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: raycast
   args: -w16 -h12
@@ -686,24 +541,24 @@ tests:
 # Matrix fragment loads and stores: SimX and RTL expand and time them alike,
 # with the wide loads and stores sharing the expander.
 - id: parity-ldst-matrix
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: ldst_matrix
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_SPARSE_ENABLE
 # Without the tensor core.
 - id: parity-ldst-matrix-notcu
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: ldst_matrix
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE
 - id: parity-sgemm2-lmem
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm2
   args: -n32 -t4
   configs: -DVX_CFG_NUM_THREADS=16
 - id: parity-sgemm2-lmem-iw2
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm2
   args: -n64 -t16
@@ -713,12 +568,11 @@ tests:
 # the banks busy, so merging saves 4% of the cycles: the tolerance is below that,
 # and a model that does not merge fails.
 - id: parity-sgemm2-lmem-store-merge
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm2
   args: -n64 -t16
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_LMEM_STORE_MERGE_ENABLE
-  tolerance: 0.02
   xlen:
   - 64
 # Multi-request: the four LSU blocks' tile loads and stores share the four
@@ -726,16 +580,15 @@ tests:
 # 184,844): the tolerance is below that, and a model that takes one request a
 # cycle fails.
 - id: parity-sgemm2-lmem-multi-req
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm2
   args: -n64 -t16
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_LMEM_MULTI_REQ_ENABLE
-  tolerance: 0.02
   xlen:
   - 64
 - id: parity-sgemm2-lmem-wide
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: sgemm2
   args: -n32 -t4
@@ -744,7 +597,7 @@ tests:
 # launch takes its grid from it, a predicated-off launch skips itself and the
 # launch behind it, and a dependent kernel consumes the result.
 - id: parity-indirect
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: indirect
   args: -n16384
@@ -752,14 +605,14 @@ tests:
 # Same raycaster at full warp width: spills and call frames exercise the
 # interleaved stack window with 16 threads per access.
 - id: parity-raycast-nt16
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: raycast
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 # The raycaster on four cores sharing an L2: its image columns carry very
 # different work, so where the launch places each CTA sets the critical path.
 - id: parity-raycast-mc
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: raycast
   shape:
@@ -770,26 +623,26 @@ tests:
 # 8 lanes of 8 bytes on a 64-byte word, in two and in four lane groups. Lanes
 # in one, two, three and eight words, with one LSU block and with two.
 - id: parity-dcache-ch2-lane-words
-  check: model_parity
+  driver: rtlsim
   xlen: [64]
   via: blackbox
   app: lane_words
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2
 - id: parity-dcache-ch2-lane-words-iw2
-  check: model_parity
+  driver: rtlsim
   xlen: [64]
   via: blackbox
   app: lane_words
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2 -DVX_CFG_ISSUE_WIDTH=2
 - id: parity-dcache-ch4-lane-words
-  check: model_parity
+  driver: rtlsim
   xlen: [64]
   via: blackbox
   app: lane_words
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=4
 # Sixteen RV32 lanes provide one full 64-byte payload per block.
 - id: parity-dcache-ch2-lane-words-rv32
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: lane_words
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2

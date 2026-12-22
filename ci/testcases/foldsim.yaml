@@ -1,7 +1,7 @@
 # Foldsim suite: the threaded simulator hw/syn/foldsim compiles from Vortex
 # (docs/designs/foldsim.md), checked against the RTL it was compiled from.
 #
-#   check: model_parity with legs [foldsim, xrt], tolerance 0. Both legs
+#   check: sim_gate with legs [foldsim, xrt], tolerance 0. Both legs
 #     simulate the same top, the XRT vortex_afu -> Vortex_gpu (the command
 #     processor, its arbiter on the memory ports, Vortex), and xrtsim runs each
 #     device port as Foldsim's memory endpoint (XRTSIM_MEM_MODEL=bank: the
@@ -64,20 +64,20 @@ defaults:
     -DPLATFORM_MEMORY_ID_WIDTH=7
 tests:
 - id: parity-demo
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: demo
   env:
     XRTSIM_MEM_MODEL: bank
 - id: parity-sgemm
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: sgemm
   args: -n16
   env:
     XRTSIM_MEM_MODEL: bank
 - id: parity-sgemm-32ch
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: sgemm
   args: -n16

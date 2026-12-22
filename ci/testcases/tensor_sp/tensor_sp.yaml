@@ -319,27 +319,21 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32 -DSPARSE=1
   args: -m 64 -n 64 -k 128
 - id: model_parity-sparse-lsu-lanes
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DSPARSE=1
   args: -m 64 -n 64 -k 64
 
-# SimX<->rtlsim cycle parity on the native sparse fp16 datapath: same config on
-# both drivers, cycles must agree within tolerance (see core.yaml).
+# The native sparse fp16 datapath on rtlsim.
 - id: model_parity-sparse-fp16
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DSPARSE=1
   args: -m 64 -n 64 -k 64
-
-- id: perf_gate-sparse-fp16
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu
-  args: -m 128 -n 128 -k 128
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DSPARSE=1
 
   # Not warp-width swept: the tensor-core fragment layout is defined over a fixed
   # lane count, which the configs pin.

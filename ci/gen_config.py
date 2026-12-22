@@ -33,7 +33,7 @@ Key features:
   - Supports "expr:" values in TOML, with $NAME references.
   - supports local/private variables as lowercase definitions to use with expressions.
   - Supports [[part_of]] KNOB = "FEATURE_ENABLE": a knob with no effect while the feature
-    is off, whose name does not say so; ci/perf_baseline.py reads it (resolve_config).
+    is off, whose name does not say so; ci/sim_baseline.py reads it (resolve_config).
   - Auto-generates an integer `X_ENABLED` (1/0) mirror for every boolean
     `X_ENABLE` knob (do not hand-author `_ENABLED`); the resolver also derives it
     so expressions may reference `$..._ENABLED`. Derived/internal macros that are
@@ -483,7 +483,7 @@ def _check_rules_resolved(r: "Resolver", checks: List[Check]) -> None:
 # [[part_of]] KEY = "FEATURE_ENABLE": KEY is a parameter of FEATURE and has no
 # effect while FEATURE is off, though its name does not say so. A knob named
 # after a feature (FEATURE_*) is part of it without an entry. The perf
-# fingerprint (ci/perf_baseline.py) leaves a disabled feature's parameters out.
+# fingerprint (ci/sim_baseline.py) leaves a disabled feature's parameters out.
 
 def _load_part_of(toml_data: Dict[str, Any]) -> Dict[str, str]:
   arr = toml_data.get("part_of", None)

@@ -1,0 +1,39 @@
+# sim_gate, reference parts: one image per part profile, each with the one
+# benchmark that measures what the part is for, at four SMs so the L2 and the
+# interconnect carry the traffic of several cores (one SM measures a part
+# without its L2 contention). A part's own profile sets everything else.
+#
+#   v100, a100: warp MMA (sgemm_tcu)
+#   h100:       warpgroup MMA fed by DXA (sgemm_tcu_wg)
+#   h200s:      UMMA, the part whose tensor core is the tensor-memory kind
+#               (sgemm_tcu_umma)
+#   rtx5080:    the fixed 3D pipeline (gfx_draw3d, evilskull) and ray tracing
+#               (rt_raycast)
+#
+# h200 extends h100 with its memory system only, so its RTL is h100's.
+#
+# tier: parts is opt-in: a part's RTL model needs more memory and time than a
+# hosted runner has, so ci.yml never plans it; .github/workflows/sim_parts.yml
+# runs it nightly on the self-hosted runner, one job per case.
+category: sim_parts
+defaults:
+  check: sim_gate
+  via: blackbox
+  tier: parts
+  xlen: [64]
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1
+  timeout: 14400
+tests:
+- {id: v100-sgemm_tcu, env: {PROFILE: v100}, app: sgemm_tcu, args: -m 256 -n 256 -k 256,
+   configs+: -DITYPE=fp16 -DOTYPE=fp32}
+- {id: a100-sgemm_tcu, env: {PROFILE: a100}, app: sgemm_tcu, args: -m 256 -n 256 -k 256,
+   configs+: -DITYPE=fp16 -DOTYPE=fp32}
+- {id: h100-sgemm_tcu_wg-dxa, env: {PROFILE: h100}, app: sgemm_tcu_wg, args: -m 256 -n 256 -k 128,
+   configs+: -DITYPE=fp16 -DOTYPE=fp32 -DUSE_DXA=1 -DB_BLOCKMAJOR=1}
+- id: rtx5080-draw3d-evilskull
+  env: {PROFILE: rtx5080}
+  app: gfx_draw3d
+  args: -w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png
+- {id: rtx5080-rt_raycast, env: {PROFILE: rtx5080}, app: rt_raycast}
+- {id: h200s-sgemm_tcu_umma, env: {PROFILE: h200s}, app: sgemm_tcu_umma, args: -m64 -n16 -k128,
+   configs+: -DUMMA}

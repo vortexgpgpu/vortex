@@ -62,10 +62,10 @@ An extension does not widen the default configuration's dispatch, commit or `*_a
 A change to a shared stage or a shared unit that is not a fix of its own bug or a hosted instance (V-ISO-2) lands only with this justification in the pull request description:
 
 1. **Goal.** What the change must achieve, and why no extension point can achieve it.
-2. **The isolated alternative.** The best design that respects the extension points, built and measured, not argued: cycles on the relevant `perf_gate` and `model_parity` cases, and Beacon logic depth and area.
+2. **The isolated alternative.** The best design that respects the extension points, built and measured, not argued: cycles on the relevant `sim_gate` cases, and Beacon logic depth and area.
 3. **The gain.** What the shared-stage design achieves that the isolated alternative cannot: cycles, Fmax, area, or a correctness property. Give the numbers for both designs.
 4. **The cost to every configuration.** Beacon logic depth and area of each touched stage, for the default configuration and with the knob on. Name every logic path that got deeper.
-5. **Knob-off identity.** The evidence for V-ISO-3: Beacon metrics and `perf_gate` instructions and cycles with the knob off, equal to the base.
+5. **Knob-off identity.** The evidence for V-ISO-3: Beacon metrics and `sim_gate` instructions and cycles with the knob off, equal to the base.
 6. **Approval.** The maintainer's approval, recorded in the pull request.
 
 A change that misses any item does not land.

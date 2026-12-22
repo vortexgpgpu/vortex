@@ -13,7 +13,7 @@ Check: Beacon ([X-EV-4](../shared/evidence.md)); `fpga_gate` nightly.
 - Every IP is already at Vivado's maximum latency (FMA 16, div 28, sqrt 28, mul 8, add 11); only FMA with `Full_Usage` (19, more DSPs) has headroom.
 
 Why: a latency moved on one side only is a cycle mismatch or an elaboration failure.
-Check: the `STATIC_ASSERT`s; `model_parity`.
+Check: the `STATIC_ASSERT`s; `sim_gate`.
 
 ### V-LIB-1 · SHOULD · Reuse the hardware IP library
 - Before writing new RTL, consult [hw/rtl/libs/](../../../hw/rtl/libs/) and its reference [hardware_library.md](../../hardware_library.md):

@@ -312,9 +312,8 @@ The sections below are the ones that span units.
   it in its `gpu` group);
   per-unit keys `geom`, `raster`, `tex`, `om`, `rtu` in those and in
   `ci/baselines/synthesis/{beacon,beacon_asic}/graphics.json`;
-- cycles of a full draw: `graphics:perf_gate-draw3d-nt4:rtlsim`,
-  `graphics:perf_gate-draw3d-nt16:rtlsim` and
-  `graphics:perf_gate-draw3d-mc:rtlsim` in `ci/baselines/perf/graphics.json`.
+- cycles of a full draw: `sim_graphics:draw3d-evilskull:rtlsim` in
+  `ci/baselines/sim_gate/sim_graphics.json` (`ci/testcases/sim_graphics.yaml`).
 
 ---
 

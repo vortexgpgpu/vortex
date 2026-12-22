@@ -84,7 +84,7 @@ tests:
   # response, the local-memory wide engine) against the RTL. No LR/SC and no
   # compare-and-swap retry loop, so retired instructions match exactly.
   - id: parity-amo64
-    check: model_parity
+    driver: rtlsim
     via: blackbox
     app: amo
     xlen: [32]
@@ -97,7 +97,7 @@ tests:
   # into each hart's own words, with no retry loop, so retired instructions
   # match exactly.
   - id: parity-amo64-lmem
-    check: model_parity
+    driver: rtlsim
     via: blackbox
     app: amo
     xlen: [32]
@@ -108,7 +108,7 @@ tests:
   # check traps, the LSU drops the atomic's packets from the misaligned one on,
   # and the high-half uop retires exactly where its atomic did.
   - id: parity-amo64-misaligned
-    check: model_parity
+    driver: rtlsim
     via: blackbox
     app: amo
     xlen: [32]
@@ -130,7 +130,7 @@ tests:
   # request from an atomic's admission until its writeback re-enters the bank
   # (the commit occupancy), which paces contended atomics at one per five cycles.
   - id: parity-amo-contended
-    check: model_parity
+    driver: rtlsim
     via: blackbox
     app: amo
     xlen: [32]
@@ -138,7 +138,7 @@ tests:
   # The same at a shared L2 (the LLC, LATENCY 4: two commit-bubble stages more),
   # the dcaches passing the atomics through.
   - id: parity-amo-contended-l2
-    check: model_parity
+    driver: rtlsim
     via: blackbox
     app: amo
     xlen: [32]
@@ -148,7 +148,7 @@ tests:
   # Atomics spread over more lines than the dcache holds: most miss, hold no
   # admission at their S0, and commit as replays, which do.
   - id: parity-amo-scatter
-    check: model_parity
+    driver: rtlsim
     via: blackbox
     app: amo
     xlen: [32]
@@ -156,7 +156,7 @@ tests:
   # Atomics whose lanes split between local and global memory, the local part
   # held up by bank-conflicted stores: both parts leave the switch in one cycle.
   - id: parity-amo-mixed
-    check: model_parity
+    driver: rtlsim
     via: blackbox
     app: amo
     xlen: [32]
@@ -165,7 +165,7 @@ tests:
   # branch-port uop) resolves its warp's fetch stall and traps; the LSU drops
   # the atomic. SimX must trap and release the warp at the RTL's point.
   - id: parity-amo-misaligned
-    check: model_parity
+    driver: rtlsim
     via: blackbox
     app: amo
     xlen: [32]
@@ -317,8 +317,8 @@ tests:
   # either way, and the cycles stay those of the fences and the misses they
   # cause rather than of the atomics' round trips.
   - id: parity-fence-mp
+    driver: rtlsim
     touches: [hw/rtl/cache, hw/rtl/core/VX_lsu_block.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/mem, sim/simx/lsu_unit.cpp, tests/regression/fence_mp]
-    check: model_parity
     via: blackbox
     app: fence_mp
     shape: {cores: 2, l2cache: true}

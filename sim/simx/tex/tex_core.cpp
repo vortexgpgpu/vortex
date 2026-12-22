@@ -116,7 +116,7 @@ constexpr bool kXcutSb = (VX_CFG_TEX_XCUTS & 2) != 0;
 constexpr bool kXcutIn = (VX_CFG_TEX_XCUTS & 8) != 0;
 // The wide filter's registers (VX_tex_wide.sv, TEX_WIDE_STAGES);
 // VX_DBG_TEX_FMT_WIDE_STAGES: SimX alone times it at that many instead (a
-// model_parity known-bad control). kWideL3: its registers to the one after its
+// sim_gate known-bad control). kWideL3: its registers to the one after its
 // step 3b, where a pair's second pass takes the held level words; the second
 // pass starts at least kWideMinSep cycles after its pair's first.
 #if defined(VX_DBG_TEX_FMT_WIDE_STAGES)

@@ -1,0 +1,122 @@
+# Copyright © 2019-2026
+#
+# Licensed under the Apache License, Version 2.0 (the "License").
+#
+# sim_parts — sim_gate on the reference parts (ci/testcases/sim_parts.yaml,
+# the catalog's opt-in tier `parts`): one RTL image per part profile at four
+# SMs, which needs more memory and time than a hosted runner has, so ci.yml never
+# plans it (ci/testcase.py OPT_IN_TIERS). Nightly on the self-hosted machine,
+# one job per case; each case runs SimX and the RTL (fsim) once and takes both
+# verdicts, as the pull-request suites do.
+#
+# The nightly schedule is a no-op until the repository variable
+# SIM_PARTS_RUNNER is set to "true", which says a runner with these labels is
+# registered: without one a scheduled job would only sit queued.
+# workflow_dispatch always runs.
+#
+# See docs/designs/continuous_integration.md.
+
+name: sim_parts
+
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "case ids of tier parts, space separated (blank = all)"
+        default: ""
+  schedule:
+    - cron: "0 5 * * *"     # nightly 05:00 UTC
+
+concurrency:
+  group: sim-parts
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'schedule' || vars.SIM_PARTS_RUNNER == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      cases: ${{ steps.plan.outputs.cases }}
+    steps:
+      - uses: actions/checkout@v4
+      # The case list comes from the catalog; a dispatch's ids only narrow it,
+      # and reach the script through an env var, never interpolated.
+      - name: Plan
+        id: plan
+        env:
+          IN_CASES: ${{ github.event.inputs.cases }}
+        run: |
+          set -euo pipefail
+          pip install --quiet pyyaml
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json, os, sys
+          sys.path.insert(0, "ci")
+          import testcase as tc
+          catalog = [c for c in tc.load_all() if c.tier == "parts"]
+          cases = sorted({(c.id.split(":")[1], c.id, x) for c in catalog for x in c.xlens})
+          want = set(os.environ.get("IN_CASES", "").split())
+          unknown = want - {i for i, _, _ in cases}
+          if unknown:
+              sys.exit("unknown parts case(s): " + " ".join(sorted(unknown)))
+          sel = [{"id": i, "node": n, "xlen": x} for i, n, x in cases if not want or i in want]
+          print("cases=" + json.dumps(sel))
+          EOF
+
+  case:
+    needs: plan
+    name: ${{ matrix.id }} (x${{ matrix.xlen }})
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.cases) }}
+    runs-on: [self-hosted, linux, vivado]
+    # A case's timeout (14,400 s) plus the toolchain and both builds.
+    timeout-minutes: 360
+    env:
+      VX_SIM_TOOL: fsim
+      FOLDSIM_CPU_CACHE: ${{ github.workspace }}/.fsim_classes
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Vortex
+        uses: ./.github/actions/setup-vortex
+        with:
+          prepare: true
+
+      - name: Configure + build software
+        run: |
+          set -euo pipefail
+          mkdir -p build${{ matrix.xlen }} && cd build${{ matrix.xlen }}
+          ../configure --tooldir=$PWD/../tools --xlen=${{ matrix.xlen }}
+          make software -s
+
+      # -m parts opts the tier in; the node id selects the one case.
+      - name: Run
+        env:
+          CASE_ID: ${{ matrix.id }}
+          CASE_NODE: ${{ matrix.node }}
+          XLEN: ${{ matrix.xlen }}
+        run: |
+          cd build$XLEN
+          chmod -R +x .
+          VX_XLEN=$XLEN python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
+            -m parts --strict-markers -v --junitxml="$GITHUB_WORKSPACE/junit-parts-${CASE_ID}-$XLEN.xml"
+
+      - name: Summarize the gate verdicts
+        if: always()
+        run: |
+          f=build${{ matrix.xlen }}/gate_results/summary.md
+          if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parts-${{ matrix.id }}-${{ matrix.xlen }}
+          path: |
+            junit-parts-*.xml
+            build${{ matrix.xlen }}/gate_results
+          if-no-files-found: ignore
