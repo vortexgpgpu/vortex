@@ -74,8 +74,11 @@ compute-only.
 
 ```bash
 make -C tests/regression/sgemm_tcu clean
-CONFIGS="-DVX_CFG_EXT_TCU_ENABLE" ./ci/blackbox.sh --driver=kria --app=sgemm_tcu
+CONFIGS="-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_LDST_MATRIX_DISABLE -DVX_CFG_EXT_LDST_WIDE_DISABLE" ./ci/blackbox.sh --driver=kria --app=sgemm_tcu
 ```
+
+The app turns the wide and matrix loads and stores on unless `CONFIGS` names
+them; the `tcu` image is built without them, so the demo names them off.
 
 The first run builds the Verilator model (a few minutes); it ends with
 `PASSED!` after checking the result against a host reference.
@@ -220,7 +223,7 @@ source $HOME/tools/kria-cross/env.sh
 
 make -C sw/runtime/stub HOST_ARCH=aarch64 CXX="$CXX"
 make -C sw/runtime/kria HOST_ARCH=aarch64 TARGET=hw CXX="$CXX"
-CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE" \
+CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_LDST_MATRIX_DISABLE -DVX_CFG_EXT_LDST_WIDE_DISABLE" \
   make -C tests/regression/sgemm_tcu HOST_ARCH=aarch64 CXX="$CXX"
 CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_NUM_SFU_LANES=1" \
   make -C tests/graphics/gfx_draw3d HOST_ARCH=aarch64 CXX="$CXX"

@@ -389,7 +389,7 @@ clusters share a core, each passes its rank-0 slot as the barrier's
 ([cta_dispatch_architecture.md §4.5](cta_dispatch_architecture.md#45-what-actually-keeps-a-cluster-on-one-core)).
 `vortex::barrier::arrive_expect_tx` registers a stage's copies and arrives
 ([barrier unit §2](barrier_unit.md#2-how-do-you-use-it));
-`sgemmx_tcu_wg`'s producer warp arrives on each stage's full barrier this way.
+`sgemm_tcu_wg`'s DXA producer warp (`USE_DXA=1`) arrives on each stage's full barrier this way.
 [`sw/runtime/include/dxa.h`](../../sw/runtime/include/dxa.h): host
 descriptor programming `vortex::dxa::program_{1..5}d`,
 `vortex::dxa::set_multicast`, and

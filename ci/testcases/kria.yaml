@@ -61,13 +61,15 @@ tests:
   - kria
   app: flush_coherence
   tier: full
-# The tcu demo image's workload: a tensor-core GEMM.
+# The tcu demo image's workload: a tensor-core GEMM, built without the wide
+# and matrix loads and stores, which that image does not have.
 - id: sgemm_tcu
   via: blackbox
   drivers:
   - kria
   app: sgemm_tcu
-  configs: -DVX_CFG_EXT_TCU_ENABLE
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_LDST_MATRIX_DISABLE -DVX_CFG_EXT_LDST_WIDE_DISABLE
+  args: -m 64 -n 64 -k 64
 # The gfx demo images: gfx_draw3d renders frames into a FIFO swap chain and
 # the engine's CRC of the last one must match the image (0xc403049e for box
 # at 128x128, as on simx, rtlsim and gem5). RASTER + OM with texturing in

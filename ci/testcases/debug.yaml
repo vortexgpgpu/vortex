@@ -67,6 +67,7 @@ tests:
   - simx
   app: sgemm_tcu
   configs: -DVX_CFG_EXT_TCU_ENABLE
+  args: -m 64 -n 64 -k 64
   flags: --debug=3 --log=run_simx.log
 # The debug build (44-bit UUID, assertions, traces) must not move RTL timing:
 # the runner reruns this case built release and requires identical cycles. The
@@ -78,6 +79,7 @@ tests:
   - rtlsim
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_DCACHE_SIZE=4096 -DVX_CFG_EXT_TCU_ENABLE
+  args: -m 64 -n 64 -k 64
   shape:
     l2cache: true
   flags: --debug=3 --log=run_rtlsim.log

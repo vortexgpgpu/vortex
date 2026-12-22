@@ -310,7 +310,7 @@ One answer per request is one commit beat. The commit port writes a whole
 SIMD slice per beat, and the instruction's dependents wait for its last lane,
 so forwarding each fragment (`RSP_PARTIAL = 1`) bought no latency and spent a
 beat per fragment. On a commit-bound kernel those beats were the cycles:
-`sgemm_tcu` fp16, 2 cores x 8 warps x 16 threads, 128^3, spent 44k of its 77k
+`sgemm_tcu` fp16 (one warp per CTA, 2026-12-07), 2 cores x 8 warps x 16 threads, 128^3, spent 44k of its 77k
 commit beats on 14k LSU instructions, and its cycle count followed the fragment count,
 which moved with the issue order by 20 %. The store costs `LSU_PENDING_SIZE`
 words per lane in LUT RAM.
