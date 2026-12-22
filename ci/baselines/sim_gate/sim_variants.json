@@ -1,0 +1,24 @@
+{
+  "sim_variants:umma-fp16:rtlsim": {
+    "64": {
+      "config_hash": "b3cc55b678509d19",
+      "cycles": 8095,
+      "instrs": 1603
+    },
+    "app": "sgemm_tcu_umma",
+    "args": "-m64 -n64 -k256",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2",
+    "driver": "rtlsim"
+  },
+  "sim_variants:umma-sparse:rtlsim": {
+    "64": {
+      "config_hash": "33415bbd9481ba4c",
+      "cycles": 9723,
+      "instrs": 2432
+    },
+    "app": "sgemm_tcu_umma",
+    "args": "-m64 -n64 -k256",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DUMMA_SPARSE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2",
+    "driver": "rtlsim"
+  }
+}
