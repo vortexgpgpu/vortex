@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """synth_gate — synthesis-regression gate over a checked-in golden baseline.
 
-Same shape as the perf_gate (ci/perf_baseline.py): a golden baseline per build,
+Same shape as sim_gate (ci/sim_baseline.py): a golden baseline per build,
 a hard threshold around it, and baselines that only the update command writes (X-EV-1). The
 assertion differs: instead of rtlsim cycles it compares THIS commit's
 post-synthesis timing and area against the recorded numbers, so an RTL change
@@ -61,7 +61,7 @@ import yaml
 #
 # These are the GLOBAL defaults. They are overridden per-metric on the command
 # line (--metric-threshold lut=0.10) and per-build in the catalog ("thresholds":
-# {"fmax_mhz": 0.03}) -- most specific wins. Same shape as model_parity's
+# {"fmax_mhz": 0.03}) -- most specific wins. Same shape as sim_gate's
 # `tolerance` (per-case entry > category defaults > DEFAULT_PARITY_TOLERANCE).
 TOLERANCE = 0.05
 METRIC_TOLERANCE = {"fmax_mhz": 0.02}
@@ -80,6 +80,9 @@ PASSING = ("PASS", "RECORDED", "KNOWN-ISSUE", "XPASS", "ACCEPTED",
 
 POLL_INTERVAL = 5
 HEARTBEAT = 300  # seconds between "still alive, here is where it is" lines
+
+# A build's resolved -D flags, one per line, in its work directory.
+RESOLVED_FILE = "resolved_configs.txt"
 
 # Tool jobs per build, clamped so N parallel builds do not oversubscribe.
 MIN_TOOL_JOBS = 2
@@ -112,9 +115,18 @@ class Tool:
     baselines = ""     # baseline directory relative to the source root, if not
                        # ci/baselines/synthesis/<name>
     clock_mhz = 0      # a platform's clock, for builds that set none
+    shape = ""         # a platform's shape, -D flags over every build's profile
     # Whether the build's `interfaces` are an input of this tool's measurement,
     # and so of config_hash.
     reads_interfaces = True
+    # The defines the flow adds to every build (its Makefile's `override
+    # CONFIGS +=`), which select the target's derivations in VX_config.toml.
+    flow_defines = ""
+    # Whether the flow's dut/catalog.mk <dut>_CFG wins over the profile (the
+    # Xilinx flow: the catalog enables the DUT's unit) or the profile over it
+    # (the Yosys flow: its catalog also carries shapes for builds without a
+    # profile). Either way the build's own layers win over both.
+    catalog_over_profile = True
 
     metrics = ()       # recorded, in report order; build_time_s is bookkeeping
     gated = ()         # asserted by default (--gate overrides)
@@ -361,7 +373,11 @@ class Xilinx(Tool):
 
     name = "xilinx"
     gate = "fpga_gate"
+    spec = "logic_gate"
+    platform = "vivado"
     flow = "hw/syn/xilinx/dut"
+    flow_defines = "-DSYNTHESIS -DVIVADO"
+    part = ""
 
     # aux_wns_ns: the worst slack of the DUT's other clocks (catalog
     # <dut>_CLOCKS), absent without them.
@@ -410,13 +426,17 @@ class Xilinx(Tool):
     FANOUT_RPT = "high_fanout_nets.rpt"
     NUM_FANOUT = 10
 
+    def configure(self, platform):
+        Tool.configure(self, platform)
+        self.part = platform["part"]
+
     def check_env(self):
         if not os.environ.get("XILINX_VIVADO"):
             sys.exit("ERROR: XILINX_VIVADO is not set -- source the Xilinx env "
                      "first (source ~/dev/xilinx_setup.sh)")
 
     def env(self, args):
-        return {"device": os.environ.get("DEVICE", "xcu55c-fsvh2892-2L-e"),
+        return {"device": self.part,
                 "vivado": os.path.basename(os.environ["XILINX_VIVADO"].rstrip("/")),
                 "opt_level": args.opt_level, "xlen": args.xlen}
 
@@ -445,7 +465,8 @@ class Xilinx(Tool):
         shutil.copy2(os.path.join(dut_root, "build.mk"),
                      os.path.join(work, "Makefile"))
         benv = dict(DUT=build["dut"],
-                    CONFIGS=build["configs"],
+                    CONFIGS=build["make_configs"],
+                    DEVICE=self.part,
                     CLK_FREQ_MHZ=str(build["clock_mhz"]),
                     OPT_LEVEL=str(env["opt_level"]),
                     MAX_JOBS=str(args.tool_jobs))
@@ -480,7 +501,12 @@ class Yosys(Tool):
 
     name = "yosys"
     gate = "asic_gate"
+    spec = "logic_gate"
+    platform = "yosys"
     flow = "hw/syn/yosys/dut"
+    flow_defines = "-DSYNTHESIS -DASIC -DYOSYS"
+    catalog_over_profile = False
+    pdk = ""
     top_var = "_TOP"
 
     metrics = ("fmax_mhz", "wns_ns", "tns_ns", "cell_area_um2", "seq_area_um2",
@@ -522,8 +548,12 @@ class Yosys(Tool):
     )
     error_re = re.compile(r"^(?:ERROR|FATAL|Error)\b|^\S+: \*\*\* ")
 
+    def configure(self, platform):
+        Tool.configure(self, platform)
+        self.pdk = platform["pdk"]
+
     def env(self, args):
-        return {"pdk": os.environ.get("PDK", "asap7"),
+        return {"pdk": self.pdk,
                 "vt": os.environ.get("ASAP7_VT", "rvt"),
                 "corner": os.environ.get("CORNER", "tt"),
                 "yosys": tool_version("yosys", "-V"),
@@ -586,9 +616,9 @@ class Yosys(Tool):
 
     def _make(self, dut_root, build, target):
         return ["make", "-C", dut_root, build["dut"], "TARGET=" + target,
-                "PREFIX=%s_%s" % (self.gate, build["id"]),
+                "PREFIX=%s_%s" % (self.gate, build["id"]), "PDK=" + self.pdk,
                 "CLOCK_FREQ=%d" % build["clock_mhz"],
-                "CONFIGS=" + build["configs"]]
+                "CONFIGS=" + build["make_configs"]]
 
     def clean(self, dut_root, work, build, benv):
         subprocess.run(self._make(dut_root, build, "clean"), env=benv,
@@ -638,6 +668,7 @@ class Beacon(Tool):
     name = "beacon"
     gate = "logic_gate"
     platform = "fpga"
+    flow_defines = "-DSYNTHESIS -DVIVADO"
 
     area_metrics = ("lut", "ff", "lutram", "bram", "uram", "dsp")
     metrics = ("max_levels", "deep_endpoints", "watch_endpoints",
@@ -737,7 +768,7 @@ class Beacon(Tool):
         shutil.copy2(os.path.join(dut_root, "build.mk"),
                      os.path.join(work, "Makefile"))
         return ["make", "-C", work, "beacon"], dict(
-            DUT=build["dut"], CONFIGS=build["configs"], DEVICE=self.part,
+            DUT=build["dut"], CONFIGS=build["make_configs"], DEVICE=self.part,
             BEACON_PATH_LEVELS=str(self.watch_levels),
             BEACON_INTERFACES=build.get("interfaces", ""))
 
@@ -899,6 +930,8 @@ class BeaconAsic(Tool):
     gate = "logic_gate_asic"
     spec = "logic_gate"
     platform = "asic"
+    flow_defines = "-DSYNTHESIS -DASIC -DYOSYS"
+    catalog_over_profile = False
     top_var = "_TOP"
     # The flow keeps no instance's ports through mapping.
     reads_interfaces = False
@@ -977,7 +1010,7 @@ class BeaconAsic(Tool):
     def _make(self, dut_root, build, target):
         return ["make", "-C", dut_root, build["dut"], "TARGET=" + target,
                 "PREFIX=%s_%s" % (self.gate, build["id"]), "PDK=" + self.pdk,
-                "CONFIGS=" + build["configs"]]
+                "CONFIGS=" + build["make_configs"]]
 
     def clean(self, dut_root, work, build, benv):
         shutil.rmtree(work, ignore_errors=True)
@@ -1088,12 +1121,43 @@ def spec_path(root, gate):
 
 
 # The spec holding the platform manifest, and what each platform entry gives.
+# It is the only build list: every synthesis tool reads its builds from it,
+# selecting the builds that list its platform.
 PLATFORM_SPEC = "logic_gate"
 PLATFORM_KEYS = {"tool", "flow", "clock_mhz", "gated", "tolerance", "thresholds",
                  "baselines"}
-PLATFORM_TOOL_KEYS = {"beacon": {"part", "depth"}, "beacon_asic": {"pdk", "fmax_band"}}
+# The platform shape: -D flags every build on the platform gets over its
+# profile, under its variant and configs (rule 1). Shape knobs only
+# (ci/config_lint.py).
+PLATFORM_OPTIONAL = {"shape"}
+PLATFORM_TOOL_KEYS = {"beacon": {"part", "depth"}, "beacon_asic": {"pdk", "fmax_band"},
+                      "xilinx": {"part"}, "yosys": {"pdk"}}
 # What a build may override for one platform, under a key named after it.
-PLATFORM_OVERRIDES = {"clock_mhz", "known_issue", "thresholds"}
+PLATFORM_OVERRIDES = {"clock_mhz", "known_issue", "thresholds", "opt_in",
+                      "impl_strategy", "lut_budget", "area_budget_um2"}
+# A variant's name becomes part of its build id (<id>_<variant>).
+VARIANT_NAME = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*$")
+# The resolution order of a build's configuration, lowest first. The flow's
+# dut/catalog.mk <dut>_CFG sits under the shape, above or below the profile
+# (Tool.catalog_over_profile).
+LAYERS = ("profile", "catalog", "shape", "variant", "configs", "--configs")
+
+
+def variant_errors(entry):
+    """What is wrong with a build's `variants:` ([] if nothing)."""
+    variants = entry.get("variants")
+    if variants is None:
+        return []
+    where = "build %s" % entry.get("id")
+    if not isinstance(variants, dict) or not variants:
+        return ["%s: variants is a mapping of name to -D flags" % where]
+    errors = []
+    for name, flags in variants.items():
+        if not VARIANT_NAME.match(str(name)):
+            errors.append("%s: variant name %r is not lower_snake_case" % (where, name))
+        if not isinstance(flags, str) or not flags.strip():
+            errors.append("%s: variant %s sets no -D flags" % (where, name))
+    return errors
 
 
 def platform_errors(doc):
@@ -1119,8 +1183,10 @@ def platform_errors(doc):
             tools[tool] = name
         for key in sorted(want - set(p)):
             errors.append("platform %s: missing %s" % (name, key))
-        for key in sorted(set(p) - want):
+        for key in sorted(set(p) - want - PLATFORM_OPTIONAL):
             errors.append("platform %s: unknown key %s" % (name, key))
+        if "shape" in p and not isinstance(p["shape"], str):
+            errors.append("platform %s: shape is a string of -D flags" % name)
         if tool in TOOLS and isinstance(p.get("gated"), list):
             bad = [m for m in p["gated"] if m not in TOOLS[tool].metrics]
             if bad:
@@ -1132,8 +1198,14 @@ def platform_errors(doc):
                               % (name, ", ".join(unset)))
         if "depth" in want and set(p.get("depth") or {}) != {"watch", "fix"}:
             errors.append("platform %s: depth needs watch and fix" % name)
+    ids = {}
     for entry in doc.get("builds") or ():
         where = "build %s" % entry.get("id")
+        errors += variant_errors(entry)
+        for bid in expanded_ids(entry):
+            if bid in ids:
+                errors.append("%s: id %s is also build %s's" % (where, bid, ids[bid]))
+            ids[bid] = entry.get("id")
         names = entry.get("platforms")
         if not isinstance(names, list) or not names:
             errors.append("%s: no `platforms:` list" % where)
@@ -1162,11 +1234,24 @@ def platform_errors(doc):
     return errors
 
 
+def expanded_ids(entry):
+    """The build ids an entry stands for: its own, or <id>_<variant> each."""
+    variants = entry.get("variants")
+    if isinstance(variants, dict) and variants:
+        return ["%s_%s" % (entry.get("id"), v) for v in variants]
+    return [entry.get("id")]
+
+
+def load_manifest(root):
+    """The platform spec, parsed."""
+    with open(spec_path(root, PLATFORM_SPEC)) as fh:
+        return yaml.safe_load(fh)
+
+
 def load_platforms(root):
     """Configure every tool the platform manifest names from its entry."""
     path = spec_path(root, PLATFORM_SPEC)
-    with open(path) as fh:
-        doc = yaml.safe_load(fh)
+    doc = load_manifest(root)
     errors = platform_errors(doc)
     if errors:
         sys.exit("ERROR: %s: %s" % (path, "; ".join(errors)))
@@ -1175,34 +1260,148 @@ def load_platforms(root):
             sys.exit("ERROR: %s: platform %s: tool %s measures platform %s"
                      % (path, name, p["tool"], TOOLS[p["tool"]].platform))
         TOOLS[p["tool"]].configure(p)
+        TOOLS[p["tool"]].shape = " ".join((p.get("shape") or "").split())
 
 
-def baseline_dir(root, tool, override=None):
-    """The tool's baseline directory (its platform's `baselines`, else
-    ci/baselines/synthesis/<tool>), or <override>/<its name> to read and
-    write proposed baselines outside the tree."""
-    rel = tool.baselines or os.path.join("ci", "baselines", "synthesis", tool.name)
-    return os.path.join(override, os.path.basename(rel)) if override \
-        else os.path.join(root, rel)
+def tool_for_platform(name):
+    """The tool that measures platform `name` (load_platforms first)."""
+    for tool in TOOLS.values():
+        if tool.platform == name:
+            return tool
+    sys.exit("ERROR: no platform %r (one of %s)"
+             % (name, ", ".join(sorted(t.platform for t in TOOLS.values()))))
 
 
-def baseline_path(root, tool, group, override=None):
-    return os.path.join(baseline_dir(root, tool, override), group + ".json")
+# --- the configuration a build resolves to ----------------------------------
+
+_GEN_CONFIG = None
+_CATALOG_CFG = {}
 
 
-def load_catalog(root, tool, xlen=32, baselines_from=None):
-    """Builds keyed by id: the SPEC from ci/testcases/<gate>.yaml, joined to its
-    recorded metrics from ci/baselines/synthesis/<tool>/<group>.json.
+def gen_config_module():
+    """ci/gen_config.py, the one resolver of every configuration."""
+    global _GEN_CONFIG
+    if _GEN_CONFIG is None:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import gen_config
+        _GEN_CONFIG = gen_config
+    return _GEN_CONFIG
+
+
+def catalog_cfg(root, flow, dut, profile):
+    """<dut>_CFG of the flow's dut/catalog.mk, as make expands it for a build
+    with this PROFILE (the catalog may read it). Needs no configured tree."""
+    key = (root, flow, dut, profile)
+    if key not in _CATALOG_CFG:
+        path = os.path.join(root, *flow.split("/"), "catalog.mk")
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "CONFIGS")}
+        out = subprocess.run(
+            ["make", "-s", "--no-print-directory", "-f", path,
+             "--eval", "__synth_gate_cfg: ; @echo $(%s_CFG)" % dut,
+             "__synth_gate_cfg", "PROFILE=" + profile],
+            cwd=os.path.dirname(path), env=env, capture_output=True, text=True)
+        if out.returncode:
+            raise ValueError("%s: cannot expand %s_CFG: %s"
+                             % (path, dut, out.stderr.strip()))
+        _CATALOG_CFG[key] = " ".join(out.stdout.split())
+    return _CATALOG_CFG[key]
+
+
+def merge(root, prof, flags):
+    """gen_config's --merge-configs: the profile under the flags, and a later
+    flag for a knob replacing an earlier one (X_DISABLE replaces X_ENABLE,
+    X_<v> replaces X=<w>)."""
+    g = gen_config_module()
+    enums = _toml_config(root).enums
+    return " ".join(g.merge_configs(prof, " ".join(flags.split()), enums).split())
+
+
+_TOML = {}
+
+
+def _toml_config(root):
+    if root not in _TOML:
+        _TOML[root] = gen_config_module()._load_config(os.path.join(root, "VX_config.toml"))
+    return _TOML[root]
+
+
+def load_profile(root, name, xlen):
+    """profiles/<name>.json, checked, or None; one that models another XLEN
+    is an error, as gen_config.py makes it."""
+    if not name:
+        return None
+    g = gen_config_module()
+    c = _toml_config(root)
+    prof = g._load_checked_profile(c, os.path.join(root, "VX_config.toml"), name, None)
+    if prof.xlen is not None and prof.xlen != xlen:
+        raise ValueError("profile %s models a %d-bit machine, the build is xlen %d"
+                         % (name, prof.xlen, xlen))
+    return prof
+
+
+def config_layers(root, tool, build, extra=""):
+    """[(layer, flags)] of a build on the tool's platform, lowest first."""
+    catalog = catalog_cfg(root, tool.flow, build["dut"], build["profile"])
+    layers = [("profile", build["profile"]), ("catalog", catalog),
+              ("shape", tool.shape), ("variant", build.get("variant_configs") or ""),
+              ("configs", build["configs"]), ("--configs", extra)]
+    if not tool.catalog_over_profile:
+        layers[0], layers[1] = layers[1], layers[0]
+    return [(name, " ".join(flags.split())) for name, flags in layers]
+
+
+def resolve_layers(root, tool, build, layers):
+    """(the flags the flow is called with as CONFIGS, the resolved flags):
+    the build's own layers merged, then the catalog and the profile under
+    them in the flow's order. What the flow builds is the resolved flags plus
+    its own defines (Tool.flow_defines)."""
+    flags = dict(layers)
+    own = merge(root, None, " ".join(flags[n] for n in ("shape", "variant", "configs",
+                                                         "--configs")))
+    prof = load_profile(root, build["profile"], build["xlen"])
+    if tool.catalog_over_profile:
+        resolved = merge(root, prof, flags["catalog"] + " " + own)
+    else:
+        resolved = merge(root, None, flags["catalog"] + " " + merge(root, prof, own))
+    return own, resolved
+
+
+def resolved_values(root, tool, build):
+    """Every public knob's value in the build, as gen_config.py resolves it
+    under the flow's defines."""
+    g = gen_config_module()
+    return g.resolve_config(os.path.join(root, "VX_config.toml"),
+                            build["resolved_configs"] + " " + tool.flow_defines,
+                            build["xlen"]).values
+
+
+def resolve_build(root, tool, build, extra=""):
+    """Fill in a build's layers, its CONFIGS for the flow and its resolved
+    flags; a configuration gen_config.py rejects is a catalog error."""
+    try:
+        build["layers"] = config_layers(root, tool, build, extra)
+        build["make_configs"], build["resolved_configs"] = resolve_layers(
+            root, tool, build, build["layers"])
+    except ValueError as e:
+        sys.exit("ERROR: build %s: %s" % (build["id"], e))
+
+
+def load_catalog(root, tool, xlen=32, baselines_from=None, extra_configs=""):
+    """Builds keyed by id: the SPEC from ci/testcases/logic_gate.yaml, joined
+    to its recorded metrics from ci/baselines/synthesis/<tool>/<group>.json.
 
     Same division as every other check in the catalog: the yaml says what to run
     (and is hand-authored, commented, reviewed), the baseline says what the last
     accepted answer was (and is machine-written). Neither file can be mistaken
     for the other's job.
 
-    A platform tool reads the builds that list its platform: the clock is the
+    A tool reads the builds that list its platform: the clock is the
     platform's unless the build overrides it for that platform
-    (`<platform>: {clock_mhz: ...}`), as it may `known_issue` and
-    `thresholds`.
+    (`<platform>: {clock_mhz: ...}`), as it may `known_issue`, `thresholds`,
+    `opt_in`, `impl_strategy` and its area budget. A build with `variants:`
+    stands for one build per variant, <id>_<variant>. `extra_configs`
+    (--configs) is the last layer of every build, which is then not gated.
     """
     path = spec_path(root, tool.spec or tool.gate)
     with open(path) as fh:
@@ -1215,18 +1414,22 @@ def load_catalog(root, tool, xlen=32, baselines_from=None):
     spec = doc.get("builds")
     if not spec:
         sys.exit("ERROR: no `builds:` block in %s" % path)
-    if tool.platform:
-        if not tool.flow:
-            sys.exit("ERROR: platform %s is not configured (load_platforms)"
-                     % tool.platform)
-        resolved = []
-        for entry in spec:
-            if tool.platform not in (entry.get("platforms") or ()):
-                continue
-            entry = dict(entry, **(entry.get(tool.platform) or {}))
-            entry.setdefault("clock_mhz", tool.clock_mhz)
-            resolved.append(entry)
-        spec = resolved
+    if not tool.flow:
+        sys.exit("ERROR: platform %s is not configured (load_platforms)"
+                 % tool.platform)
+    resolved = []
+    for entry in spec:
+        if tool.platform not in (entry.get("platforms") or ()):
+            continue
+        entry = dict(entry, **(entry.get(tool.platform) or {}))
+        entry.setdefault("clock_mhz", tool.clock_mhz)
+        variants = entry.get("variants") or {}
+        if not variants:
+            resolved.append(dict(entry, base=entry["id"], variant="", variant_configs=""))
+        for name, flags in variants.items():
+            resolved.append(dict(entry, id="%s_%s" % (entry["id"], name), base=entry["id"],
+                                 variant=name, variant_configs=flags))
+    spec = resolved
 
     baselines = {}
     for group in {e.get("group", "default") for e in spec}:
@@ -1245,12 +1448,12 @@ def load_catalog(root, tool, xlen=32, baselines_from=None):
             sys.exit("ERROR: %s: missing %s" % (bid, ", ".join(sorted(missing))))
         group = entry.get("group", "default")
         build = dict(entry)
-        # The budget is checked only for the builds a run selects (see
+        # The budget is checked only for the builds a run gates (see
         # check_budgets()): an entry another group has not budgeted yet must
-        # not stop `-b graphics`, and a selected build never runs without one.
+        # not stop `-b graphics`, and a gated build never runs without one.
         build["no_budget"] = bool(tool.budget_key) and tool.budget_key not in entry
         build["group"] = group
-        build["configs"] = entry["configs"] or ""
+        build["configs"] = " ".join((entry["configs"] or "").split())
         # A build may pin its own ISA width and hardware profile
         # (profiles/<name>.json, folded under its configs by config.mk); a
         # profile that models a 64-bit machine needs xlen: 64.
@@ -1261,6 +1464,7 @@ def load_catalog(root, tool, xlen=32, baselines_from=None):
                                          defaults.get("known_issue", ""))
         build["thresholds"] = entry.get("thresholds",
                                         defaults.get("thresholds", {}))
+        resolve_build(root, tool, build, extra_configs)
         recorded = baselines.get(group, {}).get(bid, {})
         result = recorded.get("result") or {}
         # An all-null skeleton means "never recorded" -- the file ships with the
@@ -1272,19 +1476,40 @@ def load_catalog(root, tool, xlen=32, baselines_from=None):
         # Regressions against a reference that the last re-record accepted
         # (--update-baseline with --against-rev); see compare_against().
         build["accepted"] = recorded.get("accepted") or {}
+        if extra_configs:
+            # The catalog baselines were recorded without these flags: there
+            # is nothing to compare with (the --against diff gates instead).
+            build["baseline"] = {}
+            build["ungated"] = True
         builds[bid] = build
     return builds
 
 
+def show_config(build, tool):
+    """--show-config: a build's layers and the flags it resolves to."""
+    print("%s on %s (tool %s, flow %s), xlen %d, dut %s"
+          % (build["id"], tool.platform, tool.name, tool.flow, build["xlen"],
+             build["dut"]))
+    for name, flags in build["layers"]:
+        print("  %-10s %s" % (name, flags or "-"))
+    print("  %-10s %s" % ("flow", tool.flow_defines))
+    print("resolved:")
+    for flag in build["resolved_configs"].split():
+        print("  " + flag)
+
+
 def select(builds, selectors):
-    """Resolve --build selectors: an exact build id wins over a group of the
-    same name; otherwise a group selects all its builds. With no selector, every
-    build but the opt-in ones, which run only when named."""
+    """Resolve --build selectors: an exact build id wins over a build with
+    variants (each of them), which wins over a group of the same name; a group
+    selects all its builds. With no selector, every build but the opt-in ones,
+    which run only when named."""
     if not selectors:
         return [builds[b] for b in sorted(builds) if not builds[b]["opt_in"]]
     picked = {}
     for sel in selectors:
         hits = [b for b in builds.values() if b["id"] == sel]
+        if not hits:
+            hits = [b for b in builds.values() if b.get("variant") and b["base"] == sel]
         if not hits:
             hits = [b for b in builds.values() if b["group"] == sel]
         if not hits:
@@ -1302,16 +1527,17 @@ def check_budgets(selected, tool):
 
 
 def config_hash(build, env, tool):
-    """Fingerprint the synthesis inputs; a change invalidates the stored metrics."""
+    """Fingerprint the synthesis inputs; a change invalidates the stored metrics.
+
+    The configuration is the resolved one (resolve_layers): the profile's
+    contents, the catalog's flags, the platform shape, the variant and the
+    configs, so a change to any of them reads STALE as a profile edit does."""
     clock = [str(build["clock_mhz"])] if tool.clock_in_hash else []
-    key = "|".join([build["dut"]] + clock + [build["configs"]]
+    key = "|".join([build["dut"]] + clock + [build["resolved_configs"]]
                    + tool.hash_key(dict(env, xlen=build["xlen"])))
-    # Appended only when set, so builds without a strategy override or a
-    # profile keep the hash their baselines were recorded under.
+    # Appended only when set.
     if build.get("impl_strategy"):
         key += "|" + build["impl_strategy"]
-    if build.get("profile"):
-        key += "|profile=" + build["profile"]
     if build.get("interfaces") and tool.reads_interfaces:
         key += "|interfaces=" + build["interfaces"]
     return hashlib.sha256(key.encode()).hexdigest()[:16]
@@ -1347,13 +1573,13 @@ def save_baselines(root, tool, results, env, override=None):
                 "dut": b["dut"],
                 "clock_mhz": b["clock_mhz"],
                 "configs": b["configs"],
+                "resolved_configs": b["resolved_configs"],
                 "config_hash": config_hash(b, env, tool),
                 "result": dict(r["metrics"], env=dict(env, xlen=b["xlen"])),
             }
-            if b.get("impl_strategy"):
-                entries[b["id"]]["impl_strategy"] = b["impl_strategy"]
-            if b.get("profile"):
-                entries[b["id"]]["profile"] = b["profile"]
+            for key in ("impl_strategy", "profile", "variant"):
+                if b.get(key):
+                    entries[b["id"]][key] = b[key]
             against = r.get("against") or {}
             if against.get("rev") and against.get("regressions"):
                 entries[b["id"]]["accepted"] = {
@@ -1663,6 +1889,9 @@ def run_build(build, build_dir, env, args, tool):
         tool.clean(dut_root, work, build, benv)
     # Stamp BEFORE building: a run killed mid-flight leaves a resumable marker.
     save_stamp(work, chash, "running", stamp_file)
+    # The configuration the results describe, beside them (--show-config).
+    with open(os.path.join(work, RESOLVED_FILE), "w") as fh:
+        fh.write("\n".join(build["resolved_configs"].split()) + "\n")
 
     if args.verbose:
         say(build, "run", " ".join(argv))
@@ -1902,6 +2131,7 @@ def report_entry(r, env, tool):
              "dut": b["dut"],
              "clock_mhz": b["clock_mhz"],
              "configs": b["configs"],
+             "resolved_configs": b["resolved_configs"],
              "config_hash": config_hash(b, env, tool),
              "thresholds": b.get("thresholds") or {},
              "known_issue": b.get("known_issue", ""),
@@ -1914,8 +2144,9 @@ def report_entry(r, env, tool):
     if b.get("impl_strategy"):
         entry["impl_strategy"] = b["impl_strategy"]
     entry["xlen"] = b["xlen"]
-    if b.get("profile"):
-        entry["profile"] = b["profile"]
+    for key in ("profile", "variant"):
+        if b.get(key):
+            entry[key] = b[key]
     if r.get("against"):
         entry["against"] = r["against"]
     return entry
@@ -2472,9 +2703,9 @@ def merge_against(results):
 
 def main(argv=None, default_tool="xilinx"):
     root = source_root()
-    # A platform tool's gated metrics and thresholds come from the manifest.
-    if TOOLS[default_tool].platform:
-        load_platforms(root)
+    # Every tool's flow, clock, gated metrics and thresholds come from the
+    # platform manifest.
+    load_platforms(root)
     tool = TOOLS[default_tool]
     ap = argparse.ArgumentParser(
         description="Synthesis-regression gate (Fmax vs target clock, area vs budget)")
@@ -2487,11 +2718,18 @@ def main(argv=None, default_tool="xilinx"):
                     help="tool jobs per build (default: cores/jobs, clamped to "
                          "%d..%d). Vivado only." % (MIN_TOOL_JOBS, MAX_TOOL_JOBS))
     ap.add_argument("--tool", default=default_tool, choices=sorted(TOOLS),
-                    help="synthesis toolchain; selects the spec "
-                         "ci/testcases/<gate>.yaml (logic_gate.yaml's "
-                         "platform for the Beacon tools) and the golden file "
-                         "tree ci/baselines/synthesis/<tool>/ (default: %s)"
+                    help="the tool, and so the logic_gate.yaml platform it "
+                         "measures and that platform's baselines (default: %s)"
                          % default_tool)
+    ap.add_argument("--platform", metavar="NAME",
+                    choices=sorted(t.platform for t in TOOLS.values()),
+                    help="the platform to measure, instead of --tool: "
+                         "fpga and asic (Beacon), vivado, yosys")
+    ap.add_argument("--show-config", metavar="BUILD",
+                    help="print the configuration layers of a build (an id, "
+                         "or a group or a build with variants: each of its "
+                         "builds) on the platform (--platform), and the -D "
+                         "flags they resolve to, then exit")
     ap.add_argument("--threshold", type=float, default=None, metavar="F",
                     help="global gate tolerance, fraction (default: the "
                          "tool's, %.2f for synthesis, 0 for Beacon). "
@@ -2543,8 +2781,10 @@ def main(argv=None, default_tool="xilinx"):
     ap.add_argument("--measure-only", action="store_true",
                     help=argparse.SUPPRESS)
     ap.add_argument("--configs", metavar="FLAGS", default="",
-                    help="extra -D flags appended to every selected build's "
-                         "configs, for a non-default configuration: run the "
+                    help="extra -D flags, the last layer of every selected "
+                         "build: a flag for a knob replaces the build's own "
+                         "(X_DISABLE replaces X_ENABLE), for a non-default "
+                         "configuration: run the "
                          "reference and the change (--against) with the same "
                          "flags. The catalog baselines were recorded without "
                          "them, so they are not gated, and none is recorded. "
@@ -2573,9 +2813,8 @@ def main(argv=None, default_tool="xilinx"):
     ap.add_argument("--dry-run", action="store_true",
                     help="print the schedule without running the tool")
     args = ap.parse_args(argv)
-    tool = TOOLS[args.tool]
-    if tool.platform and not tool.flow:
-        load_platforms(root)
+    tool = tool_for_platform(args.platform) if args.platform else TOOLS[args.tool]
+    args.tool = tool.name
     if args.threshold is None:
         args.threshold = tool.tolerance
 
@@ -2593,7 +2832,15 @@ def main(argv=None, default_tool="xilinx"):
         overrides[metric] = float(value)
     args.metric_threshold = overrides
 
-    builds = load_catalog(root, tool, args.xlen, args.baseline_dir)
+    if args.configs and args.update_baseline:
+        sys.exit("ERROR: --configs cannot record a baseline: the catalog "
+                 "baselines are the catalog configurations")
+    builds = load_catalog(root, tool, args.xlen, args.baseline_dir, args.configs)
+
+    if args.show_config:
+        for b in select(builds, [args.show_config]):
+            show_config(b, tool)
+        return 0
 
     if args.matrix:
         # Ordered longest-first so the slowest DUT is dispatched into the fan-out
@@ -2610,9 +2857,10 @@ def main(argv=None, default_tool="xilinx"):
     if args.list:
         for b in select(builds, args.build):
             base = b.get("baseline") or {}
-            print("%-10s [%s] dut=%-8s %4d MHz  xlen %d%s%s  %s%s"
+            print("%-10s [%s] dut=%-8s %4d MHz  xlen %d%s%s%s  %s%s"
                   % (b["id"], b["group"], b["dut"], b["clock_mhz"], b["xlen"],
                      "  profile " + b["profile"] if b["profile"] else "",
+                     "  variant " + b["variant"] if b["variant"] else "",
                      "  (opt-in)" if b["opt_in"] else "",
                      "baseline: " + tool.describe_baseline(base)
                      if base.get(tool.key_metric) is not None
@@ -2628,9 +2876,6 @@ def main(argv=None, default_tool="xilinx"):
     if (args.against or args.against_rev) and not tool.name.startswith("beacon"):
         sys.exit("ERROR: --against compares Beacon runs; use it with --tool=beacon "
                  "or --tool=beacon_asic")
-    if args.configs and args.update_baseline:
-        sys.exit("ERROR: --configs cannot record a baseline: the catalog "
-                 "baselines are the catalog configurations")
 
     if args.jobs < 1:
         sys.exit("ERROR: --jobs must be >= 1")
@@ -2641,12 +2886,10 @@ def main(argv=None, default_tool="xilinx"):
     env = tool.env(args)
 
     selected = select(builds, args.build)
-    check_budgets(selected, tool)
-    if args.configs:
-        for b in selected:
-            b["configs"] = (b["configs"] + " " + args.configs).strip()
-            b["baseline"] = {}
-            b["ungated"] = True
+    # A recording or reference run gates nothing, so a build measured for the
+    # first time, before its budget is set, can be recorded.
+    if not (args.update_baseline or args.measure_only):
+        check_budgets(selected, tool)
     for b in selected:
         warning = tool.env_warning(b, env)
         if warning:

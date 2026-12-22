@@ -16,23 +16,24 @@ fails, or outlives the case's `timeout:` (the control for a hang), and not by a
 build or setup error (a control whose expected failure is one names it with
 `fail_match:`).
 
-A `check: model_parity` case runs the same app/args/configs on its two `legs`
-(simx and rtlsim by default) and compares the runtime's final `PERF: instrs=…,
-cycles=…` summary: retired instructions must match exactly (both are
-deterministic ISA-level executions, so any delta is functional divergence) and
-cycles must agree within the case's `tolerance` (SimX is the timing model of the
-RTL, not just a functional oracle; Foldsim runs the whole device, command
-processor included, which rtlsim lacks, so its cases carry a tolerance of their
-own).
+A `check: sim_gate` case runs the same app/args/configs once on each of its two
+`legs` (simx, then rtlsim) and takes every verdict from those runs.
+
+parity: the runtime's final `PERF: instrs=…, cycles=…` summaries are compared:
+retired instructions must match exactly (both are deterministic ISA-level
+executions, so any delta is functional divergence) and cycles must agree within
+the case's `tolerance` (SimX is the timing model of the RTL, not just a
+functional oracle; Foldsim runs the whole device, command processor included,
+which rtlsim lacks, so its cases carry a tolerance of their own).
 A case with `parity_counters` also compares that MPM class's counters.
 A case with `parity_geom` also compares the geometry front end's passes:
 records and small-primitive culls exactly, busy cycles within the tolerance.
 An `expect_fail` parity case is a negative control: both legs must run, and at
 least one parity check must fail.
 
-A `check: perf_gate` case is one execution with two assertions: its rtlsim run
-is compared with the recorded baseline, and the same run is the reference of a
-parity check against SimX.
+perf: the rtlsim run is compared with the case's recorded baseline
+(ci/sim_baseline.py), on every case whose reference leg is rtlsim and that is
+not a negative control (Spec.gates_perf).
 
 A gate case evaluates every one of its checks and fails once, listing all the
 failed ones (ci/gate_report.py), so one fault never hides another. A case with
@@ -46,7 +47,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testcase as tc  # noqa: E402
-import perf_baseline as pb  # noqa: E402
+import sim_baseline as pb  # noqa: E402
 import gate_report as gr  # noqa: E402
 
 # The device-level summary vx_device_dump_perf always prints (per-core lines
@@ -267,7 +268,7 @@ def _parity_checks(case, legs, results, v):
 
 def _perf_checks(case, xlen, instrs, cycles, update, v):
     """The rtlsim run against its recorded baseline. The measurement is always
-    kept (gate_results/perf), so a missing or moved baseline can be recorded
+    kept (gate_results/sim_gate), so a missing or moved baseline can be recorded
     from this run."""
     pb.record(case, xlen, cycles, instrs)
     measured = "cycles={} instrs={}".format(cycles, instrs)
@@ -284,7 +285,7 @@ def _perf_checks(case, xlen, instrs, cycles, update, v):
     unmoved = instrs == ref["instrs"] and abs(ratio - 1) <= pb.TOLERANCE
     # A configuration change fails only when the run moved: with the same
     # instructions and cycles within tolerance, it had no effect on this case.
-    stale = base.get("config_hash") != pb.config_hash(case)
+    stale = ref.get("config_hash") != pb.config_hash(case, xlen)
     if not stale:
         detail = "matches the baseline"
     elif unmoved:
@@ -310,14 +311,18 @@ def _perf_checks(case, xlen, instrs, cycles, update, v):
                 cycles, ref["cycles"], ratio - 1, pb.TOLERANCE, what))
 
 
-def _model_parity(case, xlen):
-    if case.allfeat_note:
-        print("ALLFEAT: {}: {}".format(case.id, case.allfeat_note))
+def _sim_gate(case, xlen, update):
+    """One execution of each leg, every verdict: the rtlsim run against its
+    baseline, and SimX against that same run."""
     if case.expect_fail:
         _negative_parity(case, xlen)
         return
     with gr.Verdicts(case.id) as v:
         results = _run_legs(case, xlen, case.legs, v)
+        ref = case.legs[-1]
+        if case.gates_perf and ref in results:
+            instrs, cycles, _ = results[ref]
+            _perf_checks(case, xlen, instrs, cycles, update, v)
         _parity_checks(case, case.legs, results, v)
 
 
@@ -341,24 +346,10 @@ def _negative_parity(case, xlen):
                 else "the legs agree: the check it guards no longer fails")
 
 
-def _perf_gate(case, xlen, update):
-    """One execution, two assertions: the rtlsim run against its baseline,
-    and SimX against that same run."""
-    with gr.Verdicts(case.id) as v:
-        results = _run_legs(case, xlen, case.legs, v)
-        if "rtlsim" in results:
-            instrs, cycles, _ = results["rtlsim"]
-            _perf_checks(case, xlen, instrs, cycles, update, v)
-        _parity_checks(case, case.legs, results, v)
-
-
 def test_case(case, sim_build, request):
     xlen = int(os.environ.get("VX_XLEN", "32"))
-    if case.check == "model_parity":
-        _model_parity(case, xlen)
-        return
-    if case.check == "perf_gate":
-        _perf_gate(case, xlen, request.config.getoption("--update-baselines"))
+    if case.check == "sim_gate":
+        _sim_gate(case, xlen, request.config.getoption("--update-baselines"))
         return
     if case.release_parity:
         _release_parity(case, xlen)

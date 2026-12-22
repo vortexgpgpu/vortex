@@ -380,7 +380,7 @@ Gains marked "generator" come from `geom_setup_gen.py --stats` with the flags
   writes, a pid, its bins in ⑧ and the walk's visit.
 - **Mechanism:** ⑥ drops a record whose rectangle is empty, or which has at
   most 4 pixels and no covered sample, with the walk's own test.
-- **Gain:** not measured (no `perf_gate` entry runs GEOM). Per culled record:
+- **Gain:** not measured (no `sim_gate` entry runs GEOM). Per culled record:
   the costs above.
 - **Cost:** 2–12 cycles per record, under the round; a two-cycle edge
   evaluator.
@@ -493,7 +493,7 @@ same fields plus `geom_prims` and `geom_jobs` with `VX_SIMX_LAUNCH_LOG=1`.
 `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`. At
 c4a8d1956, Vivado: 118,157 LUT, 74,619 FF, 54 DSP, 0 BRAM at 302.5 MHz (the
 `raster` engine: 16,226 LUT); Yosys ASAP7: 72,649 µm² at 1,130 MHz. No
-`perf_gate` entry runs GEOM (`ci/baselines/perf/graphics.json` has none).
+`sim_gate` entry runs GEOM (`ci/testcases/sim_graphics.yaml` has none).
 
 ---
 

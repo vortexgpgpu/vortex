@@ -1,0 +1,29 @@
+# sim_gate, variants: the image of the pull-request suites (see sim_simt.yaml)
+# with one exclusive hardware choice taken the other way, one image per
+# variant. A choice that excludes the image's own (UMMA has no WGMMA
+# swizzling) cannot be a variant of the one image, but its cycles and its
+# SimX model still need the gate. A case adds only its choice
+# (testcase.py _VARIANT_KNOBS) and runs on a pull request whose diff touches
+# what it measures, and on every full run.
+category: sim_variants
+defaults:
+  check: sim_gate
+  via: blackbox
+  tier: smoke
+  xlen: [64]
+  env: {PROFILE: fullgpu64}
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+  touches: [hw/rtl/tcu/, hw/rtl/dxa/, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu/, sim/simx/fragment_layout.h,
+            sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h, VX_config.toml,
+            profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
+            ci/testcases/sim_variants.yaml, tests/regression/sgemm_tcu_umma/]
+tests:
+# UMMA: the tensor memory and its asynchronous MMA, fed by DXA.
+- id: umma-fp16
+  app: sgemm_tcu_umma
+  args: -m64 -n64 -k256
+  configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
+- id: umma-sparse
+  app: sgemm_tcu_umma
+  args: -m64 -n64 -k256
+  configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DUMMA_SPARSE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2

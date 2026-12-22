@@ -829,7 +829,7 @@ context (no separate storage object), `step()` returns the full
 into per-warp state via `activate_warp(wid, rec)`. The fixed-stride allocator
 mirrors line for line (`usable_slots()`, the lowest free slot for a single
 CTA, the round-robin `tail_slot_` and `win_k_` for a cluster), and the
-`model_parity` cases hold the two models' cycle counts within their tolerance.
+`sim_gate` cases hold the two models' cycle counts within their tolerance.
 
 The KMU→core transport is modelled as per-core **launch lanes**: each lane is
 a registered boundary stage feeding the dispatcher's endpoint, and the KMU
@@ -998,7 +998,7 @@ exercise `cluster_dim`.
 
 ### 11.3 What is still uncovered
 
-- **No `model_parity` cell exercises the lock.** Every parity cell runs either
+- **No `sim_gate` cell exercises the lock.** Every parity cell runs either
   `cluster_dim = 1` or a single core, so none of them constrains SimX and RTL
   to agree on *clustered* multi-core timing. The two models arrive at
   co-residency differently — the RTL fan-out picks a ready core, SimX hands the

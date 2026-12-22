@@ -76,9 +76,9 @@
   <text x="1272" y="94" class="tb">cells</text>
   <text x="1272" y="116" class="ts">one per</text>
   <text x="1272" y="132" class="ts">(category, driver, xlen)</text>
-  <text x="1272" y="156" class="ts">one per (check, suite, xlen)</text>
-  <text x="1272" y="172" class="ts">for model_parity and</text>
-  <text x="1272" y="188" class="ts">perf_gate</text>
+  <text x="1272" y="156" class="ts">one per (suite, xlen)</text>
+  <text x="1272" y="172" class="ts">for the sim_gate</text>
+  <text x="1272" y="188" class="ts">suites</text>
   <text x="1272" y="212" class="ts">profile: lite, or full when a</text>
   <text x="1272" y="228" class="ts">cell needs SST or gem5</text>
   <path d="M 570 206 L 600 206" class="flow"/>
@@ -124,10 +124,10 @@
   <rect x="270" y="596" width="1266" height="110" rx="6" class="box"/>
   <text x="282" y="618" class="t">the marker expression of a cell</text>
   <text x="282" y="644" class="th">category cell</text>
-  <text x="430" y="644" class="mono">"&lt;category&gt; and &lt;driver&gt; and not model_parity and not perf_gate and not &lt;opt-in tier&gt; ..."</text>
+  <text x="430" y="644" class="mono">"&lt;category&gt; and &lt;driver&gt; and not sim_gate and not &lt;opt-in tier&gt; ..."</text>
   <text x="282" y="668" class="th">check cell</text>
   <text x="430" y="668" class="mono">"&lt;check&gt; and &lt;suite&gt; and &lt;driver&gt;"</text>
-  <text x="282" y="694" class="tt">every check case runs exactly once: the category cells exclude the checks, and the check cells own them. The check list comes from testcase.py checks.</text>
+  <text x="282" y="694" class="tt">every sim_gate case lives in a suite file, its own category and cell, so it runs exactly once.</text>
   <rect x="24" y="750" width="1512" height="110" class="grp"/>
   <text x="40" y="780" class="tb">other workflows</text>
   <text x="40" y="804" class="ts">same catalog, own</text>

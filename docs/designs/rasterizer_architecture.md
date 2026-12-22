@@ -476,7 +476,7 @@ design numbers unless a gate entry is named.
 - **Mechanism:** ⑦ tests each covered pixel against committed depth before
   packing (§3.7). ⑧ drops a quad left with no covered pixel. Under 4× MSAA the
   four sample reads are issued back to back, so their latencies overlap.
-- **Gain:** not measured (no `perf_gate` entry compares it). Per culled quad:
+- **Gain:** not measured (no `sim_gate` entry compares it). Per culled quad:
   4 lanes, and a whole warp when every quad of it is culled.
 - **Cost:** one depth read per covered pixel (four under 4× MSAA) through the
   ocache, before shading; the early-Z pipeline per slice. Only when
@@ -578,9 +578,9 @@ output-stall cycles; `RCACHE_READS`, `_MISS_R`, `_BANK_ST`, `_MSHR_ST`
 (0xB06–0xB09). Core class: `FRAG_WAITS` (0xB18), `FRAG_SKIPS` (0xB19), the
 merge's waits and the waits granted while an older ticket was held.
 
-**Measured:** cycles in `ci/baselines/perf/graphics.json`
-(`graphics:perf_gate-raster-nt4/nt16:rtlsim`, `…-draw3d-*`, `…-om-*`,
-`…-tex-*`); area and Fmax under key `raster` in
+**Measured:** cycles in `ci/baselines/sim_gate/sim_graphics.json`
+(`sim_graphics:raster:rtlsim`, `…:draw3d-evilskull:…`, `…:om:…`,
+`…:tex:…`); area and Fmax under key `raster` in
 `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json` (and `gfx`, `gfxvm` in the
 `xilinx` and `yosys` ones). At
 c4a8d1956 (NT = 16, W = 16): Vivado 16,226 LUT, 15,082 FF, 38 DSP, 8 BRAM at
@@ -638,8 +638,8 @@ with one core, and on one cluster whenever `bin_cols mod cores` = 1.
 | apps, SimX and rtlsim | `ci/testcases/graphics.yaml`: `gfx_raster-*`, `gfx_raster-redraw-*`, `gfx_raster-scissor-*`, `gfx_draw3d-*` |
 | multi-core, multi-cluster, multi-draw | `ci/testcases/graphics_parity.yaml`: both drivers against one golden image, tolerance 0 |
 | Vulkan | `ci/testcases/vulkan.yaml` (`gfx-blendorder`, `gfx-cullmatrix-*`, …) |
-| model parity | `model_parity` cases in `ci/testcases/core.yaml` and `vulkan.yaml` |
-| cost | `perf_gate` (`graphics:perf_gate-*`), `logic_gate` / `fpga_gate` / `asic_gate` key `raster` |
+| model parity and cycles | `sim_gate`: `ci/testcases/sim_graphics.yaml` |
+| cost | `logic_gate` / `fpga_gate` / `asic_gate` key `raster` |
 
 **Knobs** ([`VX_config.toml`](../../VX_config.toml) `[raster]`):
 

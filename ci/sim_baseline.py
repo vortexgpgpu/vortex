@@ -1,17 +1,17 @@
-"""Perf-regression baselines: golden rtlsim cycle counts per benchmark.
+"""sim_gate baselines: golden rtlsim cycle counts per case.
 
-Baselines live in the SOURCE tree at ci/baselines/perf/<category>.json (canonical
-sorted JSON, one file per category). They are read by ci/test_runner.py's
-perf_gate check and (re)written only by `pytest --update-baselines`; CI
-never writes them. See docs/designs/continuous_integration.md §3.4.
+Baselines live in the SOURCE tree at ci/baselines/sim_gate/<category>.json
+(canonical sorted JSON, one file per suite). They are read by ci/test_runner.py's
+sim_gate check and (re)written only by `pytest --update-baselines`; CI never
+writes them. See docs/designs/continuous_integration.md §3.4.
 
 The harness runs from a build tree, so the source root is resolved from the
 build tree's config.mk (VORTEX_HOME) — baselines are source data, not copied
 into build/, so an update lands directly on the golden a human then reviews.
 
-Every perf_gate run also writes what it measured, in the same format, to
-<build>/gate_results/perf/<category>.json (CANDIDATE_DIR). CI publishes that
-directory, and `perf_baseline.py merge <dir>` folds such a directory into the
+Every sim_gate run also writes what it measured, in the same format, to
+<build>/gate_results/sim_gate/<category>.json (CANDIDATE_DIR). CI publishes that
+directory, and `sim_baseline.py merge <dir>` folds such a directory into the
 baselines, so recording a number never needs a second run.
 """
 
@@ -44,9 +44,9 @@ def _source_root():
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-BASELINE_DIR = os.path.join(_source_root(), "ci", "baselines", "perf")
+BASELINE_DIR = os.path.join(_source_root(), "ci", "baselines", "sim_gate")
 # Relative to the build tree the harness runs in.
-CANDIDATE_DIR = os.path.join("gate_results", "perf")
+CANDIDATE_DIR = os.path.join("gate_results", "sim_gate")
 
 
 def _path(category, directory=None):
@@ -162,10 +162,30 @@ def config_fingerprint(configs, xlen=None, profile=None, root=None):
     return "\n".join(lines)
 
 
-def config_hash(case):
-    """Fingerprint the run inputs; a change invalidates the stored cycles."""
+def toolchain_rev(root=None):
+    """The toolchain release the build tree compiles with (VERSION's
+    TOOLCHAIN_REV): another compiler is another program, so its cycles are
+    not the same measurement."""
+    try:
+        with open(os.path.join(root or _source_root(), "VERSION")) as fh:
+            for line in fh:
+                m = re.match(r"\s*TOOLCHAIN_REV\s*=\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
+def config_hash(case, xlen=None):
+    """Fingerprint the run inputs; a change invalidates the stored cycles: the
+    workload, the configuration at this XLEN (a case that names its profile,
+    env PROFILE, is resolved over it, else over the build tree's), and the
+    toolchain."""
     key = "|".join([case.app, case.args, repr(sorted(case.shape.items())),
-                    config_fingerprint(resolved_configs(case))])
+                    config_fingerprint(resolved_configs(case), xlen=xlen,
+                                       profile=case.env.get("PROFILE")),
+                    toolchain_rev()])
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
@@ -210,8 +230,9 @@ def record(case, xlen, cycles, instrs):
     entry["app"], entry["args"] = case.app, case.args
     entry["driver"] = case.driver
     entry["configs"] = resolved_configs(case)
-    entry["config_hash"] = config_hash(case)
-    entry[str(xlen)] = {"cycles": int(cycles), "instrs": int(instrs)}
+    # one identity per XLEN: a case that runs at both keeps both
+    entry[str(xlen)] = {"cycles": int(cycles), "instrs": int(instrs),
+                        "config_hash": config_hash(case, xlen)}
 
 
 def _merge_into(directory, tables):
@@ -237,7 +258,7 @@ def flush(update_baselines=False):
 
 
 def merge(candidate_dir, case_ids=None):
-    """Fold a candidate directory (a run's gate_results/perf) into the
+    """Fold a candidate directory (a run's gate_results/sim_gate) into the
     baselines; with case_ids, only those cases. Returns the ids merged."""
     tables, done = {}, []
     for name in sorted(os.listdir(candidate_dir)):
@@ -255,10 +276,10 @@ def merge(candidate_dir, case_ids=None):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="perf_gate baselines")
+    p = argparse.ArgumentParser(description="sim_gate baselines")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("merge", help="fold a run's measured values (its "
-                       "gate_results/perf directory) into ci/baselines/perf")
+                       "gate_results/sim_gate directory) into ci/baselines/sim_gate")
     m.add_argument("candidates", help="directory of <category>.json files")
     m.add_argument("cases", nargs="*", help="only these case ids (default: all)")
     args = p.parse_args(argv)

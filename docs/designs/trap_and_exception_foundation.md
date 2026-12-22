@@ -97,7 +97,7 @@ each cycle's commit count before it adds it to the 44-bit counter, so the
 population count and the wide add are not in series. A `csrr minstret`
 issued the cycle after an instruction commits can miss it. Commits from
 other functional units are unordered with respect to the CSR read anyway.
-The final count is exact, and `model_parity` asserts it.
+The final count is exact, and `sim_gate` asserts it.
 
 An instruction that writes an FP register or `fflags`/`frm` sets `FS` to
 Dirty at decode, whether or not it raises a flag. Both the `FS` check and the

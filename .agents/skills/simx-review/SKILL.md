@@ -9,7 +9,7 @@ Load [docs/guidelines/](../../../docs/guidelines/README.md) (the principles, the
 
 ## The model's role
 
-- **X-EV-3, C-SIM-3.** A change that moves cycles needs the RTL side, or a `model_parity` case showing the gap stays within tolerance. A SimX timing change describes hardware the RTL builds. Instruction counts match rtlsim exactly.
+- **X-EV-3, C-SIM-3.** A change that moves cycles needs the RTL side, or a `sim_gate` case showing the gap stays within tolerance. A SimX timing change describes hardware the RTL builds. Instruction counts match rtlsim exactly.
 - **Divergence.** A SimX-vs-RTL divergence is fixed on the side shown to be wrong, never on whichever side is easier (`docs/bug_fixes.md` §5).
 
 ## Structure
@@ -43,6 +43,6 @@ Load [docs/guidelines/](../../../docs/guidelines/README.md) (the principles, the
 
 ## Evidence
 
-- **X-EV-3:** a timing change names the parity case before and after, and the perf baseline diff if `perf_gate` moves.
+- **X-EV-3:** a timing change names the `sim_gate` case before and after, and the baseline diff if its cycles move.
 - **X-EV-1** for any perf baseline change.
 - **B-2:** a functional change names the regression or ISA test that covers it.

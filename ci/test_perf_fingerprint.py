@@ -7,7 +7,7 @@
   python3 -m pytest ci/test_perf_fingerprint.py
 
 Each case writes a VX_config.toml / VX_types.toml pair to a scratch root and
-compares ci/perf_baseline.py's fingerprint before and after one edit: a change
+compares ci/sim_baseline.py's fingerprint before and after one edit: a change
 with no effect on the build keeps it, a change in effect moves it. The last
 cases run test_runner's perf checks on a stubbed baseline: a moved fingerprint
 fails only when the run moved too.
@@ -20,7 +20,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gate_report as gr  # noqa: E402
-import perf_baseline as pb  # noqa: E402
+import sim_baseline as pb  # noqa: E402
 import test_runner as tr  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -200,9 +200,9 @@ class Case:
 ])
 def test_perf_config_check(monkeypatch, hash_, instrs, cycles, config_ok):
     monkeypatch.setattr(pb, "record", lambda *a: None)
-    monkeypatch.setattr(pb, "config_hash", lambda case: "same")
+    monkeypatch.setattr(pb, "config_hash", lambda case, xlen: "same")
     monkeypatch.setattr(pb, "load", lambda category: {
-        "c": {"config_hash": hash_, "32": {"cycles": 1000, "instrs": 100}}})
+        "c": {"32": {"config_hash": hash_, "cycles": 1000, "instrs": 100}}})
     v = gr.Verdicts("c")
     tr._perf_checks(Case(), 32, instrs, cycles, False, v)
     verdict = {name: ok for name, ok, _ in v.rows}["perf config"]

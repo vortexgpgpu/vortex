@@ -17,11 +17,11 @@ defaults:
   tolerance: 0
 tests:
 - id: parity-sgemm
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: sgemm
 - id: parity-demo-axi
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: demo
   args: -n1
@@ -29,7 +29,7 @@ tests:
     AXI_BUS: 1
     AXI_MEM_MODEL: bank
 - id: parity-sgemm-l2
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: sgemm
   configs: -DVX_CFG_SOCKET_SIZE=1
@@ -37,7 +37,7 @@ tests:
     cores: 2
     l2cache: true
 - id: parity-sgemm_tcu
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
@@ -48,7 +48,7 @@ tests:
 # device during the run): the result and instructions are exact, the cycles
 # reported only.
 - id: parity-demo-xrt
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: demo
   args: -n1

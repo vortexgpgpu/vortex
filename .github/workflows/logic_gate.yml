@@ -9,7 +9,7 @@
 # a unit deeper is named on the change that does it, not the next night.
 #
 # The gate itself runs in ci.yml, as the logic_gate cell planned with
-# perf_gate's rtlsim cells (trigger: rtl). This workflow is the manual entry
+# sim_gate's rtlsim cells (trigger: rtl). This workflow is the manual entry
 # point: a subset of the catalog on a hosted runner, on the fpga or the asic
 # platform, optionally against another revision; or the full-GPU builds (group
 # gpu), which need 36-43 GB per build and run only on the self-hosted machine.

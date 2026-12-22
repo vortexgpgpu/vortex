@@ -528,7 +528,7 @@ Two of these differences matter when mirroring logic between the models:
   hart's `LR`. Both policies are RISC-V-legal and both produce correct final
   results, but they fail spuriously at different rates, so a contended retry
   loop runs a different number of iterations in each model. **An application
-  that uses `LR`/`SC` cannot host a `model_parity` case**, which requires an
+  that uses `LR`/`SC` cannot host a `sim_gate` case**, which requires an
   exact retired-instruction match. The read-modify-write atomics and
   compare-and-swap have no retry loop and are unaffected. Invalidation
   agrees: a committed write breaks every reservation on its line (on its
@@ -619,7 +619,7 @@ variants apart.
   cache and local-memory integration.
 - **Reservation-policy convergence** between SimX and RTL (§8). Converging
   means adopting the bounded station set in SimX; until then `LR`/`SC`
-  applications are excluded from `model_parity`.
+  applications are excluded from `sim_gate`.
 - **DMA writes and local-memory reservations.** A DXA row write into a
   reserved local-memory word leaves the reservation valid in both models,
   against the RISC-V rule for writes from devices other than harts (§7).

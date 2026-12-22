@@ -86,7 +86,7 @@ section "reminders the tools cannot check"
 cat <<'EOF'
 - Golden data: not edited by hand; re-recorded only by its update command, with the CI toolchain,
   and the commit says who ran it (X-EV-1).
-- Cycles moved? The SimX side and a model_parity case are in the change (X-EV-3).
+- Cycles moved? The SimX side and a sim_gate case are in the change (X-EV-3).
 - RTL depth or area can move? Beacon against the parent, knob on and off (X-EV-4, X-CFG-4).
 - Shared pipeline stage touched for a feature? The V-ISO-6 justification is in the PR.
 - The PR says what ran, what did not, and why (X-EV-6).

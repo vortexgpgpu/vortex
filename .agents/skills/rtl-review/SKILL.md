@@ -69,7 +69,7 @@ The classifier's `clocking` detector flags a new clock, gated clock, latch, `neg
 
 ## Lockstep with SimX
 
-- X-EV-3: a change that moves cycles lands with the SimX change, and a `model_parity` case exercises it.
+- X-EV-3: a change that moves cycles lands with the SimX change, and a `sim_gate` case exercises it.
 - A change that should not move cycles says which parity or perf case shows that it did not.
 
 ## Coverage

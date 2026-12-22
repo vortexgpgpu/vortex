@@ -205,6 +205,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one
+  `fullgpu64` image (XLEN 64); profiles nightly in `sim_parts`; baselines per XLEN in `ci/baselines/sim_gate/`, re-recorded.
+  *Why:* One run checks cost and model accuracy on the configuration the advanced features ship in.
 - **SimX timing.** Independent execution blocks can advance separately within a single batch. Cache queues use the configured
   depths, and hits and bypass responses share an output grant.
   *Why:* Match RTL backpressure and contention even in the default configuration.

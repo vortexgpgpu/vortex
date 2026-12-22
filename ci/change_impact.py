@@ -1684,7 +1684,7 @@ def check_lockstep(diff, rule):
     if rtl and not simx:
         return [{"severity": "warn", "paths": rtl,
                  "detail": "RTL logic changed with no SimX change: confirm it moves no cycles "
-                           "(model_parity case named), or update the SimX timing model"}]
+                           "(sim_gate case named), or update the SimX timing model"}]
     if simx and not rtl:
         return [{"severity": "warn", "paths": simx,
                  "detail": "SimX model changed with no RTL change: confirm it is functional only, "

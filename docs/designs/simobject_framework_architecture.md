@@ -199,7 +199,7 @@ each task keeps the creation-order semantics, so cycles are unchanged.
 34.1% on softmax and 29.3% on sgemmx.
 
 **Cost.** Each unit must state its `busy()` correctly. A `busy()` that turns
-false too early changes cycle counts, which `model_parity` and `perf_gate`
+false too early changes cycle counts, which `sim_gate`
 catch.
 
 ### 4.2 Packets written at send time
@@ -353,7 +353,7 @@ link together.
 | [`library.cpp`](../../sim/common/tests/simobject/library.cpp) | the library units against golden logs |
 | `simx_mt-1`, `simx_functional-1..3` ([`debug.yaml`](../../ci/testcases/debug.yaml)) | sgemm with `SIMX_MT=4`, functional, functional MT, functional with `SIMX_QUANTUM=100` |
 | [`ci/check_simx_mt_boundary.sh`](../../ci/check_simx_mt_boundary.sh) | no threading vocabulary in `sim/simx/` (C-SIM-4) |
-| `model_parity`, `perf_gate` | that a model's `busy()` and wake-ups keep cycles exact |
+| `sim_gate` | that a model's `busy()` and wake-ups keep cycles exact |
 
 | Knob | Default | Meaning |
 |---|---|---|

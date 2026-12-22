@@ -19,12 +19,12 @@ Vortex is a GPU that many configurations share. It is written twice, as RTL and 
    - *Why:* each change stays local, so the next change stays cheap.
 
 4. **SimX and RTL are one design in two languages.**
-   - SimX models the hardware the RTL builds, cycle for cycle where `model_parity` measures it.
+   - SimX models the hardware the RTL builds, cycle for cycle where `sim_gate` measures it.
    - A change to either side lands with the other.
    - *Why:* SimX is where architecture is explored and where RTL bugs are localised. A model that drifts misleads both.
 
 5. **Evidence over argument.**
-   - Cost and benefit claims come with measurements: Beacon, `perf_gate`, `model_parity`, host instruction counts.
+   - Cost and benefit claims come with measurements: Beacon, `sim_gate`, host instruction counts.
    - Run only the checks whose outcome the change can move.
    - *Why:* plausible stories have been wrong often enough, and tests are expensive.
 

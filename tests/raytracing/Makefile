@@ -54,7 +54,7 @@ SHARD_3 := rt_smoke_inst_flags rt_smoke_tlas_builder rt_smoke_ahs_custom
 SHARD_4 := rt_smoke_fat_leaf rt_smoke_ahs_geom rt_smoke_host_cfg
 SHARD_5 := rt_smoke_leak rt_smoke_blas_addr rt_evict_race rt_prune
 # The sharded rtlsim sweep (rt_suite-s<k>, rt_suite-rest) leaves out the apps
-# whose model_parity case (ci/testcases/raytracing.yaml) runs the same app with
+# whose sim_gate case (ci/testcases/raytracing.yaml) runs the same app with
 # the same CONFIGS and no args on rtlsim, at XLEN 32 and 64, and asserts its
 # clean exit; rt_suite-x64 and the simx suite still run them.
 PARITY_RUN := rt_raycast rt_smoke_abort rt_smoke_proc_flags rt_smoke_leave rt_smoke_proc_inst_flags rt_perlane rt_nested rt_smoke_async_batch rt_smoke_deep_stack rt_smoke_deep_tlas rt_evict

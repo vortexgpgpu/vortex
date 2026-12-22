@@ -24,7 +24,7 @@ Why: intuition about C++ performance is unreliable; measured Ir is exact and rep
 Check: the numbers in the commit message or PR.
 
 ### C-EFF-4 · MUST · A SimX framework or speed change is cycle-identical
-A change to the SimX framework, or one made only for simulation speed, leaves every model's cycles and instructions unchanged. `model_parity` and `perf_gate` cases are identical before and after.
+A change to the SimX framework, or one made only for simulation speed, leaves every model's cycles and instructions unchanged. `sim_gate` cases are identical before and after.
 
 Why: a speedup that moves cycles is a model change in disguise, and it invalidates every baseline it touches.
 Check: the parity and perf cases named in the PR.

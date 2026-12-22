@@ -641,7 +641,7 @@ T_L2hit ≈ T_arb↑ + LATENCY + T_arb↓ + T_drain
 T_walk  ≈ T_L2hit + Σ_levels (T_L2cache(PTE) + 3)      levels = PT_LEVELS, or 1 after a walk-cache hit
 ```
 
-The SimX model charges the same shape (§9), and the `model_parity` cases in
+The SimX model charges the same shape (§9), and the `sim_gate` cases in
 §12 keep the two within tolerance.
 
 ---
@@ -918,16 +918,16 @@ sizes must be powers of two ≥ 2 (static asserts).
 | `tlb-concurrent`, `mc-l2-amo`, `mc-l3` | 2–4 cores, L2 / L3 | shared cluster TLB and walker across cores and cache levels |
 | `vm-fault` | `vm_fault -t0` | unmapped page → device error and first-fault report |
 | `vm-sparse` | `vm_sparse`, `EXT_A` | null translations: unbound pages read 0 and drop stores and atomics, rebinds, two pages on one, CP copies; code at the end of a page before an unmapped one |
-| `parity-vm-sgemm/vecadd/sparse` | `check: model_parity` | exact instret + cycles within tolerance, simx vs rtlsim |
-| `parity-vm-vecadd-wide-socket2` | `check: model_parity`, two cores per socket | the socket dMMU and iMMU shared by both cores' lanes |
+| `parity-vm-sgemm/vecadd/sparse` | `check: sim_gate` | exact instret + cycles within tolerance, simx vs rtlsim |
+| `parity-vm-vecadd-wide-socket2` | `check: sim_gate`, two cores per socket | the socket dMMU and iMMU shared by both cores' lanes |
 | `vm-rtu` | `rt_smoke`, `EXT_RTU`, randomized VA | rtcache misses through the socket unit MMU |
 | `vm-dxa` | `sgemm2_dxa`, `EXT_DXA`, randomized VA | DXA gmem reads through the socket unit MMU |
-| `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: model_parity`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
+| `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: sim_gate`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
 | `vm-tex` | `gfx_tex`, `EXT_TEX`, randomized VA | tcache misses through the socket unit MMU |
-| `parity-vm-gfx_tex` | `check: model_parity`, TEX | unit-MMU texture timing, simx vs rtlsim |
+| `parity-vm-gfx_tex` | `check: sim_gate`, TEX | unit-MMU texture timing, simx vs rtlsim |
 | `vm-raster` | `gfx_raster`, `EXT_RASTER` + `EXT_OM`, randomized VA | rcache misses through the cluster unit MMU |
 | `vm-om` | `gfx_om -d -b`, `EXT_RASTER` + `EXT_OM`, randomized VA | ocache reads and write-throughs through the cluster unit MMU |
-| `parity-vm-gfx_raster`, `parity-vm-gfx_om` | `check: model_parity`, RASTER + OM | cluster-unit-MMU timing, simx vs rtlsim |
+| `parity-vm-gfx_raster`, `parity-vm-gfx_om` | `check: sim_gate`, RASTER + OM | cluster-unit-MMU timing, simx vs rtlsim |
 
 `vm_fault -t1` (a store to a read-only page) is not in CI: it needs the
 L1 permission-fault *report*, which the RTL does not surface (§9, §13).

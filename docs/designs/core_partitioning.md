@@ -194,6 +194,6 @@ arbitration between their issue slices.
 ## 7. SimX
 
 SimX models the timing, not the structure: its core has one pipeline
-parameterized by the same widths, and `model_parity` holds it to the RTL in
+parameterized by the same widths, and `sim_gate` holds it to the RTL in
 every structure. A change that moves cycles in one structure moves the SimX
 model with it ([X-EV-3](../guidelines/shared/evidence.md)).
