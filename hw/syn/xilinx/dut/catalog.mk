@@ -52,8 +52,8 @@ TCU_PKG = $(if $(filter -DVX_CFG_TCU_FEDP_TYPE_FPNEW,$(XCONFIGS)),\
   $(THIRD_PARTY_DIR)/cvfpu/src/fpnew_pkg.sv $(THIRD_PARTY_DIR)/cvfpu/src/common_cells/src/cf_math_pkg.sv)
 
 # ---------------------------------------------------------------------------
-# per-DUT: _PRJ top module, _IP FPU IP, _CFG defines, _INC includes, _PKG pkgs,
-#          _EXT=1 to include extensions.mk
+# per-DUT: _PRJ top module, _IP FPU IP, _CFG defines, _INC includes, _PKG pkgs
+#          (build.mk includes extensions.mk for every DUT)
 # ---------------------------------------------------------------------------
 
 cache_PRJ := VX_cache_top
@@ -65,7 +65,6 @@ llc_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache -I$(U
 
 core_PRJ  := VX_core_top
 core_IP   := 1
-core_EXT  := 1
 core_INC   = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache $(FPU_INC) -I$(UNITTEST_DIR)/core
 
 cp_PRJ := VX_cp_core_top
@@ -245,7 +244,6 @@ tex_PKG  = $(RTL_DIR)/tex/VX_tex_pkg.sv
 
 top_PRJ := Vortex_gpu
 top_IP  := 1
-top_EXT := 1
 top_AFU := 1
 top_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache \
            -I$(RTL_DIR)/cp -I$(RTL_DIR)/display -I$(AFU_DIR) -I$(AFU_COMMON_DIR) $(FPU_INC)
@@ -271,7 +269,6 @@ top_PKG  = $(RTL_DIR)/VX_gpu_pkg.sv
 # builds' `interfaces` checks), so a black-box boundary is a register.
 gpu_shell_PRJ := Vortex_gpu
 gpu_shell_IP  := 1
-gpu_shell_EXT := 1
 gpu_shell_AFU := 1
 gpu_shell_INC  = $(top_INC)
 gpu_shell_PKG  = $(top_PKG)
@@ -291,5 +288,4 @@ vm_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
 
 vortex_PRJ := Vortex
 vortex_IP  := 1
-vortex_EXT := 1
 vortex_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache $(FPU_INC)

@@ -77,8 +77,10 @@ endif
 ifneq (,$(filter -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RASTER_ENABLE=1 -DVX_CFG_EXT_RASTER_ENABLED=1, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/raster/VX_raster_pkg.sv
 # The geometry front end's RTL and what configure generates for it; each
-# directory only where it exists (see GEOM_INC in xilinx/dut/catalog.mk).
-	RTL_INCLUDE += -I$(RTL_DIR)/raster $(addprefix -I,$(wildcard $(RTL_DIR)/geom $(ROOT_DIR)/hw/geom $(ROOT_DIR)/hw/raster))
+# directory only where it exists (see GEOM_INC in xilinx/dut/catalog.mk). Its
+# datapath includes VX_fpu_define.vh, so the FPU's directory comes along even
+# where the F extension is off.
+	RTL_INCLUDE += -I$(RTL_DIR)/raster $(addprefix -I,$(wildcard $(RTL_DIR)/geom $(ROOT_DIR)/hw/geom $(ROOT_DIR)/hw/raster)) -I$(RTL_DIR)/fpu
 endif
 
 # Add TEX extension sources
