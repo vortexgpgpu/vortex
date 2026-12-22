@@ -11,19 +11,10 @@ ifneq ($(filter -DITYPE=mxfp8 -DITYPE=mxbf8 -DITYPE=mxfp4 -DITYPE=nvfp4 -DITYPE=
 CONFIGS := $(if $(findstring -DVX_CFG_TCU_MX_,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_TCU_MX_ENABLE)
 CONFIGS := $(if $(findstring -DVX_CFG_TCU_FP8_,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_TCU_FP8_ENABLE)
 endif
-MX_ITYPE := $(filter -DITYPE=mxfp8 -DITYPE=mxbf8 -DITYPE=mxfp4 -DITYPE=nvfp4 -DITYPE=lnsf4,$(CONFIGS))
+ifneq ($(filter -DUMMA -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TYPE=UMMA,$(CONFIGS)),)
+$(error UMMA builds are sgemm_tcu_umma)
+endif
 
-ifneq ($(filter -DUMMA -DVX_CFG_TCU_TYPE_UMMA,$(CONFIGS)),)
-# UMMA: a producer warp stages the K loop for an MMA warp's tc.mma ops, the
-# accumulator in tensor memory; MX inputs take the MX variant.
-VARIANT := $(if $(MX_ITYPE),umma_mx_,umma_)
-CONFIGS += -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_EXT_DXA_ENABLE
-CONFIGS := $(if $(findstring -DVX_CFG_NUM_WARPS=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_NUM_WARPS=4)
-UMMA_DIM := $(if $(MX_ITYPE),64,16)
-OPTS := $(OPTS) $(if $(findstring -m,$(OPTS)),,-m $(UMMA_DIM))
-OPTS := $(OPTS) $(if $(findstring -n,$(OPTS)),,-n $(UMMA_DIM))
-OPTS := $(OPTS) $(if $(findstring -k,$(OPTS)),,-k $(UMMA_DIM))
-else
 CONFIGS += -DVX_CFG_TCU_TYPE_WGMMA
 # Fragments move with vx_ldm/vx_stm, wide loads and stores on.
 CONFIGS := $(if $(call named,VX_CFG_EXT_LDST_MATRIX),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_LDST_MATRIX_ENABLE)
@@ -44,15 +35,14 @@ endif
 CONFIGS := $(if $(findstring -DVX_CFG_NUM_WARPS=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_NUM_WARPS=16)
 # STAGES full barriers, the consumers' STAGES-deep commit-group rings and their two order barriers
 CONFIGS := $(if $(findstring -DVX_CFG_NUM_BARRIERS=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_NUM_BARRIERS=16)
-endif
 
 PROJECT := sgemm_tcu_wg
 
 SRC_DIR := $(VORTEX_HOME)/tests/regression/$(PROJECT)
 
-SRCS := $(SRC_DIR)/$(VARIANT)main.cpp $(SW_COMMON_DIR)/rvfloats.cpp $(SW_COMMON_DIR)/softfloat_ext.cpp
+SRCS := $(SRC_DIR)/main.cpp $(SW_COMMON_DIR)/rvfloats.cpp $(SW_COMMON_DIR)/softfloat_ext.cpp
 
-VX_SRCS := $(SRC_DIR)/$(VARIANT)kernel.cpp
+VX_SRCS := $(SRC_DIR)/kernel.cpp
 
 CONFIGS := $(if $(findstring -DVX_CFG_ISSUE_WIDTH=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_ISSUE_WIDTH=4)
 

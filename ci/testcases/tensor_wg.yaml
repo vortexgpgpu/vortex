@@ -5,7 +5,7 @@ defaults:
   - 32
   - 64
   tier: smoke
-  touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu_wg/, tests/regression/sgemm_tcu/, tests/regression/flashattention4/, tests/regression/umma_ops/, sw/kernel/include/vx_umma.h]
+  touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu_wg/, tests/regression/sgemm_tcu/, tests/regression/sgemm_tcu_umma/, tests/regression/flashattention4/, tests/regression/umma_ops/, sw/kernel/include/vx_umma.h]
 # Every case with ISSUE_WIDTH > 1 pins one execution block per unit: the default
 # (one block per issue slot) multiplies the model size, and a hosted CI runner
 # cannot build it in a job. simx and rtlsim legs carry the same pin so both
@@ -588,12 +588,12 @@ tests:
 
 # Tensor memory: the accumulator in TMEM. A producer warp stages the K loop
 # for an MMA warp's tc.mma ops.
-- id: sgemm_tcu_wg-umma
+- id: sgemm_tcu_umma
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -604,7 +604,7 @@ tests:
 - id: model_parity-umma-mixwmma
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -612,26 +612,26 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_MIX_WMMA
 # The done commit posts as a marker on an idle engine, and the warps load the
 # last fragments as soon as it arrives.
-- id: sgemm_tcu_wg-umma-marker
+- id: sgemm_tcu_umma-marker
   tier: full
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_MARKER_COMMIT
 # Sparse MMAs: 2:4 compressed A, K-tile metadata read from TMEM.
-- id: sgemm_tcu_wg-umma-sparse
+- id: sgemm_tcu_umma-sparse
   tier: full
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k64
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -641,20 +641,20 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE
 # tc.cp (tcgen05.cp): the TCU moves the staged sparse metadata into TMEM.
-- id: sgemm_tcu_wg-umma-sparse-cp
+- id: sgemm_tcu_umma-sparse-cp
   tier: full
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k64
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -664,7 +664,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -675,7 +675,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -686,7 +686,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -699,7 +699,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -711,7 +711,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -721,7 +721,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -753,39 +753,39 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32
 # MX MMAs on TMEM: the step's A and B scales from the side column (A latched
 # by the prologue, B rows read on the free RAM port), copied in by tc.cp.
-- id: sgemm_tcu_wg-umma-mxfp8
+- id: sgemm_tcu_umma-mxfp8
   tier: full
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m32 -n64 -k128
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
     -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=mxfp8 -DOTYPE=fp32 -DWGMMA_NRC=32
-- id: sgemm_tcu_wg-umma-mxfp4
+- id: sgemm_tcu_umma-mxfp4
   tier: full
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m32 -n64 -k128
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
     -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=mxfp4 -DOTYPE=fp32 -DWGMMA_NRC=8
-- id: sgemm_tcu_wg-umma-nvfp4
+- id: sgemm_tcu_umma-nvfp4
   tier: full
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m32 -n64 -k128
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -796,7 +796,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m32 -n64 -k128
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -805,13 +805,13 @@ tests:
     -DITYPE=mxfp8 -DOTYPE=fp32 -DWGMMA_NRC=32
 # UMMA builds without per-warp MMAs (VX_CFG_TCU_WMMA_DISABLE): no landing
 # queue or metadata store; sparse metadata and MX scales come from TMEM.
-- id: sgemm_tcu_wg-umma-nowmma-sparse-cp
+- id: sgemm_tcu_umma-nowmma-sparse-cp
   tier: full
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k64
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -821,19 +821,19 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_WMMA_DISABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
-- id: sgemm_tcu_wg-umma-nowmma-mxfp8
+- id: sgemm_tcu_umma-nowmma-mxfp8
   tier: full
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m32 -n64 -k128
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -858,7 +858,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -868,7 +868,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -878,7 +878,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -944,7 +944,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -965,7 +965,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -985,7 +985,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -996,7 +996,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [64]
   args: -m64 -n64 -k2048
   configs: -DUMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -1008,7 +1008,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -1028,7 +1028,7 @@ tests:
   tier: full
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -1128,20 +1128,20 @@ tests:
 - id: model_parity-umma
   check: model_parity
   via: blackbox
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 
-- id: sgemm_tcu_wg-umma-single-block
+- id: sgemm_tcu_umma-single-block
   tier: full
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: sgemm_tcu_wg
+  app: sgemm_tcu_umma
   xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
