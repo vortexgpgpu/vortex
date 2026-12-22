@@ -46,6 +46,7 @@ module VX_mem_scheduler #(
     // the pending table's allocator takes its next slot from registers only
     // (VX_allocator FREE_REG): the response handshake leaves its encoder
     parameter IBUF_FREE_REG = 0,
+    parameter REPORT_SENT   = 0,
 
     parameter WORD_WIDTH    = WORD_SIZE * 8,
     parameter LINE_WIDTH    = LINE_SIZE * 8,
@@ -77,7 +78,7 @@ module VX_mem_scheduler #(
     output wire                             core_req_ready_rd,
     output wire                             core_req_ready_wr,
 
-    // Core request queue: empty, and empty but for reads awaiting their response
+    // REPORT_SENT distinguishes unsent requests from reads waiting for replies.
     output wire                             req_queue_empty,
     output wire                             req_queue_sent,
     output wire                             req_queue_rw_notify,
@@ -239,7 +240,7 @@ module VX_mem_scheduler #(
     wire coalescer_empty;
     assign req_queue_rw_notify = reqq_valid && reqq_ready && reqq_rw;
     assign req_queue_empty = !reqq_valid && ibuf_empty && coalescer_empty;
-    assign req_queue_sent  = !reqq_valid && coalescer_empty;
+    assign req_queue_sent  = (REPORT_SENT != 0) && !reqq_valid && coalescer_empty;
 
     // Index buffer ///////////////////////////////////////////////////////////
 

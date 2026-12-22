@@ -245,6 +245,7 @@ module VX_lsu_scheduler import VX_gpu_pkg::*; #(
         .PENDING_SIZE   (PENDING_SIZE),
         .UUID_WIDTH  (UUID_WIDTH),
         .RSP_PARTIAL (0),
+        .REPORT_SENT (`VX_CFG_BAR_DRAIN_SCOPE),
         .MEM_OUT_BUF (0),
         .CORE_OUT_BUF(0),
         .LUTRAM      (1)
