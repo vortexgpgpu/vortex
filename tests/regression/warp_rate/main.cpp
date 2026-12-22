@@ -18,8 +18,9 @@
 #define RT_CHECK(_expr)                                         \
    do {                                                         \
      int _ret = _expr;                                          \
-     if (0 == _ret)                                             \
+     if (0 == _ret) {                                           \
        break;                                                   \
+     }                                                          \
      printf("Error: '%s' returned %d!\n", #_expr, (int)_ret);   \
      cleanup();                                                 \
      exit(-1);                                                  \
@@ -79,18 +80,23 @@ static uint64_t reference(uint32_t kind, uint32_t iters, uint32_t t, uint64_t wo
     f[i] = (1.f + t) + i;
   }
   auto fma = [&](uint32_t chains, uint64_t reps) {
-    for (uint32_t c = 0; c < chains; ++c)
-      for (uint64_t r = 0; r < reps; ++r)
+    for (uint32_t c = 0; c < chains; ++c) {
+      for (uint64_t r = 0; r < reps; ++r) {
         f[c] = std::fmaf(f[c], 0.999f, 1e-3f);
+      }
+    }
   };
   auto add = [&](uint32_t first, uint32_t last, uint64_t reps) {
-    for (uint32_t i = first; i <= last; ++i)
+    for (uint32_t i = first; i <= last; ++i) {
       a[i] += reps * y;
+    }
   };
   auto mul = [&](uint32_t first, uint32_t last, uint64_t reps) {
-    for (uint32_t i = first; i <= last; ++i)
-      for (uint64_t r = 0; r < reps; ++r)
+    for (uint32_t i = first; i <= last; ++i) {
+      for (uint64_t r = 0; r < reps; ++r) {
         a[i] *= y;
+      }
+    }
   };
   switch (kind) {
   case WR_INT_DEP:   add(0, 0, 128 * n); break;
@@ -102,29 +108,43 @@ static uint64_t reference(uint32_t kind, uint32_t iters, uint32_t t, uint64_t wo
   case WR_BR4:       add(1, 3, 32 * n); break;
   case WR_BR16:      add(0, 2, 32 * n); add(3, 3, 24 * n); break;
   case WR_LDS_OWN:
-  case WR_LDS_NOUSE: for (auto& v : a) v = 0; break;
+  case WR_LDS_NOUSE:
+    for (auto& v : a) {
+      v = 0;
+    }
+    break;
   case WR_LDS_CHASE: a[0] = 0; break;
   case WR_MUL_ADD:   mul(0, 3, 8 * n); add(4, 7, 24 * n); break;
   default:           break; // WR_BR1, WR_STS_OWN: no register changes
   }
   float fv = f[0];
-  for (uint32_t i = 1; i < 8; ++i)
+  for (uint32_t i = 1; i < 8; ++i) {
     fv += f[i];
+  }
   uint32_t fbits;
   memcpy(&fbits, &fv, sizeof(fbits));
   uint64_t fold = 0;
-  for (uint32_t i = 0; i < 8; ++i)
+  for (uint32_t i = 0; i < 8; ++i) {
     fold ^= a[i] << i;
+  }
   fold += fbits;
   return (word_size == 8) ? fold : (fold & 0xffffffffull);
 }
 
 void cleanup() {
   if (device) {
-    if (out_buffer) vx_buffer_release(out_buffer);
-    if (kernel)  vx_kernel_release(kernel);
-    if (module_) vx_module_release(module_);
-    if (queue)   vx_queue_release(queue);
+    if (out_buffer) {
+      vx_buffer_release(out_buffer);
+    }
+    if (kernel) {
+      vx_kernel_release(kernel);
+    }
+    if (module_) {
+      vx_module_release(module_);
+    }
+    if (queue) {
+      vx_queue_release(queue);
+    }
     vx_device_dump_perf(device, stdout);
     vx_device_release(device);
   }

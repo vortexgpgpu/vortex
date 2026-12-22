@@ -69,7 +69,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     // scoreboard orders a flag read after older writers only, so the FP
     // operation after each read takes an operand derived from the value read.
     {
-      float a = 1.f + t, b = 3.f, c = 0.25f, q, s, z;
+      // A single-lane warp has no other lane to set NX when (t + 1) / 3 is exact.
+      float a = VX_CFG_NUM_THREADS == 1 ? 1.f : 1.f + t;
+      float b = 3.f, c = 0.25f, q, s, z;
       size_t f0, f1, f2;
       __asm__ volatile("" : "+f"(a), "+f"(b), "+f"(c));
       __asm__ volatile(
@@ -96,7 +98,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       sum += 0x400;
     }
 
-    // a barrier and a warp-wide vote between counted adds
+    // A barrier between counted adds.
     sum += 0x800;
     __syncthreads();
     sum += 0x4D;

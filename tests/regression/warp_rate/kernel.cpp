@@ -53,7 +53,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   size_t b0 = 0, b1 = 0, b2 = 0, b3 = 0;
   float f0 = 1.f + t, f1 = f0 + 1, f2 = f0 + 2, f3 = f0 + 3, f4 = f0 + 4, f5 = f0 + 5, f6 = f0 + 6, f7 = f0 + 7;
   float fa = 0.999f, fb = 1e-3f;
-  if (kind == WR_LDS_CHASE) a0 = myword;
+  if (kind == WR_LDS_CHASE) {
+    a0 = myword;
+  }
   // opaque to the compiler, so it keeps them in registers instead of reloading them in the loop
   __asm__ volatile("" : "+f"(fa), "+f"(fb), "+r"(y), "+r"(nz));
   __syncthreads();
@@ -61,62 +63,76 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint64_t c0 = csr_read(VX_CSR_MCYCLE);
   switch (kind) {
   case WR_INT_DEP:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R128("add %0, %0, %1\n\t") : "+r"(a0) : "r"(y));
+    }
     break;
   case WR_INT_IND4:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R32(IADD4) : "+r"(a0), "+r"(a1), "+r"(a2), "+r"(a3), "+r"(a4), "+r"(a5), "+r"(a6), "+r"(a7) : "r"(y));
+    }
     break;
   case WR_INT_IND8:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R16(IADD8) : "+r"(a0), "+r"(a1), "+r"(a2), "+r"(a3), "+r"(a4), "+r"(a5), "+r"(a6), "+r"(a7) : "r"(y));
+    }
     break;
   case WR_FMA_DEP:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R128("fmadd.s %0, %0, %1, %2\n\t") : "+f"(f0) : "f"(fa), "f"(fb));
+    }
     break;
   case WR_FMA_IND4:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R32(FMA4) : "+f"(f0), "+f"(f1), "+f"(f2), "+f"(f3), "+f"(f4), "+f"(f5), "+f"(f6), "+f"(f7) : "f"(fa), "f"(fb));
+    }
     break;
   case WR_FMA_IND8:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R16(FMA8) : "+f"(f0), "+f"(f1), "+f"(f2), "+f"(f3), "+f"(f4), "+f"(f5), "+f"(f6), "+f"(f7) : "f"(fa), "f"(fb));
+    }
     break;
   case WR_BR1:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R128(BRSKIP) : "+r"(a0), "+r"(a1), "+r"(a2), "+r"(a3), "+r"(a4), "+r"(a5), "+r"(a6), "+r"(a7) : "r"(y), "r"(nz));
+    }
     break;
   case WR_BR4:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R32(BLK4) : "+r"(a0), "+r"(a1), "+r"(a2), "+r"(a3), "+r"(a4), "+r"(a5), "+r"(a6), "+r"(a7) : "r"(y), "r"(nz));
+    }
     break;
   case WR_BR16:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R8(BLK16) : "+r"(a0), "+r"(a1), "+r"(a2), "+r"(a3), "+r"(a4), "+r"(a5), "+r"(a6), "+r"(a7) : "r"(y), "r"(nz));
+    }
     break;
   case WR_LDS_OWN:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R16(LDS8) : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(a4), "=&r"(a5), "=&r"(a6), "=&r"(a7),
                        "+r"(b0), "+r"(b1), "+r"(b2), "+r"(b3) : "r"(myword) : "memory");
+    }
     break;
   case WR_LDS_CHASE:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R128(LDP " %0, 0(%0)\n\t") : "+r"(a0) :: "memory");
+    }
     break;
   case WR_STS_OWN:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R128("sw %1, 0(%0)\n\t") :: "r"(myword), "r"(a1) : "memory");
+    }
     break;
   case WR_LDS_NOUSE:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R16(LDN8) : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(a4), "=&r"(a5), "=&r"(a6), "=&r"(a7) : "r"(myword) : "memory");
+    }
     break;
 #ifdef WR_MUL_ADD_ENABLE
   case WR_MUL_ADD:
-    for (uint32_t i = 0; i < iters; ++i)
+    for (uint32_t i = 0; i < iters; ++i) {
       __asm__ volatile(R8(MULADD16) : "+r"(a0), "+r"(a1), "+r"(a2), "+r"(a3), "+r"(a4), "+r"(a5), "+r"(a6), "+r"(a7) : "r"(y));
+    }
     break;
 #endif
   default:

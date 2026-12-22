@@ -16,8 +16,9 @@
 #define RT_CHECK(_expr)                                         \
    do {                                                         \
      int _ret = _expr;                                          \
-     if (0 == _ret)                                             \
+     if (0 == _ret) {                                           \
        break;                                                   \
+     }                                                          \
      printf("Error: '%s' returned %d!\n", #_expr, (int)_ret);   \
      cleanup();                                                 \
      exit(-1);                                                  \
@@ -56,10 +57,18 @@ static void parse_args(int argc, char **argv) {
 
 void cleanup() {
   if (device) {
-    if (out_buffer) vx_buffer_release(out_buffer);
-    if (kernel)  vx_kernel_release(kernel);
-    if (module_) vx_module_release(module_);
-    if (queue)   vx_queue_release(queue);
+    if (out_buffer) {
+      vx_buffer_release(out_buffer);
+    }
+    if (kernel) {
+      vx_kernel_release(kernel);
+    }
+    if (module_) {
+      vx_module_release(module_);
+    }
+    if (queue) {
+      vx_queue_release(queue);
+    }
     vx_device_dump_perf(device, stdout);
     vx_device_release(device);
   }
