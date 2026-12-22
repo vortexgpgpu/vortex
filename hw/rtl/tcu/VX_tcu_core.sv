@@ -349,6 +349,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // overflow guarantee for the free-running array.
     // A setup uop needs no FEDP slot but must not overwrite a setup result
     // still waiting on the consumer.
+    wire setup_ready = ~is_wgmma_setup || ~setup_valid_r || result_if.ready;
+
     wire admit_ready = ~mdata_queue_full && ~landq_credits_full
                     && (~fedp_done || result_if.ready)
                     && exe_ready_extra;
@@ -365,8 +367,6 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `RUNTIME_ASSERT (commit_fire == (execute_fire && is_wg_commit),
         ("%t: %s: WG_COMMIT acceptance out of step with the micro-op", $time, INSTANCE_ID))
 `endif
-
-    wire setup_ready = ~is_wgmma_setup || ~setup_valid_r || result_if.ready;
 
     wire mdata_push = fedp_enqueue;
 

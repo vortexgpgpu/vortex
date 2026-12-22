@@ -1,6 +1,9 @@
-# Logic-level regression gate (Beacon): the deepest end point of every RTL
-# unit, and each design's area, must not move past a checked-in golden result.
-# See ci/logic_gate.py and docs/designs/continuous_integration.md 3.5.
+# The one component list of the synthesis gates: logic levels and area with
+# Beacon on every pull request (ci/logic_gate.py, platforms fpga and asic),
+# Fmax and area with Vivado and with Yosys/OpenSTA nightly (ci/fpga_gate.py,
+# platform vivado; ci/asic_gate.py, platform yosys). Each gate reads the builds
+# that list its platform; fpga_gate.yaml and asic_gate.yaml hold only the cases
+# that run them. See docs/designs/continuous_integration.md 3.5.
 #
 # This file is the whole gate, in three blocks:
 #
@@ -9,11 +12,18 @@
 #              gates and how tightly, where its baselines live.
 #   tests:     what pytest/CI sees -- the cases, whose `run:` is literally the
 #              command CI executes, one per platform and selection.
-#   builds:    what ci/logic_gate.py reads -- the DUT entries, then the
-#              whole-GPU entries. Each lists the platforms it is measured on.
+#   builds:    what the gates read -- the DUT entries, the split entries the
+#              synthesis platforms run, then the whole-GPU entries. Each lists
+#              the platforms it is measured on.
 #
-# Same discipline as fpga_gate and asic_gate: golden baselines, re-recorded
-# only by the update command (X-EV-1).
+# A build's configuration resolves in one order, lowest first: its profile, the flow's dut/catalog.mk entry (the DUT's
+# unit), the platform's `shape`, its variant, its `configs`. Print it with
+#   ci/logic_gate.py --show-config <build> [--platform <p>]
+# ci/config_lint.py, run by `ci/testcase.py lint`, holds each layer to what it
+# may set, fullgpu64 to every feature, and the split builds to units another
+# build measures.
+#
+# Golden baselines, re-recorded only by the update command (X-EV-1).
 #
 #   - Per unit. A unit is an end point's instance path with generate indices
 #     folded (g_banks_3_bank -> g_banks_*_bank). Every unit at or above the
@@ -31,6 +41,8 @@
 #
 # Run one by name:  ci/logic_gate.py -b tcu                  (fpga)
 #                   ci/logic_gate.py --tool beacon_asic -b tcu (asic)
+#                   ci/fpga_gate.py -b core_simt             (vivado)
+#                   ci/asic_gate.py -b core_simt             (yosys)
 # Against master:   ci/logic_gate.py -b tcu --against-rev $(git merge-base HEAD origin/master)
 # By hand, no gate: make -C hw/syn/xilinx/dut tcu-beacon
 # Re-record:        ci/logic_gate.py [--tool beacon_asic] --update-baseline
@@ -43,9 +55,11 @@ category: logic_gate
 # ---------------------------------------------------------------------------
 # platforms -- read by ci/synth_gate.py, ignored by the pytest catalog loader.
 #
-#   tool        the --tool of ci/logic_gate.py that measures this platform
+#   tool        the --tool of the gate that measures this platform
 #   flow        the DUT tree, relative to a configured build tree; its
 #               dut/catalog.mk names each DUT's top, includes and defines
+#   shape       optional: -D flags over every build's profile, shape knobs
+#               only (core count, cache and memory sizes)
 #   clock_mhz   the clock a build is held to, unless the build overrides it
 #   gated       metrics asserted against the baseline (all are recorded)
 #   tolerance   the fraction any other metric --gate names may move
@@ -97,8 +111,37 @@ platforms:
     thresholds: {ff: 0.05, cells: 0.05}
     baselines: ci/baselines/synthesis/beacon_asic
 
+  # Vivado out of context on the U55C's part, placed and routed (hw/syn/xilinx/
+  # dut). Fmax is held to the clock (2 % below it fails, doing better never
+  # does), the LUTs to the build's `lut_budget` (5 % over it fails), the DUT's
+  # other clocks to their fixed periods. Nightly, on the self-hosted Vivado
+  # machine (.github/workflows/fpga_gate.yml).
+  vivado:
+    tool: xilinx
+    flow: hw/syn/xilinx/dut
+    part: xcu55c-fsvh2892-2L-e
+    clock_mhz: 300
+    gated: [lut]
+    tolerance: 0.05
+    thresholds: {fmax_mhz: 0.02, lut: 0.05}
+    baselines: ci/baselines/synthesis/xilinx
+
+  # Yosys (slang frontend) mapped to ASAP7 and timed by OpenSTA (hw/syn/yosys).
+  # Fmax is held to the clock, the cell area to the build's `area_budget_um2`.
+  # Nightly (.github/workflows/asic_gate.yml).
+  yosys:
+    tool: yosys
+    flow: hw/syn/yosys/dut
+    pdk: asap7
+    clock_mhz: 1000
+    gated: [cell_area_um2]
+    tolerance: 0.05
+    thresholds: {fmax_mhz: 0.02, cell_area_um2: 0.05}
+    baselines: ci/baselines/synthesis/yosys
+
 defaults:
-  # 32-bit only, as the synthesis gates.
+  # The tree the cases run from; each build names its own xlen (64 here), and
+  # the gate configures that width's tree itself.
   xlen:
   - 32
   via: script
@@ -109,11 +152,13 @@ defaults:
 # ---------------------------------------------------------------------------
 # tests -- the cases CI runs.
 #
-# `trigger: rtl` plans a case with perf_gate's rtlsim cells (every pull
+# `trigger: rtl` plans a case with sim_gate's rtlsim cells (every pull
 # request, every push whose diff reaches the RTL or the gate's own flow):
-# perf_gate catches a change that costs cycles, this gate one that costs
+# sim_gate catches a change that costs cycles, this gate one that costs
 # depth or area. The cases share one cell, which installs Beacon (`needs`),
-# and stream their output, so the verdict table is in the CI log.
+# and stream their output, so the verdict table is in the CI log. The
+# synthesis platforms (vivado, yosys) have their cases in fpga_gate.yaml and
+# asic_gate.yaml.
 # ---------------------------------------------------------------------------
 tests:
 # Every non-opt-in build on each platform: seconds to minutes per DUT. est_s
@@ -150,14 +195,34 @@ tests:
   tier: timing_gpu
   run: ci/logic_gate.py --tool beacon_asic -b gpu -j 1 --timeout 7200
 
+# The split builds (group split, below) on the fpga platform, nightly on the
+# same self-hosted machine: Beacon's read of what Vivado and Yosys build, so a
+# disagreement between the three on one build is a finding (but fpu_block:
+# Beacon reads the vendor FPU IP as stubs). Opt-in on fpga,
+# so the pull-request case keeps its 17 DUTs.
+- id: split
+  tier: timing_gpu
+  run: ci/logic_gate.py -b split -j 1 --timeout 7200
+
 # ---------------------------------------------------------------------------
 # builds -- read by ci/logic_gate.py, ignored by the pytest catalog loader.
 #
 #   platforms   the platforms (above) this build is measured on
 #   dut         the DUT each platform's flow builds (its dut/catalog.mk target)
-#   configs     EXTRA defines, appended to the catalog's
+#   configs     the build's own defines, over its profile, the catalog's
+#               entry, the platform shape and its variant
+#   variants    optional: name -> the -D flags of one side of an exclusive
+#               choice (or {configs: ..., <platform>: {...}} with per-platform
+#               overrides); the entry stands for one build per variant,
+#               <id>_<variant>
 #   group       which golden file the results land in
-#   fpga, asic  per-platform overrides of clock_mhz, known_issue, thresholds
+#   <platform>  per-platform overrides of clock_mhz, known_issue, thresholds,
+#               opt_in, impl_strategy and the area budget
+#   lut_budget, area_budget_um2
+#               the vivado and yosys area budgets (under `vivado:` and
+#               `yosys:`): fixed here, so re-recording cannot raise them. A
+#               build without one is measured and fails NO BUDGET until its
+#               first measurement sets it, in a reviewed edit
 #   xlen        ISA width, when not the gate's default (32); the build runs in
 #               that width's own build tree
 #   profile     hardware profile (profiles/<name>.json) under the configs;
@@ -166,54 +231,67 @@ tests:
 #   interfaces  modules whose outputs must be registered (space separated):
 #               an output bit a combinational path from outside the
 #               instance reaches is recorded, and one more than the
-#               baseline fails (fpga)
+#               baseline fails (fpga). Every unit gpu_shell leaves as a black
+#               box has its build check it, so the shell's boundary with the
+#               unit is a register
 #   known_issue tracked expected failure: still measures and reports, does not
 #               fail the run
 #
 # ---------------------------------------------------------------------------
 builds:
 
-# Component DUTs only, each at the fullgpu64 profile (XLEN 64): the every-
-# feature machine gpu_full64 builds, so each unit is measured at the width and
-# with the features the whole GPU has (tcu and vm keep their wrappers' shape,
-# see them). TEX is on in every one, at the toml's decoder and wide-filter
-# stages (ci/testcase.py lint holds the TEX entries equal). What joins the units (socket
-# and cluster networks, the graphics and tensor subsystems) is measured by the
-# gpu group below, which needs a large self-hosted machine.
+# Component DUTs, each at the fullgpu64 profile (XLEN 64): the every-feature
+# machine gpu_full64 builds, so each unit is measured at the width and with the
+# features the whole GPU has (tcu and vm keep their wrappers' shape, see them).
+# TEX is on in every one, at the toml's decoder and wide-filter stages
+# (ci/config_lint.py holds the TEX knobs equal). Beacon measures all 17 on every
+# pull request. The ones that fit the U55C also run on vivado and yosys; core,
+# fpu and tcu do not, and the split group below measures them in parts. What
+# joins the units is measured by gpu_shell (split group) and the gpu group.
 
 # --- core: the base pipeline and its memory system ---------------------------
 
 # L1/LLC datapath with atomics: tag/data pipeline, MSHR, AMO unit.
 - id: cache
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: core
   dut: cache
   profile: fullgpu64
   xlen: 64
   configs: ""
+  interfaces: VX_cache_wrap
 
 # The kernel launch unit: DCR state, the grid walk, the launch stream to the
 # cores and the draw kick to the rasterizers.
 - id: kmu
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: core
   dut: kmu
   profile: fullgpu64
   xlen: 64
   configs: ""
+  interfaces: VX_kmu
 
 # The last-level cache: a cluster's L2 (16 MB, 16 banks) with every port it
-# serves -- the sockets, graphics, page walker and command processor.
+# serves -- the sockets, graphics, page walker and command processor. Opt-in on
+# vivado and yosys: Beacon puts it at 169 % of the U55C's LUTs and 194 % of its
+# block RAM, so it waits for a lever (URAM data arrays, or fewer banks as a
+# build config) before it runs by default.
 - id: llc
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: core
   dut: llc
   profile: fullgpu64
   xlen: 64
   configs: ""
+  interfaces: VX_cache_wrap
+  vivado: {opt_in: true}
+  yosys: {opt_in: true}
 
 # The core: fetch, decode, issue, operand collect and every execute unit at
-# 32 warps x 32 threads, 4-wide, with wide and matrix loads and stores.
+# 32 warps x 32 threads, 4-wide, with wide and matrix loads and stores. Beacon
+# only: 810 % of the U55C. The synthesis platforms measure it split (core_simt,
+# fpu_block, tcu_arch, tcu_umma, tcu_fedp and the unit builds).
 - id: core
   platforms: [fpga, asic]
   group: core
@@ -224,18 +302,23 @@ builds:
   interfaces: VX_core
 
 # Warp-wide local memory: the one pass engine's block arbitration, the
-# single-ported banks, and the atomic logic.
+# single-ported banks, and the atomic logic, with the row engines, the tensor
+# read port and word-granular store merging the sim_gate image leaves off.
 - id: lmem
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: core
   dut: lmem
   profile: fullgpu64
   xlen: 64
-  configs: ""
+  configs: >-
+    -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
+    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1
 
 # The core's FPU unit at the STD FPU: lane dispatch, the FPU blocks (4 x 32
-# lanes; FP registers stay 32-bit at XLEN 64), lane gather. Its own build, so an FPU change is not
-# read through the whole core's numbers.
+# lanes; FP registers stay 32-bit at XLEN 64), lane gather. Its own build, so an
+# FPU change is not read through the whole core's numbers. Beacon only (the
+# vendor IP of the DSP FPU is a stub to Beacon, so it measures the STD FPU);
+# the synthesis platforms build one block at each target's own FPU, fpu_block.
 - id: fpu
   platforms: [fpga, asic]
   group: core
@@ -248,18 +331,20 @@ builds:
 
 # DXA engine: descriptor queue, address generation, multicast distribution.
 - id: dxa
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: dxa
   dut: dxa
   profile: fullgpu64
   xlen: 64
-  configs: ""
+  # arrive.expect_tx, which the sim_gate image leaves off.
+  configs: -DVX_CFG_BAR_ARRIVE_TX_ENABLE
+  interfaces: VX_dxa_core
 
 # --- tfu ---------------------------------------------------------------------
 
 # Special-function datapath: the table+polynomial pipeline and its table ROM.
 - id: tfu
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: tfu
   dut: tfu
   profile: fullgpu64
@@ -272,7 +357,9 @@ builds:
 # WGMMA, the swizzle, FEDP2K and the zero gate, 32 lanes, the profile's LMEM.
 # Not the whole profile: the wrapper is one unit on one issue slot (one TCU
 # block, one LSU block) and is built without F, which the profile's graphics,
-# TFU and wide loads need; none of them is in the unit.
+# TFU and wide loads need; none of them is in the unit. Beacon only (158 % of
+# the U55C's LUTs, 199 % of its DSPs): the synthesis platforms measure the
+# architectures at FP16 (tcu_arch, tcu_umma) and the formats (tcu_fedp).
 - id: tcu
   platforms: [fpga, asic]
   group: tensor
@@ -289,44 +376,48 @@ builds:
 
 # Ray-tracing unit: CW-BVH4 walker, box/triangle PEs, short stack.
 - id: rtu
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: graphics
   dut: rtu
   profile: fullgpu64
   xlen: 64
   configs: ""
+  interfaces: VX_rtu_core
 
 # Rasterizer: bin/block/quad walker, edge evaluators, rcache port.
 - id: raster
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: graphics
   dut: raster
   profile: fullgpu64
   xlen: 64
   configs: ""
+  interfaces: VX_raster_core
 
 # Output merger: depth/stencil test, blend, ocache port.
 - id: om
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: graphics
   dut: om
   profile: fullgpu64
   xlen: 64
   configs: ""
+  interfaces: VX_om_core
 
 # Texture unit: address generation, LOD, bilinear filter, tcache port.
 - id: tex
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: graphics
   dut: tex
   profile: fullgpu64
   xlen: 64
   configs: ""
+  interfaces: VX_tex_core
 
 # Geometry front end: vertex fetch, transform engines, cull, primitive writer
 # (VX_geom_pipe), the RASTER front end GEOM adds.
 - id: geom
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: graphics
   dut: geom
   profile: fullgpu64
@@ -340,27 +431,32 @@ builds:
 # masters), launch sequencer, DCR proxy, completion and events, the AXI-Lite
 # registers; VM on, so the DMA translates its operands.
 - id: cp
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: cp
   dut: cp
   profile: fullgpu64
   xlen: 64
   configs: ""
+  interfaces: VX_cp_core
 
 # --- vm ----------------------------------------------------------------------
 
 # The MMU network of one cluster (4 sockets x 4 cores): per socket the dMMU,
 # iMMU and unit MMU with their TLBs, then the L2 TLB and the page walker.
 # Without the L1 caches and the L2, which cache and llc measure. Sv39 walks
-# at XLEN 64.
+# at XLEN 64. Opt-in on vivado and yosys: Beacon puts it at 91 % of the U55C's
+# LUTs, so it waits for a lever (fewer TLB entries as a build config).
 - id: vm
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: vm
   dut: vm
   profile: fullgpu64
   xlen: 64
   fpga: {clock_mhz: 250}
+  vivado: {clock_mhz: 250, opt_in: true}
+  yosys: {opt_in: true}
   configs: ""
+  interfaces: VX_ptw
 
 # --- display -----------------------------------------------------------------
 
@@ -371,11 +467,149 @@ builds:
 # distributed-RAM read though Beacon's area, like Vivado, places it in block
 # RAM.
 - id: display
-  platforms: [fpga, asic]
+  platforms: [fpga, asic, vivado, yosys]
   group: display
   dut: display
   profile: fullgpu64
   xlen: 64
+  configs: ""
+  interfaces: VX_display
+
+# --- split: the units that do not fit the U55C, measured in parts -----------
+#
+# Every split build keeps fullgpu64's per-core shape (32 warps x 32 threads,
+# XLEN 64) and fits by leaving units to their own builds, never by narrowing
+# warps or threads. The same configuration on vivado and yosys, and Beacon's
+# fpga read of it nightly (opt-in there; case `split`). A unit a build turns
+# off must be measured by another build (ci/config_lint.py's split check).
+# No area budget yet: each is set from its first measurement.
+
+# The SIMT core: fetch, decode, issue, operand collect, ALU, FPU, LSU and SFU,
+# every unit at as many blocks as the issue width. Off, each measured by its
+# own build: the tensor core (tcu_arch, tcu_umma, tcu_fedp), the TFU (tfu),
+# the local memory and its engines (lmem), the DXA and arrive.expect_tx (dxa),
+# the FPU's lanes beyond 4 per block (fpu_block), and M, which only Beacon's
+# full core measures (ci/config_lint.py's exclusion). Beacon: 991,788 LUT,
+# 76 % of the U55C, at issue width 4; 529,343 (41 %) at 2.
+- id: core_simt
+  platforms: [vivado, yosys, fpga]
+  group: split
+  dut: core
+  profile: fullgpu64
+  xlen: 64
+  fpga: {opt_in: true}
+  interfaces: VX_core
+  # Issue width 2, and the fetch width and ALU, FPU and LSU blocks that follow
+  # it, which fullgpu64 pins at 4.
+  configs: >-
+    -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2
+    -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2
+    -DVX_CFG_EXT_TCU_DISABLE -DVX_CFG_TCU_TYPE_WMMA -DVX_CFG_TCU_SWIZZLE_DISABLE
+    -DVX_CFG_TCU_SPARSE_DISABLE -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_ZERO_GATE_DISABLE
+    -DVX_CFG_EXT_TFU_DISABLE
+    -DVX_CFG_LMEM_DISABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE
+    -DVX_CFG_LMEM_TCU_RDPORT_DISABLE
+    -DVX_CFG_EXT_DXA_DISABLE -DVX_CFG_BAR_ARRIVE_TX_DISABLE
+    -DVX_CFG_EXT_M_DISABLE
+    -DVX_CFG_NUM_FPU_LANES=4
+
+# The FPU unit at one block of 32 lanes, at each target's own FPU: the vendor
+# floating-point IP on DSPs on vivado, the STD FPU on yosys (Beacon reads the
+# vendor IP as stubs, so on fpga it measures the FPU's surround only). The
+# full-lane FPU core_simt narrows; at STD, Beacon reads 715,266 LUT, 55 %.
+- id: fpu_block
+  platforms: [vivado, yosys, fpga]
+  group: split
+  dut: fpu_unit
+  profile: fullgpu64
+  xlen: 64
+  fpga: {opt_in: true}
+  configs: -DVX_CFG_NUM_FPU_BLOCKS=1
+
+# The local memory with its multi-request engine, the other side of the
+# toml's exclusive choice the lmem build takes the other way (the row engines,
+# the tensor read port and byte merging; ci/config_lint.py EXCLUDED).
+- id: lmem_multi
+  platforms: [vivado, yosys, fpga]
+  group: split
+  dut: lmem
+  profile: fullgpu64
+  xlen: 64
+  fpga: {opt_in: true}
+  configs: >-
+    -DVX_CFG_LMEM_MULTI_REQ_ENABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE
+    -DVX_CFG_LMEM_TCU_RDPORT_DISABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=4
+
+# The tensor unit's architectures at FP16, one block on one issue slot, the
+# formats left to tcu_fedp. Like tcu, the wrapper's shape without a profile:
+# fullgpu64's threads, warps, FEDP and LMEM. Beacon: WMMA 171,650 LUT (13 %),
+# WGMMA 231,445 (18 %). UMMA is tcu_umma: this wrapper has no UMMA ports.
+- id: tcu_arch
+  platforms: [vivado, yosys, fpga]
+  group: split
+  dut: tcu
+  xlen: 64
+  fpga: {opt_in: true}
+  configs: >-
+    -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR
+    -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
+    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+  variants:
+    wmma: -DVX_CFG_TCU_TYPE_WMMA
+    wgmma: -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE
+
+# The UMMA engine (tensor memory, the job sequencer, the CTA-pair copy path)
+# at FP16 under its unit-test wrapper, which drives two blocks: UMMA has a TCU
+# block per issue slot, so issue width 2. Its wrapper ties most operation
+# fields to constants, so this measures the engine's control and tensor
+# memory, not a full-width operand path.
+- id: tcu_umma
+  platforms: [vivado, yosys, fpga]
+  group: split
+  dut: tcu_umma
+  xlen: 64
+  fpga: {opt_in: true}
+  configs: >-
+    -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
+    -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
+    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+
+# The tensor core's per-block datapath (VX_tcu_core: the FEDP array, operand
+# and metadata paths) with every format, sparsity and the zero gate, at
+# fullgpu64's FEDP. TCU_PE_RATIO=4 time-shares each dot-product unit over four
+# lane groups: at ratio 1 every format costs 1.99 M LUT and 17.9k DSPs. By
+# division ~450k LUT (35 %) and ~4.4k DSPs (48 %), unmeasured.
+- id: tcu_fedp
+  platforms: [vivado, yosys, fpga]
+  group: split
+  dut: tcu_fedp
+  xlen: 64
+  fpga: {opt_in: true}
+  configs: >-
+    -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR
+    -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_PE_RATIO=4
+    -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE
+    -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE
+    -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
+    -DVX_CFG_TCU_ZERO_GATE_ENABLE
+
+# The whole GPU's interconnect: Vortex_gpu at fullgpu64 (4 clusters x 4
+# sockets x 4 cores) with every unit that has a build of its own a black box
+# (the catalog's gpu_shell_BLACKBOX): what remains is the AXI-Lite control,
+# Vortex_axi, the memory arbiters and adapters, the networks, the cluster and
+# socket plumbing and the MMUs. The black-boxed units register their outgoing
+# interfaces (their builds' `interfaces`), so the shell's paths are its own.
+# Not on yosys yet: a black box there takes the first instance's ports
+# (read_slang), and run_synth.sh restores each instance's own from the
+# module's source only for plain-Verilog modules such as the SRAM macros, not
+# for units with interface ports.
+- id: gpu_shell
+  platforms: [vivado, fpga]
+  group: split
+  dut: gpu_shell
+  profile: fullgpu64
+  xlen: 64
+  fpga: {opt_in: true}
   configs: ""
 
 # --- gpu (opt-in): the whole processor, every feature on and as the rtx5080 ----
@@ -393,7 +627,7 @@ builds:
 # The TEX decoder and wide-filter stages are the toml's, as on every component
 # build, and the FPGA registers (TEX_XCUTS) come from the toml on the Xilinx
 # flow: Beacon counts U55C levels, so on the fpga platform these builds are the
-# U55C TEX (ci/testcase.py lint holds the TEX entries equal).
+# U55C TEX (ci/config_lint.py holds the TEX knobs equal).
 
 # The every-feature machine, from the fullgpu32/fullgpu64 profiles: every
 # extension and tensor format, VM, DXA and DMA, the graphics pipeline, ray
@@ -428,7 +662,7 @@ builds:
 # The profile entry builds its part as the profile models it, at four cores:
 # the units the part has and no others (gpu_full* are the every-feature builds).
 # The TEX flags are the format extension every TEX gate entry builds
-# (ci/testcase.py lint_gate_tex). rtx5080 is the reference part: a scaled-down GPU with every
+# (ci/config_lint.py). rtx5080 is the reference part: a scaled-down GPU with every
 # unit class Vortex builds (graphics, ray tracing, tensor).
 #
 # RTX 5080's SM: 48 warps x 32 threads, the graphics pipeline (geometry front

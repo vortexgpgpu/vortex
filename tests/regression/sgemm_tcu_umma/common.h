@@ -16,9 +16,11 @@
 #endif
 
 // Software-pipeline depth. Shared between kernel.cpp (loop structure) and main.cpp
-// (SMEM sizing) so they can't drift out of sync.
+// (SMEM sizing) so they can't drift out of sync. Each stage takes a full and an
+// empty barrier, plus the done and load barriers: the default is the deepest
+// pipeline, up to 4, that the configured barrier count holds.
 #ifndef PIPE_N
-#define PIPE_N 4
+#define PIPE_N ((VX_CFG_NUM_BARRIERS - 2) / 2 < 4 ? (VX_CFG_NUM_BARRIERS - 2) / 2 : 4)
 #endif
 
 // Accumulator chunks per CTA tile: an MMA covers TMEM_NCHUNK register-file

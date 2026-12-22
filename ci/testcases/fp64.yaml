@@ -61,16 +61,13 @@ tests:
   configs: -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_NUM_FP64_LANES=1 -DVX_CFG_FPU_TYPE_STD
 
 # ---------------------------------------------------------------------------
-# check: model_parity — SimX vs rtlsim (see core.yaml).
+# FP64 datapath runs on rtlsim. They name their own xlen: the datapath
+# exists only at FLEN 64.
 # ---------------------------------------------------------------------------
-
-# The parity cases name their own xlen: the FP64 datapath exists only at
-# FLEN 64, so the 32-bit pin of the check gates would leave them nothing to
-# compare.
 
 # Eight FPU lanes, one FP64 lane: eight batches per FP64 operation.
 - id: parity-dgemm-fp64l1
-  check: model_parity
+  driver: rtlsim
   xlen: [64]
   via: blackbox
   app: sgemm
@@ -79,7 +76,7 @@ tests:
 # Eight FPU lanes, two FP64 lanes, two lanes per F64 FMA element: each of the
 # four batches of an FP64 FMA takes two cycles on the narrow datapath.
 - id: parity-dgemm-fp64l2-fma64r2
-  check: model_parity
+  driver: rtlsim
   xlen: [64]
   via: blackbox
   app: sgemm

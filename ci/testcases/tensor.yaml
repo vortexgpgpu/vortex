@@ -187,17 +187,24 @@ tests:
   xlen: [64]
   drivers:
   - simx
+  app: sgemm_tcu
+  configs: -DVX_CFG_NUM_THREADS=64 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
+- id: sgemm_tcu-nt64
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  via: blackbox
+  xlen: [64]
+  drivers:
   - rtlsim
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=64 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
   args: -m 64 -n 64 -k 64
 
-# SimX<->rtlsim cycle parity on the native (non-DPI) fp16 TCU datapath: same
-# config on both drivers, cycles must agree within tolerance (see core.yaml).
+# The native (non-DPI) fp16 TCU datapath on rtlsim.
 # Without the wide and matrix loads and stores, which the app turns on unless a
 # configuration names them.
 - id: model_parity-fp16
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DVX_CFG_EXT_LDST_MATRIX_DISABLE -DVX_CFG_EXT_LDST_WIDE_DISABLE
@@ -217,61 +224,26 @@ tests:
 # Parity of the sliced micro-op's occupancy. Ratio 4 at 8 threads slices both
 # block dimensions (4x2 block, 2 elements per slice).
 - id: model_parity-pe-ratio4
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_PE_RATIO=4 -DITYPE=fp16 -DOTYPE=fp32
   args: -m 64 -n 64 -k 64
 
-- id: perf_gate-fp16
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu
-  args: -m 128 -n 128 -k 128
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
-
-# The same without the wide and matrix loads and stores, which the app turns
-# on unless a configuration names them: plain fragment loads and an 8 B stage
-# copy through integer registers.
-- id: perf_gate-fp16-ldst-off
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu
-  args: -m 128 -n 128 -k 128
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DVX_CFG_EXT_LDST_MATRIX_DISABLE -DVX_CFG_EXT_LDST_WIDE_DISABLE
-
-# TCU fp16 wide-issue: NT=NW=8, ISSUE_WIDTH=4 (4 TCU blocks). Locks in the
-# wide-issue tensor datapath perf against the same 128^3 SGEMM.
-- id: perf_gate-fp16-isw4
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu
-  args: -m 128 -n 128 -k 128
-  # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
-  # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-
 # TCU fp16 multi-core: NT=NW=8 across 2 cores (shared L2).
   # Not warp-width swept: the tensor-core fragment layout is defined over a fixed
   # lane count, which the configs pin.
 - id: model_parity-fp16-mc
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
-  # Sized like its perf_gate twin: at the default 64^3 the grid is four waves of
+  # Sized up from the default: at 64^3 the grid is four waves of
   # CTAs, so one CTA running long moves the per-core split and the cycle count.
   args: -m 128 -n 128 -k 128
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
   shape: {cores: 2, l2cache: true}
-
-# TCU fp16 multi-core: NT=NW=8 across 2 cores (shared L2).
-- id: perf_gate-fp16-mc
-  check: perf_gate
-  via: blackbox
-  app: sgemm_tcu
-  args: -m 128 -n 128 -k 128
-  configs: -DVX_CFG_NUM_WARPS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
-  shape: {cores: 2, l2cache: true, threads: [4, 16]}
 
 # Fragments moved with vx_ldm/vx_stm (VX_CFG_EXT_LDST_MATRIX_ENABLE), on by
 # default, with K blocks of several K tiles (KT), whose tile offsets the
@@ -325,7 +297,8 @@ tests:
   args: -m 64 -n 64 -k 64
   touches: [hw/rtl/tcu, hw/rtl/core/VX_uop_packld.sv, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, hw/rtl/VX_gpu_pkg.sv, sw/kernel/include/vx_tensor, sw/kernel/include/vx_intrinsics.h, tests/regression/sgemm_tcu/]
 - id: model_parity-fp16-ldm-u4
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
   args: -m 64 -n 64 -k 128
@@ -333,7 +306,8 @@ tests:
   touches: [hw/rtl/tcu, hw/rtl/core/VX_uop_packld.sv, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, hw/rtl/VX_gpu_pkg.sv, sw/kernel/include/vx_tensor, sw/kernel/include/vx_intrinsics.h, tests/regression/sgemm_tcu/]
 # Eight warps per CTA: one WMMA tile per warp, toward a 64 x 64 x 32 CTA.
 - id: model_parity-fp16-nw8
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm_tcu
   args: -m 64 -n 64 -k 128

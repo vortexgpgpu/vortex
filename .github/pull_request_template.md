@@ -17,8 +17,7 @@ changed with it -->
 | evidence | status | detail |
 |---|---|---|
 | functional tests (simx / rtlsim / xrt) | run / not run | |
-| `model_parity` | run / not run / n/a | case names; cycle gap |
-| `perf_gate` | run / not run / n/a | baseline regenerated with `--update-baselines`? |
+| `sim_gate` | run / not run / n/a | suites; cycle gap; baseline regenerated with `--update-baselines`? |
 | Beacon `logic_gate` | run / not run / n/a | DUTs; deeper units and why |
 | synthesis (`fpga_gate` / `asic_gate`) | run / not run / n/a | |
 | XLEN 64 build | run / not run | |

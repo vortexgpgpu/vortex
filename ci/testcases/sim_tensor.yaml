@@ -1,0 +1,48 @@
+# sim_gate, tensor suite: the tensor core and its data movement, on the one
+# sim_gate image (see sim_simt.yaml). Each programming model is one app of the
+# sgemm family: sgemm_tcu (warp MMA) and sgemm_tcu_wg (warpgroup MMA); data
+# types, sparsity, MX formats, DXA and multicast are each app's own variants.
+#
+# The image's tensor core is the fullgpu64 profile's (WGMMA, which keeps warp
+# MMA). UMMA excludes WGMMA swizzling, so it is another machine: its kernels
+# (sgemm_tcu_umma) are not a variant of this image.
+category: sim_tensor
+defaults:
+  check: sim_gate
+  via: blackbox
+  tier: smoke
+  xlen: [64]
+  env: {PROFILE: fullgpu64}
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+  touches: [hw/rtl/core/, hw/rtl/cache/, hw/rtl/mem/, hw/rtl/tcu/, hw/rtl/dxa/, hw/rtl/VX_gpu_pkg.sv,
+            hw/dpi/, sim/simx/, sim/rtlsim/, sim/common/, sim/common.mk, sim/engine.mk,
+            sw/kernel/, sw/runtime/, sw/common/, VX_config.toml, VX_types.toml,
+            profiles/fullgpu64.json, ci/blackbox.sh, ci/testcase.py, ci/test_runner.py,
+            ci/sim_baseline.py, ci/testcases/sim_tensor.yaml,
+            tests/regression/sgemm_tcu/, tests/regression/sgemm_tcu_wg/, tests/regression/dxa_copy/,
+            tests/regression/common.mk]
+tests:
+- {id: wmma-fp16, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DITYPE=fp16 -DOTYPE=fp32}
+- {id: wmma-mxfp8, app: sgemm_tcu, args: -m 128 -n 128 -k 64, configs+: -DITYPE=mxfp8 -DOTYPE=fp32}
+- {id: wmma-sparse, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DSPARSE=1}
+- id: wgmma-fp16
+  app: sgemm_tcu_wg
+  args: -m 128 -n 128 -k 128
+  configs+: -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32
+- id: wgmma-int8
+  app: sgemm_tcu_wg
+  args: -m 64 -n 64 -k 64
+  configs+: -DITYPE=int8 -DOTYPE=int32 -DWGMMA_NRC=32 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
+- id: wgmma-dxa
+  app: sgemm_tcu_wg
+  args: -m 128 -n 128 -k 64
+  configs+: -DWGMMA_NRC=16 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+- id: wgmma-dxa-mcast
+  app: sgemm_tcu_wg
+  args: -m 128 -n 128 -k 64
+  configs+: -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1
+- id: wgmma-sparse-dxa
+  app: sgemm_tcu_wg
+  args: -m 128 -n 128 -k 128
+  configs+: -DWGMMA_NRC=32 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1
+- {id: dxa_copy, app: dxa_copy, args: -d2 -s1 64}

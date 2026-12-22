@@ -539,8 +539,8 @@ lanes are resident. The serial points are knobs:
 | node bandwidth | RTCache banks × instances | `VX_CFG_RTCACHE_NUM_BANKS`, `VX_CFG_NUM_RTCACHES` |
 | tree width | 4-ary or 6-ary nodes | `VX_CFG_RTU_BVH_WIDTH` |
 
-**Gate entries.** Cycles: `ci/baselines/perf/raytracing.json`
-(`raytracing:perf_gate-rt_raycast-nt4:rtlsim`, `-nt16`, `-mc`). Area and Fmax:
+**Gate entries.** Cycles: `ci/baselines/sim_gate/sim_graphics.json`
+(`sim_graphics:rt_raycast:rtlsim`, `rt_nested`, `rt_evict`). Area and Fmax:
 key `rtu` of `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`
 (DUT `rtu`, `ci/testcases/logic_gate.yaml`).
 

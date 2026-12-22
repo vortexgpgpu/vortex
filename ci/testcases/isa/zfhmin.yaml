@@ -58,10 +58,11 @@ tests:
   - 32
 
 # ---------------------------------------------------------------------------
-# check: model_parity — SimX vs rtlsim on the narrowing/widening/boxing phases.
+# The narrowing/widening/boxing phases on rtlsim.
 # ---------------------------------------------------------------------------
 - id: parity-zfhmin
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: zfhmin
   args: -n1024 -p0x23

@@ -416,7 +416,7 @@ category `foldsim`, tier `full`, needs the Foldsim prebuilt and pyslang):
 `parity-demo` and `parity-sgemm` (`-n16`) on tinygpu with `FPU_TYPE_STD`
 and one memory bank, and `parity-sgemm-32ch` on 16 cores of one per socket
 at 4 threads, whose 32 GPU memory ports give the top its 32; check
-`model_parity` with legs `[foldsim, xrt]`: instructions and cycles equal,
+`sim_gate` with legs `[foldsim, xrt]`: instructions and cycles equal,
 tolerance 0 (§5, xrtsim comparison). xrtsim runs with `XRTSIM_MEM_MODEL=bank`
 at the flow's id width, `PLATFORM_MEMORY_ID_WIDTH` 7 (10 at 32 ports).
 The shell's endpoint tests, the token co-simulation and the compiler's lit

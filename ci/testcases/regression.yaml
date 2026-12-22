@@ -307,6 +307,16 @@ tests:
   - 64
   drivers:
   - simx
+  app: shfl
+  configs: -DVX_CFG_NUM_ALU_LANES=16
+  shape:
+    threads: 64
+- id: shfl-nt64
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
   - rtlsim
   app: shfl
   configs: -DVX_CFG_NUM_ALU_LANES=16
@@ -670,17 +680,12 @@ tests:
     cores: 2
     l2cache: true
     l3cache: true
-# SimX<->rtlsim cycle parity on the multi-core global barrier. Until this case
-# existed the gate could not observe the gbar path at all: every other parity
-# case is single-core, so USE_GBAR is 0 and the request queue is not built.
-#
-# async_gbarrier, not gbar_phase: the parity vehicle has to be long enough that
-# a fixed modelling offset does not dominate it. gbar_phase is a 248-instruction
-# functional probe and a ~55-cycle offset is 7.9% of its 695-cycle run;
-# async_gbarrier exercises the same path over a 1024-iteration overlap window.
-# Default tolerance, deliberately not widened.
+# The multi-core global barrier on rtlsim: with more than one core USE_GBAR is
+# 1 and the request queue is built. async_gbarrier exercises the path over a
+# 1024-iteration overlap window.
 - id: model_parity-async-gbarrier
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: async_gbarrier
   shape:
@@ -688,7 +693,8 @@ tests:
 # Two cores sharing one socket's instruction and data caches: their requests
 # and responses cross each cache's input arbiter.
 - id: model_parity-async-gbarrier-ss2
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: async_gbarrier
   configs: -DVX_CFG_SOCKET_SIZE=2
@@ -732,7 +738,8 @@ tests:
   shape:
     cores: 1
 - id: model_parity-async-gbarrier-1c
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: async_gbarrier
   shape:
@@ -810,7 +817,8 @@ tests:
     threads: 4
   args: -m2 -r64
 - id: model_parity-bar-vis
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: bar_vis
   shape:
@@ -1082,7 +1090,8 @@ tests:
 # The command processor's DMA as a client of the shared L2: host transfers
 # are timed through the L2, and each launch waits for the DMA's fence.
 - id: model_parity-dogfood-cp-llc
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: dogfood
   args: -n16 -xbar -xgbar
@@ -1091,7 +1100,8 @@ tests:
     l2cache: true
 # The same with the DMA off the L2, reaching memory on its own path.
 - id: model_parity-dogfood-cp-direct
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: dogfood
   args: -n16 -xbar -xgbar
@@ -1103,7 +1113,8 @@ tests:
 # ports, so each bank's port arbiter is a tree whose last slice has one port:
 # 17 ports on two cores, and 65 on eight, past a 64-bit port mask.
 - id: model_parity-sgemm-cp-llc-17
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm
   args: -n32
@@ -1124,14 +1135,16 @@ tests:
 # More dcache banks and memory ports than core requests: the uncached path keeps
 # each core request on its own memory port.
 - id: model_parity-sgemm-dcache-16-banks
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm
   args: -n32
   configs: -DVX_CFG_DCACHE_NUM_BANKS=16 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=16
 # The shared L2 keeps its lines across the device-scope launch flushes.
 - id: model_parity-flush-chain
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: flush_coherence
   args: -n2048 -r16 -c

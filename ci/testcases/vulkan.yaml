@@ -780,24 +780,24 @@ tests:
    vars: {TEX_FMT: 1, TEX_DESC_BAD: 2, OPTS: rewrite4}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_stale_resolve-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
    vars: {TEX_FMT: 1, TEX_DESC_BAD: 3, OPTS: h32}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
-# Model parity of descriptor-mode TEX (the D stage, the fill, the slot select):
-# SimX and rtlsim retire the same instructions and agree on cycles. h4 and
-# rewrite4 on the suite device, and h32 on a 1-slot cache, where every handle
-# change refills it. The timing control charges each fill word 32 port
-# cycles in SimX only (VX_DBG_TEX_DESC_FILL_REPEAT=32; the RTL ignores it), on
-# the miss-heavy case, so its cycles must disagree.
-- {id: model_parity-tex-desc-h4, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, OPTS: h4},
+# Descriptor-mode TEX (the D stage, the fill, the slot select) on rtlsim: h4
+# and rewrite4 on the suite device, and h32 on a 1-slot cache, where every
+# handle change refills it. The sim_gate control charges each fill word 32
+# port cycles in SimX only (VX_DBG_TEX_DESC_FILL_REPEAT=32; the RTL ignores
+# it), on the miss-heavy case, so its cycles must disagree.
+- {id: model_parity-tex-desc-h4, driver: rtlsim, via: make-run, dir: tests/vulkan/tex_desc,
+   target: "run-{driver}", xlen: [32], needs: [vulkan], vars: {TEX_FMT: 1, OPTS: h4},
    touches: [sim/simx/tex/, hw/rtl/tex/, tests/vulkan/tex_desc]}
-- {id: model_parity-tex-desc-rewrite4, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, OPTS: rewrite4},
+- {id: model_parity-tex-desc-rewrite4, driver: rtlsim, via: make-run, dir: tests/vulkan/tex_desc,
+   target: "run-{driver}", xlen: [32], needs: [vulkan], vars: {TEX_FMT: 1, OPTS: rewrite4},
    touches: [sim/simx/tex/, hw/rtl/tex/, tests/vulkan/tex_desc]}
-- {id: model_parity-tex-desc-h32s1, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, TEX_DESC_SLOTS: 1, OPTS: h32},
+- {id: model_parity-tex-desc-h32s1, driver: rtlsim, via: make-run, dir: tests/vulkan/tex_desc,
+   target: "run-{driver}", xlen: [32], needs: [vulkan], vars: {TEX_FMT: 1, TEX_DESC_SLOTS: 1, OPTS: h32},
    touches: [sim/simx/tex/, hw/rtl/tex/, tests/vulkan/tex_desc]}
-- {id: ctl_model_parity-tex-desc-fill-repeat, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   check: model_parity, needs: [vulkan], expect_fail: true, configs: "-DVX_DBG_TEX_DESC_FILL_REPEAT=32",
-   vars: {TEX_FMT: 1, TEX_DESC_SLOTS: 1, OPTS: h32}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
+- {id: ctl_model_parity-tex-desc-fill-repeat, via: make-run, dir: tests/vulkan/tex_desc,
+   target: "run-{driver}", xlen: [32], check: sim_gate, needs: [vulkan], expect_fail: true,
+   configs: "-DVX_DBG_TEX_DESC_FILL_REPEAT=32", vars: {TEX_FMT: 1, TEX_DESC_SLOTS: 1, OPTS: h32},
+   touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
 
 # FF/SW-mix matrix — the full 3D pipeline (draw3d) with fixed-function units
 # selectively dropped to SIMT software. Combos that need SW-TEX or SW-RASTER
@@ -975,45 +975,42 @@ tests:
 - {id: ctl-geomcoherent-release-ahead0-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_CFG_NUM_RASTER_CORES=2 -DVX_DBG_GEOM_RELEASE_AHEAD=0",
    vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [hw/rtl/raster/, hw/rtl/geom/, hw/rtl/cache/, tests/vulkan/geomff], est_s: 1450}
-# Model parity of the unit: SimX's GEOM timing (VX_CFG_GEOM_* in VX_config.toml)
-# models the RTL as written, so each run must retire the same instructions on
-# SimX and rtlsim and agree on cycles within the parity tolerance. The unit runs
-# while the cores wait for its records, which their cycle counters do not
-# charge, so parity_geom also compares its passes: records and small culls
-# exactly, busy cycles within the tolerance. Each case pins
-# the front-end line, so a run that fell back to the SIMT setup cannot pass, and
-# each also runs as <id>-allfeat (every graphics feature, XLEN 32 and 64).
-- {id: model_parity-geom-cullmatrix, via: make-run, dir: tests/vulkan/cullmatrix, target: "run-{driver}",
-   check: model_parity, parity_geom: true, allfeat: true, needs: [vulkan],
+# The geometry unit on rtlsim. Each case pins the front-end line, so a run that
+# fell back to the SIMT setup cannot pass. The unit runs while the cores wait
+# for its records, which their cycle counters do not charge, so the sim_gate
+# controls below set parity_geom to also compare its passes: records and small
+# culls exactly, busy cycles within the tolerance.
+- {id: model_parity-geom-cullmatrix, driver: rtlsim, xlen: [32], via: make-run, dir: tests/vulkan/cullmatrix,
+   target: "run-{driver}", needs: [vulkan],
    vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
    touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/cullmatrix]}
-- {id: model_parity-geom-primitives, via: make-run, dir: tests/vulkan/primitives, target: "run-{driver}",
-   check: model_parity, parity_geom: true, allfeat: true, needs: [vulkan],
+- {id: model_parity-geom-primitives, driver: rtlsim, xlen: [32], via: make-run, dir: tests/vulkan/primitives,
+   target: "run-{driver}", needs: [vulkan],
    vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
    touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/primitives]}
 # Tessellated patches blended in order over two instances: the unit's records
 # in API order.
-- {id: model_parity-geom-tess, via: make-run, dir: tests/vulkan/tess, target: "run-{driver}",
-   check: model_parity, parity_geom: true, allfeat: true, needs: [vulkan],
+- {id: model_parity-geom-tess, driver: rtlsim, xlen: [32], via: make-run, dir: tests/vulkan/tess,
+   target: "run-{driver}", needs: [vulkan],
    vars: {GEOM: 1, OPTS: "-c order", EXPECT_LINES: "", EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
-   touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/tess], allfeat_est_s: 2400}
+   touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/tess]}
 # Known-bad control: the fragment export as a divergent `if (covered)`
 # (VORTEXPIPE_DBG_DIVERGENT_EXPORT). A warp that mixes covered and helper lanes
 # then retires the split's branch and join twice. Which warps mix follows the
 # order the tile engine emits a primitive's blocks, and that order follows its
 # output backpressure, which the RTL and SimX time differently: the retired
 # instructions must differ.
-- {id: ctl_model_parity-geom-tess-divergent-export, via: make-run, dir: tests/vulkan/tess, target: "run-{driver}",
-   check: model_parity, parity_geom: true, needs: [vulkan], expect_fail: true, xlen: [32],
-   env: {VORTEXPIPE_DBG_DIVERGENT_EXPORT: 1},
+- {id: ctl_model_parity-geom-tess-divergent-export, via: make-run, dir: tests/vulkan/tess,
+   target: "run-{driver}", check: sim_gate, parity_geom: true, needs: [vulkan], expect_fail: true,
+   xlen: [32], env: {VORTEXPIPE_DBG_DIVERGENT_EXPORT: 1},
    vars: {GEOM: 1, OPTS: "-c order", EXPECT_LINES: "", EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
    touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/tess]}
 # Known-bad control: a SimX whose setup and prep take a primitive every 256
 # cycles, not the RTL's 64 (VX_DBG_GEOM_SIMX_II, read by SimX alone), must fail
 # parity against the unchanged RTL. It moves the unit's busy cycles (+27% on
 # cullmatrix), not the cores' (their counters do not charge the wait for records).
-- {id: ctl_model_parity-geom-cullmatrix_simx_ii256, via: make-run, dir: tests/vulkan/cullmatrix, target: "run-{driver}",
-   check: model_parity, parity_geom: true, allfeat: true, needs: [vulkan], expect_fail: true,
-   configs: "-DVX_DBG_GEOM_SIMX_II=256",
+- {id: ctl_model_parity-geom-cullmatrix_simx_ii256, via: make-run, dir: tests/vulkan/cullmatrix,
+   target: "run-{driver}", check: sim_gate, parity_geom: true, needs: [vulkan],
+   expect_fail: true, configs: "-DVX_DBG_GEOM_SIMX_II=256",
    vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
    touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/cullmatrix]}

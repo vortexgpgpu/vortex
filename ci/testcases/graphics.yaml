@@ -5,10 +5,6 @@ defaults:
   - 32
   - 64
   tier: smoke
-  # Sign-off S2: every model_parity case here also runs as <id>-allfeat, with
-  # every graphics feature of the gfx DUT built in, at XLEN 32 and 64, tier
-  # full (ci/testcase.py ALLFEAT_CONFIGS). Same app, args, legs, tolerance.
-  allfeat: true
 tests:
 # gfx_tex-1..7: every fixed-function texel format (-f 0..6) against its
 # reference image; -f 1..6 on SimX too, whose sampler decodes them separately.
@@ -126,7 +122,6 @@ tests:
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE
   args: -i soccer.png -r soccer_ref_g2.png -g 2
-  allfeat: false
 # A banked tcache: the TEX core needs one request port per bank (the socket
 # binds that many), each tap on its line's bank.
 - id: gfx_tex-tcache4
@@ -553,16 +548,15 @@ tests:
 # The compare under the FPGA cuts (TEX_XCUTS=43, every Vivado build's): the
 # compares' outcomes are registered at pipe_regb and selected and tested after
 # it. D16 with border taps (float keys beside unorm taps) and D32F, against the
-# software sampler. The D16 case is also the Vivado TEX's cycle parity: built
-# with the format extension, so every cut that moves a cycle (the decoder slot,
-# the tcache request and tex_addr hold registers, the sampler stage, the request
-# buffer) is on its path, and SimX must time them as the RTL does.
+# software sampler. The D16 case runs the Vivado TEX's cuts: built with the
+# format extension, so every cut that moves a cycle (the decoder slot, the
+# tcache request and tex_addr hold registers, the sampler stage, the request
+# buffer) is on its path.
 - id: gfx_tex-cmp-d16-border-xcuts
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: gfx_tex
   xlen: [32, 64]
-  allfeat: false
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_XCUTS=43
   args: -f 17 -z 3 -B -c 20x24 -o null
   touches: [hw/rtl/tex/, sim/simx/tex/]
@@ -2060,52 +2054,23 @@ tests:
   tier: full
   touches: [hw/rtl/raster/, sw/common/gfx_setup.h]
 
-# SimX<->rtlsim cycle parity on the FF units' features: same config on both
-# drivers, cycles must agree within tolerance (see core.yaml). The base run of
-# each unit is its perf_gate case, which checks parity too; allfeat_only keeps
-# that run's all-features variant here.
-- id: model_parity-tex
-  check: model_parity
-  allfeat_only: true
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
-- id: model_parity-raster
-  check: model_parity
-  allfeat_only: true
-  via: blackbox
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
-- id: model_parity-om
-  check: model_parity
-  allfeat_only: true
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -r whitebox_128.png
-- id: model_parity-draw3d
-  check: model_parity
-  allfeat_only: true
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
 - id: model_parity-tex-lanes
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -a -s 0.5 -o null
 - id: model_parity-tex-gather
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -G 1 -s 0.5 -o null
 - id: model_parity-tex-cmp
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
@@ -2114,22 +2079,23 @@ tests:
 # selects the descriptor for vx_tex only, so the compare still samples stage 0
 # on both models (decode of vx_tex_cmp in descriptor mode).
 - id: model_parity-tex-cmp-desc
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: gfx_tex
   xlen: [32]
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
-  allfeat: false
   args: -f 17 -z 3 -Z -o null
   touches: [sim/simx/decode.cpp, hw/rtl/core/VX_decode.sv, tests/graphics/gfx_tex]
 - id: model_parity-tex-npot
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -c 45x27 -a -w 2 -o null
 - id: model_parity-tex-reduce
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
@@ -2138,7 +2104,8 @@ tests:
 # -X, 16 trilinear samples a thread) on a four-channel wide format (RGBA16F:
 # both ops) and on BC1 (the block decoder).
 - id: model_parity-texfmt-x32
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
@@ -2147,7 +2114,8 @@ tests:
     threads: 32
   args: -X 13
 - id: model_parity-texfmt-bc1-x32
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
@@ -2156,7 +2124,8 @@ tests:
     threads: 32
   args: -X 61
 - id: model_parity-texfmt-x64
-  check: model_parity
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  driver: rtlsim
   xlen: [64]
   via: blackbox
   app: gfx_tex
@@ -2166,7 +2135,8 @@ tests:
     threads: 64
   args: -X 13
 - id: model_parity-texfmt-bc1-x64
-  check: model_parity
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  driver: rtlsim
   xlen: [64]
   via: blackbox
   app: gfx_tex
@@ -2181,7 +2151,8 @@ tests:
 # wide output slots, not the texel fetch, bound the run. The control times the
 # wide filter as 14 registers in SimX alone (VX_DBG_TEX_FMT_WIDE_STAGES).
 - id: model_parity-texfmt-x4-wide-tight
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
@@ -2191,7 +2162,7 @@ tests:
   args: -X 13 -T -g 3
   touches: [hw/rtl/tex/, sim/simx/tex/]
 - id: ctl_model_parity-texfmt-x4-wide-tight_stages14
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_DBG_TEX_FMT_WIDE_STAGES=14
@@ -2200,13 +2171,12 @@ tests:
     threads: 4
   args: -X 13 -T -g 3
   expect_fail: true
-  allfeat_est_s: {32: 1800}
 # Negative controls, each in SimX's model alone, must break parity: the tcache
 # port at half rate (BC1, at 32 and 64 threads). The slot-order
 # control (VX_DBG_TEX_FIXED_SLOT_ORDER) moves nothing since the tap issue follows
 # VX_tex_mem's in-order scheduler, so it is not a case here.
 - id: ctl_model_parity-texfmt-bc1-x32_port_half
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_DBG_TEX_PORT_HALF
@@ -2215,9 +2185,9 @@ tests:
     threads: 32
   args: -X 61
   expect_fail: true
-  allfeat_est_s: {32: 2600}
 - id: ctl_model_parity-texfmt-bc1-x64_port_half
-  check: model_parity
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  check: sim_gate
   xlen: [64]
   via: blackbox
   app: gfx_tex
@@ -2228,7 +2198,8 @@ tests:
   args: -X 61
   expect_fail: true
 - id: model_parity-raster-scissor
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
@@ -2236,103 +2207,120 @@ tests:
 # Many sub-pixel primitives in one bin: the producer (pid/record fetch, tile
 # walk, block evaluation) dominates the run instead of fragment shading.
 - id: model_parity-raster-manyprims
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -g 4096
 - id: model_parity-raster-msaa
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -t triangle.cgltrace -M -o null
 - id: model_parity-raster-msaa-scissor
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -s -M -o null
 - id: model_parity-om-msaa
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -d -b -o null
 - id: model_parity-om-depthonly
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -O -f -o null
 - id: model_parity-om-msaa-float
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -z -d -o null
 - id: model_parity-raster-msaa-earlyz
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -E -M -o null
 - id: model_parity-om-mrt7
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -m -n 7 -b -r whitebox_b_128.png
 - id: model_parity-om-r8
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -F 2 -b
 - id: model_parity-om-srgb
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 256 -h 64 -F 1 -b -G -W 0xb
 - id: model_parity-om-rgb565
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -F 12 -b
 - id: model_parity-om-d16
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 127 -h 64 -y
 - id: model_parity-om-float
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -z -d
 - id: model_parity-om-s8
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 127 -h 64 -s8
 - id: model_parity-om-float-stencil
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -Z -s
 - id: model_parity-om-occ
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -d -q -r whitebox_d_128.png
 - id: model_parity-om-occ-nowrite
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
@@ -2724,37 +2712,12 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -r soccer_ref_g0.png -g 0 -S
 
-# Gate cases, one per FF unit (TEX / RASTER / OM), each with only its own
-# extension enabled so a cycle or parity gap is attributable (see core.yaml).
-- id: perf_gate-tex
-  check: perf_gate
-  via: blackbox
-  app: gfx_tex
-  args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  shape:
-    threads: [4, 16]
-- id: perf_gate-raster
-  check: perf_gate
-  via: blackbox
-  app: gfx_raster
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  shape:
-    threads: [4, 16]
-- id: perf_gate-om
-  check: perf_gate
-  via: blackbox
-  app: gfx_om
-  args: -w 128 -h 128 -r whitebox_128.png
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  shape:
-    threads: [4, 16]
 # Primitive-order merge: every fragment warp brackets its export with
 # vx_frag_order_wait/release, so the ticket, wait, wake and release-drain paths
 # are all in the timing being compared.
 - id: model_parity-draw3d-ordered
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_draw3d
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png -p
@@ -2762,7 +2725,8 @@ tests:
 # The fragment-ordering skip in the timing being compared: grants on launch-time
 # conflicts, skipped waits, multi-warp wakes on one release.
 - id: model_parity-frag_order
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_frag_order
   args: -S
@@ -2772,43 +2736,15 @@ tests:
 # element per 8 lanes shifts the shaders against the rasterizer, and the waves,
 # so the retired instructions, must still match exactly.
 - id: model_parity-draw3d-nt16-fdiv8
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_draw3d
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_FDIV_PE_RATIO=8 -DVX_CFG_FSQRT_PE_RATIO=8
   shape:
     threads: 16
-# Full pipeline (TEX+RASTER+OM) on box.cgltrace: catches cross-FF-unit
-# interactions the per-unit cases miss.
-- id: perf_gate-draw3d
-  check: perf_gate
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  shape:
-    threads: [4]
-- id: perf_gate-draw3d
-  check: perf_gate
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  shape:
-    threads: [16]
 
-# Core scaling. The same NT=4 pipeline across 2 cores over a shared L2 (a
-# multi-core config needs one). One TEX / RASTER / OM unit serves both cores, so
-# this is the gate's only view of the fixed-function buses arbitrating between
-# two senders: a change that serializes any of them is invisible at cores=1.
-- id: perf_gate-draw3d-mc
-  check: perf_gate
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  shape: {cores: 2, l2cache: true, threads: 4}
 # The SIMT tessellator, bit for bit against the reference tessellator llvmpipe
 # runs -- every patch's counts, every domain point, every primitive, in order --
 # through the kernels the driver launches: ~1,000 patches of every domain,
@@ -2891,7 +2827,7 @@ tests:
 # else on these drivers: their engine (a functional twin) advances one pixel
 # per CP cycle, so -c 1 holds every measured frame period to htotal x vtotal
 # cycles, and each FIFO present waits for the previous image to reach the
-# screen. The perf and parity gates cannot see it: a core's cycle counter
+# screen. sim_gate cannot see it: a core's cycle counter
 # stops while it waits for a vblank, and the twin's scanout reads memory
 # outside the cycle models.
 - id: display-1

@@ -216,6 +216,15 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam NCLS = $clog2(ACHUNKS + 1);
     localparam CLSW = `UP(`CLOG2(NCLS));
 
+    function automatic logic [CLSW-1:0] size_class(input logic [31:0] nck);
+        size_class = '0;
+        for (int c = 0; c < NCLS; ++c) begin
+            if (nck == (32'(1) << c)) begin
+                size_class = CLSW'(c);
+            end
+        end
+    endfunction
+
     // -----------------------------------------------------------------------
     // Op select: each block's op is registered, then either served by the
     // block's transfer unit or presented to the scalar port.
@@ -523,14 +532,6 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         );
         assign cls_first[c] = ACW'(32'(run_idx) * SZ);
     end
-    function automatic logic [CLSW-1:0] size_class(input logic [31:0] nck);
-        size_class = '0;
-        for (int c = 0; c < NCLS; ++c) begin
-            if (nck == (32'(1) << c)) begin
-                size_class = CLSW'(c);
-            end
-        end
-    endfunction
 
     // op queue: the payload, written once at push, sits in a LUTRAM FIFO; the
     // commits (the low fields), which a later tc.commit can add to the

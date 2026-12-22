@@ -102,7 +102,7 @@ Vortex has one maintainer. No rule below asks for a second human.
 |---|---|---|---|
 | R0 | none | CI | none |
 | R1 | author | the change's own tests | none |
-| R2 | a review of every changed hunk against the rules, with the `rtl-review` or `simx-review` skill for the areas touched | named in the PR: what ran, what did not and why; Beacon (`logic_gate`) for RTL that can move timing; a `model_parity` case for a change that moves cycles | maintainer |
+| R2 | a review of every changed hunk against the rules, with the `rtl-review` or `simx-review` skill for the areas touched | named in the PR: what ran, what did not and why; Beacon (`logic_gate`) for RTL that can move timing; a `sim_gate` case for a change that moves cycles | maintainer |
 | R3 | R2, plus a review agent that did not write the change | R2, plus the obligation of the contract (§3) | maintainer, recorded in the PR |
 
 An R3 change from an outside contributor needs the maintainer's approval;

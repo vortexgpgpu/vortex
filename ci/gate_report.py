@@ -1,6 +1,6 @@
 """Gate verdicts: every check of a case, evaluated in full and failed once.
 
-A gate case (perf_gate, model_parity) asserts several numbers. Stopping at the
+A gate case (sim_gate) asserts several numbers. Stopping at the
 first failed check would hide the others until it is fixed, so a case collects
 one verdict per check instead, prints them, and fails once listing every failed
 one. A check under a known issue still runs and is reported (XFAIL, or XPASS

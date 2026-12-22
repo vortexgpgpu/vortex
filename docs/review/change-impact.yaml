@@ -67,7 +67,7 @@ path_rules:
 
   - id: ci-enforcement
     class: R2
-    paths: [".github/**", "ci/testcase.py", "ci/conftest.py", "ci/test_runner.py", "ci/*_gate.py", "ci/synth_*.py", "ci/perf_baseline.py", "ci/toolchain_*", "ci/*_install.sh.in", "ci/check_*.sh", "ci/check_*.py", "ci/precheck.sh", "ci/regression.sh.in", "ci/blackbox.sh", "ci/change_impact.py", "docs/review/change-impact.yaml"]
+    paths: [".github/**", "ci/testcase.py", "ci/conftest.py", "ci/test_runner.py", "ci/*_gate.py", "ci/synth_*.py", "ci/sim_baseline.py", "ci/toolchain_*", "ci/*_install.sh.in", "ci/check_*.sh", "ci/check_*.py", "ci/precheck.sh", "ci/regression.sh.in", "ci/blackbox.sh", "ci/change_impact.py", "docs/review/change-impact.yaml"]
 
   - id: golden-data
     class: R2
@@ -169,7 +169,7 @@ detectors:
   - id: gate-thresholds
     kind: gate_thresholds
     class: R3
-    paths: ["ci/perf_baseline.py", "ci/*_gate.py", "ci/synth_*.py", "ci/testcase.py", "ci/conftest.py", "ci/test_runner.py"]
+    paths: ["ci/sim_baseline.py", "ci/*_gate.py", "ci/synth_*.py", "ci/testcase.py", "ci/conftest.py", "ci/test_runner.py"]
     why: "A gate's tolerance, threshold or margin decides how far a measurement may move before CI fails; widening one hides every regression under the new bound."
 
   - id: pipeline-stage
@@ -198,7 +198,7 @@ evidence:
     simx_exclude: ["sim/simx/gem5/**", "sim/simx/sst/**", "sim/simx/main.cpp", "sim/simx/debug.h", "sim/simx/instr_trace.h", "sim/simx/Makefile"]
     rtl_ignore_macros: ["TRACE", "RUNTIME_ASSERT", "STATIC_ASSERT", "ASSERT", "UNUSED_VAR", "UNUSED_PARAM", "UNUSED_SPARAM", "UNUSED_PIN", "TRACE_ARRAY1D", "TRACE_ARRAY2D"]
     simx_ignore_macros: ["DT", "DTN", "DTH", "DP", "DPN", "DPH", "assert", "VX_ASSERT", "__assert", "__unused"]
-    why: "SimX is the RTL's timing model. A cycle-moving change on one side without the other is caught only by model_parity, and only for the cases it runs."
+    why: "SimX is the RTL's timing model. A cycle-moving change on one side without the other is caught only by sim_gate, and only for the workloads it runs."
 
   - id: golden-provenance
     kind: golden

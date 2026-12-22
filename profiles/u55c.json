@@ -1,0 +1,33 @@
+{
+  "name": "u55c",
+  "description": "The machine of the Alveo U55C card image (fpga_gate direct mode): one Vortex core with compute, the WGMMA tensor core at FP16 and the DXA engine, at XLEN 64 and 300 MHz, sized for about 65 % of the device. Not a reference part: its numbers are the card's own, judged against ci/baselines/fpga_image/u55c.json. Graphics, ray tracing and the other tensor formats are left out; they are measured by the synthesis split builds (ci/testcases/logic_gate.yaml) and may become a second image once the build time and utilization of this one are known.",
+  "xlen": 64,
+  "core": {
+    "VX_CFG_NUM_WARPS": 32,
+    "VX_CFG_NUM_THREADS": 16,
+    "VX_CFG_NUM_FPU_LANES": 8,
+    "VX_CFG_FMA64_PE_RATIO": 4,
+    "VX_CFG_EXT_A_ENABLE": true,
+    "VX_CFG_EXT_TCU_ENABLE": true,
+    "VX_CFG_TCU_TYPE": "WGMMA",
+    "VX_CFG_EXT_DXA_ENABLE": true,
+    "VX_CFG_BAR_ARRIVE_TX_ENABLE": true
+  },
+  "platform": {
+    "VX_CFG_PLATFORM_CLOCK_RATE": 300
+  },
+  "sources": {
+    "purpose": "The machine fpga_gate's direct mode builds into the U55C XRT image : the card checks that this machine closes 300 MHz, runs its workloads and keeps its cycle counts",
+    "sizing": "About 65 % of the U55C's 1,303,680 LUTs, the ceiling placement needs on this card (above it, SLR-crossing loops, the AXI read path and crossbar congestion fail timing). Estimated from the Beacon fit of the split synthesis builds at 32 warps x 32 threads, XLEN 64, scaled to this machine; to be confirmed by the first image build",
+    "estimate": "core at issue width 2 without the units below: 529k LUT at 32 threads, ~320k at 16 (25 %); integer multiply and divide ~40k (3 %); LMEM with 2 LSU blocks ~25k (2 %); TCU WGMMA FP16, 2 blocks at 16 threads (the tcu build: 231k for 1 block at 32 threads) ~240k (18 %); DXA 29k (2 %); L1 caches, the AFU and memory adapters ~150k (12 %): ~800k LUT, 62 %",
+    "xlen": "64-bit, as every synthesis build and the sim_gate image: the units on the card are the widths the gates measure, its workloads are the same rv64 binaries, and the 48-bit device address reaches the card's whole 16 GB of HBM, where XLEN 32 stops at 4 GB. D follows XLEN; FP64 is the price, kept small by FMA64_PE_RATIO",
+    "NUM_WARPS, NUM_THREADS": "32 warps as the every-feature machine (issue width 2 derives from it, and every unit's blocks from that); 16 threads, half its width, so the core and the tensor core fit beside each other",
+    "NUM_FPU_LANES": "8 lanes per FPU block, a warp instruction in two passes: the FPU at the full lane width is the largest unit (the fpu build, 1 block x 32 lanes: 715k LUT with the STD FPU)",
+    "FMA64_PE_RATIO": "FP64 at a quarter of the FP32 rate: the card image targets FP32 and tensor workloads",
+    "EXT_A_ENABLE": "Atomics, which the DXA barrier protocol and the workloads use",
+    "EXT_TCU_ENABLE, TCU_TYPE": "The WGMMA tensor core at FP16 (the toml's default format), the U55C's tensor configuration",
+    "EXT_DXA_ENABLE, BAR_ARRIVE_TX_ENABLE": "The DXA engine feeds the WGMMA tile buffers; arrive.expect_tx is part of it",
+    "PLATFORM_CLOCK_RATE": "The kernel clock the XRT image is built for and must close without frequency scaling (FREQ_SCALING=0)",
+    "platform": "The toml defaults are the U55C's: HBM2, 460 GB/s, two memory banks (more banks congest the crossbar)"
+  }
+}

@@ -872,8 +872,9 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   FPGA 300 MHz, ASIC 1000 MHz) and `tensor` (TCU with WGMMA and MX plus DXA
   behind a shared L2). Baselines are in
   `ci/baselines/synthesis/*/tensor.json`.
-- **Cycles:** `ci/baselines/perf/tensor*.json` hold the rtlsim baselines of
-  the `tensor*` categories.
+- **Cycles:** `ci/baselines/sim_gate/sim_tensor.json` and `sim_variants.json`
+  hold the rtlsim baselines of the tensor suites (WGMMA on the shared image,
+  UMMA as a variant).
 - **Counters** (MPM class `TCU`, 11):
   - `TCU_TBUF_STALLS` (0xB03): cycles a WGMMA micro-op waited on tile-buffer
     data;
@@ -893,7 +894,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   and the B buffer is driven by the block furthest behind (⑥b, §3.6).
 - **Gain:** during a WGMMA the slice issues DXA copies, barrier operations,
   stores and the next WGMMA's setup (figure, §1.2); the kernels' cycle counts
-  are the `perf_gate` baselines (§6).
+  are the `sim_gate` baselines (§6).
 - **Cost:** Beacon, `tcu` entry (one block, `NUM_THREADS = 16`, `TFR`):
   `VX_tcu_wg_bar` takes 99 LUTs, 9 LUTRAM and 7 FFs per block, and the
   `VX_txbar_arb` output register in `VX_tcu_shared` 11 LUTs and 32 FFs:

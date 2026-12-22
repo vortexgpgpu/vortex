@@ -1,5 +1,12 @@
 ROOT_DIR := $(realpath ../../../../..)
 include $(ROOT_DIR)/config.mk
+
+# Without a profile config.mk merges nothing: merge the flags as it would, so a
+# later flag for a knob replaces an earlier one (a build's X_DISABLE after the
+# catalog's X_ENABLE) instead of both reaching the preprocessor.
+ifeq ($(strip $(PROFILE)),)
+override CONFIGS := $(shell python3 $(VORTEX_HOME)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --merge-configs --cflags='$(CONFIGS)')$(if $(filter 0,$(.SHELLSTATUS)),,$(error gen_config.py rejected CONFIGS))
+endif
 # Exports CIRCT_VERILOG as an absolute path. gen_sources.sh resolves its
 # preprocessor from the environment, so without this the flow silently depends
 # on circt-verilog being on PATH.
@@ -66,6 +73,7 @@ gen-sources: project_1/sources.txt
 project_1/sources.txt:
 	mkdir -p project_1
 	$(SCRIPT_DIR)/gen_sources.sh $(CFLAGS) -T$(TOP_LEVEL_ENTITY) -P -F -Cproject_1/src -Oproject_1/sources.txt $(RTL_PKGS)
+	$(if $(strip $(BLACKBOX)),python3 $(SCRIPT_DIR)/black_box_modules.py project_1/src $(BLACKBOX))
 
 build: $(PROJECT).xpr
 $(PROJECT).xpr: project_1/sources.txt

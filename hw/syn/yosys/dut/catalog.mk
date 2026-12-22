@@ -12,7 +12,7 @@
 # Optional: <dut>_CLOCKS, the DUT's clock ports besides clk as <port>=<MHz>,
 # each constrained asynchronous to clk (project.sdc), as in the Xilinx catalog.
 
-DUTS := cache core cp cp_dma fpu_unit kmu llc lmem tcu gfx gfxvm tex raster om rtu geom dxa tfu vm tensor top vortex display
+DUTS := cache core cp cp_dma fpu_unit kmu llc lmem tcu tcu_fedp tcu_umma gfx gfxvm tex raster om rtu geom dxa tfu vm tensor top vortex display
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -48,13 +48,20 @@ lmem_CFG :=
 
 tcu_TOP := VX_tcu_unit_top
 tcu_INC := -I$(UNITTEST_DIR)/tcu_unit
-# EXT_F_DISABLE mirrors the Xilinx catalog: this DUT is the tensor datapath, and
-# leaving the scalar FPU in inflates it without exercising the TCU.
-tcu_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TCU_ENABLE \
-           -DVX_CFG_EXT_F_DISABLE \
-           -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
-           -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_TF32_ENABLE \
-           -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
+# As the Xilinx catalog: the unit, and EXT_F_DISABLE because this DUT is the
+# tensor datapath, and leaving the scalar FPU in inflates it without exercising
+# the TCU. Shape, architecture and formats are each build's (logic_gate.yaml).
+tcu_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE
+
+# The tensor core's per-block datapath alone, as the Xilinx catalog's tcu_fedp.
+tcu_fedp_TOP := VX_tcu_core_top
+tcu_fedp_INC := -I$(UNITTEST_DIR)/tcu_fedp
+tcu_fedp_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE
+
+# The UMMA engine under its unit-test wrapper, as the Xilinx catalog's tcu_umma.
+tcu_umma_TOP := VX_tcu_umma_top
+tcu_umma_INC := -I$(UNITTEST_DIR)/tcu_umma
+tcu_umma_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA
 
 gfx_TOP := VX_gfx_top
 gfx_INC := -I$(UNITTEST_DIR)/gfx
@@ -113,10 +120,11 @@ dxa_TOP := VX_dxa_core_top
 dxa_INC := -I$(UNITTEST_DIR)/dxa_core
 dxa_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_DXA_ENABLE
 
-# The core's FPU unit at the STD FPU, as the Xilinx catalog's fpu_unit.
+# The core's FPU unit, as the Xilinx catalog's fpu_unit, at the FPU type the
+# configuration resolves to: STD on this flow.
 fpu_unit_TOP := VX_fpu_unit_top
 fpu_unit_INC := -I$(UNITTEST_DIR)/fpu_unit
-fpu_unit_CFG := -DVX_CFG_FPU_TYPE_STD
+fpu_unit_CFG :=
 
 tfu_TOP := VX_tfu_unit_top
 tfu_INC := -I$(UNITTEST_DIR)/tfu_unit

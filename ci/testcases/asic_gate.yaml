@@ -1,60 +1,39 @@
-# ASIC synthesis-regression gate: post-synthesis cell area must not regress past
-# a threshold vs. a checked-in golden result
-# (ci/baselines/synthesis/yosys/<group>.json), and Fmax must meet the build's
-# target clock.
+# ASIC gate: Yosys (slang frontend) mapped to ASAP7 and timed by OpenSTA, over
+# the builds that list platform `yosys` in logic_gate.yaml, the one component
+# list. Fmax must meet the build's clock (1 GHz) and cell area its budget
+# (ci/baselines/synthesis/yosys/<group>.json).
 #
-# Sibling of the fpga_gate (fpga_gate.yaml): same discipline — golden baseline,
-# hard threshold, ratcheted improvements, results only ever re-recorded by a
-# human — over the open-source flow instead of Vivado. What changes is the
-# target: LUT/BRAM/DSP have no ASIC meaning, standard-cell area and SRAM area do.
+# Sibling of the fpga_gate (fpga_gate.yaml): the same builds, the same
+# discipline -- golden baseline, hard threshold, results re-recorded only by
+# the update command (X-EV-1) -- over the open-source flow instead of Vivado.
+# LUT/BRAM/DSP have no ASIC meaning; standard-cell area and SRAM area do. The
+# two gates synthesize the same hw/unittest/*/VX_*_top.sv wrappers at the same
+# resolved configuration, so a divergence between them is a finding.
 #
-# ---------------------------------------------------------------------------
-# Two blocks, two consumers, exactly as in fpga_gate.yaml:
+# This file holds only the case that runs the gate; the build list, its
+# configurations and budgets are logic_gate.yaml's.
 #
-#   tests:   what pytest/CI sees — ONE case, whose `run:` is literally the
-#            command CI executes. No second entry point, no divergence.
-#   builds:  what ci/asic_gate.py reads — the build list, with its per-build
-#            `known_issue` and `thresholds`. The pytest loader ignores this key.
+# It runs on hosted runners: Yosys and OpenSTA ship in the prebuilt toolchain
+# and ASAP7 is a 59 MB content-addressed fetch, so no licence and no dedicated
+# machine. Tier `asic` is OPT-IN (OPT_IN_TIERS in testcase.py), so ci.yml's
+# hosted matrix never emits a cell for it; .github/workflows/asic_gate.yml
+# owns it, fanning the builds out to ONE JOB PER BUILD (asic_gate.py --matrix).
 #
-# UNLIKE fpga_gate, THIS ONE RUNS ON A HOSTED RUNNER. Yosys (with its slang
-# SystemVerilog frontend) and OpenSTA ship in the prebuilt toolchain
-# (ci/toolchain_install.sh installs both by default) and ASAP7 is a 59 MB
-# content-addressed fetch, so there is no licence and no dedicated machine in
-# the way — which is the whole point of having an open-source flow.
-#
-# It is still nightly, not a PR gate: a DUT takes 1-2 hours. Tier `asic` is
-# OPT-IN (OPT_IN_TIERS in testcase.py), so ci.yml's hosted matrix never emits a
-# cell for it; .github/workflows/asic_gate.yml owns it, fanning the `builds:`
-# block below out to ONE JOB PER BUILD so the wall times run concurrently
-# instead of in series.
-#
-# The DUTs are the hw/unittest/*/VX_*_top.sv wrappers the Xilinx gate also
-# synthesizes (hw/syn/yosys/dut/catalog.mk holds each one's top, include path
-# and defines), so where the two gates share a DUT they measure the same module
-# and a divergence between them is a real finding, not an artefact of two lists.
-#
-# THIS LIST IS BOUNDED BY MEMORY. It gates the same DUTs as fpga_gate.yaml, but
-# the wide ones at a reduced NT=NW. A hosted runner has 16 GB of RAM; Yosys
-# holds the whole elaborated netlist and offers no cap to tune, so a DUT that
-# needs more does not fail -- the VM is killed under it and the job ends at
-# exit 143 with no report, which looks exactly like an infrastructure outage. At
-# 16/16, `gfx` measured a 44.2 GB peak RSS for a single Yosys process (3.76M
-# cells, 100 min wall), and `core` and `tex` measured 20.7 GB and 28.0 GB;
-# NT and NW size the lane x warp product that carries that cost, so the wide
-# DUTs are gated at NT=NW=8, and `top` and `gfx` at NT=NW=4: at 8/8 they peak
-# at 18.6 and 19.5 GB. fpga_gate.yaml gates the full-width configurations.
-#
-# `vm` is the MMU network alone: VX_vm_top builds no L1 caches and no L2, which
-# the cache build and logic_gate's llc measure.
+# MEMORY IS THE LIMIT. A hosted runner has
+# 16 GB of RAM; Yosys holds the whole elaborated netlist and offers no cap, so a
+# build that needs more is killed under the job (exit 143, no report). A whole
+# core at 16 warps x 16 threads peaks at 20.7 GB; the split builds are smaller
+# than the whole core but run at fullgpu64's 32 x 32, and their peak is not yet
+# measured. A build that does not fit moves to the self-hosted runner.
 #
 # logic_gate.yaml's `asic` platform (ci/logic_gate.py --tool beacon_asic)
-# screens the same DUTs with Beacon on every pull request, in minutes, at
-# logic_gate's full-width configurations.
+# screens the unit DUTs with Beacon on every pull request, in minutes.
 #
 # See docs/designs/continuous_integration.md §3.5.
 category: asic_gate
 defaults:
-  # 32-bit only: synthesis results are recorded against RV32.
+  # The tree the cases run from; each build names its own xlen, and the gate
+  # configures that width's tree itself.
   xlen:
   - 32
   tier: asic
@@ -71,210 +50,3 @@ tests:
 # build already saturates a hosted runner's two cores.
 - id: gate
   run: ci/asic_gate.py -j 1
-
-# ---------------------------------------------------------------------------
-# builds — read by ci/asic_gate.py, ignored by the pytest catalog loader.
-#
-#   dut         hw/syn/yosys/dut/catalog.mk target to synthesize; that catalog
-#               carries the DUT's top module, include path and defines
-#   clock_mhz   target clock the design is constrained to, via CLOCK_FREQ. Fmax
-#               is derived from it and the worst slack, and the gate also asserts
-#               the design MEETS it — so this is a commitment, not a hint.
-#   area_budget_um2  cell-area ceiling: the gate fails when cell area grows
-#               more than 5% over it. Fixed here rather than taken from the
-#               baseline, so re-recording cannot creep it upward; raising it
-#               is a reviewed edit.
-#   configs     EXTRA defines, appended to the catalog's. Usually empty: the DUT
-#               configuration belongs in one place, and that place is catalog.mk.
-#   group       which golden file the results land in (mirrors the Xilinx groups)
-#   thresholds  per-metric gate tolerance, overriding --metric-threshold and
-#               --threshold (e.g. {cell_area_um2: 0.10})
-#   known_issue tracked expected failure: still builds and reports, does not fail
-#               the run (same contract as a known_issue: test case)
-#
-# Run one by name:  ci/asic_gate.py -b tcu
-# Run a group:      ci/asic_gate.py -b graphics
-# By hand, no gate: make -C hw/syn/yosys/dut tcu
-# Re-record:        ci/asic_gate.py --update-baseline   (human-reviewed, never CI)
-#
-# PDK: ASAP7 7.5-track, RVT, TT corner (hw/syn/yosys/Makefile defaults). The
-# corner is part of config_hash — RVT-TT and LVT-SS numbers are not comparable.
-# ---------------------------------------------------------------------------
-builds:
-
-# --- core: the base pipeline and its memory system ---------------------------
-
-# L1/LLC datapath with atomics: tag/data pipeline, MSHR, AMO unit.
-- id: cache
-  group: core
-  dut: cache
-  clock_mhz: 1000
-  area_budget_um2: 48726
-  configs: ""
-
-# Wide-SIMD core: issue/operand-collect/LSU/FPU at NT=NW=16, plus the RVC
-# decompressor and atomics.
-# NT/NW cut from the catalog's 16/16, which measured a 20.7 GB peak RSS against
-# a hosted runner's 16 GB: NUM_FPU_LANES tracks SIMD_WIDTH, so a 16-lane STD FPU
-# plus a 16-warp register file is what carries the cost. Halving both quarters
-# the lane x warp product. fpga_gate still gates the 16/16 configuration.
-- id: core
-  group: core
-  dut: core
-  clock_mhz: 1000
-  area_budget_um2: 84624
-  configs: "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8"
-
-# Warp-wide local memory with two LSU blocks: the one pass engine's block
-# arbitration, the single-ported banks, and the atomic logic.
-- id: lmem
-  group: core
-  dut: lmem
-  clock_mhz: 1000
-  area_budget_um2: 17137
-  configs: "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE"
-
-# Multi-core system top: 2 cores with atomics and virtual memory behind the AFU
-# wrapper. Closes the cross-module boundaries (socket arbiters, socket MMU,
-# cluster mem network) that the per-unit DUTs do not.
-- id: top
-  group: core
-  dut: top
-  clock_mhz: 1000
-  area_budget_um2: 187230
-  # 11.2 GB Yosys peak at NT=NW=4 (8/8: 18.6 GB).
-  configs: "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4"
-
-# --- dxa ---------------------------------------------------------------------
-
-# DXA engine: descriptor queue, address generation, multicast distribution.
-- id: dxa
-  group: dxa
-  dut: dxa
-  clock_mhz: 1000
-  area_budget_um2: 12449
-  configs: ""
-
-# --- tfu --------------------------------------------------------------------
-
-# Special-function datapath at its default single lane, serialized from a
-# 16-lane SFU: the 9-stage table+polynomial pipeline and the 512x72 table ROM.
-- id: tfu
-  group: tfu
-  dut: tfu
-  clock_mhz: 1000
-  area_budget_um2: 2073
-  configs: ""
-
-# --- tensor ------------------------------------------------------------------
-
-# TFR tensor core with every datatype plus sparsity and WGMMA. The widest
-# datapath in the tree, so it is the area + Fmax bellwether.
-- id: tcu
-  group: tensor
-  dut: tcu
-  clock_mhz: 1000
-  area_budget_um2: 74407
-  configs: ""
-
-# Full tensor subsystem: TCU (WGMMA + MX) + dxa behind a shared L2, 2 cores per
-# socket.
-- id: tensor
-  group: tensor
-  dut: tensor
-  clock_mhz: 1000
-  area_budget_um2: 104438
-  configs: "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8"
-
-# --- graphics ----------------------------------------------------------------
-
-# Rasterizer: bin/block/quad walker, edge evaluators, rcache port.
-- id: raster
-  group: graphics
-  dut: raster
-  clock_mhz: 1000
-  area_budget_um2: 19052
-  configs: ""
-
-# Output merger: depth/stencil test, blend, ocache port.
-- id: om
-  group: graphics
-  dut: om
-  clock_mhz: 1000
-  area_budget_um2: 6893
-  configs: ""
-
-# Texture unit: address generation, LOD, bilinear filter, tcache port.
-# NT/NW cut from the catalog's 16/16 for the same reason as core: 28.0 GB there.
-- id: tex
-  group: graphics
-  dut: tex
-  clock_mhz: 1000
-  area_budget_um2: 61159
-  configs: "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8"
-
-# Geometry front end: vertex fetch, transform engines, cull, primitive writer
-# (VX_geom_pipe), the RASTER front end GEOM adds.
-- id: geom
-  group: graphics
-  dut: geom
-  clock_mhz: 1000
-  # measured 71,540 um2 at 981.1 MHz
-  area_budget_um2: 71600
-  configs: ""
-
-# Ray-tracing unit: CW-BVH4 walker, box/triangle PEs, short stack.
-- id: rtu
-  group: graphics
-  dut: rtu
-  clock_mhz: 1000
-  area_budget_um2: 98965
-  configs: ""
-
-# Full graphics subsystem: raster + om + tex + rtu + dxa behind a shared L2,
-# 2 cores per socket.
-- id: gfx
-  group: graphics
-  dut: gfx
-  clock_mhz: 1000
-  # measured 338936 um2 with all of #8's graphics units (raster, om, tex,
-  # rtu, dxa); the old budget predates them.
-  area_budget_um2: 338937
-  # 14.6 GB Yosys peak at NT=NW=4 (8/8: 19.5 GB).
-  configs: "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4"
-
-# The same slice under VM: the unit MMUs in front of the graphics caches and the
-# DXA, which neither gfx (VM off) nor vm (no units) builds.
-- id: gfxvm
-  group: graphics
-  dut: gfxvm
-  clock_mhz: 1000
-  # measured: gfx plus the unit MMUs (TLBs, the page-table walker, an MMU on
-  # every unit port)
-  area_budget_um2: 425693
-  configs: "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4"
-
-# --- display -----------------------------------------------------------------
-
-# Scanout engine: register window, burst planner and AXI reader on clk, the
-# CRTC on the pixel clock (the catalog's display_CLOCKS: 148.5 MHz, 1080p60,
-# asynchronous to clk and held to its fixed period: aux_wns_ns >= 0). The
-# 256 x 515-bit line buffer is a dual-clock RAM (VX_async_ram), which has no
-# SRAM macro path, so it is synthesized as flip-flops and dominates the area.
-- id: display
-  group: display
-  dut: display
-  clock_mhz: 1000
-  area_budget_um2: 77575
-  configs: ""
-
-# --- vm ----------------------------------------------------------------------
-
-# Standalone MMU network: dTLB + iTLB, pooled L1 TLB MSHR, L2 TLB, PTW walker
-# hierarchy, without the caches (the cache build's).
-- id: vm
-  group: vm
-  dut: vm
-  clock_mhz: 1000
-  area_budget_um2: 166365
-  configs: "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8"

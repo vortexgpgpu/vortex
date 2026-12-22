@@ -47,10 +47,10 @@ if (has_type) {
 Why: the nesting stays readable with the directives in place.
 
 ### X-CFG-4 · MUST · Knob-off identity
-An extension behind a `VX_CFG_*` knob, or a parameter that defaults off, leaves the design identical when it is off: the same Beacon logic depth, LUTs and flip-flops for every gate entry that builds the affected units, and the same instructions and cycles in `perf_gate` and `model_parity`.
+An extension behind a `VX_CFG_*` knob, or a parameter that defaults off, leaves the design identical when it is off: the same Beacon logic depth, LUTs and flip-flops for every gate entry that builds the affected units, and the same instructions and cycles in `sim_gate`.
 
 Why: users who do not enable a feature must not pay for it (principle 1).
-Check: Beacon `--against-rev` with the knob off; perf_gate. See [evidence.md](evidence.md).
+Check: Beacon `--against-rev` with the knob off; sim_gate. See [evidence.md](evidence.md).
 
 ### X-CFG-5 · SHOULD · Every generate branch and parameter value is built by a CI case
 - A change that adds a generate branch, or a parameter value that selects one, names the CI case (`ci/testcases/`) or the Beacon entry that builds it.

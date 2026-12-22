@@ -90,8 +90,9 @@ endif
 VPP_FLAGS += --report_level 2
 VPP_FLAGS += --config $(SRC_DIR)/vitis.ini
 
-# Generates profile summary report
-ifdef PROFILE
+# Generates profile summary report. Not PROFILE: that is the hardware profile
+# a configured tree carries (config.mk), which would turn this on.
+ifdef PROFILE_KERNEL
 	VPP_FLAGS += --profile_kernel data:all:all:all
 	VPP_FLAGS += --profile_kernel stall:all:all:all
 endif

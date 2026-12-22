@@ -9,12 +9,17 @@
 #
 # Add a DUT: append its name to DUTS and define the five variables. No new
 # directory, no dispatcher edit. Optional: <dut>_CLOCKS, its clock ports besides
-# clk as <port>=<MHz>, each constrained asynchronous to clk; <dut>_BEACON_MEM,
-# circt_elaborate.sh's -m for Beacon (default off); <dut>_BEACON_BLACKBOX,
-# modules Beacon leaves as black boxes (circt_elaborate.sh -b).
+# clk as <port>=<MHz>, each constrained asynchronous to clk; <dut>_BLACKBOX,
+# modules Vivado builds as black boxes (hw/scripts/black_box_modules.py);
+# <dut>_BEACON_MEM, circt_elaborate.sh's -m for Beacon (default off);
+# <dut>_BEACON_BLACKBOX, modules Beacon leaves as black boxes
+# (circt_elaborate.sh -b).
+#
+# A DUT's _CFG goes under the build's CONFIGS (build.mk): it enables the DUT's
+# unit, and a build's own flags win over it.
 
-DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom gfx gfxvm issue kmu llc lmem mem_unit tfu om om_unit raster raster_ez rtu \
-        scope tcu tensor tex top vm vortex
+DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom gfx gfxvm gpu_shell issue kmu llc lmem mem_unit tfu om om_unit raster raster_ez \
+        rtu scope tcu tcu_fedp tcu_umma tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
 # shared include fragments
@@ -115,9 +120,11 @@ gfxvm_PKG  = $(gfx_PKG) $(RTL_DIR)/vm/VX_tlb_pkg.sv
 
 # NOTE: the original issue/Makefile listed $(FPU_INCLUDE) twice; a duplicate -I
 # is a no-op, so it is listed once here.
-# The core's FPU unit (lane dispatch, FPU blocks, lane gather) at the STD FPU.
+# The core's FPU unit (lane dispatch, FPU blocks, lane gather) at the FPU type
+# the configuration resolves to: on this flow the DSP FPU, from the vendor's
+# floating-point IP, as the core builds it. A build may name another type.
 fpu_unit_PRJ := VX_fpu_unit_top
-fpu_unit_CFG := -DVX_CFG_FPU_TYPE_STD
+fpu_unit_IP  := 1
 fpu_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm $(FPU_INC) -I$(UNITTEST_DIR)/fpu_unit
 fpu_unit_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
 
@@ -195,6 +202,24 @@ tcu_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE
 tcu_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(UNITTEST_DIR)/tcu_unit $(TCU_INC)
 tcu_PKG  = $(TCU_PKG)
 
+# The tensor core's per-block datapath (VX_tcu_core: the FEDP array and its
+# operand and metadata paths) without the unit around it; its metadata write
+# port is the wrapper's, so the MX and sparse formats keep their logic.
+tcu_fedp_PRJ := VX_tcu_core_top
+tcu_fedp_IP  := 1
+tcu_fedp_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE
+tcu_fedp_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(UNITTEST_DIR)/tcu_fedp $(TCU_INC)
+tcu_fedp_PKG  = $(TCU_PKG)
+
+# The UMMA engine (VX_tcu_umma: tensor memory, the job sequencer, the CTA-pair
+# copy path) under its unit-test wrapper, which drives two blocks' operations
+# from a few control inputs: UMMA has as many TCU blocks as issue slots, so the
+# build's issue width is 2. The tcu DUT's wrapper has no UMMA ports.
+tcu_umma_PRJ := VX_tcu_umma_top
+tcu_umma_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA
+tcu_umma_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/dxa -I$(UNITTEST_DIR)/tcu_umma $(TCU_INC)
+tcu_umma_PKG  = $(TCU_PKG) $(RTL_DIR)/tcu/VX_tcu_pkg.sv $(RTL_DIR)/dxa/VX_dxa_pkg.sv
+
 tensor_PRJ := VX_tensor_top
 tensor_IP  := 1
 tensor_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA \
@@ -228,6 +253,25 @@ top_BEACON_BLACKBOX = $(if $(top_display),VX_async_ram)
 # The extension packages extensions.mk appends import VX_gpu_pkg types, so the
 # AFU port probe must read VX_gpu_pkg first.
 top_PKG  = $(RTL_DIR)/VX_gpu_pkg.sv
+
+# The whole GPU's interconnect: Vortex_gpu at the build's configuration with
+# every unit that has a build of its own left as a black box -- the cores, the
+# L1/L2/L3 caches, the command processor, display, KMU, page walker, DXA, RTU,
+# raster (with its geometry front end), TEX and OM. What remains is what no
+# unit build measures: the AXI-Lite demux and control, Vortex_axi, the memory
+# arbiters and adapters, the networks, the cluster and socket plumbing, the
+# MMUs and the drains. Each unit registers its outgoing interfaces (their
+# builds' `interfaces` checks), so a black-box boundary is a register.
+gpu_shell_PRJ := Vortex_gpu
+gpu_shell_IP  := 1
+gpu_shell_EXT := 1
+gpu_shell_AFU := 1
+gpu_shell_INC  = $(top_INC)
+gpu_shell_PKG  = $(top_PKG)
+gpu_shell_CLOCKS = $(top_CLOCKS)
+gpu_shell_BLACKBOX := VX_core VX_cache_wrap VX_cp_core VX_display VX_kmu VX_ptw VX_dxa_core \
+                      VX_rtu_core VX_raster_core VX_tex_core VX_om_core
+gpu_shell_BEACON_BLACKBOX := $(gpu_shell_BLACKBOX)
 
 vm_PRJ := VX_vm_top
 # The MMU network alone (no caches). The two-core shape is for builds without

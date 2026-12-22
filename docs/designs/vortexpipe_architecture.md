@@ -375,7 +375,7 @@ host.
 ## 4. How is it made fast and efficient?
 
 No gate entry measures vortexpipe. The graphics performance entries
-(`ci/baselines/perf/graphics.json`, e.g. `graphics:perf_gate-draw3d-nt4:rtlsim`)
+(`ci/testcases/sim_graphics.yaml`, e.g. `sim_graphics:draw3d-evilskull:rtlsim`)
 run [`tests/graphics/gfx_draw3d`](../../tests/graphics/gfx_draw3d), which drives
 the same units without the driver. Gains below are counts from the design;
 `VORTEXPIPE_ATTRIB=1` measures them per context ([§4.9](#49-cost-model)).

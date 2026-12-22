@@ -323,7 +323,7 @@ At `PIPE_EX = 0` every one of these collapses to the two-stage bank.
 | reservations | bounded stations, holder protected | one reservation per hart |
 
 The models agree on results and differ in `LR`/`SC` retry counts, so an
-application that uses `LR`/`SC` cannot host a `model_parity` case
+application that uses `LR`/`SC` cannot host a `sim_gate` case
 ([`atomic_memory_operations.md`](atomic_memory_operations.md) §8).
 
 ---
@@ -359,7 +359,7 @@ stale copies, on shared and replicated last levels (`fence_mp-*` in
 publication modes mirrored tasks on every core publish a payload with a plain
 store, a fence and an atomic guard (`-m3`), a fence publishes another lane's
 store (`-m4`), or the stores a data cache sent out on its other memory port
-(`-m5`): `fence-mp-*` in `amo.yaml`, and the `parity-fence-mp` model_parity
+(`-m5`): `fence-mp-*` in `amo.yaml`, and the `parity-fence-mp` sim_gate
 case (2 cores, plain-store guard).
 
 ---

@@ -399,21 +399,23 @@ tests:
     VORTEX_RANDOMIZE_VA: 1
 
 # ---------------------------------------------------------------------------
-# check: model_parity — same VM-enabled app on both drivers (xlen 32); exact
-# instret + cycles within tolerance. SimX is the timing model of the RTL.
-# Sized so steady state dominates boot/dispatch skew.
+# VM-enabled apps on rtlsim (xlen 32), sized so steady state dominates
+# boot/dispatch skew.
 # ---------------------------------------------------------------------------
 - id: parity-vm-sgemm
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm
 - id: parity-vm-vecadd
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: vecadd
   args: -n16384
 - id: parity-vm-sparse
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: vm_sparse
   configs+: -DVX_CFG_EXT_A_ENABLE
@@ -423,7 +425,8 @@ tests:
 # busy on every MMU lane, so once a page fills its accesses must hit the TLB
 # rather than queue behind the page's miss-station entry.
 - id: parity-vm-vecadd-wide
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: vecadd
   args: -n16384
@@ -435,7 +438,8 @@ tests:
 # TLB entries, one miss station and one park arbiter across both cores' lanes,
 # and one core's fill of the shared code and argument pages serves the other.
 - id: parity-vm-vecadd-wide-socket2
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: vecadd
   args: -n16384
@@ -445,30 +449,35 @@ tests:
     -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_L1_LINK_LATENCY=4
     -DVX_CFG_NUM_CORES=2 -DVX_CFG_SOCKET_SIZE=2
 - id: parity-vm-rt_raycast
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: rt_raycast
   configs+: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
 - id: parity-vm-dxa_copy
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: dxa_copy
   configs+: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
   args: -d3 -1
 - id: parity-vm-gfx_tex
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs+: -DVX_CFG_EXT_TEX_ENABLE
   args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
 - id: parity-vm-gfx_raster
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_raster
   configs+: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
 - id: parity-vm-gfx_om
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs+: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
@@ -477,7 +486,8 @@ tests:
 # lanes and, with a link, crossed the L1 link to the dcache. The link case's
 # tight tolerance catches the loss of the link wait.
 - id: parity-vm-bar-vis
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: bar_vis
   shape:
@@ -485,7 +495,8 @@ tests:
     threads: 4
   args: -r64 -j4
 - id: parity-vm-bar-vis-link4
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: bar_vis
   shape:
@@ -493,7 +504,6 @@ tests:
     threads: 4
   configs+: -DVX_CFG_L1_LINK_LATENCY=4
   args: -r64 -j4
-  tolerance: 0.015
 # The RTL command processor's DMA walks the page table for every upload and
 # download; only xrt runs it (simx and rtlsim use the C++ command processor).
 - id: cp-dma-walk

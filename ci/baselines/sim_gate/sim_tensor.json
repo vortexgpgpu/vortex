@@ -1,0 +1,90 @@
+{
+  "sim_tensor:dxa_copy:rtlsim": {
+    "64": {
+      "config_hash": "9be5f4dfcd2d0a42",
+      "cycles": 6865,
+      "instrs": 1863
+    },
+    "app": "dxa_copy",
+    "args": "-d2 -s1 64",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
+  "sim_tensor:wgmma-dxa-mcast:rtlsim": {
+    "64": {
+      "config_hash": "4aa97c7a0f27904f",
+      "cycles": 25708,
+      "instrs": 8626
+    },
+    "app": "sgemm_tcu_wg",
+    "args": "-m 128 -n 128 -k 64",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1",
+    "driver": "rtlsim"
+  },
+  "sim_tensor:wgmma-dxa:rtlsim": {
+    "64": {
+      "config_hash": "6c89f589edd5bcc9",
+      "cycles": 26909,
+      "instrs": 9657
+    },
+    "app": "sgemm_tcu_wg",
+    "args": "-m 128 -n 128 -k 64",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DWGMMA_NRC=16 -DUSE_DXA=1 -DB_BLOCKMAJOR=1",
+    "driver": "rtlsim"
+  },
+  "sim_tensor:wgmma-fp16:rtlsim": {
+    "64": {
+      "config_hash": "d3a7e05ab4236691",
+      "cycles": 31131,
+      "instrs": 18964
+    },
+    "app": "sgemm_tcu_wg",
+    "args": "-m 128 -n 128 -k 128",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32",
+    "driver": "rtlsim"
+  },
+  "sim_tensor:wgmma-int8:rtlsim": {
+    "64": {
+      "config_hash": "961818e6cef93f40",
+      "cycles": 7409,
+      "instrs": 5080
+    },
+    "app": "sgemm_tcu_wg",
+    "args": "-m 64 -n 64 -k 64",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DITYPE=int8 -DOTYPE=int32 -DWGMMA_NRC=32 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1",
+    "driver": "rtlsim"
+  },
+  "sim_tensor:wgmma-sparse-dxa:rtlsim": {
+    "64": {
+      "config_hash": "a0271a4fdd20fcd2",
+      "cycles": 50503,
+      "instrs": 12517
+    },
+    "app": "sgemm_tcu_wg",
+    "args": "-m 128 -n 128 -k 128",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DWGMMA_NRC=32 -DUSE_DXA=1 -DSPARSE=1 -DB_BLOCKMAJOR=1",
+    "driver": "rtlsim"
+  },
+  "sim_tensor:wmma-fp16:rtlsim": {
+    "64": {
+      "config_hash": "cb53b8ccb3d6a999",
+      "cycles": 13920,
+      "instrs": 25504
+    },
+    "app": "sgemm_tcu",
+    "args": "-m 128 -n 128 -k 128",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DITYPE=fp16 -DOTYPE=fp32",
+    "driver": "rtlsim"
+  },
+  "sim_tensor:wmma-sparse:rtlsim": {
+    "64": {
+      "config_hash": "0cae2ce70b942aaa",
+      "cycles": 14311,
+      "instrs": 20896
+    },
+    "app": "sgemm_tcu",
+    "args": "-m 128 -n 128 -k 128",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DSPARSE=1",
+    "driver": "rtlsim"
+  }
+}

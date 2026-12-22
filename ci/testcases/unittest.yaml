@@ -127,7 +127,7 @@ tests:
     via: script
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_perf_fingerprint.py"
-    touches: [ci/perf_baseline.py, ci/gen_config.py, ci/test_runner.py, ci/test_perf_fingerprint.py]
+    touches: [ci/sim_baseline.py, ci/gen_config.py, ci/test_runner.py, ci/test_perf_fingerprint.py]
   # gen_config.py's [[check]] rules: a broken rule, an ill-formed one or one
   # that reaches an [[extern]] stops the configuration with its message.
   - id: ci-gen-config
@@ -151,7 +151,8 @@ tests:
   # walker) issue round-robin, as the RTL's do. Each allocates its lowest free
   # entry, so with its output backed up a freed low entry refills before the
   # next issue, and lowest-first issue passes over a pending high entry for as
-  # long as misses arrive. No model_parity case can show the core-side order:
+  # long as misses arrive. No SimX-vs-rtlsim cycle comparison can show the
+  # core-side order:
   # a run that backs a core's misses up is bound by walker throughput, which
   # the order does not change, so it moves SimX cycles by under 1%. The test
   # holds each station's output and checks the order directly. It also checks
