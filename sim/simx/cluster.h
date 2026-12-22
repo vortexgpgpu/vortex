@@ -149,6 +149,10 @@ public:
   // the per-core SFU wave-pull launches covered-quad waves autonomously).
   RasterCore::Ptr& raster_core();
 #endif
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+  // Cluster's geometry front end, beside the raster engine.
+  GeomCore::Ptr &geom_core();
+#endif
 
 protected:
   void on_reset();

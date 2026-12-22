@@ -79,6 +79,10 @@ public:
   // Per-cluster draw kicks: a grid-less start sends its context to every
   // raster engine.
   std::vector<SimEventLink<FrameKick>> kick_out;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+  // The same kicks to every cluster's geometry front end.
+  std::vector<SimEventLink<FrameKick>> geom_kick_out;
+#endif
 #endif
 
   Kmu(const SimContext& ctx, const char* name, uint32_t num_cores, uint32_t num_clusters);

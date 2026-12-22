@@ -203,13 +203,13 @@ tests:
   - id: hw-fpu
     via: script
     run: "make -C hw/unittest run-fpu"
-  # Geometry front end (VX_raster_geom: setup, fetch, core, cull, writer, the
-  # whole unit) against its models, with the known-bad controls each must fail
+  # Geometry front end (VX_geom_pipe: setup, fetch, engine, cull, writer, the
+  # whole pipeline) against its models, with the known-bad controls each must fail
   # (hw/unittest/Makefile run-geom).
-  - id: hw-raster-geom
+  - id: hw-geom
     via: script
     run: "make -C hw/unittest run-geom"
-    touches: [hw/rtl/raster, hw/rtl/fpu, hw/scripts/geom_setup_gen.py, hw/unittest/raster_,
+    touches: [hw/rtl/geom, hw/rtl/raster, hw/rtl/fpu, hw/scripts/geom_setup_gen.py, hw/unittest/geom_,
               hw/rtl/libs/VX_fp_rcp.sv, hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/rtl/libs/VX_fp_interp,
               sw/common/gfx_setup.h, sw/common/tfu.cpp, sw/common/tfu_tables.h, VX_types.toml]
   # Command processor (fetch/unpack/engine/arbiters/DMA/DCR proxy/launch

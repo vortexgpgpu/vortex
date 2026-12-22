@@ -76,8 +76,9 @@ endif
 # Add RASTER extension sources
 ifneq (,$(filter -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RASTER_ENABLE=1 -DVX_CFG_EXT_RASTER_ENABLED=1, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/raster/VX_raster_pkg.sv
-# The RTL configure generates; a build of a tree without the generator has none.
-	RTL_INCLUDE += -I$(RTL_DIR)/raster $(addprefix -I,$(wildcard $(ROOT_DIR)/hw/raster))
+# The geometry front end's RTL and what configure generates for it; each
+# directory only where it exists (see GEOM_INC in xilinx/dut/catalog.mk).
+	RTL_INCLUDE += -I$(RTL_DIR)/raster $(addprefix -I,$(wildcard $(RTL_DIR)/geom $(ROOT_DIR)/hw/geom $(ROOT_DIR)/hw/raster))
 endif
 
 # Add TEX extension sources

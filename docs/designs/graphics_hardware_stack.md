@@ -31,8 +31,8 @@ set-up (GEOM, optional), texture filtering (TEX), and depth/stencil/blend
 driver reads which ones the device has and runs the rest as on-device SIMT
 software, never on the host.
 
-Placement: RASTER (with GEOM inside it) and OM are shared by a **cluster** and
-live in `VX_graphics`; TEX and the RTU are shared by a **socket** (a group of
+Placement: RASTER, GEOM (one unit feeding all the cluster's raster engines)
+and OM are shared by a **cluster** and live in `VX_graphics`; TEX and the RTU are shared by a **socket** (a group of
 `SOCKET_SIZE` cores). Each unit has its own cache: rcache (RASTER buffers),
 ocache (framebuffer), tcache (textures), rtcache (BVH).
 
@@ -147,10 +147,11 @@ needs no host round-trip.
 Without GEOM, SIMT kernels (`setup_k`, `binning_k`; one fused `frontend_k` launch when the pass fits one CTA) write primitive records
 and per-tile bins to memory, which the raster engines read through the rcache
 ([software stack](graphics_software_stack.md),
-[rasterizer](rasterizer_architecture.md)). With GEOM armed, each raster engine
-fetches vertices, clips and sets up primitives itself in IEEE binary32, as the
-SIMT set-up does except that triangle setup divides on the TFU's table
-reciprocal, and walks them in primitive order
+[rasterizer](rasterizer_architecture.md)). With GEOM armed, the cluster's
+geometry front end fetches vertices, clips and sets up primitives in IEEE
+binary32, as the SIMT set-up does except that triangle setup divides on the
+TFU's table reciprocal, and hands them to every raster engine of the cluster,
+which walks them in primitive order
 ([geometry](geometry_pipeline_architecture.md)).
 
 ### 3.3 ③ Rasterize
@@ -376,8 +377,7 @@ Bits 23 and up are unassigned. Unit sizing knobs are in each unit's doc, §6.
 - `VX_graphics.sv` is a module of its own rather than code inside
   `VX_cluster.sv`: it instantiates the raster and OM arbiters and cores, the
   rcache and ocache, the steers on the socket→L2 trunks, the ocache read port
-  early-Z uses, and the merge of the geometry front ends' memory ports onto
-  their L2 port. `VX_cluster.sv` keeps the per-socket buses, the busy OR and the
+  early-Z uses, and the geometry front end with its L2 port. `VX_cluster.sv` keeps the per-socket buses, the busy OR and the
   performance-counter sums.
 
 ### A.2 Rejected alternatives

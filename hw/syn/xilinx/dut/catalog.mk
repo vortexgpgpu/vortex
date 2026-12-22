@@ -18,8 +18,8 @@
 # A DUT's _CFG goes under the build's CONFIGS (build.mk): it enables the DUT's
 # unit, and a build's own flags win over it.
 
-DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom gfx gfxvm gpu_shell issue kmu llc lmem mem_unit tfu om om_unit raster raster_ez \
-        raster_geom rtu scope tcu tcu_fedp tcu_umma tensor tex top vm vortex
+DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom geom_core gfx gfxvm gpu_shell issue kmu llc lmem mem_unit tfu om om_unit raster raster_ez \
+        rtu scope tcu tcu_fedp tcu_umma tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
 # shared include fragments
@@ -27,11 +27,12 @@ DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom gfx gfxvm gpu_shell i
 
 BASE_INC = -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/interfaces
 
-# The RTL configure generates into the build tree (the geometry front end's
-# prep engine). A build configured by a tree without that generator, such as an
-# --against-rev reference that predates it, has no such directory, and
-# circt-verilog fails on a missing include directory.
-GEN_RASTER_INC = $(addprefix -I,$(wildcard $(ROOT_DIR)/hw/raster))
+# The geometry front end's sources, and the RTL configure generates for it into
+# the build tree (its prep engine), each directory only where it exists:
+# circt-verilog fails on a missing include directory. An --against-rev
+# reference can predate the generator (no generated directory) or keep the unit
+# under raster/ (VX_raster_geom*, its prep in <build>/hw/raster).
+GEOM_INC = $(addprefix -I,$(wildcard $(RTL_DIR)/geom $(ROOT_DIR)/hw/geom $(ROOT_DIR)/hw/raster))
 
 # cvfpu's headers are -J (library) paths, added only for the FPNEW backend.
 FPU_INC = -I$(RTL_DIR)/fpu $(if $(filter -DVX_CFG_FPU_TYPE_FPNEW,$(XCONFIGS)),\
@@ -104,7 +105,7 @@ gfx_CFG := -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_RASTER_E
            -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 \
            -DVX_CFG_L2_ENABLE -DVX_CFG_L2_SIZE=262144
 gfx_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/cache -I$(RTL_DIR)/vm -I$(RTL_DIR)/fpu \
-           -I$(RTL_DIR)/tex -I$(RTL_DIR)/rtu -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/dxa \
+           -I$(RTL_DIR)/tex -I$(RTL_DIR)/rtu -I$(RTL_DIR)/raster $(GEOM_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/dxa \
            -I$(UNITTEST_DIR)/gfx
 gfx_PKG  = $(RTL_DIR)/fpu/VX_fpu_pkg.sv $(RTL_DIR)/dxa/VX_dxa_pkg.sv $(RTL_DIR)/tex/VX_tex_pkg.sv \
            $(RTL_DIR)/rtu/VX_rtu_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/om/VX_om_pkg.sv
@@ -162,31 +163,34 @@ om_unit_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv
 
 # The kernel launch unit alone: DCR state, grid walk, launch stream and draw kick.
 kmu_PRJ := VX_kmu_unit_top
-kmu_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/kmu_unit
+kmu_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEOM_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/kmu_unit
 kmu_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 
 raster_PRJ := VX_raster_core_top
 raster_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
-raster_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
+raster_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEOM_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
 raster_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 
-# The geometry front end alone (VX_raster_geom: fetch, engines, cull, writer).
-geom_PRJ := VX_raster_geom
+# The geometry front end alone (VX_geom_pipe: fetch, engines, cull, writer;
+# VX_raster_geom in a tree that keeps it under raster/, such as an
+# --against-rev reference). Read when used: VORTEX_HOME comes with common.mk.
+geom_PRJ = $(if $(wildcard $(VORTEX_HOME)/hw/rtl/geom/VX_geom_pipe.sv),VX_geom_pipe,VX_raster_geom)
 geom_CFG := -DVX_CFG_EXT_RASTER_ENABLE
 # VX_raster_pkg imports VX_om_pkg (early-Z state) when OM is on, as in raster.
-geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu
+geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEOM_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu
 geom_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 
-# The raster engine with its geometry front end (VX_CFG_EXT_GEOM_ENABLE).
-raster_geom_PRJ := VX_raster_core_top
-raster_geom_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_GEOM_ENABLE
-raster_geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
-raster_geom_PKG  = $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+# The cluster's geometry front end unit (VX_geom_core: the pipe, its line-port
+# request buffer and the record fork) feeding two raster engines.
+geom_core_PRJ := VX_geom_core_top
+geom_core_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_GEOM_ENABLE
+geom_core_INC  = $(geom_INC) -I$(UNITTEST_DIR)/geom_core
+geom_core_PKG  = $(geom_PKG)
 
 # The raster engine with OM present, so its early-Z stage is built.
 raster_ez_PRJ := VX_raster_core_top
 raster_ez_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
-raster_ez_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
+raster_ez_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEOM_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
 raster_ez_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 
 rtu_PRJ := VX_rtu_core_top

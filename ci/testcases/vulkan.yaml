@@ -883,50 +883,50 @@ tests:
 # record-coherence rule for the fragment stage, and the guard-band fallback to
 # float edges. Each has a known-bad control below that must fail it.
 - {id: gfx-geom-smallcull, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c smallcull"}, touches: [sim/simx/raster/, sw/common/tfu.cpp, sw/common/gfx_prim_setup.h, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c smallcull"}, touches: [sim/simx/raster/, sim/simx/geom/, sw/common/tfu.cpp, sw/common/gfx_prim_setup.h, tests/vulkan/geomff]}
 - {id: gfx-geomorder, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomorder"}, touches: [sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomorder"}, touches: [sim/simx/raster/, sim/simx/geom/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 - {id: gfx-geomcoherent, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sw/common/tfu.cpp, sim/simx/mem/, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sim/simx/geom/, sw/common/tfu.cpp, sim/simx/mem/, tests/vulkan/geomff]}
 # The coherence rule on a device with an L2: the record writes are acknowledged
 # by the L2.
 - {id: gfx-geomcoherent-l2, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2", vars: {GEOM: 1, OPTS: "-c geomcoherent"},
-   touches: [sim/simx/raster/, sw/common/tfu.cpp, sim/simx/mem/, tests/vulkan/geomff]}
+   touches: [sim/simx/raster/, sim/simx/geom/, sw/common/tfu.cpp, sim/simx/mem/, tests/vulkan/geomff]}
 - {id: gfx-geom-guardband, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c guardband"}, touches: [sw/common/gfx_setup.h, sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c guardband"}, touches: [sw/common/gfx_setup.h, sim/simx/raster/, sim/simx/geom/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 # The same cases through the SIMT front end (the guard-band fallback is shared code).
 - {id: gfx-geomff-simt, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], vars: {OPTS: "-c guardband"}, touches: [sw/common/gfx_setup.h, sw/gfx/, tests/vulkan/geomff]}
 # Existing order and assembly tests with the unit: gfx-iaasm passes only in API order.
 - {id: gfx-iaasm-geom, via: make-run, drivers: [simx], dir: tests/vulkan/iaasm, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1}, touches: [sim/simx/raster/, sw/common/gfx_prim_setup.h, tests/vulkan/iaasm]}
+   xlen: [32], vars: {GEOM: 1}, touches: [sim/simx/raster/, sim/simx/geom/, sw/common/gfx_prim_setup.h, tests/vulkan/iaasm]}
 - {id: gfx-blendorder-geom, via: make-run, drivers: [simx], dir: tests/vulkan/blendorder, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1}, touches: [sim/simx/raster/, tests/vulkan/blendorder]}
+   xlen: [32], vars: {GEOM: 1}, touches: [sim/simx/raster/, sim/simx/geom/, tests/vulkan/blendorder]}
 # GEOM is a build option independent of RASTER being on (it requires RASTER: a
 # build with GEOM and no RASTER is an error). vortexpipe picks the front end from
 # the caps -- the unit only when the device reports RASTER and VX_ISA_EXT_GEOM --
 # and logs the path it took; each case pins that line.
 - {id: gfx-cullmatrix-geom, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
    xlen: [32], vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
-   touches: [sim/simx/raster/, sw/common/gfx_prim_setup.h, tests/vulkan/cullmatrix]}
+   touches: [sim/simx/raster/, sim/simx/geom/, sw/common/gfx_prim_setup.h, tests/vulkan/cullmatrix]}
 # RASTER without GEOM: the SIMT setup and binning launches, same golden.
 - {id: gfx-cullmatrix-nogeom, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
    xlen: [32], vars: {EXPECT_MATCH: "front end: SIMT setup \\(raster=1 geom_bit=0\\)"},
-   touches: [sim/simx/raster/, sw/gfx/, tests/vulkan/cullmatrix]}
+   touches: [sim/simx/raster/, sim/simx/geom/, sw/gfx/, tests/vulkan/cullmatrix]}
 - {id: gfx-primitives-nogeom, via: make-run, drivers: [simx], dir: tests/vulkan/primitives, target: "run-{driver}",
    xlen: [32], vars: {EXPECT_MATCH: "front end: SIMT setup \\(raster=1 geom_bit=0\\)"},
-   touches: [sim/simx/raster/, sw/gfx/, tests/vulkan/primitives]}
+   touches: [sim/simx/raster/, sim/simx/geom/, sw/gfx/, tests/vulkan/primitives]}
 # A GEOM device whose driver is told to use the SIMT front end (VORTEXPIPE_NO_GEOM).
 - {id: gfx-cullmatrix-geom-nogeom, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
    xlen: [32], vars: {GEOM: 1, EXPECT_MATCH: "front end: SIMT setup \\(raster=1 geom_bit=1 VORTEXPIPE_NO_GEOM\\)"},
-   env: {VORTEXPIPE_NO_GEOM: 1}, touches: [sim/simx/raster/, tests/vulkan/cullmatrix]}
+   env: {VORTEXPIPE_NO_GEOM: 1}, touches: [sim/simx/raster/, sim/simx/geom/, tests/vulkan/cullmatrix]}
 # Known-bad controls for the caps: a driver that takes the unit from RASTER alone
 # (VORTEXPIPE_DBG_IGNORE_GEOM_CAP) on a build without it, and a GEOM build without
 # RASTER (the build error), must each fail.
 - {id: ctl-cullmatrix-ignore-geom-cap, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
    xlen: [32], expect_fail: true, timeout: 1800, env: {VORTEXPIPE_DBG_IGNORE_GEOM_CAP: 1},
-   touches: [sim/simx/raster/, tests/vulkan/cullmatrix]}
+   touches: [sim/simx/raster/, sim/simx/geom/, tests/vulkan/cullmatrix]}
 - {id: ctl-geom-without-raster, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
    xlen: [32], expect_fail: true, fail_match: "VX_CFG_EXT_GEOM_ENABLE requires VX_CFG_EXT_RASTER_ENABLE",
    vars: {GEOM: 1, NO_RASTER: 1}, touches: [sim/simx/constants.h, hw/rtl/VX_define.vh]}
@@ -934,45 +934,47 @@ tests:
 # record of manyprims reaches the pass split.
 - {id: gfx-manyprims-geom-nocull, via: make-run, drivers: [simx], dir: tests/vulkan/manyprims, target: "run-{driver}",
    tier: full, xlen: [32], configs: "-DVX_CFG_GEOM_SMALL_CULL=0", vars: {GEOM: 1}, est_s: 2400,
-   touches: [sim/simx/raster/, tests/vulkan/manyprims]}
+   touches: [sim/simx/raster/, sim/simx/geom/, tests/vulkan/manyprims]}
 # Known-bad controls: each must fail its case.
 - {id: ctl-geom-smallcull-1x, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SMALL_CULL_1X", vars: {GEOM: 1, OPTS: "-c smallcull"},
-   touches: [sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
+   touches: [sim/simx/raster/, sim/simx/geom/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 - {id: ctl-geomorder-swap-pairs, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SWAP_PAIRS", vars: {GEOM: 1, OPTS: "-c geomorder"},
-   touches: [sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
+   touches: [sim/simx/raster/, sim/simx/geom/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 # The release window: a record released on its own writes alone (the next records
 # of its line not yet written) lets a fragment cache their stale bytes.
 - {id: ctl-geomcoherent-release-ahead0, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_DBG_GEOM_RELEASE_AHEAD=0",
-   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sw/common/tfu.cpp, sim/simx/mem/, tests/vulkan/geomff]}
+   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sim/simx/geom/, sw/common/tfu.cpp, sim/simx/mem/, tests/vulkan/geomff]}
 - {id: ctl-geom-guardband-nofallback, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_NO_EDGE_FALLBACK", vars: {GEOM: 1, OPTS: "-c guardband"},
-   touches: [sw/common/gfx_setup.h, sim/simx/raster/, sw/common/tfu.cpp, tests/vulkan/geomff]}
+   touches: [sw/common/gfx_setup.h, sim/simx/raster/, sim/simx/geom/, sw/common/tfu.cpp, tests/vulkan/geomff]}
 # The unit in RTL (rtlsim): its record writes acknowledged by the L2 (VX_cache's
 # is_wrsp response) or, on a device with no cache level, at the memory port
 # (VX_mem_wrsp). Each case has an RTL known-bad control below that must fail it.
 - {id: gfx-geom-smallcull-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c smallcull"}, touches: [hw/rtl/raster/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c smallcull"}, touches: [hw/rtl/raster/, hw/rtl/geom/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff]}
 - {id: gfx-geomorder-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomorder"}, touches: [hw/rtl/raster/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff]}
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomorder"}, touches: [hw/rtl/raster/, hw/rtl/geom/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff]}
+# Two raster engines fed by the cluster's one front end (the record fork and its
+# per-engine queues), each walking its own bins.
 - {id: gfx-geomcoherent-l2-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2", vars: {GEOM: 1, OPTS: "-c geomcoherent"},
-   touches: [hw/rtl/raster/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff], est_s: 1450}
+   xlen: [32], configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_CFG_NUM_RASTER_CORES=2", vars: {GEOM: 1, OPTS: "-c geomcoherent"},
+   touches: [hw/rtl/raster/, hw/rtl/geom/, hw/rtl/VX_graphics.sv, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff], est_s: 1450}
 # RASTER without GEOM in RTL: the SIMT setup path on the same rasterizer.
 - {id: gfx-cullmatrix-nogeom-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
    xlen: [32], vars: {EXPECT_MATCH: "front end: SIMT setup \\(raster=1 geom_bit=0\\)"},
-   touches: [hw/rtl/raster/, hw/rtl/VX_define.vh, tests/vulkan/cullmatrix]}
+   touches: [hw/rtl/raster/, hw/rtl/geom/, hw/rtl/VX_define.vh, tests/vulkan/cullmatrix]}
 - {id: ctl-geom-smallcull-1x-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SMALL_CULL_1X", vars: {GEOM: 1, OPTS: "-c smallcull"},
-   touches: [hw/rtl/raster/, tests/vulkan/geomff], est_s: 800}
+   touches: [hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/geomff], est_s: 800}
 - {id: ctl-geomorder-swap-pairs-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SWAP_PAIRS", vars: {GEOM: 1, OPTS: "-c geomorder"},
-   touches: [hw/rtl/raster/, tests/vulkan/geomff], est_s: 1450}
+   touches: [hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/geomff], est_s: 1450}
 - {id: ctl-geomcoherent-release-ahead0-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
-   xlen: [32], expect_fail: true, configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_DBG_GEOM_RELEASE_AHEAD=0",
-   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [hw/rtl/raster/, hw/rtl/cache/, tests/vulkan/geomff], est_s: 1450}
+   xlen: [32], expect_fail: true, configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_CFG_NUM_RASTER_CORES=2 -DVX_DBG_GEOM_RELEASE_AHEAD=0",
+   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [hw/rtl/raster/, hw/rtl/geom/, hw/rtl/cache/, tests/vulkan/geomff], est_s: 1450}
 # The geometry unit on rtlsim. Each case pins the front-end line, so a run that
 # fell back to the SIMT setup cannot pass. The unit runs while the cores wait
 # for its records, which their cycle counters do not charge, so the sim_gate
@@ -981,17 +983,17 @@ tests:
 - {id: model_parity-geom-cullmatrix, driver: rtlsim, xlen: [32], via: make-run, dir: tests/vulkan/cullmatrix,
    target: "run-{driver}", needs: [vulkan],
    vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
-   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/cullmatrix]}
+   touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/cullmatrix]}
 - {id: model_parity-geom-primitives, driver: rtlsim, xlen: [32], via: make-run, dir: tests/vulkan/primitives,
    target: "run-{driver}", needs: [vulkan],
    vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
-   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/primitives]}
+   touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/primitives]}
 # Tessellated patches blended in order over two instances: the unit's records
 # in API order.
 - {id: model_parity-geom-tess, driver: rtlsim, xlen: [32], via: make-run, dir: tests/vulkan/tess,
    target: "run-{driver}", needs: [vulkan],
    vars: {GEOM: 1, OPTS: "-c order", EXPECT_LINES: "", EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
-   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/tess]}
+   touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/tess]}
 # Known-bad control: the fragment export as a divergent `if (covered)`
 # (VORTEXPIPE_DBG_DIVERGENT_EXPORT). A warp that mixes covered and helper lanes
 # then retires the split's branch and join twice. Which warps mix follows the
@@ -1002,7 +1004,7 @@ tests:
    target: "run-{driver}", check: sim_gate, parity_geom: true, needs: [vulkan], expect_fail: true,
    xlen: [32], env: {VORTEXPIPE_DBG_DIVERGENT_EXPORT: 1},
    vars: {GEOM: 1, OPTS: "-c order", EXPECT_LINES: "", EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
-   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/tess]}
+   touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/tess]}
 # Known-bad control: a SimX whose setup and prep take a primitive every 256
 # cycles, not the RTL's 64 (VX_DBG_GEOM_SIMX_II, read by SimX alone), must fail
 # parity against the unchanged RTL. It moves the unit's busy cycles (+27% on
@@ -1011,4 +1013,4 @@ tests:
    target: "run-{driver}", check: sim_gate, parity_geom: true, needs: [vulkan],
    expect_fail: true, configs: "-DVX_DBG_GEOM_SIMX_II=256",
    vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
-   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/cullmatrix]}
+   touches: [sim/simx/raster/, sim/simx/geom/, hw/rtl/raster/, hw/rtl/geom/, tests/vulkan/cullmatrix]}

@@ -3,8 +3,7 @@
 **Scope:** the rasterizer: the record and tile-buffer formats it reads, the
 software that builds them, its DCRs, the fetch, the coverage walk, early-Z,
 fragment packing and launch, and the fragment shader's side of the contract.
-Covers the RTL ([`hw/rtl/raster/`](../../hw/rtl/raster/) except
-`VX_raster_geom*`), the SimX model
+Covers the RTL ([`hw/rtl/raster/`](../../hw/rtl/raster/)), the SimX model
 ([`sim/simx/raster/raster_core.cpp`](../../sim/simx/raster/raster_core.cpp)),
 the record ABI ([`sw/common/vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h),
 [`gfx_frontend_abi.h`](../../sw/common/gfx_frontend_abi.h)) and the producers
@@ -230,8 +229,10 @@ macros in [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h).
 The figure at the top shows the rasterizer in the device: the tile buffer and
 records in memory, the DCRs and the KMU's frame kick, one engine's stages, and
 the owner core that runs the fragment warps. The steps below walk one bin
-through it. In GEOM mode the geometry front end replaces steps ①–③: records
-arrive in primitive order, already set up.
+through it. In GEOM mode the cluster's geometry front end (`VX_geom_core`, one
+per cluster) replaces steps ①–③: records arrive on the engine's
+`VX_geom_rec_if` in primitive order, already set up, the same stream to every
+engine of the cluster.
 
 **Decision: sort-middle with static bin ownership.** Primitives are sorted by
 bin in memory (or streamed in order by GEOM), and each bin has one engine, one

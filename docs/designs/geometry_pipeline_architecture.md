@@ -1,13 +1,14 @@
 # Geometry Front End (GEOM)
 
-**Scope:** the fixed-function geometry front end inside each raster engine. It
-reads a draw pass's descriptor, assembles, clips, culls and sets up the pass's
-primitives, writes the records the fragment shader reads, and hands each record
-to the rasterizer's walk in primitive order. Covers the RTL
-([`hw/rtl/raster/VX_raster_geom*.sv`](../../hw/rtl/raster/), generators
+**Scope:** the fixed-function geometry front end, one per cluster beside the
+cluster's raster engines. It reads a draw pass's descriptor, assembles, clips,
+culls and sets up the pass's primitives, writes the records the fragment shader
+reads, and hands each record to every raster engine's walk in primitive order.
+Covers the RTL ([`hw/rtl/geom/VX_geom_*.sv`](../../hw/rtl/geom/), generators
 [`hw/scripts/geom_setup_gen.py`](../../hw/scripts/geom_setup_gen.py) and
 [`geom_prep_prog.py`](../../hw/scripts/geom_prep_prog.py)), the SimX model
-([`sim/simx/raster/raster_geom.cpp`](../../sim/simx/raster/raster_geom.cpp)) and
+([`sim/simx/geom/`](../../sim/simx/geom/): `geom_core.cpp`, the unit, and
+`geom_frontend.cpp`, its pipeline) and
 the C source both are built from
 ([`sw/common/gfx_prim_setup.h`](../../sw/common/gfx_prim_setup.h),
 [`gfx_setup.h`](../../sw/common/gfx_setup.h),
@@ -30,9 +31,10 @@ tile buffer, which the raster engine then fetches back
 ([rasterizer §3.1–3.3](rasterizer_architecture.md#3-how-does-it-work)). The walk
 starts only after the last launch.
 
-GEOM does that work in the raster engine. It removes those launches, the
-scratch arrays and the tile buffer, frees the cores for vertex and fragment
-work, and starts walking as soon as the first record is set up.
+GEOM does that work in fixed function, beside the raster engines. It removes
+those launches, the scratch arrays and the tile buffer, frees the cores for
+vertex and fragment work, and starts the walk as soon as the first record is
+set up.
 
 Key concepts:
 
@@ -107,14 +109,14 @@ stippled line strip; a pass with `prim_base` ≠ 0 reads it back from meta word 
 ## 3. How does it work?
 
 The figure at the top shows the front end in the device: the driver's kick,
-the memory it reads and writes, one engine's eight stages, and the walk and
+the memory it reads and writes, the cluster unit's eight stages, and the walk and
 fragment shaders it feeds. The steps below walk one primitive through it.
 
 | interface | signals | protocol |
 |---|---|---|
-| pass | `start` (frame kick with `GEOM_ARG` ≠ 0), `arg_addr`, `msaa`, draw rectangle | `busy` from `start` until every record is taken and every write acknowledged; it feeds the engine's busy, so the frame drain waits for it |
+| pass | the frame kick (its own output of the KMU kick fork, taken while idle), `GEOM_ARG`, `RASTER_SAMPLES` and `RASTER_SCISSOR_X/Y` from the DCR bus | the pass starts the cycle after a kick with `GEOM_ARG` ≠ 0; `busy` until every record is taken and every write acknowledged; it feeds each engine's busy and the cluster's, so the frame drain waits for it |
 | memory | one `VX_CFG_L2_WORD_SIZE` request/response port; tag top bit marks a store | valid/ready; a load goes before a store; responses always accepted |
-| records | `pid` (16 b), head (14 words), bbox (4 × 16 b) | valid/ready; only released records |
+| records | `VX_geom_rec_if`, one per raster engine: `pid` (16 b), head (14 words), bbox (4 × 16 b); levels `bin_cols`, `busy` | valid/ready; only released records, the same stream to every engine |
 
 The datapath is in order with fixed latencies. What a primitive needs later
 (viewport, scissor, ids at job issue; its own record words at setup's output)
@@ -191,7 +193,7 @@ source it is generated from is `pipe_prim_setup` in
 [`gfx_prim_setup.h`](../../sw/common/gfx_prim_setup.h).
 
 - II 64, latency 507 cycles (8 rounds); units FMA ×10, FDIV, FSQRT, FCVT.
-- Generated at configure time into `<build>/hw/raster/VX_raster_geom_prep.sv`
+- Generated at configure time into `<build>/hw/geom/VX_geom_prep.sv`
   (≈0.5 MB, not kept in git).
 - A vertex the near plane cuts from an edge whose ends are on the same side of
   the far plane is clipped by the far plane as on that side, whatever side its
@@ -265,18 +267,12 @@ takes the next record only when idle. Records leave in pid order and each
 finishes its bins before the next starts, so every bin sees its primitives in
 API order.
 
-**Decision: every engine runs the whole pass.** Each of the N engines fetches,
-sets up and writes every primitive of the pass, and walks only its own bins.
-- *Gain:* no network between engines and no sort, since per-bin order is the
-  stream order. Each engine writes the records through its own cluster's L2,
-  the one its fragment cores miss to, so the release rule holds in every
-  cluster.
-- *Cost:* N copies of the work and the area; the device's setup rate is one
-  engine's, whatever N is ([§4.11](#411-performance-model)).
-- *Alternatives:* one shared front end broadcasting records would need a
-  cross-cluster network and writes into every cluster's L2. Splitting
-  primitives across engines would need records exchanged between engines and a
-  reorder per bin, which is the SIMT path's sort.
+**Decision: one front end per cluster feeds all the cluster's engines.**
+`VX_geom_core` is a cluster unit in `VX_graphics`, beside the K =
+`VX_CFG_NUM_RASTER_CORES` raster engines. It fetches, sets up and writes every
+primitive of the pass once and hands each released record to every engine
+through a record fork; each engine walks only its own bins. Gain, cost and
+alternatives: [§4.12](#412-one-front-end-per-cluster).
 
 ---
 
@@ -479,9 +475,15 @@ still takes one prep round.
 - **First record:** about 2 × 62 + 110 (descriptor, divisions) + 25 + 507 +
   17 + 369 cycles ≈ 1,150 cycles after the kick, plus memory latency and the
   release window (2 more records, or the pass end).
-- **Scaling:** the primitive rate does not grow with N
-  ([§3.8](#3-how-does-it-work)); the walk does. Draws of many small primitives are
-  bound by the 64-cycle round on any device.
+- **Scaling:** one front end per cluster, so the primitive rate does not grow
+  with the cluster or engine count ([§4.12](#412-one-front-end-per-cluster));
+  the walk does. Draws of many small primitives are bound by the 64-cycle
+  round on any device. With K > 1 engines the fork's two-entry buffers let an
+  engine busy with a large primitive fall up to two records behind the others
+  before the writer waits. Two is the depth of the library's registered output
+  (`VX_stream_fork` `OUT_BUF` 3), not a tuned value; deeper buffers do not
+  help: at K = 4, 4 and 8 records per engine take +0.01 % and +0.13 % cycles
+  against 2 (rtlsim, 2,048 random 6-pixel triangles).
 
 **Counters:** none. GEOM has no MPM counters (its record and cull pulses are
 not connected). Simulation prints per pass: the RTL
@@ -494,6 +496,47 @@ same fields plus `geom_prims` and `geom_jobs` with `VX_SIMX_LAUNCH_LOG=1`.
 c4a8d1956, Vivado: 118,157 LUT, 74,619 FF, 54 DSP, 0 BRAM at 302.5 MHz (the
 `raster` engine: 16,226 LUT); Yosys ASAP7: 72,649 µm² at 1,130 MHz. No
 `sim_gate` entry runs GEOM (`ci/testcases/sim_graphics.yaml` has none).
+
+### 4.12 One front end per cluster
+
+`VX_geom_core` holds the pass (`VX_geom_pipe`), a registered request buffer on
+its L2 line port (`VX_mem_bus_slice`; the response is the L2's registered
+output), and the record fork (`VX_stream_fork`,
+lockstep): one two-entry output buffer per engine (`VX_elastic_buffer`, SIZE 2,
+registered output). A record leaves the writer once every engine's buffer has
+room, so an engine runs at most two records ahead of the slowest. Every output
+the unit drives (records, line requests, busy) comes from registers.
+
+- *Gain:* K − 1 fewer copies of the unit than one front end per engine
+  (rtx5080, K = 6: ≈ 603K LUT, 365K FF, 275 DSP, 3.9M ASIC cells, from the
+  Beacon `geom` key), and one stream of record writes on the cluster's L2 port
+  instead of K identical ones. No sort, since per-bin order is the stream
+  order. The records are written through the cluster's L2, the one its
+  fragment cores miss to, so the release rule
+  ([§4.8](#48-release-window)) holds for every engine.
+- *Cost:* the fork's buffers (K × 2 records of 528 bits) and one cycle of
+  record latency, against a pass of thousands of cycles. The Beacon key
+  `geom_core` gates the unit with K = 2: 121,501 LUT, 76,639 FF against the
+  pipe's 120,198 LUT, 72,955 FF. Cycles at 1 and 2 engines stay within 0.7 %
+  of one front end per engine (rtlsim: geomorder 8,956,066 against 8,962,008;
+  geombench at 2 engines 5,972,598 against 5,936,420).
+- *Forward progress:* the slowest engine's pop frees the writer; an engine's
+  walk waits only on its own buffer, and a bin's records stay in one engine,
+  so no engine waits on another. Stress case: geombench at four engines
+  (2,048 random 6-pixel triangles), where the buffers fill and the writer
+  stalls on the slowest engine.
+- *Alternatives:* a front end per engine repeats the same reads, setup and
+  writes K times for the same records. One front end for the device would need
+  a cross-cluster network and writes into every cluster's L2; each cluster
+  still runs the whole pass. Splitting primitives across engines would need
+  records exchanged between engines and a reorder per bin, which is the SIMT
+  path's sort.
+
+NVIDIA's analogue: the per-SM PolyMorph engines fetch and transform primitives,
+and the work distribution crossbar sends each one to the raster engine of the
+GPC that owns its screen tiles. Here one unit per cluster plays the PolyMorph
+role for the cluster's engines, and the broadcast plus each engine's bin filter
+([§3.8](#38--bin-expander)) plays the crossbar's.
 
 ---
 
@@ -522,15 +565,21 @@ c4a8d1956, Vivado: 118,157 LUT, 74,619 FF, 54 DSP, 0 BRAM at 302.5 MHz (the
   enough only for 64-byte lines; with `VX_CFG_L2_WORD_SIZE` = 128 a line spans
   4 `rast_vary_t` and 2 is too small (SimX derives 3). No configuration in the
   tree uses another line size.
-- **Throughput:** does not scale with the engine count ([§4.11](#411-performance-model)).
+- **Throughput:** does not scale with the cluster or engine count ([§4.11](#411-performance-model)).
 
 ---
 
 ## 6. How is it checked and configured?
 
-**SimX model** ([`raster_geom.cpp`](../../sim/simx/raster/raster_geom.cpp)).
-Values: the same C source in binary32 with no contraction, through a
-line-buffer accessor. Timing as the RTL is written:
+**SimX model** ([`geom_core.cpp`](../../sim/simx/geom/geom_core.cpp), the
+cluster unit `GeomCore`, and
+[`geom_frontend.cpp`](../../sim/simx/geom/geom_frontend.cpp), its pipeline).
+`GeomCore` takes the KMU's kick, the DCR writes and the L2 port, and sends each
+released record to `RasterCore::geom_rec_in` (latency 0, one record; a record
+there keeps its out-FIFO slot until the walk takes it, as in the RTL with one
+engine) and its busy level on a port. SimX models one raster engine per
+cluster, so it is the K = 1 build. Values: the same C source in binary32 with
+no contraction, through a line-buffer accessor. Timing as the RTL is written:
 
 - prep and setup accept on their round boundaries with the knobs' II and
   latency; each generated module asserts at elaboration that its II and latency
@@ -550,8 +599,8 @@ the RTL takes 2–12) and the writer's line packing; neither bounds the rate.
 
 | level | cases |
 |---|---|
-| unit RTL vs C source | `make -C hw/unittest run-geom`: `raster_geom_setup` (bit-exact setup, incl. ±32K px, w ≈ 0, NaN/Inf), `raster_geom_fetch`, `raster_geom_core`, `raster_geom_cull`, `raster_geom_writer`, `raster_geom` (whole pass, out-of-order acknowledgements); each with a known-bad control |
-| Vulkan, SimX and rtlsim | `ci/testcases/vulkan.yaml`: `gfx-geom-smallcull`, `gfx-geomorder`, `gfx-geomcoherent(-l2)`, `gfx-geom-guardband`, `gfx-iaasm-geom`, `gfx-blendorder-geom`, `gfx-manyprims-geom-nocull`, `gfx-cullmatrix-geom`, the `-rtl` variants, and `ctl-*` controls (swapped pairs, release window 0, 1× cull, no edge fallback) |
+| unit RTL vs C source | `make -C hw/unittest run-geom`: `geom_setup` (bit-exact setup, incl. ±32K px, w ≈ 0, NaN/Inf), `geom_fetch`, `geom_engine`, `geom_cull`, `geom_writer`, `geom_pipe` (whole pass, out-of-order acknowledgements); each with a known-bad control |
+| Vulkan, SimX and rtlsim | `ci/testcases/vulkan.yaml`: `gfx-geom-smallcull`, `gfx-geomorder`, `gfx-geomcoherent(-l2)`, `gfx-geom-guardband`, `gfx-iaasm-geom`, `gfx-blendorder-geom`, `gfx-manyprims-geom-nocull`, `gfx-cullmatrix-geom`, the `-rtl` variants (`gfx-geomcoherent-l2-rtl` with two raster engines fed by one front end), and `ctl-*` controls (swapped pairs, release window 0, 1× cull, no edge fallback) |
 | model parity | `model_parity-geom-{cullmatrix,primitives,tess}` (`parity_geom`): records and small culls exact, busy cycles within tolerance, `-allfeat` variants; `ctl_model_parity-geom-cullmatrix_simx_ii256` must fail |
 | area, timing | `logic_gate`, `fpga_gate`, `asic_gate` key `geom` |
 
@@ -585,8 +634,8 @@ Known-bad controls, for tests only: `VX_DBG_GEOM_RELEASE_AHEAD`,
 - **Timing headers.** With each engine the generator writes
   `<module>_timing.vh` and `_timing.h` beside it: its II and latency
   (`VX_GEOM_{PREP,SETUP}_{II,LATENCY}`). The module asserts the first, SimX's
-  `raster_geom.cpp` times the engine by the second. Setup's are checked in with
-  it (`hw/rtl/raster/`); prep's are generated with it (`<build>/hw/raster/`).
+  `geom_frontend.cpp` times the engine by the second. Setup's are checked in
+  with it (`hw/rtl/geom/`); prep's are generated with it (`<build>/hw/geom/`).
 - **Unit latencies** (generated headers): FCVT 7, FDIV 32, FMA 9, FSQRT 32,
   IMUL 3, RCP 9, each including its operand register. Adds and multiplies use
   `VX_fma_unit_rtl` without fusion; setup's two fused multiply-adds (the Newton

@@ -32,9 +32,6 @@
 #include <util.h>
 #include <utility>
 #include <vector>
-#ifdef VX_CFG_EXT_GEOM_ENABLE
-#include "raster_geom.h"
-#endif
 
 using namespace vortex;
 
@@ -430,10 +427,6 @@ public:
     for (uint32_t s = 0; s < kNumSlices; ++s) {
       slices_.emplace_back();
     }
-#ifdef VX_CFG_EXT_GEOM_ENABLE
-    geom_ = std::make_unique<GeomFrontEnd>(simobject->name().c_str(), simobject->geom_req_out,
-                                           simobject->geom_rsp_in, cluster_id);
-#endif
   }
 
   void reset() {
@@ -446,6 +439,9 @@ public:
     frag_armed_  = false;
     arm_pending_ = false;
     reset_pack_state();
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    geom_busy_ = false;
+#endif
   }
 
   void set_frag_descriptor(uint64_t frag_entry, uint64_t frag_param) {
@@ -505,20 +501,25 @@ public:
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
   // VX_DCR_GEOM_ARG: the next frame takes its primitives from the geometry
-  // front end when non-zero. Not producer state: the kick reads it.
+  // front end when non-zero. Not producer state: the kick reads it. The
+  // engine keeps only whether each half is non-zero.
   void geom_dcr_write(uint32_t addr, uint32_t value) {
     if (addr == VX_DCR_GEOM_ARG_LO) {
-      geom_arg_ = (geom_arg_ & ~uint64_t(0xffffffff)) | value;
+      geom_arg_set_[0] = (value != 0);
     } else if (addr == VX_DCR_GEOM_ARG_HI) {
-      geom_arg_ = (geom_arg_ & uint64_t(0xffffffff)) | (uint64_t(value) << 32);
+      geom_arg_set_[1] = (value != 0);
     }
   }
-
-  const GeomFrontEnd::PerfStats &geom_perf_stats() const { return geom_->perf_stats(); }
 #endif
 
   void tick() {
     ++cycle_;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    // The geometry front end's busy level (sent on change, this cycle).
+    while (!simobject_->geom_busy_in.empty()) {
+      geom_busy_ = simobject_->geom_busy_in.pop();
+    }
+#endif
 
     // 0) A frame kick starts the producer on the next cycle, once per draw.
     //    Decoupled from the TILE_COUNT poll: a zero-tile or fully culled draw
@@ -845,9 +846,6 @@ private:
     geom_active_ = false;
     geom_cur_.reset();
     geom_walk_busy_ = false;
-    if (geom_) {
-      geom_->reset();
-    }
 #endif
   }
 
@@ -868,7 +866,7 @@ private:
 
   bool producer_idle() const {
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-    if (geom_active_ && (!geom_->idle() || geom_cur_ || geom_->out_valid())) {
+    if (geom_active_ && (geom_busy_ || geom_cur_ || !simobject_->geom_rec_in.empty())) {
       return false;
     }
 #endif
@@ -977,9 +975,9 @@ private:
     msaa_ = dcrs_.read(VX_DCR_RASTER_SAMPLES) == gfx_rast::RAST_MSAA_SAMPLES;
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-    if (geom_arg_ != 0) {
+    if (geom_arg_set_[0] || geom_arg_set_[1]) {
+      // The geometry front end got the same kick and runs the pass.
       geom_active_ = true;
-      geom_->start(geom_arg_, msaa_, scissor_left_, scissor_right_, scissor_top_, scissor_bottom_);
       return;
     }
 #endif
@@ -1242,14 +1240,14 @@ private:
   }
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-  // The geometry front end's producer step: step the front end, then take its
-  // next record into the bin walk, which accepts one only when it was idle at
-  // the start of the cycle.
+  // The geometry producer step: take the front end's next record into the bin
+  // walk, which accepts one only when it was idle at the start of the cycle.
   void geom_step() {
-    geom_->step(cycle_);
-    if (!geom_cur_ && !geom_walk_busy_ && geom_->out_valid()) {
-      geom_cur_ = geom_->out_front();
-      geom_->out_pop();
+    auto &rec_in = simobject_->geom_rec_in;
+    if (!geom_cur_ && !geom_walk_busy_ && !rec_in.empty()) {
+      GeomRec rec = rec_in.pop();
+      geom_cur_ = rec.prim;
+      geom_cols_ = rec.bin_cols;
       const GeomPrim &p = *geom_cur_;
       geom_bL_ = p.bbL >> kTileLogSize;
       geom_bR_ = (p.bbR - 1) >> kTileLogSize;
@@ -1268,7 +1266,7 @@ private:
     if (!geom_cur_) {
       return std::nullopt;
     }
-    const uint32_t cols = geom_->bin_cols();
+    const uint32_t cols = geom_cols_;
     // Skip the bins another cluster owns.
     while (geom_by_ <= geom_bB_ && !owns_bin(geom_by_ * cols + geom_bx_)) {
       geom_next_bin();
@@ -2189,12 +2187,14 @@ private:
   RasterCore::PerfStats perf_stats_;
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-  // Geometry front end: the armed pipe_arg_t, whether this frame runs on it,
-  // and the record being handed to the walk bin by bin.
-  std::unique_ptr<GeomFrontEnd> geom_;
-  uint64_t geom_arg_ = 0;
+  // Geometry front end: whether VX_DCR_GEOM_ARG's halves are non-zero, whether
+  // this frame runs on it, its busy level, and the record being handed to the
+  // walk bin by bin with its pass's bin-grid width.
+  bool geom_arg_set_[2] = {false, false};
   bool geom_active_ = false;
+  bool geom_busy_ = false;
   std::optional<GeomPrim> geom_cur_;
+  uint32_t geom_cols_ = 0;
   bool geom_walk_busy_ = false;
   uint32_t geom_bL_ = 0, geom_bR_ = 0, geom_bT_ = 0, geom_bB_ = 0;
   uint32_t geom_bx_ = 0, geom_by_ = 0;
@@ -2211,8 +2211,8 @@ RasterCore::RasterCore(const SimContext &ctx, const char *name, Cluster *cluster
     , rcache_req_out(this, kRcacheNumReqs)
     , rcache_rsp_in(this, kRcacheNumReqs, 2)
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-    , geom_req_out(this, GEOM_MEM_PORTS)
-    , geom_rsp_in(this, GEOM_MEM_PORTS, 2)
+    , geom_rec_in(this, 2)
+    , geom_busy_in(this, 2)
 #endif
 #if VX_CFG_RASTER_EARLYZ_ENABLED
     , earlyz_req_out(this, kOcacheNumReqs)
@@ -2250,10 +2250,6 @@ void RasterCore::set_frag_descriptor(uint64_t frag_entry, uint64_t frag_param) {
 #ifdef VX_CFG_EXT_GEOM_ENABLE
 void RasterCore::geom_dcr_write(uint32_t addr, uint32_t value) {
   impl_->geom_dcr_write(addr, value);
-}
-
-const GeomFrontEnd::PerfStats &RasterCore::geom_perf_stats() const {
-  return impl_->geom_perf_stats();
 }
 #endif
 

@@ -29,6 +29,8 @@ The directory/file layout of the Vortex codebase is as follows:
     - `rtu`: ray-tracing unit (BVH traversal, intersection)
     - `raster`, `tex`, `om`, `gfx`: graphics fixed-function pipeline
       (rasterizer, texture units, output merger, shared graphics logic)
+    - `geom`: the cluster's geometry front end (vertex fetch, setup, cull,
+      record writer, record fork to the raster engines)
     - `display`: display engine (scanout CRTC beside the command processor)
     - `afu`: FPGA accelerator functional unit shells (OPAE, XRT, AVED, Kria)
     - `interfaces`: SystemVerilog interfaces for inter-module communication
@@ -60,7 +62,8 @@ The directory/file layout of the Vortex codebase is as follows:
     hardware models, shared helpers) — never installed
   - `gfx`: graphics fixed-function software emitters
 - `sim`: simulators
-  - `simx`: cycle-approximate C++ simulator
+  - `simx`: cycle-approximate C++ simulator; its units mirror `hw/rtl`
+    (`geom`: the geometry front end, `raster`, `tex`, `om`, `rtu`, ...)
   - `rtlsim`: Verilator-based processor RTL simulator
   - `opaesim`: Intel OPAE AFU RTL simulator
   - `xrtsim`: Xilinx XRT AFU RTL simulator

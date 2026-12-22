@@ -272,17 +272,17 @@ for toml in "$SOURCE_DIR"/*.toml; do
     gen_header "$toml" "$CURRENT_DIR/sw/$name.h"  cpp     "$extra"
 done
 
-# generated RTL: <build>/hw/raster (every flow that reads hw/rtl/raster also
+# generated RTL: <build>/hw/geom (every flow that reads hw/rtl/geom also
 # reads this directory). The geometry front end's prep engine (~0.5 MB) is
 # generated here rather than kept in git, with the design point's recorded
 # options; it is regenerated when its generator changes. The generator writes
-# the engine's timing beside it (VX_raster_geom_prep_timing.vh/.h): the module
+# the engine's timing beside it (VX_geom_prep_timing.vh/.h): the module
 # asserts it, SimX reads it.
-GEOM_GEN_DIR="$CURRENT_DIR/hw/raster"
-GEOM_PREP_SV="$GEOM_GEN_DIR/VX_raster_geom_prep.sv"
+GEOM_GEN_DIR="$CURRENT_DIR/hw/geom"
+GEOM_PREP_SV="$GEOM_GEN_DIR/VX_geom_prep.sv"
 mkdir -p "$GEOM_GEN_DIR"
 geom_gen_stale=0
-for f in "$GEOM_PREP_SV" "$GEOM_GEN_DIR/VX_raster_geom_prep_timing.vh" "$GEOM_GEN_DIR/VX_raster_geom_prep_timing.h"; do
+for f in "$GEOM_PREP_SV" "$GEOM_GEN_DIR/VX_geom_prep_timing.vh" "$GEOM_GEN_DIR/VX_geom_prep_timing.h"; do
     [ -f "$f" ] || geom_gen_stale=1
 done
 for dep in hw/scripts/geom_setup_gen.py hw/scripts/geom_prep_prog.py hw/scripts/geom_setup_vectors.py configure; do

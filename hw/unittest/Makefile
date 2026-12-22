@@ -52,12 +52,12 @@ all:
 	$(MAKE) -C tex_bptc
 	$(MAKE) -C tfu_unit
 	$(MAKE) -C fp_rcp
-	$(MAKE) -C raster_geom_setup
-	$(MAKE) -C raster_geom_fetch
-	$(MAKE) -C raster_geom_core
-	$(MAKE) -C raster_geom_cull
-	$(MAKE) -C raster_geom_writer
-	$(MAKE) -C raster_geom
+	$(MAKE) -C geom_setup
+	$(MAKE) -C geom_fetch
+	$(MAKE) -C geom_engine
+	$(MAKE) -C geom_cull
+	$(MAKE) -C geom_writer
+	$(MAKE) -C geom_pipe
 	$(MAKE) -C serial_div_lanes
 	$(MAKE) -C alu_muldiv
 	$(MAKE) -C mem_req_pending
@@ -119,12 +119,12 @@ run:
 	$(MAKE) -C tex_bptc run
 	$(MAKE) -C tfu_unit run
 	$(MAKE) -C fp_rcp run
-	$(MAKE) -C raster_geom_setup run
-	$(MAKE) -C raster_geom_fetch run
-	$(MAKE) -C raster_geom_core run
-	$(MAKE) -C raster_geom_cull run
-	$(MAKE) -C raster_geom_writer run
-	$(MAKE) -C raster_geom run
+	$(MAKE) -C geom_setup run
+	$(MAKE) -C geom_fetch run
+	$(MAKE) -C geom_engine run
+	$(MAKE) -C geom_cull run
+	$(MAKE) -C geom_writer run
+	$(MAKE) -C geom_pipe run
 	$(MAKE) -C serial_div_lanes run
 	$(MAKE) -C alu_muldiv run
 	$(MAKE) -C mem_req_pending run
@@ -185,21 +185,21 @@ run-cta-dispatcher:
 # record writer: the release rule's coherence check passes, and fails on its
 # known-bad controls (a memory acknowledging before performing; a release
 # window shorter than a line's span).
-# (raster_geom_setup's watchdog allows -c cycles per vector: the a64s engine's
+# (geom_setup's watchdog allows -c cycles per vector: the a64s engine's
 # initiation interval is 64, the default, so it gets twice that)
 run-geom:
-	$(MAKE) -C raster_geom_setup run OPTS="-c 128"
-	$(MAKE) -C raster_geom_fetch run
-	$(MAKE) -C raster_geom_core run
-	$(MAKE) -C raster_geom_cull run
-	! $(MAKE) -C raster_geom_cull run OPTS=-c
-	$(MAKE) -C raster_geom_writer run
-	! $(MAKE) -C raster_geom_writer run OPTS=-e
-	$(MAKE) -C raster_geom_writer clean
-	! $(MAKE) -C raster_geom_writer run CONTROL=1
-	$(MAKE) -C raster_geom_writer clean
-	$(MAKE) -C raster_geom run
-	! $(MAKE) -C raster_geom run OPTS=-e
+	$(MAKE) -C geom_setup run OPTS="-c 128"
+	$(MAKE) -C geom_fetch run
+	$(MAKE) -C geom_engine run
+	$(MAKE) -C geom_cull run
+	! $(MAKE) -C geom_cull run OPTS=-c
+	$(MAKE) -C geom_writer run
+	! $(MAKE) -C geom_writer run OPTS=-e
+	$(MAKE) -C geom_writer clean
+	! $(MAKE) -C geom_writer run CONTROL=1
+	$(MAKE) -C geom_writer clean
+	$(MAKE) -C geom_pipe run
+	! $(MAKE) -C geom_pipe run OPTS=-e
 
 # TCU_LD's address unit, its 32 metadata lanes through an LSU port as wide as
 # the TCU (one batch) and a quarter as wide (four batches).
@@ -470,12 +470,12 @@ clean:
 	$(MAKE) -C tex_bptc clean
 	$(MAKE) -C tfu_unit clean
 	$(MAKE) -C fp_rcp clean
-	$(MAKE) -C raster_geom_setup clean
-	$(MAKE) -C raster_geom_fetch clean
-	$(MAKE) -C raster_geom_core clean
-	$(MAKE) -C raster_geom_cull clean
-	$(MAKE) -C raster_geom_writer clean
-	$(MAKE) -C raster_geom clean
+	$(MAKE) -C geom_setup clean
+	$(MAKE) -C geom_fetch clean
+	$(MAKE) -C geom_engine clean
+	$(MAKE) -C geom_cull clean
+	$(MAKE) -C geom_writer clean
+	$(MAKE) -C geom_pipe clean
 	$(MAKE) -C serial_div_lanes clean
 	$(MAKE) -C alu_muldiv clean
 	$(MAKE) -C mem_req_pending clean

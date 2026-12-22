@@ -118,7 +118,7 @@ endif
 # Add RASTER extension sources
 ifneq (,$(filter -DVX_CFG_EXT_RASTER_ENABLE, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/raster/VX_raster_pkg.sv
-	RTL_INCLUDE += -I$(RTL_DIR)/raster -I$(ROOT_DIR)/hw/raster
+	RTL_INCLUDE += -I$(RTL_DIR)/raster -I$(RTL_DIR)/geom -I$(ROOT_DIR)/hw/geom
 endif
 
 # Add OM extension sources

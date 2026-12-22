@@ -415,7 +415,7 @@ builds:
   interfaces: VX_tex_core
 
 # Geometry front end: vertex fetch, transform engines, cull, primitive writer
-# (VX_raster_geom), the RASTER front end GEOM adds.
+# (VX_geom_pipe), the RASTER front end GEOM adds.
 - id: geom
   platforms: [fpga, asic, vivado, yosys]
   group: graphics
@@ -423,6 +423,17 @@ builds:
   profile: fullgpu64
   xlen: 64
   configs: ""
+
+# The cluster's geometry front end unit: the pipe above, its registered L2
+# request and the record fork to two raster engines (VX_geom_core).
+- id: geom_core
+  platforms: [fpga, asic, vivado, yosys]
+  group: graphics
+  dut: geom_core
+  profile: fullgpu64
+  xlen: 64
+  configs: ""
+  interfaces: VX_geom_core
 
 # --- cp: the command processor ----------------------------------------------
 

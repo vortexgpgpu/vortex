@@ -385,9 +385,22 @@ public:
 #endif
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    // ── Cluster's geometry front end, created before the raster engine. Its
+    // record port is the engine's two-entry output buffer (VX_stream_fork
+    // OUT_BUF=3): latency 1, a freed slot reusable the next cycle. Its busy
+    // port reaches the engine with latency 0.
+    snprintf(sname, 100, "%s-geom-core", name.c_str());
+    geom_core_ = GeomCore::Create(sname, simobject_->id());
+#endif
     // ── Cluster-shared RASTER engine + rcache ───────────────────────────
     snprintf(sname, 100, "%s-raster-core", name.c_str());
     raster_core_ = RasterCore::Create(sname, simobject_);
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    raster_core_->geom_rec_in.set_registered_ready(true);
+    geom_core_->rec_out.bind(&raster_core_->geom_rec_in, 1);
+    geom_core_->busy_out.bind(&raster_core_->geom_busy_in, 0);
+#endif
 
     // rcache: read-only TLM Cache, config from VX_config.toml [rcache] section.
     snprintf(sname, 100, "%s-rcache", name.c_str());
@@ -468,13 +481,13 @@ public:
                                                 uint8_t(VX_CFG_L2_REPL_POLICY),
                                                 false,
                                             });
-        raster_core_->geom_req_out.at(0).bind(geom_wcache_->core_req_in.at(0));
-        geom_wcache_->core_rsp_out.at(0)->bind(&raster_core_->geom_rsp_in.at(0));
+        geom_core_->mem_req_out.at(0).bind(geom_wcache_->core_req_in.at(0));
+        geom_wcache_->core_rsp_out.at(0)->bind(&geom_core_->mem_rsp_in.at(0));
         bind_gfx_port(kGeomIn, CMMU_GEOM_IDX, *geom_wcache_->mem_req_out.at(0), *geom_wcache_->mem_rsp_in.at(0));
         continue;
     }
 #endif
-      bind_gfx_port(kGeomIn, CMMU_GEOM_IDX + i, raster_core_->geom_req_out.at(i), raster_core_->geom_rsp_in.at(i));
+    bind_gfx_port(kGeomIn, CMMU_GEOM_IDX + i, geom_core_->mem_req_out.at(i), geom_core_->mem_rsp_in.at(i));
     }
 #endif
 
@@ -690,10 +703,15 @@ public:
       return 0;
     }
     if (addr >= VX_DCR_RASTER_STATE_BEGIN && addr < VX_DCR_RASTER_STATE_END) {
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+      // The geometry front end mirrors the draw's samples and scissor.
+      geom_core_->dcr_write(addr, value);
+#endif
       return raster_core_->dcr_write(addr, value);
     }
 #ifdef VX_CFG_EXT_GEOM_ENABLE
     if (addr >= VX_DCR_GEOM_STATE_BEGIN && addr < VX_DCR_GEOM_STATE_END) {
+      geom_core_->dcr_write(addr, value);
       raster_core_->geom_dcr_write(addr, value);
       return 0;
     }
@@ -815,6 +833,9 @@ public:
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   RasterCore::Ptr& raster_core() { return raster_core_; }
 #endif
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+  GeomCore::Ptr &geom_core() { return geom_core_; }
+#endif
 
 private:
   Cluster*                    simobject_;
@@ -840,6 +861,9 @@ private:
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   RasterCore::Ptr             raster_core_;
   Cache::Ptr rcache_;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+  GeomCore::Ptr geom_core_;
+#endif
 #ifdef VX_DBG_GEOM_RCACHE_ACK
   Cache::Ptr geom_wcache_;
 #endif
@@ -990,3 +1014,8 @@ RasterCore::Ptr& Cluster::raster_core() {
 }
 #endif
 
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+GeomCore::Ptr &Cluster::geom_core() {
+  return impl_->geom_core();
+}
+#endif

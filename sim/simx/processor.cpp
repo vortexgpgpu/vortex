@@ -97,6 +97,9 @@ ProcessorImpl::ProcessorImpl()
   // Draw kicks: a grid-less start reaches every cluster's raster engine.
   for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
     kmu_->kick_out.at(i).bind(&clusters_.at(i)->raster_core()->kick_in);
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    kmu_->geom_kick_out.at(i).bind(&clusters_.at(i)->geom_core()->kick_in);
+#endif
   }
 #endif
 
@@ -392,7 +395,7 @@ int ProcessorImpl::run() {
     for (auto &cluster : clusters_) {
       raster0 += cluster->raster_core()->perf_stats().raster_cycles;
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-      const auto &g = cluster->raster_core()->geom_perf_stats();
+      const auto &g = cluster->geom_core()->perf_stats();
       geom_busy0 += g.busy_cycles;
       geom_recs0 += g.records;
       geom_culled0 += g.small_culled;
@@ -477,7 +480,7 @@ int ProcessorImpl::run() {
 #ifdef VX_CFG_EXT_GEOM_ENABLE
     uint64_t geom_busy1 = 0, geom_recs1 = 0, geom_culled1 = 0, geom_prims1 = 0, geom_jobs1 = 0;
     for (auto &cluster : clusters_) {
-      const auto &g = cluster->raster_core()->geom_perf_stats();
+      const auto &g = cluster->geom_core()->perf_stats();
       geom_busy1 += g.busy_cycles;
       geom_recs1 += g.records;
       geom_culled1 += g.small_culled;

@@ -10,7 +10,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""ctypes bridge to hw/unittest/raster_geom_setup/geom_setup_ref.cpp (built as a
+"""ctypes bridge to hw/unittest/geom_setup/geom_setup_ref.cpp (built as a
 shared library) for geom_setup_gen.py --check: the C reference, its output
 comparison and its constrained-random stimulus. Indices mirror geom_setup_ref.h."""
 import ctypes

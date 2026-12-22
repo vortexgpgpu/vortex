@@ -11,8 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Generator of VX_raster_geom_setup.sv, the triangle setup engine of the
-geometry front end (VX_raster_geom).
+"""Generator of VX_geom_setup.sv, the triangle setup engine of the
+geometry front end (VX_geom_pipe).
 
 The engine computes exactly what gfx_setup::setup_triangle (sw/common/
 gfx_setup.h) computes for a coverage-only triangle (the vortexpipe device front
@@ -42,8 +42,8 @@ once per round. A whole-engine clock enable stalls everything at once.
   geom_setup_gen.py --emit FILE    write the SystemVerilog (--ii, latencies; --trace
                                    adds a $display of every value under
                                    GEOM_SETUP_TRACE, for diffing against
-                                   evaluate()); for VX_raster_geom_setup and
-                                   VX_raster_geom_prep also <module>_timing.vh
+                                   evaluate()); for VX_geom_setup and
+                                   VX_geom_prep also <module>_timing.vh
                                    and <module>_timing.h beside it: the engine's
                                    II and latency, which SimX times it by
 """
@@ -803,7 +803,7 @@ class Share:
 # SystemVerilog
 # ---------------------------------------------------------------------------
 
-def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None, share=None):
+def emit(g, s, path, lat, trace=False, module='VX_geom_setup', title=None, share=None):
     ii = s.ii
     ulat = lambda c: lat[c] - OREG[0]   # the unit's own pipeline (the schedule adds the operand register)
     oreg_sigs = []                      # (name, decl) of each unit operand, registered with --oreg
@@ -856,7 +856,7 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
     if CE_SPLIT[0] and share is not None:
         w('// Clock enable in preserved copies, one per unit and per group of value registers, each a LUT')
         w('// of a flop copy of the output slot (--ce-split).')
-    knob = {'VX_raster_geom_setup': 'SETUP', 'VX_raster_geom_prep': 'PREP'}.get(module)
+    knob = {'VX_geom_setup': 'SETUP', 'VX_geom_prep': 'PREP'}.get(module)
     w('')
     w('`include "VX_fpu_define.vh"')
     if knob:
@@ -1155,7 +1155,7 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
                 w('        endcase')
                 w('    end')
                 Q = oreg(w, ue, [(f'{nm}_a', f'logic signed [{wa - 1}:0]'), (f'{nm}_b', f'logic signed [{wb - 1}:0]')])
-                inst(w, 'VX_raster_geom_imul', [('A_WIDTH', wa), ('B_WIDTH', wb), ('LATENCY', ulat("IMUL")), ('USE_DSP', 'USE_DSP')], nm,
+                inst(w, 'VX_geom_imul', [('A_WIDTH', wa), ('B_WIDTH', wb), ('LATENCY', ulat("IMUL")), ('USE_DSP', 'USE_DSP')], nm,
                      [('clk', 'clk'), ('enable', ue), ('dataa', Q(nm + '_a')), ('datab', Q(nm + '_b')), ('result', f'{nm}_r')])
             w('')
 
@@ -1577,7 +1577,7 @@ def main():
     ap.add_argument('--en-regs', action='store_true', help='registered per-register write enables and total operand multiplexers: no clock enable decodes the phase (Fmax; no cycle)')
     ap.add_argument('--ce-split', action='store_true', help='the clock enable in preserved copies, one per unit and per group of value registers, each from a flop copy of the output slot (Fmax; no cycle; needs --share)')
     ap.add_argument('--ctl-share-overlap', action='store_true', help='known-bad control: off-by-one register sharing')
-    ap.add_argument('--module', help='module name (default VX_raster_geom_setup / VX_raster_geom_prep)')
+    ap.add_argument('--module', help='module name (default VX_geom_setup / VX_geom_prep)')
     ap.add_argument('--trace', action='store_true', help='emit `ifdef GEOM_SETUP_TRACE value displays')
     ap.add_argument('--check', type=int, default=0)
     ap.add_argument('--ref', help='reference shared library (geom_setup_ref.so)')
@@ -1652,12 +1652,12 @@ def main():
             print(f' shared: {len(sh.regs)} registers, {bits} bits (MaxLive {sh.maxlive:.0f}), extra write-mux input bits {srcs}')
     if a.emit:
         if a.kernel == 'prep':
-            emit(g, s, a.emit, lat, a.trace, module=a.module or 'VX_raster_geom_prep',
+            emit(g, s, a.emit, lat, a.trace, module=a.module or 'VX_geom_prep',
                  title=['Primitive preparation engine of the geometry front end: gfx_pipe::pipe_prim_setup',
                         '(coverage only) up to its setup_triangle calls -- clip, line/point quads, polygon',
                         'modes -- bit-exact, one primitive every II cycles; up to three setup jobs out.'], share=sh)
         else:
-            emit(g, s, a.emit, lat, a.trace, module=a.module or 'VX_raster_geom_setup', share=sh)
+            emit(g, s, a.emit, lat, a.trace, module=a.module or 'VX_geom_setup', share=sh)
 
 
 if __name__ == '__main__':

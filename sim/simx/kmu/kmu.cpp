@@ -24,6 +24,9 @@ Kmu::Kmu(const SimContext &ctx, const char *name, uint32_t num_cores, uint32_t n
     , credit_in(this, num_cores, 2)
 #ifdef VX_CFG_EXT_RASTER_ENABLE
     , kick_out(num_clusters, SimEventLink<FrameKick>(this))
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    , geom_kick_out(num_clusters, SimEventLink<FrameKick>(this))
+#endif
 #endif
     , PC_(0)
     , entry_(0)
@@ -118,6 +121,11 @@ void Kmu::start() {
     for (auto& kick : kick_out) {
       kick.send({ctx_id_, PC_});
     }
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    for (auto &kick : geom_kick_out) {
+      kick.send({ctx_id_, PC_});
+    }
+#endif
   }
 #endif
   if (running_) {
