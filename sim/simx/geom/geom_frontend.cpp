@@ -201,7 +201,6 @@ public:
     stipple_run_ = 0;
     vp_table_.clear();
     cycle_ = 0;
-    out_held_ = 0;
   }
 
   void start(uint64_t arg_addr, bool msaa, uint32_t sl, uint32_t sr, uint32_t st, uint32_t sb) {
@@ -215,9 +214,8 @@ public:
     phase_ = Phase::DESC;
   }
 
-  void step(uint64_t cycle, uint32_t out_held) {
+  void step(uint64_t cycle) {
     cycle_ = cycle;
-    out_held_ = out_held;
     if (phase_ == Phase::IDLE) {
       return;
     }
@@ -241,7 +239,7 @@ public:
       break;
     case Phase::TAIL:
       this->drain_writer();
-      if (out_.empty() && out_held_ == 0 && meta_pending_ == 0 && store_q_.empty() && wbuf_.empty()) {
+      if (out_.empty() && meta_pending_ == 0 && store_q_.empty() && wbuf_.empty()) {
         phase_ = Phase::DONE;
       }
       break;
@@ -890,7 +888,7 @@ private:
           writer_free_ = cycle_ + (msaa_ ? 4 : 1);
           break;
         }
-        if (out_.size() + out_held_ >= kOutFifo) {
+        if (out_.size() >= kOutFifo) {
           break;
         }
         ++r.next;
@@ -1062,9 +1060,6 @@ private:
 
   Phase phase_ = Phase::IDLE;
   uint64_t cycle_ = 0;
-  // Records taken from the FIFO that the walk has not yet taken (the record
-  // port's occupancy): they still hold their FIFO slots.
-  uint32_t out_held_ = 0;
   uint64_t arg_addr_ = 0;
   bool msaa_ = false;
   uint32_t sc_left_ = 0, sc_right_ = 0, sc_top_ = 0, sc_bottom_ = 0;
@@ -1127,7 +1122,7 @@ void GeomFrontEnd::start(uint64_t arg_addr, bool msaa, uint32_t sl, uint32_t sr,
   impl_->start(arg_addr, msaa, sl, sr, st, sb);
 }
 
-void GeomFrontEnd::step(uint64_t cycle, uint32_t out_held) { impl_->step(cycle, out_held); }
+void GeomFrontEnd::step(uint64_t cycle) { impl_->step(cycle); }
 
 bool GeomFrontEnd::idle() const { return impl_->idle(); }
 

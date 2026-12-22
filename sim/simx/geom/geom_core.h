@@ -13,14 +13,16 @@
 
 #pragma once
 
-// The cluster's geometry front end unit (VX_CFG_EXT_GEOM_ENABLE), VX_geom_core
-// in the RTL: one per cluster, beside the raster engine. On the draw's kick with
-// VX_DCR_GEOM_ARG non-zero it runs the pass (GeomFrontEnd) and hands each
-// released record, in primitive order, to the raster engine's walk.
+// Mirrors: VX_geom_core
 //
-// SimX models one raster engine per cluster, so this is the RTL's one-engine
-// build: the record port is the writer's FIFO head (latency 0, one record), and
-// a record in it keeps its FIFO slot until the walk takes it.
+// The cluster's geometry front end unit (VX_CFG_EXT_GEOM_ENABLE): one per
+// cluster, beside the raster engines. On the draw's kick with VX_DCR_GEOM_ARG
+// non-zero it runs the pass (GeomFrontEnd) and hands each released record, in
+// primitive order, to the raster engine's walk.
+//
+// SimX models one raster engine per cluster. The record port is that engine's
+// two-entry output buffer (VX_stream_fork OUT_BUF=3): a record sent with
+// latency 1, the port's capacity 2, a freed slot reusable the next cycle.
 
 #include "geom_frontend.h"
 #include "types.h"

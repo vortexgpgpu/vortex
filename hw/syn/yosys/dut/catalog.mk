@@ -12,7 +12,7 @@
 # Optional: <dut>_CLOCKS, the DUT's clock ports besides clk as <port>=<MHz>,
 # each constrained asynchronous to clk (project.sdc), as in the Xilinx catalog.
 
-DUTS := cache core cp cp_dma fpu_unit kmu llc lmem tcu tcu_fedp tcu_umma gfx gfxvm tex raster om rtu geom dxa tfu vm tensor top vortex display
+DUTS := cache core cp cp_dma fpu_unit kmu llc lmem tcu tcu_fedp tcu_umma gfx gfxvm tex raster om rtu geom geom_core dxa tfu vm tensor top vortex display
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -105,12 +105,18 @@ om_INC := -I$(UNITTEST_DIR)/om_core
 om_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
 
 # The geometry front end (VX_geom_pipe, the a64s point) alone; RASTER's
-# package and defines, the unit needs no GEOM define of its own. ci/synth_gate.py
-# reads this name as written (the build directory is <PREFIX>_<top>), so it is
-# a literal.
-geom_TOP := VX_geom_pipe
+# package and defines, the unit needs no GEOM define of its own. VX_raster_geom
+# in a tree that keeps it under raster/, such as an --against-rev reference
+# (ci/synth_gate.py asks make for a computed top). Read when used.
+geom_TOP = $(if $(wildcard $(VORTEX_HOME)/hw/rtl/geom/VX_geom_pipe.sv),VX_geom_pipe,VX_raster_geom)
 geom_INC :=
 geom_CFG := -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_EXT_RASTER_ENABLE
+
+# The cluster's geometry front end unit (VX_geom_core) feeding two raster
+# engines, so the record fork is built.
+geom_core_TOP := VX_geom_core_top
+geom_core_INC := -I$(UNITTEST_DIR)/geom_core
+geom_core_CFG := -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_GEOM_ENABLE
 
 rtu_TOP := VX_rtu_core_top
 rtu_INC := -I$(UNITTEST_DIR)/rtu_core

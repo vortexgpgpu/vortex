@@ -80,10 +80,7 @@ public:
   void start(uint64_t arg_addr, bool msaa, uint32_t sc_left, uint32_t sc_right,
              uint32_t sc_top, uint32_t sc_bottom);
 
-  // `out_held`: records already taken from the FIFO that the walk has not yet
-  // taken; they keep their FIFO slots, as the RTL writer's FIFO is the walk's
-  // queue.
-  void step(uint64_t cycle, uint32_t out_held = 0);
+  void step(uint64_t cycle);
 
   // The pass is over: every record released and every write acknowledged.
   bool idle() const;

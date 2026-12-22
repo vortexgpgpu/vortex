@@ -180,11 +180,7 @@ module VX_graphics import VX_gpu_pkg::*
     VX_mem_bus_if #(
         .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (GEOM_TAG_WIDTH)
-    ) geom_core_bus_if [1] ();
-    VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
-        .TAG_WIDTH (GEOM_TAG_WIDTH)
-    ) geom_arb_bus_if [1] ();
+    ) geom_core_bus_if ();
     VX_geom_rec_if geom_rec_if [`VX_CFG_NUM_RASTER_CORES] ();
     wire geom_busy;
 
@@ -196,29 +192,14 @@ module VX_graphics import VX_gpu_pkg::*
         .reset      (reset),
         .dcr_bus_if (per_unit_dcr_bus_if[DCR_GEOM_IDX]),
         .launch_if  (per_core_raster_launch_if[`VX_CFG_NUM_RASTER_CORES]),
-        .mem_bus_if (geom_core_bus_if[0]),
+        .mem_bus_if (geom_core_bus_if),
         .rec_if     (geom_rec_if),
         .busy       (geom_busy)
     );
 
-    // the L2 port's registered request and response buffers
-    VX_mem_bus_arb #(
-        .NUM_INPUTS  (1),
-        .NUM_OUTPUTS (1),
-        .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
-        .TAG_WIDTH   (GEOM_TAG_WIDTH),
-        .TAG_SEL_IDX (0),
-        .ARBITER     ("R"),
-        .REQ_OUT_BUF (3),
-        .RSP_OUT_BUF (3)
-    ) geom_arb (
-        .clk        (clk),
-        .reset      (reset),
-        .bus_in_if  (geom_core_bus_if),
-        .bus_out_if (geom_arb_bus_if)
-    );
+    // the unit buffers its line port in both directions (mem_req_slice)
     VX_mem_bus_connect geom_mem_bus_connect (
-        .bus_in_if  (geom_arb_bus_if[0]),
+        .bus_in_if  (geom_core_bus_if),
         .bus_out_if (geom_mem_bus_if)
     );
 `endif

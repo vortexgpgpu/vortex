@@ -270,25 +270,9 @@ API order.
 **Decision: one front end per cluster feeds all the cluster's engines.**
 `VX_geom_core` is a cluster unit in `VX_graphics`, beside the K =
 `VX_CFG_NUM_RASTER_CORES` raster engines. It fetches, sets up and writes every
-primitive of the pass once and hands each released record to every engine;
-each engine walks only its own bins.
-- *Gain:* K − 1 fewer copies of the unit than one per engine (rtx5080, K = 6:
-  ≈ 603K LUT, 365K FF, 275 DSP, 3.9M ASIC cells, from the Beacon `geom` key),
-  and one stream of record writes on the cluster's L2 port instead of K
-  identical ones. No sort, since per-bin order is the stream order. The records
-  are written through the cluster's L2, the one its fragment cores miss to, so
-  the release rule holds for every engine.
-- *Cost:* a record fork. With K = 1 there is none: the writer's out FIFO head
-  goes to the engine, as when the unit was inside the engine. With K > 1 each
-  engine has a two-record queue (`VX_elastic_buffer`, registers) and a
-  record leaves the writer once every queue has room, so an engine runs at most
-  that many records ahead of the slowest.
-- *Alternatives:* a front end per engine (the earlier design) repeats the same
-  reads, setup and writes K times for the same records. One front end for the
-  device would need a cross-cluster network and writes into every cluster's
-  L2; each cluster still runs the whole pass. Splitting primitives across
-  engines would need records exchanged between engines and a reorder per bin,
-  which is the SIMT path's sort.
+primitive of the pass once and hands each released record to every engine
+through a record fork; each engine walks only its own bins. Gain, cost and
+alternatives: [§4.12](#412-one-front-end-per-cluster).
 
 ---
 
@@ -492,12 +476,14 @@ still takes one prep round.
   17 + 369 cycles ≈ 1,150 cycles after the kick, plus memory latency and the
   release window (2 more records, or the pass end).
 - **Scaling:** one front end per cluster, so the primitive rate does not grow
-  with the cluster or engine count ([§3.8](#3-how-does-it-work)); the walk does.
-  Draws of many small primitives are bound by the 64-cycle round on any device.
-  With K > 1 engines the record queues let an engine busy with a large
-  primitive fall up to two records behind the others before the writer waits.
-  A deeper queue does not help: at K = 4, 4 and 8 records take +0.01 % and
-  +0.13 % cycles against 2 (rtlsim, 2,048 random 6-pixel triangles).
+  with the cluster or engine count ([§4.12](#412-one-front-end-per-cluster));
+  the walk does. Draws of many small primitives are bound by the 64-cycle
+  round on any device. With K > 1 engines the fork's two-entry buffers let an
+  engine busy with a large primitive fall up to two records behind the others
+  before the writer waits. Two is the depth of the library's registered output
+  (`VX_stream_fork` `OUT_BUF` 3), not a tuned value; deeper buffers do not
+  help: at K = 4, 4 and 8 records per engine take +0.01 % and +0.13 % cycles
+  against 2 (rtlsim, 2,048 random 6-pixel triangles).
 
 **Counters:** none. GEOM has no MPM counters (its record and cull pulses are
 not connected). Simulation prints per pass: the RTL
@@ -510,6 +496,46 @@ same fields plus `geom_prims` and `geom_jobs` with `VX_SIMX_LAUNCH_LOG=1`.
 c4a8d1956, Vivado: 118,157 LUT, 74,619 FF, 54 DSP, 0 BRAM at 302.5 MHz (the
 `raster` engine: 16,226 LUT); Yosys ASAP7: 72,649 µm² at 1,130 MHz. No
 `sim_gate` entry runs GEOM (`ci/testcases/sim_graphics.yaml` has none).
+
+### 4.12 One front end per cluster
+
+`VX_geom_core` holds the pass (`VX_geom_pipe`), a registered request buffer on
+its L2 line port (`VX_mem_bus_slice`), and the record fork (`VX_stream_fork`,
+lockstep): one two-entry output buffer per engine (`VX_elastic_buffer`, SIZE 2,
+registered output). A record leaves the writer once every engine's buffer has
+room, so an engine runs at most two records ahead of the slowest. Every output
+the unit drives (records, line requests, busy) comes from registers.
+
+- *Gain:* K − 1 fewer copies of the unit than one front end per engine
+  (rtx5080, K = 6: ≈ 603K LUT, 365K FF, 275 DSP, 3.9M ASIC cells, from the
+  Beacon `geom` key), and one stream of record writes on the cluster's L2 port
+  instead of K identical ones. No sort, since per-bin order is the stream
+  order. The records are written through the cluster's L2, the one its
+  fragment cores miss to, so the release rule
+  ([§4.8](#48-release-window)) holds for every engine.
+- *Cost:* the fork's buffers (K × 2 records of 528 bits) and one cycle of
+  record latency, against a pass of thousands of cycles. The Beacon key
+  `geom_core` gates the unit with K = 2: 121,853 LUT, 77,683 FF against the
+  pipe's 120,198 LUT, 72,955 FF. Cycles at 1, 2 and 4 engines stay within
+  0.3 % of one front end per engine (rtlsim: geomorder 8,956,067 against
+  8,962,008; geombench at 2 engines 5,954,104 against 5,936,420).
+- *Forward progress:* the slowest engine's pop frees the writer; an engine's
+  walk waits only on its own buffer, and a bin's records stay in one engine,
+  so no engine waits on another. Stress case: geombench at four engines
+  (2,048 random 6-pixel triangles), where the buffers fill and the writer
+  stalls on the slowest engine.
+- *Alternatives:* a front end per engine repeats the same reads, setup and
+  writes K times for the same records. One front end for the device would need
+  a cross-cluster network and writes into every cluster's L2; each cluster
+  still runs the whole pass. Splitting primitives across engines would need
+  records exchanged between engines and a reorder per bin, which is the SIMT
+  path's sort.
+
+NVIDIA's analogue: the per-SM PolyMorph engines fetch and transform primitives,
+and the work distribution crossbar sends each one to the raster engine of the
+GPC that owns its screen tiles. Here one unit per cluster plays the PolyMorph
+role for the cluster's engines, and the broadcast plus each engine's bin filter
+([§3.8](#38--bin-expander)) plays the crossbar's.
 
 ---
 

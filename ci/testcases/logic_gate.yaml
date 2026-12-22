@@ -424,6 +424,17 @@ builds:
   xlen: 64
   configs: ""
 
+# The cluster's geometry front end unit: the pipe above, its registered L2
+# request and the record fork to two raster engines (VX_geom_core).
+- id: geom_core
+  platforms: [fpga, asic, vivado, yosys]
+  group: graphics
+  dut: geom_core
+  profile: fullgpu64
+  xlen: 64
+  configs: ""
+  interfaces: VX_geom_core
+
 # --- cp: the command processor ----------------------------------------------
 
 # The whole command processor beside Vortex in Vortex_gpu: ring fetch, unpack,

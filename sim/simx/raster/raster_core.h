@@ -62,8 +62,8 @@ public:
   SimPortInArray<MemRsp>     rcache_rsp_in;
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-  // The cluster's geometry front end (GeomCore): its released records, one at
-  // a time (the RTL writer's FIFO head), and its busy level.
+  // The cluster's geometry front end (GeomCore): its released records, through
+  // this engine's two-entry output buffer in the unit, and its busy level.
   SimPortIn<GeomRec> geom_rec_in;
   SimPortIn<bool> geom_busy_in;
 #endif

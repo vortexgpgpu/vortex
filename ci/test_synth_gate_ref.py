@@ -146,3 +146,28 @@ def test_every_generator_configure_runs_is_a_ref_path():
             "%s feeds the design but the reference takes this checkout's copy" % rel
     assert under_ref_paths("profiles/rtx5080.json")
     assert not under_ref_paths("hw/scripts/ram_fold.py")
+
+
+def test_computed_top_resolves_in_each_tree(tmp_path):
+    """A Yosys catalog top chosen by $(if $(wildcard ...)) (a renamed module)
+    names the work directory the flow builds in, in this checkout and in an
+    --against-rev reference that predates the rename."""
+    for name, has_new in (("new", True), ("old", False)):
+        home = tmp_path / name / "src"
+        (home / "hw" / "rtl" / "geom").mkdir(parents=True)
+        if has_new:
+            (home / "hw" / "rtl" / "geom" / "VX_geom_pipe.sv").write_text("")
+        dut = tmp_path / name / "build" / "hw" / "syn" / "yosys" / "dut"
+        dut.mkdir(parents=True)
+        (tmp_path / name / "build" / "config.mk").write_text(
+            "VORTEX_HOME ?= %s\n" % home)
+        (dut / "Makefile").write_text(
+            "ROOT_DIR := $(realpath ../../../..)\ninclude $(ROOT_DIR)/config.mk\n"
+            "include catalog.mk\n")
+        (dut / "catalog.mk").write_text(
+            "DUTS := geom raster\nraster_TOP := VX_raster_core_top\n"
+            "geom_TOP = $(if $(wildcard $(VORTEX_HOME)/hw/rtl/geom/"
+            "VX_geom_pipe.sv),VX_geom_pipe,VX_raster_geom)\n")
+        tops = synth_gate.Yosys.tops(None, str(dut))
+        assert tops == {"geom": "VX_geom_pipe" if has_new else "VX_raster_geom",
+                        "raster": "VX_raster_core_top"}

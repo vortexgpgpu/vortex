@@ -386,8 +386,10 @@ public:
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-    // ── Cluster's geometry front end, created before the raster engine: its
-    // record and busy ports reach the engine with latency 0.
+    // ── Cluster's geometry front end, created before the raster engine. Its
+    // record port is the engine's two-entry output buffer (VX_stream_fork
+    // OUT_BUF=3): latency 1, a freed slot reusable the next cycle. Its busy
+    // port reaches the engine with latency 0.
     snprintf(sname, 100, "%s-geom-core", name.c_str());
     geom_core_ = GeomCore::Create(sname, simobject_->id());
 #endif
@@ -395,7 +397,8 @@ public:
     snprintf(sname, 100, "%s-raster-core", name.c_str());
     raster_core_ = RasterCore::Create(sname, simobject_);
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-    geom_core_->rec_out.bind(&raster_core_->geom_rec_in, 0);
+    raster_core_->geom_rec_in.set_registered_ready(true);
+    geom_core_->rec_out.bind(&raster_core_->geom_rec_in, 1);
     geom_core_->busy_out.bind(&raster_core_->geom_busy_in, 0);
 #endif
 

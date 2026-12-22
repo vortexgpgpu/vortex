@@ -57,7 +57,7 @@
     <text x="156" y="67" class="t">cluster L2 — the front end's line port (a load goes before a store; through the cluster MMU under VM)</text>
 
     <rect x="60" y="96" width="1270" height="494" class="grp"/>
-    <text x="860" y="116" class="tt">VX_geom_core, one per cluster (①–⑦: VX_geom_pipe); ⑧ in each raster engine</text>
+    <text x="760" y="116" class="tt">VX_geom_core, one per cluster (①–⑦: VX_geom_pipe, then the record fork); ⑧ in each raster engine</text>
 
     <!-- ① fetch -->
     <rect x="80" y="130" width="250" height="170" rx="6" class="unit"/>
@@ -151,15 +151,15 @@
     <text x="994" y="470" class="lbl">record</text>
 
     <!-- ⑦ writer -->
-    <rect x="400" y="400" width="330" height="160" rx="6" class="unit"/>
-    <text x="412" y="424" class="num">⑦</text>
-    <text x="438" y="423" class="tb">Writer and release</text>
-    <text x="412" y="446" class="ts">pid = next record of the pass</text>
-    <text x="412" y="462" class="ts">read set + rast_vary_t → line writes</text>
-    <text x="412" y="482" class="ts">store queue ×4 lines</text>
-    <text x="412" y="498" class="ts">out FIFO ×4 records</text>
-    <text x="412" y="520" class="tt">release r once r, r+1, r+2 are</text>
-    <text x="412" y="536" class="tt">acknowledged (or the pass ended)</text>
+    <rect x="470" y="400" width="260" height="160" rx="6" class="unit"/>
+    <text x="482" y="424" class="num">⑦</text>
+    <text x="508" y="423" class="tb">Writer and release</text>
+    <text x="482" y="446" class="ts">pid = next record of the pass</text>
+    <text x="482" y="462" class="ts">read set + rast_vary_t → line writes</text>
+    <text x="482" y="482" class="ts">store queue ×4 lines</text>
+    <text x="482" y="498" class="ts">out FIFO ×4 records</text>
+    <text x="482" y="520" class="tt">release r once r, r+1, r+2 are</text>
+    <text x="482" y="536" class="tt">acknowledged (or the pass ended)</text>
     <path d="M 780 480 L 730 480" class="flow"/>
     <text x="738" y="470" class="lbl">kept</text>
     <path d="M 696 400 L 696 80" class="flow"/>
@@ -168,7 +168,7 @@
     <text x="720" y="380" class="lbl">acks ↓</text>
 
     <!-- ⑧ bins -->
-    <rect x="80" y="400" width="250" height="160" rx="6" class="unit"/>
+    <rect x="80" y="400" width="210" height="160" rx="6" class="unit"/>
     <text x="92" y="424" class="num">⑧</text>
     <text x="118" y="423" class="tb">Bin expander</text>
     <text x="92" y="446" class="ts">walks the bins the bbox</text>
@@ -177,8 +177,19 @@
     <text x="92" y="498" class="ts">passes on bin b only if</text>
     <text x="92" y="514" class="ts">b mod N = this engine</text>
     <text x="92" y="540" class="tt">VX_raster_bins</text>
-    <path d="M 400 480 L 330 480" class="flow"/>
-    <text x="336" y="470" class="lbl">record ×K</text>
+    <path d="M 320 480 L 290 480" class="flow"/>
+
+    <!-- record fork -->
+    <rect x="320" y="400" width="125" height="160" rx="6" class="box"/>
+    <text x="330" y="423" class="tb">Record fork</text>
+    <text x="330" y="446" class="ts">per engine: a</text>
+    <text x="330" y="462" class="ts">2-entry buffer,</text>
+    <text x="330" y="478" class="ts">registered out</text>
+    <text x="330" y="498" class="ts">lockstep: waits</text>
+    <text x="330" y="514" class="ts">on the slowest</text>
+    <text x="330" y="540" class="tt">VX_stream_fork</text>
+    <path d="M 470 480 L 445 480" class="flow"/>
+    <text x="296" y="392" class="lbl">record ×K</text>
 
     <text x="400" y="578" class="tt">Each cluster's front end runs this whole pass (same reads and record writes, through its own L2) for all its engines; only the bins passed on differ.</text>
   </g>

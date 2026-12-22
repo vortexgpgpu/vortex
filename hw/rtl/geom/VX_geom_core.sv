@@ -20,15 +20,21 @@
 // bins it owns. The records' writes go through the cluster's L2 port, where the
 // engines' fragment cores miss, so the release window holds for every engine.
 //
-// With one engine the record goes to it straight from the writer. With more,
-// the record leaves the writer once every engine's queue has room, so an engine
-// runs at most REC_QUEUE records ahead of the slowest. Two is enough: at four
-// engines, four and eight records are no faster than two (rtlsim, 2,048 random
-// 6-pixel triangles: +0.01 % and +0.13 % cycles), so the queue is two registers.
+// Each engine's record stream is the unit's registered output: a two-entry
+// output buffer per engine (VX_stream_fork, lockstep), so a record leaves the
+// writer once every engine's buffer has room and an engine runs at most two
+// records ahead of the slowest (geometry doc §4.12).
+//
+// Forward progress (V-FP-1) at the fork:
+// - release: the slowest engine pops its buffer, which frees the writer;
+// - no wait cycle: an engine's walk waits only on its own buffer, never on
+//   another engine or on the writer while records are in its buffer, and a
+//   bin's records stay in one engine, so no engine waits on another's order;
+// - stress case: geombench at four engines (2,048 random 6-pixel triangles),
+//   where the buffers fill and the writer stalls on the slowest engine.
 module VX_geom_core import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_OUTPUTS = 1,      // raster engines fed
-    parameter REC_QUEUE   = 2,      // records queued per engine, with more than one
     parameter LINE_SIZE   = `VX_CFG_L2_WORD_SIZE,
     parameter OUT_FIFO    = `VX_CFG_GEOM_OUT_FIFO,
     parameter STORE_QUEUE = `VX_CFG_GEOM_STORE_QUEUE,
@@ -53,7 +59,6 @@ module VX_geom_core import VX_gpu_pkg::*; #(
     output wire               busy
 );
     `UNUSED_SPARAM (INSTANCE_ID)
-    `STATIC_ASSERT (NUM_OUTPUTS == 1 || REC_QUEUE >= 1, ("invalid parameter: REC_QUEUE=%0d", REC_QUEUE))
 
     // ── DCRs ──────────────────────────────────────────────────────────
     wire dcr_wr = dcr_bus_if.req_valid && dcr_bus_if.req_data.rw;
@@ -97,9 +102,10 @@ module VX_geom_core import VX_gpu_pkg::*; #(
     // The kick is taken while no pass is in flight; the pass starts the cycle
     // after it, as the raster engines start their own walk.
     wire pipe_busy, pipe_out_valid, pipe_out_ready;
-    wire [NUM_OUTPUTS-1:0] q_pending;
+    wire [NUM_OUTPUTS-1:0] rec_valid;
     reg  start_r;
-    wire unit_busy = start_r || pipe_busy || (| q_pending);
+    // registered terms only: start_r, the pipe's active state, the output buffers' valid
+    wire unit_busy = start_r || pipe_busy || (| rec_valid);
 
     assign launch_if.ready = ~unit_busy;
     wire kick = launch_if.valid && launch_if.ready;
@@ -116,6 +122,7 @@ module VX_geom_core import VX_gpu_pkg::*; #(
 
     // ── the pipeline ──────────────────────────────────────────────────
     localparam TAG_WIDTH = 8;
+    localparam TAG_WIDTH_BUS = UUID_WIDTH + TAG_WIDTH;
     wire         req_rw, req_wrsp;
     wire [`VX_CFG_MEM_ADDR_WIDTH-`CLOG2(LINE_SIZE)-1:0] req_addr;
     wire [LINE_SIZE*8-1:0] req_data;
@@ -126,6 +133,13 @@ module VX_geom_core import VX_gpu_pkg::*; #(
     wire [3:0][15:0]  out_bbox;
     wire [15:0]       bin_cols;
     wire perf_record, perf_culled;
+
+    // the pipe's line port; its request leaves the unit through a registered
+    // output buffer (mem_req_slice below)
+    VX_mem_bus_if #(
+        .DATA_SIZE (LINE_SIZE),
+        .TAG_WIDTH (TAG_WIDTH_BUS)
+    ) pipe_bus_if();
 
     VX_geom_pipe #(
         .LINE_SIZE   (LINE_SIZE),
@@ -147,18 +161,18 @@ module VX_geom_core import VX_gpu_pkg::*; #(
         .sc_bottom (16'(dst_ymax)),
         .busy     (pipe_busy),
         .bin_cols (bin_cols),
-        .mem_req_valid  (mem_bus_if.req_valid),
+        .mem_req_valid  (pipe_bus_if.req_valid),
         .mem_req_rw     (req_rw),
         .mem_req_addr   (req_addr),
         .mem_req_data   (req_data),
         .mem_req_byteen (req_byteen),
         .mem_req_wrsp   (req_wrsp),
         .mem_req_tag    (req_tag),
-        .mem_req_ready  (mem_bus_if.req_ready),
-        .mem_rsp_valid  (mem_bus_if.rsp_valid),
-        .mem_rsp_data   (mem_bus_if.rsp_data.data),
-        .mem_rsp_tag    (mem_bus_if.rsp_data.tag.value),
-        .mem_rsp_ready  (mem_bus_if.rsp_ready),
+        .mem_req_ready  (pipe_bus_if.req_ready),
+        .mem_rsp_valid  (pipe_bus_if.rsp_valid),
+        .mem_rsp_data   (pipe_bus_if.rsp_data.data),
+        .mem_rsp_tag    (pipe_bus_if.rsp_data.tag.value),
+        .mem_rsp_ready  (pipe_bus_if.rsp_ready),
         .out_valid (pipe_out_valid),
         .out_pid   (out_pid),
         .out_head  (out_head),
@@ -171,68 +185,60 @@ module VX_geom_core import VX_gpu_pkg::*; #(
     // one process writes the whole request: CIRCT keeps a struct driven field by
     // field from several as an LLHD signal
     always_comb begin
-        mem_bus_if.req_data = '0;
-        mem_bus_if.req_data.rw        = req_rw;
-        mem_bus_if.req_data.addr      = req_addr;
-        mem_bus_if.req_data.data      = req_data;
-        mem_bus_if.req_data.byteen    = req_byteen;
-        mem_bus_if.req_data.attr[MEM_ATTR_WRSP_OFFS] = req_wrsp;
-        mem_bus_if.req_data.tag.value = req_tag;
+        pipe_bus_if.req_data = '0;
+        pipe_bus_if.req_data.rw        = req_rw;
+        pipe_bus_if.req_data.addr      = req_addr;
+        pipe_bus_if.req_data.data      = req_data;
+        pipe_bus_if.req_data.byteen    = req_byteen;
+        pipe_bus_if.req_data.attr[MEM_ATTR_WRSP_OFFS] = req_wrsp;
+        pipe_bus_if.req_data.tag.value = req_tag;
     end
-    `UNUSED_VAR ({mem_bus_if.rsp_data.tag.uuid, perf_record, perf_culled})
+    `UNUSED_VAR ({pipe_bus_if.rsp_data.tag.uuid, perf_record, perf_culled})
+
+    // The request is the unit's output, registered here. The response is
+    // registered on entry too, which keeps the line port's round trip the one
+    // SimX's geometry model times.
+    VX_mem_bus_slice #(
+        .DATA_SIZE   (LINE_SIZE),
+        .TAG_WIDTH   (TAG_WIDTH_BUS),
+        .REQ_OUT_BUF (3),
+        .RSP_OUT_BUF (3)
+    ) mem_req_slice (
+        .clk        (clk),
+        .reset      (reset),
+        .bus_in_if  (pipe_bus_if),
+        .bus_out_if (mem_bus_if)
+    );
 
     // ── records to the engines ────────────────────────────────────────
     // VX_geom_rec_if's data_t, packed in its field order
     localparam REC_W = `VX_RASTER_PID_BITS + 14 * 32 + 4 * 16;
     wire [REC_W-1:0] pipe_rec = {out_pid, out_head, out_bbox};
 
-    if (NUM_OUTPUTS == 1) begin : g_direct
-        // the writer's out FIFO is the engine's queue
-        assign rec_if[0].valid = pipe_out_valid;
-        assign rec_if[0].data  = pipe_rec;
-        assign pipe_out_ready  = rec_if[0].ready;
-        assign q_pending       = 1'b0;
-    end else begin : g_fork
-        // lockstep: the record enters every engine's queue in the same cycle
-        wire [NUM_OUTPUTS-1:0] q_ready_in;
-        wire all_ready = (& q_ready_in);
-        assign pipe_out_ready = all_ready;
-        localparam CNT_W = `CLOG2(REC_QUEUE + 2);
-        for (genvar i = 0; i < NUM_OUTPUTS; ++i) begin : g_out
-            VX_elastic_buffer #(
-                .DATAW   (REC_W),
-                .SIZE    (REC_QUEUE),
-                .OUT_REG (1),
-                .LUTRAM  (REC_QUEUE > 2)
-            ) queue (
-                .clk       (clk),
-                .reset     (reset),
-                .valid_in  (pipe_out_valid && all_ready),
-                .data_in   (pipe_rec),
-                .ready_in  (q_ready_in[i]),
-                .valid_out (rec_if[i].valid),
-                .data_out  (rec_if[i].data),
-                .ready_out (rec_if[i].ready)
-            );
-            // records pushed and not yet taken, so busy covers one in the queue's
-            // output register before its valid rises
-            reg [CNT_W-1:0] q_cnt;
-            wire q_push = pipe_out_valid && all_ready;
-            wire q_pop  = rec_if[i].valid && rec_if[i].ready;
-            always_ff @(posedge clk) begin
-                if (reset) begin
-                    q_cnt <= '0;
-                end else begin
-                    q_cnt <= q_cnt + CNT_W'(q_push) - CNT_W'(q_pop);
-                end
-            end
-            assign q_pending[i] = (q_cnt != '0);
-        end
-    end
+    wire [NUM_OUTPUTS-1:0][REC_W-1:0] rec_data;
+    wire [NUM_OUTPUTS-1:0] rec_ready;
 
-    for (genvar i = 0; i < NUM_OUTPUTS; ++i) begin : g_levels
+    VX_stream_fork #(
+        .NUM_OUTPUTS (NUM_OUTPUTS),
+        .DATAW       (REC_W),
+        .OUT_BUF     (3)
+    ) rec_fork (
+        .clk       (clk),
+        .reset     (reset),
+        .valid_in  (pipe_out_valid),
+        .data_in   (pipe_rec),
+        .ready_in  (pipe_out_ready),
+        .valid_out (rec_valid),
+        .data_out  (rec_data),
+        .ready_out (rec_ready)
+    );
+
+    for (genvar i = 0; i < NUM_OUTPUTS; ++i) begin : g_out
+        assign rec_if[i].valid    = rec_valid[i];
+        assign rec_if[i].data     = rec_data[i];
+        assign rec_ready[i]       = rec_if[i].ready;
         assign rec_if[i].bin_cols = bin_cols;
-        assign rec_if[i].busy     = start_r || pipe_busy || q_pending[i];
+        assign rec_if[i].busy     = start_r || pipe_busy || rec_valid[i];
     end
 
 endmodule

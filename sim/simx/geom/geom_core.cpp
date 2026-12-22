@@ -70,19 +70,23 @@ public:
       start_pending_ = (arg_ != 0);
     }
     if (start) {
-      fe_.start(arg_, msaa_, scissor_x_ & 0xffff, scissor_x_ >> 16, scissor_y_ & 0xffff, scissor_y_ >> 16);
+      // The scissor fields are VX_RASTER_DIM_BITS wide, as VX_geom_core keeps them.
+      constexpr uint32_t kDim = (1u << VX_RASTER_DIM_BITS) - 1;
+      fe_.start(arg_, msaa_, scissor_x_ & kDim, (scissor_x_ >> 16) & kDim,
+                scissor_y_ & kDim, (scissor_y_ >> 16) & kDim);
       active_ = true;
     } else if (active_) {
-      // A record in the port has not been taken: it keeps its FIFO slot.
+      // The record leaves the FIFO for the engine's two-entry output buffer
+      // (the port, capacity 2) and reaches the engine the next cycle.
       auto &out = simobject_->rec_out;
-      fe_.step(cycle_, out.size());
+      fe_.step(cycle_);
       if (fe_.out_valid() && !out.full()) {
-        out.send(GeomRec{fe_.out_front(), fe_.bin_cols()}, 0);
+        out.send(GeomRec{fe_.out_front(), fe_.bin_cols()}, 1);
         DT(4, simobject_->name() << " rec: pid=" << fe_.out_front().pid);
         fe_.out_pop();
       }
     }
-    const bool busy = start_pending_ || (active_ && (!fe_.idle() || fe_.out_valid()));
+    const bool busy = start_pending_ || (active_ && (!fe_.idle() || fe_.out_valid() || out_pending()));
     if (busy != busy_sent_) {
       simobject_->busy_out.send(busy, 0);
       busy_sent_ = busy;
@@ -92,6 +96,9 @@ public:
   const GeomFrontEnd::PerfStats &perf_stats() const { return fe_.perf_stats(); }
 
 private:
+  // records in the output buffer, in flight or not yet taken by the engine
+  bool out_pending() const { return simobject_->rec_out.size() != 0; }
+
   GeomCore *simobject_;
   GeomFrontEnd fe_;
   uint64_t cycle_ = 0;

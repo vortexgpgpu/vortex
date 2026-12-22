@@ -2211,7 +2211,7 @@ RasterCore::RasterCore(const SimContext &ctx, const char *name, Cluster *cluster
     , rcache_req_out(this, kRcacheNumReqs)
     , rcache_rsp_in(this, kRcacheNumReqs, 2)
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-    , geom_rec_in(this, 1)
+    , geom_rec_in(this, 2)
     , geom_busy_in(this, 2)
 #endif
 #if VX_CFG_RASTER_EARLYZ_ENABLED

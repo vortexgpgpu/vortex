@@ -75,7 +75,7 @@ shader, the device acceleration-structure encode hook).
 | [`sw/common/`](../../sw/common/) | ABIs shared by host, kernels, SimX and RTL tests (§2.2); setup math ([`gfx_setup.h`](../../sw/common/gfx_setup.h)); software raster, texture and merge code ([`gfx_sw.h`](../../sw/common/gfx_sw.h), [`gfx_frag_rast.h`](../../sw/common/gfx_frag_rast.h), [`gfx_frag_tex.h`](../../sw/common/gfx_frag_tex.h)); the tessellator ([`gfx_tess.h`](../../sw/common/gfx_tess.h)); the reference model |
 | [`sw/kernel/include/`](../../sw/kernel/include/) | [`vx_graphics.h`](../../sw/kernel/include/vx_graphics.h) (`vx_tex`, `vx_tex_cmp`, `vx_om_export`, `vx_frag_order_*`, fragment CSR readers), [`vx_raytrace.h`](../../sw/kernel/include/vx_raytrace.h) |
 | [`sim/simx/`](../../sim/simx/) | `raster/` (with `frag_order`), `geom/`, `tex/`, `om/`, `rtu/` |
-| [`hw/rtl/`](../../hw/rtl/) | `raster/` (with the GEOM stages), `tex/`, `om/`, `rtu/`, [`VX_graphics.sv`](../../hw/rtl/VX_graphics.sv) |
+| [`hw/rtl/`](../../hw/rtl/) | `raster/`, `geom/` (the cluster's geometry front end), `tex/`, `om/`, `rtu/`, [`VX_graphics.sv`](../../hw/rtl/VX_graphics.sv) |
 | [`tests/`](../../tests/) | §6 |
 
 ### 2.2 Cross-layer contracts

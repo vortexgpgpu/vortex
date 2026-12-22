@@ -18,7 +18,7 @@
 # A DUT's _CFG goes under the build's CONFIGS (build.mk): it enables the DUT's
 # unit, and a build's own flags win over it.
 
-DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom gfx gfxvm gpu_shell issue kmu llc lmem mem_unit tfu om om_unit raster raster_ez \
+DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom geom_core gfx gfxvm gpu_shell issue kmu llc lmem mem_unit tfu om om_unit raster raster_ez \
         rtu scope tcu tcu_fedp tcu_umma tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
@@ -179,6 +179,13 @@ geom_CFG := -DVX_CFG_EXT_RASTER_ENABLE
 # VX_raster_pkg imports VX_om_pkg (early-Z state) when OM is on, as in raster.
 geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEOM_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu
 geom_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+
+# The cluster's geometry front end unit (VX_geom_core: the pipe, its line-port
+# request buffer and the record fork) feeding two raster engines.
+geom_core_PRJ := VX_geom_core_top
+geom_core_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_GEOM_ENABLE
+geom_core_INC  = $(geom_INC) -I$(UNITTEST_DIR)/geom_core
+geom_core_PKG  = $(geom_PKG)
 
 # The raster engine with OM present, so its early-Z stage is built.
 raster_ez_PRJ := VX_raster_core_top

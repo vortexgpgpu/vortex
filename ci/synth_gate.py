@@ -274,6 +274,20 @@ def _make_var(text, name):
     return m.group(1).replace("\\\n", " ").strip() if m else ""
 
 
+def _make_eval(dut_root, name):
+    """A catalog variable's value as the DUT Makefile in dut_root resolves it
+    (its config.mk and catalog.mk included); "" if make cannot."""
+    try:
+        out = subprocess.run(
+            ["make", "-s", "--no-print-directory", "-C", dut_root,
+             "--eval=_vx_print_var: ; @echo $(%s)" % name, "_vx_print_var"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    return out[0] if len(out) == 1 else ""
+
+
 def dut_names(dut_root):
     """DUT ids declared by dut/catalog.mk."""
     return set(_make_var(_catalog(dut_root), "DUTS").split())
@@ -598,9 +612,16 @@ class Yosys(Tool):
 
     def tops(self, dut_root):
         """DUT -> top module, from dut/catalog.mk. The flow builds into
-        <PREFIX>_<top>, so the work directory is not knowable without it."""
+        <PREFIX>_<top>, so the work directory is not knowable without it. A
+        top the catalog computes (a $(if ...) between a module and its former
+        name, for an --against-rev reference that predates a rename) is read
+        from make in that tree, as the flow resolves it."""
         text = _catalog(dut_root)
-        return {d: _make_var(text, d + "_TOP") for d in _make_var(text, "DUTS").split()}
+        tops = {d: _make_var(text, d + "_TOP") for d in _make_var(text, "DUTS").split()}
+        for d, top in tops.items():
+            if "$" in top:
+                tops[d] = _make_eval(dut_root, d + "_TOP")
+        return tops
 
     def work_dir(self, dut_root, prefix, build):
         top = self.tops(dut_root).get(build["dut"])
