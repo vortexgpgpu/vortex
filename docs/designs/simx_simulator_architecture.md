@@ -62,7 +62,11 @@ instruction buffer is not full.
 
 The slice sends the PC to the icache, through its `IcacheL0`
 ([`icache_l0.cpp`](../../sim/simx/icache_l0.cpp)) when the
-[fetch L0](mlp_optimizations.md#fetch-l0) is on. With a
+[fetch L0](mlp_optimizations.md#fetch-l0) is on. The L0 ticks after its
+core and, as `VX_icache_l0` does, holds a fetch its lookup cannot take in a
+one-entry bypass buffer and answers through one response register. The latch
+from the scheduler frees a slot a cycle late, as the registered ready of
+`VX_warp_sched`'s request buffer does. With a
 [fetch group](mlp_optimizations.md#fetch-groups) of two, the response carries the
 instruction after the PC too, and decode takes it the next cycle, ahead of the
 slice's next response. With the C extension, the per-slice

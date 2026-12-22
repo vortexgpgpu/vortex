@@ -20,7 +20,9 @@ namespace vortex {
 // A fetch slice's L0 instruction cache, between the slice's icache port and the
 // core's icache: lines in two-way sets, each filled in beats of one L1 read, the
 // fetch's beat first. It takes the fetch from fetch's request register and
-// answers a hit the next cycle.
+// answers a hit the next cycle. It ticks after its core: the fetch request
+// register's ready is the one the core saw, and the response register frees in
+// the cycle fetch takes its response.
 // Mirrors: hw/rtl/cache/VX_icache_l0.sv
 class IcacheL0 : public SimObject<IcacheL0> {
 public:
@@ -42,9 +44,10 @@ public:
 protected:
   void on_reset();
   void on_tick();
-  // a latched fill waits for the cycle it is handled in, and a miss's other
-  // beats leave one a cycle with no request to wake the L0
-  bool busy() const { return fill_valid_ || seq_left_ != 0; }
+  // a latched fill waits for the cycle it is handled in, a held fetch for the
+  // lookup, and a miss's other beats leave one a cycle with no request to wake
+  // the L0
+  bool busy() const { return fill_valid_ || held_valid_ || seq_left_ != 0; }
 
 private:
   struct Line {
@@ -70,6 +73,10 @@ private:
   // the fill the L0 handles
   bool fill_valid_ = false;
   MemRsp fill_;
+
+  // the fetch the lookup could not take, held off the request port
+  bool held_valid_ = false;
+  MemReq held_;
 
   // a miss's beats after the fetch's: left to send, the next, its line and way
   uint32_t seq_left_ = 0;

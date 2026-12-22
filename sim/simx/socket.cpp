@@ -403,6 +403,7 @@ public:
       uint32_t core_id = simobject_->id() * cores_per_socket + i;
       snprintf(sname, 100, "%s-core%d", name.c_str(), i);
       cores_.at(i) = Core::Create(sname, core_id, simobject_);
+      cores_.at(i)->create_fetch_l0s();
     }
 
     // A core's dcache port reaches the dcache across the link to it,

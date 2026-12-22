@@ -114,6 +114,10 @@ public:
   void icache_l0_flush();
 #endif
 
+  // Creates the fetch slices' L0s, if any; the socket calls it right after
+  // creating the core, so that they tick after it.
+  void create_fetch_l0s();
+
   // Every request has left the paths of the given LSU blocks (bit b for
   // block b) to the data cache and the local memory's inputs of those blocks
   // (a barrier's memory drain).
