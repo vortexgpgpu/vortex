@@ -266,10 +266,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign e_req_pair[0]  = pair;
         assign e_req_block[0] = {sel2_r, sel_r};
 
-        // The first choice is the single arbiter's: the order moves to it
-        // every cycle. A pair taken moves the order past its second block; a
-        // second block left out is the next first choice.
-        wire [BLOCK_WIDTH-1:0] last_n = pair ? sel2_r : last_r;
+        // The first choice is the single arbiter's: the order moves only when
+        // the engine takes. A pair taken moves the order past its second
+        // block; a second block left out is the next first choice.
+        wire [BLOCK_WIDTH-1:0] last_n = pair ? sel2_r : (take_ready ? sel_r : last_r);
 
         // the first two requesting blocks after last_n, round-robin
         reg                   next_valid;
@@ -316,7 +316,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             end else begin
                 sel_valid_r <= next_valid;
                 pair_r      <= next2_valid && next_stays && next2_stays;
-                last_r      <= next_valid ? next : last_n;
+                last_r      <= last_n;
             end
             sel_r  <= next;
             sel2_r <= next2;
@@ -324,8 +324,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     end else if (NUM_BLOCKS > 1) begin : g_multi_arb
 
+        // the block the engine takes from next, and the last one it took
         reg                   sel_valid_r;
         reg [BLOCK_WIDTH-1:0] sel_r;
+        reg [BLOCK_WIDTH-1:0] last_r;
 
         wire take = sel_valid_r && e_req_ready[0];
 
@@ -337,29 +339,40 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign e_req_block[0] = sel_r;
         assign e_req_pair[0]  = 1'b0;
 
-        wire                   next_valid;
-        wire [BLOCK_WIDTH-1:0] next;
-        wire [NUM_BLOCKS-1:0]  next_onehot;
+        // The round-robin order moves only when the engine takes: a choice
+        // made while the engine is busy does not use up the block's turn, or
+        // an engine busy for a multiple of the block count would keep finding
+        // the same blocks chosen and starve the others.
+        wire [BLOCK_WIDTH-1:0] last_n = take ? sel_r : last_r;
 
-        VX_generic_arbiter #(
-            .NUM_REQS (NUM_BLOCKS),
-            .TYPE     ("R")
-        ) arbiter (
-            .clk          (clk),
-            .reset        (reset),
-            .requests     (in_valid),
-            .grant_index  (next),
-            .grant_onehot (next_onehot),
-            .grant_valid  (next_valid),
-            .grant_ready  (1'b1)
-        );
-        `UNUSED_VAR (next_onehot)
+        // the first requesting block after last_n, round-robin
+        reg                   next_valid;
+        reg [BLOCK_WIDTH-1:0] next;
+        always @(*) begin
+            next_valid = 1'b0;
+            next       = '0;
+            for (integer i = 1; i <= NUM_BLOCKS; ++i) begin
+                logic [BLOCK_WIDTH:0]   pos;
+                logic [BLOCK_WIDTH-1:0] blk;
+                pos = (BLOCK_WIDTH+1)'(last_n) + (BLOCK_WIDTH+1)'(i);
+                if (pos >= (BLOCK_WIDTH+1)'(NUM_BLOCKS)) begin
+                    pos = pos - (BLOCK_WIDTH+1)'(NUM_BLOCKS);
+                end
+                blk = pos[BLOCK_WIDTH-1:0];
+                if (in_valid[blk] && ~next_valid) begin
+                    next_valid = 1'b1;
+                    next       = blk;
+                end
+            end
+        end
 
         always @(posedge clk) begin
             if (reset) begin
                 sel_valid_r <= 1'b0;
+                last_r      <= BLOCK_WIDTH'(NUM_BLOCKS - 1);
             end else begin
                 sel_valid_r <= next_valid;
+                last_r      <= last_n;
             end
             sel_r <= next;
         end

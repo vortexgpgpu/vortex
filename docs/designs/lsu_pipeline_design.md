@@ -351,7 +351,10 @@ served in that pass.
 
 The default banks are single-ported. With several blocks sharing one engine,
 the arbiter chooses the block a cycle ahead, so the ready a block sees comes
-from a register.
+from a register. Its round-robin order moves only when the engine takes a
+request. If the order also moved in the cycles the engine is busy, an engine
+busy for a multiple of the block count would find the same blocks chosen each
+time it frees, and the others would starve.
 
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows. On single-ported banks, a DMA request seen in one cycle

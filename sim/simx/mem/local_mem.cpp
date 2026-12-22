@@ -125,7 +125,7 @@ protected:
     RspReg() : rsp(0) {}
   };
   std::vector<RspReg> rsp_regs_; // per block
-  uint32_t arb_last_;            // the round-robin arbiter's last choice
+  uint32_t arb_last_;            // the last block the engine took, round-robin
   bool sel_valid_;               // the block the engine takes from next cycle
   uint32_t sel_block_;
   bool pair_ = false;            // multi-request: the second block goes too
@@ -686,7 +686,8 @@ protected:
     for (uint32_t b = 0; b < n; ++b) {
       in_valid.at(b) = !simobject_->ReqIn.at(b).empty();
     }
-    if (sel_valid_ && s0_ready && in_valid.at(sel_block_)) {
+    bool take = sel_valid_ && s0_ready;
+    if (take && in_valid.at(sel_block_)) {
       Request r;
       r.ctx[0] = this->pop_ctx(sel_block_);
       r.n = 1;
@@ -694,11 +695,14 @@ protected:
         VX_ASSERT(can_pair(r.ctx[0].req, simobject_->ReqIn.at(sel2_block_).peek()), "a pair's requests changed");
         r.ctx[1] = this->pop_ctx(sel2_block_);
         r.n = 2;
-        arb_last_ = sel2_block_;
       }
       engine_.s0.push_back(std::move(r));
     }
-    int32_t next = this->pick(in_valid, arb_last_);
+    if (take) {
+      arb_last_ = pair_ ? sel2_block_ : sel_block_;
+    }
+    uint32_t last = arb_last_;
+    int32_t next = this->pick(in_valid, last);
     sel_valid_ = (next != -1);
     sel_block_ = (next != -1) ? next : 0;
     int32_t next2 = -1;
@@ -715,7 +719,7 @@ protected:
     sel2_block_ = (next2 != -1) ? next2 : 0;
   }
 
-  // The lowest eligible block after the last one chosen, round-robin.
+  // The lowest eligible block after `last`, round-robin.
   int32_t pick(const std::vector<bool>& eligible, uint32_t& last) {
     for (uint32_t i = 0; i < config_.num_blocks; ++i) {
       uint32_t b = (last + 1 + i) % config_.num_blocks;
@@ -729,17 +733,25 @@ protected:
 
   // The engine takes the block chosen for it the cycle before, if its request
   // is still there, then the next cycle's choice is made from the requests
-  // waiting at the start of this one.
+  // waiting at the start of this one. The round-robin order moves only when
+  // the engine takes: a choice made while the engine is busy does not use up
+  // the block's turn, or an engine busy for a multiple of the block count
+  // would keep finding the same blocks chosen and starve the others.
   void arbitrate(bool s0_ready) {
     uint32_t n = config_.num_blocks;
     std::vector<bool> in_valid(n);
     for (uint32_t b = 0; b < n; ++b) {
       in_valid.at(b) = !simobject_->ReqIn.at(b).empty();
     }
-    if (sel_valid_ && s0_ready && in_valid.at(sel_block_)) {
+    bool take = sel_valid_ && s0_ready;
+    if (take && in_valid.at(sel_block_)) {
       this->take(engine_, sel_block_);
     }
-    int32_t next = this->pick(in_valid, arb_last_);
+    if (take) {
+      arb_last_ = sel_block_;
+    }
+    uint32_t last = arb_last_;
+    int32_t next = this->pick(in_valid, last);
     sel_valid_ = (next != -1);
     sel_block_ = (next != -1) ? next : 0;
   }
