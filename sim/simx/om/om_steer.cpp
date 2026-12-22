@@ -52,7 +52,7 @@ void OmSteer::on_tick() {
       }
     } else if (req.flags.flush && flush_ != Flush::Pass) {
       if (flush_ == Flush::Idle) {
-        FlushReqOut.send(true, 1);
+        FlushReqOut.send(req.flags.fence_op, 1);
         flush_ = Flush::Wait;
       }
     } else if (ReqOut.try_send(req, 1)) {
