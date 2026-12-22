@@ -684,11 +684,9 @@ SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 		if (!bar_arrive && Outputs.at(block).full()) {
 			return RES_NONE;
 		}
-    if ((*wctl_p == WctlType::BAR || *wctl_p == WctlType::FRAG_RELEASE) && trace->eop) {
-      uint32_t blocks = warp_lsu_blocks(trace->wid);
-      if (!lsu_ready(trace, blocks)) {
-        return RES_NONE;
-      }
+    if ((*wctl_p == WctlType::BAR || *wctl_p == WctlType::FRAG_RELEASE) && trace->eop
+     && !this->mem_drained(trace)) {
+      return RES_NONE;
     }
     if (wctl_unit_->is_shared(trace)) {
 			return RES_WCTL;
