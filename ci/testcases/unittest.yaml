@@ -35,7 +35,8 @@ tests:
   - id: hw
     via: script
     run: "make -C hw/unittest"
-  # Every identifier in hw/rtl declared before its first use (IEEE 1800 6.10).
+  # Every identifier in hw/rtl and hw/unittest declared before its first use
+  # (IEEE 1800 6.10).
   # Vivado makes an undeclared assignment or connection target a new implicit
   # net in the using scope and leaves the real one undriven, while Verilator,
   # Yosys, sv2v and slang bind the later declaration, so no simulation or lint
@@ -47,7 +48,7 @@ tests:
     run: "python3 ci/decl_before_use.py --selftest"
     xlen: [32]
     needs: [pyslang]
-    touches: [hw/rtl, ci/decl_before_use.py, VX_config.toml]
+    touches: [hw/rtl, hw/unittest, ci/decl_before_use.py, VX_config.toml]
 
   # hw/scripts/ram_fold.py on a design that crosses every construct the pass
   # handles, simulated in lockstep against the unfolded design (Verilator and
