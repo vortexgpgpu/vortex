@@ -273,21 +273,29 @@ public:
   #ifdef SIMX_CLUSTER_UNIT_MMU
     uint32_t gfx_tlb_client = num_l1_tlb_clients + num_unit_tlb_clients;
     uint32_t num_tlb_clients = gfx_tlb_client + 1;
+    const uint32_t num_cluster_mmus = 1;
   #else
     uint32_t num_tlb_clients = num_l1_tlb_clients + num_unit_tlb_clients;
+    const uint32_t num_cluster_mmus = 0;
   #endif
     snprintf(sname, 100, "%s-l2tlb", name.c_str());
     l2tlb_ = L2Tlb::Create(sname, num_tlb_clients);
 
+    // A socket's MMUs share a TLB bus arbiter, and the sockets (and the
+    // cluster unit MMU) share the cluster's; each registers the request and
+    // the response, and the cluster's is a wire with one port. A miss leaves
+    // after its miss station's issue register and these stages, a fill after
+    // the L2 TLB's response register (its rsp_q_ hop) and these stages.
+    const uint32_t cluster_arb_stages = (sockets_per_cluster + num_cluster_mmus > 1) ? 1 : 0;
+    const uint32_t socket_link_stages = 1 + cluster_arb_stages;
+
     // A socket MMU's miss/fill link crosses from the socket's execution
-    // domain to the uncore. Both directions already leave through a
-    // registered stage (a miss after the MMU's input stage and link
-    // register, a fill after the L2 TLB's response register), so each
-    // output is itself the boundary: credit-gated, adding no cycle.
+    // domain to the uncore. Both directions leave through a registered stage,
+    // so each output is itself the boundary: credit-gated, adding no cycle.
     auto bind_tlb_link = [&](Socket::Ptr &socket, uint32_t mmu, uint32_t client) {
-      socket->tlb_miss_out(mmu).bind(&l2tlb_->ReqIn.at(client));
+      socket->tlb_miss_out(mmu).bind(&l2tlb_->ReqIn.at(client), 1 + socket_link_stages);
       socket->tlb_miss_out(mmu).set_boundary();
-      l2tlb_->RspOut.at(client).bind(&socket->tlb_fill_in(mmu));
+      l2tlb_->RspOut.at(client).bind(&socket->tlb_fill_in(mmu), socket_link_stages);
       l2tlb_->RspOut.at(client).set_boundary();
     };
     for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
@@ -313,8 +321,9 @@ public:
     gfx_mmu_ = Mmu::Create(sname, CMMU_NUM_REQS, VX_CFG_CTLB_SIZE, gfx_tlb_client,
                            false, true,
                            (VX_CFG_EXT_OM_ENABLED || VX_CFG_EXT_GEOM_ENABLED) != 0, true);
-    gfx_mmu_->TlbMissOut.bind(&l2tlb_->ReqIn.at(gfx_tlb_client));
-    l2tlb_->RspOut.at(gfx_tlb_client).bind(&gfx_mmu_->TlbFillIn);
+    // Its tlb_bus joins at the cluster arbiter, past the socket's.
+    gfx_mmu_->TlbMissOut.bind(&l2tlb_->ReqIn.at(gfx_tlb_client), 1 + cluster_arb_stages);
+    l2tlb_->RspOut.at(gfx_tlb_client).bind(&gfx_mmu_->TlbFillIn, cluster_arb_stages);
   #endif
 
 #endif

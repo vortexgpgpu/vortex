@@ -48,7 +48,10 @@ public:
   SimPortOutArray<MemReq> ReqOut;
   SimPortInArray<MemRsp> RspIn;
 
-  // Miss/fill link to the shared cluster TLB.
+  // Miss/fill link to the shared cluster TLB. The miss side is bound with its
+  // registered stages (the miss station's issue register, then the TLB bus
+  // arbiters'); the cluster TLB binds the fill side with the arbiters'
+  // response stages.
   SimPortOut<TlbReq> TlbMissOut;
   SimPortIn<TlbRsp> TlbFillIn;
 

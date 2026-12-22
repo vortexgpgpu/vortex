@@ -31,7 +31,9 @@ Mmu::Mmu(const SimContext& ctx,
   , ReqOut(this, num_ports)
   , RspIn(this, num_ports, 2)
   , TlbMissOut(this)
-  , TlbFillIn(this)
+  // Room for a fill per miss-station entry: the miss station takes a fill
+  // every cycle, so the link never holds one.
+  , TlbFillIn(this, VX_CFG_L1_TLB_MSHR_SIZE)
   , ClientIdleOut(this, num_clients)
   , num_ports_(num_ports)
   , ports_per_client_((num_clients != 0) ? (num_ports / num_clients) : num_ports)
@@ -318,7 +320,28 @@ void Mmu::on_tick() {
       e.clients |= uint64_t(1) << client_of(pr.first);
     }
   }
-  // 2b) Consume a fill: install the translation and mark its entry filled.
+  // 2b) Drain one parked request a cycle across the filled entries,
+  // round-robin: a translation replays, a fault or an unbound page kills.
+  // It runs ahead of the fill below: the drain selection and the payload
+  // reads are registered, so an entry drains from the cycle after its fill.
+  for (size_t n = 0; n < mshr_.size(); ++n) {
+    size_t i = (rr_drain_ + n) % mshr_.size();
+    auto &e = mshr_[i];
+    if (!e.valid || !e.filled || e.parked.empty()) {
+      continue;
+    }
+    auto [port, req] = e.parked.front();
+    e.parked.pop_front();
+    if (e.fault) {
+      kill_request(port, req);
+    } else {
+      replay_or_kill(port, req, e.ppn, e.flags, e.level);
+    }
+    rr_drain_ = uint32_t((i + 1) % mshr_.size());
+    break;
+  }
+
+  // 2c) Consume a fill: install the translation and mark its entry filled.
   // A fault installs nothing and kills its parked accesses instead: memory is
   // never touched, but every access that owes the pipeline a response still
   // gets one, so the warp can drain and the launch can be torn down. The
@@ -343,25 +366,6 @@ void Mmu::on_tick() {
     TlbFillIn.pop();
   }
 
-  // 2c) Drain one parked request a cycle across the filled entries,
-  // round-robin: a translation replays, a fault or an unbound page kills.
-  for (size_t n = 0; n < mshr_.size(); ++n) {
-    size_t i = (rr_drain_ + n) % mshr_.size();
-    auto &e = mshr_[i];
-    if (!e.valid || !e.filled || e.parked.empty()) {
-      continue;
-    }
-    auto [port, req] = e.parked.front();
-    e.parked.pop_front();
-    if (e.fault) {
-      kill_request(port, req);
-    } else {
-      replay_or_kill(port, req, e.ppn, e.flags, e.level);
-    }
-    rr_drain_ = uint32_t((i + 1) % mshr_.size());
-    break;
-  }
-
   // 3) Issue pending miss requests (one per tick over the shared link),
   // round-robin from the entry after the last issued one: while the link
   // backs up, a fixed lowest-first order would keep issuing refilled low
@@ -382,7 +386,7 @@ void Mmu::on_tick() {
     miss.amo = memop_is_amo(head.op);
     miss.client_id = client_id_;
     miss.slot = (uint32_t)i;
-    TlbMissOut.send(miss, 1 + INPUT_STAGE_LATENCY);
+    TlbMissOut.send(miss);
     DT(4, this->name() << " tlb-miss: " << miss);
     e.issued = true;
     rr_miss_ = uint32_t((i + 1) % mshr_.size());
@@ -392,7 +396,7 @@ void Mmu::on_tick() {
   // 3b) Drain fault reports on the same link. These carry no slot and
   // expect no fill, so they cannot be folded into the miss station.
   if (!reports_.empty() && !TlbMissOut.full()) {
-    TlbMissOut.send(reports_.front().second, 1);
+    TlbMissOut.send(reports_.front().second);
     reports_.pop_front();
   }
 
@@ -402,7 +406,7 @@ void Mmu::on_tick() {
   // parked list. Replays take the outgoing port, but a new miss can still park.
   // A new request spends one cycle in the RTL's input stage (the TLB tag
   // compare) before its lookup: hits and bypasses leave a cycle later than
-  // replays, and a miss reaches the walker a cycle later.
+  // replays, and a miss parks a cycle later.
   uint32_t selected = num_ports_;
   bool reserved_miss = false;
   for (uint32_t p = 0; p < num_ports_; ++p) {
@@ -470,6 +474,11 @@ void Mmu::on_tick() {
         ReqIn.at(p).pop();
       }
     } else {
+      // The lookup runs a cycle after the request enters the input stage, so
+      // a miss bids to park from then on.
+      if (ReqIn.at(p).head_cycle() + INPUT_STAGE_LATENCY > SimPlatform::instance().cycles()) {
+        continue;
+      }
       if (selected == num_ports_ || (selected < next_park_port_ && p >= next_park_port_)) {
         selected = p;
       }
