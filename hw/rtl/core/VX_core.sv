@@ -85,10 +85,12 @@ import VX_tcu_pkg::*;
     VX_txbar_bus_if     dxa_txbar_bus_if();
 `endif
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef TCU_WARP_WGMMA
     VX_txbar_bus_if     tcu_block_txbar_bus_if[`VX_CFG_NUM_TCU_BLOCKS]();
+`endif
 
     // The barrier unit's posted updates: with DXA its completions, first, then
-    // the WG_COMMIT arrivals. The DXA completion queue does not wait, so it
+    // the WG_COMMIT or tc.commit arrivals. The DXA completion queue does not wait, so it
     // has fixed priority; a TCU block holds its commits while its arrivals wait.
     localparam TXBAR_TCU_IDX = `VX_CFG_EXT_DXA_ENABLED;
     VX_txbar_bus_if     txbar_bus_in_if[TXBAR_TCU_IDX + 1]();
@@ -113,13 +115,23 @@ import VX_tcu_pkg::*;
 
     // the LSU blocks' memory paths
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_path_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lmem_store_empty;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty;
+    if (`VX_CFG_LMEM_ENABLED && `VX_CFG_LMEM_WR_ROW_ENABLED && (`VX_CFG_NUM_LSU_BLOCKS > 1)) begin : g_row_drain
+        assign lsu_store_empty = lsu_path_empty & lmem_store_empty;
+    end else begin : g_shared_drain
+        assign lsu_store_empty = lsu_path_empty;
+        `UNUSED_VAR (lmem_store_empty)
+    end
 `ifdef VX_CFG_LMEM_ENABLE
     VX_lsu_mem_if #(
         .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
         .DATA_SIZE (LSU_WORD_SIZE),
         .TAG_WIDTH (LSU_TAG_WIDTH)
     ) lsu_lmem_if[`VX_CFG_NUM_LSU_BLOCKS]();
+`else
+    assign lmem_store_empty = '1;
 `endif
     VX_mem_bus_if #(
         .DATA_SIZE (DCACHE_WORD_SIZE),
@@ -557,6 +569,9 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads;
 `endif
 `endif
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    VX_tcu_job_if       tcu_job_if [`VX_CFG_NUM_TCU_BLOCKS]();
+`endif
 
     VX_sfu_shared #(
         .INSTANCE_ID (`SFORMATF(("%s-sfu-shared", INSTANCE_ID)))
@@ -596,8 +611,15 @@ import VX_tcu_pkg::*;
         .abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
         .tcu_lmem_if      (tcu_lmem_if),
+    `endif
+    `ifdef TCU_WARP_WGMMA
         .block_txbar_bus_if (tcu_block_txbar_bus_if),
         .txbar_bus_if     (txbar_bus_in_if[TXBAR_TCU_IDX]),
+    `endif
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        .job_if           (tcu_job_if),
+        .tcu_bar_if       (txbar_bus_in_if[TXBAR_TCU_IDX]),
+        .cta_bcast        (cta_bcast),
     `endif
         .clk              (clk),
         .reset            (reset)
@@ -688,7 +710,7 @@ import VX_tcu_pkg::*;
                 .lsu_coalescer_misses (lsu_coalescer_misses[i]),
             `endif
                 .lsu_sched_empty      (lsu_sched_empty[i]),
-                .lsu_store_empty      (lsu_store_empty[i]),
+                .lsu_store_empty      (lsu_path_empty[i]),
                 .lsu_busy             (lsu_busy[i]),
             `ifdef VX_CFG_LMEM_ENABLE
                 .lmem_if              (lsu_lmem_if[i]),
@@ -709,11 +731,16 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                 .tcu_cta_conflict     (tcu_cta_conflict[i]),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+            `ifdef TCU_WARP_WGMMA
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
+            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
             `endif
+            `endif
+            `ifdef VX_CFG_TCU_UMMA_ENABLE
+                .tcu_job_if           (tcu_job_if[i]),
             `endif
                 .warp_shared_if       (warp_shared_if[i])
             );
@@ -923,7 +950,7 @@ import VX_tcu_pkg::*;
                     .lsu_coalescer_misses (lsu_coalescer_misses[i]),
                 `endif
                     .lsu_sched_empty      (lsu_sched_empty[i]),
-                    .lsu_store_empty      (lsu_store_empty[i]),
+                    .lsu_store_empty      (lsu_path_empty[i]),
                     .lsu_busy             (lsu_busy[i]),
                 `ifdef VX_CFG_LMEM_ENABLE
                     .lmem_if              (lsu_lmem_if[i]),
@@ -944,11 +971,16 @@ import VX_tcu_pkg::*;
                     .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                     .tcu_cta_conflict     (tcu_cta_conflict[i]),
                     .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+                `ifdef TCU_WARP_WGMMA
                     .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
+                `endif
                 `ifdef PERF_ENABLE
                     .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                     .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
                 `endif
+                `endif
+                `ifdef VX_CFG_TCU_UMMA_ENABLE
+                    .tcu_job_if           (tcu_job_if[i]),
                 `endif
                     .warp_shared_if       (warp_shared_if[i]),
                     .cta_bcast            (cta_bcast)
@@ -1008,7 +1040,7 @@ import VX_tcu_pkg::*;
                 .lsu_coalescer_misses (lsu_coalescer_misses),
             `endif
                 .lsu_sched_empty      (lsu_sched_empty),
-                .lsu_store_empty      (lsu_store_empty),
+                .lsu_store_empty      (lsu_path_empty),
                 .lsu_busy             (lsu_busy),
             `ifdef VX_CFG_LMEM_ENABLE
                 .lmem_if              (lsu_lmem_if),
@@ -1026,11 +1058,16 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready),
                 .tcu_cta_conflict     (tcu_cta_conflict),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
+            `ifdef TCU_WARP_WGMMA
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if),
+            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads),
             `endif
+            `endif
+            `ifdef VX_CFG_TCU_UMMA_ENABLE
+                .tcu_job_if           (tcu_job_if),
             `endif
             `ifdef VX_CFG_EXT_DXA_ENABLE
                 .dxa_req_bus_if       (block_dxa_req_bus_if),
@@ -1087,6 +1124,7 @@ import VX_tcu_pkg::*;
     `endif
     `ifdef VX_CFG_LMEM_ENABLE
         .lmem_if         (lsu_lmem_if),
+        .lmem_store_empty(lmem_store_empty),
     `endif
         .lsu_dcache_bus_if (lsu_dcache_bus_if),
         .dcr_flush_if    (dcr_flush_dcache_if),

@@ -1,17 +1,17 @@
 {
   "cache": {
     "clock_mhz": 1000,
-    "config_hash": "bf9b6ad167de7444",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "56b571c1e08790c7",
+    "configs": "",
     "dut": "cache",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 85,
+      "build_time_s": 50,
       "cells": 482460,
       "endpoints": 57988,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
@@ -27,29 +27,18 @@
     }
   },
   "core": {
-    "accepted": {
-      "against": "2be4bfa5e9c996c936d29a29e3216f143dbc17e1",
-      "regressions": [
-        {
-          "after": 47,
-          "before": null,
-          "kind": "new",
-          "name": "core/tcu_shared/wgmma/tbuf/bbuf/slot_swizzled.d"
-        }
-      ]
-    },
     "clock_mhz": 1000,
-    "config_hash": "1884e3bf387a2e4e",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "ca91aedbb5eddd74",
+    "configs": "",
     "dut": "core",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 485,
-      "cells": 144786243,
+      "build_time_s": 440,
+      "cells": 144452611,
       "endpoints": 3576704,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
@@ -117,17 +106,17 @@
   },
   "fpu": {
     "clock_mhz": 1000,
-    "config_hash": "5a4c22c0dcebfcdd",
-    "configs": "-DVX_CFG_FPU_TYPE_STD -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "2e3a67d0202dc5eb",
+    "configs": "-DVX_CFG_FPU_TYPE_STD",
     "dut": "fpu_unit",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 320,
+      "build_time_s": 210,
       "cells": 28880358,
       "endpoints": 1541076,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
@@ -144,17 +133,17 @@
   },
   "kmu": {
     "clock_mhz": 1000,
-    "config_hash": "a1bc1561c78823b2",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "aa8e8cf21398ed0e",
+    "configs": "",
     "dut": "kmu",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 25,
-      "cells": 9065,
-      "endpoints": 1318,
+      "build_time_s": 15,
+      "cells": 9062,
+      "endpoints": 1316,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
@@ -171,17 +160,17 @@
   },
   "llc": {
     "clock_mhz": 1000,
-    "config_hash": "e5c308bd4d12153e",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "72f05d76d81492a1",
+    "configs": "",
     "dut": "llc",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 1110,
+      "build_time_s": 755,
       "cells": 33458269,
       "endpoints": 1786133,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },
@@ -198,17 +187,17 @@
   },
   "lmem": {
     "clock_mhz": 1000,
-    "config_hash": "b0a3beb0a0219b58",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "d93de90c12edc6d4",
+    "configs": "",
     "dut": "lmem",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 70,
-      "cells": 446417,
+      "build_time_s": 55,
+      "cells": 443633,
       "endpoints": 73855,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },

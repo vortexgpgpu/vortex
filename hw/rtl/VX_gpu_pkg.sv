@@ -415,6 +415,67 @@ package VX_gpu_pkg;
         return f;
     endfunction
 
+    // The channel field folds only bits retained in the local address.
+    function automatic logic [63:0] l2_slice_fold(input logic [63:0] high, input integer channel_bits);
+        logic [63:0] taps, folded;
+        folded = '0;
+        if (channel_bits != 0) begin
+            for (integer i = 0; i < 64; ++i) begin
+                taps[i] = ((i % channel_bits) == 0);
+            end
+            for (integer i = 0; i < 64; ++i) begin
+                if (i < channel_bits) begin
+                    folded[i] = ^(high & (taps << i));
+                end
+            end
+        end
+        return folded;
+    endfunction
+
+    // Keep the bit just above the first channel selector in the local address.
+    function automatic logic [63:0] l2_slice_swap_bits(input logic [63:0] addr, input integer granule_bits);
+        logic [63:0] differs;
+        differs = ((addr >> granule_bits) ^ (addr >> (granule_bits + 1))) & 64'd1;
+        return addr ^ ((differs | (differs << 1)) << granule_bits);
+    endfunction
+
+    function automatic logic [63:0] l2_slice_channel(input logic [63:0] addr, input integer granule_bits, input integer channel_bits);
+        logic [63:0] swapped;
+        if (channel_bits == 0) begin
+            return '0;
+        end
+        swapped = l2_slice_swap_bits(addr, granule_bits);
+        return ((swapped >> (granule_bits + 1)) & ((64'd1 << channel_bits) - 1))
+             ^ l2_slice_fold(addr >> (granule_bits + channel_bits + 1), channel_bits);
+    endfunction
+
+    function automatic logic [63:0] l2_slice_local_addr(input logic [63:0] addr, input integer granule_bits, input integer channel_bits);
+        logic [63:0] swapped;
+        if (channel_bits == 0) begin
+            return addr;
+        end
+        swapped = l2_slice_swap_bits(addr, granule_bits);
+        return ((addr >> (granule_bits + channel_bits + 1)) << (granule_bits + 1))
+             | (swapped & ((64'd1 << (granule_bits + 1)) - 1));
+    endfunction
+
+    function automatic logic [63:0] l2_slice_physical_addr(
+        input logic [63:0] local_addr,
+        input logic [63:0] channel,
+        input integer granule_bits,
+        input integer channel_bits
+    );
+        logic [63:0] high, swapped;
+        if (channel_bits == 0) begin
+            return local_addr;
+        end
+        high = local_addr >> (granule_bits + 1);
+        swapped = (high << (granule_bits + channel_bits + 1))
+                | ((channel ^ l2_slice_fold(high, channel_bits)) << (granule_bits + 1))
+                | (local_addr & ((64'd1 << (granule_bits + 1)) - 1));
+        return l2_slice_swap_bits(swapped, granule_bits);
+    endfunction
+
     // Cache set-index hash: XORed into the raw set bits, an XOR fold of the
     // line's tag, so a power-of-two stride that keeps the raw set fixed walks
     // the sets instead. The tag is stored unchanged, so XORing the same fold
@@ -1287,6 +1348,19 @@ package VX_gpu_pkg;
     // WG_COMMIT: a barrier arrival once the warp's earlier WGMMAs have read their operands
     localparam INST_TCU_WG_COMMIT  = 4'h6;
 `endif
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    // TMEM transfers (one uop per register), allocation and tcgen05-style ops.
+    // op_args.tcu: fmt_s = register count - 1 (macro), fmt_d = register index
+    // (uop), a_from_smem = the transfer shape (fragment, else one lane per
+    // thread).
+    localparam INST_TCU_TMEM_LD    = 4'h9;
+    localparam INST_TCU_TMEM_ST    = 4'h7;
+    localparam INST_TCU_TC_CP      = 4'h8;
+    localparam INST_TCU_TMEM_ALLOC   = 4'hA;
+    localparam INST_TCU_TMEM_DEALLOC = 4'hB;
+    localparam INST_TCU_TC_MMA       = 4'hC;
+    localparam INST_TCU_TC_COMMIT    = 4'hD;
+`endif
     localparam INST_TCU_BITS = 4;
 `endif
 
@@ -1535,7 +1609,10 @@ package VX_gpu_pkg;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] param;
         logic [KMU_CTX_ID_BITS-1:0]        ctx_id;
         logic [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size;
-        logic [`VX_CFG_NUM_WARPS-1:0]      lmem_slots; // see lmem_slots_fit
+        logic [`VX_CFG_NUM_WARPS-1:0]      lmem_slots; // see lmem_slots_fit (and the TMEM budget)
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        logic                              tmem;   // TMEM can further restrict CTA admission
+    `endif
         kmu_compute_args_t                 args;
     `ifdef KMU_LANE_PAYLOAD_ENABLE
         logic                              has_lane_payload;
@@ -1552,6 +1629,18 @@ package VX_gpu_pkg;
             lmem_slots_fit[m-1] = (m == 1) || (stride == '0)
                 || ((`VX_CFG_LMEM_LOG_SIZE+NW_WIDTH+2)'(stride) <= (`VX_CFG_LMEM_LOG_SIZE+NW_WIDTH+2)'(`VX_CFG_LMEM_SIZE / m));
         end
+    endfunction
+
+    function automatic logic kmu_slots_valid(input kmu_req_t req);
+        logic [`VX_CFG_NUM_WARPS-1:0] slots;
+        slots = lmem_slots_fit(req.aligned_lmem_size);
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        // The TMEM budget can only narrow the slots the LMEM footprint fits.
+        if (req.tmem) begin
+            return (req.lmem_slots & ~slots) == '0;
+        end
+    `endif
+        return req.lmem_slots == slots;
     endfunction
 
     // ── KMU launch messages ──────────────────────────────────────────────
@@ -2157,6 +2246,13 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] wgmma_stalls;      // cycles: WGMMA valid but stalled (tbuf or mdata)
         logic [PERF_CTR_BITS-1:0] wgmma_instrs;      // WGMMA µops executed
         logic [PERF_CTR_BITS-1:0] tbuf_stalls;         // cycles: WGMMA valid but stalled (uop cannot enter TCU core because tbuf data not ready)
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        logic [PERF_CTR_BITS-1:0] mma_busy;          // block-cycles a tensor-op MMA step fired
+        logic [PERF_CTR_BITS-1:0] opnd_waits;        // cycles a running tensor op waits on operands
+        logic [PERF_CTR_BITS-1:0] job_other;         // cycles of op drain or tc.cp only
+        logic [PERF_CTR_BITS-1:0] idle;              // cycles with no tensor-op work
+        logic [PERF_CTR_BITS-1:0] tmem_xfers;        // tmem.ld/st transfers
+    `endif
     } tcu_perf_t;
 `endif
 
@@ -2346,18 +2442,17 @@ package VX_gpu_pkg;
     } lsu_rsp_data_t;
 
     // DXA lmem tag and attr widths on the LMEM DMA row-write port.
-    localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + 1);
+    localparam DXA_LMEM_DONE_W = (BAR_ADDR_W + 1);
     localparam DXA_LMEM_ENGINE_TAG_W = UUID_WIDTH + 1;
     localparam DXA_LMEM_TAG_W = DXA_LMEM_ENGINE_TAG_W + NC_BITS;
     localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
 
-    // TCU lmem tag and attr widths on the LMEM DMA row-read port.
-    // Masters into the TCU LMEM port: BLOCK_SIZE abufs + 1 shared bbuf.
-    // (Sparse metadata does not fetch from LMEM — it preloads into the
-    // VX_tcu_sp_meta SRAM via TCU_LD ahead of the MMA dispatch.)
+    // TCU lmem tag and attr widths for DMA arb.
+    // Masters into the TCU LMEM port: BLOCK_SIZE abufs + 1 shared bbuf, and
+    // the tensor-job copy engine in UMMA builds.
     localparam TCU_LMEM_ATTR_W = 1;
     localparam TCU_LMEM_BLK_TAG_W = UUID_WIDTH + 1;
-    localparam TCU_LMEM_NUM_MASTERS = `VX_CFG_NUM_TCU_BLOCKS + 1;
+    localparam TCU_LMEM_NUM_MASTERS = `VX_CFG_NUM_TCU_BLOCKS + 1 + `VX_CFG_TCU_UMMA_ENABLED;
     localparam TCU_LMEM_TAG_W = TCU_LMEM_BLK_TAG_W + arb_sel_bits(TCU_LMEM_NUM_MASTERS, 1);
 
     // LMEM DMA port parameters. (The raster FWD needs no LMEM DMA agent —
@@ -2365,6 +2460,10 @@ package VX_gpu_pkg;
     localparam LMEM_DMA_EN         = (`VX_CFG_EXT_DXA_ENABLED + `VX_CFG_TCU_WGMMA_ENABLED) != 0;
     localparam LMEM_DMA_DATA_SIZE  = `VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE;
     localparam LMEM_DMA_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(`VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE);
+    localparam DXA_LMEM_PARTS      = (`VX_CFG_EXT_DXA_ENABLED && (`VX_CFG_DXA_LMEM_ROW != 0)
+                                      && (LMEM_DMA_DATA_SIZE > `VX_CFG_MEM_BLOCK_SIZE))
+                                   ? (LMEM_DMA_DATA_SIZE / `VX_CFG_MEM_BLOCK_SIZE) : 1;
+    localparam DXA_LMEM_ATTR_W     = DXA_LMEM_DONE_W + (DXA_LMEM_PARTS - 1) * LMEM_DMA_ADDR_WIDTH;
     localparam LMEM_DMA_ATTR_W     = `MAX(DXA_LMEM_ATTR_W, TCU_LMEM_ATTR_W);
     localparam LMEM_DMA_WR_TAG_W   = DXA_LMEM_OUT_TAG_W;  // DXA row writes
     localparam LMEM_DMA_RD_TAG_W   = TCU_LMEM_TAG_W;      // TCU row reads
@@ -2472,7 +2571,7 @@ package VX_gpu_pkg;
     localparam DCACHE_SECTOR_SIZE   = `VX_CFG_DCACHE_SECTOR_SIZE;
 
     // Input request size (using coalesced memory blocks)
-    localparam DCACHE_CHANNELS      = `UP((`VX_CFG_NUM_LSU_LANES * LSU_WORD_SIZE) / DCACHE_WORD_SIZE);
+    localparam DCACHE_CHANNELS      = `VX_CFG_DCACHE_CHANNELS;
     localparam DCACHE_NUM_REQS	    = `VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS;
     localparam DCACHE_NUM_BANKS     = `VX_CFG_DCACHE_NUM_BANKS;
     localparam L1_MEM_PORTS         = `VX_CFG_L1_MEM_PORTS;
@@ -2711,7 +2810,7 @@ package VX_gpu_pkg;
     localparam UMMU_TCACHE_IDX      = 0;
     localparam UMMU_RTCACHE_IDX     = UMMU_TCACHE_IDX + `VX_CFG_EXT_TEX_ENABLED;
     localparam UMMU_DXA_IDX         = UMMU_RTCACHE_IDX + `VX_CFG_EXT_RTU_ENABLED;
-    localparam UMMU_NUM_REQS        = `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_RTU_ENABLED + `VX_CFG_EXT_DXA_ENABLED;
+    localparam UMMU_NUM_REQS        = `VX_CFG_EXT_TEX_ENABLED + `VX_CFG_EXT_RTU_ENABLED + `VX_CFG_EXT_DXA_ENABLED * `VX_CFG_DXA_MEM_PORTS;
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
     // A DXA read's tag says where its line lands (VX_dxa_pkg::dxa_line_tag_t:
@@ -2719,7 +2818,7 @@ package VX_gpu_pkg;
     // its transfer context, above the worker select of the DXA's memory port.
     localparam DXA_GMEM_TAG_WIDTH   = UUID_WIDTH + `VX_CFG_LMEM_LOG_SIZE + 2 * `CLOG2(`VX_CFG_L2_WORD_SIZE)
                                     + `LOG2UP(`VX_CFG_DXA_CONTEXTS)
-                                    + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
+                                    + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, `VX_CFG_DXA_MEM_PORTS);
 `else
     localparam DXA_GMEM_TAG_WIDTH   = 0;
 `endif
@@ -2751,7 +2850,16 @@ package VX_gpu_pkg;
                  && (L2_SECTOR_SIZE <= `VX_CFG_MEM_BLOCK_SIZE) && (`VX_CFG_L3_SECTOR_SIZE <= `VX_CFG_MEM_BLOCK_SIZE))
 
     // Input request size — sockets (TEX/RTU/DXA traffic rides the socket ports)
-    localparam L2_SOCKET_REQS       = NUM_SOCKETS * L1_MEM_PORTS;
+    localparam SOCKET_MEM_PORTS     = NUM_SOCKETS * L1_MEM_PORTS;
+
+    // SM groups (VX_CFG_NOC_GROUP_SIZE != 0): each group's ports reach the L2
+    // through its switch, on the group's uplink lanes
+    localparam NOC_GROUP_PORTS      = `VX_CFG_NOC_GROUP_SIZE * L1_MEM_PORTS;
+    localparam NOC_NUM_GROUPS       = (`VX_CFG_NOC_GROUP_SIZE != 0) ? (NUM_SOCKETS / `UP(`VX_CFG_NOC_GROUP_SIZE)) : 0;
+    localparam NOC_PORT_BITS        = (`VX_CFG_NOC_GROUP_SIZE != 0) ? `CLOG2(NOC_GROUP_PORTS) : 0;
+
+    // Input request size — the sockets' ports, or their groups' lanes
+    localparam L2_SOCKET_REQS       = (`VX_CFG_NOC_GROUP_SIZE != 0) ? (NOC_NUM_GROUPS * `VX_CFG_NOC_UPLINK_PORTS) : SOCKET_MEM_PORTS;
 
     // Cluster-resident graphics caches add dedicated L2 input slots
     // (and the geometry front end's line port, VX_CFG_EXT_GEOM_ENABLE)
@@ -2777,6 +2885,7 @@ package VX_gpu_pkg;
     localparam L2_PTW_REQS          = PTW_ON_L2;
     localparam L2_PTW_IDX           = L2_SOCKET_REQS + L2_GFX_REQS;
 
+    localparam L2_BANK_REQS         = SOCKET_MEM_PORTS + L2_GFX_REQS + L2_PTW_REQS;
     localparam L2_NUM_REQS          = L2_SOCKET_REQS + L2_GFX_REQS + L2_PTW_REQS;
 
     // The command processor's DMA enters the shared LLC on one more client
@@ -2795,7 +2904,9 @@ package VX_gpu_pkg;
     localparam L2_MEM_PORTS         = `VX_CFG_L2_MEM_PORTS;
 
     // Core request tag bits (socket arb output width)
-    localparam L2_TAG_WIDTH         = SOCKET_MEM_ARB_TAG_WIDTH;
+    localparam L2_SLICE_BIND        = (`VX_CFG_L2_SLICE_BIND != 0);
+    localparam L2_SLICE_GRANULE     = `VX_CFG_L2_SLICE_GRANULE;
+    localparam L2_TAG_WIDTH         = SOCKET_MEM_ARB_TAG_WIDTH + NOC_PORT_BITS;
 
     // TLB miss/fill fabric id widths. The id starts as the L1 miss-station slot
     // and each arb level prepends its grant index so fills route back exactly.
@@ -2824,7 +2935,7 @@ package VX_gpu_pkg;
 
     // Memory request tag bits
 `ifdef VX_CFG_L2_ENABLE
-    localparam L2_MEM_TAG_WIDTH     = cache_nc_mem_tag_width(`VX_CFG_L2_MSHR_SIZE, L2_NUM_BANKS, L2_CACHE_REQS, L2_MEM_PORTS, L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH, UUID_WIDTH);
+    localparam L2_MEM_TAG_WIDTH     = `MAX(cache_mem_tag_width(`VX_CFG_L2_MSHR_SIZE, L2_NUM_BANKS, L2_MEM_PORTS, UUID_WIDTH), cache_bypass_tag_width(L2_CACHE_REQS, (L2_SLICE_BIND ? 1 : L2_MEM_PORTS), L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH)) + 1;
 `else
     localparam L2_MEM_TAG_WIDTH     = cache_bypass_tag_width(L2_CACHE_REQS, L2_MEM_PORTS, L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH);
 `endif

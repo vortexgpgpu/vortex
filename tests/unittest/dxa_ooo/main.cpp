@@ -25,6 +25,7 @@
 #include "mem_block_pool.h"
 #include "processor.h"
 #include "simobject.h"
+#include "socket.h"
 #include <VX_types.h>
 
 using namespace vortex;
@@ -41,11 +42,32 @@ void tick(uint32_t cycles = 1) {
     SimPlatform::instance().tick();
 }
 
+class PortProbe : public SimObject<PortProbe> {
+public:
+  SimPortIn<MemReq> result;
+  SimPortOutArray<MemReq> sources{this, 2};
+  PortProbe(const SimContext &ctx, const char *name, bool noc)
+      : SimObject<PortProbe>(ctx, name)
+      , result(this, noc ? 2 : 1) {
+    auto merge = Socket::dxa_req_port(name, noc);
+    for (unsigned i = 0; i < 2; ++i) {
+      sources.at(i).bind(&merge->In.at(i));
+    }
+    merge->Out.bind(&result);
+  }
+
+  void on_tick() {}
+
+  void offer(uint32_t index) {
+    sources.at(index).send(MemReq{}, 0);
+  }
+};
+
 // Stands in for the socket: feeds the DXA its request and GMEM responses.
 class Driver : public SimObject<Driver> {
 public:
   SimPortOut<DxaReq> req_out{this};
-  SimPortOut<MemRsp> rsp_out{this};
+  SimPortOutArray<MemRsp> rsp_out{this, VX_CFG_DXA_MEM_PORTS};
   using SimObject::SimObject;
 };
 
@@ -104,17 +126,25 @@ std::shared_ptr<mem_block_t> make_response_data(uint8_t value) {
 }
 
 void send_response(Driver *driver, const MemReq &request, uint8_t value) {
-  driver->rsp_out.send(MemRsp(request.tag, 0, 1, make_response_data(value)));
+  driver->rsp_out.at(0).send(MemRsp(request.tag, 0, 1, make_response_data(value)));
 }
 
-void check_write(const MemReq &write, uint64_t expected_addr,
-                 uint8_t expected_data, bool expected_notify) {
-  if (write.addr != expected_addr)
-    fail("response wrote an unexpected LMEM address");
-  if (!write.data || write.data->at(0) != expected_data)
-    fail("response wrote unexpected data");
-  if (write.flags.dxa_notify_done != expected_notify)
-    fail("response carried an unexpected completion flag");
+void check_line(Sink *sink, uint64_t addr, uint8_t value, bool completes) {
+  // A line takes multiple writes when the LMEM bank row is narrower.
+  constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;
+  constexpr uint32_t beat = std::min(line_size, DxaCore::LMEM_ROW_SIZE);
+  for (uint32_t offset = 0; offset < line_size; offset += beat) {
+    auto write = wait_for_lmem_write(sink);
+    uint64_t mask = (~uint64_t(0) >> (64 - beat)) << offset;
+    if (write.addr != addr || write.byteen != mask)
+      fail("response wrote unexpected LMEM bytes");
+    if (!write.data || !std::all_of(write.data->begin() + offset,
+                                    write.data->begin() + offset + beat,
+                                    [value](uint8_t byte) { return byte == value; }))
+      fail("response wrote unexpected data");
+    if (write.flags.dxa_notify_done != (completes && offset + beat == line_size))
+      fail("response carried an unexpected completion flag");
+  }
 }
 
 } // namespace
@@ -128,7 +158,9 @@ int main() {
                            uint32_t(dxa->lmem_req_out.size()));
 
   driver->req_out.bind(&dxa->dxa_req_in.at(0));
-  driver->rsp_out.bind(dxa->gmem_rsp_in.at(0));
+  for (uint32_t i = 0; i < dxa->gmem_rsp_in.size(); ++i) {
+    driver->rsp_out.at(i).bind(dxa->gmem_rsp_in.at(i));
+  }
   for (uint32_t i = 0; i < dxa->gmem_req_out.size(); ++i) {
     dxa->gmem_req_out.at(i)->bind(&sink->gmem_in.at(i));
   }
@@ -136,7 +168,44 @@ int main() {
     dxa->lmem_req_out.at(i).bind(&sink->lmem_in.at(i));
   }
 
+  auto direct = PortProbe::Create("direct", false);
+  auto noc = PortProbe::Create("noc", true);
   SimPlatform::instance().reset();
+
+  direct->offer(0);
+  noc->offer(0);
+  tick();
+  if (direct->result.empty() || noc->result.empty()) {
+    fail("socket merge must cross the boundary in one cycle");
+  }
+  direct->offer(1);
+  noc->offer(1);
+  tick();
+  if (noc->result.size() != 2) {
+    fail("NoC request buffer must accept two consecutive grants");
+  }
+  noc->offer(1);
+  tick();
+  noc->offer(0);
+  tick();
+  if (noc->result.pop().tag != 0 || noc->result.pop().tag != 1) {
+    fail("stalled NoC requests were reordered");
+  }
+  tick(4);
+  if (noc->result.size() != 2 || noc->result.pop().tag != 0 || noc->result.pop().tag != 1) {
+    fail("NoC merge must arbitrate when a credit returns");
+  }
+  direct->offer(0);
+  tick();
+  direct->result.pop();
+  tick(3);
+  if (direct->result.empty() || direct->result.pop().tag != 1) {
+    fail("stalled DXA grant was displaced by D-cache");
+  }
+  tick(3);
+  if (direct->result.empty() || direct->result.pop().tag != 0) {
+    fail("D-cache did not follow the held DXA request");
+  }
 
   constexpr uint32_t slot = 0;
   constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;
@@ -159,6 +228,41 @@ int main() {
   req.smem_addr = smem_base;
   driver->req_out.send(req);
 
+  if constexpr (VX_CFG_DXA_MEM_PORTS == 2 && VX_CFG_DXA_PREFER_IDLE && VX_CFG_DXA_LMEM_ROW) {
+    tick();
+    req.uuid = 2;
+    req.smem_addr += 5 * line_size;
+    driver->req_out.send(req);
+    uint32_t first[2] = {};
+    // Cycle zero is the first request fire at the DXA input.
+    for (uint32_t cycle = 0; cycle < 100; ++cycle) {
+      tick();
+      for (unsigned i = 0; i < 2; ++i) {
+        if (!first[i] && !sink->gmem.at(i).empty()) {
+          first[i] = cycle;
+        }
+      }
+    }
+    if (!first[0] || !first[1]) {
+      fail("missing first read on a worker");
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+      auto &read = sink->gmem.at(i).front();
+      driver->rsp_out.at(i).send(MemRsp(read.tag, 0, 1, make_response_data(0xaa)));
+    }
+    tick(8);
+    auto writes = dxa->perf_stats().lmem_writes;
+    std::cout << "First read cycles " << first[0] << " " << first[1] << ", worker writes " << writes << std::endl;
+    if (first[0] != 10 || first[1] != 12) {
+      fail("unexpected descriptor fetch or setup latency");
+    }
+    if (sink->lmem.at(0).size() != 1 || sink->lmem.at(1).size() != 1 || writes != 2) {
+      fail("two packed worker writes must both count");
+    }
+    std::cout << "PASSED" << std::endl;
+    return 0;
+  }
+
   std::vector<MemReq> reads;
   for (uint32_t i = 0; i < 100 && reads.size() < 3; ++i) {
     tick();
@@ -175,23 +279,28 @@ int main() {
       reads.at(2).addr != gmem_base + 2 * line_size)
     fail("unexpected GMEM request addresses");
 
-  // C is the last work item. Even if it returns first, its completion write
-  // must remain deferred while A and B are outstanding.
+  // A single context reserves completion for the last issued line.
+  // Multiple contexts complete on the last outstanding line instead.
+  constexpr bool deferred = VX_CFG_DXA_CONTEXTS == 1;
   send_response(driver.get(), reads.at(2), 0xcc);
-  tick(8);
-  if (!sink->lmem.at(0).empty())
-    fail("last response drained before older outstanding requests");
+  if constexpr (deferred) {
+    tick(8);
+    if (!sink->lmem.at(0).empty())
+      fail("last response drained before older outstanding requests");
+  } else {
+    check_line(sink.get(), smem_base + 2 * line_size, 0xcc, false);
+  }
 
-  // B is ready and is not the last work item, so it must bypass A.
   send_response(driver.get(), reads.at(1), 0xbb);
-  check_write(wait_for_lmem_write(sink.get()), smem_base + line_size, 0xbb,
-              false);
-
-  // Once A completes, the previously deferred C response must drain last.
+  check_line(sink.get(), smem_base + line_size, 0xbb, false);
   send_response(driver.get(), reads.at(0), 0xaa);
-  check_write(wait_for_lmem_write(sink.get()), smem_base, 0xaa, false);
-  check_write(wait_for_lmem_write(sink.get()), smem_base + 2 * line_size, 0xcc,
-              true);
+  check_line(sink.get(), smem_base, 0xaa, !deferred);
+  if constexpr (deferred) {
+    check_line(sink.get(), smem_base + 2 * line_size, 0xcc, true);
+  }
+  tick(8);
+  if (!sink->lmem.at(0).empty() || !sink->gmem.at(0).empty())
+    fail("unexpected extra DXA traffic");
 
   std::cout << "PASSED" << std::endl;
   return 0;

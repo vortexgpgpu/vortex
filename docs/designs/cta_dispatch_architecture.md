@@ -399,7 +399,7 @@ KMU rounds it) because LMEM is block-addressed; a ragged stride would target
 the wrong block.
 
 When the core has an LMEM DMA agent (`VX_CFG_EXT_DXA_ENABLE` or
-`VX_CFG_TCU_WGMMA_ENABLE`) the KMU rounds the stride to a whole LMEM bank row
+a WGMMA or UMMA tile buffer) the KMU rounds the stride to a whole LMEM bank row
 (`LMEM_NUM_BANKS × XLEN/8` bytes) instead, when that is larger: the agents
 move whole bank rows, so DXA multicast steps receivers by whole rows and a
 block-major WGMMA operand at `__local_mem()` must start one
@@ -546,7 +546,7 @@ its rendezvous in its rank-0 CTA's slot (`group_barrier`'s `cta_slot`,
 `get_local_group_id() - get_cluster_rank()`): the window alignment makes that
 slot unique per resident cluster. On one slot for the whole core, one
 cluster's arrivals complete another's generation, and an issuer multicasts
-before its own receivers are ready (`sgemm_tcu_wg_dxa_mcast-nw32`, four
+before its own receivers are ready (`sgemm_tcu_wg-mcast-nw32`, four
 clusters of 2 per core, computes wrong results that way).
 
 Verified on `cta_cluster` (K = `NUM_WARPS` = 4), which hangs at `--cores=2`
@@ -597,7 +597,7 @@ by slice, and the warps it waits for belong to earlier CTAs, which never wait on
 it. Were a later member to take the first free slice, a slice held for a moment
 by an earlier cluster's warp would shift it, and a cluster that fills the core
 could end with a rank waiting on a slice its own members hold.
-`sgemm_tcu_wg_dxa_mcast-iw4` runs that case.
+`sgemm_tcu_wg-mcast-iw4` runs that case.
 
 When a CTA's warp count is not a multiple of `ISSUE_WIDTH`, the next CTA starts
 on the slice after its last warp, so slices fill evenly and occupancy by warp
@@ -946,7 +946,7 @@ correctly retained for retirement.)
 | [`tests/regression/cta_cluster/`](../../tests/regression/cta_cluster/) | `cluster_dim` launch + DXA multicast broadcast SAXPY; K fills one core |
 | [`tests/regression/dxa_copy_mcast/`](../../tests/regression/dxa_copy_mcast/) | multicast against the stride contract (5 CI cells) |
 | [`tests/regression/sgemm2_dxa_mcast/`](../../tests/regression/sgemm2_dxa_mcast/) | multicast under a real GEMM |
-| [`tests/regression/sgemm_tcu_wg_dxa_mcast/`](../../tests/regression/sgemm_tcu_wg_dxa_mcast/) | multicast + TCU workgroup |
+| [`tests/regression/sgemm_tcu_wg/`](../../tests/regression/sgemm_tcu_wg/) (`MCAST=2`) | multicast + TCU workgroup |
 
 ### 11.1 The coverage shape
 
@@ -961,7 +961,7 @@ ones that can exercise the message lock.
 | `cta_cluster` | yes — K = `NUM_WARPS` | `cta_cluster-mc`, `cta_cluster-2c2s` |
 | `dxa_copy_mcast` | yes — K = receiver count | `dxa_copy_mcast-mc`, `dxa_copy_mcast-2c2s` |
 | `sgemm2_dxa_mcast` | yes | `sgemm2_dxa_mcast-mc` |
-| `sgemm_tcu_wg_dxa_mcast` | yes | `sgemm_tcu_wg_dxa_mcast-mc` |
+| `sgemm_tcu_wg` (`MCAST`) | yes | `sgemm_tcu_wg-mcast-mc` |
 
 Before those cells, every one of the 18 cluster/multicast cells ran at 1
 cluster × 1 core, where each fan-out level is 1-wide and the lock never
@@ -990,7 +990,7 @@ clustering rather than that.
 | `dxa_copy_mcast-mc` | 2 cores + L2 | simx, rtlsim | simx, rtlsim |
 | `dxa_copy_mcast-2c2s` | 2 clusters × 2 cores + L2 | simx, rtlsim | simx, rtlsim |
 | `sgemm2_dxa_mcast-mc` | 2 cores + L2 | simx, rtlsim | — |
-| `sgemm_tcu_wg_dxa_mcast-mc` | 2 cores + L2 | simx, rtlsim | — |
+| `sgemm_tcu_wg-mcast-mc` | 2 cores + L2 | simx, rtlsim | — |
 
 `cta_cluster-mc` is the direct guard: it is the configuration measured to
 deadlock without the message lock, on the app whose whole purpose is to

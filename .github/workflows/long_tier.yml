@@ -2,8 +2,8 @@
 #
 # Licensed under the Apache License, Version 2.0 (the "License").
 #
-# long_tier — the catalog's opt-in tier `long` (ci/testcases/vulkan_long.yaml):
-# cases that each outlive a hosted runner's 6 h job limit, so ci.yml never plans
+# long_tier — the catalog's opt-in tier `long` (Vulkan and H200):
+# cases that exceed hosted time or memory budgets, so ci.yml never plans
 # them (ci/testcase.py OPT_IN_TIERS). They run here, one job per case, on the
 # self-hosted machine the FPGA gate uses; each job's limit covers the build plus
 # the case's own `timeout:`, which is what bounds the run.
@@ -53,12 +53,14 @@ jobs:
           sys.path.insert(0, "ci")
           import testcase as tc
           # c.id is <category>:<id>:<driver>, the pytest parameter id.
-          cases = sorted({(c.id.split(":")[1], c.id, x) for c in tc.load_all() if c.tier == "long" for x in c.xlens})
+          catalog = tc.load_all()
+          profiles = {c.id: c.env.get("PROFILE", "") for c in catalog if c.tier == "long"}
+          cases = sorted({(c.id.split(":")[1], c.id, x) for c in catalog if c.tier == "long" for x in c.xlens})
           want = set(os.environ.get("IN_CASES", "").split())
           unknown = want - {i for i, _, _ in cases}
           if unknown:
               sys.exit("unknown long-tier case(s): " + " ".join(sorted(unknown)))
-          sel = [{"id": i, "node": n, "xlen": x} for i, n, x in cases if not want or i in want]
+          sel = [{"id": i, "node": n, "xlen": x, "profile": profiles[n]} for i, n, x in cases if not want or i in want]
           print("cases=" + json.dumps(sel))
           EOF
 
@@ -85,16 +87,20 @@ jobs:
       # The loader, glslc and spirv-tools the Vulkan tests build with, as the
       # hosted vulkan cells install them; the runner's user needs sudo for it.
       - name: Vulkan deps
+        if: matrix.profile == ''
         run: sudo bash ./ci/install_dependencies.sh --vulkan
 
       - name: Configure + build software/tests
+        env:
+          PROFILE: ${{ matrix.profile }}
         run: |
           set -euo pipefail
           TOOLDIR=$PWD/tools
           mkdir -p build${{ matrix.xlen }} && cd build${{ matrix.xlen }}
           ../configure --tooldir=$TOOLDIR --xlen=${{ matrix.xlen }}
           make software -s
-          make tests -s
+          # Profile cases build their selected app under blackbox.
+          if [[ -z "$PROFILE" ]]; then make tests -s; fi
 
       # -m long opts the tier in (conftest skips an opt-in case otherwise); the
       # node id selects the one case.

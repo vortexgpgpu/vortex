@@ -18,6 +18,11 @@ the copy engine that fills shared memory for WGMMA is in
 the metadata loads share is in [lsu_pipeline_design.md](lsu_pipeline_design.md);
 the dot-product unit of the grid, its backends and numerics are in
 [tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md).
+The [UMMA engine and tensor memory](tensor_memory.md) reuse the tile
+buffers and dot-product arrays. An issuing thread starts an asynchronous
+matrix operation across blocks and each block keeps its results in tensor
+memory. The rest of this document covers the warp-issued paths.
+
 Hub: [microarchitecture.md](microarchitecture.md).
 
 ![Tensor core unit architecture](../assets/img/tcu_architecture.svg)
@@ -45,7 +50,7 @@ each slice owns one TCU block.
 | issue | each micro-op issues alone | asynchronous (§1.2): the warp goes on after the last micro-op issues |
 | when may the operands change | when the instruction has issued | after a commit covering it completes (§2.6) |
 | when is D ready | the scoreboard holds a read of D until written | the same |
-| knob | `VX_CFG_EXT_TCU_ENABLE` | `VX_CFG_TCU_WGMMA_ENABLE` |
+| knob | `VX_CFG_EXT_TCU_ENABLE` | `VX_CFG_TCU_TYPE_WGMMA` |
 
 ### 1.2 Asynchronous WGMMA
 
@@ -85,7 +90,7 @@ are ordinary scoreboarded registers.
 | Feature | Knob |
 |---|---|
 | WMMA: A, B, C in registers | `VX_CFG_EXT_TCU_ENABLE` |
-| WGMMA: B from shared memory, A from registers or shared memory, asynchronous issue, `WG_COMMIT`, `WG_WAIT` | `VX_CFG_TCU_WGMMA_ENABLE` |
+| WGMMA: B from shared memory, A from registers or shared memory, asynchronous issue, `WG_COMMIT`, `WG_WAIT` | `VX_CFG_TCU_TYPE_WGMMA` |
 | 2:4 structured sparsity of A | `VX_CFG_TCU_SPARSE_ENABLE` |
 | block-scaled formats (mxfp8, mxbf8, mxfp4, nvfp4, lnsf4) | `VX_CFG_TCU_MX_ENABLE` |
 | zero gate: a dot-product term whose A or B element is zero is dropped, to save dynamic energy (`TFR` backend only) | `VX_CFG_TCU_ZERO_GATE_ENABLE` |
@@ -302,8 +307,8 @@ for (each K tile) {
 
 **Pipelined use.** A producer warp fills a ring of shared-memory stages with
 DXA; consumer warpgroups release each stage with one group per K step
-([`sgemmx_tcu_wg`](../../tests/regression/sgemmx_tcu_wg/kernel.cpp), the
-figure below):
+([`sgemm_tcu_wg`](../../tests/regression/sgemm_tcu_wg/kernel.cpp) with
+`USE_DXA=1`, the figure below):
 
 ```cpp
 // consumer warp
@@ -326,7 +331,7 @@ for (each k-step g) {
 ![A pipelined WGMMA GEMM](../assets/img/tcu_wgmma_pipeline.svg)
 
 **A single arrival.** `ctx::commit(make_arrival(bar, n, phase))` arrives once
-on any barrier, as `sgemmx_tcu_wg` does on its order barriers to let the other
+on any barrier, as `sgemm_tcu_wg` does on its order barriers to let the other
 consumer warpgroup start its next tile.
 
 Rules:
@@ -514,8 +519,10 @@ does.
 
 The `Q + 1` buffers share the local memory's DMA row-read port through a
 fixed-priority arbiter in `VX_tcu_tbuf`, A buffers first. The copy engine
-writes through the separate DMA row-write port; with both pending, a row write
-and a row read alternate ([`VX_lmem_unit.sv`](../../hw/rtl/mem/VX_lmem_unit.sv)).
+writes through the separate DMA row-write port. By default, when both ports
+have work, [`VX_lmem_unit.sv`](../../hw/rtl/mem/VX_lmem_unit.sv) alternates
+reads and writes. The optional TCU read port lets a refill proceed during a
+write to another row (see [Per-block row engines](lsu_pipeline_design.md#per-block-row-engines)).
 Only an A buffer's refill leaves its block. Sub-word extraction happens in the
 core.
 
@@ -572,7 +579,7 @@ its leading slices enter and fires with the last; its result completes
 register each (`(R − 1) × TC_M × TC_N / R` words).
 
 Each element is one fused dot-product unit (FEDP), fully pipelined with no
-stall input. `TCU_TYPE` selects its backend: the default `TFR` multiplies
+stall input. `TCU_FEDP_TYPE` selects its backend: the default `TFR` multiplies
 exactly, aligns to the largest exponent, adds as integers and rounds once, in
 `TCU_LATENCY` = 4 cycles in simulation, 5 on ASIC and 5 or 6 on FPGA; `DPI`,
 `BHF`, `DSP` and `FPNEW` round every multiply and add. `TfrFedp` in
@@ -831,7 +838,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   Cycles do not change.
 - **Cost:** zero detectors and one register of `FEDP_K × 8` mask bits per
   element. `TFR` backend only: `VX_define.vh` stops the build if the knob is
-  set without `TCU_TYPE_TFR`. Off by default.
+  set without `TCU_FEDP_TYPE_TFR`. Off by default.
 
 ### 4.11 A landing queue instead of a grid-wide enable
 
@@ -909,7 +916,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   doubling it.
 - A block queues the arrivals of 2 commits; a third waits at its input.
 - A commit ring of depth `Depth` uses `Depth` local barriers of the CTA, out of
-  `NUM_BARRIERS` (default 8). `sgemmx_tcu_wg` needs 15 and builds with 16.
+  `NUM_BARRIERS` (default 8). `sgemm_tcu_wg` needs 15 and builds with 16.
 - A warp's exit does not wait for its commits' arrivals; an arrival after its
   CTA has exited counts for the barrier slot's next CTA (§2.6). Copy-engine
   completions have the same window on the same path.
@@ -929,12 +936,13 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | knob | default | meaning |
 |---|---|---|
 | `VX_CFG_EXT_TCU_ENABLE` | false | the extension |
-| `VX_CFG_TCU_TYPE` | `TFR` | FEDP backend ([FEDP doc](tensor_core_fused_dot_product_unit.md)) |
+| `VX_CFG_TCU_FEDP_TYPE` | `TFR` | FEDP backend ([FEDP doc](tensor_core_fused_dot_product_unit.md)) |
 | `VX_CFG_TCU_USE_DSP` | 1 on FPGA synthesis | multipliers on DSP blocks |
 | `VX_CFG_NUM_TCU_BLOCKS` | `ISSUE_WIDTH` | `Q` |
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |
 | `VX_CFG_TCU_LATENCY` | per backend | FEDP depth |
-| `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, CTA lock, TCU lock, `WG_COMMIT` and `WG_WAIT` |
+| `VX_CFG_TCU_TYPE` | `WMMA` | `WMMA` for register fragments, `WGMMA` adds warpgroup issue, `UMMA` selects the [asynchronous engine](tensor_memory.md) |
+| `VX_CFG_TCU_WMMA_ENABLE` | true | Include warp WMMA. Only UMMA builds can omit it. |
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K` |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op (§3.8) |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
@@ -954,9 +962,10 @@ Derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh): the metadata path
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA (`sgemm_tcu_wg`, one commit group per K tile), register and memory A, with and without FEDP2K, K-major B, across thread counts and issue widths |
 | `dxa` `perf_gate-sgemmx-tcu-wg` | the pipelined kernel of §2.6: a DXA producer warp, two consumer warpgroups alternating tiles, 4 stages released by `commit_groups<4>` alone, the producer's `wait(g)`, persistent CTAs; rtlsim cycles against its baseline, and SimX against rtlsim in the same run |
-| `dxa` `sgemmx_tcu_wg-late` | the same kernel with one warp of each consumer warpgroup late per k-step, and each released stage poisoned before its reload: a stage released before every reader has read it gives a wrong result, a lost arrival hangs; simx and rtlsim |
-| `dxa` `sgemm_tcu_wg_dxa-late` | one warp per K tile starts its WGMMA late, with K-major B resident across the skew, and the DXA warp poisons a buffer before it reloads it: a lost release hangs; simx and rtlsim |
-| `dxa` `sgemm_tcu_wg_dxa-pe2` | asynchronous WGMMA with commit groups at `TCU_PE_RATIO = 2`, 32 accumulator registers |
+| `dxa` `sgemm_tcu_wg-x-late` | the same kernel with one warp of each consumer warpgroup late per k-step, and each released stage poisoned before its reload: a stage released before every reader has read it gives a wrong result, a lost arrival hangs; simx and rtlsim |
+| `dxa` `sgemm_tcu_wg-x-late-split-tx` | the same, the producer registering a stage's transfers and arriving in separate instructions (`VX_CFG_BAR_ARRIVE_TX_DISABLE`); simx and rtlsim |
+| `dxa` `sgemm_tcu_wg-dxa-late` | the same lateness and poisoning at M = 64; simx and rtlsim |
+| `dxa` `sgemm_tcu_wg-dxa-pe2` | asynchronous WGMMA with commit groups at `TCU_PE_RATIO = 2`, 32 accumulator registers |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
 | `hw-tcu`, `hw-tcu-dsp` (`unittest.yaml`) | FEDP datapath per format, native TFR and DSP mapping, vs a windowed reference |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` |

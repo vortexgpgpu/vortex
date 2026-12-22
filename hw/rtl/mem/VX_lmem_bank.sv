@@ -23,6 +23,7 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
     parameter WORD_SIZE       = `VX_CFG_XLEN/8,
     // DMA port present
     parameter DMA_ENABLE      = 0,
+    parameter DUAL_PORT       = 0,
     // Synthesize atomic-op + LR/SC logic
     parameter AMO_ENABLE      = 0,
     // the engine's per-lane payload and common attributes
@@ -40,6 +41,7 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
     input wire                       dma_rd_fire,
     input wire                       dma_rw,
     input wire [BANK_ADDR_WIDTH-1:0] dma_addr,
+    input wire [BANK_ADDR_WIDTH-1:0] dma_rd_addr,
     input wire [WORD_WIDTH-1:0]      dma_wdata,
     input wire [WORD_SIZE-1:0]       dma_byteen,
 
@@ -338,20 +340,25 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
     wire [WORD_WIDTH-1:0]      bank_sram_wdata;
     wire [WORD_SIZE-1:0]       bank_sram_wren;
 
-    assign bank_sram_addr  = dma_acc      ? dma_addr
+    wire dma_sel = DUAL_PORT ? (DMA_ENABLE && dma_rw) : dma_acc;
+    assign bank_sram_addr  = dma_sel ? dma_addr
                            : amo_wb_store ? amo_wb_addr
                                           : a_addr;
-    assign bank_sram_wdata = dma_acc      ? dma_wdata
+    assign bank_sram_wdata = dma_sel ? dma_wdata
                            : amo_wb_store ? amo_wb_data
                                           : req_data;
-    assign bank_sram_wren  = dma_acc      ? dma_byteen
+    assign bank_sram_wren  = dma_sel ? dma_byteen
                            : amo_wb_store ? amo_wb_byteen
                                           : req_byteen;
 
     wire sram_read  = dma_read || (lsu_active && ~a_rw);
     wire sram_write = dma_wr_b || amo_wb_store || (lsu_active && a_rw);
 
+    // Keep the single-port macro at the bank level. The dual-port
+    // configuration disables it and leaves its output unconnected.
+    wire [WORD_WIDTH-1:0] sp_rdata;
     VX_sp_ram #(
+        .ENABLE   (!DUAL_PORT),
         .DATAW    (WORD_WIDTH),
         .SIZE     (SIZE),
         .WRENW    (WORD_SIZE),
@@ -365,8 +372,32 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
         .wren  (bank_sram_wren),
         .addr  (bank_sram_addr),
         .wdata (bank_sram_wdata),
-        .rdata (sram_rdata_a)
+        .rdata (sp_rdata)
     );
+
+    if (DUAL_PORT) begin : g_two_ports
+        `UNUSED_VAR (sp_rdata)
+        VX_dp_ram #(
+            .DATAW    (WORD_WIDTH),
+            .SIZE     (SIZE),
+            .WRENW    (WORD_SIZE),
+            .OUT_REG  (1),
+            .RDW_MODE ("R")
+        ) lmem_dual_store (
+            .clk   (clk),
+            .reset (reset),
+            .read  (sram_read),
+            .write (sram_write),
+            .wren  (bank_sram_wren),
+            .waddr (bank_sram_addr),
+            .raddr (dma_read ? dma_rd_addr : a_addr),
+            .wdata (bank_sram_wdata),
+            .rdata (sram_rdata_a)
+        );
+    end else begin : g_one_port
+        `UNUSED_VAR (dma_rd_addr)
+        assign sram_rdata_a = sp_rdata;
+    end
 
     // A store-conditional returns its outcome, not the word it read: zero
     // for success, one for failure, positioned in the addressed lane for

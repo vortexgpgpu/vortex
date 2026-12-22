@@ -1,13 +1,13 @@
 {
   "dxa": {
     "clock_mhz": 300,
-    "config_hash": "62f61fcc139256eb",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "775c9bed01db2cb0",
+    "configs": "",
     "dut": "dxa",
     "profile": "fullgpu64",
     "result": {
       "bram": 0.0,
-      "build_time_s": 30,
+      "build_time_s": 20,
       "deep_endpoints": 4156,
       "deepest_paths": [
         "17  dxa_core/g_workers_0.worker/smem_wr/elem_bytes_q[0] -> dxa_core/g_workers_0.worker/smem_wr/replay_is_last_r.d[0]",
@@ -25,7 +25,7 @@
       "endpoints": 25383,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },

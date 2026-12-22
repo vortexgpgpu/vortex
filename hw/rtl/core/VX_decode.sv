@@ -181,7 +181,10 @@ module VX_decode import
             `else
                 is_fp_inst |= (funct7 == 7'h02);
             `endif
-            `ifdef VX_CFG_TCU_WGMMA_ENABLE
+            `ifdef VX_CFG_TCU_UMMA_ENABLE
+                is_fp_inst |= (funct7 == 7'h05) && !funct3[1];
+            `endif
+            `ifdef TCU_WARP_WGMMA
                 // WG_COMMIT and WG_WAIT name a barrier
                 is_fp_inst &= ~((funct7 == 7'h02) && ((funct3 == 3'h3) || (funct3 == 3'h4)));
             `endif
@@ -385,11 +388,13 @@ module VX_decode import
     wire tfu_ok = ~(| funct7) && ~(| funct3) && ~(| rs2[4:3]) && ~(& rs2[2:0]);
 `endif
 `ifdef VX_CFG_EXT_TCU_ENABLE
+`ifdef VX_CFG_TCU_WMMA_ENABLE
     // MMA: funct3 0 (WMMA), or 1 (WGMMA) where it is built; the sparse flag
     // rs2[0] only where sparse is
     wire tcu_mma_ok = ~(| funct3[2:1])
-                   && (`VX_CFG_TCU_WGMMA_ENABLED || ~funct3[0])
+                   && ((`VX_CFG_TCU_WGMMA_ENABLED && !`VX_CFG_TCU_UMMA_ENABLED) || ~funct3[0])
                    && (`VX_CFG_TCU_SPARSE_ENABLED || ~rs2[0]);
+`endif
 `endif
 
     // The trap uop's fields. The load, store and AMO arms apply them on their
@@ -1015,6 +1020,7 @@ module VX_decode import
                         op_type = INST_OP_BITS'(funct3);
                     end
                 `ifdef VX_CFG_EXT_TCU_ENABLE
+                `ifdef VX_CFG_TCU_WMMA_ENABLE
                     7'h02: begin
                         ex_type = EX_TCU;
                     `ifdef TCU_META_ENABLE
@@ -1042,7 +1048,7 @@ module VX_decode import
                             `USED_IREG (rs1);
                         end else
                     `endif
-                    `ifdef VX_CFG_TCU_WGMMA_ENABLE
+                    `ifdef TCU_WARP_WGMMA
                         if ((funct3 == 3'h3) && is_rd_zero) begin
                             // WG_COMMIT: rs1 = barrier, rs2 = {phase, participants}.
                             // It takes a result slot like an MMA, so it carries
@@ -1072,7 +1078,7 @@ module VX_decode import
                             // Sparse variants live in a separate op_type so
                             // tcu_args_t doesn't carry a per-uop is_sparse bit.
                             if (rs2[0]) begin
-                        `ifdef VX_CFG_TCU_WGMMA_ENABLE
+                        `ifdef TCU_WARP_WGMMA
                                 op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA_SP)
                                                     : INST_OP_BITS'(INST_TCU_WMMA_SP);
                         `else
@@ -1084,7 +1090,7 @@ module VX_decode import
                             end else
                     `endif
                             begin
-                        `ifdef VX_CFG_TCU_WGMMA_ENABLE
+                        `ifdef TCU_WARP_WGMMA
                                 op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA)
                                                     : INST_OP_BITS'(INST_TCU_WMMA);
                         `else
@@ -1113,6 +1119,69 @@ module VX_decode import
                         end else begin
                             `DECODE_TRAP_UOP;
                         end
+                    end
+                `endif
+                `endif
+                `ifdef VX_CFG_TCU_UMMA_ENABLE
+                    7'h05: begin // TMEM transfers and tensor jobs
+                        ex_type = EX_TCU;
+                        op_args.tcu = '0;
+                        case (funct3)
+                            3'h0, 3'h4: begin // TMEM_LD fd, (rs1), n: rs2 field = n-1
+                                op_type = INST_OP_BITS'(INST_TCU_TMEM_LD);
+                                op_args.tcu.fmt_s       = rs2;
+                                op_args.tcu.a_from_smem = funct3[2];
+                                `USED_FREG (rd);
+                                `USED_IREG (rs1);
+                            end
+                            3'h1, 3'h5: begin // TMEM_ST fs, (rs1), n: rd field = first source
+                                op_type = INST_OP_BITS'(INST_TCU_TMEM_ST);
+                                op_args.tcu.fmt_s       = rs2;
+                                op_args.tcu.a_from_smem = funct3[2];
+                                `USED_IREG (rs1);
+                                reg_ids[RV_RS2]  = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(rd));
+                                use_regs[RV_RS2] = 1'b1;
+                            end
+                            3'h6: begin // TMEM_ALLOC rd, rs1: rs1 columns
+                                op_type = INST_OP_BITS'(INST_TCU_TMEM_ALLOC);
+                                `USED_IREG (rd);
+                                `USED_IREG (rs1);
+                            end
+                            3'h7: begin // TMEM_DEALLOC rs1, rs2: rs2 columns from column rs1
+                                op_type = INST_OP_BITS'(INST_TCU_TMEM_DEALLOC);
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                            end
+                            default: begin
+                                `DECODE_TRAP_UOP;
+                            end
+                        endcase
+                    end
+                    7'h06: begin // tcgen05-style async tensor ops
+                        ex_type = EX_TCU;
+                        op_args.tcu = '0;
+                        case (funct3)
+                            3'h1: begin // TC_COMMIT rs1, rs2: barrier id, arrival count
+                                op_type = INST_OP_BITS'(INST_TCU_TC_COMMIT);
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                            end
+                            3'h2: begin // TC_CP rs1, rs2: {columns, taddr}, source
+                                op_type = INST_OP_BITS'(INST_TCU_TC_CP);
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                            end
+                            3'h4: begin // TC_MMA rs1, rs2, rs3 (rd field): instruction descriptor, A, B
+                                op_type = INST_OP_BITS'(INST_TCU_TC_MMA);
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                                reg_ids[RV_RS3]  = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rd));
+                                use_regs[RV_RS3] = 1'b1;
+                            end
+                            default: begin
+                                `DECODE_TRAP_UOP;
+                            end
+                        endcase
                     end
                 `endif
                 `ifdef VX_CFG_EXT_DXA_ENABLE
@@ -1363,9 +1432,22 @@ module VX_decode import
 `undef DECODE_TRAP_UOP
     `UNUSED_VAR (named_regs[NUM_SRC_OPDS:1])
 
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    // A UMMA build has no warp WGMMA: the TCU's MMAs are tc.mma.
+    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02) && (funct3 == 3'h1)),
+        ("%t: %s WGMMA in a UMMA build, wid=%0d, PC=0x%0h (#%0d)", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+`endif
+
     // Without its extension a TCU, DXA, wide or matrix load/store instruction
     // traps as illegal; in simulation these assertions stop the run at it
     // instead, naming the extension the build left out.
+`ifdef VX_CFG_EXT_TCU_ENABLE
+`ifndef VX_CFG_TCU_WMMA_ENABLE
+    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02)),
+        ("%t: %s per-warp MMA or TCU_LD on a core built without VX_CFG_TCU_WMMA_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
+            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+`endif
+`endif
 `ifndef VX_CFG_EXT_TCU_ENABLE
     `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02)),
         ("%t: %s TCU instruction on a core built without VX_CFG_EXT_TCU_ENABLE, wid=%0d, PC=0x%0h (#%0d)",

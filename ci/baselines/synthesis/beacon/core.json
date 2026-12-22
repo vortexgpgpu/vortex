@@ -1,13 +1,13 @@
 {
   "cache": {
     "clock_mhz": 300,
-    "config_hash": "0f95566cd1bfb1bf",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "09fe59c8af32f8fa",
+    "configs": "",
     "dut": "cache",
     "profile": "fullgpu64",
     "result": {
       "bram": 72.0,
-      "build_time_s": 80,
+      "build_time_s": 45,
       "deep_endpoints": 0,
       "deepest_paths": [
         "11  cache/g_cache.cache/g_banks_0.bank/g_amo.amo/g_commit.cmp_old[0] -> cache/g_cache.cache/g_banks_0.bank/g_amo.amo/g_commit.wbq_data.d[32]",
@@ -25,7 +25,7 @@
       "endpoints": 58096,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
@@ -56,25 +56,14 @@
     }
   },
   "core": {
-    "accepted": {
-      "against": "2be4bfa5e9c996c936d29a29e3216f143dbc17e1",
-      "regressions": [
-        {
-          "after": 29,
-          "before": null,
-          "kind": "new",
-          "name": "core/tcu_shared/wgmma/tbuf/bbuf/slot_swizzled.d"
-        }
-      ]
-    },
     "clock_mhz": 300,
-    "config_hash": "f025a22d51afdd77",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "1a7e2b4a91075932",
+    "configs": "",
     "dut": "core",
     "profile": "fullgpu64",
     "result": {
       "bram": 580.0,
-      "build_time_s": 435,
+      "build_time_s": 380,
       "deep_endpoints": 173689,
       "deepest_paths": [
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[0]",
@@ -92,7 +81,7 @@
       "endpoints": 2308630,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
@@ -134,11 +123,11 @@
         "core.icache_bus_if_0_rsp_ready": 1,
         "core.kmu_bus_if_ready": 1
       },
-      "lut": 10429879,
+      "lut": 10430718,
       "lutram": 123724,
       "max_levels": 30,
-      "pred_fmax_mhz": 226.1,
-      "risk_endpoints": 1733,
+      "pred_fmax_mhz": 231.9,
+      "risk_endpoints": 1729,
       "tied_bits": 16,
       "tied_ports": [
         {
@@ -226,9 +215,9 @@
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s6_reg": 10,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s7_reg": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit": 11,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/g_sh_buf_sh_req_buf/g_eb2_stream_buffer": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/g_sh_buf_sh_req_buf/g_eb2_stream_buffer": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/wctl_reg": 10,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_dispatch/g_blocks_*_buf_out/g_eb2_stream_buffer": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_dispatch/g_blocks_*_buf_out/g_eb2_stream_buffer": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/tcu_block/abuf": 10,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/tcu_block/abuf/storage_ram": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/tcu_block/tcu_core": 23,
@@ -292,13 +281,13 @@
   },
   "fpu": {
     "clock_mhz": 300,
-    "config_hash": "7d296b7b4806af00",
-    "configs": "-DVX_CFG_FPU_TYPE_STD -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "b3c62e0ed5159604",
+    "configs": "-DVX_CFG_FPU_TYPE_STD",
     "dut": "fpu_unit",
     "profile": "fullgpu64",
     "result": {
       "bram": 0.0,
-      "build_time_s": 300,
+      "build_time_s": 195,
       "deep_endpoints": 731560,
       "deepest_paths": [
         "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
@@ -316,7 +305,7 @@
       "endpoints": 1547860,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
@@ -363,13 +352,13 @@
   },
   "kmu": {
     "clock_mhz": 300,
-    "config_hash": "49ebb8cf73e7bd51",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "39d07dcddf13b220",
+    "configs": "",
     "dut": "kmu",
     "profile": "fullgpu64",
     "result": {
       "bram": 0.0,
-      "build_time_s": 15,
+      "build_time_s": 10,
       "deep_endpoints": 0,
       "deepest_paths": [
         "10  dcr_req_data[0] -> kmu/cluster_size_r.d[0]",
@@ -384,17 +373,17 @@
         "10  dcr_req_data[0] -> kmu/cluster_xy_r.d[4]"
       ],
       "dsp": 6,
-      "endpoints": 1318,
+      "endpoints": 1316,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
       "ff": 858,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 1026,
+      "lut": 1025,
       "lutram": 0,
       "max_levels": 10,
       "pred_fmax_mhz": 351.1,
@@ -411,13 +400,13 @@
   },
   "llc": {
     "clock_mhz": 300,
-    "config_hash": "6679b5a8cd7d317d",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "a4c1f53803f46964",
+    "configs": "",
     "dut": "llc",
     "profile": "fullgpu64",
     "result": {
       "bram": 3920.0,
-      "build_time_s": 1195,
+      "build_time_s": 795,
       "deep_endpoints": 35328,
       "deepest_paths": [
         "17  l2cache/g_bypass.cache_bypass/g_req_pending.req_pending/in_fire_r[3] -> l2cache/g_cache.cache/g_banks_0.bank/mem_req_queue/pending_size/g_size_gt1.alm_empty_r.d[0]",
@@ -435,7 +424,7 @@
       "endpoints": 1775157,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
@@ -486,13 +475,13 @@
   },
   "lmem": {
     "clock_mhz": 300,
-    "config_hash": "e5ca881cb224a3b3",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "bb12d0c89816135d",
+    "configs": "",
     "dut": "lmem",
     "profile": "fullgpu64",
     "result": {
       "bram": 32.0,
-      "build_time_s": 65,
+      "build_time_s": 50,
       "deep_endpoints": 512,
       "deepest_paths": [
         "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[32]",
@@ -510,14 +499,14 @@
       "endpoints": 73999,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
       "ff": 66241,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 70015,
+      "lut": 70016,
       "lutram": 1409,
       "max_levels": 12,
       "pred_fmax_mhz": 312.5,

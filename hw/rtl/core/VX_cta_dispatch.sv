@@ -325,7 +325,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // by warp count fits it by slice, and its waiting ranks are released by
     // warps of earlier CTAs, which never wait on it. Stressed by clusters of
     // multi-warp CTAs that fill the core at ISSUE_WIDTH > FETCH_WIDTH
-    // (sgemm_tcu_wg_dxa_mcast-iw4).
+    // (sgemm_tcu_wg-mcast-iw4).
     reg [NW_WIDTH:0] cta_size_r;
     reg              cta_follow_r;  // a cluster member after the first
     always @(posedge clk) begin
@@ -627,7 +627,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // reset the valid bit alone, so an idle beat carries arbitrary bits.
     `RUNTIME_ASSERT(~kmu_bus_if.valid || payload_beat || (stride == 0) || (PROD_W'(stride) <= PROD_W'(LMEM_SIZE)),
         ("%t: %s CTA shared-memory footprint %0d exceeds the %0d-byte capacity; the CTA overruns its slot", $time, INSTANCE_ID, stride, LMEM_SIZE))
-    `RUNTIME_ASSERT(~kmu_bus_if.valid || payload_beat || (usable_therm == lmem_slots_fit(stride)),
+    `RUNTIME_ASSERT(~kmu_bus_if.valid || payload_beat || kmu_slots_valid(kmu_req),
         ("%t: %s slot map %b does not match the %0d-byte CTA footprint", $time, INSTANCE_ID, usable_therm, stride))
 
     // A cluster member's slot base is either the round-robin tail or slot 0: the

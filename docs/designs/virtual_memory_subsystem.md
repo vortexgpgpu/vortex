@@ -773,8 +773,11 @@ units bound through ports:
   `TlbMissOut/TlbFillIn` link. Fills install, then re-check each parked
   request's own permission and either replay it translated or kill it. With
   writing data-side clients a flush token holds while its port has requests
-  in the miss station. With a registered reply (the unit MMU) each response
-  leaves a cycle late; otherwise responses pass through. The DXA's gmem
+  in the miss station. A hit or bypass waits a cycle in a per-port register,
+  the input stage, before its output register, and the port takes no new
+  request meanwhile: one request a cycle per lane, as the RTL's. With a
+  registered reply (the unit MMU) each response leaves a cycle late;
+  otherwise responses pass through. The DXA's gmem
   output carries its own request register under VM, as in the RTL.
   The dcache flush needs no MMU wait: SimX flushes the caches from the host
   after the run has drained, when every MMU is already empty. The socket's

@@ -152,7 +152,7 @@ int main(int argc, char* argv[]) {
   li.args_size    = sizeof(kernel_arg);
   li.ndim         = 1;
   li.grid_dim[0]  = num_cta;
-  // Match sgemm_tcu_wg_dxa per-CTA shape: warps_per_cta = ISSUE_WIDTH.
+  // Four warps per CTA: one warpgroup at ISSUE_WIDTH = 4.
   li.block_dim[0] = 4 * VX_CFG_NUM_THREADS;
   li.lmem_size    = cta_bytes;
   RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &launch_ev));

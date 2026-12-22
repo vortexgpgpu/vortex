@@ -180,8 +180,10 @@ CACHE_FLUSH_TEST_OBJ := $(OBJ_DIR)/tests/cache_flush_test.o
 CACHE_FLUSH_TEST     := $(DESTDIR)/cache_flush_test
 CACHE_REPLAY_EVICT_TEST_OBJ := $(OBJ_DIR)/tests/cache_replay_evict_test.o
 CACHE_REPLAY_EVICT_TEST     := $(DESTDIR)/cache_replay_evict_test
+CACHE_SECTOR_FILL_TEST_OBJ := $(OBJ_DIR)/tests/cache_sector_fill_hold_test.o
+CACHE_SECTOR_FILL_TEST     := $(DESTDIR)/cache_sector_fill_hold_test
 
-DEPS := $(OBJS:.o=.d) $(MAIN_OBJ:.o=.d) $(DXA_OOO_TEST_OBJ:.o=.d) $(RVC_TEST_OBJ:.o=.d) $(TLB_ORDER_TEST_OBJ:.o=.d) $(CACHE_FLUSH_TEST_OBJ:.o=.d) $(CACHE_REPLAY_EVICT_TEST_OBJ:.o=.d)
+DEPS := $(OBJS:.o=.d) $(MAIN_OBJ:.o=.d) $(DXA_OOO_TEST_OBJ:.o=.d) $(RVC_TEST_OBJ:.o=.d) $(TLB_ORDER_TEST_OBJ:.o=.d) $(CACHE_FLUSH_TEST_OBJ:.o=.d) $(CACHE_REPLAY_EVICT_TEST_OBJ:.o=.d) $(CACHE_SECTOR_FILL_TEST_OBJ:.o=.d)
 
 # generate .d files alongside .o files
 CXXFLAGS += -MMD -MP -MF $(@:.o=.d)
@@ -205,7 +207,7 @@ PROJECT := simx
 VORTEX_LIB := libvortex.so
 VORTEX_GEM5_LIB := libvortex-gem5.so
 
-.PHONY: all force test-dxa-ooo test-rvc-decompress test-tlb-issue-order test-cache-flush test-cache-replay-evict clean clean-lib clean-exe clean-obj libvortex clean-libvortex libvortex-gem5 clean-libvortex-gem5
+.PHONY: all force test-dxa-ooo test-rvc-decompress test-tlb-issue-order test-cache-flush test-cache-replay-evict test-cache-sector-fill-hold clean clean-lib clean-exe clean-obj libvortex clean-libvortex libvortex-gem5 clean-libvortex-gem5
 
 ifeq ($(USE_SST), 1)
 all: $(DESTDIR)/$(PROJECT) $(DESTDIR)/$(VORTEX_LIB)
@@ -260,6 +262,10 @@ $(CACHE_REPLAY_EVICT_TEST_OBJ): $(VORTEX_HOME)/tests/unittest/cache_replay_evict
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(CACHE_SECTOR_FILL_TEST_OBJ): $(VORTEX_HOME)/tests/unittest/cache_sector_fill_hold/main.cpp $(CONFIG_FILE)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 # Main executable
 $(DESTDIR)/$(PROJECT): $(OBJS) $(MAIN_OBJ)
 	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
@@ -292,6 +298,12 @@ test-cache-replay-evict: $(CACHE_REPLAY_EVICT_TEST)
 	$(CACHE_REPLAY_EVICT_TEST)
 
 $(CACHE_REPLAY_EVICT_TEST): $(OBJS) $(CACHE_REPLAY_EVICT_TEST_OBJ)
+	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
+
+test-cache-sector-fill-hold: $(CACHE_SECTOR_FILL_TEST)
+	$(CACHE_SECTOR_FILL_TEST)
+
+$(CACHE_SECTOR_FILL_TEST): $(OBJS) $(CACHE_SECTOR_FILL_TEST_OBJ)
 	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
 
 # Shared library
@@ -338,9 +350,18 @@ clean-libvortex-gem5:
 	rm -f $(DESTDIR)/$(VORTEX_GEM5_LIB)
 
 clean-exe:
-	rm -f $(DESTDIR)/$(PROJECT) $(DXA_OOO_TEST) $(TLB_ORDER_TEST) $(CACHE_FLUSH_TEST) $(CACHE_REPLAY_EVICT_TEST)
+	rm -f $(DESTDIR)/$(PROJECT) $(DESTDIR)/umma_contract $(DXA_OOO_TEST) $(TLB_ORDER_TEST) $(CACHE_FLUSH_TEST) $(CACHE_REPLAY_EVICT_TEST) $(CACHE_SECTOR_FILL_TEST)
 
 clean-obj:
 	rm -rf $(OBJ_DIR)
 
 clean: clean-lib clean-libvortex clean-libvortex-gem5 clean-exe clean-obj
+
+UMMA_TEST_OBJ := $(OBJ_DIR)/tests/umma_contract.o
+-include $(UMMA_TEST_OBJ:.o=.d)
+$(UMMA_TEST_OBJ): $(VORTEX_HOME)/tests/unittest/umma_contract/main.cpp $(CONFIG_FILE)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -fno-access-control -c $< -o $@
+
+$(DESTDIR)/umma_contract: $(filter-out $(OBJ_DIR)/tcu/tcu_unit.o,$(OBJS)) $(UMMA_TEST_OBJ)
+	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@

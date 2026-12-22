@@ -1,17 +1,17 @@
 {
   "cp": {
     "clock_mhz": 1000,
-    "config_hash": "f0f17b3ef5424aa5",
-    "configs": "-DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "3217acc2317bfdcd",
+    "configs": "",
     "dut": "cp",
     "profile": "fullgpu64",
     "result": {
-      "build_time_s": 60,
-      "cells": 136731,
+      "build_time_s": 30,
+      "cells": 136723,
       "endpoints": 12385,
       "env": {
         "beacon": "beacon bf6d2b5ac",
-        "circt": "CIRCT 90c5fd313",
+        "circt": "CIRCT 2e9d2577b",
         "pdk": "asap7",
         "xlen": 64
       },

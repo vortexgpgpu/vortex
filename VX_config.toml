@@ -136,10 +136,55 @@ VX_CFG_EXT_GEOM_ENABLE = "VX_CFG_EXT_RASTER_ENABLE"
 # The swizzle is a layout of WGMMA's shared-memory operands.
 VX_CFG_TCU_SWIZZLE_ENABLE = "VX_CFG_TCU_WGMMA_ENABLE"
 
+[[check]]
+rule = "expr: $VX_CFG_TCU_WGMMA_ENABLE == ($VX_CFG_TCU_TYPE_WGMMA or $VX_CFG_TCU_TYPE_UMMA) and $VX_CFG_TCU_UMMA_ENABLE == $VX_CFG_TCU_TYPE_UMMA"
+error = "Select the TCU architecture with VX_CFG_TCU_TYPE, not the derived tile-buffer or UMMA flags"
+
+[[check]]
+rule = "expr: $VX_CFG_TCU_WMMA_ENABLE or $VX_CFG_TCU_TYPE_UMMA"
+error = "Disabling warp MMA requires VX_CFG_TCU_TYPE=UMMA"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_EXT_TCU_ENABLE and $VX_CFG_EXT_DXA_ENABLE and not $VX_CFG_TCU_SWIZZLE_ENABLE)"
+error = "UMMA requires TCU and DXA support and does not support WGMMA swizzling"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_TCU_PE_RATIO == 1 and $VX_CFG_NUM_TCU_BLOCKS == $VX_CFG_ISSUE_WIDTH and $VX_CFG_FETCH_WIDTH == $VX_CFG_ISSUE_WIDTH)"
+error = "UMMA requires PE ratio 1 and one fetch lane and TCU block per issue slice"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_NUM_THREADS >= 4 and (1 << clog2($VX_CFG_NUM_THREADS)) == $VX_CFG_NUM_THREADS and (not $VX_CFG_TCU_FEDP2K or clog2($VX_CFG_NUM_THREADS) % 2 == 1))"
+error = "UMMA requires a power-of-two warp of at least four threads and doubled K requires odd log2(NUM_THREADS)"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($umma_row_words % $VX_CFG_NUM_THREADS == 0 and (2 * $VX_CFG_NUM_TCU_BLOCKS * $VX_CFG_NUM_THREADS) % $umma_row_words == 0)"
+error = "UMMA copy requires whole fragment rows per LMEM bank row and whole bank rows per column group"
+
+[[check]]
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_TCU_TMEM_COLS >= 32 and $VX_CFG_TCU_TMEM_COLS % 32 == 0 and $VX_CFG_TCU_TMEM_COLS <= min(1024, 256 * $tcu_tc_k) and $VX_CFG_TCU_TMEM_COLS % $tcu_tc_k == 0)"
+error = "TMEM capacity must fit the 8-bit destination group and contain whole 32-column chunks and fragment groups"
+
+[[check]]
+rule = "expr: $VX_CFG_TCU_UMMA_B_AHEAD >= 0 and $VX_CFG_TCU_UMMA_B_AHEAD < 256 and $VX_CFG_TCU_UMMA_A_BANKROW >= 0 and $VX_CFG_TCU_UMMA_A_BANKROW <= 1"
+error = "UMMA B lookahead must fit eight bits and A bank-row merging must be 0 or 1"
+
 # Rules between knob values. gen_config.py checks them whenever it resolves a
 # configuration, and every Makefile resolves its CONFIGS through config.mk's
 # vx_xconfigs, so a build that breaks one stops with its error. The RTL that
 # depends on a rule also asserts it.
+[[check]]
+# A coalesced request packs the lane payload into whole cache words.
+rule = "expr: $VX_CFG_DCACHE_WORD_SIZE > 0 and ($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN // 8)) % $VX_CFG_DCACHE_WORD_SIZE == 0"
+error = "VX_CFG_DCACHE_WORD_SIZE must be positive and divide the bytes in VX_CFG_NUM_LSU_LANES lanes at the configured XLEN"
+
+[[check]]
+rule = "expr: $VX_CFG_DCACHE_CHANNELS > 0 and $VX_CFG_NUM_LSU_LANES % $VX_CFG_DCACHE_CHANNELS == 0 and (($VX_CFG_NUM_LSU_LANES > 1 and $VX_CFG_DCACHE_WORD_SIZE > ($VX_CFG_XLEN // 8)) or $VX_CFG_DCACHE_CHANNELS == $VX_CFG_NUM_LSU_LANES)"
+error = "VX_CFG_DCACHE_CHANNELS must divide VX_CFG_NUM_LSU_LANES and equal it when the LSU bypasses the coalescer"
+
+[[check]]
+rule = "expr: 1 <= $VX_CFG_DXA_MEM_PORTS and (not $VX_CFG_EXT_DXA_ENABLE or $VX_CFG_DXA_MEM_PORTS <= min($VX_CFG_NUM_DXA_CORES, $VX_CFG_L1_MEM_PORTS))"
+error = "VX_CFG_DXA_MEM_PORTS must be positive and fit both the DXA workers and the socket memory ports"
+
 [[check]]
 # FPnew has no lane serializer: every lane gets its own processing element.
 rule = "expr: not $VX_CFG_FPU_TYPE_FPNEW or max($VX_CFG_FMA_PE_RATIO, $VX_CFG_FMA64_PE_RATIO, $VX_CFG_FDIV_PE_RATIO, $VX_CFG_FSQRT_PE_RATIO, $VX_CFG_FCVT_PE_RATIO, $VX_CFG_FNCP_PE_RATIO) == 1"
@@ -149,6 +194,34 @@ error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the
 # A fetch group is one 8-byte row of the fetch L0 and holds no 16-bit instruction.
 rule = "expr: $VX_CFG_ICACHE_L0_FETCH_GROUP == 1 or ($VX_CFG_ICACHE_L0_FETCH_GROUP == 2 and $VX_CFG_ICACHE_L0_ENABLE and not $VX_CFG_EXT_C_ENABLE)"
 error = "VX_CFG_ICACHE_L0_FETCH_GROUP is 1 or 2, and 2 requires VX_CFG_ICACHE_L0_ENABLE and no VX_CFG_EXT_C_ENABLE"
+
+[[check]]
+rule = "expr: not $VX_CFG_LMEM_RD_ROW_ENABLE or $VX_CFG_LMEM_WR_ROW_ENABLE"
+error = "VX_CFG_LMEM_RD_ROW_ENABLE requires VX_CFG_LMEM_WR_ROW_ENABLE"
+
+[[check]]
+rule = "expr: $VX_CFG_LMEM_STORE_MERGE_UNIT == 4 or ($VX_CFG_LMEM_STORE_MERGE_UNIT == 1 and $VX_CFG_LMEM_STORE_MERGE_ENABLE)"
+error = "VX_CFG_LMEM_STORE_MERGE_UNIT is 4, or 1 with VX_CFG_LMEM_STORE_MERGE_ENABLE"
+
+[[check]]
+rule = "expr: not (($VX_CFG_LMEM_WR_ROW_ENABLE or $VX_CFG_LMEM_TCU_RDPORT_ENABLE or $VX_CFG_LMEM_STORE_MERGE_UNIT == 1) and $VX_CFG_LMEM_MULTI_REQ_ENABLE)"
+error = "LMEM_MULTI_REQ_ENABLE cannot share the engine with row engines, a tensor read port or byte merging"
+
+[[check]]
+rule = "expr: not (($VX_CFG_LMEM_WR_ROW_ENABLE or $VX_CFG_LMEM_TCU_RDPORT_ENABLE) and $VX_CFG_LMEM_STORE_MERGE_ENABLE and $VX_CFG_LMEM_STORE_MERGE_UNIT == 4)"
+error = "LMEM row engines and the tensor read port require byte granularity when LMEM_STORE_MERGE_ENABLE is set"
+
+[[check]]
+rule = "expr: $VX_CFG_NOC_GROUP_SIZE == 0 or ($VX_CFG_NOC_GROUP_SIZE > 0 and ($VX_CFG_NUM_CORES // $VX_CFG_SOCKET_SIZE) % $VX_CFG_NOC_GROUP_SIZE == 0 and not $VX_CFG_EXT_OM_ENABLE and not $VX_CFG_EXT_RASTER_ENABLE)"
+error = "VX_CFG_NOC_GROUP_SIZE must divide the socket count and excludes cluster graphics caches"
+
+[[check]]
+rule = "expr: $VX_CFG_NOC_GROUP_SIZE == 0 or ($VX_CFG_NOC_UPLINK_PORTS > 0 and pow(2, clog2($VX_CFG_NOC_UPLINK_PORTS)) == $VX_CFG_NOC_UPLINK_PORTS)"
+error = "VX_CFG_NOC_UPLINK_PORTS must be a power of two"
+
+[[check]]
+rule = "expr: not $VX_CFG_L2_SLICE_BIND or ($VX_CFG_NUM_CLUSTERS == 1 and $VX_CFG_L2_ENABLE and not $VX_CFG_L3_ENABLE and $VX_CFG_L2_SLICE_GRANULE >= $VX_CFG_L2_LINE_SIZE and pow(2, clog2($VX_CFG_L2_SLICE_GRANULE)) == $VX_CFG_L2_SLICE_GRANULE)"
+error = "VX_CFG_L2_SLICE_BIND needs a single cluster, an L2 LLC and a power-of-two granule of at least one line"
 
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
@@ -247,6 +320,18 @@ VX_CFG_PLATFORM_MEMORY_DATA_RATE = "expr: 2 * $VX_CFG_PLATFORM_CLOCK_RATE"
 VX_CFG_PLATFORM_MEMORY_LATENCY = 0
 # Requests each simulated DRAM channel holds in flight; 0 means unbounded. Simulation only.
 VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE = 0
+# Bank groups per simulated HBM pseudo-channel, a power of two at fixed channel capacity.
+# Ramulator and the bank model use a fixed four groups for GDDR6.
+VX_CFG_PLATFORM_MEMORY_BANK_GROUPS = 4
+# Bursts per read queue and per write queue in each simulated DRAM channel
+# scheduler, for both Ramulator and the bank model. The bank model requires
+# room for all bursts of one request in each queue.
+VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW = 32
+# Bytes per channel interleave unit for Ramulator and the bank model. At most
+# one block selects plain striping and 128-byte bank visits. Larger units set
+# the visit size and require a power of two fitting one row. With L2_SLICE_BIND,
+# L2_SLICE_GRANULE selects the channel and this knob still sets the visit size.
+VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE = "expr: $VX_CFG_PLATFORM_MEMORY_DATA_SIZE"
 # Little's law: the bytes the chip keeps in flight to sustain its peak memory
 # bandwidth (MB/s over MHz is bytes per clock) across the memory latency. The
 # miss-tracking depths derive from it and stay at their floors when the
@@ -544,6 +629,16 @@ VX_CFG_DCACHE_NUM_WAYS = 4
 # reduced ~sqrt(lanes) below the block so banks scale for MLP while the word/bus
 # stays moderate: NT 1/2/4/8/16/32/64 -> word 4/8/8/16/16/32/32, banks 1/1/2/2/4/4/8.
 VX_CFG_DCACHE_WORD_SIZE = "expr: min($VX_CFG_L1_SECTOR_SIZE, (($VX_CFG_XLEN / 8) * pow(2, (clog2($VX_CFG_NUM_LSU_LANES) + 1) / 2)))"
+
+# Coalescer output channels per LSU block, each one word wide. The coalescer
+# splits the block's lanes into this many equal groups, and a group's lanes
+# that share a word go out together on its channel. The default is the lanes'
+# bytes in words. More channels let a block whose lanes touch several words
+# issue them in one round when each group touches one, at the cost of more
+# dcache ports; same-word reads on a block's channels share one bank access
+# (DCACHE_READ_MERGE). Must divide NUM_LSU_LANES, and equal it when the word is
+# no wider than a lane's (no coalescer).
+VX_CFG_DCACHE_CHANNELS = "expr: up(($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN // 8)) // $VX_CFG_DCACHE_WORD_SIZE)"
 # Data cache: 1 = write-back, 0 = write-through; derived on only when the dcache is the last-level cache of a single-core build.
 VX_CFG_DCACHE_WRITEBACK = "expr: int($dcache_is_llc and $single_core)"
 # LAZY_FETCH: a store miss allocates its line without a fill and a later read
@@ -618,6 +713,8 @@ VX_CFG_L2_WRITEBACK = "expr: int($l2_is_llc and $single_cluster)"
 VX_CFG_L2_DIRTYBYTES = "expr: $VX_CFG_L2_LAZY_FETCH"
 # L2 cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC.
 VX_CFG_L2_LAZY_FETCH = "expr: int($VX_CFG_L2_WRITEBACK and $l2_is_llc)"
+# Alternate refetches of partially written lines with incoming fills when both are ready.
+VX_CFG_CACHE_LAZY_FAIR = 0
 # L2 cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU.
 VX_CFG_L2_REPL_POLICY = "expr: $__cache_repl_fifo"
 # L2 cache: MSHR entries per bank, the missed requests a bank can keep outstanding; derived from the memory bytes in flight, 16 to 256.
@@ -625,20 +722,30 @@ VX_CFG_L2_MSHR_SIZE = "expr: clamp(pow(2, clog2(($mem_bytes_in_flight + $l2_infl
 l2_inflight_bytes = "expr: $VX_CFG_NUM_CLUSTERS * $VX_CFG_L2_NUM_BANKS * $VX_CFG_L2_SECTOR_SIZE"
 # L2 cache: bank pipeline depth in cycles; 4 at 1 MB, plus one per doubling of size above that.
 VX_CFG_L2_LATENCY = "expr: 4 + max(0, clog2($VX_CFG_L2_SIZE) - clog2(1048576))"
-# The link between the sockets and the L2, in cycles each way: a request
-# reaches the L2, and its response the socket, this many cycles later, at full
-# throughput, so an L2 hit's round trip grows by twice it. It stands for a
-# large GPU's SM-to-L2 network, which L2_LATENCY (the bank pipeline) is not.
+# Cycles in each direction between a socket or group switch and the L2.
+# A hit encounters this delay twice, in addition to bank and switch latency.
 VX_CFG_L2_LINK_LATENCY = 0
-# L2 cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue.
+# Sockets per switch, dividing the socket count. Zero keeps private links.
+# Each switch adds a cycle each way plus one per registered arbitration level.
+VX_CFG_NOC_GROUP_SIZE = 0
+# Lanes per switch, a power of two. The switch folds the L2 word address
+# (64-byte words by default) to choose one lane per request.
+VX_CFG_NOC_UPLINK_PORTS = "expr: pow(2, clog2(max(1, $VX_CFG_NOC_GROUP_SIZE * $VX_CFG_L1_MEM_PORTS)))"
+# L2 memory response queue entries per port before the bank fill path. Zero bypasses the queue.
 VX_CFG_L2_MRSQ_SIZE = 4
 # L2 cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only.
 VX_CFG_L2_MREQ_SIZE = 0
 # L2 cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two.
 VX_CFG_L2_CRSQ_SIZE = 0
 
-# L2 cache: number of banks, a power of two up to 16, derived from the upstream request ports.
-VX_CFG_L2_NUM_BANKS = "expr: pow(2, clog2(min($VX_CFG_L2_NUM_REQS, 16)))"
+# Bind each L2 bank to one DRAM channel. Requires a single cluster with L2 as the LLC.
+VX_CFG_L2_SLICE_BIND = 0
+# Slice selection granule in bytes, a power of two at least as large as an L2 line.
+VX_CFG_L2_SLICE_GRANULE = 256
+# Unbound banks follow the request count before socket grouping, rounded up to a power of two and capped at 16.
+l2_unbound_banks = "expr: pow(2, clog2(min($VX_CFG_L2_BANK_REQS, 16)))"
+# Bound L2 uses one bank per channel. Otherwise use the ungrouped request count.
+VX_CFG_L2_NUM_BANKS = "expr: $l2_unbound_banks + bool($VX_CFG_L2_SLICE_BIND) * ($VX_CFG_PLATFORM_MEMORY_NUM_BANKS - $l2_unbound_banks)"
 # On at every bank count: unlike the dcache, a 2-bank L2 measured neutral
 # (sgemm-mc-nt4 -0.6%, fp16-mc-nt4 +0.1%), and it gains from 4 banks up.
 VX_CFG_L2_BANK_HASH = 1
@@ -685,10 +792,18 @@ lmem_bytes_per_bank = 2048
 lmem_min_bytes = 16384
 # Local (shared) memory: number of banks per core; defaults to the LSU lane count.
 VX_CFG_LMEM_NUM_BANKS = "expr: $VX_CFG_NUM_LSU_LANES"
-# Local (shared) memory store merging: lanes of one plain store that write different 4-byte units of one 8-byte bank word share its bank access; lanes writing one unit still land in lane order, and atomics never merge. Builds nothing at XLEN 32, whose bank words are 4 bytes.
+# Merge plain stores to disjoint units of a bank word. Overlapping stores keep lane order and atomics never merge.
 VX_CFG_LMEM_STORE_MERGE_ENABLE = false
+# Store merge unit in bytes. The default (4) builds no merger on RV32. Set to 1 with store merging enabled to combine disjoint bytes.
+VX_CFG_LMEM_STORE_MERGE_UNIT = 4
 # Local (shared) memory multi-request: the engine takes the requests of two LSU blocks in one cycle and serves them together, each bank going to the lowest pending lane of either; an atomic goes alone. Builds nothing with one LSU block.
 VX_CFG_LMEM_MULTI_REQ_ENABLE = false
+# Let LSU blocks issue stores to disjoint banks in parallel. Builds no extra engines with one LSU block.
+VX_CFG_LMEM_WR_ROW_ENABLE = false
+# Allow concurrent load passes on per-block engines. Requires LMEM_WR_ROW_ENABLE. Has no effect with one LSU block.
+VX_CFG_LMEM_RD_ROW_ENABLE = false
+# Give tensor reads a separate port to overlap writes to other rows. Builds no extra port without WGMMA.
+VX_CFG_LMEM_TCU_RDPORT_ENABLE = false
 # Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power.
 VX_CFG_LMEM_LOG_SIZE = "expr: clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))"
 # Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a
@@ -698,7 +813,7 @@ VX_CFG_LMEM_SIZE = "expr: pow(2, $VX_CFG_LMEM_LOG_SIZE)"
 [tcu]
 # string enum: 'DPI'|'DSP'|'BHF'|'TFR'|'FPNEW'; TFR is the universal default. On
 # FPGA its FEDP multipliers map onto DSP48 via VX_CFG_TCU_USE_DSP below.
-VX_CFG_TCU_TYPE = "TFR"
+VX_CFG_TCU_FEDP_TYPE = "TFR"
 # Derived: tensor core lanes per TCU block, always the thread count (VX_tcu_block asserts full-warp execution).
 VX_CFG_NUM_TCU_LANES = "expr: $VX_CFG_NUM_THREADS"
 # Tensor core: TCU blocks per core, one per issue slot; defaults to the issue width.
@@ -720,8 +835,8 @@ tcu_latency_dpi   = 4
 # so it takes a second cycle there (6); the align and accumulate stages stay
 # under it in one.
 tcu_latency_tfr   = "expr: (5 + int($tcu_tc_k >= 4)) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
-# Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_TYPE; each backend checks it at elaboration.
-VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_TYPE_DPI else $tcu_latency_tfr)))"
+# Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_FEDP_TYPE; each backend checks it at elaboration.
+VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_FEDP_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_FEDP_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_FEDP_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_FEDP_TYPE_DPI else $tcu_latency_tfr)))"
 # Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot
 # products and a micro-op occupies it for `ratio` cycles. A power of two that
 # divides TC_M x TC_N (= NUM_THREADS); VX_tcu_core and SimX reject any other.
@@ -752,13 +867,25 @@ VX_CFG_TCU_LNSF4_ANTILOG_BITS = 5
 VX_CFG_TCU_SPARSE_ENABLE = false
 # Tensor core: zero gate that drops dot-product terms whose A or B element is zero, to save dynamic energy (TFR backend only).
 VX_CFG_TCU_ZERO_GATE_ENABLE = false
-# Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the lock that gives the shared one to one CTA at a time.
-# WGMMA issues asynchronously: its micro-ops hold only the slice's tensor core, WG_COMMIT arrives on a local barrier
-# once the warp's earlier WGMMAs have read their operands, and WG_WAIT waits on that barrier without draining the warp.
-VX_CFG_TCU_WGMMA_ENABLE = false
+# Instruction architecture. WGMMA adds warpgroup instructions to WMMA.
+# UMMA uses the same shared operand buffers with a single-thread issuer.
+VX_CFG_TCU_TYPE = "WMMA"
+# Shared tile-buffer path for both descriptor-based architectures.
+VX_CFG_TCU_WGMMA_ENABLE = "expr: $VX_CFG_TCU_TYPE_WGMMA or $VX_CFG_TCU_TYPE_UMMA"
+# Single-thread matrix instructions with tensor memory accumulators.
+VX_CFG_TCU_UMMA_ENABLE = "expr: $VX_CFG_TCU_TYPE_UMMA"
+# Keep warp MMA and its metadata instructions alongside UMMA.
+VX_CFG_TCU_WMMA_ENABLE = true
+# Tensor memory capacity in 32-bit columns per lane.
+VX_CFG_TCU_TMEM_COLS = 128
+# Dense K-major B blocks to request ahead of the current UMMA step.
+VX_CFG_TCU_UMMA_B_AHEAD = 0
+# Combine consecutive rows of A in the same local memory bank row.
+VX_CFG_TCU_UMMA_A_BANKROW = 0
+umma_row_words = "expr: $VX_CFG_LMEM_NUM_BANKS * ($VX_CFG_XLEN // 32)"
 # Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op.
 VX_CFG_TCU_FEDP2K = false
-# Tensor core: shared-memory swizzle. A WGMMA descriptor can mark its dense row-major operand as swizzled (K-slices XOR-permuted across the LMEM banks by bank row), and the tile buffers read a bank row's worth of its matrix rows in one LMEM access through a row address per bank. Requires TCU_WGMMA_ENABLE.
+# Tensor core: shared-memory swizzle. A WGMMA descriptor can mark its dense row-major operand as swizzled (K-slices XOR-permuted across the LMEM banks by bank row), and the tile buffers read a bank row's worth of its matrix rows in one LMEM access through a row address per bank. Requires TCU_TYPE=WGMMA.
 VX_CFG_TCU_SWIZZLE_ENABLE = false
 # Tensor core: TFR dot-product rounding, 'RNE'|'RTZ'. RNE rounds the final
 # FP32 result to nearest-even, with a sticky bit over every bit that alignment or
@@ -782,6 +909,12 @@ VX_CFG_TCU_ALIGN_BITS_FP8 = 24
 VX_CFG_TCU_ALIGN_BITS_MAX = "expr: max(24, max($VX_CFG_TCU_ALIGN_BITS_TF32, max($VX_CFG_TCU_ALIGN_BITS_FP16, $VX_CFG_TCU_ALIGN_BITS_FP8)))"
 
 [dxa]
+# Global read ports shared with the socket data cache, one per worker at most.
+VX_CFG_DXA_MEM_PORTS = 1
+# Prefer an idle worker over staging behind a running transfer.
+VX_CFG_DXA_PREFER_IDLE = 0
+# Pack non-completing beats into disjoint cache-line parts of a wide LMEM bank row.
+VX_CFG_DXA_LMEM_ROW = 0
 # DXA: copy workers in each socket's DXA engine (one engine per socket), one per 8 cores of the socket.
 VX_CFG_NUM_DXA_CORES = "expr: max(1, up($VX_CFG_SOCKET_SIZE / 8))"
 # DXA: depth of each engine's request queue, in copy requests waiting for the engine.
@@ -1013,9 +1146,10 @@ VX_DBG_DEBUG_LEVEL = 3
 VX_CFG_XLEN = [32, 64]
 VX_CFG_FLEN = [32, 64]
 VX_CFG_FPU_TYPE = ["DPI", "DSP", "FPNEW", "STD"]
-VX_CFG_TCU_TYPE = ["DPI", "DSP", "BHF", "TFR", "FPNEW"]
+VX_CFG_TCU_TYPE = ["WMMA", "WGMMA", "UMMA"]
+VX_CFG_TCU_FEDP_TYPE = ["DPI", "DSP", "BHF", "TFR", "FPNEW"]
 VX_CFG_TCU_ROUND_MODE = ["RNE", "RTZ"]
-VX_CFG_PLATFORM_MEMORY_TYPE = ["HBM2", "HBM3", "GDDR6"]
+VX_CFG_PLATFORM_MEMORY_TYPE = ["HBM2", "HBM3", "HBM3E", "GDDR6"]
 
 [[part_of]]
 VX_CFG_BAR_ARRIVE_TX_ENABLE = "VX_CFG_EXT_DXA_ENABLE"
@@ -1023,6 +1157,7 @@ VX_CFG_BAR_ARRIVE_TX_ENABLE = "VX_CFG_EXT_DXA_ENABLE"
 [[param]]
 VX_CFG_DCACHE_NUM_REQS = "int"
 VX_CFG_L2_NUM_REQS = "int"
+VX_CFG_L2_BANK_REQS = "int"
 VX_CFG_L3_NUM_REQS = "int"
 
 [[builtin]]

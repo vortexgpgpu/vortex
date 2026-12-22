@@ -480,7 +480,10 @@ before they existed.
 
 **`GPU_DEV_CAPS_EXT`** (`0x00C`) carries the exact counts that no longer fit
 in `GPU_DEV_CAPS`: `[7:0]` socket_size (`VX_CAPS_SOCKET_SIZE`), `[11:8]` the
-RTU trace depth (`VX_CAPS_RTU_TRACE_DEPTH`, 0 without an RTU), the rest zero.
+RTU trace depth (`VX_CAPS_RTU_TRACE_DEPTH`, 0 without an RTU), `[22:12]`
+the tensor memory columns per core (`VX_CAPS_TMEM_COLS`, 0 without UMMA)
+and `[29:23]` the TCU blocks per core (`VX_CAPS_TCU_BLOCKS`, 0 without the TCU).
+Bits `[31:30]` are zero.
 It reads zero on devices built before it existed, so the decoder falls back to
 the log2 socket_size field `[16:14]`.
 

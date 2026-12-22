@@ -1,0 +1,53 @@
+# The RTL build for a single SM exceeds the hosted test budget.
+category: h200
+defaults:
+  tier: long
+  via: blackbox
+  xlen: [64]
+tests:
+- id: parity-h200s-bwstream-dxa
+  check: model_parity
+  xlen: [64]
+  app: bwstream_dxa
+  flags: --profile=h200s --perf=16
+  parity_counters: {prefix: dxa, exact: [transfers, gmem_reads, lmem_writes]}
+  shape: {cores: 1}
+  env: {PROFILE: h200s, VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -e4096 -n32 -d2 -c0
+  timeout: 18000
+  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/bwstream_dxa/]
+
+- id: h200g2-bwstream-dxa
+  drivers: [simx]
+  app: bwstream_dxa
+  flags: --profile=h200g2
+  env: {PROFILE: h200g2, VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -e256 -n32 -d2 -c1 -g32
+  timeout: 3600
+  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/bwstream_dxa/]
+
+# The app otherwise overrides the profile's 64 warps with its four-warp default.
+- id: h200s-umma
+  tier: full
+  drivers: [simx]
+  app: sgemm_tcu_umma
+  configs: -DUMMA -DVX_CFG_NUM_WARPS=64
+  flags: --profile=h200s
+  shape: {cores: 1}
+  env: {PROFILE: h200s, VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -m128 -n128 -k256
+  timeout: 1800
+  touches: [profiles/, VX_config.toml, hw/rtl/tcu/, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/sgemm_tcu_umma/]
+
+# One CTA accumulates eight K tiles before reading the result from TMEM.
+- id: parity-h200s-umma
+  xlen: [64]
+  check: model_parity
+  app: sgemm_tcu_umma
+  configs: -DUMMA -DVX_CFG_NUM_WARPS=64
+  flags: --profile=h200s
+  shape: {cores: 1}
+  env: {PROFILE: h200s, VORTEX_VM_MEGAPAGE_HEAP: 1}
+  args: -m64 -n16 -k128
+  timeout: 18000
+  touches: [profiles/, VX_config.toml, hw/rtl/tcu/, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/sgemm_tcu_umma/]

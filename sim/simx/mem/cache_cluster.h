@@ -31,11 +31,12 @@ public:
 							uint32_t num_units,
 							const Cache::Config& cache_config);
 	~CacheCluster();
+  void bind_response_peer(unsigned port, SimPortIn<MemRsp> &peer);
 
-	Cache::PerfStats perf_stats() const;
+  Cache::PerfStats perf_stats() const;
 
-	void flush_begin(uint32_t fence_op = VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
-	bool flush_done() const;
+  void flush_begin(uint32_t fence_op = VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+  bool flush_done() const;
 
 private:
 	std::vector<Cache::Ptr> caches_;

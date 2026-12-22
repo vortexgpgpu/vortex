@@ -69,7 +69,7 @@
   <!-- step 1 -->
   <rect x="40" y="220" width="1120" height="64" rx="6" class="unit"/>
   <text x="52" y="244" class="tb"><tspan class="num">①</tspan> operand register — VX_tcu_pe</text>
-  <text x="52" y="268" class="ts">registers the operands, scales and mask for one cycle: the + 1 in the grid's FEDP latency + 1; then instantiates the VX_CFG_TCU_TYPE backend</text>
+  <text x="52" y="268" class="ts">registers the operands, scales and mask for one cycle: the + 1 in the grid's FEDP latency + 1; then instantiates the VX_CFG_TCU_FEDP_TYPE backend</text>
 
   <!-- FEDP group -->
   <rect x="24" y="306" width="1156" height="732" class="grp"/>

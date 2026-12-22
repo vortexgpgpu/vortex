@@ -34,6 +34,15 @@ tests:
     drivers: [simx, rtlsim]
     xlen: [32]
     configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_AMO64_ENABLE"
+  # A wide atomic owns both banks through writeback even when a second
+  # engine has a store or a load ready for the same pair.
+  - id: amo64-lmem-rows
+    app: amo
+    drivers: [simx, rtlsim]
+    xlen: [32]
+    configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_AMO64_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE"
+    shape: {threads: 8, warps: 4}
+    args: "-n8 -t amo64_arith_lmem -t amo64_bits_lmem -t amo64_cas_counter_lmem -t amo64_war_lmem -t amo64_store_amo_lmem"
   # Two LSU blocks, four operand collectors and two SIMD packets per warp: the
   # comparand stage per issue slot and collector, pair requests across packets,
   # and the operand arbiter keeping an instruction's packets together (a

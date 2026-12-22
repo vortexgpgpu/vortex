@@ -324,6 +324,8 @@ machine from it: SimX, rtlsim, the FPGA and ASIC flows, and the kernels.
 | `rtx2060s` | GeForce RTX 2060 SUPER (Turing), on `rtx2060`: 34 cores, 4 MB L2, GDDR6 at 448 GB/s |
 | `t4` | Tesla T4 (Turing TU104), on `rtx2060`: 40 cores, 4 MB L2, GDDR6 at 320 GB/s |
 | `h200` | H200 SXM5 (Hopper), on `h100`: HBM3e at 4.8 TB/s |
+| `h200s` | One stack, 22 SMs, UMMA, 16 HBM3E channels (800 GB/s nominal) |
+| `h200g2` | Two groups of 16 SMs with 32 uplinks each, 32 channel-bound L2 slices (1.6 TB/s nominal) |
 | `gtx480` | GeForce GTX 480 (Fermi): 15 cores x 48 warps, 2 schedulers of 32 lanes at the 700 MHz core clock (the hot-clocked 16-lane groups), 48 KB shared memory, 768 KB L2, GDDR5 at 177 GB/s |
 | `keplertitan` | GeForce GTX TITAN (Kepler GK110): 14 cores x 64 warps, 4 schedulers of 32 lanes (no dual issue: 128 of the SMX's 192 cores), 48 KB shared memory, 1.5 MB L2, GDDR5 at 288 GB/s |
 | `gtx980` | GeForce GTX 980 (Maxwell), on `gtx1080`: 16 cores, 24 KB L1, GDDR5 at 224 GB/s |
@@ -394,7 +396,7 @@ The simulators (simx, rtlsim, opaesim, xrtsim) all model the device memory
 the same way: one independent DRAM channel (controller and device) per
 platform memory bank, timed by
 [Ramulator](https://github.com/CMU-SAFARI/ramulator2) with its JEDEC device
-models. Each channel maps addresses the way GPU memory controllers do: four
+models. By default each channel maps addresses in groups of four
 bursts per row visit, then the next bank, with the bank permuted by the row so
 strided streams spread over the banks. Refresh is not modelled: GPU
 controllers hide it with per-bank refresh, for which Ramulator has no manager. A channel is described the way a data sheet describes it; these
@@ -403,15 +405,36 @@ and the RTL never reads them:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `VX_CFG_PLATFORM_MEMORY_TYPE` | `HBM2` | JEDEC standard: `HBM2` (also HBM2E), `HBM3` or `GDDR6` (x16 channels) |
-| `VX_CFG_PLATFORM_MEMORY_NUM_BANKS` | 2 | memory banks, and so DRAM channels (HBM: 128-bit channels) |
+| `VX_CFG_PLATFORM_MEMORY_TYPE` | `HBM2` | Timing model for `HBM2` (also HBM2E), `HBM3`, `HBM3E` or `GDDR6` (x16 channels) |
+| `VX_CFG_PLATFORM_MEMORY_NUM_BANKS` | 2 | memory banks, one simulated channel each |
 | `VX_CFG_PLATFORM_MEMORY_DATA_RATE` | 2 x `PLATFORM_CLOCK_RATE` | transfer rate per pin in MT/s; the default clocks the DRAM with the core |
 | `VX_CFG_PLATFORM_CLOCK_RATE` | 400 | core clock in MHz; with the data rate it sets how many DRAM cycles a core cycle spans |
 | `VX_CFG_PLATFORM_MEMORY_LATENCY` | 0 | fixed read latency added for the PHY, controller and interconnect, in core cycles |
 | `VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE` | 0 | requests a channel holds in flight (0 = unbounded) |
+| `VX_CFG_PLATFORM_MEMORY_BANK_GROUPS` | 4 | Groups per HBM pseudo-channel, a power of two up to 16. GDDR6 always has four. |
+| `VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW` | 32 | Read and write queue window in bursts, independently for each queue. The bank backend needs room for a whole request. |
+| `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE` | memory data size | Consecutive bytes on a channel. A value larger than a block selects a power-of-two visit within one row. |
+
+`HBM3` preserves the coarse model used by the existing `h100` and `h200`
+profiles. It groups two channels into a 128-bit channel with two 64-bit
+pseudo-channels. `HBM3E` models each 64-bit channel separately, with two
+32-bit pseudo-channels. A 32-byte burst takes four model clocks instead of
+two. Both models keep the array timings in nanoseconds.
+
+Ramulator uses its Generic controller at the default window. Other windows
+use the same controller with adjustable buffer sizes. The optional bank
+backend uses the same setting for the read and write queues. At reset,
+Ramulator finishes commands it has already accepted without delivering old
+responses. Open rows can still affect the next request.
+
+When a visit spans multiple blocks, the shared SimX and rtlsim adapter
+maps each visit to a channel and bank, queues requests under backpressure
+and tracks responses until the requester accepts them. With L2 slice
+binding, the slice selects the channel and the visit size still selects
+how much data stays in one bank.
 
 The model's peak bandwidth follows from the keys: channels x channel width x
-data rate (HBM 16 B, GDDR6 2 B per transfer); `VX_CFG_PLATFORM_MEMORY_PEAK_BW`
+data rate (HBM2 and HBM3 16 B, HBM3E 8 B, GDDR6 2 B per transfer); `VX_CFG_PLATFORM_MEMORY_PEAK_BW`
 separately states the platform's, which the runtime reports. The device's
 array timings are held in nanoseconds, so a different data rate changes the
 bandwidth but not the latency. The default machine clocks the DRAM with the

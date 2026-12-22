@@ -57,10 +57,20 @@ ProcessorImpl::ProcessorImpl()
   : clusters_(VX_CFG_NUM_CLUSTERS)
 {
   SimPlatform::instance().initialize();
+  static_assert(!VX_CFG_L2_SLICE_BIND || (VX_CFG_NUM_CLUSTERS == 1 && VX_CFG_L2_ENABLED && !VX_CFG_L3_ENABLED),
+                "slice binding requires a single cluster with L2 as the LLC");
+  static_assert(!VX_CFG_L2_SLICE_BIND || (ispow2(VX_CFG_PLATFORM_MEMORY_NUM_BANKS) && VX_CFG_PLATFORM_MEMORY_NUM_BANKS <= 64 && VX_CFG_L2_NUM_BANKS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS && VX_CFG_L2_MEM_PORTS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS && VX_CFG_L3_MEM_PORTS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS),
+                "slice binding requires equal power-of-two counts of L2 banks, memory ports, and DRAM channels");
+  static_assert(!VX_CFG_L2_SLICE_BIND || (ispow2(VX_CFG_L2_SLICE_GRANULE) && VX_CFG_L2_SLICE_GRANULE >= VX_CFG_L2_LINE_SIZE && VX_CFG_L2_SLICE_GRANULE >= VX_CFG_PLATFORM_MEMORY_DATA_SIZE && ispow2(VX_CFG_PLATFORM_MEMORY_DATA_SIZE) && VX_CFG_PLATFORM_MEMORY_DATA_SIZE == VX_CFG_MEM_BLOCK_SIZE && VX_CFG_L2_SECTOR_SIZE == VX_CFG_MEM_BLOCK_SIZE && VX_CFG_L3_SECTOR_SIZE == VX_CFG_L2_SECTOR_SIZE),
+                "slice binding requires a granule of at least one line and matching memory transfer sizes");
+  static_assert(!VX_CFG_L2_SLICE_BIND || (log2ceil(VX_CFG_L2_SLICE_GRANULE) + log2ceil(VX_CFG_PLATFORM_MEMORY_NUM_BANKS) + (VX_CFG_PLATFORM_MEMORY_NUM_BANKS > 1) <= VX_CFG_MEM_ADDR_WIDTH),
+                "slice binding granule and channel bits must fit the physical address");
+
   SimPlatform::instance().set_num_workers(SIMX_NUM_WORKERS);
   SimPlatform::instance().set_quantum(SIMX_QUANTUM_CYCLES);
 
-	assert(VX_CFG_PLATFORM_MEMORY_DATA_SIZE == VX_CFG_MEM_BLOCK_SIZE);
+  static_assert(VX_CFG_PLATFORM_MEMORY_DATA_SIZE >= VX_CFG_MEM_BLOCK_SIZE,
+                "SimX needs a platform beat wide enough for one memory block");
 
   // create kernel management unit (SimObject)
   constexpr uint32_t total_cores = VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
@@ -69,7 +79,7 @@ ProcessorImpl::ProcessorImpl()
   // create memory simulator; with the CP writing into the last-level cache,
   // the memory side carries a transfer's fills across the launch reset
   auto dram_config = DramSim::platform_config();
-  dram_config.block_size = VX_CFG_MEM_BLOCK_SIZE;
+
   {
     SimPlatform::LaunchKeepScope keep(CP_ON_L2 != 0 || CP_ON_L3 != 0);
     memsim_ = Memory::Create("dram", Memory::Config{VX_CFG_L3_MEM_PORTS, dram_config});
@@ -181,7 +191,8 @@ ProcessorImpl::ProcessorImpl()
       true,                            // core-response register (behind the bypass layer)
       0,                               // read_merge
       CP_ON_L3 != 0,                   // write_around
-      VX_CFG_L3_MRSQ_SIZE != 0,        // memory-response queue
+      VX_CFG_L3_MRSQ_SIZE,        // memory-response queue
+      false, true, false, false, false, true, VX_CFG_L3_CRSQ_SIZE, VX_CFG_L3_MREQ_SIZE,
       }
     );
   }

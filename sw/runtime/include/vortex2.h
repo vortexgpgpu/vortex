@@ -77,6 +77,8 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_CP_INDIRECT         0x12  // 1 if launches accept vx_launch_indirect_t, else 0
 #define VX_CAPS_RTU_TRACE_DEPTH 0x13      // ray traces a warp may hold open at once; 0 without an RTU
 #define VX_CAPS_DISPLAY             0x14  // 1 if the device has a display engine, else 0
+#define VX_CAPS_TMEM_COLS           0x15  // tensor memory columns per core, or 0
+#define VX_CAPS_TCU_BLOCKS          0x16  // tensor blocks per core, or 0
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
@@ -265,8 +267,19 @@ typedef struct {
 //
 // Each starts with {struct_size, next, type}; `type` names the struct.
 typedef enum {
-    VX_STRUCT_TYPE_LAUNCH_INDIRECT = 1
+    VX_STRUCT_TYPE_LAUNCH_INDIRECT = 1,
+    VX_STRUCT_TYPE_LAUNCH_TMEM = 2
 } vx_struct_type_e;
+
+// Chain once on vx_launch_info_t.next to reserve tensor memory per CTA.
+// Reservations round up to a power of two, at least 32 columns. Zero
+// reserves nothing. All members of a cluster must fit on the same core.
+typedef struct {
+    size_t           struct_size;
+    const void*      next;
+    vx_struct_type_e type;          // VX_STRUCT_TYPE_LAUNCH_TMEM
+    uint32_t         tmem_cols;
+} vx_launch_tmem_t;
 
 // Indirect launch (chained on vx_launch_info_t.next; requires
 // VX_CAPS_CP_INDIRECT). The command processor evaluates it on the device when

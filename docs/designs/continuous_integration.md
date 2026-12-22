@@ -378,15 +378,13 @@ cases set `stream`, so their output, the verdict table among it, is in the job
 log rather than in pytest's capture, which shows a passing case's output
 nowhere.
 
-The opt-in tier `long` holds pytest cases that no hosted job can hold: each
-outlives the tests job's 180 minutes, and most outlive a hosted runner's 6 h.
-They are the Vulkan scenarios on a device without the fixed-function units
-(`ci/testcases/vulkan_long.yaml`: tess and mesh on NO_RASTER and on
-NO_TEX/RASTER/OM, 2.6-10.2 h each on SimX), where the software rasterizer walks
-every primitive over each tile. They form their own category, so the `vulkan`
-cell's `-m vulkan` never collects them, and `.github/workflows/long_tier.yml`
-runs them one job per case on the self-hosted runner, bounded by each case's
-`timeout:` (1.5x its measured wall). Its weekly schedule runs only once the
+The opt-in tier `long` covers cases that exceed the hosted time or memory
+budget. The Vulkan software rasterizer scenarios in `ci/testcases/vulkan_long.yaml`
+take 2.6–10.2 h each on SimX. `ci/testcases/h200.yaml` checks DXA parity
+on one `h200s` core and runs a copy across both `h200g2` groups on SimX.
+The profile smoke tests separately run vecadd and sgemm.
+`.github/workflows/long_tier.yml` runs one job per case on the self-hosted
+runner with the case's profile set before configure and its own timeout. Its weekly schedule runs only once the
 repository variable `LONG_TIER_RUNNER` is `true`, i.e. once a runner with the
 FPGA gate's labels is registered; a dispatch always runs.
 

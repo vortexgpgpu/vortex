@@ -613,12 +613,11 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 **Problem.** A local memory that serves LSU requests lane by lane through a request crossbar gives each lane that reads the same word (a tile row every thread of a warp reads) its own bank access, so a warp-uniform read is serialized at its bank. That crossbar is also an 18-level logic path that limits the core's clock.
 
 **Mechanism:**
-- `VX_lmem_unit` takes a whole warp request per cycle and serves it in passes (`VX_lmem_engine`). In each pass every bank goes to the lowest pending lane that maps to it, and every pending read lane of the same word rides along. Lanes left over replay in the next pass.
-- With `VX_CFG_LMEM_STORE_MERGE_ENABLE` (off by default, XLEN 64 only), store lanes writing the two halves of one bank word also share a pass ([LSU pipeline](lsu_pipeline_design.md#52-local-path)).
-- A request retires before the next one starts, so the banks see every lane in program order.
-- The banks are single-ported (`VX_sp_ram`), for area and power, and one engine serves every LSU block.
+- `VX_lmem_unit` takes a whole warp request per cycle by default and serves it in passes (`VX_lmem_engine`). In each pass every bank goes to the lowest pending lane that maps to it, and every pending read lane of the same word rides along. Lanes left over replay in the next pass.
+- On RV64, `VX_CFG_LMEM_STORE_MERGE_ENABLE` (off by default) lets store lanes writing the two halves of one bank word share a pass ([LSU pipeline](lsu_pipeline_design.md#52-local-path)).
+- By default, one engine serves every LSU block and retires each request before starting the next. [Per-block row engines](lsu_pipeline_design.md#per-block-row-engines) can issue passes to disjoint banks in parallel.
 - Each block's response leaves from its own register; the response queue is bypassed when it is empty, so no latency is added.
-- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. The two share the banks' one port and alternate.
+- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. By default, the two alternate on single-ported banks (`VX_sp_ram`). An optional TCU read port lets a read proceed alongside a write to another row.
 - SimX (`LocalMem`) models the same passes, engine and response registers.
 
 **Gain:**
@@ -626,7 +625,7 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 - Warp-wide unit against the per-lane crossbar with the same ride-along, SimX, sgemm2 at 16 threads × 16 warps, -t16: −0.4% at -n128 (1,065,573 → 1,060,979) and −0.5% at -n256.
 - Timing: the local memory's deepest path goes from 18 to 9 logic levels (Beacon), and registers at 8 or more levels from 789 to 337.
 
-**Cost.** A request retires before the next starts, and lanes that conflict on a bank take one pass each. The lmem DUT is 26,822 LUT (Vivado).
+**Cost.** In the default configuration, a request retires before the next starts, and lanes that conflict on a bank take one pass each. The lmem DUT is 26,822 LUT (Vivado).
 
 ---
 
