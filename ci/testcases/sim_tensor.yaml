@@ -23,7 +23,7 @@ defaults:
             tests/regression/common.mk]
 tests:
 - {id: wmma-fp16, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DITYPE=fp16 -DOTYPE=fp32}
-- {id: wmma-mxfp8, app: sgemm_tcu, args: -m 128 -n 128 -k 64, configs+: -DITYPE=mxfp8 -DOTYPE=fp32}
+- {id: wmma-mxfp8, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DITYPE=mxfp8 -DOTYPE=fp32}
 - {id: wmma-sparse, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DSPARSE=1}
 - id: wgmma-fp16
   app: sgemm_tcu_wg
