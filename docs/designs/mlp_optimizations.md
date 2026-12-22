@@ -241,6 +241,8 @@ one runnable warp, `VX_CFG_FETCH_INFLIGHT=4` lets it have up to four requests
 between scheduling and decode, subject to instruction-buffer space. The
 default of 1 keeps the existing scheduling and tag widths.
 
+![How a fetch window recovers from an out-of-order response](../assets/img/mlp_fetch_ahead.svg)
+
 - The scheduler reserves a buffer slot at each pick. Each request carries
   its position within the window. The tag store holds the PC, thread mask,
   CTA and ordering state until the response arrives.
@@ -248,6 +250,9 @@ default of 1 keeps the existing scheduling and tag widths.
   first, decode discards it and restarts from the missing instruction.
   A warp-stalling instruction also cancels younger requests. Discarded
   responses release their slots without entering the instruction buffer.
+  A valid response already has its slot, so a full buffer cannot prevent
+  the warp from draining. `fetch_squash` exercises this with a cold word
+  followed by a cached word.
 - A warp drains canceled requests before starting a new stream. This keeps
   the one-bit stream identifier from aliasing an old response. Under VM,
   speculative requests stop at a page boundary to avoid a wrong-path fault.

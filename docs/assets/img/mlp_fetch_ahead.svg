@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 690 206" role="img" aria-labelledby="title desc">
+  <title id="title">Recovery when a later fetch returns first</title>
+  <desc id="desc">A cold word at PC misses. The hit at PC plus four arrives first and triggers a restart at PC. Decode discards the late fill and the scheduler reissues after the stream drains.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#5a7184"/>
+    </marker>
+  </defs>
+  <style>
+    text { font: 12px Helvetica, Arial, sans-serif; fill: #1b2733; text-anchor: middle; }
+    .head { font-size: 14px; font-weight: bold; }
+    .flow { fill: none; stroke: #5a7184; stroke-width: 1.4; marker-end: url(#tip); }
+  </style>
+  <rect x="8" y="8" width="674" height="190" rx="8" fill="#fbfcfd" stroke="#c9d1d9"/>
+  <path d="M94 37V182 M345 37V182 M596 37V182" stroke="#93a4b4" stroke-dasharray="4 4"/>
+  <text x="94" y="27" class="head">Scheduler</text>
+  <text x="345" y="27" class="head">Fetch L0</text>
+  <text x="596" y="27" class="head">Decode</text>
+  <path class="flow" d="M94 58H345"/>
+  <text x="219" y="52">① PC · miss</text>
+  <path class="flow" d="M94 88H345"/>
+  <text x="219" y="82">② PC + 4 · hit</text>
+  <path class="flow" d="M345 88H596"/>
+  <text x="470" y="82">③ Discard PC + 4</text>
+  <path class="flow" d="M596 116H94"/>
+  <rect x="231" y="95" width="228" height="19" rx="4" fill="#fbe5e3"/>
+  <text x="345" y="109">④ Cancel stream and restore PC</text>
+  <path class="flow" d="M345 148H596"/>
+  <text x="470" y="142">⑤ Discard late fill for PC</text>
+  <path class="flow" d="M94 182H345"/>
+  <rect x="125" y="160" width="188" height="19" rx="4" fill="#e3f3ea"/>
+  <text x="219" y="174">⑥ Retry PC after drain</text>
+</svg>
