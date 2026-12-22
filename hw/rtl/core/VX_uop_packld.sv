@@ -69,10 +69,10 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     for (genvar s = 0; s < 6; ++s) begin : g_ldm_check
         if (s != MTX_LDM_IDX_B_SP || MTX_SYM_SPARSE) begin : g_valid
             for (genvar e = 0; e < mtx_ldm_count(3'(s)); ++e) begin : g_uops
-                `STATIC_ASSERT (mtx_ldm_reg(3'(s), mtx_ldm_uop(3'(s), 3'(e))) == int'(mtx_ldm_uop(3'(s), 3'(e)).reg_off),
+                `STATIC_ASSERT (mtx_ldm_reg(3'(s), mtx_ldm_uop(3'(s), 3'(e))) == int'(mtx_ldm_uop_reg(3'(s), 3'(e))),
                     ("vx_ldm shape %0d uop %0d does not follow the fragment register permutation", s, e))
                 for (genvar f = 0; f < e; ++f) begin : g_distinct
-                    `STATIC_ASSERT (mtx_ldm_uop(3'(s), 3'(f)).reg_off != mtx_ldm_uop(3'(s), 3'(e)).reg_off,
+                    `STATIC_ASSERT (mtx_ldm_uop_reg(3'(s), 3'(f)) != mtx_ldm_uop_reg(3'(s), 3'(e)),
                         ("vx_ldm shape %0d uops %0d and %0d move the same register", s, f, e))
                 end
             end
