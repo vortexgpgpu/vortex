@@ -307,9 +307,9 @@ public:
     constexpr uint32_t kDxaArbIdx = 2 + VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED;
     bind_unit_port(kDxaArbIdx, UMMU_DXA_IDX, *dxa_core_->gmem_req_out.at(0), *dxa_core_->gmem_rsp_in.at(0));
   #endif
-    if constexpr (VX_CFG_EXT_DXA_ENABLED && VX_CFG_NOC_GROUP_SIZE != 0) {
-      // Port zero registers both directions. The switch has its own return
-      // register, so the two arbiters already cover the domain crossing.
+    if constexpr (kMemPort0Direct) {
+      // Port zero registers both directions. The steer or switch returns
+      // through its own register, so the two cover the domain crossing.
       simobject_->mem_req_out.at(0) = &sock_arb->ReqOut.at(0);
       simobject_->mem_rsp_in.at(0) = &sock_arb->RspIn.at(0);
     } else {

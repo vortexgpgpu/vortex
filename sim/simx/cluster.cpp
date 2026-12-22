@@ -132,10 +132,13 @@ public:
     }
 
     // A socket memory port reaches its L2 port across the link to the L2,
-    // VX_CFG_L2_LINK_LATENCY cycles each way.
+    // VX_CFG_L2_LINK_LATENCY cycles each way. With `boundary`, the socket
+    // port has no slice of its own: its registered request and the
+    // registered response returned to it cross the socket's domain.
     auto bind_l2_link = [&](uint32_t port,
-                            SimPortOut<MemReq>& req_src, SimPortIn<MemReq>& req_dst,
-                            SimPortOut<MemRsp>& rsp_src, SimPortIn<MemRsp>& rsp_dst) {
+                            SimPortOut<MemReq> &req_src, SimPortIn<MemReq> &req_dst,
+                            SimPortOut<MemRsp> &rsp_src, SimPortIn<MemRsp> &rsp_dst,
+                            bool boundary = false) {
       if constexpr (VX_CFG_L2_LINK_LATENCY != 0) {
         snprintf(sname, 100, "%s-l2link-req%d", name.c_str(), port);
         auto req_link = DelayBuffer<MemReq>::Create(sname, VX_CFG_L2_LINK_LATENCY);
@@ -145,10 +148,18 @@ public:
         req_link->Out.bind(&req_dst);
         rsp_src.bind(&rsp_link->In);
         rsp_link->Out.bind(&rsp_dst);
+        if (boundary) {
+          req_src.set_boundary();
+          rsp_link->Out.set_boundary();
+        }
       } else {
         __unused(port);
         req_src.bind(&req_dst);
         rsp_src.bind(&rsp_dst);
+        if (boundary) {
+          req_src.set_boundary();
+          rsp_src.set_boundary();
+        }
       }
     };
 
@@ -183,7 +194,8 @@ public:
         snprintf(sname, 100, "%s-om-steer%d", name.c_str(), port);
         auto steer = OmSteer::Create(sname);
         bind_l2_link(port, *sockets_.at(i)->mem_req_out.at(j), steer->ReqIn,
-                     steer->RspOut, *sockets_.at(i)->mem_rsp_in.at(j));
+                     steer->RspOut, *sockets_.at(i)->mem_rsp_in.at(j),
+                     Socket::kMemPort0Direct && (j == 0));
         steer->ReqOut.bind(&l2arb->ReqIn.at(kL2RowsP2 * port + 0));
         l2arb->RspOut.at(kL2RowsP2 * port + 0).bind(&steer->RspIn);
         om_steers_.push_back(steer);
