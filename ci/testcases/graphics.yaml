@@ -2124,6 +2124,7 @@ tests:
     threads: 32
   args: -X 61
 - id: model_parity-texfmt-x64
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
   driver: rtlsim
   xlen: [64]
   via: blackbox
@@ -2134,6 +2135,7 @@ tests:
     threads: 64
   args: -X 13
 - id: model_parity-texfmt-bc1-x64
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
   driver: rtlsim
   xlen: [64]
   via: blackbox
@@ -2184,6 +2186,7 @@ tests:
   args: -X 61
   expect_fail: true
 - id: ctl_model_parity-texfmt-bc1-x64_port_half
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
   check: sim_gate
   xlen: [64]
   via: blackbox

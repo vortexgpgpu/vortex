@@ -720,7 +720,9 @@ nothing. Verilator stays where fsim cannot serve, an explicit list:
 
 - a case run with `--debug` (the debug trace) or on the scope analyzer carries
   `verilator_only: <reason>`; `testcase.py lint` fails such a case without one,
-  so the list is complete, and `testcase.py engines` prints it;
+  so the list is complete, and `testcase.py engines` prints it; the 64-thread
+  cases carry it too, since fsim's elaboration of a 64-thread core peaks at
+  about 25 GB and a hosted runner with 16 GB shuts down under it;
 - the engine-parity cases (`ci/testcases/engine.yaml`, `check: sim_gate`
   without a baseline) run the same app on `rtlsim:verilator` and `rtlsim:fsim` and require
   identical instructions and cycles (xrt's two engines: identical instructions,
@@ -779,11 +781,15 @@ report and a shard that ran too long records what it finished.
 
 **A hung case fails alone.** Each case is killed (its whole process group)
 after `VX_CI_CASE_TIMEOUT_FACTOR` (4) times the wall time CI recorded for it,
-plus its sim group's build, never under `VX_CI_CASE_TIMEOUT_MIN` (1800 s); a
-case's own `timeout:` wins (`testcase.case_timeout`). Under that limit the case
+plus its sim group's build, never under `VX_CI_CASE_TIMEOUT_MIN` (1800 s), or
+under that plus `FSIM_COLD_BUILD_S` (2400 s) for a case that builds an fsim
+model: a 32-thread core compiles cold for 1400 to 2200 s on a hosted runner,
+and a build killed part way leaves nothing in the class store, so a lower limit
+would fail the case on every run. A case's own `timeout:` wins
+(`testcase.case_timeout`). Under that limit the case
 also gets `VORTEX_CP_POLL_TIMEOUT_S` of half of it, so a device command the CP
 leaves unretired aborts with the driver's queue and CP diagnostic instead of
-spinning until the kill. Both engines run under the same limits.
+spinning until the kill.
 
 A shard compiles a sim once for the cases that share it, in the first of them
 it runs, so the planner weighs a sim build once per shard, not per case. The
