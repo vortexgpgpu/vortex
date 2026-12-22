@@ -34,6 +34,10 @@ constexpr uint32_t kOcacheNumReqs  = VX_CFG_OCACHE_NUM_BANKS;
 constexpr uint32_t kOcacheMemPorts = 1;
 constexpr uint32_t kOcacheLineSize = VX_CFG_L2_WORD_SIZE;
 constexpr uint64_t kOcacheLineMask = ~uint64_t(kOcacheLineSize - 1);
+static_assert(kOcacheNumReqs < 32, "OM input masks");
+// The ocache flush token's tag, above every memory request's tag (whose top
+// bits stay clear for the early-Z arbiter's select bit).
+constexpr uint32_t kFlushTag = 1u << 30;
 
 // Samples of a multisampled pixel, each its own column of the planes.
 constexpr uint32_t kMsaaSamples = 4;
@@ -153,8 +157,16 @@ public:
     bool draining = false;
     std::unordered_map<uint64_t, uint32_t> open;  // record index -> colour
     std::deque<std::pair<uint64_t, OmReq>> frags; // (visible cycle, fragment)
-    bool flush_req = false;
+    bool flush_req = false;                       // the steer holds a flush token
+    uint32_t flush_op = 0;                        // that token's fence operation
+    bool flush_round = false;                     // the current OM flush round serves it
   };
+
+  // The OM-side flush round (tick_flush).
+  enum class Omf { Idle,
+                   Drain,
+                   Flush,
+                   Rearm };
 
   explicit Impl(OmCore *simobject)
       : simobject_(simobject)
@@ -179,6 +191,11 @@ public:
     for (auto &in : ingress_) {
       in = Ingress{};
     }
+    omf_state_ = Omf::Idle;
+    omf_sys_ = false;
+    omf_sent_ = 0;
+    omf_done_ = 0;
+    omf_rearm_ = 0;
   }
 
   int dcr_write(uint32_t addr, uint32_t value) {
@@ -497,36 +514,88 @@ private:
   }
 
   // The OM side of the graphics flush: a steer holds its trunk's flush token
-  // until no complete fragment is left in the OM. A half-received record is
-  // not waited for: its depth word can sit behind the held token.
+  // until the OM side is flushed. Each round serves the steers holding a token
+  // when it starts: it waits until no complete fragment is left in the OM, so
+  // the ocache's flush tokens queue behind its writes, then flushes the ocache
+  // (one token per OM input, an acquire and release, system scope when a
+  // served token orders beyond the device) and releases those steers. A
+  // half-received record is not waited for: its depth word can sit behind the
+  // held token.
   void tick_flush() {
-    bool any = false;
     for (uint32_t p = 0; p < kTrunkPorts; ++p) {
       auto &ch = simobject_->flush_req_in.at(p);
       if (!ch.empty()) {
         ingress_.at(p).flush_req = true;
+        ingress_.at(p).flush_op = ch.peek();
         ch.pop();
       }
-      any |= ingress_.at(p).flush_req;
     }
-    if (!any) {
-      return;
-    }
-    for (auto &s : slots_) {
-      if (s.in_use) {
-        return;
+    switch (omf_state_) {
+    case Omf::Idle: {
+      bool sys = false;
+      for (uint32_t p = 0; p < kTrunkPorts; ++p) {
+        auto &in = ingress_.at(p);
+        in.flush_round = in.flush_req;
+        if (in.flush_req) {
+          sys |= (in.flush_op & (VX_FENCE_SYS | VX_FENCE_IO)) != 0;
+          omf_state_ = Omf::Drain;
+        }
       }
+      omf_sys_ = sys;
+      break;
     }
-    for (auto &in : ingress_) {
-      if (!in.frags.empty()) {
-        return;
+    case Omf::Drain:
+      for (auto &s : slots_) {
+        if (s.in_use) {
+          return;
+        }
       }
+      for (auto &in : ingress_) {
+        if (!in.frags.empty()) {
+          return;
+        }
+      }
+      omf_sent_ = 0;
+      omf_done_ = 0;
+      omf_state_ = Omf::Flush;
+      break;
+    case Omf::Flush: {
+      for (uint32_t i = 0; i < kOcacheNumReqs; ++i) {
+        auto &req_ch = simobject_->ocache_req_out.at(i);
+        if ((omf_sent_ & (1u << i)) || req_ch.full()) {
+          continue;
+        }
+        MemReq token;
+        token.flags.flush = 1;
+        token.flags.fence_op = VX_FENCE_ACQ | VX_FENCE_REL | (omf_sys_ ? VX_FENCE_SYS : 0);
+        token.tag = kFlushTag;
+        // the token leaves through a registered output
+        req_ch.send(token, 1);
+        DT(3, simobject_->name() << " ocache-flush: " << token);
+        omf_sent_ |= 1u << i;
+      }
+      if (omf_done_ != (1u << kOcacheNumReqs) - 1) {
+        break;
+      }
+      // the steers' release is registered
+      for (uint32_t p = 0; p < kTrunkPorts; ++p) {
+        auto &in = ingress_.at(p);
+        if (in.flush_round) {
+          simobject_->flush_ack_out.at(p).send(true, 1);
+          in.flush_req = false;
+          in.flush_round = false;
+        }
+      }
+      // the injectors re-arm once the request drops: two cycles
+      omf_rearm_ = 2;
+      omf_state_ = Omf::Rearm;
+      break;
     }
-    for (uint32_t p = 0; p < kTrunkPorts; ++p) {
-      if (ingress_.at(p).flush_req) {
-        simobject_->flush_ack_out.at(p).send(true, 1);
-        ingress_.at(p).flush_req = false;
+    case Omf::Rearm:
+      if (--omf_rearm_ == 0) {
+        omf_state_ = Omf::Idle;
       }
+      break;
     }
   }
 
@@ -739,7 +808,7 @@ private:
     MemReq mreq;
     mreq.addr  = cl_addr;
     mreq.op    = MemOp::LD;
-    mreq.tag   = next_mem_tag_++;
+    mreq.tag = next_mem_tag_++ & (kFlushTag - 1);
     mreq.hart_id   = s.req.tag;
     mreq.uuid  = s.req.uuid;
 
@@ -759,9 +828,15 @@ private:
   // ── Drain ocache responses → fill per-lane buffers ──────────────────
   void drain_mem_rsp() {
     // One response per port per cycle (each channel in ocache_rsp_in is a port).
-    for (auto& ch : simobject_->ocache_rsp_in) {
+    for (uint32_t i = 0; i < kOcacheNumReqs; ++i) {
+      auto &ch = simobject_->ocache_rsp_in.at(i);
       if (ch.empty()) continue;
       auto& rsp = ch.peek();
+      if (rsp.tag == kFlushTag) {
+        omf_done_ |= 1u << i;
+        ch.pop();
+        continue;
+      }
       auto it = pending_mem_.find(uint32_t(rsp.tag));
       if (it == pending_mem_.end()) {
         ch.pop();
@@ -989,7 +1064,7 @@ private:
     MemReq mreq;
     mreq.addr   = cl_addr;
     mreq.op     = MemOp::ST;
-    mreq.tag    = next_mem_tag_++;
+    mreq.tag = next_mem_tag_++ & (kFlushTag - 1);
     mreq.hart_id    = s.req.tag;
     mreq.uuid   = s.req.uuid;
     // A D32F_S8 stencil write touches only the stencil byte of its word, and a
@@ -1064,6 +1139,11 @@ private:
   std::unordered_map<uint32_t, PendingFill> pending_mem_;
   uint32_t                                  next_mem_tag_ = 0;
   uint32_t                                  rr_req_ = 0;
+  Omf omf_state_ = Omf::Idle;
+  bool omf_sys_ = false;  // a served token orders beyond the device
+  uint32_t omf_sent_ = 0; // OM inputs whose ocache flush token is sent
+  uint32_t omf_done_ = 0; // OM inputs whose ocache flush token is answered
+  uint32_t omf_rearm_ = 0;
   uint64_t                                  cycle_;
   // The memory scheduler's batch walk (sched_admit).
   bool sched_open_ = false;
