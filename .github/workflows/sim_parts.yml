@@ -9,6 +9,12 @@
 # one job per case; each case runs SimX and the RTL (fsim) once and takes both
 # verdicts, as the pull-request suites do.
 #
+# The `lint` job then runs Verilator's lint of every sim_gate image, the
+# pull-request suites' and the parts' (`testcase.py rtl-lint --runner
+# self-hosted`, ci/testcase.py SELF_HOSTED_LINT): an fsim build does not lint,
+# and a lint of these images takes 25-81 GB, more than ci.yml's hosted rtl-lint
+# has, so they lint here, one at a time.
+#
 # The nightly schedule is a no-op until the repository variable
 # SIM_PARTS_RUNNER is set to "true", which says a runner with these labels is
 # registered: without one a scheduled job would only sit queued.
@@ -24,6 +30,10 @@ on:
       cases:
         description: "case ids of tier parts, space separated (blank = all)"
         default: ""
+      lint:
+        description: "lint the sim_gate images after the cases"
+        type: boolean
+        default: true
   schedule:
     - cron: "0 5 * * *"     # nightly 05:00 UTC
 
@@ -38,6 +48,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       cases: ${{ steps.plan.outputs.cases }}
+      lint_xlens: ${{ steps.plan.outputs.lint_xlens }}
     steps:
       - uses: actions/checkout@v4
       # The case list comes from the catalog; a dispatch's ids only narrow it,
@@ -53,7 +64,8 @@ jobs:
           import json, os, sys
           sys.path.insert(0, "ci")
           import testcase as tc
-          catalog = [c for c in tc.load_all() if c.tier == "parts"]
+          everything = tc.load_all()
+          catalog = [c for c in everything if c.tier == "parts"]
           cases = sorted({(c.id.split(":")[1], c.id, x) for c in catalog for x in c.xlens})
           want = set(os.environ.get("IN_CASES", "").split())
           unknown = want - {i for i, _, _ in cases}
@@ -61,6 +73,8 @@ jobs:
               sys.exit("unknown parts case(s): " + " ".join(sorted(unknown)))
           sel = [{"id": i, "node": n, "xlen": x} for i, n, x in cases if not want or i in want]
           print("cases=" + json.dumps(sel))
+          lint = {x for c in everything if tc.lint_runner(c) == "self-hosted" for x in c.xlens}
+          print("lint_xlens=" + json.dumps(sorted(lint)))
           EOF
 
   case:
@@ -119,4 +133,53 @@ jobs:
           path: |
             junit-parts-*.xml
             build${{ matrix.xlen }}/gate_results
+          if-no-files-found: ignore
+
+  # After the cases, so the machine holds one large job at a time; whatever
+  # their verdicts. --jobs 1: a lint here takes up to 81 GB (h200s), so the
+  # images lint one at a time, each with all of the runner's memory.
+  lint:
+    needs: [plan, case]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.lint_xlens != '[]' && github.event.inputs.lint != 'false' }}
+    name: rtl-lint (x${{ matrix.xlen }}, sim_gate images)
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        xlen: ${{ fromJSON(needs.plan.outputs.lint_xlens) }}
+    runs-on: [self-hosted, linux, vivado]
+    timeout-minutes: 600
+    env:
+      VX_SIM_TOOL: fsim
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Vortex
+        uses: ./.github/actions/setup-vortex
+        with:
+          prepare: true
+
+      # The lint reads the configured tree only (the generated headers, each
+      # app's CONFIGS); it builds nothing.
+      - name: Configure
+        run: |
+          set -euo pipefail
+          mkdir -p build${{ matrix.xlen }} && cd build${{ matrix.xlen }}
+          ../configure --tooldir=$PWD/../tools --xlen=${{ matrix.xlen }}
+
+      - name: Lint the sim_gate images
+        env:
+          XLEN: ${{ matrix.xlen }}
+        run: |
+          cd build$XLEN
+          VX_XLEN=$XLEN python3 ci/testcase.py rtl-lint --runner self-hosted --jobs 1 \
+            --report "$GITHUB_WORKSPACE/rtl-lint-images-$XLEN.tsv"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rtl-lint-images-${{ matrix.xlen }}
+          path: rtl-lint-images-*.tsv
           if-no-files-found: ignore

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+# Copyright © 2019-2026
+#
+# Licensed under the Apache License, Version 2.0 (the "License").
+"""ci/testcase.py rtl_lint_plan: the sim_gate images lint on the self-hosted
+runner and every other build on the hosted one, each build exactly once.
+
+  python3 -m pytest -p no:xdist ci/test_rtl_lint_plan.py
+
+The catalog cases resolve their CONFIGS from no build tree (each case's own),
+which keys every build the same way on both sides of the split.
+"""
+
+import os
+import sys
+import textwrap
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testcase as tc  # noqa: E402
+
+# the sim_gate suites, the images too large for a hosted runner
+SUITES = set(tc.SIM_GATE_SUITES) | {tc.SIM_GATE_VARIANTS, tc.SIM_GATE_PARTS}
+
+
+@pytest.fixture(autouse=True)
+def fsim(monkeypatch):
+    # rtl-lint plans the builds a run puts on fsim, as CI's runs do
+    monkeypatch.setenv("VX_SIM_TOOL", "fsim")
+
+
+@pytest.fixture(scope="module")
+def catalog():
+    return tc.load_all()
+
+
+def test_every_sim_gate_suite_lints_self_hosted():
+    assert set(tc.SELF_HOSTED_LINT) == SUITES
+
+
+def test_lint_runner_follows_the_suite(catalog):
+    for c in catalog:
+        want = "self-hosted" if c.category in SUITES else "hosted"
+        assert tc.lint_runner(c) == want, c.id
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_catalog_split(catalog, tmp_path, xlen):
+    root = str(tmp_path)
+    every = tc.rtl_lint_set(catalog, xlen, root)
+    hosted = tc.rtl_lint_plan(catalog, xlen, "hosted", root)
+    own = tc.rtl_lint_plan(catalog, xlen, "self-hosted", root)
+    by_id = {c.id: c for c in catalog}
+    assert set(hosted) | set(own) == set(every)
+    assert not set(hosted) & set(own)
+    assert not [cid for cid in hosted.values() if by_id[cid].category in SUITES]
+    assert all(by_id[cid].category in SUITES for cid in own.values())
+    images = tc.rtl_lint_set([c for c in catalog if c.category in SUITES], xlen, root)
+    assert set(own) == set(images) - set(hosted)
+    if xlen == 64:
+        assert own, "the sim_gate images build at XLEN 64"
+
+
+def test_a_build_a_hosted_case_shares_lints_hosted(tmp_path):
+    shared = "-DVX_CFG_NUM_CORES=1"
+    (tmp_path / "core.yaml").write_text(textwrap.dedent("""\
+        category: core
+        tests:
+        - {id: a, app: vecadd, driver: rtlsim, xlen: [64], configs: %s}
+        """ % shared))
+    (tmp_path / "sim_simt.yaml").write_text(textwrap.dedent("""\
+        category: sim_simt
+        defaults: {check: sim_gate, via: blackbox, xlen: [64]}
+        tests:
+        - {id: same, app: vecadd, configs: %s}
+        - {id: own, app: vecadd, configs: -DVX_CFG_NUM_CORES=2}
+        """ % shared))
+    cases = tc.load_all(str(tmp_path))
+    root = str(tmp_path / "build")
+    hosted = tc.rtl_lint_plan(cases, 64, "hosted", root)
+    own = tc.rtl_lint_plan(cases, 64, "self-hosted", root)
+    assert sorted(hosted.values()) == ["core:a:rtlsim"]
+    assert sorted(own.values()) == ["sim_simt:own:rtlsim"]
