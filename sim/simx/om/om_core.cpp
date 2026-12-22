@@ -109,7 +109,6 @@ public:
     bool need_s_write = false;
     uint32_t s_write_value = 0;
     bool s_write_issued = false;
-    bool s_write_acked = false;
 
     bool      ds_pass            = false;
     uint32_t  merged_depthstencil = 0;
@@ -124,16 +123,12 @@ public:
     bool      c_write_issued     = false;
     bool      z_read_issued      = false;
     bool      c_read_issued      = false;
-    // Write-completion acks (ocache write responses). A slot holds its
-    // same-pixel R-M-W interlock until its writes COMMIT, not merely issue, so a
-    // later same-pixel fragment's read can't bypass an in-flight write (the
-    // cross-draw depth-ordering hazard).
-    bool      z_write_acked      = false;
-    bool      c_write_acked      = false;
   };
 
   struct Slot {
     bool                                    in_use = false;
+    // Holds its pixels' interlock buckets: a read-modify-write fragment.
+    bool                                    rmw    = false;
     State                                   state  = State::ADDR;
     OmReq                                   req;
     std::array<LaneState, VX_CFG_NUM_THREADS>      lanes  = {};
@@ -149,7 +144,6 @@ public:
     uint8_t  lane;
     uint8_t port;         // 0=zbuf, 1=cbuf, 2=zbuf stencil word
     uint32_t byte_off;    // offset within the 64-byte cache line
-    bool     is_write = false;  // write ack (commit) vs read fill
   };
 
   // The ingress: a held beat drained a word per cycle, the colour words of
@@ -313,13 +307,28 @@ private:
     return ((y & 0x7) << 3) | (x & 0x7);
   }
 
+  // A fragment of a draw that reads the destination back (a depth/stencil
+  // test, a blend, or a partial colour writemask) is a read-modify-write and
+  // takes part in the interlock; a write-only fragment goes straight to the
+  // write port and neither holds nor waits for a pixel.
+  bool is_rmw(uint32_t rt) const {
+    const bool depth_enabled = depth_stencil_.depth_enabled();
+    const bool ds_enable = depth_enabled || depth_stencil_.stencil_enabled(false)
+                        || depth_stencil_.stencil_enabled(true);
+    const bool ds_writeen = (depth_enabled && depth_writemask_) || stencil_writeen_;
+    const bool ds_color_writeen = ds_writeen || (ds_enable && (color_write_[rt] || occ_enable_));
+    const bool blend_writeen = blender_[rt].enabled() && color_write_[rt];
+    return ds_color_writeen || blend_writeen || (color_write_[rt] && color_read_[rt]);
+  }
+
   // The compare is on the pixel's 8x8-tile hash bucket, not the exact
   // coordinate: two pixels alias only across tiles and an alias costs a
-  // stall, never a wrong result.
+  // stall, never a wrong result. A slot holds its buckets until its last write
+  // has issued: the request port is in order, so a later read stays behind it.
   // Returns true if `cand` covers a bucket an in-flight slot still owns.
   bool collides_with_inflight(const OmReq& cand) const {
     for (uint32_t s = 0; s < slots_.size(); ++s) {
-      if (!slots_[s].in_use) continue;
+      if (!slots_[s].in_use || !slots_[s].rmw) continue;
       const OmReq& other = slots_[s].req;
       for (uint32_t a = 0; a < VX_CFG_NUM_THREADS; ++a) {
         if (!(cand.tmask_bits & (1u << a))) continue;
@@ -537,7 +546,8 @@ private:
       // Hold a same-pixel fragment until the in-flight owner retires (ROP
       // ordering); other pixels on other channels still make progress.
       // NOTE: this must run on the DECODED request -- it compares positions.
-      if (collides_with_inflight(req)) continue;
+      const bool rmw = is_rmw(req.rt);
+      if (rmw && collides_with_inflight(req)) continue;
 
       uint32_t free_slot = UINT32_MAX;
       for (uint32_t s = 0; s < slots_.size(); ++s) {
@@ -547,6 +557,7 @@ private:
 
       auto& slot = slots_[free_slot];
       slot.in_use      = true;
+      slot.rmw         = rmw;
       slot.state       = State::ADDR;
       slot.req         = req;
       slot.issue_cycle = cycle_;
@@ -762,20 +773,6 @@ private:
       Slot& s = slots_[pf.slot];
       LaneState& l = s.lanes[pf.lane];
 
-      if (pf.is_write) {
-        // Write ack (commit). Releases the slot's same-pixel interlock once all
-        // its writes land — see advance_write_issue.
-        if (pf.port == 0) {
-          l.z_write_acked = true;
-        } else if (pf.port == 2) {
-          l.s_write_acked = true;
-        } else {
-          l.c_write_acked = true;
-        }
-        ch.pop();
-        continue;
-      }
-
       uint32_t v = 0;
       if (rsp.data) {
         std::memcpy(&v, rsp.data->data() + pf.byte_off, pf.port == 1 ? cbuf_bpp_[s.req.rt] : (pf.port == 0 ? zbuf_bytes() : 4));
@@ -972,24 +969,9 @@ private:
     if (!all_done)
       return;  // still issuing writes
 
-    // All writes issued — hold the slot (and its same-pixel interlock) until
-    // every write COMMITS (ocache write ack), so a later same-pixel read can't
-    // bypass an in-flight write. Reads bypass this wait (no writes pending).
-    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-      const LaneState& l = s.lanes[t];
-      if (!l.active) {
-        continue;
-      }
-      if (l.need_z_write && !l.z_write_acked) {
-        return;
-      }
-      if (l.need_s_write && !l.s_write_acked) {
-        return;
-      }
-      if (l.need_c_write && !l.c_write_acked) {
-        return;
-      }
-    }
+    // Writes are posted: the ocache acknowledges none (the OM sets no write
+    // response attribute), and a later same-pixel read enters the in-order
+    // request port behind them, so the slot retires once they are issued.
     s.state = State::DONE;
   }
 
@@ -1026,15 +1008,6 @@ private:
     std::memcpy(blk->data() + off, &value, bytes);
     mreq.data   = blk;
 
-    // Track the write so its ocache commit ack releases the same-pixel interlock.
-    PendingFill pf;
-    pf.slot     = (uint32_t)(&s - &slots_[0]);
-    pf.lane     = uint8_t(lane);
-    pf.port     = port;
-    pf.byte_off = off;
-    pf.is_write = true;
-    pending_mem_[mreq.tag] = pf;
-
     req_ch.send(mreq);
     sched_sent(port, last_batch);
     ++perf_stats_.mem_writes;
@@ -1056,6 +1029,7 @@ private:
     DT(4, simobject_->name() << " complete: uuid=" << s.req.uuid
        << ", latency=" << (cycle_ - s.issue_cycle));
     s.in_use = false;
+    s.rmw    = false;
     s.state  = State::ADDR;
     for (auto& l : s.lanes) l = LaneState{};
   }
