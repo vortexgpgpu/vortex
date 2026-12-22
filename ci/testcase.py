@@ -1042,9 +1042,10 @@ def sim_gate_image(case):
 
 
 # The knobs a variant may set over the image: one side of an exclusive choice,
-# and what that side requires (UMMA has no WGMMA swizzling).
+# and what that side requires (UMMA excludes swizzling, fetch ahead excludes C).
 _VARIANT_KNOBS = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
                   "VX_CFG_TCU_SWIZZLE_DISABLE"}
+_FETCH_VARIANT = ("-DVX_CFG_EXT_C_DISABLE", "-DVX_CFG_FETCH_INFLIGHT=4")
 
 
 def lint_sim_gate(cases):
@@ -1070,7 +1071,11 @@ def lint_sim_gate(cases):
         profile, xlens, shape, hw = sim_gate_image(c)
         if not profile:
             errors.append("{}: a sim_gate case runs a profile (env PROFILE)".format(c.id))
-        allowed = _IMAGE_SHAPE_KNOBS | (_VARIANT_KNOBS if c.category == SIM_GATE_VARIANTS else set())
+        flags = tuple(t for t in hw if t[2:].split("=")[0] not in _IMAGE_SHAPE_KNOBS)
+        knobs = _VARIANT_KNOBS
+        if flags == _FETCH_VARIANT:
+            knobs = {"VX_CFG_EXT_C_DISABLE", "VX_CFG_FETCH_INFLIGHT"}
+        allowed = _IMAGE_SHAPE_KNOBS | (knobs if c.category == SIM_GATE_VARIANTS else set())
         extra = [t for t in hw if t[2:].split("=")[0] not in allowed]
         if extra or any(k not in ("cores", "clusters") for k, _ in shape):
             errors.append("{}: a sim_gate image sets the core count only over its profile{} "
@@ -1080,11 +1085,11 @@ def lint_sim_gate(cases):
         if c.category in SIM_GATE_SUITES:
             images.setdefault(sim_gate_image(c), []).append(c.id)
         elif c.category == SIM_GATE_VARIANTS:
-            pick = tuple(t for t in hw if t[2:].split("=")[0] in _VARIANT_KNOBS)
+            pick = tuple(t for t in hw if t[2:].split("=")[0] in knobs)
             if not pick:
                 errors.append("{}: a variant case takes an exclusive choice".format(c.id))
             base[c.id] = (profile, xlens, shape,
-                          tuple(t for t in hw if t[2:].split("=")[0] not in _VARIANT_KNOBS))
+                          tuple(t for t in hw if t[2:].split("=")[0] not in knobs))
     if len(images) > 1:
         errors.append("the sim_gate suites run {} images, not one: {}".format(
             len(images), "; ".join("{} ({})".format(k, v[0]) for k, v in images.items())))

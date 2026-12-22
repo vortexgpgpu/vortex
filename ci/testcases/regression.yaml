@@ -1348,3 +1348,11 @@ tests:
   app: fetch_squash
   configs: -DVX_CFG_VM_ENABLE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_INFLIGHT=4
   args: -w1 -i8
+- id: fetch-squash-single-lane
+  tier: full
+  xlen: [32, 64]
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: fetch_squash
+  configs: -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=1 -DVX_CFG_FETCH_INFLIGHT=4
+  args: -w4 -i8
