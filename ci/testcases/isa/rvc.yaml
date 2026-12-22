@@ -89,3 +89,12 @@ tests:
   - rtlsim
   dir: tests/regression/raycast
   target: run-{driver}
+# A --debug build keeps the full byte PC (PC_BITS = XLEN), so the
+# decompressor's halfword select and PC steps run in another encoding.
+- id: rvc-debug
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: diverge
+  flags: --debug=1 --log=run_rtlsim.log
+  verilator_only: "--debug: the debug trace is Verilator's"

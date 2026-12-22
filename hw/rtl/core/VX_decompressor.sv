@@ -467,8 +467,13 @@ module VX_decompressor import VX_gpu_pkg::*; #(
     wire [15:0] rsp_high   = rsp_word[31:16];
     wire        rsp_low_c  = is_rvc16(rsp_low[1:0]);
     wire        rsp_high_c = is_rvc16(rsp_high[1:0]);
-    // PC_BITS = XLEN-1 under EXT_C: rsp_PC[0] is byte-PC[1] (halfword sel).
-    wire        pc_low     = (rsp_PC[0] == 1'b0);
+    // A PC drops XLEN - PC_BITS low bits: one in release builds, none in debug
+    // builds (full byte PC). HW_LSB is the position of byte-PC[1].
+    localparam HW_LSB = 1 - (`VX_CFG_XLEN - PC_BITS);
+    localparam logic [PC_BITS-1:0] HALF_STEP = PC_BITS'(1) << HW_LSB;
+    localparam logic [PC_BITS-1:0] WORD_STEP = PC_BITS'(2) << HW_LSB;
+
+    wire        pc_low     = (rsp_PC[HW_LSB] == 1'b0);
 
     // Stash payload for a captured rsp_high halfword: a complete RVC is
     // pre-expanded here (stage 0), a straddle low half is stored raw in [15:0].
@@ -575,9 +580,9 @@ module VX_decompressor import VX_gpu_pkg::*; #(
     // ------------------------------------------------------------------
 
     // BUF_EMPTY stash position is rsp_high's PC:
-    //   pc_low  -> rsp_PC + 1 (= rsp_PC + 2 bytes)
+    //   pc_low  -> rsp_PC + 2 bytes
     //   !pc_low -> rsp_PC     (rsp_high IS at rsp_PC)
-    wire [PC_BITS-1:0] buf_hw_pc = rsp_PC + PC_BITS'(pc_low);
+    wire [PC_BITS-1:0] buf_hw_pc = rsp_PC + (PC_BITS'(pc_low) << HW_LSB);
 
     // ------------------------------------------------------------------
     // Stage 0 FSM body (combinational)
@@ -763,7 +768,7 @@ module VX_decompressor import VX_gpu_pkg::*; #(
 
     assign follow_req_valid = follow_sel_valid;
     assign follow_req_wid   = follow_sel_wid;
-    assign follow_req_PC    = (buf_pc[follow_sel_wid] & ~PC_BITS'(1)) + PC_BITS'(2);
+    assign follow_req_PC    = (buf_pc[follow_sel_wid] & ~HALF_STEP) + WORD_STEP;
     assign follow_req_tmask = hi_tmask[follow_sel_wid];
     assign follow_req_uuid  = hi_uuid[follow_sel_wid];
 
