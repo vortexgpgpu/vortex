@@ -97,10 +97,11 @@ om_TOP := VX_om_core_top
 om_INC := -I$(UNITTEST_DIR)/om_core
 om_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
 
-# The geometry front end (VX_geom_pipe, or VX_raster_geom in a tree that keeps
-# it under raster/, such as an --against-rev reference) alone; RASTER's
-# package and defines, the unit needs no GEOM define of its own.
-geom_TOP = $(if $(wildcard $(VORTEX_HOME)/hw/rtl/geom/VX_geom_pipe.sv),VX_geom_pipe,VX_raster_geom)
+# The geometry front end (VX_geom_pipe, the a64s point) alone; RASTER's
+# package and defines, the unit needs no GEOM define of its own. ci/synth_gate.py
+# reads this name as written (the build directory is <PREFIX>_<top>), so it is
+# a literal.
+geom_TOP := VX_geom_pipe
 geom_INC :=
 geom_CFG := -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_EXT_RASTER_ENABLE
 
