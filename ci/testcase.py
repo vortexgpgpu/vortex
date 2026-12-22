@@ -407,149 +407,21 @@ def _expand_threads(entry):
     return expanded
 
 
-# Each synthesis gate and the catalog its builds are made from; logic_gate's
-# builds are made from the flow of each platform they list.
-_GATE_FLOWS = (("fpga_gate", "xilinx"), ("asic_gate", "yosys"))
-_PLATFORM_GATE = "logic_gate"
-# The TEX build knobs every TEX entry of one flow builds alike, the tex entry's;
-# an entry that does not set one builds the toml default.
-_TEX_KNOBS = ("VX_CFG_TEX_DEC_STAGES", "VX_CFG_TEX_WIDE_STAGES")
-# Knobs the toml derives from the flow's target ($VIVADO), as it does the FPU
-# latencies: a gate entry or catalog that set one would build another target's
-# unit than the flow ships.
-_TARGET_KNOBS = ("VX_CFG_TEX_XCUTS",)
-
-
-def catalog_cfgs(catalog):
-    """Every <dut>_CFG of a DUT catalog.mk as its -D flags, $(x_CFG) expanded."""
-    with open(catalog) as fh:
-        text = fh.read().replace("\\\n", " ")
-    raw = {m.group(1): m.group(2) for m in
-           re.finditer(r"^(\w+)_CFG\s*:?=(.*)$", text, re.M)}
-
-    def expand(s, depth=0):
-        if depth > 8:
-            return s
-        return re.sub(r"\$\((\w+)_CFG\)",
-                      lambda m: expand(raw.get(m.group(1), ""), depth + 1), s)
-    return {k: expand(v).split() for k, v in raw.items()}
-
-
-def _defines(flags):
-    """-D flags as {macro: value}, the last definition winning."""
-    d = {}
-    for t in flags:
-        if t.startswith("-D"):
-            k, _, val = t[2:].partition("=")
-            d[k] = val if val else "1"
-    return d
-
-
-def _profile_defines(root, name):
-    """The VX_CFG_* settings of profiles/<name>.json, which a build's configs override."""
-    d = {}
-    if not name:
-        return d
-    with open(os.path.join(root, "profiles", name + ".json")) as fh:
-        prof = json.load(fh)
-    for sect in prof.values():
-        if isinstance(sect, dict):
-            for k, v in sect.items():
-                if k.startswith("VX_CFG_"):
-                    d[k] = str(int(v)) if isinstance(v, bool) else str(v)
-    return d
-
-
-def _gate_build_sets(root):
-    """(label, flow, builds) per synthesis gate, and per platform of the
-    platform gate: the builds each flow's catalog makes."""
-    out = []
-    for gate, flow in _GATE_FLOWS:
-        spec = os.path.join(root, "ci", "testcases", gate + ".yaml")
-        if os.path.exists(spec):
-            with open(spec) as fh:
-                out.append((gate, flow, yaml.safe_load(fh).get("builds") or []))
-    spec = os.path.join(root, "ci", "testcases", _PLATFORM_GATE + ".yaml")
-    if os.path.exists(spec):
-        with open(spec) as fh:
-            doc = yaml.safe_load(fh)
-        for name, p in (doc.get("platforms") or {}).items():
-            m = re.fullmatch(r"hw/syn/(\w+)/dut", str((p or {}).get("flow", "")))
-            if m:
-                out.append(("{}[{}]".format(_PLATFORM_GATE, name), m.group(1),
-                            [b for b in doc.get("builds") or []
-                             if name in (b.get("platforms") or ())]))
-    return out
-
-
-def lint_platforms(root):
-    """The platform gate's manifest, and each build's platforms and per-platform
-    overrides (ci/synth_gate.py platform_errors)."""
-    import synth_gate
-    spec = os.path.join(root, "ci", "testcases", _PLATFORM_GATE + ".yaml")
-    with open(spec) as fh:
-        doc = yaml.safe_load(fh)
-    return ["{}: {}".format(_PLATFORM_GATE, e) for e in synth_gate.platform_errors(doc)]
-
-
 def lint_config_knobs(cases, root):
-    """Every -DVX_CFG_* a case or a gate entry sets names a knob of VX_config.toml.
+    """Every -DVX_CFG_* a case sets names a knob of VX_config.toml.
 
     gen_config.py rejects such a build; the lint names the case before any
-    build, by the same rule (gen_config.unknown_knobs).
+    build, by the same rule (gen_config.unknown_knobs). The synthesis builds'
+    flags are ci/config_lint.py's.
     """
     import gen_config
     cfg = gen_config._load_config(os.path.join(root, "VX_config.toml"))
-    sources = [(c.id, _subst(c.configs, c.xlens[0])) for c in cases]
-    seen = set()
-    for gate, _flow, builds in _gate_build_sets(root):
-        gate = gate.split("[")[0]
-        for b in builds:
-            where = "{}:{}".format(gate, b["id"])
-            if where in seen:
-                continue
-            seen.add(where)
-            sources.append((where, b.get("configs") or ""))
-            for plat in ("fpga", "asic"):
-                over = b.get(plat)
-                if isinstance(over, dict) and over.get("configs"):
-                    sources.append(("{}[{}]".format(where, plat), over["configs"]))
     errors = []
-    for where, configs in sources:
+    for c in cases:
+        configs = _subst(c.configs, c.xlens[0])
         for knob in gen_config.unknown_knobs(cfg, gen_config._parse_defines(configs.split())):
             errors.append("{}: configs set {}, which VX_config.toml does not define "
-                          "(renamed or removed?)".format(where, knob))
-    return errors
-
-
-def lint_gate_tex(root):
-    """TEX gate entries against each other; no gate entry sets a knob the toml
-    derives from the target."""
-    import gen_config
-    toml_defs = gen_config._load_config(os.path.join(root, "VX_config.toml")).toml_defs
-    errors = []
-    for gate, flow, builds in _gate_build_sets(root):
-        cat = os.path.join(root, "hw", "syn", flow, "dut", "catalog.mk")
-        if not os.path.exists(cat):
-            continue
-        cfgs = catalog_cfgs(cat)
-        knobs = {}
-        for b in builds:
-            d = _profile_defines(root, b.get("profile"))
-            d.update(_defines(cfgs.get(b["dut"], []) + (b.get("configs") or "").split()))
-            where = "{}:{}".format(gate, b["id"])
-            for k in _TARGET_KNOBS:
-                if k in d:
-                    errors.append("{}: sets {}, which the toml derives from the target".format(
-                        where, k))
-            if d.get("VX_CFG_EXT_TEX_ENABLE", "0") == "0":
-                continue
-            knobs[b["id"]] = tuple(d.get(k, str(toml_defs[k])) for k in _TEX_KNOBS)
-        ref = knobs.get("tex")
-        for bid, kv in knobs.items():
-            if ref is not None and kv != ref:
-                errors.append("{}:{}: TEX knobs {} differ from the tex entry's {}".format(
-                    gate, bid, dict(zip(_TEX_KNOBS, kv)), dict(zip(_TEX_KNOBS, ref))))
+                          "(renamed or removed?)".format(c.id, knob))
     return errors
 
 
@@ -1614,8 +1486,10 @@ def cmd_lint(args):
                 errors.append("{}: parity_counters needs --perf=<class> in flags".format(c.id))
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     errors.extend(lint_config_knobs(cases, root))
-    errors.extend(lint_gate_tex(root))
-    errors.extend(lint_platforms(root))
+    # The gate configurations: fullgpu64's completeness, the CI layers, the
+    # split builds, stale profile pins and logic_gate.yaml's builds.
+    import config_lint
+    errors.extend(config_lint.errors(root))
     errors.extend(lint_profiles(cases, root))
     if errors:
         for e in errors:

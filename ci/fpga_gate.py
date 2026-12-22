@@ -7,7 +7,8 @@ or area cannot land green. The gating machinery is shared with the ASIC gate
 (ci/asic_gate.py) and lives in ci/synth_gate.py; this entry point only pins the
 tool.
 
-  Spec      : ci/testcases/fpga_gate.yaml                 (what to build)
+  Spec      : ci/testcases/logic_gate.yaml, the builds listing platform
+              vivado (the one component list; fpga_gate.yaml holds the cases)
   Baselines : ci/baselines/synthesis/xilinx/<group>.json  (last accepted metrics)
   Builds    : hw/syn/xilinx/dut/fpga_gate_<id>            (Vivado, out-of-tree)
   Metrics   : <build>/synth_summary.csv, timing.rpt, high_fanout_nets.rpt
@@ -18,8 +19,11 @@ Usage (from a source checkout, with the Xilinx env sourced):
   ci/fpga_gate.py --list
   ci/fpga_gate.py                       # all builds, gate against baselines
   ci/fpga_gate.py -b tcu -b rtu -j 2    # explicit builds, 2 in parallel
-  ci/fpga_gate.py -b graphics           # a whole group
+  ci/fpga_gate.py -b split              # a whole group
+  ci/fpga_gate.py --show-config core_simt  # a build's resolved flags, by layer
   ci/fpga_gate.py --update-baseline     # re-record (human-reviewed, never in CI)
+
+The U55C image on the card (direct mode) is ci/fpga_image_gate.py.
 
 See docs/designs/continuous_integration.md 3.5.
 """
