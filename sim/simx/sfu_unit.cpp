@@ -49,7 +49,8 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , lsu_drained_in(this, 2)
     , requests_sent_in(this, 2)
 #ifdef FENCE_DCACHE_PATH
-    , dcache_path_idle_in(this, DCACHE_PATH_NUM_LEVELS, 2)
+    // A shared port can retire one store and accept another in the same cycle.
+    , dcache_path_idle_in(this, DCACHE_PATH_NUM_LEVELS, 4)
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
     , frag_launch_in(this)

@@ -106,15 +106,23 @@ inline constexpr uint32_t SOCKET_IMMU_IDX = 1;
 inline constexpr uint32_t SOCKET_NUM_L1_MMUS = 2;
 inline constexpr uint32_t SOCKET_UMMU_IDX = SOCKET_NUM_L1_MMUS;
 
-#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0)
+#if VX_CFG_SOCKET_SIZE > ((VX_CFG_NUM_DCACHES > 0) ? VX_CFG_NUM_DCACHES : 1)
+#define SHARED_DCACHE_ARB
+#endif
+#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0) || defined(SHARED_DCACHE_ARB)
 #define FENCE_DCACHE_PATH
 #endif
 
 // Level 0 stays idle without a dMMU. Each link reports its
 // request and response buffers (lane j's at 1 + 2j and 2 + 2j).
 inline constexpr uint32_t DCACHE_PATH_DMMU_LEVEL = 0;
-inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS =
+inline constexpr uint32_t DCACHE_PATH_ARB_BASE =
     1 + ((VX_CFG_L1_LINK_LATENCY != 0) ? 2 * VX_CFG_DCACHE_NUM_REQS : 0);
+#ifdef SHARED_DCACHE_ARB
+inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS = DCACHE_PATH_ARB_BASE + VX_CFG_DCACHE_NUM_REQS;
+#else
+inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS = DCACHE_PATH_ARB_BASE;
+#endif
 
 // Under VM, a socket's unit MMU translates the memory ports of its
 // socket-resident units (tcache and rtcache misses, DXA gmem reads), in socket

@@ -77,6 +77,9 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     VX_mem_bus_if.slave     core_bus_if [NUM_INPUTS * NUM_REQS],
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
 
+    // per input: none of that input's own stores is waiting in the input
+    // arbiters (req_empty below covers every input's requests)
+    output wire [NUM_INPUTS-1:0] core_store_empty,
     // no uncached or outgoing request waiting in the arbiters or bypass paths
     output wire             req_empty
 );
@@ -199,6 +202,31 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     end else begin : g_no_pair_arb
         assign core_req_allow = '1;
     end
+    // A barrier must not wait for other cores to stop issuing requests.
+    // The owner decode below, like the response return, reads the input row
+    // from the arbiter's select, which its fan-in slices build in
+    // power-of-two steps.
+    `STATIC_ASSERT(`IS_POW2(`MAX_FANOUT), ("invalid parameter: MAX_FANOUT=%0d is not a power of two", `MAX_FANOUT))
+    wire [NUM_INPUTS-1:0][NUM_REQS-1:0] store_in, store_out;
+    for (genvar j = 0; j < NUM_INPUTS; ++j) begin : g_core_store
+        if (NUM_INPUTS != NUM_CACHES && WRITE_ENABLE) begin : g_shared
+            VX_mem_req_pending #(
+                .NUM_INPUTS  (NUM_REQS),
+                .NUM_OUTPUTS (NUM_REQS)
+            ) pending (
+                .clk      (clk),
+                .reset    (reset),
+                .in_fire  (store_in[j]),
+                .out_fire (store_out[j]),
+                .empty    (core_store_empty[j])
+            );
+        end else begin : g_direct
+            assign store_in[j]  = '0;
+            assign store_out[j] = '0;
+            assign core_store_empty[j] = 1'b1;
+            `UNUSED_VAR ({store_in[j], store_out[j]})
+        end
+    end
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_arb
         VX_mem_bus_if #(
             .DATA_SIZE (WORD_SIZE),
@@ -237,6 +265,16 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             wire [NUM_CACHES-1:0] out_fire;
             for (genvar j = 0; j < NUM_INPUTS; ++j) begin : g_in_fire
                 assign in_fire[j] = core_bus_tmp_if[j].req_valid && core_bus_tmp_if[j].req_ready;
+                if (WRITE_ENABLE) begin : g_store
+                    // VX_stream_arb interleaves inputs across outputs and puts
+                    // the selected input's row in the returning tag.
+                    localparam K = j % NUM_CACHES;
+                    localparam SEL_BITS = ARB_TAG_WIDTH - TAG_WIDTH;
+                    wire [SEL_BITS-1:0] owner = arb_core_bus_tmp_if[K].req_data.tag[TAG_SEL_IDX +: SEL_BITS];
+                    assign store_in[j][i] = in_fire[j] && core_bus_tmp_if[j].req_data.rw;
+                    assign store_out[j][i] = out_fire[K] && arb_core_bus_tmp_if[K].req_data.rw
+                                           && (owner == SEL_BITS'(j / NUM_CACHES));
+                end
             end
             for (genvar k = 0; k < NUM_CACHES; ++k) begin : g_out_fire
                 assign out_fire[k] = arb_core_bus_tmp_if[k].req_valid && arb_core_bus_tmp_if[k].req_ready;
