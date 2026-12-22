@@ -66,8 +66,9 @@ The slice sends the PC to the icache, through its `IcacheL0`
 [fetch group](mlp_optimizations.md#fetch-groups) of two, the response carries the
 instruction after the PC too, and decode takes it the next cycle, ahead of the
 slice's next response. With the C extension, the per-slice
-`Decompressor` keeps the per-warp half-word buffer and refetch queue for
-instructions that straddle a fetch.
+`Decompressor` times the fetch as `VX_decompressor` does: the per-warp
+half-word buffer, the stage-1 register of the slow path, and the follow fetch of
+an instruction that straddles a word.
 
 ### 3.3 ③ Decode
 
