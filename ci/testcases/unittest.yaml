@@ -313,6 +313,10 @@ tests:
     via: script
     run: "make -C hw/unittest/amo_alu run"
     touches: [hw/rtl/cache/VX_amo_alu.sv, hw/unittest/amo_alu]
+  - id: cache-small-wb
+    via: script
+    run: "make -C hw/unittest/cache check-small-wb"
+    touches: [hw/rtl/cache, hw/unittest/cache]
   - id: cache-plru
     via: script
     run: "make -C hw/unittest/cache run PROJECT=cache_plru"
