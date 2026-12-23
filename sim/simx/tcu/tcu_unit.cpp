@@ -2309,13 +2309,14 @@ public:
     cyc_start_.commits = tc_commits_.size();
     cyc_start_.run_open = this->run_open();
     cyc_start_.run_may_leave = !run_valid_ || this->run_may_leave();
+    // A cycle no block takes a step counts as an operand wait while a tc.mma
+    // runs or E holds a step, else as other work while commits wait or a
+    // tc.cp runs.
+    cyc_.opnd = (run_valid_ && run_.kind == tc_kind_t::MMA) || e_valid_;
+    cyc_.other = !tc_commits_.empty() || (run_valid_ && run_.kind == tc_kind_t::CP);
     copy_writes_.fill(false);
     this->steps_retire(now);
     this->job_bar_op();
-
-    if (!tc_commits_.empty() || (run_valid_ && run_.kind == tc_kind_t::CP)) {
-      cyc_.other = true;
-    }
 
     e_cwait_ = false;
     this->job_present(now);
@@ -2351,7 +2352,6 @@ public:
     run_ = head;
     run_valid_ = true;
     ops_.pop_front();
-    cyc_.other = true;
     if (run_.kind == tc_kind_t::CP) {
       DT(3, simobject_->name() << " tc-cp-run: cta=" << run_.cta);
     } else {
@@ -2457,6 +2457,10 @@ public:
       step_offer_[b] = !e_taken_[b];
     }
 
+    // TBUF_STALLS counts each block whose A stripe was not ready as the cycle
+    // started, and the B buffer once if it was not; TBUF_CACHE_HITS the
+    // cycles B was ready.
+    bool a_was_ready = job.a_valid;
     bool landed = false;
     if (!job.a_valid) {
       if (!job.a_fetching) {
@@ -2479,6 +2483,8 @@ public:
 
     constexpr uint32_t kBAhead = VX_CFG_TCU_UMMA_B_AHEAD;
     bool b_deep = (kBAhead > 0) && !job.sparse && job.ldb != 0;
+    bool b_was_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
+    perf_stats_.tbuf_cache_hits += b_was_ready ? 1 : 0;
     if (b_deep) {
       // Blocks up to kBAhead past the one in use are requested as the walk
       // frees their slots; a block is resident once all its lines returned.
@@ -2516,8 +2522,10 @@ public:
     bool b_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
 
     if (!job.a_valid || !b_ready || landed) {
-      ++perf_stats_.tbuf_stalls;
-      cyc_.opnd = true;
+      if (!a_was_ready) {
+        perf_stats_.tbuf_stalls += std::count(e_taken_.begin(), e_taken_.end(), false);
+      }
+      perf_stats_.tbuf_stalls += b_was_ready ? 0 : 1;
       e_cwait_ = !zero_c;
       return;
     }
@@ -2535,7 +2543,6 @@ public:
         continue;
       }
       if (core_blocked_[b]) {
-        cyc_.other = true;
         continue;
       }
       e_taken_[b] = true;
@@ -2582,7 +2589,6 @@ public:
   void job_run(tj_t &job, bool rd_taken) {
     uint64_t now = SimPlatform::instance().cycles();
     if (now < job.start_at) {
-      cyc_.other = true;
       return;
     }
 
@@ -2600,15 +2606,12 @@ public:
         }
         job.a_valid = job.a_tmem;
       }
-      ++perf_stats_.tbuf_stalls;
-      cyc_.opnd = true;
       return;
     }
 
     uint32_t col0 = job.taddr + job.ln * wg_cfg::tcN;
     bool last_step = (job.lm + 1 == wg_cfg::m_steps) && (job.ln + 1 == job.n_frag);
     if (e_valid_ || step_wb_.size() >= kWritebackDepth || rd_taken || (!job.acc_init && this->row_hazard(job.lm, col0)) || (last_step && cyc_start_.commits + job.ncommit > kTcCommitQueue)) {
-      cyc_.other = true;
       return;
     }
     if (job.lm == 0 && job.ln == 0) {
