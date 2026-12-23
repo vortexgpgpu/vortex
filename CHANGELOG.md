@@ -389,6 +389,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An engine busy for a multiple of the LSU block count starved the other blocks (`sim_simt:amo64` timed out).
 - **DXA counters.** The runtime sums the hardware counters across all sockets.
   *Why:* Reading only the first socket undercounted transfers, global reads and local writes on multi-socket RTL runs.
+- **`rtlsim --debug` memory timing.** A debug build no longer caps each memory port at 32 reads in flight.
+  *Why:* The cap made `sgemm_tcu_wg` with DXA run 22,943 cycles in debug instead of the release build's 26,617 (RV32).
+- **UMMA barrier arrival counts.** Both counts, `arrive.expect_tx`'s too, hold one `tc.commit` beside every warp.
+  *Why:* Four warps and a commit wrapped to one arrival (case: `tensor_wg:async_barrier-umma-arrive-tx`).
 - **DRAM reset.** Drain accepted commands without delivering stale responses and report a timeout if the controller stalls.
   *Why:* Ramulator retains queued commands across a simulator reset.
 - **LMEM store ordering.** Wait for the warp's outstanding row writes before releasing a barrier.

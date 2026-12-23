@@ -171,7 +171,8 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
         uint32_t arrivals = (arg2 >> 16) & 0x3fff;
         // the RTL decodes the count modulo its event counter
         VX_ASSERT(tx_count >= 1 && tx_count <= VX_CFG_MAX_BAR_EVENTS, "arrive.expect_tx count outside 1..VX_CFG_MAX_BAR_EVENTS");
-        VX_ASSERT(arrivals >= 1 && arrivals <= VX_CFG_NUM_WARPS, "arrive.expect_tx arrival count outside 1..VX_CFG_NUM_WARPS");
+        constexpr uint32_t max_arrivals = VX_CFG_NUM_WARPS + VX_CFG_TCU_UMMA_ENABLED;
+        VX_ASSERT(arrivals >= 1 && arrivals <= max_arrivals, "arrive.expect_tx arrival count out of range");
         VX_ASSERT((arg1 >> 31) == 0, "arrive.expect_tx on a global barrier");
         bar_req_out_.send({BarReq::ARRIVE, bar_id, arrivals, trace->wid, false, tx_count}, 1);
       } else if (is_tx_expect) {
