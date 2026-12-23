@@ -377,6 +377,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.
+  *Why:* Resolved as 0, it gave 1 bank and 1 L1 port, so fullgpu64 with 1 core rejected `VX_CFG_DXA_MEM_PORTS=2`.
 - **`rtl-lint` of the `sim_gate` images runs self-hosted.** `ci.yml` lints every other build; `sim_parts.yml` lints the images.
   *Why:* Each image's lint takes 25-81 GB, so `rtl-lint (64)` ran out of a hosted runner's 16 GB on every full run.
 - **Regression test selection (`amo`, `dogfood`).** A `-t`/`-x` name the build does not run exits nonzero and lists the tests.
