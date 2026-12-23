@@ -182,7 +182,10 @@ package VX_gpu_pkg;
     localparam BAR_ADDR_W = `UP(BAR_ADDR_BITS);
     localparam BAR_ID_SHIFT = 8;
 
-    localparam BAR_SIZE_W = `MAX(`MAX(NW_WIDTH, CORE_ID_WIDTH), `CLOG2(`VX_CFG_MAX_BAR_EVENTS));
+    // The arrival count - 1 of a local barrier: with UMMA a tc.commit can
+    // arrive beside every warp, one more than a warp ID can represent.
+    localparam BAR_LOCAL_W = `VX_CFG_TCU_UMMA_ENABLED ? `CLOG2(`VX_CFG_NUM_WARPS + 1) : NW_WIDTH;
+    localparam BAR_SIZE_W = `MAX(`MAX(BAR_LOCAL_W, CORE_ID_WIDTH), `CLOG2(`VX_CFG_MAX_BAR_EVENTS));
 
     localparam UOP_PACKLD = 0;
     localparam UOP_TCU = UOP_PACKLD + 1;
@@ -1405,7 +1408,7 @@ package VX_gpu_pkg;
         logic                   phase;
         logic [BAR_SIZE_W-1:0]  size_m1;
     `ifdef VX_BAR_ARRIVE_TX_ENABLE
-        logic [NW_WIDTH-1:0]    arrive_m1; // an arriving expect_tx: the arrival count - 1
+        logic [BAR_LOCAL_W-1:0] arrive_m1; // an arriving expect_tx: the arrival count - 1
     `endif
     } barrier_t;
 

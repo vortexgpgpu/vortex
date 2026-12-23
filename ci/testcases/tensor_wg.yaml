@@ -559,6 +559,20 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DWGMMA_AB_ALIAS -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 
+# Four warps and the commit arrive on one barrier, both as ordinary arrivals and
+# through arrive.expect_tx. Four barrier events keep the ordinary arrival count
+# as narrow as a warp ID, so both counts need the extra arrival.
+- id: async_barrier-umma-arrive-tx
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: async_barrier
+  args: -n4 -t4
+  touches: [hw/rtl/VX_gpu_pkg.sv, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_wctl_unit.sv, hw/rtl/tcu/VX_tcu_umma.sv,
+    sim/simx/barrier_unit.cpp, sim/simx/wctl_unit.cpp, sim/simx/tcu, sw/kernel/include/vx_intrinsics.h, sw/kernel/include/vx_barrier.h,
+    sw/kernel/include/vx_umma.h, tests/regression/async_barrier]
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_BAR_ARRIVE_TX_ENABLE
+    -DVX_CFG_MAX_BAR_EVENTS=4 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+
 # Tensor memory: the accumulator in TMEM. A producer warp stages the K loop
 # for an MMA warp's tc.mma ops.
 - id: sgemm_tcu_umma
