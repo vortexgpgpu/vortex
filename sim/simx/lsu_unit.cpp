@@ -302,8 +302,10 @@ LsuUnit::~LsuUnit()
 
 // Returns true when block b holds no instruction with requests still to send
 // or a read awaiting its response. Row engines also drain accepted writes.
-// Operations in the dispatch buffer do not hold a barrier. A TCU metadata
-// port is part of the LSU block it enters.
+// Operations in the dispatch buffer or the address stages do not hold a
+// barrier: an access of the barrier's own warp there has not committed, so the
+// warp's pending count holds the barrier instead. A TCU metadata port is part
+// of the LSU block it enters.
 bool LsuUnit::drained(uint32_t b) const {
 #ifdef TCU_META_ENABLE
 	// TcuRspOut forwards to the TCU's endpoint, so query via size().
@@ -321,7 +323,7 @@ bool LsuUnit::requests_sent(uint32_t b) const {
   }
 #endif
   const auto &state = states_.at(b);
-  return lmem_writes_.at(b) == 0 && state.req_queue.empty() && state.agu_stage[0].empty() && state.agu_stage[1].empty();
+  return lmem_writes_.at(b) == 0 && state.req_queue.empty();
 }
 
 bool LsuUnit::drained() const {
