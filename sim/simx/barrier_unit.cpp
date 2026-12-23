@@ -112,6 +112,9 @@ void BarrierUnit::posted_arrive(const BarArrive &req) {
 }
 
 void BarrierUnit::on_tick() {
+  if (!req_in.empty() || !arrive_in.empty()) {
+    last_active_ = SimPlatform::instance().cycles();
+  }
   if (req_in.empty() && !arrive_in.empty()) {
     this->posted_arrive(arrive_in.peek());
     arrive_in.pop();
@@ -136,6 +139,7 @@ void BarrierUnit::on_tick() {
 
 void BarrierUnit::on_reset() {
   gbar_send_next_ = 0;
+  last_active_ = 0;
   for (auto& barrier : barriers_) {
     barrier.reset();
   }
@@ -252,10 +256,12 @@ void BarrierUnit::on_release(const uint32_t &raw_bar_id) {
     release_reg_.send(raw_bar_id, 1);
     return;
   }
+  last_active_ = SimPlatform::instance().cycles();
   this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
 }
 
 void BarrierUnit::on_release_reg(const uint32_t &raw_bar_id) {
+  last_active_ = SimPlatform::instance().cycles();
   this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
 }
 

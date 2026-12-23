@@ -30,6 +30,10 @@ public:
 
   uint32_t get_phase(uint32_t bar_id) const;
 
+  // The last cycle a barrier request, a posted arrival or a transaction
+  // completion reached the unit, for the stall watchdog.
+  uint64_t last_active() const { return last_active_; }
+
   // barrier ops of the SFU's warp-control unit
   SimPortIn<BarReq> req_in;
   // posted arrivals from units outside the warp-control path (WG_COMMIT),
@@ -56,6 +60,7 @@ private:
   uint64_t gbar_send_next_;
   // a completion through the posted-update arbiter's output register
   SimEventLink<uint32_t> release_reg_;
+  uint64_t last_active_ = 0;
 
   // lag: cycles until the triggering request applies in the barrier store
   void gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag);
