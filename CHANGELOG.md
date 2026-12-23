@@ -236,6 +236,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Device capabilities](docs/designs/command_processor.md).** `GPU_DEV_CAPS_EXT` reports TMEM columns in bits
   `[22:12]` and TCU blocks in `[29:23]`. *Why:* Checking only reserved bits `[31:30]` in `caps.h` keeps the runtime
   from treating a word with these fields set as absent. Earlier runtimes checked `[31:12]`.
+- **UMMA B lookahead is 0 to 3 (`VX_CFG_TCU_UMMA_B_AHEAD`), and both UMMA operand knobs require `VX_CFG_TCU_TYPE=UMMA`.**
+  *Why:* Each block ahead adds a B buffer, and two gave the whole gain (umma_ops: 40,337 → 24,209 RTL cycles).
+  Other builds accepted and ignored them.
 
 - **Two TCU GEMM tests remain: `sgemm_tcu` (WMMA; `SPARSE`, MX) and `sgemm_tcu_wg` (WGMMA ping-pong; `USE_DXA`, `SPARSE`, MX, `MCAST`).** They replace
   the other ten `sgemm*_tcu*` apps and run their CI cases; wide copies and `vx_ldm`/`vx_stm` on, DXA with expect_tx and swizzle, 128^3 by

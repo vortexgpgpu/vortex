@@ -162,11 +162,47 @@ each 32-bit cell. A transfer read takes priority over the engine.
 
 ## 4. Throughput and counters
 
-Fetching dense K-major B blocks ahead of the current N step can hide
-operand latency. Each extra block ahead costs one buffer slot. A fresh
-instruction starts a new walk even if its address matches the previous
-one. Grouping consecutive A rows in the same physical bank row can save
-reads at the cost of extra selection logic.
+`VX_CFG_TCU_UMMA_B_AHEAD` fetches dense K-major B blocks ahead of the
+current N step, which hides the LMEM latency of B. Each block ahead adds a
+B buffer, and the match against the buffered blocks sits on the B
+operand's ready path. Two blocks gave the whole gain in every measured
+case, so the setting stops at 3. A fresh instruction starts a new walk even
+if its address matches the previous one.
+
+`VX_CFG_TCU_UMMA_A_BANKROW` reads every row of a row-major A that starts in
+one LMEM bank row with a single access, instead of one access per row. It
+pays only where a bank row holds several A rows, as the 128-byte rows of
+16 banks at XLEN 64 (`h200s`) do, and A reads limit the step rate; on the
+DXA-bound `sgemm_tcu_umma` 64×64×256 with 32 threads, 8 warps and 16 banks
+at XLEN 64 it saved 1.6%. With narrower rows it still saves cycles (3.8%
+on the 8-thread row below), but its row selection costs 10.4% of the
+core's LUTs and becomes the core's deepest path: it does not pay for its
+area there.
+
+Measured on 2026-12-23 on the same input in rtlsim and SimX (XLEN 64,
+issue width 4, FEDP2K), and with Beacon on the core DUT at the same shape
+with the TFR dot product (LUTs and logic levels on the FPGA platform,
+stages on ASIC):
+
+| Change | Configuration and kernel | Cycles, rtlsim / SimX | Beacon |
+|---|---|---|---|
+| B_AHEAD 0 → 2 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 40,482 → 24,354 / 40,358 → 24,230 | +0.6% LUT, 19 levels; ASIC 36 → 38 stages |
+| B_AHEAD 0 → 2 | `h200s`, one core, `sgemm_tcu_umma` 128×128×256 | 29,606 → 27,639 / 31,470 → 29,596 | +0.3% LUT, 26 levels; ASIC 44 → 45 stages |
+| A_BANKROW 0 → 1 | `h200s`, the same kernel | 29,606 → 23,557 / 31,470 → 24,250 | +3.6% LUT, 26 levels; ASIC 44 stages |
+| A_BANKROW 0 → 1 | 32 threads, 16 banks, `umma_ops -n128 -i64` | 27,147 → 24,075 / 27,044 → 23,972 | not built at this shape |
+| A_BANKROW 0 → 1 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 40,482 → 38,946 / 40,358 → 38,822 | +10.4% LUT, 19 → 25 levels; ASIC 36 → 38 stages |
+
+On `sgemm_tcu_umma` 64×64×256 at RV32 and 8 threads, A_BANKROW makes the
+RTL 0.96% slower (35,781 → 36,124) while SimX is 3.9% faster
+(35,814 → 34,417). Both models make the same A reads, half as many as
+without it, and each operation's A arrives 6 cycles sooner in both. The
+difference is in the order in which the first two CTAs end: in the RTL
+the second CTA's done barrier now issues just before the first CTA's
+result stores and no longer waits behind them, the two epilogues
+overlap, and the next CTA starts about 260 cycles later. In SimX, and
+in both models without A_BANKROW, that barrier waits about 590 cycles
+behind the stores. The kernel's per-operation rate is set by the DXA
+loads (256 cycles per operation), so the reads it saves do not show.
 
 The TCU class in [VX_types.toml](../../VX_types.toml) defines these
 `VX_CSR_MPM_TCU_*` counters per core.
@@ -210,8 +246,8 @@ settings generated from [VX_config.toml](../../VX_config.toml).
 | Setting | Default | Purpose |
 |---|---|---|
 | `VX_CFG_TCU_TMEM_COLS` | 128 | Columns per lane. Storage bytes per core = blocks × xtileM × columns × 4. |
-| `VX_CFG_TCU_UMMA_B_AHEAD` | 0 | Dense B blocks to prefetch beyond the current step. |
-| `VX_CFG_TCU_UMMA_A_BANKROW` | 0 | Combine A reads in one bank row. |
+| `VX_CFG_TCU_UMMA_B_AHEAD` | 0 | Dense B blocks to prefetch beyond the current step, 0 to 3. |
+| `VX_CFG_TCU_UMMA_A_BANKROW` | 0 | Combine A reads in one bank row; for 128-byte bank rows. |
 | `VX_CFG_TCU_WMMA_ENABLE` | true | Set false only with UMMA to omit the warp WMMA path. |
 
 The [tensor test cases](../../ci/testcases/tensor_wg.yaml) check numerical

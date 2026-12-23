@@ -169,8 +169,12 @@ rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_TCU_TMEM_COLS >= 32 and $VX_
 error = "TMEM capacity must fit the 8-bit destination group and contain whole 32-column chunks and fragment groups"
 
 [[check]]
-rule = "expr: $VX_CFG_TCU_UMMA_B_AHEAD >= 0 and $VX_CFG_TCU_UMMA_B_AHEAD < 256 and $VX_CFG_TCU_UMMA_A_BANKROW >= 0 and $VX_CFG_TCU_UMMA_A_BANKROW <= 1"
-error = "UMMA B lookahead must fit eight bits and A bank-row merging must be 0 or 1"
+rule = "expr: $VX_CFG_TCU_UMMA_B_AHEAD >= 0 and $VX_CFG_TCU_UMMA_B_AHEAD <= 3 and $VX_CFG_TCU_UMMA_A_BANKROW >= 0 and $VX_CFG_TCU_UMMA_A_BANKROW <= 1"
+error = "UMMA B lookahead must be 0 to 3 blocks and A bank-row merging must be 0 or 1"
+
+[[check]]
+rule = "expr: $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_TCU_UMMA_B_AHEAD == 0 and $VX_CFG_TCU_UMMA_A_BANKROW == 0)"
+error = "VX_CFG_TCU_UMMA_B_AHEAD and VX_CFG_TCU_UMMA_A_BANKROW apply only to VX_CFG_TCU_TYPE=UMMA"
 
 # Rules between knob values. gen_config.py checks them whenever it resolves a
 # configuration, and every Makefile resolves its CONFIGS through config.mk's
@@ -913,9 +917,9 @@ VX_CFG_TCU_UMMA_ENABLE = "expr: $VX_CFG_TCU_TYPE_UMMA"
 VX_CFG_TCU_WMMA_ENABLE = true
 # Tensor memory capacity in 32-bit columns per lane.
 VX_CFG_TCU_TMEM_COLS = 128
-# Dense K-major B blocks to request ahead of the current UMMA step.
+# Dense K-major B blocks to request ahead of the current UMMA step, 0 to 3; each costs a B buffer.
 VX_CFG_TCU_UMMA_B_AHEAD = 0
-# Combine consecutive rows of A in the same local memory bank row.
+# Combine consecutive rows of A in the same local memory bank row. It pays with 128-byte bank rows.
 VX_CFG_TCU_UMMA_A_BANKROW = 0
 umma_row_words = "expr: $VX_CFG_LMEM_NUM_BANKS * ($VX_CFG_XLEN // 32)"
 # Tensor core: shared-memory swizzle. A WGMMA descriptor can mark its dense row-major operand as swizzled (K-slices XOR-permuted across the LMEM banks by bank row), and the tile buffers read a bank row's worth of its matrix rows in one LMEM access through a row address per bank. Requires TCU_TYPE=WGMMA.
