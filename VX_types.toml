@@ -1343,6 +1343,9 @@ VX_CSR_MPM_RCACHE_BANK_ST     = 0xB08  # bank conflicts
 VX_CSR_MPM_RCACHE_BANK_ST_H   = 0xB88
 VX_CSR_MPM_RCACHE_MSHR_ST     = 0xB09  # MSHR stalls
 VX_CSR_MPM_RCACHE_MSHR_ST_H   = 0xB89
+# PERF: early-Z
+VX_CSR_MPM_RASTER_EZ_CULLED   = 0xB0A  # covered samples early-Z culled before shading
+VX_CSR_MPM_RASTER_EZ_CULLED_H = 0xB8A
 
 [csr_mpm_om]
 # PERF: output-merger unit (per-core; summed across blocks)

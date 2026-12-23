@@ -2299,6 +2299,7 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] mem_reads;
         logic [PERF_CTR_BITS-1:0] mem_latency;
         logic [PERF_CTR_BITS-1:0] stall_cycles;
+        logic [PERF_CTR_BITS-1:0] earlyz_culled;
     } raster_perf_t;
 `endif
 

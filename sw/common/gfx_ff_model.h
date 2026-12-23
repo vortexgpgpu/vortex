@@ -26,6 +26,8 @@
 #include "vx_gfx_abi.h"
 #include "gfx_frag_tex.h"   // single source of truth for the tex-sampling math
 #include "gfx_dcr.h"      // DCR address → state-index helpers (shared w/ graphics.h)
+#include "gfx_sw.h"       // the per-fragment compare early-Z shares with the OM
+#include "gfx_sw_abi.h"   // the 4x sample pattern
 #include <VX_types.h>
 
 // DCR-state counts derived locally from the state windows (VX_types keeps the
@@ -455,5 +457,62 @@ protected:
   uint32_t scissor_right_;
   uint32_t scissor_bottom_;
 };
+
+///////////////////////////////////////////////////////////////////////////////
+// Early-Z: the per-sample depth test the raster unit runs before shading.
+
+// The plane's move from a pixel's centre to sample k of the 4x pattern, in
+// 64 bits as the fragment shader's late-Z computes it.
+inline int32_t earlyz_sample_offset(const rast_attrib_t& zp, uint32_t k) {
+  static constexpr int dx16[4] = GFX_MSAA4_SAMPLE_DX16;
+  static constexpr int dy16[4] = GFX_MSAA4_SAMPLE_DY16;
+  return int32_t(((int64_t)zp.x.data() * dx16[k] + (int64_t)zp.y.data() * dy16[k]) >> 4);
+}
+
+// The 24-bit depth a fragment carries at pixel centre (X, Y) moved by `zoff`
+// to one of its samples: the Q7.24 plane MAC, saturated to the depth range,
+// bit-identical to the fragment shader's late-Z.
+inline uint32_t earlyz_depth(const rast_attrib_t& zp, int X, int Y, int32_t zoff = 0) {
+  int32_t zbits = (int32_t)((int64_t)zp.x.data() * X + (int64_t)zp.y.data() * Y + (int64_t)zp.z.data() + zoff);
+  if (zbits < 0) {
+    return 0;
+  }
+  return (uint32_t(zbits) > OM_DEPTH_MASK) ? uint32_t(OM_DEPTH_MASK) : uint32_t(zbits);
+}
+
+// Whether a candidate depth passes `func` against the stored one: the compare
+// VX_om_compare makes.
+inline bool earlyz_pass(uint32_t func, uint32_t cand, uint32_t stored) {
+  return gfx_sw::DoCompare(func, cand, stored);
+}
+
+// A draw's fragments as the raster unit walks them: its bins (headers, then the
+// pid lists they index), its primitive records and the walk's configuration.
+struct EarlyZDraw {
+  const uint8_t*     tilebuf = nullptr;
+  uint32_t           num_bins = 0;
+  const rast_prim_t* prims = nullptr;
+  uint32_t           tile_logsize = 0;
+  uint32_t           scissor_left = 0, scissor_top = 0, scissor_right = 0, scissor_bottom = 0;
+  uint32_t           samples = 1;
+  uint32_t           depth_func = VX_OM_DEPTH_FUNC_ALWAYS;
+  bool               depth_write = false;
+};
+
+// The covered samples an in-order depth test examines and rejects.
+struct EarlyZCount {
+  uint64_t tested = 0;
+  uint64_t culled = 0;
+};
+
+// The exact early-Z outcome of a draw: every covered sample, in primitive order
+// per sample, tested with the draw's function against the depth every earlier
+// update left; a passing sample writes its depth when `depth_write` is set. The
+// D24S8 buffer `zbuf` (`zpitch` words a row, sample k's image `zsample_stride`
+// words past sample 0's) starts as the depth the draw finds and ends as the
+// depth it leaves. A pure function of the draw stream, so it is what the
+// hardware's early-Z cull count must equal whenever early-Z owns the test.
+EarlyZCount earlyz_ordered(const EarlyZDraw& draw, uint32_t* zbuf, uint32_t zpitch,
+                           uint32_t zsample_stride);
 
 } // namespace vortex

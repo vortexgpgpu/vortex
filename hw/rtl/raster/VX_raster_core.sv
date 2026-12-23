@@ -429,6 +429,9 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     wire [NUM_SLICES-1:0] earlyz_busy_out;
+`ifdef PERF_ENABLE
+    wire [NUM_SLICES-1:0][PERF_CTR_BITS-1:0] perf_earlyz_culled;
+`endif
 
     // Per-slice early-Z committed-depth read buses (merged onto this engine's
     // single ocache read port below).
@@ -522,6 +525,9 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
             .stamps_out (slice_raster_bus_if[slice_id].req_data.stamps),
             .ready_out  (slice_raster_bus_if[slice_id].req_ready),
 
+        `ifdef PERF_ENABLE
+            .perf_culled (perf_earlyz_culled[slice_id]),
+        `endif
             .busy       (earlyz_busy_out[slice_id])
         );
     `else
@@ -826,6 +832,19 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     assign perf_raster_if.mem_reads    = perf_mem_reads;
     assign perf_raster_if.mem_latency  = perf_mem_latency;
     assign perf_raster_if.stall_cycles = perf_stall_cycles;
+
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    reg [PERF_CTR_BITS-1:0] perf_earlyz_culled_sum;
+    always @(*) begin
+        perf_earlyz_culled_sum = '0;
+        for (integer s = 0; s < NUM_SLICES; ++s) begin
+            perf_earlyz_culled_sum = perf_earlyz_culled_sum + perf_earlyz_culled[s];
+        end
+    end
+    assign perf_raster_if.earlyz_culled = perf_earlyz_culled_sum;
+`else
+    assign perf_raster_if.earlyz_culled = '0;
+`endif
 `endif
 
 `ifdef DBG_TRACE_RASTER

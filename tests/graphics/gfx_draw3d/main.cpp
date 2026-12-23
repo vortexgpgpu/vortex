@@ -24,6 +24,7 @@
 #include <unistd.h>
 #include <cstring>
 #include <chrono>
+#include <cinttypes>
 #include <cmath>
 #include <array>
 #include <assert.h>
@@ -177,6 +178,9 @@ const char* trace_file  = "triangle.cgltrace";
 const char* output_file = "output.png";
 const char* reference_file = nullptr;
 bool ordered_merge = false;
+// -z: check each early-Z draw's cull count against the host's in-order oracle.
+bool check_earlyz = false;
+uint32_t earlyz_errors = 0;
 
 // FF/SW routing is a build property (NO_TEX / NO_OM / NO_RASTER), not a runtime
 // flag: a stage cannot take the FF path on a device whose FF unit was not built.
@@ -235,16 +239,17 @@ uint32_t tileLogSize = VX_CFG_RASTER_BIN_LOG_SIZE;   // host Binning() emits coa
 
 static void show_usage() {
    std::cout << "Vortex 3D Rendering Test." << std::endl;
-   std::cout << "Usage: [-t trace] [-s startdraw] [-e enddraw] [-o output] [-r reference] [-w width] [-h height] [-k tilelogsize] [-p] [-d] [-n frames] [-m fifo|mailbox|immediate]" << std::endl;
+   std::cout << "Usage: [-t trace] [-s startdraw] [-e enddraw] [-o output] [-r reference] [-w width] [-h height] [-k tilelogsize] [-p] [-z] [-d] [-n frames] [-m fifo|mailbox|immediate]" << std::endl;
    std::cout << "  -p: merge in primitive order (vx_frag_order_*); needs the RASTER unit" << std::endl;
    std::cout << "  -d: show -n frames on the display engine through a swap chain" << std::endl;
+   std::cout << "  -z: check each early-Z draw's cull count against the in-order host oracle (rtlsim needs --perf)" << std::endl;
    std::cout << "  -m: the swap chain's present mode (default fifo)" << std::endl;
    std::cout << "  FF/SW routing is a build knob: make NO_TEX=1 / NO_OM=1 / NO_RASTER=1" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "t:s:e:i:o:r:w:h:t:k:pdn:m:?")) != -1) {
+  while ((c = getopt(argc, argv, "t:s:e:i:o:r:w:h:t:k:pzdn:m:?")) != -1) {
     switch (c) {
     case 't':
       trace_file = optarg;
@@ -291,6 +296,9 @@ static void parse_args(int argc, char **argv) {
     case 'p':
       ordered_merge = true;
       break;
+    case 'z':
+      check_earlyz = true;
+      break;
     case '?': {
       show_usage();
       exit(0);
@@ -306,6 +314,10 @@ static void parse_args(int argc, char **argv) {
   }
   if (display_frames && reference_file) {
     std::cout << "Error: -r does not apply with -d!" << std::endl;
+    exit(1);
+  }
+  if (check_earlyz && !(ff_raster && ff_om)) {
+    std::cout << "Error: -z checks the raster unit's early-Z; this build has no RASTER and OM units!" << std::endl;
     exit(1);
   }
   if (ordered_merge && !ff_raster) {
@@ -368,6 +380,22 @@ static void transform_clip(std::unordered_map<uint32_t, graphics::vertex_t>& ver
     pos[0] = m.xx * x + m.xy * y;
     pos[1] = m.yx * x + m.yy * y;
   }
+}
+
+// The covered samples early-Z has culled so far, summed over the clusters (each
+// cluster's counter reads the same on every one of its cores).
+static uint64_t earlyz_culled_count() {
+  uint64_t num_clusters = 0;
+  RT_CHECK(vx_device_query(device, VX_CAPS_NUM_CLUSTERS, &num_clusters));
+  const uint64_t cores_per_cluster = (num_cores + num_clusters - 1) / num_clusters;
+  uint64_t total = 0;
+  for (uint64_t c = 0; c < num_clusters; ++c) {
+    uint64_t value = 0;
+    RT_CHECK(vx_device_mpm_query(device, VX_DCR_MPM_CLASS_RASTER, VX_CSR_MPM_RASTER_EZ_CULLED,
+                                 uint32_t(c * cores_per_cluster), &value));
+    total += value;
+  }
+  return total;
 }
 
 int render(const CGLTrace& trace, const ClipXform& xform) {
@@ -444,9 +472,10 @@ int render(const CGLTrace& trace, const ClipXform& xform) {
     }
 
     uint32_t earlyz_safe = 0;
+    uint32_t depth_func = VX_OM_DEPTH_FUNC_ALWAYS;
     if (states.depth_test) {
       // configure om depth states
-      auto depth_func = toVXCompare(states.depth_func);
+      depth_func = toVXCompare(states.depth_func);
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_FUNC, depth_func);
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_WRITEMASK, states.depth_writemask);
       // P3 early-Z: safe to cull occluded fragments before shading when the
@@ -685,6 +714,29 @@ int render(const CGLTrace& trace, const ClipXform& xform) {
       RASTER_DCR_WRITE(VX_DCR_RASTER_FRAG_PARAM_HI, (uint32_t)(frag_arg_addr >> 32));
     }
 
+    // -z: the samples an in-order depth test rejects, from the depth this draw
+    // finds, and the device's cull count before it.
+    vortex::EarlyZCount earlyz_expect;
+    uint64_t earlyz_culled_before = 0;
+    if (check_earlyz && earlyz_safe) {
+      std::vector<uint32_t> depth(zbuf_size / 4);
+      vx_event_h read_ev = nullptr;
+      RT_CHECK(vx_enqueue_read(queue, depth.data(), depth_buffer, 0, zbuf_size, 0, nullptr, &read_ev));
+      RT_CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
+      vx_event_release(read_ev);
+      vortex::EarlyZDraw ez;
+      ez.tilebuf        = tilebuf.data();
+      ez.num_bins       = num_tiles;
+      ez.prims          = reinterpret_cast<const graphics::rast_prim_t*>(primbuf.data());
+      ez.tile_logsize   = tileLogSize;
+      ez.scissor_right  = dst_width;
+      ez.scissor_bottom = dst_height;
+      ez.depth_func     = depth_func;
+      ez.depth_write    = (states.depth_writemask != 0);
+      earlyz_expect = vortex::earlyz_ordered(ez, depth.data(), zbuf_pitch / 4, 0);
+      earlyz_culled_before = earlyz_culled_count();
+    }
+
     auto time_start = std::chrono::high_resolution_clock::now();
 
     // start device
@@ -725,6 +777,15 @@ int render(const CGLTrace& trace, const ClipXform& xform) {
     auto time_end = std::chrono::high_resolution_clock::now();
     double elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(time_end - time_start).count();
     printf("Elapsed time: %lg ms\n", elapsed);
+
+    if (check_earlyz && earlyz_safe) {
+      const uint64_t culled = earlyz_culled_count() - earlyz_culled_before;
+      printf("draw %u: early-Z culled %" PRIu64 " samples, the in-order test rejects %" PRIu64 " of %" PRIu64 "\n",
+             d, culled, earlyz_expect.culled, earlyz_expect.tested);
+      if (culled != earlyz_expect.culled) {
+        ++earlyz_errors;
+      }
+    }
 
     if (d < trace.drawcalls.size()-1) {
       vx_device_dump_perf(device, stdout);
@@ -998,6 +1059,11 @@ int main(int argc, char *argv[]) {
   // cleanup
   std::cout << "cleanup" << std::endl;
   cleanup();
+
+  if (earlyz_errors != 0) {
+    std::cout << "FAILED! " << earlyz_errors << " draws culled a different number of samples than the in-order depth test." << std::endl;
+    return 1;
+  }
 
   if (reference_file) {
     auto reference_file_s = resolve_path(reference_file, ASSETS_PATHS);

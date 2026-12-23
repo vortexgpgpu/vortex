@@ -84,9 +84,11 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     assign perf_raster_if.mem_reads    = '0;
     assign perf_raster_if.mem_latency  = '0;
     assign perf_raster_if.stall_cycles = '0;
+    assign perf_raster_if.earlyz_culled = '0;
     `UNUSED_VAR (perf_raster_if.mem_reads)
     `UNUSED_VAR (perf_raster_if.mem_latency)
     `UNUSED_VAR (perf_raster_if.stall_cycles)
+    `UNUSED_VAR (perf_raster_if.earlyz_culled)
 `endif
 
     VX_dcr_bus_if dcr_bus_if();

@@ -243,11 +243,12 @@ module VX_graphics import VX_gpu_pkg::*
     end
 
 `ifdef PERF_ENABLE
-    wire [`VX_CFG_NUM_RASTER_CORES-1:0][PERF_CTR_BITS-1:0] ras_mr_w, ras_ml_w, ras_sc_w;
+    wire [`VX_CFG_NUM_RASTER_CORES-1:0][PERF_CTR_BITS-1:0] ras_mr_w, ras_ml_w, ras_sc_w, ras_ez_w;
     for (genvar i = 0; i < `VX_CFG_NUM_RASTER_CORES; ++i) begin : g_ras_perf_pack
         assign ras_mr_w[i] = per_core_raster_perf_if[i].mem_reads;
         assign ras_ml_w[i] = per_core_raster_perf_if[i].mem_latency;
         assign ras_sc_w[i] = per_core_raster_perf_if[i].stall_cycles;
+        assign ras_ez_w[i] = per_core_raster_perf_if[i].earlyz_culled;
     end
     raster_perf_t raster_perf_sum;
     always @(*) begin
@@ -256,6 +257,7 @@ module VX_graphics import VX_gpu_pkg::*
             raster_perf_sum.mem_reads    = raster_perf_sum.mem_reads    + ras_mr_w[i];
             raster_perf_sum.mem_latency  = raster_perf_sum.mem_latency  + ras_ml_w[i];
             raster_perf_sum.stall_cycles = raster_perf_sum.stall_cycles + ras_sc_w[i];
+            raster_perf_sum.earlyz_culled = raster_perf_sum.earlyz_culled + ras_ez_w[i];
         end
     end
     assign raster_perf = raster_perf_sum;

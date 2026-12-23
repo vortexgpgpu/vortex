@@ -62,6 +62,11 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     output raster_stamp_t [OUTPUT_QUADS-1:0] stamps_out,
     input wire                          ready_out,
 
+`ifdef PERF_ENABLE
+    // Covered samples culled
+    output wire [PERF_CTR_BITS-1:0]     perf_culled,
+`endif
+
     // High while a wave is being depth-tested (keeps the frame drain honest)
     output wire                         busy
 );
@@ -485,6 +490,22 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
 
     // Busy while any wave is mid-flight (drain must cover in-flight depth reads).
     assign busy = enabled && (state != STATE_IDLE);
+
+`ifdef PERF_ENABLE
+    wire [NUM_PIX-1:0] perf_culled_lanes = mrsp_fire ? (rsp_cov & ~pix_pass) : '0;
+    wire [`CLOG2(NUM_PIX+1)-1:0] perf_culled_cnt;
+    `POP_COUNT(perf_culled_cnt, perf_culled_lanes);
+
+    reg [PERF_CTR_BITS-1:0] perf_culled_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            perf_culled_r <= '0;
+        end else begin
+            perf_culled_r <= perf_culled_r + PERF_CTR_BITS'(perf_culled_cnt);
+        end
+    end
+    assign perf_culled = perf_culled_r;
+`endif
 
 endmodule
 
