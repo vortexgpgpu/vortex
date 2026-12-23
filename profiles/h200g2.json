@@ -23,14 +23,14 @@
     "dram_bandwidth_gbs": 1600
   },
   "sources": {
-    "NUM_CORES, NOC_GROUP_SIZE": "Two groups of 16 SMs share the L2 within one device cluster.",
-    "L2_SLICE_BIND, L2_NUM_BANKS, PLATFORM_MEMORY_NUM_BANKS": "Bind one L2 slice to each memory channel.",
-    "L2_SLICE_GRANULE": "Select slices at a 256-byte granularity.",
-    "L2_SIZE, L2_NUM_WAYS": "Each 640 KiB slice has 20 ways and 256 sets of 128-byte lines.",
-    "L2_MSHR_SIZE": "Allow 256 outstanding fills per slice.",
-    "PLATFORM_MEMORY_PEAK_BW": "Two stacks provide 1.6 TB/s nominal bandwidth.",
-    "PLATFORM_MEMORY_LATENCY": "The model includes a fixed 174-cycle controller latency.",
-    "reference": "Nominal figures for the two-group model.",
-    "NOC_UPLINK_PORTS": "Thirty-two lanes carry one 64-byte word each per clock in each group."
+    "NUM_CORES, NOC_GROUP_SIZE": "Modelling choice: two groups of 16 SMs. H100 SXM5 has 8 GPCs and 132 SMs (NVIDIA H100 Tensor Core GPU Architecture whitepaper), 132 / 8 = 16.5 SMs per GPC, so a group stands for about one GPC",
+    "L2_SLICE_BIND, L2_NUM_BANKS, PLATFORM_MEMORY_NUM_BANKS": "Two stacks of 16 channels (JEDEC HBM3 (JESD238) press release 2022-01-27: 16 independent channels per device, 6.4 Gb/s per pin = 819 GB/s, so a 1024-bit interface) = 32 channels. Modelling choice: one L2 slice bound to each channel",
+    "L2_SLICE_GRANULE": "Modelling choice: slices selected at a 256-byte granule. NVIDIA does not publish the slice hash",
+    "L2_SIZE, L2_NUM_WAYS": "Modelling choice: two of the full GH100's six HBM stacks take a third of its 60 MB L2 (NVIDIA H100 Tensor Core GPU Architecture whitepaper): 62,914,560 B x 2 / 6 = 20,971,520 B, 32 slices of 640 KiB = 20 ways x 256 sets x 128 B. The H100 SXM5's 50 MB, which h200s takes, would give about 546,133 B per slice, not a whole number of lines. NVIDIA does not publish the H200's L2 size",
+    "L2_MSHR_SIZE": "Modelling choice: 256 outstanding fills per slice",
+    "PLATFORM_MEMORY_PEAK_BW": "Two stacks at the 800 GB/s computed in h200s: 2 x 800 GB/s = 1.6 TB/s",
+    "PLATFORM_MEMORY_LATENCY": "Modelling choice: a fixed 174-cycle controller latency, not calibrated against a published measurement",
+    "reference": "fp32_lanes: 32 SMs x 128 FP32 cores per SM (NVIDIA H100 Tensor Core GPU Architecture whitepaper) = 4096. dram_bandwidth_gbs: PLATFORM_MEMORY_PEAK_BW. The hit and DRAM cycles are inherited from h100",
+    "NOC_UPLINK_PORTS": "Modelling choice: 32 lanes per group, each carrying one 64-byte word per clock: 32 x 64 B = 2048 B per clock per group"
   }
 }
