@@ -70,9 +70,10 @@ Decode applies the windows, so everything after decode sees 8-bit register
 numbers. `vx_rwin` and `vx_rpfx` take no issue slot, and decode fuses each with
 the instruction after it: it applies the windows and decodes that instruction in
 the same step, so the pair costs one fetch, like one 64-bit instruction, while
-the code keeps 32-bit density. With the L0 (below) the pair may sit anywhere in
-the fetched line; one in the last word of a line goes through alone and costs
-its warp a fetch slot. Without the L0 (RVC builds) fetch reads 8-byte words and
+the code keeps 32-bit density. With the L0 (below) the pair may sit anywhere in a
+line the L0 holds (within one 16-byte beat while the line is still arriving);
+one in the last word of a line goes through alone and costs its warp a fetch
+slot. Without the L0 (RVC builds) fetch reads 8-byte words and
 only a pair in one word fuses. Decode applies each field's window as it extracts
 the field, beside the opcode decode, so the windows add no logic depth after it.
 
@@ -97,72 +98,23 @@ track that first.
 A warp fetches again only after decode has seen its instruction, so each warp
 gets one instruction per round trip: about 9 cycles, 6 of them in the icache
 path. A slice whose ready warps cannot cover that leaves its issue slot idle,
-and that is where windows put a register-heavy kernel. Each fetch slice
-therefore has an L0 (`VX_CFG_ICACHE_L0_LINES`, 4 with windows; off without
-them, so other configurations do not change):
+and that is where windows put a register-heavy kernel. The fetch L0
+(`VX_CFG_ICACHE_L0_ENABLE`, described in
+[mlp_optimizations.md](../designs/mlp_optimizations.md#fetch-l0)) is therefore
+on with windows: per fetch slice 64 direct-mapped lines in an SRAM, filled one
+16-byte beat at a time, a two-entry registered output buffer, and runs of up to
+16 instructions per fetch, into the next line when the L0 holds it. The slices
+share one icache port and one bank. Two things serve window code:
 
-- **Lines.** 4 whole icache lines, fully associative, replaced round-robin; the
-  data sits in one LUTRAM per instruction word, indexed by way, so a read is a
-  RAM read rather than a line-wide multiplexer, and the word after it (for
-  fusion) is a read of the next RAM. The DCR flush that invalidates the icache
-  clears it.
-- **Hits.** A fetch that hits goes into a 2-entry registered output buffer and
-  reaches decode the next cycle, with no icache request.
-- **Multi-delivery.** While the instruction at the front of the buffer is
-  delivered, the front is rewritten in place with the next instruction, up to
-  16 per fetch, so a warp gets a run of straight-line code per round trip. A
-  run continues into the next line when the L0 holds it, and asks for the line
-  after it as a fetch would. Whether the next line is held, and in which way, is
-  looked up when an entry enters the output buffer and kept with it (cleared
-  when that way is replaced), so the run decision has no tag compare; an entry
-  from an icache response does not look ahead, keeping the response tag off
-  that path. A run continues only while the warp's instruction buffer has a
-  free slot, and takes it as the run is made, as a scheduled fetch does, so a run
-  instruction never waits at decode: there it would hold the output buffer, the
-  icache responses of every slice behind it, and through the stalled icache the
-  memory responses a stalled warp waits for. A run also stops at the end of a
-  line the L0 does not hold, and when another warp's fetch hit and waited the
-  cycle before (so at high occupancy the L0 serves plain hits). Decode drops the one run instruction
-  behind an instruction that stalls the warp (branch, barrier, divergence),
-  which gives its slot back; the warp then fetches the right PC as before.
-- **Prefetch.** One line ahead: when a fetch hits and its next line is neither
-  present nor in flight, the slice asks for it once it has no fetch miss
-  waiting.
-- **Icache prefetch.** Straight-line code larger than the icache (a 64-key
-  sorting network is 35 KB against 16 KB) misses there on every pass, and one
-  line of lookahead cannot hide a memory round trip. A slice therefore also asks
-  the icache for the line 4 past the one a fetch or run enters, at the lowest
-  priority, and drops the response. It does so only while its prefetches come
-  back late (two or more 16-cycle ticks, from a 4-bit tick in the tag): one late
-  response turns it on for the next three, so code that fits in the icache
-  sends none, and the icache port stays free for the L0 at 8 warps. The last two
-  lines sent are not asked for again.
-- **Cost of the runs and the icache prefetch** (Beacon, 4 warps x 128
-  registers): the fetch unit grows from 1,260 to 1,484 LUTs and from 445 to 556
-  flip-flops per slice, +0.7% of the core's LUTs; the deepest path stays at 14
-  levels on 1 and 4 slices.
-- **Icache port.** With the L0 the icache word is the line, and the slices share
-  one icache port (round-robin, the slice index in the tag) and one bank, so a
-  core keeps a single 512-bit response path however many slices it has.
-
-SimX, Zfinx, against the same configuration without the L0 (cycles). Each
-configuration holds 512 register rows per slice, as an NVIDIA SM partition does
-(16K registers over 32 lanes):
-
-| Issue slots | Warps x registers per slice | Cycles |
-|---|---|---|
-| 1 | 2 x 256 | -58% to -69% |
-| 1 | 4 x 128 | -20% to -41% |
-| 4 | 4 x 128 | -29% to -42% |
-
-With the L0, windows run within 0.9% of ideal 64-bit fetch (a prefix fused with
-every instruction that needs one, at any alignment) on all four kernels at
-2 x 256 and 4 x 128. RTL parity: exact instruction counts; cycles within 0.8%
-at 2 x 256 and 4 x 128 on 1 slice, and within 0.4% at 4 x 128 and 8 x 64 per
-slice on 4 slices.
-FPGA logic depth (Beacon) stays at 14 levels on a 1-slice core and falls from
-17 to 14 on a 4-slice core; area +5.4% LUTs and +3.8% flip-flops on 1 slice,
-+4.5% and +1.9% on 4.
+- **Fusion across the line.** A `vx_rwin` or `vx_rpfx` reaches decode with the
+  next word of its line when that word's beat is in the L0 at the read, and a
+  run steps past both. A beat's last word takes the next beat's first word from
+  a small RAM of beat heads (32 bits per beat), written with each install. An
+  entry built from an icache response fuses within its beat only. Fusion within
+  the beat alone left about 23% of window writes unfused.
+- **Four ibuffer entries per warp** (two with the L0 alone). A run continues
+  only while its warp's ibuffer has a free slot; with two warps per slice and two
+  entries it stopped often.
 
 Per-warp state grows by 4 x (log2(R) - 5) bits, 12 at 256 registers. Register numbers widen from 6 to 8 bits through
 the pipeline. The scoreboard keeps a busy bit per register row, so it grows with

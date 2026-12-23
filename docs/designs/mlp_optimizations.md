@@ -35,6 +35,7 @@ Every MLP feature of Phase 1 and Phase 2, plus the earlier features this design 
 | P1 | [Device-scope launch flush](#device-scope-flush-between-launches) | The shared LLC answers a launch's device-scope token without a walk | `7ce8a7483`, `9473f26e9` | none (from topology) | on | N | flush 2,750 → 180 cycles; chained launches −11% | n/m |
 | P1 | [Write-allocate without fetch (lazy fetch)](#write-allocate-without-fetch-lazy-fetch) | A store miss installs the sector with a dirty-byte mask, no fill | `4f173e313`, `bdf39536d`, `1de9126e6`, default `a99c1be47` | `VX_CFG_{DCACHE,L2,L3}_LAZY_FETCH` | on where the cache is a write-back LLC | N | DRAM reads −33% (cycles flat) | cache DUT 1.4k LUT below the earlier dirty-byte RAMs, 288.3 vs 276.9 MHz |
 | P1 | [Per-slice fetch and core partitioning](#per-slice-fetch) | FW fetch slices, each with scheduler, fetch, decode and icache port | `e58720478`, `8705e2b7b` | `VX_CFG_FETCH_WIDTH` | = issue width | N | sgemm IW4 −31.6%; SimX profiles −29.7% / −40.7% | n/m |
+| P2 | [Fetch L0](#fetch-l0) | A 32-line direct-mapped instruction cache per fetch slice (64 with register windows), filled in beats; one icache bank. With register windows, fusion across the line | perf/fetch-l0 (#619) | `VX_CFG_ICACHE_L0_ENABLE` | **off**; on with register windows | N | SimX geomean −27.1% at 4 warps, −0.3% at 16 warps (issue width 1) without softmax | 64 warps, issue width 4: −6.3% ASIC cells, SRAM macros 302 → 192 |
 | P1 | [Device-wide global barrier](#device-wide-global-barrier) | One gbar unit counts every core across clusters | `5f1ef4fad`, `c1516d3e1` | none | on | N | correctness at > 1 cluster | n/m |
 | P1 | [Targeted fences](#targeted-fences) | Device-scope token for memory fences; I/O fences drain without a walk | `3f27ba402`, `18b6fe521` | none | on | N | printf 13.6×, fence −55% | n/m |
 | P1 | [CP DMA through the LLC](#command-processor-dma-through-the-llc) | The command processor's DMA is a client of the shared LLC | `1d3db49b6`, `cc7bb17cc`, `bbad636e3`, `f93df327f`, default `60d79470a` | `VX_CFG_CP_LLC_CLIENT` | on (acts only with one shared LLC) | N | multikernel −42.7%, dogfood −30% | est. +2–3k LUT (not synthesized) |
@@ -76,6 +77,7 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 | Icache same-line merge | `VX_CFG_ICACHE_READ_MERGE` | 1 (on). No effect with one fetch slice. |
 | CP DMA through the LLC | `VX_CFG_CP_LLC_CLIENT` | 1 (on). Takes effect only when one LLC serves every core. |
 | Per-slice fetch | `VX_CFG_FETCH_WIDTH` | Equal to the issue width (a power of two) |
+| Fetch L0 | `VX_CFG_ICACHE_L0_ENABLE` | **Off**; on with register windows (fixed-length fetch only). With it the icache has one bank and the ibuffer two entries per warp (four with windows). |
 | Miss tracking | `VX_CFG_{DCACHE,L2,L3}_MSHR_SIZE`, `VX_CFG_LSU_PENDING_LIMIT` | Derived from the platform's bandwidth × latency (`VX_CFG_PLATFORM_MEMORY_PEAK_BW`, `VX_CFG_PLATFORM_CLOCK_RATE`, `VX_CFG_PLATFORM_MEMORY_LATENCY`, `VX_CFG_{L1,L2}_LINK_LATENCY`). The stock shapes set no memory latency and resolve to the floors: 16 MSHR entries, an LSU limit of 32 |
 | Non-power-of-two way count | `VX_CFG_{ICACHE,DCACHE,L2,L3}_NUM_WAYS` | 4, 4, 8, 8. Any count; the sets per bank stay a power of two |
 | Stack interleave | `VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` | On |
@@ -109,8 +111,8 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
   - some unit has fewer blocks than issue slices: the front-end slices feed stage-sliced issue, execute and commit through the `VX_frontend_xbar` crossbar;
   - one block of every unit per issue slice, FW below the issue width: the crossbar feeds one `VX_backend_slice` (issue, one block of every unit, commit) per issue slice;
   - FW equal to the issue width as well: each `VX_compute_slice` joins a front-end slice directly to its back-end slice, with no crossbar. This is the processing-block organization of NVIDIA SMs.
-- The icache has one bank per fetch slice (`VX_CFG_ICACHE_NUM_BANKS`), and the [icache same-line merge](#icache-same-line-merge) keeps the slices from queuing on the same line.
-- FW is a power of two that divides the issue width. It defaults to the issue width, so a one-wide core keeps one slice.
+- The icache has one bank per fetch slice (`VX_CFG_ICACHE_NUM_BANKS`; one with the [fetch L0](#fetch-l0)), and the [icache same-line merge](#icache-same-line-merge) keeps the slices from queuing on the same line.
+- FW is a power of two that divides the issue width. It defaults to the lowest set bit of the issue width (the issue width itself when that is a power of two), so a one-wide core keeps one slice.
 - SimX has the same structure: per-slice fetch and decode latches, icache ports and banks, and CTA launch lanes.
 
 **Gain:**
@@ -120,26 +122,42 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 
 ### Fetch L0
 
-**Problem.** A warp fetches again only after its instruction is decoded, so each warp waits out the icache round trip (request buffer, icache, response) between two instructions. With few warps per fetch slice nothing hides it, and the round trip, not the operands, bounds issue. Kernels that use many registers per thread leave few warps resident, so they are hit hardest.
+**Problem.** A warp fetches again only after its instruction is decoded, so each warp waits out the icache round trip (request buffer, icache, response) between two instructions. With few warps per fetch slice nothing hides it, and the round trip, not the operands, bounds issue. Kernels that use many registers per thread leave few warps resident, so they are hit hardest. With many warps the round trip is hidden, but each fetch slice then needs its own icache bank, with its tags, MSHRs and data SRAM, and each warp a four-entry ibuffer to ride out the round trip.
 
 **How it works:**
-- Each fetch slice keeps `VX_CFG_ICACHE_L0_LINES` whole icache lines, fully associative and replaced round-robin. A fetch that hits reaches decode the next cycle; a miss asks the icache for the whole line and keeps it.
+- Each fetch slice keeps `VX_CFG_ICACHE_L0_LINES` (32; 64 with register windows) icache lines, direct-mapped, in an SRAM with a tag register per set. A line fills one icache word (beat) at a time, `VX_CFG_ICACHE_L0_FILL_BEATS` (4) of them, the missing fetch's own beat first, so the icache word is a quarter line.
 - Decode reads only a two-entry registered output buffer, so every handshake into it is registered.
 - Once an instruction is delivered, the L0 delivers the warp's next instruction behind it (a run), into the next line too when the L0 holds it, up to 16. The warp stays locked until the run's last instruction is decoded. Decode drops the instruction behind a stalling one, and the run gives its ibuffer slot back.
-- One prefetch of the next line per slice is in flight at a time, sent in a cycle no fetch misses.
-- The slices share one icache port, round-robin, and the icache has one bank.
+- Each slice's sequencer requests the other beats of a missed line and, in cycles no fetch misses, the beats of the next line. A set whose beats are in flight is not replaced.
+- The slices share one icache port, round-robin. With the L0 the icache has one bank (`VX_CFG_ICACHE_NUM_BANKS`) and the ibuffer two entries per warp (`VX_CFG_IBUF_SIZE`; four with register windows): an L0 hit refills a warp's ibuffer in about two cycles instead of the icache round trip.
 - The icache flush invalidates the L0.
 - SimX models the same structure in `fetch_l0()`.
 
-**Gain** (rtlsim, 1 core, 4 threads):
+**With register windows** the L0 is on by default with 64 lines, and two things serve window code, which writes a window every two or three instructions and runs few warps per slice:
+- A `vx_rwin` or `vx_rpfx` fuses with the next word of its line when that word's beat is in the L0, not only within its own beat. A beat's last word takes the next beat's first word from a small RAM of beat heads. Fusion within the beat alone left about 23% of window writes unfused, each taking a fetch slot and a decode cycle.
+- The ibuffer keeps four entries per warp: a run stops when its warp's ibuffer is full, and with two warps per slice a two-entry ibuffer stopped it often.
 
-| app | 4 warps off → on | 2 warps off → on |
-|---|---|---|
-| sgemm -n64 | 787,625 → 540,413 (−31.4%) | 1,569,734 → 923,326 (−41.2%) |
-| sgemv -m512 -n512 | 746,326 → 642,652 (−13.9%) | 1,480,487 → 1,127,469 (−23.8%) |
-| softmax -n64 | 4,850,762 → 3,640,724 (−24.9%) | 9,621,362 → 5,706,496 (−40.7%) |
-| vecadd -n16384 | 348,467 → 267,246 (−23.3%) | 663,834 → 486,621 (−26.7%) |
-| geomean | −23.6% | −33.6% |
+**Gain** (SimX, 1 core, 32 threads; L0 with its one icache bank and two-entry ibuffer against the default; geomean cycle change over mixfu -n256, softmax -n64, stencil3d -n32, conv3 -n256, raycast, sgemv -m512 -n512 and vecadd -n262144, then without softmax, which at -n64 keeps about two warps busy at every shape and so gains as a low-occupancy kernel does):
+
+| warps | issue width 1 | issue width 2 | issue width 4 |
+|---|---|---|---|
+| 4 | −27.1% / −24.6% | −33.5% / −31.7% | −36.6% / −34.4% |
+| 8 | −12.5% / −6.9% | −26.7% / −23.5% | −36.6% / −34.4% |
+| 16 | −7.3% / −0.3% | −11.2% / −4.4% | −28.5% / −24.6% |
+| 32 | −7.3% / −0.4% | −10.0% / −2.8% | −12.9% / −5.0% |
+| 64 | −8.6% / −1.9% | −7.9% / −0.2% | −9.5% / −0.8% |
+
+At 16 warps and issue width 1 the L0 with a two-entry ibuffer roughly matches the default's four (softmax aside); with a four-entry ibuffer it would gain 3%. rtlsim agrees: sgemm -n32 at 4 warps × 4 threads, 113,789 → 75,012 cycles (SimX 113,777 → 75,150).
+
+**Cost** (Beacon ASIC, ASAP7, 2 cores × 4 threads; SRAM macro area from `hw/syn/yosys/sram_cost.py` over the netlist's RAMs):
+
+| warps / issue width | cells | flip-flops | SRAM macros | macro area |
+|---|---|---|---|---|
+| 16 / 1 | 1,562,946 → 1,567,930 (+0.32%) | 292,752 → 291,216 (−0.5%) | 90 → 68 | 73,850 → 75,512 µm² (+2.3%) |
+| 16 / 4 | 4,734,320 → 4,473,804 (−5.5%) | 848,282 → 764,300 (−9.9%) | 300 → 190 | 215,854 → 188,452 µm² (−12.7%) |
+| 64 / 4 | 5,613,188 → 5,260,100 (−6.3%) | 1,008,732 → 886,070 (−12.2%) | 302 → 192 | 226,203 → 198,802 µm² (−12.1%) |
+
+At issue width 4 the three icache banks the L0 removes outweigh it; at issue width 1 the halved ibuffer nearly pays for it.
 
 ---
 

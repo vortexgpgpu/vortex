@@ -2164,14 +2164,9 @@ package VX_gpu_pkg;
     // Core request tag Id bits: the warp id local to the requesting frontend slice
     localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
 
-    // With register windows the L0 also prefetches into the icache, a request
-    // whose response it drops.
-    localparam ICACHE_L0_IPF = (ICACHE_L0_LINES != 0) && `VX_CFG_EXT_RWIN_ENABLED;
-
     // An L0 fill beat that no fetch waits for is marked in its request tag,
-    // with the set and the beat it fills; with the icache prefetch, also a bit
-    // marking a prefetch and the 16-cycle tick (4 bits) the request was sent in.
-    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? (1 + (ICACHE_L0_IPF ? 5 : 0) + `CLOG2(ICACHE_L0_LINES) + `CLOG2(ICACHE_L0_BEATS)) : 0;
+    // with the set and the beat it fills.
+    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? (1 + `CLOG2(ICACHE_L0_LINES) + `CLOG2(ICACHE_L0_BEATS)) : 0;
 
     // Core request tag bits as VX_fetch writes them (UUID + [L0 prefetch] + warp id).
     localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_FETCH_PF_BITS + ICACHE_TAG_ID_BITS);

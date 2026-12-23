@@ -306,7 +306,9 @@ VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2
 VX_CFG_ICACHE_READ_MERGE = 1
 VX_CFG_ICACHE_LATENCY = "expr: 2 + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
 # Fetch L0 lines per fetch slice, direct-mapped: a power of two, at least 4.
-VX_CFG_ICACHE_L0_LINES = 32
+# 64 with register windows: their compute kernels' inner loops reach 2 to 3 KB,
+# and a loop larger than the L0 is refilled while other warps still run in it.
+VX_CFG_ICACHE_L0_LINES = "expr: 64 if $VX_CFG_EXT_RWIN_ENABLE else 32"
 # Fetch L0 line fill beats: a line fills one icache word at a time, so the
 # icache word is the line over the beats.
 VX_CFG_ICACHE_L0_FILL_BEATS = 4

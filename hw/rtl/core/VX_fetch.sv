@@ -251,10 +251,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         // set whose beats are in flight is not replaced, so a beat that returns
         // installs exactly when its set still waits for it. With register
         // windows, a vx_rwin or vx_rpfx reaches decode with the next word of its
-        // line when that word's beat is in the L0, and a run steps past both;
-        // and while the slice's beat requests come back late (icache misses), it
-        // asks the icache for the line IPF_DIST past the one a fetch or a run
-        // enters, at the lowest priority, and drops the response.
+        // line when that word's beat is in the L0, and a run steps past both.
         localparam N        = ICACHE_L0_LINES;
         localparam NW       = `CLOG2(N);
         localparam B        = ICACHE_L0_BEATS;
@@ -314,20 +311,13 @@ module VX_fetch import VX_gpu_pkg::*; #(
         // the L0 RAM's output word for each entry, and the word after it
         wire [1:0][31:0] late_instr, late_instr2;
         // a window write: vx_rwin (custom-2, funct7 1) or vx_rpfx (funct7 2)
-        localparam RWIN_FUSE = `VX_CFG_EXT_RWIN_ENABLED;
+        localparam RWIN_FUSE = RWIN_FUSED_FETCH;
         function automatic logic is_wwrite(input logic [6:0] opcode, input logic [6:0] funct7);
             is_wwrite = (opcode == INST_EXT3) && ((funct7 == 7'h01) || (funct7 == 7'h02));
         endfunction
 
-        // the icache prefetch: whether one is wanted and its line, its request,
-        // the tag bits of a fill beat and of a prefetch, and whether a response
-        // is a prefetch's
-        localparam IPF_DIST = 4;
-        wire          ipf_want;
-        wire [LA-1:0] ipf_line;
-        wire          ipf_req;
-        wire          rsp_ipf;
-        wire [ICACHE_FETCH_PF_BITS-1:0] seq_pfb, ipf_pfb;
+        // the tag bits of a fill beat
+        wire [ICACHE_FETCH_PF_BITS-1:0] seq_pfb;
 
         // the scheduled fetch's line, set, tag, beat and instruction
         wire [LA-1:0]  s_line = sched_line[BW +: LA];
@@ -350,12 +340,25 @@ module VX_fetch import VX_gpu_pkg::*; #(
         wire [31:0]    f_instr  = ob_r[0].late ? late_instr[0] : ob_r[0].instr;
         wire [31:0]    f_instr2 = ob_r[0].late ? late_instr2[0] : ob_r[0].instr2;
         wire           f_fused  = RWIN_FUSE && is_wwrite(f_instr[6:0], f_instr[31:25]) && (f_instr2 != 32'd0) && ~is_wwrite(f_instr2[6:0], f_instr2[31:25]);
-        wire [LWB:0]   f_next = {1'b0, f_idx} + (f_fused ? (LWB+1)'(2) : (LWB+1)'(1));
-        wire           f_cross = f_next[LWB];
-        wire [BW-1:0]  f_nbeat = f_next[WPBW +: BW];
+        // both next PCs, so the fusion check does not lead the adder
+        wire [PC_BITS-1:0] f_pc4 = ob_r[0].PC + PC_BITS'(4 >> PC_LSB);
+        wire [PC_BITS-1:0] f_pc8 = ob_r[0].PC + PC_BITS'(8 >> PC_LSB);
         wire [NW-1:0]  f_set1 = f_set + NW'(1);
         wire [NW-1:0]  f_set2 = f_set + NW'(2);
-        wire f_avail = f_cross ? (ob_r[0].nx && l0_beats[f_set1][0]) : (ob_r[0].ok && l0_beats[f_set][f_nbeat]);
+        // the next word one and two words on, each with whether the L0 holds
+        // it; the fused pair's decode then only picks one, off the adder path
+        wire [1:0]          c_cross, c_avail;
+        wire [1:0][BW-1:0]  c_nbeat;
+        for (genvar k = 0; k < 2; ++k) begin : g_step
+            wire [LWB:0] nxt = {1'b0, f_idx} + (LWB+1)'(k + 1);
+            assign c_cross[k] = nxt[LWB];
+            assign c_nbeat[k] = nxt[WPBW +: BW];
+            assign c_avail[k] = c_cross[k] ? (ob_r[0].nx && l0_beats[f_set1][0])
+                                            : (ob_r[0].ok && l0_beats[f_set][c_nbeat[k]]);
+        end
+        wire           f_cross = c_cross[f_fused];
+        wire [BW-1:0]  f_nbeat = c_nbeat[f_fused];
+        wire           f_avail = c_avail[f_fused];
         // a run past the line's end asks for the one after it, as a fetch would
         wire cross2_present = l0_valid[f_set2] && (((f_set >= NW'(N-2)) ? l0_tagm1[f_set2[0]] : l0_tag[f_set2]) == f_tag);
         wire front_run  = ob_valid_r[0] && f_avail && (ob_r[0].run != RW'(RUN_MAX-1)) && ibuf_free[ob_r[0].wid] && ~hit_waited_r;
@@ -378,7 +381,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         wire rsp_take   = rsp_demand && (ob_count != 2'd2);
         assign icache_bus_if.rsp_ready = rsp_pf || (ob_count != 2'd2);
         wire rsp_fire   = icache_bus_if.rsp_valid && icache_bus_if.rsp_ready;
-        wire install    = rsp_fire && ~rsp_ipf && l0_valid[i_set] && l0_pend[i_set][i_beat];
+        wire install    = rsp_fire && l0_valid[i_set] && l0_pend[i_set][i_beat];
 
         // one L0 read: the front's next instruction while it runs, else the hit.
         // The data is one beat per row, read into a register: the entry the read
@@ -479,15 +482,14 @@ module VX_fetch import VX_gpu_pkg::*; #(
         // a fetch miss asks the icache for its beat; else the sequencer for its next
         wire demand_req = schedule_if.valid && ~sched_hit && ~sched_wait;
         wire seq_req    = seq_valid_r && seq_any && ~demand_req;
-        wire [ICACHE_FETCH_PF_BITS-1:0] req_pfb = demand_req ? '0 : (seq_req ? seq_pfb : ipf_pfb);
-        assign icache_req_valid  = demand_req || seq_req || ipf_req;
+        wire [ICACHE_FETCH_PF_BITS-1:0] req_pfb = demand_req ? '0 : seq_pfb;
+        assign icache_req_valid  = demand_req || seq_req;
         assign icache_req_pf     = ~demand_req;
-        assign icache_req_addr   = demand_req ? sched_line : (seq_req ? {seq_line_r, seq_pick} : {ipf_line, BW'(0)});
+        assign icache_req_addr   = demand_req ? sched_line : {seq_line_r, seq_pick};
         assign icache_req_tag    = {icache_req_uuid, req_pfb, icache_req_wid};
         assign schedule_if.ready = sched_hit ? hit_take : (demand_req && icache_req_ready);
         wire demand_fire = icache_req_fire && demand_req;
         wire seq_fire    = icache_req_fire && seq_req;
-        wire ipf_fire    = icache_req_fire && ipf_req;
 
         // the wanted line's sequence begins when the sequencer is idle and no
         // fetch misses; a set waiting for another line's beats drops it
@@ -497,12 +499,11 @@ module VX_fetch import VX_gpu_pkg::*; #(
         wire pf_start  = pf_want_r && ~seq_valid_r && ~demand_req;
         wire w_realloc = pf_start && ~w_present && ~(| l0_pend[w_set]);
         wire w_begin   = pf_start && (w_present || w_realloc);
-        // a new line's sequence sends its first beat the cycle it begins in SimX
-        assign ipf_req = ipf_want && ~demand_req && ~seq_req && ~w_realloc;
 
         wire d_realloc = demand_fire && ~s_line_hit;
         wire realloc   = d_realloc || w_realloc;
         wire [NW-1:0] re_set = d_realloc ? s_set : w_set;
+        wire [NW-1:0] re_setm1 = re_set - NW'(1);
         wire [TW-1:0] re_tag = d_realloc ? s_tag : w_tag;
 
         // the next line wanted: a scheduled fetch's, else a crossing run's
@@ -542,7 +543,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
             end
             if (front_rewrite) begin
                 ob_n[0].late  = 1'b1;
-                ob_n[0].PC    = ob_r[0].PC + PC_BITS'((f_fused ? 8 : 4) >> PC_LSB);
+                ob_n[0].PC    = f_fused ? f_pc8 : f_pc4;
                 if (f_cross) begin
                     ob_n[0].ok = 1'b1;
                     ob_n[0].nx = cross2_present;
@@ -572,7 +573,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
                     if (ob_n[i].PC[LINE_LSB +: NW] == re_set) begin
                         ob_n[i].ok = 1'b0;
                     end
-                    if ((ob_n[i].PC[LINE_LSB +: NW] + NW'(1)) == re_set) begin
+                    if (ob_n[i].PC[LINE_LSB +: NW] == re_setm1) begin
                         ob_n[i].nx = 1'b0;
                     end
                 end
@@ -629,7 +630,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
             if (reset) begin
                 l0_pend <= '0;
             end else begin
-                if (rsp_fire && ~rsp_ipf) begin
+                if (rsp_fire) begin
                     l0_pend[i_set][i_beat] <= 1'b0;
                 end
                 if (demand_fire) begin
@@ -659,79 +660,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
             end
         end
 
-        if (ICACHE_L0_IPF) begin : g_ipf
-            reg               want_r;
-            reg [LA-1:0]      line_r;
-            reg [1:0]         sent_v_r;
-            reg [1:0][LA-1:0] sent_l_r;
-            reg [1:0]         conf_r;
-            // a free-running cycle count: its upper four bits are the tick a
-            // fill beat or prefetch carries in its tag
-            reg [7:0]         cycle_r;
-            wire [3:0]        tick = cycle_r[7:4];
-
-            assign seq_pfb  = {1'b1, 1'b0, tick, seq_set_r, seq_pick};
-            assign ipf_pfb  = {1'b1, 1'b1, tick, line_r[NW-1:0], BW'(0)};
-            assign rsp_ipf  = rsp_pf && rsp_pfb[NW+BW+4];
-            assign ipf_want = want_r;
-            assign ipf_line = line_r;
-
-            // the line IPF_DIST past a scheduled fetch's, else past the one a run
-            // enters, unless it is one of the last two sent
-            wire [LA-1:0] s_tgt = s_line + LA'(IPF_DIST);
-            wire [LA-1:0] r_tgt = f_line + LA'(IPF_DIST + 1);
-            wire s_new = schedule_if.valid
-                      && ~(sent_v_r[0] && (sent_l_r[0] == s_tgt)) && ~(sent_v_r[1] && (sent_l_r[1] == s_tgt));
-            wire r_new = front_rewrite && f_cross
-                      && ~(sent_v_r[0] && (sent_l_r[0] == r_tgt)) && ~(sent_v_r[1] && (sent_l_r[1] == r_tgt));
-            wire noted = (conf_r != 2'd0) && (s_new || r_new);
-
-            // a fill beat or prefetch back two or more ticks late (the icache
-            // missed) keeps the prefetch on for the next three responses
-            wire [3:0] rsp_tick = rsp_pfb[NW+BW +: 4];
-            wire pf_rsp  = rsp_fire && rsp_pf;
-            wire pf_late = ((tick - rsp_tick) >= 4'd2);
-
-            always @(posedge clk) begin
-                if (reset) begin
-                    want_r     <= 1'b0;
-                    sent_v_r   <= '0;
-                    conf_r     <= '0;
-                    cycle_r    <= '0;
-                end else begin
-                    cycle_r <= cycle_r + 8'd1;
-                    if (icache_flush) begin
-                        want_r   <= 1'b0;
-                        sent_v_r <= '0;
-                    end else begin
-                        if (noted) begin
-                            want_r <= 1'b1;
-                        end else if (ipf_fire) begin
-                            want_r <= 1'b0;
-                        end
-                        if (ipf_fire) begin
-                            sent_v_r <= {sent_v_r[0], 1'b1};
-                        end
-                    end
-                    if (pf_rsp) begin
-                        conf_r <= pf_late ? 2'd3 : (conf_r - 2'(conf_r != 2'd0));
-                    end
-                end
-                if (noted) begin
-                    line_r <= s_new ? s_tgt : r_tgt;
-                end
-                if (ipf_fire) begin
-                    sent_l_r <= {sent_l_r[0], line_r};
-                end
-            end
-        end else begin : g_no_ipf
-            assign seq_pfb  = {1'b1, seq_set_r, seq_pick};
-            assign ipf_pfb  = '0;
-            assign rsp_ipf  = 1'b0;
-            assign ipf_want = 1'b0;
-            assign ipf_line = '0;
-            `UNUSED_VAR (ipf_fire)
-        end
+        assign seq_pfb = {1'b1, seq_set_r, seq_pick};
 
         `RUNTIME_ASSERT(~(realloc && (| l0_pend[re_set])), ("%t: an L0 set was replaced while its beats were in flight", $time))
         `RUNTIME_ASSERT(~(demand_fire && l0_pend[s_set][s_beat]), ("%t: an L0 beat was requested twice", $time))
