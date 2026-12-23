@@ -58,10 +58,10 @@ else
 endif
 
 ifeq ($(XLEN),64)
-	VX_CFLAGS += -march=rv64ima_zdinx$(C_EXT)$(ZACAS_EXT)$(ZHINXMIN_EXT) -mabi=lp64
+	VX_CFLAGS += -march=rv64ima$(C_EXT)_zdinx$(ZACAS_EXT)$(ZHINXMIN_EXT) -mabi=lp64
 	STARTUP_ADDR ?= 0x180000000
 else
-	VX_CFLAGS += -march=rv32ima_zfinx$(C_EXT)$(ZACAS_EXT)$(ZHINXMIN_EXT) -mabi=ilp32
+	VX_CFLAGS += -march=rv32ima$(C_EXT)_zfinx$(ZACAS_EXT)$(ZHINXMIN_EXT) -mabi=ilp32
 	STARTUP_ADDR ?= 0x80000000
 endif
 
