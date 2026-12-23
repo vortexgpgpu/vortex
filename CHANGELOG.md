@@ -18,6 +18,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[H200 memory profiles](docs/simulation.md).** `h200s` exercises a single stack and `h200g2` connects two groups
   to dedicated L2 slices.
   *Why:* Test concurrent copies and shared-memory traffic at two channel counts.
+- **H200 builds in the logic gate (`gpu_h200s`, `gpu_h200g2`, opt-in).** h200s at one SM on the AFU top, h200g2 at four SMs
+  on the Vortex top, which keeps slice binding. *Why:* the H200 memory system had no depth or area gate.
 - **Per-block LMEM stores (`VX_CFG_LMEM_WR_ROW_ENABLE`).** *Why:* stores to disjoint banks can issue together.
   Independent stores matched multi-request mode at 22.6% fewer RTL cycles than the default.
   See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).

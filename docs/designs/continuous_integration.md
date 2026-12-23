@@ -694,6 +694,19 @@ machine (Beacon bf6d2b5ac); none fits a 16 GB hosted runner. The builds use 4
 cores: the core count widens only the arbiters and crossbars, and in an
 earlier sweep of 1 to 8 cores the deepest path was the same at every count,
 while memory grows with it.
+The group also holds the H200 memory system. `gpu_h200s` is one SM of the
+`h200s` profile at the `top` DUT. `gpu_h200g2` is four SMs of `h200g2` in two
+groups with two uplinks each and the profile's 32 L2 slices. The AFU tops
+refuse slice binding, so it builds the `vortex` DUT, without the command
+processor. Each was measured once on each platform with the DXA row-packing
+and KMU budget changes (Beacon bf6d2b5ac, one build per job; peak is the
+job's):
+
+| build | fpga time | fpga peak | asic time | asic peak | fpga end points |
+|---|---|---|---|---|---|
+| `gpu_h200s` | 10 min | 13.3 GiB | 14 min | 11.9 GiB | 3.1 M |
+| `gpu_h200g2` | 15 min | 16.7 GiB | 16 min | 23.7 GiB | 10.2 M |
+
 The group is opt-in in the gate (`ci/logic_gate.py -b gpu -j 1`) and its own
 tier, `timing_gpu`, in the catalog, so no CI sweep picks it up.
 
