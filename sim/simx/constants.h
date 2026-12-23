@@ -106,10 +106,23 @@ inline constexpr uint32_t SOCKET_IMMU_IDX = 1;
 inline constexpr uint32_t SOCKET_NUM_L1_MMUS = 2;
 inline constexpr uint32_t SOCKET_UMMU_IDX = SOCKET_NUM_L1_MMUS;
 
+// A barrier counts the core's stores until the dcache's input arbiters pass
+// them on (cores share the arbiters) or until they leave a port's request
+// stage (more than four ports). The port count is known only to the
+// compiler, so the fence's ports exist in every build with a dcache and
+// DCACHE_PATH_FENCED says whether it acts.
+inline constexpr bool DCACHE_STAGED = (VX_CFG_NUM_DCACHES > 0) && (VX_CFG_DCACHE_NUM_REQS > 4);
 #if VX_CFG_SOCKET_SIZE > ((VX_CFG_NUM_DCACHES > 0) ? VX_CFG_NUM_DCACHES : 1)
-#define SHARED_DCACHE_ARB
+inline constexpr bool DCACHE_STORE_TRACKING = true;
+#else
+inline constexpr bool DCACHE_STORE_TRACKING = DCACHE_STAGED;
 #endif
-#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0) || defined(SHARED_DCACHE_ARB)
+#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0)
+inline constexpr bool DCACHE_PATH_FENCED = true;
+#else
+inline constexpr bool DCACHE_PATH_FENCED = DCACHE_STORE_TRACKING;
+#endif
+#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0) || (VX_CFG_SOCKET_SIZE > 1) || (VX_CFG_NUM_DCACHES > 0)
 #define FENCE_DCACHE_PATH
 #endif
 
@@ -118,11 +131,8 @@ inline constexpr uint32_t SOCKET_UMMU_IDX = SOCKET_NUM_L1_MMUS;
 inline constexpr uint32_t DCACHE_PATH_DMMU_LEVEL = 0;
 inline constexpr uint32_t DCACHE_PATH_ARB_BASE =
     1 + ((VX_CFG_L1_LINK_LATENCY != 0) ? 2 * VX_CFG_DCACHE_NUM_REQS : 0);
-#ifdef SHARED_DCACHE_ARB
-inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS = DCACHE_PATH_ARB_BASE + VX_CFG_DCACHE_NUM_REQS;
-#else
-inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS = DCACHE_PATH_ARB_BASE;
-#endif
+inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS =
+    DCACHE_PATH_ARB_BASE + (DCACHE_STORE_TRACKING ? VX_CFG_DCACHE_NUM_REQS : 0);
 
 // Under VM, a socket's unit MMU translates the memory ports of its
 // socket-resident units (tcache and rtcache misses, DXA gmem reads), in socket

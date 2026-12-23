@@ -76,7 +76,11 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
 
     // Core ports whose writes may ask for a response (mem_bus_attr_t::is_wrsp);
     // the bit is cleared on every other port.
-    parameter [NUM_REQS-1:0] WRSP_PORTS = '0
+    parameter [NUM_REQS-1:0] WRSP_PORTS = '0,
+
+    // Requesters whose stores are counted apart past the request stage, told
+    // by the tag bits at TAG_SEL_IDX (zero: not counted).
+    parameter STORE_OWNERS          = 0
  ) (
 
     input wire clk,
@@ -89,7 +93,10 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
 
     // no uncached or outgoing request waiting in the bypass path
-    output wire             req_empty
+    output wire             req_empty,
+    // per owner: none of its stores is between a port's request stage and its
+    // bank (always set without the cache)
+    output wire [`UP(STORE_OWNERS)-1:0] store_staged_empty
 );
     `STATIC_ASSERT(NUM_BANKS == (1 << `CLOG2(NUM_BANKS)), ("invalid parameter"))
     localparam CACHE_MEM_TAG_WIDTH = cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH);
@@ -273,7 +280,9 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
             .READ_MERGE_LINE (READ_MERGE_LINE),
             .PORT_STAGES     (PORT_STAGES),
             .AMO_ENABLE   (AMO_ENABLE),
-            .WRSP_ENABLE  (WRSP_PORTS != '0)
+            .WRSP_ENABLE  (WRSP_PORTS != '0),
+            .STORE_OWNERS (STORE_OWNERS),
+            .STORE_OWNER_IDX (TAG_SEL_IDX)
         ) cache (
             .clk            (`GATED_CLK(clk, cache_clk)),
             .reset          (reset),
@@ -285,9 +294,11 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
         `ifdef VX_CFG_CLOCK_GATING_ENABLE
             .cg_busy        (cache_cg_busy),
         `endif
-            .nc_req_empty   (req_empty)
+            .nc_req_empty   (req_empty),
+            .store_staged_empty (store_staged_empty)
         );
     end else begin : g_passthru
+        assign store_staged_empty = '1;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_cache_if
             VX_mem_bus_idle_slave core_bus_cache_idle (
                 .bus_if (core_bus_cache_if[i])

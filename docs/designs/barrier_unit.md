@@ -109,7 +109,10 @@ path to drain, so a load on another lane cannot overtake a stalled
 store. When cores share a D-cache, or share the uncached path when the
 D-cache is off, both modes also wait for this core's stores to leave the
 per-lane input arbiters, even with zero link latency. Other cores need not
-be idle. Nonblocking arrivals and
+be idle. A D-cache with more than four ports takes a store into a port's
+request stage, where a later request on another port can still reach the
+bank first; there both modes wait until the bank has taken this core's
+stores, whether or not cores share the D-cache. Nonblocking arrivals and
 `expect_tx` still wait for responses. Issuing the barrier earlier does
 not change how many participants must arrive before it completes.
 
@@ -387,6 +390,7 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `parity-vm-bar-vis-bar-warp` | warps exchange words under virtual memory while other workgroups stream reads |
 | `vm-bar-arrive-scoped` | nonblocking arrivals advance the correct slot's phase under virtual memory with scoped draining on |
 | `bar-vis-warp-scope-shared-dcache` | one core exchanges a word across ports while another keeps the shared bank busy |
+| `bar-vis-warp-scope-port-stage` | one core with eight D-cache ports exchanges a word while its other warps keep the bank busy, so stores wait in a port's request stage |
 | `bar-vis-warp-scope-shared-uncached` | the same exchange with the D-cache off, while the other core keeps the one memory channel busy |
 | `bar-vis-warp-scope-bank-stress-link`, `bar-vis-warp-scope-link-order` | stores and loads contend for one bank across an eight-cycle L1 link |
 | `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |

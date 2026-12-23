@@ -309,7 +309,9 @@ public:
       dcache_flush_bufs_.at(p) = TxBuffer<MemReq>::Create(sname, 2);
       dc_req_out.at(p)->bind(&dcache_flush_bufs_.at(p)->In);
 #ifdef FENCE_DCACHE_PATH
-      dcache_buf_feeds_.push_back(dc_req_out.at(p));
+      if (DCACHE_PATH_FENCED) {
+        dcache_buf_feeds_.push_back(dc_req_out.at(p));
+      }
 #endif
       dc_req_out.at(p) = &dcache_flush_bufs_.at(p)->Out;
     }
@@ -526,7 +528,7 @@ public:
     }
 #ifdef FENCE_DCACHE_PATH
     for (auto *out : simobject_->dcache_req_out) {
-      if (out != nullptr && out->endpoint() != nullptr) {
+      if (DCACHE_PATH_FENCED && out != nullptr && out->endpoint() != nullptr) {
         out->track_taken();
       }
     }
@@ -1739,7 +1741,7 @@ public:
       }
     }
     for (auto *out : simobject_->dcache_req_out) {
-      if (out->held()) {
+      if (DCACHE_PATH_FENCED && out->held()) {
         return false;
       }
     }

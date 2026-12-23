@@ -139,7 +139,7 @@ public:
         VX_CFG_DCACHE_MREQ_SIZE,
     };
     dcaches_ = CacheCluster::Create(sname, cores_per_socket, VX_CFG_NUM_DCACHES, dcache_config,
-                                    cores_per_socket > std::max<size_t>(VX_CFG_NUM_DCACHES, 1));
+                                    DCACHE_STORE_TRACKING);
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
     // ── Socket-resident TEX engine + tcache ─────────────────────────────
@@ -473,8 +473,10 @@ public:
         req_out = &dcache_mmu_->ReqOut.at(p);
         rsp_in = &dcache_mmu_->RspIn.at(p);
 #endif
-#ifdef SHARED_DCACHE_ARB
-        dcaches_->bind_store_idle(i, j, path_idle->at(DCACHE_PATH_ARB_BASE + j));
+#ifdef FENCE_DCACHE_PATH
+        if (DCACHE_STORE_TRACKING) {
+          dcaches_->bind_store_idle(i, j, path_idle->at(DCACHE_PATH_ARB_BASE + j));
+        }
 #endif
         bind_l1_link(i, j, *req_out, *dcaches_->core_req_in.at(i).at(j),
                      *dcaches_->core_rsp_out.at(i).at(j), *rsp_in, path_idle);

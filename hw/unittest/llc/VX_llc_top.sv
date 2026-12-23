@@ -119,7 +119,8 @@ module VX_llc_top import VX_gpu_pkg::*; #(
     `endif
         .core_bus_if    (core_bus_if),
         .mem_bus_if     (mem_bus_if),
-        .req_empty      (req_empty)
+        .req_empty      (req_empty),
+        `UNUSED_PIN (store_staged_empty)
     );
 
 endmodule

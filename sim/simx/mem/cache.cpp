@@ -2846,6 +2846,8 @@ public:
   // register's occupancy is the bank's ready, so the bank is offered nothing
   // while it holds a request, the cycle the bank takes it included.
   void attach_bank(uint32_t b, SimPortIn<MemReq>* bank_in) {
+    bank_ins_.resize(ReqOut.size());
+    bank_ins_.at(b) = bank_in;
     if (!this->offers_enabled()) {
       return;
     }
@@ -2856,6 +2858,27 @@ public:
 
   // The unit woken when a flush token reaches the head of a port.
   void set_token_waiter(SimObjectBase* unit) { token_waiter_ = unit; }
+
+  // Told of each request that leaves a port for a bank (when the bank takes
+  // it) or for the uncached path, with its port and its requester's tag.
+  void set_leave_hook(Cache::LeaveHook hook) {
+    VX_ASSERT(!this->offers_enabled(), "a leave hook needs the bank inputs' pop");
+    VX_ASSERT(!nc_requests_, "a leave hook does not see the bound uncached requests");
+    leave_hook_ = std::move(hook);
+    left_.resize(ReqOut.size());
+    for (uint32_t b = 0; b < bank_ins_.size(); ++b) {
+      bank_ins_.at(b)->pop_callback([this, b]() { this->on_bank_take(b); });
+    }
+  }
+
+  void on_bank_take(uint32_t b) {
+    auto &q = left_.at(b);
+    if (!q.empty()) {
+      const auto e = q.front();
+      q.pop_front();
+      leave_hook_(e.port, e.tag, e.store);
+    }
+  }
 
   // Bits of the merged-port mask carried below the request tag.
   uint32_t merge_bits() const { return (merge_group_ > 1) ? merge_group_ : 0; }
@@ -2943,6 +2966,9 @@ protected:
 
   void on_reset() {
     asleep_ = false;
+    for (auto &q : left_) {
+      q.clear();
+    }
     if (nc_requests_) {
       nc_requests_->reset();
     }
@@ -3110,6 +3136,9 @@ protected:
           nc_heads_[i] = true;
           bound_io = true;
         } else if (IoOut.at(i).try_send(req, 0)) {
+          if (leave_hook_) {
+            leave_hook_(i, req.tag, req.op == MemOp::ST);
+          }
           in.pop();
         }
         continue;
@@ -3325,6 +3354,10 @@ protected:
     if (s < levels_.size()) {
       tree_stage_.at(s).at(k).push(std::move(req), 1);
     } else {
+      if (leave_hook_) {
+        const uint32_t port = req.tag & ((1u << lg2_inputs_) - 1);
+        left_.at(b).push_back({port, req.tag >> (lg2_inputs_ + this->merge_bits()), req.op == MemOp::ST});
+      }
       ReqOut.at(b).send(std::move(req), delay);
     }
   }
@@ -3530,6 +3563,14 @@ private:
   std::vector<uint8_t>  owes_head_;
   bool asleep_ = false;
   SimObjectBase* token_waiter_ = nullptr;
+  Cache::LeaveHook leave_hook_;
+  struct Leaving {
+    uint32_t port;
+    uint32_t tag;
+    bool store;
+  };
+  std::vector<std::deque<Leaving>> left_; // per bank, the requests sent to it in order
+  std::vector<SimPortIn<MemReq> *> bank_ins_;
   struct offer_t {
     SimPortIn<MemReq>* bank_in = nullptr;
     bool     valid       = false;
@@ -4392,6 +4433,10 @@ public:
     return perf_stats;
   }
 
+  bool staged() const { return port_arb_ && port_arb_->has_stage(); }
+
+  void set_leave_hook(LeaveHook hook) { port_arb_->set_leave_hook(std::move(hook)); }
+
   void invalidate() {
     if (config_.bypass) {
       return;
@@ -4562,4 +4607,12 @@ bool Cache::flush_done() const {
 void Cache::invalidate() {
   impl_->invalidate();
   this->tick_wake();
+}
+
+bool Cache::staged() const {
+  return impl_->staged();
+}
+
+void Cache::set_leave_hook(LeaveHook hook) {
+  impl_->set_leave_hook(std::move(hook));
 }

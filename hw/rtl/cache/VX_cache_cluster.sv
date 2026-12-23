@@ -78,7 +78,8 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
 
     // per input: none of that input's own stores is waiting in the input
-    // arbiters (req_empty below covers every input's requests)
+    // arbiters, or past a cache port's request stage short of its bank
+    // (req_empty below covers every input's requests in the arbiters)
     output wire [NUM_INPUTS-1:0] core_store_empty,
     // no uncached or outgoing request waiting in the arbiters or bypass paths
     output wire             req_empty
@@ -207,8 +208,14 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     // from the arbiter's select, which its fan-in slices build in
     // power-of-two steps.
     `STATIC_ASSERT(`IS_POW2(`MAX_FANOUT), ("invalid parameter: MAX_FANOUT=%0d is not a power of two", `MAX_FANOUT))
+    // A cache counts each input's stores past its request stage apart, told by
+    // the same select bits.
+    localparam STORE_OWNERS = 1 << arb_sel_bits(NUM_INPUTS, NUM_CACHES);
+    wire [NUM_CACHES-1:0][STORE_OWNERS-1:0] cache_store_staged_empty;
+    wire [NUM_INPUTS-1:0] arb_store_empty;
     wire [NUM_INPUTS-1:0][NUM_REQS-1:0] store_in, store_out;
     for (genvar j = 0; j < NUM_INPUTS; ++j) begin : g_core_store
+        assign core_store_empty[j] = arb_store_empty[j] && cache_store_staged_empty[j % NUM_CACHES][j / NUM_CACHES];
         if (NUM_INPUTS != NUM_CACHES && WRITE_ENABLE) begin : g_shared
             VX_mem_req_pending #(
                 .NUM_INPUTS  (NUM_REQS),
@@ -218,12 +225,12 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
                 .reset    (reset),
                 .in_fire  (store_in[j]),
                 .out_fire (store_out[j]),
-                .empty    (core_store_empty[j])
+                .empty    (arb_store_empty[j])
             );
         end else begin : g_direct
             assign store_in[j]  = '0;
             assign store_out[j] = '0;
-            assign core_store_empty[j] = 1'b1;
+            assign arb_store_empty[j] = 1'b1;
             `UNUSED_VAR ({store_in[j], store_out[j]})
         end
     end
@@ -335,7 +342,8 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .READ_MERGE   (READ_MERGE),
             .READ_MERGE_LINE (READ_MERGE_LINE),
             .PORT_STAGES     (PORT_STAGES),
-            .AMO_ENABLE   (AMO_ENABLE)
+            .AMO_ENABLE   (AMO_ENABLE),
+            .STORE_OWNERS (STORE_OWNERS)
         ) cache_wrap (
         `ifdef PERF_ENABLE
             .cache_perf  (perf_cache_unit[i]),
@@ -344,7 +352,8 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .reset       (reset),
             .core_bus_if (arb_core_bus_if[i * NUM_REQS +: NUM_REQS]),
             .mem_bus_if  (cache_mem_bus_if[i * MEM_PORTS +: MEM_PORTS]),
-            .req_empty   (cache_req_empty[i])
+            .req_empty   (cache_req_empty[i]),
+            .store_staged_empty (cache_store_staged_empty[i])
         );
     end
     for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_mem_bus_if

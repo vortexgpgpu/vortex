@@ -215,10 +215,14 @@ import VX_tcu_pkg::*;
     // shared dcache, or of its bypass when there is none, can hold a store
     // past another lane's post-barrier load. Those arbiters drain without
     // this core: the cache takes each lane's head whatever the barrier does,
-    // and the round-robin reaches this core's store.
+    // and the round-robin reaches this core's store. A dcache with more than
+    // four ports takes a store into a port's request stage, where a later
+    // request on another port can still reach the bank first; the store
+    // leaves the stage whatever the barrier does.
     wire [MMU_EMPTY_W-1:0] mmu_empty;
     if ((`VX_CFG_VM_ENABLED != 0) || (`VX_CFG_L1_LINK_LATENCY != 0)
-     || (`VX_CFG_SOCKET_SIZE > `UP(`VX_CFG_NUM_DCACHES))) begin : g_bar_path
+     || (`VX_CFG_SOCKET_SIZE > `UP(`VX_CFG_NUM_DCACHES))
+     || ((`VX_CFG_NUM_DCACHES > 0) && (DCACHE_NUM_REQS > 4))) begin : g_bar_path
         wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
         wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
         for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting

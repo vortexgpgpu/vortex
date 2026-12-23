@@ -1187,7 +1187,8 @@ module VX_gfx_top import VX_gpu_pkg::*
         .reset          (reset),
         .core_bus_if    (l2_core_if),
         .mem_bus_if     (l2_mem_if),
-        `UNUSED_PIN (req_empty)
+        `UNUSED_PIN (req_empty),
+        `UNUSED_PIN (store_staged_empty)
     );
 
 endmodule

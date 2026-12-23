@@ -214,7 +214,8 @@ module VX_cache_top import VX_gpu_pkg::*; #(
         .reset          (reset),
         .core_bus_if    (core_bus_if),
         .mem_bus_if     (mem_bus_if),
-        `UNUSED_PIN (req_empty)
+        `UNUSED_PIN (req_empty),
+        `UNUSED_PIN (store_staged_empty)
     );
 
 endmodule

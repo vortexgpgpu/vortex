@@ -389,6 +389,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* Each image's lint takes 25-81 GB, so `rtl-lint (64)` ran out of a hosted runner's 16 GB on every full run.
 - **[Barrier ordering at a shared D-cache](docs/designs/barrier_unit.md).**
   *Why:* A load on another port could read an old value while the store was still waiting in the input arbiter.
+- **[Barrier ordering past a D-cache port's request stage](docs/designs/barrier_unit.md).**
+  *Why:* With more than four ports, a load on another port could read an old value while the store waited in a port's stage.
 - **Regression test selection (`amo`, `dogfood`).** A `-t`/`-x` name the build does not run exits nonzero and lists the tests.
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
