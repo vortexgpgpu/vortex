@@ -244,7 +244,7 @@ the image enables is under test and the build is shared by every case
 | `sim_simt` | `ci/testcases/sim_simt.yaml` | SIMT kernels: GEMM, GEMV, stencil, softmax, atomics, shuffles, the global barrier, pointer chase |
 | `sim_tensor` | `ci/testcases/sim_tensor.yaml` | WMMA, WGMMA (fp16, int8, MX, sparse), DXA copy and multicast |
 | `sim_graphics` | `ci/testcases/sim_graphics.yaml` | the fixed-function pipeline (draw3d, TEX, raster, OM) and ray tracing |
-| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA) |
+| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), or a memory mechanism it leaves off (the LMEM row engines; DXA ports and row packing through SM groups to a slice-bound L2) |
 
 A suite runs when the diff touches what its cases name (`--gate-changed-from`
 on a push or pull request), and always on the weekly full run. `testcase.py

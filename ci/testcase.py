@@ -1062,9 +1062,29 @@ def sim_gate_image(case):
 
 
 # The knobs a variant may set over the image: one side of an exclusive choice,
-# and what that side requires (UMMA has no WGMMA swizzling).
-_VARIANT_KNOBS = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
-                  "VX_CFG_TCU_SWIZZLE_DISABLE"}
+# or a memory mechanism the image leaves off (_VARIANT_CHOICES), and what it
+# requires (_VARIANT_NEEDS). A needed knob is set only beside a choice that
+# needs it, so no variant changes it alone: UMMA has no WGMMA swizzling; row
+# engines need VX_CFG_LMEM_STORE_MERGE_UNIT=1 when store merging is on; two
+# DXA ports need two socket memory ports (D-cache banks); SM groups exclude the
+# cluster's graphics caches; slice binding needs one L2 slice per memory
+# channel.
+_VARIANT_CHOICES = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
+                    "VX_CFG_LMEM_WR_ROW_ENABLE", "VX_CFG_LMEM_RD_ROW_ENABLE",
+                    "VX_CFG_DXA_MEM_PORTS", "VX_CFG_DXA_LMEM_ROW",
+                    "VX_CFG_NOC_GROUP_SIZE", "VX_CFG_L2_SLICE_BIND"}
+_NOC_GROUPS = {"VX_CFG_NOC_GROUP_SIZE"}
+_VARIANT_NEEDS = {
+    "VX_CFG_TCU_SWIZZLE_DISABLE": {"VX_CFG_TCU_TYPE_UMMA"},
+    "VX_CFG_LMEM_STORE_MERGE_UNIT": {"VX_CFG_LMEM_WR_ROW_ENABLE"},
+    "VX_CFG_DCACHE_NUM_BANKS": {"VX_CFG_DXA_MEM_PORTS"},
+    "VX_CFG_NOC_UPLINK_PORTS": _NOC_GROUPS,
+    "VX_CFG_EXT_RASTER_DISABLE": _NOC_GROUPS, "VX_CFG_RASTER_EARLYZ_DISABLE": _NOC_GROUPS,
+    "VX_CFG_EXT_OM_DISABLE": _NOC_GROUPS, "VX_CFG_EXT_OM_SRGB_DISABLE": _NOC_GROUPS,
+    "VX_CFG_EXT_GEOM_DISABLE": _NOC_GROUPS,
+    "VX_CFG_L2_NUM_BANKS": {"VX_CFG_L2_SLICE_BIND"},
+}
+_VARIANT_KNOBS = _VARIANT_CHOICES | set(_VARIANT_NEEDS)
 
 
 def lint_sim_gate(cases):
@@ -1100,9 +1120,13 @@ def lint_sim_gate(cases):
         if c.category in SIM_GATE_SUITES:
             images.setdefault(sim_gate_image(c), []).append(c.id)
         elif c.category == SIM_GATE_VARIANTS:
-            pick = tuple(t for t in hw if t[2:].split("=")[0] in _VARIANT_KNOBS)
-            if not pick:
+            names = {t[2:].split("=")[0] for t in hw}
+            if not names & _VARIANT_CHOICES:
                 errors.append("{}: a variant case takes an exclusive choice".format(c.id))
+            for k in sorted(names & set(_VARIANT_NEEDS)):
+                if not names & _VARIANT_NEEDS[k]:
+                    errors.append("{}: {} is set only with {}".format(
+                        c.id, k, " or ".join(sorted(_VARIANT_NEEDS[k]))))
             base[c.id] = (profile, xlens, shape,
                           tuple(t for t in hw if t[2:].split("=")[0] not in _VARIANT_KNOBS))
     if len(images) > 1:
