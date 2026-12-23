@@ -901,6 +901,25 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DVX_CFG_LMEM_TCU_RDPORT_ENABLE
+# Warp 0 keeps the op queue full with tc.mma while warp 1 issues one tc.mma
+# and warp 2 one warp MMA: the scalar port takes the blocks in turn, and a
+# warp MMA takes its core as each op starts. A wait for the whole stream trips
+# the stall watchdog.
+- id: umma_ops-contend
+  tier: full
+  touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, hw/rtl/core/VX_core.sv, hw/rtl/core/VX_warp_shared_unit.sv,
+    hw/rtl/core/VX_scheduler.sv, hw/rtl/libs/VX_rr_arbiter.sv, hw/rtl/mem/VX_lmem, sim/simx/tcu,
+    sim/simx/barrier_unit, sim/simx/scheduler.cpp, sim/simx/mem/local_mem, sim/simx/fragment_layout.h,
+    sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h, tests/regression/umma_ops/]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: umma_ops
+  xlen: [32, 64]
+  args: -m3 -n64 -i1024
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-ops
   driver: rtlsim
   tier: full

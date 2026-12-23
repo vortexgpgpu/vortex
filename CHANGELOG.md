@@ -638,6 +638,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **CIRCT preprocesses the synthesis sources; Yosys reads them with slang.** `gen_sources.sh -P` uses `circt-verilog -E`, and the
   Yosys flow reads the RAM-folded sources with `read_slang` (Yosys 0.67+); sv2v is gone. CIRCT installs with
   `toolchain_install.sh --circt`.
+- **UMMA scalar port arbitration.** The TCU blocks take the port for `tc.mma`, `tc.cp`, `tc.commit` and TMEM allocation in turn.
+  *Why:* A block that kept the op queue full held the port, so another block's `tc.mma` waited for its whole stream
+  (behind 1,024 ops both models stopped on the stall watchdog; now 1,219 RV32 RTL cycles; `tensor_wg:umma_ops-contend`).
+- **SimX warp MMAs beside a `tc.mma` stream.** A waiting warp MMA takes its core in the cycle an op starts, as in the RTL.
+  *Why:* SimX gave the stream every cycle, so the warp MMA waited for all of it: the stall watchdog stopped it behind
+  1,024 ops. It now waits 7,140 cycles (RTL 7,145).
 
 ## [3.0] — 2026-10-07
 

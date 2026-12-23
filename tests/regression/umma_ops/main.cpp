@@ -67,7 +67,7 @@ kernel_arg_t kernel_arg = {};
 
 static void show_usage() {
   std::cout << "Vortex UMMA engine test." << std::endl;
-  std::cout << "Usage: [-m mode: 0=A smem, B K-major 2=A by tc.cp] [-n tile N] [-i iters]"
+  std::cout << "Usage: [-m mode: 0=A smem, B K-major 2=A by tc.cp 3=0 with a tc.mma and a warp MMA from other warps] [-n tile N] [-i iters]"
                " [-s slabs] [-c K steps per tc.cp] [-g grid] [-h: help]" << std::endl;
 }
 
@@ -128,11 +128,11 @@ int main(int argc, char *argv[]) {
   const uint32_t warps = issue_width;
   const uint32_t ctaM  = warps * cfg::xtileM;
   const uint32_t stepK = cfg::fedpK * cfg::i_ratio;  // K elements of one tc.mma
-  const uint32_t step_words = cfg::fedpK;
+  [[maybe_unused]] const uint32_t step_words = cfg::fedpK;
   if (N == 0) {
     N = cfg::xtileN;
   }
-  if ((mode != MODE_A_SMEM && mode != MODE_A_TMEM) || (N % cfg::xtileN) != 0 || N / cfg::tcN > 128
+  if ((mode != MODE_A_SMEM && mode != MODE_A_TMEM && mode != MODE_CONTEND) || (N % cfg::xtileN) != 0 || N / cfg::tcN > 128
    || !is_pow2(slabs) || iters == 0 || (iters % slabs) != 0
    || !is_pow2(cp_batch) || cp_batch > slabs) {
     std::cout << "Error: invalid arguments (N a multiple of " << cfg::xtileN << " up to " << 128 * cfg::tcN
@@ -151,8 +151,9 @@ int main(int argc, char *argv[]) {
   const size_t b_elems = size_t(N) * stepK;
   const size_t cta_elems = slabs * (a_elems + b_elems);
   const size_t sizeC = size_t(grid) * ctaM * N;
+  const uint32_t tmem_need = (mode == MODE_CONTEND) ? 2 * N : N + ((mode == MODE_A_TMEM) ? slabs * step_words : 0);
   uint32_t tmem_cols = 32;
-  while (tmem_cols < N + ((mode == MODE_A_TMEM) ? slabs * step_words : 0)) {
+  while (tmem_cols < tmem_need) {
     tmem_cols <<= 1;
   }
 

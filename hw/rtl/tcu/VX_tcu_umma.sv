@@ -583,9 +583,16 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire q_sole_leaves = run_may_leave && (opq_count_r == (OPQW+1)'(1));
 
     // Per block, the central port takes the waiting allocation once it fits,
-    // else the slot's op.
+    // else the slot's op. The port is free for every block alike, so it gates
+    // the grant, not each request.
+    wire c_port_free = ~c_rsp_valid_r || (|c_rsp_take);
     logic [BLOCK_SIZE-1:0] c_elig;
     wire  [BLOCK_SIZE-1:0] c_use_w;
+    // Each block's op and its masks, picked before the grant so that the
+    // grant selects them in one step.
+    q_op_t                              c_op_b [BLOCK_SIZE];
+    wire  [BLOCK_SIZE-1:0][CLSW-1:0]    c_cls_b;
+    wire  [BLOCK_SIZE-1:0][ACHUNKS-1:0] c_amask_b;
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_celig
         q_op_t op;
         assign op = q_op_r[b];
@@ -601,31 +608,38 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                  || (is_cmt && ~q_sole_leaves && ((young_v && young_ncommit != 2'd2) || (opq_count_r < OPQ)))
                  || (is_alloc && fits)
                  || is_free;
-        wire port_free = ~c_rsp_valid_r || (|c_rsp_take);
         assign c_use_w[b] = w_fits;
-        assign c_elig[b]  = (w_fits || (q_valid_r[b] && ~is_xfer[b] && q_ok)) && port_free;
+        assign c_op_b[b]    = w_fits ? w_op_r[b] : q_op_r[b];
+        assign c_cls_b[b]   = w_fits ? w_cls_r[b] : q_cls_r[b];
+        assign c_amask_b[b] = w_fits ? w_amask_r[b] : q_amask_r[b];
+        assign c_elig[b]  = w_fits || (q_valid_r[b] && ~is_xfer[b] && q_ok);
         assign w_park[b]  = q_valid_r[b] && is_alloc && ~fits && ~w_valid_r[b];
     end
 
+    // Round robin: a block that streams tc.mma cannot hold the port from the
+    // others each time the op queue frees an entry.
     wire [BLKW-1:0] c_sel;
-    wire            c_go;
-    VX_priority_encoder #(
-        .N (BLOCK_SIZE)
-    ) c_pe (
-        .data_in    (c_elig),
-        `UNUSED_PIN (onehot_out),
-        .index_out  (c_sel),
-        .valid_out  (c_go)
+    wire            c_req_v;
+    VX_rr_arbiter #(
+        .NUM_REQS (BLOCK_SIZE)
+    ) c_arb (
+        .clk          (clk),
+        .reset        (reset),
+        .requests     (c_elig),
+        .grant_index  (c_sel),
+        `UNUSED_PIN (grant_onehot),
+        .grant_valid  (c_req_v),
+        .grant_ready  (c_port_free)
     );
+    wire c_go = c_req_v && c_port_free;
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_qfire
         wire c_here = c_go && (c_sel == BLKW'(b));
         assign q_fire[b] = xfer_fire[b] || (c_here && ~c_use_w[b]) || w_park[b];
         assign w_fire[b] = c_here && c_use_w[b];
     end
 
-    wire   c_w = c_use_w[c_sel];
     q_op_t cop;
-    assign cop = c_w ? w_op_r[c_sel] : q_op_r[c_sel];
+    assign cop = c_op_b[c_sel];
     `UNUSED_VAR (cop)
     wire c_mma   = (cop.op_type == INST_OP_BITS'(INST_TCU_TC_MMA));
     wire c_cp    = (cop.op_type == INST_OP_BITS'(INST_TCU_TC_CP));
@@ -640,8 +654,8 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // allocation: the lowest free run aligned to its size
     wire [31:0] c_ncols = c_alloc ? cs1 : cs2;
     wire [31:0] c_nck = c_ncols / ACOLS;
-    wire [ACHUNKS-1:0] c_amask = c_w ? w_amask_r[c_sel] : q_amask_r[c_sel];
-    wire [ACW-1:0] afit_idx = cls_first[c_w ? w_cls_r[c_sel] : q_cls_r[c_sel]];
+    wire [ACHUNKS-1:0] c_amask = c_amask_b[c_sel];
+    wire [ACW-1:0] afit_idx = cls_first[c_cls_b[c_sel]];
     wire [ACW-1:0] free_idx = ACW'(cs1 / ACOLS);
     logic free_owned;
     always_comb begin

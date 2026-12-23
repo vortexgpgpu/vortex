@@ -481,6 +481,7 @@ public:
     skid_done_.fill(false);
     hold_warp_.fill(false);
     tmem_rd_taken_ = false;
+    port_last_ = VX_CFG_NUM_TCU_BLOCKS - 1;
 #endif
 #ifdef TCU_META_ENABLE
     agu_.fill(agu_state_t{});
@@ -707,7 +708,6 @@ public:
 #ifdef VX_CFG_TCU_UMMA_ENABLE
     step_offer_.fill(false);
     this->job_step();
-    tj_port_busy_ = false;
 #endif
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -913,7 +913,7 @@ public:
         } break;
         case TcuType::TMEM_ALLOC:
         case TcuType::TMEM_DEALLOC: {
-          if (tj_port_busy_) {
+          if (tcu_type == TcuType::TMEM_DEALLOC && b != port_grant_) {
             return;
           }
           uint32_t t0 = scalar_thread(trace);
@@ -940,6 +940,9 @@ public:
               }
               return;
             }
+            if (b != port_grant_) {
+              return;
+            }
             this->alloc_take(trace, first, k);
           } else {
             uint32_t first = col / kAllocCols;
@@ -956,17 +959,17 @@ public:
             this->contract_check("tmem.dealloc", cta, col, col + ncols, true);
             tmem_used_ &= ~(mask << first);
           }
-          tj_port_busy_ = true;
+          port_last_ = b;
         } break;
         case TcuType::TC_MMA:
         case TcuType::TC_CP:
         case TcuType::TC_COMMIT: {
           // One op per cycle into the in-order queue: scalars only.
-          if (tj_port_busy_ || (tcu_type == TcuType::TC_COMMIT ? !this->tc_commit_ready()
-                                                               : ops_.size() >= kOpQueue)) {
+          if (b != port_grant_ || (tcu_type == TcuType::TC_COMMIT ? !this->tc_commit_ready()
+                                                                  : ops_.size() >= kOpQueue)) {
             return;
           }
-          tj_port_busy_ = true;
+          port_last_ = b;
           tj_t job;
           job.cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
           job.wid = wid;
@@ -1036,6 +1039,9 @@ public:
       }
     };
 
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    port_grant_ = this->port_grant(stalled);
+#endif
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto& input = simobject_->Inputs.at(b);
 #ifdef VX_CFG_TCU_UMMA_ENABLE
@@ -1056,14 +1062,14 @@ public:
       bool served = false;
       // The waiting allocation takes the central port and the block's
       // response once a run of its size is free.
-      if (alloc_wait_.at(b) != nullptr && !tj_port_busy_ && !stalled[b]) {
+      if (alloc_wait_.at(b) != nullptr && b == port_grant_) {
         auto wtrace = alloc_wait_.at(b);
         uint32_t k = wtrace->src_data[0].at(scalar_thread(wtrace)).u / kAllocCols;
         uint32_t first = this->alloc_fit(k);
         if (first != ~0u && !simobject_->Outputs.at(b).full()) {
           wtrace->dst_data.assign(VX_CFG_NUM_THREADS, reg_data_t{});
           this->alloc_take(wtrace, first, k);
-          tj_port_busy_ = true;
+          port_last_ = b;
           result_due_.at(b).push_back(now + 1);
           transfer_ready_[b] = now + 2;
           alloc_wait_.at(b) = nullptr;
@@ -2322,6 +2328,58 @@ public:
     run_valid_ = false;
   }
 
+  // The central port serves one block a cycle, in turn from the one after
+  // its last user, among the blocks whose op can use it now: a waiting
+  // allocation once its run fits, else the block's registered allocation
+  // (if it fits), dealloc, or tc.* op with room in the op queue.
+  // The RTL keeps a scalar op's response in one register for every block,
+  // so while one block's core does not take its response the
+  // port waits for all blocks; SimX sends the response into that block's own
+  // result queue and passes the port to another block (stalled, and the full
+  // queue below). The models differ only while a block's result queue is full.
+  uint32_t port_grant(const std::array<bool, VX_CFG_NUM_TCU_BLOCKS> &stalled) {
+    for (uint32_t i = 1; i <= VX_CFG_NUM_TCU_BLOCKS; ++i) {
+      uint32_t b = (port_last_ + i) % VX_CFG_NUM_TCU_BLOCKS;
+      if (!stalled[b] && this->port_ready(b)) {
+        return b;
+      }
+    }
+    return VX_CFG_NUM_TCU_BLOCKS;
+  }
+
+  bool port_ready(uint32_t b) {
+    auto fits = [&](instr_trace_t *t) {
+      return this->alloc_fit(t->src_data[0].at(scalar_thread(t)).u / kAllocCols) != ~0u;
+    };
+    auto wtrace = alloc_wait_.at(b);
+    if (wtrace != nullptr && fits(wtrace) && !simobject_->Outputs.at(b).full()) {
+      return true;
+    }
+    auto &skid = op_skid_[b];
+    if (skid.empty() || skid_done_[b]) {
+      return false;
+    }
+    auto trace = skid.front();
+    switch (std::get<TcuType>(trace->op_type)) {
+    case TcuType::TMEM_ALLOC:
+      return fits(trace);
+    case TcuType::TMEM_DEALLOC:
+      return true;
+    case TcuType::TC_MMA:
+    case TcuType::TC_CP:
+      return ops_.size() < kOpQueue;
+    case TcuType::TC_COMMIT:
+      return this->tc_commit_ready();
+    default:
+      return false;
+    }
+  }
+
+  bool warp_mma_waiting(uint32_t b) {
+    auto &input = simobject_->Inputs.at(b);
+    return !input.empty() && !exec_done_[b] && tcu_is_wmma(std::get<TcuType>(input.peek()->op_type));
+  }
+
   // Each block takes a step once. Advance after the last block accepts it.
   void job_run(tj_t &job, bool rd_taken) {
     auto &tbuf = simobject_->tbuf();
@@ -2363,8 +2421,12 @@ public:
     }
     // Presenting the step requests its operands. It has priority over a
     // new warp MMA even while the tile buffers hold the core's ready low.
+    // A new op's first step waits a cycle at a block whose warp MMA is
+    // waiting, which takes the core in that cycle.
+    std::array<bool, VX_CFG_NUM_TCU_BLOCKS> yield{};
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
-      step_offer_[b] = !step_taken_[b];
+      yield[b] = (now == job.start_at) && this->warp_mma_waiting(b);
+      step_offer_[b] = !step_taken_[b] && !yield[b];
     }
 
     bool landed = false;
@@ -2442,7 +2504,7 @@ public:
       if (step_taken_[b]) {
         continue;
       }
-      if (core_blocked_[b]) {
+      if (core_blocked_[b] || yield[b]) {
         cyc_.other = true;
         continue;
       }
@@ -3197,7 +3259,8 @@ private:
   std::deque<tc_span_t> spans_; // unsettled ops, for the contract checker
   uint64_t steps_issued_ = 0;
   uint64_t steps_done_ = 0;
-  bool tj_port_busy_ = false;
+  uint32_t port_last_ = VX_CFG_NUM_TCU_BLOCKS - 1; // the central port's last user
+  uint32_t port_grant_ = VX_CFG_NUM_TCU_BLOCKS;    // this cycle's user, or none
   bool tmem_rd_taken_ = false;
   std::array<std::deque<instr_trace_t*>, VX_CFG_NUM_TCU_BLOCKS> op_skid_;
   std::array<uint64_t, VX_CFG_NUM_TCU_BLOCKS> transfer_ready_{};
