@@ -385,6 +385,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
   *Why:* A debug build keeps the byte PC, so every upper-halfword instruction was fetched as the lower one (case: `isa:rvc-debug`).
+- **DXA tile edges.** Split a cache line at the innermost array bound and fill the remaining elements in RTL and SimX.
+  *Why:* A tile wider than the rest of its source row could copy values from the next row.
 - **Write-back cache reservations.** Keep a negative request queue limit signed.
   *Why:* A small queue could disable the conservative bound when the cache latency was derived from the configuration.
 - **LMEM block arbitration.** The round-robin order moves only when the engine takes a request.
