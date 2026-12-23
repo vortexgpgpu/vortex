@@ -52,7 +52,7 @@ constexpr float kRescaleTau = 8.0f;
 
 static inline float fmax32(float a, float b) {
   float r;
-  __asm__ volatile ("fmax.s %0, %1, %2" : "=f"(r) : "f"(a), "f"(b));
+  __asm__ volatile("fmax.s %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
   return r;
 }
 

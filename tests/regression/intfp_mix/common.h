@@ -20,7 +20,7 @@ typedef struct {
 // One fmadd.s, never a libcall (-nostdlib kernels lower fma builtins to fmaf()).
 inline float mix_fma(float a, float b, float c) {
   float r;
-  __asm__("fmadd.s %0, %1, %2, %3" : "=f"(r) : "f"(a), "f"(b), "f"(c));
+  __asm__("fmadd.s %0, %1, %2, %3" : "=r"(r) : "r"(a), "r"(b), "r"(c));
   return r;
 }
 #define MIX_FMA(a, b, c) mix_fma(a, b, c)
