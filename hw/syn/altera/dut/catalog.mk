@@ -26,7 +26,6 @@ FPU_INC = -I$(RTL_DIR)/fpu $(if $(filter -DVX_CFG_FPU_TYPE_FPNEW,$(XCONFIGS)),\
 TCU_INC = $(if $(filter -DVX_CFG_EXT_TCU_ENABLE,$(XCONFIGS)),-I$(RTL_DIR)/tcu \
   $(if $(filter -DVX_CFG_TCU_FEDP_TYPE_DPI,$(XCONFIGS)),-I$(RTL_DIR)/tcu/dpi) \
   $(if $(filter -DVX_CFG_TCU_FEDP_TYPE_DSP,$(XCONFIGS)),-I$(RTL_DIR)/tcu/dsp) \
-  $(if $(filter -DVX_CFG_TCU_FEDP_TYPE_BHF,$(XCONFIGS)),-I$(RTL_DIR)/tcu/bhf -J$(THIRD_PARTY_DIR)/hardfloat/source/RISCV -I$(THIRD_PARTY_DIR)/hardfloat/source) \
   $(if $(filter -DVX_CFG_TCU_FEDP_TYPE_FPNEW,$(XCONFIGS)),-I$(RTL_DIR)/tcu/fpnew -J$(THIRD_PARTY_DIR)/cvfpu/src/common_cells/include -J$(THIRD_PARTY_DIR)/cvfpu/src/common_cells/src -J$(THIRD_PARTY_DIR)/cvfpu/src) \
   $(if $(filter -DVX_CFG_TCU_FEDP_TYPE_TFR,$(XCONFIGS)),-I$(RTL_DIR)/tcu/tfr))
 

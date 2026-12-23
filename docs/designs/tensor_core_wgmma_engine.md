@@ -582,7 +582,7 @@ Each element is one fused dot-product unit (FEDP), fully pipelined with no
 stall input. `TCU_FEDP_TYPE` selects its backend: the default `TFR` multiplies
 exactly, aligns to the largest exponent, adds as integers and rounds once, in
 `TCU_LATENCY` = 4 cycles in simulation, 5 on ASIC and 5 or 6 on FPGA; `DPI`,
-`BHF`, `DSP` and `FPNEW` round every multiply and add. `TfrFedp` in
+`DSP` and `FPNEW` round every multiply and add. `TfrFedp` in
 [`fedp.h`](../../sw/common/fedp.h) models `TFR` bit for bit. The backends,
 the `TFR` datapath, its numerics contract and its per-target depth are in
 [tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md).
@@ -785,8 +785,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   once per dot product
   ([tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md)).
 - **Gain:** FEDP latency at `TC_K = 4`, from the `VX_config.toml` formulas:
-  `TFR` 4 cycles in simulation, 5 on ASIC, 6 on FPGA; `BHF` 16, `FPNEW` 35,
-  `DSP` 53.
+  `TFR` 4 cycles in simulation, 5 on ASIC, 6 on FPGA; `FPNEW` 35, `DSP` 53.
 - **Cost:** results differ from per-operation rounding; `TfrFedp` in
   `fedp.h` is the bit-exact reference.
 

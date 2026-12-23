@@ -14,9 +14,6 @@
 #if defined(VX_CFG_TCU_FEDP_TYPE_TFR)
 #include "VVX_tcu_fedp_tfr.h"
 #define MODULE VVX_tcu_fedp_tfr
-#elif defined(VX_CFG_TCU_FEDP_TYPE_BHF)
-#include "VVX_tcu_fedp_bhf.h"
-#define MODULE VVX_tcu_fedp_bhf
 #elif defined(VX_CFG_TCU_FEDP_TYPE_FPNEW)
 #include "VVX_tcu_fedp_fpnew.h"
 #define MODULE VVX_tcu_fedp_fpnew

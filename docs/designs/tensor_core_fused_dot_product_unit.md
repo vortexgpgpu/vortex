@@ -6,7 +6,7 @@ default backend, `TFR`. RTL:
 [`VX_tcu_fedp_tfr.sv`](../../hw/rtl/tcu/tfr/VX_tcu_fedp_tfr.sv)), the element
 wrapper that selects the backend,
 [`VX_tcu_pe.sv`](../../hw/rtl/tcu/VX_tcu_pe.sv), and the other backends under
-[`hw/rtl/tcu/`](../../hw/rtl/tcu/) (`dpi/`, `bhf/`, `dsp/`, `fpnew/`). Model:
+[`hw/rtl/tcu/`](../../hw/rtl/tcu/) (`dpi/`, `dsp/`, `fpnew/`). Model:
 `TfrFedp` in [`sw/common/fedp.h`](../../sw/common/fedp.h), used by SimX in
 [`sim/simx/tcu/tcu_unit.cpp`](../../sim/simx/tcu/tcu_unit.cpp). The unit
 around it (micro-ops, operand sourcing, sparsity, MX metadata, the grid and
@@ -54,14 +54,13 @@ instantiates it:
 |---|---|---|---|---|
 | `TFR` (default) | fused fixed-point reduction (§3) | tf32, fp16, bf16, fp8, bf8, the 5 MX formats, i8/u8, i4/u4 | 4 simulation, 5 ASIC, 6 FPGA (§4.7) | every target |
 | `DPI` | C soft-float through DPI, discrete fp32 multiply and add | as `TFR` | 4 | simulation reference; many `tensor*` CI cases |
-| `BHF` | Berkeley HardFloat multipliers and an adder tree | tf32, fp16, bf16, fp8, bf8 | `4 + 3 × clog2(2·N + 1)` = 16 | comparison design |
 | `DSP` | vendor FP operators after conversion to fp32 | fp16, bf16, i8/u8, i4/u4 | `9 + 11 × clog2(2·N + 1)` = 53 | comparison design |
 | `FPNEW` | CVFPU multipliers and adder tree | fp16, bf16 | `14 + 7 × clog2(2·N)` = 35 | comparison design |
 
 Latencies are the `tcu_latency_*` formulas of
 [`VX_config.toml`](../../VX_config.toml); each backend asserts its configured
 latency at elaboration. `N` is `TC_K` in this table; with `TCU_FEDP2K` it is
-`2 × TC_K`, and `BHF`, `DSP` and `FPNEW` take one more adder level. Only `TFR`
+`2 × TC_K`, and `DSP` and `FPNEW` take one more adder level. Only `TFR`
 and `DPI` take MX scales, and only `TFR` takes the zero-operand mask
 (`TCU_ZERO_GATE_ENABLE`).
 
@@ -335,12 +334,12 @@ doc does.
 - **Mechanism:** align once to the largest exponent (④), add as integers (⑤),
   round once (⑥).
 - **Gain:** FEDP latency at `TC_K = 4` (§1 table): `TFR` 4 to 6 cycles
-  against `BHF` 16, `FPNEW` 35 and `DSP` 53. The tensor core's accumulator
+  against `FPNEW` 35 and `DSP` 53. The tensor core's accumulator
   chain and landing queue scale with it
   ([tensor core §4.1](tensor_core_wgmma_engine.md#41-accumulator-reuse-spaced-by-the-micro-op-order),
   [§4.11](tensor_core_wgmma_engine.md#411-a-landing-queue-instead-of-a-grid-wide-enable)).
   Area against the other backends is not gated; a `tcu` `fpga_gate` run with
-  `-DVX_CFG_TCU_FEDP_TYPE_BHF` would measure it.
+  `-DVX_CFG_TCU_FEDP_TYPE_FPNEW` would measure it.
 - **Cost:** the results differ from IEEE per-operation rounding (§2.2); a
   bit-exact model is needed as the oracle.
 
@@ -504,7 +503,7 @@ doc does.
   ([`hw/unittest/tcu_fedp/`](../../hw/unittest/tcu_fedp/)) builds
   `LANE_MASK = 1`: every lane valid, all lanes masked in its MX cases, and
   lanes masked at random from one product to the next in an fp16 leg.
-- `BHF`, `DSP` and `FPNEW` cover subsets of the formats (§1) and no MX.
+- `DSP` and `FPNEW` cover subsets of the formats (§1) and no MX.
 
 ## 6. How is it checked and configured?
 
@@ -528,7 +527,7 @@ Elaboration checks: the configured latency against the stage sum, the
 
 | test ([`ci/testcases/unittest.yaml`](../../ci/testcases/unittest.yaml)) | covers |
 |---|---|
-| `hw-tcu` | the FEDP alone per format: `TFR` against `TfrFedp` (1 ULP tolerance), with an `underflow` class of results near fp32's subnormal range, at latencies 4–8 and, bit for bit, under `RTZ` with the `h100` windows, and integers against an exact reference; `DPI` and a `BHF` bf8 case against discrete references |
+| `hw-tcu` | the FEDP alone per format: `TFR` against `TfrFedp` (1 ULP tolerance), with an `underflow` class of results near fp32's subnormal range, at latencies 4–8 and, bit for bit, under `RTZ` with the `h100` windows, and integers against an exact reference; `DPI` against discrete references |
 | `hw-tcu-dsp` | the same `TFR` cases with `USE_DSP = 1` |
 | `hw-tcu-unit` | `VX_tcu_unit` end to end, bit for bit against `TfrFedp`; and the fp8 and MX formats on the FEDP bit for bit, with directed zero products, extreme and NaN scales, and every UE4M3 scale checked against its exact value |
 | `tensor*` ([`ci/testcases/`](../../ci/testcases/)) | kernels on SimX and RTL with `TFR` or `DPI`; `model_parity-lnsf4` holds SimX and RTL cycles together for lnsf4 |
@@ -556,7 +555,7 @@ mismatch to one stage.
 
 | alternative | reason |
 |---|---|
-| IEEE operators per multiply and add as the default (`BHF`, `FPNEW`, `DSP`) | 16 to 53 cycles at `TC_K = 4` against 4 to 6 (§4.1); kept as selectable backends |
+| IEEE operators per multiply and add as the default (`FPNEW`, `DSP`) | 35 to 53 cycles at `TC_K = 4` against 4 to 6 (§4.1); kept as selectable backends |
 | an exact (window-free) accumulator | `ACC_SIG_W` is capped at 32 bits (§5); an exact sum with an fp32 C would need an adder spanning its whole exponent range, over 256 bits |
 | one align term per element for 8- and 4-bit formats | widens ④ and ⑤ to `8N + 1` terms (§4.2) |
 | a per-element scale multiply for nvfp4 | one multiply per lane instead of per slot (§4.3) |

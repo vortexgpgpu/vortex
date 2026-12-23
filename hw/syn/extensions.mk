@@ -46,11 +46,6 @@ ifneq (,$(filter -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TCU_ENABLE=1 -DVX_CFG_EXT_
 	ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_DSP, $(XCONFIGS)))
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/dsp
 	endif
-	ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_BHF, $(XCONFIGS)))
-		RTL_INCLUDE += -I$(RTL_DIR)/tcu/bhf
-		RTL_INCLUDE += -J$(THIRD_PARTY_DIR)/hardfloat/source/RISCV
-		RTL_INCLUDE += -I$(THIRD_PARTY_DIR)/hardfloat/source
-	endif
 	ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_FPNEW, $(XCONFIGS)))
 		RTL_PKGS += $(THIRD_PARTY_DIR)/cvfpu/src/fpnew_pkg.sv $(THIRD_PARTY_DIR)/cvfpu/src/common_cells/src/cf_math_pkg.sv
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/fpnew

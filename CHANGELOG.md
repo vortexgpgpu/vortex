@@ -224,6 +224,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.
+- **`VX_CFG_TCU_FEDP_TYPE=BHF` is removed, with `hw/rtl/tcu/bhf/` and the `third_party/hardfloat` submodule.** Use `TFR`, the
+  default, or `FPNEW` for IEEE rounding per operation; a build that asks for `BHF` stops at its configuration with the allowed
+  values. *Why:* The backend was unsupported, tested by two bf8 cases only, and the only user of HardFloat.
 - **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
   *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one
@@ -429,8 +432,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX `tc.cp` copies every row with the tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** It asks for the rows the port
   returns. *Why:* With 32-byte bank rows it asked for whole 64-byte blocks, so half the rows stayed zero (case:
   `umma_ops-cp-rdport`).
-- **DSP, FPNEW and BHF tensor cores start with `VX_CFG_TCU_FEDP2K`.** Their latencies count the doubled dot-product width.
-  *Why:* One adder level short, they stopped at the latency check at time 0 (8 threads: 42, 28, 13 cycles for 53, 35, 16).
+- **DSP and FPNEW tensor cores start with `VX_CFG_TCU_FEDP2K`.** Their latencies count the doubled dot-product width.
+  *Why:* One adder level short, they stopped at the latency check at time 0 (8 threads: 42 and 28 cycles for 53 and 35).
 - **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a
   live way; a five-way tree mapped a padded leaf into the wrong subtree; and a hit in the same cycle as a victim read used
   stale state. FIFO stays the default. Gated as `cache-plru` (`hw/unittest/cache`) and `parity-chase-l2-plru`.
