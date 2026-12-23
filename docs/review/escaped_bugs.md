@@ -9,6 +9,7 @@ A bug found after the change that introduced it merged. One line each, newest fi
 
 | date | bug | introduced | found by | should have caught it | action |
 |---|---|---|---|---|---|
+| 2026-12-23 | DXA builds without a TCU lost the WG_COMMIT phase check, which #777 had moved under the WGMMA flag to exempt UMMA's tc.commit | #777 | Maintainer's #823 list | X-CFG-4: a change made for UMMA altered builds without UMMA | #823 follow-up: the check is back in every build without UMMA |
 | 2026-12-23 | A block's tc.mma could wait for another block's whole tc.mma stream: the UMMA scalar port always granted the lowest block, and 1,024 back-to-back ops tripped the stall watchdog | #777 | Maintainer's #823 list | V-HS-3: the port's arbiter was a fixed-priority encoder | #823 follow-up: the port takes the blocks in turn in RTL and SimX; umma_ops-contend |
 | 2026-12-22 | SimX tc.cp wrote zeros for half of its rows with the tensor read port and 32-byte bank rows | #779 | Maintainer review in #823 | X-CFG-5: no case built the tensor read port with two bank rows per memory block (RV32) | #833 fixes SimX and adds umma_ops-cp-rdport |
 | 2026-12-22 | A UMMA tc.commit that arrives beside every warp of a core overflowed the barrier arrival count, so warps left the barrier early and read wrong results | #777 | CI regression:isa-2 on RTL | a UMMA case with four warps | #830 widens the count; #813 covers the remaining widths |

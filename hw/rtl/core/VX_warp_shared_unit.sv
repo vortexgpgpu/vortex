@@ -194,10 +194,11 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
         .unlock_mask  (bar_unlock_mask)
     );
 
-`ifdef TCU_WARP_WGMMA
+`ifdef VX_TXBAR_ENABLE
+`ifndef VX_CFG_TCU_UMMA_ENABLE
     // The program names the phase a posted arrival (WG_COMMIT) arrives in: a
     // barrier reused before its last generation completed, or with a lost or
-    // extra arrival, is in the other one.
+    // extra arrival, is in the other one. A tc.commit arrival names no phase.
     wire     commit_chk_valid;
     barrier_t commit_chk;
     if (DIRECT) begin : g_commit_chk_direct
@@ -210,6 +211,7 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
     `RUNTIME_ASSERT (~(commit_chk_valid && commit_chk.is_arrive && (commit_chk.phase != bar_read_phase)),
         ("%t: *** %s WG_COMMIT phase mismatch: expected=%b", $time, INSTANCE_ID, commit_chk.phase))
     `UNUSED_VAR (commit_chk)
+`endif
 `endif
 
     // wspawn
