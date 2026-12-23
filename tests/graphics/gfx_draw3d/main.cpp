@@ -471,29 +471,25 @@ int render(const CGLTrace& trace, const ClipXform& xform) {
       OM_DCR_WRITE(VX_DCR_OM_ZBUF_PITCH, zbuf_pitch);
     }
 
-    uint32_t earlyz_safe = 0;
+    uint32_t earlyz_mode = VX_OM_EARLYZ_OFF;
     uint32_t depth_func = VX_OM_DEPTH_FUNC_ALWAYS;
     if (states.depth_test) {
       // configure om depth states
       depth_func = toVXCompare(states.depth_func);
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_FUNC, depth_func);
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_WRITEMASK, states.depth_writemask);
-      // P3 early-Z: safe to cull occluded fragments before shading when the
-      // depth func is monotonic, no stencil test is in play (the FS emits the
-      // interpolated plane depth, so early-Z == late-Z bit-for-bit), and
-      // blending is off. Early-Z reads the depth buffer out of OM order, so it
-      // can observe a nearer write that lands after this fragment's OM slot;
-      // with replace-mode color the dropped fragment was overwritten anyway,
-      // but with blending its color contribution is legitimate and lost.
-      earlyz_safe = (!states.stencil_test
-                  && !states.blend_enabled
+      // The FS never discards or exports depth, so a draw without stencil
+      // and with a monotone function hands its depth test to early-Z.
+      earlyz_mode = (!states.stencil_test
                   && (depth_func == VX_OM_DEPTH_FUNC_LESS
-                   || depth_func == VX_OM_DEPTH_FUNC_LEQUAL)) ? 1u : 0u;
+                   || depth_func == VX_OM_DEPTH_FUNC_LEQUAL
+                   || depth_func == VX_OM_DEPTH_FUNC_GREATER
+                   || depth_func == VX_OM_DEPTH_FUNC_GEQUAL)) ? VX_OM_EARLYZ_OWNED : VX_OM_EARLYZ_OFF;
     } else {
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_FUNC, VX_OM_DEPTH_FUNC_ALWAYS);
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_WRITEMASK, 0);
     }
-    OM_DCR_WRITE(VX_DCR_OM_EARLYZ_SAFE, earlyz_safe);
+    OM_DCR_WRITE(VX_DCR_OM_EARLYZ_SAFE, earlyz_mode);
 
     // Fragment-export aperture. The shader stores its fragments here and the OM
     // ingress decodes the offset back into (x, y, face) by bit-slicing, which is
@@ -718,7 +714,7 @@ int render(const CGLTrace& trace, const ClipXform& xform) {
     // finds, and the device's cull count before it.
     vortex::EarlyZCount earlyz_expect;
     uint64_t earlyz_culled_before = 0;
-    if (check_earlyz && earlyz_safe) {
+    if (check_earlyz && earlyz_mode != VX_OM_EARLYZ_OFF) {
       std::vector<uint32_t> depth(zbuf_size / 4);
       vx_event_h read_ev = nullptr;
       RT_CHECK(vx_enqueue_read(queue, depth.data(), depth_buffer, 0, zbuf_size, 0, nullptr, &read_ev));
@@ -778,7 +774,7 @@ int render(const CGLTrace& trace, const ClipXform& xform) {
     double elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(time_end - time_start).count();
     printf("Elapsed time: %lg ms\n", elapsed);
 
-    if (check_earlyz && earlyz_safe) {
+    if (check_earlyz && earlyz_mode != VX_OM_EARLYZ_OFF) {
       const uint64_t culled = earlyz_culled_count() - earlyz_culled_before;
       printf("draw %u: early-Z culled %" PRIu64 " samples, the in-order test rejects %" PRIu64 " of %" PRIu64 "\n",
              d, culled, earlyz_expect.culled, earlyz_expect.tested);
