@@ -287,7 +287,10 @@ CacheCluster::CacheCluster(const SimContext &ctx,
 
     for (uint32_t j = 0; j < cache_config.num_inputs; ++j) {
       auto *sink = caches_.at(i)->core_req_in.at(j);
-      if (track_stores) {
+      // A port that is a wire (an uncached cluster whose bypass arbiter has one
+      // memory port per input) never pops: the arbiter's send is already the
+      // hand-off to the memory side, where the RTL count ends too.
+      if (track_stores && !sink->bypassed()) {
         const uint32_t group = 1u << log2ceil((num_inputs + num_units - 1) / num_units);
         char tname[100];
         snprintf(tname, sizeof(tname), "%s-store%d_%d", name, i, j);
@@ -317,7 +320,10 @@ CacheCluster::CacheCluster(const SimContext &ctx,
 CacheCluster::~CacheCluster() {}
 
 void CacheCluster::bind_store_idle(uint32_t core, uint32_t port, SimPortIn<bool> &idle) {
-  store_idle_.at(core * core_req_in.at(core).size() + port)->bind(&idle, 1);
+  // An untracked port leaves its level idle.
+  if (auto *out = store_idle_.at(core * core_req_in.at(core).size() + port)) {
+    out->bind(&idle, 1);
+  }
 }
 
 class CacheReturnSplit : public SimObject<CacheReturnSplit> {
