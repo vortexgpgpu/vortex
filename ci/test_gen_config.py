@@ -115,6 +115,18 @@ def test_a_knob_the_toml_does_not_define_is_rejected():
     assert p.stdout == ""
 
 
+@pytest.mark.parametrize("flag", [
+    "-DDCACHE_DISABLE",                      # X_DISABLE of VX_CFG_DCACHE_ENABLE
+    "-DNUM_THREADS=8",                       # a plain knob
+    "-DFPU_TYPE_DSP",                        # <ENUM>_<value> of VX_CFG_FPU_TYPE
+])
+def test_a_knob_without_its_prefix_is_rejected(flag):
+    # Nothing reads the bare name: the build would keep the knob's default.
+    name = flag[2:].split("=")[0]
+    with pytest.raises(ValueError, match=re.escape(f"use -DVX_CFG_{name}")):
+        gc.resolve_config(VX_CONFIG, flag, xlen=32)
+
+
 @pytest.mark.parametrize("cflags", [
     "-DVX_CFG_EXT_DXA_DISABLE",              # X_DISABLE sets X_ENABLE
     "-DVX_CFG_TCU_FEDP_TYPE_DPI",                 # <ENUM>_<value> sets <ENUM>

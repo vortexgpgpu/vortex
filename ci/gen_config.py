@@ -1900,6 +1900,22 @@ def unknown_knobs(c: _Config, defs: List[Define]) -> List[str]:
   return unknown
 
 
+def unprefixed_knobs(c: _Config, defs: List[Define]) -> List[str]:
+  """The -D names that are a VX_CFG_* knob without its prefix, such as
+  DCACHE_DISABLE for VX_CFG_DCACHE_DISABLE. Nothing reads them, so the build
+  would keep the knob's default."""
+  knobs = {k for k in c.toml_defs if _has_public_scope(k)} | set(c.enums)
+  if not any(k.startswith("VX_CFG_") for k in knobs):
+    return []
+  bare: List[str] = []
+  for d in defs:
+    if d.name.startswith("VX_CFG_") or d.name in bare:
+      continue
+    if _define_knob(Define(f"VX_CFG_{d.name}", d.value), c.enums) in knobs:
+      bare.append(d.name)
+  return bare
+
+
 def _checked_overrides(c: _Config, defs: List[Define]) -> Dict[str, Any]:
   # Nothing reads a -D for a renamed or removed knob: the build would get the
   # default without a word.
@@ -1907,6 +1923,10 @@ def _checked_overrides(c: _Config, defs: List[Define]) -> Dict[str, Any]:
   if unknown:
     raise ValueError(f"-D for knob(s) the config does not define: {', '.join(unknown)} "
                      "(renamed or removed?)")
+  bare = unprefixed_knobs(c, defs)
+  if bare:
+    raise ValueError(f"-D flag(s) that name a knob without its VX_CFG_ prefix: {', '.join(bare)} "
+                     f"(use {', '.join('-DVX_CFG_' + n for n in bare)})")
   overrides, _explicit = _apply_overrides(defs, c.enums)
   # - A name declared under [[param]] / [[builtin]] / [[extern]] is a read-only symbol used only for expression evaluation.
   ro = c.params_set | set(c.builtins.keys()) | c.externs_set
