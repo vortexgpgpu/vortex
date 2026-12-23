@@ -179,7 +179,9 @@ public:
       , pending_(inputs) {
     output.bind(sink);
     input.bypass_to(output, [this, mask = inputs - 1](MemReq req) {
-      const uint32_t owner = req.is_write() ? req.tag & mask : UINT32_MAX;
+      // A plain store, as the RTL counts rw: an atomic carries rw clear there
+      // and its warp waits for its response.
+      const uint32_t owner = (req.op == MemOp::ST) ? req.tag & mask : UINT32_MAX;
       owners_.push_back(owner);
       if (owner != UINT32_MAX && pending_[owner]++ == 0) {
         idle[owner].send(false);
@@ -287,7 +289,9 @@ CacheCluster::CacheCluster(const SimContext &ctx,
       auto *sink = caches_.at(i)->core_req_in.at(j);
       if (track_stores) {
         const uint32_t group = 1u << log2ceil((num_inputs + num_units - 1) / num_units);
-        auto tracker = StoreTracker::Create("dcache-store", group, sink);
+        char tname[100];
+        snprintf(tname, sizeof(tname), "%s-store%d_%d", name, i, j);
+        auto tracker = StoreTracker::Create(tname, group, sink);
         sink = &tracker->input;
         for (uint32_t k = 0; k < group && i * group + k < num_inputs; ++k) {
           store_idle_.at((i * group + k) * cache_config.num_inputs + j) = &tracker->idle[k];
