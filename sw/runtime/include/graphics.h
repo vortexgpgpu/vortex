@@ -259,7 +259,9 @@ struct om_state_t {
   // export, discard or sample-mask write); on a D24S8 target with a monotone
   // function and no stencil test, early-Z tests and writes depth in primitive
   // order, so blending is allowed. Under MSAA the FS then exports only the
-  // samples that passed early-Z (vx_frag_mask() bits [7:4]). TEST: the FS may discard or write
+  // samples that passed early-Z (vx_frag_mask() bits [7:4]). OWNED_ORDERED:
+  // OWNED, and the FS merges in primitive order (vx_frag_order_wait/release),
+  // so the OM runs no depth test. TEST: the FS may discard or write
   // the sample mask, and stencil writes are off; early-Z only reads depth and
   // culls what is occluded whatever the draw does. OFF (default): late-Z only.
   uint32_t earlyz_mode     = VX_OM_EARLYZ_OFF;

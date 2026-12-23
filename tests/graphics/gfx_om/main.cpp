@@ -89,6 +89,10 @@ bool depth_only   = false;
 // read-only with LEQUAL in place of LESS, keeps a blended one, and counts every
 // exported sample as it is admitted.
 bool earlyz_owned = false;
+// -P: with -E, the merge is in primitive order too (VX_OM_EARLYZ_OWNED_ORDERED;
+// here one fragment per pixel). The OM then runs no depth test and reads no
+// depth: every exported sample is written.
+bool earlyz_ordered = false;
 // -F fmt: the colour attachment's VX_OM_COLOR_FORMAT_*, checked texel by texel
 // against the blend of the kernel's colour with the packed clear.
 uint32_t cbuf_format = VX_OM_COLOR_FORMAT_A8R8G8B8;
@@ -199,12 +203,12 @@ uint64_t    cbuf1_addr = 0;
 
 static void show_usage() {
    std::cout << "Vortex Render Output Test (v2 KMU)." << std::endl;
-   std::cout << "Usage: [-c color] [-d depth] [-s stencil] [-z float depth] [-Z float depth + stencil] [-y D16 depth] [-s8 S8 stencil] [-b blend] [-m mrt] [-n mrt attachment] [-f face] [-q occlusion count] [-Q occlusion count, no writes] [-k kernel] [-o image] [-r reference] [-w width] [-h height] [-F colour format] [-W write mask] [-G sweep destination] [-M 4x multisampling] [-O depth only] [-E early-Z owns the depth test]" << std::endl;
+   std::cout << "Usage: [-c color] [-d depth] [-s stencil] [-z float depth] [-Z float depth + stencil] [-y D16 depth] [-s8 S8 stencil] [-b blend] [-m mrt] [-n mrt attachment] [-f face] [-q occlusion count] [-Q occlusion count, no writes] [-k kernel] [-o image] [-r reference] [-w width] [-h height] [-F colour format] [-W write mask] [-G sweep destination] [-M 4x multisampling] [-O depth only] [-E early-Z owns the depth test] [-P with -E, the merge is in primitive order]" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "o:r:k:w:h:c:n:F:W:bdfmszZyS8qQMOEG?")) != -1) {
+  while ((c = getopt(argc, argv, "o:r:k:w:h:c:n:F:W:bdfmszZyS8qQMOEPG?")) != -1) {
     switch (c) {
     case 'o': output_file = optarg; break;
     case 'r': reference_file = optarg; break;
@@ -231,6 +235,7 @@ static void parse_args(int argc, char **argv) {
     case 'M': msaa = true; break;
     case 'O': depth_only = depth_enable = true; break;
     case 'E': earlyz_owned = true; break;
+    case 'P': earlyz_ordered = true; break;
     case '?': show_usage(); exit(0);
     default:  show_usage(); exit(-1);
     }
@@ -258,6 +263,10 @@ static void parse_args(int argc, char **argv) {
                        mrt_enable)) {
     std::cout << "Error: -E hands the D24S8 depth test of a -M -d draw to early-Z, so it takes "
                  "none of -s, -z, -Z, -O or -m" << std::endl;
+    exit(1);
+  }
+  if (earlyz_ordered && !earlyz_owned) {
+    std::cout << "Error: -P orders the merge of a draw early-Z owns; it needs -E" << std::endl;
     exit(1);
   }
   // The attachments share one depth buffer, so a fragment covering several of
@@ -475,7 +484,8 @@ static int run_msaa(uint64_t num_threads, uint64_t num_warps, uint64_t num_clust
   dcr(VX_DCR_OM_DEPTH_FORMAT,         depth_format);
   dcr(VX_DCR_OM_DEPTH_FUNC,           depth_enable ? VX_OM_DEPTH_FUNC_LESS : VX_OM_DEPTH_FUNC_ALWAYS);
   dcr(VX_DCR_OM_DEPTH_WRITEMASK,      depth_enable ? 1 : 0);
-  dcr(VX_DCR_OM_EARLYZ_SAFE,          earlyz_owned ? VX_OM_EARLYZ_OWNED : VX_OM_EARLYZ_OFF);
+  dcr(VX_DCR_OM_EARLYZ_SAFE,          !earlyz_owned ? VX_OM_EARLYZ_OFF
+                                    : earlyz_ordered ? VX_OM_EARLYZ_OWNED_ORDERED : VX_OM_EARLYZ_OWNED);
   dcr(VX_DCR_OM_STENCIL_FUNC,         both(kStencil.func));
   dcr(VX_DCR_OM_STENCIL_ZPASS,        both(kStencil.zpass));
   dcr(VX_DCR_OM_STENCIL_ZFAIL,        both(kStencil.zfail));
@@ -558,11 +568,13 @@ static int run_msaa(uint64_t num_threads, uint64_t num_warps, uint64_t num_clust
   // Under -E early-Z has already tested and written depth, so the merger
   // writes none: an opaque fragment re-tests against the depth it finds with
   // the strictly-behind form of the function, and a blended one is kept.
+  // Under -P no fragment is tested at all.
   std::vector<uint8_t> zref = zinit, cref = cinit, c1ref = c1init;
   gfx_sw::om_state_t om = {};
   om.depth_func      = !depth_enable ? VX_OM_DEPTH_FUNC_ALWAYS
                      : !earlyz_owned ? VX_OM_DEPTH_FUNC_LESS
-                     : blend_enable  ? VX_OM_DEPTH_FUNC_ALWAYS : VX_OM_DEPTH_FUNC_LEQUAL;
+                     : (blend_enable || earlyz_ordered) ? VX_OM_DEPTH_FUNC_ALWAYS
+                                                        : VX_OM_DEPTH_FUNC_LEQUAL;
   om.depth_writemask = (depth_enable && !earlyz_owned) ? 1u : 0u;
   for (int f = 0; f < 2; ++f) {
     om.stencil_func[f]      = kStencil.func;

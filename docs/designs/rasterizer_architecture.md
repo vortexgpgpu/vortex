@@ -344,7 +344,7 @@ is tested. The modes and the correctness argument are in
 
 | draw | compare | after the reads |
 |---|---|---|
-| owned, depth writes on | exact function | writes each surviving sample's depth (bytes 0–2; stencil kept) |
+| owned or owned ordered, depth writes on | exact function | writes each surviving sample's depth (bytes 0–2; stencil kept) |
 | owned or test, depth writes off | exact function | — |
 | test, depth writes on | strictly behind | — |
 
@@ -444,7 +444,8 @@ has released.
 
 The full order chain: per-bin pid order (§2.5) → in-order fetch (§3.3) → one
 slice per bin (§3.4) → packer flushes (§3.8) → one owner core per pixel, in-order
-launch (§3.9, §3.10) → this merge → the OM's same-pixel interlock.
+launch (§3.9, §3.10) → this merge → the OM's same-pixel interlock, or its
+in-order writes for a fragment that bypasses the read.
 
 ---
 

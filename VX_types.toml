@@ -490,9 +490,14 @@ VX_OM_DEPTH_FUNC_NOTEQUAL = 7
 #   shading, and the OM writes no depth; the shader exports only the samples
 #   that passed (VX_CSR_FRAG_MASK[7:4]). Other OWNED draws with depth writes,
 #   and every OWNED draw with a stencil test, stay late-Z.
-VX_OM_EARLYZ_OFF   = 0
-VX_OM_EARLYZ_TEST  = 1
-VX_OM_EARLYZ_OWNED = 2
+# OWNED_ORDERED: OWNED, and the shader merges in primitive order
+#   (vx_frag_order_wait/release). Where early-Z owns the draw, its fragments
+#   reach the OM already tested and in order, so the OM runs no depth test and
+#   reads no depth. A build without early-Z runs the full test, as for OFF.
+VX_OM_EARLYZ_OFF           = 0
+VX_OM_EARLYZ_TEST          = 1
+VX_OM_EARLYZ_OWNED         = 2
+VX_OM_EARLYZ_OWNED_ORDERED = 3
 
 VX_OM_STENCIL_OP_KEEP      = 0
 VX_OM_STENCIL_OP_ZERO      = 1

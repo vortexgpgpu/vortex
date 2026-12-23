@@ -348,6 +348,11 @@ public:
     depth_func_ = func;
   }
 
+  // Drop the depth test (an owned draw merged in primitive order).
+  void disable_depth() {
+    depth_enabled_ = false;
+  }
+
   bool stencil_enabled(bool is_backface) const {
     return is_backface ? stencil_back_enabled_ : stencil_front_enabled_;
   }
@@ -521,6 +526,7 @@ inline bool earlyz_depth_d24(uint32_t format) {
 struct EarlyZMode {
   bool     enabled = false; // test the draw's waves
   bool     owns = false;    // the test of record: write depth, the OM writes none
+  bool     ordered = false; // owns, and the merge is in primitive order: the OM tests no depth
   uint32_t func = VX_OM_DEPTH_FUNC_ALWAYS; // the function tested with
 };
 
@@ -528,10 +534,11 @@ inline EarlyZMode earlyz_mode(uint32_t mode, bool depth_d24, uint32_t depth_func
                               bool depth_writemask, bool stencil) {
   const bool test  = (mode == VX_OM_EARLYZ_TEST);
   // early-Z runs no stencil test, so it never owns a draw that has one
-  const bool owned = (mode == VX_OM_EARLYZ_OWNED) && !stencil;
+  const bool owned = (mode == VX_OM_EARLYZ_OWNED || mode == VX_OM_EARLYZ_OWNED_ORDERED) && !stencil;
   const uint32_t relaxed = earlyz_relaxed_func(depth_func);
   EarlyZMode m;
   m.owns = owned && depth_d24 && (relaxed != VX_OM_DEPTH_FUNC_ALWAYS) && depth_writemask;
+  m.ordered = m.owns && (mode == VX_OM_EARLYZ_OWNED_ORDERED);
   const bool exact = (test || owned) && !depth_writemask;
   const bool relax = test && depth_writemask;
   m.func = (m.owns || exact) ? depth_func : relaxed;

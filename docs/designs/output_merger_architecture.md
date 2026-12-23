@@ -43,8 +43,9 @@ Terms used below:
 - **Trunk**: one socket→L2 request port of the cluster. A **steer** on each
   trunk separates aperture stores from other traffic.
 - **ocache**: the OM's cluster cache for colour and depth/stencil words.
-- **Write bypass**: a draw with depth, stencil and blend all off; the OM writes
-  without reading.
+- **Write bypass**: a draw with depth, stencil and blend all off, or an
+  opaque attachment of an owned ordered draw (§3.8); the OM writes without
+  reading.
 
 ---
 
@@ -69,7 +70,7 @@ Record shapes, chosen per draw:
 |---|---|---|
 | `01` | colour | draws without a depth or stencil test |
 | `10` | depth | depth prepass, shadow map |
-| `11` | colour + depth pair | depth-tested draws, including those whose test early-Z owns (the OM re-tests an opaque fragment read-only); shaders that write depth (`gl_FragDepth`) |
+| `11` | colour + depth pair | depth-tested draws, including those whose test early-Z owns (the OM re-tests an opaque fragment read-only, or in an owned ordered draw ignores the depth); shaders that write depth (`gl_FragDepth`) |
 
 The export is posted: the shader gets no completion. The OM's `busy` output
 keeps the device busy until every exported fragment is written, and a flush or
@@ -154,7 +155,7 @@ Registers marked *per attachment* write the copy `RT_SELECT` names.
 | 0x08F | `BLEND_FUNC` | `{dst_a, src_a, dst_rgb, src_rgb}` factors — per attachment |
 | 0x090 | `BLEND_CONST` | constant colour — per attachment |
 | 0x091 | `LOGIC_OP` | one of 16 logic ops — per attachment |
-| 0x092 | `EARLYZ_SAFE` | the draw's early-Z mode, `VX_OM_EARLYZ_*`: OFF, TEST (read-only) or OWNED (early-Z tests and writes depth); read by the raster engines and the OM ([hub §3.3](graphics_hardware_stack.md#3-how-does-it-work)) |
+| 0x092 | `EARLYZ_SAFE` | the draw's early-Z mode, `VX_OM_EARLYZ_*`: OFF, TEST (read-only), OWNED (early-Z tests and writes depth) or OWNED_ORDERED (OWNED, merged in primitive order: the OM tests no depth); read by the raster engines and the OM ([hub §3.3](graphics_hardware_stack.md#3-how-does-it-work)) |
 | 0x093–0x096 | `APERTURE_XBITS`, `_YBITS`, `_RECORD_SHIFT`, `_DEPTH_ONLY` | aperture encoding (§2.2) |
 | 0x097 | `RT_SELECT` | attachment the per-attachment registers write |
 | 0x098 | `DEPTH_FORMAT` | §2.4 |
@@ -254,8 +255,9 @@ rest of the ordering chain, from RASTER to here, is in the
 fragment enters through a skid buffer. The draw mode, derived from the DCRs one
 cycle after they are written, picks the path:
 
-- **write bypass** (depth, stencil, blend off; colour writes on): straight to ⑨,
-  no read, no interlock;
+- **write bypass** (depth, stencil, blend off, the depth test of an owned
+  ordered draw counting as off; colour writes on): straight to ⑨, no read, no
+  interlock, written in arrival order;
 - **RMW**: read, merge, write. A depth/stencil-only draw still reads colour,
   because the test result gates the colour write.
 
@@ -303,7 +305,10 @@ The OM then writes no depth. An opaque attachment re-tests read-only with the st
 the function (`LESS`/`LEQUAL` as `LEQUAL`, `GREATER`/`GEQUAL` as `GEQUAL`), so a
 fragment a later primitive has since covered is dropped. A blended attachment
 ignores the re-test: early-Z's decision is final, and the fragment interlock
-blends the survivors in primitive order.
+blends the survivors in primitive order. When the shader also merges in
+primitive order (`EARLYZ_SAFE` = OWNED_ORDERED), fragments arrive in order and
+the re-test has nothing to settle, so the OM runs no depth test: ⑧a is skipped
+and an opaque attachment writes its colour with no read, as a write bypass (§4.1).
 
 **⑧b Blend** ([`VX_om_blend.sv`](../../hw/rtl/om/VX_om_blend.sv), 6 cycles):
 factor select (15 factors, including the constant colour and `ALPHA_SAT`;

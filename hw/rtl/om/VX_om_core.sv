@@ -250,7 +250,11 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     // written; its merge order comes from the ordered merge, as for any blend.
     // The depth/stencil stage still runs for every attachment, so the two
     // stages stay paired on each fragment. Occlusion is counted on arrival,
-    // which is the early-Z pass set.
+    // which is the early-Z pass set. An owned draw that also merges in
+    // primitive order (VX_OM_EARLYZ_OWNED_ORDERED) has no out-of-order
+    // arrivals to settle, so the OM runs no depth test: an opaque attachment
+    // writes its colour without reading depth, and a blended one reads only
+    // its colour.
     reg [OM_DEPTH_FUNC_BITS-1:0] relaxed_func_w;
     always @(*) begin
         case (om_dcrs.depth_func)
@@ -262,13 +266,15 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         endcase
     end
     wire depth_d24_w = ~om_dcrs.depth_float && ~om_dcrs.depth_d16 && ~om_dcrs.depth_s8;
-    wire ez_owns_w   = (earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED))
+    wire ez_ordered_mode_w = (earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED_ORDERED));
+    wire ez_owns_w   = ((earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED)) || ez_ordered_mode_w)
                     && depth_d24_w
                     && (relaxed_func_w != `VX_OM_DEPTH_FUNC_ALWAYS)
                     && om_dcrs.depth_writemask
                     && ~(| om_dcrs.stencil_enable);
 
-    wire depth_enable_w  = om_dcrs.depth_enable;
+    wire ez_ordered_w    = ez_owns_w && ez_ordered_mode_w;
+    wire depth_enable_w  = om_dcrs.depth_enable && ~ez_ordered_w;
     wire depth_writeen_w = om_dcrs.depth_enable && (om_dcrs.depth_writemask != 0) && ~ez_owns_w;
 
     wire stencil_enable_w  = (| om_dcrs.stencil_enable);

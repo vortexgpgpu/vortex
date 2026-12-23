@@ -177,6 +177,11 @@ the draw's mode in `OM_EARLYZ_SAFE` (`VX_OM_EARLYZ_*`):
   re-test.
   Blending is allowed, since a fragment reaches the shader only once it is the
   nearest so far, as in an in-order depth test.
+  **Owned ordered** (`VX_OM_EARLYZ_OWNED_ORDERED`) is owned with the shader
+  merging in primitive order (`vx_frag_order_wait`/`release`). No fragment
+  reaches the OM out of order, so there is nothing for the re-test to settle:
+  the OM runs no depth test and an opaque attachment writes its colour without
+  reading depth. A build without early-Z runs the full test, as for OFF.
 - **owned or test, depth writes off:** the exact test, read-only. Depth does not
   change during the draw, so the result is again a function of the stream.
 - **test, depth writes on** (a shader that discards or writes the sample mask):
@@ -230,7 +235,8 @@ or a hold-until-done:
 4. `vx_om_export` stores leave the core in issue order on one trunk (a fixed
    path from a pixel's aperture address).
 5. Each trunk maps to one OM core, so a pixel has one OM core.
-6. The OM core holds a pixel from its read until its write
+6. The OM core holds a pixel from its read until its write, and issues a
+   write bypass, which has no read, in arrival order
    ([output merger](output_merger_architecture.md)).
 
 ### 3.7 ⑦ Merge

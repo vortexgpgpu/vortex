@@ -21,7 +21,8 @@
 // 5. Forward the wave: zmask names the passing samples, and a pixel with none
 //    is dropped.
 //
-// The draw's early-Z mode (VX_OM_EARLYZ_*) picks one of three behaviours:
+// The draw's early-Z mode (VX_OM_EARLYZ_*) picks one of three behaviours
+// (OWNED_ORDERED is owned here; only the OM tells it apart):
 // - owned, depth writes on: the exact test of record, followed by the depth
 //   write. Each pixel belongs to one slice, which takes its waves in primitive
 //   order, so every test reads the depth of exactly the earlier fragments: the
@@ -117,7 +118,9 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     wire monotone   = (relaxed_func != `VX_OM_DEPTH_FUNC_ALWAYS);
     wire mode_test  = (dcrs.earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_TEST));
     wire stencil_on = ~(& {dcrs.stencil_func_always, dcrs.stencil_zpass_keep, dcrs.stencil_zfail_keep});
-    wire mode_owned = (dcrs.earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED)) && ~stencil_on;
+    wire mode_owned = ((dcrs.earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED))
+                    || (dcrs.earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED_ORDERED)))
+                    && ~stencil_on;
     wire ez_write_w = mode_owned && dcrs.depth_d24 && monotone && dcrs.depth_writemask;
     wire exact_w    = (mode_test || mode_owned) && ~dcrs.depth_writemask;
     wire relaxed_w  = mode_test && dcrs.depth_writemask;

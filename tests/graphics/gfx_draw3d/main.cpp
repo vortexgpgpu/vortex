@@ -479,12 +479,15 @@ int render(const CGLTrace& trace, const ClipXform& xform) {
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_FUNC, depth_func);
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_WRITEMASK, states.depth_writemask);
       // The FS never discards or exports depth, so a draw without stencil
-      // and with a monotone function hands its depth test to early-Z.
-      earlyz_mode = (!states.stencil_test
-                  && (depth_func == VX_OM_DEPTH_FUNC_LESS
-                   || depth_func == VX_OM_DEPTH_FUNC_LEQUAL
-                   || depth_func == VX_OM_DEPTH_FUNC_GREATER
-                   || depth_func == VX_OM_DEPTH_FUNC_GEQUAL)) ? VX_OM_EARLYZ_OWNED : VX_OM_EARLYZ_OFF;
+      // and with a monotone function hands its depth test to early-Z; with
+      // the merge in primitive order (-p) the OM then tests no depth.
+      if (!states.stencil_test
+       && (depth_func == VX_OM_DEPTH_FUNC_LESS
+        || depth_func == VX_OM_DEPTH_FUNC_LEQUAL
+        || depth_func == VX_OM_DEPTH_FUNC_GREATER
+        || depth_func == VX_OM_DEPTH_FUNC_GEQUAL)) {
+        earlyz_mode = ordered_merge ? VX_OM_EARLYZ_OWNED_ORDERED : VX_OM_EARLYZ_OWNED;
+      }
     } else {
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_FUNC, VX_OM_DEPTH_FUNC_ALWAYS);
       OM_DCR_WRITE(VX_DCR_OM_DEPTH_WRITEMASK, 0);
