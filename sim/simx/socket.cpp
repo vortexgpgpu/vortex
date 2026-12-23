@@ -310,8 +310,7 @@ public:
     bind_unit_port(kDxaArbIdx, UMMU_DXA_IDX, *dxa_core_->gmem_req_out.at(0), *dxa_core_->gmem_rsp_in.at(0));
   #endif
     if constexpr (kMemPort0Direct) {
-      // Port zero registers both directions. The steer or switch returns
-      // through its own register, so the two cover the domain crossing.
+      // Port zero registers both directions.
       simobject_->mem_req_out.at(0) = &sock_arb->ReqOut.at(0);
       simobject_->mem_rsp_in.at(0) = &sock_arb->RspIn.at(0);
     } else {
@@ -337,9 +336,9 @@ public:
         auto &dxa_rsp = *dxa_core_->gmem_rsp_in.at(i);
 #endif
         dcaches_->bind_response_peer(i, dxa_rsp);
-        if constexpr (VX_CFG_NOC_GROUP_SIZE != 0) {
-          // Extra ports register only requests. The switch return register
-          // feeds the shared D-cache/DXA response selector directly.
+        if constexpr (VX_CFG_NOC_GROUP_SIZE != 0 || kMemPortsSteered) {
+          // Extra ports register only requests. The switch or steer return
+          // register feeds the shared D-cache/DXA response selector directly.
           simobject_->mem_rsp_in.at(i) = dcaches_->mem_rsp_in.at(i);
         } else {
           SimPlatform::DomainScope uncore_scope(0u);
@@ -351,7 +350,12 @@ public:
         continue;
       }
 #endif
-      bind_mem_port(i, *dcaches_->mem_req_out.at(i), *dcaches_->mem_rsp_in.at(i));
+      if constexpr (kMemPortsSteered) {
+        simobject_->mem_req_out.at(i) = dcaches_->mem_req_out.at(i);
+        simobject_->mem_rsp_in.at(i) = dcaches_->mem_rsp_in.at(i);
+      } else {
+        bind_mem_port(i, *dcaches_->mem_req_out.at(i), *dcaches_->mem_rsp_in.at(i));
+      }
     }
 #else
     // connect l1 caches to outgoing memory interfaces
@@ -682,6 +686,10 @@ public:
   }
 #endif
 
+  uint32_t domain_id() const {
+    return domain_id_;
+  }
+
 private:
   Socket*                 simobject_;
   std::vector<Core::Ptr>  cores_;
@@ -734,6 +742,10 @@ Socket::~Socket() {
 
 void Socket::on_reset() {
   // Cores are SimObjects; reset by SimPlatform.
+}
+
+uint32_t Socket::domain_id() const {
+  return impl_->domain_id();
 }
 
 bool Socket::running() const {

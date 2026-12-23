@@ -63,13 +63,21 @@ public:
   static MemReqMerge::Ptr dxa_req_port(const char* name, bool noc);
 #endif
 
-  // Port zero leaves on the socket memory arbiter's own registers, with no
-  // boundary slice, when the cluster returns its responses through a
-  // registered stage (an OM steer or an SM-group switch). Whoever binds the
-  // port marks both crossings.
+  // Each memory port feeds an OM steer that sits in the socket's domain and
+  // crosses into the uncore on its own registered outputs: the ports need no
+  // boundary slice, and each binds straight to its last stage.
 #if defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE) || defined(VX_CFG_EXT_DXA_ENABLE)
-  static constexpr bool kMemPort0Direct = (VX_CFG_NOC_GROUP_SIZE != 0) ? (VX_CFG_EXT_DXA_ENABLED != 0)
-                                                                       : (VX_CFG_EXT_OM_ENABLED != 0);
+  static constexpr bool kMemPortsSteered = (VX_CFG_NOC_GROUP_SIZE == 0) && (VX_CFG_EXT_OM_ENABLED != 0);
+#else
+  static constexpr bool kMemPortsSteered = false;
+#endif
+
+  // Port zero leaves on the socket memory arbiter's own registers, with no
+  // boundary slice: into its steer, or behind an SM-group switch, whose
+  // return register covers the crossing back. The switch binding marks both
+  // crossings.
+#if defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE) || defined(VX_CFG_EXT_DXA_ENABLE)
+  static constexpr bool kMemPort0Direct = kMemPortsSteered || ((VX_CFG_NOC_GROUP_SIZE != 0) && (VX_CFG_EXT_DXA_ENABLED != 0));
 #else
   static constexpr bool kMemPort0Direct = false;
 #endif
@@ -88,6 +96,9 @@ public:
   ~Socket();
 
   uint32_t id() const { return socket_id_; }
+
+  // The socket's execution domain.
+  uint32_t domain_id() const;
 
   // The cluster-TLB client index of the dMMU; the iMMU's is the next one.
   uint32_t l1_tlb_client() const { return l1_tlb_client_; }
