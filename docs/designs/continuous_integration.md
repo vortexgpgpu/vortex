@@ -866,7 +866,7 @@ runs from waiting behind pull requests and behind each other:
 | a new push supersedes the previous run on the same pull request or branch, which is cancelled | `ci.yml` `concurrency` | a superseded commit frees its slots at once |
 | the default branch's pushes share one concurrency group that never cancels the run in flight | `ci.yml` `concurrency` | GitHub keeps that run and only the newest push waiting, and cancels a waiting run a newer push replaces: a merge waits for at most one master run, never for a backlog. The newest run covers the skipped commits, as a push plans from the last commit CI passed (below). The default branch's schedule and dispatch runs keep a group per commit |
 | optional: a pull request's `tests` run at most `CI_PR_MAX_PARALLEL` cells at a time (repository variable; unset, no cap) | `ci.yml` `tests.strategy.max-parallel` | one large pull request cannot hold the slots; the default branch's runs are never capped |
-| closing a pull request cancels its unfinished runs | `cancel-closed-pr.yml` (§4.7) | a closed pull request's run, which nothing will merge, frees its slots |
+| a sweep every 10 minutes cancels the unfinished runs of closed pull requests | `cancel-closed-pr.yml` (§4.7) | a closed pull request's run, which nothing will merge, frees its slots |
 
 The first rule costs a branch without a pull request its automatic run.
 The cap is off by default because it is static: GitHub holds a capped run's
@@ -1039,15 +1039,24 @@ time, up to two hours each, since each needs 36-43 GB of memory.
 
 Closing a pull request cancels nothing: a run started before the close keeps
 its jobs on the hosted slots until it ends, and the `ci.yml` concurrency group
-cancels a run only for a newer push. On `pull_request_target` `closed`, merged
-or not, one job force-cancels every unfinished `pull_request` run of the pull
-request's head commit started before the close (a plain cancel leaves queued
-jobs waiting for a slot). It cancels nothing when the pull request was reopened
-before the job got a slot, and spares a run tied to another pull request, or a
-run tied to none (a fork's) while another open pull request has the same head
-commit. `pull_request_target` gives a fork's pull request a token that can
-cancel; the job checks out nothing and runs none of the pull request's code,
-only the Actions API on the event's fields.
+cancels a run only for a newer push. Every 10 minutes (and on dispatch) one job
+force-cancels each unfinished `pull_request` run whose commit is not the head of
+an open pull request: its pull request was closed, merged or not, or a newer
+push superseded the commit (a plain cancel leaves queued jobs waiting for a
+slot). A reopened pull request is open again, so its runs stay. The job lists
+the runs before the open pull requests, so a run's pull request, if open, is
+always in the list; any API failure cancels nothing.
+
+It is a sweep, not a `closed` event: GitHub blocks `pull_request_target` on
+public repositories unless an Actions policy allows it, and a `pull_request` run
+of a fork's pull request gets a read-only token that cannot cancel. A scheduled
+run has the repository's own token and runs no pull request code. The sweep's
+job waits for a hosted slot in the same queue as every other job, so a closed
+pull request's run can live up to one sweep interval plus that wait. One sweep
+runs at a time (a sweep whose job waits for a slot counts); the next waits
+behind it and a newer one replaces that waiting run, so under a long queue the
+sweep runs once per queue wait, never starved. Nothing hosted can jump the
+queue: a sweep that must run on time needs a runner of its own.
 
 ## 5. Running locally and coverage
 
