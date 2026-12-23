@@ -654,9 +654,8 @@ inline int vx_barrier_arrive_expect_tx(int barrier_id, int num_arrivals, int cou
 __attribute__((always_inline))
 inline float vx_packlb_f(const void* base, size_t stride) {
     float out;
-    __asm__ volatile (
-        ".insn r %1, 1, 4, %0, %2, %3" : "=&r"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
-    );
+    __asm__ volatile(
+        ".insn r %1, 1, 4, %0, %2, %3" : "=&r"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory");
     return out;
 }
 
@@ -668,9 +667,8 @@ inline float vx_packlb_f(const void* base, size_t stride) {
 __attribute__((always_inline))
 inline float vx_packlh_f(const void* base, size_t stride) {
     float out;
-    __asm__ volatile (
-        ".insn r %1, 2, 4, %0, %2, %3" : "=&r"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
-    );
+    __asm__ volatile(
+        ".insn r %1, 2, 4, %0, %2, %3" : "=&r"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory");
     return out;
 }
 
@@ -719,12 +717,12 @@ inline float vx_packlh_f(const void* base, size_t stride) {
 #define __VX_HI_30 "x62"
 #define __VX_HI_31 "x63"
 #define __VX_HI(n) __VX_HI_##n
-#define __VX_FREGS2(a, b)                   "x" #a, __VX_HI(a), __VX_HI(b)
-#define __VX_FREGS4(a, b, c, d)             "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d)
+#define __VX_FREGS2(a, b) "x" #a, __VX_HI(a), __VX_HI(b)
+#define __VX_FREGS4(a, b, c, d) "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d)
 #define __VX_FREGS8(a, b, c, d, e, f, g, h) "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d), \
                                             __VX_HI(e), __VX_HI(f), __VX_HI(g), __VX_HI(h)
 // vx_rpfx rd, rs1, rs2, rs3 windows: the load's rd, the store's rs2
-#define __VX_PFX_RD  "vx_rpfx 1, 0, 0, 0\n\t"
+#define __VX_PFX_RD "vx_rpfx 1, 0, 0, 0\n\t"
 #define __VX_PFX_RS2 "vx_rpfx 0, 0, 1, 0\n\t"
 #endif
 
@@ -745,33 +743,45 @@ typedef float vx_float2 __attribute__((vector_size(8), aligned(4)));
 typedef float vx_float4 __attribute__((vector_size(16), aligned(4)));
 
 #define __VX_FLW(funct3, ...) __VX_FLW_(funct3, __VA_ARGS__)
-#define __VX_FLW_(funct3, lo, r0, r1, ...) {                                              \
-    register float x0 __asm__(r0); register float x1 __asm__(r1);                     \
-    __asm__ volatile (__VX_PFX_RD ".insn i %[op], " #funct3 ", " lo ", %[a], %[off]"              \
-      : [x0]"=r"(x0), "=r"(x1)                                                       \
-      : [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF) : "memory");            \
-    return vx_float2{x0, x1}; }
+#define __VX_FLW_(funct3, lo, r0, r1, ...)                                                 \
+  {                                                                                        \
+    register float x0 __asm__(r0);                                                         \
+    register float x1 __asm__(r1);                                                         \
+    __asm__ volatile(__VX_PFX_RD ".insn i %[op], " #funct3 ", " lo ", %[a], %[off]"        \
+                     : [x0] "=r"(x0), "=r"(x1)                                             \
+                     : [op] "i"(RISCV_CUSTOM3), [a] "r"(addr), [off] "i"(OFF) : "memory"); \
+    return vx_float2{x0, x1};                                                              \
+  }
 #define __VX_FLW4(funct3, ...) __VX_FLW4_(funct3, __VA_ARGS__)
-#define __VX_FLW4_(funct3, lo, r0, r1, r2, r3, ...) {                                     \
-    register float x0 __asm__(r0); register float x1 __asm__(r1);                     \
-    register float x2 __asm__(r2); register float x3 __asm__(r3);                     \
-    __asm__ volatile (__VX_PFX_RD ".insn i %[op], " #funct3 ", " lo ", %[a], %[off]"              \
-      : [x0]"=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3)                                   \
-      : [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF) : "memory");            \
-    return vx_float4{x0, x1, x2, x3}; }
+#define __VX_FLW4_(funct3, lo, r0, r1, r2, r3, ...)                                        \
+  {                                                                                        \
+    register float x0 __asm__(r0);                                                         \
+    register float x1 __asm__(r1);                                                         \
+    register float x2 __asm__(r2);                                                         \
+    register float x3 __asm__(r3);                                                         \
+    __asm__ volatile(__VX_PFX_RD ".insn i %[op], " #funct3 ", " lo ", %[a], %[off]"        \
+                     : [x0] "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3)                         \
+                     : [op] "i"(RISCV_CUSTOM3), [a] "r"(addr), [off] "i"(OFF) : "memory"); \
+    return vx_float4{x0, x1, x2, x3};                                                      \
+  }
 #define __VX_FSW(funct3, ...) __VX_FSW_(funct3, __VA_ARGS__)
-#define __VX_FSW_(funct3, lo, r0, r1, ...) {                                              \
-    register float x0 __asm__(r0) = value[0]; register float x1 __asm__(r1) = value[1]; \
-    __asm__ volatile (__VX_PFX_RS2 ".insn s %[op], " #funct3 ", " lo ", %[off](%[a])"             \
-      :: [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF), [x0]"r"(x0), "r"(x1)  \
-      : "memory"); }
+#define __VX_FSW_(funct3, lo, r0, r1, ...)                                                                                                                           \
+  {                                                                                                                                                                  \
+    register float x0 __asm__(r0) = value[0];                                                                                                                        \
+    register float x1 __asm__(r1) = value[1];                                                                                                                        \
+    __asm__ volatile(__VX_PFX_RS2 ".insn s %[op], " #funct3 ", " lo ", %[off](%[a])" ::[op] "i"(RISCV_CUSTOM3), [a] "r"(addr), [off] "i"(OFF), [x0] "r"(x0), "r"(x1) \
+                     : "memory");                                                                                                                                    \
+  }
 #define __VX_FSW4(funct3, ...) __VX_FSW4_(funct3, __VA_ARGS__)
-#define __VX_FSW4_(funct3, lo, r0, r1, r2, r3, ...) {                                     \
-    register float x0 __asm__(r0) = value[0]; register float x1 __asm__(r1) = value[1]; \
-    register float x2 __asm__(r2) = value[2]; register float x3 __asm__(r3) = value[3]; \
-    __asm__ volatile (__VX_PFX_RS2 ".insn s %[op], " #funct3 ", " lo ", %[off](%[a])"             \
-      :: [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF), [x0]"r"(x0), "r"(x1),  \
-         "r"(x2), "r"(x3) : "memory"); }
+#define __VX_FSW4_(funct3, lo, r0, r1, r2, r3, ...)                                                                                                                   \
+  {                                                                                                                                                                   \
+    register float x0 __asm__(r0) = value[0];                                                                                                                         \
+    register float x1 __asm__(r1) = value[1];                                                                                                                         \
+    register float x2 __asm__(r2) = value[2];                                                                                                                         \
+    register float x3 __asm__(r3) = value[3];                                                                                                                         \
+    __asm__ volatile(__VX_PFX_RS2 ".insn s %[op], " #funct3 ", " lo ", %[off](%[a])" ::[op] "i"(RISCV_CUSTOM3), [a] "r"(addr), [off] "i"(OFF), [x0] "r"(x0), "r"(x1), \
+                     "r"(x2), "r"(x3) : "memory");                                                                                                                    \
+  }
 
 #define __VX_WIDE_Q(EMIT, ...) \
   if constexpr (FD == 0) { EMIT(__VX_FREGS4(0,1,2,3), __VA_ARGS__) } else \
@@ -878,39 +888,59 @@ typedef uint64_t __vx_gpr_pair_t;
 #endif
 
 #define __VX_LDM8(...) __VX_LDM8_(__VA_ARGS__)
-#define __VX_LDM8_(lo, r0, r1, r2, r3, r4, r5, r6, r7, ...)                                  \
-    register float x0 __asm__(r0); register float x1 __asm__(r1);                         \
-    register float x2 __asm__(r2); register float x3 __asm__(r3);                         \
-    register float x4 __asm__(r4); register float x5 __asm__(r5);                         \
-    register float x6 __asm__(r6); register float x7 __asm__(r7);                         \
-    __asm__ volatile (__VX_PFX_RD ".insn i %[op], 0, " lo ", %[g], %[imm]"                             \
-      : [x0]"=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3), "=r"(x4), "=r"(x5), "=r"(x6), "=r"(x7)\
-      : [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), __VA_ARGS__ : "memory");                   \
-    v[0] = x0; v[1] = x1; v[2] = x2; v[3] = x3; v[4] = x4; v[5] = x5; v[6] = x6; v[7] = x7;
+#define __VX_LDM8_(lo, r0, r1, r2, r3, r4, r5, r6, r7, ...)                                              \
+  register float x0 __asm__(r0);                                                                         \
+  register float x1 __asm__(r1);                                                                         \
+  register float x2 __asm__(r2);                                                                         \
+  register float x3 __asm__(r3);                                                                         \
+  register float x4 __asm__(r4);                                                                         \
+  register float x5 __asm__(r5);                                                                         \
+  register float x6 __asm__(r6);                                                                         \
+  register float x7 __asm__(r7);                                                                         \
+  __asm__ volatile(__VX_PFX_RD ".insn i %[op], 0, " lo ", %[g], %[imm]"                                  \
+                   : [x0] "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3), "=r"(x4), "=r"(x5), "=r"(x6), "=r"(x7) \
+                   : [op] "i"(RISCV_CUSTOM3), [imm] "i"(IMM), __VA_ARGS__ : "memory");                   \
+  v[0] = x0;                                                                                             \
+  v[1] = x1;                                                                                             \
+  v[2] = x2;                                                                                             \
+  v[3] = x3;                                                                                             \
+  v[4] = x4;                                                                                             \
+  v[5] = x5;                                                                                             \
+  v[6] = x6;                                                                                             \
+  v[7] = x7;
 #define __VX_LDM4(...) __VX_LDM4_(__VA_ARGS__)
-#define __VX_LDM4_(lo, r0, r1, r2, r3, ...)                                                  \
-    register float x0 __asm__(r0); register float x1 __asm__(r1);                         \
-    register float x2 __asm__(r2); register float x3 __asm__(r3);                         \
-    __asm__ volatile (__VX_PFX_RD ".insn i %[op], 0, " lo ", %[g], %[imm]"                             \
-      : [x0]"=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3)                                        \
-      : [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), __VA_ARGS__ : "memory");                   \
-    v[0] = x0; v[1] = x1; v[2] = x2; v[3] = x3;
+#define __VX_LDM4_(lo, r0, r1, r2, r3, ...)                                            \
+  register float x0 __asm__(r0);                                                       \
+  register float x1 __asm__(r1);                                                       \
+  register float x2 __asm__(r2);                                                       \
+  register float x3 __asm__(r3);                                                       \
+  __asm__ volatile(__VX_PFX_RD ".insn i %[op], 0, " lo ", %[g], %[imm]"                \
+                   : [x0] "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3)                       \
+                   : [op] "i"(RISCV_CUSTOM3), [imm] "i"(IMM), __VA_ARGS__ : "memory"); \
+  v[0] = x0;                                                                           \
+  v[1] = x1;                                                                           \
+  v[2] = x2;                                                                           \
+  v[3] = x3;
 #define __VX_STM8(...) __VX_STM8_(__VA_ARGS__)
-#define __VX_STM8_(lo, r0, r1, r2, r3, r4, r5, r6, r7, ...)                                  \
-    register float x0 __asm__(r0) = v[0]; register float x1 __asm__(r1) = v[1];           \
-    register float x2 __asm__(r2) = v[2]; register float x3 __asm__(r3) = v[3];           \
-    register float x4 __asm__(r4) = v[4]; register float x5 __asm__(r5) = v[5];           \
-    register float x6 __asm__(r6) = v[6]; register float x7 __asm__(r7) = v[7];           \
-    __asm__ volatile (__VX_PFX_RS2 ".insn s %[op], 2, " lo ", %[imm](%[g])"                             \
-      :: [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), [x0]"r"(x0), "r"(x1), "r"(x2), "r"(x3),    \
-         "r"(x4), "r"(x5), "r"(x6), "r"(x7), __VA_ARGS__ : "memory");
+#define __VX_STM8_(lo, r0, r1, r2, r3, r4, r5, r6, r7, ...)                                                                                                  \
+  register float x0 __asm__(r0) = v[0];                                                                                                                      \
+  register float x1 __asm__(r1) = v[1];                                                                                                                      \
+  register float x2 __asm__(r2) = v[2];                                                                                                                      \
+  register float x3 __asm__(r3) = v[3];                                                                                                                      \
+  register float x4 __asm__(r4) = v[4];                                                                                                                      \
+  register float x5 __asm__(r5) = v[5];                                                                                                                      \
+  register float x6 __asm__(r6) = v[6];                                                                                                                      \
+  register float x7 __asm__(r7) = v[7];                                                                                                                      \
+  __asm__ volatile(__VX_PFX_RS2 ".insn s %[op], 2, " lo ", %[imm](%[g])" ::[op] "i"(RISCV_CUSTOM3), [imm] "i"(IMM), [x0] "r"(x0), "r"(x1), "r"(x2), "r"(x3), \
+                   "r"(x4), "r"(x5), "r"(x6), "r"(x7), __VA_ARGS__ : "memory");
 #define __VX_STM4(...) __VX_STM4_(__VA_ARGS__)
-#define __VX_STM4_(lo, r0, r1, r2, r3, ...)                                                  \
-    register float x0 __asm__(r0) = v[0]; register float x1 __asm__(r1) = v[1];           \
-    register float x2 __asm__(r2) = v[2]; register float x3 __asm__(r3) = v[3];           \
-    __asm__ volatile (__VX_PFX_RS2 ".insn s %[op], 2, " lo ", %[imm](%[g])"                             \
-      :: [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), [x0]"r"(x0), "r"(x1), "r"(x2), "r"(x3),    \
-         __VA_ARGS__ : "memory");
+#define __VX_STM4_(lo, r0, r1, r2, r3, ...)                                                                                                                  \
+  register float x0 __asm__(r0) = v[0];                                                                                                                      \
+  register float x1 __asm__(r1) = v[1];                                                                                                                      \
+  register float x2 __asm__(r2) = v[2];                                                                                                                      \
+  register float x3 __asm__(r3) = v[3];                                                                                                                      \
+  __asm__ volatile(__VX_PFX_RS2 ".insn s %[op], 2, " lo ", %[imm](%[g])" ::[op] "i"(RISCV_CUSTOM3), [imm] "i"(IMM), [x0] "r"(x0), "r"(x1), "r"(x2), "r"(x3), \
+                   __VA_ARGS__ : "memory");
 
 #define __VX_MTX8(EMIT, ...) \
   if constexpr (FD == 0) { EMIT(__VX_FREGS8(0,1,2,3,4,5,6,7), __VA_ARGS__) } else \

@@ -111,12 +111,12 @@ struct warp_t {
 
 #ifdef VX_CFG_EXT_RWIN_ENABLE
   // register windows, RWIN_BITS per operand field (rd, rs1, rs2, rs3)
-  uint32_t                          rwin = 0;
+  uint32_t rwin = 0;
   // the windows of a vx_rpfx decode consumed alone, for the warp's next
   // instruction; -1: none
-  int32_t                           rpfx = -1;
+  int32_t rpfx = -1;
   // the windows a trap entry saved, which mret restores
-  uint32_t                          rwin_save = 0;
+  uint32_t rwin_save = 0;
 #endif
 
   // Per-lane launch words of a launch that supplied them (in place of thread
@@ -161,7 +161,7 @@ public:
   uint32_t reg_window(uint32_t wid) const;
   void set_reg_window(uint32_t wid, uint32_t win);
   // the warp's pending vx_rpfx windows (-1: none)
-  int32_t& reg_prefix(uint32_t wid);
+  int32_t &reg_prefix(uint32_t wid);
 #endif
   bool running() const;
   // Apply a resolved branch to its warp and release it (see BranchCtl).

@@ -12,8 +12,8 @@
 // limitations under the License.
 
 #include "tfu_unit.h"
-#include <tfu.h>
 #include "debug.h"
+#include <tfu.h>
 
 using namespace vortex;
 

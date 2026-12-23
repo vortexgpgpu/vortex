@@ -12,17 +12,17 @@
 // limitations under the License.
 
 #include "fpu_unit.h"
-#include <iostream>
-#include <iomanip>
-#include <algorithm>
-#include <string.h>
-#include <assert.h>
-#include <util.h>
-#include <rvfloats.h>
-#include "debug.h"
+#include "constants.h"
 #include "core.h"
 #include "csr_unit.h"
-#include "constants.h"
+#include "debug.h"
+#include <algorithm>
+#include <assert.h>
+#include <iomanip>
+#include <iostream>
+#include <rvfloats.h>
+#include <string.h>
+#include <util.h>
 
 using namespace vortex;
 

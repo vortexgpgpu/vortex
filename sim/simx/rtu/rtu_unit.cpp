@@ -683,7 +683,7 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
     }
     return trace;
   }
-  case 1:  // origin.xyz <- a0,a1,a2
+  case 1: // origin.xyz <- a0,a1,a2
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       if (!trace->tmask.test(t)) continue;
       auto& ray = trace_ray_.at(wid)[t];
@@ -692,7 +692,7 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
       ray.origin[2] = fp_src_bits(trace, 2, t);
     }
     return trace;
-  case 2:  // dir.xyz <- a3,a4,a5
+  case 2: // dir.xyz <- a3,a4,a5
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       if (!trace->tmask.test(t)) continue;
       auto& ray = trace_ray_.at(wid)[t];

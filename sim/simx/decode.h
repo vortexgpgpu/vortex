@@ -37,8 +37,8 @@ public:
   // the warp's next instruction only. A window above the configured registers
   // drops its high bits.
   struct RwinOp {
-    bool     valid;
-    bool     prefix;
+    bool valid;
+    bool prefix;
     uint32_t win;
   };
   static RwinOp decode_rwin(uint32_t code);

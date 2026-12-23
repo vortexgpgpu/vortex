@@ -169,14 +169,16 @@ enum class RegType {
 
 // Zfinx: FP operands name x registers; the TCU fragments, which macro-ops
 // address implicitly, sit in block 1 (x32 up), and the RTU ray window in a0..a7.
-inline constexpr RegType  FpRegType        = RegType::Integer;
+inline constexpr RegType FpRegType = RegType::Integer;
 inline constexpr uint32_t FP_IMPLICIT_BASE = 32;
-inline constexpr uint32_t RTU_RAY_REG      = 10;
+inline constexpr uint32_t RTU_RAY_REG = 10;
 
 inline std::ostream &operator<<(std::ostream &os, const RegType& type) {
   switch (type) {
   case RegType::None: break;
-  case RegType::Integer: os << "x"; break;
+  case RegType::Integer:
+    os << "x";
+    break;
   default: assert(false);
   }
   return os;
@@ -638,7 +640,9 @@ inline std::ostream &operator<<(std::ostream &os, const FpuType& type) {
   case FpuType::F2F:    os << "F2F"; break;
   case FpuType::FCMP:   os << "FCMP"; break;
   case FpuType::FSGNJ:  os << "FSGNJ"; break;
-  case FpuType::FCLASS: os << "FCLASS"; break;
+  case FpuType::FCLASS:
+    os << "FCLASS";
+    break;
   case FpuType::FMINMAX: os << "FMIN_MAX"; break;
   default:
     assert(false);
@@ -779,14 +783,14 @@ inline std::ostream &operator<<(std::ostream &os, const TexType& type) {
 //   sub-op=4 CB_RET release a yielded ray with an action code
 //                   (ACCEPT / IGNORE / TERMINATE). rs1 = action.
 enum class GfxwType {
-  CB_RET,     // funct3=6 sub0: release a parked callback context
-  TRACE,    // single-issue trace macro-op (expands to CFG/ORIGIN/DIR/ARM uops)
-  WAIT,     // single-op block — parks until terminal, returns status
-            // (parks/revives so it survives an async callback trap)
-  GETWF,    // FP windowed regfile read (collapses N contiguous
-            // float-slot vx_rt_get into one macro-op; callback read path)
-  GETW,     // integer twin of GETWF (raw slots, no sign extension). vx_rt_wait
-            // reads t/u/v via GETWF and the IDs via GETW after the WAIT block.
+  CB_RET, // funct3=6 sub0: release a parked callback context
+  TRACE,  // single-issue trace macro-op (expands to CFG/ORIGIN/DIR/ARM uops)
+  WAIT,   // single-op block — parks until terminal, returns status
+          // (parks/revives so it survives an async callback trap)
+  GETWF,  // FP windowed regfile read (collapses N contiguous
+          // float-slot vx_rt_get into one macro-op; callback read path)
+  GETW,   // integer twin of GETWF (raw slots, no sign extension). vx_rt_wait
+          // reads t/u/v via GETWF and the IDs via GETW after the WAIT block.
 };
 
 struct IntrGfxwArgs {

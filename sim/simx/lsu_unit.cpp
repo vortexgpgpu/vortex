@@ -12,19 +12,19 @@
 // limitations under the License.
 
 #include "lsu_unit.h"
-#include <iostream>
-#include <iomanip>
-#include <string.h>
-#include <assert.h>
-#include <util.h>
-#include "debug.h"
-#include "core.h"
-#include "local_mem_switch.h"
+#include "VX_config.h"
+#include "VX_types.h"
 #include "constants.h"
+#include "core.h"
+#include "debug.h"
+#include "local_mem_switch.h"
 #include "mem_block_pool.h"
 #include "stack_interleave.h"
-#include "VX_types.h"
-#include "VX_config.h"
+#include <assert.h>
+#include <iomanip>
+#include <iostream>
+#include <string.h>
+#include <util.h>
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
 #include "fragment_layout.h"
 #endif
@@ -243,10 +243,10 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   // sign-extended to XLEN as Zfinx holds a single in an x register.
   uint32_t elem_bytes = 1u << args.width;
   uint32_t byte_off   = uop_index * elem_bytes;  // byte offset in dst register
-  bool     last       = (uop_index + 1 == uop_count(macro_instr));
-  uint32_t uop_width  = last ? args.width : (args.width + 4);
-  uint32_t wb_bytes   = last ? (sizeof(Word) - byte_off) : elem_bytes;
-  uint8_t  bytesel    = uint8_t(((1u << wb_bytes) - 1u) << byte_off);
+  bool last = (uop_index + 1 == uop_count(macro_instr));
+  uint32_t uop_width = last ? args.width : (args.width + 4);
+  uint32_t wb_bytes = last ? (sizeof(Word) - byte_off) : elem_bytes;
+  uint8_t bytesel = uint8_t(((1u << wb_bytes) - 1u) << byte_off);
 
   auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::LSU);
   uop_instr->set_parent_uuid(parent_uuid);
@@ -644,9 +644,9 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 				std::abort();
 			}
 			if (is_write || is_amo) {
-				// Stores carry rs2 as data; AMOs carry rs2 as the RMW operand
-				// (LR has no rs2 operand, so the captured value is 0).
-				e.data = rs2_data[t].u64;
+        // Stores carry rs2 as data; AMOs carry rs2 as the RMW operand
+        // (LR has no rs2 operand, so the captured value is 0).
+        e.data = rs2_data[t].u64;
 			}
 			if (is_cas) {
 				e.amo_cmp = trace->src_data[2][t].u64;
@@ -798,13 +798,13 @@ void LsuUnit::process_response_step(uint32_t b) {
   const bool is_load = entry.is_load;
 #endif
   if (is_load) {
-		uint32_t data_bytes = 1u << (entry.lsu_args.width & 0x3);
+    uint32_t data_bytes = 1u << (entry.lsu_args.width & 0x3);
 		uint32_t data_width = 8 * data_bytes;
 		uint8_t  data_bs    = trace->dst_bytesel & 0x0F;
-		uint32_t byte_off   = (data_bs == 0 || data_bs == 0x0F) ? 0
-		                    : (uint32_t)__builtin_ctz(data_bs);
+    uint32_t byte_off = (data_bs == 0 || data_bs == 0x0F) ? 0
+                                                          : (uint32_t)__builtin_ctz(data_bs);
 
-		for (uint32_t lane = 0; lane < lsu_rsp.mask.size(); ++lane) {
+    for (uint32_t lane = 0; lane < lsu_rsp.mask.size(); ++lane) {
 			if (!lsu_rsp.mask.test(lane))
 				continue;
 			const auto& lane_info = entry.lanes.at(lane);
@@ -818,10 +818,10 @@ void LsuUnit::process_response_step(uint32_t b) {
 			case 0: // LB
 				formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
 				break;
-			case 1: // LH
-			case 2: // LW
-				formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
-				break;
+      case 1: // LH
+      case 2: // LW
+        formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
+        break;
 			case 3: // LD
 			case 4: // LBU
 			case 5: // LHU
@@ -831,12 +831,12 @@ void LsuUnit::process_response_step(uint32_t b) {
 			default:
 				std::abort();
 			}
-			// Place at the bytesel-specified position.
-			auto& dst = entry.trace->dst_data.at(lane_info.tid);
-			dst.u64 = formatted << (8 * byte_off);
-		}
-	}
-	entry.count -= lsu_rsp.mask.count(); // track remaining
+      // Place at the bytesel-specified position.
+      auto& dst = entry.trace->dst_data.at(lane_info.tid);
+      dst.u64 = formatted << (8 * byte_off);
+    }
+  }
+  entry.count -= lsu_rsp.mask.count(); // track remaining
 	entry.returned += lsu_rsp.mask.count();
 	bool is_final = (entry.count == 0);
 	uint32_t returned = entry.returned;

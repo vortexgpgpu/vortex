@@ -978,7 +978,7 @@ public:
       if (FETCH_GROUP > 1 && !group_last(trace)) {
         std::memcpy(&trace->group_code, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
       }
-    #if defined(VX_CFG_EXT_RWIN_ENABLE) && !defined(VX_CFG_EXT_C_ENABLE)
+#if defined(VX_CFG_EXT_RWIN_ENABLE) && !defined(VX_CFG_EXT_C_ENABLE)
       // An 8-byte fetch word: the instruction at PC, and with it the word after
       // it when PC is the word's lower half, so that decode takes a window write
       // and the instruction it names together. With C the fetch word is 4
@@ -988,7 +988,7 @@ public:
       if (trace->code2_valid) {
         std::memcpy(&trace->code2, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
       }
-    #endif
+#endif
       if (this->fetch_offer(decode_latch, trace)) {
         this->fetch_rsp_taken(f);
       }
@@ -1063,14 +1063,14 @@ public:
     // Decode: fill trace metadata from instruction bits. The decoder
     // recognises RVC encoding (low 2 bits != 11), expands internally, and
     // stamps IntrBrArgs.is_rvc.
-  #ifdef VX_CFG_EXT_RWIN_ENABLE
+#ifdef VX_CFG_EXT_RWIN_ENABLE
     // A window write (vx_rwin, vx_rpfx) fuses with the instruction after it in
     // its fetch word, unless that is another window write: decode takes both in
     // one step. One left alone is consumed here: it takes a fetch slot, but no
     // ibuffer entry or issue slot.
     auto rwin_op = Decoder::decode_rwin(trace->code);
     uint32_t win = scheduler_->reg_window(trace->wid);
-    auto& pfx = scheduler_->reg_prefix(trace->wid);
+    auto &pfx = scheduler_->reg_prefix(trace->wid);
     if (pfx >= 0) {
       win = pfx;
       pfx = -1;
@@ -1083,7 +1083,7 @@ public:
       if (trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid) {
         ++rwin_stats_.fused;
         win = rwin_op.win;
-        trace->PC  += 4;
+        trace->PC += 4;
         trace->code = trace->code2;
       } else {
         ++rwin_stats_.dropped;
@@ -1100,9 +1100,9 @@ public:
       }
     }
     auto instr = decoder_->decode(trace->code, trace->uuid, win);
-  #else
+#else
     auto instr = decoder_->decode(trace->code, trace->uuid);
-  #endif
+#endif
     DP(1, "Instr: " << *instr << " (#" << trace->uuid << ")");
     trace->instr_ptr   = instr;
     trace->fu_type     = instr->get_fu_type();

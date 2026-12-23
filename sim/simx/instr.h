@@ -18,34 +18,35 @@
 namespace vortex {
 
 enum class Opcode : uint8_t {
-  NONE      = 0b0000000,
-  R         = 0b0110011,
-  L         = 0b0000011,
-  I         = 0b0010011,
-  S         = 0b0100011,
-  B         = 0b1100011,
-  LUI       = 0b0110111,
-  AUIPC     = 0b0010111,
-  JAL       = 0b1101111,
-  JALR      = 0b1100111,
-  SYS       = 0b1110011,
-  FENCE     = 0b0001111,
-  AMO       = 0b0101111,
+  NONE = 0b0000000,
+  R = 0b0110011,
+  L = 0b0000011,
+  I = 0b0010011,
+  S = 0b0100011,
+  B = 0b1100011,
+  LUI = 0b0110111,
+  AUIPC = 0b0010111,
+  JAL = 0b1101111,
+  JALR = 0b1100111,
+  SYS = 0b1110011,
+  FENCE = 0b0001111,
+  AMO = 0b0101111,
   // F Extension (Zfinx: no FP loads or stores)
-  FCI       = 0b1010011,
-  FMADD     = 0b1000011,
-  FMSUB     = 0b1000111,
-  FNMSUB    = 0b1001011,
-  FNMADD    = 0b1001111,
+  FCI = 0b1010011,
+  FMADD = 0b1000011,
+  FMSUB = 0b1000111,
+  FNMSUB = 0b1001011,
+  FNMADD = 0b1001111,
   // RV64 Standard Extension
-  R_W       = 0b0111011,
-  I_W       = 0b0011011,
+  R_W = 0b0111011,
+  I_W = 0b0011011,
   // Custom Extensions
-  EXT1      = 0b0001011,
-  EXT2      = 0b0101011,
-  EXT3      = 0b1011011,
-  EXT4      = 0b1111011
-};;
+  EXT1 = 0b0001011,
+  EXT2 = 0b0101011,
+  EXT3 = 0b1011011,
+  EXT4 = 0b1111011
+};
+;
 
 enum class InstType {
   R,
@@ -184,7 +185,7 @@ public:
   // Widens each register operand by the window of its encoding field; field 0
   // names x0 only in window 0.
   void apply_reg_window(uint32_t win) {
-    auto widen = [win](RegOpd& r, uint32_t field) {
+    auto widen = [win](RegOpd &r, uint32_t field) {
       if (r.type == RegType::None)
         return;
       r.idx |= ((win >> (RWIN_BITS * field)) & RWIN_MASK) << 5;
@@ -292,7 +293,7 @@ private:
   OpType   op_type_;
   IntrArgs args_;
   RegOpd   rsrc_[MAX_REG_SOURCES];
-  uint8_t  rsrc_field_[MAX_REG_SOURCES] = {1, 2, 3};
+  uint8_t rsrc_field_[MAX_REG_SOURCES] = {1, 2, 3};
   RegOpd   rdest_;
   uint8_t  dst_bytesel_;
 #ifdef WB_GROUP_ENABLE

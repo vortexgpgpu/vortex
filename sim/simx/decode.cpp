@@ -551,17 +551,17 @@ Decoder::RwinOp Decoder::decode_rwin(uint32_t code) {
   if (opcode != Opcode::EXT3 || (funct7 != 1 && funct7 != 2))
     return op;
   uint32_t w[RWIN_FIELDS] = {
-    (code >> shift_rd)  & mask_reg,
-    (code >> shift_rs1) & mask_reg,
-    (code >> shift_rs2) & mask_reg,
-    (code >> shift_funct3) & mask_funct3,
+      (code >> shift_rd) & mask_reg,
+      (code >> shift_rs1) & mask_reg,
+      (code >> shift_rs2) & mask_reg,
+      (code >> shift_funct3) & mask_funct3,
   };
   // A window above the configured registers drops its high bits, as the
   // RTL decode does: each field keeps its low RWIN_BITS.
   for (uint32_t i = 0; i < RWIN_FIELDS; ++i) {
     op.win |= (w[i] & RWIN_MASK) << (RWIN_BITS * i);
   }
-  op.valid  = true;
+  op.valid = true;
   op.prefix = (funct7 == 2);
 #else
   __unused(code);
@@ -1053,8 +1053,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       instr->set_src_reg(1, rs2, RegType::None);
       instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
-    case 0x70: // FCLASS.S
-    case 0x71: // FCLASS.D
+    case 0x70:           // FCLASS.S
+    case 0x71:           // FCLASS.D
       if (funct3 != 1) { // FMV.X.W (funct3 0) does not exist under Zfinx
         return this->illegal(uuid, is_rvc);
       }
@@ -1444,7 +1444,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
                 // Dispatcher follows up with `mret` to resume the post-wait PC.
         instr->set_op_type(GfxwType::CB_RET);
         instr->set_src_reg(0, rs1, RegType::Integer); // action
-        instr->set_src_reg(1, rs2, FpRegType);   // hit distance t
+        instr->set_src_reg(1, rs2, FpRegType);        // hit distance t
         instr->set_src_reg(2, rs3, RegType::Integer); // hit attribute
         IntrGfxwArgs args{};
         instr->set_args(args);
@@ -1459,7 +1459,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       // works in a pure-gfx (no-RTU) build.
       case 2: { // GETWF — FP windowed regfile read into rd..rd+count-1.
         instr->set_op_type(GfxwType::GETWF);
-        instr->set_dest_reg(rd, FpRegType);   // window base register
+        instr->set_dest_reg(rd, FpRegType);           // window base register
         instr->set_src_reg(0, rs1, RegType::Integer); // optional scoreboard chain (x0=none)
         IntrGfxwArgs args{};
         args.slot  = (funct7 >> 2) & 0x1F;         // 5-bit window start slot (funct7[6:2])

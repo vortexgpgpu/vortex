@@ -82,10 +82,10 @@ uintptr_t vx_rt_get_payload(uint32_t tok) {
 // Per-thread ray geometry — the divergent operand that rides the a0..a7
 // register window (no marshalling: it is the compiler's register allocation).
 typedef struct {
-  float origin[3];   // a0..a2
-  float dir[3];      // a3..a5
-  float tmin;        // a6
-  float tmax;        // a7
+  float origin[3]; // a0..a2
+  float dir[3];    // a3..a5
+  float tmin;      // a6
+  float tmax;      // a7
 } vx_ray_t;
 
 // The a0..a7 ray window is read by the trace decoder by HW convention (the
@@ -96,10 +96,10 @@ typedef struct {
 // the per-lane ray window streamed into the RTU.
 _Static_assert(sizeof(vx_ray_t) == 8 * sizeof(float),
                "vx_ray_t must be exactly the 8-float a0..a7 ray window (no padding)");
-_Static_assert(offsetof(vx_ray_t, origin) == 0,                 "vx_ray_t.origin -> a0..a2");
-_Static_assert(offsetof(vx_ray_t, dir)    == 3 * sizeof(float), "vx_ray_t.dir -> a3..a5");
-_Static_assert(offsetof(vx_ray_t, tmin)   == 6 * sizeof(float), "vx_ray_t.tmin -> a6");
-_Static_assert(offsetof(vx_ray_t, tmax)   == 7 * sizeof(float), "vx_ray_t.tmax -> a7");
+_Static_assert(offsetof(vx_ray_t, origin) == 0, "vx_ray_t.origin -> a0..a2");
+_Static_assert(offsetof(vx_ray_t, dir) == 3 * sizeof(float), "vx_ray_t.dir -> a3..a5");
+_Static_assert(offsetof(vx_ray_t, tmin) == 6 * sizeof(float), "vx_ray_t.tmin -> a6");
+_Static_assert(offsetof(vx_ray_t, tmax) == 7 * sizeof(float), "vx_ray_t.tmax -> a7");
 
 // Hit attributes written back by vx_rt_wait: floats to a0..a2, IDs to t3..t6.
 typedef struct {
@@ -173,11 +173,11 @@ uint32_t vx_rt_wtrace(uintptr_t scene_ptr, uintptr_t payload_ptr,
   // The handle is early-clobber: its beat writes it before the later beats read
   // the ray, so it must not land in a0..a7.
   register size_t cfg_reg __asm__("x31") = cfg;
-  __asm__ volatile (".insn r %[op], 7, 0, %[hnd], %[cfg], x0"
-    : [hnd]"=&r"(handle)
-    : [op]"i"(RISCV_CUSTOM1), [cfg]"r"(cfg_reg),
-      "r"(r0), "r"(r1), "r"(r2), "r"(r3),
-      "r"(r4), "r"(r5), "r"(r6), "r"(r7));
+  __asm__ volatile(".insn r %[op], 7, 0, %[hnd], %[cfg], x0"
+                   : [hnd] "=&r"(handle)
+                   : [op] "i"(RISCV_CUSTOM1), [cfg] "r"(cfg_reg),
+                     "r"(r0), "r"(r1), "r"(r2), "r"(r3),
+                     "r"(r4), "r"(r5), "r"(r6), "r"(r7));
   return handle;
 }
 
@@ -239,9 +239,9 @@ uint32_t vx_rt_wait(uint32_t handle, vx_hit_t* hit) {
   register float ht __asm__("a0");
   register float hu __asm__("a1");
   register float hv __asm__("a2");
-  __asm__ volatile (".insn r %[op], 6, %[f7], %[w0], %[sts], x3"
-    : [w0]"=&r"(ht), "=&r"(hu), "=&r"(hv)
-    : [op]"i"(RISCV_CUSTOM1), [f7]"i"(((VX_RT_HIT_T) << 2) | 2), [sts]"r"(status));
+  __asm__ volatile(".insn r %[op], 6, %[f7], %[w0], %[sts], x3"
+                   : [w0] "=&r"(ht), "=&r"(hu), "=&r"(hv)
+                   : [op] "i"(RISCV_CUSTOM1), [f7] "i"(((VX_RT_HIT_T) << 2) | 2), [sts] "r"(status));
   // (2b) hit IDs via a GP windowed read (slots HIT_PRIMITIVE_ID..,+3 -> t3..t6):
   // 21 = primitive_id, 22 = instance_id, 23 = geometry_index,
   // 24 = instance_custom (gl_InstanceCustomIndexEXT).
@@ -336,10 +336,10 @@ void vx_rt_get_objray(vx_objray_t* out) {
   register float r4 __asm__("a4");
   register float r5 __asm__("a5");
   // rd = a0 (window base), rs2 = x6 (count = 6); funct7 = (start_slot << 2) | 2.
-  __asm__ volatile (".insn r %[op], 6, %[f7], %[w0], x0, x6"
-    : [w0]"=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3), "=r"(r4), "=r"(r5)
-    : [op]"i"(RISCV_CUSTOM1),
-      [f7]"i"(((VX_RT_OBJECT_RAY_ORIGIN) << 2) | 2));
+  __asm__ volatile(".insn r %[op], 6, %[f7], %[w0], x0, x6"
+                   : [w0] "=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3), "=r"(r4), "=r"(r5)
+                   : [op] "i"(RISCV_CUSTOM1),
+                     [f7] "i"(((VX_RT_OBJECT_RAY_ORIGIN) << 2) | 2));
   out->origin[0] = r0; out->origin[1] = r1; out->origin[2] = r2;
   out->dir[0]    = r3; out->dir[1]    = r4; out->dir[2]    = r5;
 }

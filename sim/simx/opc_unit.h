@@ -62,7 +62,7 @@ private:
   // Register files sized by the build's thread count: lane loops get a
   // constant trip count and no per-register indirection.
   struct warp_regs_t {
-    std::array<std::array<Word, VX_CFG_NUM_THREADS>, MAX_NUM_REGS> ireg_file{};   // [reg][thread]
+    std::array<std::array<Word, VX_CFG_NUM_THREADS>, MAX_NUM_REGS> ireg_file{}; // [reg][thread]
   };
 
   std::vector<warp_regs_t> regs_;     // indexed by warp_slot

@@ -185,11 +185,11 @@ void Scheduler::schedule_begin() {
       warp.PC = wspawn_.nextPC;
       warp.tmask.set(0);
       warp.mscratch = spawning_mscratch;
-    #ifdef VX_CFG_EXT_RWIN_ENABLE
+#ifdef VX_CFG_EXT_RWIN_ENABLE
       warp.rwin = 0;
       warp.rpfx = -1;
       warp.rwin_save = 0;
-    #endif
+#endif
       active_warps_.set(i);
       stalled_warps_.set(i);
       stalled_warps_next_.reset(i);
@@ -344,7 +344,7 @@ void Scheduler::set_reg_window(uint32_t wid, uint32_t win) {
   DT(3, core_->name() << " warp-state: wid=" << wid << ", rwin=0x" << std::hex << win << std::dec);
 }
 
-int32_t& Scheduler::reg_prefix(uint32_t wid) {
+int32_t &Scheduler::reg_prefix(uint32_t wid) {
   return warps_.at(wid).rpfx;
 }
 #endif

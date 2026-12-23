@@ -119,14 +119,14 @@ inline void dealloc(uint32_t col, uint32_t ncols) {
 #define VX_TMEM_ST_IN(i) , "r"(fr##i)
 
 // One transfer of NR registers; rs2 = x(NR-1) encodes the count.
-#define VX_TMEM_LOAD(NR, LAST)                                                                                                                                                                                                  \
-  VX_TMEM_LD_PIN(0)                                                                                                                                                                                                             \
+#define VX_TMEM_LOAD(NR, LAST)                                                                                                                                                                                                              \
+  VX_TMEM_LD_PIN(0)                                                                                                                                                                                                                         \
   VX_FREG_REST_##NR(VX_TMEM_LD_PIN) __asm__ volatile(__VX_PFX_RD ".insn r %[insn], %[f3], 5, x0, %[taddr], x" #LAST : "=r"(fr0)VX_FREG_REST_##NR(VX_TMEM_LD_OUT) : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(F3), [taddr] "r"(taddr) : "memory"); \
-  VX_TMEM_LD_COPY(0)                                                                                                                                                                                                            \
+  VX_TMEM_LD_COPY(0)                                                                                                                                                                                                                        \
   VX_FREG_REST_##NR(VX_TMEM_LD_COPY)
 
-#define VX_TMEM_STORE(NR, LAST)                                                                                                                                          \
-  VX_TMEM_ST_PIN(0)                                                                                                                                                      \
+#define VX_TMEM_STORE(NR, LAST)                                                                                                                                                      \
+  VX_TMEM_ST_PIN(0)                                                                                                                                                                  \
   VX_FREG_REST_##NR(VX_TMEM_ST_PIN) __asm__ volatile(__VX_PFX_RD ".insn r %[insn], %[f3], 5, x0, %[taddr], x" #LAST : : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(F3), [taddr] "r"(taddr), \
                                                      "r"(fr0)VX_FREG_REST_##NR(VX_TMEM_ST_IN) : "memory");
 
