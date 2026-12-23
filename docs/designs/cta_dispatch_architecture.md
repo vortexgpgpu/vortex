@@ -98,9 +98,13 @@ flight. The busy tree is
 
 ### 2.1 The programming surface
 
-The host writes the KMU's DCRs (`0x010`–`0x023`, spanning
-`VX_DCR_KMU_STATE_BEGIN`..`VX_DCR_KMU_STATE_END`) and then pulses `start`.
-`VX_kmu` latches them and never reads them back, so they must all settle
+The host writes the KMU's DCRs, then pulses `start`. The DCR range begins at
+`VX_DCR_KMU_STATE_BEGIN` (`0x010`) and ends just before `VX_DCR_KMU_STATE_END`
+(`0x025`). On a device with [tensor memory](tensor_memory.md#launch-and-allocation),
+the runtime writes the per-CTA column budget to `VX_DCR_KMU_TMEM_COLS`
+(`0x024`) on every launch. A zero budget leaves occupancy unchanged.
+
+`VX_kmu` latches the DCRs and never reads them back, so they must all settle
 before `start` — which the command processor's ordered DCR-write path
 guarantees.
 
@@ -185,7 +189,7 @@ dispatcher admits it like any CTA and knows nothing of fragments.
 | `PC`, `entry` | program image PC and kernel entry PC |
 | `param` | kargs pointer |
 | `ctx_id` | 8-bit launch identity, bumped every `start`, compute or draw; a draw's fragment launches carry their draw's |
-| `aligned_lmem_size`, `lmem_slots` | per-CTA LMEM footprint, rounded to `LMEM_SLOT_ALIGN`, and the slots it fits |
+| `aligned_lmem_size`, `lmem_slots` | per-CTA LMEM footprint, rounded to `LMEM_SLOT_ALIGN`, and the usable slot mask after any TMEM limit |
 | `args` | `grid_dim[3]`, `block_idx[3]`, `block_dim[3]`, `block_size`, `warp_step[3]`, `cluster_size`, `is_first_of_cluster`, at their `CTA_TID_WIDTH`-derived widths (§2.1) |
 | `has_lane_payload` | present only under `KMU_LANE_PAYLOAD_ENABLE`: a payload beat follows |
 
@@ -341,13 +345,19 @@ Within one kernel every CTA has the same aligned footprint, so LMEM is
 partitioned into equal slots of pitch `stride = aligned_lmem_size`. Slot *i*
 owns bytes `[i·stride, (i+1)·stride)` **for the whole kernel**.
 
-- **Occupancy bound.** `usable_slots` = the largest *m* in `[1, NUM_WARPS]`
+- **LMEM limit.** The LMEM mask admits the largest *m* in `[1, NUM_WARPS]`
   with `m·stride ≤ LMEM_SIZE`, as a thermometer (`lmem_slots_fit` in
   `VX_gpu_pkg`). It is a kernel constant: the KMU computes it once, beside
   `aligned_lmem_size`, and every launch beat carries it as `lmem_slots`, so each
   CTA is admitted against its own kernel's map, from a flop-driven field.
   `m·stride` is constant-times-variable, so there is no divider. `stride == 0`
-  ⇒ all slots usable; a stride exceeding LMEM clamps to 1 rather than 0.
+  leaves every slot eligible under the LMEM limit. A stride exceeding LMEM clamps to one slot.
+- **TMEM limit.** With UMMA, the KMU intersects the LMEM mask with
+  `tmem_slots_fit` before registering `lmem_slots`. A nonzero budget rounds
+  up to a power of two with a minimum of 32 columns. For example, with 128
+  columns per core, a request for 33 columns per CTA allows at most two CTAs.
+  The runtime checks that a whole cluster fits before launch. Kernels still
+  call `tmem::alloc` to obtain their columns.
 - **Standalone admission.** A CTA alone in its cluster (`cluster_size <= 1`)
   takes the lowest free usable slot, a priority encode of
   `lmem_slots & ~slot_valid_r`, and is admitted while any is free. It waits
