@@ -23,11 +23,59 @@ tests:
   - rtlsim
   dir: tests/riscv
   target: run-{driver}
-# RTL FPU coverage. The upstream F and D suites (rv*uf, rv*ud) keep their
-# operands in f registers, which Zfinx does not have, so their prefixes are
-# empty and no rtlsim lane runs them. These lanes run the dogfood FP tests
-# (arithmetic, FMA, divide, square root, conversions, fflags) and the FP64 GEMM
-# on each synthesizable backend instead of the DPI model rtlsim uses by default.
+# Zfinx, Zdinx and Zhinxmin conformance: the upstream F and D tests (rv*uf,
+# rv64ud) with their operands and results in x registers, plus the Zhinxmin
+# conversions (tests/riscv/isa/zfinx). Every value, rounding mode and fflags
+# result is checked; a single (on RV64) or half operand arrives with upper bits
+# the operation must ignore, and a narrower result must be sign-extended.
+# riscv-1 and riscv-2 run the F and D tests too; these cases add Zhinxmin and
+# the synthesizable FPU backends rtlsim does not build by default.
+- id: zfinx-conformance
+  via: make-run
+  drivers:
+  - simx
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-{xlen}zfinx
+  configs: "-DVX_CFG_EXT_ZFHMIN_ENABLE"
+- id: zfinx-conformance-dsp
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-{xlen}zfinx
+  configs: "-DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FPU_TYPE_DSP"
+- id: zfinx-conformance-std
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-{xlen}zfinx
+  configs: "-DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FPU_TYPE_STD"
+# The DSP FPU with a separate F64 FMA core (fma64-only PEs, two lanes each),
+# and with its FMA, divide and square root split by precision as the vendor
+# flows build them.
+- id: zfinx-conformance-dsp-fma64
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-{xlen}zfinx
+  configs: "-DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FMA64_PE_RATIO=2"
+  xlen:
+  - 64
+- id: zfinx-conformance-dsp-split
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-{xlen}zfinx
+  configs: "-DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FPU_FMA64_SPLIT=1 -DVX_CFG_FPU_FDIVSQRT64_SPLIT=1"
+  xlen:
+  - 64
+# RTL FPU coverage on whole kernels: the dogfood FP tests (arithmetic, FMA,
+# divide, square root, conversions, fflags) and the FP64 GEMM on each
+# synthesizable backend instead of the DPI model rtlsim uses by default.
 - id: fpu-dsp
   via: blackbox
   drivers:

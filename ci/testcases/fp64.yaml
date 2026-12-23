@@ -34,9 +34,18 @@ tests:
   app: sgemm
   args: -n32
   configs: -DVX_CFG_NUM_FP64_LANES=1 -DVX_CFG_FPU_TYPE_STD
-# The dogfood FP tests on the FP32-only side of the split STD datapath (the
-# upstream F and D suites keep operands in f registers, which Zfinx lacks;
-# dgemm-fp64l1-std covers the FP64 side).
+# The Zfinx and Zdinx conformance tests on the split STD datapath: the
+# FP32-only side's sign extension of single results, conversions and moves on
+# the FP64 one.
+- id: zfinx-conformance-fp64l1-std
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-{xlen}zfinx
+  configs: -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_NUM_FP64_LANES=1 -DVX_CFG_FPU_TYPE_STD
+# The dogfood FP tests on the FP32-only side of the split STD datapath
+# (dgemm-fp64l1-std covers the FP64 side).
 - id: fpu-fp64l1-std
   via: blackbox
   drivers:
