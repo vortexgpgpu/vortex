@@ -250,9 +250,16 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one
   `fullgpu64` image (XLEN 64); profiles nightly in `sim_parts`; baselines per XLEN in `ci/baselines/sim_gate/`, re-recorded.
   *Why:* One run checks cost and model accuracy on the configuration the advanced features ship in.
-- **SimX timing.** Independent execution blocks can advance separately within a single batch. Cache queues use the configured
-  depths, and hits and bypass responses share an output grant.
-  *Why:* Match RTL backpressure and contention even in the default configuration.
+- **SimX dispatch and caches with the new options off.** With all issue slots in one batch, a block starts its next instruction
+  without waiting for the batch. Bank-to-memory queues hold max(2 x latency, dirty lines) + MREQ, MRSQ sizes the memory-response
+  input and CRSQ the bank responses, which register ready. *Why:* Match RTL backpressure in existing configurations.
+- **SimX non-cacheable layer (D-cache, L2, L3).** Hits and uncached replies alternate for one grant across all ports. Uncached
+  replies take one more cycle and flush replies one fewer; the hit delay moves from the output into the bank crossbar, and
+  read-merged replies join the same grant. *Why:* The RTL bypass and the cache share one registered response port.
+- **SimX D-cache clients, cache clusters and DXA.** A private multichannel D-cache with read merging gives each channel 2 response
+  slots, not 3. Two caches on one memory arbiter add a response cycle. DXA counters are per socket. *Why:* Match RTL registers.
+- **SimX one-port DXA and DRAM reset.** A worker that loses the LMEM write port still latches its next drain slot. A launch reset
+  runs Ramulator until it drains the requests it accepted. *Why:* Match the RTL worker, and keep no DRAM command across a launch.
 
 - **TCU selectors.** Move backend selection from `VX_CFG_TCU_TYPE` to `VX_CFG_TCU_FEDP_TYPE` (default `TFR`). Use the former
   for the ISA (`WMMA`, the default, `WGMMA` or `UMMA`). Replace `-DVX_CFG_TCU_WGMMA_ENABLE` with `-DVX_CFG_TCU_TYPE_WGMMA`.
