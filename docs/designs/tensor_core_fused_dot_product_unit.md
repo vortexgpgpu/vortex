@@ -54,14 +54,16 @@ instantiates it:
 |---|---|---|---|---|
 | `TFR` (default) | fused fixed-point reduction (§3) | tf32, fp16, bf16, fp8, bf8, the 5 MX formats, i8/u8, i4/u4 | 4 simulation, 5 ASIC, 6 FPGA (§4.7) | every target |
 | `DPI` | C soft-float through DPI, discrete fp32 multiply and add | as `TFR` | 4 | simulation reference; many `tensor*` CI cases |
-| `BHF` | Berkeley HardFloat multipliers and an adder tree | tf32, fp16, bf16, fp8, bf8 | `4 + 3 × clog2(2·TC_K + 1)` = 16 | comparison design |
-| `DSP` | vendor FP operators after conversion to fp32 | fp16, bf16, i8/u8, i4/u4 | `9 + 11 × clog2(2·TC_K + 1)` = 53 | comparison design |
-| `FPNEW` | CVFPU multipliers and adder tree | fp16, bf16 | `14 + 7 × clog2(2·TC_K)` = 35 | comparison design |
+| `BHF` | Berkeley HardFloat multipliers and an adder tree | tf32, fp16, bf16, fp8, bf8 | `4 + 3 × clog2(2·N + 1)` = 16 | comparison design |
+| `DSP` | vendor FP operators after conversion to fp32 | fp16, bf16, i8/u8, i4/u4 | `9 + 11 × clog2(2·N + 1)` = 53 | comparison design |
+| `FPNEW` | CVFPU multipliers and adder tree | fp16, bf16 | `14 + 7 × clog2(2·N)` = 35 | comparison design |
 
 Latencies are the `tcu_latency_*` formulas of
 [`VX_config.toml`](../../VX_config.toml); each backend asserts its configured
-latency at elaboration. Only `TFR` and `DPI` take MX scales, and only `TFR`
-takes the zero-operand mask (`TCU_ZERO_GATE_ENABLE`).
+latency at elaboration. `N` is `TC_K` in this table; with `TCU_FEDP2K` it is
+`2 × TC_K`, and `BHF`, `DSP` and `FPNEW` take one more adder level. Only `TFR`
+and `DPI` take MX scales, and only `TFR` takes the zero-operand mask
+(`TCU_ZERO_GATE_ENABLE`).
 
 ## 2. How do you use it?
 

@@ -408,6 +408,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX `tc.cp` copies every row with the tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** It asks for the rows the port
   returns. *Why:* With 32-byte bank rows it asked for whole 64-byte blocks, so half the rows stayed zero (case:
   `umma_ops-cp-rdport`).
+- **DSP, FPNEW and BHF tensor cores start with `VX_CFG_TCU_FEDP2K`.** Their latencies count the doubled dot-product width.
+  *Why:* One adder level short, they stopped at the latency check at time 0 (8 threads: 42, 28, 13 cycles for 53, 35, 16).
 - **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a
   live way; a five-way tree mapped a padded leaf into the wrong subtree; and a hit in the same cycle as a victim read used
   stale state. FIFO stays the default. Gated as `cache-plru` (`hw/unittest/cache`) and `parity-chase-l2-plru`.
