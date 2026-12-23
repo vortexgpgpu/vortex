@@ -15,36 +15,38 @@ tests:
   via: blackbox
   drivers: [simx, rtlsim]
   app: rwin
-# With C the fetch word is 4 bytes, so every window write is taken alone:
-# both models must agree on it.
-- id: parity-rwin-rvc
-  check: model_parity
+# With C the fetch word is 4 bytes, so every window write is taken alone.
+- id: rwin-rvc
+  drivers: [simx, rtlsim]
   via: blackbox
   app: rp_softmax
   args: -r32 -n256
   configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_EXT_C_ENABLE
 
 # ---------------------------------------------------------------------------
-# check: model_parity — SimX vs rtlsim on compiled window code.
+# Compiled window code on both drivers. The catalog's parity check (sim_gate)
+# runs only in the profile-image suites, which build no windows yet, so these
+# cases check results; SimX/rtlsim instruction and cycle agreement is checked
+# by hand until a window image joins a sim_gate suite.
 # ---------------------------------------------------------------------------
-- id: parity-rwin-softmax
-  check: model_parity
+- id: rwin-softmax
+  drivers: [simx, rtlsim]
   via: blackbox
   app: rp_softmax
   args: -r32 -n256
   env: {CHUNK: 64}
 # Few warps per fetch slice, so the fetch L0 serves most fetches: window
 # writes fused in their 8-byte fetch word and alone at its upper half.
-- id: parity-rwin-l0
-  check: model_parity
+- id: rwin-l0
+  drivers: [simx, rtlsim]
   via: blackbox
   app: rp_keccak
   args: -n64 -p1
   configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=4
   shape: {warps: 4}
 # Four fetch slices, each with its own window state, share the icache port.
-- id: parity-rwin-l0-slices
-  check: model_parity
+- id: rwin-l0-slices
+  drivers: [simx, rtlsim]
   via: blackbox
   app: rp_keccak
   args: -n64 -p1
@@ -52,8 +54,8 @@ tests:
   shape: {warps: 16}
 # Two warps run a 64-key sorting network whose code (about 35 KB) is larger
 # than the icache, at 256 registers.
-- id: parity-rwin-icache-miss
-  check: model_parity
+- id: rwin-icache-miss
+  drivers: [simx, rtlsim]
   via: blackbox
   app: rp_sortnet
   args: -n256
@@ -62,15 +64,15 @@ tests:
   shape: {warps: 2}
 # Window code the cases above do not reach: long integer multiply-accumulate
 # carry chains (IMUL results and their carries in windowed registers).
-- id: parity-rwin-bigmul
-  check: model_parity
+- id: rwin-bigmul
+  drivers: [simx, rtlsim]
   via: blackbox
   app: rp_bigmul
   args: -n64 -i2
 # FP butterflies and twiddles (FPU operands in windowed registers) between
 # strided loads and stores.
-- id: parity-rwin-fft
-  check: model_parity
+- id: rwin-fft
+  drivers: [simx, rtlsim]
   via: blackbox
   app: rp_fft
   args: -b16

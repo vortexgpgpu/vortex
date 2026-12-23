@@ -308,11 +308,18 @@ no gate entry records their cycles yet.
 | test | covers |
 |---|---|
 | `rwin` ([`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml), `tests/regression/rwin`), SimX and rtlsim, 256 registers | hand-written asm: `rs1` and `rs2` in different windows, windows that persist across instructions, field 0 as `x96` in window 3 and as `x0` in window 0, FP operands (`fsgnj.s`) in `x225`, a value in `x200` that compiled code (built with `-riscv-vortex-max-regs=32`) does not touch; fused and alone window writes; an illegal-instruction trap in window 1 whose handler must run in window 0 and whose `MRET` must restore window 1, with the window write fused with the trapping word and alone |
-| `parity-rwin-softmax` (`rp_softmax`) | SimX against rtlsim on compiled window code |
-| `parity-rwin-l0` (`rp_keccak`, 128 registers, 4 warps) | the fetch L0 serving most fetches: writes fused in their word and alone at its upper half |
-| `parity-rwin-l0-slices` (`rp_keccak`, 16 warps, issue width 4) | several fetch slices, each with its own window state, sharing the I-cache port |
-| `parity-rwin-icache-miss` (`rp_sortnet`, 256 registers, 2 warps, 64 keys) | code larger than the I-cache |
+| `rwin-softmax` (`rp_softmax`) | compiled window code on both drivers |
+| `rwin-rvc` (`rp_softmax`, C on) | window writes all taken alone (4-byte fetch word) |
+| `rwin-l0` (`rp_keccak`, 128 registers, 4 warps) | the fetch L0 serving most fetches: writes fused in their word and alone at its upper half |
+| `rwin-l0-slices` (`rp_keccak`, 16 warps, issue width 4) | several fetch slices, each with its own window state, sharing the I-cache port |
+| `rwin-icache-miss` (`rp_sortnet`, 256 registers, 2 warps, 64 keys) | code larger than the I-cache |
+| `rwin-bigmul`, `rwin-fft`, `rwin-epilogue` | IMUL carry chains, FP butterflies, an FP-to-int8 epilogue in windowed registers |
 | the TCU, wide-load and matrix-load cases | fixed blocks at `x32` up under `vx_rpfx` (§2.4), as those extensions build with windows |
+
+These cases check results on both drivers. The catalog's SimX-against-rtlsim
+check (`check: sim_gate`) runs only in the profile-image suites, which build no
+windows yet, so instruction and cycle agreement on window code is not gated in
+CI.
 
 The `tests/regression/rp_*` kernels are register-pressure workloads whose cost
 is set by how much state fits in registers: `rp_bigmul` (Montgomery
