@@ -349,8 +349,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_SPARSE_ENABLE` | `false` | Tensor core: 2:4 structured sparsity, with metadata selecting which B elements meet each compressed A element. |
 | `VX_CFG_TCU_ZERO_GATE_ENABLE` | `false` | Tensor core: zero gate that drops dot-product terms whose A or B element is zero, to save dynamic energy (TFR backend only). |
 | `VX_CFG_TCU_TYPE` | `"WMMA"` | Instruction architecture. WGMMA adds warpgroup instructions to WMMA. UMMA uses the same shared operand buffers with a single-thread issuer. Values: `"WMMA", "WGMMA", "UMMA"`. |
-| `VX_CFG_TCU_WGMMA_ENABLE` | `$VX_CFG_TCU_TYPE_WGMMA or $VX_CFG_TCU_TYPE_UMMA` | Shared tile-buffer path for both descriptor-based architectures. |
-| `VX_CFG_TCU_UMMA_ENABLE` | `$VX_CFG_TCU_TYPE_UMMA` | Single-thread matrix instructions with tensor memory accumulators. |
 | `VX_CFG_TCU_WMMA_ENABLE` | `true` | Keep warp MMA and its metadata instructions alongside UMMA. |
 | `VX_CFG_TCU_TMEM_COLS` | `128` | Tensor memory capacity in 32-bit columns per lane. |
 | `VX_CFG_TCU_UMMA_B_AHEAD` | `0` | Dense K-major B blocks to request ahead of the current UMMA step. |

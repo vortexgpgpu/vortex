@@ -46,13 +46,17 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* Control how many banks the scheduler can use and how consecutive addresses spread across channels.
 
 - **[UMMA and tensor memory](docs/designs/tensor_memory.md).** `vx_umma.h` exposes `tc.mma`, `tc.cp` and `tc.commit`
-  in `vortex::umma`, descriptor helpers in `vortex::tensor` and storage operations in `vortex::tmem`. *Why:* A single thread can issue matrix work across blocks and keep accumulators in tensor memory.
+  in `vortex::umma`, descriptor helpers in `vortex::tensor` and storage operations in `vortex::tmem`.
+  *Why:* One thread can issue work across all tensor blocks and keep partial sums in TMEM between K steps.
 - **Launch budgets.** Chain `vx_launch_tmem_t` (`VX_STRUCT_TYPE_LAUNCH_TMEM`) with `tmem_cols`.
   Query `VX_CAPS_TMEM_COLS` and `VX_CAPS_TCU_BLOCKS`.
   *Why:* Check that all CTAs in a cluster fit before launch without changing the layout of `vx_launch_info_t`.
-- **UMMA controls and counters.** `VX_CFG_TCU_TMEM_COLS`, `VX_CFG_TCU_UMMA_B_AHEAD`, `VX_CFG_TCU_UMMA_A_BANKROW` and
-  `VX_CFG_TCU_WMMA_ENABLE` configure storage, operand reads and warp support. *Why:* TCU MPM counters separate busy blocks,
-  operand waits, other work, idle cycles and tensor memory transfers. See [UMMA](docs/designs/tensor_memory.md).
+- **[UMMA controls](docs/designs/tensor_memory.md).** `VX_CFG_TCU_TMEM_COLS` sizes TMEM. `VX_CFG_TCU_WMMA_ENABLE` keeps
+  warp MMA available. *Why:* Size the accumulator and choose which instructions share the core. TCU counters report
+  operand waits, busy and idle cycles, other work and TMEM transfers.
+- **Operand reads.** `VX_CFG_TCU_UMMA_B_AHEAD` prefetches B. `VX_CFG_TCU_UMMA_A_BANKROW` combines A reads.
+  *Why:* Reduce operand waits. In the [RV32 measurement](https://github.com/vortexgpgpu/vortex/issues/823) (8 threads,
+  issue width 4, 64×64×256 GEMM), B ahead by two cut RTL cycles by 4%. Combining A reads alone increased them by 0.96%.
 
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
@@ -220,16 +224,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   depths, and hits and bypass responses share an output grant.
   *Why:* Match RTL backpressure and contention even in the default configuration.
 
-- **TCU selectors.** Move the old `VX_CFG_TCU_TYPE` backend to `VX_CFG_TCU_FEDP_TYPE` (default `TFR`). Use `VX_CFG_TCU_TYPE`
-  for `WMMA` (default), `WGMMA` or `UMMA`. Replace `-DVX_CFG_TCU_WGMMA_ENABLE` with `-DVX_CFG_TCU_TYPE_WGMMA`.
-  The derived `VX_CFG_TCU_WGMMA_ENABLE` enables shared tile buffers for both WGMMA and UMMA.
-  Only WGMMA includes warp-group instructions.
-  *Why:* Select the instruction set independently of the dot-product implementation.
-- **Launch registers and capability word.** All builds reserve `VX_DCR_KMU_TMEM_COLS` at `0x024`.
-  The exclusive `VX_DCR_KMU_STATE_END` moves from `0x024` to `0x025`. In `GPU_DEV_CAPS_EXT`, bits
-  `[22:12]` report TMEM columns and `[29:23]` report TCU blocks. The runtime in `caps.h` now checks
-  only reserved bits `[31:30]` for an absent extension word, previously `[31:12]`.
-  *Why:* Expose the launch budget and let the runtime read devices that set the new fields.
+- **TCU selectors.** Move backend selection from `VX_CFG_TCU_TYPE` to `VX_CFG_TCU_FEDP_TYPE` (default `TFR`). Use the former
+  for the ISA (`WMMA`, the default, `WGMMA` or `UMMA`). Replace `-DVX_CFG_TCU_WGMMA_ENABLE` with `-DVX_CFG_TCU_TYPE_WGMMA`.
+  *Why:* Select the ISA independently of the backend. Both WGMMA and UMMA use the same tile buffers.
+- **Launch registers.** All builds reserve `VX_DCR_KMU_TMEM_COLS` at `0x024`. The exclusive `VX_DCR_KMU_STATE_END`
+  moves from `0x024` to `0x025`. *Why:* The [dispatcher](docs/designs/cta_dispatch_architecture.md) needs each CTA's TMEM
+  budget to limit how many CTAs can run together.
+- **[Device capabilities](docs/designs/command_processor.md).** `GPU_DEV_CAPS_EXT` reports TMEM columns in bits
+  `[22:12]` and TCU blocks in `[29:23]`. *Why:* Checking only reserved bits `[31:30]` in `caps.h` keeps the runtime
+  from treating a word with these fields set as absent. Earlier runtimes checked `[31:12]`.
 
 - **Two TCU GEMM tests remain: `sgemm_tcu` (WMMA; `SPARSE`, MX) and `sgemm_tcu_wg` (WGMMA ping-pong; `USE_DXA`, `SPARSE`, MX, `MCAST`).** They replace
   the other ten `sgemm*_tcu*` apps and run their CI cases; wide copies and `vx_ldm`/`vx_stm` on, DXA with expect_tx and swizzle, 128^3 by

@@ -882,9 +882,9 @@ VX_CFG_TCU_ZERO_GATE_ENABLE = false
 # Instruction architecture. WGMMA adds warpgroup instructions to WMMA.
 # UMMA uses the same shared operand buffers with a single-thread issuer.
 VX_CFG_TCU_TYPE = "WMMA"
-# Shared tile-buffer path for both descriptor-based architectures.
+# Derived: 1 when VX_CFG_TCU_TYPE selects WGMMA or UMMA, the two that build the shared tile buffers.
 VX_CFG_TCU_WGMMA_ENABLE = "expr: $VX_CFG_TCU_TYPE_WGMMA or $VX_CFG_TCU_TYPE_UMMA"
-# Single-thread matrix instructions with tensor memory accumulators.
+# Derived: 1 when VX_CFG_TCU_TYPE selects the UMMA engine with tensor memory accumulators.
 VX_CFG_TCU_UMMA_ENABLE = "expr: $VX_CFG_TCU_TYPE_UMMA"
 # Keep warp MMA and its metadata instructions alongside UMMA.
 VX_CFG_TCU_WMMA_ENABLE = true
