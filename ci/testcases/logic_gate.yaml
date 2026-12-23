@@ -258,6 +258,7 @@ builds:
   dut: cache
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 65581}
   configs: ""
   interfaces: VX_cache_wrap
 
@@ -269,6 +270,7 @@ builds:
   dut: kmu
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 615}
   configs: ""
   interfaces: VX_kmu
 
@@ -310,6 +312,7 @@ builds:
   dut: lmem
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 147014}
   configs: >-
     -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
     -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1
@@ -336,6 +339,7 @@ builds:
   dut: dxa
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 22920}
   # arrive.expect_tx, which the sim_gate image leaves off.
   configs: -DVX_CFG_BAR_ARRIVE_TX_ENABLE
   interfaces: VX_dxa_core
@@ -349,6 +353,7 @@ builds:
   dut: tfu
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 47227}
   configs: ""
 
 # --- tensor ------------------------------------------------------------------
@@ -381,6 +386,7 @@ builds:
   dut: rtu
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 99669}
   configs: ""
   interfaces: VX_rtu_core
 
@@ -391,6 +397,7 @@ builds:
   dut: raster
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 20349}
   configs: ""
   interfaces: VX_raster_core
 
@@ -401,6 +408,7 @@ builds:
   dut: om
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 7155}
   configs: ""
   interfaces: VX_om_core
 
@@ -411,6 +419,7 @@ builds:
   dut: tex
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 163126}
   configs: ""
   interfaces: VX_tex_core
 
@@ -422,6 +431,7 @@ builds:
   dut: geom
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 73555}
   configs: ""
 
 # The cluster's geometry front end unit: the pipe above, its registered L2
@@ -432,6 +442,7 @@ builds:
   dut: geom_core
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 75346}
   configs: ""
   interfaces: VX_geom_core
 
@@ -447,6 +458,7 @@ builds:
   dut: cp
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 9266}
   configs: ""
   interfaces: VX_cp_core
 
@@ -483,6 +495,7 @@ builds:
   dut: display
   profile: fullgpu64
   xlen: 64
+  yosys: {area_budget_um2: 77546}
   configs: ""
   interfaces: VX_display
 
@@ -536,6 +549,7 @@ builds:
   profile: fullgpu64
   xlen: 64
   fpga: {opt_in: true}
+  yosys: {area_budget_um2: 485242}
   configs: -DVX_CFG_NUM_FPU_BLOCKS=1
 
 # The local memory with its multi-request engine, the other side of the
@@ -548,6 +562,7 @@ builds:
   profile: fullgpu64
   xlen: 64
   fpga: {opt_in: true}
+  yosys: {area_budget_um2: 83477}
   configs: >-
     -DVX_CFG_LMEM_MULTI_REQ_ENABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE
     -DVX_CFG_LMEM_TCU_RDPORT_DISABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=4
@@ -567,8 +582,12 @@ builds:
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
     -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
   variants:
-    wmma: -DVX_CFG_TCU_TYPE_WMMA
-    wgmma: -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE
+    wmma:
+      configs: -DVX_CFG_TCU_TYPE_WMMA
+      yosys: {area_budget_um2: 60215}
+    wgmma:
+      configs: -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE
+      yosys: {area_budget_um2: 112764}
 
 # The UMMA engine (tensor memory, the job sequencer, the CTA-pair copy path)
 # at FP16 under its unit-test wrapper, which drives two blocks: UMMA has a TCU
@@ -581,6 +600,7 @@ builds:
   dut: tcu_umma
   xlen: 64
   fpga: {opt_in: true}
+  yosys: {area_budget_um2: 327}
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
@@ -597,6 +617,7 @@ builds:
   dut: tcu_fedp
   xlen: 64
   fpga: {opt_in: true}
+  yosys: {area_budget_um2: 143649}
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_PE_RATIO=4
