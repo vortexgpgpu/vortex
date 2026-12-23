@@ -8,11 +8,11 @@
 // Takes an illegal-instruction trap with every field in window 1: x5 (t0) = a
 // and x37 = b before it. The handler, which must run in window 0, adds 1 to t0
 // and returns past the trap; back in window 1, x5 names x37 again and gets 2
-// added. h = t0 = a + 1 and r = x37 = b + 2 when the trap saves the windows,
+// added. hv = t0 = a + 1 and rv = x37 = b + 2 when the trap saves the windows,
 // enters the handler in window 0 and mret restores them. pad sets where the
 // window write sits in its 8-byte fetch word: at the lower half it fuses with
 // the trapping word, at the upper half decode takes it alone.
-#define RWIN_TRAP(pad, h, r)                                               \
+#define RWIN_TRAP(pad, hv, rv)                                             \
   __asm__ volatile(                                                     \
     ".option push\n\t"                                                  \
     ".option norvc\n\t"                                                 \
@@ -41,7 +41,7 @@
     "mret\n"                                                            \
     "3:\n\t"                                                            \
     ".option pop"                                                       \
-    : [h] "=&r"(h), [r] "=&r"(r)                                        \
+    : [h] "=&r"(hv), [r] "=&r"(rv)                                      \
     : [a] "r"(a), [b] "r"(b)                                            \
     : "t0", "t1", "t2", "memory")
 
