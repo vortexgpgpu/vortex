@@ -63,6 +63,9 @@ int main(int argc, char **argv) {
       std::cerr << "no copy response" << std::endl;
       return 2;
     }
+    // The stores' columns belong to the warps' CTA.
+    engine.tmem_used_ = (Engine::kAllocChunks == 32) ? ~0u : ((1u << Engine::kAllocChunks) - 1);
+    engine.tmem_owner_.fill(0);
     instr_trace_t stores[] = {instr_trace_t(1), instr_trace_t(2)};
     SimPortOutArray<instr_trace_t*> src(unit.get(), 2);
     for (uint32_t b = 0; b < 2; ++b) {

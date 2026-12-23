@@ -32,6 +32,7 @@
 #include <limits>
 #include <rvfloats.h>
 #include <type_traits>
+#include <unordered_map>
 
 using namespace vortex;
 
@@ -473,6 +474,7 @@ public:
     spans_.clear();
     steps_issued_ = 0;
     steps_done_ = 0;
+    committed_seq_.clear();
     for (auto& queue : op_skid_) {
       queue.clear();
     }
@@ -992,10 +994,12 @@ public:
             job.cols = s1 >> 16;
             job.a_base = s2;
             this->copy_check(job);
+            this->job_owner_check(job);
             this->span_post(job);
           } else {
             job.kind = tc_kind_t::MMA;
             this->job_decode(job, s1, s2, rs3_data.at(t0).u);
+            this->job_owner_check(job);
             this->span_post(job);
           }
           ops_.push_back(job);
@@ -1826,6 +1830,7 @@ public:
     uint32_t ncommit = 0;
     uint32_t bar[2] = {};
     uint32_t cnt[2] = {};
+    int32_t ccta[2] = {-1, -1}; // the CTA that issued each commit
     // MMA walk: the step to load next, and the step in E
     uint32_t ln = 0;
     uint32_t lm = 0;
@@ -1867,6 +1872,8 @@ public:
   struct tc_commit_t {
     uint32_t bar, cnt, wid;
     uint64_t target;
+    uint64_t seq; // the op that posted it: it covers that op and every earlier one
+    int32_t cta;  // the CTA that issued it: it settles only that CTA's ops
   };
 
   // Columns of one K step's metadata per lane: a lane holds, from bit 0, the
@@ -2125,9 +2132,27 @@ public:
 
   // ---- contract checker ----
 
+  // An op settles when a commit that covers it arrives: the software may
+  // touch its columns only after waiting for that commit's barrier. Only a
+  // commit of the op's own CTA counts, so another CTA's commit does not stand
+  // in for a wait this CTA skipped.
   void span_settle() {
-    while (!spans_.empty() && spans_.front().steps <= steps_done_) {
-      spans_.pop_front();
+    spans_.erase(std::remove_if(spans_.begin(), spans_.end(),
+                                [&](const tc_span_t &sp) {
+                                  auto it = committed_seq_.find(sp.cta);
+                                  return it != committed_seq_.end() && sp.seq < it->second;
+                                }),
+                 spans_.end());
+  }
+
+  // Columns [lo, hi) lie in chunks the CTA allocated.
+  void owner_check(const char *op, int32_t cta, uint32_t lo, uint32_t hi) const {
+    for (uint32_t i = lo / kAllocCols; i * kAllocCols < hi; ++i) {
+      if (!((tmem_used_ >> i) & 1u) || tmem_owner_.at(i) != cta) {
+        std::cout << "Error: TMEM contract violation: " << op << " (cta=" << cta << ") of columns ["
+                  << lo << ", " << hi << "), which the CTA has not allocated" << std::endl;
+        std::abort();
+      }
     }
   }
 
@@ -2148,15 +2173,18 @@ public:
         std::abort();
       }
     }
+    this->owner_check(op, cta, lo, hi);
   }
 
   // An MMA's prologue reads its A and metadata columns with no write-back
   // check: an earlier op still writing them breaks the ordering contract.
+  // The engine runs ops in order, so an op whose writes are back is no
+  // hazard to a later op's reads, commit or not.
   void pro_check(const tj_t &job) {
     this->span_settle();
     uint32_t side = side_cols(job);
     for (auto &s : spans_) {
-      if (s.seq >= job.seq) {
+      if (s.seq >= job.seq || s.steps <= steps_done_) {
         continue;
       }
       bool a_hit = job.a_tmem && job.a_base < s.d_hi && s.d_lo < job.a_base + kFedpWords;
@@ -2174,7 +2202,9 @@ public:
     return vt::mx_scale_format(job.fmt_s) ? mx_side_cols(job.n_frag) : (job.sparse ? kFragCols : 0);
   }
 
-  void span_post(const tj_t &job) {
+  // The columns an op writes (D, or a tc.cp's) and reads (A, and the
+  // metadata or scales).
+  tc_span_t job_span(const tj_t &job) const {
     tc_span_t s{job.cta, job.seq, 0, 0, 0, 0, 0, 0};
     if (job.kind == tc_kind_t::CP) {
       s.d_lo = job.taddr;
@@ -2191,7 +2221,20 @@ public:
         s.s_hi = job.side + cols;
       }
     }
-    spans_.push_back(s);
+    return s;
+  }
+
+  // A tc.mma or tc.cp uses only columns its CTA allocated.
+  void job_owner_check(const tj_t &job) const {
+    auto s = this->job_span(job);
+    const char *op = (job.kind == tc_kind_t::CP) ? "tc.cp" : "tc.mma";
+    this->owner_check(op, job.cta, s.d_lo, s.d_hi);
+    this->owner_check(op, job.cta, s.a_lo, s.a_hi);
+    this->owner_check(op, job.cta, s.s_lo, s.s_hi);
+  }
+
+  void span_post(const tj_t &job) {
+    spans_.push_back(this->job_span(job));
   }
 
   void span_ran(uint64_t seq) {
@@ -2219,6 +2262,8 @@ public:
     if (!simobject_->bar_arrive_out.try_send(arrive, kArrivalDelay - 1)) {
       return;
     }
+    auto &seq = committed_seq_[c.cta];
+    seq = std::max(seq, c.seq + 1);
     tc_commits_.pop_front();
   }
 
@@ -2228,7 +2273,7 @@ public:
       return false;
     }
     for (uint32_t c = 0; c < job.ncommit; ++c) {
-      tc_commits_.push_back({job.bar[c], job.cnt[c], job.wid, steps_issued_});
+      tc_commits_.push_back({job.bar[c], job.cnt[c], job.wid, steps_issued_, job.seq, job.ccta[c]});
     }
     return true;
   }
@@ -2261,6 +2306,7 @@ public:
     if (young != nullptr && young->ncommit < kOpCommits) {
       young->bar[young->ncommit] = bar;
       young->cnt[young->ncommit] = cnt;
+      young->ccta[young->ncommit] = cta;
       ++young->ncommit;
       return;
     }
@@ -2272,6 +2318,7 @@ public:
     job.ncommit = 1;
     job.bar[0] = bar;
     job.cnt[0] = cnt;
+    job.ccta[0] = cta;
     ops_.push_back(job);
   }
 
@@ -2651,7 +2698,11 @@ public:
     }
     // Last step loaded: the op leaves the engine and posts its commits; its
     // write-backs settle it. E keeps presenting the step from the op's copy.
-    this->job_post_commits(job);
+    // The load waited for the commits' room.
+    if (!this->job_post_commits(job)) {
+      std::cout << "Error: tc.mma " << job.seq << " left the engine without room for its commits!" << std::endl;
+      std::abort();
+    }
     this->span_ran(job.seq);
     e_last_ = std::move(job);
     e_job_ = &e_last_;
@@ -3359,6 +3410,8 @@ private:
   std::deque<tc_span_t> spans_; // unsettled ops, for the contract checker
   uint64_t steps_issued_ = 0;
   uint64_t steps_done_ = 0;
+  // Per CTA, the sequence number below which its ops are settled.
+  std::unordered_map<int32_t, uint64_t> committed_seq_;
   uint32_t port_last_ = VX_CFG_NUM_TCU_BLOCKS - 1; // the central port's last user
   uint32_t port_grant_ = VX_CFG_NUM_TCU_BLOCKS;    // this cycle's user, or none
   std::array<std::deque<instr_trace_t*>, VX_CFG_NUM_TCU_BLOCKS> op_skid_;
