@@ -830,11 +830,25 @@ public:
            << ", PC=0x" << std::hex << trace->PC << " (#" << std::dec << trace->uuid << ")");
   }
 
+  // Whether decode consumes this instruction alone: a window write that does
+  // not fuse with the next word of its fetch word (RTL VX_decode is_rwin).
+  static bool rwin_alone(const instr_trace_t* trace) {
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+    return Decoder::decode_rwin(trace->code).valid
+        && !(trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid);
+#else
+    __unused(trace);
+    return false;
+#endif
+  }
+
   // Decode passes an instruction straight into its warp's buffer, so a full
   // buffer holds it at the fetch output. The buffer's full flag is registered:
-  // a slot it frees this cycle takes an instruction from the next.
+  // a slot it frees this cycle takes an instruction from the next. A window
+  // write that decode consumes alone takes no buffer entry, so a full buffer
+  // does not hold it (RTL: fetch_if.ready = req_ready || is_rwin).
   bool fetch_offer(SimPortIn<instr_trace_t*>& decode_latch, instr_trace_t* trace) {
-    if (ibuf_queue_full_r_.at(trace->wid)) {
+    if (ibuf_queue_full_r_.at(trace->wid) && !rwin_alone(trace)) {
       if (!trace->log_once(true)) {
         DT(4, simobject_->name() << " ibuffer-stall: " << *trace);
       }
@@ -1056,9 +1070,7 @@ public:
   // Returns whether decode takes the next instruction of the fetch group in the
   // next cycle.
   bool decode_instr(instr_trace_t *trace) {
-    // the icache response took the buffer slot this instruction lands in
     auto& ibuffer = ibuffers_.at(trace->wid);
-    assert(!ibuffer->full());
 
     // Decode: fill trace metadata from instruction bits. The decoder
     // recognises RVC encoding (low 2 bits != 11), expands internally, and
@@ -1103,6 +1115,8 @@ public:
 #else
     auto instr = decoder_->decode(trace->code, trace->uuid);
 #endif
+    // the icache response took the buffer slot this instruction lands in
+    assert(!ibuffer->full());
     DP(1, "Instr: " << *instr << " (#" << trace->uuid << ")");
     trace->instr_ptr   = instr;
     trace->fu_type     = instr->get_fu_type();
