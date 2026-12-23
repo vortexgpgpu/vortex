@@ -795,6 +795,14 @@ public:
     return (config.mem_rsp_slice && !config.nc_enable) ? (MEM_REQ_DELAY - 1) : MEM_REQ_DELAY;
   }
 
+  // The bank's memory-request queue depth. The model may split that queue over the
+  // memory-side network's stages and the non-cacheable arbiter's input.
+  static uint32_t mreq_queue_size(const Cache::Config &config, const params_t &params) {
+    const uint32_t pipe = config.latency;
+    const uint32_t dirty = config.write_back ? std::max(config.mshr_size * 1u, (pipe + 2) * params.sectors_per_line) : 0;
+    return 1u << log2ceil(std::max(2 * pipe, dirty) + config.mreq_size);
+  }
+
   // Non-LLC AMO passthrough table capacity. Also partitions the memory-side
   // tag namespace and counts toward the response-sink credit on mem_rsp_in.
   static constexpr uint32_t AMO_PASSTHRU_CAP = 8;
@@ -856,6 +864,7 @@ public:
     for (auto &set : sets_) {
       set.reset();
     }
+    dirty_sectors_ = 0;
   }
 
   void flush_begin(bool walk) {
@@ -918,6 +927,9 @@ protected:
     pending_read_reqs_ = 0;
     pending_write_reqs_ = 0;
     pending_fill_reqs_ = 0;
+    resv_fills_ = 0;
+    mreq_kinds_.clear();
+    mreq_writes_ = 0;
     prefer_lazy_ = false;
     rand_ctr_ = 0;
     adm_seq_ctr_ = 0;
@@ -1257,6 +1269,9 @@ private:
 
     // 3) core request
     if (!this->core_req_in.empty()) {
+      if (this->mreqResvFull()) {
+        return;
+      }
 #if VX_CFG_EXT_A_ENABLED
       // A store-bearing atomic that hit holds new core requests off from its
       // lookup until its result is written back; the ordering guard defers a
@@ -1564,6 +1579,7 @@ private:
       }
 
       // Repurpose the victim way for the new line: all sectors invalid.
+      this->dropLine(victim_line);
       victim_line.reset();
       victim_line.tag = addr_tag;
       // Only a new line advances the FIFO pointer; a sector refill keeps it.
@@ -1724,7 +1740,7 @@ private:
       uint64_t byteen = amo_byteen(byte_off, width);
       sector_merge(hit_sec, store_block, byteen);
       if (config_.write_back) {
-        hit_sec.dirty = true;
+        this->markDirty(hit_sec);
         hit_sec.dirty_mask |= byteen;
       } else {
         // Write-through: emit a write of the merged word downstream.
@@ -1777,6 +1793,62 @@ private:
     }
   #endif
     this->mem_req_out.send(req, mem_req_delay_);
+    if (config_.write_back) {
+      mreq_kinds_.push_back(req.is_write());
+      mreq_writes_ += req.is_write();
+    }
+  }
+
+  // A fill takes its writeback room when its request is queued or its root
+  // enters the lazy queue, and gives it back when it installs.
+  void reserveFill() {
+    if (config_.write_back) {
+      ++resv_fills_;
+    }
+  }
+
+  // A write-back bank reserves each pending fill's writeback beats in its
+  // memory-request queue, so a fill never waits for room, and holds off core
+  // requests and flushes while both bounds are over their limits: the
+  // reservation (pending fills' beats and the queued writes), and the pushes
+  // still possible (the queue's occupancy and the dirty sectors, which only
+  // their writebacks can turn into pushes).
+  bool mreqResvFull() {
+    if (!config_.write_back) {
+      return false;
+    }
+    // The queue's reader takes requests in order: what it took left our
+    // mirror. Where the network's stages come first, the bank sees only them.
+    while (mreq_kinds_.size() > this->mem_req_out.size()) {
+      mreq_writes_ -= mreq_kinds_.front();
+      mreq_kinds_.pop_front();
+    }
+    const int64_t queue = mreq_queue_size(config_, params_);
+    const int64_t sec = params_.sectors_per_line;
+    const int64_t stages = config_.latency;
+    const int64_t resv = int64_t(resv_fills_) * sec + mreq_writes_;
+    if (resv <= queue - (stages + 1) * sec) {
+      return false;
+    }
+    const int64_t inc = config_.lazy_fetch ? 1 : 2;
+    const int64_t limit = queue - inc * (stages + 2) - (config_.lazy_fetch ? 1 : 0);
+    // over the bound once the dirty sectors pass the queue's free room
+    return int64_t(this->mem_req_out.size()) + dirty_sectors_ > limit;
+  }
+
+  // A sector becomes dirty: one more for the write-back bound.
+  void markDirty(sector_t &sec) {
+    if (!sec.dirty) {
+      ++dirty_sectors_;
+    }
+    sec.dirty = true;
+  }
+
+  // The valid dirty sectors a line drops when it is reset.
+  void dropLine(const line_t &line) {
+    for (const auto &sec : line.sectors) {
+      dirty_sectors_ -= (sec.valid && sec.dirty) ? 1 : 0;
+    }
   }
 
   // Emit a write-through store downstream, with the optional core response.
@@ -1901,7 +1973,9 @@ private:
         ++perf_stats_.evictions;
       }
       if (hit) {
-        set.lines.at(hit_id).sectors.at(sector_id).reset();
+        auto &probe_sec = set.lines.at(hit_id).sectors.at(sector_id);
+        dirty_sectors_ -= (probe_sec.valid && probe_sec.dirty) ? 1 : 0;
+        probe_sec.reset();
       }
 
       // Forward AMO downstream. Tag is rewritten so the response
@@ -1935,6 +2009,10 @@ private:
       if (!this->processFill(bank_req)) {
         return; // stall
       }
+      if (config_.write_back) {
+        VX_ASSERT(resv_fills_ != 0, "fill installs without a writeback reservation");
+        --resv_fills_;
+      }
       this->pipeFillPop(bank_req);
       pipe_req_.pop();
     } break;
@@ -1953,6 +2031,7 @@ private:
         const auto &sec = set.lines.at(resident_id).sectors.at(sector_id);
         if (sec.valid && sec.partial && sector_written(sec) && this->lazyRoom()) {
           lazy_q_.push(bank_req.mshr_id, 1);
+          this->reserveFill();
           DT(3, this->name() << " refetch-loop: " << bank_req);
           pipe_req_.pop();
           return;
@@ -1964,6 +2043,7 @@ private:
       fill.hart_id = bank_req.hart_id;
       fill.uuid    = bank_req.uuid;
       this->send_mem_req(fill);
+      this->reserveFill();
       DT(3, this->name() << " refetch-req: " << fill);
       ++pending_fill_reqs_;
       pipe_req_.pop();
@@ -2020,6 +2100,7 @@ private:
           fill.hart_id = bank_req.hart_id;
           fill.uuid    = bank_req.uuid;
           this->send_mem_req(fill);
+          this->reserveFill();
           ++pending_fill_reqs_;
         }
         pipe_req_.pop();
@@ -2052,7 +2133,7 @@ private:
         }
         sector_merge(hit_sec, bank_req.data, bank_req.byteen);
         if (config_.write_back) {
-          hit_sec.dirty = true;
+          this->markDirty(hit_sec);
           hit_sec.dirty_mask |= bank_req.byteen;
         }
 #if VX_CFG_EXT_A_ENABLED
@@ -2162,7 +2243,7 @@ private:
         if (bank_req.write) {
           sector_merge(hit_sec, bank_req.data, bank_req.byteen);
           if (config_.write_back) {
-            hit_sec.dirty = true;
+            this->markDirty(hit_sec);
             hit_sec.dirty_mask |= bank_req.byteen;
           } else {
             MemReq w;
@@ -2264,6 +2345,7 @@ private:
           DT(3, this->name() << " mshr-enqueue: " << bank_req);
           if (lazy_alloc || refetch_loop) {
             lazy_q_.push(mshr_id, 1);
+            this->reserveFill();
             DT(3, this->name() << (lazy_alloc ? " lazy-alloc: " : " refetch-loop: ") << bank_req);
           } else if (!fill_pending) {
             MemReq fill;
@@ -2273,6 +2355,7 @@ private:
             fill.hart_id   = bank_req.hart_id;
             fill.uuid  = bank_req.uuid;
             this->send_mem_req(fill);
+            this->reserveFill();
             DT(3, this->name() << " fill-req: " << fill);
             ++pending_fill_reqs_;
           }
@@ -2314,7 +2397,7 @@ private:
         while (flush_sector_idx_ < line.sectors.size()) {
           auto &sec = line.sectors.at(flush_sector_idx_);
           if (sec.valid && sec.dirty) {
-            if (this->mem_req_out.full())
+            if (this->mem_req_out.full() || this->mreqResvFull())
               return; // stall — resume at this sector next cycle
             MemReq mem_req;
             mem_req.addr = params_.mem_addr_sector(bank_id_, flush_set_idx_, line.tag, flush_sector_idx_);
@@ -2329,6 +2412,7 @@ private:
             }
             sec.dirty = false;
             sec.dirty_mask = 0;
+            --dirty_sectors_;
           }
           ++flush_sector_idx_;
         }
@@ -2381,7 +2465,7 @@ private:
       while (flush_sector_idx_ < line.sectors.size()) {
         auto &sec = line.sectors.at(flush_sector_idx_);
         if (sec.valid && sec.dirty) {
-          if (this->mem_req_out.full()) {
+          if (this->mem_req_out.full() || this->mreqResvFull()) {
             return;
           }
           MemReq mem_req;
@@ -2400,9 +2484,11 @@ private:
       }
       flush_sector_idx_ = 0;
       flush_line_counted_ = false;
+      this->dropLine(line);
       line.reset();
     } else {
       for (auto &line : set.lines) {
+        this->dropLine(line);
         line.reset();
       }
     }
@@ -2606,6 +2692,13 @@ private:
   uint64_t pending_read_reqs_;
   uint64_t pending_write_reqs_;
   uint64_t pending_fill_reqs_;
+  // Write-back admission: the fills that hold their writeback room, the kind
+  // of each request this bank has queued toward memory, oldest first, with
+  // the writes among them, and the valid dirty sectors the bank holds.
+  uint32_t resv_fills_ = 0;
+  int64_t dirty_sectors_ = 0;
+  std::deque<bool> mreq_kinds_;
+  uint32_t mreq_writes_ = 0;
   uint32_t rand_ctr_;
   uint64_t adm_seq_ctr_;  // bank admission-order stamp (see bank_req_t::adm_seq)
 
