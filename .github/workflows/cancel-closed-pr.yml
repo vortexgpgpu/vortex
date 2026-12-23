@@ -1,0 +1,62 @@
+name: Cancel CI of closed PRs
+
+# A closed pull request's runs verify nothing anyone will merge, but a run
+# started before the close keeps its jobs on the org's 20 hosted job slots until
+# it ends: closing a pull request cancels nothing, and the CI concurrency group
+# cancels a run only for a newer push. This cancels the closed pull request's
+# unfinished pull_request runs, merged or not.
+#
+# pull_request_target, so a pull request from a fork gets a token that can
+# cancel. Nothing here checks out or runs the pull request's code: the job reads
+# only the event's fields and calls the Actions API. See
+# docs/designs/continuous_integration.md §4.7.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  actions: write
+  pull-requests: read
+
+jobs:
+  cancel:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Cancel the closed pull request's runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          CLOSED_AT: ${{ github.event.pull_request.closed_at }}
+        run: |
+          set -uo pipefail
+          # This job can wait an hour for a slot: a pull request reopened
+          # meanwhile keeps its runs.
+          state=$(gh api "repos/$REPO/pulls/$PR" --jq .state) || exit 0
+          if [ "$state" != closed ]; then
+            echo "#$PR was reopened; nothing to cancel"; exit 0
+          fi
+          # Another open pull request on the same head commit keeps the runs
+          # GitHub could not tie to a pull request (a fork's runs list none).
+          shared=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
+                     --jq ".[] | select(.head.sha == \"$SHA\") | .number" | wc -l)
+          for st in queued in_progress waiting pending requested; do
+            # A run of this pull request (or, untied, of this commit with no
+            # other open pull request), started before the close: a reopen's
+            # new run is never cancelled.
+            gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=pull_request&status=$st&per_page=100" \
+              --jq ".workflow_runs[]
+                    | select(.created_at <= \"$CLOSED_AT\")
+                    | select(([.pull_requests[].number] | index($PR)) != null
+                             or (.pull_requests == [] and $shared == 0))
+                    | .id"
+          done | sort -u | while read -r id; do
+            # force-cancel: a plain cancel leaves queued jobs waiting for a slot.
+            if gh api -X POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null; then
+              echo "cancelled run $id"
+            else
+              echo "::warning::could not cancel run $id"
+            fi
+          done
