@@ -85,17 +85,23 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
 `ifdef VX_CFG_TCU_UMMA_ENABLE
     // A CTA's TMEM budget, a power-of-two run of 32-column chunks, counts toward
     // occupancy like its LMEM: m CTAs fit iff m budgets fit the core's TMEM.
-    function automatic logic [31:0] tmem_budget(input logic [31:0] cols);
-        tmem_budget = 32;
+    // tmem_budget_max(m) is the largest budget of which m copies fit in
+    // TMEM_COLS (0 when not even 32 columns do), a constant per m. m CTAs fit
+    // iff the requested columns are at most tmem_budget_max(m), so slot m is
+    // one compare against a constant, as in lmem_slots_fit.
+    // The budgets run from 32 to 1024 columns, the most TMEM_COLS allows.
+    `STATIC_ASSERT(`VX_CFG_TCU_TMEM_COLS <= 1024, ("tmem_budget_max tries budgets up to 1024 columns"))
+    function automatic logic [31:0] tmem_budget_max(input integer m);
+        tmem_budget_max = 0;
         for (integer i = 0; i < 6; ++i) begin
-            if (tmem_budget < cols) begin
-                tmem_budget = tmem_budget << 1;
+            if ((32 << i) * m <= `VX_CFG_TCU_TMEM_COLS) begin
+                tmem_budget_max = 32 << i;
             end
         end
     endfunction
     function automatic logic [`VX_CFG_NUM_WARPS-1:0] tmem_slots_fit(input logic [31:0] cols);
         for (integer m = 1; m <= `VX_CFG_NUM_WARPS; ++m) begin
-            tmem_slots_fit[m-1] = (m == 1) || (cols == 0) || (tmem_budget(cols) * m <= `VX_CFG_TCU_TMEM_COLS);
+            tmem_slots_fit[m-1] = (m == 1) || (cols <= tmem_budget_max(m));
         end
     endfunction
 `endif
@@ -168,7 +174,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
 
     wire kmu_bus_if_fire = kmu_bus_if.valid && kmu_bus_if.ready;
 `ifdef VX_CFG_TCU_UMMA_ENABLE
-    `RUNTIME_ASSERT (~(kmu_bus_if_fire && dcr_tmem_cols != 0) || tmem_budget(dcr_tmem_cols) <= `VX_CFG_TCU_TMEM_COLS,
+    `RUNTIME_ASSERT (~kmu_bus_if_fire || dcr_tmem_cols <= tmem_budget_max(1),
         ("%t: %s: a CTA TMEM budget of %0d columns exceeds the %0d of a core", $time, INSTANCE_ID, dcr_tmem_cols, `VX_CFG_TCU_TMEM_COLS))
 `endif
 
