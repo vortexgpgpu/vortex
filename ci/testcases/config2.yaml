@@ -77,13 +77,13 @@ tests:
   - rtlsim
   dir: tests/riscv/isa
   target: run-{driver}-32i
-  configs: "-DEXT_M_DISABLE -DEXT_F_DISABLE"   # dropped compound build-config
+  configs: "-DVX_CFG_EXT_M_DISABLE -DVX_CFG_EXT_F_DISABLE"   # dropped compound build-config
 - id: demo-1
   via: blackbox
   drivers:
   - rtlsim
   app: demo
-  configs: -DEXT_ZICOND_DISABLE
+  configs: -DVX_CFG_EXT_ZICOND_DISABLE
 - id: mstress-1
   via: blackbox
   drivers:

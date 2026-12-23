@@ -29,10 +29,10 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
     // Pipeline drain status of the scheduler's warps, by SFU-block-local warp id
     wire [SFU_BLOCK_WARPS-1:0] warp_pending_alm_empty;
 
-    // Each LSU block's memory scheduler is empty, and the translation path
-    // drained (MMU_EMPTY_W status bits: none of this core's data requests is in
-    // its dMMU lanes or on the link to the dcache, and none waits at the dMMU
-    // input). VX_wctl_unit ANDs those of the LSU blocks that serve the warp,
+    // Each LSU block's memory scheduler is empty, and the data path has
+    // drained (no waiting core request, no request in the dMMU or link,
+    // and no store in a shared dcache input arbiter for this core).
+    // VX_wctl_unit ANDs those of the LSU blocks that serve the warp,
     // and the MMU bits, to gate BAR (both vx_barrier and vx_barrier_arrive)
     // so the barrier acts as a SMEM/GMEM fence — the warp's pending LSU memory
     // ops finish before it suspends or its barrier arrival is registered.

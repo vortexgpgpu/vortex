@@ -414,10 +414,11 @@ def _expand_threads(entry):
 
 
 def lint_config_knobs(cases, root):
-    """Every -DVX_CFG_* a case sets names a knob of VX_config.toml.
+    """Every -DVX_CFG_* a case sets names a knob of VX_config.toml, and no -D
+    names a knob without its VX_CFG_ prefix.
 
     gen_config.py rejects such a build; the lint names the case before any
-    build, by the same rule (gen_config.unknown_knobs). The synthesis builds'
+    build, by the same rules (gen_config.unknown_knobs, unprefixed_knobs). The synthesis builds'
     flags are ci/config_lint.py's.
     """
     import gen_config
@@ -425,9 +426,13 @@ def lint_config_knobs(cases, root):
     errors = []
     for c in cases:
         configs = _subst(c.configs, c.xlens[0])
-        for knob in gen_config.unknown_knobs(cfg, gen_config._parse_defines(configs.split())):
+        defs = gen_config._parse_defines(configs.split())
+        for knob in gen_config.unknown_knobs(cfg, defs):
             errors.append("{}: configs set {}, which VX_config.toml does not define "
                           "(renamed or removed?)".format(c.id, knob))
+        for name in gen_config.unprefixed_knobs(cfg, defs):
+            errors.append("{}: configs set {}, a knob without its VX_CFG_ prefix "
+                          "(use -DVX_CFG_{})".format(c.id, name, name))
     return errors
 
 

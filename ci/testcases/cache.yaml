@@ -11,39 +11,39 @@ tests:
   drivers:
   - rtlsim
   app: demo
-  configs: -DLMEM_DISABLE
+  configs: -DVX_CFG_LMEM_DISABLE
   flags: --perf=1
 - id: demo-2
   via: blackbox
   drivers:
   - simx
   app: demo
-  configs: -DLMEM_DISABLE
+  configs: -DVX_CFG_LMEM_DISABLE
   flags: --perf=1
 - id: sgemm-1
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
 - id: sgemm-2
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DICACHE_DISABLE -DDCACHE_DISABLE
+  configs: -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE
 - id: sgemm-3
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DDCACHE_DISABLE
+  configs: -DVX_CFG_DCACHE_DISABLE
 - id: sgemm-4
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DICACHE_DISABLE
+  configs: -DVX_CFG_ICACHE_DISABLE
 - id: io_addr-1
   via: blackbox
   drivers:
@@ -55,7 +55,7 @@ tests:
   drivers:
   - rtlsim
   app: io_addr
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DICACHE_DISABLE -DDCACHE_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: io_addr-3
   via: blackbox
   drivers:
@@ -67,13 +67,13 @@ tests:
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DLMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_LMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-6
   via: blackbox
   drivers:
   - simx
   app: sgemm
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DLMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_LMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-7
   via: blackbox
   drivers:

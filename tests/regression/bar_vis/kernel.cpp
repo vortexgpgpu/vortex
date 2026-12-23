@@ -50,7 +50,32 @@ static void check_stress(kernel_arg_t* __UNIFORM__ arg) {
     return;
   }
 
+  if (arg->mode == 5 && !(blockIdx.x & 1)) {
+    // Put a second store behind the first on one port. The reader uses
+    // the other LSU block and has no stores of its own to drain.
+    auto buf = reinterpret_cast<volatile uint32_t *>(arg->buf_addr) + blockIdx.x * T;
+    uint32_t stale = 0;
+    for (uint32_t r = 0; r < arg->rounds; ++r) {
+      const uint32_t expected = 0x5a000000u ^ r;
+      if (warp == 0) {
+        buf[t + lanes] = r;
+        buf[t] = expected;
+      }
+      __syncthreads();
+      if (warp == 1) {
+        stale += buf[t - lanes] != expected;
+      }
+      __syncthreads();
+    }
+    reinterpret_cast<uint32_t *>(arg->err_addr)[gid] = stale;
+    return;
+  }
+
   if (blockIdx.x & 1) {
+    // Leave the reader port clear while the writer competes for the shared bank.
+    if (arg->mode == 5 && (warp & 1)) {
+      return;
+    }
     auto src = reinterpret_cast<const volatile uint32_t*>(arg->junk_addr);
     uint32_t acc = 0;
     uint32_t i = gid * BAR_TEST_LINE_WORDS;
