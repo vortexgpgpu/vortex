@@ -117,7 +117,7 @@ Conventions:
 |---|---|---|
 | `VX_CFG_PLATFORM_MEMORY_NUM_BANKS` | `2` | External memory banks (AXI memory ports) of the platform; the simulators model one DRAM channel per bank. |
 | `VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH` | `48 if $VX_CFG_XLEN_64 else 32` | Byte-address width in bits of the platform memory across all banks: 48 at XLEN 64, else 32. |
-| `VX_CFG_PLATFORM_MEMORY_DATA_SIZE` | `64` | Data width in bytes of each platform memory bank's port. |
+| `VX_CFG_PLATFORM_MEMORY_DATA_SIZE` | `64` | Data width in bytes of each platform memory bank's port; holds at least one last-level sector (VX_CFG_L3_SECTOR_SIZE). |
 | `VX_CFG_PLATFORM_MEMORY_INTERLEAVE` | `1` | 1 selects the memory bank from the low block-address bits (block interleaving); 0 from the top bits, one contiguous range per bank. |
 | `VX_CFG_PLATFORM_MEMORY_PEAK_BW` | `460000` | 460 GB/s |
 | `VX_CFG_PLATFORM_CLOCK_RATE` | `400` | Core clock in MHz, reported to software as the device clock rate and used by the DRAM model and the miss-tracking depth sizing. |

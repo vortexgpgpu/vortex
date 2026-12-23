@@ -313,6 +313,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`VX_fpu_fpnew` no longer patches cvfpu:** F2F infinity/tininess, div/sqrt NaN-boxing, 0/0 DZ and FP32-only int64
   conversions come from cvfpu as is. *Why:* FPnew is optional (STD is the default); its bugs belong upstream. See
   [floating_point_unit.md](docs/designs/floating_point_unit.md) §5.
+- **Narrow platform beats are rejected** (`VX_CFG_PLATFORM_MEMORY_DATA_SIZE` below the last-level sector); rtlsim's split path is
+  gone. *Why:* No profile or card uses them, SimX refused them, and only rtlsim kept split beats in order.
 - **`fcsr` (`frm`, `fflags`) is documented to belong to the warp slot**, not the CTA or launch: a kernel that changes `frm`
   restores it, one that reads `fflags` clears them first. See `vx_intrinsics.h` and the FPU doc §2.1.
 - **Global barrier ids are documented to share the CTA-slot-0 local barrier ids.** `gbarrier(id)` uses the state of `barrier(id)`
