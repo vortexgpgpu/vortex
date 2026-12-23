@@ -135,6 +135,35 @@ clients. Binding requires a single cluster with L2 as the last-level cache,
 matching channel and port counts, and matching sector and transfer sizes.
 SimX and rtlsim support this mapping. XRT and OPAE reject it.
 
+**Measured gain and cost (2026-12-24).** The build is RV64 with four cores
+of eight warps by 32 threads, four D-cache banks, four L2 banks, four DRAM
+channels, a 20-cycle link and two DXA workers on two ports
+(`VX_CFG_DXA_PREFER_IDLE=0`). It groups two sockets per switch with four
+uplinks each (eight inputs) and binds the slices. Each row turns one control
+back to its default and keeps the rest. The DRAM front end follows binding
+alone, so the binding row also swaps it: with binding the channels sit
+behind the address adapter, without it the L2 ports reach them directly.
+Cycles are whole-kernel RTL (fsim) counts, built / not built; both sides
+retire the same instructions. Beacon builds the `Vortex` top (`vortex` DUT)
+with the same defines and `-DVX_CFG_NUM_CORES=4 -DVX_CFG_L2_ENABLE`.
+
+| Control | `vecadd -n16384` | `sgemm2_dxa -n64 -t8 -m2` | FPGA levels / LUTs / FFs, built vs not | ASIC stages / cells, built vs not |
+|---|---:|---:|---:|---:|
+| Groups of two (vs private links) | 6,233 / 6,277 (-0.7%) | 64,766 / 63,178 (+2.5%) | 22 / 2,168,071 / 2,221,614 vs 22 / 2,255,327 / 2,361,582 | 36 / 42,588,787 vs 42 / 43,071,728 |
+| Four uplinks (vs eight) | 6,233 / 6,336 (-1.6%) | 64,766 / 63,228 (+2.4%) | 22 / 2,168,071 / 2,221,614 vs 22 / 2,295,094 / 2,408,360 | 36 / 42,588,787 vs 42 / 43,304,467 |
+| Slice binding | 6,233 / 6,304 (-1.1%) | 64,766 / 61,729 (+4.9%) | 22 / 2,168,071 / 2,221,614 vs 17 / 2,168,351 / 2,220,084 | 36 / 42,588,787 vs 36 / 42,578,122 |
+
+Grouping and the narrower uplink save 3.9% and 5.5% of the LUTs and six
+ASIC stages each, at the same FPGA depth. Binding saves no area and adds
+five FPGA levels: the deepest path starts at an uplink's buffer (a private
+link's without grouping), passes the slice select and the bound L2 input
+crossbar's round-robin, and ends in the request buffer of the command
+processor's L2 port. On the DXA-fed GEMM each control costs cycles, binding
+4.9%; these are single runs at memory latency 0, and the full combination
+moves by 9% between latencies 0 and 4 (59,381 to 64,766 cycles). SimX counts
+57,811 cycles for that GEMM in the full combination, 10.7% fewer than the
+RTL.
+
 ---
 
 ## 2. Request ABI and operation set
@@ -323,6 +352,23 @@ or fewer equal groups without changing the word size. Each group can
 issue one word per round. For example, eight RV64 lanes and a 64-byte
 word normally use one channel. Two channels let lanes 0–3 access one
 word while lanes 4–7 access another in the same round.
+
+Measured (2026-12-24) on one `h200s` core (RV64, 64 warps of
+32 threads, four LSU blocks of eight lanes, 64-byte words), two channels
+against one change whole-kernel RTL (fsim) cycles by +7.1% for
+`vecadd -n16384` (13,850 against 12,934), -7.6% for `sgemm2 -n64 -t4`
+(61,430 against 66,493) and -0.8% for `sgemm2 -n64 -t8` (37,810 against
+38,116), with the same instructions. Beacon, on an earlier base of this
+change, builds the `logic_gate` core entry at profile `h200s` with `-DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_THREADS=32
+-DVX_CFG_NUM_WARPS=64`: the core grows from 2,728,691 to 2,735,292 LUTs and
+from 1,918,384 to 1,935,240 flip-flops at 26 levels (ASIC: 31,879,887 to
+31,920,767 cells, 45 stages). The data cache is `VX_cache_top` at the same
+profile with `NUM_REQS`, `MEM_PORTS`, `NUM_BANKS`, `CRSQ_SIZE` and
+`MSHR_SIZE` set to the socket's `DCACHE_NUM_REQS`, `L1_MEM_PORTS`,
+`DCACHE_NUM_BANKS`, `VX_CFG_DCACHE_CRSQ_SIZE` and `VX_CFG_DCACHE_MSHR_SIZE`
+instead of the wrapper's defaults; with eight request ports against four it
+grows from 1,169,497 to 1,180,418 LUTs and from 102,557 to 119,004
+flip-flops at 13 levels (ASIC: 44,515,617 to 44,586,633 cells, 23 stages).
 
 In the default configuration a warp's
 coalesced footprint (`lanes × XLEN/8`) is split into `footprint/WORD` requests,

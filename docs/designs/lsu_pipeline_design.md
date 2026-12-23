@@ -592,7 +592,10 @@ A negative change is a gain.
 | `sgemm2_dxa -n64 -t8 -m2` | 142,495 | 78,859 | -44.7% | 477,669 | 354,996 | -25.7% |
 | `lmem_access -n16 -s` | 1,239,431 | 982,690 | -20.7% | 115,366 | 115,098 | -0.2% |
 
-Beacon measures the LMEM unit in the same two configurations
+Beacon measures the LMEM unit in the same two configurations: the
+`logic_gate` lmem entry at profile `h200s` with `-DVX_CFG_NUM_CORES=1`, or
+with no profile and the small core's defines, plus
+`-DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_NUM_LSU_BLOCKS=4 -DVX_CFG_LMEM_NUM_BANKS=16`
 (levels / LUTs / flip-flops for the FPGA, stages / cells / flip-flops for
 ASAP7):
 
@@ -611,6 +614,28 @@ keeps. The row engines are therefore
 off by default and enabled in the `h200s` profile, which `h200g2` extends.
 These are LMEM-unit costs only: whole-core area and placed Fmax were not
 measured.
+
+**Byte merging and the tensor read port on the H200 core (2026-12-24).**
+The `h200s` core above, with row engines, byte merging and the tensor read
+port as the profile sets them, turns one off at a time. Byte merging off
+means no store merging, since row engines exclude four-byte merging. Cycles
+are whole-kernel RTL (fsim) counts, built / not built, with the same
+instructions; Beacon measures the LMEM unit with the `logic_gate` lmem
+entry at profile `h200s` and `-DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_THREADS=32
+-DVX_CFG_NUM_WARPS=64`, on an earlier base of this change whose LMEM unit
+this tree keeps.
+
+| Mechanism | Input | Cycles | FPGA built vs not | ASIC built vs not |
+|---|---|---:|---:|---:|
+| Byte merging | `sgemm2 -n64 -t4` | 61,430 / 63,312 (-3.0%) | 12 / 57,525 / 45,524 vs 12 / 52,796 / 45,524 | 21 / 373,372 vs 21 / 347,588 |
+| | `sgemm2 -n64 -t8` | 37,810 / 40,212 (-6.0%) | | |
+| | `lmem_access -n16 -s`, `LMEM_ROW_ORDER` | 967,380 / 1,004,693 (-3.7%) | | |
+| Tensor read port | `sgemm_tcu_umma -m64 -n16 -k128` | 7,071 / 7,071 (0.0%) | 12 / 57,525 / 45,524 vs 12 / 57,281 / 45,523 | 21 / 373,372 vs 20 / 372,585 |
+| | `sgemm_tcu_umma -m128 -n128 -k256` | 23,882 / 29,645 (-19.4%) | | |
+
+Byte merging adds 9.0% LUTs and 7.4% cells to the unit for 3.0% to 6.0%
+fewer cycles. The tensor read port adds 244 LUTs and one ASIC stage; it
+saves nothing on the small GEMM and 19.4% of the cycles on the larger one.
 
 ### 5.3 Global path
 

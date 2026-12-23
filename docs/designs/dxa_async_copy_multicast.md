@@ -158,6 +158,32 @@ their arbiter are at most 10 logic levels.
 Packing costs 13,144 LUTs and 33,315 flip-flops over the unpacked DXA unit
 (fpga) and 71,501 cells (asic), mostly the worker buffers.
 
+**Measured gain and cost (2026-12-23).** Each row turns one mechanism off
+in the `h200s` profile reduced to one core (RV64, 64 warps of 32 threads,
+16 workers, two ports, packing on, `VX_CFG_DXA_PREFER_IDLE=0`) and keeps
+the rest. Cycles are whole-kernel RTL (fsim) counts, built / not built; a
+negative change is a gain. Both sides retire the same instructions on every
+input. `dxa_copy -d2` is the copy bandwidth benchmark (2-D tiles of whole
+64-byte lines). Beacon measures `VX_dxa_core_top` with `GMEM_OUT_PORTS` set
+to `VX_CFG_DXA_MEM_PORTS` instead of the wrapper's one port per worker, and
+the `logic_gate` dxa entry switched to profile `h200s` with
+`-DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=64`
+(levels / LUTs / flip-flops for the FPGA, stages / cells for ASAP7).
+
+| Mechanism | `dxa_copy -d2` | `sgemm2_dxa -n64 -t8 -m1` | `dxa_copy -d2 -s1 64` | FPGA built / not | ASIC built / not |
+|---|---:|---:|---:|---:|---:|
+| Two read ports | 37,400 / 46,916 (-20.3%) | 72,062 / 71,913 (+0.2%) | 10,979 / 11,300 (-2.8%) | 17 / 228,929 / 179,706 vs 17 / 229,680 / 181,191 | 33 / 1,525,153 vs 33 / 1,528,127 |
+| Idle preference | 37,536 / 37,400 (+0.4%) | 72,371 / 72,062 (+0.4%) | 11,080 / 10,979 (+0.9%) | 18 / 228,959 / 179,738 vs 17 / 228,929 / 179,706 | 33 / 1,525,324 vs 33 / 1,525,153 |
+| Row packing | 37,400 / 46,917 (-20.3%) | 72,062 / 71,766 (+0.4%) | 10,979 / 11,362 (-3.4%) | 17 / 228,929 / 179,706 vs 17 / 215,785 / 146,391 | 33 / 1,525,153 vs 33 / 1,453,652 |
+
+The second port saves a fifth of the cycles on the bandwidth benchmark and
+adds no area to the unit: one arbiter per port over half the workers is
+smaller than one over all 16. Row packing saves as much on that benchmark
+for 13,144 LUTs (+6.1%) and 33,315 flip-flops (+22.8%) of worker buffers,
+with no deeper path. On the smaller inputs neither moves cycles by more than
+3.4%. Idle preference costs 30 LUTs and one FPGA level, and is slower on all
+three inputs.
+
 | Module | Role |
 |---|---|
 | [`VX_dxa_pkg.sv`](../../hw/rtl/dxa/VX_dxa_pkg.sv) | Types/params: `dxa_req_data_t`, `dxa_launch_t`, `dxa_desc_t`, `dxa_setup_params_t` (incl. `dest_kmajor`, `per_lane_stride_bytes`, `elem_bytes`). |
