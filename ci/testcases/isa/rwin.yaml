@@ -52,3 +52,24 @@ tests:
   configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=2
   env: {KEYS: 64}
   shape: {warps: 2}
+# Window code the cases above do not reach: long integer multiply-accumulate
+# carry chains (IMUL results and their carries in windowed registers).
+- id: parity-rwin-bigmul
+  check: model_parity
+  via: blackbox
+  app: rp_bigmul
+  args: -n64 -i2
+# FP butterflies and twiddles (FPU operands in windowed registers) between
+# strided loads and stores.
+- id: parity-rwin-fft
+  check: model_parity
+  via: blackbox
+  app: rp_fft
+  args: -b16
+# FP-to-int8 quantization (conversions and a row-wide max reduction) over a
+# row held in windowed registers.
+- id: rwin-epilogue
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: rp_epilogue
+  args: -r64
