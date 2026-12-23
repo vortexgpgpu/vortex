@@ -719,11 +719,12 @@ builds:
 # the LMEM row engines, byte merging and tensor read port (h200s), the SM
 # groups with their uplinks and the slice-bound L2 (h200g2). h200s at one SM
 # behind the AFU top. h200g2 at four SMs, two groups of two with two uplinks
-# each. The AFU tops refuse slice binding (Vortex_gpu.sv), so this build is
-# the Vortex top, without the command processor and AXI adapters that
-# gpu_h200s measures. It keeps the profile's 32 slices: at four, a slice's
-# data RAM (40960 x 512 bits) is past what CIRCT lowers (see
-# circt_elaborate.sh).
+# each. The AFU tops refuse slice binding, so gpu_h200g2 builds the Vortex
+# top, without the command processor and AXI adapters gpu_h200s has. It keeps
+# the profile's 32 L2 slices: with 4 slices a slice's data RAM (40960 x 512
+# bits) is too large for CIRCT to lower (see circt_elaborate.sh). The
+# full-width networks these four SMs do not reach
+# have unit builds of their own.
 - id: gpu_h200s
   platforms: [fpga, asic]
   group: gpu
@@ -745,3 +746,26 @@ builds:
   configs: >-
     -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
     -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=2
+
+# The networks of the full h200g2 that the four-SM build narrows. llc_h200g2:
+# the full L2, whose bound bypass crossbars take 64 uplinks (two groups of
+# 32). noc_h200g2: one group's 64-port switch, whose delivery counters take up
+# to 32 lane deliveries a cycle.
+- id: llc_h200g2
+  platforms: [fpga, asic]
+  group: gpu
+  opt_in: true
+  dut: llc
+  interfaces: VX_cache_wrap
+  xlen: 64
+  profile: h200g2
+  configs: ""
+
+- id: noc_h200g2
+  platforms: [fpga, asic]
+  group: gpu
+  opt_in: true
+  dut: noc
+  xlen: 64
+  profile: h200g2
+  configs: ""

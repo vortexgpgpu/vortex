@@ -698,14 +698,17 @@ The group also holds the H200 memory system. `gpu_h200s` is one SM of the
 `h200s` profile at the `top` DUT. `gpu_h200g2` is four SMs of `h200g2` in two
 groups with two uplinks each and the profile's 32 L2 slices. The AFU tops
 refuse slice binding, so it builds the `vortex` DUT, without the command
-processor. Each was measured once on each platform with the DXA row-packing
-and KMU budget changes (Beacon bf6d2b5ac, one build per job; peak is the
-job's):
+processor. `llc_h200g2` and `noc_h200g2` build the full `h200g2` L2, whose
+bypass crossbars take the uplinks of 32 SMs, and one group's 64-port switch:
+the networks the four SMs narrow. Each was measured once on each platform
+(Beacon bf6d2b5ac, one build per job; peak is the job's):
 
 | build | fpga time | fpga peak | asic time | asic peak | fpga end points |
 |---|---|---|---|---|---|
 | `gpu_h200s` | 10 min | 13.3 GiB | 14 min | 11.9 GiB | 3.1 M |
 | `gpu_h200g2` | 15 min | 16.7 GiB | 16 min | 23.7 GiB | 10.2 M |
+| `llc_h200g2` | 38 min | 20.4 GiB | 36 min | 20.4 GiB | 2.9 M |
+| `noc_h200g2` | 1 min | 6.6 GiB | 1 min | 7.7 GiB | 0.8 M |
 
 The group is opt-in in the gate (`ci/logic_gate.py -b gpu -j 1`) and its own
 tier, `timing_gpu`, in the catalog, so no CI sweep picks it up.
