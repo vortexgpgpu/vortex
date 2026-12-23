@@ -43,8 +43,10 @@ using namespace vortex;
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
 MemReqMerge::Ptr Socket::dxa_req_port(const char* name, bool noc) {
-  // Only the direct, unbuffered arbiter has to hold a stalled grant.
-  return MemReqMerge::Create(name, 2, 1, !noc);
+  // Only the direct, unbuffered arbiter has to hold a stalled grant. Ahead of
+  // a steer in the socket's domain it is combinational; otherwise it registers
+  // the crossing into the uncore.
+  return MemReqMerge::Create(name, 2, kMemPortsSteered ? 0 : 1, !noc);
 }
 #endif
 

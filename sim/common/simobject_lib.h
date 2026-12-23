@@ -331,6 +331,8 @@ private:
 
 // A priority merge appends the selected input to the low tag bits.
 // An unbuffered arbiter must retain the selected input through a stall.
+// With a delay, the merge is a boundary stage whose output is credit-gated;
+// with none, it is combinational, its reader in the same execution domain.
 template <typename Type>
 class RegMerge : public SimObject<RegMerge<Type>> {
 public:
@@ -347,14 +349,18 @@ public:
       , sel_bits_(log2ceil(num_inputs))
       , hold_grant_(hold_grant)
       , credits_(-1) {
-    assert(delay >= 1 && "boundary stage requires a registered delay");
     assert(num_inputs >= 2 && "a merge has two inputs or more");
-    Out.mark_boundary();
+    if (delay != 0) {
+      Out.mark_boundary();
+    }
   }
 
 protected:
   void on_reset() {
     held_ = Arbiter::kNone;
+    if (delay_ == 0) {
+      return;
+    }
     SimPortInBase *endpoint = Out.endpoint();
     assert(endpoint->size() == 0 && "boundary refill with stale downstream packets");
     credits_ = static_cast<int32_t>(Out.capacity());
@@ -369,16 +375,18 @@ protected:
   bool busy() const { return false; }
 
   void on_tick() {
-    assert(credits_ >= 0 && "boundary credit underflow");
+    assert((delay_ == 0 || credits_ >= 0) && "boundary credit underflow");
     for (uint32_t i = held_ == Arbiter::kNone ? 0 : held_; i < In.size(); ++i) {
       if (In.at(i).empty()) {
         continue;
       }
-      if (credits_ > 0) {
+      if ((delay_ != 0) ? (credits_ > 0) : !Out.full()) {
         Type pkt = In.at(i).peek();
         pkt.tag = (pkt.tag << sel_bits_) | i;
         Out.send(pkt, delay_);
-        --credits_;
+        if (delay_ != 0) {
+          --credits_;
+        }
         In.at(i).pop();
         held_ = Arbiter::kNone;
       } else if (hold_grant_) {
