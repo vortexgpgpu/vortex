@@ -1362,3 +1362,14 @@ tests:
     -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=50
     -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 -DVX_CFG_PLATFORM_MEMORY_QUEUE_SIZE=2
   args: -m5 -w4 -g2 -r64 -l256
+# More than four D-cache ports put a request stage ahead of the bank
+# arbiters: a store accepted into one port's stage can lose the bank to a
+# later load on another port's stage after the barrier releases.
+- id: bar-vis-warp-scope-port-stage
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_THREADS=4
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=0
+    -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g2 -r64 -l256
