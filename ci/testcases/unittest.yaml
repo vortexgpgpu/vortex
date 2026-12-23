@@ -22,6 +22,8 @@ tests:
     run: >-
       make -C tests/unittest/dxa_ooo run &&
       make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1"
+  # RV64 only: 16 banks of 8 bytes make a row of two 64-byte lines to pack. At
+  # RV32 a row is one line, and the check for two packed writes fails.
   - id: dxa-packed-workers
     via: script
     xlen: [64]

@@ -1,4 +1,6 @@
-# The RTL build for a single SM exceeds the hosted test budget.
+# The RTL build for a single SM exceeds the hosted test budget. RV64 only: the
+# h200s and h200g2 profiles model a 64-bit part (h100's xlen), which a 32-bit
+# build rejects.
 category: h200
 defaults:
   tier: long
