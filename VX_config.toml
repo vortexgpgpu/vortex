@@ -695,6 +695,8 @@ VX_CFG_NUM_ICACHES = "expr: up($VX_CFG_SOCKET_SIZE / 4) if $VX_CFG_ICACHE_ENABLE
 # Data cache instances per socket, shared by its cores; 0 when the dcache is disabled.
 VX_CFG_NUM_DCACHES = "expr: up($VX_CFG_SOCKET_SIZE / 4) if $VX_CFG_DCACHE_ENABLE else 0"
 
+# Derived: data cache request ports per core, one per coalescer channel of each LSU block.
+VX_CFG_DCACHE_NUM_REQS = "expr: $VX_CFG_NUM_LSU_BLOCKS * $VX_CFG_DCACHE_CHANNELS"
 # Data cache: number of banks, a power of two up to 16, derived from the coalesced request count.
 VX_CFG_DCACHE_NUM_BANKS = "expr: pow(2, clog2(min($VX_CFG_DCACHE_NUM_REQS, 16)))"
 # XOR/IPOLY bank-select hash, so power-of-two strides spread over the banks.
@@ -1165,7 +1167,6 @@ VX_CFG_PLATFORM_MEMORY_TYPE = ["HBM2", "HBM3", "HBM3E", "GDDR6"]
 VX_CFG_BAR_ARRIVE_TX_ENABLE = "VX_CFG_EXT_DXA_ENABLE"
 
 [[param]]
-VX_CFG_DCACHE_NUM_REQS = "int"
 VX_CFG_L2_NUM_REQS = "int"
 VX_CFG_L2_BANK_REQS = "int"
 VX_CFG_L3_NUM_REQS = "int"
