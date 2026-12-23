@@ -11,6 +11,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 	size_t offset = gid * stride;
 
 	for (size_t i = 0; i < stride; ++i) {
+		if (arg->skip && !mstress_active(gid, i)) {
+			continue;
+		}
 		uint32_t value = 0;
 		for (uint32_t j = 0; j < NUM_LOADS; ++j) {
 			size_t addr    = offset + i + j;
