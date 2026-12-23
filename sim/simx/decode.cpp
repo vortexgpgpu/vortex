@@ -893,7 +893,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
         if (csr_write && ((imm12 >> 10) & 0x3) == 0x3) {
           return this->illegal(uuid, is_rvc);
         }
-        // mstatus gates the decode of the warp's next instructions
+        // Trap entry and MRET update mstatus.MIE/MPIE from the branch port,
+        // outside the scoreboard: stalling the warp keeps an mstatus access
+        // ordered against a younger trap or MRET.
         instr->set_wstall(imm12 == VX_CSR_MSTATUS);
         uint8_t fcsr_rd = 0;
         uint8_t fcsr_wr = 0;
