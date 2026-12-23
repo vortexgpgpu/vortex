@@ -583,9 +583,11 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
         ("%t: *** %s: depth write count underflow", $time, INSTANCE_ID))
 
 `ifdef SIMULATION
+`ifdef VERILATOR
     // RAW within the slice: a read issued after this slice wrote the word in
     // the same draw returns the written value (nothing else writes depth in an
-    // owned draw, and the slice owns its pixels).
+    // owned draw, and the slice owns its pixels). The shadow is an associative
+    // array, which only the Verilator engine models.
     logic [23:0] raw_shadow [logic [OCACHE_ADDR_WIDTH-1:0]];
     reg [RASTER_SAMPLES-1:0][NUM_PIX-1:0][OCACHE_ADDR_WIDTH-1:0] raw_rd_addr;
     function automatic void raw_shadow_write(logic [OCACHE_ADDR_WIDTH-1:0] addr, logic [23:0] value);
@@ -616,6 +618,9 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
             end
         end
     end
+`else
+    `UNUSED_VAR (draw_start)
+`endif
 `else
     `UNUSED_VAR (draw_start)
 `endif
