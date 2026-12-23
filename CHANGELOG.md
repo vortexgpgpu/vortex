@@ -233,9 +233,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   registers in 32-bit instructions; TCU and wide/matrix load-store fragments sit at x32 up. *Why:* windows match 64-bit encodings
   within 1% on softmax, epilogue and FFT, with 5% to 74% less code. See [register_windows.md](docs/designs/register_windows.md).
 - **Zfinx is the only FP model (Zdinx at XLEN 64, Zhinxmin).** FP operands live in x registers: no f registers, FP loads, stores
-  or moves; RV64 singles are sign-extended; `mstatus.FS` reads 0; kernels build ilp32/lp64. *Why:* one register file of up to 256
-  registers. The upstream F and D ISA tests run on x registers, on every FPU backend. OpenCL, HIP and Vulkan wait for pocl and Mesa
-  builds for Zfinx. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
+  or moves; RV64 singles sign-extend; `mstatus.FS` reads 0; ilp32/lp64. *Why:* one file of up to 256 registers. F/D ISA tests run
+  on x registers; OpenCL/HIP/Vulkan await Zfinx pocl/Mesa. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
 
 ### Changed
 
