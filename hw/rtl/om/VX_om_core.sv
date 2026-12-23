@@ -266,8 +266,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
                     && depth_d24_w
                     && (relaxed_func_w != `VX_OM_DEPTH_FUNC_ALWAYS)
                     && om_dcrs.depth_writemask
-                    && ~(| om_dcrs.stencil_enable)
-                    && ~om_dcrs.msaa;
+                    && ~(| om_dcrs.stencil_enable);
 
     wire depth_enable_w  = om_dcrs.depth_enable;
     wire depth_writeen_w = om_dcrs.depth_enable && (om_dcrs.depth_writemask != 0) && ~ez_owns_w;

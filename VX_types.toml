@@ -485,9 +485,10 @@ VX_OM_DEPTH_FUNC_NOTEQUAL = 7
 #   rejects read-only, dropping only fragments strictly behind (the OM may still
 #   be writing nearer depth), and the OM tests and writes depth exactly.
 # OWNED: no depth export, discard or sample-mask write. Early-Z is the depth
-#   test of record: on a single-sample D24S8 target with a monotone function it
-#   tests with the draw's function and writes depth in primitive order before
-#   shading, and the OM writes no depth. Other OWNED draws with depth writes,
+#   test of record: on a D24S8 target with a monotone function it tests each
+#   sample with the draw's function and writes depth in primitive order before
+#   shading, and the OM writes no depth; the shader exports only the samples
+#   that passed (VX_CSR_FRAG_MASK[7:4]). Other OWNED draws with depth writes,
 #   and every OWNED draw with a stencil test, stay late-Z.
 VX_OM_EARLYZ_OFF   = 0
 VX_OM_EARLYZ_TEST  = 1
@@ -1063,7 +1064,7 @@ VX_CSR_CTA_ENTRY = 0xCE1  # kernel entry PC, supplied per-CTA by the KMU
 # before the warp is activated). The fragment shader reads its own pixel here.
 VX_CSR_FRAG_POS     = 0xCE2  # {covered[31], y[30:16], x[15:0]} of this lane's pixel
 VX_CSR_FRAG_PID     = 0xCE3  # primitive index of this lane's quad
-VX_CSR_FRAG_MASK    = 0xCE4  # this lane's sample coverage: bit k = sample k (bit 0 alone at one sample)
+VX_CSR_FRAG_MASK    = 0xCE4  # this lane's sample coverage: bit k = sample k (bit 0 alone at one sample); bits [7:4] the samples of it that passed early-Z (= [3:0] where early-Z did not test)
 
 # Descriptor-mode TEX: the warp's texture descriptor address (warp-uniform: a
 # write takes its first active lane's value), read by every vx_tex of the warp

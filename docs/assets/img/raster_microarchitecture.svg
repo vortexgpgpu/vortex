@@ -174,7 +174,7 @@
   <rect x="440" y="880" width="392" height="92" rx="6" class="unit"/>
   <text x="452" y="904" class="num">⑨</text><text x="478" y="903" class="tb">Launch</text>
   <text x="452" y="924" class="ts">header: one-warp CTA, PC, FRAG_ENTRY/PARAM</text>
-  <text x="452" y="940" class="ts">payload: 60-bit stamp per quad, 15 bits per lane</text>
+  <text x="452" y="940" class="ts">payload: 76-bit stamp per quad, 19 bits per lane</text>
   <text x="452" y="960" class="tt">≤ 1 per 3 cycles · dest = owner · VX_raster_launch</text>
 
   <path d="M 400 926 L 440 926" class="flow"/>

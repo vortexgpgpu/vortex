@@ -299,14 +299,14 @@ private:
     const bool depth_d24 = !depth_stencil_.depth_float() && !depth_stencil_.depth_d16() && !depth_stencil_.depth_s8();
     const bool stencil = depth_stencil_.stencil_enabled(false) || depth_stencil_.stencil_enabled(true);
     ez_owns_ = earlyz_mode(dcrs_.read(VX_DCR_OM_EARLYZ_SAFE), depth_d24, depth_func, depth_writemask_,
-                           stencil, msaa()).owns;
-  #else
-    ez_owns_ = false;
-  #endif
+                           stencil).owns;
     if (ez_owns_) {
       depth_writemask_ = false;
       depth_stencil_.set_depth_func(earlyz_relaxed_func(depth_func));
     }
+  #else
+    ez_owns_ = false;
+  #endif
 
     for (uint32_t rt = 0; rt < VX_OM_MAX_RT; ++rt) {
       cbuf_baseaddr_[rt] = uint64_t(dcrs_.read(rt, VX_DCR_OM_CBUF_ADDR)) << 6;

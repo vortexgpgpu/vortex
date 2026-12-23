@@ -1467,8 +1467,14 @@ package VX_gpu_pkg;
     // Per-quad fragment stamp, delivered inside the launch (see VX_raster_launch)
     // and read back as the FRAG_* CSRs. Same layout as raster_stamp_t; spelled
     // from the VX_types macros because VX_raster_pkg is compiled after this one.
-    // Each pixel of the quad carries its 4-bit sample coverage.
-    localparam FRAG_STAMP_BITS = 2 * (`VX_RASTER_DIM_BITS - 1) + 4 * 4 + `VX_RASTER_PID_BITS;
+    // Each pixel of the quad carries its 4-bit sample coverage, and with early-Z
+    // built, above the position the 4 samples of it that passed early-Z.
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    localparam FRAG_ZMASK_BITS = 4 * 4;
+`else
+    localparam FRAG_ZMASK_BITS = 0;
+`endif
+    localparam FRAG_STAMP_BITS = FRAG_ZMASK_BITS + 2 * (`VX_RASTER_DIM_BITS - 1) + 4 * 4 + `VX_RASTER_PID_BITS;
 
     // A pixel quad occupies four adjacent lanes, so its four lanes share ONE
     // stamp: lane l holds slice (l & 3) of its quad's stamp and the CSR read
@@ -1526,7 +1532,7 @@ package VX_gpu_pkg;
     localparam KMU_FRAG_COUNT_BITS = `UP(`CLOG2(FRAG_QUADS + 1));
 
     // The footprint of a fragment launch: quad q's stamp is the four lane words
-    // of lanes 4q..4q+3 (raster_stamp_t: {pos_x, pos_y, mask, pid}); only the
+    // of lanes 4q..4q+3 (raster_stamp_t: {zmask, pos_x, pos_y, mask, pid}); only the
     // first `count` quads are packed -- the slots past them are padding whose
     // positions are stale.
     // The bounding box is one compare per pair of quads, all in parallel: a

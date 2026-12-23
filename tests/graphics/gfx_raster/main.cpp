@@ -253,8 +253,8 @@ static void parse_args(int argc, char **argv) {
     std::cout << "Error: -E checks the early-Z outcome itself, on the hardware rasterizer; it takes no -r or -z!" << std::endl;
     exit(1);
   }
-  if (early_z_write && (!early_z || num_samples > 1 || relaunch)) {
-    std::cout << "Error: -W writes depth from single-sample early-Z; it needs -E and takes no -M or -L!" << std::endl;
+  if (early_z_write && (!early_z || relaunch)) {
+    std::cout << "Error: -W writes depth from early-Z; it needs -E and takes no -L!" << std::endl;
     exit(1);
   }
 }
@@ -378,12 +378,20 @@ static void reference_draw(const std::vector<uint8_t>& primbuf, uint32_t pid_bas
                 if (px >= dst_width || py >= dst_height) {
                   continue;
                 }
-                bool kept = !early_z;
-                for (uint32_t k = 0; k < num_samples; ++k) {
-                  kept |= ((sample_masks[c] >> k) & 1) && early_z_keeps(prims[pid].attribs.z, px, py, k);
+                // the samples early-Z keeps; under -W the shader writes those
+                // alone, else every sample of a pixel that keeps any
+                uint32_t zkept = sample_masks[c];
+                if (early_z) {
+                  zkept = 0;
+                  for (uint32_t k = 0; k < num_samples; ++k) {
+                    if (((sample_masks[c] >> k) & 1) && early_z_keeps(prims[pid].attribs.z, px, py, k)) {
+                      zkept |= 1u << k;
+                    }
+                  }
                 }
+                const uint32_t written = early_z_write ? zkept : (zkept != 0 ? sample_masks[c] : 0u);
                 for (uint32_t k = 0; k < num_samples; ++k) {
-                  if (kept && ((sample_masks[c] >> k) & 1)) {
+                  if ((written >> k) & 1) {
                     ref_pixels[(py * dst_width + px) * num_samples + k] = record_color(pid_base + pid);
                   }
                 }
@@ -557,6 +565,7 @@ static int draw_pass(const std::unordered_map<uint32_t, graphics::vertex_t>& ver
       kernel_arg.pid_color = num_generated ? 1u : 0u;
       kernel_arg.pid_base  = pid_base;
       kernel_arg.samples   = num_samples;
+      kernel_arg.zmask_exports = (early_z_write || !early_z) ? 1u : 0u;
       kernel_arg.draw_id   = ++draw_seq;
     }
     if (use_sw)

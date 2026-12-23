@@ -972,6 +972,25 @@ tests:
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -d -q -o null
+# Early-Z owns the depth test: the OM writes no depth, re-tests an opaque sample
+# read-only with LEQUAL, and counts every exported sample at admission.
+- id: gfx_om-msaa-owned
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_om
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 64 -h 32 -M -d -E -q -o null
+# The same blended: a blended sample ignores the re-test.
+- id: gfx_om-msaa-owned-blend
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_om
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 64 -h 32 -M -d -E -b -o null
 - id: gfx_om-msaa-nt16
   via: blackbox
   drivers:
@@ -1202,6 +1221,17 @@ tests:
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -E -M -o null
+# Owned under 4x MSAA: each sample is tested and written, and the shader writes
+# the samples that passed early-Z (FRAG_MASK[7:4]).
+- id: gfx_raster-msaa-earlyz-write
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -t carnival.cgltrace -E -M -W -o null
+  flags: --perf=12
 - id: gfx_raster-msaa-earlyz-scissor
   via: blackbox
   drivers:

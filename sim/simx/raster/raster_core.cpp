@@ -1582,6 +1582,7 @@ private:
             batch.stamps[q].pos_mask = encode_pos_mask(qe.qx_pix[idx] >> 1, qe.qy_pix[idx] >> 1, qe.mask[idx]);
             batch.stamps[q].pid = qe.prim->pid;
             batch.stamps[q].smask = qe.smask[idx];
+            batch.stamps[q].zmask = qe.smask[idx];
           }
           DT(4, simobject_->name() << " be-out: x=" << (qe.qx_pix[b * kOutputQuads] >> 1)
                                    << ", y=" << (qe.qy_pix[b * kOutputQuads] >> 1) << ", pid=" << qe.prim->pid);
@@ -1676,7 +1677,7 @@ private:
   }
 
   EarlyZMode ez_mode() const {
-    return earlyz_mode(earlyz_mode_, depth_d24_, depth_func_, depth_writemask_, stencil_on(), msaa_);
+    return earlyz_mode(earlyz_mode_, depth_d24_, depth_func_, depth_writemask_, stencil_on());
   }
 
   // A depth write is still on its way to the ocache: queued, or within the
@@ -1699,12 +1700,15 @@ private:
     return true;
   }
 
-  // A pixel keeps its rasterized mask while any of its samples survives.
+  // A pixel keeps its rasterized mask while any of its samples survives; zmask
+  // names the survivors.
   static QuadBatch ez_narrowed_wave(const EarlyZ &ez) {
     QuadBatch out = ez.wave;
     for (uint32_t q = 0; q < kOutputQuads; ++q) {
       auto &st = out.stamps[q];
+      st.zmask = 0;
       for (uint32_t i = 0; i < 4; ++i) {
+        st.zmask |= (ez.mask[q * 4 + i] & 0xfu) << (4 * i);
         if (ez.mask[q * 4 + i] == 0) {
           st.pos_mask &= ~(1u << i);
           st.smask &= ~(0xfu << (4 * i));
@@ -2105,7 +2109,7 @@ private:
     req.ctx_id = kick_ctx_id_;
     req.has_lane_payload = true;
     for (uint32_t q = 0; q < pack_count_; ++q) {
-      uint64_t stamp = frag_stamp::pack(pack_buf_[q]);
+      const auto stamp = frag_stamp::pack(pack_buf_[q]);
       for (uint32_t sub = 0; sub < VX_FRAG_QUAD_LANES; ++sub) {
         req.lane_payload[q * VX_FRAG_QUAD_LANES + sub] = frag_stamp::lane_slice(stamp, sub);
       }

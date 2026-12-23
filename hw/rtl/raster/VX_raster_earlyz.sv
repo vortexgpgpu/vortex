@@ -16,9 +16,10 @@
 // 1. Evaluate the per-pixel candidate depth (bit-identical to the FS late-Z).
 // 2. Read the committed depth from the depth buffer (via the OM's ocache, so the
 //    read is coherent with the ROP's write-through depth stores).
-// 3. Clear coverage bits that fail the depth compare (VX_om_compare).
+// 3. Find the covered samples that pass the depth compare (VX_om_compare).
 // 4. In an owned draw, write the candidate depth of every surviving sample.
-// 5. Forward the wave with the narrowed coverage mask.
+// 5. Forward the wave: zmask names the passing samples, and a pixel with none
+//    is dropped.
 //
 // The draw's early-Z mode (VX_OM_EARLYZ_*) picks one of three behaviours:
 // - owned, depth writes on: the exact test of record, followed by the depth
@@ -36,10 +37,11 @@
 // at sample k's position (the FS's per-sample depth) against pixel (X, Y) of
 // sample k's depth image, k sample strides past sample 0's. The four samples'
 // reads are issued back to back, one scheduler request each, so their memory
-// latencies overlap. A pixel
-// is culled when every sample it covers is strictly behind; a pixel that keeps
-// any sample keeps its whole mask, because the shader's view of coverage
-// (gl_SampleMaskIn, the centroid) is the rasterized one, before the depth test.
+// latencies overlap. A pixel is culled when every sample it covers fails; a
+// pixel that keeps any sample keeps its whole mask, because the shader's view
+// of coverage (gl_SampleMaskIn, the centroid) is the rasterized one, before the
+// depth test. The stamp's zmask names the samples that passed, which an owned
+// draw's shader exports alone; an owned draw writes each passing sample's depth.
 
 `include "VX_raster_define.vh"
 
@@ -68,7 +70,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
 
     // Input wave (from the slice)
     input wire                          valid_in,
-    input raster_stamp_t [OUTPUT_QUADS-1:0] stamps_in,
+    input raster_quad_t [OUTPUT_QUADS-1:0]  stamps_in,
     input wire [2:0][`RASTER_DATA_BITS-1:0] zplane_in,
     output wire                         ready_in,
 
@@ -100,7 +102,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     // read: the OM writes depth behind the test, so the value read may already
     // hold this fragment's own depth, a coplanar one or a later nearer one, and
     // culling on equality would drop visible fragments. An owned draw with a
-    // stencil test is late-Z only; one with multisampling and depth writes too.
+    // stencil test is late-Z only.
     // The DCRs change only between draws, so the decode is registered.
     reg [OM_DEPTH_FUNC_BITS-1:0] relaxed_func;
     always @(*) begin
@@ -116,7 +118,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     wire mode_test  = (dcrs.earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_TEST));
     wire stencil_on = ~(& {dcrs.stencil_func_always, dcrs.stencil_zpass_keep, dcrs.stencil_zfail_keep});
     wire mode_owned = (dcrs.earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED)) && ~stencil_on;
-    wire ez_write_w = mode_owned && dcrs.depth_d24 && monotone && dcrs.depth_writemask && ~dcrs.msaa;
+    wire ez_write_w = mode_owned && dcrs.depth_d24 && monotone && dcrs.depth_writemask;
     wire exact_w    = (mode_test || mode_owned) && ~dcrs.depth_writemask;
     wire relaxed_w  = mode_test && dcrs.depth_writemask;
     wire [OM_DEPTH_FUNC_BITS-1:0] func_w = (ez_write_w || exact_w) ? dcrs.depth_func : relaxed_func;
@@ -180,7 +182,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
 
     reg [2:0] state;
 
-    raster_stamp_t [OUTPUT_QUADS-1:0] wave_stamps;
+    raster_quad_t [OUTPUT_QUADS-1:0]  wave_stamps;
     reg [2:0][`RASTER_DATA_BITS-1:0]  wave_zplane;
     reg [NUM_PIX-1:0][23:0]           wave_cand;      // candidates of sample cand_k
     reg [SAMPLE_BITS-1:0]             cand_k;
@@ -318,18 +320,24 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     end
 
     // Rebuild the per-quad stamps: a pixel keeps its rasterized mask while any of
-    // its samples survives, and is dropped otherwise.
+    // its samples survives, and is dropped otherwise; zmask names the survivors.
     // One process writes the whole vector: per-quad processes that each write a
     // slice of it leave CIRCT a multiply-driven signal (llhd.sig) that the
     // Beacon/logic_gate front end cannot map.
     raster_stamp_t [OUTPUT_QUADS-1:0] wave_stamps_n;
     always @(*) begin
-        wave_stamps_n = wave_stamps;
         for (integer q = 0; q < OUTPUT_QUADS; ++q) begin
+            wave_stamps_n[q] = raster_stamp_of(wave_stamps[q]);
             for (integer i = 0; i < 4; ++i) begin
-                wave_stamps_n[q].mask[i] = (| wave_mask[q*4 + i]) ? wave_stamps[q].mask[i] : '0;
+                wave_stamps_n[q].mask[i]  = (| wave_mask[q*4 + i]) ? wave_stamps[q].mask[i] : '0;
+                wave_stamps_n[q].zmask[i] = wave_mask[q*4 + i];
             end
         end
+    end
+
+    raster_stamp_t [OUTPUT_QUADS-1:0] stamps_thru;
+    for (genvar q = 0; q < OUTPUT_QUADS; ++q) begin : g_stamps_thru
+        assign stamps_thru[q] = raster_stamp_of(stamps_in[q]);
     end
 
     // A wave whose coverage narrowed to nothing is dropped, not forwarded: the
@@ -438,7 +446,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     // Enabled: forward the narrowed wave from STATE_SEND unless it is fully
     // culled. Disabled: pass the input straight through (no reads, no reorder).
     assign valid_out  = enabled ? ((state == STATE_SEND) && ~wave_all_empty) : valid_in;
-    assign stamps_out = enabled ? wave_stamps_n                              : stamps_in;
+    assign stamps_out = enabled ? wave_stamps_n                              : stamps_thru;
     assign ready_in   = enabled ? fsm_accept                                 : ready_out;
 
     // ── Memory batch read / write (through the ocache) ───────────────────

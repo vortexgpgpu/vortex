@@ -208,7 +208,7 @@ macros in [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h).
 |---|---|---|
 | `VX_CSR_FRAG_POS` | 0xCE2 | `{covered[31], y[30:16], x[15:0]}` |
 | `VX_CSR_FRAG_PID` | 0xCE3 | the quad's pid |
-| `VX_CSR_FRAG_MASK` | 0xCE4 | the pixel's sample coverage (bit k = sample k; bit 0 alone at 1 sample) |
+| `VX_CSR_FRAG_MASK` | 0xCE4 | [3:0] the pixel's sample coverage (bit k = sample k; bit 0 alone at 1 sample); [7:4] the covered samples that passed early-Z |
 
 - One lane is one pixel; lane l holds sub-pixel `l & 3` of its quad, at
   `(2·qx + (sub & 1), 2·qy + (sub ≫ 1))`. `vx_frag_load` fills
@@ -319,7 +319,7 @@ of them in parallel against the three edges and the rectangle.
   if the edge is top-left (`A > 0`, or `A = 0` and `B > 0`). Two triangles
   sharing an edge see opposite gradients, so a shared-edge sample is covered
   exactly once.
-- Out: `raster_stamp_t` ([`VX_raster_pkg.sv`](../../hw/rtl/raster/VX_raster_pkg.sv)),
+- Out: `raster_quad_t` ([`VX_raster_pkg.sv`](../../hw/rtl/raster/VX_raster_pkg.sv)),
   in waves of `OUTPUT_QUADS` = `NUM_THREADS` slots, one block and one primitive
   per wave, buffered `QUAD_FIFO_DEPTH` deep.
 
@@ -328,6 +328,10 @@ of them in parallel against the three edges and the rectangle.
 | `pos_x`, `pos_y` | `VX_RASTER_DIM_BITS − 1` = 14 each | quad position (pixel / 2) |
 | `mask` | 4 × 4 | per-pixel sample coverage |
 | `pid` | 16 | primitive index |
+
+The launched stamp, `raster_stamp_t`, adds `zmask` (4 × 4) above the position
+when early-Z is built: each pixel's covered samples that passed early-Z, equal
+to `mask` where early-Z did not test.
 
 ### 3.7 ⑦ Early-Z
 
@@ -358,8 +362,10 @@ every write.
 Under 4× MSAA each covered sample reads its own depth image
 (`ZBUF_SAMPLE_STRIDE` apart, four reads back to back); a pixel is culled only
 when every covered sample fails, and a pixel that keeps any sample keeps its
-whole mask. Early-Z does not own the test of a multisampled draw: one that
-writes depth runs early-Z only in the test mode.
+whole mask, since the shader's input sample mask is the rasterized one. The
+stamp's `zmask` names the samples that passed (`FRAG_MASK[7:4]`). An owned draw
+tests and writes each sample, and its shader exports only the `zmask` samples,
+so a sample that failed is not written over a nearer one.
 Slice outputs merge round-robin
 ([`VX_raster_bus_arb`](../../hw/rtl/raster/VX_raster_bus_arb.sv)) into one stamp
 stream per engine.
@@ -399,8 +405,9 @@ warp into one launch on the KMU launch bus, merged with compute launches by
 - **Header beat:** a `kmu_req_t` for a one-warp CTA: PC = the snooped
   `__vx_cta_entry`, `entry` = `FRAG_ENTRY`, `param` = `FRAG_PARAM`, no LMEM,
   grid (1,1,1), `block_dim = (4 × quads, 1, 1)`, `has_lane_payload`.
-- **Payload beat:** each quad's 60-bit stamp (two 14-bit positions, 16 mask
-  bits, 16-bit pid) striped over its 4 lanes, 15 bits per lane.
+- **Payload beat:** each quad's stamp striped over its 4 lanes: 76 bits, 19 per
+  lane (two 14-bit positions, 16 mask bits, 16 early-Z mask bits, 16-bit pid),
+  or 60 bits, 15 per lane, without early-Z built.
 
 `valid` holds from header to payload, so the arbiters keep the two together.
 The builder launches at most one warp every 3 cycles.
@@ -525,11 +532,12 @@ design numbers unless a gate entry is named.
 
 - **Problem:** a fragment warp needs each lane's pixel, coverage and pid. In
   memory, that is a write by the engine and a read by every warp.
-- **Mechanism:** ⑨ sends each quad's 60-bit stamp in the launch's payload beat,
+- **Mechanism:** ⑨ sends each quad's stamp in the launch's payload beat,
   and ⑩ writes it into the warp's launch registers (§3, push launch).
 - **Gain:** no memory traffic for stamps; the shader reads its stamp with two
   CSR reads.
-- **Cost:** the launch bus is `max($bits(kmu_req_t), NT × 15)` bits wide.
+- **Cost:** the launch bus is `max($bits(kmu_req_t), NT × 19)` bits wide (`NT × 15`
+  without early-Z).
 
 ### 4.8 Footprint skip in the primitive-order merge
 
@@ -621,7 +629,7 @@ c4a8d1956 (NT = 16, W = 16): Vivado 16,226 LUT, 15,082 FF, 38 DSP, 8 BRAM at
   splits draws into passes ([§2.6](#26-producers)).
 - **Target:** 2^15 = 32,768 pixels per axis (`VX_RASTER_DIM_BITS` = 15).
 - **Samples:** 1 or 4. Early-Z tests D24S8 only, in the mode the driver sets
-  in `OM_EARLYZ_SAFE`; it owns the test only in single-sample draws.
+  in `OM_EARLYZ_SAFE`.
 - **Threads:** `NUM_THREADS` must be a multiple of 4 (asserted in the packer
   and launch builder).
 - **Engine count:** with the bin-list fetch, N must be a power of two. The
@@ -685,7 +693,8 @@ with one core, and on one cluster whenever `bin_cols mod cores` = 1.
 
 Sizing: raising `BIN_LOG_SIZE` gives fewer, larger bins (a smaller tile buffer,
 fewer record fetches per primitive) at 4× the tile-engine FIFO area per step.
-The launch bus is `KMU_DATAW = max($bits(kmu_req_t), NT × 15)` wide: the header
+The launch bus is `KMU_DATAW = max($bits(kmu_req_t), NT × 19)` wide (`NT × 15`
+without early-Z): the header
 dominates at small thread counts, the payload at NT = 32.
 
 ---

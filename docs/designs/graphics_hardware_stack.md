@@ -166,7 +166,7 @@ so it sees the same data the OM does, with no snoop or copy. The driver picks
 the draw's mode in `OM_EARLYZ_SAFE` (`VX_OM_EARLYZ_*`):
 
 - **owned** (the fragment shader cannot change depth: no depth export, discard
-  or sample-mask write), no stencil test, D24S8, single-sample, monotone
+  or sample-mask write), no stencil test, D24S8, monotone
   function, depth writes on: early-Z is the depth test of record. It tests with
   the exact function and writes the surviving samples' depth before shading.
   A pixel belongs to one slice, which takes its waves in primitive order, so
@@ -346,8 +346,9 @@ The sections below are the ones that span units.
   (`msaa_resolve_k`). Each unit's doc lists its cases in §5.
 - **Samples:** 1 or 4 per pixel.
 - **Early-Z:** D24S8 only; never for draws that export depth or write
-  stencil. Early-Z owns the test only for single-sample draws whose shader
-  cannot change depth; a draw that discards keeps the read-only test.
+  stencil. Early-Z owns the test of draws whose shader cannot change depth; a
+  draw that discards keeps the read-only test. Under MSAA an owned draw's
+  shader exports the samples that passed early-Z (`FRAG_MASK[7:4]`).
 - **Ordering:** guaranteed per pixel by the chain of §3.6; nothing orders
   fragments of different pixels.
 - **Virtual memory:** under `VX_CFG_VM_ENABLE` every graphics master translates

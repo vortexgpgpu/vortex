@@ -462,7 +462,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
         // Slice → (early-Z →) raster bus intermediate stream.
         wire slice_out_valid, slice_out_ready;
-        raster_stamp_t [OUTPUT_QUADS-1:0] slice_out_stamps;
+        raster_quad_t [OUTPUT_QUADS-1:0] slice_out_stamps;
 
     `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
         wire [2:0][`RASTER_DATA_BITS-1:0] slice_zplane_in;
@@ -543,7 +543,9 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     `else
         // No early-Z: slice output drives the raster bus directly.
         assign slice_raster_bus_if[slice_id].req_valid        = slice_out_valid;
-        assign slice_raster_bus_if[slice_id].req_data.stamps  = slice_out_stamps;
+        for (genvar q = 0; q < OUTPUT_QUADS; ++q) begin : g_stamp
+            assign slice_raster_bus_if[slice_id].req_data.stamps[q] = raster_stamp_of(slice_out_stamps[q]);
+        end
         assign slice_out_ready                                = slice_raster_bus_if[slice_id].req_ready;
     `endif
     end
