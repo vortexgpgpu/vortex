@@ -139,7 +139,10 @@ public:
     // per frontend slice: scheduler-to-fetch and fetch-to-decode latches, and the
     // icache tags of the slice's in-flight fetches
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
+      // the warp scheduler's request buffer, whose ready is registered: a
+      // slot fetch frees takes a warp the next cycle
       fetch_latch_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
+      fetch_latch_.back()->set_registered_ready(true);
       decode_latch_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
       pending_icache_.emplace_back(PER_FETCH_WARPS);
     }
@@ -316,27 +319,16 @@ public:
     std::array<SimPortOut<MemReq> *, ICACHE_NUM_REQS> ic_req_out;
     std::array<SimPortIn<MemRsp> *, ICACHE_NUM_REQS> ic_rsp_in;
 #ifdef VX_CFG_ICACHE_L0_ENABLE
-    std::shared_ptr<TxRxArbiter<MemReq, MemRsp>> icache_l0_arb;
+    // The L0s are created after the core (create_fetch_l0s); the arbiter now,
+    // before them: its responses reach them in the cycle it passes them.
     if (VX_CFG_FETCH_WIDTH > 1) {
-      // created before the L0s: its responses reach them in the cycle it passes them
       snprintf(sname, 100, "%s-icache_l0_arb", name.c_str());
-      icache_l0_arb = TxRxArbiter<MemReq, MemRsp>::Create(sname, ArbiterType::RoundRobin, VX_CFG_FETCH_WIDTH, 1, 0, 0);
-      ic_req_out.at(0) = &icache_l0_arb->ReqOut.at(0);
-      ic_rsp_in.at(0) = &icache_l0_arb->RspIn.at(0);
-    }
-    for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
-      snprintf(sname, 100, "%s-icache_l0%d", name.c_str(), f);
-      auto l0 = IcacheL0::Create(sname, VX_CFG_ICACHE_L0_LINES, ICACHE_L0_BEATS);
-      fetch_req_out_.at(f).bind(&l0->CoreReqIn);
-      l0->CoreRspOut.bind(&fetch_rsp_in_.at(f));
-      if (icache_l0_arb) {
-        l0->MemReqOut.bind(&icache_l0_arb->ReqIn.at(f));
-        icache_l0_arb->RspOut.at(f).bind(&l0->MemRspIn);
-      } else {
-        ic_req_out.at(0) = &l0->MemReqOut;
-        ic_rsp_in.at(0) = &l0->MemRspIn;
-      }
-      icache_l0s_.push_back(l0);
+      icache_l0_arb_ = TxRxArbiter<MemReq, MemRsp>::Create(sname, ArbiterType::RoundRobin, VX_CFG_FETCH_WIDTH, 1, 0, 0);
+      ic_req_out.at(0) = &icache_l0_arb_->ReqOut.at(0);
+      ic_rsp_in.at(0) = &icache_l0_arb_->RspIn.at(0);
+    } else {
+      ic_req_out.at(0) = nullptr;
+      ic_rsp_in.at(0) = nullptr;
     }
 #else
     for (uint32_t f = 0; f < ICACHE_NUM_REQS; ++f) {
@@ -348,7 +340,9 @@ public:
     // The first icache port does the same for the icache.
     snprintf(sname, 100, "%s-icache_flush_buf", name.c_str());
     icache_flush_buf_ = TxBuffer<MemReq>::Create(sname, 2);
-    ic_req_out.at(0)->bind(&icache_flush_buf_->In);
+    if (ic_req_out.at(0)) {
+      ic_req_out.at(0)->bind(&icache_flush_buf_->In);
+    }
 
     // The core's cache ports carry virtual addresses; under VM the socket's
     // MMUs translate them.
@@ -783,6 +777,29 @@ public:
   void icache_l0_flush() {
     for (auto &l0 : icache_l0s_) {
       l0->flush();
+    }
+  }
+
+  // The fetch slices' L0s, created after the core so that they tick after it:
+  // a fetch request sent this cycle waits in fetch's request buffer for the
+  // next, and a response fetch takes frees the L0's response register for the
+  // hit of the same cycle.
+  void create_fetch_l0s() {
+    char sname[100];
+    const std::string& name = simobject_->name();
+    for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
+      snprintf(sname, 100, "%s-icache_l0%d", name.c_str(), f);
+      auto l0 = IcacheL0::Create(sname, VX_CFG_ICACHE_L0_LINES, ICACHE_L0_BEATS);
+      fetch_req_out_.at(f).bind(&l0->CoreReqIn);
+      l0->CoreRspOut.bind(&fetch_rsp_in_.at(f));
+      if (icache_l0_arb_) {
+        l0->MemReqOut.bind(&icache_l0_arb_->ReqIn.at(f));
+        icache_l0_arb_->RspOut.at(f).bind(&l0->MemRspIn);
+      } else {
+        l0->MemReqOut.bind(&icache_flush_buf_->In);
+        simobject_->icache_rsp_in.at(0) = &l0->MemRspIn;
+      }
+      icache_l0s_.push_back(l0);
     }
   }
 #endif
@@ -1838,10 +1855,12 @@ private:
   std::vector<SimPortOut<MemReq> *> dcache_buf_feeds_;
 #endif
   TxBuffer<MemReq>::Ptr icache_flush_buf_;
-  // Fetch's icache requests and responses, one port per frontend slice.
+  // Fetch's icache requests and responses, one port per frontend slice. The L0
+  // answers through one response register; the icache's response queue holds two.
   SimPortOutArray<MemReq> fetch_req_out_{simobject_, VX_CFG_FETCH_WIDTH};
-  SimPortInArray<MemRsp> fetch_rsp_in_{simobject_, VX_CFG_FETCH_WIDTH, 2};
+  SimPortInArray<MemRsp> fetch_rsp_in_{simobject_, VX_CFG_FETCH_WIDTH, (ICACHE_L0_LINES != 0) ? 1u : 2u};
 #ifdef VX_CFG_ICACHE_L0_ENABLE
+  std::shared_ptr<TxRxArbiter<MemReq, MemRsp>> icache_l0_arb_;
   std::vector<IcacheL0::Ptr> icache_l0s_;
 #endif
 
@@ -2010,6 +2029,12 @@ void Core::icache_l0_flush() {
   impl_->icache_l0_flush();
 }
 #endif
+
+void Core::create_fetch_l0s() {
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+  impl_->create_fetch_l0s();
+#endif
+}
 
 int Core::dcr_write(uint32_t addr, uint32_t value) {
   __unused(addr);
