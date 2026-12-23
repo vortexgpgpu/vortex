@@ -704,25 +704,27 @@ def case_timeout(case, xlen):
     group, build, _, _ = _recorded_costs(xlen)
     base += build.get(group.get(case.id), 0)
     floor = int(os.environ.get("VX_CI_CASE_TIMEOUT_MIN", "1800") or 1800)
-    if builds_fsim(case):
-        floor += FSIM_COLD_BUILD_S
+    if builds_engine(case):
+        floor += COLD_BUILD_S
     return max(floor, int(factor * base))
 
 
-# What a case that builds an fsim model may spend compiling it cold, on top of
-# the floor: the class store holds what a finished build compiled, but a build
-# killed part way keeps nothing, so a floor under the cold build fails the case
-# on every run. A hosted runner compiled a 32-thread core cold in 1411 s
-# (gfx_tex) and 2050 s (occupancy, 4 cores); sgemm_tcu_sp at 32 threads and
-# int4 was killed at 1800 s and takes 2175 s on 12 cores.
-FSIM_COLD_BUILD_S = 2400
+# What a case that builds an RTL engine's model may spend compiling it cold, on
+# top of the floor. fsim's class store holds what a finished build compiled, but
+# a build killed part way keeps nothing; Verilator keeps nothing between runs.
+# A floor under the cold build fails the case on every run. A hosted runner
+# compiled a 32-thread core on fsim cold in 1411 s (gfx_tex) and 2050 s
+# (occupancy, 4 cores); sgemm_tcu_sp at 32 threads and int4 was killed at
+# 1800 s and takes 2175 s on 12 cores. Verilator compiled sgemm_tcu-nt64's
+# 64-thread core in about 2000 s (8 threads).
+COLD_BUILD_S = 2400
 
 
-def builds_fsim(case):
-    """Whether a run of `case` builds a driver on the fsim engine."""
+def builds_engine(case):
+    """Whether a run of `case` builds a driver on an RTL engine (fsim or
+    Verilator)."""
     legs = case.legs if case.check else [case.driver or ""]
-    return any(split_leg(leg)[0] in ENGINE_DRIVERS and case.sim_tool(leg) == "fsim"
-               for leg in legs)
+    return any(split_leg(leg)[0] in ENGINE_DRIVERS for leg in legs)
 
 
 def load_runtimes(xlen):
