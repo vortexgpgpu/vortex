@@ -92,6 +92,9 @@ import VX_tcu_pkg::*;
     // The barrier unit's posted updates: with DXA its completions, first, then
     // the WG_COMMIT or tc.commit arrivals. The DXA completion queue does not wait, so it
     // has fixed priority; a TCU block holds its commits while its arrivals wait.
+    // With UMMA the output is registered: a tc.commit arrival is computed from
+    // the engine's step counters, and the barrier store's read address is
+    // selected from it. A WG_COMMIT arrives registered from VX_tcu_shared.
     localparam TXBAR_TCU_IDX = `VX_CFG_EXT_DXA_ENABLED;
     VX_txbar_bus_if     txbar_bus_in_if[TXBAR_TCU_IDX + 1]();
     VX_txbar_bus_if     txbar_bus_if();
@@ -104,7 +107,8 @@ import VX_tcu_pkg::*;
 
     VX_txbar_arb #(
         .NUM_REQS (TXBAR_TCU_IDX + 1),
-        .ARBITER  ("P")
+        .ARBITER  ("P"),
+        .OUT_BUF  (`VX_CFG_TCU_UMMA_ENABLED ? 3 : 0)
     ) txbar_arb (
         .clk        (clk),
         .reset      (reset),

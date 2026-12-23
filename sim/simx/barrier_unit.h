@@ -54,6 +54,8 @@ private:
   // that drains at most one entry per cycle onto the gbar bus. Schedule each
   // send on its own cycle so back-to-back completions serialize here too.
   uint64_t gbar_send_next_;
+  // a completion through the posted-update arbiter's output register
+  SimEventLink<uint32_t> release_reg_;
 
   // lag: cycles until the triggering request applies in the barrier store
   void gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag);
@@ -63,6 +65,7 @@ private:
   void on_gbar_resume(const GbarResume& msg);
   void event_release(uint32_t bar_id);
   void on_release(const uint32_t &raw_bar_id);
+  void on_release_reg(const uint32_t &raw_bar_id);
   void posted_arrive(const BarArrive &req);
   void arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar);
   void wait(uint32_t bar_id, uint32_t phase, uint32_t wid);

@@ -30,6 +30,10 @@ using namespace vortex;
 static constexpr uint32_t kOpApplyLag    = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
 static constexpr uint32_t kEventApplyLag = 2;
 
+// With UMMA, a completion also crosses the output register of the arbiter
+// that merges it with the tensor core's posted arrivals.
+static constexpr bool kTxbarReg = (VX_CFG_TCU_UMMA_ENABLED != 0);
+
 // With one core no other core takes part in a global barrier: the core
 // completes it itself, as it does a local barrier, and the device unit is unused.
 static constexpr bool kSingleCore = (VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS) == 1;
@@ -49,11 +53,13 @@ BarrierUnit::BarrierUnit(const SimContext &ctx, const char *name, Core *core, Sc
     , gbar_resume_in(this)
     , release_in(this)
     , gbar_send_next_(0)
+    , release_reg_(this)
     , core_(core)
     , scheduler_(scheduler)
     , barriers_(VX_CFG_NUM_WARPS * VX_CFG_NUM_BARRIERS) {
   gbar_resume_in.bind(this, &BarrierUnit::on_gbar_resume);
   release_in.bind(this, &BarrierUnit::on_release);
+  release_reg_.bind(this, &BarrierUnit::on_release_reg);
 }
 
 BarrierUnit::~BarrierUnit() {}
@@ -242,6 +248,14 @@ void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
 
 // The raw id carries the CTA in its low byte and the barrier above it.
 void BarrierUnit::on_release(const uint32_t &raw_bar_id) {
+  if (kTxbarReg) {
+    release_reg_.send(raw_bar_id, 1);
+    return;
+  }
+  this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
+}
+
+void BarrierUnit::on_release_reg(const uint32_t &raw_bar_id) {
   this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
 }
 

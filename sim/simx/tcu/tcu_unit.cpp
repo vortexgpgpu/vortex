@@ -1135,8 +1135,9 @@ public:
   // acceptance.
   static constexpr uint32_t kCommitQueue = 2; // per block
   // an arrival crosses the block's queue, the shared arbiter's buffer and the
-  // barrier unit's request register
-  static constexpr uint32_t kArrivalDelay = 3;
+  // barrier unit's request register; with UMMA, a tc.commit also crosses the
+  // core's arbiter's output register
+  static constexpr uint32_t kArrivalDelay = 3 + VX_CFG_TCU_UMMA_ENABLED;
 
   struct commit_state_t {
     std::deque<BarArrive> queue;
