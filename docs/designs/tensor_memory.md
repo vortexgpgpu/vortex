@@ -17,6 +17,28 @@ K steps, so the issuing warp can use its registers for other work. The
 warp that reads the result can be different from the one that issued the
 operation. The two synchronize through a barrier.
 
+UMMA is today a build option. The default tensor core (WMMA and WGMMA)
+keeps the accumulators in the register file and expands each warp-group MMA
+into micro-ops at issue.
+UMMA keeps the accumulator in memory private to the TCU and walks the
+steps in a sequencer inside the TCU. That gives three things the
+register-file design does not have:
+
+- one thread starts the whole tile operation, so the other warps keep
+  their issue slots;
+- the accumulator tile is not limited by the 32 floating-point registers
+  of a thread;
+- a warp other than the issuing one reads the result after a barrier.
+
+The price is a second step walk beside WGMMA's (a build has one or the
+other), the TMEM RAMs, and two paths outside the TCU: the barrier unit
+takes the engine's commits, and the kernel launch unit counts each CTA's
+TMEM budget when it places CTAs on a core. An asynchronous WGMMA that
+keeps the accumulators in registers, with one step walk shared by both,
+could give the first gain without TMEM. That design is not built, so how
+much of UMMA's gain it would keep is not known. §4 compares UMMA with
+today's WGMMA.
+
 ## 2. Software interface
 
 ### Launch and allocation
@@ -174,35 +196,23 @@ one LMEM bank row with a single access, instead of one access per row. It
 pays only where a bank row holds several A rows, as the 128-byte rows of
 16 banks at XLEN 64 (`h200s`) do, and A reads limit the step rate; on the
 DXA-bound `sgemm_tcu_umma` 64×64×256 with 32 threads, 8 warps and 16 banks
-at XLEN 64 it saved 1.6%. With narrower rows it still saves cycles (3.8%
+at XLEN 64 it saved 1.7%. With narrower rows it still saves cycles (3.8%
 on the 8-thread row below), but its row selection costs 10.4% of the
 core's LUTs and becomes the core's deepest path: it does not pay for its
 area there.
 
-Measured on 2026-12-23 on the same input in rtlsim and SimX (XLEN 64,
-issue width 4, FEDP2K), and with Beacon on the core DUT at the same shape
-with the TFR dot product (LUTs and logic levels on the FPGA platform,
-stages on ASIC):
+Measured on the same input in rtlsim and SimX (XLEN 64, issue width 4,
+FEDP2K), and with Beacon on the core DUT at the same shape with the TFR dot
+product (LUTs and logic levels on the FPGA platform, stages on ASIC):
 
 | Change | Configuration and kernel | Cycles, rtlsim / SimX | Beacon |
 |---|---|---|---|
-| B_AHEAD 0 → 2 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 40,482 → 24,354 / 40,358 → 24,230 | +0.6% LUT, 19 levels; ASIC 36 → 38 stages |
-| B_AHEAD 0 → 2 | `h200s`, one core, `sgemm_tcu_umma` 128×128×256 | 29,606 → 27,639 / 31,470 → 29,596 | +0.3% LUT, 26 levels; ASIC 44 → 45 stages |
-| A_BANKROW 0 → 1 | `h200s`, the same kernel | 29,606 → 23,557 / 31,470 → 24,250 | +3.6% LUT, 26 levels; ASIC 44 stages |
-| A_BANKROW 0 → 1 | 32 threads, 16 banks, `umma_ops -n128 -i64` | 27,147 → 24,075 / 27,044 → 23,972 | not built at this shape |
-| A_BANKROW 0 → 1 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 40,482 → 38,946 / 40,358 → 38,822 | +10.4% LUT, 19 → 25 levels; ASIC 36 → 38 stages |
+| B_AHEAD 0 → 2 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 40,337 → 24,209 / 40,337 → 24,209 | +0.6% LUT, 19 levels; ASIC 36 stages |
+| A_BANKROW 0 → 1 | 32 threads, 16 banks, `umma_ops -n128 -i64` | 27,149 → 24,077 / 27,136 → 24,064 | not built at this shape |
+| A_BANKROW 0 → 1 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 40,337 → 38,801 / 40,337 → 38,801 | +10.4% LUT, 19 → 25 levels; ASIC 36 → 38 stages |
 
-On `sgemm_tcu_umma` 64×64×256 at RV32 and 8 threads, A_BANKROW makes the
-RTL 0.96% slower (35,781 → 36,124) while SimX is 3.9% faster
-(35,814 → 34,417). Both models make the same A reads, half as many as
-without it, and each operation's A arrives 6 cycles sooner in both. The
-difference is in the order in which the first two CTAs end: in the RTL
-the second CTA's done barrier now issues just before the first CTA's
-result stores and no longer waits behind them, the two epilogues
-overlap, and the next CTA starts about 260 cycles later. In SimX, and
-in both models without A_BANKROW, that barrier waits about 590 cycles
-behind the stores. The kernel's per-operation rate is set by the DXA
-loads (256 cycles per operation), so the reads it saves do not show.
+On one `h200s` core, B_AHEAD=2 adds 0.3% to the core's LUTs (26 levels; ASIC 44 → 45
+stages) and A_BANKROW 3.6% (26 levels; ASIC 44 stages).
 
 The TCU class in [VX_types.toml](../../VX_types.toml) defines these
 `VX_CSR_MPM_TCU_*` counters per core.
@@ -214,6 +224,45 @@ The TCU class in [VX_types.toml](../../VX_types.toml) defines these
 | `JOB_OTHER` | Other active cycles, including copies and queue activity. |
 | `IDLE` | Remaining cycles. |
 | `TMEM_XFERS` | Warp transfer micro-ops accepted across blocks, counted independently. |
+
+### UMMA against WGMMA
+
+Both GEMM tests ([WGMMA](../../tests/regression/sgemm_tcu_wg),
+[UMMA](../../tests/regression/sgemm_tcu_umma)) were run on one machine with
+the same staging: RV32, one core, 8 threads, 4 issue slices and 4 TCU
+blocks, TFR dot-product units, FP16 inputs and FP32 accumulation. One
+producer warp stages A and B through DXA without swizzle, 32 K values per
+stage and 4 stages, for a 32×32 CTA tile
+(`-DUSE_DXA=1 -DSWIZZLE=0 -DKSUB=4 -DSTAGES=4 -DWGMMA_NRC=32` and
+`-DKB=4 -DPIPE_N=4 -DWGMMA_NRC=32`). The multiply differs: WGMMA warps
+accumulate in their registers, while one UMMA thread issues MMAs that
+accumulate in TMEM. The two kernels also launch differently; two launch
+shapes were measured:
+
+- One tile in flight: 8 warps, 32 KB shared memory. WGMMA runs one
+  consumer warpgroup per CTA (`-DWG_CONS=1 -DPERSIST=0`); one UMMA CTA
+  fills the shared memory.
+- Several tiles in flight: 16 warps, 64 KB. One persistent WGMMA CTA's two
+  consumer warpgroups take alternate tiles; UMMA runs a CTA per tile, as
+  many at once as the shared memory holds.
+
+| M×N×K | Shape | RTL cycles WGMMA / UMMA | SimX cycles WGMMA / UMMA | Instructions WGMMA / UMMA |
+|---|---|---|---|---|
+| 128×128×128 | one tile | 115,211 / 97,371 (1.18×) | 115,169 / 97,321 | 95,472 / 15,424 |
+| 128×128×512 | one tile | 404,833 / 329,646 (1.23×) | 405,163 / 329,385 | 340,336 / 31,136 |
+| 128×128×128 | several tiles | 108,143 / 82,004 (1.32×) | 108,123 / 83,892 | 92,612 / 15,456 |
+| 128×128×512 | several tiles | 398,875 / 314,973 (1.27×) | 399,189 / 312,069 | 340,388 / 31,168 |
+
+The WGMMA instruction count includes every micro-op a warp-group MMA
+expands into. Beacon (FPGA) area of the whole core in each shape's build:
+
+| Shape | LUTs WGMMA / UMMA | Flip-flops | Block RAMs | DSPs | Deepest path (levels) |
+|---|---|---|---|---|---|
+| one tile | 277,299 / 280,490 (+1.2%) | 294,882 / 296,647 (+0.6%) | 76 / 108 | 322 / 322 | 22 / 20 |
+| several tiles | 289,296 / 292,653 (+1.2%) | 302,238 / 304,031 (+0.6%) | 84 / 116 | 322 / 322 | 23 / 20 |
+
+The 32 extra block RAMs match the TMEM: two 256-bit RAMs in each of the
+four blocks.
 
 ## 5. Ordering and limits
 
