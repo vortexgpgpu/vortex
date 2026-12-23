@@ -573,9 +573,6 @@ public:
     std::fill(group_next_.begin(), group_next_.end(), nullptr);
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
     std::fill(ibuf_queue_full_r_.begin(), ibuf_queue_full_r_.end(), false);
-  #ifdef VX_CFG_EXT_RWIN_ENABLE
-    std::fill(pending_pfx_.begin(), pending_pfx_.end(), -1);
-  #endif
 
     // perf_stats_ deliberately survives: these are the MPM counters, which
     // accumulate from device reset. A kernel launch re-enters reset() here but
@@ -1073,7 +1070,7 @@ public:
     // ibuffer entry or issue slot.
     auto rwin_op = Decoder::decode_rwin(trace->code);
     uint32_t win = scheduler_->reg_window(trace->wid);
-    auto& pfx = pending_pfx_.at(trace->wid);
+    auto& pfx = scheduler_->reg_prefix(trace->wid);
     if (pfx >= 0) {
       win = pfx;
       pfx = -1;
@@ -2005,9 +2002,6 @@ private:
     uint64_t fused = 0;
     uint64_t dropped = 0;
   } rwin_stats_;
-  // [wid] windows of a vx_rpfx decode consumed alone, for the warp's next
-  // instruction; -1: none
-  std::vector<int32_t> pending_pfx_ = std::vector<int32_t>(VX_CFG_NUM_WARPS, -1);
 #endif
 
   // [iw][fu] commit staging: FU outputs land here one registered stage

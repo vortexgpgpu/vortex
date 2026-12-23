@@ -382,17 +382,45 @@ module VX_decode import
     reg [PER_FETCH_WARPS-1:0] pfx_valid_r;
     wire [RWIN_W-1:0] rwin_cur = rwin_fused ? rwin_new
                                : (pfx_valid_r[rwin_wid] ? pfx_r[rwin_wid] : rwin_r[rwin_wid]);
+    // A warp's new life (CTA launch, wspawn) starts in window 0. A trap entry
+    // saves the warp's windows and runs the handler in window 0; mret restores
+    // them (a pending vx_rpfx is dropped at the trap: the trapping instruction
+    // consumed it). No instruction of the warp is in decode at these events.
+    wire [PER_FETCH_WARPS-1:0] rwin_clr  = decode_sched_if.rwin_clr;
+    wire [PER_FETCH_WARPS-1:0] rwin_trap = decode_sched_if.rwin_trap;
+    wire [PER_FETCH_WARPS-1:0] rwin_mret = decode_sched_if.rwin_mret;
+    reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] rwin_save_r;
     always @(posedge clk) begin
         if (reset) begin
             rwin_r      <= '0;
+            rwin_save_r <= '0;
             pfx_valid_r <= '0;
-        end else if (fetch_if.valid && fetch_if.ready) begin
-            if (is_rwin0 && ~is_pfx0) begin
-                rwin_r[rwin_wid] <= rwin_new;
+        end else begin
+            for (integer w = 0; w < PER_FETCH_WARPS; ++w) begin
+                if (rwin_clr[w] || rwin_trap[w]) begin
+                    rwin_r[w]      <= '0;
+                    pfx_valid_r[w] <= 1'b0;
+                end
+                if (rwin_clr[w]) begin
+                    rwin_save_r[w] <= '0;
+                end
+                if (rwin_trap[w]) begin
+                    rwin_save_r[w] <= rwin_r[w];
+                end
+                if (rwin_mret[w]) begin
+                    rwin_r[w] <= rwin_save_r[w];
+                end
             end
-            pfx_valid_r[rwin_wid] <= is_pfx0 && ~rwin_fused;
+            if (fetch_if.valid && fetch_if.ready) begin
+                if (is_rwin0 && ~is_pfx0) begin
+                    rwin_r[rwin_wid] <= rwin_new;
+                end
+                pfx_valid_r[rwin_wid] <= is_pfx0 && ~rwin_fused;
+            end
         end
     end
+    `RUNTIME_ASSERT(~(fetch_if.valid && (rwin_clr[rwin_wid] || rwin_trap[rwin_wid] || rwin_mret[rwin_wid])),
+        ("%t: *** %s window event while decoding the warp, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
     always @(posedge clk) begin
         if (fetch_if.valid && fetch_if.ready && is_pfx0) begin
             pfx_r[rwin_wid] <= rwin_new;

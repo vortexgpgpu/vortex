@@ -58,6 +58,8 @@ void warp_t::reset(bool launch) {
   }
 #ifdef VX_CFG_EXT_RWIN_ENABLE
   this->rwin = 0;
+  this->rpfx = -1;
+  this->rwin_save = 0;
 #endif
   // Register files live in OpcUnit and are reset there.
 }
@@ -113,7 +115,10 @@ void Scheduler::activate_warp(uint32_t wid, const cta_warp_record_t& rec) {
   warp.tmask    = rec.tmask;
   warp.mscratch = rec.mscratch;
 #ifdef VX_CFG_EXT_RWIN_ENABLE
+  // each warp life starts in window 0 (the RTL's decode_sched_if.rwin_clr)
   warp.rwin = 0;
+  warp.rpfx = -1;
+  warp.rwin_save = 0;
 #endif
 
   warp.cta_csrs.cta_id        = rec.cta_id;
@@ -182,6 +187,8 @@ void Scheduler::schedule_begin() {
       warp.mscratch = spawning_mscratch;
     #ifdef VX_CFG_EXT_RWIN_ENABLE
       warp.rwin = 0;
+      warp.rpfx = -1;
+      warp.rwin_save = 0;
     #endif
       active_warps_.set(i);
       stalled_warps_.set(i);
@@ -336,6 +343,10 @@ void Scheduler::set_reg_window(uint32_t wid, uint32_t win) {
   warps_.at(wid).rwin = win;
   DT(3, core_->name() << " warp-state: wid=" << wid << ", rwin=0x" << std::hex << win << std::dec);
 }
+
+int32_t& Scheduler::reg_prefix(uint32_t wid) {
+  return warps_.at(wid).rpfx;
+}
 #endif
 
 void Scheduler::set_tmask(uint32_t wid, const ThreadMask &tmask) {
@@ -463,6 +474,13 @@ void Scheduler::raise_trap(uint32_t wid, Word cause, Word trap_pc) {
   warp.mepc   = trap_pc & MEPC_WMASK;
   warp.mcause = cause & TRAP_CAUSE_MASK;
   warp.PC = csr_unit_->mtvec();
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+  // The handler runs in window 0; mret restores the windows. A pending
+  // vx_rpfx is dropped: the trapping instruction consumed it.
+  warp.rwin_save = warp.rwin;
+  warp.rwin = 0;
+  warp.rpfx = -1;
+#endif
   DT(3, core_->name() << " trap: wid=" << wid << ", cause=" << cause
                       << ", mepc=0x" << std::hex << trap_pc << ", mtvec=0x" << csr_unit_->mtvec() << std::dec);
 }
@@ -472,6 +490,9 @@ void Scheduler::mret(uint32_t wid) {
   warp.mstatus = (warp.mstatus & ~MSTATUS_MIE) | MSTATUS_MPIE
                | ((warp.mstatus & MSTATUS_MPIE) ? MSTATUS_MIE : 0);
   warp.PC    = warp.mepc;
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+  warp.rwin = warp.rwin_save;
+#endif
   DT(3, core_->name() << " mret: wid=" << wid
      << ", mepc=0x" << std::hex << warp.mepc << std::dec);
 }

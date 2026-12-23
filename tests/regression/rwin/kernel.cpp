@@ -5,6 +5,46 @@
 // field, rs3's into funct3. Every asm block leaves the windows at zero.
 #define RWIN(d, s1, s2, s3) ".insn r 0x5B, " #s3 ", 1, x" #d ", x" #s1 ", x" #s2 "\n\t"
 
+// Takes an illegal-instruction trap with every field in window 1: x5 (t0) = a
+// and x37 = b before it. The handler, which must run in window 0, adds 1 to t0
+// and returns past the trap; back in window 1, x5 names x37 again and gets 2
+// added. h = t0 = a + 1 and r = x37 = b + 2 when the trap saves the windows,
+// enters the handler in window 0 and mret restores them. pad sets where the
+// window write sits in its 8-byte fetch word: at the lower half it fuses with
+// the trapping word, at the upper half decode takes it alone.
+#define RWIN_TRAP(pad, h, r)                                               \
+  __asm__ volatile(                                                     \
+    ".option push\n\t"                                                  \
+    ".option norvc\n\t"                                                 \
+    "mv t0, %[a]\n\t"                                                   \
+    RWIN(1, 0, 0, 0) "addi x5, %[b], 0\n\t"                             \
+    RWIN(0, 0, 0, 0)                                                    \
+    "la t1, 1f\n\t"                                                     \
+    "csrrw t2, mtvec, t1\n\t"                                           \
+    ".balign 8\n\t"                                                     \
+    pad                                                                 \
+    RWIN(1, 1, 1, 1)                                                    \
+    ".word 0\n\t"                                                       \
+    "addi x5, x5, 2\n\t"                                                \
+    RWIN(0, 0, 0, 0)                                                    \
+    "csrw mtvec, t2\n\t"                                                \
+    "mv %[h], t0\n\t"                                                   \
+    RWIN(0, 1, 0, 0) "addi %[r], x5, 0\n\t"                             \
+    RWIN(0, 0, 0, 0)                                                    \
+    "j 3f\n\t"                                                          \
+    ".balign 4\n"                                                       \
+    "1:\n\t"                                                            \
+    "csrr t1, mepc\n\t"                                                 \
+    "addi t1, t1, 4\n\t"                                                \
+    "csrw mepc, t1\n\t"                                                 \
+    "addi t0, t0, 1\n\t"                                                \
+    "mret\n"                                                            \
+    "3:\n\t"                                                            \
+    ".option pop"                                                       \
+    : [h] "=&r"(h), [r] "=&r"(r)                                        \
+    : [a] "r"(a), [b] "r"(b)                                            \
+    : "t0", "t1", "t2", "memory")
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto src = reinterpret_cast<const uint32_t*>(arg->src_addr);
   auto dst = reinterpret_cast<uint32_t*>(arg->dst_addr);
@@ -14,7 +54,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint32_t a = src[gid];
   uint32_t b = a * 3 + 1;
   uint32_t* out = dst + gid * CHK_COUNT;
-  uint32_t r0, r1, r2, r3, r4;
+  uint32_t r0, r1, r2, r3, r4, h5, r5, h6, r6;
 
   // x37 = a, x69 = b, r0 = x37 + x69 (rs1 and rs2 in different windows)
   __asm__ volatile (
@@ -55,6 +95,13 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   __asm__ volatile ("" :: "r"(sum));
   __asm__ volatile (RWIN(0, 6, 0, 0) "addi %[r], x8, 0\n\t" RWIN(0, 0, 0, 0) : [r] "=&r"(r4));
 
+  RWIN_TRAP("", h5, r5);
+  RWIN_TRAP("nop\n\t", h6, r6);
+
+  out[CHK_TRAP_HANDLER]    = h5;
+  out[CHK_TRAP_RESUME]     = r5;
+  out[CHK_TRAP_HANDLER_HI] = h6;
+  out[CHK_TRAP_RESUME_HI]  = r6;
   out[CHK_FIELDS]   = r0;
   out[CHK_STICKY]   = r1;
   out[CHK_X0]       = r2;
