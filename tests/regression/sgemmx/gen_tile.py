@@ -8,7 +8,12 @@ The header defines the CTA tiling (SGX_* macros), which the host and the kernel
 share, and, for FP32, the main loop as one asm block with fixed registers: two
 shared-memory stages of BK-deep K tiles filled through integer registers, 4x4
 thread tiles fed by double-buffered fragments, accumulators returned in their
-bank-assigned FP registers.
+bank-assigned registers.
+
+Under Zfinx the FP values live in x registers: the loop's 32 FP values (16
+accumulators, two buffers of 4 + 4 fragments) take window 1 (x32-x63), the
+addresses and copies window 0. Without register windows they do not fit next to
+the integer registers, and the build takes the C++ pipeline.
 """
 import re
 import sys
@@ -45,6 +50,8 @@ LMEM_BANKS = knob('VX_CFG_LMEM_NUM_BANKS', knob('VX_CFG_NUM_LSU_LANES', NT))
 LSU_LANES = knob('VX_CFG_NUM_LSU_LANES', NT)
 GPR_BANKS = knob('VX_CFG_NUM_GPR_BANKS', 4)
 WIDE = knob('VX_CFG_EXT_LDST_WIDE_ENABLED', 1 if 'VX_CFG_EXT_LDST_WIDE_ENABLE' in D else 0)
+RWIN = knob('VX_CFG_EXT_RWIN_ENABLED', 1 if 'VX_CFG_EXT_RWIN_ENABLE' in D else 0)
+RVC = knob('VX_CFG_EXT_C_ENABLED', 1 if 'VX_CFG_EXT_C_ENABLE' in D else 0)
 TYPE = D.get('TYPE', 'float')
 ESIZE = 8 if TYPE == 'double' else 4
 
@@ -267,7 +274,11 @@ def no_gen(msg):
     sys.exit(0)
 
 
-# --- FP registers: 16 accumulators and two buffers of 4 + 4 fragments ---
+if not RWIN:
+    no_gen('Zfinx: the 32 FP values need register windows')
+
+# --- FP registers: 16 accumulators and two buffers of 4 + 4 fragments, in
+# window 1: FP register i is x(32 + i) ---
 NB = 2
 A_REG, B_REG, ACC_REG = {}, {}, {}
 
@@ -330,9 +341,15 @@ else:
         for n in range(4):
             ACC_REG[(m, n)] = take(((1 - m % 2) if n < 2 else (3 - n % 2)) if four else None)
 
-ACC = lambda m, n: 'f%d' % ACC_REG[(m, n)]
-FA = lambda buf, m: 'f%d' % A_REG[(buf, m)]
-FB = lambda buf, n: 'f%d' % B_REG[(buf, n)]
+XF = lambda r: 'x%d' % (32 + r)
+ACC = lambda m, n: XF(ACC_REG[(m, n)])
+FA = lambda buf, m: XF(A_REG[(buf, m)])
+FB = lambda buf, n: XF(B_REG[(buf, n)])
+
+# the windows (rd, rs1, rs2, rs3) an instruction needs: the FMAs read and write
+# window 1, a fragment load writes window 1 from a window-0 address, the rest is
+# window 0
+W0, WFMA, WLD = (0, 0, 0, 0), (1, 1, 1, 1), (1, 0, 0, 0)
 
 # --- integer registers ---
 pool = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 'a0', 'a1', 'a2', 'a3', 'a4',
@@ -415,15 +432,15 @@ def lds(buf, st, k):
     rb_, ib = frag_base[(st, 'B', k)]
     if LDSQ:
         # vx_flw.q: one 16 B load per fragment
-        return ['.insn i 0x7b, 4, %s, %d(%s)' % (FA(buf, 0), ia, ra_),
-                '.insn i 0x7b, 4, %s, %d(%s)' % (FB(buf, 0), ib, rb_)]
-    ins = ['flw %s, %d(%s)' % (FA(buf, e), ia + 4 * e * AE, ra_) for e in range(4)]
-    ins += ['flw %s, %d(%s)' % (FB(buf, e), ib + 4 * e * BE, rb_) for e in range(4)]
+        return [('.insn i 0x7b, 4, %s, %d(%s)' % (FA(buf, 0), ia, ra_), WLD),
+                ('.insn i 0x7b, 4, %s, %d(%s)' % (FB(buf, 0), ib, rb_), WLD)]
+    ins = [('lw %s, %d(%s)' % (FA(buf, e), ia + 4 * e * AE, ra_), WLD) for e in range(4)]
+    ins += [('lw %s, %d(%s)' % (FB(buf, e), ib + 4 * e * BE, rb_), WLD) for e in range(4)]
     return ins
 
 
 def mma(buf):
-    return ['fmadd.s %s, %s, %s, %s, rne' % (ACC(m, n), FA(buf, m), FB(buf, n), ACC(m, n))
+    return [('fmadd.s %s, %s, %s, %s, rne' % (ACC(m, n), FA(buf, m), FB(buf, n), ACC(m, n)), WFMA)
             for m in range(4) for n in range(4)]
 
 
@@ -485,7 +502,7 @@ def tile(half, last):
 # zero the accumulators
 for m in range(4):
     for n in range(4):
-        emit('fmv.w.x %s, x0' % ACC(m, n))
+        emit(('li %s, 0' % ACC(m, n), WLD))
 # prologue: tile 0 into stage 0, its first fragments
 for x in ldg(0):
     emit(x)
@@ -507,22 +524,83 @@ emit('2:')
 tile(0, False)
 tile(1, True)
 
+
+
+def win_op(funct7, w):
+    # vx_rwin (funct7 1) or vx_rpfx (2): each field's window in that field, rs3's in funct3
+    return ('.insn r 0x5B, %d, %d, x%d, x%d, x%d' % (w[3], funct7, w[0], w[1], w[2]), 'win')
+
+
+def lower(items):
+    # Window state for the instruction list. The FMAs, and any run of two or
+    # more instructions needing the same windows, set them (vx_rwin); a lone
+    # instruction between FMAs takes a prefix (vx_rpfx). Labels and branches are reached in window 0 and leave it, and
+    # the block ends in window 0. Without C a window op fuses with the next
+    # instruction only from the lower half of an 8-byte word: a prefix that
+    # would sit in the upper half trades places with the FMA before it (the
+    # FMAs touch only this step's registers, which no other instruction uses).
+    items = [x if isinstance(x, tuple) else (x, W0) for x in items]
+    res, cur = [], W0
+
+    def put(x):
+        res.append(x)
+
+    def pos():
+        return sum(1 for t, k in res if k != 'label')
+    for i, (t, w) in enumerate(items):
+        if t.endswith(':'):
+            if cur != W0:
+                put(win_op(1, W0))
+                cur = W0
+            put((t, 'label'))
+            continue
+        if t.split()[0] in ('beqz', 'bnez', 'j') and cur != W0:
+            put(win_op(1, W0))
+            cur = W0
+        kind = 'fma' if w == WFMA else 'insn'
+        if w == cur:
+            put((t, kind))
+            continue
+        nxt = items[i + 1] if i + 1 < len(items) else None
+        if w == WFMA or (nxt is not None and not nxt[0].endswith(':') and nxt[1] == w):
+            put(win_op(1, w))
+            cur = w
+            put((t, kind))
+            continue
+        moved = None
+        if not RVC and pos() % 2 == 1 and res and res[-1][1] == 'fma':
+            moved = res.pop()
+        put(win_op(2, w))
+        put((t, kind))
+        if moved is not None:
+            put(moved)
+    if cur != W0:
+        put(win_op(1, W0))
+    return [t for t, k in res]
+
+
+code = lower(code)
+# 4-byte instructions; without C, from an 8-byte boundary so the fusion pairs
+# above line up
+head = ['.option push', '.option norvc'] + ([] if RVC else ['.balign 8'])
+code = head + code + ['.option pop']
+
 acc_vars = ['c%d%d' % (m, n) for m in range(4) for n in range(4)]
-clob = ['"%s"' % r for r in used] + ['"f%d"' % i for i in range(32) if i not in ACC_REG.values()]
+clob = ['"%s"' % r for r in used] + ['"%s"' % XF(i) for i in range(32) if i not in ACC_REG.values()]
 print('\n'.join(out))
-print('#define SGX_MAINLOOP_INSTRS %d' % len([x for x in code if not x.endswith(':')]))
+print('#define SGX_MAINLOOP_INSTRS %d' % len([x for x in code if not x.endswith(':') and not x.startswith('.option') and not x.startswith('.balign')]))
 print('#ifdef __VORTEX__')
 print('struct sgx_params_t {')
 print('  uintptr_t %s;' % ', '.join(P))
 print('};')
 print('static inline __attribute__((always_inline)) void sgx_mainloop(sgx_params_t& p, float (&acc)[4][4]) {')
 for (m, n), r in sorted(ACC_REG.items()):
-    print('  register float c%d%d __asm__("f%d");' % (m, n, r))
+    print('  register float c%d%d __asm__("%s");' % (m, n, XF(r)))
 print('  __asm__ volatile(')
 for l in code:
     print('    "%s\\n\\t"' % l)
 print('    : %s,' % ', '.join('[%s] "+r"(p.%s)' % (n, n) for n in P))
-print('      %s' % ', '.join('"=f"(%s)' % v for v in acc_vars))
+print('      %s' % ', '.join('"=r"(%s)' % v for v in acc_vars))
 print('    :')
 print('    : %s, "memory");' % ', '.join(clob))
 for m in range(4):
