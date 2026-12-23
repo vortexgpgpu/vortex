@@ -254,9 +254,17 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           // the stage is released: poison it, so a release before every
           // consumer warp's WGMMAs have read it gives a wrong result
           auto words = reinterpret_cast<volatile uint32_t *>(stage);
+#if POISON_COLUMN
+          constexpr uint32_t kLaneWords = kStageBytes / 4 / VX_CFG_NUM_THREADS;
+          static_assert(kLaneWords % (VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 32)) == 0, "a lane's words start a bank");
+          for (uint32_t i = 0; i < kLaneWords; ++i) {
+            words[vx_thread_id() * kLaneWords + i] = 0x5a5a5a5a;
+          }
+#else
           for (uint32_t i = vx_thread_id(); i < kStageBytes / 4; i += VX_CFG_NUM_THREADS) {
             words[i] = 0x5a5a5a5a;
           }
+#endif
           vx_fence(); // before the reload
 #endif
         }

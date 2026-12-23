@@ -1252,6 +1252,14 @@ void LsuUnit::process_request_step(uint32_t b) {
 	const uint32_t beat_lanes = is_pair ? 1 : VX_CFG_NUM_LSU_LANES;
 
 	if (is_fence) {
+    // The cache cannot see older local writes. Another LSU block or a DMA
+    // port could reach them before they leave the switch, or before their
+    // last pass with the DMA ports or row engines.
+    constexpr bool kReleaseDrain = (VX_CFG_NUM_LSU_BLOCKS > 1) || LocalMem::WRITE_DRAIN;
+    auto fence_op = std::get<IntrLsuArgs>(trace->instr_ptr->get_args()).fence_op;
+    if (kReleaseDrain && (fence_op & VX_FENCE_REL) && (lmem_req_out[b].size() != 0 || lmem_writes_.at(b) != 0)) {
+      return;
+    }
     // the token's lanes carry no address: it goes to the data cache
     if (state.pending_reqs.full() || !this->req_ready(b, true, false)) {
       return;

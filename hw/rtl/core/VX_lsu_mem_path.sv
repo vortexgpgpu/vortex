@@ -43,6 +43,9 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
     output wire             busy,
 
 `ifdef VX_CFG_LMEM_ENABLE
+    // unlike store_empty, past the engine: this block's local stores have
+    // issued their last bank pass
+    input wire              lmem_store_empty,
     VX_lsu_mem_if.master    lmem_if,
 `endif
     VX_mem_bus_if.master    dcache_bus_if [DCACHE_CHANNELS]
@@ -131,10 +134,12 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .GLOBAL_OUT_BUF(1),
         .LOCAL_OUT_BUF(1),
         .RSP_OUT_BUF  (1),
-        .ARBITER      ("P")
+        .ARBITER      ("P"),
+        .RELEASE_DRAIN((`VX_CFG_NUM_LSU_BLOCKS > 1) || `VX_CFG_TCU_WGMMA_ENABLED || `VX_CFG_EXT_DXA_ENABLED)
     ) lmem_switch (
         .clk          (clk),
         .reset        (reset),
+        .store_empty  (lmem_store_empty),
         .lsu_in_if    (lsu_mem_if),
         .global_out_if(lsu_dcache_if),
         .local_out_if (lmem_if)

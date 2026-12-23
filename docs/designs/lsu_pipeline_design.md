@@ -162,6 +162,11 @@ The fence itself travels to memory as a request with `is_flush` carrying its
 fence operation (`IO` for a fence ordering only device accesses; otherwise
 `ACQ`, `REL` or both), behind every
 request the slice issued before it, so its response proves they have drained.
+With more than one LSU block or a DMA client of local memory (§5.2), a
+release token waits at the local-memory switch until its block's local
+buffer is empty, and with a DMA client or row engines also until the last
+bank pass of the block's earlier stores. Acquire-only and IO-only tokens
+skip this wait.
 Only the last packet of a multi-packet fence is sent; the earlier packets
 complete immediately.
 
@@ -363,12 +368,12 @@ stops the passes and gets the banks the next.
 A DMA client reaches the banks around the block queues. A tensor read could
 see a word that a bank-conflicting store has not written yet, and a DXA write
 could land between two passes of such a store and be overwritten by a later
-one. In a build with a DMA client, a workgroup barrier therefore waits
-until every earlier store and atomic of the warp's LSU block has issued its
-last pass. When multi-request pairs two blocks' requests, each block stops
-waiting once its own last lane has issued. Without a DMA client or row
-engines, every access passes the one engine in order and the barrier does
-not wait for the passes.
+one. In a build with a DMA client, a workgroup barrier and a release fence
+therefore wait until every earlier store and atomic of the warp's LSU block
+has issued its last pass. When multi-request pairs two blocks' requests,
+each block stops waiting once its own last lane has issued. Without a DMA
+client or row engines, every access passes the one engine in order and
+neither waits for the passes.
 
 **Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default, on in the
 `a100` and `h100` profiles). A store lane takes its bank alone, so at XLEN 64

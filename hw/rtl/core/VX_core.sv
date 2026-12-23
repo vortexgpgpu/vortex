@@ -811,6 +811,7 @@ import VX_tcu_pkg::*;
                 .lsu_store_empty      (lsu_path_empty[i]),
                 .lsu_busy             (lsu_busy[i]),
             `ifdef VX_CFG_LMEM_ENABLE
+                .lmem_store_empty     (lmem_store_empty[i]),
                 .lmem_if              (lsu_lmem_if[i]),
             `endif
                 .dcache_bus_if        (lsu_dcache_bus_if[i * DCACHE_CHANNELS +: DCACHE_CHANNELS]),
@@ -1053,6 +1054,7 @@ import VX_tcu_pkg::*;
                     .lsu_store_empty      (lsu_path_empty[i]),
                     .lsu_busy             (lsu_busy[i]),
                 `ifdef VX_CFG_LMEM_ENABLE
+                    .lmem_store_empty     (lmem_store_empty[i]),
                     .lmem_if              (lsu_lmem_if[i]),
                 `endif
                     .dcache_bus_if        (lsu_dcache_bus_if[i * DCACHE_CHANNELS +: DCACHE_CHANNELS]),
@@ -1144,6 +1146,7 @@ import VX_tcu_pkg::*;
                 .lsu_store_empty      (lsu_path_empty),
                 .lsu_busy             (lsu_busy),
             `ifdef VX_CFG_LMEM_ENABLE
+                .lmem_store_empty     (lmem_store_empty),
                 .lmem_if              (lsu_lmem_if),
             `endif
                 .dcache_bus_if        (lsu_dcache_bus_if),

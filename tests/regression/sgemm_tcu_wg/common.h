@@ -194,6 +194,12 @@ static_assert((kCons == 1 || kCons == 2) && kProdWG + kCons <= kNumWG, "one or t
 // The LSU producer never runs a stage ahead of its consumers, so an early
 // release could not reach a poisoned stage: LATE checks the DXA producer only.
 static_assert(!(LATE && !USE_DXA), "LATE needs USE_DXA=1");
+// POISON_COLUMN: each poison store's lanes hit one bank, so it replays a pass
+// per lane and its last passes can still be in flight when the reload lands.
+#ifndef POISON_COLUMN
+#define POISON_COLUMN 0
+#endif
+static_assert(!(POISON_COLUMN && !LATE), "POISON_COLUMN needs LATE");
 
 // Persistent CTAs: 0 = one CTA per output tile; N = N CTAs per core, each
 // looping over tiles with the stage ring running on across tiles.
