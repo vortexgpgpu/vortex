@@ -104,38 +104,42 @@ public:
 
     snprintf(sname, 100, "%s-dcache", name.c_str());
     // L1 dcache is the LLC iff neither L2 nor L3 is enabled.
-    dcaches_ = CacheCluster::Create(sname, cores_per_socket, VX_CFG_NUM_DCACHES, Cache::Config{
-      !VX_CFG_DCACHE_ENABLED,
-      VX_CFG_DCACHE_SIZE,            // size
-      log2ceil(VX_CFG_DCACHE_LINE_SIZE), // L
-      log2ceil(VX_CFG_DCACHE_SECTOR_SIZE), // S
-      log2ceil(DCACHE_WORD_SIZE), // W
-      VX_CFG_DCACHE_NUM_WAYS,          // ways
-      log2ceil(VX_CFG_DCACHE_NUM_BANKS), // B
-      VX_CFG_XLEN,                   // address bits
-      VX_CFG_DCACHE_NUM_REQS,        // number of inputs
-      VX_CFG_L1_MEM_PORTS,           // memory ports
-      VX_CFG_DCACHE_WRITEBACK,       // write-back
-      false,                  // write response
-      VX_CFG_DCACHE_MSHR_SIZE,       // mshr size
-      VX_CFG_DCACHE_LATENCY,         // pipeline latency (capacity-scaled, matches hardware)
-      VX_CFG_DCACHE_REPL_POLICY,     // replacement policy
-      (VX_CFG_DCACHE_ENABLED != 0) && (VX_CFG_L2_ENABLED == 0) && (VX_CFG_L3_ENABLED == 0), // is_llc
-      true,                          // non-cacheable bypass
-      (VX_CFG_DCACHE_BANK_HASH != 0) && (VX_CFG_DCACHE_NUM_BANKS > 1), // bank_hash
-      DCACHE_SHARED_LLC,             // shared_llc
-      VX_CFG_DCACHE_LAZY_FETCH != 0, // lazy_fetch
-      true,                          // core-response register
-      (VX_CFG_DCACHE_READ_MERGE != 0) ? DCACHE_CHANNELS : 0, // read_merge
-      false,                         // write_around
-      VX_CFG_DCACHE_MRSQ_SIZE,  // memory-response queue
-      true,                          // the socket's registered memory port
-      DCACHE_NEXT_IS_POC,            // next_is_poc
-      false,                         // line merging
-      false,                         // core-request skid
-      VX_CFG_DCACHE_SET_HASH != 0,   // set_hash
-      true, VX_CFG_DCACHE_CRSQ_SIZE, VX_CFG_DCACHE_MREQ_SIZE,
-    });
+    const Cache::Config dcache_config{
+        !VX_CFG_DCACHE_ENABLED,
+        VX_CFG_DCACHE_SIZE,                                                                   // size
+        log2ceil(VX_CFG_DCACHE_LINE_SIZE),                                                    // L
+        log2ceil(VX_CFG_DCACHE_SECTOR_SIZE),                                                  // S
+        log2ceil(DCACHE_WORD_SIZE),                                                           // W
+        VX_CFG_DCACHE_NUM_WAYS,                                                               // ways
+        log2ceil(VX_CFG_DCACHE_NUM_BANKS),                                                    // B
+        VX_CFG_XLEN,                                                                          // address bits
+        VX_CFG_DCACHE_NUM_REQS,                                                               // number of inputs
+        VX_CFG_L1_MEM_PORTS,                                                                  // memory ports
+        VX_CFG_DCACHE_WRITEBACK,                                                              // write-back
+        false,                                                                                // write response
+        VX_CFG_DCACHE_MSHR_SIZE,                                                              // mshr size
+        VX_CFG_DCACHE_LATENCY,                                                                // pipeline latency (capacity-scaled, matches hardware)
+        VX_CFG_DCACHE_REPL_POLICY,                                                            // replacement policy
+        (VX_CFG_DCACHE_ENABLED != 0) && (VX_CFG_L2_ENABLED == 0) && (VX_CFG_L3_ENABLED == 0), // is_llc
+        true,                                                                                 // non-cacheable bypass
+        (VX_CFG_DCACHE_BANK_HASH != 0) && (VX_CFG_DCACHE_NUM_BANKS > 1),                      // bank_hash
+        DCACHE_SHARED_LLC,                                                                    // shared_llc
+        VX_CFG_DCACHE_LAZY_FETCH != 0,                                                        // lazy_fetch
+        true,                                                                                 // core-response register
+        (VX_CFG_DCACHE_READ_MERGE != 0) ? DCACHE_CHANNELS : 0,                                // read_merge
+        false,                                                                                // write_around
+        VX_CFG_DCACHE_MRSQ_SIZE,                                                              // memory-response queue
+        true,                                                                                 // the socket's registered memory port
+        DCACHE_NEXT_IS_POC,                                                                   // next_is_poc
+        false,                                                                                // line merging
+        false,                                                                                // core-request skid
+        VX_CFG_DCACHE_SET_HASH != 0,                                                          // set_hash
+        true,
+        VX_CFG_DCACHE_CRSQ_SIZE,
+        VX_CFG_DCACHE_MREQ_SIZE,
+    };
+    dcaches_ = CacheCluster::Create(sname, cores_per_socket, VX_CFG_NUM_DCACHES, dcache_config,
+                                    cores_per_socket > std::max<size_t>(VX_CFG_NUM_DCACHES, 1));
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
     // ── Socket-resident TEX engine + tcache ─────────────────────────────
@@ -468,6 +472,9 @@ public:
         dcache_mmu_->RspOut.at(p).bind(rsp_in);
         req_out = &dcache_mmu_->ReqOut.at(p);
         rsp_in = &dcache_mmu_->RspIn.at(p);
+#endif
+#ifdef SHARED_DCACHE_ARB
+        dcaches_->bind_store_idle(i, j, path_idle->at(DCACHE_PATH_ARB_BASE + j));
 #endif
         bind_l1_link(i, j, *req_out, *dcaches_->core_req_in.at(i).at(j),
                      *dcaches_->core_rsp_out.at(i).at(j), *rsp_in, path_idle);

@@ -56,11 +56,12 @@ int main(int argc, char** argv) {
     default: return -1;
     }
   }
-  if (mode > 4 || optind != argc || (block && warps)) {
+  if (mode > 5 || optind != argc || (block && warps)) {
     printf("Usage: bar_vis [-g grid] [-b block] [-r rounds] [-s] [-j junk] [-m mode]\n"
            "  modes 0-2: exchange, bank backlog, shared gather\n"
            "  mode 3: stress [-w warps] [-x sweep] [-d delay] [-l loads] [-n words]\n"
-           "  mode 4: split load [-w warps] [-n words]\n");
+           "  mode 4: split load [-w warps] [-n words]\n"
+           "  mode 5: shared D-cache exchange [-w warps] [-l loads] [-n words]\n");
     return 1;
   }
   const bool stress = mode >= 3;
@@ -169,7 +170,11 @@ int main(int argc, char** argv) {
   uint64_t stale = 0;
   for (uint32_t i = 0; i < n; ++i) {
     if (stress) {
-      if (mode == 3 && ((i / block) & 1)) {
+      if ((mode == 3 || mode == 5) && ((i / block) & 1)) {
+        continue;
+      }
+      if (mode == 5) {
+        stale += h[i];
         continue;
       }
       if (h[i] && stale < 16) {

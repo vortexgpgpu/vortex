@@ -106,7 +106,10 @@ A store can leave the LSU before it reaches memory. A local-memory row
 engine must finish the last bank pass of the store. With a pipelined L1
 link or virtual memory, both modes also wait for the core's data request
 path to drain, so a load on another lane cannot overtake a stalled
-store. Nonblocking arrivals and
+store. When cores share a D-cache, or share the uncached path when the
+D-cache is off, both modes also wait for this core's stores to leave the
+per-lane input arbiters, even with zero link latency. Other cores need not
+be idle. Nonblocking arrivals and
 `expect_tx` still wait for responses. Issuing the barrier earlier does
 not change how many participants must arrive before it completes.
 
@@ -377,6 +380,8 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `parity-bar-vis-lanes` | warps exchange words with different ALU, FPU and LSU widths |
 | `parity-vm-bar-vis-bar-warp` | warps exchange words under virtual memory while other workgroups stream reads |
 | `vm-bar-arrive-scoped` | nonblocking arrivals advance the correct slot's phase under virtual memory with scoped draining on |
+| `bar-vis-warp-scope-shared-dcache` | one core exchanges a word across ports while another keeps the shared bank busy |
+| `bar-vis-warp-scope-shared-uncached` | the same exchange with the D-cache off, while the other core keeps the one memory channel busy |
 | `bar-vis-warp-scope-bank-stress-link`, `bar-vis-warp-scope-link-order` | stores and loads contend for one bank across an eight-cycle L1 link |
 | `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |
