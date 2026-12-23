@@ -405,6 +405,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   exponent; it now contributes exactly zero. Gated by the `fedp_f8` unit test, built with `-fsanitize=undefined`.
 - **SimX reads WGMMA B from B's tile buffer when A and B share an address.** It told them apart by descriptor base, so B was
   read from A's buffer. Gated as `sgemm_tcu_wg-ab-alias`.
+- **SimX `tc.cp` copies every row with the tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** It asks for the rows the port
+  returns. *Why:* With 32-byte bank rows it asked for whole 64-byte blocks, so half the rows stayed zero (case:
+  `umma_ops-cp-rdport`).
 - **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a
   live way; a five-way tree mapped a padded leaf into the wrong subtree; and a hit in the same cycle as a victim read used
   stale state. FIFO stays the default. Gated as `cache-plru` (`hw/unittest/cache`) and `parity-chase-l2-plru`.
