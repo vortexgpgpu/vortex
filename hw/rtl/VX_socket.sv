@@ -205,6 +205,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .reset          (reset),
         .core_bus_if    (icache_phys_bus_if),
         .mem_bus_if     (icache_mem_bus_if),
+        `UNUSED_PIN (core_store_empty),
         .req_empty      (icache_req_empty)
     );
 
@@ -259,6 +260,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH)
     ) dcache_mem_bus_if[L1_MEM_PORTS]();
     wire dcache_req_empty;
+    wire [`VX_CFG_SOCKET_SIZE-1:0] dcache_store_empty;
 
     VX_cache_cluster #(
         .INSTANCE_ID    (`SFORMATF(("%s-dcache", INSTANCE_ID))),
@@ -302,6 +304,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .reset          (reset),
         .core_bus_if    (dcache_link_bus_if),
         .mem_bus_if     (dcache_mem_bus_if),
+        .core_store_empty (dcache_store_empty),
         .req_empty      (dcache_req_empty)
     );
 
@@ -686,6 +689,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     `endif
         .core_bus_if    (tcache_flushable_bus_if),
         .mem_bus_if     (tcache_mem_bus_tmp_if),
+        `UNUSED_PIN (core_store_empty),
         .req_empty      (tcache_req_empty)
     );
 `endif // VX_CFG_EXT_TEX_ENABLE
@@ -852,6 +856,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     `endif
         .core_bus_if    (rtcache_flushable_bus_if),
         .mem_bus_if     (rtcache_mem_bus_tmp_if),
+        `UNUSED_PIN (core_store_empty),
         .req_empty      (rtcache_req_empty)
     );
 `endif // VX_CFG_EXT_RTU_ENABLE
@@ -1421,7 +1426,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             .rtu_bus_if     (per_core_rtu_bus_if[core_id]),
         `endif
 
-            .dcache_path_drained (& dcache_path_idle[core_id * DCACHE_NUM_REQS +: DCACHE_NUM_REQS]),
+            .dcache_path_drained (dcache_store_empty[core_id] && (& dcache_path_idle[core_id * DCACHE_NUM_REQS +: DCACHE_NUM_REQS])),
 
         `ifdef EXT_GFX_ANY_ENABLE
             .cluster_flush_if (per_core_cluster_flush_if[core_id]),

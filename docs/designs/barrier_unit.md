@@ -67,7 +67,8 @@ All barrier instructions are custom-0 (`0x0B`), `funct7 = 0`, R-type:
 `rs1` names the barrier: `rs1[NW_BITS−1:0]` is the CTA slot,
 `rs1[8 +: NB_BITS]` the id and `rs1[31]` marks a global barrier. The arrival
 count and N sit in the low `BAR_SIZE_W` bits of `rs2`
-(`BAR_SIZE_W = max(warp id width, core id width, clog2(MAX_BAR_EVENTS))`; the
+(`BAR_SIZE_W = max(BAR_LOCAL_W, core id width, clog2(MAX_BAR_EVENTS))`, where
+`BAR_LOCAL_W` is the warp id width, or `clog2(NUM_WARPS + 1)` with UMMA; the
 intrinsics pass `rs2[15:0]`). N is 1 to `VX_CFG_MAX_BAR_EVENTS`, which SimX
 asserts. A local arrival count is 1 to `2^BAR_SIZE_W`: its participants are
 warps and engine arrivals (a `tc.commit` is one), so a CTA of `NUM_WARPS`
@@ -105,7 +106,10 @@ A store can leave the LSU before it reaches memory. A local-memory row
 engine must finish the last bank pass of the store. With a pipelined L1
 link or virtual memory, both modes also wait for the core's data request
 path to drain, so a load on another lane cannot overtake a stalled
-store. Nonblocking arrivals and
+store. When cores share a D-cache, or share the uncached path when the
+D-cache is off, both modes also wait for this core's stores to leave the
+per-lane input arbiters, even with zero link latency. Other cores need not
+be idle. Nonblocking arrivals and
 `expect_tx` still wait for responses. Issuing the barrier earlier does
 not change how many participants must arrive before it completes.
 
@@ -376,11 +380,13 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `parity-bar-vis-lanes` | warps exchange words with different ALU, FPU and LSU widths |
 | `parity-vm-bar-vis-bar-warp` | warps exchange words under virtual memory while other workgroups stream reads |
 | `vm-bar-arrive-scoped` | nonblocking arrivals advance the correct slot's phase under virtual memory with scoped draining on |
+| `bar-vis-warp-scope-shared-dcache` | one core exchanges a word across ports while another keeps the shared bank busy |
+| `bar-vis-warp-scope-shared-uncached` | the same exchange with the D-cache off, while the other core keeps the one memory channel busy |
 | `bar-vis-warp-scope-bank-stress-link`, `bar-vis-warp-scope-link-order` | stores and loads contend for one bank across an eight-cycle L1 link |
 | `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |
 | `lmem-access-amo-sfu4` | a barrier drains only its own slot's LSU block, with other slots' LR/SC loops busy, at one SFU block per slot |
-| `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx |
+| `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx; `async_barrier-umma-arrive-tx` with four warps and a `tc.commit` on a barrier of four events, so both arrival counts hold five |
 | `async_gbarrier`, `gbar_phase`, `gbar_retire` | global barriers across cores and clusters, phase advance, a warp that exits after arriving |
 | `model_parity-async-gbarrier*`, `model_parity-bar-vis`, `parity-vm-bar-vis*` | SimX against RTL cycles |
 

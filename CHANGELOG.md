@@ -240,6 +240,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **DXA reads are tagless; `VX_CFG_DXA_MAX_INFLIGHT` is removed.** A read's tag says where its line lands, so the DXA keeps no
   slot table and bounds no reads in flight. *Why:* h100 `sgemmx_tcu_wg` 128³, 1 core: 69,625 -> 24,320 cycles (SimX); DXA -4%
   LUT, -17% FF (Beacon); wider memory tag, full GPU +0.4% LUT. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §4.2.
+- **A build stops on a `-D` that is a knob without its `VX_CFG_` prefix.** `-DDCACHE_DISABLE` and the like changed nothing,
+  so 32 cache, graphics and config2 cases ran with the caches, LMEM or ISA extensions on; `gen_config.py` and `testcase.py
+  lint` reject it and the cases use the full names. See [the build doc](docs/designs/build_configuration_system.md) §4.4.
 - **A build stops on a `-DVX_CFG_*` that names no knob.** `ci/gen_config.py` rejected only read-only symbols, so a renamed
   or removed knob built the default silently; it now exits with the name (other `-D` flags pass). Fixed the dead flags this
   found in the Xilinx sandbox Makefile and two docs. See [the build doc](docs/designs/build_configuration_system.md) §4.4.
@@ -381,6 +384,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* Resolved as 0, it gave 1 bank and 1 L1 port, so fullgpu64 with 1 core rejected `VX_CFG_DXA_MEM_PORTS=2`.
 - **`rtl-lint` of the `sim_gate` images runs self-hosted.** `ci.yml` lints every other build; `sim_parts.yml` lints the images.
   *Why:* Each image's lint takes 25-81 GB, so `rtl-lint (64)` ran out of a hosted runner's 16 GB on every full run.
+- **[Barrier ordering at a shared D-cache](docs/designs/barrier_unit.md).**
+  *Why:* A load on another port could read an old value while the store was still waiting in the input arbiter.
 - **Regression test selection (`amo`, `dogfood`).** A `-t`/`-x` name the build does not run exits nonzero and lists the tests.
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
@@ -393,6 +398,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An engine busy for a multiple of the LSU block count starved the other blocks (`sim_simt:amo64` timed out).
 - **DXA counters.** The runtime sums the hardware counters across all sockets.
   *Why:* Reading only the first socket undercounted transfers, global reads and local writes on multi-socket RTL runs.
+- **`rtlsim --debug` memory timing.** A debug build no longer caps each memory port at 32 reads in flight.
+  *Why:* The cap made `sgemm_tcu_wg` with DXA run 22,943 cycles in debug instead of the release build's 26,617 (RV32).
+- **UMMA barrier arrival counts.** Both counts, `arrive.expect_tx`'s too, hold one `tc.commit` beside every warp.
+  *Why:* Four warps and a commit wrapped to one arrival (case: `tensor_wg:async_barrier-umma-arrive-tx`).
 - **DRAM reset.** Drain accepted commands without delivering stale responses and report a timeout if the controller stalls.
   *Why:* Ramulator retains queued commands across a simulator reset.
 - **LMEM store ordering.** Wait for the warp's outstanding row writes before releasing a barrier.

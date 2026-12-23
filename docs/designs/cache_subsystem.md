@@ -1029,6 +1029,7 @@ closely enough to be a parity oracle:
 | Bank pipeline | `PIPELINE_STAGES = LATENCY` register stages | the bank's own `SimPortIn` pipeline port (`pipe_req_`), each request pushed with latency `config.latency`; one request processed per tick |
 | Input priority | `init > replay > fill > flush > creq` | `replay > fill > flush > core_req` |
 | MSHR | linked chain, keyed `{line, sector}` | `class MSHR`, linear scan, keyed `(set_id, addr_tag, sector_id)` |
+| MSHR admission | a core request counts against `mshr_alm_full` from admission; a hit gives its slot back at S1, a miss keeps it | `pending_mshr_size_`; a request that will hit at its lookup, judged at admission from the bank state and the requests ahead of it, gives its slot back at the lookup, a miss at pipe exit when it takes its entry |
 | Sectors | per-sector valid/dirty | `sector_t` with per-byte `dirty_mask` |
 | Fill forwarding | leading run of plain reads, closes on write/AMO | `processForward()`, identical closing rule |
 | AMOs | LLC commits, non-LLC probes and forwards | `amo_unit_` at LLC; `AmoProbe` above it |

@@ -574,7 +574,8 @@ vx_wgather(size_t self_val, size_t v1, size_t v2, size_t v3) {
 
 // Async Barrier Arrive: non-blocking, returns a phase (generation number)
 // barrier_id: identifier of the barrier
-// num_warps: number of warps participating in the barrier
+// num_warps: arrivals that complete the barrier: the participating warps, plus
+//   one when a UMMA tc.commit also arrives on it
 // returns: number representing the barrier phase for this arrive
 inline int vx_barrier_arrive(int barrier_id, int num_warps) {
     int phase;
@@ -621,8 +622,7 @@ inline void vx_barrier_expect_tx(int barrier_id, int count) {
 // completion, not a byte count.
 // barrier_id: identifier of a local barrier (transaction completions release
 //   local barriers only)
-// num_arrivals: arrivals that complete the barrier, as vx_barrier_arrive's
-//   num_warps (1 to the number of warps)
+// num_arrivals: 1 to the number of warps, plus one for a UMMA tc.commit
 // count: transactions to register, 1 to the barrier's event capacity
 //   (VX_CFG_MAX_BAR_EVENTS)
 // returns: the barrier phase, sampled before this arrival, for vx_barrier_wait

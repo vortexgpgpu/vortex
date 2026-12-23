@@ -204,16 +204,21 @@ import VX_tcu_pkg::*;
     // this core, and the barrier's warp issues nothing while it waits; a lane
     // counts only its own requests in the shared miss station. Other warps of
     // this core, and other cores' walks through the shared walker and miss
-    // station, can delay the release but never hold it.
+    // station, can delay the release for as long as they keep sending; none
+    // of them waits on the barrier.
     // Stress: vm:* with 2 cores per socket (barrier kernels beside traffic).
     // The path status is registered, set only for a cycle in which the path
     // was idle and accepted none of this core's requests, so it never reports
     // a request-holding path as drained. The two bits go to the slices
     // uncombined, as the LSU blocks' do.
-    // Without translation a pipelined link can still hold a store that another
-    // lane's post-barrier load would overtake.
+    // Even without translation or a link, the per-lane arbiters in front of a
+    // shared dcache, or of its bypass when there is none, can hold a store
+    // past another lane's post-barrier load. Those arbiters drain without
+    // this core: the cache takes each lane's head whatever the barrier does,
+    // and the round-robin reaches this core's store.
     wire [MMU_EMPTY_W-1:0] mmu_empty;
-    if ((`VX_CFG_VM_ENABLED != 0) || (`VX_CFG_L1_LINK_LATENCY != 0)) begin : g_bar_path
+    if ((`VX_CFG_VM_ENABLED != 0) || (`VX_CFG_L1_LINK_LATENCY != 0)
+     || (`VX_CFG_SOCKET_SIZE > `UP(`VX_CFG_NUM_DCACHES))) begin : g_bar_path
         wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
         wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
         for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting

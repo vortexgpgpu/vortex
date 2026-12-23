@@ -1,0 +1,63 @@
+name: Cancel CI of closed PRs
+
+# A closed pull request's runs verify nothing anyone will merge, but a run
+# started before the close keeps its jobs on the org's 20 hosted job slots until
+# it ends: closing a pull request cancels nothing, and the CI concurrency group
+# cancels a run only for a newer push. Every 10 minutes this cancels each
+# unfinished pull_request run whose commit is no longer the head of an open
+# pull request: the pull request was closed (merged or not), or a newer push
+# superseded the commit.
+#
+# A sweep, not an event: GitHub blocks pull_request_target on public
+# repositories unless an Actions policy allows it, and a pull_request run of a
+# fork's pull request gets a read-only token. A scheduled run has the
+# repository's own token, so it can cancel a fork's runs too, and it runs no
+# pull request code. See docs/designs/continuous_integration.md §4.7.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  pull-requests: read
+
+# One sweep at a time. A sweep whose job waits for a hosted slot holds the group
+# (the job waits in the same queue as every other); the next sweep waits behind
+# it, and a newer one replaces that waiting run. So a sweep is never starved,
+# but under a long queue it runs once per queue wait, not every 10 minutes.
+concurrency:
+  group: cancel-closed-pr
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    if: github.repository == 'vortexgpgpu/vortex'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Cancel the runs of closed pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          # The runs first, then the open pull requests: a run listed here was
+          # created before the list below was read, so its pull request, if
+          # still open, is in that list. Any API failure cancels nothing.
+          runs=$(for st in queued in_progress waiting pending requested; do
+                   gh api --paginate "repos/$REPO/actions/runs?event=pull_request&status=$st&per_page=100" \
+                     --jq '.workflow_runs[] | "\(.id) \(.head_sha)"' || exit 1
+                 done | sort -u) || { echo "::warning::could not list runs"; exit 0; }
+          open=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
+                   --jq '.[].head.sha') || { echo "::warning::could not list open pull requests"; exit 0; }
+          [ -n "$runs" ] || { echo "no unfinished pull_request run"; exit 0; }
+          while read -r id sha; do
+            if grep -qxF "$sha" <<<"$open"; then continue; fi
+            # force-cancel: a plain cancel leaves queued jobs waiting for a slot.
+            if gh api -X POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null; then
+              echo "cancelled run $id ($sha is not an open pull request's head)"
+            else
+              echo "::warning::could not cancel run $id"
+            fi
+          done <<<"$runs"
