@@ -85,7 +85,7 @@ import VX_tcu_pkg::*;
     VX_txbar_bus_if     dxa_txbar_bus_if();
 `endif
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     VX_txbar_bus_if     tcu_block_txbar_bus_if[`VX_CFG_NUM_TCU_BLOCKS]();
 `endif
 
@@ -621,7 +621,7 @@ import VX_tcu_pkg::*;
     `endif
         .tcu_lmem_if      (tcu_lmem_if),
     `endif
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         .block_txbar_bus_if (tcu_block_txbar_bus_if),
         .txbar_bus_if     (txbar_bus_in_if[TXBAR_TCU_IDX]),
     `endif
@@ -742,7 +742,7 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                 .tcu_cta_conflict     (tcu_cta_conflict[i]),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
-            `ifdef TCU_WARP_WGMMA
+            `ifdef TCU_WARP_WGMMA_ENABLE
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
             `endif
             `ifdef PERF_ENABLE
@@ -984,7 +984,7 @@ import VX_tcu_pkg::*;
                     .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                     .tcu_cta_conflict     (tcu_cta_conflict[i]),
                     .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
-                `ifdef TCU_WARP_WGMMA
+                `ifdef TCU_WARP_WGMMA_ENABLE
                     .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
                 `endif
                 `ifdef PERF_ENABLE
@@ -1072,7 +1072,7 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready),
                 .tcu_cta_conflict     (tcu_cta_conflict),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
-            `ifdef TCU_WARP_WGMMA
+            `ifdef TCU_WARP_WGMMA_ENABLE
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if),
             `endif
             `ifdef PERF_ENABLE

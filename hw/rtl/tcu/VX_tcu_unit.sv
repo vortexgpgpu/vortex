@@ -28,7 +28,7 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] bbuf_ready,
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] cta_conflict,
     VX_mem_bus_if.master    abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS],
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     VX_txbar_bus_if.master  txbar_bus_if [`VX_CFG_NUM_TCU_BLOCKS],
 `endif
 `ifdef PERF_ENABLE
@@ -66,7 +66,7 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) per_block_execute_if[BLOCK_SIZE]();
 
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // The dispatch output buffer sits in VX_tcu_dispatch_buf, beside the FEDP
     // array rows' copies of the micro-op's control.
     VX_execute_if #(
@@ -212,7 +212,7 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .bbuf_ready       (bbuf_ready[block_idx]),
             .cta_conflict     (cta_conflict[block_idx]),
             .abuf_lmem_if     (abuf_lmem_if[block_idx]),
-        `ifdef TCU_WARP_WGMMA
+        `ifdef TCU_WARP_WGMMA_ENABLE
             .txbar_bus_if     (txbar_bus_if[block_idx]),
         `endif
         `ifdef PERF_ENABLE
@@ -226,7 +226,7 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         `ifdef VX_CFG_TCU_UMMA_ENABLE
             .job_if           (job_if[block_idx]),
         `endif
-        `ifdef TCU_WARP_WGMMA
+        `ifdef TCU_WARP_WGMMA_ENABLE
             .pe_ctrl          (pe_ctrl[block_idx]),
         `endif
             .execute_if       (per_block_execute_if[block_idx]),

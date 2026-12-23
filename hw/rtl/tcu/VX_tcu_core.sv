@@ -25,7 +25,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
     input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0] tbuf_rs2_data,
     input wire          tbuf_ready,
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // WG_COMMIT: the block's barrier unit can take one; the array takes it
     input wire          commit_ready,
     output wire         commit_fire,
@@ -148,7 +148,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [TCU_BLOCK_CAP-1:0][`VX_CFG_XLEN-1:0] rs2_data;
 `endif
     wire exe_ready_extra; // additional ready gating (tbuf_ready)
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     wire is_wg_commit = (execute_if.data.op_type == INST_TCU_WG_COMMIT);
 `endif
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
@@ -166,7 +166,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Without per-warp MMAs every op is a tensor op's step.
     wire is_wgmma = 1'b1;
 `endif
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     wire wg_a_smem = execute_if.data.op_args.tcu.a_from_smem;
 `else
     // A tensor job's step reads A from the tile buffer (shared memory or TMEM).
@@ -197,7 +197,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
   `endif
   `endif
 
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // A WG_COMMIT is never a WGMMA: two independent terms, no select on is_wgmma.
     assign exe_ready_extra = (~is_wgmma || tbuf_ready) && (~is_wg_commit || commit_ready);
 `else
@@ -222,14 +222,14 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [4:0] fmt_d = execute_if.data.op_args.tcu.fmt_d;
 
     wire execute_fire = execute_if.valid && execute_if.ready;
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     wire is_wgmma_setup = is_wgmma && !execute_if.data.header.wb;
 `else
     wire is_wgmma_setup = 1'b0;
 `endif
     // A result slot is taken by a compute micro-op, and by a WG_COMMIT, which
     // keeps its place among the results and carries no data.
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     wire takes_result_slot = execute_if.data.header.wb || is_wg_commit;
 `else
     wire takes_result_slot = execute_if.data.header.wb;
@@ -357,7 +357,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     && (~fedp_done || result_if.ready)
                     && exe_ready_extra;
 
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // The commit's own acceptance, without the tile buffers' ready, the
     // deepest input of execute_if.ready.
     wire commit_unblocked;
@@ -409,7 +409,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [WG_B_OFF_W-1:0] b_off_wg =
         (WG_B_OFF_W'(step_n) & WG_B_OFF_W'(TCU_WG_B_SUB_BLOCKS-1)) << LG_WG_B_BS;
 `endif
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // the array rows decode their own A selects (g_i)
     `UNUSED_VAR ({rs1_data, a_off})
 `endif
@@ -612,7 +612,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `UNUSED_VAR (array_issue)
 `endif
 
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     `STATIC_ASSERT (TCU_PE_M == PE_M, ("invalid parameter"))
 `endif
 
@@ -620,7 +620,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // The row's operand selects. A warp-issued WGMMA build decodes them
         // from the row's own copy of the micro-op's control, which only this
         // row's FEDPs read.
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         wire [INST_OP_BITS-1:0] r_op_type;
         op_args_t r_op_args;
         assign {r_op_type, r_op_args} = pe_ctrl[i];
@@ -896,7 +896,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire slice_blocked = landq_credits_full || (fedp_done && ~result_if.ready)
                           || (takes_result_slot && ~slice_last);
         assign execute_if.ready = ~slice_blocked && exe_ready_extra && setup_ready;
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         assign commit_unblocked = ~slice_blocked;
     `endif
         wire slice_issue = execute_if.valid && ~is_wgmma_setup && ~landq_credits_full
@@ -964,7 +964,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     end else begin : g_no_slices
         assign execute_if.ready = admit_ready && setup_ready;
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         assign commit_unblocked = ~mdata_queue_full && ~landq_credits_full
                                && (~fedp_done || result_if.ready);
     `endif
