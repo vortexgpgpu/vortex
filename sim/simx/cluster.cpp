@@ -132,9 +132,10 @@ public:
     }
 
     // A socket memory port reaches its L2 port across the link to the L2,
-    // VX_CFG_L2_LINK_LATENCY cycles each way. With `boundary`, the socket
-    // port has no slice of its own: its registered request and the
-    // registered response returned to it cross the socket's domain.
+    // VX_CFG_L2_LINK_LATENCY cycles each way. With `boundary`, the request
+    // source and the response sink sit in a socket's domain: the source's
+    // registered request and the registered response returned to it cross
+    // it.
     auto bind_l2_link = [&](uint32_t port,
                             SimPortOut<MemReq> &req_src, SimPortIn<MemReq> &req_dst,
                             SimPortOut<MemRsp> &rsp_src, SimPortIn<MemRsp> &rsp_dst,
@@ -192,12 +193,28 @@ public:
         uint32_t port = i * VX_CFG_L1_MEM_PORTS + j;
 #ifdef VX_CFG_EXT_OM_ENABLE
         snprintf(sname, 100, "%s-om-steer%d", name.c_str(), port);
-        auto steer = OmSteer::Create(sname);
-        bind_l2_link(port, *sockets_.at(i)->mem_req_out.at(j), steer->ReqIn,
-                     steer->RspOut, *sockets_.at(i)->mem_rsp_in.at(j),
-                     Socket::kMemPort0Direct && (j == 0));
-        steer->ReqOut.bind(&l2arb->ReqIn.at(kL2RowsP2 * port + 0));
-        l2arb->RspOut.at(kL2RowsP2 * port + 0).bind(&steer->RspIn);
+        OmSteer::Ptr steer;
+        if constexpr (Socket::kMemPortsSteered) {
+          // The steer sits at the socket's port, in the socket's domain,
+          // ahead of the link to the L2. Created after the socket, it sees a
+          // port's request in the cycle it leaves. It crosses into the uncore
+          // on its registered outputs, and the registered L2 response crosses
+          // back.
+          {
+            SimPlatform::DomainScope socket_scope(sockets_.at(i)->domain_id());
+            steer = OmSteer::Create(sname);
+          }
+          sockets_.at(i)->mem_req_out.at(j)->bind(&steer->ReqIn);
+          steer->RspOut.bind(sockets_.at(i)->mem_rsp_in.at(j));
+          bind_l2_link(port, steer->ReqOut, l2arb->ReqIn.at(kL2RowsP2 * port + 0),
+                       l2arb->RspOut.at(kL2RowsP2 * port + 0), steer->RspIn, true);
+        } else {
+          steer = OmSteer::Create(sname);
+          bind_l2_link(port, *sockets_.at(i)->mem_req_out.at(j), steer->ReqIn,
+                       steer->RspOut, *sockets_.at(i)->mem_rsp_in.at(j));
+          steer->ReqOut.bind(&l2arb->ReqIn.at(kL2RowsP2 * port + 0));
+          l2arb->RspOut.at(kL2RowsP2 * port + 0).bind(&steer->RspIn);
+        }
         om_steers_.push_back(steer);
 #else
         bind_l2_link(port, *sockets_.at(i)->mem_req_out.at(j), l2arb->ReqIn.at(kL2RowsP2 * port + 0),
@@ -402,6 +419,11 @@ public:
       steer->OmOut.bind(&om_core_->aperture_in.at(port));
       steer->FlushReqOut.bind(&om_core_->flush_req_in.at(port));
       om_core_->flush_ack_out.at(port).bind(&steer->FlushAckIn);
+      if constexpr (Socket::kMemPortsSteered) {
+        steer->OmOut.set_boundary();
+        steer->FlushReqOut.set_boundary();
+        om_core_->flush_ack_out.at(port).set_boundary();
+      }
     }
 #endif
 
