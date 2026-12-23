@@ -2038,7 +2038,7 @@ package VX_gpu_pkg;
     `ifdef VX_CFG_EXT_C_ENABLE
         logic                   is_rvc;
     `elsif VX_CFG_EXT_RWIN_ENABLE
-        logic [31:0]            instr2; // the next word when it shares the fetch word (else 0)
+        logic [31:0]            instr2; // the fetch word's upper half; decode reads it when PC is the lower half
     `endif
     } fetch_t;
 

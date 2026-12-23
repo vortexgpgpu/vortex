@@ -556,13 +556,10 @@ Decoder::RwinOp Decoder::decode_rwin(uint32_t code) {
     (code >> shift_rs2) & mask_reg,
     (code >> shift_funct3) & mask_funct3,
   };
+  // A window above the configured registers drops its high bits, as the
+  // RTL decode does: each field keeps its low RWIN_BITS.
   for (uint32_t i = 0; i < RWIN_FIELDS; ++i) {
-    if (w[i] > RWIN_MASK || (w[i] << 5) >= MAX_NUM_REGS) {
-      std::cout << "Error: register window " << w[i] << " out of range for "
-                << MAX_NUM_REGS << " registers" << std::endl;
-      std::abort();
-    }
-    op.win |= w[i] << (RWIN_BITS * i);
+    op.win |= (w[i] & RWIN_MASK) << (RWIN_BITS * i);
   }
   op.valid  = true;
   op.prefix = (funct7 == 2);

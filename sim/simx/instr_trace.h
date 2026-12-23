@@ -35,8 +35,9 @@ public:
   uint32_t    code;
   uint32_t    group_code; // the next instruction of its fetch group
   // the upper word of its 8-byte fetch word, when it is the lower (register
-  // windows); 0 otherwise
+  // windows without C); code2_valid tells it apart from the upper half
   uint32_t    code2;
+  bool        code2_valid;
   bool        wb;
 
   RegOpd      dst_reg;
@@ -104,6 +105,7 @@ public:
       , code(0)
       , group_code(0)
       , code2(0)
+      , code2_valid(false)
       , wb(false)
       , dst_reg({RegType::None, 0})
       , src_regs(NUM_SRC_REGS, {RegType::None, 0})
@@ -139,6 +141,7 @@ public:
       , code(rhs.code)
       , group_code(rhs.group_code)
       , code2(rhs.code2)
+      , code2_valid(rhs.code2_valid)
       , wb(rhs.wb)
       , dst_reg(rhs.dst_reg)
       , src_regs(rhs.src_regs)

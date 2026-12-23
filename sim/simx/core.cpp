@@ -981,12 +981,14 @@ public:
       if (FETCH_GROUP > 1 && !group_last(trace)) {
         std::memcpy(&trace->group_code, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
       }
-    #ifdef VX_CFG_EXT_RWIN_ENABLE
+    #if defined(VX_CFG_EXT_RWIN_ENABLE) && !defined(VX_CFG_EXT_C_ENABLE)
       // An 8-byte fetch word: the instruction at PC, and with it the word after
       // it when PC is the word's lower half, so that decode takes a window write
-      // and the instruction it names together.
+      // and the instruction it names together. With C the fetch word is 4
+      // bytes (RWIN_FUSED_FETCH in the RTL), so a window write never fuses.
+      trace->code2_valid = ((offset & 4) == 0);
       trace->code2 = 0;
-      if ((offset & 4) == 0) {
+      if (trace->code2_valid) {
         std::memcpy(&trace->code2, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
       }
     #endif
@@ -1081,7 +1083,7 @@ public:
         scheduler_->set_reg_window(trace->wid, rwin_op.win);
       }
       scheduler_->advance_pc(trace, 4);
-      if (trace->code2 != 0 && !Decoder::decode_rwin(trace->code2).valid) {
+      if (trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid) {
         ++rwin_stats_.fused;
         win = rwin_op.win;
         trace->PC  += 4;

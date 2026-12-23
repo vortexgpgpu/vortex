@@ -274,14 +274,15 @@ module VX_fetch import VX_gpu_pkg::*; #(
         assign fetch_if.valid      = icache_bus_if.rsp_valid;
         assign fetch_if.data.PC    = rsp_PC;
         if (RWIN_FUSED_FETCH) begin : g_fused_fetch
-            // An 8-byte fetch word: the instruction at PC, and with it the word
-            // after it when PC is the word's lower half, so that decode takes a
-            // window write and the instruction it names together.
+            // An 8-byte fetch word: the instruction at PC, and with it the
+            // word's upper half, so that decode takes a window write and the
+            // instruction it names together. Decode reads the second word only
+            // when PC is the lower half.
             localparam WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
             wire [1:0][31:0] rsp_words = icache_bus_if.rsp_data.data;
             wire rsp_hi = rsp_PC[WORD_LSB];
             assign fetch_if.data.instr  = rsp_words[rsp_hi];
-            assign fetch_if.data.instr2 = rsp_hi ? 32'd0 : rsp_words[1];
+            assign fetch_if.data.instr2 = rsp_words[1];
         end else begin : g_word_fetch
             assign fetch_if.data.instr = icache_bus_if.rsp_data.data;
         `ifdef VX_CFG_EXT_RWIN_ENABLE

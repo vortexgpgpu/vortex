@@ -34,7 +34,8 @@ public:
   Instr::Ptr decode(uint32_t code, uint64_t uuid, uint32_t rwin = 0);
 
   // A vx_rwin and the windows it sets, or (prefix) a vx_rpfx: the windows of
-  // the next instruction only, a study model of 64-bit encodings.
+  // the warp's next instruction only. A window above the configured registers
+  // drops its high bits.
   struct RwinOp {
     bool     valid;
     bool     prefix;

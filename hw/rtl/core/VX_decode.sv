@@ -59,10 +59,14 @@ module VX_decode import
     wire [31:0] instr0 = fetch_if.data.instr;
     wire is_pfx0  = (instr0[6:0] == INST_EXT3) && (instr0[31:25] == 7'h02);
     wire is_rwin0 = ((instr0[6:0] == INST_EXT3) && (instr0[31:25] == 7'h01)) || is_pfx0;
+    // the 8-byte fetch word's upper half, by the PC's word bit
+    localparam RWIN_WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
     `ifndef VX_CFG_EXT_C_ENABLE
     wire [31:0] instr2 = fetch_if.data.instr2;
-    // the pair fuses unless the second word is absent or another window write
-    wire rwin_fused = is_rwin0 && (instr2 != 32'd0)
+    // The pair fuses unless the window write is the word's upper half or the
+    // word after it is another window write. The PC bit, not the data, says
+    // whether the second word is there, which keeps the drop decision short.
+    wire rwin_fused = is_rwin0 && ~fetch_if.data.PC[RWIN_WORD_LSB]
                    && ~((instr2[6:0] == INST_EXT3) && (instr2[31:25] == 7'h01 || instr2[31:25] == 7'h02));
     wire [31:0] instr = rwin_fused ? instr2 : instr0;
     `else
@@ -1447,7 +1451,6 @@ module VX_decode import
 `ifdef VX_CFG_EXT_RWIN_ENABLE
     // A fused pair starts its 8-byte fetch word: the instruction after the
     // window write is at PC + 4, the word's upper half.
-    localparam RWIN_WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
     logic [PC_BITS-1:0] dec_PC;
     always @(*) begin
         dec_PC = fetch_if.data.PC;
