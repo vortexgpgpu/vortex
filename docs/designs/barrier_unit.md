@@ -68,9 +68,11 @@ All barrier instructions are custom-0 (`0x0B`), `funct7 = 0`, R-type:
 `rs1[8 +: NB_BITS]` the id and `rs1[31]` marks a global barrier. The arrival
 count and N sit in the low `BAR_SIZE_W` bits of `rs2`
 (`BAR_SIZE_W = max(warp id width, core id width, clog2(MAX_BAR_EVENTS))`; the
-intrinsics pass `rs2[15:0]`). N is 1 to `VX_CFG_MAX_BAR_EVENTS`; a local
-arrival count is 1 to `NUM_WARPS`, a global one the number of cores. SimX
-asserts both ranges. Decode tells an arrive from a wait by `rd ≠ x0`, so
+intrinsics pass `rs2[15:0]`). N is 1 to `VX_CFG_MAX_BAR_EVENTS`, which SimX
+asserts. A local arrival count is 1 to `2^BAR_SIZE_W`: its participants are
+warps and engine arrivals (a `tc.commit` is one), so a CTA of `NUM_WARPS`
+warps that waits on a commit takes `NUM_WARPS + 1`. A global arrival count is
+the number of cores. Decode tells an arrive from a wait by `rd ≠ x0`, so
 `expect_tx` writes a register it does not use.
 
 Every barrier instruction is also a workgroup-scope memory barrier: it issues
@@ -196,7 +198,7 @@ Each entry holds `{arrived, mask, count, events}`:
 |---|---|---|
 | `arrived` | 1 | the arrivals are in, the generation waits for transactions |
 | `mask` | `NUM_WARPS` | warps waiting on the generation (global: warps arrived) |
-| `count` | `max(warp id width, core id width)` | arrivals so far (global: the core count) |
+| `count` | `BAR_SIZE_W` | arrivals so far (global: the core count) |
 | `events` | `clog2(MAX_BAR_EVENTS + 1)` | transactions pending |
 
 The state store is a LUTRAM with an output register, read every cycle at the
