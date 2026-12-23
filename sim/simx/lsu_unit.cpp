@@ -647,25 +647,24 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
         // Stores carry rs2 as data; AMOs carry rs2 as the RMW operand
         // (LR has no rs2 operand, so the captured value is 0).
         e.data = rs2_data[t].u64;
-			}
-			if (is_cas) {
-				e.amo_cmp = trace->src_data[2][t].u64;
-			}
-			if (pair) {
-				// the operand is the rs2 pair; the comparand was staged by AMO_CMP
-				e.data = (uint64_t)(uint32_t)rs2_data[t].u
-				       | ((uint64_t)(uint32_t)trace->src_data[2][t].u << 32);
-				e.amo_cmp = is_cas ? pair->cmp.at(t) : 0;
-			}
-		}
-		state.addr_list.push_back(e);
-	}
-	// Trailing holes never issue anything; trim them so the last beat that
-	// carries a request is also the one that marks end-of-packet.
-	while (!state.addr_list.empty() && state.addr_list.back().size == 0) {
-		state.addr_list.pop_back();
-	}
-	state.remain_addrs = state.addr_list.size();
+      }
+      if (is_cas) {
+        e.amo_cmp = trace->src_data[2][t].u64;
+      }
+      if (pair) {
+        // the operand is the rs2 pair; the comparand was staged by AMO_CMP
+        e.data = (uint64_t)(uint32_t)rs2_data[t].u | ((uint64_t)(uint32_t)trace->src_data[2][t].u << 32);
+        e.amo_cmp = is_cas ? pair->cmp.at(t) : 0;
+      }
+    }
+    state.addr_list.push_back(e);
+  }
+  // Trailing holes never issue anything; trim them so the last beat that
+  // carries a request is also the one that marks end-of-packet.
+  while (!state.addr_list.empty() && state.addr_list.back().size == 0) {
+    state.addr_list.pop_back();
+  }
+  state.remain_addrs = state.addr_list.size();
 }
 
 // An atomic with an active lane whose address (rs1) is not aligned to the
@@ -799,48 +798,48 @@ void LsuUnit::process_response_step(uint32_t b) {
 #endif
   if (is_load) {
     uint32_t data_bytes = 1u << (entry.lsu_args.width & 0x3);
-		uint32_t data_width = 8 * data_bytes;
-		uint8_t  data_bs    = trace->dst_bytesel & 0x0F;
+    uint32_t data_width = 8 * data_bytes;
+    uint8_t data_bs = trace->dst_bytesel & 0x0F;
     uint32_t byte_off = (data_bs == 0 || data_bs == 0x0F) ? 0
                                                           : (uint32_t)__builtin_ctz(data_bs);
 
     for (uint32_t lane = 0; lane < lsu_rsp.mask.size(); ++lane) {
-			if (!lsu_rsp.mask.test(lane))
-				continue;
-			const auto& lane_info = entry.lanes.at(lane);
-			assert(lsu_rsp.data.at(lane) && "LOAD response must carry line payload");
-			uint32_t off = lane_info.addr & (VX_CFG_MEM_BLOCK_SIZE - 1);
-			uint64_t read_data = 0;
-			std::memcpy(&read_data, lsu_rsp.data.at(lane)->data() + off, data_bytes);
-			// Format the loaded value at low bits per RISC-V load semantics.
-			uint64_t formatted = 0;
-			switch (entry.lsu_args.width) {
-			case 0: // LB
-				formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
-				break;
+      if (!lsu_rsp.mask.test(lane))
+        continue;
+      const auto &lane_info = entry.lanes.at(lane);
+      assert(lsu_rsp.data.at(lane) && "LOAD response must carry line payload");
+      uint32_t off = lane_info.addr & (VX_CFG_MEM_BLOCK_SIZE - 1);
+      uint64_t read_data = 0;
+      std::memcpy(&read_data, lsu_rsp.data.at(lane)->data() + off, data_bytes);
+      // Format the loaded value at low bits per RISC-V load semantics.
+      uint64_t formatted = 0;
+      switch (entry.lsu_args.width) {
+      case 0: // LB
+        formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
+        break;
       case 1: // LH
       case 2: // LW
         formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
         break;
-			case 3: // LD
-			case 4: // LBU
-			case 5: // LHU
-			case 6: // LWU
-				formatted = read_data;
-				break;
-			default:
-				std::abort();
-			}
+      case 3: // LD
+      case 4: // LBU
+      case 5: // LHU
+      case 6: // LWU
+        formatted = read_data;
+        break;
+      default:
+        std::abort();
+      }
       // Place at the bytesel-specified position.
-      auto& dst = entry.trace->dst_data.at(lane_info.tid);
+      auto &dst = entry.trace->dst_data.at(lane_info.tid);
       dst.u64 = formatted << (8 * byte_off);
     }
   }
   entry.count -= lsu_rsp.mask.count(); // track remaining
-	entry.returned += lsu_rsp.mask.count();
-	bool is_final = (entry.count == 0);
-	uint32_t returned = entry.returned;
-	uint32_t track_id = entry.track;
+  entry.returned += lsu_rsp.mask.count();
+  bool is_final = (entry.count == 0);
+  uint32_t returned = entry.returned;
+  uint32_t track_id = entry.track;
   bool final_eop = entry.eop;
 #ifdef LSU_WIDE_ENABLE
   // a wide load's pass carries its part of a phase to the lane gather
