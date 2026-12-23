@@ -572,6 +572,46 @@ design replicates request queues and response state, but its longest ASIC
 path is two stages shorter. Concurrent loads reuse the store engines.
 The tensor read port keeps the FPGA memory count at 32 BRAMs.
 
+**Regression kernels, shared engine against row engines (2026-12-23).**
+The table compares `MULTI_REQ_ENABLE` (shared) with `WR_ROW_ENABLE` +
+`RD_ROW_ENABLE` (row) on existing regression apps. All runs use RV64 RTL
+(fsim), one core, four issue slots, four eight-lane LSU blocks and 16 banks,
+with store merging and the tensor read port off in both columns. The H200
+core is the `h200s` profile reduced to one core: 64 warps of 32 threads,
+with `VX_CFG_DXA_PREFER_IDLE=0`. The small core has no profile: eight warps
+of eight threads, with DXA and the TCU enabled. Each count covers the
+entire kernel. Shared and row retire the same instructions on every input.
+A negative change is a gain.
+
+| Kernel and arguments | H200 shared | H200 row | Change | Small shared | Small row | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| `sgemm2 -n64 -t8` | 65,063 | 40,212 | -38.2% | 269,980 | 268,217 | -0.7% |
+| `sgemm2 -n64 -t4` | 87,073 | 63,312 | -27.3% | 424,056 | 429,455 | +1.3% |
+| `sgemm2 -n128 -t8` | 479,759 | 261,654 | -45.5% | 1,943,437 | 1,926,609 | -0.9% |
+| `sgemm2_dxa -n64 -t8 -m1` | 129,338 | 72,062 | -44.3% | 437,765 | 344,612 | -21.3% |
+| `sgemm2_dxa -n64 -t8 -m2` | 142,495 | 78,859 | -44.7% | 477,669 | 354,996 | -25.7% |
+| `lmem_access -n16 -s` | 1,239,431 | 982,690 | -20.7% | 115,366 | 115,098 | -0.2% |
+
+Beacon measures the LMEM unit in the same two configurations
+(levels / LUTs / flip-flops for the FPGA, stages / cells / flip-flops for
+ASAP7):
+
+| Core | Shared, FPGA | Row, FPGA | Shared, ASIC | Row, ASIC |
+|---|---:|---:|---:|---:|
+| H200 | 12 / 37,195 / 28,578 | 12 / 52,552 / 45,523 | 23 / 236,619 / 34,114 | 20 / 346,801 / 63,827 |
+| Small | 11 / 16,630 / 15,998 | 10 / 25,670 / 25,395 | 23 / 109,489 / 20,214 | 20 / 176,019 / 42,259 |
+
+On the H200 core the row engines add 41% LUTs, 59% flip-flops and 47%
+ASIC cells to the LMEM unit. They cut cycles by 21% to 46% on all six
+kernels. On the small core they add 54% LUTs, 59% flip-flops and 61% cells.
+Only the two `sgemm2_dxa` inputs gain there (21% and 26%); `sgemm2 -t4` is
+1.3% slower and the other three change by less than 1%. The Beacon rows
+were measured on an earlier base of this change, whose LMEM unit this tree
+keeps. The row engines are therefore
+off by default and enabled in the `h200s` profile, which `h200g2` extends.
+These are LMEM-unit costs only: whole-core area and placed Fmax were not
+measured.
+
 ### 5.3 Global path
 
 | stage | role |
