@@ -395,6 +395,7 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx; `async_barrier-umma-arrive-tx` with four warps and a `tc.commit` on a barrier of four events, so both arrival counts hold five |
 | `async_gbarrier`, `gbar_phase`, `gbar_retire` | global barriers across cores and clusters, phase advance, a warp that exits after arriving |
 | `model_parity-async-gbarrier*`, `model_parity-bar-vis`, `parity-vm-bar-vis*` | SimX against RTL cycles |
+| `sim_variants:bar-vis-scoped` | scoped draining on, in the sim_gate image: SimX against RTL cycles, and RTL cycles against their baseline |
 
 | Knob | Default | Effect |
 |---|---|---|
