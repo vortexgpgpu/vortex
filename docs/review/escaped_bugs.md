@@ -9,6 +9,7 @@ A bug found after the change that introduced it merged. One line each, newest fi
 
 | date | bug | introduced | found by | should have caught it | action |
 |---|---|---|---|---|---|
+| 2026-12-23 | Turning socket grouping on also swapped the SimX and rtlsim DRAM front end (`VX_USE_DRAM_ADAPTER` read `NOC_GROUP_SIZE`), so a grouping on/off comparison mixed two memory models | #779 (90270e9ca) | post-merge review (#824) | X-CFG-4 | adapter selected by DRAM-side settings only |
 | 2026-12-22 | SimX tc.cp wrote zeros for half of its rows with the tensor read port and 32-byte bank rows | #779 | Maintainer review in #823 | X-CFG-5: no case built the tensor read port with two bank rows per memory block (RV32) | #833 fixes SimX and adds umma_ops-cp-rdport |
 | 2026-12-22 | A UMMA tc.commit that arrives beside every warp of a core overflowed the barrier arrival count, so warps left the barrier early and read wrong results | #777 | CI regression:isa-2 on RTL | a UMMA case with four warps | #830 widens the count; #813 covers the remaining widths |
 | 2026-12-22 | A hierarchical load probe blocked synthesis of the UMMA test wrapper | #777 | Beacon left LLHD operations in the DUT | logic_gate on tcu_umma | #808 excludes the simulation probe from synthesis |

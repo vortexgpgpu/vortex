@@ -542,6 +542,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   release it before the last warp arrived. Case: `regression:gbar-retire`.
 - **SimX counts a cache eviction once per line written back, as the RTL does.** It counted every dirty sector it wrote.
   *Why:* An L2 with two sectors per line reported twice the RTL's evictions (10,196 against 5,106 on a 4-core DXA run).
+- **Socket grouping keeps the DRAM front end.** `VX_CFG_NOC_GROUP_SIZE` no longer selects the SimX and rtlsim DRAM adapter.
+  *Why:* A grouping on/off comparison also swapped the memory model. The grouping CI cases move by at most one cycle.
 - **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding its extension does not define (a
   TFU function past tanh, a misaligned `vx_flw.q` register) ran in the RTL and aborted SimX; both now raise mcause 2. Cases:
   `trap-illegal{,-tfu,-ext}`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.
