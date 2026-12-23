@@ -30,9 +30,11 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 512 && unit->tbuf()->filling_b(); ++i) {
       platform.tick();
     }
+    // Each cycle loads a step into E; the unit's tick presents it, with B
+    // resident for the step just loaded.
     for (int i = 0; i < 17; ++i) {
-      job.b_n = job.n;
       engine.job_run(job, false);
+      job.b_n = job.n;
       platform.tick();
     }
     std::cout << "pending " << engine.step_wb_.size() << std::endl;
