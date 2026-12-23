@@ -864,6 +864,7 @@ public:
       flush_set_idx_ = 0;
       flush_way_idx_ = 0;
       flush_sector_idx_ = 0;
+      flush_line_counted_ = false;
       return;
     }
     // the two walks share the sector cursor
@@ -872,6 +873,7 @@ public:
     flush_set_idx_ = 0;
     flush_way_idx_ = 0;
     flush_sector_idx_ = 0;
+    flush_line_counted_ = false;
     this->tick_wake();
   }
 
@@ -889,6 +891,7 @@ public:
     token_flush_idx_ = 0;
     token_flush_settle_ = 0;
     flush_sector_idx_ = 0;
+    flush_line_counted_ = false;
     this->tick_wake();
   }
 
@@ -954,6 +957,7 @@ protected:
     flush_set_idx_ = 0;
     flush_way_idx_ = 0;
     flush_sector_idx_ = 0;
+    flush_line_counted_ = false;
     token_flushing_ = false;
     token_flush_quiesced_ = false;
     token_flush_settle_ = 0;
@@ -1553,6 +1557,9 @@ private:
         wb.byteen = sec.dirty_mask;
         this->send_mem_req(wb);
         DT(3, this->name() << " writeback: " << wb);
+      }
+      // one eviction per line written back, whatever its dirty sectors
+      if (wb_count > 0) {
         ++perf_stats_.evictions;
       }
 
@@ -2316,13 +2323,17 @@ private:
             mem_req.byteen = sec.dirty_mask;
             this->send_mem_req(mem_req);
             DT(3, this->name() << " flush-wb: " << mem_req);
-            ++perf_stats_.evictions;
+            if (!flush_line_counted_) {
+              ++perf_stats_.evictions;
+              flush_line_counted_ = true;
+            }
             sec.dirty = false;
             sec.dirty_mask = 0;
           }
           ++flush_sector_idx_;
         }
         flush_sector_idx_ = 0;
+        flush_line_counted_ = false;
         ++flush_way_idx_;
       }
       ++flush_set_idx_;
@@ -2380,11 +2391,15 @@ private:
           mem_req.byteen = sec.dirty_mask;
           this->send_mem_req(mem_req);
           DT(3, this->name() << " flush-wb: " << mem_req);
-          ++perf_stats_.evictions;
+          if (!flush_line_counted_) {
+            ++perf_stats_.evictions;
+            flush_line_counted_ = true;
+          }
         }
         ++flush_sector_idx_;
       }
       flush_sector_idx_ = 0;
+      flush_line_counted_ = false;
       line.reset();
     } else {
       for (auto &line : set.lines) {
@@ -2744,6 +2759,7 @@ private:
   // Flush walk state.
   bool     flushing_;
   uint32_t flush_set_idx_;
+  bool flush_line_counted_ = false; // the walk's current line already counts as an eviction
   uint32_t flush_way_idx_;
   uint32_t flush_sector_idx_;
   bool     token_flushing_;

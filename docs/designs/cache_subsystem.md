@@ -1319,12 +1319,14 @@ With `PERF_ENABLE`, each cache exports a `cache_perf_t`
 `read_misses`, `write_misses`, `evictions`, `bank_stalls`, `mshr_stalls`,
 `mem_stalls`, `crsp_stalls`.
 
-Two of these are easy to misread:
+Three of these are easy to misread:
 
 - `bank_stalls` is the request crossbar's **collision** count, not a bank-internal
   stall.
 - `mshr_stalls` counts cycles where `mshr_alm_full` is asserted — the admission
   gate — not failed allocations.
+- `evictions` counts lines written back by a fill or a flush, once per line
+  however many of its sectors are dirty, not memory writes.
 
 `VX_cache_cluster` sums them across its units via `PERF_CACHE_ADD`. SimX exports
 the same set plus `mem_latency`, accumulated as `pending_fill_reqs_` per tick.
