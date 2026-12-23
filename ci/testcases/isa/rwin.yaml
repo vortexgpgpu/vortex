@@ -9,19 +9,40 @@ defaults:
   xlen: [32]
   tier: smoke
   touches: [hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, sim/simx/decode.cpp, sim/simx/instr.h, sim/simx/core.cpp]
-  known_issue: "window codegen (vortexgpgpu/llvm#6) is not in the prebuilt LLVM until the TOOLCHAIN_REV refresh"
+  known_issue: "window codegen (vortexgpgpu/llvm#6, with its compression fix) is not in the prebuilt LLVM until the TOOLCHAIN_REV refresh"
 tests:
 - id: rwin
   via: blackbox
   drivers: [simx, rtlsim]
   app: rwin
-# With C the fetch word is 4 bytes, so every window write is taken alone.
+# Compiled code with C and windows. With C the fetch word is 4 bytes, so
+# every window write is taken alone. The compiler must not compress an
+# instruction that names a register above x31: a compressed form can move a
+# register to another field, which the window then no longer covers
+# (c.add swaps rs1 and rs2, and c.mv puts the source in rs2). sgemmx at
+# both XLENs and rp_softmax at XLEN 64 fail with a compiler that compresses
+# them; the rwin app runs compressed compiled code around its hand-written
+# window probes, trap handler included.
 - id: rwin-rvc
   drivers: [simx, rtlsim]
   via: blackbox
   app: rp_softmax
   args: -r32 -n256
   configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_EXT_C_ENABLE
+  xlen: [32, 64]
+- id: rwin-rvc-probes
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: rwin
+  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_EXT_C_ENABLE
+  xlen: [32, 64]
+- id: rwin-rvc-sgemmx
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: sgemmx
+  args: -n64
+  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_EXT_C_ENABLE
+  xlen: [32, 64]
 
 # ---------------------------------------------------------------------------
 # Compiled window code on both drivers. The catalog's parity check (sim_gate)

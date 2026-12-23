@@ -114,9 +114,17 @@ can put a register in another field than its 32-bit form: `c.mv rd, rs` expands
 to `add rd, x0, rs` (the source in rs2), and LLVM compresses `add rd, rs1, rd`
 to `c.add rd, rs1` by swapping the sources. Hand-written windowed asm is
 therefore assembled under `.option norvc` (`tests/regression/rwin`, the sgemmx
-main loop); the compiler must not compress an instruction whose registers are
-windowed, which vortexgpgpu/llvm#6 does not yet ensure (the `rp_softmax` C build
-at XLEN 64 reads a wrong register).
+main loop), and the compiler keeps an instruction whose registers are windowed
+in its 32-bit form (vortexgpgpu/llvm#6 with its compression fix; without it the
+C builds of `sgemmx` and, at XLEN 64, `rp_softmax` read a wrong register).
+
+The cost of C on window code is in the front end, not in the instruction
+count. The 32-bit instructions the compiler keeps shift the code's alignment:
+in the `rp_softmax` kernel at XLEN 32, the 4-byte instructions at an address
+that is 2 mod 4 go from 241 to 596, and each needs two 4-byte fetch words.
+With the same instruction count as the build without C, the C build takes
+32 % more cycles there (`rp_softmax`, XLEN 64: 14 %; `sgemmx -n64`: 141 % and
+31 %, where the unfused window writes add to it).
 
 ### 2.4 Fixed register blocks
 
@@ -318,7 +326,7 @@ no gate entry records their cycles yet.
 |---|---|
 | `rwin` ([`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml), `tests/regression/rwin`), SimX and rtlsim, 256 registers | hand-written asm: `rs1` and `rs2` in different windows, windows that persist across instructions, field 0 as `x96` in window 3 and as `x0` in window 0, FP operands (`fsgnj.s`) in `x225`, a value in `x200` that compiled code (built with `-riscv-vortex-max-regs=32`) does not touch; fused and alone window writes; an illegal-instruction trap in window 1 whose handler must run in window 0 and whose `MRET` must restore window 1, with the window write fused with the trapping word and alone |
 | `rwin-softmax` (`rp_softmax`) | compiled window code on both drivers |
-| `rwin-rvc` (`rp_softmax`, C on) | window writes all taken alone (4-byte fetch word) |
+| `rwin-rvc`, `rwin-rvc-sgemmx`, `rwin-rvc-probes` (`rp_softmax`, `sgemmx -n64`, `rwin`; C on; XLEN 32 and 64) | compiled code with C and windows: no windowed instruction compressed (§2.3), window writes all taken alone (4-byte fetch word), the hand-written probes and trap handler between compressed compiled code |
 | `rwin-l0` (`rp_keccak`, 128 registers, 4 warps) | the fetch L0 serving most fetches: writes fused in their word and alone at its upper half |
 | `rwin-l0-slices` (`rp_keccak`, 16 warps, issue width 4) | several fetch slices, each with its own window state, sharing the I-cache port |
 | `rwin-icache-miss` (`rp_sortnet`, 256 registers, 2 warps, 64 keys) | code larger than the I-cache |
