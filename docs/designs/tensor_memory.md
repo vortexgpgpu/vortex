@@ -114,7 +114,9 @@ ready signals. The central arbiter sends `tc.mma` and `tc.cp` to a four-entry
 in-order queue. A commit attaches to the youngest outstanding operation
 (up to two commits per operation) or takes a queue entry of its own.
 An allocation that cannot fit can wait in a separate register per block.
-While it waits, an operation that fits can still proceed. A second request
+While it waits, an operation that fits can still proceed. The search for the
+lowest free run of each size is registered, so an allocation is not served
+in the cycle after another allocation or a free. A second request
 that cannot fit blocks later requests on that block, including frees.
 For guaranteed progress, allocate the whole rounded budget once per CTA
 and divide it into tiles in software. A kernel that mixes run sizes must

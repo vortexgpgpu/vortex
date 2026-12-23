@@ -59,6 +59,23 @@ int main() {
   submit(0, 128, 0);
   expect(0);
 
+  // Allocations in consecutive cycles: the second must not get the run the
+  // first was just given.
+  submit(32, 0, 0);
+  submit(32, 0, 0);
+  expect(0);
+  expect(32);
+  // A free followed at once by an allocation of its size: the allocation
+  // takes the lowest free run, the one just freed.
+  submit(0, 32, 0);
+  submit(32, 0, 0);
+  expect(0);
+  expect(0);
+  submit(0, 32, 0);
+  expect(0);
+  submit(0, 32, 32);
+  expect(0);
+
   dut.mma = 1;
   dut.eval();
   check(dut.ready == 1, "MMA not accepted");

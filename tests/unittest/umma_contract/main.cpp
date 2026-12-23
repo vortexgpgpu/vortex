@@ -122,9 +122,13 @@ int main(int argc, char **argv) {
     auto &out = unit->Outputs.at(0);
     out.direct_ = nullptr;
     out.resolve_first();
+    // An allocation reads the fit of the map a cycle before, and the map
+    // changed at reset: it is served on the second cycle.
+    engine.tick();
+    bool early = sent;
     engine.tick();
     std::cout << "column at send " << column << " map " << engine.tmem_used_ << std::endl;
-    return !sent || column != 32 || engine.tmem_used_ != 3;
+    return early || !sent || column != 32 || engine.tmem_used_ != 3;
   }
   return 2;
 }

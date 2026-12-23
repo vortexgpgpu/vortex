@@ -463,6 +463,7 @@ public:
 #ifdef VX_CFG_TCU_UMMA_ENABLE
     std::fill(tmem_.begin(), tmem_.end(), reg_data_t{});
     tmem_used_ = 0;
+    tmem_moved_ = true;
     tmem_owner_.fill(-1);
     alloc_wait_.fill(nullptr);
     ops_.clear();
@@ -708,6 +709,8 @@ public:
 #ifdef VX_CFG_TCU_UMMA_ENABLE
     step_offer_.fill(false);
     this->job_step();
+    tmem_moved_r_ = tmem_moved_;
+    tmem_moved_ = false;
 #endif
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -913,7 +916,9 @@ public:
         } break;
         case TcuType::TMEM_ALLOC:
         case TcuType::TMEM_DEALLOC: {
-          if (tcu_type == TcuType::TMEM_DEALLOC && b != port_grant_) {
+          // An allocation waits a cycle after any allocation or free: the
+          // fit it reads is that of the map a cycle before.
+          if ((tcu_type == TcuType::TMEM_DEALLOC && b != port_grant_) || (tcu_type == TcuType::TMEM_ALLOC && tmem_moved_r_)) {
             return;
           }
           uint32_t t0 = scalar_thread(trace);
@@ -958,6 +963,7 @@ public:
             }
             this->contract_check("tmem.dealloc", cta, col, col + ncols, true);
             tmem_used_ &= ~(mask << first);
+            tmem_moved_ = true;
           }
           port_last_ = b;
         } break;
@@ -2349,8 +2355,9 @@ public:
   }
 
   bool port_ready(uint32_t b) {
+    // An allocation reads the fit of the map a cycle before.
     auto fits = [&](instr_trace_t *t) {
-      return this->alloc_fit(t->src_data[0].at(scalar_thread(t)).u / kAllocCols) != ~0u;
+      return !tmem_moved_r_ && this->alloc_fit(t->src_data[0].at(scalar_thread(t)).u / kAllocCols) != ~0u;
     };
     auto wtrace = alloc_wait_.at(b);
     if (wtrace != nullptr && fits(wtrace) && !simobject_->Outputs.at(b).full()) {
@@ -2590,6 +2597,7 @@ public:
     }
     uint32_t mask = (k == 32) ? ~0u : ((1u << k) - 1);
     tmem_used_ |= mask << first;
+    tmem_moved_ = true;
     for (uint32_t i = first; i < first + k; ++i) {
       tmem_owner_.at(i) = cta;
       tmem_owner_blk_.at(i) = blk;
@@ -3277,6 +3285,8 @@ private:
   std::array<std::array<uint32_t, 3>, kAllocChunks> tmem_owner_blk_{}; // the owner CTA's block index
   std::array<instr_trace_t *, VX_CFG_NUM_TCU_BLOCKS> alloc_wait_{};    // a waiting allocation per block
   uint32_t tmem_used_ = 0;                                             // allocated kAllocCols-column chunks, bit per chunk
+  bool tmem_moved_ = false;                                            // an allocation or free this cycle
+  bool tmem_moved_r_ = false;                                          // one the cycle before
 #endif
 };
 
