@@ -1834,8 +1834,10 @@ public:
     uint64_t start_at = 0;
     uint32_t pro_done = 0;
     bool a_valid = false;
+    bool a_alloc = false;
     bool a_fetching = false;
     bool b_valid = false;
+    bool b_alloc = false;
     bool b_fetching = false;
     uint32_t b_req = 0;
     uint32_t b_avail = 0;
@@ -2461,13 +2463,18 @@ public:
     // started, and the B buffer once if it was not; TBUF_CACHE_HITS the
     // cycles B was ready.
     bool a_was_ready = job.a_valid;
-    bool landed = false;
+    // A tile buffer registers a fetch the cycle the step asks for it and
+    // sends its first read the cycle after; the step takes the operand in
+    // the cycle its last read is seen.
     if (!job.a_valid) {
-      if (!job.a_fetching) {
+      if (job.a_alloc) {
         for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
           tbuf->fill_a(b, this->a_refill(this->job_req(job, b)));
         }
+        job.a_alloc = false;
         job.a_fetching = true;
+      } else if (!job.a_fetching) {
+        job.a_alloc = true;
       } else {
         bool filling = false;
         for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
@@ -2476,7 +2483,6 @@ public:
         if (!filling) {
           job.a_fetching = false;
           job.a_valid = true;
-          landed = true;
         }
       }
     }
@@ -2487,41 +2493,48 @@ public:
     perf_stats_.tbuf_cache_hits += b_was_ready ? 1 : 0;
     if (b_deep) {
       // Blocks up to kBAhead past the one in use are requested as the walk
-      // frees their slots; a block is resident once all its lines returned.
-      uint32_t before = job.b_avail;
+      // frees their slots; a block is resident once all its lines returned,
+      // and the step takes it in that cycle.
       while (job.b_avail < job.b_req && tbuf->done_b() >= job.b_cum.at(job.b_avail)) {
         ++job.b_avail;
       }
-      landed |= (before <= job.n && job.n < job.b_avail);
-      while (job.b_req < job.n_frag && job.b_req <= job.n + kBAhead) {
-        auto reads = this->b_refill(this->job_req(job, 0, job.b_req));
-        uint64_t lines = job.b_cum.empty() ? 0 : job.b_cum.back();
-        for (auto &r : reads) {
-          lines += r.addrs.size();
+      // The op's first step starts the walk; its requests go out from the
+      // next cycle.
+      if (job.b_req == 0 && !job.b_alloc) {
+        job.b_alloc = true;
+      } else {
+        while (job.b_req < job.n_frag && job.b_req <= job.n + kBAhead) {
+          auto reads = this->b_refill(this->job_req(job, 0, job.b_req));
+          uint64_t lines = job.b_cum.empty() ? 0 : job.b_cum.back();
+          for (auto &r : reads) {
+            lines += r.addrs.size();
+          }
+          job.b_cum.push_back(lines);
+          if (job.b_req == 0) {
+            tbuf->fill_b(std::move(reads), kBAhead * this->job_b_inflight(job));
+          } else {
+            tbuf->prefetch_b(std::move(reads));
+          }
+          ++job.b_req;
         }
-        job.b_cum.push_back(lines);
-        if (job.b_req == 0) {
-          tbuf->fill_b(std::move(reads), kBAhead * this->job_b_inflight(job));
-        } else {
-          tbuf->prefetch_b(std::move(reads));
-        }
-        ++job.b_req;
       }
     } else if (job.b_fetching) {
       if (!tbuf->filling_b()) {
         job.b_fetching = false;
         job.b_valid = true;
-        landed = (job.b_n == job.n);
       }
-    } else if (!job.b_valid || job.b_n != job.n) {
-      tbuf->fill_b(this->b_refill(this->job_req(job, 0, job.n)), this->job_b_inflight(job));
+    } else if (job.b_alloc) {
+      tbuf->fill_b(this->b_refill(this->job_req(job, 0, job.b_n)), this->job_b_inflight(job));
+      job.b_alloc = false;
       job.b_fetching = true;
+    } else if (!job.b_valid || job.b_n != job.n) {
+      job.b_alloc = true;
       job.b_valid = false;
       job.b_n = job.n;
     }
     bool b_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
 
-    if (!job.a_valid || !b_ready || landed) {
+    if (!job.a_valid || !b_ready) {
       if (!a_was_ready) {
         perf_stats_.tbuf_stalls += std::count(e_taken_.begin(), e_taken_.end(), false);
       }
