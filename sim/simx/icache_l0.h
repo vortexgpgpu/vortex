@@ -42,8 +42,9 @@ public:
 protected:
   void on_reset();
   void on_tick();
-  // a latched fill waits for the cycle it is handled in
-  bool busy() const { return fill_valid_; }
+  // a latched fill waits for the cycle it is handled in, and a miss's other
+  // beats leave one a cycle with no request to wake the L0
+  bool busy() const { return fill_valid_ || seq_left_ != 0; }
 
 private:
   struct Line {
