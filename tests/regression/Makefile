@@ -19,15 +19,11 @@ TESTS := \
     occupancy multikernel indirect reopen module_reload module_reloc single_cta \
     flush_coherence lazy_fetch sector_merge raw_order cache_ways chase \
     display                                                           \
-    vm_test vm_fault vm_stress vm_sparse trap_illegal cp_host_alias wb_drain
+    vm_test vm_fault vm_stress vm_sparse trap_illegal cp_host_alias wb_drain \
+    rwin rp_bigmul rp_epilogue rp_fft rp_keccak rp_softmax rp_sortnet
 
 # --- common exclude list ---------------------------------------------
-# The tensor-unit and matrix load/store intrinsics (vx_tensor.h, vx_ldm/vx_stm)
-# still name f registers, which Zfinx does not have.
-EXCLUDE := flash_attn_tcu_wg ldst_matrix sgemm2_tcu sgemm_tcu sgemm_tcu_mx \
-           sgemm_tcu_sp sgemm_tcu_sp_mx sgemm_tcu_wg sgemm_tcu_wg_dxa      \
-           sgemm_tcu_wg_dxa_mcast sgemm_tcu_wg_mx sgemm_tcu_wg_sp          \
-           sgemm_tcu_wg_sp_dxa
+EXCLUDE :=
 
 # --- per-backend exclude lists ---------------------------------------
 EXCLUDE_simx   :=
