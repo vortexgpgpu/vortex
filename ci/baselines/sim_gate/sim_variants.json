@@ -1,7 +1,7 @@
 {
   "sim_variants:umma-fp16:rtlsim": {
     "64": {
-      "config_hash": "b3cc55b678509d19",
+      "config_hash": "f87dfc2811def419",
       "cycles": 8095,
       "instrs": 1603
     },
@@ -12,8 +12,8 @@
   },
   "sim_variants:umma-sparse:rtlsim": {
     "64": {
-      "config_hash": "33415bbd9481ba4c",
-      "cycles": 9723,
+      "config_hash": "fc98e6e14cc33b57",
+      "cycles": 9731,
       "instrs": 2432
     },
     "app": "sgemm_tcu_umma",

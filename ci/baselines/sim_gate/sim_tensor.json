@@ -1,7 +1,7 @@
 {
   "sim_tensor:dxa_copy:rtlsim": {
     "64": {
-      "config_hash": "9be5f4dfcd2d0a42",
+      "config_hash": "6e56c356f6a45c24",
       "cycles": 6865,
       "instrs": 1863
     },
@@ -12,7 +12,7 @@
   },
   "sim_tensor:wgmma-dxa-mcast:rtlsim": {
     "64": {
-      "config_hash": "4aa97c7a0f27904f",
+      "config_hash": "11fab7dc2720c5ef",
       "cycles": 25708,
       "instrs": 8626
     },
@@ -23,7 +23,7 @@
   },
   "sim_tensor:wgmma-dxa:rtlsim": {
     "64": {
-      "config_hash": "6c89f589edd5bcc9",
+      "config_hash": "d9f4231be5d130c9",
       "cycles": 26909,
       "instrs": 9657
     },
@@ -34,8 +34,8 @@
   },
   "sim_tensor:wgmma-fp16:rtlsim": {
     "64": {
-      "config_hash": "d3a7e05ab4236691",
-      "cycles": 31131,
+      "config_hash": "8ec130c9e8816df4",
+      "cycles": 31109,
       "instrs": 18964
     },
     "app": "sgemm_tcu_wg",
@@ -45,7 +45,7 @@
   },
   "sim_tensor:wgmma-int8:rtlsim": {
     "64": {
-      "config_hash": "961818e6cef93f40",
+      "config_hash": "25661fb26b516903",
       "cycles": 7409,
       "instrs": 5080
     },
@@ -56,7 +56,7 @@
   },
   "sim_tensor:wgmma-sparse-dxa:rtlsim": {
     "64": {
-      "config_hash": "a0271a4fdd20fcd2",
+      "config_hash": "afca1f6145806504",
       "cycles": 50503,
       "instrs": 12517
     },
@@ -67,8 +67,8 @@
   },
   "sim_tensor:wmma-fp16:rtlsim": {
     "64": {
-      "config_hash": "cb53b8ccb3d6a999",
-      "cycles": 13920,
+      "config_hash": "de4e2609b0dc18f6",
+      "cycles": 14353,
       "instrs": 25504
     },
     "app": "sgemm_tcu",
@@ -78,8 +78,8 @@
   },
   "sim_tensor:wmma-mxfp8:rtlsim": {
     "64": {
-      "config_hash": "921c513fefbdf626",
-      "cycles": 13160,
+      "config_hash": "a34762700f93c0ea",
+      "cycles": 12878,
       "instrs": 17568
     },
     "app": "sgemm_tcu",
@@ -89,8 +89,8 @@
   },
   "sim_tensor:wmma-sparse:rtlsim": {
     "64": {
-      "config_hash": "0cae2ce70b942aaa",
-      "cycles": 14311,
+      "config_hash": "97cddb1ecbf75bc7",
+      "cycles": 14210,
       "instrs": 20896
     },
     "app": "sgemm_tcu",
