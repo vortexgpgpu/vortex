@@ -216,14 +216,14 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
         );
     end
 
-    // A debug build's UUID can widen the tag past MEM_TAG_WIDTH, which turns on
-    // the bank adapter's read-tag buffer. A full buffer holds back reads the
-    // release build sends, so --debug would change the timing it traces. Its
-    // size is not derived from the configuration: a port's reads in flight are
-    // bounded only by every cache and engine behind it. The check below stops a
-    // run that reaches it instead.
+    // A tag wider than MEM_TAG_WIDTH, such as a debug build's with its UUID,
+    // turns on the bank adapter's read-tag buffer. A full buffer holds back
+    // reads the release build sends, so --debug would change the timing it
+    // traces. Its size is not derived from the configuration: a port's reads in
+    // flight are bounded only by every cache and engine behind it. The check
+    // below stops a run that reaches it instead. It follows the buffer, not the
+    // build type: a build whose tag fits has neither.
     localparam TAG_BUFFER_SIZE = 1024;
-`ifndef NDEBUG
     localparam TAG_BUFFER_ON = (VX_MEM_TAG_A_WIDTH + (L2_SLICE_BIND ? 0 : `CLOG2(VX_MEM_PORTS))) > MEM_TAG_WIDTH;
     if (TAG_BUFFER_ON) begin : g_tag_buffer_check
         localparam READS_W = `CLOG2(TAG_BUFFER_SIZE + 1);
@@ -241,7 +241,6 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
             `RUNTIME_ASSERT(reads < READS_W'(TAG_BUFFER_SIZE), ("%t: memory port %0d has %0d reads in flight, as many as the read-tag buffer holds: --debug changes the timing", $time, i, reads))
         end
     end
-`endif
 
     VX_mem_bank_adapter #(
         .DATA_WIDTH     (MEM_DATA_WIDTH),
