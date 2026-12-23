@@ -96,7 +96,8 @@ reads its stamp from the `FRAG_POS`, `FRAG_PID` and `FRAG_MASK` CSRs.
 
 DCRs are broadcast to every instance of a unit. Each raster engine selects its
 own bins by its instance index (bin mod N). One DCR crosses units: the raster engines
-read `OM_EARLYZ_SAFE` (0x092) and the OM depth state to run early-Z.
+read `OM_EARLYZ_SAFE` (0x092, the early-Z mode) and the OM depth state to run
+early-Z.
 
 ### 2.4 FF↔SIMT handoff rule
 
@@ -160,22 +161,39 @@ Each raster engine walks the bins it owns (bin mod N) to covered 2×2 quads unde
 top-left fill rule (4 samples per pixel under 4× MSAA), runs early-Z, and packs
 quads into waves ([rasterizer](rasterizer_architecture.md)).
 
-**Early-Z contract.** Early-Z reads committed depth through the OM's ocache, so
-it sees the same data the OM writes, with no snoop or copy. It is read-only: the
-OM remains the depth test of record. The depth it reads is not tied to the
-fragment: it may already hold the fragment's own later write, an equal-depth
-write, or a nearer write from a later primitive, because fragments do not reach
-the OM in submission order. So early-Z drops a pixel only when it is
-**strictly behind** the stored depth: `LESS`/`LEQUAL` test as `LEQUAL` (cull
-iff candidate > stored), `GREATER`/`GEQUAL` as `GEQUAL` (cull iff candidate <
-stored), other functions never cull. A visible fragment's depth equals the final
-buffer value, which is ≤ any value early-Z can read, so it is never culled:
-enabling early-Z changes no pixel, whatever the read's age. Testing with the
-exact function would drop own, co-planar and final writes. The RTL
-([`VX_raster_earlyz.sv`](../../hw/rtl/raster/VX_raster_earlyz.sv), through
-`VX_om_compare`) and SimX (`earlyz_occluded`) implement the same compare. Early-Z
-runs only when `OM_EARLYZ_SAFE` is set for the draw (the driver sets it only
-when the fragment shader writes no depth) and the depth attachment is D24S8.
+**Early-Z contract.** Early-Z reads and writes depth through the OM's ocache,
+so it sees the same data the OM does, with no snoop or copy. The driver picks
+the draw's mode in `OM_EARLYZ_SAFE` (`VX_OM_EARLYZ_*`):
+
+- **owned** (the fragment shader cannot change depth: no depth export, discard
+  or sample-mask write), no stencil test, D24S8, single-sample, monotone
+  function, depth writes on: early-Z is the depth test of record. It tests with
+  the exact function and writes the surviving samples' depth before shading.
+  A pixel belongs to one slice, which takes its waves in primitive order, so
+  each test reads exactly the earlier primitives' depth: the culled set is a
+  function of the draw stream, not of timing. The OM writes no depth; an opaque
+  attachment re-tests read-only with the strictly-behind function below (a later
+  primitive's nearer write may already be there), a blended one ignores the
+  re-test.
+  Blending is allowed, since a fragment reaches the shader only once it is the
+  nearest so far, as in an in-order depth test.
+- **owned or test, depth writes off:** the exact test, read-only. Depth does not
+  change during the draw, so the result is again a function of the stream.
+- **test, depth writes on** (a shader that discards or writes the sample mask):
+  read-only, and the OM stays the test of record. The depth early-Z reads may
+  already hold the fragment's own later write or a nearer write from a later
+  primitive, because fragments reach the OM out of submission order, so it drops
+  a pixel only when **strictly behind**: `LESS`/`LEQUAL` test as `LEQUAL` (cull
+  iff candidate > stored), `GREATER`/`GEQUAL` as `GEQUAL`, other functions never
+  cull. A visible fragment's depth equals the final value, which is ≤ anything
+  early-Z can read, so it is never culled. How much it culls follows timing.
+
+Any other draw is late-Z only. The RTL
+([`VX_raster_earlyz.sv`](../../hw/rtl/raster/VX_raster_earlyz.sv),
+[`VX_om_core.sv`](../../hw/rtl/om/VX_om_core.sv)) and SimX decode the mode with
+one rule (`earlyz_mode` in
+[`gfx_ff_model.h`](../../sw/common/gfx_ff_model.h)). The early-Z write leg keeps
+the raster engine busy and holds the OM flush until its writes reach the ocache.
 
 ### 3.4 ④ Launch fragments
 
@@ -290,11 +308,13 @@ The sections below are the ones that span units.
 
 - **Problem:** an early depth test needs depth the OM is writing; a private
   copy would need snooping or flushing.
-- **Mechanism:** RASTER's early-Z reads committed depth through the OM's ocache
-  (§3.3).
+- **Mechanism:** RASTER's early-Z reads depth through the OM's ocache and, in
+  an owned draw, writes it there in primitive order (§3.3).
 - **Gain:** no snoop, no copy and no extra depth storage; a culled quad costs
-  no shader lanes ([rasterizer §4.5](rasterizer_architecture.md#45-early-z)).
-- **Cost:** a second ocache read port; culls only strictly-behind pixels.
+  no shader lanes ([rasterizer §4.5](rasterizer_architecture.md#45-early-z)),
+  and in an owned draw the OM's depth write disappears.
+- **Cost:** a second ocache port; a draw that discards culls only
+  strictly-behind pixels.
 
 ### 4.5 Performance model
 
@@ -325,8 +345,9 @@ The sections below are the ones that span units.
   and blend factors the OM does not handle, the MSAA resolve
   (`msaa_resolve_k`). Each unit's doc lists its cases in §5.
 - **Samples:** 1 or 4 per pixel.
-- **Early-Z:** D24S8 only, and only for draws whose fragment shader writes no
-  depth.
+- **Early-Z:** D24S8 only; never for draws that export depth or write
+  stencil. Early-Z owns the test only for single-sample draws whose shader
+  cannot change depth; a draw that discards keeps the read-only test.
 - **Ordering:** guaranteed per pixel by the chain of §3.6; nothing orders
   fragments of different pixels.
 - **Virtual memory:** under `VX_CFG_VM_ENABLE` every graphics master translates

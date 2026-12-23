@@ -211,6 +211,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **[Ordered early-Z](docs/designs/graphics_hardware_stack.md#3-how-does-it-work) (`OM_EARLYZ_SAFE` = `VX_OM_EARLYZ_OWNED`).** For a draw whose
+  shader cannot change depth, early-Z tests with the draw's function and writes depth in primitive order; blending is allowed.
+  *Why:* the culled set no longer follows memory timing, so SimX and the RTL cull the same fragments, and the OM's depth write goes.
 - **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
   *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one

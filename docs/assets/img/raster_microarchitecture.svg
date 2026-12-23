@@ -154,7 +154,7 @@
 
   <rect x="56" y="784" width="448" height="60" rx="6" class="unit"/>
   <text x="68" y="808" class="num">⑦</text><text x="94" y="807" class="tb">Early-Z</text>
-  <text x="68" y="830" class="ts">plane depth vs committed depth (ocache); drops strictly-behind pixels</text>
+  <text x="68" y="830" class="ts">plane depth vs depth (ocache); drops failing pixels, writes owned depth</text>
 
   <path d="M 280 660 L 280 684" class="flow"/>
   <text x="288" y="677" class="lbl">block</text>

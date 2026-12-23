@@ -67,9 +67,9 @@ Record shapes, chosen per draw:
 
 | `funct7[1:0]` | record | use |
 |---|---|---|
-| `01` | colour | the common case; early-Z owns the depth test and write |
+| `01` | colour | draws without a depth or stencil test |
 | `10` | depth | depth prepass, shadow map |
-| `11` | colour + depth pair | shaders that write depth (`gl_FragDepth`) |
+| `11` | colour + depth pair | depth-tested draws, including those whose test early-Z owns (the OM re-tests an opaque fragment read-only); shaders that write depth (`gl_FragDepth`) |
 
 The export is posted: the shader gets no completion. The OM's `busy` output
 keeps the device busy until every exported fragment is written, and a flush or
@@ -154,7 +154,7 @@ Registers marked *per attachment* write the copy `RT_SELECT` names.
 | 0x08F | `BLEND_FUNC` | `{dst_a, src_a, dst_rgb, src_rgb}` factors — per attachment |
 | 0x090 | `BLEND_CONST` | constant colour — per attachment |
 | 0x091 | `LOGIC_OP` | one of 16 logic ops — per attachment |
-| 0x092 | `EARLYZ_SAFE` | arms RASTER early-Z for the draw (read by the raster engines) |
+| 0x092 | `EARLYZ_SAFE` | the draw's early-Z mode, `VX_OM_EARLYZ_*`: OFF, TEST (read-only) or OWNED (early-Z tests and writes depth); read by the raster engines and the OM ([hub §3.3](graphics_hardware_stack.md#3-how-does-it-work)) |
 | 0x093–0x096 | `APERTURE_XBITS`, `_YBITS`, `_RECORD_SHIFT`, `_DEPTH_ONLY` | aperture encoding (§2.2) |
 | 0x097 | `RT_SELECT` | attachment the per-attachment registers write |
 | 0x098 | `DEPTH_FORMAT` | §2.4 |
@@ -171,7 +171,9 @@ and the aperture fields do not reset, so a draw must program the ones it uses.
 
 **Occlusion counting:** while `OCC_CTRL[0]` is set, each OM core adds the
 fragments that pass depth/stencil (all of them with the test off) to a 32-bit
-counter, once per fragment (only the attachment-0 export counts). A query is
+counter, once per fragment (only the attachment-0 export counts). In a draw
+whose depth test early-Z owns, the fragments that arrive are the ones that
+passed, so each is counted on admission. A query is
 the difference of two `OCC_COUNT` reads, modulo 2^32.
 
 ---
@@ -293,6 +295,15 @@ depth (the fragment's if it passed and depth writes are on) and the new stencil
 (merged under the face's writemask). `pass = depth pass ∧ stencil pass`. All
 stencil state is two-sided, indexed by the fragment's face.
 
+In a draw whose depth test early-Z owns (`EARLYZ_SAFE` = OWNED, no stencil
+test, D24S8, single-sample, monotone function, depth writes on), early-Z has already tested
+and written every fragment's depth in primitive order. The OM then writes no
+depth. An opaque attachment re-tests read-only with the strictly-behind form of
+the function (`LESS`/`LEQUAL` as `LEQUAL`, `GREATER`/`GEQUAL` as `GEQUAL`), so a
+fragment a later primitive has since covered is dropped. A blended attachment
+ignores the re-test: early-Z's decision is final, and the fragment interlock
+blends the survivors in primitive order.
+
 **⑧b Blend** ([`VX_om_blend.sv`](../../hw/rtl/om/VX_om_blend.sv), 6 cycles):
 factor select (15 factors, including the constant colour and `ALPHA_SAT`;
 one-minus factors are the 8-bit complement), then ADD / SUB / REV_SUB, MIN / MAX
@@ -359,7 +370,7 @@ decision of [§3.6](#3-how-does-it-work).
 - **Problem:** neighbouring fragments read and write neighbouring pixels; a
   64-byte line holds 16 A8R8G8B8 or D24S8 pixels.
 - **Mechanism:** ⑦ and ⑨ go through the cluster's ocache (16 KB, 2 ways,
-  16 MSHRs by default), coherent with early-Z's depth reads
+  16 MSHRs by default), coherent with early-Z's depth reads and writes
   ([rasterizer §3.7](rasterizer_architecture.md#3-how-does-it-work)).
 - **Gain:** not measured by a gate; `OM_READS`, `OM_WRITES` and `OM_LAT` count
   its traffic.

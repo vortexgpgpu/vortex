@@ -137,6 +137,6 @@
   <text x="1146" y="580" class="lbl">read, write</text>
 
   <path d="M 1276 612 L 1290 612 L 1290 120 L 1020 120" class="flowb"/>
-  <text x="1284" y="300" class="lbl" text-anchor="end">early-Z reads</text>
-  <text x="1284" y="314" class="lbl" text-anchor="end">committed depth</text>
+  <text x="1284" y="300" class="lbl" text-anchor="end">early-Z reads and</text>
+  <text x="1284" y="314" class="lbl" text-anchor="end">writes depth</text>
 </svg>

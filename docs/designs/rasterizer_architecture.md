@@ -68,7 +68,8 @@ the early-Z gate reset to one sample and off.
 Snooped from the same bus: `KMU_STARTUP_ADDR0/1` (the `__vx_cta_entry` PC a
 fragment warp starts at) and, with `VX_CFG_RASTER_EARLYZ_ENABLE`, the OM depth
 DCRs `OM_ZBUF_ADDR`, `OM_ZBUF_PITCH`, `OM_ZBUF_SAMPLE_STRIDE`, `OM_DEPTH_FUNC`,
-`OM_DEPTH_FORMAT` and `OM_EARLYZ_SAFE`, the per-draw early-Z gate.
+`OM_DEPTH_WRITEMASK`, `OM_DEPTH_FORMAT` and `OM_EARLYZ_SAFE`, the draw's
+early-Z mode (`VX_OM_EARLYZ_*`).
 
 ### 2.2 Frame kick and drain
 
@@ -81,7 +82,8 @@ puts the kick after the draw's DCR writes.
   launch of the draw carries it, so the CTA dispatcher reruns the startup stub
   on lanes that ran an earlier draw.
 - `busy` rises at the kick and falls when the engine is drained: fetch idle,
-  nothing in the edge or slice pipelines, packer and launch empty, early-Z idle.
+  nothing in the edge or slice pipelines, packer and launch empty, early-Z idle
+  and its depth writes accepted by the ocache.
   An engine with no bins this frame drains at once (not in GEOM mode).
 - Engine `busy` feeds the cluster's `gfx_busy` and the device busy tree, so the
   host's drain fence covers raster, shader and OM. The host drains one frame
@@ -329,15 +331,35 @@ of them in parallel against the three edges and the rectangle.
 
 ### 3.7 ⑦ Early-Z
 
-[`VX_raster_earlyz`](../../hw/rtl/raster/VX_raster_earlyz.sv), per slice, when
-`OM_EARLYZ_SAFE` is set: evaluates each covered pixel's plane depth
-(bit-identical to the shader's late-Z), reads committed depth through the
-OM's coherent **ocache**, and clears pixels strictly behind it. Under 4× MSAA
-each covered sample reads its own depth image (`ZBUF_SAMPLE_STRIDE` apart, four
-reads back to back); a pixel is culled only when every covered sample is behind,
-and a pixel that keeps any sample keeps its whole mask. Only a D24S8 plane is
-tested. The correctness argument is in
-[graphics hardware stack §3.3](graphics_hardware_stack.md).
+[`VX_raster_earlyz`](../../hw/rtl/raster/VX_raster_earlyz.sv), per slice,
+in the draw's early-Z mode (`OM_EARLYZ_SAFE`): evaluates each covered pixel's
+plane depth (bit-identical to the shader's late-Z), reads depth through the
+OM's coherent **ocache**, and clears the pixels that fail. Only a D24S8 plane
+is tested. The modes and the correctness argument are in
+[graphics hardware stack §3.3](graphics_hardware_stack.md#3-how-does-it-work):
+
+| draw | compare | after the reads |
+|---|---|---|
+| owned, depth writes on | exact function | writes each surviving sample's depth (bytes 0–2; stencil kept) |
+| owned or test, depth writes off | exact function | — |
+| test, depth writes on | strictly behind | — |
+
+A wave runs RUN (the reads), then WRITE in an owned draw, then SEND, so the
+next wave's reads issue after this wave's writes. Each pixel belongs to one
+slice, whose waves arrive in primitive order, and the ocache serves a port's
+requests in order, so every read sees exactly the earlier primitives' depth.
+With several ocache ports (`OCACHE_NUM_BANKS` > 1) a read could pass a write
+on another port, so in an owned draw an engine holds its reads while any of
+its writes is outstanding. A simulation check compares every read against the slice's own
+writes. The write leg keeps `busy` up and holds the OM flush
+([`VX_graphics`](../../hw/rtl/VX_graphics.sv)) until the ocache has accepted
+every write.
+
+Under 4× MSAA each covered sample reads its own depth image
+(`ZBUF_SAMPLE_STRIDE` apart, four reads back to back); a pixel is culled only
+when every covered sample fails, and a pixel that keeps any sample keeps its
+whole mask. Early-Z does not own the test of a multisampled draw: one that
+writes depth runs early-Z only in the test mode.
 Slice outputs merge round-robin
 ([`VX_raster_bus_arb`](../../hw/rtl/raster/VX_raster_bus_arb.sv)) into one stamp
 stream per engine.
@@ -474,14 +496,17 @@ design numbers unless a gate entry is named.
 - **Problem:** a fragment that fails the depth test still costs its lanes in a
   fragment warp, the shader's texture reads and the OM's depth
   read-modify-write.
-- **Mechanism:** ⑦ tests each covered pixel against committed depth before
-  packing (§3.7). ⑧ drops a quad left with no covered pixel. Under 4× MSAA the
-  four sample reads are issued back to back, so their latencies overlap.
+- **Mechanism:** ⑦ tests each covered pixel against depth before packing and,
+  in an owned draw, writes the survivors' depth in primitive order (§3.7), so
+  the test is exact and the OM's depth write disappears. ⑧ drops a quad left
+  with no covered pixel. Under 4× MSAA the four sample reads are issued back to
+  back, so their latencies overlap.
 - **Gain:** not measured (no `sim_gate` entry compares it). Per culled quad:
   4 lanes, and a whole warp when every quad of it is culled.
 - **Cost:** one depth read per covered pixel (four under 4× MSAA) through the
-  ocache, before shading; the early-Z pipeline per slice. Only when
-  `OM_EARLYZ_SAFE` is set.
+  ocache, before shading, and in an owned draw one write per surviving pixel
+  (the OM's write moves here); the early-Z pipeline per slice. Only in a draw
+  whose mode enables it.
 
 ### 4.6 Warp packing
 
@@ -595,8 +620,8 @@ c4a8d1956 (NT = 16, W = 16): Vivado 16,226 LUT, 15,082 FF, 38 DSP, 8 BRAM at
   `TILE_COUNT`). The host oracle rejects a larger scene; the device front end
   splits draws into passes ([§2.6](#26-producers)).
 - **Target:** 2^15 = 32,768 pixels per axis (`VX_RASTER_DIM_BITS` = 15).
-- **Samples:** 1 or 4. Early-Z tests D24S8 only, and only when the driver sets
-  `OM_EARLYZ_SAFE`.
+- **Samples:** 1 or 4. Early-Z tests D24S8 only, in the mode the driver sets
+  in `OM_EARLYZ_SAFE`; it owns the test only in single-sample draws.
 - **Threads:** `NUM_THREADS` must be a multiple of 4 (asserted in the packer
   and launch builder).
 - **Engine count:** with the bin-list fetch, N must be a power of two. The
@@ -607,14 +632,15 @@ c4a8d1956 (NT = 16, W = 16): Vivado 16,226 LUT, 15,082 FF, 38 DSP, 8 BRAM at
   is read as given; the DCRs persist across draws.
 - **Frames serialize:** one frame drains before the next kick.
 - **Timing-independent packing:** the waves are a function of the quad order,
-  but that order can still follow timing in three places:
+  but that order can still follow timing in up to three places:
   - the round-robin merge of several slices' outputs (§3.7);
   - the tile engine (§3.5): the next square is the first quadrant FIFO's ready
     entry, else the bypass, and which entries are ready depends on how long
     the block output stalled, so a primitive larger than a block can emit its
     blocks in an order that follows backpressure;
-  - early-Z, which culls against the depth committed when it reads, so with
-    overlapping fragments the surviving quads can depend on timing.
+  - early-Z in a draw that discards (the read-only, strictly-behind test),
+    which culls against the depth the OM has committed when it reads. In every
+    other early-Z draw the culled set is a function of the draw stream.
 
 ---
 
@@ -640,6 +666,7 @@ with one core, and on one cluster whenever `bin_cols mod cores` = 1.
 | multi-core, multi-cluster, multi-draw | `ci/testcases/graphics_parity.yaml`: both drivers against one golden image, tolerance 0 |
 | Vulkan | `ci/testcases/vulkan.yaml` (`gfx-blendorder`, `gfx-cullmatrix-*`, …) |
 | model parity and cycles | `sim_gate`: `ci/testcases/sim_graphics.yaml` |
+| early-Z order | `gfx_raster-earlyz-write*` and `gfx_draw3d-earlyz-*`: the cull count against the in-order replay; SimX `VX_DBG_EARLYZ_REQ_DELAY` and `VX_DBG_OM_REQ_DELAY` add cycles to early-Z's and the OM's ocache requests, which must leave every count unchanged |
 | cost | `logic_gate` / `fpga_gate` / `asic_gate` key `raster` |
 
 **Knobs** ([`VX_config.toml`](../../VX_config.toml) `[raster]`):
