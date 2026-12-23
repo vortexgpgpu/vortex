@@ -215,6 +215,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
+  rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
+  *Why:* A profile or `CONFIGS` they reject stops before a build.
 - **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
   *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one

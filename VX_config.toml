@@ -227,6 +227,25 @@ error = "VX_CFG_NOC_UPLINK_PORTS must be a power of two"
 rule = "expr: not $VX_CFG_L2_SLICE_BIND or ($VX_CFG_NUM_CLUSTERS == 1 and $VX_CFG_L2_ENABLE and not $VX_CFG_L3_ENABLE and $VX_CFG_L2_SLICE_GRANULE >= $VX_CFG_L2_LINE_SIZE and pow(2, clog2($VX_CFG_L2_SLICE_GRANULE)) == $VX_CFG_L2_SLICE_GRANULE)"
 error = "VX_CFG_L2_SLICE_BIND needs a single cluster, an L2 LLC and a power-of-two granule of at least one line"
 
+[[check]]
+# A bound L2 bank owns one memory port and one DRAM channel and moves whole
+# memory blocks: hw/rtl/Vortex.sv and sim/simx/processor.cpp assert the same.
+rule = "expr: not $VX_CFG_L2_SLICE_BIND or ($VX_CFG_L2_NUM_BANKS == $VX_CFG_PLATFORM_MEMORY_NUM_BANKS and $VX_CFG_L2_MEM_PORTS == $VX_CFG_PLATFORM_MEMORY_NUM_BANKS and $VX_CFG_PLATFORM_MEMORY_NUM_BANKS <= 64 and pow(2, clog2($VX_CFG_PLATFORM_MEMORY_NUM_BANKS)) == $VX_CFG_PLATFORM_MEMORY_NUM_BANKS and $VX_CFG_L2_SECTOR_SIZE == $VX_CFG_MEM_BLOCK_SIZE and $VX_CFG_PLATFORM_MEMORY_DATA_SIZE == $VX_CFG_MEM_BLOCK_SIZE and pow(2, clog2($VX_CFG_MEM_BLOCK_SIZE)) == $VX_CFG_MEM_BLOCK_SIZE and clog2($VX_CFG_L2_SLICE_GRANULE) + clog2($VX_CFG_PLATFORM_MEMORY_NUM_BANKS) + int($VX_CFG_PLATFORM_MEMORY_NUM_BANKS > 1) <= $VX_CFG_MEM_ADDR_WIDTH)"
+error = "VX_CFG_L2_SLICE_BIND needs one L2 bank and memory port per DRAM channel, a power of two up to 64, a DRAM beat of one memory block, and the granule and channel bits inside the address"
+
+[[check]]
+# The DRAM timing geometry rejects other counts when the simulator starts
+# (sw/common/dram_timing.h); GDDR6 keeps its own four groups.
+rule = "expr: $VX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 or ($VX_CFG_PLATFORM_MEMORY_BANK_GROUPS >= 1 and $VX_CFG_PLATFORM_MEMORY_BANK_GROUPS <= 16 and pow(2, clog2($VX_CFG_PLATFORM_MEMORY_BANK_GROUPS)) == $VX_CFG_PLATFORM_MEMORY_BANK_GROUPS)"
+error = "VX_CFG_PLATFORM_MEMORY_BANK_GROUPS must be a power of two from 1 to 16"
+
+[[check]]
+# Ramulator, the default DRAM model, takes a positive 31-bit window
+# (sim/common/dram_sim.cpp). The bank model (VORTEX_DRAM_MODEL=bank) also needs
+# room for one request's bursts and rejects a smaller window when it starts.
+rule = "expr: $VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW >= 1 and $VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW <= 2147483647"
+error = "VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW must be positive and fit 31 bits"
+
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
 VX_CFG_NUM_WARPS = 4
