@@ -15,6 +15,14 @@ tests:
   via: blackbox
   drivers: [simx, rtlsim]
   app: rwin
+# With C the fetch word is 4 bytes, so every window write is taken alone:
+# both models must agree on it.
+- id: parity-rwin-rvc
+  check: model_parity
+  via: blackbox
+  app: rp_softmax
+  args: -r32 -n256
+  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_EXT_C_ENABLE
 
 # ---------------------------------------------------------------------------
 # check: model_parity — SimX vs rtlsim on compiled window code.
