@@ -360,6 +360,16 @@ The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows. On single-ported banks, a DMA request seen in one cycle
 stops the passes and gets the banks the next.
 
+A DMA client reaches the banks around the block queues. A tensor read could
+see a word that a bank-conflicting store has not written yet, and a DXA write
+could land between two passes of such a store and be overwritten by a later
+one. In a build with a DMA client, a workgroup barrier therefore waits
+until every earlier store and atomic of the warp's LSU block has issued its
+last pass. When multi-request pairs two blocks' requests, each block stops
+waiting once its own last lane has issued. Without a DMA client or row
+engines, every access passes the one engine in order and the barrier does
+not wait for the passes.
+
 **Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default, on in the
 `a100` and `h100` profiles). A store lane takes its bank alone, so at XLEN 64
 two FP32 lanes that write the two halves of one 8-byte bank word need two
@@ -486,7 +496,7 @@ and LR/SC always go alone.
 A workgroup barrier waits for the last write pass in each engine used
 by the arriving warp. Accepting a store only queues it. Without this
 wait, another block could read a stale word between two passes of a
-bank-conflicting store. A shared engine already orders its queue.
+bank-conflicting store.
 A wide atomic reserves its pair through writeback and holds off new
 passes for three cycles after issue.
 

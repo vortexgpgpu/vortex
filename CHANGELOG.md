@@ -459,6 +459,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* Ramulator retains queued commands across a simulator reset.
 - **LMEM store ordering.** Wait for the warp's outstanding row writes before releasing a barrier.
   *Why:* Another warp could otherwise read a stale value after the barrier.
+- **[Barrier ordering in shared local memory](docs/designs/lsu_pipeline_design.md#52-local-path).** With TCU tile reads or DXA
+  writes, a barrier waits for the last bank pass of its LSU block's earlier stores. *Why:* A WGMMA after a barrier read
+  stale operands while a bank-conflicting store was still writing (`sgemm_tcu_wg -s1`).
 - **Grouped DXA timing.** Charge the socket crossing once in SimX.
   *Why:* A duplicate delay overstated the latency of copies through grouped links.
 

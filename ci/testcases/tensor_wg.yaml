@@ -39,6 +39,28 @@ tests:
   app: sgemm_tcu_wg
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_TF32_ENABLE -DITYPE=tf32 -DOTYPE=fp32 -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
+# -s1: every producer lane stores into one bank, so the stage's first word is
+# rewritten last, and the stage is handed over by a barrier: a WGMMA that
+# reads it before the last pass sees zero.
+- id: sgemm_tcu_wg-column-store
+  via: blackbox
+  xlen: [32, 64]
+  drivers: [simx, rtlsim]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DSTAGES=1 -DWG_CONS=1 -DKSUB=8 -DCOLUMN_STORE=1
+  args: -m32 -n32 -k512 -s1
+  touches: [hw/rtl/mem, hw/rtl/core, hw/rtl/tcu, sim/simx, tests/regression/sgemm_tcu_wg/]
+# The same with two producer warps on two LSU blocks and paired requests: the
+# second block's stores start after the first block's warp has arrived, so
+# only the second block's own count holds its arrival.
+- id: sgemm_tcu_wg-column-store-2blk
+  via: blackbox
+  xlen: [32, 64]
+  drivers: [simx, rtlsim]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_LMEM_MULTI_REQ_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DSTAGES=1 -DWG_CONS=1 -DKSUB=8 -DCOLUMN_STORE=1
+  args: -m32 -n32 -k512 -s1
+  touches: [hw/rtl/mem, hw/rtl/core, hw/rtl/tcu, sim/simx, tests/regression/sgemm_tcu_wg/]
 # An LMEM bank-row whose width (NUM_BANKS x XLEN) differs from the warp: 4
 # banks x 64 bits under 8 threads, the h100 profile's ratio (16 x 64 / 32). A B
 # row is one tcu block (NUM_THREADS words), not NUM_BANKS words.

@@ -1712,8 +1712,9 @@ public:
   // the data cache: the switch and the coalescer or lane adapter have handed every
   // one over (the share past the core is the SFU's dcache_path_idle_in), and
   // the local memory has taken every one off its block inputs. A shared engine
-  // keeps them in order. For independent engines the LSU also counts writes
-  // until their last pass, when another block can no longer overtake them.
+  // keeps them in order against the LSU blocks. With the DMA ports or row
+  // engines (LocalMem::WRITE_DRAIN) the LSU also counts writes until their
+  // last pass, when nothing can overtake them.
   bool mem_req_drained(uint32_t blocks) const {
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       if (!(blocks & (1u << b))) {

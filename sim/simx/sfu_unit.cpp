@@ -176,8 +176,9 @@ static uint32_t warp_lsu_blocks(uint32_t wid) {
 // barrier (CUDA __syncthreads, OpenCL barrier(CLK_LOCAL_MEM_FENCE)): the
 // warp's earlier instructions must have reached the LSU and every request of
 // the LSU blocks that serve the warp must have left them for the data cache,
-// or reached the shared LMEM engine. Per-block engines must also finish
-// issuing the warp's writes before it arrives. Another block's requests
+// or reached LMEM. TCU reads and DXA writes reach LMEM around the LSU, so
+// with them (or row engines) LMEM must also finish the last pass of each
+// write before arrival. Another block's requests
 // are other warps' and order nothing of this warp's, so they do not hold it:
 // a barrier that waited on them would hold its SFU block's queue, and the
 // warps of its issue slot behind it, for as long as other slots keep their
@@ -532,6 +533,7 @@ void SfuUnit::on_tick() {
             continue; // wait for the warp's prior instrs to retire
           }
         } else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
+          // FRAG_RELEASE drains as a barrier does, local writes included (RTL wctl)
           if (!this->mem_drained(trace)) {
             continue;
           }

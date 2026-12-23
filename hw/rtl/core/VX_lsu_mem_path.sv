@@ -110,10 +110,9 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
     // Two terms keep a store visible until it reaches the D-cache port: the
     // coalescer (or the adapter input without one), and the adapter's request
     // buffer. A third keeps a local-memory request visible until the local
-    // memory takes it into an engine: an engine keeps every write in order
-    // against every read, but the requests waiting at its block inputs are
-    // arbitrated across blocks, so a read another block issues after a barrier
-    // could be taken ahead of a store still waiting there.
+    // memory takes it into an engine. The core also checks the engine's
+    // pending writes when the DMA ports (TCU reads, DXA writes) or row
+    // engines can reach the banks around the queue.
     wire path_empty;
     wire adapter_empty;
     wire local_empty;
