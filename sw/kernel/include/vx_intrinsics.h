@@ -643,12 +643,50 @@ inline float vx_packlh_f(const void* base, size_t stride) {
 #ifdef __cplusplus
 
 #if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) || defined(VX_CFG_EXT_LDST_MATRIX_ENABLE)
-// FP register lists for the register-pinned operands of the wide and matrix
-// loads and stores; a list expands before the emitter splits it into names.
-#define __VX_FREGS2(a, b)                   "f" #a, "f" #b
-#define __VX_FREGS4(a, b, c, d)             "f" #a, "f" #b, "f" #c, "f" #d
-#define __VX_FREGS8(a, b, c, d, e, f, g, h) "f" #a, "f" #b, "f" #c, "f" #d, \
-                                            "f" #e, "f" #f, "f" #g, "f" #h
+// Register lists for the register-pinned operands of the wide and matrix loads
+// and stores: group fd is x(32 + fd) up, so the instruction names x(fd) under a
+// one-shot vx_rpfx that sets that field's window to 1. A list is the field's
+// name, then the pinned registers; it expands before the emitter splits it.
+#define __VX_HI_0 "x32"
+#define __VX_HI_1 "x33"
+#define __VX_HI_2 "x34"
+#define __VX_HI_3 "x35"
+#define __VX_HI_4 "x36"
+#define __VX_HI_5 "x37"
+#define __VX_HI_6 "x38"
+#define __VX_HI_7 "x39"
+#define __VX_HI_8 "x40"
+#define __VX_HI_9 "x41"
+#define __VX_HI_10 "x42"
+#define __VX_HI_11 "x43"
+#define __VX_HI_12 "x44"
+#define __VX_HI_13 "x45"
+#define __VX_HI_14 "x46"
+#define __VX_HI_15 "x47"
+#define __VX_HI_16 "x48"
+#define __VX_HI_17 "x49"
+#define __VX_HI_18 "x50"
+#define __VX_HI_19 "x51"
+#define __VX_HI_20 "x52"
+#define __VX_HI_21 "x53"
+#define __VX_HI_22 "x54"
+#define __VX_HI_23 "x55"
+#define __VX_HI_24 "x56"
+#define __VX_HI_25 "x57"
+#define __VX_HI_26 "x58"
+#define __VX_HI_27 "x59"
+#define __VX_HI_28 "x60"
+#define __VX_HI_29 "x61"
+#define __VX_HI_30 "x62"
+#define __VX_HI_31 "x63"
+#define __VX_HI(n) __VX_HI_##n
+#define __VX_FREGS2(a, b)                   "x" #a, __VX_HI(a), __VX_HI(b)
+#define __VX_FREGS4(a, b, c, d)             "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d)
+#define __VX_FREGS8(a, b, c, d, e, f, g, h) "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d), \
+                                            __VX_HI(e), __VX_HI(f), __VX_HI(g), __VX_HI(h)
+// vx_rpfx rd, rs1, rs2, rs3 windows: the load's rd, the store's rs2
+#define __VX_PFX_RD  "vx_rpfx 1, 0, 0, 0\n\t"
+#define __VX_PFX_RS2 "vx_rpfx 0, 0, 1, 0\n\t"
 #endif
 
 #ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
@@ -668,33 +706,33 @@ typedef float vx_float2 __attribute__((vector_size(8), aligned(4)));
 typedef float vx_float4 __attribute__((vector_size(16), aligned(4)));
 
 #define __VX_FLW(funct3, ...) __VX_FLW_(funct3, __VA_ARGS__)
-#define __VX_FLW_(funct3, r0, r1, ...) {                                              \
+#define __VX_FLW_(funct3, lo, r0, r1, ...) {                                              \
     register float x0 __asm__(r0); register float x1 __asm__(r1);                     \
-    __asm__ volatile (".insn i %[op], " #funct3 ", %[x0], %[a], %[off]"              \
-      : [x0]"=f"(x0), "=f"(x1)                                                       \
+    __asm__ volatile (__VX_PFX_RD ".insn i %[op], " #funct3 ", " lo ", %[a], %[off]"              \
+      : [x0]"=r"(x0), "=r"(x1)                                                       \
       : [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF) : "memory");            \
     return vx_float2{x0, x1}; }
 #define __VX_FLW4(funct3, ...) __VX_FLW4_(funct3, __VA_ARGS__)
-#define __VX_FLW4_(funct3, r0, r1, r2, r3, ...) {                                     \
+#define __VX_FLW4_(funct3, lo, r0, r1, r2, r3, ...) {                                     \
     register float x0 __asm__(r0); register float x1 __asm__(r1);                     \
     register float x2 __asm__(r2); register float x3 __asm__(r3);                     \
-    __asm__ volatile (".insn i %[op], " #funct3 ", %[x0], %[a], %[off]"              \
-      : [x0]"=f"(x0), "=f"(x1), "=f"(x2), "=f"(x3)                                   \
+    __asm__ volatile (__VX_PFX_RD ".insn i %[op], " #funct3 ", " lo ", %[a], %[off]"              \
+      : [x0]"=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3)                                   \
       : [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF) : "memory");            \
     return vx_float4{x0, x1, x2, x3}; }
 #define __VX_FSW(funct3, ...) __VX_FSW_(funct3, __VA_ARGS__)
-#define __VX_FSW_(funct3, r0, r1, ...) {                                              \
+#define __VX_FSW_(funct3, lo, r0, r1, ...) {                                              \
     register float x0 __asm__(r0) = value[0]; register float x1 __asm__(r1) = value[1]; \
-    __asm__ volatile (".insn s %[op], " #funct3 ", %[x0], %[off](%[a])"             \
-      :: [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF), [x0]"f"(x0), "f"(x1)  \
+    __asm__ volatile (__VX_PFX_RS2 ".insn s %[op], " #funct3 ", " lo ", %[off](%[a])"             \
+      :: [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF), [x0]"r"(x0), "r"(x1)  \
       : "memory"); }
 #define __VX_FSW4(funct3, ...) __VX_FSW4_(funct3, __VA_ARGS__)
-#define __VX_FSW4_(funct3, r0, r1, r2, r3, ...) {                                     \
+#define __VX_FSW4_(funct3, lo, r0, r1, r2, r3, ...) {                                     \
     register float x0 __asm__(r0) = value[0]; register float x1 __asm__(r1) = value[1]; \
     register float x2 __asm__(r2) = value[2]; register float x3 __asm__(r3) = value[3]; \
-    __asm__ volatile (".insn s %[op], " #funct3 ", %[x0], %[off](%[a])"             \
-      :: [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF), [x0]"f"(x0), "f"(x1),  \
-         "f"(x2), "f"(x3) : "memory"); }
+    __asm__ volatile (__VX_PFX_RS2 ".insn s %[op], " #funct3 ", " lo ", %[off](%[a])"             \
+      :: [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF), [x0]"r"(x0), "r"(x1),  \
+         "r"(x2), "r"(x3) : "memory"); }
 
 #define __VX_WIDE_Q(EMIT, ...) \
   if constexpr (FD == 0) { EMIT(__VX_FREGS4(0,1,2,3), __VA_ARGS__) } else \
@@ -801,38 +839,38 @@ typedef uint64_t __vx_gpr_pair_t;
 #endif
 
 #define __VX_LDM8(...) __VX_LDM8_(__VA_ARGS__)
-#define __VX_LDM8_(r0, r1, r2, r3, r4, r5, r6, r7, ...)                                  \
+#define __VX_LDM8_(lo, r0, r1, r2, r3, r4, r5, r6, r7, ...)                                  \
     register float x0 __asm__(r0); register float x1 __asm__(r1);                         \
     register float x2 __asm__(r2); register float x3 __asm__(r3);                         \
     register float x4 __asm__(r4); register float x5 __asm__(r5);                         \
     register float x6 __asm__(r6); register float x7 __asm__(r7);                         \
-    __asm__ volatile (".insn i %[op], 0, %[x0], %[g], %[imm]"                             \
-      : [x0]"=f"(x0), "=f"(x1), "=f"(x2), "=f"(x3), "=f"(x4), "=f"(x5), "=f"(x6), "=f"(x7)\
+    __asm__ volatile (__VX_PFX_RD ".insn i %[op], 0, " lo ", %[g], %[imm]"                             \
+      : [x0]"=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3), "=r"(x4), "=r"(x5), "=r"(x6), "=r"(x7)\
       : [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), __VA_ARGS__ : "memory");                   \
     v[0] = x0; v[1] = x1; v[2] = x2; v[3] = x3; v[4] = x4; v[5] = x5; v[6] = x6; v[7] = x7;
 #define __VX_LDM4(...) __VX_LDM4_(__VA_ARGS__)
-#define __VX_LDM4_(r0, r1, r2, r3, ...)                                                  \
+#define __VX_LDM4_(lo, r0, r1, r2, r3, ...)                                                  \
     register float x0 __asm__(r0); register float x1 __asm__(r1);                         \
     register float x2 __asm__(r2); register float x3 __asm__(r3);                         \
-    __asm__ volatile (".insn i %[op], 0, %[x0], %[g], %[imm]"                             \
-      : [x0]"=f"(x0), "=f"(x1), "=f"(x2), "=f"(x3)                                        \
+    __asm__ volatile (__VX_PFX_RD ".insn i %[op], 0, " lo ", %[g], %[imm]"                             \
+      : [x0]"=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3)                                        \
       : [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), __VA_ARGS__ : "memory");                   \
     v[0] = x0; v[1] = x1; v[2] = x2; v[3] = x3;
 #define __VX_STM8(...) __VX_STM8_(__VA_ARGS__)
-#define __VX_STM8_(r0, r1, r2, r3, r4, r5, r6, r7, ...)                                  \
+#define __VX_STM8_(lo, r0, r1, r2, r3, r4, r5, r6, r7, ...)                                  \
     register float x0 __asm__(r0) = v[0]; register float x1 __asm__(r1) = v[1];           \
     register float x2 __asm__(r2) = v[2]; register float x3 __asm__(r3) = v[3];           \
     register float x4 __asm__(r4) = v[4]; register float x5 __asm__(r5) = v[5];           \
     register float x6 __asm__(r6) = v[6]; register float x7 __asm__(r7) = v[7];           \
-    __asm__ volatile (".insn s %[op], 2, %[x0], %[imm](%[g])"                             \
-      :: [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), [x0]"f"(x0), "f"(x1), "f"(x2), "f"(x3),    \
-         "f"(x4), "f"(x5), "f"(x6), "f"(x7), __VA_ARGS__ : "memory");
+    __asm__ volatile (__VX_PFX_RS2 ".insn s %[op], 2, " lo ", %[imm](%[g])"                             \
+      :: [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), [x0]"r"(x0), "r"(x1), "r"(x2), "r"(x3),    \
+         "r"(x4), "r"(x5), "r"(x6), "r"(x7), __VA_ARGS__ : "memory");
 #define __VX_STM4(...) __VX_STM4_(__VA_ARGS__)
-#define __VX_STM4_(r0, r1, r2, r3, ...)                                                  \
+#define __VX_STM4_(lo, r0, r1, r2, r3, ...)                                                  \
     register float x0 __asm__(r0) = v[0]; register float x1 __asm__(r1) = v[1];           \
     register float x2 __asm__(r2) = v[2]; register float x3 __asm__(r3) = v[3];           \
-    __asm__ volatile (".insn s %[op], 2, %[x0], %[imm](%[g])"                             \
-      :: [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), [x0]"f"(x0), "f"(x1), "f"(x2), "f"(x3),    \
+    __asm__ volatile (__VX_PFX_RS2 ".insn s %[op], 2, " lo ", %[imm](%[g])"                             \
+      :: [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), [x0]"r"(x0), "r"(x1), "r"(x2), "r"(x3),    \
          __VA_ARGS__ : "memory");
 
 #define __VX_MTX8(EMIT, ...) \
@@ -951,6 +989,41 @@ __attribute__((always_inline)) inline void vx_stm(const float (&v)[NR], const ui
 #undef __VX_FREGS2
 #undef __VX_FREGS4
 #undef __VX_FREGS8
+#undef __VX_HI_0
+#undef __VX_HI_1
+#undef __VX_HI_2
+#undef __VX_HI_3
+#undef __VX_HI_4
+#undef __VX_HI_5
+#undef __VX_HI_6
+#undef __VX_HI_7
+#undef __VX_HI_8
+#undef __VX_HI_9
+#undef __VX_HI_10
+#undef __VX_HI_11
+#undef __VX_HI_12
+#undef __VX_HI_13
+#undef __VX_HI_14
+#undef __VX_HI_15
+#undef __VX_HI_16
+#undef __VX_HI_17
+#undef __VX_HI_18
+#undef __VX_HI_19
+#undef __VX_HI_20
+#undef __VX_HI_21
+#undef __VX_HI_22
+#undef __VX_HI_23
+#undef __VX_HI_24
+#undef __VX_HI_25
+#undef __VX_HI_26
+#undef __VX_HI_27
+#undef __VX_HI_28
+#undef __VX_HI_29
+#undef __VX_HI_30
+#undef __VX_HI_31
+#undef __VX_HI
+#undef __VX_PFX_RD
+#undef __VX_PFX_RS2
 #endif
 
 #endif // __cplusplus

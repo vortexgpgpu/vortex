@@ -73,7 +73,7 @@ uintptr_t vx_rt_get_payload(uint32_t tok) {
 // rs3 = hit attribute (GP); no rd. An IGNORE ignores t/attr.
 #define vx_rt_cb_ret(action, t, attr) \
   __asm__ volatile (".insn r4 %0, 6, 0, x0, %1, %2, %3" \
-      :: "i"(RISCV_CUSTOM1), "r"(action), "f"(t), "r"(attr) : "memory")
+      :: "i"(RISCV_CUSTOM1), "r"(action), "r"(t), "r"(attr) : "memory")
 
 // Mark a function as the RTU callback dispatcher. The compiler should emit it
 // as a normal extern-"C" function; the dispatcher is responsible for exiting
@@ -92,32 +92,32 @@ uintptr_t vx_rt_get_payload(uint32_t tok) {
 // trace + one wait. Encoding lives at CUSTOM1 / funct3 = 7:
 //
 //   funct2 = 0  vx_rt_wtrace      R-type macro-op; rd = handle, rs1 = lane-packed
-//                                config, ray window = f0..f7
+//                                config, ray window = a0..a7
 //   funct2 = 1  vx_rt_wait       R-type macro-op; rd = status, rs1 = handle;
-//                                HW writes t/u/v -> f0..f2, IDs -> t3..t5
+//                                HW writes t/u/v -> a0..a2, IDs -> t3..t5
 // ===========================================================================
 
-// Per-thread ray geometry — the divergent operand that rides the f0..f7
+// Per-thread ray geometry — the divergent operand that rides the a0..a7
 // register window (no marshalling: it is the compiler's register allocation).
 typedef struct {
-  float origin[3];   // f0..f2
-  float dir[3];      // f3..f5
-  float tmin;        // f6
-  float tmax;        // f7
+  float origin[3];   // a0..a2
+  float dir[3];      // a3..a5
+  float tmin;        // a6
+  float tmax;        // a7
 } vx_ray_t;
 
-// The f0..f7 ray window is read by the trace decoder by HW convention (the
-// decoders hardcode f0..f7 with no runtime check) and is fed by the
+// The a0..a7 ray window is read by the trace decoder by HW convention (the
+// decoders hardcode a0..a7 with no runtime check) and is fed by the
 // register-pinned asm operands in vx_rt_wtrace below. Enforce that vx_ray_t is
 // exactly the eight contiguous floats those operands map onto, so a field
 // reorder or added padding fails to compile rather than silently scrambling
 // the per-lane ray window streamed into the RTU.
 _Static_assert(sizeof(vx_ray_t) == 8 * sizeof(float),
-               "vx_ray_t must be exactly the 8-float f0..f7 ray window (no padding)");
-_Static_assert(offsetof(vx_ray_t, origin) == 0,                 "vx_ray_t.origin -> f0..f2");
-_Static_assert(offsetof(vx_ray_t, dir)    == 3 * sizeof(float), "vx_ray_t.dir -> f3..f5");
-_Static_assert(offsetof(vx_ray_t, tmin)   == 6 * sizeof(float), "vx_ray_t.tmin -> f6");
-_Static_assert(offsetof(vx_ray_t, tmax)   == 7 * sizeof(float), "vx_ray_t.tmax -> f7");
+               "vx_ray_t must be exactly the 8-float a0..a7 ray window (no padding)");
+_Static_assert(offsetof(vx_ray_t, origin) == 0,                 "vx_ray_t.origin -> a0..a2");
+_Static_assert(offsetof(vx_ray_t, dir)    == 3 * sizeof(float), "vx_ray_t.dir -> a3..a5");
+_Static_assert(offsetof(vx_ray_t, tmin)   == 6 * sizeof(float), "vx_ray_t.tmin -> a6");
+_Static_assert(offsetof(vx_ray_t, tmax)   == 7 * sizeof(float), "vx_ray_t.tmax -> a7");
 
 // Hit attributes written back by vx_rt_wait: floats to the FP file, IDs to the
 // GP file (the type-split keeps floats and IDs in their natural files — no fmv
@@ -150,12 +150,12 @@ _Static_assert(offsetof(vx_hit_t, instance_custom) == 6 * sizeof(float), "vx_hit
 
 // vx_rt_wtrace — issue one ray in a single warp-level (macro) instruction. The
 // 'w' marks it warp-scoped: rs1 is the lane-packed warp-uniform config read
-// across the warp's lanes, and the f0..f7 ray window is per-lane.
+// across the warp's lanes, and the a0..a7 ray window is per-lane.
 //   scene_ptr / payload_ptr / ray_flags / cull_mask : per-trace warp-uniform
 //     config, lane-packed into one register via an IMPLICIT vx_wgather
 //     (lane1=scene, lane2=payload, lane3=flags|cull) — pure register
 //     domain, no memory traffic; hoists out of a bounce loop when invariant.
-//   ray : the per-thread geometry, pinned into the f0..f7 caller-saved window.
+//   ray : the per-thread geometry, pinned into the a0..a7 argument registers.
 // Returns the async ray handle in rd. Non-blocking: the RTU traverses
 // while the kernel runs independent work; vx_rt_wait is the sync point.
 static inline __attribute__((always_inline))
@@ -169,27 +169,29 @@ uint32_t vx_rt_wtrace(uintptr_t scene_ptr, uintptr_t payload_ptr,
   // is masked (callback/recursion-narrowed traces).
   uint32_t flags_cull = (ray_flags & 0xffffu) | (cull_mask << 16);
   size_t cfg = vx_wgather(0u, scene_ptr, payload_ptr, flags_cull);
-  register float r0 __asm__("f0") = ray->origin[0];
-  register float r1 __asm__("f1") = ray->origin[1];
-  register float r2 __asm__("f2") = ray->origin[2];
-  register float r3 __asm__("f3") = ray->dir[0];
-  register float r4 __asm__("f4") = ray->dir[1];
-  register float r5 __asm__("f5") = ray->dir[2];
-  register float r6 __asm__("f6") = ray->tmin;
-  register float r7 __asm__("f7") = ray->tmax;
+  register float r0 __asm__("a0") = ray->origin[0];
+  register float r1 __asm__("a1") = ray->origin[1];
+  register float r2 __asm__("a2") = ray->origin[2];
+  register float r3 __asm__("a3") = ray->dir[0];
+  register float r4 __asm__("a4") = ray->dir[1];
+  register float r5 __asm__("a5") = ray->dir[2];
+  register float r6 __asm__("a6") = ray->tmin;
+  register float r7 __asm__("a7") = ray->tmax;
   uint32_t handle;
-  // rd = handle, rs1 = cfg, rs2 = x0. The f0..f7 window rides the operand
+  // rd = handle, rs1 = cfg, rs2 = x0. The a0..a7 window rides the operand
   // list (read by HW convention, like the tensor unit's fragment window);
   // the encoding itself only names rd/rs1. Named operands (not %0/%1) keep
   // the field references stable across the long register-binding list.
   // The RTU reads the packed config lanes regardless of the thread mask, so it
   // reads them from the warp-gather register itself (see __VX_WGATHER_IN).
+  // The handle is early-clobber: its beat writes it before the later beats read
+  // the ray, so it must not land in a0..a7.
   register size_t cfg_reg __asm__("x31") = cfg;
   __asm__ volatile (".insn r %[op], 7, 0, %[hnd], %[cfg], x0"
-    : [hnd]"=r"(handle)
+    : [hnd]"=&r"(handle)
     : [op]"i"(RISCV_CUSTOM1), [cfg]"r"(cfg_reg),
-      "f"(r0), "f"(r1), "f"(r2), "f"(r3),
-      "f"(r4), "f"(r5), "f"(r6), "f"(r7));
+      "r"(r0), "r"(r1), "r"(r2), "r"(r3),
+      "r"(r4), "r"(r5), "r"(r6), "r"(r7));
   return handle;
 }
 
@@ -203,7 +205,7 @@ uint32_t vx_rt_wtrace(uintptr_t scene_ptr, uintptr_t payload_ptr,
 //   (2) WAIT_WB (funct2=3) — a NON-blocking hit-window writeback macro-op,
 //       scoreboard-chained on the status word, so it issues only after the
 //       block retired (terminal). Running post-terminal, it never coincides
-//       with a callback trap. Hit window: t/u/v -> f0..f2, IDs -> t3..t5.
+//       with a callback trap. Hit window: t/u/v -> a0..a2, IDs -> t3..t5.
 // The "memory" clobber on the block keeps a callback-written memory load placed
 // after the wait from hoisting above it.
 static inline __attribute__((always_inline))
@@ -213,14 +215,14 @@ uint32_t vx_rt_wait(uint32_t handle, vx_hit_t* hit) {
     : [sts]"=r"(status)
     : [op]"i"(RISCV_CUSTOM1), [hnd]"r"(handle)
     : "memory");
-  // (2a) hit t/u/v via an FP windowed read (slots HIT_T..HIT_BARY_V -> f0..f2),
+  // (2a) hit t/u/v via an FP windowed read (slots HIT_T..HIT_BARY_V -> a0..a2),
   // chained on status (rs1) so it issues only after the block's terminal staged
   // the hit. Single register class -> reliable codegen.
-  register float ht __asm__("f0");
-  register float hu __asm__("f1");
-  register float hv __asm__("f2");
+  register float ht __asm__("a0");
+  register float hu __asm__("a1");
+  register float hv __asm__("a2");
   __asm__ volatile (".insn r %[op], 6, %[f7], %[w0], %[sts], x3"
-    : [w0]"=f"(ht), "=f"(hu), "=f"(hv)
+    : [w0]"=&r"(ht), "=&r"(hu), "=&r"(hv)
     : [op]"i"(RISCV_CUSTOM1), [f7]"i"(((VX_RT_HIT_T) << 2) | 2), [sts]"r"(status));
   // (2b) hit IDs via a GP windowed read (slots HIT_PRIMITIVE_ID..,+3 -> t3..t6):
   // 21 = primitive_id, 22 = instance_id, 23 = geometry_index,
@@ -289,7 +291,7 @@ uint32_t vx_rt_continue(uint32_t handle, uint32_t action, float t, uint32_t attr
   // CONTINUE: CUSTOM1 / funct3=6 / sub-op=0 / R4-type.
   // rs1 = action, rs2 = t (FP), rs3 = attr (GP); no rd.
   __asm__ volatile (".insn r4 %0, 6, 0, x0, %1, %2, %3"
-      :: "i"(RISCV_CUSTOM1), "r"(action), "f"(t), "r"(attr) : "memory");
+      :: "i"(RISCV_CUSTOM1), "r"(action), "r"(t), "r"(attr) : "memory");
   return vx_rt_wait(handle, hit);
 }
 
@@ -312,21 +314,21 @@ typedef struct {
 } vx_objray_t;
 
 // vx_rt_get_objray — read the six object-ray floats (VX_RT_OBJECT_RAY_ORIGIN..
-// DIRECTION) into the f0..f5 window in one macro-op. Replaces the 6x single-slot read
+// DIRECTION) into the a0..a5 window in one macro-op. Replaces the 6x single-slot read
 // + 6x fmv an intersection-shader dispatcher would otherwise emit. Call inside
 // a callback dispatcher (the regfile holds the candidate's object-space ray
 // after the yield).
 static inline __attribute__((always_inline))
 void vx_rt_get_objray(vx_objray_t* out) {
-  register float r0 __asm__("f0");
-  register float r1 __asm__("f1");
-  register float r2 __asm__("f2");
-  register float r3 __asm__("f3");
-  register float r4 __asm__("f4");
-  register float r5 __asm__("f5");
-  // rd = f0 (window base), rs2 = x6 (count = 6); funct7 = (start_slot << 2) | 2.
+  register float r0 __asm__("a0");
+  register float r1 __asm__("a1");
+  register float r2 __asm__("a2");
+  register float r3 __asm__("a3");
+  register float r4 __asm__("a4");
+  register float r5 __asm__("a5");
+  // rd = a0 (window base), rs2 = x6 (count = 6); funct7 = (start_slot << 2) | 2.
   __asm__ volatile (".insn r %[op], 6, %[f7], %[w0], x0, x6"
-    : [w0]"=f"(r0), "=f"(r1), "=f"(r2), "=f"(r3), "=f"(r4), "=f"(r5)
+    : [w0]"=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3), "=r"(r4), "=r"(r5)
     : [op]"i"(RISCV_CUSTOM1),
       [f7]"i"(((VX_RT_OBJECT_RAY_ORIGIN) << 2) | 2));
   out->origin[0] = r0; out->origin[1] = r1; out->origin[2] = r2;

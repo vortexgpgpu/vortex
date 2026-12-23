@@ -33,6 +33,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   stay core-wide. The core takes one of three structures from the fetch width, issue width and per-unit block counts; with one block
   of every unit per issue slice and FETCH_WIDTH equal to ISSUE_WIDTH, each slice is a self-contained compute slice (the NVIDIA
   processing-block organization). *Why:* sgemm at 16 warps x 16 threads, ISSUE_WIDTH 4: -31.6% cycles at FETCH_WIDTH 2.
+- **Fetch L0 instruction cache (`VX_CFG_ICACHE_L0_ENABLE`, off by default).** Each fetch slice keeps 32 icache lines,
+  direct-mapped in an SRAM and filled one quarter-line beat at a time, behind a two-entry registered output buffer; a warp keeps
+  receiving its next instructions (a run, up to 16) without going back through the scheduler, and each slice prefetches the next
+  line. The slices share one icache port, and with the L0 the icache has one bank and the ibuffer two entries per warp. SimX
+  models it in `fetch_l0()`; `parity-l0-*` cases in `ci/testcases/core.yaml`. *Why:* SimX at 32 threads, 1 core, geomean cycles −27.1% at 4 warps and −12.5% at 8 (issue width 1), −0.3% at 16 warps without softmax; Beacon
+  ASIC at 64 warps and issue width 4, cells −6.3% and SRAM macros 302 → 192. See
+  [docs/designs/mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-l0).
 - **Hashed cache bank select (`VX_CFG_{DCACHE,L2}_BANK_HASH`).** The bank index is the raw bank bits XORed with a hash of the line
   address above them (IPOLY(5) for 16 banks, IPOLY(37) for 32, an XOR fold otherwise), so power-of-two strides spread over the banks.
   On by default for the L2 and for a dcache with 4 or more banks. *Why:* rtlsim sgemv 512x512 at 16 threads -32.8%, fp16 TCU SGEMM
@@ -67,7 +74,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   window for each register field (rd, rs1, rs2, rs3); a field value `f` under window `w` names `x(32w + f)`, so x0 is zero only in
   window 0 and x32, x64, ... are ordinary registers. `vx_rwin` (custom-2, funct7 1) sets the warp's windows; `vx_rpfx` (funct7 2)
   gives windows to the next instruction only. Decode consumes both, without an issue slot, and fuses them with the next instruction
-  of the fetched line (with the fetch L0; in an 8-byte fetch word without it). `VX_CFG_NUM_RV_REGS` (64, 128 or 256; 256 by default with windows) sizes the register file and the
+  of the line (with the fetch L0, when the L0 holds it; in an 8-byte fetch word without it). `VX_CFG_NUM_RV_REGS` (64, 128 or 256; 256 by default with windows) sizes the register file and the
   per-warp window state: log2(R) - 5 bits per field. Windows are zero at function entry, calls, returns and trapping instructions,
   and equal at `vx_split` and `vx_join`. The compiler allocates up to `-riscv-vortex-max-regs` and places the windows; window code is
   built without linker relaxation. `-riscv-vortex-rwin-prefix` (on by default) uses `vx_rpfx` where it is cheaper than a switch;
@@ -80,25 +87,22 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   unchanged with the L0; without it a 4-slice core goes from 14 to 17 levels.
   *Limits:* the compiler is the LLVM fork's `feature/register-windows`; CI's prebuilt LLVM cannot build window kernels yet, so the
   `isa` window cases are marked known issues.
-- **Fetch L0 (`VX_CFG_ICACHE_L0_LINES`, 4 with register windows).** Each fetch slice keeps 4 whole icache lines in a small fully
-  associative buffer; a fetch that hits reaches decode the next cycle instead of after the icache's ~6, delivers up to 16 instructions,
-  into the next line too when the L0 holds it, each taking a free slot of the warp's instruction buffer as it is delivered, and
-  prefetches the next line. While its prefetches miss the icache, it also prefetches 4 lines ahead into the icache, so straight-line
-  code larger than the icache streams in. A
-  `vx_rwin` or `vx_rpfx` fuses with the next word of the line. The slices share one icache port and bank. A warp fetches again only
-  after decode has seen its instruction, so with few warps per slice the icache latency bounded issue.
-  *Why:* with windows and 512 register rows per slice, SimX on compute-bound kernels: -58% to -69% cycles at 2 warps x 256
-  registers, -20% to -41% at 4 x 128 (-29% to -42% with 4 slices); windows then run within 0.9% of ideal 64-bit fetch. The longer
-  runs and the icache prefetch then take a further 10.9% (geomean) off at 2 x 256 and 0.9-1.0% at 4 x 128 and 8 x 64, at 8 dispatch
-  credits; the 64-key sort at 2 x 256 runs 25.8% faster. They cost 224 LUTs and 111 flip-flops per fetch slice (+0.7% of the core)
-  and leave the deepest path at 14 levels.
-  *Cost:* +5.4% LUTs and +3.8% flip-flops on a 1-slice core, no added logic depth. Off without windows, so other configurations do
-  not change.
+- **Fetch L0 with register windows.** With windows the fetch L0 is on by default with 64 lines, and a `vx_rwin` or `vx_rpfx`
+  fuses with the next word of its line when that word's beat is in the L0 (a small RAM of beat heads covers a beat's last word);
+  the ibuffer keeps four entries per warp. A warp fetches again only after decode has seen its instruction, so with few warps per
+  slice the icache latency bounded issue. *Why:* window kernels run few warps per slice; fusion within the beat alone left about
+  23% of window writes unfused.
+- **Fixed-function register operands moved off x0-x31's low end.** Under Zfinx the units that read or write a fixed register
+  block took f-register numbers as x registers, so the RTL used x0-x7 while SimX used x32 up. The tensor unit's fragments
+  (WMMA and WGMMA: C at x32, A at x42, B at x56 or x60, WGMMA RS-mode A at x56) and the wide and matrix load/store register
+  groups (x32 + fd) now sit at x32 up, so they need register windows with at least 64 registers; the intrinsics name each
+  group's field under a one-shot `vx_rpfx`. The RTU's ray is in a0..a7 (x10..x17) and needs no windows. WGMMA's descriptor
+  registers x10/x11 are widened to the register-number width. *Why:* the RTL and SimX disagreed, and x0-x7 hold zero, ra,
+  sp, gp, tp and temporaries. *Limits:* clang names x32 up in inline asm only from the LLVM fork's `feature/register-windows`.
 - **Zfinx is the only FP model.** FP operands live in the x registers: there are no f registers and no FP loads, stores or
   moves, and Zfhmin is Zhinxmin (conversions only). There is no F-register option. Combined with windows, integer and FP
   values share up to 256 registers. Kernels build with `-march=rv32ima_zfinx -mabi=ilp32`, so they need ilp32 C and
-  compiler-rt libraries. The device reports the FPU as `VX_ISA_EXT_ZFINX`; `misa.F` is clear. *Limits:* the TCU,
-  `ldst_matrix` and the RTU intrinsics still name f registers and do not build; the upstream F/D ISA suites do not apply.
+  compiler-rt libraries. The device reports the FPU as `VX_ISA_EXT_ZFINX`; `misa.F` is clear. *Limits:* the upstream F/D ISA suites do not apply.
 
 ### Changed
 

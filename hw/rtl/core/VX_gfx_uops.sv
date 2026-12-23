@@ -36,9 +36,9 @@
 //   interleave on the way in. TRACE is not issued at all unless the RTU is free
 //   (VX_scoreboard's trace gate), so the locked burst can never stall on it:
 //     0 CFG    : rs1 = lane-packed config (GP); rd = handle (GP); arms the walk
-//     1 ORIGIN : rs1/rs2/rs3 = f0/f1/f2 -> ray beats 0..2
-//     2 DIR    : rs1/rs2/rs3 = f3/f4/f5 -> ray beats 3..5
-//     3 ARM    : rs1/rs2     = f6/f7    -> ray beats 6..7 (t_min, t_max)
+//     1 ORIGIN : rs1/rs2/rs3 = a0/a1/a2 -> ray beats 0..2
+//     2 DIR    : rs1/rs2/rs3 = a3/a4/a5 -> ray beats 3..5
+//     3 ARM    : rs1/rs2     = a6/a7    -> ray beats 6..7 (t_min, t_max)
 //
 //   vx_om_export -> the stores of an aperture record. A shader may emit colour
 //   only, depth only, or both, so the record is one or two words and export_mask
@@ -160,32 +160,32 @@ module VX_gfx_uops import VX_gpu_pkg::*; (
                 ibuf_r.used_rs[2] = 1'b0;
                 // wb/rd left as decoded (handle writeback).
             end
-            2'd1: begin // ORIGIN: f0,f1,f2 -> ray beats 0..2
+            2'd1: begin // ORIGIN: a0,a1,a2 -> ray beats 0..2
                 ibuf_r.op_args.rtuw.uop  = RTUW_UOP_ORIGIN;
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(0));
-                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(1));
-                ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(2));
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(RTU_RAY_REG + 0));
+                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(RTU_RAY_REG + 1));
+                ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(RTU_RAY_REG + 2));
                 ibuf_r.used_rs[0] = 1'b1;
                 ibuf_r.used_rs[1] = 1'b1;
                 ibuf_r.used_rs[2] = 1'b1;
                 ibuf_r.wb = 1'b0;
                 ibuf_r.rd = '0;
             end
-            2'd2: begin // DIR: f3,f4,f5 -> ray beats 3..5
+            2'd2: begin // DIR: a3,a4,a5 -> ray beats 3..5
                 ibuf_r.op_args.rtuw.uop  = RTUW_UOP_DIR;
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(3));
-                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(4));
-                ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(5));
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(RTU_RAY_REG + 3));
+                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(RTU_RAY_REG + 4));
+                ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(RTU_RAY_REG + 5));
                 ibuf_r.used_rs[0] = 1'b1;
                 ibuf_r.used_rs[1] = 1'b1;
                 ibuf_r.used_rs[2] = 1'b1;
                 ibuf_r.wb = 1'b0;
                 ibuf_r.rd = '0;
             end
-            default: begin // ARM (uop 3): f6,f7 -> ray beats 6..7
+            default: begin // ARM (uop 3): a6,a7 -> ray beats 6..7
                 ibuf_r.op_args.rtuw.uop  = RTUW_UOP_ARM;
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(6));
-                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(7));
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(RTU_RAY_REG + 6));
+                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(RTU_RAY_REG + 7));
                 ibuf_r.used_rs[0] = 1'b1;
                 ibuf_r.used_rs[1] = 1'b1;
                 ibuf_r.used_rs[2] = 1'b0;

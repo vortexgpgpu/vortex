@@ -332,7 +332,7 @@ public:
     }
     detail::unroll_for<Frag::NR>([&](auto r) {
       vreg_t tmp;
-      __asm__ volatile("fmv.s %0, %1" : "=f"(tmp): "f"(fill_data));
+      __asm__ volatile("fmv.s %0, %1" : "=r"(tmp): "r"(fill_data));
       dst.data[r] = tmp;
     });
   }
@@ -799,58 +799,58 @@ public:
     static_assert(FragC::Use == frag_use_t::accumulator, "C must be accumulator");
     static_assert(FragD::Use == frag_use_t::accumulator, "D must be accumulator");
 
-    // frag_c initialized into accumulator registers (f0-f7)
-    register float fd0 __asm__("f0") = frag_c.data[rc_idx(0)];
-    register float fd1 __asm__("f1") = frag_c.data[rc_idx(1)];
-    register float fd2 __asm__("f2") = frag_c.data[rc_idx(2)];
-    register float fd3 __asm__("f3") = frag_c.data[rc_idx(3)];
-    register float fd4 __asm__("f4") = frag_c.data[rc_idx(4)];
-    register float fd5 __asm__("f5") = frag_c.data[rc_idx(5)];
-    register float fd6 __asm__("f6") = frag_c.data[rc_idx(6)];
-    register float fd7 __asm__("f7") = frag_c.data[rc_idx(7)];
+    // frag_c initialized into accumulator registers (x32-x39)
+    register float fd0 __asm__("x32") = frag_c.data[rc_idx(0)];
+    register float fd1 __asm__("x33") = frag_c.data[rc_idx(1)];
+    register float fd2 __asm__("x34") = frag_c.data[rc_idx(2)];
+    register float fd3 __asm__("x35") = frag_c.data[rc_idx(3)];
+    register float fd4 __asm__("x36") = frag_c.data[rc_idx(4)];
+    register float fd5 __asm__("x37") = frag_c.data[rc_idx(5)];
+    register float fd6 __asm__("x38") = frag_c.data[rc_idx(6)];
+    register float fd7 __asm__("x39") = frag_c.data[rc_idx(7)];
 
-    // frag_a: caller-saved registers (f10-f17)
-    register float fa0 __asm__("f10") = frag_a.data[ra_idx(0)];
-    register float fa1 __asm__("f11") = frag_a.data[ra_idx(1)];
-    register float fa2 __asm__("f12") = frag_a.data[ra_idx(2)];
-    register float fa3 __asm__("f13") = frag_a.data[ra_idx(3)];
-    register float fa4 __asm__("f14") = frag_a.data[ra_idx(4)];
-    register float fa5 __asm__("f15") = frag_a.data[ra_idx(5)];
-    register float fa6 __asm__("f16") = frag_a.data[ra_idx(6)];
-    register float fa7 __asm__("f17") = frag_a.data[ra_idx(7)];
+    // frag_a: fixed registers (x42-x49)
+    register float fa0 __asm__("x42") = frag_a.data[ra_idx(0)];
+    register float fa1 __asm__("x43") = frag_a.data[ra_idx(1)];
+    register float fa2 __asm__("x44") = frag_a.data[ra_idx(2)];
+    register float fa3 __asm__("x45") = frag_a.data[ra_idx(3)];
+    register float fa4 __asm__("x46") = frag_a.data[ra_idx(4)];
+    register float fa5 __asm__("x47") = frag_a.data[ra_idx(5)];
+    register float fa6 __asm__("x48") = frag_a.data[ra_idx(6)];
+    register float fa7 __asm__("x49") = frag_a.data[ra_idx(7)];
 
     if constexpr (FragB::NR == 8) {
 
-      // frag_b: caller-saved registers (f24-f31)
-      register float fb0 __asm__("f24")  = frag_b.data[rb_idx(0)];
-      register float fb1 __asm__("f25")  = frag_b.data[rb_idx(1)];
-      register float fb2 __asm__("f26")  = frag_b.data[rb_idx(2)];
-      register float fb3 __asm__("f27")  = frag_b.data[rb_idx(3)];
-      register float fb4 __asm__("f28")  = frag_b.data[rb_idx(4)];
-      register float fb5 __asm__("f29")  = frag_b.data[rb_idx(5)];
-      register float fb6 __asm__("f30")  = frag_b.data[rb_idx(6)];
-      register float fb7 __asm__("f31")  = frag_b.data[rb_idx(7)];
+      // frag_b: fixed registers (x56-x63)
+      register float fb0 __asm__("x56")  = frag_b.data[rb_idx(0)];
+      register float fb1 __asm__("x57")  = frag_b.data[rb_idx(1)];
+      register float fb2 __asm__("x58")  = frag_b.data[rb_idx(2)];
+      register float fb3 __asm__("x59")  = frag_b.data[rb_idx(3)];
+      register float fb4 __asm__("x60")  = frag_b.data[rb_idx(4)];
+      register float fb5 __asm__("x61")  = frag_b.data[rb_idx(5)];
+      register float fb6 __asm__("x62")  = frag_b.data[rb_idx(6)];
+      register float fb7 __asm__("x63")  = frag_b.data[rb_idx(7)];
 
       __asm__ volatile (".insn r %[insn], 0, 2, x%[fmd], x%[fms], x%[flags]"
-        : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3), "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
+        : "+r"(fd0), "+r"(fd1), "+r"(fd2), "+r"(fd3), "+r"(fd4), "+r"(fd5), "+r"(fd6), "+r"(fd7)
         : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-          "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3), "f"(fa4), "f"(fa5), "f"(fa6), "f"(fa7),
-          "f"(fb0), "f"(fb1), "f"(fb2), "f"(fb3), "f"(fb4), "f"(fb5), "f"(fb6), "f"(fb7)
+          "r"(fa0), "r"(fa1), "r"(fa2), "r"(fa3), "r"(fa4), "r"(fa5), "r"(fa6), "r"(fa7),
+          "r"(fb0), "r"(fb1), "r"(fb2), "r"(fb3), "r"(fb4), "r"(fb5), "r"(fb6), "r"(fb7)
       );
     } else {
       static_assert(FragB::NR == 4, "Unsupported number of registers for FragB");
 
-      // frag_b: caller-saved registers (f28-f31)
-      register float fb0 __asm__("f28") = frag_b.data[rb_idx(0)];
-      register float fb1 __asm__("f29") = frag_b.data[rb_idx(1)];
-      register float fb2 __asm__("f30") = frag_b.data[rb_idx(2)];
-      register float fb3 __asm__("f31") = frag_b.data[rb_idx(3)];
+      // frag_b: fixed registers (x60-x63)
+      register float fb0 __asm__("x60") = frag_b.data[rb_idx(0)];
+      register float fb1 __asm__("x61") = frag_b.data[rb_idx(1)];
+      register float fb2 __asm__("x62") = frag_b.data[rb_idx(2)];
+      register float fb3 __asm__("x63") = frag_b.data[rb_idx(3)];
 
       __asm__ volatile (".insn r %[insn], 0, 2, x%[fmd], x%[fms], x%[flags]"
-        : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3), "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
+        : "+r"(fd0), "+r"(fd1), "+r"(fd2), "+r"(fd3), "+r"(fd4), "+r"(fd5), "+r"(fd6), "+r"(fd7)
         : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-          "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3), "f"(fa4), "f"(fa5), "f"(fa6), "f"(fa7),
-          "f"(fb0), "f"(fb1), "f"(fb2), "f"(fb3)
+          "r"(fa0), "r"(fa1), "r"(fa2), "r"(fa3), "r"(fa4), "r"(fa5), "r"(fa6), "r"(fa7),
+          "r"(fb0), "r"(fb1), "r"(fb2), "r"(fb3)
       );
     }
 
@@ -1252,48 +1252,48 @@ public:
       register uint32_t rb __asm__("a1") = op_b.value;
 
       if constexpr (NRC_ == 32) {
-        register float fd0  __asm__("f0")  = frag_c.data[0];
-        register float fd1  __asm__("f1")  = frag_c.data[1];
-        register float fd2  __asm__("f2")  = frag_c.data[2];
-        register float fd3  __asm__("f3")  = frag_c.data[3];
-        register float fd4  __asm__("f4")  = frag_c.data[4];
-        register float fd5  __asm__("f5")  = frag_c.data[5];
-        register float fd6  __asm__("f6")  = frag_c.data[6];
-        register float fd7  __asm__("f7")  = frag_c.data[7];
-        register float fd8  __asm__("f8")  = frag_c.data[8];
-        register float fd9  __asm__("f9")  = frag_c.data[9];
-        register float fd10 __asm__("f10") = frag_c.data[10];
-        register float fd11 __asm__("f11") = frag_c.data[11];
-        register float fd12 __asm__("f12") = frag_c.data[12];
-        register float fd13 __asm__("f13") = frag_c.data[13];
-        register float fd14 __asm__("f14") = frag_c.data[14];
-        register float fd15 __asm__("f15") = frag_c.data[15];
-        register float fd16 __asm__("f16") = frag_c.data[16];
-        register float fd17 __asm__("f17") = frag_c.data[17];
-        register float fd18 __asm__("f18") = frag_c.data[18];
-        register float fd19 __asm__("f19") = frag_c.data[19];
-        register float fd20 __asm__("f20") = frag_c.data[20];
-        register float fd21 __asm__("f21") = frag_c.data[21];
-        register float fd22 __asm__("f22") = frag_c.data[22];
-        register float fd23 __asm__("f23") = frag_c.data[23];
-        register float fd24 __asm__("f24") = frag_c.data[24];
-        register float fd25 __asm__("f25") = frag_c.data[25];
-        register float fd26 __asm__("f26") = frag_c.data[26];
-        register float fd27 __asm__("f27") = frag_c.data[27];
-        register float fd28 __asm__("f28") = frag_c.data[28];
-        register float fd29 __asm__("f29") = frag_c.data[29];
-        register float fd30 __asm__("f30") = frag_c.data[30];
-        register float fd31 __asm__("f31") = frag_c.data[31];
+        register float fd0  __asm__("x32")  = frag_c.data[0];
+        register float fd1  __asm__("x33")  = frag_c.data[1];
+        register float fd2  __asm__("x34")  = frag_c.data[2];
+        register float fd3  __asm__("x35")  = frag_c.data[3];
+        register float fd4  __asm__("x36")  = frag_c.data[4];
+        register float fd5  __asm__("x37")  = frag_c.data[5];
+        register float fd6  __asm__("x38")  = frag_c.data[6];
+        register float fd7  __asm__("x39")  = frag_c.data[7];
+        register float fd8  __asm__("x40")  = frag_c.data[8];
+        register float fd9  __asm__("x41")  = frag_c.data[9];
+        register float fd10 __asm__("x42") = frag_c.data[10];
+        register float fd11 __asm__("x43") = frag_c.data[11];
+        register float fd12 __asm__("x44") = frag_c.data[12];
+        register float fd13 __asm__("x45") = frag_c.data[13];
+        register float fd14 __asm__("x46") = frag_c.data[14];
+        register float fd15 __asm__("x47") = frag_c.data[15];
+        register float fd16 __asm__("x48") = frag_c.data[16];
+        register float fd17 __asm__("x49") = frag_c.data[17];
+        register float fd18 __asm__("x50") = frag_c.data[18];
+        register float fd19 __asm__("x51") = frag_c.data[19];
+        register float fd20 __asm__("x52") = frag_c.data[20];
+        register float fd21 __asm__("x53") = frag_c.data[21];
+        register float fd22 __asm__("x54") = frag_c.data[22];
+        register float fd23 __asm__("x55") = frag_c.data[23];
+        register float fd24 __asm__("x56") = frag_c.data[24];
+        register float fd25 __asm__("x57") = frag_c.data[25];
+        register float fd26 __asm__("x58") = frag_c.data[26];
+        register float fd27 __asm__("x59") = frag_c.data[27];
+        register float fd28 __asm__("x60") = frag_c.data[28];
+        register float fd29 __asm__("x61") = frag_c.data[29];
+        register float fd30 __asm__("x62") = frag_c.data[30];
+        register float fd31 __asm__("x63") = frag_c.data[31];
 
         __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0),  "+f"(fd1),  "+f"(fd2),  "+f"(fd3),
-            "+f"(fd4),  "+f"(fd5),  "+f"(fd6),  "+f"(fd7),
-            "+f"(fd8),  "+f"(fd9),  "+f"(fd10), "+f"(fd11),
-            "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15),
-            "+f"(fd16), "+f"(fd17), "+f"(fd18), "+f"(fd19),
-            "+f"(fd20), "+f"(fd21), "+f"(fd22), "+f"(fd23),
-            "+f"(fd24), "+f"(fd25), "+f"(fd26), "+f"(fd27),
-            "+f"(fd28), "+f"(fd29), "+f"(fd30), "+f"(fd31)
+          : "+r"(fd0),  "+r"(fd1),  "+r"(fd2),  "+r"(fd3),
+            "+r"(fd4),  "+r"(fd5),  "+r"(fd6),  "+r"(fd7),
+            "+r"(fd8),  "+r"(fd9),  "+r"(fd10), "+r"(fd11),
+            "+r"(fd12), "+r"(fd13), "+r"(fd14), "+r"(fd15),
+            "+r"(fd16), "+r"(fd17), "+r"(fd18), "+r"(fd19),
+            "+r"(fd20), "+r"(fd21), "+r"(fd22), "+r"(fd23),
+            "+r"(fd24), "+r"(fd25), "+r"(fd26), "+r"(fd27),
+            "+r"(fd28), "+r"(fd29), "+r"(fd30), "+r"(fd31)
           : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags), "r"(ra), "r"(rb)
         );
 
@@ -1304,28 +1304,28 @@ public:
           fd24, fd25, fd26, fd27, fd28, fd29, fd30, fd31
         };
       } else if constexpr (NRC_ == 16) {
-        register float fd0  __asm__("f0")  = frag_c.data[0];
-        register float fd1  __asm__("f1")  = frag_c.data[1];
-        register float fd2  __asm__("f2")  = frag_c.data[2];
-        register float fd3  __asm__("f3")  = frag_c.data[3];
-        register float fd4  __asm__("f4")  = frag_c.data[4];
-        register float fd5  __asm__("f5")  = frag_c.data[5];
-        register float fd6  __asm__("f6")  = frag_c.data[6];
-        register float fd7  __asm__("f7")  = frag_c.data[7];
-        register float fd8  __asm__("f8")  = frag_c.data[8];
-        register float fd9  __asm__("f9")  = frag_c.data[9];
-        register float fd10 __asm__("f10") = frag_c.data[10];
-        register float fd11 __asm__("f11") = frag_c.data[11];
-        register float fd12 __asm__("f12") = frag_c.data[12];
-        register float fd13 __asm__("f13") = frag_c.data[13];
-        register float fd14 __asm__("f14") = frag_c.data[14];
-        register float fd15 __asm__("f15") = frag_c.data[15];
+        register float fd0  __asm__("x32")  = frag_c.data[0];
+        register float fd1  __asm__("x33")  = frag_c.data[1];
+        register float fd2  __asm__("x34")  = frag_c.data[2];
+        register float fd3  __asm__("x35")  = frag_c.data[3];
+        register float fd4  __asm__("x36")  = frag_c.data[4];
+        register float fd5  __asm__("x37")  = frag_c.data[5];
+        register float fd6  __asm__("x38")  = frag_c.data[6];
+        register float fd7  __asm__("x39")  = frag_c.data[7];
+        register float fd8  __asm__("x40")  = frag_c.data[8];
+        register float fd9  __asm__("x41")  = frag_c.data[9];
+        register float fd10 __asm__("x42") = frag_c.data[10];
+        register float fd11 __asm__("x43") = frag_c.data[11];
+        register float fd12 __asm__("x44") = frag_c.data[12];
+        register float fd13 __asm__("x45") = frag_c.data[13];
+        register float fd14 __asm__("x46") = frag_c.data[14];
+        register float fd15 __asm__("x47") = frag_c.data[15];
 
         __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0),  "+f"(fd1),  "+f"(fd2),  "+f"(fd3),
-            "+f"(fd4),  "+f"(fd5),  "+f"(fd6),  "+f"(fd7),
-            "+f"(fd8),  "+f"(fd9),  "+f"(fd10), "+f"(fd11),
-            "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
+          : "+r"(fd0),  "+r"(fd1),  "+r"(fd2),  "+r"(fd3),
+            "+r"(fd4),  "+r"(fd5),  "+r"(fd6),  "+r"(fd7),
+            "+r"(fd8),  "+r"(fd9),  "+r"(fd10), "+r"(fd11),
+            "+r"(fd12), "+r"(fd13), "+r"(fd14), "+r"(fd15)
           : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
             "r"(ra), "r"(rb)
         );
@@ -1335,18 +1335,18 @@ public:
           fd8,  fd9,  fd10, fd11, fd12, fd13, fd14, fd15
         };
       } else { // NRC == 8
-        register float fd0 __asm__("f0") = frag_c.data[0];
-        register float fd1 __asm__("f1") = frag_c.data[1];
-        register float fd2 __asm__("f2") = frag_c.data[2];
-        register float fd3 __asm__("f3") = frag_c.data[3];
-        register float fd4 __asm__("f4") = frag_c.data[4];
-        register float fd5 __asm__("f5") = frag_c.data[5];
-        register float fd6 __asm__("f6") = frag_c.data[6];
-        register float fd7 __asm__("f7") = frag_c.data[7];
+        register float fd0 __asm__("x32") = frag_c.data[0];
+        register float fd1 __asm__("x33") = frag_c.data[1];
+        register float fd2 __asm__("x34") = frag_c.data[2];
+        register float fd3 __asm__("x35") = frag_c.data[3];
+        register float fd4 __asm__("x36") = frag_c.data[4];
+        register float fd5 __asm__("x37") = frag_c.data[5];
+        register float fd6 __asm__("x38") = frag_c.data[6];
+        register float fd7 __asm__("x39") = frag_c.data[7];
 
         __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
-            "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
+          : "+r"(fd0), "+r"(fd1), "+r"(fd2), "+r"(fd3),
+            "+r"(fd4), "+r"(fd5), "+r"(fd6), "+r"(fd7)
           : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
             "r"(ra), "r"(rb)
         );
@@ -1360,35 +1360,35 @@ public:
       register uint32_t rb __asm__("a1") = op_b.value;
 
       if constexpr (NRC_ == 16) {
-        register float fd0  __asm__("f0")  = frag_c.data[0];
-        register float fd1  __asm__("f1")  = frag_c.data[1];
-        register float fd2  __asm__("f2")  = frag_c.data[2];
-        register float fd3  __asm__("f3")  = frag_c.data[3];
-        register float fd4  __asm__("f4")  = frag_c.data[4];
-        register float fd5  __asm__("f5")  = frag_c.data[5];
-        register float fd6  __asm__("f6")  = frag_c.data[6];
-        register float fd7  __asm__("f7")  = frag_c.data[7];
-        register float fd8  __asm__("f8")  = frag_c.data[8];
-        register float fd9  __asm__("f9")  = frag_c.data[9];
-        register float fd10 __asm__("f10") = frag_c.data[10];
-        register float fd11 __asm__("f11") = frag_c.data[11];
-        register float fd12 __asm__("f12") = frag_c.data[12];
-        register float fd13 __asm__("f13") = frag_c.data[13];
-        register float fd14 __asm__("f14") = frag_c.data[14];
-        register float fd15 __asm__("f15") = frag_c.data[15];
+        register float fd0  __asm__("x32")  = frag_c.data[0];
+        register float fd1  __asm__("x33")  = frag_c.data[1];
+        register float fd2  __asm__("x34")  = frag_c.data[2];
+        register float fd3  __asm__("x35")  = frag_c.data[3];
+        register float fd4  __asm__("x36")  = frag_c.data[4];
+        register float fd5  __asm__("x37")  = frag_c.data[5];
+        register float fd6  __asm__("x38")  = frag_c.data[6];
+        register float fd7  __asm__("x39")  = frag_c.data[7];
+        register float fd8  __asm__("x40")  = frag_c.data[8];
+        register float fd9  __asm__("x41")  = frag_c.data[9];
+        register float fd10 __asm__("x42") = frag_c.data[10];
+        register float fd11 __asm__("x43") = frag_c.data[11];
+        register float fd12 __asm__("x44") = frag_c.data[12];
+        register float fd13 __asm__("x45") = frag_c.data[13];
+        register float fd14 __asm__("x46") = frag_c.data[14];
+        register float fd15 __asm__("x47") = frag_c.data[15];
 
-        register float fa0 __asm__("f24") = op_a.data[0];
-        register float fa1 __asm__("f25") = op_a.data[1];
-        register float fa2 __asm__("f26") = op_a.data[2];
-        register float fa3 __asm__("f27") = op_a.data[3];
+        register float fa0 __asm__("x56") = op_a.data[0];
+        register float fa1 __asm__("x57") = op_a.data[1];
+        register float fa2 __asm__("x58") = op_a.data[2];
+        register float fa3 __asm__("x59") = op_a.data[3];
 
         __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0),  "+f"(fd1),  "+f"(fd2),  "+f"(fd3),
-            "+f"(fd4),  "+f"(fd5),  "+f"(fd6),  "+f"(fd7),
-            "+f"(fd8),  "+f"(fd9),  "+f"(fd10), "+f"(fd11),
-            "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
+          : "+r"(fd0),  "+r"(fd1),  "+r"(fd2),  "+r"(fd3),
+            "+r"(fd4),  "+r"(fd5),  "+r"(fd6),  "+r"(fd7),
+            "+r"(fd8),  "+r"(fd9),  "+r"(fd10), "+r"(fd11),
+            "+r"(fd12), "+r"(fd13), "+r"(fd14), "+r"(fd15)
           : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-            "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
+            "r"(fa0), "r"(fa1), "r"(fa2), "r"(fa3),
             "r"(rb)
         );
 
@@ -1397,25 +1397,25 @@ public:
           fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15
         };
       } else { // NRC == 8
-        register float fd0 __asm__("f0") = frag_c.data[0];
-        register float fd1 __asm__("f1") = frag_c.data[1];
-        register float fd2 __asm__("f2") = frag_c.data[2];
-        register float fd3 __asm__("f3") = frag_c.data[3];
-        register float fd4 __asm__("f4") = frag_c.data[4];
-        register float fd5 __asm__("f5") = frag_c.data[5];
-        register float fd6 __asm__("f6") = frag_c.data[6];
-        register float fd7 __asm__("f7") = frag_c.data[7];
+        register float fd0 __asm__("x32") = frag_c.data[0];
+        register float fd1 __asm__("x33") = frag_c.data[1];
+        register float fd2 __asm__("x34") = frag_c.data[2];
+        register float fd3 __asm__("x35") = frag_c.data[3];
+        register float fd4 __asm__("x36") = frag_c.data[4];
+        register float fd5 __asm__("x37") = frag_c.data[5];
+        register float fd6 __asm__("x38") = frag_c.data[6];
+        register float fd7 __asm__("x39") = frag_c.data[7];
 
-        register float fa0 __asm__("f24") = op_a.data[0];
-        register float fa1 __asm__("f25") = op_a.data[1];
-        register float fa2 __asm__("f26") = op_a.data[2];
-        register float fa3 __asm__("f27") = op_a.data[3];
+        register float fa0 __asm__("x56") = op_a.data[0];
+        register float fa1 __asm__("x57") = op_a.data[1];
+        register float fa2 __asm__("x58") = op_a.data[2];
+        register float fa3 __asm__("x59") = op_a.data[3];
 
         __asm__ volatile (".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-          : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
-            "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
+          : "+r"(fd0), "+r"(fd1), "+r"(fd2), "+r"(fd3),
+            "+r"(fd4), "+r"(fd5), "+r"(fd6), "+r"(fd7)
           : [insn]"i"(RISCV_CUSTOM0), [fmd]"i"(Ot::id), [fms]"i"(It::id), [flags]"i"(flags),
-            "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
+            "r"(fa0), "r"(fa1), "r"(fa2), "r"(fa3),
             "r"(rb)
         );
 
