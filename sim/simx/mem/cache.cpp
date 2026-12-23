@@ -451,6 +451,9 @@ struct bank_req_t {
   // coalesced at admission).
   uint64_t adm_seq;
 
+  // A Core request whose MSHR slot goes back at its lookup stage (a hit).
+  bool lookup_release;
+
   // A store-bearing LLC atomic holding core admission from its S0: a core
   // request whose sector is resident, or a replay.
   bool amo_held;
@@ -485,6 +488,7 @@ struct bank_req_t {
     amo_cmp = 0;
     flags = MemFlags{};
     adm_seq = 0;
+    lookup_release = false;
     amo_held = false;
     amo_inpipe = false;
   }
@@ -906,6 +910,7 @@ protected:
     mshr_occupancy_ = 0;
     pending_amo_probes_ = 0;
     pipe_core_lines_.clear();
+    lookup_releases_.clear();
     pipe_fill_sets_.clear();
     pending_read_reqs_ = 0;
     pending_write_reqs_ = 0;
@@ -982,6 +987,10 @@ protected:
         uint32_t pipe_size = pipe_req_.size();
         this->processRequests();
         pipe_stall = (pipe_req_.size() == pipe_size);
+    }
+    // A stall holds the lookup stage as well.
+    if (!pipe_stall) {
+      this->advanceLookupReleases();
     }
 
     // Fill-forward drain: complete the read-prefix of a fill's pending chain
@@ -1257,8 +1266,8 @@ private:
         return;
       }
       // Conservative MSHR occupancy check: any request that may miss must
-      // reserve a slot. Counts both currently-allocated entries and
-      // in-flight pipe requests that haven't reached MSHR allocation yet.
+      // reserve a slot. Counts both currently-allocated entries and the
+      // in-flight pipe requests still holding one (pending_mshr_size_).
       // AMO requests always need a return; at the LLC they reserve like
       // a load; at non-LLC they don't fill so no MSHR slot is needed
       // but a passthru side-table slot is.
@@ -1423,6 +1432,7 @@ private:
       bank_req.byteen  = core_req.byteen;
       bank_req.amo_cmp = core_req.amo_cmp;
       bank_req.flags   = core_req.flags;
+      bank_req.lookup_release = !is_amo_passthru && this->hitsAtLookup(core_req);
 #if VX_CFG_EXT_A_ENABLED
       {
         const bool resident = this->sector_resident(core_req.addr);
@@ -1434,15 +1444,20 @@ private:
 #endif
       pipe_req_.push(bank_req, config_.latency);
       DT(3, this->name() << " core-req: " << core_req);
-      // pending_mshr_size_ tracks Core-typed in-flight requests so the
-      // MSHR pre-reservation in processInputs is conservative. AmoProbe
-      // doesn't allocate an MSHR slot (no fill on the response), so it
-      // stays out of this counter.
+      // pending_mshr_size_ counts the Core requests in the pipe that hold an
+      // MSHR slot: a hit until its lookup, a miss until it takes its entry at
+      // pipe exit. AmoProbe doesn't allocate an MSHR slot (no fill on the
+      // response), so it stays out of this counter.
       if (!is_amo_passthru) {
         ++pending_mshr_size_;
+        if (bank_req.lookup_release) {
+          // the lookup is the cycle after the request's first stage
+          lookup_releases_.push_back({bank_req.adm_seq, 2});
+        }
         pipe_core_lines_.push_back({params_.addr_set_id(core_req.addr),
                                     params_.addr_tag(core_req.addr),
-                                    params_.addr_sector_id(core_req.addr)});
+                                    params_.addr_sector_id(core_req.addr),
+                                    bank_req.write});
       }
 #if VX_CFG_EXT_A_ENABLED
       if (is_amo_passthru) ++pending_amo_probes_;
@@ -2080,9 +2095,11 @@ private:
         // order — the line is resident, so the hit completes ahead of the
         // drain.
         // Write-through stores keep their immediate memory write +
-        // response and defer only the line merge.
+        // response and defer only the line merge. A request that hit at its
+        // lookup is past that order: what chained since is younger.
         uint32_t chain_root = 0;
-        if (mshr_.lookup(set_id, addr_tag, sector_id, &chain_root) && (memop_is_atomic(bank_req.op) || mshr_.has_order_hazard(set_id, addr_tag, sector_id,
+        if (!bank_req.lookup_release
+         && mshr_.lookup(set_id, addr_tag, sector_id, &chain_root) && (memop_is_atomic(bank_req.op) || mshr_.has_order_hazard(set_id, addr_tag, sector_id,
                                                                                                                               bank_req.addr >> config_.W, config_.W, bank_req.write))) {
           if (bank_req.write && !config_.write_back) {
             if (!this->emitWritethrough(set_id, addr_tag, sector_id,
@@ -2108,7 +2125,7 @@ private:
             }
             DT(3, this->name() << " mshr-defer: " << bank_req);
           }
-          --pending_mshr_size_;
+          this->releaseAtExit(bank_req);
           this->pipeLineErase(set_id, addr_tag, sector_id, bank_req);
           pipe_req_.pop();
           return;
@@ -2120,7 +2137,7 @@ private:
             return; // stall
           if (hit_id != -1)
             set.update_plru(hit_id);
-          --pending_mshr_size_;
+          this->releaseAtExit(bank_req);
           this->pipeLineErase(set_id, addr_tag, sector_id, bank_req);
           pipe_req_.pop();
           return;
@@ -2206,6 +2223,7 @@ private:
             return;
           }
           if (fill_pending) {
+            VX_ASSERT(!bank_req.lookup_release, this->name() << ": a request released its MSHR slot at its lookup but takes an entry: " << bank_req);
             bank_req_t merge_req = bank_req;
             merge_req.skip_core_rsp = true;
             mshr_.enqueue(merge_req, set_id, addr_tag, sector_id);
@@ -2234,6 +2252,7 @@ private:
           }
 
           assert(!mshr_.full());
+          VX_ASSERT(!bank_req.lookup_release, this->name() << ": a request released its MSHR slot at its lookup but takes an entry: " << bank_req);
           int mshr_id = mshr_.enqueue(bank_req, set_id, addr_tag, sector_id, partial_resident);
           DT(3, this->name() << " mshr-enqueue: " << bank_req);
           if (lazy_alloc || refetch_loop) {
@@ -2257,7 +2276,7 @@ private:
 
       if (hit_id != -1)
         set.update_plru(hit_id);
-      --pending_mshr_size_;
+      this->releaseAtExit(bank_req);
       this->pipeLineErase(set_id, addr_tag, sector_id, bank_req);
       pipe_req_.pop();
     } break;
@@ -2396,8 +2415,26 @@ private:
     uint32_t set_id;
     uint64_t addr_tag;
     uint32_t sector_id;
+    bool     write;
   };
   std::vector<pipe_line_t> pipe_core_lines_;
+
+  // The admission sequence of each Core request in the pipe whose MSHR slot
+  // goes back at its lookup stage, with the unstalled cycles still to go.
+  struct lookup_release_t {
+    uint64_t adm_seq;
+    uint32_t cycles;
+  };
+  std::deque<lookup_release_t> lookup_releases_;
+
+  bool pipeSectorWriteBusy(uint32_t set_id, uint64_t addr_tag, uint32_t sector_id) const {
+    for (const auto &l : pipe_core_lines_) {
+      if (l.write && l.set_id == set_id && l.addr_tag == addr_tag && l.sector_id == sector_id) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   bool pipeLineBusy(uint32_t set_id, uint64_t addr_tag) const {
     for (const auto &l : pipe_core_lines_) {
@@ -2433,9 +2470,16 @@ private:
     assert(false && "in-pipe line mirror underflow");
   }
 
-  // Sets of the fills inside the pipe that may take a victim: every fill but
-  // the first refetch of a resident sector.
-  std::vector<uint32_t> pipe_fill_sets_;
+  // The fills inside the pipe that may take a victim: every fill but the
+  // first refetch of a resident sector. A data-less fill of a write miss
+  // installs its sector partial.
+  struct pipe_fill_t {
+    uint32_t set_id;
+    uint64_t addr_tag;
+    uint32_t sector_id;
+    bool     partial;
+  };
+  std::vector<pipe_fill_t> pipe_fill_sets_;
 
   static bool takesVictim(const bank_req_t &fill) {
     return !(fill.refetch && !fill.refetch_retry);
@@ -2443,7 +2487,7 @@ private:
 
   void pipeFillPush(const bank_req_t &fill, uint32_t set_id) {
     if (takesVictim(fill)) {
-      pipe_fill_sets_.push_back(set_id);
+      pipe_fill_sets_.push_back({set_id, params_.addr_tag(fill.addr), params_.addr_sector_id(fill.addr), fill.nodata && !fill.refetch});
     }
   }
 
@@ -2451,14 +2495,89 @@ private:
     if (!takesVictim(fill)) {
       return;
     }
-    uint32_t set_id = params_.addr_set_id(fill.addr);
-    auto it = std::find(pipe_fill_sets_.begin(), pipe_fill_sets_.end(), set_id);
+    uint32_t set_id    = params_.addr_set_id(fill.addr);
+    uint64_t addr_tag  = params_.addr_tag(fill.addr);
+    uint32_t sector_id = params_.addr_sector_id(fill.addr);
+    auto it = std::find_if(pipe_fill_sets_.begin(), pipe_fill_sets_.end(),
+                           [&](const pipe_fill_t &l) { return l.set_id == set_id && l.addr_tag == addr_tag && l.sector_id == sector_id; });
     VX_ASSERT(it != pipe_fill_sets_.end(), "in-pipe fill mirror underflow");
     pipe_fill_sets_.erase(it);
   }
 
   bool pipeFillBusy(uint32_t set_id) const {
-    return std::find(pipe_fill_sets_.begin(), pipe_fill_sets_.end(), set_id) != pipe_fill_sets_.end();
+    return std::any_of(pipe_fill_sets_.begin(), pipe_fill_sets_.end(),
+                       [set_id](const pipe_fill_t &l) { return l.set_id == set_id; });
+  }
+
+  // A fill inside the pipe installs another line of the set, which may evict this one.
+  bool pipeFillOtherLine(uint32_t set_id, uint64_t addr_tag) const {
+    return std::any_of(pipe_fill_sets_.begin(), pipe_fill_sets_.end(),
+                       [&](const pipe_fill_t &l) { return l.set_id == set_id && l.addr_tag != addr_tag; });
+  }
+
+  // A fill inside the pipe installs the sector, whole unless data-less: a load needs it whole.
+  bool pipeFillSector(uint32_t set_id, uint64_t addr_tag, uint32_t sector_id, bool needs_data) const {
+    return std::any_of(pipe_fill_sets_.begin(), pipe_fill_sets_.end(),
+                       [&](const pipe_fill_t &l) { return l.set_id == set_id && l.addr_tag == addr_tag && l.sector_id == sector_id && !(needs_data && l.partial); });
+  }
+
+  // The RTL bank counts every core request against the MSHR from its
+  // admission, and a request that hits at its lookup (S1) gives the slot back
+  // there; only a miss keeps it. A request that enters the pipe here hits at
+  // S1 when its sector is resident by then, or installed by a fill ahead of
+  // it, and no older entry it must not overtake is chained or still in the
+  // pipe; a write-through store also leaves its slot when it misses with no
+  // fill pending on its sector. Requests behind it change nothing at its
+  // lookup, and the ones ahead of it do only through these mirrors: what
+  // admission sees decides what the pipe exit finds.
+  bool hitsAtLookup(const MemReq &core_req) const {
+    if (memop_is_atomic(core_req.op) || flushing_ || token_flushing_ || refetch_hold_
+     || pending_amo_probes_ != 0) {
+      return false;
+    }
+    const bool is_write = (core_req.op == MemOp::ST);
+    uint32_t set_id    = params_.addr_set_id(core_req.addr);
+    uint64_t addr_tag  = params_.addr_tag(core_req.addr);
+    uint32_t sector_id = params_.addr_sector_id(core_req.addr);
+    if (this->pipeFillOtherLine(set_id, addr_tag)) {
+      return false;
+    }
+    const auto &set = sets_.at(set_id);
+    int resident_id = set.find_resident(addr_tag);
+    const bool resident = this->pipeFillSector(set_id, addr_tag, sector_id, !is_write)
+                       || ((resident_id != -1) && sector_hit(set.lines.at(resident_id).sectors.at(sector_id), !is_write));
+    const bool chained = mshr_.lookup(set_id, addr_tag, sector_id);
+    if (resident) {
+      return !chained
+          || (!mshr_.has_order_hazard(set_id, addr_tag, sector_id, core_req.addr >> config_.W, config_.W, is_write)
+           && !(is_write ? this->pipeSectorBusy(set_id, addr_tag, sector_id)
+                         : this->pipeSectorWriteBusy(set_id, addr_tag, sector_id)));
+    }
+    return is_write && !config_.write_back && !chained && !this->pipeSectorBusy(set_id, addr_tag, sector_id);
+  }
+
+  // A Core request leaves the pipe: its MSHR slot goes back now unless its
+  // lookup already returned it (a pipe no deeper than the lookup returns it here).
+  void releaseAtExit(const bank_req_t &bank_req) {
+    if (bank_req.lookup_release) {
+      if (lookup_releases_.empty() || lookup_releases_.front().adm_seq != bank_req.adm_seq) {
+        return;
+      }
+      lookup_releases_.pop_front();
+    }
+    --pending_mshr_size_;
+  }
+
+  // One unstalled cycle: the requests reaching their lookup give their MSHR
+  // slots back, which admits a request from the next cycle (mshr_occupancy_).
+  void advanceLookupReleases() {
+    for (auto &r : lookup_releases_) {
+      --r.cycles;
+    }
+    while (!lookup_releases_.empty() && lookup_releases_.front().cycles == 0) {
+      lookup_releases_.pop_front();
+      --pending_mshr_size_;
+    }
   }
 
   SimPortIn<bank_req_t> pipe_req_;
