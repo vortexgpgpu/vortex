@@ -67,6 +67,10 @@ constexpr uint32_t kAguHandover = 2;
 // Out-of-bounds lines read nothing: they wait in a queue for a cycle with no
 // response, from the cycle after their issue.
 constexpr uint32_t kOobQueueDepth = 2;
+// With row packing, each worker's beats wait in its own two-entry output
+// buffer for the row arbiter; the worker sees whether it had room at the
+// start of the cycle, and a beat it adds reaches the arbiter the next cycle.
+constexpr uint32_t kRowOutDepth = 2;
 
 constexpr uint32_t port_workers(uint32_t i) {
   return (VX_CFG_NUM_DXA_CORES - i + kDxaMemPorts - 1) / kDxaMemPorts;
@@ -173,6 +177,15 @@ public:
     std::shared_ptr<mem_block_t> rsp_data;
   };
 
+  // ── A row beat waiting for the row arbiter (row packing) ─────────────
+  static constexpr bool pack_rows = VX_CFG_DXA_LMEM_ROW && DxaCore::LMEM_PORTS_PER_CORE > 1;
+  struct RowBeat {
+    std::array<MemReq, DxaCore::LMEM_PORTS_PER_CORE> parts; // one per row part
+    uint32_t mask = 0;                                      // the parts it writes
+    uint32_t core = 0;                                      // socket-local destination core
+    bool last = false;                                      // completes a transfer
+  };
+
   // ── Worker (one per slice) ───────────────────────────────────────────
   enum class WState { IDLE, RUNNING };
 
@@ -220,6 +233,11 @@ public:
     // smem_wr multicast replay state.
     uint32_t                mc_cta_idx = 0;      // 0..cta_indices.size()
     uint32_t km_elem_idx = 0;                    // 0..km_num_elems (K-major scatter)
+
+    // Row packing: the beats waiting in the worker's output buffer, and
+    // whether the buffer had room at the start of the cycle.
+    std::deque<RowBeat> row_out; // at most kRowOutDepth
+    bool row_room = true;
   };
 
   // ── Constructor ──────────────────────────────────────────────────────
@@ -254,6 +272,12 @@ public:
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
       w.reads_out = 0;
+      w.row_out.clear();
+      w.row_room = true;
+    }
+    group_rr_ = kRowGroups - 1;
+    for (uint32_t g = 0; g < kRowGroups; ++g) {
+      lead_rr_[g] = std::min(kRowGroup, uint32_t(VX_CFG_NUM_DXA_CORES) - g * kRowGroup) - 1;
     }
   }
 
@@ -317,6 +341,11 @@ public:
     // worker its slot tag directly. With multiple ports the port and low tag
     // bits identify the worker, and the remaining tag identifies its slot.
     std::array<bool, kDxaMemPorts> served{};
+    if constexpr (pack_rows) {
+      // The row arbiter sees the beats buffered in earlier cycles; a buffer
+      // it empties takes a new beat from the next cycle.
+      tick_row_arb();
+    }
     const auto first = rr_write_;
     lead_core_ = UINT32_MAX;
     for (uint32_t j = 0; j < workers_.size(); ++j) {
@@ -338,14 +367,6 @@ public:
       }
       if (w.state == WState::RUNNING) {
         tick_worker_gmem_req(w);
-      }
-    }
-
-    if constexpr (pack_rows) {
-      if (lead_core_ != UINT32_MAX) {
-        for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
-          simobject_->lmem_req_out.at(lead_core_ * DxaCore::LMEM_PORTS_PER_CORE + p).send(row_parts_[p]);
-        }
       }
     }
 
@@ -911,11 +932,13 @@ private:
     // Determine destination core's LMEM port group.
     uint32_t socket_local_cid = x.req.core->id() % kCoresPerSocket;
 
-    if (!pack_rows && lead_core_ != UINT32_MAX) {
-      return;
-    }
-    const bool partner = pack_rows && lead_core_ != UINT32_MAX;
-    if (partner && (socket_local_cid != lead_core_ || lead_last_)) {
+    // Row packing: the worker writes into its own output buffer, whose ready
+    // is registered. Otherwise one worker per cycle writes the LMEM ports.
+    if constexpr (pack_rows) {
+      if (!w.row_room) {
+        return;
+      }
+    } else if (lead_core_ != UINT32_MAX) {
       return;
     }
 
@@ -928,8 +951,8 @@ private:
     // channel. Every beat writes every channel of the row, those it does not
     // touch with no byte enabled, so the channels stay in step and LocalMem
     // never takes two beats in one cycle.
-    for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
-      if (!partner && simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full()) {
+    for (uint32_t p = 0; !pack_rows && p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+      if (simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full()) {
         return;
       }
     }
@@ -939,10 +962,9 @@ private:
     const LineWork &lw = s.work;
 
     // Cursor into the line: its next element (scatter) or byte (row-major).
-    // Multicast replays each beat to every receiver before the next beat, as
-    // the RTL replays each drained word (VX_dxa_smem_wr replay_vec); receivers
-    // are whole rows apart, so the cursor rewinds to the beat start until the
-    // last receiver.
+    // Multicast writes each drained word to every receiver, in receiver
+    // order, before the next word; receivers are whole rows apart, so the
+    // cursor rewinds to the beat start until the last receiver.
     const uint32_t beat_e0 = w.km_elem_idx;
     const uint32_t num_elems = lw.km_num_elems ? lw.km_num_elems : 1;
     const uint32_t wlen = lw.valid_length;
@@ -995,15 +1017,12 @@ private:
     const bool notify = line_done && completes_xfer(w, lw) && (x.is_multicast || is_last_replay);
 
     const uint64_t row = beg & kRowMask;
-    MemReq partner_req;
-    uint32_t partner_part = UINT32_MAX;
-    if (partner) {
-      if (notify) {
-        return;
-      }
+    RowBeat beat;
+    if constexpr (pack_rows) {
+      beat.core = socket_local_cid;
+      beat.last = notify;
     } else {
       lead_core_ = socket_local_cid;
-      lead_last_ = notify;
       rr_write_ = (w.worker_id + 1) % workers_.size();
     }
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
@@ -1059,23 +1078,14 @@ private:
         }
       }
       if constexpr (pack_rows) {
-        if (!partner) {
-          row_parts_[p] = req;
-        } else if (byteen != 0) {
-          // A swizzle can move a slice to a different part of the row.
-          if (partner_part != UINT32_MAX || row_parts_[p].byteen != 0) {
-            return;
-          }
-          partner_part = p;
-          partner_req = req;
-        }
+        beat.mask |= (byteen != 0) ? (1u << p) : 0u;
+        beat.parts[p] = std::move(req);
       } else {
         simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(req);
       }
     }
-    if (partner) {
-      assert(partner_part != UINT32_MAX);
-      row_parts_[partner_part] = std::move(partner_req);
+    if constexpr (pack_rows) {
+      w.row_out.push_back(std::move(beat));
     }
     ++x.writes_emitted;
     // Each worker counts its beat before the row arbiter packs partners.
@@ -1105,6 +1115,66 @@ private:
     }
   }
 
+  // ── Row arbiter: one shared-memory row write per cycle ───────────────
+  // Workers form groups of kRowGroup. A round-robin picks a group with a
+  // buffered beat; in it a round-robin lead goes with the first beat after
+  // it that writes other parts of rows of the same core, when neither
+  // completes a transfer.
+  static bool row_share(const RowBeat &x, const RowBeat &y) {
+    return (x.mask & y.mask) == 0 && x.core == y.core && !x.last && !y.last;
+  }
+
+  void tick_row_arb() {
+    for (auto &w : workers_) {
+      w.row_room = w.row_out.size() < kRowOutDepth;
+    }
+    const uint32_t n = workers_.size();
+    for (uint32_t j = 1; j <= kRowGroups; ++j) {
+      const uint32_t g = (group_rr_ + j) % kRowGroups;
+      const uint32_t base = g * kRowGroup;
+      const uint32_t size = std::min(kRowGroup, n - base);
+      uint32_t lead = UINT32_MAX;
+      for (uint32_t k = 1; k <= size; ++k) {
+        const uint32_t a = (lead_rr_[g] + k) % size;
+        if (!workers_[base + a].row_out.empty()) {
+          lead = a;
+          break;
+        }
+      }
+      if (lead == UINT32_MAX) {
+        continue;
+      }
+      auto &lq = workers_[base + lead].row_out;
+      std::deque<RowBeat> *pq = nullptr;
+      for (uint32_t d = 1; d < size; ++d) {
+        auto &q = workers_[base + (lead + d) % size].row_out;
+        if (!q.empty() && row_share(lq.front(), q.front())) {
+          pq = &q;
+          break;
+        }
+      }
+      // Every write leaves through one output: when it is full, no group goes.
+      const uint32_t core = lq.front().core;
+      for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+        if (simobject_->lmem_req_out.at(core * DxaCore::LMEM_PORTS_PER_CORE + p).full()) {
+          return;
+        }
+      }
+      for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+        const bool from_partner = pq && ((pq->front().mask >> p) & 1);
+        auto &src = from_partner ? pq->front() : lq.front();
+        simobject_->lmem_req_out.at(core * DxaCore::LMEM_PORTS_PER_CORE + p).send(src.parts[p]);
+      }
+      lq.pop_front();
+      if (pq) {
+        pq->pop_front();
+      }
+      lead_rr_[g] = lead;
+      group_rr_ = g;
+      return;
+    }
+  }
+
   void finish_xfer(Worker &w, Xfer &x) {
     uint64_t latency = cycle_ - x.issue_cycle;
     ++perf_stats_.transfers;
@@ -1123,12 +1193,15 @@ private:
   std::array<Descriptor, VX_DCR_DXA_DESC_COUNT> descriptors_;
   std::deque<DxaReq>     queue_;
   bool                   desc_present_ = false;
-  std::vector<Worker>    workers_;
-  static constexpr bool pack_rows = VX_CFG_DXA_LMEM_ROW && DxaCore::LMEM_PORTS_PER_CORE > 1;
+  std::vector<Worker> workers_;
   uint32_t rr_write_ = 0;
   uint32_t lead_core_ = UINT32_MAX;
-  bool lead_last_ = false;
-  std::array<MemReq, DxaCore::LMEM_PORTS_PER_CORE> row_parts_{};
+  // Row packing: the arbiter's groups and their round-robin states, each the
+  // last one granted.
+  static constexpr uint32_t kRowGroup = 4;
+  static constexpr uint32_t kRowGroups = (VX_CFG_NUM_DXA_CORES + kRowGroup - 1) / kRowGroup;
+  uint32_t group_rr_ = kRowGroups - 1;
+  std::array<uint32_t, kRowGroups> lead_rr_{};
   uint32_t               rr_req_ = 0;
   uint64_t               cycle_;
   DxaCore::PerfStats     perf_stats_;

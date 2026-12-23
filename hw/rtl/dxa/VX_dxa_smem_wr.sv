@@ -34,6 +34,9 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter SMEM_ADDR_WIDTH = DXA_LMEM_ADDR_W,
     parameter GMEM_DATAW      = CL_SIZE * 8,
     parameter CTXS            = 1,
+    // SMEM bus output buffer (`TO_OUT_BUF_*` encoding); 0 drives the bus
+    // straight from the drain.
+    parameter OUT_BUF         = 0,
     localparam CTX_W          = `LOG2UP(CTXS),
     localparam CL_OFF_BITS    = `CLOG2(CL_SIZE),
     localparam SEQ_W          = DXA_LINE_CNT_W
@@ -744,10 +747,11 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     wire mc_write_valid = transfer_active && drain_valid
                        && (!is_multicast || replay_has_remaining);
-    wire mc_write_fire = mc_write_valid && smem_bus_if.req_ready;
+    wire smem_wr_ready;
+    wire mc_write_fire = mc_write_valid && smem_wr_ready;
     assign smem_wr_ready_internal = is_multicast
-        ? (smem_bus_if.req_ready && (!replay_has_remaining || replay_is_last))
-        : smem_bus_if.req_ready;
+        ? (smem_wr_ready && (!replay_has_remaining || replay_is_last))
+        : smem_wr_ready;
 
     // Next-cycle replay mask: clear the bit that fires this beat, reload
     // cta_mask at word boundaries (after the last receiver) and whenever the
@@ -830,7 +834,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // Completion attr: bar_stride hardcoded to 1.
     // Use mc_write_valid (not mc_write_fire) to break a UNOPTFLAT loop:
-    // mc_write_fire = mc_write_valid && smem_bus_if.req_ready, and using
+    // mc_write_fire = mc_write_valid && smem_wr_ready, and using
     // it on the request side closes a comb cycle through the downstream
     // LMEM arbiter. Attr is sampled by the receiver only when req_valid
     // && req_ready, so qualifying with req_ready here is redundant.
@@ -844,15 +848,36 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
     // SMEM bus wiring
     // ════════════════════════════════════════════════════════════════════
-    assign smem_bus_if.req_valid       = smem_wr_valid;
-    assign smem_bus_if.req_data.rw     = 1'b1;
-    assign smem_bus_if.req_data.addr   = smem_wr_addr;
-    assign smem_bus_if.req_data.data   = fb_word_data;
-    assign smem_bus_if.req_data.byteen = fb_word_byteen;
-    assign smem_bus_if.req_data.attr   = DXA_LMEM_ATTR_W'({smem_wr_attr_last, smem_wr_attr_bar});
-    assign smem_bus_if.req_data.tag.uuid  = fb_meta.uuid;  // tag DXA write with its issuing uuid
-    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W;
-    assign smem_bus_if.rsp_ready       = 1'b0;
+    localparam SMEM_REQ_DATAW = SMEM_ADDR_WIDTH + SMEM_DATAW + SMEM_WORD_SIZE + DXA_LMEM_ATTR_W
+                              + UUID_WIDTH + SMEM_TAG_VALUE_W;
+
+    VX_elastic_buffer #(
+        .DATAW   (SMEM_REQ_DATAW),
+        .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF)),
+        .OUT_REG (`TO_OUT_BUF_REG(OUT_BUF)),
+        .LUTRAM  (`TO_OUT_BUF_LUTRAM(OUT_BUF))
+    ) out_buf (
+        .clk       (clk),
+        .reset     (reset),
+        .valid_in  (smem_wr_valid),
+        .ready_in  (smem_wr_ready),
+        .data_in   ({smem_wr_addr,
+                     fb_word_data,
+                     fb_word_byteen,
+                     DXA_LMEM_ATTR_W'({smem_wr_attr_last, smem_wr_attr_bar}),
+                     fb_meta.uuid,  // tag DXA write with its issuing uuid
+                     SMEM_TAG_VALUE_W'(SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W)}),
+        .data_out  ({smem_bus_if.req_data.addr,
+                     smem_bus_if.req_data.data,
+                     smem_bus_if.req_data.byteen,
+                     smem_bus_if.req_data.attr,
+                     smem_bus_if.req_data.tag.uuid,
+                     smem_bus_if.req_data.tag.value}),
+        .valid_out (smem_bus_if.req_valid),
+        .ready_out (smem_bus_if.req_ready)
+    );
+    assign smem_bus_if.req_data.rw = 1'b1;
+    assign smem_bus_if.rsp_ready   = 1'b0;
 
     `UNUSED_VAR (smem_bus_if.rsp_valid)
     `UNUSED_VAR (smem_bus_if.rsp_data)
