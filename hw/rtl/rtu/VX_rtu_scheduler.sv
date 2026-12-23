@@ -322,6 +322,9 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_CTX-1:0]                       miss_en_q;  // ENABLE_MISS
     reg [NUM_CTX-1:0]                       tfirst_q;   // TERMINATE_ON_FIRST_HIT
 
+    // sel_q decoded at ALIGN: each lane's flag writes test one bit
+    reg [NUM_CTX-1:0]                       sel_1h_q;
+
     // ── per-slot state ────────────────────────────────────────────────
     reg [NUM_SLOTS-1:0]            running;
     reg [NUM_SLOTS-1:0]            finalised;
@@ -963,6 +966,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             x_valid   <= s1_valid;
             if (s1_valid) begin
                 sel_q        <= s1_sel;
+                sel_1h_q     <= NUM_CTX'(1) << s1_sel;
                 fresh_q      <= s1_fresh;
                 rewalk_q     <= s1_rewalk;
                 t0_le_best_q <= (coll_t0_al <= cs_word.best_t);
@@ -1622,6 +1626,14 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     wire bw_idle = (bw_state == BW_IDLE);
     wire ce_idle = cf_empty;
 
+    // the per-lane flags slot by slot: a slot's lanes are one slot-indexed select
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] yld_s = yld_q;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] hit_s = hit_q;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] ans_s = ans_q;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] tfirst_s = tfirst_q;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0][RTU_CB_ACTION_BITS-1:0] act_s = act_q;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0][RTU_CB_TYPE_BITS-1:0] cbtype_s = cbtype_q;
+
     // per-slot completion / finalise conditions (combinational on hot bits)
     wire [NUM_CTX-1:0] ctx_active = mask_q & ~done_q;
     wire [NUM_SLOTS-1:0] all_done;
@@ -1688,10 +1700,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_LANES-1:0] res_acc_mask;
     always @(*) begin
         for (integer j = 0; j < NUM_LANES; j = j + 1) begin
-            res_acc_mask[j] = yld_q[CTX_TAG_W'({res_slot_enc, LANE_IDX_W'(j)})]
-                && ans_q[CTX_TAG_W'({res_slot_enc, LANE_IDX_W'(j)})]
-                && ((act_q[CTX_TAG_W'({res_slot_enc, LANE_IDX_W'(j)})] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ACCEPT))
-                 || (act_q[CTX_TAG_W'({res_slot_enc, LANE_IDX_W'(j)})] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE)));
+            res_acc_mask[j] = yld_s[res_slot_enc][j]
+                && ans_s[res_slot_enc][j]
+                && ((act_s[res_slot_enc][j] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ACCEPT))
+                 || (act_s[res_slot_enc][j] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE)));
         end
     end
 
@@ -1710,6 +1722,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     // does not end the ray. Its inputs hold from the resume pulse to the
     // walk's end, so the walk reads it one cycle old.
     reg [NUM_CTX-1:0]   rw_ok_q;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] rw_ok_s = rw_ok_q;
     // Hit distances are non-negative floats, ordered as unsigned words once
     // -0.0 is taken as the +0.0 it equals.
     function automatic logic [31:0] t_order(input logic [31:0] t);
@@ -1717,18 +1730,16 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     endfunction
     always @(*) begin
         for (integer j = 0; j < NUM_LANES; j = j + 1) begin
-            logic [CTX_TAG_W-1:0] c;
             logic is_proc, decides, ends;
-            c = CTX_TAG_W'({bw_slot, LANE_IDX_W'(j)});
-            is_proc = (cbtype_q[c] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC));
-            decides = is_proc || (cbtype_q[c] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT));
+            is_proc = (cbtype_s[bw_slot][j] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC));
+            decides = is_proc || (cbtype_s[bw_slot][j] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT));
             bw_farther_n[j] = (t_order(bw_data2[j*32 +: 32]) > t_order(ws_rdata[j*32 +: 32]));
-            bw_keep_mask[j] = bw_copy_mask[j] && !(is_proc && hit_q[c] && bw_farther[j]);
-            ends = (act_q[c] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE))
-                || (decides && (act_q[c] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ABORT)))
-                || (bw_copy_mask[j] && tfirst_q[c]);
-            res_rewalk[j] = bw_is_res && rw_ok_q[c] && !(bw_copy_mask[j] && tfirst_q[c]);
-            res_rewalk_ref[j] = bw_is_res && yld_q[c] && ans_q[c] && decides && !ends;
+            bw_keep_mask[j] = bw_copy_mask[j] && !(is_proc && hit_s[bw_slot][j] && bw_farther[j]);
+            ends = (act_s[bw_slot][j] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE))
+                || (decides && (act_s[bw_slot][j] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ABORT)))
+                || (bw_copy_mask[j] && tfirst_s[bw_slot][j]);
+            res_rewalk[j] = bw_is_res && rw_ok_s[bw_slot][j] && !(bw_copy_mask[j] && tfirst_s[bw_slot][j]);
+            res_rewalk_ref[j] = bw_is_res && yld_s[bw_slot][j] && ans_s[bw_slot][j] && decides && !ends;
         end
     end
     `RUNTIME_ASSERT(~bw_job_done || (res_rewalk == res_rewalk_ref),
@@ -1761,7 +1772,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     // off the window store's write port.
     wire [NUM_LANES-1:0] bw_res_proc, bw_res_decides;
     for (genvar j = 0; j < NUM_LANES; ++j) begin : g_bw_res
-        wire [RTU_CB_TYPE_BITS-1:0] cbt = cbtype_q[CTX_TAG_W'({bw_slot, LANE_IDX_W'(j)})];
+        wire [RTU_CB_TYPE_BITS-1:0] cbt = cbtype_s[bw_slot][j];
         wire proc_n    = (cbt == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC));
         wire decides_n = proc_n || (cbt == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT));
         reg  proc_q, decides_q;
@@ -1880,6 +1891,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     // A candidate is staged only above the floor and ahead of the staged one.
     wire [31:0] cand_ki = word_q.in_blas ? word_q.inst_id : 32'd0;
     wire yld_sel = yld_q[sel_q];
+    `RUNTIME_ASSERT(~x_valid || (sel_1h_q == (NUM_CTX'(1) << sel_q)),
+        ("%t: rtu lane decode out of step with the selected lane", $time))
 
     // EXEC outcome (combinational)
     ctx_state_t word_n;
@@ -2786,7 +2799,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         wire load_i  = slot_load_valid && (slot_load_slot == SLOT_W'(SLOT));
         wire start_i = slot_start_valid && (slot_start_slot == SLOT_W'(SLOT));
         wire ray_i   = ray_wr_valid && (ray_wr_ctx == CTX_TAG_W'(i));
-        wire exec_i  = x_valid && (sel_q == CTX_TAG_W'(i));
+        wire exec_i  = x_valid && sel_1h_q[i];
         wire res_i   = bw_job_done && (bw_slot == SLOT_W'(SLOT)) && bw_is_res;
         always_ff @(posedge clk) begin
             if (reset) begin
@@ -2841,7 +2854,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         wire clear_i = slot_clear_valid && (slot_clear_slot == SLOT_W'(SLOT));
         wire load_i  = slot_load_valid && (slot_load_slot == SLOT_W'(SLOT));
         wire start_i = slot_start_valid && (slot_start_slot == SLOT_W'(SLOT));
-        wire exec_i  = x_valid && (sel_q == CTX_TAG_W'(i));
+        wire exec_i  = x_valid && sel_1h_q[i];
         wire bw_i    = bw_job_done && (bw_slot == SLOT_W'(SLOT));
         wire res_i   = bw_i && bw_is_res;
         wire chs_i   = bw_i && ~bw_is_res && bw_copy_mask[LANE];
@@ -2886,20 +2899,20 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         end
     end
 
-    // a resume's committed t seeds the lane's re-walk
-    always_ff @(posedge clk) begin
-        if (seed_load_valid) begin
-            for (integer j = 0; j < NUM_LANES; j = j + 1) begin
-                if (seed_load_mask[j]) begin
-                    seed_t_q[32'(seed_load_slot)*NUM_LANES + j] <= seed_load_data[j*32 +: 32];
-                end
-            end
-        end
-        if (bw_wr_gnt && (bw_state == BW_WR) && bw_is_res && (bw_field == 3'd0)) begin
-            for (integer j = 0; j < NUM_LANES; j = j + 1) begin
-                if (bw_copy_mask[j]) begin
-                    seed_t_q[CTX_TAG_W'({bw_slot, LANE_IDX_W'(j)})] <= bw_wr_data[j*32 +: 32];
-                end
+    // A resume's committed t seeds the lane's re-walk. Each word decodes its
+    // own two writes (the walker's commit wins): a slot-indexed write inside
+    // the lane loop would put every lane's write in front of every word.
+    wire seed_bw_wr = bw_wr_gnt && (bw_state == BW_WR) && bw_is_res && (bw_field == 3'd0);
+    for (genvar i = 0; i < NUM_CTX; ++i) begin : g_seed_upd
+        localparam SLOT = i / NUM_LANES;
+        localparam LANE = i % NUM_LANES;
+        wire load_i = seed_load_valid && (seed_load_slot == SLOT_W'(SLOT)) && seed_load_mask[LANE];
+        wire bw_i   = seed_bw_wr && (bw_slot == SLOT_W'(SLOT)) && bw_copy_mask[LANE];
+        always_ff @(posedge clk) begin
+            if (bw_i) begin
+                seed_t_q[i] <= bw_wr_data[LANE*32 +: 32];
+            end else if (load_i) begin
+                seed_t_q[i] <= seed_load_data[LANE*32 +: 32];
             end
         end
     end
