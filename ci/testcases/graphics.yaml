@@ -1164,7 +1164,7 @@ tests:
     threads: 16
   args: -w 128 -h 128 -t carnival.cgltrace -s -M -o null
 # Early-Z against depth images that start with every sample's own depth; a
-# sample is drawn exactly when it is covered and not strictly behind.
+# sample is drawn exactly when it is covered and in front.
 - id: gfx_raster-earlyz
   via: blackbox
   drivers:
@@ -1173,6 +1173,27 @@ tests:
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -E -o null
+# The same with depth writes: early-Z owns the test and writes depth in
+# primitive order, so overlapping primitives of a bin read each other's writes.
+# Checks the depth left and the cull count against the in-order replay.
+- id: gfx_raster-earlyz-write
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -t carnival.cgltrace -E -W -o null
+  flags: --perf=12
+# Two ocache ports: a read of an owned draw waits for the engine's writes.
+- id: gfx_raster-earlyz-write-banks2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_OCACHE_NUM_BANKS=2
+  args: -w 128 -h 128 -t carnival.cgltrace -E -W -o null
+  flags: --perf=12
 - id: gfx_raster-msaa-earlyz
   via: blackbox
   drivers:

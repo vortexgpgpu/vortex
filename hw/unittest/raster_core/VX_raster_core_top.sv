@@ -156,6 +156,10 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         assign ez_bus_if[i].rsp_data.data = ez_rsp_data[i];
         assign ez_rsp_ready[i] = ez_bus_if[i].rsp_ready;
     end
+
+    // The bench never programs an owned draw, so early-Z never writes.
+    wire earlyz_wr_busy;
+    `UNUSED_VAR (earlyz_wr_busy)
 `endif
 
 `ifdef VX_CFG_EXT_GEOM_ENABLE
@@ -195,6 +199,7 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     `endif
     `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
         .earlyz_cache_bus_if (ez_bus_if),
+        .earlyz_wr_busy (earlyz_wr_busy),
     `endif
         .busy          (raster_busy)
     );

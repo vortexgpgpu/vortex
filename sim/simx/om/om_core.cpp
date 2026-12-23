@@ -38,6 +38,12 @@ static_assert(kOcacheNumReqs < 32, "OM input masks");
 // The ocache flush token's tag, above every memory request's tag (whose top
 // bits stay clear for the early-Z arbiter's select bit).
 constexpr uint32_t kFlushTag = 1u << 30;
+// VX_DBG_OM_REQ_DELAY delays every ocache request (and the flush token behind
+// them), to show the early-Z culls do not follow the OM's timing.
+#ifndef VX_DBG_OM_REQ_DELAY
+#define VX_DBG_OM_REQ_DELAY 0
+#endif
+constexpr uint32_t kOmDbgReqDelay = VX_DBG_OM_REQ_DELAY;
 
 // Samples of a multisampled pixel, each its own column of the planes.
 constexpr uint32_t kMsaaSamples = 4;
@@ -283,6 +289,25 @@ private:
     stencil_back_writemask_  = dcrs_.read(VX_DCR_OM_STENCIL_WRITEMASK) >> 16;
     stencil_writeen_ = (depth_stencil_.stencil_enabled(false) && (stencil_front_writemask_ & 0xff)) || (depth_stencil_.stencil_enabled(true) && (stencil_back_writemask_ & 0xff));
 
+    // In an owned draw early-Z has tested every fragment in primitive order and
+    // written its depth: the OM writes no depth, an opaque attachment re-tests
+    // read-only with the relaxed function (it settles the colour order of
+    // out-of-order arrivals), a blended one ignores the re-test, and occlusion
+    // is counted on arrival.
+  #if VX_CFG_RASTER_EARLYZ_ENABLED
+    const uint32_t depth_func = dcrs_.read(VX_DCR_OM_DEPTH_FUNC);
+    const bool depth_d24 = !depth_stencil_.depth_float() && !depth_stencil_.depth_d16() && !depth_stencil_.depth_s8();
+    const bool stencil = depth_stencil_.stencil_enabled(false) || depth_stencil_.stencil_enabled(true);
+    ez_owns_ = earlyz_mode(dcrs_.read(VX_DCR_OM_EARLYZ_SAFE), depth_d24, depth_func, depth_writemask_,
+                           stencil, msaa()).owns;
+  #else
+    ez_owns_ = false;
+  #endif
+    if (ez_owns_) {
+      depth_writemask_ = false;
+      depth_stencil_.set_depth_func(earlyz_relaxed_func(depth_func));
+    }
+
     for (uint32_t rt = 0; rt < VX_OM_MAX_RT; ++rt) {
       cbuf_baseaddr_[rt] = uint64_t(dcrs_.read(rt, VX_DCR_OM_CBUF_ADDR)) << 6;
       cbuf_pitch_[rt]    = dcrs_.read(rt, VX_DCR_OM_CBUF_PITCH);
@@ -333,7 +358,7 @@ private:
     const bool ds_enable = depth_enabled || depth_stencil_.stencil_enabled(false)
                         || depth_stencil_.stencil_enabled(true);
     const bool ds_writeen = (depth_enabled && depth_writemask_) || stencil_writeen_;
-    const bool ds_color_writeen = ds_writeen || (ds_enable && (color_write_[rt] || occ_enable_));
+    const bool ds_color_writeen = ds_writeen || (ds_enable && (color_write_[rt] || (occ_enable_ && !ez_owns_)));
     const bool blend_writeen = blender_[rt].enabled() && color_write_[rt];
     return ds_color_writeen || blend_writeen || (color_write_[rt] && color_read_[rt]);
   }
@@ -429,8 +454,7 @@ private:
     // Several attachments share one depth attachment, so a fragment covering
     // them exports once per attachment and each export runs the depth/stencil
     // test. The repeats only agree if the test writes nothing back.
-    assert((req.rt == 0
-            || !(dcrs_.read(VX_DCR_OM_DEPTH_WRITEMASK) & 0x1))
+    assert((req.rt == 0 || !depth_writemask_)
            && "OM: colour attachment exported while the depth write is enabled");
     assert((req.rt == 0 || dcrs_.read(VX_DCR_OM_STENCIL_WRITEMASK) == 0)
            && "OM: colour attachment exported while the stencil write is enabled");
@@ -522,6 +546,11 @@ private:
   // half-received record is not waited for: its depth word can sit behind the
   // held token.
   void tick_flush() {
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    while (!simobject_->earlyz_wr_busy_in.empty()) {
+      earlyz_wr_busy_ = simobject_->earlyz_wr_busy_in.pop();
+    }
+#endif
     for (uint32_t p = 0; p < kTrunkPorts; ++p) {
       auto &ch = simobject_->flush_req_in.at(p);
       if (!ch.empty()) {
@@ -545,6 +574,10 @@ private:
       break;
     }
     case Omf::Drain:
+      // Early-Z writes depth on ocache inputs that carry no flush token.
+      if (earlyz_wr_busy_) {
+        return;
+      }
       for (auto &s : slots_) {
         if (s.in_use) {
           return;
@@ -570,7 +603,7 @@ private:
         token.flags.fence_op = VX_FENCE_ACQ | VX_FENCE_REL | (omf_sys_ ? VX_FENCE_SYS : 0);
         token.tag = kFlushTag;
         // the token leaves through a registered output
-        req_ch.send(token, 1);
+        req_ch.send(token, 1 + kOmDbgReqDelay);
         DT(3, simobject_->name() << " ocache-flush: " << token);
         omf_sent_ |= 1u << i;
       }
@@ -819,7 +852,7 @@ private:
     pf.byte_off = off;
     pending_mem_[mreq.tag] = pf;
 
-    req_ch.send(mreq);
+    req_ch.send(mreq, req_ch.latency() + kOmDbgReqDelay);
     sched_sent(port, last_batch);
     ++perf_stats_.mem_reads;
     return true;
@@ -918,6 +951,9 @@ private:
         l.ds_pass = !ds_active || depth_stencil_.test(l.face, l.src_depth, l.dst_depthstencil, &merged);
       }
       l.merged_depthstencil = merged;
+      if (ez_owns_ && blend_enabled) {
+        l.ds_pass = true; // early-Z's decision is final
+      }
 
       l.blended_color = (blend_enabled && l.ds_pass)
                       ? blender_[s.req.rt].blend(l.src_color, l.dst_color)
@@ -956,8 +992,9 @@ private:
 
       // A fragment covering several colour attachments is merged once per
       // attachment, each time with the same test result; attachment zero is
-      // always among them, so only that merge counts.
-      if (occ_enable_ && s.req.rt == 0 && l.ds_pass) {
+      // always among them, so only that merge counts. Early-Z's survivors are
+      // counted as they arrive.
+      if (occ_enable_ && s.req.rt == 0 && (l.ds_pass || ez_owns_)) {
         ++occ_count_;
       }
 
@@ -1083,7 +1120,7 @@ private:
     std::memcpy(blk->data() + off, &value, bytes);
     mreq.data   = blk;
 
-    req_ch.send(mreq);
+    req_ch.send(mreq, req_ch.latency() + kOmDbgReqDelay);
     sched_sent(port, last_batch);
     ++perf_stats_.mem_writes;
     return true;
@@ -1129,7 +1166,9 @@ private:
   uint64_t  zbuf_baseaddr_   = 0;
   uint32_t  zbuf_pitch_      = 0;
   uint32_t zbuf_sample_stride_ = 0;
-  bool      depth_writemask_ = false;
+  bool      depth_writemask_ = false; // the OM's own depth write
+  bool      ez_owns_ = false;
+  bool      earlyz_wr_busy_ = false;  // an early-Z depth write is on its way
   uint32_t  stencil_front_writemask_ = 0;
   uint32_t  stencil_back_writemask_  = 0;
   bool stencil_writeen_ = false; // some face writes stencil
@@ -1168,6 +1207,9 @@ OmCore::OmCore(const SimContext &ctx, const char *name, Cluster *cluster)
     : SimObject<OmCore>(ctx, name)
     , aperture_in(this, kTrunkPorts, 2)
     , flush_req_in(this, kTrunkPorts, 2)
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    , earlyz_wr_busy_in(this, 2)
+#endif
     , flush_ack_out(this, kTrunkPorts)
     , ocache_req_out(this, kOcacheNumReqs)
     , ocache_rsp_in(this, kOcacheNumReqs, 2) {

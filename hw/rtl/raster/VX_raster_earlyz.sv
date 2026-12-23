@@ -17,12 +17,20 @@
 // 2. Read the committed depth from the depth buffer (via the OM's ocache, so the
 //    read is coherent with the ROP's write-through depth stores).
 // 3. Clear coverage bits that fail the depth compare (VX_om_compare).
-// 4. Forward the wave with the narrowed coverage mask.
+// 4. In an owned draw, write the candidate depth of every surviving sample.
+// 5. Forward the wave with the narrowed coverage mask.
 //
-// Cull is conservative and image-identical: the candidate depth matches the ROP
-// late-Z exactly, and reading committed depth can only under-cull (stale depth
-// reduces culling, never wrongly culls). Gated by dcrs.earlyz_safe — when clear,
-// waves pass through unchanged (zero behavior change).
+// The draw's early-Z mode (VX_OM_EARLYZ_*) picks one of three behaviours:
+// - owned, depth writes on: the exact test of record, followed by the depth
+//   write. Each pixel belongs to one slice, which takes its waves in primitive
+//   order, so every test reads the depth of exactly the earlier fragments: the
+//   culled set is a function of the draw stream. The OM writes no depth.
+// - test or owned, depth writes off: the exact test, read-only. Depth is
+//   constant during the draw, so the result is again a function of the stream.
+// - test, depth writes on (a shader that discards): a read-only test relaxed to
+//   strictly-behind, since the OM writes depth behind it in arrival order. Its
+//   culling depends on timing, as on any GPU running early-then-late Z.
+// Any other draw passes through unchanged.
 //
 // Under 4x multisampling every covered sample is tested: sample k is the plane
 // at sample k's position (the FS's per-sample depth) against pixel (X, Y) of
@@ -47,9 +55,16 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     // Device configuration (shared depth-buffer config snooped from the OM DCRs)
     raster_dcrs_t                       dcrs,
 
-    // Committed-depth read port (through the cluster ocache — coherent with the
-    // OM's write-through depth stores, so early-Z culls the same set as the ROP).
+    // Depth-buffer port (through the cluster ocache, coherent with the OM's
+    // write-through stores).
     VX_mem_bus_if.master                cache_bus_if [OCACHE_NUM_REQS],
+
+    // An early-Z depth write of this engine has not reached the ocache yet.
+    // With several ocache ports a read may otherwise pass it on another one.
+    input wire                          raw_hold,
+
+    // The draw's kick (assertions only)
+    input wire                          draw_start,
 
     // Input wave (from the slice)
     input wire                          valid_in,
@@ -68,7 +83,10 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
 `endif
 
     // High while a wave is being depth-tested (keeps the frame drain honest)
-    output wire                         busy
+    output wire                         busy,
+
+    // High while a depth write is still on its way out of this slice
+    output wire                         wr_busy
 );
     localparam NUM_PIX     = OUTPUT_QUADS * 4;   // 4 pixels per quad
     localparam W_ADDR_BITS = (`RASTER_ADDR_BITS + 6) - 2;
@@ -76,12 +94,48 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     // dcrs carries the full raster config; early-Z uses only the depth fields.
     `UNUSED_VAR (dcrs)
 
-    // ── Pass-through when early-Z is disabled ──────────────────────────────
-    // A monotonic-depth / no-stencil frame enables early-Z; otherwise the wave
-    // is forwarded verbatim (the ROP still does the authoritative late-Z). The
-    // candidate is the 24-bit unorm plane, so any other depth target never culls.
-    wire enabled = dcrs.earlyz_safe && dcrs.depth_d24;
-    wire msaa    = dcrs.msaa;
+    // ── Draw mode ──────────────────────────────────────────────────────────
+    // The candidate is the 24-bit unorm plane, so only a D24S8 target is tested.
+    // The relaxed function keeps a pixel unless it is strictly behind the depth
+    // read: the OM writes depth behind the test, so the value read may already
+    // hold this fragment's own depth, a coplanar one or a later nearer one, and
+    // culling on equality would drop visible fragments. An owned draw with a
+    // stencil test is late-Z only; one with multisampling and depth writes too.
+    // The DCRs change only between draws, so the decode is registered.
+    reg [OM_DEPTH_FUNC_BITS-1:0] relaxed_func;
+    always @(*) begin
+        case (dcrs.depth_func)
+            `VX_OM_DEPTH_FUNC_LESS,
+            `VX_OM_DEPTH_FUNC_LEQUAL  : relaxed_func = `VX_OM_DEPTH_FUNC_LEQUAL;
+            `VX_OM_DEPTH_FUNC_GREATER,
+            `VX_OM_DEPTH_FUNC_GEQUAL  : relaxed_func = `VX_OM_DEPTH_FUNC_GEQUAL;
+            default                   : relaxed_func = `VX_OM_DEPTH_FUNC_ALWAYS;
+        endcase
+    end
+    wire monotone   = (relaxed_func != `VX_OM_DEPTH_FUNC_ALWAYS);
+    wire mode_test  = (dcrs.earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_TEST));
+    wire stencil_on = ~(& {dcrs.stencil_func_always, dcrs.stencil_zpass_keep, dcrs.stencil_zfail_keep});
+    wire mode_owned = (dcrs.earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED)) && ~stencil_on;
+    wire ez_write_w = mode_owned && dcrs.depth_d24 && monotone && dcrs.depth_writemask && ~dcrs.msaa;
+    wire exact_w    = (mode_test || mode_owned) && ~dcrs.depth_writemask;
+    wire relaxed_w  = mode_test && dcrs.depth_writemask;
+    wire [OM_DEPTH_FUNC_BITS-1:0] func_w = (ez_write_w || exact_w) ? dcrs.depth_func : relaxed_func;
+    wire enabled_w  = dcrs.depth_d24 && (ez_write_w || exact_w || relaxed_w)
+                   && (func_w != `VX_OM_DEPTH_FUNC_ALWAYS);
+
+    reg enabled, ez_write, msaa;
+    reg [OM_DEPTH_FUNC_BITS-1:0] earlyz_func;
+    always @(posedge clk) begin
+        if (reset) begin
+            enabled  <= 1'b0;
+            ez_write <= 1'b0;
+        end else begin
+            enabled  <= enabled_w;
+            ez_write <= enabled_w && ez_write_w;
+        end
+        msaa        <= dcrs.msaa;
+        earlyz_func <= func_w;
+    end
 
     // ═══════════════════════════════════════════════════════════════════════
     // Candidate depth: bit-identical to the FS late-Z (kernel PLANE_Z Q7.24 plane
@@ -110,15 +164,18 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
 
     // ═══════════════════════════════════════════════════════════════════════
     // Single-wave FSM: hold one wave, read its covered samples' committed depth,
-    // compare, narrow coverage, forward. Waves are serialized; within a wave the
-    // sample reads are pipelined (RUN issues one request per sample while the
-    // responses of earlier ones are being compared).
+    // compare, narrow coverage, write the survivors' depth (owned draws),
+    // forward. Waves are serialized; within a wave the sample reads are
+    // pipelined (RUN issues one request per sample while the responses of
+    // earlier ones are being compared). The writes are posted: the next wave's
+    // reads follow them through the same in-order scheduler queue.
     // ═══════════════════════════════════════════════════════════════════════
     localparam STATE_IDLE  = 3'd0;
     localparam STATE_EVAL1 = 3'd1;  // per-quad plane / pitch products
     localparam STATE_EVAL1B= 3'd5;  // per-quad plane sums
     localparam STATE_EVAL2 = 3'd2;  // sample 0's candidates
     localparam STATE_RUN   = 3'd3;  // issuing sample reads, comparing responses
+    localparam STATE_WRITE = 3'd6;  // issuing the survivors' depth writes
     localparam STATE_SEND  = 3'd4;  // forwarding the narrowed wave
 
     reg [2:0] state;
@@ -196,7 +253,9 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
             end
         end
     end
-    wire [SAMPLE_BITS-1:0] cand_k_n = (state != STATE_RUN) ? '0
+    // A write takes the candidates of the sample it writes.
+    wire [SAMPLE_BITS-1:0] cand_k_n = (state == STATE_WRITE) ? issue_k
+                                    : (state != STATE_RUN) ? '0
                                     : (mrsp_valid && ~rsp_hit) ? mrsp_k : next_k;
 
     // Per-pixel composition (from the registered per-quad products):
@@ -235,31 +294,8 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
         end
     end
 
-    // Reflexive relaxation of the depth func: early-Z is read-only (the ROP is
-    // the authoritative late-Z), and the committed depth we read is not causally
-    // pinned to this fragment — it may already contain this fragment's own, a
-    // co-planar (equal-depth), or a causally-later nearer write (fragments do not
-    // reach the OM strictly in submission order). So a covered pixel may be
-    // dropped only when it is STRICTLY behind the read depth. A visible fragment
-    // has cand == final-buffer depth, which is on-or-ahead of any value we read,
-    // so the strict-behind test can never cull it: enabling early-Z is
-    // image-identical regardless of read freshness or pipeline ordering. Testing
-    // with the exact func (culling on equality) is what wrongly drops such
-    // fragments. Map LESS/LEQUAL -> LEQUAL, GREATER/GEQUAL -> GEQUAL; any other
-    // (non-monotone) func never early-culls (ALWAYS keeps).
-    reg [OM_DEPTH_FUNC_BITS-1:0] earlyz_func;
-    always @(*) begin
-        case (dcrs.depth_func)
-            `VX_OM_DEPTH_FUNC_LESS,
-            `VX_OM_DEPTH_FUNC_LEQUAL  : earlyz_func = `VX_OM_DEPTH_FUNC_LEQUAL;
-            `VX_OM_DEPTH_FUNC_GREATER,
-            `VX_OM_DEPTH_FUNC_GEQUAL  : earlyz_func = `VX_OM_DEPTH_FUNC_GEQUAL;
-            default                   : earlyz_func = `VX_OM_DEPTH_FUNC_ALWAYS;
-        endcase
-    end
-
     // Depth compare per pixel (a = candidate, b = committed & mask). pix_pass is
-    // the KEEP decision (reflexive-relaxed); a pixel is culled iff ~pix_pass.
+    // the KEEP decision; a pixel is culled iff ~pix_pass.
     wire [NUM_PIX-1:0] pix_pass;
     for (genvar p = 0; p < NUM_PIX; ++p) begin : g_cmp
         wire [23:0] committed = mrsp_data[p][23:0] & 24'(OM_DEPTH_MASK);
@@ -302,12 +338,20 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     // image-identical (a fully-culled wave contributes no pixels).
     wire wave_all_empty = ~(| wave_mask);
 
-    // A sample no pixel covers is skipped without a read.
+    // A sample no pixel covers is skipped without a read; after the compare, a
+    // sample no pixel kept is skipped without a write. With several ocache
+    // ports, a read of an owned draw waits until the engine's earlier writes
+    // reach the ocache. They release it: writes wait only for ocache input
+    // space, and the ocache drains them without waiting on any early-Z read.
+    // Stress case: two banks, owned draw (gfx_raster-earlyz-write-banks2).
+    localparam RAW_HOLD = (OCACHE_NUM_REQS > 1);
     wire run         = (state == STATE_RUN);
-    wire issue_step  = run && ~issue_done && (mreq_fire || ~(| issue_cov));
+    wire write       = (state == STATE_WRITE);
+    wire issue_hold  = RAW_HOLD && run && ez_write && raw_hold;
+    wire issue_step  = (run || write) && ~issue_done && (mreq_fire || ~(| issue_cov));
     wire issue_done_n = issue_done || (issue_step && issue_last);
 
-    assign mreq_valid = run && ~issue_done && (| issue_cov);
+    assign mreq_valid = (run || write) && ~issue_done && (| issue_cov) && ~issue_hold;
     assign mrsp_ready = run && rsp_hit;
 
     always @(posedge clk) begin
@@ -359,6 +403,19 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
                     end
                 end
                 if (issue_done_n && (pending_n == '0)) begin
+                    issue_k    <= '0;
+                    sample_off <= '0;
+                    issue_done <= 1'b0;
+                    state      <= ez_write ? STATE_WRITE : STATE_SEND;
+                end
+            end
+            STATE_WRITE: begin
+                if (issue_step && ~issue_last) begin
+                    issue_k    <= issue_k + SAMPLE_BITS'(1);
+                    sample_off <= sample_off + W_ADDR_BITS'(dcrs.zbuf_sample_stride);
+                end
+                issue_done <= issue_done_n;
+                if (issue_done_n) begin
                     state <= STATE_SEND;
                 end
             end
@@ -384,19 +441,20 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     assign stamps_out = enabled ? wave_stamps_n                              : stamps_in;
     assign ready_in   = enabled ? fsm_accept                                 : ready_out;
 
-    // ── Memory batch read (through the ocache) ───────────────────────────
-    // A request's tag is its sample.
+    // ── Memory batch read / write (through the ocache) ───────────────────
+    // A read's tag is its sample. A write stores the candidate in the depth
+    // bytes and leaves the stencil byte alone; writes get no response.
     localparam SCHED_TAG_WIDTH = UUID_WIDTH + SAMPLE_BITS;
     wire [SCHED_TAG_WIDTH-1:0] mrsp_tag;
+    wire wr_dequeued;
 
     wire [NUM_PIX-1:0][OCACHE_ADDR_WIDTH-1:0] mreq_addr;
-    for (genvar p = 0; p < NUM_PIX; ++p) begin : g_mreq_addr
-        assign mreq_addr[p] = OCACHE_ADDR_WIDTH'(pix_waddr_n[p]);
-    end
-
-    wire [NUM_PIX-1:0][OCACHE_WORD_SIZE-1:0] mreq_byteen;
-    for (genvar p = 0; p < NUM_PIX; ++p) begin : g_mreq_byteen
-        assign mreq_byteen[p] = {OCACHE_WORD_SIZE{1'b1}};
+    wire [NUM_PIX-1:0][OCACHE_WORD_SIZE-1:0]  mreq_byteen;
+    wire [NUM_PIX-1:0][OCACHE_WORD_SIZE*8-1:0] mreq_data;
+    for (genvar p = 0; p < NUM_PIX; ++p) begin : g_mreq
+        assign mreq_addr[p]   = OCACHE_ADDR_WIDTH'(pix_waddr_n[p]);
+        assign mreq_byteen[p] = write ? OCACHE_WORD_SIZE'(4'b0111) : {OCACHE_WORD_SIZE{1'b1}};
+        assign mreq_data[p]   = (OCACHE_WORD_SIZE*8)'(pix_cand_n[p]);
     end
 
     VX_lsu_mem_if #(
@@ -416,7 +474,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
         .CORE_QUEUE_SIZE(`VX_CFG_RASTER_MEM_QUEUE_SIZE),
         .UUID_WIDTH   (UUID_WIDTH),
         .RSP_PARTIAL  (0),
-        .RW_ENABLE    (0),
+        .RW_ENABLE    (1),
         .MEM_OUT_BUF  (2),
         .CORE_OUT_BUF (2)
     ) mem_scheduler (
@@ -425,19 +483,19 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
 
         // Input request
         .core_req_valid (mreq_valid),
-        .core_req_rw    (1'b0),
+        .core_req_rw    (write),
         .core_req_mask  (issue_cov),
         .core_req_byteen(mreq_byteen),
         .core_req_addr  (mreq_addr),
         .core_req_user  ('0),
-        .core_req_data  ('0),
+        .core_req_data  (mreq_data),
         .core_req_tag   (SCHED_TAG_WIDTH'(issue_k)),
         .core_req_ready (mreq_ready),
         `UNUSED_PIN (core_req_ready_rd),
         `UNUSED_PIN (core_req_ready_wr),
         `UNUSED_PIN (req_queue_empty),
         `UNUSED_PIN (req_queue_sent),
-        `UNUSED_PIN (req_queue_rw_notify),
+        .req_queue_rw_notify (wr_dequeued),
 
         // Output response
         .core_rsp_valid (mrsp_valid),
@@ -489,7 +547,67 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     );
 
     // Busy while any wave is mid-flight (drain must cover in-flight depth reads).
-    assign busy = enabled && (state != STATE_IDLE);
+    assign busy = (state != STATE_IDLE);
+
+    // A write is on its way out from its request until its last word leaves
+    // the scheduler's output buffer. The scheduler queue holds a write until
+    // its last word moves to that buffer, which then shows it at its head: the
+    // wave's reads all returned before its writes issued, so nothing older is
+    // ahead of them.
+    wire wr_enqueued = mreq_fire && write;
+    localparam WRQ_BITS = `CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE+1); // 0..queue size
+    reg [WRQ_BITS-1:0] wr_queued;
+    always @(posedge clk) begin
+        if (reset) begin
+            wr_queued <= '0;
+        end else begin
+            wr_queued <= wr_queued + WRQ_BITS'(wr_enqueued) - WRQ_BITS'(wr_dequeued);
+        end
+    end
+    assign wr_busy = (wr_queued != '0) || (lsu_mem_if.req_valid && lsu_mem_if.req_data.rw);
+
+    `RUNTIME_ASSERT(~(mreq_valid && write && ~ez_write),
+        ("%t: *** %s: depth write outside an owned draw", $time, INSTANCE_ID))
+    `RUNTIME_ASSERT(~(wr_dequeued && (wr_queued == '0) && ~wr_enqueued),
+        ("%t: *** %s: depth write count underflow", $time, INSTANCE_ID))
+
+`ifdef SIMULATION
+    // RAW within the slice: a read issued after this slice wrote the word in
+    // the same draw returns the written value (nothing else writes depth in an
+    // owned draw, and the slice owns its pixels).
+    logic [23:0] raw_shadow [logic [OCACHE_ADDR_WIDTH-1:0]];
+    reg [RASTER_SAMPLES-1:0][NUM_PIX-1:0][OCACHE_ADDR_WIDTH-1:0] raw_rd_addr;
+    function automatic void raw_shadow_write(logic [OCACHE_ADDR_WIDTH-1:0] addr, logic [23:0] value);
+        raw_shadow[addr] = value;
+    endfunction
+    always @(posedge clk) begin
+        if (reset || draw_start) begin
+            raw_shadow.delete();
+        end else begin
+            if (mreq_fire && write) begin
+                for (integer p = 0; p < NUM_PIX; ++p) begin
+                    if (issue_cov[p]) begin
+                        raw_shadow_write(mreq_addr[p], pix_cand_n[p]);
+                    end
+                end
+            end
+            if (mreq_fire && ~write) begin
+                raw_rd_addr[issue_k] <= mreq_addr;
+            end
+            if (mrsp_fire && ez_write) begin
+                for (integer p = 0; p < NUM_PIX; ++p) begin
+                    if (rsp_cov[p] && raw_shadow.exists(raw_rd_addr[mrsp_k][p])) begin
+                        `ASSERT(raw_shadow[raw_rd_addr[mrsp_k][p]] == mrsp_data[p][23:0],
+                            ("%t: *** %s: depth read 0x%0h returned 0x%0h, slice wrote 0x%0h", $time, INSTANCE_ID,
+                             raw_rd_addr[mrsp_k][p], mrsp_data[p][23:0], raw_shadow[raw_rd_addr[mrsp_k][p]]));
+                    end
+                end
+            end
+        end
+    end
+`else
+    `UNUSED_VAR (draw_start)
+`endif
 
 `ifdef PERF_ENABLE
     wire [NUM_PIX-1:0] perf_culled_lanes = mrsp_fire ? (rsp_cov & ~pix_pass) : '0;

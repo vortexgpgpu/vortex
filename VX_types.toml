@@ -478,6 +478,21 @@ VX_OM_DEPTH_FUNC_GEQUAL   = 5
 VX_OM_DEPTH_FUNC_GREATER  = 6
 VX_OM_DEPTH_FUNC_NOTEQUAL = 7
 
+# Early-Z mode (VX_DCR_OM_EARLYZ_SAFE), from what the fragment shader can do to
+# the depth test. With depth writes off early-Z tests read-only with the draw's
+# function in either mode; the depth cannot move during the draw.
+# TEST: no depth export, but it may discard or write the sample mask. Early-Z
+#   rejects read-only, dropping only fragments strictly behind (the OM may still
+#   be writing nearer depth), and the OM tests and writes depth exactly.
+# OWNED: no depth export, discard or sample-mask write. Early-Z is the depth
+#   test of record: on a single-sample D24S8 target with a monotone function it
+#   tests with the draw's function and writes depth in primitive order before
+#   shading, and the OM writes no depth. Other OWNED draws with depth writes,
+#   and every OWNED draw with a stencil test, stay late-Z.
+VX_OM_EARLYZ_OFF   = 0
+VX_OM_EARLYZ_TEST  = 1
+VX_OM_EARLYZ_OWNED = 2
+
 VX_OM_STENCIL_OP_KEEP      = 0
 VX_OM_STENCIL_OP_ZERO      = 1
 VX_OM_STENCIL_OP_REPLACE   = 2
@@ -676,9 +691,7 @@ VX_DCR_OM_BLEND_MODE        = 0x08E
 VX_DCR_OM_BLEND_FUNC        = 0x08F
 VX_DCR_OM_BLEND_CONST       = 0x090
 VX_DCR_OM_LOGIC_OP          = 0x091
-# Early-Z safety gate: driver sets 1 when the FS has no depth-export and the
-# depth func is monotonic (LESS/LEQUAL), permitting the raster unit to cull
-# occluded fragments against committed depth before shading. 0 = full late-Z only.
+# Early-Z mode of the draw (VX_OM_EARLYZ_*). OFF = late-Z only; resets OFF.
 VX_DCR_OM_EARLYZ_SAFE       = 0x092
 # Fragment-export aperture. The shader exports a
 # fragment by STORING to VX_MEM_OM_BASE_ADDR + offset; the cluster's OM steer

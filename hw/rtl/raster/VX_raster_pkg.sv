@@ -37,13 +37,17 @@ typedef struct packed {
     logic                           msaa;          // 4 samples per pixel
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     // Early-Z: shared depth-buffer config snooped from the OM depth DCRs. The
-    // raster unit reads committed depth and culls occluded fragments before the
-    // packer when earlyz_safe is set (monotonic func, no FS depth-export).
+    // raster unit tests covered samples against the depth buffer before the
+    // packer, in the draw's early-Z mode (VX_OM_EARLYZ_*).
     logic [`RASTER_ADDR_BITS-1:0]   zbuf_addr;     // Depth buffer base address (block)
     logic [OM_PITCH_BITS-1:0]   zbuf_pitch;    // Depth buffer row pitch (bytes)
     logic [OM_SAMPLE_STRIDE_BITS-1:0] zbuf_sample_stride; // words between its sample images
     logic [OM_DEPTH_FUNC_BITS-1:0] depth_func; // Depth compare function
-    logic                           earlyz_safe;   // 1 = early-Z cull permitted
+    logic                           depth_writemask;
+    logic [1:0]                     stencil_func_always; // per face {back, front}
+    logic [1:0]                     stencil_zpass_keep;
+    logic [1:0]                     stencil_zfail_keep;
+    logic [OM_EARLYZ_MODE_BITS-1:0] earlyz_mode;
     logic                           depth_d24;     // D24S8 target: the only plane early-Z tests
 `endif
 } raster_dcrs_t;

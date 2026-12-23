@@ -484,6 +484,7 @@ public:
       raster_core_->earlyz_req_out.at(i).bind(&ocache_arb_->ReqIn.at(2 * i + 1), 2);
       ocache_arb_->RspOut.at(2 * i + 1).bind(&raster_core_->earlyz_rsp_in.at(i));
     }
+    raster_core_->earlyz_wr_busy_out.bind(&om_core_->earlyz_wr_busy_in, 0);
 #endif
 
     // rcache memory side → l2arb.
