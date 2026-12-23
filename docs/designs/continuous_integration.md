@@ -835,10 +835,11 @@ report and a shard that ran too long records what it finished.
 **A hung case fails alone.** Each case is killed (its whole process group)
 after `VX_CI_CASE_TIMEOUT_FACTOR` (4) times the wall time CI recorded for it,
 plus its sim group's build, never under `VX_CI_CASE_TIMEOUT_MIN` (1800 s), or
-under that plus `FSIM_COLD_BUILD_S` (2400 s) for a case that builds an fsim
-model: a 32-thread core compiles cold for 1400 to 2200 s on a hosted runner,
-and a build killed part way leaves nothing in the class store, so a lower limit
-would fail the case on every run. A case's own `timeout:` wins
+under that plus `COLD_BUILD_S` (2400 s) for a case that builds an RTL engine's
+model: on fsim a 32-thread core compiles cold for 1400 to 2200 s on a hosted
+runner, and a build killed part way leaves nothing in the class store; Verilator
+keeps nothing between runs and took about 2000 s for a 64-thread core
+(`verilator_only` cases). A lower limit would fail the case on every run. A case's own `timeout:` wins
 (`testcase.case_timeout`). Under that limit the case
 also gets `VORTEX_CP_POLL_TIMEOUT_S` of half of it, so a device command the CP
 leaves unretired aborts with the driver's queue and CP diagnostic instead of
