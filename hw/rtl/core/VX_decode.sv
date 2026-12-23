@@ -744,7 +744,7 @@ module VX_decode import
             INST_EXT4: begin
                 case (funct3)
                 `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
-                    // vx_ldm/vx_stm: a matrix fragment, expanded into one flw/fsw
+                    // vx_ldm/vx_stm: a matrix fragment, expanded into one lw/sw
                     // per register. imm[2:0] is the fragment shape; a bytesel
                     // offset of 2 (4 registers) or 3 (8) marks the access as a fragment.
                     3'h0: begin
@@ -779,7 +779,7 @@ module VX_decode import
                     end
                 `endif
                 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
-                    // vx_flw.d/.q: 2 or 4 words into an aligned FP register
+                    // vx_flw.d/.q: 2 or 4 words into an aligned x-register
                     // group, one LSU instruction. Each of its words is a slot of
                     // XLEN bits, which the LSU serves in phases; the bytesel
                     // group field carries the log2 register count.
@@ -801,8 +801,8 @@ module VX_decode import
                             `DECODE_TRAP_UOP;
                         end
                     end
-                    // vx_fsw.d/.q: 2 or 4 words of an aligned FP register group,
-                    // expanded into fsw uops; the bytesel offset carries the
+                    // vx_fsw.d/.q: 2 or 4 words of an aligned x-register group,
+                    // expanded into sw uops; the bytesel offset carries the
                     // group size.
                     3'h5, 3'h6: begin
                         ex_type = EX_LSU;
@@ -1332,7 +1332,7 @@ module VX_decode import
                         // distance (rs2) and attribute (rs3) it decided. No writeback.
                         op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_CB_RET);
                         // The shared decode above latches count from rs2, which for
-                        // a verdict is a real FP register, not x0. op_args is a
+                        // a verdict is a real register, not x0. op_args is a
                         // union: leave no field of a variant holding a stray value.
                         op_args.rtuw.count = '0;
                         `USED_IREG (rs1);  // action (ACCEPT/IGNORE/TERMINATE)

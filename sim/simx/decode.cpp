@@ -1489,14 +1489,14 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
 #ifdef VX_CFG_EXT_RTU_ENABLE
     case 7: { // RTU — single-issue trace / register-window wait.
               // Both are macro-ops: the per-warp sequencer (RtuUopGen)
-              // expands them into the micro-ops that stream the f0..f7 ray
+              // expands them into the micro-ops that stream the a0..a7 ray
               // window into the pool slot (TRACE) or retire the hit window
               // (WAIT). funct2 selects:
               //   sub_op=0  TRACE  rd=handle, rs1=lane-packed config
               //   sub_op=1  WAIT   rd=status, rs1=handle
               //   sub_op=2  TRACE.PL  as TRACE, rs2=per-lane flags|cull,
               //                       rs3=per-lane scene
-              // The f0..f7 ray window / f0..f2 + t3..t5 hit window are read
+              // The a0..a7 ray window / a0..a2 + t3..t5 hit window are read
               // and written by HW convention (see RtuUopGen), so the
               // architectural encoding names only rd/rs1.
       instr->set_fu_type(FUType::SFU);
@@ -1640,9 +1640,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
 #else
   __unused(rwin);
 #endif
-
-  // Writing FP CSR state makes mstatus.FS Dirty; under Zfinx FP results land
-  // in x registers, which do not.
 
   return instr;
 }

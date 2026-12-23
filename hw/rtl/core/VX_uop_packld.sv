@@ -22,16 +22,16 @@
 //   loads signed (LB/LH) and writes every byte from its element up, so the
 //   packed word is sign-extended to XLEN, as Zfinx holds a single in an x
 //   register.
-//   pack==3 (vx_fsw.d/.q) → 2 or 4 plain fsw uops (a wide load, vx_flw.d/.q,
+//   pack==3 (vx_fsw.d/.q) → 2 or 4 plain sw uops (a wide load, vx_flw.d/.q,
 //   is one LSU instruction and does not come here)
-//   pack==3 with bytesel offset 2/3 (vx_ldm, vx_stm) → 4/8 flw/fsw, one per
+//   pack==3 with bytesel offset 2/3 (vx_ldm, vx_stm) → 4/8 lw/sw, one per
 //   register of a matrix fragment
 //
 // A pack-load uop encodes its index in op_args.lsu.offset[1:0]; the LSU AGU
 // reads pack (non-zero) to identify it and computes
 //   eff_rs1[lane] = rs1[lane] + rs2[lane] * uop_idx   (shift-and-add)
 // A wide uop carries word k in offset[3:2] and register fs2+k, and leaves
-// with pack cleared, so the LSU sees a plain fsw.
+// with pack cleared, so the LSU sees a plain sw.
 // A fragment uop e moves element e of the fragment, column by column: it
 // reads its base from rs1 | grp(e), ORs its column into the immediate (whose
 // low 3 bits hold the shape) and moves register fd/fs2 + reg(e), where the
@@ -102,7 +102,7 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     // Decode leaves a packed load's offset zero, and a wide access's offset and
     // register have their low group bits clear, so each uop ORs its index in:
     // into offset[1:0] for a packed load; into offset[3:2] (word k) and the
-    // register (fs2+k) for a wide store, which becomes a plain fsw.
+    // register (fs2+k) for a wide store, which becomes a plain sw.
     // A fragment uop replaces offset[2:0] (the shape) with its column and adds
     // its register offset, through the same adder the wide uops use.
 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE

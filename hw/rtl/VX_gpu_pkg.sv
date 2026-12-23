@@ -306,8 +306,8 @@ package VX_gpu_pkg;
     localparam AMO_CMP_BITS = 64;
     `PACKAGE_ASSERT(`VX_CFG_XLEN == 32)
     `PACKAGE_ASSERT(`VX_CFG_EXT_A_ENABLED != 0)
-    // The LSU tells a pair atomic by its 8-byte operation type, which on a
-    // 32-bit hart an FLD would otherwise share.
+    // The LSU tells a pair atomic by its 8-byte operation type, which no
+    // other access of a 32-bit hart has (Zdinx is XLEN 64 only).
     `PACKAGE_ASSERT(`VX_CFG_FLEN == 32)
 `else
     localparam AMO_CMP_BITS = `VX_CFG_XLEN;

@@ -124,7 +124,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire req_is_pair_hi  = 1'b0;
 `endif
 
-    // Wide FP loads (vx_flw.d/.q, LSU_WIDE_ENABLE): one instruction whose
+    // Wide loads (vx_flw.d/.q, LSU_WIDE_ENABLE): one instruction whose
     // threads each read 2 or 4 words. The packet is served in passes of one
     // request each; a request's lanes carry XLEN-bit slots, thread-major: lane
     // l of pass j serves slot f = j * NUM_LANES + l, which is slot f % S of the
