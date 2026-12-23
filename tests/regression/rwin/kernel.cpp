@@ -5,45 +5,66 @@
 // field, rs3's into funct3. Every asm block leaves the windows at zero.
 #define RWIN(d, s1, s2, s3) ".insn r 0x5B, " #s3 ", 1, x" #d ", x" #s1 ", x" #s2 "\n\t"
 
+// Windowed asm is assembled without C: the window applies to the fields of
+// the expanded instruction, and a compressed form can move a register to
+// another field (c.mv reads rs2, c.add may swap its sources), which the
+// assembler, seeing only x0-x31, does not know is windowed.
+#define NORVC_BEGIN ".option push\n\t.option norvc\n\t"
+#define NORVC_END ".option pop\n\t"
+
+// The trap handler, in window 0: returns past the trapping word with t0 + 1.
+// mtvec is one per core, so every warp installs this same handler and none
+// puts the old value back (another warp may not have trapped yet).
+__asm__(".section .text.rwin_trap_handler,\"ax\",@progbits\n"
+        ".balign 4\n"
+        ".globl rwin_trap_handler\n"
+        "rwin_trap_handler:\n"
+        "  csrr t1, mepc\n"
+        "  addi t1, t1, 4\n"
+        "  csrw mepc, t1\n"
+        "  addi t0, t0, 1\n"
+        "  mret\n"
+        ".previous\n");
+extern "C" void rwin_trap_handler();
+
 // Takes an illegal-instruction trap with every field in window 1: x5 (t0) = a
 // and x37 = b before it. The handler, which must run in window 0, adds 1 to t0
 // and returns past the trap; back in window 1, x5 names x37 again and gets 2
 // added. hv = t0 = a + 1 and rv = x37 = b + 2 when the trap saves the windows,
 // enters the handler in window 0 and mret restores them. pad sets where the
 // window write sits in its 8-byte fetch word: at the lower half it fuses with
-// the trapping word, at the upper half decode takes it alone.
+// the trapping word, at the upper half decode takes it alone. With C the
+// alignment is emitted under rvc: linker relaxation moves the code after it,
+// and only a pad that allows a 2-byte nop can be trimmed to the final boundary
+// (a norvc pad is fixed at assembly time).
+#ifdef __riscv_compressed
+#define RWIN_ALIGN8 ".option rvc\n\t.balign 8\n\t.option norvc\n\t"
+#else
+#define RWIN_ALIGN8 ".balign 8\n\t"
+#endif
+
+// clang-format off
 #define RWIN_TRAP(pad, hv, rv)                                             \
   __asm__ volatile(                                                     \
-    ".option push\n\t"                                                  \
-    ".option norvc\n\t"                                                 \
+    NORVC_BEGIN                                                         \
+    "csrw mtvec, %[tv]\n\t"                                             \
     "mv t0, %[a]\n\t"                                                   \
     RWIN(1, 0, 0, 0) "addi x5, %[b], 0\n\t"                             \
     RWIN(0, 0, 0, 0)                                                    \
-    "la t1, 1f\n\t"                                                     \
-    "csrrw t2, mtvec, t1\n\t"                                           \
-    ".balign 8\n\t"                                                     \
+    RWIN_ALIGN8                                                         \
     pad                                                                 \
     RWIN(1, 1, 1, 1)                                                    \
     ".word 0\n\t"                                                       \
     "addi x5, x5, 2\n\t"                                                \
     RWIN(0, 0, 0, 0)                                                    \
-    "csrw mtvec, t2\n\t"                                                \
     "mv %[h], t0\n\t"                                                   \
     RWIN(0, 1, 0, 0) "addi %[r], x5, 0\n\t"                             \
     RWIN(0, 0, 0, 0)                                                    \
-    "j 3f\n\t"                                                          \
-    ".balign 4\n"                                                       \
-    "1:\n\t"                                                            \
-    "csrr t1, mepc\n\t"                                                 \
-    "addi t1, t1, 4\n\t"                                                \
-    "csrw mepc, t1\n\t"                                                 \
-    "addi t0, t0, 1\n\t"                                                \
-    "mret\n"                                                            \
-    "3:\n\t"                                                            \
     ".option pop"                                                       \
     : [h] "=&r"(hv), [r] "=&r"(rv)                                      \
-    : [a] "r"(a), [b] "r"(b)                                            \
-    : "t0", "t1", "t2", "memory")
+    : [a] "r"(a), [b] "r"(b), [tv] "r"(rwin_trap_handler)               \
+    : "t0", "t1", "memory")
+// clang-format on
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto src = reinterpret_cast<const uint32_t*>(arg->src_addr);
@@ -56,17 +77,21 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint32_t* out = dst + gid * CHK_COUNT;
   uint32_t r0, r1, r2, r3, r4, h5, r5, h6, r6;
 
+  // clang-format off
   // x37 = a, x69 = b, r0 = x37 + x69 (rs1 and rs2 in different windows)
   __asm__ volatile (
+    NORVC_BEGIN
     RWIN(1, 0, 0, 0) "addi x5, %[a], 0\n\t"
     RWIN(2, 0, 0, 0) "addi x5, %[b], 0\n\t"
     RWIN(0, 1, 2, 0) "add %[r], x5, x5\n\t"
     RWIN(0, 0, 0, 0)
+    NORVC_END
     : [r] "=&r"(r0) : [a] "r"(a), [b] "r"(b));
 
   // x102 = a + 1, x103 = b * b, x96 = a + 2, r1 = x102 + x103,
   // r2 = x96 + x102 + x0: field 0 is x96 in window 3, x0 only in window 0
   __asm__ volatile (
+    NORVC_BEGIN
     RWIN(3, 0, 0, 0)
     "addi x6, %[a], 1\n\t"
     "mul x7, %[b], %[b]\n\t"
@@ -77,23 +102,28 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     RWIN(0, 0, 0, 0)
     "addi x0, %[a], 5\n\t"
     "add %[r2], %[r2], x0\n\t"
+    NORVC_END
     : [r1] "=&r"(r1), [r2] "=&r"(r2) : [a] "r"(a), [b] "r"(b));
 
   // x225 = a, r3 = x225, through FP moves (Zfinx FP operands are x registers)
   __asm__ volatile (
+    NORVC_BEGIN
     RWIN(7, 0, 0, 0) "fsgnj.s x1, %[a], %[a]\n\t"
     RWIN(0, 7, 7, 0) "fsgnj.s %[r], x1, x1\n\t"
     RWIN(0, 0, 0, 0)
+    NORVC_END
     : [r] "=&r"(r3) : [a] "r"(a));
 
   // x200 = a ^ 0x55; normal code in between cannot reach it
-  __asm__ volatile (RWIN(6, 0, 0, 0) "xori x8, %[a], 0x55\n\t" RWIN(0, 0, 0, 0) :: [a] "r"(a));
+  __asm__ volatile (NORVC_BEGIN RWIN(6, 0, 0, 0) "xori x8, %[a], 0x55\n\t" RWIN(0, 0, 0, 0) NORVC_END :: [a] "r"(a));
   uint32_t sum = 0;
   for (uint32_t i = 0; i < (a & 7) + 4; ++i) {
     sum += src[(gid + i) % arg->num_points] ^ i;
   }
   __asm__ volatile ("" :: "r"(sum));
-  __asm__ volatile (RWIN(0, 6, 0, 0) "addi %[r], x8, 0\n\t" RWIN(0, 0, 0, 0) : [r] "=&r"(r4));
+  __asm__ volatile (NORVC_BEGIN RWIN(0, 6, 0, 0) "addi %[r], x8, 0\n\t" RWIN(0, 0, 0, 0) NORVC_END : [r] "=&r"(r4));
+
+  // clang-format on
 
   RWIN_TRAP("", h5, r5);
   RWIN_TRAP("nop\n\t", h6, r6);

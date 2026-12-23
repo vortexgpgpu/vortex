@@ -109,6 +109,15 @@ The fetch word is 4 bytes with C, so no window write is fused: every one is
 consumed alone (§3.7) and costs its own schedule, fetch and decode step. Both
 instructions stay 32-bit encodings; there is no compressed form.
 
+The windows apply to the fields of the expanded instruction. A compressed form
+can put a register in another field than its 32-bit form: `c.mv rd, rs` expands
+to `add rd, x0, rs` (the source in rs2), and LLVM compresses `add rd, rs1, rd`
+to `c.add rd, rs1` by swapping the sources. Hand-written windowed asm is
+therefore assembled under `.option norvc` (`tests/regression/rwin`, the sgemmx
+main loop); the compiler must not compress an instruction whose registers are
+windowed, which vortexgpgpu/llvm#6 does not yet ensure (the `rp_softmax` C build
+at XLEN 64 reads a wrong register).
+
 ### 2.4 Fixed register blocks
 
 Units that read or write a fixed block of registers keep it at `x32` and up,
