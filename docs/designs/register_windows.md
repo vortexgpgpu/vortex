@@ -330,7 +330,7 @@ sorting network).
 
 ### 6.2 SimX model
 
-SimX mirrors each RTL behaviour; the parity cases compare the cycle counts.
+SimX mirrors each RTL behaviour; the CI cases check results only (§6.1), so cycle agreement is checked by hand.
 
 | behaviour | RTL | SimX |
 |---|---|---|
