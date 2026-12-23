@@ -5,6 +5,7 @@ defaults:
   - 32
   - 64
   tier: smoke
+  known_issue: "Zfinx toolchain gap: the prebuilt Mesa vortexpipe compiles shaders for rv32imaf/ilp32f (rv64imafd/lp64d) with F registers; it needs a rebuild for Zfinx (ilp32/lp64) in the prebuilt toolchain"
 tests:
 # isa-1 is the only simx run of the suite's single-test scenarios (the
 # commented ids below), so -k keeps it going past a failing test: every

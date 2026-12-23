@@ -5,6 +5,7 @@ defaults:
   - 32
   - 64
   tier: smoke
+  known_issue: "Zfinx toolchain gap: the prebuilt pocl requires misa.F and builds kernels for ilp32f/lp64d with F registers; it needs a rebuild for Zfinx (ilp32/lp64) in the prebuilt toolchain"
 tests:
 - id: opencl-1
   via: make-run

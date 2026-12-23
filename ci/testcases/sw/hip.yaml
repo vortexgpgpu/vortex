@@ -5,6 +5,7 @@ defaults:
   - 32
   - 64
   tier: smoke
+  known_issue: "Zfinx toolchain gap: chipStar runs on the prebuilt pocl, which requires misa.F and builds kernels for ilp32f/lp64d; both need a rebuild for Zfinx (ilp32/lp64) in the prebuilt toolchain"
 tests:
 - id: hip-1
   via: make-run

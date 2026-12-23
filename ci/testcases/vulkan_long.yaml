@@ -17,6 +17,7 @@ defaults:
   xlen:
   - 32
   tier: long
+  known_issue: "Zfinx toolchain gap: the prebuilt Mesa vortexpipe compiles shaders for rv32imaf/ilp32f (rv64imafd/lp64d) with F registers; it needs a rebuild for Zfinx (ilp32/lp64) in the prebuilt toolchain"
 tests:
 - {id: long-noraster-tess, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, vars: {NO_RASTER: 1}, timeout: 57600,
    touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_tess.h, tests/vulkan/tess]}
