@@ -855,9 +855,27 @@ and 90 minutes for the other cells: the same cases run up to 1.8 times slower
 on one runner than on another. A case no run has recorded on its XLEN weighs
 its `est_s`, else its time on the other XLEN, else 120 seconds.
 
-**A new push supersedes the previous run** on the same pull request or
-branch, which is cancelled. A run on the default branch is keyed by its
-commit and never cancelled.
+**The default branch goes first on the hosted runners.** The org's
+workflows share 20 hosted job slots, and GitHub starts queued jobs in the order
+they were queued, whatever their branch. These rules keep the default branch's
+runs from waiting behind pull requests and behind each other:
+
+| rule | where | effect |
+|---|---|---|
+| a push runs CI on the default branch only | `ci.yml` `on.push.branches` | a pull request's commit runs once (its `pull_request` run), not twice; a branch without a pull request runs CI by dispatch |
+| a new push supersedes the previous run on the same pull request or branch, which is cancelled | `ci.yml` `concurrency` | a superseded commit frees its slots at once |
+| the default branch's pushes share one concurrency group that never cancels the run in flight | `ci.yml` `concurrency` | GitHub keeps that run and only the newest push waiting, and cancels a waiting run a newer push replaces: a merge waits for at most one master run, never for a backlog. The newest run covers the skipped commits, as a push plans from the last commit CI passed (below). The default branch's schedule and dispatch runs keep a group per commit |
+| optional: a pull request's `tests` run at most `CI_PR_MAX_PARALLEL` cells at a time (repository variable; unset, no cap) | `ci.yml` `tests.strategy.max-parallel` | one large pull request cannot hold the slots; the default branch's runs are never capped |
+| closing a pull request cancels its unfinished runs | `cancel-closed-pr.yml` (§4.7) | a closed pull request's run, which nothing will merge, frees its slots |
+
+The first rule costs a branch without a pull request its automatic run.
+The cap is off by default because it is static: GitHub holds a capped run's
+cells back even while the other slots sit idle, so a lone large pull request
+would take up to 2.5 times longer (8 of 20 slots) with no default-branch run to
+make room for. Set `CI_PR_MAX_PARALLEL` in the repository's variables (8
+leaves 12 slots to the default branch) only when its runs still wait behind
+pull requests; unset it again to remove the cap. Neither needs a change to the
+workflow.
 
 | event | drivers | tiers |
 |---|---|---|
@@ -976,7 +994,7 @@ qualifying pushes, and a disabled workflow's schedule never fires:
 
 | step | where |
 |---|---|
-| arm | `ci.yml`'s `plan` job enables it on a push to master that touches `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `asic_gate.yaml` or baselines, or the workflow; an indeterminate diff arms it too |
+| arm | `ci.yml`'s `plan` job enables it on a push to master that touches `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `asic_gate.yaml` or baselines, or the workflow; an indeterminate diff arms it too. The diff runs from the newest earlier master push whose run reached the arming step: a push whose run a newer one replaced while waiting (§4.1) never armed, so its changes stay in the diff. It does not run from the last green commit: a red master would re-arm the same inputs on every push |
 | disarm | the scheduled run disables it as its first step, so a push that lands while it synthesizes re-arms the next night |
 | retry | a build error re-enables it; a pass or a regression is a verdict, and its run is the record |
 
@@ -1016,6 +1034,20 @@ A manual dispatch with `gpu: true` runs the catalog's `gpu` case instead
 time, up to two hours each, since each needs 36-43 GB of memory.
 
 ---
+
+### 4.7 `cancel-closed-pr.yml`
+
+Closing a pull request cancels nothing: a run started before the close keeps
+its jobs on the hosted slots until it ends, and the `ci.yml` concurrency group
+cancels a run only for a newer push. On `pull_request_target` `closed`, merged
+or not, one job force-cancels every unfinished `pull_request` run of the pull
+request's head commit started before the close (a plain cancel leaves queued
+jobs waiting for a slot). It cancels nothing when the pull request was reopened
+before the job got a slot, and spares a run tied to another pull request, or a
+run tied to none (a fork's) while another open pull request has the same head
+commit. `pull_request_target` gives a fork's pull request a token that can
+cancel; the job checks out nothing and runs none of the pull request's code,
+only the Actions API on the event's fields.
 
 ## 5. Running locally and coverage
 
