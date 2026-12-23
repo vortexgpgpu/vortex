@@ -892,6 +892,9 @@ tests:
   drivers:
   - simx
   - rtlsim
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/core/VX_mem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu,
+            sim/simx/mem/local_mem, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h,
+            tests/regression/umma_ops/]
   app: umma_ops
   xlen: [32]
   args: -m2 -n64 -i64 -c4
