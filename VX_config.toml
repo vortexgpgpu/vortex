@@ -837,10 +837,10 @@ VX_CFG_TCU_FEDP2K = false
 # Block-geometry K (mirrors VX_tcu_pkg's TCU_TC_K derivation).
 tcu_tc_k = "expr: 1 << (clog2($VX_CFG_NUM_THREADS) // 2)"
 # The FEDP input width is TC_K words, doubled by FEDP2K (VX_tcu_pkg's
-# TCU_WG_FEDP_K); each backend builds its adder tree for that width. A header
-# can choose only at the top of a value, so each latency below picks the width
-# there. FEDP2K stays above them: a header generated with a profile then sets
-# it before it is tested.
+# TCU_WG_FEDP_K); each backend builds its adder tree for that width. A
+# generated header can branch only on a whole value (an ifdef), so each latency
+# below tests FEDP2K at its top. FEDP2K stays above them, so that a header
+# generated with a profile defines it before it is tested.
 tcu_fedp2k_k = "expr: 2 * $tcu_tc_k"
 # Per-type FEDP pipeline latency; each FEDP variant asserts the selected
 # value against its internal stage structure at elaboration.

@@ -9,7 +9,7 @@ A bug found after the change that introduced it merged. One line each, newest fi
 
 | date | bug | introduced | found by | should have caught it | action |
 |---|---|---|---|---|---|
-| 2026-12-22 | SimX tc.cp wrote zeros for half of its rows with the tensor read port and 32-byte bank rows | #779 | Maintainer review in #823 | a tc.cp case with the tensor read port on RV32 | #833 fixes SimX and adds umma_ops-cp-rdport |
+| 2026-12-22 | SimX tc.cp wrote zeros for half of its rows with the tensor read port and 32-byte bank rows | #779 | Maintainer review in #823 | X-CFG-5: no case built the tensor read port with two bank rows per memory block (RV32) | #833 fixes SimX and adds umma_ops-cp-rdport |
 | 2026-12-22 | A UMMA tc.commit that arrives beside every warp of a core overflowed the barrier arrival count, so warps left the barrier early and read wrong results | #777 | CI regression:isa-2 on RTL | a UMMA case with four warps | #830 widens the count; #813 covers the remaining widths |
 | 2026-12-22 | A hierarchical load probe blocked synthesis of the UMMA test wrapper | #777 | Beacon left LLHD operations in the DUT | logic_gate on tcu_umma | #808 excludes the simulation probe from synthesis |
 | 2026-12-21 | The default UMMA GEMM pipeline needed ten barriers on an eight-barrier core | #777 | Default app build failed its barrier assertion | make tests without a PIPE_N override | #792 derives the default stage count from the barrier budget |
