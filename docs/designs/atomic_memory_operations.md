@@ -107,7 +107,9 @@ requests**).
   holding the first misaligned lane on, the atomic's packets perform no access
   and retire through the no-response path writing nothing. Packets ahead of it
   have gone to memory, so with several LSU packets per warp their lanes
-  perform their atomics.
+  perform their atomics. A dropped last packet holds the LSU block until
+  those packets are answered, and only then retires the instruction, so the
+  next instruction's requests never join the dropped one's.
 
 The stall costs an atomic a branch's fetch bubble.
 

@@ -1263,10 +1263,21 @@ void LsuUnit::process_request_step(uint32_t b) {
 		this->check_amo(b, trace);
 	}
 	if (is_amo && state.amo_full) {
-		// performs no access: retires writing nothing
+		// performs no access: retires writing nothing. As the instruction's
+		// last packet it holds the block until the requests of its earlier
+		// packets are answered, then closes their response track, which
+		// would otherwise take the next instruction's requests.
+		uint32_t track_id = trace->eop ? state.open_track : kNoTrack;
+		if (track_id != kNoTrack && state.rsp_tracks.at(track_id).outstanding != 0) {
+			return; // stall
+		}
 		if (no_rsp_bufs_.at(b).full())
 			return; // stall
 		assert(state.remain_addrs == 0);
+		if (track_id != kNoTrack) {
+			state.rsp_tracks.release(track_id);
+			state.open_track = kNoTrack;
+		}
 		// the read slot reserved at entry
 		--state.staged_reads;
 		state.amo_full = false;
