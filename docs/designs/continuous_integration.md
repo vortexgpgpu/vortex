@@ -462,10 +462,12 @@ declaration `black_box` (`<dut>_BLACKBOX` in the catalog), Beacon keeps its
 ports.
 
 `ci/config_lint.py`, run by `ci/testcase.py lint`, holds the list to the
-configuration rules: every feature knob is on in `fullgpu64` or excluded with
-a category and a reason (a width, simulation only, an exclusive choice with
-the build that measures the other side, a feature the `sim_gate` image leaves
-off with the build that measures it, a target, a topology); a platform
+configuration rules: every feature knob, and every integer knob that switches
+a feature (`FEATURE_VALUES`, with the value that leaves it off), is on in
+`fullgpu64` or excluded with a category and a reason (a width, simulation only,
+an exclusive choice with the build that measures the other side, a feature the
+`sim_gate` image leaves off with what measures it and the change that turns it
+on, a target, a topology, no RTL); a platform
 `shape` sets shape knobs only; a variant takes one side of one exclusive
 choice; a split build turns off only what another build measures; and the
 `u55c` profile pins no value the toml derives.

@@ -5,7 +5,8 @@ linted, not generated.
 `ci/testcase.py lint` calls errors(root); each check returns its errors as
 strings, [] when it passes:
 
-  completeness  every feature knob of VX_config.toml is on in fullgpu64 (and
+  completeness  every feature knob of VX_config.toml, and every integer knob
+                that switches one (FEATURE_VALUES), is on in fullgpu64 (and
                 in fullgpu32 at XLEN 32), or sits in EXCLUDED with its reason
   layers        a platform `shape` sets shape knobs only; a build's variant
                 sets one side of one exclusive choice and what that side needs
@@ -70,26 +71,85 @@ EXCLUDED = {
         "measured_by": "the lmem_multi build"},
     "VX_CFG_LMEM_WR_ROW_ENABLE": {
         "category": "image",
-        "reason": "the row write engine, off in the sim_gate image",
-        "measured_by": "the lmem build"},
+        "reason": "the row write engine needs byte store merging (LMEM_STORE_MERGE_UNIT=1) "
+                  "beside fullgpu64's LMEM_STORE_MERGE_ENABLE; it turns on with that unit "
+                  "in the fullgpu feature-completion change, landed with the next re-record "
+                  "of the four sim_gate suites",
+        "measured_by": "the lmem build and the core, dxa, tensor_wg and amo cases"},
     "VX_CFG_LMEM_RD_ROW_ENABLE": {
         "category": "image",
-        "reason": "the row read engine, off in the sim_gate image",
-        "measured_by": "the lmem build"},
+        "reason": "the row read engine needs the row write engine; it turns on with it",
+        "measured_by": "the lmem build and the core, dxa and amo cases"},
     "VX_CFG_LMEM_TCU_RDPORT_ENABLE": {
         "category": "image",
-        "reason": "the tensor core's local-memory read port, off in the sim_gate image",
-        "measured_by": "the lmem build"},
+        "reason": "the tensor read port needs byte store merging like the row write "
+                  "engine; it turns on with it",
+        "measured_by": "the lmem build and the dxa and tensor_wg cases"},
     "VX_CFG_BAR_ARRIVE_TX_ENABLE": {
         "category": "image",
-        "reason": "arrive.expect_tx barriers, off in the sim_gate image",
-        "measured_by": "the dxa build"},
+        "reason": "arrive.expect_tx barriers; no rule keeps them off, and they turn on in "
+                  "the fullgpu feature-completion change",
+        "measured_by": "the dxa build and the dxa and tensor_wg cases"},
+    "VX_CFG_BAR_DRAIN_SCOPE": {
+        "category": "image",
+        "reason": "a blocking barrier passing other warps' load responses; it turns on "
+                  "after the barrier store-ordering fix lands, which it needs",
+        "measured_by": "the core, regression and vm cases"},
+    "VX_CFG_CACHE_LAZY_FAIR": {
+        "category": "image",
+        "reason": "fair arbitration of lazy refetches and fills; it turns on in the "
+                  "fullgpu feature-completion change",
+        "measured_by": "nothing yet: only the h200s profile sets it"},
+    "VX_CFG_DXA_PREFER_IDLE": {
+        "category": "image",
+        "reason": "DXA transfers to idle workers first; it turns on in the fullgpu "
+                  "feature-completion change",
+        "measured_by": "the dxa and unittest cases"},
+    "VX_CFG_DXA_LMEM_ROW": {
+        "category": "image",
+        "reason": "DXA beats packed into one local-memory row; it turns on in the "
+                  "fullgpu feature-completion change",
+        "measured_by": "the dxa and unittest cases"},
+    "VX_CFG_LMEM_STORE_MERGE_UNIT": {
+        "category": "image",
+        "reason": "byte store merging, which the row engines and the tensor read port "
+                  "need; it turns on with them",
+        "measured_by": "the lmem build and the core cases"},
+    "VX_CFG_ICACHE_L0_FETCH_GROUP": {
+        "category": "exclusive",
+        "reason": "a fetch group of 2 needs no C extension, which fullgpu64 has",
+        "measured_by": "the core and regression cases"},
+    "VX_CFG_NOC_GROUP_SIZE": {
+        "category": "exclusive",
+        "reason": "a socket switch excludes the cluster graphics caches (OM, raster), "
+                  "which fullgpu64 has",
+        "measured_by": "the core and dxa cases"},
+    "VX_CFG_L2_SLICE_BIND": {
+        "category": "topology",
+        "reason": "binding L2 banks to DRAM channels needs one cluster; fullgpu64 has four"},
+    "VX_CFG_RTU_MERGE_DEPTH": {
+        "category": "no RTL",
+        "reason": "node-fetch merging is not built: the RTL and SimX reject any depth but "
+                  "0, and the fullgpu feature-completion change erases the knob"},
     "VX_CFG_CLOCK_GATING_ENABLE": {
         "category": "target",
         "reason": "ASIC flows only (integrated clock-gating cells); every other flow refuses it"},
     "VX_CFG_L3_ENABLE": {
         "category": "topology",
         "reason": "the cluster L2s are the last level; an L3 is a topology choice, not a feature"},
+}
+# Integer knobs that switch a feature, with the value that leaves it off; any
+# other value turns it on.
+FEATURE_VALUES = {
+    "VX_CFG_BAR_DRAIN_SCOPE": 0,
+    "VX_CFG_CACHE_LAZY_FAIR": 0,
+    "VX_CFG_DXA_PREFER_IDLE": 0,
+    "VX_CFG_DXA_LMEM_ROW": 0,
+    "VX_CFG_LMEM_STORE_MERGE_UNIT": 4,
+    "VX_CFG_ICACHE_L0_FETCH_GROUP": 1,
+    "VX_CFG_NOC_GROUP_SIZE": 0,
+    "VX_CFG_L2_SLICE_BIND": 0,
+    "VX_CFG_RTU_MERGE_DEPTH": 0,
 }
 CATEGORIES = {"xlen", "simulation", "exclusive", "image", "debug", "target", "topology",
               "no RTL"}
@@ -169,6 +229,11 @@ class _Ctx:
 def completeness_errors(ctx):
     errors = []
     knobs = ctx.feature_knobs()
+    for name, off in FEATURE_VALUES.items():
+        if ctx.cfg.toml_defs.get(name) != off:
+            errors.append("config_lint FEATURE_VALUES: %s is not a knob of VX_config.toml "
+                          "defaulting to %r" % (name, off))
+    knobs = knobs + sorted(set(FEATURE_VALUES) - set(knobs))
     for name in EXCLUDED:
         if name not in knobs:
             errors.append("config_lint EXCLUDED: %s is not a feature knob of VX_config.toml" % name)
@@ -188,10 +253,11 @@ def completeness_errors(ctx):
         for k in knobs:
             entry = EXCLUDED.get(k)
             excluded = entry is not None and entry.get("xlen", xlen) == xlen
-            if not values.get(k) and not excluded:
+            on = values.get(k) != FEATURE_VALUES[k] if k in FEATURE_VALUES else values.get(k)
+            if not on and not excluded:
                 errors.append("profiles/%s.json: feature %s is off; turn it on, or add it "
                               "to EXCLUDED in ci/config_lint.py with its reason" % (profile, k))
-            elif values.get(k) and excluded:
+            elif on and excluded:
                 errors.append("profiles/%s.json: %s is on, but ci/config_lint.py EXCLUDED "
                               "says %s; remove the exclusion" % (profile, k, entry["reason"]))
     return errors
