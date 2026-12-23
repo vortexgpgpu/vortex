@@ -4017,8 +4017,8 @@ public:
       // one buffered arbiter per core port over the bank lanes
       VX_ASSERT(config_.core_out_buf, "read merging needs a registered core-response port");
       core_rsp_delay_ = 1;
-    } else if (config_.model_rsp_omega && config_.nc_enable && config_.core_out_buf
-               && (num_banks > 2 || config_.num_inputs > 2)) {
+    } else if (config_.nc_enable && config_.core_out_buf && (num_banks > 2 || config_.num_inputs > 2)) {
+      // a staged network past two ports on either side
       omega_.emplace(simobject, num_banks, config_.num_inputs, crsq);
       bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 1);
     } else if (config_.core_out_buf) {
