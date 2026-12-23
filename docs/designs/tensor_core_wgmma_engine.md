@@ -167,13 +167,20 @@ NVFP4:
 
 | operand | WMMA | WGMMA |
 |---|---|---|
-| C, accumulator | from `f0` | from `f0`, 8 / 16 / 32 registers |
-| A | from `f10` | `f24`–`f27` (sparse: `f24`, `f25`), or shared memory |
-| B | from `f24` or `f28` | shared memory only |
+| C, accumulator | from `x32` | from `x32`, 8 / 16 / 32 registers |
+| A | from `x42` | `x56`–`x59` (sparse: `x56`, `x57`), or shared memory |
+| B | from `x56` or `x60` | shared memory only |
 
-A WGMMA with A in registers needs `cd_nregs ≤ 16`: a 32-register accumulator
-covers `f0`–`f31`, A's registers included. `vx_tensor_wgmma.h` rejects it with
-a `static_assert`.
+The fragments are x registers (the FPU is Zfinx) and sit at `x32` and up
+(`TCU_REG_BASE` in [`VX_tcu_pkg.sv`](../../hw/rtl/tcu/VX_tcu_pkg.sv)), clear
+of the 32 registers the kernel names directly, so the tensor core needs
+register windows with at least 64 registers (`VX_CFG_EXT_TCU_ENABLE` requires
+`VX_CFG_EXT_RWIN_ENABLE`; `VX_tcu_uops` asserts the count;
+[register_windows.md](register_windows.md)). The intrinsics bind each
+fragment register with a register-pinned asm operand. A WGMMA with A in
+registers needs `cd_nregs ≤ 16`: a 32-register accumulator covers
+`x32`–`x63`, A's registers included. `vx_tensor_wgmma.h` rejects it with a
+`static_assert`.
 
 `TCU_LD` loads metadata, which is not an architectural register. `rd[4]`
 selects the namespace and the scoreboard tracks each with an extra bit:
@@ -391,7 +398,7 @@ which keeps the count and changes the lane layout. The A, B and C register
 offsets are a fixed function of `(m, n, k)` that software shares
 (`mtx_ra_off`, `mtx_rb_off`, `mtx_rc_off` in
 [`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv); §4.2). WGMMA accumulators
-start at `f0`, A registers at `f24`.
+start at `x32`, A registers at `x56`.
 
 A micro-op carries `step_m/n/k`, `fmt_s`, `fmt_d`, `cd_nregs`, `a_from_smem`,
 `is_first_uop` / `is_last_uop` (first and last **compute** micro-op; they
@@ -612,7 +619,7 @@ slot in a result landing queue, so a completing result always lands:
 
 A `WG_COMMIT` takes a result slot like a micro-op, carries no data and writes
 no register, so results still leave in order. An fp32 result on a 64-bit
-build is NaN-boxed. `VX_lane_gather` returns the result to commit, whose
+build is sign-extended into its x register. `VX_lane_gather` returns the result to commit, whose
 writeback releases the accumulator in the scoreboard (milestone C).
 
 ### 3.10 ⑩ VX_tcu_wg_bar

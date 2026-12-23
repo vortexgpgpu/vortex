@@ -6,7 +6,9 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
 
 - **Threads**
   - Smallest unit of computation
-  - Each thread has its own register file (32 int + 32 fp registers)
+  - Each thread has its own register file: 32 x registers, which hold integer
+    and FP values (the FPU is Zfinx: there are no f registers); 64, 128 or 256
+    with [register windows](register_windows.md)
   - Threads execute in parallel
 - **Warps**
   - A logical cluster of threads
@@ -30,6 +32,9 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
     - `PRED` *predicate, restore_mask*: thread predicate instruction
 - **Warp Synchronization**
   - `BAR` *id, count*: stall warps entering barrier *id* until count is reached ([Barrier Unit](barrier_unit.md))
+- **Register Windows** (`VX_CFG_EXT_RWIN_ENABLE`, [register_windows.md](register_windows.md))
+  - `vx_rwin` *wd, ws1, ws2, ws3*: set the warp's window per register field; a field `f` under window `w` names `x(32w + f)`
+  - `vx_rpfx` *wd, ws1, ws2, ws3*: the same for the warp's next instruction only
 
 ### Vortex Pipeline/Datapath
 
@@ -51,9 +56,11 @@ Vortex has a 6-stage pipeline:
   - Handle I-cache requests/responses
   - Hit in a per-slice fetch L0 (`VX_CFG_ICACHE_L0_ENABLE`) before the I-cache
   - Hand decode an aligned pair of instructions per L0 hit, one a cycle (`VX_CFG_ICACHE_L0_FETCH_GROUP` = 2)
+  - With register windows and no C extension, fetch an aligned 8-byte word, so decode can take a window write and the instruction after it together ([register_windows.md](register_windows.md))
 - **Decode**
   - Decode fetched instructions
   - Notify warp scheduler on control instructions
+  - With register windows, apply the warp's windows to the register fields and consume window writes, which never reach the IBuffer
 - **Issue**
   - IBuffer
     - Store decoded instructions in separate per-warp queues
@@ -102,7 +109,8 @@ Vortex has a 6-stage pipeline:
 
     ![One SIMD slice: the dispatcher resolves each thread's source lane and the lane dispatch reads rs1 from it as it cuts the packets; several slices: the ALU collects the packets and replays them shuffled](../assets/img/shfl_warp_reach.svg)
   - FPU Unit
-    - Handle floating-point operations
+    - Handle floating-point operations on the x registers (Zfinx, Zdinx,
+      Zhinxmin); see [floating_point_unit.md](floating_point_unit.md)
   - LSU Unit
     - Handle load/store operations
   - SFU Unit

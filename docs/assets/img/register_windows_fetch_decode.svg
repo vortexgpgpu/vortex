@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 760" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="Register windows in the front end. A warp's activation clears its windows. The scheduler sends the warp's PC and counts an instruction-buffer slot. Fetch returns the aligned 8-byte word. Decode fuses a window write in the word's lower half with the instruction in its upper half, unless that is another window write; otherwise the window write is consumed alone. Decode applies the warp's windows to the register fields. A fused pair pushes one instruction at PC + 4 and the scheduler adds 4 to the PC; a write consumed alone pushes nothing and frees its slot.">
+  <title>Register windows in the front end: activation clears the windows, schedule, 8-byte fetch, fuse or drop at decode, windows applied to the register fields, and the fused pair or the dropped write reported back to the scheduler.</title>
+  <defs>
+    <marker id="rwin_arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="rwin_arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .fld     { fill:#fbfcfd; stroke:#5a7184; stroke-width:1.2; }
+    .fldw    { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.2; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .t       { fill:#1b2733; font-size:14px; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .mono    { fill:#1b2733; font-size:12px; font-family:Menlo, Consolas, monospace; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#rwin_arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#rwin_arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1300" height="760" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Register windows — a window write and the instruction after it, through the front end</text>
+
+  <!-- ② schedule -->
+  <rect x="40" y="70" width="280" height="160" rx="6" class="core"/>
+  <text x="52" y="96" class="num">②</text><text x="78" y="95" class="tb">schedule</text>
+  <text x="52" y="118" class="ts">VX_warp_sched_ctx</text>
+  <text x="52" y="140" class="ts">sends the warp's PC to fetch;</text>
+  <text x="52" y="156" class="ts">PC += 4 (without C)</text>
+  <text x="52" y="176" class="ts">counts one instruction-buffer slot</text>
+  <text x="52" y="196" class="ts">stalls the warp until its decode</text>
+
+  <!-- ③ fetch -->
+  <rect x="370" y="70" width="280" height="160" rx="6" class="unit"/>
+  <text x="382" y="96" class="num">③</text><text x="408" y="95" class="tb">fetch</text>
+  <text x="382" y="118" class="ts">VX_fetch (g_fused_fetch)</text>
+  <text x="382" y="140" class="ts">the aligned 8-byte word from the</text>
+  <text x="382" y="156" class="ts">I-cache or the fetch L0 (no C)</text>
+  <rect x="382" y="170" width="124" height="26" class="fld"/>
+  <text x="444" y="188" class="mono" text-anchor="middle">lower: PC+0</text>
+  <rect x="506" y="170" width="124" height="26" class="fld"/>
+  <text x="568" y="188" class="mono" text-anchor="middle">upper: PC+4</text>
+  <text x="382" y="216" class="ts">instr = word at PC; instr2 = upper</text>
+
+  <!-- ④ fuse or drop -->
+  <rect x="700" y="70" width="290" height="160" rx="6" class="unit"/>
+  <text x="712" y="96" class="num">④</text><text x="738" y="95" class="tb">fuse or drop</text>
+  <text x="712" y="118" class="ts">VX_decode</text>
+  <text x="712" y="140" class="ts">fused: instr is a window write,</text>
+  <text x="712" y="156" class="ts">PC is the word's lower half, and</text>
+  <text x="712" y="172" class="ts">instr2 is not a window write</text>
+  <text x="712" y="194" class="ts">otherwise a window write is alone;</text>
+  <text x="712" y="210" class="ts">with C every window write is alone</text>
+
+  <!-- instruction buffer -->
+  <rect x="1040" y="70" width="220" height="160" rx="6" class="mem"/>
+  <text x="1052" y="95" class="tb">instruction buffer</text>
+  <text x="1052" y="118" class="ts">per-warp queues</text>
+  <text x="1052" y="140" class="ts">the pair's instruction, with</text>
+  <text x="1052" y="156" class="ts">its own PC (PC + 4) and the</text>
+  <text x="1052" y="172" class="ts">windowed register numbers;</text>
+  <text x="1052" y="194" class="ts">never a window write</text>
+
+  <!-- ① warp activation -->
+  <rect x="370" y="300" width="280" height="160" rx="6" class="core"/>
+  <text x="382" y="326" class="num">①</text><text x="408" y="325" class="tb">warp activation</text>
+  <text x="382" y="348" class="ts">VX_warp_sched</text>
+  <text x="382" y="370" class="ts">CTA launch, or wspawn (not the</text>
+  <text x="382" y="386" class="ts">spawning warp itself)</text>
+  <text x="382" y="408" class="ts">rwin_clr per slice warp, registered</text>
+  <text x="382" y="424" class="ts">one cycle: windows 0, no prefix</text>
+
+  <!-- ⑤ apply windows -->
+  <rect x="700" y="300" width="290" height="190" rx="6" class="unit"/>
+  <text x="712" y="326" class="num">⑤</text><text x="738" y="325" class="tb">apply windows</text>
+  <text x="712" y="348" class="ts">VX_decode, state per slice warp:</text>
+  <text x="712" y="368" class="ts">rwin_r: 4 fields × RWIN_BITS</text>
+  <text x="712" y="384" class="ts">pfx_r + valid: a pending vx_rpfx</text>
+  <text x="712" y="406" class="ts">windows = the fused write's, else the</text>
+  <text x="712" y="422" class="ts">pending prefix, else rwin_r</text>
+  <text x="712" y="444" class="ts">register = {window, field} = 32w + f</text>
+  <text x="712" y="460" class="ts">x0 only in window 0 (no write to 0)</text>
+  <text x="712" y="478" class="tt">RWIN_BITS = log2(NUM_RV_REGS) − 5</text>
+
+  <!-- arrows: main path -->
+  <line x1="320" y1="150" x2="366" y2="150" class="flow"/>
+  <text x="324" y="142" class="lbl">PC</text>
+  <line x1="650" y1="150" x2="696" y2="150" class="flow"/>
+  <text x="652" y="142" class="lbl">word</text>
+  <line x1="845" y1="230" x2="845" y2="296" class="flow"/>
+  <text x="853" y="262" class="lbl">instruction, the write's windows,</text>
+  <text x="853" y="277" class="lbl">fused or alone</text>
+  <line x1="650" y1="390" x2="696" y2="390" class="flow"/>
+  <text x="654" y="382" class="lbl">clear</text>
+
+  <!-- ⑥a fused: instruction to the buffer -->
+  <path d="M 990 395 L 1150 395 L 1150 234" class="flow"/>
+  <text x="1000" y="414" class="numi">⑥a</text>
+  <text x="1030" y="414" class="lbl">fused: one decode step,</text>
+  <text x="1030" y="430" class="lbl">the instruction at PC + 4;</text>
+  <text x="1030" y="446" class="lbl">decode_sched_if.fused:</text>
+  <text x="1030" y="462" class="lbl">the scheduler adds 4 more</text>
+
+  <!-- ⑥b alone: back to the scheduler -->
+  <path d="M 845 490 L 845 540 L 180 540 L 180 234" class="flowb"/>
+  <text x="196" y="514" class="numi">⑥b</text>
+  <text x="226" y="512" class="lbl">alone: decode_sched_if.drop — no push, the ibuffer slot is freed,</text>
+  <text x="226" y="528" class="lbl">the warp is released; a fused pair reports fused on the same interface</text>
+
+  <!-- encoding -->
+  <rect x="24" y="570" width="1252" height="170" class="grp"/>
+  <text x="36" y="594" class="tb">vx_rwin / vx_rpfx — custom-2 (opcode 0x5B), R-type</text>
+  <rect x="40"  y="610" width="200" height="34" class="fld"/>
+  <text x="140" y="632" class="mono" text-anchor="middle">31:25 funct7 = 1 | 2</text>
+  <rect x="240" y="610" width="180" height="34" class="fldw"/>
+  <text x="330" y="632" class="mono" text-anchor="middle">24:20 rs2 window</text>
+  <rect x="420" y="610" width="180" height="34" class="fldw"/>
+  <text x="510" y="632" class="mono" text-anchor="middle">19:15 rs1 window</text>
+  <rect x="600" y="610" width="180" height="34" class="fldw"/>
+  <text x="690" y="632" class="mono" text-anchor="middle">14:12 rs3 window</text>
+  <rect x="780" y="610" width="180" height="34" class="fldw"/>
+  <text x="870" y="632" class="mono" text-anchor="middle">11:7 rd window</text>
+  <rect x="960" y="610" width="200" height="34" class="fld"/>
+  <text x="1060" y="632" class="mono" text-anchor="middle">6:0 opcode 0x5B</text>
+  <text x="40" y="670" class="ts">funct7 1 (vx_rwin) sets the warp's windows until the next vx_rwin; funct7 2 (vx_rpfx) gives windows to the warp's next instruction only.</text>
+  <text x="40" y="690" class="ts">Each field holds its window in its low RWIN_BITS (1, 2 or 3 bits for 64, 128 or 256 registers); higher bits are dropped.</text>
+  <text x="40" y="710" class="ts">The rs3 window sits in funct3, so at most 3 bits: 8 windows, 256 registers.</text>
+  <text x="40" y="730" class="tt">Green = a window field. Windows need VX_CFG_ICACHE_L0_FETCH_GROUP = 1; without C the fetch word is 8 bytes.</text>
+</svg>

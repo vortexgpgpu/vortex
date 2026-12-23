@@ -196,7 +196,8 @@ the OM aperture cannot address. A texture op the unit has no form for compiles
 3. **Compile and link**: clang from the Vortex toolchain with
    `+xvortex +zicond`, `-O3`, `-ffixed-x31`, `-disable-loop-idiom-all`,
    `-vortex-divergence-max-bbs=65536`, `-march=rv32imaf` or `rv64imafd`
-   (plus `_zacas`), linked with `libvortex2.a`. A variant that uses a software
+   (plus `_zacas`), linked with `libvortex2.a`. The device FPU is Zfinx, so
+   this `-march` is out of date (§5). A variant that uses a software
    unit co-compiles [`gfx_sw_abi.cpp`](../../sw/gfx/gfx_sw_abi.cpp) (and
    [`gfx_tess_abi.cpp`](../../sw/gfx/gfx_tess_abi.cpp) for tessellation);
    image helpers from [`gfx_image_abi.cpp`](../../sw/gfx/gfx_image_abi.cpp)
@@ -515,6 +516,13 @@ Work runs on llvmpipe (or is dropped under STRICT) for these reasons
 
 Other limits:
 
+- The driver compiles kernels with `-march=rv32imaf` or `rv64imafd` (§3.2), the
+  F and D extensions with f registers, but the device FPU is Zfinx
+  ([floating_point_unit.md](floating_point_unit.md)): its FP loads, stores and
+  moves are illegal instructions there, and its FP operations would name x
+  registers. Shaders that use floating point do not run correctly on the device
+  until the driver compiles for `rv32ima_zfinx` (`rv64ima_zdinx`) with the
+  `ilp32` (`lp64`) ABI and links matching libraries. This is an open item.
 - A compute shader that requires a subgroup size other than the warp width
   runs on llvmpipe; if llvmpipe cannot run that width either (lavapipe's
   acceleration-structure build kernels on a narrow device), the dispatch is

@@ -1,0 +1,359 @@
+# Register Windows
+
+**Scope:** the register-window ISA extension (`VX_CFG_EXT_RWIN_ENABLE`), which
+gives a thread 64, 128 or 256 x registers in 32-bit instructions: the
+`vx_rwin` and `vx_rpfx` instructions, the per-warp window state, the 8-byte
+fetch word that lets decode take a window write and the instruction after it
+together, and the compiler contract. RTL:
+[`VX_fetch.sv`](../../hw/rtl/core/VX_fetch.sv),
+[`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv),
+[`VX_warp_sched.sv`](../../hw/rtl/core/VX_warp_sched.sv),
+[`VX_warp_sched_ctx.sv`](../../hw/rtl/core/VX_warp_sched_ctx.sv),
+[`VX_decode_sched_if.sv`](../../hw/rtl/interfaces/VX_decode_sched_if.sv),
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv) (`RWIN_BITS`,
+`RWIN_FUSED_FETCH`, `ICACHE_WORD_SIZE`). SimX:
+[`core.cpp`](../../sim/simx/core.cpp) (`fetch_slice`, `decode_instr`),
+[`decode.cpp`](../../sim/simx/decode.cpp) (`Decoder::decode_rwin`),
+[`instr.h`](../../sim/simx/instr.h) (`apply_reg_window`),
+[`scheduler.cpp`](../../sim/simx/scheduler.cpp). Kernel side:
+[`vx_intrinsics.h`](../../sw/kernel/include/vx_intrinsics.h). Hub:
+[microarchitecture.md](microarchitecture.md). Siblings: the FPU, whose Zfinx
+model puts FP values in the x registers
+([floating_point_unit.md](floating_point_unit.md)); the units with fixed
+register blocks at `x32` and up
+([tensor_core_wgmma_engine.md](tensor_core_wgmma_engine.md),
+[tensor_memory.md](tensor_memory.md),
+[custom_accelerator_isa_extensions.md](custom_accelerator_isa_extensions.md));
+the C extension, which turns fusion off
+([compressed_instruction_support.md](compressed_instruction_support.md)); the
+fetch L0 and fetch groups ([mlp_optimizations.md](mlp_optimizations.md)).
+
+![Register windows in the front end](../assets/img/register_windows_fetch_decode.svg)
+
+## 1. What does it do, and why does it exist?
+
+A RISC-V register field is 5 bits, so an instruction names 32 registers. The
+FPU is Zfinx: integer and FP values share those 32 x registers, and the fixed
+operand blocks of the tensor core and the wide and matrix loads and stores
+need more. Register windows give each register field a **window** `w`: a field
+value `f` under window `w` names register `x(32w + f)`. The instruction stays
+32 bits wide.
+
+| term | meaning |
+|---|---|
+| window | the high bits of a register number, one per register field (`rd`, `rs1`, `rs2`, `rs3`) and per warp |
+| `RWIN_BITS` | bits per window, `log2(VX_CFG_NUM_RV_REGS) − 5`: 1, 2 or 3 for 64, 128 or 256 registers |
+| window write | `vx_rwin` (sets the warp's windows) or `vx_rpfx` (windows for the next instruction only) |
+| fused pair | a window write in the lower half of an 8-byte fetch word and the instruction in its upper half, decoded in one step |
+| alone | a window write that is not fused: decode consumes it by itself |
+
+## 2. How do you use it?
+
+### 2.1 Instructions
+
+Both are R-type on custom-2 (`INST_EXT3`, opcode `0x5B`). Each register field
+carries the window for that field in its low `RWIN_BITS`; `rs3`, which an
+R-type has no field for, takes its window from `funct3`.
+
+| bits | field | `vx_rwin` (`funct7` 1) | `vx_rpfx` (`funct7` 2) |
+|---|---|---|---|
+| 31:25 | `funct7` | 1 | 2 |
+| 24:20 | `rs2` | `rs2` window | `rs2` window |
+| 19:15 | `rs1` | `rs1` window | `rs1` window |
+| 14:12 | `funct3` | `rs3` window | `rs3` window |
+| 11:7 | `rd` | `rd` window | `rd` window |
+| 6:0 | opcode | `0x5B` | `0x5B` |
+
+The assembler form is `vx_rwin wd, ws1, ws2, ws3` (`vx_rpfx` likewise);
+without compiler support, `.insn r 0x5B, ws3, 1, x<wd>, x<ws1>, x<ws2>` writes
+the same word (`tests/regression/rwin/kernel.cpp`). `funct7` 0 of custom-2 is
+the TFU ([floating_point_unit.md](floating_point_unit.md)); without
+`VX_CFG_EXT_RWIN_ENABLE`, `funct7` 1 and 2 are illegal instructions.
+
+### 2.2 Semantics
+
+- **Register number.** An operand field `f` under window `w` names
+  `x(32w + f)`. Windows apply only to register operands: an immediate held in a
+  register field (a CSR immediate, a shift amount) is unchanged. A source an
+  instruction reads from the `rd` field (the TMEM store, the Zacas
+  comparand) takes the `rd` window.
+- **x0.** Only register 0 is hardwired: field 0 names `x0` in window 0 and
+  `x32`, `x64`, … in windows 1, 2, …, which are ordinary registers. Decode
+  drops a write only when the full register number is 0.
+- **Out-of-range windows.** A window value wider than `RWIN_BITS` loses its
+  high bits: each field keeps its low `RWIN_BITS`. Nothing traps.
+- **Persistence.** `vx_rwin` sets the warp's four windows until the next
+  `vx_rwin`. `vx_rpfx` gives its windows to the warp's next decoded
+  instruction only; the warp's own windows are unchanged. If the next
+  instruction is itself a window write, the prefix is spent on it.
+- **Per warp.** The windows belong to the warp, not to the thread. Both sides
+  of a divergent branch run with the window state the warp has as it reaches
+  them.
+- **Warp life.** Each warp life starts in window 0 with no pending prefix: a
+  CTA launch, and `wspawn` for every warp it starts except the spawning warp.
+- **Traps.** Trap entry saves the warp's windows and sets them to 0, so the
+  handler runs in window 0 whatever the trapping code had; `MRET` restores the
+  saved windows, as `mstatus.MPIE` carries `MIE` across a trap. A pending
+  `vx_rpfx` is dropped at the trap (the trapping instruction consumed it), so
+  an instruction under a prefix does not get it back if the handler returns to
+  re-execute it; returning past it is safe. One level is saved, as for `mepc`:
+  a trap inside a handler overwrites it. No CSR reads the saved windows.
+- **Micro-ops.** A macro-op (a wide store, a matrix load or store, a TMEM
+  transfer) expands from the windowed register number its field gives. The
+  tensor core's fragment micro-ops and the RTU's ray micro-ops name absolute
+  registers (§2.4) and ignore the windows.
+
+### 2.3 With the C extension
+
+The fetch word is 4 bytes with C, so no window write is fused: every one is
+consumed alone (§3.7) and costs its own schedule, fetch and decode step. Both
+instructions stay 32-bit encodings; there is no compressed form.
+
+### 2.4 Fixed register blocks
+
+Units that read or write a fixed block of registers keep it at `x32` and up,
+clear of the 32 registers code names in window 0.
+
+| unit | block | how kernels reach it |
+|---|---|---|
+| WMMA | C from `x32`, A from `x42`, B from `x56` or `x60` (`TCU_RC/RA/RB`, [`VX_tcu_pkg.sv`](../../hw/rtl/tcu/VX_tcu_pkg.sv)) | register-pinned asm operands in `vx_tensor_wmma.h` |
+| WGMMA | C from `x32` (8, 16 or 32 registers), RS-mode A `x56`–`x59` | register-pinned asm operands in `vx_tensor_wgmma.h` |
+| TMEM transfers | `x32 + fd`, `fd` the field | a one-shot `vx_rpfx` with `rd` window 1 (`vx_umma.h`) |
+| wide loads and stores | `x32 + fd` (`fs2` for stores) | `vx_rpfx 1, 0, 0, 0` (load) or `vx_rpfx 0, 0, 1, 0` (store) in `vx_intrinsics.h` |
+| matrix loads and stores | `x32 + fd` (`fs2`) | the same |
+| RTU trace | the ray in `a0`–`a7` (`x10`–`x17`, `RTU_RAY_REG`) | register-pinned asm operands; no windows needed |
+
+So `VX_CFG_EXT_TCU_ENABLE`, `VX_CFG_EXT_LDST_WIDE_ENABLE` and
+`VX_CFG_EXT_LDST_MATRIX_ENABLE` require register windows (§6.3), and
+`VX_tcu_uops` asserts at least 64 registers.
+
+### 2.5 Compiler and ABI contract
+
+The compiler (vortexgpgpu/llvm#6) allocates up to `-riscv-vortex-max-regs`
+registers and places the window writes.
+[`tests/regression/common.mk`](../../tests/regression/common.mk) passes
+`-mllvm -riscv-vortex-max-regs=<VX_CFG_NUM_RV_REGS>` when the build has
+windows. The code it emits keeps:
+
+- the windows at 0 at function entry and exit, at calls and returns, and at
+  instructions that can trap, so library code and trap handlers built without
+  windows see window 0;
+- the windows equal at `vx_split` and `vx_join`, as the warp's two paths share
+  one window state (§2.2).
+
+Hand-written assembly that sets windows must restore window 0 before
+compiled code runs (`tests/regression/rwin/kernel.cpp` ends every asm block
+with `vx_rwin 0, 0, 0, 0`).
+
+## 3. How does it work?
+
+The figure at the top follows a window write and the instruction after it
+through the front end, without C; the steps below walk it.
+
+### 3.1 ① Warp activation
+
+[`VX_warp_sched`](../../hw/rtl/core/VX_warp_sched.sv) raises
+`decode_sched_if.rwin_clr` for a slice warp on its CTA launch
+(`cta_fire` for its slot) and on `wspawn` for every warp in the spawn mask but
+the spawning one. The bit is registered: a warp's first instruction reaches
+decode at least a schedule and an I-cache access later, so the clear never
+meets the warp's own decode, which a simulation assertion checks. Decode sets
+the warp's windows to 0 and drops its pending prefix.
+
+A trap entry and an `MRET` reach decode the same way, as
+`decode_sched_if.rwin_trap` and `rwin_mret`, registered from the ALU branch
+port that redirects the warp to `mtvec` or `mepc`. Every trap source (an
+illegal instruction, ECALL/EBREAK, a misaligned jump target, an atomic's
+check uop) and `MRET` stall their warp at decode, so no younger instruction of
+the warp is in decode at the event. On `rwin_trap` decode copies the windows
+to a per-warp save register, sets them to 0 and drops the prefix; on
+`rwin_mret` it copies the save register back.
+
+### 3.2 ② Schedule
+
+[`VX_warp_sched_ctx`](../../hw/rtl/core/VX_warp_sched_ctx.sv) sends the warp's
+PC to fetch, adds 4 to it, counts one instruction-buffer slot and stalls the
+warp until decode reports it (`decode_sched_if.unlock`). Nothing here knows
+about windows: a window write is scheduled like any instruction. With C the
+PC is stepped at decode instead (by 2 or 4), and a window write steps it by 4.
+
+### 3.3 ③ Fetch
+
+With windows and no C (`RWIN_FUSED_FETCH`), the I-cache word is 8 bytes
+(`ICACHE_WORD_SIZE`), and `VX_fetch` (`g_fused_fetch`) returns the aligned
+8-byte word around the PC: `instr` is the word's half at the PC, and `instr2`
+is always its upper half. A fetch through the fetch L0 returns the same word.
+The fetch-group mechanism, which hands decode two instructions over two
+cycles, is not built with windows (`VX_CFG_ICACHE_L0_FETCH_GROUP` must be 1):
+the 8-byte word already reaches decode.
+
+### 3.4 ④ Fuse or drop
+
+`VX_decode` fuses when `instr` is a window write, the PC's word bit says it is
+the lower half, and `instr2` is not a window write. Then `instr2` is decoded
+in place of `instr`, in the same step. Otherwise a window write is alone.
+
+The PC bit, not the data, says whether `instr2` belongs to this fetch: fetch
+does not zero `instr2` when the PC is the upper half, which keeps the
+fuse-or-drop decision a short function of the instruction words and one PC
+bit.
+
+### 3.5 ⑤ Apply the windows
+
+Decode keeps, per warp of its fetch slice (`PER_FETCH_WARPS`):
+
+| state | bits | written by |
+|---|---|---|
+| `rwin_r` | 4 × `RWIN_BITS` | a `vx_rwin`, fused or alone |
+| `pfx_r` | 4 × `RWIN_BITS` | a `vx_rpfx` |
+| `pfx_valid_r` | 1 | set by a `vx_rpfx` alone, cleared by the warp's next decode |
+
+The instruction decodes under the fused write's windows if it is half of a
+pair, else under the pending prefix, else under `rwin_r`. Each register id is
+`{window, field}`, formed as the field is extracted, beside the opcode decode
+(`rd_i`, `rs1_i`, `rs2_i`, `rs3_i`). The write-enable test `reg_ids[rd] != 0`
+on the full number gives the x0 rule.
+
+**Decision: state in decode.** The windows are read at the point the register
+numbers are formed, so keeping them in decode, per slice warp, adds no path
+from the scheduler. The alternative, a window field carried with each fetch
+from the scheduler, would widen the schedule and fetch requests for every
+instruction.
+
+### 3.6 ⑥a Fused pair
+
+The pair's instruction enters the instruction buffer with its own PC, the
+word's upper half (`dec_PC`), so a trap's `mepc` and a jump's link address are
+the instruction's. Decode reports `decode_sched_if.fused`, and
+`VX_warp_sched_ctx` adds 4 more to the warp's PC: the pair advanced it by 8.
+The pair took one schedule, one fetch and one decode step, and one
+instruction-buffer slot.
+
+### 3.7 ⑥b Window write alone
+
+Decode accepts the window write even when its output is full
+(`fetch_if.ready = req_ready || is_rwin`), pushes nothing into the
+instruction buffer and reports `decode_sched_if.drop`. The scheduler gives the
+slot counted at ② back (`ibuf_drop`) and releases the warp, whatever the
+decoded form of the window write would have stalled. The write never issues,
+reads no operand and never commits. It cost a schedule, a fetch and a decode
+step.
+
+A window write is alone when it is the upper half of its fetch word (a branch
+target, or after a window write alone in the lower half), when the next word
+is another window write, and always with C.
+
+**Decision: consumed at decode.** Issuing a window write as a no-op would
+spend an instruction-buffer slot, an issue cycle and a commit for a change
+that decode alone needs.
+
+## 4. How is it made fast and efficient?
+
+### 4.1 Fusion in the fetch word
+
+- **Problem:** a window write before most instructions that use registers
+  above `x31` would double their schedule, fetch and decode steps.
+- **Mechanism:** ③ fetches 8 bytes and ④ decodes the pair in one step.
+- **Gain:** a fused window write costs no schedule, fetch, decode or issue
+  step of its own. No gate entry measures the effect on whole kernels; SimX
+  prints a per-core count of fused and alone window writes (§6.2).
+- **Cost:** `fetch_t` carries 32 more bits (`instr2`); decode selects between
+  two instruction words ahead of the opcode decode; the I-cache word is
+  8 bytes; fetch groups are not available with windows. A write in the upper
+  half of its word is not fused.
+
+### 4.2 No issue slot for a window write
+
+- **Problem:** a window write that issued would hold an instruction-buffer
+  slot and an issue cycle.
+- **Mechanism:** ⑥b frees the slot at decode and releases the warp; ⑥a pushes
+  one instruction for the pair.
+- **Gain:** window writes never reach issue, so the issue rate and the
+  instruction-buffer depth are spent only on instructions that execute.
+- **Cost:** the instruction-buffer count takes a third input (the drop)
+  beside push and pop; it is registered at decode, so it selects among
+  precomputed candidates ahead of the late push and pop.
+
+### 4.3 Performance model
+
+A kernel's window writes cost nothing when fused and one front-end step each
+when alone. The register file holds `VX_CFG_NUM_RV_REGS` rows per warp, 2, 4
+or 8 times the 32 of a build without windows, and decode holds
+`8 × RWIN_BITS + 1` bits of window state per warp (9, 17 or 25). The
+register-pressure kernels of §6.1 are the workloads where more registers pay;
+no gate entry records their cycles yet.
+
+## 5. What are its limits?
+
+- **One saved level, no CSR.** Trap entry saves the windows and `MRET`
+  restores them (§2.2), but no CSR reads or writes the saved value, so a
+  handler cannot switch contexts or emulate an instruction's windowed
+  operands, and a nested trap overwrites the saved windows as it does `mepc`.
+  A trapping instruction under `vx_rpfx` loses its prefix if re-executed.
+- **No capability bit.** The device reports neither windows nor the register
+  count in its `VX_ISA_EXT_*` bits. A kernel built for more registers than the
+  device has loses the window bits above `RWIN_BITS` (§2.2) and aliases
+  registers silently.
+- **Toolchain.** Compiled window code needs vortexgpgpu/llvm#6. The prebuilt
+  LLVM in CI does not have it yet, so the cases in
+  [`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml) are marked known issues.
+- **C extension.** No fusion with C (§2.3).
+- **No fetch groups.** `VX_CFG_ICACHE_L0_FETCH_GROUP` must be 1.
+- **A prefix ahead of a window write** is spent on that write (§2.2).
+
+## 6. How is it checked and configured?
+
+### 6.1 Tests
+
+| test | covers |
+|---|---|
+| `rwin` ([`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml), `tests/regression/rwin`), SimX and rtlsim, 256 registers | hand-written asm: `rs1` and `rs2` in different windows, windows that persist across instructions, field 0 as `x96` in window 3 and as `x0` in window 0, FP operands (`fsgnj.s`) in `x225`, a value in `x200` that compiled code (built with `-riscv-vortex-max-regs=32`) does not touch; fused and alone window writes; an illegal-instruction trap in window 1 whose handler must run in window 0 and whose `MRET` must restore window 1, with the window write fused with the trapping word and alone |
+| `parity-rwin-softmax` (`rp_softmax`) | SimX against rtlsim on compiled window code |
+| `parity-rwin-l0` (`rp_keccak`, 128 registers, 4 warps) | the fetch L0 serving most fetches: writes fused in their word and alone at its upper half |
+| `parity-rwin-l0-slices` (`rp_keccak`, 16 warps, issue width 4) | several fetch slices, each with its own window state, sharing the I-cache port |
+| `parity-rwin-icache-miss` (`rp_sortnet`, 256 registers, 2 warps, 64 keys) | code larger than the I-cache |
+| the TCU, wide-load and matrix-load cases | fixed blocks at `x32` up under `vx_rpfx` (§2.4), as those extensions build with windows |
+
+The `tests/regression/rp_*` kernels are register-pressure workloads whose cost
+is set by how much state fits in registers: `rp_bigmul` (Montgomery
+multiplication), `rp_epilogue` (a GEMM epilogue on one accumulator row per
+thread), `rp_fft` (batched Stockham FFT), `rp_keccak` (Keccak-f[1600]),
+`rp_softmax` (online softmax over register chunks) and `rp_sortnet` (a bitonic
+sorting network).
+
+### 6.2 SimX model
+
+SimX mirrors each RTL behaviour; the parity cases compare the cycle counts.
+
+| behaviour | RTL | SimX |
+|---|---|---|
+| 8-byte fetch word | `VX_fetch` `g_fused_fetch` | `fetch_slice`: `code2`, valid when the PC is the lower half |
+| fuse or alone | `VX_decode` `rwin_fused` | `decode_instr`: `code2_valid` and `code2` not a window write |
+| window fields, high bits dropped | `rwin_new` | `Decoder::decode_rwin` (`RWIN_MASK`) |
+| windows applied | `rd_i` … `rs3_i` | `Instr::apply_reg_window`, by each source's encoding field |
+| window state | per slice warp in `VX_decode` | per warp in `Scheduler` (`rwin`, `rpfx`) |
+| warp life clear | `rwin_clr` | `Scheduler::activate_warp` and the `wspawn` path |
+| trap save, `MRET` restore | `rwin_trap`, `rwin_mret`, `rwin_save_r` | `Scheduler::raise_trap`, `Scheduler::mret` (`rwin_save`) |
+| alone: no push, slot freed, warp released | `decode_sched_if.drop`, `ibuf_drop` | `ibuf_release`, `pending_remove`, `resume` |
+| pair advances the PC by 8 | `decode_sched_if.fused` | `advance_pc` by 4 for the write, then the instruction's own 4 |
+
+A core with windows prints `rwin-stats: <core> fused=<n> alone=<m>` when the
+simulation ends, if it decoded any window write.
+
+### 6.3 Configuration
+
+| knob | default | meaning |
+|---|---|---|
+| `VX_CFG_EXT_RWIN_ENABLE` | `VX_CFG_EXT_TCU_ENABLE or VX_CFG_EXT_LDST_WIDE_ENABLE or VX_CFG_EXT_LDST_MATRIX_ENABLE` | register windows |
+| `VX_CFG_NUM_RV_REGS` | 64 with windows, else 32 | registers per thread; 64, 128 or 256 with windows |
+
+[`VX_config.toml`](../../VX_config.toml) enforces:
+
+- `VX_CFG_NUM_RV_REGS` is 32 without windows and 64, 128 or 256 with them;
+- windows need `VX_CFG_ICACHE_L0_FETCH_GROUP` = 1;
+- `VX_CFG_EXT_TCU_ENABLE`, `VX_CFG_EXT_LDST_WIDE_ENABLE` and
+  `VX_CFG_EXT_LDST_MATRIX_ENABLE` require `VX_CFG_EXT_RWIN_ENABLE`
+  (`[[require]]`).
+
+`VX_decode` asserts `RWIN_BITS` is 1 to 3 at elaboration, and SimX's
+`constants.h` asserts the same register counts.

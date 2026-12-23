@@ -73,7 +73,7 @@
   <text x="1074" y="128" class="t">load formatter</text>
   <text x="1074" y="150" class="ts">sub-word extract by the saved</text>
   <text x="1074" y="166" class="ts">alignment; sign- or zero-extend;</text>
-  <text x="1074" y="182" class="ts">NaN-box a float load</text>
+  <text x="1074" y="182" class="ts">a word sign-extended at XLEN 64</text>
   <rect x="1062" y="210" width="296" height="96" rx="4" class="box"/>
   <text x="1074" y="232" class="t">result arbiter</text>
   <text x="1074" y="254" class="ts">load results first, then the queue of</text>

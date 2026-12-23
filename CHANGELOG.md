@@ -229,29 +229,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Tests for the drivers' TFU use (`tests/opencl/fpmath`, `tests/hip/fpmath`, `tests/vulkan/{transc,trig}`).** They check the
   f32 math of PoCL, chipStar and Mesa against the API's error limits, and the instructions it compiles to. *Why:* a driver that
   drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
-- **Register windows: up to 256 registers per thread in 32-bit instructions (`VX_CFG_EXT_RWIN_ENABLE`).** Each warp holds a
-  window for each register field (rd, rs1, rs2, rs3); a field value `f` under window `w` names `x(32w + f)`, so x0 is zero only in
-  window 0 and x32, x64, ... are ordinary registers. `vx_rwin` (custom-2, funct7 1) sets the warp's windows; `vx_rpfx` (funct7 2)
-  gives windows to the next instruction only. Decode consumes both without an issue slot, and fuses one with the next instruction
-  of its 8-byte fetch word (windows imply no C extension). `VX_CFG_NUM_RV_REGS` (64, 128 or 256; 64 by default with windows)
-  sizes the register file and the per-warp window state: log2(R) - 5 bits per field. Windows are zero at function entry, calls,
-  returns and trapping instructions, and equal at `vx_split` and `vx_join`. The compiler (vortexgpgpu/llvm#6) allocates up to
-  `-riscv-vortex-max-regs` and places the windows. The tensor unit and the wide and matrix loads and stores turn windows on.
-  *Why:* windows match 64-bit encodings within 1% on softmax, epilogue and FFT at 64 and 128 registers, with 5% to 74% less code.
-  *Limits:* CI's prebuilt LLVM cannot build window kernels yet, so the `isa` window cases are marked known issues.
-- **Fixed-function register operands moved to x32 up.** Under Zfinx the units that read or write a fixed register block would
-  take f-register numbers as x registers (x0-x7 hold zero, ra, sp, gp, tp and temporaries). The tensor unit's fragments (WMMA
-  and WGMMA: C at x32, A at x42, B at x56 or x60, WGMMA RS-mode A at x56), the UMMA TMEM transfers and the wide and matrix
-  load/store register groups (x32 + fd) now sit at x32 up, so they need register windows; the intrinsics name each group's
-  field under a one-shot `vx_rpfx`. The RTU's ray is in a0..a7 (x10..x17) and needs no windows.
-- **Zfinx is the only FP model.** FP operands live in the x registers: there are no f registers and no FP loads, stores or
-  moves, and Zfhmin is Zhinxmin (conversions only). On RV64 a single is held sign-extended and FP operations ignore its upper
-  word; every unit that writes a 32-bit value to an x register does the same (the FPU's backends, the tensor unit's fragments
-  and TMEM loads, the TFU, the RTU's float window read (`vx_rt_get_objray`), and the wide, matrix and packed loads).
-  `mstatus.FS` reads zero and gates nothing. Kernels build with `-march=rv32ima_zfinx -mabi=ilp32` (`rv64ima_zdinx`, `lp64`), so
-  they need ilp32/lp64 C and compiler-rt libraries. The device reports the FPU as `VX_ISA_EXT_ZFINX`; `misa.F` and `misa.D` are
-  clear. *Why:* integer and FP values share one register file of up to 256 registers. *Limits:* the upstream F/D ISA suites do
-  not apply; the TFU needs a compiler whose XVortexTFU does not imply F, so its cases are known issues until then.
+- **Register windows (`VX_CFG_EXT_RWIN_ENABLE`, `VX_CFG_NUM_RV_REGS` 64/128/256).** `vx_rwin` and `vx_rpfx` name up to 256
+  registers in 32-bit instructions; TCU and wide/matrix load-store fragments sit at x32 up. *Why:* windows match 64-bit encodings
+  within 1% on softmax, epilogue and FFT, with 5% to 74% less code. See [register_windows.md](docs/designs/register_windows.md).
+- **Zfinx is the only FP model (Zdinx at XLEN 64, Zhinxmin).** FP operands live in x registers: no f registers, FP loads, stores
+  or moves; RV64 singles are sign-extended; `mstatus.FS` reads 0; kernels build ilp32/lp64. *Why:* one register file of up to 256
+  registers. The F/D ISA suites give way to dogfood FP cases. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
 
 ### Changed
 

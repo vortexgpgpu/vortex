@@ -25,7 +25,7 @@ make XLEN=64
 
 This builds the simulator with:
 - **XLEN=64**: 64-bit integer registers
-- **EXT_D enabled**: Double-precision floating point support (FLEN=64)
+- **EXT_D enabled**: Double-precision floating point support (Zdinx: doubles in x registers, FLEN=64)
 - **RISC-V Debug Module**: Full debug interface support
 
 ### Building the Kernel Library

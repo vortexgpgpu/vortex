@@ -81,8 +81,8 @@ Loads and stores require all threads of the warp.
 |---|---|---|---|
 | `tmem.alloc` | 0x05 | 6 | rs1 column count. Wait for a free run and return its first column in thread 0's rd. |
 | `tmem.dealloc` | 0x05 | 7 | rs1 first column, rs2 count. Release the CTA's run. |
-| `tmem.ld` | 0x05 | 0, 4 | rs1 address, rd first FP register, rs2 field register count minus one. Read a lane or fragment layout. |
-| `tmem.st` | 0x05 | 1, 5 | Same fields as load. Write the FP registers to TMEM. |
+| `tmem.ld` | 0x05 | 0, 4 | rs1 address, rd first destination register, rs2 field register count minus one. Read a lane or fragment layout. |
+| `tmem.st` | 0x05 | 1, 5 | Same fields as load; the rd field names the first source register. Write the registers to TMEM. |
 | `tc.mma` | 0x06 | 4 | rs1 instruction descriptor, rs2 A, rd field B. Compute one K step. |
 | `tc.cp` | 0x06 | 2 | rs1 count in bits 31:16 and first column in 15:0, rs2 shared-memory byte offset. Copy packed rows to TMEM. |
 | `tc.commit` | 0x06 | 1 | rs1 barrier, rs2 arrival count. Signal completion of prior matrix and copy operations. |
@@ -173,8 +173,9 @@ claim on a write port, followed by a copy and then a warp store.
 
 After the barrier wait, a warp reads its own block's lanes. The transfer
 address packs the first lane in bits 31:16 and the first column in 15:0.
-Each micro-op moves one register per thread. On RV64 a load NaN-boxes
-each 32-bit cell. A transfer read takes priority over the engine.
+Each micro-op moves one register per thread. FP values live in x registers
+(Zfinx), so on RV64 a load sign-extends each 32-bit cell. A transfer read
+takes priority over the engine.
 
 - **Lane layout** (funct3 0 or 1). With `TPL = NT / xtileM`, thread `t`
   holds local lane `t % xtileM`. Register `r` holds relative column
@@ -275,9 +276,13 @@ range interlock.
 
 Allocate powers of two from 32 columns up to the per-core capacity.
 Use fragment-aligned columns within the CTA's allocation. Keep A and
-side data separate from D, and keep register ranges within f0 through
-f31. Passing invalid descriptors, using another CTA's columns or exiting
-with live allocations gives undefined results.
+side data separate from D, and keep a transfer's registers within one
+32-register window: the first register's field plus the count is at most 32
+(the RTL asserts it). `vx_umma.h` puts them at x32 up, naming field 0 under a
+one-shot `vx_rpfx` that sets the rd field's window to 1
+([register_windows.md](register_windows.md)). Passing invalid descriptors,
+using another CTA's columns or exiting with live allocations gives undefined
+results.
 
 ## 6. Configuration and checks
 

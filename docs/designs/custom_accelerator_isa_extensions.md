@@ -62,7 +62,7 @@ In increasing per-call cost. A real unit combines several.
 | unit | per-dispatch | per-warp | per-thread | block in memory |
 |---|---|---|---|---|
 | copy engine (DXA) | descriptors in DCRs | launch operand, lane-packed | — | — |
-| ray-tracing unit | scene and callback entries in DCRs | trace configuration, lane-packed | the ray, in `f0`–`f7` | — |
+| ray-tracing unit | scene and callback entries in DCRs | trace configuration, lane-packed | the ray, in `a0`–`a7` (`x10`–`x17`) | — |
 | tensor core | — | — | fragments, in register groups | sparse and MX metadata |
 
 ### 2.1 DCR — per-dispatch configuration
@@ -136,7 +136,10 @@ the CUDA rule that an inactive lane's value is undefined, applied per packet.
 The per-thread work item already lives in the register file as a contiguous
 group. The accelerator instruction names the base and reads the whole window
 by convention. There is no marshalling: the window **is** the compiler's
-register allocation.
+register allocation. (This operand window is a register group; the
+`vx_rwin` register windows, which widen an instruction's register fields to
+reach `x32` and up, are a separate ISA extension:
+[register_windows.md](register_windows.md).)
 
 Because a window exceeds three read ports, the instruction is a macro-op
 (§4).
@@ -148,19 +151,22 @@ Because a window exceeds three read ports, the instruction is a macro-op
 
 Two rules are load-bearing:
 
-- **Split by type.** Vortex has separate integer and float register files.
-  Float operands go in an FP window and integer operands in GP registers, so
-  each is read from its natural file. Float data forced through a GP window
-  costs a move per word, which is the marshalling the window was meant to
-  avoid.
-- **Reserve a register group the allocator can satisfy.** A group of `N`
-  generally has to be `N`-aligned and caller-saved. In the RISC-V calling
-  convention the only 8-aligned, entirely caller-saved range is `f0`–`f7`;
-  every 8-aligned integer range contains `zero`, `ra`, `sp`, `gp`, `tp` or
-  callee-saved registers, and the other float groups of eight straddle
-  callee-saved ones. Two accelerators that both want `f0`–`f7` cannot be live
-  in the same kernel region — usually acceptable, since they are distinct
-  workloads.
+- **One register file.** The FPU is Zfinx
+  ([floating_point_unit.md](floating_point_unit.md)): FP values live in the x
+  registers, so a window holds integer and FP operands alike, and no data
+  moves between register files.
+- **Reserve a register group the allocator can satisfy.** A group has to be
+  caller-saved, and an `N`-register group read by bank is `N`-aligned. Among
+  `x0`–`x31` the RISC-V calling convention leaves one run of eight
+  caller-saved registers, the arguments `a0`–`a7` (`x10`–`x17`), which the
+  ray-tracing unit reads; every other group of eight contains `zero`, `ra`,
+  `sp`, `gp`, `tp` or callee-saved registers. Larger fixed groups (the tensor
+  core's fragments, the wide and matrix load/store groups, the TMEM transfers)
+  sit at `x32` and up, which needs register windows
+  ([register_windows.md](register_windows.md)); the intrinsics bind them with
+  register-pinned asm operands, so the compiler knows they are taken. Two
+  accelerators that want the same group cannot be live in the same kernel
+  region — usually acceptable, since they are distinct workloads.
 
 ### 2.4 Custom load — memory straight into the accelerator
 
@@ -246,6 +252,8 @@ the table in the same change.
 | | | `7` | `vx_rt_trace`, `vx_rt_wait` | R4 |
 | | | `2` | free | |
 | custom-2 `0x5B` | `funct7` | `0x00` | TFU special functions; `fn` in `rs2`, `fmt` in `funct3` | R |
+| | | `0x01` | `vx_rwin`: set the warp's register windows ([register_windows.md](register_windows.md)) | R |
+| | | `0x02` | `vx_rpfx`: register windows for the next instruction only | R |
 | custom-3 `0x7B` | `funct3` | `0` | `vx_ldm fd, off(rs1), shape`: a matrix fragment ← memory | I |
 | | | `2` | `vx_stm fs2, off(rs1), shape`: memory ← a matrix fragment | S |
 | | | `3` | `vx_flw.d fd, imm(rs1)`: `fd`, `fd+1` ← two words | I |
@@ -254,43 +262,47 @@ the table in the same change.
 | | | `6` | `vx_fsw.q fs2, imm(rs1)`: four words ← `fs2`..`fs2+3` | S |
 | | | `1`, `7` | reserved | |
 
-The wide loads and stores have the layout of `fld`/`flq` and `fsd`/`fsq`, with a
-signed 12-bit byte offset. Word *k* at `rs1 + imm + 4k` moves to or from
-register `fd + k` (`fs2 + k`), with the same address windows, exceptions and
-lane mask as the scalar `flw`/`fsw` sequence, and no atomicity across the
-words. The register must be a multiple of 2 (`.d`) or 4 (`.q`) and `imm` a
+The wide loads and stores have the I and S layouts of the standard FP loads
+and stores, with a signed 12-bit byte offset; the register fields name x
+registers (Zfinx has no f registers). Word *k* at `rs1 + imm + 4k` moves to or
+from register `fd + k` (`fs2 + k`), with the same address windows, exceptions
+and lane mask as the scalar `lw`/`sw` sequence, and no atomicity across the
+words. The register is the field under its register window, so the intrinsics
+put a group at `x32 + fd` by naming `fd` under a one-shot `vx_rpfx`
+([register_windows.md](register_windows.md)); the extension turns
+`VX_CFG_EXT_RWIN_ENABLE` on. The register must be a multiple of 2 (`.d`) or 4 (`.q`) and `imm` a
 multiple of 8 or 16. An encoding that breaks either rule is reserved and raises
 an illegal-instruction exception; the assembler rejects it. They exist when the
-core is built with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires F; the device
-reports them in `VX_ISA_EXT_LDST_WIDE`.
+core is built with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires register
+windows; the device reports them in `VX_ISA_EXT_LDST_WIDE`.
 
 - **Loads.** A wide load is one LSU instruction, as NVIDIA's `LDS.64`/`LDS.128`
   and AMD's `DS_READ_B64`/`DS_READ_B128` are, on the 32-bit and the 64-bit
   core alike. The LSU reads it as XLEN-bit slots of the warp's threads, in as
   many passes of its lanes as the slots need, without a wider datapath, and
   each pass writes back registers `fd`..`fd+N-1` of the threads it completes,
-  each word NaN-boxed in its own register (as `flw` leaves it), one register
-  per GPR bank. Each slot is an XLEN-bit access, so the address needs 4-byte
+  each word in its own register, sign-extended on the 64-bit core (as `lw`
+  leaves it), one register per GPR bank. Each slot is an XLEN-bit access, so the address needs 4-byte
   alignment on the 32-bit core and 8-byte alignment on the 64-bit core; a
   misaligned one is an error, as any misaligned access is (the RTL asserts,
   SimX stops). See [mlp_optimizations.md](mlp_optimizations.md#wide-loads-and-stores).
-- **Stores.** A wide store is a macro-op of 2 or 4 plain `fsw`, uop *k* placing
+- **Stores.** A wide store is a macro-op of 2 or 4 plain `sw`, uop *k* placing
   *k* in the low bits of the register and the offset without an adder, each
-  storing the low 32 bits of its register with the 4-byte alignment of `fsw`:
+  storing the low 32 bits of its register with the 4-byte alignment of `sw`:
   the operand collector reads three registers, and a quad store would need
   five.
 
 The matrix fragment load and store move one matrix fragment (the registers
 `vx_tensor.h`'s `load_matrix_sync`/`store_matrix_sync` fill, in the register
 order the tensor core reads) with one instruction. They exist when the core is
-built with `VX_CFG_EXT_LDST_MATRIX_ENABLE`, which requires F but not the tensor
-core, so any kernel can move its data in that layout; the device reports them
+built with `VX_CFG_EXT_LDST_MATRIX_ENABLE`, which requires register windows
+but not the tensor core, so any kernel can move its data in that layout; the device reports them
 in `VX_ISA_EXT_LDST_MATRIX`. A core built without one of the two extensions
 does not decode its encodings: the RTL asserts and SimX stops on them, as for
 the TCU and DXA. `imm[2:0]` is the fragment **shape**, `imm[11:3]` a byte offset
 `off` (a multiple of 8), and `rs1` the first of a **base group** of J integer
 registers, a multiple of J, where register `rs1 + j` holds the lane's address
-of the fragment's row group *j*. Each is a macro-op of one plain `flw`/`fsw` per
+of the fragment's row group *j*. Each is a macro-op of one plain `lw`/`sw` per
 fragment register: uop *e* moves fragment element *e* to or from the word at
 `x[rs1 | j(e)] + (off | c(e)·CS)` and register `fd + π(e)` (`fs2 + π(e)`), where
 `(j, c)` is a bit split of *e*, column-major (the row group in the low bits, so
@@ -333,8 +345,8 @@ tensor core and the LSU. So the layouts cannot drift apart. The words of a fragm
 so one shape serves every ITYPE. A layout whose register gathers words from
 several rows (a sub-word B row-major, A col-major) has no shape: software stages
 such a tile transposed. A 16- or 32-register WGMMA accumulator takes 2 or 4
-`vx_stm`, one per chunk (`fs2 = f0, f8, f16, f24`), each chunk's column offset
-in `off`.
+`vx_stm`, one per chunk (`fs2` = 0, 8, 16, 24 under window 1: `x32`, `x40`,
+`x48`, `x56`), each chunk's column offset in `off`.
 
 Kernels reach both extensions through explicit intrinsics in
 [`vx_intrinsics.h`](../../sw/kernel/include/vx_intrinsics.h), written as
@@ -385,10 +397,10 @@ export live in one.
 
 ### 4.2 Counting micro-ops
 
-The count is `⌈registers ÷ 3⌉`, with the operand set grouped by register
-file. A launch reading one GP descriptor word and an eight-word FP work item
-is **four** micro-ops — one GP and `⌈8 ÷ 3⌉` FP — not nine and not three.
-The ray-tracing `TRACE` is exactly this shape.
+The count is `⌈registers ÷ 3⌉` per operand group. A launch reading one
+descriptor word and an eight-word work item is **four** micro-ops — one for
+the descriptor and `⌈8 ÷ 3⌉` for the item — not nine and not three. The
+ray-tracing `TRACE` is exactly this shape.
 
 ### 4.3 Holding the unit across the run
 
@@ -436,18 +448,19 @@ unit can, without touching a shared stage:
   above the group field and sets a lane's mask bit when the lane's thread is
   active, and only the instruction's last packet carries `eop`.
 - **The operand collector** writes one register of the group per GPR bank (it
-  needs 4 banks), each word NaN-boxed as `flw` leaves it. Only FP groups exist
-  today; an integer group would sign-extend its words on the 64-bit core.
+  needs 4 banks), each word sign-extended to XLEN on the 64-bit core: FP and
+  integer groups both land in x registers (Zfinx).
 - The pipeline builds this under the internal flag `WB_GROUP_ENABLE`, which
   every extension whose unit returns a group derives in
   [`VX_define.vh`](../../hw/rtl/VX_define.vh). In SimX, decode sets the count
   (`Instr::set_dest_count`) and the unit returns words 0–1 of a thread in
   `dst_data` and words 2–3 in `dst_data_hi`.
 
-Split a mixed result by type exactly as for operands: float outputs to FP
-registers, integer outputs and a status word to GP registers. The
-ray-tracing `wait` writes hit distances and barycentrics to `f0`–`f2` and
-identifiers to integer registers.
+FP and integer results both land in x registers (Zfinx); on the 64-bit core a
+32-bit FP result is sign-extended, as the FPU's are. The ray-tracing `wait`
+returns a status word, and the shader reads the hit's distance, barycentrics
+and identifiers from the RTU's hit window with GETWF and GETW
+([ray_tracing_architecture.md](ray_tracing_architecture.md)).
 
 ---
 
@@ -505,8 +518,7 @@ Each of these was built or drafted, and each is wrong.
 | ignoring argument scope | every argument pays the most expensive mechanism | classify first (§1) |
 | field-by-field delivery | one instruction per field | a window or a custom load moves the block |
 | a staging buffer ahead of the accelerator | a second copy with no lifetime benefit | stream into the slot (§7) |
-| float data in a GP window | a move per word | split by type (§2.3) |
-| one register per micro-op | three times the issue cycles | `⌈n ÷ 3⌉`, grouped by file (§4.2) |
+| one register per micro-op | three times the issue cycles | `⌈n ÷ 3⌉` per operand group (§4.2) |
 | a per-call pointer in a DCR | "configuration goes in DCRs" — but a per-invocation binding is not per-dispatch | keep it in the instruction (§2.1) |
 | a private read port on the register file | area, and a second arbitration to get wrong | share the operand collector |
 | a private memory port for a loader | a second staging queue, pool and cache port | a client of the LSU scheduler (§2.4) |
@@ -536,8 +548,8 @@ For each argument:
 1. The same for the whole launch? → **DCR**, programmed by the host.
 2. Warp-uniform, and no more than `SIMD_WIDTH` of them? → **lane-pack** with
    `vx_wgather`.
-3. Per-thread, in registers, just computed? → **register window** — floats
-   in FP, integers in GP.
+3. Per-thread, in registers, just computed? → **register window** in the x
+   registers (FP values are x registers under Zfinx).
 4. A block already in memory? → **custom load** into the accelerator's RAM.
 
 For the instruction:
