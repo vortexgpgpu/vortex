@@ -51,15 +51,15 @@ Conventions:
 | knob | default | description |
 |---|---|---|
 | `VX_CFG_VM_ENABLE` | `false` | Builds virtual memory: the per-socket MMUs and L1 TLBs, the cluster L2 TLB and page-table walkers for Sv32/Sv39 translation. |
-| `VX_CFG_EXT_D_ENABLE` | `$VX_CFG_XLEN_64` | Enables the RISC-V D extension (double-precision floating point) by setting FLEN to 64; on by default at XLEN 64. |
+| `VX_CFG_EXT_D_ENABLE` | `$VX_CFG_XLEN_64` | Enables double precision (Zdinx: doubles in x registers) by setting FLEN to 64; XLEN 64 only, on by default there. |
 | `VX_CFG_EXT_M_ENABLE` | `true` | Enables the RISC-V M extension: integer multiply and divide instructions. |
-| `VX_CFG_EXT_F_ENABLE` | `true` | Enables the RISC-V F extension: single-precision floating-point instructions, the FP register file and the FPU. |
+| `VX_CFG_EXT_F_ENABLE` | `true` | The FPU, as Zfinx: FP instructions read and write the x registers; there are no f registers, FP loads/stores or FP<->integer moves (misa.F stays clear). |
 | `VX_CFG_EXT_C_ENABLE` | `false` | Enables the RISC-V C extension: 16-bit compressed instructions, expanded by a decompressor in the fetch stage. |
 | `VX_CFG_EXT_A_ENABLE` | `false` | Enables the RISC-V A extension: LR/SC and AMO read-modify-write atomics, executed at the last-level cache or local-memory bank. |
 | `VX_CFG_EXT_ZACAS_ENABLE` | `false` | Zacas: native compare-and-swap (amocas). Requires the A extension -- it adds an atomic, it does not replace the set. Off by default because it widens the memory request with a comparand operand. |
 | `VX_CFG_EXT_AMO64_ENABLE` | `false` | 64-bit atomics on a 32-bit hart. The .D encodings of the read-modify-write atomics, and of Zacas amocas.d, operate on even-aligned register pairs (rd/rd+1, rs2/rs2+1), the pairing Zacas defines for amocas.d on RV32. LR.D and SC.D stay illegal. Requires the A extension and XLEN=32 (a 64-bit hart has the .D forms natively). Without it, a .D atomic on a 32-bit hart traps as illegal. |
 | `VX_CFG_EXT_ZICOND_ENABLE` | `true` | Enables the Zicond extension: the czero.eqz and czero.nez integer conditional-zero instructions in the ALU. |
-| `VX_CFG_EXT_ZFHMIN_ENABLE` | `false` | Zfhmin: half-precision load/store, move and fp16<->fp32/fp64 conversion (no half arithmetic). Requires F. |
+| `VX_CFG_EXT_ZFHMIN_ENABLE` | `false` | Zfhmin as Zhinxmin: fp16<->fp32 conversions on x registers, half results sign-extended (no half arithmetic, loads, stores or moves). Requires F. |
 | `VX_CFG_EXT_TCU_ENABLE` | `false` | Builds the tensor core unit, which executes warp matrix multiply-accumulate (WMMA) instructions on an FEDP array. |
 | `VX_CFG_EXT_DMA_ENABLE` | `false` | Reserved for a DMA extension: no RTL, SimX or software source reads it yet. |
 | `VX_CFG_EXT_DXA_ENABLE` | `false` | Builds the DXA engine: asynchronous tiled global-to-shared memory copies with multicast, issued through the SFU; requires LMEM_ENABLE. |
@@ -73,8 +73,10 @@ Conventions:
 | `VX_CFG_EXT_OM_SRGB_ENABLE` | `$VX_CFG_EXT_OM_ENABLE` | OM_SRGB (misa ext bit 18): the output merger converts an SRGB8A8 attachment itself (decode before the blend, encode after). On with the OM by default; -DVX_CFG_EXT_OM_SRGB_DISABLE builds a merger without it. |
 | `VX_CFG_EXT_RTU_ENABLE` | `false` | Builds the ray-tracing units: asynchronous BVH traversal and ray-geometry tests (vx_rt instructions) with their BVH caches. |
 | `VX_CFG_EXT_TFU_ENABLE` | `false` | Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2; requires F. |
-| `VX_CFG_EXT_LDST_WIDE_ENABLE` | `false` | Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words to or from an aligned FP register group, one flw/fsw uop per word. Requires F with FLEN 32 (no D). |
-| `VX_CFG_EXT_LDST_MATRIX_ENABLE` | `false` | Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one flw/fsw uop per register, in the fragment register layout the TCU reads. Requires F; does not require the TCU. |
+| `VX_CFG_EXT_LDST_WIDE_ENABLE` | `false` | Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words to or from an aligned x-register group at x32 up, one lw/sw uop per word. Builds with register windows. |
+| `VX_CFG_EXT_LDST_MATRIX_ENABLE` | `false` | Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one lw/sw uop per register, in the fragment register layout the TCU reads. Builds with register windows; does not require the TCU. |
+| `VX_CFG_EXT_RWIN_ENABLE` | `$VX_CFG_EXT_TCU_ENABLE or $VX_CFG_EXT_LDST_WIDE_ENABLE or $VX_CFG_EXT_LDST_MATRIX_ENABLE` | Register windows: up to 256 registers per thread in 32-bit instructions. vx_rwin sets a window per operand field (rd, rs1, rs2, rs3), and register = window * 32 + field; vx_rpfx gives windows to the next instruction only. The TCU fragments and the wide and matrix load/store groups sit at x32 up, so those extensions build with windows. |
+| `VX_CFG_NUM_RV_REGS` | `64 if $VX_CFG_EXT_RWIN_ENABLE else 32` | Registers per thread: 32 without windows, 64, 128 or 256 with them. Every warp holds this many register-file rows, so the default is the 64 the fixed fragment registers need; kernels that keep more state live set 128 or 256. |
 | `VX_CFG_VLEN` | `$VX_CFG_XLEN * 4` | Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet. |
 
 ## `[pipeline]`

@@ -119,12 +119,12 @@ VX_CFG_EXT_RTU_ENABLE = false
 # Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2; requires F.
 VX_CFG_EXT_TFU_ENABLE = false
 # Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words
-# to or from an aligned FP register group, one flw/fsw uop per word. Requires
-# F with FLEN 32 (no D).
+# to or from an aligned x-register group at x32 up, one lw/sw uop per word.
+# Builds with register windows.
 VX_CFG_EXT_LDST_WIDE_ENABLE = false
 # Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one
-# flw/fsw uop per register, in the fragment register layout the TCU reads.
-# Requires F; does not require the TCU.
+# lw/sw uop per register, in the fragment register layout the TCU reads.
+# Builds with register windows; does not require the TCU.
 VX_CFG_EXT_LDST_MATRIX_ENABLE = false
 # Register windows: up to 256 registers per thread in 32-bit instructions.
 # vx_rwin sets a window per operand field (rd, rs1, rs2, rs3), and register =
@@ -330,13 +330,6 @@ VX_CFG_IBUF_SIZE = 4
 # Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch
 # credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS).
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
-# Dispatch credits per execution unit and issue slice: ops in flight from issue
-# until the unit takes them. They cover the operand read as well as the queue,
-# so more credits than queue entries keep a unit fed through that latency; an op
-# that finds its queue full waits at the operand collector's output. The LSU and
-# TCU keep one credit per queue entry: their queues really fill, and an op
-# waiting at the shared output would hold up the other units.
-VX_CFG_DISPATCH_CREDITS = "expr: 2 * $VX_CFG_DISPATCH_QUEUE_SIZE"
 # A power of two: a warp's issue slice is the low bits of its id.
 VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
 # Fetch slices, each scheduling and fetching its own warps through its own
