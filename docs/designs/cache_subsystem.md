@@ -608,10 +608,30 @@ no gap.
 
 ---
 
-With `VX_CFG_CACHE_LAZY_FAIR=0` (default), a memory fill takes priority
-over a queued data-less fill. With the option set to 1, each accepted
-fill gives the other queue priority next time. This lets a partial write
-make progress under a continuous stream of memory responses.
+The fill slot serves two queues in a cache with `LAZY_FETCH`: memory
+responses and the lazy queue of data-less fills (a write-miss root's
+allocation, or the refetch of a sector every store has covered). With
+`VX_CFG_CACHE_LAZY_FAIR=0` (default), a memory response always wins, so a
+data-less fill waits for a cycle with no response at the bank. That wait has
+no bound of its own. Core requests still enter in cycles when the fill slot is
+blocked, and once the bank's outstanding misses cover the memory latency, their
+responses arrive back to back for as long as new misses keep coming. With the
+stream of `tests/unittest/cache_lazy_fair/stream.h` (one bank, 16 MSHRs,
+8-cycle memory, one response per cycle) at 500 and 5,000 misses, a store and the load behind it wait for the
+whole stream on SimX and RTL: about 1,040 cycles behind 500 misses and 10,040
+behind 5,000. With 4 MSHRs, or a 32-cycle or longer memory, the responses leave
+gaps and the wait stays under 150 cycles.
+
+With the option set to 1, each accepted fill gives the other queue priority
+next time, so the head of the lazy queue takes the fill slot no later than the
+second slot after it arrives. What separates two fill slots does not depend on
+the traffic: the replays of the chain the last fill woke (at most `MSHR_SIZE`)
+and the refetch and AMO write-back holds. The lazy queue itself holds at most
+`2^clog2(2 × PIPELINE_STAGES)` entries. In the same stream case, the pair
+completes 14 cycles after the store in RTL and 17 cycles after it in SimX, for
+500 and for 5,000 misses. The hazard exists in every cache with `LAZY_FETCH`
+(a write-back LLC: the dcache of a single-core build, the L2 of a
+single-cluster build, the L3), and the option applies to all of them.
 
 ## 5. Parallelism and scaling
 
