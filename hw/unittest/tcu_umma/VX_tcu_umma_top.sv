@@ -1,6 +1,11 @@
 `include "VX_define.vh"
 
-module VX_tcu_umma_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
+// The UMMA engine alone, one TCU block per issue slot. Block 0's port carries
+// the scalar ops a few control inputs select; every block's port carries its
+// tmem.st.
+module VX_tcu_umma_top import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
+    parameter BLOCK_SIZE = `VX_CFG_NUM_TCU_BLOCKS
+) (
     input wire clk,
     input wire reset,
     input wire [7:0] alloc_cols,
@@ -10,13 +15,13 @@ module VX_tcu_umma_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     output wire [31:0] column,
     input wire mma,
     input wire copy,
-    input wire [1:0] stores,
-    input wire [1:0] results,
+    input wire [BLOCK_SIZE-1:0] stores,
+    input wire [BLOCK_SIZE-1:0] results,
     input wire cp_response,
     output wire cp_request,
     output wire cp_accept,
-    output wire [1:0] ready,
-    output wire [1:0] jobs
+    output wire [BLOCK_SIZE-1:0] ready,
+    output wire [BLOCK_SIZE-1:0] jobs
 `ifndef SYNTHESIS
     ,
     // Debug tap for the test bench: the run engine's load strobe
@@ -40,9 +45,9 @@ module VX_tcu_umma_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     `UNUSED_VAR (bar.valid)
     `UNUSED_VAR (bar.data)
 
-    tcu_execute_t ops [2];
+    tcu_execute_t ops [BLOCK_SIZE];
     always_comb begin
-        for (int b = 0; b < 2; ++b) begin
+        for (int b = 0; b < BLOCK_SIZE; ++b) begin
             ops[b] = '0;
             ops[b].header.tmask = '1;
             ops[b].header.wid = NW_WIDTH'(b);
@@ -68,18 +73,21 @@ module VX_tcu_umma_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
         end
     end
 
-    wire [1:0] rsp_valid;
-    tcu_result_t rsp_data [2];
+    wire [BLOCK_SIZE-1:0] rsp_valid;
+    tcu_result_t rsp_data [BLOCK_SIZE];
     assign response = rsp_valid[0];
     assign column = rsp_data[0].data[0][31:0];
-    `UNUSED_VAR (rsp_valid[1])
-    `UNUSED_VAR (rsp_data[0])
-    `UNUSED_VAR (rsp_data[1])
+    `UNUSED_VAR (rsp_valid)
+    for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_rsp
+        `UNUSED_VAR (rsp_data[b])
+    end
 
-    VX_tcu_umma dut (
+    VX_tcu_umma #(
+        .BLOCK_SIZE (BLOCK_SIZE)
+    ) dut (
         .clk(clk),
         .reset(reset),
-        .op_valid(stores | {1'b0, mma || copy || (alloc_cols != 0) || (free_cols != 0)}),
+        .op_valid(stores | BLOCK_SIZE'(mma || copy || (alloc_cols != 0) || (free_cols != 0))),
         .op_data(ops),
         .op_ready(ready),
         .rsp_valid(rsp_valid),

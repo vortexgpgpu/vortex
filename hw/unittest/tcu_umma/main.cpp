@@ -2,6 +2,9 @@
 #include <cstdlib>
 #include <cstdio>
 
+// One TCU block per issue slot
+static constexpr unsigned kAll = (1u << VX_CFG_ISSUE_WIDTH) - 1;
+
 int main() {
   VVX_tcu_umma_top dut;
   int cycle = 0;
@@ -89,22 +92,21 @@ int main() {
   for (int step = 0; step < 16; ++step) {
     check(dut.load, "early step stall");
     tick();
-    check(dut.jobs == 3, "step not presented to both blocks");
+    check(dut.jobs == kAll, "step not presented to every block");
   }
   printf("full %d\n", cycle);
   check(!dut.load, "step 17 loaded with no results");
   tick();
-  dut.results = 1;
-  dut.eval();
-  check(!dut.load, "step 17 loaded with only block 0 returning");
-  tick();
-  dut.results = 2;
-  dut.eval();
-  check(!dut.load, "last result bypassed the pending register");
-  tick();
+  for (unsigned b = 0; b < VX_CFG_ISSUE_WIDTH; ++b) {
+    dut.results = 1u << b;
+    dut.eval();
+    check(!dut.load, (b + 1 < VX_CFG_ISSUE_WIDTH) ? "step 17 loaded before every block returned"
+                                                  : "last result bypassed the pending register");
+    tick();
+  }
   dut.results = 0;
   dut.eval();
-  check(dut.load, "step 17 did not resume after both results");
+  check(dut.load, "step 17 did not resume after every result");
   printf("resumed %d\n", cycle);
 
   dut.reset = 1;
@@ -122,9 +124,9 @@ int main() {
   check(dut.cp_request, "missing copy request");
   tick();
   dut.cp_response = 1;
-  dut.stores = 3;
+  dut.stores = kAll;
   dut.eval();
-  check(dut.cp_accept && dut.ready == 2, "row zero must block only store zero");
+  check(dut.cp_accept && dut.ready == (kAll & ~1u), "row zero must block only store zero");
   printf("copy response %d, store mask %u\n", cycle, dut.ready);
   tick();
   dut.cp_response = 0;

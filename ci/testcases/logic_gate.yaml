@@ -608,6 +608,43 @@ builds:
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
     -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
 
+# The UMMA engine with the tile buffers its steps read, at tcu_umma's
+# configuration: every operand field is a port, and a block takes a step when
+# its A and B buffers are ready, so the engine's load sees the buffers' ready
+# logic, which tcu_umma ties high. The tile-buffer options are off here and
+# on in tcu_umma_tbuf_opts.
+- id: tcu_umma_tbuf
+  platforms: [vivado, yosys, fpga]
+  group: split
+  dut: tcu_umma_tbuf
+  xlen: 64
+  fpga: {opt_in: true}
+  configs: >-
+    -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
+    -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
+    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+
+# tcu_umma_tbuf with the tile-buffer options on: B fetched two blocks ahead,
+# and the A rows of one LMEM bank row read together.
+# Not on Yosys yet: with both options the build reaches 796 MHz on Yosys
+# against the 1 GHz target (A_BANKROW=1 alone 852 MHz, B_AHEAD=2 alone 919 MHz,
+# neither 1,268 MHz as tcu_umma_tbuf). Yosys names only generated cells; on
+# Beacon the deepest path is the A tile buffer's row word offset
+# (g_blocks_0.abuf/slot_ldm_words_r -> row_word_off_req_r, 25 levels), and with
+# B_AHEAD alone the B prefetcher's slot write enable (bbuf g_pf.pf_ldm_r, 20
+# levels). It is measured on Beacon only until that path is cut.
+- id: tcu_umma_tbuf_opts
+  platforms: [vivado, fpga]
+  group: split
+  dut: tcu_umma_tbuf
+  xlen: 64
+  fpga: {opt_in: true}
+  configs: >-
+    -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
+    -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
+    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+    -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1
+
 # The tensor core's per-block datapath (VX_tcu_core: the FEDP array, operand
 # and metadata paths) with every format, sparsity and the zero gate, at
 # fullgpu64's FEDP. TCU_PE_RATIO=4 time-shares each dot-product unit over four
