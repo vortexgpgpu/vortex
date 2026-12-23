@@ -146,6 +146,8 @@ package VX_gpu_pkg;
 
     // Zfinx: FP operands are x registers, so there is one register type.
     localparam REG_TYPE_I = 0;
+    // Zdinx needs a 64-bit x register: the RV32 register pairs are not built.
+    `PACKAGE_ASSERT(`VX_CFG_FLEN <= `VX_CFG_XLEN)
 
     localparam REG_TYPES = 1;
 

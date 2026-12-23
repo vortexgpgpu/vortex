@@ -34,21 +34,15 @@ tests:
   app: sgemm
   args: -n32
   configs: -DVX_CFG_NUM_FP64_LANES=1 -DVX_CFG_FPU_TYPE_STD
-# The F and D conformance suites on the split STD datapaths: NaN-boxing of the
-# FP32-only datapath, conversions and moves on the FP64 one.
-- id: isa-64d-fp64l1-std
-  via: make-run
+# The dogfood FP tests on the FP32-only side of the split STD datapath (the
+# upstream F and D suites keep operands in f registers, which Zfinx lacks;
+# dgemm-fp64l1-std covers the FP64 side).
+- id: fpu-fp64l1-std
+  via: blackbox
   drivers:
   - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64d
-  configs: -DVX_CFG_NUM_FP64_LANES=1 -DVX_CFG_FPU_TYPE_STD
-- id: isa-64f-fp64l1-std
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64f
+  app: dogfood
+  args: -n16 -tfadd -tfsub -tfmul -tfmadd -tfmsub -tfnmadd -tfnmsub -tfnmadd-madd -tfdiv -tfdiv2 -tfsqrt -tfdiv-special -tfp-nanbox -tfflags-lanes -tftoi -tftou -titof -tutof -tfclamp
   configs: -DVX_CFG_NUM_FP64_LANES=1 -DVX_CFG_FPU_TYPE_STD
 # Half conversions to and from each side of the split.
 - id: zfhmin-fp64l1-std

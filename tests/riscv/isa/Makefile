@@ -63,13 +63,16 @@ ISA_SKIP := $(ISA_SKIP)|rv*mi-p-pmpaddr
 # Run one or more test-suite prefixes against a simulator.
 #   $(1) = simulator (simx | rtlsim)
 #   $(2) = space-separated test prefixes (e.g. "rv32ui-p rv32um-p")
+# A run that finds no test fails: an empty prefix list (the F and D suites
+# under Zfinx) must not read as a pass.
 define run_isa
-@fail=; for pfx in $(2); do for t in $(ISA_DIR)/$$pfx-*; do \
+@fail=; ran=0; for pfx in $(2); do for t in $(ISA_DIR)/$$pfx-*; do \
   case "$$t" in *.dump) continue;; esac; [ -f "$$t" ] || continue; \
   b=`basename $$t`; \
   case "$$b" in $(ISA_SKIP)) echo "[skip] $$b"; continue;; esac; \
-  echo "[run]  $$b"; $(SIM_DIR)/$(1)/$(1) "$$t" || { echo "[FAIL] $$b"; fail="$$fail $$b"; }; \
-done; done; [ -z "$$fail" ] || { echo "[$(1)] FAILED:$$fail"; exit 1; }; echo "[$(1)] passed: $(2)"
+  echo "[run]  $$b"; ran=`expr $$ran + 1`; $(SIM_DIR)/$(1)/$(1) "$$t" || { echo "[FAIL] $$b"; fail="$$fail $$b"; }; \
+done; done; [ $$ran -gt 0 ] || { echo "[$(1)] FAILED: no test ran for '$(strip $(2))'"; exit 1; }; \
+[ -z "$$fail" ] || { echo "[$(1)] FAILED:$$fail"; exit 1; }; echo "[$(1)] passed: $(2)"
 endef
 
 all:

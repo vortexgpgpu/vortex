@@ -36,7 +36,7 @@ VX_CFG_CLOCK_GATING_ENABLE = false
 # Builds virtual memory: the per-socket MMUs and L1 TLBs, the cluster L2 TLB and page-table walkers for Sv32/Sv39 translation.
 VX_CFG_VM_ENABLE = false
 
-# Enables the RISC-V D extension (double-precision floating point) by setting FLEN to 64; on by default at XLEN 64.
+# Enables double precision (Zdinx: doubles in x registers) by setting FLEN to 64; XLEN 64 only, on by default there.
 VX_CFG_EXT_D_ENABLE = "expr: $VX_CFG_XLEN_64"
 # Derived: floating-point register width in bits, 64 when the D extension is built, otherwise 32; set VX_CFG_EXT_D_ENABLE instead.
 VX_CFG_FLEN = "expr: 64 if $VX_CFG_EXT_D_ENABLE else 32"
@@ -243,6 +243,11 @@ error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the
 [[check]]
 rule = "expr: ($VX_CFG_EXT_RWIN_ENABLE and $VX_CFG_NUM_RV_REGS in (64, 128, 256)) or (not $VX_CFG_EXT_RWIN_ENABLE and $VX_CFG_NUM_RV_REGS == 32)"
 error = "VX_CFG_NUM_RV_REGS is 32 without register windows and 64, 128 or 256 with them"
+
+[[check]]
+# Zdinx keeps a double in one x register; the RV32 register pairs are not built.
+rule = "expr: not $VX_CFG_EXT_D_ENABLE or $VX_CFG_XLEN_64"
+error = "VX_CFG_EXT_D_ENABLE requires XLEN 64: Zdinx keeps a double in one x register"
 
 [[check]]
 # A window write fuses with the instruction after it in one 8-byte fetch word.
