@@ -872,11 +872,19 @@ recognized by phase, with no extra tag bit. Non-cacheable requests are steered
 around the cache by `VX_cache_bypass` and never reach this interface.
 
 **IO ordering.** `VX_cache_bypass` merges the cache's memory requests with
-non-cacheable (IO) requests in a round-robin per-port arbiter, and the IO path
-is unbuffered up to it. An IO request waiting there holds its own input, so the
-token behind it on that input is not yet visible: a later walk answers it, and
-that walk's tokens follow the IO request. A private dcache's lanes 1+ carry no
-token, and `store_drained` waits for them before the core injects its token.
+non-cacheable (IO) requests in a round-robin per-port arbiter. Without slice
+binding the IO path is unbuffered up to that arbiter, so an IO request waiting
+there still holds its own input. With slice binding a crossbar with two-entry
+output buffers first steers each IO request to its address's channel: the input
+accepts the request before it reaches the arbiter, and the token behind it can
+become visible while the request is still buffered. The order therefore rests
+on a wait, not on the held input. In `STATE_FORWARD`, a token with the IO bit
+is sent only once `VX_cache_bypass` reports `req_empty`, which counts every
+request accepted at its inputs until it leaves on a memory port. Every IO
+request accepted before the token has then left on its port, so each port's
+token follows that port's IO requests. A token without the IO bit does not wait
+for the IO path. A private dcache's lanes 1+ carry no token, and
+`store_drained` waits for them before the core injects its token.
 
 **Passthrough levels** (a disabled cache) need nothing: `VX_mem_bus_arb` maps
 input *i* to output *i* mod `MEM_PORTS`, so each port's stream, token included,
