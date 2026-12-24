@@ -1,0 +1,181 @@
+{
+  "tcu_arch_wgmma": {
+    "clock_mhz": 300,
+    "config_hash": "0d881564e848ec8d",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "dut": "tcu",
+    "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "result": {
+      "bram": 0,
+      "build_time_s": 9772,
+      "critical_paths": [
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[4].g_j[1].pe/pipe_fedp/g_pipe.g_no_reset.pipe_reg[0][336]/D",
+          "group": "core_clock",
+          "levels": 2,
+          "logic_ns": 0.351,
+          "route_ns": 3.064,
+          "route_pct": 89.723,
+          "slack_ns": -0.106,
+          "startpoint": "tcu_unit/g_out_bufs[0].dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[6172]_replica/C"
+        },
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[6].g_j[1].pe/fedp/pipe_mul/g_merged.pipe_merged/g_pipe.g_no_reset.pipe_reg[0][463]_fret_fret__6/D",
+          "group": "core_clock",
+          "levels": 6,
+          "logic_ns": 0.883,
+          "route_ns": 2.534,
+          "route_pct": 74.162,
+          "slack_ns": -0.104,
+          "startpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[6].g_j[1].pe/fedp/shared_mul/pipe_seam/g_pipe.g_no_reset.pipe_reg[0][182]/C"
+        },
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[0].g_j[1].pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe_reg[0][41]_bret_fret/D",
+          "group": "core_clock",
+          "levels": 9,
+          "logic_ns": 0.983,
+          "route_ns": 2.432,
+          "route_pct": 71.214,
+          "slack_ns": -0.101,
+          "startpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[0].g_j[1].pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe_reg[0][386]_bret__1/C"
+        },
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[1].g_j[2].pe/pipe_fedp/g_pipe.g_no_reset.pipe_reg[0][494]/D",
+          "group": "core_clock",
+          "levels": 2,
+          "logic_ns": 0.263,
+          "route_ns": 3.147,
+          "route_pct": 92.288,
+          "slack_ns": -0.101,
+          "startpoint": "tcu_unit/g_out_bufs[0].dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[6171]/C"
+        },
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[1].g_j[3].pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe_reg[0][104]_fret__0_fret/D",
+          "group": "core_clock",
+          "levels": 9,
+          "logic_ns": 0.922,
+          "route_ns": 2.492,
+          "route_pct": 72.992,
+          "slack_ns": -0.1,
+          "startpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[1].g_j[3].pe/fedp/pipe_mul/g_merged.pipe_merged/g_pipe.g_no_reset.pipe_reg[0][463]_fret_fret__6/C"
+        },
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[7].g_j[0].pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe_reg[0][28]_bret__2/D",
+          "group": "core_clock",
+          "levels": 8,
+          "logic_ns": 0.775,
+          "route_ns": 2.638,
+          "route_pct": 77.291,
+          "slack_ns": -0.099,
+          "startpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[7].g_j[0].pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe_reg[0][194]_bret__0/C"
+        },
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[2].g_j[1].pe/pipe_vld_mask/g_pipe.g_no_reset.pipe_reg[0][12]/D",
+          "group": "core_clock",
+          "levels": 5,
+          "logic_ns": 0.416,
+          "route_ns": 2.995,
+          "route_pct": 87.806,
+          "slack_ns": -0.099,
+          "startpoint": "tcu_unit/g_out_bufs[0].dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[6172]_replica/C"
+        },
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[0].g_j[0].pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe_reg[0][479]_fret_fret__0/D",
+          "group": "core_clock",
+          "levels": 9,
+          "logic_ns": 1.116,
+          "route_ns": 2.297,
+          "route_pct": 67.301,
+          "slack_ns": -0.098,
+          "startpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[0].g_j[0].pe/fedp/pipe_mul/g_merged.pipe_merged/g_pipe.g_no_reset.pipe_reg[0][463]_fret_fret__6/C"
+        },
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[2].g_j[1].pe/pipe_vld_mask/g_pipe.g_no_reset.pipe_reg[0][12]/D",
+          "group": "core_clock",
+          "levels": 5,
+          "logic_ns": 0.501,
+          "route_ns": 2.909,
+          "route_pct": 85.307,
+          "slack_ns": -0.097,
+          "startpoint": "tcu_unit/g_out_bufs[0].dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[6172]_replica/C"
+        },
+        {
+          "endpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[0].g_j[0].pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe_reg[0][479]_fret_fret__0/D",
+          "group": "core_clock",
+          "levels": 8,
+          "logic_ns": 1.151,
+          "route_ns": 2.258,
+          "route_pct": 66.236,
+          "slack_ns": -0.094,
+          "startpoint": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[0].g_j[0].pe/fedp/pipe_mul/g_merged.pipe_merged/g_pipe.g_no_reset.pipe_reg[0][463]_fret_fret__6/C"
+        }
+      ],
+      "dsp": 514,
+      "env": {
+        "device": "xcu55c-fsvh2892-2L-e",
+        "opt_level": 3,
+        "vivado": "2024.2",
+        "xlen": 64
+      },
+      "ff": 100098,
+      "fmax_mhz": 290.8,
+      "high_fanout_nets": [
+        {
+          "driver": "LUT2",
+          "fanout": 3276,
+          "net": "tcu_unit/g_out_bufs[0].dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.valid_out_r_reg_7[0]"
+        },
+        {
+          "driver": "LUT4",
+          "fanout": 1193,
+          "net": "tcu_unit/g_blocks[0].tcu_block/tcu_core/landing_queue/pending_size/fedp_delay_pipe_reg[0]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 1177,
+          "net": "tcu_unit/g_blocks[0].tcu_block/tcu_core/landing_queue/g_depth_n.wr_ptr_r[0]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 1176,
+          "net": "tcu_unit/g_blocks[0].tcu_block/tcu_core/landing_queue/g_depth_n.wr_ptr_r[1]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 1175,
+          "net": "tcu_unit/g_blocks[0].tcu_block/tcu_core/landing_queue/g_depth_n.wr_ptr_r[2]"
+        },
+        {
+          "driver": "BUFGCE",
+          "fanout": 1024,
+          "net": "tcu_unit/g_out_bufs[0].dispatch_buf/out_buf/g_eb2.stream_buffer/dispatch_out_if[0]\\\\.ready"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 913,
+          "net": "tcu_unit/g_blocks[0].tcu_block/tcu_core/g_i[1].g_j[0].pe/pipe_fedp/Q[128]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 646,
+          "net": "tcu_unit/g_blocks[0].tcu_block/tcu_core/landing_queue/g_depth_n.dp_ram/g_no_asic.g_sync.g_lutram.g_write_first.g_no_wren.raddr_r[0]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 646,
+          "net": "tcu_unit/g_blocks[0].tcu_block/tcu_core/landing_queue/g_depth_n.dp_ram/g_no_asic.g_sync.g_lutram.g_write_first.g_no_wren.raddr_r[1]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 646,
+          "net": "tcu_unit/g_blocks[0].tcu_block/tcu_core/landing_queue/g_depth_n.dp_ram/g_no_asic.g_sync.g_lutram.g_write_first.g_no_wren.raddr_r[2]"
+        }
+      ],
+      "lut": 220710,
+      "lutram": 668,
+      "uram": 0,
+      "wns_ns": -0.106
+    },
+    "variant": "wgmma"
+  }
+}
