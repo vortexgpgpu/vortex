@@ -237,6 +237,7 @@ module VX_csr_mpm import VX_gpu_pkg::*; #(
                         `CSR_READ_64(`VX_CSR_MPM_RCACHE_MISS_R,  dcr_data_w, sysmem_perf.rcache.read_misses);
                         `CSR_READ_64(`VX_CSR_MPM_RCACHE_BANK_ST, dcr_data_w, sysmem_perf.rcache.bank_stalls);
                         `CSR_READ_64(`VX_CSR_MPM_RCACHE_MSHR_ST, dcr_data_w, sysmem_perf.rcache.mshr_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_RASTER_EZ_CULLED, dcr_data_w, sysmem_perf.raster.earlyz_culled);
                         default:;
                         endcase
                     end

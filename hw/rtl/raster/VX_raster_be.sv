@@ -44,7 +44,7 @@ module VX_raster_be import VX_raster_pkg::*; #(
 
      // Outputs
     output wire                         valid_out,
-    output raster_stamp_t [OUTPUT_QUADS-1:0] stamps_out,
+    output raster_quad_t [OUTPUT_QUADS-1:0] stamps_out,
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     // Depth plane carried through with each emitted wave (early-Z).
     output wire [2:0][`RASTER_DATA_BITS-1:0] zplane_out,
@@ -57,7 +57,7 @@ module VX_raster_be import VX_raster_pkg::*; #(
     localparam PER_BLOCK_QUADS = NUM_QUADS_DIM * NUM_QUADS_DIM;
     localparam OUTPUT_BATCHES  = (PER_BLOCK_QUADS + OUTPUT_QUADS - 1) / OUTPUT_QUADS;
     localparam OUTPUT_SEL_BITS = `LOG2UP(OUTPUT_BATCHES);
-    localparam FIFO_DATA_WIDTH = OUTPUT_QUADS * $bits(raster_stamp_t);
+    localparam FIFO_DATA_WIDTH = OUTPUT_QUADS * $bits(raster_quad_t);
     localparam SAMPLE_BITS     = `CLOG2(RASTER_SAMPLES);
 
     wire stall;
@@ -255,7 +255,7 @@ module VX_raster_be import VX_raster_pkg::*; #(
     // Populate fifo inputs
 
     wire [OUTPUT_BATCHES-1:0][OUTPUT_QUADS-1:0] fifo_mask_in;
-    raster_stamp_t [OUTPUT_BATCHES-1:0][OUTPUT_QUADS-1:0] fifo_stamp_in;
+    raster_quad_t [OUTPUT_BATCHES-1:0][OUTPUT_QUADS-1:0] fifo_stamp_in;
 
     for (genvar i = 0; i < OUTPUT_BATCHES * OUTPUT_QUADS; ++i) begin : g_fifo_inputs
         localparam q = i % OUTPUT_QUADS;
