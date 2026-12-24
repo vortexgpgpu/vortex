@@ -771,6 +771,20 @@ tests:
     warps: 1
     threads: 4
   args: -w 128 -h 128 -r whitebox_128.png
+# OM ingress pairing across warps: two warps can each hold a colour record of
+# one pixel open, so a depth word pairs with the colour of its own pixel and
+# warp. evilskull at 32 warps x 32 threads, 4-wide issue, overlaps such records
+# in its second draw (-e 1 stops there); the ingress asserts one open record per
+# pixel and warp, and SimX the same, so the check is those assertions.
+- id: gfx_om-pair-warps
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_ISSUE_WIDTH=4
+  shape: {warps: 32, threads: 32}
+  args: -w 128 -h 128 -t evilskull.cgltrace -e 1
+  tier: full
+  touches: [hw/rtl/om/, hw/rtl/core/VX_lsu_block.sv, sim/simx/om/]
 - id: gfx_om-r8-simx
   via: blackbox
   drivers:

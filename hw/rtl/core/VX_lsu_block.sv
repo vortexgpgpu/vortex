@@ -501,6 +501,16 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `else
         assign mem_req_attr_struct[i].is_addr_local = 1'b0;
     `endif
+        // make_hart_id(cid, wid, tid) — packed concatenation, low bits = tid,
+        // the warp thread: the packet's first thread plus the lane. LR/SC
+        // reservations are keyed by it, so two packets of one warp must not
+        // share an id; the OM ingress pairs an export's colour and depth
+        // beats by its warp bits.
+        wire [HART_ID_WIDTH-1:0] lane_hart_id = HART_ID_WIDTH'(
+            (HART_ID_WIDTH'(core_id) << (NW_BITS + NT_BITS))
+          | (HART_ID_WIDTH'(execute_if.data.header.wid) << NT_BITS)
+          | (HART_ID_WIDTH'(execute_if.data.header.pid) * HART_ID_WIDTH'(NUM_LANES) + HART_ID_WIDTH'(i))
+        );
     `ifdef VX_CFG_EXT_A_ENABLE
         amo_req_t lane_amo;
         assign lane_amo.amo_valid    = execute_if.data.op_args.lsu.amo_valid;
@@ -519,20 +529,23 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         // merge decision from lane 0's attribute
         assign lane_amo.amo_wide     = req_is_pair;
     `endif
-        // make_hart_id(cid, wid, tid) — packed concatenation, low bits = tid,
-        // the warp thread: the packet's first thread plus the lane. LR/SC
-        // reservations are keyed by it, so two packets of one warp must not
-        // share an id.
-        assign lane_amo.hart_id      = HART_ID_WIDTH'(
-            (HART_ID_WIDTH'(core_id) << (NW_BITS + NT_BITS))
-          | (HART_ID_WIDTH'(execute_if.data.header.wid) << NT_BITS)
-          | (HART_ID_WIDTH'(execute_if.data.header.pid) * HART_ID_WIDTH'(NUM_LANES) + HART_ID_WIDTH'(i))
-        );
+        assign lane_amo.hart_id      = lane_hart_id;
+        assign mem_req_attr_struct[i].amo = lane_amo;
+    `elsif VX_CFG_EXT_OM_ENABLE
+        // EXT_A disabled: the sideband carries only the warp part of the hart
+        // id, which the OM ingress reads; the rest is tied to zero so it is
+        // trimmed and doesn't propagate as 'x under --x-assign unique.
+        amo_req_t lane_amo;
+        always_comb begin
+            lane_amo         = '0;
+            lane_amo.hart_id = lane_hart_id & ~HART_ID_WIDTH'((1 << NT_BITS) - 1);
+        end
         assign mem_req_attr_struct[i].amo = lane_amo;
     `else
         // EXT_A disabled: tie the AMO sideband to zero so the bits don't
         // propagate as 'x under --x-assign unique.
         assign mem_req_attr_struct[i].amo = '0;
+        `UNUSED_VAR (lane_hart_id)
     `endif
         assign mem_req_attr[i] = mem_req_attr_struct[i];
     end
