@@ -811,10 +811,12 @@ tests:
 # among them single-line, out-of-bounds, transposed and multicast ones, on a
 # barrier each, and reads each buffer as its barrier opens. One core keeps up to
 # four transfers in flight; four cores sharing one worker keep up to seven, with
-# 32 read slots, or more contexts than read slots (8).
-- id: model_parity-dxa_overlap-ctx1
-  driver: rtlsim
-  xlen: [32]
+# 32 read slots, or more contexts than read slots (8). Rows end at the array
+# bound inside a line, so the one-context case also runs SimX and both XLENs.
+- id: dxa_overlap-ctx1
+  drivers: [simx, rtlsim]
+  xlen: [32, 64]
+  touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/dxa_overlap]
   via: blackbox
   app: dxa_overlap
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1
