@@ -832,10 +832,9 @@ public:
 
   // Whether decode consumes this instruction alone: a window write that does
   // not fuse with the next word of its fetch word (RTL VX_decode is_rwin).
-  static bool rwin_alone(const instr_trace_t* trace) {
+  static bool rwin_alone(const instr_trace_t *trace) {
 #ifdef VX_CFG_EXT_RWIN_ENABLE
-    return Decoder::decode_rwin(trace->code).valid
-        && !(trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid);
+    return Decoder::decode_rwin(trace->code).valid && !(trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid);
 #else
     __unused(trace);
     return false;
@@ -1070,7 +1069,7 @@ public:
   // Returns whether decode takes the next instruction of the fetch group in the
   // next cycle.
   bool decode_instr(instr_trace_t *trace) {
-    auto& ibuffer = ibuffers_.at(trace->wid);
+    auto &ibuffer = ibuffers_.at(trace->wid);
 
     // Decode: fill trace metadata from instruction bits. The decoder
     // recognises RVC encoding (low 2 bits != 11), expands internally, and
