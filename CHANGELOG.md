@@ -385,6 +385,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.
   *Why:* Resolved as 0, it gave 1 bank and 1 L1 port, so fullgpu64 with 1 core rejected `VX_CFG_DXA_MEM_PORTS=2`.
+- **SimX cluster L2 inputs (`VX_CFG_L2_NUM_REQS`, `VX_CFG_L2_BANK_REQS`).** The graphics caches and the walker take their own
+  L2 inputs, as in the RTL. *Why:* SimX merged them into socket port 0, so its L2 shape differed;
+  `sim_gate` SimX-RTL gap: mean 1.18% to 1.17%, worst 4.66% to 4.13%, with the two entries below.
+- **SimX warp-control requests from several SFU blocks.** Each block queues them in a 2-entry buffer; the shared unit grants
+  one per cycle, round-robin, as in the RTL. *Why:* contending blocks were never held back.
+- **SimX memory-side network with one cache bank per memory port.** Its deeper levels add their latency.
+  *Why:* with as many banks as ports the bank arbiter was a wire, so those levels cost nothing.
 - **`rtl-lint` of the `sim_gate` images runs self-hosted.** `ci.yml` lints every other build; `sim_parts.yml` lints the images.
   *Why:* Each image's lint takes 25-81 GB, so `rtl-lint (64)` ran out of a hosted runner's 16 GB on every full run.
 - **[Barrier ordering at a shared D-cache](docs/designs/barrier_unit.md).**
