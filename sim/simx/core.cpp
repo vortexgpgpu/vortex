@@ -1092,12 +1092,12 @@ public:
       }
       scheduler_->advance_pc(trace, 4);
       if (trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid) {
-        ++rwin_stats_.fused;
+        ++(rwin_op.prefix ? rwin_stats_.rpfx_fused : rwin_stats_.rwin_fused);
         win = rwin_op.win;
         trace->PC += 4;
         trace->code = trace->code2;
       } else {
-        ++rwin_stats_.dropped;
+        ++(rwin_op.prefix ? rwin_stats_.rpfx_alone : rwin_stats_.rwin_alone);
         if (rwin_op.prefix) {
           pfx = rwin_op.win;
         }
@@ -1749,11 +1749,21 @@ public:
 
 #ifdef VX_CFG_EXT_RWIN_ENABLE
   ~Impl() {
-    if (rwin_stats_.fused + rwin_stats_.dropped != 0) {
-      std::cout << "rwin-stats: " << simobject_->name()
-                << " fused=" << rwin_stats_.fused
-                << " alone=" << rwin_stats_.dropped << std::endl;
+    const auto &s = rwin_stats_;
+    uint64_t fused = s.rwin_fused + s.rpfx_fused;
+    uint64_t alone = s.rwin_alone + s.rpfx_alone;
+    if (fused + alone == 0) {
+      return;
     }
+    // Formatted on a fresh stream: std::cout is shared with the host program,
+    // which may have left it in another base.
+    std::ostringstream line;
+    line << "rwin-stats: " << simobject_->name()
+         << " fused=" << fused << " alone=" << alone
+         << " rwin_fused=" << s.rwin_fused << " rwin_alone=" << s.rwin_alone
+         << " rpfx_fused=" << s.rpfx_fused << " rpfx_alone=" << s.rpfx_alone
+         << " instrs=" << perf_stats_.instrs;
+    std::cout << line.str() << std::endl;
   }
 #endif
 
@@ -2009,11 +2019,13 @@ private:
 
   mutable PerfStats perf_stats_;
 #ifdef VX_CFG_EXT_RWIN_ENABLE
-  // window writes decode fused with the instruction after them, and those it
-  // consumed alone
+  // vx_rwin and vx_rpfx decoded fused with the instruction after them, and
+  // those consumed alone
   struct {
-    uint64_t fused = 0;
-    uint64_t dropped = 0;
+    uint64_t rwin_fused = 0;
+    uint64_t rwin_alone = 0;
+    uint64_t rpfx_fused = 0;
+    uint64_t rpfx_alone = 0;
   } rwin_stats_;
 #endif
 
