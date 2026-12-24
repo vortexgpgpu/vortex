@@ -820,6 +820,25 @@ tests:
   via: blackbox
   app: dxa_overlap
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1
+# The same copies with 2- and 1-byte elements, so the array bound falls inside
+# a line at other offsets, and descriptor 1 scattered to a tiled layout (Flat,
+# BlockMajor) with its last tile clipped.
+- id: dxa_overlap-e2-flat
+  drivers: [simx, rtlsim]
+  xlen: [32, 64]
+  touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/dxa_overlap]
+  via: blackbox
+  app: dxa_overlap
+  args: -e2 -l flat
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+- id: dxa_overlap-e1-blockmajor
+  drivers: [simx, rtlsim]
+  xlen: [32, 64]
+  touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/dxa_overlap]
+  via: blackbox
+  app: dxa_overlap
+  args: -e1 -l blockmajor
+  configs: -DVX_CFG_EXT_DXA_ENABLE
 - id: model_parity-dxa_overlap-ctx2
   driver: rtlsim
   xlen: [32]
