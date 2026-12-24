@@ -129,9 +129,7 @@ public:
       fill_data = input_acessor_t::bit_fill(value);
     }
     detail::unroll_for<Frag::NR>([&](auto r) {
-      vreg_t tmp;
-      __asm__ volatile("fmv.s %0, %1" : "=r"(tmp) : "r"(fill_data));
-      dst.data[r] = tmp;
+      dst.data[r] = fill_data;
     });
   }
 
