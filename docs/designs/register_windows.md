@@ -239,6 +239,16 @@ does not zero `instr2` when the PC is the upper half, which keeps the
 fuse-or-drop decision a short function of the instruction words and one PC
 bit.
 
+Whether a word is a window write comes predecoded with it (`fetch_t.rwin`,
+`rwin2`). The front end predecodes each 32-bit slot of an I-cache fill
+(`is_rwin_instr`), and the fetch L0 keeps the bit with the line in its data
+RAM (`VX_icache_l0` `PD_WIDTH`, `ICACHE_PD_WIDTH` bits per fetch word), so on
+a hit it leaves a register beside the word. With C, the decompressor's slow
+path forms the bit in stage 0 from the halves of a straddle and registers it
+in `s1_ctx`; an RVC never is one. The drop gates the instruction-buffer push,
+which meets the scheduler's late pop in the buffer's count: one early bit
+keeps the push a single signal there, as in a build without windows.
+
 ### 3.5 ⑤ Apply the windows
 
 Decode keeps, per warp of its fetch slice (`PER_FETCH_WARPS`):

@@ -2038,8 +2038,20 @@ package VX_gpu_pkg;
         logic                   is_rvc;
     `elsif VX_CFG_EXT_RWIN_ENABLE
         logic [31:0]            instr2; // the fetch word's upper half; decode reads it when PC is the lower half
+        logic                   rwin2;  // instr2 is a window write (predecoded)
+    `endif
+    `ifdef VX_CFG_EXT_RWIN_ENABLE
+        logic                   rwin;   // instr is a window write (predecoded)
     `endif
     } fetch_t;
+
+    // A window write: vx_rwin (custom-2, funct7 1) or vx_rpfx (funct7 2). The
+    // front end predecodes each 32-bit slot of a fill with it and the L0 keeps
+    // the bit with the line (ICACHE_PD_WIDTH), so whether decode pushes a word
+    // into the instruction buffer is one early bit on the push.
+    function automatic logic is_rwin_instr(input logic [31:0] instr);
+        return (instr[6:0] == INST_EXT3) && ((instr[31:25] == 7'h01) || (instr[31:25] == 7'h02));
+    endfunction
 
     typedef struct packed {
         logic [UUID_WIDTH-1:0]      uuid;
@@ -2526,6 +2538,11 @@ package VX_gpu_pkg;
     // together.
     localparam RWIN_FUSED_FETCH     = `VX_CFG_EXT_RWIN_ENABLED && !`VX_CFG_EXT_C_ENABLED;
     localparam ICACHE_WORD_SIZE     = RWIN_FUSED_FETCH ? 8 : (4 * FETCH_GROUP);
+    // Predecode bits per fetch word, one per 32-bit slot: the slot holds a
+    // window write (is_rwin_instr). The front end computes them as a line comes
+    // in and the L0 keeps them with the line, so the bit decode drops a window
+    // write on reaches it from a register, not from the instruction's bits.
+    localparam ICACHE_PD_WIDTH      = `VX_CFG_EXT_RWIN_ENABLED ? (ICACHE_WORD_SIZE / 4) : 0;
     localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
     // Block size in bytes

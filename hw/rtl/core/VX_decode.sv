@@ -57,8 +57,14 @@ module VX_decode import
     // A vx_rwin or vx_rpfx fetched with the instruction after it is applied
     // and that instruction decoded in the same step (fused fetch).
     wire [31:0] instr0 = fetch_if.data.instr;
-    wire is_pfx0  = (instr0[6:0] == INST_EXT3) && (instr0[31:25] == 7'h02);
-    wire is_rwin0 = ((instr0[6:0] == INST_EXT3) && (instr0[31:25] == 7'h01)) || is_pfx0;
+    // The window write comes predecoded with the fetch word (the L0 keeps the
+    // bit with the line), so the drop below, which gates the instruction-buffer
+    // push, is a short function of early bits. funct7 2 (vx_rpfx) has bit 26
+    // set, 1 (vx_rwin) not.
+    wire is_rwin0 = fetch_if.data.rwin;
+    wire is_pfx0  = is_rwin0 && instr0[26];
+    `RUNTIME_ASSERT(~fetch_if.valid || (is_rwin0 == is_rwin_instr(instr0)),
+        ("%t: *** %s window-write predecode mismatch, wid=%0d, PC=0x%0h, instr=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), instr0))
     // the 8-byte fetch word's upper half, by the PC's word bit
     localparam RWIN_WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
     `ifndef VX_CFG_EXT_C_ENABLE
@@ -66,8 +72,9 @@ module VX_decode import
     // The pair fuses unless the window write is the word's upper half or the
     // word after it is another window write. The PC bit, not the data, says
     // whether the second word is there, which keeps the drop decision short.
-    wire rwin_fused = is_rwin0 && ~fetch_if.data.PC[RWIN_WORD_LSB]
-                   && ~((instr2[6:0] == INST_EXT3) && (instr2[31:25] == 7'h01 || instr2[31:25] == 7'h02));
+    wire rwin_fused = is_rwin0 && ~fetch_if.data.PC[RWIN_WORD_LSB] && ~fetch_if.data.rwin2;
+    `RUNTIME_ASSERT(~fetch_if.valid || (fetch_if.data.rwin2 == is_rwin_instr(instr2)),
+        ("%t: *** %s window-write predecode mismatch (upper word), wid=%0d, PC=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC)))
     wire [31:0] instr = rwin_fused ? instr2 : instr0;
     `else
     wire rwin_fused = 1'b0;
