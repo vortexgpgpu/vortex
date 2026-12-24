@@ -419,6 +419,7 @@ builds:
   dut: tex
   profile: fullgpu64
   xlen: 64
+  vivado: {lut_budget: 120369}
   yosys: {area_budget_um2: 163126}
   configs: ""
   interfaces: VX_tex_core
