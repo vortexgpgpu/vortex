@@ -968,10 +968,14 @@ private:
     // sorted_pids follows the dense bin-header block; pids_offset is an
     // absolute index into it, so every bin's pid run is one base + off.
     pids_base_ = tbuf_addr_ + uint64_t(tile_count_) * sizeof(graphics::rast_bin_header_t);
-    scissor_left_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_X) & 0xffff;
-    scissor_right_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_X) >> 16;
-    scissor_top_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_Y) & 0xffff;
-    scissor_bottom_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_Y) >> 16;
+    // The scissor fields are VX_RASTER_DIM_BITS wide, as VX_raster_dcr keeps them.
+    constexpr uint32_t kDim = (1u << VX_RASTER_DIM_BITS) - 1;
+    const uint32_t scissor_x = dcrs_.read(VX_DCR_RASTER_SCISSOR_X);
+    const uint32_t scissor_y = dcrs_.read(VX_DCR_RASTER_SCISSOR_Y);
+    scissor_left_ = scissor_x & kDim;
+    scissor_right_ = (scissor_x >> 16) & kDim;
+    scissor_top_ = scissor_y & kDim;
+    scissor_bottom_ = (scissor_y >> 16) & kDim;
     msaa_ = dcrs_.read(VX_DCR_RASTER_SAMPLES) == gfx_rast::RAST_MSAA_SAMPLES;
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
