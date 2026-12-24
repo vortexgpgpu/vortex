@@ -66,6 +66,13 @@ package VX_tcu_pkg;
     localparam TCU_TC_N = MTX_TC_N;
     localparam TCU_TC_K = MTX_TC_K;
 
+    // The FEDP array's rows (VX_tcu_core): a PE computes VX_CFG_TCU_PE_RATIO
+    // outputs in turn, column slices first.
+    localparam TCU_PE_M = TCU_TC_M / (`VX_CFG_TCU_PE_RATIO / `MIN(`VX_CFG_TCU_PE_RATIO, TCU_TC_N));
+    // A micro-op's control as the array's operand selects decode it: its
+    // op_type above its op_args.
+    localparam TCU_PE_CTRL_W = INST_OP_BITS + INST_ARGS_BITS;
+
     // Step counts
     localparam TCU_M_STEPS = MTX_M_STEPS;
     localparam TCU_N_STEPS = MTX_N_STEPS;

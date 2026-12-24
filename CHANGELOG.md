@@ -398,9 +398,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **Device printf on a full console ring.** The dropped byte is counted with a load, an add and a store.
-  *Why:* `amoadd.w` is illegal without the A extension (1,024 harts on 4 cores aborted SimX, trapped RTL) and, with it, uncached
-  and never applied, so the host's lost count stayed 0.
+- **[OM colour/depth pairing across warps](docs/designs/output_merger_architecture.md#34--ingress).** Keyed by pixel and warp.
+  *Why:* Two warps holding one pixel open could pair a depth word with the other's colour (`two open colour records share index`).
 - **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.
   *Why:* Resolved as 0, it gave 1 bank and 1 L1 port, so fullgpu64 with 1 core rejected `VX_CFG_DXA_MEM_PORTS=2`.
 - **SimX cluster L2 inputs (`VX_CFG_L2_NUM_REQS`, `VX_CFG_L2_BANK_REQS`).** The graphics caches and the walker take their own
@@ -426,6 +425,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An engine busy for a multiple of the LSU block count starved the other blocks (`sim_simt:amo64` timed out).
 - **DXA counters.** The runtime sums the hardware counters across all sockets.
   *Why:* Reading only the first socket undercounted transfers, global reads and local writes on multi-socket RTL runs.
+- **Device printf on a full console ring.** The dropped byte is counted with a load, an add and a store.
+  *Why:* `amoadd.w` is illegal without the A extension (1,024 harts on 4 cores aborted SimX, trapped RTL) and, with it, uncached
+  and never applied, so the host's lost count stayed 0.
 - **`rtlsim --debug` memory timing.** A debug build no longer caps each memory port at 32 reads in flight.
   *Why:* The cap made `sgemm_tcu_wg` with DXA run 22,943 cycles in debug instead of the release build's 26,617 (RV32).
 - **UMMA barrier arrival counts.** Both counts, `arrive.expect_tx`'s too, hold one `tc.commit` beside every warp.

@@ -40,6 +40,9 @@
 // arrives, then one om_bus request fires. The hold table is sized so it CANNOT
 // fill -- see MAX_OPEN below. That is the deadlock argument: if an allocating
 // beat can never be refused, a completing beat can never be stuck behind one.
+// A record is keyed by its pixel AND the warp that exported it: two warps can
+// each hold a record of one pixel open (their words take different paths), and
+// their depth beats can arrive in either order.
 
 `include "VX_om_define.vh"
 
@@ -92,6 +95,14 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // trunk -- taken conservatively, not assuming lanes spread across L1 mem ports.
     localparam MAX_OPEN  = `VX_CFG_SOCKET_SIZE * `VX_CFG_ISSUE_WIDTH * `VX_CFG_NUM_THREADS;
     localparam OPEN_IDXW = `UP(`CLOG2(MAX_OPEN));
+
+    // The exporting warp, {core, wid}: the hart id the LSU puts on every OM
+    // write, above its thread bits (a beat merges lanes of one warp). One
+    // ingress serves one socket, whose cores differ in their low id bits.
+    localparam WARP_W = `UP(`CLOG2(`VX_CFG_SOCKET_SIZE) + NW_BITS);
+    mem_bus_attr_t beat_attr;
+    assign beat_attr = mem_bus_attr_t'(mem_bus_if.req_data.attr);
+    wire [WARP_W-1:0] beat_warp = WARP_W'(beat_attr.amo.hart_id >> NT_BITS);
 
     // ── beat decode ────────────────────────────────────────────────────────
     wire [LINE_ADDRW-1:0] line_addr = mem_bus_if.req_data.addr;
@@ -200,6 +211,7 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     wire [UUID_WIDTH-1:0]      s2_uuid;
     wire [31:0]                s2_word;
     wire [`VX_CFG_XLEN-1:0]    s2_record_idx;
+    wire [WARP_W-1:0]          s2_warp;
     wire [`VX_OM_DIM_BITS-1:0] s2_px;
     wire [`VX_OM_DIM_BITS-1:0] s2_py;
     wire                       s2_face_addr;
@@ -211,7 +223,7 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     wire                       s2_ready;
 
     VX_elastic_buffer #(
-        .DATAW   (UUID_WIDTH + 32 + `VX_CFG_XLEN + 2 * `VX_OM_DIM_BITS + SAMPLE_BITS + OM_RT_IDX_BITS + 4),
+        .DATAW   (UUID_WIDTH + 32 + `VX_CFG_XLEN + WARP_W + 2 * `VX_OM_DIM_BITS + SAMPLE_BITS + OM_RT_IDX_BITS + 4),
         .SIZE    (2),
         .OUT_REG (1)
     ) rec_buf (
@@ -219,9 +231,9 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
         .reset     (reset),
         .valid_in  (mem_bus_if.req_valid),
         .ready_in  (rec_ready),
-        .data_in   ({mem_bus_if.req_data.tag.uuid, beat_word, record_idx,
+        .data_in   ({mem_bus_if.req_data.tag.uuid, beat_word, record_idx, beat_warp,
                      px, py, face_addr, sample_addr, rt_addr, addr_meta, beat_is_depth, is_pair}),
-        .data_out  ({s2_uuid, s2_word, s2_record_idx,
+        .data_out  ({s2_uuid, s2_word, s2_record_idx, s2_warp,
                      s2_px, s2_py, s2_face_addr, s2_sample_addr, s2_rt_addr, s2_addr_meta, s2_is_depth, s2_is_pair}),
         .valid_out (rec_valid),
         .ready_out (s2_ready)
@@ -230,12 +242,13 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // ── the hold table (two-word mode) ─────────────────────────────────────
     reg [MAX_OPEN-1:0]                       open_valid;
     reg [MAX_OPEN-1:0][`VX_CFG_XLEN-1:0]     open_rec;
+    reg [MAX_OPEN-1:0][WARP_W-1:0]           open_warp;
     reg [MAX_OPEN-1:0][31:0]                 open_colour;
 
-    // match this word against an open colour record
+    // match this word against the open colour record of its pixel and warp
     wire [MAX_OPEN-1:0] hit_vec;
     for (genvar i = 0; i < MAX_OPEN; ++i) begin : g_hit
-        assign hit_vec[i] = open_valid[i] && (open_rec[i] == s2_record_idx);
+        assign hit_vec[i] = open_valid[i] && (open_rec[i] == s2_record_idx) && (open_warp[i] == s2_warp);
     end
     wire hit = |hit_vec;
 
@@ -250,7 +263,7 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     );
 
     // At most one open record matches (asserted below): two open records of one
-    // index would leave a depth word's colour ambiguous. So the colour is the
+    // index and warp would leave a depth word's colour ambiguous. So the colour is the
     // AND-OR of the matching entries, with no index encoded on the way to
     // req_buf; the index only clears the entry.
     logic [31:0] hit_colour;
@@ -356,6 +369,7 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
             if (alloc_fire) begin
                 open_valid[free_idx]  <= 1'b1;
                 open_rec[free_idx]    <= s2_record_idx;
+                open_warp[free_idx]   <= s2_warp;
                 open_colour[free_idx] <= s2_word;
             end
             if (s2_fire && s2_is_pair && s2_is_depth && hit) begin
@@ -375,7 +389,7 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     `RUNTIME_ASSERT(~(s2_fire && alloc && ~has_free),
         ("%t: *** %s: OM ingress hold table overflow — MAX_OPEN bound is wrong", $time, INSTANCE_ID))
     `RUNTIME_ASSERT(~(rec_valid && (hit_vec & (hit_vec - MAX_OPEN'(1))) != '0),
-        ("%t: *** %s: two open colour records share index %0d", $time, INSTANCE_ID, s2_record_idx))
+        ("%t: *** %s: two open colour records share index %0d and warp %0d", $time, INSTANCE_ID, s2_record_idx, s2_warp))
     `RUNTIME_ASSERT(~(rec_valid && s2_is_pair && s2_is_depth && ~hit),
         ("%t: *** %s: depth word with no open colour record — the fu_lock pair was split", $time, INSTANCE_ID))
     // A 4x column holds the pixel's x in all but its sample bits.
@@ -383,7 +397,7 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
         ("%t: *** %s: 4x fragment x=%0d past the column field", $time, INSTANCE_ID, s2_px))
 
     `UNUSED_VAR (mem_bus_if.req_data.rw)
-    `UNUSED_VAR (mem_bus_if.req_data.attr)
+    `UNUSED_VAR (beat_attr)
     `UNUSED_VAR (mem_bus_if.rsp_ready)
     assign mem_bus_if.rsp_valid = 1'b0;
     assign mem_bus_if.rsp_data  = '0;

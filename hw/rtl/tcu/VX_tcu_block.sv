@@ -53,6 +53,11 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_tcu_job_if.block     job_if,
 `endif
 
+`ifdef TCU_WARP_WGMMA
+    // each FEDP array row's copy of execute_if's op_type and op_args
+    input wire [TCU_PE_M-1:0][TCU_PE_CTRL_W-1:0] pe_ctrl,
+`endif
+
     VX_execute_if.slave     execute_if,
     VX_result_if.master     result_if
 );
@@ -451,6 +456,9 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .ext_meta_wr_idx  (meta_wr_idx),
         .ext_meta_wr_mask (meta_wr_mask),
         .ext_meta_wr_data (meta_wr_data),
+    `endif
+    `ifdef TCU_WARP_WGMMA
+        .pe_ctrl          (pe_ctrl),
     `endif
     `ifdef VX_CFG_TCU_UMMA_ENABLE
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
