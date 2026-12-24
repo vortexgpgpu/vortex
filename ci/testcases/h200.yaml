@@ -14,6 +14,7 @@ tests:
   env: {PROFILE: h200s, VORTEX_VM_MEGAPAGE_HEAP: 1}
   args: -e4096 -n32 -d2 -c0
   timeout: 18000
+  lint_self_hosted: its Verilator lint peaks at 33.2 GB, over a hosted runner's 16 GB
   touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/bwstream_dxa/]
 
 - id: h200g2-bwstream-dxa
@@ -49,4 +50,5 @@ tests:
   env: {PROFILE: h200s, VORTEX_VM_MEGAPAGE_HEAP: 1}
   args: -m64 -n16 -k128
   timeout: 18000
+  lint_self_hosted: its Verilator lint peaks at 33.2 GB, over a hosted runner's 16 GB
   touches: [profiles/, VX_config.toml, hw/rtl/tcu/, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/sgemm_tcu_umma/]
