@@ -333,6 +333,24 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     wire execute_fire = execute_if.valid && execute_if.ready;
     assign wctl_valid = execute_fire && execute_if.data.header.eop;
 
+    // A local barrier's participants are the warps, plus a tc.commit with UMMA;
+    // a global one's are the device's cores. A count above them never completes
+    // the generation, or, past the field's width, can complete it early.
+`ifdef VX_BAR_ARRIVE_TX_ENABLE
+    wire [31:0] bar_arrivals = is_tx_arrive ? 32'(rs2_data[ARRIVE_TX_SHIFT +: 14]) : rs2_data[31:0];
+`else
+    wire [31:0] bar_arrivals = rs2_data[31:0];
+`endif
+    `RUNTIME_ASSERT (~(wctl_valid && is_bar && bar.is_arrive && ~bar.is_global)
+                  || (bar_arrivals >= 32'd1 && bar_arrivals <= 32'(`VX_CFG_NUM_WARPS + `VX_CFG_TCU_UMMA_ENABLED)),
+        ("%t: %s: barrier arrival count %0d out of range", $time, INSTANCE_ID, bar_arrivals))
+    `RUNTIME_ASSERT (~(wctl_valid && is_bar && bar.is_arrive && bar.is_global)
+                  || (bar_arrivals >= 32'd1 && bar_arrivals <= 32'(`VX_CFG_NUM_CORES * `VX_CFG_NUM_CLUSTERS)),
+        ("%t: %s: global barrier arrival count %0d out of range", $time, INSTANCE_ID, bar_arrivals))
+`ifndef SIMULATION
+    `UNUSED_VAR (bar_arrivals)
+`endif
+
     always @(posedge clk) begin
         if (reset) begin
             sh_state <= SH_IDLE;

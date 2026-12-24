@@ -184,6 +184,12 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl, WctlShared *shared) {
         VX_ASSERT(tx_count >= 1 && tx_count <= VX_CFG_MAX_BAR_EVENTS, "expect_tx count outside 1..VX_CFG_MAX_BAR_EVENTS");
         shared->set_bar({BarReq::ATTACH, bar_id, tx_count, trace->wid, false});
       } else if (trace->wb || is_sync_bar) {
+        // a local barrier's participants are the warps and, with UMMA, a tc.commit;
+        // a global one's (rs1[31]) are the device's cores
+        constexpr uint32_t max_arrivals = VX_CFG_NUM_WARPS + VX_CFG_TCU_UMMA_ENABLED;
+        constexpr uint32_t max_cores = VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS;
+        VX_ASSERT((arg1 >> 31) != 0 || (arg2 >= 1 && arg2 <= max_arrivals), "barrier arrival count out of range");
+        VX_ASSERT((arg1 >> 31) == 0 || (arg2 >= 1 && arg2 <= max_cores), "global barrier arrival count out of range");
         shared->set_bar({BarReq::ARRIVE, bar_id, arg2, trace->wid, is_sync_bar});
         if (is_sync_bar) {
           release_warp = false;

@@ -690,6 +690,9 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         ("%t: %s: TMEM columns of CTA slot %0d's previous CTA were never deallocated", $time, INSTANCE_ID, cop.header.cta_id))
 `endif
 
+    // a tc.commit is one participant of a local barrier of the warps and itself
+    `RUNTIME_ASSERT (~(c_go && c_cmt) || (cs2 >= 32'd1 && cs2 <= 32'(`VX_CFG_NUM_WARPS + 1)),
+        ("%t: %s: tc.commit arrival count %0d out of range", $time, INSTANCE_ID, cs2))
     wire c_attach = c_go && c_cmt && young_v && (young_ncommit != 2'd2);
     wire c_push   = c_go && (c_mma || c_cp || (c_cmt && ~c_attach));
 
