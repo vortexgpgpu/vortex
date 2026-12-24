@@ -935,8 +935,8 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 - Swizzle: one pattern (XOR by bank row over `P` columns) for dense row-major
   operands with a power-of-two stride of at most a bank row; a wider stride
   (a stage row longer than a bank row) stays linear.
-- `NUM_THREADS` must be a power of two; `TCU_PE_RATIO` a power of two
-  dividing it.
+- `NUM_THREADS` must be a power of two (`VX_config.toml` rejects any other);
+  `TCU_PE_RATIO` a power of two dividing it.
 
 ## 6. How is it checked and configured
 
