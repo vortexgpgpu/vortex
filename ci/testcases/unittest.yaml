@@ -136,6 +136,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_config.py"
     touches: [ci/gen_config.py, ci/test_gen_config.py, VX_config.toml]
+  # ci/record_runtimes.py: what a run's junit reports record into the table the
+  # planner splits cells with; a failed case never lowers its time.
+  - id: ci-record-runtimes
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_record_runtimes.py"
+    touches: [ci/record_runtimes.py, ci/test_record_runtimes.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and

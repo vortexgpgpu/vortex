@@ -121,7 +121,7 @@ made there and reaches the stacked PRs by rebase.
 |---|---|
 | `rtl-interface`, `gpu-pkg-types` | every instantiation updated in the same change; rtlsim or xrt elaborates; Beacon clean on the units that use it; the SimX mirror of the struct, if any, matches |
 | `isa-localparams`, `isa-decoder`, `isa-encoding` | the RTL decoder, SimX, runtime, kernel library and LLVM agree; an ISA test covers the instruction; a toolchain change follows H-1 |
-| `config-knobs` | the profiles, the CI catalog and the docs that name the knob are updated (X-CFG-1); a moved default names the parity and perf cases that show its effect (X-EV-1) |
+| `config-knobs` | the profiles, the CI catalog and the docs that name the knob are updated (X-CFG-1). A new or changed feature knob is on in `fullgpu64`, and in `fullgpu32` at XLEN 32, or is listed in `ci/config_lint.py` `EXCLUDED` with its category, reason and `measured_by` (checked by `config_lint` completeness in `testcase.py lint`). An `image` exclusion names the change that turns it on. A moved default names the parity and perf cases that show its effect (X-EV-1). |
 | `sw-common-abi`, `installed-api` | C-API-4 |
 | `build-surface` | the installed tree and the toolchain it names are checked from a clean `make install` |
 | `toolchain-pins` | H-1; an LLVM release move also moves `CLANG_FORMAT_MAJOR` in `ci/check_cpp_format.sh` and the `clang-format` pin of the CI `style` job |

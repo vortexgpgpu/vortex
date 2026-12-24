@@ -41,7 +41,7 @@ def test_every_sim_gate_suite_lints_self_hosted():
 
 def test_lint_runner_follows_the_suite(catalog):
     for c in catalog:
-        want = "self-hosted" if c.category in SUITES else "hosted"
+        want = "self-hosted" if c.category in SUITES or c.lint_self_hosted else "hosted"
         assert tc.lint_runner(c) == want, c.id
 
 
@@ -55,8 +55,8 @@ def test_catalog_split(catalog, tmp_path, xlen):
     assert set(hosted) | set(own) == set(every)
     assert not set(hosted) & set(own)
     assert not [cid for cid in hosted.values() if by_id[cid].category in SUITES]
-    assert all(by_id[cid].category in SUITES for cid in own.values())
-    images = tc.rtl_lint_set([c for c in catalog if c.category in SUITES], xlen, root)
+    assert all(tc.lint_runner(by_id[cid]) == "self-hosted" for cid in own.values())
+    images = tc.rtl_lint_set([c for c in catalog if tc.lint_runner(c) == "self-hosted"], xlen, root)
     assert set(own) == set(images) - set(hosted)
     if xlen == 64:
         assert own, "the sim_gate images build at XLEN 64"
@@ -82,3 +82,21 @@ def test_a_build_a_hosted_case_shares_lints_hosted(tmp_path):
     own = tc.rtl_lint_plan(cases, 64, "self-hosted", root)
     assert sorted(hosted.values()) == ["core:a:rtlsim"]
     assert sorted(own.values()) == ["sim_simt:own:rtlsim"]
+
+
+def test_a_build_too_large_for_hosted_lints_self_hosted(tmp_path):
+    big = "-DVX_CFG_NUM_CORES=2"
+    (tmp_path / "dxa.yaml").write_text(textwrap.dedent("""\
+        category: dxa
+        tests:
+        - {id: big, app: vecadd, driver: rtlsim, xlen: [64], configs: %s,
+           lint_self_hosted: its lint peaks over a hosted runner's memory}
+        - {id: same, app: vecadd, driver: rtlsim, xlen: [64], configs: %s}
+        - {id: small, app: vecadd, driver: rtlsim, xlen: [64], configs: -DVX_CFG_NUM_CORES=1}
+        """ % (big, big)))
+    cases = tc.load_all(str(tmp_path))
+    root = str(tmp_path / "build")
+    hosted = tc.rtl_lint_plan(cases, 64, "hosted", root)
+    own = tc.rtl_lint_plan(cases, 64, "self-hosted", root)
+    assert sorted(hosted.values()) == ["dxa:small:rtlsim"]
+    assert len(own) == 1 and list(own.values())[0] in ("dxa:big:rtlsim", "dxa:same:rtlsim")
