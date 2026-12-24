@@ -262,6 +262,17 @@ tests:
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DITYPE=lnsf4 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_TFR
   args: -m 64 -n 64 -k 128
+# The native datapath at the deepest FPGA tier (latency 10): the PE's copy of
+# the operands and block scales, and the join register, end to end.
+- id: sgemm_tcu-mx-rtlsim-nvfp4-tfr-lat10-nt8
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: sgemm_tcu
+  xlen:
+  - 32
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DITYPE=nvfp4 -DOTYPE=fp32 -DVX_CFG_TCU_LATENCY=10
+  args: -m 64 -n 64 -k 128
 
 # An LSU narrower than the warp: TCU_LD fetches the scale factors in several passes.
 - id: sgemm_tcu-mx-lsu-lanes
