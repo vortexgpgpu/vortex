@@ -227,6 +227,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`VX_CFG_TCU_FEDP_TYPE=BHF` is removed, with `hw/rtl/tcu/bhf/` and the `third_party/hardfloat` submodule.** Use `TFR`, the
   default, or `FPNEW` for IEEE rounding per operation; a build that asks for `BHF` stops at its configuration with the allowed
   values. *Why:* The backend was unsupported, tested by two bf8 cases only, and the only user of HardFloat.
+- **[FPGA TFR latency by format](docs/designs/tensor_core_fused_dot_product_unit.md#410-fpga-latency-by-format-mix).**
+  On Vivado and Quartus `VX_CFG_TCU_LATENCY` follows the enabled formats, 5 to 10; ASIC and simulation are unchanged.
+  *Why:* each format mix closes 300 MHz; the every-format `tcu_fedp` entry goes from 244.4 MHz at 6 to 301.3 MHz at 10.
 - **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
   *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one
@@ -400,6 +403,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   and never applied, so the host's lost count stayed 0.
 - **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.
   *Why:* Resolved as 0, it gave 1 bank and 1 L1 port, so fullgpu64 with 1 core rejected `VX_CFG_DXA_MEM_PORTS=2`.
+- **SimX cluster L2 inputs (`VX_CFG_L2_NUM_REQS`, `VX_CFG_L2_BANK_REQS`).** The graphics caches and the walker take their own
+  L2 inputs, as in the RTL. *Why:* SimX merged them into socket port 0, so its L2 shape differed;
+  `sim_gate` SimX-RTL gap: mean 1.18% to 1.17%, worst 4.66% to 4.13%, with the two entries below.
+- **SimX warp-control requests from several SFU blocks.** Each block queues them in a 2-entry buffer; the shared unit grants
+  one per cycle, round-robin, as in the RTL. *Why:* contending blocks were never held back.
+- **SimX memory-side network with one cache bank per memory port.** Its deeper levels add their latency.
+  *Why:* with as many banks as ports the bank arbiter was a wire, so those levels cost nothing.
 - **`rtl-lint` of the `sim_gate` images runs self-hosted.** `ci.yml` lints every other build; `sim_parts.yml` lints the images.
   *Why:* Each image's lint takes 25-81 GB, so `rtl-lint (64)` ran out of a hosted runner's 16 GB on every full run.
 - **[Barrier ordering at a shared D-cache](docs/designs/barrier_unit.md).**
@@ -408,6 +418,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
   *Why:* A debug build keeps the byte PC, so every upper-halfword instruction was fetched as the lower one (case: `isa:rvc-debug`).
+- **DXA tile edges.** Split a cache line at the innermost array bound and fill the remaining elements in RTL and SimX.
+  *Why:* A tile wider than the rest of its source row could copy values from the next row.
+- **Write-back cache reservations.** Keep a negative request queue limit signed.
+  *Why:* A small queue could disable the conservative bound when the cache latency was derived from the configuration.
 - **LMEM block arbitration.** The round-robin order moves only when the engine takes a request.
   *Why:* An engine busy for a multiple of the LSU block count starved the other blocks (`sim_simt:amo64` timed out).
 - **DXA counters.** The runtime sums the hardware counters across all sockets.

@@ -152,7 +152,7 @@ resulting bank-row writes.
 | [`VX_dxa_desc_table.sv`](../../hw/rtl/dxa/VX_dxa_desc_table.sv) | DCR-written descriptor RAM, single read port. |
 | [`VX_dxa_worker.sv`](../../hw/rtl/dxa/VX_dxa_worker.sv) | Structural wiring of the active pipeline + watchdog. |
 | [`VX_dxa_setup.sv`](../../hw/rtl/dxa/VX_dxa_setup.sv) | Transfer contexts (active bits, per-context metadata, §4.1) + decoupled setup engine (overlaps setup with prior drain); 3 DSP multipliers compute rolling-cursor deltas, OOB limits, K-major params. |
-| [`VX_dxa_addr_gen.sv`](../../hw/rtl/dxa/VX_dxa_addr_gen.sv) | Single rolling-cursor `gmem_cursor_r` + 4-level ripple odometer; one beat/cycle; tags each line with where it lands (§4.2). |
+| [`VX_dxa_addr_gen.sv`](../../hw/rtl/dxa/VX_dxa_addr_gen.sv) | Single rolling-cursor `gmem_cursor_r` + 4-level ripple odometer; one beat/cycle; tags each line, or each part of a line split at the array bound, with where it lands (§4.2). |
 | [`VX_dxa_gmem_req.sv`](../../hw/rtl/dxa/VX_dxa_gmem_req.sv) | Issues GMEM reads tagless (§4.2): the tag carries where the line lands and its context, so nothing is kept per read and only the memory's backpressure bounds the reads in flight; out-of-bounds lines queue their tags; counts each context's lines. |
 | [`VX_dxa_smem_wr.sv`](../../hw/rtl/dxa/VX_dxa_smem_wr.sv) | Barrel-shift drain → 1 LMEM word/beat; K-major per-element scatter; serial multicast replay; completion flag on last write. |
 | [`VX_dxa_completion.sv`](../../hw/rtl/dxa/VX_dxa_completion.sv) | Instantiated **per core** in [`VX_mem_unit.sv:183`](../../hw/rtl/core/VX_mem_unit.sv#L183) (LMEM side): snoops bank writes, reads the completion attr, pushes `bar_addr` into a FIFO deep enough for the larger of a multicast burst (`NUM_WARPS`) and one completion per context of every worker → `txbar_bus_if`. |
@@ -308,9 +308,12 @@ address generator (⑥).
   placement, as the slot read it replaces. The SMEM writer splits a Flat or
   BlockMajor place into its K-row and N with the transfer's row width.
 - **Out-of-bounds lines** read nothing: their tags wait in a two-entry queue
-  for a cycle with no response.
-- **Counts.** Each context counts its lines between issue and drain
-  (`LMEM_LOG_SIZE + 1` bits: each line writes a byte of the tile).
+  for a cycle with no response. If a line crosses the innermost dimension
+  (`size0`), the address generator emits two tags. The first copies the
+  in-bounds bytes and the second fills the rest of the span with `cfill`.
+  Both count toward completion.
+- **Counts.** Each context counts its tags between issue and drain
+  (`LMEM_LOG_SIZE + 1` bits: each tag writes a byte of the tile).
 - **Width.** The DXA's read tag sets the socket's memory tag where it is
   the widest (`DXA_GMEM_TAG_WIDTH`), and every tag store below it widens with
   it: a 4-socket GPU with a 4-bank L2 spends about 3.1K LUTs and 6.3K FFs on

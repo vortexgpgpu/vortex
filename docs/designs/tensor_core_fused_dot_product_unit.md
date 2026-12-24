@@ -52,7 +52,7 @@ instantiates it:
 
 | backend | implementation | formats | latency at `TC_K = 4` | used for |
 |---|---|---|---|---|
-| `TFR` (default) | fused fixed-point reduction (§3) | tf32, fp16, bf16, fp8, bf8, the 5 MX formats, i8/u8, i4/u4 | 4 simulation, 5 ASIC, 6 FPGA (§4.7) | every target |
+| `TFR` (default) | fused fixed-point reduction (§3) | tf32, fp16, bf16, fp8, bf8, the 5 MX formats, i8/u8, i4/u4 | 4 simulation, 5 ASIC, 6 to 10 FPGA by format mix (§4.7, §4.10) | every target |
 | `DPI` | C soft-float through DPI, discrete fp32 multiply and add | as `TFR` | 4 | simulation reference; many `tensor*` CI cases |
 | `DSP` | vendor FP operators after conversion to fp32 | fp16, bf16, i8/u8, i4/u4 | `9 + 11 × clog2(2·N + 1)` = 53 | comparison design |
 | `FPNEW` | CVFPU multipliers and adder tree | fp16, bf16 | `14 + 7 × clog2(2·N)` = 35 | comparison design |
@@ -145,7 +145,8 @@ tests check the RTL against it (§6).
 
 The figure at the top shows one FEDP between the tensor core's operand
 conditioning and its landing queue. Stages 1–4 of the RTL are steps ②–⑥;
-each stage takes 1 or 2 cycles (§4.7).
+the multiply takes 1 to 3 cycles, every other stage 1 or 2, and at
+latency 10 a copy of the PE operands adds one more (§4.7).
 
 ### 3.1 ① Operand register
 
@@ -153,6 +154,12 @@ each stage takes 1 or 2 cycles (§4.7).
 column (after the 2:4 sparse gather), C, `fmt_s`, the scale bytes and the
 zero-operand mask in one cycle, so the FEDP starts from flops. This is the
 `+ 1` in the grid's `FEDP latency + 1`.
+
+From `VX_CFG_TCU_LATENCY = 10` (FPGA format tiers, §4.10) each PE first takes
+a copy of all its inputs (`pipe_fanout`), so the operand broadcast across the
+array ends in a register before the sparse select and the zero gate. That
+cycle counts in `VX_CFG_TCU_LATENCY`: the FEDP itself is one cycle shorter and
+the grid's `FEDP latency + 1` is unchanged.
 
 ### 3.2 ② Multiply
 
@@ -202,7 +209,7 @@ no hidden bit). An LNS8 scale has no NaN.
 for int4) and are sign- or zero-extended to 25 bits; integer lanes have no
 exponent and are not shifted.
 
-**Product register.** With `MUL_LATENCY = 2` (§4.7) the raw products, and the
+**Product register.** From latency 5 (§4.7) the raw products, and the
 exponent and flag signals beside them, are registered before the in-lane
 reduction (on FPGA, in the DSP's product register).
 
@@ -228,6 +235,10 @@ Still in stage 1:
 Exponents are `TCU_EXP_BITS` wide (10 with tf32, fp16 or MX enabled, else 9)
 and biased by +128, so the fp32 range, the product exponents and the scale
 range all stay positive.
+
+From latency 9 (§4.7) a join register (`pipe_join`) sits between the format
+join and the max-exponent select: the joined significands, the exponents with
+cancelled lanes cleared, the merged exceptions and the lane mask.
 
 The stage ends in `pipe_mul`, a
 [`VX_tcu_tfr_pipe_register`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_pipe_register.sv)
@@ -406,22 +417,40 @@ doc does.
 
 ### 4.6 Multipliers on DSP blocks (`TCU_USE_DSP`)
 
+![FEDP blocks by FPGA primitive](../assets/img/tcu_fedp_fpga_map.svg)
+
 - **Problem:** `2N` lanes of multipliers per FEDP, times `TC_M × TC_N` FEDPs,
   are LUT-heavy on FPGA.
-- **Mechanism:** with `USE_DSP` (default on for FPGA synthesis),
-  [`VX_tcu_tfr_wmul`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_wmul.sv) infers DSP
-  multiplies, packing two small products into one by placing them in fields
-  that their cross terms cannot reach. Per lane: fp16/bf16/tf32 one DSP (the
-  22-bit product fits a 27 × 18 DSP48E2); fp8 one (both products); mxfp4 two;
-  int8 and int4 two, one per byte, serving one int8 product or two int4
-  magnitudes. The product register of ② lands in the DSP's own register.
-  `USE_DSP` changes the primitive only; results are bit-identical.
-- **Gain:** the `tcu` `fpga_gate` entry (16 threads; fp16, tf32, fp8, int8,
-  int4, sparse, WGMMA) uses 768 DSPs beside 109,539 LUTs
-  (`ci/baselines/synthesis/xilinx/tensor.json`, recorded 2026-11-09). The LUT
-  count without DSP mapping is not measured; the same entry built with
-  `-DVX_CFG_TCU_USE_DSP=0` would measure it.
-- **Cost:** the device's DSP budget.
+- **Mechanism:** with `USE_DSP` (default on for FPGA synthesis, off for ASIC),
+  every FEDP multiplier infers a DSP48E2 whatever its width.
+  [`VX_tcu_tfr_wmul`](../../hw/rtl/tcu/tfr/VX_tcu_tfr_wmul.sv) packs two small
+  products into one DSP by placing them in fields that their cross terms
+  cannot reach. Per lane: fp16/bf16/tf32 one DSP (the 22-bit product fits a
+  27 × 18 DSP48E2); fp8 one (both products); mxfp4 two; int8 and int4 two,
+  one per byte, serving one int8 product or two int4 magnitudes; nvfp4 and
+  lnsf4 multiply each slot sum by its scale significand on a DSP. The product
+  register of ② lands in the DSP's own register. Everything else (classify,
+  the E2M1 product table of nvfp4 and lnsf4, in-lane sums, join, max
+  exponent, align, accumulate, normalize) is LUT logic; the stage registers
+  are flip-flops, a few side-signal delays become SRL16s, and the FEDP holds
+  no LUTRAM or block RAM. The figure gives one PE of the `tcu_fedp` entry
+  (every format, latency 10). `USE_DSP` changes the primitive only; results
+  are bit-identical, and the ASIC netlist keeps its Wallace trees.
+- **Gain:** measured against the alternative of keeping products of operands
+  of at most 4 bits in LUTs (the fp8 and mxfp4 pairs, the nvfp4 scale-factor
+  products), on the `tcu_fedp` entry at latency 6:
+
+  | build | Fmax | LUT | DSP |
+  |---|---|---|---|
+  | every multiplier on DSP | 244.4 MHz | 151,779 | 832 |
+  | 4-bit products in LUTs | 240.1 MHz | 156,762 | 512 |
+
+  Beacon's `tcu` entry grows by 18.6 % in LUTs for the same change
+  (2.055 M to 2.438 M), with DSPs 17,922 to 5,634. The LUT mapping saves DSPs
+  but gains no timing, because the failure is routing (§4.10); it was
+  rejected. int4 needs no rule of its own: it shares the int8 byte's DSP.
+- **Cost:** the device's DSP budget: 104 DSP48E2 per PE in the full-mix entry,
+  832 for its 8 PEs.
 
 ### 4.7 Stage depth set per target
 
@@ -430,29 +459,44 @@ doc does.
 - **Problem:** one cycle per stage meets the clock in simulation but not on
   hardware, where the multiply and, at `TC_K ≥ 4` on FPGA, the normalize stage
   are too deep.
-- **Mechanism:** `VX_CFG_TCU_LATENCY` (4–8) sets the depth. `MUL_LATENCY` is
-  2 when it is 5 or more; each further cycle goes to the deepest remaining
-  stage: normalize, then accumulate, then align. Each second cycle cuts at a
-  fixed point (figure above).
+- **Mechanism:** `VX_CFG_TCU_LATENCY` (4–10) sets the depth. The multiply
+  takes its second cycle at 5; each further cycle up to 8 goes to the deepest
+  remaining stage: normalize, then accumulate, then align. Past 8 each cycle
+  adds one cut in the order of the worst stages measured on the full format
+  mix (§4.10): the join register (9), then the PE operand copy (10). A mix
+  limited by the multiply alone (MX formats with no fp4) takes the join
+  register first, at 7 and 8: `VX_config.toml` derives
+  `VX_CFG_TCU_TFR_JOIN_FIRST` for it on FPGA, and the align or accumulate
+  cut it displaces comes back at 9. Every cut sits at a fixed point (figure
+  above); the PE copy is in [`VX_tcu_pe.sv`](../../hw/rtl/tcu/VX_tcu_pe.sv),
+  the rest in the FEDP, and `TCU_TFR_JOIN_REG` and `TCU_TFR_PE_FANOUT` in
+  [`VX_tcu_pkg.sv`](../../hw/rtl/tcu/VX_tcu_pkg.sv) say which of the two
+  extra cuts a latency has.
 
-  | `VX_CFG_TCU_LATENCY` | multiply | align | accumulate | normalize | default for |
-  |---|---|---|---|---|---|
-  | 4 | 1 | 1 | 1 | 1 | simulation |
-  | 5 | 2 | 1 | 1 | 1 | ASIC; FPGA with `TC_K < 4` |
-  | 6 | 2 | 1 | 1 | 2 | FPGA (Vivado, Quartus) with `TC_K ≥ 4` |
-  | 7 | 2 | 1 | 2 | 2 | none |
-  | 8 | 2 | 2 | 2 | 2 | none |
+  | `VX_CFG_TCU_LATENCY` | PE copy | multiply | align | accumulate | normalize | default for |
+  |---|---|---|---|---|---|---|
+  | 4 | – | 1 | 1 | 1 | 1 | simulation |
+  | 5 | – | 2 | 1 | 1 | 1 | ASIC; FPGA with `TC_K < 4` |
+  | 6 | – | 2 | 1 | 1 | 2 | FPGA, fp16 or the plain set (`TC_K ≥ 4`) |
+  | 7 | – | 2 | 1 | 2 | 2 | FPGA, lnsf4 or sparsity |
+  | 7, join first | – | 3 | 1 | 1 | 2 | FPGA, MX with no fp4 |
+  | 8 | – | 2 | 2 | 2 | 2 | FPGA, nvfp4 |
+  | 8, join first | – | 3 | 1 | 2 | 2 | none |
+  | 9 | – | 3 | 2 | 2 | 2 | FPGA, mxfp4 |
+  | 10 | 1 | 3 | 2 | 2 | 2 | FPGA, two fp4 formats or more, an fp4 with the plain set or sparsity, MX with sparsity |
 
   `TC_K ≥ 4` from `NUM_THREADS = 16` up (`tcu_latency_tfr` in
   [`VX_config.toml`](../../VX_config.toml)).
-- **Gain:** the `tcu` `fpga_gate` entry, at latency 6, reaches 297.2 MHz
-  against its 300 MHz target (WNS −0.032 ns, same snapshot as §4.6), with its
+- **Gain:** the `tcu` `fpga_gate` entry, at latency 6 before the format
+  tiers (§4.10), reached 297.2 MHz
+  against its 300 MHz target (WNS −0.032 ns, recorded 2026-11-09), with its
   critical path ending in an FEDP integer multiplier's DSP product register.
   The `tcu` `asic_gate` entry (default configuration, latency 5) reaches
   1123 MHz against 1000 MHz (`ci/baselines/synthesis/yosys/tensor.json`,
   recorded 2026-11-30). The same entries at one cycle less are not measured.
 - **Cost:** each cycle adds one to the result latency `FEDP latency + 1` and
-  can double the landing queue (`2^clog2(FEDP latency + 1)` entries).
+  can double the landing queue (`2^clog2(FEDP latency + 1)` entries); the
+  cuts past 8 add flip-flops (§4.10).
 
 ### 4.8 Masked lanes (`TCU_ZERO_GATE_ENABLE`)
 
@@ -481,6 +525,118 @@ doc does.
   `TC_M × TC_N = 16` FEDPs per block; a hierarchical utilization report of
   that run, per `fedp` instance, would give the FEDP's share.
 
+### 4.10 FPGA latency by format mix
+
+- **Problem:** the `tcu_fedp` `fpga_gate` entry (32 threads, `FEDP_K = 8`,
+  8 PEs, every format, sparsity, zero gate) closes at 244.4 MHz against its
+  300 MHz target at latency 6. No single format's logic is too deep: the
+  clock falls as formats are added, and every stage fails by about the same
+  margin (Vivado 2024.2, U55C, latency 6, each row adding to the one above):
+
+  | formats | Fmax | LUT | DSP |
+  |---|---|---|---|
+  | fp16 | 321.3 MHz | 30,079 | 64 |
+  | + tf32, fp8, int8, int4 | 300.8 MHz | 61,320 | 256 |
+  | + mxfp8, mxbf8 | 294.3 MHz | 87,212 | 512 |
+  | + nvfp4, lnsf4 | 277.9 MHz | 113,974 | 608 |
+  | + mxfp4, sparsity (every format) | 244.4 MHz | 151,779 | 832 |
+
+  The failure is routing. On the worst paths logic stays at 1.1–1.6 ns while
+  route grows from 1.6 to 2.9 ns, and the PE operand broadcast spends
+  2.5–3.0 ns of route in 2 to 6 logic levels. Vivado's router reports no
+  congested region with fp16, the integer set or mxfp8; regions of 16 × 16
+  (global) and 32 × 32 (long) tiles once nvfp4 and lnsf4 are added; and of
+  64 × 64 with every format (at latency 8). Each format family is one more
+  bank fed by the same operand words and joined by one mux (§3.2), so every
+  stage crosses a denser region: with every format each stage fails by about
+  −0.75 ns, and with nvfp4 and lnsf4 added by −0.21 to −0.27 ns (normalize
+  −0.06). Moving the small products from DSPs to LUTs does not
+  help (§4.6). Formats on their own, each beside fp16 or the integer set:
+
+  | formats | Fmax at latency 6 |
+  |---|---|
+  | fp16 + lnsf4 | 299.2 MHz |
+  | fp16 + nvfp4 | 285.7 MHz |
+  | fp16 + mxfp4 | 279.6 MHz |
+  | tf32, fp8, int8, int4 + sparsity | 283.8 MHz |
+
+- **Mechanism:** more cuts, placed where the measured slack is worst (§4.7),
+  and as many as the build's formats need. With every format:
+
+  | latency | Fmax | worst slack per stage (ns) |
+  |---|---|---|
+  | 6 | 244.4 MHz | about −0.75 at every stage |
+  | 8 | 254.4 MHz | align +0.77, accumulate +0.47, normalize +0.15; PE input −0.57, multiply −0.60 and −0.60 |
+  | 9 | 267.5 MHz | PE input −0.41, multiply −0.40 and −0.04, align +0.05, accumulate −0.15, normalize −0.03 |
+  | 10 | 301.3 MHz | PE input +0.16, multiply +0.01 and +0.38, align +0.51, accumulate +0.44, normalize +0.28 |
+  | 11 | 296.6 MHz | 10 plus a second product register: PE input +0.07, multiply +0.01 and +0.22; the landing queue's write address −0.04 |
+
+  An eleventh cycle, a second product register that synthesis retimes into
+  the multiply, did not help (296.6 MHz against 301.3): it was dropped, and 10
+  is the deepest allocation. A mix's latency is the smallest that closes at
+  300 MHz or above (WNS ≥ 0), not merely within the gate's 2 % tolerance,
+  which stays for run-to-run placement noise. `tcu_latency_tfr` in [`VX_config.toml`](../../VX_config.toml)
+  derives the FPGA latency from the format flags (Vivado and Quartus only;
+  ASIC and simulation keep 5 and 4, so SimX, which takes
+  `VX_CFG_TCU_LATENCY`, and the simulation images do not move):
+
+  | format mix (FPGA) | fails at | closes at | latency |
+  |---|---|---|---|
+  | fp16 alone | – | 6: 321.3 MHz | 6 (5 when `TC_K < 4`) |
+  | the plain set (tf32, fp8, int8, int4) | – | 6: 300.8 MHz | 6 |
+  | fp16 + lnsf4 | 6: 299.2 MHz | 7: 300.2 MHz (+0.002 ns) | 7 |
+  | plain set + sparsity | 6: 283.8 MHz | 7: 302.4 MHz (+0.026 ns) | 7 |
+  | plain set + mxfp8, mxbf8 | 7: 296.0 MHz (−0.045 ns) | 7 join first: 301.0 MHz (+0.011 ns) | 7, join first |
+  | fp16 + nvfp4 | 7: 296.1 MHz (−0.044 ns) | 8: 304.0 MHz (+0.043 ns) | 8 |
+  | fp16 + mxfp4 | 8: 276.9 MHz (−0.279 ns) | 9: 300.7 MHz (+0.007 ns) | 9 |
+  | plain set + MX + nvfp4, lnsf4 | 9: 287.8 MHz (−0.142 ns) | 10: 300.8 MHz (+0.009 ns) | 10 |
+  | every format and sparsity | 9: 267.5 MHz (−0.405 ns) | 10: 301.3 MHz (+0.014 ns) | 10 |
+
+  The rule takes the deepest of the formats present: 10 for two fp4 formats
+  or more, for an fp4 beside the plain set or sparsity, and for MX with
+  sparsity; else 9 for mxfp4, 8 for nvfp4, 7 for lnsf4, sparsity or MX; else
+  6 (5 when `TC_K < 4`). MX with sparsity and no fp4 is not measured: no
+  profile, CI case or `fpga_gate` build has it. It takes 10 as a
+  conservative bound, and a `tcu_fedp` build with the plain set, MX and
+  sparsity at 8 and then 9 would settle it.
+
+  With MX and no fp4 the multiply stage alone fails at 7 (−0.045 ns, align
+  +0.011, accumulate +0.113, normalize +0.126). Its worst paths run from the
+  integer and fp8 DSP products through the int4 carry-save tree or the fp8
+  zero and cancel logic into the format join mux, 7 to 8 logic levels with
+  78 to 80 % of the delay in route; the E8M0 scale add sits on the parallel
+  exponent path, off them. The join register takes the accumulate cut's
+  place at 7 and closes it with +0.612 ns on the multiply; the
+  accumulate, now one cycle, keeps +0.011.
+
+  Each cut on its own (Vivado, one cut added, the rest of the build alike;
+  retiming moves registers between stages, so LUT and FF are whole-build
+  deltas):
+
+  | cut | build | Fmax | LUT | FF |
+  |---|---|---|---|---|
+  | join register (8 → 9) | every format | 254.4 → 267.5 MHz | −4,827 | +14,653 |
+  | join register (8 → 9) | fp16 + mxfp4 | 276.9 → 300.7 MHz | −2,737 | +6,043 |
+  | join first (7 → 7) | plain set + MX | 296.0 → 301.0 MHz | +3,690 | −3,773 |
+  | PE copy (9 → 10) | every format | 267.5 → 301.3 MHz | −2,597 | +6,987 |
+  | PE copy (9 → 10) | plain set + MX + nvfp4, lnsf4 | 287.8 → 300.8 MHz | −2,166 | +2,603 |
+
+  The PE copy's 6,987 flip-flops are its own 874 per PE (figure §4.6) times
+  8 PEs; per-row and per-column copies in the tensor core would need fewer
+  but leave the broadcast's last route before the PE, and are not measured.
+
+- **Gain:** the `tcu_fedp` entry reaches 301.3 MHz at latency 10, from 244.4
+  at 6. fp16 and the integer set stay at
+  6, as do the U55C image (WGMMA fp16) and every simulation build.
+- **Cost:** with every format, latency 10 against 6: 4 more cycles of result
+  latency, a 16-entry landing queue against 8 (4,844 LUTRAM cells), and
+  55,233 flip-flops against 33,593 at latency 8; LUTs fall to 140,379 as
+  retiming rebalances the stages. The extra cycles cost no throughput: on
+  SimX (`sgemm_tcu` and `sgemm_tcu_wg`, fp16, 128 × 128 × 128, 16 threads)
+  latency 10 against 6 takes 134,454 against 134,935 cycles (WMMA) and
+  169,298 against 169,672 (WGMMA), since the landing queue grows with the
+  latency and the array stays pipelined.
+
 ## 5. What are its limits?
 
 - fp32 (format id 0) is not an input format of any backend.
@@ -490,8 +646,10 @@ doc does.
 - `TCU_ALIGN_BITS_MAX` from 24 to 48, the range of the 64-bit `TfrFedp`
   model, and `ACC_SIG_W` up to 128 bits, the exponent bias ⑥ ORs in; static
   assertions in the RTL and SimX reject other builds.
-- `VX_CFG_TCU_LATENCY` from 4 to 8; the multiply stage keeps `pipe_mul` one
+- `VX_CFG_TCU_LATENCY` from 4 to 10; the multiply stage keeps `pipe_mul` one
   register deep, because the lane-masked register aligns only at depth 1.
+- The FPGA tier of MX with sparsity and no fp4 (10) is a conservative bound,
+  not a measurement (§4.10).
 - fp4 exists only as mxfp4, nvfp4 and lnsf4 (`TCU_FP4_ENABLE` takes effect
   with `TCU_MX_ENABLE`); there are no MX integer formats.
 - lnsf4 approximates 2^(k/8) with `TCU_LNSF4_ANTILOG_BITS` fraction bits
@@ -512,7 +670,7 @@ doc does.
 | knob | default | effect on the FEDP |
 |---|---|---|
 | `VX_CFG_TCU_FEDP_TYPE` | `TFR` | backend (§1) |
-| `VX_CFG_TCU_LATENCY` | per backend; `TFR` 4 / 5 / 6 (§4.7) | depth; each backend asserts it |
+| `VX_CFG_TCU_LATENCY` | per backend; `TFR` 4 / 5 / 6, 6–10 on FPGA by format mix (§4.7, §4.10) | depth; each backend asserts it |
 | `VX_CFG_TCU_USE_DSP` | 1 on FPGA synthesis, else 0 | DSP-mapped multipliers (§4.6) |
 | `VX_CFG_TCU_{TF32,FP16,FP8,FP4,INT8,INT4}_ENABLE` | FP16 only | which banks of ② exist |
 | `VX_CFG_TCU_MX_ENABLE`, `VX_CFG_TCU_{MXFP4,NVFP4,LNSF4}_ENABLE` | false | scale ports, MX banks, `SF` |
@@ -527,9 +685,9 @@ Elaboration checks: the configured latency against the stage sum, the
 
 | test ([`ci/testcases/unittest.yaml`](../../ci/testcases/unittest.yaml)) | covers |
 |---|---|
-| `hw-tcu` | the FEDP alone per format: `TFR` against `TfrFedp` (1 ULP tolerance), with an `underflow` class of results near fp32's subnormal range, at latencies 4–8 and, bit for bit, under `RTZ` with the `h100` windows, and integers against an exact reference; `DPI` against discrete references |
+| `hw-tcu` | the FEDP alone per format: `TFR` against `TfrFedp` (1 ULP tolerance), with an `underflow` class of results near fp32's subnormal range, at latencies 4–10 and, bit for bit, under `RTZ` with the `h100` windows, and integers against an exact reference; fp16, mxfp8 and integers also streamed (a new operand every cycle) so a misaligned control pipe fails; `DPI` against discrete references |
 | `hw-tcu-dsp` | the same `TFR` cases with `USE_DSP = 1` |
-| `hw-tcu-unit` | `VX_tcu_unit` end to end, bit for bit against `TfrFedp`; and the fp8 and MX formats on the FEDP bit for bit, with directed zero products, extreme and NaN scales, and every UE4M3 scale checked against its exact value |
+| `hw-tcu-unit` | `VX_tcu_unit` end to end, bit for bit against `TfrFedp`, also at latency 10 (PE copy); and the fp8 and MX formats on the FEDP bit for bit, with directed zero products, extreme and NaN scales, and every UE4M3 scale checked against its exact value |
 | `tensor*` ([`ci/testcases/`](../../ci/testcases/)) | kernels on SimX and RTL with `TFR` or `DPI`; `model_parity-lnsf4` holds SimX and RTL cycles together for lnsf4 |
 | `fpga_gate`, `asic_gate` `tcu` | timing and area of the unit (§4.6, §4.7) |
 

@@ -147,38 +147,36 @@ inline constexpr uint32_t CMMU_OCACHE_IDX  = CMMU_RCACHE_IDX + VX_CFG_EXT_RASTER
 inline constexpr uint32_t CMMU_GEOM_IDX = CMMU_OCACHE_IDX + VX_CFG_EXT_OM_ENABLED;
 inline constexpr uint32_t CMMU_NUM_REQS = VX_CFG_EXT_RASTER_ENABLED + VX_CFG_EXT_OM_ENABLED + VX_CFG_EXT_GEOM_ENABLED * GEOM_MEM_PORTS;
 
-// Demand clients of the cluster L2 (sockets and gfx caches), excluding the
+// The cluster L2's inputs: the socket ports (with SM groups, each group's
+// uplink lanes), then the rcache, the ocache and the geometry port, then the
 // walker's PTE-fetch slot.
-// With SM groups the L2 sees each group's uplink lanes instead of every
-// socket port.
 inline constexpr uint32_t NOC_GROUP_PORTS = VX_CFG_NOC_GROUP_SIZE * VX_CFG_L1_MEM_PORTS;
 inline constexpr uint32_t NOC_NUM_GROUPS  = (VX_CFG_NOC_GROUP_SIZE != 0) ? (NUM_SOCKETS / VX_CFG_NOC_GROUP_SIZE) : 0;
-inline constexpr uint32_t VX_CFG_L2_DEMAND_REQS  = (VX_CFG_NOC_GROUP_SIZE != 0)
-    ? NOC_NUM_GROUPS * VX_CFG_NOC_UPLINK_PORTS
-    : NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
+inline constexpr uint32_t L2_SOCKET_REQS = (VX_CFG_NOC_GROUP_SIZE != 0)
+                                               ? NOC_NUM_GROUPS * VX_CFG_NOC_UPLINK_PORTS
+                                               : NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
 static_assert((VX_CFG_NOC_GROUP_SIZE == 0) || (NUM_SOCKETS % VX_CFG_NOC_GROUP_SIZE) == 0,
               "NOC_GROUP_SIZE must divide the socket count");
 #if (VX_CFG_NOC_GROUP_SIZE != 0) && (defined(VX_CFG_EXT_OM_ENABLE) || defined(VX_CFG_EXT_RASTER_ENABLE))
 #error "SM groups do not carry the cluster-resident graphics caches"
 #endif
-#ifdef VX_CFG_VM_ENABLE
+inline constexpr uint32_t L2_GFX_REQS = CMMU_NUM_REQS;
+inline constexpr uint32_t L2_GFX_RASTER_IDX = L2_SOCKET_REQS + CMMU_RCACHE_IDX;
+inline constexpr uint32_t L2_GFX_OM_IDX = L2_SOCKET_REQS + CMMU_OCACHE_IDX;
+inline constexpr uint32_t L2_GFX_GEOM_IDX = L2_SOCKET_REQS + CMMU_GEOM_IDX;
 // With one cluster, an L2 and no L3, the cluster L2 is the LLC and carries
 // the device walker's PTE fetches on one extra client slot; in every other
 // topology the walker is one more LLC client on the last requestor slot.
-inline constexpr uint32_t PTW_ON_L2              = ((VX_CFG_NUM_CLUSTERS == 1)
-                                                 && (VX_CFG_L2_ENABLED != 0)
-                                                 && (VX_CFG_L3_ENABLED == 0)) ? 1 : 0;
-inline constexpr uint32_t VX_CFG_L2_NUM_REQS     = VX_CFG_L2_DEMAND_REQS + PTW_ON_L2;
-inline constexpr uint32_t VX_CFG_L2_BANK_REQS     = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS + PTW_ON_L2;
-inline constexpr uint32_t VX_CFG_L2_PTW_IDX      = VX_CFG_L2_DEMAND_REQS;
-inline constexpr uint32_t VX_CFG_L3_NUM_REQS     = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS
-                                                 + ((PTW_ON_L2 == 0) ? 1u : 0u);
-inline constexpr uint32_t VX_CFG_L3_PTW_IDX      = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS;
-#else
-inline constexpr uint32_t VX_CFG_L2_NUM_REQS     = VX_CFG_L2_DEMAND_REQS;
-inline constexpr uint32_t VX_CFG_L2_BANK_REQS     = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
-inline constexpr uint32_t VX_CFG_L3_NUM_REQS     = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS;
-#endif
+inline constexpr uint32_t PTW_ON_L2 = ((VX_CFG_VM_ENABLED != 0) && (VX_CFG_NUM_CLUSTERS == 1) && (VX_CFG_L2_ENABLED != 0) && (VX_CFG_L3_ENABLED == 0)) ? 1 : 0;
+inline constexpr uint32_t PTW_ON_L3 = ((VX_CFG_VM_ENABLED != 0) && (PTW_ON_L2 == 0)) ? 1 : 0;
+inline constexpr uint32_t L2_PTW_IDX = L2_SOCKET_REQS + L2_GFX_REQS;
+// The request counts the configuration leaves to the model: the L2's inputs,
+// its bank requesters (every socket port, before SM groups merge them), and
+// the L3's inputs.
+inline constexpr uint32_t VX_CFG_L2_NUM_REQS = L2_PTW_IDX + PTW_ON_L2;
+inline constexpr uint32_t VX_CFG_L2_BANK_REQS = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS + L2_GFX_REQS + PTW_ON_L2;
+inline constexpr uint32_t L3_PTW_IDX = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS;
+inline constexpr uint32_t VX_CFG_L3_NUM_REQS = L3_PTW_IDX + PTW_ON_L3;
 
 // With VX_CFG_CP_ON_LLC the command processor's DMA is one more client of the
 // shared last-level cache: the cluster L2 when it is the LLC of one cluster,

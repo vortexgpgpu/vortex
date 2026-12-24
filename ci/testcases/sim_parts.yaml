@@ -23,6 +23,9 @@ defaults:
   xlen: [64]
   configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1
   timeout: 14400
+  # Without Foldsim's batched form: its generated check of a 4-SM part's top class compiles for hours. The form is an
+  # execution strategy only; cycles are identical.
+  env: {FSIM_BATCH_MIN: "0"}
 tests:
 - {id: v100-sgemm_tcu, env: {PROFILE: v100}, app: sgemm_tcu, args: -m 256 -n 256 -k 256,
    configs+: -DITYPE=fp16 -DOTYPE=fp32}

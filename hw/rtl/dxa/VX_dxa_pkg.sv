@@ -118,12 +118,15 @@ package VX_dxa_pkg;
     // GMEM line offset bits.
     localparam DXA_LINE_OFF_W = `CLOG2(`VX_CFG_L2_WORD_SIZE);
 
-    // Lines of a transfer: each writes at least one byte of the local memory.
+    // A tile row has up to 65535 elements of up to eight bytes; a larger
+    // array bound covers the whole row.
+    localparam DXA_ROW_BYTES_W = 16 + 3;
+
+    // Tags of a transfer: each writes at least one byte of the local memory.
     localparam DXA_LINE_CNT_W = DXA_SMEM_ADDR_W + 1;
 
     // A read's tag says where its line lands, so nothing is kept per read.
-    //   off:   the offset of its first byte in the line (its row's offset on
-    //          the row's first line, zero after it)
+    //   off:   byte offset of the span, including a fill starting within a line
     //   len:   its bytes, a whole line encoded as zero
     //   place: the LMEM byte address of its first byte; tiled scatter:
     //          {K-row, N index of its first element} (the row is a power of
@@ -141,6 +144,7 @@ package VX_dxa_pkg;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0]  initial_gmem_base;
         logic [DXA_SMEM_ADDR_W-1:0]         initial_smem_base;
         logic [31:0]                row_len_bytes;
+        logic [DXA_ROW_BYTES_W-1:0] row_read_bytes;
         // Rolling-cursor deltas applied at each outer-dim step:
         //   delta[0]: dim-0 step                = stride[0]
         //   delta[d>0]: dim (d-1)→d wrap event  = stride[d] - (tile[d-1]-1)*stride[d-1]

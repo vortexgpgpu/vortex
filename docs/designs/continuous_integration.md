@@ -265,7 +265,12 @@ self-hosted runner. Their cases carry the same check. After them, its `lint`
 job runs Verilator's lint of every `sim_gate` image, the suites' and the
 parts', one at a time (`testcase.py rtl-lint --runner self-hosted --jobs 1`):
 a lint of these images takes 25-81 GB, more than `ci.yml`'s hosted `rtl-lint`
-has (§4.1).
+has (§4.1). The runner keeps fsim's class store in its tool cache across
+nights, trimmed by size as a cell's is below, so only a night whose RTL,
+configuration or tools changed recompiles classes. The suite builds without
+Foldsim's batched form (`FSIM_BATCH_MIN=0` in the yaml's defaults): its
+generated check of a part's top class compiles for hours in one serial compile,
+and the form changes no cycle.
 
 **Every verdict, failed once.** A check case evaluates all of its verdicts —
 the model instructions, cycle gap and counters, and the baseline configuration,
