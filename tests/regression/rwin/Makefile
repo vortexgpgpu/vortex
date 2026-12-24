@@ -2,7 +2,8 @@ ROOT_DIR := $(realpath ../../..)
 include $(ROOT_DIR)/config.mk
 
 CONFIGS := $(if $(findstring -DVX_CFG_EXT_RWIN_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_RWIN_ENABLE)
-# the test names windows up to 7 (x255)
+# The probes name windows up to 7 (x255), so the test needs 256 registers:
+# it defaults to 256, and kernel.cpp stops the build at fewer.
 CONFIGS := $(if $(findstring -DVX_CFG_NUM_RV_REGS=,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_NUM_RV_REGS=256)
 
 PROJECT := rwin

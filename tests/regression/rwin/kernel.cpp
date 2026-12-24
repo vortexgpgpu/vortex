@@ -1,6 +1,14 @@
 #include <vx_spawn2.h>
 #include "common.h"
 
+// The probes name windows up to 7 (x69, x102, x200, x225). With fewer than 256
+// registers a window field keeps only its low bits, so windows 2 to 7 become
+// windows 0 and 1: the probe for x200 then writes s0 and the one for x69 writes
+// t0, registers the compiled code around the asm holds values in.
+#if !defined(VX_CFG_NUM_RV_REGS) || VX_CFG_NUM_RV_REGS < 256
+#error "the rwin test names windows up to 7: build it with VX_CFG_NUM_RV_REGS=256"
+#endif
+
 // vx_rwin: custom-2, funct7 1; the window of each field is written into that
 // field, rs3's into funct3. Every asm block leaves the windows at zero.
 #define RWIN(d, s1, s2, s3) ".insn r 0x5B, " #s3 ", 1, x" #d ", x" #s1 ", x" #s2 "\n\t"
