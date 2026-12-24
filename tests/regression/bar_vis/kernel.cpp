@@ -35,6 +35,62 @@ static void check_split_load(kernel_arg_t* __UNIFORM__ arg, uint32_t gid,
   reinterpret_cast<uint32_t*>(arg->err_addr)[gid] = diff ? 2u : 0;
 }
 
+// Ports of a banked D-cache hold stores behind requests to a stalled bank
+// while another LSU block reads the stored words. The bank select is the
+// line address modulo the banks (no bank hash, physical = virtual), so in a
+// 2 KiB-aligned region of each round the line at offset 0 and every line a
+// multiple of 2 KiB further fall in one bank, and the lines at 128 and 256 in
+// two others.
+// Warps 2 and up miss one cold line of the first bank per lane, more lines
+// than its miss station holds, which then refuses requests until its fills
+// return. Warp 0 waits, stores to the first bank and then to the second,
+// each lane's two stores on its own port, so the second store waits behind
+// the first. Warps 0 and 1 then meet at a barrier of their own, and warp 1,
+// on the other LSU block, loads the words of the second store. The streaming
+// warps have no part in that barrier and none of their reads is on its LSU
+// blocks. The lanes of a warp take the same path throughout.
+static void check_bank_stall(kernel_arg_t* __UNIFORM__ arg, uint32_t warp, uint32_t lane,
+                             uint32_t gid) {
+  const uint32_t lanes = blockDim.x / get_num_sub_groups();
+  const uint32_t stream_lines = (get_num_sub_groups() - 2) * lanes;
+  const uintptr_t round_size = (1 + stream_lines) * 2048u;
+  const uintptr_t base = (uintptr_t(arg->buf_addr) + gridDim.x * blockDim.x * 8 + 2047u) & ~uintptr_t(2047);
+  const int pair_bar = (1 << 8) + get_local_group_id();
+  // a word of each line per group of four lanes, as each D-cache channel
+  // takes four lanes; the upper sixteen lanes store to the line at 256
+  const uint32_t offset = ((lane / 4) % 4) * 32 + (lane % 4) * 4;
+  uint32_t stale = 0;
+  for (uint32_t r = 0; r < arg->rounds; ++r) {
+    const uintptr_t region = base + r * round_size;
+    auto stalled = reinterpret_cast<volatile uint32_t*>(region + offset);
+    auto word = reinterpret_cast<volatile uint32_t*>(region + 128u * (1 + lane / 16) + offset);
+    const uint32_t expected = (0xa5000000u ^ (r << 8)) + lane;
+    __syncthreads();
+    if (warp >= 2) {
+      const uint32_t line = 1 + (warp - 2) * lanes + lane;
+      (void)*reinterpret_cast<volatile uint32_t*>(region + line * 2048u);
+    } else {
+      if (warp == 0) {
+        uint32_t delay = (r % arg->delay_sweep) * arg->delay_step;
+        __asm__ volatile(
+          "beqz %[n], 2f\n\t"
+          "1:\n\t"
+          "addi %[n], %[n], -1\n\t"
+          "bnez %[n], 1b\n\t"
+          "2:\n\t"
+          : [n] "+r"(delay) : : "memory");
+        *stalled = r;
+        *word = expected;
+      }
+      vx_barrier(pair_bar, 2);
+      if (warp == 1) {
+        stale += *word != expected;
+      }
+    }
+  }
+  reinterpret_cast<uint32_t*>(arg->err_addr)[gid] = stale;
+}
+
 // Odd CTAs stream unrelated reads while the even CTAs exchange both shared
 // and global words.
 static void check_stress(kernel_arg_t* __UNIFORM__ arg) {
@@ -47,6 +103,11 @@ static void check_stress(kernel_arg_t* __UNIFORM__ arg) {
 
   if (arg->mode == 4) {
     check_split_load(arg, gid, t % lanes, lanes);
+    return;
+  }
+
+  if (arg->mode == 6) {
+    check_bank_stall(arg, warp, t % lanes, gid);
     return;
   }
 
