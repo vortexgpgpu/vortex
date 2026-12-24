@@ -861,6 +861,7 @@ tests:
   args: -m 128 -n 128 -k 64
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   shape: {threads: 32, warps: 8, cores: 2}
+  lint_self_hosted: its Verilator lint peaks at 35.7 GB, over a hosted runner's 16 GB
 # The dedicated read port lets WGMMA fetch operands alongside disjoint DXA writes.
 - id: model_parity-wgmma-dxa-rdport
   driver: rtlsim

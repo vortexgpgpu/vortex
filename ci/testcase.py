@@ -64,7 +64,9 @@ SIM_GATE_PARTS = "sim_parts"
 # Images too large for hosted runners lint on the self-hosted job: Verilator's
 # lint of a sim_gate image (fullgpu64, a reference part) takes 25-81 GB, a
 # hosted runner has 16 GB. ci.yml's rtl-lint lints every other build;
-# sim_parts.yml lints these (`rtl-lint --runner self-hosted`).
+# sim_parts.yml lints these (`rtl-lint --runner self-hosted`). A case of any
+# other category whose build lints over a hosted runner's memory says so with
+# `lint_self_hosted: <reason>`, and its build lints there too.
 SELF_HOSTED_LINT = SIM_GATE_SUITES + (SIM_GATE_VARIANTS, SIM_GATE_PARTS)
 LINT_RUNNERS = ("hosted", "self-hosted")
 # Categories whose sim_gate cases check one simulator against another, not the
@@ -157,6 +159,8 @@ class Spec:
         self.flags = entry.get("flags", "")
         # Why the case runs on Verilator whatever the run's engine (ENGINE_DRIVERS).
         self.verilator_only = entry.get("verilator_only", defaults.get("verilator_only", ""))
+        # Why the case's RTL build lints on the self-hosted runner (SELF_HOSTED_LINT).
+        self.lint_self_hosted = entry.get("lint_self_hosted", defaults.get("lint_self_hosted", ""))
         self.shape = dict(defaults.get("shape", {}), **dict(entry.get("shape", {})))
         self.tier = entry.get("tier", defaults.get("tier", "smoke"))
         self.needs = list(entry.get("needs", defaults.get("needs", [])))
@@ -708,12 +712,12 @@ def case_timeout(case, xlen):
     if not factor:
         return None
     base = load_runtimes(xlen).get(case.id) or case.est_s.get(int(xlen), 0)
+    if not base:
+        return None
     group, build, _, _ = _recorded_costs(xlen)
     base += build.get(group.get(case.id), 0)
     floor = int(os.environ.get("VX_CI_CASE_TIMEOUT_MIN", "1800") or 1800)
     if builds_engine(case):
-    if not base:
-        return None
         floor += COLD_BUILD_S
     return max(floor, int(factor * base))
 
@@ -1157,6 +1161,11 @@ def lint_engine(c):
     """A case on an engine driver that needs Verilator must say so, with a
     reason, so the cases that stay on Verilator are an explicit list."""
     errors = []
+    if not isinstance(c.lint_self_hosted, str):
+        errors.append("{}: lint_self_hosted is a reason string".format(c.id))
+    elif c.lint_self_hosted and (c.verilator_only or not runs_engine(c)):
+        errors.append("{}: lint_self_hosted on a case rtl-lint does not lint (it lints "
+                      "the builds of engine legs that do not run on Verilator)".format(c.id))
     if not isinstance(c.verilator_only, str):
         errors.append("{}: verilator_only is a reason string".format(c.id))
     elif c.verilator_only and not runs_engine(c):
@@ -1285,15 +1294,18 @@ def rtl_lint_set(cases, xlen, root=None):
 
 def lint_runner(case):
     """The runner that lints a case's RTL builds (SELF_HOSTED_LINT)."""
-    return "self-hosted" if case.category in SELF_HOSTED_LINT else "hosted"
+    return "self-hosted" if case.category in SELF_HOSTED_LINT or case.lint_self_hosted else "hosted"
 
 
 def rtl_lint_plan(cases, xlen, runner, root=None):
     """The builds of rtl_lint_set that one runner lints: on the hosted
-    runner, every build of the cases lint_runner gives it; on the self-hosted
-    runner, the builds of its cases that no hosted case also builds (the
-    hosted runner lints those)."""
-    hosted = rtl_lint_set([c for c in cases if lint_runner(c) == "hosted"], xlen, root)
+    runner, every build of the cases lint_runner gives it but those of the
+    cases that lint self-hosted for their size (lint_self_hosted); on the
+    self-hosted runner, the builds of its cases that the hosted runner does
+    not lint."""
+    heavy = rtl_lint_set([c for c in cases if c.lint_self_hosted], xlen, root)
+    hosted = {k: v for k, v in rtl_lint_set([c for c in cases if lint_runner(c) == "hosted"],
+                                             xlen, root).items() if k not in heavy}
     if runner == "hosted":
         return hosted
     own = rtl_lint_set([c for c in cases if lint_runner(c) == runner], xlen, root)
@@ -1321,7 +1333,7 @@ def cmd_rtl_lint(args):
     --runner picks the builds one runner lints (rtl_lint_plan)."""
     import tempfile
     import time
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     xlen = int(args.xlen or os.environ.get("VX_XLEN", 32))
     points = rtl_lint_plan(load_all(), xlen, args.runner)
@@ -1378,11 +1390,27 @@ def cmd_rtl_lint(args):
             # ru_maxrss: the largest of make and the descendants it waited for (KB)
             return item, os.waitstatus_to_exitcode(status), out.read(), wall, ru.ru_maxrss
 
+    def done(r, tag):
+        # flushed as each lint ends, so a runner that dies part way names the
+        # builds it finished, and the rerun it died in
+        (_, cid), rc, _, wall, rss = r
+        print("rtl-lint: [{}] {} {} {:.0f} s {:.2f} GB".format(
+            tag, "ok" if not rc else "rc={}".format(rc), cid, wall, rss / 2**20), flush=True)
+
+    print("rtl-lint: {} builds, {} at a time, {:.1f} GB share".format(
+        len(items), jobs, share / 2**30), flush=True)
     rows, retry = [], []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for r in pool.map(lambda it: lint(it, share if jobs > 1 else None), items):
+        futures = [pool.submit(lint, it, share if jobs > 1 else None) for it in items]
+        for k, f in enumerate(as_completed(futures), 1):
+            r = f.result()
+            done(r, "{}/{}".format(k, len(items)))
             (retry if r[1] and jobs > 1 else rows).append(r)
-    rows += [lint(r[0]) for r in retry]   # alone, with all of the memory
+    for r in retry:   # alone, with all of the memory
+        print("rtl-lint: rerun alone {}".format(r[0][1]), flush=True)
+        rows.append(lint(r[0]))
+        done(rows[-1], "alone")
+    rows.sort(key=lambda r: r[0])
     failed = 0
     for ((sim_dir, env), cid), rc, out, wall, rss in rows:
         if rc:
