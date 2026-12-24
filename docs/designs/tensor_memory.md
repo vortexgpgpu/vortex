@@ -216,3 +216,16 @@ The [tensor test cases](../../ci/testcases/tensor_wg.yaml) check numerical
 results and compare RTL and SimX instruction counts and cycles. The
 [SimX model](../../sim/simx/tcu/tcu_unit.cpp) tracks queue admission,
 operand readiness, per-block progress and completion.
+
+Two regressions check how one operation hands data to the next.
+
+- [umma_ops](../../tests/regression/umma_ops/kernel.cpp) runs the same
+  multiply with A in shared memory or copied into TMEM by `tc.cp`. Varying
+  the copy batch while reusing the same slabs isolates copy ordering.
+  [sgemm_tcu_umma](../../tests/regression/sgemm_tcu_umma/kernel.cpp) needs
+  its DXA pipeline to test the handoff between successive K tiles.
+- [flashattention4](../../tests/regression/flashattention4/kernel.cpp) alternates
+  two query tiles. Separate warp groups read scores from TMEM, apply softmax
+  and return probabilities for the next multiply. Replacing the register
+  path in [flash_attn_tcu_wg](../../tests/regression/flash_attn_tcu_wg/kernel.cpp)
+  would lose coverage of warp-group accumulation.

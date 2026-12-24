@@ -884,6 +884,23 @@ tests:
   args: -m2 -n64 -i64 -c4
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# RV32 packs two bank rows into one memory block. Each copy must read both halves.
+# On RV64 eight banks fill a block, so the case runs on RV32 only.
+- id: umma_ops-cp-rdport
+  tier: full
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/core/VX_mem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu,
+            sim/simx/mem/local_mem, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h,
+            tests/regression/umma_ops/]
+  app: umma_ops
+  xlen: [32]
+  args: -m2 -n64 -i64 -c4
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE
 - id: model_parity-umma-ops
   driver: rtlsim
   tier: full

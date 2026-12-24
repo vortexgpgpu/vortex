@@ -16,8 +16,8 @@ global path [`VX_gbar_arb.sv`](../../hw/rtl/mem/VX_gbar_arb.sv) and
 intrinsics of [`vx_intrinsics.h`](../../sw/kernel/include/vx_intrinsics.h).
 Hub: [Microarchitecture](microarchitecture.md). The units that update barriers
 without an instruction: [DXA](dxa_async_copy_multicast.md), whose copy
-completions remove transactions, and the
-[tensor core](tensor_core_wgmma_engine.md), whose `WG_COMMIT` arrives.
+completions remove transactions, and the tensor core, which posts an arrival
+for [WGMMA](tensor_core_wgmma_engine.md) or [UMMA](tensor_memory.md).
 
 ![Barrier unit architecture](../assets/img/bar_unit_architecture.svg)
 
@@ -118,15 +118,20 @@ not change how many participants must arrive before it completes.
 Two units update a barrier without an instruction, through a posted
 `txbar_t` ([`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)):
 
-| Field | DXA completion | `WG_COMMIT` arrival |
+| Field | DXA completion | `WG_COMMIT` or `tc.commit` arrival |
 |---|---|---|
 | `addr` | the barrier entry `{CTA slot, id}` | the barrier entry `{CTA slot, id}` |
 | `is_arrive` | 0 | 1 |
 | `is_done` | 1: removes one transaction | 0 |
-| `phase` | unused | the phase the program expects |
+| `phase` | unused | expected phase for WGMMA, unused for UMMA |
 | `size_m1` | unused | arrival count − 1 |
 
-How each unit fills it is in its own doc: [DXA §4](dxa_async_copy_multicast.md#4-architecture-as-built-end-to-end)
+For `tc.commit`, the [UMMA engine](tensor_memory.md) queues the barrier
+address and arrival count minus one. It posts one arrival when all blocks
+have written back the required steps and earlier copies have finished.
+The program supplies no phase for this instruction.
+
+For the other two sources, see [DXA §4](dxa_async_copy_multicast.md#4-architecture-as-built-end-to-end)
 and [tensor core §3.10](tensor_core_wgmma_engine.md#310--vx_tcu_wg_bar).
 
 ### 2.3 Kernel API
@@ -173,10 +178,11 @@ arrive with the phase in `rd`.
 ### 3.2 ①b VX_txbar_arb
 
 The core's `VX_txbar_arb` merges the posted updates into one stream, at fixed
-priority: DXA completions first, then the tensor core's arrivals (which a
-`VX_txbar_arb` in `VX_tcu_shared` has already merged across tensor-core
-blocks). A completion cannot wait: `VX_dxa_completion` queues at most
-`NUM_WARPS` of them. Posted updates exist when DXA or WGMMA is built
+priority. DXA completions come first, then tensor-core arrivals.
+For WGMMA, `VX_tcu_shared` merges arrivals from the individual blocks.
+For UMMA, the engine supplies a single stream from its commit queue.
+`VX_dxa_completion` queues at most `NUM_WARPS` completions.
+Posted updates exist when DXA, WGMMA or UMMA is built
 (`VX_TXBAR_ENABLE`).
 
 ### 3.3 ② VX_warp_shared_unit

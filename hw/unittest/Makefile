@@ -324,6 +324,9 @@ run-tcu:
 	# DPI reference — integer
 	$(call tcu_int_pair,DPI,INT8,17,18)
 	$(call tcu_int_pair,DPI,INT4,19,20)
+	# FEDP2K at 8 threads: 4 input words instead of 2, one more adder level
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_DSP -DVX_CFG_NUM_THREADS=8 -DVX_CFG_TCU_FEDP2K,--fmt=2 --no-fused --tests=100)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_FPNEW -DVX_CFG_NUM_THREADS=8 -DVX_CFG_TCU_FEDP2K,--fmt=2 --no-fused --tests=100)
 	# HardFloat (BHF) — bf8 pair-sum rounding
 	$(call tcu_bhf_bf8)
 
