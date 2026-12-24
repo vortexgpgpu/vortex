@@ -869,7 +869,7 @@ tests:
   - simx
   - rtlsim
   app: umma_ops
-  xlen: [64]
+  xlen: [32, 64]
   args: -n64 -i64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
@@ -880,7 +880,7 @@ tests:
   - simx
   - rtlsim
   app: umma_ops
-  xlen: [64]
+  xlen: [32, 64]
   args: -m2 -n64 -i64 -c4
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
@@ -925,7 +925,7 @@ tests:
   tier: full
   via: blackbox
   app: umma_ops
-  xlen: [64]
+  xlen: [32, 64]
   args: -n128 -i64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
@@ -937,7 +937,7 @@ tests:
   - simx
   - rtlsim
   app: umma_ops
-  xlen: [64]
+  xlen: [32, 64]
   args: -n64 -i64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
@@ -946,7 +946,7 @@ tests:
   tier: full
   via: blackbox
   app: umma_ops
-  xlen: [64]
+  xlen: [32, 64]
   args: -n128 -i64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
@@ -955,12 +955,14 @@ tests:
   tier: full
   via: blackbox
   app: sgemm_tcu_umma
-  xlen: [64]
+  xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 # 32 threads on 16 XLEN=64 LMEM banks (128 B rows): a bank row is one logical B row.
+# XLEN 32 needs 32 banks for the same rows (whole fragment rows per bank row), so
+# the 32-thread cases run on XLEN 64 only.
 - id: model_parity-umma-ops-32t
   driver: rtlsim
   tier: full
@@ -1017,7 +1019,7 @@ tests:
   tier: full
   via: blackbox
   app: sgemm_tcu_umma
-  xlen: [64]
+  xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
@@ -1027,7 +1029,7 @@ tests:
   tier: full
   via: blackbox
   app: umma_ops
-  xlen: [64]
+  xlen: [32, 64]
   args: -m2 -n64 -i64 -c4
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
@@ -1036,7 +1038,7 @@ tests:
   tier: full
   via: blackbox
   app: sgemm_tcu_umma
-  xlen: [64]
+  xlen: [32, 64]
   args: -m64 -n64 -k256
   configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=1 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
@@ -1046,11 +1048,13 @@ tests:
   tier: full
   via: blackbox
   app: umma_ops
-  xlen: [64]
+  xlen: [32, 64]
   args: -n128 -i64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=3 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: tmem-cluster-slice-capacity
+  touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
+    sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
   tier: full
   via: blackbox
   drivers: [simx]
@@ -1095,6 +1099,8 @@ tests:
   expect_fail: true
   fail_match: TMEM dealloc of 32 columns at column 1024 that the CTA does not own
 - id: tmem-cluster-column-capacity
+  touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
+    sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
   tier: full
   via: blackbox
   drivers: [simx, rtlsim]
@@ -1103,6 +1109,8 @@ tests:
   args: -l2,1,128
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=128 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DEXT_SCHED_STALL_TIMEOUT=5000 -DTMEM_CLUSTER_CHECK=128
 - id: tmem-cluster-fits
+  touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
+    sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
   tier: full
   via: blackbox
   drivers: [simx]
@@ -1145,6 +1153,8 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 
 - id: tmem-solo-budget-overflow
+  touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
+    sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
   tier: full
   via: blackbox
   drivers: [simx, rtlsim]
@@ -1154,6 +1164,8 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=128 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DEXT_SCHED_STALL_TIMEOUT=5000 -DTMEM_CLUSTER_CHECK=2147483649u
 
 - id: tmem-allocation-wait
+  touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
+    sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
   tier: full
   via: blackbox
   drivers: [simx, rtlsim]

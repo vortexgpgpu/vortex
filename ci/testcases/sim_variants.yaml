@@ -16,13 +16,22 @@ defaults:
   touches: [hw/rtl/tcu/, hw/rtl/dxa/, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu/, sim/simx/fragment_layout.h,
             sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h, VX_config.toml,
             profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
-            ci/testcases/sim_variants.yaml, tests/regression/sgemm_tcu_umma/]
+            ci/testcases/sim_variants.yaml, tests/regression/sgemm_tcu_umma/,
+            hw/rtl/core/VX_core.sv, hw/rtl/core/VX_warp_shared_unit.sv, sim/simx/barrier_unit,
+            hw/rtl/mem/VX_lmem, sim/simx/mem/local_mem]
 tests:
 # UMMA: the tensor memory and its asynchronous MMA, fed by DXA.
 - id: umma-fp16
   app: sgemm_tcu_umma
   args: -m64 -n64 -k256
   configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
+# UMMA on the DSP FEDP: its long pipeline fills the write-back queue (16
+# entries), which then holds steps back; the image's TFR never fills it. The
+# zero gate is TFR's only.
+- id: umma-dsp
+  app: sgemm_tcu_umma
+  args: -m64 -n64 -k256
+  configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DVX_CFG_TCU_FEDP_TYPE_DSP -DVX_CFG_TCU_ZERO_GATE_DISABLE -DUMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: umma-sparse
   app: sgemm_tcu_umma
   args: -m64 -n64 -k256
