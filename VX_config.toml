@@ -861,13 +861,14 @@ tcu_tfr_floor = "expr: max(10 * $tcu_tfr_tier10, 9 * $tcu_tfr_mxfp4, 8 * $tcu_tf
 # TFR = mul stages + align + accumulate + round: 5 = 2-stage multiply, the
 # hardware build (DSP48 PREG on FPGA, a product register on ASIC);
 # 4 = single-cycle multiply used in simulation. On FPGA a wide dot product
-# (K >= 4) deepens the normalize stage's sum and rounding past a single cycle,
+# (FEDP width N >= 4: TC_K words, 2 x TC_K with FEDP2K) deepens the normalize
+# stage's sum and rounding past a single cycle,
 # so it takes a second cycle there (6); the align and accumulate stages stay
 # under it in one. On FPGA the format mix sets a floor (the tiers of
 # docs/designs/tensor_core_fused_dot_product_unit.md 4.10): 10 for two or
 # more fp4 formats, an fp4 format with the plain formats or sparsity, or MX
 # with sparsity; 9 for mxfp4; 8 for nvfp4; 7 for lnsf4, sparsity or MX.
-tcu_latency_tfr   = "expr: max(5 + int($tcu_tc_k >= 4), $tcu_tfr_floor) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
+tcu_latency_tfr   = "expr: max(5 + int($tcu_fedp2k_k >= 4), $tcu_tfr_floor) if (($VIVADO or $QUARTUS) and $VX_CFG_TCU_FEDP2K) else (max(5 + int($tcu_tc_k >= 4), $tcu_tfr_floor) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4))"
 # Derived: TFR cut order at 7 and 8 cycles on FPGA. 1 puts the multiply stage's join register ahead of the accumulate and align cuts, for the format mix whose slowest stage is the multiply: MX with no fp4 format (VX_tcu_pkg).
 VX_CFG_TCU_TFR_JOIN_FIRST = "expr: ($VX_CFG_TCU_MX_ENABLED * (1 - min(1, $tcu_tfr_fp4s))) if ($VIVADO or $QUARTUS) else 0"
 # Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_FEDP_TYPE; each backend checks it at elaboration.

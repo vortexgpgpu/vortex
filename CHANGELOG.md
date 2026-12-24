@@ -405,6 +405,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
   *Why:* A debug build keeps the byte PC, so every upper-halfword instruction was fetched as the lower one (case: `isa:rvc-debug`).
+- **FPGA TFR latency with `VX_CFG_TCU_FEDP2K` at 4 and 8 threads.** Builds whose formats set no higher floor take 6 cycles, not 5.
+  *Why:* The rule read `TC_K`, but the dot product is 2 × `TC_K` words wide (`tcu_fedp`, FP16 only, 4 threads: 19 to 11 levels).
 - **DXA tile edges.** Split a cache line at the innermost array bound and fill the remaining elements in RTL and SimX.
   *Why:* A tile wider than the rest of its source row could copy values from the next row.
 - **Write-back cache reservations.** Keep a negative request queue limit signed.

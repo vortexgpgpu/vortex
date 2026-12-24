@@ -38,6 +38,27 @@ def test_configurations_the_rule_allows_resolve(cflags):
     gc.resolve_config(VX_CONFIG, cflags, xlen=32)
 
 
+# On Vivado and Quartus, TFR takes its second normalize cycle when the dot
+# product is 4 words wide or more: TC_K words, 2 x TC_K with FEDP2K. Simulation
+# and ASIC keep their latencies, and a format floor above 6 still wins.
+@pytest.mark.parametrize("threads, fedp2k, flow, latency", [
+    (4, True, "-DVIVADO -DSYNTHESIS", 6),
+    (8, True, "-DVIVADO -DSYNTHESIS", 6),
+    (8, True, "-DQUARTUS -DSYNTHESIS", 6),
+    (16, False, "-DVIVADO -DSYNTHESIS", 6),
+    (2, True, "-DVIVADO -DSYNTHESIS", 5),
+    (8, False, "-DVIVADO -DSYNTHESIS", 5),
+    (8, True, "", 4),
+    (8, True, "-DASIC -DSYNTHESIS -DYOSYS", 5),
+    (8, True, "-DVIVADO -DSYNTHESIS -DVX_CFG_TCU_SPARSE_ENABLE", 7),
+])
+def test_tfr_fpga_latency_follows_the_fedp_width(threads, fedp2k, flow, latency):
+    flags = f"-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS={threads} {flow}"
+    if fedp2k:
+        flags += " -DVX_CFG_TCU_FEDP2K"
+    assert gc.resolve_config(VX_CONFIG, flags, xlen=64).values["VX_CFG_TCU_LATENCY"] == latency
+
+
 @pytest.mark.parametrize("shared", ["MULTI_REQ_ENABLE", "STORE_MERGE_ENABLE"])
 @pytest.mark.parametrize("option", ["WR_ROW_ENABLE", "TCU_RDPORT_ENABLE"])
 def test_lmem_exclusive_engines(shared, option):
