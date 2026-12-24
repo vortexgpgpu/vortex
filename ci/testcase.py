@@ -699,7 +699,9 @@ def case_timeout(case, xlen):
     for the case (ci/runtimes.json, else its est_s) plus its sim group's build,
     which the case may be the one to pay, and no less than
     VX_CI_CASE_TIMEOUT_MIN (default 1800 s), so a hang fails its case, not the
-    job."""
+    job. A case with neither a recorded time nor an est_s has no limit but the
+    job's: nothing bounds its runtime, and a floor under it fails it on every
+    run."""
     if case.timeout:
         return case.timeout
     factor = float(os.environ.get("VX_CI_CASE_TIMEOUT_FACTOR", "0") or 0)
@@ -710,6 +712,8 @@ def case_timeout(case, xlen):
     base += build.get(group.get(case.id), 0)
     floor = int(os.environ.get("VX_CI_CASE_TIMEOUT_MIN", "1800") or 1800)
     if builds_engine(case):
+    if not base:
+        return None
         floor += COLD_BUILD_S
     return max(floor, int(factor * base))
 

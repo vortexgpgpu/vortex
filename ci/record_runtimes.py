@@ -10,7 +10,8 @@ Reads the junit report every test cell of the run uploaded -- the wall time the
 CI runners measured, never a local estimate -- and updates the per-xlen table
 the planner splits long cells with (testcase.shard_plan). Cases the run did not
 report keep their recorded time, so a run with a cancelled cell does not erase
-that cell's history.
+that cell's history. A failed case only raises its recorded time: one that
+failed in seconds says nothing about how long it runs when it passes.
 
 A shard compiles each sim once, in the first case it runs of the cases that
 share it (testcase.sim_group), so that case's time holds the build. The build
@@ -61,17 +62,18 @@ def artifacts(repo, run):
 
 
 def xml_times(xml):
-    """{case id: seconds} from one junit report."""
+    """{case id: (seconds, passed)} from one junit report."""
     times = {}
     for case in ET.fromstring(xml).iter("testcase"):
         m = CASE_RE.match(case.get("name", ""))
         if m and case.find("skipped") is None:
-            times[m.group(1)] = round(float(case.get("time", 0)))
+            passed = case.find("failure") is None and case.find("error") is None
+            times[m.group(1)] = (round(float(case.get("time", 0))), passed)
     return times
 
 
 def case_times(blob):
-    """{case id: seconds} from one junit artifact zip."""
+    """{case id: (seconds, passed)} from one junit artifact zip."""
     times = {}
     with zipfile.ZipFile(io.BytesIO(blob)) as zf:
         for name in zf.namelist():
@@ -81,7 +83,7 @@ def case_times(blob):
 
 
 def run_times(repo, run):
-    """[(xlen, {case id: seconds})] from a run's junit artifacts, by API."""
+    """[(xlen, {case id: (seconds, passed)})] from a run's junit artifacts, by API."""
     found = []
     for art in artifacts(repo, run):
         m = ARTIFACT_RE.match(art["name"])
@@ -94,7 +96,7 @@ def run_times(repo, run):
 
 
 def dir_times(directory):
-    """[(xlen, {case id: seconds})] from junit-<cell>.xml files on disk."""
+    """[(xlen, {case id: (seconds, passed)})] from junit-<cell>.xml files on disk."""
     found = []
     for name in sorted(os.listdir(directory)):
         m = ARTIFACT_RE.match(name[:-len(".xml")]) if name.endswith(".xml") else None
@@ -105,36 +107,43 @@ def dir_times(directory):
 
 
 def split_builds(xlen, reports):
-    """({case id: seconds}, {case id: build seconds}) of one xlen's reports.
+    """({case id: seconds}, {case id: build seconds}, {case id: seconds}) of one
+    xlen's reports: the passed cases' times and builds, then the failed cases'
+    times.
 
-    `reports` holds one {case id: seconds} per shard, in the order it ran its
-    cases. The first case of each sim group in a shard paid the group's build:
-    over the run, the build is the median time of those cases less the median
-    of the group's other cases. A group with no other case keeps its builds in
-    its times.
+    `reports` holds one {case id: (seconds, passed)} per shard, in the order it
+    ran its cases. The first case of each sim group in a shard paid the group's
+    build: over the run, the build is the median time of those cases less the
+    median of the group's other cases. A group with no other case keeps its
+    builds in its times. A failed case may have stopped at any point, so its
+    time enters neither median; it still paid the build if it ran first.
     """
     first, rest, paid = {}, {}, set()
     for times in reports:
         seen = set()
-        for i, t in times.items():
+        for i, (t, passed) in times.items():
             g = tc.sim_group(i, xlen)
             if g in seen:
-                rest.setdefault(g, []).append(t)
+                if passed:
+                    rest.setdefault(g, []).append(t)
             else:
                 seen.add(g)
                 paid.add(i)
-                first.setdefault(g, []).append(t)
+                if passed:
+                    first.setdefault(g, []).append(t)
     build = {g: max(0, statistics.median(first[g]) - statistics.median(rest[g]))
              for g in first if g in rest}
-    runs, builds = {}, {}
+    runs, builds, failed = {}, {}, {}
     for times in reports:
-        for i, t in times.items():
+        for i, (t, passed) in times.items():
             g = tc.sim_group(i, xlen)
-            if i in paid and g in build:
+            if not passed:
+                failed[i] = t
+            elif i in paid and g in build:
                 runs[i], builds[i] = round(max(0, t - build[g])), round(build[g])
             else:
                 runs[i] = t
-    return runs, builds
+    return runs, builds, failed
 
 
 def main():
@@ -159,8 +168,9 @@ def main():
 
     updated = 0
     for xlen in sorted({x for x, _ in found}):
-        runs, builds = split_builds(int(xlen), [t for x, t in found if x == xlen])
-        table.setdefault(xlen, {}).update(runs)
+        runs, builds, failed = split_builds(int(xlen), [t for x, t in found if x == xlen])
+        times = table.setdefault(xlen, {})
+        times.update(runs)
         recorded = table.setdefault("build", {}).setdefault(xlen, {})
         for i in runs:
             if i in builds:
@@ -168,6 +178,15 @@ def main():
             else:
                 recorded.pop(i, None)
         updated += len(runs)
+        # A failed case's time bounds its runtime from below only: a case that
+        # failed fast would otherwise plan its cell as if it passed that fast.
+        estimates = tc.case_estimates(xlen)
+        for i, t in failed.items():
+            held = recorded.get(i, 0)
+            known = times[i] + held if i in times else estimates.get(i, tc.DEFAULT_CASE_S)
+            if t > known:
+                times[i] = t - held
+                updated += 1
 
     table["source"] = {"run": int(args.run), "sha": sha}
     with open(tc.RUNTIMES_FILE, "w") as fh:

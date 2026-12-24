@@ -756,7 +756,7 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run, a push to the default branch and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`) |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
-| `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
+| `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
 
@@ -828,11 +828,15 @@ and time per engine to the job summary.
 
 **Shards are balanced on recorded times.** `plan` splits a cell whose recorded
 time exceeds its budget into shards (`testcase.py shard_plan`), on the newest
-`runtimes-*` cache entry, or on the committed `ci/runtimes.json` until one
-exists. A sharded cell restores that same entry before `pytest --shard`, so
-the plan and the shards split identically. A cell's pytest is interrupted at
-170 minutes, before the job's 180-minute timeout, so it still writes its junit
-report and a shard that ran too long records what it finished.
+`runtimes-<table>-*` cache entry, or on the committed `ci/runtimes.json` until one
+exists. `<table>` is the committed table's git hash, so committing a new table
+starts the recorded chain over from it. A sharded cell restores that same entry
+before `pytest --shard`, so the plan and the shards split identically. A cell's
+pytest is interrupted at 170 minutes, before the job's 180-minute timeout, so it
+still writes its junit report and a shard that ran too long records what it
+finished. A failed case only raises its recorded time: a case that fails in
+seconds says nothing about how long it runs when it passes, and recording that
+time would plan its cell as if it did.
 
 **A hung case fails alone.** Each case is killed (its whole process group)
 after `VX_CI_CASE_TIMEOUT_FACTOR` (4) times the wall time CI recorded for it,
@@ -841,7 +845,10 @@ under that plus `COLD_BUILD_S` (2400 s) for a case that builds an RTL engine's
 model: on fsim a 32-thread core compiles cold for 1400 to 2200 s on a hosted
 runner, and a build killed part way leaves nothing in the class store; Verilator
 keeps nothing between runs and took about 2000 s for a 64-thread core
-(`verilator_only` cases). A lower limit would fail the case on every run. A case's own `timeout:` wins
+(`verilator_only` cases). A lower limit would fail the case on every run. A
+case with neither a recorded time nor an `est_s` gets no limit but the job's
+interrupt: nothing bounds its runtime, and a floor under it would fail it on
+every run. A case's own `timeout:` wins
 (`testcase.case_timeout`). Under that limit the case
 also gets `VORTEX_CP_POLL_TIMEOUT_S` of half of it, so a device command the CP
 leaves unretired aborts with the driver's queue and CP diagnostic instead of

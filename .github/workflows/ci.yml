@@ -143,14 +143,18 @@ jobs:
       # The per-case times the shards are balanced on, as the newest master
       # run recorded them (the runtimes job below); the committed table until
       # one has. Every shard restores the same entry, so plan and pytest --shard
-      # split a cell identically.
+      # split a cell identically. The entries are keyed on the committed table,
+      # so committing a new one starts their chain over from it.
+      - name: Key the recorded runtimes
+        id: runtimes_key
+        run: echo "prefix=runtimes-$(git hash-object ci/runtimes.json | cut -c1-12)-" >> "$GITHUB_OUTPUT"
       - name: Restore the recorded runtimes
         id: runtimes
         uses: actions/cache/restore@v4
         with:
           path: ci/runtimes.json
-          key: runtimes-${{ github.run_id }}
-          restore-keys: runtimes-
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.runtimes_key.outputs.prefix }}
       - name: Plan matrix
         id: q
         env:
@@ -478,7 +482,8 @@ jobs:
       FOLDSIM_CPU_MARCH: x86-64-v3
       # A hung case fails alone instead of running into the job's limit: each
       # case is killed after 4x the wall time CI recorded for it (ci/runtimes.json,
-      # else its est_s), never under 30 min, and a device command the CP leaves
+      # else its est_s; a case with neither runs to the job's interrupt), never
+      # under 30 min, and a device command the CP leaves
       # unretired for half of that aborts with the driver's queue diagnostic
       # (VORTEX_CP_POLL_TIMEOUT_S, set per case by ci/testcase.py).
       VX_CI_CASE_TIMEOUT_FACTOR: 4
@@ -749,9 +754,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
         with:
+      - name: Key the recorded runtimes
+        id: runtimes_key
+        run: echo "prefix=runtimes-$(git hash-object ci/runtimes.json | cut -c1-12)-" >> "$GITHUB_OUTPUT"
           path: ci/runtimes.json
-          key: runtimes-${{ github.run_id }}
-          restore-keys: runtimes-
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.runtimes_key.outputs.prefix }}
       - uses: actions/download-artifact@v4
         with:
           pattern: junit-*
@@ -763,7 +771,7 @@ jobs:
       - uses: actions/cache/save@v4
         with:
           path: ci/runtimes.json
-          key: runtimes-${{ github.run_id }}
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
 
   complete:
     runs-on: ubuntu-22.04
