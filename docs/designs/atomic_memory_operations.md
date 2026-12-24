@@ -179,7 +179,7 @@ per lane into the lane's memory attribute
 
 | field | width | meaning |
 |---|---|---|
-| `hart_id` | `NC_BITS + NW_BITS + NT_BITS` | `{core, warp, thread}` — the reservation owner |
+| `hart_id` | `NC_BITS + NW_BITS + NT_BITS` | `{core, warp, thread}` — the reservation owner; the OM ingress pairs an export's words by its warp bits, which an OM build drives without the A extension |
 | `amo_cmp` | `XLEN`, 64 with AMO64 | compare-and-swap comparand; present only with Zacas |
 | `amo_wide` | 1 | AMO64 only: the lane is half of a 64-bit atomic on a 32-bit hart |
 | `amo_unsigned` | 1 | unsigned `MIN`/`MAX` |

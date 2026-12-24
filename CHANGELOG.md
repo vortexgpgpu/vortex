@@ -383,6 +383,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **[OM colour/depth pairing across warps](docs/designs/output_merger_architecture.md#34--ingress).** Keyed by pixel and warp.
+  *Why:* Two warps holding one pixel open could pair a depth word with the other's colour (`two open colour records share index`).
 - **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.
   *Why:* Resolved as 0, it gave 1 bank and 1 L1 port, so fullgpu64 with 1 core rejected `VX_CFG_DXA_MEM_PORTS=2`.
 - **`rtl-lint` of the `sim_gate` images runs self-hosted.** `ci.yml` lints every other build; `sim_parts.yml` lints the images.
