@@ -46,6 +46,11 @@ module VX_mem_scheduler #(
     // the pending table's allocator takes its next slot from registers only
     // (VX_allocator FREE_REG): the response handshake leaves its encoder
     parameter IBUF_FREE_REG = 0,
+    // the batch walk's dequeue takes the current batch's mask bit and its
+    // last-batch test from registers: a side queue holds each entry's last
+    // batch, so the staging queue's pop waits on neither the batch mask mux
+    // nor the last-batch search (no coalescer only)
+    parameter BATCH_REG     = 0,
     parameter REPORT_SENT   = 0,
 
     parameter WORD_WIDTH    = WORD_SIZE * 8,
@@ -231,6 +236,59 @@ module VX_mem_scheduler #(
         );
     end
 
+    // each entry's first batch is degenerate, its last batch, and whether
+    // that is the first: formed at the queue input, held beside the entry
+    wire                       reqq_deg0;
+    wire                       reqq_last0;
+    wire [BATCH_SEL_WIDTH-1:0] reqq_last;
+
+    if (BATCH_REG != 0) begin : g_batch_side
+        `STATIC_ASSERT (!COALESCE_ENABLE && (MEM_BATCHES > 1), ("invalid parameter"))
+        wire [MEM_BATCHES-1:0] in_valids;
+        wire [MEM_BATCHES-1:0][MEM_BATCH_BITS-1:0] in_idxs;
+        wire [MEM_BATCH_BITS-1:0] in_last;
+        for (genvar i = 0; i < MEM_BATCHES; ++i) begin : g_in_batch
+            localparam LO = i * MEM_CHANNELS;
+            localparam HI = `MIN(LO + MEM_CHANNELS, CORE_REQS);
+            assign in_valids[i] = (| core_req_mask[HI-1:LO]);
+            assign in_idxs[i]   = MEM_BATCH_BITS'(i);
+        end
+        VX_find_first #(
+            .N       (MEM_BATCHES),
+            .DATAW   (MEM_BATCH_BITS),
+            .REVERSE (1)
+        ) in_find_last (
+            .valid_in  (in_valids),
+            .data_in   (in_idxs),
+            .data_out  (in_last),
+            `UNUSED_PIN (valid_out)
+        );
+        // same depth and handshake as the staging queue, so the two hold the
+        // same entries
+        wire side_valid, side_ready_in;
+        VX_elastic_buffer #(
+            .DATAW   (2 + MEM_BATCH_BITS),
+            .SIZE    (CORE_QUEUE_SIZE),
+            .OUT_REG (1),
+            .LUTRAM  (REQQ_LUTRAM)
+        ) side_queue (
+            .clk      (clk),
+            .reset    (reset),
+            .valid_in (reqq_valid_in),
+            .ready_in (side_ready_in),
+            .data_in  ({~in_valids[0], (in_last == '0), in_last}),
+            .data_out ({reqq_deg0,     reqq_last0,      reqq_last}),
+            .valid_out(side_valid),
+            .ready_out(reqq_ready)
+        );
+        `RUNTIME_ASSERT(side_valid == reqq_valid && side_ready_in == reqq_ready_in, ("%t: side queue out of step", $time))
+        `UNUSED_VAR ({side_valid, side_ready_in})
+    end else begin : g_no_batch_side
+        assign reqq_deg0  = 1'b0;
+        assign reqq_last0 = 1'b0;
+        assign reqq_last  = '0;
+    end
+
     // can accept another request?
     assign core_req_ready = reqq_ready_in && ibuf_ready;
     assign core_req_ready_rd = reqq_ready_in && ~ibuf_full;
@@ -392,7 +450,8 @@ module VX_mem_scheduler #(
     if (MEM_BATCHES != 1) begin : g_batch
         reg [MEM_BATCH_BITS-1:0] req_batch_idx_r;
 
-        wire is_degenerate_batch = ~(| mem_req_mask_s);
+        wire is_degenerate_batch;
+        wire is_last_batch;
         wire mem_req_valid_b = reqq_valid_s && ~is_degenerate_batch;
         wire mem_req_ready_b = mem_req_ready_s || is_degenerate_batch;
 
@@ -411,28 +470,74 @@ module VX_mem_scheduler #(
         end
 
         wire [MEM_BATCHES-1:0] req_batch_valids;
-        wire [MEM_BATCHES-1:0][MEM_BATCH_BITS-1:0] req_batch_idxs;
-        wire [MEM_BATCH_BITS-1:0] req_batch_idx_last;
-
         for (genvar i = 0; i < MEM_BATCHES; ++i) begin : g_req_batch
             assign req_batch_valids[i] = (| mem_req_mask_b[i]);
-            assign req_batch_idxs[i] = MEM_BATCH_BITS'(i);
         end
 
-        VX_find_first #(
-            .N       (MEM_BATCHES),
-            .DATAW   (MEM_BATCH_BITS),
-            .REVERSE (1)
-        ) find_last (
-            .valid_in  (req_batch_valids),
-            .data_in   (req_batch_idxs),
-            .data_out  (req_batch_idx_last),
-            `UNUSED_PIN (valid_out)
-        );
+        if (BATCH_REG != 0) begin : g_batch_reg
+            // An entry's first batch takes the queued fields; each later one
+            // takes registers formed as the walk advances to it. The queue
+            // output holds while the walk is past the first batch.
+            reg first_r, deg_r, last_r;
+            wire [MEM_BATCHES-1:0] next_valids = req_batch_valids >> 1;
+            always @(posedge clk) begin
+                if (reset) begin
+                    first_r <= 1'b1;
+                end else if (reqq_valid_s && mem_req_ready_b) begin
+                    first_r <= req_sent_all;
+                end
+                if (reqq_valid_s && mem_req_ready_b) begin
+                    deg_r  <= ~next_valids[req_batch_idx_r];
+                    last_r <= ((req_batch_idx_r + MEM_BATCH_BITS'(1)) == MEM_BATCH_BITS'(reqq_last));
+                end
+            end
+            assign is_degenerate_batch = first_r ? reqq_deg0 : deg_r;
+            assign is_last_batch       = first_r ? reqq_last0 : last_r;
+        `ifdef SIMULATION
+            wire [MEM_BATCHES-1:0][MEM_BATCH_BITS-1:0] chk_idxs;
+            wire [MEM_BATCH_BITS-1:0] chk_last;
+            for (genvar i = 0; i < MEM_BATCHES; ++i) begin : g_chk_idx
+                assign chk_idxs[i] = MEM_BATCH_BITS'(i);
+            end
+            VX_find_first #(
+                .N       (MEM_BATCHES),
+                .DATAW   (MEM_BATCH_BITS),
+                .REVERSE (1)
+            ) chk_find_last (
+                .valid_in  (req_batch_valids),
+                .data_in   (chk_idxs),
+                .data_out  (chk_last),
+                `UNUSED_PIN (valid_out)
+            );
+            `RUNTIME_ASSERT(~reqq_valid_s || (first_r == (req_batch_idx_r == '0)
+                         && is_degenerate_batch == ~(| mem_req_mask_s)
+                         && is_last_batch == (req_batch_idx_r == chk_last)),
+                            ("%t: registered batch control mismatch", $time))
+        `endif
+        end else begin : g_batch_comb
+            wire [MEM_BATCHES-1:0][MEM_BATCH_BITS-1:0] req_batch_idxs;
+            wire [MEM_BATCH_BITS-1:0] req_batch_idx_last;
+            for (genvar i = 0; i < MEM_BATCHES; ++i) begin : g_req_batch_idx
+                assign req_batch_idxs[i] = MEM_BATCH_BITS'(i);
+            end
+            VX_find_first #(
+                .N       (MEM_BATCHES),
+                .DATAW   (MEM_BATCH_BITS),
+                .REVERSE (1)
+            ) find_last (
+                .valid_in  (req_batch_valids),
+                .data_in   (req_batch_idxs),
+                .data_out  (req_batch_idx_last),
+                `UNUSED_PIN (valid_out)
+            );
+            assign is_degenerate_batch = ~(| mem_req_mask_s);
+            assign is_last_batch       = (req_batch_idx_r == req_batch_idx_last);
+            `UNUSED_VAR ({reqq_deg0, reqq_last0, reqq_last})
+        end
 
         assign mem_req_valid_s = mem_req_valid_b;
         assign req_batch_idx = req_batch_idx_r;
-        assign req_sent_all  = mem_req_ready_b && (req_batch_idx_r == req_batch_idx_last);
+        assign req_sent_all  = mem_req_ready_b && is_last_batch;
         assign mem_req_tag_s = {reqq_tag_s, req_batch_idx};
 
     end else begin : g_no_batch
@@ -441,6 +546,7 @@ module VX_mem_scheduler #(
         assign req_batch_idx = '0;
         assign req_sent_all  = mem_req_ready_s;
         assign mem_req_tag_s = reqq_tag_s;
+        `UNUSED_VAR ({reqq_deg0, reqq_last0, reqq_last})
 
     end
 

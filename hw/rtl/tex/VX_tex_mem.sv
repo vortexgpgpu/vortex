@@ -249,6 +249,9 @@ module VX_tex_mem import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         // the decoder's response valid drives the release: the doubled pending
         // table's free-slot encoder stays off it
         .IBUF_FREE_REG (1),
+        // the 128-batch walk's dequeue drives every staging-queue output bit:
+        // its control comes from registers
+        .BATCH_REG   (1),
         .MEM_OUT_BUF (3), // fully register cache-request output (SLR-crossing skid)
         // A second skid entry on the 128-word response bus costs more logic
         // than the whole address path, and the bus does not leave the unit.

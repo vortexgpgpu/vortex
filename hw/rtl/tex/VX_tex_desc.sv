@@ -37,9 +37,10 @@
 // while a victim is chosen. The descriptor rows are emptied by reset and by the
 // tcache flush only; the stage rows by reset and by their stage's DCR writes.
 // On FPGA the rows' mip offsets live in per-lane LUTRAM banks (bank b holds the
-// levels l with l mod 4 == b), written from the fill responses and the refresh
-// and read in the compare cycle at the head's levels, so the core never
-// multiplexes a row's 16 offsets per lane; on ASIC they ride in the row.
+// levels l with l mod 4 == b), written from the fill responses and the refresh,
+// so the core never multiplexes a row's 16 offsets per lane; on ASIC they ride
+// in the row. The compare registers each lane's bank addresses, and the banks
+// are read in the entry cycle, so the tag compare never drives a bank's address.
 module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_LANES = 1,
@@ -343,10 +344,10 @@ module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
             end
             case (state)
             S_IDLE: begin
+                issued  <= '0;
+                arrived <= '0;
                 if (miss_en) begin
                     state   <= S_FILL;
-                    issued  <= '0;
-                    arrived <= '0;
                     valid[victim] <= 1'b0;
                 end else if (ref_en) begin
                     state     <= S_REF;
@@ -396,7 +397,9 @@ module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         if (ref_en) begin
             ref_stage_r <= head_stage;
         end
-        if (miss_en) begin
+        // the fill's head and victim are taken in every idle cycle, so a miss
+        // keeps the ones of its compare cycle and the compare drives no enable
+        if (state == S_IDLE) begin
             fill_slot   <= victim;
             fill_handle <= head_handle[TEX_HANDLE_BITS-1:3];
             fill_addr   <= head_handle[TEX_HANDLE_BITS-1:WSB];
@@ -415,7 +418,8 @@ module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
 
     assign ref_stage = ref_stage_r;
 
-    // ---- row RAM: written at finalize and refresh, read (registered) at the compare
+    // ---- row RAM: written at finalize and refresh, read (registered) at the
+    // compare; the read repeats until the head resolves, then holds
 
     wire             row_we    = fin_en || ref_row_en;
     wire [ROW_W-1:0] row_waddr = fin_en ? ROW_W'(fill_slot) : ref_row;
@@ -431,7 +435,7 @@ module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     ) slot_ram (
         .clk   (clk),
         .reset (reset),
-        .read  (hit_en),
+        .read  (~resolved_r),
         .write (row_we),
         .wren  (1'b1),
         .waddr (row_waddr),
@@ -460,10 +464,10 @@ module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     wire [SLOTS-1:0]  dmipl = mipl[SLOTS-1:0];
     wire [STAGES-1:0] smipl = mipl[ROWS-1:SLOTS];
 
-    // The hit row's mip-linear bit and index drive every bank's read address
-    // (64 LUTRAM address ports per bit): one kept copy per group of LGRP lanes,
-    // so each copy's net stays local to its lanes (U55C: a 4-lane copy's
-    // mip-linear net, fo 176, took 0.96 ns of the compare-to-bank path).
+    // The hit row's mip-linear bit and index set every bank's read address:
+    // one kept copy per group of LGRP lanes, so each copy's net stays local to
+    // its lanes. The compare registers the index per group; the banks read
+    // from that register in the entry cycle.
     localparam LGRP  = 2;
     localparam NGRPS = `CDIV(NUM_LANES, LGRP);
     wire [NGRPS-1:0]             grp_mipl;
@@ -478,9 +482,14 @@ module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
             .data_out (didx_w),
             `UNUSED_PIN (valid_out)
         );
-        `PRESERVE_NET wire [ROW_W-1:0] idx_w = head_desc ? ROW_W'(didx_w) : stage_row;
+        `PRESERVE_NET reg [ROW_W-1:0] idx_q;
+        always @(posedge clk) begin
+            if (~resolved_r) begin
+                idx_q <= head_desc ? ROW_W'(didx_w) : stage_row;
+            end
+        end
         assign grp_mipl[g] = mipl_w;
-        assign grp_idx[g]  = idx_w;
+        assign grp_idx[g]  = idx_q;
     end
 
     localparam BANK_SIZE = ROWS * (NLODS / 4);
@@ -517,37 +526,44 @@ module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     `UNUSED_VAR (fill_rsp_data)
     assign ref_k = ref_k_r;
 
-    // the four banks' words are registered at the compare and the lane's two
-    // levels picked from them at entry: the 4:1 stays off the compare path
-    reg [NUM_LANES-1:0][3:0][MIPW-1:0] dbank_q;
-    reg [NUM_LANES-1:0][1:0] dlb_q;
-    reg [NUM_LANES-1:0] dtop_q;
+    // Each lane's four bank indices and its two levels' bank selects are
+    // registered at the compare, loaded until the head resolves and then held
+    // with it (the banks are written only in a fill or a refresh, never while
+    // a head is resolved). The entry cycle reads the banks and picks the two
+    // levels.
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lane
         // the lane's level, as VX_tex_core's select stage forms it, for either
         // value of the hit row's mip-linear bit: both are formed beside the
         // compare, which then only selects one
         wire [TEX_ARG_BITS-1:0] arg = head_arg[i];
         wire gather = arg[`VX_TEX_ARG_GATHER];
-        wire [1:0]           top_m;
         wire [1:0][1:0]      lb_m;
+        wire [1:0][1:0]      ub_m;
         wire [1:0][3:0][1:0] idx_m;
         for (genvar m = 0; m < 2; ++m) begin : g_mipl
             // a gather or a compare reads one level
             wire lmipl = (gather || head_cmp) ? 1'b0 : (arg[`VX_TEX_ARG_LANE_FILTER] ? arg[`VX_TEX_ARG_MIP_LINEAR] : 1'(m));
             wire [TEX_LOD_BITS-1:0] l = lmipl ? arg[`VX_TEX_LOD_FRAC_BITS +: TEX_LOD_BITS] : arg[TEX_LOD_BITS-1:0];
-            assign top_m[m] = (l == TEX_LOD_BITS'(`VX_TEX_LOD_MAX));
-            assign lb_m[m]  = l[1:0];
+            assign lb_m[m] = l[1:0];
+            // the upper level's bank: the next one, or the same at the top
+            assign ub_m[m] = (l == TEX_LOD_BITS'(`VX_TEX_LOD_MAX)) ? l[1:0] : (l[1:0] + 2'd1);
             for (genvar b = 0; b < 4; ++b) begin : g_idx
                 // bank b gives level l or l + 1: index l/4, or l/4 + 1 below l's bank
                 assign idx_m[m][b] = l[3:2] + 2'((b < l[1:0]) ? 1 : 0);
             end
         end
         wire hit_mipl = grp_mipl[i / LGRP];
-        wire at_top   = top_m[hit_mipl];
-        wire [1:0] lb = lb_m[hit_mipl];
+        reg [3:0][1:0] idx_q;
+        reg [1:0] lb_q, ub_q;
+        always @(posedge clk) begin
+            if (~resolved_r) begin
+                idx_q <= idx_m[hit_mipl];
+                lb_q  <= lb_m[hit_mipl];
+                ub_q  <= ub_m[hit_mipl];
+            end
+        end
         wire [3:0][MIPW-1:0] rd;
         for (genvar b = 0; b < 4; ++b) begin : g_bank
-            wire [1:0] idx = idx_m[hit_mipl][b];
             VX_dp_ram #(
                 .DATAW   (MIPW),
                 .SIZE    (BANK_SIZE),
@@ -561,20 +577,12 @@ module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
                 .wren  (1'b1),
                 .waddr (bank_waddr[b]),
                 .wdata (bank_wdata[b]),
-                .raddr (BANK_AW'({grp_idx[i / LGRP], idx})),
+                .raddr (BANK_AW'({grp_idx[i / LGRP], idx_q[b]})),
                 .rdata (rd[b])
             );
         end
-        always @(posedge clk) begin
-            if (hit_en) begin
-                dbank_q[i] <= rd;
-                dlb_q[i]   <= lb;
-                dtop_q[i]  <= at_top;
-            end
-        end
-        wire [1:0] lb_n = dlb_q[i] + 2'd1;
-        assign mip_off[i][0] = dbank_q[i][dlb_q[i]];
-        assign mip_off[i][1] = dtop_q[i] ? dbank_q[i][dlb_q[i]] : dbank_q[i][lb_n];
+        assign mip_off[i][0] = rd[lb_q];
+        assign mip_off[i][1] = rd[ub_q];
         `UNUSED_VAR (arg)
     end
 `endif
