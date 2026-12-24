@@ -375,6 +375,38 @@ import VX_tcu_pkg::*;
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) tcu_result_if[1]();
 
+`ifdef TCU_WARP_WGMMA
+    // the dispatch output buffer, with the FEDP array rows' control copies
+    VX_execute_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) tcu_dispatch_if[1]();
+
+    VX_lane_dispatch #(
+        .BLOCK_SIZE (1),
+        .NUM_LANES  (`VX_CFG_NUM_TCU_LANES),
+        .OUT_BUF    (0),
+        .NUM_PORTS  (1)
+    ) tcu_dispatch (
+        .clk        (clk),
+        .reset      (reset),
+        .port_base  (slice_id),
+        .dispatch_if(dispatch_if[EX_TCU +: 1]),
+        .execute_if (tcu_dispatch_if)
+    );
+
+    wire [TCU_PE_M-1:0][TCU_PE_CTRL_W-1:0] tcu_pe_ctrl;
+
+    VX_tcu_dispatch_buf #(
+        .INSTANCE_ID (`SFORMATF(("%s-tcu-dispatch", INSTANCE_ID))),
+        .OUT_BUF     (3)
+    ) tcu_dispatch_buf (
+        .clk     (clk),
+        .reset   (reset),
+        .in_if   (tcu_dispatch_if[0]),
+        .out_if  (tcu_execute_if[0]),
+        .pe_ctrl (tcu_pe_ctrl)
+    );
+`else
     VX_lane_dispatch #(
         .BLOCK_SIZE (1),
         .NUM_LANES  (`VX_CFG_NUM_TCU_LANES),
@@ -387,6 +419,7 @@ import VX_tcu_pkg::*;
         .dispatch_if(dispatch_if[EX_TCU +: 1]),
         .execute_if (tcu_execute_if)
     );
+`endif
 
     VX_tcu_block #(
         .INSTANCE_ID (`SFORMATF(("%s-tcu", INSTANCE_ID))),
@@ -403,6 +436,7 @@ import VX_tcu_pkg::*;
         .abuf_lmem_if     (tcu_abuf_lmem_if),
     `ifdef TCU_WARP_WGMMA
         .txbar_bus_if     (tcu_txbar_bus_if),
+        .pe_ctrl          (tcu_pe_ctrl),
     `endif
     `ifdef PERF_ENABLE
         .abuf_stalls      (tcu_abuf_stalls),

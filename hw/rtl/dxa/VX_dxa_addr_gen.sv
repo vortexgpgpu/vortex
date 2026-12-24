@@ -16,12 +16,14 @@
 // Supports 1D-5D tiles via nested odometer counters for outer dimensions.
 // Inner loop: CL within a row (dim 0). Outer dims 1..4: odometer advance.
 //
-// Two-loop structure. The inner loop (CL within a row) advances every beat
-// and is pure counters/flags — no 32-bit compares, no DSP on the path:
-//   cl_addr_r   : GMEM CL address, ++1 / beat
-//   lines_left_r: CLs remaining in the row, --1 / beat; is_last_line == (==1)
-//   is_first_r  : current CL is the row's first
-//   smem_byte_addr_r += a registered step
+// The inner loop (lines of a row) advances on every accepted tag:
+//   cl_addr_r   : GMEM line address, +1 per line
+//   lines_left_r: lines left in the row; is_last_line == (==1)
+//   offset_r    : the tag's first byte in its line
+//   read_end_r  : where size0 ends, in bytes from the line's start (0: fill)
+//   smem_byte_addr_r += the tag's bytes (tiled: elements, K-major: x tile1)
+// A line that crosses size0 is two tags, a read then a fill; the line
+// counters advance only after the second.
 // The outer odometer (gmem_cursor, dim counters, num_lines, deltas) changes
 // only at a row wrap, so its adds/compares sit on once-per-row paths.
 //
@@ -83,7 +85,10 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Inner-loop counters/flags (advance every beat).
     reg [GMEM_ADDR_WIDTH-1:0]  cl_addr_r;            // Current CL address (GMEM)
     reg [LINES_W-1:0]          lines_left_r;         // CLs remaining in current row
-    reg                        is_first_r;           // current CL is the row's first
+    reg [CL_OFF_BITS-1:0]      offset_r;
+    reg [DXA_ROW_BYTES_W-1:0]  row_read_bytes_r;
+    reg [DXA_ROW_BYTES_W:0]    read_end_r;
+    reg                        clipped_r, boundary_r;
     reg [VLEN_W-1:0]           last_vend_r;          // valid_end for the row's last CL
 
     // Outer-dim odometer.
@@ -94,7 +99,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0] delta_r;       // Wrap delta per dim
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0] oob_limit_r;   // OOB limit per dim
     // Registered with the odometer, so a line's issue starts at flops:
-    reg                                oob_r;         // some dim at or past its limit
+    reg [DXA_MAX_OUTER_DIMS-1:0]       dim_oob_r;
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0]   step_delta_r;  // the next row wrap's cursor step
 
     // SMEM byte address tracking.
@@ -136,20 +141,16 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign out_lg_bkK     = tiled_lg_bkK_r;
     assign out_smem_base  = tiled_base_r;
 
-    wire [CL_OFF_BITS-1:0] first_off = gmem_cursor_r[CL_OFF_BITS-1:0];
-
-    // ---- The line's offset and length ----
-    // is_last_line is a decremented trip-count reaching 1 — a register-fed
-    // equality, so only a small mux/subtract precedes the SMEM-step add/DSP.
     wire is_last_line = (lines_left_r == LINES_W'(1));
-
-    wire [CL_OFF_BITS-1:0] cur_byte_offset = is_first_r ? first_off : '0;
-
-    wire [VLEN_W-1:0] valid_end   = is_last_line ? last_vend_r : VLEN_W'(GMEM_LINE_SIZE);
-    wire [VLEN_W-1:0] valid_start = is_first_r ? {1'b0, first_off} : '0;
-    wire [VLEN_W-1:0] cur_valid_length = valid_end - valid_start;
-
-    wire is_oob = oob_r;
+    wire [VLEN_W-1:0] valid_end = is_last_line ? last_vend_r : VLEN_W'(GMEM_LINE_SIZE);
+    wire [VLEN_W-1:0] line_bytes = valid_end - {1'b0, offset_r};
+    // Count down in whole lines so the boundary decision does not depend
+    // on the last line's length. The low bits locate the first fill byte.
+    wire [CL_OFF_BITS-1:0] read_end_off = read_end_r[CL_OFF_BITS-1:0];
+    wire is_oob = (| dim_oob_r) || (row_read_bytes_r == 0) || (read_end_r == 0);
+    wire split_line = clipped_r && boundary_r && !(| dim_oob_r);
+    wire [VLEN_W-1:0] prefix = {1'b0, read_end_off} - {1'b0, offset_r};
+    wire [VLEN_W-1:0] cur_valid_length = split_line ? prefix : line_bytes;
 
     // ---- Last-row detection: all outer dims at their last index ----
     // Registered alongside the odometer, so the once-per-row step_delta /
@@ -163,11 +164,11 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ---- Output ----
     assign out_valid          = active_r;
     assign out_cl_addr        = cl_addr_r;
-    assign out_tag.off        = cur_byte_offset;
+    assign out_tag.off        = offset_r;
     assign out_tag.len        = cur_valid_length[CL_OFF_BITS-1:0];
     assign out_tag.place      = smem_byte_addr_r;
     assign out_oob            = is_oob;
-    assign out_last           = is_last_line && is_last_outer;
+    assign out_last           = is_last_line && !split_line && is_last_outer;
 
     // ---- Advance logic ----
     wire advance = out_valid && out_ready;
@@ -180,18 +181,12 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // dim3 must step otherwise (we already checked is_last_outer).
 
 
-    // K-major SMEM step = (elements in this CL) * per_lane_stride/esize.
-    //   Interior CL: valid_length == LINE, so step == tile1 << log2(LINE) — a
-    //                shift, no multiply.
-    //   First CL:    (LINE - first_off) * tile1 — one multiply, fed directly by
-    //                registers (first_off, km_tile1_r), both row-stable.
-    //   Last CL:     don't-care; the row wrap overrides smem_byte_addr_r below.
-    // The per-beat path is therefore a 2:1 mux of these, never the long
-    // valid_length cone in front of the multiply.
-    wire [VLEN_W-1:0] cl0_len      = VLEN_W'(GMEM_LINE_SIZE) - {1'b0, first_off};
-    wire [31:0] km_step_full  = km_tile1_r << CL_OFF_BITS;
-    wire [31:0] km_step_first = 32'(cl0_len) * km_tile1_r;
-    wire [31:0] km_step       = is_first_r ? km_step_first : km_step_full;
+    // Register both possible lengths before the K-major multiply. A
+    // short final span needs no exact step: the row wrap replaces it.
+    reg [VLEN_W-1:0] km_room_r;
+    reg [CL_OFF_BITS-1:0] km_prefix_r;
+    wire [VLEN_W-1:0] km_bytes = split_line ? {1'b0, km_prefix_r} : km_room_r;
+    wire [31:0] km_step = 32'(km_bytes) * km_tile1_r;
 
     // Span (first_off + row_len) for the row about to be entered, and its CL
     // count. At start it comes from setup params; at a row wrap from the
@@ -250,15 +245,41 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         calc_last_vend = (off == '0) ? VLEN_W'(GMEM_LINE_SIZE) : {1'b0, off};
     endfunction
 
+    // A nonzero end offset in line zero marks a partial line.
+    function automatic logic first_boundary(
+        input [CL_OFF_BITS-1:0] off,
+        input [DXA_ROW_BYTES_W-1:0] bytes
+    );
+        logic [VLEN_W-1:0] last;
+        last = {1'b0, off} + {1'b0, bytes[CL_OFF_BITS-1:0]};
+        first_boundary = !(| bytes[DXA_ROW_BYTES_W-1:CL_OFF_BITS]) && !last[CL_OFF_BITS];
+    endfunction
+
+    // Only the final span of a row can move the global cursor.
+    always @(posedge clk) begin
+        if (reset) begin
+            gmem_cursor_r <= '0;
+        end else if (start) begin
+            gmem_cursor_r <= setup_params.initial_gmem_base;
+        end else if (advance && is_last_line && !is_last_outer && !split_line) begin
+            gmem_cursor_r <= next_cursor;
+        end
+    end
+
     always @(posedge clk) begin
         if (reset) begin
             active_r         <= 1'b0;
-            gmem_cursor_r    <= '0;
             cl_addr_r        <= '0;
             lines_left_r     <= '0;
-            oob_r            <= 1'b0;
+            dim_oob_r        <= '0;
             step_delta_r     <= '0;
-            is_first_r       <= 1'b0;
+            offset_r         <= '0;
+            row_read_bytes_r <= '0;
+            read_end_r       <= '0;
+            clipped_r        <= 1'b0;
+            boundary_r       <= 1'b0;
+            km_room_r        <= '0;
+            km_prefix_r      <= '0;
             last_vend_r      <= '0;
             smem_byte_addr_r <= '0;
             // Reset K-major params so out_dest_kmajor (a mux selector
@@ -282,14 +303,22 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             end
         end else if (start) begin
             active_r         <= 1'b1;
-            gmem_cursor_r    <= setup_params.initial_gmem_base;
             row_len_off_r    <= setup_params.row_len_bytes[CL_OFF_BITS-1:0];
             row_ceil_hi_r    <= LINES_W'(start_ceil >> CL_OFF_BITS);
             row_ceil_hi1_r   <= LINES_W'(start_ceil >> CL_OFF_BITS) + LINES_W'(1);
             row_ceil_lo_r    <= start_ceil[CL_OFF_BITS-1:0];
             cl_addr_r       <= setup_params.initial_gmem_base[`VX_CFG_MEM_ADDR_WIDTH-1:CL_OFF_BITS];
             lines_left_r     <= LINES_W'(calc_num_lines(start_span));
-            is_first_r       <= 1'b1;
+            offset_r         <= setup_params.initial_gmem_base[CL_OFF_BITS-1:0];
+            row_read_bytes_r <= setup_params.row_read_bytes;
+            km_room_r        <= VLEN_W'(GMEM_LINE_SIZE) - {1'b0, setup_params.initial_gmem_base[CL_OFF_BITS-1:0]};
+            km_prefix_r      <= setup_params.row_read_bytes[CL_OFF_BITS-1:0];
+            clipped_r        <= (setup_params.row_read_bytes != 0)
+                              && (32'(setup_params.row_read_bytes) < setup_params.row_len_bytes);
+            boundary_r       <= first_boundary(setup_params.initial_gmem_base[CL_OFF_BITS-1:0],
+                                                setup_params.row_read_bytes);
+            read_end_r       <= {1'b0, setup_params.row_read_bytes}
+                              + (DXA_ROW_BYTES_W+1)'(setup_params.initial_gmem_base[CL_OFF_BITS-1:0]);
             last_vend_r      <= calc_last_vend(start_span[CL_OFF_BITS-1:0]);
             cfill_r          <= setup_params.cfill;
             // Tiled: the place is {K-row, N}, from the tile's origin.
@@ -307,7 +336,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             tiled_lg_bkK_r   <= setup_params.lg_bkK;
             km_esize_r       <= start_km_esize;
             tiled_base_r     <= setup_params.initial_smem_base;
-            oob_r            <= (| start_oob);
+            dim_oob_r        <= start_oob;
             step_delta_r     <= sel_step(start_single[DXA_MAX_OUTER_DIMS-2:0], setup_params.delta);
             for (int d = 0; d < DXA_MAX_OUTER_DIMS; d++) begin
                 dim_count_r[d]   <= '0;
@@ -334,17 +363,25 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 smem_byte_addr_r <= smem_byte_addr_r + DXA_SMEM_ADDR_W'(cur_valid_length);
             end
 
-            if (is_last_line && is_last_outer) begin
+            if (split_line) begin
+                offset_r    <= read_end_off;
+                km_room_r   <= VLEN_W'(GMEM_LINE_SIZE) - {1'b0, read_end_off};
+                read_end_r  <= '0;
+                boundary_r  <= 1'b0;
+            end else if (is_last_line && is_last_outer) begin
                 // All done.
                 active_r <= 1'b0;
             end else if (is_last_line) begin
                 // Last CL of current row → advance odometer + cursor. The new
                 // row's geometry is recomputed from the post-step cursor; the
                 // next beat is the new row's CL0.
-                gmem_cursor_r <= next_cursor;
                 cl_addr_r     <= next_cursor[`VX_CFG_MEM_ADDR_WIDTH-1:CL_OFF_BITS];
                 lines_left_r  <= wrap_lines;
-                is_first_r    <= 1'b1;
+                offset_r      <= next_cursor[CL_OFF_BITS-1:0];
+                boundary_r    <= first_boundary(next_cursor[CL_OFF_BITS-1:0], row_read_bytes_r);
+                km_room_r     <= VLEN_W'(GMEM_LINE_SIZE) - {1'b0, next_cursor[CL_OFF_BITS-1:0]};
+                km_prefix_r   <= row_read_bytes_r[CL_OFF_BITS-1:0];
+                read_end_r    <= {1'b0, row_read_bytes_r} + (DXA_ROW_BYTES_W+1)'(next_cursor[CL_OFF_BITS-1:0]);
                 last_vend_r   <= calc_last_vend(wrap_end_off);
                 // K-major: SMEM jumps back to the next row base (initial +
                 // (i1+1) * esize). Maintained via km_row_base_r which we bump
@@ -361,13 +398,17 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 end
                 dim_count_r   <= dim_count_nx;
                 dim_at_last_r <= dim_at_last_nx;
-                oob_r         <= (| dim_oob_nx);
+                dim_oob_r     <= dim_oob_nx;
                 step_delta_r  <= sel_step(dim_at_last_nx[DXA_MAX_OUTER_DIMS-2:0], delta_r);
             end else begin
                 // Next CL of the same row.
                 cl_addr_r    <= cl_addr_r + 1;
                 lines_left_r <= lines_left_r - LINES_W'(1);
-                is_first_r   <= 1'b0;
+                offset_r     <= '0;
+                boundary_r   <= (read_end_r[DXA_ROW_BYTES_W:CL_OFF_BITS] == 1) && (read_end_off != 0);
+                km_room_r    <= VLEN_W'(GMEM_LINE_SIZE);
+                km_prefix_r  <= read_end_off;
+                read_end_r   <= is_oob ? '0 : read_end_r - (DXA_ROW_BYTES_W+1)'(GMEM_LINE_SIZE);
             end
         end
     end
@@ -387,7 +428,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     always @(posedge clk) begin
         if (~reset && advance) begin
             $write("DXA_PIPE,%0d,AG_OUT,addr=0x%0h,off=%0d,len=%0d,oob=%0d,last=%0d,dim={%0d,%0d,%0d,%0d},left=%0d,place=0x%0h\n",
-                $time, cl_addr_r, cur_byte_offset, cur_valid_length, is_oob, out_last,
+                $time, cl_addr_r, offset_r, cur_valid_length, is_oob, out_last,
                 dim_count_r[0], dim_count_r[1], dim_count_r[2], dim_count_r[3],
                 lines_left_r, smem_byte_addr_r);
         end

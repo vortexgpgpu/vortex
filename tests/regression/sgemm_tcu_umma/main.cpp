@@ -309,8 +309,8 @@ static_assert(kMetaCols <= kFragCols, "a K step's metadata fits a fragment group
 static constexpr uint32_t kStoreCols = WGMMA_NRC * (VX_CFG_NUM_THREADS / cfg::xtileM);
 
 #ifdef UMMA_SPARSE
-// kFragCols words per (row, K step): from bit 0, the VX_tcu_sp_mux rows of the
-// step's lower then upper TC_K words.
+// Each (row, K step) uses kFragCols words. Pack the lower half's mask bits
+// first, starting at bit zero, then the upper half's.
 static std::vector<uint32_t> pack_tmem_metadata(const std::vector<uint8_t>& masks, uint32_t M, uint32_t K) {
   const uint32_t k_tiles = K / kTileK;
   const uint32_t groups_per_row = K / 4;

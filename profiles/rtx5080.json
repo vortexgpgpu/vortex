@@ -48,7 +48,15 @@
     "VX_CFG_L1_LINK_LATENCY": 2,
     "VX_CFG_EXT_LDST_WIDE_ENABLE": true,
     "VX_CFG_L1_LINE_SIZE": 128,
-    "VX_CFG_L1_SECTOR_SIZE": 32
+    "VX_CFG_L1_SECTOR_SIZE": 32,
+    "VX_CFG_NUM_TEX_CORES": 1,
+    "VX_CFG_TCACHE_SIZE": 131072,
+    "VX_CFG_TCACHE_NUM_WAYS": 4,
+    "VX_CFG_TCACHE_MSHR_SIZE": 64,
+    "VX_CFG_RTU_NUM_SLOTS": 4,
+    "VX_CFG_RTCACHE_SIZE": 131072,
+    "VX_CFG_RTCACHE_NUM_WAYS": 4,
+    "VX_CFG_RTCACHE_MSHR_SIZE": 64
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -61,7 +69,8 @@
     "VX_CFG_CP_LLC_CLIENT": 1,
     "VX_CFG_L2_LINK_LATENCY": 135,
     "VX_CFG_L2_LINE_SIZE": 128,
-    "VX_CFG_L2_SECTOR_SIZE": 64
+    "VX_CFG_L2_SECTOR_SIZE": 64,
+    "VX_CFG_NUM_RASTER_CORES": 1
   },
   "platform": {
     "VX_CFG_PLATFORM_MEMORY_NUM_BANKS": 32,
@@ -126,6 +135,12 @@
     "LMEM_SIZE, LMEM_LOG_SIZE, DCACHE_SIZE": "100 KB maximum shared memory per SM (compute capability 12.0 device query: 102400 B per SM) in a 128 KB window. DCACHE_SIZE keeps the whole 128 KB L1/shared pool: the driver gives a kernel the L1 its shared-memory use leaves",
     "L1_LINK_LATENCY": "2 core cycles each way between a core and its dcache, the L1 load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 35-cycle L1 hit latency in 'reference'",
     "L1_LINE_SIZE, L1_SECTOR_SIZE": "L1_LINE_SIZE 128, L1_SECTOR_SIZE 32: 128 B L1 lines of four 32 B sectors, filled a sector at a time (Nsight Compute Kernel Profiling Guide (sector: 'aligned 32 byte-chunk of memory in a cache line'; 'an L1 or L2 cache line is four sectors, i.e. 128 bytes'); GPGPU-Sim/Accel-Sim tested-cfgs SM86_RTX3070 (the nearest consumer part GPGPU-Sim models): -gpgpu_cache:dl1 S:4:128:256 and dl2 S:64:128:16 (S = sectored, 32 B sectors; N = unsectored)). The icache takes the same line and sector",
-    "L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Cache geometry, as Vortex models it: a cache bank serves one word per clock and a word never spans two sectors (L1 sector <= L2 word <= L2 sector <= the 64 B memory block). L2_WORD_SIZE 64: the bytes an L2 bank (slice) returns per clock, 64 B/clk on A100 (NVIDIA, Hot Chips 32, 2020: 80 slices x 64 B/clk = 5120 B/clk; A100 whitepaper: 5120 B/clk L2 read bandwidth); per-slice width unpublished, A100's assumed; 64 banks x 64 B = 4 KB/clk against the measured ~3.5 KB/clk (L2_NUM_BANKS). An L1 sector request rides one 64 B beat with byte enables on its slot. L2_LINE_SIZE 128, L2_SECTOR_SIZE 64: the part's L2 line is 128 B; its 32 B sector is unreachable here because the 64 B L2 word may not span two sectors, so the sector is the word, 64 B (Jia et al., arXiv 1804.06826 Table 3.1 and arXiv 1903.07486, measure a 64 B L2 fill granule on Volta and Turing)"
+    "L2_LINE_SIZE, L2_SECTOR_SIZE, L2_WORD_SIZE": "Cache geometry, as Vortex models it: a cache bank serves one word per clock and a word never spans two sectors (L1 sector <= L2 word <= L2 sector <= the 64 B memory block). L2_WORD_SIZE 64: the bytes an L2 bank (slice) returns per clock, 64 B/clk on A100 (NVIDIA, Hot Chips 32, 2020: 80 slices x 64 B/clk = 5120 B/clk; A100 whitepaper: 5120 B/clk L2 read bandwidth); per-slice width unpublished, A100's assumed; 64 banks x 64 B = 4 KB/clk against the measured ~3.5 KB/clk (L2_NUM_BANKS). An L1 sector request rides one 64 B beat with byte enables on its slot. L2_LINE_SIZE 128, L2_SECTOR_SIZE 64: the part's L2 line is 128 B; its 32 B sector is unreachable here because the 64 B L2 word may not span two sectors, so the sector is the word, 64 B (Jia et al., arXiv 1804.06826 Table 3.1 and arXiv 1903.07486, measure a 64 B L2 fill granule on Volta and Turing)",
+    "NUM_TEX_CORES": "4 texture units per SM, 336 per chip, each one bilinear-filtered texel per clock: 879.3 GTexel/s at the 2617 MHz boost clock = 336 per clock (NVIDIA RTX Blackwell GPU Architecture whitepaper, SM section and App. B). One sampler pipeline per SM (SOCKET_SIZE 1) at TEX_FILTER_LANES 4 filters 4 lanes per clock. Set here because the toml default, max(1, up(NUM_CORES/8)), divides the cluster's 84 cores and gives 10 pipelines per socket in the RTL, where SimX models one (#843)",
+    "TCACHE_SIZE, TCACHE_NUM_WAYS": "Texture reads go through the SM's unified L1, which is the texture cache and shared memory together since Turing (NVIDIA Turing whitepaper: 'unified architecture for shared memory, L1, and texture caching'): 128 KB per SM on GB203 (RTX Blackwell whitepaper, App. B). 4 ways: the L1 has 256 sets x 4 ways of 128 B lines (Taranco and Gonzalez, arXiv 2612.32527 Sec. VI-B, GA104). A separate 128 KB tcache gives a texture-only kernel the capacity it has on the part; it does not model the part's sharing of that capacity with loads and shared memory",
+    "TCACHE_MSHR_SIZE": "Texture misses use the unified L1's miss tracking, 384 entries per SM (GPGPU-Sim SM86_RTX3070, as for DCACHE_MSHR_SIZE); the misses in flight the texture path may hold are not published. The one-bank tcache takes 64, as the RTCache (RTCACHE_MSHR_SIZE)",
+    "RTU_NUM_SLOTS": "The RT core holds one slot per active ray in a pool of 256 per TPC, shared by its 2 SMs: 128 rays per SM on average, 4 full warps (Pan, Avalos Baddouh, Ee, Rogers, 'Ray-by-Ray', arXiv 2610.31630v2 addendum, Figs. A1-A3, measured on an RTX 5090, SM120). A slot owns NUM_THREADS = 32 contexts, so 4 slots in the SM's one RTU core give 128 contexts. The part allocates per ray and frees a slot when its ray ends; the RTU allocates per warp, and at RTU_TRACE_DEPTH 4 its admission rule (min(TRACE_DEPTH, NUM_SLOTS) free slots) keeps one warp tracing, so the 4 slots match the part's capacity, not its concurrency",
+    "RTCACHE_SIZE, RTCACHE_NUM_WAYS, RTCACHE_MSHR_SIZE": "RT core node and leaf reads pass a per-TPC L0 (16 node and 16 leaf entries) and then the SM's L1 (Taranco and Gonzalez, arXiv 2612.32527 Secs. V-VI, GA104; about 88 KB of L1 usable while tracing), which is 128 KB per SM and 4-way on GB203 (RTX Blackwell whitepaper App. B; ibid. Sec. VI-B). The RTCache takes the L1's capacity and associativity. Misses in flight: 64, the RT-unit MSHR count of Vulkan-Sim (Saed et al., MICRO 2022, Table III); in SimX on this profile (1 SM, a 1K-triangle scene, incoherent rays, 4 slots at RTU_TRACE_DEPTH 1), 64 MSHRs against 16 take 1.35x fewer cycles per ray (2026-12-20)",
+    "NUM_RASTER_CORES": "GB203 has 7 raster engines, one per GPC (RTX Blackwell whitepaper, GPC section and App. B), around one monolithic L2 (arXiv 2507.10789 Sec. VI-C), which Vortex models as one cluster: the part is 7 engines in one cluster. SimX models one engine per cluster (rasterizer_architecture.md Sec. 6; #802), and the toml default, max(1, up(NUM_CORES/16)), gives 5 in the RTL. 1 keeps the RTL and SimX the same machine (#843); at the 16 SMs or fewer measured, the part's share is 16/12 = 1.3 engines"
   }
 }

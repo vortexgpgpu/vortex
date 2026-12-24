@@ -179,10 +179,11 @@ default without a word. The flag is read as an override is (`X_DISABLE` sets
 since the build passes it. `ci/testcase.py lint` applies the same rule
 (`gen_config.unknown_knobs`) to every test case and gate entry before any build.
 
-A `-D` without the `VX_CFG_` prefix passes untouched: it may be an app's own
-macro (`-DUSE_DXA=1`). So an un-prefixed knob is still silently ignored:
-`-DL2_ENABLE` or `-DICACHE_DISABLE` changes nothing, because the keys are
-`VX_CFG_L2_ENABLE` and `VX_CFG_ICACHE_ENABLE`. Always spell the full prefix.
+A `-D` that is a knob without its `VX_CFG_` prefix is an error too, read the
+same way: `-DL2_ENABLE` or `-DICACHE_DISABLE` would change nothing, because the
+keys are `VX_CFG_L2_ENABLE` and `VX_CFG_ICACHE_ENABLE`
+(`gen_config.unprefixed_knobs`). Any other `-D` passes untouched: it may be an
+app's own macro (`-DUSE_DXA=1`).
 
 ### 4.5 Rules between knobs
 

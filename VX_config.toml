@@ -832,21 +832,44 @@ VX_CFG_NUM_TCU_LANES = "expr: $VX_CFG_NUM_THREADS"
 VX_CFG_NUM_TCU_BLOCKS = "expr: $VX_CFG_ISSUE_WIDTH"
 # Map FEDP multipliers onto DSP48: on for FPGA synth, off for ASIC/sim.
 VX_CFG_TCU_USE_DSP = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"
+# Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op.
+VX_CFG_TCU_FEDP2K = false
 # Block-geometry K (mirrors VX_tcu_pkg's TCU_TC_K derivation).
 tcu_tc_k = "expr: 1 << (clog2($VX_CFG_NUM_THREADS) // 2)"
+# The FEDP input width is TC_K words, doubled by FEDP2K (VX_tcu_pkg's
+# TCU_WG_FEDP_K); each backend builds its adder tree for that width. A
+# generated header can branch only on a whole value (an ifdef), so each latency
+# below tests FEDP2K at its top. FEDP2K stays above them, so that a header
+# generated with a profile defines it before it is tested.
+tcu_fedp2k_k = "expr: 2 * $tcu_tc_k"
 # Per-type FEDP pipeline latency; each FEDP variant asserts the selected
 # value against its internal stage structure at elaboration.
-tcu_latency_dsp   = "expr: 1 + 8 + clog2(2 * $tcu_tc_k + 1) * 11"
-tcu_latency_bhf   = "expr: 4 + clog2(2 * $tcu_tc_k + 1) * 3"
-tcu_latency_fpnew = "expr: 14 + clog2(2 * $tcu_tc_k) * 7"
+tcu_latency_dsp   = "expr: (1 + 8 + clog2(2 * $tcu_fedp2k_k + 1) * 11) if $VX_CFG_TCU_FEDP2K else (1 + 8 + clog2(2 * $tcu_tc_k + 1) * 11)"
+tcu_latency_bhf   = "expr: (4 + clog2(2 * $tcu_fedp2k_k + 1) * 3) if $VX_CFG_TCU_FEDP2K else (4 + clog2(2 * $tcu_tc_k + 1) * 3)"
+tcu_latency_fpnew = "expr: (14 + clog2(2 * $tcu_fedp2k_k) * 7) if $VX_CFG_TCU_FEDP2K else (14 + clog2(2 * $tcu_tc_k) * 7)"
 tcu_latency_dpi   = 4
+# The FPGA format tiers (docs/designs/tensor_core_fused_dot_product_unit.md
+# 4.10) read the format mix as 0/1 values: each fp4 format in effect (it needs
+# MX and FP4), how many of them, and whether a plain format is on.
+tcu_tfr_mxfp4 = "expr: $VX_CFG_TCU_MX_ENABLED * $VX_CFG_TCU_FP4_ENABLED * $VX_CFG_TCU_MXFP4_ENABLED"
+tcu_tfr_nvfp4 = "expr: $VX_CFG_TCU_MX_ENABLED * $VX_CFG_TCU_FP4_ENABLED * $VX_CFG_TCU_NVFP4_ENABLED"
+tcu_tfr_lnsf4 = "expr: $VX_CFG_TCU_MX_ENABLED * $VX_CFG_TCU_FP4_ENABLED * $VX_CFG_TCU_LNSF4_ENABLED"
+tcu_tfr_fp4s = "expr: $tcu_tfr_mxfp4 + $tcu_tfr_nvfp4 + $tcu_tfr_lnsf4"
+tcu_tfr_plain = "expr: min(1, $VX_CFG_TCU_TF32_ENABLED + $VX_CFG_TCU_FP8_ENABLED + $VX_CFG_TCU_INT8_ENABLED + $VX_CFG_TCU_INT4_ENABLED)"
+tcu_tfr_tier10 = "expr: min(1, int($tcu_tfr_fp4s >= 2) + min(1, $tcu_tfr_fp4s) * min(1, $tcu_tfr_plain + $VX_CFG_TCU_SPARSE_ENABLED) + $VX_CFG_TCU_MX_ENABLED * $VX_CFG_TCU_SPARSE_ENABLED)"
+tcu_tfr_floor = "expr: max(10 * $tcu_tfr_tier10, 9 * $tcu_tfr_mxfp4, 8 * $tcu_tfr_nvfp4, 7 * max($tcu_tfr_lnsf4, $VX_CFG_TCU_SPARSE_ENABLED, $VX_CFG_TCU_MX_ENABLED))"
 # TFR = mul stages + align + accumulate + round: 5 = 2-stage multiply, the
 # hardware build (DSP48 PREG on FPGA, a product register on ASIC);
 # 4 = single-cycle multiply used in simulation. On FPGA a wide dot product
 # (K >= 4) deepens the normalize stage's sum and rounding past a single cycle,
 # so it takes a second cycle there (6); the align and accumulate stages stay
-# under it in one.
-tcu_latency_tfr   = "expr: (5 + int($tcu_tc_k >= 4)) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
+# under it in one. On FPGA the format mix sets a floor (the tiers of
+# docs/designs/tensor_core_fused_dot_product_unit.md 4.10): 10 for two or
+# more fp4 formats, an fp4 format with the plain formats or sparsity, or MX
+# with sparsity; 9 for mxfp4; 8 for nvfp4; 7 for lnsf4, sparsity or MX.
+tcu_latency_tfr   = "expr: max(5 + int($tcu_tc_k >= 4), $tcu_tfr_floor) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
+# Derived: TFR cut order at 7 and 8 cycles on FPGA. 1 puts the multiply stage's join register ahead of the accumulate and align cuts, for the format mix whose slowest stage is the multiply: MX with no fp4 format (VX_tcu_pkg).
+VX_CFG_TCU_TFR_JOIN_FIRST = "expr: ($VX_CFG_TCU_MX_ENABLED * (1 - min(1, $tcu_tfr_fp4s))) if ($VIVADO or $QUARTUS) else 0"
 # Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_FEDP_TYPE; each backend checks it at elaboration.
 VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_FEDP_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_FEDP_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_FEDP_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_FEDP_TYPE_DPI else $tcu_latency_tfr)))"
 # Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot
@@ -882,9 +905,9 @@ VX_CFG_TCU_ZERO_GATE_ENABLE = false
 # Instruction architecture. WGMMA adds warpgroup instructions to WMMA.
 # UMMA uses the same shared operand buffers with a single-thread issuer.
 VX_CFG_TCU_TYPE = "WMMA"
-# Shared tile-buffer path for both descriptor-based architectures.
+# Derived: 1 when VX_CFG_TCU_TYPE selects WGMMA or UMMA, the two that build the shared tile buffers.
 VX_CFG_TCU_WGMMA_ENABLE = "expr: $VX_CFG_TCU_TYPE_WGMMA or $VX_CFG_TCU_TYPE_UMMA"
-# Single-thread matrix instructions with tensor memory accumulators.
+# Derived: 1 when VX_CFG_TCU_TYPE selects the UMMA engine with tensor memory accumulators.
 VX_CFG_TCU_UMMA_ENABLE = "expr: $VX_CFG_TCU_TYPE_UMMA"
 # Keep warp MMA and its metadata instructions alongside UMMA.
 VX_CFG_TCU_WMMA_ENABLE = true
@@ -895,8 +918,6 @@ VX_CFG_TCU_UMMA_B_AHEAD = 0
 # Combine consecutive rows of A in the same local memory bank row.
 VX_CFG_TCU_UMMA_A_BANKROW = 0
 umma_row_words = "expr: $VX_CFG_LMEM_NUM_BANKS * ($VX_CFG_XLEN // 32)"
-# Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op.
-VX_CFG_TCU_FEDP2K = false
 # Tensor core: shared-memory swizzle. A WGMMA descriptor can mark its dense row-major operand as swizzled (K-slices XOR-permuted across the LMEM banks by bank row), and the tile buffers read a bank row's worth of its matrix rows in one LMEM access through a row address per bank. Requires TCU_TYPE=WGMMA.
 VX_CFG_TCU_SWIZZLE_ENABLE = false
 # Tensor core: TFR dot-product rounding, 'RNE'|'RTZ'. RNE rounds the final

@@ -66,6 +66,13 @@ package VX_tcu_pkg;
     localparam TCU_TC_N = MTX_TC_N;
     localparam TCU_TC_K = MTX_TC_K;
 
+    // The FEDP array's rows (VX_tcu_core): a PE computes VX_CFG_TCU_PE_RATIO
+    // outputs in turn, column slices first.
+    localparam TCU_PE_M = TCU_TC_M / (`VX_CFG_TCU_PE_RATIO / `MIN(`VX_CFG_TCU_PE_RATIO, TCU_TC_N));
+    // A micro-op's control as the array's operand selects decode it: its
+    // op_type above its op_args.
+    localparam TCU_PE_CTRL_W = INST_OP_BITS + INST_ARGS_BITS;
+
     // Step counts
     localparam TCU_M_STEPS = MTX_M_STEPS;
     localparam TCU_N_STEPS = MTX_N_STEPS;
@@ -559,6 +566,14 @@ package VX_tcu_pkg;
     // The MMA micro-ops a tcu_core admits in flight: its FEDP latency plus the
     // issue stage, rounded up to a power of two.
     localparam TCU_CORE_ADMIT_DEPTH = 1 << $clog2(`VX_CFG_TCU_LATENCY + 1);
+
+    // TFR cuts outside the base allocation: a register after the multiply
+    // stage's format join, from 9 cycles (from 7 when VX_config.toml derives
+    // VX_CFG_TCU_TFR_JOIN_FIRST for a multiply-limited format mix), and a
+    // fan-out copy of the PE operands in each PE, from 10. The PE copy counts
+    // in VX_CFG_TCU_LATENCY, so the PE and the FEDP split it between them.
+    localparam TCU_TFR_JOIN_REG  = (`VX_CFG_TCU_LATENCY >= ((`VX_CFG_TCU_TFR_JOIN_FIRST != 0) ? 7 : 9)) ? 1 : 0;
+    localparam TCU_TFR_PE_FANOUT = (`VX_CFG_TCU_LATENCY >= 10) ? 1 : 0;
 
     localparam TCU_UMMA_B_AHEAD = `VX_CFG_TCU_UMMA_ENABLED ? `VX_CFG_TCU_UMMA_B_AHEAD : 0;
     localparam TCU_TBUF_PF_W = (TCU_UMMA_B_AHEAD == 0) ? 1 : $clog2(TCU_UMMA_B_AHEAD + 1);

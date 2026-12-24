@@ -1943,11 +1943,10 @@ public:
     for (uint32_t r = 0; r < rows; ++r) {
       uint64_t addr = uint64_t(VX_MEM_LMEM_BASE_ADDR) + job.a_base + uint64_t(r) * kCpRowWords * 4;
       TcuTbuf::LmemRead read;
-      for (uint32_t off = 0; off < kCpRowWords * 4; off += VX_CFG_MEM_BLOCK_SIZE) {
-        read.addrs.push_back((addr + off) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1));
+      // The dedicated port can refill just one row of a larger memory block.
+      for (uint32_t port = 0; port < LocalMem::DMA_PORTS; ++port) {
+        read.addrs.push_back((addr + port * LocalMem::TCU_READ_BYTES) & kRefillMask);
       }
-      std::sort(read.addrs.begin(), read.addrs.end());
-      read.addrs.erase(std::unique(read.addrs.begin(), read.addrs.end()), read.addrs.end());
       reads.push_back(std::move(read));
     }
     return reads;
@@ -2309,8 +2308,7 @@ public:
     }
     // A bank row may span multiple memory blocks. Its last response
     // occupies only the write ports of the blocks mapped to this row.
-    constexpr uint32_t lines = (kCpRowWords * 4 + VX_CFG_MEM_BLOCK_SIZE - 1) / VX_CFG_MEM_BLOCK_SIZE;
-    if (run_.rows_written < tbuf->done_c() / lines) {
+    if (run_.rows_written < tbuf->done_c() / LocalMem::DMA_PORTS) {
       this->copy_write(run_, run_.rows_written++);
       return;
     }

@@ -60,14 +60,50 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `STATIC_ASSERT (NUM_LANES == `VX_CFG_NUM_THREADS, ("must be full warp execution"));
     `SCOPE_IO_SWITCH (BLOCK_SIZE);
 
+    localparam DISPATCH_OUT_BUF = 3;
+
     VX_execute_if #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) per_block_execute_if[BLOCK_SIZE]();
 
+`ifdef TCU_WARP_WGMMA
+    // The dispatch output buffer sits in VX_tcu_dispatch_buf, beside the FEDP
+    // array rows' copies of the micro-op's control.
+    VX_execute_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) dispatch_out_if[BLOCK_SIZE]();
+
     VX_lane_dispatch #(
         .BLOCK_SIZE (BLOCK_SIZE),
         .NUM_LANES  (NUM_LANES),
-        .OUT_BUF    (3)
+        .OUT_BUF    (0)
+    ) lane_dispatch (
+        .clk        (clk),
+        .reset      (reset),
+        .port_base  ('0),
+        .dispatch_if(dispatch_if),
+        .execute_if (dispatch_out_if)
+    );
+
+    wire [BLOCK_SIZE-1:0][TCU_PE_M-1:0][TCU_PE_CTRL_W-1:0] pe_ctrl;
+
+    for (genvar block_idx = 0; block_idx < BLOCK_SIZE; ++block_idx) begin : g_out_bufs
+        VX_tcu_dispatch_buf #(
+            .INSTANCE_ID (`SFORMATF(("%s-dispatch%0d", INSTANCE_ID, block_idx))),
+            .OUT_BUF     (DISPATCH_OUT_BUF)
+        ) dispatch_buf (
+            .clk     (clk),
+            .reset   (reset),
+            .in_if   (dispatch_out_if[block_idx]),
+            .out_if  (per_block_execute_if[block_idx]),
+            .pe_ctrl (pe_ctrl[block_idx])
+        );
+    end
+`else
+    VX_lane_dispatch #(
+        .BLOCK_SIZE (BLOCK_SIZE),
+        .NUM_LANES  (NUM_LANES),
+        .OUT_BUF    (DISPATCH_OUT_BUF)
     ) lane_dispatch (
         .clk        (clk),
         .reset      (reset),
@@ -75,6 +111,7 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .dispatch_if(dispatch_if),
         .execute_if (per_block_execute_if)
     );
+`endif
 
     VX_result_if #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
@@ -188,6 +225,9 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         `endif
         `ifdef VX_CFG_TCU_UMMA_ENABLE
             .job_if           (job_if[block_idx]),
+        `endif
+        `ifdef TCU_WARP_WGMMA
+            .pe_ctrl          (pe_ctrl[block_idx]),
         `endif
             .execute_if       (per_block_execute_if[block_idx]),
             .result_if        (per_block_result_if[block_idx])

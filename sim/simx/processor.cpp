@@ -241,8 +241,8 @@ ProcessorImpl::ProcessorImpl()
     dev_ptw_->MemReqOut.bind(&clusters_.at(0)->ptw_mem_req_in());
     clusters_.at(0)->ptw_mem_rsp_out().bind(&dev_ptw_->MemRspIn);
   } else {
-    dev_ptw_->MemReqOut.bind(l3cache_->core_req_in.at(VX_CFG_L3_PTW_IDX));
-    l3cache_->core_rsp_out.at(VX_CFG_L3_PTW_IDX)->bind(&dev_ptw_->MemRspIn);
+    dev_ptw_->MemReqOut.bind(l3cache_->core_req_in.at(L3_PTW_IDX));
+    l3cache_->core_rsp_out.at(L3_PTW_IDX)->bind(&dev_ptw_->MemRspIn);
   }
 #endif
 

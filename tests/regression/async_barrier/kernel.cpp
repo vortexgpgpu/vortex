@@ -6,6 +6,9 @@
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
 #include <vx_dxa.h>
+#if VX_CFG_TCU_UMMA_ENABLED
+#include <vx_umma.h>
+#endif
 
 // DXA descriptor slot (programmed by host).
 constexpr uint32_t kDescSrc = 0;
@@ -130,6 +133,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     vortex::barrier bar4(4);
     uint32_t phase_prev = bar4.arrive();
     bar4.wait(phase_prev);
+#if VX_CFG_TCU_UMMA_ENABLED
+    // The commit marker arrives once in addition to all the warps.
+    const uint32_t participants = get_num_sub_groups() + 1;
+    bar4 = vortex::barrier(4, participants);
+#endif
 
     uint32_t slice = (blockIdx.y * gridDim.x + blockIdx.x) * threads_per_block;
     bool is_copier = (get_sub_group_id() == 0);
@@ -152,6 +160,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
           }
         }
         if (turn == 0) {
+#if VX_CFG_TCU_UMMA_ENABLED
+          if (is_copier)
+            vortex::umma::commit(bar4.id(), participants);
+#endif
           bar2.arrive_and_wait();
         }
       }

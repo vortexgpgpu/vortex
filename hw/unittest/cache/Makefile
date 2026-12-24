@@ -53,3 +53,10 @@ include ../common.mk
 ifeq ($(PROJECT),cache_lazy_fair)
 $(DESTDIR)/$(PROJECT): $(VORTEX_HOME)/tests/unittest/cache_lazy_fair/stimulus.h
 endif
+
+# Keep the derived latency: a literal override hides its unsigned arithmetic.
+.PHONY: check-small-wb
+check-small-wb:
+	$(VERILATOR_PATH)/bin/verilator --lint-only $(filter-out --exe --cc,$(VL_FLAGS)) \
+		-DVX_CFG_DCACHE_NUM_BANKS=1 -GNUM_BANKS=1 -GMSHR_SIZE=4 -GWRITEBACK=1 \
+		-GDIRTY_BYTES=1 -GLAZY_FETCH=1 -GLINE_SIZE=64 -GSECTOR_SIZE=64

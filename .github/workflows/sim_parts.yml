@@ -90,8 +90,15 @@ jobs:
     timeout-minutes: 360
     env:
       VX_SIM_TOOL: fsim
-      FOLDSIM_CPU_CACHE: ${{ github.workspace }}/.fsim_classes
+      FOLDSIM_CPU_CACHE_MAX: 4G
     steps:
+      # The fsim class store lives in the runner's tool cache, outside the
+      # workspace that checkout cleans, so a night recompiles only the classes
+      # whose RTL, configuration or tools changed; the store keys every entry
+      # on those and checks it against the tools that read it.
+      - name: Keep the fsim class cache across runs
+        run: echo "FOLDSIM_CPU_CACHE=$RUNNER_TOOL_CACHE/fsim_classes/sim_parts" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -119,6 +126,16 @@ jobs:
           chmod -R +x .
           VX_XLEN=$XLEN python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
             -m parts --strict-markers -v --junitxml="$GITHUB_WORKSPACE/junit-parts-${CASE_ID}-$XLEN.xml"
+
+      # By size, not by last use: a model taken whole from the store does not
+      # touch the classes it was built from (ci.yml's trim, same reason).
+      - name: Trim the fsim class cache
+        if: always()
+        run: |
+          FSIM=$GITHUB_WORKSPACE/tools/foldsim/bin/fsim
+          [ -x "$FSIM" ] && [ -d "$FOLDSIM_CPU_CACHE/o" ] || exit 0
+          "$FSIM" cache stats "$FOLDSIM_CPU_CACHE"
+          "$FSIM" cache prune "$FOLDSIM_CPU_CACHE" --max "$FOLDSIM_CPU_CACHE_MAX"
 
       - name: Summarize the gate verdicts
         if: always()

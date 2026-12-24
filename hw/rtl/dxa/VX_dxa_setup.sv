@@ -218,6 +218,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0]       r_initial_gmem_base;
     reg [DXA_SMEM_ADDR_W-1:0]              r_initial_smem_base;
     reg [31:0]                             r_row_len_bytes;
+    reg [DXA_ROW_BYTES_W-1:0]              r_row_read_bytes;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     r_delta;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     r_dim_tiles;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     r_oob_limit;
@@ -246,6 +247,8 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0]       s_initial_gmem_base;
     reg [DXA_SMEM_ADDR_W-1:0]              s_initial_smem_base;
     reg [31:0]                             s_row_len_bytes;
+    reg [31:0]                             s_available;
+    reg [1:0]                              s_esize;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     s_delta;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     s_dim_tiles;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     s_oob_limit;
@@ -453,6 +456,11 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         oob_sub = (sz > coord) ? (sz - coord) : 32'd0;
     endfunction
 
+    // Clip after the descriptor lookup. An oversized array dimension
+    // can cover the entire tile even if its byte count would overflow.
+    wire [DXA_ROW_BYTES_W-1:0] read_bytes = DXA_ROW_BYTES_W'(s_available) << s_esize;
+    wire covers_row = (| s_available[31:16]) || (32'(read_bytes) >= s_row_len_bytes);
+
     // ════════════════════════════════════════════════════════════════════
     // Sequential update
     // ════════════════════════════════════════════════════════════════════
@@ -517,6 +525,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 r_initial_gmem_base <= s_initial_gmem_base;
                 r_initial_smem_base <= s_initial_smem_base;
                 r_row_len_bytes     <= s_row_len_bytes;
+                r_row_read_bytes    <= covers_row ? DXA_ROW_BYTES_W'(s_row_len_bytes) : read_bytes;
                 r_delta             <= s_delta;
                 r_dim_tiles         <= s_dim_tiles;
                 r_oob_limit         <= s_oob_limit;
@@ -593,6 +602,8 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                     // row_len = tile0×elem and dim0 offset = coord0×elem are
                     // power-of-2 shifts, resolved here (no DSP, no phase).
                     s_row_len_bytes     <= dec_row_len_bytes;
+                    s_available         <= oob_sub(desc_data.size0, req_data.coords[0][31:0]);
+                    s_esize             <= esize_enc;
                     // Seed staged base = desc.base + dim0 offset; phases add the
                     // remaining coordN×stride(N-1) products.
                     s_initial_gmem_base <= desc_data.base_addr
@@ -673,6 +684,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign setup_params.initial_gmem_base  = r_initial_gmem_base;
     assign setup_params.initial_smem_base  = r_initial_smem_base;
     assign setup_params.row_len_bytes      = r_row_len_bytes;
+    assign setup_params.row_read_bytes     = r_row_read_bytes;
     assign setup_params.delta              = r_delta;
     assign setup_params.dim_tiles          = r_dim_tiles;
     assign setup_params.oob_limit          = r_oob_limit;
@@ -686,7 +698,6 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign setup_params.lg_nsteps          = r_lg_nsteps;
     assign setup_params.lg_bkK             = r_lg_bkK;
 
-    `UNUSED_VAR (desc_data.size0)
     `UNUSED_VAR (req_data.meta)
 
 endmodule

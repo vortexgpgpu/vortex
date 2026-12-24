@@ -811,10 +811,12 @@ tests:
 # among them single-line, out-of-bounds, transposed and multicast ones, on a
 # barrier each, and reads each buffer as its barrier opens. One core keeps up to
 # four transfers in flight; four cores sharing one worker keep up to seven, with
-# 32 read slots, or more contexts than read slots (8).
-- id: model_parity-dxa_overlap-ctx1
-  driver: rtlsim
-  xlen: [32]
+# 32 read slots, or more contexts than read slots (8). Rows end at the array
+# bound inside a line, so the one-context case also runs SimX and both XLENs.
+- id: dxa_overlap-ctx1
+  drivers: [simx, rtlsim]
+  xlen: [32, 64]
+  touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/dxa_overlap]
   via: blackbox
   app: dxa_overlap
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1
@@ -861,6 +863,7 @@ tests:
   args: -m 128 -n 128 -k 64
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
   shape: {threads: 32, warps: 8, cores: 2}
+  lint_self_hosted: its Verilator lint peaks at 35.7 GB, over a hosted runner's 16 GB
 # The dedicated read port lets WGMMA fetch operands alongside disjoint DXA writes.
 - id: model_parity-wgmma-dxa-rdport
   driver: rtlsim

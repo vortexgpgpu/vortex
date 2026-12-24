@@ -198,12 +198,32 @@ private:
   };
   std::array<RtuBeats, VX_CFG_NUM_SFU_BLOCKS> rtu_beats_{};
 #endif
-  // Per block, the barrier arrive waiting for the shared barrier unit's
-  // response, which carries the phase it writes back.
+  // With several SFU blocks, each block queues its warp-control requests to
+  // the core-wide resources in a buffer of SH_REQ_BUF_SIZE entries, which
+  // takes a request while it held fewer than that at the start of the cycle.
+  // An entry reaches the shared unit's one round-robin grant per cycle the
+  // cycle after it is queued; its effects apply as it is granted.
+  struct ShReq {
+    uint64_t queued = 0;
+    // A barrier arrive, which holds its block until the unit answers it;
+    // null for a posted request, which completed as it was queued.
+    instr_trace_t *arrive = nullptr;
+    WctlShared shared;
+    // A wspawn or warp retirement, sent to the scheduler at the grant.
+    bool send_ctl = false;
+    WarpCtl ctl;
+  };
+  static constexpr uint32_t SH_REQ_BUF_SIZE = 2;
+  std::array<std::deque<ShReq>, VX_CFG_NUM_SFU_BLOCKS> sh_req_buf_;
+  uint32_t sh_rr_ = 0;
+  void grant_shared();
+  // Per block, the barrier arrive whose request is queued or granted; the
+  // unit answers it, with the phase it writes back, the cycle after the grant.
   struct BarArrive {
     const instr_trace_t *trace = nullptr;
-    uint64_t sent = 0;
-		bool release_warp = false;
+    bool granted = false;
+    uint64_t grant_cycle = 0;
+    bool release_warp = false;
     WarpCtl ctl;
   };
   std::array<BarArrive, VX_CFG_NUM_SFU_BLOCKS> bar_arrive_{};

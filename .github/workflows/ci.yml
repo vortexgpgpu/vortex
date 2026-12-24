@@ -143,14 +143,18 @@ jobs:
       # The per-case times the shards are balanced on, as the newest master
       # run recorded them (the runtimes job below); the committed table until
       # one has. Every shard restores the same entry, so plan and pytest --shard
-      # split a cell identically.
+      # split a cell identically. The entries are keyed on the committed table,
+      # so committing a new one starts their chain over from it.
+      - name: Key the recorded runtimes
+        id: runtimes_key
+        run: echo "prefix=runtimes-$(git hash-object ci/runtimes.json | cut -c1-12)-" >> "$GITHUB_OUTPUT"
       - name: Restore the recorded runtimes
         id: runtimes
         uses: actions/cache/restore@v4
         with:
           path: ci/runtimes.json
-          key: runtimes-${{ github.run_id }}
-          restore-keys: runtimes-
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.runtimes_key.outputs.prefix }}
       - name: Plan matrix
         id: q
         env:
@@ -402,7 +406,9 @@ jobs:
   # quarter of the runner's memory, and one that needs more runs again alone.
   # The sim_gate images (25-81 GB each) are too large for a hosted runner: they
   # lint nightly on the self-hosted one (sim_parts.yml; testcase.py
-  # SELF_HOSTED_LINT), so `--runner hosted` lints every other build. Two shards per XLEN keep each job near half an hour, beside the tests. All
+  # SELF_HOSTED_LINT), with any other case's build that lints over 12 GB
+  # (lint_self_hosted), so `--runner hosted` lints every other build. Each lint
+  # prints its line as it ends, so a runner that dies names what it was doing. Two shards per XLEN keep each job near half an hour, beside the tests. All
   # of it runs on a full run, a push to the default branch, and a change that
   # reaches the RTL or the planner (or an indeterminate diff); a change to the
   # test cases alone lints the builds it adds (one job per XLEN); any other
@@ -478,7 +484,8 @@ jobs:
       FOLDSIM_CPU_MARCH: x86-64-v3
       # A hung case fails alone instead of running into the job's limit: each
       # case is killed after 4x the wall time CI recorded for it (ci/runtimes.json,
-      # else its est_s), never under 30 min, and a device command the CP leaves
+      # else its est_s; a case with neither runs to the job's interrupt), never
+      # under 30 min, and a device command the CP leaves
       # unretired for half of that aborts with the driver's queue diagnostic
       # (VORTEX_CP_POLL_TIMEOUT_S, set per case by ci/testcase.py).
       VX_CI_CASE_TIMEOUT_FACTOR: 4
@@ -747,11 +754,14 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - name: Key the recorded runtimes
+        id: runtimes_key
+        run: echo "prefix=runtimes-$(git hash-object ci/runtimes.json | cut -c1-12)-" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         with:
           path: ci/runtimes.json
-          key: runtimes-${{ github.run_id }}
-          restore-keys: runtimes-
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.runtimes_key.outputs.prefix }}
       - uses: actions/download-artifact@v4
         with:
           pattern: junit-*
@@ -763,7 +773,7 @@ jobs:
       - uses: actions/cache/save@v4
         with:
           path: ci/runtimes.json
-          key: runtimes-${{ github.run_id }}
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
 
   complete:
     runs-on: ubuntu-22.04

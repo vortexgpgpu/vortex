@@ -46,13 +46,17 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* Control how many banks the scheduler can use and how consecutive addresses spread across channels.
 
 - **[UMMA and tensor memory](docs/designs/tensor_memory.md).** `vx_umma.h` exposes `tc.mma`, `tc.cp` and `tc.commit`
-  in `vortex::umma`, descriptor helpers in `vortex::tensor` and storage operations in `vortex::tmem`. *Why:* A single thread can issue matrix work across blocks and keep accumulators in tensor memory.
+  in `vortex::umma`, descriptor helpers in `vortex::tensor` and storage operations in `vortex::tmem`.
+  *Why:* One thread can issue work across all tensor blocks and keep partial sums in TMEM between K steps.
 - **Launch budgets.** Chain `vx_launch_tmem_t` (`VX_STRUCT_TYPE_LAUNCH_TMEM`) with `tmem_cols`.
   Query `VX_CAPS_TMEM_COLS` and `VX_CAPS_TCU_BLOCKS`.
   *Why:* Check that all CTAs in a cluster fit before launch without changing the layout of `vx_launch_info_t`.
-- **UMMA controls and counters.** `VX_CFG_TCU_TMEM_COLS`, `VX_CFG_TCU_UMMA_B_AHEAD`, `VX_CFG_TCU_UMMA_A_BANKROW` and
-  `VX_CFG_TCU_WMMA_ENABLE` configure storage, operand reads and warp support. *Why:* TCU MPM counters separate busy blocks,
-  operand waits, other work, idle cycles and tensor memory transfers. See [UMMA](docs/designs/tensor_memory.md).
+- **[UMMA controls](docs/designs/tensor_memory.md).** `VX_CFG_TCU_TMEM_COLS` sizes TMEM. `VX_CFG_TCU_WMMA_ENABLE` keeps
+  warp MMA available. *Why:* Size the accumulator and choose which instructions share the core. TCU counters report
+  operand waits, busy and idle cycles, other work and TMEM transfers.
+- **Operand reads.** `VX_CFG_TCU_UMMA_B_AHEAD` prefetches B. `VX_CFG_TCU_UMMA_A_BANKROW` combines A reads.
+  *Why:* Reduce operand waits. In the [RV32 measurement](https://github.com/vortexgpgpu/vortex/issues/823) (8 threads,
+  issue width 4, 64×64×256 GEMM), B ahead by two cut RTL cycles by 4%. Combining A reads alone increased them by 0.96%.
 
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
@@ -214,8 +218,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Ordered early-Z](docs/designs/graphics_hardware_stack.md#3-how-does-it-work) (`OM_EARLYZ_SAFE` = `OWNED`, `OWNED_ORDERED`).**
   Early-Z tests and writes depth in primitive order, per sample under 4x MSAA; with `OWNED_ORDERED` the OM runs no depth test.
   *Why:* the culled set no longer follows memory timing, so SimX and the RTL cull the same fragments; the OM's depth write goes.
+- **[FPGA TFR latency by format](docs/designs/tensor_core_fused_dot_product_unit.md#410-fpga-latency-by-format-mix).**
+  On Vivado and Quartus `VX_CFG_TCU_LATENCY` follows the enabled formats, 5 to 10; ASIC and simulation are unchanged.
+  *Why:* each format mix closes 300 MHz; the every-format `tcu_fedp` entry goes from 244.4 MHz at 6 to 301.3 MHz at 10.
 - **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
   *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
+- **[`rtx5080` graphics units](docs/simulation.md#hardware-profiles) as GB203's.** One sampler and raster engine,
+  128 KB 4-way tcache and RTCache with 64 MSHRs, 4 RTU slots (128 rays) per SM. *Why:* The toml built 10 TEX cores
+  per SM and 5 raster engines in the RTL against SimX's one (#843), and 8 KB caches against the part's 128 KB L1.
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one
   `fullgpu64` image (XLEN 64); profiles nightly in `sim_parts`; baselines per XLEN in `ci/baselines/sim_gate/`, re-recorded.
   *Why:* One run checks cost and model accuracy on the configuration the advanced features ship in.
@@ -223,16 +233,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   depths, and hits and bypass responses share an output grant.
   *Why:* Match RTL backpressure and contention even in the default configuration.
 
-- **TCU selectors.** Move the old `VX_CFG_TCU_TYPE` backend to `VX_CFG_TCU_FEDP_TYPE` (default `TFR`). Use `VX_CFG_TCU_TYPE`
-  for `WMMA` (default), `WGMMA` or `UMMA`. Replace `-DVX_CFG_TCU_WGMMA_ENABLE` with `-DVX_CFG_TCU_TYPE_WGMMA`.
-  The derived `VX_CFG_TCU_WGMMA_ENABLE` enables shared tile buffers for both WGMMA and UMMA.
-  Only WGMMA includes warp-group instructions.
-  *Why:* Select the instruction set independently of the dot-product implementation.
-- **Launch registers and capability word.** All builds reserve `VX_DCR_KMU_TMEM_COLS` at `0x024`.
-  The exclusive `VX_DCR_KMU_STATE_END` moves from `0x024` to `0x025`. In `GPU_DEV_CAPS_EXT`, bits
-  `[22:12]` report TMEM columns and `[29:23]` report TCU blocks. The runtime in `caps.h` now checks
-  only reserved bits `[31:30]` for an absent extension word, previously `[31:12]`.
-  *Why:* Expose the launch budget and let the runtime read devices that set the new fields.
+- **TCU selectors.** Move backend selection from `VX_CFG_TCU_TYPE` to `VX_CFG_TCU_FEDP_TYPE` (default `TFR`). Use the former
+  for the ISA (`WMMA`, the default, `WGMMA` or `UMMA`). Replace `-DVX_CFG_TCU_WGMMA_ENABLE` with `-DVX_CFG_TCU_TYPE_WGMMA`.
+  *Why:* Select the ISA independently of the backend. Both WGMMA and UMMA use the same tile buffers.
+- **Launch registers.** All builds reserve `VX_DCR_KMU_TMEM_COLS` at `0x024`. The exclusive `VX_DCR_KMU_STATE_END`
+  moves from `0x024` to `0x025`. *Why:* The [dispatcher](docs/designs/cta_dispatch_architecture.md) needs each CTA's TMEM
+  budget to limit how many CTAs can run together.
+- **[Device capabilities](docs/designs/command_processor.md).** `GPU_DEV_CAPS_EXT` reports TMEM columns in bits
+  `[22:12]` and TCU blocks in `[29:23]`. *Why:* Checking only reserved bits `[31:30]` in `caps.h` keeps the runtime
+  from treating a word with these fields set as absent. Earlier runtimes checked `[31:12]`.
 
 - **Two TCU GEMM tests remain: `sgemm_tcu` (WMMA; `SPARSE`, MX) and `sgemm_tcu_wg` (WGMMA ping-pong; `USE_DXA`, `SPARSE`, MX, `MCAST`).** They replace
   the other ten `sgemm*_tcu*` apps and run their CI cases; wide copies and `vx_ldm`/`vx_stm` on, DXA with expect_tx and swizzle, 128^3 by
@@ -243,6 +252,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **DXA reads are tagless; `VX_CFG_DXA_MAX_INFLIGHT` is removed.** A read's tag says where its line lands, so the DXA keeps no
   slot table and bounds no reads in flight. *Why:* h100 `sgemmx_tcu_wg` 128³, 1 core: 69,625 -> 24,320 cycles (SimX); DXA -4%
   LUT, -17% FF (Beacon); wider memory tag, full GPU +0.4% LUT. See [DXA doc](docs/designs/dxa_async_copy_multicast.md) §4.2.
+- **A build stops on a `-D` that is a knob without its `VX_CFG_` prefix.** `-DDCACHE_DISABLE` and the like changed nothing,
+  so 32 cache, graphics and config2 cases ran with the caches, LMEM or ISA extensions on; `gen_config.py` and `testcase.py
+  lint` reject it and the cases use the full names. See [the build doc](docs/designs/build_configuration_system.md) §4.4.
 - **A build stops on a `-DVX_CFG_*` that names no knob.** `ci/gen_config.py` rejected only read-only symbols, so a renamed
   or removed knob built the default silently; it now exits with the name (other `-D` flags pass). Fixed the dead flags this
   found in the Xilinx sandbox Makefile and two docs. See [the build doc](docs/designs/build_configuration_system.md) §4.4.
@@ -380,18 +392,37 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **[OM colour/depth pairing across warps](docs/designs/output_merger_architecture.md#34--ingress).** Keyed by pixel and warp.
+  *Why:* Two warps holding one pixel open could pair a depth word with the other's colour (`two open colour records share index`).
 - **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.
   *Why:* Resolved as 0, it gave 1 bank and 1 L1 port, so fullgpu64 with 1 core rejected `VX_CFG_DXA_MEM_PORTS=2`.
+- **SimX cluster L2 inputs (`VX_CFG_L2_NUM_REQS`, `VX_CFG_L2_BANK_REQS`).** The graphics caches and the walker take their own
+  L2 inputs, as in the RTL. *Why:* SimX merged them into socket port 0, so its L2 shape differed;
+  `sim_gate` SimX-RTL gap: mean 1.18% to 1.17%, worst 4.66% to 4.13%, with the two entries below.
+- **SimX warp-control requests from several SFU blocks.** Each block queues them in a 2-entry buffer; the shared unit grants
+  one per cycle, round-robin, as in the RTL. *Why:* contending blocks were never held back.
+- **SimX memory-side network with one cache bank per memory port.** Its deeper levels add their latency.
+  *Why:* with as many banks as ports the bank arbiter was a wire, so those levels cost nothing.
 - **`rtl-lint` of the `sim_gate` images runs self-hosted.** `ci.yml` lints every other build; `sim_parts.yml` lints the images.
   *Why:* Each image's lint takes 25-81 GB, so `rtl-lint (64)` ran out of a hosted runner's 16 GB on every full run.
+- **[Barrier ordering at a shared D-cache](docs/designs/barrier_unit.md).**
+  *Why:* A load on another port could read an old value while the store was still waiting in the input arbiter.
 - **Regression test selection (`amo`, `dogfood`).** A `-t`/`-x` name the build does not run exits nonzero and lists the tests.
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
   *Why:* A debug build keeps the byte PC, so every upper-halfword instruction was fetched as the lower one (case: `isa:rvc-debug`).
+- **DXA tile edges.** Split a cache line at the innermost array bound and fill the remaining elements in RTL and SimX.
+  *Why:* A tile wider than the rest of its source row could copy values from the next row.
+- **Write-back cache reservations.** Keep a negative request queue limit signed.
+  *Why:* A small queue could disable the conservative bound when the cache latency was derived from the configuration.
 - **LMEM block arbitration.** The round-robin order moves only when the engine takes a request.
   *Why:* An engine busy for a multiple of the LSU block count starved the other blocks (`sim_simt:amo64` timed out).
 - **DXA counters.** The runtime sums the hardware counters across all sockets.
   *Why:* Reading only the first socket undercounted transfers, global reads and local writes on multi-socket RTL runs.
+- **`rtlsim --debug` memory timing.** A debug build no longer caps each memory port at 32 reads in flight.
+  *Why:* The cap made `sgemm_tcu_wg` with DXA run 22,943 cycles in debug instead of the release build's 26,617 (RV32).
+- **UMMA barrier arrival counts.** Both counts, `arrive.expect_tx`'s too, hold one `tc.commit` beside every warp.
+  *Why:* Four warps and a commit wrapped to one arrival (case: `tensor_wg:async_barrier-umma-arrive-tx`).
 - **DRAM reset.** Drain accepted commands without delivering stale responses and report a timeout if the controller stalls.
   *Why:* Ramulator retains queued commands across a simulator reset.
 - **LMEM store ordering.** Wait for the warp's outstanding row writes before releasing a barrier.
@@ -405,6 +436,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   exponent; it now contributes exactly zero. Gated by the `fedp_f8` unit test, built with `-fsanitize=undefined`.
 - **SimX reads WGMMA B from B's tile buffer when A and B share an address.** It told them apart by descriptor base, so B was
   read from A's buffer. Gated as `sgemm_tcu_wg-ab-alias`.
+- **SimX `tc.cp` copies every row with the tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** It asks for the rows the port
+  returns. *Why:* With 32-byte bank rows it asked for whole 64-byte blocks, so half the rows stayed zero (case:
+  `umma_ops-cp-rdport`).
+- **DSP, FPNEW and BHF tensor cores start with `VX_CFG_TCU_FEDP2K`.** Their latencies count the doubled dot-product width.
+  *Why:* One adder level short, they stopped at the latency check at time 0 (8 threads: 42, 28, 13 cycles for 53, 35, 16).
 - **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a
   live way; a five-way tree mapped a padded leaf into the wrong subtree; and a hit in the same cycle as a victim read used
   stale state. FIFO stays the default. Gated as `cache-plru` (`hw/unittest/cache`) and `parity-chase-l2-plru`.

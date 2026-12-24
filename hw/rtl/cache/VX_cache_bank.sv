@@ -1740,7 +1740,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
                 // admitted against the exact bound too (below), the reservation may
                 // pass the queue: it covers every MSHR entry's fill and a held chain
                 localparam RESV_W     = `CLOG2(MREQ_QUEUE_SIZE + SEC * (MSHR_SIZE + 3)) + 1;
-                localparam RESV_LIMIT = MREQ_QUEUE_SIZE - (PIPELINE_STAGES + 1) * SEC;
+                localparam integer RESV_LIMIT = MREQ_QUEUE_SIZE - (PIPELINE_STAGES + 1) * SEC;
                 `STATIC_ASSERT(RESV_LIMIT >= 0, ("invalid parameter: memory request queue below the writeback reservation"))
                 reg  held_r, hold_d, rel_d;
                 // The cycle's stC events without pipe_stall, which gates all of
@@ -1820,7 +1820,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
                 // waits as long as the set's path (RELEASE_DELAY), so no sector is
                 // ever out of both terms.
                 localparam INC           = (LAZY_FETCH != 0) ? 1 : 2;
-                localparam BOUND_LIMIT   = MREQ_QUEUE_SIZE - INC * (PIPELINE_STAGES + 2) - ((LAZY_FETCH != 0) ? 1 : 0);
+                localparam integer BOUND_LIMIT = MREQ_QUEUE_SIZE - INC * (PIPELINE_STAGES + 2) - ((LAZY_FETCH != 0) ? 1 : 0);
                 localparam DS            = NUM_WAYS * SEC;
                 localparam DS_W          = `CLOG2(SEC + 1);
                 localparam DTAG_W        = `MAX(`CLOG2(`CS_LINES_PER_BANK * DS + 1) + 1, DS_W + 2);

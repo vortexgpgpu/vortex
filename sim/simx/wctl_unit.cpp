@@ -64,9 +64,11 @@ bool WctlUnit::is_shared(const instr_trace_t* trace) const {
   return this->next_tmask(trace).none();
 }
 
-bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
+bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl, WctlShared *shared) {
   bool release_warp = trace->fetch_stall;
   *ctl = WarpCtl(trace->wid, WarpCtl::RELEASE);
+  *shared = WctlShared();
+  shared->wid = trace->wid;
   auto wctl_type    = std::get<WctlType>(trace->op_type);
   auto &warp = sched_.warp(trace->wid);
   auto instrArgs    = trace->instr_ptr->get_args();
@@ -171,23 +173,24 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
         uint32_t arrivals = (arg2 >> 16) & 0x3fff;
         // the RTL decodes the count modulo its event counter
         VX_ASSERT(tx_count >= 1 && tx_count <= VX_CFG_MAX_BAR_EVENTS, "arrive.expect_tx count outside 1..VX_CFG_MAX_BAR_EVENTS");
-        VX_ASSERT(arrivals >= 1 && arrivals <= VX_CFG_NUM_WARPS, "arrive.expect_tx arrival count outside 1..VX_CFG_NUM_WARPS");
+        constexpr uint32_t max_arrivals = VX_CFG_NUM_WARPS + VX_CFG_TCU_UMMA_ENABLED;
+        VX_ASSERT(arrivals >= 1 && arrivals <= max_arrivals, "arrive.expect_tx arrival count out of range");
         VX_ASSERT((arg1 >> 31) == 0, "arrive.expect_tx on a global barrier");
-        bar_req_out_.send({BarReq::ARRIVE, bar_id, arrivals, trace->wid, false, tx_count}, 1);
+        shared->set_bar({BarReq::ARRIVE, bar_id, arrivals, trace->wid, false, tx_count});
       } else if (is_tx_expect) {
         // Pre-register pending transaction event(s); does not advance arrival count.
         uint32_t tx_count = arg2 & 0x7fffffff;
         // the RTL decodes the count modulo its event counter
         VX_ASSERT(tx_count >= 1 && tx_count <= VX_CFG_MAX_BAR_EVENTS, "expect_tx count outside 1..VX_CFG_MAX_BAR_EVENTS");
-        bar_req_out_.send({BarReq::ATTACH, bar_id, tx_count, trace->wid, false}, 1);
+        shared->set_bar({BarReq::ATTACH, bar_id, tx_count, trace->wid, false});
       } else if (trace->wb || is_sync_bar) {
-        bar_req_out_.send({BarReq::ARRIVE, bar_id, arg2, trace->wid, is_sync_bar}, 1);
+        shared->set_bar({BarReq::ARRIVE, bar_id, arg2, trace->wid, is_sync_bar});
         if (is_sync_bar) {
           release_warp = false;
         }
       } else {
         // the barrier unit releases the warp once its phase has passed
-        bar_req_out_.send({BarReq::WAIT, bar_id, arg2, trace->wid, false}, 1);
+        shared->set_bar({BarReq::WAIT, bar_id, arg2, trace->wid, false});
         release_warp = false;
       }
     }
@@ -197,7 +200,7 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
     if (trace->eop) {
       uint32_t bar_id = bar_decode_id(rs1_data[thread_last].u, VX_CFG_NUM_BARRIERS);
       uint32_t phase = rs2_data[thread_last].u & 0x1u;
-      bar_req_out_.send({BarReq::WAIT, bar_id, phase, trace->wid, false}, 1);
+      shared->set_bar({BarReq::WAIT, bar_id, phase, trace->wid, false});
       release_warp = false;
     }
     break;
@@ -208,13 +211,13 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
   case WctlType::FRAG_WAIT:
     // the primitive-order unit resumes the warp once it is admitted
     if (trace->eop) {
-      frag_order_->wait(trace->wid);
+      shared->frag = WctlShared::FRAG_WAIT;
       release_warp = false;
     }
     break;
   case WctlType::FRAG_RELEASE:
     if (trace->eop) {
-      frag_order_->post_release(trace->wid);
+      shared->frag = WctlShared::FRAG_RELEASE;
     }
     break;
 #endif
@@ -222,4 +225,17 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
     std::abort();
   }
   return release_warp;
+}
+
+void WctlUnit::apply(const WctlShared &shared) {
+  if (shared.bar_valid) {
+    bar_req_out_.send(shared.bar_req, 1);
+  }
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  if (shared.frag == WctlShared::FRAG_WAIT) {
+    frag_order_->wait(shared.wid);
+  } else if (shared.frag == WctlShared::FRAG_RELEASE) {
+    frag_order_->post_release(shared.wid);
+  }
+#endif
 }

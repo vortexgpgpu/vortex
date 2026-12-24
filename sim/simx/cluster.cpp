@@ -165,29 +165,10 @@ public:
     };
 
     // ── L2 fan-in: sockets + cluster-resident gfx caches ────────────────
-    // The L2 inputs are the socket ports, then the rcache, ocache and
-    // geometry ports. Without an L2, its bypass
-    // sends input k to memory port k % ports, round-robin among the inputs
-    // of a port, so the ocache does not
-    // share a port with the rcache and the geometry front end.
-    // With an L2, the gfx caches join socket port 0 (ocache, rcache, then
-    // the geometry port(s)), and the priority arbiter lets sockets win.
-    // The arbiter serves output o from inputs o * kL2RowsP2 + row.
+    // The socket ports take the first L2 inputs, then the rcache, ocache and
+    // geometry ports their own.
 #if defined(VX_CFG_EXT_OM_ENABLE) || defined(VX_CFG_EXT_RASTER_ENABLE)
-    constexpr uint32_t kL2Socks = VX_CFG_L2_DEMAND_REQS;
-    constexpr uint32_t kL2Gfx = VX_CFG_EXT_OM_ENABLED + VX_CFG_EXT_RASTER_ENABLED + VX_CFG_EXT_GEOM_ENABLED * GEOM_MEM_PORTS;
-    constexpr bool kL2Bypass = (VX_CFG_L2_ENABLED == 0);
-    constexpr uint32_t kL2Rows = kL2Bypass ? (kL2Socks + kL2Gfx + kL2Socks - 1) / kL2Socks
-                                           : 1 + kL2Gfx;
-    constexpr uint32_t kL2RowsP2 = 1u << log2ceil(kL2Rows);
-    // the arbiter input of L2 input k (a gfx port), or of L2-mode row
-    auto l2arb_gfx = [&](uint32_t k, uint32_t row) -> uint32_t {
-      return kL2Bypass ? (k % kL2Socks) * kL2RowsP2 + k / kL2Socks : row;
-    };
-    snprintf(sname, 100, "%s-l2arb", name.c_str());
-    auto l2arb = MemArbiter::Create(sname, kL2Bypass ? ArbiterType::RoundRobin : ArbiterType::Priority,
-                                    kL2RowsP2 * kL2Socks, kL2Socks);
-    // sockets → row 0, each through its OM steer when the OM is built
+    // sockets, each through its OM steer when the OM is built
     for (uint32_t i = 0; i < sockets_per_cluster; ++i) {
       for (uint32_t j = 0; j < VX_CFG_L1_MEM_PORTS; ++j) {
         uint32_t port = i * VX_CFG_L1_MEM_PORTS + j;
@@ -206,43 +187,38 @@ public:
           }
           sockets_.at(i)->mem_req_out.at(j)->bind(&steer->ReqIn);
           steer->RspOut.bind(sockets_.at(i)->mem_rsp_in.at(j));
-          bind_l2_link(port, steer->ReqOut, l2arb->ReqIn.at(kL2RowsP2 * port + 0),
-                       l2arb->RspOut.at(kL2RowsP2 * port + 0), steer->RspIn, true);
+          bind_l2_link(port, steer->ReqOut, *l2cache_->core_req_in.at(port),
+                       *l2cache_->core_rsp_out.at(port), steer->RspIn, true);
         } else {
           steer = OmSteer::Create(sname);
           bind_l2_link(port, *sockets_.at(i)->mem_req_out.at(j), steer->ReqIn,
                        steer->RspOut, *sockets_.at(i)->mem_rsp_in.at(j));
-          steer->ReqOut.bind(&l2arb->ReqIn.at(kL2RowsP2 * port + 0));
-          l2arb->RspOut.at(kL2RowsP2 * port + 0).bind(&steer->RspIn);
+          steer->ReqOut.bind(l2cache_->core_req_in.at(port));
+          l2cache_->core_rsp_out.at(port)->bind(&steer->RspIn);
         }
         om_steers_.push_back(steer);
 #else
-        bind_l2_link(port, *sockets_.at(i)->mem_req_out.at(j), l2arb->ReqIn.at(kL2RowsP2 * port + 0),
-                     l2arb->RspOut.at(kL2RowsP2 * port + 0), *sockets_.at(i)->mem_rsp_in.at(j));
+        bind_l2_link(port, *sockets_.at(i)->mem_req_out.at(j), *l2cache_->core_req_in.at(port),
+                     *l2cache_->core_rsp_out.at(port), *sockets_.at(i)->mem_rsp_in.at(j));
 #endif
       }
     }
-    // A gfx cache's memory port reaches the L2 arbiter through the cluster
+    // A gfx cache's memory port reaches its L2 input through the cluster
     // unit MMU under VM.
-    auto bind_gfx_port = [&](uint32_t arb_idx, uint32_t cmmu_idx,
-                             SimPortOut<MemReq>& req_src,
-                             SimPortIn<MemRsp>& rsp_dst) {
-    #ifdef SIMX_CLUSTER_UNIT_MMU
+    auto bind_gfx_port = [&](uint32_t l2_idx, uint32_t cmmu_idx,
+                             SimPortOut<MemReq> &req_src,
+                             SimPortIn<MemRsp> &rsp_dst) {
+#ifdef SIMX_CLUSTER_UNIT_MMU
       req_src.bind(&gfx_mmu_->ReqIn.at(cmmu_idx));
       gfx_mmu_->RspOut.at(cmmu_idx).bind(&rsp_dst);
-      gfx_mmu_->ReqOut.at(cmmu_idx).bind(&l2arb->ReqIn.at(arb_idx));
-      l2arb->RspOut.at(arb_idx).bind(&gfx_mmu_->RspIn.at(cmmu_idx));
-    #else
+      gfx_mmu_->ReqOut.at(cmmu_idx).bind(l2cache_->core_req_in.at(l2_idx));
+      l2cache_->core_rsp_out.at(l2_idx)->bind(&gfx_mmu_->RspIn.at(cmmu_idx));
+#else
       __unused(cmmu_idx);
-      req_src.bind(&l2arb->ReqIn.at(arb_idx));
-      l2arb->RspOut.at(arb_idx).bind(&rsp_dst);
-    #endif
+      req_src.bind(l2cache_->core_req_in.at(l2_idx));
+      l2cache_->core_rsp_out.at(l2_idx)->bind(&rsp_dst);
+#endif
     };
-    // L2 arb outputs → l2cache (after all rows are bound).
-    for (uint32_t i = 0; i < VX_CFG_L2_DEMAND_REQS; ++i) {
-      l2arb->ReqOut.at(i).bind(l2cache_->core_req_in.at(i));
-      l2cache_->core_rsp_out.at(i)->bind(&l2arb->RspIn.at(i));
-    }
 #elif VX_CFG_NOC_GROUP_SIZE != 0
     // SM groups: a group's socket ports reach its switch, and the switch
     // reaches the L2 over the group's uplink lanes.
@@ -407,10 +383,9 @@ public:
     }
 #endif
 
-    // ocache memory side → l2arb.
-    constexpr uint32_t kOmRow = 1;
+    // ocache memory side → its L2 input.
     static_assert(kOcacheMemPorts == 1, "one ocache L2 input");
-    bind_gfx_port(l2arb_gfx(kL2Socks + VX_CFG_EXT_RASTER_ENABLED, kOmRow), CMMU_OCACHE_IDX,
+    bind_gfx_port(L2_GFX_OM_IDX, CMMU_OCACHE_IDX,
                   *ocache->mem_req_out.at(0), *ocache->mem_rsp_in.at(0));
 
     // each trunk's steer → its OM ingress, and the steer's flush handshake
@@ -487,10 +462,9 @@ public:
     raster_core_->earlyz_wr_busy_out.bind(&om_core_->earlyz_wr_busy_in, 0);
 #endif
 
-    // rcache memory side → l2arb.
-    constexpr uint32_t kRasterRow = 1 + VX_CFG_EXT_OM_ENABLED;
+    // rcache memory side → its L2 input.
     static_assert(kRcacheMemPorts == 1, "one rcache L2 input");
-    bind_gfx_port(l2arb_gfx(kL2Socks, kRasterRow), CMMU_RCACHE_IDX,
+    bind_gfx_port(L2_GFX_RASTER_IDX, CMMU_RCACHE_IDX,
                   *rcache->mem_req_out.at(0), *rcache->mem_rsp_in.at(0));
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
@@ -499,8 +473,7 @@ public:
     // sends once the write is performed there (or, without an L2, the memory
     // once it has taken the write).
     for (uint32_t i = 0; i < GEOM_MEM_PORTS; ++i) {
-      const uint32_t kGeomIn = l2arb_gfx(kL2Socks + VX_CFG_EXT_RASTER_ENABLED + VX_CFG_EXT_OM_ENABLED + i,
-                                         kRasterRow + 1 + i);
+      const uint32_t kGeomIn = L2_GFX_GEOM_IDX + i;
 #ifdef VX_DBG_GEOM_RCACHE_ACK
       // Known-bad control: the port goes through a write-through cache that
       // acknowledges a write when it sends it on (as the rcache would), not
@@ -703,11 +676,11 @@ public:
   }
 
   SimPortIn<MemReq>& ptw_mem_req_in() {
-    return *l2cache_->core_req_in.at(VX_CFG_L2_PTW_IDX);
+    return *l2cache_->core_req_in.at(L2_PTW_IDX);
   }
 
   SimPortOut<MemRsp>& ptw_mem_rsp_out() {
-    return *l2cache_->core_rsp_out.at(VX_CFG_L2_PTW_IDX);
+    return *l2cache_->core_rsp_out.at(L2_PTW_IDX);
   }
 #endif
 

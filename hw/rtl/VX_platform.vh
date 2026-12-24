@@ -207,6 +207,7 @@
 `define RW_RAM_CHECK    (* altera_attribute = "-name add_pass_through_logic_to_inferred_rams on" *)
 `define DISABLE_BRAM    (* ramstyle = "logic" *)
 `define PRESERVE_NET    (* preserve *)
+`define PRESERVE_CELL   (* preserve *)
 `define BLACKBOX_CELL   (* black_box *)
 `define STRING          string
 `elsif VIVADO
@@ -222,6 +223,7 @@
 `define RW_RAM_CHECK    (* rw_addr_collision = "yes" *)
 `define DISABLE_BRAM    (* ram_style = "registers" *)
 `define PRESERVE_NET    (* keep = "true" *)
+`define PRESERVE_CELL   (* dont_touch = "true" *)
 `define BLACKBOX_CELL   (* black_box *)
 `define STRING
 `elsif ASIC
@@ -242,6 +244,7 @@
 `define RW_RAM_CHECK
 `define DISABLE_BRAM
 `define PRESERVE_NET    (* syn_keep = "true" *)
+`define PRESERVE_CELL
 `define BLACKBOX_CELL   (* syn_black_box *)
 `define STRING
 `else
@@ -257,6 +260,7 @@
 `define RW_RAM_CHECK
 `define DISABLE_BRAM
 `define PRESERVE_NET
+`define PRESERVE_CELL
 `define BLACKBOX_CELL
 `define STRING          string
 `endif

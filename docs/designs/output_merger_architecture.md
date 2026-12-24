@@ -196,9 +196,10 @@ ingress to one open record per lane (§3.4).
 ### 3.2 ② Tag
 
 [`VX_lsu_block.sv`](../../hw/rtl/core/VX_lsu_block.sv) range-checks each lane
-address against the aperture and sets `is_addr_om` and `is_addr_io`. As IO
-stores they are uncached and posted, and every cache passes the attribute
-through unchanged.
+address against the aperture and sets `is_addr_om` and `is_addr_io`, and the
+attribute's `hart_id` names the exporting warp (without the A extension only
+its warp bits are driven). As IO stores they are uncached and posted, and every
+cache passes the attribute through unchanged.
 
 ### 3.3 ③ Steer
 
@@ -232,7 +233,10 @@ One [`VX_om_ingress`](../../hw/rtl/om/VX_om_ingress.sv) per steer.
   one export burst per issue slice, and program order closes a lane's record
   before its next opens. So an opening word is never refused, and a closing word
   can never wait behind one: the pairing cannot deadlock. Both bounds are
-  runtime-asserted.
+  runtime-asserted. A record is keyed by its pixel and its warp, `{core, wid}`,
+  the hart id the LSU puts on every export above its thread bits: two warps can
+  each hold a record of one pixel open (their words take different paths), and
+  their depth words can arrive in either order.
 - **Output:** one fragment per cycle (`OM_CORE_LANES` = 1).
 
 *Decision — power-of-two aperture pitch:* the ingress recovers `x` and `y` by

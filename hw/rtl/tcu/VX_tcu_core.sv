@@ -30,6 +30,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire          commit_ready,
     output wire         commit_fire,
     output wire         setup_fire,
+    // each FEDP array row's copy of the micro-op's {op_type, op_args}
+    input wire [TCU_PE_M-1:0][TCU_PE_CTRL_W-1:0] pe_ctrl,
 `endif
 `endif
 
@@ -407,6 +409,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [WG_B_OFF_W-1:0] b_off_wg =
         (WG_B_OFF_W'(step_n) & WG_B_OFF_W'(TCU_WG_B_SUB_BLOCKS-1)) << LG_WG_B_BS;
 `endif
+`ifdef TCU_WARP_WGMMA
+    // the array rows decode their own A selects (g_i)
+    `UNUSED_VAR ({rs1_data, a_off})
+`endif
 
 `ifdef VX_CFG_TCU_MX_ENABLE
     wire [TCU_BLOCK_CAP-1:0][31:0] mx_meta_a;
@@ -606,7 +612,57 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `UNUSED_VAR (array_issue)
 `endif
 
+`ifdef TCU_WARP_WGMMA
+    `STATIC_ASSERT (TCU_PE_M == PE_M, ("invalid parameter"))
+`endif
+
     for (genvar i = 0; i < PE_M; ++i) begin : g_i
+        // The row's operand selects. A warp-issued WGMMA build decodes them
+        // from the row's own copy of the micro-op's control, which only this
+        // row's FEDPs read.
+    `ifdef TCU_WARP_WGMMA
+        wire [INST_OP_BITS-1:0] r_op_type;
+        op_args_t r_op_args;
+        assign {r_op_type, r_op_args} = pe_ctrl[i];
+        `UNUSED_VAR ({r_op_type, r_op_args})
+    `ifdef VX_CFG_TCU_WMMA_ENABLE
+        wire r_is_wgmma = (r_op_type == INST_TCU_WGMMA)
+                      `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                         || (r_op_type == INST_TCU_WGMMA_SP)
+                      `endif
+                         ;
+    `else
+        wire r_is_wgmma = 1'b1;
+    `endif
+        wire r_wg_a_smem = r_op_args.tcu.a_from_smem;
+    `ifdef VX_CFG_TCU_SPARSE_ENABLE
+        wire r_is_sparse = (r_op_type == INST_TCU_WMMA_SP) || (r_op_type == INST_TCU_WGMMA_SP);
+    `endif
+        wire [3:0] r_step_m = r_op_args.tcu.step_m;
+        wire [3:0] r_step_n = r_op_args.tcu.step_n;
+        wire [4:0] r_fmt_s  = r_op_args.tcu.fmt_s;
+        wire [4:0] r_fmt_d  = r_op_args.tcu.fmt_d;
+        // A's shared-memory words are read only under a WGMMA from shared
+        // memory: the row's A selects read the tile buffer directly
+        wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] r_rs1_data = tbuf_rs1_data;
+        wire [OFF_W-1:0] r_a_off = (OFF_W'(r_step_m) & OFF_W'(TCU_A_SUB_BLOCKS-1)) << LG_A_BS;
+        `RUNTIME_ASSERT (~execute_if.valid || (pe_ctrl[i] == {execute_if.data.op_type, execute_if.data.op_args}),
+            ("%t: *** %s FEDP row %0d control copy differs from the micro-op's", $time, INSTANCE_ID, i))
+    `else
+    `ifdef VX_CFG_TCU_WGMMA_ENABLE
+        wire r_is_wgmma  = is_wgmma;
+        wire r_wg_a_smem = wg_a_smem;
+    `endif
+    `ifdef VX_CFG_TCU_SPARSE_ENABLE
+        wire r_is_sparse = is_sparse;
+    `endif
+        wire [3:0] r_step_m = step_m;
+        wire [3:0] r_step_n = step_n;
+        wire [4:0] r_fmt_s  = fmt_s;
+        wire [4:0] r_fmt_d  = fmt_d;
+        wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] r_rs1_data = rs1_data;
+        wire [OFF_W-1:0] r_a_off    = a_off;
+    `endif
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         // The row's candidate selects, shared by its FEDPs (all columns).
         wire [TCU_TC_K-1:0][7:0][5:0] sp_sel, sp_sel_hi;
@@ -616,7 +672,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .ROW_SELS   (PE_RATIO_M)
         ) tcu_sp_sel (
             .row_sel  (slice_m),
-            .fmt_s    (fmt_s),
+            .fmt_s    (r_fmt_s),
             .vld_mask (vld_meta_block),
             .sel      (sp_sel)
         );
@@ -628,7 +684,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 .ROW_SELS   (PE_RATIO_M)
             ) tcu_sp_sel_hi (
                 .row_sel  (slice_m),
-                .fmt_s    (fmt_s),
+                .fmt_s    (r_fmt_s),
                 .vld_mask (vld_meta_block_hi),
                 .sel      (sp_sel_hi)
             );
@@ -660,13 +716,13 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             `endif
                 if (k_idx < TCU_TC_K) begin : g_lo
                 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                    wire [31:0] a_wgmma_smem = 32'(rs1_data[row_i * TCU_WG_FEDP_K + k_idx]);
+                    wire [31:0] a_wgmma_smem = 32'(r_rs1_data[row_i * TCU_WG_FEDP_K + k_idx]);
                     wire [31:0] a_wgmma_reg  = 32'(execute_if.data.rs1_data[row_i * TCU_TC_K + k_idx]);
-                    assign a_row[k_idx] = is_wgmma
-                        ? (wg_a_smem ? a_wgmma_smem : a_wgmma_reg)
-                        : 32'(execute_if.data.rs1_data[a_off + row_i * TCU_TC_K + k_idx]);
+                    assign a_row[k_idx] = r_is_wgmma
+                        ? (r_wg_a_smem ? a_wgmma_smem : a_wgmma_reg)
+                        : 32'(execute_if.data.rs1_data[r_a_off + row_i * TCU_TC_K + k_idx]);
                 `else
-                    assign a_row[k_idx] = 32'(rs1_data[a_off + row_i * TCU_TC_K + k_idx]);
+                    assign a_row[k_idx] = 32'(r_rs1_data[r_a_off + row_i * TCU_TC_K + k_idx]);
                 `endif
                 `ifdef VX_CFG_TCU_SPARSE_ENABLE
                     assign b_col_dense[k_idx] =
@@ -683,21 +739,21 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 `endif
                 end else begin : g_hi
                 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                    wire [31:0] a_wgmma_smem = 32'(rs1_data[row_i * TCU_WG_FEDP_K + k_idx]);
+                    wire [31:0] a_wgmma_smem = 32'(r_rs1_data[row_i * TCU_WG_FEDP_K + k_idx]);
                     wire [31:0] a_wgmma_reg =
                     `ifdef VX_CFG_TCU_FEDP2K
                         `ifdef VX_CFG_TCU_SPARSE_ENABLE
-                            is_sparse ? 32'b0 :
+                            r_is_sparse ? 32'b0 :
                         `endif
                         32'(execute_if.data.rs2_data[row_i * TCU_TC_K + (k_idx - TCU_TC_K)]);
                     `else
                         32'b0;
                     `endif
-                    assign a_row[k_idx] = (is_wgmma
+                    assign a_row[k_idx] = (r_is_wgmma
                         `ifdef VX_CFG_TCU_SPARSE_ENABLE
-                            && (!is_sparse || (TCU_WG_SP_FULLK != 0))
+                            && (!r_is_sparse || (TCU_WG_SP_FULLK != 0))
                         `endif
-                        ) ? (wg_a_smem ? a_wgmma_smem : a_wgmma_reg) : 32'b0;
+                        ) ? (r_wg_a_smem ? a_wgmma_smem : a_wgmma_reg) : 32'b0;
                 `else
                     assign a_row[k_idx] = 32'b0;
                 `endif
@@ -763,17 +819,17 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             ) pe (
                 .clk         (`GATED_CLK(clk, fedp_clk)),
                 .reset       (reset),
-                .fmt_s       (fmt_s),
-                .fmt_d       (fmt_d),
+                .fmt_s       (r_fmt_s),
+                .fmt_d       (r_fmt_d),
                 .a_row       (a_row),
             `ifdef VX_CFG_TCU_SPARSE_ENABLE
                 .b_col_dense (b_col_dense),
-                .is_sparse   (is_sparse),
+                .is_sparse   (r_is_sparse),
                 .sp_sel      (sp_sel),
                 .b_col_1     (b_col_1),
                 .b_col_2     (b_col_2),
             `ifdef TCU_SP_FULLK
-                .sp_hi_en    (is_wgmma),
+                .sp_hi_en    (r_is_wgmma),
                 .sp_sel_hi   (sp_sel_hi),
                 .b_col_1_hi  (b_col_1_hi),
                 .b_col_2_hi  (b_col_2_hi),
@@ -790,8 +846,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 .uuid        (execute_if.data.header.uuid),
                 .wid         (execute_if.data.header.wid),
                 .cta_id      (execute_if.data.header.cta_id),
-                .step_m      (step_m),
-                .step_n      (step_n),
+                .step_m      (r_step_m),
+                .step_n      (r_step_n),
                 .row_i       (row_i),
                 .col_j       (col_j),
                 .d_val       (d_pe[i][j])

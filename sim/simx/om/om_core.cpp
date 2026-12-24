@@ -22,6 +22,7 @@
 #include <array>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -162,7 +163,9 @@ public:
   struct Ingress {
     uint64_t word_rem = 0; // words of the head beat still to drain
     bool draining = false;
-    std::unordered_map<uint64_t, uint32_t> open;  // record index -> colour
+    // (record index, exporting warp) -> colour: two warps can each hold a
+    // record of one pixel open, and their depth words can arrive in either order
+    std::map<std::pair<uint64_t, uint32_t>, uint32_t> open;
     std::deque<std::pair<uint64_t, OmReq>> frags; // (visible cycle, fragment)
     bool flush_req = false;                       // the steer holds a flush token
     uint32_t flush_op = 0;                        // that token's fence operation
@@ -508,6 +511,8 @@ private:
     uint32_t word = 0;
     std::memcpy(&word, beat.data->data() + (byte_addr & (kApertureLine - 1)), 4);
     uint64_t uuid = beat.uuid;
+    // the exporting warp, {core, wid}: the hart id less its thread bits
+    uint32_t warp = beat.hart_id >> log2ceil(VX_CFG_NUM_THREADS);
     if (!in.draining) {
       ch.pop();
     }
@@ -519,16 +524,17 @@ private:
     frag.tmask_bits = 1;
     frag.from_aperture = true;
     if (pair) {
-      uint64_t rec = off >> 3;
+      auto key = std::make_pair(off >> 3, warp);
+      uint64_t rec = key.first;
       if ((off & 0x4) == 0) {
-        bool fresh = in.open.emplace(rec, word).second;
+        bool fresh = in.open.emplace(key, word).second;
         VX_ASSERT(fresh, "OM: a colour word reopened an open record");
         // the ingress hold table cannot fill: every thread of the socket's
         // issue slots holds at most one open record
         VX_ASSERT(in.open.size() <= kMaxOpen, "OM: more open records than the ingress table holds");
         return;
       }
-      auto it = in.open.find(rec);
+      auto it = in.open.find(key);
       VX_ASSERT(it != in.open.end(), "OM: a depth word without its colour word");
       frag.addr[0] = uint64_t(VX_MEM_OM_BASE_ADDR) + (rec << 3);
       frag.color[0] = it->second;

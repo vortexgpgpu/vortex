@@ -437,8 +437,15 @@ credits; a `WG_COMMIT` takes one like a micro-op.
 
 [`VX_tcu_unit.sv`](../../hw/rtl/tcu/VX_tcu_unit.sv) has `Q = NUM_TCU_BLOCKS`
 blocks ([`VX_tcu_block.sv`](../../hw/rtl/tcu/VX_tcu_block.sv)), one per issue
-slice. `VX_lane_dispatch` (output buffer of 3) feeds each block its slice's
-micro-ops; inside the block, `op_type` steers `TCU_LD` to the address
+slice. `VX_lane_dispatch` feeds each block its slice's micro-ops through a
+3-entry output buffer. Under WGMMA that buffer is
+[`VX_tcu_dispatch_buf.sv`](../../hw/rtl/tcu/VX_tcu_dispatch_buf.sv) (in
+`VX_tcu_unit`, and in `VX_execute_slice` on the GPU path). Beside the
+micro-op it keeps one copy of the control fields (`op_type`, `op_args`) per
+PE-array row, loaded by the same handshake. Each row of `VX_tcu_core` decodes
+its own A-operand selects, step and formats from its copy, so no control
+register fans out across the whole array. The copies add no cycle. Inside the
+block, `op_type` steers `TCU_LD` to the address
 generator (④) and every other micro-op, `WG_COMMIT` included, to its
 `VX_tcu_core`. `VX_tcu_shared` (in `VX_core`) holds `VX_tcu_wgmma`, which
 **observes** every block's execute interface, builds the B-buffer requests and
@@ -581,7 +588,7 @@ register each (`(R − 1) × TC_M × TC_N / R` words).
 Each element is one fused dot-product unit (FEDP), fully pipelined with no
 stall input. `TCU_FEDP_TYPE` selects its backend: the default `TFR` multiplies
 exactly, aligns to the largest exponent, adds as integers and rounds once, in
-`TCU_LATENCY` = 4 cycles in simulation, 5 on ASIC and 5 or 6 on FPGA; `DPI`,
+`TCU_LATENCY` = 4 cycles in simulation, 5 on ASIC and 5 to 10 on FPGA by tile size and format mix; `DPI`,
 `BHF`, `DSP` and `FPNEW` round every multiply and add. `TfrFedp` in
 [`fedp.h`](../../sw/common/fedp.h) models `TFR` bit for bit. The backends,
 the `TFR` datapath, its numerics contract and its per-target depth are in
@@ -785,7 +792,8 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   once per dot product
   ([tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md)).
 - **Gain:** FEDP latency at `TC_K = 4`, from the `VX_config.toml` formulas:
-  `TFR` 4 cycles in simulation, 5 on ASIC, 6 on FPGA; `BHF` 16, `FPNEW` 35,
+  `TFR` 4 cycles in simulation, 5 on ASIC, 6 to 10 on FPGA by format mix
+  ([FEDP §4.10](tensor_core_fused_dot_product_unit.md#410-fpga-latency-by-format-mix)); `BHF` 16, `FPNEW` 35,
   `DSP` 53.
 - **Cost:** results differ from per-operation rounding; `TfrFedp` in
   `fedp.h` is the bit-exact reference.
