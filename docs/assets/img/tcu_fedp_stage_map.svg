@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1130 600" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1236 754" font-family="Helvetica, Arial, sans-serif">
   <style>
+    .pe  { fill:#f0f0f0; stroke:#5a6570; stroke-width:1.2; stroke-dasharray:4 2; }
     .mul { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.2; }
     .aln { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.2; }
     .acc { fill:#fdf6e3; stroke:#b58900; stroke-width:1.2; }
@@ -7,102 +8,189 @@
     .tb  { fill:#1b2733; font-size:16px; font-weight:bold; }
     .th  { fill:#1b2733; font-size:13.5px; font-weight:bold; }
     .ts  { fill:#44525f; font-size:12.5px; }
-    .tc  { fill:#1b2733; font-size:12px; }
+    .tc  { fill:#1b2733; font-size:11.5px; }
   </style>
-  <rect x="0" y="0" width="1130" height="600" fill="#ffffff"/>
-  <text x="24" y="32" class="tb" font-size="19">VX_CFG_TCU_LATENCY to stage depth (TFR); a second cycle in a stage cuts it at a fixed point</text>
-  <text x="24" y="80" class="th">latency</text>
-  <text x="120" y="80" class="th">default for</text>
-  <text x="324" y="80" class="ts" text-anchor="middle">cycle 1</text>
-  <text x="428" y="80" class="ts" text-anchor="middle">cycle 2</text>
-  <text x="532" y="80" class="ts" text-anchor="middle">cycle 3</text>
-  <text x="636" y="80" class="ts" text-anchor="middle">cycle 4</text>
-  <text x="740" y="80" class="ts" text-anchor="middle">cycle 5</text>
-  <text x="844" y="80" class="ts" text-anchor="middle">cycle 6</text>
-  <text x="948" y="80" class="ts" text-anchor="middle">cycle 7</text>
-  <text x="1052" y="80" class="ts" text-anchor="middle">cycle 8</text>
-  <text x="40" y="124" class="th">4</text>
-  <text x="120" y="124" class="ts">simulation</text>
-  <rect x="274" y="100" width="100" height="38" rx="4" class="mul"/>
-  <text x="324" y="124" class="tc" text-anchor="middle">multiply</text>
-  <rect x="378" y="100" width="100" height="38" rx="4" class="aln"/>
-  <text x="428" y="124" class="tc" text-anchor="middle">align</text>
-  <rect x="482" y="100" width="100" height="38" rx="4" class="acc"/>
-  <text x="532" y="124" class="tc" text-anchor="middle">accumulate</text>
-  <rect x="586" y="100" width="100" height="38" rx="4" class="nrm"/>
-  <text x="636" y="124" class="tc" text-anchor="middle">normalize</text>
-  <text x="40" y="170" class="th">5</text>
-  <text x="120" y="170" class="ts">ASIC; FPGA, TC_K &lt; 4</text>
-  <rect x="274" y="146" width="100" height="38" rx="4" class="mul"/>
-  <text x="324" y="170" class="tc" text-anchor="middle">multiply 1/2</text>
-  <rect x="378" y="146" width="100" height="38" rx="4" class="mul"/>
-  <text x="428" y="170" class="tc" text-anchor="middle">multiply 2/2</text>
-  <rect x="482" y="146" width="100" height="38" rx="4" class="aln"/>
-  <text x="532" y="170" class="tc" text-anchor="middle">align</text>
-  <rect x="586" y="146" width="100" height="38" rx="4" class="acc"/>
-  <text x="636" y="170" class="tc" text-anchor="middle">accumulate</text>
-  <rect x="690" y="146" width="100" height="38" rx="4" class="nrm"/>
-  <text x="740" y="170" class="tc" text-anchor="middle">normalize</text>
-  <text x="40" y="216" class="th">6</text>
-  <text x="120" y="216" class="ts">FPGA, TC_K ≥ 4</text>
-  <rect x="274" y="192" width="100" height="38" rx="4" class="mul"/>
-  <text x="324" y="216" class="tc" text-anchor="middle">multiply 1/2</text>
-  <rect x="378" y="192" width="100" height="38" rx="4" class="mul"/>
-  <text x="428" y="216" class="tc" text-anchor="middle">multiply 2/2</text>
-  <rect x="482" y="192" width="100" height="38" rx="4" class="aln"/>
-  <text x="532" y="216" class="tc" text-anchor="middle">align</text>
-  <rect x="586" y="192" width="100" height="38" rx="4" class="acc"/>
-  <text x="636" y="216" class="tc" text-anchor="middle">accumulate</text>
-  <rect x="690" y="192" width="100" height="38" rx="4" class="nrm"/>
-  <text x="740" y="216" class="tc" text-anchor="middle">normalize 1/2</text>
-  <rect x="794" y="192" width="100" height="38" rx="4" class="nrm"/>
-  <text x="844" y="216" class="tc" text-anchor="middle">normalize 2/2</text>
-  <text x="40" y="262" class="th">7</text>
-  <text x="120" y="262" class="ts">—</text>
-  <rect x="274" y="238" width="100" height="38" rx="4" class="mul"/>
-  <text x="324" y="262" class="tc" text-anchor="middle">multiply 1/2</text>
-  <rect x="378" y="238" width="100" height="38" rx="4" class="mul"/>
-  <text x="428" y="262" class="tc" text-anchor="middle">multiply 2/2</text>
-  <rect x="482" y="238" width="100" height="38" rx="4" class="aln"/>
-  <text x="532" y="262" class="tc" text-anchor="middle">align</text>
-  <rect x="586" y="238" width="100" height="38" rx="4" class="acc"/>
-  <text x="636" y="262" class="tc" text-anchor="middle">accumulate 1/2</text>
-  <rect x="690" y="238" width="100" height="38" rx="4" class="acc"/>
-  <text x="740" y="262" class="tc" text-anchor="middle">accumulate 2/2</text>
-  <rect x="794" y="238" width="100" height="38" rx="4" class="nrm"/>
-  <text x="844" y="262" class="tc" text-anchor="middle">normalize 1/2</text>
-  <rect x="898" y="238" width="100" height="38" rx="4" class="nrm"/>
-  <text x="948" y="262" class="tc" text-anchor="middle">normalize 2/2</text>
-  <text x="40" y="308" class="th">8</text>
-  <text x="120" y="308" class="ts">—</text>
-  <rect x="274" y="284" width="100" height="38" rx="4" class="mul"/>
-  <text x="324" y="308" class="tc" text-anchor="middle">multiply 1/2</text>
-  <rect x="378" y="284" width="100" height="38" rx="4" class="mul"/>
-  <text x="428" y="308" class="tc" text-anchor="middle">multiply 2/2</text>
-  <rect x="482" y="284" width="100" height="38" rx="4" class="aln"/>
-  <text x="532" y="308" class="tc" text-anchor="middle">align 1/2</text>
-  <rect x="586" y="284" width="100" height="38" rx="4" class="aln"/>
-  <text x="636" y="308" class="tc" text-anchor="middle">align 2/2</text>
-  <rect x="690" y="284" width="100" height="38" rx="4" class="acc"/>
-  <text x="740" y="308" class="tc" text-anchor="middle">accumulate 1/2</text>
-  <rect x="794" y="284" width="100" height="38" rx="4" class="acc"/>
-  <text x="844" y="308" class="tc" text-anchor="middle">accumulate 2/2</text>
-  <rect x="898" y="284" width="100" height="38" rx="4" class="nrm"/>
-  <text x="948" y="308" class="tc" text-anchor="middle">normalize 1/2</text>
-  <rect x="1002" y="284" width="100" height="38" rx="4" class="nrm"/>
-  <text x="1052" y="308" class="tc" text-anchor="middle">normalize 2/2</text>
-  <text x="24" y="366" class="th">where the second cycle of a stage cuts</text>
-  <rect x="24" y="372" width="96" height="24" rx="4" class="mul"/>
-  <text x="72" y="388" class="tc" text-anchor="middle">multiply</text>
-  <text x="132" y="388" class="ts">classify, raw multiplies, exponent join  |  in-lane reduction, format join, max-exponent select (DSP product register on FPGA)</text>
-  <rect x="24" y="406" width="96" height="24" rx="4" class="nrm"/>
-  <text x="72" y="422" class="tc" text-anchor="middle">normalize</text>
-  <text x="132" y="422" class="ts">leading-zero count, normalizing shift, exponent  |  rounding, range checks, packing</text>
-  <rect x="24" y="440" width="96" height="24" rx="4" class="acc"/>
-  <text x="72" y="456" class="tc" text-anchor="middle">accumulate</text>
-  <text x="132" y="456" class="ts">carry-save tree  |  the two carry-propagate adders</text>
-  <rect x="24" y="474" width="96" height="24" rx="4" class="aln"/>
-  <text x="72" y="490" class="tc" text-anchor="middle">align</text>
-  <text x="132" y="490" class="ts">max exponent and shift distances  |  shifters, sticky, operand forming</text>
-  <text x="24" y="534" class="ts">extra cycles beyond the 2-cycle multiply go to normalize first, then accumulate, then align (order of the rows above)</text>
+  <rect x="0" y="0" width="1236" height="754" fill="#ffffff"/>
+  <text x="24" y="32" class="tb" font-size="19">VX_CFG_TCU_LATENCY to stage depth (TFR): each further cycle adds one fixed cut</text>
+  <text x="24" y="76" class="th">latency</text>
+  <text x="96" y="76" class="th">default for</text>
+  <text x="393" y="76" class="ts" text-anchor="middle">cycle 1</text>
+  <text x="479" y="76" class="ts" text-anchor="middle">cycle 2</text>
+  <text x="565" y="76" class="ts" text-anchor="middle">cycle 3</text>
+  <text x="651" y="76" class="ts" text-anchor="middle">cycle 4</text>
+  <text x="737" y="76" class="ts" text-anchor="middle">cycle 5</text>
+  <text x="823" y="76" class="ts" text-anchor="middle">cycle 6</text>
+  <text x="909" y="76" class="ts" text-anchor="middle">cycle 7</text>
+  <text x="995" y="76" class="ts" text-anchor="middle">cycle 8</text>
+  <text x="1081" y="76" class="ts" text-anchor="middle">cycle 9</text>
+  <text x="1167" y="76" class="ts" text-anchor="middle">cycle 10</text>
+  <text x="32" y="118" class="th">4</text>
+  <text x="96" y="118" class="ts">simulation</text>
+  <rect x="352" y="96" width="82" height="34" rx="4" class="mul"/>
+  <text x="393" y="117" class="tc" text-anchor="middle">multiply</text>
+  <rect x="438" y="96" width="82" height="34" rx="4" class="aln"/>
+  <text x="479" y="117" class="tc" text-anchor="middle">align</text>
+  <rect x="524" y="96" width="82" height="34" rx="4" class="acc"/>
+  <text x="565" y="117" class="tc" text-anchor="middle">accumulate</text>
+  <rect x="610" y="96" width="82" height="34" rx="4" class="nrm"/>
+  <text x="651" y="117" class="tc" text-anchor="middle">normalize</text>
+  <text x="32" y="160" class="th">5</text>
+  <text x="96" y="160" class="ts">ASIC; FPGA, TC_K &lt; 4</text>
+  <rect x="352" y="138" width="82" height="34" rx="4" class="mul"/>
+  <text x="393" y="159" class="tc" text-anchor="middle">multiply 1/2</text>
+  <rect x="438" y="138" width="82" height="34" rx="4" class="mul"/>
+  <text x="479" y="159" class="tc" text-anchor="middle">multiply 2/2</text>
+  <rect x="524" y="138" width="82" height="34" rx="4" class="aln"/>
+  <text x="565" y="159" class="tc" text-anchor="middle">align</text>
+  <rect x="610" y="138" width="82" height="34" rx="4" class="acc"/>
+  <text x="651" y="159" class="tc" text-anchor="middle">accumulate</text>
+  <rect x="696" y="138" width="82" height="34" rx="4" class="nrm"/>
+  <text x="737" y="159" class="tc" text-anchor="middle">normalize</text>
+  <text x="32" y="202" class="th">6</text>
+  <text x="96" y="202" class="ts">FPGA: fp16, plain set (TC_K ≥ 4)</text>
+  <rect x="352" y="180" width="82" height="34" rx="4" class="mul"/>
+  <text x="393" y="201" class="tc" text-anchor="middle">multiply 1/2</text>
+  <rect x="438" y="180" width="82" height="34" rx="4" class="mul"/>
+  <text x="479" y="201" class="tc" text-anchor="middle">multiply 2/2</text>
+  <rect x="524" y="180" width="82" height="34" rx="4" class="aln"/>
+  <text x="565" y="201" class="tc" text-anchor="middle">align</text>
+  <rect x="610" y="180" width="82" height="34" rx="4" class="acc"/>
+  <text x="651" y="201" class="tc" text-anchor="middle">accumulate</text>
+  <rect x="696" y="180" width="82" height="34" rx="4" class="nrm"/>
+  <text x="737" y="201" class="tc" text-anchor="middle">normalize 1/2</text>
+  <rect x="782" y="180" width="82" height="34" rx="4" class="nrm"/>
+  <text x="823" y="201" class="tc" text-anchor="middle">normalize 2/2</text>
+  <text x="32" y="244" class="th">7</text>
+  <text x="96" y="244" class="ts">FPGA: lnsf4, sparsity</text>
+  <rect x="352" y="222" width="82" height="34" rx="4" class="mul"/>
+  <text x="393" y="243" class="tc" text-anchor="middle">multiply 1/2</text>
+  <rect x="438" y="222" width="82" height="34" rx="4" class="mul"/>
+  <text x="479" y="243" class="tc" text-anchor="middle">multiply 2/2</text>
+  <rect x="524" y="222" width="82" height="34" rx="4" class="aln"/>
+  <text x="565" y="243" class="tc" text-anchor="middle">align</text>
+  <rect x="610" y="222" width="82" height="34" rx="4" class="acc"/>
+  <text x="651" y="243" class="tc" text-anchor="middle">accumulate 1/2</text>
+  <rect x="696" y="222" width="82" height="34" rx="4" class="acc"/>
+  <text x="737" y="243" class="tc" text-anchor="middle">accumulate 2/2</text>
+  <rect x="782" y="222" width="82" height="34" rx="4" class="nrm"/>
+  <text x="823" y="243" class="tc" text-anchor="middle">normalize 1/2</text>
+  <rect x="868" y="222" width="82" height="34" rx="4" class="nrm"/>
+  <text x="909" y="243" class="tc" text-anchor="middle">normalize 2/2</text>
+  <text x="32" y="286" class="th">7 jf</text>
+  <text x="96" y="286" class="ts">FPGA: MX, no fp4</text>
+  <rect x="352" y="264" width="82" height="34" rx="4" class="mul"/>
+  <text x="393" y="285" class="tc" text-anchor="middle">multiply</text>
+  <rect x="438" y="264" width="82" height="34" rx="4" class="mul"/>
+  <text x="479" y="285" class="tc" text-anchor="middle">reduce, join</text>
+  <rect x="524" y="264" width="82" height="34" rx="4" class="mul"/>
+  <text x="565" y="285" class="tc" text-anchor="middle">max exponent</text>
+  <rect x="610" y="264" width="82" height="34" rx="4" class="aln"/>
+  <text x="651" y="285" class="tc" text-anchor="middle">align</text>
+  <rect x="696" y="264" width="82" height="34" rx="4" class="acc"/>
+  <text x="737" y="285" class="tc" text-anchor="middle">accumulate</text>
+  <rect x="782" y="264" width="82" height="34" rx="4" class="nrm"/>
+  <text x="823" y="285" class="tc" text-anchor="middle">normalize 1/2</text>
+  <rect x="868" y="264" width="82" height="34" rx="4" class="nrm"/>
+  <text x="909" y="285" class="tc" text-anchor="middle">normalize 2/2</text>
+  <text x="32" y="328" class="th">8</text>
+  <text x="96" y="328" class="ts">FPGA: nvfp4</text>
+  <rect x="352" y="306" width="82" height="34" rx="4" class="mul"/>
+  <text x="393" y="327" class="tc" text-anchor="middle">multiply 1/2</text>
+  <rect x="438" y="306" width="82" height="34" rx="4" class="mul"/>
+  <text x="479" y="327" class="tc" text-anchor="middle">multiply 2/2</text>
+  <rect x="524" y="306" width="82" height="34" rx="4" class="aln"/>
+  <text x="565" y="327" class="tc" text-anchor="middle">align 1/2</text>
+  <rect x="610" y="306" width="82" height="34" rx="4" class="aln"/>
+  <text x="651" y="327" class="tc" text-anchor="middle">align 2/2</text>
+  <rect x="696" y="306" width="82" height="34" rx="4" class="acc"/>
+  <text x="737" y="327" class="tc" text-anchor="middle">accumulate 1/2</text>
+  <rect x="782" y="306" width="82" height="34" rx="4" class="acc"/>
+  <text x="823" y="327" class="tc" text-anchor="middle">accumulate 2/2</text>
+  <rect x="868" y="306" width="82" height="34" rx="4" class="nrm"/>
+  <text x="909" y="327" class="tc" text-anchor="middle">normalize 1/2</text>
+  <rect x="954" y="306" width="82" height="34" rx="4" class="nrm"/>
+  <text x="995" y="327" class="tc" text-anchor="middle">normalize 2/2</text>
+  <text x="32" y="370" class="th">8 jf</text>
+  <text x="96" y="370" class="ts">—</text>
+  <rect x="352" y="348" width="82" height="34" rx="4" class="mul"/>
+  <text x="393" y="369" class="tc" text-anchor="middle">multiply</text>
+  <rect x="438" y="348" width="82" height="34" rx="4" class="mul"/>
+  <text x="479" y="369" class="tc" text-anchor="middle">reduce, join</text>
+  <rect x="524" y="348" width="82" height="34" rx="4" class="mul"/>
+  <text x="565" y="369" class="tc" text-anchor="middle">max exponent</text>
+  <rect x="610" y="348" width="82" height="34" rx="4" class="aln"/>
+  <text x="651" y="369" class="tc" text-anchor="middle">align</text>
+  <rect x="696" y="348" width="82" height="34" rx="4" class="acc"/>
+  <text x="737" y="369" class="tc" text-anchor="middle">accumulate 1/2</text>
+  <rect x="782" y="348" width="82" height="34" rx="4" class="acc"/>
+  <text x="823" y="369" class="tc" text-anchor="middle">accumulate 2/2</text>
+  <rect x="868" y="348" width="82" height="34" rx="4" class="nrm"/>
+  <text x="909" y="369" class="tc" text-anchor="middle">normalize 1/2</text>
+  <rect x="954" y="348" width="82" height="34" rx="4" class="nrm"/>
+  <text x="995" y="369" class="tc" text-anchor="middle">normalize 2/2</text>
+  <text x="32" y="412" class="th">9</text>
+  <text x="96" y="412" class="ts">FPGA: mxfp4</text>
+  <rect x="352" y="390" width="82" height="34" rx="4" class="mul"/>
+  <text x="393" y="411" class="tc" text-anchor="middle">multiply</text>
+  <rect x="438" y="390" width="82" height="34" rx="4" class="mul"/>
+  <text x="479" y="411" class="tc" text-anchor="middle">reduce, join</text>
+  <rect x="524" y="390" width="82" height="34" rx="4" class="mul"/>
+  <text x="565" y="411" class="tc" text-anchor="middle">max exponent</text>
+  <rect x="610" y="390" width="82" height="34" rx="4" class="aln"/>
+  <text x="651" y="411" class="tc" text-anchor="middle">align 1/2</text>
+  <rect x="696" y="390" width="82" height="34" rx="4" class="aln"/>
+  <text x="737" y="411" class="tc" text-anchor="middle">align 2/2</text>
+  <rect x="782" y="390" width="82" height="34" rx="4" class="acc"/>
+  <text x="823" y="411" class="tc" text-anchor="middle">accumulate 1/2</text>
+  <rect x="868" y="390" width="82" height="34" rx="4" class="acc"/>
+  <text x="909" y="411" class="tc" text-anchor="middle">accumulate 2/2</text>
+  <rect x="954" y="390" width="82" height="34" rx="4" class="nrm"/>
+  <text x="995" y="411" class="tc" text-anchor="middle">normalize 1/2</text>
+  <rect x="1040" y="390" width="82" height="34" rx="4" class="nrm"/>
+  <text x="1081" y="411" class="tc" text-anchor="middle">normalize 2/2</text>
+  <text x="32" y="454" class="th">10</text>
+  <text x="96" y="446" class="ts">FPGA: 2+ fp4, fp4 + plain/sparse,</text>
+  <text x="96" y="461" class="ts">MX + sparse</text>
+  <rect x="352" y="432" width="82" height="34" rx="4" class="pe"/>
+  <text x="393" y="453" class="tc" text-anchor="middle">PE copy</text>
+  <rect x="438" y="432" width="82" height="34" rx="4" class="mul"/>
+  <text x="479" y="453" class="tc" text-anchor="middle">multiply</text>
+  <rect x="524" y="432" width="82" height="34" rx="4" class="mul"/>
+  <text x="565" y="453" class="tc" text-anchor="middle">reduce, join</text>
+  <rect x="610" y="432" width="82" height="34" rx="4" class="mul"/>
+  <text x="651" y="453" class="tc" text-anchor="middle">max exponent</text>
+  <rect x="696" y="432" width="82" height="34" rx="4" class="aln"/>
+  <text x="737" y="453" class="tc" text-anchor="middle">align 1/2</text>
+  <rect x="782" y="432" width="82" height="34" rx="4" class="aln"/>
+  <text x="823" y="453" class="tc" text-anchor="middle">align 2/2</text>
+  <rect x="868" y="432" width="82" height="34" rx="4" class="acc"/>
+  <text x="909" y="453" class="tc" text-anchor="middle">accumulate 1/2</text>
+  <rect x="954" y="432" width="82" height="34" rx="4" class="acc"/>
+  <text x="995" y="453" class="tc" text-anchor="middle">accumulate 2/2</text>
+  <rect x="1040" y="432" width="82" height="34" rx="4" class="nrm"/>
+  <text x="1081" y="453" class="tc" text-anchor="middle">normalize 1/2</text>
+  <rect x="1126" y="432" width="82" height="34" rx="4" class="nrm"/>
+  <text x="1167" y="453" class="tc" text-anchor="middle">normalize 2/2</text>
+  <text x="24" y="498" class="th">where each cut sits, in the order the cycles are added</text>
+  <rect x="24" y="508" width="96" height="24" rx="4" class="mul"/>
+  <text x="72" y="524" class="tc" text-anchor="middle">multiply</text>
+  <text x="132" y="524" class="ts">5: product register: classify, raw multiplies, exponent join | in-lane reduction, format join, max exponent (DSP48 P register)</text>
+  <rect x="24" y="538" width="96" height="24" rx="4" class="nrm"/>
+  <text x="72" y="554" class="tc" text-anchor="middle">normalize</text>
+  <text x="132" y="554" class="ts">6: leading-zero count, normalizing shift, exponent | rounding, range checks, packing</text>
+  <rect x="24" y="568" width="96" height="24" rx="4" class="acc"/>
+  <text x="72" y="584" class="tc" text-anchor="middle">accumulate</text>
+  <text x="132" y="584" class="ts">7: carry-save tree | the two carry-propagate adders</text>
+  <rect x="24" y="598" width="96" height="24" rx="4" class="aln"/>
+  <text x="72" y="614" class="tc" text-anchor="middle">align</text>
+  <text x="132" y="614" class="ts">8: max exponent and shift distances | shifters, sticky, operand forming</text>
+  <rect x="24" y="628" width="96" height="24" rx="4" class="mul"/>
+  <text x="72" y="644" class="tc" text-anchor="middle">multiply</text>
+  <text x="132" y="644" class="ts">9: join register: in-lane reduction, format join | max-exponent select</text>
+  <rect x="24" y="658" width="96" height="24" rx="4" class="mul"/>
+  <text x="72" y="674" class="tc" text-anchor="middle">join first</text>
+  <text x="132" y="674" class="ts">jf: an MX mix with no fp4 takes the join register at 7 and 8, in place of the accumulate or align cut</text>
+  <rect x="24" y="688" width="96" height="24" rx="4" class="pe"/>
+  <text x="72" y="704" class="tc" text-anchor="middle">PE copy</text>
+  <text x="132" y="704" class="ts">10: a copy of the PE operands in each PE, so the array-wide broadcast ends in a register</text>
 </svg>

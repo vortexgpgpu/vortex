@@ -17,7 +17,8 @@
 // classify/extract, exponent join and the raw multiplies run pre-seam; the
 // per-format significand reduction, format join and max-exponent select run
 // post-seam on registered products (PROD_REG stages, DSP48 PREG on FPGA).
-// All outputs are post-seam aligned.
+// JOIN_REG adds a register between the format join and the max-exponent
+// select. All outputs are aligned past both.
 module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
     parameter `STRING INSTANCE_ID = "",
     parameter N = 2,            // Number of 32-bit input registers
@@ -27,7 +28,8 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
     parameter TCK = 2 * N,      // Max physical lanes
     parameter SF = 1,           // Scale factor slots
     parameter USE_DSP = 0,      // map mantissa multipliers onto DSP48 slices
-    parameter PROD_REG = 0      // product/flag register stages (multiply-stage seam)
+    parameter PROD_REG = 0,     // product/flag register stages (multiply-stage seam)
+    parameter JOIN_REG = 0      // register stages between the format join and the max-exponent select
 ) (
     input wire              clk,
     input wire              enable,
@@ -384,13 +386,23 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
         endcase
     end
 
-    assign raw_sigs = {c_sig_r, sig_sel};
-
     // Exact-cancellation lanes drop out of the max-exponent search.
+    wire [TCK:0][EXP_W-1:0] exponents_w;
     for (genvar i = 0; i < TCK; ++i) begin : g_exp_kill
-        assign exponents[i] = sig_zero[i] ? '0 : join_exp_r[i];
+        assign exponents_w[i] = sig_zero[i] ? '0 : join_exp_r[i];
     end
-    assign exponents[TCK] = join_exp_r[TCK];
+    assign exponents_w[TCK] = join_exp_r[TCK];
+
+    VX_pipe_register #(
+        .DATAW ((TCK+1)*25 + (TCK+1)*EXP_W + EXC_W + TCK),
+        .DEPTH (JOIN_REG)
+    ) pipe_join (
+        .clk      (clk),
+        .reset    (1'b0),
+        .enable   (enable),
+        .data_in  ({c_sig_r,  sig_sel,  exponents_w, exceptions_r, lane_mask_r}),
+        .data_out ({raw_sigs,           exponents,   exceptions,   lane_mask})
+    );
 
     // Maximum exponent select
     VX_tcu_tfr_max_exp #(
@@ -400,9 +412,6 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
         .exponents (exponents),
         .sel_exp   (exp_sel)
     );
-
-    assign exceptions = exceptions_r;
-    assign lane_mask  = lane_mask_r;
 
 endmodule
 

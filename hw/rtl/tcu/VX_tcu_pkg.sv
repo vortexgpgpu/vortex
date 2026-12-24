@@ -560,6 +560,14 @@ package VX_tcu_pkg;
     // issue stage, rounded up to a power of two.
     localparam TCU_CORE_ADMIT_DEPTH = 1 << $clog2(`VX_CFG_TCU_LATENCY + 1);
 
+    // TFR cuts outside the base allocation: a register after the multiply
+    // stage's format join, from 9 cycles (from 7 when VX_config.toml derives
+    // VX_CFG_TCU_TFR_JOIN_FIRST for a multiply-limited format mix), and a
+    // fan-out copy of the PE operands in each PE, from 10. The PE copy counts
+    // in VX_CFG_TCU_LATENCY, so the PE and the FEDP split it between them.
+    localparam TCU_TFR_JOIN_REG  = (`VX_CFG_TCU_LATENCY >= ((`VX_CFG_TCU_TFR_JOIN_FIRST != 0) ? 7 : 9)) ? 1 : 0;
+    localparam TCU_TFR_PE_FANOUT = (`VX_CFG_TCU_LATENCY >= 10) ? 1 : 0;
+
     localparam TCU_UMMA_B_AHEAD = `VX_CFG_TCU_UMMA_ENABLED ? `VX_CFG_TCU_UMMA_B_AHEAD : 0;
     localparam TCU_TBUF_PF_W = (TCU_UMMA_B_AHEAD == 0) ? 1 : $clog2(TCU_UMMA_B_AHEAD + 1);
 

@@ -47,6 +47,7 @@
 #include <bitset>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -238,6 +239,7 @@ struct TestConfig {
   int32_t test_id = -1; // Specific test ID to run (for debugging)
   int sf_a = -1, sf_b = -1; // fixed block scales (debugging), random when negative
   bool scale_sweep = false; // NVFP4: every block scale against its exact value
+  bool stream = false;      // a new dot product every cycle instead of one at a time
 };
 
 std::ostream &operator<<(std::ostream &os, const TestConfig &config) {
@@ -252,6 +254,7 @@ std::ostream &operator<<(std::ostream &os, const TestConfig &config) {
      << ", sig_bits: " << config.sig_bits
      << ", frm: " << frm_to_string(config.frm)
      << ", sparsity: " << config.sparsity
+     << ", stream: " << (config.stream ? "true" : "false")
      << ", num_tests: " << config.num_tests
      << ", test_id: " << config.test_id
      << ", test_features: {";
@@ -758,6 +761,24 @@ public:
 
     std::uniform_int_distribution<int> sparsity_dist(0, 99);
 
+    struct IntCase {
+      int test_id;
+      std::vector<uint32_t> a_values, b_values;
+      int32_t c_value, expected;
+    };
+    auto check_int = [&](IntCase &t, int32_t dut_result) {
+      if (dut_result == t.expected)
+        return true;
+      std::cout << "Test:" << t.test_id << " failed:" << std::endl;
+      print_format("  a_values=", t.a_values, true);
+      print_format("  b_values=", t.b_values, true);
+      print_format("  c_value=", t.c_value, true);
+      print_format("  expected=", t.expected, true);
+      print_format("  actual=", dut_result, true);
+      return false;
+    };
+    std::deque<IntCase> pending;
+
     for (int test_id = 0; test_id < config_.num_tests; test_id++) {
       std::vector<uint32_t> a_values(total_elements), b_values(total_elements);
 
@@ -797,6 +818,21 @@ public:
       dut_->vld_mask = current_vld_mask;
     #endif
 
+      int32_t expected = dot_product((const int32_t *)a_values.data(), (const int32_t *)b_values.data(), c_value, total_elements);
+
+      if (config_.stream) {
+        // One dot product per cycle: the result of the one issued LATENCY
+        // cycles ago is on d_val after this cycle's edge.
+        tick();
+        pending.push_back({test_id, a_values, b_values, c_value, expected});
+        if (pending.size() == size_t(LATENCY)) {
+          if (!check_int(pending.front(), dut_->d_val))
+            return false;
+          pending.pop_front();
+        }
+        continue;
+      }
+
       // Run for latency cycles
       for (int i = 0; i < LATENCY; i++) {
         tick();
@@ -808,18 +844,20 @@ public:
       dut_->enable = 0;
       tick();
 
-      int32_t dut_result = dut_->d_val;
-      int32_t expected = dot_product((const int32_t *)a_values.data(), (const int32_t *)b_values.data(), c_value, total_elements);
-
-      if (dut_result != expected) {
-        std::cout << "Test:" << test_id << " failed:" << std::endl;
-        print_format("  a_values=", a_values, true);
-        print_format("  b_values=", b_values, true);
-        print_format("  c_value=", c_value, true);
-        print_format("  expected=", expected, true);
-        print_format("  actual=", dut_result, true);
+      IntCase t{test_id, a_values, b_values, c_value, expected};
+      if (!check_int(t, dut_->d_val))
         return false;
-      }
+    }
+
+    // Drain a stream: idle issues push the last results out.
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
+    dut_->vld_mask = 0;
+#endif
+    while (!pending.empty()) {
+      tick();
+      if (!check_int(pending.front(), dut_->d_val))
+        return false;
+      pending.pop_front();
     }
 
     return true;
@@ -848,6 +886,58 @@ public:
 
     uint32_t skipped = 0;
     std::uniform_int_distribution<int> sparsity_dist(0, 99);
+
+    struct FloatCase {
+      int test_id;
+      std::string feature;
+      std::vector<float> a_values_float, b_values_float;
+      std::vector<uint32_t> a_value_hex, b_value_hex;
+      uint32_t c_value_hex;
+      float c_value_float;
+      bool mx;
+      std::vector<uint8_t> sf_a, sf_b;
+      float expected;
+    };
+    auto check_float = [&](FloatCase &t, float dut_result) {
+      int delta = approximately_equal(dut_result, t.expected);
+      if (abs(delta) <= config_.ulp)
+        return true;
+      std::cout << "Test #" << t.test_id << " (" << t.feature << ") failed:" << std::endl;
+
+      std::cout << "  scenario='[";
+      for (int i = 0; i < total_elements; i++) {
+        if (i > 0)
+          std::cout << ",";
+        print_format("", t.a_value_hex[i], false);
+      }
+      std::cout << "];[";
+      for (int i = 0; i < total_elements; i++) {
+        if (i > 0)
+          std::cout << ",";
+        print_format("", t.b_value_hex[i], false);
+      }
+      std::cout << "];" << std::hex << "0x" << t.c_value_hex << std::dec << "';" << std::endl;
+
+      print_float("  af_values=", t.a_values_float, true);
+      print_format("  ax_values=", t.a_value_hex, true);
+      print_float("  bf_values=", t.b_values_float, true);
+      print_format("  bx_values=", t.b_value_hex, true);
+      print_float("  c_value=", t.c_value_float, true);
+      if (t.mx) {
+        std::cout << "  sf_a=" << std::hex;
+        for (int k = 0; k < SF; ++k)
+          std::cout << " 0x" << int(t.sf_a[k]);
+        std::cout << ", sf_b=";
+        for (int k = 0; k < SF; ++k)
+          std::cout << " 0x" << int(t.sf_b[k]);
+        std::cout << std::dec << std::endl;
+      }
+      print_float("  expected=", t.expected, true);
+      print_float("  actual=", dut_result, true);
+      std::cout << "  delta=" << delta << std::endl;
+      return false;
+    };
+    std::deque<FloatCase> pending;
 
     for (int test_id = 0; test_id < NT; test_id++) {
       // select feature to test
@@ -919,9 +1009,6 @@ public:
       pack_elements(a_value_hex, element_bits, NUM_REGS, a_packed.data());
       pack_elements(b_value_hex, element_bits, NUM_REGS, b_packed.data());
 
-      float dut_result = run_dut(a_packed.data(), b_packed.data(), c_value_hex,
-                                 sf_slot_a, sf_slot_b, current_vld_mask);
-
 #ifdef USE_FEDP
       float expected = mx ? fedp(a_packed.data(), b_packed.data(), c_value_float, NUM_REGS,
                                  sf_lane_a.data(), sf_lane_b.data(), mx_scale(config_.fmt_s), SF, LNSF4_AL)
@@ -930,40 +1017,39 @@ public:
       float expected = dot_product(a_value_hex.data(), b_value_hex.data(),
         c_value_hex, total_elements, config_.exp_bits, config_.sig_bits, config_.fused);
 #endif
+      FloatCase t{test_id, feature, a_values_float, b_values_float, a_value_hex, b_value_hex,
+                  c_value_hex, c_value_float, mx,
+                  std::vector<uint8_t>(sf_slot_a, sf_slot_a + SF),
+                  std::vector<uint8_t>(sf_slot_b, sf_slot_b + SF), expected};
 
-      int delta = approximately_equal(dut_result, expected);
-      if (abs(delta) > config_.ulp) {
-        std::cout << "Test #" << test_id << " (" << feature << ") failed:" << std::endl;
-
-        std::cout << "  scenario='[";
-          for (uint32_t i = 0; i < total_elements; i++) {
-            if (i > 0) std::cout << ",";
-            print_format("", a_value_hex[i], false);
-          }
-        std::cout << "];[";
-          for (uint32_t i = 0; i < total_elements; i++) {
-            if (i > 0) std::cout << ",";
-            print_format("", b_value_hex[i], false);
-          }
-        std::cout << "];" << std::hex << "0x" << c_value_hex << std::dec << "';" << std::endl;
-
-        print_float("  af_values=", a_values_float, true);
-        print_format("  ax_values=", a_value_hex, true);
-        print_float("  bf_values=", b_values_float, true);
-        print_format("  bx_values=", b_value_hex, true);
-        print_float("  c_value=", c_value_float, true);
-        if (mx) {
-          std::cout << "  sf_a=" << std::hex;
-          for (int k = 0; k < SF; ++k) std::cout << " 0x" << int(sf_slot_a[k]);
-          std::cout << ", sf_b=";
-          for (int k = 0; k < SF; ++k) std::cout << " 0x" << int(sf_slot_b[k]);
-          std::cout << std::dec << std::endl;
+      if (config_.stream) {
+        // One dot product per cycle, as for integers.
+        drive_dut(a_packed.data(), b_packed.data(), c_value_hex, sf_slot_a, sf_slot_b, current_vld_mask);
+        tick();
+        pending.push_back(std::move(t));
+        if (pending.size() == size_t(LATENCY)) {
+          if (!check_float(pending.front(), d_float()))
+            return false;
+          pending.pop_front();
         }
-        print_float("  expected=", expected, true);
-        print_float("  actual=", dut_result, true);
-        std::cout << "  delta=" << delta << std::endl;
-        return false;
+        continue;
       }
+
+      float dut_result = run_dut(a_packed.data(), b_packed.data(), c_value_hex,
+                                 sf_slot_a, sf_slot_b, current_vld_mask);
+      if (!check_float(t, dut_result))
+        return false;
+    }
+
+    // Drain a stream: idle issues push the last results out.
+#ifdef VX_CFG_TCU_FEDP_TYPE_TFR
+    dut_->vld_mask = 0;
+#endif
+    while (!pending.empty()) {
+      tick();
+      if (!check_float(pending.front(), d_float()))
+        return false;
+      pending.pop_front();
     }
 
     if (skipped > 0) {
@@ -973,10 +1059,9 @@ public:
     return true;
   }
 
-  // One dot product through the datapath: drive the operands, wait LATENCY
-  // cycles plus one idle cycle, and return d.
-  float run_dut(const uint32_t *a_packed, const uint32_t *b_packed, uint32_t c_bits,
-                const uint8_t *sf_slot_a, const uint8_t *sf_slot_b, uint64_t vld_mask) {
+  // Present one dot product's operands for the next edge.
+  void drive_dut(const uint32_t *a_packed, const uint32_t *b_packed, uint32_t c_bits,
+                 const uint8_t *sf_slot_a, const uint8_t *sf_slot_b, uint64_t vld_mask) {
 #ifdef VX_CFG_TCU_MX_ENABLE
     std::memcpy(&dut_->sf_a, sf_slot_a, SF);
     std::memcpy(&dut_->sf_b, sf_slot_b, SF);
@@ -996,6 +1081,20 @@ public:
 #else
     (void)vld_mask;
 #endif
+  }
+
+  float d_float() {
+    uint32_t bits = dut_->d_val;
+    float result;
+    std::memcpy(&result, &bits, sizeof(float));
+    return result;
+  }
+
+  // One dot product through the datapath: drive the operands, wait LATENCY
+  // cycles plus one idle cycle, and return d.
+  float run_dut(const uint32_t *a_packed, const uint32_t *b_packed, uint32_t c_bits,
+                const uint8_t *sf_slot_a, const uint8_t *sf_slot_b, uint64_t vld_mask) {
+    drive_dut(a_packed, b_packed, c_bits, sf_slot_a, sf_slot_b, vld_mask);
     for (int i = 0; i < LATENCY; i++) {
       tick();
 #ifdef VX_CFG_TCU_FEDP_TYPE_TFR
@@ -1004,10 +1103,7 @@ public:
     }
     dut_->enable = 0;
     tick();
-    uint32_t bits = dut_->d_val;
-    float result;
-    std::memcpy(&result, &bits, sizeof(float));
-    return result;
+    return d_float();
   }
 
   // NVFP4 block scales against the UE4M3 definition rather than TfrFedp,
@@ -1145,6 +1241,8 @@ TestConfig parse_args(int argc, char **argv) {
       config_.renorm = true;
     } else if (arg.substr(0, 6) == "--ulp=") {
       config_.ulp = std::stoi(arg.substr(6));
+    } else if (arg == "--stream") {
+      config_.stream = true;
     } else if (arg.substr(0, 11) == "--sparsity=") {
       config_.sparsity = std::stoi(arg.substr(11));
     } else if (arg.substr(0, 8) == "--tests=") {
@@ -1173,6 +1271,7 @@ TestConfig parse_args(int argc, char **argv) {
       std::cout << "  --renorm         Renormalize product" << std::endl;
       std::cout << "  --ulp=<value>    Adjust floats precision error bits" << std::endl;
       std::cout << "  --sparsity=<%>   Percentage of zero inputs (0-100)" << std::endl;
+      std::cout << "  --stream         Issue a dot product every cycle" << std::endl;
       std::cout << "  --seed <value>   Set random seed" << std::endl;
       std::cout << "  --scale-sweep    NVFP4: check every block scale against its exact value" << std::endl;
       std::cout << "  --tests <count>  Number of tests to run (default: 100000)" << std::endl;
