@@ -1,0 +1,13 @@
+{
+  "sim_parts:rtx5080-rt_raycast:rtlsim": {
+    "64": {
+      "config_hash": "247d650e7291fa74",
+      "cycles": 18533,
+      "instrs": 7152
+    },
+    "app": "rt_raycast",
+    "args": "",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  }
+}
