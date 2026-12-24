@@ -433,8 +433,8 @@ public:
         rsp_src.bind(&rsp_link->In);
         rsp_link->Out.bind(&rsp_dst);
         if (path_idle != nullptr) {
-          req_link->EmptyOut.bind(&path_idle->at(1 + 2 * port), 1);
-          rsp_link->EmptyOut.bind(&path_idle->at(2 + 2 * port), 1);
+          req_link->EmptyOut.bind(&path_idle->at(DCACHE_PATH_LINK_BASE + 2 * port), 1);
+          rsp_link->EmptyOut.bind(&path_idle->at(DCACHE_PATH_LINK_BASE + 2 * port + 1), 1);
         }
       } else {
         __unused(core, port, path_idle);

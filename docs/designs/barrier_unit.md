@@ -111,10 +111,13 @@ D-cache is off, both modes also wait for this core's stores to leave the
 per-lane input arbiters, even with zero link latency. Other cores need not
 be idle. A D-cache with more than four ports takes a store into a port's
 request stage, where a later request on another port can still reach the
-bank first; there both modes wait until the bank has taken this core's
-stores, whether or not cores share the D-cache. Nonblocking arrivals and
-`expect_tx` still wait for responses. Issuing the barrier earlier does
-not change how many participants must arrive before it completes.
+bank first; there both modes wait until the bank has taken the stores of
+the warp's LSU blocks, whether or not cores share the D-cache. That wait
+looks at stores only, in the D-cache and at the warp's blocks' ports, and
+requests of other blocks never delay it; the LSU's own drain is as before.
+Nonblocking arrivals and `expect_tx` still wait for responses. Issuing the
+barrier earlier does not change how many participants must arrive before
+it completes.
 
 ### 2.2 Posted updates
 

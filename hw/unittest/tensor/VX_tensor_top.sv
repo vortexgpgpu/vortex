@@ -462,6 +462,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
         .core_bus_if    (all_dc_core_if),
         .mem_bus_if     (dcache_mem_bus_if),
         `UNUSED_PIN (core_store_empty),
+        `UNUSED_PIN (core_staged_empty),
         `UNUSED_PIN (req_empty)
     );
 

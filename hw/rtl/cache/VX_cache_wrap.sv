@@ -79,8 +79,10 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     parameter [NUM_REQS-1:0] WRSP_PORTS = '0,
 
     // Requesters whose stores are counted apart past the request stage, told
-    // by the tag bits at TAG_SEL_IDX (zero: not counted).
-    parameter STORE_OWNERS          = 0
+    // by the tag bits at TAG_SEL_IDX (zero: not counted), each in groups of
+    // adjacent ports.
+    parameter STORE_OWNERS          = 0,
+    parameter STORE_GROUPS          = 1
  ) (
 
     input wire clk,
@@ -94,9 +96,10 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
 
     // no uncached or outgoing request waiting in the bypass path
     output wire             req_empty,
-    // per owner: none of its stores is between a port's request stage and its
-    // bank (always set without the cache)
-    output wire [`UP(STORE_OWNERS)-1:0] store_staged_empty
+    // per owner and port group: none of its stores from the group's ports is
+    // between a port's request stage and its bank (always set without the
+    // cache)
+    output wire [`UP(STORE_OWNERS)-1:0][STORE_GROUPS-1:0] store_staged_empty
 );
     `STATIC_ASSERT(NUM_BANKS == (1 << `CLOG2(NUM_BANKS)), ("invalid parameter"))
     localparam CACHE_MEM_TAG_WIDTH = cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH);
@@ -282,7 +285,8 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
             .AMO_ENABLE   (AMO_ENABLE),
             .WRSP_ENABLE  (WRSP_PORTS != '0),
             .STORE_OWNERS (STORE_OWNERS),
-            .STORE_OWNER_IDX (TAG_SEL_IDX)
+            .STORE_OWNER_IDX (TAG_SEL_IDX),
+            .STORE_GROUPS (STORE_GROUPS)
         ) cache (
             .clk            (`GATED_CLK(clk, cache_clk)),
             .reset          (reset),

@@ -236,10 +236,14 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     wire scoped_bar = (`VX_CFG_BAR_DRAIN_SCOPE != 0) && is_bar && !execute_if.data.op_args.wctl.is_bar_arrive;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] sched_drained = scoped_bar ? warp_ctl_if.lsu_sched_sent
                                                                : warp_ctl_if.lsu_sched_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] mmu_drained;
+    for (genvar i = 0; i < `VX_CFG_NUM_LSU_BLOCKS; ++i) begin : g_mmu_drained
+        assign mmu_drained[i] = (& warp_ctl_if.mmu_empty[2 * i +: 2]);
+    end
     wire mem_drained = pending_alm_empty
                     && (& (sched_drained | ~warp_lsu_blocks))
                     && (& (warp_ctl_if.lsu_store_empty | ~warp_lsu_blocks))
-                    && (& warp_ctl_if.mmu_empty);
+                    && (& (mmu_drained | ~warp_lsu_blocks));
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     // WG_WAIT orders nothing of its own warp's, so the warp's WGMMAs stay in flight.
     wire is_bar_drain = is_bar && ~execute_if.data.op_args.wctl.no_drain;

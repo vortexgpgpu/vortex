@@ -73,9 +73,10 @@ module VX_cache import VX_gpu_pkg::*; #(
 
     // requesters whose stores are counted apart past the request stage, told
     // by the tag bits at STORE_OWNER_IDX (one: every store is the same one's;
-    // zero: not counted)
+    // zero: not counted), each in groups of adjacent ports
     parameter STORE_OWNERS          = 0,
-    parameter STORE_OWNER_IDX       = 0
+    parameter STORE_OWNER_IDX       = 0,
+    parameter STORE_GROUPS          = 1
  ) (
 `ifdef PERF_ENABLE
     output cache_perf_t     cache_perf,
@@ -92,9 +93,10 @@ module VX_cache import VX_gpu_pkg::*; #(
 `endif
     // nothing held between this level's inputs and its memory side, on either path
     input wire              nc_req_empty,
-    // per owner: none of its stores is past a port's request stage and short
-    // of its bank, where a later request on another port could pass it
-    output wire [`UP(STORE_OWNERS)-1:0] store_staged_empty
+    // per owner and port group: none of its stores from the group's ports is
+    // past a port's request stage and short of its bank, where a later
+    // request on another port could pass it
+    output wire [`UP(STORE_OWNERS)-1:0][STORE_GROUPS-1:0] store_staged_empty
 );
     `STATIC_ASSERT(NUM_BANKS == (1 << `CLOG2(NUM_BANKS)), ("invalid parameter: number of banks must be power of 2"))
     `STATIC_ASSERT(WRITE_ENABLE || !WRITEBACK, ("invalid parameter: writeback requires write enable"))
@@ -725,9 +727,12 @@ module VX_cache import VX_gpu_pkg::*; #(
     // A store taken at a port with a request stage can still lose its bank to a
     // later request taken on another port, in the stage or in the crossbar's
     // slices; once its bank takes it, the bank keeps the order. Counted only
-    // where the stage exists.
+    // where the stage exists, per owner and per group of ports, so a group's
+    // count is not held by another group's stores.
     if (CORE_REQ_STAGE && WRITE_ENABLE && (STORE_OWNERS != 0)) begin : g_store_staged
         localparam OWNER_BITS = `CLOG2(STORE_OWNERS);
+        localparam GROUP_PORTS = NUM_REQS / STORE_GROUPS;
+        `STATIC_ASSERT(GROUP_PORTS * STORE_GROUPS == NUM_REQS, ("invalid parameter: STORE_GROUPS=%0d", STORE_GROUPS))
         // requests the stage and the crossbar can hold
         localparam STAGED_SIZE = 2 * NUM_REQS + NUM_BANKS * (REQ_XBAR_SLICE_SLOTS + 2);
         for (genvar o = 0; o < STORE_OWNERS; ++o) begin : g_owner
@@ -752,17 +757,36 @@ module VX_cache import VX_gpu_pkg::*; #(
                 end
                 assign out_fire[b] = per_bank_core_req_fire[b] && per_bank_core_req_rw[b] && mine;
             end
-            VX_mem_req_pending #(
-                .NUM_INPUTS  (NUM_REQS),
-                .NUM_OUTPUTS (NUM_BANKS),
-                .SIZE        (STAGED_SIZE)
-            ) staged_pending (
-                .clk      (clk),
-                .reset    (reset),
-                .in_fire  (in_fire),
-                .out_fire (out_fire),
-                .empty    (store_staged_empty[o])
-            );
+            for (genvar g = 0; g < STORE_GROUPS; ++g) begin : g_group
+                // a bank's request carries the port it came from
+                wire [NUM_BANKS-1:0] group_out_fire;
+                for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_out
+                    wire above, below;
+                    if (g != 0) begin : g_above
+                        assign above = (per_bank_core_req_idx[b] >= REQ_SEL_WIDTH'(g * GROUP_PORTS));
+                    end else begin : g_first
+                        assign above = 1'b1;
+                    end
+                    if (g != STORE_GROUPS - 1) begin : g_below
+                        assign below = (per_bank_core_req_idx[b] < REQ_SEL_WIDTH'((g + 1) * GROUP_PORTS));
+                    end else begin : g_last
+                        assign below = 1'b1;
+                    end
+                    assign group_out_fire[b] = out_fire[b] && above && below;
+                end
+                VX_mem_req_pending #(
+                    .NUM_INPUTS  (GROUP_PORTS),
+                    .NUM_OUTPUTS (NUM_BANKS),
+                    .SIZE        (STAGED_SIZE),
+                    .LAG_EMPTY   (1)
+                ) staged_pending (
+                    .clk      (clk),
+                    .reset    (reset),
+                    .in_fire  (in_fire[g * GROUP_PORTS +: GROUP_PORTS]),
+                    .out_fire (group_out_fire),
+                    .empty    (store_staged_empty[o][g])
+                );
+            end
         end
     end else begin : g_no_store_staged
         assign store_staged_empty = '1;

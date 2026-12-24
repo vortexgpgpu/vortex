@@ -202,16 +202,23 @@ public:
     }
   }
 
-  // A request of this port left for a bank or the uncached path; its store
-  // stops counting a cycle later.
+  // A request of this port left for a bank or the uncached path.
   void left(uint32_t tag, bool store) {
     if (store) {
-      leaving_.push_back({tag & mask_, SimPlatform::instance().cycles()});
-      this->tick_wake();
+      this->leave(tag & mask_, LEFT_RELEASE_DELAY);
     }
   }
 
 private:
+  // A store stops counting when the cache pops it from the port, or this many
+  // cycles after it leaves the port's stage.
+  static constexpr uint64_t LEFT_RELEASE_DELAY = 2;
+
+  void leave(uint32_t owner, uint64_t delay) {
+    leaving_.push_back({owner, SimPlatform::instance().cycles() + delay});
+    this->tick_wake();
+  }
+
   void release(uint32_t owner) {
     if (owner != UINT32_MAX && --pending_[owner] == 0) {
       idle[owner].send(true);
@@ -228,7 +235,7 @@ private:
   void on_tick() {
     assert(input.bypassed());
     const uint64_t now = SimPlatform::instance().cycles();
-    while (!leaving_.empty() && leaving_.front().cycle < now) {
+    while (!leaving_.empty() && leaving_.front().due <= now) {
       this->release(leaving_.front().owner);
       leaving_.pop_front();
     }
@@ -238,7 +245,7 @@ private:
   std::deque<uint32_t> owners_;
   struct Leaving {
     uint32_t owner;
-    uint64_t cycle;
+    uint64_t due;
   };
   std::deque<Leaving> leaving_;
   std::vector<uint32_t> pending_;

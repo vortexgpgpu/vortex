@@ -65,6 +65,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     parameter READ_MERGE            = 0,      // Merge same-word reads within groups of this many adjacent ports (0: off).
     parameter READ_MERGE_LINE       = 0,      // Merge any reads of the same line instead, each port keeping its own tag and word.
     parameter PORT_STAGES           = 1,      // A request stage at the ports over more than four, and with read merging a response stage over more than two.
+    parameter STORE_GROUPS          = 1,      // Groups of adjacent ports whose stores core_staged_empty reports apart.
 
     parameter AMO_ENABLE            = 0       // Enable atomic memory operations.
  ) (
@@ -78,9 +79,11 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
 
     // per input: none of that input's own stores is waiting in the input
-    // arbiters, or past a cache port's request stage short of its bank
-    // (req_empty below covers every input's requests in the arbiters)
+    // arbiters (req_empty below covers every input's requests)
     output wire [NUM_INPUTS-1:0] core_store_empty,
+    // per input and port group: none of that input's own stores from the
+    // group's ports is past a cache port's request stage short of its bank
+    output wire [NUM_INPUTS-1:0][STORE_GROUPS-1:0] core_staged_empty,
     // no uncached or outgoing request waiting in the arbiters or bypass paths
     output wire             req_empty
 );
@@ -211,11 +214,10 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     // A cache counts each input's stores past its request stage apart, told by
     // the same select bits.
     localparam STORE_OWNERS = 1 << arb_sel_bits(NUM_INPUTS, NUM_CACHES);
-    wire [NUM_CACHES-1:0][STORE_OWNERS-1:0] cache_store_staged_empty;
-    wire [NUM_INPUTS-1:0] arb_store_empty;
+    wire [NUM_CACHES-1:0][STORE_OWNERS-1:0][STORE_GROUPS-1:0] cache_store_staged_empty;
     wire [NUM_INPUTS-1:0][NUM_REQS-1:0] store_in, store_out;
     for (genvar j = 0; j < NUM_INPUTS; ++j) begin : g_core_store
-        assign core_store_empty[j] = arb_store_empty[j] && cache_store_staged_empty[j % NUM_CACHES][j / NUM_CACHES];
+        assign core_staged_empty[j] = cache_store_staged_empty[j % NUM_CACHES][j / NUM_CACHES];
         if (NUM_INPUTS != NUM_CACHES && WRITE_ENABLE) begin : g_shared
             VX_mem_req_pending #(
                 .NUM_INPUTS  (NUM_REQS),
@@ -225,12 +227,12 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
                 .reset    (reset),
                 .in_fire  (store_in[j]),
                 .out_fire (store_out[j]),
-                .empty    (arb_store_empty[j])
+                .empty    (core_store_empty[j])
             );
         end else begin : g_direct
             assign store_in[j]  = '0;
             assign store_out[j] = '0;
-            assign arb_store_empty[j] = 1'b1;
+            assign core_store_empty[j] = 1'b1;
             `UNUSED_VAR ({store_in[j], store_out[j]})
         end
     end
@@ -343,7 +345,8 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .READ_MERGE_LINE (READ_MERGE_LINE),
             .PORT_STAGES     (PORT_STAGES),
             .AMO_ENABLE   (AMO_ENABLE),
-            .STORE_OWNERS (STORE_OWNERS)
+            .STORE_OWNERS (STORE_OWNERS),
+            .STORE_GROUPS (STORE_GROUPS)
         ) cache_wrap (
         `ifdef PERF_ENABLE
             .cache_perf  (perf_cache_unit[i]),
