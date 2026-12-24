@@ -280,7 +280,7 @@
     "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
     "result": {
       "bram": 0.0,
-      "build_time_s": 205,
+      "build_time_s": 160,
       "deep_endpoints": 1046,
       "deepest_paths": [
         "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
@@ -295,17 +295,17 @@
         "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[16]"
       ],
       "dsp": 513,
-      "endpoints": 102453,
+      "endpoints": 102635,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 111571,
+      "ff": 112099,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 231445,
+      "lut": 231971,
       "lutram": 4166,
       "max_levels": 16,
       "pred_fmax_mhz": 265.5,
@@ -329,10 +329,11 @@
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue": 11,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue/g_depth_n_dp_ram": 9,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue/pending_size": 10,
-        "tcu_unit/lane_dispatch/g_blocks_*_buf_out/g_eb2_stream_buffer": 10
+        "tcu_unit/g_out_bufs_*_dispatch_buf/g_rows_*_ctrl_buf/g_eb2_stream_buffer": 10,
+        "tcu_unit/g_out_bufs_*_dispatch_buf/out_buf/g_eb2_stream_buffer": 10
       },
       "uram": 0,
-      "watch_endpoints": 28489,
+      "watch_endpoints": 28580,
       "watch_levels": 8
     },
     "variant": "wgmma"
