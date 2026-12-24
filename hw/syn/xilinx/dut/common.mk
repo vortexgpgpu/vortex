@@ -154,8 +154,12 @@ BEACON_PATH_LEVELS ?= 8
 # memory at all (circt_elaborate.sh -m).
 BEACON_MEM_MODE ?= off
 # Modules Beacon's elaboration leaves as black boxes (space separated,
-# circt_elaborate.sh -b): uncounted, their ports kept.
+# circt_elaborate.sh -b): uncounted, their ports kept. Their sources keep
+# their modports (gen_sources.sh -B): CIRCT takes a black box's interface port
+# directions from them, and without them it leaves each interface signal a
+# reference (llhd) that does not lower.
 BEACON_BLACKBOX ?=
+beacon_blackbox = $(subst $(beacon_space),$(beacon_comma),$(strip $(BEACON_BLACKBOX)))
 # The Beacon target: the family of the device, as hw/syn/xilinx/platforms names it.
 BEACON_TARGET = $(shell python3 $(SCRIPT_DIR)/gen_platform.py --device=$(DEVICE) --emit=family)
 # Beacon's profile of DEVICE, where it has one (its calibrations/devices.json
@@ -175,9 +179,9 @@ BEACON_KEEP   = $(foreach m,$(BEACON_INTERFACES),--keep $(m))
 BEACON_PORTS  = $(if $(beacon_keep),port-modules=$(beacon_keep))
 beacon:
 	mkdir -p beacon
-	$(SCRIPT_DIR)/gen_sources.sh $(CFLAGS) -T$(TOP_LEVEL_ENTITY) -P -F -Cbeacon/src -Obeacon/sources.f $(RTL_PKGS)
+	$(SCRIPT_DIR)/gen_sources.sh $(CFLAGS) -T$(TOP_LEVEL_ENTITY) -P -F $(if $(beacon_blackbox),-B$(beacon_blackbox)) -Cbeacon/src -Obeacon/sources.f $(RTL_PKGS)
 	$(SCRIPT_DIR)/circt_elaborate.sh -t $(TOP_LEVEL_ENTITY) -l beacon/sources.f -m $(BEACON_MEM_MODE) \
-		$(if $(strip $(BEACON_BLACKBOX)),-b $(subst $(beacon_space),$(beacon_comma),$(strip $(BEACON_BLACKBOX)))) \
+		$(if $(beacon_blackbox),-b $(beacon_blackbox)) \
 		-x $(SCRIPT_DIR)/xilinx_ip_stubs.sv -r beacon/memories.rpt -o beacon/netlist.mlir
 	$(BEACON) run $(BEACON_KEEP) $(BEACON_DEVICE) beacon/netlist.mlir beacon top=$(TOP_LEVEL_ENTITY) \
 		target=$(BEACON_TARGET) path-levels=$(BEACON_PATH_LEVELS) $(BEACON_PORTS)
