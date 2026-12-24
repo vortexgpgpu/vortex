@@ -986,6 +986,35 @@ tests:
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -d -q -o null
+# Early-Z owns the depth test: the OM writes no depth, re-tests an opaque sample
+# read-only with LEQUAL, and counts every exported sample at admission.
+- id: gfx_om-msaa-owned
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_om
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 64 -h 32 -M -d -E -q -o null
+# The same blended: a blended sample ignores the re-test.
+- id: gfx_om-msaa-owned-blend
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_om
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 64 -h 32 -M -d -E -b -o null
+# Owned with the merge in primitive order: the OM tests no depth and reads none,
+# so every exported sample is written, including those the LEQUAL re-test drops.
+- id: gfx_om-msaa-owned-ordered
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_om
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 64 -h 32 -M -d -E -P -q -o null
 - id: gfx_om-msaa-nt16
   via: blackbox
   drivers:
@@ -1178,7 +1207,7 @@ tests:
     threads: 16
   args: -w 128 -h 128 -t carnival.cgltrace -s -M -o null
 # Early-Z against depth images that start with every sample's own depth; a
-# sample is drawn exactly when it is covered and not strictly behind.
+# sample is drawn exactly when it is covered and in front.
 - id: gfx_raster-earlyz
   via: blackbox
   drivers:
@@ -1187,6 +1216,27 @@ tests:
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -E -o null
+# The same with depth writes: early-Z owns the test and writes depth in
+# primitive order, so overlapping primitives of a bin read each other's writes.
+# Checks the depth left and the cull count against the in-order replay.
+- id: gfx_raster-earlyz-write
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -t carnival.cgltrace -E -W -o null
+  flags: --perf=12
+# Two ocache ports: a read of an owned draw waits for the engine's writes.
+- id: gfx_raster-earlyz-write-banks2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_OCACHE_NUM_BANKS=2
+  args: -w 128 -h 128 -t carnival.cgltrace -E -W -o null
+  flags: --perf=12
 - id: gfx_raster-msaa-earlyz
   via: blackbox
   drivers:
@@ -1195,6 +1245,17 @@ tests:
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -E -M -o null
+# Owned under 4x MSAA: each sample is tested and written, and the shader writes
+# the samples that passed early-Z (FRAG_MASK[7:4]).
+- id: gfx_raster-msaa-earlyz-write
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -t carnival.cgltrace -E -M -W -o null
+  flags: --perf=12
 - id: gfx_raster-msaa-earlyz-scissor
   via: blackbox
   drivers:
@@ -2018,6 +2079,38 @@ tests:
   shape:
     threads: 4
   args: -w 32 -h 32 -t evilskull.cgltrace -r evilskull_ref_32.png
+# Owned early-Z: each draw must cull exactly the samples an in-order depth test
+# rejects (-z), whatever the slice count and memory timing.
+- id: gfx_draw3d-earlyz-simx
+  via: blackbox
+  drivers: [simx]
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png -z
+- id: gfx_draw3d-earlyz-delay-simx
+  via: blackbox
+  drivers: [simx]
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_DBG_EARLYZ_REQ_DELAY=16 -DVX_DBG_OM_REQ_DELAY=4
+  args: -w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png -z
+- id: gfx_draw3d-earlyz-rtlsim
+  via: blackbox
+  drivers: [rtlsim]
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_NUM_SLICES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
+  shape: {threads: 4}
+  args: -w 32 -h 32 -t evilskull.cgltrace -r evilskull_ref_32.png -z
+  flags: --perf=12
+# The same with the merge in primitive order (-p): the OM tests no depth, so the
+# image rests on early-Z's culls and the ordered merge alone.
+- id: gfx_draw3d-earlyz-ordered
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_NUM_SLICES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
+  shape: {threads: 4}
+  args: -w 32 -h 32 -t evilskull.cgltrace -r evilskull_ref_32.png -z -p
+  flags: --perf=12
 
 # ── Early-Z (occlusion cull) knob OFF ─────────────────────────────────────────
 # Early-Z is on by default wherever RASTER + OM are both enabled, so every

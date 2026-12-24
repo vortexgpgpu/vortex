@@ -227,6 +227,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`VX_CFG_TCU_FEDP_TYPE=BHF` is removed, with `hw/rtl/tcu/bhf/` and the `third_party/hardfloat` submodule.** Use `TFR`, the
   default, or `FPNEW` for IEEE rounding per operation; a build that asks for `BHF` stops at its configuration with the allowed
   values. *Why:* The backend was unsupported, tested by two bf8 cases only, and the only user of HardFloat.
+- **[Ordered early-Z](docs/designs/graphics_hardware_stack.md#3-how-does-it-work) (`OM_EARLYZ_SAFE` = `OWNED`, `OWNED_ORDERED`).**
+  Early-Z tests and writes depth in primitive order, per sample under 4x MSAA; with `OWNED_ORDERED` the OM runs no depth test.
+  *Why:* the culled set no longer follows memory timing, so SimX and the RTL cull the same fragments; the OM's depth write goes.
 - **[FPGA TFR latency by format](docs/designs/tensor_core_fused_dot_product_unit.md#410-fpga-latency-by-format-mix).**
   On Vivado and Quartus `VX_CFG_TCU_LATENCY` follows the enabled formats, 5 to 10; ASIC and simulation are unchanged.
   *Why:* each format mix closes 300 MHz; the every-format `tcu_fedp` entry goes from 244.4 MHz at 6 to 301.3 MHz at 10.

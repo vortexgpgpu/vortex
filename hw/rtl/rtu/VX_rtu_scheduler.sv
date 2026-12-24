@@ -597,36 +597,44 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     assign {cfg_flags, cfg_cull, cfg_scene} = cfg_rdata;
 
     // ── the line offset's addends, copied beside the two stores above ──
-    // Read combinationally at SELECT, so the structure's byte offset in its
-    // line is a register at ALIGN and the fetched-line shift does not wait on
-    // the context store's block-RAM output. The stores' writes never name the
-    // context at SELECT (see the context store), so the copies read what the
-    // stores' registered-address reads return one cycle later. The context
-    // store's copy takes its write a cycle late, off EXEC's word mux, and
-    // SELECT forwards the write still in flight. The copy also holds the
-    // context's collector id, so ALIGN's collector-head compares start from a
-    // register (see s1_coll_t0).
+    // Read at SELECT, so the structure's byte offset in its line is a register
+    // at ALIGN and the fetched-line shift does not wait on the context store's
+    // block-RAM output. The stores' writes never name the context at SELECT
+    // (see the context store), so the copies read what the stores'
+    // registered-address reads return one cycle later. The context store's
+    // copy takes its write a cycle late, off EXEC's word mux. It reads with
+    // registered data at the grant, so SELECT forwards the two writes that read
+    // misses: the one landing with it and the one still in flight. Both
+    // compares start from registers; a write-first read would compare against
+    // the grant itself. The copy also holds the context's collector id, so
+    // ALIGN's collector-head compares start from a register (see s1_coll_t0).
     localparam OFFCW = COLL_IDW + 1 + 2 * RTU_LINE_SEL_BITS;
-    reg                  offc_wr_q;
-    reg [CTX_TAG_W-1:0]  offc_waddr_q;
-    reg [OFFCW-1:0]      offc_wdata_q;
+    reg                  offc_wr_q,    offc_wr_qq;
+    reg [CTX_TAG_W-1:0]  offc_waddr_q, offc_waddr_qq;
+    reg [OFFCW-1:0]      offc_wdata_q, offc_wdata_qq;
     always_ff @(posedge clk) begin
         if (reset) begin
-            offc_wr_q <= 1'b0;
+            offc_wr_q  <= 1'b0;
+            offc_wr_qq <= 1'b0;
         end else begin
-            offc_wr_q <= cs_wr;
+            offc_wr_q  <= cs_wr;
+            offc_wr_qq <= offc_wr_q;
         end
-        offc_waddr_q <= cs_waddr;
-        offc_wdata_q <= {cs_wdata.coll_id,
-                         cs_wdata.in_blas,
-                         cs_wdata.blas_base[RTU_LINE_SEL_BITS-1:0],
-                         cs_wdata.cur_off[RTU_LINE_SEL_BITS-1:0]};
+        offc_waddr_q  <= cs_waddr;
+        offc_wdata_q  <= {cs_wdata.coll_id,
+                          cs_wdata.in_blas,
+                          cs_wdata.blas_base[RTU_LINE_SEL_BITS-1:0],
+                          cs_wdata.cur_off[RTU_LINE_SEL_BITS-1:0]};
+        offc_waddr_qq <= offc_waddr_q;
+        offc_wdata_qq <= offc_wdata_q;
     end
     wire [OFFCW-1:0] offc_rdata;
     VX_dp_ram #(
         .DATAW    (OFFCW),
         .SIZE     (NUM_CTX),
-        .LUTRAM   (1)
+        .LUTRAM   (1),
+        .OUT_REG  (1),
+        .RDW_MODE ("R")
     ) ctx_off_copy (
         .clk   (clk),
         .reset (reset),
@@ -635,14 +643,15 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         .wren  (1'b1),
         .waddr (offc_waddr_q),
         .wdata (offc_wdata_q),
-        .raddr (g1_idx),
+        .raddr (grant_n_idx),
         .rdata (offc_rdata)
     );
     wire [COLL_IDW-1:0]          offc_coll_id;
     wire                         offc_in_blas;
     wire [RTU_LINE_SEL_BITS-1:0] offc_blas_lo, offc_cur_lo, offc_scene_lo;
     assign {offc_coll_id, offc_in_blas, offc_blas_lo, offc_cur_lo} =
-        (offc_wr_q && (offc_waddr_q == g1_idx)) ? offc_wdata_q : offc_rdata;
+        (offc_wr_q  && (offc_waddr_q  == g1_idx)) ? offc_wdata_q  :
+        (offc_wr_qq && (offc_waddr_qq == g1_idx)) ? offc_wdata_qq : offc_rdata;
     VX_dp_ram #(
         .DATAW    (RTU_LINE_SEL_BITS),
         .SIZE     (NUM_CTX),
@@ -929,6 +938,11 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                           : ((cs_word.lvl + LVLW'(1)) == cs_word.trl_lvl);
 
     // ═══════════════════════ stage advance ════════════════════════════
+    // g1_idx follows the grant in reset too: ctx_off_copy reads at the grant
+    always_ff @(posedge clk) begin
+        g1_idx <= grant_n_idx;
+    end
+
     always_ff @(posedge clk) begin
         if (reset) begin
             g1_valid  <= 1'b0;
@@ -939,7 +953,6 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             // a restored context's word waits for a pipeline the select
             // stops feeding
             g1_valid  <= grant_n_valid && ~ctx_load_valid;
-            g1_idx    <= grant_n_idx;
             g1_onehot <= (grant_n_valid && ~ctx_load_valid) ? grant_n_onehot : '0;
             s1_valid  <= g1_valid;
             s1_sel    <= g1_idx;

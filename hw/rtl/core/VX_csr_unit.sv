@@ -279,12 +279,18 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
                 sched_csr_if.cta_lane[quad_base + NT_WIDTH'(s)][0 +: FRAG_LANE_BITS];
         end
 
-        // raster_stamp_t layout: {pos_x, pos_y, mask[4][4], pid} (pid in the low
-        // bits), mask[p] being pixel p's sample coverage
+        // raster_stamp_t layout: {zmask[4][4], pos_x, pos_y, mask[4][4], pid}
+        // (pid in the low bits), mask[p] being pixel p's sample coverage and
+        // zmask[p] its samples that passed early-Z
         wire [`VX_RASTER_PID_BITS-1:0] s_pid  = st[0 +: `VX_RASTER_PID_BITS];
         wire [3:0][3:0]                s_mask = st[`VX_RASTER_PID_BITS +: 16];
         wire [FRAG_POS_BITS-1:0]       s_y    = st[`VX_RASTER_PID_BITS + 16 +: FRAG_POS_BITS];
         wire [FRAG_POS_BITS-1:0]       s_x    = st[`VX_RASTER_PID_BITS + 16 + FRAG_POS_BITS +: FRAG_POS_BITS];
+    `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+        wire [3:0][3:0]                s_zmask = st[`VX_RASTER_PID_BITS + 16 + 2 * FRAG_POS_BITS +: 16];
+    `else
+        wire [3:0][3:0]                s_zmask = s_mask;
+    `endif
 
         // this lane's pixel within the quad: x = 2*qx + (sub & 1), y = 2*qy + (sub >> 1)
         wire [1:0]                sub = lane_idx[1:0];
@@ -297,7 +303,7 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 
         assign frag_pos[i] = `VX_CFG_XLEN'({covered, 15'(py), 16'(px)});
         assign frag_pid[i] = `VX_CFG_XLEN'(s_pid);
-        assign frag_mask[i] = `VX_CFG_XLEN'(s_mask[sub]);
+        assign frag_mask[i] = `VX_CFG_XLEN'({s_zmask[sub], s_mask[sub]});
     end
 `endif
 

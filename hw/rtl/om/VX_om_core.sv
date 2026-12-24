@@ -54,6 +54,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
 
     om_rt_dcrs_t om_rt_dcrs [`VX_OM_MAX_RT];
     wire occ_enable;
+    wire [OM_EARLYZ_MODE_BITS-1:0] earlyz_mode;
 
     VX_om_dcr #(
         .INSTANCE_ID (`SFORMATF(("%s-dcr", INSTANCE_ID)))
@@ -63,8 +64,20 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         .dcr_bus_if (dcr_bus_if),
         .om_dcrs    (om_dcrs),
         .om_rt_dcrs (om_rt_dcrs),
-        .occ_enable (occ_enable)
+        .occ_enable (occ_enable),
+        .earlyz_mode(earlyz_mode)
     );
+
+    // The depth state the depth/stencil stage and the memory unit run with: in
+    // a draw whose depth test early-Z owns, a read-only re-test (below).
+    om_dcrs_t ds_dcrs;
+    reg [OM_DEPTH_FUNC_BITS-1:0] ds_depth_func_r;
+    reg ds_depth_writemask_r;
+    always @(*) begin
+        ds_dcrs = om_dcrs;
+        ds_dcrs.depth_func      = ds_depth_func_r;
+        ds_dcrs.depth_writemask = ds_depth_writemask_r;
+    end
 
     ///////////////////////////////////////////////////////////////////////////
 
@@ -102,7 +115,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         .clk            (clk),
         .reset          (reset),
 
-        .dcrs           (om_dcrs),
+        .dcrs           (ds_dcrs),
         .rt_dcrs        (om_rt_dcrs[mem_req_rt_r]),
 
         .cache_bus_if   (cache_bus_if),
@@ -159,7 +172,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         .clk            (clk),
         .reset          (reset),
 
-        .dcrs           (om_dcrs),
+        .dcrs           (ds_dcrs),
 
         .valid_in       (ds_valid_in),
         .tag_in         (ds_tag_in),
@@ -225,8 +238,44 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     // free — and it keeps the DCR decode off every admission path. The colour
     // modes are per attachment, so they are derived for all of them and selected
     // by the fragment's attachment index where they are used.
-    wire depth_enable_w  = om_dcrs.depth_enable;
-    wire depth_writeen_w = om_dcrs.depth_enable && (om_dcrs.depth_writemask != 0);
+    //
+    // In an owned draw (VX_OM_EARLYZ_OWNED; the decode mirrors the raster unit's
+    // early-Z) early-Z has already tested every fragment in primitive order and
+    // written its depth, so the OM writes no depth. An opaque attachment re-tests
+    // read-only with the relaxed function, which settles the colour order of
+    // fragments that reach the OM out of order: an earlier fragment either merges
+    // before a later nearer one's colour, or finds its depth and fails. A blended
+    // attachment ignores the re-test (the early-Z decision is final), since it
+    // would drop an earlier fragment's contribution once a later one has
+    // written; its merge order comes from the ordered merge, as for any blend.
+    // The depth/stencil stage still runs for every attachment, so the two
+    // stages stay paired on each fragment. Occlusion is counted on arrival,
+    // which is the early-Z pass set. An owned draw that also merges in
+    // primitive order (VX_OM_EARLYZ_OWNED_ORDERED) has no out-of-order
+    // arrivals to settle, so the OM runs no depth test: an opaque attachment
+    // writes its colour without reading depth, and a blended one reads only
+    // its colour.
+    reg [OM_DEPTH_FUNC_BITS-1:0] relaxed_func_w;
+    always @(*) begin
+        case (om_dcrs.depth_func)
+            `VX_OM_DEPTH_FUNC_LESS,
+            `VX_OM_DEPTH_FUNC_LEQUAL  : relaxed_func_w = `VX_OM_DEPTH_FUNC_LEQUAL;
+            `VX_OM_DEPTH_FUNC_GREATER,
+            `VX_OM_DEPTH_FUNC_GEQUAL  : relaxed_func_w = `VX_OM_DEPTH_FUNC_GEQUAL;
+            default                   : relaxed_func_w = `VX_OM_DEPTH_FUNC_ALWAYS;
+        endcase
+    end
+    wire depth_d24_w = ~om_dcrs.depth_float && ~om_dcrs.depth_d16 && ~om_dcrs.depth_s8;
+    wire ez_ordered_mode_w = (earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED_ORDERED));
+    wire ez_owns_w   = ((earlyz_mode == OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OWNED)) || ez_ordered_mode_w)
+                    && depth_d24_w
+                    && (relaxed_func_w != `VX_OM_DEPTH_FUNC_ALWAYS)
+                    && om_dcrs.depth_writemask
+                    && ~(| om_dcrs.stencil_enable);
+
+    wire ez_ordered_w    = ez_owns_w && ez_ordered_mode_w;
+    wire depth_enable_w  = om_dcrs.depth_enable && ~ez_ordered_w;
+    wire depth_writeen_w = om_dcrs.depth_enable && (om_dcrs.depth_writemask != 0) && ~ez_owns_w;
 
     wire stencil_enable_w  = (| om_dcrs.stencil_enable);
     wire stencil_writeen_w = (om_dcrs.stencil_enable[0] && (om_dcrs.stencil_writemask[0] != 0))
@@ -244,12 +293,12 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         assign blend_writeen_w[i]    = om_rt_dcrs[i].blend_enable && color_writeen_w[i];
         // An occlusion count needs the test result even of a draw that writes
         // nothing, so counting keeps the depth/stencil read-back alive.
-        assign ds_color_writeen_w[i] = ds_writeen_w || (ds_enable_w && (color_writeen_w[i] || occ_enable));
+        assign ds_color_writeen_w[i] = ds_writeen_w || (ds_enable_w && (color_writeen_w[i] || (occ_enable && ~ez_owns_w)));
         assign mem_readen_w[i]       = ds_color_writeen_w[i] || blend_writeen_w[i];
         assign write_bypass_w[i]     = ~ds_enable_w && ~blend_enable_w[i] && color_writeen_w[i];
     end
 
-    reg depth_writeen_r, stencil_writeen_r, ds_enable_r, occ_enable_r;
+    reg depth_writeen_r, stencil_writeen_r, ds_enable_r, occ_enable_r, ez_owns_r;
     reg [`VX_OM_MAX_RT-1:0] color_writeen_r, blend_enable_r, blend_writeen_r;
     reg [`VX_OM_MAX_RT-1:0] ds_color_writeen_r, mem_readen_r, write_bypass_r;
 
@@ -260,6 +309,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
             stencil_writeen_r  <= 1'b0;
             ds_enable_r        <= 1'b0;
             occ_enable_r       <= 1'b0;
+            ez_owns_r          <= 1'b0;
             blend_enable_r     <= '0;
             blend_writeen_r    <= '0;
             ds_color_writeen_r <= '0;
@@ -271,12 +321,15 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
             stencil_writeen_r  <= stencil_writeen_w;
             ds_enable_r        <= ds_enable_w;
             occ_enable_r       <= occ_enable;
+            ez_owns_r          <= ez_owns_w;
             blend_enable_r     <= blend_enable_w;
             blend_writeen_r    <= blend_writeen_w;
             ds_color_writeen_r <= ds_color_writeen_w;
             mem_readen_r       <= mem_readen_w;
             write_bypass_r     <= write_bypass_w;
         end
+        ds_depth_func_r      <= ez_owns_w ? relaxed_func_w : om_dcrs.depth_func;
+        ds_depth_writemask_r <= om_dcrs.depth_writemask && ~ez_owns_w;
     end
 
     ///////////////////////////////////////////////////////////////////////////
@@ -383,7 +436,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         assign blend_read_mask[i]     = adm_mask[i] && adm_blend_writeen;
         assign ds_write_mask[i]       = ds_rsp_mask[i] && (stencil_writeen_r || (depth_writeen_r && ds_pass_out[i]));
         assign ds_depth_write_mask[i] = ds_rsp_mask[i] && depth_writeen_r && ds_pass_out[i];
-        assign blend_write_mask[i]    = blend_rsp_mask[i] && wb_blend_writeen && (~ds_enable_r || ds_pass_out[i]);
+        assign blend_write_mask[i]    = blend_rsp_mask[i] && wb_blend_writeen && (~ds_enable_r || ds_pass_out[i] || (ez_owns_r && wb_blend_enable));
         assign color_bypass_mask[i]   = adm_mask[i] && adm_color_writeen;
         assign ds_color_write_mask[i] = ds_rsp_mask[i] && ds_pass_out[i] && wb_color_writeen;
     end
@@ -576,12 +629,13 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
 
     // ── occlusion counter ──────────────────────────────────────────────────
     // A fragment is counted where its test resolves: leaving the depth/stencil
-    // stage, or at admission when the stage is off and every fragment passes. A
+    // stage, or at admission when the stage is off and every fragment passes or
+    // when early-Z owned the test and only its survivors arrive. A
     // fragment covering several colour attachments arrives once per attachment,
     // each arrival with the same result, and attachment zero is always among
     // them, so only that arrival counts.
-    wire occ_ds_fire  = ds_valid_out && ds_ready_out && (ds_write_rt == '0);
-    wire occ_adm_fire = adm_valid && adm_ready && ~ds_enable_r && (adm_rt == '0);
+    wire occ_ds_fire  = ds_valid_out && ds_ready_out && (ds_write_rt == '0) && ~ez_owns_r;
+    wire occ_adm_fire = adm_valid && adm_ready && (~ds_enable_r || ez_owns_r) && (adm_rt == '0);
 
     wire [NUM_LANES-1:0] occ_ds_lanes  = (occ_enable_r && occ_ds_fire) ? (ds_rsp_mask & ds_pass_out) : '0;
     wire [NUM_LANES-1:0] occ_adm_lanes = (occ_enable_r && occ_adm_fire) ? adm_mask : '0;
@@ -611,6 +665,9 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     // the first just wrote, and re-applies the stencil op on top.
     `RUNTIME_ASSERT(~(adm_valid && adm_ready && (adm_rt != '0) && (depth_writeen_r || stencil_writeen_r)),
         ("%t: *** %s: colour attachment %0d exported while the depth/stencil write is enabled", $time, INSTANCE_ID, adm_rt))
+
+    `RUNTIME_ASSERT(~(mem_req_valid && mem_req_ready && mem_req_rw && (| mem_req_z_mask) && ez_owns_r),
+        ("%t: *** %s: depth written in a draw whose depth test early-Z owns", $time, INSTANCE_ID))
 
 
     // In-flight fragment work: queued or staged om_bus request, buffered

@@ -446,8 +446,8 @@ flush sequencer takes it as a device-scope round, draining the OM's fragments an
 the ocache's writes into the L2 before invalidating. Only then does the
 cluster flush the `cmmu` TLB those writes went through; the cluster's
 `mmu_flush_done` waits on the L2 TLB and on `cmmu`. `cmmu.empty` joins the
-cluster `busy`. With both units, the raster's early-Z depth reads go through
-the ocache and so through `cmmu` too; its enable (`OM_EARLYZ_SAFE`) and depth
+cluster `busy`. With both units, the raster's early-Z depth reads and writes go
+through the ocache and so through `cmmu` too; its mode (`OM_EARLYZ_SAFE`) and depth
 function reset off, so a draw that never programs the OM depth state reads no
 depth buffer. As for TEX, the raster and OM buffer-base fields
 (`RASTER_ADDR_BITS`, `OM_ADDR_BITS`) widen to 26 bits on Sv32 under VM.
