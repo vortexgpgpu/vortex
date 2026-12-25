@@ -20,19 +20,24 @@
 // solely in VX_config.toml (mirrors VX_CFG_TCU_USE_DSP) and passed to RTL as a
 // +define; the VX_fma_unit datapath takes it as a plain parameter.
 
+// Each flag is one OR reduction over the masked lanes: an accumulating loop
+// elaborates into a mux chain as long as the lane count.
 `define FPU_MERGE_FFLAGS(out, in, mask, lanes) \
+    logic [lanes-1:0] __``out``_nv, __``out``_dz, __``out``_of, __``out``_uf, __``out``_nx; \
     fflags_t __``out; \
     always @(*) begin \
-        __``out = '0; \
         for (integer __i = 0; __i < lanes; ++__i) begin \
-            if (mask[__i]) begin \
-                __``out.NX |= in[__i].NX; \
-                __``out.UF |= in[__i].UF; \
-                __``out.OF |= in[__i].OF; \
-                __``out.DZ |= in[__i].DZ; \
-                __``out.NV |= in[__i].NV; \
-            end \
+            __``out``_nv[__i] = mask[__i] & in[__i].NV; \
+            __``out``_dz[__i] = mask[__i] & in[__i].DZ; \
+            __``out``_of[__i] = mask[__i] & in[__i].OF; \
+            __``out``_uf[__i] = mask[__i] & in[__i].UF; \
+            __``out``_nx[__i] = mask[__i] & in[__i].NX; \
         end \
+        __``out.NV = |__``out``_nv; \
+        __``out.DZ = |__``out``_dz; \
+        __``out.OF = |__``out``_of; \
+        __``out.UF = |__``out``_uf; \
+        __``out.NX = |__``out``_nx; \
     end \
     assign out = __``out
 

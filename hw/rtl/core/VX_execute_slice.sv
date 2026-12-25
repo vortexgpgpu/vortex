@@ -81,7 +81,7 @@ import VX_tcu_pkg::*;
     input wire              tcu_bbuf_ready,
     input wire              tcu_cta_conflict,
     VX_mem_bus_if.master    tcu_abuf_lmem_if,
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     VX_txbar_bus_if.master  tcu_txbar_bus_if,
 `endif
 `ifdef PERF_ENABLE
@@ -375,7 +375,7 @@ import VX_tcu_pkg::*;
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) tcu_result_if[1]();
 
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // the dispatch output buffer, with the FEDP array rows' control copies
     VX_execute_if #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
@@ -434,7 +434,7 @@ import VX_tcu_pkg::*;
         .bbuf_ready       (tcu_bbuf_ready),
         .cta_conflict     (tcu_cta_conflict),
         .abuf_lmem_if     (tcu_abuf_lmem_if),
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         .txbar_bus_if     (tcu_txbar_bus_if),
         .pe_ctrl          (tcu_pe_ctrl),
     `endif

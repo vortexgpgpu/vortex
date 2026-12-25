@@ -254,6 +254,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Device capabilities](docs/designs/command_processor.md).** `GPU_DEV_CAPS_EXT` reports TMEM columns in bits
   `[22:12]` and TCU blocks in `[29:23]`. *Why:* Checking only reserved bits `[31:30]` in `caps.h` keeps the runtime
   from treating a word with these fields set as absent. Earlier runtimes checked `[31:12]`.
+- **UMMA B lookahead is 0 to 3 (`VX_CFG_TCU_UMMA_B_AHEAD`), and both UMMA operand knobs require `VX_CFG_TCU_TYPE=UMMA`.**
+  *Why:* Each block ahead adds a B buffer, and two gave the whole gain (umma_ops: 40,337 → 24,209 RTL cycles).
+  Other builds accepted and ignored them.
 
 - **Two TCU GEMM tests remain: `sgemm_tcu` (WMMA; `SPARSE`, MX) and `sgemm_tcu_wg` (WGMMA ping-pong; `USE_DXA`, `SPARSE`, MX, `MCAST`).** They replace
   the other ten `sgemm*_tcu*` apps and run their CI cases; wide copies and `vx_ldm`/`vx_stm` on, DXA with expect_tx and swizzle, 128^3 by
@@ -674,6 +677,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **CIRCT preprocesses the synthesis sources; Yosys reads them with slang.** `gen_sources.sh -P` uses `circt-verilog -E`, and the
   Yosys flow reads the RAM-folded sources with `read_slang` (Yosys 0.67+); sv2v is gone. CIRCT installs with
   `toolchain_install.sh --circt`.
+- **UMMA scalar port arbitration.** The TCU blocks take the port for `tc.mma`, `tc.cp`, `tc.commit` and TMEM allocation in turn.
+  *Why:* A block that kept the op queue full held the port, so another block's `tc.mma` waited for its whole stream
+  (behind 1,024 ops both models stopped on the stall watchdog; now 1,219 RV32 RTL cycles; `tensor_wg:umma_ops-contend`).
+- **SimX warp MMAs beside a `tc.mma` stream.** A waiting warp MMA takes its core in the cycle an op starts, as in the RTL.
+  *Why:* SimX gave the stream every cycle, so the warp MMA waited for all of it: the stall watchdog stopped it behind
+  1,024 ops. It now waits 7,140 cycles (RTL 7,145).
 
 ## [3.0] — 2026-10-07
 

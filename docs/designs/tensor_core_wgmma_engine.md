@@ -872,8 +872,8 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   reaches its barrier 3 cycles after the array takes it (§3.11).
 - **Bottleneck of a pipelined WGMMA kernel:** the tile-buffer refills, which
   share one local-memory read port among the `Q + 1` buffers and alternate
-  with the copy engine's writes (§3.6). `TCU_TBUF_STALLS` counts the cycles
-  they cost.
+  with the copy engine's writes (§3.6). `TCU_TBUF_STALLS` adds up, over the
+  buffers, the cycles a request waits on them.
 - **Area and timing** are gated in
   [`ci/testcases/fpga_gate.yaml`](../../ci/testcases/fpga_gate.yaml) and
   [`asic_gate.yaml`](../../ci/testcases/asic_gate.yaml): `tcu` (the unit;
@@ -884,8 +884,8 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   hold the rtlsim baselines of the tensor suites (WGMMA on the shared image,
   UMMA as a variant).
 - **Counters** (MPM class `TCU`, 11):
-  - `TCU_TBUF_STALLS` (0xB03): cycles a WGMMA micro-op waited on tile-buffer
-    data;
+  - `TCU_TBUF_STALLS` (0xB03): cycles a tile buffer held a request it could
+    not serve yet, summed over the A buffers and the B buffer;
   - `TCU_TBUF_CACHE_HITS` (0xB04): cycles a B request was served by a
     resident row;
   - `TCU_LMEM_READS` (0xB05);

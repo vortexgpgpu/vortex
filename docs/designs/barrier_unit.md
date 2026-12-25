@@ -188,7 +188,10 @@ arrive with the phase in `rd`.
 The core's `VX_txbar_arb` merges the posted updates into one stream, at fixed
 priority. DXA completions come first, then tensor-core arrivals.
 For WGMMA, `VX_tcu_shared` merges arrivals from the individual blocks.
-For UMMA, the engine supplies a single stream from its commit queue.
+For UMMA, the engine supplies a single stream from its commit queue, and
+the arbiter's output is registered (a full-rate two-entry buffer), so the
+store's read address never comes from the engine's step counters in the
+same cycle.
 `VX_dxa_completion` queues at most `NUM_WARPS` completions.
 Posted updates exist when DXA, WGMMA or UMMA is built
 (`VX_TXBAR_ENABLE`).

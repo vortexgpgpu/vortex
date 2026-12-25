@@ -455,6 +455,7 @@ it, only where another build on the platform measures it:
 | `lmem_multi` | `lmem` | the multi-request local memory, the other side of the row engines' exclusive choice |
 | `tcu_arch_wmma`, `tcu_arch_wgmma` | `tcu` | the tensor unit, one block, FP16 |
 | `tcu_umma` | `tcu_umma` | UMMA's control and tensor memory (`VX_tcu_umma_top`) |
+| `tcu_umma_tbuf`, `tcu_umma_tbuf_opts` | `tcu_umma_tbuf` | the UMMA engine with its A and B tile buffers and their ready signals, tile-buffer options off and on (`VX_tcu_umma_tbuf_top`); `tcu_umma_tbuf_opts` on Vivado and Beacon only |
 | `tcu_fedp` | `tcu_fedp` | the dot-product datapath, every format, at `TCU_PE_RATIO=4` (`VX_tcu_core_top`) |
 | `gpu_shell` | `gpu_shell` | `Vortex_gpu` at `fullgpu64` with the units black-boxed; Vivado and Beacon only |
 

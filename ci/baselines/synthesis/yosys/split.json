@@ -140,9 +140,9 @@
     "dut": "tcu_umma",
     "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
     "result": {
-      "build_time_s": 30,
-      "cell_area_um2": 326.3,
-      "cell_count": 2891,
+      "build_time_s": 60,
+      "cell_area_um2": 332.686,
+      "cell_count": 2991,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -151,12 +151,38 @@
         "xlen": 64,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1454.545,
-      "power_mw": 1.23,
-      "seq_area_um2": 125.388,
+      "fmax_mhz": 1616.815,
+      "power_mw": 1.11,
+      "seq_area_um2": 128.304,
       "sram_area_um2": 3376.8,
       "tns_ns": 0.0,
-      "wns_ns": 0.312
+      "wns_ns": 0.382
+    }
+  },
+  "tcu_umma_tbuf": {
+    "clock_mhz": 1000,
+    "config_hash": "cdc9c0969e66d125",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "dut": "tcu_umma_tbuf",
+    "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "result": {
+      "build_time_s": 455,
+      "cell_area_um2": 15167.282,
+      "cell_count": 170222,
+      "env": {
+        "corner": "tt",
+        "pdk": "asap7",
+        "sta": "3.1.0",
+        "vt": "rvt",
+        "xlen": 64,
+        "yosys": "Yosys 0.69"
+      },
+      "fmax_mhz": 1239.004,
+      "power_mw": 31.6,
+      "seq_area_um2": 3611.758,
+      "sram_area_um2": 13507.2,
+      "tns_ns": 0.0,
+      "wns_ns": 0.193
     }
   }
 }
