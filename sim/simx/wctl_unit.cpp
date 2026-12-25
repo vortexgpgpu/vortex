@@ -173,8 +173,7 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl, WctlShared *shared) {
         uint32_t arrivals = (arg2 >> 16) & 0x3fff;
         // the RTL decodes the count modulo its event counter
         VX_ASSERT(tx_count >= 1 && tx_count <= VX_CFG_MAX_BAR_EVENTS, "arrive.expect_tx count outside 1..VX_CFG_MAX_BAR_EVENTS");
-        constexpr uint32_t max_arrivals = VX_CFG_NUM_WARPS + VX_CFG_TCU_UMMA_ENABLED;
-        VX_ASSERT(arrivals >= 1 && arrivals <= max_arrivals, "arrive.expect_tx arrival count out of range");
+        VX_ASSERT(arrivals >= 1 && arrivals <= BAR_MAX_TX_ARRIVALS, "arrive.expect_tx arrival count out of range");
         VX_ASSERT((arg1 >> 31) == 0, "arrive.expect_tx on a global barrier");
         shared->set_bar({BarReq::ARRIVE, bar_id, arrivals, trace->wid, false, tx_count});
       } else if (is_tx_expect) {
@@ -184,6 +183,10 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl, WctlShared *shared) {
         VX_ASSERT(tx_count >= 1 && tx_count <= VX_CFG_MAX_BAR_EVENTS, "expect_tx count outside 1..VX_CFG_MAX_BAR_EVENTS");
         shared->set_bar({BarReq::ATTACH, bar_id, tx_count, trace->wid, false});
       } else if (trace->wb || is_sync_bar) {
+        // a local count fits the RTL's field; a global barrier's (rs1[31])
+        // participants are the device's cores, each arriving once
+        VX_ASSERT((arg1 >> 31) != 0 || (arg2 >= 1 && arg2 <= BAR_MAX_ARRIVALS), "barrier arrival count out of range");
+        VX_ASSERT((arg1 >> 31) == 0 || (arg2 >= 1 && arg2 <= BAR_NUM_CORES), "global barrier arrival count out of range");
         shared->set_bar({BarReq::ARRIVE, bar_id, arg2, trace->wid, is_sync_bar});
         if (is_sync_bar) {
           release_warp = false;

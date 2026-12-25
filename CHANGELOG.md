@@ -514,6 +514,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The near/far triangle clip makes at most 3 subtriangles.** A vertex the near plane cut could round onto the other side of
   the far plane than both ends of its edge: SIMT and SimX setup then wrote past their buffers, GEOM dropped a subtriangle. The
   vertex now takes its edge's side. Cases: `gfx_clip` (`unittest:sw`), `raster_geom_core` (`unittest:hw-raster-geom`).
+- **SimX and the RTL check every barrier arrival count.** A local or `tc.commit` count above the RTL's field (`2^BAR_SIZE_W`,
+  `2^BAR_LOCAL_W` for `arrive.expect_tx`) and a global count above the device's cores stop both models. *Why:* such a count
+  completed a barrier early on the RTL and hung it on SimX, without a word.
 - **A hart's own store or atomic into its reserved LLC line breaks its LR/SC reservation in SimX, as in the RTL.** SimX's LLC
   spared the writer's own reservation, so its `SC` succeeded after it wrote the line itself. Case: `amo` test `lrsc_own_line`.
 - **`sgemm_tcu_wg_sp_dxa` packs its sparse metadata under `VX_CFG_TCU_FEDP2K` (the `h100` profile).** The host packed none,

@@ -8,7 +8,7 @@
 // The UMMA engine by itself: the CTA stages `slabs` K steps of A and
 // B into shared memory once, and one warp then issues nothing but tc.mma, each
 // a K step that reads its A and B from shared memory again and accumulates
-// into the same TMEM columns. One tc.commit after the last op signals completion.
+// into the same TMEM columns. A tc.commit after the last op signals completion.
 namespace vt = vortex::tensor;
 namespace tm = vortex::tmem;
 using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, UMMA_NRC>;
@@ -16,6 +16,16 @@ using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, UMMA
 
 // One K step: fedpK words per A row and per B column.
 constexpr uint32_t kStepBytes = wg_cfg::fedpK * 4;
+
+// The tc.commits on the done barrier, each one arrival beside the warps',
+// and the count each carries (another count than the barrier's is a negative
+// control for the tc.commit count check).
+#ifndef UMMA_COMMITS
+#define UMMA_COMMITS 1
+#endif
+#ifndef UMMA_COMMIT_COUNT
+#define UMMA_COMMIT_COUNT (num_warps + UMMA_COMMITS)
+#endif
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t tid = threadIdx.x;
@@ -93,9 +103,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
                 vt::smem_desc(b_off + s * b_step, ldb));
       }
     }
-    vortex::umma::commit(done_bar, num_warps + 1);
+    for (uint32_t c = 0; c < UMMA_COMMITS; ++c)
+      vortex::umma::commit(done_bar, UMMA_COMMIT_COUNT);
   }
-  vx_barrier(done_bar, num_warps + 1);
+  vx_barrier(done_bar, num_warps + UMMA_COMMITS);
 
   // Warp r drains its block's lanes, M rows [r*xtileM, (r+1)*xtileM).
   const uint32_t lane = tm::warp_lane();

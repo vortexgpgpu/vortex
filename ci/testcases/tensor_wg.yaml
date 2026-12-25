@@ -884,6 +884,34 @@ tests:
   args: -m2 -n64 -i64 -c4
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# Two tc.commits beside every warp of a 4-warp core: the barrier takes six
+# arrivals, more than the warps plus one.
+- id: umma_ops-two-commits
+  tier: full
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: umma_ops
+  xlen: [64]
+  args: -n64 -i64
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DUMMA_COMMITS=2
+# A tc.commit count above the RTL's arrival-count field (33 > 2^5) stops both
+# models; the warps' own count stays legal, so the tc.commit check is the one that fires.
+- id: umma-commit-count-overflow
+  tier: full
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: umma_ops
+  xlen: [64]
+  args: -n64 -i4
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DUMMA_COMMIT_COUNT=33
+  expect_fail: true
+  fail_match: tc.commit arrival count.*out of range
 # RV32 packs two bank rows into one memory block. Each copy must read both halves.
 # On RV64 eight banks fill a block, so the case runs on RV32 only.
 - id: umma_ops-cp-rdport

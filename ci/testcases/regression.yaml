@@ -680,6 +680,18 @@ tests:
     cores: 2
     l2cache: true
     l3cache: true
+# A global count above the device's cores never completes: both models stop
+# (the RTL kept the count in the core-id width and completed it early).
+- id: async-gbarrier-count-overflow
+  via: blackbox
+  drivers: [simx, rtlsim]
+  xlen: [32]
+  app: async_gbarrier
+  configs: -DGBAR_EXTRA_CORES=1
+  shape:
+    cores: 2
+  expect_fail: true
+  fail_match: global barrier arrival count.*out of range
 # The multi-core global barrier on rtlsim: with more than one core USE_GBAR is
 # 1 and the request queue is built. async_gbarrier exercises the path over a
 # 1024-iteration overlap window.
@@ -825,6 +837,26 @@ tests:
     warps: 32
     threads: 4
   args: -r256 -j4
+# A barrier counts arrivals, not warps: each warp of the checking half arrives
+# three times, so the count (6 on the default 4-warp core) exceeds the warps.
+- id: bar-vis-multi-arrival
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DBAR_VIS_ARRIVALS=3
+  args: -m2 -r16
+# A local count above the RTL's arrival-count field (40 > 2^5) stops both models.
+- id: bar-vis-count-overflow
+  via: blackbox
+  drivers: [simx, rtlsim]
+  xlen: [32]
+  app: bar_vis
+  configs: -DBAR_VIS_ARRIVALS=20
+  args: -m2 -r1
+  expect_fail: true
+  fail_match: barrier arrival count.*out of range
 - id: vecadd-1
   via: blackbox
   drivers:
