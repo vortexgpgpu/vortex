@@ -47,7 +47,6 @@ Mmu::Mmu(const SimContext& ctx,
   , tlb_(tlb_size)
   , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
   , replay_(num_ports)
-  , looked_up_(num_ports)
   , fault_rsp_(num_ports)
     , pf_slot_(num_ports)
   , client_idle_sent_(num_clients, true) {
@@ -66,9 +65,6 @@ void Mmu::on_reset() {
   }
   for (auto& q : replay_) {
     q = {};
-  }
-  for (auto &r : looked_up_) {
-    r.reset();
   }
   for (auto& q : fault_rsp_) {
     q = {};
@@ -114,11 +110,6 @@ bool Mmu::empty() const {
       return false;
     }
   }
-  for (auto &r : looked_up_) {
-    if (r) {
-      return false;
-    }
-  }
   for (auto& q : fault_rsp_) {
     if (!q.empty()) {
       return false;
@@ -135,7 +126,7 @@ bool Mmu::empty() const {
 bool Mmu::client_idle(uint32_t client) const {
   uint32_t first = client * ports_per_client_;
   for (uint32_t p = first; p < first + ports_per_client_; ++p) {
-    if (!replay_.at(p).empty() || looked_up_.at(p) || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
+    if (!replay_.at(p).empty() || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
       return false;
     }
     // A request in the input stage, or in the output register (a hit, a
@@ -278,6 +269,9 @@ void Mmu::report_fault(uint32_t port, const MemReq &req) {
 }
 
 void Mmu::on_tick() {
+  // Last cycle's TLB install lands before this cycle's lookups.
+  tlb_.commit();
+
   // 1) Forward downstream responses upstream unchanged. Kill responses go
   // first: they belong to accesses that will never reach the cache, and the
   // warps waiting on them cannot drain until they land.
@@ -403,10 +397,11 @@ void Mmu::on_tick() {
   // 4) Forward requests. This is a hit-under-miss stage: a hit issues
   // while older requests are still parked, so only same-address order is
   // guaranteed — those share a VPN, hence one entry and its arrival-order
-  // parked list. Replays take the outgoing port, but a new miss can still park.
-  // A new request spends one cycle in the RTL's input stage (the TLB tag
-  // compare) before its lookup: hits and bypasses leave a cycle later than
-  // replays, and a miss parks a cycle later.
+  // parked list. A new request spends one cycle in the RTL's input stage (the
+  // TLB tag compare), then is looked up at the port's head: a hit or bypass
+  // takes the output register that cycle and a miss bids to park. A replay
+  // takes the output register first, so the hit it displaces follows a cycle
+  // later, but a miss can still park.
   uint32_t selected = num_ports_;
   bool reserved_miss = false;
   for (uint32_t p = 0; p < num_ports_; ++p) {
@@ -414,14 +409,9 @@ void Mmu::on_tick() {
     if (replaying && ReqOut.at(p).try_send(replay_.at(p).front())) {
       replay_.at(p).pop();
     }
-    // A request looked up last cycle takes the output register now; the port
-    // takes no new request while it waits there.
-    auto &looked_up = looked_up_.at(p);
-    if (looked_up && !replaying && ReqOut.at(p).try_send(*looked_up)) {
-      looked_up.reset();
-    }
 
-    if (looked_up || ReqIn.at(p).empty()) {
+    if (ReqIn.at(p).empty()
+     || ReqIn.at(p).head_cycle() + INPUT_STAGE_LATENCY > SimPlatform::instance().cycles()) {
       continue;
     }
     MemReq req = ReqIn.at(p).peek();
@@ -433,8 +423,7 @@ void Mmu::on_tick() {
       if (req.flags.flush && flush_order_ && !exec_side_ && port_parked(p)) {
         continue;
       }
-      if (!replaying) {
-        looked_up = req;
+      if (!replaying && ReqOut.at(p).try_send(req)) {
         ReqIn.at(p).pop();
       }
       continue;
@@ -468,17 +457,11 @@ void Mmu::on_tick() {
       MemReq translated = req;
       translated.addr = (res.ppn << VX_VM_PAGE_LOG2_SIZE) |
                         (req.addr & ((1ULL << VX_VM_PAGE_LOG2_SIZE) - 1));
-      if (!replaying) {
-        looked_up = translated;
+      if (!replaying && ReqOut.at(p).try_send(translated)) {
         tlb_.hit(res.index);
         ReqIn.at(p).pop();
       }
     } else {
-      // The lookup runs a cycle after the request enters the input stage, so
-      // a miss bids to park from then on.
-      if (ReqIn.at(p).head_cycle() + INPUT_STAGE_LATENCY > SimPlatform::instance().cycles()) {
-        continue;
-      }
       if (selected == num_ports_ || (selected < next_park_port_ && p >= next_park_port_)) {
         selected = p;
       }

@@ -102,7 +102,10 @@ blocks and lanes, with per-unit credits. The ALU and FPU may hold more credits
 than queue entries (`VX_CFG_DISPATCH_ALU_CREDITS`, `VX_CFG_DISPATCH_FPU_CREDITS`):
 an op whose queue is full then waits in its slice's one collector output
 register, and the slice's later ops wait behind it, as in the RTL
-([mechanism](microarchitecture.md#vortex-pipelinedatapath)).
+([mechanism](microarchitecture.md#vortex-pipelinedatapath)). A full-bandwidth
+ALU or FPU takes its ops straight off the queue, so the op it holds at its
+input (behind a busy divider, say) is the queue's head, one of its
+`VX_CFG_DISPATCH_QUEUE_SIZE` entries, as in `VX_dispatcher`'s elastic buffer.
 
 ### 3.7 ⑦ Execute
 

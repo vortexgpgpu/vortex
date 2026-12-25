@@ -124,6 +124,10 @@ void L2Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
 void L2Tlb::on_tick() {
   uint64_t cycle = SimPlatform::instance().cycles();
 
+  // Last cycle's megapage install lands before this cycle's lookups: the
+  // side array's entries and match vector are registered.
+  mega_.commit();
+
   // 1) Consume walker fills: install (faults install nothing) and queue
   // a response for every requester attached to the MSHR entry.
   if (!PtwRspIn.empty()) {
