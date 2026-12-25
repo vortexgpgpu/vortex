@@ -54,9 +54,9 @@
   <text x="428"  y="88" class="tb">ALN</text>
   <text x="428"  y="110" class="ts">align the addend to the</text>
   <text x="428"  y="126" class="ts">product's exponent</text>
-  <text x="428"  y="148" class="ts">F32: one barrel shift</text>
-  <text x="428"  y="170" class="ts">F64: coarse shift, register,</text>
-  <text x="428"  y="186" class="ts">fine shift</text>
+  <text x="428"  y="148" class="ts">one barrel shift, or (F64 or</text>
+  <text x="428"  y="170" class="ts">a spare MUL cycle) coarse</text>
+  <text x="428"  y="186" class="ts">shift, register, fine shift</text>
   <text x="428"  y="214" class="ts">exact: the sticky bit is</text>
   <text x="428"  y="230" class="ts">taken from the fully</text>
   <text x="428"  y="246" class="ts">shifted value</text>
@@ -66,11 +66,12 @@
   <text x="624"  y="110" class="ts">add or subtract product</text>
   <text x="624"  y="126" class="ts">and aligned addend</text>
   <text x="624"  y="148" class="ts">leading-zero count of the</text>
-  <text x="624"  y="164" class="ts">sum</text>
-  <text x="624"  y="192" class="ts">the product is never</text>
-  <text x="624"  y="208" class="ts">rounded on its own: one</text>
-  <text x="624"  y="224" class="ts">rounding for the whole</text>
-  <text x="624"  y="240" class="ts">a × b + c</text>
+  <text x="624"  y="164" class="ts">sum; a register between</text>
+  <text x="624"  y="180" class="ts">them on a spare MUL cycle</text>
+  <text x="624"  y="208" class="ts">the product is never</text>
+  <text x="624"  y="224" class="ts">rounded on its own: one</text>
+  <text x="624"  y="240" class="ts">rounding for the whole</text>
+  <text x="624"  y="256" class="ts">a × b + c</text>
 
   <rect x="808"  y="64" width="176" height="230" rx="6" class="unit"/>
   <text x="820"  y="88" class="tb">NRM</text>
@@ -109,7 +110,7 @@
 
   <!-- ══════════ budget table ══════════ -->
   <text x="24" y="336" class="tb">Cycles per stage</text>
-  <text x="250" y="336" class="tt">MUL = LATENCY − (INI + ALN + ACC + NRM + RND1 + RND2); gold = the stages that differ by format</text>
+  <text x="250" y="336" class="tt">MUL = LATENCY − (INI + ALN + ACC + NRM + RND1 + RND2); gold = the stages that differ by format or LATENCY</text>
   <text x="24" y="372" class="th">F32 core — LATENCY 8 (soft, F32 build)</text>
   <rect x="24" y="380" width="176" height="28" class="cell"/>
   <text x="112" y="400" class="num" text-anchor="middle">1</text>
@@ -129,11 +130,11 @@
   <rect x="24" y="438" width="176" height="28" class="cell"/>
   <text x="112" y="458" class="num" text-anchor="middle">1</text>
   <rect x="220" y="438" width="176" height="28" class="cellh"/>
-  <text x="308" y="458" class="num" text-anchor="middle">5</text>
+  <text x="308" y="458" class="num" text-anchor="middle">4</text>
   <rect x="416" y="438" width="176" height="28" class="cellh"/>
   <text x="504" y="458" class="num" text-anchor="middle">2</text>
-  <rect x="612" y="438" width="176" height="28" class="cell"/>
-  <text x="700" y="458" class="num" text-anchor="middle">1</text>
+  <rect x="612" y="438" width="176" height="28" class="cellh"/>
+  <text x="700" y="458" class="num" text-anchor="middle">2</text>
   <rect x="808" y="438" width="176" height="28" class="cell"/>
   <text x="896" y="458" class="num" text-anchor="middle">1</text>
   <rect x="1004" y="438" width="176" height="28" class="cell"/>
@@ -144,11 +145,11 @@
   <rect x="24" y="496" width="176" height="28" class="cell"/>
   <text x="112" y="516" class="num" text-anchor="middle">1</text>
   <rect x="220" y="496" width="176" height="28" class="cellh"/>
-  <text x="308" y="516" class="num" text-anchor="middle">9</text>
+  <text x="308" y="516" class="num" text-anchor="middle">8</text>
   <rect x="416" y="496" width="176" height="28" class="cellh"/>
   <text x="504" y="516" class="num" text-anchor="middle">2</text>
-  <rect x="612" y="496" width="176" height="28" class="cell"/>
-  <text x="700" y="516" class="num" text-anchor="middle">1</text>
+  <rect x="612" y="496" width="176" height="28" class="cellh"/>
+  <text x="700" y="516" class="num" text-anchor="middle">2</text>
   <rect x="808" y="496" width="176" height="28" class="cell"/>
   <text x="896" y="516" class="num" text-anchor="middle">1</text>
   <rect x="1004" y="496" width="176" height="28" class="cell"/>

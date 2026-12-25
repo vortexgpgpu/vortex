@@ -286,6 +286,1547 @@
     }
   },
   "fpu": {
+    "accepted": {
+      "against": "94a25359c883059776781e3a71ed5a1127f5798e",
+      "regressions": [
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_4.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_5.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_6.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_7.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_8.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_9.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_10.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_11.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_12.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_13.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_14.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_15.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_16.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_17.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_18.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_19.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_20.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_21.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_22.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_23.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_24.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_25.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_26.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_27.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_28.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_29.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_30.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_31.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_4.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_5.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_6.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_7.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_8.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_9.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_10.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_11.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_12.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_13.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_14.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_15.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_16.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_17.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_18.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_19.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_20.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_21.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_22.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_23.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_24.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_25.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_26.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_27.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_28.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_29.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_30.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_31.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_4.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_5.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_6.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_7.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_8.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_9.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_10.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_11.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_12.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_13.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_14.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_15.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_16.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_17.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_18.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_19.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_20.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_21.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_22.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_23.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_24.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_25.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_26.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_27.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_28.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_29.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_30.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_31.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_4.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_5.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_6.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_7.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_8.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_9.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_10.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_11.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_12.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_13.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_14.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_15.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_16.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_17.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_18.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_19.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_20.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_21.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_22.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_23.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_24.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_25.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_26.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_27.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_28.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_29.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_30.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 20,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_31.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_4.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_5.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_6.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_7.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_8.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_9.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_10.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_11.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_12.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_13.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_14.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_15.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_16.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_17.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_18.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_19.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_20.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_21.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_22.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_23.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_24.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_25.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_26.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_27.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_28.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_29.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_30.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_31.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_4.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_5.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_6.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_7.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_8.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_9.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_10.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_11.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_12.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_13.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_14.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_15.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_16.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_17.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_18.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_19.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_20.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_21.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_22.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_23.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_24.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_25.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_26.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_27.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_28.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_29.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_30.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_1.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_31.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_4.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_5.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_6.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_7.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_8.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_9.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_10.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_11.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_12.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_13.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_14.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_15.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_16.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_17.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_18.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_19.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_20.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_21.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_22.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_23.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_24.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_25.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_26.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_27.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_28.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_29.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_30.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_2.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_31.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_4.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_5.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_6.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_7.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_8.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_9.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_10.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_11.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_12.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_13.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_14.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_15.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_16.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_17.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_18.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_19.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_20.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_21.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_22.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_23.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_24.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_25.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_26.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_27.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_28.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_29.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_30.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "fpu_unit/g_blocks_3.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_31.fma32/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d"
+        }
+      ]
+    },
     "clock_mhz": 300,
     "config_hash": "1c52647af44bbe70",
     "configs": "-DVX_CFG_FPU_TYPE_STD",
@@ -294,36 +1835,36 @@
     "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_FPU_TYPE_STD",
     "result": {
       "bram": 0.0,
-      "build_time_s": 280,
-      "deep_endpoints": 731560,
+      "build_time_s": 230,
+      "deep_endpoints": 717864,
       "deepest_paths": [
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[21]",
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[22]",
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[21]",
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[22]",
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[21]",
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_2.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[22]",
-        "24  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_3.g_fma_d.fma64/g_rtl.core/pipe_acc/g_pipe.g_no_reset.pipe.d[20]"
+        "24  dispatch_data[4161] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_0.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[193]",
+        "24  dispatch_data[4161] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_0.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[194]",
+        "24  dispatch_data[4161] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_0.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[195]",
+        "24  dispatch_data[4225] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_1.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[193]",
+        "24  dispatch_data[4225] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_1.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[194]",
+        "24  dispatch_data[4225] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_1.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[195]",
+        "24  dispatch_data[4289] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_2.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[193]",
+        "24  dispatch_data[4289] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_2.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[194]",
+        "24  dispatch_data[4289] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_2.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[195]",
+        "24  dispatch_data[4353] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fdivsqrt.g_units_3.fdiv_sqrt_unit/pre_reg/g_pipe.g_no_reset.pipe.d[193]"
       ],
       "dsp": 1024,
-      "endpoints": 1547860,
+      "endpoints": 1546196,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 1650076,
+      "ff": 1648412,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 2803035,
+      "lut": 2807823,
       "lutram": 294,
       "max_levels": 24,
       "pred_fmax_mhz": 240.6,
-      "risk_endpoints": 4488,
+      "risk_endpoints": 4360,
       "tied_bits": 0,
       "tied_ports": [],
       "units": {
@@ -336,15 +1877,15 @@
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fdivsqrt_g_units_*_fdiv_sqrt_unit/ini_reg": 18,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fdivsqrt_g_units_*_fdiv_sqrt_unit/nrm_reg": 22,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fdivsqrt_g_units_*_fdiv_sqrt_unit/pre_reg": 24,
-        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_fma32/g_rtl_core/pipe_acc": 16,
-        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_fma32/g_rtl_core/pipe_aln": 15,
+        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_fma32/g_rtl_core/g_acc_split_pipe_acc1": 13,
+        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_fma32/g_rtl_core/g_align_split_pipe_aln1": 11,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_fma32/g_rtl_core/pipe_ini": 12,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_fma32/g_rtl_core/pipe_nrm": 10,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_fma32/g_rtl_core/pipe_rnd": 8,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_fma32/g_rtl_core/pipe_rnd1": 13,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_g_fma_d_fma64/g_rtl_core": 16,
+        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_g_fma_d_fma64/g_rtl_core/g_acc_split_pipe_acc1": 20,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_g_fma_d_fma64/g_rtl_core/g_align_split_pipe_aln1": 12,
-        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_g_fma_d_fma64/g_rtl_core/pipe_acc": 24,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_g_fma_d_fma64/g_rtl_core/pipe_ini": 11,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_g_fma_d_fma64/g_rtl_core/pipe_nrm": 10,
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/g_fma_g_units_*_g_fma_d_fma64/g_rtl_core/pipe_rnd": 12,
@@ -353,7 +1894,7 @@
         "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_std/rsp_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 14
       },
       "uram": 0,
-      "watch_endpoints": 800808,
+      "watch_endpoints": 798760,
       "watch_levels": 8
     }
   },
