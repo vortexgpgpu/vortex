@@ -184,7 +184,7 @@ module VX_decode import
             `ifdef VX_CFG_TCU_UMMA_ENABLE
                 is_fp_inst |= (funct7 == 7'h05) && !funct3[1];
             `endif
-            `ifdef TCU_WARP_WGMMA
+            `ifdef TCU_WARP_WGMMA_ENABLE
                 // WG_COMMIT and WG_WAIT name a barrier
                 is_fp_inst &= ~((funct7 == 7'h02) && ((funct3 == 3'h3) || (funct3 == 3'h4)));
             `endif
@@ -1048,7 +1048,7 @@ module VX_decode import
                             `USED_IREG (rs1);
                         end else
                     `endif
-                    `ifdef TCU_WARP_WGMMA
+                    `ifdef TCU_WARP_WGMMA_ENABLE
                         if ((funct3 == 3'h3) && is_rd_zero) begin
                             // WG_COMMIT: rs1 = barrier, rs2 = {phase, participants}.
                             // It takes a result slot like an MMA, so it carries
@@ -1078,7 +1078,7 @@ module VX_decode import
                             // Sparse variants live in a separate op_type so
                             // tcu_args_t doesn't carry a per-uop is_sparse bit.
                             if (rs2[0]) begin
-                        `ifdef TCU_WARP_WGMMA
+                        `ifdef TCU_WARP_WGMMA_ENABLE
                                 op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA_SP)
                                                     : INST_OP_BITS'(INST_TCU_WMMA_SP);
                         `else
@@ -1090,7 +1090,7 @@ module VX_decode import
                             end else
                     `endif
                             begin
-                        `ifdef TCU_WARP_WGMMA
+                        `ifdef TCU_WARP_WGMMA_ENABLE
                                 op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA)
                                                     : INST_OP_BITS'(INST_TCU_WMMA);
                         `else

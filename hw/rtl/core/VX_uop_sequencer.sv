@@ -128,12 +128,12 @@ module VX_uop_sequencer import
     // ------------------------------------------------------------------
     assign uop_in_valid[UOP_TCU] = (uop_in_data.ex_type == EX_TCU)
         && (uop_in_data.op_type == INST_TCU_WMMA
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         || uop_in_data.op_type == INST_TCU_WGMMA
     `endif
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         || uop_in_data.op_type == INST_TCU_WMMA_SP
-      `ifdef TCU_WARP_WGMMA
+      `ifdef TCU_WARP_WGMMA_ENABLE
         || uop_in_data.op_type == INST_TCU_WGMMA_SP
       `endif
     `endif

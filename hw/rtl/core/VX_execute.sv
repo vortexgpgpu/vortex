@@ -78,7 +78,7 @@ import VX_tcu_pkg::*;
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_bbuf_ready,
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_cta_conflict,
     VX_mem_bus_if.master    tcu_abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS],
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     VX_txbar_bus_if.master  tcu_txbar_bus_if [`VX_CFG_NUM_TCU_BLOCKS],
 `endif
 `ifdef PERF_ENABLE
@@ -175,7 +175,7 @@ import VX_tcu_pkg::*;
         .bbuf_ready       (tcu_bbuf_ready),
         .cta_conflict     (tcu_cta_conflict),
         .abuf_lmem_if     (tcu_abuf_lmem_if),
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         .txbar_bus_if     (tcu_txbar_bus_if),
     `endif
     `ifdef PERF_ENABLE

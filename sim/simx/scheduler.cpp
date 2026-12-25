@@ -267,7 +267,11 @@ void Scheduler::check_stall_timeout() {
   if (cta_fire_cnt_ != 0) {
     timeout_enable_ = true;
   }
-  bool all_stalled = active_warps_.any() && (active_warps_ == stalled_warps_);
+  // Barrier traffic from asynchronous units (DXA, tc.commit) is progress
+  // while every warp waits; the barrier unit may tick after this unit, so
+  // its activity of the last cycle counts too.
+  bool bar_active = SimPlatform::instance().cycles() <= barrier_unit_->last_active() + 1;
+  bool all_stalled = active_warps_.any() && (active_warps_ == stalled_warps_) && !bar_active;
   if (!timeout_enable_ || !all_stalled) {
     timeout_ctr_ = 0;
     return;
