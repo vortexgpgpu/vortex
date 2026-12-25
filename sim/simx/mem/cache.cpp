@@ -920,6 +920,7 @@ protected:
     // perf_stats_ survives: the MPM counters run from device reset.
     pending_mshr_size_ = 0;
     mshr_occupancy_ = 0;
+    mreq_resv_full_ = false;
     pending_amo_probes_ = 0;
     pipe_core_lines_.clear();
     lookup_releases_.clear();
@@ -994,6 +995,10 @@ protected:
     // MSHR occupancy is a registered count: slots a forward, replay or
     // release frees this tick admit a new request only from the next one.
     mshr_occupancy_ = mshr_.size() + pending_mshr_size_;
+    // The write-back admission flag is registered too: it holds a core
+    // request from the cycle after the requests that pass its limits leave
+    // the pipe (g_mreq_resv's flag registers).
+    mreq_resv_full_ = this->mreqResvFull();
 
     // Process next request at the head of the pipeline. A head that cannot
     // retire stalls the whole pipeline, its input stage included: a bubble
@@ -1269,7 +1274,7 @@ private:
 
     // 3) core request
     if (!this->core_req_in.empty()) {
-      if (this->mreqResvFull()) {
+      if (mreq_resv_full_) {
         return;
       }
 #if VX_CFG_EXT_A_ENABLED
@@ -2507,6 +2512,7 @@ private:
   MSHR mshr_;
   uint32_t pending_mshr_size_;
   uint32_t mshr_occupancy_;
+  bool mreq_resv_full_ = false;  // mreqResvFull() at the start of the tick
   uint32_t pending_amo_probes_; // AmoProbe requests in the pipe, each holding a table reservation
   // {set, tag, sector} of Core requests inside the pipe: their MSHR entries
   // exist only from pipe exit, so ordering checks against in-flight lines
