@@ -144,13 +144,17 @@ inline constexpr uint32_t DCACHE_BLOCK_PORTS = VX_CFG_DCACHE_NUM_REQS / VX_CFG_N
 static_assert(DCACHE_BLOCK_PORTS * VX_CFG_NUM_LSU_BLOCKS == VX_CFG_DCACHE_NUM_REQS,
               "the dcache ports must split evenly among the LSU blocks");
 // The LSU block a dcache path level belongs to, or DCACHE_PATH_CORE_LEVEL for
-// the core-wide ones: the dMMU's, the links' and, on a shared dcache, the
-// stores', which count from the arbiters on. A barrier waits on the
-// core-wide levels and on its warp's blocks.
+// the core-wide ones: the dMMU's, the links' and, on a shared dcache whose
+// ports have no request stage, the stores', counted in the input arbiters as
+// the RTL counts them for the whole core. With a request stage, a lane's
+// count starts at the arbiter's grant and ends past the stage, which the RTL
+// counts per LSU block; the requests still in the arbiters are the core's
+// path fence's. A barrier waits on the core-wide levels and on its warp's
+// blocks.
 inline constexpr uint32_t DCACHE_PATH_CORE_LEVEL = VX_CFG_NUM_LSU_BLOCKS;
 inline constexpr uint32_t dcache_path_level_block(uint32_t level) {
-  return (level < DCACHE_PATH_ARB_BASE || DCACHE_SHARED) ? DCACHE_PATH_CORE_LEVEL
-                                                         : (level - DCACHE_PATH_ARB_BASE) / DCACHE_BLOCK_PORTS;
+  return (level < DCACHE_PATH_ARB_BASE || !DCACHE_STAGED) ? DCACHE_PATH_CORE_LEVEL
+                                                          : (level - DCACHE_PATH_ARB_BASE) / DCACHE_BLOCK_PORTS;
 }
 
 // Under VM, a socket's unit MMU translates the memory ports of its
