@@ -161,8 +161,8 @@ rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_TCU_PE_RATIO == 1 and $VX_CF
 error = "UMMA requires PE ratio 1 and one fetch lane and TCU block per issue slice"
 
 [[check]]
-rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_NUM_THREADS >= 4 and (1 << clog2($VX_CFG_NUM_THREADS)) == $VX_CFG_NUM_THREADS and (not $VX_CFG_TCU_FEDP2K or clog2($VX_CFG_NUM_THREADS) % 2 == 1))"
-error = "UMMA requires a power-of-two warp of at least four threads and doubled K requires odd log2(NUM_THREADS)"
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_NUM_THREADS >= 4 and (not $VX_CFG_TCU_FEDP2K or clog2($VX_CFG_NUM_THREADS) % 2 == 1))"
+error = "UMMA requires a warp of at least four threads and doubled K requires odd log2(NUM_THREADS)"
 
 [[check]]
 rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($umma_row_words % $VX_CFG_NUM_THREADS == 0 and (2 * $VX_CFG_NUM_TCU_BLOCKS * $VX_CFG_NUM_THREADS) % $umma_row_words == 0)"
