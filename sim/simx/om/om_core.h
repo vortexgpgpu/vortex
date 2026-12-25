@@ -73,6 +73,10 @@ public:
   // until the OM side has been flushed.
   SimPortInArray<MemReq> aperture_in;
   SimPortInArray<uint32_t> flush_req_in;
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+  // The raster engine's early-Z write leg is busy (sent on change).
+  SimPortIn<bool> earlyz_wr_busy_in;
+#endif
   SimPortOutArray<bool> flush_ack_out;
 
   // Memory ports to the ocache. Size = OCACHE_NUM_REQS.

@@ -294,4 +294,73 @@ void Rasterizer::renderPrimitive(uint32_t x,
                                   shader_cb_(pos_mask, bcoords, prim_id, cb_arg_);
                                 });
 }
+
+///////////////////////////////////////////////////////////////////////////////
+
+EarlyZCount earlyz_ordered(const EarlyZDraw& draw, uint32_t* zbuf, uint32_t zpitch,
+                           uint32_t zsample_stride) {
+  EarlyZCount count;
+  const bool msaa = (draw.samples > 1);
+  const uint32_t pos_mask_bits = (1u << (VX_RASTER_DIM_BITS - 1)) - 1;
+  const auto* headers = reinterpret_cast<const rast_bin_header_t*>(draw.tilebuf);
+  const auto* pids = reinterpret_cast<const uint32_t*>(draw.tilebuf + draw.num_bins * sizeof(rast_bin_header_t));
+
+  // One covered sample: test it against the depth every earlier fragment left.
+  auto test = [&](const rast_prim_t& prim, uint32_t X, uint32_t Y, uint32_t k) {
+    uint32_t& word = zbuf[k * zsample_stride + Y * zpitch + X];
+    const int32_t zoff = msaa ? earlyz_sample_offset(prim.attribs.z, k) : 0;
+    const uint32_t cand = earlyz_depth(prim.attribs.z, int(X), int(Y), zoff);
+    ++count.tested;
+    if (!earlyz_pass(draw.depth_func, cand, word & OM_DEPTH_MASK)) {
+      ++count.culled;
+    } else if (draw.depth_write) {
+      word = (word & ~uint32_t(OM_DEPTH_MASK)) | cand;
+    }
+  };
+
+  // A pixel has one bin, and a bin lists its primitives in primitive order, so
+  // walking each bin's list in turn visits every sample's fragments in order.
+  for (uint32_t b = 0; b < draw.num_bins; ++b) {
+    const uint32_t bx = uint32_t(headers[b].bin_x) << draw.tile_logsize;
+    const uint32_t by = uint32_t(headers[b].bin_y) << draw.tile_logsize;
+    for (uint32_t i = 0; i < headers[b].pids_count; ++i) {
+      const uint32_t pid = pids[headers[b].pids_offset + i];
+      const rast_prim_t& prim = draw.prims[pid];
+      const gfx_rast::RastConfig cfg = gfx_rast::rast_prim_config(
+          {draw.tile_logsize, draw.scissor_left, draw.scissor_top, draw.scissor_right, draw.scissor_bottom},
+          prim.scissor_x, prim.scissor_y);
+      auto quad_origin = [&](uint32_t pos_mask, uint32_t& qx, uint32_t& qy) {
+        qx = ((pos_mask >> 4) & pos_mask_bits) << 1;
+        qy = ((pos_mask >> (4 + (VX_RASTER_DIM_BITS - 1))) & pos_mask_bits) << 1;
+      };
+      if (msaa) {
+        gfx_rast::rast_walk_primitive_msaa(cfg, bx, by, pid, prim.edges,
+          [&](uint32_t pos_mask, const vec3e_t*, const uint32_t* sample_masks, uint32_t) {
+            uint32_t qx, qy;
+            quad_origin(pos_mask, qx, qy);
+            for (uint32_t p = 0; p < 4; ++p) {
+              for (uint32_t k = 0; k < draw.samples; ++k) {
+                if ((sample_masks[p] >> k) & 1) {
+                  test(prim, qx + (p & 1), qy + (p >> 1), k);
+                }
+              }
+            }
+          });
+      } else {
+        gfx_rast::rast_walk_primitive(cfg, bx, by, pid, prim.edges,
+          [&](uint32_t pos_mask, const vec3e_t*, uint32_t) {
+            uint32_t qx, qy;
+            quad_origin(pos_mask, qx, qy);
+            for (uint32_t p = 0; p < 4; ++p) {
+              if ((pos_mask >> p) & 1) {
+                test(prim, qx + (p & 1), qy + (p >> 1), 0);
+              }
+            }
+          });
+      }
+    }
+  }
+  return count;
+}
+
 } // namespace vortex
