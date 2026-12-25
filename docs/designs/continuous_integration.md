@@ -393,8 +393,9 @@ nowhere.
 
 The opt-in tier `long` covers cases that exceed the hosted time or memory
 budget. The Vulkan software rasterizer scenarios in `ci/testcases/vulkan_long.yaml`
-take 2.6–10.2 h each on SimX. `ci/testcases/h200.yaml` checks DXA parity
-on one `h200s` core and runs a copy across both `h200g2` groups on SimX.
+take 2.6–10.2 h each on SimX. `ci/testcases/h200.yaml` runs a GEMM fed by
+DXA copies and a UMMA GEMM on RTL on one `h200s` core, with no SimX
+comparison, and the DXA GEMM across both `h200g2` groups on SimX.
 The profile smoke tests separately run vecadd and sgemm.
 `.github/workflows/long_tier.yml` runs one job per case on the self-hosted
 runner with the case's profile set before configure and its own timeout. Its weekly schedule runs only once the

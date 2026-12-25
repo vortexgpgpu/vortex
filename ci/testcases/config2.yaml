@@ -11,6 +11,17 @@ tests:
   drivers:
   - xrt
   app: printf
+# More harts than console slots: harts share a ring and fill it faster than
+# the host drains it, so bytes are dropped and counted.
+- id: printf-2
+  via: blackbox
+  drivers:
+  - simx
+  app: printf
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
+  shape:
+    cores: 4
+    l2cache: true
 - id: diverge-2
   via: blackbox
   drivers:

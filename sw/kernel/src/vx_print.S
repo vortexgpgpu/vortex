@@ -26,7 +26,7 @@
 //                                          // bytes dropped because ring full)
 //
 // On a full ring (wr - rd == RING) the byte is DROPPED and lost[slot] is
-// atomically incremented; vx_putchar NEVER blocks. The host drains the ring
+// incremented; vx_putchar NEVER blocks. The host drains the ring
 // in its CP launch-wait poll (and post-launch), and surfaces lost[] as
 // "[#N: lost K bytes]" alongside the drained text. Matches CUDA / HIP
 // printf semantics — bounded buffer, lossy, with an overflow indicator;
@@ -65,12 +65,16 @@ vx_putchar:                                     // a0 = character
     sw    t5, 0(t3)                             // publish wr+1
     ret
 .Lvx_putchar_drop:
-    // Ring full: drop the byte, atomically bump lost[slot] so the host
-    // can surface "[#N: lost K bytes]" on the next drain. Atomic because
-    // multiple harts can share a slot when total_harts > SLOTS.
+    // Ring full: drop the byte, bump lost[slot] so the host can surface
+    // "[#N: lost K bytes]" on the next drain. A load, add and store, not an
+    // atomic: no cache holds the console buffer, and an atomic that reaches
+    // memory uncached is not applied, so it would never count. Harts sharing
+    // a slot (total_harts > SLOTS) that drop at once can count one byte.
     li    a1, (VX_MEM_IO_COUT_SLOTS*8 + VX_MEM_IO_COUT_SLOTS*VX_MEM_IO_COUT_RING)
     add   a1, a1, t1                            // a1 = &lost[0]
     add   a1, a1, t2                            // + slot*4 = &lost[slot]
     li    a2, 1
-    amoadd.w zero, a2, (a1)                     // lost[slot] += 1
+    lw    t5, 0(a1)
+    add   t5, t5, a2
+    sw    t5, 0(a1)                             // lost[slot] += 1
     ret

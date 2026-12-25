@@ -928,6 +928,7 @@ sizes must be powers of two ≥ 2 (static asserts).
 | `parity-vm-vecadd-wide-socket2` | `check: sim_gate`, two cores per socket | the socket dMMU and iMMU shared by both cores' lanes |
 | `vm-rtu` | `rt_smoke`, `EXT_RTU`, randomized VA | rtcache misses through the socket unit MMU |
 | `vm-dxa` | `sgemm2_dxa`, `EXT_DXA`, randomized VA | DXA gmem reads through the socket unit MMU |
+| `vm-dxa_overlap-row` | `dxa_overlap`, 3 DXA workers on 2 ports, row packing, 2 contexts, randomized VA | translation on both DXA read ports, an uneven worker split |
 | `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: sim_gate`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
 | `vm-tex` | `gfx_tex`, `EXT_TEX`, randomized VA | tcache misses through the socket unit MMU |
 | `parity-vm-gfx_tex` | `check: sim_gate`, TEX | unit-MMU texture timing, simx vs rtlsim |
