@@ -112,11 +112,14 @@ instructions stay 32-bit encodings; there is no compressed form.
 The windows apply to the fields of the expanded instruction. A compressed form
 can put a register in another field than its 32-bit form: `c.mv rd, rs` expands
 to `add rd, x0, rs` (the source in rs2), and LLVM compresses `add rd, rs1, rd`
-to `c.add rd, rs1` by swapping the sources. Hand-written windowed asm is
-therefore assembled under `.option norvc` (`tests/regression/rwin`, the sgemmx
-main loop), and the compiler keeps an instruction whose registers are windowed
-in its 32-bit form (vortexgpgpu/llvm#6 with its compression fix; without it the
-C builds of `sgemmx` and, at XLEN 64, `rp_softmax` read a wrong register).
+to `c.add rd, rs1` by swapping the sources. The compiler keeps an instruction
+whose registers are windowed in its 32-bit form unless the compressed form
+expands to the instruction itself, field for field (vortexgpgpu/llvm#6 with its
+compression fix; without it the C builds of `sgemmx` and, at XLEN 64,
+`rp_softmax` read a wrong register). The assembler applies the same rule to
+the instruction after a `vx_rpfx` that sets a nonzero window; hand-written code
+under a sticky window is written as `.insn` or assembled under `.option norvc`
+(§2.7).
 
 The cost of C on window code is in the front end, not in the instruction
 count. The 32-bit instructions the compiler keeps shift the code's alignment:
@@ -158,9 +161,7 @@ windows. The code it emits keeps:
 - the windows equal at `vx_split` and `vx_join`, as the warp's two paths share
   one window state (§2.2).
 
-Hand-written assembly that sets windows must restore window 0 before
-compiled code runs (`tests/regression/rwin/kernel.cpp` ends every asm block
-with `vx_rwin 0, 0, 0, 0`).
+Hand-written assembly follows the rules of §2.7.
 
 ### 2.6 Loading a kernel on a device with fewer registers
 
@@ -185,6 +186,43 @@ built for more registers than the device has that names no more loads, with
 a warning. The bare simulators (`simx`/`rtlsim` given a `.vxbin`) abort on
 the same check. An image without the trailer, from a compiler without the
 note or with no window code, loads as before.
+
+### 2.7 Hand-written assembly
+
+The compiler sees an inline asm statement as one opaque instruction, assembled
+in window 0. Asm that uses windows, inline or in a `.S` file, keeps these
+rules:
+
+1. **Window 0 at entry and at exit.** The compiler puts every window at 0
+   before an inline asm statement and assumes 0 after it; a `.S` function is
+   entered by a call and returns, both in window 0. Asm that sets a sticky
+   window (`vx_rwin`) restores `vx_rwin 0, 0, 0, 0` before it ends
+   (`tests/regression/rwin/kernel.cpp`, the sgemmx main loop). A `vx_rpfx`
+   applies to the next instruction only and needs no restore.
+2. **After a prefix, only a field-preserving compressed form.** The windows
+   apply to the fields of a compressed instruction's expansion (§2.3). With C,
+   the assembler compresses the instruction after a `vx_rpfx` with a nonzero
+   window only when the expansion is the instruction itself, the rule it
+   applies to an instruction naming `x32` and up (so `vx_rpfx 0, 1, 0, 0;
+   mv a0, a2` stays a 32-bit `addi`, not a `c.mv` that would read `a2` through
+   rs2's window). Under a sticky window, every instruction is exposed: write it
+   as `.insn` or under `.option norvc`.
+3. **Every register written under a window is an output or a clobber.** A
+   register the asm writes through a window is `x(32w + f)`, not the field's
+   window-0 name: declare that register (`"x255"` for field 31 in window 7,
+   `tests/regression/kernel_regs`), or the compiler may keep a live value
+   there across the asm.
+4. **Every register read under a window is an input.** A value the asm reads
+   through a window must be bound to that register (a register variable or a
+   constraint), or the compiler may not have it there.
+5. **Prefer `.insn` to assembler directives inside windowed code.** An
+   instruction written as `.insn` is never compressed and needs no
+   `.option push/norvc/pop` around it. The compiler measures an inline asm by
+   its statements to place its window writes on fetch-pair parity (§4.1):
+   directives that emit nothing (`.option`, `.set`, `.equ`, `.type`), labels
+   and comments count 0 bytes, every other statement counts as a 4-byte
+   instruction (`.space n` as n bytes). Data and alignment directives inside
+   an asm break that estimate.
 
 ## 3. How does it work?
 
