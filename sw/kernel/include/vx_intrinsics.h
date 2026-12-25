@@ -721,7 +721,8 @@ inline float vx_packlh_f(const void* base, size_t stride) {
 #define __VX_FREGS4(a, b, c, d) "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d)
 #define __VX_FREGS8(a, b, c, d, e, f, g, h) "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d), \
                                             __VX_HI(e), __VX_HI(f), __VX_HI(g), __VX_HI(h)
-// vx_rpfx rd, rs1, rs2, rs3 windows: the load's rd, the store's rs2
+// vx_rpfx rd, rs1, rs2, rs3 windows: the load's rd, the store's rs2.
+// __VX_HI and the prefixes stay defined: vx_umma.h's TMEM transfers use them.
 #define __VX_PFX_RD "vx_rpfx 1, 0, 0, 0\n\t"
 #define __VX_PFX_RS2 "vx_rpfx 0, 0, 1, 0\n\t"
 #endif
@@ -1058,41 +1059,6 @@ __attribute__((always_inline)) inline void vx_stm(const float (&v)[NR], const ui
 #undef __VX_FREGS2
 #undef __VX_FREGS4
 #undef __VX_FREGS8
-#undef __VX_HI_0
-#undef __VX_HI_1
-#undef __VX_HI_2
-#undef __VX_HI_3
-#undef __VX_HI_4
-#undef __VX_HI_5
-#undef __VX_HI_6
-#undef __VX_HI_7
-#undef __VX_HI_8
-#undef __VX_HI_9
-#undef __VX_HI_10
-#undef __VX_HI_11
-#undef __VX_HI_12
-#undef __VX_HI_13
-#undef __VX_HI_14
-#undef __VX_HI_15
-#undef __VX_HI_16
-#undef __VX_HI_17
-#undef __VX_HI_18
-#undef __VX_HI_19
-#undef __VX_HI_20
-#undef __VX_HI_21
-#undef __VX_HI_22
-#undef __VX_HI_23
-#undef __VX_HI_24
-#undef __VX_HI_25
-#undef __VX_HI_26
-#undef __VX_HI_27
-#undef __VX_HI_28
-#undef __VX_HI_29
-#undef __VX_HI_30
-#undef __VX_HI_31
-#undef __VX_HI
-#undef __VX_PFX_RD
-#undef __VX_PFX_RS2
 #endif
 
 #endif // __cplusplus
