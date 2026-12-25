@@ -367,6 +367,20 @@ tests:
     cores: 2
   env:
     VORTEX_RANDOMIZE_VA: 1
+# Three workers on two read ports, split unevenly (port 0 serves workers 0 and
+# 2, port 1 worker 1), each port translated by the socket MMU, and row packing
+# while a worker runs both of its transfer contexts.
+- id: vm-dxa_overlap-row
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_overlap
+  configs+: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DCACHE_NUM_BANKS=2
+    -DVX_CFG_NUM_DXA_CORES=3 -DVX_CFG_DXA_MEM_PORTS=2
+    -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_CONTEXTS=2
+  env:
+    VORTEX_RANDOMIZE_VA: 1
 - id: vm-tex
   via: blackbox
   drivers:

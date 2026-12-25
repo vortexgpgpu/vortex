@@ -41,8 +41,8 @@ VX_MEM_PAGE_TABLE_BASE_ADDR = "expr: 0x00000000F0000000 if ($XLEN == 64) else 0x
 VX_MEM_IO_COUT_ADDR         = "expr: $VX_MEM_IO_BASE_ADDR"
 # Console buffer — lossy per-hart stream rings.
 # Layout: wr[SLOTS] u32, rd[SLOTS] u32, data[SLOTS][RING], lost[SLOTS] u32.
-# Producer (vx_putchar) drops the byte on a full ring and atomically
-# increments lost[slot]; host drain reports "#N: lost K bytes" alongside
+# Producer (vx_putchar) drops the byte on a full ring and increments
+# lost[slot] (not atomically: harts sharing a slot can undercount); host drain reports "#N: lost K bytes" alongside
 # the drained stream. One slot per hart (hartid folded mod SLOTS). Matches
 # CUDA's cudaLimitPrintfFifoSize / HIP printf shape: bounded, non-blocking,
 # with an overflow indicator, so a printf-heavy launch can never deadlock

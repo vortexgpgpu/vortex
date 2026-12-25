@@ -198,9 +198,10 @@ configuration ends the build with the rule's message before anything compiles.
 `COND` may name only knobs the generator resolves: a rule that reaches an
 `[[extern]]` macro is an error. An unresolved header cannot evaluate a
 `[[check]]` under the `-D` flags it is compiled with, so the RTL that depends on
-the rule also asserts it. The one rule today rejects FPnew (`FPU_TYPE` FPNEW)
-with any `*_PE_RATIO` other than 1; `VX_fpu_fpnew` repeats it as a
-`STATIC_ASSERT`.
+the rule also asserts it. For example, one rule rejects FPnew (`FPU_TYPE`
+FPNEW) with any `*_PE_RATIO` other than 1, and `VX_fpu_fpnew` repeats it as a
+`STATIC_ASSERT`; another rejects an L2 slice binding without one bank and
+memory port per DRAM channel, which `Vortex.sv` repeats at elaboration.
 
 ---
 

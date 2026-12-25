@@ -287,22 +287,6 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .c_val (c_val_r),
         .d_val (d_val)
     );
-`elsif VX_CFG_TCU_FEDP_TYPE_BHF
-    VX_tcu_fedp_bhf #(
-        .INSTANCE_ID (INSTANCE_ID),
-        .LATENCY (FEDP_DEPTH),
-        .N (FEDP_K)
-    ) fedp (
-        .clk   (clk),
-        .reset (reset),
-        .enable(1'b1),
-        .fmt_s (fmt_s_r),
-        .fmt_d (fmt_d_r),
-        .a_row(a_row_r),
-        .b_col(b_col_r),
-        .c_val (c_val_r),
-        .d_val (d_val)
-    );
 `elsif VX_CFG_TCU_FEDP_TYPE_FPNEW
     VX_tcu_fedp_fpnew #(
         .INSTANCE_ID (INSTANCE_ID),

@@ -119,6 +119,7 @@ protected:
   std::vector<bool> claimed_;
   std::vector<int32_t> winner_;
   std::vector<uint32_t> written_;
+  BitVector<> served_; // select_pass's result, kept to reuse its storage
   struct RspReg {
     bool valid = false;
     LsuRsp   rsp;
@@ -174,11 +175,14 @@ protected:
   // writes disjoint units of the same word.
   // Lanes are numbered across the contexts, context 0's first. Lanes from
   // win_lanes on take no bank and go only as reads of a winner's word.
-  BitVector<> select_pass(const Request &r, const BitVector<> &pending, uint32_t win_lanes = ~0u) {
+  // The lanes are returned in served_, which the next call overwrites.
+  const BitVector<> &select_pass(const Request &r, const BitVector<> &pending, uint32_t win_lanes = ~0u) {
     constexpr uint32_t OTHER_WORD = 1u << 31;
     uint32_t L = config_.num_lanes;
     std::fill(winner_.begin(), winner_.end(), -1);
-    BitVector<> served(pending.size());
+    BitVector<> &served = served_;
+    served.resize(pending.size());
+    served.reset();
     // per bank, the units its lower pending lanes write, and whether one of
     // them is on another word than the first or does not store
     std::fill(written_.begin(), written_.end(), 0);
@@ -581,7 +585,7 @@ protected:
       return false;
     }
     // a split pair's first pass: context 1's lanes take no bank
-    auto served = this->select_pass(r, e.pending, r.split ? L : ~0u);
+    const auto &served = this->select_pass(r, e.pending, r.split ? L : ~0u);
     return this->issue_pass(e, served);
   }
 
@@ -890,7 +894,7 @@ public:
         bool read = is_plain_read(req);
         bool exclusive = req.is_amo() || (!VX_CFG_LMEM_RD_ROW_ENABLED && read);
         bool conflict = exclusive_claim || (exclusive && any_claim);
-        auto served = this->select_pass(e.s1, e.pending);
+        const auto &served = this->select_pass(e.s1, e.pending);
         for (uint32_t i = 0; i < config_.num_lanes; ++i) {
           if (served.test(i)) {
             conflict |= claimed_.at(this->bank_of(req.addrs.at(i)));

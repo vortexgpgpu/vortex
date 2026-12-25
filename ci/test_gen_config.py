@@ -94,6 +94,48 @@ def test_dxa_ports_only_need_socket_capacity_when_dxa_is_enabled():
         gc.resolve_config(VX_CONFIG, "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_MEM_PORTS=2", xlen=32)
 
 
+SLICE_BIND = "-DVX_CFG_L2_ENABLE -DVX_CFG_L2_SLICE_BIND=1"
+
+
+@pytest.mark.parametrize("cflags", [
+    "-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1",
+    "-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=64",
+])
+def test_slice_binding_resolves_at_its_bounds(cflags):
+    gc.resolve_config(VX_CONFIG, f"{SLICE_BIND} {cflags}", xlen=64)
+
+
+@pytest.mark.parametrize("cflags, xlen", [
+    ("-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=3", 64),     # not a power of two
+    ("-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=128", 64),   # more channels than Vortex.sv binds
+    ("-DVX_CFG_L2_NUM_BANKS=4", 64),                  # banks without a channel each
+    ("-DVX_CFG_L2_MEM_PORTS=1", 64),                  # channels without a port each
+    ("-DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32", 64),    # a block split across DRAM beats
+    ("-DVX_CFG_L2_SLICE_GRANULE=2147483648", 32),     # granule and channel bits past the address
+])
+def test_slice_binding_without_one_channel_per_bank_is_rejected(cflags, xlen):
+    with pytest.raises(ValueError, match="VX_CFG_L2_SLICE_BIND needs one L2 bank"):
+        gc.resolve_config(VX_CONFIG, f"{SLICE_BIND} {cflags}", xlen=xlen)
+
+
+@pytest.mark.parametrize("groups", [0, 3, 32])
+def test_dram_bank_groups_outside_the_timing_geometry_are_rejected(groups):
+    flags = f"-DVX_CFG_PLATFORM_MEMORY_BANK_GROUPS={groups}"
+    with pytest.raises(ValueError, match="VX_CFG_PLATFORM_MEMORY_BANK_GROUPS"):
+        gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    gc.resolve_config(VX_CONFIG, flags + " -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6", xlen=32)
+
+
+@pytest.mark.parametrize("window, ok", [(0, False), (1, True), (2147483647, True), (2147483648, False)])
+def test_dram_scheduler_window_fits_ramulator(window, ok):
+    flags = f"-DVX_CFG_PLATFORM_MEMORY_SCHED_WINDOW={window}"
+    if ok:
+        gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    else:
+        with pytest.raises(ValueError, match="VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=32)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],
