@@ -17,9 +17,14 @@ using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, UMMA
 // One K step: fedpK words per A row and per B column.
 constexpr uint32_t kStepBytes = wg_cfg::fedpK * 4;
 
-// The tc.commits on the done barrier, each one arrival beside the warps'.
+// The tc.commits on the done barrier, each one arrival beside the warps',
+// and the count each carries (another count than the barrier's is a negative
+// control for the tc.commit count check).
 #ifndef UMMA_COMMITS
 #define UMMA_COMMITS 1
+#endif
+#ifndef UMMA_COMMIT_COUNT
+#define UMMA_COMMIT_COUNT (num_warps + UMMA_COMMITS)
 #endif
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
@@ -99,7 +104,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       }
     }
     for (uint32_t c = 0; c < UMMA_COMMITS; ++c)
-      vortex::umma::commit(done_bar, num_warps + UMMA_COMMITS);
+      vortex::umma::commit(done_bar, UMMA_COMMIT_COUNT);
   }
   vx_barrier(done_bar, num_warps + UMMA_COMMITS);
 
