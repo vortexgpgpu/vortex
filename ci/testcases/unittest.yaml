@@ -283,8 +283,9 @@ tests:
   - id: hw-tcu-umma
     tier: full
     via: script
-    run: "make -C hw/unittest/tcu_umma run"
-    touches: [hw/rtl/tcu/VX_tcu_umma.sv, hw/rtl/tcu/VX_tcu_pkg.sv, hw/unittest/tcu_umma]
+    run: "make -C hw/unittest/tcu_umma run-widths"
+    touches: [hw/rtl/tcu/VX_tcu_umma.sv, hw/rtl/tcu/VX_tcu_pkg.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/libs/VX_rr_arbiter.sv,
+      hw/unittest/tcu_umma]
   - id: simx-umma-contract
     tier: full
     via: script

@@ -12,7 +12,7 @@
 # Optional: <dut>_CLOCKS, the DUT's clock ports besides clk as <port>=<MHz>,
 # each constrained asynchronous to clk (project.sdc), as in the Xilinx catalog.
 
-DUTS := cache core cp cp_dma fpu_unit kmu llc lmem noc tcu tcu_fedp tcu_umma gfx gfxvm tex raster om rtu geom geom_core dxa tfu vm tensor top vortex display
+DUTS := cache core cp cp_dma fpu_unit kmu llc lmem noc tcu tcu_fedp tcu_umma tcu_umma_tbuf gfx gfxvm tex raster om rtu geom geom_core dxa tfu vm tensor top vortex display
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -70,6 +70,11 @@ tcu_fedp_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE
 tcu_umma_TOP := VX_tcu_umma_top
 tcu_umma_INC := -I$(UNITTEST_DIR)/tcu_umma
 tcu_umma_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA
+
+# The UMMA engine with its tile buffers, as the Xilinx catalog's tcu_umma_tbuf.
+tcu_umma_tbuf_TOP := VX_tcu_umma_tbuf_top
+tcu_umma_tbuf_INC := $(tcu_umma_INC)
+tcu_umma_tbuf_CFG := $(tcu_umma_CFG)
 
 gfx_TOP := VX_gfx_top
 gfx_INC := -I$(UNITTEST_DIR)/gfx

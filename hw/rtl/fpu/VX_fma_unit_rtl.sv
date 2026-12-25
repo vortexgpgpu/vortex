@@ -53,18 +53,22 @@ module VX_fma_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // Latency parameters
     // =========================================================================
     localparam INI_LATENCY = 1;
-    // The align barrel shifter is the FMA's routing-critical path only at the F64
-    // width, so it is split into coarse+fine (2 stages) for F64 and left as a
-    // single stage for F32 (which already meets timing) to avoid a needless
-    // pipeline register and its area. Format is keyed off the significand width.
-    localparam ALN_LATENCY = (MAN_BITS + 1 > 24) ? 2 : 1;
-    localparam ACC_LATENCY = 1;
     localparam NRM_LATENCY = 1;
     // ROUND is split into 2 register stages (RND1: select-add round + IEEE
     // subnormal denormalize-shift; RND2: subnormal round-add + result pack) so the
     // deep round cloud closes 300 MHz. The extra cycle is reclaimed from the
     // over-provisioned MUL pipeline, so the externally observed LATENCY is unchanged.
     localparam RND_LATENCY = 2;
+    // The align barrel shifter is split into coarse+fine (2 stages) at the F64
+    // width, where it is the routing-critical path. The MUL pipeline is padding
+    // past the multiply's own depth (LATENCY_IMUL), so a LATENCY with cycles to
+    // spare also gives F32 the split align, and then splits ACCUMULATE between
+    // its adders and the LZC; each takes a MUL cycle and LATENCY is unchanged.
+    // A LATENCY with no cycle to spare keeps the single stages.
+    localparam ALN_BASE    = (MAN_BITS + 1 > 24) ? 2 : 1;
+    localparam MUL_BASE    = LATENCY - INI_LATENCY - ALN_BASE - 1 - NRM_LATENCY - RND_LATENCY;
+    localparam ALN_LATENCY = ((ALN_BASE == 1) && (MUL_BASE - 1 >= `LATENCY_IMUL)) ? 2 : ALN_BASE;
+    localparam ACC_LATENCY = (MUL_BASE - (ALN_LATENCY - ALN_BASE) - 1 >= `LATENCY_IMUL) ? 2 : 1;
     localparam MUL_LATENCY = LATENCY - INI_LATENCY - ALN_LATENCY - ACC_LATENCY - NRM_LATENCY - RND_LATENCY;
     `STATIC_ASSERT(MUL_LATENCY >= 1, ("LATENCY must be >= %0d, got %0d", INI_LATENCY+1+ALN_LATENCY+ACC_LATENCY+NRM_LATENCY+RND_LATENCY, LATENCY))
 
@@ -78,7 +82,8 @@ module VX_fma_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         end
     end
     wire valid_alnf = mask_pipe[INI_LATENCY+MUL_LATENCY+ALN_LATENCY-2]; // last align register
-    wire valid_acc = mask_pipe[INI_LATENCY+MUL_LATENCY+ALN_LATENCY-1];
+    wire valid_acc1 = mask_pipe[INI_LATENCY+MUL_LATENCY+ALN_LATENCY-1]; // first accumulate register
+    wire valid_acc = mask_pipe[INI_LATENCY+MUL_LATENCY+ALN_LATENCY+ACC_LATENCY-2]; // last accumulate register
     wire valid_nrm = mask_pipe[INI_LATENCY+MUL_LATENCY+ALN_LATENCY+ACC_LATENCY-1];
     wire valid_rnd1 = mask_pipe[INI_LATENCY+MUL_LATENCY+ALN_LATENCY+ACC_LATENCY+NRM_LATENCY-1];
     wire valid_rnd  = mask_pipe[INI_LATENCY+MUL_LATENCY+ALN_LATENCY+ACC_LATENCY+NRM_LATENCY];
@@ -345,7 +350,7 @@ module VX_fma_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [3:0]                   aln_exc;
 
     if (ALN_LATENCY == 2) begin : g_align_split
-        // F64: split the variable shift into a coarse stage (high shift bits)
+        // Split the variable shift into a coarse stage (high shift bits)
         // and a fine stage (low FINE_BITS) with a register between them — two
         // smaller shifters close timing. Exact: (x >> coarse) >> fine == x >> amt;
         // sticky is taken from the fully-shifted value, so the split is bit-accurate.
@@ -392,7 +397,7 @@ module VX_fma_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         assign aln_frm     = a1_frm;
         assign aln_exc     = a1_exc;
     end else begin : g_align_single
-        // F32: single barrel shifter — not routing-critical, no inter-shift register.
+        // Single barrel shifter, no inter-shift register.
         wire [2*ALN_BITS-1:0] shift_ext = {shift_in, {ALN_BITS{1'b0}}};
         wire [2*ALN_BITS-1:0] full_sh   = shift_ext >> shift_amt;
         wire [ALN_BITS-1:0] shift_out   = full_sh[2*ALN_BITS-1 : ALN_BITS];
@@ -480,18 +485,44 @@ module VX_fma_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     assign acc_sum  = s2_eff_sub ? (prod_gte_c ? sub_pc : sub_cp) : add_result;
     assign acc_sign = s2_eff_sub ? (prod_gte_c ? s2_s_prod : s2_s_c) : s2_s_prod;
 
+    // The LZC's operands: the sum as formed, or registered first when
+    // ACCUMULATE takes two stages (adders, then the LZC).
+    localparam ACC1_DATAW = ACC_BITS + 1 + 1 + 1 + EXP_IWIDTH + INST_FRM_BITS + 4;
+    wire [ACC_BITS-1:0]          lz_sum;
+    wire                         lz_sign, lz_sticky, lz_eff_sub;
+    wire signed [EXP_IWIDTH-1:0] lz_max_exp;
+    wire [INST_FRM_BITS-1:0]     lz_frm;
+    wire [3:0]                   lz_exc;
+
+    if (ACC_LATENCY == 2) begin : g_acc_split
+        wire [ACC1_DATAW-1:0] acc1_data;
+        VX_pipe_register #(
+            .DATAW (ACC1_DATAW),
+            .DEPTH (1)
+        ) pipe_acc1 (
+            .clk     (clk),
+            .reset   (reset),
+            .enable  (enable && valid_acc1),
+            .data_in ({acc_sum, acc_sign, s2_sticky, s2_eff_sub, s2_max_exp, s2_frm, s2_exc}),
+            .data_out(acc1_data)
+        );
+        assign {lz_sum, lz_sign, lz_sticky, lz_eff_sub, lz_max_exp, lz_frm, lz_exc} = acc1_data;
+    end else begin : g_acc_single
+        `UNUSED_VAR (valid_acc1)
+        assign {lz_sum, lz_sign, lz_sticky, lz_eff_sub, lz_max_exp, lz_frm, lz_exc} =
+            {acc_sum, acc_sign, s2_sticky, s2_eff_sub, s2_max_exp, s2_frm, s2_exc};
+    end
+
     // Leading zero count on accumulated result; provides shift count for normalization.
     wire [LZC_BITS-1:0] lzc_count;
     wire                lzc_valid;
     VX_lzc #(.N(ACC_BITS)) lzc_inst (
-        .data_in  (acc_sum),
+        .data_in  (lz_sum),
         .data_out (lzc_count),
         .valid_out(lzc_valid)
     );
 
     wire [LZC_BITS-1:0] lzc_predict = lzc_valid ? lzc_count : LZC_BITS'(ACC_BITS);
-
-    wire acc_sticky = s2_sticky;
 
     // =========================================================================
     // ACC → NORM register
@@ -501,12 +532,12 @@ module VX_fma_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [ACC_DATAW-1:0] s3_data;
     VX_pipe_register #(
         .DATAW (ACC_DATAW),
-        .DEPTH (ACC_LATENCY)
+        .DEPTH (1)
     ) pipe_acc (
         .clk     (clk),
         .reset   (reset),
         .enable  (enable && valid_acc),
-        .data_in ({acc_sum, acc_sign, acc_sticky, s2_eff_sub, lzc_predict, s2_max_exp, s2_frm, s2_exc}),
+        .data_in ({lz_sum, lz_sign, lz_sticky, lz_eff_sub, lzc_predict, lz_max_exp, lz_frm, lz_exc}),
         .data_out(s3_data)
     );
 

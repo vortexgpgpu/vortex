@@ -32,6 +32,7 @@
 #include <limits>
 #include <rvfloats.h>
 #include <type_traits>
+#include <unordered_map>
 
 using namespace vortex;
 
@@ -463,6 +464,8 @@ public:
 #ifdef VX_CFG_TCU_UMMA_ENABLE
     std::fill(tmem_.begin(), tmem_.end(), reg_data_t{});
     tmem_used_ = 0;
+    tmem_used_r_ = 0;
+    tmem_moved_ = true;
     tmem_owner_.fill(-1);
     alloc_wait_.fill(nullptr);
     ops_.clear();
@@ -472,15 +475,18 @@ public:
     spans_.clear();
     steps_issued_ = 0;
     steps_done_ = 0;
+    committed_seq_.clear();
     for (auto& queue : op_skid_) {
       queue.clear();
     }
     transfer_ready_.fill(0);
-    step_taken_.fill(false);
-    step_pending_ = false;
+    e_taken_.fill(false);
+    e_valid_ = false;
+    e_job_ = nullptr;
+    e_cwait_ = false;
     skid_done_.fill(false);
     hold_warp_.fill(false);
-    tmem_rd_taken_ = false;
+    port_last_ = VX_CFG_NUM_TCU_BLOCKS - 1;
 #endif
 #ifdef TCU_META_ENABLE
     agu_.fill(agu_state_t{});
@@ -706,8 +712,10 @@ public:
     }
 #ifdef VX_CFG_TCU_UMMA_ENABLE
     step_offer_.fill(false);
-    this->job_step();
-    tj_port_busy_ = false;
+    this->job_step(stalled);
+    tmem_moved_r_ = tmem_moved_;
+    tmem_moved_ = false;
+    tmem_used_r_ = tmem_used_;
 #endif
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -889,11 +897,10 @@ public:
             std::abort();
           }
           // The TMEM RAM outputs hold C until every block takes the step.
-          if ((is_ld && step_pending_ && !run_.acc_init) || (!is_ld && this->job_writing(now, b))) {
+          if ((is_ld && e_cwait_) || (!is_ld && this->job_writing(now, b))) {
             ++perf_stats_.tmem_stalls;
             return;
           }
-          tmem_rd_taken_ |= is_ld;
           int32_t cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
           this->contract_check(is_ld ? "tmem.ld" : "tmem.st", cta, col0, col0 + cols, !is_ld);
           ++perf_stats_.tmem_xfers;
@@ -913,7 +920,9 @@ public:
         } break;
         case TcuType::TMEM_ALLOC:
         case TcuType::TMEM_DEALLOC: {
-          if (tj_port_busy_) {
+          // An allocation waits a cycle after any allocation or free: the
+          // fit it reads is that of the map a cycle before.
+          if ((tcu_type == TcuType::TMEM_DEALLOC && b != port_grant_) || (tcu_type == TcuType::TMEM_ALLOC && tmem_moved_r_)) {
             return;
           }
           uint32_t t0 = scalar_thread(trace);
@@ -940,6 +949,9 @@ public:
               }
               return;
             }
+            if (b != port_grant_) {
+              return;
+            }
             this->alloc_take(trace, first, k);
           } else {
             uint32_t first = col / kAllocCols;
@@ -955,18 +967,19 @@ public:
             }
             this->contract_check("tmem.dealloc", cta, col, col + ncols, true);
             tmem_used_ &= ~(mask << first);
+            tmem_moved_ = true;
           }
-          tj_port_busy_ = true;
+          port_last_ = b;
         } break;
         case TcuType::TC_MMA:
         case TcuType::TC_CP:
         case TcuType::TC_COMMIT: {
           // One op per cycle into the in-order queue: scalars only.
-          if (tj_port_busy_ || (tcu_type == TcuType::TC_COMMIT ? !this->tc_commit_ready()
-                                                               : ops_.size() >= kOpQueue)) {
+          if (b != port_grant_ || (tcu_type == TcuType::TC_COMMIT ? !this->tc_commit_ready()
+                                                                  : cyc_start_.ops >= kOpQueue)) {
             return;
           }
-          tj_port_busy_ = true;
+          port_last_ = b;
           tj_t job;
           job.cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
           job.wid = wid;
@@ -985,10 +998,12 @@ public:
             job.cols = s1 >> 16;
             job.a_base = s2;
             this->copy_check(job);
+            this->job_owner_check(job);
             this->span_post(job);
           } else {
             job.kind = tc_kind_t::MMA;
             this->job_decode(job, s1, s2, rs3_data.at(t0).u);
+            this->job_owner_check(job);
             this->span_post(job);
           }
           ops_.push_back(job);
@@ -1018,7 +1033,9 @@ public:
       uint32_t delay = kMmaLatency;
 #ifdef VX_CFG_TCU_UMMA_ENABLE
       if (is_tj_op) {
-        delay = (tcu_type == TcuType::TMEM_LD) ? (kTmemReadLatency + 1) : 1;
+        // The response slot is valid the next cycle; a tmem.ld's TMEM read
+        // lands in it then (the RAM output register).
+        delay = 1;
         // Transfer response admission uses the registered empty indication.
         transfer_ready_[b] = now + 2;
       }
@@ -1038,6 +1055,9 @@ public:
       }
     };
 
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    port_grant_ = this->port_grant(stalled);
+#endif
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto& input = simobject_->Inputs.at(b);
 #ifdef VX_CFG_TCU_UMMA_ENABLE
@@ -1058,14 +1078,14 @@ public:
       bool served = false;
       // The waiting allocation takes the central port and the block's
       // response once a run of its size is free.
-      if (alloc_wait_.at(b) != nullptr && !tj_port_busy_ && !stalled[b]) {
+      if (alloc_wait_.at(b) != nullptr && b == port_grant_ && !tmem_moved_r_) {
         auto wtrace = alloc_wait_.at(b);
         uint32_t k = wtrace->src_data[0].at(scalar_thread(wtrace)).u / kAllocCols;
         uint32_t first = this->alloc_fit(k);
         if (first != ~0u && !simobject_->Outputs.at(b).full()) {
           wtrace->dst_data.assign(VX_CFG_NUM_THREADS, reg_data_t{});
           this->alloc_take(wtrace, first, k);
-          tj_port_busy_ = true;
+          port_last_ = b;
           result_due_.at(b).push_back(now + 1);
           transfer_ready_[b] = now + 2;
           alloc_wait_.at(b) = nullptr;
@@ -1131,8 +1151,9 @@ public:
   // acceptance.
   static constexpr uint32_t kCommitQueue = 2; // per block
   // an arrival crosses the block's queue, the shared arbiter's buffer and the
-  // barrier unit's request register
-  static constexpr uint32_t kArrivalDelay = 3;
+  // barrier unit's request register; with UMMA, a tc.commit also crosses the
+  // core's arbiter's output register
+  static constexpr uint32_t kArrivalDelay = 3 + VX_CFG_TCU_UMMA_ENABLED;
 
   struct commit_state_t {
     std::deque<BarArrive> queue;
@@ -1405,7 +1426,7 @@ public:
     }
 
 #ifdef VX_CFG_TCU_UMMA_ENABLE
-    if (rep >= 0 && (run_valid_ || !ops_.empty())) {
+    if (rep >= 0 && (run_valid_ || e_valid_ || !ops_.empty())) {
       std::cout << "Error: WGMMA issued while a tensor job owns the tile buffers" << std::endl;
       std::abort();
     }
@@ -1739,7 +1760,6 @@ public:
   static_assert(VX_CFG_FETCH_WIDTH == VX_CFG_ISSUE_WIDTH, "UMMA needs one launch lane per TCU block");
   static_assert(kTmemCols % kFragCols == 0, "TMEM columns are whole fragment groups");
   static_assert(kFedpWords % kFragCols == 0, "a K step of A from TMEM is whole fragment groups");
-  static constexpr uint32_t kTmemReadLatency = 1;
   static constexpr uint32_t kWritebackDepth = std::min(16u, 1u << log2ceil(kFedpLatency + 1));
   static constexpr uint32_t kOpQueue = 4;       // tc.mma / tc.cp / tc.commit
   static constexpr uint32_t kOpCommits = 2;     // commits an op carries
@@ -1814,14 +1834,19 @@ public:
     uint32_t ncommit = 0;
     uint32_t bar[2] = {};
     uint32_t cnt[2] = {};
-    // MMA walk
+    int32_t ccta[2] = {-1, -1}; // the CTA that issued each commit
+    // MMA walk: the step to load next, and the step in E
+    uint32_t ln = 0;
+    uint32_t lm = 0;
     uint32_t n = 0;
     uint32_t m = 0;
     uint64_t start_at = 0;
     uint32_t pro_done = 0;
     bool a_valid = false;
+    bool a_alloc = false;
     bool a_fetching = false;
     bool b_valid = false;
+    bool b_alloc = false;
     bool b_fetching = false;
     uint32_t b_req = 0;
     uint32_t b_avail = 0;
@@ -1840,6 +1865,8 @@ public:
     uint64_t steps = ~uint64_t(0); // steps_issued_ after its last step; ~0 while it runs
   };
 
+  // A loaded step's D write-back, reserved at the load: each block's write
+  // cycle, and the last of them (~0 until every block has taken the step).
   struct tc_wb_t {
     uint64_t due;
     uint32_t m, col0;
@@ -1849,6 +1876,8 @@ public:
   struct tc_commit_t {
     uint32_t bar, cnt, wid;
     uint64_t target;
+    uint64_t seq; // the op that posted it: it covers that op and every earlier one
+    int32_t cta;  // the CTA that issued it: it settles only that CTA's ops
   };
 
   // Columns of one K step's metadata per lane: a lane holds, from bit 0, the
@@ -2086,7 +2115,7 @@ public:
   }
 
   bool job_writing(uint64_t now, uint32_t block) const {
-    if (copy_writes_.at(block) || (step_taken_[block] && step_due_[block] == now)) {
+    if (copy_writes_.at(block)) {
       return true;
     }
     return std::any_of(step_wb_.begin(), step_wb_.end(), [block, now](const tc_wb_t& wb) {
@@ -2107,9 +2136,27 @@ public:
 
   // ---- contract checker ----
 
+  // An op settles when a commit that covers it arrives: the software may
+  // touch its columns only after waiting for that commit's barrier. Only a
+  // commit of the op's own CTA counts, so another CTA's commit does not stand
+  // in for a wait this CTA skipped.
   void span_settle() {
-    while (!spans_.empty() && spans_.front().steps <= steps_done_) {
-      spans_.pop_front();
+    spans_.erase(std::remove_if(spans_.begin(), spans_.end(),
+                                [&](const tc_span_t &sp) {
+                                  auto it = committed_seq_.find(sp.cta);
+                                  return it != committed_seq_.end() && sp.seq < it->second;
+                                }),
+                 spans_.end());
+  }
+
+  // Columns [lo, hi) lie in chunks the CTA allocated.
+  void owner_check(const char *op, int32_t cta, uint32_t lo, uint32_t hi) const {
+    for (uint32_t i = lo / kAllocCols; i * kAllocCols < hi; ++i) {
+      if (!((tmem_used_ >> i) & 1u) || tmem_owner_.at(i) != cta) {
+        std::cout << "Error: TMEM contract violation: " << op << " (cta=" << cta << ") of columns ["
+                  << lo << ", " << hi << "), which the CTA has not allocated" << std::endl;
+        std::abort();
+      }
     }
   }
 
@@ -2130,15 +2177,18 @@ public:
         std::abort();
       }
     }
+    this->owner_check(op, cta, lo, hi);
   }
 
   // An MMA's prologue reads its A and metadata columns with no write-back
   // check: an earlier op still writing them breaks the ordering contract.
+  // The engine runs ops in order, so an op whose writes are back is no
+  // hazard to a later op's reads, commit or not.
   void pro_check(const tj_t &job) {
     this->span_settle();
     uint32_t side = side_cols(job);
     for (auto &s : spans_) {
-      if (s.seq >= job.seq) {
+      if (s.seq >= job.seq || s.steps <= steps_done_) {
         continue;
       }
       bool a_hit = job.a_tmem && job.a_base < s.d_hi && s.d_lo < job.a_base + kFedpWords;
@@ -2156,7 +2206,9 @@ public:
     return vt::mx_scale_format(job.fmt_s) ? mx_side_cols(job.n_frag) : (job.sparse ? kFragCols : 0);
   }
 
-  void span_post(const tj_t &job) {
+  // The columns an op writes (D, or a tc.cp's) and reads (A, and the
+  // metadata or scales).
+  tc_span_t job_span(const tj_t &job) const {
     tc_span_t s{job.cta, job.seq, 0, 0, 0, 0, 0, 0};
     if (job.kind == tc_kind_t::CP) {
       s.d_lo = job.taddr;
@@ -2173,7 +2225,20 @@ public:
         s.s_hi = job.side + cols;
       }
     }
-    spans_.push_back(s);
+    return s;
+  }
+
+  // A tc.mma or tc.cp uses only columns its CTA allocated.
+  void job_owner_check(const tj_t &job) const {
+    auto s = this->job_span(job);
+    const char *op = (job.kind == tc_kind_t::CP) ? "tc.cp" : "tc.mma";
+    this->owner_check(op, job.cta, s.d_lo, s.d_hi);
+    this->owner_check(op, job.cta, s.a_lo, s.a_hi);
+    this->owner_check(op, job.cta, s.s_lo, s.s_hi);
+  }
+
+  void span_post(const tj_t &job) {
+    spans_.push_back(this->job_span(job));
   }
 
   void span_ran(uint64_t seq) {
@@ -2201,16 +2266,18 @@ public:
     if (!simobject_->bar_arrive_out.try_send(arrive, kArrivalDelay - 1)) {
       return;
     }
+    auto &seq = committed_seq_[c.cta];
+    seq = std::max(seq, c.seq + 1);
     tc_commits_.pop_front();
   }
 
   // An op leaving the engine posts its commits, marking the steps issued so far.
   bool job_post_commits(const tj_t &job) {
-    if (tc_commits_.size() + job.ncommit > kTcCommitQueue) {
+    if (cyc_start_.commits + job.ncommit > kTcCommitQueue) {
       return false;
     }
     for (uint32_t c = 0; c < job.ncommit; ++c) {
-      tc_commits_.push_back({job.bar[c], job.cnt[c], job.wid, steps_issued_});
+      tc_commits_.push_back({job.bar[c], job.cnt[c], job.wid, steps_issued_, job.seq, job.ccta[c]});
     }
     return true;
   }
@@ -2219,14 +2286,31 @@ public:
   // at once when there is none; else it queues as an op of its own.
   // The running op takes one only while it is a tc.mma short of its last step.
   bool run_open() const {
-    return run_valid_ && run_.kind == tc_kind_t::MMA && !(run_.m + 1 == wg_cfg::m_steps && run_.n + 1 == run_.n_frag);
+    return run_valid_ && run_.kind == tc_kind_t::MMA && !(run_.lm + 1 == wg_cfg::m_steps && run_.ln + 1 == run_.n_frag);
+  }
+
+  // The running op may leave this cycle: a tc.mma at its last step, or a
+  // tc.cp with every row back.
+  bool run_may_leave() const {
+    if (run_.kind == tc_kind_t::MMA) {
+      return run_.lm + 1 == wg_cfg::m_steps && run_.ln + 1 == run_.n_frag;
+    }
+    auto &tbuf = simobject_->tbuf();
+    return run_.copying && run_.rows_written >= tbuf->done_c() / LocalMem::DMA_PORTS && !tbuf->filling_c();
+  }
+
+  // The youngest op as of the start of the cycle: the last queued, or the
+  // running tc.mma short of its last step.
+  tj_t *tc_young() {
+    return (cyc_start_.ops != 0) ? &ops_.back() : (cyc_start_.run_open ? &run_ : nullptr);
   }
 
   void tc_commit(int32_t cta, uint32_t wid, uint32_t bar, uint32_t cnt) {
-    tj_t *young = !ops_.empty() ? &ops_.back() : (this->run_open() ? &run_ : nullptr);
+    tj_t *young = this->tc_young();
     if (young != nullptr && young->ncommit < kOpCommits) {
       young->bar[young->ncommit] = bar;
       young->cnt[young->ncommit] = cnt;
+      young->ccta[young->ncommit] = cta;
       ++young->ncommit;
       return;
     }
@@ -2238,29 +2322,63 @@ public:
     job.ncommit = 1;
     job.bar[0] = bar;
     job.cnt[0] = cnt;
+    job.ccta[0] = cta;
     ops_.push_back(job);
   }
 
-  bool tc_commit_ready() const {
-    tj_t const *young = !ops_.empty() ? &ops_.back() : (this->run_open() ? &run_ : nullptr);
-    return (young != nullptr && young->ncommit < kOpCommits) || ops_.size() < kOpQueue;
+  // A commit waits while the only queued op may leave this cycle: it would
+  // leave with the commits it had.
+  bool tc_commit_ready() {
+    if (cyc_start_.ops == 1 && cyc_start_.run_may_leave) {
+      return false;
+    }
+    tj_t const *young = this->tc_young();
+    return (young != nullptr && young->ncommit < kOpCommits) || cyc_start_.ops < kOpQueue;
   }
 
-  void job_step() {
+  // A tmem.ld that reads this cycle: the registered op of a block whose
+  // response slot is free, while no presented step's C holds the RAMs.
+  bool xfer_reads(uint64_t now, const std::array<bool, VX_CFG_NUM_TCU_BLOCKS> &stalled) const {
+    if (e_cwait_) {
+      return false;
+    }
+    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+      auto &skid = op_skid_[b];
+      if (skid.empty() || skid_done_[b] || stalled[b] || now < transfer_ready_[b]) {
+        continue;
+      }
+      if (std::get<TcuType>(skid.front()->op_type) == TcuType::TMEM_LD) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void job_step(const std::array<bool, VX_CFG_NUM_TCU_BLOCKS> &stalled) {
     uint64_t now = SimPlatform::instance().cycles();
+    // The queues' room and the youngest op are registered state: what this
+    // cycle frees or posts counts from the next.
+    cyc_start_.ops = ops_.size();
+    cyc_start_.commits = tc_commits_.size();
+    cyc_start_.run_open = this->run_open();
+    cyc_start_.run_may_leave = !run_valid_ || this->run_may_leave();
+    // A cycle no block takes a step counts as an operand wait while a tc.mma
+    // runs or E holds a step, else as other work while commits wait or a
+    // tc.cp runs.
+    cyc_.opnd = (run_valid_ && run_.kind == tc_kind_t::MMA) || e_valid_;
+    cyc_.other = !tc_commits_.empty() || (run_valid_ && run_.kind == tc_kind_t::CP);
     copy_writes_.fill(false);
     this->steps_retire(now);
     this->job_bar_op();
 
-    if (!tc_commits_.empty() || (run_valid_ && run_.kind == tc_kind_t::CP)) {
-      cyc_.other = true;
-    }
+    e_cwait_ = false;
+    this->job_present(now);
 
-    // A tmem.ld has priority over the running op's TMEM reads; the op loses
-    // the cycle after the transfer's.
-    bool rd_taken = tmem_rd_taken_;
-    tmem_rd_taken_ = false;
+    // A tmem.ld has priority over the running op's TMEM reads in the cycle
+    // it reads.
+    bool rd_taken = this->xfer_reads(now, stalled);
 
+    bool left = false;
     if (run_valid_) {
       if (run_.kind == tc_kind_t::CP) {
         this->job_copy(now);
@@ -2270,14 +2388,16 @@ public:
       if (run_valid_) {
         return;
       }
+      left = true;
     }
-    // The datapath is free: the head op takes it in the same cycle.
+    // The datapath is free: the head op takes it in the same cycle. A marker
+    // posts in a cycle no op leaves (that op's commits post then).
     if (ops_.empty()) {
       return;
     }
     auto &head = ops_.front();
     if (head.kind == tc_kind_t::COMMIT) {
-      if (this->job_post_commits(head)) {
+      if (!left && this->job_post_commits(head)) {
         ops_.pop_front();
       }
       return;
@@ -2285,15 +2405,14 @@ public:
     run_ = head;
     run_valid_ = true;
     ops_.pop_front();
-    cyc_.other = true;
     if (run_.kind == tc_kind_t::CP) {
       DT(3, simobject_->name() << " tc-cp-run: cta=" << run_.cta);
-      run_.start_at = now + 1;
     } else {
       DT(3, simobject_->name() << " tc-run: cta=" << run_.cta);
-      run_.start_at = now + 1;
-      this->job_set_descs(run_);
     }
+    // The op is registered, then its descriptors: the walk, or the copy's
+    // first read, starts two cycles on.
+    run_.start_at = now + 2;
   }
 
   // The copy's rows land in TMEM once read; the op then leaves the engine.
@@ -2324,58 +2443,89 @@ public:
     run_valid_ = false;
   }
 
-  // Each block takes a step once. Advance after the last block accepts it.
-  void job_run(tj_t &job, bool rd_taken) {
+  // The central port serves one block a cycle, in turn from the one after
+  // its last user, among the blocks whose op can use it now: a waiting
+  // allocation once its run fits, else the block's registered allocation
+  // (if it fits), dealloc, or tc.* op with room in the op queue.
+  // The RTL keeps a scalar op's response in one register for every block,
+  // so while one block's core does not take its response the
+  // port waits for all blocks; SimX sends the response into that block's own
+  // result queue and passes the port to another block (stalled, and the full
+  // queue below). The models differ only while a block's result queue is full.
+  uint32_t port_grant(const std::array<bool, VX_CFG_NUM_TCU_BLOCKS> &stalled) {
+    for (uint32_t i = 1; i <= VX_CFG_NUM_TCU_BLOCKS; ++i) {
+      uint32_t b = (port_last_ + i) % VX_CFG_NUM_TCU_BLOCKS;
+      if (!stalled[b] && this->port_ready(b)) {
+        return b;
+      }
+    }
+    return VX_CFG_NUM_TCU_BLOCKS;
+  }
+
+  bool port_ready(uint32_t b) {
+    // An allocation reads the fit of the map a cycle before.
+    auto fits = [&](instr_trace_t *t) {
+      return !tmem_moved_r_ && this->alloc_fit(t->src_data[0].at(scalar_thread(t)).u / kAllocCols) != ~0u;
+    };
+    auto wtrace = alloc_wait_.at(b);
+    if (wtrace != nullptr && fits(wtrace) && !simobject_->Outputs.at(b).full()) {
+      return true;
+    }
+    auto &skid = op_skid_[b];
+    if (skid.empty() || skid_done_[b]) {
+      return false;
+    }
+    auto trace = skid.front();
+    switch (std::get<TcuType>(trace->op_type)) {
+    case TcuType::TMEM_ALLOC:
+      return fits(trace);
+    case TcuType::TMEM_DEALLOC:
+      return true;
+    case TcuType::TC_MMA:
+    case TcuType::TC_CP:
+      return cyc_start_.ops < kOpQueue;
+    case TcuType::TC_COMMIT:
+      return this->tc_commit_ready();
+    default:
+      return false;
+    }
+  }
+
+  // The step register E: a step loads in one cycle and is presented to the
+  // blocks from the next; each block takes it once. E frees in the cycle its
+  // last block takes it, and the next step can load in that cycle.
+  void job_present(uint64_t now) {
+    if (!e_valid_) {
+      return;
+    }
     auto &tbuf = simobject_->tbuf();
-    uint64_t now = SimPlatform::instance().cycles();
-    if (now < job.start_at) {
-      cyc_.other = true;
-      return;
-    }
-
-    // Prologue: metadata and A come over the TMEM read port, all blocks in
-    // parallel, ahead of the first step.
-    uint32_t pro_reads = this->job_pro_reads(job);
-    if (job.pro_done < pro_reads) {
-      if (job.pro_done == 0) {
-        this->pro_check(job);
-      }
-      if (!rd_taken && ++job.pro_done == pro_reads) {
-        if (job.sparse) {
-          this->job_load_meta(job);
-        }
-        job.a_valid = job.a_tmem;
-      }
-      ++perf_stats_.tbuf_stalls;
-      cyc_.opnd = true;
-      return;
-    }
-
+    tj_t &job = *e_job_;
     uint32_t col0 = job.taddr + job.n * wg_cfg::tcN;
     bool zero_c = job.acc_init;
-    bool last_step = (job.m + 1 == wg_cfg::m_steps) && (job.n + 1 == job.n_frag);
-    if (!step_pending_) {
-      if (step_wb_.size() >= kWritebackDepth || rd_taken
-       || (!zero_c && this->row_hazard(job.m, col0))
-       || (last_step && tc_commits_.size() + job.ncommit > kTcCommitQueue)) {
-        cyc_.other = true;
-        return;
-      }
-      step_pending_ = true;
-    }
     // Presenting the step requests its operands. It has priority over a
     // new warp MMA even while the tile buffers hold the core's ready low.
+    // E is empty for a cycle when an op starts, and a block's waiting warp
+    // MMA takes its core then.
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
-      step_offer_[b] = !step_taken_[b];
+      step_offer_[b] = !e_taken_[b];
     }
 
-    bool landed = false;
+    // TBUF_STALLS counts each block whose A stripe was not ready as the cycle
+    // started, and the B buffer once if it was not; TBUF_CACHE_HITS the
+    // cycles B was ready.
+    bool a_was_ready = job.a_valid;
+    // A tile buffer registers a fetch the cycle the step asks for it and
+    // sends its first read the cycle after; the step takes the operand in
+    // the cycle its last read is seen.
     if (!job.a_valid) {
-      if (!job.a_fetching) {
+      if (job.a_alloc) {
         for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
           tbuf->fill_a(b, this->a_refill(this->job_req(job, b)));
         }
+        job.a_alloc = false;
         job.a_fetching = true;
+      } else if (!job.a_fetching) {
+        job.a_alloc = true;
       } else {
         bool filling = false;
         for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
@@ -2384,52 +2534,63 @@ public:
         if (!filling) {
           job.a_fetching = false;
           job.a_valid = true;
-          landed = true;
         }
       }
     }
 
     constexpr uint32_t kBAhead = VX_CFG_TCU_UMMA_B_AHEAD;
     bool b_deep = (kBAhead > 0) && !job.sparse && job.ldb != 0;
+    bool b_was_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
+    perf_stats_.tbuf_cache_hits += b_was_ready ? 1 : 0;
     if (b_deep) {
       // Blocks up to kBAhead past the one in use are requested as the walk
-      // frees their slots; a block is resident once all its lines returned.
-      uint32_t before = job.b_avail;
+      // frees their slots; a block is resident once all its lines returned,
+      // and the step takes it in that cycle.
       while (job.b_avail < job.b_req && tbuf->done_b() >= job.b_cum.at(job.b_avail)) {
         ++job.b_avail;
       }
-      landed |= (before <= job.n && job.n < job.b_avail);
-      while (job.b_req < job.n_frag && job.b_req <= job.n + kBAhead) {
-        auto reads = this->b_refill(this->job_req(job, 0, job.b_req));
-        uint64_t lines = job.b_cum.empty() ? 0 : job.b_cum.back();
-        for (auto &r : reads) {
-          lines += r.addrs.size();
+      // The op's first step starts the walk; its requests go out from the
+      // next cycle.
+      if (job.b_req == 0 && !job.b_alloc) {
+        job.b_alloc = true;
+      } else {
+        while (job.b_req < job.n_frag && job.b_req <= job.n + kBAhead) {
+          auto reads = this->b_refill(this->job_req(job, 0, job.b_req));
+          uint64_t lines = job.b_cum.empty() ? 0 : job.b_cum.back();
+          for (auto &r : reads) {
+            lines += r.addrs.size();
+          }
+          job.b_cum.push_back(lines);
+          if (job.b_req == 0) {
+            tbuf->fill_b(std::move(reads), kBAhead * this->job_b_inflight(job));
+          } else {
+            tbuf->prefetch_b(std::move(reads));
+          }
+          ++job.b_req;
         }
-        job.b_cum.push_back(lines);
-        if (job.b_req == 0) {
-          tbuf->fill_b(std::move(reads), kBAhead * this->job_b_inflight(job));
-        } else {
-          tbuf->prefetch_b(std::move(reads));
-        }
-        ++job.b_req;
       }
     } else if (job.b_fetching) {
       if (!tbuf->filling_b()) {
         job.b_fetching = false;
         job.b_valid = true;
-        landed = (job.b_n == job.n);
       }
-    } else if (!job.b_valid || job.b_n != job.n) {
-      tbuf->fill_b(this->b_refill(this->job_req(job, 0, job.n)), this->job_b_inflight(job));
+    } else if (job.b_alloc) {
+      tbuf->fill_b(this->b_refill(this->job_req(job, 0, job.b_n)), this->job_b_inflight(job));
+      job.b_alloc = false;
       job.b_fetching = true;
+    } else if (!job.b_valid || job.b_n != job.n) {
+      job.b_alloc = true;
       job.b_valid = false;
       job.b_n = job.n;
     }
     bool b_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
 
-    if (!job.a_valid || !b_ready || landed) {
-      ++perf_stats_.tbuf_stalls;
-      cyc_.opnd = true;
+    if (!job.a_valid || !b_ready) {
+      if (!a_was_ready) {
+        perf_stats_.tbuf_stalls += std::count(e_taken_.begin(), e_taken_.end(), false);
+      }
+      perf_stats_.tbuf_stalls += b_was_ready ? 0 : 1;
+      e_cwait_ = !zero_c;
       return;
     }
 
@@ -2440,16 +2601,18 @@ public:
     RegDataVec d_frag(VX_CFG_NUM_THREADS);
     RegDataVec a_lo(VX_CFG_NUM_THREADS);
     RegDataVec a_hi(VX_CFG_NUM_THREADS);
+    auto &wb = step_wb_.back();
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
-      if (step_taken_[b]) {
+      if (e_taken_[b]) {
         continue;
       }
       if (core_blocked_[b]) {
-        cyc_.other = true;
         continue;
       }
-      step_taken_[b] = true;
-      step_due_[b] = now + kFedpLatency;
+      e_taken_[b] = true;
+      // The step's result leaves the core as a warp MMA's does, a cycle
+      // after the FEDP pipeline, and the block writes D back then.
+      wb.block_due[b] = now + kMmaLatency;
       ++cyc_.busy_blocks;
       uint32_t lane0 = b * wg_cfg::xtileM + job.m * wg_cfg::tcM;
       if (job.a_tmem) {
@@ -2476,36 +2639,90 @@ public:
         this->tmem_at(lane0 + t / wg_cfg::tcN, col0 + t % wg_cfg::tcN) = d_frag.at(t);
       }
     }
-    step_pending_ = !std::all_of(step_taken_.begin(), step_taken_.end(), [](bool taken) { return taken; });
-    if (step_pending_) {
+    if (!std::all_of(e_taken_.begin(), e_taken_.end(), [](bool taken) { return taken; })) {
+      e_cwait_ = !zero_c;
       return;
     }
-    step_taken_.fill(false);
+    wb.due = *std::max_element(wb.block_due.begin(), wb.block_due.end());
+    e_taken_.fill(false);
+    e_valid_ = false;
     ++perf_stats_.tj_mma_uops;
-    ++steps_issued_;
-    step_wb_.push_back({now + kFedpLatency, job.m, col0, step_due_});
+  }
 
-    if (++job.m < wg_cfg::m_steps) {
+  // The engine walks the op's steps, m inner, loading one into E per cycle.
+  void job_run(tj_t &job, bool rd_taken) {
+    uint64_t now = SimPlatform::instance().cycles();
+    if (now < job.start_at) {
       return;
     }
-    job.m = 0;
-    if (++job.n < job.n_frag) {
+
+    // Prologue: metadata and A come over the TMEM read port, all blocks in
+    // parallel, ahead of the first step. It replaces what the step in E
+    // reads, so it waits until E is free.
+    uint32_t pro_reads = this->job_pro_reads(job);
+    if (job.pro_done < pro_reads) {
+      if (job.pro_done == 0) {
+        this->pro_check(job);
+      }
+      if (!rd_taken && !e_valid_ && ++job.pro_done == pro_reads) {
+        if (job.sparse) {
+          this->job_load_meta(job);
+        }
+        job.a_valid = job.a_tmem;
+      }
       return;
     }
-    // Last step issued: the op leaves the engine and posts its commits; its
-    // write-backs settle it.
-    this->job_post_commits(job);
+
+    uint32_t col0 = job.taddr + job.ln * wg_cfg::tcN;
+    bool last_step = (job.lm + 1 == wg_cfg::m_steps) && (job.ln + 1 == job.n_frag);
+    if (e_valid_ || step_wb_.size() >= kWritebackDepth || rd_taken || (!job.acc_init && this->row_hazard(job.lm, col0)) || (last_step && cyc_start_.commits + job.ncommit > kTcCommitQueue)) {
+      return;
+    }
+    if (job.lm == 0 && job.ln == 0) {
+      // The op's descriptors replace the previous op's once its last step
+      // has left E.
+      this->job_set_descs(job);
+    }
+    // Load the step: its write-back entry is reserved now.
+    job.m = job.lm;
+    job.n = job.ln;
+    e_valid_ = true;
+    e_job_ = &job;
+    ++steps_issued_;
+    tc_wb_t wb{~uint64_t(0), job.m, col0, {}};
+    wb.block_due.fill(~uint64_t(0));
+    step_wb_.push_back(wb);
+
+    if (++job.lm < wg_cfg::m_steps) {
+      return;
+    }
+    job.lm = 0;
+    if (++job.ln < job.n_frag) {
+      return;
+    }
+    // Last step loaded: the op leaves the engine and posts its commits; its
+    // write-backs settle it. E keeps presenting the step from the op's copy.
+    // The load waited for the commits' room.
+    if (!this->job_post_commits(job)) {
+      std::cout << "Error: tc.mma " << job.seq << " left the engine without room for its commits!" << std::endl;
+      std::abort();
+    }
     this->span_ran(job.seq);
+    e_last_ = std::move(job);
+    e_job_ = &e_last_;
     run_valid_ = false;
   }
 
   // ---- allocation ----
 
-  // The lowest free run of `chunks` chunks aligned to its size, or ~0.
+  // The lowest free run of `chunks` chunks aligned to its size, or ~0, in
+  // the map as the cycle started: the RTL's fit search is registered, so an
+  // allocation or free earlier in this cycle (another block's) does not
+  // change what a block sees.
   uint32_t alloc_fit(uint32_t chunks) const {
     uint32_t mask = (chunks == 32) ? ~0u : ((1u << chunks) - 1);
     for (uint32_t i = 0; i + chunks <= kAllocChunks; i += chunks) {
-      if ((tmem_used_ & (mask << i)) == 0) {
+      if ((tmem_used_r_ & (mask << i)) == 0) {
         return i;
       }
     }
@@ -2529,6 +2746,7 @@ public:
     }
     uint32_t mask = (k == 32) ? ~0u : ((1u << k) - 1);
     tmem_used_ |= mask << first;
+    tmem_moved_ = true;
     for (uint32_t i = first; i < first + k; ++i) {
       tmem_owner_.at(i) = cta;
       tmem_owner_blk_.at(i) = blk;
@@ -3199,14 +3417,22 @@ private:
   std::deque<tc_span_t> spans_; // unsettled ops, for the contract checker
   uint64_t steps_issued_ = 0;
   uint64_t steps_done_ = 0;
-  bool tj_port_busy_ = false;
-  bool tmem_rd_taken_ = false;
+  // Per CTA, the sequence number below which its ops are settled.
+  std::unordered_map<int32_t, uint64_t> committed_seq_;
+  uint32_t port_last_ = VX_CFG_NUM_TCU_BLOCKS - 1; // the central port's last user
+  uint32_t port_grant_ = VX_CFG_NUM_TCU_BLOCKS;    // this cycle's user, or none
   std::array<std::deque<instr_trace_t*>, VX_CFG_NUM_TCU_BLOCKS> op_skid_;
   std::array<uint64_t, VX_CFG_NUM_TCU_BLOCKS> transfer_ready_{};
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> skid_done_{};
-  bool step_pending_ = false;
-  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> step_taken_{};
-  std::array<uint64_t, VX_CFG_NUM_TCU_BLOCKS> step_due_{};
+  bool e_valid_ = false; // step register E holds a step
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> e_taken_{};
+  tj_t *e_job_ = nullptr; // the op of the step in E: run_, or e_last_ once it left
+  tj_t e_last_;
+  bool e_cwait_ = false; // E's C holds the TMEM outputs this cycle
+  struct {
+    size_t ops, commits;
+    bool run_open, run_may_leave;
+  } cyc_start_ = {}; // the op and commit queues as the cycle starts
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> hold_warp_{};
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> core_blocked_{};
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> step_offer_{};
@@ -3215,6 +3441,9 @@ private:
   std::array<std::array<uint32_t, 3>, kAllocChunks> tmem_owner_blk_{}; // the owner CTA's block index
   std::array<instr_trace_t *, VX_CFG_NUM_TCU_BLOCKS> alloc_wait_{};    // a waiting allocation per block
   uint32_t tmem_used_ = 0;                                             // allocated kAllocCols-column chunks, bit per chunk
+  bool tmem_moved_ = false;                                            // an allocation or free this cycle
+  bool tmem_moved_r_ = false;                                          // one the cycle before
+  uint32_t tmem_used_r_ = 0;                                           // tmem_used_ as the cycle started
 #endif
 };
 

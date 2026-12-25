@@ -19,7 +19,7 @@
 # unit, and a build's own flags win over it.
 
 DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom geom_core gfx gfxvm gpu_shell issue kmu llc lmem mem_unit noc tfu om om_unit raster raster_ez \
-        rtu scope tcu tcu_fedp tcu_umma tensor tex top vm vortex
+        rtu scope tcu tcu_fedp tcu_umma tcu_umma_tbuf tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
 # shared include fragments
@@ -232,6 +232,15 @@ tcu_umma_PRJ := VX_tcu_umma_top
 tcu_umma_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA
 tcu_umma_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/dxa -I$(UNITTEST_DIR)/tcu_umma $(TCU_INC)
 tcu_umma_PKG  = $(TCU_PKG) $(RTL_DIR)/tcu/VX_tcu_pkg.sv $(RTL_DIR)/dxa/VX_dxa_pkg.sv
+
+# The UMMA engine with the tile buffers its steps read (the shared B buffer,
+# each block's A buffer, their LMEM port), each block's step taken when its
+# buffers are ready; no operand field is a constant. The engine's options and
+# the tile-buffer ones (TCU_UMMA_B_AHEAD, TCU_UMMA_A_BANKROW) build here.
+tcu_umma_tbuf_PRJ := VX_tcu_umma_tbuf_top
+tcu_umma_tbuf_CFG := $(tcu_umma_CFG)
+tcu_umma_tbuf_INC  = $(tcu_umma_INC)
+tcu_umma_tbuf_PKG  = $(tcu_umma_PKG)
 
 tensor_PRJ := VX_tensor_top
 tensor_IP  := 1
