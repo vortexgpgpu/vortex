@@ -51,6 +51,10 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     // Early-Z committed-depth read port (through the cluster ocache, coherent
     // with the OM's write-through depth stores).
     VX_mem_bus_if.master    earlyz_cache_bus_if [OCACHE_NUM_REQS],
+
+    // An early-Z depth write has not reached the ocache yet: the OM-side
+    // ocache flush waits for it.
+    output wire             earlyz_wr_busy,
 `endif
 
     // Inputs
@@ -429,6 +433,11 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     wire [NUM_SLICES-1:0] earlyz_busy_out;
+    wire [NUM_SLICES-1:0] earlyz_wr_busy_out;
+    wire earlyz_wr_pending;
+`ifdef PERF_ENABLE
+    wire [NUM_SLICES-1:0][PERF_CTR_BITS-1:0] perf_earlyz_culled;
+`endif
 
     // Per-slice early-Z committed-depth read buses (merged onto this engine's
     // single ocache read port below).
@@ -453,7 +462,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
         // Slice → (early-Z →) raster bus intermediate stream.
         wire slice_out_valid, slice_out_ready;
-        raster_stamp_t [OUTPUT_QUADS-1:0] slice_out_stamps;
+        raster_quad_t [OUTPUT_QUADS-1:0] slice_out_stamps;
 
     `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
         wire [2:0][`RASTER_DATA_BITS-1:0] slice_zplane_in;
@@ -499,9 +508,10 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         assign slice_valid_out[slice_id] = slice_out_valid;
 
     `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
-        // Early-Z occlusion cull: narrows each wave's coverage against committed
-        // depth read from the ocache (elastic, variable-latency). Pass-through
-        // when the per-draw earlyz_safe DCR is clear.
+        // Early-Z: narrows each wave's coverage against the depth buffer read
+        // through the ocache (elastic, variable-latency), and writes the
+        // survivors' depth in an owned draw. Pass-through when the draw's
+        // early-Z mode leaves it off.
         VX_raster_earlyz #(
             .INSTANCE_ID  (`SFORMATF(("%s-earlyz%d", INSTANCE_ID, slice_id))),
             .OUTPUT_QUADS (OUTPUT_QUADS)
@@ -512,6 +522,8 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
             .dcrs       (raster_dcrs),
 
             .cache_bus_if (slice_earlyz_bus_if[slice_id * OCACHE_NUM_REQS +: OCACHE_NUM_REQS]),
+            .raw_hold   (earlyz_wr_pending),
+            .draw_start (frame_kick),
 
             .valid_in   (slice_out_valid),
             .stamps_in  (slice_out_stamps),
@@ -522,12 +534,18 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
             .stamps_out (slice_raster_bus_if[slice_id].req_data.stamps),
             .ready_out  (slice_raster_bus_if[slice_id].req_ready),
 
-            .busy       (earlyz_busy_out[slice_id])
+        `ifdef PERF_ENABLE
+            .perf_culled (perf_earlyz_culled[slice_id]),
+        `endif
+            .busy       (earlyz_busy_out[slice_id]),
+            .wr_busy    (earlyz_wr_busy_out[slice_id])
         );
     `else
         // No early-Z: slice output drives the raster bus directly.
         assign slice_raster_bus_if[slice_id].req_valid        = slice_out_valid;
-        assign slice_raster_bus_if[slice_id].req_data.stamps  = slice_out_stamps;
+        for (genvar q = 0; q < OUTPUT_QUADS; ++q) begin : g_stamp
+            assign slice_raster_bus_if[slice_id].req_data.stamps[q] = raster_stamp_of(slice_out_stamps[q]);
+        end
         assign slice_out_ready                                = slice_raster_bus_if[slice_id].req_ready;
     `endif
     end
@@ -546,6 +564,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     // Merge this engine's NUM_SLICES early-Z depth readers onto its single
     // ocache read port. The arbiter appends slice-select bits above the reader
     // tag so responses demux back to the right slice.
+    wire [OCACHE_NUM_REQS-1:0] earlyz_port_wr_busy;
     for (genvar p = 0; p < OCACHE_NUM_REQS; ++p) begin : g_earlyz_merge
         VX_mem_bus_if #(
             .DATA_SIZE (OCACHE_WORD_SIZE),
@@ -584,7 +603,43 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
             .bus_in_if  (merge_out_if[0]),
             .bus_out_if (earlyz_cache_bus_if[p])
         );
+
+        // Writes inside the merge, from a slice's request to the merge's output.
+        wire [NUM_SLICES-1:0] merge_wr_in;
+        for (genvar s = 0; s < NUM_SLICES; ++s) begin : g_merge_wr_in
+            assign merge_wr_in[s] = merge_in_if[s].req_valid && merge_in_if[s].req_ready && merge_in_if[s].req_data.rw;
+        end
+        wire merge_wr_out = merge_out_if[0].req_valid && merge_out_if[0].req_ready && merge_out_if[0].req_data.rw;
+        wire [`CLOG2(NUM_SLICES+1)-1:0] merge_wr_in_cnt;
+        `POP_COUNT(merge_wr_in_cnt, merge_wr_in);
+        localparam MWR_BITS = 4;
+        reg [MWR_BITS-1:0] merge_wr_cnt;
+        always @(posedge clk) begin
+            if (reset) begin
+                merge_wr_cnt <= '0;
+            end else begin
+                merge_wr_cnt <= merge_wr_cnt + MWR_BITS'(merge_wr_in_cnt) - MWR_BITS'(merge_wr_out);
+            end
+        end
+        assign earlyz_port_wr_busy[p] = (merge_wr_cnt != '0);
+        `RUNTIME_ASSERT(~(merge_wr_out && (merge_wr_cnt == '0)),
+            ("%t: *** %s: early-Z merge write count underflow", $time, INSTANCE_ID))
+        `RUNTIME_ASSERT(~((merge_wr_cnt == '1) && (merge_wr_in_cnt != '0)),
+            ("%t: *** %s: early-Z merge write count overflow", $time, INSTANCE_ID))
     end
+
+    assign earlyz_wr_pending = (| earlyz_wr_busy_out) || (| earlyz_port_wr_busy);
+
+    // Registered toward the OM flush controller.
+    reg earlyz_wr_busy_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            earlyz_wr_busy_r <= 1'b0;
+        end else begin
+            earlyz_wr_busy_r <= earlyz_wr_pending;
+        end
+    end
+    assign earlyz_wr_busy = earlyz_wr_busy_r;
 `endif
 
     VX_raster_bus_arb #(
@@ -654,8 +709,10 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     // launch builder are empty too.
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     wire earlyz_idle = ~(| earlyz_busy_out);
+    wire earlyz_wr_idle = ~earlyz_wr_pending;
 `else
     wire earlyz_idle = 1'b1;
+    wire earlyz_wr_idle = 1'b1;
 `endif
 
     assign producer_idle = ~has_pending_inputs
@@ -667,7 +724,8 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
     wire engine_idle = producer_idle
                     && ~packer_busy
-                    && ~launch_busy;
+                    && ~launch_busy
+                    && earlyz_wr_idle;
 
     // Tiles assigned to THIS engine (must match VX_raster_mem's start_tile_count).
     // With NUM_INSTANCES>1 an uneven split can leave an engine with zero tiles: it
@@ -826,6 +884,19 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     assign perf_raster_if.mem_reads    = perf_mem_reads;
     assign perf_raster_if.mem_latency  = perf_mem_latency;
     assign perf_raster_if.stall_cycles = perf_stall_cycles;
+
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    reg [PERF_CTR_BITS-1:0] perf_earlyz_culled_sum;
+    always @(*) begin
+        perf_earlyz_culled_sum = '0;
+        for (integer s = 0; s < NUM_SLICES; ++s) begin
+            perf_earlyz_culled_sum = perf_earlyz_culled_sum + perf_earlyz_culled[s];
+        end
+    end
+    assign perf_raster_if.earlyz_culled = perf_earlyz_culled_sum;
+`else
+    assign perf_raster_if.earlyz_culled = '0;
+`endif
 `endif
 
 `ifdef DBG_TRACE_RASTER

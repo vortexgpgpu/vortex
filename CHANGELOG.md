@@ -215,11 +215,17 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **[Ordered early-Z](docs/designs/graphics_hardware_stack.md#3-how-does-it-work) (`OM_EARLYZ_SAFE` = `OWNED`, `OWNED_ORDERED`).**
+  Early-Z tests and writes depth in primitive order, per sample under 4x MSAA; with `OWNED_ORDERED` the OM runs no depth test.
+  *Why:* the culled set no longer follows memory timing, so SimX and the RTL cull the same fragments; the OM's depth write goes.
 - **[FPGA TFR latency by format](docs/designs/tensor_core_fused_dot_product_unit.md#410-fpga-latency-by-format-mix).**
   On Vivado and Quartus `VX_CFG_TCU_LATENCY` follows the enabled formats, 5 to 10; ASIC and simulation are unchanged.
   *Why:* each format mix closes 300 MHz; the every-format `tcu_fedp` entry goes from 244.4 MHz at 6 to 301.3 MHz at 10.
 - **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
   *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
+- **[`rtx5080` graphics units](docs/simulation.md#hardware-profiles) as GB203's.** One sampler and raster engine,
+  128 KB 4-way tcache and RTCache with 64 MSHRs, 4 RTU slots (128 rays) per SM. *Why:* The toml built 10 TEX cores
+  per SM and 5 raster engines in the RTL against SimX's one (#843), and 8 KB caches against the part's 128 KB L1.
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one
   `fullgpu64` image (XLEN 64); profiles nightly in `sim_parts`; baselines per XLEN in `ci/baselines/sim_gate/`, re-recorded.
   *Why:* One run checks cost and model accuracy on the configuration the advanced features ship in.

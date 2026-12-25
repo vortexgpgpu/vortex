@@ -857,7 +857,7 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
     }
     // Cluster-scoped counters: every core of a cluster reads the same values.
     const uint64_t cores_per_cluster = (num_cores + num_clusters - 1) / num_clusters;
-    uint64_t tot_reads = 0, tot_lat = 0, tot_st = 0;
+    uint64_t tot_reads = 0, tot_lat = 0, tot_st = 0, tot_ez = 0;
     CacheCounters rcache_tot;
     for (uint32_t c = 0; c < num_clusters; ++c) {
       uint32_t core_id = c * (uint32_t)cores_per_cluster;
@@ -867,6 +867,8 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RASTER_READS, core_id, &reads), { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RASTER_LAT,   core_id, &lat),   { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RASTER_ST,    core_id, &st),    { return err; });
+      uint64_t ez = 0;
+      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RASTER_EZ_CULLED, core_id, &ez), { return err; });
       uint64_t r = 0, mr = 0, bst = 0, mst = 0;
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RCACHE_READS,   core_id, &r),   { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RCACHE_MISS_R,  core_id, &mr),  { return err; });
@@ -875,16 +877,16 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
 
       double avg_lat = safe_div((double)lat, (double)reads);
       perf_print_core(stream, core_id,
-        "raster: reads=%" PRIu64 ", avg_lat=%.1f cyc, stalls=%" PRIu64 "; rcache: reqs=%" PRIu64 ", miss=%" PRIu64 " (hit=%d%%), bank_st=%" PRIu64 " (utility=%d%%)",
-        reads, avg_lat, st, r, mr, calc_ratio(mr, r), bst, calc_utility(r, bst));
-      tot_reads += reads; tot_lat += lat; tot_st += st;
+        "raster: reads=%" PRIu64 ", avg_lat=%.1f cyc, stalls=%" PRIu64 ", earlyz_culled=%" PRIu64 "; rcache: reqs=%" PRIu64 ", miss=%" PRIu64 " (hit=%d%%), bank_st=%" PRIu64 " (utility=%d%%)",
+        reads, avg_lat, st, ez, r, mr, calc_ratio(mr, r), bst, calc_utility(r, bst));
+      tot_reads += reads; tot_lat += lat; tot_st += st; tot_ez += ez;
       rcache_tot.reads += r; rcache_tot.miss_r += mr; rcache_tot.bank_st += bst; rcache_tot.mshr_st += mst;
     }
     double tot_avg_lat = safe_div((double)tot_lat, (double)tot_reads);
     perf_print(stream,
-      "raster: total_reads=%" PRIu64 ", avg_lat=%.1f cyc, total_stalls=%" PRIu64
+      "raster: total_reads=%" PRIu64 ", avg_lat=%.1f cyc, total_stalls=%" PRIu64 ", earlyz_culled=%" PRIu64
       "; rcache: total_reqs=%" PRIu64 ", miss=%" PRIu64 " (hit=%d%%), bank_st=%" PRIu64 " (utility=%d%%), mshr_st=%" PRIu64 " (utility=%d%%)",
-      tot_reads, tot_avg_lat, tot_st,
+      tot_reads, tot_avg_lat, tot_st, tot_ez,
       rcache_tot.reads, rcache_tot.miss_r, calc_ratio(rcache_tot.miss_r, rcache_tot.reads),
       rcache_tot.bank_st, calc_utility(rcache_tot.reads, rcache_tot.bank_st),
       rcache_tot.mshr_st, calc_utility(rcache_tot.miss_r, rcache_tot.mshr_st));

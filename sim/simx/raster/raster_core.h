@@ -73,6 +73,9 @@ public:
   // Size = OCACHE_NUM_REQS.
   SimPortOutArray<MemReq> earlyz_req_out;
   SimPortInArray<MemRsp> earlyz_rsp_in;
+  // A depth write is still on its way to the ocache (sent on change): the
+  // OM-side ocache flush waits for it.
+  SimPortOut<bool> earlyz_wr_busy_out;
 #endif
 
   // The KMU's draw kick (a grid-less launch), carrying the draw's launch

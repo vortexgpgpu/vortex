@@ -40,6 +40,8 @@ localparam OM_RT_IDX_BITS     = `CLOG2(`VX_OM_MAX_RT);
 // sample stride (in words) after the previous one.
 localparam OM_MSAA_SAMPLES    = 4;
 localparam OM_SAMPLE_STRIDE_BITS = 30;
+// The draw's early-Z mode (VX_OM_EARLYZ_*).
+localparam OM_EARLYZ_MODE_BITS = 2;
 
 typedef struct packed {
     logic [31:0] argb;
