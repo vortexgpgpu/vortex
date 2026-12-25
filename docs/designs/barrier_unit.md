@@ -402,6 +402,8 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `lmem-access-amo-sfu4` | a barrier drains only its own slot's LSU block, with other slots' LR/SC loops busy, at one SFU block per slot |
 | `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx; `async_barrier-umma-arrive-tx` with four warps and a `tc.commit` on a barrier of four events, so both arrival counts hold five |
 | `async_gbarrier`, `gbar_phase`, `gbar_retire` | global barriers across cores and clusters, phase advance, a warp that exits after arriving |
+| `bar-vis-multi-arrival`, `umma_ops-two-commits` | more arrivals than warps: three arrivals per warp, or two `tc.commit`s beside every warp |
+| `bar-vis-count-overflow`, `umma-commit-count-overflow`, `async-gbarrier-count-overflow` | negative controls: a count above its field, or above the device's cores, stops both models |
 | `model_parity-async-gbarrier*`, `model_parity-bar-vis`, `parity-vm-bar-vis*` | SimX against RTL cycles |
 
 | Knob | Default | Effect |
