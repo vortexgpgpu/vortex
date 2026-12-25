@@ -241,7 +241,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* each format mix closes 300 MHz; the every-format `tcu_fedp` entry goes from 244.4 MHz at 6 to 301.3 MHz at 10.
 - **[DXA row packing](docs/designs/dxa_async_copy_multicast.md) pairs beats within groups of four workers.**
   *Why:* each worker buffers its writes, so no ready runs from the arbiter back into it: h200s GPU's DXA unit 51 to 16 levels,
-  arbiter paths 10. One-SM `dxa_copy -d2`: 37,400 RTL cycles with packing, 46,917 without.
+  arbiter paths 10. One-SM `dxa_copy -d2`: 37,641 RTL cycles with packing, 46,894 without.
 - **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
   *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
 - **[`rtx5080` graphics units](docs/simulation.md#hardware-profiles) as GB203's.** One sampler and raster engine,

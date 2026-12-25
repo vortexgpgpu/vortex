@@ -572,7 +572,7 @@ design replicates request queues and response state, but its longest ASIC
 path is two stages shorter. Concurrent loads reuse the store engines.
 The tensor read port keeps the FPGA memory count at 32 BRAMs.
 
-**Regression kernels, shared engine against row engines (2026-12-23).**
+**Regression kernels, shared engine against row engines (2026-12-23; the H200 column 2026-12-25, after master's UMMA changes of #878).**
 The table compares `MULTI_REQ_ENABLE` (shared) with `WR_ROW_ENABLE` +
 `RD_ROW_ENABLE` (row) on existing regression apps. All runs use RV64 RTL
 (fsim), one core, four issue slots, four eight-lane LSU blocks and 16 banks,
@@ -588,7 +588,7 @@ A negative change is a gain.
 | `sgemm2 -n64 -t8` | 65,063 | 40,212 | -38.2% | 269,980 | 268,217 | -0.7% |
 | `sgemm2 -n64 -t4` | 87,073 | 63,312 | -27.3% | 424,056 | 429,455 | +1.3% |
 | `sgemm2 -n128 -t8` | 479,759 | 261,654 | -45.5% | 1,943,437 | 1,926,609 | -0.9% |
-| `sgemm2_dxa -n64 -t8 -m1` | 129,338 | 72,062 | -44.3% | 437,765 | 344,612 | -21.3% |
+| `sgemm2_dxa -n64 -t8 -m1` | 139,267 | 74,594 | -46.4% | 437,765 | 344,612 | -21.3% |
 | `sgemm2_dxa -n64 -t8 -m2` | 142,495 | 78,859 | -44.7% | 477,669 | 354,996 | -25.7% |
 | `lmem_access -n16 -s` | 1,239,431 | 982,690 | -20.7% | 115,366 | 115,098 | -0.2% |
 
@@ -615,7 +615,7 @@ off by default and enabled in the `h200s` profile, which `h200g2` extends.
 These are LMEM-unit costs only: whole-core area and placed Fmax were not
 measured.
 
-**Byte merging and the tensor read port on the H200 core (2026-12-24).**
+**Byte merging and the tensor read port on the H200 core (2026-12-25, after master's UMMA changes of #878).**
 The `h200s` core above, with row engines, byte merging and the tensor read
 port as the profile sets them, turns one off at a time. Byte merging off
 means no store merging, since row engines exclude four-byte merging. Cycles
@@ -630,12 +630,12 @@ this tree keeps.
 | Byte merging | `sgemm2 -n64 -t4` | 61,430 / 63,312 (-3.0%) | 12 / 57,525 / 45,524 vs 12 / 52,796 / 45,524 | 21 / 373,372 vs 21 / 347,588 |
 | | `sgemm2 -n64 -t8` | 37,810 / 40,212 (-6.0%) | | |
 | | `lmem_access -n16 -s`, `LMEM_ROW_ORDER` | 967,380 / 1,004,693 (-3.7%) | | |
-| Tensor read port | `sgemm_tcu_umma -m64 -n16 -k128` | 7,071 / 7,071 (0.0%) | 12 / 57,525 / 45,524 vs 12 / 57,281 / 45,523 | 21 / 373,372 vs 20 / 372,585 |
-| | `sgemm_tcu_umma -m128 -n128 -k256` | 23,882 / 29,645 (-19.4%) | | |
+| Tensor read port | `sgemm_tcu_umma -m64 -n16 -k128` | 7,072 / 7,072 (0.0%) | 12 / 57,525 / 45,524 vs 12 / 57,281 / 45,523 | 21 / 373,372 vs 20 / 372,585 |
+| | `sgemm_tcu_umma -m128 -n128 -k256` | 23,428 / 29,122 (-19.6%) | | |
 
 Byte merging adds 9.0% LUTs and 7.4% cells to the unit for 3.0% to 6.0%
 fewer cycles. The tensor read port adds 244 LUTs and one ASIC stage; it
-saves nothing on the small GEMM and 19.4% of the cycles on the larger one.
+saves nothing on the small GEMM and 19.6% of the cycles on the larger one.
 
 ### 5.3 Global path
 

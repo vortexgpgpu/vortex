@@ -153,12 +153,12 @@ bank-row writes.
 
 On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports,
 `VX_CFG_DXA_PREFER_IDLE=0`) the copy bandwidth benchmark `dxa_copy -d2`
-takes 37,400 RTL cycles with packing and 46,917 without. The groups and
+takes 37,641 RTL cycles with packing and 46,894 without. The groups and
 their arbiter are at most 10 logic levels.
 Packing costs 13,144 LUTs and 33,315 flip-flops over the unpacked DXA unit
 (fpga) and 71,501 cells (asic), mostly the worker buffers.
 
-**Measured gain and cost (2026-12-23).** Each row turns one mechanism off
+**Measured gain and cost (cycles 2026-12-25, Beacon 2026-12-23).** Each row turns one mechanism off
 in the `h200s` profile reduced to one core (RV64, 64 warps of 32 threads,
 16 workers, two ports, packing on, `VX_CFG_DXA_PREFER_IDLE=0`) and keeps
 the rest. Cycles are whole-kernel RTL (fsim) counts, built / not built; a
@@ -168,21 +168,43 @@ input. `dxa_copy -d2` is the copy bandwidth benchmark (2-D tiles of whole
 to `VX_CFG_DXA_MEM_PORTS` instead of the wrapper's one port per worker, and
 the `logic_gate` dxa entry switched to profile `h200s` with
 `-DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=64`
-(levels / LUTs / flip-flops for the FPGA, stages / cells for ASAP7).
+(levels / LUTs / flip-flops for the FPGA, stages / cells for ASAP7). The
+Beacon columns were measured before master's UMMA changes of #878, which
+moved the cycles of these `h200s` builds; the cycles are measured after it.
 
 | Mechanism | `dxa_copy -d2` | `sgemm2_dxa -n64 -t8 -m1` | `dxa_copy -d2 -s1 64` | FPGA built / not | ASIC built / not |
 |---|---:|---:|---:|---:|---:|
-| Two read ports | 37,400 / 46,916 (-20.3%) | 72,062 / 71,913 (+0.2%) | 10,979 / 11,300 (-2.8%) | 17 / 228,929 / 179,706 vs 17 / 229,680 / 181,191 | 33 / 1,525,153 vs 33 / 1,528,127 |
-| Idle preference | 37,536 / 37,400 (+0.4%) | 72,371 / 72,062 (+0.4%) | 11,080 / 10,979 (+0.9%) | 18 / 228,959 / 179,738 vs 17 / 228,929 / 179,706 | 33 / 1,525,324 vs 33 / 1,525,153 |
-| Row packing | 37,400 / 46,917 (-20.3%) | 72,062 / 71,766 (+0.4%) | 10,979 / 11,362 (-3.4%) | 17 / 228,929 / 179,706 vs 17 / 215,785 / 146,391 | 33 / 1,525,153 vs 33 / 1,453,652 |
+| Two read ports | 37,641 / 46,479 (-19.0%) | 74,594 / 75,495 (-1.2%) | 10,968 / 11,313 (-3.0%) | 17 / 228,929 / 179,706 vs 17 / 229,680 / 181,191 | 33 / 1,525,153 vs 33 / 1,528,127 |
+| Idle preference | 37,582 / 37,641 (-0.2%) | 66,828 / 74,594 (-10.4%) | 11,080 / 10,968 (+1.0%) | 18 / 228,959 / 179,738 vs 17 / 228,929 / 179,706 | 33 / 1,525,324 vs 33 / 1,525,153 |
+| Row packing | 37,641 / 46,894 (-19.7%) | 74,594 / 72,008 (+3.6%) | 10,968 / 11,344 (-3.3%) | 17 / 228,929 / 179,706 vs 17 / 215,785 / 146,391 | 33 / 1,525,153 vs 33 / 1,453,652 |
 
 The second port saves a fifth of the cycles on the bandwidth benchmark and
 adds no area to the unit: one arbiter per port over half the workers is
 smaller than one over all 16. Row packing saves as much on that benchmark
 for 13,144 LUTs (+6.1%) and 33,315 flip-flops (+22.8%) of worker buffers,
-with no deeper path. On the smaller inputs neither moves cycles by more than
-3.4%. Idle preference costs 30 LUTs and one FPGA level, and is slower on all
-three inputs.
+with no deeper path. Idle preference costs 30 LUTs and one FPGA level.
+
+On `sgemm2_dxa -m1` over eight inputs (RTL cycles, idle preference off
+unless the column turns it on; packing on unless the column turns it off):
+
+| Input | Base | Idle preference on | Packing off |
+|---|---:|---:|---:|
+| `-n32 -t4` | 14,846 | 14,912 (+0.4%) | 15,603 (base -4.9%) |
+| `-n32 -t8` | 13,259 | 13,542 (+2.1%) | 13,167 (base +0.7%) |
+| `-n64 -t4` | 74,727 | 74,984 (+0.3%) | 78,975 (base -5.4%) |
+| `-n64 -t8` | 74,594 | 66,828 (-10.4%) | 72,008 (base +3.6%) |
+| `-n96 -t4` | 223,719 | 223,224 (-0.2%) | 235,924 (base -5.2%) |
+| `-n96 -t8` | 202,280 | 201,360 (-0.5%) | 203,055 (base -0.4%) |
+| `-n128 -t4` | 520,096 | 518,807 (-0.2%) | 537,152 (base -3.2%) |
+| `-n128 -t8` | 421,096 | 417,885 (-0.8%) | 433,394 (base -2.8%) |
+
+Idle preference moves these by -0.8% to +2.1% on seven inputs. On the
+eighth, `-n64 -t8`, it is 10.4% faster here, 4.5% slower on master
+`c2d024e83` (71,904 against 75,116 cycles) and 0.6% slower on master
+`62f3310f6` (71,745 against 72,179): small changes elsewhere flip its sign
+on that input. Packing is 2.8% to 5.4% faster on the `-t4` inputs and on
+`-n128 -t8`, and between 0.4% faster and 3.6% slower on the other `-t8`
+inputs.
 
 | Module | Role |
 |---|---|
