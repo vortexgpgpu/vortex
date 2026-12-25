@@ -4000,9 +4000,7 @@ public:
 
     // create non-cacheable arbiter
     const uint32_t crsq = 1u << log2ceil(2 + config_.crsq_size);
-    const uint32_t pipe = config_.latency;
-    const uint32_t dirty = config_.write_back ? std::max(config_.mshr_size * 1u, (pipe + 2) * params_.sectors_per_line) : 0;
-    const uint32_t mreq = 1u << log2ceil(std::max(2 * pipe, dirty) + config_.mreq_size);
+    const uint32_t mreq = CacheBank::mreq_queue_size(config_, params_);
     const uint32_t mrsq = config_.mrsq_size ? config_.mrsq_size : 2;
     // With direct bank wiring only input zero owns the bank request FIFO.
     const uint32_t cached_slots = num_banks == config_.mem_ports ? mreq : 2;
