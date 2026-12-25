@@ -135,7 +135,7 @@ constexpr uint32_t pow2ceil(uint32_t x) {
 #define HI(n) HI_##n
 #define LDM(lo)   "vx_rpfx 1, 0, 0, 0\n\t.insn i 0x7b, 0, x" #lo ", %[gs], %[im]\n\t"
 #define STM(lo)   "vx_rpfx 0, 0, 1, 0\n\t.insn s 0x7b, 2, x" #lo ", %[im](%[gd])"
-#define RD(d, lo) "vx_rpfx 0, 1, 0, 0\n\taddi " d ", x" #lo ", 0\n\t"
+#define RD(d, lo) "vx_rpfx 0, 1, 0, 0\n\t.insn i 0x13, 0, " d ", x" #lo ", 0\n\t"
 #define FRAG_MOVE8(imm, a, b, c, d, e, f, g, h) \
   asm volatile (LDM(a) \
                 RD("%0", a) RD("%1", b) RD("%2", c) RD("%3", d) \
