@@ -464,6 +464,7 @@ public:
 #ifdef VX_CFG_TCU_UMMA_ENABLE
     std::fill(tmem_.begin(), tmem_.end(), reg_data_t{});
     tmem_used_ = 0;
+    tmem_used_r_ = 0;
     tmem_moved_ = true;
     tmem_owner_.fill(-1);
     alloc_wait_.fill(nullptr);
@@ -714,6 +715,7 @@ public:
     this->job_step(stalled);
     tmem_moved_r_ = tmem_moved_;
     tmem_moved_ = false;
+    tmem_used_r_ = tmem_used_;
 #endif
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -1076,7 +1078,7 @@ public:
       bool served = false;
       // The waiting allocation takes the central port and the block's
       // response once a run of its size is free.
-      if (alloc_wait_.at(b) != nullptr && b == port_grant_) {
+      if (alloc_wait_.at(b) != nullptr && b == port_grant_ && !tmem_moved_r_) {
         auto wtrace = alloc_wait_.at(b);
         uint32_t k = wtrace->src_data[0].at(scalar_thread(wtrace)).u / kAllocCols;
         uint32_t first = this->alloc_fit(k);
@@ -2713,11 +2715,14 @@ public:
 
   // ---- allocation ----
 
-  // The lowest free run of `chunks` chunks aligned to its size, or ~0.
+  // The lowest free run of `chunks` chunks aligned to its size, or ~0, in
+  // the map as the cycle started: the RTL's fit search is registered, so an
+  // allocation or free earlier in this cycle (another block's) does not
+  // change what a block sees.
   uint32_t alloc_fit(uint32_t chunks) const {
     uint32_t mask = (chunks == 32) ? ~0u : ((1u << chunks) - 1);
     for (uint32_t i = 0; i + chunks <= kAllocChunks; i += chunks) {
-      if ((tmem_used_ & (mask << i)) == 0) {
+      if ((tmem_used_r_ & (mask << i)) == 0) {
         return i;
       }
     }
@@ -3438,6 +3443,7 @@ private:
   uint32_t tmem_used_ = 0;                                             // allocated kAllocCols-column chunks, bit per chunk
   bool tmem_moved_ = false;                                            // an allocation or free this cycle
   bool tmem_moved_r_ = false;                                          // one the cycle before
+  uint32_t tmem_used_r_ = 0;                                           // tmem_used_ as the cycle started
 #endif
 };
 

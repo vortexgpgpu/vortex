@@ -135,5 +135,59 @@ int main(int argc, char **argv) {
     std::cout << "column at send " << column << " map " << engine.tmem_used_ << std::endl;
     return early || !sent || column != 32 || engine.tmem_used_ != 3;
   }
+  if (mode == "alloc-after-free") {
+    // Block 0 holds a waiting allocation and, in its op slot, a free of
+    // chunk 1, while the map changed in the cycle before (the reset). The
+    // fit search is registered, so the port takes the free, and the
+    // allocation is served two cycles later, at the lowest free run, the
+    // chunk just freed.
+    instr_trace_t alloc(1);
+    alloc.wid = 0;
+    alloc.tmask.resize(VX_CFG_NUM_THREADS);
+    alloc.dst_data.clear();
+    alloc.tmask.set(0);
+    alloc.src_data[0].at(0).u = 32;
+    instr_trace_t dealloc(2);
+    dealloc.wid = 0;
+    dealloc.tmask.resize(VX_CFG_NUM_THREADS);
+    dealloc.tmask.set(0);
+    dealloc.op_type = TcuType::TMEM_DEALLOC;
+    dealloc.instr_ptr = std::make_shared<Instr>(2);
+    dealloc.instr_ptr->set_args(IntrTcuArgs{});
+    dealloc.src_data[0].at(0).u = 32;
+    dealloc.src_data[1].at(0).u = 32;
+    engine.tmem_used_ = 3;
+    engine.tmem_owner_.at(0) = 0;
+    engine.tmem_owner_.at(1) = 0;
+    engine.alloc_wait_[0] = &alloc;
+    engine.op_skid_[0].push_back(&dealloc);
+    SimPortOut<uint32_t> wire(unit.get());
+    SimPortIn<uint32_t> sink(unit.get(), 1);
+    wire.bind(&sink);
+    uint32_t column = ~0u;
+    int sent_at = -1;
+    int cycle = 0;
+    unit->output(0).bypass_to(wire, [&](instr_trace_t *pkt) {
+      if (pkt == &alloc) {
+        sent_at = cycle;
+        column = pkt->dst_data.empty() ? ~0u : pkt->dst_data.at(0).u;
+      }
+      return 0u;
+    });
+    auto &out = unit->Outputs.at(0);
+    out.direct_ = nullptr;
+    out.resolve_first();
+    bool freed_first = false;
+    for (cycle = 1; cycle <= 4 && sent_at < 0; ++cycle) {
+      platform.tick();
+      // the core takes each response
+      while (!sink.empty()) {
+        sink.pop();
+      }
+      freed_first |= (sent_at < 0) && ((engine.tmem_used_ & 2u) == 0);
+    }
+    std::cout << "allocation served on cycle " << sent_at << " at column " << column << " map " << engine.tmem_used_ << std::endl;
+    return !freed_first || sent_at != 3 || column != 32 || engine.tmem_used_ != 3;
+  }
   return 2;
 }
