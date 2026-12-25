@@ -178,6 +178,10 @@ rule = "expr: $VX_CFG_SB_SHORT_TABLE_SIZE == 0 or $VX_CFG_SB_TABLE_SIZE > 0"
 error = "VX_CFG_SB_SHORT_TABLE_SIZE needs VX_CFG_SB_TABLE_SIZE (hybrid)"
 
 [[check]]
+rule = "expr: $VX_CFG_SB_TABLE_SECTOR in (1, 2, 4, 8, 16, 32, 64) and ($VX_CFG_SB_TABLE_SECTOR == 1 or $VX_CFG_SB_TABLE_SIZE != 0)"
+error = "VX_CFG_SB_TABLE_SECTOR must be a power of two up to 64; above 1 it needs VX_CFG_SB_TABLE_SIZE"
+
+[[check]]
 rule = "expr: $VX_CFG_BAR_DRAIN_SCOPE == 0 or $VX_CFG_BAR_DRAIN_SCOPE == 1"
 error = "VX_CFG_BAR_DRAIN_SCOPE must be 0 or 1"
 
@@ -341,6 +345,10 @@ VX_CFG_SB_TABLE_SIZE = 0
 # Short-op table per warp: as VX_CFG_SB_TABLE_SIZE, for the short ops' writes.
 # 0 = off.
 VX_CFG_SB_SHORT_TABLE_SIZE = 0
+# Registers per table entry (both tables): an entry holds an aligned block of
+# this many registers with a pending bit per register, so writes in flight to
+# one block share an entry. 1 = an entry per write.
+VX_CFG_SB_TABLE_SECTOR = 1
 # Op classes tracked as long ops, a bit each: 0 ALU integer, branch and
 # multiply, 1 ALU divide, 2 FPU pipelined ops, 3 FPU divide and square root,
 # 4 LSU, 5 SFU (texture, transcendental, ray tracing), 6 TCU, 7 CSR and warp

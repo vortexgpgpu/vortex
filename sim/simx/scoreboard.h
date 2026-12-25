@@ -30,6 +30,10 @@ namespace vortex {
 //   destinations of issued writes, in place of the busy bits;
 // - the hybrid adds a short-op table (VX_CFG_SB_SHORT_TABLE_SIZE) for the
 //   short ops, the table then holding the long ops only;
+// - sectored entries (VX_CFG_SB_TABLE_SECTOR > 1): a table entry holds an
+//   aligned block of registers with a pending bit per register, so writes in
+//   flight to one block (a fragment, a wide load, neighbouring results) share
+//   an entry.
 // The per-register bits are kept in every mode as the reference: they are the
 // scoreboard in the default mode, and with VX_CFG_SB_HAZARD_CHECK_ENABLED they
 // check that the scheme in use never lets a RAW or WAW through.
@@ -149,9 +153,13 @@ private:
   // A destination table entry: registers idx .. idx+cnt-1 of one type. A
   // write never issues over a register its table holds (WAW stalls), so the
   // destination is unique in its table and its writeback frees it by rd.
+  // A sectored entry covers an aligned block of VX_CFG_SB_TABLE_SECTOR
+  // registers; bit k of `pending` is register idx + k's write in flight, and
+  // the entry frees when no bit is left.
   struct entry_t {
     RegOpd   reg;
     uint32_t cnt;
+    uint64_t pending = 0;
   };
   using table_t = std::vector<entry_t>;
 
@@ -187,6 +195,10 @@ private:
   static void table_add(table_t& table, const instr_trace_t* trace);
   static void table_remove(table_t& table, const RegOpd& reg);
 
+  // Sectored tables (VX_CFG_SB_TABLE_SECTOR > 1): the entry of a register's
+  // block, and whether its block has an entry.
+  static table_t::iterator sector_entry(table_t& table, const RegOpd& reg);
+  static bool sector_live(const table_t& table, const RegOpd& reg);
 
   std::vector<std::vector<RegMask>> in_use_regs_;
   std::vector<uint8_t> in_use_fcsr_;
