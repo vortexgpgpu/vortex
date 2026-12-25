@@ -197,7 +197,11 @@ public:
       sink->pop_callback([this]() {
         const uint32_t owner = owners_.front();
         owners_.pop_front();
-        this->release(owner);
+        if (DCACHE_ARB_RELEASE_DELAY == 0) {
+          this->release(owner);
+        } else if (owner != UINT32_MAX) {
+          this->leave(owner, DCACHE_ARB_RELEASE_DELAY);
+        }
       });
     }
   }
@@ -210,8 +214,8 @@ public:
   }
 
 private:
-  // A store stops counting when the cache pops it from the port, or this many
-  // cycles after it leaves the port's stage.
+  // A store stops counting DCACHE_ARB_RELEASE_DELAY cycles after the cache
+  // pops it from the port, or this many after it leaves the port's stage.
   static constexpr uint64_t LEFT_RELEASE_DELAY = 2;
 
   void leave(uint32_t owner, uint64_t delay) {

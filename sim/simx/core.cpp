@@ -1750,9 +1750,8 @@ public:
       }
       return true;
     }
-    // A private dcache with more than four ports: the fence holds the blocks'
-    // stores in the output buffers and at the ports until the dcache takes
-    // them.
+    // Without VM: the fence holds the blocks' stores in the output buffers and
+    // at the ports until the link, the arbiters or the dcache take them.
     for (uint32_t p = 0; p < dcache_buf_feeds_.size(); ++p) {
       if ((blocks & (1u << (p / DCACHE_BLOCK_PORTS))) && dcache_buf_feeds_.at(p)->pending_marked(&is_plain_store)) {
         return false;
