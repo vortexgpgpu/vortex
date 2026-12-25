@@ -534,6 +534,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `VX_decompressor`; they are marked unused in that configuration.
 - **A NUM_THREADS that is not a power of two is rejected, as its comment says.** At 6 threads the toml's TC_K was 2 and the
   RTL's 1. *Why:* Such a build failed later: SimX did not compile, and RTL lint stopped in the ALU's warp-group ops.
+- **An ISSUE_WIDTH that is not a power of two is rejected, as its comment says.** A warp's issue slice is the low bits of its
+  id. *Why:* Such a build failed later: SimX did not compile, and rtlsim stopped at the CTA dispatch's parameter check.
 - **WGMMA blocks on different K-major B tiles no longer share a B buffer row.** With several TCU blocks, blocks of consecutive
   WGMMAs at the same `(k, n)` were served the other tile's row (SimX aborted on a buffer miss). Case:
   `tensor_wg:sgemm_tcu_wg-kmajor-ntiles`. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §3.5.

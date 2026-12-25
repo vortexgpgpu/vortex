@@ -141,6 +141,10 @@ rule = "expr: (1 << clog2($VX_CFG_NUM_THREADS)) == $VX_CFG_NUM_THREADS"
 error = "VX_CFG_NUM_THREADS must be a power of two"
 
 [[check]]
+rule = "expr: (1 << clog2($VX_CFG_ISSUE_WIDTH)) == $VX_CFG_ISSUE_WIDTH"
+error = "VX_CFG_ISSUE_WIDTH must be a power of two"
+
+[[check]]
 rule = "expr: $VX_CFG_BAR_DRAIN_SCOPE == 0 or $VX_CFG_BAR_DRAIN_SCOPE == 1"
 error = "VX_CFG_BAR_DRAIN_SCOPE must be 0 or 1"
 

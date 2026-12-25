@@ -288,6 +288,15 @@ def test_a_warp_is_a_power_of_two_threads(xlen, tcu):
     gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_THREADS=8" + tcu, xlen=xlen)
 
 
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_an_issue_width_is_a_power_of_two(xlen):
+    # 3 and 6 slices: SimX does not compile, and rtlsim stops at the CTA dispatch's parameter check
+    for flags in ("-DVX_CFG_ISSUE_WIDTH=3", "-DVX_CFG_ISSUE_WIDTH=6 -DVX_CFG_NUM_WARPS=12"):
+        with pytest.raises(ValueError, match="VX_CFG_ISSUE_WIDTH must be a power of two"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=xlen)
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_WARPS=16", xlen=xlen)
+
+
 def test_only_umma_can_drop_the_warp_datapath():
     with pytest.raises(ValueError, match="Disabling warp MMA"):
         gc.resolve_config(VX_CONFIG, "-DVX_CFG_TCU_WMMA_DISABLE", xlen=32)
