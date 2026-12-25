@@ -411,8 +411,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
   *Why:* A debug build keeps the byte PC, so every upper-halfword instruction was fetched as the lower one (case: `isa:rvc-debug`).
-- **FPGA TFR latency below 16 threads.** On Vivado and Quartus, TFR takes its second normalize cycle at every FEDP width: builds whose formats set no higher floor take 6 cycles, not 5.
-  *Why:* The rule gave it only from `TC_K` = 4, but the normalize stage is as deep at every width (`tcu_fedp`, FP16 only, 1 to 4 words: 19 or 20 levels at 5, 10 or 11 at 6).
+- **FPGA TFR latency below 16 threads.** Vivado and Quartus take the second normalize cycle at every FEDP width: 6, not 5.
+  *Why:* The rule gave it from `TC_K` = 4 only; `tcu_fedp` FP16 has 19-20 levels at 5 for 1 to 4 words, 10-11 at 6.
 - **DXA tile edges.** Split a cache line at the innermost array bound and fill the remaining elements in RTL and SimX.
   *Why:* A tile wider than the rest of its source row could copy values from the next row.
 - **Write-back cache reservations.** Keep a negative request queue limit signed.
