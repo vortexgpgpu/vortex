@@ -1633,34 +1633,45 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
 
     // CHS / MISS staging masks for the first slot awaiting finalise. The
     // commit queue must have drained: the staged rows it still holds belong
-    // to this slot's own candidates.
-    reg [SLOT_W-1:0] fin_slot;
-    reg              fin_req;
-    always @(*) begin
-        fin_req  = 1'b0;
-        fin_slot = '0;
-        for (integer s = 0; s < NUM_SLOTS; s = s + 1) begin
-            if (!fin_req && running[s] && all_done[s] && !finalised[s] && ce_idle) begin
-                fin_req  = 1'b1;
-                fin_slot = SLOT_W'(s);
-            end
+    // to this slot's own candidates. Every slot's masks are formed beside the
+    // pick, which selects them one-hot: the pick is not in series with the
+    // lane mux and the masks' reduction.
+    wire [NUM_SLOTS-1:0] fin_cand = running & all_done & ~finalised & {NUM_SLOTS{ce_idle}};
+    wire [NUM_SLOTS-1:0] fin_1h;
+    wire [SLOT_W-1:0]    fin_pick;
+    wire                 fin_req;
+    VX_priority_encoder #(
+        .N (NUM_SLOTS)
+    ) fin_slot_pe (
+        .data_in    (fin_cand),
+        .onehot_out (fin_1h),
+        .index_out  (fin_pick),
+        .valid_out  (fin_req)
+    );
+    wire [SLOT_W-1:0] fin_slot = fin_pick & {SLOT_W{fin_req}};
+
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] slot_chs_mask, slot_miss_mask;
+    wire [NUM_SLOTS-1:0] slot_fin_work;
+    for (genvar s = 0; s < NUM_SLOTS; ++s) begin : g_slot_fin
+        for (genvar j = 0; j < NUM_LANES; ++j) begin : g_lanes
+            localparam [CTX_TAG_W-1:0] CTX = CTX_TAG_W'({SLOT_W'(s), LANE_IDX_W'(j)});
+            assign slot_chs_mask[s][j]  = chs_en_q[CTX] && live_q[CTX] && !yld_q[CTX] && hit_q[CTX];
+            assign slot_miss_mask[s][j] = miss_en_q[CTX] && live_q[CTX] && !yld_q[CTX] && !hit_q[CTX];
         end
+        assign slot_fin_work[s] = | (slot_chs_mask[s] | slot_miss_mask[s]);
     end
     reg [NUM_LANES-1:0] fin_chs_mask, fin_miss_mask;
     always @(*) begin
-        for (integer j = 0; j < NUM_LANES; j = j + 1) begin
-            fin_chs_mask[j]  = fin_req && chs_en_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
-                            && live_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
-                            && !yld_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
-                            && hit_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})];
-            fin_miss_mask[j] = fin_req && miss_en_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
-                            && live_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
-                            && !yld_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
-                            && !hit_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})];
+        fin_chs_mask  = '0;
+        fin_miss_mask = '0;
+        for (integer s = 0; s < NUM_SLOTS; ++s) begin
+            fin_chs_mask  |= slot_chs_mask[s] & {NUM_LANES{fin_1h[s]}};
+            fin_miss_mask |= slot_miss_mask[s] & {NUM_LANES{fin_1h[s]}};
         end
     end
-    wire fin_trivial = fin_req && (fin_chs_mask == '0) && (fin_miss_mask == '0);
-    wire fin_start   = fin_req && !fin_trivial && bw_idle;
+    wire fin_work    = | (fin_1h & slot_fin_work);
+    wire fin_trivial = fin_req && ~fin_work;
+    wire fin_start   = fin_work && bw_idle;
 
     wire [SLOT_W-1:0] res_slot_enc;
     wire              res_req;
