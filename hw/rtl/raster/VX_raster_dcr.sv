@@ -61,11 +61,19 @@ module VX_raster_dcr import VX_gpu_pkg::*, VX_raster_pkg::*;
         if (reset) begin
             dcrs.depth_d24 <= 1'b1;
         end else if (write_valid && write_addr == `VX_DCR_OM_DEPTH_FORMAT) begin
-            dcrs.depth_d24 <= (write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_D24S8));
+            // as the OM decodes it: every code but the four others is D24S8
+            dcrs.depth_d24 <= ~((write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_D16))
+                             || (write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_D32F))
+                             || (write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_S8))
+                             || (write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_D32FS8)));
         end
         if (reset) begin
-            dcrs.earlyz_safe <= 1'b0;
-            dcrs.depth_func  <= OM_DEPTH_FUNC_BITS'(`VX_OM_DEPTH_FUNC_ALWAYS);
+            dcrs.earlyz_mode     <= OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OFF);
+            dcrs.depth_func      <= OM_DEPTH_FUNC_BITS'(`VX_OM_DEPTH_FUNC_ALWAYS);
+            dcrs.depth_writemask <= 1'b0;
+            dcrs.stencil_func_always <= '1;
+            dcrs.stencil_zpass_keep  <= '1;
+            dcrs.stencil_zfail_keep  <= '1;
         end else
     `endif
         if (write_valid) begin
@@ -106,8 +114,23 @@ module VX_raster_dcr import VX_gpu_pkg::*, VX_raster_pkg::*;
                 `VX_DCR_OM_DEPTH_FUNC: begin
                     dcrs.depth_func <= write_data[OM_DEPTH_FUNC_BITS-1:0];
                 end
+                `VX_DCR_OM_DEPTH_WRITEMASK: begin
+                    dcrs.depth_writemask <= write_data[0];
+                end
+                `VX_DCR_OM_STENCIL_FUNC: begin
+                    dcrs.stencil_func_always[0] <= (write_data[0 +: OM_DEPTH_FUNC_BITS] == OM_DEPTH_FUNC_BITS'(`VX_OM_DEPTH_FUNC_ALWAYS));
+                    dcrs.stencil_func_always[1] <= (write_data[16 +: OM_DEPTH_FUNC_BITS] == OM_DEPTH_FUNC_BITS'(`VX_OM_DEPTH_FUNC_ALWAYS));
+                end
+                `VX_DCR_OM_STENCIL_ZPASS: begin
+                    dcrs.stencil_zpass_keep[0] <= (write_data[0 +: OM_STENCIL_OP_BITS] == OM_STENCIL_OP_BITS'(`VX_OM_STENCIL_OP_KEEP));
+                    dcrs.stencil_zpass_keep[1] <= (write_data[16 +: OM_STENCIL_OP_BITS] == OM_STENCIL_OP_BITS'(`VX_OM_STENCIL_OP_KEEP));
+                end
+                `VX_DCR_OM_STENCIL_ZFAIL: begin
+                    dcrs.stencil_zfail_keep[0] <= (write_data[0 +: OM_STENCIL_OP_BITS] == OM_STENCIL_OP_BITS'(`VX_OM_STENCIL_OP_KEEP));
+                    dcrs.stencil_zfail_keep[1] <= (write_data[16 +: OM_STENCIL_OP_BITS] == OM_STENCIL_OP_BITS'(`VX_OM_STENCIL_OP_KEEP));
+                end
                 `VX_DCR_OM_EARLYZ_SAFE: begin
-                    dcrs.earlyz_safe <= write_data[0];
+                    dcrs.earlyz_mode <= write_data[OM_EARLYZ_MODE_BITS-1:0];
                 end
             `endif
                 default:;

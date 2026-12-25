@@ -27,7 +27,7 @@ defaults:
   configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
   touches: [hw/rtl/, hw/dpi/, sim/simx/, sim/rtlsim/, sim/common/, sim/common.mk, sim/engine.mk,
             sw/kernel/, sw/runtime/, sw/common/, VX_config.toml, VX_types.toml,
-            profiles/fullgpu64.json, third_party/cvfpu/, third_party/hardfloat/,
+            profiles/fullgpu64.json, third_party/cvfpu/,
             ci/blackbox.sh, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
             ci/testcases/sim_simt.yaml, tests/regression/]
 tests:

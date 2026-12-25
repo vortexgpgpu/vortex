@@ -1,0 +1,46 @@
+{
+  "sim_parts:a100-sgemm_tcu:rtlsim": {
+    "64": {
+      "config_hash": "7c4e00535971618d",
+      "cycles": 47618,
+      "instrs": 163072
+    },
+    "app": "sgemm_tcu",
+    "args": "-m 256 -n 256 -k 256",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1 -DITYPE=fp16 -DOTYPE=fp32",
+    "driver": "rtlsim"
+  },
+  "sim_parts:h100-sgemm_tcu_wg-dxa:rtlsim": {
+    "64": {
+      "config_hash": "4788d563db773569",
+      "cycles": 48251,
+      "instrs": 40948
+    },
+    "app": "sgemm_tcu_wg",
+    "args": "-m 256 -n 256 -k 128",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1 -DITYPE=fp16 -DOTYPE=fp32 -DUSE_DXA=1 -DB_BLOCKMAJOR=1",
+    "driver": "rtlsim"
+  },
+  "sim_parts:rtx5080-rt_raycast:rtlsim": {
+    "64": {
+      "config_hash": "247d650e7291fa74",
+      "cycles": 18533,
+      "instrs": 7152
+    },
+    "app": "rt_raycast",
+    "args": "",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
+  "sim_parts:v100-sgemm_tcu:rtlsim": {
+    "64": {
+      "config_hash": "7a538df7dc90b67a",
+      "cycles": 53485,
+      "instrs": 163072
+    },
+    "app": "sgemm_tcu",
+    "args": "-m 256 -n 256 -k 256",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1 -DITYPE=fp16 -DOTYPE=fp32",
+    "driver": "rtlsim"
+  }
+}

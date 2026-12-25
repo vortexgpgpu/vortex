@@ -27,11 +27,11 @@ typedef struct {
 static const tile_desc_t kTileDescs[NUM_BUFFERS] = {
     {1, {SRC_ELEMS, 1, 1}, {4, 1, 1}, false},   // one or two lines
     {2, {64, 128, 1}, {16, 8, 1}, false},       // eight rows
-    {1, {SRC_ELEMS, 1, 1}, {100, 1, 1}, false}, // one long unaligned row
+    {1, {SRC_ELEMS - 2, 1, 1}, {100, 1, 1}, false}, // one long unaligned row
     {3, {64, 16, 8}, {4, 4, 4}, false},         // sixteen short rows
-    {2, {64, 128, 1}, {16, 4, 1}, true},        // transposed: runs alone
-    {2, {64, 64, 1}, {32, 4, 1}, false},        // rows past the array: fill value
-    {2, {64, 128, 1}, {16, 6, 1}, false},       // multicast: runs alone
+    {2, {60, 128, 1}, {16, 4, 1}, true},        // transposed, row ends inside a line
+    {2, {60, 64, 1}, {32, 4, 1}, false},        // rows past the array: fill value
+    {2, {60, 128, 1}, {16, 6, 1}, false},       // multicast: runs alone
 };
 
 // The descriptor a warp's copy uses: each warp starts at another one, so short
@@ -52,7 +52,7 @@ static inline void copy_coord(uint32_t cta, uint32_t round, uint32_t copy, uint3
     coord[1] = n % 15 * 8;
     break;
   case 2:
-    coord[0] = n * 61 % (SRC_ELEMS - 100);
+    coord[0] = round % 2 ? SRC_ELEMS - 50 : n * 61 % (SRC_ELEMS - 100); // ends inside a middle line
     break;
   case 3:
     coord[0] = n % 15 * 4 + 2;
@@ -60,15 +60,15 @@ static inline void copy_coord(uint32_t cta, uint32_t round, uint32_t copy, uint3
     coord[2] = n % 2 * 4;
     break;
   case 4:
-    coord[0] = n % 3 * 16 + 4;
+    coord[0] = round % 2 ? 52 : n % 3 * 16 + 4;
     coord[1] = n % 31 * 4;
     break;
   case 5:
-    coord[0] = n % 2 * 32;
+    coord[0] = round % 2 ? 64 : 48; // fully or partially past dimension 0, inside a line
     coord[1] = 61 + n % 4;
     break;
   default:
-    coord[0] = round % 4 * 16;
+    coord[0] = round % 2 ? 48 : 0; // the second round ends inside a line
     coord[1] = round * 7 % 120;
     break;
   }

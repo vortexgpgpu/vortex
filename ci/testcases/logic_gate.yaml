@@ -419,6 +419,7 @@ builds:
   dut: tex
   profile: fullgpu64
   xlen: 64
+  vivado: {lut_budget: 120369}
   yosys: {area_budget_um2: 163126}
   configs: ""
   interfaces: VX_tex_core
@@ -570,7 +571,7 @@ builds:
 # The tensor unit's architectures at FP16, one block on one issue slot, the
 # formats left to tcu_fedp. Like tcu, the wrapper's shape without a profile:
 # fullgpu64's threads, warps, FEDP and LMEM. Beacon: WMMA 171,650 LUT (13 %),
-# WGMMA 231,445 (18 %). UMMA is tcu_umma: this wrapper has no UMMA ports.
+# WGMMA 231,971 (18 %). UMMA is tcu_umma: this wrapper has no UMMA ports.
 - id: tcu_arch
   platforms: [vivado, yosys, fpga]
   group: split
@@ -587,6 +588,7 @@ builds:
       yosys: {area_budget_um2: 60215}
     wgmma:
       configs: -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE
+      vivado: {lut_budget: 220710}
       yosys: {area_budget_um2: 112764}
 
 # The UMMA engine (tensor memory, the job sequencer, the CTA-pair copy path)

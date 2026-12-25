@@ -82,6 +82,9 @@ import VX_tcu_pkg::*;
     output wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_busy,
     output wire             busy
 );
+    // the warp-group lane ops and the tensor core's block shape assume it
+    `STATIC_ASSERT (`IS_POW2(`VX_CFG_NUM_THREADS), ("VX_CFG_NUM_THREADS must be a power of two"))
+
     VX_warp_shared_if   warp_shared_if[`VX_CFG_NUM_SFU_BLOCKS]();
 
 `ifdef VX_CFG_EXT_DXA_ENABLE

@@ -16,7 +16,7 @@
 # drift apart.
 
 schema: 1
-policy_version: 9
+policy_version: 10
 
 classes:
   R0: "No effect on what is built, run or enforced: prose, comments, whitespace."
@@ -51,7 +51,7 @@ path_rules:
 
   - id: rtl
     class: R2
-    paths: ["hw/rtl/**", "hw/dpi/**", "third_party/cvfpu", "third_party/hardfloat", "third_party/cvfpu/**", "third_party/hardfloat/**"]
+    paths: ["hw/rtl/**", "hw/dpi/**", "third_party/cvfpu", "third_party/cvfpu/**"]
 
   - id: simx-model
     class: R2

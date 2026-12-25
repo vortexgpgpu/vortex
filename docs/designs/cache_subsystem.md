@@ -75,6 +75,8 @@ There is no conditional instantiation. A disabled L2/L3 is still elaborated;
 `PASSTHRU` routes every request through `VX_cache_bypass`, which forwards the
 upstream granule unchanged. For the L1s and gfx caches the same effect comes from
 `NUM_UNITS = 0`, since `VX_cache_cluster` derives `PASSTHRU = (NUM_UNITS == 0)`.
+A passthrough level serves memory port o from its inputs o, o + ports, o + 2 * ports
+and so on, round-robin; SimX's bypassed cache maps its inputs the same way.
 
 This matters when reading the geometry expressions: with L2 and L3 off — the
 stock default — their `LINE_SIZE`/`SECTOR_SIZE` expressions collapse to the

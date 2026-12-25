@@ -255,12 +255,16 @@ struct om_state_t {
   // the merger compares as ordered keys, and a colour+depth pair carries the
   // face and attachment in its address)
   uint32_t depth_format = VX_OM_DEPTH_FORMAT_D24S8;
-  // Early-Z gate: caller sets 1 only when the FS has no depth-export, the
-  // depth func is monotonic (LESS/LEQUAL), stencil is off, and blending is
-  // off, letting the raster unit cull occluded fragments before shading.
-  // Early-Z reads depth out of OM order, so under blending it can drop a
-  // fragment whose color contribution is legitimate. Defaults off (late-Z only).
-  uint32_t earlyz_safe     = 0;
+  // Early-Z mode (VX_OM_EARLYZ_*). OWNED: the FS cannot change depth (no depth
+  // export, discard or sample-mask write); on a D24S8 target with a monotone
+  // function and no stencil test, early-Z tests and writes depth in primitive
+  // order, so blending is allowed. Under MSAA the FS then exports only the
+  // samples that passed early-Z (vx_frag_mask() bits [7:4]). OWNED_ORDERED:
+  // OWNED, and the FS merges in primitive order (vx_frag_order_wait/release),
+  // so the OM runs no depth test. TEST: the FS may discard or write
+  // the sample mask, and stencil writes are off; early-Z only reads depth and
+  // culls what is occluded whatever the draw does. OFF (default): late-Z only.
+  uint32_t earlyz_mode     = VX_OM_EARLYZ_OFF;
   // ── fragment-export aperture ───────────────
   // The FS exports a fragment by STORING to VX_MEM_OM_BASE_ADDR + offset. The
   // encoding is SHIFT-ONLY so the OM ingress decodes it by bit-slicing rather

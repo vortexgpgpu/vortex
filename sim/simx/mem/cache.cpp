@@ -2548,10 +2548,12 @@ private:
                        || ((resident_id != -1) && sector_hit(set.lines.at(resident_id).sectors.at(sector_id), !is_write));
     const bool chained = mshr_.lookup(set_id, addr_tag, sector_id);
     if (resident) {
-      return !chained
-          || (!mshr_.has_order_hazard(set_id, addr_tag, sector_id, core_req.addr >> config_.W, config_.W, is_write)
-           && !(is_write ? this->pipeSectorBusy(set_id, addr_tag, sector_id)
-                         : this->pipeSectorWriteBusy(set_id, addr_tag, sector_id)));
+      // An entry ahead in the pipe may still chain at its exit, after this
+      // admission and before this request's own exit.
+      const bool pipe_busy = is_write ? this->pipeSectorBusy(set_id, addr_tag, sector_id)
+                                      : this->pipeSectorWriteBusy(set_id, addr_tag, sector_id);
+      return !pipe_busy
+          && (!chained || !mshr_.has_order_hazard(set_id, addr_tag, sector_id, core_req.addr >> config_.W, config_.W, is_write));
     }
     return is_write && !config_.write_back && !chained && !this->pipeSectorBusy(set_id, addr_tag, sector_id);
   }
@@ -3911,10 +3913,15 @@ public:
 
     if (config_.bypass) {
       snprintf(sname, 100, "%s-bypass_arb", simobject->name().c_str());
-      auto bypass_arb = MemArbiter::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, config_.mem_ports);
+      // Memory port o serves inputs o, o + ports, o + 2 * ports, ...; the
+      // arbiter serves output o from its inputs o * rows + row.
+      const uint32_t ports = config_.mem_ports;
+      const uint32_t rows = 1u << log2ceil((config_.num_inputs + ports - 1) / ports);
+      auto bypass_arb = MemArbiter::Create(sname, ArbiterType::RoundRobin, rows * ports, ports);
       for (uint32_t i = 0; i < config_.num_inputs; ++i) {
-        simobject->core_req_in.at(i) = &bypass_arb->ReqIn.at(i);
-        simobject->core_rsp_out.at(i) = &bypass_arb->RspOut.at(i);
+        const uint32_t arb_in = (i % ports) * rows + i / ports;
+        simobject->core_req_in.at(i) = &bypass_arb->ReqIn.at(arb_in);
+        simobject->core_rsp_out.at(i) = &bypass_arb->RspOut.at(arb_in);
       }
       for (uint32_t i = 0; i < config_.mem_ports; ++i) {
         simobject->mem_req_out.at(i) = &bypass_arb->ReqOut.at(i);
@@ -3983,6 +3990,11 @@ public:
     // Connect bank's memory arbiter to non-cacheable arbiter's input port 0
     if (mem_net_extra != 0) {
       mem_req_net_ = SimPortInArray<MemReq>(simobject, config_.mem_ports, mem_arb_delay + mem_net_extra + 1);
+      // Between as many banks as ports the arbiter is a wire and charges
+      // nothing, so the deeper levels are charged as requests leave them.
+      if (num_banks == config_.mem_ports) {
+        mem_net_fwd_delay_ = mem_net_extra;
+      }
       net_out_ = SimPortOutArray<MemReq>(simobject, config_.mem_ports);
     }
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
@@ -4189,7 +4201,7 @@ public:
     // bank memory requests through the memory-side network's deeper levels
     for (uint32_t i = 0, n = mem_req_net_.size(); i < n; ++i) {
       auto &net = mem_req_net_.at(i);
-      if (!net.empty() && net_out_.at(i).try_send(net.peek(), 0)) {
+      if (!net.empty() && net_out_.at(i).try_send(net.peek(), mem_net_fwd_delay_)) {
         net.pop();
       }
     }
@@ -4551,6 +4563,7 @@ private:
   SimPortInArray<MemRsp>  nc_rsp_in_;     // [mem port] bypass responses
   SimPortOutArray<MemReq> nc_bypass_out_; // [mem port] bypass requests
   SimPortInArray<MemReq>  mem_req_net_;   // [mem port] deeper network levels
+  uint32_t mem_net_fwd_delay_ = 0;        // the deeper levels' delay when the bank arbiter is a wire
   SimPortOutArray<MemReq> net_out_;       // [mem port] their next hop
   SimPortOutArray<MemReq> token_out_;     // [bank lane] flush tokens
   SimPortInArray<MemRsp>  bank_rsp_in_;   // [core port] crossbar outputs

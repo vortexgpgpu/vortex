@@ -619,6 +619,8 @@ private:
     uint32_t total_rows = 1;
     for (uint32_t d = 1; d < rank; ++d) total_rows *= tiles[d];
     uint32_t row_elems = tiles[0];
+    uint32_t available = req.coords[0] < desc.sizes[0] ? desc.sizes[0] - req.coords[0] : 0;
+    uint32_t read_elems = std::min(row_elems, available);
 
     // K-major SMEM per-lane stride = tile1 * elem_bytes.
     uint32_t per_lane_stride_bytes = tiles[1] * elem_bytes;
@@ -693,15 +695,16 @@ private:
         // the hardware address generator, which reads per cache line and never
         // re-reads per element.
         uint32_t gspan = std::min({cl_room, row_room, uint32_t(VX_CFG_MEM_BLOCK_SIZE)});
+        // A line crossing size0 produces a read followed by a fill.
+        bool elem_oob = !row_in_bounds || e0 >= read_elems;
+        if (!elem_oob) {
+          gspan = std::min(gspan, (read_elems - e0) * elem_bytes);
+        }
         // Round to a whole-element multiple — ensures e0 advances by an
         // integer count and avoids off-by-one element splits.
         gspan -= gspan % elem_bytes;
         if (gspan == 0) break;
         uint32_t num_elems = gspan / elem_bytes;
-
-        bool elem_oob = !row_in_bounds || (req.coords[0] + e0 >= desc.sizes[0]);
-        // OOB is determined per-element at the start of the span; tile widths
-        // are typically aligned to dim-0 size, so this is exact for the common case.
 
         LineWork lw{};
         lw.gmem_cl_addr     = cl_addr;

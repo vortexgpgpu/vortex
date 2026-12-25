@@ -1063,179 +1063,181 @@
   },
   "tex": {
     "clock_mhz": 300,
-    "config_hash": "aae83641499af570",
-    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "config_hash": "bc53fb61a4e96d0d",
+    "configs": "",
     "dut": "tex",
+    "profile": "fullgpu64",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE",
     "result": {
-      "bram": 3,
-      "build_time_s": 3243,
+      "bram": 6,
+      "build_time_s": 9022,
       "critical_paths": [
         {
-          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/out_reg/g_pipe.g_partial_reset.pipe_free_reg[0][7]/D",
+          "endpoint": "tex_core/tex_sampler/pipe_rega/g_pipe.g_partial_reset.pipe_free_reg[0][250]/R",
           "group": "core_clock",
-          "levels": 5,
-          "logic_ns": 0.589,
-          "route_ns": 2.79,
-          "route_pct": 82.568,
-          "slack_ns": -0.065,
-          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_d1/g_pipe.g_no_reset.pipe_reg[0][8]/C"
+          "levels": 8,
+          "logic_ns": 0.795,
+          "route_ns": 2.67,
+          "route_pct": 77.055,
+          "slack_ns": -0.25,
+          "startpoint": "tex_core/tex_mem/rsp_pipe_reg/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][5130]_replica/C"
         },
         {
-          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c2a/g_pipe.g_no_reset.pipe_reg[0][82]/D",
+          "endpoint": "tex_core/tex_sampler/pipe_rega/g_pipe.g_partial_reset.pipe_free_reg[0][250]/R",
           "group": "core_clock",
-          "levels": 7,
-          "logic_ns": 0.62,
-          "route_ns": 2.75,
-          "route_pct": 81.605,
-          "slack_ns": -0.055,
-          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c1/g_pipe.g_no_reset.pipe_reg[0][77]/C"
+          "levels": 8,
+          "logic_ns": 0.794,
+          "route_ns": 2.671,
+          "route_pct": 77.084,
+          "slack_ns": -0.249,
+          "startpoint": "tex_core/tex_mem/rsp_pipe_reg/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][5131]_rep__3/C"
         },
         {
-          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/cut2/g_pipe.g_partial_reset.pipe_free_reg[0][100]_srl4/D",
+          "endpoint": "tex_core/tex_mem/xreq_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][6442]/R",
           "group": "core_clock",
-          "levels": 7,
-          "logic_ns": 0.666,
-          "route_ns": 2.643,
-          "route_pct": 79.874,
-          "slack_ns": -0.055,
-          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/cut_a/g_pipe.g_partial_reset.pipe_free_reg[0][230]/C"
+          "levels": 8,
+          "logic_ns": 0.798,
+          "route_ns": 2.664,
+          "route_pct": 76.951,
+          "slack_ns": -0.249,
+          "startpoint": "tex_core/tex_addr/pipe_reg2/g_pipe.g_partial_reset.pipe_free_reg[0][1157]/C"
         },
         {
-          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/cut2/g_pipe.g_partial_reset.pipe_free_reg[0][100]_srl4/D",
+          "endpoint": "tex_core/tex_mem/xreq_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][6445]/R",
           "group": "core_clock",
-          "levels": 7,
-          "logic_ns": 0.711,
-          "route_ns": 2.593,
-          "route_pct": 78.482,
-          "slack_ns": -0.051,
-          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/cut_a/g_pipe.g_partial_reset.pipe_free_reg[0][232]/C"
+          "levels": 8,
+          "logic_ns": 0.798,
+          "route_ns": 2.664,
+          "route_pct": 76.951,
+          "slack_ns": -0.249,
+          "startpoint": "tex_core/tex_addr/pipe_reg2/g_pipe.g_partial_reset.pipe_free_reg[0][1157]/C"
         },
         {
-          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/out_reg/g_pipe.g_partial_reset.pipe_free_reg[0][7]/D",
+          "endpoint": "tex_core/tex_mem/xreq_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][6447]/R",
           "group": "core_clock",
-          "levels": 5,
-          "logic_ns": 0.543,
-          "route_ns": 2.821,
-          "route_pct": 83.857,
-          "slack_ns": -0.05,
-          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_d1/g_pipe.g_no_reset.pipe_reg[0][4]/C"
+          "levels": 8,
+          "logic_ns": 0.798,
+          "route_ns": 2.664,
+          "route_pct": 76.951,
+          "slack_ns": -0.249,
+          "startpoint": "tex_core/tex_addr/pipe_reg2/g_pipe.g_partial_reset.pipe_free_reg[0][1157]/C"
         },
         {
-          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "endpoint": "tex_core/tex_mem/xreq_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][6448]/R",
           "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 2.014,
-          "route_ns": 1.316,
-          "route_pct": 39.515,
-          "slack_ns": -0.046,
-          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
+          "levels": 8,
+          "logic_ns": 0.798,
+          "route_ns": 2.664,
+          "route_pct": 76.951,
+          "slack_ns": -0.249,
+          "startpoint": "tex_core/tex_addr/pipe_reg2/g_pipe.g_partial_reset.pipe_free_reg[0][1157]/C"
         },
         {
-          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "endpoint": "tex_core/tex_mem/xreq_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][6451]/R",
           "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 2.014,
-          "route_ns": 1.316,
-          "route_pct": 39.515,
-          "slack_ns": -0.046,
-          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
+          "levels": 8,
+          "logic_ns": 0.798,
+          "route_ns": 2.664,
+          "route_pct": 76.951,
+          "slack_ns": -0.249,
+          "startpoint": "tex_core/tex_addr/pipe_reg2/g_pipe.g_partial_reset.pipe_free_reg[0][1157]/C"
         },
         {
-          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "endpoint": "tex_core/tex_mem/xreq_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][6467]/R",
           "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 2.014,
-          "route_ns": 1.316,
-          "route_pct": 39.515,
-          "slack_ns": -0.046,
-          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
+          "levels": 8,
+          "logic_ns": 0.798,
+          "route_ns": 2.664,
+          "route_pct": 76.951,
+          "slack_ns": -0.249,
+          "startpoint": "tex_core/tex_addr/pipe_reg2/g_pipe.g_partial_reset.pipe_free_reg[0][1157]/C"
         },
         {
-          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "endpoint": "tex_core/tex_mem/xreq_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][6469]/R",
           "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 2.014,
-          "route_ns": 1.316,
-          "route_pct": 39.515,
-          "slack_ns": -0.046,
-          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
+          "levels": 8,
+          "logic_ns": 0.798,
+          "route_ns": 2.664,
+          "route_pct": 76.951,
+          "slack_ns": -0.249,
+          "startpoint": "tex_core/tex_addr/pipe_reg2/g_pipe.g_partial_reset.pipe_free_reg[0][1157]/C"
         },
         {
-          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "endpoint": "tex_core/tex_mem/xreq_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][6440]/R",
           "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 2.014,
-          "route_ns": 1.316,
-          "route_pct": 39.515,
-          "slack_ns": -0.046,
-          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
+          "levels": 8,
+          "logic_ns": 0.798,
+          "route_ns": 2.663,
+          "route_pct": 76.944,
+          "slack_ns": -0.248,
+          "startpoint": "tex_core/tex_addr/pipe_reg2/g_pipe.g_partial_reset.pipe_free_reg[0][1157]/C"
         }
       ],
-      "dsp": 190,
+      "dsp": 306,
       "env": {
         "device": "xcu55c-fsvh2892-2L-e",
         "opt_level": 3,
         "vivado": "2024.2",
-        "xlen": 32
+        "xlen": 64
       },
-      "ff": 53257,
-      "fmax_mhz": 294.3,
+      "ff": 94828,
+      "fmax_mhz": 279.1,
       "high_fanout_nets": [
         {
-          "driver": "LUT2",
-          "fanout": 6998,
-          "net": "tex_core/tex_mem/mem_scheduler/req_ibuf/allocator/CEP"
-        },
-        {
-          "driver": "BUFGCE",
-          "fanout": 5241,
-          "net": "tex_core/rsp_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_1"
-        },
-        {
-          "driver": "LUT2",
-          "fanout": 2893,
-          "net": "tex_core/tex_mem/rsp_pipe_reg/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_rst_reg[0][0]_3"
+          "driver": "LUT4",
+          "fanout": 22056,
+          "net": "tex_core/tex_mem/mem_scheduler/in0"
         },
         {
           "driver": "LUT3",
-          "fanout": 2727,
-          "net": "tex_core/tex_mem/rsp_pipe_reg/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_rst_reg[0][0]_1"
+          "fanout": 6573,
+          "net": "tex_core/tex_mem/mem_scheduler/g_size_gt1.g_single_step.g_size_gt2.full_r_reg_1"
+        },
+        {
+          "driver": "BUFGCE",
+          "fanout": 5106,
+          "net": "tex_core/tex_sampler/shift_reg3/g_buffer.valid_in_r_reg"
         },
         {
           "driver": "LUT2",
-          "fanout": 2708,
-          "net": "tex_core/tex_sampler/mem_rsp_ready_0"
+          "fanout": 4812,
+          "net": "tex_core/tex_addr/pipe_reg0/enable0870_out"
         },
         {
-          "driver": "FDRE",
-          "fanout": 2515,
-          "net": "tex_core/tex_mem/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[0]"
+          "driver": "LUT3",
+          "fanout": 3936,
+          "net": "tex_core/tex_desc/g_lane[0].g_bank[3].mip_bank/fill_slot_reg[2]__3[0]"
         },
         {
-          "driver": "FDRE",
-          "fanout": 2514,
-          "net": "tex_core/tex_mem/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[1]"
+          "driver": "LUT4",
+          "fanout": 3428,
+          "net": "tex_core/pipe_reg/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][6497]_0"
         },
         {
-          "driver": "FDRE",
-          "fanout": 2513,
-          "net": "tex_core/tex_mem/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[2]"
+          "driver": "LUT6",
+          "fanout": 3108,
+          "net": "tex_core/tex_sampler/shift_reg3/mem_rsp_ready_0_repN"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 3034,
+          "net": "tex_core/tex_mem/mem_scheduler/ibuf_push_repN_6"
         },
         {
           "driver": "LUT5",
-          "fanout": 2311,
-          "net": "tex_core/tex_desc/slot_ram/ADDRA[0]"
+          "fanout": 2925,
+          "net": "tex_core/tex_mem/mem_scheduler/i___5399_n_0"
         },
         {
-          "driver": "LUT5",
-          "fanout": 2306,
-          "net": "tex_core/tex_desc/slot_ram/ADDRA[1]"
+          "driver": "LUT4",
+          "fanout": 2919,
+          "net": "tex_core/tex_mem/mem_scheduler/rsp_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_rst_reg[0][0]_1"
         }
       ],
-      "lut": 68434,
-      "lutram": 5211,
+      "lut": 120369,
+      "lutram": 11405,
       "uram": 0,
-      "wns_ns": -0.065
+      "wns_ns": -0.25
     }
   }
 }

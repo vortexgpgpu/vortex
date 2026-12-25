@@ -135,6 +135,18 @@ static void check_stress(kernel_arg_t* __UNIFORM__ arg) {
 // of every warp of the half. Meanwhile the other half keeps reading workgroup
 // memory, so the read engine is busy when a store waits: the barrier must not
 // let warp 0's read be taken ahead of a store still waiting at an input.
+// The arrivals each warp of mode 2 makes at its barrier, the last one
+// blocking: a barrier counts arrivals, not warps.
+#ifndef BAR_VIS_ARRIVALS
+#define BAR_VIS_ARRIVALS 1
+#endif
+
+static void meet(uint32_t nw) {
+  for (uint32_t i = 1; i < BAR_VIS_ARRIVALS; ++i)
+    vx_barrier_arrive(get_local_group_id(), BAR_VIS_ARRIVALS * nw);
+  vx_barrier(get_local_group_id(), BAR_VIS_ARRIVALS * nw);
+}
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   if (arg->mode >= 3) {
     check_stress(arg);
@@ -150,10 +162,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     if (warp < NW) {
       for (uint32_t r = 1; r <= arg->rounds; ++r) {
         buf[warp] = r + warp;
-        vx_barrier(get_local_group_id(), NW);
+        meet(NW);
         if (tid < NW)
           stale += (buf[tid] != r + tid) ? 1u : 0u;
-        vx_barrier(get_local_group_id(), NW);
+        meet(NW);
       }
       if (tid == 0)
         *done = arg->rounds;

@@ -26,14 +26,22 @@ XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 # configured VX_CFG_TCU_LATENCY.
 LATENCY ?= $(patsubst -DVX_CFG_TCU_LATENCY=%,%,$(filter -DVX_CFG_TCU_LATENCY=%, $(XCONFIGS)))
 
+# From 10 cycles on, a TFR PE keeps one of them for its fan-out copy of the
+# operands (VX_tcu_pkg TCU_TFR_PE_FANOUT), so the unit alone is one shorter.
+ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_TFR, $(XCONFIGS)))
+FEDP_DEPTH := $(shell echo $$(( $(LATENCY) - ($(LATENCY) >= 10) )))
+else
+FEDP_DEPTH := $(LATENCY)
+endif
+
 # Block-scale slots of an MX datapath: the lanes split evenly across them.
 SF ?= 1
 
 # Fraction width of the LNSF4 antilog table, resolved the same way.
 LNSF4_AL := $(patsubst -DVX_CFG_TCU_LNSF4_ANTILOG_BITS=%,%,$(filter -DVX_CFG_TCU_LNSF4_ANTILOG_BITS=%, $(XCONFIGS)))
 
-CXXFLAGS += -DNUM_REGS=$(NUM_REGS) -DLATENCY=$(LATENCY) -DSF=$(SF) -DLNSF4_AL=$(LNSF4_AL)
-PARAMS := -GN=$(NUM_REGS) -GLATENCY=$(LATENCY)
+CXXFLAGS += -DNUM_REGS=$(NUM_REGS) -DLATENCY=$(FEDP_DEPTH) -DSF=$(SF) -DLNSF4_AL=$(LNSF4_AL)
+PARAMS := -GN=$(NUM_REGS) -GLATENCY=$(FEDP_DEPTH)
 ifneq (,$(filter -DVX_CFG_TCU_MX_ENABLE, $(XCONFIGS)))
 PARAMS += -GSF=$(SF)
 endif
@@ -60,22 +68,6 @@ ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_DSP, $(XCONFIGS)))
 RTL_INCLUDE += -I$(RTL_DIR)/tcu/dsp
 TOP := VX_tcu_fedp_dsp
 CXXFLAGS += -DVX_CFG_TCU_FEDP_TYPE_DSP
-endif
-
-ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_BHF, $(XCONFIGS)))
-RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/fNToRecFN.v
-RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/addRecFN.v
-RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/bsg_hardfloat_pkg.sv
-RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/HardFloat_primitives.v
-RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/HardFloat_rawFN.v
-RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/isSigNaNRecFN.v
-RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/mulRecFN.v
-RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/recFNToFN.v
-RTL_PKGS += $(THIRD_PARTY_DIR)/hardfloat/source/recFNToRecFN.v
-RTL_INCLUDE += -I$(RTL_DIR)/tcu/bhf
-RTL_INCLUDE += -I$(THIRD_PARTY_DIR)/hardfloat/source/RISCV
-TOP := VX_tcu_fedp_bhf
-CXXFLAGS += -DVX_CFG_TCU_FEDP_TYPE_BHF
 endif
 
 ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_FPNEW, $(XCONFIGS)))

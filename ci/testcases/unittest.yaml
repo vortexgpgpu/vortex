@@ -22,6 +22,8 @@ tests:
     run: >-
       make -C tests/unittest/dxa_ooo run &&
       make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1"
+  # RV64 only: 16 banks of 8 bytes make a row of two 64-byte lines to pack. At
+  # RV32 a row is one line, and the check for two packed writes fails.
   - id: dxa-packed-workers
     via: script
     xlen: [64]
@@ -137,6 +139,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_config.py"
     touches: [ci/gen_config.py, ci/test_gen_config.py, VX_config.toml]
+  # ci/record_runtimes.py: what a run's junit reports record into the table the
+  # planner splits cells with; a failed case never lowers its time.
+  - id: ci-record-runtimes
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_record_runtimes.py"
+    touches: [ci/record_runtimes.py, ci/test_record_runtimes.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
@@ -314,6 +323,10 @@ tests:
     via: script
     run: "make -C hw/unittest/amo_alu run"
     touches: [hw/rtl/cache/VX_amo_alu.sv, hw/unittest/amo_alu]
+  - id: cache-small-wb
+    via: script
+    run: "make -C hw/unittest/cache check-small-wb"
+    touches: [hw/rtl/cache, hw/unittest/cache]
   - id: cache-plru
     via: script
     run: "make -C hw/unittest/cache run PROJECT=cache_plru"
@@ -330,6 +343,10 @@ tests:
     via: script
     run: "make -C tests/unittest/cache_nc_rsp run"
     touches: [sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_nc_rsp]
+  - id: cache-lookup-order
+    via: script
+    run: "make -C tests/unittest/cache_lookup_order run"
+    touches: [sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_lookup_order]
   - id: cache-queue-boundaries
     via: script
     run: "make -C tests/unittest/cache_queues run"

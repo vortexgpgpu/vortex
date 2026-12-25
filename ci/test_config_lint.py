@@ -82,6 +82,19 @@ def test_image_exclusion_names_its_build(tree, monkeypatch):
                for e in errors)
 
 
+def test_integer_switch_off_without_exclusion(tree, monkeypatch):
+    monkeypatch.delitem(config_lint.EXCLUDED, "VX_CFG_BAR_DRAIN_SCOPE")
+    errors = config_lint.errors(str(tree))
+    assert any("fullgpu64.json: feature VX_CFG_BAR_DRAIN_SCOPE is off" in e for e in errors)
+
+
+def test_excluded_integer_switch_turned_on(tree):
+    edit_profile(tree, "fullgpu64", lambda d: d["core"].update(VX_CFG_BAR_DRAIN_SCOPE=1))
+    errors = config_lint.errors(str(tree))
+    assert any("VX_CFG_BAR_DRAIN_SCOPE is on" in e and "remove the exclusion" in e
+               for e in errors)
+
+
 def test_excluded_feature_turned_on(tree):
     edit_profile(tree, "fullgpu64", lambda d: d["chip"].update(VX_CFG_L3_ENABLE=True))
     errors = config_lint.errors(str(tree))
@@ -132,7 +145,11 @@ def test_split_unit_unmeasured(tree):
 
 
 def test_split_lanes_unmeasured(tree):
-    edit_spec(tree, lambda d: build(d, "fpu_block")["platforms"].remove("yosys"))
+    def drop_yosys(d):
+        b = build(d, "fpu_block")
+        b["platforms"].remove("yosys")
+        b.pop("yosys", None)
+    edit_spec(tree, drop_yosys)
     errors = config_lint.errors(str(tree))
     assert any("core_simt on yosys: narrows VX_CFG_NUM_FPU_LANES" in e for e in errors)
 

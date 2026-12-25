@@ -38,6 +38,34 @@ def test_configurations_the_rule_allows_resolve(cflags):
     gc.resolve_config(VX_CONFIG, cflags, xlen=32)
 
 
+# On Vivado and Quartus, TFR takes its second normalize cycle at every FEDP
+# width (TC_K words, 2 x TC_K with FEDP2K): Beacon puts the normalize stage at
+# 19 to 20 logic levels at latency 5 from 1 to 4 words. Simulation and ASIC
+# keep their latencies, and a format floor above 6 still wins.
+@pytest.mark.parametrize("threads, fedp2k, flow, latency", [
+    (2, False, "-DVIVADO -DSYNTHESIS", 6),
+    (4, False, "-DVIVADO -DSYNTHESIS", 6),
+    (8, False, "-DVIVADO -DSYNTHESIS", 6),
+    (2, True, "-DVIVADO -DSYNTHESIS", 6),
+    (4, True, "-DVIVADO -DSYNTHESIS", 6),
+    (8, True, "-DVIVADO -DSYNTHESIS", 6),
+    (8, True, "-DQUARTUS -DSYNTHESIS", 6),
+    (4, False, "-DQUARTUS -DSYNTHESIS", 6),
+    (16, False, "-DVIVADO -DSYNTHESIS", 6),
+    (32, True, "-DVIVADO -DSYNTHESIS", 6),
+    (8, True, "", 4),
+    (4, False, "", 4),
+    (8, True, "-DASIC -DSYNTHESIS -DYOSYS", 5),
+    (4, False, "-DASIC -DSYNTHESIS -DYOSYS", 5),
+    (8, True, "-DVIVADO -DSYNTHESIS -DVX_CFG_TCU_SPARSE_ENABLE", 7),
+])
+def test_tfr_fpga_latency_takes_the_normalize_cycle_at_every_width(threads, fedp2k, flow, latency):
+    flags = f"-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS={threads} {flow}"
+    if fedp2k:
+        flags += " -DVX_CFG_TCU_FEDP2K"
+    assert gc.resolve_config(VX_CONFIG, flags, xlen=64).values["VX_CFG_TCU_LATENCY"] == latency
+
+
 @pytest.mark.parametrize("shared", ["MULTI_REQ_ENABLE", "STORE_MERGE_ENABLE"])
 @pytest.mark.parametrize("option", ["WR_ROW_ENABLE", "TCU_RDPORT_ENABLE"])
 def test_lmem_exclusive_engines(shared, option):
@@ -92,6 +120,48 @@ def test_dxa_ports_only_need_socket_capacity_when_dxa_is_enabled():
     gc.resolve_config(VX_CONFIG, "-DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE", xlen=32)
     with pytest.raises(ValueError, match="VX_CFG_DXA_MEM_PORTS"):
         gc.resolve_config(VX_CONFIG, "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_MEM_PORTS=2", xlen=32)
+
+
+SLICE_BIND = "-DVX_CFG_L2_ENABLE -DVX_CFG_L2_SLICE_BIND=1"
+
+
+@pytest.mark.parametrize("cflags", [
+    "-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1",
+    "-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=64",
+])
+def test_slice_binding_resolves_at_its_bounds(cflags):
+    gc.resolve_config(VX_CONFIG, f"{SLICE_BIND} {cflags}", xlen=64)
+
+
+@pytest.mark.parametrize("cflags, xlen", [
+    ("-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=3", 64),     # not a power of two
+    ("-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=128", 64),   # more channels than Vortex.sv binds
+    ("-DVX_CFG_L2_NUM_BANKS=4", 64),                  # banks without a channel each
+    ("-DVX_CFG_L2_MEM_PORTS=1", 64),                  # channels without a port each
+    ("-DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32", 64),    # a block split across DRAM beats
+    ("-DVX_CFG_L2_SLICE_GRANULE=2147483648", 32),     # granule and channel bits past the address
+])
+def test_slice_binding_without_one_channel_per_bank_is_rejected(cflags, xlen):
+    with pytest.raises(ValueError, match="VX_CFG_L2_SLICE_BIND needs one L2 bank"):
+        gc.resolve_config(VX_CONFIG, f"{SLICE_BIND} {cflags}", xlen=xlen)
+
+
+@pytest.mark.parametrize("groups", [0, 3, 32])
+def test_dram_bank_groups_outside_the_timing_geometry_are_rejected(groups):
+    flags = f"-DVX_CFG_PLATFORM_MEMORY_BANK_GROUPS={groups}"
+    with pytest.raises(ValueError, match="VX_CFG_PLATFORM_MEMORY_BANK_GROUPS"):
+        gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    gc.resolve_config(VX_CONFIG, flags + " -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6", xlen=32)
+
+
+@pytest.mark.parametrize("window, ok", [(0, False), (1, True), (2147483647, True), (2147483648, False)])
+def test_dram_scheduler_window_fits_ramulator(window, ok):
+    flags = f"-DVX_CFG_PLATFORM_MEMORY_SCHED_WINDOW={window}"
+    if ok:
+        gc.resolve_config(VX_CONFIG, flags, xlen=32)
+    else:
+        with pytest.raises(ValueError, match="VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=32)
 
 
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
@@ -196,6 +266,15 @@ def test_umma_copy_rejects_an_oversized_bank_row():
     with pytest.raises(ValueError, match="whole bank rows"):
         gc.resolve_config(VX_CONFIG, flags, xlen=64)
     gc.resolve_config(VX_CONFIG, flags, xlen=32)
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+@pytest.mark.parametrize("tcu", ["", " -DVX_CFG_EXT_TCU_ENABLE"])
+def test_a_warp_is_a_power_of_two_threads(xlen, tcu):
+    # 6 threads: the warp-group ALU ops and the tensor core's TC_K assume a power of two
+    with pytest.raises(ValueError, match="NUM_THREADS must be a power of two"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_THREADS=6 -DVX_CFG_NUM_LSU_LANES=2" + tcu, xlen=xlen)
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_THREADS=8" + tcu, xlen=xlen)
 
 
 def test_only_umma_can_drop_the_warp_datapath():

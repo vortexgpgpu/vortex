@@ -274,12 +274,15 @@ define tcu_int_pair
 	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(4)"
 endef
 # Native-TFR int8 and int4 on one build with the 2-stage multiply: with USE_DSP
-# each byte's DSP48 serves both formats.
+# each byte's DSP48 serves both formats. The --stream legs issue a dot product
+# every cycle, so a side signal registered off its stage (C's high bits ride
+# beside the pipeline) meets another product's data and fails.
 TCU_INT_ALL := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_LATENCY=5
 define tcu_int_all
 	$(MAKE) -C tcu_fedp clean
 	$(MAKE) -C tcu_fedp USE_DSP=$(USE_DSP) CONFIGS="$(TCU_INT_ALL)"
 	$(foreach f,17 18 19 20,$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_INT_ALL)" OPTS="--fmt=$(f)" &&) true
+	$(foreach f,17 19,$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_INT_ALL)" OPTS="--fmt=$(f) --stream" &&) true
 endef
 # Native-TFR float + integer formats; USE_DSP comes from the caller.
 # The testbench latency derives from the configured VX_CFG_TCU_LATENCY; the
@@ -288,6 +291,20 @@ endef
 # product (6: normalize, 7: + accumulate, 8: + align). The fp16 build also runs
 # with lanes masked at random from one product to the next (--sparsity=50): a
 # masked lane adds nothing, not what its held register kept from an earlier one.
+# The FPGA format tiers past 8 cycles (9: join register, 10: + PE fan-out
+# copy), and the join-first order at 7 and 8 (VX_CFG_TCU_TFR_JOIN_FIRST):
+# fp16, fp8, every block-scaled format and int8 on the unit alone, bit for bit,
+# and fp16, mxfp8 and int8 streamed. The PE copy is checked end to end by
+# run-tcu-unit.
+TCU_TIER := -DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT8_ENABLE \
+            -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE
+define tcu_tier_case
+	$(MAKE) -C tcu_fedp clean
+	$(MAKE) -C tcu_fedp NUM_REGS=4 SF=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_TIER) -DVX_CFG_TCU_LATENCY=$(1) $(2)"
+	$(foreach f,2 4 8 9 10 11 12 17,$(MAKE) -C tcu_fedp run NUM_REGS=4 SF=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_TIER) -DVX_CFG_TCU_LATENCY=$(1) $(2)" OPTS="--fmt=$(f) --W=25 --ulp=0 --no-trace" &&) true
+	$(foreach f,2 8 17,$(MAKE) -C tcu_fedp run NUM_REGS=4 SF=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_TIER) -DVX_CFG_TCU_LATENCY=$(1) $(2)" OPTS="--fmt=$(f) --W=25 --ulp=0 --stream --no-trace" &&) true
+
+endef
 define tcu_tfr_suite
 	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --W=25)
 	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP,--fmt=2 --W=25)
@@ -299,6 +316,8 @@ define tcu_tfr_suite
 	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=6,--fmt=2 --W=25)
 	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=7,--fmt=2 --W=25)
 	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=8,--fmt=2 --W=25)
+	$(foreach l,9 10,$(call tcu_tier_case,$(l)))
+	$(foreach l,7 8,$(call tcu_tier_case,$(l),-DVX_CFG_TCU_TFR_JOIN_FIRST=1))
 	# RTZ with per-format windows (the h100 settings): truncation and the masked window, bit for bit
 	$(call tcu_case,4,$(TCU_RTZ_W),--fmt=2 --ulp=0 --no-trace)
 	$(MAKE) -C tcu_fedp run NUM_REGS=4 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_RTZ_W)" OPTS="--fmt=1 --ulp=0 --no-trace"
@@ -306,15 +325,6 @@ define tcu_tfr_suite
 	$(call tcu_int_pair,TFR,INT8,17,18)
 	$(call tcu_int_pair,TFR,INT4,19,20)
 	$(call tcu_int_all)
-endef
-# HardFloat bf8: two cases whose only inexact step is rounding one pair sum
-# a0*b0 + a1*b1 to fp32, checked bit for bit. Random cases cannot use --ulp=0
-# here, as the reference adds the products in a different order.
-TCU_BHF := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_BHF -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_TF32_ENABLE
-define tcu_bhf_bf8
-	$(MAKE) -C tcu_fedp clean
-	$(MAKE) -C tcu_fedp NUM_REGS=2 CONFIGS="$(TCU_BHF)"
-	$(foreach t,94094 95270,$(MAKE) -C tcu_fedp run NUM_REGS=2 CONFIGS="$(TCU_BHF)" OPTS="--fmt=5 --ulp=0 --test=$(t)" &&) true
 endef
 run-tcu:
 	# native TFR — LUT/Wallace multipliers (USE_DSP=0)
@@ -331,8 +341,6 @@ run-tcu:
 	# FEDP2K at 8 threads: 4 input words instead of 2, one more adder level
 	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_DSP -DVX_CFG_NUM_THREADS=8 -DVX_CFG_TCU_FEDP2K,--fmt=2 --no-fused --tests=100)
 	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_FPNEW -DVX_CFG_NUM_THREADS=8 -DVX_CFG_TCU_FEDP2K,--fmt=2 --no-fused --tests=100)
-	# HardFloat (BHF) — bf8 pair-sum rounding
-	$(call tcu_bhf_bf8)
 
 # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit for bit
 # (--ulp=0) against the reference of each datapath: the native TFR one against
@@ -349,6 +357,11 @@ run-tcu-unit:
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR)" OPTS="--fmt=1 --ulp=0 --no-trace"
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR)" OPTS="--fmt=2 --ulp=0 --no-trace"
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR)" OPTS="--fmt=3 --ulp=0 --no-trace"
+	# the deepest FPGA tier: the PE fan-out copy and every cut of the unit
+	$(MAKE) -C tcu_unit clean
+	$(MAKE) -C tcu_unit CONFIGS="$(TCU_UNIT_TFR) -DVX_CFG_TCU_LATENCY=10"
+	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR) -DVX_CFG_TCU_LATENCY=10" OPTS="--fmt=1 --ulp=0 --no-trace"
+	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR) -DVX_CFG_TCU_LATENCY=10" OPTS="--fmt=2 --ulp=0 --no-trace"
 	$(MAKE) -C tcu_unit clean
 	$(MAKE) -C tcu_unit CONFIGS="$(TCU_UNIT_DPI) -DVX_CFG_TCU_TF32_ENABLE"
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_DPI) -DVX_CFG_TCU_TF32_ENABLE" OPTS="--fmt=1 --ulp=0 --no-trace"
