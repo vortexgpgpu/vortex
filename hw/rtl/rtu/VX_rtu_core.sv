@@ -1463,12 +1463,9 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     always_ff @(posedge clk) begin
         if (reset) begin
             tstate       <= '0;   // T_IDLE
-            stg_armed    <= '0;
             stg_full     <= '0;
-            stg_waited   <= '0;
             stg_spl      <= '0;
             stg_rst      <= '0;
-            stg_ntc      <= '0;
             stg_orph     <= '0;
             stg_fntc     <= '0;
             pinned       <= '0;
@@ -1569,40 +1566,29 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
             if (wait_ok && ~(| wait_hit)) begin
                 if (stg_spl[req_stg_idx]) begin
                     if (wait_asks) begin
-                        stg_waited[req_stg_idx] <= 1'b1;
-                        stg_wref[req_stg_idx]   <= wait_refetch;
                         stg_wlast[req_stg_idx]  <= wait_last;
                         stg_rst[req_stg_idx]    <= 1'b1;
                     end else if (stg_spl_st[req_stg_idx] == SP_DELIV) begin
                         if (wait_last) begin
-                            stg_armed[req_stg_idx] <= 1'b0;
-                            stg_ntc[req_stg_idx] <= 1'b0;
                             stg_spl[req_stg_idx]   <= 1'b0;
                         end
                     end else if (stg_spl_st[req_stg_idx] == SP_HELD) begin
                         stg_rst[req_stg_idx] <= 1'b1;
                     end
                 end else if (wait_asks) begin
-                    stg_waited[req_stg_idx] <= 1'b1;
                     stg_wlast[req_stg_idx]  <= wait_last;
                 end
             end
             // the unit holds a CONTINUE for it: bring it back, or, if its
             // eviction was called off, say so
-            if (rsto_want && ~rsto_ev) begin
-                if (stg_spl[req_stg_idx]) begin
-                    stg_rst[req_stg_idx] <= 1'b1;
-                end else begin
-                    stg_ntc[req_stg_idx] <= 1'b1;
-                end
+            if (rsto_want && ~rsto_ev && stg_spl[req_stg_idx]) begin
+                stg_rst[req_stg_idx] <= 1'b1;
             end
             for (integer s = 0; s < NUM_SLOTS; s = s + 1) begin
                 if (wait_hit[s]) begin
                     case (tstate[s])
                     T_FILL, T_BUSY, T_RESUME, T_RWAIT: begin
                         if (hit_asks) begin
-                            stg_waited[req_stg[s]] <= 1'b1;
-                            stg_wref[req_stg[s]]   <= hit_refetch;
                             stg_wlast[req_stg[s]]  <= wait_last;
                         end
                     end
@@ -1628,8 +1614,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                     end
                     T_RSTR: begin
                         if (hit_asks) begin
-                            stg_waited[req_stg[s]] <= 1'b1;
-                            stg_wref[req_stg[s]]   <= hit_refetch;
                             stg_wlast[req_stg[s]]  <= wait_last;
                         end
                     end
@@ -1641,8 +1625,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                             wb_last[s]   <= wait_last;
                             tstate[s]    <= T_WRITE;
                         end else if (wait_last) begin
-                            stg_armed[req_stg[s]] <= 1'b0;
-                            stg_ntc[req_stg[s]] <= 1'b0;
                             tstate[s]             <= T_IDLE;
                         end
                     end
@@ -1666,7 +1648,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                             wb_waited[s]           <= rec_asked[s];
                             wb_last[s]             <= (wait_hit[s] && hit_asks) ? wait_last
                                                                                  : stg_wlast[req_stg[s]];
-                            stg_waited[req_stg[s]] <= 1'b0;
                             tstate[s]              <= T_WRITE;
                         end else begin
                             tstate[s] <= T_HELD;
@@ -1709,7 +1690,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                             stg_fntc[ntc_pick_r] <= 1'b0;
                             wb_nkind <= RTU_WIN_NOTICE_BITS'(RTU_WIN_FLUSHED);
                         end else begin
-                            stg_ntc[ntc_pick_r] <= 1'b0;
                             wb_nkind <= RTU_WIN_NOTICE_BITS'(RTU_WIN_RESTORED);
                         end
                         wb_nstg  <= ntc_pick_r;
@@ -1759,8 +1739,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                                   || (wait_hit[ws] && hit_asks && wait_last)) begin
                             // a WAIT is parked on this terminal: it is consumed
                             // as it lands, which releases the trace
-                            stg_armed[req_stg[ws]] <= 1'b0;
-                            stg_ntc[req_stg[ws]] <= 1'b0;
                             tstate[ws] <= T_IDLE;
                         end else begin
                             tstate[ws] <= T_DELIV;
@@ -1862,10 +1840,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                     stg_spl_cand[ev_stg]      <= is_cand[ev_slot];
                     stg_spl_st[ev_stg]        <= (ev_st == T_HELD)   ? SP_HELD
                                                : (ev_st == T_CBWAIT) ? SP_CBWAIT : SP_DELIV;
-                    stg_waited[ev_stg]        <= 1'b0;
-                end else begin
-                    // it moved on while its rows went out: the unit's mark is stale
-                    stg_ntc[ev_stg] <= 1'b1;
                 end
             end
 
@@ -1876,21 +1850,15 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                 end else if (| req_slot_hit) begin
                     stg_orph[req_stg_idx] <= 1'b1;
                 end else begin
-                    stg_armed[req_stg_idx]  <= 1'b0;
-                    stg_ntc[req_stg_idx] <= 1'b0;
                     stg_full[req_stg_idx]   <= 1'b0;
                     stg_spl[req_stg_idx]    <= 1'b0;
                     stg_rst[req_stg_idx]    <= 1'b0;
-                    stg_waited[req_stg_idx] <= 1'b0;
                     stg_fntc[req_stg_idx]   <= 1'b1;
                 end
             end
             if (orph_rel) begin
                 tstate[orph_slot]             <= T_IDLE;
-                stg_armed[req_stg[orph_slot]] <= 1'b0;
-                stg_ntc[req_stg[orph_slot]] <= 1'b0;
                 stg_orph[req_stg[orph_slot]]  <= 1'b0;
-                stg_waited[req_stg[orph_slot]] <= 1'b0;
                 stg_fntc[req_stg[orph_slot]]  <= 1'b1;
             end
 
@@ -1937,8 +1905,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                 rst_cx_done          <= 1'b0;
                 stg_spl[rst_stg]     <= 1'b0;
                 stg_rst[rst_stg]     <= 1'b0;
-                stg_waited[rst_stg]  <= 1'b0;
-                stg_ntc[rst_stg]     <= 1'b1;
                 pinned[rst_slot]     <= 1'b1;
                 is_cand[rst_slot]    <= rq_cand;
                 if (rq_waited && ~rq_orph && ((rq_spl_st == SP_HELD) || rq_wref)) begin
@@ -1960,12 +1926,86 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
             end
             if (arm_fire) begin
                 // NOT a beat reset: beats may have overtaken this arm.
-                stg_armed[arm_stg_idx]  <= 1'b1;
-                stg_ntc[arm_stg_idx] <= 1'b0;
                 stg_spl[arm_stg_idx]    <= 1'b0;
                 stg_gen[arm_stg_idx]    <= rtu_bus_w.arm_data.gen;
                 stg_pl[arm_stg_idx]     <= rtu_bus_w.arm_data.pl;
             end
+        end
+    end
+
+    // ── staging-entry flags ───────────────────────────────────────────
+    // The control block's writes to these flags as masks, one per run of
+    // writes of the same value in its program order: the next state is a few
+    // mask levels deep, not one mux level per write.
+    function automatic [NUM_STG-1:0] stg_bit(input logic en, input [STG_IDX_W-1:0] idx);
+        stg_bit = NUM_STG'(en) << idx;
+    endfunction
+
+    wire wait_free   = wait_ok && ~(| wait_hit);
+    wire wb_rec_rel  = (wb_state == WB_SEND) && win_fire && wr_status && ~is_cand[ws]
+                    && ((wb_waited[ws] && wb_last[ws]) || (wait_hit[ws] && hit_asks && wait_last));
+    wire ntc_sent    = (wb_state == WB_IDLE) && ~ev_go && ~rst_cx_req && ntc_valid && ntc_go && ~ntc_fl_r;
+    wire flush_rel   = is_flush && stg_armed[req_stg_idx] && ~(| req_slot_hit);
+
+    reg [NUM_STG-1:0] slot_waited_set, slot_waited_clr, slot_dlv_rel;
+    always @(*) begin
+        slot_waited_set = '0;
+        slot_waited_clr = '0;
+        slot_dlv_rel    = '0;
+        for (integer s = 0; s < NUM_SLOTS; ++s) begin
+            // a WAIT for a record not ready yet
+            slot_waited_set |= stg_bit(wait_hit[s] && hit_asks
+                && ((tstate[s] == T_FILL) || (tstate[s] == T_BUSY) || (tstate[s] == T_RESUME)
+                 || (tstate[s] == T_RWAIT) || (tstate[s] == T_RSTR)), req_stg[s]);
+            // the last WAIT for a delivered terminal
+            slot_dlv_rel    |= stg_bit(wait_hit[s] && (tstate[s] == T_DELIV) && ~hit_refetch && wait_last,
+                                       req_stg[s]);
+            // the record it asked for goes out
+            slot_waited_clr |= stg_bit(((tstate[s] == T_BUSY) || (tstate[s] == T_RWAIT))
+                && (sch_yield[s] || sch_done[s]) && (rec_asked[s] || single_r[s]) && ~stg_orph[req_stg[s]],
+                req_stg[s]);
+        end
+    end
+
+    // the entry's trace is let go
+    wire [NUM_STG-1:0] stg_rel = stg_bit(flush_rel, req_stg_idx) | stg_bit(orph_rel, orph_rel_stg);
+
+    wire [NUM_STG-1:0] waited_set = stg_bit(wait_free && wait_asks, req_stg_idx) | slot_waited_set;
+    wire [NUM_STG-1:0] waited_clr = slot_waited_clr | stg_bit(ev_commit, ev_stg) | stg_rel
+                                  | stg_bit(rst_fin, rst_stg);
+    wire [NUM_STG-1:0] waited_n   = (stg_waited | waited_set) & ~waited_clr;
+
+    wire [NUM_STG-1:0] wref_wait  = stg_bit(wait_free && stg_spl[req_stg_idx] && wait_asks, req_stg_idx);
+    wire [NUM_STG-1:0] wref_n     = (stg_wref & ~wref_wait & ~slot_waited_set)
+                                  | (wref_wait & ~slot_waited_set & {NUM_STG{wait_refetch}})
+                                  | (slot_waited_set & {NUM_STG{hit_refetch}});
+    wire [NUM_STG-1:0] armed_clr  = stg_bit(unsl_release, req_stg_idx) | slot_dlv_rel
+                                  | stg_bit(wb_rec_rel, req_stg[ws]) | stg_rel;
+    wire [NUM_STG-1:0] armed_set  = stg_bit(arm_fire, arm_stg_idx);
+    wire [NUM_STG-1:0] armed_n    = (stg_armed & ~armed_clr) | armed_set;
+
+    // A RESTORED notice: owed when the unit holds a CONTINUE for a trace that
+    // was not spilled, when an eviction is called off (the unit's mark is
+    // stale) and when a restore parks; paid when sent, and dropped when the
+    // trace is let go or its entry is armed again.
+    wire [NUM_STG-1:0] ntc_clr1 = stg_bit(unsl_release, req_stg_idx);
+    wire [NUM_STG-1:0] ntc_set2 = stg_bit(rsto_want && ~rsto_ev && ~stg_spl[req_stg_idx], req_stg_idx);
+    wire [NUM_STG-1:0] ntc_clr3 = slot_dlv_rel | stg_bit(ntc_sent, ntc_pick_r) | stg_bit(wb_rec_rel, req_stg[ws]);
+    wire [NUM_STG-1:0] ntc_set4 = stg_bit(ev_end && ~ev_commit, ev_stg);
+    wire [NUM_STG-1:0] ntc_set6 = stg_bit(rst_fin, rst_stg);
+    wire [NUM_STG-1:0] ntc_n    = ((((((stg_ntc & ~ntc_clr1) | ntc_set2) & ~ntc_clr3) | ntc_set4)
+                                  & ~stg_rel) | ntc_set6) & ~armed_set;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            stg_armed  <= '0;
+            stg_waited <= '0;
+            stg_ntc    <= '0;
+        end else begin
+            stg_armed  <= armed_n;
+            stg_waited <= waited_n;
+            stg_ntc    <= ntc_n;
+            stg_wref   <= wref_n;
         end
     end
 

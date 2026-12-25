@@ -280,12 +280,14 @@ the result is selected on `dst_fmt`. Every operation is `a × b + c`: `ADD` is
 |---|---|---|
 | INI | 1 | unpack, classify, remap; flush subnormals when disabled |
 | MUL | `LATENCY` − the rest | significand product; exponent, addend and flags on a side pipe |
-| ALN | 1 (F32), 2 (F64) | align the addend; F64 is coarse shift, register, fine shift (exact) |
-| ACC | 1 | add or subtract; leading-zero count |
+| ALN | 2 (F64), else 2 if MUL has a cycle to spare, else 1 | align the addend; at 2, coarse shift, register, fine shift (exact) |
+| ACC | 2 if MUL has a cycle to spare, else 1 | add or subtract; leading-zero count; at 2, the sum is registered between them |
 | NRM | 1 | normalize |
 | RND1, RND2 | 2 | normal round by select-add, subnormal shift; subnormal round, specials, pack, flags |
 
-The minimum latency is 7 (F32) and 8 (F64). Subnormal operands enter the
+MUL has a cycle to spare when it keeps the multiplier's own depth
+(`LATENCY_IMUL`, 3) after giving it up; ALN takes it first, then ACC, so
+`LATENCY` is unchanged. The minimum latency is 7 (F32) and 8 (F64). Subnormal operands enter the
 multiplier raw; the normalizer's count absorbs the leading zeros. The
 multiplier style follows `USE_DSP`, the width and the MUL depth (§4.7).
 `SUBNORM_ENABLE` (0 = flush to zero) and `EXCEPT_ENABLE` (0
@@ -502,16 +504,21 @@ instructions interleave, so a per-block accumulator would mix warps.
 
 - **Problem:** the FMA aligner and rounder, and the 64-bit integer negate in
   the converter, are the deepest logic of their units.
-- **Mechanism:** the F64 aligner is split into a coarse and a fine shift (F32
-  keeps one stage); rounding is split into RND1 and RND2, taking the cycle
-  from the MUL stages so the FMA latency is unchanged; at `XLEN = 64` the
+- **Mechanism:** the F64 aligner is split into a coarse and a fine shift;
+  rounding is split into RND1 and RND2, taking the cycle from the MUL stages
+  so the FMA latency is unchanged; where MUL has cycles beyond the
+  multiplier's depth, the F32 aligner is split too and the accumulator
+  registers the sum before its leading-zero count, each taking one of them
+  (§3.4); at `XLEN = 64` the
   converter registers the negate before the leading-zero count
   ([`VX_fma_unit_rtl.sv`](../../hw/rtl/fpu/VX_fma_unit_rtl.sv),
   [`VX_fcvt_unit.sv`](../../hw/rtl/fpu/VX_fcvt_unit.sv)).
 - **Gain:** 300 MHz closure of the round path (source rationale); not
   measured as an A/B.
 - **Cost:** one cycle on F64 alignment (absorbed in `FMA_LATENCY`) and one
-  on CVT at `XLEN = 64` (`FCVT_LATENCY` + 1).
+  on CVT at `XLEN = 64` (`FCVT_LATENCY` + 1). The stages taken from MUL
+  cost no cycle; the split F32 aligner's register is wider than the MUL
+  register it replaces.
 
 ### 4.10 One table-and-quadratic PE for seven functions (TFU)
 
