@@ -51,9 +51,7 @@ constexpr float kLog2e      = 1.44269504088896341f;
 constexpr float kRescaleTau = 8.0f;
 
 static inline float fmax32(float a, float b) {
-  float r;
-  __asm__ volatile("fmax.s %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
-  return r;
+  return __builtin_fmaxf(a, b); // fmax.s
 }
 
 static inline float max8(const float* v) {
