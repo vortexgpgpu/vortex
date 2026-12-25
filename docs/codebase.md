@@ -83,8 +83,8 @@ The directory/file layout of the Vortex codebase is as follows:
   - `raytracing`: ray-tracing unit tests
   - `runtime`: driver API tests
   - `mpi`: multi-process tests
-- `third_party`: external library submodules (cvfpu, softfloat, hardfloat,
-  ramulator, cocogfx); `ramulator_ext` holds the build of the GDDR6 device
+- `third_party`: external library submodules (cvfpu, softfloat, ramulator,
+  cocogfx); `ramulator_ext` holds the build of the GDDR6 device
   model Ramulator ships but does not build
 - `perf`: performance analysis resources
 - `miscs`: miscellaneous resources

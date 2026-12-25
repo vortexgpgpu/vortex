@@ -237,7 +237,11 @@
 // macros.
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     `define KMU_LANE_PAYLOAD_ENABLE
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    `define KMU_LANE_PAYLOAD_BITS ((4 * 4 + 2 * (`VX_RASTER_DIM_BITS - 1) + 4 * 4 + `VX_RASTER_PID_BITS) / 4)
+`else
     `define KMU_LANE_PAYLOAD_BITS ((2 * (`VX_RASTER_DIM_BITS - 1) + 4 * 4 + `VX_RASTER_PID_BITS) / 4)
+`endif
 `endif
 
 // The RTU and the primitive-order merge observe warp starts: a CTA fire or a

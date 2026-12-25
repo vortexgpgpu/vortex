@@ -330,11 +330,11 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 
 | knob | default | description |
 |---|---|---|
-| `VX_CFG_TCU_FEDP_TYPE` | `"TFR"` | string enum: 'DPI'\|'DSP'\|'BHF'\|'TFR'\|'FPNEW'; TFR is the universal default. On FPGA its FEDP multipliers map onto DSP48 via VX_CFG_TCU_USE_DSP below. Values: `"DPI", "DSP", "BHF", "TFR", "FPNEW"`. |
+| `VX_CFG_TCU_FEDP_TYPE` | `"TFR"` | string enum: 'DPI'\|'DSP'\|'TFR'\|'FPNEW'; TFR is the universal default. On FPGA its FEDP multipliers map onto DSP48 via VX_CFG_TCU_USE_DSP below. Values: `"DPI", "DSP", "TFR", "FPNEW"`. |
 | `VX_CFG_NUM_TCU_BLOCKS` | `$VX_CFG_ISSUE_WIDTH` | Tensor core: TCU blocks per core, one per issue slot; defaults to the issue width. |
 | `VX_CFG_TCU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map FEDP multipliers onto DSP48: on for FPGA synth, off for ASIC/sim. |
 | `VX_CFG_TCU_FEDP2K` | `false` | Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op. |
-| `VX_CFG_TCU_LATENCY` | `$tcu_latency_dsp if $VX_CFG_TCU_FEDP_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_FEDP_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_FEDP_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_FEDP_TYPE_DPI else $tcu_latency_tfr)))` | Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_FEDP_TYPE; each backend checks it at elaboration. |
+| `VX_CFG_TCU_LATENCY` | `$tcu_latency_dsp if $VX_CFG_TCU_FEDP_TYPE_DSP else ($tcu_latency_fpnew if $VX_CFG_TCU_FEDP_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_FEDP_TYPE_DPI else $tcu_latency_tfr))` | Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_FEDP_TYPE; each backend checks it at elaboration. |
 | `VX_CFG_TCU_PE_RATIO` | `1` | Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot products and a micro-op occupies it for `ratio` cycles. A power of two that divides TC_M x TC_N (= NUM_THREADS); VX_tcu_core and SimX reject any other. |
 | `VX_CFG_TCU_TF32_ENABLE` | `false` | Tensor core: TF32 input format. |
 | `VX_CFG_TCU_FP16_ENABLE` | `true` | Tensor core: FP16 and BF16 input formats. |

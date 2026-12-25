@@ -131,10 +131,19 @@ bool relaunch = false;       // -L: launch every pass twice, with no DCR write i
 // multisample coverage walk.
 uint32_t num_samples = 1;
 // -E: raster early-Z against depth images that start with every sample's own
-// depth (the build needs OM, which brings early-Z). Nothing writes depth, so a
-// pixel is drawn, with every sample the walk covers, exactly when one of those
-// samples has a plane depth not strictly behind the stored one.
+// depth (the build needs OM, which brings early-Z). Nothing writes depth, so
+// early-Z tests read-only with the draw's LESS: a pixel is drawn, with every
+// sample the walk covers, exactly when one of those samples has a plane depth
+// in front of the stored one.
 bool early_z = false;
+// -W (with -E): the draw writes depth and early-Z owns its test, so each sample
+// is tested against the depth the earlier primitives left, in primitive order,
+// and passing samples write theirs. Checks the final depth images (stencil
+// bytes untouched) and the early-Z cull count (rtlsim needs --perf).
+bool early_z_write = false;
+std::vector<uint32_t> ref_depth;  // -E: the depth images as the draw leaves them
+uint64_t ref_culled = 0;          // -E: covered samples the in-order test rejects
+uint32_t depth_errors = 0;
 // -S: draw a sliver per row, thin across one sample row and steep in depth, in
 // place of the trace: the plane moves by many depth ranges between a pixel's
 // centre and its samples, so a sample's depth tests the offset's full range.
@@ -163,12 +172,12 @@ uint32_t tileLogSize = VX_CFG_RASTER_BIN_LOG_SIZE;
 
 static void show_usage() {
    std::cout << "Vortex rasterizer Test." << std::endl;
-   std::cout << "Usage: [-t trace] [-o output] [-r reference] [-w width] [-h height] [-z no_hw] [-k tilelogsize] [-s prim_scissor] [-n draws] [-g generated_triangles] [-L relaunch] [-M 4x multisampling] [-E early-Z] [-S slivers]" << std::endl;
+   std::cout << "Usage: [-t trace] [-o output] [-r reference] [-w width] [-h height] [-z no_hw] [-k tilelogsize] [-s prim_scissor] [-n draws] [-g generated_triangles] [-L relaunch] [-M 4x multisampling] [-E early-Z] [-W early-Z depth writes] [-S slivers]" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "t:i:o:r:w:h:t:k:n:g:zsLMES?")) != -1) {
+  while ((c = getopt(argc, argv, "t:i:o:r:w:h:t:k:n:g:zsLMEWS?")) != -1) {
     switch (c) {
     case 't':
       trace_file = optarg;
@@ -206,6 +215,9 @@ static void parse_args(int argc, char **argv) {
     case 'E':
       early_z = true;
       break;
+    case 'W':
+      early_z_write = true;
+      break;
     case 'S':
       slivers = true;
       break;
@@ -239,6 +251,10 @@ static void parse_args(int argc, char **argv) {
   }
   if (early_z && (reference_file || use_sw)) {
     std::cout << "Error: -E checks the early-Z outcome itself, on the hardware rasterizer; it takes no -r or -z!" << std::endl;
+    exit(1);
+  }
+  if (early_z_write && (!early_z || relaunch)) {
+    std::cout << "Error: -W writes depth from early-Z; it needs -E and takes no -L!" << std::endl;
     exit(1);
   }
 }
@@ -288,14 +304,15 @@ static bool exact_check() {
   return prim_scissor || num_generated != 0 || num_samples > 1 || early_z || slivers;
 }
 
-// -E: the D24 depth each sample's slot starts with.
+// -E: the D24S8 word each sample's slot starts with. Under -W its stencil byte
+// is set, which the depth writes must leave alone.
 static uint32_t initial_depth(uint32_t x, uint32_t y, uint32_t k) {
-  return ((x * 7u + y * 13u + k * 5u) & 0xffu) << 16;
+  return (((x * 7u + y * 13u + k * 5u) & 0xffu) << 16) | (early_z_write ? 0x5a000000u : 0u);
 }
 
 // Whether early-Z keeps sample k of (x, y) under LESS: its plane depth, as the
-// fragment shader evaluates it at the sample, is not strictly behind the stored
-// one.
+// fragment shader evaluates it at the sample, is in front of the stored one.
+// Under -W a kept sample stores its depth.
 static bool early_z_keeps(const graphics::rast_attrib_t& zp, uint32_t x, uint32_t y, uint32_t k) {
   static constexpr int dx16[4] = GFX_MSAA4_SAMPLE_DX16;
   static constexpr int dy16[4] = GFX_MSAA4_SAMPLE_DY16;
@@ -305,7 +322,31 @@ static bool early_z_keeps(const graphics::rast_attrib_t& zp, uint32_t x, uint32_
     z += (int64_t(zp.x.data()) * dx16[k] + int64_t(zp.y.data()) * dy16[k]) >> 4;
   }
   const uint32_t cand = z < 0 ? 0u : uint32_t(std::min<int64_t>(z, OM_DEPTH_MASK));
-  return cand <= initial_depth(x, y, k);
+  uint32_t& stored = ref_depth[(k * dst_height + y) * dst_width + x];
+  if (cand >= (stored & OM_DEPTH_MASK)) {
+    ++ref_culled;
+    return false;
+  }
+  if (early_z_write) {
+    stored = (stored & ~uint32_t(OM_DEPTH_MASK)) | cand;
+  }
+  return true;
+}
+
+// The covered samples early-Z has culled, summed over the clusters (each
+// cluster's counter reads the same on every one of its cores).
+static uint64_t early_z_culled_count() {
+  uint64_t num_clusters = 0;
+  RT_CHECK(vx_device_query(device, VX_CAPS_NUM_CLUSTERS, &num_clusters));
+  const uint64_t cores_per_cluster = (num_cores + num_clusters - 1) / num_clusters;
+  uint64_t total = 0;
+  for (uint64_t c = 0; c < num_clusters; ++c) {
+    uint64_t value = 0;
+    RT_CHECK(vx_device_mpm_query(device, VX_DCR_MPM_CLASS_RASTER, VX_CSR_MPM_RASTER_EZ_CULLED,
+                                 uint32_t(c * cores_per_cluster), &value));
+    total += value;
+  }
+  return total;
 }
 
 // The colour the kernel writes for the record at draw-wide index `id`.
@@ -337,12 +378,20 @@ static void reference_draw(const std::vector<uint8_t>& primbuf, uint32_t pid_bas
                 if (px >= dst_width || py >= dst_height) {
                   continue;
                 }
-                bool kept = !early_z;
-                for (uint32_t k = 0; k < num_samples; ++k) {
-                  kept |= ((sample_masks[c] >> k) & 1) && early_z_keeps(prims[pid].attribs.z, px, py, k);
+                // the samples early-Z keeps; under -W the shader writes those
+                // alone, else every sample of a pixel that keeps any
+                uint32_t zkept = sample_masks[c];
+                if (early_z) {
+                  zkept = 0;
+                  for (uint32_t k = 0; k < num_samples; ++k) {
+                    if (((sample_masks[c] >> k) & 1) && early_z_keeps(prims[pid].attribs.z, px, py, k)) {
+                      zkept |= 1u << k;
+                    }
+                  }
                 }
+                const uint32_t written = early_z_write ? zkept : (zkept != 0 ? sample_masks[c] : 0u);
                 for (uint32_t k = 0; k < num_samples; ++k) {
-                  if (kept && ((sample_masks[c] >> k) & 1)) {
+                  if ((written >> k) & 1) {
                     ref_pixels[(py * dst_width + px) * num_samples + k] = record_color(pid_base + pid);
                   }
                 }
@@ -516,6 +565,7 @@ static int draw_pass(const std::unordered_map<uint32_t, graphics::vertex_t>& ver
       kernel_arg.pid_color = num_generated ? 1u : 0u;
       kernel_arg.pid_base  = pid_base;
       kernel_arg.samples   = num_samples;
+      kernel_arg.zmask_exports = (early_z_write || !early_z) ? 1u : 0u;
       kernel_arg.draw_id   = ++draw_seq;
     }
     if (use_sw)
@@ -544,7 +594,9 @@ static int draw_pass(const std::unordered_map<uint32_t, graphics::vertex_t>& ver
       vx_enqueue_dcr_write(queue, VX_DCR_OM_DEPTH_FORMAT, VX_OM_DEPTH_FORMAT_D24S8, 0, nullptr, nullptr);
       vx_enqueue_dcr_write(queue, VX_DCR_OM_DEPTH_FUNC, VX_OM_DEPTH_FUNC_LESS, 0, nullptr, nullptr);
       vx_enqueue_dcr_write(queue, VX_DCR_OM_SAMPLES, num_samples, 0, nullptr, nullptr);
-      vx_enqueue_dcr_write(queue, VX_DCR_OM_EARLYZ_SAFE, 1, 0, nullptr, nullptr);
+      vx_enqueue_dcr_write(queue, VX_DCR_OM_DEPTH_WRITEMASK, early_z_write ? 1 : 0, 0, nullptr, nullptr);
+      vx_enqueue_dcr_write(queue, VX_DCR_OM_EARLYZ_SAFE, early_z_write ? VX_OM_EARLYZ_OWNED : VX_OM_EARLYZ_TEST,
+                           0, nullptr, nullptr);
     }
 
     // RASTER dispatch v2 (push, HW path only): stage the FS args and program the
@@ -789,7 +841,9 @@ int main(int argc, char *argv[]) {
     RT_CHECK(vx_enqueue_write(queue, depth_buffer, 0, zinit.data(), zsize, 0, nullptr, &ev));
     RT_CHECK(vx_event_wait_value(ev, 1, VX_TIMEOUT_INFINITE));
     vx_event_release(ev);
+    ref_depth = zinit;
   }
+  const uint64_t culled_before = early_z_write ? early_z_culled_count() : 0;
 
   // update kernel arguments
   kernel_arg.dst_width  = dst_width;
@@ -804,6 +858,27 @@ int main(int argc, char *argv[]) {
   ref_pixels.assign(dst_width * dst_height * num_samples, clear_color);
   RT_CHECK(render(trace));
 
+  // -W: the depth the draw left, and the samples early-Z culled.
+  if (early_z_write) {
+    std::vector<uint32_t> zout(ref_depth.size());
+    vx_event_h ev = nullptr;
+    RT_CHECK(vx_enqueue_read(queue, zout.data(), depth_buffer, 0, zout.size() * 4, 0, nullptr, &ev));
+    RT_CHECK(vx_event_wait_value(ev, 1, VX_TIMEOUT_INFINITE));
+    vx_event_release(ev);
+    for (size_t i = 0; i < zout.size(); ++i) {
+      if (zout[i] != ref_depth[i]) {
+        if (depth_errors < 10) {
+          printf("*** error: depth word %zu = 0x%08x, expected 0x%08x\n", i, zout[i], ref_depth[i]);
+        }
+        ++depth_errors;
+      }
+    }
+    const uint64_t culled = early_z_culled_count() - culled_before;
+    printf("early-Z: culled %llu samples, the in-order test rejects %llu; %u depth mismatches\n",
+           (unsigned long long)culled, (unsigned long long)ref_culled, depth_errors);
+    depth_errors += (culled != ref_culled);
+  }
+
   // cleanup
   std::cout << "cleanup" << std::endl;
   cleanup();
@@ -813,8 +888,8 @@ int main(int argc, char *argv[]) {
     return 1;
   }
   if (exact_check()) {
-    if (exact_errors != 0) {
-      std::cout << "FAILED! " << exact_errors << " errors." << std::endl;
+    if (exact_errors != 0 || depth_errors != 0) {
+      std::cout << "FAILED! " << (exact_errors + depth_errors) << " errors." << std::endl;
       return 1;
     }
     std::cout << "PASSED!" << std::endl;

@@ -41,8 +41,8 @@ VX_MEM_PAGE_TABLE_BASE_ADDR = "expr: 0x00000000F0000000 if ($XLEN == 64) else 0x
 VX_MEM_IO_COUT_ADDR         = "expr: $VX_MEM_IO_BASE_ADDR"
 # Console buffer — lossy per-hart stream rings.
 # Layout: wr[SLOTS] u32, rd[SLOTS] u32, data[SLOTS][RING], lost[SLOTS] u32.
-# Producer (vx_putchar) drops the byte on a full ring and atomically
-# increments lost[slot]; host drain reports "#N: lost K bytes" alongside
+# Producer (vx_putchar) drops the byte on a full ring and increments
+# lost[slot] (not atomically: harts sharing a slot can undercount); host drain reports "#N: lost K bytes" alongside
 # the drained stream. One slot per hart (hartid folded mod SLOTS). Matches
 # CUDA's cudaLimitPrintfFifoSize / HIP printf shape: bounded, non-blocking,
 # with an overflow indicator, so a printf-heavy launch can never deadlock
@@ -478,6 +478,27 @@ VX_OM_DEPTH_FUNC_GEQUAL   = 5
 VX_OM_DEPTH_FUNC_GREATER  = 6
 VX_OM_DEPTH_FUNC_NOTEQUAL = 7
 
+# Early-Z mode (VX_DCR_OM_EARLYZ_SAFE), from what the fragment shader can do to
+# the depth test. With depth writes off early-Z tests read-only with the draw's
+# function in either mode; the depth cannot move during the draw.
+# TEST: no depth export, but it may discard or write the sample mask. Early-Z
+#   rejects read-only, dropping only fragments strictly behind (the OM may still
+#   be writing nearer depth), and the OM tests and writes depth exactly.
+# OWNED: no depth export, discard or sample-mask write. Early-Z is the depth
+#   test of record: on a D24S8 target with a monotone function it tests each
+#   sample with the draw's function and writes depth in primitive order before
+#   shading, and the OM writes no depth; the shader exports only the samples
+#   that passed (VX_CSR_FRAG_MASK[7:4]). Other OWNED draws with depth writes,
+#   and every OWNED draw with a stencil test, stay late-Z.
+# OWNED_ORDERED: OWNED, and the shader merges in primitive order
+#   (vx_frag_order_wait/release). Where early-Z owns the draw, its fragments
+#   reach the OM already tested and in order, so the OM runs no depth test and
+#   reads no depth. A build without early-Z runs the full test, as for OFF.
+VX_OM_EARLYZ_OFF           = 0
+VX_OM_EARLYZ_TEST          = 1
+VX_OM_EARLYZ_OWNED         = 2
+VX_OM_EARLYZ_OWNED_ORDERED = 3
+
 VX_OM_STENCIL_OP_KEEP      = 0
 VX_OM_STENCIL_OP_ZERO      = 1
 VX_OM_STENCIL_OP_REPLACE   = 2
@@ -676,9 +697,7 @@ VX_DCR_OM_BLEND_MODE        = 0x08E
 VX_DCR_OM_BLEND_FUNC        = 0x08F
 VX_DCR_OM_BLEND_CONST       = 0x090
 VX_DCR_OM_LOGIC_OP          = 0x091
-# Early-Z safety gate: driver sets 1 when the FS has no depth-export and the
-# depth func is monotonic (LESS/LEQUAL), permitting the raster unit to cull
-# occluded fragments against committed depth before shading. 0 = full late-Z only.
+# Early-Z mode of the draw (VX_OM_EARLYZ_*). OFF = late-Z only; resets OFF.
 VX_DCR_OM_EARLYZ_SAFE       = 0x092
 # Fragment-export aperture. The shader exports a
 # fragment by STORING to VX_MEM_OM_BASE_ADDR + offset; the cluster's OM steer
@@ -1050,7 +1069,7 @@ VX_CSR_CTA_ENTRY = 0xCE1  # kernel entry PC, supplied per-CTA by the KMU
 # before the warp is activated). The fragment shader reads its own pixel here.
 VX_CSR_FRAG_POS     = 0xCE2  # {covered[31], y[30:16], x[15:0]} of this lane's pixel
 VX_CSR_FRAG_PID     = 0xCE3  # primitive index of this lane's quad
-VX_CSR_FRAG_MASK    = 0xCE4  # this lane's sample coverage: bit k = sample k (bit 0 alone at one sample)
+VX_CSR_FRAG_MASK    = 0xCE4  # this lane's sample coverage: bit k = sample k (bit 0 alone at one sample); bits [7:4] the samples of it that passed early-Z (= [3:0] where early-Z did not test)
 
 # Descriptor-mode TEX: the warp's texture descriptor address (warp-uniform: a
 # write takes its first active lane's value), read by every vx_tex of the warp
@@ -1343,6 +1362,9 @@ VX_CSR_MPM_RCACHE_BANK_ST     = 0xB08  # bank conflicts
 VX_CSR_MPM_RCACHE_BANK_ST_H   = 0xB88
 VX_CSR_MPM_RCACHE_MSHR_ST     = 0xB09  # MSHR stalls
 VX_CSR_MPM_RCACHE_MSHR_ST_H   = 0xB89
+# PERF: early-Z
+VX_CSR_MPM_RASTER_EZ_CULLED   = 0xB0A  # covered samples early-Z culled before shading
+VX_CSR_MPM_RASTER_EZ_CULLED_H = 0xB8A
 
 [csr_mpm_om]
 # PERF: output-merger unit (per-core; summed across blocks)

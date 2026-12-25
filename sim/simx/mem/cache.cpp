@@ -2548,10 +2548,12 @@ private:
                        || ((resident_id != -1) && sector_hit(set.lines.at(resident_id).sectors.at(sector_id), !is_write));
     const bool chained = mshr_.lookup(set_id, addr_tag, sector_id);
     if (resident) {
-      return !chained
-          || (!mshr_.has_order_hazard(set_id, addr_tag, sector_id, core_req.addr >> config_.W, config_.W, is_write)
-           && !(is_write ? this->pipeSectorBusy(set_id, addr_tag, sector_id)
-                         : this->pipeSectorWriteBusy(set_id, addr_tag, sector_id)));
+      // An entry ahead in the pipe may still chain at its exit, after this
+      // admission and before this request's own exit.
+      const bool pipe_busy = is_write ? this->pipeSectorBusy(set_id, addr_tag, sector_id)
+                                      : this->pipeSectorWriteBusy(set_id, addr_tag, sector_id);
+      return !pipe_busy
+          && (!chained || !mshr_.has_order_hazard(set_id, addr_tag, sector_id, core_req.addr >> config_.W, config_.W, is_write));
     }
     return is_write && !config_.write_back && !chained && !this->pipeSectorBusy(set_id, addr_tag, sector_id);
   }

@@ -70,11 +70,19 @@ count and N sit in the low `BAR_SIZE_W` bits of `rs2`
 (`BAR_SIZE_W = max(BAR_LOCAL_W, core id width, clog2(MAX_BAR_EVENTS))`, where
 `BAR_LOCAL_W` is the warp id width, or `clog2(NUM_WARPS + 1)` with UMMA; the
 intrinsics pass `rs2[15:0]`). N is 1 to `VX_CFG_MAX_BAR_EVENTS`, which SimX
-asserts. A local arrival count is 1 to `2^BAR_SIZE_W`: its participants are
-warps and engine arrivals (a `tc.commit` is one), so a CTA of `NUM_WARPS`
-warps that waits on a commit takes `NUM_WARPS + 1`. A global arrival count is
-the number of cores. Decode tells an arrive from a wait by `rd ≠ x0`, so
-`expect_tx` writes a register it does not use.
+asserts. A local arrival count, and a `tc.commit`'s, is 1 to `2^BAR_SIZE_W`;
+an `arrive.expect_tx`'s is 1 to `2^BAR_LOCAL_W`: the fields that keep the
+count − 1. The count is of arrivals, not warps: a warp may arrive more than
+once in a generation, and a `tc.commit` is one arrival, so a CTA of
+`NUM_WARPS` warps that waits on a commit takes `NUM_WARPS + 1` (with UMMA,
+`BAR_LOCAL_W` holds it). A global arrival count is 1 to the device's cores,
+`NUM_CORES × NUM_CLUSTERS`: a core arrives once, with the last of its active
+warps. SimX and the RTL stop on any other count; a count above its field
+would complete the generation early in the RTL and never in SimX, and a global
+count above the cores would never complete. A count that the generation's
+arrivals do not reach hangs the barrier on both models, as on any GPU.
+Decode tells an arrive from a wait by `rd ≠ x0`, so `expect_tx` writes a
+register it does not use.
 
 Every barrier instruction is also a workgroup-scope memory barrier: it issues
 once the warp's earlier instructions have issued, its loads and stores have
@@ -397,6 +405,8 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `lmem-access-amo-sfu4` | a barrier drains only its own slot's LSU block, with other slots' LR/SC loops busy, at one SFU block per slot |
 | `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx; `async_barrier-umma-arrive-tx` with four warps and a `tc.commit` on a barrier of four events, so both arrival counts hold five |
 | `async_gbarrier`, `gbar_phase`, `gbar_retire` | global barriers across cores and clusters, phase advance, a warp that exits after arriving |
+| `bar-vis-multi-arrival`, `umma_ops-two-commits` | more arrivals than warps: three arrivals per warp, or two `tc.commit`s beside every warp |
+| `bar-vis-count-overflow`, `umma-commit-count-overflow`, `async-gbarrier-count-overflow` | negative controls: a count above its field, or above the device's cores, stops both models |
 | `model_parity-async-gbarrier*`, `model_parity-bar-vis`, `parity-vm-bar-vis*` | SimX against RTL cycles |
 
 | Knob | Default | Effect |

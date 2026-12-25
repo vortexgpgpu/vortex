@@ -15,19 +15,25 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Scoped barrier drain](docs/designs/barrier_unit.md#waiting-for-requests-or-responses) (`VX_CFG_BAR_DRAIN_SCOPE`, off).**
   *Why:* A load miss in one workgroup can delay a barrier in another. Allowing unrelated reads to finish later
   reduced RV32 RTL cycles by 12.7% in `bar_vis -m3 -w4` with concurrent reads.
-- **[H200 memory profiles](docs/simulation.md).** `h200s` exercises a single stack and `h200g2` connects two groups to dedicated L2 slices.
+- **[H200 memory profiles](docs/simulation.md).** `h200s` exercises a single stack and `h200g2` connects two groups
+  to dedicated L2 slices.
   *Why:* Test concurrent copies and shared-memory traffic at two channel counts.
 - **Per-block LMEM stores (`VX_CFG_LMEM_WR_ROW_ENABLE`).** *Why:* stores to disjoint banks can issue together.
-  Independent stores matched multi-request mode at 22.6% fewer RTL cycles than the default. See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
+  Independent stores matched multi-request mode at 22.6% fewer RTL cycles than the default.
+  See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
 - **Concurrent LMEM loads (`VX_CFG_LMEM_RD_ROW_ENABLE`).** *Why:* loads need only the banks they access.
-  Independent loads matched multi-request mode at 22.7% fewer RTL cycles than with store-only [row engines](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
+  Independent loads matched multi-request mode at 22.7% fewer RTL cycles than with store-only
+  [row engines](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
 - **LMEM byte merging (`VX_CFG_LMEM_STORE_MERGE_UNIT`).** *Why:* lanes writing separate bytes of one word can share a pass.
-  RV32 byte stores took 82.2% fewer RTL cycles with 1-byte units than with 4-byte units. See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
-- **Tensor reads during LMEM writes (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** *Why:* WGMMA can fetch one tile while DXA writes the next.
-  A double-buffered GEMM took 7.6% fewer RTL cycles. See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
+  RV32 byte stores took 82.2% fewer RTL cycles with 1-byte units than with 4-byte units.
+  See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
+- **Tensor reads during LMEM writes (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** *Why:* WGMMA can fetch one tile while DXA writes
+  the next. A double-buffered GEMM took 7.6% fewer RTL cycles.
+  See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
 - **Grouped L2 links (`VX_CFG_NOC_GROUP_SIZE`, `VX_CFG_NOC_UPLINK_PORTS`).** Sockets share a fixed number of links.
   *Why:* Add sockets without requiring another L2 input for every socket port.
-- **[Dedicated L2 channels](docs/designs/cache_subsystem.md#13-grouped-uplinks-and-bound-l2-slices) (`VX_CFG_L2_SLICE_BIND`, `VX_CFG_L2_SLICE_GRANULE`).**
+- **[Dedicated L2 channels](docs/designs/cache_subsystem.md#13-grouped-uplinks-and-bound-l2-slices)
+  (`VX_CFG_L2_SLICE_BIND`, `VX_CFG_L2_SLICE_GRANULE`).**
   *Why:* Let slices send misses to independent memory channels in parallel.
 - **DXA worker selection (`VX_CFG_DXA_PREFER_IDLE`).**
   *Why:* Start a copy on an idle worker instead of queuing it behind a running transfer.
@@ -41,8 +47,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* Prevent a stream of memory responses from starving queued data-less fills.
 - **HBM3E timing (`VX_CFG_PLATFORM_MEMORY_TYPE=HBM3E`).**
   *Why:* Model individual channels and four-clock bursts while preserving the paired channels of existing HBM3 profiles.
-- **[DRAM scheduling and mapping](docs/simulation.md#configuring-the-dram-model).** Configure `VX_CFG_PLATFORM_MEMORY_BANK_GROUPS`,
-  `VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW` and `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE`.
+- **[DRAM scheduling and mapping](docs/simulation.md#configuring-the-dram-model).** Configure
+  `VX_CFG_PLATFORM_MEMORY_BANK_GROUPS`, `VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW` and `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE`.
   *Why:* Control how many banks the scheduler can use and how consecutive addresses spread across channels.
 
 - **[UMMA and tensor memory](docs/designs/tensor_memory.md).** `vx_umma.h` exposes `tc.mma`, `tc.cp` and `tc.commit`
@@ -215,11 +221,23 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
+  rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
+  *Why:* A profile or `CONFIGS` they reject stops before a build.
+- **`VX_CFG_TCU_FEDP_TYPE=BHF` is removed, with `hw/rtl/tcu/bhf/` and the `third_party/hardfloat` submodule.** Use `TFR`, the
+  default, or `FPNEW` for IEEE rounding per operation; a build that asks for `BHF` stops at its configuration with the allowed
+  values. *Why:* The backend was unsupported, tested by two bf8 cases only, and the only user of HardFloat.
+- **[Ordered early-Z](docs/designs/graphics_hardware_stack.md#3-how-does-it-work) (`OM_EARLYZ_SAFE` = `OWNED`, `OWNED_ORDERED`).**
+  Early-Z tests and writes depth in primitive order, per sample under 4x MSAA; with `OWNED_ORDERED` the OM runs no depth test.
+  *Why:* the culled set no longer follows memory timing, so SimX and the RTL cull the same fragments; the OM's depth write goes.
 - **[FPGA TFR latency by format](docs/designs/tensor_core_fused_dot_product_unit.md#410-fpga-latency-by-format-mix).**
   On Vivado and Quartus `VX_CFG_TCU_LATENCY` follows the enabled formats, 5 to 10; ASIC and simulation are unchanged.
   *Why:* each format mix closes 300 MHz; the every-format `tcu_fedp` entry goes from 244.4 MHz at 6 to 301.3 MHz at 10.
 - **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
   *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
+- **[`rtx5080` graphics units](docs/simulation.md#hardware-profiles) as GB203's.** One sampler and raster engine,
+  128 KB 4-way tcache and RTCache with 64 MSHRs, 4 RTU slots (128 rays) per SM. *Why:* The toml built 10 TEX cores
+  per SM and 5 raster engines in the RTL against SimX's one (#843), and 8 KB caches against the part's 128 KB L1.
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one
   `fullgpu64` image (XLEN 64); profiles nightly in `sim_parts`; baselines per XLEN in `ci/baselines/sim_gate/`, re-recorded.
   *Why:* One run checks cost and model accuracy on the configuration the advanced features ship in.
@@ -408,6 +426,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
   *Why:* A debug build keeps the byte PC, so every upper-halfword instruction was fetched as the lower one (case: `isa:rvc-debug`).
+- **FPGA TFR latency below 16 threads.** Vivado and Quartus take the second normalize cycle at every FEDP width: 6, not 5.
+  *Why:* The rule gave it from `TC_K` = 4 only; `tcu_fedp` FP16 has 19-20 levels at 5 for 1 to 4 words, 10-11 at 6.
 - **DXA tile edges.** Split a cache line at the innermost array bound and fill the remaining elements in RTL and SimX.
   *Why:* A tile wider than the rest of its source row could copy values from the next row.
 - **Write-back cache reservations.** Keep a negative request queue limit signed.
@@ -416,6 +436,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An engine busy for a multiple of the LSU block count starved the other blocks (`sim_simt:amo64` timed out).
 - **DXA counters.** The runtime sums the hardware counters across all sockets.
   *Why:* Reading only the first socket undercounted transfers, global reads and local writes on multi-socket RTL runs.
+- **Device printf on a full console ring.** The dropped byte is counted with a load, an add and a store.
+  *Why:* `amoadd.w` is illegal without the A extension (1,024 harts on 4 cores aborted SimX, trapped RTL) and, with it, uncached
+  and never applied, so the host's lost count stayed 0.
 - **`rtlsim --debug` memory timing.** A debug build no longer caps each memory port at 32 reads in flight.
   *Why:* The cap made `sgemm_tcu_wg` with DXA run 22,943 cycles in debug instead of the release build's 26,617 (RV32).
 - **UMMA barrier arrival counts.** Both counts, `arrive.expect_tx`'s too, hold one `tc.commit` beside every warp.
@@ -436,8 +459,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX `tc.cp` copies every row with the tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** It asks for the rows the port
   returns. *Why:* With 32-byte bank rows it asked for whole 64-byte blocks, so half the rows stayed zero (case:
   `umma_ops-cp-rdport`).
-- **DSP, FPNEW and BHF tensor cores start with `VX_CFG_TCU_FEDP2K`.** Their latencies count the doubled dot-product width.
-  *Why:* One adder level short, they stopped at the latency check at time 0 (8 threads: 42, 28, 13 cycles for 53, 35, 16).
+- **DSP and FPNEW tensor cores start with `VX_CFG_TCU_FEDP2K`.** Their latencies count the doubled dot-product width.
+  *Why:* One adder level short, they stopped at the latency check at time 0 (8 threads: 42 and 28 cycles for 53 and 35).
 - **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a
   live way; a five-way tree mapped a padded leaf into the wrong subtree; and a hit in the same cycle as a victim read used
   stale state. FIFO stays the default. Gated as `cache-plru` (`hw/unittest/cache`) and `parity-chase-l2-plru`.
@@ -494,6 +517,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The near/far triangle clip makes at most 3 subtriangles.** A vertex the near plane cut could round onto the other side of
   the far plane than both ends of its edge: SIMT and SimX setup then wrote past their buffers, GEOM dropped a subtriangle. The
   vertex now takes its edge's side. Cases: `gfx_clip` (`unittest:sw`), `raster_geom_core` (`unittest:hw-raster-geom`).
+- **SimX and the RTL check every barrier arrival count.** A local or `tc.commit` count above the RTL's field (`2^BAR_SIZE_W`,
+  `2^BAR_LOCAL_W` for `arrive.expect_tx`) and a global count above the device's cores stop both models. *Why:* such a count
+  completed a barrier early on the RTL and hung it on SimX, without a word.
 - **A hart's own store or atomic into its reserved LLC line breaks its LR/SC reservation in SimX, as in the RTL.** SimX's LLC
   spared the writer's own reservation, so its `SC` succeeded after it wrote the line itself. Case: `amo` test `lrsc_own_line`.
 - **`sgemm_tcu_wg_sp_dxa` packs its sparse metadata under `VX_CFG_TCU_FEDP2K` (the `h100` profile).** The host packed none,
@@ -507,6 +533,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   SimX models it. Cases: `amo` test `amoadd_mixed` (`isa:base`), `isa:parity-amo-mixed`.
 - **RTL builds at XLEN 64 with C on and D off.** Verilator stopped on the unused compressed FP load/store opcodes in
   `VX_decompressor`; they are marked unused in that configuration.
+- **A NUM_THREADS that is not a power of two is rejected, as its comment says.** At 6 threads the toml's TC_K was 2 and the
+  RTL's 1. *Why:* Such a build failed later: SimX did not compile, and RTL lint stopped in the ALU's warp-group ops.
 - **WGMMA blocks on different K-major B tiles no longer share a B buffer row.** With several TCU blocks, blocks of consecutive
   WGMMAs at the same `(k, n)` were served the other tile's row (SimX aborted on a buffer miss). Case:
   `tensor_wg:sgemm_tcu_wg-kmajor-ntiles`. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §3.5.

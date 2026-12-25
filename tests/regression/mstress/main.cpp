@@ -20,6 +20,7 @@
 
 const char* kernel_file = "kernel.vxbin";
 uint32_t count = 0;
+bool skip = false;
 
 vx_device_h device = nullptr;
 vx_buffer_h src0_buffer = nullptr;
@@ -32,18 +33,21 @@ kernel_arg_t kernel_arg = {};
 
 static void show_usage() {
    std::cout << "Vortex Test." << std::endl;
-   std::cout << "Usage: [-k: kernel] [-n words] [-h: help]" << std::endl;
+   std::cout << "Usage: [-k: kernel] [-n words] [-d: lanes sit out some iterations] [-h: help]" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "n:k:h")) != -1) {
+  while ((c = getopt(argc, argv, "n:k:dh")) != -1) {
     switch (c) {
     case 'n':
       count = atoi(optarg);
       break;
     case 'k':
       kernel_file = optarg;
+      break;
+    case 'd':
+      skip = true;
       break;
     case 'h':
       show_usage();
@@ -125,6 +129,7 @@ int main(int argc, char *argv[]) {
 
   kernel_arg.num_tasks = total_threads;
   kernel_arg.stride = count;
+  kernel_arg.skip = skip;
 
   // allocate device memory
   std::cout << "allocate device memory" << std::endl;
@@ -132,7 +137,7 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_buffer_address(src0_buffer, &kernel_arg.src0_addr));
   RT_CHECK(vx_buffer_create(device, src_buf_size, VX_MEM_READ, &src1_buffer));
   RT_CHECK(vx_buffer_address(src1_buffer, &kernel_arg.src1_addr));
-  RT_CHECK(vx_buffer_create(device, dst_buf_size, VX_MEM_WRITE, &dst_buffer));
+  RT_CHECK(vx_buffer_create(device, dst_buf_size, skip ? VX_MEM_READ_WRITE : VX_MEM_WRITE, &dst_buffer));
   RT_CHECK(vx_buffer_address(dst_buffer, &kernel_arg.dst_addr));
 
   std::cout << "dev_addr=0x" << std::hex << kernel_arg.src0_addr << std::endl;
@@ -153,6 +158,13 @@ int main(int argc, char *argv[]) {
   // upload source buffer1
   std::cout << "upload source buffer" << std::endl;
   RT_CHECK(vx_enqueue_write(queue, src1_buffer, 0, h_src.data(), src_buf_size, 0, nullptr, nullptr));
+
+  // A lane that sits out an iteration leaves its result word as uploaded.
+  const uint32_t kUnwritten = 0xdeadbeef;
+  std::vector<uint32_t> h_fill(skip ? num_points : 0, kUnwritten);
+  if (skip) {
+    RT_CHECK(vx_enqueue_write(queue, dst_buffer, 0, h_fill.data(), dst_buf_size, 0, nullptr, nullptr));
+  }
 
   // load kernel module
   std::cout << "load kernel module" << std::endl;
@@ -200,6 +212,9 @@ int main(int argc, char *argv[]) {
       ref = ref * 31 + value;
     }
 
+    if (skip && !mstress_active(i / count, i % count)) {
+      ref = kUnwritten;
+    }
     uint32_t cur = h_dst[i];
     if (cur != ref) {
       std::cout << "error at result #" << std::dec << i

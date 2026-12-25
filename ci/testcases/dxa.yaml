@@ -1023,32 +1023,20 @@ tests:
     threads: 8
     warps: 16
 
-- id: dxa_rowmix-row
+# Row packing (DXA_LMEM_ROW): every warp issues its copies of unequal length and
+# alignment back to back, so the workers' lines of different rows and row parts
+# meet at the row arbiter, where a row holds two RV32 or four RV64 lines. Six
+# rounds put each warp's copies in every order.
+- id: dxa_overlap-row
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: dxa_rowmix
-  args: -x8 -r3 -g4
+  app: dxa_overlap
+  args: -r6
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DCACHE_NUM_BANKS=2 -DVX_CFG_NUM_DXA_CORES=4
-    -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_CONTEXTS=1
-- id: dxa_rowmix-base
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: dxa_rowmix
-  args: -x8 -r3 -g4
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32
-# A row can hold two RV32 or four RV64 cache lines. Exercise both packed and isolated writes.
-- id: model_parity-rowmix-row
-  driver: rtlsim
-  xlen: [32, 64]
-  via: blackbox
-  app: dxa_rowmix
-  args: -x8 -r16 -g8
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DCACHE_NUM_BANKS=2 -DVX_CFG_NUM_DXA_CORES=4
-    -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_CONTEXTS=1
+    -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_CONTEXTS=1
+  touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/dxa_overlap/]
 
 # With DXA idle, the D-cache still crosses the shared NoC arbiter on port 1.
 - id: model_parity-dxa-idle-shared-port
@@ -1066,27 +1054,20 @@ tests:
     -DVX_CFG_NOC_UPLINK_PORTS=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
   shape: {l2cache: true}
 
-- id: model_parity-bwstream-dxa-group
+# Two workers on separate memory ports, four cores in grouped sockets behind
+# a delayed L2 link: each CTA double-buffers its tiles, so both ports stream
+# while warps reuse each buffer and its barrier.
+- id: sgemm2_dxa-ports-group
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox
-  app: bwstream_dxa
-  args: -e256 -n16 -d4 -c0
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
-    -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
-    -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_L2_LINK_LATENCY=20
-    -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=4
-  shape: {cores: 4, l2cache: true}
-
-# Two workers on separate memory ports without the grouped interconnect.
-- id: model_parity-bwstream-dxa-ports
-  driver: rtlsim
-  xlen: [32, 64]
-  via: blackbox
-  app: bwstream_dxa
-  args: -e256 -n32 -d4 -c0
+  app: sgemm2_dxa
+  args: -n64 -t8 -m2
   flags: --perf=16
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
     -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
-    -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_L2_LINK_LATENCY=20
+    -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_L2_LINK_LATENCY=20
+    -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=4
   shape: {cores: 4, l2cache: true}
+  touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/mem/VX_noc_switch.sv, hw/rtl/VX_cluster.sv, sim/simx/cluster.cpp,
+    tests/regression/sgemm2_dxa/]

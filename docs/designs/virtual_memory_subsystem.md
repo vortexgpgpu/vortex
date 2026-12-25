@@ -446,8 +446,8 @@ flush sequencer takes it as a device-scope round, draining the OM's fragments an
 the ocache's writes into the L2 before invalidating. Only then does the
 cluster flush the `cmmu` TLB those writes went through; the cluster's
 `mmu_flush_done` waits on the L2 TLB and on `cmmu`. `cmmu.empty` joins the
-cluster `busy`. With both units, the raster's early-Z depth reads go through
-the ocache and so through `cmmu` too; its enable (`OM_EARLYZ_SAFE`) and depth
+cluster `busy`. With both units, the raster's early-Z depth reads and writes go
+through the ocache and so through `cmmu` too; its mode (`OM_EARLYZ_SAFE`) and depth
 function reset off, so a draw that never programs the OM depth state reads no
 depth buffer. As for TEX, the raster and OM buffer-base fields
 (`RASTER_ADDR_BITS`, `OM_ADDR_BITS`) widen to 26 bits on Sv32 under VM.
@@ -928,6 +928,7 @@ sizes must be powers of two ≥ 2 (static asserts).
 | `parity-vm-vecadd-wide-socket2` | `check: sim_gate`, two cores per socket | the socket dMMU and iMMU shared by both cores' lanes |
 | `vm-rtu` | `rt_smoke`, `EXT_RTU`, randomized VA | rtcache misses through the socket unit MMU |
 | `vm-dxa` | `sgemm2_dxa`, `EXT_DXA`, randomized VA | DXA gmem reads through the socket unit MMU |
+| `vm-dxa_overlap-row` | `dxa_overlap`, 3 DXA workers on 2 ports, row packing, 2 contexts, randomized VA | translation on both DXA read ports, an uneven worker split |
 | `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: sim_gate`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
 | `vm-tex` | `gfx_tex`, `EXT_TEX`, randomized VA | tcache misses through the socket unit MMU |
 | `parity-vm-gfx_tex` | `check: sim_gate`, TEX | unit-MMU texture timing, simx vs rtlsim |

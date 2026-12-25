@@ -49,7 +49,7 @@ module VX_raster_slice import VX_raster_pkg::*; #(
 
     // Outputs
     output wire                                     valid_out,
-    output raster_stamp_t [OUTPUT_QUADS-1:0]        stamps_out,
+    output raster_quad_t [OUTPUT_QUADS-1:0]         stamps_out,
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     // Screen-space depth plane of the emitted wave's primitive (early-Z).
     output wire [2:0][`RASTER_DATA_BITS-1:0]        zplane_out,

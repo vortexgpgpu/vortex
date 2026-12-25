@@ -22,6 +22,8 @@ tests:
     run: >-
       make -C tests/unittest/dxa_ooo run &&
       make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1"
+  # RV64 only: 16 banks of 8 bytes make a row of two 64-byte lines to pack. At
+  # RV32 a row is one line, and the check for two packed writes fails.
   - id: dxa-packed-workers
     via: script
     xlen: [64]
@@ -341,6 +343,10 @@ tests:
     via: script
     run: "make -C tests/unittest/cache_nc_rsp run"
     touches: [sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_nc_rsp]
+  - id: cache-lookup-order
+    via: script
+    run: "make -C tests/unittest/cache_lookup_order run"
+    touches: [sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_lookup_order]
   - id: cache-queue-boundaries
     via: script
     run: "make -C tests/unittest/cache_queues run"

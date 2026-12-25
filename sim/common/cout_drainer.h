@@ -28,8 +28,8 @@ class RAM;
 // launch-wait poll loop driving the host runtime's drainer.
 //
 // Layout: wr[SLOTS], rd[SLOTS], data[SLOTS][RING], lost[SLOTS].
-// Kernel-side vx_putchar drops bytes on a full ring and atomically bumps
-// lost[slot]; this drainer surfaces "[#N: lost K bytes]" alongside streamed text.
+// Kernel-side vx_putchar drops bytes on a full ring and bumps lost[slot]
+// (a lower bound when harts share a slot); this drainer surfaces "[#N: lost K bytes]" alongside streamed text.
 //
 // Construction resets the COUT ring (wr[]/rd[]/lost[]) in `ram` so the first
 // drain sees an empty ring and a zero overflow baseline. Without this reset,

@@ -9,7 +9,7 @@
 // The UMMA engine by itself: the CTA stages `slabs` K steps of A and
 // B into shared memory once, and one warp then issues nothing but tc.mma, each
 // a K step that reads its A and B from shared memory again and accumulates
-// into the same TMEM columns. One tc.commit after the last op signals completion.
+// into the same TMEM columns. A tc.commit after the last op signals completion.
 namespace vt = vortex::tensor;
 namespace tm = vortex::tmem;
 using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, UMMA_NRC>;
@@ -17,6 +17,16 @@ using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, UMMA
 
 // One K step: fedpK words per A row and per B column.
 constexpr uint32_t kStepBytes = wg_cfg::fedpK * 4;
+
+// The tc.commits on the done barrier, each one arrival beside the warps',
+// and the count each carries (another count than the barrier's is a negative
+// control for the tc.commit count check).
+#ifndef UMMA_COMMITS
+#define UMMA_COMMITS 1
+#endif
+#ifndef UMMA_COMMIT_COUNT
+#define UMMA_COMMIT_COUNT (num_warps + UMMA_COMMITS)
+#endif
 
 // MODE_CONTEND: while warp 0 streams tc.mma, warp 1 issues one tc.mma of its
 // own and warp 2 one warp MMA; each prints how long it waited.
@@ -114,7 +124,8 @@ static inline __attribute__((always_inline)) void run(kernel_arg_t* __UNIFORM__ 
                 vt::smem_desc(b_off + s * b_step, ldb));
       }
     }
-    vortex::umma::commit(done_bar, num_warps + 1);
+    for (uint32_t c = 0; c < UMMA_COMMITS; ++c)
+      vortex::umma::commit(done_bar, UMMA_COMMIT_COUNT);
   }
   // Start once warp 0's stream fills the op queue.
   [[maybe_unused]] uint32_t contend_cycles = 0;
@@ -151,7 +162,7 @@ static inline __attribute__((always_inline)) void run(kernel_arg_t* __UNIFORM__ 
       contend_cycles = cycle_after(all) - t0;
     }
   }
-  vx_barrier(done_bar, num_warps + 1);
+  vx_barrier(done_bar, num_warps + UMMA_COMMITS);
   if constexpr (kContend) {
     if ((warp_rank == 1 || warp_rank == 2) && vx_thread_id() == 0) {
       vx_printf("UMMA_CONTEND: %s waited %d cycles\n", (warp_rank == 1) ? "tc.mma from block 1" : "warp MMA on block 2",

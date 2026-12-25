@@ -35,7 +35,7 @@
   <rect x="610" y="96" width="82" height="34" rx="4" class="nrm"/>
   <text x="651" y="117" class="tc" text-anchor="middle">normalize</text>
   <text x="32" y="160" class="th">5</text>
-  <text x="96" y="160" class="ts">ASIC; FPGA, TC_K &lt; 4</text>
+  <text x="96" y="160" class="ts">ASIC</text>
   <rect x="352" y="138" width="82" height="34" rx="4" class="mul"/>
   <text x="393" y="159" class="tc" text-anchor="middle">multiply 1/2</text>
   <rect x="438" y="138" width="82" height="34" rx="4" class="mul"/>
@@ -47,7 +47,7 @@
   <rect x="696" y="138" width="82" height="34" rx="4" class="nrm"/>
   <text x="737" y="159" class="tc" text-anchor="middle">normalize</text>
   <text x="32" y="202" class="th">6</text>
-  <text x="96" y="202" class="ts">FPGA: fp16, plain set (TC_K ≥ 4)</text>
+  <text x="96" y="202" class="ts">FPGA: fp16, plain set</text>
   <rect x="352" y="180" width="82" height="34" rx="4" class="mul"/>
   <text x="393" y="201" class="tc" text-anchor="middle">multiply 1/2</text>
   <rect x="438" y="180" width="82" height="34" rx="4" class="mul"/>

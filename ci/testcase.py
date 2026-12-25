@@ -612,7 +612,6 @@ _DRIVER_PATHS = [
     ("sim/engine.mk", ("rtlsim", "xrt", "opae")),
     ("sim/common.mk", ("rtlsim", "xrt", "opae")),
     ("third_party/cvfpu/", ("rtlsim",)),
-    ("third_party/hardfloat/", ("rtlsim",)),
     # Config inputs regenerate the RTL parameters, so exercise the RTL too, and
     # can break a hardware profile's build.
     ("VX_config.toml", ("rtlsim", "profile")),
