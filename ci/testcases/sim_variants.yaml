@@ -2,7 +2,8 @@
 # with one exclusive hardware choice taken the other way, one image per
 # variant. A choice that excludes the image's own (UMMA has no WGMMA
 # swizzling) cannot be a variant of the one image, but its cycles and its
-# SimX model still need the gate. A case adds only its choice
+# SimX model still need the gate. So does an opt-in mode the image leaves
+# off, whose gain only a case with it on holds. A case adds only its choice
 # (testcase.py _VARIANT_KNOBS) and runs on a pull request whose diff touches
 # what it measures, and on every full run.
 category: sim_variants
@@ -37,3 +38,13 @@ tests:
   app: sgemm_tcu_umma
   args: -m64 -n64 -k256
   configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DUMMA_SPARSE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
+# Scoped barrier drain: a blocking barrier proceeds with other workgroups'
+# reads still in flight, while those workgroups keep loading beside it.
+- id: bar-vis-scoped
+  app: bar_vis
+  args: -m3 -w4
+  configs+: -DVX_CFG_BAR_DRAIN_SCOPE=1
+  touches: [hw/rtl/core/, hw/rtl/cache/VX_cache.sv, hw/rtl/cache/VX_cache_cluster.sv, hw/rtl/cache/VX_cache_wrap.sv,
+            hw/rtl/interfaces/VX_warp_ctl_if.sv, hw/rtl/libs/VX_mem_scheduler.sv, sim/simx/, VX_config.toml,
+            profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
+            ci/testcases/sim_variants.yaml, tests/regression/bar_vis/]

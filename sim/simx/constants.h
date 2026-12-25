@@ -106,23 +106,56 @@ inline constexpr uint32_t SOCKET_IMMU_IDX = 1;
 inline constexpr uint32_t SOCKET_NUM_L1_MMUS = 2;
 inline constexpr uint32_t SOCKET_UMMU_IDX = SOCKET_NUM_L1_MMUS;
 
+// A barrier counts the core's stores until the dcache's input arbiters pass
+// them on (cores share the arbiters) or until they leave a port's request
+// stage (more than four ports). The port count is known only to the
+// compiler, so the fence's ports exist in every build with a dcache and the
+// constants below say what acts.
+inline constexpr bool DCACHE_STAGED = (VX_CFG_NUM_DCACHES > 0) && (VX_CFG_DCACHE_NUM_REQS > 4);
 #if VX_CFG_SOCKET_SIZE > ((VX_CFG_NUM_DCACHES > 0) ? VX_CFG_NUM_DCACHES : 1)
-#define SHARED_DCACHE_ARB
+inline constexpr bool DCACHE_SHARED = true;
+#else
+inline constexpr bool DCACHE_SHARED = false;
 #endif
-#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0) || defined(SHARED_DCACHE_ARB)
+inline constexpr bool DCACHE_STORE_TRACKING = DCACHE_SHARED || DCACHE_STAGED;
+// The core's path fence: with VM, a link or a shared dcache, a barrier waits
+// for the whole core's requests at its ports and on the path past them.
+#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0)
+inline constexpr bool DCACHE_PATH_CORE = true;
+#else
+inline constexpr bool DCACHE_PATH_CORE = DCACHE_SHARED;
+#endif
+// Either fence acts.
+inline constexpr bool DCACHE_PATH_FENCED = DCACHE_PATH_CORE || DCACHE_STAGED;
+#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0) || (VX_CFG_SOCKET_SIZE > 1) || (VX_CFG_NUM_DCACHES > 0)
 #define FENCE_DCACHE_PATH
 #endif
 
-// Level 0 stays idle without a dMMU. Each link reports its
-// request and response buffers (lane j's at 1 + 2j and 2 + 2j).
+// Level 0 stays idle without a dMMU. Each link reports its request and
+// response buffers (lane j's at DCACHE_PATH_LINK_BASE + 2j and + 2j + 1), and
+// each lane its stores in the dcache (at DCACHE_PATH_ARB_BASE + j).
 inline constexpr uint32_t DCACHE_PATH_DMMU_LEVEL = 0;
+inline constexpr uint32_t DCACHE_PATH_LINK_BASE = 1;
 inline constexpr uint32_t DCACHE_PATH_ARB_BASE =
-    1 + ((VX_CFG_L1_LINK_LATENCY != 0) ? 2 * VX_CFG_DCACHE_NUM_REQS : 0);
-#ifdef SHARED_DCACHE_ARB
-inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS = DCACHE_PATH_ARB_BASE + VX_CFG_DCACHE_NUM_REQS;
-#else
-inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS = DCACHE_PATH_ARB_BASE;
-#endif
+    DCACHE_PATH_LINK_BASE + ((VX_CFG_L1_LINK_LATENCY != 0) ? 2 * VX_CFG_DCACHE_NUM_REQS : 0);
+inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS =
+    DCACHE_PATH_ARB_BASE + (DCACHE_STORE_TRACKING ? VX_CFG_DCACHE_NUM_REQS : 0);
+inline constexpr uint32_t DCACHE_BLOCK_PORTS = VX_CFG_DCACHE_NUM_REQS / VX_CFG_NUM_LSU_BLOCKS;
+static_assert(DCACHE_BLOCK_PORTS * VX_CFG_NUM_LSU_BLOCKS == VX_CFG_DCACHE_NUM_REQS,
+              "the dcache ports must split evenly among the LSU blocks");
+// The LSU block a dcache path level belongs to, or DCACHE_PATH_CORE_LEVEL for
+// the core-wide ones: the dMMU's, the links' and, on a shared dcache whose
+// ports have no request stage, the stores', counted in the input arbiters as
+// the RTL counts them for the whole core. With a request stage, a lane's
+// count starts at the arbiter's grant and ends past the stage, which the RTL
+// counts per LSU block; the requests still in the arbiters are the core's
+// path fence's. A barrier waits on the core-wide levels and on its warp's
+// blocks.
+inline constexpr uint32_t DCACHE_PATH_CORE_LEVEL = VX_CFG_NUM_LSU_BLOCKS;
+inline constexpr uint32_t dcache_path_level_block(uint32_t level) {
+  return (level < DCACHE_PATH_ARB_BASE || !DCACHE_STAGED) ? DCACHE_PATH_CORE_LEVEL
+                                                          : (level - DCACHE_PATH_ARB_BASE) / DCACHE_BLOCK_PORTS;
+}
 
 // Under VM, a socket's unit MMU translates the memory ports of its
 // socket-resident units (tcache and rtcache misses, DXA gmem reads), in socket

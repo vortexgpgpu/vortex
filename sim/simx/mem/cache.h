@@ -109,6 +109,15 @@ public:
   // address-space change). Called between launches.
   void invalidate();
 
+  // A port takes requests into a request stage, where a later request on
+  // another port can reach the bank first.
+  bool staged() const;
+  // Called for each request that leaves a port for a bank (when the bank takes
+  // it) or the uncached path: the port, the requester's tag and whether it is
+  // a plain store.
+  using LeaveHook = std::function<void(uint32_t port, uint32_t tag, bool store)>;
+  void set_leave_hook(LeaveHook hook);
+
 protected:
 	void on_reset();
 	void on_tick();
