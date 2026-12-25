@@ -771,11 +771,15 @@ units bound through ports:
   per-port kill-response queues, a one-entry permission-fault slot per port
   (a port stalls its next fault while it is full), and the
   `TlbMissOut/TlbFillIn` link. Fills install, then re-check each parked
-  request's own permission and either replay it translated or kill it. With
+  request's own permission and either replay it translated or kill it. An
+  install is seen by lookups from the cycle after its fill, as the RTL's
+  registered entries and match vectors are. With
   writing data-side clients a flush token holds while its port has requests
-  in the miss station. A hit or bypass waits a cycle in a per-port register,
-  the input stage, before its output register, and the port takes no new
-  request meanwhile: one request a cycle per lane, as the RTL's. With a
+  in the miss station. A new request spends a cycle in the input stage, then
+  is looked up at its port's head: a hit or bypass takes the output register
+  that cycle and a miss bids to park, one request a cycle per lane, as in the
+  RTL's lane. A replay takes the output register first, and the hit or bypass
+  it displaces follows a cycle later. With a
   registered reply (the unit MMU) each response leaves a cycle late;
   otherwise responses pass through. The DXA's gmem
   output carries its own request register under VM, as in the RTL.

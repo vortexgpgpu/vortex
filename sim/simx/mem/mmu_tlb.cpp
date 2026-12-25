@@ -57,14 +57,14 @@ void Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
   for (size_t i = 0; i < entries_.size(); ++i) {
     if (!entries_[i].valid) { victim = (int)i; break; }
   }
+  bool clear_mru = false;
   if (victim < 0) {
     for (size_t i = 0; i < entries_.size(); ++i) {
       if (!entries_[i].mru) { victim = (int)i; break; }
     }
   }
   if (victim < 0) {
-    // All entries are valid + MRU. Clear MRU bits and pick slot 0.
-    for (auto& e : entries_) e.mru = false;
+    clear_mru = true;
     victim = 0;
   }
 
@@ -73,15 +73,33 @@ void Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
   }
 
   uint64_t low_mask = (uint64_t(1) << (level * VPN_LEVEL_BITS)) - 1;
-  entries_[victim].valid = true;
-  entries_[victim].mru   = true;
-  entries_[victim].vpn   = vpn;
-  entries_[victim].ppn   = ppn & ~low_mask;
-  entries_[victim].flags = flags;
-  entries_[victim].level = level;
+  pending_ = true;
+  pending_clear_mru_ = clear_mru;
+  pending_victim_ = (uint32_t)victim;
+  pending_entry_.valid = true;
+  pending_entry_.mru   = true;
+  pending_entry_.vpn   = vpn;
+  pending_entry_.ppn   = ppn & ~low_mask;
+  pending_entry_.flags = flags;
+  pending_entry_.level = level;
+}
+
+void Tlb::commit() {
+  if (!pending_) {
+    return;
+  }
+  // Clearing the MRU bits also drops the hits of the install's cycle.
+  if (pending_clear_mru_) {
+    for (auto& e : entries_) {
+      e.mru = false;
+    }
+  }
+  entries_[pending_victim_] = pending_entry_;
+  pending_ = false;
 }
 
 void Tlb::flush() {
+  pending_ = false;
   for (auto& e : entries_) {
     e.valid = false;
     e.mru = false;
