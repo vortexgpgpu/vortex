@@ -413,6 +413,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .core_bus_if    (tcache_flushable_bus_if),
         .mem_bus_if     (tcache_mem_bus_tmp_if),
         `UNUSED_PIN (core_store_empty),
+        `UNUSED_PIN (core_staged_empty),
         `UNUSED_PIN (req_empty)
     );
 `else
@@ -589,6 +590,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .core_bus_if    (rtcache_flushable_bus_if),
         .mem_bus_if     (rtcache_mem_bus_tmp_if),
         `UNUSED_PIN (core_store_empty),
+        `UNUSED_PIN (core_staged_empty),
         `UNUSED_PIN (req_empty)
     );
 `else
@@ -1187,7 +1189,8 @@ module VX_gfx_top import VX_gpu_pkg::*
         .reset          (reset),
         .core_bus_if    (l2_core_if),
         .mem_bus_if     (l2_mem_if),
-        `UNUSED_PIN (req_empty)
+        `UNUSED_PIN (req_empty),
+        `UNUSED_PIN (store_staged_empty)
     );
 
 endmodule

@@ -66,6 +66,12 @@ static constexpr FUType kCommitInputs[] = {
 };
 static constexpr uint32_t kNumCommitInputs = sizeof(kCommitInputs) / sizeof(kCommitInputs[0]);
 
+// A request a barrier's dcache path fence waits on: a plain store, as the
+// dcache's store counts take it.
+[[maybe_unused]] static bool is_plain_store(const MemReq &req) {
+  return req.op == MemOp::ST;
+}
+
 // Stage `trace` into one of the core's own queues, if it has room.
 static bool try_stage(SimPortIn<instr_trace_t*>& queue, instr_trace_t* trace, uint32_t delay) {
   if (queue.full()) {
@@ -309,7 +315,9 @@ public:
       dcache_flush_bufs_.at(p) = TxBuffer<MemReq>::Create(sname, 2);
       dc_req_out.at(p)->bind(&dcache_flush_bufs_.at(p)->In);
 #ifdef FENCE_DCACHE_PATH
-      dcache_buf_feeds_.push_back(dc_req_out.at(p));
+      if (DCACHE_PATH_FENCED) {
+        dcache_buf_feeds_.push_back(dc_req_out.at(p));
+      }
 #endif
       dc_req_out.at(p) = &dcache_flush_bufs_.at(p)->Out;
     }
@@ -426,8 +434,8 @@ public:
       // buffer; a full-bandwidth one takes it as the queue releases it.
       uint32_t alu_dly = AluUnit::kGather ? 1 : 0;
       uint32_t fpu_dly = FpuUnit::kGather ? 1 : 0;
-      dispatchers_.at((int)FUType::ALU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_ALU_BLOCKS, VX_CFG_NUM_ALU_LANES, alu_dly);
-      dispatchers_.at((int)FUType::FPU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_FPU_BLOCKS, VX_CFG_NUM_FPU_LANES, fpu_dly);
+      dispatchers_.at((int)FUType::ALU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_ALU_BLOCKS, VX_CFG_NUM_ALU_LANES, alu_dly, !AluUnit::kGather);
+      dispatchers_.at((int)FUType::FPU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_FPU_BLOCKS, VX_CFG_NUM_FPU_LANES, fpu_dly, !FpuUnit::kGather);
       dispatchers_.at((int)FUType::LSU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_LSU_BLOCKS, VX_CFG_NUM_LSU_LANES, 1);
       dispatchers_.at((int)FUType::SFU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_SFU_BLOCKS, VX_CFG_NUM_SFU_LANES, 1);
     #ifdef VX_CFG_EXT_TCU_ENABLE
@@ -443,14 +451,10 @@ public:
       }
       if (!AluUnit::kGather) {
         create_alu();
-        auto& dispatch = dispatchers_.at((int)FUType::ALU);
-        dispatch->set_release_on_accept();
         std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU))->ReleaseOut.bind(release_ports_.at((int)FUType::ALU).get());
       }
       if (!FpuUnit::kGather) {
         create_fpu();
-        auto& dispatch = dispatchers_.at((int)FUType::FPU);
-        dispatch->set_release_on_accept();
         std::static_pointer_cast<FpuUnit>(func_units_.at((int)FUType::FPU))->ReleaseOut.bind(release_ports_.at((int)FUType::FPU).get());
       }
       std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU))->branch_ctl_out.bind(&simobject_->branch_ctl_in);
@@ -526,8 +530,8 @@ public:
     }
 #ifdef FENCE_DCACHE_PATH
     for (auto *out : simobject_->dcache_req_out) {
-      if (out != nullptr && out->endpoint() != nullptr) {
-        out->track_taken();
+      if (DCACHE_PATH_FENCED && out != nullptr && out->endpoint() != nullptr) {
+        out->track_taken(&is_plain_store);
       }
     }
 #endif
@@ -1732,14 +1736,33 @@ public:
       }
     }
 #ifdef FENCE_DCACHE_PATH
-    // Fence the core's output buffers until the dMMU or link accepts them.
-    for (auto *out : dcache_buf_feeds_) {
-      if (out->size() != 0) {
+    if (DCACHE_PATH_CORE) {
+      // Fence the core's output buffers until the dMMU or link accepts them.
+      for (auto *out : dcache_buf_feeds_) {
+        if (out->size() != 0) {
+          return false;
+        }
+      }
+      for (auto *out : simobject_->dcache_req_out) {
+        if (out->held()) {
+          return false;
+        }
+      }
+      return true;
+    }
+    // A private dcache with more than four ports: the fence holds the blocks'
+    // stores in the output buffers and at the ports until the dcache takes
+    // them.
+    for (uint32_t p = 0; p < dcache_buf_feeds_.size(); ++p) {
+      if ((blocks & (1u << (p / DCACHE_BLOCK_PORTS))) && dcache_buf_feeds_.at(p)->pending_marked(&is_plain_store)) {
         return false;
       }
     }
-    for (auto *out : simobject_->dcache_req_out) {
-      if (out->held()) {
+    for (uint32_t p = 0; p < simobject_->dcache_req_out.size(); ++p) {
+      if (!DCACHE_PATH_FENCED || !(blocks & (1u << (p / DCACHE_BLOCK_PORTS)))) {
+        continue;
+      }
+      if (simobject_->dcache_req_out.at(p)->held_marked(&is_plain_store)) {
         return false;
       }
     }

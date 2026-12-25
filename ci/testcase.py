@@ -1062,9 +1062,10 @@ def sim_gate_image(case):
 
 
 # The knobs a variant may set over the image: one side of an exclusive choice,
-# and what that side requires (UMMA has no WGMMA swizzling).
+# and what that side requires (UMMA has no WGMMA swizzling), or an opt-in mode
+# the image leaves off (the scoped barrier drain).
 _VARIANT_KNOBS = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
-                  "VX_CFG_TCU_SWIZZLE_DISABLE"}
+                  "VX_CFG_TCU_SWIZZLE_DISABLE", "VX_CFG_BAR_DRAIN_SCOPE"}
 
 
 # A UMMA variant at the DSP FEDP: the FEDP type and what it requires (the zero

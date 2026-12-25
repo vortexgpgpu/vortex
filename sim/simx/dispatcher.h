@@ -30,14 +30,13 @@ public:
 	SimPortOut<instr_trace_t*> ReleaseOut;
 
 	// out_delay: cycles from the slot queue's head to the unit taking the op,
-	// past the lane-dispatch buffer when the unit has one.
-	Dispatcher(const SimContext& ctx, const char* name, Core* core, uint32_t queue_size, uint32_t block_size, uint32_t num_lanes, uint32_t out_delay);
+	// past the lane-dispatch buffer when the unit has one. direct: the unit
+	// takes ops straight off the slot queue, so its one-entry input is the
+	// queue's head and the credit returns as the unit accepts the op, from the
+	// unit itself.
+	Dispatcher(const SimContext& ctx, const char* name, Core* core, uint32_t queue_size, uint32_t block_size, uint32_t num_lanes, uint32_t out_delay, bool direct = false);
 
 	virtual ~Dispatcher();
-
-	// The unit takes ops straight off the slot queue, so the credit returns as
-	// the unit accepts the op, from the unit itself.
-	void set_release_on_accept() { release_on_accept_ = true; }
 
 protected:
 	void on_reset();
@@ -64,7 +63,7 @@ private:
   // a stage of its own ahead of the unit's input buffer, the packet it
   // holds, or null.
   std::vector<instr_trace_t *> out_reg_;
-  bool release_on_accept_ = false;
+  bool release_on_accept_;
 
   friend class SimObject<Dispatcher>;
 };

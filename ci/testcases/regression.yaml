@@ -1388,6 +1388,17 @@ tests:
     -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=4 -DVX_CFG_L1_LINK_LATENCY=0
     -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
   args: -m5 -w4 -g2 -r64 -l256
+# Over four D-cache ports a store waits in its port's request stage behind a
+# store to a bank whose miss queue the streaming warps keep full; after the
+# barrier a warp on another LSU block loads the word through another port.
+- id: bar-vis-port-stage
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_BLOCKS=4
+    -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_DCACHE_MSHR_SIZE=4 -DVX_CFG_L1_LINE_SIZE=128
+    -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_DCACHE_BANK_HASH=0 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m6 -g1 -w4 -r32 -x16 -d8
 - id: bar-vis-warp-scope-shared-uncached
   via: blackbox
   drivers: [simx, rtlsim]
@@ -1397,3 +1408,15 @@ tests:
     -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=50
     -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 -DVX_CFG_PLATFORM_MEMORY_QUEUE_SIZE=2
   args: -m5 -w4 -g2 -r64 -l256
+# More than four D-cache ports put a request stage ahead of the bank
+# arbiters, and more than twelve add the crossbar's slices: a store accepted
+# into one port's stage or slice can lose the bank to a later load on another
+# port after the barrier releases. Sixteen ports build both.
+- id: bar-vis-warp-scope-port-stage
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_THREADS=32
+    -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+    -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g2 -r8 -l32

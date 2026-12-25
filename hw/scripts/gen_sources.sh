@@ -35,6 +35,7 @@ copy_folder=""
 preprocessor=0
 fold=0
 keep_modports=0
+modport_modules=""
 
 defines_str=""
 params_str=""
@@ -50,7 +51,7 @@ add_option() {
 }
 
 # Parse command arguments
-while getopts D:G:T:I:J:O:H:C:PFKh flag
+while getopts D:G:T:I:J:O:H:C:B:PFKh flag
 do
   case "${flag}" in
     D)  defines+=( ${OPTARG} )
@@ -78,7 +79,9 @@ do
         ;;
     K)  keep_modports=1
         ;;
-    h)  echo "Usage: [-D<macro>] [-G<param>=<value>] [-T<top-module>] [-I<include-path>] [-J<external-path>] [-O<output-file>] [-C<dest-folder>: copy to] [-H<define_header>] [-P: macro preprocessing] [-F: fold asynchronous RAM reads into block RAM] [-K: keep modport qualifiers in preprocessed copies] [-h help] [files...]"
+    B)  modport_modules="${OPTARG}"
+        ;;
+    h)  echo "Usage: [-D<macro>] [-G<param>=<value>] [-T<top-module>] [-I<include-path>] [-J<external-path>] [-O<output-file>] [-C<dest-folder>: copy to] [-H<define_header>] [-P: macro preprocessing] [-F: fold asynchronous RAM reads into block RAM] [-K: keep modport qualifiers in preprocessed copies] [-B<module,...>: keep them only in the copies that declare these modules] [-h help] [files...]"
         exit 0
         ;;
     \?) echo "Invalid option: -$OPTARG" 1>&2
@@ -186,9 +189,21 @@ if [ -n "$copy_folder" ]; then
   # (Vivado doesn't support modport qualifiers in interface port declarations).
   # -K keeps them: Design Compiler elaborates an interface port without a
   # modport as inout, which leaves multiply-driven nets it cannot buffer.
+  # -B keeps them only in the copies that declare the named modules, the
+  # black boxes of a CIRCT elaboration: CIRCT has no body to infer a black
+  # box's port directions from, so it takes them from the modports. Elsewhere
+  # they are stripped, because CIRCT makes every modport output a driving
+  # output port, even one the module leaves to its parent to drive.
   if [ "$preprocessor" != 0 ] && [ "$keep_modports" = 0 ]; then
+    keep_re=""
+    if [ -n "$modport_modules" ]; then
+      keep_re="^[[:space:]]*module[[:space:]]+(${modport_modules//,/|})([[:space:]]|#|\(|$)"
+    fi
     for f in "$copy_folder"/*.sv; do
       [ -f "$f" ] || continue
+      if [ -n "$keep_re" ] && grep -qE "$keep_re" "$f"; then
+        continue
+      fi
       sed -i 's/\b\(VX_[A-Za-z0-9_]*_if\)\.\(master\|slave\|tap\|monitor\)\b/\1/g' "$f"
     done
   fi

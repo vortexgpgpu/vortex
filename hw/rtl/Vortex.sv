@@ -206,7 +206,8 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
 
         .core_bus_if    (per_cluster_mem_bus_if),
         .mem_bus_if     (mem_bus_if),
-        .req_empty      (l3_req_empty)
+        .req_empty      (l3_req_empty),
+        `UNUSED_PIN (store_staged_empty)
     );
 
 `ifdef VX_CFG_EXT_GEOM_ENABLE

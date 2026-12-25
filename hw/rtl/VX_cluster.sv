@@ -275,7 +275,8 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     `endif
         .core_bus_if    (per_socket_mem_bus_if),
         .mem_bus_if     (l2_mem_bus_if),
-        .req_empty      (l2_req_empty)
+        .req_empty      (l2_req_empty),
+        `UNUSED_PIN (store_staged_empty)
     );
 
     // Cluster DCR distribution — declared before its consumers (sockets/gfx).

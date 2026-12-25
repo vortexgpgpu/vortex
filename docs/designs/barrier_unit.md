@@ -117,9 +117,15 @@ path to drain, so a load on another lane cannot overtake a stalled
 store. When cores share a D-cache, or share the uncached path when the
 D-cache is off, both modes also wait for this core's stores to leave the
 per-lane input arbiters, even with zero link latency. Other cores need not
-be idle. Nonblocking arrivals and
-`expect_tx` still wait for responses. Issuing the barrier earlier does
-not change how many participants must arrive before it completes.
+be idle. A D-cache with more than four ports takes a store into a port's
+request stage, where a later request on another port can still reach the
+bank first; there both modes wait until the bank has taken the stores of
+the warp's LSU blocks, whether or not cores share the D-cache. That wait
+looks at stores only, in the D-cache and at the warp's blocks' ports, and
+requests of other blocks never delay it; the LSU's own drain is as before.
+Nonblocking arrivals and `expect_tx` still wait for responses. Issuing the
+barrier earlier does not change how many participants must arrive before
+it completes.
 
 ### 2.2 Posted updates
 
@@ -398,7 +404,9 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `parity-vm-bar-vis-bar-warp` | warps exchange words under virtual memory while other workgroups stream reads |
 | `vm-bar-arrive-scoped` | nonblocking arrivals advance the correct slot's phase under virtual memory with scoped draining on |
 | `bar-vis-warp-scope-shared-dcache` | one core exchanges a word across ports while another keeps the shared bank busy |
+| `bar-vis-warp-scope-port-stage` | one core with sixteen D-cache ports exchanges a word while its other warps keep the bank busy, so stores wait in a port's request stage or the crossbar's slices |
 | `bar-vis-warp-scope-shared-uncached` | the same exchange with the D-cache off, while the other core keeps the one memory channel busy |
+| `bar-vis-port-stage` | a warp loads words stored on ports held behind a stalled D-cache bank, at eight D-cache ports |
 | `bar-vis-warp-scope-bank-stress-link`, `bar-vis-warp-scope-link-order` | stores and loads contend for one bank across an eight-cycle L1 link |
 | `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |
@@ -408,6 +416,7 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `bar-vis-multi-arrival`, `umma_ops-two-commits` | more arrivals than warps: three arrivals per warp, or two `tc.commit`s beside every warp |
 | `bar-vis-count-overflow`, `umma-commit-count-overflow`, `async-gbarrier-count-overflow` | negative controls: a count above its field, or above the device's cores, stops both models |
 | `model_parity-async-gbarrier*`, `model_parity-bar-vis`, `parity-vm-bar-vis*` | SimX against RTL cycles |
+| `sim_variants:bar-vis-scoped` | scoped draining on, in the sim_gate image: SimX against RTL cycles, and RTL cycles against their baseline |
 
 | Knob | Default | Effect |
 |---|---|---|

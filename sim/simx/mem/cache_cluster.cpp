@@ -166,49 +166,91 @@ private:
 };
 
 // Observe the arbiter's output without adding a queue or changing its latency.
-// The cache returns a credit on pop, in the same order as the tagged requests.
+// The cache returns a credit on pop, in the same order as the tagged requests,
+// or, when its ports stage requests, tells which store left the port.
 class StoreTracker : public SimObject<StoreTracker> {
 public:
   SimPortIn<MemReq> input{this};
   SimPortOut<MemReq> output{this};
   SimPortOutArray<bool> idle;
 
-  StoreTracker(const SimContext &ctx, const char *name, uint32_t inputs, SimPortIn<MemReq> *sink)
+  StoreTracker(const SimContext &ctx, const char *name, uint32_t inputs, SimPortIn<MemReq> *sink, bool staged)
       : SimObject(ctx, name)
       , idle(this, inputs)
-      , pending_(inputs) {
+      , pending_(inputs)
+      , mask_(inputs - 1)
+      , staged_(staged) {
     output.bind(sink);
     input.bypass_to(output, [this, mask = inputs - 1](MemReq req) {
       // A plain store, as the RTL counts rw: an atomic carries rw clear there
       // and its warp waits for its response.
       const uint32_t owner = (req.op == MemOp::ST) ? req.tag & mask : UINT32_MAX;
-      owners_.push_back(owner);
+      if (!staged_) {
+        owners_.push_back(owner);
+      }
       if (owner != UINT32_MAX && pending_[owner]++ == 0) {
         idle[owner].send(false);
       }
       return req;
     });
-    sink->pop_callback([this]() {
-      const uint32_t owner = owners_.front();
-      owners_.pop_front();
-      if (owner != UINT32_MAX && --pending_[owner] == 0) {
-        idle[owner].send(true);
-      }
-    });
+    if (!staged) {
+      sink->pop_callback([this]() {
+        const uint32_t owner = owners_.front();
+        owners_.pop_front();
+        this->release(owner);
+      });
+    }
+  }
+
+  // A request of this port left for a bank or the uncached path.
+  void left(uint32_t tag, bool store) {
+    if (store) {
+      this->leave(tag & mask_, LEFT_RELEASE_DELAY);
+    }
   }
 
 private:
+  // A store stops counting when the cache pops it from the port, or this many
+  // cycles after it leaves the port's stage.
+  static constexpr uint64_t LEFT_RELEASE_DELAY = 2;
+
+  void leave(uint32_t owner, uint64_t delay) {
+    leaving_.push_back({owner, SimPlatform::instance().cycles() + delay});
+    this->tick_wake();
+  }
+
+  void release(uint32_t owner) {
+    if (owner != UINT32_MAX && --pending_[owner] == 0) {
+      idle[owner].send(true);
+    }
+  }
+
   void on_reset() {
     owners_.clear();
+    leaving_.clear();
     std::fill(pending_.begin(), pending_.end(), 0);
   }
 
   // The bypassed input has no packets to service.
-  void on_tick() { assert(input.bypassed()); }
-  bool busy() const { return false; }
+  void on_tick() {
+    assert(input.bypassed());
+    const uint64_t now = SimPlatform::instance().cycles();
+    while (!leaving_.empty() && leaving_.front().due <= now) {
+      this->release(leaving_.front().owner);
+      leaving_.pop_front();
+    }
+  }
+  bool busy() const { return !leaving_.empty(); }
 
   std::deque<uint32_t> owners_;
+  struct Leaving {
+    uint32_t owner;
+    uint64_t due;
+  };
+  std::deque<Leaving> leaving_;
   std::vector<uint32_t> pending_;
+  uint32_t mask_;
+  bool staged_;
   friend class SimObject<StoreTracker>;
 };
 
@@ -285,6 +327,8 @@ CacheCluster::CacheCluster(const SimContext &ctx,
     snprintf(sname, 100, "%s%d", name, i);
     caches_.at(i) = Cache::Create(sname, cache_config2);
 
+    const bool staged = track_stores && caches_.at(i)->staged();
+    std::vector<StoreTracker::Ptr> trackers(cache_config.num_inputs);
     for (uint32_t j = 0; j < cache_config.num_inputs; ++j) {
       auto *sink = caches_.at(i)->core_req_in.at(j);
       // A port that is a wire (an uncached cluster whose bypass arbiter has one
@@ -294,7 +338,8 @@ CacheCluster::CacheCluster(const SimContext &ctx,
         const uint32_t group = 1u << log2ceil((num_inputs + num_units - 1) / num_units);
         char tname[100];
         snprintf(tname, sizeof(tname), "%s-store%d_%d", name, i, j);
-        auto tracker = StoreTracker::Create(tname, group, sink);
+        auto tracker = StoreTracker::Create(tname, group, sink, staged);
+        trackers.at(j) = tracker;
         sink = &tracker->input;
         for (uint32_t k = 0; k < group && i * group + k < num_inputs; ++k) {
           store_idle_.at((i * group + k) * cache_config.num_inputs + j) = &tracker->idle[k];
@@ -308,6 +353,14 @@ CacheCluster::CacheCluster(const SimContext &ctx,
         input_arbs.at(j)->ReqOut.at(i).bind(sink);
         caches_.at(i)->core_rsp_out.at(j)->bind(&input_arbs.at(j)->RspIn.at(i));
       }
+    }
+
+    if (staged) {
+      caches_.at(i)->set_leave_hook([trackers](uint32_t port, uint32_t tag, bool store) {
+        if (auto &tracker = trackers.at(port)) {
+          tracker->left(tag, store);
+        }
+      });
     }
 
     for (uint32_t j = 0; j < cache_config.mem_ports; ++j) {
