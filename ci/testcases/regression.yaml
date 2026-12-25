@@ -1420,3 +1420,16 @@ tests:
     -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
     -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
   args: -m5 -w4 -g2 -r8 -l32
+# Four cores share one D-cache. On each core the warps on LSU blocks 0 and 1
+# exchange words across a barrier of their own, while those on blocks 2 and 3
+# read cold lines without a pause. A barrier that waits for any request of its
+# core at the D-cache ports is held for as long as they read: an issue timeout
+# at RV32. One that waits for the stores of its warp's blocks ends.
+- id: bar-vis-block-stream
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_NUM_DCACHES=1 -DVX_CFG_ISSUE_WIDTH=4
+    -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+    -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m7 -w8 -g4 -r64
