@@ -1068,8 +1068,9 @@ _VARIANT_KNOBS = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_T
 
 
 # A UMMA variant at the DSP FEDP: the FEDP type and what it requires (the zero
-# gate is TFR's only).
-_VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE"}
+# gate is TFR's only, and the DSP FEDP has no scale-factor input for MX).
+_VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
+                   "VX_CFG_TCU_MX_DISABLE"}
 
 
 def lint_sim_gate(cases):
