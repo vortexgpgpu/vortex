@@ -300,7 +300,7 @@ is a carry-save non-restoring radix-2 recurrence sized for the widest format:
 | stage | cycles | work |
 |---|---|---|
 | PRE | 1 | unpack at the active format, left-justify |
-| INI | 1 | initial remainder and divisor, or partial root |
+| INI | 1 | initial remainder and divisor, or partial root; result exponent |
 | SRT | 13 (`FLEN 32`), 28 (`FLEN 64`) | two steps per stage |
 | CONV | 1 | carry-save to binary |
 | NRM | 1 | normalize, round once at the active precision, pack, box |
