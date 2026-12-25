@@ -79,6 +79,12 @@ private:
 // and a TRACE claims a free one at issue. The hit
 // window holds one record per warp: a record lands there when the RtuCore
 // writes it, and a WAIT completes once the window holds the record it names.
+//
+// The hardware has one front end per SFU block, serving the warps with
+// wid mod NUM_SFU_BLOCKS == block; their requests merge onto the core's one
+// request channel. Each front end holds its own CONTINUE to a spilled trace
+// and owes its own acknowledgements, so a CONTINUE held in one block never
+// stalls another block's.
 class RtuUnit {
 public:
   // bus_delay: extra cycles a request spends merging with other SFU blocks'
@@ -157,15 +163,22 @@ private:
     bool flushing = false;  // its warp started over with it open
   };
   std::array<Handle, rtu::kRtuHandles> handles_{};
-  // The one CONTINUE to a spilled trace held while the trace comes back.
-  bool cont_held_ = false;
-  RtuReq cont_buf_;
-  // its RESTORE, a side beat that goes out after the op that held it
-  bool rst_pend_ = false;
-  RtuReq rst_req_;
-  // The acknowledgement of a SPILLED notice, until the request channel takes it.
-  bool ack_pend_ = false;
-  RtuReq ack_req_;
+  // A front end's side state.
+  struct BlockState {
+    // The one CONTINUE to a spilled trace held while the trace comes back.
+    bool cont_held = false;
+    RtuReq cont_buf;
+    // its RESTORE, a side beat that goes out after the op that held it
+    bool rst_pend = false;
+    RtuReq rst_req;
+    // The acknowledgement of a SPILLED notice, until the request channel takes it.
+    bool ack_pend = false;
+    RtuReq ack_req;
+  };
+  std::array<BlockState, VX_CFG_NUM_SFU_BLOCKS> blocks_{};
+  BlockState &block_of(uint32_t wid) {
+    return blocks_.at(wid % VX_CFG_NUM_SFU_BLOCKS);
+  }
   bool req_sent_ = false; // a request went out this cycle
   // Handles a warp left open when it started over, to flush.
   std::vector<uint32_t> flush_q_;

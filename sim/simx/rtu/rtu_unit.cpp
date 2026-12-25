@@ -135,20 +135,26 @@ void RtuUnit::tick(const WarpMask &starts) {
       }
       h.flushing = true;
       flush_q_.push_back(hnd);
-      if (cont_held_ && cont_buf_.slot_idx == hnd) {
-        cont_held_ = false;
-        rst_pend_ = false;
+      auto &bs = block_of(w);
+      if (bs.cont_held && bs.cont_buf.slot_idx == hnd) {
+        bs.cont_held = false;
+        bs.rst_pend = false;
       }
     }
   }
-  // acknowledge a SPILLED notice: every CONTINUE sent before it is ahead
-  if (ack_pend_ && !req_busy()) {
-    req_send(ack_req_);
-    ack_pend_ = false;
+  // acknowledge a SPILLED notice: every CONTINUE its block sent before it is
+  // ahead
+  for (auto &bs : blocks_) {
+    if (bs.ack_pend && !req_busy()) {
+      req_send(bs.ack_req);
+      bs.ack_pend = false;
+    }
   }
-  if (rst_pend_ && !req_busy()) {
-    req_send(rst_req_);
-    rst_pend_ = false;
+  for (auto &bs : blocks_) {
+    if (bs.rst_pend && !req_busy()) {
+      req_send(bs.rst_req);
+      bs.rst_pend = false;
+    }
   }
   if (!flush_q_.empty() && !req_busy()) {
     uint32_t hnd = flush_q_.front();
@@ -161,10 +167,12 @@ void RtuUnit::tick(const WarpMask &starts) {
     req.gen = handles_.at(hnd).gen;
     req_send(req);
   }
-  // replay the held CONTINUE once its trace is back
-  if (cont_held_ && !rst_pend_ && !handles_.at(cont_buf_.slot_idx).spilled && !req_busy()) {
-    req_send(cont_buf_);
-    cont_held_ = false;
+  // replay a held CONTINUE once its trace is back
+  for (auto &bs : blocks_) {
+    if (bs.cont_held && !bs.rst_pend && !handles_.at(bs.cont_buf.slot_idx).spilled && !req_busy()) {
+      req_send(bs.cont_buf);
+      bs.cont_held = false;
+    }
   }
 }
 
@@ -201,7 +209,8 @@ bool RtuUnit::process_wait(instr_trace_t *trace, uint32_t block_id, instr_trace_
   uint32_t hnd = first_lane_src(trace, 0) & kHandleMask;
   RTU_CHECK(hnd < kRtuHandles);
   const auto &h = handles_.at(hnd);
-  if (cont_held_ && cont_buf_.slot_idx == hnd) {
+  const auto &bs = block_of(wid);
+  if (bs.cont_held && bs.cont_buf.slot_idx == hnd) {
     return false; // its CONTINUE has to reach the RTU first
   }
   bool present = ws.resp_ready && ws.resp_hnd == hnd;
@@ -264,16 +273,17 @@ RtuUnit::PendingWriteback RtuUnit::on_record(const RtuRsp &rsp) {
   if (rsp.kind == RtuRspKind::SPILLED || rsp.kind == RtuRspKind::RESTORED) {
     handles_.at(hnd).spilled = (rsp.kind == RtuRspKind::SPILLED);
     if (rsp.kind == RtuRspKind::SPILLED) {
-      RTU_CHECK(!ack_pend_ && "the RTU evicts one trace at a time");
-      ack_pend_ = true;
-      ack_req_ = RtuReq();
-      ack_req_.kind = RtuReqKind::RESTORE;
-      ack_req_.ack = true;
-      ack_req_.uuid = rsp.uuid;
-      ack_req_.tag = uint32_t(rsp.uuid);
-      ack_req_.warp_id = wid;
-      ack_req_.slot_idx = hnd;
-      ack_req_.gen = handles_.at(hnd).gen;
+      auto &bs = block_of(wid);
+      RTU_CHECK(!bs.ack_pend && "the RTU evicts one trace at a time");
+      bs.ack_pend = true;
+      bs.ack_req = RtuReq();
+      bs.ack_req.kind = RtuReqKind::RESTORE;
+      bs.ack_req.ack = true;
+      bs.ack_req.uuid = rsp.uuid;
+      bs.ack_req.tag = uint32_t(rsp.uuid);
+      bs.ack_req.warp_id = wid;
+      bs.ack_req.slot_idx = hnd;
+      bs.ack_req.gen = handles_.at(hnd).gen;
     }
     return {nullptr, 0};
   }
@@ -339,12 +349,13 @@ instr_trace_t* RtuUnit::process_cb_ret(instr_trace_t* trace, uint32_t block_id) 
     return nullptr;
   }
   auto &h = handles_.at(hnd);
-  // A CONTINUE to a spilled trace waits in the unit's one CONTINUE buffer
-  // while a RESTORE brings the trace back; a second one waits here. Its
-  // RESTORE goes out behind the acknowledgement of the SPILLED notice (tick
-  // sends the acknowledgement first), or the RTU would take it for a trace
-  // whose eviction was called off.
-  if (h.spilled && cont_held_) {
+  auto &bs = block_of(wid);
+  // A CONTINUE to a spilled trace waits in its block's one CONTINUE buffer
+  // while a RESTORE brings the trace back; a second one of that block waits
+  // here. Its RESTORE goes out behind the acknowledgement of the SPILLED
+  // notice (tick sends the acknowledgement first), or the RTU would take it
+  // for a trace whose eviction was called off.
+  if (h.spilled && bs.cont_held) {
     return nullptr;
   }
   RtuReq req;
@@ -377,10 +388,10 @@ instr_trace_t* RtuUnit::process_cb_ret(instr_trace_t* trace, uint32_t block_id) 
     restore.warp_id = wid;
     restore.slot_idx = hnd;
     restore.gen = h.gen;
-    rst_req_ = restore;
-    rst_pend_ = true;
-    cont_held_ = true;
-    cont_buf_ = req;
+    bs.rst_req = restore;
+    bs.rst_pend = true;
+    bs.cont_held = true;
+    bs.cont_buf = req;
   } else {
     req_send(req);
   }
