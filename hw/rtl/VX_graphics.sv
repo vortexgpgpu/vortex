@@ -204,6 +204,10 @@ module VX_graphics import VX_gpu_pkg::*
     );
 `endif
 
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    wire [`VX_CFG_NUM_RASTER_CORES-1:0] earlyz_wr_busy_w;
+`endif
+
     for (genvar i = 0; i < `VX_CFG_NUM_RASTER_CORES; ++i) begin : g_raster_core
         VX_raster_core #(
             .INSTANCE_ID     (`SFORMATF(("%s-raster%0d", INSTANCE_ID, i))),
@@ -237,17 +241,19 @@ module VX_graphics import VX_gpu_pkg::*
         `endif
         `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
             .earlyz_cache_bus_if (earlyz_ocache_bus_if[i * OCACHE_NUM_REQS +: OCACHE_NUM_REQS]),
+            .earlyz_wr_busy  (earlyz_wr_busy_w[i]),
         `endif
             .busy            (raster_busy_w[i])
         );
     end
 
 `ifdef PERF_ENABLE
-    wire [`VX_CFG_NUM_RASTER_CORES-1:0][PERF_CTR_BITS-1:0] ras_mr_w, ras_ml_w, ras_sc_w;
+    wire [`VX_CFG_NUM_RASTER_CORES-1:0][PERF_CTR_BITS-1:0] ras_mr_w, ras_ml_w, ras_sc_w, ras_ez_w;
     for (genvar i = 0; i < `VX_CFG_NUM_RASTER_CORES; ++i) begin : g_ras_perf_pack
         assign ras_mr_w[i] = per_core_raster_perf_if[i].mem_reads;
         assign ras_ml_w[i] = per_core_raster_perf_if[i].mem_latency;
         assign ras_sc_w[i] = per_core_raster_perf_if[i].stall_cycles;
+        assign ras_ez_w[i] = per_core_raster_perf_if[i].earlyz_culled;
     end
     raster_perf_t raster_perf_sum;
     always @(*) begin
@@ -256,6 +262,7 @@ module VX_graphics import VX_gpu_pkg::*
             raster_perf_sum.mem_reads    = raster_perf_sum.mem_reads    + ras_mr_w[i];
             raster_perf_sum.mem_latency  = raster_perf_sum.mem_latency  + ras_ml_w[i];
             raster_perf_sum.stall_cycles = raster_perf_sum.stall_cycles + ras_sc_w[i];
+            raster_perf_sum.earlyz_culled = raster_perf_sum.earlyz_culled + ras_ez_w[i];
         end
     end
     assign raster_perf = raster_perf_sum;
@@ -639,7 +646,16 @@ module VX_graphics import VX_gpu_pkg::*
         assign steer_flush_sys[i] = steer_flush_op[i].sys || steer_flush_op[i].io;
         `UNUSED_VAR ({steer_flush_op[i].rel, steer_flush_op[i].acq})
     end
-    wire omf_drained = ~(| om_busy_w) && ~(| om_ingress_pending) && ~(| steer_om_pending);
+    // Early-Z writes depth into the ocache on inputs of its own, which carry no
+    // flush token: the round waits until none is left on its way there. The
+    // writes release it: they wait only for ocache input space, never on the
+    // flush. Stress case: an owned draw's tail (gfx_raster-earlyz-write).
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    wire earlyz_wr_drained = ~(| earlyz_wr_busy_w);
+`else
+    wire earlyz_wr_drained = 1'b1;
+`endif
+    wire omf_drained = ~(| om_busy_w) && ~(| om_ingress_pending) && ~(| steer_om_pending) && earlyz_wr_drained;
 
 `ifndef SYNTHESIS
     // Each cluster flush round must find the latch written for it, strictly

@@ -26,6 +26,8 @@
 #include "vx_gfx_abi.h"
 #include "gfx_frag_tex.h"   // single source of truth for the tex-sampling math
 #include "gfx_dcr.h"      // DCR address → state-index helpers (shared w/ graphics.h)
+#include "gfx_sw.h"       // the per-fragment compare early-Z shares with the OM
+#include "gfx_sw_abi.h"   // the 4x sample pattern
 #include <VX_types.h>
 
 // DCR-state counts derived locally from the state windows (VX_types keeps the
@@ -340,6 +342,17 @@ public:
     return depth_enabled_;
   }
 
+  // Test with another function than the configured one (an owned draw's
+  // read-only re-test); the enables stay the configured ones.
+  void set_depth_func(uint32_t func) {
+    depth_func_ = func;
+  }
+
+  // Drop the depth test (an owned draw merged in primitive order).
+  void disable_depth() {
+    depth_enabled_ = false;
+  }
+
   bool stencil_enabled(bool is_backface) const {
     return is_backface ? stencil_back_enabled_ : stencil_front_enabled_;
   }
@@ -455,5 +468,111 @@ protected:
   uint32_t scissor_right_;
   uint32_t scissor_bottom_;
 };
+
+///////////////////////////////////////////////////////////////////////////////
+// Early-Z: the per-sample depth test the raster unit runs before shading.
+
+// The plane's move from a pixel's centre to sample k of the 4x pattern, in
+// 64 bits as the fragment shader's late-Z computes it.
+inline int32_t earlyz_sample_offset(const rast_attrib_t& zp, uint32_t k) {
+  static constexpr int dx16[4] = GFX_MSAA4_SAMPLE_DX16;
+  static constexpr int dy16[4] = GFX_MSAA4_SAMPLE_DY16;
+  return int32_t(((int64_t)zp.x.data() * dx16[k] + (int64_t)zp.y.data() * dy16[k]) >> 4);
+}
+
+// The 24-bit depth a fragment carries at pixel centre (X, Y) moved by `zoff`
+// to one of its samples: the Q7.24 plane MAC, saturated to the depth range,
+// bit-identical to the fragment shader's late-Z.
+inline uint32_t earlyz_depth(const rast_attrib_t& zp, int X, int Y, int32_t zoff = 0) {
+  int32_t zbits = (int32_t)((int64_t)zp.x.data() * X + (int64_t)zp.y.data() * Y + (int64_t)zp.z.data() + zoff);
+  if (zbits < 0) {
+    return 0;
+  }
+  return (uint32_t(zbits) > OM_DEPTH_MASK) ? uint32_t(OM_DEPTH_MASK) : uint32_t(zbits);
+}
+
+// Whether a candidate depth passes `func` against the stored one: the compare
+// VX_om_compare makes.
+inline bool earlyz_pass(uint32_t func, uint32_t cand, uint32_t stored) {
+  return gfx_sw::DoCompare(func, cand, stored);
+}
+
+// A monotone function relaxed to keep everything not strictly behind; ALWAYS
+// for any other function.
+inline uint32_t earlyz_relaxed_func(uint32_t func) {
+  switch (func) {
+  case VX_OM_DEPTH_FUNC_LESS:
+  case VX_OM_DEPTH_FUNC_LEQUAL:  return VX_OM_DEPTH_FUNC_LEQUAL;
+  case VX_OM_DEPTH_FUNC_GREATER:
+  case VX_OM_DEPTH_FUNC_GEQUAL:  return VX_OM_DEPTH_FUNC_GEQUAL;
+  default:                       return VX_OM_DEPTH_FUNC_ALWAYS;
+  }
+}
+
+// A VX_DCR_OM_DEPTH_FORMAT code the merger stores as D24S8: every code but the
+// four other formats.
+inline bool earlyz_depth_d24(uint32_t format) {
+  switch (format & 0x7) {
+  case VX_OM_DEPTH_FORMAT_D16:
+  case VX_OM_DEPTH_FORMAT_D32F:
+  case VX_OM_DEPTH_FORMAT_S8:
+  case VX_OM_DEPTH_FORMAT_D32FS8: return false;
+  default:                        return true;
+  }
+}
+
+// What early-Z does in a draw, from its VX_DCR_OM_EARLYZ_SAFE mode and depth
+// state (VX_types.toml [om_const]).
+struct EarlyZMode {
+  bool     enabled = false; // test the draw's waves
+  bool     owns = false;    // the test of record: write depth, the OM writes none
+  bool     ordered = false; // owns, and the merge is in primitive order: the OM tests no depth
+  uint32_t func = VX_OM_DEPTH_FUNC_ALWAYS; // the function tested with
+};
+
+inline EarlyZMode earlyz_mode(uint32_t mode, bool depth_d24, uint32_t depth_func,
+                              bool depth_writemask, bool stencil) {
+  const bool test  = (mode == VX_OM_EARLYZ_TEST);
+  // early-Z runs no stencil test, so it never owns a draw that has one
+  const bool owned = (mode == VX_OM_EARLYZ_OWNED || mode == VX_OM_EARLYZ_OWNED_ORDERED) && !stencil;
+  const uint32_t relaxed = earlyz_relaxed_func(depth_func);
+  EarlyZMode m;
+  m.owns = owned && depth_d24 && (relaxed != VX_OM_DEPTH_FUNC_ALWAYS) && depth_writemask;
+  m.ordered = m.owns && (mode == VX_OM_EARLYZ_OWNED_ORDERED);
+  const bool exact = (test || owned) && !depth_writemask;
+  const bool relax = test && depth_writemask;
+  m.func = (m.owns || exact) ? depth_func : relaxed;
+  m.enabled = depth_d24 && (m.owns || exact || relax) && (m.func != VX_OM_DEPTH_FUNC_ALWAYS);
+  return m;
+}
+
+// A draw's fragments as the raster unit walks them: its bins (headers, then the
+// pid lists they index), its primitive records and the walk's configuration.
+struct EarlyZDraw {
+  const uint8_t*     tilebuf = nullptr;
+  uint32_t           num_bins = 0;
+  const rast_prim_t* prims = nullptr;
+  uint32_t           tile_logsize = 0;
+  uint32_t           scissor_left = 0, scissor_top = 0, scissor_right = 0, scissor_bottom = 0;
+  uint32_t           samples = 1;
+  uint32_t           depth_func = VX_OM_DEPTH_FUNC_ALWAYS;
+  bool               depth_write = false;
+};
+
+// The covered samples an in-order depth test examines and rejects.
+struct EarlyZCount {
+  uint64_t tested = 0;
+  uint64_t culled = 0;
+};
+
+// The exact early-Z outcome of a draw: every covered sample, in primitive order
+// per sample, tested with the draw's function against the depth every earlier
+// update left; a passing sample writes its depth when `depth_write` is set. The
+// D24S8 buffer `zbuf` (`zpitch` words a row, sample k's image `zsample_stride`
+// words past sample 0's) starts as the depth the draw finds and ends as the
+// depth it leaves. A pure function of the draw stream, so it is what the
+// hardware's early-Z cull count must equal whenever early-Z owns the test.
+EarlyZCount earlyz_ordered(const EarlyZDraw& draw, uint32_t* zbuf, uint32_t zpitch,
+                           uint32_t zsample_stride);
 
 } // namespace vortex

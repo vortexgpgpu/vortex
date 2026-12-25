@@ -21,7 +21,7 @@ PROJECT := gfx_draw3d
 
 SRC_DIR := $(VORTEX_HOME)/tests/graphics/$(PROJECT)
 
-SRCS := $(SRC_DIR)/main.cpp
+SRCS := $(SRC_DIR)/main.cpp $(SW_COMMON_DIR)/gfx_ff_model.cpp
 
 VX_SRCS := $(SRC_DIR)/kernel.cpp
 

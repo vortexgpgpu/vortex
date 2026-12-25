@@ -133,7 +133,7 @@ __kernel void kernel_main_msaa(kernel_arg_t* __UNIFORM__ arg) {
 
     frag_payload_t p;
     vx_frag_load(p);
-    const uint32_t mask  = vx_frag_mask();
+    const uint32_t mask  = vx_frag_mask() >> (arg->zmask_exports ? 4 : 0);
     const uint32_t color = arg->pid_color ? prim_id_color(arg->pid_base + p.pid) : out_color;
     for (uint32_t k = 0; k < arg->samples; ++k) {
         if ((mask >> k) & 1) {

@@ -32,8 +32,11 @@ typedef struct {
 
   // Samples per pixel (1 or 4). At 4 the colour buffer is sample-interleaved --
   // sample k of (x, y) at cbuf_addr + y*cbuf_pitch + x*cbuf_stride + k*4 -- and a
-  // covered pixel writes every sample its coverage mask names.
+  // covered pixel writes every sample its coverage mask names -- or, when
+  // zmask_exports is set, the samples of it that passed early-Z (all of them
+  // where early-Z did not test).
   uint32_t samples;
+  uint32_t zmask_exports;
 
   uint32_t draw_id;       // 1, 2, ... in launch order (0 is the TLS initial value)
 } kernel_arg_t;
