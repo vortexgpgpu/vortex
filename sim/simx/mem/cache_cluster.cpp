@@ -284,7 +284,12 @@ CacheCluster::CacheCluster(const SimContext &ctx,
   // A read-merge pair of ports shared by several cores onto one cache takes
   // both parts of a request from the same core.
   const bool paired = shared && (num_units == 1) && !cache_config2.bypass && (cache_config.read_merge == 2) && !cache_config.merge_line && (cache_config.num_inputs >= 2);
-  std::vector<MemArbiter::Ptr> input_arbs(paired ? 0 : cache_config.num_inputs);
+  // Over several caches the input arbiter grants one row of cores per cycle,
+  // core j going to cache j % num_units.
+  using RowMemArbiter = TxRxArbiter<MemReq, MemRsp, true>;
+  const bool rows = (num_units > 1);
+  std::vector<MemArbiter::Ptr> input_arbs((paired || rows) ? 0 : cache_config.num_inputs);
+  std::vector<RowMemArbiter::Ptr> row_arbs(rows ? cache_config.num_inputs : 0);
   std::vector<PairMemArbiter::Ptr> pair_arbs(paired ? (cache_config.num_inputs / 2) : 0);
   for (uint32_t g = 0; g < pair_arbs.size(); ++g) {
     snprintf(sname, 100, "%s-input-arb%d", name, 2 * g);
@@ -305,13 +310,28 @@ CacheCluster::CacheCluster(const SimContext &ctx,
       this->core_rsp_out.at(j).at(i) = &input_arbs.at(i)->RspOut.at(j);
     }
   }
+  for (uint32_t i = 0; i < row_arbs.size(); ++i) {
+    snprintf(sname, 100, "%s-input-arb%d", name, i);
+    row_arbs.at(i) = RowMemArbiter::Create(sname, ArbiterType::RoundRobin, num_inputs, num_units,
+                                           arb_req_delay, arb_rsp_delay);
+    // Over 12 rows (1.5x the RTL's MAX_FANOUT of 8) SimX keeps the flat row grant while the
+    // RTL builds a tree of slices; neither has the bound there.
+    if ((num_inputs + num_units - 1) / num_units <= 12) {
+      row_arbs.at(i)->set_fair_epoch(CLUSTER_ARB_EPOCH);
+    }
+    for (uint32_t j = 0; j < num_inputs; ++j) {
+      this->core_req_in.at(j).at(i) = &row_arbs.at(i)->ReqIn.at(j);
+      this->core_rsp_out.at(j).at(i) = &row_arbs.at(i)->RspOut.at(j);
+    }
+  }
 
-  // Arbitrate outgoing memory interfaces
+  // Arbitrate outgoing memory interfaces; the RTL registers the request from
+  // two caches on (REQ_OUT_BUF = MEM_OUT_BUF).
   std::vector<MemArbiter::Ptr> mem_arbs(cache_config.mem_ports);
   for (uint32_t i = 0; i < cache_config.mem_ports; ++i) {
     snprintf(sname, 100, "%s-mem-arb%d", name, i);
     mem_arbs.at(i) = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_units, 1,
-                                        unsigned(num_units > 2), unsigned(num_units > 1));
+                                        unsigned(num_units > 1), unsigned(num_units > 1));
     if (num_units > 1) {
       mem_arbs.at(i)->RspIn.at(0).set_registered_ready(true);
     }
@@ -341,14 +361,18 @@ CacheCluster::CacheCluster(const SimContext &ctx,
         auto tracker = StoreTracker::Create(tname, group, sink, staged);
         trackers.at(j) = tracker;
         sink = &tracker->input;
-        for (uint32_t k = 0; k < group && i * group + k < num_inputs; ++k) {
-          store_idle_.at((i * group + k) * cache_config.num_inputs + j) = &tracker->idle[k];
+        // the arbiter's row k at cache i is core k * num_units + i
+        for (uint32_t k = 0; k < group && k * num_units + i < num_inputs; ++k) {
+          store_idle_.at((k * num_units + i) * cache_config.num_inputs + j) = &tracker->idle[k];
         }
       }
       if (paired) {
         auto &pair_arb = pair_arbs.at(j / 2);
         pair_arb->ReqOut.at(j % 2).bind(sink);
         caches_.at(i)->core_rsp_out.at(j)->bind(&pair_arb->RspIn.at(j % 2));
+      } else if (rows) {
+        row_arbs.at(j)->ReqOut.at(i).bind(sink);
+        caches_.at(i)->core_rsp_out.at(j)->bind(&row_arbs.at(j)->RspIn.at(i));
       } else {
         input_arbs.at(j)->ReqOut.at(i).bind(sink);
         caches_.at(i)->core_rsp_out.at(j)->bind(&input_arbs.at(j)->RspIn.at(i));

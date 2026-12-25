@@ -156,6 +156,10 @@ inline constexpr uint32_t dcache_path_level_block(uint32_t level) {
   return (level < DCACHE_PATH_ARB_BASE || !DCACHE_STAGED) ? DCACHE_PATH_CORE_LEVEL
                                                           : (level - DCACHE_PATH_ARB_BASE) / DCACHE_BLOCK_PORTS;
 }
+// A cluster's row arbiter over two or more caches serves first, every this
+// many cycles, the cores that waited through all of them: a progress bound,
+// not a performance option. VX_cache_cluster's CORE_ARB_EPOCH.
+inline constexpr uint32_t CLUSTER_ARB_EPOCH = 1024;
 
 // Under VM, a socket's unit MMU translates the memory ports of its
 // socket-resident units (tcache and rtcache misses, DXA gmem reads), in socket

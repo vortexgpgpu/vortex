@@ -236,6 +236,10 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             `UNUSED_VAR ({store_in[j], store_out[j]})
         end
     end
+    // Over two or more caches, with up to 12 cores per cache, a request waits at most
+    // 2 * CORE_ARB_EPOCH cycles and then rows - 1 of its cache's transfers; SimX:
+    // CLUSTER_ARB_EPOCH in sim/simx/constants.h.
+    localparam CORE_ARB_EPOCH = 1024;
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_arb
         VX_mem_bus_if #(
             .DATA_SIZE (WORD_SIZE),
@@ -262,7 +266,8 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .TAG_SEL_IDX  (TAG_SEL_IDX),
             .ARBITER      (PAIR_ARB ? "P" : "R"),
             .REQ_OUT_BUF  ((NUM_INPUTS != NUM_CACHES) ? 3 : 0),
-            .RSP_OUT_BUF  ((NUM_INPUTS != NUM_CACHES) ? CORE_OUT_BUF : 0)
+            .RSP_OUT_BUF  ((NUM_INPUTS != NUM_CACHES) ? CORE_OUT_BUF : 0),
+            .REQ_FAIR_EPOCH (CORE_ARB_EPOCH)
         ) core_arb (
             .clk        (clk),
             .reset      (reset),
