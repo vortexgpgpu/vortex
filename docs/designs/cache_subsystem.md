@@ -1052,6 +1052,8 @@ closely enough to be a parity oracle:
 | Input priority | `init > replay > fill > flush > creq` | `replay > fill > flush > core_req` |
 | MSHR | linked chain, keyed `{line, sector}` | `class MSHR`, linear scan, keyed `(set_id, addr_tag, sector_id)` |
 | MSHR admission | a core request counts against `mshr_alm_full` from admission; a hit gives its slot back at S1, a miss keeps it | `pending_mshr_size_`; a request that will hit at its lookup, judged at admission from the bank state and the requests ahead of it, gives its slot back at the lookup, a miss at pipe exit when it takes its entry |
+| Write-back admission | `g_mreq_resv`: core requests, flushes and AMO write-backs wait while both the reservation and the push bound pass their limits, from registered flags | `mreqResvFull()`: the same two counts and limits, sampled at the start of the tick as the RTL's flags are registered (flushes check it per beat); not modelled: a parked chain keeping its first fill's reservation, writes not yet in the dirty count, the AMO write-back gate |
+| Core response network | `VX_stream_omega` (`NUM_BANKS → NUM_REQS`) unless reads merge; a single crossbar up to two ports a side | `CacheRspOmega` in caches with the non-cacheable layer and a registered core-response port (D-cache, L2, L3); the I-cache and the unit caches keep a flat crossbar of the same delay, without contention inside |
 | Sectors | per-sector valid/dirty | `sector_t` with per-byte `dirty_mask` |
 | Fill forwarding | leading run of plain reads, closes on write/AMO | `processForward()`, identical closing rule |
 | AMOs | LLC commits, non-LLC probes and forwards | `amo_unit_` at LLC; `AmoProbe` above it |
