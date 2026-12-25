@@ -16,18 +16,9 @@ typedef struct {
   uint64_t dst_i_addr;
 } kernel_arg_t;
 
-#ifdef __riscv
-// One fmadd.s, never a libcall (-nostdlib kernels lower fma builtins to fmaf()).
-inline float mix_fma(float a, float b, float c) {
-  float r;
-  __asm__("fmadd.s %0, %1, %2, %3" : "=r"(r) : "r"(a), "r"(b), "r"(c));
-  return r;
-}
-#define MIX_FMA(a, b, c) mix_fma(a, b, c)
-#else
-#include <cmath>
-#define MIX_FMA(a, b, c) std::fmaf(a, b, c)
-#endif
+// One fmadd.s: the kernels build with -fno-math-errno, so the builtin is
+// never a libcall.
+#define MIX_FMA(a, b, c) __builtin_fmaf(a, b, c)
 
 // FP32: 16 chains f_k = f_k * m + c_(k mod 8) (m < 1, so values stay bounded); fused on
 // both sides, so the result is bit-exact.
