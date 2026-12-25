@@ -38,21 +38,28 @@ def test_configurations_the_rule_allows_resolve(cflags):
     gc.resolve_config(VX_CONFIG, cflags, xlen=32)
 
 
-# On Vivado and Quartus, TFR takes its second normalize cycle when the dot
-# product is 4 words wide or more: TC_K words, 2 x TC_K with FEDP2K. Simulation
-# and ASIC keep their latencies, and a format floor above 6 still wins.
+# On Vivado and Quartus, TFR takes its second normalize cycle at every FEDP
+# width (TC_K words, 2 x TC_K with FEDP2K): Beacon puts the normalize stage at
+# 19 to 20 logic levels at latency 5 from 1 to 4 words. Simulation and ASIC
+# keep their latencies, and a format floor above 6 still wins.
 @pytest.mark.parametrize("threads, fedp2k, flow, latency", [
+    (2, False, "-DVIVADO -DSYNTHESIS", 6),
+    (4, False, "-DVIVADO -DSYNTHESIS", 6),
+    (8, False, "-DVIVADO -DSYNTHESIS", 6),
+    (2, True, "-DVIVADO -DSYNTHESIS", 6),
     (4, True, "-DVIVADO -DSYNTHESIS", 6),
     (8, True, "-DVIVADO -DSYNTHESIS", 6),
     (8, True, "-DQUARTUS -DSYNTHESIS", 6),
+    (4, False, "-DQUARTUS -DSYNTHESIS", 6),
     (16, False, "-DVIVADO -DSYNTHESIS", 6),
-    (2, True, "-DVIVADO -DSYNTHESIS", 5),
-    (8, False, "-DVIVADO -DSYNTHESIS", 5),
+    (32, True, "-DVIVADO -DSYNTHESIS", 6),
     (8, True, "", 4),
+    (4, False, "", 4),
     (8, True, "-DASIC -DSYNTHESIS -DYOSYS", 5),
+    (4, False, "-DASIC -DSYNTHESIS -DYOSYS", 5),
     (8, True, "-DVIVADO -DSYNTHESIS -DVX_CFG_TCU_SPARSE_ENABLE", 7),
 ])
-def test_tfr_fpga_latency_follows_the_fedp_width(threads, fedp2k, flow, latency):
+def test_tfr_fpga_latency_takes_the_normalize_cycle_at_every_width(threads, fedp2k, flow, latency):
     flags = f"-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_THREADS={threads} {flow}"
     if fedp2k:
         flags += " -DVX_CFG_TCU_FEDP2K"
