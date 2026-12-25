@@ -457,8 +457,8 @@ doc does.
 ![Latency to stage mapping](../assets/img/tcu_fedp_stage_map.svg)
 
 - **Problem:** one cycle per stage meets the clock in simulation but not on
-  hardware, where the multiply and, at `TC_K ≥ 4` on FPGA, the normalize stage
-  are too deep.
+  hardware, where the multiply and, on FPGA, the normalize stage are too
+  deep.
 - **Mechanism:** `VX_CFG_TCU_LATENCY` (4–10) sets the depth. The multiply
   takes its second cycle at 5; each further cycle up to 8 goes to the deepest
   remaining stage: normalize, then accumulate, then align. Past 8 each cycle
@@ -476,8 +476,8 @@ doc does.
   | `VX_CFG_TCU_LATENCY` | PE copy | multiply | align | accumulate | normalize | default for |
   |---|---|---|---|---|---|---|
   | 4 | – | 1 | 1 | 1 | 1 | simulation |
-  | 5 | – | 2 | 1 | 1 | 1 | ASIC; FPGA with `TC_K < 4` |
-  | 6 | – | 2 | 1 | 1 | 2 | FPGA, fp16 or the plain set (`TC_K ≥ 4`) |
+  | 5 | – | 2 | 1 | 1 | 1 | ASIC |
+  | 6 | – | 2 | 1 | 1 | 2 | FPGA, fp16 or the plain set |
   | 7 | – | 2 | 1 | 2 | 2 | FPGA, lnsf4 or sparsity |
   | 7, join first | – | 3 | 1 | 1 | 2 | FPGA, MX with no fp4 |
   | 8 | – | 2 | 2 | 2 | 2 | FPGA, nvfp4 |
@@ -485,8 +485,13 @@ doc does.
   | 9 | – | 3 | 2 | 2 | 2 | FPGA, mxfp4 |
   | 10 | 1 | 3 | 2 | 2 | 2 | FPGA, two fp4 formats or more, an fp4 with the plain set or sparsity, MX with sparsity |
 
-  `TC_K ≥ 4` from `NUM_THREADS = 16` up (`tcu_latency_tfr` in
-  [`VX_config.toml`](../../VX_config.toml)).
+  FPGA takes the second normalize cycle at every FEDP width `N`
+  (`tcu_latency_tfr` in [`VX_config.toml`](../../VX_config.toml)): the
+  normalize window, `ACC_SIG_W`, grows by one bit per doubling of `N`, so its
+  leading-zero count, shift and rounding are as deep at `N = 1` as at 4.
+  Beacon on `tcu_fedp` (FP16 only, PE ratio 4, 2 at `N = 1`) puts the
+  normalize stage at 19 to 20 levels at latency 5 for `N` = 1, 2 and 4, and
+  every end point at 10 or 11 at 6.
 - **Gain:** the `tcu` `fpga_gate` entry, at latency 6 before the format
   tiers (§4.10), reached 297.2 MHz
   against its 300 MHz target (WNS −0.032 ns, recorded 2026-11-09), with its
@@ -582,7 +587,7 @@ doc does.
 
   | format mix (FPGA) | fails at | closes at | latency |
   |---|---|---|---|
-  | fp16 alone | – | 6: 321.3 MHz | 6 (5 when `TC_K < 4`) |
+  | fp16 alone | – | 6: 321.3 MHz | 6 |
   | the plain set (tf32, fp8, int8, int4) | – | 6: 300.8 MHz | 6 |
   | fp16 + lnsf4 | 6: 299.2 MHz | 7: 300.2 MHz (+0.002 ns) | 7 |
   | plain set + sparsity | 6: 283.8 MHz | 7: 302.4 MHz (+0.026 ns) | 7 |
@@ -595,7 +600,7 @@ doc does.
   The rule takes the deepest of the formats present: 10 for two fp4 formats
   or more, for an fp4 beside the plain set or sparsity, and for MX with
   sparsity; else 9 for mxfp4, 8 for nvfp4, 7 for lnsf4, sparsity or MX; else
-  6 (5 when `TC_K < 4`). MX with sparsity and no fp4 is not measured: no
+  6. MX with sparsity and no fp4 is not measured: no
   profile, CI case or `fpga_gate` build has it. It takes 10 as a
   conservative bound, and a `tcu_fedp` build with the plain set, MX and
   sparsity at 8 and then 9 would settle it.
