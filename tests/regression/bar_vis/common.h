@@ -24,6 +24,8 @@ typedef struct {
                        //    every lane and warp 0 reading them, the other half reading
                        // 3: exchange with other CTAs streaming reads
                        // 4: split load across cold and warm lines
+                       // 5: exchange at a shared D-cache
+                       // 6: exchange past a store held behind a stalled D-cache bank
   uint32_t delay_sweep;
   uint32_t delay_step;
   uint32_t noise_loads;
