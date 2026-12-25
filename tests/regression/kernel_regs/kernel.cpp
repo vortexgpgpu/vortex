@@ -7,7 +7,9 @@
 // Each thread passes its value through x31 of window KERNEL_WIN: x255 at the
 // default window 7, the last register of a 256-register file. The literal
 // windows of the vx_rpfx prefixes are what the compiler records in the
-// kernel's register note.
+// kernel's register note. The asm writes that register, so it clobbers it:
+// compiled with more than 32 registers, the kernel could otherwise keep a
+// value there across the asm.
 __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   auto src = reinterpret_cast<const uint32_t *>(arg->src_addr);
   auto dst = reinterpret_cast<uint32_t *>(arg->dst_addr);
@@ -28,7 +30,8 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
                                                                                   "addi %[r], x31, 0\n\t"
                                                                                   ".option pop"
                    : [r] "=&r"(r)
-                   : [a] "r"(a));
+                   : [a] "r"(a)
+                   : "x" KR_STR(KERNEL_X31));
 #endif
   dst[gid] = r;
 }

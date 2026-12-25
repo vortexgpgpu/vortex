@@ -15,6 +15,8 @@ VX_HDRS := $(SRC_DIR)/common.h
 # 32 x (KERNEL_WIN + 1) registers per thread: 256 by default.
 KERNEL_WIN ?= 7
 KERNEL_REGS := $(shell echo $$((32 * ($(KERNEL_WIN) + 1))))
+# the register the kernel's asm writes: x31 of window KERNEL_WIN
+KERNEL_X31 := $(shell echo $$((32 * $(KERNEL_WIN) + 31)))
 
 OPTS ?= -n64
 
@@ -22,7 +24,7 @@ KERNEL_LIB := vortex2
 
 include ../common.mk
 
-VX_CFLAGS += -DKERNEL_WIN=$(KERNEL_WIN)
+VX_CFLAGS += -DKERNEL_WIN=$(KERNEL_WIN) -DKERNEL_X31=$(KERNEL_X31)
 CXXFLAGS += -DKERNEL_REGS=$(KERNEL_REGS)
 # Compiled code stays in window 0, so the asm's register is the kernel's alone.
 LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=32
