@@ -1059,6 +1059,9 @@ tests:
   args: -n128 -i64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=3 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# RV64 only, like the TMEM cases further down (tmem-solo-budget-overflow,
+# tmem-allocation-wait): 32 threads on 16 LMEM banks. At RV32 a bank row holds
+# 16 words, less than a fragment row, and configure rejects the UMMA build.
 - id: tmem-cluster-slice-capacity
   tier: full
   via: blackbox

@@ -620,32 +620,26 @@ tests:
     l2cache: true
 
 # More coalescer channels than the lanes' bytes in words (VX_CFG_DCACHE_CHANNELS):
-# 8 lanes of 8 bytes on a 64-byte word, in two and in four lane groups. Lanes
-# in one, two, three and eight words, with one LSU block and with two.
-- id: parity-dcache-ch2-lane-words
+# 8 lanes of 8 bytes on a 64-byte word in four lane groups, in each of two LSU
+# blocks. Each lane gathers words from random lines and stores 4 of its lane's
+# 8 bytes; with -d a third of the lanes sit out each iteration, so a group goes
+# out partly masked.
+- id: dcache-ch4-mstress
   driver: rtlsim
   xlen: [64]
   via: blackbox
-  app: lane_words
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2
-- id: parity-dcache-ch2-lane-words-iw2
-  driver: rtlsim
-  xlen: [64]
-  via: blackbox
-  app: lane_words
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2 -DVX_CFG_ISSUE_WIDTH=2
-- id: parity-dcache-ch4-lane-words
-  driver: rtlsim
-  xlen: [64]
-  via: blackbox
-  app: lane_words
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=4
+  app: mstress
+  args: -n64 -d
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_ISSUE_WIDTH=2
+  touches: [sim/simx/, hw/rtl/, tests/regression/mstress/]
 # Sixteen RV32 lanes provide one full 64-byte payload per block.
-- id: parity-dcache-ch2-lane-words-rv32
+- id: dcache-ch2-mstress-rv32
   driver: rtlsim
   via: blackbox
-  app: lane_words
+  app: mstress
+  args: -n64 -d
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DCACHE_CHANNELS=2
+  touches: [sim/simx/, hw/rtl/, tests/regression/mstress/]
 
 # All lanes store a column and check the last word written by another warp.
 # A scoped barrier still has to drain the final bank pass of each store.

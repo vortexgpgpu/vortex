@@ -1,30 +1,37 @@
-# The RTL build for a single SM exceeds the hosted test budget.
+# The RTL build for a single SM exceeds the hosted test budget. RV64 only: the
+# h200s and h200g2 profiles model a 64-bit part (h100's xlen), which a 32-bit
+# build rejects.
 category: h200
 defaults:
   tier: long
   via: blackbox
   xlen: [64]
 tests:
-- id: parity-h200s-bwstream-dxa
+# The profile's DXA as it ships: its worker and port counts, row packing and
+# translation, which no other case builds, under double-buffered tiles whose
+# result the host checks element by element.
+- id: h200s-sgemm2-dxa
   driver: rtlsim
   xlen: [64]
-  app: bwstream_dxa
+  app: sgemm2_dxa
   flags: --profile=h200s --perf=16
   shape: {cores: 1}
   env: {PROFILE: h200s, VORTEX_VM_MEGAPAGE_HEAP: 1}
-  args: -e4096 -n32 -d2 -c0
+  args: -n64 -t8 -m2
   timeout: 18000
-  lint_self_hosted: its Verilator lint peaks at 33.2 GB, over a hosted runner's 16 GB
-  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/bwstream_dxa/]
+  lint_self_hosted: its Verilator lint peaks at 33.8 GB, over a hosted runner's 16 GB
+  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/sgemm2_dxa/]
 
-- id: h200g2-bwstream-dxa
+# The same copies across the two-group profile's grouped sockets and
+# slice-bound L2, at a size SimX finishes in a hosted job.
+- id: h200g2-sgemm2-dxa
   drivers: [simx]
-  app: bwstream_dxa
+  app: sgemm2_dxa
   flags: --profile=h200g2
   env: {PROFILE: h200g2, VORTEX_VM_MEGAPAGE_HEAP: 1}
-  args: -e256 -n32 -d2 -c1 -g32
+  args: -n64 -t8 -m2
   timeout: 3600
-  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/bwstream_dxa/]
+  touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/sgemm2_dxa/]
 
 # The app otherwise overrides the profile's 64 warps with its four-warp default.
 - id: h200s-umma

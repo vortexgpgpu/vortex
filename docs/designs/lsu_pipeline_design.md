@@ -474,7 +474,7 @@ input queue and response credits. The engines share the banks. The row
 and tensor switches default to off. They exclude multi-request and
 four-byte store merging. A single LSU block keeps the shared engine.
 
-![Row engines, parallel bank claims and DMA overlap](../assets/img/lsu_lmem_row_engines.svg)
+![Row engines, parallel bank claims and tensor reads during writes](../assets/img/lsu_lmem_row_engines.svg)
 
 **① One engine per block.** Each engine selects lanes for its next pass
 and presents its bank mask when it has room for the response. A pass

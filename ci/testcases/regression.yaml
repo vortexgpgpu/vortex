@@ -1319,7 +1319,10 @@ tests:
   est_s: 300
 
 # A warp that exits behind a load whose packets return out of order (fewer LSU
-# lanes than SIMD lanes): the late packet still has to be committed.
+# lanes than SIMD lanes): the late packet still has to be committed. Kept as
+# its own app because it hangs when SimX releases the warp at the last-issued
+# packet, while vecadd, sgemm, mstress, uniform_ld, ldst_order, sector_merge,
+# dotproduct, sort and diverge on this machine still pass.
 - id: lsu-tail-1
   via: blackbox
   drivers:
