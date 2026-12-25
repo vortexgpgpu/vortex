@@ -268,6 +268,15 @@ def test_umma_copy_rejects_an_oversized_bank_row():
     gc.resolve_config(VX_CONFIG, flags, xlen=32)
 
 
+@pytest.mark.parametrize("xlen", [32, 64])
+@pytest.mark.parametrize("tcu", ["", " -DVX_CFG_EXT_TCU_ENABLE"])
+def test_a_warp_is_a_power_of_two_threads(xlen, tcu):
+    # 6 threads: the warp-group ALU ops and the tensor core's TC_K assume a power of two
+    with pytest.raises(ValueError, match="NUM_THREADS must be a power of two"):
+        gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_THREADS=6 -DVX_CFG_NUM_LSU_LANES=2" + tcu, xlen=xlen)
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_THREADS=8" + tcu, xlen=xlen)
+
+
 def test_only_umma_can_drop_the_warp_datapath():
     with pytest.raises(ValueError, match="Disabling warp MMA"):
         gc.resolve_config(VX_CONFIG, "-DVX_CFG_TCU_WMMA_DISABLE", xlen=32)
