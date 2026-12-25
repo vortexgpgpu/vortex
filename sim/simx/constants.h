@@ -157,11 +157,6 @@ inline constexpr uint32_t dcache_path_level_block(uint32_t level) {
          : (DCACHE_PATH_CORE && DCACHE_SHARED && !DCACHE_STAGED) ? DCACHE_PATH_CORE_LEVEL
                                                                  : (level - DCACHE_PATH_ARB_BASE) / DCACHE_BLOCK_PORTS;
 }
-// A store counted at a shared dcache's input arbiters leaves the count when
-// the cache pops it: at once where the barrier waits for the whole core, a
-// cycle later where it reads its blocks' registered counts.
-inline constexpr uint64_t DCACHE_ARB_RELEASE_DELAY = DCACHE_PATH_CORE ? 0 : 1;
-
 // Under VM, a socket's unit MMU translates the memory ports of its
 // socket-resident units (tcache and rtcache misses, DXA gmem reads), in socket
 // arb order.
