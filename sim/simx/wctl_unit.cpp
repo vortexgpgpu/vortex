@@ -185,9 +185,8 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl, WctlShared *shared) {
       } else if (trace->wb || is_sync_bar) {
         // a local count fits the RTL's field; a global barrier's (rs1[31])
         // participants are the device's cores, each arriving once
-        constexpr uint32_t max_cores = VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS;
         VX_ASSERT((arg1 >> 31) != 0 || (arg2 >= 1 && arg2 <= BAR_MAX_ARRIVALS), "barrier arrival count out of range");
-        VX_ASSERT((arg1 >> 31) == 0 || (arg2 >= 1 && arg2 <= max_cores), "global barrier arrival count out of range");
+        VX_ASSERT((arg1 >> 31) == 0 || (arg2 >= 1 && arg2 <= BAR_NUM_CORES), "global barrier arrival count out of range");
         shared->set_bar({BarReq::ARRIVE, bar_id, arg2, trace->wid, is_sync_bar});
         if (is_sync_bar) {
           release_warp = false;

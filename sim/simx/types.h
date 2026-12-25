@@ -1378,8 +1378,8 @@ struct BarReq {
 // on it. The count is of arrivals, not warps: a warp may arrive more than once.
 constexpr uint32_t BAR_LOCAL_W = VX_CFG_TCU_UMMA_ENABLED ? log2ceil(VX_CFG_NUM_WARPS + 1)
                                                          : std::max<uint32_t>(1, log2ceil(VX_CFG_NUM_WARPS));
-constexpr uint32_t BAR_SIZE_W = std::max({BAR_LOCAL_W,
-                                          std::max<uint32_t>(1, log2ceil(VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS)),
+constexpr uint32_t BAR_NUM_CORES = VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS;
+constexpr uint32_t BAR_SIZE_W = std::max({BAR_LOCAL_W, std::max<uint32_t>(1, log2ceil(BAR_NUM_CORES)),
                                           log2ceil(VX_CFG_MAX_BAR_EVENTS)});
 constexpr uint32_t BAR_MAX_ARRIVALS = 1u << BAR_SIZE_W;
 constexpr uint32_t BAR_MAX_TX_ARRIVALS = 1u << BAR_LOCAL_W;
