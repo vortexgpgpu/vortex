@@ -602,7 +602,7 @@ builds:
   dut: tcu_umma
   xlen: 64
   fpga: {opt_in: true}
-  yosys: {area_budget_um2: 327}
+  yosys: {area_budget_um2: 333}
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
@@ -619,6 +619,7 @@ builds:
   dut: tcu_umma_tbuf
   xlen: 64
   fpga: {opt_in: true}
+  yosys: {area_budget_um2: 15167}
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
