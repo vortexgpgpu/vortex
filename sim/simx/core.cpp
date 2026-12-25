@@ -719,6 +719,7 @@ public:
       }
     }
     std::cerr << "}, " << *uop_trace << std::endl;
+    scoreboard_->dump_tables(std::cerr, wid);
     std::abort();
   }
 
@@ -1256,7 +1257,9 @@ public:
 
         this->check_issue_timeout(iw, wid, trace, uop_trace);
 
-        if (scoreboard_->in_use(uop_trace)) {
+        auto sb_block = scoreboard_->blocked(uop_trace);
+        if (sb_block != Scoreboard::Block::None) {
+          scoreboard_->count_stall(sb_block, uop_trace);
           if (!uop_trace->log_once(true) && 4 <= VX_DBG_DEBUG_LEVEL) {
             // The dependents are listed for the trace once per stall.
             auto uses = scoreboard_->get_uses(uop_trace);
@@ -1747,8 +1750,35 @@ public:
 
   // ----- Public-facing API (called from outer Core trampolines) -----
 
-#ifdef VX_CFG_EXT_RWIN_ENABLE
   ~Impl() {
+    this->print_sb_stats();
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+    this->print_rwin_stats();
+#endif
+  }
+
+  // Dependency-tracking prototypes (VX_CFG_SB_*): stall cycles by cause,
+  // summed over warps, and table peaks.
+  static constexpr bool kSbStudy = VX_CFG_SB_TABLE_SIZE || VX_CFG_SB_SHORT_TABLE_SIZE
+                                || VX_CFG_SB_HAZARD_CHECK_ENABLED;
+
+  void print_sb_stats() const {
+    if (!kSbStudy) {
+      return;
+    }
+    const auto &s = scoreboard_->stats();
+    std::ostringstream line;
+    line << "sb-stats: " << simobject_->name()
+         << " dep_stalls=" << s.dep_stalls << " false_dep_stalls=" << s.false_dep_stalls
+         << " table_full_stalls=" << s.table_full_stalls
+         << " short_full_stalls=" << s.short_full_stalls
+         << " table_peak=" << s.table_peak << " short_peak=" << s.short_peak
+         << " instrs=" << perf_stats_.instrs << " cycles=" << perf_stats_.cycles;
+    std::cout << line.str() << std::endl;
+  }
+
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+  void print_rwin_stats() const {
     const auto &s = rwin_stats_;
     uint64_t fused = s.rwin_fused + s.rpfx_fused;
     uint64_t alone = s.rwin_alone + s.rpfx_alone;

@@ -16,12 +16,23 @@
 #include "types.h"
 #include "instr_trace.h"
 #include <deque>
+#include <ostream>
 #include <unordered_map>
 #include <vector>
 
 namespace vortex {
 
 // Tracks per-warp register reservations between issue and writeback.
+//
+// The default is a per-register scoreboard: one busy bit per register per
+// warp. The VX_CFG_SB_* prototypes track in-flight writes instead:
+// - an in-flight destination table (VX_CFG_SB_TABLE_SIZE) holds the
+//   destinations of issued writes, in place of the busy bits;
+// - the hybrid adds a short-op table (VX_CFG_SB_SHORT_TABLE_SIZE) for the
+//   short ops, the table then holding the long ops only;
+// The per-register bits are kept in every mode as the reference: they are the
+// scoreboard in the default mode, and with VX_CFG_SB_HAZARD_CHECK_ENABLED they
+// check that the scheme in use never lets a RAW or WAW through.
 class Scoreboard : public SimObject<Scoreboard> {
 public:
   struct reg_use_t {
@@ -32,10 +43,47 @@ public:
     uint64_t uuid;
   };
 
+  // Why an instruction may not issue this cycle, for the stall counters.
+  enum class Block {
+    None,       // it may issue
+    Fcsr,       // an FCSR field or the trap CSRs it uses are claimed
+    Dependency, // a register it reads or writes has a write in flight
+    TableFull,  // its write finds no free entry in its table
+  };
+
+  // Op classes (VX_CFG_SB_LONG_CLASSES has a bit per class).
+  enum OpClass : uint32_t {
+    kAluShort = 0, // integer, branch, multiply
+    kAluDiv   = 1, // integer divide and remainder
+    kFpuShort = 2, // pipelined FPU ops
+    kFpuDiv   = 3, // FPU divide and square root
+    kLsu      = 4,
+    kSfu      = 5, // texture, transcendental, ray tracing, DXA
+    kTcu      = 6,
+    kCsr      = 7, // CSR and warp-control ops: SFU ops of short fixed latency
+  };
+
+  // Stall cycles by cause and table use, summed over the warps.
+  struct Stats {
+    uint64_t dep_stalls = 0;
+    uint64_t false_dep_stalls = 0; // dependency stalls the reference bits do not see
+    uint64_t table_full_stalls = 0;
+    uint64_t short_full_stalls = 0;
+    uint32_t table_peak = 0;
+    uint32_t short_peak = 0;
+  };
+
   Scoreboard(const SimContext& ctx, const char* name);
   ~Scoreboard();
 
-  bool in_use(instr_trace_t* trace) const;
+  Block blocked(const instr_trace_t* trace) const;
+
+  bool in_use(const instr_trace_t* trace) const {
+    return this->blocked(trace) != Block::None;
+  }
+
+  // Counts a cycle in which the warp's issue candidate is blocked.
+  void count_stall(Block cause, const instr_trace_t* trace);
 
   std::vector<reg_use_t> get_uses(instr_trace_t* trace) const;
 
@@ -60,6 +108,19 @@ public:
   void reserve_fcsr(instr_trace_t* trace);
   void release_fcsr(instr_trace_t* trace);
 
+  const Stats& stats() const { return stats_; }
+
+  // Prints a warp's table entries (prototype modes), for a stall report.
+  void dump_tables(std::ostream& os, uint32_t wid) const;
+
+  // The op class of an instruction or uop.
+  static OpClass op_class(const instr_trace_t* trace);
+
+  // Whether the instruction's write is a long op's (VX_CFG_SB_LONG_CLASSES).
+  static bool is_long(const instr_trace_t* trace) {
+    return (VX_CFG_SB_LONG_CLASSES >> op_class(trace)) & 1;
+  }
+
 protected:
   void on_reset();
   void on_tick();
@@ -78,19 +139,64 @@ private:
   // count is at this cap.
   static constexpr uint32_t kFflagsAccMax = 63;
 
+  // Where an issued write is tracked, besides the reference bits.
+  enum class Track : uint8_t {
+    Bits,  // the per-register scoreboard (default mode)
+    Table, // an entry of the in-flight destination table
+    Short, // an entry of the short-op table
+  };
+
+  // A destination table entry: registers idx .. idx+cnt-1 of one type. A
+  // write never issues over a register its table holds (WAW stalls), so the
+  // destination is unique in its table and its writeback frees it by rd.
+  struct entry_t {
+    RegOpd   reg;
+    uint32_t cnt;
+  };
+  using table_t = std::vector<entry_t>;
+
   struct pending_release_t {
     uint32_t wid;
     RegOpd   reg;
     uint8_t  fcsr;
     uint64_t due;
+    Track    track;
   };
+
+  // Where the instruction's write is tracked in the configured mode.
+  static Track track_of(const instr_trace_t* trace);
+
+  // Whether one of the warp's reference bits covers a register the
+  // instruction reads or writes.
+  bool bits_busy(const instr_trace_t* trace) const;
+
+  // Whether an entry covers a register the instruction reads or writes.
+  static bool entry_hit(const entry_t& e, const instr_trace_t* trace);
+
+  // Whether a table blocks the instruction, and why.
+  static Block table_block(const table_t& table, const instr_trace_t* trace);
+
+  // Whether the instruction's write needs a table entry it cannot get.
+  bool table_full(const instr_trace_t* trace) const;
+
+  // Aborts when the instruction issues with a hazard on a register
+  // (VX_CFG_SB_HAZARD_CHECK_ENABLED).
+  void check_hazards(const instr_trace_t* trace) const;
+
+  // Adds an issued write to a table, and removes a written-back register.
+  static void table_add(table_t& table, const instr_trace_t* trace);
+  static void table_remove(table_t& table, const RegOpd& reg);
+
 
   std::vector<std::vector<RegMask>> in_use_regs_;
   std::vector<uint8_t> in_use_fcsr_;
   std::vector<uint32_t> in_use_fflags_acc_;
+  std::vector<table_t> tables_;
+  std::vector<table_t> short_tables_;
   std::deque<pending_release_t> pending_releases_;
   std::unordered_map<uint32_t, instr_trace_t*> owners_;
   std::unordered_map<uint32_t, uint32_t> commit_counts_;
+  Stats stats_;
 
   friend class SimObject<Scoreboard>;
 };
