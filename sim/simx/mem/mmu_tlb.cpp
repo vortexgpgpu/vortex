@@ -13,6 +13,7 @@
 #include "tlb_types.h"
 #include <VX_types.h>
 #include <cstddef>
+#include <util.h>
 
 namespace vortex {
 
@@ -51,6 +52,7 @@ void Tlb::miss() {
 }
 
 void Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
+  VX_ASSERT(!pending_, "TLB install before the previous one landed");
   // Prefer an invalid slot; fall back to a non-MRU victim. If all slots
   // are valid AND every slot has mru=true, clear all MRU bits and evict slot 0.
   int victim = -1;

@@ -801,7 +801,8 @@ units bound through ports:
   beside `dcache_path_fenced`.
 - **`L2Tlb`** ([`tlb_l2.cpp`](../../sim/simx/mem/tlb_l2.cpp)) — one request
   per tick accepted round-robin over clients into a pipe that retires after
-  `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first, then the
+  `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first (an install
+  seen from the cycle after its fill, as in the L1), then the
   set-associative array; an MSHR with up to four requesters per entry; fills
   fan out one response per tick.
 - **`Ptw`** ([`ptw.cpp`](../../sim/simx/mem/ptw.cpp)) — `PTW_NUM_WALKERS`
