@@ -70,17 +70,19 @@ count and N sit in the low `BAR_SIZE_W` bits of `rs2`
 (`BAR_SIZE_W = max(BAR_LOCAL_W, core id width, clog2(MAX_BAR_EVENTS))`, where
 `BAR_LOCAL_W` is the warp id width, or `clog2(NUM_WARPS + 1)` with UMMA; the
 intrinsics pass `rs2[15:0]`). N is 1 to `VX_CFG_MAX_BAR_EVENTS`, which SimX
-asserts. A local arrival count is 1 to `NUM_WARPS`, or to `NUM_WARPS + 1`
-with UMMA: its participants are warps and engine arrivals (a `tc.commit` is
-one), so a CTA of `NUM_WARPS` warps that waits on a commit takes
-`NUM_WARPS + 1`. This assumes at most one `tc.commit` beside every warp of
-the core in one generation, as `arrive.expect_tx` already requires. A global
-arrival count is 1 to the device's cores, `NUM_CORES × NUM_CLUSTERS`. SimX and
-the RTL stop on any other count of a local or global arrival (ordinary, sync or
-`expect_tx`) and on a `tc.commit` count outside 1..`NUM_WARPS + 1`; a larger
-count would never complete the generation, or, past the field's width,
-could complete it early. Decode tells an arrive from a wait by `rd ≠ x0`, so
-`expect_tx` writes a register it does not use.
+asserts. A local arrival count, and a `tc.commit`'s, is 1 to `2^BAR_SIZE_W`;
+an `arrive.expect_tx`'s is 1 to `2^BAR_LOCAL_W`: the fields that keep the
+count − 1. The count is of arrivals, not warps: a warp may arrive more than
+once in a generation, and a `tc.commit` is one arrival, so a CTA of
+`NUM_WARPS` warps that waits on a commit takes `NUM_WARPS + 1` (with UMMA,
+`BAR_LOCAL_W` holds it). A global arrival count is 1 to the device's cores,
+`NUM_CORES × NUM_CLUSTERS`: a core arrives once, with the last of its active
+warps. SimX and the RTL stop on any other count; a count above its field
+would complete the generation early in the RTL and never in SimX, and a global
+count above the cores would never complete. A count that the generation's
+arrivals do not reach hangs the barrier on both models, as on any GPU.
+Decode tells an arrive from a wait by `rd ≠ x0`, so `expect_tx` writes a
+register it does not use.
 
 Every barrier instruction is also a workgroup-scope memory barrier: it issues
 once the warp's earlier instructions have issued, its loads and stores have

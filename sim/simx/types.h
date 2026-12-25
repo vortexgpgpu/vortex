@@ -1372,6 +1372,18 @@ struct BarReq {
 #define BAR_ARRIVE_TX_ENABLE
 #endif
 
+// The RTL keeps a barrier's arrival count - 1 in BAR_SIZE_W bits, and an
+// arrive.expect_tx's in BAR_LOCAL_W bits (VX_gpu_pkg.sv). A larger count would
+// complete a generation early in the RTL and never in SimX, so both models stop
+// on it. The count is of arrivals, not warps: a warp may arrive more than once.
+constexpr uint32_t BAR_LOCAL_W = VX_CFG_TCU_UMMA_ENABLED ? log2ceil(VX_CFG_NUM_WARPS + 1)
+                                                         : std::max<uint32_t>(1, log2ceil(VX_CFG_NUM_WARPS));
+constexpr uint32_t BAR_SIZE_W = std::max({BAR_LOCAL_W,
+                                          std::max<uint32_t>(1, log2ceil(VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS)),
+                                          log2ceil(VX_CFG_MAX_BAR_EVENTS)});
+constexpr uint32_t BAR_MAX_ARRIVALS = 1u << BAR_SIZE_W;
+constexpr uint32_t BAR_MAX_TX_ARRIVALS = 1u << BAR_LOCAL_W;
+
 // A posted arrival on a local barrier, from a unit outside the warp-control
 // path (a TCU block's WG_COMMIT) to the barrier unit.
 struct BarArrive {

@@ -333,22 +333,29 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     wire execute_fire = execute_if.valid && execute_if.ready;
     assign wctl_valid = execute_fire && execute_if.data.header.eop;
 
-    // A local barrier's participants are the warps, plus a tc.commit with UMMA;
-    // a global one's are the device's cores. A count above them never completes
-    // the generation, or, past the field's width, can complete it early.
+`ifdef SIMULATION
+    // A local arrival count - 1 is kept in BAR_SIZE_W bits, an arrive.expect_tx's
+    // in BAR_LOCAL_W bits: a larger count would complete the generation early
+    // here and never in SimX. The count is of arrivals, not warps: a warp may
+    // arrive more than once. A global barrier's participants are the device's
+    // cores, each arriving once, so a larger count never completes.
+    wire bar_arrive_fire = wctl_valid && is_bar && bar.is_arrive;
+    wire [31:0] bar_count = rs2_data[31:0];
 `ifdef VX_BAR_ARRIVE_TX_ENABLE
-    wire [31:0] bar_arrivals = is_tx_arrive ? 32'(rs2_data[ARRIVE_TX_SHIFT +: 14]) : rs2_data[31:0];
+    wire [31:0] tx_arrivals = 32'(rs2_data[ARRIVE_TX_SHIFT +: 14]);
+    `RUNTIME_ASSERT (~(bar_arrive_fire && is_tx_arrive)
+                  || (tx_arrivals >= 32'd1 && tx_arrivals <= (32'd1 << BAR_LOCAL_W)),
+        ("%t: %s: arrive.expect_tx arrival count %0d out of range", $time, INSTANCE_ID, tx_arrivals))
+    wire bar_plain_arrive = bar_arrive_fire && ~is_tx_arrive;
 `else
-    wire [31:0] bar_arrivals = rs2_data[31:0];
+    wire bar_plain_arrive = bar_arrive_fire;
 `endif
-    `RUNTIME_ASSERT (~(wctl_valid && is_bar && bar.is_arrive && ~bar.is_global)
-                  || (bar_arrivals >= 32'd1 && bar_arrivals <= 32'(`VX_CFG_NUM_WARPS + `VX_CFG_TCU_UMMA_ENABLED)),
-        ("%t: %s: barrier arrival count %0d out of range", $time, INSTANCE_ID, bar_arrivals))
-    `RUNTIME_ASSERT (~(wctl_valid && is_bar && bar.is_arrive && bar.is_global)
-                  || (bar_arrivals >= 32'd1 && bar_arrivals <= 32'(`VX_CFG_NUM_CORES * `VX_CFG_NUM_CLUSTERS)),
-        ("%t: %s: global barrier arrival count %0d out of range", $time, INSTANCE_ID, bar_arrivals))
-`ifndef SIMULATION
-    `UNUSED_VAR (bar_arrivals)
+    `RUNTIME_ASSERT (~(bar_plain_arrive && ~bar.is_global)
+                  || (bar_count >= 32'd1 && bar_count <= (32'd1 << BAR_SIZE_W)),
+        ("%t: %s: barrier arrival count %0d out of range", $time, INSTANCE_ID, bar_count))
+    `RUNTIME_ASSERT (~(bar_plain_arrive && bar.is_global)
+                  || (bar_count >= 32'd1 && bar_count <= 32'(`VX_CFG_NUM_CORES * `VX_CFG_NUM_CLUSTERS)),
+        ("%t: %s: global barrier arrival count %0d out of range", $time, INSTANCE_ID, bar_count))
 `endif
 
     always @(posedge clk) begin

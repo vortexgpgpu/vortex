@@ -975,8 +975,8 @@ public:
           uint32_t s1 = rs1_data.at(t0).u;
           uint32_t s2 = rs2_data.at(t0).u;
           if (tcu_type == TcuType::TC_COMMIT) {
-            // one participant of a local barrier of the warps and itself
-            VX_ASSERT(s2 >= 1 && s2 <= VX_CFG_NUM_WARPS + 1, "tc.commit arrival count out of range");
+            // the count fits the RTL's field, as a local arrival's
+            VX_ASSERT(s2 >= 1 && s2 <= BAR_MAX_ARRIVALS, "tc.commit arrival count out of range");
             this->tc_commit(job.cta, wid, s1, s2);
             break;
           } else if (tcu_type == TcuType::TC_CP) {
