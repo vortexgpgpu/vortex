@@ -486,6 +486,11 @@ and `[29:23]` the TCU blocks per core (`VX_CAPS_TCU_BLOCKS`, 0 without the TCU).
 Bits `[31:30]` are zero.
 It reads zero on devices built before it existed, so the decoder falls back to
 the log2 socket_size field `[16:14]`.
+A runtime built before the TCU and tensor memory fields took bits `[31:12]`
+as reserved, so on any device with a TCU it ignores the whole word: it reports
+the log2 socket size (a three-core socket reads as four, and the core count
+with it) and an RTU trace depth of 0. Use a runtime at least as new as the
+device.
 
 `VX_CAPS_NUM_CORES` is derived, not a field:
 `num_clusters × cluster_size × socket_size`, from the exact counts. `CACHE_LINE_SIZE`,

@@ -227,7 +227,7 @@
 // warp's unlocked WGMMA micro-ops, from the first to the last. Internal derived macro.
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
 `ifndef VX_CFG_TCU_UMMA_ENABLE
-    `define TCU_WARP_WGMMA
+    `define TCU_WARP_WGMMA_ENABLE
     `define TCU_ISSUE_LOCK_ENABLE
 `endif
 `endif

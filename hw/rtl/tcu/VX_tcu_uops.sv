@@ -47,7 +47,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     // The extra bit reads as zero (the counter never reaches it under the
     // sparse uop count).
     localparam IDX_BITS = LG_N + LG_M + LG_K;
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
   `ifdef VX_CFG_TCU_SPARSE_ENABLE
     localparam TCU_WG_K_STEPS_SP = (TCU_WG_K_STEPS > 1) ? (TCU_WG_K_STEPS / 2) : 1;
     localparam MAX_WG_UOPS_SP = TCU_WG_M_STEPS * TCU_WG_N_STEPS * TCU_WG_K_STEPS_SP;
@@ -81,7 +81,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     // Truncate the wide uop_idx to the bits this expander actually uses.
     wire [`UP(CTR_W)-1:0] ctr = `UP(CTR_W)'(uop_idx);
 
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // is_sparse is derived from op_type (INST_TCU_*_SP variants).
     wire is_wgmma = (ibuf_in.op_type == INST_TCU_WGMMA)
               `ifdef VX_CFG_TCU_SPARSE_ENABLE
@@ -220,7 +220,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
     // is_sparse covers WMMA_SP (and WGMMA_SP, since the WGMMA path branches earlier).
     wire is_sparse = (ibuf_in.op_type == INST_TCU_WMMA_SP)
-              `ifdef TCU_WARP_WGMMA
+              `ifdef TCU_WARP_WGMMA_ENABLE
                   || (ibuf_in.op_type == INST_TCU_WGMMA_SP)
               `endif
                   ;
@@ -242,7 +242,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 `ifdef VX_CFG_TCU_UMMA_ENABLE
         is_tmem ? (UOP_CTR_W'(ibuf_in.op_args.tcu.fmt_s) + UOP_CTR_W'(1)) :
 `endif
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
         is_wgmma ? wg_uop_cnt :
 `endif
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
@@ -364,7 +364,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             end
         end else
     `endif
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         if (is_wgmma) begin
             ibuf_r.op_args.tcu.step_m = is_wg_setup_uop ? 4'd0 : 4'(wg_m_index);
             ibuf_r.op_args.tcu.step_n = is_wg_setup_uop ? 4'd0 : 4'(wg_n_index);
@@ -433,7 +433,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         ibuf_r.used_rs[2] = 1'b1;
     `endif
         end
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         if (is_wgmma) begin
             // A WGMMA issues asynchronously: its uops take no FU lock, so the
             // slice's other warps issue between them; VX_scoreboard keeps the

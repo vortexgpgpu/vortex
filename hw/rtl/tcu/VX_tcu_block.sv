@@ -33,7 +33,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire              cta_conflict,
     // the A buffer's LMEM fill
     VX_mem_bus_if.master    abuf_lmem_if,
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // WG_COMMIT arrivals for the core's barrier unit
     VX_txbar_bus_if.master  txbar_bus_if,
 `endif
@@ -53,7 +53,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_tcu_job_if.block     job_if,
 `endif
 
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // each FEDP array row's copy of execute_if's op_type and op_args
     input wire [TCU_PE_M-1:0][TCU_PE_CTRL_W-1:0] pe_ctrl,
 `endif
@@ -415,7 +415,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
 `endif
 
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     wire commit_ready, commit_fire;
 
     VX_tcu_wg_bar #(
@@ -444,7 +444,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .tbuf_rs1_data (abuf_rs1_data),
         .tbuf_rs2_data (bbuf_rs2_data),
         .tbuf_ready    (tbuf_ready),
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         .commit_ready  (commit_ready),
         .commit_fire   (commit_fire),
         .setup_fire    (setup_fire),
@@ -457,7 +457,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .ext_meta_wr_mask (meta_wr_mask),
         .ext_meta_wr_data (meta_wr_data),
     `endif
-    `ifdef TCU_WARP_WGMMA
+    `ifdef TCU_WARP_WGMMA_ENABLE
         .pe_ctrl          (pe_ctrl),
     `endif
     `ifdef VX_CFG_TCU_UMMA_ENABLE

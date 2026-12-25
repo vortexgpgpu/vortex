@@ -307,6 +307,7 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0] job_writing;     // a D write-back this cycle
     wire [BLOCK_SIZE-1:0] cp_wr_blk;       // a tc.cp row write this cycle
     wire [BLOCK_SIZE-1:0] xf_rd;           // the transfer unit reads both RAMs
+    wire [BLOCK_SIZE-1:0] xf_want;         // it would read, but for a presented step's C
     wire [BLOCK_SIZE-1:0] xf_hold;         // a load's response holds the RAM outputs
     wire                  e_cwait;         // a presented step's C holds the RAM outputs
     wire [BLOCK_SIZE-1:0][M_STEPS-1:0] xf_rd_m;
@@ -392,7 +393,8 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire wr_blocked = job_writing[b] || cp_wr_blk[b];
 
         // one read or write per register, then the response
-        wire rd_go = op_ld && rsp_free && ~e_cwait;
+        assign xf_want[b] = op_ld && rsp_free;
+        wire rd_go = xf_want[b] && ~e_cwait;
         wire wr_go = op_st && rsp_free && ~wr_blocked;
         assign xfer_fire[b] = rd_go || wr_go;
         assign st_take[b]   = wr_go;
@@ -509,11 +511,18 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // -----------------------------------------------------------------------
 
     // Allocation: one bit per ACOLS-column chunk and its owner CTA; per size
-    // class, whether a free aligned run exists and where the lowest starts.
+    // class, whether a free aligned run exists, where the lowest starts and
+    // its chunks. The search is registered, so the central port's choice does
+    // not wait on it: it describes the map of the cycle before, and an
+    // allocation is served only when the map did not change in that cycle.
     logic [ACHUNKS-1:0] amap_r;
     logic [ACHUNKS-1:0][NCTA_WIDTH-1:0] aown_r;
     wire [NCLS-1:0] cls_avail;
     wire [NCLS-1:0][ACW-1:0] cls_first;
+    logic [NCLS-1:0]              cls_avail_r;
+    logic [NCLS-1:0][ACW-1:0]     cls_first_r;
+    logic [NCLS-1:0][ACHUNKS-1:0] cls_run_r;
+    logic                         cls_fresh_r;   // the search is of amap_r
     for (genvar c = 0; c < NCLS; ++c) begin : g_cls
         localparam SZ = 1 << c;
         localparam NR = ACHUNKS / SZ;
@@ -522,15 +531,25 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             assign run_free[k] = (amap_r[k * SZ +: SZ] == '0);
         end
         wire [`LOG2UP(NR)-1:0] run_idx;
+        wire [NR-1:0] run_first;
         VX_priority_encoder #(
             .N (NR)
         ) run_pe (
             .data_in    (run_free),
-            `UNUSED_PIN (onehot_out),
+            .onehot_out (run_first),
             .index_out  (run_idx),
             .valid_out  (cls_avail[c])
         );
         assign cls_first[c] = ACW'(32'(run_idx) * SZ);
+        wire [ACHUNKS-1:0] run_chunks;
+        for (genvar k = 0; k < NR; ++k) begin : g_chunks
+            assign run_chunks[k * SZ +: SZ] = {SZ{run_first[k]}};
+        end
+        always_ff @(posedge clk) begin
+            cls_avail_r[c] <= cls_avail[c];
+            cls_first_r[c] <= cls_first[c];
+            cls_run_r[c]   <= run_chunks;
+        end
     end
 
     // op queue: the payload, written once at push, sits in a LUTRAM FIFO; the
@@ -583,9 +602,17 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire q_sole_leaves = run_may_leave && (opq_count_r == (OPQW+1)'(1));
 
     // Per block, the central port takes the waiting allocation once it fits,
-    // else the slot's op.
+    // else the slot's op. The port is free for every block alike, so it gates
+    // the grant, not each request.
+    wire c_port_free = ~c_rsp_valid_r || (|c_rsp_take);
     logic [BLOCK_SIZE-1:0] c_elig;
     wire  [BLOCK_SIZE-1:0] c_use_w;
+    // Each block's op and its masks, picked before the grant so that the
+    // grant selects them in one step.
+    q_op_t                              c_op_b [BLOCK_SIZE];
+    wire  [BLOCK_SIZE-1:0][CLSW-1:0]    c_cls_b;
+    wire  [BLOCK_SIZE-1:0][ACHUNKS-1:0] c_amask_b;
+    wire  [BLOCK_SIZE-1:0][ACHUNKS-1:0] free_run;
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_celig
         q_op_t op;
         assign op = q_op_r[b];
@@ -595,37 +622,46 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire is_cmt   = (op.op_type == INST_OP_BITS'(INST_TCU_TC_COMMIT));
         wire is_alloc = (op.op_type == INST_OP_BITS'(INST_TCU_TMEM_ALLOC));
         wire is_free  = (op.op_type == INST_OP_BITS'(INST_TCU_TMEM_DEALLOC));
-        wire fits   = cls_avail[q_cls_r[b]];
-        wire w_fits = w_valid_r[b] && cls_avail[w_cls_r[b]];
+        wire fits   = cls_fresh_r && cls_avail_r[q_cls_r[b]];
+        wire w_fits = w_valid_r[b] && cls_fresh_r && cls_avail_r[w_cls_r[b]];
         wire q_ok = ((is_mma || is_cp) && (opq_count_r < OPQ))
                  || (is_cmt && ~q_sole_leaves && ((young_v && young_ncommit != 2'd2) || (opq_count_r < OPQ)))
                  || (is_alloc && fits)
                  || is_free;
-        wire port_free = ~c_rsp_valid_r || (|c_rsp_take);
         assign c_use_w[b] = w_fits;
-        assign c_elig[b]  = (w_fits || (q_valid_r[b] && ~is_xfer[b] && q_ok)) && port_free;
-        assign w_park[b]  = q_valid_r[b] && is_alloc && ~fits && ~w_valid_r[b];
+        assign c_op_b[b]    = w_fits ? w_op_r[b] : q_op_r[b];
+        assign c_cls_b[b]   = w_fits ? w_cls_r[b] : q_cls_r[b];
+        assign c_amask_b[b] = w_fits ? w_amask_r[b] : q_amask_r[b];
+        assign c_elig[b]  = w_fits || (q_valid_r[b] && ~is_xfer[b] && q_ok);
+        assign w_park[b]  = q_valid_r[b] && is_alloc && cls_fresh_r && ~fits && ~w_valid_r[b];
+        // the chunks a dealloc of this block frees
+        assign free_run[b] = q_amask_r[b] << ACW'(op.s1 / ACOLS);
     end
 
+    // Round robin: a block that streams tc.mma cannot hold the port from the
+    // others each time the op queue frees an entry.
     wire [BLKW-1:0] c_sel;
-    wire            c_go;
-    VX_priority_encoder #(
-        .N (BLOCK_SIZE)
-    ) c_pe (
-        .data_in    (c_elig),
-        `UNUSED_PIN (onehot_out),
-        .index_out  (c_sel),
-        .valid_out  (c_go)
+    wire            c_req_v;
+    VX_rr_arbiter #(
+        .NUM_REQS (BLOCK_SIZE)
+    ) c_arb (
+        .clk          (clk),
+        .reset        (reset),
+        .requests     (c_elig),
+        .grant_index  (c_sel),
+        `UNUSED_PIN (grant_onehot),
+        .grant_valid  (c_req_v),
+        .grant_ready  (c_port_free)
     );
+    wire c_go = c_req_v && c_port_free;
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_qfire
         wire c_here = c_go && (c_sel == BLKW'(b));
         assign q_fire[b] = xfer_fire[b] || (c_here && ~c_use_w[b]) || w_park[b];
         assign w_fire[b] = c_here && c_use_w[b];
     end
 
-    wire   c_w = c_use_w[c_sel];
     q_op_t cop;
-    assign cop = c_w ? w_op_r[c_sel] : q_op_r[c_sel];
+    assign cop = c_op_b[c_sel];
     `UNUSED_VAR (cop)
     wire c_mma   = (cop.op_type == INST_OP_BITS'(INST_TCU_TC_MMA));
     wire c_cp    = (cop.op_type == INST_OP_BITS'(INST_TCU_TC_CP));
@@ -640,8 +676,9 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // allocation: the lowest free run aligned to its size
     wire [31:0] c_ncols = c_alloc ? cs1 : cs2;
     wire [31:0] c_nck = c_ncols / ACOLS;
-    wire [ACHUNKS-1:0] c_amask = c_w ? w_amask_r[c_sel] : q_amask_r[c_sel];
-    wire [ACW-1:0] afit_idx = cls_first[c_w ? w_cls_r[c_sel] : q_cls_r[c_sel]];
+    wire [ACHUNKS-1:0] c_amask = c_amask_b[c_sel];
+    wire [CLSW-1:0] c_cls = c_cls_b[c_sel];
+    wire [ACHUNKS-1:0] alloc_run = cls_run_r[c_cls];
     wire [ACW-1:0] free_idx = ACW'(cs1 / ACOLS);
     logic free_owned;
     always_comb begin
@@ -671,7 +708,7 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
         if (c_go && c_alloc) begin
             for (int i = 0; i < ACHUNKS; ++i) begin
-                if (1'(((c_amask << afit_idx) >> i) & ACHUNKS'(1))) begin
+                if (alloc_run[i]) begin
                     aown_blk_r[i] <= slot_blk_r[cop.header.cta_id];
                 end
             end
@@ -724,10 +761,21 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [SCNTW-1:0]      cmq_tgt_r [CMQ];
     logic [CMQW-1:0] cmq_head_r, cmq_tail_r;
     logic [CMQW:0]   cmq_count_r;
+    // room in the commit queue for n = 0..3 posted commits, a compare each,
+    // and the count and tail after them, so a post selects rather than adds
+    wire [3:0] cmq_room;
+    wire [3:0][CMQW:0] cmq_count_add;   // count + d - 1
+    wire [3:0][CMQW-1:0] cmq_tail_add;  // tail + d
+    for (genvar d = 0; d < 4; ++d) begin : g_cmq_room
+        assign cmq_room[d]      = (cmq_count_r <= (CMQW+1)'(CMQ - d));
+        assign cmq_count_add[d] = cmq_count_r + (CMQW+1)'(d) - (CMQW+1)'(1);
+        assign cmq_tail_add[d]  = cmq_tail_r + CMQW'(d);
+    end
 
-    // decoded running op
+    // decoded running op (never a marker: a marker posts from the queue)
     tc_op_t rj;
     assign rj = run_op_r;
+    `UNUSED_VAR (rj.is_marker)
     wire [4:0]      r_fmt_s   = rj.w1[4:0];
     wire            r_sparse  = rj.w1[5];
 `ifdef VX_CFG_TCU_MX_ENABLE
@@ -785,8 +833,11 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire e_advance  = ~e_valid_r || e_done;
 
     // A transfer read on any block, or a load response waiting at a block's
-    // RAM outputs, takes the cycle from the engine's reads.
-    wire xf_rd_any = (|xf_rd) || (|xf_hold);
+    // RAM outputs, takes the cycle from the engine's reads. The engine reads
+    // only as E advances, when no step's C holds the RAM outputs, and a
+    // transfer then reads whenever it wants to: the test does not wait on
+    // the cores' ready.
+    wire xf_busy = (|xf_want) || (|xf_hold);
 
     wire is_mma_run = run_valid_r && ~rj.is_cp;
     wire is_cp_run  = run_valid_r && rj.is_cp;
@@ -797,7 +848,7 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire       r_side    = r_sparse || r_mx;
     wire [3:0] pro_total = (r_side ? 4'd1 : 4'd0) + (r_a_tmem ? 4'(A_READS) : 4'd0);
     wire       pro_pending = is_mma_run && run_go_r && (pro_idx_r < pro_total);
-    wire       pro_go   = pro_pending && ~xf_rd_any && e_advance;
+    wire       pro_go   = pro_pending && ~xf_busy && e_advance;
     wire       pro_meta = r_side && (pro_idx_r == 4'd0);
     wire [3:0] pro_a_idx = pro_idx_r - (r_side ? 4'd1 : 4'd0);
     wire [GW-1:0] pro_g = pro_meta ? r_side_g : (r_a_g + GW'(pro_a_idx));
@@ -832,8 +883,8 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [7:0] n_left = r_n_last - run_n_r;
     assign run_open  = is_mma_run && ~load_last;
     // the op's commits go out with its last step
-    wire cmq_room2   = (cmq_count_r + (CMQW+1)'(rj.ncommit)) <= CMQ;
-    wire load = e_advance && is_mma_run && run_go_r && ~pro_pending && ~xf_rd_any && ~wb_full
+    wire cmq_room2   = cmq_room[rj.ncommit];
+    wire load = e_advance && is_mma_run && run_go_r && ~pro_pending && ~xf_busy && ~wb_full
              && (r_acc_init || ~row_hazard) && (~load_last || cmq_room2);
 
     // tc.cp: drain the write-backs, then one bank-row read at a time
@@ -910,7 +961,8 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign head = {head_pay, opq_cm_r[opq_head_r]};
     wire head_v      = (opq_count_r != 0);
     wire head_marker = head_v && head.is_marker;
-    wire marker_post = eng_free && head_marker && ((cmq_count_r + (CMQW+1)'(head.ncommit)) <= CMQ) && ~run_leaves;
+    // a marker posts only on an empty engine, where no op leaves
+    wire marker_post = ~run_valid_r && head_marker && cmq_room[head.ncommit];
     wire start       = eng_free && head_v && ~head.is_marker;
     assign opq_pop   = start || marker_post;
 
@@ -1216,14 +1268,33 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign tcu_bar_if.data  = bar_req;
     wire cm_fire = cm_ready && tcu_bar_if.ready;
 
-    // the commits posted this cycle: by the op leaving the engine, or a marker
-    wire [1:0] post_n = run_leaves ? rj.ncommit : (marker_post ? head.ncommit : 2'd0);
-    tc_op_t post_src;
-    assign post_src = run_leaves ? rj : head;
-    `UNUSED_VAR (post_src)
+    // The commits posted this cycle: by the op leaving the engine, or a
+    // marker's on an empty engine, never both. Each queue entry's write from
+    // either source is decided from registers; the op leaving selects last.
+    logic [CMQ-1:0] post_op, post_mk;
+    logic [CMQ-1:0][BAR_ADDR_W-1:0] post_bar_op, post_bar_mk;
+    logic [CMQ-1:0][BAR_SIZE_W-1:0] post_cnt_op, post_cnt_mk;
+    always_comb begin
+        for (int i = 0; i < CMQ; ++i) begin
+            logic [CMQW-1:0] k;    // the entry's place among the posted ones
+            k = CMQW'(i) - cmq_tail_r;
+            post_op[i]     = (2'(k) < rj.ncommit) && (k < CMQW'(2));
+            post_mk[i]     = marker_post && (2'(k) < head.ncommit) && (k < CMQW'(2));
+            post_bar_op[i] = rj.bar[k[0]];
+            post_cnt_op[i] = rj.cnt[k[0]];
+            post_bar_mk[i] = head.bar[k[0]];
+            post_cnt_mk[i] = head.cnt[k[0]];
+        end
+    end
+    wire [1:0]      post_n_mk   = marker_post ? head.ncommit : 2'd0;
+    wire [CMQW-1:0] cmq_tail_op = cmq_tail_add[rj.ncommit];
+    wire [CMQW-1:0] cmq_tail_mk = cmq_tail_add[post_n_mk];
+    wire [CMQW:0]   cmq_count_op = cmq_count_add[rj.ncommit + {1'b0, ~cm_fire}];
+    wire [CMQW:0]   cmq_count_mk = cmq_count_add[post_n_mk + {1'b0, ~cm_fire}];
     // the steps loaded so far, the one in E included; the step loading with
     // load_last counts toward its own commits
-    wire [SCNTW-1:0] post_tgt = steps_loaded_r + SCNTW'(load && load_last);
+    wire [SCNTW-1:0] steps_loaded_p1 = steps_loaded_r + SCNTW'(1);
+    wire [SCNTW-1:0] post_tgt = (load && load_last) ? steps_loaded_p1 : steps_loaded_r;
 
     // -----------------------------------------------------------------------
     // State update
@@ -1249,6 +1320,7 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             wb_head_r      <= '0;
             wb_tail_r      <= '0;
             amap_r         <= '0;
+            cls_fresh_r    <= 1'b0;
             c_rsp_valid_r  <= 1'b0;
             cp_req_r       <= '0;
             cp_rsp_r       <= '0;
@@ -1261,15 +1333,16 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 c_rsp_valid_r <= 1'b0;
             end
             if (c_go && c_alloc) begin
-                amap_r <= amap_r | (c_amask << afit_idx);
+                amap_r <= amap_r | alloc_run;
                 for (int i = 0; i < ACHUNKS; ++i) begin
-                    if (1'(((c_amask << afit_idx) >> i) & ACHUNKS'(1))) begin
+                    if (alloc_run[i]) begin
                         aown_r[i] <= cop.header.cta_id;
                     end
                 end
             end else if (c_go && c_free) begin
-                amap_r <= amap_r & ~(c_amask << free_idx);
+                amap_r <= amap_r & ~free_run[c_sel];
             end
+            cls_fresh_r <= ~(c_go && (c_alloc || c_free));
 
             // op queue
             if (c_push) begin
@@ -1293,20 +1366,18 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             opq_count_r <= opq_count_r + (OPQW+1)'(c_push) - (OPQW+1)'(opq_pop);
 
             // posted commits
-            if (post_n != 0) begin
-                for (int c = 0; c < 2; ++c) begin
-                    if (c < int'(post_n)) begin
-                        cmq_bar_r[cmq_tail_r + CMQW'(c)] <= post_src.bar[c];
-                        cmq_cnt_r[cmq_tail_r + CMQW'(c)] <= post_src.cnt[c];
-                        cmq_tgt_r[cmq_tail_r + CMQW'(c)] <= post_tgt;
-                    end
+            for (int i = 0; i < CMQ; ++i) begin
+                if ((run_leaves && post_op[i]) || post_mk[i]) begin
+                    cmq_bar_r[i] <= run_leaves ? post_bar_op[i] : post_bar_mk[i];
+                    cmq_cnt_r[i] <= run_leaves ? post_cnt_op[i] : post_cnt_mk[i];
+                    cmq_tgt_r[i] <= post_tgt;
                 end
-                cmq_tail_r <= cmq_tail_r + CMQW'(post_n);
             end
+            cmq_tail_r <= run_leaves ? cmq_tail_op : cmq_tail_mk;
             if (cm_fire) begin
                 cmq_head_r <= cmq_head_r + CMQW'(1);
             end
-            cmq_count_r <= cmq_count_r + (CMQW+1)'(post_n) - (CMQW+1)'(cm_fire);
+            cmq_count_r <= run_leaves ? cmq_count_op : cmq_count_mk;
 
             // steps and their write-backs: an entry is pushed only when free,
             // so a push never meets a block's clear
@@ -1408,7 +1479,7 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         if (c_go) begin
             c_rsp_blk_r    <= c_sel;
             c_rsp_header_r <= cop.header;
-            c_rsp_value_r  <= c_alloc ? (32'(afit_idx) * ACOLS) : 32'd0;
+            c_rsp_value_r  <= c_alloc ? (32'(cls_first_r[c_cls]) * ACOLS) : 32'd0;
         end
     end
 

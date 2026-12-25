@@ -1308,9 +1308,9 @@ VX_CSR_MPM_DXA_LMEM_RD_STALLS_H  = 0xB92
 
 [csr_mpm_tcu]
 # PERF: WGMMA tile-buffer (per-core; summed across blocks)
-VX_CSR_MPM_TCU_TBUF_STALLS    = 0xB03  # cycles: WGMMA valid but stalled (uop cannot enter TCU core because tbuf data not ready)
+VX_CSR_MPM_TCU_TBUF_STALLS    = 0xB03  # buffer-cycles: an A or the B tile buffer holds a request it cannot serve yet, summed
 VX_CSR_MPM_TCU_TBUF_STALLS_H  = 0xB83
-VX_CSR_MPM_TCU_TBUF_CACHE_HITS= 0xB04  # B tile reuse hits from tile buffer cache
+VX_CSR_MPM_TCU_TBUF_CACHE_HITS= 0xB04  # cycles: the B buffer's resident row serves a pending request
 VX_CSR_MPM_TCU_TBUF_CACHE_HITS_H = 0xB84
 VX_CSR_MPM_TCU_LMEM_READS     = 0xB05  # tile buffer local memory reads
 VX_CSR_MPM_TCU_LMEM_READS_H   = 0xB85
@@ -1318,9 +1318,9 @@ VX_CSR_MPM_TCU_LMEM_READS_H   = 0xB85
 # other op activity, or idle.
 VX_CSR_MPM_TCU_MMA_BUSY       = 0xB06  # block-cycles an MMA step fired
 VX_CSR_MPM_TCU_MMA_BUSY_H     = 0xB86
-VX_CSR_MPM_TCU_OPND_WAITS     = 0xB07  # cycles: MMA waits on A/B operands (tile buffers, TMEM A)
+VX_CSR_MPM_TCU_OPND_WAITS     = 0xB07  # cycles: no step fires during an MMA or with a step loaded (operands, room, hazard, cores)
 VX_CSR_MPM_TCU_OPND_WAITS_H   = 0xB87
-VX_CSR_MPM_TCU_JOB_OTHER      = 0xB08  # cycles: op start, drain or tc.cp
+VX_CSR_MPM_TCU_JOB_OTHER      = 0xB08  # cycles: none of the above while commits wait or a tc.cp runs
 VX_CSR_MPM_TCU_JOB_OTHER_H    = 0xB88
 VX_CSR_MPM_TCU_IDLE           = 0xB09  # cycles: no MMA work
 VX_CSR_MPM_TCU_IDLE_H         = 0xB89

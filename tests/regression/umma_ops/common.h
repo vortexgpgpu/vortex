@@ -17,6 +17,7 @@
 
 #define MODE_A_SMEM   0 // A row-major in shared memory, B K-major (prefetched)
 #define MODE_A_TMEM   2 // A copied into TMEM by tc.cp, B K-major
+#define MODE_CONTEND  3 // MODE_A_SMEM, while warp 1 issues one tc.mma and warp 2 one warp MMA
 
 // Shared memory starts with the CTA's TMEM column, padded to a bank row.
 #define TMEM_SLOT_BYTES 128

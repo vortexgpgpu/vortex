@@ -274,6 +274,10 @@ typedef enum {
 // Chain once on vx_launch_info_t.next to reserve tensor memory per CTA.
 // Reservations round up to a power of two, at least 32 columns. Zero
 // reserves nothing. All members of a cluster must fit on the same core.
+// The launch returns VX_ERR_INVALID_VALUE when the rounded reservation
+// exceeds VX_CAPS_TMEM_COLS divided by the CTAs of a cluster (so any
+// nonzero reservation on a device without tensor memory), and for a
+// nonzero reservation with ndim 0.
 typedef struct {
     size_t           struct_size;
     const void*      next;

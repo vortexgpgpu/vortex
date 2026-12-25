@@ -4,6 +4,7 @@
 #include <vx_umma.h>
 #include <vx_intrinsics.h>
 #include <vx_barrier.h>
+#include <vx_print.h>
 
 // The UMMA engine by itself: the CTA stages `slabs` K steps of A and
 // B into shared memory once, and one warp then issues nothing but tc.mma, each
@@ -27,7 +28,27 @@ constexpr uint32_t kStepBytes = wg_cfg::fedpK * 4;
 #define UMMA_COMMIT_COUNT (num_warps + UMMA_COMMITS)
 #endif
 
-__kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
+// MODE_CONTEND: while warp 0 streams tc.mma, warp 1 issues one tc.mma of its
+// own and warp 2 one warp MMA; each prints how long it waited.
+using wctx = vt::wmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE>;
+
+static inline __attribute__((always_inline)) uint32_t cycle_now() {
+  uint32_t t;
+  __asm__ volatile("csrr %0, mcycle" : "=r"(t) : : "memory");
+  return t;
+}
+
+// mcycle once `dep` is written: the move waits for it, and the read issues after the move.
+static inline __attribute__((always_inline)) uint32_t cycle_after(float dep) {
+  uint32_t t, x;
+  __asm__ volatile("fmv.x.w %1, %2\n\tcsrr %0, mcycle" : "=r"(t), "=&r"(x) : "f"(dep) : "memory");
+  return t;
+}
+
+// The run itself. kContend adds MODE_CONTEND's two warps; the other modes
+// branch on the mode once, at the kernel's entry.
+template <bool kContend>
+static inline __attribute__((always_inline)) void run(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t tid = threadIdx.x;
   const uint32_t num_threads = blockDim.x;
   const uint32_t warp_rank = tid / VX_CFG_NUM_THREADS;
@@ -52,7 +73,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t done_bar = cta_id | (1 << 8);
 
   const uint32_t a_cols = (mode == MODE_A_TMEM) ? slabs * wg_cfg::fedpK : 0;
-  const uint32_t tmem_cols = tm::alloc_cols(N + a_cols);
+  const uint32_t tmem_cols = tm::alloc_cols(kContend ? 2 * N : N + a_cols);
   if (warp_rank == 0) {
     uint32_t col = tm::alloc(tmem_cols);
     if (vx_thread_id() == 0) {
@@ -106,7 +127,48 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     for (uint32_t c = 0; c < UMMA_COMMITS; ++c)
       vortex::umma::commit(done_bar, UMMA_COMMIT_COUNT);
   }
+  // Start once warp 0's stream fills the op queue.
+  [[maybe_unused]] uint32_t contend_cycles = 0;
+  if constexpr (kContend) {
+    if (warp_rank == 1 || warp_rank == 2) {
+      uint32_t t_start = cycle_now();
+      while (cycle_now() - t_start < 512) {
+      }
+    }
+    if (warp_rank == 1) {
+      const uint32_t wait_bar = cta_id | (2 << 8);
+      const uint32_t a_off = vt::smem_offset(smem);
+      const uint32_t b_off = a_off + slabs * a_bytes;
+      uint32_t t0 = cycle_now();
+      vortex::umma::mma(vt::make_idesc<vt::ITYPE>(N / ctx::tcN, taddr + N, true),
+              vt::smem_desc(a_off, kStepBytes), vt::smem_desc(b_off, kStepBytes));
+      vortex::umma::commit(wait_bar, 2);
+      vx_barrier(wait_bar, 2);
+      contend_cycles = cycle_now() - t0;
+    }
+    if (warp_rank == 2) {
+      wctx::fragment_a fA;
+      wctx::fragment_b fB;
+      wctx::fragment_acc fC;
+      wctx::fill_fragment(fA, 0);
+      wctx::fill_fragment(fB, 0);
+      wctx::fill_fragment(fC, 1);
+      uint32_t t0 = cycle_now();
+      wctx::mma_sync(fC, fA, fB, fC);
+      float all = 0;
+      for (uint32_t r = 0; r < wctx::fragment_acc::NR; ++r) {
+        all += fC.data[r];
+      }
+      contend_cycles = cycle_after(all) - t0;
+    }
+  }
   vx_barrier(done_bar, num_warps + UMMA_COMMITS);
+  if constexpr (kContend) {
+    if ((warp_rank == 1 || warp_rank == 2) && vx_thread_id() == 0) {
+      vx_printf("UMMA_CONTEND: %s waited %d cycles\n", (warp_rank == 1) ? "tc.mma from block 1" : "warp MMA on block 2",
+                int(contend_cycles));
+    }
+  }
 
   // Warp r drains its block's lanes, M rows [r*xtileM, (r+1)*xtileM).
   const uint32_t lane = tm::warp_lane();
@@ -125,4 +187,17 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     tm::dealloc(taddr, tmem_cols);
 #endif
   }
+}
+
+// Out of line, so that the other modes' path saves no registers for its call.
+static __attribute__((noinline)) void run_contend(kernel_arg_t* __UNIFORM__ arg) {
+  run<true>(arg);
+}
+
+__kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
+  if (arg->mode == MODE_CONTEND) {
+    run_contend(arg);
+    return;
+  }
+  run<false>(arg);
 }

@@ -37,7 +37,7 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
     // Bank-parallel LMEM read port
     VX_mem_bus_if.master    tcu_lmem_if,
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     // the blocks' WG_COMMIT arrivals, one at a time to the barrier unit
     VX_txbar_bus_if.slave   block_txbar_bus_if [BLOCK_SIZE],
     VX_txbar_bus_if.master  txbar_bus_if,
@@ -197,7 +197,7 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .bbuf_ready     (bbuf_ready),
         .cta_conflict   (cta_conflict)
     );
-`ifdef TCU_WARP_WGMMA
+`ifdef TCU_WARP_WGMMA_ENABLE
     VX_txbar_arb #(
         .NUM_REQS (BLOCK_SIZE),
         .OUT_BUF  (3)
