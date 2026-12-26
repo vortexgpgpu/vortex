@@ -177,12 +177,9 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     wire pipe_fire_st1 = pipe_valid_st1 && pipe_ready_st1;
     wire pipe_fire_st2 = pipe_valid_st2 && pipe_ready_st2;
 
-    // An invalid slot must carry this cycle's gpr_rd_valid (all clear), not a
-    // held one: pipe_reg2 loads every pass and stage 2 merges what it carries.
     VX_pipe_buffer #(
-        .DATAW     (NUM_BANKS + META_DATAW + 1 + NUM_BANKS * (REG_REM_BITS + REQ_SEL_WIDTH)),
-        .RESETW    (1),
-        .DATA_GATE (0)
+        .DATAW  (NUM_BANKS + META_DATAW + 1 + NUM_BANKS * (REG_REM_BITS + REQ_SEL_WIDTH)),
+        .RESETW (1)
     ) pipe_reg1 (
         .clk      (clk),
         .reset    (reset),
@@ -206,12 +203,9 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
 
     wire pipe_valid2_st1 = pipe_valid_st1 && ~has_collision_st1;
 
-    // Collision passes enter with valid_in low and still deliver their bank
-    // reads to opd_buffer_n_st2, so the data must load on every pass.
     VX_pipe_buffer #(
-        .DATAW     (NUM_BANKS * (1 + REQ_SEL_WIDTH) + META_DATAW),
-        .RESETW    (1),
-        .DATA_GATE (0)
+        .DATAW  (NUM_BANKS * (1 + REQ_SEL_WIDTH) + META_DATAW),
+        .RESETW (1)
     ) pipe_reg2 (
         .clk      (clk),
         .reset    (reset),
@@ -232,16 +226,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
         end
     end
 
-    // The operand buffer changes only when a bank read arrives or stage 2 fires.
-    wire opd_buffer_upd = reset || pipe_fire_st2 || (| gpr_rd_valid_st2);
-    `RUNTIME_ASSERT (opd_buffer_upd || (opd_buffer_n_st2 == opd_buffer_st2),
-        ("%t: operand buffer changed without a bank read", $time))
-`ifdef ASIC
-    wire opd_buffer_clk;
-    VX_clockgate opd_buffer_cg (.clk_in (clk), .en (opd_buffer_upd), .clk_out (opd_buffer_clk));
-`endif
-
-    always @(posedge `GATED_CLK(clk, opd_buffer_clk)) begin
+    always @(posedge clk) begin
         if (reset || pipe_fire_st2) begin
             opd_buffer_st2 <= '0;
         end else begin
@@ -256,21 +241,9 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR ({wr_slot, rd_slot})
     end
 
-    // The slot bases follow gpr_layout, which changes only when a kernel launches:
-    // on ASIC they take a clock edge only when it differs from last cycle's.
-`ifdef ASIC
-    gpr_layout_t gpr_layout_q;
-    always @(posedge clk) begin
-        gpr_layout_q <= reset ? '0 : gpr_layout;
-    end
-    wire slot_base_clk;
-    VX_clockgate slot_base_cg (.clk_in (clk), .en (reset || (gpr_layout != gpr_layout_q)), .clk_out (slot_base_clk));
-`endif
-
-
     // register-set base per warp slot, in registers
     reg [PER_OPC_WARPS-1:0][GPR_W-1:0] slot_base_r;
-    always_ff @(posedge `GATED_CLK(clk, slot_base_clk)) begin
+    always_ff @(posedge clk) begin
         for (integer i = 0; i < PER_OPC_WARPS; ++i) begin
             slot_base_r[i] <= GPR_W'(i * gpr_layout.size4 * 4);
         end

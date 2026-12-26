@@ -49,14 +49,7 @@ module VX_serial_div #(
     reg fix_r;  // the step in progress applies the signs
     wire last_step = SIGN_STEPS ? fix_r : (cntr == 0);
 
-`ifdef ASIC
-    // The divider is clocked only while it divides; the counter it would
-    // otherwise run down is read only then and reloads on strobe.
-    wire div_clk;
-    VX_clockgate div_cg (.clk_in (clk), .en (reset || strobe || busy_r), .clk_out (div_clk));
-`endif
-
-    always @(posedge `GATED_CLK(clk, div_clk)) begin
+    always @(posedge clk) begin
         if (reset) begin
             busy_r <= 0;
         end else begin
@@ -85,7 +78,7 @@ module VX_serial_div #(
             .WIDTHR     (WIDTHR),
             .SIGN_STEPS (SIGN_STEPS)
         ) div_lane (
-            .clk       (`GATED_CLK(clk, div_clk)),
+            .clk       (clk),
             .strobe    (strobe),
             .busy      (busy_r),
             .abs_step  (abs_r),
