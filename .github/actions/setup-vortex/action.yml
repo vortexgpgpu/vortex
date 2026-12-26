@@ -51,9 +51,13 @@ runs:
         echo "toolchain=$rev" >> "$GITHUB_OUTPUT"
         echo "sha=${rev##*-}" >> "$GITHUB_OUTPUT"
 
-    - name: Cache toolchain
+    # Restore only. actions/cache would also save at the end of every job that
+    # missed, so a job that builds nothing (prepare=false) would publish its
+    # empty or source-only directory under the shared key, and every later job
+    # would restore that. Only the prepare job saves, after it built the tree.
+    - name: Restore toolchain
       id: cache-toolchain
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: tools
         key: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-${{ inputs.profile }}
@@ -65,9 +69,9 @@ runs:
         echo "::error::no toolchain cache for ${{ steps.vers.outputs.toolchain }}-${{ inputs.profile }}: the prepare job did not save it, or this job resolved a different toolchain identity"
         exit 1
 
-    - name: Cache third party
+    - name: Restore third party
       id: cache-thirdparty
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: third_party
         key: ${{ runner.os }}-thirdparty-${{ hashFiles('third_party/Makefile', '.gitmodules') }}
@@ -129,8 +133,8 @@ runs:
           echo "$MPIHOME/bin"
         } >> "$GITHUB_PATH"
 
-    # prepare=true (setup job only): warm the shared caches on a miss. The
-    # actions/cache step above saves `tools`/`third_party` at job end, so
+    # prepare=true (setup job only): warm the shared caches on a miss. Each
+    # tree is saved right after it builds, so a failed build saves nothing and
     # downstream build/test jobs (prepare=false) restore them without rebuilding.
     # Installs from the commit the cache key names, not the tag, so a tag moved
     # after the key was resolved cannot save other binaries under that key.
@@ -149,7 +153,21 @@ runs:
           TOOLCHAIN_REV=$TOOLCHAIN_SHA ci/toolchain_install.sh
         fi
 
+    - name: Save toolchain
+      if: inputs.prepare == 'true' && steps.cache-toolchain.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: tools
+        key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
+
     - name: Prepare third_party (on cache miss)
       if: inputs.prepare == 'true' && steps.cache-thirdparty.outputs.cache-hit != 'true'
       shell: bash
       run: make -C third_party > /dev/null
+
+    - name: Save third party
+      if: inputs.prepare == 'true' && steps.cache-thirdparty.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: third_party
+        key: ${{ steps.cache-thirdparty.outputs.cache-primary-key }}
