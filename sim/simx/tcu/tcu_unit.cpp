@@ -487,6 +487,7 @@ public:
     skid_done_.fill(false);
     hold_warp_.fill(false);
     port_last_ = VX_CFG_NUM_TCU_BLOCKS - 1;
+    c_rsp_pending_ = false;
 #endif
 #ifdef TCU_META_ENABLE
     agu_.fill(agu_state_t{});
@@ -708,6 +709,9 @@ public:
       stalled[b] = completing && !result_ready;
 #ifdef VX_CFG_TCU_UMMA_ENABLE
       core_blocked_[b] = stalled[b] || hold_warp_[b];
+      if (c_rsp_pending_ && b == c_rsp_blk_ && now >= c_rsp_due_ && result_ready) {
+        c_rsp_take_ = true;
+      }
 #endif
     }
 #ifdef VX_CFG_TCU_UMMA_ENABLE
@@ -970,6 +974,7 @@ public:
             tmem_moved_ = true;
           }
           port_last_ = b;
+          port_used_ = true;
         } break;
         case TcuType::TC_MMA:
         case TcuType::TC_CP:
@@ -980,6 +985,7 @@ public:
             return;
           }
           port_last_ = b;
+          port_used_ = true;
           tj_t job;
           job.cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
           job.wid = wid;
@@ -1056,7 +1062,16 @@ public:
     };
 
 #ifdef VX_CFG_TCU_UMMA_ENABLE
-    port_grant_ = this->port_grant(stalled);
+    // As in the RTL, the port serves a block only while its response register
+    // is free, or is taken this cycle: one block's core that does not take its
+    // response holds the port for every block.
+    bool c_port_free = !c_rsp_pending_ || c_rsp_take_;
+    if (c_rsp_take_) {
+      c_rsp_pending_ = false;
+    }
+    c_rsp_take_ = false;
+    port_used_ = false;
+    port_grant_ = c_port_free ? this->port_grant(stalled) : VX_CFG_NUM_TCU_BLOCKS;
 #endif
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto& input = simobject_->Inputs.at(b);
@@ -1086,6 +1101,7 @@ public:
           wtrace->dst_data.assign(VX_CFG_NUM_THREADS, reg_data_t{});
           this->alloc_take(wtrace, first, k);
           port_last_ = b;
+          port_used_ = true;
           result_due_.at(b).push_back(now + 1);
           transfer_ready_[b] = now + 2;
           alloc_wait_.at(b) = nullptr;
@@ -1106,6 +1122,14 @@ public:
       }
     }
 
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    // The op the port served answers its block a cycle later.
+    if (port_used_) {
+      c_rsp_pending_ = true;
+      c_rsp_blk_ = port_last_;
+      c_rsp_due_ = now + 1;
+    }
+#endif
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
     this->update_b_ahead();
 #endif
@@ -2449,11 +2473,8 @@ public:
   // its last user, among the blocks whose op can use it now: a waiting
   // allocation once its run fits, else the block's registered allocation
   // (if it fits), dealloc, or tc.* op with room in the op queue.
-  // The RTL keeps a scalar op's response in one register for every block,
-  // so while one block's core does not take its response the
-  // port waits for all blocks; SimX sends the response into that block's own
-  // result queue and passes the port to another block (stalled, and the full
-  // queue below). The models differ only while a block's result queue is full.
+  // The port's response register is shared by the blocks (c_rsp_pending_):
+  // the caller grants no block while it holds a response not yet taken.
   uint32_t port_grant(const std::array<bool, VX_CFG_NUM_TCU_BLOCKS> &stalled) {
     for (uint32_t i = 1; i <= VX_CFG_NUM_TCU_BLOCKS; ++i) {
       uint32_t b = (port_last_ + i) % VX_CFG_NUM_TCU_BLOCKS;
@@ -3423,6 +3444,13 @@ private:
   std::unordered_map<int32_t, uint64_t> committed_seq_;
   uint32_t port_last_ = VX_CFG_NUM_TCU_BLOCKS - 1; // the central port's last user
   uint32_t port_grant_ = VX_CFG_NUM_TCU_BLOCKS;    // this cycle's user, or none
+  // The RTL's central response register (c_rsp_*): the port's last response,
+  // for one block, from the cycle it is due until that block's core takes it.
+  bool c_rsp_pending_ = false;
+  uint32_t c_rsp_blk_ = 0;
+  uint64_t c_rsp_due_ = 0;
+  bool c_rsp_take_ = false; // taken this cycle
+  bool port_used_ = false;  // the port served an op this cycle
   std::array<std::deque<instr_trace_t*>, VX_CFG_NUM_TCU_BLOCKS> op_skid_;
   std::array<uint64_t, VX_CFG_NUM_TCU_BLOCKS> transfer_ready_{};
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> skid_done_{};
