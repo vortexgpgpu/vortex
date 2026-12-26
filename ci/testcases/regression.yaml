@@ -741,6 +741,17 @@ tests:
   app: gbar_retire
   shape:
     cores: 1
+# More warps than the XLEN-wide active-warps CSR shows (64 at RV32): the
+# kernel must still see warp 1 exit.
+- id: gbar-retire-1c-w64
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [32]
+  app: gbar_retire
+  shape:
+    cores: 1
+    warps: 64
 - id: async-gbarrier-1c-1
   via: blackbox
   drivers:
