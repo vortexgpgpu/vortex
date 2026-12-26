@@ -1743,9 +1743,7 @@ public:
 
   ~Impl() {
     this->print_sb_stats();
-#ifdef VX_CFG_EXT_RWIN_ENABLE
     this->print_rwin_stats();
-#endif
   }
 
   // With the scoreboard hazard check (VX_CFG_SB_HAZARD_CHECK_ENABLE, debug):
@@ -1764,7 +1762,6 @@ public:
     std::cout << line.str() << std::endl;
   }
 
-#ifdef VX_CFG_EXT_RWIN_ENABLE
   void print_rwin_stats() const {
     const auto &s = rwin_stats_;
     uint64_t fused = s.rwin_fused + s.rpfx_fused;
