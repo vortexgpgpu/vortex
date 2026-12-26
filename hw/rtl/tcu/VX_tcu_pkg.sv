@@ -179,14 +179,10 @@ package VX_tcu_pkg;
     localparam TCU_NRB = MTX_NRB;
     localparam TCU_NRC = (TCU_TILE_M * TCU_TILE_N) / TCU_NT;
 
-    // Register base addresses: the fragments sit in block 1 (x32 up), clear of
-    // the registers the kernel names directly
-    localparam TCU_REG_BASE = 32;
-    localparam TCU_RC    = TCU_REG_BASE;
-    localparam TCU_WG_RC = TCU_RC;  // WGMMA C accumulator starts at same base
-    localparam TCU_WG_RA = TCU_REG_BASE + 24; // WGMMA A register base (fixed x56..x59)
-    localparam TCU_RA = TCU_REG_BASE + 10;
-    localparam TCU_RB = TCU_REG_BASE + ((TCU_NRB == 4) ? 28 : 24);
+    // The MMAs name their C/D, A and B register groups (decode checks them);
+    // the one fragment still at a fixed register is a WGMMA's A in registers,
+    // x56..x59.
+    localparam TCU_WG_RA = 56;
 
     localparam TCU_UOPS = TCU_M_STEPS * TCU_N_STEPS * TCU_K_STEPS;
 
@@ -342,6 +338,24 @@ package VX_tcu_pkg;
             default:
                 return 0;
         endcase
+    endfunction
+
+    // A format code some format has (the list above); an MMA naming another
+    // code is illegal. The output format follows the input format: int32 for
+    // the integer formats, fp32 for the others.
+    function automatic logic tcu_fmt_defined(input logic [TCU_FMT_WIDTH-1:0] fmt);
+        case (fmt)
+            TCU_FP32_ID, TCU_TF32_ID, TCU_FP16_ID, TCU_BF16_ID, TCU_FP8_ID, TCU_BF8_ID,
+            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID, TCU_NVFP4_ID, TCU_LNSF4_ID,
+            TCU_I32_ID, TCU_I8_ID, TCU_U8_ID, TCU_I4_ID, TCU_U4_ID:
+                return 1'b1;
+            default:
+                return 1'b0;
+        endcase
+    endfunction
+
+    function automatic logic [TCU_FMT_WIDTH-1:0] tcu_fmt_output(input logic [TCU_FMT_WIDTH-1:0] fmt);
+        return tcu_fmt_is_int(fmt) ? TCU_FMT_WIDTH'(TCU_I32_ID) : TCU_FMT_WIDTH'(TCU_FP32_ID);
     endfunction
 
     function automatic logic tcu_fmt_is_int(input logic [TCU_FMT_WIDTH-1:0] fmt);

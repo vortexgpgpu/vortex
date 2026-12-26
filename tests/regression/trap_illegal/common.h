@@ -28,6 +28,18 @@ enum {
   PROBE_TCU_FUNCT3_3,     // run only with the extension that owns them
   PROBE_TCU_FUNCT3_4,
   PROBE_TCU_SPARSE,       // only without sparse support
+  PROBE_TCU_OLD_WMMA,     // the fixed-register MMAs (funct7 2, funct3 0 and 1)
+  PROBE_TCU_OLD_WGMMA,
+  PROBE_WMMA_FMT,         // register-named MMAs (funct7 64..127) that break a rule
+  PROBE_WMMA_C_ALIGN,
+  PROBE_WMMA_A_ALIGN,
+  PROBE_WMMA_C_WINDOW,
+  PROBE_WMMA_C_X0,
+  PROBE_WMMA_B_X0,
+  PROBE_MMA_FUNCT3_2,
+  PROBE_WGMMA_RS1,
+  PROBE_WGMMA_C_ALIGN,
+  PROBE_WGMMA_CD_NREGS,
   PROBE_LDM_SHAPE,
   PROBE_STM_SHAPE,
   PROBE_FLW_D_REG,

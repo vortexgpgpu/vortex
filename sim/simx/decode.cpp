@@ -1186,41 +1186,92 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       std::cout << "Error: DXA instruction on a core built without VX_CFG_EXT_DXA_ENABLE" << std::endl;
       std::abort();
 #endif
+#ifdef VX_CFG_EXT_TCU_ENABLE
+    case 64 ... 127: { // TCU MMAs: funct7 = {1, sparse, fmt_s}, funct3 = the MMA
+      uint32_t fmt_s = funct7 & 0x1f;
+      bool is_sparse = (funct7 >> 5) & 1;
+      if (is_sparse && !VX_CFG_TCU_SPARSE_ENABLED) {
+        return this->illegal(uuid, is_rvc);
+      }
+      // the output format follows the input format (tcu_output_valid)
+      uint32_t fmt_d = (fmt_s >= vortex::tensor::int32::id) ? vortex::tensor::int32::id
+                                                            : vortex::tensor::fp32::id;
+      // a field names x0 when it is 0 in window 0
+      auto names_x0 = [rwin](uint32_t field_val, uint32_t field) {
+        return field_val == 0 && ((rwin >> (RWIN_BITS * field)) & RWIN_MASK) == 0;
+      };
+      switch (funct3) {
+#ifdef VX_CFG_TCU_WMMA_ENABLE
+      case 0: { // vx_wmma: rd, rs1 and rs2 name the C/D, A and B groups
+        using wmma = vortex::tensor::wmma_config_t<VX_CFG_NUM_THREADS>;
+        uint32_t nrb = (wmma::NRB == 4) ? 4 : 8;
+        // Each group stays inside its window and keeps the fixed map's bank
+        // residues (C/D and B at 0 mod 4, A at 2 mod 4), so the three operands
+        // of every uop sit in different banks; no group may hold x0. The
+        // format codes no format has are reserved.
+        if (!vortex::tensor::fmt_defined(fmt_s)) {
+          return this->illegal(uuid, is_rvc);
+        }
+        bool bad_c = (rd % 4) != 0 || rd + 8 > 32 || names_x0(rd, 0);
+        bool bad_a = (rs1 % 4) != 2 || rs1 + 8 > 32;
+        bool bad_b = (rs2 % 4) != 0 || rs2 + nrb > 32 || names_x0(rs2, 2);
+        if (bad_c || bad_a || bad_b) {
+          return this->illegal(uuid, is_rvc);
+        }
+        instr->set_fu_type(FUType::TCU);
+        instr->set_op_type(is_sparse ? TcuType::WMMA_SP : TcuType::WMMA);
+        instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        instr->set_fcsr_use(tcu_meta_reads(fmt_s, is_sparse), 0);
+        // the groups' first registers, widened by their windows below; the
+        // uops read and write the groups (TcuUopGen)
+        instr->set_dest_reg(rd, FpRegType);
+        instr->set_src_reg(0, rs1, FpRegType);
+        instr->set_src_reg(1, rs2, FpRegType);
+        instr->set_macro_op();
+      } break;
+#endif
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
+      case 1: { // vx_wgmma: rd names the C/D group; rs2 = {0, A in shared memory, size, 0}
+        uint32_t cd_nregs = (rs2 >> 1) & 0x3;
+        bool is_a_smem = (rs2 >> 3) & 1;
+        uint32_t nrc = 8u << cd_nregs;
+        // rs1 and the format codes no format has are reserved; the group is
+        // aligned to its size (so inside one window) and may not hold x0.
+        bool bad_fields = rs1 != 0 || (rs2 & 0x11) != 0 || cd_nregs > 2 || !vortex::tensor::fmt_defined(fmt_s);
+        if (bad_fields || (rd % nrc) != 0 || names_x0(rd, 0)) {
+          return this->illegal(uuid, is_rvc);
+        }
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+        std::cout << "Error: WGMMA in a UMMA build" << std::endl;
+        std::abort();
+#endif
+        instr->set_fu_type(FUType::TCU);
+        instr->set_op_type(is_sparse ? TcuType::WGMMA_SP : TcuType::WGMMA);
+        instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        instr->set_fcsr_use(tcu_meta_reads(fmt_s, is_sparse), 0);
+        // the group's first register, widened by its window below; the uops
+        // read and write the group (TcuUopGen)
+        instr->set_dest_reg(rd, FpRegType);
+        instr->set_macro_op();
+      } break;
+#endif
+      default:
+        return this->illegal(uuid, is_rvc);
+      }
+    } break;
+#endif
   #ifdef VX_CFG_EXT_TCU_ENABLE
     case 2: {
 #ifndef VX_CFG_TCU_WMMA_ENABLE
       std::cout << "Error: per-warp MMA or TCU_LD without VX_CFG_TCU_WMMA_ENABLE" << std::endl;
       std::abort();
 #endif
-      if (!VX_CFG_TCU_SPARSE_ENABLED && funct3 <= 1 && (rs2 & 1) != 0) { // sparse WMMA/WGMMA
-        return this->illegal(uuid, is_rvc);
-      }
+      // funct3 0 and 1 are illegal: the MMAs name their registers (funct7
+      // 64..127), so an MMA built for fragments at fixed registers traps
+      // instead of running on other registers.
       instr->set_fu_type(FUType::TCU);
       switch (funct3) {
-      case 0: { // WMMA_SYNC / WMMA_SP_SYNC — single macro Instr, sequencer expands to micro-ops
-        uint32_t fmt_d = rd, fmt_s = rs1;
-        bool is_sparse = (rs2 & 1) != 0;
-        instr->set_op_type(is_sparse ? TcuType::WMMA_SP : TcuType::WMMA);
-        instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 0, 0, 0});
-        instr->set_fcsr_use(tcu_meta_reads(fmt_s, is_sparse), 0);
-        instr->set_macro_op();
-      } break;
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
-      case 1: { // WGMMA — single macro Instr, sequencer expands to micro-ops
-#ifdef VX_CFG_TCU_UMMA_ENABLE
-        // A UMMA build has no warp WGMMA: the TCU's MMAs are tc.mma.
-        std::cout << "Error: WGMMA in a UMMA build" << std::endl;
-        std::abort();
-#endif
-        uint32_t fmt_d = rd, fmt_s = rs1;
-        bool is_sparse = (rs2 & 1) != 0;
-        uint32_t cd_nregs = (rs2 >> 1) & 0x3;
-        bool is_a_smem = (rs2 >> 3) & 1;
-        instr->set_op_type(is_sparse ? TcuType::WGMMA_SP : TcuType::WGMMA);
-        instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 0, 0, 0});
-        instr->set_fcsr_use(tcu_meta_reads(fmt_s, is_sparse), 0);
-        instr->set_macro_op();
-      } break;
 #ifndef VX_CFG_TCU_UMMA_ENABLE
       case 3: { // WG_COMMIT
         if (rd != 0) {

@@ -167,8 +167,9 @@ enum class RegType {
   Count
 };
 
-// Zfinx: FP operands name x registers; the TCU fragments, which macro-ops
-// address implicitly, sit in block 1 (x32 up), and the RTU ray window in a0..a7.
+// Zfinx: FP operands name x registers. The one TCU operand a macro-op still
+// addresses implicitly, vx_wgmma's register A fragment, sits in block 1 (x56
+// up); the RTU ray window is a0..a7.
 inline constexpr RegType FpRegType = RegType::Integer;
 inline constexpr uint32_t FP_IMPLICIT_BASE = 32;
 inline constexpr uint32_t RTU_RAY_REG = 10;

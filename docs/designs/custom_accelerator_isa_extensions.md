@@ -160,13 +160,15 @@ Two rules are load-bearing:
   `x0`–`x31` the RISC-V calling convention leaves one run of eight
   caller-saved registers, the arguments `a0`–`a7` (`x10`–`x17`), which the
   ray-tracing unit reads; every other group of eight contains `zero`, `ra`,
-  `sp`, `gp`, `tp` or callee-saved registers. Larger fixed groups (the tensor
+  `sp`, `gp`, `tp` or callee-saved registers. Larger groups (the tensor
   core's fragments, the wide and matrix load/store groups, the TMEM transfers)
-  sit at `x32` and up, which needs register windows
-  ([register_windows.md](register_windows.md)); the intrinsics bind them with
-  register-pinned asm operands, so the compiler knows they are taken. Two
-  accelerators that want the same group cannot be live in the same kernel
-  region — usually acceptable, since they are distinct workloads.
+  need register windows ([register_windows.md](register_windows.md)). Their
+  instructions name each group's first register in a field and the compiler
+  allocates the groups through builtins, so groups that are live together get
+  different registers and need no copies. A group fixed at given registers
+  (the RTU ray, the tensor core's register A fragment) is bound with
+  register-pinned asm operands or by the compiler, and two accelerators that
+  want the same fixed group cannot be live in the same kernel region.
 
 ### 2.4 Custom load — memory straight into the accelerator
 
@@ -225,9 +227,10 @@ Use R4 when three register operands are genuinely distinct — neither
 lane-packable nor a contiguous group. `vx_wgather` is one: it has four
 independent scalar operands, and spends its `funct2` on the source lane.
 
-A register **field** may also carry an immediate. The tensor instructions
-put formats and flags in `rd`, `rs1` and `rs2`; decode reads the field
-without reading a register.
+A register **field** may also carry an immediate: `vx_tcu_ld` puts its slot
+and format in `rd` and `rs2`, and `vx_wgmma` its flags in `rs2`; decode reads
+the field without reading a register. The MMAs carry their input format in
+`funct7`.
 
 ### Opcode map
 
@@ -238,11 +241,12 @@ the table in the same change.
 |---|---|---|---|---|
 | custom-0 `0x0B` | `funct7` | `0x00` | warp control (`tmc`, `wspawn`, `split`, `join`, `bar`, `pred`, `wsync`); `bar` with `rs2[31]` is expect_tx, and with `rs2[30]` too (`VX_CFG_BAR_ARRIVE_TX_ENABLE`) arrive.expect_tx: [operand fields](barrier_unit.md#2-how-do-you-use-it) | R |
 | | | `0x01` | vote / shuffle | R |
-| | | `0x02` | tensor core (WMMA/WGMMA, `WG_COMMIT`, `WG_WAIT`) | R |
+| | | `0x02` | tensor core: `vx_tcu_ld` (`funct3` 2), `WG_COMMIT` (3), `WG_WAIT` (4); `funct3` 0 and 1 raise illegal instruction | R |
 | | | `0x03` | DXA async copy | R |
 | | | `0x04` | packed loads (`vx_packl*`) | R |
 | | | `0x05` | [TMEM storage operations](tensor_memory.md#2-software-interface) (`tmem.ld`, `tmem.st`, `tmem.alloc`, `tmem.dealloc`) | R |
 | | | `0x06` | [UMMA asynchronous instructions](tensor_memory.md#2-software-interface) (`tc.mma`, `tc.cp`, `tc.commit`) | R |
+| | | `0x40`–`0x7F` | tensor core MMAs, `funct7 = {1, sparse, fmt_s}`: `vx_wmma` (`funct3` 0), `vx_wgmma` (`funct3` 1) on register groups ([tensor core §2.3](tensor_core_wgmma_engine.md)) | R |
 | custom-1 `0x2B` | `funct3` | `0` | `vx_wgather` | R4 |
 | | | `1` | `vx_tex_cmp` | R4 |
 | | | `3` | `vx_om_export` | R4 |
@@ -349,13 +353,16 @@ such a tile transposed. A 16- or 32-register WGMMA accumulator takes 2 or 4
 `x48`, `x56`), each chunk's column offset in `off`.
 
 Kernels reach both extensions through explicit intrinsics in
-[`vx_intrinsics.h`](../../sw/kernel/include/vx_intrinsics.h), written as
-`.insn` so they do not depend on compiler support, and defined only when the
-matching `VX_CFG_EXT_LDST_*_ENABLE` is: `vx_flw_d/q<FD, OFF>`,
-`vx_fsw_d/q<FD, OFF>` and `vx_ldm/vx_stm<FD, NR, J, Q, IMM>`. The register
-group is a template argument, bound with register-pinned asm operands; it
-only places the instruction's operands, so any `FD` is correct, and giving
-groups that are live at once different `FD` saves the compiler register copies. `vx_tensor.h`'s contexts use
+[`vx_intrinsics.h`](../../sw/kernel/include/vx_intrinsics.h), defined only
+when the matching `VX_CFG_EXT_LDST_*_ENABLE` is: `vx_flw_d/q<FD, OFF>`,
+`vx_fsw_d/q<FD, OFF>` and `vx_ldm/vx_stm<FD, NR, J, Q, IMM>`. At XLEN 32 they
+call the compiler's `__builtin_riscv_vx_flw*`, `fsw*`, `ldm*` and `stm*`
+builtins (LLVM features `xvortex` and, for the wide forms,
+`xvortexldstwide`), which allocate the register group, and `FD` is ignored;
+the header stops with `#error` under a compiler that lacks them. At XLEN 64,
+which those builtins do not support, the intrinsics are `.insn` with the group
+at `x32 + FD` bound by register-pinned asm operands: any `FD` is correct, and
+giving groups that are live at once different `FD` saves register copies. `vx_tensor.h`'s contexts use
 `vx_ldm`/`vx_stm` when their `ldst_matrix` argument is set, which a kernel
 takes from `vortex::tensor::ldst_matrix_enabled`.
 

@@ -338,15 +338,6 @@ module VX_decode import
     `STATIC_ASSERT(INST_TFU_TANH == 3'h6, ("invalid parameter: tfu_ok assumes INST_TFU_TANH=6"))
     wire tfu_ok = ~(| funct7) && ~(| funct3) && ~(| rs2[4:3]) && ~(& rs2[2:0]);
 `endif
-`ifdef VX_CFG_EXT_TCU_ENABLE
-`ifdef VX_CFG_TCU_WMMA_ENABLE
-    // MMA: funct3 0 (WMMA), or 1 (WGMMA) where it is built; the sparse flag
-    // rs2[0] only where sparse is
-    wire tcu_mma_ok = ~(| funct3[2:1])
-                   && ((`VX_CFG_TCU_WGMMA_ENABLED && !`VX_CFG_TCU_UMMA_ENABLED) || ~funct3[0])
-                   && (`VX_CFG_TCU_SPARSE_ENABLED || ~rs2[0]);
-`endif
-`endif
 
     // The trap uop's fields. The load, store and AMO arms apply them on their
     // own width check (ld_ok, st_ok, amo_ok), and the custom-opcode arms on an
@@ -446,6 +437,43 @@ module VX_decode import
     wire [RV_REGS_BITS-1:0] rs1_i = RV_REGS_BITS'(rs1);
     wire [RV_REGS_BITS-1:0] rs2_i = RV_REGS_BITS'(rs2);
     wire [RV_REGS_BITS-1:0] rs3_i = RV_REGS_BITS'(rs3);
+`endif
+
+`ifdef VX_CFG_EXT_TCU_ENABLE
+`ifdef VX_CFG_TCU_WMMA_ENABLE
+    // The MMAs, custom-0 funct7 = {1, sparse, fmt_s}: funct3 0 is vx_wmma,
+    // funct3 1 vx_wgmma where it is built. rd, rs1 and rs2 name register
+    // groups, each widened by its field's window like any operand, and the
+    // uop expander takes the groups' first registers from the macro-op. The
+    // checks below are SimX's; an encoding that fails one traps as illegal.
+    wire [4:0] tcu_fmt_s  = funct7[4:0];
+    wire       tcu_sparse = funct7[5];
+    // a group may not hold x0: its field is 0 in window 0
+    wire tcu_rd_x0  = (rd_i == '0);
+    wire tcu_rs2_x0 = (rs2_i == '0);
+    // vx_wmma: the C/D and A groups are 8 registers, B is 4 or 8; C/D and B
+    // start at 0 mod 4 and A at 2 mod 4 (so the operands of each uop sit in
+    // different banks), and each group stays inside its window.
+    localparam TCU_NRB_GROUP = (MTX_NRB == 4) ? 4 : 8;
+    wire wmma_regs_ok = ~(| rd[1:0]) && ~(& rd[4:2]) && ~tcu_rd_x0
+                     && (rs1[1:0] == 2'b10) && ~(& rs1[4:3])
+                     && ~(| rs2[1:0]) && ((TCU_NRB_GROUP == 4) || ~(& rs2[4:2])) && ~tcu_rs2_x0;
+    // vx_wgmma: rs1 is 0, rs2 = {0, a_from_smem, cd_nregs, 0} with cd_nregs
+    // up to 2, and the C/D group is aligned to its 8, 16 or 32 registers.
+    wire wgmma_regs_ok = ~(| rs1) && ~rs2[4] && ~rs2[0] && ~(& rs2[2:1])
+                      && ~(| rd[2:0]) && ~((rs2[2] || rs2[1]) && rd[3]) && ~(rs2[2] && rd[4])
+                      && ~tcu_rd_x0;
+`ifdef TCU_WARP_WGMMA_ENABLE
+    wire tcu_mma_regs_ok = funct3[0] ? wgmma_regs_ok : wmma_regs_ok;
+`else
+    wire tcu_mma_regs_ok = ~funct3[0] && wmma_regs_ok;
+    `UNUSED_VAR (wgmma_regs_ok)
+`endif
+    wire tcu_mma_ok = ~(| funct3[2:1])
+                   && VX_tcu_pkg::tcu_fmt_defined(tcu_fmt_s)
+                   && (`VX_CFG_TCU_SPARSE_ENABLED || ~tcu_sparse)
+                   && tcu_mma_regs_ok;
+`endif
 `endif
 
     always @(*) begin
@@ -1077,51 +1105,12 @@ module VX_decode import
                             `USED_IREG (rs2);
                         end else
                     `endif
-                        if (tcu_mma_ok) begin
-                            // WMMA / WGMMA (dense or sparse).
-                    `ifdef VX_CFG_TCU_SPARSE_ENABLE
-                            // Sparse variants live in a separate op_type so
-                            // tcu_args_t doesn't carry a per-uop is_sparse bit.
-                            if (rs2[0]) begin
-                        `ifdef TCU_WARP_WGMMA_ENABLE
-                                op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA_SP)
-                                                    : INST_OP_BITS'(INST_TCU_WMMA_SP);
-                        `else
-                                op_type = INST_OP_BITS'(INST_TCU_WMMA_SP);
-                        `endif
-                                // Sparse MMA consumes metadata loaded by a preceding
-                                // TCU_LD; stall until that writeback releases the slot.
-                                rd_xregs[XREG_0] = 1'b1;
-                            end else
-                    `endif
-                            begin
-                        `ifdef TCU_WARP_WGMMA_ENABLE
-                                op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA)
-                                                    : INST_OP_BITS'(INST_TCU_WMMA);
-                        `else
-                                op_type = INST_OP_BITS'(INST_TCU_WMMA);
-                        `endif
-                            end
-                            op_args.tcu.cd_nregs    = rs2[2:1];
-                            op_args.tcu.a_from_smem = rs2[3];
-                            op_args.tcu.fmt_s  = rs1[4:0];
-                            op_args.tcu.fmt_d  = rd[4:0];
-                            op_args.tcu.step_m = '0;
-                            op_args.tcu.step_n = '0;
-                            op_args.tcu.step_k = '0;
-                            op_args.tcu.is_first_uop = 1'b0;
-                            op_args.tcu.is_last_uop  = 1'b0;
-                        `ifdef VX_CFG_TCU_MX_ENABLE
-                            // MX formats are encoded with 2nd MSB of fmt_s set 
-                            if (rs1[3]) begin
-                                rd_xregs[XREG_1] = 1'b1;
-                            end
-                        `endif
-                            `USED_IREG (rd);
-                            `USED_IREG (rs1);
-                            `USED_IREG (rs2);
-                            `USED_IREG (rs3);
-                        end else begin
+                        begin
+                            // funct3 0 and 1, the fixed-register MMAs, are
+                            // illegal: the MMAs name their registers (funct7
+                            // 64..127), so a binary built for fragments at
+                            // fixed registers traps instead of computing on
+                            // other registers.
                             `DECODE_TRAP_UOP;
                         end
                     end
@@ -1232,7 +1221,62 @@ module VX_decode import
                         endcase
                     end
                     default: begin
-                        `DECODE_TRAP_UOP;
+                    `ifdef VX_CFG_EXT_TCU_ENABLE
+                    `ifdef VX_CFG_TCU_WMMA_ENABLE
+                        // funct7 64..127: vx_wmma / vx_wgmma, dense or sparse
+                        if (funct7[6] && tcu_mma_ok) begin
+                            ex_type = EX_TCU;
+                    `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                            // Sparse variants live in a separate op_type so
+                            // tcu_args_t doesn't carry a per-uop is_sparse bit.
+                            if (tcu_sparse) begin
+                        `ifdef TCU_WARP_WGMMA_ENABLE
+                                op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA_SP)
+                                                    : INST_OP_BITS'(INST_TCU_WMMA_SP);
+                        `else
+                                op_type = INST_OP_BITS'(INST_TCU_WMMA_SP);
+                        `endif
+                                // Sparse MMA consumes metadata loaded by a preceding
+                                // TCU_LD; stall until that writeback releases the slot.
+                                rd_xregs[XREG_0] = 1'b1;
+                            end else
+                    `endif
+                            begin
+                        `ifdef TCU_WARP_WGMMA_ENABLE
+                                op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA)
+                                                    : INST_OP_BITS'(INST_TCU_WMMA);
+                        `else
+                                op_type = INST_OP_BITS'(INST_TCU_WMMA);
+                        `endif
+                            end
+                            // a vx_wgmma's rs2 field holds its flags; a vx_wmma has none
+                            op_args.tcu.cd_nregs    = rs2[2:1] & {2{funct3[0]}};
+                            op_args.tcu.a_from_smem = rs2[3] && funct3[0];
+                            op_args.tcu.fmt_s  = tcu_fmt_s;
+                            op_args.tcu.fmt_d  = VX_tcu_pkg::tcu_fmt_output(tcu_fmt_s);
+                            op_args.tcu.step_m = '0;
+                            op_args.tcu.step_n = '0;
+                            op_args.tcu.step_k = '0;
+                            op_args.tcu.is_first_uop = 1'b0;
+                            op_args.tcu.is_last_uop  = 1'b0;
+                        `ifdef VX_CFG_TCU_MX_ENABLE
+                            // MX formats are encoded with 2nd MSB of fmt_s set
+                            if (tcu_fmt_s[3]) begin
+                                rd_xregs[XREG_1] = 1'b1;
+                            end
+                        `endif
+                            // the groups' first registers, windowed: C/D, and
+                            // a vx_wmma's A and B (the uops override the rest)
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
+                            `USED_IREG (rs3);
+                        end else
+                    `endif
+                    `endif
+                        begin
+                            `DECODE_TRAP_UOP;
+                        end
                     end
                 endcase
             end
@@ -1438,7 +1482,7 @@ module VX_decode import
 
 `ifdef VX_CFG_TCU_UMMA_ENABLE
     // A UMMA build has no warp WGMMA: the TCU's MMAs are tc.mma.
-    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02) && (funct3 == 3'h1)),
+    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && funct7[6] && (funct3 == 3'h1)),
         ("%t: %s WGMMA in a UMMA build, wid=%0d, PC=0x%0h (#%0d)", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
 

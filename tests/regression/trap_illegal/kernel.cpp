@@ -94,12 +94,42 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // run only where the build has the extension: without it a simulator stops on
   // them instead of trapping.
 #ifdef VX_CFG_EXT_TCU_ENABLE
-  // custom-0 funct7 2 with funct3 3 and 4
+#if !defined(VX_CFG_TCU_WGMMA_ENABLE) || defined(VX_CFG_TCU_UMMA_ENABLE)
+  // custom-0 funct7 2 with funct3 3 and 4 (WG_COMMIT and WG_WAIT where the
+  // warp-group MMA is built)
   TRAP_PROBE("", ".word 0x0400300b", cause[PROBE_TCU_FUNCT3_3], epc_offset[PROBE_TCU_FUNCT3_3]);
   TRAP_PROBE("", ".word 0x0400400b", cause[PROBE_TCU_FUNCT3_4], epc_offset[PROBE_TCU_FUNCT3_4]);
+#endif
+#ifdef VX_CFG_TCU_WMMA_ENABLE
+  // The MMAs name their register groups: custom-0 funct7 = {1, sparse, fmt_s},
+  // funct3 0 vx_wmma, 1 vx_wgmma. The legal vx_wmma these probes start from
+  // is fp16 with C/D at x20, A at x14 and B at x24 (0x85870a0b).
 #ifndef VX_CFG_TCU_SPARSE_ENABLE
-  // a WMMA with the sparse flag rs2[0]
-  TRAP_PROBE("", ".word 0x0410000b", cause[PROBE_TCU_SPARSE], epc_offset[PROBE_TCU_SPARSE]);
+  // a vx_wmma with the sparse bit
+  TRAP_PROBE("", ".word 0xc5870a0b", cause[PROBE_TCU_SPARSE], epc_offset[PROBE_TCU_SPARSE]);
+#endif
+  // the fixed-register vx_wmma (fp16 to fp32) and vx_wgmma (A in shared memory)
+  TRAP_PROBE("", ".word 0x0401000b", cause[PROBE_TCU_OLD_WMMA], epc_offset[PROBE_TCU_OLD_WMMA]);
+  TRAP_PROBE("", ".word 0x0481100b", cause[PROBE_TCU_OLD_WGMMA], epc_offset[PROBE_TCU_OLD_WGMMA]);
+  // vx_wmma: format code 6, which no format has
+  TRAP_PROBE("", ".word 0x8d870a0b", cause[PROBE_WMMA_FMT], epc_offset[PROBE_WMMA_FMT]);
+  // C/D at x21 (not 0 mod 4), A at x12 (not 2 mod 4)
+  TRAP_PROBE("", ".word 0x85870a8b", cause[PROBE_WMMA_C_ALIGN], epc_offset[PROBE_WMMA_C_ALIGN]);
+  TRAP_PROBE("", ".word 0x85860a0b", cause[PROBE_WMMA_A_ALIGN], epc_offset[PROBE_WMMA_A_ALIGN]);
+  // C/D at x28: its 8 registers leave the window
+  TRAP_PROBE("", ".word 0x85870e0b", cause[PROBE_WMMA_C_WINDOW], epc_offset[PROBE_WMMA_C_WINDOW]);
+  // C/D, then B, at x0
+  TRAP_PROBE("", ".word 0x8587000b", cause[PROBE_WMMA_C_X0], epc_offset[PROBE_WMMA_C_X0]);
+  TRAP_PROBE("", ".word 0x84070a0b", cause[PROBE_WMMA_B_X0], epc_offset[PROBE_WMMA_B_X0]);
+  // funct3 2, no MMA
+  TRAP_PROBE("", ".word 0x85872a0b", cause[PROBE_MMA_FUNCT3_2], epc_offset[PROBE_MMA_FUNCT3_2]);
+#ifndef VX_CFG_TCU_UMMA_ENABLE
+  // vx_wgmma (an illegal instruction where it is not built): rs1 1; C/D of
+  // 16 registers at x8; cd_nregs 3
+  TRAP_PROBE("", ".word 0x84809c0b", cause[PROBE_WGMMA_RS1], epc_offset[PROBE_WGMMA_RS1]);
+  TRAP_PROBE("", ".word 0x84a0140b", cause[PROBE_WGMMA_C_ALIGN], epc_offset[PROBE_WGMMA_C_ALIGN]);
+  TRAP_PROBE("", ".word 0x84e0180b", cause[PROBE_WGMMA_CD_NREGS], epc_offset[PROBE_WGMMA_CD_NREGS]);
+#endif
 #endif
 #endif
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE

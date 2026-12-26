@@ -129,22 +129,25 @@ With the same instruction count as the build without C, the C build takes
 32 % more cycles there (`rp_softmax`, XLEN 64: 14 %; `sgemmx -n64`: 141 % and
 31 %, where the unfused window writes add to it).
 
-### 2.4 Fixed register blocks
+### 2.4 Register blocks
 
-Units that read or write a fixed block of registers keep it at `x32` and up,
-clear of the 32 registers code names in window 0.
+Units that read or write a block of registers name its first register in a
+field, which the field's window places like any operand. The one block at a
+fixed place is a register-sourced WGMMA's A fragment at `x56`–`x59`, clear of
+the 32 registers code names in window 0; an RS-mode accumulator that overlaps
+it is undefined (the hardware does not check).
 
 | unit | block | how kernels reach it |
 |---|---|---|
-| WMMA | C from `x32`, A from `x42`, B from `x56` or `x60` (`TCU_RC/RA/RB`, [`VX_tcu_pkg.sv`](../../hw/rtl/tcu/VX_tcu_pkg.sv)) | register-pinned asm operands in `vx_tensor_wmma.h` |
-| WGMMA | C from `x32` (8, 16 or 32 registers), RS-mode A `x56`–`x59` | register-pinned asm operands in `vx_tensor_wgmma.h` |
-| TMEM transfers | `x32 + fd`, `fd` the field | a one-shot `vx_rpfx` with `rd` window 1 (`vx_umma.h`) |
-| wide loads and stores | `x32 + fd` (`fs2` for stores) | `vx_rpfx 1, 0, 0, 0` (load) or `vx_rpfx 0, 0, 1, 0` (store) in `vx_intrinsics.h` |
-| matrix loads and stores | `x32 + fd` (`fs2`) | the same |
+| `vx_wmma` | C/D in `rd`, A in `rs1`, B in `rs2`, each inside one window ([tensor core §2.3](tensor_core_wgmma_engine.md)) | compiler-allocated groups (`__builtin_riscv_vx_wmma_*`, `vx_tensor_wmma.h`) |
+| `vx_wgmma` | C/D in `rd` (8, 16 or 32 registers); RS-mode A fixed at `x56`–`x59` | compiler-allocated groups (`__builtin_riscv_vx_wgmma_*`, `vx_tensor_wgmma.h`) |
+| TMEM transfers | `fd` names the first register | compiler-allocated groups (`__builtin_riscv_vx_tmem_*`, `vx_umma.h`) |
+| wide loads and stores | `fd` (`fs2` for stores) names the first register | compiler-allocated groups (`__builtin_riscv_vx_flw*`/`fsw*`, `vx_intrinsics.h`) at XLEN 32; `x32 + fd` under `vx_rpfx 1, 0, 0, 0` (load) or `vx_rpfx 0, 0, 1, 0` (store) at XLEN 64 |
+| matrix loads and stores | `fd` (`fs2`) names the first register | the same (`__builtin_riscv_vx_ldm*`/`stm*`) |
 | RTU trace | the ray in `a0`–`a7` (`x10`–`x17`, `RTU_RAY_REG`) | register-pinned asm operands; no windows needed |
 
-So `VX_CFG_EXT_TCU_ENABLE`, `VX_CFG_EXT_LDST_WIDE_ENABLE` and
-`VX_CFG_EXT_LDST_MATRIX_ENABLE` require register windows (§6.3), and
+The groups are large, so `VX_CFG_EXT_TCU_ENABLE`, `VX_CFG_EXT_LDST_WIDE_ENABLE`
+and `VX_CFG_EXT_LDST_MATRIX_ENABLE` require register windows (§6.3), and
 `VX_tcu_uops` asserts at least 64 registers.
 
 ### 2.5 Compiler and ABI contract
@@ -407,7 +410,7 @@ no gate entry records their cycles yet.
 | `rwin-l0-slices` (`rp_keccak`, 16 warps, issue width 4) | several fetch slices, each with its own window state, sharing the I-cache port |
 | `rwin-icache-miss` (`rp_sortnet`, 256 registers, 2 warps, 64 keys) | code larger than the I-cache |
 | `rwin-bigmul`, `rwin-fft`, `rwin-epilogue` | IMUL carry chains, FP butterflies, an FP-to-int8 epilogue in windowed registers |
-| the TCU, wide-load and matrix-load cases | fixed blocks at `x32` up under `vx_rpfx` (§2.4), as those extensions build with windows |
+| the TCU, wide-load and matrix-load cases | compiler-allocated register groups in windowed registers, and the XLEN 64 load/store blocks at `x32` up under `vx_rpfx` (§2.4), as those extensions build with windows |
 | `kernel-regs`, `kernel-regs-rwin64`, `kernel-regs-rwin256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 32 and 64 registers and run on 256 (§2.6); with a compiler without the note the image loads and the test stops before the launch on the smaller devices |
 | `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`) | `vxbin.py` takes the maxima over several objects' notes, skips other owners' notes, writes no record without one |
 

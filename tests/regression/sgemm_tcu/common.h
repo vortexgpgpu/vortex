@@ -49,10 +49,9 @@
 // M first on a tie, until both fit. A warp holds one accumulator by default.
 // -DWTM and -DWTN give each warp a WTM x WTN block of WMMA tiles (CUTLASS's
 // warp tile): each A fragment serves WTN MMAs and each B fragment WTM, and
-// sparse or MX metadata is reloaded per tile. Without register-named fragments
-// (vx_wmma.r) every accumulator but one costs register copies around each MMA,
-// and the extra fragments need more than 64 registers. -DWM, -DWN and -DKT
-// override.
+// sparse or MX metadata is reloaded per tile. vx_wmma names each fragment's
+// register group, so the extra fragments cost no copies, only registers: blocks
+// beyond 1 x 1 need more than 64. -DWM, -DWN and -DKT override.
 //
 // Where the stage copy (8 B a thread and access) would not split a K block of
 // 32 evenly over the CTA's threads in whole rows, as with a sparse A's half

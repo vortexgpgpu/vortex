@@ -82,6 +82,9 @@ LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+# The tensor core instructions and builtins (vx_wmma, vx_wgmma, vx_tcu_ld): the
+# feature only enables them, so every kernel is built with it.
+LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortextcu
 LLVM_CFLAGS += $(TFU_FEATURES)
 LLVM_CFLAGS += $(LDST_WIDE_FEATURES)
 # No errno from libm on the device: fmaf, sqrtf and the like compile inline

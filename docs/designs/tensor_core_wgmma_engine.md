@@ -102,29 +102,38 @@ the device ISA caps.
 
 ### 2.1 Instructions
 
-All tensor instructions are R-type on opcode `0x0B` (custom-0) with
-`funct7 = 2` ([`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv)). The `rd`,
-`rs1`, `rs2` fields are immediates except where marked **register**:
+All tensor instructions are R-type on opcode `0x0B` (custom-0)
+([`decode.cpp`](../../sim/simx/decode.cpp),
+[`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv)). The two MMAs name their
+register groups and carry the input format in `funct7 = {1, sparse, fmt_s}`
+(64 to 127); the other tensor instructions use `funct7 = 2`, where `rd`,
+`rs1`, `rs2` are immediates except where marked **register**:
 
-| `funct3` | instruction | `rd` | `rs1` | `rs2` |
-|---|---|---|---|---|
-| 0 | WMMA | output format `fmt_d` | input format `fmt_s` | flags |
-| 1 | WGMMA | `fmt_d` | `fmt_s` | flags |
-| 2 | TCU_LD | metadata slot | **register**: base address | `fmt_s` |
-| 3 | WG_COMMIT | 0 | **register**: barrier id | **register**: bit 31 = expected phase, bits 30:0 = arrivals |
-| 4 | WG_WAIT | 0 | **register**: barrier id | **register**: phase |
+| `funct7` | `funct3` | instruction | `rd` | `rs1` | `rs2` |
+|---|---|---|---|---|---|
+| `{1, sp, fmt_s}` | 0 | `vx_wmma` | **register**: C/D group | **register**: A group | **register**: B group |
+| `{1, sp, fmt_s}` | 1 | `vx_wgmma` | **register**: C/D group | 0 | flags |
+| 2 | 2 | TCU_LD | metadata slot | **register**: base address | `fmt_s` |
+| 2 | 3 | WG_COMMIT | 0 | **register**: barrier id | **register**: bit 31 = expected phase, bits 30:0 = arrivals |
+| 2 | 4 | WG_WAIT | 0 | **register**: barrier id | **register**: phase |
 
-Any other `funct3`, WGMMA, WG_COMMIT and WG_WAIT on a core built without
-WGMMA, an MMA with the sparse flag on a core built without sparse and TCU_LD on
-a core with neither sparse nor MX formats raise an illegal-instruction
-exception.
+`sp` selects the `_SP` operation (`VX_CFG_TCU_SPARSE_ENABLE`). The output
+format `fmt_d` is not encoded: it follows `fmt_s` (below). `vx_wgmma`'s flags:
 
-| flag bit | meaning |
+| `rs2` bit | meaning |
 |---|---|
-| `rs2[0]` | sparse: selects the `_SP` operation (`VX_CFG_TCU_SPARSE_ENABLE`) |
-| `rs2[2:1]` | `cd_nregs`, accumulator registers: 0 = 8, 1 = 16, 2 = 32 |
-| `rs2[3]` | `a_from_smem`: A from shared memory (WGMMA B always is) |
-| `rs2[4]` | WGMMA only: reserved, `mma_async` sets it to 1; decode ignores it |
+| 0 | reserved, 0 |
+| 2:1 | `cd_nregs`, accumulator registers: 0 = 8, 1 = 16, 2 = 32 |
+| 3 | `a_from_smem`: A from shared memory (B always is) |
+| 4 | reserved, 0 |
+
+Raising an illegal-instruction exception: `funct7 = 2` with `funct3` 0 or 1
+(the earlier MMAs on fixed registers, so a binary built for them traps instead
+of computing on other registers), any other `funct3`; `vx_wgmma`, WG_COMMIT
+and WG_WAIT on a core built without WGMMA; an MMA with `sp` set on a core
+built without sparse, with an `fmt_s` no format has, or with a group that
+breaks §2.3's placement rules; a `vx_wgmma` with a reserved field set; and
+TCU_LD on a core with neither sparse nor MX formats.
 
 Op types ([`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)): `INST_TCU_WMMA` 0,
 `INST_TCU_WGMMA` 1, `INST_TCU_WMMA_SP` 3, `INST_TCU_WGMMA_SP` 4,
@@ -132,9 +141,8 @@ Op types ([`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)): `INST_TCU_WMMA` 0,
 decoded to the SFU's barrier wait with the drain skipped (⑫).
 
 `fmt_d` is fp32 for float and MX inputs and int32 for integer inputs; there is
-no other output format. `vx_tensor.h` rejects any other output type with a
-`static_assert`; an encoded one trips an assertion in `VX_tcu_core` and in
-SimX.
+no other output format, so decode derives it. `vx_tensor.h` rejects any other
+output type with a `static_assert`.
 
 ### 2.2 Formats
 
@@ -165,22 +173,27 @@ NVFP4:
 
 ### 2.3 Register and metadata operands
 
-| operand | WMMA | WGMMA |
+| operand | `vx_wmma` | `vx_wgmma` |
 |---|---|---|
-| C, accumulator | from `x32` | from `x32`, 8 / 16 / 32 registers |
-| A | from `x42` | `x56`–`x59` (sparse: `x56`, `x57`), or shared memory |
-| B | from `x56` or `x60` | shared memory only |
+| C/D, accumulator | `rd`: 8 registers, first at 0 mod 4 | `rd`: 8 / 16 / 32 registers, first aligned to the count |
+| A | `rs1`: 8 registers, first at 2 mod 4 | `x56`–`x59` (sparse: `x56`, `x57`), or shared memory |
+| B | `rs2`: 4 or 8 registers (`NRB`), first at 0 mod 4 | shared memory only |
 
-The fragments are x registers (the FPU is Zfinx) and sit at `x32` and up
-(`TCU_REG_BASE` in [`VX_tcu_pkg.sv`](../../hw/rtl/tcu/VX_tcu_pkg.sv)), clear
-of the 32 registers the kernel names directly, so the tensor core needs
-register windows with at least 64 registers (`VX_CFG_EXT_TCU_ENABLE` requires
-`VX_CFG_EXT_RWIN_ENABLE`; `VX_tcu_uops` asserts the count;
-[register_windows.md](register_windows.md)). The intrinsics bind each
-fragment register with a register-pinned asm operand. A WGMMA with A in
-registers needs `cd_nregs ≤ 16`: a 32-register accumulator covers
-`x32`–`x63`, A's registers included. `vx_tensor_wgmma.h` rejects it with a
-`static_assert`.
+The fragments are x registers (the FPU is Zfinx). A group field names its
+first register, which the field's window places in the register file
+([register_windows.md](register_windows.md)), and the group lies inside that
+32-register window. No group holds `x0`, and `vx_wmma`'s residues put the
+three operands of every micro-op in different register banks. The compiler
+allocates the groups: `vx_tensor_wmma.h` and `vx_tensor_wgmma.h` call the
+`__builtin_riscv_vx_wmma_*` and `__builtin_riscv_vx_wgmma_*` builtins
+(LLVM feature `xvortextcu`), so fragments that are live together get
+different groups and need no copies. The tensor core still needs register
+windows with at least 64 registers (`VX_CFG_EXT_TCU_ENABLE` requires
+`VX_CFG_EXT_RWIN_ENABLE`; `VX_tcu_uops` asserts the count). A `vx_wgmma` with
+A in registers needs `cd_nregs ≤ 16`; `vx_tensor_wgmma.h` rejects 32 with a
+`static_assert`. Its accumulator must not overlap `x56`–`x59`: the result of
+such an instruction is undefined, and the hardware does not check (the
+compiler never allocates one there).
 
 `TCU_LD` loads metadata, which is not an architectural register. `rd[4]`
 selects the namespace and the scoreboard tracks each with an extra bit:
@@ -397,8 +410,8 @@ The expander emits micro-ops `k` outer: WGMMA runs `n` middle, `m` inner
 which keeps the count and changes the lane layout. The A, B and C register
 offsets are a fixed function of `(m, n, k)` that software shares
 (`mtx_ra_off`, `mtx_rb_off`, `mtx_rc_off` in
-[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv); §4.2). WGMMA accumulators
-start at `x32`, A registers at `x56`.
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv); §4.2), added to the bases the
+instruction names; a register A fragment starts at `x56`.
 
 A micro-op carries `step_m/n/k`, `fmt_s`, `fmt_d`, `cd_nregs`, `a_from_smem`,
 `is_first_uop` / `is_last_uop` (first and last **compute** micro-op; they

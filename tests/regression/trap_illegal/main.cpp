@@ -34,20 +34,41 @@ const char* probe_names[] = {
   "custom-3 funct3=1",
   "custom-1 funct3=6 funct2=1", "custom-1 funct3=7 funct2=3",
   "custom-0 funct7=2 funct3=3", "custom-0 funct7=2 funct3=4", "sparse WMMA",
+  "fixed-register vx_wmma", "fixed-register vx_wgmma", "vx_wmma format 6",
+  "vx_wmma C/D at x21", "vx_wmma A at x12", "vx_wmma C/D at x28", "vx_wmma C/D at x0",
+  "vx_wmma B at x0", "MMA funct3=2", "vx_wgmma rs1=1", "vx_wgmma 16-register C/D at x8",
+  "vx_wgmma cd_nregs=3",
   "vx_ldm shape 6", "vx_stm shape 7", "vx_flw.d f1", "vx_flw.q f2",
   "vx_fsw.d f1", "vx_fsw.q f2", "vx_flw.d offset 4", "vx_flw.q offset 8",
   "vx_fsw.d offset 4", "vx_fsw.q offset 8",
 };
 
 // Whether the kernel runs probe i: some need the extension that owns the encoding,
-// and a sparse WMMA is legal where sparse is built.
+// a sparse WMMA is legal where sparse is built, the MMA probes need the warp
+// MMAs, and a vx_wgmma stops a UMMA build's simulators instead of trapping.
 bool probe_runs(int i, uint64_t isa) {
+#if defined(VX_CFG_TCU_WGMMA_ENABLE) && !defined(VX_CFG_TCU_UMMA_ENABLE)
+  // WG_COMMIT and WG_WAIT
+  if (i == PROBE_TCU_FUNCT3_3 || i == PROBE_TCU_FUNCT3_4) {
+    return false;
+  }
+#endif
 #ifdef VX_CFG_TCU_SPARSE_ENABLE
   if (i == PROBE_TCU_SPARSE) {
     return false;
   }
 #endif
-  if (i >= PROBE_TCU_FUNCT3_3 && i <= PROBE_TCU_SPARSE) {
+#ifndef VX_CFG_TCU_WMMA_ENABLE
+  if (i >= PROBE_TCU_SPARSE && i <= PROBE_WGMMA_CD_NREGS) {
+    return false;
+  }
+#endif
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  if (i >= PROBE_WGMMA_RS1 && i <= PROBE_WGMMA_CD_NREGS) {
+    return false;
+  }
+#endif
+  if (i >= PROBE_TCU_FUNCT3_3 && i <= PROBE_WGMMA_CD_NREGS) {
     return (isa & VX_ISA_EXT_TCU) != 0;
   }
   if (i >= PROBE_LDM_SHAPE && i <= PROBE_STM_SHAPE) {

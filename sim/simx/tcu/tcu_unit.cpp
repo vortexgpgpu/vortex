@@ -3571,8 +3571,10 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
   if (tcu_is_wmma(tcu_type)) {
     using wmma = vt::wmma_config_t<VX_CFG_NUM_THREADS>;
-    constexpr uint32_t rc_base = FP_IMPLICIT_BASE, ra_base = FP_IMPLICIT_BASE + 10;
-    constexpr uint32_t rb_base = FP_IMPLICIT_BASE + ((wmma::NRB == 4) ? 28 : 24);
+    // vx_wmma names the first registers of its C/D, A and B groups
+    const uint32_t rc_base = macro_instr.get_dest_reg().idx;
+    const uint32_t ra_base = macro_instr.get_src_reg(0).idx;
+    const uint32_t rb_base = macro_instr.get_src_reg(1).idx;
     bool is_sparse = tcu_is_sparse(tcu_type);
     uint32_t fmt_s = args.fmt_s;
     uint32_t fmt_d = args.fmt_d;
@@ -3682,7 +3684,9 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       uint32_t rem = mma_idx % mn;
       uint32_t n = rem / m_steps;
       uint32_t m = rem % m_steps;
-      uint32_t r = FP_IMPLICIT_BASE + n * m_steps + m;
+      // vx_wgmma names the first register of its C/D group
+      const uint32_t rc_base = macro_instr.get_dest_reg().idx;
+      uint32_t r = rc_base + n * m_steps + m;
 
       bool first = (mma_idx == 0);
       bool last  = (uop_index == (total - 1));

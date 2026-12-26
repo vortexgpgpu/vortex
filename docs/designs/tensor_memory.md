@@ -278,8 +278,8 @@ Allocate powers of two from 32 columns up to the per-core capacity.
 Use fragment-aligned columns within the CTA's allocation. Keep A and
 side data separate from D, and keep a transfer's registers within one
 32-register window: the first register's field plus the count is at most 32
-(the RTL asserts it). `vx_umma.h` puts them at x32 up, naming field 0 under a
-one-shot `vx_rpfx` that sets the rd field's window to 1
+(the RTL asserts it). `vx_umma.h` calls the `__builtin_riscv_vx_tmem_*`
+builtins, and the compiler allocates the group inside one window
 ([register_windows.md](register_windows.md)). Passing invalid descriptors,
 using another CTA's columns or exiting with live allocations gives undefined
 results.

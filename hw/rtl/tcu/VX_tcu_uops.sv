@@ -71,13 +71,24 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 `endif
     localparam CTR_W = (CTR_W_BASE > IDX_BITS) ? CTR_W_BASE : IDX_BITS;
     `STATIC_ASSERT (CTR_W <= UOP_CTR_W, ("invalid parameter"))
-    `STATIC_ASSERT (RV_REGS_BITS >= 6, ("the tensor unit's fragments sit at x32 up: it needs register windows with at least 64 registers"))
+    `STATIC_ASSERT (RV_REGS_BITS >= 6, ("the WGMMA register A fragment sits at x56: the tensor unit needs register windows with at least 64 registers"))
 
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
     localparam LG_A_SB = $clog2(TCU_A_SUB_BLOCKS);
 `endif
 
     `UNUSED_VAR ({clk, reset, start, advance, uop_idx})
+
+    // The MMAs name their register groups: decode puts each group's first
+    // register, widened by its window, in the macro-op's rd (C/D), rs1 (A) and
+    // rs2 (B), and checks that every group stays inside its window. A uop's
+    // register is its group's window and the field plus the uop's offset.
+    wire [RV_REGS_BITS-1:0] rc_base = ibuf_in.rd[RV_REGS_BITS-1:0];
+    wire [RV_REGS_BITS-1:0] ra_base = ibuf_in.rs1[RV_REGS_BITS-1:0];
+    wire [RV_REGS_BITS-1:0] rb_base = ibuf_in.rs2[RV_REGS_BITS-1:0];
+    function automatic logic [RV_REGS_BITS-1:0] group_reg(input logic [RV_REGS_BITS-1:0] base, input logic [4:0] off);
+        return {base[RV_REGS_BITS-1:5], base[4:0] + off};
+    endfunction
 
     // Truncate the wide uop_idx to the bits this expander actually uses.
     wire [`UP(CTR_W)-1:0] ctr = `UP(CTR_W)'(uop_idx);
@@ -197,8 +208,10 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         end
     end
 
-    // Accumulator register index: n * m_steps + m  (n-major layout)
+    // Accumulator register index: n * m_steps + m  (n-major layout), in the
+    // C/D group, which decode aligns to its size
     wire [4:0] wg_rs3_off = (5'(wg_n_index) << LG_M_WG) | 5'(wg_m_index);
+    wire [RV_REGS_BITS-1:0] wg_rc = {rc_base[RV_REGS_BITS-1:5], rc_base[4:0] | wg_rs3_off};
     // Fixed A register base for RS mode: x56..x59
     localparam [RV_REGS_BITS-1:0] wg_ra_base = RV_REGS_BITS'(TCU_WG_RA);
 
@@ -335,9 +348,9 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         `UNUSED_VAR (rs3_offset[`UP(CTR_W)-1 : 5])
     end
 
-    wire [RV_REGS_BITS-1:0] rs1 = RV_REGS_BITS'(TCU_RA) + RV_REGS_BITS'(5'(rs1_offset));
-    wire [RV_REGS_BITS-1:0] rs2 = RV_REGS_BITS'(TCU_RB) + RV_REGS_BITS'(5'(rs2_offset));
-    wire [RV_REGS_BITS-1:0] rs3 = RV_REGS_BITS'(TCU_RC) + RV_REGS_BITS'(5'(rs3_offset));
+    wire [RV_REGS_BITS-1:0] rs1 = group_reg(ra_base, 5'(rs1_offset));
+    wire [RV_REGS_BITS-1:0] rs2 = group_reg(rb_base, 5'(rs2_offset));
+    wire [RV_REGS_BITS-1:0] rs3 = group_reg(rc_base, 5'(rs3_offset));
 
     // -----------------------------------------------------------------------
     // Output uop assembly.
@@ -371,8 +384,8 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             ibuf_r.op_args.tcu.step_n = is_wg_setup_uop ? 4'd0 : 4'(wg_n_index);
             ibuf_r.op_args.tcu.step_k = is_wg_setup_uop ? 4'd0 : 4'(wg_k_index);
             ibuf_r.wb  = !is_wg_setup_uop;
-            ibuf_r.rd  = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(TCU_WG_RC) + RV_REGS_BITS'(wg_rs3_off));
-            ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(TCU_WG_RC) + RV_REGS_BITS'(wg_rs3_off));
+            ibuf_r.rd  = make_reg_num(REG_TYPE_I, wg_rc);
+            ibuf_r.rs3 = make_reg_num(REG_TYPE_I, wg_rc);
             ibuf_r.used_rs[2] = !is_wg_setup_uop;
             if (is_wg_setup_uop) begin
                 ibuf_r.used_rs[0] = 1'b0;
