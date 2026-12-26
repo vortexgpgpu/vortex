@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Descriptor-mode depth compare (`VX_CFG_TEX_DESC_CMP_ENABLE`, default on).** A `vx_tex_cmp` may name the warp's descriptor;
+  the compare function rides in three free texstate filter bits. No added state.
+  *Why:* shadow samples of any shader stage stay on the TEX unit (texbench `o_cmp`); ≈0 LUT (Beacon tex).
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.

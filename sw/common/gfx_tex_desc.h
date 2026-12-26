@@ -119,6 +119,12 @@ static inline void gfx_tex_desc_decode(const gfx_sw_texstate_t *ts, gfx_tex_desc
   s->dim = (w & 0xffffu) | (h << 16);
   s->format = ts->format & 0x7fu;
   s->filter = (ts->filter & (VX_TEX_FILTER_BILINEAR | VX_TEX_FILTER_MIP_LINEAR)) | (ts->filter & (3u << VX_TEX_FILTER_REDUCTION_SHIFT));
+#ifdef VX_CFG_TEX_DESC_CMP_ENABLE
+  // the descriptor carries the sampler's compare function (three
+  // filter-word bits, gfx_sw_tex_filter_hw_cmp_pack) into the slot's FILTER
+  // compare field, so a vx_tex_cmp may name a descriptor.
+  s->filter |= gfx_sw_tex_filter_hw_cmp_unpack(ts->filter) << VX_TEX_FILTER_COMPARE_SHIFT;
+#endif
   s->wrap = ts->wrap;
   s->border = ts->border;
   s->layout = gfx_tex_desc_layout(li);

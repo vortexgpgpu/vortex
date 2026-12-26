@@ -90,6 +90,11 @@ VX_CFG_EXT_TEX_FMT_ENABLE = "expr: $VX_CFG_EXT_TEX_ENABLE"
 # With TEX_FMT, the BC6H and BC7 (BPTC) decoders, the format extension's largest
 # blocks; off, those formats sample in software (misa bit 20 clear).
 VX_CFG_TEX_FMT_BPTC_ENABLE = true
+# Descriptor-mode depth compare: a vx_tex_cmp may name the warp's descriptor
+# (funct2 bit 1), whose texstate filter word then carries the compare function
+# in three free bits ({15, 31:30}) for the slot's existing compare field; off,
+# a vx_tex_cmp always samples its DCR stage. No added state.
+VX_CFG_TEX_DESC_CMP_ENABLE = true
 # Builds the cluster-level rasterizer units that generate fragments and launch them on the cores, with their raster caches.
 VX_CFG_EXT_RASTER_ENABLE = false
 # Fixed-function geometry front end, one per cluster beside its raster engines:

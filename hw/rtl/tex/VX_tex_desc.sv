@@ -291,6 +291,12 @@ module VX_tex_desc import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         fin_slot.format       = tex_format_clamp(32'(stage_w[W_FMT][6:0]));
         fin_slot.filter       = stage_w[W_FILT][TEX_FILTER_BITS-1:0];
         fin_slot.reduction    = stage_w[W_FILT][`VX_TEX_FILTER_REDUCTION_SHIFT +: 2];
+    `ifdef VX_CFG_TEX_DESC_CMP_ENABLE
+        // the compare function a vx_tex_cmp naming this descriptor tests,
+        // from the filter word's HW_CMP bits ([1:0] at 31:30, [2] at 15;
+        // gfx_sw_tex_filter_hw_cmp_pack); 0 (ALWAYS) when the driver set none
+        fin_slot.compare      = TEX_CMP_BITS'({stage_w[W_FILT][15], stage_w[W_FILT][31:30]});
+    `endif
         fin_slot.border       = stage_w[W_BORDER];
     `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
         // the HW_LAYOUT index names a canonical layout (gfx_tex_desc_layout);
