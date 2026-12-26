@@ -2118,57 +2118,6 @@ package VX_gpu_pkg;
         logic                       fu_unlock;
     } ibuffer_t;
 
-    // What the scoreboard checks for a buffered instruction, kept per warp
-    // beside each buffer entry; the instruction itself sits in the issue
-    // slice's shared buffer storage.
-    typedef struct packed {
-        logic [EX_BITS-1:0]         ex_type;
-        logic                       wb;
-        logic [NUM_XREGS-1:0]       rd_xregs;
-        logic [NUM_XREGS-1:0]       wr_xregs;
-        logic [NUM_SRC_OPDS-1:0]    used_rs;
-        logic [NUM_REGS_BITS-1:0]   rd;
-        logic [NUM_REGS_BITS-1:0]   rs1;
-        logic [NUM_REGS_BITS-1:0]   rs2;
-        logic [NUM_REGS_BITS-1:0]   rs3;
-        logic                       fu_lock;
-        logic                       fu_unlock;
-    `ifdef TCU_ISSUE_LOCK_ENABLE
-        // the TCU issue lock tells a WG_COMMIT from a WGMMA uop
-        logic [INST_OP_BITS-1:0]    op_type;
-    `endif
-    `ifdef SIMULATION
-        // names a stalled head in the scoreboard's trace and timeout
-        logic [UUID_WIDTH-1:0]      uuid;
-        logic [PC_BITS-1:0]         PC;
-        logic [`VX_CFG_NUM_THREADS-1:0] tmask;
-    `endif
-    } ibuf_hz_t;
-
-    function automatic ibuf_hz_t to_ibuf_hz(input ibuffer_t ibf);
-        ibuf_hz_t hz;
-        hz.ex_type   = ibf.ex_type;
-        hz.wb        = ibf.wb;
-        hz.rd_xregs  = ibf.rd_xregs;
-        hz.wr_xregs  = ibf.wr_xregs;
-        hz.used_rs   = ibf.used_rs;
-        hz.rd        = ibf.rd;
-        hz.rs1       = ibf.rs1;
-        hz.rs2       = ibf.rs2;
-        hz.rs3       = ibf.rs3;
-        hz.fu_lock   = ibf.fu_lock;
-        hz.fu_unlock = ibf.fu_unlock;
-    `ifdef TCU_ISSUE_LOCK_ENABLE
-        hz.op_type   = ibf.op_type;
-    `endif
-    `ifdef SIMULATION
-        hz.uuid  = ibf.uuid;
-        hz.PC    = ibf.PC;
-        hz.tmask = ibf.tmask;
-    `endif
-        return hz;
-    endfunction
-
     // The uop sequencer's issue hint: fu_lock on a sequence's first uop,
     // fu_unlock on its last, both on a lone instruction. A uop with neither
     // continues a sequence: while its warp holds the issue lock it keeps it,

@@ -25,40 +25,15 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
 
     input wire [NUM_EX_UNITS-1:0] fu_release,
     VX_writeback_if.slave   writeback_if,
-    input gpr_layout_t      gpr_layout,
-
-    // the entry the buffer writes this cycle, and every warp's entries
-    input wire                            ins_valid,
-    input wire [ISSUE_WIS_W-1:0]          ins_wis,
-    input ibuf_hz_t                       ins_hz,
-    input ibuf_hz_t [PER_ISSUE_WARPS-1:0][`VX_CFG_IBUF_SIZE-1:0] slots_hz,
-    input wire [PER_ISSUE_WARPS-1:0][`CLOG2(`VX_CFG_IBUF_SIZE + 1)-1:0] slots_count,
-
-    // per warp: the instruction buffer's head entry and the one behind it
-    input wire [PER_ISSUE_WARPS-1:0]      head_valid,
-    input ibuf_hz_t [PER_ISSUE_WARPS-1:0] head_hz,
-    input wire [PER_ISSUE_WARPS-1:0]      next_valid,
-    input ibuf_hz_t [PER_ISSUE_WARPS-1:0] next_hz,
-
-    // the granted warp's head instruction, popped when it issues
-    output wire [ISSUE_WIS_W-1:0]         read_wis,
-    input ibuffer_t                       read_data,
-    output wire [PER_ISSUE_WARPS-1:0]     head_pop,
-
+    VX_ibuffer_if.slave     ibuffer_if [PER_ISSUE_WARPS],
     VX_scoreboard_if.master scoreboard_if
 );
     `UNUSED_SPARAM (INSTANCE_ID)
-    `UNUSED_VAR ({writeback_if.data.sop, writeback_if.data.eop})
+    `UNUSED_VAR ({writeback_if.data.sop, writeback_if.data.eop, writeback_if.data.wis})
 
-    localparam NUM_OPDS  = NUM_SRC_OPDS + 1;
+    localparam IN_DATAW  = $bits(ibuffer_t);
     localparam OUT_DATAW = $bits(scoreboard_t) - ISSUE_WIS_W;
     localparam OUT_BUF   = 3; // Use skid buffer (SIZE=2, OUT_REG=1)
-    localparam DEPTH     = `VX_CFG_IBUF_SIZE;
-    localparam CNTW      = `CLOG2(DEPTH + 1);
-    localparam NOPC      = `VX_CFG_NUM_OPCS;
-    // one busy bit per register-file row of the slice's collectors
-    localparam GROWS     = NOPC * `VX_CFG_GPR_ROWS;
-    localparam GROW_W    = `LOG2UP(GROWS);
 
     // Per-FU dispatch credits: spent at issue, reclaimed on FU accept, so a
     // credit covers ops still in operand collection (not yet at the queue).
@@ -91,11 +66,16 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
         );
     end
 
+    VX_ibuffer_if staging_if [PER_ISSUE_WARPS]();
     wire [PER_ISSUE_WARPS-1:0] operands_ready;
-    wire [PER_ISSUE_WARPS-1:0] arb_ready_in;
 
 `ifdef PERF_ENABLE
-    wire perf_stall_per_cycle = |(head_valid & ~operands_ready);
+    wire [PER_ISSUE_WARPS-1:0] stg_valid_in;
+    for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_stg_valid_in
+        assign stg_valid_in[w] = staging_if[w].valid;
+    end
+
+    wire perf_stall_per_cycle = |(stg_valid_in & ~operands_ready);
 
     always @(posedge clk) begin : g_perf_stalls
         if (reset) begin
@@ -106,238 +86,63 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     end
 `endif
 
-    // A warp's registers sit at its set's base in its collector's file, as the
-    // operand collectors lay them out: warps dealt round-robin to collectors.
-    reg [PER_ISSUE_WARPS-1:0][GROW_W-1:0] base_r;
-    always @(posedge clk) begin
-        for (integer w = 0; w < PER_ISSUE_WARPS; ++w) begin
-            base_r[w] <= GROW_W'((w % NOPC) * `VX_CFG_GPR_ROWS + (w / NOPC) * gpr_layout.size4 * 4);
-        end
+    for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_stanging_bufs
+        VX_pipe_buffer #(
+            .DATAW (IN_DATAW)
+        ) stanging_buf (
+            .clk      (clk),
+            .reset    (reset),
+            .valid_in (ibuffer_if[w].valid),
+            .data_in  (ibuffer_if[w].data),
+            .ready_in (ibuffer_if[w].ready),
+            .valid_out(staging_if[w].valid),
+            .data_out (staging_if[w].data),
+            .ready_out(staging_if[w].ready)
+        );
     end
 
-    // x0 is never written, so they are never busy
-    function automatic logic is_zero(input logic [NUM_REGS_BITS-1:0] r);
-        return (get_reg_idx(r) == '0);
-    endfunction
-
-    function automatic logic [GROW_W-1:0] grow_of(input logic [ISSUE_WIS_W-1:0] wis,
-                                                  input logic [NUM_REGS_BITS-1:0] r);
-        return base_r[wis] + GROW_W'(get_reg_idx(r));
-    endfunction
-
-    // Busy bits: a register with a write pending, from the writer's insertion
-    // to its writeback. A warp issues in order, so a register reserved at
-    // insertion holds every later entry of the warp as reserving it at issue
-    // would; each entry looks its operands up once. The lookup and the
-    // reservation take the cycle after the write, from a registered copy: the
-    // write ends the whole front-end path, and the entry is checked for issue
-    // only from that next cycle anyway.
-    reg [GROWS-1:0] gbusy;
-
-    reg                   insq_valid;
-    reg [ISSUE_WIS_W-1:0] insq_wis;
-    ibuf_hz_t             insq_hz;
-    reg [CNTW-1:0]        insq_slot;
-    wire [CNTW-1:0] ins_slot = slots_count[ins_wis] - CNTW'(head_pop[ins_wis]);
-    always @(posedge clk) begin
-        insq_valid <= ~reset && ins_valid;
-        insq_wis   <= ins_wis;
-        insq_hz    <= ins_hz;
-        insq_slot  <= ins_slot;
-    end
-
-    wire [NUM_REGS_BITS-1:0] wb_rd = writeback_if.data.rd;
-    wire wb_any  = writeback_if.valid && (| writeback_if.data.eop_wis) && writeback_if.data.wb;
-    wire [GROW_W-1:0] wb_grow = grow_of(writeback_if.data.wis, wb_rd);
-    // an older entry of the writing warp, already reserved, writes the register too
-    wire [PER_ISSUE_WARPS-1:0] wb_keep_w;
-    wire wb_keep = | (wb_keep_w & writeback_if.data.eop_wis);
-    wire gclear  = wb_any && ~wb_keep;
-
-    // the entry written last cycle: its operands' busy bits, after this cycle's release
-    wire [NUM_OPDS-1:0][NUM_REGS_BITS-1:0] ins_opds = {insq_hz.rs3, insq_hz.rs2, insq_hz.rs1, insq_hz.rd};
-    wire [NUM_OPDS-1:0] ins_used = {insq_hz.used_rs, insq_hz.wb};
-    wire [NUM_OPDS-1:0] ins_pend;
-    wire [NUM_OPDS-1:0][GROW_W-1:0] ins_grow;
-    for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_ins
-        assign ins_grow[i] = grow_of(insq_wis, ins_opds[i]);
-        wire gb = gbusy[ins_grow[i]] && ~(gclear && (wb_grow == ins_grow[i]));
-        assign ins_pend[i] = ins_used[i] && ~is_zero(ins_opds[i]) && gb;
-    end
-    `UNUSED_VAR (insq_hz) // only its operands are looked up
-    wire ins_rsv = insq_valid && insq_hz.wb && ~is_zero(insq_hz.rd);
-
-    always @(posedge clk) begin
-        if (reset) begin
-            gbusy <= '0;
-        end else begin
-            if (gclear) begin
-                gbusy[wb_grow] <= 1'b0;
-            end
-            // an insertion's reservation wins over a release of the same row
-            if (ins_rsv) begin
-                gbusy[ins_grow[0]] <= 1'b1;
-            end
-        end
-    end
-
-`ifdef SIMULATION
-    `RUNTIME_ASSERT(~wb_any || gbusy[wb_grow],
-        ("invalid writeback register: wid=%0d, PC=0x%0h, tmask=%b, rd=%0d (#%0d)",
-            writeback_if.data.wis, to_fullPC(writeback_if.data.PC), writeback_if.data.tmask, wb_rd, writeback_if.data.uuid))
+`ifdef WB_GROUP_ENABLE
+    // a register group is released whole
+    wire [WB_CNT_BITS-1:0] wb_cnt = writeback_if.data.grp[WB_CNT_BITS-1:0];
+    wire [3:0] wb_rd_grp = (wb_cnt == 2) ? 4'hf : ((wb_cnt == 1) ? 4'h3 : 4'h1);
+    wire [NUM_REGS-1:0] wb_rd_onehot = NUM_REGS'(wb_rd_grp) << writeback_if.data.rd;
+`else
+    wire [NUM_REGS-1:0] wb_rd_onehot = NUM_REGS'(1) << writeback_if.data.rd;
 `endif
 
     for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_scoreboard
-        reg [NUM_XREGS-1:0] inuse_xregs, inuse_xregs_n;
-
-        // The head issues this cycle; the entry behind it becomes the head.
-        wire staging_fire = head_pop[w];
-
-        wire writeback_fire = writeback_if.valid && writeback_if.data.eop_wis[w];
-        wire wb_release = writeback_fire && writeback_if.data.wb;
-
-        // Per entry, its operands still waiting on a write; a writeback clears
-        // an operand unless an older entry of the warp writes the register too.
-        reg  [DEPTH-1:0][NUM_OPDS-1:0] pend;
-        wire [DEPTH-1:0][NUM_OPDS-1:0] pend_w;
-        wire [CNTW-1:0] count = slots_count[w];
-        // the entry written last cycle takes this cycle's lookup; it has not
-        // reserved its own register yet
-        wire [DEPTH-1:0] fresh;
-        wire [DEPTH-1:0] slot_writes;
-        for (genvar k = 0; k < DEPTH; ++k) begin : g_slot_writes
-            assign fresh[k] = insq_valid && (insq_wis == ISSUE_WIS_W'(w)) && (insq_slot == CNTW'(k));
-            assign slot_writes[k] = (CNTW'(k) < count) && ~fresh[k] && slots_hz[w][k].wb && (slots_hz[w][k].rd == wb_rd);
-        end
-        assign wb_keep_w[w] = | slot_writes;
-        for (genvar k = 0; k < DEPTH; ++k) begin : g_wake
-            wire older_writes;
-            if (k == 0) begin : g_head
-                assign older_writes = 1'b0;
-            end else begin : g_behind
-                assign older_writes = | slot_writes[k-1:0];
-            end
-            wire [NUM_OPDS-1:0][NUM_REGS_BITS-1:0] opds = {slots_hz[w][k].rs3, slots_hz[w][k].rs2,
-                                                           slots_hz[w][k].rs1, slots_hz[w][k].rd};
-            wire [NUM_OPDS-1:0] pend_k = fresh[k] ? ins_pend : pend[k];
-            for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_opd
-                assign pend_w[k][i] = pend_k[i] && ~(wb_release && ~older_writes && (opds[i] == wb_rd));
-            end
-        end
-
-        // an entry written this cycle gets its bits from next cycle's lookup
-        for (genvar k = 0; k < DEPTH; ++k) begin : g_pend
-            always @(posedge clk) begin
-                if (staging_fire && (k + 1 < DEPTH)) begin
-                    pend[k] <= pend_w[`MIN(k + 1, DEPTH - 1)];
-                end else begin
-                    pend[k] <= pend_w[k];
-                end
-            end
-        end
-
-        // Special-register dependency masks
-        wire [NUM_XREGS-1:0] ibf_xregs_mask = next_hz[w].rd_xregs | next_hz[w].wr_xregs;
-        wire [NUM_XREGS-1:0] stg_xregs_mask = head_hz[w].rd_xregs | head_hz[w].wr_xregs;
-
-        // Special registers are reserved at issue and released at writeback.
-        reg [NUM_XREGS-1:0] wb_inuse_xregs;
-        always @(*) begin
-            wb_inuse_xregs = inuse_xregs;
-            if (writeback_fire) begin
-                wb_inuse_xregs &= ~writeback_if.data.wr_xregs; // release special regs
-            end
-        end
-
-        always @(*) begin
-            inuse_xregs_n = wb_inuse_xregs;
-            if (staging_fire) begin
-                inuse_xregs_n |= head_hz[w].wr_xregs; // reserve special regs
-            end
-        end
-
-        // Readiness folds data hazards and FU-congestion into one flop; FU-lock
-        // is enforced downstream by masking the arbiter requests.
-        //
-        // Whether this warp issues this cycle is decided by the out_arb grant,
-        // which depends on every warp's operands_ready_r. Both outcomes are
-        // evaluated from state that does not depend on the grant, and
-        // staging_fire only selects:
-        //   hold: the head stays
-        //   fire: the head issues, the entry behind it moves up
-        // An entry written this cycle is checked the next, once it is in a slot.
-        wire stg_busy  = | pend_w[0];
-        wire ibf_busy  = | pend_w[`MIN(1, DEPTH - 1)];
-        wire stg_xbusy = | (wb_inuse_xregs & stg_xregs_mask);
-        wire ibf_xbusy = | (wb_inuse_xregs & ibf_xregs_mask);
-        // On fire the head reserves its special registers.
-        wire ibf_xrsv  = | (head_hz[w].wr_xregs & ibf_xregs_mask);
-
-        wire ibf_goingfull = fu_goingfull[next_hz[w].ex_type];
-        wire stg_goingfull = fu_goingfull[head_hz[w].ex_type];
-
-        wire hold_ready = head_valid[w] && ~(stg_busy || stg_xbusy) && ~stg_goingfull;
-        wire fire_ready = ISSUE_LOOKAHEAD && next_valid[w]
-                       && ~(ibf_busy || ibf_xbusy || ibf_xrsv)
-                       && ~ibf_goingfull;
-
-        wire operands_ready_n = staging_fire ? fire_ready : hold_ready;
-        reg operands_ready_r;
-
-    `ifdef SIMULATION
-        // Per-operand busy view of the head, for the stall trace.
-        wire [NUM_OPDS-1:0] operands_busy = pend_w[0];
-        wire xregs_busy = | (inuse_xregs & stg_xregs_mask);
-        `UNUSED_VAR (xregs_busy)
-    `endif
-
-        always @(posedge clk) begin
-            if (reset) begin
-                inuse_xregs <= '0;
-            end else begin
-                inuse_xregs <= inuse_xregs_n;
-            end
-        end
-
-        always @(posedge clk) begin
-            operands_ready_r <= operands_ready_n;
-        end
-
-        assign operands_ready[w] = operands_ready_r;
-
-    `ifdef SIMULATION
-        reg [31:0] timeout_ctr;
-
-        always @(posedge clk) begin
-            if (reset) begin
-                timeout_ctr <= '0;
-            end else begin
-                if (head_valid[w] && ~head_pop[w]) begin
-                `ifdef DBG_TRACE_PIPELINE
-                    `TRACE(4, ("%t: *** %s-stall: wid=%0d, PC=0x%0h, tmask=%b, cycles=%0d, opds_busy=%b, xregs_busy=%b (#%0d)\n",
-                        $time, INSTANCE_ID, w, to_fullPC(head_hz[w].PC), head_hz[w].tmask, timeout_ctr,
-                        operands_busy, xregs_busy, head_hz[w].uuid))
-                `endif
-                    timeout_ctr <= timeout_ctr + 1;
-                end else begin
-                    timeout_ctr <= '0;
-                end
-            end
-        end
-
-        `RUNTIME_ASSERT((timeout_ctr < STALL_TIMEOUT),
-            ("timeout: wid=%0d, PC=0x%0h, tmask=%b, cycles=%0d, inuse=%b (#%0d)",
-                w, to_fullPC(head_hz[w].PC), head_hz[w].tmask, timeout_ctr,
-                operands_busy, head_hz[w].uuid))
-
-        `RUNTIME_ASSERT(~writeback_fire || ((writeback_if.data.wr_xregs & ~inuse_xregs) == '0),
-            ("invalid writeback special register: wid=%0d, PC=0x%0h, tmask=%b, xregs=%b (#%0d)",
-                w, to_fullPC(writeback_if.data.PC), writeback_if.data.tmask, writeback_if.data.wr_xregs, writeback_if.data.uuid))
-    `endif
-
+        VX_scoreboard_table #(
+            .INSTANCE_ID (INSTANCE_ID)
+        ) inuse_table (
+            .clk            (clk),
+            .reset          (reset),
+            .wid            (ISSUE_WIS_W'(w)),
+            .fu_goingfull   (fu_goingfull),
+            .ibf_valid      (ibuffer_if[w].valid),
+            .ibf_ready      (ibuffer_if[w].ready),
+            .ibf_data       (ibuffer_if[w].data),
+            .stg_valid      (staging_if[w].valid),
+            .stg_ready      (staging_if[w].ready),
+            .stg_data       (staging_if[w].data),
+            .wb_valid       (writeback_if.valid),
+            .wb_eop         (writeback_if.data.eop_wis[w]),
+            .wb_wb          (writeback_if.data.wb),
+            .wb_rd          (writeback_if.data.rd),
+        `ifdef WB_GROUP_ENABLE
+            .wb_grp         (wb_cnt),
+        `endif
+            .wb_rd_onehot   (wb_rd_onehot),
+            .wb_wr_xregs    (writeback_if.data.wr_xregs),
+            .wb_PC          (writeback_if.data.PC),
+            .wb_tmask       (writeback_if.data.tmask),
+            .wb_uuid        (writeback_if.data.uuid),
+            .operands_ready (operands_ready[w])
+        );
     end
 
     wire [PER_ISSUE_WARPS-1:0] arb_valid_in;
+    wire [PER_ISSUE_WARPS-1:0][OUT_DATAW-1:0] arb_data_in;
+    wire [PER_ISSUE_WARPS-1:0] arb_ready_in;
 
     // FU lock: a sequence must not interleave with another warp at the same FU.
     // fu_locked ('1 = open, one-hot = locked) gates arb_valid_in so only the lock
@@ -348,7 +153,7 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // TCU alone, from its first uop to its last. The TCU block then sees each
     // WGMMA's uops without another warp's between them, while the other units
     // stay open. A WG_COMMIT passes: it uses no WGMMA state, and its warp could
-    // not run ahead otherwise. tcu_wait_r marks the warps whose head uop must
+    // not run ahead otherwise. tcu_wait_r marks the warps whose staged uop must
     // wait for the lock.
 `ifdef TCU_ISSUE_LOCK_ENABLE
     reg [PER_ISSUE_WARPS-1:0] tcu_wait_r;
@@ -364,7 +169,7 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     reg [PER_ISSUE_WARPS-1:0] yield_r;
     wire [PER_ISSUE_WARPS-1:0] staging_yield_vec;
     for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_staging_yield
-        assign staging_yield_vec[w] = uop_hint_continue(head_hz[w].fu_lock, head_hz[w].fu_unlock);
+        assign staging_yield_vec[w] = uop_hint_continue(staging_if[w].data.fu_lock, staging_if[w].data.fu_unlock);
     end
     wire [PER_ISSUE_WARPS-1:0] yield_reqs = arb_valid_in & staging_yield_vec;
     wire [PER_ISSUE_WARPS-1:0] req_below;
@@ -380,11 +185,29 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire [PER_ISSUE_WARPS-1:0] yield_r = '0;
 `endif
 
-    for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_arb_valid_in
+    for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_arb_data_in
         // operands_ready carries data-hazard + FU-congestion; fu_locked adds the
         // FU-lock gate so only the lock holder is requested during a sequence.
-        assign arb_valid_in[w] = head_valid[w] && operands_ready[w] && fu_locked[w] && ~tcu_wait_r[w] && ~yield_r[w];
-        assign head_pop[w] = arb_valid_in[w] && arb_ready_in[w];
+        assign arb_valid_in[w] = staging_if[w].valid && operands_ready[w] && fu_locked[w] && ~tcu_wait_r[w] && ~yield_r[w];
+
+        assign arb_data_in[w] = {
+            staging_if[w].data.uuid,
+            staging_if[w].data.cta_id,
+            staging_if[w].data.tmask,
+            staging_if[w].data.PC,
+            staging_if[w].data.ex_type,
+            staging_if[w].data.op_type,
+            staging_if[w].data.op_args,
+            staging_if[w].data.wb,
+            staging_if[w].data.wr_xregs,
+            staging_if[w].data.used_rs,
+            staging_if[w].data.rd,
+            staging_if[w].data.bytesel,
+            staging_if[w].data.rs1,
+            staging_if[w].data.rs2,
+            staging_if[w].data.rs3
+        };
+        assign staging_if[w].ready = arb_ready_in[w] && operands_ready[w];
     end
 
     localparam LOG_NUM_REQS = `LOG2UP(PER_ISSUE_WARPS);
@@ -395,67 +218,31 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire                    arb_ready;
 
     // Matrix arbiter scales better past 8 requesters; RR is cheaper below that.
-    // Past 16 the matrix goes two-level: its state would grow with the square
-    // of the warps.
-    if (PER_ISSUE_WARPS > 16) begin : g_out_arb2
-        VX_matrix2_arbiter #(
-            .NUM_REQS (PER_ISSUE_WARPS),
-            .STICKY   (1) // Greedy
-        ) out_arb (
-            .clk          (clk),
-            .reset        (reset),
-            .requests     (arb_valid_in),
-            .grant_valid  (arb_valid),
-            .grant_index  (arb_index),
-            .grant_onehot (arb_onehot),
-            .grant_ready  (arb_ready)
-        );
-    end else begin : g_out_arb
-        // The grant enables the staging registers, and through them selects each
-        // warp's next readiness (VX_scoreboard_table), so the RR arbiter finds the
-        // next request with OR trees: a few levels where its carry chains take
-        // about eight. Same grants.
-        VX_generic_arbiter #(
-            .NUM_REQS (PER_ISSUE_WARPS),
-            .TYPE     ((PER_ISSUE_WARPS > 8) ? "M" : "R"),
-            .STICKY   (1), // Greedy
-            .OR_TREE  (1)
-        ) out_arb (
-            .clk          (clk),
-            .reset        (reset),
-            .requests     (arb_valid_in),
-            .grant_valid  (arb_valid),
-            .grant_index  (arb_index),
-            .grant_onehot (arb_onehot),
-            .grant_ready  (arb_ready)
-        );
-    end
+    // The grant enables the staging registers, and through them selects each
+    // warp's next readiness (VX_scoreboard_table), so the RR arbiter finds the
+    // next request with OR trees: a few levels where its carry chains take
+    // about eight. Same grants.
+    VX_generic_arbiter #(
+        .NUM_REQS (PER_ISSUE_WARPS),
+        .TYPE     ((PER_ISSUE_WARPS > 8) ? "M" : "R"),
+        .STICKY   (1), // Greedy
+        .OR_TREE  (1)
+    ) out_arb (
+        .clk          (clk),
+        .reset        (reset),
+        .requests     (arb_valid_in),
+        .grant_valid  (arb_valid),
+        .grant_index  (arb_index),
+        .grant_onehot (arb_onehot),
+        .grant_ready  (arb_ready)
+    );
 
     wire valid_out_w;
     wire [OUT_DATAW-1:0] data_out_w;
     wire ready_out_w;
 
-    // The granted warp's head instruction is read from the buffer's RAM.
-    assign read_wis    = ISSUE_WIS_W'(arb_index);
     assign valid_out_w = arb_valid;
-    assign data_out_w  = {
-        read_data.uuid,
-        read_data.cta_id,
-        read_data.tmask,
-        read_data.PC,
-        read_data.ex_type,
-        read_data.op_type,
-        read_data.op_args,
-        read_data.wb,
-        read_data.wr_xregs,
-        read_data.used_rs,
-        read_data.rd,
-        read_data.bytesel,
-        read_data.rs1,
-        read_data.rs2,
-        read_data.rs3
-    };
-    `UNUSED_VAR ({read_data.wid, read_data.rd_xregs, read_data.fu_lock, read_data.fu_unlock})
+    assign data_out_w  = arb_data_in[arb_index];
 
     for (genvar i = 0; i < PER_ISSUE_WARPS; ++i) begin : g_arb_ready_in
         assign arb_ready_in[i] = ready_out_w && arb_onehot[i];
@@ -472,9 +259,9 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire [PER_ISSUE_WARPS-1:0] staging_fu_lock_vec;
     wire [PER_ISSUE_WARPS-1:0] staging_fu_unlock_vec;
     for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_staging_fu_lock
-        assign staging_ex_vec[w]        = head_hz[w].ex_type;
-        assign staging_fu_lock_vec[w]   = head_hz[w].fu_lock;
-        assign staging_fu_unlock_vec[w] = head_hz[w].fu_unlock;
+        assign staging_ex_vec[w]        = staging_if[w].data.ex_type;
+        assign staging_fu_lock_vec[w]   = staging_if[w].data.fu_lock;
+        assign staging_fu_unlock_vec[w] = staging_if[w].data.fu_unlock;
     end
 
     wire [EX_BITS-1:0] issue_ex = staging_ex_vec[arb_index];
@@ -512,20 +299,19 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
 
     wire [PER_ISSUE_WARPS-1:0] tcu_closed_n, tcu_wait_n;
     for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_tcu_lock
-        wire is_tcu      = (head_hz[w].ex_type == EX_TCU)
-                        && (head_hz[w].op_type != INST_OP_BITS'(INST_TCU_WG_COMMIT));
-        wire is_tcu_next = (next_hz[w].ex_type == EX_TCU)
-                        && (next_hz[w].op_type != INST_OP_BITS'(INST_TCU_WG_COMMIT));
-        assign tcu_holds[w] = is_tcu && ~head_hz[w].fu_unlock;
-        assign tcu_frees[w] = is_tcu && head_hz[w].fu_unlock;
-        // The warp that issues moves its next uop to the head; its own uop
-        // leaves the TCU open to it. The others see another warp's acquire or
-        // release.
+        wire is_tcu      = (staging_if[w].data.ex_type == EX_TCU)
+                        && (staging_if[w].data.op_type != INST_OP_BITS'(INST_TCU_WG_COMMIT));
+        wire is_tcu_next = (ibuffer_if[w].data.ex_type == EX_TCU)
+                        && (ibuffer_if[w].data.op_type != INST_OP_BITS'(INST_TCU_WG_COMMIT));
+        assign tcu_holds[w] = is_tcu && ~staging_if[w].data.fu_unlock;
+        assign tcu_frees[w] = is_tcu && staging_if[w].data.fu_unlock;
+        // The warp that issues stages its next uop; its own uop leaves the TCU
+        // open to it. The others see another warp's acquire or release.
         wire keeps  = tcu_closed_r[w] && ~is_tcu;
         wire others = tcu_acquire || (tcu_closed_r[w] && ~tcu_release);
-        wire staged = head_valid[w] && is_tcu;
+        wire staged = staging_if[w].valid ? is_tcu : is_tcu_next;
         assign tcu_closed_n[w] = arb_ready_in[w] ? keeps : others;
-        assign tcu_wait_n[w]   = arb_ready_in[w] ? (keeps && next_valid[w] && is_tcu_next) : (others && staged);
+        assign tcu_wait_n[w]   = arb_ready_in[w] ? (keeps && is_tcu_next) : (others && staged);
     end
 
     always @(posedge clk) begin
