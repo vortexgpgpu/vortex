@@ -662,9 +662,15 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 	state.remain_addrs = state.addr_list.size();
 }
 
+static bool amo_is_lr(const instr_trace_t *trace) {
+  const auto *amo_type = std::get_if<AmoType>(&trace->op_type);
+  return amo_type && (*amo_type == AmoType::LR);
+}
+
 // An atomic with an active lane whose address (rs1) is not aligned to the
-// access size, or a register-pair atomic with one in the stack window
-// (StackInterleave::splits), performs no access from that lane's packet on:
+// access size, a register-pair atomic with one in the stack window
+// (StackInterleave::splits), or an atomic other than LR with one in the I/O
+// window (in_io_window), performs no access from that lane's packet on:
 // its warp traps through the atomic's check, and the instruction's later
 // packets fault too. Its earlier packets go to memory. The faulted lanes leave
 // the mask, so they write nothing.
@@ -682,7 +688,7 @@ void LsuUnit::check_amo(uint32_t b, instr_trace_t* trace) {
 		from = 0;
 	} else {
 		for (uint32_t t = 0; t < num_threads; ++t) {
-      if (trace->tmask.test(t) && ((rs1_data[t].u % size) != 0 || StackInterleave::splits(rs1_data[t].u, size))) {
+      if (trace->tmask.test(t) && ((rs1_data[t].u % size) != 0 || StackInterleave::splits(rs1_data[t].u, size) || (!amo_is_lr(trace) && in_io_window(rs1_data[t].u)))) {
         from = t - (t % VX_CFG_NUM_LSU_LANES);
         break;
       }
