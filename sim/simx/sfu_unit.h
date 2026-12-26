@@ -121,6 +121,25 @@ public:
 	void on_tick();
 	bool busy() const;
 
+#ifdef FENCE_DCACHE_PATH
+  // None of the core's requests is on the dcache path past its ports: in the
+  // dMMU lanes, on the links, or in the dcache's input stages.
+  // A level still on its way counts as busy, whichever ticks first.
+  bool dcache_path_idle() const {
+    for (uint32_t busy : dcache_path_busy_) {
+      if (busy != 0) {
+        return false;
+      }
+    }
+    for (auto &in : dcache_path_idle_in) {
+      if (in.size() != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+#endif
+
 private:
 	uint32_t latency_of(const instr_trace_t* trace) const;
 

@@ -58,6 +58,9 @@ public:
   // channel traffic is visible to the platform, so this covers the rest.
   bool busy() const;
 
+  // Invalidate every entry: a satp commit (Cluster::set_mmu_satp).
+  void flush();
+
   // Distinct L1 miss stations one shared entry can serve.
   static constexpr size_t MAX_REQUESTERS_PER_ENTRY = 4;
 
@@ -74,6 +77,7 @@ private:
     uint64_t vpn = 0;
     uint64_t ppn = 0;
     uint16_t flags = 0;
+    uint8_t level = 0; // 1: a 2 MB entry, tagged by vpn >> TLB_VPN_LEVEL_BITS
   };
 
   struct MshrEntry {
@@ -87,13 +91,14 @@ private:
 
   bool lookup(uint64_t vpn, uint64_t* ppn, uint16_t* flags, uint8_t* level);
   void fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level);
+  void fill_set(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level);
 
   uint32_t num_clients_;
   uint32_t num_sets_;
   uint32_t rr_client_ = 0;
   uint32_t rr_walk_ = 0;    // first MSHR entry the next walk issue tries
 
-  std::vector<std::vector<Entry>> sets_;   // [set][way], 4KB entries
+  std::vector<std::vector<Entry>> sets_;   // [set][way], 4KB (+ 2 MB with L2_TLB_MEGA_IN_SET) entries
   Tlb                             mega_;   // megapage side array
   std::vector<MshrEntry>          mshr_;
   // Lookup pipe: entries carry their ready-cycle so a lookup completes
