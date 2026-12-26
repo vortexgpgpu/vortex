@@ -117,6 +117,8 @@ CONFIGS="-DVX_CFG_L2_ENABLE -DVX_CFG_DCACHE_SIZE=8192" PREFIX=build_4c_u280 NUM_
 
 The build is complete when the bitstream file `vortex_afu.xclbin` exists in `<prefix directory name><platform baseName>hw|hw_emu/bin`.
 
+To trade build time for timing closure, `IMPL_STRATEGY=<strategy>` names a Vivado implementation strategy (e.g. `Performance_ExplorePostRoutePhysOpt`; unset, vpl uses the platform's own), and `IMPL_PLACE_DIRECTIVE=<directive>` overrides the placer directive (e.g. `SSI_BalanceSLLs` for a design that crosses SLRs). The directive is applied after the strategy, which would otherwise reset it.
+
 ### Enable Host Memory Access (required on hardware)
 
 The Vortex AFU is driven by an on-chip **Command Processor (CP)** that fetches its
