@@ -6,10 +6,30 @@ objects, which the link concatenates into one .note.vortex section, give the
 maxima; other owners' notes are skipped; no note gives no record.
 """
 import os
+import re
 import struct
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sw', 'kernel', 'scripts'))
+
+def _source_root():
+    """The source tree: this file's parent in the source tree, else the
+    VORTEX_HOME a configured build tree records (configure copies ci/*.py
+    into the build tree, but not sw/kernel/scripts)."""
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if os.path.isfile(os.path.join(here, 'sw', 'kernel', 'scripts', 'vxbin.py')):
+        return here
+    try:
+        with open(os.path.join(here, 'config.mk')) as fh:
+            for line in fh:
+                m = re.match(r"\s*VORTEX_HOME\s*[?:]?=\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return here
+
+
+sys.path.insert(0, os.path.join(_source_root(), 'sw', 'kernel', 'scripts'))
 import vxbin  # noqa: E402
 
 
