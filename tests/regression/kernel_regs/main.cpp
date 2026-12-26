@@ -14,6 +14,11 @@
 // device loading it must fail with VX_ERR_KERNEL_REGS, before anything runs.
 // An image without the register record (a compiler that predates it) loads
 // anywhere; on a smaller device the test then stops before the launch.
+//
+// Where it runs, the kernel also reports the warps the CTA dispatcher keeps
+// resident for its register count (VX_CSR_RESIDENT_WARPS), which must equal
+// the runtime's occupancy query (vx_kernel_get_max_block_size): what the
+// runtime sizes launches by is what the hardware holds.
 
 #include "common.h"
 #include <vortex2.h>
@@ -110,7 +115,8 @@ int main(int argc, char **argv) {
 
   vx_buffer_h src_buf = nullptr, dst_buf = nullptr;
   CHECK(vx_buffer_create(dev, buf_size, VX_MEM_READ, &src_buf));
-  CHECK(vx_buffer_create(dev, buf_size, VX_MEM_WRITE, &dst_buf));
+  // one more word for the resident-warp count the kernel reports
+  CHECK(vx_buffer_create(dev, buf_size + sizeof(uint32_t), VX_MEM_WRITE, &dst_buf));
 
   kernel_arg_t kernel_arg{};
   kernel_arg.num_points = num_points;
@@ -120,7 +126,7 @@ int main(int argc, char **argv) {
   vx_kernel_h kern = nullptr;
   CHECK(vx_module_get_kernel(mod, "main", &kern));
 
-  std::vector<uint32_t> h_src(num_points), h_dst(num_points, 0);
+  std::vector<uint32_t> h_src(num_points), h_dst(num_points + 1, 0);
   for (uint32_t i = 0; i < num_points; ++i) {
     h_src[i] = 0x1000u * i + 7;
   }
@@ -140,7 +146,7 @@ int main(int argc, char **argv) {
 
   vx_event_h launch_ev = nullptr, read_ev = nullptr;
   CHECK(vx_enqueue_launch(q, &li, 0, nullptr, &launch_ev));
-  CHECK(vx_enqueue_read(q, h_dst.data(), dst_buf, 0, buf_size, 1, &launch_ev, &read_ev));
+  CHECK(vx_enqueue_read(q, h_dst.data(), dst_buf, 0, buf_size + sizeof(uint32_t), 1, &launch_ev, &read_ev));
   CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
 
   int errors = 0;
@@ -151,6 +157,17 @@ int main(int argc, char **argv) {
       }
       ++errors;
     }
+  }
+
+  // The runtime's occupancy for this kernel against the dispatcher's.
+  uint32_t bx = 0, fit = 0, bz = 0;
+  CHECK(vx_kernel_get_max_block_size(kern, &bx, &fit, &bz));
+  const uint32_t resident = h_dst[num_points];
+  std::printf("resident warps: runtime %u, hardware %u (%u registers per thread)\n",
+              fit, resident, KERNEL_REGS);
+  if (resident != fit) {
+    std::printf("*** the runtime reports %u resident warps, the dispatcher holds %u\n", fit, resident);
+    ++errors;
   }
 
   vx_event_release(read_ev);

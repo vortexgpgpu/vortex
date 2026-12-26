@@ -111,6 +111,30 @@ tests:
   - rtlsim
   app: kernel_regs
   configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256"
+# Occupancy: the warps the CTA dispatcher keeps resident for the kernel's
+# register count (VX_CSR_RESIDENT_WARPS, read by the kernel) equal the runtime's
+# (vx_kernel_get_max_block_size), on register files holding half the warps: a
+# 32-register kernel on a 32-register device, and a kernel naming x255 (every
+# register) on a 256-register one.
+- id: kernel-regs-fit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=256"
+  env: {KERNEL_WIN: 0}
+  shape:
+    warps: 16
+- id: kernel-regs-rwin256-fit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  shape:
+    warps: 16
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own

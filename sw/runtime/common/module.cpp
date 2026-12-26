@@ -19,6 +19,7 @@
 
 #include "vortex2_internal.h"
 #include "common.h"    // CACHE_BLOCK_SIZE
+#include "occupancy.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -273,23 +274,19 @@ vx_result_t Kernel::create(Module* mod, uint64_t pc, uint32_t num_regs, Kernel**
     return VX_SUCCESS;
 }
 
-// Mirrors the CTA dispatcher: warp w fits iff (w / parts + 1) * R <= rows.
+// The warps of this kernel whose registers the register file holds: the CTA
+// dispatcher's rule (vx::gpr_fit_warps) at the kernel's register count, where
+// 0 is every register the device has (VX_CAPS_NUM_RV_REGS).
 vx_result_t Kernel::max_resident_warps(uint32_t* out) {
     if (!out) return VX_ERR_INVALID_VALUE;
     auto* dev = module_->device();
-    uint64_t nw = 0, rows = 0, parts = 0, isa = 0;
+    uint64_t nw = 0, rows = 0, parts = 0, set_regs = 0;
     vx_result_t r;
     if ((r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS) return r;
     if ((r = dev->query_caps(VX_CAPS_REG_FILE_ROWS, &rows)) != VX_SUCCESS) return r;
     if ((r = dev->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS) return r;
-    if ((r = dev->query_caps(VX_CAPS_ISA_FLAGS, &isa)) != VX_SUCCESS) return r;
-    uint64_t fit = nw;
-    if (rows != 0 && parts != 0) {
-        const uint64_t all = (isa & VX_ISA_STD_F) ? 64 : 32;
-        const uint64_t regs = (num_regs_ == 0) ? all : (num_regs_ & 0xff);
-        fit = std::min(fit, (rows / regs) * parts);
-    }
-    *out = (uint32_t)fit;
+    if ((r = dev->query_caps(VX_CAPS_NUM_RV_REGS, &set_regs)) != VX_SUCCESS) return r;
+    *out = (uint32_t)gpr_fit_warps(nw, rows, parts, set_regs, num_regs_);
     return VX_SUCCESS;
 }
 

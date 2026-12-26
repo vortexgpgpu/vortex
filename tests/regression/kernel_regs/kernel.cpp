@@ -14,6 +14,11 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   auto src = reinterpret_cast<const uint32_t *>(arg->src_addr);
   auto dst = reinterpret_cast<uint32_t *>(arg->dst_addr);
   uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
+  // The warps of this kernel whose registers the register file holds, as the
+  // CTA dispatcher counts them from the kernel's register count: the host
+  // checks it against the runtime's occupancy query.
+  if (gid == 0)
+    dst[arg->num_points] = vx_resident_warps();
   if (gid >= arg->num_points)
     return;
   uint32_t a = src[gid];
