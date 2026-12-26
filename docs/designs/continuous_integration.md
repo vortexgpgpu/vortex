@@ -763,6 +763,7 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run, a push to the default branch and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`) |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
+| `fsim-cache` | after a default-branch run's cells, deletes every fsim class cache entry but the newest of each cell on this toolchain, then the least recently used until the rest fit 4 GB (`ci/fsim_cache_prune.py`); advisory, and no job needs it |
 | `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
@@ -825,7 +826,18 @@ digests) across runs:
   whole from the store does not touch the classes it was built from, so a trim
   by last use would drop the classes the next RTL change needs. It is saved
   under a new key only when the cell compiled a class or model the restored
-  store lacked;
+  store lacked, and only on the default branch. Entries are immutable, so each
+  save adds one (about 200 MB) and a restore takes the newest: saved per cell
+  on every pull request push, they would fill the repository's 10 GB cache
+  budget and push out the default branch's toolchain, third_party and runtimes
+  entries.
+  A pull request restores the default branch's stores and compiles only the
+  classes its change touched;
+- after the default branch's cells, the `fsim-cache` job deletes every entry
+  that is not the newest of its cell on this toolchain, then the least
+  recently used until the rest fit `FSIM_CACHE_BUDGET` (4 GB). A deleted
+  entry is one no restore key would pick, or, over the budget, one whose cell
+  falls back to a store of its category or toolchain;
 - nothing that changes per run is set in an `FSIM_*` or `FOLDSIM_*` variable:
   fsim takes those as build settings and keys its models on them, so a per-run
   value would miss the model cache every time. `FSIM_THREADS=2`: a hosted runner's 4 vCPUs are 2 cores,
@@ -837,8 +849,12 @@ and time per engine to the job summary.
 time exceeds its budget into shards (`testcase.py shard_plan`), on the newest
 `runtimes-<table>-*` cache entry, or on the committed `ci/runtimes.json` until one
 exists. `<table>` is the committed table's git hash, so committing a new table
-starts the recorded chain over from it. A sharded cell restores that same entry
-before `pytest --shard`, so the plan and the shards split identically. A cell's
+starts the recorded chain over from it. `plan` uploads the table it split on as
+the run's `runtimes` artifact, and a sharded cell downloads it before `pytest
+--shard`, so the plan and the shards split identically. Not the cache entry:
+GitHub can evict it while the shards wait in the queue, which takes hours on a
+busy day, and a shard that read another table would split its cell
+differently from its siblings. A cell's
 pytest is interrupted at 170 minutes, before the job's 180-minute timeout, so it
 still writes its junit report and a shard that ran too long records what it
 finished. A failed case only raises its recorded time: a case that fails in
