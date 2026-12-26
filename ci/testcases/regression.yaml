@@ -863,6 +863,17 @@ tests:
   - simx
   app: vecadd
   flags: --nohup
+# Block-level reduction with more warps in the block than lanes in a warp
+# (8 warps of 4 threads): the first warp must fold in every warp's partial,
+# not only the first warp_size of them.
+- id: dotproduct2-w8t4
+  via: blackbox
+  drivers:
+  - simx
+  app: dotproduct2
+  shape:
+    warps: 8
+    threads: 4
 - id: reopen-1
   via: blackbox
   drivers:
