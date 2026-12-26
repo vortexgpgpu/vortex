@@ -403,8 +403,11 @@ vx_result_t vx_device_mpm_query   (vx_device_h dev, uint32_t mpm_class,
 vx_result_t vx_device_dump_perf   (vx_device_h dev, FILE* stream);
 
 // Compute the maximum-occupancy block / grid for `global_dim` work
-// items on this device. block[i] = device's natural per-warp / per-
-// core dimension (num_threads, num_warps, 1); grid[i] = ceil(global / block).
+// items on this device, for any kernel: block[i] = (num_threads, W, 1), where
+// W is the warps a core's register file holds for a kernel that uses every
+// register (num_warps with the default register file); a 1D block folds W
+// onto axis 0. grid[i] = ceil(global / block). A kernel that uses fewer
+// registers fits more warps: vx_kernel_max_occupancy_grid sizes for it.
 // `block_out` and `grid_out` must both be at least `ndim` elements.
 vx_result_t vx_device_max_occupancy_grid (vx_device_h dev, uint32_t ndim,
                                           const uint32_t* global_dim,
