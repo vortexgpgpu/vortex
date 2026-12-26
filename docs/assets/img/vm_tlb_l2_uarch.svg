@@ -44,6 +44,7 @@
   <text x="265" y="150" class="t" text-anchor="middle">Lookup pipe</text>
   <text x="265" y="170" class="ts" text-anchor="middle">VX_pipe_buffer</text>
   <text x="265" y="186" class="ts" text-anchor="middle">LATENCY stages · 1 req/cycle</text>
+  <text x="265" y="202" class="ts" text-anchor="middle">× L2_TLB_NUM_PORTS</text>
 
   <rect x="180" y="250" width="170" height="56" rx="6" class="blk"/>
   <text x="265" y="273" class="t" text-anchor="middle">Occupancy</text>
@@ -57,6 +58,7 @@
   <text x="520" y="220" class="t" text-anchor="middle">Set array</text>
   <text x="520" y="240" class="ts" text-anchor="middle">LUTRAM · 4 KB pages</text>
   <text x="520" y="256" class="ts" text-anchor="middle">NUM_SETS × NUM_WAYS</text>
+  <text x="520" y="272" class="ts" text-anchor="middle">a read copy per lookup port</text>
 
   <rect x="680" y="190" width="170" height="90" rx="6" class="blk"/>
   <text x="765" y="220" class="t" text-anchor="middle">Way compare</text>
@@ -89,7 +91,7 @@
   <rect x="920" y="440" width="170" height="70" rx="6" class="blk"/>
   <text x="1005" y="466" class="t" text-anchor="middle">Rsp arb</text>
   <text x="1005" y="486" class="ts" text-anchor="middle">VX_stream_arb 2 → 1</text>
-  <text x="1005" y="500" class="ts" text-anchor="middle">OUT_BUF 2</text>
+  <text x="1005" y="500" class="ts" text-anchor="middle">OUT_BUF 2 · one per port</text>
 
   <!-- wires -->
   <path d="M 40 165 L 180 165" class="wva"/>
