@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2)
+  (`VX_CFG_L2_TLB_MEGA_IN_SET`, off).** *Why:* Past the 8-entry superpage array every 2 MB miss walked. A 4096² random
+  texture fetch at 16 SMs (rtx5080, SimX, 2026-12-25) ran 19.7× faster, for +1.0K LUT (Beacon `vm`).
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.
@@ -409,6 +412,22 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **CI jobs that miss the third_party cache build it.** Only the prepare job still saves it. *Why:* master's matrix jobs
+  started six hours after `setup` saved the entry, GitHub had evicted it under the 10 GB budget, and 44 jobs ran on the
+  bare checkout: no `softfloat_types.h` for SimX, no cvfpu sources for lint.
+- **SimX uncached requests at a cache with one bank per memory port.** The memory arbiter's bypass input holds 2 requests,
+  the output buffer `VX_cache_bypass` passes them to. *Why:* SimX gave it the 16-entry bank request FIFO, so OM exports
+  queued past the D-cache and the core retired its last stores early; `sim_graphics:om` SimX-RTL gap -4.03% to -1.39%.
+- **`VX_CSR_FRAG_MASK` is the sample coverage again; early-Z survivors are `VX_CSR_FRAG_ZMASK` (0xCE5, `vx_frag_zmask()`).**
+  *Why:* as bits [7:4] of `FRAG_MASK` they made a covered 4x pixel read 0xff, which vortexpipe takes as its coverage, so
+  centroid inputs, `gl_SampleMaskIn` and sample-rate shading went wrong under MSAA (`isa-1-s7`, `isa-1-s11`).
+- **SimX state across launches.** As in the RTL, TLBs and walk cache survive a launch, each satp commit flushes them, and
+  CTA round-robin carries over. *Why:* SimX flushed them and restarted dispatch at core 0 every launch. `cache_ways`, 2 cores,
+  VM: walks 44 to 34 (RTL 34), cycles gap 30% to 0.6%.
+- **CI shards and the cache budget.** A sharded cell downloads the runtimes table its plan split on from the run's artifacts,
+  not the cache, and only the default branch saves fsim class stores; the `fsim-cache` job keeps the newest store of each
+  cell within 4 GB. *Why:* pull requests saved about 200 MB per cell per push, so the repository's caches passed GitHub's
+  10 GB budget and an evicted runtimes entry failed all 34 sharded cells of a master run after a 3-hour queue.
 - **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.

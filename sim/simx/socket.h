@@ -151,7 +151,7 @@ public:
   SimPortIn<TlbRsp> &tlb_fill_in(uint32_t mmu);
 
   // The device satp (Cluster::set_mmu_satp): each socket MMU flushes its TLB
-  // on an actual change.
+  // on every commit.
   void set_satp(uint64_t satp);
 #endif
 
