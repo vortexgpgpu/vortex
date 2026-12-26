@@ -1186,6 +1186,114 @@ void kernel_amo_misaligned(kernel_arg_t* __UNIFORM__ arg) {
   ((volatile uint32_t*)base)[AMO_MIS_BYTES / 4 - 1] = flags;
 }
 
+// An atomic to the I/O window traps with a store/AMO access fault (7) and
+// performs nothing: its rd keeps its value. One lane in the window faults the
+// whole instruction, and a misaligned lane anywhere in it takes the
+// misaligned trap (6) instead. LR is a load: it reads the window without a
+// trap. An aligned atomic to ordinary memory after them still performs
+// (word 3). Where the window lane is in a later LSU packet, the packets ahead
+// of it perform (word 6).
+void kernel_amo_io(kernel_arg_t* __UNIFORM__ arg) {
+  auto per_hart = (uint32_t*)arg->per_hart_addr;
+  const uint32_t hid  = hart_id();
+  const uint32_t lane = hid % VX_CFG_NUM_THREADS;
+  const uintptr_t base = (uintptr_t)arg->shared_addr + hid * AMO_MIS_BYTES;
+  const uintptr_t io   = AMO_IO_ADDR;
+  uintptr_t saved_mtvec;
+  asm volatile ("csrr %0, mtvec" : "=r"(saved_mtvec));
+  __syncthreads();
+  asm volatile ("csrw mtvec, %0" :: "r"(&amo_misaligned_handler));
+
+  uint32_t ca = 0, cb = 0, cc = 0, cd = 0, ce = 0, cf = 0, cl = 0, cg = 0, cp = 0;
+  bool ok = false, precise = true;
+  uint32_t flags = 0;
+  {
+    register uintptr_t a asm("a4") = io;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", ca, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 1u : 0u;
+  }
+  {
+    register uintptr_t a asm("a4") = io;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 3;
+    AMO_MIS_TRY("amoswap.w a2, a5, (a4)", cb, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 2u : 0u;
+  }
+  {
+    register uintptr_t a asm("a4") = io;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 9;
+    AMO_MIS_TRY("sc.w a2, a5, (a4)", cc, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 4u : 0u;
+  }
+#if VX_CFG_XLEN == 64
+  {
+    register uintptr_t a asm("a4") = io;
+    register uint64_t rd asm("a2") = AMO_MIS_RD;
+    register uint64_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.d a2, a5, (a4)", cd, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 8u : 0u;
+  }
+#else
+  flags |= 8u;
+#endif
+  {
+    // lane 0 alone in the window: the whole warp traps and no lane writes
+    // (word 4)
+    register uintptr_t a asm("a4") = (lane == 0) ? io : base + 16;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", ce, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 16u : 0u;
+  }
+  {
+    // lane 0 in the window, lane 1 misaligned: the misaligned trap is taken,
+    // and no lane writes (word 5)
+    register uintptr_t a asm("a4") = (lane == 0) ? io : base + ((lane == 1) ? 22 : 20);
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", cf, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 32u : 0u;
+  }
+  {
+    // LR reads the window without a trap
+    register uintptr_t a asm("a4") = io;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    AMO_MIS_TRY("lr.w a2, (a4)", cl, ok, precise, "+r"(rd) : "r"(a) : "t0", "memory");
+    flags |= ok ? 64u : 0u;
+  }
+  {
+    register uintptr_t a asm("a4") = base + 12;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", cg, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == amo_mis_word(hid, 3)) ? 128u : 0u;
+  }
+  {
+    // the window lane opens the warp's second LSU packet: the first packet's
+    // lanes perform (word 6), the rest do not; its cause is checked here (a
+    // warp of one packet has no lane in the window and does not trap)
+    const bool two = (VX_CFG_NUM_THREADS > VX_CFG_NUM_LSU_LANES);
+    register uintptr_t a asm("a4") = (lane == VX_CFG_NUM_LSU_LANES) ? io : base + 24;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", cp, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    const bool done = (lane < VX_CFG_NUM_LSU_LANES);
+    flags |= (ok && cp == (two ? AMO_ACC_CAUSE_AMO : 0u)
+              && rd == (done ? amo_mis_word(hid, 6) : AMO_MIS_RD)) ? 512u : 0u;
+  }
+  flags |= precise ? 256u : 0u;
+  __syncthreads();
+  asm volatile ("csrw mtvec, %0" :: "r"(saved_mtvec));
+  // causes in 4-bit fields: amoadd, amoswap, sc, amoadd.d, one lane, one lane
+  // and a misaligned lane, lr, aligned
+  per_hart[hid] = (ca & 15) | ((cb & 15) << 4) | ((cc & 15) << 8) | ((cd & 15) << 12)
+                | ((ce & 15) << 16) | ((cf & 15) << 20) | ((cl & 15) << 24) | ((cg & 15) << 28);
+  ((volatile uint32_t*)base)[AMO_MIS_BYTES / 4 - 1] = flags;
+}
+
 // 20) LR/SC reservations are per hart (16 without Zacas).
 //   In every warp, thread 0 reserves its warp's word with an LR. Then every
 //   other thread of the warp issues an SC to that word without ever having
@@ -1485,6 +1593,7 @@ static const PFN_Kernel sc_tests[] = {
   kernel_amo_line_burst,     // atomics to distinct words of cold lines, in bursts
   kernel_amoadd_mixed,       // lanes of one atomic split between local and global memory
   kernel_amo_misaligned,     // misaligned atomics trap precisely
+  kernel_amo_io,             // atomics to the I/O window fault
 #if AMO64_TESTS
   kernel_amo64_lmem_stream,  // pair atomics back to back into local memory
 #endif
