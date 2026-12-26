@@ -72,7 +72,8 @@
     "VX_CFG_L2_LINE_SIZE": 128,
     "VX_CFG_L2_SECTOR_SIZE": 64,
     "VX_CFG_NUM_RASTER_CORES": 1,
-    "VX_CFG_L2_TLB_MEGA_IN_SET": 1
+    "VX_CFG_L2_TLB_MEGA_IN_SET": 1,
+    "VX_CFG_L2_TLB_NUM_PORTS": 4
   },
   "platform": {
     "VX_CFG_PLATFORM_MEMORY_NUM_BANKS": 32,
@@ -145,6 +146,7 @@
     "RTCACHE_SIZE, RTCACHE_NUM_WAYS, RTCACHE_MSHR_SIZE": "RT core node and leaf reads pass a per-TPC L0 (16 node and 16 leaf entries) and then the SM's L1 (Taranco and Gonzalez, arXiv 2612.32527 Secs. V-VI, GA104; about 88 KB of L1 usable while tracing), which is 128 KB per SM and 4-way on GB203 (RTX Blackwell whitepaper App. B; ibid. Sec. VI-B). The RTCache takes the L1's capacity and associativity. Misses in flight: 64, the RT-unit MSHR count of Vulkan-Sim (Saed et al., MICRO 2022, Table III); in SimX on this profile (1 SM, a 1K-triangle scene, incoherent rays, 4 slots at RTU_TRACE_DEPTH 1), 64 MSHRs against 16 take 1.35x fewer cycles per ray (2026-12-20)",
     "NUM_RASTER_CORES": "GB203 has 7 raster engines, one per GPC (RTX Blackwell whitepaper, GPC section and App. B), around one monolithic L2 (arXiv 2507.10789 Sec. VI-C), which Vortex models as one cluster: the part is 7 engines in one cluster. SimX models one engine per cluster (rasterizer_architecture.md Sec. 6; #802), and the toml default, max(1, up(NUM_CORES/16)), gives 5 in the RTL. 1 keeps the RTL and SimX the same machine (#843); at the 16 SMs or fewer measured, the part's share is 16/12 = 1.3 engines",
     "L2_TLB_MEGA_IN_SET": "2 MB translations in the cluster TLB's 512-entry set array (1 GB of 2 MB reach): NVIDIA's L2 TLB holds 2 MB pages, with about 8 GB of reach measured on V100 and Turing (Jia et al., arXiv 1804.06826 and 1903.07486)",
-    "UTLB_SIZE": "16 x 2 MB = 32 MB of TEX/RTU/DXA translation reach per SM. The L1 TLB measured on V100 and Turing covers 32 MB (Jia et al., arXiv 1804.06826 and 1903.07486), so this matches the published floor"
+    "UTLB_SIZE": "16 x 2 MB = 32 MB of TEX/RTU/DXA translation reach per SM. The L1 TLB measured on V100 and Turing covers 32 MB (Jia et al., arXiv 1804.06826 and 1903.07486), so this matches the published floor",
+    "L2_TLB_NUM_PORTS": "4 cluster TLB lookups per clock, one port per 4 SMs at 16 SMs. NVIDIA does not publish its L2 TLB's lookup rate. In SimX at 16 SMs (2026-12-26), a 4096^2 random texture fetch with the uTLB of 16 makes 2.25 cluster TLB lookups per clock at 4 ports and runs 2.13x of the RTX 5080; 2 ports give 2.89x and 4 set-index banks 2.45x (bank conflicts)"
   }
 }
