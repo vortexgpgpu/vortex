@@ -887,6 +887,35 @@ tests:
   drivers:
   - rtlsim
   app: single_cta
+# A host that stops waiting on a kernel that never ends and exits: the CP poll
+# times out on spin's livelocked kernel and the app returns its error. The
+# process must exit with that error, the running launch ended before the
+# simulator's static state is destroyed, not crash under the simulation thread.
+- id: spin-exit-1
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 600
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*run-simx\] Error 255'
+# The same with SimX's worker threads, which must leave the neighbor-
+# synchronized run however far ahead of the stop they were.
+- id: spin-exit-mt
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  configs: -DSIMX_MT=4
+  shape:
+    cores: 4
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 300
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*run-simx\] Error 255'
 # Command-processor indirect launch through the RTL command processor (the
 # xrt path runs VX_cp_core; simx/rtlsim run its C++ model, covered by isa-*).
 - id: indirect-xrt

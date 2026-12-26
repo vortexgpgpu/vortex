@@ -291,6 +291,15 @@ public:
   template <typename Stop, typename Obj, typename Busy>
   void run_until(Stop&& stop, const std::vector<Obj*>& voters, Busy&& busy);
 
+  // End the simulation for good: a run_until() in progress, on any thread,
+  // returns after the cycle it is in, busy or not, and every later one after
+  // its first cycle. For a host that is going away with a launch still running
+  // (a process exiting while a kernel hangs, or after it stopped waiting on
+  // one), as a driver tears down the context of a dying process: nothing reads
+  // the launch's results.
+  void shutdown() { shutdown_.store(true, std::memory_order_release); }
+  bool is_shutdown() const { return shutdown_.load(std::memory_order_acquire); }
+
   // Run `fn` in `domain`'s context at the start of its next cycle.
   template <typename F>
   void run_in_domain(uint32_t domain, F&& fn) { this->cross_call(domain, std::forward<F>(fn)); }
@@ -577,6 +586,7 @@ private:
   std::vector<std::vector<Domain*>> stripe_domains_;
   std::atomic<uint64_t> barrier_epoch_{0};
   std::atomic<bool> workers_exit_{false};
+  std::atomic<bool> shutdown_{false};
 
   // Each worker announces its arrival on its own cache line.
   struct alignas(64) ArriveFlag {
@@ -641,15 +651,30 @@ private:
           cycles_ = c;
           tl_exec_domain_ = HOST_DOMAIN;
           tl_exec_task_ = nullptr;
-          if (sync_stop_fn_(sync_stop_arg_, busy)) {
-            VX_ASSERT(!busy, "run_until: stop() returned true on a busy cycle");
+          const bool shut = this->is_shutdown();
+          if (shut || sync_stop_fn_(sync_stop_arg_, busy)) {
+            VX_ASSERT(shut || !busy, "run_until: stop() returned true on a busy cycle");
             sync_stop_.store(true, std::memory_order_release);
             return;
           }
           sync_decided_.store(c, std::memory_order_release);
         }
+        // A busy thread runs ahead until a neighbor holds it back. Once a
+        // shutdown stops the run, the uncore domain, which every domain
+        // reaches through its neighbors, advances no more: the thread ends
+        // in this wait.
+        bool stopped = false;
         for (auto n : sync_deps_[dom->id]) {
-          spin_until([&]() { return (sync_progress_[n].word.load(std::memory_order_acquire) >> 1) >= c; });
+          spin_until([&]() {
+            if ((sync_progress_[n].word.load(std::memory_order_acquire) >> 1) >= c) {
+              return true;
+            }
+            stopped = sync_stop_.load(std::memory_order_acquire);
+            return stopped;
+          });
+          if (stopped) {
+            return;
+          }
         }
         this->run_domain(*dom, c);
         bool vote = sync_vote_fn_(sync_vote_arg_, dom->id);
@@ -718,7 +743,7 @@ private:
   // run_until() loop, evaluate the stop check.
   void cycle_end() {
     cycles_ += quantum_;
-    if (run_active_ && run_stop_(run_stop_arg_)) {
+    if (run_active_ && (this->is_shutdown() || run_stop_(run_stop_arg_))) {
       run_active_ = false;
     }
   }
@@ -1978,7 +2003,7 @@ void SimPlatform::run_until(Stop&& stop) {
   if (!workers_started_) {
     do {
       this->tick();
-    } while (!stop());
+    } while (!stop() && !this->is_shutdown());
     return;
   }
   VX_ASSERT(!run_active_, "run_until() is not reentrant");
@@ -2005,7 +2030,7 @@ void SimPlatform::run_until(Stop&& stop, const std::vector<Obj*>& voters, Busy&&
   if (!workers_started_) {
     do {
       this->tick();
-    } while (!stop(false));
+    } while (!stop(false) && !this->is_shutdown());
     return;
   }
   VX_ASSERT(!run_active_ && !sync_active_, "run_until() is not reentrant");
