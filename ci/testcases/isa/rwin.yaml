@@ -8,7 +8,6 @@ defaults:
   xlen: [32]
   tier: smoke
   touches: [hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, sim/simx/decode.cpp, sim/simx/instr.h, sim/simx/core.cpp]
-  known_issue: "window codegen (vortexgpgpu/llvm#6, with its compression fix) is not in the prebuilt LLVM until the TOOLCHAIN_REV refresh"
 tests:
 - id: rwin
   via: blackbox
