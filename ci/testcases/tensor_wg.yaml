@@ -723,7 +723,6 @@ tests:
   - simx
   - rtlsim
   app: flashattention4
-  known_issue: "LLVM's XVortexTFU implies F, which Zfinx excludes; TFU instructions on x registers are a toolchain change"
   xlen: [32, 64]
   args: -l64 -n32 -d64 -b2 -c1
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -734,7 +733,6 @@ tests:
   tier: full
   via: blackbox
   app: flashattention4
-  known_issue: "LLVM's XVortexTFU implies F, which Zfinx excludes; TFU instructions on x registers are a toolchain change"
   xlen: [32, 64]
   args: -l64 -n32 -d64 -b4 -c1
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
@@ -825,7 +823,6 @@ tests:
   - simx
   - rtlsim
   app: flashattention4
-  known_issue: "LLVM's XVortexTFU implies F, which Zfinx excludes; TFU instructions on x registers are a toolchain change"
   xlen: [32, 64]
   args: -l64 -n32 -d64 -b2 -c1
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
