@@ -50,7 +50,6 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // their op then also waits at the collector's output until its queue frees
     // an entry.
     for (genvar e = 0; e < NUM_EX_UNITS; ++e) begin : g_fu_goingfull
-        localparam FU_CREDITS = ((e == EX_LSU) || (`VX_CFG_EXT_TCU_ENABLED && (e == EX_TCU))) ? DISPATCH_QSIZE : DISPATCH_CREDITS;
         VX_pending_size #(
             .SIZE ((e == EX_ALU) ? DISPATCH_ALU_CREDITS :
                    ((`VX_CFG_EXT_F_ENABLED && (e == EX_FPU)) ? DISPATCH_FPU_CREDITS : DISPATCH_QSIZE))
