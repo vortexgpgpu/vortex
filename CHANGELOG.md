@@ -423,6 +423,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A SimX MMU lane's client buffer and input stage are two registered 2-entry stages, as in the RTL.** *Why:* one
   4-entry queue returned a freed slot a cycle early, so lanes reached the D-cache more aligned than in the RTL;
   `sim_tensor:wmma-sparse` SimX-RTL gap -5.73% to -1.91%.
+- **[Trap CSR reads ahead of a trap](docs/designs/trap_and_exception_foundation.md#32--issue).** A `csrr mcause` or `mepc`
+  reads the value from before a younger trap or MRET; without C, misaligned jumps wait too. *Why:* the trap's ALU write
+  overtook a read queued in the SFU (`trap_war`), on SimX and rtlsim.
 - **SimX DCR cache flush.** As in the RTL, each core's flush injector sends a token into its dcache, which forwards it to
   the L2, L3 and memory; only the caches that forward nothing are walked. *Why:* SimX walked every level on each core's
   read and memory missed the tokens' reads: `cache_ways`, 2 cores: 126 to 154 reads (RTL 154).

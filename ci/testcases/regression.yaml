@@ -59,6 +59,34 @@ tests:
   configs: "-DVX_CFG_SIMD_WIDTH=4"
   shape:
     threads: 8
+# An older read or write of mcause, mepc or mstatus against a younger trap or
+# MRET of the same warp, and (without C) a misaligned jump: the read must see
+# the value from before the trap, under SFU queueing from many warps.
+- id: trap-war
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_war
+  configs: "-DVX_CFG_SIMD_WIDTH=4"
+  shape:
+    threads: 8
+- id: trap-war-warps16
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_war
+  configs: "-DVX_CFG_NUM_WARPS=16"
+  shape:
+    warps: 16
+- id: trap-war-rvc
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_war
+  configs: "-DVX_CFG_EXT_C_ENABLE"
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own
