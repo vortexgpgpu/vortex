@@ -275,7 +275,11 @@ in place of `instr`, in the same step. Otherwise a window write is alone.
 The PC bit, not the data, says whether `instr2` belongs to this fetch: fetch
 does not zero `instr2` when the PC is the upper half, which keeps the
 fuse-or-drop decision a short function of the instruction words and one PC
-bit.
+bit. That bit travels with the I-cache request in its tag (the tag's Id bits,
+`ICACHE_TAG_ID_BITS`, hold the PC's 32-bit slot in the fetch word, as they
+hold a fetch group's instruction), so it returns in the fetch L0's response
+tag register beside the word and its predecode bits, not from fetch's tag
+store read: the word select and the fusion test start at a flop.
 
 Whether a word is a window write comes predecoded with it (`fetch_t.rwin`,
 `rwin2`). The front end predecodes each 32-bit slot of an I-cache fill

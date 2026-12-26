@@ -45,7 +45,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
     `UNUSED_VAR (reset)
 
     localparam WID_W = `LOG2UP(NUM_WARPS);
-    localparam WORD_W = `CLOG2(FETCH_GROUP);
+    localparam WORD_W = `CLOG2(ICACHE_WORD_SIZE / 4);
     `STATIC_ASSERT ((WORD_W + WID_W) == ICACHE_TAG_ID_BITS, ("invalid parameter"))
     // A fetch group is one beat of the L0 and holds no 16-bit instruction.
     `STATIC_ASSERT ((FETCH_GROUP == 1) || ((FETCH_GROUP == 2) && (ICACHE_L0_LINES != 0)), ("invalid parameter: FETCH_GROUP=%0d", FETCH_GROUP))
@@ -283,10 +283,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
         `RUNTIME_ASSERT(~second || fetch_if.ready, ("%t: *** %s the fetch group's second instruction found its instruction buffer full, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
     end else begin : g_no_fetch_group
-        assign icache_req_tag      = {icache_req_uuid, icache_req_wid};
-        assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
         assign fetch_if.valid      = icache_bus_if.rsp_valid;
-        assign fetch_if.data.PC    = rsp_PC;
         if (RWIN_FUSED_FETCH) begin : g_fused_fetch
             // An 8-byte fetch word: the instruction at PC, and with it the
             // word's upper half, so that decode takes a window write and the
@@ -294,7 +291,20 @@ module VX_fetch import VX_gpu_pkg::*; #(
             // when PC is the lower half.
             localparam WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
             wire [1:0][31:0] rsp_words = icache_bus_if.rsp_data.data;
-            wire rsp_hi = rsp_PC[WORD_LSB];
+            // The PC's half of the word travels with the request, as a fetch
+            // group's word does, and returns in the L0's registered response
+            // tag beside the predecode bits: the word select and decode's
+            // fusion test start at a flop, not at the tag store's read.
+            wire rsp_hi;
+            assign icache_req_tag = {icache_req_uuid, schedule_if.data.PC[WORD_LSB], icache_req_wid};
+            assign {rsp_uuid, rsp_hi, rsp_tag} = icache_bus_if.rsp_data.tag;
+            logic [PC_BITS-1:0] fetch_PC;
+            always @(*) begin
+                fetch_PC = rsp_PC;
+                fetch_PC[WORD_LSB] = rsp_hi;
+            end
+            `UNUSED_VAR (rsp_PC[WORD_LSB])
+            assign fetch_if.data.PC     = fetch_PC;
             assign fetch_if.data.instr  = rsp_words[rsp_hi];
             assign fetch_if.data.instr2 = rsp_words[1];
         `ifdef VX_CFG_EXT_RWIN_ENABLE
@@ -302,6 +312,9 @@ module VX_fetch import VX_gpu_pkg::*; #(
             assign fetch_if.data.rwin2  = icache_rsp_pd[1];
         `endif
         end else begin : g_word_fetch
+            assign icache_req_tag      = {icache_req_uuid, icache_req_wid};
+            assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
+            assign fetch_if.data.PC    = rsp_PC;
             assign fetch_if.data.instr = icache_bus_if.rsp_data.data;
         `ifdef VX_CFG_EXT_RWIN_ENABLE
             assign fetch_if.data.instr2 = 32'd0;

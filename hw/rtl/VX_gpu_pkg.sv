@@ -2562,11 +2562,12 @@ package VX_gpu_pkg;
     localparam ICACHE_NUM_REQS  = (ICACHE_L0_LINES != 0) ? 1 : `VX_CFG_FETCH_WIDTH;
     localparam ICACHE_NUM_BANKS = `VX_CFG_ICACHE_NUM_BANKS;
 
-    // Core request tag Id bits: the PC's instruction in its fetch group and the
+    // Core request tag Id bits: the PC's 32-bit slot in the fetch word (its
+    // instruction in a fetch group, or its half of a fused 8-byte word) and the
     // warp id local to the requesting frontend slice
-    localparam ICACHE_TAG_ID_BITS = `CLOG2(FETCH_GROUP) + FETCH_WFS_W;
+    localparam ICACHE_TAG_ID_BITS = `CLOG2(ICACHE_WORD_SIZE / 4) + FETCH_WFS_W;
 
-    // Core request tag bits as VX_fetch writes them (UUID + warp id).
+    // Core request tag bits as VX_fetch writes them (UUID + the Id bits).
     localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_TAG_ID_BITS);
 
     // A frontend slice's request tag: VX_fetch's, and below it the select bit

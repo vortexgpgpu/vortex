@@ -71,7 +71,8 @@ module VX_decode import
     wire [31:0] instr2 = fetch_if.data.instr2;
     // The pair fuses unless the window write is the word's upper half or the
     // word after it is another window write. The PC bit, not the data, says
-    // whether the second word is there, which keeps the drop decision short.
+    // whether the second word is there, and fetch takes it from the L0's
+    // response tag register, which keeps the drop decision short.
     wire rwin_fused = is_rwin0 && ~fetch_if.data.PC[RWIN_WORD_LSB] && ~fetch_if.data.rwin2;
     `RUNTIME_ASSERT(~fetch_if.valid || (fetch_if.data.rwin2 == is_rwin_instr(instr2)),
         ("%t: *** %s window-write predecode mismatch (upper word), wid=%0d, PC=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC)))
