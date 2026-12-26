@@ -68,7 +68,6 @@ endif
 # Register windows: let the compiler allocate up to VX_CFG_NUM_RV_REGS registers.
 ifneq (,$(filter -DVX_CFG_EXT_RWIN_ENABLE, $(XCONFIGS)))
 	RWIN_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS=%, $(XCONFIGS)))
-	RWIN_REGS := $(if $(RWIN_REGS),$(RWIN_REGS),256)
 	LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(RWIN_REGS)
 endif
 

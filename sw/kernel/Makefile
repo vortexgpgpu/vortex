@@ -1,8 +1,6 @@
 ROOT_DIR := $(realpath ../..)
 include $(ROOT_DIR)/config.mk
 
-XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
-
 # FP is Zfinx (Zdinx on RV64): FP values live in the x registers.
 ifeq ($(XLEN),64)
 CFLAGS += -march=rv64ima_zdinx -mabi=lp64

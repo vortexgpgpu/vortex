@@ -66,10 +66,6 @@ VX_CFG_EXT_ZICOND_ENABLE = true
 # Zfhmin as Zhinxmin: fp16<->fp32 conversions on x registers, half results
 # sign-extended (no half arithmetic, loads, stores or moves). Requires F.
 VX_CFG_EXT_ZFHMIN_ENABLE = false
-# Register windows: up to 256 registers per class with 32-bit instructions, via
-# per-operand window bits (docs/proposals/register_windows_proposal.md).
-VX_CFG_EXT_RWIN_ENABLE = false
-VX_CFG_NUM_RV_REGS = "expr: 256 if $VX_CFG_EXT_RWIN_ENABLE else 32"
 # Builds the tensor core unit, which executes warp matrix multiply-accumulate (WMMA) instructions on an FEDP array.
 VX_CFG_EXT_TCU_ENABLE = false
 # Reserved for a DMA extension: no RTL, SimX or software source reads it yet.
@@ -130,12 +126,26 @@ VX_CFG_EXT_LDST_WIDE_ENABLE = false
 # flw/fsw uop per register, in the fragment register layout the TCU reads.
 # Requires F; does not require the TCU.
 VX_CFG_EXT_LDST_MATRIX_ENABLE = false
+# Register windows: up to 256 registers per thread in 32-bit instructions.
+# vx_rwin sets a window per operand field (rd, rs1, rs2, rs3), and register =
+# window * 32 + field; vx_rpfx gives windows to the next instruction only. The
+# TCU fragments and the wide and matrix load/store groups sit at x32 up, so
+# those extensions build with windows.
+VX_CFG_EXT_RWIN_ENABLE = "expr: $VX_CFG_EXT_TCU_ENABLE or $VX_CFG_EXT_LDST_WIDE_ENABLE or $VX_CFG_EXT_LDST_MATRIX_ENABLE"
+# Registers per thread: 32 without windows, 64, 128 or 256 with them. Every warp
+# holds this many register-file rows, so the default is the 64 the fixed
+# fragment registers need; kernels that keep more state live set 128 or 256.
+VX_CFG_NUM_RV_REGS = "expr: 64 if $VX_CFG_EXT_RWIN_ENABLE else 32"
 # Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet.
 VX_CFG_VLEN = "expr: $VX_CFG_XLEN * 4"
 
 # Knob dependencies, enforced by gen_config.py: a build that enables the left
 # knob without the right one stops at the generated config header.
 [[require]]
+# The fragment and load/store groups at x32 up are reached through windows.
+VX_CFG_EXT_TCU_ENABLE = "VX_CFG_EXT_RWIN_ENABLE"
+VX_CFG_EXT_LDST_WIDE_ENABLE = "VX_CFG_EXT_RWIN_ENABLE"
+VX_CFG_EXT_LDST_MATRIX_ENABLE = "VX_CFG_EXT_RWIN_ENABLE"
 # Zacas adds amocas to the A set, and the decoder takes it only with A.
 VX_CFG_EXT_ZACAS_ENABLE = "VX_CFG_EXT_A_ENABLE"
 # The sRGB conversion lives in the merger's colour port.
@@ -229,6 +239,15 @@ error = "VX_CFG_DXA_MEM_PORTS must be positive and fit both the DXA workers and 
 # FPnew has no lane serializer: every lane gets its own processing element.
 rule = "expr: not $VX_CFG_FPU_TYPE_FPNEW or max($VX_CFG_FMA_PE_RATIO, $VX_CFG_FMA64_PE_RATIO, $VX_CFG_FDIV_PE_RATIO, $VX_CFG_FSQRT_PE_RATIO, $VX_CFG_FCVT_PE_RATIO, $VX_CFG_FNCP_PE_RATIO) == 1"
 error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the STD or DSP FPU for serialized lanes"
+
+[[check]]
+rule = "expr: ($VX_CFG_EXT_RWIN_ENABLE and $VX_CFG_NUM_RV_REGS in (64, 128, 256)) or (not $VX_CFG_EXT_RWIN_ENABLE and $VX_CFG_NUM_RV_REGS == 32)"
+error = "VX_CFG_NUM_RV_REGS is 32 without register windows and 64, 128 or 256 with them"
+
+[[check]]
+# A window write fuses with the instruction after it in one 8-byte fetch word.
+rule = "expr: not $VX_CFG_EXT_RWIN_ENABLE or $VX_CFG_ICACHE_L0_FETCH_GROUP == 1"
+error = "Register windows fetch 8-byte words of their own: VX_CFG_ICACHE_L0_FETCH_GROUP must be 1"
 
 [[check]]
 # A fetch group is one 8-byte row of the fetch L0 and holds no 16-bit instruction.
