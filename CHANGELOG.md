@@ -561,6 +561,16 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* An L2 with two sectors per line reported twice the RTL's evictions (10,196 against 5,106 on a 4-core DXA run).
 - **Socket grouping keeps the DRAM front end.** `VX_CFG_NOC_GROUP_SIZE` no longer selects the SimX and rtlsim DRAM adapter.
   *Why:* A grouping on/off comparison also swapped the memory model. The grouping CI cases move by at most one cycle.
+- **SimX models three more parts of the RTL's memory system.** A write-back bank holds core requests and flushes while its
+  write-back reservation and its push bound are both over their limits (`g_mreq_resv`); the D-cache, L2 and L3 use the
+  staged core-response network whenever the RTL stages it (the SimX-only `model_rsp_omega` switch is gone); the DXA read
+  arbiter registers its winner from two workers and never its response. *Why:* SimX admitted on the MSHR alone and had
+  no such stages or register. `dxa_copy -d2` (4 cores, two DXA ports) goes from -5.2% to -0.3% of the RTL at RV32, and
+  no `sim_gate` case moves past 5% (`wmma-sparse`, -5.7%, is unchanged). The admission flag is registered as in the RTL,
+  so `unittest:cache-queue-boundaries` takes the RTL's 16 / 32 stores. See
+  [cache_subsystem.md](docs/designs/cache_subsystem.md) §7.
+- **`CACHE_LAZY_FAIR` states the progress bound it gives.** At 0 (the default) a data-less fill of a lazy-fetch cache
+  waits as long as memory responses arrive back to back. Case: `unittest:cache-lazy-fair` (stream mode).
 - **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding its extension does not define (a
   TFU function past tanh, a misaligned `vx_flw.q` register) ran in the RTL and aborted SimX; both now raise mcause 2. Cases:
   `trap-illegal{,-tfu,-ext}`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.
