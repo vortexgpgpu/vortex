@@ -13,6 +13,7 @@ enum {
   CHK_TRAP_RESUME,     // b + 2: mret restores window 1 (window write fused with the trap)
   CHK_TRAP_HANDLER_HI, // the same with the window write at the fetch word's upper half
   CHK_TRAP_RESUME_HI,
+  CHK_LIFE,            // 2.5f: each warp life (CTA launch) starts in window 0
   CHK_COUNT
 };
 

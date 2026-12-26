@@ -10,7 +10,8 @@
 #endif
 
 // vx_rwin: custom-2, funct7 1; the window of each field is written into that
-// field, rs3's into funct3. Every asm block leaves the windows at zero.
+// field, rs3's into funct3. Every asm block but RWIN_LEAVE leaves the windows
+// at zero.
 #define RWIN(d, s1, s2, s3) ".insn r 0x5B, " #s3 ", 1, x" #d ", x" #s1 ", x" #s2 "\n\t"
 
 // Windowed asm is assembled without C: the window applies to the fields of
@@ -74,7 +75,34 @@ extern "C" void rwin_trap_handler();
     : "t0", "t1", "memory")
 // clang-format on
 
+// A warp starts each life (CTA launch, wspawn) in window 0, whatever windows
+// its previous life left. Each life ends with rs3 in window 1 and x38 (t1 in
+// window 1) = 100.0f (RWIN_LEAVE), and starts with an FMA whose rs3 is t1 =
+// 0.5f (RWIN_LIFE): 1 * 2 + 0.5 = 2.5f in window 0, 102.0f with the previous
+// life's windows. Only rs3 is left windowed, which the code between the two
+// (the kernel's return, the warp's exit and the next CTA's entry) never reads.
+// The test runs two CTAs per warp, so every warp slot starts a second life.
+// clang-format off
+#define RWIN_LIFE(r)                                                    \
+  __asm__ volatile(                                                     \
+    NORVC_BEGIN                                                         \
+    "li t1, 0x3f000000\n\t"                                             \
+    "fmadd.s %[o], %[x], %[y], t1\n\t"                                  \
+    NORVC_END                                                           \
+    : [o] "=&r"(r) : [x] "r"(0x3f800000u), [y] "r"(0x40000000u) : "t1")
+#define RWIN_LEAVE()                                                    \
+  __asm__ volatile(                                                     \
+    NORVC_BEGIN                                                         \
+    "li t1, 0x42c80000\n\t"                                             \
+    RWIN(1, 0, 0, 0) "addi x6, t1, 0\n\t"                               \
+    RWIN(0, 0, 0, 1)                                                    \
+    NORVC_END                                                           \
+    ::: "t1", "memory")
+// clang-format on
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
+  uint32_t life;
+  RWIN_LIFE(life);
   auto src = reinterpret_cast<const uint32_t*>(arg->src_addr);
   auto dst = reinterpret_cast<uint32_t*>(arg->dst_addr);
   uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -145,4 +173,6 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   out[CHK_X0]       = r2;
   out[CHK_FP]       = r3;
   out[CHK_ISOLATED] = r4;
+  out[CHK_LIFE]     = life;
+  RWIN_LEAVE();
 }
