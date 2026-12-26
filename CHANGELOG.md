@@ -407,6 +407,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX raster scissor width.** The draw and primitive scissor fields keep `VX_RASTER_DIM_BITS` bits, as in `VX_raster_dcr`
+  and `VX_raster_mem`. *Why:* SimX kept 16, so a coordinate of 32768 or more clipped differently from the RTL.
 - **SimX ALU/FPU dispatch queue.** A full-bandwidth unit's input holds the queue's head, one of its `VX_CFG_DISPATCH_QUEUE_SIZE`
   entries, as in `VX_dispatcher`. *Why:* SimX gave it an extra entry, so ops waiting behind a busy divider queued deeper than in the RTL.
 - **SimX L1 MMU lane timing.** Hits and misses are looked up at the port's head after the input stage, and see a TLB install from the
