@@ -634,7 +634,7 @@ tests:
   touches: [sim/simx/, hw/rtl/, tests/regression/mstress/]
 # Sixteen RV32 lanes provide one full 64-byte payload per block.
 - id: dcache-ch2-mstress-rv32
-  driver: rtlsim
+  drivers: [simx, rtlsim]
   via: blackbox
   app: mstress
   args: -n64 -d
