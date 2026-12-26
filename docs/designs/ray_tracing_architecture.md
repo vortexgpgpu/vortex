@@ -201,8 +201,10 @@ allocates the spill region at device open.
 Each SFU block of a SIMT core has a front end,
 [`VX_rtu_unit`](../../hw/rtl/rtu/VX_rtu_unit.sv) (the block's `PE_IDX_RTUW`
 slot), which owns the hit windows and trace handles of the warps the block
-serves (`wid mod NUM_SFU_BLOCKS`); the blocks' beats merge onto the core's one
-req channel. Each socket has `NUM_RTU_CORES` traversal cores,
+serves (`wid mod NUM_SFU_BLOCKS`). Each block offers one beat a cycle -- its
+spill acknowledgement, then its held CONTINUE's RESTORE, a flush, the
+CONTINUE's replay, and only then its op's own beats -- and the blocks' beats
+merge onto the core's one req channel round-robin. Each socket has `NUM_RTU_CORES` traversal cores,
 [`VX_rtu_core`](../../hw/rtl/rtu/VX_rtu_core.sv), each serving
 `SOCKET_SIZE / NUM_RTU_CORES` cores, and the RTCache. The socket bus
 ([`VX_rtu_bus_if.sv`](../../hw/rtl/rtu/VX_rtu_bus_if.sv)) has three channels,
@@ -614,7 +616,7 @@ BVH unit has; slot occupancy, restarts and front-end steps stay in SimX
 
 | File | Models |
 |---|---|
-| `rtu_unit.cpp` | the front ends: uop generation, handles, the WAIT protocol against a one-record-per-warp window, one CONTINUE buffer and RESTORE / acknowledgement beat per SFU block |
+| `rtu_unit.cpp` | the front ends: uop generation, handles, the WAIT protocol against a one-record-per-warp window, one CONTINUE buffer, RESTORE / acknowledgement beat and flush queue per SFU block, the order of a block's side beats (the round-robin across blocks is the SFU's, in `sfu_unit.cpp`) |
 | `rtu_core.cpp` | staging, slots and the reservation rule, lazy eviction, fill, held and delivered records, the commit engine and finalise walk ahead of each record, slot-major selection, all four candidate types, RTCache traffic |
 | `rtu_walker.cpp`, `rtu_isect.cpp`, `rtu_classifier.cpp` | the walk as demand-fetch replay (each miss is the hardware's next node fetch), the front-end passes of each step and where it parks on a PE, pushes a commit or holds a box collector entry, in the ④ scheduler FSM's order, box/triangle math shared with the host reference, the hit-policy classifier |
 | `rtu_memory.cpp` | node fetch: one MSHR entry and one load per fetch, no merging |
