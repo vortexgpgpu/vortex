@@ -65,7 +65,10 @@ subsystem has five load-bearing properties:
    (`VX_DCR_MMU_SATP_LO/HI`) the runtime programs once before the first launch.
    The high write commits the address space: it fans `satp` to every
    walker, flushes every TLB level through a done-tree, and arms a clean
-   fault report. The per-core `satp` CSR is a readback mirror only.
+   fault report. Every high write flushes, the same root included, and
+   nothing else does: the TLBs and the walk cache keep their entries
+   across kernel launches, in SimX as in the RTL. The per-core `satp` CSR
+   is a readback mirror only.
 
 Faults are **reported, not trapped**. A structural fault in the walker
 (invalid PTE, no leaf, misaligned superpage) kills the parked accesses so the

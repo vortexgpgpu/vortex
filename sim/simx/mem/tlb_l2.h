@@ -58,6 +58,9 @@ public:
   // channel traffic is visible to the platform, so this covers the rest.
   bool busy() const;
 
+  // Invalidate every entry: a satp commit (Cluster::set_mmu_satp).
+  void flush();
+
   // Distinct L1 miss stations one shared entry can serve.
   static constexpr size_t MAX_REQUESTERS_PER_ENTRY = 4;
 

@@ -452,7 +452,16 @@ public:
       // order; TERMINATE, or an accept under TERMINATE_ON_FIRST_HIT, ends it,
       // and ABORT ends it with the candidate dropped.
       l.cb_pending = false;
-      const bool ends = action == VX_RT_CB_TERMINATE || (decides && action == VX_RT_CB_ABORT) || (commits && (s.req.flags[t] & VX_RT_FLAG_TERMINATE_ON_FIRST_HIT));
+      // An accepted any-hit candidate also ends the lane when its re-walk is
+      // known to be empty: the walk that offered it saw every candidate up to
+      // its t, and with best_t = floor_t no triangle passes cand_takes(); only
+      // a procedural box entered exactly at that t could, so the trace must not
+      // have reached one. A lane that owes a closest-hit callback keeps its
+      // re-walk, which yields it.
+      const bool chs_owed = (s.req.flags[t] & VX_RT_FLAG_ENABLE_CHS)
+                         && !(s.req.flags[t] & VX_RT_FLAG_SKIP_CLOSEST_HIT);
+      const bool acc_done = commits && l.cb_type == VX_RT_CB_TYPE_ANYHIT && !l.proc_seen && !chs_owed;
+      const bool ends = action == VX_RT_CB_TERMINATE || (decides && action == VX_RT_CB_ABORT) || (commits && (s.req.flags[t] & VX_RT_FLAG_TERMINATE_ON_FIRST_HIT)) || acc_done;
       if (decides && !ends) {
         l.has_floor   = true;
         l.floor_t     = l.cand_t;

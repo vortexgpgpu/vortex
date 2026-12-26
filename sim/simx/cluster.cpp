@@ -652,6 +652,8 @@ public:
     for (auto &socket : sockets_) {
       socket->set_satp(value);
     }
+    // The commit flushes every TLB level, the shared one included.
+    l2tlb_->flush();
   #ifdef SIMX_CLUSTER_UNIT_MMU
     // The rcache and ocache are virtually tagged: a satp commit flushes the
     // cluster unit TLB and invalidates them. The ocache writes through, and a
