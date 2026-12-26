@@ -511,7 +511,8 @@ one-request-per-cycle lookup engine in front of the walker:
   working sets above `MEGA_SIZE × 2 MB` (16 MB) mapped with 2 MB pages
   (`VORTEX_VM_MEGAPAGE_HEAP=1`), which otherwise walk on every side-array
   miss; with it the array reaches 512 × 2 MB. Cost: the second LUTRAM copy
-  and four tag compares.
+  and four tag compares. (The sizes are Sv39's; a level-1 page is 4 MB on
+  Sv32, where the same mechanism applies.)
 - **Megapage side array.** A `VX_tlb_cam` of `VX_CFG_L2_TLB_MEGA_SIZE` (8)
   entries, probed in parallel with the set array, holds every fill whose
   `level ≠ 0`. One entry covers its whole superpage. The head retires
