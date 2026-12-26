@@ -146,6 +146,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_record_runtimes.py"
     touches: [ci/record_runtimes.py, ci/test_record_runtimes.py]
+  # ci/fsim_cache_prune.py: which fsim class cache entries a default-branch run
+  # deletes; the newest entry of each cell stays.
+  - id: ci-fsim-cache-prune
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_fsim_cache_prune.py"
+    touches: [ci/fsim_cache_prune.py, ci/test_fsim_cache_prune.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
