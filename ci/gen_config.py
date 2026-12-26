@@ -747,7 +747,44 @@ def _define_knob(d: Define, enums: Dict[str, EnumSpec]) -> str:
   return d.name
 
 
-def merge_configs(prof: Optional[Profile], cflags: str, enums: Dict[str, EnumSpec]) -> str:
+def bool_knobs(c: "_Config") -> Dict[str, bool]:
+  """Every boolean knob and whether it defaults to on: the X_ENABLE knobs
+  (literal or derived) and the knobs whose default is a literal boolean."""
+  out: Dict[str, bool] = {}
+  for k, raw in c.toml_defs.items():
+    if not _has_public_scope(k):
+      continue
+    if isinstance(raw, bool):
+      out[k] = raw
+    elif k.endswith("_ENABLE"):
+      out[k] = _truthy(_scalar(raw)) if not _is_expr_string(raw) else False
+  return out
+
+
+def _bool_define(tok: str, bools: Dict[str, bool]) -> Optional[str]:
+  """A boolean knob turned off, in the one form the HDL reads right: X_DISABLE
+  for an X_ENABLE knob, nothing for a knob off by default. A raw -DX=0 would
+  define X, and `ifdef X` would read it as on. Any other flag comes back
+  unchanged."""
+  defs = _parse_defines([tok])
+  if not defs:
+    return tok
+  d = defs[0]
+  if d.name.endswith("_DISABLE") and (d.name[:-len("_DISABLE")] + "_ENABLE") in bools:
+    off = d.value is None or _truthy(_scalar(d.value))
+    return f"-D{d.name}" if off else ""
+  if d.name not in bools or d.value is None or _truthy(_scalar(d.value)):
+    return tok
+  if d.name.endswith("_ENABLE"):
+    return f"-D{d.name[:-len('_ENABLE')]}_DISABLE"
+  if bools[d.name]:
+    raise ValueError(f"-D{d.name}={d.value}: {d.name} is on by default and has no _DISABLE form, "
+                     f"so a flag cannot turn it off for `ifdef {d.name}`")
+  return ""
+
+
+def merge_configs(prof: Optional[Profile], cflags: str, enums: Dict[str, EnumSpec],
+                  bools: Optional[Dict[str, bool]] = None) -> str:
   explicit = shlex.split(cflags) if cflags else []
   knobs = [_canonical_define(t, enums) for t in explicit]
   given = set(knobs)
@@ -757,11 +794,17 @@ def merge_configs(prof: Optional[Profile], cflags: str, enums: Dict[str, EnumSpe
   # line: a Makefile appends its own flags after an already merged profile.
   last = {k: i for i, k in enumerate(knobs) if k is not None}
   kept = [t for i, (t, k) in enumerate(zip(explicit, knobs)) if k is None or last[k] == i]
-  if len(kept) == len(explicit):
+  # A boolean turned off takes the form the HDL reads right (_bool_define).
+  if bools:
+    norm = [_bool_define(t, bools) for t in kept]
+    if norm != kept:
+      kept = [t for t in norm if t]
+      explicit = None
+  if explicit is not None and len(kept) == len(explicit):
     # Nothing replaced: the caller's flags pass through verbatim, quoting included.
     caller = [cflags.strip()] if cflags.strip() else []
   else:
-    caller = [shlex.join(kept)]
+    caller = [shlex.join(kept)] if kept else []
   return " ".join(merged + caller)
 
 
@@ -1983,7 +2026,7 @@ def resolve_config(config_path: str, cflags: str = "", xlen: Optional[int] = Non
   c = _load_config(config_path)
   prof = _load_checked_profile(c, config_path, profile, None)
   if prof is not None:
-    cflags = merge_configs(prof, cflags, c.enums)
+    cflags = merge_configs(prof, cflags, c.enums, bool_knobs(c))
   if xlen is not None:
     cflags = f"{cflags} -DVX_CFG_XLEN={xlen} -DVX_CFG_XLEN_{xlen}"
   r, cfg, _deferred = _resolve_all(c, _checked_overrides(c, _parse_defines_from_cflags(cflags)))
@@ -2033,7 +2076,7 @@ def main(argv: List[str]) -> int:
                      f"use a build{prof.xlen} tree (configure --xlen={prof.xlen})")
 
   if args.merge_configs:
-    out = merge_configs(prof, args.cflags, enums)
+    out = merge_configs(prof, args.cflags, enums, bool_knobs(c))
     sys.stdout.write(out.strip() + "\n")
     return 0
 

@@ -355,3 +355,41 @@ def test_doubled_k_row_limit_is_specific_to_umma(threads):
             gc.resolve_config(VX_CONFIG, flags, xlen=64)
     else:
         gc.resolve_config(VX_CONFIG, flags, xlen=64)
+
+
+# A boolean knob turned off reaches the HDL as the HDL reads it: -DX=0 defines
+# X, and `ifdef X` (the RTL's and the generated header's test) reads that as on.
+# --merge-configs (the regression apps, the Xilinx and Yosys DUT flows, the
+# gates) gives X_DISABLE for an X_ENABLE knob and drops the flag of a knob off
+# by default, for every boolean knob, and the resolved configuration is the
+# same.
+@pytest.mark.parametrize("value", ["0", "false"])
+def test_merged_flags_turn_every_boolean_knob_off_for_ifdef(value):
+    c = gc._load_config(VX_CONFIG)
+    bools = gc.bool_knobs(c)
+    assert "VX_CFG_TCU_FEDP2K" in bools and "VX_CFG_EXT_A_ENABLE" in bools
+    for knob in sorted(bools):
+        flag = f"-D{knob}={value}"
+        merged = gc.merge_configs(None, flag, c.enums, bools)
+        assert knob not in [t.split("=")[0][2:] for t in merged.split()], (flag, merged)
+        if knob.endswith("_ENABLE"):
+            assert merged == f"-D{knob[:-len('_ENABLE')]}_DISABLE", (flag, merged)
+        else:
+            assert merged == "", (flag, merged)
+
+
+def test_merged_off_flags_resolve_as_the_raw_ones():
+    c = gc._load_config(VX_CONFIG)
+    flags = "-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_EXT_A_ENABLE=1 -DVX_CFG_EXT_F_ENABLE=0 -DVX_CFG_NUM_CORES=2"
+    merged = gc.merge_configs(None, flags, c.enums, gc.bool_knobs(c))
+    assert merged == "-DVX_CFG_EXT_A_ENABLE=1 -DVX_CFG_EXT_F_DISABLE -DVX_CFG_NUM_CORES=2"
+    raw = gc.resolve_config(VX_CONFIG, flags, xlen=32).values
+    assert gc.resolve_config(VX_CONFIG, merged, xlen=32).values == raw
+    assert not raw["VX_CFG_TCU_FEDP2K"] and not raw["VX_CFG_EXT_F_ENABLE"]
+
+
+def test_merge_configs_cli_drops_an_off_boolean():
+    out = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), "--config=" + VX_CONFIG,
+                          "--merge-configs", "--cflags=-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_NUM_CORES=2"],
+                         check=True, capture_output=True, text=True).stdout.split()
+    assert out == ["-DVX_CFG_NUM_CORES=2"]

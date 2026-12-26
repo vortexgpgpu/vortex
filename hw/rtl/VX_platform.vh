@@ -36,9 +36,12 @@
     end \
     /* verilator lint_on GENUNNAMED */
 
+// An unpacked dimension of -1 is an error in Verilator, in CIRCT's importer
+// (fsim) and in every IEEE 1800 tool. A packed range [-1:0] is a legal two-bit
+// type: CIRCT accepts it, and Verilator only warns (ASCRANGE).
 `define PACKAGE_ASSERT(cond) \
     /* verilator lint_on UNUSED */ \
-    typedef bit [((cond) ? 0 : -1) : 0] static_assertion_at_line_`__LINE__; \
+    typedef bit static_assertion_at_line_`__LINE__ [((cond) ? 1 : -1)]; \
     /* verilator lint_off UNUSED */
 
 `define ERROR(msg) \
