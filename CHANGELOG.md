@@ -415,6 +415,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX RTU request arbitration.** As in the RTL, each SFU block offers its spill acknowledgement, RESTORE, flush, CONTINUE
   replay, then its op's beat, and the blocks share the request channel round-robin. *Why:* SimX sent every block's side beats
   ahead of any op, in a fixed block order, and left WAITs out of the round-robin. `rt_evict` gap -1.60% to -1.95%.
+- **SimX raster scissor width.** The draw and primitive scissor fields keep `VX_RASTER_DIM_BITS` bits, as in `VX_raster_dcr`
+  and `VX_raster_mem`. *Why:* SimX kept 16, so a coordinate of 32768 or more clipped differently from the RTL.
 - **SimX ALU/FPU dispatch queue.** A full-bandwidth unit's input holds the queue's head, one of its `VX_CFG_DISPATCH_QUEUE_SIZE`
   entries, as in `VX_dispatcher`. *Why:* SimX gave it an extra entry, so ops waiting behind a busy divider queued deeper than in the RTL.
 - **SimX L1 MMU lane timing.** Hits and misses are looked up at the port's head after the input stage, and see a TLB install from the
