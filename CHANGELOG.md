@@ -422,6 +422,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
+- **RTU restore starvation.** While a spilled trace is asked back, its core launches no fresh trace (RTL and SimX).
+  *Why:* fresh traces took every freed slot first, so a held CONTINUE stalled its SFU block past the issue watchdog
+  (`rt_evict_race -c -t2`, fullgpu64, two slots; new case `rt_evict_race_two_slots_fullgpu64`).
 - **SimX RTU walk timing.** As in the RTL: passes after a PE park run once its result wakes the context, a result waits for
   the four-entry commit queue and a node for the 16-entry box collector, the spill walk paces its rows, and each SFU block has its
   own CONTINUE. *Why:* SimX ran every pass before the park, delaying commits under contention. `rt_evict` gap +4.13% to -1.60%.

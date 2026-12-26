@@ -284,7 +284,10 @@ it ends. The acknowledgement goes behind every CONTINUE the unit already sent;
 a CONTINUE that reached the trace first calls the eviction off. A WAIT that
 needs the record, or a RESTORE for a held CONTINUE, brings the trace back
 under the same rule: rays reload from staging, rows from memory, and the trace
-parks as it was. This is what makes nested
+parks as it was. While a trace of a core is asked back, the fill grants that
+core no fresh trace: the slot an eviction frees goes to the restore, whose op
+(and, for a held CONTINUE, its whole SFU block) is waiting on it, rather than
+to the lowest staging entry. This is what makes nested
 traces, side-by-side queries and workgroup barriers with traces open
 deadlock-free at P = 1.
 
@@ -529,7 +532,7 @@ with 1 slot; at NT = 16 that is 16 contexts.
 | ④ collector | the insertion slot is the first zero of a thermometer ("entries with `t` ≤ incoming" is a prefix of ones): a neighbouring-bit decode, no popcount; the box PE presents its tag one stage early (`tag_out_pre`), so the collector row is selected a cycle ahead |
 | ④ ALIGN | the pruning bound `Y` is formed on the bit pattern (`box_tmax_q`), bit for bit as SimX `box_cull_t` |
 | ① ⑦ front end | the handle of a WAIT or CONTINUE and each lane's handle lookups go through one priority tree over the lanes, with no lane index decoded |
-| ③ fill, notices | the fill pick takes the lowest ready staging entry chosen the cycle before beside each core's lowest free slot; the SPILLED / FLUSHED pick is registered the same way; owed side beats (spill acknowledgement, a held CONTINUE's replay) are registered off the next state of their terms |
+| ③ fill, notices | the fill pick takes the lowest ready staging entry chosen the cycle before beside each core's lowest free slot, no fresh one while a trace of that core is asked back; the SPILLED / FLUSHED pick is registered the same way; owed side beats (spill acknowledgement, a held CONTINUE's replay) are registered off the next state of their terms |
 
 **Gain:** Vivado 300.1 MHz, Yosys ASAP7 1,105 MHz at c4a8d1956 (key `rtu`);
 the gain of each technique is not measured. **Cost:** one cycle of wake

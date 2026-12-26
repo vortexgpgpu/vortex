@@ -196,6 +196,22 @@ tests:
   flags: --perf=1
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
 
+# The same race with four SFU blocks and 32 warps of 32 threads (fullgpu64, one
+# core, two slots). A CONTINUE held for a spilled trace stalls its whole SFU
+# block behind its WAIT, so the restore it asks for must go ahead of the other
+# warps' fresh traces. With the lowest staging entry first, the restore of a
+# warp's second trace waits ~30 launches and the core's issue watchdog fires.
+- id: rt_evict_race_two_slots_fullgpu64
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [64]
+  env: {PROFILE: fullgpu64}
+  app: rt_evict_race
+  args: -c -t2 -i1
+  flags: --perf=1
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
+
 # One trace per warp answering each candidate at once, an opaque trace asked
 # for late before it (its delivered terminal is evicted and consumed where it
 # was spilled), eager eviction 0..511 cycles into a parking and the req channel
