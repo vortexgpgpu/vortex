@@ -96,11 +96,6 @@ EXCLUDED = {
         "reason": "fair arbitration of lazy refetches and fills; it turns on in the "
                   "fullgpu feature-completion change",
         "measured_by": "the h200 profile builds and cases, the only ones that set it"},
-    "VX_CFG_DXA_PREFER_IDLE": {
-        "category": "image",
-        "reason": "DXA transfers to idle workers first; it turns on in the fullgpu "
-                  "feature-completion change",
-        "measured_by": "the dxa and unittest cases and the h200 profile builds and cases"},
     "VX_CFG_DXA_LMEM_ROW": {
         "category": "image",
         "reason": "DXA beats packed into one local-memory row; it turns on in the "
@@ -151,7 +146,6 @@ EXCLUDED = {
 FEATURE_VALUES = {
     "VX_CFG_BAR_DRAIN_SCOPE": 0,
     "VX_CFG_CACHE_LAZY_FAIR": 0,
-    "VX_CFG_DXA_PREFER_IDLE": 0,
     "VX_CFG_DXA_LMEM_ROW": 0,
     "VX_CFG_LMEM_STORE_MERGE_UNIT": 4,
     "VX_CFG_NOC_GROUP_SIZE": 0,

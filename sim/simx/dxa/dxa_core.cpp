@@ -213,8 +213,7 @@ public:
     uint32_t reads_out = 0; // GMEM reads issued and not yet returned
 
     // setup engine: the next transfer is set up while this one drains
-    bool                    staged = false;
-    bool                    dispatch_ready = true;
+    bool staged = false;
     DxaReq                  staged_req;
     uint64_t                staged_ready = 0;
 
@@ -267,7 +266,6 @@ public:
       w.inflight.clear();
       w.oob_queue.clear();
       w.staged = false;
-      w.dispatch_ready = true;
       w.ag_idx = 0;
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
@@ -372,28 +370,18 @@ public:
 
     // 3) Start a set-up transfer once the worker can take it; otherwise let
     //    the worker's setup engine take the next request.
-    bool prefer_idle = false;
-    if constexpr (VX_CFG_DXA_PREFER_IDLE != 0) {
-      for (const auto &w : workers_) {
-        prefer_idle |= w.dispatch_ready && w.state == WState::IDLE;
-      }
-    }
     // One request is presented at a time, with its descriptor, and taken by
     // one setup slot.
     bool dispatched = false;
     for (auto& w : workers_) {
-      // Preferring idle workers, a setup slot becomes selectable one cycle
-      // after it becomes idle; otherwise the first idle one takes the request,
-      // even in the cycle its staged transfer starts and frees it.
-      const bool selectable = !VX_CFG_DXA_PREFER_IDLE || w.dispatch_ready;
-      w.dispatch_ready = !w.staged;
+      // The first free setup slot takes the request, even in the cycle its
+      // staged transfer starts and frees it.
       if (w.staged && can_start(w) && cycle_ >= w.staged_ready) {
         w.staged = false;
         start_worker(w, w.staged_req);
       }
-      if (desc_present_ && selectable && !w.staged && !queue_.empty() && !dispatched && (!prefer_idle || w.state == WState::IDLE)) {
+      if (desc_present_ && !w.staged && !queue_.empty() && !dispatched) {
         dispatched = true;
-        w.dispatch_ready = false;
         w.staged_req   = queue_.front();
         w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
         w.staged       = true;

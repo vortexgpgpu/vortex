@@ -36,7 +36,7 @@ tests:
       CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2
       -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
       -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2
-      -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1"
+      -DVX_CFG_DXA_LMEM_ROW=1"
   - id: hw
     touches: [hw/unittest/, hw/rtl/, hw/dpi/, sim/common/, third_party/cvfpu/, VX_config.toml, VX_types.toml]
     via: script

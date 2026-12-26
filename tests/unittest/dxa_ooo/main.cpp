@@ -228,7 +228,9 @@ int main() {
   req.smem_addr = smem_base;
   driver->req_out.send(req);
 
-  if constexpr (VX_CFG_DXA_MEM_PORTS == 2 && VX_CFG_DXA_PREFER_IDLE && VX_CFG_DXA_LMEM_ROW) {
+  if constexpr (VX_CFG_DXA_MEM_PORTS == 2 && VX_CFG_DXA_LMEM_ROW) {
+    // The first copy still holds worker 0's setup slot a cycle later, so the
+    // dispatch gives the second copy to the first free slot, worker 1's.
     tick();
     req.uuid = 2;
     req.smem_addr += 5 * line_size;

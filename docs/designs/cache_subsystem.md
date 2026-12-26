@@ -142,8 +142,8 @@ SimX and rtlsim support this mapping. XRT and OPAE reject it.
 
 **Measured gain and cost (2026-12-24).** The build is RV64 with four cores
 of eight warps by 32 threads, four D-cache banks, four L2 banks, four DRAM
-channels, a 20-cycle link and two DXA workers on two ports
-(`VX_CFG_DXA_PREFER_IDLE=0`). It groups two sockets per switch with four
+channels, a 20-cycle link and two DXA workers on two ports.
+It groups two sockets per switch with four
 uplinks each (eight inputs) and binds the slices. Each row turns one control
 back to its default and keeps the rest. The DRAM front end follows binding
 alone, so the binding row also swaps it: with binding the channels sit

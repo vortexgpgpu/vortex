@@ -145,13 +145,12 @@ address. A beat completing a transfer goes alone, so a bank write releases
 at most one barrier. Each worker puts its beats in a two-entry registered
 buffer first, so the choice starts at registers and no ready runs from the
 arbiter back into a worker; a beat reaches the LMEM one cycle later than
-without packing. The idle-first dispatch gives the first concurrent copies
-to the lowest workers, which share a group. The DXA write counter counts
+without packing. The dispatch gives the first concurrent copies to the
+lowest free workers, which share a group. The DXA write counter counts
 worker beats before packing. The LMEM counter counts the resulting
 bank-row writes.
 
-On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports,
-`VX_CFG_DXA_PREFER_IDLE=0`) the copy bandwidth benchmark `dxa_copy -d2`
+On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports) the copy bandwidth benchmark `dxa_copy -d2`
 takes 37,641 RTL cycles with packing and 46,894 without. The groups and
 their arbiter are at most 10 logic levels.
 Packing costs 13,144 LUTs and 33,315 flip-flops over the unpacked DXA unit
@@ -159,7 +158,7 @@ Packing costs 13,144 LUTs and 33,315 flip-flops over the unpacked DXA unit
 
 **Measured gain and cost (cycles 2026-12-25, Beacon 2026-12-23).** Each row turns one mechanism off
 in the `h200s` profile reduced to one core (RV64, 64 warps of 32 threads,
-16 workers, two ports, packing on, `VX_CFG_DXA_PREFER_IDLE=0`) and keeps
+16 workers, two ports, packing on) and keeps
 the rest. Cycles are whole-kernel RTL (fsim) counts, built / not built; a
 negative change is a gain. Both sides retire the same instructions on every
 input. `dxa_copy -d2` is the copy bandwidth benchmark (2-D tiles of whole
@@ -174,43 +173,37 @@ moved the cycles of these `h200s` builds; the cycles are measured after it.
 | Mechanism | `dxa_copy -d2` | `sgemm2_dxa -n64 -t8 -m1` | `dxa_copy -d2 -s1 64` | FPGA built / not | ASIC built / not |
 |---|---:|---:|---:|---:|---:|
 | Two read ports | 37,641 / 46,479 (-19.0%) | 74,594 / 75,495 (-1.2%) | 10,968 / 11,313 (-3.0%) | 17 / 228,929 / 179,706 vs 17 / 229,680 / 181,191 | 33 / 1,525,153 vs 33 / 1,528,127 |
-| Idle preference | 37,582 / 37,641 (-0.2%) | 66,828 / 74,594 (-10.4%) | 11,080 / 10,968 (+1.0%) | 18 / 228,959 / 179,738 vs 17 / 228,929 / 179,706 | 33 / 1,525,324 vs 33 / 1,525,153 |
 | Row packing | 37,641 / 46,894 (-19.7%) | 74,594 / 72,008 (+3.6%) | 10,968 / 11,344 (-3.3%) | 17 / 228,929 / 179,706 vs 17 / 215,785 / 146,391 | 33 / 1,525,153 vs 33 / 1,453,652 |
 
 The second port saves a fifth of the cycles on the bandwidth benchmark and
 adds no area to the unit: one arbiter per port over half the workers is
 smaller than one over all 16. Row packing saves as much on that benchmark
 for 13,144 LUTs (+6.1%) and 33,315 flip-flops (+22.8%) of worker buffers,
-with no deeper path. Idle preference costs 30 LUTs and one FPGA level.
+with no deeper path.
 
-On `sgemm2_dxa -m1` over eight inputs (RTL cycles, idle preference off
-unless the column turns it on; packing on unless the column turns it off):
+On `sgemm2_dxa -m1` over eight inputs (RTL cycles, packing on unless the
+column turns it off):
 
-| Input | Base | Idle preference on | Packing off |
-|---|---:|---:|---:|
-| `-n32 -t4` | 14,846 | 14,912 (+0.4%) | 15,603 (base -4.9%) |
-| `-n32 -t8` | 13,259 | 13,542 (+2.1%) | 13,167 (base +0.7%) |
-| `-n64 -t4` | 74,727 | 74,984 (+0.3%) | 78,975 (base -5.4%) |
-| `-n64 -t8` | 74,594 | 66,828 (-10.4%) | 72,008 (base +3.6%) |
-| `-n96 -t4` | 223,719 | 223,224 (-0.2%) | 235,924 (base -5.2%) |
-| `-n96 -t8` | 202,280 | 201,360 (-0.5%) | 203,055 (base -0.4%) |
-| `-n128 -t4` | 520,096 | 518,807 (-0.2%) | 537,152 (base -3.2%) |
-| `-n128 -t8` | 421,096 | 417,885 (-0.8%) | 433,394 (base -2.8%) |
+| Input | Base | Packing off |
+|---|---:|---:|
+| `-n32 -t4` | 14,846 | 15,603 (base -4.9%) |
+| `-n32 -t8` | 13,259 | 13,167 (base +0.7%) |
+| `-n64 -t4` | 74,727 | 78,975 (base -5.4%) |
+| `-n64 -t8` | 74,594 | 72,008 (base +3.6%) |
+| `-n96 -t4` | 223,719 | 235,924 (base -5.2%) |
+| `-n96 -t8` | 202,280 | 203,055 (base -0.4%) |
+| `-n128 -t4` | 520,096 | 537,152 (base -3.2%) |
+| `-n128 -t8` | 421,096 | 433,394 (base -2.8%) |
 
-Idle preference moves these by -0.8% to +2.1% on seven inputs. On the
-eighth, `-n64 -t8`, it is 10.4% faster here, 4.5% slower on master
-`c2d024e83` (71,904 against 75,116 cycles) and 0.6% slower on master
-`62f3310f6` (71,745 against 72,179): small changes elsewhere flip its sign
-on that input. Packing is 2.8% to 5.4% faster on the `-t4` inputs and on
-`-n128 -t8`, and between 0.4% faster and 3.6% slower on the other `-t8`
-inputs.
+Packing is 2.8% to 5.4% faster on the `-t4` inputs and on `-n128 -t8`, and
+between 0.4% faster and 3.6% slower on the other `-t8` inputs.
 
 | Module | Role |
 |---|---|
 | [`VX_dxa_pkg.sv`](../../hw/rtl/dxa/VX_dxa_pkg.sv) | Types/params: `dxa_req_data_t`, `dxa_launch_t`, `dxa_desc_t`, `dxa_setup_params_t` (incl. `dest_kmajor`, `per_lane_stride_bytes`, `elem_bytes`). |
 | [`VX_dxa_core.sv`](../../hw/rtl/dxa/VX_dxa_core.sv) | Socket engine top: `req_arb` (N:1) → `req_queue` (16) → desc-table read → `dispatch` (1:N) → workers → `gmem_arb` + `lmem_arb`. |
 | [`VX_dxa_unit.sv`](../../hw/rtl/dxa/VX_dxa_unit.sv) | Per-core SFU front end: decodes the 4-lane wgather, strips `VX_MEM_LMEM_BASE_ADDR`, builds `dxa_req_data_t`, frees the warp via SFU result. `expect_tx` is software (no HW txbar attach). |
-| [`VX_dxa_dispatch.sv`](../../hw/rtl/dxa/VX_dxa_dispatch.sv) | Routes the request and descriptor to a free setup slot, optionally preferring a worker with no active transfer. |
+| [`VX_dxa_dispatch.sv`](../../hw/rtl/dxa/VX_dxa_dispatch.sv) | Routes the request and descriptor to a free setup slot. |
 | [`VX_dxa_desc_table.sv`](../../hw/rtl/dxa/VX_dxa_desc_table.sv) | DCR-written descriptor RAM, single read port. |
 | [`VX_dxa_worker.sv`](../../hw/rtl/dxa/VX_dxa_worker.sv) | Structural wiring of the active pipeline + watchdog. |
 | [`VX_dxa_setup.sv`](../../hw/rtl/dxa/VX_dxa_setup.sv) | Transfer contexts (active bits, per-context metadata, §4.1) + decoupled setup engine (overlaps setup with prior drain); 3 DSP multipliers compute rolling-cursor deltas, OOB limits, K-major params. |
@@ -232,11 +225,8 @@ inputs.
    `VX_CFG_BAR_ARRIVE_TX_ENABLE` one instruction can also arrive
    ([barrier unit §4.3](barrier_unit.md#43-arriveexpect_tx)).
 3. **Socket engine.** A shared queue feeds a single descriptor read.
-   By default the dispatcher sends the result to a ready setup slot, even
-   when that worker is draining an earlier copy. With `VX_CFG_DXA_PREFER_IDLE=1`
-   it first tries workers with no active transfer. It uses the previous
-   cycle's availability, excluding slots just offered a request. A stalled
-   offer stays with the selected worker until it accepts the request.
+   The dispatcher sends the result to a ready setup slot, even when that
+   worker is draining an earlier copy.
 4. **Setup.** `VX_dxa_setup` latches metadata, decodes rank/elem/LAYOUT,
    computes the initial GMEM base, row length, rolling-cursor deltas, OOB
    limits, and (LAYOUT=1, rank ≤ 2) `dest_kmajor` + `per_lane_stride_bytes`.

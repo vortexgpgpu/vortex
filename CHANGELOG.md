@@ -84,8 +84,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Dedicated L2 channels](docs/designs/cache_subsystem.md#13-grouped-uplinks-and-bound-l2-slices)
   (`VX_CFG_L2_SLICE_BIND`, `VX_CFG_L2_SLICE_GRANULE`).**
   *Why:* Let slices send misses to independent memory channels in parallel.
-- **DXA worker selection (`VX_CFG_DXA_PREFER_IDLE`).**
-  *Why:* Start a copy on an idle worker instead of queuing it behind a running transfer.
 - **DXA read ports (`VX_CFG_DXA_MEM_PORTS`).**
   *Why:* Let separate groups of workers issue global reads concurrently.
 - **[DXA row packing](docs/designs/dxa_async_copy_multicast.md#3-rtl-module-inventory) (`VX_CFG_DXA_LMEM_ROW`).**
