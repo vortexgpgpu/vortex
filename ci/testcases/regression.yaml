@@ -135,6 +135,21 @@ tests:
   configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
   shape:
     warps: 16
+# Back to back at a reduced register file: the kernel naming x63 (64 registers,
+# 16 warps fit) alternates with the same code at every register (8 fit), each
+# launch changing the register layout; every launch's results and resident
+# count must be its own (the layout changes only on a drained core, which the
+# RTL and SimX assert).
+- id: kernel-regs-rwin256-b2b
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  env: {KERNEL_WIN: 1}
+  shape:
+    warps: 16
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own

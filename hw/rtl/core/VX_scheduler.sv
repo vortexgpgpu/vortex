@@ -249,6 +249,29 @@ module VX_scheduler import VX_gpu_pkg::*; #(
     // one past the fit would share another warp's registers.
     wire [`VX_CFG_NUM_WARPS-1:0] wspawn_wmask_fit = wspawn_wmask & resident_mask;
 
+`ifdef SIMULATION
+    // A new register layout (bases and fitting slots, from a new kernel's
+    // register count) must take effect only on a drained core: no warp
+    // active and none with an instruction not yet committed, so no register
+    // write of the previous kernel is still on its way to rows the new layout
+    // gives to another warp. The command processor guarantees it: its one
+    // launch sequencer waits for the GPU's busy to fall after every launch
+    // before it takes the next, and busy holds while any warp is active or has
+    // pending instructions. The dispatcher latches the layout at a CTA's
+    // accept, so the core must be drained in the cycle before the layout moves.
+    gpr_layout_t gpr_layout_prev;
+    reg [`VX_CFG_NUM_WARPS-1:0] resident_mask_prev;
+    reg core_drained_prev;
+    always @(posedge clk) begin
+        gpr_layout_prev    <= gpr_layout;
+        resident_mask_prev <= resident_mask;
+        core_drained_prev  <= (active_warps == '0) && (& pending_warp_empty);
+    end
+    `RUNTIME_ASSERT((gpr_layout == gpr_layout_prev && resident_mask == resident_mask_prev) || core_drained_prev,
+        ("%t: %s the register layout changed (size4 %0d -> %0d, fit %b -> %b) on a core that had not drained",
+         $time, INSTANCE_ID, gpr_layout_prev.size4, gpr_layout.size4, resident_mask_prev, resident_mask))
+`endif
+
     for (genvar p = 0; p < FW; ++p) begin : g_slices
         localparam [FETCH_FSW_W-1:0] FSW = FETCH_FSW_W'(p);
 

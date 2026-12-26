@@ -1767,6 +1767,10 @@ public:
   }
 #endif
 
+  bool instrs_pending() const {
+    return pending_total_ != 0;
+  }
+
   bool running() const {
     // committed stores wait in the LSU request queue until sent to memory
     return scheduler_->running() || pending_total_ != 0 || !this->lsu_drained();
@@ -2157,6 +2161,10 @@ void Core::on_tick() {
 
 bool Core::running() const {
   return impl_->running();
+}
+
+bool Core::instrs_pending() const {
+  return impl_->instrs_pending();
 }
 
 bool Core::mem_req_drained(uint32_t blocks) const {

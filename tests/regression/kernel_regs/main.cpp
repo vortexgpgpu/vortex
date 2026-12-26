@@ -64,6 +64,25 @@ void parse_args(int argc, char **argv) {
   }
 }
 
+// The byte offsets of the regs fields of the image's VXSYMTAB entries
+// (sw/common/vxbin.h), none if it has no symbol table.
+std::vector<size_t> symtab_regs_fields(const std::vector<uint8_t> &b) {
+  std::vector<size_t> out;
+  if (b.size() < 28 || std::memcmp(b.data(), "VXBIN\0", 6) != 0)
+    return out;
+  size_t end = b.size();
+  if (b[6] == 2)
+    end -= 20; // the VXREGS trailer
+  if (end < 12 || std::memcmp(b.data() + end - 8, "VXSYMTAB", 8) != 0)
+    return out;
+  uint32_t n = 0;
+  std::memcpy(&n, b.data() + end - 12, 4);
+  const size_t entries = end - 12 - size_t(n) * 16;
+  for (uint32_t i = 0; i < n; ++i)
+    out.push_back(entries + size_t(i) * 16 + 6);
+  return out;
+}
+
 // Whether the image carries the register record: a version-2 header and a
 // VXREGS trailer (sw/common/vxbin.h).
 bool image_has_regs(const char *path) {
@@ -202,6 +221,95 @@ int main(int argc, char **argv) {
   }
   if (fit >= 2) {
     refused("a cluster of 2 CTAs", 2, 2, fit / 2 + 1);
+  }
+
+  // Back to back: the same code loaded as images of different register
+  // counts (the symbol table's regs field rewritten: the kernel's own count,
+  // and every register), launched one after another without waiting, as
+  // separate launches and as one command batch. Each launch changes the
+  // register layout, which must take effect only once the previous kernel has
+  // drained, so every launch's results and resident count are its own.
+  {
+    std::ifstream ifs(kernel_file, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    const auto fields = symtab_regs_fields(bytes);
+    if (fields.empty()) {
+      std::printf("back to back: the image has no symbol table, skipped\n");
+    } else {
+      const uint16_t own = (KERNEL_REGS <= 252) ? (uint16_t)(KERNEL_REGS / 4) : 0;
+      const uint16_t counts[2] = {own, 0};
+      vx_module_h bmod[2] = {};
+      vx_kernel_h bkern[2] = {};
+      uint32_t bfit[2] = {}, bgrid[2] = {}, bblock[2] = {};
+      for (int m = 0; m < 2; ++m) {
+        std::vector<uint8_t> img = bytes;
+        for (size_t f : fields)
+          std::memcpy(img.data() + f, &counts[m], 2);
+        CHECK(vx_module_load_bytes(dev, img.data(), img.size(), &bmod[m]));
+        CHECK(vx_module_get_kernel(bmod[m], "main", &bkern[m]));
+        uint32_t x = 0, z = 0;
+        CHECK(vx_kernel_get_max_block_size(bkern[m], &x, &bfit[m], &z));
+        CHECK(vx_kernel_max_occupancy_grid(bkern[m], 1, &num_points, 0, &bgrid[m], &bblock[m]));
+      }
+      std::printf("back to back: %u registers fit %u warps, every register %u\n",
+                  counts[0] * 4, bfit[0], bfit[1]);
+      constexpr int NL = 4; // launches per round, alternating the images
+      std::vector<vx_buffer_h> bdst(2 * NL);
+      for (auto &b : bdst)
+        CHECK(vx_buffer_create(dev, buf_size + sizeof(uint32_t), VX_MEM_WRITE, &b));
+      std::vector<kernel_arg_t> bargs(2 * NL, kernel_arg);
+      std::vector<vx_launch_info_t> bli(2 * NL, li);
+      for (int i = 0; i < 2 * NL; ++i) {
+        const int m = i % 2;
+        CHECK(vx_buffer_address(bdst[i], &bargs[i].dst_addr));
+        bli[i].kernel = bkern[m];
+        bli[i].args_host = &bargs[i];
+        bli[i].grid_dim[0] = bgrid[m];
+        bli[i].block_dim[0] = bblock[m];
+      }
+      // round 1: separate launches, none waited for
+      std::vector<vx_event_h> evs;
+      for (int i = 0; i < NL; ++i) {
+        vx_event_h ev = nullptr;
+        CHECK(vx_enqueue_launch(q, &bli[i], 0, nullptr, &ev));
+        evs.push_back(ev);
+      }
+      // round 2: one command batch
+      std::vector<vx_command_t> cmds(NL);
+      for (int i = 0; i < NL; ++i) {
+        cmds[i].type = VX_COMMAND_LAUNCH;
+        cmds[i].data.launch = &bli[NL + i];
+      }
+      vx_event_h bev = nullptr;
+      CHECK(vx_enqueue_commands(q, cmds.data(), NL, 0, nullptr, &bev));
+      evs.push_back(bev);
+      CHECK(vx_event_wait_value(bev, 1, VX_TIMEOUT_INFINITE));
+      std::vector<uint32_t> out(num_points + 1);
+      for (int i = 0; i < 2 * NL; ++i) {
+        const int m = i % 2;
+        vx_event_h rev = nullptr;
+        CHECK(vx_enqueue_read(q, out.data(), bdst[i], 0, buf_size + sizeof(uint32_t), 0, nullptr, &rev));
+        CHECK(vx_event_wait_value(rev, 1, VX_TIMEOUT_INFINITE));
+        vx_event_release(rev);
+        int bad = 0;
+        for (uint32_t j = 0; j < num_points; ++j)
+          bad += (out[j] != h_src[j] + 1);
+        if (bad || out[num_points] != bfit[m]) {
+          std::printf("*** back-to-back launch %d (%u registers): %d wrong results, %u resident warps, expected %u\n",
+                      i, counts[m] * 4, bad, out[num_points], bfit[m]);
+          ++errors;
+        }
+      }
+      std::printf("back to back: %d launches checked\n", 2 * NL);
+      for (auto ev : evs)
+        vx_event_release(ev);
+      for (auto &b : bdst)
+        vx_buffer_release(b);
+      for (int m = 0; m < 2; ++m) {
+        vx_kernel_release(bkern[m]);
+        vx_module_release(bmod[m]);
+      }
+    }
   }
 
   vx_event_release(read_ev);

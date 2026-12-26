@@ -38,6 +38,7 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     , lmem_capacity_(VX_CFG_LMEM_SIZE)
     , lmem_overrun_reported_(false)
     , usable_warps_(num_warps_)
+    , cur_num_regs_(0)
     , slot_rem_warps_(num_warps_, 0)
     , wid_to_slot_(num_warps_, num_warps_) // num_warps_ = invalid/unassigned
     , tail_slot_(0)
@@ -85,6 +86,7 @@ void CtaDispatcher::on_reset() {
   payload_free_at_ = 0;
   // every slot fits until a launch names its register count
   usable_warps_ = num_warps_;
+  cur_num_regs_ = 0;
   // Idle with every slot free, as the KMU assumes after its own reset.
   admitted_ = false;
   idle_ready_ = true;
@@ -236,6 +238,13 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     // they must fit the register file: the runtime refuses a larger launch, and
     // the dispatcher never places a warp past the fit, where its registers
     // would overlap another warp's (the RTL asserts the same).
+    // A new register count takes effect only on a drained core (the command
+    // processor drains the GPU between launches): a warp of the previous
+    // kernel still running would keep registers the new layout gives away.
+    VX_ASSERT(next.num_regs == cur_num_regs_ || (active_warps.none() && !core_->instrs_pending()),
+              "the register count changed from " << cur_num_regs_ << " to " << next.num_regs
+              << " on a core that had not drained");
+    cur_num_regs_ = next.num_regs;
     usable_warps_ = fitting_warps(next.num_regs);
     {
       uint32_t cta_warps = (next.block_size + num_threads_ - 1) / num_threads_;
