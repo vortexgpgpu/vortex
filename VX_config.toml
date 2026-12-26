@@ -228,6 +228,10 @@ rule = "expr: not (($VX_CFG_LMEM_WR_ROW_ENABLE or $VX_CFG_LMEM_TCU_RDPORT_ENABLE
 error = "LMEM row engines and the tensor read port require byte granularity when LMEM_STORE_MERGE_ENABLE is set"
 
 [[check]]
+rule = "expr: $VX_CFG_L2_TLB_NUM_PORTS >= 1"
+error = "VX_CFG_L2_TLB_NUM_PORTS must be at least 1"
+
+[[check]]
 rule = "expr: $VX_CFG_NOC_GROUP_SIZE == 0 or ($VX_CFG_NOC_GROUP_SIZE > 0 and ($VX_CFG_NUM_CORES // $VX_CFG_SOCKET_SIZE) % $VX_CFG_NOC_GROUP_SIZE == 0 and not $VX_CFG_EXT_OM_ENABLE and not $VX_CFG_EXT_RASTER_ENABLE)"
 error = "VX_CFG_NOC_GROUP_SIZE must divide the socket count and excludes cluster graphics caches"
 
@@ -589,6 +593,8 @@ VX_CFG_L2_TLB_NUM_WAYS     = 4
 VX_CFG_L2_TLB_MEGA_SIZE    = 8
 # 1: 2 MB translations also install in the cluster L2 TLB's set array (indexed by the 2 MB page number, probed through a second read port), so its reach covers 2 MB pages beyond the superpage array.
 VX_CFG_L2_TLB_MEGA_IN_SET  = 0
+# Lookup ports of the cluster L2 TLB. Port p takes one lookup per cycle from the sockets s with s % L2_TLB_NUM_PORTS == p (the cluster unit MMU counts as the socket after the last), reads its own copy of the set array and answers them; all ports share the superpage array and the miss station (one allocation per cycle).
+VX_CFG_L2_TLB_NUM_PORTS    = 1
 # Miss-station entries of the cluster L2 TLB: distinct page misses walked at once, each shared by all requesters of that page.
 VX_CFG_L2_TLB_MSHR_SIZE    = 8
 # Lookup pipeline depth of the cluster L2 TLB, in cycles.

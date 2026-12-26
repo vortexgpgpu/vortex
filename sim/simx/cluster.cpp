@@ -282,15 +282,31 @@ public:
     uint32_t num_tlb_clients = num_l1_tlb_clients + num_unit_tlb_clients;
     const uint32_t num_cluster_mmus = 0;
   #endif
+    // Socket s (and the cluster unit MMU after the sockets) feeds lookup port
+    // s % L2_TLB_NUM_PORTS, through that port's arbiter.
+    std::vector<uint32_t> tlb_client_port(num_tlb_clients);
+    for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
+      for (uint32_t k = 0; k < SOCKET_NUM_L1_MMUS; ++k) {
+        tlb_client_port.at(sockets_.at(s)->l1_tlb_client() + k) = s % VX_CFG_L2_TLB_NUM_PORTS;
+      }
+    #ifdef SIMX_SOCKET_UNIT_MMU
+      tlb_client_port.at(sockets_.at(s)->unit_tlb_client()) = s % VX_CFG_L2_TLB_NUM_PORTS;
+    #endif
+    }
+  #ifdef SIMX_CLUSTER_UNIT_MMU
+    tlb_client_port.at(gfx_tlb_client) = sockets_per_cluster % VX_CFG_L2_TLB_NUM_PORTS;
+  #endif
     snprintf(sname, 100, "%s-l2tlb", name.c_str());
-    l2tlb_ = L2Tlb::Create(sname, num_tlb_clients);
+    l2tlb_ = L2Tlb::Create(sname, tlb_client_port);
 
     // A socket's MMUs share a TLB bus arbiter, and the sockets (and the
-    // cluster unit MMU) share the cluster's; each registers the request and
-    // the response, and the cluster's is a wire with one port. A miss leaves
+    // cluster unit MMU) share their port's; each registers the request and
+    // the response, and a port's is a wire with one input. A miss leaves
     // after its miss station's issue register and these stages, a fill after
     // the L2 TLB's response register (its rsp_q_ hop) and these stages.
-    const uint32_t cluster_arb_stages = (sockets_per_cluster + num_cluster_mmus > 1) ? 1 : 0;
+    const uint32_t tlb_port_inputs =
+        (sockets_per_cluster + num_cluster_mmus + VX_CFG_L2_TLB_NUM_PORTS - 1) / VX_CFG_L2_TLB_NUM_PORTS;
+    const uint32_t cluster_arb_stages = (tlb_port_inputs > 1) ? 1 : 0;
     const uint32_t socket_link_stages = 1 + cluster_arb_stages;
 
     // A socket MMU's miss/fill link crosses from the socket's execution

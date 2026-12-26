@@ -478,11 +478,13 @@ elastic slice (`OUT_BUF = 3`). The id therefore grows deterministically
 ```
 L1_TLB_ID_WIDTH      = clog2(L1_TLB_MSHR_SIZE)                 the L1 miss-station slot
 TLB_SOCKET_ID_WIDTH  = L1_TLB_ID_WIDTH + sel(SOCKET_NUM_MMUS)   + {dMMU, iMMU[, unit MMU]}
-TLB_CLUSTER_ID_WIDTH = TLB_SOCKET_ID_WIDTH + sel(CLUSTER_NUM_TLB_PORTS) + socket [or cluster unit MMU]
+TLB_CLUSTER_ID_WIDTH = TLB_SOCKET_ID_WIDTH + sel(L2_TLB_PORT_INPUTS)    + socket [or cluster unit MMU] within its port
+L2_TLB_PORT_INPUTS   = cdiv(CLUSTER_NUM_TLB_PORTS, L2_TLB_NUM_PORTS)
 ```
 
 The socket arbiter merges the dMMU, iMMU and (when present) unit MMU ports onto `cluster_tlb_bus_if`,
-the cluster arbiter merges every socket onto the cluster TLB's client port.
+the cluster arbiter merges every socket onto the cluster TLB's client port (with `L2_TLB_NUM_PORTS`
+above 1, one arbiter per lookup port, over the sockets that port serves; §5).
 A fill routes back to exactly one L1 slot with no table lookups anywhere.
 
 ---
@@ -531,6 +533,21 @@ one-request-per-cycle lookup engine in front of the walker:
   the copy its walk id selects, not through the id → VPN → set-row select.
 - **Response arbitration.** Pipe-head hits and miss-station drains share the
   single client response port through a `VX_stream_arb` (`OUT_BUF = 2`).
+- **Lookup ports** (`VX_CFG_L2_TLB_NUM_PORTS`, 1). With `N > 1` ports the
+  cluster arbiter splits into `N`: port `p` arbitrates the sockets
+  `s ≡ p (mod N)` (the cluster unit MMU counts as socket `NUM_SOCKETS`).
+  Each port has its own lookup pipe, its own copy of the main array (and of
+  the 2 MB probe copy with `L2_TLB_MEGA_IN_SET`) as its read port, its own
+  stage R and its own response arbiter, so the TLB takes, retires and
+  answers `N` lookups a cycle. The ports share the install path, the per-set
+  `{valid, mru}` state (each port bumps its own hit), the megapage CAM (one
+  probe per port) and the miss station: one miss allocates per cycle,
+  granted round-robin over the ports, and the token carries the port index,
+  so a fill's responses drain through the response arbiter of each
+  requester's port. Use: many SMs whose L1/unit TLBs miss at once into a
+  cluster TLB that hits (random texture or BVH traffic over 2 MB pages, after
+  `L2_TLB_MEGA_IN_SET`), where one lookup a cycle for all SMs is the bound.
+  Cost: `N − 1` more array copies, compares, pipes and response arbiters.
 - **Update order.** A fill and a same-set hit in one cycle resolve
   fill-before-hit; `set_hit_fire` bumps MRU only when the head actually
   retires.
@@ -817,12 +834,15 @@ units bound through ports:
   as the RTL's barrier reads the core's same-cycle dcache request valids
   beside `dcache_path_fenced`.
 - **`L2Tlb`** ([`tlb_l2.cpp`](../../sim/simx/mem/tlb_l2.cpp)) — one request
-  per tick accepted round-robin over clients into a pipe that retires after
+  per tick per lookup port (`L2_TLB_NUM_PORTS`; a client's port is its
+  socket's, as in the RTL) accepted round-robin over the port's clients into
+  that port's pipe, which retires after
   `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first (an install
   seen from the cycle after its fill, as in the L1), then the
   set-associative array (with `L2_TLB_MEGA_IN_SET`, its 4 KB set and its
-  2 MB set in the same tick); an MSHR with up to four requesters per entry; fills
-  fan out one response per tick.
+  2 MB set in the same tick); an MSHR with up to four requesters per entry,
+  one allocation per tick granted round-robin over the ports; fills fan out
+  one response per tick per port.
 - **`Ptw`** ([`ptw.cpp`](../../sim/simx/mem/ptw.cpp)) — `PTW_NUM_WALKERS`
   walkers with the `W_IDLE/W_REQ/W_WAIT/W_FILL` machine, the same structural
   fault rules, the same walk cache (tag = `vpn >> LEVEL_BITS`, written on the
@@ -917,6 +937,7 @@ is fixed by XLEN (SV32 or SV39).
 | `VX_CFG_L2_TLB_SIZE` / `NUM_WAYS` | 512 / 4 | cluster TLB set array |
 | `VX_CFG_L2_TLB_MEGA_SIZE` | 8 | cluster TLB superpage CAM |
 | `VX_CFG_L2_TLB_MEGA_IN_SET` | 0 | 1: 2 MB fills also install in the set array (second read port) |
+| `VX_CFG_L2_TLB_NUM_PORTS` | 1 | cluster TLB lookup ports (one array copy each); socket `s` uses port `s mod N` |
 | `VX_CFG_L2_TLB_MSHR_SIZE` | 8 | cluster miss-station entries; 4 tokens each |
 | `VX_CFG_L2_TLB_LATENCY` | 4 | cluster lookup-pipe depth |
 | `VX_CFG_PTW_NUM_WALKERS` | 2 | independent walkers per cluster |

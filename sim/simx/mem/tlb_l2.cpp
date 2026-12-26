@@ -9,26 +9,36 @@
 
 #ifdef VX_CFG_VM_ENABLE
 
+#include <algorithm>
 #include "tlb_l2.h"
 #include "debug.h"
 
 using namespace vortex;
 
-L2Tlb::L2Tlb(const SimContext& ctx, const char* name, uint32_t num_clients)
+L2Tlb::L2Tlb(const SimContext& ctx, const char* name, const std::vector<uint32_t>& client_ports)
   : SimObject(ctx, name)
   // Room for a miss per entry of a client's miss station, all it can have in
   // flight: the link's two-entry stages take a miss a cycle, so the credits
   // never hold one.
-  , ReqIn(this, num_clients, VX_CFG_L1_TLB_MSHR_SIZE)
-  , RspOut(this, num_clients)
+  , ReqIn(this, client_ports.size(), VX_CFG_L1_TLB_MSHR_SIZE)
+  , RspOut(this, client_ports.size())
   , PtwReqOut(this)
   , PtwRspIn(this)
-  , num_clients_(num_clients)
+  , num_clients_(client_ports.size())
   , num_sets_(VX_CFG_L2_TLB_SIZE / VX_CFG_L2_TLB_NUM_WAYS)
+  , client_port_(client_ports)
+  , port_clients_(VX_CFG_L2_TLB_NUM_PORTS)
+  , rr_client_(VX_CFG_L2_TLB_NUM_PORTS, 0)
   , sets_(num_sets_, std::vector<Entry>(VX_CFG_L2_TLB_NUM_WAYS))
   , mega_(VX_CFG_L2_TLB_MEGA_SIZE)
   , mshr_(VX_CFG_L2_TLB_MSHR_SIZE)
-{}
+  , pipe_(VX_CFG_L2_TLB_NUM_PORTS)
+  , rsp_q_(VX_CFG_L2_TLB_NUM_PORTS)
+{
+  for (uint32_t c = 0; c < num_clients_; ++c) {
+    port_clients_.at(client_port_.at(c)).push_back(c);
+  }
+}
 
 L2Tlb::~L2Tlb() {}
 
@@ -41,9 +51,14 @@ void L2Tlb::on_reset() {
   for (auto& e : mshr_) {
     e = MshrEntry();
   }
-  pipe_ = {};
-  rsp_q_ = {};
-  rr_client_ = 0;
+  for (auto& q : pipe_) {
+    q = {};
+  }
+  for (auto& q : rsp_q_) {
+    q = {};
+  }
+  std::fill(rr_client_.begin(), rr_client_.end(), 0);
+  rr_miss_ = 0;
   rr_walk_ = 0;
 }
 
@@ -57,8 +72,10 @@ void L2Tlb::flush() {
 }
 
 bool L2Tlb::busy() const {
-  if (!pipe_.empty() || !rsp_q_.empty()) {
-    return true;
+  for (uint32_t p = 0; p < VX_CFG_L2_TLB_NUM_PORTS; ++p) {
+    if (!pipe_[p].empty() || !rsp_q_[p].empty()) {
+      return true;
+    }
   }
   for (auto& e : mshr_) {
     if (e.valid) {
@@ -173,33 +190,42 @@ void L2Tlb::on_tick() {
       TlbRsp out = rsp;
       out.client_id = client;
       out.slot = slot;
-      rsp_q_.push(out);
+      rsp_q_.at(client_port_.at(client)).push(out);
     }
     mshr_[id] = MshrEntry();
     PtwRspIn.pop();
   }
 
-  // 2) Fan responses out, one per tick, through each client link's response
-  // switches (its bound latency).
-  if (!rsp_q_.empty()) {
-    const TlbRsp& out = rsp_q_.front();
-    if (!RspOut.at(out.client_id).full()) {
-      RspOut.at(out.client_id).send(out);
-      rsp_q_.pop();
+  // 2) Fan responses out, one per tick per port, through each client link's
+  // response switches (its bound latency).
+  for (auto& q : rsp_q_) {
+    if (!q.empty()) {
+      const TlbRsp& out = q.front();
+      if (!RspOut.at(out.client_id).full()) {
+        RspOut.at(out.client_id).send(out);
+        q.pop();
+      }
     }
   }
 
-  // 3) Retire the lookup-pipe head once its latency has elapsed. A miss
-  // needs an MSHR slot (or a same-VPN entry to attach to); if neither
-  // is available the head stalls.
-  if (!pipe_.empty() && pipe_.front().first <= cycle) {
-    const TlbReq& req = pipe_.front().second;
+  // 3) Retire each port's lookup-pipe head once its latency has elapsed. A
+  // miss needs an MSHR slot (or a same-VPN entry to attach to); one miss
+  // per tick may allocate, granted round-robin over the ports, and a head
+  // that is not granted or finds neither stalls.
+  bool miss_granted = false;
+  for (uint32_t n = 0; n < VX_CFG_L2_TLB_NUM_PORTS; ++n) {
+    uint32_t p = (rr_miss_ + n) % VX_CFG_L2_TLB_NUM_PORTS;
+    auto& pipe = pipe_[p];
+    if (pipe.empty() || pipe.front().first > cycle) {
+      continue;
+    }
+    const TlbReq& req = pipe.front().second;
     if (req.report_only) {
       // Pure fault report: no lookup, no MSHR, no response — forward it
       // to the walker, which owns the latch the host reads.
       if (!PtwReqOut.full()) {
         PtwReqOut.send(req, 1);
-        pipe_.pop();
+        pipe.pop();
       }
       return;
     }
@@ -214,9 +240,13 @@ void L2Tlb::on_tick() {
       out.level = level;
       out.client_id = req.client_id;
       out.slot = req.slot;
-      rsp_q_.push(out);
-      pipe_.pop();
+      rsp_q_[p].push(out);
+      pipe.pop();
     } else {
+      if (miss_granted) {
+        continue;
+      }
+      miss_granted = true;
       ++perf_.misses;
       int id = -1;
       for (size_t i = 0; i < mshr_.size(); ++i) {
@@ -242,7 +272,8 @@ void L2Tlb::on_tick() {
       }
       if (id >= 0 && mshr_[id].requesters.size() < MAX_REQUESTERS_PER_ENTRY) {
         mshr_[id].requesters.emplace_back(req.client_id, req.slot);
-        pipe_.pop();
+        pipe.pop();
+        rr_miss_ = (p + 1) % VX_CFG_L2_TLB_NUM_PORTS;
       }
     }
   }
@@ -271,17 +302,21 @@ void L2Tlb::on_tick() {
     break;
   }
 
-  // 5) Accept one new lookup (round-robin over clients).
-  for (uint32_t n = 0; n < num_clients_; ++n) {
-    uint32_t c = (rr_client_ + n) % num_clients_;
-    if (ReqIn.at(c).empty()) {
-      continue;
+  // 5) Accept one new lookup per port (round-robin over its clients).
+  for (uint32_t p = 0; p < VX_CFG_L2_TLB_NUM_PORTS; ++p) {
+    const auto& clients = port_clients_[p];
+    for (uint32_t n = 0; n < clients.size(); ++n) {
+      uint32_t i = (rr_client_[p] + n) % clients.size();
+      uint32_t c = clients[i];
+      if (ReqIn.at(c).empty()) {
+        continue;
+      }
+      ++perf_.reads;
+      pipe_[p].emplace(cycle + VX_CFG_L2_TLB_LATENCY, ReqIn.at(c).peek());
+      ReqIn.at(c).pop();
+      rr_client_[p] = i + 1;
+      break;
     }
-    ++perf_.reads;
-    pipe_.emplace(cycle + VX_CFG_L2_TLB_LATENCY, ReqIn.at(c).peek());
-    ReqIn.at(c).pop();
-    rr_client_ = c + 1;
-    break;
   }
 }
 
