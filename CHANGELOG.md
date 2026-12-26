@@ -9,6 +9,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[RTU pass diet](docs/designs/ray_tracing_architecture.md#pass-diet-vx_cfg_rtu_pass_diet_enable-off) (`VX_CFG_RTU_PASS_DIET_ENABLE`, off).**
+  With the pool over a BVH scene, the pass that ends a leaf also pops the stack and issues the next fetch, and one pass
+  issues all three reciprocal axes. *Why:* fewer EXEC passes per ray; at width 1, SimX at 16 SMs (rtx5080) runs 1.11–1.30×
+  fewer cycles per ray at 64 and 1K triangles, for −189 LUT and the same ASIC Fmax.
 - **[RTU context pool](docs/designs/ray_tracing_architecture.md#33--slot-pool-and-fill-engine) (`VX_CFG_RTU_CTX_POOL_ENABLE`, off).** The
   slots share the contexts; a core keeps one slot reserve for all its warps and BVH scenes walk in fused steps (2 passes a node).
   *Why:* RTL at 1 SM, 5 slots: 2.37–2.76× fewer cycles per ray than without the pool, for +5.8% LUT; same Fmax.

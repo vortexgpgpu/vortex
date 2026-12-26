@@ -383,6 +383,14 @@ constexpr uint32_t kRtuStateTurnCycles = 4;
 // rows). A node's children reach the box PE through a feed lane: the lane takes
 // the node the cycle after its dispatch and feeds one child a cycle.
 constexpr bool kRtuFuse = kRtuPooled && (VX_CFG_RTU_BVH_WIDTH != 0);
+// VX_CFG_RTU_PASS_DIET_ENABLE (fused walks only), as in the scheduler: the pass
+// that ends a leaf or finds no child to descend into also pops the stack and
+// issues the popped node's fetch, so a pop takes no pass of its own.
+#ifdef VX_CFG_RTU_PASS_DIET_ENABLE
+constexpr bool kRtuDiet = kRtuFuse;
+#else
+constexpr bool kRtuDiet = false;
+#endif
 // Cycles a fused dispatch's feed lane adds to the box park ahead of a child's
 // PE entry: the queue write, the lane's take, then one per earlier child.
 constexpr uint32_t kRtuFeedLatency = 2;
@@ -402,8 +410,9 @@ constexpr uint32_t kRtuBoxPes = kRtuFuse ? kRtuFeWidth : 1;
 // for it; the walker counts them (PerfStats::walk_passes) beside the pass that
 // takes each fetched line and the one that requests the next. A fresh CW-BVH
 // ray, or one reloaded from its spill record, opens on one reciprocal issue
-// per axis and the pass that takes the last result.
-constexpr uint32_t kRtuSetupPasses = 4;
+// per axis and the pass that takes the last result (DIET: one issue pass for
+// all three axes, then the take).
+constexpr uint32_t kRtuSetupPasses = kRtuDiet ? 2 : 4;
 
 // The PE pipes are sized from the same config knobs as the device's FMA and
 // reciprocal latencies: the FMA depth follows the ISA FPU's VX_CFG_FMA_LATENCY,
@@ -412,6 +421,10 @@ constexpr uint32_t kRtuSetupPasses = 4;
 constexpr uint32_t kRtuRcpLat = VX_FP_RCP_LATENCY; // table reciprocal pipe depth
 // the per-ray reciprocal, one axis per issue
 constexpr uint32_t kRtuSetupLatency = kRtuRcpLat;
+// DIET: one pass issues axis 0 and the reciprocal's trail the other two on the
+// next two cycles, so the park on the last axis is two cycles longer and setup
+// takes the issue and the take: two passes.
+constexpr uint32_t kRtuRecipParkLatency = kRtuSetupLatency - 1 + (kRtuDiet ? 2 : 0);
 constexpr uint32_t kRtuLatencyFma = VX_CFG_FMA_LATENCY;
 // Per-instance transform latency: three dependent FMAs.
 constexpr uint32_t kRtuXformLatency = 3 * kRtuLatencyFma;

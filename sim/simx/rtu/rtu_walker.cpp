@@ -510,9 +510,9 @@ void walk_bvh4_subtree(SceneView& sv,
       world_to_object_ray(inst->xform, ro, rd, obj_ro, obj_rd);
       ++perf.bvh_instance_descents;
       // the object ray's pass and one reciprocal issue per axis, then the last
-      // reciprocal's pass
+      // reciprocal's pass (DIET: the object ray's pass issues all three axes)
       mark(sv, perf, WalkEventKind::XFORM_PARK);
-      perf.walk_passes += 4;
+      perf.walk_passes += kRtuDiet ? 1 : 4;
       mark(sv, perf, WalkEventKind::RECIP_PARK);
       ++perf.walk_passes;
       // The BLAS is a scene of its own: its offsets are taken from its address.
@@ -724,7 +724,9 @@ void walk_bvh4_subtree(SceneView& sv,
     }
 
     if (ctx.terminated) return;
-    ++perf.walk_passes; // the pop
+    if (!kRtuDiet) {
+      ++perf.walk_passes; // the pop (DIET: in the pass before it)
+    }
     if (ss.ovf) {
       ++perf.bvh_stack_restarts;
       ss.restart = true;

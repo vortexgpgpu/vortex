@@ -223,6 +223,15 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     // row and descends. Without the pool, or over a flat scene, the walk takes
     // a pass per state.
     localparam FUSE      = (CTX_POOL != 0) && !FLAT;
+    // The fused walk's pass diet (VX_CFG_RTU_PASS_DIET_ENABLE): the pass that
+    // ends a leaf, or finds no child to descend into, also pops the stack and
+    // issues the popped node's fetch, instead of leaving that to a pass of its
+    // own (CS_POP).
+`ifdef VX_CFG_RTU_PASS_DIET_ENABLE
+    localparam DIET      = FUSE;
+`else
+    localparam DIET      = 0;
+`endif
     // front-end lanes (VX_CFG_RTU_FE_WIDTH, below)
     localparam FE_W      = `VX_CFG_RTU_FE_WIDTH;
     // box PEs: one per front-end lane, each fed by its own feed lane and
@@ -826,6 +835,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         // goes to (g_fz)
         wire [NODE_W-1:0][30:0]  coll_off_q;
         wire [ADDRW-1:0]         fz_addr_q;
+        wire [ADDRW-1:0]         fzp_addr_q;   // DIET: the popped row's (g_fzp)
 
         // ── the context store ─────────────────────────────────────────────
         // Read at SELECT, written whole by EXEC; reader and writer always name
@@ -1052,6 +1062,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         // A unit per front-end lane, writing its own bank's result RAM.
         wire                 recip_issue;
         wire                 recip_obj;
+        wire                 recip_xf;     // DIET: the object ray straight off the xform result
+        wire                 recip_busy;   // DIET: a pass's trailing axes hold the reciprocal
         wire                 recip_valid_out, recip_last_out;
         wire [LCTX_W-1:0]    recip_tag_out;
         wire [95:0]          recip_rdata;
@@ -1337,9 +1349,25 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             end
             assign coll_off_q = coll_off_r;
             assign fz_addr_q  = fz_r;
+            // DIET: the address a folded pop fetches, whatever state the pass
+            // runs: the popped row's nearest child, or the root on an overflow
+            if (DIET) begin : g_fzp
+                reg [ADDRW-1:0] fzp_r;
+                always_ff @(posedge clk) begin
+                    if (s1_valid) begin
+                        fzp_r <= cs_word.ovf
+                               ? (cfg_scene + ADDRW'(cs_word.root_off))
+                               : (s1_scene + ADDRW'(32'(top_offs[IDXW'(top_first - RTU_CHILD_BITS'(1))])));
+                    end
+                end
+                assign fzp_addr_q = fzp_r;
+            end else begin : g_no_fzp
+                assign fzp_addr_q = '0;
+            end
         end else begin : g_no_fz
             assign coll_off_q = '0;
             assign fz_addr_q  = '0;
+            assign fzp_addr_q = '0;
         end
 
         // ═══════════════════════ EXEC decode ══════════════════════════════
@@ -1560,15 +1588,52 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
 
         // ── reciprocal datapath: pipelined, one axis per issue ────────────
         wire [1:0]  recip_axis;
-        wire [31:0] recip_din = recip_obj ? word_q.obj_d[recip_axis] : ray_q.dir[recip_axis];
+        wire [31:0] recip_din = recip_obj ? (recip_xf ? xfd_q[recip_axis] : word_q.obj_d[recip_axis])
+                                          : ray_q.dir[recip_axis];
         if (!FLAT) begin : g_recip_pe
             wire [1:0]  recip_axis_out;
             wire [31:0] recip_result;
+            // DIET: a pass issues axis 0 and the trail the other two on the next
+            // two cycles; a pass that needs the reciprocal meanwhile runs again
+            wire               trail_v;
+            wire [1:0]         trail_axis;
+            wire [LCTX_W-1:0]  trail_tag;
+            wire [31:0]        trail_din;
+            if (DIET) begin : g_trail
+                reg [1:0]          trail_n;   // axes left: 2 = axis 1 next
+                reg [LCTX_W-1:0]   trail_tag_r;
+                reg [1:0][31:0]    trail_d;   // axes 1 and 2
+                always_ff @(posedge clk) begin
+                    if (reset) begin
+                        trail_n <= '0;
+                    end else if (recip_issue) begin
+                        trail_n <= 2'd2;
+                    end else if (trail_n != 2'd0) begin
+                        trail_n <= trail_n - 2'd1;
+                    end
+                    if (recip_issue) begin
+                        trail_tag_r <= sel_lq;
+                        trail_d     <= recip_obj ? (recip_xf ? xfd_q[2:1] : word_q.obj_d[2:1]) : ray_q.dir[2:1];
+                    end
+                end
+                assign trail_v    = (trail_n != 2'd0);
+                assign trail_axis = (trail_n == 2'd2) ? 2'd1 : 2'd2;
+                assign trail_tag  = trail_tag_r;
+                assign trail_din  = trail_d[trail_n == 2'd1];
+                `RUNTIME_ASSERT(~(recip_issue && trail_v), ("%t: rtu reciprocal issued over a trailing axis", $time))
+                `RUNTIME_ASSERT(~recip_issue || (recip_axis == 2'd0), ("%t: rtu diet reciprocal issue not at axis 0", $time))
+            end else begin : g_no_trail
+                assign trail_v    = 1'b0;
+                assign trail_axis = '0;
+                assign trail_tag  = '0;
+                assign trail_din  = '0;
+            end
+            assign recip_busy = trail_v;
             VX_rtu_recip recip (
                 .clk    (clk),
                 .reset  (reset),
                 .enable (1'b1),
-                .x      (recip_din),
+                .x      (trail_v ? trail_din : recip_din),
                 .result (recip_result)
             );
             VX_shift_register #(
@@ -1579,7 +1644,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 .clk      (clk),
                 .reset    (reset),
                 .enable   (1'b1),
-                .data_in  ({recip_issue, sel_lq, recip_axis, recip_axis == 2'd2}),
+                .data_in  (trail_v ? {1'b1, trail_tag, trail_axis, trail_axis == 2'd2}
+                                   : {recip_issue, sel_lq, recip_axis, (recip_axis == 2'd2) && !DIET}),
                 .data_out ({recip_valid_out, recip_tag_out, recip_axis_out, recip_last_out})
             );
             VX_dp_ram #(
@@ -1604,8 +1670,9 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             assign recip_valid_out = 1'b0;
             assign recip_last_out  = 1'b0;
             assign recip_tag_out   = '0;
+            assign recip_busy      = 1'b0;
             assign recip_rdata     = '0;
-            `UNUSED_VAR ({recip_issue, recip_obj, recip_din, recip_q})
+            `UNUSED_VAR ({recip_issue, recip_obj, recip_xf, recip_din, recip_q})
         end
 
         // The lane's commit queue: the commit engine takes whole records from
@@ -1659,7 +1726,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         reg [RTU_CB_TYPE_BITS-1:0] exec_cbtype;
         reg         exec_objv;
         reg         box_feed_r, box_raw_r, tri_feed_r, xform_feed_r;
-        reg         recip_issue_r, recip_obj_r;
+        reg         recip_issue_r, recip_obj_r, recip_xf_r;
         reg         coll_alloc_r;
         reg         coll_free_r;
         reg         coll_park_r;   // no collector entry: wait for one (pool)
@@ -1680,6 +1747,9 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         // retrying its fetch state
         reg         feed_push_r;
         reg         disp, inst_step;
+        reg         pop_now;   // the pass pops the stack (CS_POP, or DIET folds it in)
+        reg         rq_fzp;    // its fetch goes to the popped row's address (g_fz)
+        wire        pop_fz = !DIET || (word_x.cstate == CS_POP);
         reg         rq, rq_fz;
         reg [4:0]   rq_wait;
         reg [LB-1:0] rq_slot;
@@ -1740,6 +1810,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             xform_feed_r  = 1'b0;
             recip_issue_r = 1'b0;
             recip_obj_r   = 1'b0;
+            recip_xf_r    = 1'b0;
             coll_alloc_r  = 1'b0;
             coll_free_r   = 1'b0;
             coll_park_r   = 1'b0;
@@ -1754,8 +1825,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             feed_push_r   = 1'b0;
             disp          = (word_x.cstate == CS_DISPATCH);
             inst_step     = 1'b0;
+            pop_now       = 1'b0;
             rq            = 1'b0;
             rq_fz         = 1'b0;
+            rq_fzp        = 1'b0;
             rq_wait       = CS_RSP0;
             rq_slot       = '0;
             path_wr_r     = 1'b0;
@@ -1766,12 +1839,22 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
 
             case (word_x.cstate)
             CS_SETUP: begin
-                recip_issue_r = 1'b1;
-                if (word_x.setup_axis == 2'd2) begin
-                    word_a.cstate = CS_SETUP_WT;
+                if (DIET) begin
+                    // all three axes: this pass's and the trail's next two
+                    if (recip_busy) begin
+                        wake_a = 1'b1;
+                    end else begin
+                        recip_issue_r = 1'b1;
+                        word_a.cstate = CS_SETUP_WT;
+                    end
                 end else begin
-                    word_a.setup_axis = word_x.setup_axis + 2'd1;
-                    wake_a = 1'b1;
+                    recip_issue_r = 1'b1;
+                    if (word_x.setup_axis == 2'd2) begin
+                        word_a.cstate = CS_SETUP_WT;
+                    end else begin
+                        word_a.setup_axis = word_x.setup_axis + 2'd1;
+                        wake_a = 1'b1;
+                    end
                 end
             end
             CS_SETUP_WT: begin
@@ -1844,6 +1927,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     wake_a = 1'b1;
                 end else begin
                     word_a.cstate = CS_POP;
+                    pop_now       = DIET;
                     wake_a     = 1'b1;
                 end
             end
@@ -1883,9 +1967,11 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     word_a.follow = 1'b0;
                     coll_free_r   = 1'b1;
                     word_a.cstate = CS_POP;
+                    pop_now       = DIET;
                 end else if (FUSE && (coll_cnt_q == RTU_CHILD_BITS'(0))) begin
                     coll_free_r   = 1'b1;
                     word_a.cstate = CS_POP;
+                    pop_now       = DIET;
                 end else if (FUSE) begin
                     // the farther hit children go on the stack as one row; a row
                     // that does not fit is dropped, its nearest child first in
@@ -1989,11 +2075,13 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                         word_a.yld_ko = word_x.cur_off;
                         coll_free_r   = 1'b1;
                         word_a.cstate = CS_POP;
+                        pop_now       = DIET;
                     end
                     wake_a = 1'b1;   // retries while the commit queue is full
                 end else begin
                     coll_free_r   = 1'b1;
                     word_a.cstate = CS_POP;
+                    pop_now       = DIET;
                     wake_a     = 1'b1;
                 end
             end
@@ -2075,6 +2163,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                             rq_fz          = 1'b1;
                         end else begin
                             word_a.cstate = CS_POP;
+                            pop_now       = DIET;
                             wake_a     = 1'b1;
                         end
                     end
@@ -2112,6 +2201,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                             rq_fz          = 1'b1;
                         end else begin
                             word_a.cstate = CS_POP;
+                            pop_now       = DIET;
                         end
                         wake_a = 1'b1;
                     end
@@ -2125,66 +2215,71 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                         rq_fz          = 1'b1;
                     end else begin
                         word_a.cstate = CS_POP;
+                        pop_now       = DIET;
                     end
                     wake_a = 1'b1;
                 end
             end
             CS_POP: begin
-                if (FLAT) begin
-                    if (word_x.in_blas) begin
+                if (DIET) begin
+                    pop_now = 1'b1;   // the pop runs after the case (see pop_now)
+                end else begin
+                    if (FLAT) begin
+                        if (word_x.in_blas) begin
+                            word_a.cstate = CS_INST_NEXT;
+                            wake_a     = 1'b1;
+                        end else begin
+                            word_a.cstate = CS_DONE;
+                            exec_done     = 1'b1;
+                        end
+                    end else if (word_x.ovf) begin
+                        // every node before the dropped child has been visited: start
+                        // over from the root along its rank path
+                        word_a.ovf      = 1'b0;
+                        word_a.follow   = 1'b1;
+                        word_a.trl_lvl  = word_x.nd_lvl;
+                        word_a.trl_rank = word_x.nd_rank;
+                        word_a.in_blas  = 1'b0;
+                        word_a.lvl      = '0;
+                        word_a.cur_off  = word_x.root_off;
+                        sp_clr          = 1'b1;
+                        word_a.cstate   = CS_REQ0;
+                        wake_a       = 1'b1;
+                        rq              = FUSE;
+                        rq_fz           = 1'b1;
+                    end else if (word_x.in_blas && (sp_q == word_x.blas_floor)) begin
+                        word_a.follow = 1'b0;
                         word_a.cstate = CS_INST_NEXT;
                         wake_a     = 1'b1;
-                    end else begin
+                    end else if (sp_q == '0) begin
                         word_a.cstate = CS_DONE;
                         exec_done     = 1'b1;
-                    end
-                end else if (word_x.ovf) begin
-                    // every node before the dropped child has been visited: start
-                    // over from the root along its rank path
-                    word_a.ovf      = 1'b0;
-                    word_a.follow   = 1'b1;
-                    word_a.trl_lvl  = word_x.nd_lvl;
-                    word_a.trl_rank = word_x.nd_rank;
-                    word_a.in_blas  = 1'b0;
-                    word_a.lvl      = '0;
-                    word_a.cur_off  = word_x.root_off;
-                    sp_clr          = 1'b1;
-                    word_a.cstate   = CS_REQ0;
-                    wake_a       = 1'b1;
-                    rq              = FUSE;
-                    rq_fz           = 1'b1;
-                end else if (word_x.in_blas && (sp_q == word_x.blas_floor)) begin
-                    word_a.follow = 1'b0;
-                    word_a.cstate = CS_INST_NEXT;
-                    wake_a     = 1'b1;
-                end else if (sp_q == '0) begin
-                    word_a.cstate = CS_DONE;
-                    exec_done     = 1'b1;
-                end else begin
-                    word_a.follow  = 1'b0;   // popped off a restart's path
-                    word_a.lvl     = stk_top_lvl;
-                    path_wr_r      = 1'b1;
-                    path_wlvl_r    = stk_top_lvl;
-                    if (FUSE) begin
-                        // the row's nearest child left; the row goes with its last
-                        word_a.cur_off = 32'(row_pop_off);
-                        path_wdata_r   = PATHW'(row_first);
-                        if (row_first == row_last) begin
-                            sp_dec = 1'b1;
-                        end else begin
-                            stk_wr_r    = 1'b1;
-                            stk_wtop_r  = 1'b1;
-                            stk_wdata_r = STK_W'({stk_top_lvl, row_first + RTU_CHILD_BITS'(1), row_last, row_offs});
-                        end
                     end else begin
-                        word_a.cur_off = stacktop_q[31:0];
-                        path_wdata_r   = PATHW'(stk_top_rank);
-                        sp_dec         = 1'b1;
+                        word_a.follow  = 1'b0;   // popped off a restart's path
+                        word_a.lvl     = stk_top_lvl;
+                        path_wr_r      = 1'b1;
+                        path_wlvl_r    = stk_top_lvl;
+                        if (FUSE) begin
+                            // the row's nearest child left; the row goes with its last
+                            word_a.cur_off = 32'(row_pop_off);
+                            path_wdata_r   = PATHW'(row_first);
+                            if (row_first == row_last) begin
+                                sp_dec = 1'b1;
+                            end else begin
+                                stk_wr_r    = 1'b1;
+                                stk_wtop_r  = 1'b1;
+                                stk_wdata_r = STK_W'({stk_top_lvl, row_first + RTU_CHILD_BITS'(1), row_last, row_offs});
+                            end
+                        end else begin
+                            word_a.cur_off = stacktop_q[31:0];
+                            path_wdata_r   = PATHW'(stk_top_rank);
+                            sp_dec         = 1'b1;
+                        end
+                        word_a.cstate  = CS_REQ0;
+                        wake_a      = 1'b1;
+                        rq             = FUSE;
+                        rq_fz          = 1'b1;
                     end
-                    word_a.cstate  = CS_REQ0;
-                    wake_a      = 1'b1;
-                    rq             = FUSE;
-                    rq_fz          = 1'b1;
                 end
             end
             CS_INST_REQ: begin
@@ -2237,20 +2332,37 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     word_a.in_blas = 1'b1;
                     word_a.cur_off = 32'(word_x.blas_base);
                     word_a.cstate  = CS_BHDR_REQ;
+                end else if (DIET && !recip_busy) begin
+                    // the object ray's reciprocal leaves with the pass that takes it
+                    word_a.setup_axis = 2'd0;
+                    recip_issue_r     = 1'b1;
+                    recip_obj_r       = 1'b1;
+                    recip_xf_r        = 1'b1;
+                    word_a.cstate     = CS_OBJ_SETUP_WT;
                 end else begin
                     word_a.setup_axis = 2'd0;
                     word_a.cstate     = CS_OBJ_SETUP;
                 end
-                wake_a = 1'b1;
+                wake_a = !(DIET && !FLAT && !recip_busy);
             end
             CS_OBJ_SETUP: begin
-                recip_issue_r = 1'b1;
-                recip_obj_r   = 1'b1;
-                if (word_x.setup_axis == 2'd2) begin
-                    word_a.cstate = CS_OBJ_SETUP_WT;
+                if (DIET) begin
+                    if (recip_busy) begin
+                        wake_a = 1'b1;
+                    end else begin
+                        recip_issue_r = 1'b1;
+                        recip_obj_r   = 1'b1;
+                        word_a.cstate = CS_OBJ_SETUP_WT;
+                    end
                 end else begin
-                    word_a.setup_axis = word_x.setup_axis + 2'd1;
-                    wake_a = 1'b1;
+                    recip_issue_r = 1'b1;
+                    recip_obj_r   = 1'b1;
+                    if (word_x.setup_axis == 2'd2) begin
+                        word_a.cstate = CS_OBJ_SETUP_WT;
+                    end else begin
+                        word_a.setup_axis = word_x.setup_axis + 2'd1;
+                        wake_a = 1'b1;
+                    end
                 end
             end
             CS_OBJ_SETUP_WT: begin
@@ -2279,6 +2391,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                         exec_done     = 1'b1;
                     end else begin
                         word_a.cstate = CS_POP;
+                        pop_now       = DIET;
                         wake_a     = 1'b1;
                     end
                 end else begin
@@ -2348,6 +2461,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     word_a.tri_i     = '0;
                     if (leaf_count == 8'd0) begin
                         word_a.cstate = CS_POP;
+                        pop_now       = DIET;
                     end else begin
                         word_a.cur_off = leaf_off_q;
                         word_a.cstate  = CS_LTRI_REQ0;
@@ -2358,6 +2472,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     wake_a = 1'b1;
                 end else if (node_kind == RTU_KIND_LEAF_PROC && proc_cull) begin
                     word_a.cstate = CS_POP;
+                    pop_now       = DIET;
                     wake_a     = 1'b1;
                 end else if (node_kind == RTU_KIND_LEAF_PROC) begin
                     word_a.cstate = CS_DISPATCH;
@@ -2391,6 +2506,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     rq_fz             = 1'b1;
                 end else begin
                     word_a.cstate = CS_POP;
+                    pop_now       = DIET;
                     wake_a     = 1'b1;
                 end
             end
@@ -2408,6 +2524,59 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     word_a.inst_flags = inst_fl_w;
                     word_a.cstate     = CS_XFORM_WT;
                     wake_a         = 1'b0;
+                end
+            end
+
+            // DIET's pop: a CS_POP pass, or the pass that ends a leaf or finds
+            // no child to descend into (DIET implies FUSE and a BVH scene). A
+            // CS_POP pass fetches at the address ALIGN formed for it
+            // (fz_addr_q), a folded pop at the popped row's (fzp_addr_q).
+            // Without DIET the CS_POP arm keeps the pop, as before the knob.
+            if (DIET && pop_now) begin
+                if (word_x.ovf) begin
+                    // every node before the dropped child has been visited: start
+                    // over from the root along its rank path
+                    word_a.ovf      = 1'b0;
+                    word_a.follow   = 1'b1;
+                    word_a.trl_lvl  = word_x.nd_lvl;
+                    word_a.trl_rank = word_x.nd_rank;
+                    word_a.in_blas  = 1'b0;
+                    word_a.lvl      = '0;
+                    word_a.cur_off  = word_x.root_off;
+                    sp_clr          = 1'b1;
+                    word_a.cstate   = CS_REQ0;
+                    wake_a          = 1'b1;
+                    rq              = 1'b1;
+                    rq_fz           = pop_fz;
+                    rq_fzp          = ~pop_fz;
+                end else if (word_x.in_blas && (sp_q == word_x.blas_floor)) begin
+                    word_a.follow = 1'b0;
+                    word_a.cstate = CS_INST_NEXT;
+                    wake_a        = 1'b1;
+                end else if (sp_q == '0) begin
+                    word_a.cstate = CS_DONE;
+                    exec_done     = 1'b1;
+                    wake_a        = 1'b0;
+                end else begin
+                    // the row's nearest child left; the row goes with its last
+                    word_a.follow  = 1'b0;   // popped off a restart's path
+                    word_a.lvl     = stk_top_lvl;
+                    word_a.cur_off = 32'(row_pop_off);
+                    path_wr_r      = 1'b1;
+                    path_wlvl_r    = stk_top_lvl;
+                    path_wdata_r   = PATHW'(row_first);
+                    if (row_first == row_last) begin
+                        sp_dec = 1'b1;
+                    end else begin
+                        stk_wr_r    = 1'b1;
+                        stk_wtop_r  = 1'b1;
+                        stk_wdata_r = STK_W'({stk_top_lvl, row_first + RTU_CHILD_BITS'(1), row_last, row_offs});
+                    end
+                    word_a.cstate  = CS_REQ0;
+                    wake_a         = 1'b1;
+                    rq             = 1'b1;
+                    rq_fz          = pop_fz;
+                    rq_fzp         = ~pop_fz;
                 end
             end
         end
@@ -2457,6 +2626,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         assign xform_feed    = x_valid && xform_feed_r;
         assign recip_issue   = x_valid && recip_issue_r;
         assign recip_obj     = recip_obj_r;
+        assign recip_xf      = recip_xf_r;
         assign recip_axis    = word_x.setup_axis;
         assign cf_push       = x_valid && cf_push_r;
         assign cf_din        = cf_din_r;
@@ -2498,7 +2668,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         wire [ADDRW-FS_LO-1:0] fs_hi1 = fs_hi + (ADDRW-FS_LO)'(1);
         wire [ADDRW-1:0] fs_addr = {(fs_sum[LB] ? fs_hi1 : fs_hi), fs_sum[LB-1:0], structaddr_q[RTU_LINE_SEL_BITS-1:0]};
         // a fused fetch goes to the address ALIGN formed for it (g_fz)
-        wire [ADDRW-1:0] mem_addr_l = (FUSE && mem_fz) ? fz_addr_q : fs_addr;
+        wire [ADDRW-1:0] mem_addr_l = (DIET && rq_fzp) ? fzp_addr_q
+                                    : (FUSE && mem_fz) ? fz_addr_q : fs_addr;
     `ifdef SIMULATION
         // ... which is where the next word points: its base and its offset
         reg [ADDRW-1:0] scene_dbg_q;
@@ -2510,11 +2681,14 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         `RUNTIME_ASSERT(~(FUSE && x_valid && mem_issue && mem_fz)
                      || (fz_addr_q == ((word_n.in_blas ? word_n.blas_base : scene_dbg_q) + ADDRW'(word_n.cur_off))),
             ("%t: rtu fused fetch address out of step with the word (state %0d)", $time, word_x.cstate))
+        `RUNTIME_ASSERT(~(DIET && x_valid && mem_issue && rq_fzp)
+                     || (fzp_addr_q == ((word_n.in_blas ? word_n.blas_base : scene_dbg_q) + ADDRW'(word_n.cur_off))),
+            ("%t: rtu folded pop's fetch address out of step with the word (state %0d)", $time, word_x.cstate))
         // a triangle leaf is never on a restart's path (see fz_cst)
         `RUNTIME_ASSERT(~(FUSE && x_valid && disp && (node_kind == RTU_KIND_LEAF_TRI) && word_x.follow),
             ("%t: rtu triangle leaf dispatched while following a restart path", $time))
     `endif
-        `RUNTIME_ASSERT((FUSE && mem_fz) || (mem_addr_l == (structaddr_q + (ADDRW'(mem_fslot) << RTU_LINE_SEL_BITS))),
+        `RUNTIME_ASSERT((FUSE && mem_fz) || (DIET && rq_fzp) || (mem_addr_l == (structaddr_q + (ADDRW'(mem_fslot) << RTU_LINE_SEL_BITS))),
             ("%t: *** %s: split request address disagrees with the sum", $time, INSTANCE_ID))
 
         reg                 wake_self_r;

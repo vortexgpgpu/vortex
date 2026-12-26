@@ -1436,7 +1436,7 @@ public:
       // one reciprocal issue per axis, parked on the last, then the pass that
       // takes its result
       if (cx.setup) {
-        add_park(kRtuSetupPasses - 1, kRtuSetupLatency - 1);
+        add_park(kRtuSetupPasses - 1, kRtuRecipParkLatency);
         steps = kRtuSetupPasses;
       }
       req_fused = kRtuFuse && steps != 0;
@@ -1487,7 +1487,7 @@ public:
           add_park(pos, kRtuXformLatency - 1);
           break;
         case WalkEventKind::RECIP_PARK:
-          add_park(pos, kRtuSetupLatency - 1);
+          add_park(pos, kRtuRecipParkLatency);
           break;
         }
       }

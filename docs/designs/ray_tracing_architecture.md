@@ -727,6 +727,37 @@ BVH unit has; slot occupancy, restarts and front-end steps stay in SimX
   +4.5K LUTRAM, +1 BRAM, same DSP, 17 vs 16 levels, the same 243 MHz
   predicted; ASIC 1,001 MHz.
 
+#### Pass diet (`VX_CFG_RTU_PASS_DIET_ENABLE`, off)
+
+- **Problem:** at width 1 the fused walk is still bound by EXEC passes. A
+  leaf, or a node with no child to descend into, ends in a pass of its own:
+  CS_POP pops the stack and issues the popped node's fetch. The per-ray
+  reciprocal takes one setup pass per axis, three per ray and three again
+  per instance transform.
+- **Mechanism** (with the pool and a BVH scene; it is not built without
+  them):
+  - *Folded pop:* every pass that would move to CS_POP runs the pop itself
+    and issues the fetch of the popped row's nearest child, or of the root on
+    an overflow restart. ALIGN forms that address beside the pass's own
+    (`fzp_addr_q`): the popped row's first child, or the root. A CS_POP pass
+    still fetches at the address ALIGN formed for it.
+  - *Reciprocal trail:* a setup pass issues axis 0, and a two-cycle trail in
+    front of the reciprocal unit issues axes 1 and 2 from the vector it
+    latched. Only the axis-2 result wakes the context. A pass that needs the
+    unit while the trail holds it runs again. The object ray's reciprocal
+    leaves with the pass that takes the transform result.
+  - SimX: two setup passes instead of four, no pop pass, and one instance
+    pass instead of four. The reciprocal park is two cycles longer.
+- **Gain** (SimX, rtx5080, 16 SMs, 5 slots, pool of 128; cycles per ray per
+  SM, against the same core without the diet): coh / inc 64 41.2 / 43.4 →
+  31.8 / 34.5 (1.30× / 1.26×); coh / inc 1K 68.2 / 78.9 → 58.6 / 71.4
+  (1.16× / 1.11×); occlusion 54.9 / 64.9 → 48.4 / 58.2; any-hit 68.2 / 83.1 →
+  59.8 / 78.0; coh / inc 16K 113.9 / 186.8 → 106.6 / 185.6; latency 4,271 →
+  4,094 clk/trace.
+- **Cost** (Beacon, `rtu` key): −189 LUT (208,044 → 207,855) and +121 FF;
+  LUTRAM, BRAM and DSP unchanged; 17 levels on both. ASIC 1,079 MHz (29
+  stages) with and without it; +1.0% cells.
+
 ### 4.11 Front-end lanes (`VX_CFG_RTU_FE_WIDTH`)
 
 - **Problem:** with fused steps (§4.10), 128 resident walks keep the single
@@ -845,6 +876,7 @@ bound) and `VX_DBG_RTU_NO_PRUNE_RTL` (RTL only, so
 | `VX_CFG_RTU_CTX_POOL_ENABLE` | false | contexts as a pool shared by the slots, with the shared slot reserve and, over a BVH scene, fused walk steps (§3.3, §4.10) |
 | `VX_CFG_RTU_COLL_SIZE` | 16 | box-collector entries; 64 with the pool (§3.3) |
 | `VX_CFG_RTU_FE_WIDTH` | 1 | walker front-end lanes, each with its own box PE, 1 or 2; 2 needs the pool and a BVH scene (§4.11) |
+| `VX_CFG_RTU_PASS_DIET_ENABLE` | false | the fused walk folds the pop into the pass before it and issues the reciprocal's three axes from one pass; needs the pool and a BVH scene (§4.10) |
 | `VX_CFG_RTU_STACK_DEPTH` | 16 | short-stack entries per context (rows with fused steps) |
 | `VX_CFG_RTU_MERGE_DEPTH` | 0 | must be 0 (§5) |
 | `VX_CFG_NUM_RTU_BLOCKS` | 2 | SimX RTCache request ports per RTU core; the RTL drives one |

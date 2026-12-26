@@ -1026,6 +1026,11 @@ VX_CFG_RTU_COLL_SIZE       = 16
 # reciprocal unit and commit queue, and its own box PE, feed lane and collector
 # half. The memory port and the triangle and transform PEs are shared.
 VX_CFG_RTU_FE_WIDTH        = 1
+# The fused walk's pass diet (needs RTU_CTX_POOL_ENABLE and a BVH scene): the pass that
+# ends a leaf, or finds no child to descend into, also pops the stack and issues the
+# popped node's fetch, instead of a pass of its own; the per-ray reciprocal's three
+# axes leave in one pass.
+VX_CFG_RTU_PASS_DIET_ENABLE = false
 # RTU MSHR file: distinct node fetches the traversal front end may keep in
 # flight, and the table that merges duplicate ones. Near the BVH root every
 # context wants the same node, so one entry can serve many. 0 disables merging
