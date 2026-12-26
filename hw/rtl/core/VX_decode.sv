@@ -370,24 +370,28 @@ module VX_decode import
     // a fused write yields the instruction after it; an unfused one is dropped
     wire is_rwin = is_rwin0 && ~rwin_fused;
     wire [RWIN_W-1:0] rwin_new = {instr0[12 +: RWIN_BITS], instr0[20 +: RWIN_BITS], instr0[15 +: RWIN_BITS], instr0[7 +: RWIN_BITS]};
-    reg [`VX_CFG_NUM_WARPS-1:0][RWIN_W-1:0] rwin_r;
+    // per warp of the slice, by its slice-local id
+    wire [FETCH_WFS_W-1:0] rwin_wid = fetch_if.data.wid[FETCH_WFS_W-1:0];
+    reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] rwin_r;
     // an unfused prefix waits for its warp's next instruction
-    reg [`VX_CFG_NUM_WARPS-1:0][RWIN_W-1:0] pfx_r;
-    reg [`VX_CFG_NUM_WARPS-1:0] pfx_valid_r;
+    reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] pfx_r;
+    reg [PER_FETCH_WARPS-1:0] pfx_valid_r;
     wire [RWIN_W-1:0] rwin_cur = rwin_fused ? rwin_new
-                               : (pfx_valid_r[fetch_if.data.wid] ? pfx_r[fetch_if.data.wid] : rwin_r[fetch_if.data.wid]);
+                               : (pfx_valid_r[rwin_wid] ? pfx_r[rwin_wid] : rwin_r[rwin_wid]);
     always @(posedge clk) begin
         if (reset) begin
             rwin_r      <= '0;
             pfx_valid_r <= '0;
         end else if (fetch_if.valid && fetch_if.ready) begin
             if (is_rwin0 && ~is_pfx0) begin
-                rwin_r[fetch_if.data.wid] <= rwin_new;
+                rwin_r[rwin_wid] <= rwin_new;
             end
-            pfx_valid_r[fetch_if.data.wid] <= is_pfx0 && ~rwin_fused;
-            if (is_pfx0) begin
-                pfx_r[fetch_if.data.wid] <= rwin_new;
-            end
+            pfx_valid_r[rwin_wid] <= is_pfx0 && ~rwin_fused;
+        end
+    end
+    always @(posedge clk) begin
+        if (fetch_if.valid && fetch_if.ready && is_pfx0) begin
+            pfx_r[rwin_wid] <= rwin_new;
         end
     end
     // each field's window is applied as the field is extracted, beside the
@@ -1441,7 +1445,14 @@ module VX_decode import
     assign fetch_if.ready = req_ready || is_rwin;
 
 `ifdef VX_CFG_EXT_RWIN_ENABLE
-    wire [PC_BITS-1:0] dec_PC = rwin_fused ? (fetch_if.data.PC + from_fullPC(`VX_CFG_XLEN'(4))) : fetch_if.data.PC;
+    // A fused pair starts its 8-byte fetch word: the instruction after the
+    // window write is at PC + 4, the word's upper half.
+    localparam RWIN_WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
+    logic [PC_BITS-1:0] dec_PC;
+    always @(*) begin
+        dec_PC = fetch_if.data.PC;
+        dec_PC[RWIN_WORD_LSB] = fetch_if.data.PC[RWIN_WORD_LSB] | rwin_fused;
+    end
 `else
     wire [PC_BITS-1:0] dec_PC = fetch_if.data.PC;
     wire rwin_fused = 1'b0;

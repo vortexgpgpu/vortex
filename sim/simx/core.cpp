@@ -566,9 +566,6 @@ public:
     commit_rr_.assign(VX_CFG_ISSUE_WIDTH, kNumCommitInputs - 2);
 
     std::fill(ibuf_inflight_.begin(), ibuf_inflight_.end(), 0);
-#ifdef VX_CFG_EXT_RWIN_ENABLE
-    std::fill(ibuf_dropped_.begin(), ibuf_dropped_.end(), 0);
-#endif
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
     ibuf_any_full_ = false;
     queue_flags_idle_ = false;
@@ -984,6 +981,15 @@ public:
       if (FETCH_GROUP > 1 && !group_last(trace)) {
         std::memcpy(&trace->group_code, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
       }
+    #ifdef VX_CFG_EXT_RWIN_ENABLE
+      // An 8-byte fetch word: the instruction at PC, and with it the word after
+      // it when PC is the word's lower half, so that decode takes a window write
+      // and the instruction it names together.
+      trace->code2 = 0;
+      if ((offset & 4) == 0) {
+        std::memcpy(&trace->code2, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
+      }
+    #endif
       if (this->fetch_offer(decode_latch, trace)) {
         this->fetch_rsp_taken(f);
       }
@@ -999,13 +1005,6 @@ public:
 #endif
 
   void decode() {
-#ifdef VX_CFG_EXT_RWIN_ENABLE
-    for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
-      assert(ibuf_inflight_.at(w) >= ibuf_dropped_.at(w));
-      ibuf_inflight_.at(w) -= ibuf_dropped_.at(w);
-      ibuf_dropped_.at(w) = 0;
-    }
-#endif
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
       this->decode_slice(f);
     }
@@ -1066,62 +1065,45 @@ public:
     // recognises RVC encoding (low 2 bits != 11), expands internally, and
     // stamps IntrBrArgs.is_rvc.
   #ifdef VX_CFG_EXT_RWIN_ENABLE
-    // vx_rwin is consumed here: it takes a fetch slot but no ibuffer entry or issue slot
+    // A window write (vx_rwin, vx_rpfx) fuses with the instruction after it in
+    // its fetch word, unless that is another window write: decode takes both in
+    // one step. One left alone is consumed here: it takes a fetch slot, but no
+    // ibuffer entry or issue slot.
     auto rwin_op = Decoder::decode_rwin(trace->code);
     uint32_t win = scheduler_->reg_window(trace->wid);
-    if (pending_pfx_.at(trace->wid) >= 0) {
-      win = pending_pfx_.at(trace->wid);
-      pending_pfx_.at(trace->wid) = -1;
-    }
-    if (rwin_op.valid && trace->code2 != 0) {
-      // fused with the instruction after it: one fetch for both
-      if (rwin_op.prefix) {
-        ++rwin_stats_.prefixes;
-      } else {
-        scheduler_->set_reg_window(trace->wid, rwin_op.win);
-        ++rwin_stats_.rwins;
-      }
-      win = rwin_op.win;
-      ++rwin_stats_.fused;
-      scheduler_->advance_pc(trace, 4);
-      trace->PC  += 4;
-      trace->code = trace->code2;
-      rwin_op.valid = false;
-    } else if (rwin_op.valid && rwin_op.prefix) {
-      ++rwin_stats_.prefixes;
-      pending_pfx_.at(trace->wid) = rwin_op.win;
+    auto& pfx = pending_pfx_.at(trace->wid);
+    if (pfx >= 0) {
+      win = pfx;
+      pfx = -1;
     }
     if (rwin_op.valid) {
       if (!rwin_op.prefix) {
         scheduler_->set_reg_window(trace->wid, rwin_op.win);
       }
       scheduler_->advance_pc(trace, 4);
-      scheduler_->resume(trace->wid);
-      rwin_stats_.rwins += !rwin_op.prefix;
-      DT(3, simobject_->name() << "-pipeline decode: rwin=0x" << std::hex << rwin_op.win << std::dec << ", " << *trace);
-      decode_latch.pop();
-      // its ibuffer slot frees the cycle after, through decode's registered
-      // handshake to the scheduler, as in the RTL
-      assert(ibuf_queued_.at(trace->wid) > 0);
-      --ibuf_queued_.at(trace->wid);
-      ++ibuf_dropped_.at(trace->wid);
-      this->pending_remove(trace->wid);
-      trace->~instr_trace_t();
-      trace_pool_.deallocate(trace, 1);
-      return;
+      if (trace->code2 != 0 && !Decoder::decode_rwin(trace->code2).valid) {
+        ++rwin_stats_.fused;
+        win = rwin_op.win;
+        trace->PC  += 4;
+        trace->code = trace->code2;
+      } else {
+        ++rwin_stats_.dropped;
+        if (rwin_op.prefix) {
+          pfx = rwin_op.win;
+        }
+        scheduler_->resume(trace->wid);
+        DT(3, simobject_->name() << "-pipeline decode: rwin=0x" << std::hex << rwin_op.win << std::dec << ", " << *trace);
+        this->ibuf_release(trace->wid);
+        this->pending_remove(trace->wid);
+        trace->~instr_trace_t();
+        trace_pool_.deallocate(trace, 1);
+        return false;
+      }
     }
     auto instr = decoder_->decode(trace->code, trace->uuid, win);
-    ++rwin_stats_.decoded;
-    {
-      bool high = instr->get_dest_reg().idx >= 32;
-      for (uint32_t i = 0; i < NUM_SRC_REGS; ++i) {
-        high |= instr->get_src_reg(i).idx >= 32;
-      }
-      rwin_stats_.high_instrs += high;
-    }
-#else
+  #else
     auto instr = decoder_->decode(trace->code, trace->uuid);
-#endif
+  #endif
     DP(1, "Instr: " << *instr << " (#" << trace->uuid << ")");
     trace->instr_ptr   = instr;
     trace->fu_type     = instr->get_fu_type();
@@ -1755,13 +1737,10 @@ public:
 
 #ifdef VX_CFG_EXT_RWIN_ENABLE
   ~Impl() {
-    if (rwin_stats_.decoded != 0) {
+    if (rwin_stats_.fused + rwin_stats_.dropped != 0) {
       std::cout << "rwin-stats: " << simobject_->name()
-                << " decoded=" << rwin_stats_.decoded
-                << " rwins=" << rwin_stats_.rwins
-                << " high_instrs=" << rwin_stats_.high_instrs
-                << " prefixes=" << rwin_stats_.prefixes
-                << " fused=" << rwin_stats_.fused << std::endl;
+                << " fused=" << rwin_stats_.fused
+                << " alone=" << rwin_stats_.dropped << std::endl;
     }
   }
 #endif
@@ -2018,18 +1997,15 @@ private:
 
   mutable PerfStats perf_stats_;
 #ifdef VX_CFG_EXT_RWIN_ENABLE
-  // decoded instructions (excluding vx_rwin), vx_rwin consumed, and instructions naming a register above x31
+  // window writes decode fused with the instruction after them, and those it
+  // consumed alone
   struct {
-    uint64_t decoded = 0;
-    uint64_t rwins = 0;
-    uint64_t high_instrs = 0;
-    uint64_t prefixes = 0;
     uint64_t fused = 0;
+    uint64_t dropped = 0;
   } rwin_stats_;
-  // windows of an unfused vx_rpfx, per warp; -1 = none
+  // [wid] windows of a vx_rpfx decode consumed alone, for the warp's next
+  // instruction; -1: none
   std::vector<int32_t> pending_pfx_ = std::vector<int32_t>(VX_CFG_NUM_WARPS, -1);
-  // per warp: ibuffer slots of window writes decode consumed this cycle
-  std::vector<uint32_t> ibuf_dropped_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
 #endif
 
   // [iw][fu] commit staging: FU outputs land here one registered stage
