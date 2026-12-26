@@ -73,7 +73,6 @@ jobs:
       run: ${{ steps.q.outputs.run }}
       profile: ${{ steps.q.outputs.profile }}
       toolchain: ${{ steps.vers.outputs.toolchain }}
-      runtimes: ${{ steps.runtimes.outputs.cache-matched-key }}
       rtl_lint: ${{ steps.q.outputs.rtl_lint }}
       rtl_lint_from: ${{ steps.q.outputs.rtl_lint_from }}
       rtl_lint_shards: ${{ steps.q.outputs.rtl_lint_shards }}
@@ -142,9 +141,8 @@ jobs:
           lookup-only: true
       # The per-case times the shards are balanced on, as the newest master
       # run recorded them (the runtimes job below); the committed table until
-      # one has. Every shard restores the same entry, so plan and pytest --shard
-      # split a cell identically. The entries are keyed on the committed table,
-      # so committing a new one starts their chain over from it.
+      # one has. The entries are keyed on the committed table, so committing a
+      # new one starts their chain over from it.
       - name: Key the recorded runtimes
         id: runtimes_key
         run: echo "prefix=runtimes-$(git hash-object ci/runtimes.json | cut -c1-12)-" >> "$GITHUB_OUTPUT"
@@ -155,6 +153,16 @@ jobs:
           path: ci/runtimes.json
           key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
           restore-keys: ${{ steps.runtimes_key.outputs.prefix }}
+      # Every shard reads the table this plan split on from the run's
+      # artifact, so plan and pytest --shard split a cell identically. Not from
+      # the cache: GitHub can evict the entry while the shards wait in the
+      # queue, and a shard that fell back to another table would split its
+      # cell differently from its siblings.
+      - name: Hand the runtimes to the shards
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtimes
+          path: ci/runtimes.json
       - name: Plan matrix
         id: q
         env:
@@ -509,16 +517,15 @@ jobs:
         with:
           name: build-${{ matrix.xlen }}
           path: build${{ matrix.xlen }}
-      - name: Restore the runtimes the plan used
-        if: matrix.shards && needs.plan.outputs.runtimes
-        uses: actions/cache/restore@v4
+      - name: Download the runtimes the plan used
+        if: matrix.shards
+        uses: actions/download-artifact@v4
         with:
-          path: ci/runtimes.json
-          key: ${{ needs.plan.outputs.runtimes }}
-          fail-on-cache-miss: true
+          name: runtimes
+          path: ${{ runner.temp }}/runtimes
       - name: Use them in the build tree
-        if: matrix.shards && needs.plan.outputs.runtimes
-        run: cp ci/runtimes.json build${{ matrix.xlen }}/ci/runtimes.json
+        if: matrix.shards
+        run: cp "$RUNNER_TEMP/runtimes/runtimes.json" build${{ matrix.xlen }}/ci/runtimes.json
       - name: Per-category deps
         run: |
           case "${{ matrix.category }}" in
@@ -719,10 +726,15 @@ jobs:
       # Only by size: a model taken whole from the store does not touch the
       # classes it was built from, and a trim by last use would drop them, so
       # the next RTL change would compile those classes again. Entries are
-      # immutable, so every save is a new key; a restore takes the newest.
+      # immutable, so every save is a new key; a restore takes the newest, and
+      # the fsim-cache job below deletes the entries it supersedes. Only the
+      # default branch saves: a pull request's entries serve that pull request
+      # alone, about 200 MB per cell per push, and would push the default
+      # branch's entries out of the repository's 10 GB cache budget. A pull
+      # request restores the default branch's stores instead.
       - name: Trim the fsim class cache
         id: fsimsave
-        if: always() && env.VX_SIM_TOOL == 'fsim'
+        if: always() && env.VX_SIM_TOOL == 'fsim' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
           FSIM=$GITHUB_WORKSPACE/tools/foldsim/bin/fsim
           [ -x "$FSIM" ] && [ -d .fsim_classes/o ] || exit 0
@@ -740,6 +752,33 @@ jobs:
         with:
           path: .fsim_classes
           key: fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # ---------------------------------------------------------------------------
+  # fsim-cache — after a default-branch run's cells, keep the fsim class cache
+  # to the newest entry of each cell on this toolchain, within FSIM_CACHE_BUDGET,
+  # and delete every other entry (ci/fsim_cache_prune.py), so the toolchain,
+  # third_party and runtimes entries keep their share of the repository's
+  # 10 GB cache budget. Advisory: an entry left over stays until the next run.
+  # ---------------------------------------------------------------------------
+  fsim-cache:
+    needs: [plan, tests]
+    if: ${{ !cancelled() && needs.plan.outputs.run == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: write
+      contents: read
+    timeout-minutes: 10
+    continue-on-error: true
+    env:
+      FSIM_CACHE_BUDGET: 4G
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prune the fsim class cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-
+          REF: ${{ github.ref }}
+        run: python3 ci/fsim_cache_prune.py --prefix "$PREFIX" --ref "$REF" --budget "$FSIM_CACHE_BUDGET"
 
   # ---------------------------------------------------------------------------
   # runtimes — a default-branch push records the case times its cells measured,

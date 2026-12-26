@@ -412,6 +412,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **CI shards and the cache budget.** A sharded cell downloads the runtimes table its plan split on from the run's artifacts,
+  not the cache, and only the default branch saves fsim class stores; the `fsim-cache` job keeps the newest store of each
+  cell within 4 GB. *Why:* pull requests saved about 200 MB per cell per push, so the repository's caches passed GitHub's
+  10 GB budget and an evicted runtimes entry failed all 34 sharded cells of a master run after a 3-hour queue.
 - **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.

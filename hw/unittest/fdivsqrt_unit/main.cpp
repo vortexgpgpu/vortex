@@ -15,16 +15,34 @@
 // FSQRT through the is_sqrt port and checks bit-exact result/fflags against the
 // softfloat (rvfloats) RISC-V golden across all rounding modes. Strict check.
 // F32 operands always; F64 operands too when built with FLEN=64.
+//
+// Usage: fdivsqrt_unit [N]          N random operations per format (default 150000;
+//                                   fewer leaves the DIV coverage unchecked)
+//        fdivsqrt_unit sqrt-all     every F32 significand at both exponent parities
+//                                   (biased 127, 128) and every positive subnormal,
+//                                   rounding mode cycling per radicand
+//
+// The RTL reports every SRT digit selection through dpi_fdivsqrt_srt_cov. The
+// default run fails unless every reachable DIV selection cell was exercised:
+// estimate v (2W in 1/4 units, 5-bit) by divisor range b (the two bits below
+// D's leading one, D in [1/2 + b/8, 1/2 + (b+1)/8)). With -D <= W < D and a
+// truncation loss of [0, 1/2), the reachable cells are -6-b <= v <= 4+b; the
+// digit boundaries 2W = -1/2 and 2W = 0 fall between v = -2/-1 and v = -1/0.
 
 #include "VVX_fdivsqrt_unit.h"
+#include "VVX_fdivsqrt_unit__Dpi.h"
 #include "vl_simulator.h"
 #include "rvfloats.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
+#include <map>
 #include <random>
+#include <tuple>
 #include <vector>
 
 #ifndef LATENCY
@@ -38,6 +56,9 @@
 using Device = VVX_fdivsqrt_unit;
 
 namespace {
+
+// (is_sqrt, nro, estimate, range) -> selections
+std::map<std::tuple<int, int, int, int>, uint64_t> g_cov;
 
 struct TV { uint64_t a, b; uint32_t frm; bool sqrt, dbl; };
 struct Golden { uint64_t res, a, b; uint32_t fflags, frm; bool sqrt, dbl; };
@@ -73,15 +94,76 @@ const uint64_t kSquaresD[] = {
 };
 #endif
 
+// Reports the selection table; returns the number of unreached DIV cells
+// (or selections outside the reachable set).
+size_t report_coverage(bool require_div) {
+    size_t bad = 0;
+    for (int sq = 0; sq < 2; ++sq) {
+        for (int nro = 0; nro < (sq ? 2 : 1); ++nro) {
+            for (int b = 0; b < 4; ++b) {
+                int lo = 16, hi = -17;
+                uint64_t total = 0;
+                for (int v = -16; v < 16; ++v) {
+                    auto it = g_cov.find({sq, nro, v, b});
+                    if (it != g_cov.end()) {
+                        lo = std::min(lo, v);
+                        hi = std::max(hi, v);
+                        total += it->second;
+                    }
+                }
+                if (total == 0) {
+                    continue;
+                }
+                printf("srt-cov %s range=%d: v in [%d, %d], selections=%llu\n",
+                       sq ? (nro ? "sqrt.nro1" : "sqrt.nro0") : "div      ", b, lo, hi,
+                       (unsigned long long)total);
+                if (sq) {
+                    continue;
+                }
+                for (int v = -16; v < 16; ++v) {
+                    bool reachable = (v >= -6 - b) && (v <= 4 + b);
+                    auto it = g_cov.find({0, 0, v, b});
+                    uint64_t n = (it == g_cov.end()) ? 0 : it->second;
+                    if (reachable) {
+                        printf("srt-cov   div b=%d v=%3d hits=%llu\n", b, v, (unsigned long long)n);
+                    }
+                    if (require_div && reachable && n == 0) {
+                        printf("srt-cov   MISSING div cell b=%d v=%d\n", b, v);
+                        ++bad;
+                    }
+                    if (!reachable && n != 0) {
+                        printf("srt-cov   UNEXPECTED div cell b=%d v=%d hits=%llu\n", b, v,
+                               (unsigned long long)n);
+                        ++bad;
+                    }
+                }
+            }
+        }
+    }
+    return bad;
+}
+
 } // namespace
+
+extern "C" void dpi_fdivsqrt_srt_cov(int is_sqrt, int nro, int est, int range) {
+    ++g_cov[{is_sqrt, nro, est, range}];
+}
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
 
-    size_t num_random = 150000;
+    const size_t kDefaultRandom = 150000;
+    size_t num_random = kDefaultRandom;
+    bool sqrt_all = false;
     if (argc > 1) {
-        long v = std::strtol(argv[1], nullptr, 10);
-        if (v > 0) num_random = static_cast<size_t>(v);
+        if (std::strcmp(argv[1], "sqrt-all") == 0) {
+            sqrt_all = true;
+        } else {
+            long v = std::strtol(argv[1], nullptr, 10);
+            if (v > 0) {
+                num_random = static_cast<size_t>(v);
+            }
+        }
     }
 
     std::vector<TV> tests;
@@ -136,7 +218,17 @@ int main(int argc, char** argv) {
     }
 #endif
 
-    const size_t N = tests.size();
+    // sqrt-all: [0, 2^24) walks exponents 127 and 128 over every significand,
+    // [2^24, 3 * 2^23 - 1) every subnormal from 0x00000001.
+    const size_t kSigs = size_t(1) << 23;
+    const size_t N = sqrt_all ? (3 * kSigs - 1) : tests.size();
+    auto test_at = [&](size_t i) -> TV {
+        if (sqrt_all) {
+            uint64_t a = (i < 2 * kSigs) ? ((uint64_t(127) << 23) + i) : (i - 2 * kSigs + 1);
+            return {a, 0, uint32_t(i % 5), true, false};
+        }
+        return tests[i];
+    };
 
     vl_simulator<Device> sim;
     uint64_t ticks = 0;
@@ -149,7 +241,7 @@ int main(int argc, char** argv) {
 
     for (size_t c = 0; c < N + LATENCY; ++c) {
         if (feed < N) {
-            const TV& t = tests[feed];
+            const TV t = test_at(feed);
             sim->dataa = t.a; sim->datab = t.b; sim->frm = t.frm; sim->fmt = t.dbl ? 1 : 0;
             sim->is_sqrt = t.sqrt ? 1 : 0; sim->mask = 1;
             uint32_t ff = 0;
@@ -191,8 +283,11 @@ int main(int argc, char** argv) {
         }
     }
 
-    printf("fdivsqrt: checked=%zu errors=%zu  [div=%zu sqrt=%zu]\n",
-           checked, errors, e_div, e_sqrt);
-    printf("%s\n", errors ? "FAILED" : "PASSED");
-    return errors ? 1 : 0;
+    // A short random run may leave the rarest cells unhit; the default one may not.
+    size_t cov_bad = report_coverage(!sqrt_all && num_random >= kDefaultRandom);
+    printf("fdivsqrt: checked=%zu errors=%zu  [div=%zu sqrt=%zu] coverage_gaps=%zu\n",
+           checked, errors, e_div, e_sqrt, cov_bad);
+    bool fail = errors || cov_bad;
+    printf("%s\n", fail ? "FAILED" : "PASSED");
+    return fail ? 1 : 0;
 }
