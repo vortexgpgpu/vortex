@@ -409,6 +409,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX state across launches.** As in the RTL, TLBs and walk cache survive a launch, each satp commit flushes them, and
+  CTA round-robin carries over. *Why:* SimX flushed them and restarted dispatch at core 0 every launch. `cache_ways`, 2 cores,
+  VM: walks 44 to 34 (RTL 34), cycles gap 30% to 0.6%.
 - **SimX RTU walk timing.** As in the RTL: passes after a PE park run once its result wakes the context, a result waits for
   the four-entry commit queue and a node for the 16-entry box collector, the spill walk paces its rows, and each SFU block has its
   own CONTINUE. *Why:* SimX ran every pass before the park, delaying commits under contention. `rt_evict` gap +4.13% to -1.60%.
