@@ -189,7 +189,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
 
     // box collections in flight; sized so the collector never caps the node
     // rate the pipelined front end can sustain over the box-PE latency.
-    localparam COLL_SIZE = 16;
+    localparam COLL_SIZE = `VX_RT_BOX_COLLECTORS;
     localparam COLL_IDW  = `CLOG2(COLL_SIZE);
 
     // ── per-context FSM states ────────────────────────────────────────
@@ -1495,7 +1495,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     assign cf_dout = commit_t'(cf_dout_w);
     VX_fifo_queue #(
         .DATAW  ($bits(commit_t)),
-        .DEPTH  (4),
+        .DEPTH  (`VX_RT_COMMIT_QUEUE_DEPTH),
         .LUTRAM (1)
     ) commit_fifo (
         .clk      (clk),

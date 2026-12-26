@@ -312,10 +312,11 @@ plain write-first RAM. Events (memory response, PE result, ray launch) carry
 the context id and set its wake bit. A busy port or a full queue re-arms the
 wake bit to retry: there is no stall network.
 
-**Node order.** The box collector holds 16 node collections in flight; each
-insertion-sorts its node's hit children by `t` as the box PE returns them, so
-descent is nearest first. A node takes an entry at its dispatch and gives it
-back at its last push; a dispatch that finds none free re-arms and retries.
+**Node order.** The box collector holds 16 node collections in flight
+(`VX_RT_BOX_COLLECTORS`); each insertion-sorts its node's hit children by `t`
+as the box PE returns them, so descent is nearest first. A node takes an entry
+at its dispatch and gives it back at its last push; a dispatch that finds none
+free re-arms and retries.
 
 **Short stack with restart.** Each context has a stack of `RTU_STACK_DEPTH`
 (16) entries. A child that does not fit is dropped and recorded; the walk then
@@ -337,12 +338,13 @@ candidate the shader then rejects is visited by the next walk.
 
 **Outputs.** The commit engine writes hit commits and candidate stagings into
 the *window store* (a `{slot, word}` row RAM, one row per word across all
-lanes), one row per cycle, behind a four-entry queue. The pass that decides a
-result pushes it when that pass runs, right after the PE result wakes the
-context; with the queue full the pass re-arms and retries. The barrier walker runs the per-slot whole-record
-steps one row at a time: *finalise* (stage closest-hit on hit lanes, or zeroed
-attributes on miss lanes, when those shaders are enabled) and *resume* (commit
-accepted candidates, merge the returned hit attribute).
+lanes), one row per cycle, behind a four-entry queue
+(`VX_RT_COMMIT_QUEUE_DEPTH`). The pass that decides a result pushes it when
+that pass runs, right after the PE result wakes the context; with the queue
+full the pass re-arms and retries. The barrier walker runs the per-slot
+whole-record steps one row at a time: *finalise* (stage closest-hit on hit
+lanes, or zeroed attributes on miss lanes, when those shaders are enabled) and
+*resume* (commit accepted candidates, merge the returned hit attribute).
 
 A candidate record is written once every lane's walk has ended or yielded. A
 lane with nothing left to decide reads its terminal status in that record and
