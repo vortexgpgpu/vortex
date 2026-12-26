@@ -72,24 +72,47 @@ uint32_t RtuUnit::first_lane_src(const instr_trace_t *trace, uint32_t src) {
 
 // The warp takes its first free staging entry. Entries are the warp's alone,
 // so its traces never wait on another warp's.
-bool RtuUnit::reserve_trace(uint32_t wid) {
-  auto &ws = warps_.at(wid);
-  if (ws.resv >= 0) {
-    return true;
-  }
+int32_t RtuUnit::free_handle(uint32_t wid) const {
   for (uint32_t j = 0; j < kRtuTraceDepth; ++j) {
     if (handles_.at(j * VX_CFG_NUM_WARPS + wid).flushing) {
-      return false;
+      return -1;
     }
   }
   for (uint32_t j = 0; j < kRtuTraceDepth; ++j) {
     uint32_t hnd = j * VX_CFG_NUM_WARPS + wid;
     if (!handles_.at(hnd).open && !handles_.at(hnd).freeing) {
-      ws.resv = int32_t(hnd);
-      return true;
+      return int32_t(hnd);
     }
   }
-  return false;
+  return -1;
+}
+
+bool RtuUnit::reserve_trace(uint32_t wid) {
+  auto &ws = warps_.at(wid);
+  if (ws.resv < 0) {
+    ws.resv = free_handle(wid);
+  }
+  return ws.resv >= 0;
+}
+
+bool RtuUnit::op_ready(const instr_trace_t *trace, uint32_t block_id) const {
+  const auto &bs = blocks_.at(block_id);
+  switch (std::get<GfxwType>(trace->op_type)) {
+  case GfxwType::TRACE: {
+    auto args = std::get<IntrGfxwArgs>(trace->instr_ptr->get_args());
+    return args.uop != 0 || warps_.at(trace->wid).resv >= 0 || free_handle(trace->wid) >= 0;
+  }
+  case GfxwType::WAIT: {
+    uint32_t hnd = first_lane_src(trace, 0) & kHandleMask;
+    return !(bs.cont_held && bs.cont_buf.slot_idx == hnd);
+  }
+  case GfxwType::CB_RET: {
+    uint32_t hnd = (first_lane_src(trace, 0) >> VX_RT_CB_HANDLE_SHIFT) & kHandleMask;
+    return hnd >= kRtuHandles || !handles_.at(hnd).cand_open || !handles_.at(hnd).spilled || !bs.cont_held;
+  }
+  default:
+    return true;
+  }
 }
 
 void RtuUnit::release(uint32_t handle) {
@@ -134,31 +157,45 @@ void RtuUnit::tick(const WarpMask &starts) {
         continue;
       }
       h.flushing = true;
-      flush_q_.push_back(hnd);
       auto &bs = block_of(w);
+      bs.flush_q.push_back(hnd);
       if (bs.cont_held && bs.cont_buf.slot_idx == hnd) {
         bs.cont_held = false;
         bs.rst_pend = false;
       }
     }
   }
-  // acknowledge a SPILLED notice: every CONTINUE its block sent before it is
-  // ahead
-  for (auto &bs : blocks_) {
-    if (bs.ack_pend && !req_busy()) {
-      req_send(bs.ack_req);
-      bs.ack_pend = false;
-    }
+}
+
+bool RtuUnit::replay_ready(const BlockState &bs) const {
+  return bs.cont_held && !bs.rst_pend && !handles_.at(bs.cont_buf.slot_idx).spilled;
+}
+
+bool RtuUnit::side_pending(uint32_t block_id) const {
+  const auto &bs = blocks_.at(block_id);
+  return bs.ack_pend || bs.rst_pend || !bs.flush_q.empty() || replay_ready(bs);
+}
+
+bool RtuUnit::send_side(uint32_t block_id) {
+  if (req_busy()) {
+    return false;
   }
-  for (auto &bs : blocks_) {
-    if (bs.rst_pend && !req_busy()) {
-      req_send(bs.rst_req);
-      bs.rst_pend = false;
-    }
+  auto &bs = blocks_.at(block_id);
+  // the acknowledgement of a SPILLED notice goes behind every CONTINUE its
+  // block sent before it
+  if (bs.ack_pend) {
+    req_send(bs.ack_req);
+    bs.ack_pend = false;
+    return true;
   }
-  if (!flush_q_.empty() && !req_busy()) {
-    uint32_t hnd = flush_q_.front();
-    flush_q_.erase(flush_q_.begin());
+  if (bs.rst_pend) {
+    req_send(bs.rst_req);
+    bs.rst_pend = false;
+    return true;
+  }
+  if (!bs.flush_q.empty()) {
+    uint32_t hnd = bs.flush_q.front();
+    bs.flush_q.erase(bs.flush_q.begin());
     RtuReq req;
     req.kind = RtuReqKind::WAIT;
     req.wait_kind = RtuWaitKind::FLUSH;
@@ -166,14 +203,15 @@ void RtuUnit::tick(const WarpMask &starts) {
     req.slot_idx = hnd;
     req.gen = handles_.at(hnd).gen;
     req_send(req);
+    return true;
   }
-  // replay a held CONTINUE once its trace is back
-  for (auto &bs : blocks_) {
-    if (bs.cont_held && !bs.rst_pend && !handles_.at(bs.cont_buf.slot_idx).spilled && !req_busy()) {
-      req_send(bs.cont_buf);
-      bs.cont_held = false;
-    }
+  // a held CONTINUE replays once its trace is back
+  if (replay_ready(bs)) {
+    req_send(bs.cont_buf);
+    bs.cont_held = false;
+    return true;
   }
+  return false;
 }
 
 bool RtuUnit::wait_would_complete(const instr_trace_t *trace) const {
@@ -353,7 +391,7 @@ instr_trace_t* RtuUnit::process_cb_ret(instr_trace_t* trace, uint32_t block_id) 
   // A CONTINUE to a spilled trace waits in its block's one CONTINUE buffer
   // while a RESTORE brings the trace back; a second one of that block waits
   // here. Its RESTORE goes out behind the acknowledgement of the SPILLED
-  // notice (tick sends the acknowledgement first), or the RTU would take it
+  // notice (send_side sends the acknowledgement first), or the RTU would take it
   // for a trace whose eviction was called off.
   if (h.spilled && bs.cont_held) {
     return nullptr;
