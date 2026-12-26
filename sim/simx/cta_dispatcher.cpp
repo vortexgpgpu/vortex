@@ -37,7 +37,6 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     , lmem_base_(VX_MEM_LMEM_BASE_ADDR)
     , lmem_capacity_(VX_CFG_LMEM_SIZE)
     , lmem_overrun_reported_(false)
-    , regs_overrun_reported_(false)
     , usable_warps_(num_warps_)
     , slot_rem_warps_(num_warps_, 0)
     , wid_to_slot_(num_warps_, num_warps_) // num_warps_ = invalid/unassigned
@@ -138,24 +137,11 @@ static constexpr uint32_t GPR_SET_REGS = MAX_NUM_REGS;
 static_assert(VX_CFG_GPR_ROWS >= GPR_SET_REGS && VX_CFG_GPR_ROWS % 4 == 0,
               "invalid VX_CFG_GPR_ROWS");
 
-uint32_t CtaDispatcher::fitting_warps(uint32_t num_regs, uint32_t cta_warps) const {
+uint32_t CtaDispatcher::fitting_warps(uint32_t num_regs) const {
   uint32_t regs = (num_regs == 0) ? GPR_SET_REGS : (num_regs & 0xff);
   uint32_t fit = (VX_CFG_GPR_ROWS / regs) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS);
   if (fit > num_warps_) {
     fit = num_warps_;
-  }
-  if (fit < cta_warps) {
-    // A CTA whose warps do not all fit could never finish launching. It is
-    // given its warps so the launch makes progress, and the warps beyond the
-    // fit overlap others' registers.
-    if (!regs_overrun_reported_) {
-      regs_overrun_reported_ = true;
-      std::cerr << "Warning: a CTA of " << cta_warps << " warps using " << regs
-                << " registers each exceeds the " << fit
-                << " warps the register file holds; its registers overlap."
-                << std::endl;
-    }
-    fit = cta_warps;
   }
   return fit;
 }
@@ -240,12 +226,27 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     if (next.slot_limit != 0) {
       max_slots = std::min(max_slots, next.slot_limit);
     }
-    usable_warps_ = fitting_warps(next.num_regs,
-                                  (next.block_size + num_threads_ - 1) / num_threads_);
-
     uint32_t k = next.cluster_dim[0]
                * next.cluster_dim[1]
                * next.cluster_dim[2];
+
+    // A CTA's warps, and its cluster's CTAs' together, are resident at once, so
+    // they must fit the register file: the runtime refuses a larger launch, and
+    // the dispatcher never places a warp past the fit, where its registers
+    // would overlap another warp's (the RTL asserts the same).
+    usable_warps_ = fitting_warps(next.num_regs);
+    {
+      uint32_t cta_warps = (next.block_size + num_threads_ - 1) / num_threads_;
+      uint64_t launch_warps = uint64_t(cta_warps) * std::max<uint32_t>(k, 1);
+      if (launch_warps > usable_warps_) {
+        std::cerr << "Error: a launch of " << launch_warps << " warps (CTA of "
+                  << cta_warps << ", cluster of " << k << ") at "
+                  << ((next.num_regs == 0) ? GPR_SET_REGS : next.num_regs)
+                  << " registers exceeds the " << usable_warps_
+                  << " warps the register file holds" << std::endl;
+        std::abort();
+      }
+    }
     uint32_t k_full = k;
     bool is_single = (k <= 1);
     uint32_t base = 0;

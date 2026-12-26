@@ -83,7 +83,7 @@ public:
   // Warp slots whose register sets fit: num_regs is VX_DCR_KMU_NUM_REGS
   // (the x registers a warp uses, 0 for every register); warps interleave
   // across the operand collectors, so each collector holds GPR_ROWS / R of them.
-  uint32_t fitting_warps(uint32_t num_regs, uint32_t cta_warps) const;
+  uint32_t fitting_warps(uint32_t num_regs) const;
 
   // Warp slots whose register sets fit the running kernel: the first this many.
   // wspawn activates none past them, and VX_CSR_RESIDENT_WARPS reads it.
@@ -117,7 +117,6 @@ private:
   uint32_t  lmem_capacity_;
   // One-shot latch so an over-capacity kernel reports once instead of per CTA.
   mutable bool lmem_overrun_reported_;
-  mutable bool regs_overrun_reported_;
   uint32_t  usable_warps_;
 
   // Fixed-stride slot allocation. Every resident CTA gets LMEM base

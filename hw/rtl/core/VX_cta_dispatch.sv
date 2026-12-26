@@ -293,9 +293,11 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // Register-file occupancy. Warps interleave across the GPR_NC operand
     // collectors, so warp w takes register set w / GPR_NC of its collector and
     // fits iff (w / GPR_NC + 1) * R <= GPR_ROWS, tested against a constant per w.
-    // A CTA's own warps are always granted, as a CTA that cannot launch all of
-    // them would never finish. Latched at accept: it holds while the CTA's warps
-    // launch, whatever the bus carries then.
+    // Latched at accept: it holds while the CTA's warps launch, whatever the
+    // bus carries then. A CTA, and a cluster's CTAs together, must fit: their
+    // warps are resident at once, so a launch past the fit could never finish.
+    // The runtime refuses one; here it is an assertion, never a placement past
+    // the fit, where a warp's registers would overlap another's.
     // -------------------------------------------------------------------------
     localparam GPR_NC   = `VX_CFG_ISSUE_WIDTH * `VX_CFG_NUM_OPCS;
     localparam GPR_ROWS = `VX_CFG_GPR_ROWS;
@@ -307,8 +309,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     `UNUSED_VAR (kmu_req.num_regs[15:8])
     wire [`VX_CFG_NUM_WARPS-1:0] warp_fits;
     for (genvar w = 0; w < `VX_CFG_NUM_WARPS; ++w) begin : g_warp_fits
-        wire gpr_fits = (32'(kreq_r) <= 32'(GPR_ROWS / (w / GPR_NC + 1)));
-        assign warp_fits[w] = gpr_fits || ((NW_WIDTH+1)'(w) < kmu_num_warps);
+        assign warp_fits[w] = (32'(kreq_r) <= 32'(GPR_ROWS / (w / GPR_NC + 1)));
     end
 
     gpr_layout_t gpr_layout_r;
@@ -339,6 +340,17 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     end
     assign resident_mask  = warp_fits_r;
     assign resident_warps = resident_warps_r;
+
+    // warp_fits is a prefix of the slots, so n warps fit iff slot n-1 does
+    function automatic logic warps_fit(input logic [`VX_CFG_NUM_WARPS-1:0] fits, input logic [31:0] n);
+        return (n == 0) || ((n <= 32'(`VX_CFG_NUM_WARPS)) && fits[n - 1]);
+    endfunction
+    `IGNORE_UNUSED_BEGIN
+    wire [31:0] launch_warps = 32'(kmu_num_warps) * ((kmu_cluster_size > (NW_WIDTH+1)'(1)) ? 32'(kmu_cluster_size) : 32'd1);
+    `IGNORE_UNUSED_END
+    `RUNTIME_ASSERT(~layout_load || warps_fit(warp_fits, launch_warps),
+        ("%t: %s a launch of %0d warps (CTA of %0d, cluster of %0d) at %0d registers exceeds the %b register fit",
+         $time, INSTANCE_ID, launch_warps, kmu_num_warps, kmu_cluster_size, kreq_r, warp_fits))
 
     // Warps still to launch, after those latched last cycle, compared with each
     // launch position k as thermometers: block_size_r retires the warps latched

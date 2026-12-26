@@ -170,6 +170,40 @@ int main(int argc, char **argv) {
     ++errors;
   }
 
+  // Admission: a CTA, or the CTAs of a cluster together, with more warps than
+  // the fit can never be resident at once, so vx_enqueue_launch and a command
+  // batch alike refuse it (VX_ERR_INVALID_VALUE) before anything runs.
+  uint64_t dev_threads = 0, dev_warps = 0;
+  CHECK(vx_device_query(dev, VX_CAPS_NUM_THREADS, &dev_threads));
+  CHECK(vx_device_query(dev, VX_CAPS_NUM_WARPS, &dev_warps));
+  auto refused = [&](const char *what, uint32_t grid, uint32_t cluster, uint32_t cta_warps) {
+    vx_launch_info_t bad = li;
+    bad.grid_dim[0] = grid;
+    bad.cluster_dim[0] = cluster;
+    bad.block_dim[0] = cta_warps * (uint32_t)dev_threads;
+    vx_command_t cmd = {};
+    cmd.type = VX_COMMAND_LAUNCH;
+    cmd.data.launch = &bad;
+    vx_event_h ev = nullptr;
+    auto rl = vx_enqueue_launch(q, &bad, 0, nullptr, &ev);
+    if (ev) vx_event_release(ev);
+    ev = nullptr;
+    auto rc = vx_enqueue_commands(q, &cmd, 1, 0, nullptr, &ev);
+    if (ev) vx_event_release(ev);
+    std::printf("%s (%u warps): launch %s, command batch %s\n", what, cta_warps * cluster,
+                vx_result_string(rl), vx_result_string(rc));
+    if (rl != VX_ERR_INVALID_VALUE || rc != VX_ERR_INVALID_VALUE) {
+      std::printf("*** %s past the %u-warp fit was not refused\n", what, fit);
+      ++errors;
+    }
+  };
+  if (fit < dev_warps) {
+    refused("a CTA", 1, 1, fit + 1);
+  }
+  if (fit >= 2) {
+    refused("a cluster of 2 CTAs", 2, 2, fit / 2 + 1);
+  }
+
   vx_event_release(read_ev);
   vx_event_release(launch_ev);
   vx_buffer_release(src_buf);
