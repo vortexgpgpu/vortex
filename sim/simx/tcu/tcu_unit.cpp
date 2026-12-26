@@ -1176,8 +1176,10 @@ public:
     arrive.count = arg & 0x7fffffff;
     arrive.phase = arg >> 31;
     arrive.wid = trace.wid;
-    if ((bar >> 31) != 0 || (bar & 0xff) >= VX_CFG_NUM_WARPS || ((bar >> 8) >= VX_CFG_NUM_BARRIERS) || arrive.count == 0 || arrive.count > VX_CFG_NUM_WARPS) {
-      std::cerr << "*** WG_COMMIT needs a local barrier and 1 to " << VX_CFG_NUM_WARPS
+    // The count is of arrivals, as for a local barrier: a warp may also
+    // arrive, or commit again, in the same generation.
+    if ((bar >> 31) != 0 || (bar & 0xff) >= VX_CFG_NUM_WARPS || ((bar >> 8) >= VX_CFG_NUM_BARRIERS) || arrive.count == 0 || arrive.count > BAR_MAX_ARRIVALS) {
+      std::cerr << "*** WG_COMMIT needs a local barrier and 1 to " << BAR_MAX_ARRIVALS
                 << " arrivals: wid=" << trace.wid << ", bar_id=0x" << std::hex << bar
                 << ", arg=0x" << arg << std::dec << std::endl;
       std::abort();

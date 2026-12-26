@@ -195,6 +195,13 @@ static_assert((kCons == 1 || kCons == 2) && kProdWG + kCons <= kNumWG, "one or t
 // release could not reach a poisoned stage: LATE checks the DXA producer only.
 static_assert(!(LATE && !USE_DXA), "LATE needs USE_DXA=1");
 
+// RING_COMMITS = N: each consumer warp commits every group N times, so a
+// group's barrier counts N arrivals per warp, more than the core has warps.
+#ifndef RING_COMMITS
+#define RING_COMMITS 1
+#endif
+static_assert(RING_COMMITS >= 1, "RING_COMMITS is at least 1");
+
 // Persistent CTAs: 0 = one CTA per output tile; N = N CTAs per core, each
 // looping over tiles with the stage ring running on across tiles.
 #ifndef PERSIST

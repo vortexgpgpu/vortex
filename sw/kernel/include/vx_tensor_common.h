@@ -121,6 +121,12 @@ public:
     next_ = make_arrival(first_, members_, open_ & 1);
   }
 
+  // Arrive once more on the open group, without closing it: for a ring whose
+  // `members` counts more than one arrival per member warp.
+  void commit_again() const {
+    Engine::commit(next_);
+  }
+
   // Close the group: every MMA this warp issued since its previous
   // commit_group. Does not block.
   void commit_group() {

@@ -211,9 +211,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 
   if (producer) {
     // the producer: the consumers' rings, which it waits on to refill a stage
-    ring_t ring0(kBarRing, slot0, kMcast * kWG, kMcast * (kWG + kProd));
+    ring_t ring0(kBarRing, slot0, kMcast * kWG * RING_COMMITS, kMcast * (kWG + kProd));
 #if WG_CONS > 1
-    ring_t ring1(kBarRing + kSTAGES, slot0, kMcast * kWG, kMcast * (kWG + kProd));
+    ring_t ring1(kBarRing + kSTAGES, slot0, kMcast * kWG * RING_COMMITS, kMcast * (kWG + kProd));
 #endif
     // the release of global k-step gp: its consumer's group of it
     auto wait_release = [&](uint32_t gp) {
@@ -313,7 +313,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   // a consumer: tiles j = c, c + kCons, ... of the CTA's
   const uint32_t c = wg - 1;
   const uint32_t wm = warp_rank % kWG;
-  ring_t ring(kBarRing + c * kSTAGES, slot0, kMcast * kWG, kMcast * (kWG + kProd));
+  ring_t ring(kBarRing + c * kSTAGES, slot0, kMcast * kWG * RING_COMMITS, kMcast * (kWG + kProd));
 #if WG_CONS > 1
   // bit o: the phase order[o]'s first generation opens in
   uint32_t order_ph = 0;
@@ -413,6 +413,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         });
       });
       // the step's group releases its stage once its WGMMAs have read it
+      for (uint32_t r = 1; r < RING_COMMITS; ++r) {
+        ring.commit_again();
+      }
       ring.commit_group();
       ring.wait_group<(kSTAGES > 1) ? 1 : 0>();
     }
