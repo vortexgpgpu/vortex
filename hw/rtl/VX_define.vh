@@ -352,8 +352,7 @@
 // x_i: the register a field names, with the field's register window applied
 `define USED_REG(t, x, v) \
     reg_ids[`__used_reg_rv_``x]  = make_reg_num(REG_TYPE_BITS'(t), ``x``_i); \
-    use_regs[`__used_reg_rv_``x] = v; \
-    named_regs[`__used_reg_rv_``x] = v
+    use_regs[`__used_reg_rv_``x] = v
 
 `define USED_IREG(x) \
     `USED_REG(REG_TYPE_I, ``x, 1'b1)

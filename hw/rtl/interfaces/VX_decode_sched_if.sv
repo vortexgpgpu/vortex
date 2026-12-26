@@ -28,10 +28,6 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     wire                is_rvc;
 `endif
     wire [NW_WIDTH-1:0] wid;
-    // the decoded instruction may write FP state: mstatus.FS becomes Dirty
-    wire                fs_dirty;
-    // per slice warp: mstatus.FS is Off
-    wire [PER_FETCH_WARPS-1:0] fs_off;
     // per slice warp: the instruction buffer has room for one more than those
     // fetched for it
     wire [PER_FETCH_WARPS-1:0] ibuf_room;
@@ -46,8 +42,6 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         output is_rvc,
     `endif
         output wid,
-        output fs_dirty,
-        input  fs_off,
         input  ibuf_room
     );
 
@@ -61,8 +55,6 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         input is_rvc,
     `endif
         input wid,
-        input fs_dirty,
-        output fs_off,
         output ibuf_room
     );
 

@@ -53,14 +53,13 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     input wire              dec_hit,
     input wire              dec_unlock,
     input wire              dec_group_next,
-    input wire              dec_fs_dirty,
+    // a window write fused with the instruction after it (8 bytes)
+    input wire              dec_fused,
+    // decode consumed a window write alone: its ibuffer slot is free
+    input wire              dec_drop,
 `ifdef VX_CFG_EXT_C_ENABLE
     input wire              dec_is_rvc,
 `endif
-    // a fused vx_rwin pair (8 bytes)
-    input wire              dec_fused,
-    // decode consumed the warp's instruction (vx_rwin): its ibuffer slot is free
-    input wire              dec_drop,
 
     // the warp's ALU port
     input sched_branch_t    branch,
@@ -103,7 +102,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     output wire [`VX_CFG_XLEN-1:0] mstatus,
     output wire [`VX_CFG_XLEN-1:0] mepc,
     output wire [TRAP_CAUSE_BITS-1:0] mcause,
-    output wire             fs_off,
     output wire             ibuf_room
 );
     `UNUSED_SPARAM (INSTANCE_ID)
@@ -118,39 +116,27 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // an empty buffer.
     localparam IBUF_CW = $clog2(`VX_CFG_IBUF_SIZE + FETCH_GROUP);
 
-    // M is the only privilege mode, so mstatus keeps MIE/MPIE/FS, and mepc
-    // keeps the bits that can be set.
+    // M is the only privilege mode, so mstatus keeps MIE/MPIE, and mepc keeps
+    // the bits that can be set. The FPU is Zfinx, so mstatus.FS is read-only
+    // zero and does not gate FP instructions.
 `ifdef VX_CFG_EXT_C_ENABLE
     localparam MEPC_LSB  = 1;
 `else
     localparam MEPC_LSB  = 2;
 `endif
-    // FS resets to Initial so that FP code runs without first writing mstatus.
-    // Without F, FS is read-only zero.
-`ifdef VX_CFG_EXT_F_ENABLE
-    localparam [1:0] FS_RESET = 2'b01;
-    localparam [1:0] FS_WMASK = 2'b11;
-`else
-    localparam [1:0] FS_RESET = 2'b00;
-    localparam [1:0] FS_WMASK = 2'b00;
-`endif
 
     function automatic logic [`VX_CFG_XLEN-1:0] mstatus_value(
         input logic       mie,
-        input logic       mpie,
-        input logic [1:0] fs
+        input logic       mpie
     );
         mstatus_value = '0;
         mstatus_value[`VX_CSR_MSTATUS_MIE]      = mie;
         mstatus_value[`VX_CSR_MSTATUS_MPIE]     = mpie;
         mstatus_value[`VX_CSR_MSTATUS_MPP +: 2] = 2'b11;
-        mstatus_value[`VX_CSR_MSTATUS_FS +: 2]  = fs;
-        mstatus_value[`VX_CFG_XLEN-1]           = (fs == 2'b11); // SD
     endfunction
 
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0] mscratch_r;
     reg mstatus_mie_r, mstatus_mpie_r;
-    reg [1:0] mstatus_fs_r;
     reg [`VX_CFG_XLEN-1:MEPC_LSB] mepc_r;
     reg [TRAP_CAUSE_BITS-1:0] mcause_r;
 
@@ -160,9 +146,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     reg [PC_BITS-1:0] pc_r;
     wire [PC_BITS-1:0] pc_n;
 
-    assign mstatus = mstatus_value(mstatus_mie_r, mstatus_mpie_r, mstatus_fs_r);
+    assign mstatus = mstatus_value(mstatus_mie_r, mstatus_mpie_r);
     assign mepc    = {mepc_r, MEPC_LSB'(0)};
-    assign fs_off  = (mstatus_fs_r == 2'b00);
 
     // The second instruction of the warp's fetch group takes its PC step and its
     // instruction-buffer slot at decode; the warp is stalled from its schedule
@@ -338,7 +323,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             mscratch_r     <= '0;
             mstatus_mie_r  <= 1'b0;
             mstatus_mpie_r <= 1'b0;
-            mstatus_fs_r   <= FS_RESET;
             mepc_r         <= '0;
             mcause_r       <= '0;
         end else begin
@@ -359,15 +343,10 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
                 mscratch_r <= csr_wr.data;
             end
 
-            if (dec_hit && dec_fs_dirty) begin
-                mstatus_fs_r <= 2'b11;
-            end
-
             if (csr_wr_hit) begin
                 if (csr_wr.trap_valid[TRAP_CSR_MSTATUS]) begin
                     mstatus_mie_r  <= csr_wr.trap_data[`VX_CSR_MSTATUS_MIE];
                     mstatus_mpie_r <= csr_wr.trap_data[`VX_CSR_MSTATUS_MPIE];
-                    mstatus_fs_r   <= csr_wr.trap_data[`VX_CSR_MSTATUS_FS +: 2] & FS_WMASK;
                 end
                 if (csr_wr.trap_valid[TRAP_CSR_MEPC]) begin
                     mepc_r <= csr_wr.trap_data[`VX_CFG_XLEN-1:MEPC_LSB];

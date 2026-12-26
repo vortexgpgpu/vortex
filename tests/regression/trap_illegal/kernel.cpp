@@ -2,8 +2,8 @@
 #include "common.h"
 
 // Runs insn under a local trap handler, after the setup instructions pre. The
-// handler records mcause and mepc relative to insn, then returns past it. FS
-// goes back to Initial and mtvec to its old value afterwards. The handler is
+// handler records mcause and mepc relative to insn, then returns past it.
+// mtvec goes back to its old value afterwards. The handler is
 // aligned with RVC on, which leaves its alignment to the linker: under norvc
 // the assembler pads it itself, and relaxing the code before it (a 64-byte
 // alignment in pre) can then leave the handler 2 bytes off.
@@ -32,8 +32,6 @@
     "mret\n"                                                            \
     "3:\n\t"                                                            \
     "csrw mtvec, t1\n\t"                                                \
-    "li t2, 0x2000\n\t"                                                 \
-    "csrs mstatus, t2\n\t"                                              \
     ".option pop"                                                       \
     : "=&r"(cause), "=&r"(epc_offset)                                   \
     :                                                                   \
@@ -48,10 +46,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
 #define FS_OFF "li t2, 0x6000\n\tcsrc mstatus, t2\n"
   TRAP_PROBE(FS_OFF, "fadd.s t5, t5, t5", cause[PROBE_FS_OFF_FADD], epc_offset[PROBE_FS_OFF_FADD]);
-  // flw ft0, 0(sp) and fmv.x.w t0, ft0: no F registers under Zfinx, so encoded by hand
-  TRAP_PROBE(FS_OFF, ".word 0x00012007", cause[PROBE_FS_OFF_FLW], epc_offset[PROBE_FS_OFF_FLW]);
   TRAP_PROBE(FS_OFF, "csrr t0, fflags", cause[PROBE_FS_OFF_FFLAGS], epc_offset[PROBE_FS_OFF_FFLAGS]);
-  TRAP_PROBE(FS_OFF, ".word 0xe00002d3", cause[PROBE_FS_OFF_FMV], epc_offset[PROBE_FS_OFF_FMV]);
+  // flw ft0, 0(sp) and fmv.x.w t0, ft0: no F registers under Zfinx, so encoded by hand
+  TRAP_PROBE("", ".word 0x00012007", cause[PROBE_FLW], epc_offset[PROBE_FLW]);
+  TRAP_PROBE("", ".word 0xe00002d3", cause[PROBE_FMV], epc_offset[PROBE_FMV]);
   // beq-form x0, x0, +8 with funct3 2 and 3
   TRAP_PROBE("", ".word 0x00002463", cause[PROBE_BRANCH_FUNCT3_2], epc_offset[PROBE_BRANCH_FUNCT3_2]);
   TRAP_PROBE("", ".word 0x00003463", cause[PROBE_BRANCH_FUNCT3_3], epc_offset[PROBE_BRANCH_FUNCT3_3]);

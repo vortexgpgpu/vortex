@@ -1,8 +1,8 @@
-// Illegal-instruction traps raised at decode: FP instructions, FP loads, FP
-// CSR accesses and FP moves with mstatus.FS=Off, reserved branch and SYSTEM
-// encodings, and custom-opcode encodings no extension decodes or that their
-// extension reserves, each at the faulting pc; WFI runs without trapping. An FP
-// write moves FS from Initial to Dirty and sets SD.
+// Illegal-instruction traps raised at decode: F-register loads and moves (FP is
+// Zfinx), reserved branch and SYSTEM encodings, and custom-opcode encodings no
+// extension decodes or that their extension reserves, each at the faulting pc.
+// WFI, and FP instructions and FP CSR accesses with mstatus.FS cleared, run
+// without trapping: under Zfinx mstatus.FS reads zero and gates nothing.
 #include <vortex2.h>
 #include "common.h"
 #include <cstdint>
@@ -25,10 +25,9 @@ namespace {
 constexpr int64_t CAUSE_ILLEGAL_INSTR = 2;
 constexpr int64_t CAUSE_ECALL_MMODE   = 11;
 constexpr uint64_t MSTATUS_FS_SHIFT = 13;
-constexpr uint64_t FS_INITIAL = 1, FS_DIRTY = 3;
 
 const char* probe_names[] = {
-  "fadd.s with FS=Off", "flw with FS=Off", "csrr fflags with FS=Off", "fmv.x.w with FS=Off",
+  "fadd.s with FS cleared", "csrr fflags with FS cleared", "flw", "fmv.x.w",
   "branch funct3=2", "branch funct3=3", "reserved SYSTEM", "SYSTEM funct3=4", "wfi",
   "ecall after csrw mcause", "custom-0 funct7=4 funct3=0", "custom-0 funct7=5",
   "custom-1 funct3=2", "custom-1 funct3=4 funct2=2", "custom-2 function 7", "custom-2 funct3=1",
@@ -113,7 +112,8 @@ int main(int argc, char** argv) {
   int errors = 0;
   for (int i = 0; i < NUM_PROBES; ++i) {
     const probe_t& p = out.probes[i];
-    bool traps = (i != PROBE_WFI) && probe_runs(i, isa);
+    bool traps = (i != PROBE_WFI) && (i != PROBE_FS_OFF_FADD) && (i != PROBE_FS_OFF_FFLAGS)
+              && probe_runs(i, isa);
     int64_t expected = !traps ? -1
                      : (i == PROBE_ECALL_MCAUSE) ? CAUSE_ECALL_MMODE
                      : CAUSE_ILLEGAL_INSTR;
@@ -128,17 +128,16 @@ int main(int argc, char** argv) {
 
   auto fs = [](uint64_t ms) { return (ms >> MSTATUS_FS_SHIFT) & 3; };
   auto sd = [xlen](uint64_t ms) { return (ms >> (xlen - 1)) & 1; };
-  if (fs(out.mstatus_initial) != FS_INITIAL || sd(out.mstatus_initial) != 0) {
-    std::printf("*** before an FP write: expected FS=%llu SD=0, actual FS=%llu SD=%llu (mstatus=0x%llx)\n",
-                (unsigned long long)FS_INITIAL, (unsigned long long)fs(out.mstatus_initial),
-                (unsigned long long)sd(out.mstatus_initial), (unsigned long long)out.mstatus_initial);
-    ++errors;
-  }
-  if (fs(out.mstatus_dirty) != FS_DIRTY || sd(out.mstatus_dirty) != 1) {
-    std::printf("*** after an FP write: expected FS=%llu SD=1, actual FS=%llu SD=%llu (mstatus=0x%llx)\n",
-                (unsigned long long)FS_DIRTY, (unsigned long long)fs(out.mstatus_dirty),
-                (unsigned long long)sd(out.mstatus_dirty), (unsigned long long)out.mstatus_dirty);
-    ++errors;
+  // FS and SD are read-only zero: neither a write of FS nor an FP write sets them
+  const uint64_t* ms[] = {&out.mstatus_initial, &out.mstatus_dirty};
+  const char* when[] = {"after a write of FS=Initial", "after an FP write"};
+  for (int k = 0; k < 2; ++k) {
+    if (fs(*ms[k]) != 0 || sd(*ms[k]) != 0) {
+      std::printf("*** %s: expected FS=0 SD=0, actual FS=%llu SD=%llu (mstatus=0x%llx)\n", when[k],
+                  (unsigned long long)fs(*ms[k]), (unsigned long long)sd(*ms[k]),
+                  (unsigned long long)*ms[k]);
+      ++errors;
+    }
   }
 
   vx_buffer_release(dst);

@@ -591,7 +591,7 @@ Instr::Ptr Decoder::illegal(uint64_t uuid, bool is_rvc) {
   return instr;
 }
 
-Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off, uint32_t rwin) {
+Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
   // Detect RVC from the raw bits and expand to a 32-bit instruction.
   const bool is_rvc = (code & 0x3u) != 0x3u;
   if (is_rvc) {
@@ -618,60 +618,16 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off, uint32_t r
   auto rs2 = (code >> shift_rs2) & mask_reg;
   auto rs3 = (code >> shift_rs3) & mask_reg;
 
-  // The instructions that name an FP register or FP CSR, which mstatus.FS=Off
-  // makes illegal: the F/D instructions, the FP CSR accesses, and the Vortex
-  // extensions on FP registers.
-  bool is_fp = false;
+  // Encodings of disabled extensions are illegal. Zfinx has no mstatus.FS gate:
+  // the FP instructions operate on the integer register file.
   switch (op) {
+#ifndef VX_CFG_EXT_F_ENABLE
   case Opcode::FMADD:
   case Opcode::FMSUB:
   case Opcode::FNMSUB:
   case Opcode::FNMADD:
   case Opcode::FCI:
-  #ifndef VX_CFG_EXT_F_ENABLE
     return this->illegal(uuid, is_rvc);
-  #endif
-    is_fp = true;
-    break;
-#ifdef VX_CFG_EXT_F_ENABLE
-  case Opcode::SYS: {
-    uint32_t csr = code >> shift_rs2;
-    is_fp = ((funct3 & 0x3) != 0)
-         && (csr == VX_CSR_FFLAGS || csr == VX_CSR_FRM || csr == VX_CSR_FCSR);
-  } break;
-  case Opcode::EXT1:
-    // packed FP loads
-    is_fp = (funct7 == 0x4) && (funct3 == 1 || funct3 == 2);
-  #ifdef VX_CFG_EXT_TCU_ENABLE
-#ifdef VX_CFG_TCU_UMMA_ENABLE
-    is_fp |= (funct7 == 0x5) && (funct3 == 0 || funct3 == 1 || funct3 == 4 || funct3 == 5);
-#endif
-    // MMA; its metadata load names no FP register
-#ifdef TCU_META_ENABLE
-    is_fp |= (funct7 == 0x2) && (funct3 != 2);
-#else
-    is_fp |= (funct7 == 0x2);
-#endif
-#ifdef VX_CFG_TCU_WGMMA_ENABLE
-    is_fp &= !((funct7 == 0x2) && (funct3 == 3 || funct3 == 4)); // WG_COMMIT, WG_WAIT
-#endif
-#endif
-    break;
-#ifdef VX_CFG_EXT_RTU_ENABLE
-  case Opcode::EXT2: // GETWF and CB_RET
-    is_fp = (funct3 == 6) && (funct2 == 0 || funct2 == 2);
-    break;
-#endif
-#ifdef VX_CFG_EXT_TFU_ENABLE
-  case Opcode::EXT3:
-    is_fp = true;
-    break;
-#endif
-#if defined(VX_CFG_EXT_LDST_MATRIX_ENABLE) || defined(VX_CFG_EXT_LDST_WIDE_ENABLE)
-  case Opcode::EXT4: // wide and matrix FP loads and stores
-    is_fp = true;
-    break;
-#endif
 #endif
 #ifndef VX_CFG_EXT_A_ENABLE
   case Opcode::AMO:
@@ -683,9 +639,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off, uint32_t r
 #endif
   default:
     break;
-  }
-  if (is_fp && fs_off) {
-    return this->illegal(uuid, is_rvc);
   }
 
   auto instr = std::allocate_shared<Instr>(instr_pool_, uuid, FUType::ALU);
@@ -1689,7 +1642,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off, uint32_t r
 
   // Writing FP CSR state makes mstatus.FS Dirty; under Zfinx FP results land
   // in x registers, which do not.
-  instr->set_fs_dirty(is_fp && instr->fcsr_writes() != 0);
 
   return instr;
 }

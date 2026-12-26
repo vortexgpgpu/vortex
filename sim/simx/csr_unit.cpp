@@ -69,8 +69,7 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   // (see warp_t). mtval is read-only zero: no exception the core raises
   // carries a trap value.
   case VX_CSR_MSTATUS:
-    return warp.mstatus | MSTATUS_MPP_M
-         | (((warp.mstatus & MSTATUS_FS) == MSTATUS_FS) ? MSTATUS_SD : 0);
+    return warp.mstatus | MSTATUS_MPP_M;
   case VX_CSR_MTVEC:
     return mtvec_;
   case VX_CSR_MEPC:    return warp.mepc;

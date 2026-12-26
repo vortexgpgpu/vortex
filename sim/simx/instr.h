@@ -147,8 +147,7 @@ public:
       , is_wstall_(false)
       , has_tmask_(false)
       , fu_lock_(true)
-      , fu_unlock_(true)
-      , fs_dirty_(false) {
+      , fu_unlock_(true) {
   }
 
   void set_fu_type(FUType fu_type) {
@@ -285,10 +284,6 @@ public:
   uint8_t fcsr_reads() const { return fcsr_rd_; }
   uint8_t fcsr_writes() const { return fcsr_wr_; }
 
-  // the instruction may write the F/D state (mstatus.FS becomes Dirty)
-  void set_fs_dirty(bool value) { fs_dirty_ = value; }
-  bool fs_dirty() const { return fs_dirty_; }
-
 private:
 
   uint64_t uuid_;
@@ -312,7 +307,6 @@ private:
   bool     has_tmask_;
   bool     fu_lock_;
   bool fu_unlock_;
-  bool     fs_dirty_;
 
   friend std::ostream &operator<<(std::ostream &, const Instr &);
 };

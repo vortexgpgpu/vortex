@@ -31,22 +31,13 @@ class Instr;
 class instr_trace_t;
 
 // Legal values of the trap CSRs. M is the only privilege mode, so
-// mstatus keeps MIE/MPIE/FS and MPP reads as M; mtvec supports direct mode
-// only; mepc is aligned to the instruction alignment.
+// mstatus keeps MIE/MPIE and MPP reads as M; mtvec supports direct mode
+// only; mepc is aligned to the instruction alignment. FP is Zfinx (FP in the
+// integer registers), so mstatus.FS is read-only zero and gates nothing.
 constexpr Word MSTATUS_MIE   = Word(1) << VX_CSR_MSTATUS_MIE;
 constexpr Word MSTATUS_MPIE  = Word(1) << VX_CSR_MSTATUS_MPIE;
 constexpr Word MSTATUS_MPP_M = Word(3) << VX_CSR_MSTATUS_MPP;
-constexpr Word MSTATUS_FS    = Word(3) << VX_CSR_MSTATUS_FS;
-constexpr Word MSTATUS_SD    = Word(1) << (VX_CFG_XLEN - 1);
-// FS resets to Initial so that FP code runs without first writing mstatus.
-// Without F, FS is read-only zero.
-#ifdef VX_CFG_EXT_F_ENABLE
-constexpr Word MSTATUS_FS_RESET = Word(1) << VX_CSR_MSTATUS_FS;
-constexpr Word MSTATUS_WMASK = MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_FS;
-#else
-constexpr Word MSTATUS_FS_RESET = 0;
 constexpr Word MSTATUS_WMASK = MSTATUS_MIE | MSTATUS_MPIE;
-#endif
 constexpr Word MTVEC_WMASK   = ~Word(3);
 #ifdef VX_CFG_EXT_C_ENABLE
 constexpr Word MEPC_WMASK    = ~Word(1);

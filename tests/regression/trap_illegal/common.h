@@ -6,10 +6,10 @@
 // One result per probe: the trap cause (-1 if none) and the faulting pc
 // relative to the probed instruction.
 enum {
-  PROBE_FS_OFF_FADD = 0,  // FP instructions with mstatus.FS=Off
-  PROBE_FS_OFF_FLW,
-  PROBE_FS_OFF_FFLAGS,
-  PROBE_FS_OFF_FMV,
+  PROBE_FS_OFF_FADD = 0,  // FP instructions with mstatus.FS cleared: Zfinx
+  PROBE_FS_OFF_FFLAGS,    // has no FS gate, so these run
+  PROBE_FLW,              // F-register encodings, illegal under Zfinx
+  PROBE_FMV,
   PROBE_BRANCH_FUNCT3_2,  // reserved encodings
   PROBE_BRANCH_FUNCT3_3,
   PROBE_SYSTEM_RESERVED,
@@ -48,7 +48,7 @@ typedef struct {
 
 typedef struct {
   probe_t probes[NUM_PROBES];
-  uint64_t mstatus_initial; // FS set to Initial, before any FP write
+  uint64_t mstatus_initial; // after a write of FS=Initial
   uint64_t mstatus_dirty;   // after an FP write
 } trap_out_t;
 

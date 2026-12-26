@@ -52,7 +52,7 @@ void warp_t::reset(bool launch) {
   // The trap CSRs are device state, as in the RTL: a device reset clears
   // them and a launch keeps them.
   if (!launch) {
-    this->mstatus = MSTATUS_FS_RESET;
+    this->mstatus = 0;
     this->mepc    = 0;
     this->mcause  = 0;
   }

@@ -1065,8 +1065,6 @@ public:
     // Decode: fill trace metadata from instruction bits. The decoder
     // recognises RVC encoding (low 2 bits != 11), expands internally, and
     // stamps IntrBrArgs.is_rvc.
-    auto& warp = scheduler_->warp(trace->wid);
-    bool fs_off = (warp.mstatus & MSTATUS_FS) == 0;
   #ifdef VX_CFG_EXT_RWIN_ENABLE
     // vx_rwin is consumed here: it takes a fetch slot but no ibuffer entry or issue slot
     auto rwin_op = Decoder::decode_rwin(trace->code);
@@ -1112,7 +1110,7 @@ public:
       trace_pool_.deallocate(trace, 1);
       return;
     }
-    auto instr = decoder_->decode(trace->code, trace->uuid, fs_off, win);
+    auto instr = decoder_->decode(trace->code, trace->uuid, win);
     ++rwin_stats_.decoded;
     {
       bool high = instr->get_dest_reg().idx >= 32;
@@ -1122,11 +1120,8 @@ public:
       rwin_stats_.high_instrs += high;
     }
 #else
-    auto instr = decoder_->decode(trace->code, trace->uuid, fs_off);
+    auto instr = decoder_->decode(trace->code, trace->uuid);
 #endif
-    if (instr->fs_dirty()) {
-      warp.mstatus |= MSTATUS_FS;
-    }
     DP(1, "Instr: " << *instr << " (#" << trace->uuid << ")");
     trace->instr_ptr   = instr;
     trace->fu_type     = instr->get_fu_type();

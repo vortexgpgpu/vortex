@@ -47,14 +47,11 @@ module VX_decode import
     op_args_t op_args;
     reg [NUM_SRC_OPDS:0][NUM_REGS_BITS-1:0] reg_ids;
     reg [NUM_SRC_OPDS:0] use_regs;
-    reg [NUM_SRC_OPDS:0] named_regs;
     reg [NUM_XREGS-1:0] rd_xregs;
     reg [NUM_XREGS-1:0] wr_xregs;
     reg [BYTESEL_BITS-1:0] bytesel;
     reg is_wstall;
     reg illegal;
-    reg fs_write_fcsr;
-    reg trap_uop;
 
 `ifdef VX_CFG_EXT_RWIN_ENABLE
     // A vx_rwin or vx_rpfx fetched with the instruction after it is applied
@@ -176,65 +173,6 @@ module VX_decode import
             default: csr_write = 1'b0;
         endcase
     end
-
-    // mstatus.FS of the instruction's warp
-    wire fs_off_w;
-    if (FETCH_WFS_BITS != 0) begin : g_fs_off
-        assign fs_off_w = decode_sched_if.fs_off[fetch_if.data.wid[FETCH_WFS_W-1:0]];
-    end else begin : g_fs_off_1
-        assign fs_off_w = decode_sched_if.fs_off[0];
-    end
-`ifdef VX_CFG_EXT_F_ENABLE
-    // The instructions that name an FP register or FP CSR, which FS=Off makes
-    // illegal: the F/D instructions, the FP CSR accesses, and the Vortex
-    // extensions on FP registers.
-    reg is_fp_inst;
-    always @(*) begin
-        case (opcode)
-            INST_FL, INST_FS, INST_FMADD, INST_FMSUB, INST_FNMSUB, INST_FNMADD, INST_FCI:
-                is_fp_inst = 1'b1;
-            INST_SYS:
-                is_fp_inst = (funct3[1:0] != 0) && (is_csr_fflags || is_csr_frm || is_csr_fcsr);
-            INST_EXT1: begin
-                // packed FP loads
-                is_fp_inst = (funct7 == 7'h04) && ((funct3 == 3'h1) || (funct3 == 3'h2));
-            `ifdef VX_CFG_EXT_TCU_ENABLE
-                // MMA; its metadata load names no FP register
-            `ifdef TCU_META_ENABLE
-                is_fp_inst |= (funct7 == 7'h02) && (funct3 != 3'h2);
-            `else
-                is_fp_inst |= (funct7 == 7'h02);
-            `endif
-            `ifdef VX_CFG_TCU_UMMA_ENABLE
-                is_fp_inst |= (funct7 == 7'h05) && !funct3[1];
-            `endif
-            `ifdef TCU_WARP_WGMMA_ENABLE
-                // WG_COMMIT and WG_WAIT name a barrier
-                is_fp_inst &= ~((funct7 == 7'h02) && ((funct3 == 3'h3) || (funct3 == 3'h4)));
-            `endif
-            `endif
-            end
-        `ifdef VX_CFG_EXT_RTU_ENABLE
-            INST_EXT2:
-                // GETWF and CB_RET
-                is_fp_inst = (funct3 == 3'h6) && ((funct2 == 2'd0) || (funct2 == 2'd2));
-        `endif
-        `ifdef VX_CFG_EXT_TFU_ENABLE
-            INST_EXT3:
-                is_fp_inst = 1'b1;
-        `endif
-        `ifdef EXT_LDST_ANY_ENABLE
-            INST_EXT4: // wide and matrix FP loads and stores
-                is_fp_inst = 1'b1;
-        `endif
-            default:
-                is_fp_inst = 1'b0;
-        endcase
-    end
-`else
-    wire is_fp_inst = 1'b0;
-    `UNUSED_VAR (fs_off_w)
-`endif
 
     wire [19:0] ui_imm  = instr[31:12];
 `ifdef VX_CFG_XLEN_64
@@ -362,47 +300,24 @@ module VX_decode import
     wire decode_is_rvc = 1'b0;
 `endif
 
-    // A 32-bit hart has no 64-bit integer access (ld, lwu, sd), and its
-    // floating-point loads and stores are FLEN wide.
+    // A 32-bit hart has no 64-bit integer access (ld, lwu, sd). Written as
+    // gates of the funct3 bits: compare nodes would sit in series with the
+    // opcode decode on the illegal flag's path.
 `ifdef VX_CFG_XLEN_32
-    // flw/fsw, fld/fsd with a 64-bit FLEN, and Zfhmin's flh/fsh
-    // Written as gates of the funct3 bits: compare nodes would sit in series
-    // with the opcode decode on the illegal flag's path.
-    wire ls_fp_ok = ~funct3[2] && ((funct3[1] && ~funct3[0])
-                                || ((`VX_CFG_FLEN == 64) && funct3[1] && funct3[0])
-                                || (`VX_CFG_EXT_ZFHMIN_ENABLED && ~funct3[1] && funct3[0]));
-    // integer loads lb/lh/lw/lbu/lhu (0, 1, 2, 4, 5); stores sb/sh/sw (0, 1, 2)
-    wire ld_ok = opcode[2] ? ls_fp_ok : ~(funct3[1] && (funct3[0] || funct3[2]));
-    wire st_ok = opcode[2] ? ls_fp_ok : ~(funct3[2] || (funct3[1] && funct3[0]));
+    // loads lb/lh/lw/lbu/lhu (0, 1, 2, 4, 5); stores sb/sh/sw (0, 1, 2)
+    wire ld_ok = ~(funct3[1] && (funct3[0] || funct3[2]));
+    wire st_ok = ~(funct3[2] || (funct3[1] && funct3[0]));
 `else
     wire ld_ok = 1'b1;
     wire st_ok = 1'b1;
 `endif
 
-    // A load, store or AMO encoding the decoder refuses. It is decided from the
-    // raw fields beside the opcode case, for the trap flag to the scheduler.
-`ifdef VX_CFG_EXT_F_ENABLE
-    wire is_load  = (opcode == INST_L) || (opcode == INST_FL);
-    wire is_store = (opcode == INST_S) || (opcode == INST_FS);
-`else
-    wire is_load  = (opcode == INST_L);
-    wire is_store = (opcode == INST_S);
-`endif
-`ifdef VX_CFG_EXT_A_ENABLE
-    wire amo_illegal = (opcode == INST_AMO) && ~amo_ok;
-`else
-    wire amo_illegal = 1'b0;
-`endif
 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
     // A wide access names a register group and a byte offset aligned to its
     // width: .d (funct3 3, 5) two words, .q (funct3 4, 6) four.
     wire wide_ld_ok = ~rd[0]  && ~(| u_12[2:0])  && (funct3[0] || ~(rd[1]  || u_12[3]));
     wire wide_st_ok = ~rs2[0] && ~(| s_imm[2:0]) && (funct3[0] || ~(rs2[1] || s_imm[3]));
-    wire wide_ld_illegal = (opcode == INST_EXT4) && ((funct3 == 3'h3) || (funct3 == 3'h4)) && ~wide_ld_ok;
-`else
-    wire wide_ld_illegal = 1'b0;
 `endif
-    wire lsa_illegal = (is_load && ~ld_ok) || (is_store && ~st_ok) || amo_illegal || wide_ld_illegal;
 
 `ifdef VX_CFG_EXT_TFU_ENABLE
     // A TFU instruction: funct7 and funct3 0, rs2 a function up to tanh. Gates
@@ -496,7 +411,6 @@ module VX_decode import
         op_args   = 'x;
         reg_ids   = 'x;
         use_regs  = '0;
-        named_regs = '0;
         rd_xregs  = '0;
         wr_xregs  = '0;
         bytesel   = BYTESEL_DEFAULT;
@@ -1463,14 +1377,11 @@ module VX_decode import
             default: illegal = 1;
         endcase
 
-        fs_write_fcsr = is_fp_inst && (| wr_xregs);
-
-        // An illegal instruction, or an F/D instruction while mstatus.FS is
-        // Off, becomes a trap uop: no operands, no writeback. A load, store or
-        // AMO the decoder refuses, and a custom-opcode encoding its arm does
-        // not decode, already is one (its arm).
-        trap_uop = illegal || lsa_illegal || (is_fp_inst && fs_off_w);
-        if (illegal || (is_fp_inst && fs_off_w)) begin
+        // An illegal instruction becomes a trap uop: no operands, no
+        // writeback. A load, store or AMO the decoder refuses, and a
+        // custom-opcode encoding its arm does not decode, already is one (its
+        // arm).
+        if (illegal) begin
             `DECODE_TRAP_UOP;
         end
 
@@ -1482,7 +1393,6 @@ module VX_decode import
         end
     end
 `undef DECODE_TRAP_UOP
-    `UNUSED_VAR (named_regs[NUM_SRC_OPDS:1])
 
 `ifdef VX_CFG_TCU_UMMA_ENABLE
     // A UMMA build has no warp WGMMA: the TCU's MMAs are tc.mma.
@@ -1592,10 +1502,6 @@ module VX_decode import
     reg                  decode_sched_unlock_r;
     reg                  decode_sched_drop_r;
     reg                  decode_sched_fused_r;
-    // Writing FP CSR state makes mstatus.FS Dirty, unless the instruction
-    // traps; under Zfinx FP results land in x registers, which do not.
-    reg                  decode_sched_fs_write_r;
-    reg                  decode_sched_trap_r;
     reg [NW_WIDTH-1:0]   decode_sched_wid_r;
 `ifdef VX_CFG_EXT_C_ENABLE
     reg                  decode_sched_is_rvc_r;
@@ -1609,8 +1515,6 @@ module VX_decode import
             decode_sched_unlock_r <= (~is_wstall || is_rwin) && ~group_more;
             decode_sched_drop_r   <= is_rwin;
             decode_sched_fused_r  <= rwin_fused;
-            decode_sched_fs_write_r <= fs_write_fcsr;
-            decode_sched_trap_r     <= trap_uop;
             decode_sched_wid_r    <= fetch_if.data.wid;
         `ifdef VX_CFG_EXT_C_ENABLE
             decode_sched_is_rvc_r <= fetch_if.data.is_rvc;
@@ -1623,7 +1527,6 @@ module VX_decode import
     assign decode_sched_if.unlock = decode_sched_unlock_r;
     assign decode_sched_if.drop   = decode_sched_drop_r;
     assign decode_sched_if.fused  = decode_sched_fused_r;
-    assign decode_sched_if.fs_dirty = decode_sched_fs_write_r && ~decode_sched_trap_r;
 `ifdef VX_CFG_EXT_C_ENABLE
     assign decode_sched_if.is_rvc = decode_sched_is_rvc_r;
 `endif
