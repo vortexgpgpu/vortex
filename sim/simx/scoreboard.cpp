@@ -77,8 +77,8 @@ bool Scoreboard::in_use(instr_trace_t* trace) const {
     if (in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type).test(trace->dst_reg.idx)) {
       return true;
     }
-  #ifdef LSU_WIDE_ENABLE
-    // a wide load's other registers
+#ifdef WB_GROUP_ENABLE
+    // the other registers of a register group
     for (uint32_t k = 1; k < trace->dst_cnt; ++k) {
       if (in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type).test(trace->dst_reg.idx + k)) {
         return true;
@@ -105,7 +105,7 @@ std::vector<Scoreboard::reg_use_t> Scoreboard::get_uses(instr_trace_t* trace) co
       auto owner = owners_.at(reg_id);
       out.push_back({trace->dst_reg.type, trace->dst_reg.idx, owner->fu_type, owner->op_type, owner->uuid});
     }
-  #ifdef LSU_WIDE_ENABLE
+#ifdef WB_GROUP_ENABLE
     for (uint32_t k = 1; k < trace->dst_cnt; ++k) {
       RegOpd r{trace->dst_reg.type, trace->dst_reg.idx + k};
       if (in_use_regs_.at(trace->wid).at((int)r.type).test(r.idx)) {
@@ -133,7 +133,7 @@ void Scoreboard::reserve(instr_trace_t* trace) {
   in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type).set(trace->dst_reg.idx);
   assert(owners_.count(reg_id) == 0);
   owners_[reg_id] = trace;
-#ifdef LSU_WIDE_ENABLE
+#ifdef WB_GROUP_ENABLE
   for (uint32_t k = 1; k < trace->dst_cnt; ++k) {
     RegOpd r{trace->dst_reg.type, trace->dst_reg.idx + k};
     in_use_regs_.at(trace->wid).at((int)r.type).set(r.idx);
@@ -150,7 +150,7 @@ void Scoreboard::release(instr_trace_t* trace) {
   commit_counts_.erase(reg_id);
   pending_releases_.push_back({trace->wid, trace->dst_reg, 0,
                                SimPlatform::instance().cycles() + kReleaseDelay});
-#ifdef LSU_WIDE_ENABLE
+#ifdef WB_GROUP_ENABLE
   for (uint32_t k = 1; k < trace->dst_cnt; ++k) {
     pending_releases_.push_back({trace->wid, {trace->dst_reg.type, trace->dst_reg.idx + k}, 0,
                                  SimPlatform::instance().cycles() + kReleaseDelay});

@@ -199,6 +199,7 @@ out.bind(&other->in, 3);     // once, at elaboration; 3 = the latency of out.sen
 | `size()`, `capacity()`, `full()` | packets in flight and visible, and the room |
 | `push(pkt, latency)` | stage a packet into the owner's own port (requires `!full()`) |
 | `bypass_to(out[, conv])` | make the port a wire to `out`'s reader |
+| `bypass_to_if(out, keep)` | a wire passing on only the packets `keep(pkt, latency)` accepts; `keep` runs in the producer's context, so the producer shares the owner's domain |
 | `set_registered_ready(bool)` | a slot popped this cycle is offered next cycle only (before simulation) |
 | `pop_callback(fn)` | run `fn` on every pop, in the reader's context |
 | `ready_mask(first, count)` | (`SimPortInArray`) bit *k* set when port `first + k` has a visible packet |
@@ -216,7 +217,10 @@ packet sent by another unit.
 `in` reach `out`'s reader directly, with their own bind latency and none
 added, and the unit never reads `in`. `in.bypass_to(out, conv)` converts
 each packet on the way (`conv(T) -> V`, for `SimPortOut<V>`): an adapter that
-repacks or retags without ticking. Only a plain port (of an `on_tick()` unit)
+repacks or retags without ticking. `in.bypass_to_if(out, keep)` drops the
+packets `keep` refuses, in the producer's send: a demultiplexer whose other
+output is the unit itself, as the cache-flush injector takes its token's
+answer off a core's dcache response port. Only a plain port (of an `on_tick()` unit)
 becomes a wire; §6 shows where. A wire costs nothing per packet
 ([how](designs/simobject_framework_architecture.md#4-how-is-it-made-fast-and-efficient)).
 

@@ -393,3 +393,43 @@ def test_merge_configs_cli_drops_an_off_boolean():
                           "--merge-configs", "--cflags=-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_NUM_CORES=2"],
                          check=True, capture_output=True, text=True).stdout.split()
     assert out == ["-DVX_CFG_NUM_CORES=2"]
+
+
+# The TCU's structural modes build datapath and ports only inside a tensor
+# core; its number formats are selections inside the TCU, inert without one.
+TCU_MODES = ["-DVX_CFG_TCU_TYPE_WGMMA", "-DVX_CFG_TCU_SPARSE_ENABLE",
+             "-DVX_CFG_TCU_MX_ENABLE", "-DVX_CFG_TCU_ZERO_GATE_ENABLE"]
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+@pytest.mark.parametrize("mode", TCU_MODES)
+def test_a_tcu_mode_requires_the_tcu(xlen, mode):
+    with pytest.raises(ValueError, match="requires VX_CFG_EXT_TCU_ENABLE"):
+        gc.resolve_config(VX_CONFIG, mode, xlen=xlen)
+    gc.resolve_config(VX_CONFIG, mode + " -DVX_CFG_EXT_TCU_ENABLE", xlen=xlen)
+
+
+@pytest.mark.parametrize("mode", TCU_MODES)
+def test_an_unresolved_header_stops_a_tcu_mode_without_the_tcu(tmp_path, mode):
+    header = tmp_path / "VX_config.h"
+    header.write_text(subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"),
+                                      "-c", VX_CONFIG, "-f", "cpp"], check=True,
+                                     capture_output=True, text=True).stdout)
+    src = tmp_path / "t.c"
+    src.write_text('#include "VX_config.h"\n')
+
+    def compile(flags):
+        return subprocess.run(["cc", "-E", "-DVX_CFG_XLEN=32", "-DVX_CFG_XLEN_32", *flags.split(),
+                               str(src)], capture_output=True, text=True)
+
+    r = compile(mode)
+    assert r.returncode != 0 and "requires VX_CFG_EXT_TCU_ENABLE" in r.stderr
+    assert compile(mode + " -DVX_CFG_EXT_TCU_ENABLE").returncode == 0
+
+
+@pytest.mark.parametrize("engine", ["DPI", "DSP", "FPNEW"])
+def test_the_zero_gate_requires_the_tfr_fedp(engine):
+    flags = "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE"
+    with pytest.raises(ValueError, match="VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_FEDP_TYPE=TFR"):
+        gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_{engine}", xlen=32)
+    gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_TFR", xlen=32)

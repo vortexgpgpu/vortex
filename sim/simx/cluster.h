@@ -113,12 +113,13 @@ public:
 
   class Core* get_core(uint32_t idx) const;
 
-  // Cache flush walk. ProcessorImpl ticks in level order (L1 in parallel
-  // → L2 → L3) to avoid downstream evictions racing the next-level walk.
-  // L1 fanout: dcache + icache + socket-local {tcache, rtcache} (forwarded
-  // to the sockets) + cluster-local {rcache, ocache}.
+  // DCR cache flush. The cores' dcache flush tokens flush the dcaches and,
+  // forwarded, the L2 and L3. The caches that forward no flush are walked:
+  // icache + socket-local {tcache, rtcache} (forwarded to the sockets) +
+  // cluster-local {rcache, ocache}. dcache_flush_done(core_id) is the given
+  // core's.
   void dcache_flush_begin(uint32_t fence_op);
-  bool dcache_flush_done() const;
+  bool dcache_flush_done(uint32_t core_id) const;
   void icache_flush_begin();
   bool icache_flush_done() const;
 #ifdef VX_CFG_EXT_TEX_ENABLE
@@ -137,12 +138,10 @@ public:
   void rtcache_flush_begin();
   bool rtcache_flush_done() const;
 #endif
-  void l2_flush_begin(uint32_t fence_op);
   // The command processor DMA's client slot on this cluster's L2, valid only
   // under CP_ON_L2 (the L2 is the LLC).
   SimPortIn<MemReq>& cp_mem_req_in();
-  SimPortOut<MemRsp>& cp_mem_rsp_out();
-  bool l2_flush_done() const;
+  SimPortOut<MemRsp> &cp_mem_rsp_out();
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   // Cluster-shared raster engine (armed by the KMU's delegated draw launch;
