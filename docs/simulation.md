@@ -414,7 +414,7 @@ and the RTL never reads them:
 | `VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE` | 0 | requests a channel holds in flight (0 = unbounded) |
 | `VX_CFG_PLATFORM_MEMORY_BANK_GROUPS` | 4 | Groups per HBM pseudo-channel, a power of two up to 16. GDDR6 always has four. |
 | `VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW` | 32 | Read and write queue window in bursts, independently for each queue. The bank backend needs room for a whole request. |
-| `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE` | memory data size | Consecutive bytes on a channel. A value larger than a block selects a power-of-two visit within one row. |
+| `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE` | memory data size | Consecutive bytes on a channel. A value larger than a block selects a power-of-two visit within one row; only SimX and rtlsim without `AXI_BUS` model it; xrtsim, avedsim, kriasim, opaesim and the rtlsim AXI bank model (`AXI_MEM_MODEL=bank`) refuse it, and the rtlsim AXI pipe model (`AXI_MEM_MODEL=pipe`) has no DRAM model, so it does not apply there. |
 
 `HBM3` preserves the coarse model used by the existing `h100` and `h200`
 profiles. It groups two channels into a 128-bit channel with two 64-bit
