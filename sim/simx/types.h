@@ -1002,7 +1002,7 @@ inline bool in_io_window(uint64_t addr) {
 }
 
 inline AddrType get_addr_type(uint64_t addr) {
-  if (addr >= VX_MEM_IO_BASE_ADDR && addr < VX_MEM_IO_END_ADDR) {
+  if (in_io_window(addr)) {
      return AddrType::IO;
   }
 #ifdef VX_CFG_EXT_OM_ENABLE

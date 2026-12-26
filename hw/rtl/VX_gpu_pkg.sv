@@ -251,8 +251,20 @@ package VX_gpu_pkg;
     // The I/O window takes no atomic: an atomic other than LR with an active
     // lane there traps with a store/AMO access fault (VX_alu_int's atomic
     // check) and performs nothing (VX_lsu_block).
+    // The window lies below 2^IO_WIN_BITS: the address's bits from there up
+    // are tested for zero and only its low IO_WIN_BITS bits are compared with
+    // the bounds (the upper one drops out when it is 2^IO_WIN_BITS). Each
+    // lane of the check and of the LSU tests it, and a full-width compare
+    // would cost a carry chain per lane.
+    localparam IO_WIN_BITS = `CLOG2(`VX_MEM_IO_END_ADDR);
+    localparam [`VX_CFG_XLEN-1:0] IO_WIN_BASE = `VX_CFG_XLEN'(`VX_MEM_IO_BASE_ADDR);
+    localparam [`VX_CFG_XLEN-1:0] IO_WIN_END  = `VX_CFG_XLEN'(`VX_MEM_IO_END_ADDR);
     function automatic logic in_io_window(input logic [`VX_CFG_XLEN-1:0] addr);
-        return (addr >= `VX_CFG_XLEN'(`VX_MEM_IO_BASE_ADDR)) && (addr < `VX_CFG_XLEN'(`VX_MEM_IO_END_ADDR));
+        logic [IO_WIN_BITS-1:0] lo;
+        lo = addr[IO_WIN_BITS-1:0];
+        return (addr[`VX_CFG_XLEN-1:IO_WIN_BITS] == '0)
+            && (lo >= IO_WIN_BITS'(IO_WIN_BASE))
+            && ((IO_WIN_END == (`VX_CFG_XLEN'(1) << IO_WIN_BITS)) || (lo < IO_WIN_BITS'(IO_WIN_END)));
     endfunction
 
 
