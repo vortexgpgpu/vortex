@@ -1154,7 +1154,14 @@ DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
     // Stripe consecutive workers across independently arbitrated ports.
     if (kDxaMemPorts == 1) {
       snprintf(sname, 100, "%s-gmem-arb", name);
-      gmem_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, VX_CFG_NUM_DXA_CORES, 1);
+      // The winner of two or more workers is registered. Under the
+      // unit MMU that register is the TLB input register added below.
+#ifdef SIMX_SOCKET_UNIT_MMU
+      const uint32_t arb_delay = 0;
+#else
+      const uint32_t arb_delay = (VX_CFG_NUM_DXA_CORES > 1) ? 1 : 0;
+#endif
+      gmem_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, VX_CFG_NUM_DXA_CORES, 1, arb_delay, 0);
       for (uint32_t w = 0; w < VX_CFG_NUM_DXA_CORES; ++w) {
         worker_req_out.at(w).bind(&gmem_arb_->ReqIn.at(w));
         gmem_arb_->RspOut.at(w).bind(&worker_rsp_in.at(w));

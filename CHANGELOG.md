@@ -316,6 +316,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`VX_fpu_fpnew` no longer patches cvfpu:** F2F infinity/tininess, div/sqrt NaN-boxing, 0/0 DZ and FP32-only int64
   conversions come from cvfpu as is. *Why:* FPnew is optional (STD is the default); its bugs belong upstream. See
   [floating_point_unit.md](docs/designs/floating_point_unit.md) §5.
+- **Narrow platform beats are rejected** (`VX_CFG_PLATFORM_MEMORY_DATA_SIZE` below the last-level sector); rtlsim's split path is
+  gone. *Why:* No profile or card uses them, SimX refused them, and only rtlsim kept split beats in order.
 - **`fcsr` (`frm`, `fflags`) is documented to belong to the warp slot**, not the CTA or launch: a kernel that changes `frm`
   restores it, one that reads `fflags` clears them first. See `vx_intrinsics.h` and the FPU doc §2.1.
 - **Global barrier ids are documented to share the CTA-slot-0 local barrier ids.** `gbarrier(id)` uses the state of `barrier(id)`
@@ -545,6 +547,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `VX_decompressor`; they are marked unused in that configuration.
 - **A NUM_THREADS that is not a power of two is rejected, as its comment says.** At 6 threads the toml's TC_K was 2 and the
   RTL's 1. *Why:* Such a build failed later: SimX did not compile, and RTL lint stopped in the ALU's warp-group ops.
+- **An ISSUE_WIDTH that is not a power of two is rejected, as its comment says.** A warp's issue slice is the low bits of its
+  id. *Why:* Such a build failed later: SimX did not compile, and rtlsim stopped at the CTA dispatch's parameter check.
 - **WGMMA blocks on different K-major B tiles no longer share a B buffer row.** With several TCU blocks, blocks of consecutive
   WGMMAs at the same `(k, n)` were served the other tile's row (SimX aborted on a buffer miss). Case:
   `tensor_wg:sgemm_tcu_wg-kmajor-ntiles`. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §3.5.
@@ -553,6 +557,20 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   Cases: `regression:shfl-*`, `vulkan:subgroup-alu2`. See [microarchitecture.md](docs/designs/microarchitecture.md).
 - **A warp may exit after arriving at a global barrier without waiting.** The RTL then never released the barrier, and SimX could
   release it before the last warp arrived. Case: `regression:gbar-retire`.
+- **SimX counts a cache eviction once per line written back, as the RTL does.** It counted every dirty sector it wrote.
+  *Why:* An L2 with two sectors per line reported twice the RTL's evictions (10,196 against 5,106 on a 4-core DXA run).
+- **Socket grouping keeps the DRAM front end.** `VX_CFG_NOC_GROUP_SIZE` no longer selects the SimX and rtlsim DRAM adapter.
+  *Why:* A grouping on/off comparison also swapped the memory model. The grouping CI cases move by at most one cycle.
+- **SimX models three more parts of the RTL's memory system.** A write-back bank holds core requests and flushes while its
+  write-back reservation and its push bound are both over their limits (`g_mreq_resv`); the D-cache, L2 and L3 use the
+  staged core-response network whenever the RTL stages it (the SimX-only `model_rsp_omega` switch is gone); the DXA read
+  arbiter registers its winner from two workers and never its response. *Why:* SimX admitted on the MSHR alone and had
+  no such stages or register. `dxa_copy -d2` (4 cores, two DXA ports) goes from -5.2% to -0.3% of the RTL at RV32, and
+  no `sim_gate` case moves past 5% (`wmma-sparse`, -5.7%, is unchanged). The admission flag is registered as in the RTL,
+  so `unittest:cache-queue-boundaries` takes the RTL's 16 / 32 stores. See
+  [cache_subsystem.md](docs/designs/cache_subsystem.md) §7.
+- **`CACHE_LAZY_FAIR` states the progress bound it gives.** At 0 (the default) a data-less fill of a lazy-fetch cache
+  waits as long as memory responses arrive back to back. Case: `unittest:cache-lazy-fair` (stream mode).
 - **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding its extension does not define (a
   TFU function past tanh, a misaligned `vx_flw.q` register) ran in the RTL and aborted SimX; both now raise mcause 2. Cases:
   `trap-illegal{,-tfu,-ext}`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.

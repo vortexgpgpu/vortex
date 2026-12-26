@@ -117,7 +117,7 @@ Conventions:
 |---|---|---|
 | `VX_CFG_PLATFORM_MEMORY_NUM_BANKS` | `2` | External memory banks (AXI memory ports) of the platform; the simulators model one DRAM channel per bank. |
 | `VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH` | `48 if $VX_CFG_XLEN_64 else 32` | Byte-address width in bits of the platform memory across all banks: 48 at XLEN 64, else 32. |
-| `VX_CFG_PLATFORM_MEMORY_DATA_SIZE` | `64` | Data width in bytes of each platform memory bank's port. |
+| `VX_CFG_PLATFORM_MEMORY_DATA_SIZE` | `64` | Data width in bytes of each platform memory bank's port; holds at least one last-level sector (VX_CFG_L3_SECTOR_SIZE). |
 | `VX_CFG_PLATFORM_MEMORY_INTERLEAVE` | `1` | 1 selects the memory bank from the low block-address bits (block interleaving); 0 from the top bits, one contiguous range per bank. |
 | `VX_CFG_PLATFORM_MEMORY_PEAK_BW` | `460000` | 460 GB/s |
 | `VX_CFG_PLATFORM_CLOCK_RATE` | `400` | Core clock in MHz, reported to software as the device clock rate and used by the DRAM model and the miss-tracking depth sizing. |
@@ -278,7 +278,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_L2_WRITEBACK` | `int($l2_is_llc and $single_cluster)` | L2 cache: 1 = write-back, 0 = write-through; derived on only when the L2 is the last-level cache of a single-cluster build. |
 | `VX_CFG_L2_DIRTYBYTES` | `$VX_CFG_L2_LAZY_FETCH` | L2 cache: keep per-byte dirty masks so evictions write back only the modified bytes; requires write-back and is on with LAZY_FETCH. |
 | `VX_CFG_L2_LAZY_FETCH` | `int($VX_CFG_L2_WRITEBACK and $l2_is_llc)` | L2 cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC. |
-| `VX_CFG_CACHE_LAZY_FAIR` | `0` | Alternate refetches of partially written lines with incoming fills when both are ready. |
+| `VX_CFG_CACHE_LAZY_FAIR` | `0` | Lazy-fetch caches: alternate data-less fills (write-miss allocations, looped-back refetches) with memory fills when both are ready. At 0 a memory fill always wins, so a data-less fill waits as long as responses keep arriving back to back. |
 | `VX_CFG_L2_REPL_POLICY` | `$__cache_repl_fifo` | L2 cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU. |
 | `VX_CFG_L2_MSHR_SIZE` | `clamp(pow(2, clog2(($mem_bytes_in_flight + $l2_inflight_bytes - 1) // $l2_inflight_bytes)), 16, 256) if $VX_CFG_L2_ENABLE else 16` | L2 cache: MSHR entries per bank, the missed requests a bank can keep outstanding; derived from the memory bytes in flight, 16 to 256. |
 | `VX_CFG_L2_LATENCY` | `4 + max(0, clog2($VX_CFG_L2_SIZE) - clog2(1048576))` | L2 cache: bank pipeline depth in cycles; 4 at 1 MB, plus one per doubling of size above that. |

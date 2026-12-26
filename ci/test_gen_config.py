@@ -104,6 +104,17 @@ def test_invalid_coalescer_geometry_is_rejected(key, value):
         gc.resolve_config(VX_CONFIG, f"-DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_{key}={value}", xlen=32)
 
 
+def test_a_platform_beat_must_hold_a_last_level_sector():
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_MEM_BLOCK_SIZE=16 -DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=16", xlen=64)
+    # An L2-less build whose 32-byte L1 line is the last-level sector fits a
+    # 32-byte beat, though its memory block is 64 bytes.
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_L1_LINE_SIZE=32 -DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32", xlen=64)
+    for flags in ("-DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32",
+                  "-DVX_CFG_L2_ENABLE -DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32"):
+        with pytest.raises(ValueError, match="VX_CFG_PLATFORM_MEMORY_DATA_SIZE must hold a whole last-level sector"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=64)
+
+
 def test_unmerged_lanes_need_one_channel_each():
     flags = "-DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_DCACHE_WORD_SIZE=4"
     gc.resolve_config(VX_CONFIG, flags, xlen=32)
@@ -275,6 +286,15 @@ def test_a_warp_is_a_power_of_two_threads(xlen, tcu):
     with pytest.raises(ValueError, match="NUM_THREADS must be a power of two"):
         gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_THREADS=6 -DVX_CFG_NUM_LSU_LANES=2" + tcu, xlen=xlen)
     gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_THREADS=8" + tcu, xlen=xlen)
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_an_issue_width_is_a_power_of_two(xlen):
+    # 3 and 6 slices: SimX does not compile, and rtlsim stops at the CTA dispatch's parameter check
+    for flags in ("-DVX_CFG_ISSUE_WIDTH=3", "-DVX_CFG_ISSUE_WIDTH=6 -DVX_CFG_NUM_WARPS=12"):
+        with pytest.raises(ValueError, match="VX_CFG_ISSUE_WIDTH must be a power of two"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=xlen)
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_WARPS=16", xlen=xlen)
 
 
 def test_only_umma_can_drop_the_warp_datapath():

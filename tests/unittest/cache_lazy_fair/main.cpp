@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <string>
 #include "stimulus.h"
+#include "stream.h"
 #include "../cache_ports.h"
 #include "mem_block_pool.h"
 
@@ -61,6 +63,19 @@ public:
     return true;
   }
 
+  bool memory_request(unsigned& tag, unsigned& sector, bool& write) {
+    auto& out = cache_->mem_req_out.at(0);
+    if (out.empty()) {
+      return false;
+    }
+    auto& req = out.peek();
+    write = req.is_write();
+    tag = req.tag;
+    sector = req.addr / lazy_fair::sector_bytes;
+    out.pop();
+    return true;
+  }
+
   bool core_response(unsigned& tag, uint8_t& data) {
     auto& out = cache_->core_rsp_out.at(0);
     if (out.empty()) {
@@ -86,7 +101,10 @@ private:
   CacheDriver::Ptr cache_;
 };
 
-int main() {
+int main(int argc, char** argv) {
   CachePorts cache;
+  if (argc > 1 && std::string(argv[1]) == "stream") {
+    return lazy_fair::run_stream(cache);
+  }
   return lazy_fair::run(cache);
 }
