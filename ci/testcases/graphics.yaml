@@ -1246,7 +1246,7 @@ tests:
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -E -M -o null
 # Owned under 4x MSAA: each sample is tested and written, and the shader writes
-# the samples that passed early-Z (FRAG_MASK[7:4]).
+# the samples that passed early-Z (FRAG_ZMASK).
 - id: gfx_raster-msaa-earlyz-write
   via: blackbox
   drivers:

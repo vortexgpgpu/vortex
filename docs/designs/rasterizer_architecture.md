@@ -208,7 +208,8 @@ macros in [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h).
 |---|---|---|
 | `VX_CSR_FRAG_POS` | 0xCE2 | `{covered[31], y[30:16], x[15:0]}` |
 | `VX_CSR_FRAG_PID` | 0xCE3 | the quad's pid |
-| `VX_CSR_FRAG_MASK` | 0xCE4 | [3:0] the pixel's sample coverage (bit k = sample k; bit 0 alone at 1 sample); [7:4] the covered samples that passed early-Z |
+| `VX_CSR_FRAG_MASK` | 0xCE4 | the pixel's sample coverage (bit k = sample k; bit 0 alone at 1 sample) |
+| `VX_CSR_FRAG_ZMASK` | 0xCE5 | the covered samples that passed early-Z (= `FRAG_MASK` where early-Z did not test) |
 
 - One lane is one pixel; lane l holds sub-pixel `l & 3` of its quad, at
   `(2·qx + (sub & 1), 2·qy + (sub ≫ 1))`. `vx_frag_load` fills
@@ -363,7 +364,7 @@ Under 4× MSAA each covered sample reads its own depth image
 (`ZBUF_SAMPLE_STRIDE` apart, four reads back to back); a pixel is culled only
 when every covered sample fails, and a pixel that keeps any sample keeps its
 whole mask, since the shader's input sample mask is the rasterized one. The
-stamp's `zmask` names the samples that passed (`FRAG_MASK[7:4]`). An owned draw
+stamp's `zmask` names the samples that passed (`FRAG_ZMASK`). An owned draw
 tests and writes each sample, and its shader exports only the `zmask` samples,
 so a sample that failed is not written over a nearer one.
 Slice outputs merge round-robin
