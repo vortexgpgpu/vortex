@@ -106,13 +106,13 @@ def test_invalid_coalescer_geometry_is_rejected(key, value):
         gc.resolve_config(VX_CONFIG, f"-DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_{key}={value}", xlen=32)
 
 
-def test_a_platform_beat_must_hold_a_last_level_sector():
+def test_a_platform_beat_must_hold_a_last_level_sector_and_a_memory_block():
     gc.resolve_config(VX_CONFIG, "-DVX_CFG_MEM_BLOCK_SIZE=16 -DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=16", xlen=64)
-    # An L2-less build whose 32-byte L1 line is the last-level sector fits a
-    # 32-byte beat, though its memory block is 64 bytes.
-    gc.resolve_config(VX_CONFIG, "-DVX_CFG_L1_LINE_SIZE=32 -DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32", xlen=64)
+    # An L2-less build whose 32-byte L1 line is the last-level sector would fit
+    # a 32-byte beat, but its 64-byte memory block does not.
     for flags in ("-DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32",
-                  "-DVX_CFG_L2_ENABLE -DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32"):
+                  "-DVX_CFG_L2_ENABLE -DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32",
+                  "-DVX_CFG_L1_LINE_SIZE=32 -DVX_CFG_PLATFORM_MEMORY_DATA_SIZE=32"):
         with pytest.raises(ValueError, match="VX_CFG_PLATFORM_MEMORY_DATA_SIZE must hold a whole last-level sector"):
             gc.resolve_config(VX_CONFIG, flags, xlen=64)
 

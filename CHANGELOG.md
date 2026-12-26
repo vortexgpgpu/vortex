@@ -424,6 +424,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
 - **SimX staged response network in every cache.** Caches without read merging and with more than two ports on a side use it,
   as `VX_cache.sv` builds it. *Why:* only caches with an uncached path did. `sgemm -n32`, 4-port I-cache: -1.46% to -0.39% (RV32).
+- **Platform beat rule.** `PLATFORM_MEMORY_DATA_SIZE` must hold a memory block too, so SimX and the RTL refuse the same builds.
 - **SimX RTU walk timing.** As in the RTL: passes after a PE park run once its result wakes the context, a result waits for
   the four-entry commit queue and a node for the 16-entry box collector, the spill walk paces its rows, and each SFU block has its
   own CONTINUE. *Why:* SimX ran every pass before the park, delaying commits under contention. `rt_evict` gap +4.13% to -1.60%.
