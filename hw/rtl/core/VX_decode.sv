@@ -30,9 +30,7 @@ module VX_decode import
 
     // outputs
     VX_decode_if.master     decode_if,
-    VX_decode_sched_if.master decode_sched_if,
-    // a stalling instruction an L0 run continued past: fetch drops the next one
-    output wire             run_kill
+    VX_decode_sched_if.master decode_sched_if
 );
 
     `UNUSED_SPARAM (INSTANCE_ID)
@@ -1602,33 +1600,13 @@ module VX_decode import
 `ifdef VX_CFG_EXT_C_ENABLE
     reg                  decode_sched_is_rvc_r;
 `endif
-`ifdef VX_CFG_ICACHE_L0_ENABLE
-    // the warp stays locked while its L0 run continues; a stalling instruction
-    // the run continued past drops the run's next instruction
-    wire run_more = fetch_if.data.run_more;
-    reg  decode_sched_cont_r;
-    reg  run_kill_r;
-    always @(posedge clk) begin
-        if (reset) begin
-            run_kill_r <= 1'b0;
-        end else begin
-            run_kill_r <= fetch_fire && run_more && is_wstall && ~is_rwin;
-        end
-        decode_sched_cont_r <= fetch_if.data.run_cont;
-    end
-    assign decode_sched_if.cont = decode_sched_cont_r;
-    assign run_kill = run_kill_r;
-`else
-    wire run_more = 1'b0;
-    assign run_kill = 1'b0;
-`endif
 
     always @(posedge clk) begin
         if (reset) begin
             decode_sched_valid_r <= 1'b0;
         end else begin
             decode_sched_valid_r  <= fetch_fire;
-            decode_sched_unlock_r <= (~is_wstall || is_rwin) && ~group_more && ~run_more;
+            decode_sched_unlock_r <= (~is_wstall || is_rwin) && ~group_more;
             decode_sched_drop_r   <= is_rwin;
             decode_sched_fused_r  <= rwin_fused;
             decode_sched_fs_write_r <= fs_write_fcsr;

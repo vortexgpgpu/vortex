@@ -82,8 +82,6 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     VX_fetch_if         fetch_if();
     VX_decode_if        fe_decode_if();
     VX_decode_sched_if  decode_sched_if();
-    wire                run_kill;
-    wire [SW-1:0]       ibuf_free, run_take, run_refund;
 
     // A response with the select bit set answers the core's cache flush on this
     // port, and the core takes it: it is dropped here, on the cache's registered
@@ -167,9 +165,6 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .committed        (committed),
         .ibuf_pop         (decode_if.ibuf_pop[SW-1:0]),
         .pending_alm_empty(pending_alm_empty),
-        .run_take         (run_take),
-        .run_refund       (run_refund),
-        .ibuf_free        (ibuf_free),
         .schedule_if      (schedule_if)
     );
 
@@ -184,11 +179,6 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .fetch_perf     (fetch_perf),
     `endif
         .icache_bus_if  (fetch_bus_if),
-        .icache_flush   (icache_flush),
-        .run_kill       (run_kill),
-        .ibuf_free      (ibuf_free),
-        .run_take       (run_take),
-        .run_refund     (run_refund),
         .schedule_if    (schedule_if),
         .fetch_if       (fetch_if)
     );
@@ -201,8 +191,7 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .slice_id       (slice_id),
         .fetch_if       (fetch_if),
         .decode_if      (fe_decode_if),
-        .decode_sched_if(decode_sched_if),
-        .run_kill       (run_kill)
+        .decode_sched_if(decode_sched_if)
     );
 
     // decoded instructions take their core-wide wid

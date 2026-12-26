@@ -688,9 +688,6 @@ VX_CFG_ICACHE_MEM_PORTS = 1
 VX_CFG_ICACHE_L0_ENABLE = true
 # Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4.
 VX_CFG_ICACHE_L0_LINES = 32
-# Fetch L0 line fill beats: a line fills one icache word at a time, so the
-# icache word is the line over the beats.
-VX_CFG_ICACHE_L0_FILL_BEATS = 4
 # Instructions a fetch L0 hit returns, the aligned group around the fetched one:
 # 1, or 2 (one 8-byte row of the L0) with the L0 and without the C extension.
 # Decode takes the warp's next instruction of the group the cycle after the

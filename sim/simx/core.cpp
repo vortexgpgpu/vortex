@@ -13,8 +13,6 @@
 
 #include "core.h"
 
-#include <array>
-#include <deque>
 #include <vector>
 #include <list>
 #include <queue>
@@ -578,13 +576,9 @@ public:
     std::fill(group_next_.begin(), group_next_.end(), nullptr);
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
     std::fill(ibuf_queue_full_r_.begin(), ibuf_queue_full_r_.end(), false);
-#ifdef VX_CFG_ICACHE_L0_ENABLE
-    for (auto &l0 : l0_) {
-      l0 = L0();
-    }
-    l0_rr_ = 0;
-    std::fill(run_kill_.begin(), run_kill_.end(), false);
-#endif
+  #ifdef VX_CFG_EXT_RWIN_ENABLE
+    std::fill(pending_pfx_.begin(), pending_pfx_.end(), -1);
+  #endif
 
     // perf_stats_ deliberately survives: these are the MPM counters, which
     // accumulate from device reset. A kernel launch re-enters reset() here but
@@ -744,10 +738,8 @@ public:
     // Each frontend slice picks among its own warps whose ibuffer is not full; a
     // buffer is full at exactly IBUF_SIZE entries, a flag registered at the end
     // of the previous cycle. With an L1, once every warp's buffer is full any
-    // ready warp may fetch, its instruction waiting at decode; not with the L0,
-    // whose output buffer it would hold, and with it every slice's icache
-    // responses.
-    bool all_full = (VX_CFG_ICACHE_ENABLED || VX_CFG_DCACHE_ENABLED) && (ICACHE_L0_LINES == 0);
+    // ready warp may fetch, its instruction waiting at decode.
+    bool all_full = (VX_CFG_ICACHE_ENABLED || VX_CFG_DCACHE_ENABLED);
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS && all_full; ++w) {
       all_full = ibuf_full_r_.at(w);
     }
@@ -834,155 +826,6 @@ public:
       this->fetch_slice(f);
     }
   }
-
-#ifdef VX_CFG_ICACHE_L0_ENABLE
-  // ---------------------------------------------------------------------------
-  // Fetch with an L0 per slice: whole icache lines, filled through one icache
-  // port the slices share. Each slice's two-entry output buffer is decode's
-  // only source, so every handshake into it is a registered one. The front
-  // entry, once delivered, becomes the warp's next instruction (a run), into
-  // the next line too when the L0 holds it; decode keeps the warp locked until
-  // the run's last one, and drops the one behind a stalling instruction.
-  // ---------------------------------------------------------------------------
-
-  // an output-buffer entry: its instruction, the L0 way holding its line, the
-  // way holding the line after it as looked up when the entry was written (-1:
-  // none), how far into a run it is, the cycle it reaches decode, and whether
-  // it continues a run
-  struct L0Entry {
-    instr_trace_t *trace;
-    uint32_t way;
-    int nx;
-    uint32_t run;
-    uint64_t ready;
-    bool cont;
-  };
-  static constexpr uint32_t L0_PF_TAG = 0x80000000u;
-  static uint32_t l0_rsp_slice(uint32_t tag) { return (tag >> L0_SLICE_SHIFT) & 0xff; }
-  static constexpr uint32_t L0_SLICE_SHIFT = 16;
-
-  // beats: the line's beats in the L0 when it is read, which a vx_rwin at a
-  // beat's end may fuse into
-  void l0_fill_code(instr_trace_t *trace, const uint8_t *line, uint32_t beats) {
-    this->fill_code(trace, line, beats);
-  }
-
-  // the bytes an entry's delivery covers: a fused vx_rwin pair is two words
-  static uint32_t l0_step([[maybe_unused]] const instr_trace_t *trace) {
-#ifdef VX_CFG_EXT_RWIN_ENABLE
-    return trace->code2 ? 8 : 4;
-#else
-    return 4;
-#endif
-  }
-
-  int l0_lookup(uint32_t f, Word pc) const {
-    Word tag = pc / VX_CFG_MEM_BLOCK_SIZE;
-    uint32_t w = tag % ICACHE_L0_LINES;
-    auto &l = l0_.at(f).lines[w];
-    return (l.valid && l.tag == tag) ? int(w) : -1;
-  }
-
-  static uint32_t l0_beat(Word pc) {
-    return (pc & (VX_CFG_MEM_BLOCK_SIZE - 1)) / L0_BEAT_SIZE;
-  }
-
-  // way w holds the beat of the line that pc falls in
-  bool l0_has(uint32_t f, int w, Word pc) const {
-    if (w < 0)
-      return false;
-    auto &l = l0_.at(f).lines.at(w);
-    return l.valid && l.tag == pc / VX_CFG_MEM_BLOCK_SIZE && ((l.beats >> l0_beat(pc)) & 1);
-  }
-
-  // the way a line's first beat goes to: its own set's
-  uint32_t l0_alloc(uint32_t f, Word pc) {
-    int found = this->l0_lookup(f, pc);
-    if (found >= 0)
-      return found;
-    auto &l0 = l0_.at(f);
-    uint32_t w = (pc / VX_CFG_MEM_BLOCK_SIZE) % ICACHE_L0_LINES;
-    // a line an entry continues into is gone once its way is replaced
-    for (auto &e : l0.out) {
-      if (e.nx == int(w))
-        e.nx = -1;
-    }
-    auto &l = l0.lines.at(w);
-    l.valid = true;
-    l.tag = pc / VX_CFG_MEM_BLOCK_SIZE;
-    l.beats = 0;
-    l.pend = 0;
-    return w;
-  }
-
-  void l0_install_beat(uint32_t f, uint32_t w, uint32_t b, const uint8_t *line) {
-    auto &l = l0_.at(f).lines.at(w);
-    std::memcpy(l.data.data() + b * L0_BEAT_SIZE, line + b * L0_BEAT_SIZE, L0_BEAT_SIZE);
-    l.beats |= 1u << b;
-    l.pend &= ~(1u << b);
-  }
-
-  bool l0_pending(uint32_t f, int w, Word pc) const {
-    if (w < 0)
-      return false;
-    auto &l = l0_.at(f).lines.at(w);
-    return l.valid && l.tag == pc / VX_CFG_MEM_BLOCK_SIZE && ((l.pend >> l0_beat(pc)) & 1);
-  }
-
-  // the slice's next beat request: the line being requested, else a prefetch
-  // of the line wanted next (its first beat first)
-  bool l0_next_beat(uint32_t f, bool pf_want, Word pf_want_line, MemReq &mem_req) {
-    auto &l0 = l0_.at(f);
-    if (!l0.seq && pf_want && this->l0_lookup(f, pf_want_line * VX_CFG_MEM_BLOCK_SIZE) < 0) {
-      l0.seq = true;
-      l0.seq_way = this->l0_alloc(f, pf_want_line * VX_CFG_MEM_BLOCK_SIZE);
-      l0.seq_line = pf_want_line;
-      l0.seq_left = L0_BEATS;
-      l0.seq_beat = 0;
-      DT(3, simobject_->name() << " l0-prefetch: addr=0x" << std::hex << pf_want_line * VX_CFG_MEM_BLOCK_SIZE << std::dec);
-    }
-    while (l0.seq) {
-      auto &l = l0.lines.at(l0.seq_way);
-      if (l0.seq_left == 0 || !(l.valid && l.tag == l0.seq_line)) {
-        l0.seq = false;
-        break;
-      }
-      uint32_t b = l0.seq_beat;
-      l0.seq_beat = (b + 1) % L0_BEATS;
-      --l0.seq_left;
-      if ((l.beats | l.pend) & (1u << b))
-        continue;
-      l.pend |= 1u << b;
-      uint32_t tag = (l0.fill_tag++) & 0xffff;
-      l0.fills[tag] = {l0.seq_way, l0.seq_line, b, l0.gen};
-      mem_req.addr = l0.seq_line * VX_CFG_MEM_BLOCK_SIZE + b * L0_BEAT_SIZE;
-      mem_req.tag = L0_PF_TAG | (f << L0_SLICE_SHIFT) | tag;
-      mem_req.hart_id = simobject_->id();
-      if (l0.seq_left == 0)
-        l0.seq = false;
-      return true;
-    }
-    return false;
-  }
-
-  // the entry, once delivered, continues with the next instruction
-  bool l0_runs_on(uint32_t f, const L0Entry &e) const {
-    if (e.run + 1 >= L0_RUN_MAX)
-      return false;
-    // the warp's ibuffer has a free slot (registered); the run takes it as it
-    // is made, so its instruction never waits at decode holding the output
-    // buffer, and with it every slice's icache responses
-    if (ibuf_full_r_.at(e.trace->wid))
-      return false;
-    if (!this->l0_has(f, e.way, e.trace->PC))
-      return false;
-    Word npc = e.trace->PC + l0_step(e.trace);
-    if (npc / VX_CFG_MEM_BLOCK_SIZE == e.trace->PC / VX_CFG_MEM_BLOCK_SIZE)
-      return this->l0_has(f, e.way, npc);
-    return this->l0_has(f, e.nx, npc);
-  }
-
-#endif
 
   // The instruction leaves fetch for its warp's buffer: decode takes it next cycle.
   void fetch_emit(instr_trace_t* trace) {
@@ -1292,10 +1135,7 @@ public:
         scheduler_->set_reg_window(trace->wid, rwin_op.win);
       }
       scheduler_->advance_pc(trace, 4);
-#ifdef VX_CFG_ICACHE_L0_ENABLE
-      if (!trace->run_more)
-#endif
-        scheduler_->resume(trace->wid);
+      scheduler_->resume(trace->wid);
       rwin_stats_.rwins += !rwin_op.prefix;
       DT(3, simobject_->name() << "-pipeline decode: rwin=0x" << std::hex << rwin_op.win << std::dec << ", " << *trace);
       decode_latch.pop();
@@ -2308,61 +2148,6 @@ private:
   std::unique_ptr<PcProfTable> pc_prof_;   // SIMX_PCPROF only
 
   PoolAllocator<instr_trace_t, 64> trace_pool_;
-
-#ifdef VX_CFG_ICACHE_L0_ENABLE
-  static_assert(!VX_CFG_EXT_C_ENABLED, "the L0 serves the fixed-length fetch path");
-  static_assert(ICACHE_L0_LINES >= 4 && (ICACHE_L0_LINES & (ICACHE_L0_LINES - 1)) == 0,
-                "the L0 needs a power of two of at least four lines");
-  // instructions one run can deliver before its slot serves another fetch
-  static constexpr uint32_t L0_RUN_MAX = 16;
-  static constexpr uint32_t L0_BEATS = VX_CFG_ICACHE_L0_FILL_BEATS;
-  static constexpr uint32_t L0_BEAT_SIZE = VX_CFG_MEM_BLOCK_SIZE / L0_BEATS;
-  static_assert(L0_BEATS >= 2 && L0_BEAT_SIZE * L0_BEATS == VX_CFG_MEM_BLOCK_SIZE && L0_BEAT_SIZE >= 8,
-                "the L0 fills a line in beats of two or more instructions");
-  // per fetch slice: direct-mapped icache lines and its output buffer
-  struct L0 {
-    struct Line {
-      bool valid = false;
-      Word tag = 0;
-      uint32_t beats = 0; // the beats of the line received
-      uint32_t pend = 0;  // the beats of the line requested, not yet received
-      std::array<uint8_t, VX_CFG_MEM_BLOCK_SIZE> data;
-    };
-    std::array<Line, ICACHE_L0_LINES> lines;
-    std::deque<L0Entry> out;
-    // the next line to prefetch
-    bool pf_want = false;
-    Word pf_want_line = 0;
-    // the line whose beats are being requested, one a cycle: its way, the beats
-    // left, and the beat to ask for next
-    bool seq = false;
-    uint32_t seq_way = 0;
-    Word seq_line = 0;
-    uint32_t seq_left = 0;
-    uint32_t seq_beat = 0;
-    // the beat requests in flight, by tag: way, line, beat; and the flush count
-    // they were sent under (a flush drops them)
-    struct Fill {
-      uint32_t way;
-      Word line;
-      uint32_t beat;
-      uint32_t gen;
-    };
-    std::unordered_map<uint32_t, Fill> fills;
-    uint32_t fill_tag = 0;
-    std::unordered_map<uint32_t, Fill> demands;
-    uint32_t gen = 0;
-    // a fetch hit but could not enter the output buffer last cycle
-    bool hit_waited = false;
-    // the requests on their way to the shared icache port, and the cycle each
-    // can leave
-    std::deque<std::pair<MemReq, uint64_t>> reqq;
-  };
-  std::vector<L0> l0_ = std::vector<L0>(VX_CFG_FETCH_WIDTH);
-  uint32_t l0_rr_ = 0;
-  // per warp: decode found a stalling instruction that a run continued past
-  std::vector<bool> run_kill_ = std::vector<bool>(VX_CFG_NUM_WARPS, false);
-#endif
 
 #ifdef VX_CFG_EXT_C_ENABLE
   // the RVC decompressor of each frontend slice

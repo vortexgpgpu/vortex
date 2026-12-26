@@ -30,15 +30,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
     // Icache interface
     VX_mem_bus_if.master    icache_bus_if,
-    // the icache is being invalidated: so is the L0
-    input wire              icache_flush,
-    // decode found a stalling instruction that an L0 run continued past
-    input wire              run_kill,
-    // per warp: its ibuffer has a free slot (registered); a run takes one as
-    // it continues, or gives it back when decode drops its instruction
-    input wire [NUM_WARPS-1:0] ibuf_free,
-    output wire [NUM_WARPS-1:0] run_take,
-    output wire [NUM_WARPS-1:0] run_refund,
 
     // inputs
     VX_schedule_if.slave    schedule_if,
@@ -72,8 +63,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
     wire [ICACHE_FETCH_TAG_WIDTH-1:0] icache_req_tag;
     wire [WID_W-1:0]             icache_req_wid;
     wire [UUID_WIDTH-1:0]        icache_req_uuid;
-    // an L0 prefetch: no warp waits for it
-    wire                         icache_req_pf;
 
     wire [UUID_WIDTH-1:0]   rsp_uuid;
     wire [PC_BITS-1:0]      rsp_PC;
@@ -95,7 +84,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         .clk   (clk),
         .reset (reset),
         .read  (1'b1),
-        .write (icache_req_fire && ~icache_req_pf),
+        .write (icache_req_fire),
         .wren  (1'b1),
         .waddr (req_tag),
         .wdata ({schedule_if.data.PC, schedule_if.data.tmask, schedule_if.data.cta_id}),
@@ -107,15 +96,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
         ("invalid PC=0x%0h, wid=%0d, tmask=%b (#%0d)", to_fullPC(schedule_if.data.PC), schedule_if.data.wid, schedule_if.data.tmask, schedule_if.data.uuid))
 
 `ifdef VX_CFG_EXT_C_ENABLE
-    `STATIC_ASSERT (ICACHE_L0_LINES == 0, ("the fetch L0 serves the fixed-length fetch path"))
-    `UNUSED_VAR (icache_flush)
-    `UNUSED_VAR (run_kill)
-    `UNUSED_VAR (ibuf_free)
-    `UNUSED_VAR (rsp_pf)
-    `UNUSED_VAR (rsp_pfb)
-    assign run_take      = '0;
-    assign run_refund    = '0;
-    assign icache_req_pf = 1'b0;
     // ------------------------------------------------------------------------
     // RVC path: VX_decompressor + follow-up request mux
     // ------------------------------------------------------------------------
@@ -224,7 +204,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
 `else // !VX_CFG_EXT_C_ENABLE
     // ------------------------------------------------------------------------
-    // Direct path (no RVC): scheduler PC → L0 or icache request → fetch_if.
+    // Direct path (no RVC): scheduler PC → icache request → fetch_if.
     // ------------------------------------------------------------------------
 
     assign icache_req_valid = schedule_if.valid;

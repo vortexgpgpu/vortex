@@ -33,8 +33,7 @@ tests:
   app: rp_softmax
   args: -r32 -n256
   env: {CHUNK: 64, RWIN_LLVM_FLAGS: "-mllvm -riscv-vortex-rwin-prefix"}
-# Few warps per fetch slice, so the fetch L0 carries the run: hits, misses
-# that install lines, and hits that wait behind an icache response.
+# Few warps per fetch slice, so the fetch L0 serves most fetches.
 - id: parity-rwin-l0
   check: model_parity
   via: blackbox
@@ -42,8 +41,7 @@ tests:
   args: -n64 -p1
   configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=4
   shape: {warps: 4}
-# Four fetch slices share the icache port through the round-robin arbiter;
-# their L0 misses and prefetches meet there.
+# Four fetch slices, each with its own window state, share the icache port.
 - id: parity-rwin-l0-slices
   check: model_parity
   via: blackbox
@@ -52,8 +50,7 @@ tests:
   configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4
   shape: {warps: 16}
 # Two warps run a 64-key sorting network whose code (about 35 KB) is larger
-# than the icache: L0 fills that miss the icache, and runs that continue into
-# lines the L0 already holds.
+# than the icache, at 256 registers.
 - id: parity-rwin-icache-miss
   check: model_parity
   via: blackbox

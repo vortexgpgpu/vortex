@@ -59,10 +59,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
 `endif
     // a fused vx_rwin pair (8 bytes)
     input wire              dec_fused,
-`ifdef VX_CFG_ICACHE_L0_ENABLE
-    // the decoded instruction continued an L0 run, which was never scheduled
-    input wire              dec_cont,
-`endif
     // decode consumed the warp's instruction (vx_rwin): its ibuffer slot is free
     input wire              dec_drop,
 
@@ -90,8 +86,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     input wire              sched_fire,
     input wire              sched_sel,
     input wire              ibuf_pop,
-    input wire              run_take,
-    input wire              run_refund,
     input wire              issued,
     input wire              committed,
 
@@ -101,7 +95,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     output wire [`VX_CFG_NUM_THREADS-1:0] tmask,
     output wire [PC_BITS-1:0] pc,
     output wire             ibuf_full,
-    output wire             ibuf_free,
     output wire             pending_empty,
     output wire             pending_alm_empty,
 
@@ -447,7 +440,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         end
     end
     assign ibuf_full = ibuf_full_r;
-    assign ibuf_free = (ICACHE_L0_LINES != 0) && ~ibuf_full_r;
 
     VX_pending_size #(
         .SIZE      (256),
