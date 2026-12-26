@@ -33,6 +33,10 @@ public:
   // multiple rows share a memory block.
   static constexpr uint32_t TCU_READ_BYTES = VX_CFG_LMEM_TCU_RDPORT_ENABLED && VX_CFG_TCU_WGMMA_ENABLED
                                            ? DMA_PORT_BYTES : VX_CFG_MEM_BLOCK_SIZE;
+  // The DMA ports (TCU reads, DXA writes) and independent row engines reach
+  // the banks around a block's request queue: each store or atomic then
+  // reports its last pass, and the LSU block counts it until then.
+  static constexpr bool WRITE_DRAIN = (VX_CFG_LMEM_WR_ROW_ENABLED && VX_CFG_NUM_LSU_BLOCKS > 1) || VX_CFG_TCU_WGMMA_ENABLED || VX_CFG_EXT_DXA_ENABLED;
 
   struct Config {
     uint32_t capacity;
@@ -77,7 +81,7 @@ public:
   // cycle if the arbiter chose the block and stage 0 has room, both
   // registers, so the level leaves at the end of the tick.
   SimPortOutArray<bool> ReqReadyOut;
-  // One completion for each row-engine store or atomic, after its last pass.
+  // One completion for each store or atomic, after its last pass.
   SimPortOutArray<bool> WriteDoneOut;
 
   // DMA port: client c uses channels [c * DMA_PORTS, (c + 1) * DMA_PORTS).

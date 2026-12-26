@@ -605,10 +605,14 @@ protected:
       rsp.tag  = req.tag;
       rsp.cid  = req.cid;
       rsp.uuid = req.uuid;
+      bool issued = false;
+      bool remaining = false;
       for (uint32_t i = 0; i < L; ++i) {
         if (!served.test(c * L + i)) {
+          remaining |= e.pending.test(c * L + i);
           continue;
         }
+        issued = true;
         if (TCU_PORT && req.is_write() && !req.is_amo()) {
           stores_.push_back(req.addrs.at(i));
         }
@@ -626,6 +630,10 @@ protected:
         e.pending.reset(c * L + i);
       }
       DT(4, simobject_->name() << " pass: served=" << served << ", " << req);
+      // A paired request can keep replaying after this block's last lane.
+      if (WRITE_DRAIN && issued && !remaining && !is_plain_read(req)) {
+        simobject_->WriteDoneOut.at(r.ctx[c].block).send(true);
+      }
       // A context none of whose lanes went has nothing to answer; its slot
       // is given back a cycle later.
       if (has_rsp && rsp.mask.any()) {
@@ -914,9 +922,7 @@ public:
           any_claim = true;
           exclusive_claim |= exclusive;
           if (!conflict) {
-            if (this->issue_pass(e, served) && !read) {
-              simobject_->WriteDoneOut.at(b).send(true);
-            }
+            this->issue_pass(e, served);
           }
         } else if (dma_blocked) {
           ++perf_stats_.pass_dma_stalls;

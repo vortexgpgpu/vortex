@@ -73,6 +73,10 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     parameter PREVIEW         = 0,
     // the blocks' requests one request carries: 1, or 2 with multi-request
     parameter NUM_CTX         = 1,
+    // A dedicated engine serves only one block, regardless of its block ID.
+    parameter NUM_OWNERS      = NUM_BLOCKS,
+    // count each owner's stores and atomics until their last pass
+    parameter WRITE_TRACK     = 1,
 
     parameter WORD_WIDTH      = WORD_SIZE * 8,
     parameter BLOCK_WIDTH     = `UP(`CLOG2(NUM_BLOCKS)),
@@ -100,9 +104,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     input wire [NUM_CTX-1:0][TAG_WIDTH-1:0]          req_tag,
     output wire                                      req_ready,
 
-    // the engine holds a request; the one it holds is a store or an atomic
+    // busy for any request; holds_write for each block with a store or atomic
     output wire                                      busy,
-    output wire                                      holds_write,
+    output wire [NUM_OWNERS-1:0]                     holds_write,
 
     // the banks are free for a pass this cycle
     input wire                                       pass_en,
@@ -480,27 +484,63 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     `RUNTIME_ASSERT(~s1_release || ((s1_pending & ~served) == '0),
         ("%t: *** %s last pass leaves lanes pending: pending=%b, served=%b", $time, INSTANCE_ID, s1_pending, served))
 
-    // stores and atomics held between S0's two entries and S1
-    reg [1:0] num_writes;
-    wire write_in;
-    wire write_out;
-    if (MULTI) begin : g_writes_pair
-        assign write_in  = req_valid && req_ready && (~req_read[0] || (req_pair && ~req_read[1]));
-        assign write_out = s1_release && (~s1_read[0] || (s1_pair && ~s1_read[1]));
-    end else begin : g_writes_single
-        assign write_in  = req_valid && req_ready && ~req_read[0];
-        assign write_out = s1_release && ~s1_read[0];
-    end
-    always @(posedge clk) begin
-        if (reset) begin
-            num_writes <= '0;
-        end else begin
-            num_writes <= num_writes + 2'(write_in) - 2'(write_out);
+    if (WRITE_TRACK) begin : g_track
+        // A pair always comes from distinct blocks. Each block can occupy at
+        // most one context in each of S0's two entries and in S1.
+        if (MULTI) begin : g_pair_check
+            `RUNTIME_ASSERT(~(req_valid && req_ready && req_pair) || (req_block[0] != req_block[1]),
+                ("%t: *** %s paired requests from one block %0d", $time, INSTANCE_ID, req_block[0]))
         end
+        for (genvar k = 0; k < NUM_OWNERS; ++k) begin : g_writes
+            wire       write_in;
+            wire [1:0] write_out;
+            if (MULTI) begin : g_pair
+                // A context's write leaves with its own last lane: in a pair,
+                // a block may finish before its partner, so not at the release.
+                // A context without lanes leaves as it enters S1.
+                wire [NUM_CTX-1:0] entering, finishing, empty_load;
+                for (genvar c = 0; c < NUM_CTX; ++c) begin : g_ctx
+                    wire [NUM_LANES-1:0] lanes = s1_pending[c * NUM_LANES +: NUM_LANES];
+                    assign entering[c]   = (c == 0 || req_pair) && ~req_read[c] && req_block[c] == BLOCK_WIDTH'(k);
+                    assign finishing[c]  = pass_fire && ~s1_read[c] && s1_block[c] == BLOCK_WIDTH'(k)
+                                        && (| lanes) && ((lanes & ~served[c * NUM_LANES +: NUM_LANES]) == '0);
+                    assign empty_load[c] = s1_load && (c == 0 || s0_pair) && ~s0_read[c] && s0_block[c] == BLOCK_WIDTH'(k)
+                                        && (s0_mask[c * NUM_LANES +: NUM_LANES] == '0);
+                end
+                assign write_in  = req_valid && req_ready && (| entering);
+                assign write_out = 2'(| finishing) + 2'(| empty_load);
+            end else begin : g_single
+                assign write_in  = req_valid && req_ready && ~req_read[0]
+                                 && (NUM_OWNERS == 1 || req_block[0] == BLOCK_WIDTH'(k));
+                assign write_out = 2'(s1_release && ~s1_read[0]
+                                 && (NUM_OWNERS == 1 || s1_block[0] == BLOCK_WIDTH'(k)));
+            end
+
+            // The status leaves the engine from a register: the next count's
+            // zero test, so it reads as the count would a cycle later.
+            reg [1:0] num_writes;
+            reg       holds_r;
+            wire [1:0] num_writes_n = num_writes + 2'(write_in) - write_out;
+            always @(posedge clk) begin
+                if (reset) begin
+                    num_writes <= '0;
+                    holds_r    <= 1'b0;
+                end else begin
+                    num_writes <= num_writes_n;
+                    holds_r    <= (num_writes_n != '0);
+                end
+            end
+            `RUNTIME_ASSERT(~(write_in && (write_out == '0)) || (num_writes != 2'd3),
+                ("%t: *** %s block %0d holds more than three writes", $time, INSTANCE_ID, k))
+            `RUNTIME_ASSERT((2'(write_in) + num_writes) >= write_out,
+                ("%t: *** %s block %0d releases a write it does not hold", $time, INSTANCE_ID, k))
+            assign holds_write[k] = holds_r;
+        end
+    end else begin : g_no_track
+        assign holds_write = '0;
     end
 
     assign busy = s0_valid || s1_valid;
-    assign holds_write = (num_writes != '0);
     assign pass_amo = pass_fire && s1_amo;
 
     // bank registers: each bank takes its winner's row and payload, and with

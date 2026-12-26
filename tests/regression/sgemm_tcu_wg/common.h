@@ -194,6 +194,12 @@ static_assert((kCons == 1 || kCons == 2) && kProdWG + kCons <= kNumWG, "one or t
 // The LSU producer never runs a stage ahead of its consumers, so an early
 // release could not reach a poisoned stage: LATE checks the DXA producer only.
 static_assert(!(LATE && !USE_DXA), "LATE needs USE_DXA=1");
+// POISON_COLUMN: each poison store's lanes hit one bank, so it replays a pass
+// per lane and its last passes can still be in flight when the reload lands.
+#ifndef POISON_COLUMN
+#define POISON_COLUMN 0
+#endif
+static_assert(!(POISON_COLUMN && !LATE), "POISON_COLUMN needs LATE");
 
 // Persistent CTAs: 0 = one CTA per output tile; N = N CTAs per core, each
 // looping over tiles with the stage ring running on across tiles.
@@ -295,6 +301,23 @@ constexpr uint32_t kSTAGES = STAGES;
 constexpr uint32_t kSTAGES = fit_stages(4);
 #endif
 
+constexpr uint32_t kBankRowBytes = VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8);
+// -s: one LSU producer warpgroup feeding one consumer warpgroup, its warps on
+// separate LSU blocks, each writing a column of its own bank. Only a build
+// that asks for it (COLUMN_STORE) compiles the -s modes (kernel.cpp) and
+// accepts -s; every other build compiles the GEMM alone, as before.
+#if defined(COLUMN_STORE) && !USE_DXA && !defined(WGMMA_RS) && WG_CONS == 1
+#define COLUMN_MODES 1
+#elif defined(COLUMN_STORE)
+#error "COLUMN_STORE needs the LSU producer (USE_DXA=0), shared operands and WG_CONS=1"
+#else
+#define COLUMN_MODES 0
+#endif
+constexpr bool kColumnFits = COLUMN_MODES && kWG <= VX_CFG_LMEM_NUM_BANKS
+                          && kStageBytes >= VX_CFG_NUM_THREADS * kBankRowBytes;
+// -s with two producer warps: a scratch column past the stages
+constexpr uint32_t kColumnScratch = VX_CFG_NUM_THREADS * kBankRowBytes;
+
 typedef struct {
   uint32_t M, N, K;
   uint64_t A_addr;
@@ -304,6 +327,8 @@ typedef struct {
   uint64_t meta_B_addr; // MX: B's block scales
   float tensor_scale;   // nvfp4, lnsf4: A's per-tensor scale x B's
   uint32_t b_shift;     // B_RELAUNCH: the B tile's offset in its stage, in elements
+  uint32_t store_mode;  // -s: the round (1 barrier, 2 fence and flag), 0 the plain GEMM
+  uint64_t flag_addr;   // -s: per producer warp, stages published (-s2), then stages arrived
 } kernel_arg_t;
 
 #endif

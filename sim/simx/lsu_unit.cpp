@@ -26,6 +26,8 @@
 #include "stack_interleave.h"
 #include "VX_types.h"
 #include "VX_config.h"
+
+#include "local_mem.h"
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
 #include "fragment_layout.h"
 #endif
@@ -301,7 +303,8 @@ LsuUnit::~LsuUnit()
 {}
 
 // Returns true when block b holds no instruction with requests still to send
-// or a read awaiting its response. Row engines also drain accepted writes.
+// or a read awaiting its response. With LocalMem::WRITE_DRAIN, LMEM writes
+// drain through their last pass.
 // Operations in the dispatch buffer or the address stages do not hold a
 // barrier: an access of the barrier's own warp there has not committed, so the
 // warp's pending count holds the barrier instead. A TCU metadata port is part
@@ -1113,7 +1116,7 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
     DT(4, this->name() << " dc-req: " << dc_req);
   }
   if (lmem_req.mask.any()) {
-    if (VX_CFG_LMEM_WR_ROW_ENABLED && VX_CFG_NUM_LSU_BLOCKS > 1 && (req.is_write() || req.is_amo())) {
+    if (LocalMem::WRITE_DRAIN && (req.is_write() || req.is_amo())) {
       ++lmem_writes_.at(b);
     }
     lmem_req_out[b].send(lmem_req);
@@ -1249,6 +1252,14 @@ void LsuUnit::process_request_step(uint32_t b) {
 	const uint32_t beat_lanes = is_pair ? 1 : VX_CFG_NUM_LSU_LANES;
 
 	if (is_fence) {
+    // The cache cannot see older local writes. Another LSU block or a DMA
+    // port could reach them before they leave the switch, or before their
+    // last pass with the DMA ports or row engines.
+    constexpr bool kReleaseDrain = (VX_CFG_NUM_LSU_BLOCKS > 1) || LocalMem::WRITE_DRAIN;
+    auto fence_op = std::get<IntrLsuArgs>(trace->instr_ptr->get_args()).fence_op;
+    if (kReleaseDrain && (fence_op & VX_FENCE_REL) && (lmem_req_out[b].size() != 0 || lmem_writes_.at(b) != 0)) {
+      return;
+    }
     // the token's lanes carry no address: it goes to the data cache
     if (state.pending_reqs.full() || !this->req_ready(b, true, false)) {
       return;

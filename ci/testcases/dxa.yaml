@@ -699,6 +699,24 @@ tests:
   shape:
     threads: 8
     warps: 16
+# The same poison with every lane of a store in one bank, so each store replays
+# a pass per lane: the release fence before the reload must keep the DXA writes
+# behind its last pass. LATE=1 turns the poison on with almost no skew, and the
+# L2 lets the reload hit, so its writes reach the stage while the poison still
+# replays; with LATE=400 or without the L2 they land after the last pass. k384
+# is the shortest K that reads poison without the fence change (k256 does not).
+- id: sgemm_tcu_wg-dxa-late-column
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg
+  args: -m64 -n64 -k384
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_L2_ENABLE -DLATE=1 -DUSE_DXA=1 -DPOISON_COLUMN=1
+  touches: [hw/rtl/mem, hw/rtl/core, hw/rtl/dxa, sim/simx, tests/regression/sgemm_tcu_wg/]
+  shape:
+    threads: 32
+    warps: 16
 # Asynchronous WGMMAs and their commit groups through a time-multiplexed array.
 - id: sgemm_tcu_wg-dxa-pe2
   via: blackbox

@@ -156,7 +156,15 @@ static inline __attribute__((always_inline)) void copy_rows(in_t *dst, const uin
 }
 #endif
 
+// Builds without the -s modes keep the GEMM as the kernel's own body: moving
+// it into a function changes its code, and with it every existing case.
+#if COLUMN_MODES
+template <uint32_t store_mode>
+static inline void run_tile(kernel_arg_t *__UNIFORM__ arg) {
+#else
 __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
+  constexpr uint32_t store_mode = 0;
+#endif
   const uint32_t N = arg->N;
   const uint32_t K = arg->K;
   const uint32_t warp_rank = threadIdx.x / VX_CFG_NUM_THREADS;
@@ -246,9 +254,17 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           // the stage is released: poison it, so a release before every
           // consumer warp's WGMMAs have read it gives a wrong result
           auto words = reinterpret_cast<volatile uint32_t *>(stage);
+#if POISON_COLUMN
+          constexpr uint32_t kLaneWords = kStageBytes / 4 / VX_CFG_NUM_THREADS;
+          static_assert(kLaneWords % (VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 32)) == 0, "a lane's words start a bank");
+          for (uint32_t i = 0; i < kLaneWords; ++i) {
+            words[vx_thread_id() * kLaneWords + i] = 0x5a5a5a5a;
+          }
+#else
           for (uint32_t i = vx_thread_id(); i < kStageBytes / 4; i += VX_CFG_NUM_THREADS) {
             words[i] = 0x5a5a5a5a;
           }
+#endif
           vx_fence(); // before the reload
 #endif
         }
@@ -297,8 +313,54 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
             copy_rows<kCtaN, kRowWB, kBPlain, kSwizzleB>(stage_b, gB, ldwB, prod_lane,
                                                          [](uint32_t n, uint32_t k) { return b_place(n, k, kBBlock); });
           }
-          vx_fence(); // the stage's stores land before the arrival
-          vx_barrier_arrive(full, kProd);
+          [[maybe_unused]] auto flags = reinterpret_cast<volatile uint32_t *>(uintptr_t(arg->flag_addr));
+          // -s: each producer warp's lanes hit one bank, its own: a column of
+          // the stage's first rows, one bank row per lane.
+          [[maybe_unused]] auto col = reinterpret_cast<volatile uint32_t *>(stage)
+              + (VX_CFG_NUM_THREADS - 1 - vx_thread_id()) * (kBankRowBytes / 4) + prod_warp * (VX_CFG_XLEN / 32);
+          [[maybe_unused]] const bool last = (prod_warp == kProd - 1);
+          if constexpr (store_mode != 0) {
+            // The last producer warp, on the last LSU block, zeroes its word
+            // of the first operand row and restores it last, so an early
+            // tensor read sees zero. It starts once the other producer warps
+            // have arrived, so a write of its block counted for another block
+            // cannot hold their arrivals.
+            if (last) {
+              for (uint32_t w = 0; w + 1 < kProd; ++w) {
+                while (flags[kProd + w] < g + 1) {
+                  vx_fence();
+                }
+              }
+              auto data = *col;
+              #pragma unroll
+              for (int i = 0; i < 4; ++i)
+                *col = 0;
+              *col = data;
+            }
+          }
+          if constexpr (store_mode != 1)
+            vx_fence();
+          if constexpr (store_mode == 2) {
+            // the release fence alone orders the stage before the flag
+            if (vx_thread_id() == 0)
+              flags[prod_warp] = g + 1;
+          }
+          [[maybe_unused]] const uint32_t arrived = vx_barrier_arrive(full, kProd);
+          if constexpr (store_mode != 0 && kProd > 1) {
+            if (!last) {
+              // the flag's value waits for the arrival's phase
+              if (vx_thread_id() == 0)
+                flags[kProd + prod_warp] = g + 1 + (arrived >> 1);
+              // Then store into a scratch column past the stages, in this
+              // warp's bank, beside the last warp's stores, so multi-request
+              // can pair the two blocks' requests. No one reads it.
+              auto scratch = reinterpret_cast<volatile uint32_t *>(smem + kSTAGES * kStage)
+                           + (VX_CFG_NUM_THREADS - 1 - vx_thread_id()) * (kBankRowBytes / 4) + prod_warp * (VX_CFG_XLEN / 32);
+              #pragma unroll
+              for (int i = 0; i < 5; ++i)
+                *scratch = i;
+            }
+          }
         }
 #endif
       }
@@ -355,7 +417,10 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     }
     for (uint32_t g = j * psteps; g < (j + 1) * psteps; ++g) {
       const uint32_t s = g % kSTAGES;
-      vt::barrier_wait(bar_id(kBarFull + s), ((full_ph >> s) ^ (g / kSTAGES)) & 1);
+      // the -s rounds wait at their first WGMMA instead
+      [[maybe_unused]] const uint32_t phase = (store_mode != 0) ? ((full_ph >> s) ^ (g / kSTAGES)) & 1 : 0;
+      if constexpr (store_mode == 0)
+        vt::barrier_wait(bar_id(kBarFull + s), ((full_ph >> s) ^ (g / kSTAGES)) & 1);
       auto stage = smem + s * kStage;
       auto stage_b = kABAlias ? stage : stage + kStageA + b_shift;
       [[maybe_unused]] const uint32_t ks = g - j * psteps;
@@ -408,6 +473,28 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           if constexpr (kRS) {
             ctx::mma_async(fragC[n], fragA, desc_b, fragC[n]);
           } else {
+            if constexpr (kk == 0 && n == 0) {
+              if constexpr (store_mode != 0) {
+                // Prepare both descriptors before waiting to issue immediately on release.
+                asm volatile("" :: "r"(desc_a.value), "r"(desc_b.value) : "memory");
+                if constexpr (store_mode == 2) {
+                  // Each producer warp's flag. Producer w stores g + 1 only
+                  // after step g - 1's release, which this warpgroup gives
+                  // after its WGMMAs of step g - 1, so the two sides stay
+                  // within one step of each other. All warps share one data
+                  // cache: the store is seen without the fence, which only
+                  // spaces the polls.
+                  auto flags = reinterpret_cast<volatile uint32_t *>(uintptr_t(arg->flag_addr));
+                  for (uint32_t w = 0; w < kProd; ++w) {
+                    while (flags[w] < g + 1) {
+                      vx_fence();
+                    }
+                  }
+                } else {
+                  vt::barrier_wait(bar_id(kBarFull + s), phase);
+                }
+              }
+            }
             ctx::mma_async(fragC[n], desc_a, desc_b, fragC[n]);
           }
         });
@@ -442,3 +529,16 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     }
   }
 }
+
+#if COLUMN_MODES
+__kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
+  // Keep mode selection out of the interval between the store and arrival.
+  if constexpr (kColumnFits) {
+    if (arg->store_mode == 1)
+      return run_tile<1>(arg);
+    if (arg->store_mode == 2)
+      return run_tile<2>(arg);
+  }
+  run_tile<0>(arg);
+}
+#endif

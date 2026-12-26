@@ -199,6 +199,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     `STATIC_ASSERT(!MULTI_REQ || !(CUSTOM || MERGE_UNIT == 1), ("incompatible LMEM engines"))
     `STATIC_ASSERT(!CUSTOM || !STORE_MERGE || MERGE_UNIT == 1, ("row engines require byte merging for merged stores"))
     localparam ENGINES = ROW ? NUM_BLOCKS : 1;
+    localparam OWNERS = ROW ? 1 : NUM_BLOCKS;
+    // The DMA ports (TCU reads, DXA writes) and independent row engines reach
+    // the banks around a block's request queue, so a block waits through its
+    // last store pass. Without them every access passes one engine in order.
+    localparam STORE_DRAIN = ROW || DMA_RD_ENABLE || DMA_WR_ENABLE;
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] a_bank_rdata;
     wire [ENGINES-1:0][NUM_BANKS-1:0] want_banks;
     wire [ENGINES-1:0] want_amo, want_read, grant, pass_allow;
@@ -207,7 +212,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [ENGINES-1:0]                   e_req_valid;
     wire [ENGINES-1:0]                   e_req_ready;
     wire [ENGINES-1:0]                   e_busy;
-    wire [ENGINES-1:0]                   e_holds_write;
+    wire [ENGINES-1:0][OWNERS-1:0]       e_holds_write;
     wire [ENGINES-1:0][NUM_CTX-1:0][BLOCK_WIDTH-1:0]  e_req_block;
 
     wire [ENGINES-1:0] [NUM_BANKS-1:0]                      e_bank_valid;
@@ -453,6 +458,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .STORE_MERGE    (STORE_MERGE),
         .MERGE_UNIT     (MERGE_UNIT),
         .PREVIEW        (ENGINES > 1 || TCU_PORT),
+        .NUM_OWNERS     (OWNERS),
+        .WRITE_TRACK    (STORE_DRAIN),
         .NUM_CTX        (NUM_CTX)
     ) engine_a (
         .clk          (clk),
@@ -511,6 +518,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .STORE_MERGE    (STORE_MERGE),
             .MERGE_UNIT     (MERGE_UNIT),
             .PREVIEW        (1),
+            .NUM_OWNERS     (OWNERS),
+            .WRITE_TRACK    (STORE_DRAIN),
             .NUM_CTX        (1)
         ) engine (
             .clk          (clk),
@@ -555,14 +564,13 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         );
     end
     `UNUSED_VAR (e_busy)
-    // A shared engine orders requests after acceptance. Independent engines
-    // can overtake a replaying store until it issues its last pass.
-    if (ROW) begin : g_row_drain
+    if (STORE_DRAIN) begin : g_store_drain
         assign store_empty = ~e_holds_write;
-    end else begin : g_shared_drain
+    end else begin : g_store_ordered
         assign store_empty = '1;
         `UNUSED_VAR (e_holds_write)
     end
+
     wire a_pass_amo = | e_pass_amo;
     logic [NUM_BANKS-1:0] a_bank_valid, a_bank_rw;
     logic a_bank_amo;

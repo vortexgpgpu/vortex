@@ -46,6 +46,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     output wire             busy,
 
 `ifdef VX_CFG_LMEM_ENABLE
+    input wire              lmem_store_empty,
     VX_lsu_mem_if.master    lmem_if,
 `endif
     VX_mem_bus_if.master    dcache_bus_if [DCACHE_CHANNELS]
@@ -1105,6 +1106,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .store_empty      (store_empty),
         .busy             (busy),
     `ifdef VX_CFG_LMEM_ENABLE
+        .lmem_store_empty (lmem_store_empty),
         .lmem_if          (lmem_if),
     `endif
         .dcache_bus_if    (dcache_bus_if)

@@ -129,12 +129,7 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lmem_store_empty;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty;
-    if (`VX_CFG_LMEM_ENABLED && `VX_CFG_LMEM_WR_ROW_ENABLED && (`VX_CFG_NUM_LSU_BLOCKS > 1)) begin : g_row_drain
-        assign lsu_store_empty = lsu_path_empty & lmem_store_empty;
-    end else begin : g_shared_drain
-        assign lsu_store_empty = lsu_path_empty;
-        `UNUSED_VAR (lmem_store_empty)
-    end
+    assign lsu_store_empty = lsu_path_empty & lmem_store_empty;
 `ifdef VX_CFG_LMEM_ENABLE
     VX_lsu_mem_if #(
         .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
@@ -203,8 +198,14 @@ import VX_tcu_pkg::*;
     VX_dcr_flush_if dcr_flush_icache_if();
     fence_op_t dcr_flush_op;
 
-    // the in-core global-store path is empty
-    wire mem_unit_empty = (& lsu_store_empty);
+    // the in-core global-store path is empty. The flush does not wait for
+    // local writes, except with row engines and several LSU blocks, as before.
+    wire mem_unit_empty;
+    if (`VX_CFG_LMEM_ENABLED && `VX_CFG_LMEM_WR_ROW_ENABLED && (`VX_CFG_NUM_LSU_BLOCKS > 1)) begin : g_row_drain
+        assign mem_unit_empty = (& lsu_store_empty);
+    end else begin : g_path_drain
+        assign mem_unit_empty = (& lsu_path_empty);
+    end
     wire mem_unit_busy;
 
     // A barrier fences this core's data requests on their way to the dcache:
@@ -810,6 +811,7 @@ import VX_tcu_pkg::*;
                 .lsu_store_empty      (lsu_path_empty[i]),
                 .lsu_busy             (lsu_busy[i]),
             `ifdef VX_CFG_LMEM_ENABLE
+                .lmem_store_empty     (lmem_store_empty[i]),
                 .lmem_if              (lsu_lmem_if[i]),
             `endif
                 .dcache_bus_if        (lsu_dcache_bus_if[i * DCACHE_CHANNELS +: DCACHE_CHANNELS]),
@@ -1052,6 +1054,7 @@ import VX_tcu_pkg::*;
                     .lsu_store_empty      (lsu_path_empty[i]),
                     .lsu_busy             (lsu_busy[i]),
                 `ifdef VX_CFG_LMEM_ENABLE
+                    .lmem_store_empty     (lmem_store_empty[i]),
                     .lmem_if              (lsu_lmem_if[i]),
                 `endif
                     .dcache_bus_if        (lsu_dcache_bus_if[i * DCACHE_CHANNELS +: DCACHE_CHANNELS]),
@@ -1143,6 +1146,7 @@ import VX_tcu_pkg::*;
                 .lsu_store_empty      (lsu_path_empty),
                 .lsu_busy             (lsu_busy),
             `ifdef VX_CFG_LMEM_ENABLE
+                .lmem_store_empty     (lmem_store_empty),
                 .lmem_if              (lsu_lmem_if),
             `endif
                 .dcache_bus_if        (lsu_dcache_bus_if),

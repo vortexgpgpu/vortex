@@ -87,7 +87,10 @@ register it does not use.
 Every barrier instruction is also a workgroup-scope memory barrier: it issues
 once the warp's earlier instructions have issued, its loads and stores have
 left the LSU for the L1 or been taken by local memory, and the MMU holds none
-of them. The LSU part waits only on the LSU blocks that serve the warp: the
+of them. With a tensor unit that reads local memory, the DXA or row engines,
+local stores and atomics must also have issued their last bank pass, since
+those agents reach the banks around the LSU's queue
+([LSU pipeline §5.2](lsu_pipeline_design.md#52-local-path)). The LSU part waits only on the LSU blocks that serve the warp: the
 block of its issue slot, and block 0 when the TCU blocks share that block's
 port. A barrier that waited on every block would hold its SFU block's queue,
 and the warps of its issue slot behind it, while other slots keep their own
@@ -409,6 +412,7 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `bar-vis-port-stage` | a warp loads words stored on ports held behind a stalled D-cache bank, at eight D-cache ports |
 | `bar-vis-warp-scope-bank-stress-link`, `bar-vis-warp-scope-link-order` | stores and loads contend for one bank across an eight-cycle L1 link |
 | `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |
+| `sgemm_tcu_wg-column-store`, `sgemm_tcu_wg-column-store-2blk` | a WGMMA after a barrier, and after a release fence and a flag, reads a stage whose last store passed one lane at a time |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |
 | `lmem-access-amo-sfu4` | a barrier drains only its own slot's LSU block, with other slots' LR/SC loops busy, at one SFU block per slot |
 | `async_barrier` | arrive, wait and expect_tx with DXA copies; `async_barrier-arrive-tx` with arrive.expect_tx; `async_barrier-umma-arrive-tx` with four warps and a `tc.commit` on a barrier of four events, so both arrival counts hold five |
