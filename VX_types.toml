@@ -921,6 +921,13 @@ VX_RT_SLOT_COUNT            = 32
 # a row of its lanes' walk flags.
 VX_RT_SPILL_ROWS            = 24
 
+[rtu_queues]
+# Walk-engine queue sizes the RTL scheduler and the SimX model share.
+# Walk-step results queued for the commit engine, the one being staged among them.
+VX_RT_COMMIT_QUEUE_DEPTH    = 4
+# Nodes whose box tests can be in flight, across every context.
+VX_RT_BOX_COLLECTORS        = 16
+
 [rtu_status]
 # Per-lane vx_rt_wait / vx_rt_continue return status. Terminal codes 0..1 end
 # the lane's traversal loop; codes 2..3 keep it proceeding (rayQueryProceedEXT
