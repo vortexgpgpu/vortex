@@ -58,7 +58,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     `UNUSED_VAR ({ibf_data.uuid, ibf_data.wid, ibf_data.cta_id, ibf_data.tmask, ibf_data.PC, ibf_data.op_type,
                   ibf_data.op_args, ibf_data.bytesel, ibf_data.fu_lock, ibf_data.fu_unlock})
     `UNUSED_VAR ({stg_data.wid, stg_data.cta_id, stg_data.op_type, stg_data.op_args, stg_data.bytesel,
-                  stg_data.fu_lock, stg_data.fu_unlock})
+                  stg_data.used_rs, stg_data.fu_lock, stg_data.fu_unlock})
 `ifndef SIMULATION
     `UNUSED_VAR ({wid, stg_data.uuid, stg_data.tmask, stg_data.PC, wb_PC, wb_tmask, wb_uuid})
 `endif
@@ -83,20 +83,10 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     assign stg_opds = {stg_data.rs3, stg_data.rs2, stg_data.rs1, stg_data.rd};
 
     wire [NUM_OPDS-1:0] ibf_used_rs = {ibf_data.used_rs, ibf_data.wb};
-    wire [NUM_OPDS-1:0] stg_used_rs = {stg_data.used_rs, stg_data.wb};
 
     // Special-register dependency masks
     wire [XREG_ACC-1:0] ibf_xregs_mask = ibf_data.rd_xregs[XREG_ACC-1:0] | ibf_data.wr_xregs[XREG_ACC-1:0];
     wire [XREG_ACC-1:0] stg_xregs_mask = stg_data.rd_xregs[XREG_ACC-1:0] | stg_data.wr_xregs[XREG_ACC-1:0];
-
-    wire [NUM_OPDS-1:0][REG_TYPES-1:0][RV_REGS-1:0] ibf_opd_mask, stg_opd_mask;
-
-    for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_opd_masks
-        for (genvar j = 0; j < REG_TYPES; ++j) begin : g_j
-            assign ibf_opd_mask[i][j] = (1 << get_reg_idx(ibf_opds[i])) & {RV_REGS{ibf_used_rs[i] && get_reg_type(ibf_opds[i]) == j}};
-            assign stg_opd_mask[i][j] = (1 << get_reg_idx(stg_opds[i])) & {RV_REGS{stg_used_rs[i] && get_reg_type(stg_opds[i]) == j}};
-        end
-    end
 
     // Writeback release feeds wb_inuse_regs; the staging reserve is added on
     // top to form the next state, inuse_regs_n.
@@ -123,8 +113,10 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     wire [1:0] stg_grp_low = grp_low(bytesel_grp(stg_data.bytesel));
     wire [1:0] wb_grp_low  = grp_low(wb_grp);
     wire [3:0] stg_rd_grp = {{2{stg_grp_low[1]}}, stg_grp_low[0], 1'b1};
+    // the staged instr's rd and its group
     wire [NUM_REGS-1:0] stg_rd_mask = NUM_REGS'(stg_rd_grp) << stg_data.rd;
-    `UNUSED_VAR (stg_opd_mask[0])
+`else
+    wire [NUM_REGS-1:0] stg_rd_mask = NUM_REGS'(1) << stg_data.rd;
 `endif
 
     always @(*) begin
@@ -132,11 +124,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         inuse_xregs_n = wb_inuse_xregs;
         if (staging_fire) begin
             if (stg_data.wb) begin
-            `ifdef LSU_WIDE_ENABLE
-                inuse_regs_n |= stg_rd_mask; // reserve rd and its group
-            `else
-                inuse_regs_n |= stg_opd_mask[0]; // reserve rd
-            `endif
+                inuse_regs_n |= stg_rd_mask; // reserve rd (and a wide load's group)
             end
             inuse_xregs_n |= stg_data.wr_xregs[XREG_ACC-1:0]; // reserve special regs
         end
@@ -166,19 +154,20 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     // Whether this warp issues this cycle is decided by the out_arb grant,
     // which depends on every warp's operands_ready_r. Computing readiness
     // after that decision puts the whole arbitration in front of a
-    // NUM_REGS-wide hazard reduction. Instead both outcomes are evaluated from state that
-    // does not depend on the grant, and staging_fire only selects:
-    //   hold: staging keeps its instr (or, if empty, takes the ibuffer's)
-    //   fire: staging hands off, its rd is reserved, the ibuffer instr moves in
-    // Either way the flop gets the value a post-grant evaluation would.
+    // NUM_REGS-wide hazard reduction. Instead readiness is evaluated for both
+    // instrs that can be staged next cycle, from state that does not depend
+    // on the grant, and the staging register's enable (ibf_ready: staging is
+    // empty or fires) only selects:
+    //   enter: the ibuffer instr moves in, behind the rd and xregs the staged
+    //          instr reserves when it fires
+    //   keep:  staging keeps its instr
+    // Whenever an instr is staged next cycle the flop gets the value a
+    // post-grant evaluation would; with staging empty it is not read.
     //
-    // Either outcome checks one of only two instrs, so each is checked
-    // once and the outcomes select bits.
-    wire [NUM_REGS-1:0] ibf_regs_mask = ibf_opd_mask[0] | ibf_opd_mask[1] | ibf_opd_mask[2] | ibf_opd_mask[3];
-    wire [NUM_REGS-1:0] stg_regs_mask = stg_opd_mask[0] | stg_opd_mask[1] | stg_opd_mask[2] | stg_opd_mask[3];
-    // Each operand reads its in-use bit by index and compares its index with
-    // this cycle's release, which is shallower than reducing the operand
-    // masks against the whole released set.
+    // Only the ibuffer instr reads the table: each operand reads its in-use
+    // bit by index and compares its index with this cycle's release, which is
+    // shallower than reducing the operand masks against the whole released
+    // set. The staged instr's busy bits are latched (below).
     wire wb_release = writeback_fire && wb_wb;
     wire [NUM_OPDS-1:0] ibf_opd_busy, stg_opd_busy;
 `ifdef LSU_WIDE_ENABLE
@@ -193,37 +182,32 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     function automatic logic low_match(input logic [1:0] a, input logic [1:0] b, input logic [1:0] low);
         return ((a ^ b) & ~low) == '0;
     endfunction
-    function automatic logic nib_busy(input logic [3:0] nib, input logic [1:0] r_lo, input logic [1:0] low,
-                                      input logic release_nib, input logic [1:0] wb_lo, input logic [1:0] wb_low);
-        logic any = 1'b0;
+    // the registers of a nibble in the aligned group of r_lo
+    function automatic logic [3:0] grp_sel(input logic [1:0] r_lo, input logic [1:0] low);
+        logic [3:0] sel;
         for (integer k = 0; k < 4; ++k) begin
-            any |= low_match(2'(k), r_lo, low) && nib[k]
-                && ~(release_nib && low_match(2'(k), wb_lo, wb_low));
+            sel[k] = low_match(2'(k), r_lo, low);
         end
-        return any;
+        return sel;
     endfunction
+    wire [3:0] wb_sel = grp_sel(wb_rd[1:0], wb_grp_low);
+    // per operand, its group's registers still in use after this cycle's release
+    wire [NUM_OPDS-1:0][3:0] ibf_opd_nib;
     for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_opd_busy
         wire [NIB_BITS-1:0] ibf_nib = ibf_opds[i][NUM_REGS_BITS-1:2];
-        wire [NIB_BITS-1:0] stg_nib = stg_opds[i][NUM_REGS_BITS-1:2];
         wire [1:0] ibf_low = (i == 0) ? ibf_grp_low : 2'b00;
-        wire [1:0] stg_low = (i == 0) ? stg_grp_low : 2'b00;
         wire ibf_release = wb_release && (ibf_nib == wb_rd[NUM_REGS_BITS-1:2]);
-        wire stg_release = wb_release && (stg_nib == wb_rd[NUM_REGS_BITS-1:2]);
-        assign ibf_opd_busy[i] = ibf_used_rs[i] && nib_busy(inuse_nibs[ibf_nib], ibf_opds[i][1:0], ibf_low,
-                                                            ibf_release, wb_rd[1:0], wb_grp_low);
-        assign stg_opd_busy[i] = stg_used_rs[i] && nib_busy(inuse_nibs[stg_nib], stg_opds[i][1:0], stg_low,
-                                                            stg_release, wb_rd[1:0], wb_grp_low);
+        assign ibf_opd_nib[i] = {4{ibf_used_rs[i]}} & grp_sel(ibf_opds[i][1:0], ibf_low) & inuse_nibs[ibf_nib]
+                              & ~({4{ibf_release}} & wb_sel);
+        assign ibf_opd_busy[i] = | ibf_opd_nib[i];
     end
 `else
     for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_opd_busy
         assign ibf_opd_busy[i] = ibf_used_rs[i] && inuse_regs[ibf_opds[i]]
                               && ~(wb_release && (wb_rd == ibf_opds[i]));
-        assign stg_opd_busy[i] = stg_used_rs[i] && inuse_regs[stg_opds[i]]
-                              && ~(wb_release && (wb_rd == stg_opds[i]));
     end
 `endif
     wire ibf_busy  = | ibf_opd_busy;
-    wire stg_busy  = | stg_opd_busy;
     wire ibf_xbusy = (| (wb_inuse_xregs & ibf_xregs_mask))
                   || (fflags_busy && ibf_data.rd_xregs[XREG_FFLAGS_ACC])
                   || (fflags_full && ibf_data.wr_xregs[XREG_FFLAGS_ACC]);
@@ -231,9 +215,8 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
                   || (fflags_busy && stg_data.rd_xregs[XREG_FFLAGS_ACC])
                   || (fflags_full && stg_data.wr_xregs[XREG_FFLAGS_ACC]);
 
-    // On fire the staging instr also reserves its rd and wr_xregs. Its
-    // successor sees that reservation only through a register it names,
-    // and a lone staging instr always names its own rd.
+    // On fire the staged instr also reserves its rd and wr_xregs. Its
+    // successor sees that reservation only through a register it names.
     wire [NUM_OPDS-1:0] ibf_reads_rd;
 `ifdef LSU_WIDE_ENABLE
     // an operand of the ibuffer instr overlaps the staged instr's rd group
@@ -252,37 +235,78 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
                     || (| (stg_data.wr_xregs[XREG_ACC-1:0] & ibf_xregs_mask))
                     || (stg_rsv_acc && ibf_data.rd_xregs[XREG_FFLAGS_ACC])
                     || (stg_rsv_acc && fflags_near && ibf_data.wr_xregs[XREG_FFLAGS_ACC]);
-    wire stg_rsv     = stg_rsv_rd
-                    || (| (stg_data.wr_xregs[XREG_ACC-1:0] & stg_xregs_mask))
-                    || (stg_rsv_acc && stg_data.rd_xregs[XREG_FFLAGS_ACC])
-                    || (stg_rsv_acc && fflags_near);
 
-    wire hold_ibf = ibf_valid && ~stg_valid;
-    wire fire_ibf = ibf_valid;
-
-    wire hold_busy = hold_ibf ? (ibf_busy || ibf_xbusy)
-                              : (stg_busy || stg_xbusy);
-    wire fire_busy = fire_ibf ? (ibf_busy || ibf_xbusy || ibf_rsv)
-                              : (stg_busy || stg_xbusy || stg_rsv);
+    // Only the staged instr's own fire reserves in this table, so nothing
+    // reserves a register it names while it waits: its operands only get
+    // less busy. Their busy bits are latched whenever the staging register
+    // loads (ibf_ready), from the ibuffer instr's lookup above plus the rd
+    // the instr firing out of staging reserves in that cycle, then cleared
+    // by the writeback compare while it waits; the staged operands read no
+    // in-use bit. Each bit is the operand's in-use bit before this cycle's
+    // release, as a lookup would read it, on every cycle.
+`ifdef LSU_WIDE_ENABLE
+    for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_stg_busy
+        wire [NIB_BITS-1:0] stg_nib = stg_opds[i][NUM_REGS_BITS-1:2];
+        wire stg_release = wb_release && (stg_nib == wb_rd[NUM_REGS_BITS-1:2]);
+        if (i == 0) begin : g_rd
+            // Several writers can hold a wide load's rd group, so each of its
+            // registers keeps its own bit, in the group's nibble.
+            reg [3:0] busy_r;
+            wire [3:0] busy = busy_r & ~({4{stg_release}} & wb_sel);
+            wire [3:0] ibf_rsv_nib = {4{stg_rsv_rd && ibf_used_rs[0]
+                                       && (ibf_opds[0][NUM_REGS_BITS-1:2] == stg_nib)}}
+                                   & grp_sel(ibf_opds[0][1:0], ibf_grp_low) & grp_sel(stg_opds[0][1:0], stg_grp_low);
+            wire [3:0] busy_in = ibf_opd_nib[0] | ({4{stg_valid}} & ibf_rsv_nib);
+            always @(posedge clk) begin
+                if (reset) begin
+                    busy_r <= '0;
+                end else begin
+                    busy_r <= ibf_ready ? busy_in : busy;
+                end
+            end
+            assign stg_opd_busy[i] = | busy;
+        end else begin : g_rs
+            reg busy_r;
+            wire busy = busy_r && ~(stg_release && low_match(stg_opds[i][1:0], wb_rd[1:0], wb_grp_low));
+            wire busy_in = ibf_opd_busy[i] || (stg_valid && stg_rsv_rd && ibf_reads_rd[i]);
+            always @(posedge clk) begin
+                if (reset) begin
+                    busy_r <= 1'b0;
+                end else begin
+                    busy_r <= ibf_ready ? busy_in : busy;
+                end
+            end
+            assign stg_opd_busy[i] = busy;
+        end
+    end
+`else
+    reg [NUM_OPDS-1:0] stg_busy_r;
+    for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_stg_busy
+        assign stg_opd_busy[i] = stg_busy_r[i] && ~(wb_release && (wb_rd == stg_opds[i]));
+    end
+    wire [NUM_OPDS-1:0] stg_busy_in = ibf_opd_busy | ({NUM_OPDS{stg_valid && stg_rsv_rd}} & ibf_reads_rd);
+    always @(posedge clk) begin
+        if (reset) begin
+            stg_busy_r <= '0;
+        end else begin
+            stg_busy_r <= ibf_ready ? stg_busy_in : stg_opd_busy;
+        end
+    end
+`endif
+    wire stg_busy = | stg_opd_busy;
 
     wire ibf_goingfull = fu_goingfull[ibf_data.ex_type];
     wire stg_goingfull = fu_goingfull[stg_data.ex_type];
 
-    wire hold_ready = ~hold_busy && ~(hold_ibf ? ibf_goingfull : stg_goingfull);
-    wire fire_ready = ~fire_busy && ~(fire_ibf ? ibf_goingfull : stg_goingfull);
-
-    wire operands_ready_n = staging_fire ? fire_ready : hold_ready;
+    wire enter_ready = ~(ibf_busy || ibf_xbusy || (stg_valid && ibf_rsv)) && ~ibf_goingfull;
+    wire keep_ready  = ~(stg_busy || stg_xbusy) && ~stg_goingfull;
+    wire operands_ready_n = ibf_ready ? enter_ready : keep_ready;
     reg operands_ready_r;
 
 `ifdef SIMULATION
-    // Per-operand busy view of the selected outcome, for the stall trace.
-    wire [NUM_REGS-1:0] regs_mask = ibuffer_fire ? ibf_regs_mask : stg_regs_mask;
-    wire [REG_TYPES-1:0][RV_REGS-1:0] in_use_mask = inuse_regs_n & regs_mask;
-    wire [NUM_OPDS-1:0] operands_busy;
-    for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_operands_busy
-        wire [REG_TYPE_BITS-1:0] rtype = get_reg_type(stg_opds[i]);
-        assign operands_busy[i] = | (in_use_mask[rtype] & stg_opd_mask[i][rtype]);
-    end
+    // The staged instr's busy operands after this cycle's release, for the
+    // stall trace.
+    wire [NUM_OPDS-1:0] operands_busy = stg_opd_busy;
     wire [NUM_XREGS-1:0] trc_rd_xregs = ibuffer_fire ? ibf_data.rd_xregs : stg_data.rd_xregs;
     wire [NUM_XREGS-1:0] trc_wr_xregs = ibuffer_fire ? ibf_data.wr_xregs : stg_data.wr_xregs;
     wire xregs_busy = (| (inuse_xregs_n & (ibuffer_fire ? ibf_xregs_mask : stg_xregs_mask)))
@@ -291,7 +315,6 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     `UNUSED_VAR (xregs_busy)
 `else
     `UNUSED_VAR (ibuffer_fire)
-    `UNUSED_VAR ({ibf_regs_mask, stg_regs_mask})
 `endif
 
     always @(posedge clk) begin
