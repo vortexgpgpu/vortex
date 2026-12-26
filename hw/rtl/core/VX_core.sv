@@ -42,9 +42,11 @@ import VX_tcu_pkg::*;
 
     VX_mem_bus_if.master    icache_bus_if [ICACHE_NUM_REQS],
 
-    // None of this core's requests is held on its way to the dcache, in its
-    // dMMU lanes or on the link.
-    input wire              dcache_path_drained,
+    // Per LSU block (with VM, for the whole core in every bit): none of the
+    // block's requests is held on its way to the dcache, in this core's dMMU
+    // lanes or on the link, and none of its stores in a shared dcache's input
+    // arbiters.
+    input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] dcache_path_drained,
     // Per LSU block: none of the block's stores is in a dcache port's request
     // stage short of its bank.
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] dcache_staged_drained,
@@ -212,24 +214,45 @@ import VX_tcu_pkg::*;
     // link. Fetches order no data and other cores' requests belong to their own
     // barriers. Release: the path drains; the dMMU and the link drain without
     // this core, and the barrier's warp issues nothing while it waits; a lane
-    // counts only its own requests in the shared miss station. Other warps of
-    // this core, and other cores' walks through the shared walker and miss
-    // station, can delay the release for as long as they keep sending; none
-    // of them waits on the barrier.
+    // counts only its own requests in the shared miss station.
     // Stress: vm:* with 2 cores per socket (barrier kernels beside traffic).
-    // The path status is registered, set only for a cycle in which the path
-    // was idle and accepted none of this core's requests, so it never reports
-    // a request-holding path as drained. The two bits go to the slices
-    // uncombined, as the LSU blocks' do.
     // Even without translation or a link, the per-lane arbiters in front of a
     // shared dcache, or of its bypass when there is none, can hold a store
     // past another lane's post-barrier load. Those arbiters drain without
     // this core: the cache takes each lane's head whatever the barrier does,
-    // and the round-robin reaches this core's store.
+    // and the round-robin reaches this core's store. A dcache with more than
+    // four ports takes a store into a port's request stage, where a later
+    // request on another port can still reach the bank first; the store
+    // leaves the stage whatever the barrier does.
+    // With VM the barrier waits for the whole core: none of its requests at
+    // its dcache ports, and its path drained, registered, set only for a
+    // cycle in which the path was idle and accepted none of this core's
+    // requests. Other warps of this core can delay the release for as long as
+    // they keep sending.
+    // Otherwise it waits for its warp's LSU blocks only, as it does for the
+    // LSU's own drain, which is as before. At the ports, in a shared dcache's
+    // input arbiters and in the port stages it waits for their stores only.
+    // A link reports a block idle only when it holds none of the block's
+    // requests and responses, loads included; those loads await their
+    // responses, for which the LSU's own drain already waits unless the
+    // warp-scope option is on. Its waiting bit is a store of the block valid
+    // at a port that takes it straight from the LSU, whose requests behind it
+    // are still in the LSU (its drain covers them), or a store in the flush
+    // injector's buffer in front of a port, counted from the LSU's handshake
+    // to the port's. The LSU's store drain covers the handshake's own cycle,
+    // so the count's registered input is not early. The status is registered,
+    // set only for a cycle in which the block's link was idle, its arbiters
+    // and stages held none of its stores and none of them was valid at its
+    // ports, so it covers the store that left a port in that cycle and that
+    // the counts see a cycle later. A store not taken stays a valid store.
+    // Requests of other blocks never delay it. The two bits go to the slices
+    // uncombined, as the LSU blocks' do.
+    localparam BAR_VM     = (`VX_CFG_VM_ENABLED != 0);
+    localparam BAR_PATH   = (`VX_CFG_L1_LINK_LATENCY != 0) || (`VX_CFG_SOCKET_SIZE > `UP(`VX_CFG_NUM_DCACHES));
+    localparam BAR_STAGED = (`VX_CFG_NUM_DCACHES > 0) && (DCACHE_NUM_REQS > 4);
     wire core_req_idle;
     wire core_path_fenced;
-    if ((`VX_CFG_VM_ENABLED != 0) || (`VX_CFG_L1_LINK_LATENCY != 0)
-     || (`VX_CFG_SOCKET_SIZE > `UP(`VX_CFG_NUM_DCACHES))) begin : g_bar_path
+    if (BAR_VM) begin : g_bar_core
         wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
         wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
         for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting
@@ -241,42 +264,21 @@ import VX_tcu_pkg::*;
             if (reset) begin
                 dcache_path_fenced <= 1'b1;
             end else begin
-                dcache_path_fenced <= dcache_path_drained && ~(| dcache_req_fire);
+                dcache_path_fenced <= dcache_path_drained[0] && ~(| dcache_req_fire);
             end
         end
         assign core_req_idle    = ~(| dcache_req_waiting);
         assign core_path_fenced = dcache_path_fenced;
-    end else begin : g_bar_direct
+    end else begin : g_bar_nocore
         assign core_req_idle    = 1'b1;
         assign core_path_fenced = 1'b1;
     end
 
-    // A dcache with more than four ports takes a store into a port's request
-    // stage, where a later request on another port can still reach the bank
-    // first; the store leaves the stage whatever the barrier does. The dcache
-    // counts each LSU block's stores there apart, and a barrier waits for its
-    // warp's blocks only, as it does for the LSU's own drain, so that another
-    // block's traffic cannot hold it.
-    // This fence looks at stores only; the LSU's own drain is as before. Its
-    // waiting bit is a store of the block valid at a port that takes it
-    // straight from the LSU, whose requests behind it are still in the LSU
-    // (its drain covers them), or a store in the flush injector's buffer in
-    // front of a port, counted from the LSU's handshake to the port's. The
-    // LSU's store drain covers the handshake's own cycle, so the count's
-    // registered input is not early. Where the path above is fenced, its
-    // waiting bit already covers every request at the ports. The status is
-    // registered, set only for a cycle in which the block's stores in the
-    // stages were counted out and none of them was valid at its ports, so it
-    // covers the store that left a port in that cycle and that the counts see
-    // a cycle later. A store not taken stays a valid store.
     wire [MMU_EMPTY_W-1:0] mmu_empty;
-    if ((`VX_CFG_NUM_DCACHES > 0) && (DCACHE_NUM_REQS > 4)) begin : g_bar_staged
+    if ((!BAR_VM && BAR_PATH) || BAR_STAGED) begin : g_bar_block
         localparam BLOCK_PORTS = DCACHE_NUM_REQS / `VX_CFG_NUM_LSU_BLOCKS;
         `STATIC_ASSERT(BLOCK_PORTS * `VX_CFG_NUM_LSU_BLOCKS == DCACHE_NUM_REQS, ("invalid parameter: DCACHE_NUM_REQS=%0d", DCACHE_NUM_REQS))
-        // the lanes with a flush injector's buffer in front of the port, none
-        // where the path above already waits on every request at the ports
-        localparam PATH_FENCED = (`VX_CFG_VM_ENABLED != 0) || (`VX_CFG_L1_LINK_LATENCY != 0)
-                              || (`VX_CFG_SOCKET_SIZE > `UP(`VX_CFG_NUM_DCACHES));
+        // the lanes with a flush injector's buffer in front of the port
         localparam FLUSH_LANES = (`VX_CFG_SOCKET_SIZE == `VX_CFG_NUM_DCACHES) ? 1 : DCACHE_NUM_REQS;
         wire [DCACHE_NUM_REQS-1:0] dcache_store_valid;
         wire [DCACHE_NUM_REQS-1:0] dcache_store_queued;
@@ -285,7 +287,8 @@ import VX_tcu_pkg::*;
             // the fence reads a store's valid for its fire: a request not
             // taken stays valid, and stays a store
             `ASSERT_STALL_HOLD(dcache_bus_if[i].req_valid, dcache_bus_if[i].req_ready, dcache_bus_if[i].req_data.rw)
-            if (PATH_FENCED) begin : g_path
+            if (BAR_VM) begin : g_core
+                // the whole core's waiting bit covers every request at the ports
                 assign dcache_store_queued[i] = 1'b0;
             end else if (i < FLUSH_LANES) begin : g_buffered
                 wire buf_store_empty;
@@ -307,17 +310,19 @@ import VX_tcu_pkg::*;
         for (genvar b = 0; b < `VX_CFG_NUM_LSU_BLOCKS; ++b) begin : g_block
             wire dcache_req_waiting   = (| dcache_store_queued[b * BLOCK_PORTS +: BLOCK_PORTS]);
             wire dcache_store_waiting = (| dcache_store_valid[b * BLOCK_PORTS +: BLOCK_PORTS]);
-            reg dcache_staged_fenced;
+            wire block_drained = (BAR_VM || !BAR_PATH || dcache_path_drained[b])
+                              && (!BAR_STAGED || dcache_staged_drained[b]);
+            reg dcache_block_fenced;
             always @(posedge clk) begin
                 if (reset) begin
-                    dcache_staged_fenced <= 1'b1;
+                    dcache_block_fenced <= 1'b1;
                 end else begin
-                    dcache_staged_fenced <= dcache_staged_drained[b] && ~dcache_store_waiting;
+                    dcache_block_fenced <= block_drained && ~dcache_store_waiting;
                 end
             end
-            assign mmu_empty[2 * b +: 2] = {core_req_idle && ~dcache_req_waiting, core_path_fenced && dcache_staged_fenced};
+            assign mmu_empty[2 * b +: 2] = {core_req_idle && ~dcache_req_waiting, core_path_fenced && dcache_block_fenced};
         end
-    end else begin : g_bar_unstaged
+    end else begin : g_bar_unblocked
         `UNUSED_VAR (dcache_staged_drained)
         for (genvar b = 0; b < `VX_CFG_NUM_LSU_BLOCKS; ++b) begin : g_block
             assign mmu_empty[2 * b +: 2] = {core_req_idle, core_path_fenced};
@@ -338,12 +343,12 @@ import VX_tcu_pkg::*;
         always @(posedge clk) begin
             if (reset || ~dcr_flush_if.req) begin
                 dcache_flush_go_r <= 1'b0;
-            end else if (store_drained && dcache_path_drained && (& dcache_staged_drained)) begin
+            end else if (store_drained && (& dcache_path_drained) && (& dcache_staged_drained)) begin
                 dcache_flush_go_r <= 1'b1;
             end
         end
         assign dcr_flush_dcache_if.req = dcr_flush_if.req
-                                      && ((store_drained && dcache_path_drained && (& dcache_staged_drained)) || dcache_flush_go_r);
+                                      && ((store_drained && (& dcache_path_drained) && (& dcache_staged_drained)) || dcache_flush_go_r);
     end else begin : g_flush_direct
         `UNUSED_VAR ({dcache_path_drained, dcache_staged_drained})
         assign dcr_flush_dcache_if.req = dcr_flush_if.req && store_drained;

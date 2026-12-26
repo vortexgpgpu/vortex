@@ -439,6 +439,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* A load on another port could read an old value while the store was still waiting in the input arbiter.
 - **[Barrier ordering past a D-cache port's request stage](docs/designs/barrier_unit.md).**
   *Why:* With more than four ports, a load on another port could read an old value while the store waited in a port's stage.
+- **[A barrier without VM waits only for its warp's LSU blocks at a link or a shared D-cache](docs/designs/barrier_unit.md).**
+  *Why:* Another workgroup reading without a pause on other blocks held the barrier for as long as it read
+  (case: `regression:bar-vis-block-stream`).
 - **Regression test selection (`amo`, `dogfood`).** A `-t`/`-x` name the build does not run exits nonzero and lists the tests.
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.

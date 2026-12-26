@@ -26,6 +26,7 @@ typedef struct {
                        // 4: split load across cold and warm lines
                        // 5: exchange at a shared D-cache
                        // 6: exchange past a store held behind a stalled D-cache bank
+                       // 7: exchange on LSU blocks 0 and 1, cold reads on 2 and 3
   uint32_t delay_sweep;
   uint32_t delay_step;
   uint32_t noise_loads;

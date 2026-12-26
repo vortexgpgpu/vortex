@@ -261,7 +261,10 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH)
     ) dcache_mem_bus_if[L1_MEM_PORTS]();
     wire dcache_req_empty;
-    wire [`VX_CFG_SOCKET_SIZE-1:0] dcache_store_empty;
+    // Without VM a barrier reads the stores of its warp's LSU blocks only; with
+    // VM it waits for the whole core's path, so one count per core serves.
+    localparam DCACHE_ARB_STORE_GROUPS = (`VX_CFG_VM_ENABLED != 0) ? 1 : `VX_CFG_NUM_LSU_BLOCKS;
+    wire [`VX_CFG_SOCKET_SIZE-1:0][DCACHE_ARB_STORE_GROUPS-1:0] dcache_store_empty;
     wire [`VX_CFG_SOCKET_SIZE-1:0][`VX_CFG_NUM_LSU_BLOCKS-1:0] dcache_staged_empty;
 
     VX_cache_cluster #(
@@ -298,7 +301,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .SET_HASH       (`VX_CFG_DCACHE_SET_HASH),
         .READ_MERGE     (`VX_CFG_DCACHE_READ_MERGE ? DCACHE_CHANNELS : 0),
         .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED),
-        .STORE_GROUPS   (`VX_CFG_NUM_LSU_BLOCKS)
+        .STORE_GROUPS   (`VX_CFG_NUM_LSU_BLOCKS),
+        .ARB_STORE_GROUPS (DCACHE_ARB_STORE_GROUPS)
     ) dcache (
     `ifdef PERF_ENABLE
         .cache_perf     (dcache_perf),
@@ -1263,6 +1267,20 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `else
     assign dcache_path_idle = dcache_link_empty;
 `endif
+    // Per core, and without VM per LSU block over the block's own lanes.
+    localparam DCACHE_BLOCK_PORTS = DCACHE_NUM_REQS / `VX_CFG_NUM_LSU_BLOCKS;
+    wire [`VX_CFG_SOCKET_SIZE-1:0][`VX_CFG_NUM_LSU_BLOCKS-1:0] dcache_path_drained;
+    for (genvar c = 0; c < `VX_CFG_SOCKET_SIZE; ++c) begin : g_dcache_path_drained
+        if (`VX_CFG_VM_ENABLED != 0) begin : g_core
+            assign dcache_path_drained[c] = {`VX_CFG_NUM_LSU_BLOCKS{dcache_store_empty[c][0]
+                && (& dcache_path_idle[c * DCACHE_NUM_REQS +: DCACHE_NUM_REQS])}};
+        end else begin : g_block
+            for (genvar b = 0; b < `VX_CFG_NUM_LSU_BLOCKS; ++b) begin : g_block
+                assign dcache_path_drained[c][b] = dcache_store_empty[c][b]
+                    && (& dcache_path_idle[c * DCACHE_NUM_REQS + b * DCACHE_BLOCK_PORTS +: DCACHE_BLOCK_PORTS]);
+            end
+        end
+    end
 
     wire [`VX_CFG_SOCKET_SIZE-1:0] per_core_busy;
     wire [`VX_CFG_SOCKET_SIZE-1:0][`VX_CFG_NUM_LSU_BLOCKS-1:0] per_core_lsu_busy;
@@ -1432,7 +1450,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             .rtu_bus_if     (per_core_rtu_bus_if[core_id]),
         `endif
 
-            .dcache_path_drained (dcache_store_empty[core_id] && (& dcache_path_idle[core_id * DCACHE_NUM_REQS +: DCACHE_NUM_REQS])),
+            .dcache_path_drained (dcache_path_drained[core_id]),
             .dcache_staged_drained (dcache_staged_empty[core_id]),
 
         `ifdef EXT_GFX_ANY_ENABLE
