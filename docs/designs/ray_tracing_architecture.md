@@ -198,9 +198,11 @@ trace, vortexpipe encodes each acceleration structure on the device (`as_k`)
 when it is built, or the `raytrace.h` host builder uploads one, and libvortex
 allocates the spill region at device open.
 
-Each SIMT core has a front end, [`VX_rtu_unit`](../../hw/rtl/rtu/VX_rtu_unit.sv)
-(the `PE_IDX_RTUW` slot of the SFU), which owns the core's hit window and trace
-handles. Each socket has `NUM_RTU_CORES` traversal cores,
+Each SFU block of a SIMT core has a front end,
+[`VX_rtu_unit`](../../hw/rtl/rtu/VX_rtu_unit.sv) (the block's `PE_IDX_RTUW`
+slot), which owns the hit windows and trace handles of the warps the block
+serves (`wid mod NUM_SFU_BLOCKS`); the blocks' beats merge onto the core's one
+req channel. Each socket has `NUM_RTU_CORES` traversal cores,
 [`VX_rtu_core`](../../hw/rtl/rtu/VX_rtu_core.sv), each serving
 `SOCKET_SIZE / NUM_RTU_CORES` cores, and the RTCache. The socket bus
 ([`VX_rtu_bus_if.sv`](../../hw/rtl/rtu/VX_rtu_bus_if.sv)) has three channels,
@@ -273,11 +275,14 @@ trace is held back and every occupied slot of its core holds a parked trace is
 the lowest one evicted: the core sends SPILLED, writes the slot's 24 rows
 (`VX_RT_SPILL_ROWS`: hit and candidate spans, SBT, hit attribute, object ray,
 candidate key, lane flags) to the spill region through the RTCache, and frees
-the slot once the unit acknowledges. The acknowledgement goes behind every
-CONTINUE the unit already sent; a CONTINUE that reached the trace first calls
-the eviction off. A WAIT that needs the record, or a RESTORE for a held
-CONTINUE, brings the trace back under the same rule: rays reload from staging,
-rows from memory, and the trace parks as it was. This is what makes nested
+the slot once the unit acknowledges. The walk reads and captures each row, then
+sends it one part per cycle (a line-sized part each when the row is wider than a
+line); it holds while the RTCache refuses a part, and no record goes out until
+it ends. The acknowledgement goes behind every CONTINUE the unit already sent;
+a CONTINUE that reached the trace first calls the eviction off. A WAIT that
+needs the record, or a RESTORE for a held CONTINUE, brings the trace back
+under the same rule: rays reload from staging, rows from memory, and the trace
+parks as it was. This is what makes nested
 traces, side-by-side queries and workgroup barriers with traces open
 deadlock-free at P = 1.
 
@@ -309,7 +314,8 @@ wake bit to retry: there is no stall network.
 
 **Node order.** The box collector holds 16 node collections in flight; each
 insertion-sorts its node's hit children by `t` as the box PE returns them, so
-descent is nearest first.
+descent is nearest first. A node takes an entry at its dispatch and gives it
+back at its last push; a dispatch that finds none free re-arms and retries.
 
 **Short stack with restart.** Each context has a stack of `RTU_STACK_DEPTH`
 (16) entries. A child that does not fit is dropped and recorded; the walk then
@@ -331,7 +337,9 @@ candidate the shader then rejects is visited by the next walk.
 
 **Outputs.** The commit engine writes hit commits and candidate stagings into
 the *window store* (a `{slot, word}` row RAM, one row per word across all
-lanes), one row per cycle. The barrier walker runs the per-slot whole-record
+lanes), one row per cycle, behind a four-entry queue. The pass that decides a
+result pushes it when that pass runs, right after the PE result wakes the
+context; with the queue full the pass re-arms and retries. The barrier walker runs the per-slot whole-record
 steps one row at a time: *finalise* (stage closest-hit on hit lanes, or zeroed
 attributes on miss lanes, when those shaders are enabled) and *resume* (commit
 accepted candidates, merge the returned hit attribute).
@@ -405,8 +413,9 @@ candidate awaiting a CONTINUE.
 
 **CONTINUE** answers the lanes that execute it; an answered lane resumes its
 walk at once (step ④). A candidate no CONTINUE has answered yet is returned
-again with the next record. A CONTINUE for a spilled trace waits in a one-entry
-buffer while a RESTORE brings the trace back.
+again with the next record. A CONTINUE for a spilled trace waits in its front
+end's one-entry buffer while a RESTORE brings the trace back; a CONTINUE held in
+one SFU block does not stall another block's.
 
 *Decision:* candidates return to the issuing warp, which shades them inline.
 The alternative, a trap into a callback dispatcher, needs a trap path in the
@@ -605,9 +614,9 @@ BVH unit has; slot occupancy, restarts and front-end steps stay in SimX
 
 | File | Models |
 |---|---|
-| `rtu_unit.cpp` | the front end: uop generation, handles, the WAIT protocol against a one-record-per-warp window |
+| `rtu_unit.cpp` | the front ends: uop generation, handles, the WAIT protocol against a one-record-per-warp window, one CONTINUE buffer and RESTORE / acknowledgement beat per SFU block |
 | `rtu_core.cpp` | staging, slots and the reservation rule, lazy eviction, fill, held and delivered records, the commit engine and finalise walk ahead of each record, slot-major selection, all four candidate types, RTCache traffic |
-| `rtu_walker.cpp`, `rtu_isect.cpp`, `rtu_classifier.cpp` | the walk as demand-fetch replay (each miss is the hardware's next node fetch), the front-end passes and PE waits of each step as the ④ scheduler's FSM takes them, box/triangle math shared with the host reference, the hit-policy classifier |
+| `rtu_walker.cpp`, `rtu_isect.cpp`, `rtu_classifier.cpp` | the walk as demand-fetch replay (each miss is the hardware's next node fetch), the front-end passes of each step and where it parks on a PE, pushes a commit or holds a box collector entry, in the ④ scheduler FSM's order, box/triangle math shared with the host reference, the hit-policy classifier |
 | `rtu_memory.cpp` | node fetch: one MSHR entry and one load per fetch, no merging |
 
 SimX keeps a ray's fetched lines where the RTL refetches per structure access,
