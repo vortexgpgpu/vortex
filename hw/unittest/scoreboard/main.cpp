@@ -241,6 +241,108 @@ static int run(uint32_t seed, uint64_t cycles, uint32_t spread, uint32_t max_lat
   return 0;
 }
 
+// One cycle of the table under the given inputs, evaluated before the edge.
+static void drive(const instr_t* head, bool grant, const inflight_t* wb) {
+  sim->in_valid   = (head != nullptr);
+  sim->in_wb      = head ? head->wb : 0;
+  sim->in_used_rs = head ? head->used : 0;
+  sim->in_rd      = head ? head->rd : 0;
+  sim->in_grp     = head ? head->grp : 0;
+  sim->in_rs1     = head ? head->rs[0] : 0;
+  sim->in_rs2     = head ? head->rs[1] : 0;
+  sim->in_rs3     = head ? head->rs[2] : 0;
+  sim->grant      = grant;
+  sim->wb_valid   = (wb != nullptr);
+  sim->wb_rd      = wb ? wb->rd : 0;
+  sim->wb_grp     = wb ? wb->grp : 0;
+  sim->eval();
+}
+
+// A wide load reserves its whole register group, rd .. rd + 2^grp - 1, and
+// its writeback releases the whole group: an instruction that reads (rs1,
+// rs2, rs3) or writes any register of the group waits for that writeback and
+// issues with it, and one that names the register after the group issues at
+// once. Directed, for groups of 2 and 4 registers at the start, the middle
+// and the end of the register file, with the user entering staging as the
+// wide load issues (its busy bits then come from the issuing instruction) or
+// two cycles later (from the table).
+static int run_wide_groups() {
+  int errors = 0;
+  const uint32_t bases[] = {8, kRegs / 2 + 4, kRegs - 4};
+  for (uint32_t grp = 1; grp <= 2; ++grp) {
+    for (auto base : bases) {
+      for (uint32_t k = 0; k <= (1u << grp) && base + k < kRegs; ++k) {
+        for (uint32_t role = 0; role < 8; ++role) {
+          uint32_t gap = (role & 4) ? 2 : 0;
+          instr_t wl{};
+          wl.wb = true;
+          wl.rd = base;
+          wl.grp = grp;
+          instr_t use{};
+          use.rd = base + k;
+          if ((role & 3) < 3) {
+            use.used = 1u << (role & 3);
+            use.rs[role & 3] = base + k;
+            use.rd = 0;
+          } else {
+            use.wb = true;
+          }
+          bool in_group = (k < (1u << grp));
+          const char* what[] = {"rs1", "rs2", "rs3", "rd"};
+          auto fail = [&](const char* msg) {
+            std::printf("wide group: rd=%u grp=%u, %s = %u, %u cycles later: %s\n", base, grp, what[role & 3], base + k, gap, msg);
+            ++errors;
+          };
+          tick = sim.reset(tick);
+          // stage the wide load, issue it while the user enters staging
+          drive(&wl, false, nullptr);
+          if (!sim->in_ready) { fail("the wide load is not staged"); continue; }
+          tick = sim.step(tick, 2);
+          drive(gap ? nullptr : &use, true, nullptr);
+          if (!sim->stg_fire) { fail("the wide load does not issue"); continue; }
+          tick = sim.step(tick, 2);
+          for (uint32_t g = 0; g < gap; ++g) {
+            drive(nullptr, true, nullptr);
+            tick = sim.step(tick, 2);
+          }
+          if (gap) {
+            drive(&use, true, nullptr);
+            if (!sim->in_ready) { fail("the user is not staged"); continue; }
+            tick = sim.step(tick, 2);
+          }
+          // the user waits for the group's writeback, or issues at once
+          bool fired = false;
+          for (int c = 0; c < 4 && !fired; ++c) {
+            drive(nullptr, true, nullptr);
+            if (!sim->stg_valid) { fail("the user is not staged"); break; }
+            if (sim->operands_ready != !in_group) {
+              fail(in_group ? "issues while the group's write is in flight" : "waits on a register outside the group");
+            }
+            fired = sim->stg_fire;
+            tick = sim.step(tick, 2);
+          }
+          if (in_group && !fired) {
+            inflight_t w{wl.rd, wl.grp, 0};
+            drive(nullptr, true, &w);
+            fired = sim->stg_fire;
+            tick = sim.step(tick, 2);
+            if (!fired) {
+              drive(nullptr, true, nullptr);
+              fired = sim->stg_fire;
+              tick = sim.step(tick, 2);
+            }
+            if (!fired) {
+              fail("still waits after the group's writeback");
+            }
+          }
+        }
+      }
+    }
+  }
+  std::printf("  wide-load groups: %s\n", errors ? "FAILED" : "passed");
+  return errors;
+}
+
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   std::printf("scoreboard table: %u registers, %s\n", kRegs,
@@ -261,6 +363,9 @@ int main(int argc, char **argv) {
   indep = true;
   for (auto lat : lats) {
     errors += run(seed++, 50000, kRegs, lat);
+  }
+  if (kWide) {
+    errors += run_wide_groups();
   }
   std::printf("  %lu instructions issued, %lu ready and %lu table-full staged cycles\n",
               (unsigned long)issued, (unsigned long)ready_cycles, (unsigned long)full_cycles);
