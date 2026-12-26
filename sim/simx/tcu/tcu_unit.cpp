@@ -3695,7 +3695,8 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       if (needs_setup && uop_index == 0) {
         uop_instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs,
                                         fmt_s, fmt_d, 0, 0, 0, 1, 0, 1, 0, 0, 0});
-        uop_instr->set_src_reg(0, a0, RegType::Integer);
+        // A is in registers (a setup uop implies it), so only the B
+        // descriptor is read, as the RTL setup uop (used_rs[0] = 0).
         uop_instr->set_src_reg(1, a1, RegType::Integer);
         uop_instr->set_fu_lock(false);
         uop_instr->set_fu_unlock(false);

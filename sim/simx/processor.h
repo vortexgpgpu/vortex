@@ -33,6 +33,11 @@ public:
 
   int run();
 
+  // End the simulation for good: a run() in progress returns after its
+  // current cycle, and later ones after their first. For a host going away
+  // with a launch still running (see SimPlatform::shutdown).
+  void shutdown();
+
   // Advance the simulator by one cycle. On the first call after a
   // reset() (or on the very first call), the KMU is started so warps
   // dispatch into the cluster. Returns true while work remains

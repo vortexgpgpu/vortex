@@ -48,6 +48,7 @@
 #ifdef VX_CFG_ICACHE_L0_ENABLE
 #include "icache_l0.h"
 #endif
+#include "dcr_flush.h"
 #ifdef VX_CFG_EXT_TCU_ENABLE
 #include "tcu_unit.h"
 #endif
@@ -309,17 +310,19 @@ public:
     // dcache takes the injection on the first port only; a shared one on every
     // port, each carrying its own token behind its stores.
     constexpr bool dcache_private = (VX_CFG_SOCKET_SIZE == VX_CFG_NUM_DCACHES);
-    dcache_flush_bufs_.resize(dcache_private ? 1 : dc_req_out.size());
-    for (uint32_t p = 0; p < dcache_flush_bufs_.size(); ++p) {
-      snprintf(sname, 100, "%s-dcache_flush_buf%d", name.c_str(), p);
-      dcache_flush_bufs_.at(p) = TxBuffer<MemReq>::Create(sname, 2);
-      dc_req_out.at(p)->bind(&dcache_flush_bufs_.at(p)->In);
+    dcache_flushes_.resize(dcache_private ? 1 : dc_req_out.size());
+    for (uint32_t p = 0; p < dcache_flushes_.size(); ++p) {
+      snprintf(sname, 100, "%s-dcache_flush%d", name.c_str(), p);
+      dcache_flushes_.at(p) = DcrFlush::Create(sname, [this]() { return this->dcache_flush_gate(); });
+      dc_req_out.at(p)->bind(&dcache_flushes_.at(p)->ReqIn);
 #ifdef FENCE_DCACHE_PATH
       if (DCACHE_PATH_FENCED) {
         dcache_buf_feeds_.push_back(dc_req_out.at(p));
       }
 #endif
-      dc_req_out.at(p) = &dcache_flush_bufs_.at(p)->Out;
+      dc_req_out.at(p) = &dcache_flushes_.at(p)->ReqOut;
+      dcache_flushes_.at(p)->RspOut.bind(dc_rsp_in.at(p));
+      dc_rsp_in.at(p) = &dcache_flushes_.at(p)->RspIn;
     }
 
     // The icache's ports: the frontend slices', or with the L0 the one port
@@ -1072,11 +1075,9 @@ public:
     trace->op_type     = instr->get_op_type();
     trace->dst_reg     = instr->get_dest_reg();
     trace->dst_bytesel = instr->get_dst_bytesel();
-  #ifdef LSU_WIDE_ENABLE
-    if (auto la = std::get_if<IntrLsuArgs>(&instr->get_args()); la && la->wide) {
-      trace->dst_cnt = la->wide;
-    }
-  #endif
+#ifdef WB_GROUP_ENABLE
+    trace->dst_cnt = instr->get_dest_count();
+#endif
     for (uint32_t i = 0; i < NUM_SRC_REGS; ++i) {
       trace->src_regs[i] = instr->get_src_reg(i);
     }
@@ -1782,6 +1783,37 @@ public:
     return true;
   }
 
+  // Stores are ack-less and lag warp exit, so the dcache flush waits
+  // until every store of the core has left its LSU paths. Past the core one may
+  // still be parked in the core's dMMU lanes (VM) or crossing the link to the
+  // dcache, where a token on another lane would overtake it: the flush also
+  // waits for those lanes.
+  bool dcache_flush_gate() const {
+    if (!this->lsu_drained() || !this->mem_req_drained((1u << VX_CFG_NUM_LSU_BLOCKS) - 1)) {
+      return false;
+    }
+#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0)
+    return std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->dcache_path_idle();
+#else
+    return true;
+#endif
+  }
+
+  void dcache_flush_begin(uint32_t fence_op) {
+    for (auto &flush : dcache_flushes_) {
+      flush->arm(fence_op);
+    }
+  }
+
+  bool dcache_flush_done() const {
+    for (auto &flush : dcache_flushes_) {
+      if (!flush->done()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {
     // tag arrives as (mpm_class << 6) | mpm_tag_idx after socket strips core_id
     switch (addr) {
@@ -1884,7 +1916,7 @@ private:
   std::vector<MemCoalescer::Ptr> mem_coalescers_;
   // Without a coalescer, the per-block lane adapters into the data cache.
   std::vector<LsuMemAdapter::Ptr> dcache_adapters_;
-  std::vector<TxBuffer<MemReq>::Ptr> dcache_flush_bufs_;
+  std::vector<DcrFlush::Ptr> dcache_flushes_;
 #ifdef FENCE_DCACHE_PATH
   // The ports that feed the data-cache output buffers.
   std::vector<SimPortOut<MemReq> *> dcache_buf_feeds_;
@@ -2054,6 +2086,14 @@ bool Core::running() const {
 
 bool Core::mem_req_drained(uint32_t blocks) const {
   return impl_->mem_req_drained(blocks);
+}
+
+void Core::dcache_flush_begin(uint32_t fence_op) {
+  impl_->dcache_flush_begin(fence_op);
+}
+
+bool Core::dcache_flush_done() const {
+  return impl_->dcache_flush_done();
 }
 
 void Core::resume(uint32_t wid) {
