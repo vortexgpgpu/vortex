@@ -31,14 +31,18 @@
 //
 //   SLOTS    RTU_NUM_SLOTS traversals in flight, P per core served.
 //            A slot owns NUM_LANES contexts (NUM_CTX = NUM_SLOTS * NUM_LANES)
-//            inside the scheduler; here it is a small descriptor: the staging
-//            pointer, the warp identity, and a record-walk FSM. The fill engine
-//            claims a free slot of the trace's core for a staged ray and streams
+//            inside the scheduler, or, with RTU_CTX_POOL_ENABLE, its lanes take
+//            contexts from a pool of NUM_CTX as their rays land and a launch
+//            waits for the pool to hold its lanes; here it is a small
+//            descriptor: the staging pointer, the warp identity, and a
+//            record-walk FSM. The fill engine claims a free slot of the trace's core for a staged ray and streams
 //            the per-lane rays into the scheduler's ray store, lane by lane — each
 //            lane starts traversing as its ray lands. A staged trace may claim a
 //            slot only while the core's free slots cover its warp's remaining
 //            claim (free >= min(D, P) - k for a warp holding k slots), so traces
-//            without nesting traverse one per core. A warp may hold more open
+//            without nesting traverse one per core; with RTU_CTX_POOL_ENABLE the rule
+//            is shared: a warp holding none needs more than RSV = min(1,
+//            P - 1) free and a warp holding one any free slot. A warp may hold more open
 //            traces (D) than its core has slots: a nested trace that finds none
 //            free has a parked one evicted (below).
 //
@@ -151,18 +155,31 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 
     // ── the slot pool ─────────────────────────────────────────────────
     localparam NUM_SLOTS = `VX_CFG_RTU_NUM_SLOTS;
-    localparam NUM_CTX   = NUM_SLOTS * NUM_LANES;
+`ifdef VX_CFG_RTU_CTX_POOL_ENABLE
+    localparam CTX_POOL  = 1;
+`else
+    localparam CTX_POOL  = 0;
+`endif
+    localparam NUM_CTX   = `VX_CFG_RTU_NUM_CTX;
+    localparam NUM_TL    = NUM_SLOTS * NUM_LANES;   // the trace lanes {slot, lane}
     localparam SLOT_W    = `LOG2UP(NUM_SLOTS);
     localparam CTX_TAG_W = `LOG2UP(NUM_CTX);
+    localparam TL_W      = `LOG2UP(NUM_TL);
     localparam LANE_W    = `LOG2UP(NUM_LANES);
+    localparam NLW       = `CLOG2(NUM_LANES+1);
+    localparam AVW       = `CLOG2(NUM_CTX+1);
 
-    `STATIC_ASSERT((`VX_CFG_RTU_NUM_CTX == NUM_CTX),
+    `STATIC_ASSERT((CTX_POOL != 0) || (NUM_CTX == NUM_TL),
         ("VX_CFG_RTU_NUM_CTX must equal RTU_NUM_SLOTS * NUM_THREADS: a slot owns its contexts"))
+    `STATIC_ASSERT((CTX_POOL == 0) || (((NUM_CTX % NUM_LANES) == 0) && (NUM_CTX >= NUM_LANES)),
+        ("the RTU context pool must take a whole warp, in whole warps"))
     `STATIC_ASSERT(((NUM_SLOTS % NUM_SRCS) == 0),
         ("RTU slots must be a whole number per core served"))
     // slots per core served, and how many of them one warp's traces can claim
     localparam P         = NUM_SLOTS / NUM_SRCS;
     localparam KEEP      = (D < P) ? D : P;
+    // the shared reserve rule follows the context pool (a pure win there)
+    localparam SHARED_RSV = CTX_POOL;
 
     // MERGE_DEPTH — the MSHR file that merges duplicate node fetches. This core
     // issues one request per context per fetch (per-context tags), which is
@@ -245,7 +262,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire [SLOT_W-1:0]          ss_slot;
     wire [NUM_LANES-1:0]       ss_mask;
     wire                       rw_valid;
-    wire [CTX_TAG_W-1:0]       rw_ctx;
+    wire [TL_W-1:0]            rw_tl;
     wire [RTU_RAY_BEATS*32-1:0] rw_data;
     wire [15:0]                rw_flags;
     wire [7:0]                 rw_cull;
@@ -264,12 +281,12 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire [NUM_LANES*32-1:0]    sd_data;
     wire [NUM_LANES-1:0]       sd_mask;
     wire                       cl_valid, cl_ready;   // its lanes' walk state
-    wire [CTX_TAG_W-1:0]       cl_ctx;
+    wire [TL_W-1:0]            cl_tl;
     wire [31:0]                cl_yld_t, cl_yld_ki, cl_yld_ko;
 
     wire [NUM_SLOTS-1:0]       sch_busy, sch_done, sch_yield;
-    wire [NUM_CTX-1:0]         sch_hit, sch_yld, sch_attrv, sch_objv, sch_prs;
-    wire [NUM_CTX-1:0][RTU_CB_TYPE_BITS-1:0] sch_cbtype;
+    wire [NUM_TL-1:0]          sch_hit, sch_yld, sch_attrv, sch_objv, sch_prs;
+    wire [NUM_TL-1:0][RTU_CB_TYPE_BITS-1:0] sch_cbtype;
     // the same flags slot by slot: a slot's lanes are one slot-indexed select
     wire [NUM_SLOTS-1:0][NUM_LANES-1:0] sch_hit_s, sch_yld_s, sch_attrv_s, sch_objv_s, sch_prs_s;
     wire [NUM_SLOTS-1:0][NUM_LANES-1:0][RTU_CB_TYPE_BITS-1:0] sch_cbtype_s;
@@ -280,8 +297,11 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     assign sch_prs_s    = sch_prs;
     assign sch_cbtype_s = sch_cbtype;
     wire [NUM_SLOTS-1:0]       sch_resume;
-    wire [NUM_CTX-1:0][RTU_CB_ACTION_BITS-1:0] sch_action;
-    wire [NUM_CTX-1:0]         sch_answered;
+    wire [NUM_TL-1:0][RTU_CB_ACTION_BITS-1:0] sch_action;
+    wire [NUM_TL-1:0]          sch_answered;
+    wire                       ctx_resv_valid;
+    wire [NLW-1:0]             ctx_resv_cnt;
+    wire [AVW-1:0]             ctx_avail;
 
     localparam WS_ADDRW = SLOT_W + RTU_WS_WORD_BITS;
     localparam ROW_BITS = NUM_LANES * 32;
@@ -307,7 +327,9 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     VX_rtu_scheduler #(
         .INSTANCE_ID (INSTANCE_ID),
         .NUM_SLOTS   (NUM_SLOTS),
-        .NUM_CTX     (NUM_CTX)
+        .NUM_CTX     (NUM_CTX),
+        .NUM_LANES   (NUM_LANES),
+        .CTX_POOL    (CTX_POOL)
     ) scheduler (
         .clk              (clk),
         .reset            (reset),
@@ -318,7 +340,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .slot_start_slot  (ss_slot),
         .slot_start_mask  (ss_mask),
         .ray_wr_valid     (rw_valid),
-        .ray_wr_ctx       (rw_ctx),
+        .ray_wr_tl        (rw_tl),
         .ray_wr_data      (rw_data),
         .ray_wr_flags     (rw_flags),
         .ray_wr_cull      (rw_cull),
@@ -341,11 +363,14 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .seed_load_data   (sd_data),
         .seed_load_mask   (sd_mask),
         .ctx_load_valid   (cl_valid),
-        .ctx_load_ctx     (cl_ctx),
+        .ctx_load_tl      (cl_tl),
         .ctx_load_yld_t   (cl_yld_t),
         .ctx_load_yld_ki  (cl_yld_ki),
         .ctx_load_yld_ko  (cl_yld_ko),
         .ctx_load_ready   (cl_ready),
+        .ctx_resv_valid   (ctx_resv_valid),
+        .ctx_resv_cnt     (ctx_resv_cnt),
+        .ctx_avail        (ctx_avail),
         .busy             (sch_busy),
         .done             (sch_done),
         .yield            (sch_yield),
@@ -598,6 +623,8 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_STG-1:0]   grantable_r;
     reg [NUM_SLOTS-1:0] single_r;
 
+    wire [NUM_STG-1:0] ctx_fit;   // the context pool holds the entry's lanes (g_ctx_resv)
+
     for (genvar i = 0; i < NUM_STG; ++i) begin : g_grantable
         localparam SRC = i / H;
         localparam CNTW = `CLOG2(P + 1);
@@ -611,8 +638,17 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         wire [CNTW-1:0] n_free, n_held;
         `POP_COUNT(n_free, part_free);
         `POP_COUNT(n_held, part_held);
+        wire slot_ok;
+        if (SHARED_RSV != 0) begin : g_shared
+            // the core's one reserve: one slot (none when the core has one)
+            localparam RSV = (1 < P) ? 1 : (P - 1);
+            `UNUSED_PARAM (KEEP)
+            assign slot_ok = (n_held != '0) || (n_free > CNTW'(RSV));
+        end else begin : g_per_warp
+            assign slot_ok = ((n_free + n_held) >= CNTW'(KEEP));
+        end
         always @(posedge clk) begin
-            grantable_r[i] <= (n_free != '0) && ((n_free + n_held) >= CNTW'(KEEP));
+            grantable_r[i] <= (n_free != '0) && slot_ok && ctx_fit[i];
         end
     end
 
@@ -844,6 +880,42 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // no launch beside a FLUSH, so a flushed entry is never the one being claimed
     wire fill_launch = (fstate == F_IDLE) && fill_stg_valid && fill_slot_valid && ~is_flush;
 
+    // With the context pool a launch (a spilled trace's too) also waits for
+    // the pool to hold all its lanes: it reserves them at the launch.
+    if (CTX_POOL != 0) begin : g_ctx_resv
+        reg [NUM_STG-1:0][NLW-1:0] stg_nlanes;   // the arm's lane count
+        wire [NUM_LANES-1:0] arm_mask = rtu_bus_w.arm_data.mask;
+        wire [NLW-1:0] arm_nlanes;
+        `POP_COUNT(arm_nlanes, arm_mask);
+        always @(posedge clk) begin
+            if (arm_fire) begin
+                stg_nlanes[arm_stg_idx] <= arm_nlanes;
+            end
+        end
+        for (genvar i = 0; i < NUM_STG; ++i) begin : g_fit
+            assign ctx_fit[i] = (AVW'(stg_nlanes[i]) <= ctx_avail);
+        end
+        // registered: launches are a whole fill apart, so the next launch's
+        // test sees this one's reservation
+        reg            resv_valid_r;
+        reg [NLW-1:0]  resv_cnt_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                resv_valid_r <= 1'b0;
+            end else begin
+                resv_valid_r <= fill_launch;
+            end
+            resv_cnt_r <= stg_nlanes[fill_stg_pick];
+        end
+        assign ctx_resv_valid = resv_valid_r;
+        assign ctx_resv_cnt   = resv_cnt_r;
+    end else begin : g_ctx_resv
+        assign ctx_fit        = '1;
+        assign ctx_resv_valid = 1'b0;
+        assign ctx_resv_cnt   = '0;
+        `UNUSED_VAR (ctx_avail)
+    end
+
     // The copies take the entry's next value: the launch that hands a slot its
     // entry, else the slot's own entry, each with an arm landing on it this
     // cycle (and, at the launch, a spilled terminal's release). Every other
@@ -888,7 +960,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // straight off the RAM
     wire [31:0] fill_tmax = fill_pl ? fill_asm[RTU_RAY_BEATS - 1] : fill_word;
     assign rw_valid = fill_lane_done;
-    assign rw_ctx   = CTX_TAG_W'((32'(fill_slot) * NUM_LANES) + 32'(fill_lane));
+    assign rw_tl    = TL_W'((32'(fill_slot) * NUM_LANES) + 32'(fill_lane));
     assign rw_data  = {fill_tmax, fill_asm[RTU_RAY_BEATS-2:0]};
     assign rw_flags = fill_pl ? fill_asm[RTU_BEAT_PL_CFG][15:0]  : fill_flags;
     assign rw_cull  = fill_pl ? fill_asm[RTU_BEAT_PL_CFG][23:16] : fill_cull;
@@ -1427,7 +1499,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 
     // a restored candidate's lanes' walk state, from the rows just read
     assign cl_valid  = (wb_state == WB_CX_LD) && rst_yld[cx_lane];
-    assign cl_ctx    = CTX_TAG_W'((32'(rst_slot) * NUM_LANES) + 32'(cx_lane));
+    assign cl_tl     = TL_W'((32'(rst_slot) * NUM_LANES) + 32'(cx_lane));
     assign cl_yld_t  = wb_d1[32'(cx_lane)*32 +: 32];
     assign cl_yld_ki = wb_d2[32'(cx_lane)*32 +: 32];
     assign cl_yld_ko = wb_ds[cx_lane];
@@ -1471,7 +1543,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     end
 
     // ── control ───────────────────────────────────────────────────────
-    integer i;
     always_ff @(posedge clk) begin
         if (reset) begin
             tstate       <= '0;   // T_IDLE
@@ -1557,7 +1628,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 
             // ── the CONTINUE beats ────────────────────────────────────
             if (cont_beat0) begin
-                for (i = 0; i < NUM_LANES; ++i) begin
+                for (integer i = 0; i < NUM_LANES; ++i) begin
                     cont_action[cont_slot][i] <= rtu_bus_w.req_data.cb_action[i];
                 end
                 cont_lanes[cont_slot] <= rtu_bus_w.req_data.lanes;
@@ -1900,7 +1971,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
             if (rst_rsp_fire) begin
                 rst_rsp_cnt <= rst_rsp_cnt + $bits(rst_rsp_cnt)'(1);
                 if (rst_rsp_flags) begin
-                    for (i = 0; i < NUM_LANES; ++i) begin
+                    for (integer i = 0; i < NUM_LANES; ++i) begin
                         if (rst_part_mask[i]) begin
                             rst_flags[i] <= rst_row_data[i*32 +: FLAG_BITS];
                         end
@@ -2181,5 +2252,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         end
     end
 `endif
+
 
 endmodule

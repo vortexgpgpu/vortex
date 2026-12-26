@@ -9,6 +9,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[RTU context pool](docs/designs/ray_tracing_architecture.md#33--slot-pool-and-fill-engine) (`VX_CFG_RTU_CTX_POOL_ENABLE`, off).** The
+  slots share the contexts; a core keeps one slot reserve for all its warps and BVH scenes walk in fused steps (2 passes a node).
+  *Why:* RTL at 1 SM, 5 slots: 2.37–2.76× fewer cycles per ray than without the pool, for +5.8% LUT; same Fmax.
+- **[RTU front-end lanes](docs/designs/ray_tracing_architecture.md#411-front-end-lanes-vx_cfg_rtu_fe_width).** Width 2
+  (`VX_CFG_RTU_FE_WIDTH`, with the pool and a BVH scene) runs two banked walker pipelines, each with its own box PE. *Why:* one
+  walk step per cycle bounds fused walks; RTL at 1 SM runs 1.70–1.94× fewer cycles per ray for +24.5% LUT and +41 BRAM.
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.

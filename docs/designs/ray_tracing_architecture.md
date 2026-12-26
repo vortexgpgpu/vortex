@@ -47,7 +47,7 @@ It is a RISC-V extension under `custom1` (opcode `0x2B`), built with
 | terminal / candidate | a record that ends the lane's walk (`DONE_HIT`, `DONE_MISS`) or hands a hit to the shader for a decision (`YIELD_ANYHIT`, `YIELD_PROC`) |
 | proceed loop | the shader's `vx_rt_wait` / `vx_rt_continue` loop over candidates, the Vulkan `rayQueryProceedEXT` loop |
 | staging entry | the RTU-side home of one trace's ray; `TRACE_DEPTH` (D) per warp |
-| slot | a traversal in progress; owns one **context** per lane |
+| slot | a traversal in progress; owns one **context** per lane, or with `RTU_CTX_POOL_ENABLE` takes them from a shared pool |
 | context | one lane's walk state, an address in context-indexed RAMs |
 | CW-BVH | compressed-wide BVH, 4 or 6 children per node, child boxes quantized to 8 bits |
 | RTCache | the socket's private cache for BVH reads and spill writes |
@@ -269,6 +269,29 @@ staged trace whose warp already holds k slots claims one only while the core
 has at least min(D, P) − k free. Without nesting, this keeps one traversal per
 warp.
 
+**Shared reserve (with `VX_CFG_RTU_CTX_POOL_ENABLE`).** The per-warp
+rule keeps D − 1 slots spare behind every traversing warp: at D = 4, P = 5 two
+warps traverse and three slots wait for nested traces that ray queries without
+nesting never open. Under the context pool the core keeps one reserve for all
+its warps instead: a trace whose warp holds none of the core's slots launches
+while more than RSV = min(1, P − 1) are free, and one whose warp holds a slot
+launches into any free slot. P − RSV warps traverse, and a
+nested trace finds a slot without an eviction while the reserve lasts. At
+RSV = 1 and P ≤ 2 the two rules admit the same traces.
+
+- *Deadlock:* lazy eviction is unchanged and does not depend on the rule: a
+  trace the rule holds back, with no other trace ready, evicts the lowest
+  parked, unpinned slot of its core once every occupied slot is parked. A slot
+  that is not parked parks or frees on its own (a walk waits only on memory; a
+  fill, write-back or restore is bounded), and a pinned slot was brought back
+  for a WAIT or CONTINUE the unit already holds, so it is served without
+  another slot. Each eviction frees one slot, and RSV < P, so the trace held
+  back is admitted after at most P evictions.
+- *Starvation:* traces launch lowest staging entry first, as with the per-warp
+  rule, which also lets a warp holding k slots in at a lower count
+  (min(D, P) − k) than a warp holding none. The shared rule keeps that shape
+  with 1 and RSV + 1.
+
 **Lazy eviction.** A parked trace (record held, candidate awaiting CONTINUE,
 or terminal delivered but not consumed) keeps its slot. Only when a staged
 trace is held back and every occupied slot of its core holds a parked trace is
@@ -287,6 +310,51 @@ parks as it was. This is what makes nested
 traces, side-by-side queries and workgroup barriers with traces open
 deadlock-free at P = 1.
 
+**Context pool (`VX_CFG_RTU_CTX_POOL_ENABLE`, off by default).** With the pool, the
+`NUM_CTX` contexts are shared by the slots, which then only bound the open
+traces (`NUM_CTX` a whole number of warps, any `NUM_SLOTS`). The per-lane
+record flags stay indexed by trace lane {slot, lane}; the walk state is per
+context.
+
+- *Take:* a landing ray takes the lowest free context (a registered priority
+  pick; rays land a lane's beats apart). A {slot, lane} → context LUTRAM
+  serves a restored lane's walk state, and a context → {slot, lane} register
+  file gives EXEC the lane whose flags it updates.
+- *Give back:* a context returns when its walk ends with no candidate left to
+  answer for, when its lane's CONTINUE answers without a re-walk, when its slot
+  is evicted, or when its restored slot comes back with no candidate in that
+  lane. A yielded lane keeps its context across the CONTINUE, and the re-walk
+  walks in it again.
+- *Admission:* a launch (fresh or a spilled trace coming back) also waits for
+  the pool to hold all its lanes, and reserves them at the launch (warp-atomic
+  admission). Its releasers never wait on a context: a walk ends, a CONTINUE
+  answers, or the eviction rule above, which counts a launch short of contexts
+  as held back, frees what parked traces hold.
+- *Front end:* SELECT picks among groups of `NUM_THREADS` contexts instead of
+  slots (§3.4), with a round-robin per group. One rotation shared by the groups
+  can fall into step with the group rotation, and then the same few contexts
+  of each group win every time.
+- *Collector waiters:* a DISPATCH that finds every box-collector entry taken
+  parks its context instead of retrying. While an entry is free, one parked
+  context a cycle is woken, round-robin, to retry. With 128 walks resident,
+  retries would take most SELECT turns from the entry owners that must feed
+  and free their entries.
+- *Collector size:* with the pool the walks need `VX_CFG_RTU_COLL_SIZE` = 64.
+  At 16 entries the RTL runs 1.19–1.27× SimX, which does not cap the
+  collector; at 64 it is within 3%. Without the pool, 16 entries already
+  cost the RTL 1.07–1.16× over SimX; 64 close that gap too.
+- *Cost (Beacon, `rtu` key):* the pool logic is small: +9.2K LUT and
+  +3.8K LUTRAM at 4 slots, with no deeper path. Each slot costs about 9.1K
+  LUT of per-slot record logic. The per-lane seed and record state is written
+  one decoded word at a time and read through slot-major views, so a slot adds
+  rows, not a mux in front of every lane. Depth stays at 17 levels up to
+  5 slots; at 8 slots the core's slot state machine (staging pick → fill
+  launch → trace state) reaches 21. The pool gains nothing at 4 slots (a slot
+  per warp of contexts); 5 slots give about 95% of the gain of 8, 6 about
+  99%, and 8 the same as 16. With 64 entries, 5 slots cost 210.1K LUT against
+  191.7K without the pool (+9.6%), both at 17 levels; ASIC Fmax 1,001 MHz
+  against 1,079 MHz for the 4-slot core with 16 entries.
+
 **Leaked traces.** A warp that starts a new program with a trace open sends a
 FLUSH per open handle; the core drops each trace once nothing of it is in
 flight, writes no record, and answers FLUSHED.
@@ -302,7 +370,7 @@ identity instance). All per-context state is a row of context-indexed RAMs
 
 | Stage | Work |
 |---|---|
-| SELECT | pick a ready context (wake bit set) round-robin within a slot chosen the cycle before; issue every context-RAM read |
+| SELECT | pick a ready context (wake bit set) round-robin within a group of `NUM_THREADS` contexts (a slot's, without the pool) chosen the cycle before; issue every context-RAM read |
 | ALIGN | capture the RAM outputs; compute the absolute structure address; snapshot the box-collector head |
 | EXEC | byte-align and decode the fetched node, advance the context's state machine (setup, header, node, box feed/collect, stack push/pop, triangle/instance/procedural leaf loops, done), drive one PE or memory request, write the context back |
 
@@ -313,13 +381,30 @@ plain write-first RAM. Events (memory response, PE result, ray launch) carry
 the context id and set its wake bit. A busy port or a full queue re-arms the
 wake bit to retry: there is no stall network.
 
-**Node order.** The box collector holds 16 node collections in flight; each
-insertion-sorts its node's hit children by `t` as the box PE returns them, so
-descent is nearest first. A node takes an entry at its dispatch and gives it
-back at its last push; a dispatch that finds none free re-arms and retries.
+**Node order.** The box collector holds `VX_CFG_RTU_COLL_SIZE` (16) node
+collections in flight; each insertion-sorts its node's hit children by `t` as
+the box PE returns them, so descent is nearest first. A node takes an entry at
+its dispatch and gives it back at its last push; a dispatch that finds none
+free re-arms and retries.
+
+With fused walk steps (§4.10) the collector is split into a bank per box PE;
+at `VX_CFG_RTU_FE_WIDTH` = 2 entry `c` belongs to PE and lane
+`c / (COLL_SIZE / 2)`, and a lane's DISPATCH takes an entry in its own bank.
+
+**Front-end lanes.** `VX_CFG_RTU_FE_WIDTH` = 2 (with the pool and a BVH scene)
+builds the three stages twice. Lane `b` walks the contexts whose index is `b`
+modulo 2, from its own bank of every context-indexed RAM, so each bank keeps
+one read and one write port. Both lanes take the same group, chosen while
+it holds a ready context in each bank. Each lane has its own reciprocal unit,
+commit queue, box PE, feed lane and collector half. The memory port and the
+triangle and transform PEs are shared. When both lanes want one of them in the
+same cycle, the turn alternates. A fetch that loses waits in its lane's
+two-entry request buffer. A pass that loses a PE is refused and re-arms its
+wake bit (§4.11).
 
 **Short stack with restart.** Each context has a stack of `RTU_STACK_DEPTH`
-(16) entries. A child that does not fit is dropped and recorded; the walk then
+(16) entries; with fused steps each entry is a row holding a node's
+unvisited sorted children (§4.10). A child that does not fit is dropped and recorded; the walk then
 only descends, and where it would pop it restarts from the root along the
 dropped child's rank path (its child rank at each level). Every node before
 that path has been visited, a tightened `best_t` only culls a suffix of a
@@ -460,7 +545,8 @@ with 1 slot; at NT = 16 that is 16 contexts.
 - **Problem:** a PE per lane would build `NUM_CTX` box and triangle units.
 - **Mechanism:** ⑤a has one box PE, one triangle PE, one transform and one
   reciprocal unit per RTU core, fully pipelined, shared by all contexts;
-  results return tagged with the context id.
+  results return tagged with the context id. `VX_CFG_RTU_FE_WIDTH` = 2
+  builds a box PE and a reciprocal unit per front-end lane (§4.11).
 - **Gain:** 1 box PE and 1 triangle PE per RTU core instead of `NUM_CTX`
   (16 at NT = 16).
 - **Cost:** one box test and one triangle test per cycle per RTU core
@@ -484,10 +570,11 @@ with 1 slot; at NT = 16 that is 16 contexts.
 - **Problem:** visiting children in node order finds the nearest hit late, so
   the walk tests boxes and triangles behind it.
 - **Mechanism:** ④'s box collector insertion-sorts each node's hit children by
-  entry `t` (16 nodes in flight); the walk descends nearest first and culls
-  every box beyond the committed `best_t`.
+  entry `t` (`VX_CFG_RTU_COLL_SIZE` nodes in flight, 16 by default); the walk
+  descends nearest first and culls every box beyond the committed `best_t`.
 - **Gain:** not measured; `RTU_BOX_TESTS` and `RTU_TRI_TESTS` per ray show it.
-- **Cost:** a 16-node collector.
+- **Cost:** a `VX_CFG_RTU_COLL_SIZE`-node collector; 64 nodes cost +12.9K LUT
+  and +12.9K FF over 16, at the same depth.
 
 ### 4.5 Short stack with restart
 
@@ -534,7 +621,7 @@ with 1 slot; at NT = 16 that is 16 contexts.
 
 | where | technique |
 |---|---|
-| ④ SELECT | the round-robin arbiter works on the next-cycle wake vector and its grant is registered, so every context-RAM address comes from flops; the EXEC self-wake and box-collection completion are registered first, so a context woken in another slot is seen one cycle later |
+| ④ SELECT | the round-robin arbiter works on the next-cycle wake vector and its grant is registered, so every context-RAM address comes from flops; the EXEC self-wake and box-collection completion are registered first, so a context woken in another group is seen one cycle later |
 | ④ collector | the insertion slot is the first zero of a thermometer ("entries with `t` ≤ incoming" is a prefix of ones): a neighbouring-bit decode, no popcount; the box PE presents its tag one stage early (`tag_out_pre`), so the collector row is selected a cycle ahead |
 | ④ ALIGN | the pruning bound `Y` is formed on the bit pattern (`box_tmax_q`), bit for bit as SimX `box_cull_t` |
 | ① ⑦ front end | the handle of a WAIT or CONTINUE and each lane's handle lookups go through one priority tree over the lanes, with no lane index decoded |
@@ -546,8 +633,9 @@ latency across slots.
 
 ### 4.9 Performance model
 
-**Throughput model.** Per RTU core: one walk step per cycle, one box test and
-one triangle test per cycle. A context waiting on memory or a PE yields the
+**Throughput model.** Per RTU core: one walk step per cycle (one per
+front-end lane with `VX_CFG_RTU_FE_WIDTH`), one box test (one per lane),
+one triangle test and one node fetch per cycle. A context waiting on memory or a PE yields the
 pipeline to the other `NUM_CTX − 1` contexts, so latency is hidden while enough
 lanes are resident. The serial points are knobs:
 
@@ -555,8 +643,9 @@ lanes are resident. The serial points are knobs:
 |---|---|---|
 | concurrent traces | slot pool, P per core | `VX_CFG_RTU_NUM_SLOTS` |
 | traces per warp | staging entries | `VX_CFG_RTU_TRACE_DEPTH` |
-| lanes per trace | one context per thread | `NUM_CTX = NUM_SLOTS × NUM_THREADS` |
+| lanes per trace | one context per thread; with the pool, per landed ray | `NUM_CTX = NUM_SLOTS × NUM_THREADS`, or the pool's size with `VX_CFG_RTU_CTX_POOL_ENABLE` |
 | cores per RTU core | static bus binding | `SOCKET_SIZE / NUM_RTU_CORES` |
+| walk steps per cycle | front-end lanes per RTU core | `VX_CFG_RTU_FE_WIDTH` |
 | traversal engines | RTU cores per socket | `VX_CFG_NUM_RTU_CORES` |
 | node bandwidth | RTCache banks × instances | `VX_CFG_RTCACHE_NUM_BANKS`, `VX_CFG_NUM_RTCACHES` |
 | tree width | 4-ary or 6-ary nodes | `VX_CFG_RTU_BVH_WIDTH` |
@@ -593,6 +682,100 @@ Invariants: `RTU_HITS ≤ RTU_RAYS`, `RTU_BUSY ≤ cycles`. The set holds what a
 BVH unit has; slot occupancy, restarts and front-end steps stay in SimX
 `PerfStats` (`VX_RTU_STATS=1`).
 
+### 4.10 Fused walk steps (`VX_CFG_RTU_CTX_POOL_ENABLE`, BVH scenes)
+
+- **Problem:** an internal node takes about 9 EXEC passes: request, take of
+  the line, dispatch, one feed pass per child, wait, one push pass per
+  sibling, pop. With 128 walks resident the single EXEC lane is the limit,
+  not memory or the PEs.
+- **Mechanism:**
+  - *Selection:* not a knob. The pool builds them for a BVH scene
+    (`VX_CFG_RTU_BVH_WIDTH` > 0), the only walk it has there; a flat scene
+    has no internal nodes and keeps the pass-per-state walk.
+  - *Feed lane:* DISPATCH hands the whole node to
+    [`VX_rtu_box_feed`](../../hw/rtl/rtu/VX_rtu_box_feed.sv) in one pass, a
+    4-deep FIFO of node jobs in front of the lane's box PE; it forms the
+    node's pruning bound once, at the take, and feeds one child per cycle. A
+    procedural leaf's raw box is a one-child job.
+  - *Collector banks:* each box PE writes only its own bank of the
+    collector, so the insertion sort keeps one write port per entry (§3.4).
+  - *Stack rows:* a stack entry is a row `{level, first, last, offsets}`
+    holding a node's sorted unvisited children. WAIT pushes the siblings
+    as one row (or records the first as dropped) and descends in the same
+    pass; POP takes the row's next child and retires the row with its last.
+  - *Fused passes:* a response that completes a line runs the step that uses
+    it (DISPATCH, the instance step), and every pass that leaves for a fetch
+    issues it at once. The fetch address is formed at ALIGN from the state the
+    pass will take. A refused request retries from the request state.
+  - The last setup pass issues the scene header's request; the header's own
+    pass then requests the root.
+- **Gain** (RTL, 1 SM, 5 slots, pool of 128, 64 entries; cycles per ray,
+  coherent / incoherent): 182.3 → 67.3 (2.71×) / 221.0 → 89.5 (2.47×) with
+  1K triangles, 97.5 → 41.7 (2.34×) / 106.5 → 47.3 (2.25×) with 64, then
+  with two box PEs. One box PE gives 2.22–2.52×; the second adds only
+  1.01–1.08× at one walk step per cycle, so it is built only with a second
+  front-end lane (§4.11). In SimX the row stack with one pass per node's
+  children alone gives 1.17–1.26×, and the fused passes 2.05–2.26× on top.
+  With the shared reserve, the pool's fused walk at width 1 runs 2.37–2.76×
+  fewer cycles per ray than the core without the pool at the same 5 slots
+  and 64 entries (98.0 / 107.9 / 182.6 / 220.0 → 41.3 / 43.6 / 67.1 / 79.6,
+  coh 64 / inc 64 / coh 1K / inc 1K).
+- **Cost** (Beacon, `rtu` key): the fused steps with one box PE cost about
+  +0.6K LUT, +2.4K FF and +3.5 BRAM (stack rows) over the pool's
+  pass-per-state walk, at 17 levels. The pool at width 1 against the core
+  without it (5 slots, 64 entries): 205.1K vs 193.9K LUT (+5.8%), +2.0K FF,
+  +4.5K LUTRAM, +1 BRAM, same DSP, 17 vs 16 levels, the same 243 MHz
+  predicted; ASIC 1,001 MHz.
+
+### 4.11 Front-end lanes (`VX_CFG_RTU_FE_WIDTH`)
+
+- **Problem:** with fused steps (§4.10), 128 resident walks keep the single
+  SELECT/ALIGN/EXEC lane busy on about 95% of busy cycles. The walk is limited
+  to one step per cycle.
+- **Mechanism:**
+  - *Banked lanes:* width 2 builds the three stages twice.
+    - Lane `b` walks the contexts with index `b` mod 2, from its own bank of
+      every context-indexed RAM. Each bank keeps one read port and one write
+      port.
+    - Events (launch, memory response, PE results, reloads) write the bank
+      that their context id names.
+    - Both lanes select from the same group. The group is chosen the cycle
+      before, while it holds a ready context in each bank.
+  - *Per-lane units:* each lane has its own reciprocal unit, commit queue,
+    box PE, feed lane and collector half; lane `b` allocates in half `b`.
+    Width 1 has one box PE: at one walk step per cycle the box tests take
+    0.79 of a PE, so a second PE gains at most 1.08× there.
+    The commit engine takes a whole record from one lane's queue at a time.
+  - *Shared ports:* the memory port and the triangle and transform PEs. When
+    both lanes want a port, it goes to the lane whose turn it is, and the turn
+    passes.
+    - Each lane has a two-entry request buffer, sent in order before the
+      passes' fetches. A fetch is taken while an entry is free after that
+      cycle's send. A lost fetch therefore costs a cycle, not a pass. The
+      second entry halves the refused fetches once the shared reserve fills
+      the front end (1 SM: 1.01–1.03× fewer cycles, +0.2K LUT, +0.1K FF).
+    - A pass that loses a PE runs again. The PE's turn goes by candidacy
+      marked at ALIGN, so its input mux selects on registers.
+- **Gain** (RTL, 1 SM, 5 slots, pool of 128, 64 entries, shared reserve;
+  cycles per ray):
+
+  | | coh 64 | inc 64 | coh 1K | inc 1K |
+  |---|---|---|---|---|
+  | width 1 (one box PE) | 41.3 | 43.6 | 67.1 | 79.6 |
+  | **width 2 (two box PEs)** | **21.3 (1.94×)** | **24.0 (1.82×)** | **35.2 (1.91×)** | **46.9 (1.70×)** |
+
+  RTL is within 0.9–2.9% of SimX at width 2 and 0.7–4.0% at width 1 (coh
+  1K). Before the shared reserve, the lanes alone (two PEs at both widths)
+  gave 1.22–1.68× and the second PE 1.10–1.37× of that at width 2. The
+  request buffer is worth 1.01–1.09× over refusing the losing fetch.
+- **Cost** (Beacon, `rtu` key, against the same core at width 1):
+  - +50.3K LUT (+24.5%), +54.2K FF, +41 BRAM and +35 DSP (the second box PE
+    and reciprocal unit), at 17 levels.
+  - ASIC: 1,001 MHz, unchanged; +21.1% cells.
+  - The BRAM doubles for the context RAMs because a block RAM's size is set
+    by width. A 64-entry bank of the 1,130-bit context store takes as many
+    blocks as the 128-entry RAM did.
+
 ---
 
 ## 5. What are its limits?
@@ -601,7 +784,8 @@ BVH unit has; slot occupancy, restarts and front-end steps stay in SimX
   shader that may hold more (it runs on llvmpipe, see
   [`vortexpipe_architecture.md`](vortexpipe_architecture.md)).
 - **Tree depth:** 63 levels (the rank path's level field is 6 bits); deeper
-  levels cost restarts beyond the 16-entry stack.
+  levels cost restarts beyond the 16-entry stack (16 rows with fused
+  steps).
 - **Scene size:** the host builder refuses scenes over 16 KB. The Vulkan
   encoder has no such limit.
 - **Leaves:** both producers emit one primitive per leaf. Multi-primitive
@@ -628,8 +812,8 @@ BVH unit has; slot occupancy, restarts and front-end steps stay in SimX
 | File | Models |
 |---|---|
 | `rtu_unit.cpp` | the front ends: uop generation, handles, the WAIT protocol against a one-record-per-warp window, one CONTINUE buffer and RESTORE / acknowledgement beat per SFU block |
-| `rtu_core.cpp` | staging, slots and the reservation rule, lazy eviction, fill, held and delivered records, the commit engine and finalise walk ahead of each record, slot-major selection, all four candidate types, RTCache traffic |
-| `rtu_walker.cpp`, `rtu_isect.cpp`, `rtu_classifier.cpp` | the walk as demand-fetch replay (each miss is the hardware's next node fetch), the front-end passes of each step and where it parks on a PE, pushes a commit or holds a box collector entry, in the ④ scheduler FSM's order, box/triangle math shared with the host reference, the hit-policy classifier |
+| `rtu_core.cpp` | staging, slots and the reservation rule, the context pool, lazy eviction, fill, held and delivered records, the commit engine and finalise walk ahead of each record, group-major selection and the front-end lanes, each box PE's feed queue (fused steps), all four candidate types, RTCache traffic |
+| `rtu_walker.cpp`, `rtu_isect.cpp`, `rtu_classifier.cpp` | the walk as demand-fetch replay (each miss is the hardware's next node fetch), the front-end passes of each step and where it parks on a PE, pushes a commit or holds a box collector entry, in the ④ scheduler FSM's order (fused under the pool), box/triangle math shared with the host reference, the hit-policy classifier |
 | `rtu_memory.cpp` | node fetch: one MSHR entry and one load per fetch, no merging |
 
 SimX keeps a ray's fetched lines where the RTL refetches per structure access,
@@ -657,8 +841,11 @@ bound) and `VX_DBG_RTU_NO_PRUNE_RTL` (RTL only, so
 | `VX_CFG_RTU_BVH_WIDTH` | 4 | 0 = flat (instances over triangle lists), 4 = CW-BVH4, 6 = CW-BVH6 |
 | `VX_CFG_RTU_NUM_SLOTS` | `SOCKET_SIZE / NUM_RTU_CORES` | traversal slots (one per core served) |
 | `VX_CFG_RTU_TRACE_DEPTH` | 4 | open traces per warp |
-| `VX_CFG_RTU_NUM_CTX` | `NUM_SLOTS × NUM_THREADS` | contexts (derived; a static assert checks it) |
-| `VX_CFG_RTU_STACK_DEPTH` | 16 | short-stack entries per context |
+| `VX_CFG_RTU_NUM_CTX` | `NUM_SLOTS × NUM_THREADS` | contexts; without the pool a static assert checks it equals the default |
+| `VX_CFG_RTU_CTX_POOL_ENABLE` | false | contexts as a pool shared by the slots, with the shared slot reserve and, over a BVH scene, fused walk steps (§3.3, §4.10) |
+| `VX_CFG_RTU_COLL_SIZE` | 16 | box-collector entries; 64 with the pool (§3.3) |
+| `VX_CFG_RTU_FE_WIDTH` | 1 | walker front-end lanes, each with its own box PE, 1 or 2; 2 needs the pool and a BVH scene (§4.11) |
+| `VX_CFG_RTU_STACK_DEPTH` | 16 | short-stack entries per context (rows with fused steps) |
 | `VX_CFG_RTU_MERGE_DEPTH` | 0 | must be 0 (§5) |
 | `VX_CFG_NUM_RTU_BLOCKS` | 2 | SimX RTCache request ports per RTU core; the RTL drives one |
 | `VX_CFG_RTU_USE_DSP` | 1 on FPGA synthesis, else 0 | geometry-PE FMA on vendor FP IP |
@@ -676,7 +863,7 @@ The RTL is XLEN-clean and builds at any warp count.
 | A shader-writable window (`SETW`) and slot-indexed reads (`GETWS`) | a second writer needs an arbiter and a read port facing the RTU; operands on CONTINUE carry the same data with a read-only 1W1R window |
 | Trap-style callback dispatch for any-hit and intersection | needs trap machinery in the traversal core; the inline proceed loop matches `rayQueryProceedEXT` directly |
 | Traversal in SIMT software on the cores | divergent lanes serialize the walk; the RTU interleaves them on one pipeline |
-| `NUM_SLOTS` and `NUM_CTX` as independent knobs | extra contexts without a slot never traverse; a slot owns its contexts |
+| `NUM_SLOTS` and `NUM_CTX` as independent knobs with slot-owned contexts | extra contexts without a slot never traverse; independent sizes need the pool (§3.3) |
 | Dynamic core→RTU-core binding | a CONTINUE could reach another RTU core than its trace |
 | A core-wide staging pool | two warps can deadlock on the last entry (§3.1) |
 | WAIT held at the execute port | blocks other warps' TRACE bursts and starves the RTU (§3.7) |

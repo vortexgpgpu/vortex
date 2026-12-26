@@ -352,11 +352,71 @@ package VX_rtu_pkg;
     localparam RTU_WS_WORDS     = 32;  // rows per slot (power of two for addressing)
     localparam RTU_WS_WORD_BITS = `CLOG2(RTU_WS_WORDS);
 
+    // The box test's far bound for a node's children, in two cycles (see the
+    // scheduler's prune comment): the first half, carried between them.
+    typedef struct packed {
+        logic        raw;       // t_max is best_t as stored (not CS_FEED, or a debug no-prune)
+        logic        keep;      // y negative or not finite: best_t
+        logic        best_nan;
+        logic        lo;        // y's exponent below e: yb = (e + 1) << 23
+        logic [4:0]  sh;        // else yb = y + 2^sh
+        logic [10:0] e1;        // e + 1
+        logic [31:0] y;
+        logic [31:0] best;
+    } rtu_pb_a_t;
+
+    // The prune bound in two cycles: rtu_prune_a the exponent arithmetic (the
+    // slack's position), rtu_prune_b the slack add, the compare and the select.
+    // rtu_prune_b(rtu_prune_a(raw, y, best, s)) is prune_bound(y, best, s)
+    // taken in one step, or best when raw (checked equal by a Verilator
+    // harness: every y/best exponent pair x every box_s, random
+    // signs/mantissas, 33.5M cases, 0 mismatches)
+    function automatic rtu_pb_a_t rtu_prune_a(input logic        raw,
+                                              input logic [31:0] y,
+                                              input logic [31:0] best,
+                                              input logic [8:0]  s);
+        logic [7:0]         ey;
+        logic signed [10:0] e_rel, e_abs, e;
+        rtu_pb_a_t o = '0;      // initialised: CIRCT keeps an unset struct local as a signal
+        ey       = y[30:23];
+        e_rel    = 11'(ey) - 11'sd12;
+        e_abs    = 11'(s) - 11'sd144;
+        e        = (e_rel > e_abs) ? e_rel : e_abs;
+        if (e < 11'sd1) begin
+            e = 11'sd1;
+        end
+        o.raw      = raw;
+        o.keep     = y[31] || (ey == 8'hff);
+        o.best_nan = (best[30:23] == 8'hff) && (best[22:0] != 23'd0);
+        o.lo       = ($signed(11'(ey)) < e);
+        o.sh       = 5'd23 - 5'(11'(ey) - e);
+        o.e1       = e + 11'sd1;
+        o.y        = y;
+        o.best     = best;
+        return o;
+    endfunction
+
+    function automatic logic [31:0] rtu_prune_b(input rtu_pb_a_t i);
+        logic        take;
+        logic [32:0] yb;
+        if (i.lo) begin
+            yb = 33'($unsigned(i.e1)) << 23;
+        end else begin
+            yb = {1'b0, i.y} + (33'd1 << i.sh);
+        end
+        take = i.best_nan || (!i.best[31] && (yb[31:0] < i.best));
+        if (i.raw || i.keep || (yb >= 33'h07f800000) || !take) begin
+            rtu_prune_b = i.best;
+        end else begin
+            rtu_prune_b = yb[31:0];
+        end
+    endfunction
+
     // Per-cycle traversal events the scheduler reports for the performance
     // counters: strobes only, the counting lives in the core.
     typedef struct packed {
-        logic box_test;   // a ray/AABB test issued
-        logic tri_test;   // a ray/triangle test issued
+        logic [1:0] box_test;   // ray/AABB tests issued (one per box PE)
+        logic       tri_test;   // a ray/triangle test issued
     } rtu_sched_events_t;
 
 `IGNORE_UNUSED_END
