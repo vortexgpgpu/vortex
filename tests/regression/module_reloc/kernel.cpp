@@ -24,7 +24,7 @@ __attribute__((constructor)) static void set_ctor_value() {
   g_ctor_value = ctor_seed;
 }
 
-// Per-hart TLS blocks, which the prologue places after the image's end.
+// Per-hart TLS blocks, which the loader places after the image's end.
 thread_local uint32_t t_scratch[TLS_WORDS] = {1};
 
 __attribute__((noinline)) static uint32_t tls_sum(uint32_t i) {

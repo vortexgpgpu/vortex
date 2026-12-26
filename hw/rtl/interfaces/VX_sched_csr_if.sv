@@ -30,13 +30,11 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     cta_lane_t [`VX_CFG_NUM_THREADS-1:0] cta_lane;
 
 `ifdef VX_CFG_VM_ENABLE
+    // the device satp, as the host programmed it through the MMU DCRs
     logic [`VX_CFG_XLEN-1:0]        csr_satp;
-    // SATP write: the CSR operation and its source; the master applies the
-    // read-modify-write.
-    logic                           satp_wr_valid;
-    logic [INST_SFU_BITS-1:0]       satp_wr_op;
-    logic [`VX_CFG_XLEN-1:0]        satp_wr_src;
 `endif
+    // the running module's TLS layout, VX_DCR_BASE_TLS_LO/HI
+    logic [`VX_CFG_XLEN-1:0]        csr_tls;
 
     // Write port: slave notifies scheduler of MSCRATCH CSR writes
     logic                           csr_wr_valid;
@@ -55,7 +53,7 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     // An mstatus access stalls its warp from decode; this releases it (csr_wr_wid).
     logic                           csr_unlock;
 
-    // The per-core mtvec lives in the core scheduler, as SATP does.
+    // The per-core mtvec lives in the core scheduler.
     logic [`VX_CFG_XLEN-1:0]               csr_mtvec;
     logic                           mtvec_wr_valid;
     logic [`VX_CFG_XLEN-1:0]               mtvec_wr_data;
@@ -74,10 +72,8 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         output csr_mcause,
     `ifdef VX_CFG_VM_ENABLE
         output csr_satp,
-        input  satp_wr_valid,
-        input  satp_wr_op,
-        input  satp_wr_src,
     `endif
+        output csr_tls,
         input  csr_rd_wid,
         input  csr_wr_valid,
         input  csr_wr_wid,
@@ -103,10 +99,8 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         input  csr_mcause,
     `ifdef VX_CFG_VM_ENABLE
         input  csr_satp,
-        output satp_wr_valid,
-        output satp_wr_op,
-        output satp_wr_src,
     `endif
+        input  csr_tls,
         output csr_rd_wid,
         output csr_wr_valid,
         output csr_wr_wid,

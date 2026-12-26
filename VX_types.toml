@@ -94,7 +94,13 @@ VX_VM_PTE_SPARSE_BIT = 8
 VX_DCR_BASE_STATE_BEGIN = 0x000
 VX_DCR_BASE_CACHE_FLUSH = 0x000
 VX_DCR_BASE_MPM_VALUE   = 0x001
-VX_DCR_BASE_STATE_END   = 0x002
+# The thread-local storage of the module the next launch runs: hart h's block is
+# at base + (h << log2). TLS_LO holds {base[31:4], log2[3:0]}, TLS_HI base[63:32];
+# base is aligned to NUM_THREADS blocks. Every core reads it through
+# VX_CSR_TLS_PTR.
+VX_DCR_BASE_TLS_LO      = 0x002
+VX_DCR_BASE_TLS_HI      = 0x003
+VX_DCR_BASE_STATE_END   = 0x004
 
 # Fence operation: the cache work a memory fence or a cache flush owes, carried
 # by the CMD_CACHE_FLUSH header, the VX_DCR_BASE_CACHE_FLUSH write value and
@@ -1070,6 +1076,11 @@ VX_CSR_CTA_LMEM_ADDR  = 0xCDF
 VX_CSR_CTA_CLUSTER_SIZE = 0xCE0
 
 VX_CSR_CTA_ENTRY = 0xCE1  # kernel entry PC, supplied per-CTA by the KMU
+
+# The lane's stack pointer, VX_MEM_STACK_BASE_ADDR - (mhartid << VX_MEM_STACK_LOG2_SIZE),
+# and its thread pointer, from VX_DCR_BASE_TLS_LO/HI: the launch prologue reads both.
+VX_CSR_STACK_PTR    = 0xCE6
+VX_CSR_TLS_PTR      = 0xCE7
 
 # Fragment stamp, delivered per-lane in the launch itself (the raster core packs
 # it into the launch message; VX_cta_dispatch lands it in the per-warp launch RAM

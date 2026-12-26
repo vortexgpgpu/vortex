@@ -36,7 +36,8 @@ extern int vx_upload_kernel_bytes(vx_device_h hdevice, const void* content, uint
 
   vx::Buffer* image = nullptr;
   uint64_t base = 0;
-  CHECK_ERR(vx::Module::place_image(vx::to_device(hdevice), img, &image, &base), {
+  vortex::VxTlsLayout tls;
+  CHECK_ERR(vx::Module::place_image(vx::to_device(hdevice), img, &image, &base, &tls), {
     return err;
   });
 
@@ -45,6 +46,9 @@ extern int vx_upload_kernel_bytes(vx_device_h hdevice, const void* content, uint
     image->release();
     return -1;
   }
+  // A legacy image initializes its own thread-locals and constructors: it
+  // needs only its TLS layout programmed.
+  vx::to_device(hdevice)->legacy_set_image_tls(base, tls.dcr_value());
 
   *hbuffer = vx::to_handle(image);
 

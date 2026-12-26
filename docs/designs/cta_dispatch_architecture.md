@@ -188,7 +188,7 @@ dispatcher admits it like any CTA and knows nothing of fragments.
 |---|---|
 | `PC`, `entry` | program image PC and kernel entry PC |
 | `param` | kargs pointer |
-| `ctx_id` | 8-bit launch identity, bumped every `start`, compute or draw; a draw's fragment launches carry their draw's |
+| `ctx_id` | 8-bit launch identity, bumped every `start`, compute or draw; a draw's fragment launches carry their draw's; the dispatcher does not read it |
 | `aligned_lmem_size`, `lmem_slots` | per-CTA LMEM footprint, rounded to `LMEM_SLOT_ALIGN`, and the usable slot mask after any TMEM limit |
 | `args` | `grid_dim[3]`, `block_idx[3]`, `block_dim[3]`, `block_size`, `warp_step[3]`, `cluster_size`, `is_first_of_cluster`, at their `CTA_TID_WIDTH`-derived widths (§2.1) |
 | `has_lane_payload` | present only under `KMU_LANE_PAYLOAD_ENABLE`: a payload beat follows |
@@ -313,8 +313,7 @@ frame; with no raster engines it self-completes. Hence
 `busy = running | raster_start_r` ([`VX_kmu.sv:371`](../../hw/rtl/VX_kmu.sv#L371)).
 A draw is a launch like any other: its `start` takes the next `ctx_id`, and
 the kick carries it to every engine, whose fragment launches stamp it into
-their envelopes (`VX_raster_launch`). Two draws of the same fragment shader
-are therefore two contexts at the dispatcher (§5.6).
+their envelopes (`VX_raster_launch`).
 
 ### 3.3 The launch tail
 
@@ -723,29 +722,17 @@ the buffered per-core busy rises — a 1-cycle device-idle gap the host's
 edge-sensitive wait latches as premature completion. Covering the accept
 cycle closes it.
 
-### 5.6 `cta_init` — the per-lane startup record
+### 5.6 Every launch enters at the image base
 
-The startup stub derives each lane's stack from its hart id, so a warp slot
-relaunched with lanes it has **not** run before must run the stub again. This
-is tracked per **lane**, not per warp (`warp_init_lanes_r`), and
-`slot_needs_init[w] = |(launch_tmask & ~warp_init_lanes_r[w])` is resolved
-per slot — off the `warp_id_n` path, so the encoder still feeds only a 1-bit
-mux. A new `ctx_id` clears the whole record, which is why the identity is
-keyed on the **launch id and not the PC**: relaunching the same kernel is
-still a distinct context. The same holds for draws: each draw's fragment
-launches carry that draw's `ctx_id` (§3.2), so a lane that ran the previous
-draw's fragments reruns the stub and starts the next draw with fresh
-thread-local state.
-
-The scheduler consumes it as:
-
-```systemverilog
-warp_pcs_n[cta_wid] = cta_init ? cta_PC : (warp_pcs[cta_wid] - from_fullPC(20));
-```
-
-Reusing a warp skips the one-time prologue and rewinds to the kernel's
-per-CTA dispatch window — a fixed 20-byte (5-instruction) sequence that
-reloads the entry pointer and kargs before re-calling.
+The dispatcher keeps no record of which warp slots or lanes have run the
+kernel prologue: every warp it launches starts at `cta_PC`, the image base,
+and runs the same fixed prologue
+([kernel_entry_and_dispatch.md](kernel_entry_and_dispatch.md) §3.6). The
+prologue's per-lane values come from the CSR unit (`VX_CSR_STACK_PTR`,
+`VX_CSR_TLS_PTR`), so a warp's instruction count does not depend on which slot
+it lands in or what that slot ran before. A per-lane or per-slot first-use
+record would make the count follow warp concurrency, which differs between
+SimX and the RTL.
 
 ---
 
@@ -770,7 +757,7 @@ output wire [NCTA_WIDTH-1:0]     schedule_cta_id;  //   its CTA id
 The scheduler retains exactly the two couplings that mutate scheduler-owned
 warp state:
 
-1. **Warp activation** on `cta_fire`/`cta_wid`/`cta_PC`/`cta_tmask`/`cta_init`
+1. **Warp activation** on `cta_fire`/`cta_wid`/`cta_PC`/`cta_tmask`
    — writes `active_warps`, `warp_pcs`, `thread_masks`
    ([`VX_scheduler.sv:175-180`](../../hw/rtl/core/VX_scheduler.sv#L175)).
 2. **`mscratch_r`** latched from `cta_param`. Per-warp state written from
@@ -811,12 +798,25 @@ from `cta_lane`.
 | `VX_CSR_CTA_CLUSTER_SIZE` | `0xCE0` | `cta_ctx_ram.cluster_size` |
 | `VX_CSR_CTA_ENTRY` | `0xCE1` | `cta_ctx_ram.entry` |
 | `VX_CSR_FRAG_POS` / `VX_CSR_FRAG_PID` | `0xCE2`–`0xCE3` | `cta_lane` low `FRAG_LANE_BITS` slice, quad-gathered (per lane, `EXT_RASTER`) |
+| `VX_CSR_STACK_PTR` | `0xCE6` | `VX_MEM_STACK_BASE_ADDR − (mhartid << VX_MEM_STACK_LOG2_SIZE)` (per lane) |
+| `VX_CSR_TLS_PTR` | `0xCE7` | TLS base + (`mhartid` << log2), from `VX_DCR_BASE_TLS_LO/HI` (per lane) |
 
 `FRAG_*` and `CTA_THREAD_ID_*` read the two views of the same lane bits — the
 CSR unit takes the slice the accessed CSR calls for
 ([`VX_csr_unit.sv:152`](../../hw/rtl/core/VX_csr_unit.sv#L152), [`:188`](../../hw/rtl/core/VX_csr_unit.sv#L188));
 for `FRAG_*` it gathers the four quarter-slices of the lane's quad back into
 one stamp.
+
+The stack and TLS pointers are a base the CSR unit forms at decode, from the
+request's first hart id, with a lane field on top. The core's share of each
+base changes only with the DCRs, so it is registered; a request adds only its
+warp's share in the low bits, and the carry selects the registered high part
+or its neighbour. Both bases are multiples of
+`NUM_LANES` fields: the stack window top is aligned to `NUM_THREADS` stacks,
+and the loader aligns the TLS base to `NUM_THREADS` blocks. So lane i's value
+is a concatenation, `{base, i}` shifted by the stride, except that the stack
+pointer runs downward: lane 0 takes its own base and lane i > 0 the field
+`NUM_LANES − i` over the request's last stack.
 
 Kernel-side helpers ([`vx_spawn2.h`](../../sw/kernel/include/vx_spawn2.h)):
 `get_local_group_id()` → `CTA_ID`, `get_cluster_size()` → `CTA_CLUSTER_SIZE`,

@@ -22,16 +22,16 @@ Hub: [microarchitecture.md](microarchitecture.md).
 One image can hold several kernels. The runtime loads it once, at any free
 device address, and launches any of its kernels by name, so a program with
 several kernels uploads its code once and several programs can share the
-device. Every warp starts at
-the image base, runs a shared prologue once, and then calls the kernel whose
+device. Every warp launch starts at
+the image base, runs the same fixed prologue, and then calls the kernel whose
 address the KMU supplies per CTA.
 
 - **Image base** (`STARTUP_ADDR` at launch): where every warp starts. The
   shared prologue `__vx_cta_entry` (alias `_start`) is linked there.
 - **Kernel entry** (`KERNEL_ENTRY` at launch): the selected kernel's function
   address, read by the warp from CSR `VX_CSR_CTA_ENTRY`.
-- **Dispatch window:** the last five instructions of the prologue, re-run for
-  every CTA a warp takes.
+- **Module initialization** (`__vx_module_init`): the harts' TLS blocks and
+  the constructors, run once when the runtime loads the module.
 
 ## 2. How do you use it
 
@@ -57,7 +57,7 @@ Image layout ([`vxbin.h`](../../sw/common/vxbin.h), all little-endian):
 |---|---|
 | header | `'VXBIN\0'`, `version` u16, `min_vma` u64, `max_vma` u64 |
 | image | initialized bytes, loaded at `min_vma`; bss runs to `max_vma` (= `_end`) |
-| `VXLAYOUT` (optional) | N × u32 image offsets of address words; N u32; `tls_size` u32 (per-hart TLS block); `align` u32; `flags` u32 (bit 0 relocatable, bit 1 8-byte address words); `'VXLAYOUT'` |
+| `VXLAYOUT` (optional) | N × u32 image offsets of address words; `init_off` u32 (image offset of `__vx_module_init`, with flags bit 2); N u32; `tls_size` u32 (per-hart TLS block); `align` u32; `flags` u32 (bit 0 relocatable, bit 1 8-byte address words, bit 2 the module has an initialization); `'VXLAYOUT'` |
 | `VXSYMTAB` (optional) | name strings; N × {`name_off` u32, `name_len` u16, pad u16, `pc` u64}; N u32; `'VXSYMTAB'` |
 
 Launch registers (DCR addresses in [`VX_types.toml`](../../VX_types.toml)):
@@ -67,6 +67,7 @@ Launch registers (DCR addresses in [`VX_types.toml`](../../VX_types.toml)):
 | `VX_DCR_KMU_STARTUP_ADDR0/1` (0x010/0x011) | image base |
 | `VX_DCR_KMU_KERNEL_ENTRY0/1` (0x012/0x013) | kernel entry; the warp reads it as `VX_CSR_CTA_ENTRY` (0xCE1) |
 | `VX_DCR_KMU_STARTUP_ARG0/1` (0x014/0x015) | argument pointer; the warp reads it as `MSCRATCH` (0x340) |
+| `VX_DCR_BASE_TLS_LO/HI` (0x002/0x003) | the module's TLS layout, {base, log2 stride}, when it has thread-locals; the warp reads its block as `VX_CSR_TLS_PTR` (0xCE7) |
 
 ## 3. How does it work
 
@@ -85,8 +86,9 @@ sections against `--gc-sections`.
 ### 3.2 ② Pack
 
 `vxbin.py` writes the header and image, then `VXLAYOUT` (the relocation
-offsets, the per-hart TLS block size `__tls_block_size`, the alignment) and,
-when the ELF has `__vx_kentry_*` symbols, `VXSYMTAB`. The entry
+offsets, the per-hart TLS block size `__tls_block_size`, the alignment, and
+the offset of `__vx_module_init` when the image has thread-locals or
+constructors) and, when the ELF has `__vx_kentry_*` symbols, `VXSYMTAB`. The entry
 `kernel_main` is listed as `main`. It refuses an image that holds an absolute
 address inside itself, which a rebase could not fix.
 
@@ -95,9 +97,13 @@ address inside itself, which a rebase could not fix.
 A relocatable image goes to its link address when that range is free, and
 anywhere aligned to `align` otherwise. The loader adds `base − link base` to
 every recorded word, uploads the image and zeroes bss. It allocates, after the
-image, one TLS block per hart: cores × warps × threads × `tls_size` bytes. An
-image without `VXLAYOUT`, or not marked relocatable, loads only at its link
-address. `VORTEX_MODULE_FORCE_RELOC=1` always places a relocatable image away
+image, one TLS block per hart: hart h's block is at base + (h << log2), the
+stride `tls_size` rounded up to a power of two (at most 32 KiB) and the base
+aligned to NUM_THREADS blocks. When the image has an initialization, the
+loader then launches `__vx_module_init` as one thread and waits for it: it
+copies `.tdata` into every hart's block, clears `.tbss`, and runs
+`__libc_init_array`. An image without `VXLAYOUT`, or not marked relocatable,
+loads only at its link address. `VORTEX_MODULE_FORCE_RELOC=1` always places a relocatable image away
 from its link address.
 
 ### 3.4 ④ Resolve the kernel
@@ -108,60 +114,69 @@ other than `main`, the loader also exposes `main` at the image base.
 ### 3.5 ⑤ Launch
 
 The runtime writes the image base, the kernel entry and the argument pointer
-(§2) with the grid, block and local-memory DCRs. The KMU starts each warp at
-the image base with the CTA CSRs set.
+(§2) with the grid, block and local-memory DCRs, and the module's TLS layout
+when it has thread-locals. The KMU starts each warp at the image base with the
+CTA CSRs set. The host has programmed `satp` through the MMU DCRs.
 
 ### 3.6 ⑥ Prologue
 
-Once per warp per launch: `satp` (with virtual memory), `gp`,
-`sp` = `VX_MEM_STACK_BASE_ADDR` − `mhartid` << `VX_MEM_STACK_LOG2_SIZE`,
-`tp` = `_end` + `mhartid` × `__tls_block_size` followed by `__init_tls`, and
-`__libc_init_array`. TLS setup is skipped when the image has no thread-locals
-and the constructors when it has none.
+Every warp launch, the same instructions: `la gp` (2, when the image has
+data); `csrr sp, VX_CSR_STACK_PTR`; `csrr tp, VX_CSR_TLS_PTR` (when it has
+thread-locals); `csrr t0, VX_CSR_CTA_ENTRY`; `csrr a0, MSCRATCH`;
+`jalr ra, t0`; `wsync`; `tmc x0`. The CSR unit derives both pointers from the
+lane's hart id: `sp` = `VX_MEM_STACK_BASE_ADDR` − (`mhartid` <<
+`VX_MEM_STACK_LOG2_SIZE`) and `tp` = TLS base + (`mhartid` << log2). Reading
+the entry from a CSR lets every kernel of an image share one prologue and one
+start address.
 
-### 3.7 ⑦ Dispatch window
+### 3.7 ⑦ Thread-local state across launches
 
-`csrr s11, VX_CSR_CTA_ENTRY`; `csrr a0, MSCRATCH`; `jalr ra, s11`; `wsync`;
-`tmc x0`. Five 4-byte instructions: the `jalr` is assembled with `norvc`.
-When a warp takes another CTA of the same launch, the scheduler sets its PC
-back 20 bytes, to the first `csrr`, so the prologue is not re-run
-([`VX_warp_sched_ctx.sv`](../../hw/rtl/core/VX_warp_sched_ctx.sv), mirrored in
-[`scheduler.cpp`](../../sim/simx/scheduler.cpp)). Reading the entry from a CSR
-lets every kernel of an image share one prologue and one start address.
+The module's initialization fills the TLS blocks once (③), so a hart's
+thread-locals keep their values from one launch of the module to the next, as
+CUDA's `__device__` globals do. A kernel that needs them reset at every launch
+must reset them itself.
 
 ## 4. How is it made fast and efficient
 
-### 4.1 One prologue per warp, five instructions per CTA
+### 4.1 A fixed prologue on every launch
 
-**Problem.** A warp that took each CTA by restarting at the image base would
-re-run the whole prologue (§3.6) per CTA: 19 instructions on a 32-bit core
-without virtual memory, 6 more with it, plus `__init_tls` and the
-constructors when the image has them.
+**Problem.** A prologue that runs only the first time a context uses a warp
+slot costs `stub × slots touched`, and which slots a context touches follows
+warp concurrency: SimX and the RTL retire warps at different times, so their
+instruction counts differ.
 
-**Mechanism.** The scheduler's 20-byte rewind (⑦, §3.7)
-re-runs only the dispatch window for a warp's later CTAs; its first CTA still
-starts at the base (⑤).
+**Mechanism.** The work that is the same for every launch moves out of the
+prologue: the host programs `satp`, the CSR unit derives `sp` and `tp` from
+the hart id, and the module's initialization (③) runs `__init_tls` and the
+constructors once. What remains is 6 instructions (§3.6) on every warp launch,
+so the count is a function of the grid alone, as with NVIDIA's `MOV R1,
+c[0x0][0x28]` and AMD's per-wave prologue.
 
 **Gain.** Estimate from [`vx_start.S`](../../sw/kernel/src/vx_start.S): a
-reused warp runs 5 instructions per CTA instead of 24, without TLS and
-constructors. Not measured.
+64-bit image with virtual memory ran 15 instructions per first use of a slot
+and 5 per CTA; it now runs 6 per warp launch. Measured on sim_gate (see the
+CHANGELOG entry).
 
-**Cost.** One PC subtraction in the scheduler. The window must stay 20 bytes
-(§5).
+**Cost.** Per SFU block, two XLEN-bit lane bases formed at decode and a
+per-lane field, and the core's share of the hart, stack and TLS bases with
+their carry neighbours, registered; per core, the satp and TLS registers the
+DCRs write. The
+dispatcher's startup record and the scheduler's PC rewind are removed.
 
-### 4.2 Skipped TLS and constructor setup
+### 4.2 Module initialization off the launch path
 
-**Problem.** `__init_tls` copies the TLS template into every hart's block and
-`__libc_init_array` walks the constructor table, on every warp of every
-launch.
+**Problem.** `__init_tls` copies the TLS template into a hart's block and
+`__libc_init_array` walks the constructor table; run from the prologue, they
+cost every launch.
 
-**Mechanism.** The prologue (⑥) skips the call when `__tls_block_size` is 0,
-and skips the constructors when the init array is empty.
+**Mechanism.** `vxbin.py` records `__vx_module_init` only for an image with
+thread-locals or constructors (②), and the loader launches it once (③).
 
-**Gain.** Two calls fewer per warp for the images that have neither, which
-is most kernels. Not measured.
+**Gain.** No TLS or constructor work on any kernel launch; no initialization
+launch for the images that have neither, which is most kernels.
 
-**Cost.** Two compare-and-branch instructions.
+**Cost.** One single-thread launch at module load, which copies
+cores × warps × threads blocks.
 
 ### 4.3 One upload for many kernels
 
@@ -193,18 +208,19 @@ add per relocation at load. Not measured.
 
 | Cost | When | Size |
 |---|---|---|
-| Upload | once per module load (③), synchronous | image bytes, plus bss zeros, plus cores × warps × threads × `tls_size` |
+| Upload | once per module load (③), synchronous | image bytes, plus bss zeros, plus cores × warps × threads TLS blocks |
+| Initialization | once per module load (③), when the image has TLS or constructors | one single-thread launch |
 | Rebase | once per module load (③) | one add per relocation, on the host |
-| Launch | per launch (⑤) | three 64-bit DCRs plus grid, block and local-memory DCRs |
-| Prologue | once per warp per launch (⑥) | 19 instructions + TLS + constructors |
-| Dispatch window | once per CTA (⑦) | 5 instructions |
+| Launch | per launch (⑤) | three 64-bit DCRs plus grid, block and local-memory DCRs, plus the TLS layout |
+| Prologue | once per warp launch (⑥) | 6 instructions, +2 with `gp`, +1 with `tp` |
 
 No gate entry or counter measures it.
 
 ## 5. What are its limits
 
-- The dispatch window must stay 20 bytes: a compressed instruction in it
-  breaks the rewind.
+- A hart's TLS block is at most 32 KiB (the 4-bit log2 stride); the loader
+  refuses a larger one.
+- Thread-locals are initialized once per module load, not per launch (§3.7).
 - An image with an absolute address inside itself cannot be packed (§3.2);
   an image without `VXLAYOUT` cannot move.
 - The fallback `main` entry at the image base (§3.4) points at the prologue,
@@ -219,8 +235,10 @@ No gate entry or counter measures it.
 - `ci/testcases/regression.yaml`, `module-force-reloc-*`: dogfood, AMO
   kernels, multikernel and libc tests with `VORTEX_MODULE_FORCE_RELOC=1`.
 - Every other regression test loads a single-kernel image.
-- SimX mirrors the rewind in
-  [`scheduler.cpp`](../../sim/simx/scheduler.cpp); RTL and SimX run the same
+- `gfx_raster-redraw-*`: back-to-back draws whose shader checks that each
+  lane reads its own hart's TLS block.
+- SimX computes `VX_CSR_STACK_PTR` and `VX_CSR_TLS_PTR` in
+  [`csr_unit.cpp`](../../sim/simx/csr_unit.cpp); RTL and SimX run the same
   image.
 
 | Setting | Default | Meaning |

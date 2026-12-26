@@ -187,14 +187,13 @@ int main(int argc, char **argv) {
   std::vector<int> warp_cta(NW, -1);
   std::vector<uint64_t> warp_tmask(NW, 0);
   std::vector<int> fire_group(NW, -1);
-  std::vector<uint64_t> init_lanes(NW, 0);
   std::vector<Cta> ctas;
   // per launch cycle: its warps; checked once every rank of the group is
   // recorded
   std::map<int, std::vector<int>> groups;
   std::map<int, int> group_left;
   int next_group = 0;
-  int cur_ctx = 0, req_ctx = 0;
+  int req_ctx = 0;
   bool pending = false;
   bool payload_beat = false; // the header of a payload launch was taken
   int payload_ctas = 0;
@@ -333,10 +332,6 @@ int main(int argc, char **argv) {
       pending = false;
       ++accepted;
       last_nwarps = ctas.back().nwarps;
-      if (req_ctx != cur_ctx) {
-        cur_ctx = req_ctx;
-        std::fill(init_lanes.begin(), init_lanes.end(), 0);
-      }
     }
 
     for (int w = 0; w < NW; ++w) {
@@ -359,9 +354,6 @@ int main(int argc, char **argv) {
       CHECK(w % NL == l, "lane " << l << " launched warp " << w);
       CHECK(life[w] == 0, "warp " << w << " launched while active");
       CHECK(tm != 0 && ((tm & (tm + 1)) == 0), "tmask not a prefix mask");
-      bool need_init = (tm & ~init_lanes[w]) != 0;
-      CHECK(bool(bits(sim->cta_init, l, 1)) == need_init, "warp " << w << " init " << bits(sim->cta_init, l, 1) << " expected " << need_init);
-      init_lanes[w] |= tm;
       // a warp outlives its record's write (TID_STAGES <= NUM_THREADS cycles)
       life[w] = NT + 2 + rng() % ((rng() % 4 == 0) ? 300 : 40);
       fresh[w] = true;

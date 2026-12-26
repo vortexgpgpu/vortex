@@ -259,6 +259,10 @@ public:
     Queue*    legacy_default_queue();
     Event*    legacy_take_last_event();
     void      legacy_remember_last_event(Event* ev);
+    // The TLS layout (VX_DCR_BASE_TLS_LO/HI, 0 for none) of the kernel image
+    // uploaded at an address, which vx_start programs ahead of its launch.
+    void legacy_set_image_tls(uint64_t image_addr, uint64_t tls_dcr);
+    uint64_t legacy_image_tls(uint64_t image_addr);
 
     // Tracks live queues / buffers so destruction at device close can
     // be ordered.
@@ -572,6 +576,7 @@ private:
 
     Queue*                         legacy_q_     = nullptr;
     Event*                         legacy_last_  = nullptr;
+    std::map<uint64_t, uint64_t> legacy_image_tls_;
 
     // CP state — populated only when cp_enabled_ == true. The ring / head /
     // completion buffers are CP-visible host memory (HostMem): the runtime
@@ -759,9 +764,16 @@ public:
                                   Module** out);
 
     // Allocate, rebase and upload a parsed image (with its harts' TLS blocks)
-    // into a new buffer; *out_base is the address the image runs at.
-    static vx_result_t place_image(Device* dev, const vortex::VxImage& img,
-                                   Buffer** out_image, uint64_t* out_base);
+    // into a new buffer; *out_base is the address the image runs at and
+    // *out_tls where the harts' blocks are.
+    static vx_result_t place_image(Device *dev, const vortex::VxImage &img,
+                                   Buffer **out_image, uint64_t *out_base,
+                                   vortex::VxTlsLayout *out_tls);
+
+    // The DCR writes a launch of this module needs ahead of it:
+    // VX_DCR_BASE_TLS_LO/HI when it has thread-locals.
+    bool has_tls() const { return tls_.log2 != 0; }
+    uint64_t tls_dcr() const { return tls_.dcr_value(); }
 
     Device*  device()      { return device_; }
     Buffer*  image()       { return image_; }
@@ -777,6 +789,10 @@ private:
     Module(Device* dev, Buffer* image, uint64_t base_addr);
     ~Module();
 
+    // Run the module's initialization (__vx_module_init at init_pc) to
+    // completion: it fills the harts' TLS blocks and runs the constructors.
+    vx_result_t run_init(uint64_t init_pc);
+
     // Parse `bytes` (the full .vxbin content). Fills the symbol table.
     // If the footer magic is absent, populates a single "main" entry at
     // base_addr_.
@@ -790,6 +806,7 @@ private:
     Device*                              device_;
     Buffer*                              image_;       // refcounted
     uint64_t                             base_addr_;
+    vortex::VxTlsLayout tls_;
     std::vector<Symbol>                  symbols_;
     std::mutex                           kcache_mu_;
     std::map<std::string, Kernel*>       kernel_cache_;   // weak refs (no retain)

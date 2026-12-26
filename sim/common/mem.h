@@ -301,7 +301,9 @@ public:
 
   void loadBinImage(const char* filename, uint64_t destination);
   void loadHexImage(const char* filename);
-  void loadVxImage(const char* filename);
+  // Loads a .vxbin at its link address and returns the VX_DCR_BASE_TLS_LO/HI
+  // value of its harts' TLS blocks, placed after it (0 when it has none).
+  uint64_t loadVxImage(const char *filename, uint64_t num_harts, uint32_t num_threads);
 
   uint8_t& operator[](uint64_t address) {
     return *this->get(address, true);
