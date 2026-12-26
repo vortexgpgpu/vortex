@@ -232,9 +232,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Tests for the drivers' TFU use (`tests/opencl/fpmath`, `tests/hip/fpmath`, `tests/vulkan/{transc,trig}`).** They check the
   f32 math of PoCL, chipStar and Mesa against the API's error limits, and the instructions it compiles to. *Why:* a driver that
   drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
-- **Register windows (`VX_CFG_EXT_RWIN_ENABLE`, `VX_CFG_NUM_RV_REGS` 64/128/256).** `vx_rwin` and `vx_rpfx` name up to 256
-  registers in 32-bit instructions; TCU and wide/matrix load-store fragments sit at x32 up. *Why:* windows match 64-bit encodings
-  within 1% on softmax, epilogue and FFT, with 5% to 74% less code. See [register_windows.md](docs/designs/register_windows.md).
+- **Register windows (`VX_CFG_NUM_RV_REGS` 64/128/256), in every build.** `vx_rwin` and `vx_rpfx` name up to 256
+  registers in 32-bit instructions; TCU and wide/matrix load-store fragments sit at x32 up. The default is 64; the `h100`,
+  `h200` and `a100` profiles use 256 (255 registers per thread on those parts). Every kernel flow compiles for the count:
+  the test makefiles from the config, pocl, chipStar and vortexpipe from `VX_CAPS_NUM_RV_REGS`; a count change rebuilds the
+  kernels without a clean, and the libraries serve every count. *Why:* windows match 64-bit encodings within 1% on softmax,
+  epilogue and FFT, with 5% to 74% less code. See [register_windows.md](docs/designs/register_windows.md).
 - **Zfinx is the only FP model (Zdinx at XLEN 64, Zhinxmin).** FP operands live in x registers: no f registers, FP loads, stores
   or moves; RV64 singles sign-extend; `mstatus.FS` reads 0; ilp32/lp64. *Why:* one file of up to 256 registers. F/D ISA tests run
   on x registers; OpenCL/HIP/Vulkan await Zfinx pocl/Mesa. See [floating_point_unit.md](docs/designs/floating_point_unit.md).

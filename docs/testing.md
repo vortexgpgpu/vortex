@@ -49,11 +49,17 @@ You can execute the default opncl suite by running the following commands at the
     $ ./ci/blackbox.sh --driver=simx --app=sgemm --clusters=1 --cores=2 --warps=4 --threads=4 --l2cache
     $ CONFIGS="-DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_TFR -DITYPE=bf16 -DOTYPE=fp32" ./ci/blackbox.sh --driver=rtlsim --app=sgemm_tcu
 
-`blackbox.sh` rebuilds only the driver. An app built with other `CONFIGS` must be rebuilt with the same ones first:
+`blackbox.sh` builds the driver and the app with the run's `CONFIGS`. The regression, kernel, graphics, MPI, OpenCL and HIP makefiles keep the flags in a config stamp, so a change of `CONFIGS` rebuilds what the flags reach (kernel, kernel library, host program), and an unchanged one rebuilds nothing. OpenCL, HIP and Vulkan kernels are compiled by the driver at run time, for the device's configuration. No `clean` is needed between runs with different `CONFIGS`.
 
-    $ make -C tests/regression/<app> clean
-    $ CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE" make -C tests/regression/<app>
-    $ CONFIGS="-DVX_CFG_EXT_TCU_ENABLE" ./ci/blackbox.sh --driver=simx --app=<app> --threads=8
+### Registers per thread
+
+`VX_CFG_NUM_RV_REGS` sets the x registers per thread: 64 (the default), 128 or 256, reached through register windows ([register_windows.md](designs/register_windows.md)). The `h100` and `a100` profiles use 256 (and the H200 profiles, which extend `h100`). Change it like any other knob; nothing needs a `clean`:
+
+    $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=sgemm
+    $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=opencl/sgemm
+    $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=vulkan/draw3d
+
+The regression, kernel, graphics and MPI makefiles compile kernels with `-mllvm -riscv-vortex-max-regs=<count>`, and their config stamps rebuild a kernel when the count changes. OpenCL and HIP (pocl) and Vulkan (vortexpipe) read the count from the device (`VX_CAPS_NUM_RV_REGS`) and compile for it; the count is part of their program and shader cache keys. The libraries kernels link are built once and serve every count. A kernel built for more registers than the device has, and that uses them, is refused when it loads (`VX_ERR_KERNEL_REGS`, `kernel needs N registers per thread, device has M`).
 
 Keep smoke and regression runs lean: enable debug or perf collection only for a debug or measurement run.
 

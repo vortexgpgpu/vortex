@@ -153,10 +153,8 @@ and `VX_CFG_EXT_LDST_MATRIX_ENABLE` require register windows (§6.3), and
 ### 2.5 Compiler and ABI contract
 
 The compiler (vortexgpgpu/llvm#6) allocates up to `-riscv-vortex-max-regs`
-registers and places the window writes.
-[`tests/regression/common.mk`](../../tests/regression/common.mk) passes
-`-mllvm -riscv-vortex-max-regs=<VX_CFG_NUM_RV_REGS>`. The code it emits
-keeps:
+registers (default 32) and places the window writes. Every kernel flow
+compiles kernels for the device's count (§2.8). The code it emits keeps:
 
 - the windows at 0 at function entry and exit, at calls and returns, and at
   instructions that can trap, so library code and trap handlers built without
@@ -165,6 +163,17 @@ keeps:
   one window state (§2.2).
 
 Hand-written assembly follows the rules of §2.7.
+
+Registers `x32` and up are caller-saved, and the compiler never passes an
+argument or a return value in them: the callee-saved list and the
+argument/return registers are all in `x0`-`x31`, and call operands are
+constrained to `x0`-`x31` with the windows at 0. Inter-procedural register
+allocation stays within a module. So code built without
+`-riscv-vortex-max-regs` (32 registers, window 0, no note) can call and be
+called by code built for any count, and the libraries kernels link (libc,
+libm, compiler-rt, `libvortex`/`libvortex2`, the OpenCL kernel library,
+which is bitcode compiled with the program, and vortexpipe's embedded
+graphics front end) are built once and serve every count.
 
 ### 2.6 Loading a kernel on a device with fewer registers
 
@@ -226,6 +235,21 @@ rules:
    and comments count 0 bytes, every other statement counts as a 4-byte
    instruction (`.space n` as n bytes). Data and alignment directives inside
    an asm break that estimate.
+
+### 2.8 Building kernels for the register count
+
+`VX_CFG_NUM_RV_REGS` is a hardware knob like any other: set it in `CONFIGS`
+or a profile (the H100, H200 and A100 profiles use 256), and every flow
+compiles kernels for it.
+
+| flow | where the count comes from | what rebuilds on a change |
+|---|---|---|
+| `tests/regression`, `tests/kernel`, `tests/graphics`, `tests/mpi` | the resolved config (`XCONFIGS`), as `-mllvm -riscv-vortex-max-regs=<count>` in `common.mk` | the kernel, through `config.stamp`; the kernel library and the runtime through their own config stamps |
+| OpenCL (pocl) and HIP (chipStar, through pocl) | `VX_CAPS_NUM_RV_REGS`, read when the device opens; the flag goes ahead of `POCL_VORTEX_CFLAGS`, which may override it | the program: the count is in pocl's build hash, so a cached program is not reused |
+| Vulkan (vortexpipe) | `VX_CAPS_NUM_RV_REGS`, read when the screen opens | the shader: the count is in the shader cache key |
+
+The test makefiles of OpenCL, HIP and Vulkan pass no count: the device
+is the authority. Switching the count needs no `clean`.
 
 ## 3. How does it work?
 
@@ -456,7 +480,7 @@ includes window writes (decode consumes them).
 
 Windows have no knob: every build has them. 64 is the fewest the fixed
 fragment registers need (§2.4), and each warp holds this many register-file
-rows, so kernels that keep more state live set 128 or 256 (§2.7).
+rows, so kernels that keep more state live set 128 or 256 (§2.8).
 
 [`VX_config.toml`](../../VX_config.toml) enforces:
 
