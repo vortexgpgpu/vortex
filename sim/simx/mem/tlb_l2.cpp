@@ -73,12 +73,26 @@ bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint16_t* flags, uint8_t* level)
   }
   auto& set = sets_.at(vpn % num_sets_);
   for (auto& e : set) {
-    if (e.valid && e.vpn == vpn) {
+    if (e.valid && e.level == 0 && e.vpn == vpn) {
       e.mru = true;
       *ppn = e.ppn;
       *flags = e.flags;
       *level = 0;
       return true;
+    }
+  }
+  // 2 MB entries in the set array: indexed and tagged by the 2 MB page
+  // number, probed in parallel with the 4 KB set (a second read port).
+  if (VX_CFG_L2_TLB_MEGA_IN_SET) {
+    const uint64_t mvpn = vpn >> TLB_VPN_LEVEL_BITS;
+    for (auto &e : sets_.at(mvpn % num_sets_)) {
+      if (e.valid && e.level == 1 && e.vpn == mvpn) {
+        e.mru = true;
+        *ppn = e.ppn | (vpn & ((uint64_t(1) << TLB_VPN_LEVEL_BITS) - 1));
+        *flags = e.flags;
+        *level = 1;
+        return true;
+      }
     }
   }
   return false;
@@ -87,8 +101,15 @@ bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint16_t* flags, uint8_t* level)
 void L2Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
   if (level != 0) {
     mega_.fill(vpn, ppn, flags, level);
+    if (VX_CFG_L2_TLB_MEGA_IN_SET && level == 1) {
+      fill_set(vpn >> TLB_VPN_LEVEL_BITS, ppn & ~((uint64_t(1) << TLB_VPN_LEVEL_BITS) - 1), flags, 1);
+    }
     return;
   }
+  fill_set(vpn, ppn, flags, 0);
+}
+
+void L2Tlb::fill_set(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
   auto& set = sets_.at(vpn % num_sets_);
   int victim = -1;
   for (size_t w = 0; w < set.size(); ++w) {
@@ -119,6 +140,7 @@ void L2Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
   set[victim].vpn = vpn;
   set[victim].ppn = ppn;
   set[victim].flags = flags;
+  set[victim].level = level;
 }
 
 void L2Tlb::on_tick() {

@@ -498,8 +498,20 @@ one-request-per-cycle lookup engine in front of the walker:
 - **Main array.** `NUM_ENTRIES / NUM_WAYS` sets
   (`VX_CFG_L2_TLB_SIZE` 512, `VX_CFG_L2_TLB_NUM_WAYS` 4), one LUTRAM row per
   set holding every way's `{tag, ppn, flags}`, `set = vpn[SET_SEL_BITS-1:0]`,
-  `tag = vpn[VPN_W-1:SET_SEL_BITS]`. 4 KB pages only. Victim: first invalid
+  `tag = vpn[VPN_W-1:SET_SEL_BITS]`. 4 KB pages only by default. Victim: first invalid
   way, else first non-MRU, else way 0 with the set's MRU bits cleared.
+- **2 MB entries in the main array** (`VX_CFG_L2_TLB_MEGA_IN_SET`, off). A
+  level-1 fill also installs in the main array, indexed and tagged by its 2 MB
+  page number `mvpn = vpn >> LEVEL_BITS` and marked by a per-way level bit
+  (`{lvl, tag, ppn, flags}`). A copy of the array gives a second read port
+  that probes set `mvpn[SET_SEL_BITS-1:0]` on the same pipe tail as the 4 KB
+  set, so the lookup latency is unchanged; a 4 KB way matches only with
+  `lvl = 0`, a 2 MB way only with `lvl = 1`. The megapage side array still
+  takes the fill as it lands, which covers the one-cycle install window. Use:
+  working sets above `MEGA_SIZE × 2 MB` (16 MB) mapped with 2 MB pages
+  (`VORTEX_VM_MEGAPAGE_HEAP=1`), which otherwise walk on every side-array
+  miss; with it the array reaches 512 × 2 MB. Cost: the second LUTRAM copy
+  and four tag compares.
 - **Megapage side array.** A `VX_tlb_cam` of `VX_CFG_L2_TLB_MEGA_SIZE` (8)
   entries, probed in parallel with the set array, holds every fill whose
   `level ≠ 0`. One entry covers its whole superpage. The head retires
@@ -623,7 +635,8 @@ through a `VX_stream_arb` (`OUT_BUF = 2`). `empty = no walker active`;
    One line read per level through the L2 cache; stepping from level 1 to 0
    writes the walk cache. The leaf returns `{id = k, level, ppn, flags}`.
 7. **Cluster fill.** The entry installs into the set array (level 0) or the
-   megapage CAM, and slot `k` drains one response per attached token through
+   megapage CAM (and, with `L2_TLB_MEGA_IN_SET`, a level-1 entry also into
+   the set array), and slot `k` drains one response per attached token through
    the response arbiter.
 8. **L1 fill.** The arbiters peel their index bits; `{id = s, …}` lands in
    the L1 miss station, installs into the CAM, and slot `s` drains token A
@@ -803,7 +816,8 @@ units bound through ports:
   per tick accepted round-robin over clients into a pipe that retires after
   `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first (an install
   seen from the cycle after its fill, as in the L1), then the
-  set-associative array; an MSHR with up to four requesters per entry; fills
+  set-associative array (with `L2_TLB_MEGA_IN_SET`, its 4 KB set and its
+  2 MB set in the same tick); an MSHR with up to four requesters per entry; fills
   fan out one response per tick.
 - **`Ptw`** ([`ptw.cpp`](../../sim/simx/mem/ptw.cpp)) — `PTW_NUM_WALKERS`
   walkers with the `W_IDLE/W_REQ/W_WAIT/W_FILL` machine, the same structural
@@ -898,6 +912,7 @@ is fixed by XLEN (SV32 or SV39).
 | `VX_CFG_L1_TLB_MSHR_SIZE` | 4 | L1 miss-station entries (distinct outstanding VPNs); 2 tokens each |
 | `VX_CFG_L2_TLB_SIZE` / `NUM_WAYS` | 512 / 4 | cluster TLB set array |
 | `VX_CFG_L2_TLB_MEGA_SIZE` | 8 | cluster TLB superpage CAM |
+| `VX_CFG_L2_TLB_MEGA_IN_SET` | 0 | 1: 2 MB fills also install in the set array (second read port) |
 | `VX_CFG_L2_TLB_MSHR_SIZE` | 8 | cluster miss-station entries; 4 tokens each |
 | `VX_CFG_L2_TLB_LATENCY` | 4 | cluster lookup-pipe depth |
 | `VX_CFG_PTW_NUM_WALKERS` | 2 | independent walkers per cluster |

@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2) (`VX_CFG_L2_TLB_MEGA_IN_SET`, off).**
+  *Why:* Past the 8-entry superpage array every 2 MB miss walked. A 4096² random texture fetch at 16 SMs (rtx5080, SimX,
+  2026-12-25) ran 19.7× faster, for +1.0K LUT (Beacon `vm`).
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.
