@@ -260,6 +260,17 @@
     `define LSU_WIDE_ENABLE
 `endif
 
+// Convenience flag: an instruction may write a register group, 2 or 4
+// consecutive registers aligned to their count, with one unit result. The
+// scoreboard reserves the group at issue and releases it at the result's last
+// packet, and the operand collector writes one register of it per GPR bank.
+// The executing unit returns the group's words in phases (VX_opc_unit gives
+// the layout). Built for every extension whose unit returns a group.
+// Internal derived macro.
+`ifdef LSU_WIDE_ENABLE
+    `define WB_GROUP_ENABLE
+`endif
+
 // Convenience flag: a register-pair atomic (AMO64) faults in the interleaved
 // stack window, which keeps a pair's two words a row of threads apart; the
 // AMO check and the LSU test the window. Internal derived macro.
