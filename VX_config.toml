@@ -129,12 +129,13 @@ VX_CFG_EXT_LDST_MATRIX_ENABLE = false
 # Registers per thread: 64, 128 or 256, reached through register windows,
 # which are always built. vx_rwin sets a window per operand field (rd, rs1,
 # rs2, rs3), and register = window * 32 + field; vx_rpfx gives windows to the
-# next instruction only. The TCU fragments and the wide and matrix load/store
-# groups sit at x32 up. Every warp holds this many register-file rows, so the
-# default is 64, the rows of the former 32 x plus 32 f registers; kernels that
-# keep more state live, and the tensor profiles, set 128 or 256. Kernels are
-# compiled for this count (-riscv-vortex-max-regs), and the loader refuses a
-# kernel that names more registers than the device has.
+# next instruction only. The compiler allocates the TCU fragments and the wide
+# and matrix load/store register groups in the windows like any other value.
+# The default register file (VX_CFG_GPR_ROWS) holds this many rows for every
+# warp, so the default is 64, the rows of the former 32 x plus 32 f registers;
+# kernels that keep more state live, and the tensor profiles, set 128 or 256.
+# Kernels are compiled for this count (-riscv-vortex-max-regs), and the loader
+# refuses a kernel that names more registers than the device has.
 VX_CFG_NUM_RV_REGS = 64
 # Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet.
 VX_CFG_VLEN = "expr: $VX_CFG_XLEN * 4"
