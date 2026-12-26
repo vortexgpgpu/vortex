@@ -52,8 +52,9 @@
 //                  set_registered_ready(true) for a port whose freed slot is
 //                  reusable next cycle only, push(pkt, latency) to stage into
 //                  the owner's own port, bypass_to(out[, conv]) to make the
-//                  port a wire to out's reader, pop_callback(fn) for a credit
-//                  return.
+//                  port a wire to out's reader, bypass_to_if(out, keep) for a
+//                  wire that drops what keep refuses, pop_callback(fn) for a
+//                  credit return.
 //   SimPortOut<T>  a port of the unit that WRITES it: bind(&in, latency),
 //                  full(), send(pkt[, latency]), try_send(), size(), capacity(),
 //                  set_boundary() for an already registered output that
@@ -1307,6 +1308,19 @@ public:
     conv_.reset(new Converted{&out, [&out, c = std::forward<Conv>(conv)](T&& pkt, uint64_t latency) {
       out.send(c(std::move(pkt)), latency);
     }});
+    this->unlist();
+  }
+
+  /// As bypass_to, passing on only the packets `keep(pkt, latency)` accepts:
+  /// a dropped packet ends here, in the producer's context and send cycle,
+  /// and takes no slot. The producer runs in the owner's execution domain.
+  template <typename Keep>
+  void bypass_to_if(SimPortOut<T> &out, Keep &&keep) {
+    conv_.reset(new Converted{&out, [&out, k = std::forward<Keep>(keep)](T &&pkt, uint64_t latency) {
+                                if (k(pkt, latency)) {
+                                  out.send(std::move(pkt), latency);
+                                }
+                              }});
     this->unlist();
   }
 
