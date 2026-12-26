@@ -499,15 +499,16 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 		case BrType::AMOCHK: {
       // The atomic traps when an active lane's address is not aligned to
       // its size (address misaligned), or else when a register-pair
-      // atomic has one in the stack window (access fault); the LSU drops
-      // the atomic itself.
+      // atomic has one in the stack window, or an atomic other than LR has
+      // one in the I/O window (access fault); the LSU drops the atomic
+      // itself.
       bool mis = chk_mis_.at(b);
       bool acc = chk_acc_.at(b);
       for (uint32_t t = thread_start; t < num_threads; ++t) {
         if (!tmask.test(t))
           continue;
         mis |= (rs1_data[t].u % brArgs.offset) != 0;
-        acc |= StackInterleave::splits(rs1_data[t].u, brArgs.offset);
+        acc |= StackInterleave::splits(rs1_data[t].u, brArgs.offset) || (!brArgs.cmp && in_io_window(rs1_data[t].u));
       }
       chk_mis_.at(b) = mis && !trace->eop;
       chk_acc_.at(b) = acc && !trace->eop;

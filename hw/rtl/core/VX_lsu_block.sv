@@ -292,10 +292,24 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end else begin : g_no_in_stack
         assign in_stack = '0;
     end
+    // an atomic other than LR in the I/O window faults too (VX_alu_int)
+    wire in_is_rmw = (execute_in_if.data.op_args.lsu.amo_op != AMO_OP_LR);
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_in_fault
         wire [2:0] rs1_lo = execute_in_if.data.rs1_data[i][2:0];
-        assign in_fault_in[i] = (rs1_lo[1:0] != 2'b00) || (in_is_d && rs1_lo[2]) || (in_is_pair && in_stack[i]);
+        assign in_fault_in[i] = (rs1_lo[1:0] != 2'b00) || (in_is_d && rs1_lo[2]) || (in_is_pair && in_stack[i])
+                             || (in_is_rmw && in_io_window(execute_in_if.data.rs1_data[i]));
     end
+`elsif VX_CFG_EXT_A_ENABLE
+    // an atomic other than LR with an active lane in the I/O window faults
+    // (VX_alu_int): rs1 is compared beside the adder, and one bit rides the
+    // address stages
+    localparam STK_W = 1;
+    wire in_io_in, in_io_agu, in_io;
+    wire [NUM_LANES-1:0] in_io_lane;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_in_io
+        assign in_io_lane[i] = execute_in_if.data.header.tmask[i] && in_io_window(execute_in_if.data.rs1_data[i]);
+    end
+    assign in_io_in = (execute_in_if.data.op_args.lsu.amo_op != AMO_OP_LR) && (| in_io_lane);
 `else
     localparam STK_W = 0;
 `endif
@@ -313,11 +327,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .valid_in  (agu_valid_in),
         .ready_in  (agu_ready_in),
     `ifdef LSU_WIDE_ENABLE
-        .data_in   ({in_wide,  lin_addr_in,  execute_in_if.data  `ifdef LSU_PAIR_STACK_FAULT , in_fault_in `endif}),
-        .data_out  ({agu_wide, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `endif}),
+        .data_in   ({in_wide,  lin_addr_in,  execute_in_if.data  `ifdef LSU_PAIR_STACK_FAULT , in_fault_in `elsif VX_CFG_EXT_A_ENABLE , in_io_in `endif}),
+        .data_out  ({agu_wide, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `elsif VX_CFG_EXT_A_ENABLE , in_io_agu `endif}),
     `else
-        .data_in   ({lin_addr_in,  execute_in_if.data  `ifdef LSU_PAIR_STACK_FAULT , in_fault_in `endif}),
-        .data_out  ({lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `endif}),
+        .data_in   ({lin_addr_in,  execute_in_if.data  `ifdef LSU_PAIR_STACK_FAULT , in_fault_in `elsif VX_CFG_EXT_A_ENABLE , in_io_in `endif}),
+        .data_out  ({lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `elsif VX_CFG_EXT_A_ENABLE , in_io_agu `endif}),
     `endif
         .valid_out (execute_agu_if.valid),
         .ready_out (execute_agu_if.ready)
@@ -353,11 +367,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .valid_in  (execute_agu_if.valid),
         .ready_in  (execute_agu_if.ready),
     `ifdef LSU_WIDE_ENABLE
-        .data_in   ({agu_wide, full_addr_agu, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `endif}),
-        .data_out  ({swz_wide, full_addr,     lin_addr,     execute_if.data     `ifdef LSU_PAIR_STACK_FAULT , in_fault `endif}),
+        .data_in   ({agu_wide, full_addr_agu, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `elsif VX_CFG_EXT_A_ENABLE , in_io_agu `endif}),
+        .data_out  ({swz_wide, full_addr,     lin_addr,     execute_if.data     `ifdef LSU_PAIR_STACK_FAULT , in_fault `elsif VX_CFG_EXT_A_ENABLE , in_io `endif}),
     `else
-        .data_in   ({full_addr_agu, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `endif}),
-        .data_out  ({full_addr,     lin_addr,     execute_if.data     `ifdef LSU_PAIR_STACK_FAULT , in_fault `endif}),
+        .data_in   ({full_addr_agu, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `elsif VX_CFG_EXT_A_ENABLE , in_io_agu `endif}),
+        .data_out  ({full_addr,     lin_addr,     execute_if.data     `ifdef LSU_PAIR_STACK_FAULT , in_fault `elsif VX_CFG_EXT_A_ENABLE , in_io `endif}),
     `endif
         .valid_out (execute_if.valid),
         .ready_out (execute_if.ready)
@@ -669,7 +683,8 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     // out at memory
     wire pkt_open;
 
-    // misaligned atomics, and register-pair atomics in the stack window
+    // misaligned atomics, register-pair atomics in the stack window, and
+    // atomics other than LR in the I/O window
 
     // An atomic with an active lane whose address (rs1: an atomic's AGU sum
     // has no offset) is not aligned to the access size performs no access: its warp traps through the atomic's
@@ -691,9 +706,10 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     assign req_lane_mis = execute_if.data.header.tmask & in_fault;
 `else
     wire req_is_d = (inst_lsu_wsize(execute_if.data.op_type) == 2'd3);
+    // in_io: an atomic other than LR in the I/O window, staged with the address
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_req_lane_mis
         assign req_lane_mis[i] = execute_if.data.header.tmask[i]
-                              && ((lin_addr[i][1:0] != 2'b00) || (req_is_d && lin_addr[i][2]));
+                              && ((lin_addr[i][1:0] != 2'b00) || (req_is_d && lin_addr[i][2]) || in_io);
     end
 `endif
     reg fault_open_r;

@@ -986,6 +986,13 @@ enum class AddrType {
   IO
 };
 
+// The I/O window takes no atomic: an atomic other than LR there traps with a
+// store/AMO access fault (the atomic's check, as for a register-pair atomic
+// in the stack window) and performs nothing.
+inline bool in_io_window(uint64_t addr) {
+  return addr >= VX_MEM_IO_BASE_ADDR && addr < VX_MEM_IO_END_ADDR;
+}
+
 inline AddrType get_addr_type(uint64_t addr) {
   if (addr >= VX_MEM_IO_BASE_ADDR && addr < VX_MEM_IO_END_ADDR) {
      return AddrType::IO;

@@ -7,7 +7,7 @@ defaults:
   configs: "-DVX_CFG_EXT_A_ENABLE"
   xlen: [32, 64]
   tier: smoke
-  touches: [hw/rtl/cache, hw/rtl/mem, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_lsu_block.sv, hw/rtl/core/VX_uop_amo.sv, hw/rtl/core/VX_alu_int.sv, sim/simx/amo, sim/simx/mem, sim/simx/lsu_unit.cpp, sim/simx/alu_unit.cpp, sim/simx/decode.cpp]
+  touches: [hw/rtl/cache, hw/rtl/mem, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_lsu_block.sv, hw/rtl/core/VX_uop_amo.sv, hw/rtl/core/VX_alu_int.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/amo, sim/simx/types.h, sim/simx/mem, sim/simx/lsu_unit.cpp, sim/simx/alu_unit.cpp, sim/simx/decode.cpp]
 tests:
   # RISC-V 'A' ISA conformance (rv{XLEN}ua-p-{amo*,lrsc}); shares the A-built sim.
   - id: isa-conformance
@@ -182,6 +182,29 @@ tests:
     configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_SIMD_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=2 -DVX_CFG_NUM_LSU_LANES=2"
     shape: {threads: 8}
     args: "-n8 -t amo_misaligned"
+  # An atomic to the I/O window traps with a store/AMO access fault and
+  # performs nothing; before, SimX hung and the RTL dropped it silently.
+  - id: amo-io
+    app: amo
+    drivers: [simx, rtlsim]
+    args: "-n8 -t amo_io"
+  # Eight threads in two LSU packets: the window lane opens the second packet,
+  # and the first packet's lanes perform.
+  - id: amo-io-simd-packets
+    app: amo
+    drivers: [simx, rtlsim]
+    xlen: [32]
+    configs+: "-DVX_CFG_SIMD_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=2 -DVX_CFG_NUM_LSU_LANES=2"
+    shape: {threads: 8}
+    args: "-n8 -t amo_io"
+  # The same where the LSU stages the atomic's fault with the address
+  # (register-pair atomics with the interleaved stack window).
+  - id: amo64-io
+    app: amo
+    drivers: [simx, rtlsim]
+    xlen: [32]
+    configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_AMO64_ENABLE"
+    args: "-n8 -t amo_io"
   # The same for register-pair atomics: the high-half uop of each packet
   # retires its old high words exactly where the packet's atomic went.
   - id: amo64-misaligned-simd-packets

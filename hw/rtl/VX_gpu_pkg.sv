@@ -248,6 +248,13 @@ package VX_gpu_pkg;
     localparam [`VX_CFG_XLEN-1:0] STACK_WINDOW_SPAN   = `VX_CFG_XLEN'(NUM_STACKS) << `VX_MEM_STACK_LOG2_SIZE;
     localparam [`VX_CFG_XLEN-1:0] STACK_WINDOW_BOTTOM = STACK_WINDOW_TOP - STACK_WINDOW_SPAN;
 
+    // The I/O window takes no atomic: an atomic other than LR with an active
+    // lane there traps with a store/AMO access fault (VX_alu_int's atomic
+    // check) and performs nothing (VX_lsu_block).
+    function automatic logic in_io_window(input logic [`VX_CFG_XLEN-1:0] addr);
+        return (addr >= `VX_CFG_XLEN'(`VX_MEM_IO_BASE_ADDR)) && (addr < `VX_CFG_XLEN'(`VX_MEM_IO_END_ADDR));
+    endfunction
+
 
     // ===== AMO (RVA) sideband =====================================
     // Fields are only meaningful when amo_valid==1; the bank's reservation
