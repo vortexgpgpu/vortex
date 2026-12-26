@@ -41,7 +41,7 @@ static inline __attribute__((always_inline)) uint32_t cycle_now() {
 // mcycle once `dep` is written: the move waits for it, and the read issues after the move.
 static inline __attribute__((always_inline)) uint32_t cycle_after(float dep) {
   uint32_t t, x;
-  __asm__ volatile("fmv.x.w %1, %2\n\tcsrr %0, mcycle" : "=r"(t), "=&r"(x) : "f"(dep) : "memory");
+  __asm__ volatile("mv %1, %2\n\tcsrr %0, mcycle" : "=r"(t), "=&r"(x) : "r"(dep) : "memory");
   return t;
 }
 
