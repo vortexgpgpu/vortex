@@ -885,6 +885,14 @@ tests:
 - id: reopen-3
   via: script
   run: "OPAESIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=opae --app=reopen"
+# The post-mortem probe's default: demo's three buffers, allocated as demo
+# allocates them so the runtime hands back demo's addresses, read through the
+# CP DMA path.
+- id: probe-1
+  via: blackbox
+  drivers:
+  - simx
+  app: probe
 # Degenerate dispatch: one CTA of one thread. The launch/completion path at
 # minimum slack (no following CTA across the handoff); also checks the launch
 # shape (gridDim/blockDim) read back as data and per-CTA store coverage.
