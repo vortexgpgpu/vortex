@@ -82,7 +82,7 @@ All graphics instructions are `custom1` (opcode 0x2B), selected by funct3
 | 6, 7 | hit-window reads; `vx_rt_*` trace and wait | [RTU](ray_tracing_architecture.md) | SFU |
 
 RASTER has no fetch instruction: it pushes work to the cores (§3.4). A fragment
-reads its stamp from the `FRAG_POS`, `FRAG_PID` and `FRAG_MASK` CSRs.
+reads its stamp from the `FRAG_POS`, `FRAG_PID`, `FRAG_MASK` and `FRAG_ZMASK` CSRs.
 
 ### 2.3 DCR map
 
@@ -122,7 +122,7 @@ declared class, or a scoreboarded one without a destination, aborts.
 
 - [`vx_graphics.h`](../../sw/kernel/include/vx_graphics.h): the kernel
   intrinsics of every unit and the fragment stamp readers (`vx_frag_load`,
-  `vx_frag_pos`, `vx_frag_pid`, `vx_frag_mask`).
+  `vx_frag_pos`, `vx_frag_pid`, `vx_frag_mask`, `vx_frag_zmask`).
 - [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h): the in-memory layouts
   shared by the runtime, device kernels, SimX and RTL.
 - Performance counters: MPM classes RASTER 12, TEX 13, OM 14, RTU 15.
@@ -354,7 +354,7 @@ The sections below are the ones that span units.
 - **Early-Z:** D24S8 only; never for draws that export depth or write
   stencil. Early-Z owns the test of draws whose shader cannot change depth; a
   draw that discards keeps the read-only test. Under MSAA an owned draw's
-  shader exports the samples that passed early-Z (`FRAG_MASK[7:4]`).
+  shader exports the samples that passed early-Z (`FRAG_ZMASK`).
 - **Ordering:** guaranteed per pixel by the chain of §3.6; nothing orders
   fragments of different pixels.
 - **Virtual memory:** under `VX_CFG_VM_ENABLE` every graphics master translates

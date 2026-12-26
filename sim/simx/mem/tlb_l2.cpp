@@ -33,12 +33,11 @@ L2Tlb::L2Tlb(const SimContext& ctx, const char* name, uint32_t num_clients)
 L2Tlb::~L2Tlb() {}
 
 void L2Tlb::on_reset() {
-  for (auto& set : sets_) {
-    for (auto& e : set) {
-      e = Entry();
-    }
+  // Translations outlive a launch, as the RTL's do; a satp commit flushes
+  // them.
+  if (!SimPlatform::instance().launch_resetting()) {
+    this->flush();
   }
-  mega_.flush();
   for (auto& e : mshr_) {
     e = MshrEntry();
   }
@@ -46,6 +45,15 @@ void L2Tlb::on_reset() {
   rsp_q_ = {};
   rr_client_ = 0;
   rr_walk_ = 0;
+}
+
+void L2Tlb::flush() {
+  for (auto &set : sets_) {
+    for (auto &e : set) {
+      e = Entry();
+    }
+  }
+  mega_.flush();
 }
 
 bool L2Tlb::busy() const {

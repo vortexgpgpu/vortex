@@ -177,6 +177,8 @@ tests:
   # that an L1 TLB lane forwards one hit a cycle into a two-entry registered
   # input, as the RTL's does: a system run shows a lane at two in three only
   # where one lane streams (DXA reads under VM), at a cost of about 1.8%.
+  # Both TLBs keep their translations across a launch, as the RTL's do, and
+  # a satp commit of any root, the same one included, flushes them.
   - id: simx-tlb-issue-order
     via: script
     run: "make -C tests/unittest/tlb_issue_order run"
