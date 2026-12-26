@@ -217,6 +217,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_L2_TLB_SIZE` | `512` | Shared cluster TLB and page-table walker complex. |
 | `VX_CFG_L2_TLB_NUM_WAYS` | `4` | Associativity of the cluster L2 TLB's set array of L2_TLB_SIZE entries. |
 | `VX_CFG_L2_TLB_MEGA_SIZE` | `8` | Entries in the cluster L2 TLB's fully associative superpage array, probed beside the set array. |
+| `VX_CFG_L2_TLB_MEGA_IN_SET` | `0` | 1: 2 MB translations also install in the cluster L2 TLB's set array (indexed by the 2 MB page number, probed through a second read port), so its reach covers 2 MB pages beyond the superpage array. |
 | `VX_CFG_L2_TLB_MSHR_SIZE` | `8` | Miss-station entries of the cluster L2 TLB: distinct page misses walked at once, each shared by all requesters of that page. |
 | `VX_CFG_L2_TLB_LATENCY` | `4` | Lookup pipeline depth of the cluster L2 TLB, in cycles. |
 | `VX_CFG_PTW_NUM_WALKERS` | `2` | Independent page-table walkers per cluster. |

@@ -587,6 +587,8 @@ VX_CFG_L2_TLB_SIZE         = 512
 VX_CFG_L2_TLB_NUM_WAYS     = 4
 # Entries in the cluster L2 TLB's fully associative superpage array, probed beside the set array.
 VX_CFG_L2_TLB_MEGA_SIZE    = 8
+# 1: 2 MB translations also install in the cluster L2 TLB's set array (indexed by the 2 MB page number, probed through a second read port), so its reach covers 2 MB pages beyond the superpage array.
+VX_CFG_L2_TLB_MEGA_IN_SET  = 0
 # Miss-station entries of the cluster L2 TLB: distinct page misses walked at once, each shared by all requesters of that page.
 VX_CFG_L2_TLB_MSHR_SIZE    = 8
 # Lookup pipeline depth of the cluster L2 TLB, in cycles.
