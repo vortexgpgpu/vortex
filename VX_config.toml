@@ -325,11 +325,8 @@ VX_CFG_BAR_DRAIN_SCOPE = 0
 # instruction (operand fields: docs/designs/barrier_unit.md §2). Part of DXA, which completes transactions.
 VX_CFG_BAR_ARRIVE_TX_ENABLE = false
 
-# Instruction buffer entries per warp. A warp holds at most this many fetched
-# instructions, so with few warps per issue slice the fetch round trip needs
-# four to keep the slice issuing; with many, two are enough and the per-warp
-# buffer state is what grows.
-VX_CFG_IBUF_SIZE = "expr: max(2, min(4, up(32 * $VX_CFG_ISSUE_WIDTH / $VX_CFG_NUM_WARPS)))"
+# Instruction buffer entries per warp between decode and issue.
+VX_CFG_IBUF_SIZE = 4
 # Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch
 # credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS).
 VX_CFG_DISPATCH_QUEUE_SIZE = 4

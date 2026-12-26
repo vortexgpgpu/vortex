@@ -122,7 +122,7 @@ public:
       , lmem_switch_(VX_CFG_NUM_LSU_BLOCKS)
       , mem_coalescers_(VX_CFG_NUM_LSU_BLOCKS)
       // As the scoreboard's out_arb: a matrix arbiter past 8 warps per slot.
-      , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 16) ? ArbiterType::GreedyMatrix2 : (PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
+      , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
       , issue_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
       , tcu_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
@@ -1229,8 +1229,6 @@ public:
 
         // check scoreboard against sequencer micro-op (handles uop WAW/RAW)
         auto trace = ibuffer->peek();
-        if (!ISSUE_LOOKAHEAD && SimPlatform::instance().cycles() < last_issue_.at(wid) + 2)
-          continue;
 
         auto seq = sequencers_.at(wid);
         auto uop_trace = seq->get(trace);  // returns cached uop or generates next

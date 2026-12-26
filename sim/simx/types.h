@@ -1036,7 +1036,6 @@ inline std::ostream &operator<<(std::ostream &os, const ArbiterType& type) {
   case ArbiterType::Matrix:     os << "Matrix"; break;
   case ArbiterType::GreedyRR:   os << "GreedyRR"; break;
   case ArbiterType::GreedyMatrix: os << "GreedyMatrix"; break;
-  case ArbiterType::GreedyMatrix2: os << "GreedyMatrix2"; break;
   default: assert(false);
   }
   return os;
