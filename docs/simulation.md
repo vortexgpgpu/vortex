@@ -327,7 +327,6 @@ machine from it: SimX, rtlsim, the FPGA and ASIC flows, and the kernels.
 | `h200` | H200 SXM5 (Hopper), on `h100`: HBM3e at 4.8 TB/s |
 | `h200s` | One stack, 22 SMs, UMMA, 16 HBM3E channels (800 GB/s nominal) |
 | `h200g2` | Two groups of 16 SMs with 32 uplinks each, 32 channel-bound L2 slices (1.6 TB/s nominal) |
-| `h100_rv32` | `h100` on a 32-bit ISA (XLEN=32), for RV32 studies; no FP64 |
 | `gtx480` | GeForce GTX 480 (Fermi): 15 cores x 48 warps, 2 schedulers of 32 lanes at the 700 MHz core clock (the hot-clocked 16-lane groups), 48 KB shared memory, 768 KB L2, GDDR5 at 177 GB/s |
 | `keplertitan` | GeForce GTX TITAN (Kepler GK110): 14 cores x 64 warps, 4 schedulers of 32 lanes (no dual issue: 128 of the SMX's 192 cores), 48 KB shared memory, 1.5 MB L2, GDDR5 at 288 GB/s |
 | `gtx980` | GeForce GTX 980 (Maxwell), on `gtx1080`: 16 cores, 24 KB L1, GDDR5 at 224 GB/s |
