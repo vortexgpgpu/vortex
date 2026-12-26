@@ -277,6 +277,18 @@ tests:
   configs: -DVX_CFG_SOCKET_SIZE=3 -DVX_CFG_NUM_ICACHES=2
   shape:
     cores: 3
+# An I-cache with four ports and read merging off: its responses cross the
+# staged network VX_cache builds, which SimX models in every cache that does
+# not merge reads. SimX was 1.5% fast here with a single crossbar.
+- id: icache-4port-nomerge
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm
+  args: -n32
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_ICACHE_L0_DISABLE -DVX_CFG_ICACHE_READ_MERGE=0
+  touches: [sim/simx/mem/, hw/rtl/cache/]
 # Hashed bank select, on by default for the dcache and the L2. These cover the
 # hash off at both levels, 16 threads, and a write-back L2, where every fill and
 # write-back rebuilds the address.
