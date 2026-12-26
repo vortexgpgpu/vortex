@@ -32,8 +32,12 @@ void Ptw::on_reset() {
   for (auto& w : walkers_) {
     w = Walker();
   }
-  for (auto& e : walk_cache_) {
-    e = WcEntry();
+  // The walk cache outlives a launch, as the RTL's does; a satp commit
+  // flushes it.
+  if (!SimPlatform::instance().launch_resetting()) {
+    for (auto &e : walk_cache_) {
+      e = WcEntry();
+    }
   }
   // fault_ deliberately survives: a launch is reset per dispatch, and a
   // fault raised by one launch of a batch must still be readable after the

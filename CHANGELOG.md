@@ -409,6 +409,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX state across launches.** As in the RTL, TLBs and walk cache survive a launch, each satp commit flushes them, and
+  CTA round-robin carries over. *Why:* SimX flushed them and restarted dispatch at core 0 every launch. `cache_ways`, 2 cores,
+  VM: walks 44 to 34 (RTL 34), cycles gap 30% to 0.6%.
 - **CI shards and the cache budget.** A sharded cell downloads the runtimes table its plan split on from the run's artifacts,
   not the cache, and only the default branch saves fsim class stores; the `fsim-cache` job keeps the newest store of each
   cell within 4 GB. *Why:* pull requests saved about 200 MB per cell per push, so the repository's caches passed GitHub's
