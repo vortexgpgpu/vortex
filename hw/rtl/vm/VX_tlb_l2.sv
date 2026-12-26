@@ -26,6 +26,12 @@
 // victim and writes. That install is forwarded into the compare and into the
 // registered outcome; a lookup that misses it still finds the fill's live
 // miss-station entry and joins it. Megapage fills install as they land.
+//
+// With MEGA_IN_SET, a 2 MB fill also installs in the set array, indexed and
+// tagged by its 2 MB page number and marked by a per-way level bit. A second
+// read port probes that set beside the 4 KB set on the same pipe tail, so the
+// array's reach covers 2 MB pages at no added latency. The megapage side
+// array still takes the fill as it lands, which covers the install window.
 module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_ENTRIES = `VX_CFG_L2_TLB_SIZE,
@@ -34,6 +40,7 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter MSHR_SIZE   = `VX_CFG_L2_TLB_MSHR_SIZE,
     parameter REQR_DEPTH  = 4,
     parameter LATENCY     = `VX_CFG_L2_TLB_LATENCY,
+    parameter MEGA_IN_SET = `VX_CFG_L2_TLB_MEGA_IN_SET,
     parameter ID_WIDTH    = 6
 ) (
     input wire clk,
@@ -50,7 +57,8 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     localparam NUM_SETS      = NUM_ENTRIES / NUM_WAYS;
     localparam SET_SEL_BITS  = `CLOG2(NUM_SETS);
     localparam TAG_BITS      = TLB_VPN_WIDTH - SET_SEL_BITS;
-    localparam WAY_ENTRY_W   = TAG_BITS + TLB_PPN_WIDTH + TLB_FLAGS_WIDTH;
+    localparam WAY_DATA_W    = TAG_BITS + TLB_PPN_WIDTH + TLB_FLAGS_WIDTH;
+    localparam WAY_ENTRY_W   = WAY_DATA_W + (MEGA_IN_SET ? 1 : 0); // {level bit, tag, ppn, flags}
     localparam ROW_W         = NUM_WAYS * WAY_ENTRY_W;
     localparam ID_W          = `UP(ID_WIDTH);
     localparam SLOT_W        = `CLOG2(MSHR_SIZE);
@@ -99,6 +107,10 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [TLB_VPN_WIDTH-1:0] lu_vpn = lu_data[3 +: TLB_VPN_WIDTH];
     wire [SET_SEL_BITS-1:0]  lu_set = lu_vpn[SET_SEL_BITS-1:0];
     wire [TAG_BITS-1:0]      lu_tag = lu_vpn[TLB_VPN_WIDTH-1:SET_SEL_BITS];
+    // The 2 MB probe: set and tag of the 2 MB page number.
+    wire [TLB_VPN_WIDTH-1:0] lu_mvpn = lu_vpn >> TLB_LEVEL_BITS;
+    wire [SET_SEL_BITS-1:0]  lu_mset = lu_mvpn[SET_SEL_BITS-1:0];
+    wire [TAG_BITS-1:0]      lu_mtag = lu_mvpn[TLB_VPN_WIDTH-1:SET_SEL_BITS];
 
     // Stage R: the request and its lookup outcome.
     reg                      r_valid;
@@ -108,6 +120,8 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     reg [TLB_PPN_WIDTH-1:0]  r_ppn;
     reg [TLB_FLAGS_WIDTH-1:0] r_flags;
     reg [MEGA_SIZE-1:0]      r_mega_match;
+    wire [SET_SEL_BITS-1:0]  r_mset;       // MEGA_IN_SET: the hit's set
+    wire                     r_mlvl;       // MEGA_IN_SET: the hit is a 2 MB entry
 
     wire [ID_W-1:0]          t_id  = r_data[REQ_PIPE_W-1 -: ID_W];
     wire [TLB_VPN_WIDTH-1:0] t_vpn = r_data[3 +: TLB_VPN_WIDTH];
@@ -115,6 +129,9 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     assign t_acc = tlb_access_e'(r_data[1 +: 2]);
     wire                     t_amo = r_data[0];
     wire [SET_SEL_BITS-1:0]  t_set = t_vpn[SET_SEL_BITS-1:0];
+    // The set whose MRU state a set-array hit bumps.
+    wire [SET_SEL_BITS-1:0]  hit_set = MEGA_IN_SET ? r_mset : t_set;
+    wire                     hit_mlvl = MEGA_IN_SET && r_mlvl;
 
     wire pipe_out_valid = r_valid;
     wire pipe_out_ready;
@@ -162,7 +179,8 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // install register (declared here: the stage-R snoop reads it).
     wire                 mega_install  = install_valid && (install_entry.level != '0);
     reg                  ins_set_valid;
-    reg [TLB_VPN_WIDTH-1:0]   ins_vpn_r;
+    wire                 ins_mlvl_r;     // a 2 MB install (MEGA_IN_SET)
+    reg [TLB_VPN_WIDTH-1:0]   ins_vpn_r;  // the page number the array indexes and tags
     reg [TLB_PPN_WIDTH-1:0]   ins_ppn_r;
     reg [TLB_FLAGS_WIDTH-1:0] ins_flags_r;
     reg [NUM_WAYS-1:0]   ins_row_valid_r;
@@ -207,12 +225,15 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // Install, landing cycle: register the fill with its set's valid/MRU state,
     // forwarding the updates of this same edge (the install ahead of it, then
     // the hit bump, in the order the state update applies them).
-    wire [SET_SEL_BITS-1:0] fill_set = install_entry.vpn[SET_SEL_BITS-1:0];
+    wire install_mlvl = MEGA_IN_SET && (install_entry.level == TLB_LEVEL_WIDTH'(1));
+    wire [TLB_VPN_WIDTH-1:0] install_key = install_mlvl ? (install_entry.vpn >> TLB_LEVEL_BITS)
+                                                        : install_entry.vpn;
+    wire [SET_SEL_BITS-1:0] fill_set = install_key[SET_SEL_BITS-1:0];
     wire [SET_SEL_BITS-1:0] ins_set  = ins_vpn_r[SET_SEL_BITS-1:0];
     wire [TAG_BITS-1:0]     ins_tag  = ins_vpn_r[TLB_VPN_WIDTH-1:SET_SEL_BITS];
 
     wire ins_fwd  = ins_set_valid && (ins_set == fill_set);
-    wire bump_fwd = set_hit_fire && (t_set == fill_set);
+    wire bump_fwd = set_hit_fire && (hit_set == fill_set);
     wire [NUM_WAYS-1:0] fill_valid_n = set_valid_r[fill_set] | (ins_fwd ? victim_oh : '0);
     wire [NUM_WAYS-1:0] fill_mru_n   = ((ins_fwd && all_mru_fill) ? '0 : set_mru_r[fill_set])
                                      | (ins_fwd ? victim_oh : '0)
@@ -222,9 +243,9 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         if (reset || flush_clear) begin
             ins_set_valid <= 1'b0;
         end else begin
-            ins_set_valid <= install_valid && ~mega_install;
+            ins_set_valid <= install_valid && (~mega_install || install_mlvl);
         end
-        ins_vpn_r   <= install_entry.vpn;
+        ins_vpn_r   <= install_key;
         ins_ppn_r   <= install_entry.ppn;
         ins_flags_r <= install_entry.flags;
         ins_row_valid_r <= fill_valid_n;
@@ -249,7 +270,12 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // Array storage: one row per set holds all ways {tag, ppn, flags}.
     wire [ROW_W-1:0]    row_rdata;
     wire [NUM_WAYS-1:0] wr_wren = victim_oh;
-    wire [WAY_ENTRY_W-1:0] fill_entry = {ins_tag, ins_ppn_r, ins_flags_r};
+    wire [WAY_ENTRY_W-1:0] fill_entry;
+    if (MEGA_IN_SET) begin : g_fill_lvl
+        assign fill_entry = {ins_mlvl_r, ins_tag, ins_ppn_r, ins_flags_r};
+    end else begin : g_fill
+        assign fill_entry = {ins_tag, ins_ppn_r, ins_flags_r};
+    end
 
     VX_dp_ram #(
         .DATAW   (ROW_W),
@@ -274,9 +300,10 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [NUM_WAYS-1:0][TLB_PPN_WIDTH+TLB_FLAGS_WIDTH-1:0] way_data;
     for (genvar w = 0; w < NUM_WAYS; ++w) begin : g_way
         wire [WAY_ENTRY_W-1:0] e     = row_rdata[w*WAY_ENTRY_W +: WAY_ENTRY_W];
-        wire [TAG_BITS-1:0]    e_tag = e[WAY_ENTRY_W-1 -: TAG_BITS];
+        wire [TAG_BITS-1:0]    e_tag = e[WAY_DATA_W-1 -: TAG_BITS];
+        wire                   e_4k  = ~(MEGA_IN_SET && e[WAY_ENTRY_W-1]);
         assign way_data[w] = e[TLB_PPN_WIDTH+TLB_FLAGS_WIDTH-1:0];
-        assign way_hit[w]  = set_valid_r[lu_set][w] && (e_tag == lu_tag);
+        assign way_hit[w]  = set_valid_r[lu_set][w] && e_4k && (e_tag == lu_tag);
     end
     wire [NUM_WAYS-1:0] hit_way_oh;
     for (genvar w = 0; w < NUM_WAYS; ++w) begin : g_hit_way
@@ -296,11 +323,67 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .data_out (hit_way_data)
     );
 
+    // The 2 MB probe: a second read port (a copy of the array) on the 2 MB
+    // page's set, compared against its 2 MB entries.
+    wire [NUM_WAYS-1:0] mway_oh;
+    wire [TLB_PPN_WIDTH+TLB_FLAGS_WIDTH-1:0] mway_data;
+    if (MEGA_IN_SET) begin : g_mprobe
+        wire [ROW_W-1:0] mrow_rdata;
+        VX_dp_ram #(
+            .DATAW   (ROW_W),
+            .SIZE    (NUM_SETS),
+            .WRENW   (NUM_WAYS),
+            .OUT_REG (0),
+            .LUTRAM  (1)
+        ) mset_ram (
+            .clk   (clk),
+            .reset (reset),
+            .read  (1'b1),
+            .write (ins_set_valid),
+            .wren  (wr_wren),
+            .waddr (ins_set),
+            .wdata ({NUM_WAYS{fill_entry}}),
+            .raddr (lu_mset),
+            .rdata (mrow_rdata)
+        );
+        wire [NUM_WAYS-1:0] mway_hit;
+        wire [NUM_WAYS-1:0][TLB_PPN_WIDTH+TLB_FLAGS_WIDTH-1:0] mway_all;
+        for (genvar w = 0; w < NUM_WAYS; ++w) begin : g_mway
+            wire [WAY_ENTRY_W-1:0] e     = mrow_rdata[w*WAY_ENTRY_W +: WAY_ENTRY_W];
+            wire [TAG_BITS-1:0]    e_tag = e[WAY_DATA_W-1 -: TAG_BITS];
+            assign mway_all[w] = e[TLB_PPN_WIDTH+TLB_FLAGS_WIDTH-1:0];
+            assign mway_hit[w] = set_valid_r[lu_mset][w] && e[WAY_ENTRY_W-1] && (e_tag == lu_mtag);
+        end
+        for (genvar w = 0; w < NUM_WAYS; ++w) begin : g_mhit_way
+            if (w == 0) begin : g_lo
+                assign mway_oh[w] = mway_hit[w];
+            end else begin : g_hi
+                assign mway_oh[w] = mway_hit[w] && ~(| mway_hit[w-1:0]);
+            end
+        end
+        VX_onehot_mux #(
+            .DATAW (TLB_PPN_WIDTH + TLB_FLAGS_WIDTH),
+            .N     (NUM_WAYS)
+        ) mway_mux (
+            .data_in  (mway_all),
+            .sel_in   (mway_oh),
+            .data_out (mway_data)
+        );
+    end else begin : g_no_mprobe
+        assign mway_oh   = '0;
+        assign mway_data = '0;
+        `UNUSED_VAR (lu_mset)
+        `UNUSED_VAR (lu_mtag)
+    end
+
     // The install being written this cycle is not in the array yet: a lookup
     // of its page takes it from the install register (on the tail, or held in
     // stage R).
-    wire lu_ins_hit = ins_set_valid && (ins_vpn_r == lu_vpn);
-    wire r_ins_hit  = ins_set_valid && (ins_vpn_r == t_vpn);
+    // A 2 MB install needs no forward: the megapage side array already holds it.
+    wire ins_mlvl   = MEGA_IN_SET && ins_mlvl_r;
+    wire lu_ins_hit = ins_set_valid && ~ins_mlvl && (ins_vpn_r == lu_vpn);
+    wire r_ins_hit  = ins_set_valid && ~ins_mlvl && (ins_vpn_r == t_vpn);
+    wire lu_4k_hit  = (| way_hit) || lu_ins_hit;
 
     always @(posedge clk) begin
         if (reset || flush_clear) begin
@@ -310,9 +393,11 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         end
         if (lu_fire) begin
             r_data       <= lu_data;
-            r_set_hit    <= (| way_hit) || lu_ins_hit;
-            r_way        <= lu_ins_hit ? victim_oh : hit_way_oh;
-            {r_ppn, r_flags} <= lu_ins_hit ? {ins_ppn_r, ins_flags_r} : hit_way_data;
+            r_set_hit    <= lu_4k_hit || (| mway_oh);
+            r_way        <= lu_ins_hit ? victim_oh
+                          : ((MEGA_IN_SET && ~lu_4k_hit) ? mway_oh : hit_way_oh);
+            {r_ppn, r_flags} <= lu_ins_hit ? {ins_ppn_r, ins_flags_r}
+                              : ((MEGA_IN_SET && ~lu_4k_hit) ? mway_data : hit_way_data);
             r_mega_match <= mega_probe_match[0];
         end else begin
             if (r_ins_hit && ~r_set_hit) begin
@@ -326,6 +411,33 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         end
     end
 
+    // MEGA_IN_SET: which set the stage-R hit came from, and whether the
+    // landing install is a 2 MB one (the same updates as r_way above).
+    if (MEGA_IN_SET) begin : g_mhit_r
+        reg [SET_SEL_BITS-1:0] r_mset_r;
+        reg                    r_mlvl_r;
+        reg                    ins_mlvl_q;
+        always @(posedge clk) begin
+            ins_mlvl_q <= install_mlvl;
+            if (lu_fire) begin
+                r_mset_r <= lu_4k_hit ? lu_set : lu_mset;
+                r_mlvl_r <= ~lu_4k_hit;
+            end else if (r_ins_hit && ~r_set_hit) begin
+                r_mset_r <= t_set;
+                r_mlvl_r <= 1'b0;
+            end
+        end
+        assign r_mset     = r_mset_r;
+        assign r_mlvl     = r_mlvl_r;
+        assign ins_mlvl_r = ins_mlvl_q;
+    end else begin : g_no_mhit_r
+        assign r_mset     = '0;
+        assign r_mlvl     = 1'b0;
+        assign ins_mlvl_r = 1'b0;
+        `UNUSED_VAR (r_mset)
+        `UNUSED_VAR (r_mlvl)
+    end
+
     // ---------------------------------------------------------------------
     // Retire the stage-R request: megapage first, then the set array
     // ---------------------------------------------------------------------
@@ -333,7 +445,8 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire hit = mega_hit || set_hit;
     wire [TLB_PPN_WIDTH-1:0]   hit_ppn   = mega_hit ? mega_ppn_base : r_ppn;
     wire [TLB_FLAGS_WIDTH-1:0] hit_flags = mega_hit ? mega_flags    : r_flags;
-    wire [TLB_LEVEL_WIDTH-1:0] hit_level = mega_hit ? mega_level    : '0;
+    wire [TLB_LEVEL_WIDTH-1:0] hit_level = mega_hit ? mega_level
+                                         : (hit_mlvl ? TLB_LEVEL_WIDTH'(1) : '0);
 
     wire tail_hit  = pipe_out_valid && hit;
     wire tail_miss = pipe_out_valid && ~hit;
@@ -484,7 +597,7 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     for (genvar i = 0; i < NUM_SETS; ++i) begin : g_sets
         reg [NUM_WAYS-1:0] valid_r, mru_r;
         wire ins_here  = ins_set_valid && (ins_set == SET_SEL_BITS'(i));
-        wire bump_here = set_hit_fire && (t_set == SET_SEL_BITS'(i));
+        wire bump_here = set_hit_fire && (hit_set == SET_SEL_BITS'(i));
         always @(posedge clk) begin
             if (reset || flush_clear) begin
                 valid_r <= '0;

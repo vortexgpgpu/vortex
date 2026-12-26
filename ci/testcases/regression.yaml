@@ -741,6 +741,17 @@ tests:
   app: gbar_retire
   shape:
     cores: 1
+# More warps than the XLEN-wide active-warps CSR shows (64 at RV32): the
+# kernel must still see warp 1 exit.
+- id: gbar-retire-1c-w64
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [32]
+  app: gbar_retire
+  shape:
+    cores: 1
+    warps: 64
 - id: async-gbarrier-1c-1
   via: blackbox
   drivers:
@@ -863,6 +874,17 @@ tests:
   - simx
   app: vecadd
   flags: --nohup
+# Block-level reduction with more warps in the block than lanes in a warp
+# (8 warps of 4 threads): the first warp must fold in every warp's partial,
+# not only the first warp_size of them.
+- id: dotproduct2-w8t4
+  via: blackbox
+  drivers:
+  - simx
+  app: dotproduct2
+  shape:
+    warps: 8
+    threads: 4
 - id: reopen-1
   via: blackbox
   drivers:
@@ -874,6 +896,14 @@ tests:
 - id: reopen-3
   via: script
   run: "OPAESIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=opae --app=reopen"
+# The post-mortem probe's default: demo's three buffers, allocated as demo
+# allocates them so the runtime hands back demo's addresses, read through the
+# CP DMA path.
+- id: probe-1
+  via: blackbox
+  drivers:
+  - simx
+  app: probe
 # Degenerate dispatch: one CTA of one thread. The launch/completion path at
 # minimum slack (no following CTA across the handoff); also checks the launch
 # shape (gridDim/blockDim) read back as data and per-CTA store coverage.
@@ -887,6 +917,35 @@ tests:
   drivers:
   - rtlsim
   app: single_cta
+# A host that stops waiting on a kernel that never ends and exits: the CP poll
+# times out on spin's livelocked kernel and the app returns its error. The
+# process must exit with that error, the running launch ended before the
+# simulator's static state is destroyed, not crash under the simulation thread.
+- id: spin-exit-1
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 600
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*run-simx\] Error 255'
+# The same with SimX's worker threads, which must leave the neighbor-
+# synchronized run however far ahead of the stop they were.
+- id: spin-exit-mt
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  configs: -DSIMX_MT=4
+  shape:
+    cores: 4
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 300
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*run-simx\] Error 255'
 # Command-processor indirect launch through the RTL command processor (the
 # xrt path runs VX_cp_core; simx/rtlsim run its C++ model, covered by isa-*).
 - id: indirect-xrt

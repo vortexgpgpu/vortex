@@ -38,7 +38,7 @@ show_help()
     echo "          only verilator has waveforms, SAIF and debug traces (--vcd/--saif/--debug)"
     echo "--app: any subfolder test under regression, graphics, mpi, opencl, or hip"
     echo "--perf: 0=disable, 1=core, 3=icache, 4=dcache, 5=l2cache, 6=l3cache, 7=mem,"
-    echo "        11=tcu, 12=raster, 13=tex, 14=om, 15=rtu, 16=dxa"
+    echo "        11=tcu, 12=raster, 13=tex, 14=om, 15=rtu, 16=dxa, all=every class the build has"
     echo "--nohup: build and run in temp directory"
 }
 

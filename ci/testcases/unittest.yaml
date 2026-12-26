@@ -177,6 +177,8 @@ tests:
   # that an L1 TLB lane forwards one hit a cycle into a two-entry registered
   # input, as the RTL's does: a system run shows a lane at two in three only
   # where one lane streams (DXA reads under VM), at a cost of about 1.8%.
+  # Both TLBs keep their translations across a launch, as the RTL's do, and
+  # a satp commit of any root, the same one included, flushes them.
   - id: simx-tlb-issue-order
     via: script
     run: "make -C tests/unittest/tlb_issue_order run"
@@ -544,6 +546,14 @@ tests:
   # plane (~7 min), the folded ports at the image's 32 ports (~15 min, nightly),
   # the virtual-memory controller over its row widths, cache sizes and instance
   # counts (~28 min), and its grouped instances (~5 min).
+  # The scoreboard's in-use table (VX_scoreboard_table) against a reference
+  # model under random issue and writeback: the staged instruction's operand
+  # readiness every cycle, with and without the FP registers, with register
+  # groups (wide loads), and at 32 warps x 32 threads.
+  - id: hw-scoreboard
+    via: script
+    run: "make -C hw/unittest run-scoreboard"
+    touches: [hw/rtl/core/VX_scoreboard_table.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_define.vh, hw/unittest/scoreboard]
   # CTA dispatch, every warp's lane record checked: compute launches, then
   # compute and lane-payload launches (header and payload beat) interleaved back
   # to back at 16 threads, so a record written 15 cycles after its warp fires

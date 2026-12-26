@@ -4049,9 +4049,11 @@ public:
     const uint32_t crsq = 1u << log2ceil(2 + config_.crsq_size);
     const uint32_t mreq = CacheBank::mreq_queue_size(config_, params_);
     const uint32_t mrsq = config_.mrsq_size ? config_.mrsq_size : 2;
-    // With direct bank wiring only input zero owns the bank request FIFO.
+    // With direct bank wiring only input zero owns the bank request FIFO. The
+    // bypass input has none: its slots stand for the memory arbiter's
+    // two-entry output buffer.
     const uint32_t cached_slots = num_banks == config_.mem_ports ? mreq : 2;
-    const uint32_t bypass_slots = params_.slice_map ? 2 : cached_slots;
+    const uint32_t bypass_slots = 2;
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
       snprintf(sname, 100, "%s-nc_arb%d", simobject->name().c_str(), i);
       nc_mem_arbs_.at(i) = MemArbiter::Create(sname, params_.slice_map ? ArbiterType::RoundRobin : ArbiterType::Priority, 2, 1, 0, 0,

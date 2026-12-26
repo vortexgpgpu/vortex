@@ -139,6 +139,9 @@ public:
       , parent_uuid_(uuid)
       , fu_type_(fu_type)
       , dst_bytesel_(0xFF)
+#ifdef WB_GROUP_ENABLE
+      , dst_cnt_(1)
+#endif
       , fcsr_rd_(0)
       , fcsr_wr_(0)
       , is_uop_(false)
@@ -147,7 +150,8 @@ public:
       , has_tmask_(false)
       , fu_lock_(true)
       , fu_unlock_(true)
-      , fs_dirty_(false) {}
+      , fs_dirty_(false) {
+  }
 
   void set_fu_type(FUType fu_type) {
     fu_type_ = fu_type;
@@ -235,6 +239,13 @@ public:
   void set_dst_bytesel(uint8_t value) { dst_bytesel_ = value; }
   uint8_t get_dst_bytesel() const { return dst_bytesel_; }
 
+#ifdef WB_GROUP_ENABLE
+  // The registers the instruction writes from its destination register on: 1,
+  // or a register group of 2 or 4, aligned to the count.
+  void set_dest_count(uint32_t count) { dst_cnt_ = uint8_t(count); }
+  uint32_t get_dest_count() const { return dst_cnt_; }
+#endif
+
   // CSR fields the scoreboard orders like GPRs: an instruction naming one,
   // read or written, waits for an older writer to commit. Besides the FP
   // control fields, TRAP_CSRS stands for mstatus/mtvec/mepc/mcause, which a
@@ -268,6 +279,9 @@ private:
   RegOpd   rsrc_[MAX_REG_SOURCES];
   RegOpd   rdest_;
   uint8_t  dst_bytesel_;
+#ifdef WB_GROUP_ENABLE
+  uint8_t dst_cnt_;
+#endif
   uint8_t  fcsr_rd_;
   uint8_t  fcsr_wr_;
   bool     is_uop_;
