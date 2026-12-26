@@ -22,6 +22,8 @@
 //
 // The children's far bound is taken in two halves (rtu_prune_a, rtu_prune_b):
 // the first off the queue's head as the lane takes it, the second into the PE.
+// Its inputs ride a queue of their own whose head is a register (OUT_REG), so
+// rtu_prune_a starts at a flip-flop rather than behind the head's read mux.
 module VX_rtu_box_feed import VX_rtu_pkg::*; #(
     parameter DEPTH    = 4,
     parameter COLL_IDW = 4,
@@ -77,11 +79,15 @@ module VX_rtu_box_feed import VX_rtu_pkg::*; #(
         logic [2:0][31:0]          ro;
         logic [2:0][31:0]          inv_d;
         logic [31:0]               t_min;
-        logic                      pb_raw;
+    } job_t;
+
+    // the far bound's inputs
+    typedef struct packed {
+        logic                      raw;
         logic [31:0]               yld_t;
         logic [31:0]               best_t;
         logic [8:0]                box_s;
-    } job_t;
+    } pb_in_t;
 
     job_t push_job;
     assign push_job.coll    = push_coll;
@@ -93,10 +99,12 @@ module VX_rtu_box_feed import VX_rtu_pkg::*; #(
     assign push_job.ro      = push_ro;
     assign push_job.inv_d   = push_inv_d;
     assign push_job.t_min   = push_t_min;
-    assign push_job.pb_raw  = push_pb_raw;
-    assign push_job.yld_t   = push_yld_t;
-    assign push_job.best_t  = push_best_t;
-    assign push_job.box_s   = push_box_s;
+
+    pb_in_t push_pb;
+    assign push_pb.raw    = push_pb_raw;
+    assign push_pb.yld_t  = push_yld_t;
+    assign push_pb.best_t = push_best_t;
+    assign push_pb.box_s  = push_box_s;
 
     reg              busy;
     reg [IDXW-1:0]   idx;
@@ -128,6 +136,27 @@ module VX_rtu_box_feed import VX_rtu_pkg::*; #(
         `UNUSED_PIN (size)
     );
     `RUNTIME_ASSERT(~(push && q_full), ("%t: rtu box feed queue overflow", $time))
+
+    // pushed and taken with the job, so its head is always the job's
+    pb_in_t q_pb;
+    VX_fifo_queue #(
+        .DATAW   ($bits(pb_in_t)),
+        .DEPTH   (DEPTH),
+        .OUT_REG (1),
+        .LUTRAM  (1)
+    ) pb_queue (
+        .clk      (clk),
+        .reset    (reset),
+        .push     (push),
+        .pop      (take_q),
+        .data_in  (push_pb),
+        .data_out (q_pb),
+        `UNUSED_PIN (empty),
+        `UNUSED_PIN (full),
+        `UNUSED_PIN (alm_empty),
+        `UNUSED_PIN (alm_full),
+        `UNUSED_PIN (size)
+    );
     assign full = q_full;
 
     always_ff @(posedge clk) begin
@@ -141,7 +170,7 @@ module VX_rtu_box_feed import VX_rtu_pkg::*; #(
         if (take_q) begin
             job  <= q_dout;
             idx  <= '0;
-            pb_a <= rtu_prune_a(q_dout.pb_raw, q_dout.yld_t, q_dout.best_t, q_dout.box_s);
+            pb_a <= rtu_prune_a(q_pb.raw, q_pb.yld_t, q_pb.best_t, q_pb.box_s);
         end else if (busy) begin
             idx <= idx + IDXW'(1);
         end
@@ -162,6 +191,5 @@ module VX_rtu_box_feed import VX_rtu_pkg::*; #(
     assign feed_t_min     = job.t_min;
     assign feed_t_max     = rtu_prune_b(pb_a);
     `UNUSED_VAR (job.node.n_children)
-    `UNUSED_VAR ({job.pb_raw, job.yld_t, job.best_t, job.box_s})
 
 endmodule

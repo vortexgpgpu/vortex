@@ -1195,6 +1195,11 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire ev_commit = ev_end && ~ev_dirty && (tstate[ev_slot] == ev_st)
                   && ~wait_hit[ev_slot] && ~arm_dlv_hit[ev_slot]
                   && ~stg_orph[ev_stg] && ~(is_flush && (req_stg_idx == ev_stg));
+    // the CONTINUE beats write tstate last: the eviction is the one other write
+    // that can land on a parked slot, and a CONTINUE never meets its commit (the
+    // unit holds a CONTINUE once the SPILLED is acknowledged)
+    `RUNTIME_ASSERT(~(is_cont && ev_commit && (ev_slot == cont_slot)),
+        ("%t: *** %s: a CONTINUE beat for slot %0d meets its eviction's commit", $time, INSTANCE_ID, cont_slot))
 
     // ── leaked traces ─────────────────────────────────────────────────
     // A warp that started over with a trace open flushes it: one with nothing
@@ -1632,11 +1637,9 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                     cont_action[cont_slot][i] <= rtu_bus_w.req_data.cb_action[i];
                 end
                 cont_lanes[cont_slot] <= rtu_bus_w.req_data.lanes;
-                tstate[cont_slot] <= T_CBATTR;
                 pinned[cont_slot] <= 1'b0;   // served: it walks again
-            end else if (cont_beat1) begin
-                tstate[cont_slot] <= T_RESUME;
             end
+            // (the beats' state writes are the block's last: see the end)
 
             // ── a WAIT names its record ───────────────────────────────
             // Before the record is ready it is marked to be written when it is;
@@ -2006,6 +2009,15 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                 if (arm_dlv_hit[s]) begin
                     tstate[s] <= T_IDLE;
                 end
+            end
+            // The CONTINUE beats' state writes, after every other one: no other
+            // write lands on a slot parked for its CONTINUE (asserted at ev_commit), so
+            // the order changes nothing, and the beat, decoded off the bus, no
+            // longer runs through the whole chain of later writes to tstate.
+            if (cont_beat0) begin
+                tstate[cont_slot] <= T_CBATTR;
+            end else if (cont_beat1) begin
+                tstate[cont_slot] <= T_RESUME;
             end
             if (arm_fire) begin
                 // NOT a beat reset: beats may have overtaken this arm.
