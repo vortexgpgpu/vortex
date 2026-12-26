@@ -2131,6 +2131,17 @@ void Device::legacy_remember_last_event(Event* ev) {
     legacy_last_ = ev;   // takes ownership
 }
 
+void Device::legacy_set_image_tls(uint64_t image_addr, uint64_t tls_dcr) {
+  std::lock_guard<std::mutex> g(mu_);
+  legacy_image_tls_[image_addr] = tls_dcr;
+}
+
+uint64_t Device::legacy_image_tls(uint64_t image_addr) {
+  std::lock_guard<std::mutex> g(mu_);
+  auto it = legacy_image_tls_.find(image_addr);
+  return (it != legacy_image_tls_.end()) ? it->second : 0;
+}
+
 } // namespace vx
 
 // ============================================================================

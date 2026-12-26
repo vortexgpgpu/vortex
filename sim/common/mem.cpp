@@ -631,7 +631,7 @@ void RAM::loadBinImage(const char* filename, uint64_t destination) {
   this->write(content.data(), destination, size);
 }
 
-void RAM::loadVxImage(const char* filename) {
+uint64_t RAM::loadVxImage(const char *filename, uint64_t num_harts, uint32_t num_threads) {
   std::ifstream ifs(filename, std::ios::binary);
   if (!ifs) {
     std::cerr << "Error: " << filename << " not found" << std::endl;
@@ -655,6 +655,14 @@ void RAM::loadVxImage(const char* filename) {
     std::vector<uint8_t> zeros(img.mem_size - img.bin_size, 0);
     this->write(zeros.data(), img.link_base + img.bin_size, zeros.size());
   }
+
+  VxTlsLayout tls;
+  if (!vx_tls_layout(img.tls_block_size, img.link_base + img.mem_size, num_harts, num_threads, &tls)) {
+    std::cerr << "Error: " << filename << " has a " << img.tls_block_size
+              << "-byte TLS block, above the largest stride" << std::endl;
+    std::abort();
+  }
+  return tls.dcr_value();
 }
 
 void RAM::loadHexImage(const char* filename) {

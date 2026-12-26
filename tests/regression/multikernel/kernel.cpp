@@ -1,31 +1,31 @@
 // Multi-entry .vxbin test — device side, C-runtime-prologue edition.
 //
-// Three independent kernels in one program, each its own KMU entry point
-// (see kentry.S). Unlike a bare add/mul pair, these kernels deliberately
-// depend on state that exists ONLY once __vx_cta_entry's prologue has run:
+// Three independent kernels in one program, each a named KMU entry. Unlike a
+// bare add/mul pair, these kernels depend on state that exists ONLY once the
+// module's initialization (__vx_module_init, launched by the runtime when it
+// loads the module) has run:
 //
 //   * g_cubes[] is filled by build_cube_table(), registered via
-//     __attribute__((constructor)) into .init_array. __vx_cta_entry calls
-//     __libc_init_array, which runs it. Skip that call and g_cubes[] stays
-//     zero-initialized (.bss) — every result comes out wrong, not crashed.
+//     __attribute__((constructor)) into .init_array. The module's
+//     initialization runs __libc_init_array. Skip it and g_cubes[] stays
+//     zero-initialized (.bss) -- every result comes out wrong, not crashed.
 //
 //   * t_tag (initialized => .tdata) and t_acc (zero-init => .tbss) are
-//     thread_local. __vx_cta_entry points tp at this hart's own TLS image
-//     and calls __init_tls, which copies the .tdata template in and zeroes
-//     .tbss. Having both makes the image span .tdata + .tbss, so the
-//     per-hart tp stride in vx_start.S must be __tbss_offset + __tbss_size
-//     — a too-small stride overlaps adjacent harts' images. acc_k reaches
-//     both through noinline helpers, so the accesses are genuine
-//     tp-relative loads/stores.
+//     thread_local. The module's initialization copies the .tdata template
+//     into every hart's block and zeroes .tbss, and every launch's prologue
+//     points tp at its hart's block (VX_CSR_TLS_PTR). Having both makes the
+//     block span .tdata + .tbss, so the per-hart stride must cover
+//     __tbss_offset + __tbss_size -- a too-small stride overlaps adjacent
+//     harts' blocks. acc_k reaches both through noinline helpers, so the
+//     accesses are genuine tp-relative loads/stores.
 //
 // The multi-entry mechanism (VXSYMTAB footer, per-name resolution, the
 // shared __vx_cta_entry prologue, vx_enqueue_launch's per-kernel PC) is
-// exercised — three named kernels resolved out of one .vxbin.
+// exercised -- three named kernels resolved out of one .vxbin.
 //
 // __vx_cta_entry loads a0 with VX_CSR_MSCRATCH before calling the kernel,
 // so each kernel takes the kernel_arg_t pointer as its first argument.
-// This program defines no kernel_main: it is a footer-bearing multi-entry
-// .vxbin, so vx_start.S's dead _start resolves the weak kernel_main to 0.
+// This program defines no kernel_main.
 
 #include <vx_spawn2.h>
 #include "common.h"
@@ -43,10 +43,10 @@ static void build_cube_table() {
 }
 
 // --- exercises __init_tls --------------------------------------------------
-// t_tag is INITIALIZED, so it lands in .tdata: __init_tls copies that
-// template into every hart's TLS image. t_acc is zero-init (.tbss). Having
-// both makes each hart's image span .tdata + .tbss (__tbss_offset > 0) —
-// the case the per-hart tp stride in vx_start.S must size correctly.
+// t_tag is INITIALIZED, so it lands in .tdata: the module's initialization
+// copies that template into every hart's TLS block. t_acc is zero-init
+// (.tbss). Having both makes each hart's block span .tdata + .tbss
+// (__tbss_offset > 0) -- the case the per-hart stride must size correctly.
 thread_local int32_t t_tag = 0x5A5A;
 thread_local int64_t t_acc;
 

@@ -169,19 +169,35 @@ def build_symtab_footer(entries):
     footer += b'VXSYMTAB'
     return bytes(footer)
 
-def build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets):
+def build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets, init_off):
     # VXLAYOUT trailer consumed by sw/common/vxbin.h:
     #   [relocs   : N x u32 image offset of an address-sized word to rebase]
+    #   [init_off : u32  image offset of __vx_module_init]  with flags bit2
     #   [n_relocs : u32]
-    #   [tls_size : u32  per-hart TLS block, placed from the image's end]
+    #   [tls_size : u32  per-hart TLS block, placed after the image]
     #   [align    : u32  base alignment the image needs]
-    #   [flags    : u32  bit0 relocatable, bit1 relocated words are 8 bytes]
+    #   [flags    : u32  bit0 relocatable, bit1 relocated words are 8 bytes,
+    #                    bit2 the module needs its init launch]
     #   [magic    : 8 bytes 'VXLAYOUT']
-    flags = (1 if relocatable else 0) | (2 if elf64 else 0)
+    flags = (1 if relocatable else 0) | (2 if elf64 else 0) | (4 if init_off is not None else 0)
     trailer = b''.join(struct.pack('<I', off) for off in reloc_offsets)
+    if init_off is not None:
+        trailer += struct.pack('<I', init_off)
     trailer += struct.pack('<IIII', len(reloc_offsets), tls_block_size, align, flags)
     trailer += b'VXLAYOUT'
     return trailer
+
+def get_module_init(elf_file, sections, tls_block_size, min_vma):
+    # Image offset of __vx_module_init when the module has initialization to
+    # run (thread-locals or constructors), else None: the runtime then skips
+    # the init launch.
+    has_ctors = any(size != 0 for name, _, size, _ in sections if name in ('.preinit_array', '.init_array'))
+    if tls_block_size == 0 and not has_ctors:
+        return None
+    for value, sym in read_symbols(elf_file):
+        if sym == '__vx_module_init':
+            return value - min_vma
+    return None
 
 def create_vxbin_binary(input_elf, output_bin, objcopy_path):
     sections = read_image_sections(input_elf)
@@ -192,8 +208,8 @@ def create_vxbin_binary(input_elf, output_bin, objcopy_path):
     max_vma = max(addr + size for _, addr, size, _ in sections)
     edata = get_symbol(input_elf, '_edata')
     end = get_symbol(input_elf, '_end')
-    # Each hart's TLS block sits at _end + hartid * __tls_block_size, so the
-    # image must end at _end for the loader to place those blocks after it.
+    # The loader places the harts' TLS blocks after the image, so the image
+    # must end at _end.
     if max_vma > end:
         print("Error: {} has sections past _end (0x{:x} > 0x{:x})".format(input_elf, max_vma, end))
         sys.exit(-1)
@@ -246,7 +262,8 @@ def create_vxbin_binary(input_elf, output_bin, objcopy_path):
 
     header = VXBIN_MAGIC + struct.pack('<HQQ', VXBIN_VERSION, min_vma, max_vma)
 
-    layout = build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets)
+    init_off = get_module_init(input_elf, sections, tls_block_size, min_vma)
+    layout = build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets, init_off)
 
     # Symbol-table footer mapping each kernel name to its entry address.
     footer = b''

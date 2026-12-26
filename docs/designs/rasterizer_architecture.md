@@ -79,8 +79,7 @@ KMU ([`VX_kmu.sv`](../../hw/rtl/VX_kmu.sv)) walks no CTA for it and sends a
 puts the kick after the draw's DCR writes.
 
 - The kick carries the draw's 8-bit launch context (`ctx_id`); every fragment
-  launch of the draw carries it, so the CTA dispatcher reruns the startup stub
-  on lanes that ran an earlier draw.
+  launch of the draw carries it.
 - `busy` rises at the kick and falls when the engine is drained: fetch idle,
   nothing in the edge or slice pipelines, packer and launch empty, early-Z idle
   and its depth writes accepted by the ocache.

@@ -402,8 +402,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             cta_id    <= 0;
             group_origin <= '0;
             intra_offset <= '0;
-            // Every launch, compute or draw, takes the next context: VX_cta_dispatch
-            // keys a slot's startup record on it.
+            // every launch, compute or draw, takes the next context
             ctx_id_r  <= ctx_id_r + KMU_CTX_ID_BITS'(1);
             block_idx_r <= '0;        // CTA0 = (0,0,0)
             is_first_r  <= 1'b1;      // first CTA is the first of its cluster

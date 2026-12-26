@@ -207,12 +207,12 @@
   <text x="1022" y="714" class="ts">device-idle gap the host&#8217;s edge-sensitive wait latches as premature completion.</text>
 
   <rect x="1010" y="732" width="510" height="112" rx="6" class="box"/>
-  <text x="1022" y="752" class="th">cta_init — the per-lane startup record</text>
-  <text x="1022" y="772" class="ts">The startup stub derives each lane&#8217;s stack from its hart id, so a warp slot relaunched</text>
-  <text x="1022" y="788" class="ts">with lanes it has not run before must run the stub again — this is tracked per LANE,</text>
-  <text x="1022" y="804" class="ts">not per warp. A new ctx_id clears the whole record.</text>
-  <text x="1022" y="826" class="cm">warp_pcs_n[wid] = cta_init ? cta_PC : (warp_pcs[wid] - 20)</text>
-  <text x="1022" y="840" class="tt">reusing a warp rewinds to a fixed 5-instruction per-CTA dispatch window instead</text>
+  <text x="1022" y="752" class="th">Every launch enters at the image base</text>
+  <text x="1022" y="772" class="ts">No record of which slots or lanes ran the prologue: every warp starts at cta_PC and</text>
+  <text x="1022" y="788" class="ts">runs the same fixed prologue, its sp and tp from the CSR unit (STACK_PTR, TLS_PTR),</text>
+  <text x="1022" y="804" class="ts">so its instruction count does not depend on the slot it lands in.</text>
+  <text x="1022" y="826" class="cm">warp_pcs_n[wid] = cta_PC</text>
+  <text x="1022" y="840" class="tt">a first-use record would make the count follow warp concurrency</text>
 
   <!-- ===== bottom banner ===== -->
   <rect x="30" y="882" width="1504" height="212" rx="8" class="box"/>

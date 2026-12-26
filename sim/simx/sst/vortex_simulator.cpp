@@ -42,7 +42,9 @@ bool VortexSimulator::init(const std::string& kernelPath) {
       std::string program_ext(fileExtension(kernelPath.c_str()));
       if (program_ext == "vxbin") {
         std::cout << "vortex_simulator: Loading vxbin image: " << kernelPath << std::endl;
-        ram_.loadVxImage(kernelPath.c_str());
+        const uint64_t tls = ram_.loadVxImage(kernelPath.c_str(), uint64_t(VX_CFG_NUM_CLUSTERS) * VX_CFG_NUM_CORES * VX_CFG_NUM_WARPS * VX_CFG_NUM_THREADS, VX_CFG_NUM_THREADS);
+        proc_->dcr_write(VX_DCR_BASE_TLS_LO, uint32_t(tls));
+        proc_->dcr_write(VX_DCR_BASE_TLS_HI, uint32_t(tls >> 32));
       } else if (program_ext == "bin") {
         std::cout << "vortex_simulator: Loading binary image: " << kernelPath << std::endl;
         ram_.loadBinImage(kernelPath.c_str(), startup_addr);

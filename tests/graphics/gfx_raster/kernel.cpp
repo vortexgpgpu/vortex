@@ -146,9 +146,9 @@ __kernel void kernel_main_msaa(kernel_arg_t* __UNIFORM__ arg) {
 
 #ifdef GFX_RASTER_REDRAW
 
-// The startup stub (__vx_cta_entry -> __init_tls) zeroes this at the first warp
-// of every launch on each lane, and a draw is a launch: a lane that finds another
-// draw's id here skipped this draw's startup.
+// Each hart's own block: the module's initialization zeroes it once, and it keeps
+// the last draw id its hart ran. Draw ids rise, so a hart can only find 0 or an
+// id up to the current one: a later id is another hart's block, a wrong tp.
 thread_local uint32_t t_draw = 0;
 
 // noinline so the accesses are real tp-relative loads and stores.
@@ -158,14 +158,14 @@ __attribute__((noinline)) static uint32_t tls_swap(uint32_t id) {
     return prev;
 }
 
-// The same shader for back-to-back draws (-n): a lane that finds an earlier
-// draw's id in its thread-local state skipped this draw's startup, and paints
-// its pixel STALE_COLOR. Built only with GFX_RASTER_REDRAW: thread-local state
-// makes every launch's startup initialize it, which the raster perf baseline
-// must not measure.
+// The same shader for back-to-back draws (-n): a lane whose thread-local state
+// holds a later draw's id reads another hart's block, and paints its pixel
+// STALE_COLOR. Built only with GFX_RASTER_REDRAW: thread-local state adds the
+// module's initialization launch and the tp read to every warp, which the raster
+// perf baseline must not measure.
 __kernel void redraw_main(kernel_arg_t* __UNIFORM__ arg) {
     uint32_t prev = tls_swap(arg->draw_id);
-    bool stale = (prev != 0) && (prev != arg->draw_id);
+    bool stale = (prev > arg->draw_id);
 
     frag_payload_t p;
     vx_frag_load(p);

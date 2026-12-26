@@ -790,8 +790,8 @@ int main(int argc, char *argv[]) {
   // load kernel module
   std::cout << "load kernel module" << std::endl;
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
-  // Back-to-back draws run the shader that checks each draw ran its startup,
-  // which the kernel holds only when built with GFX_RASTER_REDRAW.
+  // Back-to-back draws run the shader that checks each lane's thread-local
+  // block, which the kernel holds only when built with GFX_RASTER_REDRAW.
   if (num_draws > 1) {
     if (vx_module_get_kernel(module_, "redraw_main", &kernel) != 0) {
       std::cout << "Error: -n needs the kernel built with -DGFX_RASTER_REDRAW" << std::endl;
@@ -884,7 +884,7 @@ int main(int argc, char *argv[]) {
   cleanup();
 
   if (stale_pixels != 0) {
-    std::cout << "FAILED! " << stale_pixels << " pixels shaded by a lane that skipped its draw's startup." << std::endl;
+    std::cout << "FAILED! " << stale_pixels << " pixels shaded by a lane that read another hart's thread-local block." << std::endl;
     return 1;
   }
   if (exact_check()) {

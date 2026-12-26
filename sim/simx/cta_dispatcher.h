@@ -24,7 +24,6 @@ namespace vortex {
 class Core; // forward declaration
 
 struct cta_warp_record_t {
-  bool       do_init;
   Word       PC;
   Word       entry;
   ThreadMask tmask;
@@ -90,11 +89,7 @@ private:
   // A free slot among the last admitted launch's usable ones.
   bool idle_slot_free() const;
 
-  bool next_warp(bool is_init, cta_warp_record_t* out);
-
-  // A launch of context `ctx_id` is accepted: a context other than the last
-  // one's clears every slot's startup record.
-  void enter_ctx(uint8_t ctx_id);
+  bool next_warp(cta_warp_record_t *out);
 
   // Usable slot count for a given per-CTA stride: floor(capacity/stride) capped
   // at NUM_WARPS (all slots when stride is 0). This is the occupancy bound that
@@ -160,11 +155,6 @@ private:
   // payload_free_at_; the payload beat behind a header is taken at once.
   bool payload_wait_;
   uint64_t payload_free_at_;
-  uint8_t   cur_ctx_id_;
-  // Which lanes of each warp slot have run the startup stub. Per LANE, not per
-  // warp: the stub derives a lane's stack from its hart id, so a slot relaunched
-  // with lanes it has not run before must run it again.
-  std::vector<ThreadMask> warp_init_lanes_;
 
   // Cluster co-residency: the first CTA of a cluster reserves K consecutive
   // usable slots (pre-wrapping the tail to 0 if the window would overrun the

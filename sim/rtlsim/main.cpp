@@ -110,16 +110,20 @@ int main(int argc, char **argv) {
 			processor.dcr_write(VX_DCR_KMU_STARTUP_ADDR1, img.entry >> 32);
 		#endif
 		} else if (program_ext == "vxbin") {
-			ram.loadVxImage(program);
-		} else if (program_ext == "bin") {
-			ram.loadBinImage(program, startup_addr);
-		} else if (program_ext == "hex") {
-			ram.loadHexImage(program);
-		} else {
-			std::cerr << "Error: only ELF, *.vxbin, *.bin or *.hex images supported." << std::endl;
-			return -1;
-		}
-	}
+      const uint64_t tls = ram.loadVxImage(
+          program, uint64_t(VX_CFG_NUM_CLUSTERS) * VX_CFG_NUM_CORES * VX_CFG_NUM_WARPS * VX_CFG_NUM_THREADS,
+          VX_CFG_NUM_THREADS);
+      processor.dcr_write(VX_DCR_BASE_TLS_LO, uint32_t(tls));
+      processor.dcr_write(VX_DCR_BASE_TLS_HI, uint32_t(tls >> 32));
+    } else if (program_ext == "bin") {
+      ram.loadBinImage(program, startup_addr);
+    } else if (program_ext == "hex") {
+      ram.loadHexImage(program);
+    } else {
+      std::cerr << "Error: only ELF, *.vxbin, *.bin or *.hex images supported." << std::endl;
+      return -1;
+    }
+  }
 #ifndef NDEBUG
 	std::cout << "[VXDRV] START: program=" << program << std::endl;
 #endif

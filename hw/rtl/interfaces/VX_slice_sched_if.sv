@@ -28,7 +28,6 @@ interface VX_slice_sched_if import VX_gpu_pkg::*; ();
     logic [PC_BITS-1:0]     cta_PC;
     logic [`VX_CFG_NUM_THREADS-1:0] cta_tmask;
     logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] cta_param;
-    logic                   cta_init;
 
     // CTA-CSR store writes
     logic                   warp_write;
@@ -84,7 +83,6 @@ interface VX_slice_sched_if import VX_gpu_pkg::*; ();
         output cta_PC,
         output cta_tmask,
         output cta_param,
-        output cta_init,
         output warp_write,
         output warp_waddr,
         output warp_wdata,
@@ -124,7 +122,6 @@ interface VX_slice_sched_if import VX_gpu_pkg::*; ();
         input  cta_PC,
         input  cta_tmask,
         input  cta_param,
-        input  cta_init,
         input  warp_write,
         input  warp_waddr,
         input  warp_wdata,

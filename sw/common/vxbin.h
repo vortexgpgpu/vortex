@@ -18,8 +18,8 @@
 //   ['VXBIN\0'][version : u16][min_vma : u64][max_vma : u64]
 //   [bin : initialized bytes, loaded at min_vma; bss runs on to max_vma]
 //   [VXLAYOUT trailer]                                         optional
-//     [relocs : N x u32 image offset][N : u32][tls_size : u32]
-//     [align : u32][flags : u32]['VXLAYOUT']
+//     [relocs : N x u32 image offset][init_off : u32, with flags bit 2]
+//     [N : u32][tls_size : u32][align : u32][flags : u32]['VXLAYOUT']
 //   [VXSYMTAB trailer]                                         optional
 //     [names][N x {name_off : u32, name_len : u16, pad : u16, pc : u64}]
 //     [N : u32]['VXSYMTAB']
@@ -50,8 +50,12 @@ struct VxImage {
   bool     relocatable = false;
   uint32_t align = 64;
   uint32_t reloc_word = 4;
-  // Each hart's TLS block lives at link_base + mem_size + hartid * tls_block_size.
+  // Each hart's TLS block: the loader places one per hart after the image.
   uint32_t tls_block_size = 0;
+  // The module's initialization (__vx_module_init), which the loader launches
+  // once: present when the image has thread-locals or constructors.
+  bool has_module_init = false;
+  uint32_t module_init_off = 0;
   // Image offsets of the reloc_word-sized words that hold link-time addresses.
   std::vector<uint32_t> relocs;
   std::vector<Symbol> symbols;
@@ -74,6 +78,7 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   constexpr uint16_t kVersion         = 1;
   constexpr uint32_t kFlagRelocatable = 1u << 0;
   constexpr uint32_t kFlagReloc64     = 1u << 1;
+  constexpr uint32_t kFlagModuleInit = 1u << 2;
 
   size_t header_size = 16;
   if (size >= 8 && std::memcmp(bytes, kImageMagic, 6) == 0) {
@@ -132,9 +137,14 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
     const uint32_t align    = load<uint32_t>(bytes + end - 16);
     const uint32_t tls_size = load<uint32_t>(bytes + end - 20);
     const uint32_t n_relocs = load<uint32_t>(bytes + end - 24);
-    const size_t trailer_sz = 24 + size_t(n_relocs) * 4;
+    const bool has_init = (flags & kFlagModuleInit) != 0;
+    const size_t trailer_sz = 24 + (has_init ? 4 : 0) + size_t(n_relocs) * 4;
     if (trailer_sz > end - header_size || align == 0 || (align & (align - 1)) != 0) {
       return false;
+    }
+    if (has_init) {
+      img->has_module_init = true;
+      img->module_init_off = load<uint32_t>(bytes + end - 28);
     }
     end -= trailer_sz;
     img->relocatable    = (flags & kFlagRelocatable) != 0;
@@ -152,11 +162,51 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   if (img->bin_size > img->mem_size) {
     return false;
   }
+  if (img->has_module_init && img->module_init_off >= img->bin_size) {
+    return false;
+  }
   for (auto off : img->relocs) {
     if (uint64_t(off) + img->reloc_word > img->bin_size) {
       return false;
     }
   }
+  return true;
+}
+
+// The thread-local storage the loader gives an image whose blocks start at or
+// after `start`: hart h's block is at base + (h << log2), its stride the block
+// size rounded up to a power of two, and the base aligned to `num_threads`
+// blocks so the CSR unit concatenates a lane's offset. The device reads it
+// from VX_DCR_BASE_TLS_LO/HI, which hold {base, log2} (dcr_value).
+struct VxTlsLayout {
+  static constexpr uint32_t kMaxLog2 = 15; // the 4-bit log2 field of TLS_LO
+
+  uint64_t base = 0;
+  uint32_t log2 = 0;
+  // the bytes from `start` to the last block's end
+  uint64_t span = 0;
+
+  uint64_t dcr_value() const { return base | log2; }
+};
+
+// False when the block is larger than the largest stride.
+inline bool vx_tls_layout(uint32_t tls_block_size, uint64_t start, uint64_t num_harts,
+                          uint32_t num_threads, VxTlsLayout *out) {
+  *out = VxTlsLayout();
+  if (tls_block_size == 0) {
+    return true;
+  }
+  uint32_t log2 = 4; // the base's low 4 bits hold log2
+  while ((uint64_t(1) << log2) < tls_block_size) {
+    ++log2;
+  }
+  if (log2 > VxTlsLayout::kMaxLog2) {
+    return false;
+  }
+  const uint64_t align = uint64_t(num_threads) << log2;
+  out->log2 = log2;
+  out->base = (start + align - 1) / align * align;
+  out->span = (out->base - start) + (num_harts << log2);
   return true;
 }
 

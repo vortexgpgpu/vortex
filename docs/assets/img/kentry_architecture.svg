@@ -97,24 +97,24 @@
   <text x="872" y="78" class="tt">device: one warp</text>
 
   <rect x="876" y="92" width="384" height="200" rx="6" class="core"/>
-  <text x="888" y="118" class="num">⑥</text><text x="914" y="117" class="tb">prologue — first CTA of the warp</text>
-  <text x="888" y="142" class="ts">satp (with virtual memory)</text>
-  <text x="888" y="160" class="ts">gp; sp = stack base − mhartid × stack size</text>
-  <text x="888" y="178" class="ts">tp = _end + mhartid × tls size; __init_tls</text>
-  <text x="888" y="196" class="ts">__libc_init_array</text>
-  <text x="888" y="214" class="tt">each skipped when the image has nothing for it</text>
+  <text x="888" y="118" class="num">⑥</text><text x="914" y="117" class="tb">prologue — every warp launch</text>
+  <text x="888" y="142" class="ts" font-family="monospace">la   gp, __global_pointer  # with data</text>
+  <text x="888" y="160" class="ts" font-family="monospace">csrr sp, STACK_PTR</text>
+  <text x="888" y="178" class="ts" font-family="monospace">csrr tp, TLS_PTR          # with TLS</text>
+  <text x="888" y="196" class="ts">the CSR unit derives sp and tp from mhartid;</text>
+  <text x="888" y="214" class="ts">the host programs satp</text>
   <text x="888" y="250" class="ts">starts at STARTUP_ADDR, the KMU sets</text>
   <text x="888" y="268" class="ts">the CTA CSRs (cta_dispatch_architecture.md)</text>
 
   <rect x="876" y="332" width="384" height="200" rx="6" class="core"/>
-  <text x="888" y="358" class="num">⑦</text><text x="914" y="357" class="tb">dispatch window — every CTA</text>
-  <text x="888" y="384" class="ts" font-family="monospace">csrr s11, CTA_ENTRY</text>
+  <text x="888" y="358" class="num">⑦</text><text x="914" y="357" class="tb">call the CTA's kernel</text>
+  <text x="888" y="384" class="ts" font-family="monospace">csrr t0, CTA_ENTRY</text>
   <text x="888" y="402" class="ts" font-family="monospace">csrr a0, MSCRATCH</text>
-  <text x="888" y="420" class="ts" font-family="monospace">jalr ra, s11      # 4 bytes (norvc)</text>
+  <text x="888" y="420" class="ts" font-family="monospace">jalr ra, t0</text>
   <text x="888" y="438" class="ts" font-family="monospace">wsync</text>
   <text x="888" y="456" class="ts" font-family="monospace">tmc x0</text>
-  <text x="888" y="484" class="ts">5 instructions, 20 bytes; a0 = kernel arguments</text>
-  <text x="888" y="502" class="ts">s11 is callee-saved</text>
+  <text x="888" y="484" class="ts">6 instructions per launch (+2 gp, +1 tp);</text>
+  <text x="888" y="502" class="ts">a0 = kernel arguments</text>
 
   <line x1="814" y1="517" x2="846" y2="517" class="flow"/>
   <line x1="846" y1="517" x2="846" y2="192" style="stroke:#444;stroke-width:1.8;fill:none"/>
@@ -123,7 +123,6 @@
   <line x1="1068" y1="292" x2="1068" y2="328" class="flow"/>
   <text x="1076" y="315" class="lbl">falls through</text>
 
-  <path d="M 1260 500 C 1290 500, 1290 360, 1264 360" class="flowb"/>
-  <text x="1070" y="586" class="lbl">next CTA on this warp: PC − 20,</text>
-  <text x="1070" y="602" class="lbl">prologue skipped (loop arrow)</text>
+  <text x="888" y="586" class="lbl">TLS blocks and constructors: once per</text>
+  <text x="888" y="602" class="lbl">module, by __vx_module_init at load (③)</text>
 </svg>

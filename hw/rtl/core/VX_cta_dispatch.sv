@@ -38,7 +38,6 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     output wire [PC_BITS-1:0]       cta_PC,
     output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0] cta_tmask,
     output wire [`VX_CFG_MEM_ADDR_WIDTH-1:0] cta_param,
-    output wire [NUM_LANES-1:0]     cta_init,
 
     // CTA state for the CTA-CSR stores (see VX_csr_cta): the CTA context,
     // and each lane's warp records
@@ -114,11 +113,6 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     reg [CS_BITS-1:0]   done_slot_r;
     reg [CS_BITS-1:0]   done_slot_r_dly;
 
-    // Per-lane startup record: the stub derives each lane's stack from its hart id,
-    // so a slot relaunched with lanes it has not run before must run it again.
-    reg [KMU_CTX_ID_BITS-1:0] cur_ctx_id_r;
-    reg [`VX_CFG_NUM_WARPS-1:0][`VX_CFG_NUM_THREADS-1:0] warp_init_lanes_r;
-
     // -------------------------------------------------------------------------
     // FSM + per-dispatch registers
     // -------------------------------------------------------------------------
@@ -144,7 +138,6 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     reg [NUM_LANES-1:0][NW_WIDTH-1:0]       warp_id_r;
     reg [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0] warp_tmask_r;
     reg [NUM_LANES-1:0][LANE_WIDTH-1:0]     warp_order_r;
-    reg [NUM_LANES-1:0]                     warp_skip_init_r;
     reg [LCNT_WIDTH-1:0]                    nfired_r;
     wire                                    fire_any_r = (| warp_fire_r);
 
@@ -212,6 +205,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     `UNUSED_VAR (kmu_bus_if.dest)
     `UNUSED_VAR (kmu_bus_if.tail)
     `UNUSED_VAR (kmu_bus_if.eop)
+    `UNUSED_VAR (kmu_req.ctx_id)
 
     wire [2:0][31:0]       kmu_grid_dim     = kmu_req.args.grid_dim;
     wire [2:0][31:0]       kmu_block_idx    = kmu_req.args.block_idx;
@@ -391,50 +385,25 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         end
     end
 
-    // Does slot w still owe the startup for any lane a full launch activates? A
-    // partial last warp re-runs the check on its own mask. Both answers are
-    // taken per slice from its free warp's one-hot, and per lane the run's
-    // start and the rank's full/partial decision only select between them.
-    wire [`VX_CFG_NUM_WARPS-1:0] slot_owes_full, slot_owes_part;
-    for (genvar w = 0; w < `VX_CFG_NUM_WARPS; ++w) begin : g_needs_init
-        assign slot_owes_full[w] = ~(&warp_init_lanes_r[w]);
-        assign slot_owes_part[w] = |(partial_tmask & ~warp_init_lanes_r[w]);
-    end
-    wire [NUM_SLICES-1:0] slice_owes_full, slice_owes_part;
-    for (genvar s = 0; s < NUM_SLICES; ++s) begin : g_slice_owes
-        wire [SLICE_WARPS-1:0] owes_full, owes_part;
-        for (genvar j = 0; j < SLICE_WARPS; ++j) begin : g_w
-            assign owes_full[j] = slot_owes_full[j * NUM_SLICES + s];
-            assign owes_part[j] = slot_owes_part[j * NUM_SLICES + s];
-        end
-        assign slice_owes_full[s] = |(slice_oh[s] & owes_full);
-        assign slice_owes_part[s] = |(slice_oh[s] & owes_part);
-    end
-
     // Lane l takes rank (l - s) mod NUM_LANES of a run started at slice s.
     wire [NUM_LANES-1:0]                 lane_sel;
     wire [NUM_LANES-1:0][LANE_WIDTH-1:0] lane_order;
     wire [NUM_LANES-1:0][NW_WIDTH-1:0]   lane_wid;
     wire [NUM_LANES-1:0]                 lane_full;
-    wire [NUM_LANES-1:0]                 lane_needs_init;
     wire [LCNT_WIDTH-1:0]                lane_cnt;
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_lane_sel
-        logic                  sel, full, needs_init;
+        logic                  sel, full;
         logic [LANE_WIDTH-1:0] order;
         logic [NW_WIDTH-1:0]   wid;
         always @(*) begin
             sel        = 1'b0;
             full       = 1'b0;
-            needs_init = 1'b0;
             order      = '0;
             wid        = '0;
             for (integer s = 0; s < NUM_SLICES; ++s) begin
                 if (start_oh[s]) begin
                     sel        |= run_ok[s][(l - s + NUM_SLICES) % NUM_LANES];
                     full       |= full_gt[(l - s + NUM_SLICES) % NUM_LANES];
-                    needs_init |= full_gt[(l - s + NUM_SLICES) % NUM_LANES]
-                                ? slice_owes_full[(s + ((l - s + NUM_SLICES) % NUM_LANES)) % NUM_SLICES]
-                                : slice_owes_part[(s + ((l - s + NUM_SLICES) % NUM_LANES)) % NUM_SLICES];
                     order      |= LANE_WIDTH'((l - s + NUM_SLICES) % NUM_LANES);
                     wid        |= slice_wid[(s + ((l - s + NUM_SLICES) % NUM_LANES)) % NUM_SLICES];
                 end
@@ -443,7 +412,6 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         assign lane_order[l]      = order;
         assign lane_wid[l]        = wid;
         assign lane_full[l]       = full;
-        assign lane_needs_init[l] = needs_init;
         assign lane_sel[l]        = launch_en && sel;
     end
 
@@ -788,9 +756,6 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             thread_idx_init_r <= '0;
             group_step_r    <= '0;
             init_acc_r      <= '0;
-            cur_ctx_id_r    <= '0;
-            warp_init_lanes_r <= '0;
-            warp_skip_init_r <= '0;
             tail_r          <= '0;
             win_k_r         <= '0;
             cur_stride_r    <= '0;
@@ -849,10 +814,6 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             case (state)
                 IDLE: begin
                     if (kmu_bus_if_fire) begin
-                        if (kmu_req.ctx_id != cur_ctx_id_r) begin
-                            cur_ctx_id_r <= kmu_req.ctx_id;
-                            warp_init_lanes_r <= '0;
-                        end
                         warp_PC      <= kmu_req.PC;
                         entry_r      <= kmu_req.entry;
                         block_idx_r  <= kmu_block_idx;
@@ -901,7 +862,6 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
                             warp_id_r[l]    <= lane_wid[l];
                             warp_tmask_r[l] <= lane_tmask[l];
                             warp_order_r[l] <= lane_order[l];
-                            warp_skip_init_r[l] <= ~lane_needs_init[l];
                         end
                     end
                     for (integer w = 0; w < `VX_CFG_NUM_WARPS; ++w) begin
@@ -921,11 +881,6 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
                     if (fire_any_r) begin
                         cta_rank_r   <= cta_rank_r + NW_WIDTH'(nfired_r);
                         block_size_r <= block_size_next;
-                        for (integer l = 0; l < NUM_LANES; ++l) begin
-                            if (warp_fire_r[l]) begin
-                                warp_init_lanes_r[warp_id_r[l]] <= warp_init_lanes_r[warp_id_r[l]] | warp_tmask_r[l];
-                            end
-                        end
                         if (~rem_gt[0]) begin
                             state <= IDLE;
                         end
@@ -978,7 +933,6 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     assign cta_PC    = warp_PC;
     assign cta_tmask = warp_tmask_r;
     assign cta_param = cta_csrs.param;
-    assign cta_init  = ~warp_skip_init_r;
 
     assign cta_csrs.cta_id     = cur_slot_r;
     assign cta_csrs.cta_rank   = cta_rank_r;
@@ -1207,11 +1161,10 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         // Warps dispatched to the schedulers
         for (integer l = 0; l < NUM_LANES; ++l) begin
             if (warp_fire_r[l]) begin
-                `TRACE(1, ("%t: %s dispatch: wid=%0d, cta_id=%0d, rank=%0d, PC=0x%0h, tmask=%b, param=0x%0h, lmem_addr=0x%0h, init=%b\n",
+                `TRACE(1, ("%t: %s dispatch: wid=%0d, cta_id=%0d, rank=%0d, PC=0x%0h, tmask=%b, param=0x%0h, lmem_addr=0x%0h\n",
                     $time, INSTANCE_ID, warp_id_r[l], cur_slot_r, cta_rank_r + NW_WIDTH'(warp_order_r[l]), to_fullPC(warp_PC),
                     warp_tmask_r[l], param_r,
-                    (`VX_CFG_MEM_ADDR_WIDTH'(`VX_MEM_LMEM_BASE_ADDR) | `VX_CFG_MEM_ADDR_WIDTH'(cur_lmem_base_r)),
-                    ~warp_skip_init_r[l]))
+                    (`VX_CFG_MEM_ADDR_WIDTH'(`VX_MEM_LMEM_BASE_ADDR) | `VX_CFG_MEM_ADDR_WIDTH'(cur_lmem_base_r))))
             end
         end
         // Warp retirement / CTA done
