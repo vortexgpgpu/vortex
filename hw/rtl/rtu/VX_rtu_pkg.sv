@@ -109,14 +109,19 @@ package VX_rtu_pkg;
     // so the (unused) BVH node type still elaborates in a flat (WIDTH=0) build.
     localparam RTU_BVH_WIDTH   = `VX_CFG_RTU_BVH_WIDTH;
     localparam RTU_NODE_W      = (RTU_BVH_WIDTH == 0) ? 1 : RTU_BVH_WIDTH;
-    // F32 FMA latency for the geometry PEs — tracks the ISA FPU through the shared
-    // VX_CFG_FMA_LATENCY knob (16 for the Vivado vendor xil_fma, 26 at FLEN 64 where
-    // the FPU's F64 core sets it, 8/12 for the soft core in sim/ASIC). The PE FMAs pass USE_DSP=VX_CFG_FPU_USE_DSP + SUBNORM=0, so
+    // F32 FMA latency for the geometry PEs — the ISA FPU's FP32 datapath depth,
+    // VX_CFG_FMA_F32_LATENCY (16 for the Vivado vendor xil_fma, 8 for the soft core
+    // in sim/ASIC). The PEs hold no FP64, so the D extension's deeper
+    // VX_CFG_FMA_LATENCY (26 / 12) does not apply. At least 6 + LATENCY_IMUL (9):
+    // below it the soft core's multiply has fewer than LATENCY_IMUL stages and
+    // VX_fma_unit_rtl builds it as a hand Wallace tree, +6% ASIC cells over the
+    // inferred multiply for one cycle per FMA. The PE FMAs pass USE_DSP=VX_CFG_FPU_USE_DSP + SUBNORM=0, so
     // on Vivado they select the SAME hardened xil_fma the FPU uses; that core's one-
     // cycle add+LZC accumulate was the 300 MHz limiter. The barrel scheduler hides
     // the added latency and the hardened IP costs less LUT. PE delay lines scale
     // with this value.
-    localparam RTU_LATENCY_FMA = `VX_CFG_FMA_LATENCY;
+    localparam RTU_LATENCY_FMA = (`VX_CFG_FMA_F32_LATENCY > 6 + `LATENCY_IMUL)
+                               ? `VX_CFG_FMA_F32_LATENCY : (6 + `LATENCY_IMUL);
     localparam RTU_STACK_DEPTH = `VX_CFG_RTU_STACK_DEPTH; // short-stack depth
 
     // TLAS (top-level acceleration structure / instancing): the CW-BVH walker

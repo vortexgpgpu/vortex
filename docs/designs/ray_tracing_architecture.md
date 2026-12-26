@@ -463,8 +463,8 @@ maps the FMAs onto vendor FP IP on FPGA synthesis.
 | PE | Function | Rate |
 |---|---|---|
 | [`VX_rtu_box_pe`](../../hw/rtl/rtu/VX_rtu_box_pe.sv) | slab test of one child box against `[t_min, bound]`, corners taken relative to the ray origin (`q·2^exp + (origin − ro)`); raw boxes for procedural leaves; `inv_d = FLT_MAX` for a zero direction component | 1 box/cycle |
-| [`VX_rtu_tri_pe`](../../hw/rtl/rtu/VX_rtu_tri_pe.sv) | watertight test (Woop, Benthin, Wald, JCGT 2013): shared edges give exactly negated weights; accepts `t_min < t < t_max`; `1/dir[kz]` and `1/det` on two `VX_fp_rcp`; `2 + R + max(R, F) + 7F` deep (`R` = 8, `F` = `FMA_LATENCY`: 74 on RV32, 106 on RV64 in simulation and ASIC) | 1 triangle/cycle |
-| [`VX_rtu_xform`](../../hw/rtl/rtu/VX_rtu_xform.sv) | world→object ray: 3 dependent FMAs per component, 18 FMAs, 3 × `FMA_LATENCY` deep | 1 ray/cycle |
+| [`VX_rtu_tri_pe`](../../hw/rtl/rtu/VX_rtu_tri_pe.sv) | watertight test (Woop, Benthin, Wald, JCGT 2013): shared edges give exactly negated weights; accepts `t_min < t < t_max`; `1/dir[kz]` and `1/det` on two `VX_fp_rcp`; `2 + R + max(R, F) + 7F` deep (`R` = 8, `F` = `FMA_F32_LATENCY`, the FP32 datapath's FMA depth, which the D extension does not deepen, and at least 6 + `LATENCY_IMUL` = 9, where the soft FMA keeps an inferred multiply: 82 in simulation and ASIC) | 1 triangle/cycle |
+| [`VX_rtu_xform`](../../hw/rtl/rtu/VX_rtu_xform.sv) | world→object ray: 3 dependent FMAs per component, 18 FMAs, 3 × `F` deep | 1 ray/cycle |
 | [`VX_rtu_recip`](../../hw/rtl/rtu/VX_rtu_recip.sv) | `inv_d` on `VX_fp_rcp`, 8 stages; `+FLT_MAX` for a zero or subnormal component | 1/cycle |
 
 Box and triangle PEs match SimX `ray_box` and `ray_triangle` bit for bit. The

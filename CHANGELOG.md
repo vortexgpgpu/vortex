@@ -234,6 +234,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **[RTU geometry-PE FMA depth](docs/designs/ray_tracing_architecture.md) follows the FP32 datapath (`FMA_F32_LATENCY`, at least
+  6 + `LATENCY_IMUL` = 9), not `FMA_LATENCY`.** The PEs hold no FP64, so the D extension no longer deepens them (12 → 9 in
+  simulation and ASIC, 26 → 16 on Vivado). *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency, −1 to −3% at 1K/16K; Beacon −16.8K
+  LUT (−8%), ASIC −3.7% cells and −17% FF at the same Fmax. Depth 8 would make the soft FMA a hand Wallace tree, +6% cells.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.

@@ -415,9 +415,12 @@ constexpr uint32_t kRtuBoxPes = kRtuFuse ? kRtuFeWidth : 1;
 constexpr uint32_t kRtuSetupPasses = kRtuDiet ? 2 : 4;
 
 // The PE pipes are sized from the same config knobs as the device's FMA and
-// reciprocal latencies: the FMA depth follows the ISA FPU's VX_CFG_FMA_LATENCY,
-// which is deeper with the D extension (12 on RV64 against 8 on RV32), so the
-// box, tri and transform pipes all deepen with it.
+// reciprocal latencies. The PEs are FP32 only, so their FMA depth is the FP32
+// datapath's, VX_CFG_FMA_F32_LATENCY, which the D extension does not deepen
+// (VX_CFG_FMA_LATENCY, 12 with D against 8, is the FP64-capable core's), and at
+// least 6 + LATENCY_IMUL, where the RTL's soft FMA keeps an inferred multiply
+// (VX_rtu_pkg RTU_LATENCY_FMA).
+constexpr uint32_t kRtuImulLatency = 3; // LATENCY_IMUL, VX_platform.vh, every target
 constexpr uint32_t kRtuRcpLat = VX_FP_RCP_LATENCY; // table reciprocal pipe depth
 // the per-ray reciprocal, one axis per issue
 constexpr uint32_t kRtuSetupLatency = kRtuRcpLat;
@@ -425,7 +428,8 @@ constexpr uint32_t kRtuSetupLatency = kRtuRcpLat;
 // next two cycles, so the park on the last axis is two cycles longer and setup
 // takes the issue and the take: two passes.
 constexpr uint32_t kRtuRecipParkLatency = kRtuSetupLatency - 1 + (kRtuDiet ? 2 : 0);
-constexpr uint32_t kRtuLatencyFma = VX_CFG_FMA_LATENCY;
+constexpr uint32_t kRtuLatencyFma = (VX_CFG_FMA_F32_LATENCY > 6 + kRtuImulLatency)
+                                  ? VX_CFG_FMA_F32_LATENCY : (6 + kRtuImulLatency);
 // Per-instance transform latency: three dependent FMAs.
 constexpr uint32_t kRtuXformLatency = 3 * kRtuLatencyFma;
 
