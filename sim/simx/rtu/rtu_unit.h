@@ -79,6 +79,12 @@ private:
 // and a TRACE claims a free one at issue. The hit
 // window holds one record per warp: a record lands there when the RtuCore
 // writes it, and a WAIT completes once the window holds the record it names.
+//
+// The hardware has one front end per SFU block, serving the warps with
+// wid mod NUM_SFU_BLOCKS == block; their requests merge onto the core's one
+// request channel. Each front end holds its own CONTINUE to a spilled trace
+// and owes its own acknowledgements, so a CONTINUE held in one block never
+// stalls another block's.
 class RtuUnit {
 public:
   // bus_delay: extra cycles a request spends merging with other SFU blocks'
@@ -89,6 +95,18 @@ public:
   // (the CFG uop sees them through a register). `starts` are the warps that
   // started a program since the last cycle.
   void tick(const WarpMask &starts);
+
+  // A block's side beats, in the order its front end sends them: the spill
+  // acknowledgement, the held CONTINUE's RESTORE, a flush, then the CONTINUE's
+  // replay. They go out ahead of the block's own op when the block holds the
+  // request channel.
+  bool side_pending(uint32_t block_id) const;
+  // Whether an op at the head of its block would send a beat this cycle: an op
+  // waiting on a staging entry or on its block's held CONTINUE asks for no
+  // request channel.
+  bool op_ready(const instr_trace_t *trace, uint32_t block_id) const;
+  // Sends the block's first side beat; false when it has none or the channel is busy.
+  bool send_side(uint32_t block_id);
 
   // One micro-op of a TRACE macro:
   //   uop 0 — take a free staging entry of the warp (returns nullptr while it
@@ -127,6 +145,8 @@ public:
 private:
   // The warp's first free staging entry, claimed into its WarpState.resv.
   bool reserve_trace(uint32_t wid);
+  // The warp's first free handle, -1 while none is free or one is flushing.
+  int32_t free_handle(uint32_t wid) const;
   static uint32_t first_lane_src(const instr_trace_t *trace, uint32_t src);
   void apply_response(const RtuRsp &rsp);
   void apply_callback_payload(const RtuRsp &rsp);
@@ -157,18 +177,31 @@ private:
     bool flushing = false;  // its warp started over with it open
   };
   std::array<Handle, rtu::kRtuHandles> handles_{};
-  // The one CONTINUE to a spilled trace held while the trace comes back.
-  bool cont_held_ = false;
-  RtuReq cont_buf_;
-  // its RESTORE, a side beat that goes out after the op that held it
-  bool rst_pend_ = false;
-  RtuReq rst_req_;
-  // The acknowledgement of a SPILLED notice, until the request channel takes it.
-  bool ack_pend_ = false;
-  RtuReq ack_req_;
+  // A front end's side state.
+  struct BlockState {
+    // The one CONTINUE to a spilled trace held while the trace comes back.
+    bool cont_held = false;
+    RtuReq cont_buf;
+    // its RESTORE, a side beat that goes out after the op that held it
+    bool rst_pend = false;
+    RtuReq rst_req;
+    // The acknowledgement of a SPILLED notice, until the request channel takes it.
+    bool ack_pend = false;
+    RtuReq ack_req;
+    // Handles its warps left open when they started over, to flush.
+    std::vector<uint32_t> flush_q;
+  };
+  std::array<BlockState, VX_CFG_NUM_SFU_BLOCKS> blocks_{};
+  BlockState &block_of(uint32_t wid) {
+    return blocks_.at(wid % VX_CFG_NUM_SFU_BLOCKS);
+  }
+  // the front end of the SFU block an op issued on, which serves its warp
+  BlockState &block_at(uint32_t block_id, uint32_t wid) {
+    RTU_CHECK(block_id == wid % VX_CFG_NUM_SFU_BLOCKS && "RTU: an op issued on a block that does not serve its warp");
+    return blocks_.at(block_id);
+  }
   bool req_sent_ = false; // a request went out this cycle
-  // Handles a warp left open when it started over, to flush.
-  std::vector<uint32_t> flush_q_;
+  bool replay_ready(const BlockState &bs) const;
   bool any_freeing_ = false; // some handle has `freeing` set
 
   struct WarpState {

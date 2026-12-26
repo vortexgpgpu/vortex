@@ -38,9 +38,6 @@ typedef Vrtlsim_shim Device;
 #include <dram_bank_model.h>
 #else
 #include <dram_memory_adapter.h>
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-#include "split_read_responses.h"
-#endif
 #endif
 
 #ifdef VCD_OUTPUT
@@ -443,9 +440,6 @@ private:
 #ifndef AXI_BUS
 #if VX_USE_DRAM_ADAPTER
     memory_.reset();
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-    split_reads_.reset();
-#endif
 #else
     for (auto& reqs : pending_mem_reqs_) {
       reqs.clear();
@@ -831,46 +825,18 @@ private:
       for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
         mem_rd_rsp_ready_[p] = device_->mem_rsp_valid[p] && device_->mem_rsp_ready[p];
       }
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-      for (uint32_t s = 0; s < split_sources; ++s) {
-        split_delivered_[s] = device_->mem_split_rsp_fire[s];
-      }
-#endif
       return;
     }
     for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
       if (mem_rd_rsp_ready_[p]) {
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-        split_reads_.accepted(p);
-#else
         memory_.pop_response(p);
-#endif
       }
     }
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-    for (uint32_t s = 0; s < split_sources; ++s) {
-      if (split_delivered_[s]) {
-        split_reads_.delivered(s);
-      }
-    }
-#endif
   }
 
   void drive_mem_responses() {
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
     for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
-      if (const auto *rsp = memory_.response(p)) {
-        split_reads_.complete(rsp->split_ticket, *rsp);
-        memory_.pop_response(p);
-      }
-    }
-#endif
-    for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-      const auto *rsp = split_reads_.offer(p);
-#else
       const auto *rsp = memory_.response(p);
-#endif
       device_->mem_rsp_valid[p] = (rsp != nullptr);
       if (rsp) {
         device_->mem_rsp_tag[p] = rsp->tag;
@@ -894,10 +860,6 @@ private:
     } else {
       MemoryResponse rsp;
       rsp.tag = device_->mem_req_tag[port];
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-      uint32_t source = rsp.tag & ((uint64_t(1) << log2ceil(split_sources)) - 1);
-      rsp.split_ticket = split_reads_.accept(source, byte_addr, port);
-#endif
       ram_->read(rsp.data.data(), byte_addr, VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
       memory_.read(port, byte_addr, std::move(rsp));
     }
@@ -1102,21 +1064,12 @@ private:
   struct MemoryResponse {
     std::array<uint8_t, VX_CFG_PLATFORM_MEMORY_DATA_SIZE> data;
     uint64_t tag;
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-    uint64_t split_ticket;
-#endif
   };
 
   std::array<bool, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> mem_rd_rsp_ready_;
 
   DramSim::Config dram_config_;
   DramMemoryAdapter<MemoryResponse> memory_;
-#if VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE
-  static constexpr uint32_t split_sources = sizeof(Device::mem_split_rsp_fire) / sizeof(Device::mem_split_rsp_fire[0]);
-  SplitReadResponses<MemoryResponse> split_reads_{VX_CFG_PLATFORM_MEMORY_DATA_SIZE, VX_CFG_L3_SECTOR_SIZE,
-                                                  split_sources, VX_CFG_PLATFORM_MEMORY_NUM_BANKS};
-  std::array<bool, split_sources> split_delivered_;
-#endif
 #else
   typedef struct {
     std::array<uint8_t, VX_CFG_PLATFORM_MEMORY_DATA_SIZE> data;

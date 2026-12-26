@@ -39,6 +39,7 @@
 #include <ostream>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 // RTU protocol checks. Unlike assert() they stay on in NDEBUG builds (the
 // SimX that CI runs), so a violation the RTL catches with a RUNTIME_ASSERT
@@ -408,7 +409,10 @@ static_assert((kRtuSpillRowBytes <= VX_CFG_MEM_BLOCK_SIZE && VX_CFG_MEM_BLOCK_SI
               "a spill row must divide a line, or be a whole number of lines");
 static_assert((kRtuSpillParts & (kRtuSpillParts - 1)) == 0,
               "a spill row must split into a power-of-two number of parts");
-constexpr uint32_t kRtuSpillWalkCycles = 1 + (2 + kRtuSpillParts) * VX_RT_SPILL_ROWS;
+// a row is read out of the window store and captured before its parts go out
+constexpr uint32_t kRtuSpillRowReadCycles = 2;
+constexpr uint32_t kRtuSpillWalkCycles = 1 + (kRtuSpillRowReadCycles + kRtuSpillParts) * VX_RT_SPILL_ROWS;
+constexpr uint32_t kRtuSpillWalkParts = VX_RT_SPILL_ROWS * kRtuSpillParts;
 // A trace brought back with candidates parked reloads their walk state once its
 // rows are in: a cycle to ask for the record port and one to claim it, a read
 // and a capture for each of three rows, then a cycle per lane to load it.
@@ -428,7 +432,12 @@ constexpr uint32_t kRtuResumeIgnoreCycles = kRtuContinueBeats + 1;
 // row per cycle behind a queue of the steps' results: a committed opaque hit
 // writes its 7 hit rows, a staged candidate its 7 attribute rows, its SBT index
 // and its key, and a candidate inside a BLAS its object ray as well. A trace's
-// record waits for the engine to go idle.
+// record waits for the engine to go idle. The queue holds four results, the one
+// being staged among them; a pass that decides a fifth runs again later.
+constexpr uint32_t kRtuCommitQueueDepth = VX_RT_COMMIT_QUEUE_DEPTH;
+// The box collector holds this many nodes' box tests in flight, across every
+// context; a dispatch that finds none free runs again a turn later.
+constexpr uint32_t kRtuBoxCollectors = VX_RT_BOX_COLLECTORS;
 constexpr uint32_t kRtuCommitHitRows = 7;
 constexpr uint32_t kRtuCommitCandRows = 7 + 2;
 constexpr uint32_t kRtuCommitObjRows = 6;
@@ -641,6 +650,28 @@ struct TraceEntry {
   bool orphan = false;
 };
 
+// A point of a walk where a pass does more than advance its context: the
+// context parks on a PE behind the pass that fed it, the pass that decided a
+// hit or a candidate hands its rows to the commit engine, or a pass takes or
+// gives back a box collector entry (a node's box tests from its dispatch to its
+// last push, a procedural box from its dispatch to its result). `pass` is the
+// walk's pass count there (PerfStats::walk_passes).
+enum class WalkEventKind : uint8_t {
+  BOX_PARK,
+  TRI_PARK,
+  XFORM_PARK,
+  RECIP_PARK,
+  COMMIT,
+  COLL_TAKE,
+  COLL_FREE
+};
+
+struct WalkEvent {
+  uint64_t pass = 0;
+  WalkEventKind kind = WalkEventKind::COMMIT;
+  uint32_t rows = 0; // a commit's rows
+};
+
 // The functional scene image a context walks through: the lines it has already
 // pulled, keyed by address. A read of a line it does not hold is a miss — the
 // walker reports it and stops, and the context fetches it. That is the whole
@@ -660,6 +691,7 @@ struct SceneView {
   uint64_t miss_line = 0;
   bool miss_record = false; // the miss is a record fetch
   uint64_t miss_key = 0;    // its (record, line) key
+  std::vector<WalkEvent> *events = nullptr; // where the walk records its events, in order
 };
 
 struct Context {
@@ -681,28 +713,32 @@ struct Context {
   uint64_t req_addr  = 0;    // the line it wants (REQ / WAIT)
   bool req_record = false;   // the request fetches a record (req_key)
   uint64_t req_key = 0;
-  // FSM states this step still owes the shared front end, then the PE pipeline
-  // drain behind the last test it fed. fe_ready_at is the first tick the front
-  // end can select the context again: its previous state is still in the
-  // pipeline until then.
+  // The step's runs, in order: the FSM states each owes the shared front end,
+  // what its last state does beside (the rows it hands the commit engine, the
+  // box collector entry it gives back or takes), then the cycles the context
+  // parks on a PE. fe_ready_at is the first tick the front end can select the
+  // context again: its previous state is still in the pipeline, or it is
+  // parked, until then.
+  struct StepRun {
+    uint32_t passes = 0;
+    uint32_t rows = 0;
+    bool coll_free = false;
+    bool coll_take = false;
+    uint32_t lat = 0;
+  };
+  std::vector<StepRun> runs;
+  uint32_t run = 0;      // the run the front end is on
   uint64_t start_at = 0; // the tick its ray lands (the fill engine's pace)
   uint64_t fe_ready_at = 0;
-  uint32_t fsm_states = 0;
-  uint32_t pe_lat = 0;
   // Cumulative test counts already charged. A probe re-runs the walk from the
   // root, so the work of the newest step is the difference against these.
   uint64_t chg_box = 0, chg_tri = 0, chg_inst = 0, chg_restart = 0;
   uint64_t chg_nodes = 0, chg_leaves = 0;
-  uint64_t chg_passes = 0, chg_box_parks = 0;
+  uint64_t chg_passes = 0, chg_box_parks = 0, chg_events = 0;
   // The ray has not fetched yet: its first step is the ray setup and the
   // scene-header request, not a fetched line.
   bool launch = false;
   bool setup = false; // ... and it opens on the reciprocals
-  uint64_t chg_commit_rows = 0;
-  // The step's rows for the commit engine, and the passes it runs after
-  // queueing them.
-  uint32_t commit_rows = 0;
-  uint32_t commit_after = 0;
 };
 
 // ════════════════════════════════════════════════════════════════════
@@ -731,10 +767,8 @@ struct PerfStats {
   // collections it parks on.
   uint64_t walk_passes = 0;
   uint64_t walk_box_parks = 0;
-  // Rows the walk queued for the commit engine, and its pass count when it
-  // last queued some (a position in one walk, not summed).
+  // Rows the walk queued for the commit engine.
   uint64_t walk_commit_rows = 0;
-  uint64_t walk_commit_at = 0;
   // Callback-pipeline counters.
   uint64_t ahs_callbacks       = 0;
   uint64_t chs_callbacks       = 0;

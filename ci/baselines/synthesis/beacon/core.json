@@ -70,8 +70,8 @@
     "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
     "result": {
       "bram": 580.0,
-      "build_time_s": 555,
-      "deep_endpoints": 167813,
+      "build_time_s": 270,
+      "deep_endpoints": 167773,
       "deepest_paths": [
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[0]",
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[1]",
@@ -85,14 +85,14 @@
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[9]"
       ],
       "dsp": 73094,
-      "endpoints": 2621266,
+      "endpoints": 2621622,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 4730120,
+      "ff": 4730476,
       "fix_levels": 12,
       "interfaces": {
         "core.dcache_bus_if_0_rsp_ready": 1,
@@ -130,11 +130,11 @@
         "core.icache_bus_if_0_rsp_ready": 1,
         "core.kmu_bus_if_ready": 1
       },
-      "lut": 10543941,
+      "lut": 10543681,
       "lutram": 123724,
       "max_levels": 30,
       "pred_fmax_mhz": 231.9,
-      "risk_endpoints": 2013,
+      "risk_endpoints": 2004,
       "tied_bits": 16,
       "tied_ports": [
         {
@@ -204,7 +204,6 @@
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg4": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg5": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/g_shared_fpu_datapath/fpu_dsp/g_ncp_g_units_*_fncp_unit/pipe_reg0": 9,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/g_shared_fpu_datapath/fpu_dsp/rsp_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 14,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/agu_buf/g_eb2_stream_buffer": 12,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/g_pid_pkt_allocator": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/g_coalescing_mem_coalescer/req_ibuf/allocator": 12,
@@ -281,7 +280,7 @@
         "core/tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 11
       },
       "uram": 0,
-      "watch_endpoints": 322930,
+      "watch_endpoints": 323214,
       "watch_levels": 8
     }
   },

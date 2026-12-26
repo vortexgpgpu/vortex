@@ -105,9 +105,19 @@ bool one_line(const SceneView &sv, uint32_t off, uint32_t len) {
 
 // The pass that decides a hit or a candidate queues its rows for the commit
 // engine.
-void queue_commit(PerfStats &perf, uint32_t rows) {
+void queue_commit(const SceneView &sv, PerfStats &perf, uint32_t rows) {
   perf.walk_commit_rows += rows;
-  perf.walk_commit_at = perf.walk_passes;
+  if (sv.events) {
+    sv.events->push_back({perf.walk_passes, WalkEventKind::COMMIT, rows});
+  }
+}
+
+// The walk's last pass so far parks its context on a PE (the PE's result wakes
+// it for the next pass), or takes or gives back a box collector entry.
+void mark(const SceneView &sv, const PerfStats &perf, WalkEventKind kind) {
+  if (sv.events) {
+    sv.events->push_back({perf.walk_passes, kind, 0});
+  }
 }
 
 // What the walker decodes of a node it visits: an internal node through its
@@ -340,6 +350,7 @@ void walk_bvh4_subtree(SceneView& sv,
       float t_hit = 0.f, u = 0.f, v = 0.f;
       bool back_facing = false;
       ++perf.bvh_tri_tests;
+      mark(sv, perf, WalkEventKind::TRI_PARK);
       ++perf.walk_passes; // the result's pass
       // The interval shrinks to the committed hit: a hit is only reported
       // strictly nearer than it, so on equal t the first one found stays.
@@ -357,7 +368,7 @@ void walk_bvh4_subtree(SceneView& sv,
 
       if (cls.action == TriAction::Commit) {
         ctx.best_t = t_hit; ctx.best_u = u; ctx.best_v = v;
-        queue_commit(perf, kRtuCommitHitRows);
+        queue_commit(sv, perf, kRtuCommitHitRows);
         ctx.best_prim = leaf_prim_base + i;
         ctx.best_instance = instance_id;
         ctx.best_custom = custom_id;
@@ -376,7 +387,7 @@ void walk_bvh4_subtree(SceneView& sv,
       } else {  // TriAction::Yield
         uint64_t key = cand_key(instance_id, tris_off + i * kVxBvhTriStride);
         if (cand_takes(ctx, t_hit, key)) {
-          queue_commit(perf, kRtuCommitCandRows + (root_lvl != 0 ? kRtuCommitObjRows : 0));
+          queue_commit(sv, perf, kRtuCommitCandRows + (root_lvl != 0 ? kRtuCommitObjRows : 0));
           ctx.yield_pending = true;
           ctx.yield_key = key;
           ctx.yield_t = t_hit; ctx.yield_u = u; ctx.yield_v = v;
@@ -423,7 +434,10 @@ void walk_bvh4_subtree(SceneView& sv,
       box_rel(kRawBase, rec->aabb_min, rec->aabb_max, ro, rel_mn, rel_mx);
       ++perf.bvh_box_tests;
       ++perf.walk_box_parks;
+      mark(sv, perf, WalkEventKind::COLL_TAKE);
+      mark(sv, perf, WalkEventKind::BOX_PARK);
       ++perf.walk_passes; // the result's pass
+      mark(sv, perf, WalkEventKind::COLL_FREE);
       if (!ray_box(rel_mn, rel_mx, inv, ctx.tmin, ctx.best_t, t_near)) {
         continue;
       }
@@ -432,7 +446,7 @@ void walk_bvh4_subtree(SceneView& sv,
       uint64_t key = cand_key(instance_id,
                               aabbs_off + i * uint32_t(sizeof(VxBvhProcAabb)));
       if (cand_takes(ctx, t_near, key, true)) {
-        queue_commit(perf, kRtuCommitCandRows + (root_lvl != 0 ? kRtuCommitObjRows : 0));
+        queue_commit(sv, perf, kRtuCommitCandRows + (root_lvl != 0 ? kRtuCommitObjRows : 0));
         ctx.yield_pending = true;
         ctx.yield_key = key;
         ctx.yield_t = t_near; ctx.yield_u = 0.f; ctx.yield_v = 0.f;
@@ -485,9 +499,12 @@ void walk_bvh4_subtree(SceneView& sv,
       float obj_ro[3], obj_rd[3];
       world_to_object_ray(inst->xform, ro, rd, obj_ro, obj_rd);
       ++perf.bvh_instance_descents;
-      // the object ray's pass, one reciprocal issue per axis, the last
+      // the object ray's pass and one reciprocal issue per axis, then the last
       // reciprocal's pass
-      perf.walk_passes += 5;
+      mark(sv, perf, WalkEventKind::XFORM_PARK);
+      perf.walk_passes += 4;
+      mark(sv, perf, WalkEventKind::RECIP_PARK);
+      ++perf.walk_passes;
       // The BLAS is a scene of its own: its offsets are taken from its address.
       // Its root sits at the instance level, ranked by the instance's index.
       const uint64_t blas = blas_address(*inst);
@@ -643,7 +660,11 @@ void walk_bvh4_subtree(SceneView& sv,
       }
       // a FEED per child, the pass the box collection wakes, the pushes
       if (nv.n_children != 0) {
-        perf.walk_passes += nv.n_children + 1 + push_passes;
+        mark(sv, perf, WalkEventKind::COLL_TAKE);
+        perf.walk_passes += nv.n_children;
+        mark(sv, perf, WalkEventKind::BOX_PARK);
+        perf.walk_passes += 1 + push_passes;
+        mark(sv, perf, WalkEventKind::COLL_FREE);
         ++perf.walk_box_parks;
       }
       if (descend) {
@@ -883,6 +904,7 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       // the BLAS-reported hit_t is also the world hit_t.
       world_to_object_ray(xform, ro, rd, ray_o, ray_d);
       ++perf.bvh_instance_descents;
+      mark(sv, perf, WalkEventKind::XFORM_PARK);
       ++perf.walk_passes; // the object ray's pass
       uint8_t blas_hdr[4];
       if (!fetch_record(sv, blas_byte_off, sizeof(blas_hdr), inst_idx + 1)) {
@@ -923,6 +945,7 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       float t_hit = 0.f, u = 0.f, v = 0.f;
       bool back_facing = false;
       ++perf.bvh_tri_tests;
+      mark(sv, perf, WalkEventKind::TRI_PARK);
       ++perf.walk_passes; // the result's pass
       if (!ray_triangle(ray_o, ray_d, &tri[0], &tri[3], &tri[6],
                         ctx.tmin, ctx.best_t,
@@ -937,7 +960,7 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
 
       if (cls.action == TriAction::Commit) {
         ctx.best_t = t_hit; ctx.best_u = u; ctx.best_v = v;
-        queue_commit(perf, kRtuCommitHitRows);
+        queue_commit(sv, perf, kRtuCommitHitRows);
         ctx.best_prim = i;
         ctx.best_instance = inst_idx;
         ctx.best_custom = cur_custom;
@@ -959,7 +982,7 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
         uint64_t key = cand_key(inst_idx, blas_tri_off + i * kPhase2TriStride);
         if (cand_takes(ctx, t_hit, key)) {
           // a flat scene's triangles all sit inside an instance
-          queue_commit(perf, kRtuCommitCandRows + kRtuCommitObjRows);
+          queue_commit(sv, perf, kRtuCommitCandRows + kRtuCommitObjRows);
           ctx.yield_pending = true;
           ctx.yield_key = key;
           ctx.yield_t = t_hit; ctx.yield_u = u; ctx.yield_v = v;
