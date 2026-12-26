@@ -60,7 +60,6 @@ public:
     uint32_t crsq_size = 0;
     uint32_t mreq_size = 0;
     uint32_t slice_granule = 0;
-    bool model_rsp_omega = false; // model contention inside the bank response network
   };
 
   struct PerfStats {

@@ -1,4 +1,6 @@
 #include "stimulus.h"
+#include "stream.h"
+#include <string>
 #include "VVX_cache_top.h"
 
 class CachePorts {
@@ -53,6 +55,17 @@ public:
     return true;
   }
 
+  bool memory_request(unsigned& tag, unsigned& sector, bool& write) {
+    dut_.eval();
+    if (!dut_.mem_req_valid[0]) {
+      return false;
+    }
+    write = dut_.mem_req_rw[0];
+    tag = dut_.mem_req_tag[0];
+    sector = dut_.mem_req_addr[0];
+    return true;
+  }
+
   bool core_response(unsigned& tag, uint8_t& data) {
     if (!dut_.core_rsp_valid[0]) {
       return false;
@@ -84,5 +97,8 @@ private:
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   CachePorts cache;
+  if (argc > 1 && std::string(argv[1]) == "stream") {
+    return lazy_fair::run_stream(cache);
+  }
   return lazy_fair::run(cache);
 }

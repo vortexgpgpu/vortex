@@ -598,7 +598,6 @@ tests:
       - sim/common/dram_sim.h
       - sim/rtlsim/processor.cpp
       - sim/rtlsim/rtlsim_shim.sv
-      - sim/rtlsim/split_read_responses.h
       - sim/simx/mem/memory.cpp
       - sim/simx/mem/stream_xbar.h
       - sim/simx/processor.cpp

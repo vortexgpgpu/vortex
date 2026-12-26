@@ -141,6 +141,10 @@ rule = "expr: (1 << clog2($VX_CFG_NUM_THREADS)) == $VX_CFG_NUM_THREADS"
 error = "VX_CFG_NUM_THREADS must be a power of two"
 
 [[check]]
+rule = "expr: (1 << clog2($VX_CFG_ISSUE_WIDTH)) == $VX_CFG_ISSUE_WIDTH"
+error = "VX_CFG_ISSUE_WIDTH must be a power of two"
+
+[[check]]
 rule = "expr: $VX_CFG_BAR_DRAIN_SCOPE == 0 or $VX_CFG_BAR_DRAIN_SCOPE == 1"
 error = "VX_CFG_BAR_DRAIN_SCOPE must be 0 or 1"
 
@@ -332,7 +336,7 @@ VX_CFG_L3_SECTOR_SIZE = "expr: $VX_CFG_MEM_BLOCK_SIZE if $VX_CFG_L3_ENABLE else 
 VX_CFG_PLATFORM_MEMORY_NUM_BANKS = 2
 # Byte-address width in bits of the platform memory across all banks: 48 at XLEN 64, else 32.
 VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH = "expr: 48 if $VX_CFG_XLEN_64 else 32"
-# Data width in bytes of each platform memory bank's port.
+# Data width in bytes of each platform memory bank's port; holds at least one last-level sector (VX_CFG_L3_SECTOR_SIZE).
 VX_CFG_PLATFORM_MEMORY_DATA_SIZE = 64
 # 1 selects the memory bank from the low block-address bits (block interleaving); 0 from the top bits, one contiguous range per bank.
 VX_CFG_PLATFORM_MEMORY_INTERLEAVE = 1
@@ -374,6 +378,13 @@ mem_bytes_in_flight = "expr: ($VX_CFG_PLATFORM_MEMORY_PEAK_BW // $VX_CFG_PLATFOR
 l1_mem_bytes_in_flight = "expr: ($VX_CFG_PLATFORM_MEMORY_PEAK_BW // $VX_CFG_PLATFORM_CLOCK_RATE) * ($VX_CFG_PLATFORM_MEMORY_LATENCY + 2 * $VX_CFG_L2_LINK_LATENCY)"
 # Above the dcache a load also crosses the link to it, both ways.
 lsu_mem_bytes_in_flight = "expr: ($VX_CFG_PLATFORM_MEMORY_PEAK_BW // $VX_CFG_PLATFORM_CLOCK_RATE) * ($VX_CFG_PLATFORM_MEMORY_LATENCY + 2 * $VX_CFG_L2_LINK_LATENCY + 2 * $VX_CFG_L1_LINK_LATENCY)"
+
+[[check]]
+# A memory transaction leaves the device as one platform beat: the memory port
+# is a last-level sector wide (VX_gpu_pkg.sv), and nothing splits it into
+# narrower beats.
+rule = "expr: $VX_CFG_L3_SECTOR_SIZE <= $VX_CFG_PLATFORM_MEMORY_DATA_SIZE"
+error = "VX_CFG_PLATFORM_MEMORY_DATA_SIZE must hold a whole last-level sector (VX_CFG_L3_SECTOR_SIZE)"
 
 [alu]
 # Lanes per ALU block; must divide SIMD_WIDTH, and a narrower ALU runs each SIMD slice in several passes.
@@ -752,7 +763,8 @@ VX_CFG_L2_WRITEBACK = "expr: int($l2_is_llc and $single_cluster)"
 VX_CFG_L2_DIRTYBYTES = "expr: $VX_CFG_L2_LAZY_FETCH"
 # L2 cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC.
 VX_CFG_L2_LAZY_FETCH = "expr: int($VX_CFG_L2_WRITEBACK and $l2_is_llc)"
-# Alternate refetches of partially written lines with incoming fills when both are ready.
+# Lazy-fetch caches: alternate data-less fills (write-miss allocations, looped-back refetches) with memory fills when both are ready.
+# At 0 a memory fill always wins, so a data-less fill waits as long as responses keep arriving back to back.
 VX_CFG_CACHE_LAZY_FAIR = 0
 # L2 cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU.
 VX_CFG_L2_REPL_POLICY = "expr: $__cache_repl_fifo"

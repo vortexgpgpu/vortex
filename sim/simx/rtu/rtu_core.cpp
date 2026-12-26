@@ -47,6 +47,8 @@ public:
     busy_until_ = start + cycles;
     return busy_until_ - now;
   }
+  // a reservation running late holds the port until `until`
+  void hold(uint64_t until) { busy_until_ = std::max(busy_until_, until); }
 
 private:
   uint64_t busy_until_ = 0;
@@ -160,6 +162,9 @@ public:
     ev_acked_ = false;
     ev_rwant_ = false;
     ev_rows_done_at_ = 0;
+    ev_part_ = 0;
+    ev_part_at_ = 0;
+    ev_part_out_ = false;
     notices_.clear();
     notice_at_.clear();
     for (auto& cx : contexts_) cx = Context{};
@@ -174,6 +179,9 @@ public:
     fe_rr_ = 0;
     fe_slot_ = 0;
     commit_last_ = 0;
+    commit_done_.fill(0);
+    commit_head_ = 0;
+    coll_used_ = 0;
     fill_busy_until_ = 0;
     fill_pick_ = -1;
     flush_seen_ = false;
@@ -698,6 +706,9 @@ public:
       // A SPILLED notice is the first cycle of its eviction's walk, which
       // booked the port already (evict()); any other notice books a cycle.
       const uint64_t at = notice_at_.front();
+      if (at == 0 && spill_walking()) {
+        break;
+      }
       port.send(notices_.front(), at ? std::max<uint64_t>(at, now_ + 1) - now_
                                      : record_port_.delay(now_, 1));
       notices_.erase(notices_.begin());
@@ -708,7 +719,7 @@ public:
       if (!te.in_use || te.state != TraceState::WRITING || te.write_done_at != 0) {
         continue;
       }
-      if (port.full()) {
+      if (port.full() || spill_walking()) {
         break;
       }
       uint32_t cycles = (te.record.kind == RtuRspKind::CB_YIELD)
@@ -998,18 +1009,16 @@ public:
     ev_state_ = v.state;
     ev_parked_ = v.parked_at;
     ev_gen_ = v.gen;
-    for (uint32_t r = 0; r < VX_RT_SPILL_ROWS; ++r) {
-      for (uint32_t p = 0; p < kRtuSpillParts; ++p) {
-        mem_engine_.queue_spill(spill_addr(uint32_t(victim), r) + p * kRtuSpillPartBytes,
-                                kRtuSpillPartBytes, true, uint32_t(victim));
-      }
-    }
     // The walk (as the RTL's write-back walk): the SPILLED notice in its first
     // cycle, so the unit's acknowledgement is on its way while the rows go
     // out, then the rows. kRtuSpillWalkCycles counts the notice's cycle.
     const uint64_t walk = record_port_.delay(now_, kRtuSpillWalkCycles);
-    notify_unit(uint32_t(victim), RtuRspKind::SPILLED, now_ + walk - kRtuSpillWalkCycles + 1);
-    ev_rows_done_at_ = now_ + walk;
+    const uint64_t start = now_ + walk - kRtuSpillWalkCycles;
+    notify_unit(uint32_t(victim), RtuRspKind::SPILLED, start + 1);
+    ev_part_ = 0;
+    ev_part_at_ = start + 1 + kRtuSpillRowReadCycles;
+    ev_part_out_ = false;
+    ev_rows_done_at_ = UINT64_MAX;
     DT(3, "rtu-core evict: trace=" << victim << ", for=" << waiting);
   }
 
@@ -1069,7 +1078,43 @@ public:
     DT(3, "rtu-core restore: trace=" << idx << ", slot=" << te.tslot);
   }
 
+  // An eviction's walk still has rows to send: the record port is its until it
+  // ends, however late the memory port makes it.
+  bool spill_walking() const { return evicting_ >= 0 && ev_part_ < kRtuSpillWalkParts; }
+
+  // The eviction walk writes the rows out one part per cycle, each row read out
+  // of the window store first; a part the memory port does not take holds the
+  // walk until it does.
+  void walk_spill_rows() {
+    if (!spill_walking()) {
+      return;
+    }
+    if (ev_part_out_) {
+      if (mem_engine_.spill_pending(uint32_t(evicting_)) != 0) {
+        return;
+      }
+      // the port took it last cycle
+      ev_part_out_ = false;
+      ++ev_part_;
+      if (ev_part_ == kRtuSpillWalkParts) {
+        ev_rows_done_at_ = now_;
+        record_port_.hold(now_);
+        return;
+      }
+      ev_part_at_ = now_ + ((ev_part_ % kRtuSpillParts) == 0 ? kRtuSpillRowReadCycles : 0);
+    }
+    if (now_ < ev_part_at_) {
+      return;
+    }
+    const uint32_t row = ev_part_ / kRtuSpillParts;
+    const uint32_t part = ev_part_ % kRtuSpillParts;
+    mem_engine_.queue_spill(spill_addr(uint32_t(evicting_), row) + part * kRtuSpillPartBytes, kRtuSpillPartBytes,
+                            true, uint32_t(evicting_));
+    ev_part_out_ = true;
+  }
+
   void progress_spills() {
+    walk_spill_rows();
     if (evicting_ >= 0 && ev_acked_ && now_ >= ev_rows_done_at_ && mem_engine_.spill_pending(uint32_t(evicting_)) == 0) {
       TraceEntry &v = traces_.at(evicting_);
       const bool same = v.in_use && v.gen == ev_gen_ && v.state == ev_state_ && v.parked_at == ev_parked_ && v.tslot >= 0;
@@ -1157,7 +1202,7 @@ public:
                     uint64_t scene_root, bool setup) {
     Context &cx = contexts_.at(ci);
     RTU_CHECK(!cx.valid && "RTU: a slot's context is still walking");
-    cx = Context{};
+    clear_context(cx);
     cx.valid = true;
     ++bound_contexts_;
     cx.trace = trace;
@@ -1194,6 +1239,8 @@ public:
     sv.records = &cx.records;
     sv.base_line = cx.base_line;
     sv.byte_off  = cx.byte_off;
+    walk_events_.clear();
+    sv.events = &walk_events_;
 
     PerfStats walk;   // cumulative over the replayed prefix
     LaneState result = s.lanes[cx.lane];
@@ -1203,9 +1250,9 @@ public:
     WalkResult r = bvh4_walker_.walk_lane(s.req, cx.lane, sv, result, walk);
 #endif
 
-    uint32_t passes = uint32_t(walk.walk_passes - cx.chg_passes);
+    const uint64_t pass0 = cx.chg_passes; // the walk's passes before this step
+    uint32_t passes = uint32_t(walk.walk_passes - pass0);
     uint32_t parks = uint32_t(walk.walk_box_parks - cx.chg_box_parks);
-    uint32_t rows = uint32_t(walk.walk_commit_rows - cx.chg_commit_rows);
     uint32_t box     = uint32_t(walk.bvh_box_tests         - cx.chg_box);
     uint32_t tri     = uint32_t(walk.bvh_tri_tests         - cx.chg_tri);
     uint32_t inst    = uint32_t(walk.bvh_instance_descents - cx.chg_inst);
@@ -1222,7 +1269,6 @@ public:
     perf_stats_.walk_box_parks += parks;
     cx.chg_passes = walk.walk_passes;
     cx.chg_box_parks = walk.walk_box_parks;
-    cx.chg_commit_rows = walk.walk_commit_rows;
     cx.chg_box     = walk.bvh_box_tests;
     cx.chg_tri     = walk.bvh_tri_tests;
     cx.chg_inst    = walk.bvh_instance_descents;
@@ -1233,39 +1279,93 @@ public:
     // What this step costs the shared front end: the pass that takes the line,
     // the walk's own passes, and the pass that requests the next line. A ray's
     // first step takes no line: it is the reciprocal setup, if any, and the
-    // header request.
-    uint32_t recips = inst;
-    if (cx.launch) {
-      cx.launch = false;
-      passes = cx.setup ? kRtuSetupPasses : 0;
-      recips = cx.setup ? 1 : 0;
-    } else {
-      ++passes;
-    }
-    if (r.stalled) {
-      ++passes;
-    }
-    cx.fsm_states = passes;
-    cx.commit_rows = rows;
-    cx.commit_after = rows ? uint32_t(walk.walk_passes - walk.walk_commit_at) + (r.stalled ? 1 : 0) : 0;
-    // While it waits on a PE the context is parked: its result carries the
-    // context id, so the wait costs the shared front end nothing. A park
+    // header request. While it waits on a PE the context is parked: its result
+    // carries the context id, so the wait costs the shared front end nothing,
+    // and the passes behind the park run once the result wakes it. A park
     // stretches the turn from the pass that feeds the PE to the pass its result
     // wakes by the PE's depth less one cycle; a box collection wakes its
-    // context a cycle later, off a register. The parks add up behind the
-    // step's passes.
-    uint32_t lat = parks * BoxPe::pipe_depth() + tri * (TriPe::pipe_depth() - 1) + inst * (kRtuXformLatency - 1);
-#if VX_CFG_RTU_BVH_WIDTH == 0
-    recips = 0; // the flat walk tests no boxes: no object reciprocal
-#endif
-    lat += recips * (kRtuSetupLatency - 1);
-    // a drain of n moves the context on n - 1 cycles after its last pass's turn
-    cx.pe_lat = lat ? lat + 1 : 0;
+    // context a cycle later, off a register. The rows a pass decides go to the
+    // commit engine when that pass runs.
+    cx.runs.clear();
+    cx.run = 0;
+    uint32_t placed = 0; // the step's passes the runs so far cover
+    uint32_t lat = 0;
+    // the run that ends at the step's pass `pos` (counted from one)
+    auto run_to = [&](uint32_t pos) -> Context::StepRun & {
+      RTU_CHECK(pos >= placed && "RTU: a walk event placed behind a later one");
+      if (cx.runs.empty() || pos > placed) {
+        RTU_CHECK(pos > placed && "RTU: a walk step parks or commits before its first pass");
+        cx.runs.push_back({pos - placed});
+        placed = pos;
+      }
+      return cx.runs.back();
+    };
+    auto add_park = [&](uint32_t pos, uint32_t cycles) {
+      run_to(pos).lat += cycles;
+      lat += cycles;
+    };
+    uint32_t steps = passes;
+    if (cx.launch) {
+      cx.launch = false;
+      steps = 0;
+      // one reciprocal issue per axis, parked on the last, then the pass that
+      // takes its result
+      if (cx.setup) {
+        add_park(kRtuSetupPasses - 1, kRtuSetupLatency - 1);
+        steps = kRtuSetupPasses;
+      }
+    } else {
+      ++steps;
+      for (size_t e = cx.chg_events; e < walk_events_.size(); ++e) {
+        const WalkEvent &ev = walk_events_[e];
+        RTU_CHECK(ev.pass >= pass0 && "RTU: a walk event replayed out of order");
+        const uint32_t pos = 1 + uint32_t(ev.pass - pass0);
+        switch (ev.kind) {
+        case WalkEventKind::COMMIT: {
+          Context::StepRun &rn = run_to(pos);
+          RTU_CHECK(rn.lat == 0 && "RTU: a parked pass commits");
+          rn.rows += ev.rows;
+          break;
+        }
+        case WalkEventKind::COLL_TAKE: {
+          Context::StepRun &rn = run_to(pos);
+          RTU_CHECK(rn.lat == 0 && !rn.coll_take && "RTU: a parked pass takes a box collector entry");
+          rn.coll_take = true;
+          break;
+        }
+        case WalkEventKind::COLL_FREE: {
+          Context::StepRun &rn = run_to(pos);
+          RTU_CHECK(rn.lat == 0 && !rn.coll_take && "RTU: a box collector entry given back out of order");
+          rn.coll_free = true;
+          break;
+        }
+        case WalkEventKind::BOX_PARK:
+          add_park(pos, BoxPe::pipe_depth());
+          break;
+        case WalkEventKind::TRI_PARK:
+          add_park(pos, TriPe::pipe_depth() - 1);
+          break;
+        case WalkEventKind::XFORM_PARK:
+          add_park(pos, kRtuXformLatency - 1);
+          break;
+        case WalkEventKind::RECIP_PARK:
+          add_park(pos, kRtuSetupLatency - 1);
+          break;
+        }
+      }
+    }
+    cx.chg_events = walk_events_.size();
+    if (r.stalled) {
+      ++steps;
+    }
+    if (steps > placed) {
+      cx.runs.push_back({steps - placed});
+    }
     DT(3, "rtu-probe: trace=" << cx.trace << ", lane=" << cx.lane << ", nodes=" << nodes
                               << ", box=" << box << ", leaves=" << leaves << ", tri=" << tri << ", inst=" << inst
-                              << ", states=" << cx.fsm_states << ", lat=" << lat
+                              << ", states=" << steps << ", lat=" << lat
                               << ", stalled=" << r.stalled);
-    perf_stats_.walker_cycles_total += cx.fsm_states * kRtuStateTurnCycles + cx.pe_lat;
+    perf_stats_.walker_cycles_total += steps * kRtuStateTurnCycles + (lat ? lat + 1 : 0);
 
     if (r.stalled) {
       cx.req_addr   = sv.miss_line;
@@ -1277,28 +1377,49 @@ public:
       if (raylog::enabled()) raylog::on_walk_done(cx.lines);
       cx.next_state = CtxState::DONE;
     }
-    cx.state = (cx.fsm_states || lat) ? CtxState::PE : cx.next_state;
-    if (cx.state != CtxState::PE)
-      end_step(cx);
+    cx.state = cx.runs.empty() ? cx.next_state : CtxState::PE;
+    if (cx.state == CtxState::DONE) {
+      retire_context(cx);
+    }
   }
 
-  // A step is over: the rows it decided went to the commit engine at the pass
-  // that decided them, the step's last passes before its end.
-  void end_step(Context &cx) {
-    if (cx.commit_rows != 0) {
-      const uint64_t queued = now_ - std::min<uint64_t>(now_, uint64_t(cx.commit_after) * kRtuStateTurnCycles);
-      commit_last_ = std::max(commit_last_, queued) + cx.commit_rows;
-      cx.commit_rows = 0;
+  // The commit engine's queue has room for a result.
+  bool commit_room() const { return commit_done_[commit_head_] < now_; }
+
+  void queue_commit(uint32_t rows) {
+    commit_last_ = std::max(commit_last_, now_) + rows;
+    commit_done_[commit_head_] = commit_last_;
+    commit_head_ = (commit_head_ + 1) % kRtuCommitQueueDepth;
+  }
+
+  // The last state of a run does what it does beside advancing, or, with the
+  // commit queue full or no box collector entry free, runs again; false then.
+  bool finish_run(const Context::StepRun &rn) {
+    const bool coll_full = rn.coll_take && !rn.coll_free && coll_used_ == kRtuBoxCollectors;
+    if (coll_full || (rn.rows != 0 && !commit_room())) {
+      return false;
     }
-    if (cx.state == CtxState::DONE) retire_context(cx);
+    if (rn.rows != 0) {
+      queue_commit(rn.rows);
+    }
+    if (rn.coll_free) {
+      RTU_CHECK(coll_used_ != 0 && "RTU: a box collector entry given back twice");
+      --coll_used_;
+    }
+    if (rn.coll_take) {
+      ++coll_used_;
+    }
+    return true;
   }
 
   // The traversal front end: SELECT / ALIGN / EXEC pipelined across contexts,
   // one context selected per cycle. A selected context comes
   // back to the select kRtuStateTurnCycles later, so one context alone advances a
   // state every kRtuStateTurnCycles cycles while several interleave. A context
-  // that has run out of states drains its PE pipeline once its last state is out
-  // of the front end; that drain is not front-end work and does overlap.
+  // parked on a PE behind a state comes back once the result wakes it; the park
+  // is not front-end work and does overlap. A state that hands the commit engine
+  // a result while its queue is full, or takes a box collector entry while none
+  // is free, runs again a turn later.
   //
   // Selection is slot-major: it picks among one slot's contexts, round-robin
   // by lane, and the slot it picks from was chosen the cycle before among the
@@ -1311,7 +1432,8 @@ public:
     bool busy = false;
 
     auto ready_at = [&](const Context &cx, uint64_t t) {
-      return cx.valid && cx.state == CtxState::PE && cx.fsm_states != 0 && cx.start_at <= t && cx.fe_ready_at <= t;
+      return cx.valid && cx.state == CtxState::PE && cx.run < cx.runs.size() && cx.start_at <= t &&
+             cx.fe_ready_at <= t;
     };
 
     uint32_t base = fe_slot_ * NT;
@@ -1322,8 +1444,13 @@ public:
       if (!ready_at(cx, now_)) {
         continue;
       }
-      --cx.fsm_states;
       cx.fe_ready_at = now_ + kRtuStateTurnCycles;
+      Context::StepRun &rn = cx.runs[cx.run];
+      const bool held = (rn.passes == 1) && !finish_run(rn);
+      if (!held && --rn.passes == 0) {
+        cx.fe_ready_at += rn.lat;
+        ++cx.run;
+      }
       fe_rr_ = (lane + 1) % NT;
       picked = int32_t(base + lane);
       ++perf_stats_.front_end_busy_ticks;
@@ -1353,19 +1480,26 @@ public:
       if (cx.start_at > now_) {
         continue;
       }
-      if (cx.fsm_states != 0) {
+      if (cx.run < cx.runs.size()) {
         continue; // still owes the front end
       }
       if (cx.fe_ready_at > now_) {
-        continue; // its last state is still in the pipeline
+        continue; // its last state is still in the pipeline, or it is parked
       }
-      if (cx.pe_lat > 0) --cx.pe_lat;
-      if (cx.pe_lat == 0) {
-        cx.state = cx.next_state;
-        end_step(cx);
+      cx.state = cx.next_state;
+      if (cx.state == CtxState::DONE) {
+        retire_context(cx);
       }
     }
     if (busy) ++perf_stats_.walker_busy_ticks;
+  }
+
+  // A context starts over empty, keeping its step-run buffer.
+  static void clear_context(Context &cx) {
+    std::vector<Context::StepRun> runs = std::move(cx.runs);
+    runs.clear();
+    cx = Context{};
+    cx.runs = std::move(runs);
   }
 
   // A ray that has finished releases its context immediately.
@@ -1373,7 +1507,7 @@ public:
     TraceEntry &s = traces_.at(cx.trace);
     RTU_CHECK(s.ctx_pending > 0 && "RTU: context retiring against an idle trace");
     --s.ctx_pending;
-    cx = Context{};
+    clear_context(cx);
     --bound_contexts_;
   }
 
@@ -1466,6 +1600,9 @@ private:
   bool ev_acked_ = false;                   // ... and the unit has seen its notice
   bool ev_rwant_ = false;                   // ... and holds a CONTINUE for it
   uint64_t ev_rows_done_at_ = 0;            // ... and its rows are out
+  uint32_t ev_part_ = 0;                    // the row part the walk is on
+  uint64_t ev_part_at_ = 0;                 // ... the cycle it reaches it
+  bool ev_part_out_ = false;                // ... and it waits on the memory port
   TraceState ev_state_ = TraceState::READY; // what it was parked as
   uint64_t ev_parked_ = 0;
   uint32_t ev_gen_ = 0;
@@ -1494,6 +1631,12 @@ private:
   uint32_t fe_slot_ = 0;         // slot the front end selects from
   uint32_t fe_rr_ = 0;           // front-end lane rotation
   uint64_t commit_last_ = 0;     // the commit engine's last queued row
+  // The tick each of the last kRtuCommitQueueDepth results queued for the commit
+  // engine leaves its queue (its last row), oldest at commit_head_.
+  std::array<uint64_t, kRtuCommitQueueDepth> commit_done_{};
+  uint32_t commit_head_ = 0;
+  uint32_t coll_used_ = 0;             // box collector entries taken
+  std::vector<WalkEvent> walk_events_; // a probe's replayed walk
   uint64_t fill_busy_until_ = 0; // the fill engine streams one trace at a time
   int32_t fill_pick_ = -1;       // the registered entry pick
   bool flush_seen_ = false;
