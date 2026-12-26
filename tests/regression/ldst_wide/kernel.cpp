@@ -91,9 +91,9 @@
                 : "r"(p), "i"(off) \
                 : r0, r1, "memory")
 
-#ifdef VX_CFG_FLEN_64
-// The registers' upper halves hold junk, not a NaN box: a wide store takes
-// the low word of each.
+#if VX_CFG_XLEN == 64
+// The registers' upper halves hold junk, not a sign extension: a wide store
+// takes the low word of each.
 #define VX_FMV_ST(r, x) MV_F_X " " r ", " x "\n\t"
 #define VX_ST_WORD(x) "r"(0xDEADBEEF00000000ull | (uint64_t)(x))
 #else
@@ -194,17 +194,17 @@ static inline uint32_t check_loads(uintptr_t ro, uint32_t salt, uint32_t lid) {
   // and threads 2j and 2j + 1 at XLEN 64: these masks leave a packet's last
   // passes empty (trailing), or its first pass empty at XLEN 64
   if ((lid & 3) != 3) {
-    VX_FLW_Q("f20", "f21", "f22", "f23", 0, ro + gp * 4, w);
+    VX_FLW_Q(FR(20), FR(21), FR(22), FR(23), 0, ro + gp * 4, w);
     errors += ro_misses(w, 4, gp, salt);
   }
   if ((lid & 2) == 0) {
-    VX_FLW_Q("f20", "f21", "f22", "f23", 0, ro + gs * 4, w);
+    VX_FLW_Q(FR(20), FR(21), FR(22), FR(23), 0, ro + gs * 4, w);
     errors += ro_misses(w, 4, gs, salt);
-    VX_FLW_D("f22", "f23", 8, ro + gs * 4, w);
+    VX_FLW_D(FR(22), FR(23), 8, ro + gs * 4, w);
     errors += ro_misses(w, 2, gs + 2, salt);
   }
   if (lid & 2) {
-    VX_FLW_Q("f20", "f21", "f22", "f23", 16, ro + gp * 4, w);
+    VX_FLW_Q(FR(20), FR(21), FR(22), FR(23), 16, ro + gp * 4, w);
     errors += ro_misses(w, 4, gp + 4, salt);
   }
 
@@ -290,38 +290,38 @@ static inline uint32_t check_loads(uintptr_t ro, uint32_t salt, uint32_t lid) {
                 : FR(8), FR(9), FR(10), FR(11), "memory");
   errors += ro_misses(w, 4, gs + 4, salt);
 #endif
-#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && defined(VX_CFG_FLEN_64)
-  // Each register a wide load writes holds its word NaN-boxed, whatever the
-  // register held before: a quad over 64-bit junk, then a pair on banks 2, 3.
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && (VX_CFG_XLEN == 64)
+  // Each register a wide load writes holds its word sign-extended (Zfinx),
+  // whatever the register held before: a quad over 64-bit junk, then a pair.
   {
     const uint64_t junk = 0x0123456789ABCDEFull ^ lid;
-    const uint64_t box  = 0xFFFFFFFF00000000ull;
+    auto sext = [](uint32_t x) { return (uint64_t)(int64_t)(int32_t)x; };
     uint64_t r[4];
-    asm volatile ("fmv.d.x f8, %4\n\t"
-                  "fmv.d.x f9, %4\n\t"
-                  "fmv.d.x f10, %4\n\t"
-                  "fmv.d.x f11, %4\n\t"
-                  ".insn i 0x7b, 4, f8, %5, 0\n\t"
-                  "fmv.x.d %0, f8\n\t"
-                  "fmv.x.d %1, f9\n\t"
-                  "fmv.x.d %2, f10\n\t"
-                  "fmv.x.d %3, f11"
+    asm volatile ("mv " FR(8) ", %4\n\t"
+                  "mv " FR(9) ", %4\n\t"
+                  "mv " FR(10) ", %4\n\t"
+                  "mv " FR(11) ", %4\n\t"
+                  ".insn i 0x7b, 4, " FR(8) ", %5, 0\n\t"
+                  "mv %0, " FR(8) "\n\t"
+                  "mv %1, " FR(9) "\n\t"
+                  "mv %2, " FR(10) "\n\t"
+                  "mv %3, " FR(11)
                   : "=&r"(r[0]), "=&r"(r[1]), "=&r"(r[2]), "=&r"(r[3])
                   : "r"(junk), "r"(ro + gp * 4)
-                  : "f8", "f9", "f10", "f11", "memory");
+                  : FR(8), FR(9), FR(10), FR(11), "memory");
     for (uint32_t k = 0; k < 4; ++k) {
-      errors += (r[k] != (box | (ro_word(gp + k) ^ salt)));
+      errors += (r[k] != sext(ro_word(gp + k) ^ salt));
     }
-    asm volatile ("fmv.d.x f26, %2\n\t"
-                  "fmv.d.x f27, %2\n\t"
-                  ".insn i 0x7b, 3, f26, %3, 8\n\t"
-                  "fmv.x.d %1, f27\n\t"
-                  "fmv.x.d %0, f26"
+    asm volatile ("mv " FR(26) ", %2\n\t"
+                  "mv " FR(27) ", %2\n\t"
+                  ".insn i 0x7b, 3, " FR(26) ", %3, 8\n\t"
+                  "mv %1, " FR(27) "\n\t"
+                  "mv %0, " FR(26)
                   : "=&r"(r[0]), "=&r"(r[1])
                   : "r"(junk), "r"(ro + gs * 4)
-                  : "f26", "f27", "memory");
-    errors += (r[0] != (box | (ro_word(gs + 2) ^ salt)));
-    errors += (r[1] != (box | (ro_word(gs + 3) ^ salt)));
+                  : FR(26), FR(27), "memory");
+    errors += (r[0] != sext(ro_word(gs + 2) ^ salt));
+    errors += (r[1] != sext(ro_word(gs + 3) ^ salt));
   }
 #endif
   return errors;
@@ -396,20 +396,20 @@ static inline uint32_t check_stack(uint32_t tid, uint32_t lid) {
   }
   const uintptr_t sp = reinterpret_cast<uintptr_t>(sbuf);
   uint32_t w[4];
-  VX_FLW_Q("f28", "f29", "f30", "f31", 0, sp, w);
+  VX_FLW_Q(FR(28), FR(29), FR(30), FR(31), 0, sp, w);
   for (uint32_t k = 0; k < 4; ++k) {
     errors += (w[k] != tid * 8 + k + 1);
   }
-  VX_FLW_Q("f24", "f25", "f26", "f27", 16, sp, w);
+  VX_FLW_Q(FR(24), FR(25), FR(26), FR(27), 16, sp, w);
   for (uint32_t k = 0; k < 4; ++k) {
     errors += (w[k] != tid * 8 + k + 5);
   }
-  VX_FLW_D("f20", "f21", 8, sp, w);
+  VX_FLW_D(FR(20), FR(21), 8, sp, w);
   for (uint32_t k = 0; k < 2; ++k) {
     errors += (w[k] != tid * 8 + k + 3);
   }
   if (lid & 1) {
-    VX_FLW_Q("f16", "f17", "f18", "f19", 16, sp, w);
+    VX_FLW_Q(FR(16), FR(17), FR(18), FR(19), 16, sp, w);
     for (uint32_t k = 0; k < 4; ++k) {
       errors += (w[k] != tid * 8 + k + 5);
     }

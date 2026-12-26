@@ -117,8 +117,9 @@ static constexpr uint32_t a_stripe_reads(uint32_t block_words) {
 static constexpr uint32_t kAStripeReads   = a_stripe_reads(cfg::tcM * kFedpWords);
 static constexpr uint32_t kAStripeReadsSp = a_stripe_reads(cfg::tcM * cfg::tcK);
 
-inline uint64_t nan_box(uint32_t value) {
-  return value | 0xffffffff00000000;
+// Zfinx: a 32-bit word sits in an x register sign-extended to XLEN.
+inline uint64_t sext_word(uint32_t value) {
+  return uint64_t(int64_t(int32_t(value)));
 }
 
 static inline uint8_t unpack_u8(uint32_t word, uint32_t idx) {
@@ -912,9 +913,9 @@ public:
                              ? this->tmem_at(lane0 + t / wg_cfg::tcN, col0 + t % wg_cfg::tcN)
                              : this->tmem_at(lane0 + t % wg_cfg::xtileM, col0 + t / wg_cfg::xtileM);
             if (is_ld) {
-              rd_data.at(t).u64 = nan_box(cell.u32);
+              rd_data.at(t).u64 = sext_word(cell.u32);
             } else {
-              cell.u64 = nan_box(rs2_data.at(t).u32);
+              cell.u64 = sext_word(rs2_data.at(t).u32);
             }
           }
         } break;
@@ -2002,7 +2003,7 @@ public:
       }
       uint32_t word;
       std::memcpy(&word, line->data() + (addr & (VX_CFG_MEM_BLOCK_SIZE - 1)), 4);
-      this->tmem_at(lane, col).u64 = nan_box(word);
+      this->tmem_at(lane, col).u64 = sext_word(word);
     }
   }
 
@@ -3358,7 +3359,7 @@ private:
                                       fedp_words, tile_k_words)
                        : fedp(a_row, b_col, c_val, k_words);
 
-        rd_data.at(t).u64 = nan_box(d_val);
+        rd_data.at(t).u64 = sext_word(d_val);
         DTH(3, simobject_->name() << " FEDP"
             << ": wid=" << wid << ", i=" << i << ", j=" << j
             << ", m=" << step_m << ", n=" << step_n
@@ -3545,11 +3546,13 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
 #ifdef VX_CFG_TCU_UMMA_ENABLE
   if (tcu_is_tmem(tcu_type)) {
-    // Uop i moves FP register (f + i) to or from its TMEM columns.
-    uint32_t freg = (tcu_type == TcuType::TMEM_LD) ? args.fmt_d : args.fmt_s;
-    if (freg + args.tmem_n > 32) {
-      std::cout << "Error: TMEM transfer of " << args.tmem_n << " registers from f"
-                << freg << " exceeds the register file" << std::endl;
+    // Uop i moves register (r + i) to or from its TMEM columns; the
+    // transfer stays within the base register's window.
+    uint32_t freg = (tcu_type == TcuType::TMEM_LD) ? macro_instr.get_dest_reg().idx
+                                                   : macro_instr.get_src_reg(1).idx;
+    if ((freg % 32) + args.tmem_n > 32) {
+      std::cout << "Error: TMEM transfer of " << args.tmem_n << " registers from x"
+                << freg << " crosses its register window" << std::endl;
       std::abort();
     }
     IntrTcuArgs uop_args = args;
@@ -3558,9 +3561,9 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     uop_instr->set_args(uop_args);
     uop_instr->set_src_reg(0, macro_instr.get_src_reg(0).idx, RegType::Integer);
     if (tcu_type == TcuType::TMEM_LD) {
-      uop_instr->set_dest_reg(freg + uop_index, RegType::Float);
+      uop_instr->set_dest_reg(freg + uop_index, FpRegType);
     } else {
-      uop_instr->set_src_reg(1, freg + uop_index, RegType::Float);
+      uop_instr->set_src_reg(1, freg + uop_index, FpRegType);
     }
     return uop_instr;
   }

@@ -671,8 +671,9 @@ public:
     return 0;
   }
 
-  // With 64-bit FP registers, the kernel leaves one input of five elements in
-  // six improperly NaN-boxed, which must read as the canonical NaN.
+  // On a 64-bit core the kernel zeroes the upper word of one input of five
+  // elements in six; Zfinx operations ignore it, so every case computes the
+  // plain result.
   int verify(uint32_t n, void* dst, const void* src1, const void* src2) override {
     int errors = 0;
     auto a = (float*)src1;
@@ -680,16 +681,6 @@ public:
     auto c = (float*)dst;
     for (uint32_t i = 0; i < n; ++i) {
       uint32_t k = i % 6;
-    #ifdef VX_CFG_FLEN_64
-      if (k != 5) {
-        Float_t r{c[i]};
-        if (r.i != 0x7fc00000) {
-          std::cout << "error at result #" << std::dec << i << " (case " << k << ")" << std::hex << ": expected=0x7fc00000, actual=0x" << r.i << ", a=" << a[i] << ", b=" << b[i] << std::endl;
-          ++errors;
-        }
-        continue;
-      }
-    #endif
       float ref;
       switch (k) {
       case 2:  ref = fmaf(a[i], b[i], b[i]); break;

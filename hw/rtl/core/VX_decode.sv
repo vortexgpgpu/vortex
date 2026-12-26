@@ -1094,7 +1094,7 @@ module VX_decode import
                                 op_type = INST_OP_BITS'(INST_TCU_TMEM_LD);
                                 op_args.tcu.fmt_s       = rs2;
                                 op_args.tcu.a_from_smem = funct3[2];
-                                `USED_FREG (rd);
+                                `USED_IREG (rd);
                                 `USED_IREG (rs1);
                             end
                             3'h1, 3'h5: begin // TMEM_ST fs, (rs1), n: rd field = first source
@@ -1102,7 +1102,7 @@ module VX_decode import
                                 op_args.tcu.fmt_s       = rs2;
                                 op_args.tcu.a_from_smem = funct3[2];
                                 `USED_IREG (rs1);
-                                reg_ids[RV_RS2]  = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(rd));
+                                reg_ids[RV_RS2]  = make_reg_num(REG_TYPE_I, rd_i);
                                 use_regs[RV_RS2] = 1'b1;
                             end
                             3'h6: begin // TMEM_ALLOC rd, rs1: rs1 columns
@@ -1138,7 +1138,7 @@ module VX_decode import
                                 op_type = INST_OP_BITS'(INST_TCU_TC_MMA);
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);
-                                reg_ids[RV_RS3]  = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rd));
+                                reg_ids[RV_RS3]  = make_reg_num(REG_TYPE_I, rd_i);
                                 use_regs[RV_RS3] = 1'b1;
                             end
                             default: begin

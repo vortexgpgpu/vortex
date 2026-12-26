@@ -235,15 +235,18 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 #endif
 
   // Macro encodes elem-size as width: 0=byte (PACKLB), 1=halfword (PACKLH).
-  // The uop is a regular unsigned load (LBU/LHU = width + 4) so the LSU
-  // doesn't sign-extend the loaded byte/halfword before the bytesel write.
+  // Each uop is a regular load whose element the bytesel places in the
+  // register; the LSU shifts the loaded data into place and
+  // OpcUnit::writeback merges by mask. The leading uops load unsigned
+  // (LBU/LHU = width + 4) and write their element only. The last loads signed
+  // (LB/LH) and writes every byte from its element up, so the packed word is
+  // sign-extended to XLEN as Zfinx holds a single in an x register.
   uint32_t elem_bytes = 1u << args.width;
-  uint32_t uop_width  = args.width + 4;          // LBU=4, LHU=5
   uint32_t byte_off   = uop_index * elem_bytes;  // byte offset in dst register
-  // Bytesel: data bytes for this uop's elem. The LSU is generic — it reads
-  // bytesel and shifts the loaded data into place; OpcUnit::writeback
-  // OR-merges by mask.
-  uint8_t  bytesel    = uint8_t(((1u << elem_bytes) - 1u) << byte_off);
+  bool     last       = (uop_index + 1 == uop_count(macro_instr));
+  uint32_t uop_width  = last ? args.width : (args.width + 4);
+  uint32_t wb_bytes   = last ? (sizeof(Word) - byte_off) : elem_bytes;
+  uint8_t  bytesel    = uint8_t(((1u << wb_bytes) - 1u) << byte_off);
 
   auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::LSU);
   uop_instr->set_parent_uuid(parent_uuid);
@@ -706,7 +709,7 @@ void LsuUnit::check_amo(uint32_t b, instr_trace_t* trace) {
 // Per-cycle response handler. Consumes at most one response packet
 // from lmem_switch and forwards through to writeback when the
 // originating request retires. Includes the per-lane response
-// formatter (sign-extend, NaN-box) and the response demux that
+// formatter (sign- or zero-extend) and the response demux that
 // matches each fragment back to its in-flight request entry.
 void LsuUnit::process_response_step(uint32_t b) {
 	auto& lsu_rsp_in = mem_rsp_in[b];

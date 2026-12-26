@@ -104,32 +104,33 @@ inline void dealloc(uint32_t col, uint32_t ncols) {
   __asm__ volatile(".insn r %0, 7, 5, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(col), "r"(ncols) : "memory");
 }
 
-// Register lists for transfers of NR = 8, 16 or 32 FP registers: a
-// transfer names f0..f(NR-1) as its operands (the uops step through them), so
-// each register is pinned. VX_FREG_REST_<NR>(M) expands M(1) .. M(NR-1).
+// Register lists for transfers of NR = 8, 16 or 32 registers: a transfer
+// names x32..x(32+NR-1) as its operands (the uops step through them), so each
+// register is pinned. The instruction names x0 under a one-shot vx_rpfx that
+// sets the rd field's window to 1. VX_FREG_REST_<NR>(M) expands M(1) .. M(NR-1).
 #define VX_FREG_REST_8(M) M(1) M(2) M(3) M(4) M(5) M(6) M(7)
 #define VX_FREG_REST_16(M) VX_FREG_REST_8(M) M(8) M(9) M(10) M(11) M(12) M(13) M(14) M(15)
 #define VX_FREG_REST_32(M) VX_FREG_REST_16(M) M(16) M(17) M(18) M(19) M(20) M(21) M(22) M(23) M(24) M(25) M(26) M(27) M(28) M(29) M(30) M(31)
 
-#define VX_TMEM_LD_PIN(i) register float fr##i __asm__("f" #i);
-#define VX_TMEM_LD_OUT(i) , "=f"(fr##i)
+#define VX_TMEM_LD_PIN(i) register float fr##i __asm__(__VX_HI(i));
+#define VX_TMEM_LD_OUT(i) , "=r"(fr##i)
 #define VX_TMEM_LD_COPY(i) frag.data[i] = fr##i;
-#define VX_TMEM_ST_PIN(i) register float fr##i __asm__("f" #i) = frag.data[i];
-#define VX_TMEM_ST_IN(i) , "f"(fr##i)
+#define VX_TMEM_ST_PIN(i) register float fr##i __asm__(__VX_HI(i)) = frag.data[i];
+#define VX_TMEM_ST_IN(i) , "r"(fr##i)
 
 // One transfer of NR registers; rs2 = x(NR-1) encodes the count.
 #define VX_TMEM_LOAD(NR, LAST)                                                                                                                                                                                                  \
   VX_TMEM_LD_PIN(0)                                                                                                                                                                                                             \
-  VX_FREG_REST_##NR(VX_TMEM_LD_PIN) __asm__ volatile(".insn r %[insn], %[f3], 5, x0, %[taddr], x" #LAST : "=f"(fr0)VX_FREG_REST_##NR(VX_TMEM_LD_OUT) : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(F3), [taddr] "r"(taddr) : "memory"); \
+  VX_FREG_REST_##NR(VX_TMEM_LD_PIN) __asm__ volatile(__VX_PFX_RD ".insn r %[insn], %[f3], 5, x0, %[taddr], x" #LAST : "=r"(fr0)VX_FREG_REST_##NR(VX_TMEM_LD_OUT) : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(F3), [taddr] "r"(taddr) : "memory"); \
   VX_TMEM_LD_COPY(0)                                                                                                                                                                                                            \
   VX_FREG_REST_##NR(VX_TMEM_LD_COPY)
 
 #define VX_TMEM_STORE(NR, LAST)                                                                                                                                          \
   VX_TMEM_ST_PIN(0)                                                                                                                                                      \
-  VX_FREG_REST_##NR(VX_TMEM_ST_PIN) __asm__ volatile(".insn r %[insn], %[f3], 5, x0, %[taddr], x" #LAST : : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(F3), [taddr] "r"(taddr), \
-                                                     "f"(fr0)VX_FREG_REST_##NR(VX_TMEM_ST_IN) : "memory");
+  VX_FREG_REST_##NR(VX_TMEM_ST_PIN) __asm__ volatile(__VX_PFX_RD ".insn r %[insn], %[f3], 5, x0, %[taddr], x" #LAST : : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(F3), [taddr] "r"(taddr), \
+                                                     "r"(fr0)VX_FREG_REST_##NR(VX_TMEM_ST_IN) : "memory");
 
-// TMEM -> registers f0..f(NR-1). taddr's lane is warp_lane() and its column a
+// TMEM -> registers x32..x(32+NR-1). taddr's lane is warp_lane() and its column a
 // multiple of frag_cols().
 // LANE_PER_THREAD: thread t gets lane + t % M, register r column
 //   + r * (NT / M) + t / M.
@@ -150,7 +151,7 @@ inline __attribute__((always_inline)) void load(Frag &frag, uint32_t taddr) {
   }
 }
 
-// Registers f0..f(NR-1) -> TMEM, in the layout of load().
+// Registers x32..x(32+NR-1) -> TMEM, in the layout of load().
 template <uint32_t Shape = LANE_PER_THREAD, typename Frag>
 inline __attribute__((always_inline)) void store(uint32_t taddr, const Frag &frag) {
   constexpr uint32_t F3 = 1 | Shape;

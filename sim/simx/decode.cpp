@@ -1274,22 +1274,25 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       instr->set_fu_type(FUType::TCU);
       IntrTcuArgs args{};
       switch (funct3) {
-      case 0: // TMEM_LD fd, (rs1), n: rd = first FP destination, rs2 = n-1
+      case 0: // TMEM_LD rd, (rs1), n: rd = first destination, rs2 = n-1
       case 4: // TMEM_LD.F: fragment shape
-        args.fmt_d = rd;
         args.tmem_row = (funct3 == 4);
         args.tmem_n = rs2 + 1;
         instr->set_op_type(TcuType::TMEM_LD);
         instr->set_src_reg(0, rs1, RegType::Integer);
+        // the uops write registers rd .. rd+n-1 (rd windowed)
+        instr->set_dest_reg(rd, FpRegType);
         instr->set_macro_op();
         break;
-      case 1: // TMEM_ST fs, (rs1), n: rd = first FP source, rs2 = n-1
+      case 1: // TMEM_ST rs, (rs1), n: rd field = first source, rs2 = n-1
       case 5: // TMEM_ST.F: fragment shape
-        args.fmt_s = rd;
         args.tmem_row = (funct3 == 5);
         args.tmem_n = rs2 + 1;
         instr->set_op_type(TcuType::TMEM_ST);
         instr->set_src_reg(0, rs1, RegType::Integer);
+        // the uops read registers rd .. rd+n-1 (rd windowed)
+        instr->set_src_reg(1, rd, FpRegType);
+        instr->set_src_field(1, 0);
         instr->set_macro_op();
         break;
       case 6: // TMEM_ALLOC rd, rs1: rs1 columns
@@ -1323,6 +1326,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
         instr->set_op_type(TcuType::TC_MMA);
         instr->set_src_reg(1, rs2, RegType::Integer);
         instr->set_src_reg(2, rd, RegType::Integer);
+        instr->set_src_field(2, 0);
         break;
       default:
         return this->illegal(uuid, is_rvc);

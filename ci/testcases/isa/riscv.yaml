@@ -155,6 +155,7 @@ tests:
   - rtlsim
   app: trap_illegal
   configs+: "-DVX_CFG_EXT_TFU_ENABLE"
+  known_issue: "LLVM's XVortexTFU implies F, which Zfinx excludes; TFU instructions on x registers are a toolchain change"
 # The same probes with the RTU, the tensor core and the wide and matrix loads
 # and stores built in: the encodings each of them reserves trap in its decode.
 - id: trap-illegal-ext

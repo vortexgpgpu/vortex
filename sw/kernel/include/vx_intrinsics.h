@@ -655,7 +655,7 @@ __attribute__((always_inline))
 inline float vx_packlb_f(const void* base, size_t stride) {
     float out;
     __asm__ volatile (
-        ".insn r %1, 1, 4, %0, %2, %3" : "=&f"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
+        ".insn r %1, 1, 4, %0, %2, %3" : "=&r"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
     );
     return out;
 }
@@ -669,7 +669,7 @@ __attribute__((always_inline))
 inline float vx_packlh_f(const void* base, size_t stride) {
     float out;
     __asm__ volatile (
-        ".insn r %1, 2, 4, %0, %2, %3" : "=&f"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
+        ".insn r %1, 2, 4, %0, %2, %3" : "=&r"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
     );
     return out;
 }
@@ -680,10 +680,11 @@ inline float vx_packlh_f(const void* base, size_t stride) {
 
 #ifdef __cplusplus
 
-#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) || defined(VX_CFG_EXT_LDST_MATRIX_ENABLE)
+#ifdef VX_CFG_EXT_RWIN_ENABLE
 // Register lists for the register-pinned operands of the wide and matrix loads
-// and stores: group fd is x(32 + fd) up, so the instruction names x(fd) under a
-// one-shot vx_rpfx that sets that field's window to 1. A list is the field's
+// and stores and the TMEM transfers: group fd is x(32 + fd) up, so the
+// instruction names x(fd) under a one-shot vx_rpfx that sets that field's
+// window to 1. A list is the field's
 // name, then the pinned registers; it expands before the emitter splits it.
 #define __VX_HI_0 "x32"
 #define __VX_HI_1 "x33"

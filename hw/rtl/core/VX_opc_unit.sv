@@ -269,7 +269,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     // F / (RPS * SIMD_WIDTH), RPS words to a slot. Register rd + k of the
     // group, rd aligned to N, is in bank (rd + k) % NUM_BANKS, so each bank
     // writes its thread's word from a fixed lane of the phase that holds it,
-    // NaN-boxed at XLEN 64, and the other banks keep their rows.
+    // sign-extended at XLEN 64 (Zfinx), and the other banks keep their rows.
     localparam RPS = XLENB / 4;
     `STATIC_ASSERT (NUM_BANKS >= 4, ("a register group's 4 registers need 4 GPR banks"))
     wire [WB_CNT_BITS-1:0]   wb_cnt   = writeback_if.data.grp[WB_CNT_BITS-1:0];
@@ -295,13 +295,9 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
             wire in_phase2 = (wb_phase == WB_PHASE_BITS'(P2));
             wire in_phase4 = (wb_phase == WB_PHASE_BITS'(P4));
             wire [`VX_CFG_XLEN-1:0] box2, box4;
-            if (`VX_CFG_XLEN == 64) begin : g_nan_box
-                assign box2 = `VX_CFG_XLEN'({32'hffffffff, word2});
-                assign box4 = `VX_CFG_XLEN'({32'hffffffff, word4});
-            end else begin : g_no_box
-                assign box2 = `VX_CFG_XLEN'(word2);
-                assign box4 = `VX_CFG_XLEN'(word4);
-            end
+            // Zfinx: a word lands in its x register sign-extended
+            assign box2 = `VX_CFG_XLEN'(signed'(word2));
+            assign box4 = `VX_CFG_XLEN'(signed'(word4));
             reg [`VX_CFG_XLEN-1:0] wdata;
             reg [XLENB-1:0]        wbyteen;
             always @(*) begin

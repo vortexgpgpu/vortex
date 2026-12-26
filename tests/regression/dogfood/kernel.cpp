@@ -271,18 +271,19 @@ void kernel_fdiv_special(kernel_arg_t* __UNIFORM__ arg) {
 	}
 }
 
-#ifdef VX_CFG_FLEN_64
-// Zero the upper word of a single-precision register, leaving it improperly NaN-boxed.
+#if __riscv_xlen == 64
+// Zero the upper word of a single-precision register. Zfinx keeps singles
+// sign-extended in the x registers and FP operations ignore the upper word.
 inline float unbox_f32(float x) {
 	float r;
-	uint64_t t;
-	asm volatile ("fmv.x.w %1, %2\n slli %1, %1, 32\n srli %1, %1, 32\n fmv.d.x %0, %1" : "=f"(r), "=&r"(t) : "f"(x));
+	asm volatile ("slli %0, %1, 32\n srli %0, %0, 32" : "=r"(r) : "r"(x));
 	return r;
 }
 #endif
 
 // Six cases per element: sqrt, div and each FMA operand (a, b, c) take an
-// improperly NaN-boxed input once, plus one case with every input boxed.
+// input with a zeroed upper word once, plus one case with every input
+// sign-extended.
 void kernel_fp_nanbox(kernel_arg_t* __UNIFORM__ arg) {
 	size_t count  = arg->task_size;
 	auto src0_ptr = (float*)arg->src0_addr;
@@ -295,7 +296,7 @@ void kernel_fp_nanbox(kernel_arg_t* __UNIFORM__ arg) {
 		auto a = src0_ptr[offset+i];
 		auto b = src1_ptr[offset+i];
 		auto ua = a, ub = b;
-	#ifdef VX_CFG_FLEN_64
+	#if __riscv_xlen == 64
 		ua = unbox_f32(a);
 		ub = unbox_f32(b);
 	#endif
@@ -303,9 +304,9 @@ void kernel_fp_nanbox(kernel_arg_t* __UNIFORM__ arg) {
 		switch ((offset + i) % 6) {
 		case 0:  c = __ieee754_sqrtf(ua) / b; break;
 		case 1:  c = __ieee754_sqrtf(a) / ub; break;
-		case 2:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=f"(c) : "f"(ua), "f"(b), "f"(b)); break;
-		case 3:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=f"(c) : "f"(a), "f"(ub), "f"(a)); break;
-		case 4:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=f"(c) : "f"(a), "f"(b), "f"(ub)); break;
+		case 2:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=r"(c) : "r"(ua), "r"(b), "r"(b)); break;
+		case 3:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=r"(c) : "r"(a), "r"(ub), "r"(a)); break;
+		case 4:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=r"(c) : "r"(a), "r"(b), "r"(ub)); break;
 		default: c = __ieee754_sqrtf(a) / b; break;
 		}
 		dst_ptr[offset+i] = c;

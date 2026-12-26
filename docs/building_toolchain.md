@@ -124,7 +124,7 @@ make -j$(nproc)
 ../configure \
     --prefix=$TOOLDIR/riscv64-gnu-toolchain \
     --with-cmodel=medany \
-    --with-arch=rv64imafd --with-abi=lp64d \
+    --with-arch=rv64ima_zdinx --with-abi=lp64 \
     --enable-multilib
 make -j$(nproc)
 ```
@@ -276,7 +276,7 @@ cmake -G "Unix Makefiles" \
     -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" \
     -DCMAKE_C_COMPILER_TARGET="riscv32-unknown-elf" \
     -DCMAKE_ASM_COMPILER_TARGET="riscv32-unknown-elf" \
-    -DCMAKE_ASM_FLAGS="-march=rv32imaf -mabi=ilp32f -mcmodel=medany" \
+    -DCMAKE_ASM_FLAGS="-march=rv32ima_zfinx -mabi=ilp32 -mcmodel=medany" \
     -DCMAKE_C_FLAGS="--gcc-toolchain=$RISCV_GCC_TOOLCHAIN \
         -march=rv32ima_zfinx -mabi=ilp32 \
         -Xclang -target-feature -Xclang +xvortex \
@@ -371,8 +371,7 @@ CFLAGS="--target=riscv32-unknown-elf \
         -Xclang -target-feature -Xclang +xvortex \
         -Xclang -target-feature -Xclang +zicond \
         -mcmodel=medany -fno-rtti -fno-exceptions \
-        -fdata-sections -ffunction-sections \
-        -D__riscv_float_abi_single" \
+        -fdata-sections -ffunction-sections" \
 ../configure --prefix=$TOOLDIR/libc32 --disable-shared
 make -j$(nproc)
 make install
@@ -385,7 +384,7 @@ CC=$LLVM_PREFIX/bin/clang AR=$LLVM_PREFIX/bin/llvm-ar RANLIB=$LLVM_PREFIX/bin/ll
 CFLAGS="--target=riscv64-unknown-elf \
         --sysroot=$TOOLDIR/riscv64-gnu-toolchain/riscv64-unknown-elf \
         --gcc-toolchain=$TOOLDIR/riscv64-gnu-toolchain \
-        -march=rv64imafd -mabi=lp64d \
+        -march=rv64ima_zdinx -mabi=lp64 \
         -Xclang -target-feature -Xclang +xvortex \
         -Xclang -target-feature -Xclang +zicond \
         -mcmodel=medany -fno-rtti -fno-exceptions \
@@ -398,10 +397,8 @@ make install
 `--disable-shared` keeps musl as `.a` archives only — Vortex
 kernels are statically linked.
 
-One local change, in the v3.0.4 libc bundles: **riscv32
-`setjmp`/`longjmp`** save and restore `fs0`-`fs11` with `fsw`/`flw` under
-`ilp32f` (rv32imaf has no D, so musl's `fsd`/`fld` do not assemble); same
-`jmp_buf` offsets.
+FP is Zfinx (Zdinx on RV64), so the ABIs are `ilp32` and `lp64`: musl's
+`setjmp`/`longjmp` save no FP registers and need no local change.
 
 Use llvm-vortex `a0df07abbec2` or later. `a81a5957f406` crashes on
 `src/misc/wordexp.c`, `src/network/lookup_serv.c` and

@@ -785,7 +785,7 @@ enum class GfxwType {
             // (parks/revives so it survives an async callback trap)
   GETWF,    // FP windowed regfile read (collapses N contiguous
             // float-slot vx_rt_get into one macro-op; callback read path)
-  GETW,     // GP twin of GETWF (integer slots, no NaN-box). vx_rt_wait
+  GETW,     // integer twin of GETWF (raw slots, no sign extension). vx_rt_wait
             // reads t/u/v via GETWF and the IDs via GETW after the WAIT block.
 };
 

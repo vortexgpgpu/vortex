@@ -34,7 +34,7 @@ inline uint32_t float_to_bits(float f) {
   std::memcpy(&bits, &f, sizeof(float));
   return bits;
 }
-// Low 32 bits of a (NaN-boxed) FP source operand = the raw f32 bits.
+// Low 32 bits of an FP source operand = the raw f32 bits (Zfinx).
 inline uint32_t fp_src_bits(const instr_trace_t *trace, uint32_t src, uint32_t t) {
   return static_cast<uint32_t>(trace->src_data[src].at(t).u64 & 0xffffffffu);
 }
@@ -565,8 +565,8 @@ Instr::Ptr RtuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
   if (rtu_type == GfxwType::GETWF || rtu_type == GfxwType::GETW) {
     // Windowed read: uop i writes window slot (start+i) into reg (rd_base + i).
-    // No source operands — the data comes from the RTU regfile. GETWF -> FP
-    // (NaN-boxed), GETW -> GP (raw).
+    // No source operands — the data comes from the RTU regfile. GETWF -> a
+    // single (sign-extended), GETW -> raw.
     uop->set_dest_reg(rd_idx + uop_index,
                       rtu_type == GfxwType::GETWF ? FpRegType : RegType::Integer);
   } else if (rtu_type == GfxwType::TRACE) {

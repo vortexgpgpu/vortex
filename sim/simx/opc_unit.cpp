@@ -143,6 +143,25 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
       DPN(2, "0x" << std::hex << trace->dst_data[t].u << std::dec);
     }
     DPN(2, "} (#" << std::dec << trace->uuid << ")" << std::endl);
+  #ifdef LSU_WIDE_ENABLE
+    static_assert(VX_CFG_NUM_GPR_BANKS >= 4, "a wide load's 4 registers need 4 GPR banks");
+    if (trace->dst_cnt > 1) {
+      // A wide load writes its registers, one per GPR bank: word k of a
+      // thread, sign-extended as Zfinx holds a single in an x register, to
+      // register rd + k. (The phases' writebacks are modelled as beats; the
+      // last one carries the values.)
+      for (uint32_t k = 0; k < trace->dst_cnt; ++k) {
+        auto& wbank = regs_.at(warp_slot).ireg_file.at(rdest.idx + k);
+        for (uint32_t t = 0; t < num_threads; ++t) {
+          if (!trace->tmask.test(t)) {
+            continue;
+          }
+          uint64_t pair = (k < 2) ? trace->dst_data[t].u64 : trace->dst_data_hi.at(t);
+          wbank.at(t) = Word(int32_t(pair >> (32 * (k % 2))));
+        }
+      }
+    }
+  #endif
   } break;
   default:
     std::cout << "Unrecognized register write back type: " << rdest.type << std::endl;

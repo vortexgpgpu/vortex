@@ -101,9 +101,7 @@ _Static_assert(offsetof(vx_ray_t, dir)    == 3 * sizeof(float), "vx_ray_t.dir ->
 _Static_assert(offsetof(vx_ray_t, tmin)   == 6 * sizeof(float), "vx_ray_t.tmin -> a6");
 _Static_assert(offsetof(vx_ray_t, tmax)   == 7 * sizeof(float), "vx_ray_t.tmax -> a7");
 
-// Hit attributes written back by vx_rt_wait: floats to the FP file, IDs to the
-// GP file (the type-split keeps floats and IDs in their natural files — no fmv
-// conversions).
+// Hit attributes written back by vx_rt_wait: floats to a0..a2, IDs to t3..t6.
 typedef struct {
   float    t;
   float    u;
@@ -195,22 +193,23 @@ vx_rt_wtrace_pl(uintptr_t scene_ptr, uintptr_t payload_ptr,
                 const vx_ray_t *ray) {
   uint32_t flags_cull = (ray_flags & 0xffffu) | (cull_mask << 16);
   size_t cfg = vx_wgather(0u, 0u, payload_ptr, 0u);
-  register float r0 __asm__("f0") = ray->origin[0];
-  register float r1 __asm__("f1") = ray->origin[1];
-  register float r2 __asm__("f2") = ray->origin[2];
-  register float r3 __asm__("f3") = ray->dir[0];
-  register float r4 __asm__("f4") = ray->dir[1];
-  register float r5 __asm__("f5") = ray->dir[2];
-  register float r6 __asm__("f6") = ray->tmin;
-  register float r7 __asm__("f7") = ray->tmax;
+  register float r0 __asm__("a0") = ray->origin[0];
+  register float r1 __asm__("a1") = ray->origin[1];
+  register float r2 __asm__("a2") = ray->origin[2];
+  register float r3 __asm__("a3") = ray->dir[0];
+  register float r4 __asm__("a4") = ray->dir[1];
+  register float r5 __asm__("a5") = ray->dir[2];
+  register float r6 __asm__("a6") = ray->tmin;
+  register float r7 __asm__("a7") = ray->tmax;
   uint32_t handle;
   register size_t cfg_reg __asm__("x31") = cfg;
+  // The handle is early-clobber, as in vx_rt_wtrace: it must not land in a0..a7.
   __asm__ volatile(".insn r4 %[op], 7, 2, %[hnd], %[cfg], %[fc], %[sc]"
-                   : [hnd] "=r"(handle)
+                   : [hnd] "=&r"(handle)
                    : [op] "i"(RISCV_CUSTOM1), [cfg] "r"(cfg_reg),
                      [fc] "r"(flags_cull), [sc] "r"(scene_ptr),
-                     "f"(r0), "f"(r1), "f"(r2), "f"(r3),
-                     "f"(r4), "f"(r5), "f"(r6), "f"(r7));
+                     "r"(r0), "r"(r1), "r"(r2), "r"(r3),
+                     "r"(r4), "r"(r5), "r"(r6), "r"(r7));
   return handle;
 }
 

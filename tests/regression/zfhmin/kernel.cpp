@@ -52,10 +52,10 @@ static void widen_s(const kernel_arg_t* arg, uint32_t i) {
 
 #if __riscv_xlen == 64
 static void narrow_d(const kernel_arg_t* arg, uint32_t i) {
-  auto src = reinterpret_cast<const double*>(arg->src_addr);
+  auto src = reinterpret_cast<const uint64_t*>(arg->src_addr);
   auto dst = reinterpret_cast<uint16_t*>(arg->dst_addr) + i * ZF_NUM_RM;
-  double x = src[i];
-  float h;
+  uint64_t x = src[i]; // Zdinx: the double is the raw x-register contents
+  freg_t h;
   CVT("fcvt.h.d", h, x, "rne"); store_h(dst + 0, h);
   CVT("fcvt.h.d", h, x, "rtz"); store_h(dst + 1, h);
   CVT("fcvt.h.d", h, x, "rdn"); store_h(dst + 2, h);
@@ -67,12 +67,10 @@ static void narrow_d(const kernel_arg_t* arg, uint32_t i) {
 static void widen_d(const kernel_arg_t* arg, uint32_t i) {
   auto src = reinterpret_cast<const uint16_t*>(arg->src_addr);
   auto dst = reinterpret_cast<uint64_t*>(arg->dst_addr);
-  float h = load_h(src + i);
-  double y;
-  __asm__ volatile("fcvt.d.h %0, %1" : "=f"(y) : "f"(h));
-  uint64_t r;
-  __asm__ volatile("fmv.x.d %0, %1" : "=r"(r) : "f"(y));
-  dst[i] = r;
+  freg_t h = load_h(src + i);
+  uint64_t y; // Zdinx: the double is the raw x-register contents
+  __asm__ volatile("fcvt.d.h %0, %1" : "=r"(y) : "r"(h));
+  dst[i] = y;
 }
 #endif
 
@@ -98,16 +96,13 @@ static void flag_case(const kernel_arg_t* arg, uint32_t i) {
   }
 #if __riscv_xlen == 64
   else if (op == ZF_OP_H_D) {
-    double x;
-    __asm__ volatile("fmv.d.x %0, %1" : "=f"(x) : "r"(bits));
-    float h;
+    uint64_t x = bits;
+    freg_t h;
     CVT("fcvt.h.d", h, x, "dyn");
     res = (uint16_t)mv_x_h(h);
   } else if (op == ZF_OP_D_H) {
-    float h = mv_h_x((long)bits);
-    double y;
-    __asm__ volatile("fcvt.d.h %0, %1" : "=f"(y) : "f"(h));
-    __asm__ volatile("fmv.x.d %0, %1" : "=r"(res) : "f"(y));
+    freg_t h = mv_h_x((long)bits);
+    __asm__ volatile("fcvt.d.h %0, %1" : "=r"(res) : "r"(h));
   }
 #endif
   __asm__ volatile("csrr %0, fflags" : "=r"(fflags));

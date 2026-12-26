@@ -98,13 +98,13 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
         "fmadd.s %2, %8, %9, %4, rne\n\t"   // OF|NX (0x05): FLT_MAX * 2 + 1
         "fmadd.s %3, %4, %9, %9, rne\n\t"   // exact (0x00): 1 * 2 + 2
         "csrr %10, fflags\n\t"
-        : "=&f"(r0), "=&f"(r1), "=&f"(r2), "=&f"(r3),
-          "+f"(one), "+f"(tiny), "+f"(zero), "+f"(inf), "+f"(huge), "+f"(two),
+        : "=&r"(r0), "=&r"(r1), "=&r"(r2), "=&r"(r3),
+          "+r"(one), "+r"(tiny), "+r"(zero), "+r"(inf), "+r"(huge), "+r"(two),
           "=r"(f1));
     __asm__ volatile(
         "csrw fflags, zero\n\t"
         "fmadd.s %0, %1, %1, %2, rne\n\t"   // NX (0x01) after clear
-        : "=f"(r4) : "f"(one), "f"(tiny));
+        : "=r"(r4) : "r"(one), "r"(tiny));
     __asm__ volatile("csrr %0, fflags" : "=r"(f2));
     // Heterogeneous-latency overlap: long-latency fdiv.s (DZ=0x08) followed by
     // short-latency fadd.s (NX=0x01) finishing out of order before csrr fflags.
@@ -115,7 +115,7 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
         "fdiv.s %0, %2, %3\n\t"             // DZ (0x08): 1.0 / 0.0
         "fadd.s %1, %2, %4, rne\n\t"        // NX (0x01): 1.0 + 2^-32
         "csrr %5, fflags\n\t"
-        : "=&f"(q0), "=&f"(q1), "+f"(one), "+f"(zero), "+f"(tiny), "=r"(f3));
+        : "=&r"(q0), "=&r"(q1), "+r"(one), "+r"(zero), "+r"(tiny), "=r"(f3));
     (void)r0; (void)r1; (void)r2; (void)r3; (void)r4; (void)q0; (void)q1;
     res = ((uint32_t)f1 << 16) | ((uint32_t)f2 << 8) | (uint32_t)f3;
     dst[i].result = res;
@@ -143,10 +143,10 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
         "fdiv.s %5, %8, %9, rne\n\t"
         "fadd.s %6, %8, %10, dyn\n\t"
         "csrwi frm, 1\n\t"
-        "fmv.x.w %7, %6\n\t"
+        "mv %7, %6\n\t"                   // Zfinx: the result is already in an x register
         "csrwi frm, 0\n\t"
-        : "=&f"(q0), "=&f"(q1), "=&f"(q2), "=&f"(q3), "=&f"(q4), "=&f"(q5), "=&f"(r), "=&r"(bits)
-        : "f"(one), "f"(three), "f"(frac));
+        : "=&r"(q0), "=&r"(q1), "=&r"(q2), "=&r"(q3), "=&r"(q4), "=&r"(q5), "=&r"(r), "=&r"(bits)
+        : "r"(one), "r"(three), "r"(frac));
     (void)q0; (void)q1; (void)q2; (void)q3; (void)q4; (void)q5;
     res = (uint32_t)bits;
   } break;
@@ -154,13 +154,13 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     // The integer result is XLEN wide: on RV64 a W result is sign-extended.
     long r;
     __asm__ volatile("csrw frm, %2\n\tfcvt.wu.s %0, %1, dyn\n\tcsrwi frm, 0"
-                     : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
+                     : "=r"(r) : "r"(fa), "r"((long)src[i].rm));
     res = (unsigned long)r;
   } break;
   case FF_OP_FCVT_W: {
     long r;
     __asm__ volatile("csrw frm, %2\n\tfcvt.w.s %0, %1, dyn\n\tcsrwi frm, 0"
-                     : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
+                     : "=r"(r) : "r"(fa), "r"((long)src[i].rm));
     res = (unsigned long)r;
   } break;
   case FF_OP_FMADD:
@@ -171,10 +171,10 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     long rm = src[i].rm;
     __asm__ volatile("csrw frm, %0" :: "r"(rm));
     switch (op) {
-    case FF_OP_FMADD:  __asm__ volatile("fmadd.s %0, %1, %2, %3, dyn"  : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
-    case FF_OP_FMSUB:  __asm__ volatile("fmsub.s %0, %1, %2, %3, dyn"  : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
-    case FF_OP_FNMSUB: __asm__ volatile("fnmsub.s %0, %1, %2, %3, dyn" : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
-    default:           __asm__ volatile("fnmadd.s %0, %1, %2, %3, dyn" : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
+    case FF_OP_FMADD:  __asm__ volatile("fmadd.s %0, %1, %2, %3, dyn"  : "=r"(fr) : "r"(fa), "r"(fb), "r"(fc)); break;
+    case FF_OP_FMSUB:  __asm__ volatile("fmsub.s %0, %1, %2, %3, dyn"  : "=r"(fr) : "r"(fa), "r"(fb), "r"(fc)); break;
+    case FF_OP_FNMSUB: __asm__ volatile("fnmsub.s %0, %1, %2, %3, dyn" : "=r"(fr) : "r"(fa), "r"(fb), "r"(fc)); break;
+    default:           __asm__ volatile("fnmadd.s %0, %1, %2, %3, dyn" : "=r"(fr) : "r"(fa), "r"(fb), "r"(fc)); break;
     }
     res = mv_x_w(fr);
     __asm__ volatile("csrwi frm, 0");
@@ -184,9 +184,9 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     long rm = src[i].rm;
     __asm__ volatile("csrw frm, %0" :: "r"(rm));
     if (op == FF_OP_FMUL) {
-      __asm__ volatile("fmul.s %0, %1, %2, dyn" : "=f"(fr) : "f"(fa), "f"(fb));
+      __asm__ volatile("fmul.s %0, %1, %2, dyn" : "=r"(fr) : "r"(fa), "r"(fb));
     } else {
-      __asm__ volatile("fdiv.s %0, %1, %2, dyn" : "=f"(fr) : "f"(fa), "f"(fb));
+      __asm__ volatile("fdiv.s %0, %1, %2, dyn" : "=r"(fr) : "r"(fa), "r"(fb));
     }
     res = mv_x_w(fr);
     __asm__ volatile("csrwi frm, 0");
@@ -195,7 +195,7 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
   case FF_OP_FCVT_L: {
     long r;
     __asm__ volatile("csrw frm, %2\n\tfcvt.l.s %0, %1, dyn\n\tcsrwi frm, 0"
-                     : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
+                     : "=r"(r) : "r"(fa), "r"((long)src[i].rm));
     res = (unsigned long)r;
   } break;
   default: {
@@ -214,19 +214,19 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     case FF_OP_FCVT_WU: {
       long r;
       __asm__ volatile("csrw frm, %2\n\tfcvt.wu.d %0, %1, dyn\n\tcsrwi frm, 0"
-                       : "=r"(r) : "f"(da), "r"((long)src[i].rm));
+                       : "=r"(r) : "r"(da), "r"((long)src[i].rm));
       res = (unsigned long)r;
     } break;
     case FF_OP_FCVT_W: {
       long r;
       __asm__ volatile("csrw frm, %2\n\tfcvt.w.d %0, %1, dyn\n\tcsrwi frm, 0"
-                       : "=r"(r) : "f"(da), "r"((long)src[i].rm));
+                       : "=r"(r) : "r"(da), "r"((long)src[i].rm));
       res = (unsigned long)r;
     } break;
     case FF_OP_FCVT_L: {
       long r;
       __asm__ volatile("csrw frm, %2\n\tfcvt.l.d %0, %1, dyn\n\tcsrwi frm, 0"
-                       : "=r"(r) : "f"(da), "r"((long)src[i].rm));
+                       : "=r"(r) : "r"(da), "r"((long)src[i].rm));
       res = (unsigned long)r;
     } break;
     default: break;

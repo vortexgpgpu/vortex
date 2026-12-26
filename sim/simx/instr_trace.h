@@ -59,7 +59,7 @@ public:
 
 #ifdef WB_GROUP_ENABLE
   // A register group is dst_reg .. dst_reg + dst_cnt - 1: words 0 and 1 of a
-  // thread in dst_data, words 2 and 3 in dst_data_hi, NaN-boxed at writeback.
+  // thread in dst_data, words 2 and 3 in dst_data_hi, sign-extended at writeback.
   uint32_t dst_cnt;
   std::vector<uint64_t> dst_data_hi;
 #endif

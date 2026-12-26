@@ -16,8 +16,12 @@
 // VX_uop_packld: Micro-op sequencer for pack-load, wide store and matrix load/store instructions.
 //
 // Expands one vx_packlb_f / vx_packlh_f instruction into N sequential LSU uops:
-//   pack==1 (PACKLB) → 4 uops of INST_LSU_LBU (unsigned byte loads)
-//   pack==2 (PACKLH) → 2 uops of INST_LSU_LHU (unsigned halfword loads)
+//   pack==1 (PACKLB) → 4 byte loads
+//   pack==2 (PACKLH) → 2 halfword loads
+//   The leading uops load unsigned (LBU/LHU) and write their element. The last
+//   loads signed (LB/LH) and writes every byte from its element up, so the
+//   packed word is sign-extended to XLEN, as Zfinx holds a single in an x
+//   register.
 //   pack==3 (vx_fsw.d/.q) → 2 or 4 plain fsw uops (a wide load, vx_flw.d/.q,
 //   is one LSU instruction and does not come here)
 //   pack==3 with bytesel offset 2/3 (vx_ldm, vx_stm) → 4/8 flw/fsw, one per
@@ -91,7 +95,8 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     assign uop_count = UOP_CTR_W'({cnt8, cnt4, ~(cnt8 || cnt4), 1'b0});
 
     wire [1:0] idx2 = uop_idx[1:0];
-    wire [XLENB_W-1:0] byte_size = ibuf_in.op_args.lsu.pack[1] ? '1 : '0;
+    wire pack_last = is_packlh ? idx2[0] : (is_packlb && (&idx2));
+    wire [XLENB_W-1:0] byte_size = (ibuf_in.op_args.lsu.pack[1] || pack_last) ? '1 : '0;
     wire [XLENB_W-1:0] byte_off  = is_packlb ? XLENB_W'(idx2) : (is_packlh ? XLENB_W'({idx2[0], 1'b0}) : '0);
 
     // Decode leaves a packed load's offset zero, and a wide access's offset and
@@ -123,6 +128,8 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     logic uop_continue;
     always_comb begin
         ibuf_r = ibuf_in;
+        // the last packed uop loads signed: LBU/LHU → LB/LH
+        ibuf_r.op_type = ibuf_in.op_type & ~INST_OP_BITS'(pack_last ? 4'b0100 : 4'b0000);
         ibuf_r.op_args.lsu.pack = is_wide ? 2'b00 : ibuf_in.op_args.lsu.pack;
     `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
         ibuf_r.op_args.lsu.offset = off_base | off_add;
@@ -155,12 +162,15 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     assign uop_count = is_packlh ? UOP_CTR_W'(2) : UOP_CTR_W'(4);
 
     wire [1:0] idx2 = uop_idx[1:0];
-    wire [XLENB_W-1:0] byte_size = is_packlh ? '1 : '0;
+    wire pack_last = is_packlh ? idx2[0] : (&idx2);
+    wire [XLENB_W-1:0] byte_size = (is_packlh || pack_last) ? '1 : '0;
     wire [XLENB_W-1:0] byte_off  = is_packlh ? XLENB_W'({idx2[0], 1'b0}) : XLENB_W'(idx2);
 
     ibuffer_t ibuf_r;
     always_comb begin
         ibuf_r = ibuf_in;
+        // the last packed uop loads signed: LBU/LHU → LB/LH
+        ibuf_r.op_type = ibuf_in.op_type & ~INST_OP_BITS'(pack_last ? 4'b0100 : 4'b0000);
         ibuf_r.op_args.lsu.offset = {10'd0, idx2};
         ibuf_r.bytesel = BYTESEL_BITS'({byte_size, byte_off});
     end
