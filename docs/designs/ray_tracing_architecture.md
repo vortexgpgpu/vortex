@@ -201,8 +201,10 @@ allocates the spill region at device open.
 Each SFU block of a SIMT core has a front end,
 [`VX_rtu_unit`](../../hw/rtl/rtu/VX_rtu_unit.sv) (the block's `PE_IDX_RTUW`
 slot), which owns the hit windows and trace handles of the warps the block
-serves (`wid mod NUM_SFU_BLOCKS`); the blocks' beats merge onto the core's one
-req channel. Each socket has `NUM_RTU_CORES` traversal cores,
+serves (`wid mod NUM_SFU_BLOCKS`). Each block offers one beat a cycle -- its
+spill acknowledgement, then its held CONTINUE's RESTORE, a flush, the
+CONTINUE's replay, and only then its op's own beats -- and the blocks' beats
+merge onto the core's one req channel round-robin. Each socket has `NUM_RTU_CORES` traversal cores,
 [`VX_rtu_core`](../../hw/rtl/rtu/VX_rtu_core.sv), each serving
 `SOCKET_SIZE / NUM_RTU_CORES` cores, and the RTCache. The socket bus
 ([`VX_rtu_bus_if.sv`](../../hw/rtl/rtu/VX_rtu_bus_if.sv)) has three channels,
@@ -306,7 +308,10 @@ it ends. The acknowledgement goes behind every CONTINUE the unit already sent;
 a CONTINUE that reached the trace first calls the eviction off. A WAIT that
 needs the record, or a RESTORE for a held CONTINUE, brings the trace back
 under the same rule: rays reload from staging, rows from memory, and the trace
-parks as it was. This is what makes nested
+parks as it was. While a trace of a core is asked back, the fill grants that
+core no fresh trace: the slot an eviction frees goes to the restore, whose op
+(and, for a held CONTINUE, its whole SFU block) is waiting on it, rather than
+to the lowest staging entry. This is what makes nested
 traces, side-by-side queries and workgroup barriers with traces open
 deadlock-free at P = 1.
 
@@ -381,8 +386,8 @@ plain write-first RAM. Events (memory response, PE result, ray launch) carry
 the context id and set its wake bit. A busy port or a full queue re-arms the
 wake bit to retry: there is no stall network.
 
-**Node order.** The box collector holds `VX_CFG_RTU_COLL_SIZE` (16) node
-collections in flight; each insertion-sorts its node's hit children by `t` as
+**Node order.** The box collector holds `VX_CFG_RTU_COLL_SIZE` (16 by
+default, shared by the RTL and SimX) node collections in flight; each insertion-sorts its node's hit children by `t` as
 the box PE returns them, so descent is nearest first. A node takes an entry at
 its dispatch and gives it back at its last push; a dispatch that finds none
 free re-arms and retries.
@@ -435,12 +440,13 @@ re-walk's; the lane just skips a second full traversal per accepted candidate.
 
 **Outputs.** The commit engine writes hit commits and candidate stagings into
 the *window store* (a `{slot, word}` row RAM, one row per word across all
-lanes), one row per cycle, behind a four-entry queue. The pass that decides a
-result pushes it when that pass runs, right after the PE result wakes the
-context; with the queue full the pass re-arms and retries. The barrier walker runs the per-slot whole-record
-steps one row at a time: *finalise* (stage closest-hit on hit lanes, or zeroed
-attributes on miss lanes, when those shaders are enabled) and *resume* (commit
-accepted candidates, merge the returned hit attribute).
+lanes), one row per cycle, behind a four-entry queue
+(`VX_RT_COMMIT_QUEUE_DEPTH`). The pass that decides a result pushes it when
+that pass runs, right after the PE result wakes the context; with the queue
+full the pass re-arms and retries. The barrier walker runs the per-slot
+whole-record steps one row at a time: *finalise* (stage closest-hit on hit
+lanes, or zeroed attributes on miss lanes, when those shaders are enabled) and
+*resume* (commit accepted candidates, merge the returned hit attribute).
 
 A candidate record is written once every lane's walk has ended or yielded. A
 lane with nothing left to decide reads its terminal status in that record and
@@ -625,7 +631,7 @@ with 1 slot; at NT = 16 that is 16 contexts.
 | ④ collector | the insertion slot is the first zero of a thermometer ("entries with `t` ≤ incoming" is a prefix of ones): a neighbouring-bit decode, no popcount; the box PE presents its tag one stage early (`tag_out_pre`), so the collector row is selected a cycle ahead |
 | ④ ALIGN | the pruning bound `Y` is formed on the bit pattern (`box_tmax_q`), bit for bit as SimX `box_cull_t` |
 | ① ⑦ front end | the handle of a WAIT or CONTINUE and each lane's handle lookups go through one priority tree over the lanes, with no lane index decoded |
-| ③ fill, notices | the fill pick takes the lowest ready staging entry chosen the cycle before beside each core's lowest free slot; the SPILLED / FLUSHED pick is registered the same way; owed side beats (spill acknowledgement, a held CONTINUE's replay) are registered off the next state of their terms |
+| ③ fill, notices | the fill pick takes the lowest ready staging entry chosen the cycle before beside each core's lowest free slot, no fresh one while a trace of that core is asked back; the SPILLED / FLUSHED pick is registered the same way; owed side beats (spill acknowledgement, a held CONTINUE's replay) are registered off the next state of their terms |
 
 **Gain:** Vivado 300.1 MHz, Yosys ASAP7 1,105 MHz at c4a8d1956 (key `rtu`);
 the gain of each technique is not measured. **Cost:** one cycle of wake
@@ -842,7 +848,7 @@ BVH unit has; slot occupancy, restarts and front-end steps stay in SimX
 
 | File | Models |
 |---|---|
-| `rtu_unit.cpp` | the front ends: uop generation, handles, the WAIT protocol against a one-record-per-warp window, one CONTINUE buffer and RESTORE / acknowledgement beat per SFU block |
+| `rtu_unit.cpp` | the front ends: uop generation, handles, the WAIT protocol against a one-record-per-warp window, one CONTINUE buffer, RESTORE / acknowledgement beat and flush queue per SFU block, the order of a block's side beats (the round-robin across blocks is the SFU's, in `sfu_unit.cpp`) |
 | `rtu_core.cpp` | staging, slots and the reservation rule, the context pool, lazy eviction, fill, held and delivered records, the commit engine and finalise walk ahead of each record, group-major selection and the front-end lanes, each box PE's feed queue (fused steps), all four candidate types, RTCache traffic |
 | `rtu_walker.cpp`, `rtu_isect.cpp`, `rtu_classifier.cpp` | the walk as demand-fetch replay (each miss is the hardware's next node fetch), the front-end passes of each step and where it parks on a PE, pushes a commit or holds a box collector entry, in the ④ scheduler FSM's order (fused under the pool), box/triangle math shared with the host reference, the hit-policy classifier |
 | `rtu_memory.cpp` | node fetch: one MSHR entry and one load per fetch, no merging |

@@ -123,6 +123,11 @@ public:
   // (a barrier's memory drain).
   bool mem_req_drained(uint32_t blocks) const;
 
+  // A DCR cache flush: each dcache flush injector sends its token once the
+  // core's stores have drained; done once every token is answered.
+  void dcache_flush_begin(uint32_t fence_op);
+  bool dcache_flush_done() const;
+
   uint32_t id() const {
     return core_id_;
   }

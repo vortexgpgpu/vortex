@@ -498,7 +498,7 @@ constexpr uint32_t kRtuResumeIgnoreCycles = kRtuContinueBeats + 1;
 // and its key, and a candidate inside a BLAS its object ray as well. A trace's
 // record waits for the engine to go idle. The queue holds four results, the one
 // being staged among them; a pass that decides a fifth runs again later.
-constexpr uint32_t kRtuCommitQueueDepth = 4;
+constexpr uint32_t kRtuCommitQueueDepth = VX_RT_COMMIT_QUEUE_DEPTH;
 // The box collector holds this many nodes' box tests in flight, across every
 // context (VX_CFG_RTU_COLL_SIZE, as the scheduler's); a dispatch that finds
 // none free runs again a turn later.

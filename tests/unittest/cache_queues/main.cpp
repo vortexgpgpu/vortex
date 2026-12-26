@@ -96,7 +96,11 @@ bool request_fifo() {
   }
   std::cout << "core request handshakes with memory ready low: "
             << accepted[0] << " / " << accepted[1] << '\n';
-  if (accepted[0] != shallow + 2 || accepted[1] != deep + 2) {
+  // The write-back reservation (VX_cache_bank g_mreq_resv) holds core requests
+  // from the cycle after the queued writes pass MREQ_QUEUE_SIZE - (LATENCY + 1);
+  // the two requests then in the pipe fill the queue. VX_cache_top with these
+  // parameters, WRITE_AROUND=1 and MEM_OUT_BUF=0 takes 16 and 32 stores.
+  if (accepted[0] != shallow || accepted[1] != deep) {
     return false;
   }
   for (unsigned cycle = 0; cycle < 8 * stores; ++cycle) {

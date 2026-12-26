@@ -608,10 +608,30 @@ no gap.
 
 ---
 
-With `VX_CFG_CACHE_LAZY_FAIR=0` (default), a memory fill takes priority
-over a queued data-less fill. With the option set to 1, each accepted
-fill gives the other queue priority next time. This lets a partial write
-make progress under a continuous stream of memory responses.
+The fill slot serves two queues in a cache with `LAZY_FETCH`: memory
+responses and the lazy queue of data-less fills (a write-miss root's
+allocation, or the refetch of a sector every store has covered). With
+`VX_CFG_CACHE_LAZY_FAIR=0` (default), a memory response always wins, so a
+data-less fill waits for a cycle with no response at the bank. That wait has
+no bound of its own. Core requests still enter in cycles when the fill slot is
+blocked, and once the bank's outstanding misses cover the memory latency, their
+responses arrive back to back for as long as new misses keep coming. With the
+stream of `tests/unittest/cache_lazy_fair/stream.h` (one bank, 16 MSHRs,
+8-cycle memory, one response per cycle) at 500 and 5,000 misses, a store and the load behind it wait for the
+whole stream on SimX and RTL: about 1,040 cycles behind 500 misses and 10,040
+behind 5,000. With 4 MSHRs, or a 32-cycle or longer memory, the responses leave
+gaps and the wait stays under 150 cycles.
+
+With the option set to 1, each accepted fill gives the other queue priority
+next time, so the head of the lazy queue takes the fill slot no later than the
+second slot after it arrives. What separates two fill slots does not depend on
+the traffic: the replays of the chain the last fill woke (at most `MSHR_SIZE`)
+and the refetch and AMO write-back holds. The lazy queue itself holds at most
+`2^clog2(2 × PIPELINE_STAGES)` entries. In the same stream case, the pair
+completes 14 cycles after the store in RTL and 17 cycles after it in SimX, for
+500 and for 5,000 misses. The hazard exists in every cache with `LAZY_FETCH`
+(a write-back LLC: the dcache of a single-core build, the L2 of a
+single-cluster build, the L3), and the option applies to all of them.
 
 ## 5. Parallelism and scaling
 
@@ -719,6 +739,12 @@ The dcache flush waits for the core's stores to leave the LSU:
 ```systemverilog
 assign dcr_flush_dcache_if.req = dcr_flush_if.req && store_drained;
 ```
+
+Under VM or with an L1 link, a store can still be parked in the core's dMMU
+lanes or crossing the link, where a token on another lane would overtake it, so
+the request also waits for those lanes (`dcache_path_drained`) and the dcache's
+input stages; the start is then latched until the request drops, since the
+token's own trip makes the lanes busy again.
 
 The icache is flushed at all because a kernel re-loaded to the same virtual
 address after a `CACHE_FLUSH` would otherwise execute stale lines from the
@@ -1032,6 +1058,8 @@ closely enough to be a parity oracle:
 | Input priority | `init > replay > fill > flush > creq` | `replay > fill > flush > core_req` |
 | MSHR | linked chain, keyed `{line, sector}` | `class MSHR`, linear scan, keyed `(set_id, addr_tag, sector_id)` |
 | MSHR admission | a core request counts against `mshr_alm_full` from admission; a hit gives its slot back at S1, a miss keeps it | `pending_mshr_size_`; a request that will hit at its lookup, judged at admission from the bank state and the requests ahead of it, gives its slot back at the lookup, a miss at pipe exit when it takes its entry |
+| Write-back admission | `g_mreq_resv`: core requests, flushes and AMO write-backs wait while both the reservation and the push bound pass their limits, from registered flags | `mreqResvFull()`: the same two counts and limits, sampled at the start of the tick as the RTL's flags are registered (flushes check it per beat); not modelled: a parked chain keeping its first fill's reservation, writes not yet in the dirty count, the AMO write-back gate |
+| Core response network | `VX_stream_omega` (`NUM_BANKS → NUM_REQS`) unless reads merge; a single crossbar up to two ports a side | `CacheRspOmega` in caches with the non-cacheable layer and a registered core-response port (D-cache, L2, L3); the I-cache and the unit caches keep a flat crossbar of the same delay, without contention inside |
 | Sectors | per-sector valid/dirty | `sector_t` with per-byte `dirty_mask` |
 | Fill forwarding | leading run of plain reads, closes on write/AMO | `processForward()`, identical closing rule |
 | AMOs | LLC commits, non-LLC probes and forwards | `amo_unit_` at LLC; `AmoProbe` above it |
@@ -1041,11 +1069,22 @@ closely enough to be a parity oracle:
 mem_ports, write_back, write_reponse, mshr_size, latency, repl_policy, is_llc`
 (`write_reponse` is misspelled in the source). `bypass` mirrors RTL `PASSTHRU`.
 
-**SimX's flush is not a shortcut.** `flush_begin(fence_op)` only *arms* the
-walk, under the flush token's rule (`owes_walk`): every level above the point
-of coherence walks, and the shared last-level cache, the point of coherence of
-a device-scope flush, no-ops and keeps its lines. The real work is
-`processFlush()`, called every tick, which:
+**SimX's DCR flush takes the RTL's path.** The `CACHE_FLUSH` write arms a
+`DcrFlush` injector on each of a core's flush lanes
+([dcr_flush.h](../../sim/simx/mem/dcr_flush.h)), the twin of `VX_dcr_flush`:
+once the core's stores have drained (and, under VM or an L1 link, its dMMU
+lanes and links, [§6.1](#61-the-trigger-and-the-fan-out-tree)), it sends a flush token behind
+the core's requests, and takes the token's answer off the port's response wire.
+The dcache serves the token with its own round ([§6.4](#64-vx_cache_init--the-flush-sequencer))
+and forwards one token per memory port, so the L2 and L3 flush through their
+rounds and memory reads each port's first line, as in the RTL. A core's
+`CACHE_FLUSH` read returns once its tokens are answered. The caches that do not
+forward (`FLUSH_FORWARD=0`: icache, tcache, rtcache, rcache, ocache) are walked
+from the host instead, started by the write. `flush_begin(fence_op)` only
+*arms* such a walk, under the flush token's rule (`owes_walk`): every level
+above the point of coherence walks, and the shared last-level cache, the point
+of coherence of a device-scope flush, no-ops and keeps its lines. The real work
+is `processFlush()`, called every tick, which:
 
 1. refuses to start while `pending_fill_reqs_ != 0 || !pipe_req_.empty() ||
    !mshr_.empty()` — the same drain barrier as the RTL's `STATE_WAIT1`, and for the
@@ -1319,12 +1358,14 @@ With `PERF_ENABLE`, each cache exports a `cache_perf_t`
 `read_misses`, `write_misses`, `evictions`, `bank_stalls`, `mshr_stalls`,
 `mem_stalls`, `crsp_stalls`.
 
-Two of these are easy to misread:
+Three of these are easy to misread:
 
 - `bank_stalls` is the request crossbar's **collision** count, not a bank-internal
   stall.
 - `mshr_stalls` counts cycles where `mshr_alm_full` is asserted — the admission
   gate — not failed allocations.
+- `evictions` counts lines written back by a fill or a flush, once per line
+  however many of its sectors are dirty, not memory writes.
 
 `VX_cache_cluster` sums them across its units via `PERF_CACHE_ADD`. SimX exports
 the same set plus `mem_latency`, accumulated as `pending_fill_reqs_` per tick.

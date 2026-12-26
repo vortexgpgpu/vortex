@@ -19,6 +19,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[RTU front-end lanes](docs/designs/ray_tracing_architecture.md#411-front-end-lanes-vx_cfg_rtu_fe_width).** Width 2
   (`VX_CFG_RTU_FE_WIDTH`, with the pool and a BVH scene) runs two banked walker pipelines, each with its own box PE. *Why:* one
   walk step per cycle bounds fused walks; RTL at 1 SM runs 1.70–1.94× fewer cycles per ray for +24.5% LUT and +41 BRAM.
+- **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2)
+  (`VX_CFG_L2_TLB_MEGA_IN_SET`, off).** *Why:* Past the 8-entry superpage array every 2 MB miss walked. A 4096² random
+  texture fetch at 16 SMs (rtx5080, SimX, 2026-12-25) ran 19.7× faster, for +1.0K LUT (Beacon `vm`).
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.
@@ -326,6 +329,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`VX_fpu_fpnew` no longer patches cvfpu:** F2F infinity/tininess, div/sqrt NaN-boxing, 0/0 DZ and FP32-only int64
   conversions come from cvfpu as is. *Why:* FPnew is optional (STD is the default); its bugs belong upstream. See
   [floating_point_unit.md](docs/designs/floating_point_unit.md) §5.
+- **Narrow platform beats are rejected** (`VX_CFG_PLATFORM_MEMORY_DATA_SIZE` below the last-level sector); rtlsim's split path is
+  gone. *Why:* No profile or card uses them, SimX refused them, and only rtlsim kept split beats in order.
 - **`fcsr` (`frm`, `fflags`) is documented to belong to the warp slot**, not the CTA or launch: a kernel that changes `frm`
   restores it, one that reads `fflags` clears them first. See `vx_intrinsics.h` and the FPU doc §2.1.
 - **Global barrier ids are documented to share the CTA-slot-0 local barrier ids.** `gbarrier(id)` uses the state of `barrier(id)`
@@ -417,9 +422,39 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX DCR cache flush.** As in the RTL, each core's flush injector sends a token into its dcache, which forwards it to
+  the L2, L3 and memory; only the caches that forward nothing are walked. *Why:* SimX walked every level on each core's
+  read and memory missed the tokens' reads: `cache_ways`, 2 cores: 126 to 154 reads (RTL 154).
+- **CI jobs that miss the third_party cache build it.** Only the prepare job still saves it. *Why:* master's matrix jobs
+  started six hours after `setup` saved the entry, GitHub had evicted it under the 10 GB budget, and 44 jobs ran on the
+  bare checkout: no `softfloat_types.h` for SimX, no cvfpu sources for lint.
+- **SimX uncached requests at a cache with one bank per memory port.** The memory arbiter's bypass input holds 2 requests,
+  the output buffer `VX_cache_bypass` passes them to. *Why:* SimX gave it the 16-entry bank request FIFO, so OM exports
+  queued past the D-cache and the core retired its last stores early; `sim_graphics:om` SimX-RTL gap -4.03% to -1.39%.
+- **`VX_CSR_FRAG_MASK` is the sample coverage again; early-Z survivors are `VX_CSR_FRAG_ZMASK` (0xCE5, `vx_frag_zmask()`).**
+  *Why:* as bits [7:4] of `FRAG_MASK` they made a covered 4x pixel read 0xff, which vortexpipe takes as its coverage, so
+  centroid inputs, `gl_SampleMaskIn` and sample-rate shading went wrong under MSAA (`isa-1-s7`, `isa-1-s11`).
+- **SimX state across launches.** As in the RTL, TLBs and walk cache survive a launch, each satp commit flushes them, and
+  CTA round-robin carries over. *Why:* SimX flushed them and restarted dispatch at core 0 every launch. `cache_ways`, 2 cores,
+  VM: walks 44 to 34 (RTL 34), cycles gap 30% to 0.6%.
+- **CI shards and the cache budget.** A sharded cell downloads the runtimes table its plan split on from the run's artifacts,
+  not the cache, and only the default branch saves fsim class stores; the `fsim-cache` job keeps the newest store of each
+  cell within 4 GB. *Why:* pull requests saved about 200 MB per cell per push, so the repository's caches passed GitHub's
+  10 GB budget and an evicted runtimes entry failed all 34 sharded cells of a master run after a 3-hour queue.
+- **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
+  after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
+  tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
+- **RTU restore starvation.** While a spilled trace is asked back, its core launches no fresh trace (RTL and SimX).
+  *Why:* fresh traces took every freed slot first, so a held CONTINUE stalled its SFU block past the issue watchdog
+  (`rt_evict_race -c -t2`, fullgpu64, two slots; new case `rt_evict_race_two_slots_fullgpu64`).
 - **SimX RTU walk timing.** As in the RTL: passes after a PE park run once its result wakes the context, a result waits for
   the four-entry commit queue and a node for the 16-entry box collector, the spill walk paces its rows, and each SFU block has its
   own CONTINUE. *Why:* SimX ran every pass before the park, delaying commits under contention. `rt_evict` gap +4.13% to -1.60%.
+- **SimX RTU request arbitration.** As in the RTL, each SFU block offers its spill acknowledgement, RESTORE, flush, CONTINUE
+  replay, then its op's beat, and the blocks share the request channel round-robin. *Why:* SimX sent every block's side beats
+  ahead of any op, in a fixed block order, and left WAITs out of the round-robin. `rt_evict` gap -1.60% to -1.95%.
+- **SimX raster scissor width.** The draw and primitive scissor fields keep `VX_RASTER_DIM_BITS` bits, as in `VX_raster_dcr`
+  and `VX_raster_mem`. *Why:* SimX kept 16, so a coordinate of 32768 or more clipped differently from the RTL.
 - **SimX ALU/FPU dispatch queue.** A full-bandwidth unit's input holds the queue's head, one of its `VX_CFG_DISPATCH_QUEUE_SIZE`
   entries, as in `VX_dispatcher`. *Why:* SimX gave it an extra entry, so ops waiting behind a busy divider queued deeper than in the RTL.
 - **SimX L1 MMU lane timing.** Hits and misses are looked up at the port's head after the input stage, and see a TLB install from the
@@ -555,6 +590,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `VX_decompressor`; they are marked unused in that configuration.
 - **A NUM_THREADS that is not a power of two is rejected, as its comment says.** At 6 threads the toml's TC_K was 2 and the
   RTL's 1. *Why:* Such a build failed later: SimX did not compile, and RTL lint stopped in the ALU's warp-group ops.
+- **An ISSUE_WIDTH that is not a power of two is rejected, as its comment says.** A warp's issue slice is the low bits of its
+  id. *Why:* Such a build failed later: SimX did not compile, and rtlsim stopped at the CTA dispatch's parameter check.
 - **WGMMA blocks on different K-major B tiles no longer share a B buffer row.** With several TCU blocks, blocks of consecutive
   WGMMAs at the same `(k, n)` were served the other tile's row (SimX aborted on a buffer miss). Case:
   `tensor_wg:sgemm_tcu_wg-kmajor-ntiles`. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md) §3.5.
@@ -563,6 +600,20 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   Cases: `regression:shfl-*`, `vulkan:subgroup-alu2`. See [microarchitecture.md](docs/designs/microarchitecture.md).
 - **A warp may exit after arriving at a global barrier without waiting.** The RTL then never released the barrier, and SimX could
   release it before the last warp arrived. Case: `regression:gbar-retire`.
+- **SimX counts a cache eviction once per line written back, as the RTL does.** It counted every dirty sector it wrote.
+  *Why:* An L2 with two sectors per line reported twice the RTL's evictions (10,196 against 5,106 on a 4-core DXA run).
+- **Socket grouping keeps the DRAM front end.** `VX_CFG_NOC_GROUP_SIZE` no longer selects the SimX and rtlsim DRAM adapter.
+  *Why:* A grouping on/off comparison also swapped the memory model. The grouping CI cases move by at most one cycle.
+- **SimX models three more parts of the RTL's memory system.** A write-back bank holds core requests and flushes while its
+  write-back reservation and its push bound are both over their limits (`g_mreq_resv`); the D-cache, L2 and L3 use the
+  staged core-response network whenever the RTL stages it (the SimX-only `model_rsp_omega` switch is gone); the DXA read
+  arbiter registers its winner from two workers and never its response. *Why:* SimX admitted on the MSHR alone and had
+  no such stages or register. `dxa_copy -d2` (4 cores, two DXA ports) goes from -5.2% to -0.3% of the RTL at RV32, and
+  no `sim_gate` case moves past 5% (`wmma-sparse`, -5.7%, is unchanged). The admission flag is registered as in the RTL,
+  so `unittest:cache-queue-boundaries` takes the RTL's 16 / 32 stores. See
+  [cache_subsystem.md](docs/designs/cache_subsystem.md) §7.
+- **`CACHE_LAZY_FAIR` states the progress bound it gives.** At 0 (the default) a data-less fill of a lazy-fetch cache
+  waits as long as memory responses arrive back to back. Case: `unittest:cache-lazy-fair` (stream mode).
 - **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding its extension does not define (a
   TFU function past tanh, a misaligned `vx_flw.q` register) ran in the RTL and aborted SimX; both now raise mcause 2. Cases:
   `trap-illegal{,-tfu,-ext}`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.

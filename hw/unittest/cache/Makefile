@@ -51,7 +51,7 @@ endif
 include ../common.mk
 
 ifeq ($(PROJECT),cache_lazy_fair)
-$(DESTDIR)/$(PROJECT): $(VORTEX_HOME)/tests/unittest/cache_lazy_fair/stimulus.h
+$(DESTDIR)/$(PROJECT): $(VORTEX_HOME)/tests/unittest/cache_lazy_fair/stimulus.h $(VORTEX_HOME)/tests/unittest/cache_lazy_fair/stream.h
 endif
 
 # Keep the derived latency: a literal override hides its unsigned arithmetic.

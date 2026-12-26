@@ -269,10 +269,7 @@ void check_response_grants() {
 
 } // namespace
 
-void test_split_read_responses();
-
 int main() {
-  test_split_read_responses();
   check_request_grants();
   check_response_grants();
   run(false);

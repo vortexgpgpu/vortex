@@ -78,13 +78,16 @@ Stamp gather(const Words &lane_words, uint32_t lane) {
   return stamp;
 }
 
-// FRAG_MASK of lane `lane`: its pixel's sample coverage in [3:0], and in [7:4]
-// those of its samples that passed early-Z.
+// FRAG_MASK of lane `lane`: its pixel's sample coverage.
 inline uint32_t frag_mask(Stamp stamp, uint32_t lane) {
   uint32_t sub = lane & (VX_FRAG_QUAD_LANES - 1u);
-  uint32_t cov = uint32_t(stamp >> (kPidBits + 4 * sub)) & 0xfu;
-  uint32_t zcov = kZmaskBits ? (uint32_t(stamp >> (kZmaskShift + 4 * sub)) & 0xfu) : cov;
-  return cov | (zcov << 4);
+  return uint32_t(stamp >> (kPidBits + 4 * sub)) & 0xfu;
+}
+
+// FRAG_ZMASK of lane `lane`: the samples of its coverage that passed early-Z.
+inline uint32_t frag_zmask(Stamp stamp, uint32_t lane) {
+  uint32_t sub = lane & (VX_FRAG_QUAD_LANES - 1u);
+  return kZmaskBits ? (uint32_t(stamp >> (kZmaskShift + 4 * sub)) & 0xfu) : frag_mask(stamp, lane);
 }
 
 // FRAG_POS of lane `lane`: its pixel in the quad, x in [15:0], y in [30:16],
@@ -96,7 +99,7 @@ inline uint32_t frag_pos(Stamp stamp, uint32_t lane) {
   uint32_t qx = uint32_t(stamp >> (kPidBits + kMaskBits + kPosBits)) & pos_mask;
   uint32_t x = 2 * qx + (sub & 1);
   uint32_t y = 2 * qy + (sub >> 1);
-  uint32_t covered = ((frag_mask(stamp, lane) & 0xfu) != 0);
+  uint32_t covered = (frag_mask(stamp, lane) != 0);
   return x | (y << 16) | (covered << 31);
 }
 

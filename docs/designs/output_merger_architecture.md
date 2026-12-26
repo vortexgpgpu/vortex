@@ -304,7 +304,7 @@ stencil state is two-sided, indexed by the fragment's face.
 In a draw whose depth test early-Z owns (`EARLYZ_SAFE` = OWNED, no stencil
 test, D24S8, monotone function, depth writes on), early-Z has already tested
 and written every fragment's depth in primitive order, sample by sample under
-MSAA, and the shader exports only the samples that passed (`FRAG_MASK[7:4]`).
+MSAA, and the shader exports only the samples that passed (`FRAG_ZMASK`).
 The OM then writes no depth. An opaque attachment re-tests read-only with the strictly-behind form of
 the function (`LESS`/`LEQUAL` as `LEQUAL`, `GREATER`/`GEQUAL` as `GEQUAL`), so a
 fragment a later primitive has since covered is dropped. A blended attachment

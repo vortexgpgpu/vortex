@@ -200,6 +200,44 @@ def is_pow2(x):
     return isinstance(x, int) and x > 0 and (x & (x - 1)) == 0
 
 
+# --configs, which every swept build adds to its knobs
+EXTRA_CONFIGS = ""
+# the XLEN of the build tree the sweep runs in (its config.mk), VX_XLEN if unknown
+BUILD_XLEN = None
+_config_errors = {}
+
+
+def build_xlen(bdir):
+    """The build tree's XLEN, read from its config.mk; None if it names none."""
+    try:
+        with open(os.path.join(bdir, "config.mk")) as fh:
+            for line in fh:
+                m = re.match(r"\s*XLEN\s*[?:]?=\s*(\d+)", line)
+                if m:
+                    return int(m.group(1))
+    except OSError:
+        pass
+    return None
+
+
+def config_error(cfg):
+    """VX_config.toml's [[check]] message for a swept build, None if it resolves:
+    its knobs, --configs and the PROFILE of the environment."""
+    flags = build_configs_env(cfg, EXTRA_CONFIGS)
+    if flags not in _config_errors:
+        if SCRIPT_DIR not in sys.path:
+            sys.path.insert(0, SCRIPT_DIR)
+        import gen_config
+        try:
+            gen_config.resolve_config(os.path.join(VORTEX_HOME, "VX_config.toml"), flags,
+                                      xlen=BUILD_XLEN or int(os.environ.get("VX_XLEN", 32)),
+                                      profile=os.environ.get("PROFILE", ""))
+            _config_errors[flags] = None
+        except ValueError as e:
+            _config_errors[flags] = str(e)
+    return _config_errors[flags]
+
+
 def validate(cfg):
     """Return (ok, reason) for a concrete config dict."""
     for name, _, _, pow2, is_bool in KNOBS:
@@ -212,6 +250,10 @@ def validate(cfg):
     iw, w = cfg.get("issue_width"), cfg.get("warps")
     if iw is not None and w is not None and iw > w:
         return False, f"issue_width({iw}) > warps({w})"
+
+    err = config_error(cfg)
+    if err is not None:
+        return False, err
 
     # *_blocks issue at most ISSUE_WIDTH instructions per cycle
     if iw is not None:
@@ -652,7 +694,10 @@ def plot_roofline(args, cfg, ipc, instrs, cycles, total_bytes, outfile):
 # ────────────────────────────────────────────────────────────────────────────
 
 def main():
+    global EXTRA_CONFIGS, BUILD_XLEN
     args = parse_args()
+    EXTRA_CONFIGS = args.configs
+    BUILD_XLEN = build_xlen(find_blackbox(args)[1])
 
     if args.plot and args.flops is None:
         sys.exit("ERROR: --plot requires --flops")

@@ -14,7 +14,10 @@
 #include <utility>
 #include <vector>
 
-#define VX_USE_DRAM_ADAPTER ((VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE) || (VX_CFG_L3_SECTOR_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE) || VX_CFG_L2_SLICE_BIND || (VX_CFG_NOC_GROUP_SIZE != 0))
+// The adapter is selected by the DRAM side only. Socket grouping
+// (NOC_GROUP_SIZE) sits in front of the L2 and does not select it, so a
+// grouping on/off comparison keeps the same DRAM front end.
+#define VX_USE_DRAM_ADAPTER ((VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE > VX_CFG_PLATFORM_MEMORY_DATA_SIZE) || VX_CFG_L2_SLICE_BIND)
 
 namespace vortex {
 

@@ -12,6 +12,8 @@ all: $(PROJECT)
 
 run-simx: $(PROJECT)
 	./$(PROJECT)
+	./$(PROJECT) stream
 
 run-rtl:
 	$(MAKE) -C $(ROOT_DIR)/hw/unittest/cache run PROJECT=cache_lazy_fair
+	$(MAKE) -C $(ROOT_DIR)/hw/unittest/cache run PROJECT=cache_lazy_fair OPTS=stream

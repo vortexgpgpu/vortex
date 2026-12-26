@@ -69,6 +69,8 @@ ProcessorImpl::ProcessorImpl()
   SimPlatform::instance().set_num_workers(SIMX_NUM_WORKERS);
   SimPlatform::instance().set_quantum(SIMX_QUANTUM_CYCLES);
 
+  // SimX's own limit, narrower than the RTL's (a last-level sector, which
+  // VX_config.toml checks): its DXA path moves whole memory blocks.
   static_assert(VX_CFG_PLATFORM_MEMORY_DATA_SIZE >= VX_CFG_MEM_BLOCK_SIZE,
                 "SimX needs a platform beat wide enough for one memory block");
 
@@ -294,13 +296,9 @@ void ProcessorImpl::attach_ram(RAM* ram) {
 #endif
 }
 
-void ProcessorImpl::flush_caches(uint32_t fence_op) {
-  // Cache hierarchy is drained inside-out: issue all L1 flush_begin() calls
-  // up-front so icache, dcache, and graphics caches flush in parallel, then
-  // tick until all surfaces report flush_done().
-
-  // L1 surfaces: dcache + icache + graphics caches.
-  // Each walks, writing back and dropping its lines, under the fence rule.
+void ProcessorImpl::flush_begin(uint32_t fence_op) {
+  // A core's tokens flush its dcache and, forwarded, the L2 and L3; the
+  // caches that forward no flush are walked under the same fence rule.
   for (auto& cluster : clusters_) {
     cluster->dcache_flush_begin(fence_op);
     cluster->icache_flush_begin();
@@ -317,43 +315,38 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
     cluster->rtcache_flush_begin();
 #endif
   }
-  tick_until([&]() {
-    bool all_done = true;
-    for (auto& cluster : clusters_) {
-      if (!cluster->dcache_flush_done()) { all_done = false; break; }
-      if (!cluster->icache_flush_done()) { all_done = false; break; }
+}
+
+bool ProcessorImpl::flush_done(uint32_t core_id) const {
+  for (auto &cluster : clusters_) {
+    if (!cluster->dcache_flush_done(core_id)) {
+      return false;
+    }
+    if (!cluster->icache_flush_done()) {
+      return false;
+    }
 #ifdef VX_CFG_EXT_TEX_ENABLE
-      if (!cluster->tcache_flush_done()) { all_done = false; break; }
+    if (!cluster->tcache_flush_done()) {
+      return false;
+    }
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
-      if (!cluster->rcache_flush_done()) { all_done = false; break; }
+    if (!cluster->rcache_flush_done()) {
+      return false;
+    }
 #endif
 #ifdef VX_CFG_EXT_OM_ENABLE
-      if (!cluster->ocache_flush_done()) { all_done = false; break; }
+    if (!cluster->ocache_flush_done()) {
+      return false;
+    }
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
-      if (!cluster->rtcache_flush_done()) { all_done = false; break; }
+    if (!cluster->rtcache_flush_done()) {
+      return false;
+    }
 #endif
-    }
-    return all_done && SimPlatform::instance().idle();
-  });
-
-  // L2 caches.
-  for (auto& cluster : clusters_) {
-    cluster->l2_flush_begin(fence_op);
   }
-  tick_until([&]() {
-    for (auto& cluster : clusters_) {
-      if (!cluster->l2_flush_done()) {
-        return false;
-      }
-    }
-    return SimPlatform::instance().idle();
-  });
-
-  // L3 cache (single instance at processor level).
-  l3cache_->flush_begin(fence_op);
-  tick_until([&]() { return l3cache_->flush_done() && SimPlatform::instance().idle(); });
+  return true;
 }
 
 // VX_SIMX_LAUNCH_LOG=1 prints one line per launch to stderr: the kernel entry,
@@ -614,10 +607,11 @@ int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
     return 0;
   }
   if (addr == VX_DCR_BASE_CACHE_FLUSH) {
-    // The flush itself runs on the per-core reads.
-    flush_op_ = value & ((1u << VX_FENCE_OP_BITS) - 1);
+    // The write starts every core's flush; the per-core reads wait for them.
+    uint32_t flush_op = value & ((1u << VX_FENCE_OP_BITS) - 1);
     // a cache flush is ACQ|REL at device or system scope
-    assert((flush_op_ | VX_FENCE_SYS) == (VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS));
+    assert((flush_op | VX_FENCE_SYS) == (VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS));
+    this->flush_begin(flush_op);
     return 0;
   }
 #ifdef VX_CFG_VM_ENABLE
@@ -652,10 +646,13 @@ int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
 
 int ProcessorImpl::dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {
   if (addr == VX_DCR_BASE_CACHE_FLUSH) {
-    // After flush_caches() returns every dirty line of the flushed levels has
-    // reached memsim_'s backing RAM; a device-scope flush leaves the shared
-    // last-level cache in place.
-    this->flush_caches(flush_op_);
+    // The core's tokens are answered once every dirty line of the levels
+    // they flush has reached memory; a device-scope flush leaves the shared
+    // last-level cache in place. The read also waits for the other cores'
+    // flushes still in flight, which the launch reset must not meet.
+    uint32_t core_id = tag & 0xffff;
+    assert(core_id < VX_CFG_NUM_CLUSTERS * VX_CFG_NUM_CORES);
+    tick_until([&]() { return this->flush_done(core_id) && SimPlatform::instance().idle(); });
     *value = 0;
     return 0;
   }

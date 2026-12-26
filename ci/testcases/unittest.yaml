@@ -146,6 +146,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_record_runtimes.py"
     touches: [ci/record_runtimes.py, ci/test_record_runtimes.py]
+  # ci/fsim_cache_prune.py: which fsim class cache entries a default-branch run
+  # deletes; the newest entry of each cell stays.
+  - id: ci-fsim-cache-prune
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_fsim_cache_prune.py"
+    touches: [ci/fsim_cache_prune.py, ci/test_fsim_cache_prune.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
@@ -170,6 +177,8 @@ tests:
   # that an L1 TLB lane forwards one hit a cycle into a two-entry registered
   # input, as the RTL's does: a system run shows a lane at two in three only
   # where one lane streams (DXA reads under VM), at a cost of about 1.8%.
+  # Both TLBs keep their translations across a launch, as the RTL's do, and
+  # a satp commit of any root, the same one included, flushes them.
   - id: simx-tlb-issue-order
     via: script
     run: "make -C tests/unittest/tlb_issue_order run"
@@ -586,7 +595,6 @@ tests:
       - sim/common/dram_sim.h
       - sim/rtlsim/processor.cpp
       - sim/rtlsim/rtlsim_shim.sv
-      - sim/rtlsim/split_read_responses.h
       - sim/simx/mem/memory.cpp
       - sim/simx/mem/stream_xbar.h
       - sim/simx/processor.cpp

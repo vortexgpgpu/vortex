@@ -624,6 +624,29 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_SLOTS-1:0] single_r;
 
     wire [NUM_STG-1:0] ctx_fit;   // the context pool holds the entry's lanes (g_ctx_resv)
+    // A spilled trace asked back goes ahead of every fresh trace of its core:
+    // an op waits on it, and a held CONTINUE stalls its whole SFU block. While
+    // one is asked back (until it is in again), the entry pick grants that
+    // core no fresh trace. The slot that frees for the restore frees for a
+    // fresh trace in the same cycle, so the hold is in place before the slot
+    // frees rather than following the restore's readiness. The eviction engine
+    // still sees the reservation rule alone (grantable_r).
+    // Release: the restore's rows are in (rst_fin clears stg_spl/stg_rst), or a
+    // FLUSH drops the trace. No wait cycle: the restore waits only on a slot,
+    // freed by an eviction that reads grantable_r and parked traces, never on a
+    // fresh launch. Stress: two slots, 32 warps, four SFU blocks
+    // (raytracing rt_evict_race_two_slots_fullgpu64).
+    reg [NUM_SRCS-1:0] rst_pend_r;
+    reg [NUM_STG-1:0]  grant_go_r;
+    for (genvar c = 0; c < NUM_SRCS; ++c) begin : g_rst_pend
+        always @(posedge clk) begin
+            if (reset) begin
+                rst_pend_r[c] <= 1'b0;
+            end else begin
+                rst_pend_r[c] <= (| (stg_spl[c * H +: H] & stg_rst[c * H +: H]));
+            end
+        end
+    end
 
     for (genvar i = 0; i < NUM_STG; ++i) begin : g_grantable
         localparam SRC = i / H;
@@ -647,8 +670,10 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         end else begin : g_per_warp
             assign slot_ok = ((n_free + n_held) >= CNTW'(KEEP));
         end
+        wire grantable = (n_free != '0) && slot_ok && ctx_fit[i];
         always @(posedge clk) begin
-            grantable_r[i] <= (n_free != '0) && slot_ok && ctx_fit[i];
+            grantable_r[i] <= grantable;
+            grant_go_r[i]  <= grantable && (~rst_pend_r[SRC] || (stg_spl[i] && stg_rst[i]));
         end
     end
 
@@ -807,8 +832,8 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // A spilled trace asked back takes a slot under the same rule, one at a
     // time; its rays reload without starting a walk.
     wire rst_busy;
-    wire [NUM_STG-1:0] stg_ready = (stg_armed & stg_full & grantable_r)
-                                 | (stg_spl & stg_rst & grantable_r & {NUM_STG{~rst_busy}});
+    wire [NUM_STG-1:0] stg_ready = (stg_armed & stg_full & grant_go_r)
+                                 | (stg_spl & stg_rst & grant_go_r & {NUM_STG{~rst_busy}});
 
     // The pick is registered: a launch takes the entry the encoder chose the
     // cycle before, if that entry is still ready, so the 64-way encoder does

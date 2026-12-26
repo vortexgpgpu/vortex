@@ -120,7 +120,6 @@ public:
                                           VX_CFG_L2_CRSQ_SIZE,
                                           VX_CFG_L2_MREQ_SIZE,
                                           VX_CFG_L2_SLICE_BIND ? VX_CFG_L2_SLICE_GRANULE : 0,
-                                          VX_CFG_EXT_DXA_ENABLED && VX_CFG_DXA_MEM_PORTS > 1,     // shared DXA return paths
                                       });
     }
 
@@ -653,6 +652,8 @@ public:
     for (auto &socket : sockets_) {
       socket->set_satp(value);
     }
+    // The commit flushes every TLB level, the shared one included.
+    l2tlb_->flush();
   #ifdef SIMX_CLUSTER_UNIT_MMU
     // The rcache and ocache are virtually tagged: a satp commit flushes the
     // cluster unit TLB and invalidates them. The ocache writes through, and a
@@ -765,9 +766,11 @@ public:
     }
   }
 
-  bool dcache_flush_done() const {
+  bool dcache_flush_done(uint32_t core_id) const {
     for (auto& socket : sockets_) {
-      if (!socket->dcache_flush_done()) return false;
+      if (!socket->dcache_flush_done(core_id)) {
+        return false;
+      }
     }
     return true;
   }
@@ -823,20 +826,12 @@ public:
   }
 #endif
 
-  void l2_flush_begin(uint32_t fence_op) {
-    l2cache_->flush_begin(fence_op);
-  }
-
   SimPortIn<MemReq>& cp_mem_req_in() {
     return *l2cache_->core_req_in.at(L2_CP_IDX);
   }
 
   SimPortOut<MemRsp>& cp_mem_rsp_out() {
     return *l2cache_->core_rsp_out.at(L2_CP_IDX);
-  }
-
-  bool l2_flush_done() const {
-    return l2cache_->flush_done();
   }
 
   Core* get_core(uint32_t idx) const {
@@ -977,8 +972,8 @@ void Cluster::dcache_flush_begin(uint32_t fence_op) {
   impl_->dcache_flush_begin(fence_op);
 }
 
-bool Cluster::dcache_flush_done() const {
-  return impl_->dcache_flush_done();
+bool Cluster::dcache_flush_done(uint32_t core_id) const {
+  return impl_->dcache_flush_done(core_id);
 }
 
 void Cluster::icache_flush_begin() {
@@ -1009,20 +1004,12 @@ void Cluster::rtcache_flush_begin() { impl_->rtcache_flush_begin(); }
 bool Cluster::rtcache_flush_done() const { return impl_->rtcache_flush_done(); }
 #endif
 
-void Cluster::l2_flush_begin(uint32_t fence_op) {
-  impl_->l2_flush_begin(fence_op);
-}
-
 SimPortIn<MemReq>& Cluster::cp_mem_req_in() {
   return impl_->cp_mem_req_in();
 }
 
 SimPortOut<MemRsp>& Cluster::cp_mem_rsp_out() {
   return impl_->cp_mem_rsp_out();
-}
-
-bool Cluster::l2_flush_done() const {
-  return impl_->l2_flush_done();
 }
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE

@@ -1683,7 +1683,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         assign cf_pop  = fe_cf_pop[b];
         VX_fifo_queue #(
             .DATAW  ($bits(commit_t)),
-            .DEPTH  (4),
+            .DEPTH  (`VX_RT_COMMIT_QUEUE_DEPTH),
             .LUTRAM (1)
         ) commit_fifo (
             .clk      (clk),
