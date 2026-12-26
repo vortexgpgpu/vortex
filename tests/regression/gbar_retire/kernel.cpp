@@ -28,7 +28,6 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto cid  = vx_core_id();
   auto tid  = vx_thread_id();
   auto rank = get_sub_group_id();
-  uint32_t num_warps = get_num_sub_groups();
 
   __syncthreads();
 
@@ -37,7 +36,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     return;
   }
 
-  while (__builtin_popcount((uint32_t)vx_active_warps()) != (int)(num_warps - 1));
+  // Wait for warp 1 to exit. The active-warps CSR is XLEN bits wide, so its
+  // count misses warps past XLEN; warp 1's own bit is always in it.
+  while (vx_active_warps() & 2);
 
   if (rank != 0) {
     // warp 0 has not arrived: the generation stays open

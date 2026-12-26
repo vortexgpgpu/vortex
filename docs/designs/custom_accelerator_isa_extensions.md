@@ -238,11 +238,13 @@ the table in the same change.
 | | | `0x05` | [TMEM storage operations](tensor_memory.md#2-software-interface) (`tmem.ld`, `tmem.st`, `tmem.alloc`, `tmem.dealloc`) | R |
 | | | `0x06` | [UMMA asynchronous instructions](tensor_memory.md#2-software-interface) (`tc.mma`, `tc.cp`, `tc.commit`) | R |
 | custom-1 `0x2B` | `funct3` | `0` | `vx_wgather` | R4 |
+| | | `1` | `vx_tex_cmp` | R4 |
 | | | `3` | `vx_om_export` | R4 |
+| | | `4` | `vx_frag_order_wait`, `vx_frag_order_release` | R4 |
 | | | `5` | `vx_tex` | R4 |
 | | | `6` | RTU hit window / callback return | R4 |
 | | | `7` | `vx_rt_trace`, `vx_rt_wait` | R4 |
-| | | `1`, `2`, `4` | free | |
+| | | `2` | free | |
 | custom-2 `0x5B` | `funct7` | `0x00` | TFU special functions; `fn` in `rs2`, `fmt` in `funct3` | R |
 | custom-3 `0x7B` | `funct3` | `0` | `vx_ldm fd, off(rs1), shape`: a matrix fragment ← memory | I |
 | | | `2` | `vx_stm fs2, off(rs1), shape`: memory ← a matrix fragment | S |
@@ -413,7 +415,34 @@ warp.
 | path | use for | cost |
 |---|---|---|
 | register writeback | the few hot scalars the kernel needs immediately | `⌈results ÷ write ports⌉` micro-ops |
+| register group | 2 or 4 results of one type the kernel reads together | one instruction; `N·32 ÷ XLEN` writeback beats |
 | memory | bulk results | ordinary loads in the kernel |
+
+**A register group** is `N` = 2 or 4 consecutive registers from `rd`, aligned
+to `N`, written by one instruction. The wide loads use it
+([mlp_optimizations.md](mlp_optimizations.md#wide-loads-and-stores)); any
+unit can, without touching a shared stage:
+
+- **Decode** puts log2 `N` in the byte select's group field
+  (`bytesel_grp` in [`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)) and traps a
+  misaligned `rd` as an illegal instruction. The size is implicit in the
+  opcode.
+- **The scoreboard** reserves `rd..rd+N-1` at issue and releases them at the
+  result's last packet. **The unit** echoes the byte select and returns the
+  group's 32-bit words in phases of `SIMD_WIDTH` XLEN-bit slots: word `k` of
+  thread `u` is word `F = u·N + k`, its slot is lane `(F ÷ RPS) mod SIMD_WIDTH`
+  of phase `F ÷ (RPS·SIMD_WIDTH)`, with `RPS = XLEN ÷ 32` words per slot. A
+  phase is one more result packet: it carries its number in the phase field
+  above the group field and sets a lane's mask bit when the lane's thread is
+  active, and only the instruction's last packet carries `eop`.
+- **The operand collector** writes one register of the group per GPR bank (it
+  needs 4 banks), each word NaN-boxed as `flw` leaves it. Only FP groups exist
+  today; an integer group would sign-extend its words on the 64-bit core.
+- The pipeline builds this under the internal flag `WB_GROUP_ENABLE`, which
+  every extension whose unit returns a group derives in
+  [`VX_define.vh`](../../hw/rtl/VX_define.vh). In SimX, decode sets the count
+  (`Instr::set_dest_count`) and the unit returns words 0–1 of a thread in
+  `dst_data` and words 2–3 in `dst_data_hi`.
 
 Split a mixed result by type exactly as for operands: float outputs to FP
 registers, integer outputs and a status word to GP registers. The

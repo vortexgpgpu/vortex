@@ -416,6 +416,14 @@ enum class LsuType {
 #define LSU_WIDE_ENABLE
 #endif
 
+// An instruction may write a register group: 2 or 4 consecutive registers
+// aligned to their count, with one unit result. The scoreboard reserves the
+// group and the operand collector writes it, one register per GPR bank.
+// Built for every extension whose unit returns a group.
+#if defined(LSU_WIDE_ENABLE)
+#define WB_GROUP_ENABLE
+#endif
+
 struct IntrLsuArgs {
   uint32_t width : 3;
   uint32_t stride : 4;  // per-uop multiplier: 0 = regular LD/ST; 0..N-1 = packLD uop_idx

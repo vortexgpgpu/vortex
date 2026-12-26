@@ -594,6 +594,10 @@ struct LaneState {
   float    floor_t    = 0.f;
   uint64_t floor_key  = 0;
   bool     walk_needed = false;
+  // The trace's walks have reached a procedural AABB (a lane flag of the spill
+  // record, so it survives an eviction). Without one, the re-walk after an
+  // accepted any-hit candidate can find nothing, so the lane ends instead.
+  bool     proc_seen  = false;
 };
 
 struct TraceEntry {

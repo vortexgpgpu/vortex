@@ -157,8 +157,8 @@ module VX_commit_slice import VX_gpu_pkg::*; #(
     assign writeback_if.data.rd   = commit_arb_if.data.rd;
     assign writeback_if.data.byteen = writeback_byteen;
     assign writeback_if.data.data = writeback_data;
-`ifdef LSU_WIDE_ENABLE
-    // a wide load's byte select is the whole register at offset 0
+`ifdef WB_GROUP_ENABLE
+    // a register group's byte select is the whole register at offset 0
     assign writeback_if.data.grp  = commit_arb_if.data.bytesel[2 * XLENB_W +: WB_GRP_BITS];
 `endif
     assign writeback_if.data.sop  = commit_arb_if.data.sop;
