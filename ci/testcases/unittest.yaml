@@ -95,14 +95,17 @@ tests:
   # The DXA row-packing arbiter behind its registered worker buffers against a
   # cycle model of its group rule, under random beats and output stalls: the
   # same ready, valid and write every cycle, and every beat written once. Five
-  # inputs and two parts a row, then six inputs (groups of four and two) and
-  # four parts a row.
+  # inputs (groups of three and two) and two parts a row, six inputs (three
+  # and three) and four parts, seven inputs (four and three) and thirteen
+  # inputs (four, three, three and three), each with two parts.
   - id: hw-dxa-lmem-arb
     via: script
     xlen: [64]
     run: >-
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run &&
-      make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=6 ARB_PARTS=4
+      make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=6 ARB_PARTS=4 &&
+      make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=7 ARB_PARTS=2 &&
+      make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=13 ARB_PARTS=2
     touches: [hw/rtl/dxa/VX_dxa_lmem_arb.sv, hw/unittest/dxa_lmem_arb]
   # The request-pending counter against its definition (empty exactly when no
   # request is held), over the input/output counts the system builds and wider;

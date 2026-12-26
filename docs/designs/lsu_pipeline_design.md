@@ -598,12 +598,11 @@ path is two stages shorter. Concurrent loads reuse the store engines.
 The table compares `MULTI_REQ_ENABLE` (shared) with `WR_ROW_ENABLE` +
 `RD_ROW_ENABLE` (row) on existing regression apps. All runs use RV64 RTL
 (fsim), one core, four issue slots, four eight-lane LSU blocks and 16 banks,
-with store merging off in both columns. The H200 core is the `h200s`
-profile reduced to one core: 64 warps of 32 threads. The small core has no
-profile: eight warps
-of eight threads, with DXA and the TCU enabled. Each count covers the
-entire kernel. Shared and row retire the same instructions on every input.
-A negative change is a gain.
+with store merging off in both columns. The H200 core is the `h200s` profile
+reduced to one core: 64 warps of 32 threads. The small core has no profile:
+eight warps of eight threads, with DXA and the TCU enabled. Each count
+covers the entire kernel. Shared and row retire the same instructions on
+every input. A negative change is a gain.
 
 | Kernel and arguments | H200 shared | H200 row | Change | Small shared | Small row | Change |
 |---|---:|---:|---:|---:|---:|---:|

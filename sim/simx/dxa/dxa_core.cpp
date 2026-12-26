@@ -275,7 +275,7 @@ public:
     }
     group_rr_ = kRowGroups - 1;
     for (uint32_t g = 0; g < kRowGroups; ++g) {
-      lead_rr_[g] = std::min(kRowGroup, uint32_t(VX_CFG_NUM_DXA_CORES) - g * kRowGroup) - 1;
+      lead_rr_[g] = row_group_base(g + 1) - row_group_base(g) - 1;
     }
   }
 
@@ -1104,10 +1104,10 @@ private:
   }
 
   // ── Row arbiter: one shared-memory row write per cycle ───────────────
-  // Workers form groups of kRowGroup. A round-robin picks a group with a
-  // buffered beat; in it a round-robin lead goes with the first beat after
-  // it that writes other parts of rows of the same core, when neither
-  // completes a transfer.
+  // Workers form kRowGroups groups whose sizes differ by at most one. A
+  // round-robin picks a group with a buffered beat; in it a round-robin lead
+  // goes with the first beat after it that writes other parts of rows of the
+  // same core, when neither completes a transfer.
   static bool row_share(const RowBeat &x, const RowBeat &y) {
     return (x.mask & y.mask) == 0 && x.core == y.core && !x.last && !y.last;
   }
@@ -1116,11 +1116,10 @@ private:
     for (auto &w : workers_) {
       w.row_room = w.row_out.size() < kRowOutDepth;
     }
-    const uint32_t n = workers_.size();
     for (uint32_t j = 1; j <= kRowGroups; ++j) {
       const uint32_t g = (group_rr_ + j) % kRowGroups;
-      const uint32_t base = g * kRowGroup;
-      const uint32_t size = std::min(kRowGroup, n - base);
+      const uint32_t base = row_group_base(g);
+      const uint32_t size = row_group_base(g + 1) - base;
       uint32_t lead = UINT32_MAX;
       for (uint32_t k = 1; k <= size; ++k) {
         const uint32_t a = (lead_rr_[g] + k) % size;
@@ -1186,8 +1185,12 @@ private:
   uint32_t lead_core_ = UINT32_MAX;
   // Row packing: the arbiter's groups and their round-robin states, each the
   // last one granted.
-  static constexpr uint32_t kRowGroup = 4;
-  static constexpr uint32_t kRowGroups = (VX_CFG_NUM_DXA_CORES + kRowGroup - 1) / kRowGroup;
+  // ceil(N / 4) groups, group g from worker ceil(g * N / groups), as in
+  // VX_dxa_lmem_arb.
+  static constexpr uint32_t kRowGroups = (VX_CFG_NUM_DXA_CORES + 3) / 4;
+  static constexpr uint32_t row_group_base(uint32_t g) {
+    return (g * VX_CFG_NUM_DXA_CORES + kRowGroups - 1) / kRowGroups;
+  }
   uint32_t group_rr_ = kRowGroups - 1;
   std::array<uint32_t, kRowGroups> lead_rr_{};
   uint32_t               rr_req_ = 0;

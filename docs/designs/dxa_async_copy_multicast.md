@@ -133,22 +133,25 @@ runtime samples one core per socket for those counters and every core
 for the local-memory counters.
 
 **Packed writes.** With `VX_CFG_DXA_LMEM_ROW=1`, the [LMEM
-arbiter](../../hw/rtl/dxa/VX_dxa_lmem_arb.sv) can combine writes when one
-bank row holds more than one memory block. Workers form fixed groups of
-four neighbours. In each group a round-robin picks a lead beat, and the
+arbiter](../../hw/rtl/dxa/VX_dxa_lmem_arb.sv) can combine writes when
+one bank row holds more than one memory block. Workers form ceil(N / 4)
+groups of neighbours whose sizes differ by at most one (five workers
+make groups of three and two, seven of four and three, thirteen of four,
+three, three and three), so no worker gets much more than its share of
+the write turns. In each group a round-robin picks a lead beat, and the
 first beat after it in the group that covers other parts and targets the
 same core goes with it, so a write carries at most two beats; a
-round-robin over the groups picks the write. When a row has more than two
-parts (RV64 with 32 banks: four), a write therefore packs fewer beats than
-one that filled every free part. Each part carries its own destination row
-address. A beat completing a transfer goes alone, so a bank write releases
-at most one barrier. Each worker puts its beats in a two-entry registered
-buffer first, so the choice starts at registers and no ready runs from the
-arbiter back into a worker; a beat reaches the LMEM one cycle later than
-without packing. The dispatch gives the first concurrent copies to the
-lowest free workers, which share a group. The DXA write counter counts
-worker beats before packing. The LMEM counter counts the resulting
-bank-row writes.
+round-robin over the groups picks the write. When a row has more than
+two parts (RV64 with 32 banks: four), a write therefore packs fewer
+beats than one that filled every free part. Each part carries its own
+destination row address. A beat completing a transfer goes alone, so a
+bank write releases at most one barrier. Each worker puts its beats in a
+two-entry registered buffer first, so the choice starts at registers and
+no ready runs from the arbiter back into a worker; a beat reaches the
+LMEM one cycle later than without packing. The dispatch gives the first
+concurrent copies to the lowest free workers, which share a group. The
+DXA write counter counts worker beats before packing. The LMEM counter
+counts the resulting bank-row writes.
 
 On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports) the copy bandwidth benchmark `dxa_copy -d2`
 takes 37,641 RTL cycles with packing and 46,894 without. The groups and

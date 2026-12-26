@@ -14,14 +14,15 @@
 // DXA shared-memory write arbiter, one bank row per cycle (DXA_LMEM_ROW).
 //
 // A worker's beat covers one or more line-wide parts of a bank row. Workers
-// form fixed groups of GROUP neighbours. In each group a round-robin picks a
-// lead beat, and the first beat after it in the group that covers other
-// parts and targets the same core goes with it, unless either completes a
-// transfer (a beat carrying the completion goes alone, so a write carries at
-// most one completion). A round-robin over the groups picks the write. The parts are
-// written at their own rows: part 0 at the request address, part p at the
-// address carried in the attribute above the completion bits. Each bank is
-// written at most once per cycle.
+// form ceil(N / 4) groups of neighbours whose sizes differ by at most one
+// (5 workers: 3 + 2, 6: 3 + 3, 13: 4 + 3 + 3 + 3). In each group a
+// round-robin picks a lead beat, and the first beat after it in the group
+// that covers other parts and targets the same core goes with it, unless
+// either completes a transfer (a beat carrying the completion goes alone, so
+// a write carries at most one completion). A round-robin over the groups
+// picks the write. The parts are written at their own rows: part 0 at the
+// request address, part p at the address carried in the attribute above the
+// completion bits. Each bank is written at most once per cycle.
 //
 // Every input must come from a registered output buffer: the choice then
 // starts at registers, and no ready reaches back into a worker.
@@ -38,9 +39,7 @@ module VX_dxa_lmem_arb import VX_gpu_pkg::*; #(
     // completion bits {last, bar} at the bottom of the attribute
     parameter DONE_WIDTH  = 1,
     parameter ATTR_WIDTH  = DONE_WIDTH + (PARTS - 1) * ADDR_WIDTH,
-    parameter REQ_OUT_BUF = 3,
-    // workers per packing group
-    parameter GROUP       = 4
+    parameter REQ_OUT_BUF = 3
 ) (
     input wire clk,
     input wire reset,
@@ -57,7 +56,7 @@ module VX_dxa_lmem_arb import VX_gpu_pkg::*; #(
     localparam OUT_TAG_W  = TAG_WIDTH + LOG_NUM_REQS;
     localparam TAG_VALUE_W = TAG_WIDTH - UUID_WIDTH;
     localparam REQ_DATAW  = ADDR_WIDTH + DATA_SIZE * 8 + DATA_SIZE + ATTR_WIDTH + OUT_TAG_W;
-    localparam NUM_GROUPS = (NUM_INPUTS + GROUP - 1) / GROUP;
+    localparam NUM_GROUPS = (NUM_INPUTS + 3) / 4;
 
     wire [NUM_INPUTS-1:0]                    valid_in;
     wire [NUM_INPUTS-1:0][PARTS-1:0]         part_mask;
@@ -84,12 +83,14 @@ module VX_dxa_lmem_arb import VX_gpu_pkg::*; #(
     wire [NUM_GROUPS-1:0]    group_valid;
     wire [NUM_GROUPS-1:0]    group_onehot;
     wire                     group_gvalid;
-    wire [NUM_INPUTS-1:0]    lead_in_group;
-    wire [NUM_INPUTS-1:0]    partner_in_group;
+    // granted beats
+    wire [NUM_INPUTS-1:0]    lead_onehot;
+    wire [NUM_INPUTS-1:0]    partner_onehot;
 
     for (genvar g = 0; g < NUM_GROUPS; ++g) begin : g_groups
-        localparam BASE = g * GROUP;
-        localparam SIZE = `MIN(GROUP, NUM_INPUTS - BASE);
+        // group g holds the workers from ceil(g * N / NUM_GROUPS)
+        localparam BASE = (g * NUM_INPUTS + NUM_GROUPS - 1) / NUM_GROUPS;
+        localparam SIZE = ((g + 1) * NUM_INPUTS + NUM_GROUPS - 1) / NUM_GROUPS - BASE;
         wire [SIZE-1:0] lead;
         VX_generic_arbiter #(
             .NUM_REQS (SIZE),
@@ -139,8 +140,8 @@ module VX_dxa_lmem_arb import VX_gpu_pkg::*; #(
             `UNUSED_VAR (tag_value_in[BASE])
         end
 
-        assign lead_in_group[BASE +: SIZE]    = lead;
-        assign partner_in_group[BASE +: SIZE] = partner;
+        assign lead_onehot[BASE +: SIZE]    = lead & {SIZE{group_onehot[g]}};
+        assign partner_onehot[BASE +: SIZE] = partner & {SIZE{group_onehot[g]}};
     end
 
     VX_generic_arbiter #(
@@ -156,17 +157,9 @@ module VX_dxa_lmem_arb import VX_gpu_pkg::*; #(
         .grant_ready  (out_ready)
     );
 
-    // granted beats, and the beat each part is taken from
-    wire [NUM_INPUTS-1:0]             grant_onehot;
-    wire [NUM_INPUTS-1:0]             lead_onehot;
-    wire [NUM_INPUTS-1:0]             partner_onehot;
+    // the beat each part is taken from
+    wire [NUM_INPUTS-1:0]             grant_onehot = lead_onehot | partner_onehot;
     wire [PARTS-1:0][NUM_INPUTS-1:0]  part_owner;
-
-    for (genvar i = 0; i < NUM_INPUTS; ++i) begin : g_grant
-        assign lead_onehot[i]    = group_onehot[i / GROUP] && lead_in_group[i];
-        assign partner_onehot[i] = group_onehot[i / GROUP] && partner_in_group[i];
-        assign grant_onehot[i]   = lead_onehot[i] || partner_onehot[i];
-    end
 
     // a part the partner writes is the partner's, any other the lead's
     for (genvar p = 0; p < PARTS; ++p) begin : g_owner

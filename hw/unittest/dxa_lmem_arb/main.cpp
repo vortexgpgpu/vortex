@@ -11,12 +11,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// DXA row-packing arbiter behind its workers' registered buffers,
-// buffers, against a cycle model of the same rule:
-// workers form groups of four (the last group smaller), a round-robin picks
-// a group, and in it a round-robin lead goes with the first beat after it that
-// covers other parts, has the same tag value, and neither completes a
-// transfer.
+// DXA row-packing arbiter behind its workers' registered buffers, against a
+// cycle model of the same rule:
+// workers form ceil(N / 4) groups whose sizes differ by at most one,
+// a round-robin picks a group, and in it a round-robin lead goes with the
+// first beat after it that covers other parts, has the same tag value, and
+// neither completes a transfer.
 // Random beats (one part, several parts, completing or not) arrive at random
 // times and the output stalls at random, so writes back up through every
 // buffer. Every cycle the model's ready, valid and write must equal the RTL's,
@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <random>
 
@@ -52,8 +53,8 @@ static constexpr uint32_t kDataSize = 8;
 static constexpr uint32_t kPartSize = kDataSize / kParts;
 static constexpr uint32_t kAddrW = 8;
 static constexpr uint32_t kDoneW = 2;
-static constexpr uint32_t kGroup = 4;
-static constexpr uint32_t kGroups = (kInputs + kGroup - 1) / kGroup;
+static constexpr uint32_t kGroups = (kInputs + 3) / 4;
+static constexpr uint32_t group_base(uint32_t g) { return (g * kInputs + kGroups - 1) / kGroups; }
 static constexpr uint32_t kBeats = 3000; // per input
 
 struct Beat {
@@ -135,7 +136,7 @@ int main(int argc, char **argv) {
   uint32_t group_rr = kGroups - 1;
   uint32_t lead_rr[kGroups];
   for (uint32_t g = 0; g < kGroups; ++g) {
-    lead_rr[g] = std::min(kGroup, kInputs - g * kGroup) - 1;
+    lead_rr[g] = group_base(g + 1) - group_base(g) - 1;
   }
   bool presenting[kInputs] = {};
   uint64_t delivered = 0, merged = 0, written = 0, stalled = 0;
@@ -158,19 +159,21 @@ int main(int argc, char **argv) {
       }
     }
     sim->in_valid = valid;
-    uint64_t addr = 0, byteen = 0;
+    // in_addr and in_byteen hold one byte per input: a 64-bit word up to
+    // eight inputs, a wide Verilator word above it.
+    static_assert(kAddrW == 8 && kDataSize == 8, "one byte per input in in_addr and in_byteen");
+    std::memset(&sim->in_addr, 0, sizeof(sim->in_addr));
+    std::memset(&sim->in_byteen, 0, sizeof(sim->in_byteen));
     uint32_t done = 0, value = 0;
     for (uint32_t i = 0; i < kInputs; ++i) {
       const Beat b = presenting[i] ? todo[i].front() : Beat();
-      addr |= uint64_t(b.addr) << (i * kAddrW);
-      byteen |= uint64_t(b.byteen) << (i * kDataSize);
+      reinterpret_cast<uint8_t *>(&sim->in_addr)[i] = uint8_t(b.addr);
+      reinterpret_cast<uint8_t *>(&sim->in_byteen)[i] = uint8_t(b.byteen);
       done |= b.done << (i * kDoneW);
       value |= b.value << (i * 2);
       sim->in_data[2 * i] = uint32_t(b.data);
       sim->in_data[2 * i + 1] = uint32_t(b.data >> 32);
     }
-    sim->in_addr = addr;
-    sim->in_byteen = byteen;
     sim->in_done = done;
     sim->in_value = value;
     const bool out_ready = chance(p_ready);
@@ -209,8 +212,8 @@ int main(int argc, char **argv) {
     const bool arb_ready = obuf.ready();
     for (uint32_t j = 1; j <= kGroups; ++j) {
       const uint32_t g = (group_rr + j) % kGroups;
-      const uint32_t base = g * kGroup;
-      const uint32_t size = std::min(kGroup, kInputs - base);
+      const uint32_t base = group_base(g);
+      const uint32_t size = group_base(g + 1) - base;
       uint32_t lead = UINT32_MAX;
       for (uint32_t k = 1; k <= size; ++k) {
         const uint32_t a = (lead_rr[g] + k) % size;

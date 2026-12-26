@@ -207,8 +207,8 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         // Port p serves workers p, p + GMEM_OUT_PORTS, ... with an arbiter of
         // its own, so the ports move independently (an N:P stream arbiter
         // grants one group of workers across all its outputs per cycle), and
-        // copies given to the first free setup slots, which belong to
-        // consecutive workers, spread over every port.
+        // back-to-back copies, which take the setup slots of consecutive
+        // workers, spread over every port.
         `STATIC_ASSERT((GMEM_OUT_PORTS <= `VX_CFG_NUM_DXA_CORES),
             ("invalid parameter: DXA_MEM_PORTS=%0d leaves a port without a worker (NUM_DXA_CORES=%0d)", GMEM_OUT_PORTS, `VX_CFG_NUM_DXA_CORES))
         for (genvar p = 0; p < GMEM_OUT_PORTS; ++p) begin : g_port

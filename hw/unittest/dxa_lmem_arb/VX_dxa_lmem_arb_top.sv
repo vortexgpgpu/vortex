@@ -15,7 +15,7 @@
 
 // The row arbiter behind the two-entry registered buffer each DXA worker puts
 // in front of it, with flat ports for the checks in main.cpp.
-// An input count that is not a multiple of four leaves a smaller last group.
+// An input count that is not a multiple of four makes groups of unequal size.
 module VX_dxa_lmem_arb_top import VX_gpu_pkg::*; #(
     parameter NUM_INPUTS  = 5,
     parameter PARTS       = 2,
