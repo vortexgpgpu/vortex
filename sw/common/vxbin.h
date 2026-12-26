@@ -22,7 +22,7 @@
 //     [align : u32][flags : u32]['VXLAYOUT']
 //   [VXSYMTAB trailer]                                         optional
 //     [names][N x {name_off : u32, name_len : u16, regs : u16, pc : u64}]
-//     regs: {Ru:4, Rx:6} in units of 4 registers; 0 = every register
+//     regs: {Rx:6} in units of 4 registers; 0 = every register
 //     [N : u32]['VXSYMTAB']
 //   [VXREGS trailer]                                           optional
 //     [named : u32][built_for : u32][version : u32]['VXREGS\0\0']

@@ -59,12 +59,6 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // one busy bit per register-file row of the slice's collectors
     localparam GROWS     = NOPC * `VX_CFG_GPR_ROWS;
     localparam GROW_W    = `LOG2UP(GROWS);
-`ifdef VX_CFG_EXT_U_ENABLE
-    localparam UROWS     = NOPC * `VX_CFG_UREG_ROWS;
-`else
-    localparam UROWS     = 1;
-`endif
-    localparam UROW_W    = `LOG2UP(UROWS);
 
     // Per-FU dispatch credits: spent at issue, reclaimed on FU accept, so a
     // credit covers ops still in operand collection (not yet at the queue).
@@ -115,24 +109,13 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // A warp's registers sit at its set's base in its collector's file, as the
     // operand collectors lay them out: warps dealt round-robin to collectors.
     reg [PER_ISSUE_WARPS-1:0][GROW_W-1:0] base_r;
-    reg [PER_ISSUE_WARPS-1:0][UROW_W-1:0] ubase_r;
     always @(posedge clk) begin
         for (integer w = 0; w < PER_ISSUE_WARPS; ++w) begin
             base_r[w] <= GROW_W'((w % NOPC) * `VX_CFG_GPR_ROWS + (w / NOPC) * gpr_layout.size4 * 4);
-        `ifdef VX_CFG_EXT_U_ENABLE
-            // u1 takes the set's first row; u0 reads zero and takes none
-            ubase_r[w] <= UROW_W'((w % NOPC) * `VX_CFG_UREG_ROWS + (w / NOPC) * gpr_layout.usize4 * 4);
-        `else
-            ubase_r[w] <= '0;
-        `endif
         end
     end
 
-    function automatic logic is_ureg(input logic [NUM_REGS_BITS-1:0] r);
-        return `VX_CFG_EXT_U_ENABLED && (get_reg_type(r) == REG_TYPE_U);
-    endfunction
-
-    // x0 and u0 are never written, so they are never busy
+    // x0 is never written, so they are never busy
     function automatic logic is_zero(input logic [NUM_REGS_BITS-1:0] r);
         return (get_reg_idx(r) == '0);
     endfunction
@@ -140,11 +123,6 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     function automatic logic [GROW_W-1:0] grow_of(input logic [ISSUE_WIS_W-1:0] wis,
                                                   input logic [NUM_REGS_BITS-1:0] r);
         return base_r[wis] + GROW_W'(get_reg_idx(r));
-    endfunction
-
-    function automatic logic [UROW_W-1:0] urow_of(input logic [ISSUE_WIS_W-1:0] wis,
-                                                  input logic [NUM_REGS_BITS-1:0] r);
-        return ubase_r[wis] + UROW_W'(get_reg_idx(r)) - UROW_W'(1);
     endfunction
 
     // Busy bits: a register with a write pending, from the writer's insertion
@@ -155,7 +133,6 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // write ends the whole front-end path, and the entry is checked for issue
     // only from that next cycle anyway.
     reg [GROWS-1:0] gbusy;
-    reg [UROWS-1:0] ubusy;
 
     reg                   insq_valid;
     reg [ISSUE_WIS_W-1:0] insq_wis;
@@ -171,55 +148,41 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
 
     wire [NUM_REGS_BITS-1:0] wb_rd = writeback_if.data.rd;
     wire wb_any  = writeback_if.valid && (| writeback_if.data.eop_wis) && writeback_if.data.wb;
-    wire wb_is_u = is_ureg(wb_rd);
     wire [GROW_W-1:0] wb_grow = grow_of(writeback_if.data.wis, wb_rd);
-    wire [UROW_W-1:0] wb_urow = urow_of(writeback_if.data.wis, wb_rd);
     // an older entry of the writing warp, already reserved, writes the register too
     wire [PER_ISSUE_WARPS-1:0] wb_keep_w;
     wire wb_keep = | (wb_keep_w & writeback_if.data.eop_wis);
-    wire gclear  = wb_any && ~wb_is_u && ~wb_keep;
-    wire uclear  = wb_any && wb_is_u && ~wb_keep;
+    wire gclear  = wb_any && ~wb_keep;
 
     // the entry written last cycle: its operands' busy bits, after this cycle's release
     wire [NUM_OPDS-1:0][NUM_REGS_BITS-1:0] ins_opds = {insq_hz.rs3, insq_hz.rs2, insq_hz.rs1, insq_hz.rd};
     wire [NUM_OPDS-1:0] ins_used = {insq_hz.used_rs, insq_hz.wb};
     wire [NUM_OPDS-1:0] ins_pend;
     wire [NUM_OPDS-1:0][GROW_W-1:0] ins_grow;
-    wire [NUM_OPDS-1:0][UROW_W-1:0] ins_urow;
     for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_ins
         assign ins_grow[i] = grow_of(insq_wis, ins_opds[i]);
-        assign ins_urow[i] = urow_of(insq_wis, ins_opds[i]);
         wire gb = gbusy[ins_grow[i]] && ~(gclear && (wb_grow == ins_grow[i]));
-        wire ub = ubusy[ins_urow[i]] && ~(uclear && (wb_urow == ins_urow[i]));
-        assign ins_pend[i] = ins_used[i] && ~is_zero(ins_opds[i]) && (is_ureg(ins_opds[i]) ? ub : gb);
+        assign ins_pend[i] = ins_used[i] && ~is_zero(ins_opds[i]) && gb;
     end
     `UNUSED_VAR (insq_hz) // only its operands are looked up
     wire ins_rsv = insq_valid && insq_hz.wb && ~is_zero(insq_hz.rd);
-    wire ins_rd_u = is_ureg(insq_hz.rd);
 
     always @(posedge clk) begin
         if (reset) begin
             gbusy <= '0;
-            ubusy <= '0;
         end else begin
             if (gclear) begin
                 gbusy[wb_grow] <= 1'b0;
             end
-            if (uclear) begin
-                ubusy[wb_urow] <= 1'b0;
-            end
             // an insertion's reservation wins over a release of the same row
-            if (ins_rsv && ~ins_rd_u) begin
+            if (ins_rsv) begin
                 gbusy[ins_grow[0]] <= 1'b1;
-            end
-            if (ins_rsv && ins_rd_u) begin
-                ubusy[ins_urow[0]] <= 1'b1;
             end
         end
     end
 
 `ifdef SIMULATION
-    `RUNTIME_ASSERT(~wb_any || (wb_is_u ? ubusy[wb_urow] : gbusy[wb_grow]),
+    `RUNTIME_ASSERT(~wb_any || gbusy[wb_grow],
         ("invalid writeback register: wid=%0d, PC=0x%0h, tmask=%b, rd=%0d (#%0d)",
             writeback_if.data.wis, to_fullPC(writeback_if.data.PC), writeback_if.data.tmask, wb_rd, writeback_if.data.uuid))
 `endif

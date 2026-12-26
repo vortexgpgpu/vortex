@@ -1132,17 +1132,7 @@ public:
     // reserve a scoreboard slot — the unit's writeback skips x0 too.
     auto dst = instr->get_dest_reg();
     trace->wb = (dst.type != RegType::None)
-             && !((dst.type == RegType::Integer || dst.type == RegType::Uniform) && dst.idx == 0);
-    // A uniform load or store is made once per warp, by its first active lane.
-    if (instr->get_umode() == Instr::UMODE_UNIFORM && instr->get_fu_type() == FUType::LSU) {
-      for (uint32_t t = 0; t < trace->tmask.size(); ++t) {
-        if (trace->tmask.test(t)) {
-          trace->tmask.reset();
-          trace->tmask.set(t);
-          break;
-        }
-      }
-    }
+             && !(dst.type == RegType::Integer && dst.idx == 0);
     trace->fetch_stall = instr->is_wstall();
     // A warp blocked on a stalling instruction is released when that
     // instruction commits. Default to releasing every stalling instruction;
@@ -1154,8 +1144,7 @@ public:
     // 4 bytes otherwise). Branch/JAL/JALR commit later overrides warp.PC
     // with the resolved target.
     {
-      // Without C, every instruction is 4 bytes, uniform ones included.
-      bool is_rvc = VX_CFG_EXT_C_ENABLED && ((trace->code & 0x3u) != 0x3u);
+      bool is_rvc = (trace->code & 0x3u) != 0x3u;
       scheduler_->advance_pc(trace, is_rvc ? 2 : 4);
     }
 

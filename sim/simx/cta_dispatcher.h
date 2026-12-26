@@ -81,8 +81,8 @@ public:
   bool settled() const;
 
   // Warp slots whose register sets fit: num_regs is VX_DCR_KMU_NUM_REGS
-  // ({Ru, Rx}, 0 for every register); warps interleave across the operand
-  // collectors, so each collector holds GPR_ROWS / R and UREG_ROWS / Ru of them.
+  // (the x registers a warp uses, 0 for every register); warps interleave
+  // across the operand collectors, so each collector holds GPR_ROWS / R of them.
   uint32_t fitting_warps(uint32_t num_regs, uint32_t cta_warps) const;
 
 protected:

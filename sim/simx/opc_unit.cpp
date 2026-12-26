@@ -41,11 +41,9 @@ void OpcUnit::on_reset() {
   // it at zero. They are zero-initialized at construction.
 }
 
-// Each bank serves one operand per cycle. The uniform file has its own banks;
-// u0 takes no row, so u(n) sits in bank (n-1) % VX_CFG_NUM_UREG_BANKS.
+// Each bank serves one operand per cycle.
 static uint32_t compute_bank_conflicts(const instr_trace_t* trace) {
   uint32_t per_bank[VX_CFG_NUM_GPR_BANKS] = {};
-  uint32_t per_ubank[VX_CFG_NUM_UREG_BANKS] = {};
   uint32_t most = 0;
   for (uint32_t i = 0; i < NUM_SRC_REGS; ++i) {
     auto& reg = trace->src_regs[i];
@@ -54,12 +52,6 @@ static uint32_t compute_bank_conflicts(const instr_trace_t* trace) {
     }
     if (reg.type == RegType::Integer && reg.id() == 0) {
       continue; // skip x0
-    }
-    if (reg.type == RegType::Uniform) {
-      if (reg.idx != 0) {
-        most = std::max(most, ++per_ubank[(reg.idx - 1) % VX_CFG_NUM_UREG_BANKS]);
-      }
-      continue;
     }
     most = std::max(most, ++per_bank[reg.idx % VX_CFG_NUM_GPR_BANKS]);
   }
@@ -105,13 +97,6 @@ void OpcUnit::read_src(RegDataVec& out,
     const auto& src = slot.ireg_file[reg.idx];
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       out[t].u = src[t];
-    }
-  } break;
-  case RegType::Uniform: {
-    // broadcast to every lane
-    Word value = slot.ureg_file[reg.idx];
-    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-      out[t].u = value;
     }
   } break;
   case RegType::None:
@@ -177,19 +162,6 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
       }
     }
   #endif
-  } break;
-  case RegType::Uniform: {
-    // the first active lane's result; u0 reads zero
-    if (rdest.idx == 0)
-      break;
-    for (uint32_t t = 0; t < num_threads; ++t) {
-      if (trace->tmask.test(t)) {
-        regs_.at(warp_slot).ureg_file.at(rdest.idx) = trace->dst_data[t].u;
-        DPH(2, "Dest Reg: " << rdest << "=0x" << std::hex << trace->dst_data[t].u
-            << std::dec << " (#" << trace->uuid << ")" << std::endl);
-        break;
-      }
-    }
   } break;
   default:
     std::cout << "Unrecognized register write back type: " << rdest.type << std::endl;

@@ -29,10 +29,8 @@ public:
   // 32-bit RV32I encoding (low2 == 0b11) or a 16-bit RVC in the low half
   // (low2 != 0b11); the decoder detects RVC, calls rvc_decompress, and
   // stamps IntrBrArgs.is_rvc accordingly.
-  // With VX_CFG_EXT_U_ENABLE, low2 of 0b10 and 0b01 are 32-bit instructions
-  // with uniform operands instead. An illegal encoding decodes to an
-  // illegal-instruction trap. `rwin` holds the register windows (RWIN_BITS
-  // per field) this instruction decodes under.
+  // An illegal encoding decodes to an illegal-instruction trap. `rwin` holds
+  // the register windows (RWIN_BITS per field) this instruction decodes under.
   Instr::Ptr decode(uint32_t code, uint64_t uuid, uint32_t rwin = 0);
 
   // A vx_rwin and the windows it sets, or (prefix) a vx_rpfx: the windows of
@@ -47,10 +45,6 @@ public:
 
 private:
   Instr::Ptr illegal(uint64_t uuid, bool is_rvc);
-  Instr::Ptr decode_code(uint32_t code, uint64_t uuid, uint32_t rwin);
-#ifdef VX_CFG_EXT_U_ENABLE
-  Instr::Ptr decode_uniform(uint32_t code, uint64_t uuid, uint32_t rwin, uint8_t umode);
-#endif
 
   PoolAllocator<Instr, 64>& instr_pool_;
 };

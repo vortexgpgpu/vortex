@@ -82,7 +82,6 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_NUM_RV_REGS 0x17          // x registers per thread: 32, or 64-256 with register windows
 #define VX_CAPS_REG_FILE_ROWS       0x18  // registers per register-file partition (one per warp-register); 0 if unknown
 #define VX_CAPS_REG_FILE_PARTS      0x19  // register-file partitions per core; warps are spread round-robin; 0 if unknown
-#define VX_CAPS_UREG_FILE_ROWS      0x1A  // uniform registers per partition; 0 without the U extension
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)

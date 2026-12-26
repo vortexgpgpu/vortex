@@ -194,10 +194,9 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
     const uint64_t delta = base - img.link_base;
     Module* m = new Module(dev, image, base);
     for (const auto& s : img.symbols) {
-        // {Ru, Rx} in units of 4 registers, to VX_DCR_KMU_NUM_REGS's bytes;
+        // Rx in units of 4 registers, to VX_DCR_KMU_NUM_REGS;
         // 0 runs with every register
-        const uint32_t num_regs = (uint32_t(s.regs & 0x3f) * 4)
-                                | (uint32_t((s.regs >> 6) & 0xf) * 4) << 8;
+        const uint32_t num_regs = uint32_t(s.regs & 0x3f) * 4;
         m->symbols_.push_back({s.name, s.pc + delta, num_regs});
     }
     // A single-kernel vxbin (the regression tests) carries exactly one
@@ -274,28 +273,21 @@ vx_result_t Kernel::create(Module* mod, uint64_t pc, uint32_t num_regs, Kernel**
     return VX_SUCCESS;
 }
 
-// Mirrors the CTA dispatcher: warp w fits iff (w / parts + 1) * R <= rows, for
-// the general and the uniform register files alike.
+// Mirrors the CTA dispatcher: warp w fits iff (w / parts + 1) * R <= rows.
 vx_result_t Kernel::max_resident_warps(uint32_t* out) {
     if (!out) return VX_ERR_INVALID_VALUE;
     auto* dev = module_->device();
-    uint64_t nw = 0, rows = 0, parts = 0, urows = 0, isa = 0;
+    uint64_t nw = 0, rows = 0, parts = 0, isa = 0;
     vx_result_t r;
     if ((r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS) return r;
     if ((r = dev->query_caps(VX_CAPS_REG_FILE_ROWS, &rows)) != VX_SUCCESS) return r;
     if ((r = dev->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS) return r;
-    if ((r = dev->query_caps(VX_CAPS_UREG_FILE_ROWS, &urows)) != VX_SUCCESS) return r;
     if ((r = dev->query_caps(VX_CAPS_ISA_FLAGS, &isa)) != VX_SUCCESS) return r;
     uint64_t fit = nw;
     if (rows != 0 && parts != 0) {
         const uint64_t all = (isa & VX_ISA_STD_F) ? 64 : 32;
-        const uint64_t regs = (num_regs_ == 0) ? all
-                            : (num_regs_ & 0xff) + ((num_regs_ >> 8) & 0xff);
+        const uint64_t regs = (num_regs_ == 0) ? all : (num_regs_ & 0xff);
         fit = std::min(fit, (rows / regs) * parts);
-        const uint64_t uregs = (num_regs_ == 0) ? 32 : (num_regs_ >> 16) & 0xff;
-        if (urows != 0 && uregs != 0) {
-            fit = std::min(fit, (urows / uregs) * parts);
-        }
     }
     *out = (uint32_t)fit;
     return VX_SUCCESS;

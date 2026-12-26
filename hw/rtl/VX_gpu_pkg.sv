@@ -152,10 +152,7 @@ package VX_gpu_pkg;
     // A warp's set in the GPR banks holds its x registers.
     localparam GPR_SET_REGS = RV_REGS;
 
-    // Register ids: the x registers, and the uniform registers with U, which
-    // live in the operand collectors outside the GPR banks.
-    localparam REG_TYPE_U = 1;
-    localparam REG_TYPES = 1 + `VX_CFG_EXT_U_ENABLED;
+    localparam REG_TYPES = 1;
 
     localparam NUM_REGS = (REG_TYPES * RV_REGS);
 
@@ -164,16 +161,10 @@ package VX_gpu_pkg;
     localparam NUM_REGS_BITS = `CLOG2(NUM_REGS);
 
     // Register-file layout of the running kernel: a warp's set is size4 * 4
-    // rows of x registers, and usize4 * 4 uniform registers (VX_DCR_KMU_NUM_REGS).
+    // rows of x registers (VX_DCR_KMU_NUM_REGS).
     localparam GPR_SET_W = `CLOG2(GPR_SET_REGS / 4 + 1);
-    // u registers are never windowed: 32 whatever the per-thread count
-    localparam UREG_REGS = 32;
-    localparam UREG_SET_W = `CLOG2(UREG_REGS / 4 + 1);
     typedef struct packed {
         logic [GPR_SET_W-1:0] size4;
-    `ifdef VX_CFG_EXT_U_ENABLE
-        logic [UREG_SET_W-1:0] usize4;
-    `endif
     } gpr_layout_t;
 
     // Generic shadow-register namespace. Each bit is a slot that any
@@ -1669,7 +1660,7 @@ package VX_gpu_pkg;
     `ifdef VX_CFG_TCU_UMMA_ENABLE
         logic                              tmem;   // TMEM can further restrict CTA admission
     `endif
-        logic [15:0]                       num_regs;  // VX_DCR_KMU_NUM_REGS: {Ru, Rx}, 0 = every register
+        logic [15:0]                       num_regs;  // VX_DCR_KMU_NUM_REGS: Rx in [7:0], 0 = every register
         kmu_compute_args_t                 args;
     `ifdef KMU_LANE_PAYLOAD_ENABLE
         logic                              has_lane_payload;
