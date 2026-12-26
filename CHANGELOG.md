@@ -407,9 +407,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **SimX RTU walk timing.** As in the RTL: passes after a PE park run once its result wakes the context, a result waits for the
-  four-entry commit queue and a node for the 16-entry box collector, the spill walk paces its rows, and each SFU block holds its own
-  CONTINUE. *Why:* SimX ran every pass before the park, delaying commits under contention. `rt_evict` gap +4.13% to -1.60%.
+- **SimX RTU walk timing.** As in the RTL: passes after a PE park run once its result wakes the context, a result waits for
+  the four-entry commit queue and a node for the 16-entry box collector, the spill walk paces its rows, and each SFU block has its
+  own CONTINUE. *Why:* SimX ran every pass before the park, delaying commits under contention. `rt_evict` gap +4.13% to -1.60%.
 - **SimX ALU/FPU dispatch queue.** A full-bandwidth unit's input holds the queue's head, one of its `VX_CFG_DISPATCH_QUEUE_SIZE`
   entries, as in `VX_dispatcher`. *Why:* SimX gave it an extra entry, so ops waiting behind a busy divider queued deeper than in the RTL.
 - **SimX L1 MMU lane timing.** Hits and misses are looked up at the port's head after the input stage, and see a TLB install from the

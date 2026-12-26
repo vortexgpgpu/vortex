@@ -209,7 +209,7 @@ bool RtuUnit::process_wait(instr_trace_t *trace, uint32_t block_id, instr_trace_
   uint32_t hnd = first_lane_src(trace, 0) & kHandleMask;
   RTU_CHECK(hnd < kRtuHandles);
   const auto &h = handles_.at(hnd);
-  const auto &bs = block_of(wid);
+  const auto &bs = block_at(block_id, wid);
   if (bs.cont_held && bs.cont_buf.slot_idx == hnd) {
     return false; // its CONTINUE has to reach the RTU first
   }
@@ -349,7 +349,7 @@ instr_trace_t* RtuUnit::process_cb_ret(instr_trace_t* trace, uint32_t block_id) 
     return nullptr;
   }
   auto &h = handles_.at(hnd);
-  auto &bs = block_of(wid);
+  auto &bs = block_at(block_id, wid);
   // A CONTINUE to a spilled trace waits in its block's one CONTINUE buffer
   // while a RESTORE brings the trace back; a second one of that block waits
   // here. Its RESTORE goes out behind the acknowledgement of the SPILLED

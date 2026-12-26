@@ -179,6 +179,11 @@ private:
   BlockState &block_of(uint32_t wid) {
     return blocks_.at(wid % VX_CFG_NUM_SFU_BLOCKS);
   }
+  // the front end of the SFU block an op issued on, which serves its warp
+  BlockState &block_at(uint32_t block_id, uint32_t wid) {
+    RTU_CHECK(block_id == wid % VX_CFG_NUM_SFU_BLOCKS && "RTU: an op issued on a block that does not serve its warp");
+    return blocks_.at(block_id);
+  }
   bool req_sent_ = false; // a request went out this cycle
   // Handles a warp left open when it started over, to flush.
   std::vector<uint32_t> flush_q_;

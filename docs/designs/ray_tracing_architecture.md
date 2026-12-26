@@ -274,13 +274,15 @@ or terminal delivered but not consumed) keeps its slot. Only when a staged
 trace is held back and every occupied slot of its core holds a parked trace is
 the lowest one evicted: the core sends SPILLED, writes the slot's 24 rows
 (`VX_RT_SPILL_ROWS`: hit and candidate spans, SBT, hit attribute, object ray,
-candidate key, lane flags) to the spill region through the RTCache, one row
-read and one line-sized part sent per cycle, the walk holding while the RTCache
-refuses a part, and frees the slot once the unit acknowledges. The acknowledgement goes behind every
-CONTINUE the unit already sent; a CONTINUE that reached the trace first calls
-the eviction off. A WAIT that needs the record, or a RESTORE for a held
-CONTINUE, brings the trace back under the same rule: rays reload from staging,
-rows from memory, and the trace parks as it was. This is what makes nested
+candidate key, lane flags) to the spill region through the RTCache, and frees
+the slot once the unit acknowledges. The walk reads and captures each row, then
+sends it one part per cycle (a line-sized part each when the row is wider than a
+line); it holds while the RTCache refuses a part, and no record goes out until
+it ends. The acknowledgement goes behind every CONTINUE the unit already sent;
+a CONTINUE that reached the trace first calls the eviction off. A WAIT that
+needs the record, or a RESTORE for a held CONTINUE, brings the trace back
+under the same rule: rays reload from staging, rows from memory, and the trace
+parks as it was. This is what makes nested
 traces, side-by-side queries and workgroup barriers with traces open
 deadlock-free at P = 1.
 

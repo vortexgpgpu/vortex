@@ -706,6 +706,9 @@ public:
       // A SPILLED notice is the first cycle of its eviction's walk, which
       // booked the port already (evict()); any other notice books a cycle.
       const uint64_t at = notice_at_.front();
+      if (at == 0 && spill_walking()) {
+        break;
+      }
       port.send(notices_.front(), at ? std::max<uint64_t>(at, now_ + 1) - now_
                                      : record_port_.delay(now_, 1));
       notices_.erase(notices_.begin());
@@ -716,7 +719,7 @@ public:
       if (!te.in_use || te.state != TraceState::WRITING || te.write_done_at != 0) {
         continue;
       }
-      if (port.full()) {
+      if (port.full() || spill_walking()) {
         break;
       }
       uint32_t cycles = (te.record.kind == RtuRspKind::CB_YIELD)
@@ -1075,12 +1078,15 @@ public:
     DT(3, "rtu-core restore: trace=" << idx << ", slot=" << te.tslot);
   }
 
+  // An eviction's walk still has rows to send: the record port is its until it
+  // ends, however late the memory port makes it.
+  bool spill_walking() const { return evicting_ >= 0 && ev_part_ < kRtuSpillWalkParts; }
+
   // The eviction walk writes the rows out one part per cycle, each row read out
   // of the window store first; a part the memory port does not take holds the
   // walk until it does.
   void walk_spill_rows() {
-    constexpr uint32_t kParts = VX_RT_SPILL_ROWS * kRtuSpillParts;
-    if (evicting_ < 0 || ev_part_ == kParts) {
+    if (!spill_walking()) {
       return;
     }
     if (ev_part_out_) {
@@ -1090,7 +1096,7 @@ public:
       // the port took it last cycle
       ev_part_out_ = false;
       ++ev_part_;
-      if (ev_part_ == kParts) {
+      if (ev_part_ == kRtuSpillWalkParts) {
         ev_rows_done_at_ = now_;
         record_port_.hold(now_);
         return;
@@ -1196,7 +1202,7 @@ public:
                     uint64_t scene_root, bool setup) {
     Context &cx = contexts_.at(ci);
     RTU_CHECK(!cx.valid && "RTU: a slot's context is still walking");
-    cx = Context{};
+    clear_context(cx);
     cx.valid = true;
     ++bound_contexts_;
     cx.trace = trace;
@@ -1286,9 +1292,10 @@ public:
     uint32_t lat = 0;
     // the run that ends at the step's pass `pos` (counted from one)
     auto run_to = [&](uint32_t pos) -> Context::StepRun & {
+      RTU_CHECK(pos >= placed && "RTU: a walk event placed behind a later one");
       if (cx.runs.empty() || pos > placed) {
         RTU_CHECK(pos > placed && "RTU: a walk step parks or commits before its first pass");
-        cx.runs.push_back({pos - placed, 0, 0});
+        cx.runs.push_back({pos - placed});
         placed = pos;
       }
       return cx.runs.back();
@@ -1352,7 +1359,7 @@ public:
       ++steps;
     }
     if (steps > placed) {
-      cx.runs.push_back({steps - placed, 0, 0});
+      cx.runs.push_back({steps - placed});
     }
     DT(3, "rtu-probe: trace=" << cx.trace << ", lane=" << cx.lane << ", nodes=" << nodes
                               << ", box=" << box << ", leaves=" << leaves << ", tri=" << tri << ", inst=" << inst
@@ -1487,12 +1494,20 @@ public:
     if (busy) ++perf_stats_.walker_busy_ticks;
   }
 
+  // A context starts over empty, keeping its step-run buffer.
+  static void clear_context(Context &cx) {
+    std::vector<Context::StepRun> runs = std::move(cx.runs);
+    runs.clear();
+    cx = Context{};
+    cx.runs = std::move(runs);
+  }
+
   // A ray that has finished releases its context immediately.
   void retire_context(Context& cx) {
     TraceEntry &s = traces_.at(cx.trace);
     RTU_CHECK(s.ctx_pending > 0 && "RTU: context retiring against an idle trace");
     --s.ctx_pending;
-    cx = Context{};
+    clear_context(cx);
     --bound_contexts_;
   }
 

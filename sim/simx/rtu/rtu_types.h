@@ -412,6 +412,7 @@ static_assert((kRtuSpillParts & (kRtuSpillParts - 1)) == 0,
 // a row is read out of the window store and captured before its parts go out
 constexpr uint32_t kRtuSpillRowReadCycles = 2;
 constexpr uint32_t kRtuSpillWalkCycles = 1 + (kRtuSpillRowReadCycles + kRtuSpillParts) * VX_RT_SPILL_ROWS;
+constexpr uint32_t kRtuSpillWalkParts = VX_RT_SPILL_ROWS * kRtuSpillParts;
 // A trace brought back with candidates parked reloads their walk state once its
 // rows are in: a cycle to ask for the record port and one to claim it, a read
 // and a capture for each of three rows, then a cycle per lane to load it.
