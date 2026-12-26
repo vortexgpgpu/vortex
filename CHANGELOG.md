@@ -18,6 +18,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[H200 memory profiles](docs/simulation.md).** `h200s` exercises a single stack and `h200g2` connects two groups
   to dedicated L2 slices.
   *Why:* Test concurrent copies and shared-memory traffic at two channel counts.
+- **H200 builds in the logic gate (`gpu_h200s`, `gpu_h200g2`, opt-in).** h200s at one SM on the AFU top, h200g2 at four SMs
+  on the Vortex top, which keeps slice binding. *Why:* the H200 memory system had no depth or area gate.
+- **Full-width H200 networks in the logic gate (`llc_h200g2`, `noc_h200g2`, new `noc` DUT).** `VX_llc_top` binds slices as
+  `VX_cluster` does. *Why:* the four-SM build narrows the L2 bypass crossbars and the group switch's delivery counters.
+- **H200 memory mechanisms in `sim_variants` (`lmem-rows`, `dxa-ports-noc`).** *Why:* no SimX/RTL cycle gate covered the
+  LMEM row engines, DXA ports with row packing, SM groups or slice binding.
 - **Per-block LMEM stores (`VX_CFG_LMEM_WR_ROW_ENABLE`).** *Why:* stores to disjoint banks can issue together.
   Independent stores matched multi-request mode at 22.6% fewer RTL cycles than the default.
   See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
@@ -233,6 +239,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[FPGA TFR latency by format](docs/designs/tensor_core_fused_dot_product_unit.md#410-fpga-latency-by-format-mix).**
   On Vivado and Quartus `VX_CFG_TCU_LATENCY` follows the enabled formats, 5 to 10; ASIC and simulation are unchanged.
   *Why:* each format mix closes 300 MHz; the every-format `tcu_fedp` entry goes from 244.4 MHz at 6 to 301.3 MHz at 10.
+- **[DXA row packing](docs/designs/dxa_async_copy_multicast.md) pairs beats within groups of four workers.**
+  *Why:* each worker buffers its writes, so no ready runs from the arbiter back into it: h200s GPU's DXA unit 51 to 16 levels,
+  arbiter paths 10. One-SM `dxa_copy -d2`: 37,641 RTL cycles with packing, 46,894 without.
 - **XRT kernel profiling is `PROFILE_KERNEL`, no longer `PROFILE`** (`hw/syn/xilinx/xrt`). Set `PROFILE_KERNEL=1` to add it.
   *Why:* `PROFILE` names the hardware profile, so every image of a profile-configured tree was built with kernel profiling.
 - **[`rtx5080` graphics units](docs/simulation.md#hardware-profiles) as GB203's.** One sampler and raster engine,
@@ -241,9 +250,16 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[`sim_gate`](docs/designs/continuous_integration.md#33-sim_gate) replaces `perf_gate` and `model_parity`.** Four suites on one
   `fullgpu64` image (XLEN 64); profiles nightly in `sim_parts`; baselines per XLEN in `ci/baselines/sim_gate/`, re-recorded.
   *Why:* One run checks cost and model accuracy on the configuration the advanced features ship in.
-- **SimX timing.** Independent execution blocks can advance separately within a single batch. Cache queues use the configured
-  depths, and hits and bypass responses share an output grant.
-  *Why:* Match RTL backpressure and contention even in the default configuration.
+- **SimX dispatch and caches with the new options off.** With all issue slots in one batch, a block starts its next instruction
+  without waiting for the batch. Bank-to-memory queues hold max(2 x latency, dirty lines) + MREQ, MRSQ sizes the memory-response
+  input and CRSQ the bank responses, which register ready. *Why:* Match RTL backpressure in existing configurations.
+- **SimX non-cacheable layer (D-cache, L2, L3).** Hits and uncached replies alternate for one grant across all ports. Uncached
+  replies take one more cycle and flush replies one fewer; the hit delay moves from the output into the bank crossbar, and
+  read-merged replies join the same grant. *Why:* The RTL bypass and the cache share one registered response port.
+- **SimX D-cache clients, cache clusters and DXA.** A private multichannel D-cache with read merging gives each channel 2 response
+  slots, not 3. Two caches on one memory arbiter add a response cycle. DXA counters are per socket. *Why:* Match RTL registers.
+- **SimX one-port DXA and DRAM reset.** A worker that loses the LMEM write port still latches its next drain slot. A launch reset
+  runs Ramulator until it drains the requests it accepted. *Why:* Match the RTL worker, and keep no DRAM command across a launch.
 
 - **TCU selectors.** Move backend selection from `VX_CFG_TCU_TYPE` to `VX_CFG_TCU_FEDP_TYPE` (default `TFR`). Use the former
   for the ISA (`WMMA`, the default, `WGMMA` or `UMMA`). Replace `-DVX_CFG_TCU_WGMMA_ENABLE` with `-DVX_CFG_TCU_TYPE_WGMMA`.

@@ -244,7 +244,7 @@ the image enables is under test and the build is shared by every case
 | `sim_simt` | `ci/testcases/sim_simt.yaml` | SIMT kernels: GEMM, GEMV, stencil, softmax, atomics, shuffles, the global barrier, pointer chase |
 | `sim_tensor` | `ci/testcases/sim_tensor.yaml` | WMMA, WGMMA (fp16, int8, MX, sparse), DXA copy and multicast |
 | `sim_graphics` | `ci/testcases/sim_graphics.yaml` | the fixed-function pipeline (draw3d, TEX, raster, OM) and ray tracing |
-| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), or one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`) |
+| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), a memory mechanism it leaves off (the LMEM row engines; DXA ports and row packing through SM groups to a slice-bound L2), or one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`) |
 
 A suite runs when the diff touches what its cases name (`--gate-changed-from`
 on a push or pull request), and always on the weekly full run. `testcase.py
@@ -695,6 +695,22 @@ machine (Beacon bf6d2b5ac); none fits a 16 GB hosted runner. The builds use 4
 cores: the core count widens only the arbiters and crossbars, and in an
 earlier sweep of 1 to 8 cores the deepest path was the same at every count,
 while memory grows with it.
+The group also holds the H200 memory system. `gpu_h200s` is one SM of the
+`h200s` profile at the `top` DUT. `gpu_h200g2` is four SMs of `h200g2` in two
+groups with two uplinks each and the profile's 32 L2 slices. The AFU tops
+refuse slice binding, so it builds the `vortex` DUT, without the command
+processor. `llc_h200g2` and `noc_h200g2` build the full `h200g2` L2, whose
+bypass crossbars take the uplinks of 32 SMs, and one group's 64-port switch:
+the networks the four SMs narrow. Each was measured once on each platform
+(Beacon bf6d2b5ac, one build per job; peak is the job's):
+
+| build | fpga time | fpga peak | asic time | asic peak | fpga end points |
+|---|---|---|---|---|---|
+| `gpu_h200s` | 10 min | 13.3 GiB | 14 min | 11.9 GiB | 3.1 M |
+| `gpu_h200g2` | 15 min | 16.7 GiB | 16 min | 23.7 GiB | 10.2 M |
+| `llc_h200g2` | 38 min | 20.4 GiB | 36 min | 20.4 GiB | 2.9 M |
+| `noc_h200g2` | 1 min | 6.6 GiB | 1 min | 7.7 GiB | 0.8 M |
+
 The group is opt-in in the gate (`ci/logic_gate.py -b gpu -j 1`) and its own
 tier, `timing_gpu`, in the catalog, so no CI sweep picks it up.
 

@@ -165,7 +165,10 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     for (genvar i = 0; i < `VX_CFG_NUM_DXA_CORES; ++i) begin : g_workers
         VX_dxa_worker #(
             .INSTANCE_ID(`SFORMATF(("%s-worker%0d", INSTANCE_ID, i))),
-            .GMEM_TAG_WIDTH (WORKER_GMEM_TAG_WIDTH)
+            .GMEM_TAG_WIDTH (WORKER_GMEM_TAG_WIDTH),
+            // Row packing arbitrates registered beats: each worker buffers its
+            // own writes, so its drain sees a registered ready.
+            .SMEM_OUT_BUF   ((DXA_LMEM_PARTS > 1) ? 3 : 0)
         ) worker (
             .clk            (clk),
             .reset          (reset),

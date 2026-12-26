@@ -79,6 +79,18 @@ tests:
     via: script
     run: "make -C hw/unittest/mem_scheduler run"
     touches: [hw/rtl/libs/VX_mem_scheduler.sv, hw/unittest/mem_scheduler]
+  # The DXA row-packing arbiter behind its registered worker buffers against a
+  # cycle model of its group rule, under random beats and output stalls: the
+  # same ready, valid and write every cycle, and every beat written once. Five
+  # inputs and two parts a row, then six inputs (groups of four and two) and
+  # four parts a row.
+  - id: hw-dxa-lmem-arb
+    via: script
+    xlen: [64]
+    run: >-
+      make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run &&
+      make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=6 ARB_PARTS=4
+    touches: [hw/rtl/dxa/VX_dxa_lmem_arb.sv, hw/unittest/dxa_lmem_arb]
   # The request-pending counter against its definition (empty exactly when no
   # request is held), over the input/output counts the system builds and wider;
   # its registered-empty form never early and at most one cycle late.

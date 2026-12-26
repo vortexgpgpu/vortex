@@ -18,7 +18,7 @@
 # A DUT's _CFG goes under the build's CONFIGS (build.mk): it enables the DUT's
 # unit, and a build's own flags win over it.
 
-DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom geom_core gfx gfxvm gpu_shell issue kmu llc lmem mem_unit tfu om om_unit raster raster_ez \
+DUTS := cache core cp cp_dma display dxa fpu fpu_unit geom geom_core gfx gfxvm gpu_shell issue kmu llc lmem mem_unit noc tfu om om_unit raster raster_ez \
         rtu scope tcu tcu_fedp tcu_umma tcu_umma_tbuf tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
@@ -61,6 +61,14 @@ cache_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache -I$
 # The last-level cache: VX_cluster's L2 instance with its ports flattened.
 llc_PRJ := VX_llc_top
 llc_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache -I$(UNITTEST_DIR)/llc
+
+# One SM group's switch (VX_CFG_NOC_GROUP_SIZE): VX_cluster's noc_switch with
+# its ports and lanes flattened. Without a profile, groups of one socket. A
+# profile must set VX_CFG_NOC_GROUP_SIZE itself: the DUT has no switch without
+# groups.
+noc_PRJ := VX_noc_switch_top
+noc_CFG  = $(if $(PROFILE),,-DVX_CFG_NOC_GROUP_SIZE=1)
+noc_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(UNITTEST_DIR)/noc_switch
 
 core_PRJ  := VX_core_top
 core_IP   := 1
