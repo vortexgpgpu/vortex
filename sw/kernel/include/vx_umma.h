@@ -92,45 +92,17 @@ inline constexpr uint32_t alloc_cols(uint32_t cols) {
 // Only thread 0 receives the column (other threads' values are undefined) and
 // must publish it to the other warps before they use it.
 inline uint32_t alloc(uint32_t ncols) {
-  uint32_t col;
-  __asm__ volatile(".insn r %1, 6, 5, %0, %2, x0"
-                   : "=r"(col) : "i"(RISCV_CUSTOM0), "r"(ncols) : "memory");
-  return col;
+  return __builtin_riscv_vx_tmem_alloc(ncols);
 }
 
 // tmem.dealloc: frees the CTA's columns. Their MMAs must have completed
 // (tc.commit and a barrier wait).
 inline void dealloc(uint32_t col, uint32_t ncols) {
-  __asm__ volatile(".insn r %0, 7, 5, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(col), "r"(ncols) : "memory");
+  __builtin_riscv_vx_tmem_dealloc(col, ncols);
 }
 
-// Register lists for transfers of NR = 8, 16 or 32 registers: a transfer
-// names x32..x(32+NR-1) as its operands (the uops step through them), so each
-// register is pinned. The instruction names x0 under a one-shot vx_rpfx that
-// sets the rd field's window to 1. VX_FREG_REST_<NR>(M) expands M(1) .. M(NR-1).
-#define VX_FREG_REST_8(M) M(1) M(2) M(3) M(4) M(5) M(6) M(7)
-#define VX_FREG_REST_16(M) VX_FREG_REST_8(M) M(8) M(9) M(10) M(11) M(12) M(13) M(14) M(15)
-#define VX_FREG_REST_32(M) VX_FREG_REST_16(M) M(16) M(17) M(18) M(19) M(20) M(21) M(22) M(23) M(24) M(25) M(26) M(27) M(28) M(29) M(30) M(31)
-
-#define VX_TMEM_LD_PIN(i) register float fr##i __asm__(__VX_HI(i));
-#define VX_TMEM_LD_OUT(i) , "=r"(fr##i)
-#define VX_TMEM_LD_COPY(i) frag.data[i] = fr##i;
-#define VX_TMEM_ST_PIN(i) register float fr##i __asm__(__VX_HI(i)) = frag.data[i];
-#define VX_TMEM_ST_IN(i) , "r"(fr##i)
-
-// One transfer of NR registers; rs2 = x(NR-1) encodes the count.
-#define VX_TMEM_LOAD(NR, LAST)                                                                                                                                                                                                              \
-  VX_TMEM_LD_PIN(0)                                                                                                                                                                                                                         \
-  VX_FREG_REST_##NR(VX_TMEM_LD_PIN) __asm__ volatile(__VX_PFX_RD ".insn r %[insn], %[f3], 5, x0, %[taddr], x" #LAST : "=r"(fr0)VX_FREG_REST_##NR(VX_TMEM_LD_OUT) : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(F3), [taddr] "r"(taddr) : "memory"); \
-  VX_TMEM_LD_COPY(0)                                                                                                                                                                                                                        \
-  VX_FREG_REST_##NR(VX_TMEM_LD_COPY)
-
-#define VX_TMEM_STORE(NR, LAST)                                                                                                                                                      \
-  VX_TMEM_ST_PIN(0)                                                                                                                                                                  \
-  VX_FREG_REST_##NR(VX_TMEM_ST_PIN) __asm__ volatile(__VX_PFX_RD ".insn r %[insn], %[f3], 5, x0, %[taddr], x" #LAST : : [insn] "i"(RISCV_CUSTOM0), [f3] "i"(F3), [taddr] "r"(taddr), \
-                                                     "r"(fr0)VX_FREG_REST_##NR(VX_TMEM_ST_IN) : "memory");
-
-// TMEM -> registers x32..x(32+NR-1). taddr's lane is warp_lane() and its column a
+// TMEM -> a group of NR registers the compiler allocates (any aligned group,
+// in any window). taddr's lane is warp_lane() and its column a
 // multiple of frag_cols().
 // LANE_PER_THREAD: thread t gets lane + t % M, register r column
 //   + r * (NT / M) + t / M.
@@ -140,41 +112,30 @@ inline void dealloc(uint32_t col, uint32_t ncols) {
 //   (so the WGMMA context's store_matrix_sync stores it).
 template <uint32_t Shape = LANE_PER_THREAD, typename Frag>
 inline __attribute__((always_inline)) void load(Frag &frag, uint32_t taddr) {
-  constexpr uint32_t F3 = 0 | Shape;
   static_assert(Frag::NR == 8 || Frag::NR == 16 || Frag::NR == 32, "unsupported fragment size");
+  constexpr int kFragment = (Shape == FRAGMENT) ? 1 : 0;
   if constexpr (Frag::NR == 8) {
-    VX_TMEM_LOAD(8, 7)
+    tensor::detail::from_reg_group<8>(frag.data, __builtin_riscv_vx_tmem_ld_8(taddr, kFragment));
   } else if constexpr (Frag::NR == 16) {
-    VX_TMEM_LOAD(16, 15)
+    tensor::detail::from_reg_group<16>(frag.data, __builtin_riscv_vx_tmem_ld_16(taddr, kFragment));
   } else {
-    VX_TMEM_LOAD(32, 31)
+    tensor::detail::from_reg_group<32>(frag.data, __builtin_riscv_vx_tmem_ld_32(taddr, kFragment));
   }
 }
 
-// Registers x32..x(32+NR-1) -> TMEM, in the layout of load().
+// A group of NR registers -> TMEM, in the layout of load().
 template <uint32_t Shape = LANE_PER_THREAD, typename Frag>
 inline __attribute__((always_inline)) void store(uint32_t taddr, const Frag &frag) {
-  constexpr uint32_t F3 = 1 | Shape;
   static_assert(Frag::NR == 8 || Frag::NR == 16 || Frag::NR == 32, "unsupported fragment size");
+  constexpr int kFragment = (Shape == FRAGMENT) ? 1 : 0;
   if constexpr (Frag::NR == 8) {
-    VX_TMEM_STORE(8, 7)
+    __builtin_riscv_vx_tmem_st_8(taddr, tensor::detail::to_reg_group<8>(frag.data), kFragment);
   } else if constexpr (Frag::NR == 16) {
-    VX_TMEM_STORE(16, 15)
+    __builtin_riscv_vx_tmem_st_16(taddr, tensor::detail::to_reg_group<16>(frag.data), kFragment);
   } else {
-    VX_TMEM_STORE(32, 31)
+    __builtin_riscv_vx_tmem_st_32(taddr, tensor::detail::to_reg_group<32>(frag.data), kFragment);
   }
 }
-
-#undef VX_FREG_REST_8
-#undef VX_FREG_REST_16
-#undef VX_FREG_REST_32
-#undef VX_TMEM_LOAD
-#undef VX_TMEM_STORE
-#undef VX_TMEM_LD_PIN
-#undef VX_TMEM_LD_OUT
-#undef VX_TMEM_LD_COPY
-#undef VX_TMEM_ST_PIN
-#undef VX_TMEM_ST_IN
 
 // Stores are posted, so a warp waits for its own to land
 // before a barrier hands their columns to a job.
@@ -233,17 +194,17 @@ namespace umma {
 // tmem::tmem_col, in TMEM; B is in shared memory. A core's tc.mma, tc.cp and
 // tc.commit run in issue order.
 inline void mma(tensor::idesc_t idesc, tensor::smem_matrix_desc a, tensor::smem_matrix_desc b) {
-  __asm__ volatile(".insn r %0, 4, 6, %1, %2, %3" ::"i"(RISCV_CUSTOM0), "r"(b.value), "r"(idesc.value), "r"(a.value) : "memory");
+  __builtin_riscv_vx_tc_mma(idesc.value, a.value, b.value);
 }
 
 inline void mma(tensor::idesc_t idesc, tmem::tmem_col a, tensor::smem_matrix_desc b) {
-  __asm__ volatile(".insn r %0, 4, 6, %1, %2, %3" ::"i"(RISCV_CUSTOM0), "r"(b.value), "r"(idesc.value | (1u << 6)), "r"(a.value) : "memory");
+  __builtin_riscv_vx_tc_mma(idesc.value | (1u << 6), a.value, b.value);
 }
 
 // tc.commit: arrive on barrier `bar`, as one of its `count` participants,
 // once the core's earlier tc.mma and tc.cp ops have completed.
 inline void commit(uint32_t bar, uint32_t count) {
-  __asm__ volatile(".insn r %0, 1, 6, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(bar), "r"(count) : "memory");
+  __builtin_riscv_vx_tc_commit(bar, count);
 }
 
 // tc.cp: copy columns [col, col + cols) of every TMEM lane from `src`
@@ -254,7 +215,7 @@ inline void commit(uint32_t bar, uint32_t count) {
 // src and the copy are whole LMEM bank rows. In order with tc.mma.
 inline void cp(uint32_t col, const void *src, uint32_t cols) {
   uint32_t w = (col & 0xffff) | (cols << 16);
-  __asm__ volatile(".insn r %0, 2, 6, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(w), "r"(tensor::smem_offset(src)) : "memory");
+  __builtin_riscv_vx_tc_cp(w, tensor::smem_offset(src));
 }
 
 } // namespace umma

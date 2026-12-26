@@ -745,7 +745,6 @@ typedef unsigned int __vx_u32x8 __attribute__((vector_size(32)));
 #define __VX_FREGS8(a, b, c, d, e, f, g, h) "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d), \
                                             __VX_HI(e), __VX_HI(f), __VX_HI(g), __VX_HI(h)
 // vx_rpfx rd, rs1, rs2, rs3 windows: the load's rd, the store's rs2.
-// __VX_HI and the prefixes stay defined: vx_umma.h's TMEM transfers use them.
 #define __VX_PFX_RD "vx_rpfx 1, 0, 0, 0\n\t"
 #define __VX_PFX_RS2 "vx_rpfx 0, 0, 1, 0\n\t"
 #endif

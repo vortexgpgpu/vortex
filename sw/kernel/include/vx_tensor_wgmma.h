@@ -407,8 +407,7 @@ public:
   // WG_COMMIT: arrive on a.bar_id, without blocking the warp, once its
   // earlier MMAs have read their operands. Their results need no arrival.
   static __attribute__((always_inline)) void commit(arrival a) {
-    __asm__ volatile(".insn r %0, 3, 2, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(a.bar_id), "r"(a.arg)
-                     : "memory");
+    __builtin_riscv_vx_wg_commit(a.bar_id, a.arg);
   }
 
   // commit_group / wait_group<N> over Depth local barriers.
