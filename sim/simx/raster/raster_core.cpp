@@ -120,6 +120,16 @@ constexpr uint32_t kEzRspLatency = 2;
   std::abort();
 }
 
+// A scissor word packs {max[31:16], min[15:0]}; each field is VX_RASTER_DIM_BITS
+// wide, as the raster unit keeps it, so the bits above are dropped.
+constexpr uint32_t kScissorDimMask = (1u << VX_RASTER_DIM_BITS) - 1u;
+inline uint32_t scissor_lo(uint32_t w) {
+  return RAST_SCISSOR_LO(w) & kScissorDimMask;
+}
+inline uint32_t scissor_hi(uint32_t w) {
+  return RAST_SCISSOR_HI(w) & kScissorDimMask;
+}
+
 // RasterStamp::pos_mask: bits[3:0] = mask, then pos_x and pos_y
 // (VX_RASTER_DIM_BITS-1 bits each).
 constexpr uint32_t kPosBits = frag_stamp::kPosBits;
@@ -958,10 +968,10 @@ private:
     // sorted_pids follows the dense bin-header block; pids_offset is an
     // absolute index into it, so every bin's pid run is one base + off.
     pids_base_ = tbuf_addr_ + uint64_t(tile_count_) * sizeof(graphics::rast_bin_header_t);
-    scissor_left_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_X) & 0xffff;
-    scissor_right_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_X) >> 16;
-    scissor_top_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_Y) & 0xffff;
-    scissor_bottom_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_Y) >> 16;
+    scissor_left_ = scissor_lo(dcrs_.read(VX_DCR_RASTER_SCISSOR_X));
+    scissor_right_ = scissor_hi(dcrs_.read(VX_DCR_RASTER_SCISSOR_X));
+    scissor_top_ = scissor_lo(dcrs_.read(VX_DCR_RASTER_SCISSOR_Y));
+    scissor_bottom_ = scissor_hi(dcrs_.read(VX_DCR_RASTER_SCISSOR_Y));
     msaa_ = dcrs_.read(VX_DCR_RASTER_SAMPLES) == gfx_rast::RAST_MSAA_SAMPLES;
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
@@ -1034,10 +1044,10 @@ private:
                                      (ctx->edges[1].x + ctx->edges[1].y) >> 1,
                                      (ctx->edges[2].x + ctx->edges[2].y) >> 1};
     }
-    ctx->scissor_left = std::max(scissor_left_, RAST_SCISSOR_LO(w[0]));
-    ctx->scissor_right = std::min(scissor_right_, RAST_SCISSOR_HI(w[0]));
-    ctx->scissor_top = std::max(scissor_top_, RAST_SCISSOR_LO(w[1]));
-    ctx->scissor_bottom = std::min(scissor_bottom_, RAST_SCISSOR_HI(w[1]));
+    ctx->scissor_left = std::max(scissor_left_, scissor_lo(w[0]));
+    ctx->scissor_right = std::min(scissor_right_, scissor_hi(w[0]));
+    ctx->scissor_top = std::max(scissor_top_, scissor_lo(w[1]));
+    ctx->scissor_bottom = std::min(scissor_bottom_, scissor_hi(w[1]));
 #if VX_CFG_RASTER_EARLYZ_ENABLED
     uint32_t zbase = kPrimScissorWords + kPrimEdgeWords;
     ctx->zplane.x = graphics::FloatA::make(int32_t(w[zbase + 0]));

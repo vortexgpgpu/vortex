@@ -326,25 +326,43 @@ void SfuUnit::on_tick() {
 	for (uint32_t r = RES_WCTL; r < RES_COUNT; ++r) {
 		for (uint32_t i = 0; i < VX_CFG_NUM_SFU_BLOCKS; ++i) {
 			uint32_t b = (res_rr_[r] + i) % VX_CFG_NUM_SFU_BLOCKS;
-			if (want[b] == r) {
-				winner[r] = b;
-				winner_head[r] = Inputs.at(b).peek();
-				break;
-			}
-		}
-	}
+      bool wants = (want[b] == r);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+      // a block's side beats ask for the RTU request channel as its ops do
+      wants = wants || (r == RES_RTU && rtu_unit_->side_pending(b));
+#endif
+      if (wants) {
+        winner[r] = b;
+        winner_head[r] = Inputs.at(b).empty() ? nullptr : Inputs.at(b).peek();
+        break;
+      }
+    }
+  }
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  // The block holding the request channel sends its side beat ahead of its op.
+  int rtu_side_block = -1;
+  if (winner[RES_RTU] >= 0 && rtu_unit_->send_side(winner[RES_RTU])) {
+    rtu_side_block = winner[RES_RTU];
+  }
+#endif
 
-	// PE switch: peek input, route to the matching sub-unit (WCTL / CSR /
-	// DXA / TEX / OM / RASTER) by op_type, gather to the single result port.
-	for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
-		auto& input = Inputs.at(b);
-		if (input.empty())
-			continue;
-		if (want[b] != RES_NONE && winner[want[b]] != int(b)) {
-			continue; // another block holds the shared resource this cycle
-		}
-		auto& output = Outputs.at(b);
-		auto trace = input.peek();
+  // PE switch: peek input, route to the matching sub-unit (WCTL / CSR /
+  // DXA / TEX / OM / RASTER) by op_type, gather to the single result port.
+  for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
+    auto &input = Inputs.at(b);
+    if (input.empty()) {
+      continue;
+    }
+    if (want[b] != RES_NONE && winner[want[b]] != int(b)) {
+      continue; // another block holds the shared resource this cycle
+    }
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    if (want[b] == RES_RTU && rtu_side_block == int(b)) {
+      continue; // its side beat took the request channel
+    }
+#endif
+    auto &output = Outputs.at(b);
+    auto trace = input.peek();
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
 		// TEX path is async: don't gate on output.full() yet — that check
@@ -614,7 +632,11 @@ void SfuUnit::on_tick() {
       continue;
     }
     auto &input = Inputs.at(winner[r]);
-    if (input.empty() || input.peek() != winner_head[r]) {
+    bool granted = winner_head[r] && (input.empty() || input.peek() != winner_head[r]);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    granted = granted || (r == RES_RTU && rtu_side_block == winner[r]);
+#endif
+    if (granted) {
       res_rr_[r] = (winner[r] + 1) % VX_CFG_NUM_SFU_BLOCKS;
     }
   }
@@ -753,10 +775,11 @@ SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 	if (auto rtu_p = std::get_if<GfxwType>(&trace->op_type)) {
-		if (*rtu_p == GfxwType::TRACE || *rtu_p == GfxwType::CB_RET) {
-			return RES_RTU;
-		}
-	}
+    // a block asks for the request channel only when its op can send a beat
+    if ((*rtu_p == GfxwType::TRACE || *rtu_p == GfxwType::CB_RET || *rtu_p == GfxwType::WAIT) && rtu_unit_->op_ready(trace, block)) {
+      return RES_RTU;
+    }
+  }
 #endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	if (std::get_if<DxaType>(&trace->op_type)) {
