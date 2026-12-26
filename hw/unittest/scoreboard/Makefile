@@ -7,10 +7,10 @@ RTL_DIR := $(VORTEX_HOME)/hw/rtl
 
 SRC_DIR := $(VORTEX_HOME)/hw/unittest/$(PROJECT)
 
-# The configuration comes from CONFIGS (a build is one configuration: clean
-# before changing it), e.g.
-#   make run CONFIGS="-DVX_CFG_EXT_LDST_WIDE_ENABLE"
-CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(ROOT_DIR)/sw
+# The register count and the table shape come from CONFIGS (a build is one
+# configuration: clean before changing it), e.g.
+#   make run CONFIGS="-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_SB_TABLE_SIZE=4 -DVX_CFG_SB_TABLE_SECTOR=8"
+CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(ROOT_DIR)/sw $(CONFIGS)
 
 SRCS := $(SRC_DIR)/main.cpp
 

@@ -171,17 +171,20 @@ run-fpu:
 	$(MAKE) -C fdivsqrt_unit run FLEN=64 LATENCY=32
 	$(MAKE) -C fdivsqrt_unit clean
 
-# The scoreboard's in-use table (VX_scoreboard_table) against a reference
-# model: operand readiness of the staged instruction every cycle, with the FP
-# registers and without, with register groups (wide loads), and at a wider
-# warp and thread shape.
-SB_CONFIGS := \
-	"" \
-	"-DVX_CFG_EXT_F_DISABLE" \
+# The scoreboard's pending-write table (VX_scoreboard_table) against its
+# reference model, in each form: the in-use bits (direct-mapped), and the
+# sectored table at the sizes the register count gives it and small enough to
+# fill, with and without wide loads.
+SB_TABLE_CONFIGS := \
+	"-DVX_CFG_EXT_RWIN_ENABLE" \
 	"-DVX_CFG_EXT_LDST_WIDE_ENABLE" \
-	"-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=32"
+	"-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=128" \
+	"-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256" \
+	"-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_SB_TABLE_SIZE=4" \
+	"-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_SB_TABLE_SIZE=4 -DVX_CFG_SB_TABLE_SECTOR=4" \
+	"-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_SB_TABLE_SIZE=4"
 run-scoreboard:
-	@for c in $(SB_CONFIGS); do \
+	@for c in $(SB_TABLE_CONFIGS); do \
 		$(MAKE) -C scoreboard clean && $(MAKE) -C scoreboard run CONFIGS="$$c" || exit 1; \
 	done
 	$(MAKE) -C scoreboard clean
@@ -466,6 +469,7 @@ run-tcu-dsp:
 
 clean:
 	$(MAKE) -C tcu_umma clean
+	$(MAKE) -C scoreboard clean
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
 	$(MAKE) -C mmu_park clean

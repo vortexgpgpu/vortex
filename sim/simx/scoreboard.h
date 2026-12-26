@@ -24,18 +24,19 @@ namespace vortex {
 
 // Tracks per-warp register reservations between issue and writeback.
 //
-// The default is a per-register scoreboard: one busy bit per register per
-// warp. The VX_CFG_SB_* prototypes track in-flight writes instead:
-// - an in-flight destination table (VX_CFG_SB_TABLE_SIZE) holds the
-//   destinations of issued writes, in place of the busy bits;
-// - the hybrid adds a short-op table (VX_CFG_SB_SHORT_TABLE_SIZE) for the
-//   short ops, the table then holding the long ops only;
-// - sectored entries (VX_CFG_SB_TABLE_SECTOR > 1): a table entry holds an
-//   aligned block of registers with a pending bit per register, so writes in
-//   flight to one block (a fragment, a wide load, neighbouring results) share
-//   an entry.
+// The registers with a write in flight are held as the RTL holds them
+// (VX_scoreboard_table): an in-flight destination table (VX_CFG_SB_TABLE_SIZE
+// entries of VX_CFG_SB_TABLE_SECTOR registers, sized from the register count
+// by default), or one busy bit per register per warp when the table covers
+// every register (direct-mapped) or is off. The other VX_CFG_SB_* knobs are
+// SimX prototype: the hybrid adds a short-op table
+// (VX_CFG_SB_SHORT_TABLE_SIZE) for the short ops, the table then holding the
+// long ops only.
+// A table entry holds an aligned sector of VX_CFG_SB_TABLE_SECTOR registers
+// with a pending bit per register, so writes in flight to one sector (a
+// fragment, a wide load, neighbouring results) share an entry.
 // The per-register bits are kept in every mode as the reference: they are the
-// scoreboard in the default mode, and with VX_CFG_SB_HAZARD_CHECK_ENABLED they
+// scoreboard without a table, and with VX_CFG_SB_HAZARD_CHECK_ENABLED they
 // check that the scheme in use never lets a RAW or WAW through.
 class Scoreboard : public SimObject<Scoreboard> {
 public:

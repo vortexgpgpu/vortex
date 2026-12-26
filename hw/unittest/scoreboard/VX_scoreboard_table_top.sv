@@ -76,7 +76,6 @@ module VX_scoreboard_table_top import VX_gpu_pkg::*; (
         end
     end
 
-    // wb_rd decoded as VX_scoreboard decodes it for every warp's table
 `ifdef WB_GROUP_ENABLE
     wire [3:0] wb_rd_grp = (wb_grp == 2) ? 4'hf : ((wb_grp == 1) ? 4'h3 : 4'h1);
     wire [NUM_REGS-1:0] wb_rd_onehot = NUM_REGS'(wb_rd_grp) << wb_rd;

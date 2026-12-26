@@ -19,8 +19,11 @@ using namespace vortex;
 
 namespace {
 
-constexpr bool kTableMode = (VX_CFG_SB_TABLE_SIZE != 0);
 constexpr bool kShortMode = (VX_CFG_SB_SHORT_TABLE_SIZE != 0);
+// A table that covers every register is direct-mapped: the per-register bits,
+// as the RTL builds it (VX_scoreboard_table).
+constexpr bool kTableCovers = (uint64_t(VX_CFG_SB_TABLE_SIZE) * VX_CFG_SB_TABLE_SECTOR >= MAX_NUM_REGS);
+constexpr bool kTableMode = (VX_CFG_SB_TABLE_SIZE != 0) && (kShortMode || !kTableCovers);
 // Sectored table entries: an aligned block of kSector registers, a pending
 // bit each.
 constexpr uint32_t kSector = VX_CFG_SB_TABLE_SECTOR;
