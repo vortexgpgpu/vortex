@@ -93,7 +93,8 @@ VX_CFG_TEX_FMT_BPTC_ENABLE = true
 # Descriptor-mode depth compare: a vx_tex_cmp may name the warp's descriptor
 # (funct2 bit 1), whose texstate filter word then carries the compare function
 # in three free bits ({15, 31:30}) for the slot's existing compare field; off,
-# a vx_tex_cmp always samples its DCR stage. No added state.
+# a vx_tex_cmp always samples its DCR stage. No added state. With TEX, the
+# device reports it as misa ext bit 29 (VX_ISA_EXT_TEX_DESC_CMP).
 VX_CFG_TEX_DESC_CMP_ENABLE = true
 # Builds the cluster-level rasterizer units that generate fragments and launch them on the cores, with their raster caches.
 VX_CFG_EXT_RASTER_ENABLE = false
@@ -1199,8 +1200,8 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 # Derived: the misa CSR standard-extension bits, encoded from the VX_CFG_EXT_*_ENABLE knobs.
 VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | ($VX_CFG_EXT_F_ENABLED << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
-# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs, from bit 23 where the FPU departs from IEEE 754, and from bit 25 where the TFU outruns the FP divider and square root.
-VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22) | ($VX_CFG_FPU_FTZ << 23) | ($VX_CFG_FPU_RNE_ONLY << 24) | ($VX_CFG_TFU_RCP_FAST << 25) | ($VX_CFG_TFU_RSQRT_FAST << 26)"
+# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs, from bit 23 where the FPU departs from IEEE 754, and from bit 25 where the TFU outruns the FP divider and square root, and bit 29 for the descriptor-mode depth compare.
+VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22) | ($VX_CFG_FPU_FTZ << 23) | ($VX_CFG_FPU_RNE_ONLY << 24) | ($VX_CFG_TFU_RCP_FAST << 25) | ($VX_CFG_TFU_RSQRT_FAST << 26) | (($VX_CFG_EXT_TEX_ENABLED & $VX_CFG_TEX_DESC_CMP_ENABLED) << 29)"
 
 [toolchain]
 ASIC = false
