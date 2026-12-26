@@ -31,6 +31,11 @@
 //
 // A shared-TLB superpage fill lands in the megapage array: a later lookup of
 // another page inside it hits without a walk.
+//
+// Both TLBs keep their translations across a kernel launch, as the RTL's do,
+// and a satp commit flushes them, the same root included: the runtime commits
+// satp again after every page-table change, and that commit is what drops the
+// stale translations.
 
 #include <cstdint>
 #include <cstdlib>
@@ -354,6 +359,87 @@ void test_l2_mega_fill(L2Bench &b) {
   std::cout << "L2 TLB megapage: a later page of the superpage hits" << std::endl;
 }
 
+// One access to FIRST_VPN through the L1 TLB, its miss filled at once; true
+// when it missed.
+bool l1_access(L1Bench &b, const char *what) {
+  uint64_t forwarded = b.cache->count;
+  b.core->req_out.send(MemReq(MemOp::LD, FIRST_VPN << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, 0));
+  for (uint32_t i = 0; i < 64; ++i) {
+    tick();
+    if (!b.l2->held.empty()) {
+      TlbReq req = b.l2->held.pop();
+      b.l2->rsp_out.send(fill_for(req.slot, req.vpn));
+      for (uint32_t j = 0; j < 64 && b.cache->count == forwarded; ++j) {
+        tick();
+      }
+      if (b.cache->count == forwarded) {
+        fail(std::string(what) + ": the missed access was not replayed");
+      }
+      return true;
+    }
+    if (b.cache->count != forwarded) {
+      return false;
+    }
+  }
+  fail(std::string(what) + ": the access was neither forwarded nor missed");
+}
+
+void test_l1_launch_keep(L1Bench &b) {
+  const uint64_t satp = SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp();
+  b.mmu->set_satp(satp);
+  if (!l1_access(b, "L1 TLB launch")) {
+    fail("L1 TLB launch: a cold page hit");
+  }
+  SimPlatform::instance().reset_launch();
+  if (l1_access(b, "L1 TLB launch")) {
+    fail("L1 TLB launch: a launch dropped a translation");
+  }
+  b.mmu->set_satp(satp);
+  if (!l1_access(b, "L1 TLB launch")) {
+    fail("L1 TLB launch: a satp commit of the same root kept a translation");
+  }
+  std::cout << "L1 TLB launch: a launch keeps the translations, a satp commit drops them" << std::endl;
+}
+
+// One lookup of FIRST_VPN in the shared TLB, its walk answered at once; true
+// when it walked.
+bool l2_lookup(L2Bench &b, const char *what) {
+  TlbReq req;
+  req.vpn = FIRST_VPN;
+  req.client_id = 0;
+  req.slot = 0;
+  b.l1->req_out.send(req);
+  uint64_t answered = b.fills->count;
+  bool walked = false;
+  for (uint32_t i = 0; i < 64 && b.fills->count == answered; ++i) {
+    tick();
+    if (!b.ptw->held.empty()) {
+      TlbReq walk = b.ptw->held.pop();
+      b.ptw->rsp_out.send(fill_for(walk.slot, walk.vpn));
+      walked = true;
+    }
+  }
+  if (b.fills->count == answered) {
+    fail(std::string(what) + ": the lookup was not answered");
+  }
+  return walked;
+}
+
+void test_l2_launch_keep(L2Bench &b) {
+  if (!l2_lookup(b, "L2 TLB launch")) {
+    fail("L2 TLB launch: a cold page hit");
+  }
+  SimPlatform::instance().reset_launch();
+  if (l2_lookup(b, "L2 TLB launch")) {
+    fail("L2 TLB launch: a launch dropped a translation");
+  }
+  b.l2->flush();
+  if (!l2_lookup(b, "L2 TLB launch")) {
+    fail("L2 TLB launch: a satp commit kept a translation");
+  }
+  std::cout << "L2 TLB launch: a launch keeps the translations, a satp commit drops them" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -361,11 +447,16 @@ int main() {
   L1RateBench l1_rate;
   L2Bench l2;
   L2Bench l2_mega;
+  L1Bench l1_launch;
+  L2Bench l2_launch;
   SimPlatform::instance().reset();
   test_l1_miss_issue(l1);
   test_l1_hit_rate(l1_rate);
   test_l2_walk_issue(l2);
   test_l2_mega_fill(l2_mega);
+  // A launch resets every unit, so these run last.
+  test_l1_launch_keep(l1_launch);
+  test_l2_launch_keep(l2_launch);
   std::cout << "PASSED" << std::endl;
   return 0;
 }
