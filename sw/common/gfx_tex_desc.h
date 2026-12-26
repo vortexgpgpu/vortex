@@ -28,7 +28,8 @@
 //   FORMAT  = format (the VX_TEX_FORMAT_* code, as VX_DCR_TEX_FORMAT and the
 //             TEX format extension number it: 7 bits)
 //   FILTER  = filter's tap and mip-linear bits and reduction [9:8] (the
-//             VX_DCR_TEX_FILTER encoding; descriptor mode takes no compare)
+//             VX_DCR_TEX_FILTER encoding), and with VX_CFG_TEX_DESC_CMP_ENABLE
+//             the compare function from the HW_CMP bits, for a vx_tex_cmp
 //   WRAP    = wrap ({wrap_v << 16 | wrap_u}, the VX_DCR_TEX_WRAP encoding)
 //   BORDER  = border
 //   MIPOFF  = mip_off[l] + (base & 63)

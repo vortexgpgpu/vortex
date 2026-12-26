@@ -33,6 +33,9 @@ typedef struct {
   // -F with -M: neighbouring pixels (the lanes of a quad) take different
   // layers and levels (fmt_tex_op), as at a cube edge or a level boundary.
   uint32_t fmt_mix;
+  // -z with -Z on a device with descriptor-mode compare: the device address of
+  // the depth texture's descriptor (gfx_sw_texstate_t); 0 samples stage 0.
+  uint64_t cmp_desc;
 } kernel_arg_t;
 
 // The -a mode's lod operand for destination pixel (x, y) over base level `lod`:
