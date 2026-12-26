@@ -409,6 +409,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **`VX_CSR_FRAG_MASK` is the sample coverage again; early-Z survivors are `VX_CSR_FRAG_ZMASK` (0xCE5, `vx_frag_zmask()`).**
+  *Why:* as bits [7:4] of `FRAG_MASK` they made a covered 4x pixel read 0xff, which vortexpipe takes as its coverage, so
+  centroid inputs, `gl_SampleMaskIn` and sample-rate shading went wrong under MSAA (`isa-1-s7`, `isa-1-s11`).
 - **CI shards and the cache budget.** A sharded cell downloads the runtimes table its plan split on from the run's artifacts,
   not the cache, and only the default branch saves fsim class stores; the `fsim-cache` job keeps the newest store of each
   cell within 4 GB. *Why:* pull requests saved about 200 MB per cell per push, so the repository's caches passed GitHub's
