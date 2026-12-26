@@ -412,6 +412,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX DCR cache flush.** As in the RTL, each core's flush injector sends a token into its dcache, which forwards it to
+  the L2, L3 and memory; only the caches that forward nothing are walked. *Why:* SimX walked every level on each core's
+  read and memory missed the tokens' reads: `cache_ways`, 2 cores: 126 to 154 reads (RTL 154).
 - **CI jobs that miss the third_party cache build it.** Only the prepare job still saves it. *Why:* master's matrix jobs
   started six hours after `setup` saved the entry, GitHub had evicted it under the 10 GB budget, and 44 jobs ran on the
   bare checkout: no `softfloat_types.h` for SimX, no cvfpu sources for lint.
