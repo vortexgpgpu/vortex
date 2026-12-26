@@ -89,9 +89,6 @@ import VX_tcu_pkg::*;
 `ifdef VX_CFG_TCU_UMMA_ENABLE
     VX_tcu_job_if.block     tcu_job_if [`VX_CFG_NUM_TCU_BLOCKS],
 `endif
-`ifdef VX_CFG_TCU_TMEM_ENABLE
-    VX_tcu_job_if.block     tcu_job_if [`VX_CFG_NUM_TCU_BLOCKS],
-`endif
 
     // scheduler interfaces
     VX_sched_csr_if.slave   sched_csr_if [`VX_CFG_NUM_SFU_BLOCKS],
@@ -187,9 +184,6 @@ import VX_tcu_pkg::*;
     `endif
     `endif
     `ifdef VX_CFG_TCU_UMMA_ENABLE
-        .job_if           (tcu_job_if),
-    `endif
-    `ifdef VX_CFG_TCU_TMEM_ENABLE
         .job_if           (tcu_job_if),
     `endif
     `ifdef TCU_META_ENABLE

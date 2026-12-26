@@ -33,9 +33,6 @@ module VX_scheduler import VX_gpu_pkg::*; #(
 `ifdef VX_TXBAR_ENABLE
     VX_txbar_bus_if.slave   txbar_bus_if,
 `endif
-`ifdef VX_CFG_TCU_TMEM_ENABLE
-    VX_tcu_bar_if.slave     tcu_bar_if,
-`endif
     input wire [`VX_CFG_NUM_WARPS-1:0] committed_warps,
 
     // CTA context writes, to every SFU block's copy
@@ -135,9 +132,6 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         .warp_shared_if  (warp_shared_if),
     `ifdef VX_TXBAR_ENABLE
         .txbar_bus_if    (txbar_bus_if),
-    `endif
-    `ifdef VX_CFG_TCU_TMEM_ENABLE
-        .tcu_bar_if      (tcu_bar_if),
     `endif
         .active_warps    (active_warps),
         .bar_active      (bar_active),

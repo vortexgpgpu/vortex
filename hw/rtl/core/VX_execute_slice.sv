@@ -92,9 +92,6 @@ import VX_tcu_pkg::*;
 `ifdef VX_CFG_TCU_UMMA_ENABLE
     VX_tcu_job_if.block     tcu_job_if,
 `endif
-`ifdef VX_CFG_TCU_TMEM_ENABLE
-    VX_tcu_job_if.block     tcu_job_if,
-`endif
 
     // SFU warp control and CSRs
     VX_warp_shared_if.master warp_shared_if,
@@ -447,9 +444,6 @@ import VX_tcu_pkg::*;
     `endif
     `endif
     `ifdef VX_CFG_TCU_UMMA_ENABLE
-        .job_if           (tcu_job_if),
-    `endif
-    `ifdef VX_CFG_TCU_TMEM_ENABLE
         .job_if           (tcu_job_if),
     `endif
     `ifdef TCU_META_ENABLE

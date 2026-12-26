@@ -1478,14 +1478,6 @@ package VX_gpu_pkg;
         logic [BAR_SIZE_W-1:0] size_m1;   // arrival: participants - 1
     } txbar_t;
 
-`ifdef VX_CFG_TCU_TMEM_ENABLE
-    // tc.commit arrival.
-    typedef struct packed {
-        logic [BAR_ADDR_W-1:0] addr;
-        logic [BAR_SIZE_W-1:0] size_m1;  // arrival count - 1
-    } tcu_bar_t;
-`endif
-
     typedef struct packed {
         logic                         rw;
         logic [VX_DCR_ADDR_WIDTH-1:0] addr;
