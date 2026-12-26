@@ -57,11 +57,22 @@ else
 	TFU_FEATURES :=
 endif
 
-# The wide loads and stores as a compiler extension (vx_flw.d/.q, vx_fsw.d/.q).
+# The wide loads and stores as a compiler extension: vx_flw.d/.q and
+# vx_fsw.d/.q on register groups of 2 and 4 x registers (Zfinx).
 ifneq (,$(filter -DVX_CFG_EXT_LDST_WIDE_ENABLE, $(XCONFIGS)))
 	LDST_WIDE_FEATURES := -Xclang -target-feature -Xclang +xvortexldstwide
 else
 	LDST_WIDE_FEATURES :=
+endif
+
+# The tensor core as a compiler extension: vx_wmma, vx_wgmma and vx_tcu_ld,
+# whose register fields name the fragment and accumulator groups the compiler
+# allocates, and their builtins. A kernel built for a device without the TCU
+# cannot select them, and its image does not claim the extension.
+ifneq (,$(filter -DVX_CFG_EXT_TCU_ENABLE, $(XCONFIGS)))
+	TCU_FEATURES := -Xclang -target-feature -Xclang +xvortextcu
+else
+	TCU_FEATURES :=
 endif
 
 ifeq ($(XLEN),64)
@@ -85,9 +96,7 @@ LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
-# The tensor core instructions and builtins (vx_wmma, vx_wgmma, vx_tcu_ld): the
-# feature only enables them, so every kernel is built with it.
-LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortextcu
+LLVM_CFLAGS += $(TCU_FEATURES)
 LLVM_CFLAGS += $(TFU_FEATURES)
 LLVM_CFLAGS += $(LDST_WIDE_FEATURES)
 # No errno from libm on the device: fmaf, sqrtf and the like compile inline
