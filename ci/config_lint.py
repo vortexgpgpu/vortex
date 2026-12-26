@@ -49,7 +49,7 @@ PINNED_PROFILES = ("u55c",)
 EXCLUDED = {
     "VX_CFG_SB_HAZARD_CHECK_ENABLE": {
         "category": "no RTL",
-        "reason": "a SimX prototype of reduced dependency tracking; the RTL does not build it"},
+        "reason": "a SimX debug check of the scoreboard; the RTL does not build it"},
     "VX_CFG_EXT_D_ENABLE": {
         "category": "xlen", "xlen": 32,
         "reason": "D follows XLEN 64; a 32-bit hart has no FP64 registers"},

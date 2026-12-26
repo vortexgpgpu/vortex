@@ -19,11 +19,10 @@ using namespace vortex;
 
 namespace {
 
-constexpr bool kShortMode = (VX_CFG_SB_SHORT_TABLE_SIZE != 0);
 // A table that covers every register is direct-mapped: the per-register bits,
 // as the RTL builds it (VX_scoreboard_table).
 constexpr bool kTableCovers = (uint64_t(VX_CFG_SB_TABLE_SIZE) * VX_CFG_SB_TABLE_SECTOR >= MAX_NUM_REGS);
-constexpr bool kTableMode = (VX_CFG_SB_TABLE_SIZE != 0) && (kShortMode || !kTableCovers);
+constexpr bool kTableMode = (VX_CFG_SB_TABLE_SIZE != 0) && !kTableCovers;
 // Sectored table entries: an aligned block of kSector registers, a pending
 // bit each.
 constexpr uint32_t kSector = VX_CFG_SB_TABLE_SECTOR;
@@ -53,8 +52,7 @@ Scoreboard::Scoreboard(const SimContext& ctx, const char* name)
   , in_use_regs_(VX_CFG_NUM_WARPS)
   , in_use_fcsr_(VX_CFG_NUM_WARPS, 0)
   , in_use_fflags_acc_(VX_CFG_NUM_WARPS, 0)
-  , tables_(VX_CFG_NUM_WARPS)
-  , short_tables_(VX_CFG_NUM_WARPS) {
+  , tables_(VX_CFG_NUM_WARPS) {
   for (auto& in_use_reg : in_use_regs_) {
     in_use_reg.resize((int)RegType::Count);
   }
@@ -73,9 +71,6 @@ void Scoreboard::on_reset() {
   std::fill(in_use_fcsr_.begin(), in_use_fcsr_.end(), 0);
   std::fill(in_use_fflags_acc_.begin(), in_use_fflags_acc_.end(), 0);
   for (auto& table : tables_) {
-    table.clear();
-  }
-  for (auto& table : short_tables_) {
     table.clear();
   }
   owners_.clear();
@@ -166,58 +161,13 @@ void Scoreboard::on_tick() {
       case Track::Table:
         table_remove(tables_.at(r.wid), r.reg);
         break;
-      case Track::Short:
-        table_remove(short_tables_.at(r.wid), r.reg);
-        break;
       }
     }
     pending_releases_.pop_front();
   }
 }
 
-Scoreboard::OpClass Scoreboard::op_class(const instr_trace_t* trace) {
-  switch (trace->fu_type) {
-  case FUType::ALU:
-    if (auto mdv = std::get_if<MdvType>(&trace->op_type)) {
-      switch (*mdv) {
-      case MdvType::DIV:
-      case MdvType::DIVU:
-      case MdvType::REM:
-      case MdvType::REMU:
-        return kAluDiv;
-      default:
-        break;
-      }
-    }
-    return kAluShort;
-  case FUType::FPU:
-    if (auto fpu = std::get_if<FpuType>(&trace->op_type)) {
-      if (*fpu == FpuType::FDIV || *fpu == FpuType::FSQRT) {
-        return kFpuDiv;
-      }
-    }
-    return kFpuShort;
-  case FUType::LSU:
-    return kLsu;
-  case FUType::SFU:
-    if (std::holds_alternative<CsrType>(trace->op_type)
-     || std::holds_alternative<WctlType>(trace->op_type)) {
-      return kCsr;
-    }
-    return kSfu;
-#ifdef VX_CFG_EXT_TCU_ENABLE
-  case FUType::TCU:
-    return kTcu;
-#endif
-  default:
-    std::abort();
-  }
-}
-
-Scoreboard::Track Scoreboard::track_of(const instr_trace_t* trace) {
-  if (kShortMode && !is_long(trace)) {
-    return Track::Short;
-  }
+Scoreboard::Track Scoreboard::track_of() {
   if (kTableMode) {
     return Track::Table;
   }
@@ -280,13 +230,10 @@ bool Scoreboard::table_full(const instr_trace_t* trace) const {
   if (!trace->wb) {
     return false;
   }
-  switch (track_of(trace)) {
+  switch (track_of()) {
   case Track::Table:
     return !sector_live(tables_.at(trace->wid), trace->dst_reg)
         && at_capacity(tables_.at(trace->wid), VX_CFG_SB_TABLE_SIZE);
-  case Track::Short:
-    return !sector_live(short_tables_.at(trace->wid), trace->dst_reg)
-        && at_capacity(short_tables_.at(trace->wid), VX_CFG_SB_SHORT_TABLE_SIZE);
   default:
     return false;
   }
@@ -303,14 +250,11 @@ Scoreboard::Block Scoreboard::blocked(const instr_trace_t* trace) const {
   if ((in_use_fflags_acc_.at(trace->wid) >= kFflagsAccMax) && (instr.fcsr_writes() & Instr::FCSR_FFLAGS_ACC)) {
     return Block::Fcsr;
   }
-  if (!kTableMode && !kShortMode) {
+  if (!kTableMode) {
     return this->bits_busy(trace) ? Block::Dependency : Block::None;
   }
-  // The hardware sees the tables only.
-  auto block = table_block(short_tables_.at(trace->wid), trace);
-  if (block == Block::None) {
-    block = table_block(tables_.at(trace->wid), trace);
-  }
+  // The hardware sees the table only.
+  auto block = table_block(tables_.at(trace->wid), trace);
   if (block != Block::None) {
     return block;
   }
@@ -329,11 +273,7 @@ void Scoreboard::count_stall(Block cause, const instr_trace_t* trace) {
     }
     break;
   case Block::TableFull:
-    if (track_of(trace) == Track::Short) {
-      ++stats_.short_full_stalls;
-    } else {
-      ++stats_.table_full_stalls;
-    }
+    ++stats_.table_full_stalls;
     break;
   default:
     break;
@@ -404,19 +344,13 @@ void Scoreboard::reserve(instr_trace_t* trace) {
     assert(k != 0 || owners_.count(reg_id) == 0);
     owners_[reg_id] = trace;
   }
-  switch (track_of(trace)) {
+  switch (track_of()) {
   case Track::Bits:
     break;
   case Track::Table: {
     auto& table = tables_.at(trace->wid);
     table_add(table, trace);
     stats_.table_peak = std::max<uint32_t>(stats_.table_peak, table.size());
-    break;
-  }
-  case Track::Short: {
-    auto& table = short_tables_.at(trace->wid);
-    table_add(table, trace);
-    stats_.short_peak = std::max<uint32_t>(stats_.short_peak, table.size());
     break;
   }
   }
@@ -431,10 +365,10 @@ void Scoreboard::release(instr_trace_t* trace) {
   uint64_t due = SimPlatform::instance().cycles() + kReleaseDelay;
   // The first register frees the instruction's entry; a wide load's other
   // registers clear their reference bits (and, sectored, their pending bits).
-  pending_releases_.push_back({trace->wid, trace->dst_reg, 0, due, track_of(trace)});
+  pending_releases_.push_back({trace->wid, trace->dst_reg, 0, due, track_of()});
   for (uint32_t k = 1, n = dst_count(trace); k < n; ++k) {
     pending_releases_.push_back({trace->wid, {trace->dst_reg.type, trace->dst_reg.idx + k}, 0, due,
-                                 kSectored ? track_of(trace) : Track::Bits});
+                                 kSectored ? track_of() : Track::Bits});
   }
   this->tick_wake();
 }
@@ -489,5 +423,4 @@ void Scoreboard::dump_tables(std::ostream& os, uint32_t wid) const {
     os << " }" << std::endl;
   };
   dump("table", tables_.at(wid));
-  dump("short", short_tables_.at(wid));
 }

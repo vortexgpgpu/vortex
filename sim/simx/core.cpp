@@ -1757,13 +1757,10 @@ public:
 #endif
   }
 
-  // Dependency-tracking prototypes (VX_CFG_SB_*): stall cycles by cause,
-  // summed over warps, and table peaks.
-  static constexpr bool kSbStudy = VX_CFG_SB_TABLE_SIZE || VX_CFG_SB_SHORT_TABLE_SIZE
-                                || VX_CFG_SB_HAZARD_CHECK_ENABLED;
-
+  // With the scoreboard hazard check (VX_CFG_SB_HAZARD_CHECK_ENABLE, debug):
+  // stall cycles by cause, summed over warps, and the table peak.
   void print_sb_stats() const {
-    if (!kSbStudy) {
+    if (!VX_CFG_SB_HAZARD_CHECK_ENABLED) {
       return;
     }
     const auto &s = scoreboard_->stats();
@@ -1771,8 +1768,7 @@ public:
     line << "sb-stats: " << simobject_->name()
          << " dep_stalls=" << s.dep_stalls << " false_dep_stalls=" << s.false_dep_stalls
          << " table_full_stalls=" << s.table_full_stalls
-         << " short_full_stalls=" << s.short_full_stalls
-         << " table_peak=" << s.table_peak << " short_peak=" << s.short_peak
+         << " table_peak=" << s.table_peak
          << " instrs=" << perf_stats_.instrs << " cycles=" << perf_stats_.cycles;
     std::cout << line.str() << std::endl;
   }

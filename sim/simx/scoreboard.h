@@ -28,10 +28,7 @@ namespace vortex {
 // (VX_scoreboard_table): an in-flight destination table (VX_CFG_SB_TABLE_SIZE
 // entries of VX_CFG_SB_TABLE_SECTOR registers, sized from the register count
 // by default), or one busy bit per register per warp when the table covers
-// every register (direct-mapped) or is off. The other VX_CFG_SB_* knobs are
-// SimX prototype: the hybrid adds a short-op table
-// (VX_CFG_SB_SHORT_TABLE_SIZE) for the short ops, the table then holding the
-// long ops only.
+// every register (direct-mapped) or is off.
 // A table entry holds an aligned sector of VX_CFG_SB_TABLE_SECTOR registers
 // with a pending bit per register, so writes in flight to one sector (a
 // fragment, a wide load, neighbouring results) share an entry.
@@ -56,26 +53,12 @@ public:
     TableFull,  // its write finds no free entry in its table
   };
 
-  // Op classes (VX_CFG_SB_LONG_CLASSES has a bit per class).
-  enum OpClass : uint32_t {
-    kAluShort = 0, // integer, branch, multiply
-    kAluDiv   = 1, // integer divide and remainder
-    kFpuShort = 2, // pipelined FPU ops
-    kFpuDiv   = 3, // FPU divide and square root
-    kLsu      = 4,
-    kSfu      = 5, // texture, transcendental, ray tracing, DXA
-    kTcu      = 6,
-    kCsr      = 7, // CSR and warp-control ops: SFU ops of short fixed latency
-  };
-
   // Stall cycles by cause and table use, summed over the warps.
   struct Stats {
     uint64_t dep_stalls = 0;
     uint64_t false_dep_stalls = 0; // dependency stalls the reference bits do not see
     uint64_t table_full_stalls = 0;
-    uint64_t short_full_stalls = 0;
     uint32_t table_peak = 0;
-    uint32_t short_peak = 0;
   };
 
   Scoreboard(const SimContext& ctx, const char* name);
@@ -115,16 +98,8 @@ public:
 
   const Stats& stats() const { return stats_; }
 
-  // Prints a warp's table entries (prototype modes), for a stall report.
+  // Prints a warp's table entries (table mode), for a stall report.
   void dump_tables(std::ostream& os, uint32_t wid) const;
-
-  // The op class of an instruction or uop.
-  static OpClass op_class(const instr_trace_t* trace);
-
-  // Whether the instruction's write is a long op's (VX_CFG_SB_LONG_CLASSES).
-  static bool is_long(const instr_trace_t* trace) {
-    return (VX_CFG_SB_LONG_CLASSES >> op_class(trace)) & 1;
-  }
 
 protected:
   void on_reset();
@@ -148,7 +123,6 @@ private:
   enum class Track : uint8_t {
     Bits,  // the per-register scoreboard (default mode)
     Table, // an entry of the in-flight destination table
-    Short, // an entry of the short-op table
   };
 
   // A destination table entry: registers idx .. idx+cnt-1 of one type. A
@@ -172,8 +146,8 @@ private:
     Track    track;
   };
 
-  // Where the instruction's write is tracked in the configured mode.
-  static Track track_of(const instr_trace_t* trace);
+  // Where writes are tracked in the configured mode.
+  static Track track_of();
 
   // Whether one of the warp's reference bits covers a register the
   // instruction reads or writes.
@@ -205,7 +179,6 @@ private:
   std::vector<uint8_t> in_use_fcsr_;
   std::vector<uint32_t> in_use_fflags_acc_;
   std::vector<table_t> tables_;
-  std::vector<table_t> short_tables_;
   std::deque<pending_release_t> pending_releases_;
   std::unordered_map<uint32_t, instr_trace_t*> owners_;
   std::unordered_map<uint32_t, uint32_t> commit_counts_;
