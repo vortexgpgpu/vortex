@@ -160,6 +160,13 @@ ready. The engine advances when all blocks have accepted the step.
 At best it advances once per cycle. A read of an accumulator waits for
 an outstanding write to the same fragment.
 
+Steps take a block's core ahead of a warp MMA. The warp MMA gets the
+core only in a cycle with no step presented, which, behind a stream of
+`tc.mma`, comes once per operation, as each operation starts. Its wait is
+therefore bounded but long: one micro-op per operation. In
+`tensor_wg:umma_ops-contend`, one warp MMA of 32 micro-ops behind 1,024
+`tc.mma` waits 7,145 cycles on RTL and 7,140 on SimX (RV32).
+
 ### ④ TMEM
 
 Each block stores the two M steps in separate RAMs. Row `g` in RAM `m`

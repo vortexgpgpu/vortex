@@ -638,12 +638,12 @@ active lane:
 | `is_arrive` | 1: an arrival |
 | `is_done` | 0 (1 marks a copy engine's transaction completion) |
 | `phase` | `rs2[31]`, the phase the program expects |
-| `size_m1` | the arrivals of `rs2` minus one, in `BAR_SIZE_W` bits: the arrivals that complete the generation (at most `NUM_WARPS`) |
+| `size_m1` | the arrivals of `rs2` minus one, in `BAR_SIZE_W` bits: the arrivals that complete the generation (at most `1 << BAR_SIZE_W`; a warp may arrive more than once) |
 
 The updates wait in a 2-entry FIFO. While it is full, the next `WG_COMMIT`
 waits at the block's input, and the micro-ops behind it with it. A simulation
 assertion checks the operands: a local barrier (`rs1[31] = 0`), a slot below
-`NUM_WARPS`, an id below `NUM_BARRIERS`, and 1 to `NUM_WARPS` arrivals.
+`NUM_WARPS`, an id below `NUM_BARRIERS`, and 1 to `1 << BAR_SIZE_W` arrivals.
 
 ### 3.11 ⑪ WG_COMMIT arrivals
 

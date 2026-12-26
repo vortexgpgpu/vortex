@@ -25,6 +25,18 @@ tests:
   app: sgemm_tcu_wg
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
+# Each of the two consumer warps commits every group five times: a group's
+# barrier counts 10 arrivals on a core of 8 warps. WG_COMMIT's count is of arrivals, as a local
+# barrier's is; both models stopped this program when the count was limited to
+# the core's warps.
+- id: sgemm_tcu_wg-ring-commits
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1 -DRING_COMMITS=5
+  args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-3
   via: blackbox
   drivers:

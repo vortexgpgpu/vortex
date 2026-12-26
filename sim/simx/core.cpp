@@ -388,6 +388,8 @@ public:
     sfu->bar_req_out.bind(&scheduler_->barrier_unit().req_in);
     simobject_->pending_alm_empty_out.bind(&sfu->pending_alm_empty_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
+    // The barrier unit ticks before the core: it is created with the scheduler.
+    scheduler_->barrier_unit().active_out.bind(&simobject_->bar_active_in, 0);
     sfu->sched_unlock_out.bind(&simobject_->sched_unlock_in);
     sfu->sched_csr_wr_out.bind(&simobject_->sched_csr_wr_in);
     // The drained level is combinational from the LSU's queue state; the SFU,
@@ -680,6 +682,11 @@ public:
     perf_stats_.active_warps += scheduler_->active_warps().count();
     perf_stats_.stalled_warps += scheduler_->stalled_warps().count();
     ++perf_stats_.sched_idle;
+    // The watchdog does not run while the core is quiescent.
+    auto &bar_active = simobject_->bar_active_in;
+    while (!bar_active.empty()) {
+      bar_active.pop();
+    }
     // The credits do not change while the core is quiescent, so after one
     // update the flags hold still.
     if (!queue_flags_idle_) {
@@ -774,6 +781,11 @@ public:
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
     }
 
+    auto &bar_active = simobject_->bar_active_in;
+    scheduler_->set_bar_active(!bar_active.empty());
+    while (!bar_active.empty()) {
+      bar_active.pop();
+    }
     scheduler_->schedule_end();
   }
 
@@ -2004,6 +2016,7 @@ Core::Core(const SimContext &ctx,
     , branch_ctl_in(this, VX_CFG_NUM_WARPS)
     , warp_ctl_in(this, VX_CFG_NUM_WARPS)
     , bar_unlock_in(this, VX_CFG_NUM_WARPS)
+    , bar_active_in(this, 4)
     , sched_unlock_in(this, VX_CFG_NUM_WARPS)
     , sched_csr_wr_in(this, 2 * VX_CFG_NUM_SFU_BLOCKS)
     , pending_alm_empty_out(this)

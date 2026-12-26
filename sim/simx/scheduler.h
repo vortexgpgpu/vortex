@@ -151,6 +151,8 @@ public:
 
   // Once per cycle, after the picks: clock the registered warp state.
   void schedule_end();
+  // The barrier unit's activity this cycle (RTL bar_active), for the watchdog.
+  void set_bar_active(bool active) { bar_active_ = active; }
   void suspend(uint32_t wid);
   void resume(uint32_t wid);
   // Advance the warp's PC by `inc` bytes (called at decode with 2 or 4
@@ -245,6 +247,7 @@ private:
   // Stall watchdog: consecutive cycles with every active warp stalled, armed
   // by the first CTA launch.
   uint64_t timeout_ctr_ = 0;
+  bool bar_active_ = false;
   bool     timeout_enable_ = false;
   uint32_t ipdom_size_;
   // The pending wspawn, and the request applied this cycle, which joins it
