@@ -707,9 +707,6 @@ protected:
   void on_reset() {
     for (auto& arbiter : arbiters_) {
       arbiter.reset();
-      if constexpr (SharedRow) {
-        arbiter.commit((1u << lg2_num_reqs_) - 1);
-      }
     }
     // A kernel launch clears the epoch state here; the RTL keeps it, its
     // counter running from the device reset.
@@ -717,7 +714,6 @@ protected:
       owed_[o] = 0;
       waiting_[o] = 0;
       owed_arbs_[o].reset();
-      owed_arbs_[o].commit((1u << lg2_num_reqs_) - 1);
     }
   }
 
