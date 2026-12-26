@@ -20,9 +20,6 @@ import struct
 import sys
 import re
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import vx_regpack
-
 # Sections a position-independent link emits for its dynamic relocations. The
 # linker scripts place them after _end; they never load onto the device.
 DYNAMIC_SECTIONS = ('.rela.dyn', '.dynamic', '.dynsym', '.dynstr', '.hash', '.gnu.hash')
@@ -225,23 +222,18 @@ def build_regs_trailer(named, built_for):
     #   [magic     : 8 bytes 'VXREGS\0\0']
     return struct.pack('<III', named, built_for, VORTEX_NOTE_VERSION) + b'VXREGS\0\0'
 
-def get_reg_counts(elf_file, pcs):
-    # Each entry's {Rx:6} in units of 4 registers for its pad field,
-    # 0 when the kernel runs with every register (vx_regpack.py), as it does
-    # when a count does not fit (256 registers through register windows).
-    with open(elf_file, 'rb') as f:
-        data = f.read()
-    try:
-        counts = vx_regpack.kernel_counts(data, pcs)
-    except vx_regpack.DecodeError as e:
-        print("vxbin: warning: {}: {}; the kernel runs with every register".format(elf_file, e),
-              file=sys.stderr)
-        return [0] * len(pcs)
-    def field(r):
-        if r is None or r[0] > 252:
-            return 0
-        return r[0] // 4
-    return [field(r) for r in counts]
+def symtab_regs_field(regs):
+    # A VXSYMTAB entry's regs field, {Rx:6} in units of 4 registers: the
+    # image's register count, the NT_VORTEX_REGS note's `named` (as in the
+    # VXREGS trailer), so every kernel of the image gets the same. 0 means
+    # every register: no note, or a count the field cannot hold (above 252,
+    # e.g. 256 through register windows).
+    if regs is None:
+        return 0
+    named = regs[0]
+    if named <= 0 or named > 252:
+        return 0
+    return (named + 3) // 4
 
 def build_symtab_footer(entries, reg_counts):
     # VXSYMTAB footer layout, parsed by sw/common/vxbin.h:
@@ -346,7 +338,7 @@ def create_vxbin_binary(input_elf, output_bin, objcopy_path):
     footer = b''
     entries = get_kernel_entries(input_elf)
     if entries:
-        footer = build_symtab_footer(entries, get_reg_counts(input_elf, [pc for _, pc in entries]))
+        footer = build_symtab_footer(entries, [symtab_regs_field(regs)] * len(entries))
 
     with open(output_bin, 'wb') as bin_file:
         bin_file.write(header)

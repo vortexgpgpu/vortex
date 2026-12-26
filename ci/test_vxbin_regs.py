@@ -100,3 +100,22 @@ def test_trailer_layout():
     t = vxbin.build_regs_trailer(224, 256)
     assert len(t) == 20 and t.endswith(b'VXREGS\0\0')
     assert struct.unpack('<III', t[:12]) == (224, 256, 1)
+
+
+def test_symtab_regs_field():
+    # {Rx:6} in units of 4 from the image's named count; 0 = every register.
+    assert vxbin.symtab_regs_field(None) == 0
+    assert vxbin.symtab_regs_field((32, 32)) == 8
+    assert vxbin.symtab_regs_field((33, 64)) == 9
+    assert vxbin.symtab_regs_field((252, 256)) == 63
+    assert vxbin.symtab_regs_field((256, 256)) == 0
+    assert vxbin.symtab_regs_field((0, 32)) == 0
+
+
+def test_symtab_footer_carries_regs():
+    entries = [('main', 0x80000000), ('k2', 0x80000100)]
+    f = vxbin.build_symtab_footer(entries, [8, 0])
+    assert f.endswith(b'VXSYMTAB')
+    assert struct.unpack('<I', f[-12:-8]) == (2,)
+    recs = f[len('main') + len('k2'):-12]
+    assert [struct.unpack('<IHHQ', recs[i:i + 16])[2] for i in (0, 16)] == [8, 0]
