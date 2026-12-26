@@ -18,6 +18,23 @@ tests:
   - xrt
   dir: tests/hip
   target: run-{driver}
+# The atomics apps: atomicAdd compiles to AMOs, which the default build leaves
+# out (no A extension), so the run-simx sweep skips them and these cases build
+# them with it.
+- id: hip-histogram
+  via: make-run
+  drivers: [simx]
+  dir: tests/hip/histogram
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_A_ENABLE"
+  est_s: 30
+- id: hip-atomicreduce
+  via: make-run
+  drivers: [simx]
+  dir: tests/hip/atomicreduce
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_A_ENABLE"
+  est_s: 30
 # f32 math: accuracy, and which instructions chipStar and pocl compile it to, on a
 # device without the TFU and with it at neither and both rates (as opencl's
 # fpmath). What runs in software takes the time and sets the split: every kernel
