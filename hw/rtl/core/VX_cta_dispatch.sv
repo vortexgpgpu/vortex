@@ -302,14 +302,15 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     localparam GPR_NC   = `VX_CFG_ISSUE_WIDTH * `VX_CFG_NUM_OPCS;
     localparam GPR_ROWS = `VX_CFG_GPR_ROWS;
     `STATIC_ASSERT ((GPR_ROWS >= GPR_SET_REGS) && ((GPR_ROWS % 4) == 0), ("invalid VX_CFG_GPR_ROWS"))
-    // wide enough for a full set: with windows, 256 registers
-    localparam KREQ_W = `CLOG2(GPR_SET_REGS + 1);
-    wire       kreq_all_regs = (kmu_req.num_regs == '0);
-    wire [KREQ_W-1:0] kreq_r = kreq_all_regs ? KREQ_W'(GPR_SET_REGS) : KREQ_W'(kmu_req.num_regs[7:0]);
-    `UNUSED_VAR (kmu_req.num_regs[15:8])
+    // R, 1..GPR_SET_REGS: the KMU and the raster launch take a DCR count of 0,
+    // or one above the set, as the whole set (kmu_num_regs). A warp takes R
+    // rounded up to whole rows of 4, so it fits iff R <= the rows of its set
+    // rounded down to a multiple of 4.
+    localparam KREQ_W = KMU_NUM_REGS_BITS;
+    wire [KREQ_W-1:0] kreq_r = kmu_req.num_regs;
     wire [`VX_CFG_NUM_WARPS-1:0] warp_fits;
     for (genvar w = 0; w < `VX_CFG_NUM_WARPS; ++w) begin : g_warp_fits
-        assign warp_fits[w] = (32'(kreq_r) <= 32'(GPR_ROWS / (w / GPR_NC + 1)));
+        assign warp_fits[w] = (32'(kreq_r) <= 32'((GPR_ROWS / (w / GPR_NC + 1)) & ~3));
     end
 
     gpr_layout_t gpr_layout_r;
@@ -320,10 +321,12 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             gpr_layout_r.size4   <= GPR_SET_W'(GPR_SET_REGS / 4);
         end else if (layout_load) begin
             warp_fits_r          <= warp_fits;
-            gpr_layout_r.size4   <= GPR_SET_W'(kreq_r >> 2);
+            gpr_layout_r.size4   <= GPR_SET_W'((32'(kreq_r) + 32'd3) >> 2);
         end
     end
     assign gpr_layout = gpr_layout_r;
+    `RUNTIME_ASSERT(~layout_load || ((kreq_r != '0) && (32'(kreq_r) <= 32'(GPR_SET_REGS))),
+        ("%t: %s: a register count of %0d is outside 1..%0d", $time, INSTANCE_ID, kreq_r, GPR_SET_REGS))
 
     // The fitting slots are a prefix of the warp slots. wspawn activates none
     // past them (resident_mask), and VX_CSR_RESIDENT_WARPS reads their count,

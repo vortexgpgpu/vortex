@@ -49,7 +49,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
 `ifdef VX_CFG_TCU_UMMA_ENABLE
     reg [31:0] dcr_tmem_cols;
 `endif
-    reg [15:0] dcr_num_regs;
+    reg [KMU_NUM_REGS_BITS-1:0] dcr_num_regs;
     reg [2:0][CTA_TID_WIDTH-1:0] dcr_warp_step;
     // Cluster shape: CTAs in the same cluster are guaranteed
     // co-resident on the same core. Default (1,1,1) reproduces the
@@ -173,6 +173,12 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
         ("%t: %s: a CTA TMEM budget of %0d columns exceeds the %0d of a core", $time, INSTANCE_ID, dcr_tmem_cols, `VX_CFG_TCU_TMEM_COLS))
 `endif
 
+    // A register count above the device's has no rows to run in: the runtime
+    // refuses one, and the KMU saturates it to every register (kmu_num_regs).
+    `RUNTIME_ASSERT (~(dcr_req_valid && dcr_req_rw && (dcr_req_addr == `VX_DCR_KMU_NUM_REGS))
+                     || (32'(dcr_req_data) <= 32'(GPR_SET_REGS)),
+        ("%t: %s: VX_DCR_KMU_NUM_REGS %0d exceeds the %0d registers per thread", $time, INSTANCE_ID, dcr_req_data, GPR_SET_REGS))
+
     // DCR write logic
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -184,7 +190,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             dcr_tmem_cols   <= '0;
         `endif
             // a launch that never programs it takes a full register set
-            dcr_num_regs    <= '0;
+            dcr_num_regs    <= KMU_NUM_REGS_BITS'(GPR_SET_REGS);
         end else if (dcr_req_valid && dcr_req_rw) begin
             case(dcr_req_addr)
                 // Program startup PC
@@ -214,7 +220,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
                 // TMEM columns a CTA may allocate
                 `VX_DCR_KMU_TMEM_COLS:   dcr_tmem_cols  <= dcr_req_data;
             `endif
-                `VX_DCR_KMU_NUM_REGS:    dcr_num_regs   <= dcr_req_data[15:0];
+                `VX_DCR_KMU_NUM_REGS:    dcr_num_regs   <= kmu_num_regs(32'(dcr_req_data));
                 // Block size (total threads per CTA)
                 `VX_DCR_KMU_BLOCK_SIZE:  dcr_block_size <= dcr_req_data[CTA_TID_WIDTH:0];
                 // Warp steps

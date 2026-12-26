@@ -138,7 +138,9 @@ static_assert(VX_CFG_GPR_ROWS >= GPR_SET_REGS && VX_CFG_GPR_ROWS % 4 == 0,
               "invalid VX_CFG_GPR_ROWS");
 
 uint32_t CtaDispatcher::fitting_warps(uint32_t num_regs) const {
-  uint32_t regs = (num_regs == 0) ? GPR_SET_REGS : (num_regs & 0xff);
+  // 0 is every register (the KMU refuses a count above the set); a warp
+  // takes whole rows of 4
+  uint32_t regs = (num_regs == 0) ? GPR_SET_REGS : (num_regs + 3) / 4 * 4;
   uint32_t fit = (VX_CFG_GPR_ROWS / regs) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS);
   if (fit > num_warps_) {
     fit = num_warps_;

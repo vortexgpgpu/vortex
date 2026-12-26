@@ -21,6 +21,7 @@
 #include "common.h"    // CACHE_BLOCK_SIZE
 #include "occupancy.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -45,9 +46,15 @@ bool force_relocation() {
 // An image that names more x registers per thread than the device has would
 // reach registers the device does not decode. One built for more than the
 // device has but naming no more loads: its code fits, though its build flags
-// do not match the device.
+// do not match the device. A kernel whose symbol-table register count exceeds
+// the device's is refused the same way: the launch would hand the dispatcher
+// a count it has no rows for.
 vx_result_t check_kernel_regs(Device *dev, const vortex::VxImage &img) {
-  if (img.regs_named <= 32 && img.regs_built_for <= 32) {
+  uint32_t sym_regs = 0;
+  for (const auto& s : img.symbols) {
+    sym_regs = std::max<uint32_t>(sym_regs, uint32_t(s.regs) * 4);
+  }
+  if (img.regs_named <= 32 && img.regs_built_for <= 32 && sym_regs <= 32) {
     return VX_SUCCESS;
   }
   uint64_t dev_regs = 0;
@@ -55,9 +62,9 @@ vx_result_t check_kernel_regs(Device *dev, const vortex::VxImage &img) {
   if (r != VX_SUCCESS) {
     return r;
   }
-  if (img.regs_named > dev_regs) {
+  if (img.regs_named > dev_regs || sym_regs > dev_regs) {
     fprintf(stderr, "vortex: kernel needs %u registers per thread, device has %llu\n",
-            img.regs_named, (unsigned long long)dev_regs);
+            std::max(img.regs_named, sym_regs), (unsigned long long)dev_regs);
     return VX_ERR_KERNEL_REGS;
   }
   if (img.regs_built_for > dev_regs) {
@@ -195,9 +202,9 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
     const uint64_t delta = base - img.link_base;
     Module* m = new Module(dev, image, base);
     for (const auto& s : img.symbols) {
-        // Rx in units of 4 registers, to VX_DCR_KMU_NUM_REGS;
-        // 0 runs with every register
-        const uint32_t num_regs = uint32_t(s.regs & 0x3f) * 4;
+        // Rx in units of 4 registers (the parser refuses a field above 63),
+        // to VX_DCR_KMU_NUM_REGS; 0 runs with every register
+        const uint32_t num_regs = uint32_t(s.regs) * 4;
         m->symbols_.push_back({s.name, s.pc + delta, num_regs});
     }
     // A single-kernel vxbin (the regression tests) carries exactly one

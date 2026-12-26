@@ -22,7 +22,8 @@
 //     [align : u32][flags : u32]['VXLAYOUT']
 //   [VXSYMTAB trailer]                                         optional
 //     [names][N x {name_off : u32, name_len : u16, regs : u16, pc : u64}]
-//     regs: {Rx:6} in units of 4 registers; 0 = every register
+//     regs: the kernel's x registers per thread in units of 4 ({Rx:6},
+//     so at most 252); 0 = every register. A value above 63 is invalid.
 //     [N : u32]['VXSYMTAB']
 //   [VXREGS trailer]                                           optional
 //     [named : u32][built_for : u32][version : u32]['VXREGS\0\0']
@@ -146,6 +147,10 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
     const uint8_t* names = bytes + end;
     for (uint32_t i = 0; i < n_syms; ++i) {
       const uint8_t* e = entries + size_t(i) * 16;
+      // a register count the field cannot hold, never read as another
+      if (load<uint16_t>(e + 6) > 63) {
+        return false;
+      }
       img->symbols.push_back({
         std::string(reinterpret_cast<const char*>(names + load<uint32_t>(e + 0)),
                     load<uint16_t>(e + 4)),

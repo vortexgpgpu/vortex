@@ -167,6 +167,17 @@ package VX_gpu_pkg;
         logic [GPR_SET_W-1:0] size4;
     } gpr_layout_t;
 
+    // A launch's register count as the KMU latches it from
+    // VX_DCR_KMU_NUM_REGS: the x registers per thread of its kernel,
+    // 1..NUM_RV_REGS. The DCR's 0 means every register, and a count above
+    // NUM_RV_REGS (which the runtime refuses) saturates to every register:
+    // never fewer rows than the kernel names.
+    localparam KMU_NUM_REGS_BITS = `CLOG2(GPR_SET_REGS + 1);
+    function automatic logic [KMU_NUM_REGS_BITS-1:0] kmu_num_regs(input logic [31:0] dcr);
+        return ((dcr == 0) || (dcr > 32'(GPR_SET_REGS))) ? KMU_NUM_REGS_BITS'(GPR_SET_REGS)
+                                                          : KMU_NUM_REGS_BITS'(dcr);
+    endfunction
+
     // Generic shadow-register namespace. Each bit is a slot that any
     // instruction class may claim for RAW/WAR hazard tracking via the
     // scoreboard's wr_xregs / rd_xregs masks. The decoder maps specific
@@ -1648,7 +1659,7 @@ package VX_gpu_pkg;
     `ifdef VX_CFG_TCU_UMMA_ENABLE
         logic                              tmem;   // TMEM can further restrict CTA admission
     `endif
-        logic [15:0]                       num_regs;  // VX_DCR_KMU_NUM_REGS: Rx in [7:0], 0 = every register
+        logic [KMU_NUM_REGS_BITS-1:0]      num_regs;  // x registers per thread, 1..NUM_RV_REGS (kmu_num_regs)
         kmu_compute_args_t                 args;
     `ifdef KMU_LANE_PAYLOAD_ENABLE
         logic                              has_lane_payload;

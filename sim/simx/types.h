@@ -1450,10 +1450,13 @@ struct WarpCtl {
 
 // The draw kick from the KMU to a cluster's raster engine: a grid-less launch
 // is a draw, and its fragment launches belong to the draw's context and start
-// at the program image base, as a CTA does.
+// at the program image base, as a CTA does. The fragment shader is in the same
+// image, so its launches take the image's register count (VX_DCR_KMU_NUM_REGS,
+// which the RTL raster launch snoops).
 struct FrameKick {
   uint8_t ctx_id;
   uint64_t startup_pc;
+  uint32_t num_regs;
 };
 
 // The RTU and the primitive-order merge observe warp starts: a warp's active

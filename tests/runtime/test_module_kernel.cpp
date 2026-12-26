@@ -15,6 +15,7 @@
 //   - Refcount semantics: kernel keeps its module alive
 //   - Error path: vx_module_get_kernel("nonexistent")
 //   - Multi-symbol via in-memory .vxbin with synthetic VXSYMTAB footer
+//   - Register counts out of range in that footer are refused
 //   - End-to-end launch via vx_enqueue_launch with launch_info.kernel
 //     pointing at a vx_kernel_h
 //
@@ -34,6 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -219,6 +221,78 @@ int test_multi_symbol_footer(vx_device_h dev, const std::string& vxbin) {
     return 0;
 }
 
+// Register counts out of range. A VXSYMTAB entry's regs field is the
+// kernel's x registers per thread in units of 4 ({Rx:6}; 0 = every register).
+// A field the encoding cannot hold (above 63) makes the image invalid, and a
+// count above the device's registers (VX_CAPS_NUM_RV_REGS) is refused with
+// VX_ERR_KERNEL_REGS: neither may load as some other count (a field of 64
+// read modulo 64 would be 0, every register; a count past the dispatcher's
+// width would wrap to 0 rows). The device's own count loads.
+int test_footer_regs_range(vx_device_h dev, const std::string& vxbin) {
+    if (vxbin.empty()) {
+        printf("       (skipped — no .vxbin available)\n");
+        return 0;
+    }
+    std::ifstream ifs(vxbin, std::ios::binary);
+    std::vector<uint8_t> base((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    vortex::VxImage img;
+    EXPECT(vortex::parse_vx_image(base.data(), base.size(), &img), "basic .vxbin parses");
+    uint64_t dev_regs = 0;
+    CHECK_VX(vx_device_query(dev, VX_CAPS_NUM_RV_REGS, &dev_regs));
+
+    // the image with a one-entry footer, "k" at the image base
+    auto with_regs = [&](uint16_t regs) {
+        std::vector<uint8_t> buf = base;
+        buf.push_back('k');
+        uint8_t e[16] = {};
+        const uint32_t name_off = 0;
+        const uint16_t name_len = 1;
+        std::memcpy(e + 0, &name_off, 4);
+        std::memcpy(e + 4, &name_len, 2);
+        std::memcpy(e + 6, &regs, 2);
+        std::memcpy(e + 8, &img.link_base, 8);
+        buf.insert(buf.end(), e, e + 16);
+        const uint32_t n_syms = 1;
+        const uint8_t* n_bytes = reinterpret_cast<const uint8_t*>(&n_syms);
+        buf.insert(buf.end(), n_bytes, n_bytes + 4);
+        const char magic[8] = {'V','X','S','Y','M','T','A','B'};
+        buf.insert(buf.end(), magic, magic + 8);
+        return buf;
+    };
+    auto load = [&](uint16_t regs, vx_module_h* mod) {
+        auto buf = with_regs(regs);
+        return vx_module_load_bytes(dev, buf.data(), buf.size(), mod);
+    };
+
+    vx_module_h mod = nullptr;
+    auto r = load(64, &mod);
+    printf("       regs field 64: %s\n", vx_result_string(r));
+    EXPECT(r != VX_SUCCESS && mod == nullptr, "a regs field above 63 must not load");
+
+    if (dev_regs < 252) {
+        const uint16_t field = (uint16_t)(dev_regs / 4 + 1);
+        mod = nullptr;
+        r = load(field, &mod);
+        printf("       %u registers on a %llu-register device: %s\n", field * 4,
+               (unsigned long long)dev_regs, vx_result_string(r));
+        EXPECT(r == VX_ERR_KERNEL_REGS && mod == nullptr,
+               "a count above the device's registers must be refused");
+    }
+
+    // the device's own count, or the largest the field holds, loads
+    const uint16_t ok_field = (uint16_t)((dev_regs < 252) ? dev_regs / 4 : 63);
+    mod = nullptr;
+    CHECK_VX(load(ok_field, &mod));
+    vx_kernel_h k = nullptr;
+    CHECK_VX(vx_module_get_kernel(mod, "k", &k));
+    uint32_t bx = 0, by = 0, bz = 0;
+    CHECK_VX(vx_kernel_get_max_block_size(k, &bx, &by, &bz));
+    EXPECT(by >= 1, "a kernel within the device's registers fits a warp");
+    CHECK_VX(vx_kernel_release(k));
+    CHECK_VX(vx_module_release(mod));
+    return 0;
+}
+
 // End-to-end launch via vx_kernel_h.
 // vx_enqueue_launch reads the entry PC from vx_launch_info_t.kernel.
 // Verifies launch completes without error.
@@ -290,6 +364,7 @@ int main(int argc, char** argv) {
     RUN(test_module_load_bytes);
     RUN(test_refcount);
     RUN(test_multi_symbol_footer);
+    RUN(test_footer_regs_range);
     RUN(test_launch_via_kernel_handle);
 
     CHECK_VX(vx_device_release(dev));

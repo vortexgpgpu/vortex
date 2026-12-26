@@ -69,7 +69,7 @@ module VX_raster_launch import VX_gpu_pkg::*, VX_raster_pkg::*; #(
 
     // ── DCR-snooped launch descriptor ────────────────────────────────────
     reg [`VX_CFG_XLEN-1:0] startup_pc_r;
-    reg [15:0]             num_regs_r;
+    reg [KMU_NUM_REGS_BITS-1:0] num_regs_r;
     reg [`VX_CFG_XLEN-1:0] frag_entry_r;
     reg [`VX_CFG_XLEN-1:0] frag_param_r;
     `UNUSED_VAR (dcr_write_data[31])
@@ -83,7 +83,7 @@ module VX_raster_launch import VX_gpu_pkg::*, VX_raster_pkg::*; #(
     always @(posedge clk) begin
         if (reset) begin
             startup_pc_r <= '0;
-            num_regs_r   <= '0;
+            num_regs_r   <= KMU_NUM_REGS_BITS'(GPR_SET_REGS);
             frag_entry_r <= '0;
             frag_param_r <= '0;
         end else if (dcr_write_valid) begin
@@ -94,7 +94,7 @@ module VX_raster_launch import VX_gpu_pkg::*, VX_raster_pkg::*; #(
                 `VX_DCR_KMU_STARTUP_ADDR0:    startup_pc_r[31:0] <= dcr_write_data;
                 // The fragment shader is in the same image, so it has the
                 // image's register counts.
-                `VX_DCR_KMU_NUM_REGS:         num_regs_r <= dcr_write_data[15:0];
+                `VX_DCR_KMU_NUM_REGS:         num_regs_r <= kmu_num_regs(32'(dcr_write_data));
             `ifdef VX_CFG_XLEN_64
                 `VX_DCR_KMU_STARTUP_ADDR1:    startup_pc_r[63:32] <= dcr_write_data;
             `endif

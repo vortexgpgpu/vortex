@@ -419,7 +419,7 @@ public:
     frag_param_ = frag_param;
   }
 
-  void frame_kick(uint8_t ctx_id, uint64_t startup_pc) {
+  void frame_kick(uint8_t ctx_id, uint64_t startup_pc, uint32_t num_regs) {
     // Delegated draw launch from the device KMU: the launch follows the draw's
     // whole DCR sequence, so the producer config and FS descriptor are
     // complete. Prime the one-shot kick; tick() starts the producer exactly
@@ -429,6 +429,7 @@ public:
     arm_pending_ = true;
     kick_ctx_id_ = ctx_id;
     startup_pc_ = startup_pc;
+    num_regs_ = num_regs;
   }
 
   // The draw's fragment launches are still being produced, packed or sent.
@@ -2114,6 +2115,7 @@ private:
       req.cluster_dim[d] = 1;
     }
     req.lmem_size = 0;
+    req.num_regs = num_regs_;
     req.block_size = lanes;
     req.is_first_of_cluster = true;
     req.ctx_id = kick_ctx_id_;
@@ -2216,6 +2218,7 @@ private:
   // every fragment launch of the draw belongs to it and starts there.
   uint8_t                    kick_ctx_id_ = 0;
   uint64_t startup_pc_ = 0;
+  uint32_t num_regs_ = 0;
 
   // Static screen-space tile→core ownership. Each global bin index is owned
   // by exactly one core (bin % total_cores_); this cluster's RasterCore walks
@@ -2336,7 +2339,7 @@ RasterCore::~RasterCore() {
 
 void RasterCore::on_reset() { impl_->reset(); }
 void RasterCore::on_tick()  { impl_->tick(); }
-void RasterCore::on_frame_kick(const FrameKick &msg) { impl_->frame_kick(msg.ctx_id, msg.startup_pc); }
+void RasterCore::on_frame_kick(const FrameKick &msg) { impl_->frame_kick(msg.ctx_id, msg.startup_pc, msg.num_regs); }
 
 bool RasterCore::running() const {
   return impl_->running();

@@ -101,6 +101,14 @@ void Kmu::dcr_write(uint32_t addr, uint32_t value) {
     tmem_cols_ = value;
     break;
   case VX_DCR_KMU_NUM_REGS:
+    // The x registers per thread of the launch's kernel, 0 for every register.
+    // A count above the device's has no rows to run in: the runtime refuses
+    // one, and the RTL asserts (and saturates it to every register).
+    if (value > MAX_NUM_REGS) {
+      std::cerr << "Error: VX_DCR_KMU_NUM_REGS " << value << " exceeds the "
+                << MAX_NUM_REGS << " registers per thread" << std::endl;
+      std::abort();
+    }
     num_regs_ = value;
     break;
   case VX_DCR_KMU_BLOCK_SIZE:    block_size_   = value; break;
@@ -127,11 +135,11 @@ void Kmu::start() {
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   if (this->launch_delegated()) {
     for (auto& kick : kick_out) {
-      kick.send({ctx_id_, PC_});
+      kick.send({ctx_id_, PC_, num_regs_});
     }
 #ifdef VX_CFG_EXT_GEOM_ENABLE
     for (auto &kick : geom_kick_out) {
-      kick.send({ctx_id_, PC_});
+      kick.send({ctx_id_, PC_, num_regs_});
     }
 #endif
   }

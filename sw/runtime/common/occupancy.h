@@ -19,7 +19,8 @@ namespace vx {
 
 // Warps of a kernel that a core's register file holds at once. A kernel's
 // warp takes `regs` rows (x registers per thread; 0 = every register, the
-// device's `set_regs` = VX_CAPS_NUM_RV_REGS) of one of `parts` operand
+// device's `set_regs` = VX_CAPS_NUM_RV_REGS, as is a count above it; rounded
+// up to a multiple of 4) of one of `parts` operand
 // collectors of `rows` rows each, and warps interleave across the collectors:
 // warp w takes set w / parts of its collector and fits iff
 // (w / parts + 1) * regs <= rows. So the first (rows / regs) * parts warp
@@ -32,7 +33,9 @@ inline uint64_t gpr_fit_warps(uint64_t num_warps, uint64_t rows, uint64_t parts,
   if (rows == 0 || parts == 0 || set_regs == 0) {
     return num_warps;
   }
-  const uint64_t r = (regs == 0) ? set_regs : regs;
+  // the dispatcher's register count: 0, or a count above the set, is the
+  // whole set; a count takes whole rows of 4
+  const uint64_t r = (regs == 0 || regs > set_regs) ? set_regs : (regs + 3) / 4 * 4;
   const uint64_t fit = (rows / r) * parts;
   return (fit < num_warps) ? fit : num_warps;
 }
