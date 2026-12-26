@@ -295,14 +295,19 @@ multiplier style follows `USE_DSP`, the width and the MUL depth (§4.7).
 `SUBNORM_ENABLE = 0`.
 
 **DIV / SQRT.** [`VX_fdivsqrt_unit.sv`](../../hw/rtl/fpu/VX_fdivsqrt_unit.sv)
-is a carry-save non-restoring radix-2 recurrence sized for the widest format:
+is a carry-save radix-2 SRT recurrence sized for the widest format. Digits
+are {-1, 0, +1}, chosen from a 5-bit estimate of the doubled remainder (the
+top bits of its two carry-save components added), so no step resolves the
+remainder's sign. On-the-fly conversion keeps the result and the result minus
+one unit, each digit set by OR at a fixed place, and CONV picks one by the
+final remainder's sign:
 
 | stage | cycles | work |
 |---|---|---|
 | PRE | 1 | unpack at the active format, left-justify |
 | INI | 1 | initial remainder and divisor, or partial root; result exponent |
-| SRT | 13 (`FLEN 32`), 28 (`FLEN 64`) | two steps per stage |
-| CONV | 1 | carry-save to binary |
+| SRT | 13 (`FLEN 32`), 28 (`FLEN 64`) | two digit steps per stage |
+| CONV | 1 | carry-save to binary; result or result minus one unit by the remainder's sign |
 | NRM | 1 | normalize, round once at the active precision, pack, box |
 
 Latency is 17 or 32 and asserted. In an `FLEN 64` build an F32 divide takes
@@ -673,7 +678,7 @@ the Beacon all-features configuration.
 
 | check | where | covers |
 |---|---|---|
-| leaf units | `hw-fpu` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `make -C hw/unittest run-fpu`) | `fma`, `fdiv`, `fsqrt`, `fcvt`, `fdivsqrt` bit-exact with flags against soft-float, all rounding modes, default and area-reduced configs, F32↔F16 |
+| leaf units | `hw-fpu` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `make -C hw/unittest run-fpu`) | `fma`, `fdiv`, `fsqrt`, `fcvt`, `fdivsqrt` bit-exact with flags against soft-float, all rounding modes, default and area-reduced configs, F32↔F16; `fdivsqrt` also fails unless every reachable SRT DIV digit-selection cell is hit, and its `sqrt-all` mode sweeps every F32 significand |
 | backends end to end | `isa-32f-dsp`, `isa-64d-dsp-fma64`, `isa-32f-std`, `isa-64f-std`, `isa-64d-std` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml)) | rtlsim with the DSP or STD backend on `rv32uf`, `rv64uf`, `rv64ud` |
 | ISA conformance | other `riscv` lanes | decode, front end, writeback (arithmetic from DPI) |
 | NaN handling | `fp_flags-{1,std,dsp}` ([`isa/fp_flags.yaml`](../../ci/testcases/isa/fp_flags.yaml)) | sign injection, min/max, compare on NaNs, every backend |

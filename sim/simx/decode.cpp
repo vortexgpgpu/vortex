@@ -1672,6 +1672,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       IntrLsuArgs la{(VX_CFG_XLEN == 64) ? 3u : 2u, /*stride*/ 0, offset};
       la.wide = uint8_t(words);
       instr->set_args(la);
+      instr->set_dest_count(words);
       break;
     }
     instr->set_args(IntrLsuArgs{width, /*stride*/ 0, offset});

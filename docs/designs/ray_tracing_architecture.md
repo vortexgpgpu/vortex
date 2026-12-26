@@ -276,7 +276,8 @@ or terminal delivered but not consumed) keeps its slot. Only when a staged
 trace is held back and every occupied slot of its core holds a parked trace is
 the lowest one evicted: the core sends SPILLED, writes the slot's 24 rows
 (`VX_RT_SPILL_ROWS`: hit and candidate spans, SBT, hit attribute, object ray,
-candidate key, lane flags) to the spill region through the RTCache, and frees
+candidate key, lane flags: hit, attribute, candidate, object ray, callback
+type, procedural AABB reached) to the spill region through the RTCache, and frees
 the slot once the unit acknowledges. The walk reads and captures each row, then
 sends it one part per cycle (a line-sized part each when the row is wider than a
 line); it holds while the RTCache refuses a part, and no record goes out until
@@ -337,6 +338,18 @@ could hold an earlier one. Child boxes are tested against
 slack, a nearer candidate whose box entry rounds past the held one would be
 pruned. Every resume walks again from the root, so a box pruned for a
 candidate the shader then rejects is visited by the next walk.
+
+**An accepted any-hit candidate ends the lane** unless its re-walk could find
+something. That walk would run with the committed `t` as both its `t_max`
+and its floor. No triangle can pass, because a triangle must satisfy
+`t < t_max` while sitting above the floor. A procedural box can, if it is
+entered exactly at that `t`, because a box is a candidate at `t <= t_max`.
+The walk that offered the candidate saw every box up to its `t`. So the lane
+re-walks only if one of the trace's walks has reached a procedural AABB.
+That bit is one of the lane flags the spill record keeps, so an evicted trace
+gets the shortcut too. The lane also re-walks if it owes a closest-hit callback,
+because the re-walk's end stages that callback. The result is the same as the
+re-walk's; the lane just skips a second full traversal per accepted candidate.
 
 **Outputs.** The commit engine writes hit commits and candidate stagings into
 the *window store* (a `{slot, word}` row RAM, one row per word across all

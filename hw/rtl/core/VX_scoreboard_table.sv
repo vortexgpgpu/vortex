@@ -41,8 +41,8 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     input wire              wb_eop,
     input wire              wb_wb,
     input wire [NUM_REGS_BITS-1:0] wb_rd,
-`ifdef LSU_WIDE_ENABLE
-    // log2 of the registers a wide load writes from wb_rd
+`ifdef WB_GROUP_ENABLE
+    // log2 of the registers of the group written from wb_rd
     input wire [WB_CNT_BITS-1:0] wb_grp,
 `endif
     // wb_rd decoded, shared by every warp's table
@@ -103,8 +103,8 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         end
     end
 
-`ifdef LSU_WIDE_ENABLE
-    // A wide load names rd and the registers after it in its aligned group:
+`ifdef WB_GROUP_ENABLE
+    // A register group names rd and the registers after it, aligned:
     // a register is in a group when it matches rd above the group's low bits.
     function automatic logic [1:0] grp_low(input logic [WB_CNT_BITS-1:0] grp);
         return (grp == 2) ? 2'b11 : ((grp == 1) ? 2'b01 : 2'b00);
@@ -124,7 +124,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         inuse_xregs_n = wb_inuse_xregs;
         if (staging_fire) begin
             if (stg_data.wb) begin
-                inuse_regs_n |= stg_rd_mask; // reserve rd (and a wide load's group)
+                inuse_regs_n |= stg_rd_mask; // reserve rd (and its register group)
             end
             inuse_xregs_n |= stg_data.wr_xregs[XREG_ACC-1:0]; // reserve special regs
         end
@@ -170,8 +170,8 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     // set. The staged instr's busy bits are latched (below).
     wire wb_release = writeback_fire && wb_wb;
     wire [NUM_OPDS-1:0] ibf_opd_busy, stg_opd_busy;
-`ifdef LSU_WIDE_ENABLE
-    // An operand is busy when a register of its group (a wide load's rd: its
+`ifdef WB_GROUP_ENABLE
+    // An operand is busy when a register of its group (a group's rd: its
     // aligned group; any other operand: itself) is in use and this cycle's
     // writeback, whose own group is aligned too, does not release it. Both
     // groups lie in one aligned nibble of registers, so the register file is
@@ -218,7 +218,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     // On fire the staged instr also reserves its rd and wr_xregs. Its
     // successor sees that reservation only through a register it names.
     wire [NUM_OPDS-1:0] ibf_reads_rd;
-`ifdef LSU_WIDE_ENABLE
+`ifdef WB_GROUP_ENABLE
     // an operand of the ibuffer instr overlaps the staged instr's rd group
     for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_ibf_reads_rd
         wire [1:0] low = (i == 0) ? (ibf_grp_low | stg_grp_low) : stg_grp_low;
@@ -244,12 +244,12 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     // by the writeback compare while it waits; the staged operands read no
     // in-use bit. Each bit is the operand's in-use bit before this cycle's
     // release, as a lookup would read it, on every cycle.
-`ifdef LSU_WIDE_ENABLE
+`ifdef WB_GROUP_ENABLE
     for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_stg_busy
         wire [NIB_BITS-1:0] stg_nib = stg_opds[i][NUM_REGS_BITS-1:2];
         wire stg_release = wb_release && (stg_nib == wb_rd[NUM_REGS_BITS-1:2]);
         if (i == 0) begin : g_rd
-            // Several writers can hold a wide load's rd group, so each of its
+            // Several writers can hold registers of rd's group, so each of its
             // registers keeps its own bit, in the group's nibble.
             reg [3:0] busy_r;
             wire [3:0] busy = busy_r & ~({4{stg_release}} & wb_sel);

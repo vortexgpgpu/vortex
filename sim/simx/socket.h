@@ -120,11 +120,11 @@ public:
 
   std::shared_ptr<Core>& core(uint32_t idx);
 
-  // Forwarded cache flush (write-back eviction walk). The walk is a no-op
-  // on write-through caches (`Cache::flush_begin` early-exits); forwarding
-  // ensures a future write-back config exercises the same code path.
+  // DCR cache flush: the cores' dcache flush tokens (Core::dcache_flush_begin);
+  // dcache_flush_done(core_id) is the given core's. The icache, tcache and
+  // rtcache forward no flush, so they are walked.
   void dcache_flush_begin(uint32_t fence_op);
-  bool dcache_flush_done() const;
+  bool dcache_flush_done(uint32_t core_id) const;
   void icache_flush_begin();
   bool icache_flush_done() const;
 #ifdef VX_CFG_EXT_TEX_ENABLE
@@ -151,7 +151,7 @@ public:
   SimPortIn<TlbRsp> &tlb_fill_in(uint32_t mmu);
 
   // The device satp (Cluster::set_mmu_satp): each socket MMU flushes its TLB
-  // on an actual change.
+  // on every commit.
   void set_satp(uint64_t satp);
 #endif
 
