@@ -7,11 +7,13 @@
   python3 -m pytest ci/test_gen_config.py
 
 The resolve cases run the repository's VX_config.toml; the loader cases write a
-small config to a scratch directory.
+small config to a scratch directory. The L1 shape cases also compile the
+generated C++ header, as SimX does.
 """
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -131,6 +133,45 @@ def test_dxa_ports_only_need_socket_capacity_when_dxa_is_enabled():
     gc.resolve_config(VX_CONFIG, "-DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE", xlen=32)
     with pytest.raises(ValueError, match="VX_CFG_DXA_MEM_PORTS"):
         gc.resolve_config(VX_CONFIG, "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_DXA_MEM_PORTS=2", xlen=32)
+
+
+L1_SHAPE_KNOBS = ("VX_CFG_DCACHE_NUM_REQS", "VX_CFG_DCACHE_NUM_BANKS", "VX_CFG_L1_MEM_PORTS")
+
+
+# SimX and the RTL build from the generated header and the CONFIGS overrides;
+# kernels and host code get the resolved cflags. The data cache shape has to
+# come out the same both ways, including where a [[param]] would resolve to 0.
+@pytest.mark.parametrize("xlen, cflags", [
+    (32, ""),
+    (32, "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_EXT_DXA_ENABLE"),
+    (32, "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2"),
+    (32, "-DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE"),
+    (64, "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=16"),
+])
+def test_resolved_l1_shape_matches_the_header_the_simulators_build(tmp_path, xlen, cflags):
+    cxx = shutil.which("c++") or shutil.which("g++")
+    if cxx is None:
+        pytest.skip("no C++ compiler")
+    header = tmp_path / "VX_config.h"
+    subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
+                    "--format=cpp", f"--output={header}"], check=True)
+    probe = tmp_path / "probe.cpp"
+    probe.write_text('#include "VX_config.h"\n#include <cstdio>\nint main() {\n'
+                     + "".join(f'  std::printf("%d\\n", int({k}));\n' for k in L1_SHAPE_KNOBS) + "}\n")
+    exe = tmp_path / "probe"
+    subprocess.run([cxx, "-std=c++17", f"-I{tmp_path}", f"-DVX_CFG_XLEN={xlen}", f"-DVX_CFG_XLEN_{xlen}",
+                    *cflags.split(), str(probe), "-o", str(exe)], check=True)
+    built = [int(v) for v in subprocess.run([str(exe)], capture_output=True, text=True,
+                                            check=True).stdout.split()]
+    resolved = gc.resolve_config(VX_CONFIG, cflags, xlen=xlen).values
+    assert dict(zip(L1_SHAPE_KNOBS, built)) == {k: resolved[k] for k in L1_SHAPE_KNOBS}
+
+
+def test_32_threads_build_two_l1_memory_ports():
+    # 32 lanes x 4 B over 32 B words: 4 coalescer channels on one LSU block,
+    # 4 banks, and the platform's 2 memory banks cap the ports.
+    values = gc.resolve_config(VX_CONFIG, "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_EXT_DXA_ENABLE", xlen=32).values
+    assert [values[k] for k in L1_SHAPE_KNOBS] == [4, 4, 2]
 
 
 SLICE_BIND = "-DVX_CFG_L2_ENABLE -DVX_CFG_L2_SLICE_BIND=1"
