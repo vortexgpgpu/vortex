@@ -132,6 +132,13 @@ module VX_pe_serializer #(
 
     end
 
+    // A PE sees its lanes only in a cycle that carries a request. The PEs use
+    // the mask as their stages' load enable, and a unit's input holds other
+    // requests while it is idle (a sibling unit's operands, or a stale batch),
+    // so an ungated mask has the PEs compute on them for nothing. The result
+    // side is unaffected: it follows the delayed valid.
+    wire [NUM_PES-1:0] pe_mask_valid = pe_mask_out_w & {NUM_PES{valid_in}};
+
     // PE_REG registers what the PEs read (lane mask, operands, shared
     // fields) so they see one batch per cycle from a flop; the valid and mask
     // delay line above (and the tag, when it travels in it) is that much
@@ -144,7 +151,7 @@ module VX_pe_serializer #(
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({pe_mask_out_w, pe_data_out_w, shared_in}),
+        .data_in  ({pe_mask_valid, pe_data_out_w, shared_in}),
         .data_out ({pe_mask_out,   pe_data_out,   pe_shared_out})
     );
 
