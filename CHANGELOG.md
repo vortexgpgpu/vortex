@@ -409,6 +409,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX uncached requests at a cache with one bank per memory port.** The memory arbiter's bypass input holds 2 requests,
+  the output buffer `VX_cache_bypass` passes them to. *Why:* SimX gave it the 16-entry bank request FIFO, so OM exports
+  queued past the D-cache and the core retired its last stores early; `sim_graphics:om` SimX-RTL gap -4.03% to -1.39%.
 - **`VX_CSR_FRAG_MASK` is the sample coverage again; early-Z survivors are `VX_CSR_FRAG_ZMASK` (0xCE5, `vx_frag_zmask()`).**
   *Why:* as bits [7:4] of `FRAG_MASK` they made a covered 4x pixel read 0xff, which vortexpipe takes as its coverage, so
   centroid inputs, `gl_SampleMaskIn` and sample-rate shading went wrong under MSAA (`isa-1-s7`, `isa-1-s11`).
