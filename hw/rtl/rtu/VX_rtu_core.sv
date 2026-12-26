@@ -257,7 +257,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire                       sl_valid;      // ... and came back
     wire [SLOT_W-1:0]          sl_slot;
     wire                       sl_running;
-    wire [NUM_LANES-1:0]       sl_mask, sl_hit, sl_attr, sl_yld, sl_objv;
+    wire [NUM_LANES-1:0]       sl_mask, sl_hit, sl_attr, sl_yld, sl_objv, sl_prs;
     wire [NUM_LANES-1:0][RTU_CB_TYPE_BITS-1:0] sl_cbtype;
     wire                       sd_valid;      // its committed t
     wire [SLOT_W-1:0]          sd_slot;
@@ -268,15 +268,16 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire [31:0]                cl_yld_t, cl_yld_ki, cl_yld_ko;
 
     wire [NUM_SLOTS-1:0]       sch_busy, sch_done, sch_yield;
-    wire [NUM_CTX-1:0]         sch_hit, sch_yld, sch_attrv, sch_objv;
+    wire [NUM_CTX-1:0]         sch_hit, sch_yld, sch_attrv, sch_objv, sch_prs;
     wire [NUM_CTX-1:0][RTU_CB_TYPE_BITS-1:0] sch_cbtype;
     // the same flags slot by slot: a slot's lanes are one slot-indexed select
-    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] sch_hit_s, sch_yld_s, sch_attrv_s, sch_objv_s;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] sch_hit_s, sch_yld_s, sch_attrv_s, sch_objv_s, sch_prs_s;
     wire [NUM_SLOTS-1:0][NUM_LANES-1:0][RTU_CB_TYPE_BITS-1:0] sch_cbtype_s;
     assign sch_hit_s    = sch_hit;
     assign sch_yld_s    = sch_yld;
     assign sch_attrv_s  = sch_attrv;
     assign sch_objv_s   = sch_objv;
+    assign sch_prs_s    = sch_prs;
     assign sch_cbtype_s = sch_cbtype;
     wire [NUM_SLOTS-1:0]       sch_resume;
     wire [NUM_CTX-1:0][RTU_CB_ACTION_BITS-1:0] sch_action;
@@ -334,6 +335,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .slot_load_yld    (sl_yld),
         .slot_load_objv   (sl_objv),
         .slot_load_cbtype (sl_cbtype),
+        .slot_load_prs    (sl_prs),
         .seed_load_valid  (sd_valid),
         .seed_load_slot   (sd_slot),
         .seed_load_data   (sd_data),
@@ -352,6 +354,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .cb_types         (sch_cbtype),
         .obj_vld          (sch_objv),
         .attr_vld         (sch_attrv),
+        .prs_bits         (sch_prs),
         .resume           (sch_resume),
         .action           (sch_action),
         .answered         (sch_answered),
@@ -396,7 +399,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     localparam SP_REQS      = SP_ROWS * SP_PARTS;
     localparam CTAG_VW      = `MAX(CTX_TAG_W, SP_ROW_W + PART_TW);
     localparam CTAG_W       = 1 + CTAG_VW;
-    localparam FLAG_BITS    = 4 + RTU_CB_TYPE_BITS;
+    localparam FLAG_BITS    = 5 + RTU_CB_TYPE_BITS;
 
     localparam CACHE_TAG_VALUE_W = CACHE_TAG_WIDTH - UUID_WIDTH;
     `STATIC_ASSERT(CTAG_W <= CACHE_TAG_VALUE_W,
@@ -1020,6 +1023,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         assign sl_yld[i]    = rst_flags[i][2];
         assign sl_objv[i]   = rst_flags[i][3];
         assign sl_cbtype[i] = rst_flags[i][4 +: RTU_CB_TYPE_BITS];
+        assign sl_prs[i]    = rst_flags[i][4 + RTU_CB_TYPE_BITS];
     end
 
     // ── the eviction engine ───────────────────────────────────────────
@@ -1393,7 +1397,8 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_LANES-1:0][31:0] flags_row;
     always @(*) begin
         for (integer i = 0; i < NUM_LANES; ++i) begin
-            flags_row[i] = 32'({sch_cbtype_s[ev_slot][i],
+            flags_row[i] = 32'({sch_prs_s[ev_slot][i],
+                                sch_cbtype_s[ev_slot][i],
                                 sch_objv_s[ev_slot][i],
                                 sch_yld_s[ev_slot][i],
                                 sch_attrv_s[ev_slot][i],
