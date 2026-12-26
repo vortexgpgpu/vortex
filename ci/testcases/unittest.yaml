@@ -407,7 +407,8 @@ tests:
   # Stream arbiters over more than 1.5x MAX_FANOUT requests become trees of
   # slices; a last slice narrower than the arbiter's other side must keep every
   # request on its own output and select. The system shapes reach only a few of
-  # these slice shapes.
+  # these slice shapes. Eight more harnesses hold a row-granted output ready in
+  # some cycles only and check FAIR_EPOCH's bound on an input's wait.
   - id: hw-stream-arb
     via: script
     run: "make -C hw/unittest/stream_arb run"

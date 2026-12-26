@@ -407,6 +407,8 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `bar-vis-warp-scope-port-stage` | one core with sixteen D-cache ports exchanges a word while its other warps keep the bank busy, so stores wait in a port's request stage or the crossbar's slices |
 | `bar-vis-warp-scope-shared-uncached` | the same exchange with the D-cache off, while the other core keeps the one memory channel busy |
 | `bar-vis-port-stage` | a warp loads words stored on ports held behind a stalled D-cache bank, at eight D-cache ports |
+| `bar-vis-warp-scope-shared-two-dcaches` | eight cores share two D-caches, two CTAs per core, four waves of CTAs |
+| `bar-vis-shared-two-dcaches-fair` | eight cores share two D-caches at the memory latency where a core waited at the cluster's arbiter until the watchdog stopped the run |
 | `bar-vis-warp-scope-bank-stress-link`, `bar-vis-warp-scope-link-order` | stores and loads contend for one bank across an eight-cycle L1 link |
 | `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |

@@ -25,7 +25,8 @@ module VX_mem_bus_arb import VX_gpu_pkg::*; #(
     parameter STICKY         = 0,
     parameter ADDR_WIDTH     = (`VX_CFG_MEM_ADDR_WIDTH-`CLOG2(DATA_SIZE)),
     parameter ATTR_WIDTH     = MEM_ATTR_WIDTH,
-    parameter REQ_HOLD_STALL = 0
+    parameter REQ_HOLD_STALL = 0,
+    parameter REQ_FAIR_EPOCH = 0   // see VX_stream_arb's FAIR_EPOCH
 ) (
     input wire              clk,
     input wire              reset,
@@ -62,6 +63,7 @@ module VX_mem_bus_arb import VX_gpu_pkg::*; #(
         .ARBITER     (ARBITER),
         .STICKY      (STICKY),
         .HOLD_STALL  (REQ_HOLD_STALL),
+        .FAIR_EPOCH  (REQ_FAIR_EPOCH),
         .OUT_BUF     (REQ_OUT_BUF)
     ) req_arb (
         .clk       (clk),

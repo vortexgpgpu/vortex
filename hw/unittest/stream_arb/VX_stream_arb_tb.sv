@@ -10,6 +10,7 @@ module VX_stream_arb_tb #(
     parameter NUM_INPUTS  = 1,
     parameter NUM_OUTPUTS = 1,
     parameter MAX_FANOUT  = 8,
+    parameter FAIR_EPOCH  = 0,
     parameter SEED        = 1
 ) (
     input  wire        clk,
@@ -66,6 +67,7 @@ module VX_stream_arb_tb #(
         .DATAW       (DATAW),
         .ARBITER     ("R"),
         .MAX_FANOUT  (MAX_FANOUT),
+        .FAIR_EPOCH  (FAIR_EPOCH),
         .OUT_BUF     (3)
     ) dut (
         .clk       (clk),
