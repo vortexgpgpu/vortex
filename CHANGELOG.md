@@ -428,7 +428,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
 - **SimX UMMA scalar port.** As in the RTL, the port's response register is shared by the blocks: while one block's core
-  has not taken its response, the port serves no block. *Why:* SimX passed the port to another block.
+  has not taken its response, the port serves no block and that block starts no TMEM transfer. *Why:* SimX passed the port
+  to another block and let the block's transfers start.
 - **SimX stall watchdog.** The barrier unit drives its activity of the cycle on a latency-0 port, as the RTL's `bar_active`.
   *Why:* the scheduler read the unit's last-active cycle across units and counted the cycle before as active too.
 - **SimX RTU walk timing.** As in the RTL: passes after a PE park run once its result wakes the context, a result waits for

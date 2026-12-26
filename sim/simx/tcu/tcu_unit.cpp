@@ -488,6 +488,7 @@ public:
     hold_warp_.fill(false);
     port_last_ = VX_CFG_NUM_TCU_BLOCKS - 1;
     c_rsp_pending_ = false;
+    c_rsp_held_ = VX_CFG_NUM_TCU_BLOCKS;
 #endif
 #ifdef TCU_META_ENABLE
     agu_.fill(agu_state_t{});
@@ -690,6 +691,9 @@ public:
 #endif
     std::array<bool, VX_CFG_NUM_TCU_BLOCKS> stalled{};
     uint64_t now = SimPlatform::instance().cycles();
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    c_rsp_held_ = c_rsp_pending_ ? c_rsp_blk_ : VX_CFG_NUM_TCU_BLOCKS;
+#endif
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       // A result completing in a cycle the result port refuses it holds
       // admission for the cycle. The port refuses while the lane-gather
@@ -782,7 +786,9 @@ public:
 
 #ifdef VX_CFG_TCU_UMMA_ENABLE
       bool is_tj_op = tcu_is_tj_op(tcu_type);
-      if (tcu_is_tmem(tcu_type) && now < transfer_ready_[b]) {
+      // As the RTL's rsp_free: a block's transfer waits while the port's
+      // response for that block is not taken.
+      if (tcu_is_tmem(tcu_type) && (now < transfer_ready_[b] || b == c_rsp_held_)) {
         return;
       }
 #else
@@ -2370,7 +2376,7 @@ public:
     }
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto &skid = op_skid_[b];
-      if (skid.empty() || skid_done_[b] || stalled[b] || now < transfer_ready_[b]) {
+      if (skid.empty() || skid_done_[b] || stalled[b] || now < transfer_ready_[b] || b == c_rsp_held_) {
         continue;
       }
       if (std::get<TcuType>(skid.front()->op_type) == TcuType::TMEM_LD) {
@@ -3451,6 +3457,8 @@ private:
   uint64_t c_rsp_due_ = 0;
   bool c_rsp_take_ = false; // taken this cycle
   bool port_used_ = false;  // the port served an op this cycle
+  // the block of a response not taken as the cycle started, or none
+  uint32_t c_rsp_held_ = VX_CFG_NUM_TCU_BLOCKS;
   std::array<std::deque<instr_trace_t*>, VX_CFG_NUM_TCU_BLOCKS> op_skid_;
   std::array<uint64_t, VX_CFG_NUM_TCU_BLOCKS> transfer_ready_{};
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> skid_done_{};
