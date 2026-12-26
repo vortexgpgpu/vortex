@@ -25,15 +25,8 @@ tests:
   app: rp_softmax
   args: -r32 -n256
   env: {CHUNK: 64}
-# The compiler gives instructions their windows with vx_rpfx where that is
-# cheaper than switching: fused and unfused prefixes, and the per-warp pending one.
-- id: parity-rwin-prefix
-  check: model_parity
-  via: blackbox
-  app: rp_softmax
-  args: -r32 -n256
-  env: {CHUNK: 64, RWIN_LLVM_FLAGS: "-mllvm -riscv-vortex-rwin-prefix"}
-# Few warps per fetch slice, so the fetch L0 serves most fetches.
+# Few warps per fetch slice, so the fetch L0 serves most fetches: window
+# writes fused in their 8-byte fetch word and alone at its upper half.
 - id: parity-rwin-l0
   check: model_parity
   via: blackbox

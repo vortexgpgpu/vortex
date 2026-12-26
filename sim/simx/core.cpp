@@ -998,43 +998,6 @@ public:
   }
 #endif
 
-#ifndef VX_CFG_EXT_C_ENABLE
-  // The instruction word at trace->PC in its fetched line, and the word fused
-  // with it.
-  void fill_code(instr_trace_t *trace, const uint8_t *line, [[maybe_unused]] uint32_t l0_beats = 0) {
-    uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
-    std::memcpy(&trace->code, line + offset, sizeof(uint32_t));
-#ifdef VX_CFG_EXT_RWIN_ENABLE
-    // A vx_rwin or vx_rpfx fuses with the next word of its L0 line when that
-    // word's beat is in the L0 (always within its own beat), or without the L0
-    // with the next word of its 8-byte fetch word, as in
-    // the RTL (RWIN_NO_FUSE: never). Without the L0, RWIN_PREFIX64_STUDY fuses
-    // every vx_rpfx, to model 64-bit instructions; the L0 already fuses each
-    // whose next word it holds, and one whose next beat is missing cannot.
-    trace->code2 = 0;
-    [[maybe_unused]] auto rw = Decoder::decode_rwin(trace->code);
-#if defined(RWIN_PREFIX64_STUDY) && !defined(VX_CFG_ICACHE_L0_ENABLE)
-    bool fuse = rw.prefix;
-#else
-    bool fuse = false;
-#endif
-#if !defined(RWIN_NO_FUSE)
-#ifdef VX_CFG_ICACHE_L0_ENABLE
-    fuse |= rw.valid && ((offset % L0_BEAT_SIZE) + 2 * sizeof(uint32_t) <= L0_BEAT_SIZE || ((l0_beats >> (offset / L0_BEAT_SIZE + 1)) & 1));
-#else
-    fuse |= rw.valid && (offset & 4) == 0;
-#endif
-#endif
-    if (fuse && offset + 2 * sizeof(uint32_t) <= VX_CFG_MEM_BLOCK_SIZE) {
-      std::memcpy(&trace->code2, line + offset + 4, sizeof(uint32_t));
-      if (Decoder::decode_rwin(trace->code2).valid) {
-        trace->code2 = 0;
-      }
-    }
-#endif
-  }
-#endif
-
   void decode() {
 #ifdef VX_CFG_EXT_RWIN_ENABLE
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
