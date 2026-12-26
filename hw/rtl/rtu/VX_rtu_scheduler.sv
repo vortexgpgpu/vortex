@@ -95,6 +95,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    slot_load_yld,
     input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    slot_load_objv,
     input  wire [(NUM_CTX/NUM_SLOTS)-1:0][RTU_CB_TYPE_BITS-1:0] slot_load_cbtype,
+    input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    slot_load_prs,       // its walks reached a procedural AABB
     // a restored slot's committed t, one row of its lanes: it seeds their
     // re-walks
     input  wire                              seed_load_valid,
@@ -121,6 +122,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     output wire [NUM_CTX-1:0][RTU_CB_TYPE_BITS-1:0] cb_types,
     output wire [NUM_CTX-1:0]                       obj_vld,   // candidate staged an object ray
     output wire [NUM_CTX-1:0]                       attr_vld,
+    output wire [NUM_CTX-1:0]                       prs_bits,  // a walk reached a procedural AABB
 
     // callback resume: the warp's per-lane actions and the lanes that answered,
     // held stable by the core
@@ -321,6 +323,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_CTX-1:0]                       chs_en_q;   // ENABLE_CHS && !SKIP_CLOSEST_HIT
     reg [NUM_CTX-1:0]                       miss_en_q;  // ENABLE_MISS
     reg [NUM_CTX-1:0]                       tfirst_q;   // TERMINATE_ON_FIRST_HIT
+    // the trace's walks have reached a procedural AABB (kept in its spill
+    // record across an eviction): only then can a re-walk after an accepted
+    // any-hit candidate find anything (see res_rewalk)
+    reg [NUM_CTX-1:0]                       prs_q;
 
     // sel_q decoded at ALIGN: each lane's flag writes test one bit
     reg [NUM_CTX-1:0]                       sel_1h_q;
@@ -1631,6 +1637,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     wire [NUM_SLOTS-1:0][NUM_LANES-1:0] hit_s = hit_q;
     wire [NUM_SLOTS-1:0][NUM_LANES-1:0] ans_s = ans_q;
     wire [NUM_SLOTS-1:0][NUM_LANES-1:0] tfirst_s = tfirst_q;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] chs_en_s = chs_en_q;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] prs_s = prs_q;
     wire [NUM_SLOTS-1:0][NUM_LANES-1:0][RTU_CB_ACTION_BITS-1:0] act_s = act_q;
     wire [NUM_SLOTS-1:0][NUM_LANES-1:0][RTU_CB_TYPE_BITS-1:0] cbtype_s = cbtype_q;
 
@@ -1728,6 +1736,20 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     function automatic logic [31:0] t_order(input logic [31:0] t);
         t_order = (t == 32'h80000000) ? 32'd0 : t;
     endfunction
+    // An accepted any-hit candidate also ends the ray when its re-walk is known
+    // to be empty: the walk that offered it saw every candidate up to its t,
+    // and with the committed t equal to the floor's no triangle (t < t_max) can
+    // be above the floor; only a procedural box entered exactly at that t could
+    // (a box is a candidate at t <= t_max), so the trace must not have reached
+    // one. A lane that owes a closest-hit callback keeps its re-walk, which
+    // stages it.
+    wire [NUM_LANES-1:0] acc_done;
+    for (genvar j = 0; j < NUM_LANES; ++j) begin : g_acc_done
+        assign acc_done[j] = bw_copy_mask[j]
+                          && (tfirst_s[bw_slot][j]
+                           || ((cbtype_s[bw_slot][j] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT))
+                            && !prs_s[bw_slot][j] && !chs_en_s[bw_slot][j]));
+    end
     always @(*) begin
         for (integer j = 0; j < NUM_LANES; j = j + 1) begin
             logic is_proc, decides, ends;
@@ -1737,8 +1759,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             bw_keep_mask[j] = bw_copy_mask[j] && !(is_proc && hit_s[bw_slot][j] && bw_farther[j]);
             ends = (act_s[bw_slot][j] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE))
                 || (decides && (act_s[bw_slot][j] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ABORT)))
-                || (bw_copy_mask[j] && tfirst_s[bw_slot][j]);
-            res_rewalk[j] = bw_is_res && rw_ok_s[bw_slot][j] && !(bw_copy_mask[j] && tfirst_s[bw_slot][j]);
+                || acc_done[j];
+            res_rewalk[j] = bw_is_res && rw_ok_s[bw_slot][j] && !acc_done[j];
             res_rewalk_ref[j] = bw_is_res && yld_s[bw_slot][j] && ans_s[bw_slot][j] && decides && !ends;
         end
     end
@@ -2723,6 +2745,19 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                                       && ((ray_wr_flags & 16'(`VX_RT_FLAG_SKIP_CLOSEST_HIT)) == 0);
                 miss_en_q[ray_wr_ctx] <= ((ray_wr_flags & 16'(`VX_RT_FLAG_ENABLE_MISS)) != 0);
                 tfirst_q[ray_wr_ctx]  <= ((ray_wr_flags & 16'(`VX_RT_FLAG_TERMINATE_ON_FIRST_HIT)) != 0);
+                prs_q[ray_wr_ctx]     <= ray_wr_restore;
+            end
+            // ... and a restored trace's comes back with its walk state
+            for (ss = 0; ss < NUM_SLOTS; ss = ss + 1) begin
+                if (slot_load_valid && (slot_load_slot == SLOT_W'(ss))) begin
+                    for (k = 0; k < NUM_LANES; k = k + 1) begin
+                        prs_q[ss*NUM_LANES + k] <= slot_load_prs[k];
+                    end
+                end
+            end
+            // a walk reached a procedural AABB (its result is in)
+            if (x_valid && (wordx_q.cstate == CS_PROC_WAIT)) begin
+                prs_q[sel_q] <= 1'b1;
             end
 
             // EXEC outcomes
@@ -3093,6 +3128,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     assign cb_types = cbtype_q;
     assign obj_vld  = objv_q;
     assign attr_vld = attr_q;
+    assign prs_bits = prs_q;
 
     `UNUSED_VAR ({f_aligned, s1_fresh, ray_q})
 

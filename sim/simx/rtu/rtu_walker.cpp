@@ -167,6 +167,8 @@ struct WalkCtx {
   bool     has_floor;
   float    floor_t;
   uint64_t floor_key;
+  // the walk reached a procedural AABB (see LaneState::proc_seen)
+  bool     proc_seen;
 };
 
 inline uint64_t cand_key(uint32_t instance_id, uint32_t record_off) {
@@ -420,6 +422,7 @@ void walk_bvh4_subtree(SceneView& sv,
     if (!cls.yield) {
       return;
     }
+    ctx.proc_seen = true;
     uint32_t aabbs_off = leaf_off + kVxBvhLeafHeaderBytes;
     for (uint32_t i = 0; i < count; ++i) {
       if (ctx.terminated) return;
@@ -710,6 +713,7 @@ void walk_bvh4_subtree(SceneView& sv,
 // push itself is the orchestrator's, once the slot's PE work has drained).
 bool emit_lane_result(const RtuReq& req, LaneState& l, uint32_t t,
                       const WalkCtx& ctx) {
+  l.proc_seen = l.proc_seen || ctx.proc_seen;
   l.hit       = ctx.any_hit;
   l.hit_t     = ctx.best_t;
   l.hit_u     = ctx.best_u;
@@ -784,6 +788,7 @@ WalkCtx init_ctx(const RtuReq& req, uint32_t t,
   ctx.ray_flags = req.flags[t];
   ctx.ray_cull_mask = req.cull_mask[t];
   ctx.terminated = false;
+  ctx.proc_seen = false;
   ctx.best_t = ctx.tmax;
   ctx.best_u = 0.f; ctx.best_v = 0.f;
   ctx.best_prim = 0; ctx.best_instance = 0; ctx.best_custom = 0;
