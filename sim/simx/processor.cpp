@@ -69,8 +69,8 @@ ProcessorImpl::ProcessorImpl()
   SimPlatform::instance().set_num_workers(SIMX_NUM_WORKERS);
   SimPlatform::instance().set_quantum(SIMX_QUANTUM_CYCLES);
 
-  // SimX's own limit, narrower than the RTL's (a last-level sector, which
-  // VX_config.toml checks): its DXA path moves whole memory blocks.
+  // Its DXA path moves whole memory blocks; VX_config.toml rejects a narrower
+  // beat at configure time, for the RTL too.
   static_assert(VX_CFG_PLATFORM_MEMORY_DATA_SIZE >= VX_CFG_MEM_BLOCK_SIZE,
                 "SimX needs a platform beat wide enough for one memory block");
 

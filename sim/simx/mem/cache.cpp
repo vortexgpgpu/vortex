@@ -3952,6 +3952,9 @@ public:
 
   void reset() { std::fill(last_.begin(), last_.end(), 1); }
 
+  static void put(SimPortIn<MemRsp> &port, MemRsp &&rsp) { port.push(std::move(rsp), 1); }
+  static void put(SimPortOut<MemRsp> &port, MemRsp &&rsp) { port.send(std::move(rsp), 1); }
+
   SimPortIn<MemRsp> &input(uint32_t bank) { return links_.front().at(bank); }
 
   bool enqueue_flush(MemRsp rsp, uint32_t port) {
@@ -3963,13 +3966,16 @@ public:
     return true;
   }
 
-  void tick(SimPortInArray<MemRsp> &outputs) {
+  // The last stage drives `outputs`: the cache's own ports, or, without the
+  // non-cacheable layer, the core-response ports themselves.
+  template <typename Outputs>
+  void tick(Outputs &outputs) {
     const uint32_t mask = (1u << port_bits_) - 1;
     for (uint32_t s = stages_; s-- > 0;) {
       const bool final_stage = (s + 1 == stages_);
       auto &src = links_[s];
-      auto &dst = final_stage ? outputs : links_[s + 1];
-      for (uint32_t base = 0; base < dst.size(); base += 2) {
+      const uint32_t dst_size = final_stage ? outputs.size() : links_[s + 1].size();
+      for (uint32_t base = 0; base < dst_size; base += 2) {
         // The perfect shuffle rotates the input lane left one bit.
         SimPortIn<MemRsp> *in[2] = {};
         for (uint32_t k = 0; k < 2; ++k) {
@@ -3980,9 +3986,8 @@ public:
             in[k] = &flush_;
           }
         }
-        for (uint32_t p = 0; p < 2 && base + p < dst.size(); ++p) {
-          auto &out = dst.at(base + p);
-          if (out.full()) {
+        for (uint32_t p = 0; p < 2 && base + p < dst_size; ++p) {
+          if (final_stage ? outputs.at(base + p).full() : links_[s + 1].at(base + p).full()) {
             continue;
           }
           auto &last = last_[s * width_ + base + p];
@@ -3998,8 +4003,10 @@ public:
             auto rsp = in[k]->pop();
             if (final_stage) {
               rsp.tag >>= port_bits_;
+              put(outputs.at(base + p), std::move(rsp));
+            } else {
+              links_[s + 1].at(base + p).push(std::move(rsp), 1);
             }
-            out.push(std::move(rsp), 1);
             in[k] = nullptr;
             last = k;
             break;
@@ -4155,8 +4162,9 @@ public:
       // one buffered arbiter per core port over the bank lanes
       VX_ASSERT(config_.core_out_buf, "read merging needs a registered core-response port");
       core_rsp_delay_ = 1;
-    } else if (config_.nc_enable && config_.core_out_buf && (num_banks > 2 || config_.num_inputs > 2)) {
-      // a staged network past two ports on either side
+    } else if (num_banks > 2 || config_.num_inputs > 2) {
+      // a staged network past two ports on either side, as every cache that
+      // does not merge reads builds it; its switches register their outputs
       omega_.emplace(simobject, num_banks, config_.num_inputs, crsq);
       bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 1);
     } else if (config_.core_out_buf) {
@@ -4334,7 +4342,12 @@ public:
     }
 
     if (omega_) {
-      omega_->tick(bank_rsp_in_);
+      // without the non-cacheable layer the last stage is the response port
+      if (use_nc_arb()) {
+        omega_->tick(bank_rsp_in_);
+      } else {
+        omega_->tick(core_rsp_out_);
+      }
     }
     if (bound_) {
       return;

@@ -336,7 +336,7 @@ VX_CFG_L3_SECTOR_SIZE = "expr: $VX_CFG_MEM_BLOCK_SIZE if $VX_CFG_L3_ENABLE else 
 VX_CFG_PLATFORM_MEMORY_NUM_BANKS = 2
 # Byte-address width in bits of the platform memory across all banks: 48 at XLEN 64, else 32.
 VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH = "expr: 48 if $VX_CFG_XLEN_64 else 32"
-# Data width in bytes of each platform memory bank's port; holds at least one last-level sector (VX_CFG_L3_SECTOR_SIZE).
+# Data width in bytes of each platform memory bank's port; holds at least one last-level sector (VX_CFG_L3_SECTOR_SIZE) and one memory block (VX_CFG_MEM_BLOCK_SIZE).
 VX_CFG_PLATFORM_MEMORY_DATA_SIZE = 64
 # 1 selects the memory bank from the low block-address bits (block interleaving); 0 from the top bits, one contiguous range per bank.
 VX_CFG_PLATFORM_MEMORY_INTERLEAVE = 1
@@ -382,9 +382,10 @@ lsu_mem_bytes_in_flight = "expr: ($VX_CFG_PLATFORM_MEMORY_PEAK_BW // $VX_CFG_PLA
 [[check]]
 # A memory transaction leaves the device as one platform beat: the memory port
 # is a last-level sector wide (VX_gpu_pkg.sv), and nothing splits it into
-# narrower beats.
-rule = "expr: $VX_CFG_L3_SECTOR_SIZE <= $VX_CFG_PLATFORM_MEMORY_DATA_SIZE"
-error = "VX_CFG_PLATFORM_MEMORY_DATA_SIZE must hold a whole last-level sector (VX_CFG_L3_SECTOR_SIZE)"
+# narrower beats. SimX's DXA path moves whole memory blocks
+# (sim/simx/processor.cpp), so both models take a beat that holds both.
+rule = "expr: max($VX_CFG_L3_SECTOR_SIZE, $VX_CFG_MEM_BLOCK_SIZE) <= $VX_CFG_PLATFORM_MEMORY_DATA_SIZE"
+error = "VX_CFG_PLATFORM_MEMORY_DATA_SIZE must hold a whole last-level sector (VX_CFG_L3_SECTOR_SIZE) and a memory block (VX_CFG_MEM_BLOCK_SIZE)"
 
 [alu]
 # Lanes per ALU block; must divide SIMD_WIDTH, and a narrower ALU runs each SIMD slice in several passes.

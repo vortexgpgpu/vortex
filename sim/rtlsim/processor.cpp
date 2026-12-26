@@ -555,6 +555,10 @@ private:
 
 #if defined(AXI_BUS) && defined(AXI_MEM_BANK)
   static constexpr uint32_t AXI_BEAT_SIZE = VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+  // One bank endpoint per port: a mixed interleave, which hashes addresses
+  // across channels, is modeled only without AXI_BUS.
+  static_assert(VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE <= VX_CFG_PLATFORM_MEMORY_DATA_SIZE,
+                "the AXI bank model does not model a mixed interleave: use rtlsim or simx, or set VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE = VX_CFG_PLATFORM_MEMORY_DATA_SIZE");
 
   // The read and write slots of foldsim's memory endpoint, whose timing this
   // is cycle for cycle.
