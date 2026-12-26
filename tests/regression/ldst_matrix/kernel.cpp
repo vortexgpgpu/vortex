@@ -173,6 +173,28 @@ uint32_t check(volatile uint32_t* src, volatile uint32_t* dst, uint32_t region_w
     gs[j] = reinterpret_cast<uintptr_t>(src) + S + j * row;
     gd[j] = reinterpret_cast<uintptr_t>(dst) + S + j * row;
   }
+  constexpr int32_t imm = OFF | int32_t(SHAPE);
+  uint32_t w[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+#ifdef __VX_GROUP_LDST
+  // The same move through the register-group builtins: the compiler picks
+  // the fragment's and the addresses' register groups, so FD only names the
+  // test case here.
+  (void)FD;
+  {
+    float v[NR];
+    if constexpr (g.J == 2) {
+      const uintptr_t s2[2] = {gs[0], gs[1]}, d2[2] = {gd[0], gd[1]};
+      vx_ldm<0, NR, 2, 0, imm>(v, s2);
+      vx_stm<0, NR, 2, 0, imm>(v, d2);
+    } else {
+      vx_ldm<0, NR, 4, 0, imm>(v, gs);
+      vx_stm<0, NR, 4, 0, imm>(v, gd);
+    }
+    for (uint32_t i = 0; i < NR; ++i) {
+      w[i] = __builtin_bit_cast(uint32_t, v[i]);
+    }
+  }
+#else
   register uintptr_t s0 __asm__("x28") = gs[0];
   register uintptr_t s1 __asm__("x29") = gs[1];
   register uintptr_t s2 __asm__("x30") = gs[2];
@@ -182,8 +204,6 @@ uint32_t check(volatile uint32_t* src, volatile uint32_t* dst, uint32_t region_w
   register uintptr_t d2 __asm__("x14") = gd[2];
   register uintptr_t d3 __asm__("x15") = gd[3];
 
-  constexpr int32_t imm = OFF | int32_t(SHAPE);
-  uint32_t w[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   if constexpr (NR == 8 && FD == 0) {
     FRAG_MOVE8(imm, 0, 1, 2, 3, 4, 5, 6, 7);
   } else if constexpr (NR == 8 && FD == 10) {
@@ -198,6 +218,7 @@ uint32_t check(volatile uint32_t* src, volatile uint32_t* dst, uint32_t region_w
     static_assert(NR == 4 && FD == 28, "unsupported fragment registers");
     FRAG_MOVE4(imm, 28, 29, 30, 31);
   }
+#endif
 
   // the footprint, as word indices into the regions
   uint32_t foot[8];

@@ -70,7 +70,24 @@
 #define WIDE_LD_ALIGNED_ONLY 0
 #endif
 
-#ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && defined(__VX_GROUP_LDST)
+// The register-group builtins: the compiler picks the group, so the register
+// names only name the test case.
+#define VX_FLW_Q(r0, r1, r2, r3, off, p, w) \
+  do { \
+    __vx_u32x4 _v = __builtin_riscv_vx_flw_q(reinterpret_cast<const char*>((p) + (off))); \
+    for (uint32_t _k = 0; _k < 4; ++_k) (w)[_k] = _v[_k]; \
+  } while (0)
+#define VX_FLW_D(r0, r1, off, p, w) \
+  do { \
+    __vx_u32x2 _v = __builtin_riscv_vx_flw_d(reinterpret_cast<const char*>((p) + (off))); \
+    for (uint32_t _k = 0; _k < 2; ++_k) (w)[_k] = _v[_k]; \
+  } while (0)
+#define VX_FSW_Q(r0, r1, r2, r3, off, p, w) \
+  __builtin_riscv_vx_fsw_q(__vx_u32x4{(w)[0], (w)[1], (w)[2], (w)[3]}, reinterpret_cast<char*>((p) + (off)))
+#define VX_FSW_D(r0, r1, off, p, w) \
+  __builtin_riscv_vx_fsw_d(__vx_u32x2{(w)[0], (w)[1]}, reinterpret_cast<char*>((p) + (off)))
+#elif defined(VX_CFG_EXT_LDST_WIDE_ENABLE)
 // A wide load and the reads of its registers sit in one asm block, so the
 // compiler cannot reuse them in between. The last uop's register is read first.
 #define VX_FLW_Q(r0, r1, r2, r3, off, p, w) \

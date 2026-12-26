@@ -57,6 +57,13 @@ else
 	TFU_FEATURES :=
 endif
 
+# The wide loads and stores as a compiler extension (vx_flw.d/.q, vx_fsw.d/.q).
+ifneq (,$(filter -DVX_CFG_EXT_LDST_WIDE_ENABLE, $(XCONFIGS)))
+	LDST_WIDE_FEATURES := -Xclang -target-feature -Xclang +xvortexldstwide
+else
+	LDST_WIDE_FEATURES :=
+endif
+
 ifeq ($(XLEN),64)
 	VX_CFLAGS += -march=rv64ima$(C_EXT)_zdinx$(ZACAS_EXT)$(ZHINXMIN_EXT) -mabi=lp64
 	STARTUP_ADDR ?= 0x180000000
@@ -76,6 +83,7 @@ LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
 LLVM_CFLAGS += $(TFU_FEATURES)
+LLVM_CFLAGS += $(LDST_WIDE_FEATURES)
 # No errno from libm on the device: fmaf, sqrtf and the like compile inline
 LLVM_CFLAGS += -fno-math-errno
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond

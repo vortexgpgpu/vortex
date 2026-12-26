@@ -27,6 +27,20 @@
 #include <stdint.h>
 #include <VX_types.h>
 
+// Register-group builtins. A 32-bit kernel built for the wide or matrix loads
+// and stores moves whole register groups through the compiler's builtins, which
+// let it choose each group (any aligned group, in any register window). They
+// need the Vortex compiler of this release; a 64-bit kernel has no such
+// builtins (a 64-bit core's wide loads use 8-byte slots) and keeps the inline
+// asm with pinned registers. Kernels without those extensions need neither.
+#if defined(__cplusplus) && defined(__riscv) && (__riscv_xlen == 32) && \
+    (defined(VX_CFG_EXT_LDST_WIDE_ENABLE) || defined(VX_CFG_EXT_LDST_MATRIX_ENABLE))
+#if !defined(__has_builtin) || !__has_builtin(__builtin_riscv_vx_ldm8_j4)
+#error "vx_intrinsics.h: this compiler lacks the Vortex register-group builtins (__builtin_riscv_vx_ldm*); build kernels with the Vortex LLVM toolchain"
+#endif
+#define __VX_GROUP_LDST 1
+#endif
+
 #if defined(__clang__)
 #define __UNIFORM__   __attribute__((annotate("vortex.uniform")))
 #else
@@ -678,6 +692,15 @@ inline float vx_packlh_f(const void* base, size_t stride) {
 
 #ifdef __cplusplus
 
+#ifdef __VX_GROUP_LDST
+// The register-group builtins of the wide and matrix loads and stores take
+// and return groups as vectors of 32-bit lanes. With them the FD and Q
+// template arguments, which only bind the 64-bit asm operands, are ignored.
+typedef unsigned int __vx_u32x2 __attribute__((vector_size(8)));
+typedef unsigned int __vx_u32x4 __attribute__((vector_size(16)));
+typedef unsigned int __vx_u32x8 __attribute__((vector_size(32)));
+#endif
+
 #ifdef VX_CFG_EXT_RWIN_ENABLE
 // Register lists for the register-pinned operands of the wide and matrix loads
 // and stores and the TMEM transfers: group fd is x(32 + fd) up, so the
@@ -822,25 +845,41 @@ typedef float vx_float4 __attribute__((vector_size(16), aligned(4)));
 template <uint32_t FD = 30, int32_t OFF = 0>
 __attribute__((always_inline)) inline vx_float2 vx_flw_d(const void* addr) {
   static_assert(OFF % 8 == 0 && OFF >= -2048 && OFF <= 2040, "a pair's offset is a multiple of 8");
+#ifdef __VX_GROUP_LDST
+  return __builtin_bit_cast(vx_float2, __builtin_riscv_vx_flw_d(static_cast<const char*>(addr) + OFF));
+#else
   __VX_WIDE_D(__VX_EMIT_FLW_D, _)
+#endif
 }
 
 template <uint32_t FD = 28, int32_t OFF = 0>
 __attribute__((always_inline)) inline vx_float4 vx_flw_q(const void* addr) {
   static_assert(OFF % 16 == 0 && OFF >= -2048 && OFF <= 2032, "a quad's offset is a multiple of 16");
+#ifdef __VX_GROUP_LDST
+  return __builtin_bit_cast(vx_float4, __builtin_riscv_vx_flw_q(static_cast<const char*>(addr) + OFF));
+#else
   __VX_WIDE_Q(__VX_EMIT_FLW_Q, _)
+#endif
 }
 
 template <uint32_t FD = 30, int32_t OFF = 0>
 __attribute__((always_inline)) inline void vx_fsw_d(void* addr, vx_float2 value) {
   static_assert(OFF % 8 == 0 && OFF >= -2048 && OFF <= 2040, "a pair's offset is a multiple of 8");
+#ifdef __VX_GROUP_LDST
+  __builtin_riscv_vx_fsw_d(__builtin_bit_cast(__vx_u32x2, value), static_cast<char*>(addr) + OFF);
+#else
   __VX_WIDE_D(__VX_EMIT_FSW_D, _)
+#endif
 }
 
 template <uint32_t FD = 28, int32_t OFF = 0>
 __attribute__((always_inline)) inline void vx_fsw_q(void* addr, vx_float4 value) {
   static_assert(OFF % 16 == 0 && OFF >= -2048 && OFF <= 2032, "a quad's offset is a multiple of 16");
+#ifdef __VX_GROUP_LDST
+  __builtin_riscv_vx_fsw_q(__builtin_bit_cast(__vx_u32x4, value), static_cast<char*>(addr) + OFF);
+#else
   __VX_WIDE_Q(__VX_EMIT_FSW_Q, _)
+#endif
 }
 
 #undef __VX_FLW
@@ -1028,14 +1067,71 @@ typedef uint64_t __vx_gpr_pair_t;
       __VX_MTX(EMIT8, EMIT4, [g]"r"(q0), "r"(q1), "r"(q2), "r"(q3))                       \
     }
 
+#ifdef __VX_GROUP_LDST
+// The row-group addresses as one register group.
+template <uint32_t J>
+__attribute__((always_inline)) inline auto __vx_addr_group(const uintptr_t (&g)[J]) {
+  static_assert(J == 2 || J == 4, "a fragment has 2 or 4 row groups");
+  if constexpr (J == 2) {
+    return __vx_u32x2{g[0], g[1]};
+  } else {
+    return __vx_u32x4{g[0], g[1], g[2], g[3]};
+  }
+}
+
+// vx_ldm/vx_stm through the register-group builtins: the fragment is one
+// group of NR registers, the addresses one group of J.
+template <uint32_t NR, uint32_t J, int32_t IMM>
+__attribute__((always_inline)) inline void __vx_ldm_group(float (&v)[NR], const uintptr_t (&g)[J]) {
+  static_assert(NR == 4 || NR == 8, "a fragment has 4 or 8 registers");
+  auto a = __vx_addr_group<J>(g);
+  if constexpr (NR == 8) {
+    __vx_u32x8 r;
+    if constexpr (J == 2) r = __builtin_riscv_vx_ldm8_j2(a, IMM);
+    else r = __builtin_riscv_vx_ldm8_j4(a, IMM);
+    for (uint32_t i = 0; i < 8; ++i) v[i] = __builtin_bit_cast(float, r[i]);
+  } else {
+    __vx_u32x4 r;
+    if constexpr (J == 2) r = __builtin_riscv_vx_ldm4_j2(a, IMM);
+    else r = __builtin_riscv_vx_ldm4_j4(a, IMM);
+    for (uint32_t i = 0; i < 4; ++i) v[i] = __builtin_bit_cast(float, r[i]);
+  }
+}
+
+template <uint32_t NR, uint32_t J, int32_t IMM>
+__attribute__((always_inline)) inline void __vx_stm_group(const float (&v)[NR], const uintptr_t (&g)[J]) {
+  static_assert(NR == 4 || NR == 8, "a fragment has 4 or 8 registers");
+  auto a = __vx_addr_group<J>(g);
+  if constexpr (NR == 8) {
+    __vx_u32x8 r;
+    for (uint32_t i = 0; i < 8; ++i) r[i] = __builtin_bit_cast(uint32_t, v[i]);
+    if constexpr (J == 2) __builtin_riscv_vx_stm8_j2(r, a, IMM);
+    else __builtin_riscv_vx_stm8_j4(r, a, IMM);
+  } else {
+    __vx_u32x4 r;
+    for (uint32_t i = 0; i < 4; ++i) r[i] = __builtin_bit_cast(uint32_t, v[i]);
+    if constexpr (J == 2) __builtin_riscv_vx_stm4_j2(r, a, IMM);
+    else __builtin_riscv_vx_stm4_j4(r, a, IMM);
+  }
+}
+#endif // __VX_GROUP_LDST
+
 template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
 __attribute__((always_inline)) inline void vx_ldm(float (&v)[NR], const uintptr_t (&g)[J]) {
+#ifdef __VX_GROUP_LDST
+  __vx_ldm_group<NR, J, IMM>(v, g);
+#else
   __VX_MTX_GROUP(__VX_LDM8, __VX_LDM4)
+#endif
 }
 
 template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
 __attribute__((always_inline)) inline void vx_stm(const float (&v)[NR], const uintptr_t (&g)[J]) {
+#ifdef __VX_GROUP_LDST
+  __vx_stm_group<NR, J, IMM>(v, g);
+#else
   __VX_MTX_GROUP(__VX_STM8, __VX_STM4)
+#endif
 }
 
 #undef __VX_LDM8
