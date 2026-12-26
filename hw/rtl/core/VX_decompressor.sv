@@ -88,9 +88,7 @@ module VX_decompressor import VX_gpu_pkg::*; #(
     // Icache response.
     input  wire                         rsp_valid,
     input  wire [31:0]                  rsp_word,
-`ifdef VX_CFG_EXT_RWIN_ENABLE
     input  wire                         rsp_rwin,   // rsp_word is a window write (predecoded)
-`endif
     input  wire [PC_BITS-1:0]           rsp_PC,
     input  wire [`VX_CFG_NUM_THREADS-1:0] rsp_tmask,
     input  wire [NCTA_WIDTH-1:0]        rsp_cta_id,
@@ -843,11 +841,9 @@ module VX_decompressor import VX_gpu_pkg::*; #(
             end
             default: ; // S1_NONE
         endcase
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
         // An RVC expands to no window write; a straddle is one when both
         // halves say so (hi_rwin is set for S1_B and S1_BR only).
         fsm_data.rwin = s1_ctx.hi_rwin && buf_rdata.lo_ext3;
-    `endif
     end
 
     // ------------------------------------------------------------------
@@ -864,13 +860,8 @@ module VX_decompressor import VX_gpu_pkg::*; #(
         fast_data.PC     = rsp_PC;
         fast_data.instr  = rsp_word;
         fast_data.is_rvc = 1'b0;
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
         fast_data.rwin   = rsp_rwin;
-    `endif
     end
-`ifndef VX_CFG_EXT_RWIN_ENABLE
-    `UNUSED_VAR ({s1_ctx.hi_rwin, buf_rdata.lo_ext3})
-`endif
 
     assign fetch_if.valid = s1_valid | fast_path;
     assign fetch_if.data  = s1_valid ? fsm_data : fast_data;

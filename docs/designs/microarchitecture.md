@@ -32,7 +32,7 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
     - `PRED` *predicate, restore_mask*: thread predicate instruction
 - **Warp Synchronization**
   - `BAR` *id, count*: stall warps entering barrier *id* until count is reached ([Barrier Unit](barrier_unit.md))
-- **Register Windows** (`VX_CFG_EXT_RWIN_ENABLE`, [register_windows.md](register_windows.md))
+- **Register Windows** (every build; `VX_CFG_NUM_RV_REGS` 64, 128 or 256, [register_windows.md](register_windows.md))
   - `vx_rwin` *wd, ws1, ws2, ws3*: set the warp's window per register field; a field `f` under window `w` names `x(32w + f)`
   - `vx_rpfx` *wd, ws1, ws2, ws3*: the same for the warp's next instruction only
 

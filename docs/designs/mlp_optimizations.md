@@ -174,6 +174,8 @@ Each mechanism, built and measured on 2026-12-09 unless dated otherwise (SimX ge
 
 **Problem.** A fetch L0 hit reads an 8-byte row, two instructions, and hands `VX_fetch` one. The warp then waits for decode to release it, is scheduled again and reads the same row for the other.
 
+**Availability.** Not reachable today: the register windows every build has fuse a window write with the instruction after it in the same 8-byte word, so `VX_config.toml` requires `VX_CFG_ICACHE_L0_FETCH_GROUP` = 1 ([register_windows.md](register_windows.md)). The RTL and SimX paths stay until the two are combined or the knob is retired.
+
 **Mechanism** (`VX_CFG_ICACHE_L0_FETCH_GROUP` = 2):
 - The L0 returns the aligned pair around the fetched PC. The PC's instruction goes to decode with the response, as with the knob at 1. [`VX_fetch`](../../hw/rtl/core/VX_fetch.sv) keeps the second one for a cycle.
 - `VX_decode` asks for the second instruction (`fetch_if.group_next`, registered) when the first is the low word of its pair, does not stall the warp (as a branch or a warp control does) and the warp's instruction buffer has room for one more. Decode takes it the next cycle, one instruction a cycle as before, and the slice's next response waits for that cycle. Otherwise the warp is released after the first, with no cycle lost.
@@ -749,7 +751,7 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
   - **Scoreboard.** Decode puts the log2 register count (1 or 2) in a group field above the byte select (`bytesel_grp`). The scoreboard reserves the aligned group at issue, its hazard checks compare a register with the group, and the last phase releases it.
   - **Alignment.** Each slot is an XLEN-bit access: 4-byte alignment on the 32-bit core, as `lw`'s, and 8 on the 64-bit core. A misaligned slot asserts as any misaligned access does.
   - SimX models the same slots, passes, bubbles, phases and group, cycle for cycle (`LsuUnit`).
-- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; it needs register windows (`VX_CFG_EXT_RWIN_ENABLE`, on by default with it). The NVIDIA and AMD profiles enable it. Without it the encodings are not decoded.
+- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; its groups sit at `x32` and up, through the register windows every build has. The NVIDIA and AMD profiles enable it. Without it the encodings are not decoded.
 - Kernels use it through the `vx_flw_d/q<FD, OFF>()` and `vx_fsw_d/q<FD, OFF>()` intrinsics in `vx_intrinsics.h`, defined only when the knob is set. The register group is a template argument, so two groups can be live at once. They are `.insn` encodings and need no compiler support. LLVM can also emit the instructions under its `xvortexldstwide` extension, which is off unless passed.
 - The device reports the extension in its ISA flags (`VX_ISA_EXT_LDST_WIDE`).
 

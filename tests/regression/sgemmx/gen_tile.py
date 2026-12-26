@@ -50,7 +50,6 @@ LMEM_BANKS = knob('VX_CFG_LMEM_NUM_BANKS', knob('VX_CFG_NUM_LSU_LANES', NT))
 LSU_LANES = knob('VX_CFG_NUM_LSU_LANES', NT)
 GPR_BANKS = knob('VX_CFG_NUM_GPR_BANKS', 4)
 WIDE = knob('VX_CFG_EXT_LDST_WIDE_ENABLED', 1 if 'VX_CFG_EXT_LDST_WIDE_ENABLE' in D else 0)
-RWIN = knob('VX_CFG_EXT_RWIN_ENABLED', 1 if 'VX_CFG_EXT_RWIN_ENABLE' in D else 0)
 RVC = knob('VX_CFG_EXT_C_ENABLED', 1 if 'VX_CFG_EXT_C_ENABLE' in D else 0)
 TYPE = D.get('TYPE', 'float')
 ESIZE = 8 if TYPE == 'double' else 4
@@ -273,9 +272,6 @@ def no_gen(msg):
     print('\n'.join(x.replace('SGX_GEN 1', 'SGX_GEN 0  // %s' % msg) for x in out))
     sys.exit(0)
 
-
-if not RWIN:
-    no_gen('Zfinx: the 32 FP values need register windows')
 
 # --- FP registers: 16 accumulators and two buffers of 4 + 4 fragments, in
 # window 1: FP register i is x(32 + i) ---

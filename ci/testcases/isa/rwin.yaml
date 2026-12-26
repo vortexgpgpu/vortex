@@ -5,7 +5,6 @@
 # compiled with windows on, so the window pass's code runs on both drivers.
 category: isa
 defaults:
-  configs: -DVX_CFG_EXT_RWIN_ENABLE
   xlen: [32]
   tier: smoke
   touches: [hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, sim/simx/decode.cpp, sim/simx/instr.h, sim/simx/core.cpp]
@@ -28,20 +27,20 @@ tests:
   via: blackbox
   app: rp_softmax
   args: -r32 -n256
-  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_EXT_C_ENABLE
+  configs: -DVX_CFG_EXT_C_ENABLE
   xlen: [32, 64]
 - id: rwin-rvc-probes
   drivers: [simx, rtlsim]
   via: blackbox
   app: rwin
-  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_EXT_C_ENABLE
+  configs: -DVX_CFG_EXT_C_ENABLE
   xlen: [32, 64]
 - id: rwin-rvc-sgemmx
   drivers: [simx, rtlsim]
   via: blackbox
   app: sgemmx
   args: -n64
-  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_EXT_C_ENABLE
+  configs: -DVX_CFG_EXT_C_ENABLE
   xlen: [32, 64]
 
 # ---------------------------------------------------------------------------
@@ -63,7 +62,7 @@ tests:
   via: blackbox
   app: rp_keccak
   args: -n64 -p1
-  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=4
+  configs: -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=4
   shape: {warps: 4}
 # Four fetch slices, each with its own window state, share the icache port.
 - id: rwin-l0-slices
@@ -71,7 +70,7 @@ tests:
   via: blackbox
   app: rp_keccak
   args: -n64 -p1
-  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4
+  configs: -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4
   shape: {warps: 16}
 # Two warps run a 64-key sorting network whose code (about 35 KB) is larger
 # than the icache, at 256 registers.
@@ -80,7 +79,7 @@ tests:
   via: blackbox
   app: rp_sortnet
   args: -n256
-  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=2
+  configs: -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=2
   env: {KEYS: 64}
   shape: {warps: 2}
 # Window code the cases above do not reach: long integer multiply-accumulate

@@ -707,7 +707,6 @@ typedef unsigned int __vx_u32x4 __attribute__((vector_size(16)));
 typedef unsigned int __vx_u32x8 __attribute__((vector_size(32)));
 #endif
 
-#ifdef VX_CFG_EXT_RWIN_ENABLE
 // Register lists for the register-pinned operands of the wide and matrix loads
 // and stores and the TMEM transfers: group fd is x(32 + fd) up, so the
 // instruction names x(fd) under a one-shot vx_rpfx that sets that field's
@@ -753,7 +752,6 @@ typedef unsigned int __vx_u32x8 __attribute__((vector_size(32)));
 // vx_rpfx rd, rs1, rs2, rs3 windows: the load's rd, the store's rs2.
 #define __VX_PFX_RD "vx_rpfx 1, 0, 0, 0\n\t"
 #define __VX_PFX_RS2 "vx_rpfx 0, 0, 1, 0\n\t"
-#endif
 
 #ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
 

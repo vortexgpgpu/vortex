@@ -1,7 +1,8 @@
 # Register Windows
 
-**Scope:** the register-window ISA extension (`VX_CFG_EXT_RWIN_ENABLE`), which
-gives a thread 64, 128 or 256 x registers in 32-bit instructions: the
+**Scope:** the register-window ISA extension, present in every build, which
+gives a thread 64, 128 or 256 x registers (`VX_CFG_NUM_RV_REGS`) in 32-bit
+instructions: the
 `vx_rwin` and `vx_rpfx` instructions, the per-warp window state, the 8-byte
 fetch word that lets decode take a window write and the instruction after it
 together, and the compiler contract. RTL:
@@ -67,8 +68,7 @@ R-type has no field for, takes its window from `funct3`.
 The assembler form is `vx_rwin wd, ws1, ws2, ws3` (`vx_rpfx` likewise);
 without compiler support, `.insn r 0x5B, ws3, 1, x<wd>, x<ws1>, x<ws2>` writes
 the same word (`tests/regression/rwin/kernel.cpp`). `funct7` 0 of custom-2 is
-the TFU ([floating_point_unit.md](floating_point_unit.md)); without
-`VX_CFG_EXT_RWIN_ENABLE`, `funct7` 1 and 2 are illegal instructions.
+the TFU ([floating_point_unit.md](floating_point_unit.md)).
 
 ### 2.2 Semantics
 
@@ -155,8 +155,8 @@ and `VX_CFG_EXT_LDST_MATRIX_ENABLE` require register windows (§6.3), and
 The compiler (vortexgpgpu/llvm#6) allocates up to `-riscv-vortex-max-regs`
 registers and places the window writes.
 [`tests/regression/common.mk`](../../tests/regression/common.mk) passes
-`-mllvm -riscv-vortex-max-regs=<VX_CFG_NUM_RV_REGS>` when the build has
-windows. The code it emits keeps:
+`-mllvm -riscv-vortex-max-regs=<VX_CFG_NUM_RV_REGS>`. The code it emits
+keeps:
 
 - the windows at 0 at function entry and exit, at calls and returns, and at
   instructions that can trap, so library code and trap handlers built without
@@ -411,13 +411,12 @@ no gate entry records their cycles yet.
 | `rwin-icache-miss` (`rp_sortnet`, 256 registers, 2 warps, 64 keys) | code larger than the I-cache |
 | `rwin-bigmul`, `rwin-fft`, `rwin-epilogue` | IMUL carry chains, FP butterflies, an FP-to-int8 epilogue in windowed registers |
 | the TCU, wide-load and matrix-load cases | compiler-allocated register groups in windowed registers, and the XLEN 64 load/store blocks at `x32` up under `vx_rpfx` (§2.4), as those extensions build with windows |
-| `kernel-regs`, `kernel-regs-rwin64`, `kernel-regs-rwin256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 32 and 64 registers and run on 256 (§2.6); with a compiler without the note the image loads and the test stops before the launch on the smaller devices |
+| `kernel-regs`, `kernel-regs-256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 64 registers and run on 256 (§2.6); with a compiler without the note the image loads and the test stops before the launch on the smaller device |
 | `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`) | `vxbin.py` takes the maxima over several objects' notes, skips other owners' notes, writes no record without one |
 
 These cases check results on both drivers. The catalog's SimX-against-rtlsim
-check (`check: sim_gate`) runs only in the profile-image suites, which build no
-windows yet, so instruction and cycle agreement on window code is not gated in
-CI.
+check (`check: sim_gate`) runs only in the profile-image suites, so
+instruction and cycle agreement on the window cases above is not gated in CI.
 
 The `tests/regression/rp_*` kernels are register-pressure workloads whose cost
 is set by how much state fits in registers: `rp_bigmul` (Montgomery
@@ -453,16 +452,17 @@ includes window writes (decode consumes them).
 
 | knob | default | meaning |
 |---|---|---|
-| `VX_CFG_EXT_RWIN_ENABLE` | `VX_CFG_EXT_TCU_ENABLE or VX_CFG_EXT_LDST_WIDE_ENABLE or VX_CFG_EXT_LDST_MATRIX_ENABLE` | register windows |
-| `VX_CFG_NUM_RV_REGS` | 64 with windows, else 32 | registers per thread; 64, 128 or 256 with windows |
+| `VX_CFG_NUM_RV_REGS` | 64 (256 in the H100, H200 and A100 profiles) | registers per thread: 64, 128 or 256 |
+
+Windows have no knob: every build has them. 64 is the fewest the fixed
+fragment registers need (§2.4), and each warp holds this many register-file
+rows, so kernels that keep more state live set 128 or 256 (§2.7).
 
 [`VX_config.toml`](../../VX_config.toml) enforces:
 
-- `VX_CFG_NUM_RV_REGS` is 32 without windows and 64, 128 or 256 with them;
-- windows need `VX_CFG_ICACHE_L0_FETCH_GROUP` = 1;
-- `VX_CFG_EXT_TCU_ENABLE`, `VX_CFG_EXT_LDST_WIDE_ENABLE` and
-  `VX_CFG_EXT_LDST_MATRIX_ENABLE` require `VX_CFG_EXT_RWIN_ENABLE`
-  (`[[require]]`).
+- `VX_CFG_NUM_RV_REGS` is 64, 128 or 256;
+- `VX_CFG_ICACHE_L0_FETCH_GROUP` is 1 (a window write fuses with the
+  instruction after it in one 8-byte fetch word).
 
 `VX_decode` asserts `RWIN_BITS` is 1 to 3 at elaboration, and SimX's
 `constants.h` asserts the same register counts.

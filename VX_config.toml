@@ -126,26 +126,22 @@ VX_CFG_EXT_LDST_WIDE_ENABLE = false
 # lw/sw uop per register, in the fragment register layout the TCU reads.
 # Builds with register windows; does not require the TCU.
 VX_CFG_EXT_LDST_MATRIX_ENABLE = false
-# Register windows: up to 256 registers per thread in 32-bit instructions.
-# vx_rwin sets a window per operand field (rd, rs1, rs2, rs3), and register =
-# window * 32 + field; vx_rpfx gives windows to the next instruction only. The
-# TCU fragments and the wide and matrix load/store groups sit at x32 up, so
-# those extensions build with windows.
-VX_CFG_EXT_RWIN_ENABLE = "expr: $VX_CFG_EXT_TCU_ENABLE or $VX_CFG_EXT_LDST_WIDE_ENABLE or $VX_CFG_EXT_LDST_MATRIX_ENABLE"
-# Registers per thread: 32 without windows, 64, 128 or 256 with them. Every warp
-# holds this many register-file rows, so the default is the 64 the fixed
-# fragment registers need; kernels that keep more state live set 128 or 256.
-VX_CFG_NUM_RV_REGS = "expr: 64 if $VX_CFG_EXT_RWIN_ENABLE else 32"
+# Registers per thread: 64, 128 or 256, reached through register windows,
+# which are always built. vx_rwin sets a window per operand field (rd, rs1,
+# rs2, rs3), and register = window * 32 + field; vx_rpfx gives windows to the
+# next instruction only. The TCU fragments and the wide and matrix load/store
+# groups sit at x32 up. Every warp holds this many register-file rows, so the
+# default is 64, the rows of the former 32 x plus 32 f registers; kernels that
+# keep more state live, and the tensor profiles, set 128 or 256. Kernels are
+# compiled for this count (-riscv-vortex-max-regs), and the loader refuses a
+# kernel that names more registers than the device has.
+VX_CFG_NUM_RV_REGS = 64
 # Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet.
 VX_CFG_VLEN = "expr: $VX_CFG_XLEN * 4"
 
 # Knob dependencies, enforced by gen_config.py: a build that enables the left
 # knob without the right one stops at the generated config header.
 [[require]]
-# The fragment and load/store groups at x32 up are reached through windows.
-VX_CFG_EXT_TCU_ENABLE = "VX_CFG_EXT_RWIN_ENABLE"
-VX_CFG_EXT_LDST_WIDE_ENABLE = "VX_CFG_EXT_RWIN_ENABLE"
-VX_CFG_EXT_LDST_MATRIX_ENABLE = "VX_CFG_EXT_RWIN_ENABLE"
 # Zacas adds amocas to the A set, and the decoder takes it only with A.
 VX_CFG_EXT_ZACAS_ENABLE = "VX_CFG_EXT_A_ENABLE"
 # The sRGB conversion lives in the merger's colour port.
@@ -245,8 +241,8 @@ rule = "expr: not $VX_CFG_FPU_TYPE_FPNEW or max($VX_CFG_FMA_PE_RATIO, $VX_CFG_FM
 error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the STD or DSP FPU for serialized lanes"
 
 [[check]]
-rule = "expr: ($VX_CFG_EXT_RWIN_ENABLE and $VX_CFG_NUM_RV_REGS in (64, 128, 256)) or (not $VX_CFG_EXT_RWIN_ENABLE and $VX_CFG_NUM_RV_REGS == 32)"
-error = "VX_CFG_NUM_RV_REGS is 32 without register windows and 64, 128 or 256 with them"
+rule = "expr: $VX_CFG_NUM_RV_REGS in (64, 128, 256)"
+error = "VX_CFG_NUM_RV_REGS must be 64, 128 or 256"
 
 [[check]]
 # Zdinx keeps a double in one x register; the RV32 register pairs are not built.
@@ -255,7 +251,7 @@ error = "VX_CFG_EXT_D_ENABLE requires XLEN 64: Zdinx keeps a double in one x reg
 
 [[check]]
 # A window write fuses with the instruction after it in one 8-byte fetch word.
-rule = "expr: not $VX_CFG_EXT_RWIN_ENABLE or $VX_CFG_ICACHE_L0_FETCH_GROUP == 1"
+rule = "expr: $VX_CFG_ICACHE_L0_FETCH_GROUP == 1"
 error = "Register windows fetch 8-byte words of their own: VX_CFG_ICACHE_L0_FETCH_GROUP must be 1"
 
 [[check]]

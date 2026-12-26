@@ -72,11 +72,14 @@ else
 	STARTUP_ADDR ?= 0x80000000
 endif
 
-# Register windows: let the compiler allocate up to VX_CFG_NUM_RV_REGS registers.
-ifneq (,$(filter -DVX_CFG_EXT_RWIN_ENABLE, $(XCONFIGS)))
-	RWIN_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS=%, $(XCONFIGS)))
-	LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(RWIN_REGS)
-endif
+# Kernels are compiled for the device's registers per thread
+# (VX_CFG_NUM_RV_REGS): the compiler allocates up to that many through the
+# register windows and records the count in the image, which the loader checks
+# against the device. The flag is in the config stamp, so a new count rebuilds
+# the kernel. The libraries a kernel links (libc, libcrt, the kernel library)
+# stay in x0-x31 and window 0 and serve every count.
+NUM_RV_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS=%,$(XCONFIGS)))
+LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(NUM_RV_REGS)
 
 LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)

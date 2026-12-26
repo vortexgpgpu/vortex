@@ -111,7 +111,6 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     assign fetch_bus_if.rsp_data.tag       = fetch_icache_if.rsp_data.tag[ICACHE_TAG_WIDTH-1:1];
     assign fetch_icache_if.rsp_ready       = fetch_bus_if.rsp_ready;
 
-`ifdef VX_CFG_EXT_RWIN_ENABLE
     // The predecode of the L1's response, a bit per 32-bit slot: a window
     // write. With the L0, it keeps the bits with the line and fetch's word's
     // come from a register; without it they come from the response's bits.
@@ -122,7 +121,6 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         assign l1_rsp_pd[i] = is_rwin_instr(l1_rsp_slots[i]);
     end
     wire [ICACHE_PD_WIDTH-1:0] fetch_rsp_pd;
-`endif
 
 `ifdef VX_CFG_ICACHE_L0_ENABLE
     VX_icache_l0 #(
@@ -139,13 +137,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .flush       (icache_flush),
         .core_bus_if (fetch_icache_if),
         .mem_bus_if  (icache_bus_if),
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
         .mem_rsp_pd  (l1_rsp_pd),
         .core_rsp_pd (fetch_rsp_pd)
-    `else
-        .mem_rsp_pd  (1'b0),
-        `UNUSED_PIN  (core_rsp_pd)
-    `endif
     );
 
 `ifdef PERF_ENABLE
@@ -159,9 +152,7 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     assign fetch_icache_if.rsp_valid = icache_bus_if.rsp_valid;
     assign fetch_icache_if.rsp_data  = icache_bus_if.rsp_data;
     assign icache_bus_if.rsp_ready   = fetch_icache_if.rsp_ready;
-`ifdef VX_CFG_EXT_RWIN_ENABLE
     assign fetch_rsp_pd              = l1_rsp_pd;
-`endif
 `endif
 
     VX_warp_sched #(
@@ -203,9 +194,7 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .fetch_perf     (fetch_perf),
     `endif
         .icache_bus_if  (fetch_bus_if),
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
         .icache_rsp_pd  (fetch_rsp_pd),
-    `endif
         .schedule_if    (schedule_if),
         .fetch_if       (fetch_if)
     );

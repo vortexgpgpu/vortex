@@ -70,17 +70,12 @@ inline constexpr uint32_t MAX_NUM_CORES   = 1024;
 inline constexpr uint32_t MAX_NUM_WARPS   = 64;
 inline constexpr uint32_t MAX_NUM_REGS = VX_CFG_NUM_RV_REGS;
 inline constexpr uint32_t LOG_NUM_REGS = log2ceil(MAX_NUM_REGS);
-static_assert(MAX_NUM_REGS >= 32 && MAX_NUM_REGS <= 256 && (MAX_NUM_REGS & (MAX_NUM_REGS - 1)) == 0,
-              "VX_CFG_NUM_RV_REGS must be 32, 64, 128 or 256");
-static_assert(MAX_NUM_REGS == 32 || VX_CFG_EXT_RWIN_ENABLED,
-              "registers above x31/f31 are reachable only through register windows");
+static_assert(MAX_NUM_REGS >= 64 && MAX_NUM_REGS <= 256 && (MAX_NUM_REGS & (MAX_NUM_REGS - 1)) == 0,
+              "VX_CFG_NUM_RV_REGS must be 64, 128 or 256");
 inline constexpr uint32_t NUM_SRC_REGS    = 3;
 
 // Register windows: high register bits per encoding field (rd, rs1, rs2, rs3).
-static_assert(!VX_CFG_EXT_TCU_ENABLED || MAX_NUM_REGS >= 64,
-              "the TCU needs register windows: its implicit fragment operands live at x32 up");
 inline constexpr uint32_t RWIN_BITS = LOG_NUM_REGS - 5;
-static_assert(!VX_CFG_EXT_RWIN_ENABLED || MAX_NUM_REGS >= 64, "register windows need 64, 128 or 256 registers");
 inline constexpr uint32_t RWIN_MASK = (1u << RWIN_BITS) - 1;
 inline constexpr uint32_t RWIN_FIELDS = 4;
 

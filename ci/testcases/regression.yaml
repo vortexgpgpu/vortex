@@ -29,24 +29,24 @@ tests:
   configs: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
   shape:
     threads: 8
-# Fetch groups of two that end on a trap, a branch, a split or a join, over two
+# 8-byte fetch words that end on a trap, a branch, a split or a join, over two
 # fetch slices whose L0s of four lines miss often.
-- id: l0-fg2-trap_order
+- id: l0-w8-trap_order
   via: blackbox
   drivers:
   - rtlsim
   app: trap_order
   xlen: [32, 64]
-  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2"
+  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4"
   touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/cache/VX_icache_l0.sv]
-- id: l0-fg2-diverge
+- id: l0-w8-diverge
   via: blackbox
   drivers:
   - rtlsim
   app: diverge
   args: -n4
   xlen: [32, 64]
-  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2"
+  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4"
   touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/cache/VX_icache_l0.sv]
 # The trap kernel's CSR read-modify-write on a warp that takes two SFU packets:
 # every lane reads the value from before the write.
@@ -97,20 +97,13 @@ tests:
   - simx
   - rtlsim
   app: kernel_regs
-- id: kernel-regs-rwin64
+- id: kernel-regs-256
   via: blackbox
   drivers:
   - simx
   - rtlsim
   app: kernel_regs
-  configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=64"
-- id: kernel-regs-rwin256
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: kernel_regs
-  configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256"
+  configs: "-DVX_CFG_NUM_RV_REGS=256"
 # Occupancy: the warps the CTA dispatcher keeps resident for the kernel's
 # register count (VX_CSR_RESIDENT_WARPS, read by the kernel) equal the runtime's
 # (vx_kernel_get_max_block_size), on register files holding half the warps: a
@@ -126,13 +119,13 @@ tests:
   env: {KERNEL_WIN: 0}
   shape:
     warps: 16
-- id: kernel-regs-rwin256-fit
+- id: kernel-regs-256-fit
   via: blackbox
   drivers:
   - simx
   - rtlsim
   app: kernel_regs
-  configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
   shape:
     warps: 16
 # Back to back at a reduced register file: the kernel naming x63 (64 registers,
@@ -140,13 +133,13 @@ tests:
 # launch changing the register layout; every launch's results and resident
 # count must be its own (the layout changes only on a drained core, which the
 # RTL and SimX assert).
-- id: kernel-regs-rwin256-b2b
+- id: kernel-regs-256-b2b
   via: blackbox
   drivers:
   - simx
   - rtlsim
   app: kernel_regs
-  configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
   env: {KERNEL_WIN: 1}
   shape:
     warps: 16

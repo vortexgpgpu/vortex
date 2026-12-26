@@ -109,7 +109,6 @@ struct warp_t {
   // CTA CSR values set at dispatch time
   cta_csrs_t                        cta_csrs;
 
-#ifdef VX_CFG_EXT_RWIN_ENABLE
   // register windows, RWIN_BITS per operand field (rd, rs1, rs2, rs3)
   uint32_t rwin = 0;
   // the windows of a vx_rpfx decode consumed alone, for the warp's next
@@ -117,7 +116,6 @@ struct warp_t {
   int32_t rpfx = -1;
   // the windows a trap entry saved, which mret restores
   uint32_t rwin_save = 0;
-#endif
 
   // Per-lane launch words of a launch that supplied them (in place of thread
   // indices); a unit's CSRs read them back.
@@ -157,12 +155,10 @@ public:
   // Advance the warp's PC by `inc` bytes (called at decode with 2 or 4
   // depending on is_rvc; mirrors the hardware warp-PC update at decode).
   void advance_pc(const instr_trace_t* trace, uint32_t inc);
-#ifdef VX_CFG_EXT_RWIN_ENABLE
   uint32_t reg_window(uint32_t wid) const;
   void set_reg_window(uint32_t wid, uint32_t win);
   // the warp's pending vx_rpfx windows (-1: none)
   int32_t &reg_prefix(uint32_t wid);
-#endif
   bool running() const;
   // Apply a resolved branch to its warp and release it (see BranchCtl).
   void branch_ctl(const BranchCtl &ctl);

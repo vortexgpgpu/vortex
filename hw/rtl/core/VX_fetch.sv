@@ -30,10 +30,8 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
     // Icache interface
     VX_mem_bus_if.master    icache_bus_if,
-`ifdef VX_CFG_EXT_RWIN_ENABLE
     // the response word's predecode, a bit per 32-bit slot: a window write
     input  wire [ICACHE_PD_WIDTH-1:0] icache_rsp_pd,
-`endif
 
     // inputs
     VX_schedule_if.slave    schedule_if,
@@ -192,9 +190,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         .inflight             (inflight),
         .rsp_valid            (icache_bus_if.rsp_valid),
         .rsp_word             (icache_bus_if.rsp_data.data),
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
         .rsp_rwin             (icache_rsp_pd[0]),
-    `endif
         .rsp_PC               (rsp_PC),
         .rsp_tmask            (rsp_tmask),
         .rsp_cta_id           (rsp_cta_id),
@@ -272,13 +268,11 @@ module VX_fetch import VX_gpu_pkg::*; #(
         assign fetch_if.valid      = second || icache_bus_if.rsp_valid;
         assign fetch_if.data.PC    = fetch_PC;
         assign fetch_if.data.instr = second ? instr_r : icache_instrs[icache_word];
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
         // not built: register windows need VX_CFG_ICACHE_L0_FETCH_GROUP 1
         assign fetch_if.data.instr2 = 32'd0;
         assign fetch_if.data.rwin2  = 1'b0;
         assign fetch_if.data.rwin   = 1'b0;
         `UNUSED_VAR (icache_rsp_pd)
-    `endif
         assign icache_bus_if.rsp_ready = fetch_if.ready && ~second;
 
         `RUNTIME_ASSERT(~second || fetch_if.ready, ("%t: *** %s the fetch group's second instruction found its instruction buffer full, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
@@ -307,20 +301,16 @@ module VX_fetch import VX_gpu_pkg::*; #(
             assign fetch_if.data.PC     = fetch_PC;
             assign fetch_if.data.instr  = rsp_words[rsp_hi];
             assign fetch_if.data.instr2 = rsp_words[1];
-        `ifdef VX_CFG_EXT_RWIN_ENABLE
             assign fetch_if.data.rwin   = icache_rsp_pd[rsp_hi];
             assign fetch_if.data.rwin2  = icache_rsp_pd[1];
-        `endif
         end else begin : g_word_fetch
             assign icache_req_tag      = {icache_req_uuid, icache_req_wid};
             assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
             assign fetch_if.data.PC    = rsp_PC;
             assign fetch_if.data.instr = icache_bus_if.rsp_data.data;
-        `ifdef VX_CFG_EXT_RWIN_ENABLE
             assign fetch_if.data.instr2 = 32'd0;
             assign fetch_if.data.rwin2  = 1'b0;
             assign fetch_if.data.rwin   = icache_rsp_pd[0];
-        `endif
         end
         assign icache_bus_if.rsp_ready = fetch_if.ready;
         `UNUSED_VAR (fetch_if.group_next)

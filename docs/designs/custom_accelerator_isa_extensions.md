@@ -273,8 +273,7 @@ from register `fd + k` (`fs2 + k`), with the same address windows, exceptions
 and lane mask as the scalar `lw`/`sw` sequence, and no atomicity across the
 words. The register is the field under its register window, so the intrinsics
 put a group at `x32 + fd` by naming `fd` under a one-shot `vx_rpfx`
-([register_windows.md](register_windows.md)); the extension turns
-`VX_CFG_EXT_RWIN_ENABLE` on. The register must be a multiple of 2 (`.d`) or 4 (`.q`) and `imm` a
+([register_windows.md](register_windows.md)). The register must be a multiple of 2 (`.d`) or 4 (`.q`) and `imm` a
 multiple of 8 or 16. An encoding that breaks either rule is reserved and raises
 an illegal-instruction exception; the assembler rejects it. They exist when the
 core is built with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires register

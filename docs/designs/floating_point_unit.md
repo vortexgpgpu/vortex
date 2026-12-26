@@ -95,7 +95,7 @@ With `VX_CFG_EXT_TFU_ENABLE` (requires F; reported as `VX_ISA_EXT_TFU`, bit
 `0x5B`), R-type, `funct7 = 0`, `funct3 = 0`, `rd ← f(rs1)` on x registers,
 with the `rs2` field selecting the function. Any other custom-2 encoding
 raises an illegal-instruction exception, except `funct7` 1 and 2, the
-register-window writes, with `VX_CFG_EXT_RWIN_ENABLE`
+register-window writes
 ([register_windows.md](register_windows.md)). The LLVM `xvortextfu`
 extension still implies F, which Zfinx excludes, so the TFU test cases are
 known issues until the compiler changes (§5).

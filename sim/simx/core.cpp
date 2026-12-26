@@ -834,12 +834,7 @@ public:
   // Whether decode consumes this instruction alone: a window write that does
   // not fuse with the next word of its fetch word (RTL VX_decode is_rwin).
   static bool rwin_alone(const instr_trace_t *trace) {
-#ifdef VX_CFG_EXT_RWIN_ENABLE
     return Decoder::decode_rwin(trace->code).valid && !(trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid);
-#else
-    __unused(trace);
-    return false;
-#endif
   }
 
   // Decode passes an instruction straight into its warp's buffer, so a full
@@ -992,7 +987,7 @@ public:
       if (FETCH_GROUP > 1 && !group_last(trace)) {
         std::memcpy(&trace->group_code, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
       }
-#if defined(VX_CFG_EXT_RWIN_ENABLE) && !defined(VX_CFG_EXT_C_ENABLE)
+#ifndef VX_CFG_EXT_C_ENABLE
       // An 8-byte fetch word: the instruction at PC, and with it the word after
       // it when PC is the word's lower half, so that decode takes a window write
       // and the instruction it names together. With C the fetch word is 4
@@ -1075,7 +1070,6 @@ public:
     // Decode: fill trace metadata from instruction bits. The decoder
     // recognises RVC encoding (low 2 bits != 11), expands internally, and
     // stamps IntrBrArgs.is_rvc.
-#ifdef VX_CFG_EXT_RWIN_ENABLE
     // A window write (vx_rwin, vx_rpfx) fuses with the instruction after it in
     // its fetch word, unless that is another window write: decode takes both in
     // one step. One left alone is consumed here: it takes a fetch slot, but no
@@ -1112,9 +1106,6 @@ public:
       }
     }
     auto instr = decoder_->decode(trace->code, trace->uuid, win);
-#else
-    auto instr = decoder_->decode(trace->code, trace->uuid);
-#endif
     // the icache response took the buffer slot this instruction lands in
     assert(!ibuffer->full());
     DP(1, "Instr: " << *instr << " (#" << trace->uuid << ")");
@@ -1791,7 +1782,6 @@ public:
          << " instrs=" << perf_stats_.instrs;
     std::cout << line.str() << std::endl;
   }
-#endif
 
   bool instrs_pending() const {
     return pending_total_ != 0;
@@ -2048,16 +2038,14 @@ private:
   uint32_t ifetches_sent_ = 0; // sent by the last fetch, still in the request register
 
   mutable PerfStats perf_stats_;
-#ifdef VX_CFG_EXT_RWIN_ENABLE
-  // vx_rwin and vx_rpfx decoded fused with the instruction after them, and
-  // those consumed alone
+  // window writes decode fused with the instruction after them, and those it
+  // consumed alone
   struct {
     uint64_t rwin_fused = 0;
     uint64_t rwin_alone = 0;
     uint64_t rpfx_fused = 0;
     uint64_t rpfx_alone = 0;
   } rwin_stats_;
-#endif
 
   // [iw][fu] commit staging: FU outputs land here one registered stage
   // before retirement; commit() grants among them fixed-priority.

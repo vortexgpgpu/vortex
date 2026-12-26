@@ -545,7 +545,6 @@ Decoder::~Decoder() {}
 
 Decoder::RwinOp Decoder::decode_rwin(uint32_t code) {
   RwinOp op{false, false, 0};
-#ifdef VX_CFG_EXT_RWIN_ENABLE
   auto opcode = Opcode((code >> shift_opcode) & mask_opcode);
   auto funct7 = (code >> shift_funct7) & mask_funct7;
   if (opcode != Opcode::EXT3 || (funct7 != 1 && funct7 != 2))
@@ -563,9 +562,6 @@ Decoder::RwinOp Decoder::decode_rwin(uint32_t code) {
   }
   op.valid = true;
   op.prefix = (funct7 == 2);
-#else
-  __unused(code);
-#endif
   return op;
 }
 
@@ -1682,13 +1678,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
     return this->illegal(uuid, is_rvc);
   }
 
-#ifdef VX_CFG_EXT_RWIN_ENABLE
   if (rwin != 0) {
     instr->apply_reg_window(rwin);
   }
-#else
-  __unused(rwin);
-#endif
 
   return instr;
 }

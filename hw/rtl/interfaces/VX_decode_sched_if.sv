@@ -31,7 +31,6 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     // per slice warp: the instruction buffer has room for one more than those
     // fetched for it
     wire [PER_FETCH_WARPS-1:0] ibuf_room;
-`ifdef VX_CFG_EXT_RWIN_ENABLE
     // per slice warp: the warp starts a new life (CTA launch, wspawn), so its
     // register windows go back to 0 and a pending prefix is dropped
     wire [PER_FETCH_WARPS-1:0] rwin_clr;
@@ -39,7 +38,6 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     // window 0; mret restores the saved windows
     wire [PER_FETCH_WARPS-1:0] rwin_trap;
     wire [PER_FETCH_WARPS-1:0] rwin_mret;
-`endif
 
     modport master (
         output valid,
@@ -51,11 +49,9 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         output is_rvc,
     `endif
         output wid,
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
         input  rwin_clr,
         input  rwin_trap,
         input  rwin_mret,
-    `endif
         input  ibuf_room
     );
 
@@ -69,11 +65,9 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         input is_rvc,
     `endif
         input wid,
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
         output rwin_clr,
         output rwin_trap,
         output rwin_mret,
-    `endif
         output ibuf_room
     );
 

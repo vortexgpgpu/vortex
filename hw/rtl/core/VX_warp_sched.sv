@@ -212,7 +212,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         );
     end
 
-`ifdef VX_CFG_EXT_RWIN_ENABLE
     // A warp starts each life (CTA launch, wspawn) in register window 0, as
     // the scheduler sets its PC; a trap entry saves its windows and enters the
     // handler in window 0, and mret restores them, as the scheduler redirects
@@ -244,7 +243,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     assign decode_sched_if.rwin_clr  = rwin_clr_r;
     assign decode_sched_if.rwin_trap = rwin_trap_r;
     assign decode_sched_if.rwin_mret = rwin_mret_r;
-`endif
 
     // the slice's lowest ready warp
     wire [SW-1:0] ready_warps     = active_warps & ~stalled_warps;

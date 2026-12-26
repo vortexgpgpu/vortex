@@ -53,7 +53,6 @@ module VX_decode import
     reg is_wstall;
     reg illegal;
 
-`ifdef VX_CFG_EXT_RWIN_ENABLE
     // A vx_rwin or vx_rpfx fetched with the instruction after it is applied
     // and that instruction decoded in the same step (fused fetch).
     wire [31:0] instr0 = fetch_if.data.instr;
@@ -81,9 +80,6 @@ module VX_decode import
     wire rwin_fused = 1'b0;
     wire [31:0] instr = instr0;
     `endif
-`else
-    wire [31:0] instr = fetch_if.data.instr;
-`endif
     wire [6:0] opcode = instr[6:0];
     wire [1:0] funct2 = instr[26:25];
     wire [2:0] funct3 = instr[14:12];
@@ -362,7 +358,6 @@ module VX_decode import
 
     fence_op_t fence_op;
 
-`ifdef VX_CFG_EXT_RWIN_ENABLE
     // vx_rwin (custom-2, funct7 1) sets the warp's windows for the rd, rs1,
     // rs2 and rs3 fields; vx_rpfx (funct7 2) gives them to the next instruction
     // only. Decode consumes both, so neither reaches the ibuffer.
@@ -431,13 +426,6 @@ module VX_decode import
     wire [RV_REGS_BITS-1:0] rs1_i = {rwin_cur[1 * RWIN_BITS +: RWIN_BITS], rs1};
     wire [RV_REGS_BITS-1:0] rs2_i = {rwin_cur[2 * RWIN_BITS +: RWIN_BITS], rs2};
     wire [RV_REGS_BITS-1:0] rs3_i = {rwin_cur[3 * RWIN_BITS +: RWIN_BITS], rs3};
-`else
-    wire is_rwin = 1'b0;
-    wire [RV_REGS_BITS-1:0] rd_i  = RV_REGS_BITS'(rd);
-    wire [RV_REGS_BITS-1:0] rs1_i = RV_REGS_BITS'(rs1);
-    wire [RV_REGS_BITS-1:0] rs2_i = RV_REGS_BITS'(rs2);
-    wire [RV_REGS_BITS-1:0] rs3_i = RV_REGS_BITS'(rs3);
-`endif
 
 `ifdef VX_CFG_EXT_TCU_ENABLE
 `ifdef VX_CFG_TCU_WMMA_ENABLE
@@ -1526,7 +1514,6 @@ module VX_decode import
     wire req_ready;
     assign fetch_if.ready = req_ready || is_rwin;
 
-`ifdef VX_CFG_EXT_RWIN_ENABLE
     // A fused pair starts its 8-byte fetch word: the instruction after the
     // window write is at PC + 4, the word's upper half.
     logic [PC_BITS-1:0] dec_PC;
@@ -1534,10 +1521,6 @@ module VX_decode import
         dec_PC = fetch_if.data.PC;
         dec_PC[RWIN_WORD_LSB] = fetch_if.data.PC[RWIN_WORD_LSB] | rwin_fused;
     end
-`else
-    wire [PC_BITS-1:0] dec_PC = fetch_if.data.PC;
-    wire rwin_fused = 1'b0;
-`endif
 
     VX_elastic_buffer #(
         .DATAW (OUT_DATAW),
