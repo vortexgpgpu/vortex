@@ -1372,8 +1372,8 @@ def merge(root, prof, flags):
     flag for a knob replacing an earlier one (X_DISABLE replaces X_ENABLE,
     X_<v> replaces X=<w>)."""
     g = gen_config_module()
-    enums = _toml_config(root).enums
-    return " ".join(g.merge_configs(prof, " ".join(flags.split()), enums).split())
+    c = _toml_config(root)
+    return " ".join(g.merge_configs(prof, " ".join(flags.split()), c.enums, g.bool_knobs(c)).split())
 
 
 _TOML = {}

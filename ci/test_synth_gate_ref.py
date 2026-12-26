@@ -171,3 +171,11 @@ def test_computed_top_resolves_in_each_tree(tmp_path):
         tops = synth_gate.Yosys.tops(None, str(dut))
         assert tops == {"geom": "VX_geom_pipe" if has_new else "VX_raster_geom",
                         "raster": "VX_raster_core_top"}
+
+
+# `logic_gate.py --configs -DVX_CFG_TCU_FEDP2K=0` built the RTL with FEDP2K on:
+# the raw -D reached the HDL, and `ifdef VX_CFG_TCU_FEDP2K` read it as on. The
+# flow's CONFIGS now carry an off boolean in the form `ifdef` reads right.
+def test_an_off_boolean_in_configs_reaches_the_flow_as_off():
+    assert synth_gate.merge(str(ROOT), None, "-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_NUM_THREADS=8") == "-DVX_CFG_NUM_THREADS=8"
+    assert synth_gate.merge(str(ROOT), None, "-DVX_CFG_EXT_TCU_ENABLE=0") == "-DVX_CFG_EXT_TCU_DISABLE"
