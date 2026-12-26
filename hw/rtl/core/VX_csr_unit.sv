@@ -181,10 +181,12 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     wire is_frag_pos_w = (csr_addr == `VX_CSR_FRAG_POS);
     wire is_frag_pid_w = (csr_addr == `VX_CSR_FRAG_PID);
     wire is_frag_mask_w = (csr_addr == `VX_CSR_FRAG_MASK);
+    wire is_frag_zmask_w = (csr_addr == `VX_CSR_FRAG_ZMASK);
 `else
     wire is_frag_pos_w = 1'b0;
     wire is_frag_pid_w = 1'b0;
     wire is_frag_mask_w = 1'b0;
+    wire is_frag_zmask_w = 1'b0;
 `endif
     wire [`VX_CFG_XLEN-1:0] tid_base_w = is_gtid_w ? gtid_base : wtid_base;
 
@@ -201,12 +203,14 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
         tid_base_r    <= tid_base_w;
     end
 `ifdef VX_CFG_EXT_RASTER_ENABLE
-    reg is_frag_mask_r;
+    reg is_frag_mask_r, is_frag_zmask_r;
     always @(posedge clk) begin
-        is_frag_mask_r <= is_frag_mask_w;
+        is_frag_mask_r  <= is_frag_mask_w;
+        is_frag_zmask_r <= is_frag_zmask_w;
     end
 `else
     wire is_frag_mask_r = 1'b0;
+    wire is_frag_zmask_r = 1'b0;
 `endif
 
 `ifdef SIMULATION
@@ -214,7 +218,7 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
         if (~reset && csr_req_fire) begin
             `ASSERT(is_tid_r == (is_wtid_w || is_gtid_w) && is_cta_x_r == is_cta_x_w && is_cta_y_r == is_cta_y_w
                  && is_cta_z_r == is_cta_z_w && is_frag_pos_r == is_frag_pos_w && is_frag_pid_r == is_frag_pid_w
-                 && is_frag_mask_r == is_frag_mask_w
+                 && is_frag_mask_r == is_frag_mask_w && is_frag_zmask_r == is_frag_zmask_w
                  && (~is_tid_r || tid_base_r == tid_base_w),
                 ("%t: *** %s lane CSR 0x%0h changed between decode and fire (#%0d)", $time, INSTANCE_ID, csr_addr, execute_if.data.header.uuid));
         end
@@ -265,7 +269,7 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     // x occupies pos[15:0] and y pos[30:16], so a pixel coordinate has 15 bits + 1.
     `STATIC_ASSERT(FRAG_PIX_BITS <= 15, ("VX_RASTER_DIM_BITS=%0d overflows the FRAG_POS packing", `VX_RASTER_DIM_BITS))
 
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] frag_pos, frag_pid, frag_mask;
+    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] frag_pos, frag_pid, frag_mask, frag_zmask;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_frag
         wire [NT_WIDTH-1:0] lane_idx = (PID_BITS != 0)
             ? NT_WIDTH'(execute_if.data.header.pid * NUM_LANES + i)
@@ -303,7 +307,8 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 
         assign frag_pos[i] = `VX_CFG_XLEN'({covered, 15'(py), 16'(px)});
         assign frag_pid[i] = `VX_CFG_XLEN'(s_pid);
-        assign frag_mask[i] = `VX_CFG_XLEN'({s_zmask[sub], s_mask[sub]});
+        assign frag_mask[i] = `VX_CFG_XLEN'(s_mask[sub]);
+        assign frag_zmask[i] = `VX_CFG_XLEN'(s_zmask[sub]);
     end
 `endif
 
@@ -312,11 +317,12 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lane_frag
         assign lane_frag[i] = (is_frag_pos_r ? frag_pos[i] : '0)
                             | (is_frag_pid_r  ? frag_pid[i]  : '0)
-                            | (is_frag_mask_r ? frag_mask[i] : '0);
+                            | (is_frag_mask_r ? frag_mask[i] : '0)
+                            | (is_frag_zmask_r ? frag_zmask[i] : '0);
     end
 `else
     assign lane_frag = '0;
-    `UNUSED_VAR ({is_frag_pos_r, is_frag_pid_r, is_frag_mask_r})
+    `UNUSED_VAR ({is_frag_pos_r, is_frag_pid_r, is_frag_mask_r, is_frag_zmask_r})
 `endif
 
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] csr_read_data;

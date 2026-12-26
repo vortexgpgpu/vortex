@@ -127,6 +127,8 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
     return frag_stamp::frag_pid(frag_stamp::gather(warp.lane_launch, tid));
   case VX_CSR_FRAG_MASK:
     return frag_stamp::frag_mask(frag_stamp::gather(warp.lane_launch, tid), tid);
+  case VX_CSR_FRAG_ZMASK:
+    return frag_stamp::frag_zmask(frag_stamp::gather(warp.lane_launch, tid), tid);
 #endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
   case VX_CSR_TEX_DESC:
