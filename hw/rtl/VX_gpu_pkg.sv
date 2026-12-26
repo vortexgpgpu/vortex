@@ -114,10 +114,10 @@ package VX_gpu_pkg;
     localparam XLENB    = `VX_CFG_XLEN / 8;
     localparam XLENB_W  = `CLOG2(XLENB);
     // A result's byte select: {byte count - 1, byte offset} within its
-    // register. With wide loads it also carries, above them, the wide load's
-    // group: its log2 register count (0, 1 or 2) and the phase of the result,
-    // the part of the warp's threads it completes.
-`ifdef LSU_WIDE_ENABLE
+    // register. With register groups it also carries, above them, the
+    // instruction's destination group: its log2 register count (0, 1 or 2)
+    // and the phase of the result, the part of the warp's threads it completes.
+`ifdef WB_GROUP_ENABLE
     localparam WB_CNT_BITS   = 2;
     localparam WB_PHASE_BITS = `CLOG2(16 / XLENB);
     localparam WB_GRP_BITS   = WB_CNT_BITS + WB_PHASE_BITS;
@@ -126,7 +126,7 @@ package VX_gpu_pkg;
 `endif
     localparam BYTESEL_BITS = (XLENB_W + XLENB_W + WB_GRP_BITS);
     localparam [BYTESEL_BITS-1:0] BYTESEL_DEFAULT = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(0)});
-`ifdef LSU_WIDE_ENABLE
+`ifdef WB_GROUP_ENABLE
     // the group's log2 register count
     function automatic logic [WB_CNT_BITS-1:0] bytesel_grp(input logic [BYTESEL_BITS-1:0] bytesel);
         return bytesel[2 * XLENB_W +: WB_CNT_BITS];
@@ -2182,9 +2182,9 @@ package VX_gpu_pkg;
         logic [NUM_REGS_BITS-1:0]           rd;
         logic [`VX_CFG_SIMD_WIDTH-1:0][XLENB-1:0]  byteen;
         logic [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0]  data;
-    `ifdef LSU_WIDE_ENABLE
-        // a wide load's group: registers rd .. rd + 2^count - 1 of the
-        // phase's threads (see VX_opc_unit)
+    `ifdef WB_GROUP_ENABLE
+        // a register group: registers rd .. rd + 2^count - 1 of the phase's
+        // threads (see VX_opc_unit)
         logic [WB_GRP_BITS-1:0]             grp;
     `endif
         logic                               sop;

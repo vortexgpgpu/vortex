@@ -635,8 +635,20 @@ public:
     return cores_.at(idx);
   }
 
-  void dcache_flush_begin(uint32_t fence_op) { dcaches_->flush_begin(fence_op); }
-  bool dcache_flush_done() const { return dcaches_->flush_done(); }
+  void dcache_flush_begin(uint32_t fence_op) {
+    for (auto &core : cores_) {
+      core->dcache_flush_begin(fence_op);
+    }
+  }
+
+  bool dcache_flush_done(uint32_t core_id) const {
+    for (auto &core : cores_) {
+      if (core->id() == core_id) {
+        return core->dcache_flush_done();
+      }
+    }
+    return true;
+  }
   void icache_flush_begin() {
     icaches_->flush_begin();
 #ifdef VX_CFG_ICACHE_L0_ENABLE
@@ -787,8 +799,8 @@ void Socket::dcache_flush_begin(uint32_t fence_op) {
   impl_->dcache_flush_begin(fence_op);
 }
 
-bool Socket::dcache_flush_done() const {
-  return impl_->dcache_flush_done();
+bool Socket::dcache_flush_done(uint32_t core_id) const {
+  return impl_->dcache_flush_done(core_id);
 }
 
 void Socket::icache_flush_begin() {

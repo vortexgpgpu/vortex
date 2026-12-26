@@ -261,8 +261,8 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     // to extract simd_pid, which must match writeback_if.data.sid on the write path.
     wire [SIMD_IDX_W-1:0] rd_sid = pipe_mdata_st1[META_DATAW-UUID_WIDTH-ISSUE_WIS_W-NCTA_WIDTH-1 -: SIMD_IDX_W];
 
-`ifdef LSU_WIDE_ENABLE
-    // A wide load's result comes in phases. Its words are numbered thread-major
+`ifdef WB_GROUP_ENABLE
+    // A register group's result comes in phases. Its words are numbered thread-major
     // across the SIMD slice, word k of thread u being word u * N + k
     // (N = 2^count registers), and a phase brings SIMD_WIDTH slots of XLEN bits:
     // the slot of word F sits on lane (F / RPS) % SIMD_WIDTH of phase
@@ -271,7 +271,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     // writes its thread's word from a fixed lane of the phase that holds it,
     // NaN-boxed at XLEN 64, and the other banks keep their rows.
     localparam RPS = XLENB / 4;
-    `STATIC_ASSERT (NUM_BANKS >= 4, ("a wide load's 4 registers need 4 GPR banks"))
+    `STATIC_ASSERT (NUM_BANKS >= 4, ("a register group's 4 registers need 4 GPR banks"))
     wire [WB_CNT_BITS-1:0]   wb_cnt   = writeback_if.data.grp[WB_CNT_BITS-1:0];
     wire [WB_PHASE_BITS-1:0] wb_phase = writeback_if.data.grp[WB_CNT_BITS +: WB_PHASE_BITS];
     wire [1:0] wb_grp_mask = (wb_cnt == 2) ? 2'b11 : ((wb_cnt == 1) ? 2'b01 : 2'b00);
@@ -325,7 +325,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
         end
     end
     `RUNTIME_ASSERT(~writeback_if.valid || ((writeback_if.data.rd[1:0] & wb_grp_mask) == '0),
-        ("%t: *** %s misaligned wide load register group: rd=%0d, count=%0d", $time, INSTANCE_ID,
+        ("%t: *** %s misaligned register group: rd=%0d, count=%0d", $time, INSTANCE_ID,
             writeback_if.data.rd, wb_cnt))
     `UNUSED_VAR ({gpr_wr_bank_idx, gpr_wr_byteen})
 `endif
@@ -339,7 +339,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
             .clk         (clk),
             .reset       (reset),
             .bank_id     (BANK_SEL_WIDTH'(b)),
-        `ifdef LSU_WIDE_ENABLE
+        `ifdef WB_GROUP_ENABLE
             .wr_valid    (gpr_wr_valid[b]),
             .wr_bank_idx (BANK_SEL_WIDTH'(b)),
             .wr_addr     (gpr_wr_addr),

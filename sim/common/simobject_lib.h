@@ -54,6 +54,8 @@ enum class ArbiterType : uint8_t {
 /// An arbiter over up to 64 requesters, requests as a mask. select() names
 /// the requester it would grant without changing its state; commit() records
 /// that grant, so a grant the receiver refuses leaves the order as it was.
+/// RoundRobin starts as VX_rr_arbiter does, its last grant at the highest
+/// index, so requester 0 wins the first tie after reset.
 /// Matrix is least-recently-granted, as VX_matrix_arbiter: a grant drops its
 /// requester to the lowest priority; from reset the highest index ranks
 /// first. A greedy arbiter keeps granting its owner while it requests
@@ -71,7 +73,7 @@ public:
   }
 
   void reset() {
-    last_ = (type_ == ArbiterType::RoundRobin) ? 0 : kNone;
+    last_ = (type_ == ArbiterType::RoundRobin) ? ((size_ != 0) ? size_ - 1 : 0) : kNone;
     held_ = false;
     for (uint32_t k = 0; k < size_; ++k) {
       order_[k] = uint8_t(size_ - 1 - k);
