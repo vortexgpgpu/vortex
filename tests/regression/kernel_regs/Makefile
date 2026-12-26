@@ -27,4 +27,8 @@ include ../common.mk
 VX_CFLAGS += -DKERNEL_WIN=$(KERNEL_WIN) -DKERNEL_X31=$(KERNEL_X31)
 CXXFLAGS += -DKERNEL_REGS=$(KERNEL_REGS)
 # Compiled code stays in window 0, so the asm's register is the kernel's alone.
-LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=32
+# KERNEL_MAX_REGS above 32 builds it as a kernel of a register-window device
+# (the compiler then records the registers it names, so a KERNEL_WIN=0 image
+# counts 32 registers rather than every register).
+KERNEL_MAX_REGS ?= 32
+LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(KERNEL_MAX_REGS)
