@@ -228,11 +228,15 @@ run-tfu:
 
 # VX_mem_req_pending against its definition, over input/output counts (NI:NO)
 # from one input to the widest arbiters, both of its forms (up to five inputs
-# and more).
+# and more), and its registered-empty form (LAG=1) over the port and bank
+# counts the D-cache store counts build.
 MEM_REQ_PENDING_SHAPES := 1:1 1:2 4:2 5:1 6:1 9:1 2:8 16:16 33:3 64:1
+MEM_REQ_PENDING_LAG_SHAPES := 1:1 4:4 8:1 8:4 8:8 16:16 32:8 33:3
 run-mem-req-pending:
 	$(foreach s,$(MEM_REQ_PENDING_SHAPES),$(MAKE) -C mem_req_pending clean && \
 	  $(MAKE) -C mem_req_pending run NI=$(word 1,$(subst :, ,$(s))) NO=$(word 2,$(subst :, ,$(s))) &&) true
+	$(foreach s,$(MEM_REQ_PENDING_LAG_SHAPES),$(MAKE) -C mem_req_pending clean && \
+	  $(MAKE) -C mem_req_pending run LAG=1 NI=$(word 1,$(subst :, ,$(s))) NO=$(word 2,$(subst :, ,$(s))) &&) true
 	$(MAKE) -C mem_req_pending clean
 
 # VX_cache_init against its reference over input counts, with and without

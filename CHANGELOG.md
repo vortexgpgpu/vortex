@@ -423,6 +423,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX ALU/FPU dispatch queue.** A full-bandwidth unit's input holds the queue's head, one of its `VX_CFG_DISPATCH_QUEUE_SIZE`
+  entries, as in `VX_dispatcher`. *Why:* SimX gave it an extra entry, so ops waiting behind a busy divider queued deeper than in the RTL.
+- **SimX L1 MMU lane timing.** Hits and misses are looked up at the port's head after the input stage, and see a TLB install from the
+  cycle after its fill, as in `VX_mmu`. *Why:* hits were looked up a cycle early. With the entry above, `sim_gate` SimX-RTL gap:
+  mean 1.06% to 1.01%, worst 4.13% to 4.13% (`rt_evict`); `mixfu-div` 3.56% to 0.00%.
 - **[OM colour/depth pairing across warps](docs/designs/output_merger_architecture.md#34--ingress).** Keyed by pixel and warp.
   *Why:* Two warps holding one pixel open could pair a depth word with the other's colour (`two open colour records share index`).
 - **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.
@@ -438,6 +443,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* Each image's lint takes 25-81 GB, so `rtl-lint (64)` ran out of a hosted runner's 16 GB on every full run.
 - **[Barrier ordering at a shared D-cache](docs/designs/barrier_unit.md).**
   *Why:* A load on another port could read an old value while the store was still waiting in the input arbiter.
+- **[Barrier ordering past a D-cache port's request stage](docs/designs/barrier_unit.md).**
+  *Why:* With more than four ports, a load on another port could read an old value while the store waited in a port's stage.
 - **Regression test selection (`amo`, `dogfood`).** A `-t`/`-x` name the build does not run exits nonzero and lists the tests.
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.

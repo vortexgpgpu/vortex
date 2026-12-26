@@ -92,7 +92,8 @@ tests:
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=6 ARB_PARTS=4
     touches: [hw/rtl/dxa/VX_dxa_lmem_arb.sv, hw/unittest/dxa_lmem_arb]
   # The request-pending counter against its definition (empty exactly when no
-  # request is held), over the input/output counts the system builds and wider.
+  # request is held), over the input/output counts the system builds and wider;
+  # its registered-empty form never early and at most one cycle late.
   - id: hw-mem-req-pending
     via: script
     run: "make -C hw/unittest run-mem-req-pending"

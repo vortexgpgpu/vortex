@@ -369,6 +369,7 @@ module VX_graphics import VX_gpu_pkg::*
         .core_bus_if    (rcache_flushable_bus_if),
         .mem_bus_if     (rcache_mem_bus_tmp_if),
         `UNUSED_PIN (core_store_empty),
+        `UNUSED_PIN (core_staged_empty),
         .req_empty      (rcache_req_empty)
     );
 
@@ -831,6 +832,7 @@ module VX_graphics import VX_gpu_pkg::*
         .core_bus_if    (ocache_flushable_bus_if),
         .mem_bus_if     (ocache_mem_bus_tmp_if),
         `UNUSED_PIN (core_store_empty),
+        `UNUSED_PIN (core_staged_empty),
         .req_empty      (ocache_req_empty)
     );
 

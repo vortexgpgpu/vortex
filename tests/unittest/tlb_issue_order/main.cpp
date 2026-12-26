@@ -28,6 +28,9 @@
 // two-entry input stage, whose ready is a register, feeds a two-entry output
 // buffer. A request that held an output slot through its input-stage cycle
 // would let the lane forward only two hits in three cycles.
+//
+// A shared-TLB superpage fill lands in the megapage array: a later lookup of
+// another page inside it hits without a walk.
 
 #include <cstdint>
 #include <cstdlib>
@@ -67,7 +70,11 @@ class Sink : public SimObject<Sink<T>> {
 public:
   SimPortIn<T> in{this, 4, &Sink::take};
   using SimObject<Sink<T>>::SimObject;
-  bool take(T &) { return true; }
+  bool take(T &) {
+    ++count;
+    return true;
+  }
+  uint64_t count = 0;
 };
 
 // The next stage after an L1 TLB lane, as the socket's arbiter is: a two-entry
@@ -307,16 +314,58 @@ void test_l2_walk_issue(L2Bench &b) {
   check_rotation(order, size, "L2 TLB walk issue");
 }
 
+void test_l2_mega_fill(L2Bench &b) {
+  constexpr uint64_t mega_pages = uint64_t(1) << TLB_VPN_LEVEL_BITS;
+  constexpr uint64_t base_vpn = 0x40 * mega_pages;
+  auto lookup = [&](uint64_t vpn) {
+    TlbReq req;
+    req.vpn = vpn;
+    req.client_id = 0;
+    req.slot = 0;
+    b.l1->req_out.send(req);
+  };
+
+  lookup(base_vpn);
+  tick();
+  TlbReq walk = wait_issue(b.ptw->held, "L2 TLB megapage");
+  TlbRsp rsp = fill_for(walk.slot, base_vpn);
+  rsp.level = 1;
+  b.ptw->rsp_out.send(rsp);
+  uint64_t answered = b.fills->count;
+  for (uint32_t i = 0; i < 64 && b.fills->count == answered; ++i) {
+    tick();
+  }
+  if (b.fills->count == answered) {
+    fail("L2 TLB megapage: the walk was not answered");
+  }
+
+  // Another page of the same megapage, a cycle after the fill's answer.
+  lookup(base_vpn + mega_pages - 1);
+  answered = b.fills->count;
+  for (uint32_t i = 0; i < 64 && b.fills->count == answered; ++i) {
+    tick();
+    if (!b.ptw->held.empty()) {
+      fail("L2 TLB megapage: a page inside the installed megapage walked again");
+    }
+  }
+  if (b.fills->count == answered) {
+    fail("L2 TLB megapage: the lookup was not answered");
+  }
+  std::cout << "L2 TLB megapage: a later page of the superpage hits" << std::endl;
+}
+
 } // namespace
 
 int main() {
   L1Bench l1;
   L1RateBench l1_rate;
   L2Bench l2;
+  L2Bench l2_mega;
   SimPlatform::instance().reset();
   test_l1_miss_issue(l1);
   test_l1_hit_rate(l1_rate);
   test_l2_walk_issue(l2);
+  test_l2_mega_fill(l2_mega);
   std::cout << "PASSED" << std::endl;
   return 0;
 }

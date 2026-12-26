@@ -232,9 +232,9 @@ private:
   uint32_t requests_sent_ = ~0u;
 #ifdef FENCE_DCACHE_PATH
   // The newest level seen on each dcache_path_idle_in port, and how many
-  // of them are busy.
+  // of each LSU block's, and of the core-wide ones, are busy.
   std::array<bool, DCACHE_PATH_NUM_LEVELS> dcache_path_idle_;
-  uint32_t dcache_path_busy_ = 0;
+  std::array<uint32_t, VX_CFG_NUM_LSU_BLOCKS + 1> dcache_path_busy_{};
 #endif
   // The newest level per warp seen on pending_alm_empty_in.
   std::array<bool, VX_CFG_NUM_WARPS> pending_alm_empty_;

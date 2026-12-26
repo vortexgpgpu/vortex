@@ -1062,9 +1062,9 @@ def sim_gate_image(case):
 
 
 # The knobs a variant may set over the image: one side of an exclusive choice,
-# or a memory mechanism the image leaves off (_VARIANT_CHOICES), and what it
-# requires (_VARIANT_NEEDS). A needed knob is set only beside a choice that
-# needs it, so no variant changes it alone: UMMA has no WGMMA swizzling; row
+# a memory mechanism the image leaves off, or an opt-in mode it leaves off (the
+# scoped barrier drain) (_VARIANT_CHOICES), and what a choice requires
+# (_VARIANT_NEEDS). A needed knob is set only beside a choice that needs it, so no variant changes it alone: UMMA has no WGMMA swizzling; row
 # engines need VX_CFG_LMEM_STORE_MERGE_UNIT=1 when store merging is on; two
 # DXA ports need two socket memory ports (D-cache banks); SM groups exclude the
 # cluster's graphics caches; slice binding needs one L2 slice per memory
@@ -1072,7 +1072,7 @@ def sim_gate_image(case):
 _VARIANT_CHOICES = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
                     "VX_CFG_LMEM_WR_ROW_ENABLE", "VX_CFG_LMEM_RD_ROW_ENABLE",
                     "VX_CFG_DXA_MEM_PORTS", "VX_CFG_DXA_LMEM_ROW",
-                    "VX_CFG_NOC_GROUP_SIZE", "VX_CFG_L2_SLICE_BIND"}
+                    "VX_CFG_NOC_GROUP_SIZE", "VX_CFG_L2_SLICE_BIND", "VX_CFG_BAR_DRAIN_SCOPE"}
 _NOC_GROUPS = {"VX_CFG_NOC_GROUP_SIZE"}
 _VARIANT_NEEDS = {
     "VX_CFG_TCU_SWIZZLE_DISABLE": {"VX_CFG_TCU_TYPE_UMMA"},

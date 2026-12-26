@@ -183,12 +183,17 @@ static uint32_t warp_lsu_blocks(uint32_t wid) {
 // warps of its issue slot behind it, for as long as other slots keep their
 // own blocks busy.
 bool SfuUnit::mem_drained(const instr_trace_t *trace) const {
+  uint32_t blocks = warp_lsu_blocks(trace->wid);
 #ifdef FENCE_DCACHE_PATH
-  if (dcache_path_busy_ != 0) {
+  if (dcache_path_busy_.at(DCACHE_PATH_CORE_LEVEL) != 0) {
     return false;
   }
+  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+    if ((blocks & (1u << b)) && dcache_path_busy_.at(b) != 0) {
+      return false;
+    }
+  }
 #endif
-  uint32_t blocks = warp_lsu_blocks(trace->wid);
   return pending_alm_empty_.at(trace->wid) && lsu_ready(trace, blocks) && core_->mem_req_drained(blocks);
 }
 
@@ -216,10 +221,11 @@ void SfuUnit::on_tick() {
       bool idle = in.pop();
       if (idle != dcache_path_idle_[i]) {
         dcache_path_idle_[i] = idle;
+        auto &busy = dcache_path_busy_.at(dcache_path_level_block(i));
         if (idle) {
-          --dcache_path_busy_;
+          --busy;
         } else {
-          ++dcache_path_busy_;
+          ++busy;
         }
       }
     }
@@ -681,7 +687,7 @@ void SfuUnit::on_reset() {
   requests_sent_ = ~0u;
 #ifdef FENCE_DCACHE_PATH
   dcache_path_idle_.fill(true);
-  dcache_path_busy_ = 0;
+  dcache_path_busy_.fill(0);
 #endif
   pending_alm_empty_.fill(true);
 #ifdef VX_CFG_EXT_RASTER_ENABLE

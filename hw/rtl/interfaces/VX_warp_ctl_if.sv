@@ -30,10 +30,11 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
     wire [SFU_BLOCK_WARPS-1:0] warp_pending_alm_empty;
 
     // Each LSU block's memory scheduler is empty, and the data path has
-    // drained (no waiting core request, no request in the dMMU or link,
-    // and no store in a shared dcache input arbiter for this core).
-    // VX_wctl_unit ANDs those of the LSU blocks that serve the warp,
-    // and the MMU bits, to gate BAR (both vx_barrier and vx_barrier_arrive)
+    // drained (no waiting core request, no request in the dMMU or link, no
+    // store in a shared dcache input arbiter for this core, and none of the
+    // block's stores in the dcache's request stages). VX_wctl_unit ANDs
+    // those of the LSU blocks that serve the warp, MMU bits included, to
+    // gate BAR (both vx_barrier and vx_barrier_arrive)
     // so the barrier acts as a SMEM/GMEM fence — the warp's pending LSU memory
     // ops finish before it suspends or its barrier arrival is registered.
     // This is the CUDA __syncthreads / OpenCL barrier(CLK_LOCAL_MEM_FENCE)

@@ -922,6 +922,17 @@ public:
   T& front() { return *slots_[head_].pkt(); }
   const T& front() const { return *slots_[head_].pkt(); }
 
+  // Whether `pred` holds for any packet in the ring, visible or not.
+  template <typename P>
+  bool any_of(P &&pred) const {
+    for (uint32_t i = 0; i < size_; ++i) {
+      if (pred(*slots_[this->wrap(head_ + i)].pkt())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void pop() {
     slots_[head_].pkt()->~T();
     head_ = this->wrap(head_ + 1);
@@ -1268,6 +1279,21 @@ public:
   }
   void track_taken() override { track_taken_ = true; }
 
+  /// Also count, among the packets taken each cycle, those `mark` selects
+  /// (taken_marked()).
+  void track_taken(bool (*mark)(const T &)) {
+    track_taken_ = true;
+    mark_ = mark;
+  }
+  uint32_t taken_marked() const {
+    auto &platform = SimPlatform::instance();
+    return (freed_cycle_ == platform.cycles() && freed_gen_ == platform.reset_gen()) ? freed_marked_ : 0;
+  }
+
+  /// Whether a packet held here, visible or not, satisfies `pred`.
+  template <typename P>
+  bool holds(P &&pred) const { return ring_.any_of(pred); }
+
   /// Make this port a wire to whatever `out` is bound to: producers bound
   /// here reach that reader directly, with no added latency.
   void bypass_to(SimPortOut<T>& out) {
@@ -1308,8 +1334,12 @@ private:
         freed_cycle_ = platform.cycles();
         freed_gen_ = platform.reset_gen();
         freed_count_ = 0;
+        freed_marked_ = 0;
       }
       ++freed_count_;
+      if (mark_ != nullptr && mark_(ring_.front())) {
+        ++freed_marked_;
+      }
     }
     ring_.pop();
     --*inflight_;
@@ -1430,6 +1460,8 @@ private:
   bool reg_ready_ = false;
   bool track_taken_ = false;
   uint32_t freed_count_ = 0;
+  uint32_t freed_marked_ = 0;
+  bool (*mark_)(const T &) = nullptr;
   uint64_t freed_cycle_ = ~uint64_t(0);
   uint64_t freed_gen_ = 0;
   uint32_t num_waiters_ = 0;
@@ -1538,6 +1570,37 @@ public:
   bool held() const {
     this->resolve();
     return ep_->size() != 0 || ep_->taken() != 0;
+  }
+
+  /// Count the packets `mark` selects among those the reader takes, for
+  /// held_marked(). A reader of another type counts them all.
+  void track_taken(bool (*mark)(const T &)) {
+    this->resolve();
+    if (auto *in = dynamic_cast<SimPortIn<T> *>(ep_)) {
+      in->track_taken(mark);
+    } else {
+      ep_->track_taken();
+    }
+  }
+
+  /// held() for the packets `mark` selects: one sent and not yet taken, or
+  /// one the reader took this cycle. A reader of another type: held().
+  bool held_marked(bool (*mark)(const T &)) const {
+    this->resolve();
+    if (auto *in = dynamic_cast<const SimPortIn<T> *>(ep_)) {
+      return in->holds(mark) || in->taken_marked() != 0;
+    }
+    return this->held();
+  }
+
+  /// A packet `mark` selects is sent and not yet taken. A reader of another
+  /// type: any packet.
+  bool pending_marked(bool (*mark)(const T &)) const {
+    this->resolve();
+    if (auto *in = dynamic_cast<const SimPortIn<T> *>(ep_)) {
+      return in->holds(mark);
+    }
+    return ep_->size() != 0;
   }
 
   SimPortInBase* endpoint() override {

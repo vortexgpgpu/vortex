@@ -1,4 +1,15 @@
 {
+  "sim_variants:bar-vis-scoped:rtlsim": {
+    "64": {
+      "config_hash": "e43022e9bb4035b8",
+      "cycles": 31836,
+      "instrs": 16664
+    },
+    "app": "bar_vis",
+    "args": "-m3 -w4",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_BAR_DRAIN_SCOPE=1",
+    "driver": "rtlsim"
+  },
   "sim_variants:umma-fp16:rtlsim": {
     "64": {
       "config_hash": "f87dfc2811def419",

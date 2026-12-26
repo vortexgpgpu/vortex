@@ -45,8 +45,13 @@ public:
   // Install a new translation at the given page level (0 = base page,
   // 1 = mega, 2 = giga); one superpage entry covers its whole range.
   // Evicts a non-MRU entry when the TLB is full; updates `evictions_`
-  // if the chosen slot was previously valid.
+  // if the chosen slot was previously valid. The victim is chosen now, but
+  // the entry changes at commit(): lookups in the install's cycle still see
+  // the entry it replaces, as the RTL's registered entries do.
   void fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level);
+
+  // Land the install of the cycle before, ahead of this cycle's lookups.
+  void commit();
 
   // Invalidate every entry (sfence.vma equivalent).
   void flush();
@@ -69,6 +74,12 @@ private:
   // Linear flat array; small enough (typ. 32 entries) for a per-cycle
   // linear scan to model CAM lookup behavior.
   std::vector<Entry> entries_;
+
+  // The install waiting for commit(); clear_mru when every entry was MRU.
+  bool     pending_ = false;
+  bool     pending_clear_mru_ = false;
+  uint32_t pending_victim_ = 0;
+  Entry    pending_entry_;
 
   uint64_t reads_     = 0;
   uint64_t hits_      = 0;

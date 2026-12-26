@@ -148,9 +148,6 @@ private:
   uint32_t                        rr_miss_ = 0; // first MSHR entry the next miss issue tries
   uint32_t rr_drain_ = 0;                       // first MSHR entry the next drain tries
   std::vector<std::queue<MemReq>> replay_;   // per-port, drains before new input
-  // Per-port request past its lookup, a cycle in the input stage before the
-  // output register: holding it here keeps the register's two slots free.
-  std::vector<std::optional<MemReq>> looked_up_;
   std::vector<std::queue<MemRsp>> fault_rsp_;// per-port, kills faulted accesses
   // Per-port single slot answering a permission fault on a hit; a lane whose
   // slot is still full stalls its next such fault.
@@ -166,10 +163,9 @@ private:
   static constexpr uint64_t INPUT_STAGE_LATENCY = 1;
 
   // A port holds its client's two-entry output buffer plus the RTL input
-  // stage's waiting entry (the other one is looked_up_). The stage's
-  // ready is a register, so the client sees the occupancy as of the previous
-  // cycle.
-  static constexpr uint32_t REQ_IN_SIZE = 3;
+  // stage's two entries. The stage's ready is a register, so the client sees
+  // the occupancy as of the previous cycle.
+  static constexpr uint32_t REQ_IN_SIZE = 4;
 
   friend class SimObject<Mmu>;
 };
