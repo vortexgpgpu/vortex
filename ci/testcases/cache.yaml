@@ -13,13 +13,14 @@ tests:
   app: demo
   configs: -DVX_CFG_LMEM_DISABLE
   flags: --perf=1
+# --perf=all: one run reports every MPM class the build has (core first).
 - id: demo-2
   via: blackbox
   drivers:
   - simx
   app: demo
   configs: -DVX_CFG_LMEM_DISABLE
-  flags: --perf=1
+  flags: --perf=all
 - id: sgemm-1
   via: blackbox
   drivers:

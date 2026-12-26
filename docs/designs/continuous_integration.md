@@ -951,8 +951,12 @@ escalation only; every category of the selected tier still runs.
 The cache and dependency boilerplate is one composite action,
 parameterized by a profile — `lite`, or `full` when a cell needs SST or
 gem5. A `prepare` input, true only in the `setup` job, makes it populate the
-caches on a miss; every other job only restores, and fails at once on a miss
-rather than running its tests against an empty `tools`. Only the prepare job
+caches on a miss; every other job only restores the toolchain, and fails at
+once on a miss rather than running its tests against an empty `tools`. A job
+that misses the third-party cache builds `third_party` itself from the pinned
+submodules (about four minutes): matrix jobs can start hours after `setup`
+saved the entry, and the repository's 10 GB budget may have evicted it by then.
+Only the prepare job
 saves, and only after its build succeeded: a combined restore-and-save step
 would let any job that missed publish its unbuilt tree under the shared key,
 which every later job then restores.
