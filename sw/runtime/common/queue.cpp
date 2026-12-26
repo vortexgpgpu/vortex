@@ -62,7 +62,7 @@ static vx_result_t check_launch_admission(Device* device, Kernel* kernel, uint32
     const uint64_t fit = gpr_fit_warps(nw, rows, parts, set_regs, regs);
     const uint64_t cta_warps = (block_size + nt - 1) / nt;
     if (cta_warps * cluster_ctas > fit) {
-        return VX_ERR_INVALID_VALUE;
+        return VX_ERR_OUT_OF_RESOURCES;
     }
     return VX_SUCCESS;
 }

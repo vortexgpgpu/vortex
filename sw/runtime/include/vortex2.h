@@ -221,7 +221,11 @@ typedef enum {
   VX_ERR_INTERNAL = 10,
   // The kernel names more x registers per thread than the device has
   // (VX_CAPS_NUM_RV_REGS): it was built for a larger register file.
-  VX_ERR_KERNEL_REGS = 11
+  VX_ERR_KERNEL_REGS = 11,
+  // A launch whose CTA, or whose cluster's CTAs together, need more warps than
+  // the register file holds at the kernel's register count: they can never be
+  // resident at once (like CUDA's cudaErrorLaunchOutOfResources).
+  VX_ERR_OUT_OF_RESOURCES = 12
 } vx_result_t;
 
 const char* vx_result_string(vx_result_t r);

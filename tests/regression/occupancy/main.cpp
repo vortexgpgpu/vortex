@@ -118,7 +118,7 @@ int main(int argc, char** argv) {
       li.grid_dim[0]  = 1;
       li.block_dim[0] = (fit + 1) * (uint32_t)num_threads;
       vx_event_h ev = nullptr;
-      if (vx_enqueue_launch(queue, &li, 0, nullptr, &ev) != VX_ERR_INVALID_VALUE) {
+      if (vx_enqueue_launch(queue, &li, 0, nullptr, &ev) != VX_ERR_OUT_OF_RESOURCES) {
         std::cout << "*** error: a CTA of " << fit + 1 << " warps was not rejected\n";
         cleanup();
         std::cout << "FAILED\n";

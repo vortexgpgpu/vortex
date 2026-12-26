@@ -596,7 +596,7 @@ whole rows of 4.
 register layout when it accepts a CTA from idle, and places warps only in
 fitting slots. A CTA's warps, and the CTAs of a cluster together, are resident
 at once, so they must fit; the runtime refuses a larger launch with
-`VX_ERR_INVALID_VALUE`, in `vx_enqueue_launch` and in a command batch alike
+`VX_ERR_OUT_OF_RESOURCES`, in `vx_enqueue_launch` and in a command batch alike
 (one admission check, `check_launch_admission` in `queue.cpp`), and the
 dispatcher asserts it rather than place a warp past the fit, where its
 registers would overlap another warp's. A grid-less draw kick admits no CTA

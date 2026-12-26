@@ -22,6 +22,8 @@ extern "C" const char* vx_result_string(vx_result_t r) {
     case VX_ERR_INTERNAL:             return "VX_ERR_INTERNAL";
     case VX_ERR_KERNEL_REGS:
       return "VX_ERR_KERNEL_REGS";
+    case VX_ERR_OUT_OF_RESOURCES:
+      return "VX_ERR_OUT_OF_RESOURCES";
     default:                          return "VX_ERR_UNKNOWN";
     }
 }
