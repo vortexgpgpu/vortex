@@ -36,6 +36,14 @@ else
 	STARTUP_ADDR ?= 0x80000000
 endif
 
+# Kernels are compiled for the device's registers per thread
+# (VX_CFG_NUM_RV_REGS): the compiler allocates up to that many through the
+# register windows and records the count in the image, which the loader checks
+# against the device. The flag is in the config stamp, so a new count rebuilds
+# the kernel. The libraries a kernel links (libc, libcrt, the kernel library)
+# stay in x0-x31 and window 0 and serve every count.
+NUM_RV_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS=%,$(XCONFIGS)))
+LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(NUM_RV_REGS)
 LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
@@ -148,7 +156,7 @@ all: $(APP) kernel.vxbin kernel.dump
 # Force rebuild when CONFIGS change; PID-suffixed tmp tolerates concurrent invocations.
 $(CONFIG_STAMP): FORCE
 	@TMP=$@.tmp.$$$$ ; \
-	 printf '%s\n' '$(VX_CFLAGS)' '$(CXXFLAGS)' '$(LDFLAGS)' > $$TMP ; \
+	 printf '%s\n' '$(LLVM_CFLAGS)' '$(VX_CFLAGS)' '$(CXXFLAGS)' '$(LDFLAGS)' > $$TMP ; \
 	 if ! cmp -s $$TMP $@ 2>/dev/null; then \
 	   mv -f $$TMP $@ ; \
 	 else \
