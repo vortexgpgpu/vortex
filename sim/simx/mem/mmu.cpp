@@ -83,18 +83,16 @@ void Mmu::on_reset() {
       out.track_taken();
     }
   }
-  // Physical pages move under a virtual address between launches, so
-  // cached translations cannot outlive one — the shared levels clear here
-  // too and would otherwise disagree with this one.
-  tlb_.flush();
+  // Translations outlive a launch, as the RTL TLBs do: the runtime commits
+  // satp after every page-table change, and that commit flushes them.
+  if (!SimPlatform::instance().launch_resetting()) {
+    tlb_.flush();
+  }
 }
 
 void Mmu::set_satp(uint64_t satp) {
-  // Every CTA and every spawned warp re-writes the same satp; only an
-  // actual address-space change invalidates cached translations.
-  if (satp_ && satp_->get_satp() == satp) {
-    return;
-  }
+  // Every commit flushes, the same satp included: the runtime re-commits it
+  // after a page-table change to drop the stale translations.
   satp_ = std::make_unique<SATP_t>(satp);
   tlb_.flush(); // sfence.vma
 }
