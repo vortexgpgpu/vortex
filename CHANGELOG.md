@@ -409,6 +409,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **CI jobs that miss the third_party cache build it.** Only the prepare job still saves it. *Why:* master's matrix jobs
+  started six hours after `setup` saved the entry, GitHub had evicted it under the 10 GB budget, and 44 jobs ran on the
+  bare checkout: no `softfloat_types.h` for SimX, no cvfpu sources for lint.
 - **SimX uncached requests at a cache with one bank per memory port.** The memory arbiter's bypass input holds 2 requests,
   the output buffer `VX_cache_bypass` passes them to. *Why:* SimX gave it the 16-entry bank request FIFO, so OM exports
   queued past the D-cache and the core retired its last stores early; `sim_graphics:om` SimX-RTL gap -4.03% to -1.39%.

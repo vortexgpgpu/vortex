@@ -160,10 +160,18 @@ runs:
         path: tools
         key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
 
+    # Every job that misses builds third_party, not only the prepare job: a
+    # matrix job can start hours after the setup job saved the entry, and by
+    # then GitHub may have evicted it. Without its own build the job would run
+    # on the bare checkout, and every build that includes softfloat, cvfpu or
+    # ramulator would fail. The build is about four minutes; only the prepare
+    # job saves it.
     - name: Prepare third_party (on cache miss)
-      if: inputs.prepare == 'true' && steps.cache-thirdparty.outputs.cache-hit != 'true'
+      if: steps.cache-thirdparty.outputs.cache-hit != 'true'
       shell: bash
-      run: make -C third_party > /dev/null
+      run: |
+        git submodule update --init --recursive --depth 1 -- third_party
+        make -C third_party > /dev/null
 
     - name: Save third party
       if: inputs.prepare == 'true' && steps.cache-thirdparty.outputs.cache-hit != 'true'
