@@ -101,8 +101,8 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
         );
     end
 
-`ifdef LSU_WIDE_ENABLE
-    // a wide load releases its whole register group
+`ifdef WB_GROUP_ENABLE
+    // a register group is released whole
     wire [WB_CNT_BITS-1:0] wb_cnt = writeback_if.data.grp[WB_CNT_BITS-1:0];
     wire [3:0] wb_rd_grp = (wb_cnt == 2) ? 4'hf : ((wb_cnt == 1) ? 4'h3 : 4'h1);
     wire [NUM_REGS-1:0] wb_rd_onehot = NUM_REGS'(wb_rd_grp) << writeback_if.data.rd;
@@ -128,7 +128,7 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
             .wb_eop         (writeback_if.data.eop_wis[w]),
             .wb_wb          (writeback_if.data.wb),
             .wb_rd          (writeback_if.data.rd),
-        `ifdef LSU_WIDE_ENABLE
+        `ifdef WB_GROUP_ENABLE
             .wb_grp         (wb_cnt),
         `endif
             .wb_rd_onehot   (wb_rd_onehot),

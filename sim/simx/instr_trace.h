@@ -50,12 +50,12 @@ public:
   // Destination data
   RegDataVec dst_data;
 
-  // Byte write enable; above it, a wide load's result phase (LSU_WIDE_ENABLE),
-  // which keeps the lane gather from merging phases
+  // Byte write enable; above it, a register group's result phase
+  // (WB_GROUP_ENABLE), which keeps the lane gather from merging phases
   uint16_t dst_bytesel;
 
-#ifdef LSU_WIDE_ENABLE
-  // A wide load writes dst_reg .. dst_reg + dst_cnt - 1: words 0 and 1 of a
+#ifdef WB_GROUP_ENABLE
+  // A register group is dst_reg .. dst_reg + dst_cnt - 1: words 0 and 1 of a
   // thread in dst_data, words 2 and 3 in dst_data_hi, NaN-boxed at writeback.
   uint32_t dst_cnt;
   std::vector<uint64_t> dst_data_hi;
@@ -92,73 +92,73 @@ public:
   uint64_t ibuf_time;
 
   instr_trace_t(uint64_t uuid)
-    : uuid(uuid)
-    , cid(0)
-    , wid(0)
-    , cta_id(0)
-    , tmask(0)
-    , PC(0)
-    , code(0)
-    , group_code(0)
-    , wb(false)
-    , dst_reg({RegType::None, 0})
-    , src_regs(NUM_SRC_REGS, {RegType::None, 0})
-    , fu_type(FUType::ALU)
-    , op_type({})
-     , src_data(NUM_SRC_REGS, RegDataVec(VX_CFG_NUM_THREADS))
-    , dst_data(VX_CFG_NUM_THREADS)
-    , dst_bytesel(0xFF)
-#ifdef LSU_WIDE_ENABLE
-    , dst_cnt(1)
-    , dst_data_hi(VX_CFG_NUM_THREADS, 0)
+      : uuid(uuid)
+      , cid(0)
+      , wid(0)
+      , cta_id(0)
+      , tmask(0)
+      , PC(0)
+      , code(0)
+      , group_code(0)
+      , wb(false)
+      , dst_reg({RegType::None, 0})
+      , src_regs(NUM_SRC_REGS, {RegType::None, 0})
+      , fu_type(FUType::ALU)
+      , op_type({})
+      , src_data(NUM_SRC_REGS, RegDataVec(VX_CFG_NUM_THREADS))
+      , dst_data(VX_CFG_NUM_THREADS)
+      , dst_bytesel(0xFF)
+#ifdef WB_GROUP_ENABLE
+      , dst_cnt(1)
+      , dst_data_hi(VX_CFG_NUM_THREADS, 0)
 #endif
-    , op_tmask(0)
-    , pid(-1)
-    , sop(true)
-    , eop(true)
-    , num_pkts(1)
-    , rsp_tracked(false)
-    , rsp_last(false)
-    , fetch_stall(false)
-    , resume_warp(false)
-    , ibuf_time(0)
-    , log_once_(false)
-  {}
+      , op_tmask(0)
+      , pid(-1)
+      , sop(true)
+      , eop(true)
+      , num_pkts(1)
+      , rsp_tracked(false)
+      , rsp_last(false)
+      , fetch_stall(false)
+      , resume_warp(false)
+      , ibuf_time(0)
+      , log_once_(false) {
+  }
 
-  instr_trace_t(const instr_trace_t& rhs)
-    : uuid(rhs.uuid)
-    , cid(rhs.cid)
-    , wid(rhs.wid)
-    , cta_id(rhs.cta_id)
-    , tmask(rhs.tmask)
-    , PC(rhs.PC)
-    , code(rhs.code)
-    , group_code(rhs.group_code)
-    , wb(rhs.wb)
-    , dst_reg(rhs.dst_reg)
-    , src_regs(rhs.src_regs)
-    , fu_type(rhs.fu_type)
-    , op_type(rhs.op_type)
-    , src_data(rhs.src_data)
-    , dst_data(rhs.dst_data)
-    , dst_bytesel(rhs.dst_bytesel)
-#ifdef LSU_WIDE_ENABLE
-    , dst_cnt(rhs.dst_cnt)
-    , dst_data_hi(rhs.dst_data_hi)
+  instr_trace_t(const instr_trace_t &rhs)
+      : uuid(rhs.uuid)
+      , cid(rhs.cid)
+      , wid(rhs.wid)
+      , cta_id(rhs.cta_id)
+      , tmask(rhs.tmask)
+      , PC(rhs.PC)
+      , code(rhs.code)
+      , group_code(rhs.group_code)
+      , wb(rhs.wb)
+      , dst_reg(rhs.dst_reg)
+      , src_regs(rhs.src_regs)
+      , fu_type(rhs.fu_type)
+      , op_type(rhs.op_type)
+      , src_data(rhs.src_data)
+      , dst_data(rhs.dst_data)
+      , dst_bytesel(rhs.dst_bytesel)
+#ifdef WB_GROUP_ENABLE
+      , dst_cnt(rhs.dst_cnt)
+      , dst_data_hi(rhs.dst_data_hi)
 #endif
-    , instr_ptr(rhs.instr_ptr)
-    , op_tmask(rhs.op_tmask)
-    , pid(rhs.pid)
-    , sop(rhs.sop)
-    , eop(rhs.eop)
-    , num_pkts(rhs.num_pkts)
-    , rsp_tracked(rhs.rsp_tracked)
-    , rsp_last(rhs.rsp_last)
-    , fetch_stall(rhs.fetch_stall)
-    , resume_warp(rhs.resume_warp)
-    , ibuf_time(rhs.ibuf_time)
-    , log_once_(false)
-  {}
+      , instr_ptr(rhs.instr_ptr)
+      , op_tmask(rhs.op_tmask)
+      , pid(rhs.pid)
+      , sop(rhs.sop)
+      , eop(rhs.eop)
+      , num_pkts(rhs.num_pkts)
+      , rsp_tracked(rhs.rsp_tracked)
+      , rsp_last(rhs.rsp_last)
+      , fetch_stall(rhs.fetch_stall)
+      , resume_warp(rhs.resume_warp)
+      , ibuf_time(rhs.ibuf_time)
+      , log_once_(false) {
+  }
 
   ~instr_trace_t() {}
 

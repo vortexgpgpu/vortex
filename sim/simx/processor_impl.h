@@ -77,10 +77,11 @@ public:
 
   class Core* get_first_core() const;
 
-  // Drain dirty data from caches (write-back path) all the way to DRAM.
-  // Walks L1 dcaches → L2 → L3, ticking the simulator between phases so
-  // each level's evictions reach the next before that level itself flushes.
-  void flush_caches(uint32_t fence_op);
+  // DCR cache flush: the write arms every core's dcache flush
+  // tokens and starts the walks of the caches that forward no flush; a core's
+  // flush is done once its tokens are answered and the walks are done.
+  void flush_begin(uint32_t fence_op);
+  bool flush_done(uint32_t core_id) const;
 
   // Device-memory access through the command processor's port into the
   // last-level cache (CP_ON_L2 / CP_ON_L3). A write returns once every
@@ -133,7 +134,6 @@ private:
   bool is_cycle_initialized_;
   uint64_t pc_prof_c0_ = 0;   // cycle the open launch's profile started at
   bool pc_prof_open_ = false; // a launch's profile is open, not yet written
-  uint32_t flush_op_ = 0;  // fence operation of the flush the last start write opened
 };
 
 }

@@ -21,7 +21,7 @@
 # the stages that host it: the warp-release port runs from the
 # backend to the warp scheduler, the lane payload enters at the CTA dispatcher
 # and the issue yield and the asynchronous WGMMA's TCU lock at the scoreboard; a
-# wide FP load reserves its register group at the scoreboard and writes it at
+# register group (a wide FP load's) is reserved at the scoreboard and written at
 # the operand collector, from the group field the commit slice passes on. There they are reported; anywhere else
 # they fail like any other knob.
 #
@@ -65,12 +65,12 @@ HOOKS=(
     "KMU_LANE_PAYLOAD_ENABLE hw/rtl/core/VX_cta_dispatch.sv"
     "UOP_ISSUE_YIELD_ENABLE hw/rtl/core/VX_scoreboard.sv"
     "TCU_ISSUE_LOCK_ENABLE hw/rtl/core/VX_scoreboard.sv"
-    "LSU_WIDE_ENABLE hw/rtl/core/VX_scoreboard.sv"
-    "LSU_WIDE_ENABLE hw/rtl/core/VX_scoreboard_table.sv"
-    "LSU_WIDE_ENABLE hw/rtl/core/VX_opc_unit.sv"
-    "LSU_WIDE_ENABLE hw/rtl/core/VX_commit_slice.sv"
-    "LSU_WIDE_ENABLE sim/simx/scoreboard.cpp"
-    "LSU_WIDE_ENABLE sim/simx/opc_unit.cpp"
+    "WB_GROUP_ENABLE hw/rtl/core/VX_scoreboard.sv"
+    "WB_GROUP_ENABLE hw/rtl/core/VX_scoreboard_table.sv"
+    "WB_GROUP_ENABLE hw/rtl/core/VX_opc_unit.sv"
+    "WB_GROUP_ENABLE hw/rtl/core/VX_commit_slice.sv"
+    "WB_GROUP_ENABLE sim/simx/scoreboard.cpp"
+    "WB_GROUP_ENABLE sim/simx/opc_unit.cpp"
 )
 
 is_pending() {
