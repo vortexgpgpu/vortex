@@ -468,8 +468,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **LMEM store ordering.** Wait for the warp's outstanding row writes before releasing a barrier.
   *Why:* Another warp could otherwise read a stale value after the barrier.
 - **[Barrier and fence ordering in shared local memory](docs/designs/lsu_pipeline_design.md#52-local-path).** With TCU tile reads
-  or DXA writes, a barrier or release fence waits for the last bank pass of its LSU block's earlier stores. *Why:* A WGMMA
-  after a barrier read stale operands while a bank-conflicting store was still writing (`sgemm_tcu_wg -s1`).
+  or DXA writes, a barrier or release fence waits for the last bank pass of its LSU block's earlier stores. With more than
+  one LSU block, a release fence also waits until its block's local-memory request buffer is empty. *Why:* A WGMMA after a
+  barrier read stale operands while a bank-conflicting store was still writing (`sgemm_tcu_wg -s1`), a DXA reload after a
+  release fence could be overwritten by such a store's last passes, and another block's read could reach the shared engine
+  ahead of a store still in the buffer.
 - **Grouped DXA timing.** Charge the socket crossing once in SimX.
   *Why:* A duplicate delay overstated the latency of copies through grouped links.
 
