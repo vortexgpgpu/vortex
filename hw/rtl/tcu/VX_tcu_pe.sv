@@ -288,6 +288,13 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .d_val (d_val)
     );
 `elsif VX_CFG_TCU_FEDP_TYPE_FPNEW
+`ifdef VX_CFG_TCU_MX_ENABLE
+    // This FEDP takes no scale factors: refuse MX at elaboration.
+    `UNUSED_VAR ({sf_a_r, sf_b_r})
+    if (1) begin : g_mx_needs_scale_fedp
+        $error("block-scaled (MX) formats need the DPI or TFR FEDP");
+    end
+`endif
     VX_tcu_fedp_fpnew #(
         .INSTANCE_ID (INSTANCE_ID),
         .LATENCY (FEDP_DEPTH),
@@ -327,6 +334,13 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .d_val (d_val)
     );
 `elsif VX_CFG_TCU_FEDP_TYPE_DSP
+`ifdef VX_CFG_TCU_MX_ENABLE
+    // This FEDP takes no scale factors: refuse MX at elaboration.
+    `UNUSED_VAR ({sf_a_r, sf_b_r})
+    if (1) begin : g_mx_needs_scale_fedp
+        $error("block-scaled (MX) formats need the DPI or TFR FEDP");
+    end
+`endif
     VX_tcu_fedp_dsp #(
         .INSTANCE_ID (INSTANCE_ID),
         .LATENCY (FEDP_DEPTH),
