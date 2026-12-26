@@ -84,6 +84,8 @@ void CtaDispatcher::on_reset() {
   }
   payload_wait_ = false;
   payload_free_at_ = 0;
+  // every slot fits until a launch names its register count
+  usable_warps_ = num_warps_;
   // Idle with every slot free, as the KMU assumes after its own reset.
   admitted_ = false;
   idle_ready_ = true;

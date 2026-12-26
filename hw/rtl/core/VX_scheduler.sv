@@ -38,6 +38,8 @@ module VX_scheduler import VX_gpu_pkg::*; #(
     // CTA context writes, to every SFU block's copy
     output cta_bcast_t      cta_bcast,
     output gpr_layout_t     gpr_layout,
+    // warps of the running kernel the register file holds (VX_CSR_RESIDENT_WARPS)
+    output wire [NW_WIDTH:0] resident_warps,
 
     VX_kmu_bus_if.slave     kmu_bus_if,
 
@@ -89,6 +91,7 @@ module VX_scheduler import VX_gpu_pkg::*; #(
     wire cta_dispatcher_busy;
     wire cta_warp_done;
     wire [NW_WIDTH-1:0] cta_warp_done_wid;
+    wire [`VX_CFG_NUM_WARPS-1:0] resident_mask;
 
     VX_cta_dispatch #(
         .INSTANCE_ID (`SFORMATF(("%s-cta_dispatch", INSTANCE_ID))),
@@ -109,6 +112,8 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         .cta_bcast    (cta_bcast),
         .cta_lane_bcast(cta_lane_bcast),
         .gpr_layout   (gpr_layout),
+        .resident_mask (resident_mask),
+        .resident_warps(resident_warps),
         .busy         (cta_dispatcher_busy)
     );
 
@@ -240,6 +245,10 @@ module VX_scheduler import VX_gpu_pkg::*; #(
 
     wire [FETCH_FSW_W-1:0] wspawn_fsw = wid_to_fsw(wspawn_wid);
 
+    // A spawn activates only warps whose register sets fit the running kernel:
+    // one past the fit would share another warp's registers.
+    wire [`VX_CFG_NUM_WARPS-1:0] wspawn_wmask_fit = wspawn_wmask & resident_mask;
+
     for (genvar p = 0; p < FW; ++p) begin : g_slices
         localparam [FETCH_FSW_W-1:0] FSW = FETCH_FSW_W'(p);
 
@@ -276,7 +285,7 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         end
 
         for (genvar l = 0; l < SW; ++l) begin : g_lw
-            assign slice_if[p].wspawn_wmask[l]    = wspawn_wmask[l * FW + p];
+            assign slice_if[p].wspawn_wmask[l]    = wspawn_wmask_fit[l * FW + p];
             assign slice_if[p].bar_unlock_mask[l] = bar_unlock_mask[l * FW + p];
         end
 

@@ -85,6 +85,10 @@ public:
   // across the operand collectors, so each collector holds GPR_ROWS / R of them.
   uint32_t fitting_warps(uint32_t num_regs, uint32_t cta_warps) const;
 
+  // Warp slots whose register sets fit the running kernel: the first this many.
+  // wspawn activates none past them, and VX_CSR_RESIDENT_WARPS reads it.
+  uint32_t resident_warps() const { return usable_warps_; }
+
 protected:
   void on_reset();
 

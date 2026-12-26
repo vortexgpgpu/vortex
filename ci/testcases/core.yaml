@@ -85,6 +85,17 @@ tests:
   shape:
     warps: 8
     threads: 4
+# A register file holding 4 of 16 full register sets, filled by wspawn: the
+# legacy start and vx_spawn_threads spawn only the warps whose registers fit
+# (VX_CSR_RESIDENT_WARPS), so no spawned warp shares another's registers.
+- id: parity-gpr-wspawn
+  via: blackbox
+  app: vecadd_v1
+  args: -n4096
+  configs: -DVX_CFG_GPR_ROWS=128
+  shape:
+    warps: 16
+    threads: 4
 # Softmax: elementwise exp + reduction (FPU + reduction traffic).
 # D-cache bank stalls on a 32-lane warp: SimX counts them as the RTL crossbar
 # does (a request is a collision when a higher port wants its bank and one of

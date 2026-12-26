@@ -175,9 +175,12 @@ void Scheduler::schedule_begin() {
   // active one, as of the cycle before. The spawned warps are schedulable the
   // cycle after they launch, when the spawning warp is released.
   if (wspawn_.valid && single_warp_r_) {
-    DP(3, "*** Activate " << (wspawn_.num_warps-1) << " warps at PC: " << std::hex << wspawn_.nextPC << std::dec);
+    // A spawn activates only warps whose register sets fit the running
+    // kernel: one past the fit would share another warp's registers.
+    uint32_t spawn_warps = std::min(wspawn_.num_warps, cta_dispatcher_->resident_warps());
+    DP(3, "*** Activate " << (spawn_warps-1) << " warps at PC: " << std::hex << wspawn_.nextPC << std::dec);
     auto spawning_mscratch = warps_.at(wspawn_.wid).mscratch;
-    for (uint32_t i = 0; i < wspawn_.num_warps; ++i) {
+    for (uint32_t i = 0; i < spawn_warps; ++i) {
       if (i == wspawn_.wid) {
         continue;
       }

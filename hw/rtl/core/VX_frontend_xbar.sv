@@ -43,6 +43,7 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
     input wire [PERF_CTR_BITS-1:0] cycles,
     input wire [PERF_CTR_BITS-1:0] instret,
     input wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
+    input wire [NW_WIDTH:0] resident_warps,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty,
@@ -211,6 +212,7 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
         assign sched_csr_if[b].cycles       = cycles;
         assign sched_csr_if[b].instret      = instret;
         assign sched_csr_if[b].active_warps = active_warps;
+        assign sched_csr_if[b].resident_warps = resident_warps;
         assign sched_csr_if[b].thread_mask  = csr_rd.thread_mask;
         assign sched_csr_if[b].mscratch     = csr_rd.mscratch;
         assign sched_csr_if[b].csr_mstatus  = csr_rd.mstatus;

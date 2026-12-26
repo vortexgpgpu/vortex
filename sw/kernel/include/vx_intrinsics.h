@@ -224,6 +224,12 @@ inline __attribute__((const)) int vx_num_warps() {
     return (int)csr_read_nv(VX_CSR_NUM_WARPS);
 }
 
+// Return the number of warps of the running kernel the register file holds
+// at once (at most vx_num_warps()): a wspawn activates none past them
+inline __attribute__((const)) int vx_resident_warps() {
+    return (int)csr_read_nv(VX_CSR_RESIDENT_WARPS);
+}
+
 // Return the number of cores across all clusters
 inline __attribute__((const)) int vx_num_cores() {
     return (int)csr_read_nv(VX_CSR_NUM_CORES);

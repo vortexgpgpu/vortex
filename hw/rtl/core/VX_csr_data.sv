@@ -155,6 +155,8 @@ import VX_fpu_pkg::*;
             `VX_CSR_NUM_CORES  : stable_w = `VX_CFG_XLEN'(`VX_CFG_NUM_CORES * `VX_CFG_NUM_CLUSTERS);
             `VX_CSR_LOCAL_MEM_BASE: stable_w = `VX_CFG_XLEN'(`VX_MEM_LMEM_BASE_ADDR);
             `VX_CSR_NUM_BARRIERS: stable_w = `VX_CFG_XLEN'(`VX_CFG_NUM_BARRIERS);
+            // set at the kernel's launch, before any of its warps runs
+            `VX_CSR_RESIDENT_WARPS: stable_w = `VX_CFG_XLEN'(sched_csr_if.resident_warps);
 
             `VX_CSR_MCYCLE     : live_sel_w[LIVE_CYCLE] = 1;
             `VX_CSR_MINSTRET   : live_sel_w[LIVE_INSTRET] = 1;

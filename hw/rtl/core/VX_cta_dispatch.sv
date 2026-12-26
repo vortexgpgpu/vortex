@@ -47,6 +47,10 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
 
     // register-file layout of the running kernel, to the operand collectors
     output gpr_layout_t             gpr_layout,
+    // warp slots whose register sets fit the running kernel: a mask (bit w)
+    // for wspawn, and their count for VX_CSR_RESIDENT_WARPS
+    output wire [`VX_CFG_NUM_WARPS-1:0] resident_mask,
+    output wire [NW_WIDTH:0]        resident_warps,
 
     output wire                     busy
 );
@@ -319,6 +323,22 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         end
     end
     assign gpr_layout = gpr_layout_r;
+
+    // The fitting slots are a prefix of the warp slots. wspawn activates none
+    // past them (resident_mask), and VX_CSR_RESIDENT_WARPS reads their count,
+    // so a program that spawns its own warps sizes its work to them. The count
+    // is a cycle behind the mask: the launched warps read it many cycles after
+    // their CTA was accepted.
+    reg [NW_WIDTH:0] resident_warps_r;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            resident_warps_r <= (NW_WIDTH+1)'(`VX_CFG_NUM_WARPS);
+        end else begin
+            resident_warps_r <= (NW_WIDTH+1)'($countones(warp_fits_r));
+        end
+    end
+    assign resident_mask  = warp_fits_r;
+    assign resident_warps = resident_warps_r;
 
     // Warps still to launch, after those latched last cycle, compared with each
     // launch position k as thermometers: block_size_r retires the warps latched
