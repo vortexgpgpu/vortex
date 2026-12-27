@@ -310,6 +310,32 @@ int main(int argc, char **argv) {
         }
       }
       std::printf("back to back: %d launches checked\n", 2 * NL);
+
+      // A launch without a kernel handle runs the PC the previous launch
+      // programmed (the legacy escape hatch) with every register, the
+      // runtime knowing nothing of its code: after a launch at the kernel's
+      // own count it must not inherit that count.
+      {
+        CHECK(vx_enqueue_launch(q, &bli[0], 0, nullptr, nullptr));
+        vx_launch_info_t nk = bli[1];
+        nk.kernel = nullptr;
+        vx_event_h nev = nullptr, rev = nullptr;
+        CHECK(vx_enqueue_launch(q, &nk, 0, nullptr, &nev));
+        CHECK(vx_enqueue_read(q, out.data(), bdst[1], 0, buf_size + sizeof(uint32_t), 1, &nev, &rev));
+        CHECK(vx_event_wait_value(rev, 1, VX_TIMEOUT_INFINITE));
+        int bad = 0;
+        for (uint32_t j = 0; j < num_points; ++j)
+          bad += (out[j] != h_src[j] + 1);
+        std::printf("no kernel handle after %u registers: %u resident warps, expected %u\n",
+                    counts[0] * 4, out[num_points], bfit[1]);
+        if (bad || out[num_points] != bfit[1]) {
+          std::printf("*** the launch without a kernel handle: %d wrong results, %u resident warps, expected %u\n",
+                      bad, out[num_points], bfit[1]);
+          ++errors;
+        }
+        vx_event_release(rev);
+        vx_event_release(nev);
+      }
       for (auto ev : evs)
         vx_event_release(ev);
       for (auto &b : bdst)

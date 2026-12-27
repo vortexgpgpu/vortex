@@ -528,7 +528,11 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                 WR(VX_DCR_KMU_STARTUP_ADDR1, program_pc >> 32);
                 WR(VX_DCR_KMU_KERNEL_ENTRY0, kernel_pc & 0xffffffffu);
                 WR(VX_DCR_KMU_KERNEL_ENTRY1, kernel_pc >> 32);
-                WR(VX_DCR_KMU_NUM_REGS, kernel_regs);
+            }
+            // The register count is the kernel's, or every register (0) for
+            // a caller-programmed PC: never the previous launch's.
+            if (has_kernel || ndim > 0) {
+              WR(VX_DCR_KMU_NUM_REGS, kernel_regs);
             }
             if (args_staged) {
                 WR(VX_DCR_KMU_STARTUP_ARG0, args_addr & 0xffffffffu);
@@ -888,7 +892,11 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
             put(VX_DCR_KMU_STARTUP_ADDR1, uint32_t(program_pc >> 32));
             put(VX_DCR_KMU_KERNEL_ENTRY0, uint32_t(kernel_pc & 0xffffffffu));
             put(VX_DCR_KMU_KERNEL_ENTRY1, uint32_t(kernel_pc >> 32));
-            put(VX_DCR_KMU_NUM_REGS, kernel_regs);
+        }
+        // The register count is the kernel's, or every register (0) for a
+        // caller-programmed PC: never the previous launch's.
+        if (has_kernel || rec.ndim > 0) {
+          put(VX_DCR_KMU_NUM_REGS, kernel_regs);
         }
         if (st.args_active) {
             put(VX_DCR_KMU_STARTUP_ARG0, uint32_t(st.args_addr & 0xffffffffu));
