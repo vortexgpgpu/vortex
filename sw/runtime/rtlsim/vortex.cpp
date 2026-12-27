@@ -33,20 +33,34 @@
 #include <vector>
 #include <display_engine.h>
 
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <cstring>
-#include <cstdlib>
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <future>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <utility>
-#include <chrono>
 
 using namespace vortex;
+
+class vx_device;
+
+namespace {
+// The open devices, for the exit hook: a process can exit with a launch still
+// running on the simulation thread (a host that stopped waiting on a hung or
+// slow kernel, then exited), its device still open. Exit then destroys static
+// state under that thread. The hook runs before that destruction and ends each
+// running launch, as a driver tears down a dying process's context.
+std::mutex g_open_mu;
+std::vector<vx_device *> g_open;
+void end_running_launches();
+} // namespace
 
 class vx_device {
 public:
@@ -57,15 +71,41 @@ public:
   {
     ram_.enable_acl(false);   // the common-core allocator owns the address map
     processor_.attach_ram(&ram_);
+    // Registered after the processor built the model and its context, so the
+    // hook runs before static state built with them is destroyed at exit.
+    static std::once_flag s_hook;
+    std::call_once(s_hook, []() { std::atexit(end_running_launches); });
+    std::lock_guard<std::mutex> g(g_open_mu);
+    g_open.push_back(this);
   }
 
   ~vx_device() {
-    if (future_.valid()) {
-      future_.wait();
+    {
+      std::lock_guard<std::mutex> g(g_open_mu);
+      g_open.erase(std::remove(g_open.begin(), g_open.end(), this), g_open.end());
     }
+    // A host can release a device with its launch still running: one that
+    // stopped waiting on a hung kernel (the CP poll timeout) and carries on.
+    // Nothing can read that launch's results any more, so closing the device
+    // ends it, as a driver tears down a context it destroys, instead of
+    // waiting for a kernel that may never finish.
+    this->end_running_launch("close");
     for (auto& kv : host_regions_)
       free(reinterpret_cast<void*>(kv.first));
     host_regions_.clear();
+  }
+
+  // At close or exit: end a launch still running on the simulation thread
+  // and join it. A launch that already ended is only joined.
+  void end_running_launch(const char *when) {
+    if (!future_.valid()) {
+      return;
+    }
+    if (future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+      std::fprintf(stderr, "[VXDRV] %s: ending a launch still running\n", when);
+      processor_.shutdown();
+    }
+    future_.wait();
   }
 
   int init() {
@@ -377,5 +417,14 @@ private:
   std::mutex          host_mu_;
   std::map<uint64_t, uint64_t> host_regions_;   // base -> size
 };
+
+namespace {
+void end_running_launches() {
+  std::lock_guard<std::mutex> g(g_open_mu);
+  for (auto *dev : g_open) {
+    dev->end_running_launch("exit");
+  }
+}
+} // namespace
 
 #include <callbacks.inc>

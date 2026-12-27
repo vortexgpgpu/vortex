@@ -36,6 +36,13 @@ public:
   // runtime path leaves it null and drains COUT itself.
   void run(HostMonitor* monitor = nullptr, CoutDrainer* cout_drainer = nullptr);
 
+  // End the run: a run() in progress, on any thread, returns after the cycle
+  // it is in, busy or not, and later ones after their start pulse. For a host
+  // going away with a launch still running (a process exiting while a kernel
+  // hangs, or closing the device after it stopped waiting on one), as a driver
+  // tears down a context: nothing reads the launch's results.
+  void shutdown();
+
   int dcr_write(uint32_t addr, uint32_t value);
 
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value);
