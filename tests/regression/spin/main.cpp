@@ -7,10 +7,13 @@
 // -r it first releases every handle, as a host that gives up on a hung kernel
 // and carries on does: closing the device must end the launch still running.
 // It then opens the device again and runs the kernel in its terminating form,
-// which must complete on the new device.
+// which must complete on the new device. With -l it first makes a legacy call
+// (vortex.h), which gives the device its legacy default queue: the release must
+// still destroy the device, and so end the launch.
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>
+#include <vortex.h>
 #include <vortex2.h>
 #include "common.h"
 
@@ -110,16 +113,21 @@ static int reopen_and_run() {
 
 int main(int argc, char** argv) {
   bool release_and_reopen = false;
+  bool legacy_call = false;
   int c;
-  while ((c = getopt(argc, argv, "rn:h")) != -1) {
+  while ((c = getopt(argc, argv, "rln:h")) != -1) {
     switch (c) {
     case 'r':
       release_and_reopen = true;
       break;
+    case 'l':
+      legacy_call = true;
+      break;
     case 'n': // the regression default OPTS; unused
       break;
     default:
-      printf("Usage: [-r: release every handle after the wait fails, then reopen][-h: help]\n");
+      printf("Usage: [-r: release every handle after the wait fails, then reopen][-l: make a legacy call first]"
+             "[-h: help]\n");
       return (c == 'h') ? 0 : -1;
     }
   }
@@ -132,6 +140,12 @@ int main(int argc, char** argv) {
   arg.num_tasks = 1;
   arg.task_size = 1;
   arg.dim_x = 1;
+  if (legacy_call) {
+    uint32_t word = 0;
+    RT_CHECK(vx_buffer_create(s.device, sizeof(word), VX_MEM_READ, &s.buffer));
+    RT_CHECK(vx_copy_to_dev(s.buffer, &word, 0, sizeof(word)));
+    printf("made a legacy call\n");
+  }
 
   printf("launching livelocked kernel (this never returns)...\n");
   fflush(stdout);
