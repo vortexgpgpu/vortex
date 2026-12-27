@@ -35,7 +35,7 @@ Hands-on Vortex tutorials and assignments are in [vortex_tutorials](https://gith
 
 ## Specifications
 
-- Support RISC-V RV32IMAFC and RV64IMAFDC
+- Support RISC-V RV32IM and RV64IM (A and C optional) with Zfinx floating point (Zdinx and Zhinxmin), and 64 to 256 registers per thread through register windows
 
 - Microarchitecture:
     - configurable number of cores, warps, and threads.

@@ -97,8 +97,9 @@ with the `rs2` field selecting the function. Any other custom-2 encoding
 raises an illegal-instruction exception, except `funct7` 1 and 2, the
 register-window writes
 ([register_windows.md](register_windows.md)). The LLVM `xvortextfu`
-extension still implies F, which Zfinx excludes, so the TFU test cases are
-known issues until the compiler changes (§5).
+extension needs F or Zfinx and implies neither, so kernels select it with
+`-march=rv32ima_zfinx` (`rv64ima_zdinx`), as every kernel flow does (toolchain
+v3.0.14 and later).
 
 | `rs2` | intrinsic | function | domain notes |
 |---|---|---|---|
@@ -689,9 +690,6 @@ the Beacon all-features configuration.
   with their operands moved to x registers (§6). Upstream's `ldst`,
   `recoding` and `structural` tests check f-register loads, stores and
   NaN-boxing, which Zfinx does not have, and are not built.
-- **TFU and the compiler:** LLVM's `xvortextfu` extension implies F, which
-  Zfinx excludes, so the TFU cases are known issues until the compiler
-  changes.
 - **FPNEW follows the pinned cvfpu**, whose bugs Vortex does not patch (DPI, STD
   and DSP are correct):
   - an infinite F2F source is treated as overflow, so `RTZ` and `RDN`/`RUP`

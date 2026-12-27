@@ -17,6 +17,18 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
   - Warp's execution is time-multiplexed at log steps
     - Ex. warp 0 executes at cycle 0, warp 1 executes at cycle 1
 
+### Base ISA
+
+- RV32IM or RV64IM, with A (`VX_CFG_EXT_A_ENABLE`) and C
+  (`VX_CFG_EXT_C_ENABLE`) optional
+- Floating point is Zfinx (Zdinx at XLEN 64, Zhinxmin for half conversions):
+  FP values live in the x registers. The F and D extensions are not
+  implemented: there are no f registers, FP loads and stores, or FP-integer
+  moves, and those encodings raise an illegal-instruction exception
+  ([floating_point_unit.md](floating_point_unit.md)). Kernels build for
+  `rv32ima_zfinx`/`ilp32` or `rv64ima_zdinx`/`lp64`.
+- 64, 128 or 256 x registers per thread through register windows (below)
+
 ### Vortex RISC-V ISA Extension
 
 - **Thread Mask Control**
@@ -35,6 +47,10 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
 - **Register Windows** (every build; `VX_CFG_NUM_RV_REGS` 64, 128 or 256, [register_windows.md](register_windows.md))
   - `vx_rwin` *wd, ws1, ws2, ws3*: set the warp's window per register field; a field `f` under window `w` names `x(32w + f)`
   - `vx_rpfx` *wd, ws1, ws2, ws3*: the same for the warp's next instruction only
+- **Tensor core** (`VX_CFG_EXT_TCU_ENABLE`, [tensor_core_wgmma_engine.md](tensor_core_wgmma_engine.md))
+  - `vx_wmma` *rd, rs1, rs2*: warp MMA on the register groups its fields name (C/D, A, B)
+  - `vx_wgmma` *rd, flags*: warpgroup MMA into the accumulator group `rd` names, A and B from shared memory or A from `x56`–`x59`
+- The other custom instructions, by opcode: [custom_accelerator_isa_extensions.md](custom_accelerator_isa_extensions.md#opcode-map)
 
 ### Vortex Pipeline/Datapath
 

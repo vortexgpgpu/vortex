@@ -128,8 +128,9 @@ format `fmt_d` is not encoded: it follows `fmt_s` (below). `vx_wgmma`'s flags:
 | 4 | reserved, 0 |
 
 Raising an illegal-instruction exception: `funct7 = 2` with `funct3` 0 or 1
-(the earlier MMAs on fixed registers, so a binary built for them traps instead
-of computing on other registers), any other `funct3`; `vx_wgmma`, WG_COMMIT
+(reserved and never reassigned: a binary built for the fixed-register MMAs of
+toolchains before v3.0.14 traps instead of computing on other registers), any
+other `funct3`; `vx_wgmma`, WG_COMMIT
 and WG_WAIT on a core built without WGMMA; an MMA with `sp` set on a core
 built without sparse, with an `fmt_s` no format has, or with a group that
 breaks §2.3's placement rules; a `vx_wgmma` with a reserved field set; and
