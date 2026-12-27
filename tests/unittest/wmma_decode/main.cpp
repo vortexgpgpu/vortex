@@ -20,7 +20,8 @@
 // whether a sticky vx_rwin or a one-shot vx_rpfx set the window (field 0 is
 // legal only under a non-zero window). The windows come from real vx_rwin /
 // vx_rpfx words through Decoder::decode_rwin, as the core's decode stage
-// takes them.
+// takes them. The decoder's other x0 tests (a CSR write, a barrier arrive)
+// take the windowed field as well.
 
 #include <cstdint>
 #include <cstdio>
@@ -145,6 +146,40 @@ int main() {
                     (0u << 12) | (tensor::fp32::id << 7) | 0x0b;
     if (!is_illegal(*dec->decode(code, 0, 0)) || !is_illegal(*dec->decode(code, 0, pfx111))) {
       printf("FAILED: fixed-register vx_wmma (flags %u) decoded, expected illegal\n", flags);
+      ++failures;
+    }
+  }
+
+  // Zero-register tests take the windowed field: field 0 under window 1 is
+  // x32. csrrs x5, cycle, x32 writes, so it is illegal on the read-only CSR;
+  // csrrs x5, cycle, x0 and csrrsi x5, cycle, 0 (an immediate, not windowed)
+  // only read. vx_bar x32, ... arrives; vx_bar x0, ... waits.
+  {
+    const uint32_t rs1_w1 = win_of(window_op(2, 0, 1, 0, 0));
+    const uint32_t rd_w1 = win_of(window_op(2, 1, 0, 0, 0));
+    const uint32_t csrrs = (0xC00u << 20) | (0u << 15) | (2u << 12) | (5u << 7) | 0x73;
+    const uint32_t csrrsi = (0xC00u << 20) | (0u << 15) | (6u << 12) | (5u << 7) | 0x73;
+    if (is_illegal(*dec->decode(csrrs, 0, 0))) {
+      printf("FAILED: csrrs x5, cycle, x0 illegal, expected a read\n");
+      ++failures;
+    }
+    if (!is_illegal(*dec->decode(csrrs, 0, rs1_w1))) {
+      printf("FAILED: csrrs x5, cycle, x32 decoded, expected illegal (a write)\n");
+      ++failures;
+    }
+    if (is_illegal(*dec->decode(csrrsi, 0, rs1_w1))) {
+      printf("FAILED: csrrsi x5, cycle, 0 under an rs1 window illegal, expected a read\n");
+      ++failures;
+    }
+    // vx_bar: custom-0 (EXT1), funct7 0, funct3 6
+    const uint32_t bar = (0u << 25) | (6u << 20) | (5u << 15) | (6u << 12) | (0u << 7) | 0x0b;
+    auto arrive = [&](uint32_t win) {
+      auto instr = dec->decode(bar, 0, win);
+      return !is_illegal(*instr) && std::get<IntrWctlArgs>(instr->get_args()).is_bar_arrive;
+    };
+    if (arrive(0) || !arrive(rd_w1)) {
+      printf("FAILED: vx_bar arrive: rd x0 %d (expected 0), rd x32 %d (expected 1)\n",
+             arrive(0), arrive(rd_w1));
       ++failures;
     }
   }

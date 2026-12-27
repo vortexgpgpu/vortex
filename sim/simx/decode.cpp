@@ -611,6 +611,12 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
   auto rs2 = (code >> shift_rs2) & mask_reg;
   auto rs3 = (code >> shift_rs3) & mask_reg;
 
+  // A field names x0 when it is 0 in window 0: in window 1 a field of 0 is
+  // x32, a register like any other (field 0 = rd, 1 = rs1, 2 = rs2, 3 = rs3).
+  auto names_x0 = [rwin](uint32_t field_val, uint32_t field) {
+    return field_val == 0 && ((rwin >> (RWIN_BITS * field)) & RWIN_MASK) == 0;
+  };
+
   // Encodings of disabled extensions are illegal. Zfinx has no mstatus.FS gate:
   // the FP instructions operate on the integer register file.
   switch (op) {
@@ -884,7 +890,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       }
       auto imm12 = code >> shift_rs2;
       {
-        bool csr_write = (funct3 == 1) || (funct3 == 5) || (rs1 != 0);
+        // CSRRS/CSRRC write unless rs1 is x0; CSRRSI/CSRRCI unless the
+        // immediate (the rs1 field) is 0
+        bool csr_write = (funct3 == 1) || (funct3 == 5) || ((funct3 & 4) ? (rs1 != 0) : !names_x0(rs1, 1));
         // CSR addresses 0xC00-0xFFF are read-only
         if (csr_write && ((imm12 >> 10) & 0x3) == 0x3) {
           return this->illegal(uuid, is_rvc);
@@ -1128,7 +1136,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
         instr->set_src_reg(0, rs1, RegType::Integer);
         instr->set_src_reg(1, rs2, RegType::Integer);
         wctlArgs.is_sync_bar = 0;
-        wctlArgs.is_bar_arrive = (rd != 0);
+        wctlArgs.is_bar_arrive = !names_x0(rd, 0);
         instr->set_wstall(true);
         break;
       case 7: // WSYNC
@@ -1192,10 +1200,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       // the output format follows the input format (tcu_output_valid)
       uint32_t fmt_d = (fmt_s >= vortex::tensor::int32::id) ? vortex::tensor::int32::id
                                                             : vortex::tensor::fp32::id;
-      // a field names x0 when it is 0 in window 0
-      auto names_x0 = [rwin](uint32_t field_val, uint32_t field) {
-        return field_val == 0 && ((rwin >> (RWIN_BITS * field)) & RWIN_MASK) == 0;
-      };
       switch (funct3) {
 #ifdef VX_CFG_TCU_WMMA_ENABLE
       case 0: { // vx_wmma: rd, rs1 and rs2 name the C/D, A and B groups
@@ -1270,6 +1274,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
 #ifndef VX_CFG_TCU_UMMA_ENABLE
       case 3: { // WG_COMMIT
+        // rd is no operand: its field is 0 in the encoding whatever the rd
+        // window (the compiler leaves that window as it finds it)
         if (rd != 0) {
           return this->illegal(uuid, is_rvc);
         }
@@ -1279,7 +1285,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
         instr->set_src_reg(1, rs2, RegType::Integer);
       } break;
       case 4: // WG_WAIT — a barrier wait, run by the warp-control unit
-        if (rd != 0) {
+        if (rd != 0) { // the encoding's rd field, as WG_COMMIT
           return this->illegal(uuid, is_rvc);
         }
         instr->set_fu_type(FUType::SFU);

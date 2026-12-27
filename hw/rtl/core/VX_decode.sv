@@ -162,25 +162,7 @@ module VX_decode import
     localparam BR_MAY_TRAP = 1'b1;
 `endif
     wire frm_is_dyn    = (funct3 == 3'b111);
-    wire is_rd_zero    = (rd == 0);
     `UNUSED_VAR (frm_is_dyn)
-
-    reg csr_write;
-    always @(*) begin
-        csr_write = 1'b0;
-        unique case (funct3)
-            3'b001, // CSRRW
-            3'b101: // CSRRWI
-                csr_write = 1'b1;
-            3'b010, // CSRRS
-            3'b011: // CSRRC
-                csr_write = (rs1 != 0);
-            3'b110, // CSRRSI
-            3'b111: // CSRRCI
-                csr_write = (rs1 != 0);
-            default: csr_write = 1'b0;
-        endcase
-    end
 
     wire [19:0] ui_imm  = instr[31:12];
 `ifdef VX_CFG_XLEN_64
@@ -435,6 +417,27 @@ module VX_decode import
     wire [RV_REGS_BITS-1:0] rs1_i = {rwin_cur[1 * RWIN_BITS +: RWIN_BITS], rs1};
     wire [RV_REGS_BITS-1:0] rs2_i = {rwin_cur[2 * RWIN_BITS +: RWIN_BITS], rs2};
     wire [RV_REGS_BITS-1:0] rs3_i = {rwin_cur[3 * RWIN_BITS +: RWIN_BITS], rs3};
+
+    // x0 is the register the windowed field names, so a field of 0 in
+    // window 1 is x32: a destination, and a CSRRS/CSRRC source that writes
+    wire is_rd_zero = (rd_i == '0);
+
+    reg csr_write;
+    always @(*) begin
+        csr_write = 1'b0;
+        unique case (funct3)
+            3'b001, // CSRRW
+            3'b101: // CSRRWI
+                csr_write = 1'b1;
+            3'b010, // CSRRS
+            3'b011: // CSRRC
+                csr_write = (rs1_i != '0);
+            3'b110, // CSRRSI
+            3'b111: // CSRRCI (rs1 is the immediate)
+                csr_write = (rs1 != 0);
+            default: csr_write = 1'b0;
+        endcase
+    end
 
 `ifdef VX_CFG_EXT_TCU_ENABLE
 `ifdef VX_CFG_TCU_WMMA_ENABLE
@@ -1079,7 +1082,9 @@ module VX_decode import
                         end else
                     `endif
                     `ifdef TCU_WARP_WGMMA_ENABLE
-                        if ((funct3 == 3'h3) && is_rd_zero) begin
+                        // WG_COMMIT and WG_WAIT have no rd operand: their rd
+                        // field is 0 in the encoding, whatever the rd window
+                        if ((funct3 == 3'h3) && (rd == 0)) begin
                             // WG_COMMIT: rs1 = barrier, rs2 = {phase, participants}.
                             // It takes a result slot like an MMA, so it carries
                             // a format pair the datapath accepts.
@@ -1090,7 +1095,7 @@ module VX_decode import
                             reg_ids[RV_RD] = '0;
                             `USED_IREG (rs1);
                             `USED_IREG (rs2);
-                        end else if ((funct3 == 3'h4) && is_rd_zero) begin
+                        end else if ((funct3 == 3'h4) && (rd == 0)) begin
                             // WG_WAIT: a barrier wait without the drain
                             ex_type = EX_SFU;
                             op_type = INST_OP_BITS'(INST_SFU_BAR);
