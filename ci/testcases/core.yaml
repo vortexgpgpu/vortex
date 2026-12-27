@@ -62,13 +62,13 @@ tests:
   via: blackbox
   app: sgemm
   args: -n64
-# A register file holding 2 of 16 full register sets (GPR_ROWS=64 rows per
-# operand collector, 32 registers per set, one collector at 16 warps): conv3
-# (one warp per CTA) keeps as many warps resident as its register count fits.
-# A 32-register image carries no register note, so its count is the whole set:
-# the register count is one per image, taken from the image's named registers,
-# never per kernel.
+# A register file of one full 64-register set (GPR_ROWS=64 rows per operand
+# collector, one collector at 16 warps), which holds 2 warps of conv3: its
+# image names 32 registers (its register note), and conv3 (one warp per CTA)
+# keeps as many warps resident as that count fits. The register count is one
+# per image, taken from the image's named registers, never per kernel.
 - id: parity-gpr-rows
+  driver: rtlsim
   via: blackbox
   app: conv3
   args: -n64
@@ -77,20 +77,24 @@ tests:
     warps: 16
     threads: 8
 # A register file holding 2 of 8 warps of the occupancy kernel (GPR_ROWS=64
-# rows per operand collector, a 32-register set, one collector at 8 warps):
-# the runtime reports that fit from the command processor's register-file
-# caps, sizes the active CTAs by it, and rejects a CTA one warp larger.
+# rows per operand collector, an image naming 32 registers, one collector at
+# 8 warps): the runtime reports that fit from the command processor's
+# register-file caps, sizes the active CTAs by it, and rejects a CTA one warp
+# larger (VX_ERR_OUT_OF_RESOURCES).
 - id: parity-gpr-fit
+  driver: rtlsim
   via: blackbox
   app: occupancy
   configs: -DVX_CFG_GPR_ROWS=64
   shape:
     warps: 8
     threads: 4
-# A register file holding 4 of 16 full register sets, filled by wspawn: the
-# legacy start and vx_spawn_threads spawn only the warps whose registers fit
-# (VX_CSR_RESIDENT_WARPS), so no spawned warp shares another's registers.
+# A register file holding 4 of 16 warps of an image naming 32 registers
+# (GPR_ROWS=128), filled by wspawn: the legacy start and vx_spawn_threads
+# spawn only the warps whose registers fit (VX_CSR_RESIDENT_WARPS), so no
+# spawned warp shares another's registers.
 - id: parity-gpr-wspawn
+  driver: rtlsim
   via: blackbox
   app: vecadd_v1
   args: -n4096
