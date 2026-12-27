@@ -52,7 +52,10 @@ names more x registers per thread than the device has (`VX_CAPS_NUM_RV_REGS`;
 [register_windows.md §2.6](register_windows.md)). A launch whose CTA, or whose
 cluster's CTAs together, need more warps than the register file holds at the
 kernel's register count returns `VX_ERR_OUT_OF_RESOURCES`
-([cta_dispatch_architecture.md](cta_dispatch_architecture.md), Admission).
+([register_file.md](register_file.md)). `vx_kernel_get_max_block_size`,
+`vx_kernel_max_active_ctas` and `vx_kernel_max_occupancy_grid` size for the
+kernel's register count; `vx_device_max_occupancy_grid` for a kernel that
+uses every register.
 
 `vx_buffer_import(dev, host_ptr, size, flags, out)` makes a buffer whose
 storage is the caller's page-aligned host range, so the device reads and

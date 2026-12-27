@@ -65,10 +65,15 @@ Vortex has a 6-stage pipeline:
   - IBuffer
     - Store decoded instructions in separate per-warp queues
   - Scoreboard
-    - Track in-use registers
+    - Track each warp's registers with a write in flight: a busy bit per
+      register up to 128 registers, a 12-entry table of 8-register sectors at
+      256 ([register_file.md](register_file.md))
     - Check register use for decoded instructions
   - Operands Collector
     - Fetch the operands for issued instructions from the register file
+    - Each collector holds `VX_CFG_GPR_ROWS` warp-register rows; the warps
+      resident are those whose register sets fit at the kernel's register
+      count ([register_file.md](register_file.md))
   - Dispatch credits
 
     ![The scoreboard takes a dispatch credit at issue; an ALU op past its 4-entry queue waits in the slice's collector output register, holding the slice's later ops; the unit returns the credit when it takes an op from its queue](../assets/img/dispatch_credits.svg)

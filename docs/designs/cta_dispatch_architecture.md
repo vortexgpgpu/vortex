@@ -564,68 +564,32 @@ without the message lock and passes with it, on both SimX and rtlsim. §11.
 
 ### 4.6 Register-file occupancy
 
-The register file need not hold a full register set for every warp slot. Each
-of the core's `ISSUE_WIDTH × NUM_OPCS` operand collectors holds `GPR_ROWS`
-warp-registers (`VX_CFG_GPR_ROWS`; by default a full set of
-`NUM_RV_REGS` for each of its warps, so every warp fits). Warps interleave
-across the collectors, so warp `w` takes register set `w / NC` of its
-collector, NC = `ISSUE_WIDTH × NUM_OPCS`, and fits iff
-`(w / NC + 1) · R ≤ GPR_ROWS`, where R is the launch's register count. The
-fitting slots are a prefix: the first `min(NUM_WARPS, (GPR_ROWS / R) · NC)`.
-This is how a GPU's occupancy depends on registers per thread (on H100, 65,536
-registers per SM hold 64 warps of a 32-register kernel and 8 of a
-255-register one; the `h100` and `a100` profiles model exactly that, 512 rows
-per collector at 256 registers per thread).
+The register file need not hold a full register set for every warp slot
+([register_file.md](register_file.md) is the home of this mechanism; this
+section gives the dispatcher's part). Each of the core's NC =
+`ISSUE_WIDTH × NUM_OPCS` operand collectors holds `VX_CFG_GPR_ROWS`
+warp-registers; warp `w` takes register set `w / NC` of collector `w mod NC`
+and fits iff `(w / NC + 1) · R ≤ GPR_ROWS`, where R is the launch's register
+count (`VX_DCR_KMU_NUM_REGS`; 0 is every register). The fitting slots are a
+prefix, the first `min(NUM_WARPS, (GPR_ROWS / R) · NC)`. On the `h100` and
+`a100` profiles (512 rows per collector) that is 8, 16, 32 or 64 warps at
+256, 128, 64 or 32 registers per thread, the parts' own occupancy.
 
-**The register count.** `VX_DCR_KMU_NUM_REGS` carries R, the x registers per
-thread of the launch's kernel; 0 means every register (`NUM_RV_REGS`). The
-runtime writes the count of the kernel's image: the VXSYMTAB footer's `regs`
-field, in units of 4, is the image's `named` count from the compiler's
-register note (register_windows.md §2.6), the same for every kernel of the
-image, and 0 for an image without a note (whose registers are unknown, so it
-takes the whole set) or one naming more than 252. The fragment shader of a
-draw is in the same image and takes the same count (`VX_raster_launch` snoops
-the DCR; SimX carries it on the frame kick). The count is checked end to end:
-the loader refuses a footer field above 63 and a count above the device's
-registers (`VX_ERR_KERNEL_REGS`); the KMU saturates a larger DCR value and
-asserts; the dispatcher takes 0 or anything above `NUM_RV_REGS` as the whole
-set, never as 0 rows. A count that is not a multiple of 4 is rounded up to
-whole rows of 4.
-
-**Admission.** The dispatcher latches the fit mask (`warp_fits_r`) and the
-register layout when it accepts a CTA from idle, and places warps only in
-fitting slots. A CTA's warps, and the CTAs of a cluster together, are resident
-at once, so they must fit; the runtime refuses a larger launch with
-`VX_ERR_OUT_OF_RESOURCES`, in `vx_enqueue_launch` and in a command batch alike
-(one admission check, `check_launch_admission` in `queue.cpp`), and the
-dispatcher asserts it rather than place a warp past the fit, where its
-registers would overlap another warp's. A grid-less draw kick admits no CTA
-and is not checked against the fit; its fragment warps are single-warp CTAs.
-
-**Occupancy queries.** `vx_kernel_get_max_block_size`,
-`vx_kernel_max_active_ctas` and `vx_kernel_max_occupancy_grid` apply the same
-rule (`vx::gpr_fit_warps`, `sw/runtime/common/occupancy.h`) to the kernel's
-count and the device's caps (`VX_CAPS_REG_FILE_ROWS`, `VX_CAPS_REG_FILE_PARTS`,
-`VX_CAPS_NUM_RV_REGS`). `vx_device_max_occupancy_grid` knows no kernel and
-sizes for a kernel that uses every register.
-
-**Spawned warps.** A program that starts its own warps (the legacy `vx_start`,
-`vx_spawn_threads`) reads `VX_CSR_RESIDENT_WARPS` (`0xFC5`), the number of
-fitting slots for the running kernel, and `wspawn` activates no warp past
-them: a warp beyond the fit would share another warp's registers.
-`VX_CSR_NUM_WARPS` stays the slot count.
-
-**The layout changes only on a drained core.** The layout is reloaded at
-every CTA accepted from idle, and all CTAs of one launch carry the same count,
-so it changes only at a new launch. The command processor has one launch
-sequencer for every queue (`VX_cp_launch_seq`), which after each start waits
-for the GPU's `busy` to rise and fall before it takes the next launch; a
-core's `busy` holds while a warp is active or has an issued instruction not yet
-committed, and a warp ends with `wsync` (all its instructions committed)
-before `tmc 0`. So no register write of an earlier kernel is in flight when a
-new layout takes effect, and two kernels with different register counts are
-never resident together. `VX_scheduler` (simulation) and SimX's dispatcher
-assert it; `kernel-regs-rwin256-b2b` alternates register counts back to back.
+- **Admission.** When it accepts a CTA from idle, the dispatcher latches the
+  fit mask (`warp_fits_r`) and the register layout (`gpr_layout`), and places
+  warps only in fitting slots. A CTA's warps, and a cluster's CTAs, must fit
+  together: the runtime refuses a larger launch with
+  `VX_ERR_OUT_OF_RESOURCES` (`check_launch_admission`), and the dispatcher
+  asserts it. A grid-less draw kick admits no CTA and is not checked; its
+  fragment warps are single-warp CTAs.
+- **Spawned warps.** `resident_mask` (the latched fit) gates `wspawn`, and
+  `VX_CSR_RESIDENT_WARPS` (`0xFC5`) reads the count, so the legacy
+  `vx_start` and `vx_spawn_threads` start only warps whose registers fit.
+- **Drained core.** The layout reloads only at a new launch, and the command
+  processor's launch sequencer starts a launch only after the previous one
+  has drained, so two kernels with different register counts are never
+  resident together. `VX_scheduler` (simulation) and SimX's dispatcher
+  assert it; `kernel-regs-256-b2b` alternates register counts back to back.
 
 ---
 
