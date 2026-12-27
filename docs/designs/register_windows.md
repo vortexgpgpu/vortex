@@ -20,23 +20,26 @@ together, and the compiler contract. RTL:
 [`vx_intrinsics.h`](../../sw/kernel/include/vx_intrinsics.h). Hub:
 [microarchitecture.md](microarchitecture.md). Siblings: the FPU, whose Zfinx
 model puts FP values in the x registers
-([floating_point_unit.md](floating_point_unit.md)); the units with fixed
-register blocks at `x32` and up
+([floating_point_unit.md](floating_point_unit.md)); the units that read and
+write register groups
 ([tensor_core_wgmma_engine.md](tensor_core_wgmma_engine.md),
 [tensor_memory.md](tensor_memory.md),
 [custom_accelerator_isa_extensions.md](custom_accelerator_isa_extensions.md));
 the C extension, which turns fusion off
 ([compressed_instruction_support.md](compressed_instruction_support.md)); the
-fetch L0 and fetch groups ([mlp_optimizations.md](mlp_optimizations.md)).
+fetch L0 and fetch groups ([mlp_optimizations.md](mlp_optimizations.md));
+the register file, whose rows per warp and warps resident follow the
+kernel's register count ([register_file.md](register_file.md)).
 
 ![Register windows in the front end](../assets/img/register_windows_fetch_decode.svg)
 
 ## 1. What does it do, and why does it exist?
 
 A RISC-V register field is 5 bits, so an instruction names 32 registers. The
-FPU is Zfinx: integer and FP values share those 32 x registers, and the fixed
-operand blocks of the tensor core and the wide and matrix loads and stores
-need more. Register windows give each register field a **window** `w`: a field
+FPU is Zfinx: integer and FP values share those 32 x registers, and the
+register groups of the tensor core and the wide and matrix loads and stores
+need more, as do kernels that keep a GEMM tile, a sorting network or an FFT
+in registers. Register windows give each register field a **window** `w`: a field
 value `f` under window `w` names register `x(32w + f)`. The instruction stays
 32 bits wide.
 
@@ -114,9 +117,10 @@ can put a register in another field than its 32-bit form: `c.mv rd, rs` expands
 to `add rd, x0, rs` (the source in rs2), and LLVM compresses `add rd, rs1, rd`
 to `c.add rd, rs1` by swapping the sources. The compiler keeps an instruction
 whose registers are windowed in its 32-bit form unless the compressed form
-expands to the instruction itself, field for field (vortexgpgpu/llvm#6 with its
-compression fix; without it the C builds of `sgemmx` and, at XLEN 64,
-`rp_softmax` read a wrong register). The assembler applies the same rule to
+expands to the instruction itself, field for field: a form that moved a
+register to another field would read a wrong register (the C builds of
+`sgemmx`, and of `rp_softmax` at XLEN 64, are the cases that show it). The
+assembler applies the same rule to
 the instruction after a `vx_rpfx` that sets a nonzero window; hand-written code
 under a sticky window is written as `.insn` or assembled under `.option norvc`
 (§2.7).
@@ -146,15 +150,18 @@ it is undefined (the hardware does not check).
 | matrix loads and stores | `fd` (`fs2`) names the first register | the same (`__builtin_riscv_vx_ldm*`/`stm*`) |
 | RTU trace | the ray in `a0`–`a7` (`x10`–`x17`, `RTU_RAY_REG`) | register-pinned asm operands; no windows needed |
 
-The groups are large, so `VX_CFG_EXT_TCU_ENABLE`, `VX_CFG_EXT_LDST_WIDE_ENABLE`
-and `VX_CFG_EXT_LDST_MATRIX_ENABLE` require register windows (§6.3), and
-`VX_tcu_uops` asserts at least 64 registers.
+The register-sourced WGMMA A fragment at `x56` is why the tensor core needs
+at least 64 registers (`VX_tcu_uops` asserts it); every build has them
+(§6.3).
 
 ### 2.5 Compiler and ABI contract
 
-The compiler (vortexgpgpu/llvm#6) allocates up to `-riscv-vortex-max-regs`
-registers (default 32) and places the window writes. Every kernel flow
-compiles kernels for the device's count (§2.8). The code it emits keeps:
+The Vortex LLVM (branch `vortex_3.x`, in the prebuilt toolchain from
+v3.0.14, [building_toolchain.md](../building_toolchain.md)) allocates up to
+`-riscv-vortex-max-regs` registers (default 32) and places the window
+writes. Every kernel flow
+compiles kernels for the device's count (§2.8). The code it emits keeps this **window contract**
+(figure below):
 
 - the windows at 0 at function entry and exit, at calls and returns, and at
   instructions that can trap, so library code and trap handlers built without
@@ -163,6 +170,8 @@ compiles kernels for the device's count (§2.8). The code it emits keeps:
   one window state (§2.2).
 
 Hand-written assembly follows the rules of §2.7.
+
+![The window contract: a register number from a field and its window; window 0 at calls, returns and traps; equal windows at split and join](../assets/img/register_windows_contract.svg)
 
 Registers `x32` and up are caller-saved, and the compiler never passes an
 argument or a return value in them: the callee-saved list and the
@@ -177,16 +186,17 @@ graphics front end) are built once and serve every count.
 
 ### 2.6 Loading a kernel on a device with fewer registers
 
-The compiler records in every object that names a register above `x31`, or
-was built with `-riscv-vortex-max-regs` above 32, an ELF note: section
+The toolchain records the registers a kernel needs in an ELF note: section
 `.note.vortex`, owner `Vortex`, type 1, desc `[version 1][named][built_for]`.
-`named` is 32 × (the highest window any register operand, window write or
-literal window in inline asm names + 1), `built_for` the
-`-riscv-vortex-max-regs` value. No note means 32.
-[`vxbin.py`](../../sw/kernel/scripts/vxbin.py) takes the maxima over the
-notes of the linked objects into a `VXREGS` trailer of the `.vxbin`
-([`vxbin.h`](../../sw/common/vxbin.h)), whose header then reads version 2,
-which a loader that predates the trailer refuses.
+`named` is 32 × (the highest window that any register operand or window
+write of the code names + 1); `built_for` is the `-riscv-vortex-max-regs`
+value. No note means 32.
+
+| tool | writes |
+|---|---|
+| assembler (also for `-c` from C) | a note for an object that names a register above `x31` or was built for more than 32 registers, counted from the instructions it encodes: compiled code, inline and module asm, `.insn`, and data in a code section read as possible window writes. A window write whose fields only the linker fills (a relocation) counts as window 7. A `.s` carries `.vortex_max_regs N`, so assembling it later keeps `built_for` |
+| linker (`ld.lld`) | one note for the linked image: `built_for` is the maximum over the input notes, and `named` is counted again from the linked code, after relocations and `--gc-sections`, so neither a stale input note nor a removed function changes it. An image with an XVortex input always gets a note, 32/32 without window code |
+| [`vxbin.py`](../../sw/kernel/scripts/vxbin.py) | the note's counts (the maxima, if it finds several) into a `VXREGS` trailer of the `.vxbin` ([`vxbin.h`](../../sw/common/vxbin.h)), whose header then reads version 2, which a loader that predates the trailer refuses; `named` also goes into every kernel's VXSYMTAB `regs` field, which sets the launch's register-file rows ([register_file.md](register_file.md)) |
 
 The device reports its register count as `VX_CAPS_NUM_RV_REGS` (ISA caps
 bits 32+30..31, log2 of the count over 32; §6.3). `Module::place_image`
@@ -196,8 +206,8 @@ with `VX_ERR_KERNEL_REGS` before allocating anything when `named` exceeds
 it, and prints `kernel needs N registers per thread, device has M`. A kernel
 built for more registers than the device has that names no more loads, with
 a warning. The bare simulators (`simx`/`rtlsim` given a `.vxbin`) abort on
-the same check. An image without the trailer, from a compiler without the
-note or with no window code, loads as before.
+the same check. An image without the trailer, from a toolchain without the
+note, loads as before.
 
 ### 2.7 Hand-written assembly
 
@@ -327,6 +337,7 @@ Decode keeps, per warp of its fetch slice (`PER_FETCH_WARPS`):
 | `rwin_r` | 4 × `RWIN_BITS` | a `vx_rwin`, fused or alone |
 | `cur_r` | 4 × `RWIN_BITS` | the windows the warp's next instruction takes: a `vx_rwin`'s, a `vx_rpfx` alone's, else `rwin_r` |
 | `pfx_valid_r` | 1 | set by a `vx_rpfx` alone, cleared by the warp's next decode |
+| `rwin_save_r` | 4 × `RWIN_BITS` | trap entry (a copy of `rwin_r`), cleared at a new warp life; `MRET` copies it back (§3.1) |
 
 The instruction decodes under the fused write's windows if it is half of a
 pair, else under `cur_r`. `cur_r` is the pending prefix while there is one
@@ -404,11 +415,18 @@ that decode alone needs.
 ### 4.3 Performance model
 
 A kernel's window writes cost nothing when fused and one front-end step each
-when alone. The register file holds `VX_CFG_NUM_RV_REGS` rows per warp, 2, 4
-or 8 times the 32 of a build without windows, and decode holds
-`8 × RWIN_BITS + 1` bits of window state per warp (9, 17 or 25). The
-register-pressure kernels of §6.1 are the workloads where more registers pay;
-no gate entry records their cycles yet.
+when alone. Decode holds `12 × RWIN_BITS + 1` bits of window state per warp
+(13, 25 or 37 at 64, 128 or 256 registers). The register file holds, by
+default, `VX_CFG_NUM_RV_REGS` rows per warp, 2, 4 or 8 times the 32 of a
+32-register file; a smaller file (`VX_CFG_GPR_ROWS`, the `h100` and `a100`
+profiles) trades warps resident for registers per thread
+([register_file.md](register_file.md)). The register-pressure kernels of §6.1
+are the workloads where more registers pay.
+
+Snapshot, 2026-12-26 (SimX, 103 regression tests per XLEN, against master
+with 32 registers and the F registers): windows at 64 registers take 18.4 %
+(XLEN 32) and 20.3 % (XLEN 64) fewer cycles in sum, 4.7 % and 2.9 % in
+geomean; at 256 registers 18.8 % and 21.2 %.
 
 ## 5. What are its limits?
 
@@ -418,12 +436,14 @@ no gate entry records their cycles yet.
   operands, and a nested trap overwrites the saved windows as it does `mepc`.
   A trapping instruction under `vx_rpfx` loses its prefix if re-executed.
 - **Images without the register note load anywhere.** A kernel built with
-  windows by a compiler that predates the note (§2.6), including the prebuilt
-  LLVM in CI, carries no record; on a device with fewer registers it loses the
-  window bits above `RWIN_BITS` (§2.2) and aliases registers silently.
-- **Toolchain.** Compiled window code needs vortexgpgpu/llvm#6. The prebuilt
-  LLVM in CI does not have it yet, so the cases in
-  [`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml) are marked known issues.
+  windows by a toolchain that predates the note (§2.6, before v3.0.14)
+  carries no record; on a device with fewer registers it loses the window
+  bits above `RWIN_BITS` (§2.2) and aliases registers silently.
+- **Toolchain.** Compiled window code needs the Vortex LLVM of toolchain
+  v3.0.14 or later (§2.5).
+- **Calls cost more.** Linker relaxation is off in window code, so a call is
+  `auipc` + `jalr`: `multikernel` takes about 11 % more cycles than on the
+  32-register master of the §4.3 snapshot.
 - **C extension.** No fusion with C (§2.3).
 - **No fetch groups.** `VX_CFG_ICACHE_L0_FETCH_GROUP` must be 1.
 - **A prefix ahead of a window write** is spent on that write (§2.2).
@@ -441,9 +461,9 @@ no gate entry records their cycles yet.
 | `rwin-l0-slices` (`rp_keccak`, 16 warps, issue width 4) | several fetch slices, each with its own window state, sharing the I-cache port |
 | `rwin-icache-miss` (`rp_sortnet`, 256 registers, 2 warps, 64 keys) | code larger than the I-cache |
 | `rwin-bigmul`, `rwin-fft`, `rwin-epilogue` | IMUL carry chains, FP butterflies, an FP-to-int8 epilogue in windowed registers |
-| the TCU, wide-load and matrix-load cases | compiler-allocated register groups in windowed registers, and the XLEN 64 load/store blocks at `x32` up under `vx_rpfx` (§2.4), as those extensions build with windows |
-| `kernel-regs`, `kernel-regs-256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 64 registers and run on 256 (§2.6); with a compiler without the note the image loads and the test stops before the launch on the smaller device |
-| `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`) | `vxbin.py` takes the maxima over several objects' notes, skips other owners' notes, writes no record without one |
+| the TCU, wide-load and matrix-load cases | compiler-allocated register groups in windowed registers, and the XLEN 64 load/store blocks at `x32` up under `vx_rpfx` (§2.4) |
+| `kernel-regs`, `kernel-regs-256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 64 registers and run on 256 (§2.6); the occupancy cases `kernel-regs-fit`, `kernel-regs-256-fit` and `kernel-regs-256-b2b` are in [register_file.md](register_file.md) |
+| `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`) | `vxbin.py` takes the maxima over the notes it finds, skips other owners' notes, writes no record without one |
 
 These cases check results on both drivers. The catalog's SimX-against-rtlsim
 check (`check: sim_gate`) runs only in the profile-image suites, so
@@ -485,9 +505,12 @@ includes window writes (decode consumes them).
 |---|---|---|
 | `VX_CFG_NUM_RV_REGS` | 64 (256 in the H100, H200 and A100 profiles) | registers per thread: 64, 128 or 256 |
 
-Windows have no knob: every build has them. 64 is the fewest the fixed
-fragment registers need (§2.4), and each warp holds this many register-file
-rows, so kernels that keep more state live set 128 or 256 (§2.8).
+Windows have no knob: every build has them. The default, 64, gives the
+default register file the rows of the former 32 x and 32 f registers per
+warp; the tensor core needs at least 64 (§2.4). Kernels that keep more state
+live, and the `h100` and `a100` profiles, set 128 or 256 (§2.8); how many
+warps a smaller register file then keeps resident is in
+[register_file.md](register_file.md).
 
 [`VX_config.toml`](../../VX_config.toml) enforces:
 
