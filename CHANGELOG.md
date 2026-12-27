@@ -9,9 +9,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
-- **Descriptor-mode depth compare (`VX_CFG_TEX_DESC_CMP_ENABLE`, default on).** A `vx_tex_cmp` may name the warp's descriptor;
-  the compare function rides in three free texstate filter bits. No added state.
-  *Why:* shadow samples of any shader stage stay on the TEX unit (texbench `o_cmp`); ≈0 LUT (Beacon tex).
 - **`VORTEX_PROFILING=all` (`blackbox.sh --perf=all`).** One run reports every MPM class the device has, core first.
   *Why:* Each class needed its own run; every class counts during the run, so one read-out suffices.
 - **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2)
@@ -422,9 +419,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **A SimX MMU lane's client buffer and input stage are two registered 2-entry stages, as in the RTL.** *Why:* one
-  4-entry queue returned a freed slot a cycle early, so lanes reached the D-cache more aligned than in the RTL;
-  `sim_tensor:wmma-sparse` SimX-RTL gap -5.73% to -1.91%.
 - **SimX DCR cache flush.** As in the RTL, each core's flush injector sends a token into its dcache, which forwards it to
   the L2, L3 and memory; only the caches that forward nothing are walked. *Why:* SimX walked every level on each core's
   read and memory missed the tokens' reads: `cache_ways`, 2 cores: 126 to 154 reads (RTL 154).
@@ -447,14 +441,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
-- **RTU restore starvation.** While a spilled trace is asked back, its core launches no fresh trace (RTL and SimX).
-  *Why:* fresh traces took every freed slot first, so a held CONTINUE stalled its SFU block past the issue watchdog
-  (`rt_evict_race -c -t2`, fullgpu64, two slots; new case `rt_evict_race_two_slots_fullgpu64`).
 - **SimX UMMA scalar port.** As in the RTL, the port's response register is shared by the blocks: while one block's core
   has not taken its response, the port serves no block and that block starts no TMEM transfer. *Why:* SimX passed the port
   to another block and let the block's transfers start.
 - **SimX stall watchdog.** The barrier unit drives its activity of the cycle on a latency-0 port, as the RTL's `bar_active`.
   *Why:* the scheduler read the unit's last-active cycle across units and counted the cycle before as active too.
+- **RTU restore starvation.** While a spilled trace is asked back, its core launches no fresh trace (RTL and SimX).
+  *Why:* fresh traces took every freed slot first, so a held CONTINUE stalled its SFU block past the issue watchdog
+  (`rt_evict_race -c -t2`, fullgpu64, two slots; new case `rt_evict_race_two_slots_fullgpu64`).
 - **SimX RTU walk timing.** As in the RTL: passes after a PE park run once its result wakes the context, a result waits for
   the four-entry commit queue and a node for the 16-entry box collector, the spill walk paces its rows, and each SFU block has its
   own CONTINUE. *Why:* SimX ran every pass before the park, delaying commits under contention. `rt_evict` gap +4.13% to -1.60%.
