@@ -20,9 +20,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2)
   (`VX_CFG_L2_TLB_MEGA_IN_SET`, off).** *Why:* Past the 8-entry superpage array every 2 MB miss walked. A 4096² random
   texture fetch at 16 SMs (rtx5080, SimX, 2026-12-25) ran 19.7× faster, for +1.0K LUT (Beacon `vm`).
-- **[Register count check at kernel load](docs/designs/register_windows.md) (`VX_CAPS_NUM_RV_REGS`, `VX_ERR_KERNEL_REGS`).**
-  `vxbin.py` keeps the compiler's register note; the runtime refuses a kernel that names more registers than the device has.
-  *Why:* Such a kernel aliased registers silently. The caps also report Zdinx (`VX_ISA_EXT_ZDINX`).
+- **[Register count check at kernel load](docs/designs/register_windows.md#26-loading-a-kernel-on-a-device-with-fewer-registers)
+  (`VX_CAPS_NUM_RV_REGS`, `VX_ERR_KERNEL_REGS`).** `ld.lld` counts the linked code's registers into `.note.vortex`, `vxbin.py`
+  keeps it, the runtime refuses a kernel naming more than the device has. *Why:* Such a kernel aliased registers silently.
+- **[Warp occupancy](docs/designs/register_file.md) (`VX_CFG_GPR_ROWS`, `VX_DCR_KMU_NUM_REGS`, `VX_CSR_RESIDENT_WARPS`).**
+  A smaller file keeps resident the warps whose registers fit at the kernel's count; `VX_ERR_OUT_OF_RESOURCES`, occupancy APIs.
+  *Why:* Occupancy follows registers per thread, as on a GPU: `h100`/`a100` hold 8 to 64 warps in the parts' 64K registers.
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.
@@ -232,21 +235,30 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Tests for the drivers' TFU use (`tests/opencl/fpmath`, `tests/hip/fpmath`, `tests/vulkan/{transc,trig}`).** They check the
   f32 math of PoCL, chipStar and Mesa against the API's error limits, and the instructions it compiles to. *Why:* a driver that
   drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
-- **Register windows (`VX_CFG_NUM_RV_REGS` 64/128/256), in every build.** `vx_rwin` and `vx_rpfx` name up to 256
-  registers in 32-bit instructions; TCU and wide/matrix load-store fragments sit at x32 up. The default is 64; the `h100`,
-  `h200` and `a100` profiles use 256 (255 registers per thread on those parts). Every kernel flow compiles for the count:
-  the test makefiles from the config, pocl, chipStar and vortexpipe from `VX_CAPS_NUM_RV_REGS`; a count change rebuilds the
-  kernels without a clean, and the libraries serve every count. *Why:* windows match 64-bit encodings within 1% on softmax,
-  epilogue and FFT, with 5% to 74% less code. See [register_windows.md](docs/designs/register_windows.md).
-- **Zfinx is the only FP model (Zdinx at XLEN 64, Zhinxmin).** FP operands live in x registers: no f registers, FP loads, stores
-  or moves; RV64 singles sign-extend; `mstatus.FS` reads 0; ilp32/lp64. *Why:* one file of up to 256 registers. F/D ISA tests run
-  on x registers; pocl, chipStar and Mesa vortexpipe compile kernels for ilp32/lp64 (toolchain v3.0.14). See [floating_point_unit.md](docs/designs/floating_point_unit.md).
+- **[Register windows](docs/designs/register_windows.md) (`VX_CFG_NUM_RV_REGS` 64/128/256), in every build.** `vx_rwin`, `vx_rpfx`
+  name up to 256 registers in 32-bit instructions; 64 by default. Every kernel flow compiles for the count, without a clean.
+  *Why:* More state in registers: SimX regression, XLEN 32, -18.4% cycles in sum at 64 registers, -18.8% at 256 (2026-12-26).
 
 ### Changed
 
 - **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default
   there); same grants. *Why:* two carry chains put ~8 levels before the grant: issue scoreboard 16 → 10, CP crossbar arbiters
   17 → 12 levels (Beacon `core`, `cp`); the CP completion's shove address is now a register, off the AXI write address.
+- **[Zfinx is the only FP model](docs/designs/floating_point_unit.md) (Zdinx at XLEN 64, Zhinxmin).** FP values live in x
+  registers; RV64 singles sign-extend; `mstatus.FS` reads 0; kernels and drivers build for ilp32/lp64. *Why:* One register
+  file, which windows extend to 256; the f registers' rows become general registers. The F/D ISA tests run on x registers.
+- **[`vx_wmma` and `vx_wgmma` name their register groups](docs/designs/tensor_core_wgmma_engine.md#21-instructions).** They
+  replace the fixed-register forms (`funct7` 2, `funct3` 0/1, now illegal); the compiler allocates the fragments. *Why:*
+  `sgemm_tcu`, 256 registers: 1,281,153 to 945,730 cycles, 608,784 to 456,208 instructions (SimX, 2026-12-26).
+- **`h100` and `a100` model the 64K-register file** (`VX_CFG_NUM_RV_REGS=256`, `VX_CFG_GPR_ROWS=512`; the `h200` profiles too).
+  8, 16, 32 or 64 warps are resident at 256, 128, 64 or 32 registers. *Why:* The parts' occupancy; 1-SM `sgemm` at 64
+  registers keeps 32 warps and takes 8% to 16% more cycles, as on the parts.
+- **[Sectored scoreboard](docs/designs/register_file.md#37--scoreboard) (`VX_CFG_SB_TABLE_SIZE`, `VX_CFG_SB_TABLE_SECTOR`).**
+  At 256 registers a warp tracks writes in flight in 12 entries of 8 registers; up to 128, busy bits. *Why:* 241 um^2 per warp
+  against 337 for 256 busy bits (ASAP7), same rtlsim cycles; the bits were about 90% of the 256-register area.
+- **[Toolchain v3.0.14](docs/building_toolchain.md) (`TOOLCHAIN_REV`).** LLVM with register windows, groups and the register
+  note; Zfinx musl and compiler-rt; PoCL, chipStar and Mesa for ilp32/lp64 and the device's count. *Why:* This tree's kernels
+  need it; the known-issue marks of the OpenCL, HIP, Vulkan and TFU cases it fixes are gone.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.
@@ -433,6 +445,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The TFU returns subnormal results instead of zero.** rcp of |x| > 2^126 and ex2 of x in [−150, −126) were flushed to zero;
   they now round at 2^−149 (subnormal inputs still read as zero). Case: `isa:tfu-nt16` (simx, rtlsim).
 
+### Removed
+
+- **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
+  illegal instruction; Zfinx and Zdinx replace them: `LW`/`SW` move FP values. *Why:* One register file for integer and FP
+  values, so register windows extend a single file; the F/D ISA tests run on x registers.
+- **Fetch groups (`VX_CFG_ICACHE_L0_FETCH_GROUP=2`).** The knob must be 1: register windows fetch an aligned 8-byte word that
+  hands decode a window write and its instruction together. *Why:* Every build has windows, and the two paths share the word.
+
 ### Fixed
 
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
@@ -490,8 +510,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[No decode stall on an `mstatus` access](docs/designs/trap_and_exception_foundation.md#32--issue).** `XREG_2` orders it
   against a younger trap or MRET, as it orders the other trap CSRs. *Why:* with Zfinx `mstatus` holds only MIE/MPIE, and the
   stall served only that ordering.
-- **Regression apps rebuild when only compiler flags change.** An app's config stamp now includes `LLVM_CFLAGS`, so a change such
-  as a different `-mllvm` option no longer reuses a kernel built with the old flags.
+- **Regression apps rebuild when only compiler flags change.** An app's config stamp now includes `LLVM_CFLAGS`. *Why:* A changed
+  `-mllvm` option, such as the register count, reused a kernel built with the old flags.
 - **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.
   *Why:* Resolved as 0, it gave 1 bank and 1 L1 port, so fullgpu64 with 1 core rejected `VX_CFG_DXA_MEM_PORTS=2`.
 - **SimX cluster L2 inputs (`VX_CFG_L2_NUM_REQS`, `VX_CFG_L2_BANK_REQS`).** The graphics caches and the walker take their own
