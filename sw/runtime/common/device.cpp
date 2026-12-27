@@ -2097,14 +2097,14 @@ Queue* Device::legacy_default_queue() {
         std::lock_guard<std::mutex> g(mu_);
         if (legacy_q_) return legacy_q_;
     }
-    // Slow path: create OUTSIDE the lock. Queue::create takes this same
-    // mutex via register_queue, so holding it here would block.
-    vx_queue_info_t info = {};
-    info.struct_size = sizeof(info);
-    info.priority    = VX_QUEUE_PRIORITY_NORMAL;
-    info.flags       = 0;
+    // Slow path: create OUTSIDE the lock. Queue creation takes this same
+    // mutex via register_queue, so holding it here would block. The device
+    // owns this queue and releases it in ~Device, so the queue holds no
+    // reference back: that cycle would keep the device alive forever.
     Queue* q = nullptr;
-    if (Queue::create(this, &info, &q) != VX_SUCCESS) return nullptr;
+    if (Queue::create_device_owned(this, &q) != VX_SUCCESS) {
+        return nullptr;
+    }
     // Publish (and handle race where two threads created queues
     // concurrently — keep one, release the other).
     {

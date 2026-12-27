@@ -48,7 +48,7 @@
   <text x="232"  y="208" class="ts">the only variable-depth</text>
   <text x="232"  y="224" class="ts">stage: it takes whatever</text>
   <text x="232"  y="240" class="ts">LATENCY leaves over</text>
-  <text x="232"  y="278" class="tt">four multiplier styles ↓</text>
+  <text x="232"  y="278" class="tt">five multiplier styles ↓</text>
 
   <rect x="416"  y="64" width="176" height="230" rx="6" class="hot"/>
   <text x="428"  y="88" class="tb">ALN</text>
@@ -60,6 +60,8 @@
   <text x="428"  y="214" class="ts">exact: the sticky bit is</text>
   <text x="428"  y="230" class="ts">taken from the fully</text>
   <text x="428"  y="246" class="ts">shifted value</text>
+  <text x="428"  y="268" class="ts">one-cycle F64 MUL (ASIC):</text>
+  <text x="428"  y="284" class="ts">its product add is here</text>
 
   <rect x="612"  y="64" width="176" height="230" rx="6" class="unit"/>
   <text x="624"  y="88" class="tb">ACC</text>
@@ -160,24 +162,29 @@
   <!-- ══════════ multiplier styles ══════════ -->
   <rect x="24" y="552" width="1352" height="150" class="grp"/>
   <text x="36" y="576" class="tb">Multiplier style — chosen at elaboration</text>
-  <rect x="40" y="590" width="316" height="96" rx="6" class="box"/>
+  <rect x="40" y="590" width="252" height="96" rx="6" class="box"/>
   <text x="52" y="612" class="t">split DSP</text>
-  <text x="52" y="632" class="ts">USE_DSP, significand &gt; 24 bits, MUL ≥ 2</text>
-  <text x="52" y="650" class="ts">a × b_lo and a × b_hi, each registered,</text>
+  <text x="52" y="632" class="ts">USE_DSP, significand &gt; 24, MUL ≥ 2</text>
+  <text x="52" y="650" class="ts">a × b_lo and a × b_hi registered,</text>
   <text x="52" y="668" class="ts">then summed — F64 on FPGA</text>
-  <rect x="372" y="590" width="316" height="96" rx="6" class="box"/>
-  <text x="384" y="612" class="t">flat DSP</text>
-  <text x="384" y="632" class="ts">USE_DSP otherwise</text>
-  <text x="384" y="650" class="ts">one a × b with a use_dsp hint, retimed</text>
-  <text x="384" y="668" class="ts">into the block — F32 on FPGA</text>
-  <rect x="704" y="590" width="316" height="96" rx="6" class="box"/>
-  <text x="716" y="612" class="t">Wallace tree</text>
-  <text x="716" y="632" class="ts">no DSP, significand ≤ 24 bits, shallow MUL</text>
-  <text x="716" y="650" class="ts">VX_wallace_mul with a carry-propagate</text>
-  <text x="716" y="668" class="ts">adder — F32 on ASIC</text>
-  <rect x="1036" y="590" width="324" height="96" rx="6" class="box"/>
-  <text x="1048" y="612" class="t">inferred</text>
-  <text x="1048" y="632" class="ts">every other case</text>
-  <text x="1048" y="650" class="ts">a plain a × b the tool retimes across the</text>
-  <text x="1048" y="668" class="ts">MUL registers — F64 on ASIC</text>
+  <rect x="307" y="590" width="252" height="96" rx="6" class="box"/>
+  <text x="319" y="612" class="t">flat DSP</text>
+  <text x="319" y="632" class="ts">USE_DSP otherwise</text>
+  <text x="319" y="650" class="ts">one a × b with a use_dsp hint,</text>
+  <text x="319" y="668" class="ts">retimed into the block — F32 on FPGA</text>
+  <rect x="574" y="590" width="252" height="96" rx="6" class="box"/>
+  <text x="586" y="612" class="t">Wallace tree</text>
+  <text x="586" y="632" class="ts">no DSP, significand ≤ 24, shallow MUL</text>
+  <text x="586" y="650" class="ts">VX_wallace_mul with a carry-</text>
+  <text x="586" y="668" class="ts">propagate adder — F32 on ASIC</text>
+  <rect x="841" y="590" width="252" height="96" rx="6" class="box"/>
+  <text x="853" y="612" class="t">carry-save tree</text>
+  <text x="853" y="632" class="ts">no DSP, significand &gt; 24 bits</text>
+  <text x="853" y="650" class="ts">VX_csa_tree; sum and carry are</text>
+  <text x="853" y="668" class="ts">registered, then added — F64 on ASIC</text>
+  <rect x="1108" y="590" width="252" height="96" rx="6" class="box"/>
+  <text x="1120" y="612" class="t">inferred</text>
+  <text x="1120" y="632" class="ts">no DSP, significand ≤ 24, deep MUL</text>
+  <text x="1120" y="650" class="ts">a plain a × b the tool retimes</text>
+  <text x="1120" y="668" class="ts">across the MUL registers</text>
 </svg>
