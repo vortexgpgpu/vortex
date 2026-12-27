@@ -169,10 +169,10 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
       }
     }
     DPN(2, "} (#" << std::dec << trace->uuid << ")" << std::endl);
-  #ifdef LSU_WIDE_ENABLE
-    static_assert(VX_CFG_NUM_GPR_BANKS >= 4, "a wide load's 4 registers need 4 GPR banks");
+#ifdef WB_GROUP_ENABLE
+    static_assert(VX_CFG_NUM_GPR_BANKS >= 4, "a register group's 4 registers need 4 GPR banks");
     if (trace->dst_cnt > 1) {
-      // A wide load writes its registers, one per GPR bank: word k of a
+      // A register group is written one register per GPR bank: word k of a
       // thread, NaN-boxed, to register rd + k. (The phases' writebacks are
       // modelled as beats; the last one carries the values.)
       for (uint32_t k = 0; k < trace->dst_cnt; ++k) {

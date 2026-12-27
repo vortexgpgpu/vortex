@@ -184,6 +184,7 @@ public:
     coll_used_ = 0;
     fill_busy_until_ = 0;
     fill_pick_ = -1;
+    rst_pend_ = 0;
     flush_seen_ = false;
   }
 
@@ -195,6 +196,8 @@ public:
       // context bound, nothing queued and nothing arriving, every stage below
       // is a no-op. The front end holds no state in flight then either: what
       // it has in its pipeline is a bound context's (Context::fe_ready_at).
+      // With nothing staged no trace is asked back, so the hold drops.
+      rst_pend_ = 0;
       return;
     }
     mem_engine_.drain_mem_rsp();
@@ -452,7 +455,16 @@ public:
       // order; TERMINATE, or an accept under TERMINATE_ON_FIRST_HIT, ends it,
       // and ABORT ends it with the candidate dropped.
       l.cb_pending = false;
-      const bool ends = action == VX_RT_CB_TERMINATE || (decides && action == VX_RT_CB_ABORT) || (commits && (s.req.flags[t] & VX_RT_FLAG_TERMINATE_ON_FIRST_HIT));
+      // An accepted any-hit candidate also ends the lane when its re-walk is
+      // known to be empty: the walk that offered it saw every candidate up to
+      // its t, and with best_t = floor_t no triangle passes cand_takes(); only
+      // a procedural box entered exactly at that t could, so the trace must not
+      // have reached one. A lane that owes a closest-hit callback keeps its
+      // re-walk, which yields it.
+      const bool chs_owed = (s.req.flags[t] & VX_RT_FLAG_ENABLE_CHS)
+                         && !(s.req.flags[t] & VX_RT_FLAG_SKIP_CLOSEST_HIT);
+      const bool acc_done = commits && l.cb_type == VX_RT_CB_TYPE_ANYHIT && !l.proc_seen && !chs_owed;
+      const bool ends = action == VX_RT_CB_TERMINATE || (decides && action == VX_RT_CB_ABORT) || (commits && (s.req.flags[t] & VX_RT_FLAG_TERMINATE_ON_FIRST_HIT)) || acc_done;
       if (decides && !ends) {
         l.has_floor   = true;
         l.floor_t     = l.cand_t;
@@ -777,7 +789,10 @@ public:
   // core's once the reservation rule admits it: the core's free slots must
   // cover the min(D, P) - k its warp could still claim, k being the slots that
   // warp already holds. Fresh traces launch lowest staging entry first, one at
-  // a time.
+  // a time. A spilled trace asked back goes ahead of every fresh trace of its
+  // core: while one is (until it is in again), the pick grants that core no
+  // fresh trace; the hold is registered, a cycle behind the restore requests.
+  // The eviction still sees the reservation rule alone.
   void promote_traces() {
     for (uint32_t i = 0; i < traces_.size(); ++i) {
       TraceEntry &te = traces_.at(i);
@@ -835,12 +850,21 @@ public:
         }
         continue;
       }
+      if (fresh && ((rst_pend_ >> te.src) & 1u)) {
+        continue;
+      }
       if (fill_pick_ < 0) {
         fill_pick_ = int32_t(i);
       }
       if (int32_t(i) == pick) {
         pick_ready = true;
         pick_back = back;
+      }
+    }
+    rst_pend_ = 0;
+    for (const TraceEntry &te : traces_) {
+      if (te.in_use && te.restoring) {
+        rst_pend_ |= 1u << te.src;
       }
     }
     // no launch in the cycle a FLUSH is seen
@@ -1639,6 +1663,7 @@ private:
   std::vector<WalkEvent> walk_events_; // a probe's replayed walk
   uint64_t fill_busy_until_ = 0; // the fill engine streams one trace at a time
   int32_t fill_pick_ = -1;       // the registered entry pick
+  uint32_t rst_pend_ = 0;        // per core: a trace asked back holds fresh ones off
   bool flush_seen_ = false;
 };
 

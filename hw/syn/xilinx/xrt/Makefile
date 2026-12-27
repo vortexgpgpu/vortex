@@ -81,6 +81,12 @@ ifdef IMPL_STRATEGY
 VPP_FLAGS += --xp "vivado_prop:run.impl_1.STRATEGY=$(IMPL_STRATEGY)"
 endif
 
+# Placer directive override (e.g. SSI_BalanceSLLs). Applied after the strategy,
+# since setting STRATEGY resets every step's directive.
+ifdef IMPL_PLACE_DIRECTIVE
+VPP_FLAGS += --xp "vivado_prop:run.impl_1.STEPS.PLACE_DESIGN.ARGS.DIRECTIVE=$(IMPL_PLACE_DIRECTIVE)"
+endif
+
 # Card settings, resolved from the platform's XSA and FPGA family.
 ifneq ($(PLATFORM),)
 PLATFORM_GEN_ARGS := --flow=xrt --xsa=$(XSA) --family='$(DEV_ARCH)'
