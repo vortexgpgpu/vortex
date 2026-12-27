@@ -420,6 +420,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
+  *Why:* An app that made any `vx_*` legacy call (e.g. `vx_dcr_write` from `dxa.h`) never destroyed its device or SimX model.
 - **A SimX MMU lane's client buffer and input stage are two registered 2-entry stages, as in the RTL.** *Why:* one
   4-entry queue returned a freed slot a cycle early, so lanes reached the D-cache more aligned than in the RTL;
   `sim_tensor:wmma-sparse` SimX-RTL gap -5.73% to -1.91%.
@@ -629,6 +631,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   [cache_subsystem.md](docs/designs/cache_subsystem.md) §7.
 - **`CACHE_LAZY_FAIR` states the progress bound it gives.** At 0 (the default) a data-less fill of a lazy-fetch cache
   waits as long as memory responses arrive back to back. Case: `unittest:cache-lazy-fair` (stream mode).
+- **A core's wait for its L1 cache is bounded where a socket has two or more caches; it could stop a program on the RTL.**
+  Every 1,024 cycles a cache first serves the cores that waited through all of them (up to 12 cores per cache). SimX places
+  cores as the RTL, so its cycles move on every build with two caches or more. Case: `regression:bar-vis-shared-two-dcaches-fair`.
 - **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding its extension does not define (a
   TFU function past tanh, a misaligned `vx_flw.q` register) ran in the RTL and aborted SimX; both now raise mcause 2. Cases:
   `trap-illegal{,-tfu,-ext}`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.

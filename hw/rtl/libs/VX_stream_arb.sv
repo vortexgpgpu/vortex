@@ -26,7 +26,18 @@ module VX_stream_arb #(
     parameter SEL_COUNT     = `MIN(NUM_INPUTS, NUM_OUTPUTS),
     parameter LOG_NUM_REQS  = `CLOG2(NUM_REQS),
     parameter NUM_REQS_W    = `UP(LOG_NUM_REQS),
-    parameter HOLD_STALL    = 0
+    parameter HOLD_STALL    = 0,
+    // More inputs than outputs, two or more outputs: one row of NUM_OUTPUTS
+    // inputs is granted per cycle, and the turn passes in any cycle some output
+    // is ready, whether or not it takes a request, so an input can wait without
+    // bound. FAIR_EPOCH = T > 0 bounds it: an epoch ends every T cycles, and the
+    // rows that held a request for an output from the epoch's start to its end
+    // without being taken become owed; while any row is owed the output takes
+    // owed rows only, round-robin. An input then waits at most 2T cycles and
+    // then rows - 1 of its output's transfers. Inputs must hold a stalled
+    // request. Over 1.5x MAX_FANOUT rows the arbiter stays a tree of slices,
+    // without the bound.
+    parameter FAIR_EPOCH    = 0
 ) (
     input  wire clk,
     input  wire reset,
@@ -52,7 +63,144 @@ module VX_stream_arb #(
 
         // #Inputs > #Outputs
 
-        if (MAX_FANOUT != 0 && (REQS > (MAX_FANOUT + MAX_FANOUT /2))) begin : g_fanout
+        if (FAIR_EPOCH != 0 && NUM_OUTPUTS > 1
+         && !(MAX_FANOUT != 0 && (REQS > (MAX_FANOUT + MAX_FANOUT /2)))) begin : g_fair_epoch
+
+            localparam EPOCH_W = `UP(`CLOG2(FAIR_EPOCH));
+
+            reg [EPOCH_W-1:0] epoch_cnt;
+            wire epoch_end = (epoch_cnt == EPOCH_W'(FAIR_EPOCH - 1));
+            always @(posedge clk) begin
+                if (reset || epoch_end) begin
+                    epoch_cnt <= '0;
+                end else begin
+                    epoch_cnt <= epoch_cnt + EPOCH_W'(1);
+                end
+            end
+
+            wire [REQS-1:0]         arb_requests;
+            wire                    arb_valid;
+            wire [NUM_REQS_W-1:0]   arb_index;
+            wire [REQS-1:0]         arb_onehot;
+            wire                    arb_ready;
+
+            for (genvar r = 0; r < REQS; ++r) begin : g_requests
+                wire [NUM_OUTPUTS-1:0] requests;
+                for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_o
+                    localparam i = r * NUM_OUTPUTS + o;
+                    if (i < NUM_INPUTS) begin : g_req_valid
+                        assign requests[o] = valid_in[i];
+                    end else begin : g_req_pad
+                        assign requests[o] = 1'b0;
+                    end
+                end
+                assign arb_requests[r] = (| requests);
+            end
+
+            VX_generic_arbiter #(
+                .NUM_REQS (REQS),
+                .TYPE     (ARBITER),
+                .STICKY   (STICKY)
+            ) arbiter (
+                .clk          (clk),
+                .reset        (reset),
+                .requests     (arb_requests),
+                .grant_valid  (arb_valid),
+                .grant_index  (arb_index),
+                .grant_onehot (arb_onehot),
+                .grant_ready  (arb_ready)
+            );
+
+            `UNUSED_VAR (arb_valid)
+
+            wire [NUM_OUTPUTS-1:0] valid_out_w;
+            wire [NUM_OUTPUTS-1:0][DATAW-1:0] data_out_w;
+            wire [NUM_OUTPUTS-1:0][NUM_REQS_W-1:0] sel_out_w;
+            wire [NUM_OUTPUTS-1:0][REQS-1:0] sel_onehot_w;
+            wire [NUM_OUTPUTS-1:0] ready_out_w;
+
+            for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_outputs
+                wire [REQS-1:0] valid_in_w;
+                wire [REQS-1:0][DATAW-1:0] data_in_w;
+                for (genvar r = 0; r < REQS; ++r) begin : g_r
+                    localparam i = r * NUM_OUTPUTS + o;
+                    if (i < NUM_INPUTS) begin : g_valid
+                        assign valid_in_w[r] = valid_in[i];
+                        assign data_in_w[r]  = data_in[i];
+                    end else begin : g_padding
+                        assign valid_in_w[r] = 0;
+                        assign data_in_w[r]  = '0;
+                    end
+                end
+
+                // rows waiting since the epoch began, and rows owed a turn
+                reg  [REQS-1:0]       waiting_r, owed_r;
+                wire [REQS-1:0]       owed_requests = owed_r & valid_in_w;
+                wire                  owed_valid;
+                wire [NUM_REQS_W-1:0] owed_index;
+                wire [REQS-1:0]       owed_onehot;
+
+                VX_generic_arbiter #(
+                    .NUM_REQS (REQS),
+                    .TYPE     ("R")
+                ) owed_arb (
+                    .clk          (clk),
+                    .reset        (reset),
+                    .requests     (owed_requests),
+                    .grant_valid  (owed_valid),
+                    .grant_index  (owed_index),
+                    .grant_onehot (owed_onehot),
+                    .grant_ready  (ready_out_w[o])
+                );
+
+                assign sel_onehot_w[o] = owed_valid ? owed_onehot : arb_onehot;
+                assign sel_out_w[o]    = owed_valid ? owed_index : arb_index;
+                assign valid_out_w[o]  = (| (valid_in_w & sel_onehot_w[o]));
+                assign data_out_w[o]   = data_in_w[sel_out_w[o]];
+
+                wire fire = valid_out_w[o] && ready_out_w[o];
+                wire [REQS-1:0] taken     = fire ? sel_onehot_w[o] : '0;
+                wire [REQS-1:0] waiting_n = waiting_r & ~taken;
+
+                always @(posedge clk) begin
+                    if (reset) begin
+                        waiting_r <= '0;
+                        owed_r    <= '0;
+                    end else begin
+                        owed_r    <= (owed_r & ~taken) | (epoch_end ? waiting_n : '0);
+                        waiting_r <= epoch_end ? (valid_in_w & ~taken) : waiting_n;
+                    end
+                end
+            end
+
+            for (genvar i = 0; i < NUM_INPUTS; ++i) begin : g_ready_in
+                localparam o = i % NUM_OUTPUTS;
+                localparam r = i / NUM_OUTPUTS;
+                assign ready_in[i] = ready_out_w[o] && sel_onehot_w[o][r];
+                `ASSERT_STALL_HOLD(valid_in[i], ready_in[i], data_in[i])
+            end
+
+            assign arb_ready = (| ready_out_w);
+
+            for (genvar o = 0; o < NUM_OUTPUTS; ++o) begin : g_out_buf
+                VX_elastic_buffer #(
+                    .DATAW   (LOG_NUM_REQS + DATAW),
+                    .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF)),
+                    .OUT_REG (`TO_OUT_BUF_REG(OUT_BUF)),
+                    .LUTRAM  (`TO_OUT_BUF_LUTRAM(OUT_BUF))
+                ) out_buf (
+                    .clk       (clk),
+                    .reset     (reset),
+                    .valid_in  (valid_out_w[o]),
+                    .ready_in  (ready_out_w[o]),
+                    .data_in   ({sel_out_w[o], data_out_w[o]}),
+                    .data_out  ({sel_out[o], data_out[o]}),
+                    .valid_out (valid_out[o]),
+                    .ready_out (ready_out[o])
+                );
+            end
+
+        end else if (MAX_FANOUT != 0 && (REQS > (MAX_FANOUT + MAX_FANOUT /2))) begin : g_fanout
 
             localparam NUM_SLICES    = `CDIV(REQS, MAX_FANOUT);
             localparam LOG_NUM_REQS2 = `CLOG2(MAX_FANOUT);
