@@ -70,7 +70,13 @@ selects descriptor mode: the texture is the one whose descriptor address the
 warp last wrote to `VX_CSR_TEX_DESC` (0x800, XLEN bits; the unit reads the low
 `VX_CFG_MEM_ADDR_WIDTH`). The core captures
 that address with the operands when the request issues, so a following `csrw`
-cannot change an issued sample. `vx_tex_cmp` ignores `funct2[1]`.
+cannot change an issued sample. With `VX_CFG_TEX_DESC_CMP_ENABLE` (default on)
+a `vx_tex_cmp` may name the descriptor the same way: the descriptor's texstate
+filter word carries the compare function in three free bits (`[1:0]` at 31:30,
+`[2]` at 15; `gfx_sw_tex_filter_hw_cmp_pack`), which the unit loads into the
+slot's compare field, and 0 there is ALWAYS. The device reports it as misa
+ext bit 29 (`VX_ISA_EXT_TEX_DESC_CMP`), so a driver enables the descriptor
+form from the device. Off, `vx_tex_cmp` ignores `funct2[1]`.
 
 Coordinates are normalized: 1.0 is `1 << 23` (23 = `VX_TEX_DIM_BITS` 15 +
 `VX_TEX_SUBPIXEL_BITS` 8). The low 8 fraction bits below the texel become the
