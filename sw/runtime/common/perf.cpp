@@ -16,7 +16,8 @@
 //
 // vx_device_dump_perf walks the per-core / cluster / cache MPM counters via
 // the public vx_device_query + vx_device_mpm_query primitives and prints a
-// formatted report. Profiling class is selected by VORTEX_PROFILING.
+// formatted report. Profiling class is selected by VORTEX_PROFILING: a class
+// number (VX_DCR_MPM_CLASS_*), or `all` for every class the device has.
 // ============================================================================
 
 #include <common.h>
@@ -29,6 +30,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -38,12 +40,21 @@
 // Helpers
 // -----------------------------------------------------------------------------
 
+// VORTEX_PROFILING=all: every MPM class the device has, from one run. A class
+// only selects which counters an MPM read returns (VX_csr_mpm.sv, SimX's
+// csr_unit); every class counts during the run, so one run reports them all.
+static constexpr int kProfilingClassAll = -1;
+
 class ProfilingMode {
 public:
   ProfilingMode() : mpm_class_(0) {
     auto profiling_s = getenv("VORTEX_PROFILING");
     if (profiling_s) {
-      mpm_class_ = std::atoi(profiling_s);
+      if (0 == std::strcmp(profiling_s, "all")) {
+        mpm_class_ = kProfilingClassAll;
+      } else {
+        mpm_class_ = std::atoi(profiling_s);
+      }
     }
   }
 
@@ -321,10 +332,8 @@ extern "C" vx_result_t vx_device_mpm_query(vx_device_h dev, uint32_t mpm_class,
   return read_one(core_id, out_value);
 }
 
-extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
-  if (nullptr == stream)
-    stream = stdout;
-
+// One class's report; `summary` adds the classless instrs/cycles/IPC line.
+static vx_result_t dump_perf_class(vx_device_h hdevice, FILE *stream, int mpm_class, bool summary) {
   uint64_t num_cores = 0;
   uint64_t num_clusters = 0;
   uint64_t socket_size = 0;
@@ -335,8 +344,6 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
   uint64_t clock_mhz = 0;
   uint64_t peak_mem_bw_MBps = 0;
   uint64_t vm_support = 0;
-
-  const auto mpm_class = get_profiling_mode();
 
   CHECK_ERR(vx_device_query(hdevice, VX_CAPS_NUM_CORES, &num_cores), { return err; });
   CHECK_ERR(vx_device_query(hdevice, VX_CAPS_NUM_CLUSTERS, &num_clusters), { return err; });
@@ -968,9 +975,50 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
     return VX_ERR_INVALID_VALUE;
   }
 
-  double global_ipc = safe_div((double)total_instrs, (double)max_cycles);
-  perf_print(stream, "instrs=%" PRIu64 ", cycles=%" PRIu64 ", IPC=%.3f", total_instrs, max_cycles, global_ipc);
+  if (summary) {
+    double global_ipc = safe_div((double)total_instrs, (double)max_cycles);
+    perf_print(stream, "instrs=%" PRIu64 ", cycles=%" PRIu64 ", IPC=%.3f", total_instrs, max_cycles, global_ipc);
+  }
 
   std::fflush(stream);
   return VX_SUCCESS;
+}
+
+extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
+  if (nullptr == stream)
+    stream = stdout;
+
+  const int mode = get_profiling_mode();
+  if (mode != kProfilingClassAll) {
+    return dump_perf_class(hdevice, stream, mode, true);
+  }
+
+  // Every class this device builds, from its caps; CORE and MEM always.
+  uint64_t isa_flags = 0;
+  CHECK_ERR(vx_device_query(hdevice, VX_CAPS_ISA_FLAGS, &isa_flags), { return err; });
+  const struct {
+    int mpm_class;
+    uint64_t isa_flag; // 0: always present
+  } classes[] = {
+      {VX_DCR_MPM_CLASS_CORE, 0},
+      {VX_DCR_MPM_CLASS_ICACHE, VX_ISA_EXT_ICACHE},
+      {VX_DCR_MPM_CLASS_DCACHE, VX_ISA_EXT_DCACHE},
+      {VX_DCR_MPM_CLASS_L2CACHE, VX_ISA_EXT_L2CACHE},
+      {VX_DCR_MPM_CLASS_L3CACHE, VX_ISA_EXT_L3CACHE},
+      {VX_DCR_MPM_CLASS_MEM, 0},
+      {VX_DCR_MPM_CLASS_TCU, VX_ISA_EXT_TCU},
+      {VX_DCR_MPM_CLASS_RASTER, VX_ISA_EXT_RASTER},
+      {VX_DCR_MPM_CLASS_TEX, VX_ISA_EXT_TEX},
+      {VX_DCR_MPM_CLASS_OM, VX_ISA_EXT_OM},
+      {VX_DCR_MPM_CLASS_RTU, VX_ISA_EXT_RTU},
+      {VX_DCR_MPM_CLASS_DXA, VX_ISA_EXT_DXA},
+  };
+  for (const auto &c : classes) {
+    if (c.isa_flag != 0 && (isa_flags & c.isa_flag) == 0) {
+      continue;
+    }
+    CHECK_ERR(dump_perf_class(hdevice, stream, c.mpm_class, false), { return err; });
+  }
+  // The instrs/cycles/IPC line reads only the classless MCYCLE/MINSTRET.
+  return dump_perf_class(hdevice, stream, VX_DCR_MPM_CLASS_BASE, true);
 }

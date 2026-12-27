@@ -921,6 +921,17 @@ int main(int argc, char *argv[]) {
   uint32_t smem_size = 2 * (cta_M + cta_N) * (bk + PAD) * sizeof(itype_t);
   std::cout << std::dec << "Tiled CTA: warps=" << kWM << "x" << kWN << ", BK=" << bk << ", pad=" << PAD
             << ", smem=" << smem_size << std::endl;
+  {
+    // only -DWM, -DWN or -DKT can pick stages the local memory cannot hold
+    uint64_t lmem_cap;
+    RT_CHECK(vx_device_query(device, VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap));
+    if (smem_size > lmem_cap) {
+      std::cout << "Error: the CTA's two stages (" << smem_size << " B) exceed the local memory (" << lmem_cap
+                << " B)" << std::endl;
+      cleanup();
+      return -1;
+    }
+  }
 #if OCC > 0
   {
     // the CTA's request raised to floor(LMEM / OCC), 1 KB aligned, so that the

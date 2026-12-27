@@ -12,6 +12,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Descriptor-mode depth compare (`VX_CFG_TEX_DESC_CMP_ENABLE`, default on).** A `vx_tex_cmp` may name the warp's descriptor;
   the compare function rides in three free texstate filter bits. No added state.
   *Why:* shadow samples of any shader stage stay on the TEX unit (texbench `o_cmp`); ≈0 LUT (Beacon tex).
+- **`VORTEX_PROFILING=all` (`blackbox.sh --perf=all`).** One run reports every MPM class the device has, core first.
+  *Why:* Each class needed its own run; every class counts during the run, so one read-out suffices.
 - **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2)
   (`VX_CFG_L2_TLB_MEGA_IN_SET`, off).** *Why:* Past the 8-entry superpage array every 2 MB miss walked. A 4096² random
   texture fetch at 16 SMs (rtx5080, SimX, 2026-12-25) ran 19.7× faster, for +1.0K LUT (Beacon `vm`).
