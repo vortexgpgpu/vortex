@@ -52,8 +52,6 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     logic [`VX_CFG_XLEN-1:0]               csr_mcause;
     logic [NUM_TRAP_CSRS-1:0]       trap_csr_wr_valid;
     logic [`VX_CFG_XLEN-1:0]               trap_csr_wr_data;
-    // An mstatus access stalls its warp from decode; this releases it (csr_wr_wid).
-    logic                           csr_unlock;
 
     // The per-core mtvec lives in the core scheduler, as SATP does.
     logic [`VX_CFG_XLEN-1:0]               csr_mtvec;
@@ -84,7 +82,6 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         input  csr_wr_data,
         input  trap_csr_wr_valid,
         input  trap_csr_wr_data,
-        input  csr_unlock,
         input  mtvec_wr_valid,
         input  mtvec_wr_data
     );
@@ -113,7 +110,6 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         output csr_wr_data,
         output trap_csr_wr_valid,
         output trap_csr_wr_data,
-        output csr_unlock,
         output mtvec_wr_valid,
         output mtvec_wr_data
     );

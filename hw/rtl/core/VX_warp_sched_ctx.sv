@@ -242,10 +242,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             stalled_n = 0;
         end
 
-        if (csr_wr.unlock && csr_wr_hit) begin
-            stalled_n = 0;
-        end
-
         if (wspawn_apply) begin
             if (wspawn_sel) begin
                 active_n = 1;

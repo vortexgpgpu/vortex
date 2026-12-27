@@ -100,9 +100,6 @@ issued the cycle after an instruction commits can miss it. Commits from
 other functional units are unordered with respect to the CSR read anyway.
 The final count is exact, and `sim_gate` asserts it.
 
-A CSR access to `mstatus` stalls its warp at decode until the CSR request
-fires.
-
 Trap uops, `MRET` and, without C, the jumps and branches that can trap read
 the scoreboard bit `XREG_2`. Every CSR access to `mstatus`, `mtvec`, `mepc`
 and `mcause`, a read as well as a write, writes it.

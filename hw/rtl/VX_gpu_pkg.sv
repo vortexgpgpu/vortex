@@ -1792,7 +1792,6 @@ package VX_gpu_pkg;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] data;
         logic [NUM_TRAP_CSRS-1:0] trap_valid;
         logic [`VX_CFG_XLEN-1:0] trap_data;
-        logic                   unlock;
     } sched_csr_wr_t;
 
     // SFU CSR reads of per-warp state, selected by the read wid and CTA id

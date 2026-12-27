@@ -481,6 +481,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   mean 1.06% to 1.01%, worst 4.13% to 4.13% (`rt_evict`); `mixfu-div` 3.56% to 0.00%.
 - **[OM colour/depth pairing across warps](docs/designs/output_merger_architecture.md#34--ingress).** Keyed by pixel and warp.
   *Why:* Two warps holding one pixel open could pair a depth word with the other's colour (`two open colour records share index`).
+- **[No decode stall on an `mstatus` access](docs/designs/trap_and_exception_foundation.md#32--issue).** `XREG_2` orders it
+  against a younger trap or MRET, as it orders the other trap CSRs. *Why:* with Zfinx `mstatus` holds only MIE/MPIE, and the
+  stall served only that ordering.
 - **Regression apps rebuild when only compiler flags change.** An app's config stamp now includes `LLVM_CFLAGS`, so a change such
   as a different `-mllvm` option no longer reuses a kernel built with the old flags.
 - **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.

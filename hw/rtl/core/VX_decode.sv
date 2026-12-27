@@ -694,10 +694,6 @@ module VX_decode import
                     wr_xregs[XREG_1]    = csr_write && (is_csr_fcsr || is_csr_frm);
                     rd_xregs[XREG_2] = is_csr_trap;
                     wr_xregs[XREG_2] = is_csr_trap;
-                    // Trap entry and MRET update mstatus.MIE/MPIE from the branch
-                    // port, outside the scoreboard: stalling the warp keeps an
-                    // mstatus access ordered against a younger trap or MRET.
-                    is_wstall = (u_12 == `VX_CSR_MSTATUS);
                     // CSR addresses 0xC00-0xFFF are read-only
                     illegal = csr_write && (u_12[11:10] == 2'b11);
                     `USED_IREG (rd);
