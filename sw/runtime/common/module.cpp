@@ -20,6 +20,7 @@
 #include "common.h" // CACHE_BLOCK_SIZE
 #include "occupancy.h"
 #include "vortex2_internal.h"
+#include <lmem_slot.h> // vortex::lmem_slot_pitch
 
 #include <algorithm>
 #include <cstdint>
@@ -324,8 +325,9 @@ vx_result_t Kernel::max_active_ctas(uint32_t block_size, uint32_t lmem_size, uin
     return r;
   const uint64_t cta_warps = (block_size + nt - 1) / nt;
   uint64_t ctas = (cta_warps <= fit) ? fit / cta_warps : 0;
-  // The dispatcher gives each CTA a fixed local-memory slot of this stride.
-  const uint64_t stride = (uint64_t(lmem_size) + VX_CFG_MEM_BLOCK_SIZE - 1) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+  // The dispatcher gives each CTA a fixed local-memory slot of this pitch
+  // (the KMU's aligned footprint, SimX's CtaDispatcher).
+  const uint64_t stride = vortex::lmem_slot_pitch(lmem_size);
   const uint64_t slots = (stride != 0) ? std::min<uint64_t>(nw, lmem_cap / stride) : nw;
   *out = (uint32_t)std::min(ctas, slots);
   return VX_SUCCESS;

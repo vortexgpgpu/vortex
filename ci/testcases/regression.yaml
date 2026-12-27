@@ -587,6 +587,19 @@ tests:
   shape:
     threads: 32
     cores: 4
+# A DXA build aligns each CTA's local-memory slot to a bank row (128 bytes
+# at 32 lanes and XLEN 32), wider than a memory block: the active CTAs the
+# runtime reports for footprints just under a share of local memory are the
+# slots the dispatcher fills.
+- id: occupancy-lmem-pitch
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: occupancy
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  shape:
+    threads: 32
 - id: dogfood-1
   via: blackbox
   drivers:

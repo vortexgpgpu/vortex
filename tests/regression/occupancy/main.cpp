@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <iostream>
+#include <set>
 #include <unistd.h>
 #include <vector>
 #include <vortex2.h>
@@ -148,7 +149,64 @@ int main(int argc, char** argv) {
   vx_event_release(read_ev);
   vx_event_release(launch_ev);
 
+  // The active CTAs the runtime reports for a footprint are the local-memory
+  // slots the dispatcher uses: each CTA reports its slot's base, and a slot
+  // above the lowest is taken only while the ones below are busy, so the
+  // distinct bases are the CTAs that were resident at once. The footprints are
+  // a share of local memory less one word, so a slot pitch wider than a
+  // memory block (a DXA or WGMMA build's bank rows) rounds some of them past
+  // the share. This holds only while local memory is the limit: when the
+  // warps or the register file are, the dispatcher also gives a slot to the
+  // CTA it has accepted and is waiting to place, so a footprint whose count is
+  // not below the count without local memory is skipped.
   int errors = 0;
+  {
+    uint32_t cap_ctas = 0;
+    RT_CHECK(vx_kernel_max_active_ctas(kernel, (uint32_t)num_threads, 0, &cap_ctas));
+    uint32_t base_ctas = (uint32_t)num_cores * 16;
+    vx_buffer_h base_buffer = nullptr;
+    RT_CHECK(vx_buffer_create(device, base_ctas * sizeof(uint32_t), VX_MEM_WRITE, &base_buffer));
+    kernel_arg_t base_arg = kernel_arg;
+    RT_CHECK(vx_buffer_address(base_buffer, &base_arg.out_addr));
+    base_arg.report_base = 1;
+    for (uint32_t share = 2; share <= 6; ++share) {
+      uint32_t footprint = (((uint32_t)local_mem_size / share) & ~63u) - 4;
+      base_arg.lmem_words = footprint / sizeof(uint32_t);
+      uint32_t api_ctas = 0;
+      RT_CHECK(vx_kernel_max_active_ctas(kernel, (uint32_t)num_threads, footprint, &api_ctas));
+      if (api_ctas >= cap_ctas) {
+        std::cout << "footprint=" << footprint << " active CTAs: runtime " << api_ctas
+                  << ", not limited by local memory: skipped\n";
+        continue;
+      }
+      vx_launch_info_t li = {};
+      li.struct_size  = sizeof(li);
+      li.kernel       = kernel;
+      li.args_host    = &base_arg;
+      li.args_size    = sizeof(base_arg);
+      li.ndim         = 1;
+      li.grid_dim[0]  = base_ctas;
+      li.block_dim[0] = (uint32_t)num_threads;
+      li.lmem_size    = footprint;
+      vx_event_h lev = nullptr, rev = nullptr;
+      RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &lev));
+      std::vector<uint32_t> bases(base_ctas);
+      RT_CHECK(vx_enqueue_read(queue, bases.data(), base_buffer, 0, base_ctas * sizeof(uint32_t), 1, &lev, &rev));
+      RT_CHECK(vx_event_wait_value(rev, 1, VX_TIMEOUT_INFINITE));
+      vx_event_release(rev);
+      vx_event_release(lev);
+      uint32_t measured = (uint32_t)std::set<uint32_t>(bases.begin(), bases.end()).size();
+      std::cout << "footprint=" << footprint << " active CTAs: runtime " << api_ctas
+                << ", resident " << measured << "\n";
+      if (measured != api_ctas) {
+        std::cout << "*** error: footprint " << footprint << ": the runtime reports " << api_ctas
+                  << " active CTAs, " << measured << " were resident\n";
+        ++errors;
+      }
+    }
+    vx_buffer_release(base_buffer);
+  }
+
   for (uint32_t cta_id = 0; cta_id < num_ctas; cta_id++) {
     uint32_t expected = cta_id * lmem_words + lmem_words * (lmem_words - 1) / 2;
     if (h_out[cta_id] != expected) {
