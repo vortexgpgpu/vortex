@@ -174,10 +174,11 @@ run-fpu:
 # The scoreboard's pending-write table (VX_scoreboard_table) against its
 # reference model, in each form: the in-use bits (direct-mapped), and the
 # sectored table at the sizes the register count gives it and small enough to
-# fill, with and without wide loads.
+# fill, with and without wide loads, and at a wider warp and thread shape.
 SB_TABLE_CONFIGS := \
 	"-DVX_CFG_NUM_RV_REGS=64" \
 	"-DVX_CFG_EXT_LDST_WIDE_ENABLE" \
+	"-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=32" \
 	"-DVX_CFG_NUM_RV_REGS=128" \
 	"-DVX_CFG_NUM_RV_REGS=256" \
 	"-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_SB_TABLE_SIZE=4" \
