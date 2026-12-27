@@ -80,7 +80,21 @@ static inline __attribute__((always_inline)) void run(kernel_arg_t* __UNIFORM__ 
       *tmem_slot = col;
     }
   }
-  for (uint32_t i = tid; i < src_words; i += num_threads) {
+  // Stage the slabs four words per thread at a time: the four loads issue
+  // before the first store, so their latencies overlap instead of each word
+  // waiting for its own load.
+  uint32_t i = tid;
+  for (; i + 3 * num_threads < src_words; i += 4 * num_threads) {
+    const uint32_t w0 = src[i];
+    const uint32_t w1 = src[i + num_threads];
+    const uint32_t w2 = src[i + 2 * num_threads];
+    const uint32_t w3 = src[i + 3 * num_threads];
+    smem[i] = w0;
+    smem[i + num_threads] = w1;
+    smem[i + 2 * num_threads] = w2;
+    smem[i + 3 * num_threads] = w3;
+  }
+  for (; i < src_words; i += num_threads) {
     smem[i] = src[i];
   }
   vx_barrier(sync_bar, num_warps);
