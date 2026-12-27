@@ -538,7 +538,7 @@ tests:
   app: dogfood
   shape:
     cores: 2
-  args: -n1 -tgbar
+  args: -tgbar
 - id: dogfood-2
   via: blackbox
   drivers:
@@ -552,7 +552,7 @@ tests:
   drivers:
   - simx
   app: dogfood
-  args: -n1 -tbar
+  args: -tbar
 - id: dogfood-4
   via: blackbox
   drivers:
