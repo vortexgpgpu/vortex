@@ -792,7 +792,10 @@ units bound through ports:
   install is seen by lookups from the cycle after its fill, as the RTL's
   registered entries and match vectors are. With
   writing data-side clients a flush token holds while its port has requests
-  in the miss station. A new request spends a cycle in the input stage, then
+  in the miss station. Each port is its client's two-entry output buffer,
+  ahead of the lane's two-entry input stage; both readies are registers, so a
+  slot the lookup frees reaches the client two cycles later, as in the RTL.
+  A new request spends a cycle in the input stage, then
   is looked up at its port's head: a hit or bypass takes the output register
   that cycle and a miss bids to park, one request a cycle per lane, as in the
   RTL's lane. A replay takes the output register first, and the hit or bypass
