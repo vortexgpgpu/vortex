@@ -315,7 +315,7 @@ default configurations have full files, so occupancy never drops there.
 |---|---|---|
 | fit and layout | `VX_cta_dispatch` `warp_fits`, `gpr_layout` | `CtaDispatcher::fitting_warps` |
 | resident warps, `wspawn` mask | `VX_scheduler` `resident_mask` | `CtaDispatcher::resident_warps` |
-| count saturation | `kmu_num_regs` | the KMU aborts on a count above `NUM_RV_REGS` |
+| count saturation | `kmu_num_regs` | the KMU saturates a count of 0 or above `NUM_RV_REGS` to `NUM_RV_REGS`, as the RTL does (§3.4) |
 | drained-core layout change | `VX_scheduler` assertion (simulation) | `VX_ASSERT` in the dispatcher (active warps and `Core::instrs_pending`) |
 | scoreboard forms | `VX_scoreboard_table` | `Scoreboard` (`sector_entry`) |
 
