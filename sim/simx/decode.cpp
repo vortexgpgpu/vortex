@@ -1256,7 +1256,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       }
     } break;
 #endif
-  #ifdef VX_CFG_EXT_TCU_ENABLE
+#ifdef VX_CFG_EXT_TCU_ENABLE
     case 2: {
 #ifndef VX_CFG_TCU_WMMA_ENABLE
       std::cout << "Error: per-warp MMA or TCU_LD without VX_CFG_TCU_WMMA_ENABLE" << std::endl;

@@ -37,7 +37,7 @@ static constexpr uint32_t CP_REG_GPU_DEV_CAPS_LO = 0x018;
 static constexpr uint32_t CP_REG_GPU_DEV_CAPS_HI = 0x01C;
 static constexpr uint32_t CP_REG_GPU_ISA_CAPS_LO = 0x020;
 static constexpr uint32_t CP_REG_GPU_ISA_CAPS_HI = 0x024;
-static constexpr uint32_t CP_REG_GPU_RF_CAPS     = 0x038;
+static constexpr uint32_t CP_REG_GPU_RF_CAPS = 0x038;
 
 // Warps, sockets per cluster, clusters and the socket size carry an exact
 // count, so a machine that is not a power of two reports truly; the field is
@@ -56,7 +56,7 @@ inline uint64_t exact_or_log2(uint64_t dev_caps, uint32_t exact_lsb, uint64_t ex
 // for ids the caller must resolve itself (CACHE_LINE_SIZE,
 // GLOBAL_MEM_SIZE, CLOCK_RATE, PEAK_MEM_BW).
 inline bool decode_caps(uint64_t dev_caps, uint32_t dev_caps_ext, uint64_t isa_caps,
-                        uint32_t rf_caps, uint32_t caps_id, uint64_t* out) {
+                        uint32_t rf_caps, uint32_t caps_id, uint64_t *out) {
   // A CP without the extension word answers zero, a DECERR sentinel or all
   // ones; any reserved bit set means the word is absent.
   const uint32_t caps_ext = (dev_caps_ext >> 30) ? 0 : dev_caps_ext;
@@ -128,9 +128,9 @@ inline bool decode_caps(uint64_t dev_caps, uint32_t dev_caps_ext, uint64_t isa_c
 // matching int(uint32_t off, uint32_t* out) — returns non-zero on failure.
 // Returns 0 on success.
 template <typename Reader>
-inline int load_caps(Reader&& cp_mmio_read,
-                     uint64_t* dev_caps, uint32_t* dev_caps_ext, uint64_t* isa_caps,
-                     uint32_t* rf_caps) {
+inline int load_caps(Reader &&cp_mmio_read,
+                     uint64_t *dev_caps, uint32_t *dev_caps_ext, uint64_t *isa_caps,
+                     uint32_t *rf_caps) {
   uint32_t lo = 0, hi = 0;
   if (cp_mmio_read(CP_REG_GPU_DEV_CAPS_EXT, dev_caps_ext)) return -1;
   if (cp_mmio_read(CP_REG_GPU_DEV_CAPS_LO, &lo)) return -1;
@@ -139,7 +139,8 @@ inline int load_caps(Reader&& cp_mmio_read,
   if (cp_mmio_read(CP_REG_GPU_ISA_CAPS_LO, &lo)) return -1;
   if (cp_mmio_read(CP_REG_GPU_ISA_CAPS_HI, &hi)) return -1;
   *isa_caps = uint64_t(lo) | (uint64_t(hi) << 32);
-  if (cp_mmio_read(CP_REG_GPU_RF_CAPS, rf_caps)) return -1;
+  if (cp_mmio_read(CP_REG_GPU_RF_CAPS, rf_caps))
+    return -1;
   return 0;
 }
 

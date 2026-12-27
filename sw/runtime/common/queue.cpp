@@ -7,10 +7,10 @@
 
 #include "vortex2_internal.h"
 
+#include "common.h" // CACHE_BLOCK_SIZE
+#include "occupancy.h"
 #include <VX_types.h>
 #include <cp_launch_abi.h>
-#include "common.h"    // CACHE_BLOCK_SIZE
-#include "occupancy.h"
 
 #include <algorithm>
 #include <array>
@@ -31,40 +31,46 @@ namespace vx {
 // memory bounds apply; an indirect launch (`device_grid`) takes its grid from
 // device memory, so its CTAs are always checked. ndim 0 is the legacy hatch:
 // the caller programmed the launch DCRs itself.
-static vx_result_t check_launch_admission(Device* device, Kernel* kernel, uint32_t ndim,
-                                          const uint32_t* grid, const uint32_t* block,
-                                          const uint32_t* cluster, uint32_t lmem_size,
+static vx_result_t check_launch_admission(Device *device, Kernel *kernel, uint32_t ndim,
+                                          const uint32_t *grid, const uint32_t *block,
+                                          const uint32_t *cluster, uint32_t lmem_size,
                                           bool device_grid) {
-    if (ndim == 0) {
-        return VX_SUCCESS;
-    }
-    uint64_t nt = 0, nw = 0, lmem_cap = 0, rows = 0, parts = 0, set_regs = 0;
-    vx_result_t r;
-    if ((r = device->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS) return r;
-    if ((r = device->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS) return r;
-    if ((r = device->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap)) != VX_SUCCESS) return r;
-    if ((r = device->query_caps(VX_CAPS_REG_FILE_ROWS, &rows)) != VX_SUCCESS) return r;
-    if ((r = device->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS) return r;
-    if ((r = device->query_caps(VX_CAPS_NUM_RV_REGS, &set_regs)) != VX_SUCCESS) return r;
-    uint64_t block_size = 1, ctas = 1, cluster_ctas = 1;
-    for (uint32_t i = 0; i < ndim; ++i) {
-        block_size   *= block[i];
-        ctas         *= grid[i];
-        cluster_ctas *= cluster[i];
-    }
-    if (block_size > nt * nw || lmem_size > lmem_cap) {
-        return VX_ERR_INVALID_VALUE;
-    }
-    if (ctas == 0 && !device_grid) {
-        return VX_SUCCESS;
-    }
-    const uint64_t regs = kernel ? kernel->num_regs() : 0;
-    const uint64_t fit = gpr_fit_warps(nw, rows, parts, set_regs, regs);
-    const uint64_t cta_warps = (block_size + nt - 1) / nt;
-    if (cta_warps * cluster_ctas > fit) {
-        return VX_ERR_OUT_OF_RESOURCES;
-    }
+  if (ndim == 0) {
     return VX_SUCCESS;
+  }
+  uint64_t nt = 0, nw = 0, lmem_cap = 0, rows = 0, parts = 0, set_regs = 0;
+  vx_result_t r;
+  if ((r = device->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_REG_FILE_ROWS, &rows)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_NUM_RV_REGS, &set_regs)) != VX_SUCCESS)
+    return r;
+  uint64_t block_size = 1, ctas = 1, cluster_ctas = 1;
+  for (uint32_t i = 0; i < ndim; ++i) {
+    block_size *= block[i];
+    ctas *= grid[i];
+    cluster_ctas *= cluster[i];
+  }
+  if (block_size > nt * nw || lmem_size > lmem_cap) {
+    return VX_ERR_INVALID_VALUE;
+  }
+  if (ctas == 0 && !device_grid) {
+    return VX_SUCCESS;
+  }
+  const uint64_t regs = kernel ? kernel->num_regs() : 0;
+  const uint64_t fit = gpr_fit_warps(nw, rows, parts, set_regs, regs);
+  const uint64_t cta_warps = (block_size + nt - 1) / nt;
+  if (cta_warps * cluster_ctas > fit) {
+    return VX_ERR_OUT_OF_RESOURCES;
+  }
+  return VX_SUCCESS;
 }
 
 // ============================================================================
@@ -422,13 +428,14 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
     // would overrun its slot, and a CTA or cluster past the register fit would
     // never be admitted: refuse them here (the maxThreadsPerBlock contract).
     {
-        auto r = check_launch_admission(device_, kernel, ndim, grid_in.data(),
-                                        block_in.data(), lg_in.data(), lmem_size,
-                                        false);
-        if (r != VX_SUCCESS) {
-            if (kernel) kernel->release();
-            return r;
-        }
+      auto r = check_launch_admission(device_, kernel, ndim, grid_in.data(),
+                                      block_in.data(), lg_in.data(), lmem_size,
+                                      false);
+      if (r != VX_SUCCESS) {
+        if (kernel)
+          kernel->release();
+        return r;
+      }
     }
 
     Command cmd;
@@ -519,7 +526,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                 WR(VX_DCR_KMU_STARTUP_ADDR1, program_pc >> 32);
                 WR(VX_DCR_KMU_KERNEL_ENTRY0, kernel_pc & 0xffffffffu);
                 WR(VX_DCR_KMU_KERNEL_ENTRY1, kernel_pc >> 32);
-                WR(VX_DCR_KMU_NUM_REGS,      kernel_regs);
+                WR(VX_DCR_KMU_NUM_REGS, kernel_regs);
             }
             if (args_staged) {
                 WR(VX_DCR_KMU_STARTUP_ARG0, args_addr & 0xffffffffu);
@@ -738,9 +745,10 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
                            std::vector<Kernel*>& retained) {
     recs.reserve(count);
     auto fail = [&](vx_result_t e) -> vx_result_t {
-        for (Kernel* k : retained) k->release();
-        retained.clear();
-        return e;
+      for (Kernel *k : retained)
+        k->release();
+      retained.clear();
+      return e;
     };
     uint64_t tmem_cap = 0;
     auto rq = device->query_caps(VX_CAPS_TMEM_COLS, &tmem_cap);
@@ -794,7 +802,7 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
                                              r.block.data(), r.cluster.data(), r.lmem_size,
                                              r.indirect);
             if (ra != VX_SUCCESS) {
-                return fail(ra);
+              return fail(ra);
             }
             r.has_tmem = tmem_cap != 0;
             if (r.tmem_cols) {
@@ -878,7 +886,7 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
             put(VX_DCR_KMU_STARTUP_ADDR1, uint32_t(program_pc >> 32));
             put(VX_DCR_KMU_KERNEL_ENTRY0, uint32_t(kernel_pc & 0xffffffffu));
             put(VX_DCR_KMU_KERNEL_ENTRY1, uint32_t(kernel_pc >> 32));
-            put(VX_DCR_KMU_NUM_REGS,      kernel_regs);
+            put(VX_DCR_KMU_NUM_REGS, kernel_regs);
         }
         if (st.args_active) {
             put(VX_DCR_KMU_STARTUP_ARG0, uint32_t(st.args_addr & 0xffffffffu));

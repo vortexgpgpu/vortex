@@ -117,9 +117,9 @@ private:
   uint32_t  lmem_capacity_;
   // One-shot latch so an over-capacity kernel reports once instead of per CTA.
   mutable bool lmem_overrun_reported_;
-  uint32_t  usable_warps_;
+  uint32_t usable_warps_;
   // VX_DCR_KMU_NUM_REGS of the running kernel (0 = every register)
-  uint32_t  cur_num_regs_;
+  uint32_t cur_num_regs_;
 
   // Fixed-stride slot allocation. Every resident CTA gets LMEM base
   // slot × stride, where stride = lmem_slot_pitch(lmem_size) is uniform

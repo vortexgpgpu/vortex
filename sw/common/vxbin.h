@@ -48,7 +48,7 @@ struct VxImage {
   struct Symbol {
     std::string name;
     uint64_t    pc;
-    uint16_t    regs;
+    uint16_t regs;
   };
 
   uint64_t link_base = 0;
@@ -151,12 +151,10 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
       if (load<uint16_t>(e + 6) > 63) {
         return false;
       }
-      img->symbols.push_back({
-        std::string(reinterpret_cast<const char*>(names + load<uint32_t>(e + 0)),
-                    load<uint16_t>(e + 4)),
-        load<uint64_t>(e + 8),
-        load<uint16_t>(e + 6)
-      });
+      img->symbols.push_back({std::string(reinterpret_cast<const char *>(names + load<uint32_t>(e + 0)),
+                                          load<uint16_t>(e + 4)),
+                              load<uint64_t>(e + 8),
+                              load<uint16_t>(e + 6)});
     }
   }
 

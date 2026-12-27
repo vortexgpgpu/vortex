@@ -243,7 +243,7 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     // kernel still running would keep registers the new layout gives away.
     VX_ASSERT(next.num_regs == cur_num_regs_ || (active_warps.none() && !core_->instrs_pending()),
               "the register count changed from " << cur_num_regs_ << " to " << next.num_regs
-              << " on a core that had not drained");
+                                                 << " on a core that had not drained");
     cur_num_regs_ = next.num_regs;
     usable_warps_ = fitting_warps(next.num_regs);
     {

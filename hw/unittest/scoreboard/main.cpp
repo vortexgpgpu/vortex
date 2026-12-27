@@ -25,8 +25,8 @@
 // when it is full.
 
 #include "VVX_scoreboard_table_top.h"
-#include "vl_simulator.h"
 #include "VX_config.h"
+#include "vl_simulator.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -62,7 +62,7 @@ struct instr_t {
   bool wb;
   uint32_t used; // used_rs bits (rs1, rs2, rs3)
   uint32_t rd;
-  uint32_t grp;  // log2 of the registers rd names (wide loads)
+  uint32_t grp; // log2 of the registers rd names (wide loads)
   uint32_t rs[3];
 };
 
@@ -106,7 +106,7 @@ static bool sector_live(uint32_t r) {
 
 // whether the instruction may issue with the registers in flight now, and
 // whether only a full table holds it
-static bool model_ready(const instr_t& in, bool* full) {
+static bool model_ready(const instr_t &in, bool *full) {
   *full = false;
   if (in.wb) {
     for (uint32_t k = 0; k < (1u << in.grp); ++k) {
@@ -132,7 +132,7 @@ static bool model_ready(const instr_t& in, bool* full) {
 // spread over many.
 static uint32_t pick_reg(uint32_t spread) {
   if (!inflight.empty() && rnd(2)) {
-    auto& f = inflight[rnd(inflight.size())];
+    auto &f = inflight[rnd(inflight.size())];
     return (f.rd + rnd(4)) % kRegs;
   }
   return rnd(spread);
@@ -149,7 +149,7 @@ static instr_t random_instr(uint32_t spread) {
   in.grp = (kWide && rnd(4) == 0) ? 1 + rnd(2) : 0;
   in.rd = (indep ? rnd(spread) : pick_reg(spread)) & ~((1u << in.grp) - 1);
   in.used = indep ? 0 : rnd(8);
-  for (auto& r : in.rs) {
+  for (auto &r : in.rs) {
     r = pick_reg(spread);
   }
   return in;
@@ -180,18 +180,18 @@ static int run(uint32_t seed, uint64_t cycles, uint32_t spread, uint32_t max_lat
     if (!head_valid) {
       head_valid = rnd(8) != 0;
     }
-    sim->in_valid   = head_valid;
-    sim->in_wb      = head.wb;
+    sim->in_valid = head_valid;
+    sim->in_wb = head.wb;
     sim->in_used_rs = head.used;
-    sim->in_rd      = head.rd;
-    sim->in_grp     = head.grp;
-    sim->in_rs1     = head.rs[0];
-    sim->in_rs2     = head.rs[1];
-    sim->in_rs3     = head.rs[2];
-    sim->grant      = rnd(4) != 0;
-    sim->wb_valid   = (wb >= 0);
-    sim->wb_rd      = (wb >= 0) ? inflight[wb].rd : 0;
-    sim->wb_grp     = (wb >= 0) ? inflight[wb].grp : 0;
+    sim->in_rd = head.rd;
+    sim->in_grp = head.grp;
+    sim->in_rs1 = head.rs[0];
+    sim->in_rs2 = head.rs[1];
+    sim->in_rs3 = head.rs[2];
+    sim->grant = rnd(4) != 0;
+    sim->wb_valid = (wb >= 0);
+    sim->wb_rd = (wb >= 0) ? inflight[wb].rd : 0;
+    sim->wb_grp = (wb >= 0) ? inflight[wb].grp : 0;
     sim->eval();
 
     if (sim->stg_valid != staged) {
@@ -242,19 +242,19 @@ static int run(uint32_t seed, uint64_t cycles, uint32_t spread, uint32_t max_lat
 }
 
 // One cycle of the table under the given inputs, evaluated before the edge.
-static void drive(const instr_t* head, bool grant, const inflight_t* wb) {
-  sim->in_valid   = (head != nullptr);
-  sim->in_wb      = head ? head->wb : 0;
+static void drive(const instr_t *head, bool grant, const inflight_t *wb) {
+  sim->in_valid = (head != nullptr);
+  sim->in_wb = head ? head->wb : 0;
   sim->in_used_rs = head ? head->used : 0;
-  sim->in_rd      = head ? head->rd : 0;
-  sim->in_grp     = head ? head->grp : 0;
-  sim->in_rs1     = head ? head->rs[0] : 0;
-  sim->in_rs2     = head ? head->rs[1] : 0;
-  sim->in_rs3     = head ? head->rs[2] : 0;
-  sim->grant      = grant;
-  sim->wb_valid   = (wb != nullptr);
-  sim->wb_rd      = wb ? wb->rd : 0;
-  sim->wb_grp     = wb ? wb->grp : 0;
+  sim->in_rd = head ? head->rd : 0;
+  sim->in_grp = head ? head->grp : 0;
+  sim->in_rs1 = head ? head->rs[0] : 0;
+  sim->in_rs2 = head ? head->rs[1] : 0;
+  sim->in_rs3 = head ? head->rs[2] : 0;
+  sim->grant = grant;
+  sim->wb_valid = (wb != nullptr);
+  sim->wb_rd = wb ? wb->rd : 0;
+  sim->wb_grp = wb ? wb->grp : 0;
   sim->eval();
 }
 
@@ -288,18 +288,24 @@ static int run_wide_groups() {
             use.wb = true;
           }
           bool in_group = (k < (1u << grp));
-          const char* what[] = {"rs1", "rs2", "rs3", "rd"};
-          auto fail = [&](const char* msg) {
+          const char *what[] = {"rs1", "rs2", "rs3", "rd"};
+          auto fail = [&](const char *msg) {
             std::printf("wide group: rd=%u grp=%u, %s = %u, %u cycles later: %s\n", base, grp, what[role & 3], base + k, gap, msg);
             ++errors;
           };
           tick = sim.reset(tick);
           // stage the wide load, issue it while the user enters staging
           drive(&wl, false, nullptr);
-          if (!sim->in_ready) { fail("the wide load is not staged"); continue; }
+          if (!sim->in_ready) {
+            fail("the wide load is not staged");
+            continue;
+          }
           tick = sim.step(tick, 2);
           drive(gap ? nullptr : &use, true, nullptr);
-          if (!sim->stg_fire) { fail("the wide load does not issue"); continue; }
+          if (!sim->stg_fire) {
+            fail("the wide load does not issue");
+            continue;
+          }
           tick = sim.step(tick, 2);
           for (uint32_t g = 0; g < gap; ++g) {
             drive(nullptr, true, nullptr);
@@ -307,14 +313,20 @@ static int run_wide_groups() {
           }
           if (gap) {
             drive(&use, true, nullptr);
-            if (!sim->in_ready) { fail("the user is not staged"); continue; }
+            if (!sim->in_ready) {
+              fail("the user is not staged");
+              continue;
+            }
             tick = sim.step(tick, 2);
           }
           // the user waits for the group's writeback, or issues at once
           bool fired = false;
           for (int c = 0; c < 4 && !fired; ++c) {
             drive(nullptr, true, nullptr);
-            if (!sim->stg_valid) { fail("the user is not staged"); break; }
+            if (!sim->stg_valid) {
+              fail("the user is not staged");
+              break;
+            }
             if (sim->operands_ready != !in_group) {
               fail(in_group ? "issues while the group's write is in flight" : "waits on a register outside the group");
             }

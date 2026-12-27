@@ -17,9 +17,9 @@
 // landed; a fixed image loads only at its link address.
 // ============================================================================
 
-#include "vortex2_internal.h"
-#include "common.h"    // CACHE_BLOCK_SIZE
+#include "common.h" // CACHE_BLOCK_SIZE
 #include "occupancy.h"
+#include "vortex2_internal.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -51,7 +51,7 @@ bool force_relocation() {
 // a count it has no rows for.
 vx_result_t check_kernel_regs(Device *dev, const vortex::VxImage &img) {
   uint32_t sym_regs = 0;
-  for (const auto& s : img.symbols) {
+  for (const auto &s : img.symbols) {
     sym_regs = std::max<uint32_t>(sym_regs, uint32_t(s.regs) * 4);
   }
   if (img.regs_named <= 32 && img.regs_built_for <= 32 && sym_regs <= 32) {
@@ -202,10 +202,10 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
     const uint64_t delta = base - img.link_base;
     Module* m = new Module(dev, image, base);
     for (const auto& s : img.symbols) {
-        // Rx in units of 4 registers (the parser refuses a field above 63),
-        // to VX_DCR_KMU_NUM_REGS; 0 runs with every register
-        const uint32_t num_regs = uint32_t(s.regs) * 4;
-        m->symbols_.push_back({s.name, s.pc + delta, num_regs});
+      // Rx in units of 4 registers (the parser refuses a field above 63),
+      // to VX_DCR_KMU_NUM_REGS; 0 runs with every register
+      const uint32_t num_regs = uint32_t(s.regs) * 4;
+      m->symbols_.push_back({s.name, s.pc + delta, num_regs});
     }
     // A single-kernel vxbin (the regression tests) carries exactly one
     // entry stub. Expose "main" @ base too — the same launch entry used for
@@ -213,9 +213,9 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
     // entry name resolve it whether or not the compiler emitted a per-kernel
     // entry stub. Multi-kernel images keep their explicit names.
     if (m->symbols_.empty()) {
-        m->symbols_.push_back({"main", base, 0});
+      m->symbols_.push_back({"main", base, 0});
     } else if (m->symbols_.size() == 1 && m->symbols_[0].name != "main") {
-        m->symbols_.push_back({"main", base, m->symbols_[0].num_regs});
+      m->symbols_.push_back({"main", base, m->symbols_[0].num_regs});
     }
 
     *out = m;
@@ -252,9 +252,11 @@ vx_result_t Module::get_kernel(const char* name, Kernel** out) {
 // Kernel
 // ----------------------------------------------------------------------------
 
-Kernel::Kernel(Module* mod, uint64_t pc, uint32_t num_regs)
-    : module_(mod), pc_(pc), num_regs_(num_regs) {
-    module_->retain();
+Kernel::Kernel(Module *mod, uint64_t pc, uint32_t num_regs)
+    : module_(mod)
+    , pc_(pc)
+    , num_regs_(num_regs) {
+  module_->retain();
 }
 
 Kernel::~Kernel() {
@@ -275,79 +277,99 @@ Kernel::~Kernel() {
     }
 }
 
-vx_result_t Kernel::create(Module* mod, uint64_t pc, uint32_t num_regs, Kernel** out) {
-    if (!mod || !out) return VX_ERR_INVALID_VALUE;
-    *out = new Kernel(mod, pc, num_regs);
-    return VX_SUCCESS;
+vx_result_t Kernel::create(Module *mod, uint64_t pc, uint32_t num_regs, Kernel **out) {
+  if (!mod || !out)
+    return VX_ERR_INVALID_VALUE;
+  *out = new Kernel(mod, pc, num_regs);
+  return VX_SUCCESS;
 }
 
 // The warps of this kernel whose registers the register file holds: the CTA
 // dispatcher's rule (vx::gpr_fit_warps) at the kernel's register count, where
 // 0 is every register the device has (VX_CAPS_NUM_RV_REGS).
-vx_result_t Kernel::max_resident_warps(uint32_t* out) {
-    if (!out) return VX_ERR_INVALID_VALUE;
-    auto* dev = module_->device();
-    uint64_t nw = 0, rows = 0, parts = 0, set_regs = 0;
-    vx_result_t r;
-    if ((r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS) return r;
-    if ((r = dev->query_caps(VX_CAPS_REG_FILE_ROWS, &rows)) != VX_SUCCESS) return r;
-    if ((r = dev->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS) return r;
-    if ((r = dev->query_caps(VX_CAPS_NUM_RV_REGS, &set_regs)) != VX_SUCCESS) return r;
-    *out = (uint32_t)gpr_fit_warps(nw, rows, parts, set_regs, num_regs_);
-    return VX_SUCCESS;
+vx_result_t Kernel::max_resident_warps(uint32_t *out) {
+  if (!out)
+    return VX_ERR_INVALID_VALUE;
+  auto *dev = module_->device();
+  uint64_t nw = 0, rows = 0, parts = 0, set_regs = 0;
+  vx_result_t r;
+  if ((r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_REG_FILE_ROWS, &rows)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_NUM_RV_REGS, &set_regs)) != VX_SUCCESS)
+    return r;
+  *out = (uint32_t)gpr_fit_warps(nw, rows, parts, set_regs, num_regs_);
+  return VX_SUCCESS;
 }
 
-vx_result_t Kernel::max_active_ctas(uint32_t block_size, uint32_t lmem_size, uint32_t* out) {
-    if (!out || block_size == 0) return VX_ERR_INVALID_VALUE;
-    auto* dev = module_->device();
-    uint64_t nt = 0, nw = 0, lmem_cap = 0;
-    vx_result_t r;
-    if ((r = dev->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS) return r;
-    if ((r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS) return r;
-    if ((r = dev->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap)) != VX_SUCCESS) return r;
-    uint32_t fit = 0;
-    if ((r = this->max_resident_warps(&fit)) != VX_SUCCESS) return r;
-    const uint64_t cta_warps = (block_size + nt - 1) / nt;
-    uint64_t ctas = (cta_warps <= fit) ? fit / cta_warps : 0;
-    // The dispatcher gives each CTA a fixed local-memory slot of this stride.
-    const uint64_t stride = (uint64_t(lmem_size) + VX_CFG_MEM_BLOCK_SIZE - 1)
-                          & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
-    const uint64_t slots = (stride != 0) ? std::min<uint64_t>(nw, lmem_cap / stride) : nw;
-    *out = (uint32_t)std::min(ctas, slots);
-    return VX_SUCCESS;
+vx_result_t Kernel::max_active_ctas(uint32_t block_size, uint32_t lmem_size, uint32_t *out) {
+  if (!out || block_size == 0)
+    return VX_ERR_INVALID_VALUE;
+  auto *dev = module_->device();
+  uint64_t nt = 0, nw = 0, lmem_cap = 0;
+  vx_result_t r;
+  if ((r = dev->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap)) != VX_SUCCESS)
+    return r;
+  uint32_t fit = 0;
+  if ((r = this->max_resident_warps(&fit)) != VX_SUCCESS)
+    return r;
+  const uint64_t cta_warps = (block_size + nt - 1) / nt;
+  uint64_t ctas = (cta_warps <= fit) ? fit / cta_warps : 0;
+  // The dispatcher gives each CTA a fixed local-memory slot of this stride.
+  const uint64_t stride = (uint64_t(lmem_size) + VX_CFG_MEM_BLOCK_SIZE - 1) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+  const uint64_t slots = (stride != 0) ? std::min<uint64_t>(nw, lmem_cap / stride) : nw;
+  *out = (uint32_t)std::min(ctas, slots);
+  return VX_SUCCESS;
 }
 
 // Like cudaOccupancyMaxPotentialBlockSize: the largest power-of-two block that
 // keeps the most warps resident.
-vx_result_t Kernel::max_occupancy_grid(uint32_t ndim, const uint32_t* global_dim,
-                                       uint32_t lmem_size, uint32_t* grid_out,
-                                       uint32_t* block_out) {
-    if (ndim == 0 || ndim > 3 || !global_dim || !grid_out || !block_out)
-        return VX_ERR_INVALID_VALUE;
-    uint64_t nt = 0;
-    vx_result_t r;
-    if ((r = module_->device()->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS) return r;
-    uint32_t fit = 0;
-    if ((r = this->max_resident_warps(&fit)) != VX_SUCCESS) return r;
-    uint32_t best_occ = 0, warps = 0;
-    for (uint32_t w = 1; w <= fit; w *= 2) {
-        uint32_t ctas = 0;
-        if ((r = this->max_active_ctas(w * (uint32_t)nt, lmem_size, &ctas)) != VX_SUCCESS)
-            return r;
-        if (ctas * w >= best_occ && ctas != 0) { best_occ = ctas * w; warps = w; }
+vx_result_t Kernel::max_occupancy_grid(uint32_t ndim, const uint32_t *global_dim,
+                                       uint32_t lmem_size, uint32_t *grid_out,
+                                       uint32_t *block_out) {
+  if (ndim == 0 || ndim > 3 || !global_dim || !grid_out || !block_out)
+    return VX_ERR_INVALID_VALUE;
+  uint64_t nt = 0;
+  vx_result_t r;
+  if ((r = module_->device()->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS)
+    return r;
+  uint32_t fit = 0;
+  if ((r = this->max_resident_warps(&fit)) != VX_SUCCESS)
+    return r;
+  uint32_t best_occ = 0, warps = 0;
+  for (uint32_t w = 1; w <= fit; w *= 2) {
+    uint32_t ctas = 0;
+    if ((r = this->max_active_ctas(w * (uint32_t)nt, lmem_size, &ctas)) != VX_SUCCESS)
+      return r;
+    if (ctas * w >= best_occ && ctas != 0) {
+      best_occ = ctas * w;
+      warps = w;
     }
-    if (warps == 0) return VX_ERR_INVALID_VALUE;
-    uint32_t block[3];
-    if (ndim == 1) {
-        block[0] = warps * (uint32_t)nt; block[1] = 1; block[2] = 1;
-    } else {
-        block[0] = (uint32_t)nt; block[1] = warps; block[2] = 1;
-    }
-    for (uint32_t i = 0; i < ndim; ++i) {
-        block_out[i] = block[i];
-        grid_out[i]  = (global_dim[i] + block[i] - 1) / block[i];
-    }
-    return VX_SUCCESS;
+  }
+  if (warps == 0)
+    return VX_ERR_INVALID_VALUE;
+  uint32_t block[3];
+  if (ndim == 1) {
+    block[0] = warps * (uint32_t)nt;
+    block[1] = 1;
+    block[2] = 1;
+  } else {
+    block[0] = (uint32_t)nt;
+    block[1] = warps;
+    block[2] = 1;
+  }
+  for (uint32_t i = 0; i < ndim; ++i) {
+    block_out[i] = block[i];
+    grid_out[i] = (global_dim[i] + block[i] - 1) / block[i];
+  }
+  return VX_SUCCESS;
 }
 
 vx_result_t Kernel::get_max_block_size(uint32_t* x, uint32_t* y, uint32_t* z) {
@@ -356,7 +378,8 @@ vx_result_t Kernel::get_max_block_size(uint32_t* x, uint32_t* y, uint32_t* z) {
     auto r = module_->device()->query_caps(VX_CAPS_NUM_THREADS, &nt);
     if (r != VX_SUCCESS) return r;
     uint32_t fit = 0;
-    if ((r = this->max_resident_warps(&fit)) != VX_SUCCESS) return r;
+    if ((r = this->max_resident_warps(&fit)) != VX_SUCCESS)
+      return r;
     *x = (uint32_t)nt;
     *y = fit;
     *z = 1;
@@ -447,16 +470,18 @@ extern "C" vx_result_t vx_kernel_get_max_block_size(vx_kernel_h k,
 }
 
 extern "C" vx_result_t vx_kernel_max_active_ctas(vx_kernel_h k, uint32_t block_size,
-                                                 uint32_t lmem_size, uint32_t* out) {
-    if (!k) return VX_ERR_INVALID_HANDLE;
-    return to_kernel(k)->max_active_ctas(block_size, lmem_size, out);
+                                                 uint32_t lmem_size, uint32_t *out) {
+  if (!k)
+    return VX_ERR_INVALID_HANDLE;
+  return to_kernel(k)->max_active_ctas(block_size, lmem_size, out);
 }
 
 extern "C" vx_result_t vx_kernel_max_occupancy_grid(vx_kernel_h k, uint32_t ndim,
-                                                    const uint32_t* global_dim,
+                                                    const uint32_t *global_dim,
                                                     uint32_t lmem_size,
-                                                    uint32_t* grid_out,
-                                                    uint32_t* block_out) {
-    if (!k) return VX_ERR_INVALID_HANDLE;
-    return to_kernel(k)->max_occupancy_grid(ndim, global_dim, lmem_size, grid_out, block_out);
+                                                    uint32_t *grid_out,
+                                                    uint32_t *block_out) {
+  if (!k)
+    return VX_ERR_INVALID_HANDLE;
+  return to_kernel(k)->max_occupancy_grid(ndim, global_dim, lmem_size, grid_out, block_out);
 }

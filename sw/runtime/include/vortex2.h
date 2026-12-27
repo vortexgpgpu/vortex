@@ -80,8 +80,8 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_TMEM_COLS           0x15  // tensor memory columns per core, or 0
 #define VX_CAPS_TCU_BLOCKS          0x16  // tensor blocks per core, or 0
 #define VX_CAPS_NUM_RV_REGS 0x17          // x registers per thread: 32, or 64-256 with register windows
-#define VX_CAPS_REG_FILE_ROWS       0x18  // registers per register-file partition (one per warp-register); 0 if unknown
-#define VX_CAPS_REG_FILE_PARTS      0x19  // register-file partitions per core; warps are spread round-robin; 0 if unknown
+#define VX_CAPS_REG_FILE_ROWS 0x18        // registers per register-file partition (one per warp-register); 0 if unknown
+#define VX_CAPS_REG_FILE_PARTS 0x19       // register-file partitions per core; warps are spread round-robin; 0 if unknown
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
@@ -502,17 +502,17 @@ vx_result_t vx_kernel_get_max_block_size (vx_kernel_h k,
 
 // CTAs of `block_size` threads using `lmem_size` bytes of local memory that can
 // be resident on one core at once (cudaOccupancyMaxActiveBlocksPerMultiprocessor).
-vx_result_t vx_kernel_max_active_ctas    (vx_kernel_h k, uint32_t block_size,
-                                          uint32_t lmem_size, uint32_t* out);
+vx_result_t vx_kernel_max_active_ctas(vx_kernel_h k, uint32_t block_size,
+                                      uint32_t lmem_size, uint32_t *out);
 
 // The largest block, and its grid for `global_dim` work items, that keeps the most of this
 // kernel's warps resident, given its register count and `lmem_size` bytes of
 // local memory per CTA. Same shape as vx_device_max_occupancy_grid.
-vx_result_t vx_kernel_max_occupancy_grid (vx_kernel_h k, uint32_t ndim,
-                                          const uint32_t* global_dim,
-                                          uint32_t lmem_size,
-                                          uint32_t* grid_out,
-                                          uint32_t* block_out);
+vx_result_t vx_kernel_max_occupancy_grid(vx_kernel_h k, uint32_t ndim,
+                                         const uint32_t *global_dim,
+                                         uint32_t lmem_size,
+                                         uint32_t *grid_out,
+                                         uint32_t *block_out);
 
 // ============================================================================
 // Queue

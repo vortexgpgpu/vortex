@@ -443,7 +443,6 @@ private:
       }
     }
     detail::from_reg_group<NRC_>(frag_d.data, d);
-
   }
 };
 

@@ -29,7 +29,7 @@ constexpr uint32_t kSector = VX_CFG_SB_TABLE_SECTOR;
 constexpr bool kSectored = (kSector > 1);
 
 // Registers an instruction writes: its destination, or its register group.
-uint32_t dst_count(const instr_trace_t* trace) {
+uint32_t dst_count(const instr_trace_t *trace) {
 #ifdef WB_GROUP_ENABLE
   return trace->dst_cnt;
 #else
@@ -41,18 +41,18 @@ uint32_t dst_count(const instr_trace_t* trace) {
 // Whether a table holds `capacity` entries (a parameter, so that a zero-sized
 // table's comparison is not folded into a warning).
 template <typename Table>
-bool at_capacity(const Table& table, size_t capacity) {
+bool at_capacity(const Table &table, size_t capacity) {
   return table.size() >= capacity;
 }
 
-}
+} // namespace
 
-Scoreboard::Scoreboard(const SimContext& ctx, const char* name)
-  : SimObject<Scoreboard>(ctx, name)
-  , in_use_regs_(VX_CFG_NUM_WARPS)
-  , in_use_fcsr_(VX_CFG_NUM_WARPS, 0)
-  , in_use_fflags_acc_(VX_CFG_NUM_WARPS, 0)
-  , tables_(VX_CFG_NUM_WARPS) {
+Scoreboard::Scoreboard(const SimContext &ctx, const char *name)
+    : SimObject<Scoreboard>(ctx, name)
+    , in_use_regs_(VX_CFG_NUM_WARPS)
+    , in_use_fcsr_(VX_CFG_NUM_WARPS, 0)
+    , in_use_fflags_acc_(VX_CFG_NUM_WARPS, 0)
+    , tables_(VX_CFG_NUM_WARPS) {
   for (auto& in_use_reg : in_use_regs_) {
     in_use_reg.resize((int)RegType::Count);
   }
@@ -70,7 +70,7 @@ void Scoreboard::on_reset() {
   }
   std::fill(in_use_fcsr_.begin(), in_use_fcsr_.end(), 0);
   std::fill(in_use_fflags_acc_.begin(), in_use_fflags_acc_.end(), 0);
-  for (auto& table : tables_) {
+  for (auto &table : tables_) {
     table.clear();
   }
   owners_.clear();
@@ -78,7 +78,7 @@ void Scoreboard::on_reset() {
   pending_releases_.clear();
 }
 
-void Scoreboard::table_remove(table_t& table, const RegOpd& reg) {
+void Scoreboard::table_remove(table_t &table, const RegOpd &reg) {
   if (kSectored) {
     auto it = sector_entry(table, reg);
     uint64_t bit = uint64_t(1) << (reg.idx & (kSector - 1));
@@ -92,7 +92,7 @@ void Scoreboard::table_remove(table_t& table, const RegOpd& reg) {
     }
     return;
   }
-  auto it = std::find_if(table.begin(), table.end(), [&reg](const entry_t& e) {
+  auto it = std::find_if(table.begin(), table.end(), [&reg](const entry_t &e) {
     return e.reg.type == reg.type && e.reg.idx == reg.idx;
   });
   if (it == table.end()) {
@@ -102,14 +102,14 @@ void Scoreboard::table_remove(table_t& table, const RegOpd& reg) {
   table.erase(it);
 }
 
-Scoreboard::table_t::iterator Scoreboard::sector_entry(table_t& table, const RegOpd& reg) {
+Scoreboard::table_t::iterator Scoreboard::sector_entry(table_t &table, const RegOpd &reg) {
   uint32_t base = reg.idx & ~(kSector - 1);
-  return std::find_if(table.begin(), table.end(), [&](const entry_t& e) {
+  return std::find_if(table.begin(), table.end(), [&](const entry_t &e) {
     return e.reg.type == reg.type && e.reg.idx == base;
   });
 }
 
-void Scoreboard::table_add(table_t& table, const instr_trace_t* trace) {
+void Scoreboard::table_add(table_t &table, const instr_trace_t *trace) {
   uint32_t n = dst_count(trace);
   if (!kSectored) {
     table.push_back({trace->dst_reg, n});
@@ -135,11 +135,11 @@ void Scoreboard::table_add(table_t& table, const instr_trace_t* trace) {
   }
 }
 
-bool Scoreboard::sector_live(const table_t& table, const RegOpd& reg) {
+bool Scoreboard::sector_live(const table_t &table, const RegOpd &reg) {
   uint32_t base = reg.idx & ~(kSector - 1);
-  return kSectored && std::any_of(table.begin(), table.end(), [&](const entry_t& e) {
-    return e.reg.type == reg.type && e.reg.idx == base;
-  });
+  return kSectored && std::any_of(table.begin(), table.end(), [&](const entry_t &e) {
+           return e.reg.type == reg.type && e.reg.idx == base;
+         });
 }
 
 void Scoreboard::on_tick() {
@@ -174,8 +174,8 @@ Scoreboard::Track Scoreboard::track_of() {
   return Track::Bits;
 }
 
-bool Scoreboard::bits_busy(const instr_trace_t* trace) const {
-  auto& regs = in_use_regs_.at(trace->wid);
+bool Scoreboard::bits_busy(const instr_trace_t *trace) const {
+  auto &regs = in_use_regs_.at(trace->wid);
   if (trace->wb) {
     assert(trace->dst_reg.type != RegType::None);
     for (uint32_t k = 0, n = dst_count(trace); k < n; ++k) {
@@ -185,7 +185,7 @@ bool Scoreboard::bits_busy(const instr_trace_t* trace) const {
     }
   }
   for (uint32_t i = 0; i < trace->src_regs.size(); ++i) {
-    auto& src = trace->src_regs[i];
+    auto &src = trace->src_regs[i];
     if (src.type != RegType::None && regs.at((int)src.type).test(src.idx)) {
       return true;
     }
@@ -193,13 +193,13 @@ bool Scoreboard::bits_busy(const instr_trace_t* trace) const {
   return false;
 }
 
-bool Scoreboard::entry_hit(const entry_t& e, const instr_trace_t* trace) {
+bool Scoreboard::entry_hit(const entry_t &e, const instr_trace_t *trace) {
   // covers: register r lies in the entry's range
-  auto in_range = [&](const RegOpd& r) {
+  auto in_range = [&](const RegOpd &r) {
     return e.reg.type == r.type && r.idx >= e.reg.idx && r.idx < e.reg.idx + e.cnt;
   };
   // a sectored entry: the register's own write in flight
-  auto covers = [&](const RegOpd& r) {
+  auto covers = [&](const RegOpd &r) {
     return in_range(r) && (!kSectored || ((e.pending >> (r.idx - e.reg.idx)) & 1) != 0);
   };
   if (trace->wb) {
@@ -217,8 +217,8 @@ bool Scoreboard::entry_hit(const entry_t& e, const instr_trace_t* trace) {
   return false;
 }
 
-Scoreboard::Block Scoreboard::table_block(const table_t& table, const instr_trace_t* trace) {
-  for (auto& e : table) {
+Scoreboard::Block Scoreboard::table_block(const table_t &table, const instr_trace_t *trace) {
+  for (auto &e : table) {
     if (entry_hit(e, trace)) {
       return Block::Dependency;
     }
@@ -226,21 +226,20 @@ Scoreboard::Block Scoreboard::table_block(const table_t& table, const instr_trac
   return Block::None;
 }
 
-bool Scoreboard::table_full(const instr_trace_t* trace) const {
+bool Scoreboard::table_full(const instr_trace_t *trace) const {
   if (!trace->wb) {
     return false;
   }
   switch (track_of()) {
   case Track::Table:
-    return !sector_live(tables_.at(trace->wid), trace->dst_reg)
-        && at_capacity(tables_.at(trace->wid), VX_CFG_SB_TABLE_SIZE);
+    return !sector_live(tables_.at(trace->wid), trace->dst_reg) && at_capacity(tables_.at(trace->wid), VX_CFG_SB_TABLE_SIZE);
   default:
     return false;
   }
 }
 
-Scoreboard::Block Scoreboard::blocked(const instr_trace_t* trace) const {
-  auto& instr = *trace->instr_ptr;
+Scoreboard::Block Scoreboard::blocked(const instr_trace_t *trace) const {
+  auto &instr = *trace->instr_ptr;
   if (in_use_fcsr_.at(trace->wid) & (instr.fcsr_reads() | instr.fcsr_writes())) {
     return Block::Fcsr;
   }
@@ -264,7 +263,7 @@ Scoreboard::Block Scoreboard::blocked(const instr_trace_t* trace) const {
   return Block::None;
 }
 
-void Scoreboard::count_stall(Block cause, const instr_trace_t* trace) {
+void Scoreboard::count_stall(Block cause, const instr_trace_t *trace) {
   switch (cause) {
   case Block::Dependency:
     ++stats_.dep_stalls;
@@ -282,7 +281,7 @@ void Scoreboard::count_stall(Block cause, const instr_trace_t* trace) {
 
 std::vector<Scoreboard::reg_use_t> Scoreboard::get_uses(instr_trace_t* trace) const {
   std::vector<reg_use_t> out;
-  auto add = [&](const RegOpd& r) {
+  auto add = [&](const RegOpd &r) {
     if (in_use_regs_.at(trace->wid).at((int)r.type).test(r.idx)) {
       auto owner = owners_.at(get_reg_id(r, trace->wid));
       out.push_back({r.type, r.idx, owner->fu_type, owner->op_type, owner->uuid});
@@ -302,12 +301,12 @@ std::vector<Scoreboard::reg_use_t> Scoreboard::get_uses(instr_trace_t* trace) co
   return out;
 }
 
-void Scoreboard::check_hazards(const instr_trace_t* trace) const {
+void Scoreboard::check_hazards(const instr_trace_t *trace) const {
   if (!VX_CFG_SB_HAZARD_CHECK_ENABLED || !this->bits_busy(trace)) {
     return;
   }
   // The owners' traces may have retired: name the registers only.
-  auto& regs = in_use_regs_.at(trace->wid);
+  auto &regs = in_use_regs_.at(trace->wid);
   std::cerr << "*** " << this->name() << " missed hazard: " << *trace
             << " issues while it names a register with a write in flight:";
   if (trace->wb) {
@@ -319,7 +318,7 @@ void Scoreboard::check_hazards(const instr_trace_t* trace) const {
     }
   }
   for (uint32_t i = 0; i < trace->src_regs.size(); ++i) {
-    auto& r = trace->src_regs[i];
+    auto &r = trace->src_regs[i];
     if (r.type != RegType::None && regs.at((int)r.type).test(r.idx)) {
       std::cerr << " rs" << i << " " << r;
       auto owner = owners_.at(get_reg_id(r, trace->wid));
@@ -336,7 +335,7 @@ void Scoreboard::reserve(instr_trace_t* trace) {
   if (!trace->wb) {
     return;
   }
-  auto& regs = in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type);
+  auto &regs = in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type);
   for (uint32_t k = 0, n = dst_count(trace); k < n; ++k) {
     RegOpd r{trace->dst_reg.type, trace->dst_reg.idx + k};
     uint32_t reg_id = get_reg_id(r, trace->wid);
@@ -348,7 +347,7 @@ void Scoreboard::reserve(instr_trace_t* trace) {
   case Track::Bits:
     break;
   case Track::Table: {
-    auto& table = tables_.at(trace->wid);
+    auto &table = tables_.at(trace->wid);
     table_add(table, trace);
     stats_.table_peak = std::max<uint32_t>(stats_.table_peak, table.size());
     break;
@@ -367,8 +366,7 @@ void Scoreboard::release(instr_trace_t* trace) {
   // registers clear their reference bits (and, sectored, their pending bits).
   pending_releases_.push_back({trace->wid, trace->dst_reg, 0, due, track_of()});
   for (uint32_t k = 1, n = dst_count(trace); k < n; ++k) {
-    pending_releases_.push_back({trace->wid, {trace->dst_reg.type, trace->dst_reg.idx + k}, 0, due,
-                                 kSectored ? track_of() : Track::Bits});
+    pending_releases_.push_back({trace->wid, {trace->dst_reg.type, trace->dst_reg.idx + k}, 0, due, kSectored ? track_of() : Track::Bits});
   }
   this->tick_wake();
 }
@@ -392,8 +390,7 @@ void Scoreboard::release_fcsr(instr_trace_t* trace) {
   if (fields & Instr::FCSR_FFLAGS_ACC) {
     assert(in_use_fflags_acc_.at(trace->wid) > 0);
   }
-  pending_releases_.push_back({trace->wid, {RegType::None, 0}, fields,
-                               SimPlatform::instance().cycles() + kReleaseDelay, Track::Bits});
+  pending_releases_.push_back({trace->wid, {RegType::None, 0}, fields, SimPlatform::instance().cycles() + kReleaseDelay, Track::Bits});
   this->tick_wake();
 }
 
@@ -408,13 +405,13 @@ bool Scoreboard::commit_packet(instr_trace_t* trace) {
   return false;
 }
 
-void Scoreboard::dump_tables(std::ostream& os, uint32_t wid) const {
+void Scoreboard::dump_tables(std::ostream &os, uint32_t wid) const {
   if (!kTableMode) {
     return;
   }
-  auto dump = [&](const char* name, const table_t& table) {
+  auto dump = [&](const char *name, const table_t &table) {
     os << name << "={";
-    for (auto& e : table) {
+    for (auto &e : table) {
       os << " " << e.reg << "+" << e.cnt;
       if (kSectored) {
         os << " pending=0x" << std::hex << e.pending << std::dec;

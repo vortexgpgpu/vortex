@@ -174,7 +174,7 @@ void Scheduler::schedule_begin() {
     // A spawn activates only warps whose register sets fit the running
     // kernel: one past the fit would share another warp's registers.
     uint32_t spawn_warps = std::min(wspawn_.num_warps, cta_dispatcher_->resident_warps());
-    DP(3, "*** Activate " << (spawn_warps-1) << " warps at PC: " << std::hex << wspawn_.nextPC << std::dec);
+    DP(3, "*** Activate " << (spawn_warps - 1) << " warps at PC: " << std::hex << wspawn_.nextPC << std::dec);
     auto spawning_mscratch = warps_.at(wspawn_.wid).mscratch;
     for (uint32_t i = 0; i < spawn_warps; ++i) {
       if (i == wspawn_.wid) {

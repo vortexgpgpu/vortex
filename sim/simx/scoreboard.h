@@ -13,8 +13,8 @@
 
 #pragma once
 
-#include "types.h"
 #include "instr_trace.h"
+#include "types.h"
 #include <deque>
 #include <ostream>
 #include <unordered_map>
@@ -64,14 +64,14 @@ public:
   Scoreboard(const SimContext& ctx, const char* name);
   ~Scoreboard();
 
-  Block blocked(const instr_trace_t* trace) const;
+  Block blocked(const instr_trace_t *trace) const;
 
-  bool in_use(const instr_trace_t* trace) const {
+  bool in_use(const instr_trace_t *trace) const {
     return this->blocked(trace) != Block::None;
   }
 
   // Counts a cycle in which the warp's issue candidate is blocked.
-  void count_stall(Block cause, const instr_trace_t* trace);
+  void count_stall(Block cause, const instr_trace_t *trace);
 
   std::vector<reg_use_t> get_uses(instr_trace_t* trace) const;
 
@@ -96,10 +96,10 @@ public:
   void reserve_fcsr(instr_trace_t* trace);
   void release_fcsr(instr_trace_t* trace);
 
-  const Stats& stats() const { return stats_; }
+  const Stats &stats() const { return stats_; }
 
   // Prints a warp's table entries (table mode), for a stall report.
-  void dump_tables(std::ostream& os, uint32_t wid) const;
+  void dump_tables(std::ostream &os, uint32_t wid) const;
 
 protected:
   void on_reset();
@@ -132,7 +132,7 @@ private:
   // registers; bit k of `pending` is register idx + k's write in flight, and
   // the entry frees when no bit is left.
   struct entry_t {
-    RegOpd   reg;
+    RegOpd reg;
     uint32_t cnt;
     uint64_t pending = 0;
   };
@@ -143,7 +143,7 @@ private:
     RegOpd   reg;
     uint8_t  fcsr;
     uint64_t due;
-    Track    track;
+    Track track;
   };
 
   // Where writes are tracked in the configured mode.
@@ -151,29 +151,29 @@ private:
 
   // Whether one of the warp's reference bits covers a register the
   // instruction reads or writes.
-  bool bits_busy(const instr_trace_t* trace) const;
+  bool bits_busy(const instr_trace_t *trace) const;
 
   // Whether an entry covers a register the instruction reads or writes.
-  static bool entry_hit(const entry_t& e, const instr_trace_t* trace);
+  static bool entry_hit(const entry_t &e, const instr_trace_t *trace);
 
   // Whether a table blocks the instruction, and why.
-  static Block table_block(const table_t& table, const instr_trace_t* trace);
+  static Block table_block(const table_t &table, const instr_trace_t *trace);
 
   // Whether the instruction's write needs a table entry it cannot get.
-  bool table_full(const instr_trace_t* trace) const;
+  bool table_full(const instr_trace_t *trace) const;
 
   // Aborts when the instruction issues with a hazard on a register
   // (VX_CFG_SB_HAZARD_CHECK_ENABLED).
-  void check_hazards(const instr_trace_t* trace) const;
+  void check_hazards(const instr_trace_t *trace) const;
 
   // Adds an issued write to a table, and removes a written-back register.
-  static void table_add(table_t& table, const instr_trace_t* trace);
-  static void table_remove(table_t& table, const RegOpd& reg);
+  static void table_add(table_t &table, const instr_trace_t *trace);
+  static void table_remove(table_t &table, const RegOpd &reg);
 
   // Sectored tables (VX_CFG_SB_TABLE_SECTOR > 1): the entry of a register's
   // block, and whether its block has an entry.
-  static table_t::iterator sector_entry(table_t& table, const RegOpd& reg);
-  static bool sector_live(const table_t& table, const RegOpd& reg);
+  static table_t::iterator sector_entry(table_t &table, const RegOpd &reg);
+  static bool sector_live(const table_t &table, const RegOpd &reg);
 
   std::vector<std::vector<RegMask>> in_use_regs_;
   std::vector<uint8_t> in_use_fcsr_;

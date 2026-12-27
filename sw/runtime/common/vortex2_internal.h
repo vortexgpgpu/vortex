@@ -563,7 +563,7 @@ private:
     // Lazily-loaded device/ISA caps words (read once from the CP regfile).
     uint64_t                       dev_caps_     = 0;
     uint32_t                       dev_caps_ext_ = 0;
-    uint32_t                       rf_caps_ = 0;
+    uint32_t rf_caps_ = 0;
     uint64_t                       isa_caps_     = 0;
     bool                           caps_loaded_ = false;
 
@@ -788,7 +788,7 @@ private:
     struct Symbol {
         std::string name;
         uint64_t    pc;
-        uint32_t    num_regs;
+        uint32_t num_regs;
     };
 
     Device*                              device_;
@@ -801,24 +801,24 @@ private:
 
 class Kernel : public RefCounted<Kernel> {
 public:
-    static vx_result_t create(Module* mod, uint64_t pc, uint32_t num_regs, Kernel** out);
+  static vx_result_t create(Module *mod, uint64_t pc, uint32_t num_regs, Kernel **out);
 
-    Module*  module()      { return module_; }
-    uint64_t pc()    const { return pc_; }
-    // Rx (VX_DCR_KMU_NUM_REGS); 0 = every register.
-    uint32_t num_regs() const { return num_regs_; }
+  Module *module() { return module_; }
+  uint64_t pc() const { return pc_; }
+  // Rx (VX_DCR_KMU_NUM_REGS); 0 = every register.
+  uint32_t num_regs() const { return num_regs_; }
 
-    // Warps of this kernel that fit in a core's register file at once.
-    vx_result_t max_resident_warps(uint32_t* out);
-    vx_result_t max_active_ctas(uint32_t block_size, uint32_t lmem_size, uint32_t* out);
-    vx_result_t max_occupancy_grid(uint32_t ndim, const uint32_t* global_dim,
-                                   uint32_t lmem_size, uint32_t* grid_out,
-                                   uint32_t* block_out);
-    vx_result_t get_max_block_size(uint32_t* x, uint32_t* y, uint32_t* z);
+  // Warps of this kernel that fit in a core's register file at once.
+  vx_result_t max_resident_warps(uint32_t *out);
+  vx_result_t max_active_ctas(uint32_t block_size, uint32_t lmem_size, uint32_t *out);
+  vx_result_t max_occupancy_grid(uint32_t ndim, const uint32_t *global_dim,
+                                 uint32_t lmem_size, uint32_t *grid_out,
+                                 uint32_t *block_out);
+  vx_result_t get_max_block_size(uint32_t *x, uint32_t *y, uint32_t *z);
 
 private:
     friend class RefCounted<Kernel>;
-    Kernel(Module* mod, uint64_t pc, uint32_t num_regs);
+    Kernel(Module *mod, uint64_t pc, uint32_t num_regs);
     ~Kernel();
 
     Module*  module_;
