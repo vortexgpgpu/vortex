@@ -1444,9 +1444,15 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       texArgs.stage = funct2 & 0x1;
 #ifdef VX_CFG_EXT_TEX_ENABLE
       // Descriptor-mode TEX: funct2 bit 1 names the warp's VX_CSR_TEX_DESC
-      // descriptor instead of DCR stage funct2[0]; vx_tex only, a depth
-      // compare always samples its stage.
+      // descriptor instead of DCR stage funct2[0].
+#ifdef VX_CFG_TEX_DESC_CMP_ENABLE
+      // a vx_tex_cmp names the descriptor too (its compare
+      // function then comes from the descriptor, gfx_tex_desc_decode).
+      texArgs.desc = (funct2 & VX_TEX_FUNCT2_DESC) ? 1 : 0;
+#else
+      // vx_tex only: a depth compare always samples its stage.
       texArgs.desc = (funct3 == 5 && (funct2 & VX_TEX_FUNCT2_DESC)) ? 1 : 0;
+#endif
 #endif
       instr->set_args(texArgs);
     } break;
@@ -1666,6 +1672,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       IntrLsuArgs la{(VX_CFG_XLEN == 64) ? 3u : 2u, /*stride*/ 0, offset};
       la.wide = uint8_t(words);
       instr->set_args(la);
+      instr->set_dest_count(words);
       break;
     }
     instr->set_args(IntrLsuArgs{width, /*stride*/ 0, offset});

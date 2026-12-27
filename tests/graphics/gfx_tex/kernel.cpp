@@ -207,8 +207,11 @@ __kernel void kernel_main_gather(kernel_arg_t* __UNIFORM__ arg) {
     dst_row[gx] = color;
 }
 
-// -z with -Z: the same compare issued with funct2 = 2. A compare samples the
-// stage funct2[0] names; bit 1, the descriptor select of vx_tex, is not read.
+// -z with -Z: the same compare issued with funct2 = 2 (stage 0, descriptor
+// select). On a device with descriptor-mode compare (VX_ISA_EXT_TEX_DESC_CMP)
+// the host passes the depth texture's descriptor in cmp_desc and the compare
+// samples it, with the descriptor's compare function; without it cmp_desc is 0
+// and the compare samples stage 0, bit 1 unread.
 __kernel void kernel_main_cmp_f2(kernel_arg_t* __UNIFORM__ arg) {
     uint32_t gx = blockIdx.x * blockDim.x + threadIdx.x;
     uint32_t gy = blockIdx.y * blockDim.y + threadIdx.y;
@@ -219,6 +222,9 @@ __kernel void kernel_main_cmp_f2(kernel_arg_t* __UNIFORM__ arg) {
     int32_t fv = arg->uv_bias + arg->uv_delta * (int32_t)gy;
     unsigned u, v;
     vx_tex_cmp_uv(fu, fv, cmp_layer(gx, gy), 0, true, cmp_bilinear(gx, gy), &u, &v);
+    if (arg->cmp_desc) {
+        __asm__ volatile ("csrw %0, %1" :: "i"(VX_CSR_TEX_DESC), "r"((uintptr_t)arg->cmp_desc));
+    }
     auto dst_row = reinterpret_cast<uint32_t*>(arg->dst_addr + gy * arg->dst_pitch);
     dst_row[gx] = vx_tex_cmp(2, u, v, cmp_ref_bits(gx, gy));
 }

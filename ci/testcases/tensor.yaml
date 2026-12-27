@@ -27,6 +27,16 @@ tests:
   - simx
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DITYPE=fp16 -DOTYPE=fp32
+# 64 warps of 8 threads have the warps for a 64 x 64 CTA, but its two stages
+# (20 KB) exceed the 16 KB local memory: the tiling halves the CTA to fit.
+- id: sgemm_tcu-3-w64
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [32]
+  app: sgemm_tcu
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=64 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DITYPE=fp16 -DOTYPE=fp32
+  args: -m 64 -n 64 -k 64
 - id: sgemm_tcu-4
   via: blackbox
   drivers:

@@ -43,19 +43,50 @@
 // The tiling follows the WMMA tile, which changes with the warp size, toward
 // CUTLASS's 64 x 64 x 32 CTA. The K block is 32 deep at every warp size (but see kKT). The
 // CTA is 64 x 64 when its WMMA tiles fit the core's warps, one tile per warp
-// (at 32-thread warps, 4 x 4 warps of 16 x 16 need 16 warps); otherwise the
-// longer side is halved, M first on a tie, until they fit. A warp holds one
-// accumulator: the TCU reads it from fixed registers, so a second would cost a
-// register copy per MMA. -DWM, -DWN and -DKT override.
+// (at 32-thread warps, 4 x 4 warps of 16 x 16 need 16 warps), and its two
+// shared-memory stages fit the core's local memory (64 warps of 8 threads have
+// the warps for 64 x 64 but 16 KB of it); otherwise the longer side is halved,
+// M first on a tie, until both fit. A warp holds one accumulator: the TCU reads
+// it from fixed registers, so a second would cost a register copy per MMA.
+// -DWM, -DWN and -DKT override.
+//
+// Where the stage copy (8 B a thread and access) would not split a K block of
+// 32 evenly over the CTA's threads in whole rows, as with a sparse A's half
+// rows on few warps, the K block is the nearest one that does and fits: deeper
+// first, then shallower.
 namespace sgemm_tile {
 using cfg = vortex::tensor::wmma_config_t<VX_CFG_NUM_THREADS, vortex::tensor::ITYPE, vortex::tensor::OTYPE>;
 constexpr uint32_t kCtaTarget = 64, kKTarget = 32;
 constexpr uint32_t at_least_1(uint32_t x) { return x ? x : 1; }
-// (WM << 16) | WN: halve the longer CTA side until WM x WN warps fit.
+constexpr uint32_t kElemBytes = uint32_t(sizeof(vortex::tensor::ITYPE::dtype));
+// The local memory a wm x wn CTA requests with K blocks of kt tiles: two
+// stages of A's and B's rows, padded (main.cpp's smem_size).
+constexpr uint32_t stage_bytes(uint32_t wm, uint32_t wn, uint32_t kt) {
+  return 2 * (wm * cfg::tileM + wn * cfg::tileN) * (kt * cfg::tileK + PAD) * kElemBytes;
+}
+constexpr bool splits(uint32_t threads, uint32_t rows, uint32_t row_bytes) {
+  return row_bytes % 8 == 0 && row_bytes >= 8 && threads % (row_bytes / 8) == 0 && rows % (threads / (row_bytes / 8)) == 0;
+}
+constexpr bool kt_fits(uint32_t wm, uint32_t wn, uint32_t kt) {
+  const uint32_t threads = wm * wn * VX_CFG_NUM_THREADS;
+  const uint32_t row_bytes = kt * cfg::tileK * kElemBytes;
+  return splits(threads, wn * cfg::tileN, row_bytes) && splits(threads, wm * cfg::tileM, row_bytes / (SPARSE ? 2 : 1)) && stage_bytes(wm, wn, kt) <= VX_CFG_LMEM_SIZE;
+}
+constexpr uint32_t fit_kt(uint32_t wm, uint32_t wn, uint32_t kt) {
+  return kt_fits(wm, wn, kt) ? kt : kt_fits(wm, wn, 2 * kt)            ? 2 * kt
+                                : kt_fits(wm, wn, 4 * kt)              ? 4 * kt
+                                : (kt >= 2 && kt_fits(wm, wn, kt / 2)) ? kt / 2
+                                : (kt >= 4 && kt_fits(wm, wn, kt / 4)) ? kt / 4
+                                                                       : kt;
+}
+constexpr uint32_t kKT0 = at_least_1(kKTarget / cfg::tileK);
+// (WM << 16) | WN: halve the longer CTA side until WM x WN warps and the
+// stages, at the K block they would take, fit.
 constexpr uint32_t fit(uint32_t wm, uint32_t wn, uint32_t warps) {
-  return (wm * wn <= warps || (wm == 1 && wn == 1)) ? ((wm << 16) | wn)
-       : (wn == 1 || (wm > 1 && wm * cfg::tileM >= wn * cfg::tileN)) ? fit(wm / 2, wn, warps)
-       : fit(wm, wn / 2, warps);
+  return ((wm * wn <= warps && stage_bytes(wm, wn, fit_kt(wm, wn, kKT0)) <= VX_CFG_LMEM_SIZE) || (wm == 1 && wn == 1))
+             ? ((wm << 16) | wn)
+         : (wn == 1 || (wm > 1 && wm * cfg::tileM >= wn * cfg::tileN)) ? fit(wm / 2, wn, warps)
+                                                                       : fit(wm, wn / 2, warps);
 }
 constexpr uint32_t kFit = fit(at_least_1(kCtaTarget / cfg::tileM), at_least_1(kCtaTarget / cfg::tileN),
                               VX_CFG_NUM_WARPS);
@@ -74,26 +105,7 @@ constexpr uint32_t kWN = sgemm_tile::kFit & 0xffff;
 #ifdef KT
 constexpr uint32_t kKT = KT;
 #else
-// Where the stage copy (8 B a thread and access) would not split a K block of
-// 32 evenly over the CTA's threads in whole rows, as with a sparse A's half
-// rows on few warps, the nearest K block that does: deeper first, then
-// shallower.
-namespace sgemm_tile {
-constexpr uint32_t kThreads = kWM * kWN * VX_CFG_NUM_THREADS;
-constexpr bool splits(uint32_t rows, uint32_t row_bytes) {
-  return row_bytes % 8 == 0 && row_bytes >= 8 && kThreads % (row_bytes / 8) == 0
-      && rows % (kThreads / (row_bytes / 8)) == 0;
-}
-constexpr bool kt_splits(uint32_t kt) {
-  const uint32_t row_bytes = kt * cfg::tileK * uint32_t(sizeof(vortex::tensor::ITYPE::dtype));
-  return splits(kWN * cfg::tileN, row_bytes) && splits(kWM * cfg::tileM, row_bytes / (SPARSE ? 2 : 1));
-}
-constexpr uint32_t fit_kt(uint32_t kt) {
-  return kt_splits(kt) ? kt : kt_splits(2 * kt) ? 2 * kt : kt_splits(4 * kt) ? 4 * kt
-       : (kt >= 2 && kt_splits(kt / 2)) ? kt / 2 : (kt >= 4 && kt_splits(kt / 4)) ? kt / 4 : kt;
-}
-} // namespace sgemm_tile
-constexpr uint32_t kKT = sgemm_tile::fit_kt(sgemm_tile::at_least_1(sgemm_tile::kKTarget / sgemm_tile::cfg::tileK));
+constexpr uint32_t kKT = sgemm_tile::fit_kt(kWM, kWN, sgemm_tile::kKT0);
 #endif
 
 typedef struct {

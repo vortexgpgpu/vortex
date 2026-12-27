@@ -122,8 +122,8 @@ void cleanup() {
     if (dst_buffer)  vx_buffer_release(dst_buffer);
     if (kernel)  vx_kernel_release(kernel);
     if (module_) vx_module_release(module_);
-    if (queue)   vx_queue_release(queue);
-    vx_device_dump_perf(device, stdout);
+    if (queue)
+      vx_queue_release(queue);
     vx_device_release(device);
   }
 }
@@ -248,6 +248,9 @@ int main(int argc, char *argv[]) {
       ++errors;
     }
   }
+
+  // the performance report (VORTEX_PROFILING): a report that fails fails the run
+  RT_CHECK(vx_device_dump_perf(device, stdout));
 
   // cleanup
   std::cout << "cleanup" << std::endl;
