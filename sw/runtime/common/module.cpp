@@ -291,7 +291,7 @@ vx_result_t Kernel::max_resident_warps(uint32_t *out) {
   if (!out)
     return VX_ERR_INVALID_VALUE;
   auto *dev = module_->device();
-  uint64_t nw = 0, rows = 0, parts = 0, set_regs = 0;
+  uint64_t nw = 0, rows = 0, parts = 0, align = 0, set_regs = 0;
   vx_result_t r;
   if ((r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS)
     return r;
@@ -299,9 +299,11 @@ vx_result_t Kernel::max_resident_warps(uint32_t *out) {
     return r;
   if ((r = dev->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS)
     return r;
+  if ((r = dev->query_caps(VX_CAPS_REG_FILE_ALIGN, &align)) != VX_SUCCESS)
+    return r;
   if ((r = dev->query_caps(VX_CAPS_NUM_RV_REGS, &set_regs)) != VX_SUCCESS)
     return r;
-  *out = (uint32_t)gpr_fit_warps(nw, rows, parts, set_regs, num_regs_);
+  *out = (uint32_t)gpr_fit_warps(nw, rows, parts, set_regs, align, num_regs_);
   return VX_SUCCESS;
 }
 

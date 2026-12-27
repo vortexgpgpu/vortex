@@ -28,7 +28,7 @@ extern "C" vx_result_t vx_device_max_occupancy_grid(vx_device_h dev,
         !grid_out || !block_out) return VX_ERR_INVALID_VALUE;
 
     uint64_t num_threads = 0, num_warps = 0;
-    uint64_t rf_rows = 0, rf_parts = 0, rv_regs = 0;
+    uint64_t rf_rows = 0, rf_parts = 0, rf_align = 0, rv_regs = 0;
     auto r = vx_device_query(dev, VX_CAPS_NUM_THREADS, &num_threads);
     if (r != VX_SUCCESS) return r;
     r = vx_device_query(dev, VX_CAPS_NUM_WARPS, &num_warps);
@@ -37,6 +37,9 @@ extern "C" vx_result_t vx_device_max_occupancy_grid(vx_device_h dev,
     if (r != VX_SUCCESS)
       return r;
     r = vx_device_query(dev, VX_CAPS_REG_FILE_PARTS, &rf_parts);
+    if (r != VX_SUCCESS)
+      return r;
+    r = vx_device_query(dev, VX_CAPS_REG_FILE_ALIGN, &rf_align);
     if (r != VX_SUCCESS)
       return r;
     r = vx_device_query(dev, VX_CAPS_NUM_RV_REGS, &rv_regs);
@@ -48,7 +51,7 @@ extern "C" vx_result_t vx_device_max_occupancy_grid(vx_device_h dev,
     // register (the whole set, VX_CAPS_NUM_RV_REGS). A kernel that uses fewer
     // fits more warps; vx_kernel_max_occupancy_grid sizes its block to them.
     // With the default register file that is every warp of the core.
-    const uint64_t warps = vx::gpr_fit_warps(num_warps, rf_rows, rf_parts, rv_regs, 0);
+    const uint64_t warps = vx::gpr_fit_warps(num_warps, rf_rows, rf_parts, rv_regs, rf_align, 0);
 
     // One block fills a core: NUM_THREADS lanes on axis 0, the warps on
     // axis 1. A 1D launch has no axis 1, so fold the warp count onto axis 0 —

@@ -136,13 +136,16 @@ uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
 // rows of a warp that runs with every register
 static constexpr uint32_t GPR_SET_REGS = MAX_NUM_REGS;
 
-static_assert(VX_CFG_GPR_ROWS >= GPR_SET_REGS && VX_CFG_GPR_ROWS % 4 == 0,
-              "invalid VX_CFG_GPR_ROWS");
+// A warp's set is allocated in units of GPR_ALIGN registers: a whole row of
+// every register bank, and at least a register group of 4 (VX_gpu_pkg).
+static constexpr uint32_t GPR_ALIGN = (VX_CFG_NUM_GPR_BANKS > 4) ? VX_CFG_NUM_GPR_BANKS : 4;
+
+static_assert(VX_CFG_GPR_ROWS >= GPR_SET_REGS && VX_CFG_GPR_ROWS % GPR_ALIGN == 0 && GPR_SET_REGS % GPR_ALIGN == 0, "invalid VX_CFG_GPR_ROWS");
 
 uint32_t CtaDispatcher::fitting_warps(uint32_t num_regs) const {
   // 0 is every register (the KMU refuses a count above the set); a warp
-  // takes whole rows of 4
-  uint32_t regs = (num_regs == 0) ? GPR_SET_REGS : (num_regs + 3) / 4 * 4;
+  // takes whole units of GPR_ALIGN registers
+  uint32_t regs = (num_regs == 0) ? GPR_SET_REGS : (num_regs + GPR_ALIGN - 1) / GPR_ALIGN * GPR_ALIGN;
   uint32_t fit = (VX_CFG_GPR_ROWS / regs) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS);
   if (fit > num_warps_) {
     fit = num_warps_;

@@ -304,13 +304,14 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     `STATIC_ASSERT ((GPR_ROWS >= GPR_SET_REGS) && ((GPR_ROWS % 4) == 0), ("invalid VX_CFG_GPR_ROWS"))
     // R, 1..GPR_SET_REGS: the KMU and the raster launch take a DCR count of 0,
     // or one above the set, as the whole set (kmu_num_regs). A warp takes R
-    // rounded up to whole rows of 4, so it fits iff R <= the rows of its set
-    // rounded down to a multiple of 4.
+    // rounded up to a multiple of GPR_ALIGN (whole rows of every bank), so it
+    // fits iff R <= the rows of its set rounded down to that multiple.
+    `STATIC_ASSERT (((GPR_ROWS % GPR_ALIGN) == 0) && ((GPR_SET_REGS % GPR_ALIGN) == 0), ("invalid VX_CFG_GPR_ROWS"))
     localparam KREQ_W = KMU_NUM_REGS_BITS;
     wire [KREQ_W-1:0] kreq_r = kmu_req.num_regs;
     wire [`VX_CFG_NUM_WARPS-1:0] warp_fits;
     for (genvar w = 0; w < `VX_CFG_NUM_WARPS; ++w) begin : g_warp_fits
-        assign warp_fits[w] = (32'(kreq_r) <= 32'((GPR_ROWS / (w / GPR_NC + 1)) & ~3));
+        assign warp_fits[w] = (32'(kreq_r) <= 32'((GPR_ROWS / (w / GPR_NC + 1)) & ~(GPR_ALIGN - 1)));
     end
 
     gpr_layout_t gpr_layout_r;
@@ -321,7 +322,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             gpr_layout_r.size4   <= GPR_SET_W'(GPR_SET_REGS / 4);
         end else if (layout_load) begin
             warp_fits_r          <= warp_fits;
-            gpr_layout_r.size4   <= GPR_SET_W'((32'(kreq_r) + 32'd3) >> 2);
+            gpr_layout_r.size4   <= GPR_SET_W'(((32'(kreq_r) + 32'(GPR_ALIGN - 1)) & ~32'(GPR_ALIGN - 1)) >> 2);
         end
     end
     assign gpr_layout = gpr_layout_r;

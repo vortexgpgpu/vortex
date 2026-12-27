@@ -42,12 +42,13 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     // every warp of the collector (the default VX_CFG_GPR_ROWS) the bases are
     // static, slot * NUM_RV_REGS, and a bank row is {slot, register}. A smaller
     // file packs the sets at slot * R (gpr_layout, R from VX_DCR_KMU_NUM_REGS).
-    // R is a multiple of 4, so a register's bank is still its number's low bits.
+    // R is a multiple of GPR_ALIGN registers (a whole row of every bank), so a
+    // register's bank is still its number's low bits.
     localparam GPR_FULL         = (`VX_CFG_GPR_ROWS >= RV_REGS * PER_OPC_WARPS);
     localparam BANK_ROWS        = `VX_CFG_GPR_ROWS / NUM_BANKS;
     localparam ROW_W            = `CLOG2(BANK_ROWS);
     localparam BANK_SIZE        = (SIMD_COUNT == 1) ? BANK_ROWS : (SIMD_COUNT << ROW_W);
-    `STATIC_ASSERT (NUM_BANKS <= 4, ("register sets are 4-register aligned"))
+    `STATIC_ASSERT (GPR_FULL || ((GPR_ALIGN % NUM_BANKS) == 0), ("register sets must span whole bank rows"))
     localparam BANK_ADDR_WIDTH  = `CLOG2(BANK_SIZE);
 
     localparam REG_REM_BITS     = NUM_REGS_BITS - BANK_SEL_BITS;
@@ -122,11 +123,13 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
         end
         `UNUSED_VAR (gpr_layout)
     end else begin : g_packed_base
-        // base = slot * R, in bank rows (R / NUM_BANKS each)
+        // base = slot * R, in bank rows (R / NUM_BANKS each, whole rows as R
+        // is a multiple of GPR_ALIGN)
+        wire [ROW_W-1:0] set_rows = ROW_W'((32'(gpr_layout.size4) * 4) / NUM_BANKS);
         reg [PER_OPC_WARPS-1:0][ROW_W-1:0] slot_base_r;
         always_ff @(posedge clk) begin
             for (integer i = 0; i < PER_OPC_WARPS; ++i) begin
-                slot_base_r[i] <= ROW_W'(i * gpr_layout.size4 * (4 / NUM_BANKS));
+                slot_base_r[i] <= ROW_W'(i * set_rows);
             end
         end
         assign req_reg_in = req_addr_in;

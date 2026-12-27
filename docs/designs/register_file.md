@@ -60,7 +60,7 @@ the warps whose register sets fit at the running kernel's count.
 | knob | default | meaning |
 |---|---|---|
 | `VX_CFG_NUM_RV_REGS` | 64 | registers per thread: 64, 128 or 256 |
-| `VX_CFG_GPR_ROWS` | `NUM_RV_REGS × ⌈warps per issue slice / NUM_OPCS⌉` | warp-register rows per collector; a multiple of 4 and at least `NUM_RV_REGS` (the dispatcher asserts both at elaboration) |
+| `VX_CFG_GPR_ROWS` | `NUM_RV_REGS × ⌈warps per issue slice / NUM_OPCS⌉` | warp-register rows per collector; a multiple of `GPR_ALIGN = max(4, NUM_GPR_BANKS)` and at least `NUM_RV_REGS` (a `VX_config.toml` rule; the dispatcher also asserts both at elaboration) |
 | `VX_CFG_SB_TABLE_SIZE` | `NUM_RV_REGS / 8` up to 128 registers, else 12 | scoreboard entries per warp (§3.7) |
 | `VX_CFG_SB_TABLE_SECTOR` | 8 | registers per scoreboard entry |
 
@@ -95,7 +95,7 @@ because the note counts whole windows.
 |---|---|---|
 | `-mllvm -riscv-vortex-max-regs=N` | compiler | the register budget; every kernel flow passes the device's count ([register_windows.md §2.8](register_windows.md)). A smaller budget raises occupancy on a smaller file |
 | VXSYMTAB `regs` field | [`vxbin.h`](../../sw/common/vxbin.h), [`vxbin.py`](../../sw/kernel/scripts/vxbin.py) | per kernel, `named / 4` (6 bits); 0 for an image without a note or one naming more than 252 registers (the whole set) |
-| `VX_CAPS_REG_FILE_ROWS`, `VX_CAPS_REG_FILE_PARTS` | [`vortex2.h`](../../sw/runtime/include/vortex2.h) | `GPR_ROWS` and NC, from the command processor's `GPU_RF_CAPS` register (`0x038`: `GPR_ROWS / 4` in bits 10:0, collectors in bits 17:11); 0 if the device does not report them |
+| `VX_CAPS_REG_FILE_ROWS`, `VX_CAPS_REG_FILE_PARTS`, `VX_CAPS_REG_FILE_ALIGN` | [`vortex2.h`](../../sw/runtime/include/vortex2.h) | `GPR_ROWS`, NC and `GPR_ALIGN`, from the command processor's `GPU_RF_CAPS` register (`0x038`: `GPR_ROWS / 4` in bits 10:0, collectors in bits 17:11, `log2(GPR_ALIGN / 4)` in bits 21:18); 0 if the device does not report them (4 for the alignment) |
 | `VX_CAPS_NUM_RV_REGS` | `vortex2.h` | registers per thread of the device |
 | `vx_kernel_get_max_block_size`, `vx_kernel_max_active_ctas`, `vx_kernel_max_occupancy_grid` | `vortex2.h` | the largest block, the resident CTAs, and the grid with the most resident warps, for the kernel's count (`vx::gpr_fit_warps`) |
 | `vx_device_max_occupancy_grid` | `vortex2.h` | the same for a kernel that uses every register |
@@ -151,7 +151,8 @@ than its kernel names; a simulation assertion flags the second case.
 ### 3.5 ⑤ CTA dispatcher: fit and layout
 
 When it accepts a CTA from idle (`layout_load`), the dispatcher latches the
-fit mask `warp_fits_r` and the layout `gpr_layout.size4 = ⌈R / 4⌉`. Every
+fit mask `warp_fits_r` and the layout `gpr_layout.size4`, R rounded up to
+whole units of `GPR_ALIGN` registers, in groups of 4. Every
 CTA of a launch carries the same count, so the layout changes only at a new
 launch. It places warps only in free fitting slots, and asserts that the CTA
 and its cluster fit (the runtime has checked it, §3.3).
@@ -213,9 +214,11 @@ have).
 
 ### 3.8 ⑧ Operand collector and register banks
 
-A register's bank row is its warp's set base plus the register's upper bits
-(4 banks, so a register's bank is its number's low 2 bits, and R is a
-multiple of 4).
+A register's bank row is its warp's set base plus the register's upper bits.
+A set is allocated in units of `GPR_ALIGN = max(4, NUM_GPR_BANKS)`
+registers, a whole row of every bank, so every set starts at a bank-row
+boundary and a register's bank is its number's low bits whatever the base (a
+30-register kernel takes 32 rows with 8 banks).
 
 - **Full file** (the default `GPR_ROWS`): the base is `slot × NUM_RV_REGS`,
   so the row is the concatenation {slot, register / 4}, formed before the bank
@@ -285,9 +288,9 @@ default configurations have full files, so occupancy never drops there.
 - **DCR writes from another queue during a launch** (the DCR proxy) can
   change the KMU's count; the layout is latched at the layout load, so the
   change reaches only the next launch.
-- **`VX_CFG_GPR_ROWS` constraints** (a multiple of 4, at least one full set)
-  are checked by `VX_cta_dispatch` at elaboration, not by the configuration
-  rules of `VX_config.toml`.
+- **`VX_CFG_GPR_ROWS` constraints** (a multiple of `GPR_ALIGN`, at least one
+  full set) are a `VX_config.toml` rule, and `VX_cta_dispatch` and SimX assert
+  them at elaboration.
 
 ## 6. How is it checked and configured?
 

@@ -171,6 +171,14 @@ rule = "expr: (1 << clog2($VX_CFG_ISSUE_WIDTH)) == $VX_CFG_ISSUE_WIDTH"
 error = "VX_CFG_ISSUE_WIDTH must be a power of two"
 
 [[check]]
+# A register's bank is its number's low bits, and a warp's register set is
+# allocated in whole rows of every bank, at least 4 registers (GPR_ALIGN in
+# VX_gpu_pkg.sv): the register file holds whole sets of that unit and at least
+# one full set.
+rule = "expr: $VX_CFG_NUM_GPR_BANKS >= 1 and (1 << clog2($VX_CFG_NUM_GPR_BANKS)) == $VX_CFG_NUM_GPR_BANKS and $VX_CFG_NUM_RV_REGS % max(4, $VX_CFG_NUM_GPR_BANKS) == 0 and $VX_CFG_GPR_ROWS >= $VX_CFG_NUM_RV_REGS and $VX_CFG_GPR_ROWS % max(4, $VX_CFG_NUM_GPR_BANKS) == 0"
+error = "VX_CFG_NUM_GPR_BANKS must be a power of two dividing VX_CFG_NUM_RV_REGS, and VX_CFG_GPR_ROWS a multiple of max(4, VX_CFG_NUM_GPR_BANKS) holding at least VX_CFG_NUM_RV_REGS"
+
+[[check]]
 rule = "expr: $VX_CFG_SB_TABLE_SECTOR in (1, 2, 4, 8, 16, 32, 64)"
 error = "VX_CFG_SB_TABLE_SECTOR must be a power of two up to 64"
 

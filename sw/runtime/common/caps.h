@@ -118,6 +118,9 @@ inline bool decode_caps(uint64_t dev_caps, uint32_t dev_caps_ext, uint64_t isa_c
   case VX_CAPS_REG_FILE_PARTS:
     *out = (rf_caps >> 31) ? 0 : (rf_caps >> 11) & 0x7F;
     return true;
+  case VX_CAPS_REG_FILE_ALIGN:
+    *out = 4ull << ((rf_caps >> 31) ? 0 : (rf_caps >> 18) & 0xF);
+    return true;
   default:
     return false;
   }

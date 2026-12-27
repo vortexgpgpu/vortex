@@ -38,7 +38,7 @@ static vx_result_t check_launch_admission(Device *device, Kernel *kernel, uint32
   if (ndim == 0) {
     return VX_SUCCESS;
   }
-  uint64_t nt = 0, nw = 0, lmem_cap = 0, rows = 0, parts = 0, set_regs = 0;
+  uint64_t nt = 0, nw = 0, lmem_cap = 0, rows = 0, parts = 0, align = 0, set_regs = 0;
   vx_result_t r;
   if ((r = device->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS)
     return r;
@@ -49,6 +49,8 @@ static vx_result_t check_launch_admission(Device *device, Kernel *kernel, uint32
   if ((r = device->query_caps(VX_CAPS_REG_FILE_ROWS, &rows)) != VX_SUCCESS)
     return r;
   if ((r = device->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_REG_FILE_ALIGN, &align)) != VX_SUCCESS)
     return r;
   if ((r = device->query_caps(VX_CAPS_NUM_RV_REGS, &set_regs)) != VX_SUCCESS)
     return r;
@@ -65,7 +67,7 @@ static vx_result_t check_launch_admission(Device *device, Kernel *kernel, uint32
     return VX_SUCCESS;
   }
   const uint64_t regs = kernel ? kernel->num_regs() : 0;
-  const uint64_t fit = gpr_fit_warps(nw, rows, parts, set_regs, regs);
+  const uint64_t fit = gpr_fit_warps(nw, rows, parts, set_regs, align, regs);
   const uint64_t cta_warps = (block_size + nt - 1) / nt;
   if (cta_warps * cluster_ctas > fit) {
     return VX_ERR_OUT_OF_RESOURCES;

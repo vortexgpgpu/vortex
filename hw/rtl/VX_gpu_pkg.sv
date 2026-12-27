@@ -163,6 +163,11 @@ package VX_gpu_pkg;
     // Register-file layout of the running kernel: a warp's set is size4 * 4
     // rows of x registers (VX_DCR_KMU_NUM_REGS).
     localparam GPR_SET_W = `CLOG2(GPR_SET_REGS / 4 + 1);
+    // A warp's set is allocated in units of GPR_ALIGN registers: a whole row
+    // of every register bank, and at least a register group of 4. A set then
+    // starts at a bank-row boundary, so a register's bank is its number's low
+    // bits whatever the set's base.
+    localparam GPR_ALIGN = (`VX_CFG_NUM_GPR_BANKS > 4) ? `VX_CFG_NUM_GPR_BANKS : 4;
     typedef struct packed {
         logic [GPR_SET_W-1:0] size4;
     } gpr_layout_t;

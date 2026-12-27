@@ -74,7 +74,14 @@ uint32_t gpu_dev_caps_ext() {
 uint32_t gpu_rf_caps() {
   constexpr uint32_t collectors = VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS;
   static_assert(VX_CFG_GPR_ROWS / 4 < 2048 && collectors < 128, "GPU_RF_CAPS fields overflow");
-  return (uint32_t(VX_CFG_GPR_ROWS / 4) & 0x7FF) | ((collectors & 0x7F) << 11);
+  // a warp's register set is allocated in whole rows of every bank, at
+  // least 4 registers (VX_gpu_pkg GPR_ALIGN)
+  constexpr uint32_t align = (VX_CFG_NUM_GPR_BANKS > 4) ? VX_CFG_NUM_GPR_BANKS : 4;
+  uint32_t align_log2 = 0;
+  while ((4u << align_log2) < align) {
+    ++align_log2;
+  }
+  return (uint32_t(VX_CFG_GPR_ROWS / 4) & 0x7FF) | ((collectors & 0x7F) << 11) | ((align_log2 & 0xF) << 18);
 }
 uint64_t gpu_isa_caps() {
     return  (uint64_t(VX_CFG_MISA_EXT) << 32)
