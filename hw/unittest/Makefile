@@ -150,6 +150,11 @@ run-cp:
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
 	$(MAKE) -C fma_unit run
+	$(MAKE) -C fma_unit clean
+	$(MAKE) -C fma_unit run FLEN=64 LATENCY=8
+	$(MAKE) -C fma_unit clean
+	$(MAKE) -C fma_unit run FLEN=64 LATENCY=12
+	$(MAKE) -C fma_unit clean
 	$(MAKE) -C fdiv_unit run
 	$(MAKE) -C fsqrt_unit run
 	$(MAKE) -C fdiv_unit clean

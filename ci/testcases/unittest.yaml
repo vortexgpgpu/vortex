@@ -393,6 +393,14 @@ tests:
     run: "make -C hw/unittest/tlb_l2 run OPTS=--fair"
     xlen: [64]
     touches: [hw/rtl/vm, hw/unittest/tlb_l2]
+  # The same bench on a 4-port cluster TLB with 2 MB entries in the set array:
+  # every port's lookup, response arbiter and set-array copy, and the shared
+  # miss station's one allocation per cycle.
+  - id: hw-tlb-l2-ports4
+    via: script
+    run: "make -C hw/unittest/tlb_l2 clean; CONFIGS='-DVX_CFG_L2_TLB_NUM_PORTS=4 -DVX_CFG_L2_TLB_MEGA_IN_SET=1' make -C hw/unittest/tlb_l2 run OPTS=--fair"
+    xlen: [64]
+    touches: [hw/rtl/vm, hw/unittest/tlb_l2]
   # The dMMU under one hot page: once the page's walk lands and the requests
   # parked on it drain, every lane's access must take the hit path. A hit that
   # joined the page's live miss-station entry whether or not its lane had
@@ -423,7 +431,8 @@ tests:
   # Stream arbiters over more than 1.5x MAX_FANOUT requests become trees of
   # slices; a last slice narrower than the arbiter's other side must keep every
   # request on its own output and select. The system shapes reach only a few of
-  # these slice shapes.
+  # these slice shapes. Eight more harnesses hold a row-granted output ready in
+  # some cycles only and check FAIR_EPOCH's bound on an input's wait.
   - id: hw-stream-arb
     via: script
     run: "make -C hw/unittest/stream_arb run"

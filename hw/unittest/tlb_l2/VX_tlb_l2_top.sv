@@ -63,7 +63,10 @@ module VX_tlb_l2_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     assign id_width = 8'(IDW);
 
     VX_tlb_bus_if #(.ID_WIDTH (TLB_SOCKET_ID_WIDTH))   socket_if [NS] ();
-    VX_tlb_bus_if #(.ID_WIDTH (TLB_SOCKET_ID_WIDTH + arb_sel_bits(NS, 1))) l2_client_if ();
+    // As VX_cluster: lookup port p arbitrates sockets p, p + L2_TLB_NUM_PORTS, ...
+    localparam PORT_IN = `CDIV(NS, L2_TLB_NUM_PORTS);
+    localparam L2_IDW  = TLB_SOCKET_ID_WIDTH + arb_sel_bits(PORT_IN, 1);
+    VX_tlb_bus_if #(.ID_WIDTH (L2_IDW)) l2_client_if [L2_TLB_NUM_PORTS] ();
     VX_tlb_bus_if #(.ID_WIDTH (L2_TLB_SLOT_WIDTH))     l2_ptw_if ();
 
     for (genvar i = 0; i < NS; ++i) begin : g_sockets
@@ -82,16 +85,37 @@ module VX_tlb_l2_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         assign socket_if[i].rsp_ready = rsp_ready[i];
     end
 
-    VX_tlb_bus_arb #(
-        .NUM_INPUTS  (NS),
-        .ID_WIDTH_IN (TLB_SOCKET_ID_WIDTH),
-        .OUT_BUF     (3)
-    ) tlb_cluster_arb (
-        .clk        (clk),
-        .reset      (reset),
-        .bus_in_if  (socket_if),
-        .bus_out_if (l2_client_if)
-    );
+    for (genvar p = 0; p < L2_TLB_NUM_PORTS; ++p) begin : g_port
+        VX_tlb_bus_if #(.ID_WIDTH (TLB_SOCKET_ID_WIDTH)) port_if [PORT_IN] ();
+        for (genvar j = 0; j < PORT_IN; ++j) begin : g_in
+            localparam CLIENT = j * L2_TLB_NUM_PORTS + p;
+            if (CLIENT < NS) begin : g_client
+                assign port_if[j].req_valid = socket_if[CLIENT].req_valid;
+                assign port_if[j].req_data  = socket_if[CLIENT].req_data;
+                assign socket_if[CLIENT].req_ready = port_if[j].req_ready;
+                assign socket_if[CLIENT].rsp_valid = port_if[j].rsp_valid;
+                assign socket_if[CLIENT].rsp_data  = port_if[j].rsp_data;
+                assign port_if[j].rsp_ready = socket_if[CLIENT].rsp_ready;
+            end else begin : g_idle
+                assign port_if[j].req_valid = 1'b0;
+                assign port_if[j].req_data  = '0;
+                assign port_if[j].rsp_ready = 1'b1;
+                `UNUSED_VAR (port_if[j].req_ready)
+                `UNUSED_VAR (port_if[j].rsp_valid)
+                `UNUSED_VAR (port_if[j].rsp_data)
+            end
+        end
+        VX_tlb_bus_arb #(
+            .NUM_INPUTS  (PORT_IN),
+            .ID_WIDTH_IN (TLB_SOCKET_ID_WIDTH),
+            .OUT_BUF     (3)
+        ) tlb_cluster_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (port_if),
+            .bus_out_if (l2_client_if[p])
+        );
+    end
 
     VX_tlb_flush_if l2_flush_if ();
     VX_tlb_flush_if ptw_flush_if ();
@@ -102,7 +126,7 @@ module VX_tlb_l2_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire l2_empty, ptw_empty;
 
     VX_tlb_l2 #(
-        .ID_WIDTH (TLB_SOCKET_ID_WIDTH + arb_sel_bits(NS, 1))
+        .ID_WIDTH (L2_IDW)
     ) l2tlb (
         .clk       (clk),
         .reset     (reset),
