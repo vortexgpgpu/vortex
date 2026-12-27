@@ -242,7 +242,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
 - **[Register windows](docs/designs/register_windows.md) (`VX_CFG_NUM_RV_REGS` 64/128/256), in every build.** `vx_rwin`, `vx_rpfx`
   name up to 256 registers in 32-bit instructions; 64 by default. Every kernel flow compiles for the count, without a clean.
-  *Why:* More state in registers: SimX regression, XLEN 32, -18.4% cycles in sum at 64 registers, -18.8% at 256 (2026-12-26).
+  *Why:* More state in registers: SimX regression at 64 registers vs master, Σ cycles -15.2% (XLEN 32), -16.4% (XLEN 64).
 
 ### Changed
 
@@ -254,7 +254,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   file, which windows extend to 256; the f registers' rows become general registers. The F/D ISA tests run on x registers.
 - **[`vx_wmma` and `vx_wgmma` name their register groups](docs/designs/tensor_core_wgmma_engine.md#21-instructions).** They
   replace the fixed-register forms (`funct7` 2, `funct3` 0/1, now illegal); the compiler allocates the fragments. *Why:*
-  `sgemm_tcu`, 256 registers: 1,281,153 to 945,730 cycles, 608,784 to 456,208 instructions (SimX, 2026-12-26).
+  SimX at 64 registers vs master: `sgemm_tcu_wg` -24.7% (XLEN 32) and -25.5% (XLEN 64) cycles; `sgemm_tcu` within 2%.
 - **`h100` and `a100` model the 64K-register file** (`VX_CFG_NUM_RV_REGS=256`, `VX_CFG_GPR_ROWS=512`; the `h200` profiles too).
   8, 16, 32 or 64 warps are resident at 256, 128, 64 or 32 registers. *Why:* The parts' occupancy; 1-SM `sgemm` at 64
   registers keeps 32 warps and takes 8% to 16% more cycles, as on the parts.

@@ -423,10 +423,15 @@ profiles) trades warps resident for registers per thread
 ([register_file.md](register_file.md)). The register-pressure kernels of §6.1
 are the workloads where more registers pay.
 
-Snapshot, 2026-12-26 (SimX, 103 regression tests per XLEN, against master
-with 32 registers and the F registers): windows at 64 registers take 18.4 %
-(XLEN 32) and 20.3 % (XLEN 64) fewer cycles in sum, 4.7 % and 2.9 % in
-geomean; at 256 registers 18.8 % and 21.2 %.
+Snapshot, 2026-12-27 (SimX; the branch tip's suites, f15ceafba with dogfood
+re-measured on 407266efd, toolchain v3.0.14, against master 6377255ae with
+32 registers and the F registers on v3.0.13; the 83 regression tests both
+run): windows at 64 registers take 15.17 % (XLEN 32) and 16.38 % (XLEN 64)
+fewer cycles in sum, 3.38 % and 1.33 % in geomean; at 256 registers 15.73 %
+and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
+7.45 % (XLEN 32) and 4.15 % (XLEN 64) lower. The GEMMs: `sgemm` -9.8 % and
+-10.6 %, `sgemm_tcu_wg` -24.7 % and -25.5 %; `sgemm_tcu` is +0.25 % cycles
+(-4.05 % instructions) at XLEN 32 and -2.00 % at XLEN 64.
 
 ## 5. What are its limits?
 
