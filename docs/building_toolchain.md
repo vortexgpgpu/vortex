@@ -439,15 +439,15 @@ target. POCL ingests OpenCL-C (and, with SPIR-V enabled,
 SPIR-V via `clCreateProgramWithIL`) and dispatches to the
 Vortex runtime.
 
-> **Branch:** `vortex-zfinx-max-regs` (`026544de8`), which prebuilt v3.0.14 builds: `vortex_3.1` (`ce09dd5b0`)
-> plus the Zfinx kernel library (`rv32ima_zfinx`/`ilp32`, `rv64ima_zdinx`/`lp64`) and the device's register count
-> (`VX_CAPS_NUM_RV_REGS` → `-mllvm -riscv-vortex-max-regs`, ahead of `POCL_VORTEX_CFLAGS`, and part of the program
-> build hash). A PoCL without it builds F-extension kernels, whose FP loads, stores and moves trap on the device. Since
-> `e6df1d510` it programs the TEX unit in texels (`VX_DCR_TEX_DIM`, DCR `0x042`), as Vortex has
-> read that DCR since `f2d4c7edc`. It also carries `vortex_3.x`'s atomics, fence and
-> TEX-descriptor commits (`49593dcdc`, `7fac914a7`, `471f88096`, forward-ported), so it holds
-> everything `vortex_3.x` has. A PoCL without `e6df1d510` writes log2 dimensions there, so the
-> TEX unit samples a 16x16 image as 4x4.
+> **Branch:** `vortex-v3013-zfinx-max-regs` (`5e1edf49d`), which prebuilts v3.0.14 and v3.0.15 bundle: v3.0.13's PoCL
+> (`7ce9eaadd`) plus the Zfinx kernel library (`rv32ima_zfinx`/`ilp32`, `rv64ima_zdinx`/`lp64`) and the device's
+> register count (`VX_CAPS_NUM_RV_REGS` → `-mllvm -riscv-vortex-max-regs`, ahead of `POCL_VORTEX_CFLAGS`, and part of
+> the program build hash). A PoCL without it builds F-extension kernels, whose FP loads, stores and moves trap on the
+> device. Since `e6df1d510` it programs the TEX unit in texels (`VX_DCR_TEX_DIM`, DCR `0x042`), as Vortex has read
+> that DCR since `f2d4c7edc`. It also carries `vortex_3.x`'s atomics, fence and TEX-descriptor commits (`49593dcdc`,
+> `7fac914a7`, `471f88096`, forward-ported as `92035876f`, `93d6ef97b`, `6b98cc8d4`), so it holds everything
+> `vortex_3.x` has. `vortex_3.1`'s sinpi/cospi/tanpi and exp10 commits (`ce09dd5b0`, `7fc8be86e`) are not in it. A
+> PoCL without `e6df1d510` writes log2 dimensions there, so the TEX unit samples a 16x16 image as 4x4.
 >
 > **v3.0 baseline:** POCL 7.0 derived from
 > `upstream/release_6_0`. Includes the SPIR-V ingestion path
@@ -465,7 +465,7 @@ POCL consumes Vortex through its install tree (`$VORTEX_PATH`) via
 `vortex-kernel.pc` exist under `$VORTEX_PATH/lib/pkgconfig/`.
 
 ```bash
-git clone --branch vortex-zfinx-max-regs --recursive https://github.com/vortexgpgpu/pocl
+git clone --branch vortex-v3013-zfinx-max-regs --recursive https://github.com/vortexgpgpu/pocl
 cd pocl
 mkdir build && cd build
 
@@ -696,8 +696,8 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > `ci/toolchain_prebuilt.sh --mesa`. This section documents the
 > manual build for maintainers.
 
-> **Branch:** `vortexpipe-zfinx-max-regs-v3013` of `github.com/vortexgpgpu/mesa` (`e05f9e7`), which
-> prebuilt v3.0.14 builds: the v3.0.13 Mesa (`530f10e`) plus Zfhmin, the Zfinx ABI and the device's
+> **Branch:** `vortexpipe-v3013-zfinx-only` of `github.com/vortexgpgpu/mesa` (`d43e187`), which
+> prebuilts v3.0.14 and v3.0.15 bundle: the v3.0.13 Mesa (`530f10e`) plus the Zfinx ABI and the device's
 > register count (`-march=rv32ima_zfinx`/`rv64ima_zdinx`, `ilp32`/`lp64`, `-riscv-vortex-max-regs` from
 > `VX_CAPS_NUM_RV_REGS`, the count in the shader cache key), and the RTU ray operands in `a0`–`a7`.
 >
@@ -736,7 +736,7 @@ the Vortex build dir first so `vortex-runtime.pc` is on
 `PKG_CONFIG_PATH`.
 
 ```bash
-git clone --branch vortexpipe-zfinx-max-regs-v3013 https://github.com/vortexgpgpu/mesa.git mesa_vortex
+git clone --branch vortexpipe-v3013-zfinx-only https://github.com/vortexgpgpu/mesa.git mesa_vortex
 cd mesa_vortex
 
 # Put the Vortex LLVM's llvm-config first so meson selects it.
