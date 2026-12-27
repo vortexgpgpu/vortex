@@ -26,7 +26,7 @@
 //                     rtcache and DXA ports, its misses on the third tlb_bus
 //     VX_tlb_bus_arb : folds the MMUs' miss ports into the cluster fabric
 //   per cluster:
-//     VX_tlb_bus_arb : folds all sockets' miss ports -> the L2 TLB client bus
+//     VX_tlb_bus_arb : folds all sockets' miss ports -> the L2 TLB client bus (one arb per lookup port)
 //     VX_tlb_l2      : shared L2 TLB
 //   at the device (topologically identical at one cluster):
 //     VX_tlb_bus_arb : folds the clusters' L2-TLB miss buses -> the walker
@@ -544,20 +544,56 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // ========================================================================
     // Cluster TLB + walker tail
     // ========================================================================
-    VX_tlb_bus_if #(.ID_WIDTH (TLB_CLUSTER_ID_WIDTH)) l2_client_if ();
+    VX_tlb_bus_if #(.ID_WIDTH (TLB_CLUSTER_ID_WIDTH)) l2_client_if [L2_TLB_NUM_PORTS] ();
     // one cluster's L2-TLB miss bus, as the device arb's input array
     VX_tlb_bus_if #(.ID_WIDTH (L2_TLB_SLOT_WIDTH))    dev_ptw_in_if [1] ();
 
-    VX_tlb_bus_arb #(
-        .NUM_INPUTS  (NS),
-        .ID_WIDTH_IN (TLB_SOCKET_ID_WIDTH),
-        .OUT_BUF     (3)
-    ) tlb_cluster_arb (
-        .clk        (clk),
-        .reset      (reset),
-        .bus_in_if  (per_socket_tlb_bus_if),
-        .bus_out_if (l2_client_if)
-    );
+    if (L2_TLB_NUM_PORTS == 1) begin : g_tlb_arb
+        VX_tlb_bus_arb #(
+            .NUM_INPUTS  (NS),
+            .ID_WIDTH_IN (TLB_SOCKET_ID_WIDTH),
+            .OUT_BUF     (3)
+        ) tlb_cluster_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (per_socket_tlb_bus_if),
+            .bus_out_if (l2_client_if[0])
+        );
+    end else begin : g_tlb_port_arbs
+        // As VX_cluster: lookup port p arbitrates sockets p, p + L2_TLB_NUM_PORTS, ...
+        for (genvar p = 0; p < L2_TLB_NUM_PORTS; ++p) begin : g_port
+            VX_tlb_bus_if #(.ID_WIDTH (TLB_SOCKET_ID_WIDTH))
+                port_tlb_bus_if [L2_TLB_PORT_INPUTS] ();
+            for (genvar j = 0; j < L2_TLB_PORT_INPUTS; ++j) begin : g_in
+                localparam CLIENT = j * L2_TLB_NUM_PORTS + p;
+                if (CLIENT < NS) begin : g_client
+                    assign port_tlb_bus_if[j].req_valid = per_socket_tlb_bus_if[CLIENT].req_valid;
+                    assign port_tlb_bus_if[j].req_data  = per_socket_tlb_bus_if[CLIENT].req_data;
+                    assign per_socket_tlb_bus_if[CLIENT].req_ready = port_tlb_bus_if[j].req_ready;
+                    assign per_socket_tlb_bus_if[CLIENT].rsp_valid = port_tlb_bus_if[j].rsp_valid;
+                    assign per_socket_tlb_bus_if[CLIENT].rsp_data  = port_tlb_bus_if[j].rsp_data;
+                    assign port_tlb_bus_if[j].rsp_ready = per_socket_tlb_bus_if[CLIENT].rsp_ready;
+                end else begin : g_idle
+                    assign port_tlb_bus_if[j].req_valid = 1'b0;
+                    assign port_tlb_bus_if[j].req_data  = '0;
+                    assign port_tlb_bus_if[j].rsp_ready = 1'b1;
+                    `UNUSED_VAR (port_tlb_bus_if[j].req_ready)
+                    `UNUSED_VAR (port_tlb_bus_if[j].rsp_valid)
+                    `UNUSED_VAR (port_tlb_bus_if[j].rsp_data)
+                end
+            end
+            VX_tlb_bus_arb #(
+                .NUM_INPUTS  (L2_TLB_PORT_INPUTS),
+                .ID_WIDTH_IN (TLB_SOCKET_ID_WIDTH),
+                .OUT_BUF     (3)
+            ) tlb_port_arb (
+                .clk        (clk),
+                .reset      (reset),
+                .bus_in_if  (port_tlb_bus_if),
+                .bus_out_if (l2_client_if[p])
+            );
+        end
+    end
 
     wire l2tlb_empty, ptw_empty;
 

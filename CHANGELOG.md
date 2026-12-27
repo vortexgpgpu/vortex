@@ -9,8 +9,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Descriptor-mode depth compare (`VX_CFG_TEX_DESC_CMP_ENABLE`, default on).** A `vx_tex_cmp` may name the warp's descriptor;
+  the compare function rides in three free texstate filter bits. No added state.
+  *Why:* shadow samples of any shader stage stay on the TEX unit (texbench `o_cmp`); ≈0 LUT (Beacon tex).
 - **`VORTEX_PROFILING=all` (`blackbox.sh --perf=all`).** One run reports every MPM class the device has, core first.
   *Why:* Each class needed its own run; every class counts during the run, so one read-out suffices.
+- **[Cluster TLB lookup ports](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2) (`VX_CFG_L2_TLB_NUM_PORTS`,
+  1; rtx5080: 4, with uTLB 16 and 2 MB set entries).** *Why:* one lookup a clock capped random texture fetch at 16 SMs;
+  4096² random fetch 7.9× → 2.55× of the RTX 5080 (SimX, 2026-12-26), +7.2K LUT per cluster TLB (Beacon `vm`).
 - **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2)
   (`VX_CFG_L2_TLB_MEGA_IN_SET`, off).** *Why:* Past the 8-entry superpage array every 2 MB miss walked. A 4096² random
   texture fetch at 16 SMs (rtx5080, SimX, 2026-12-25) ran 19.7× faster, for +1.0K LUT (Beacon `vm`).
@@ -414,6 +420,16 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
+  *Why:* An app that made any `vx_*` legacy call (e.g. `vx_dcr_write` from `dxa.h`) never destroyed its device or SimX model.
+- **A SimX MMU lane's client buffer and input stage are two registered 2-entry stages, as in the RTL.** *Why:* one
+  4-entry queue returned a freed slot a cycle early, so lanes reached the D-cache more aligned than in the RTL;
+  `sim_tensor:wmma-sparse` SimX-RTL gap -5.73% to -1.91%.
+- **[Trap CSR reads ahead of a trap](docs/designs/trap_and_exception_foundation.md#32--issue).** A `csrr mcause` or `mepc`
+  reads the value from before a younger trap or MRET; without C, misaligned jumps wait too. *Why:* the trap's ALU write
+  overtook a read queued in the SFU (`trap_war`), on SimX and rtlsim.
+- **SimX: closing a device ends its running launch.** *Why:* A host that released its handles after a hung kernel
+  (CP poll timeout) hung forever in `vx_device_release`, waiting for the kernel.
 - **SimX DCR cache flush.** As in the RTL, each core's flush injector sends a token into its dcache, which forwards it to
   the L2, L3 and memory; only the caches that forward nothing are walked. *Why:* SimX walked every level on each core's
   read and memory missed the tokens' reads: `cache_ways`, 2 cores: 126 to 154 reads (RTL 154).
@@ -475,6 +491,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* A load on another port could read an old value while the store was still waiting in the input arbiter.
 - **[Barrier ordering past a D-cache port's request stage](docs/designs/barrier_unit.md).**
   *Why:* With more than four ports, a load on another port could read an old value while the store waited in a port's stage.
+- **[A barrier without VM waits only for its warp's LSU blocks at a link or a shared D-cache](docs/designs/barrier_unit.md).**
+  *Why:* Another workgroup reading without a pause on other blocks held the barrier for as long as it read
+  (case: `regression:bar-vis-block-stream`).
 - **Regression test selection (`amo`, `dogfood`).** A `-t`/`-x` name the build does not run exits nonzero and lists the tests.
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
@@ -612,6 +631,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   [cache_subsystem.md](docs/designs/cache_subsystem.md) §7.
 - **`CACHE_LAZY_FAIR` states the progress bound it gives.** At 0 (the default) a data-less fill of a lazy-fetch cache
   waits as long as memory responses arrive back to back. Case: `unittest:cache-lazy-fair` (stream mode).
+- **A core's wait for its L1 cache is bounded where a socket has two or more caches; it could stop a program on the RTL.**
+  Every 1,024 cycles a cache first serves the cores that waited through all of them (up to 12 cores per cache). SimX places
+  cores as the RTL, so its cycles move on every build with two caches or more. Case: `regression:bar-vis-shared-two-dcaches-fair`.
 - **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding its extension does not define (a
   TFU function past tanh, a misaligned `vx_flw.q` register) ran in the RTL and aborted SimX; both now raise mcause 2. Cases:
   `trap-illegal{,-tfu,-ext}`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.

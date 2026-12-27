@@ -64,7 +64,12 @@ it are easy to get wrong:
 **The L1s are socket-resident, not per-core.** [VX_mem_unit.sv](../../hw/rtl/core/VX_mem_unit.sv)
 instantiates no cache at all — it only exposes `dcache_bus_if`. Both L1s live in
 [VX_socket.sv](../../hw/rtl/VX_socket.sv) and are shared by up to `SOCKET_SIZE`
-cores through `VX_cache_cluster`'s per-request arbiter.
+cores through `VX_cache_cluster`'s per-request arbiter. With two or more caches
+in the cluster, core j uses cache j % caches, and the arbiter grants one row of
+cores (one core per cache) per cycle. With up to 12 cores per cache, every 1,024
+cycles the cores that held a request for a cache through all of them are served
+first, so a request waits at most 2 × 1,024 cycles and then rows − 1 of its
+cache's transfers.
 
 **The socket-to-L2 trunk runs through `VX_graphics`**, which peels the OM
 aperture off the stream and re-merges the remainder toward L2.
