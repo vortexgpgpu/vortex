@@ -33,9 +33,9 @@ public:
 
   int run();
 
-  // End the simulation for good: a run() in progress returns after its
-  // current cycle, and later ones after their first. For a host going away
-  // with a launch still running (see SimPlatform::shutdown).
+  // End the simulation: a run() in progress returns after its current cycle,
+  // and later ones on this processor after their first. For a host going away
+  // with a launch still running, at close or exit (see SimPlatform::shutdown).
   void shutdown();
 
   // Advance the simulator by one cycle. On the first call after a

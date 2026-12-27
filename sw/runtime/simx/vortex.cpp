@@ -86,21 +86,28 @@ public:
       std::lock_guard<std::mutex> g(g_open_mu);
       g_open.erase(std::remove(g_open.begin(), g_open.end(), this), g_open.end());
     }
-    if (future_.valid()) {
-      future_.wait();
-    }
+    // A host can release a device with its launch still running: one that
+    // stopped waiting on a hung kernel (the CP poll timeout) and carries on.
+    // Nothing can read that launch's results any more, so closing the device
+    // ends it, as a driver tears down a context it destroys, instead of
+    // waiting for a kernel that may never finish.
+    this->end_running_launch("close");
     for (auto& kv : host_regions_)
       free(reinterpret_cast<void*>(kv.first));
     host_regions_.clear();
   }
 
-  // At exit: end a launch still running on the simulation thread and join it.
-  void end_running_launch() {
-    if (future_.valid() && future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-      std::fprintf(stderr, "[VXDRV] exit: ending a launch still running\n");
-      processor_.shutdown();
-      future_.wait();
+  // At close or exit: end a launch still running on the simulation thread
+  // and join it. A launch that already ended is only joined.
+  void end_running_launch(const char *when) {
+    if (!future_.valid()) {
+      return;
     }
+    if (future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+      std::fprintf(stderr, "[VXDRV] %s: ending a launch still running\n", when);
+      processor_.shutdown();
+    }
+    future_.wait();
   }
 
   int init() {
@@ -370,7 +377,7 @@ namespace {
 void end_running_launches() {
   std::lock_guard<std::mutex> g(g_open_mu);
   for (auto *dev : g_open) {
-    dev->end_running_launch();
+    dev->end_running_launch("exit");
   }
 }
 } // namespace

@@ -104,16 +104,23 @@ Dirty at decode, whether or not it raises a flag. Both the `FS` check and the
 Dirty update happen at decode, so any CSR access to `mstatus` stalls its warp
 at decode until the CSR request fires.
 
-Trap uops and `MRET` read the scoreboard bit `XREG_2`; CSR writes to
-`mstatus`, `mtvec` and `mepc` write it.
+Trap uops, `MRET` and, without C, the jumps and branches that can trap read
+the scoreboard bit `XREG_2`. Every CSR access to `mstatus`, `mtvec`, `mepc`
+and `mcause`, a read as well as a write, writes it.
 
 ### 3.2 ② Issue
 
-`XREG_2` makes a trap or `MRET` wait for the warp's earlier writes to those
-CSRs, so a handler's `csrw mepc` lands before its `MRET` reads it. A
-misaligned-target trap comes from an ordinary jump or branch, which does not
-read `XREG_2`: a jump right after the warp's own `mtvec` write can trap
-through the previous `mtvec`.
+`XREG_2` makes a trap or `MRET` wait for the warp's earlier accesses to those
+CSRs. A handler's `csrw mepc` lands before its `MRET` reads it (RAW). A
+`csrr mcause` or `csrr mepc` right before a trap reads the value from before
+the trap (WAR): the read executes in the CSR unit, behind the SFU's queue, and
+the trap in the ALU, which would otherwise run ahead of it and overwrite the
+CSR first (`tests/regression/trap_war`). Without C, a jump or taken branch to
+a misaligned target traps. The PC is then 4-byte aligned, so only a `JALR`,
+or a `JAL` or branch whose offset has bit 1 set, can reach one: those read
+`XREG_2` too. Compiled code has no such `JAL` or branch, and a `JALR` waits
+only when a trap-CSR access is still in flight. With C none of them traps and
+none waits.
 
 ### 3.3 ③ Branch unit raises
 

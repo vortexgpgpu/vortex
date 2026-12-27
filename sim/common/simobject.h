@@ -291,12 +291,13 @@ public:
   template <typename Stop, typename Obj, typename Busy>
   void run_until(Stop&& stop, const std::vector<Obj*>& voters, Busy&& busy);
 
-  // End the simulation for good: a run_until() in progress, on any thread,
-  // returns after the cycle it is in, busy or not, and every later one after
-  // its first cycle. For a host that is going away with a launch still running
-  // (a process exiting while a kernel hangs, or after it stopped waiting on
-  // one), as a driver tears down the context of a dying process: nothing reads
-  // the launch's results.
+  // End the simulation of this elaboration: a run_until() in progress, on any
+  // thread, returns after the cycle it is in, busy or not, and every later one
+  // after its first cycle, until finalize(). For a host that is going away
+  // with a launch still running (a process exiting while a kernel hangs, or
+  // closing the device after it stopped waiting on one), as a driver tears
+  // down a context: nothing reads the launch's results. A device elaborated
+  // after finalize() runs normally.
   void shutdown() { shutdown_.store(true, std::memory_order_release); }
   bool is_shutdown() const { return shutdown_.load(std::memory_order_acquire); }
 
@@ -2126,7 +2127,9 @@ inline void SimPlatform::cleanup() {
   sync_edge_.clear();
   num_domains_ = 1;
   cycles_ = 0;
-  // A later initialize() elaborates and parallelizes afresh.
+  // A shutdown ended the runs of the elaboration just destroyed; a later
+  // initialize() elaborates, parallelizes and runs afresh.
+  shutdown_.store(false, std::memory_order_release);
   mt_init_done_ = false;
   mt_max_threads_ = std::numeric_limits<uint32_t>::max();
   topo_validated_ = false;

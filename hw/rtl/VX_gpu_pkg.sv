@@ -2947,7 +2947,11 @@ package VX_gpu_pkg;
 `else
     localparam CLUSTER_NUM_TLB_PORTS = NUM_SOCKETS;
 `endif
-    localparam TLB_CLUSTER_ID_WIDTH  = TLB_SOCKET_ID_WIDTH + arb_sel_bits(CLUSTER_NUM_TLB_PORTS, 1);
+    // Socket s (the cluster unit MMU at s = NUM_SOCKETS) feeds cluster TLB
+    // lookup port s % L2_TLB_NUM_PORTS, through that port's arbiter.
+    localparam L2_TLB_NUM_PORTS      = `VX_CFG_L2_TLB_NUM_PORTS;
+    localparam L2_TLB_PORT_INPUTS    = `CDIV(CLUSTER_NUM_TLB_PORTS, L2_TLB_NUM_PORTS);
+    localparam TLB_CLUSTER_ID_WIDTH  = TLB_SOCKET_ID_WIDTH + arb_sel_bits(L2_TLB_PORT_INPUTS, 1);
     localparam L2_TLB_SLOT_WIDTH     = `CLOG2(`VX_CFG_L2_TLB_MSHR_SIZE);
     // Device-level walker: cluster L2-TLB miss buses arb into one walker.
     localparam TLB_DEV_ID_WIDTH      = L2_TLB_SLOT_WIDTH + arb_sel_bits(`VX_CFG_NUM_CLUSTERS, 1);
