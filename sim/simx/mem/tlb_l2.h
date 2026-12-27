@@ -49,7 +49,7 @@ public:
   SimPortIn<TlbRsp> PtwRspIn;
 
   // client_ports[c]: the lookup port client c's socket feeds.
-  L2Tlb(const SimContext& ctx, const char* name, const std::vector<uint32_t>& client_ports);
+  L2Tlb(const SimContext &ctx, const char *name, const std::vector<uint32_t> &client_ports);
   ~L2Tlb();
 
 
@@ -97,10 +97,10 @@ private:
 
   uint32_t num_clients_;
   uint32_t num_sets_;
-  std::vector<uint32_t> client_port_;                 // [client] lookup port
-  std::vector<std::vector<uint32_t>> port_clients_;   // [port] its clients, ascending
-  std::vector<uint32_t> rr_client_;                   // [port] next client index to try
-  uint32_t rr_miss_ = 0;    // first port the next miss allocation tries
+  std::vector<uint32_t> client_port_;               // [client] lookup port
+  std::vector<std::vector<uint32_t>> port_clients_; // [port] its clients, ascending
+  std::vector<uint32_t> rr_client_;                 // [port] next client index to try
+  uint32_t rr_miss_ = 0;                            // first port the next miss allocation tries
   uint32_t rr_walk_ = 0;    // first MSHR entry the next walk issue tries
 
   std::vector<std::vector<Entry>> sets_;   // [set][way], 4KB (+ 2 MB with L2_TLB_MEGA_IN_SET) entries
@@ -109,7 +109,7 @@ private:
   // Lookup pipe per port: entries carry their ready-cycle so a lookup
   // completes VX_CFG_L2_TLB_LATENCY ticks after acceptance, one per tick.
   std::vector<std::queue<std::pair<uint64_t, TlbReq>>> pipe_;
-  std::vector<std::queue<TlbRsp>> rsp_q_;  // per port: one response per tick
+  std::vector<std::queue<TlbRsp>> rsp_q_; // per port: one response per tick
 
   PerfStats perf_;
 
