@@ -500,7 +500,7 @@ tests:
   drivers:
   - simx
   tier: apps
-  known_issue: "Zfinx toolchain gap: the prebuilt Mesa vortexpipe compiles shaders for rv32imaf/ilp32f with F registers; it needs a rebuild for Zfinx (ilp32) in the prebuilt toolchain"
+  known_issue: "not yet run on the v3.0.14 toolchain, whose Mesa vortexpipe compiles shaders for Zfinx (ilp32): it needs the PowerVR SDK and an X11 Mesa"
   needs:
   - pvr_sdk
   xlen:
