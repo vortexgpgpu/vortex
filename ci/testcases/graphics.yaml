@@ -1246,7 +1246,7 @@ tests:
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -E -M -o null
 # Owned under 4x MSAA: each sample is tested and written, and the shader writes
-# the samples that passed early-Z (FRAG_MASK[7:4]).
+# the samples that passed early-Z (FRAG_ZMASK).
 - id: gfx_raster-msaa-earlyz-write
   via: blackbox
   drivers:
@@ -2182,15 +2182,24 @@ tests:
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -f 17 -z 3 -o null
-# A compare issued with funct2 bit 1 set in a descriptor-mode build: bit 1
-# selects the descriptor for vx_tex only, so the compare still samples stage 0
-# on both models (decode of vx_tex_cmp in descriptor mode).
+# A compare issued with funct2 bit 1 set names the warp's descriptor
+# (VX_CFG_TEX_DESC_CMP_ENABLE, default on): the compare function comes from the
+# descriptor while stage 0 holds its complement, checked against the software
+# shadow sampler. Knob off, bit 1 is not read and the compare samples stage 0.
 - id: model_parity-tex-cmp-desc
   driver: rtlsim
   via: blackbox
   app: gfx_tex
   xlen: [32]
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -f 17 -z 3 -Z -o null
+  touches: [sim/simx/decode.cpp, hw/rtl/core/VX_decode.sv, hw/rtl/tex/VX_tex_desc.sv, sw/common/gfx_tex_desc.h, tests/graphics/gfx_tex]
+- id: model_parity-tex-cmp-desc-off
+  driver: rtlsim
+  via: blackbox
+  app: gfx_tex
+  xlen: [32]
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_DESC_CMP_DISABLE
   args: -f 17 -z 3 -Z -o null
   touches: [sim/simx/decode.cpp, hw/rtl/core/VX_decode.sv, tests/graphics/gfx_tex]
 - id: model_parity-tex-npot

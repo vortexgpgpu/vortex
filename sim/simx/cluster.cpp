@@ -281,16 +281,32 @@ public:
   #else
     uint32_t num_tlb_clients = num_l1_tlb_clients + num_unit_tlb_clients;
     const uint32_t num_cluster_mmus = 0;
-  #endif
+#endif
+    // Socket s (and the cluster unit MMU after the sockets) feeds lookup port
+    // s % L2_TLB_NUM_PORTS, through that port's arbiter.
+    std::vector<uint32_t> tlb_client_port(num_tlb_clients);
+    for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
+      for (uint32_t k = 0; k < SOCKET_NUM_L1_MMUS; ++k) {
+        tlb_client_port.at(sockets_.at(s)->l1_tlb_client() + k) = s % VX_CFG_L2_TLB_NUM_PORTS;
+      }
+#ifdef SIMX_SOCKET_UNIT_MMU
+      tlb_client_port.at(sockets_.at(s)->unit_tlb_client()) = s % VX_CFG_L2_TLB_NUM_PORTS;
+#endif
+    }
+#ifdef SIMX_CLUSTER_UNIT_MMU
+    tlb_client_port.at(gfx_tlb_client) = sockets_per_cluster % VX_CFG_L2_TLB_NUM_PORTS;
+#endif
     snprintf(sname, 100, "%s-l2tlb", name.c_str());
-    l2tlb_ = L2Tlb::Create(sname, num_tlb_clients);
+    l2tlb_ = L2Tlb::Create(sname, tlb_client_port);
 
     // A socket's MMUs share a TLB bus arbiter, and the sockets (and the
-    // cluster unit MMU) share the cluster's; each registers the request and
-    // the response, and the cluster's is a wire with one port. A miss leaves
+    // cluster unit MMU) share their port's; each registers the request and
+    // the response, and a port's is a wire with one input. A miss leaves
     // after its miss station's issue register and these stages, a fill after
     // the L2 TLB's response register (its rsp_q_ hop) and these stages.
-    const uint32_t cluster_arb_stages = (sockets_per_cluster + num_cluster_mmus > 1) ? 1 : 0;
+    const uint32_t tlb_port_inputs =
+        (sockets_per_cluster + num_cluster_mmus + VX_CFG_L2_TLB_NUM_PORTS - 1) / VX_CFG_L2_TLB_NUM_PORTS;
+    const uint32_t cluster_arb_stages = (tlb_port_inputs > 1) ? 1 : 0;
     const uint32_t socket_link_stages = 1 + cluster_arb_stages;
 
     // A socket MMU's miss/fill link crosses from the socket's execution
@@ -308,13 +324,13 @@ public:
         bind_tlb_link(socket, k, socket->l1_tlb_client() + k);
       }
     }
-  #ifdef SIMX_SOCKET_UNIT_MMU
+#ifdef SIMX_SOCKET_UNIT_MMU
     for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
       auto& socket = sockets_.at(s);
       bind_tlb_link(socket, SOCKET_UMMU_IDX, socket->unit_tlb_client());
     }
-  #endif
-  #ifdef SIMX_CLUSTER_UNIT_MMU
+#endif
+#ifdef SIMX_CLUSTER_UNIT_MMU
     // Cluster unit MMU: between the rcache / ocache memory ports and the L2,
     // so those caches are virtually tagged. Its TLB is the cluster TLB's last
     // client. Like the socket unit MMU, each response leaves through a
@@ -328,7 +344,7 @@ public:
     // Its tlb_bus joins at the cluster arbiter, past the socket's.
     gfx_mmu_->TlbMissOut.bind(&l2tlb_->ReqIn.at(gfx_tlb_client), 1 + cluster_arb_stages);
     l2tlb_->RspOut.at(gfx_tlb_client).bind(&gfx_mmu_->TlbFillIn, cluster_arb_stages);
-  #endif
+#endif
 
 #endif
 
@@ -652,6 +668,8 @@ public:
     for (auto &socket : sockets_) {
       socket->set_satp(value);
     }
+    // The commit flushes every TLB level, the shared one included.
+    l2tlb_->flush();
   #ifdef SIMX_CLUSTER_UNIT_MMU
     // The rcache and ocache are virtually tagged: a satp commit flushes the
     // cluster unit TLB and invalidates them. The ocache writes through, and a
@@ -764,9 +782,11 @@ public:
     }
   }
 
-  bool dcache_flush_done() const {
+  bool dcache_flush_done(uint32_t core_id) const {
     for (auto& socket : sockets_) {
-      if (!socket->dcache_flush_done()) return false;
+      if (!socket->dcache_flush_done(core_id)) {
+        return false;
+      }
     }
     return true;
   }
@@ -822,20 +842,12 @@ public:
   }
 #endif
 
-  void l2_flush_begin(uint32_t fence_op) {
-    l2cache_->flush_begin(fence_op);
-  }
-
   SimPortIn<MemReq>& cp_mem_req_in() {
     return *l2cache_->core_req_in.at(L2_CP_IDX);
   }
 
   SimPortOut<MemRsp>& cp_mem_rsp_out() {
     return *l2cache_->core_rsp_out.at(L2_CP_IDX);
-  }
-
-  bool l2_flush_done() const {
-    return l2cache_->flush_done();
   }
 
   Core* get_core(uint32_t idx) const {
@@ -976,8 +988,8 @@ void Cluster::dcache_flush_begin(uint32_t fence_op) {
   impl_->dcache_flush_begin(fence_op);
 }
 
-bool Cluster::dcache_flush_done() const {
-  return impl_->dcache_flush_done();
+bool Cluster::dcache_flush_done(uint32_t core_id) const {
+  return impl_->dcache_flush_done(core_id);
 }
 
 void Cluster::icache_flush_begin() {
@@ -1008,20 +1020,12 @@ void Cluster::rtcache_flush_begin() { impl_->rtcache_flush_begin(); }
 bool Cluster::rtcache_flush_done() const { return impl_->rtcache_flush_done(); }
 #endif
 
-void Cluster::l2_flush_begin(uint32_t fence_op) {
-  impl_->l2_flush_begin(fence_op);
-}
-
 SimPortIn<MemReq>& Cluster::cp_mem_req_in() {
   return impl_->cp_mem_req_in();
 }
 
 SimPortOut<MemRsp>& Cluster::cp_mem_rsp_out() {
   return impl_->cp_mem_rsp_out();
-}
-
-bool Cluster::l2_flush_done() const {
-  return impl_->l2_flush_done();
 }
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE

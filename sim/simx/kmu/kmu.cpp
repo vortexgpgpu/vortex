@@ -67,7 +67,6 @@ void Kmu::on_reset() {
   running_         = false;
   blocked_         = false;
   cta_id_          = 0;
-  rr_ptr_          = 0;
   cluster_locked_  = false;
   cluster_core_    = 0;
   group_origin_[0] = group_origin_[1] = group_origin_[2] = 0;
@@ -75,6 +74,11 @@ void Kmu::on_reset() {
   inflight_.assign(inflight_.size(), 0);
   idle_ready_.assign(idle_ready_.size(), true);
   tail_seen_ = true;
+  // The round-robin pointer is device state: the RTL launch routers clear it
+  // only on device reset, so a launch starts where the last one stopped.
+  if (!SimPlatform::instance().launch_resetting()) {
+    rr_ptr_ = 0;
+  }
 }
 
 void Kmu::dcr_write(uint32_t addr, uint32_t value) {

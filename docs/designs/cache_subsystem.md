@@ -64,7 +64,12 @@ it are easy to get wrong:
 **The L1s are socket-resident, not per-core.** [VX_mem_unit.sv](../../hw/rtl/core/VX_mem_unit.sv)
 instantiates no cache at all — it only exposes `dcache_bus_if`. Both L1s live in
 [VX_socket.sv](../../hw/rtl/VX_socket.sv) and are shared by up to `SOCKET_SIZE`
-cores through `VX_cache_cluster`'s per-request arbiter.
+cores through `VX_cache_cluster`'s per-request arbiter. With two or more caches
+in the cluster, core j uses cache j % caches, and the arbiter grants one row of
+cores (one core per cache) per cycle. With up to 12 cores per cache, every 1,024
+cycles the cores that held a request for a cache through all of them are served
+first, so a request waits at most 2 × 1,024 cycles and then rows − 1 of its
+cache's transfers.
 
 **The socket-to-L2 trunk runs through `VX_graphics`**, which peels the OM
 aperture off the stream and re-merges the remainder toward L2.
@@ -786,6 +791,12 @@ The dcache flush waits for the core's stores to leave the LSU:
 assign dcr_flush_dcache_if.req = dcr_flush_if.req && store_drained;
 ```
 
+Under VM or with an L1 link, a store can still be parked in the core's dMMU
+lanes or crossing the link, where a token on another lane would overtake it, so
+the request also waits for those lanes (`dcache_path_drained`) and the dcache's
+input stages; the start is then latched until the request drops, since the
+token's own trip makes the lanes busy again.
+
 The icache is flushed at all because a kernel re-loaded to the same virtual
 address after a `CACHE_FLUSH` would otherwise execute stale lines from the
 previous launch. The host issues `CMD_CACHE_FLUSH` after every kernel launch — see
@@ -1117,11 +1128,22 @@ closely enough to be a parity oracle:
 mem_ports, write_back, write_reponse, mshr_size, latency, repl_policy, is_llc`
 (`write_reponse` is misspelled in the source). `bypass` mirrors RTL `PASSTHRU`.
 
-**SimX's flush is not a shortcut.** `flush_begin(fence_op)` only *arms* the
-walk, under the flush token's rule (`owes_walk`): every level above the point
-of coherence walks, and the shared last-level cache, the point of coherence of
-a device-scope flush, no-ops and keeps its lines. The real work is
-`processFlush()`, called every tick, which:
+**SimX's DCR flush takes the RTL's path.** The `CACHE_FLUSH` write arms a
+`DcrFlush` injector on each of a core's flush lanes
+([dcr_flush.h](../../sim/simx/mem/dcr_flush.h)), the twin of `VX_dcr_flush`:
+once the core's stores have drained (and, under VM or an L1 link, its dMMU
+lanes and links, [§6.1](#61-the-trigger-and-the-fan-out-tree)), it sends a flush token behind
+the core's requests, and takes the token's answer off the port's response wire.
+The dcache serves the token with its own round ([§6.4](#64-vx_cache_init--the-flush-sequencer))
+and forwards one token per memory port, so the L2 and L3 flush through their
+rounds and memory reads each port's first line, as in the RTL. A core's
+`CACHE_FLUSH` read returns once its tokens are answered. The caches that do not
+forward (`FLUSH_FORWARD=0`: icache, tcache, rtcache, rcache, ocache) are walked
+from the host instead, started by the write. `flush_begin(fence_op)` only
+*arms* such a walk, under the flush token's rule (`owes_walk`): every level
+above the point of coherence walks, and the shared last-level cache, the point
+of coherence of a device-scope flush, no-ops and keeps its lines. The real work
+is `processFlush()`, called every tick, which:
 
 1. refuses to start while `pending_fill_reqs_ != 0 || !pipe_req_.empty() ||
    !mshr_.empty()` — the same drain barrier as the RTL's `STATE_WAIT1`, and for the

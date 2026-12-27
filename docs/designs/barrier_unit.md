@@ -111,18 +111,22 @@ responses can return after the barrier. Unsent requests from other warps
 in the same blocks can still delay it.
 
 A store can leave the LSU before it reaches memory. A local-memory row
-engine must finish the last bank pass of the store. With a pipelined L1
-link or virtual memory, both modes also wait for the core's data request
-path to drain, so a load on another lane cannot overtake a stalled
-store. When cores share a D-cache, or share the uncached path when the
-D-cache is off, both modes also wait for this core's stores to leave the
-per-lane input arbiters, even with zero link latency. Other cores need not
-be idle. A D-cache with more than four ports takes a store into a port's
-request stage, where a later request on another port can still reach the
-bank first; there both modes wait until the bank has taken the stores of
-the warp's LSU blocks, whether or not cores share the D-cache. That wait
-looks at stores only, in the D-cache and at the warp's blocks' ports, and
-requests of other blocks never delay it; the LSU's own drain is as before.
+engine must finish the last bank pass of the store. With virtual memory,
+both modes also wait until no request of the core waits at its D-cache
+ports and its data request path has drained, so a load on another lane
+cannot overtake a stalled store; other warps of the core can delay the
+release for as long as they keep sending. Without virtual memory, both
+modes wait for the warp's LSU blocks only. With a pipelined L1 link,
+they wait until those blocks' links hold none of their requests and
+responses, loads included. When cores share a D-cache, or share the
+uncached path when the D-cache is off, they wait until none of the
+blocks' stores waits at their ports or in the per-lane input arbiters,
+even with zero link latency. Other cores need not be idle. A D-cache
+with more than four ports takes a store into a port's request stage,
+where a later request on another port can still reach the bank first;
+there both modes wait until the bank has taken the stores of the warp's
+LSU blocks, whether or not cores share the D-cache. Requests of other
+blocks never delay these waits; the LSU's own drain is as before.
 Nonblocking arrivals and `expect_tx` still wait for responses. Issuing the
 barrier earlier does not change how many participants must arrive before
 it completes.
@@ -407,6 +411,8 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `bar-vis-warp-scope-port-stage` | one core with sixteen D-cache ports exchanges a word while its other warps keep the bank busy, so stores wait in a port's request stage or the crossbar's slices |
 | `bar-vis-warp-scope-shared-uncached` | the same exchange with the D-cache off, while the other core keeps the one memory channel busy |
 | `bar-vis-port-stage` | a warp loads words stored on ports held behind a stalled D-cache bank, at eight D-cache ports |
+| `bar-vis-warp-scope-shared-two-dcaches` | eight cores share two D-caches, two CTAs per core, four waves of CTAs |
+| `bar-vis-shared-two-dcaches-fair` | eight cores share two D-caches at the memory latency where a core waited at the cluster's arbiter until the watchdog stopped the run |
 | `bar-vis-warp-scope-bank-stress-link`, `bar-vis-warp-scope-link-order` | stores and loads contend for one bank across an eight-cycle L1 link |
 | `parity-lmem-wr-row-scoped`, `parity-lmem-rd-row-scoped`, `parity-lmem-row-column-scoped` | a neighboring warp reads the final word of a multi-pass store |
 | `bar_fence_scope` | a barrier under VM drains only its own core's requests, with other cores' MMU traffic busy |

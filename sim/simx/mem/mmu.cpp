@@ -14,8 +14,8 @@
 
 using namespace vortex;
 
-Mmu::Mmu(const SimContext& ctx,
-         const char* name,
+Mmu::Mmu(const SimContext &ctx,
+         const char *name,
          uint32_t num_ports,
          uint32_t tlb_size,
          uint32_t client_id,
@@ -25,35 +25,40 @@ Mmu::Mmu(const SimContext& ctx,
          bool always_join,
          bool flush_order,
          uint32_t num_clients)
-  : SimObject(ctx, name)
-  , ReqIn(this, num_ports, REQ_IN_SIZE)
-  , RspOut(this, num_ports)
-  , ReqOut(this, num_ports)
-  , RspIn(this, num_ports, 2)
-  , TlbMissOut(this)
-  // Room for a fill per miss-station entry: the miss station takes a fill
-  // every cycle, so the link never holds one.
-  , TlbFillIn(this, VX_CFG_L1_TLB_MSHR_SIZE)
-  , ClientIdleOut(this, num_clients)
-  , num_ports_(num_ports)
-  , ports_per_client_((num_clients != 0) ? (num_ports / num_clients) : num_ports)
-  , client_id_(client_id)
-  , exec_side_(exec_side)
-  , rsp_reg_(rsp_reg)
-  , write_enable_(write_enable)
-  , always_join_(always_join)
+    : SimObject(ctx, name)
+    , ReqIn(this, num_ports, REQ_IN_SIZE)
+    , RspOut(this, num_ports)
+    , ReqOut(this, num_ports)
+    , RspIn(this, num_ports, 2)
+    , TlbMissOut(this)
+    // Room for a fill per miss-station entry: the miss station takes a fill
+    // every cycle, so the link never holds one.
+    , TlbFillIn(this, VX_CFG_L1_TLB_MSHR_SIZE)
+    , ClientIdleOut(this, num_clients)
+    , num_ports_(num_ports)
+    , ports_per_client_((num_clients != 0) ? (num_ports / num_clients) : num_ports)
+    , client_id_(client_id)
+    , exec_side_(exec_side)
+    , rsp_reg_(rsp_reg)
+    , write_enable_(write_enable)
+    , always_join_(always_join)
     , flush_order_(write_enable && flush_order)
-  , reserved_port_(num_ports)
-  , tlb_(tlb_size)
-  , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
-  , replay_(num_ports)
-  , fault_rsp_(num_ports)
+    , reserved_port_(num_ports)
+    , tlb_(tlb_size)
+    , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
+    , replay_(num_ports)
+    , stage_(num_ports)
+    , stage_ready_(num_ports)
+    , fault_rsp_(num_ports)
     , pf_slot_(num_ports)
-  , client_idle_sent_(num_clients, true) {
+    , client_idle_sent_(num_clients, true) {
   VX_ASSERT(num_clients <= 64 && (num_clients == 0 || num_ports % num_clients == 0),
             this->name() << " cannot split " << num_ports << " ports among " << num_clients << " clients");
   for (auto& in : ReqIn) {
     in.set_registered_ready(true);
+  }
+  for (auto &q : stage_) {
+    q.reserve(STAGE_SIZE);
   }
 }
 
@@ -65,6 +70,9 @@ void Mmu::on_reset() {
   }
   for (auto& q : replay_) {
     q = {};
+  }
+  for (auto &q : stage_) {
+    q.clear();
   }
   for (auto& q : fault_rsp_) {
     q = {};
@@ -83,18 +91,16 @@ void Mmu::on_reset() {
       out.track_taken();
     }
   }
-  // Physical pages move under a virtual address between launches, so
-  // cached translations cannot outlive one — the shared levels clear here
-  // too and would otherwise disagree with this one.
-  tlb_.flush();
+  // Translations outlive a launch, as the RTL TLBs do: the runtime commits
+  // satp after every page-table change, and that commit flushes them.
+  if (!SimPlatform::instance().launch_resetting()) {
+    tlb_.flush();
+  }
 }
 
 void Mmu::set_satp(uint64_t satp) {
-  // Every CTA and every spawned warp re-writes the same satp; only an
-  // actual address-space change invalidates cached translations.
-  if (satp_ && satp_->get_satp() == satp) {
-    return;
-  }
+  // Every commit flushes, the same satp included: the runtime re-commits it
+  // after a page-table change to drop the stale translations.
   satp_ = std::make_unique<SATP_t>(satp);
   tlb_.flush(); // sfence.vma
 }
@@ -106,6 +112,11 @@ bool Mmu::empty() const {
     }
   }
   for (auto& q : replay_) {
+    if (!q.empty()) {
+      return false;
+    }
+  }
+  for (auto &q : stage_) {
     if (!q.empty()) {
       return false;
     }
@@ -132,7 +143,7 @@ bool Mmu::client_idle(uint32_t client) const {
     // A request in the input stage, or in the output register (a hit, a
     // bypass or a replay) until the cycle the next stage takes it, is still
     // held here.
-    if (ReqIn.at(p).size() != 0 || ReqOut.at(p).held()) {
+    if (ReqIn.at(p).size() != 0 || !stage_.at(p).empty() || ReqOut.at(p).held()) {
       return false;
     }
   }
@@ -402,6 +413,11 @@ void Mmu::on_tick() {
   // takes the output register that cycle and a miss bids to park. A replay
   // takes the output register first, so the hit it displaces follows a cycle
   // later, but a miss can still park.
+  const uint64_t now = SimPlatform::instance().cycles();
+  // The stage's ready, as this cycle starts.
+  for (uint32_t p = 0; p < num_ports_; ++p) {
+    stage_ready_.at(p) = (stage_.at(p).size() < STAGE_SIZE);
+  }
   uint32_t selected = num_ports_;
   bool reserved_miss = false;
   for (uint32_t p = 0; p < num_ports_; ++p) {
@@ -410,11 +426,11 @@ void Mmu::on_tick() {
       replay_.at(p).pop();
     }
 
-    if (ReqIn.at(p).empty()
-     || ReqIn.at(p).head_cycle() + INPUT_STAGE_LATENCY > SimPlatform::instance().cycles()) {
+    auto &stage = stage_.at(p);
+    if (stage.empty() || stage.front().cycle + INPUT_STAGE_LATENCY > now) {
       continue;
     }
-    MemReq req = ReqIn.at(p).peek();
+    MemReq req = stage.front().req;
 
     if (!needs_translation(req)) {
       // A flush token reaches the cache behind its port's parked requests
@@ -424,7 +440,7 @@ void Mmu::on_tick() {
         continue;
       }
       if (!replaying && ReqOut.at(p).try_send(req)) {
-        ReqIn.at(p).pop();
+        stage.erase(stage.begin());
       }
       continue;
     }
@@ -451,7 +467,7 @@ void Mmu::on_tick() {
           pf_slot_.at(p) = MemRsp(req.tag, req.hart_id, req.uuid, data);
         }
         report_fault(p, req);
-        ReqIn.at(p).pop();
+        stage.erase(stage.begin());
         continue;
       }
       MemReq translated = req;
@@ -459,7 +475,7 @@ void Mmu::on_tick() {
                         (req.addr & ((1ULL << VX_VM_PAGE_LOG2_SIZE) - 1));
       if (!replaying && ReqOut.at(p).try_send(translated)) {
         tlb_.hit(res.index);
-        ReqIn.at(p).pop();
+        stage.erase(stage.begin());
       }
     } else {
       if (selected == num_ports_ || (selected < next_park_port_ && p >= next_park_port_)) {
@@ -479,7 +495,7 @@ void Mmu::on_tick() {
   // A miss no entry can take holds the arbitration for the next cycle.
   bool held = false;
   if (port != num_ports_) {
-    const auto& req = ReqIn.at(port).peek();
+    const auto &req = stage_.at(port).front().req;
     uint64_t vpn = req.addr >> VX_VM_PAGE_LOG2_SIZE;
     int id = mshr_find(vpn);
     if (id < 0) {
@@ -493,7 +509,7 @@ void Mmu::on_tick() {
       // The RTL's read-only MMU parks no write data.
       VX_ASSERT(write_enable_ || !req.is_write(),
                 this->name() << " read-only MMU parked a write, addr=0x" << std::hex << req.addr << std::dec);
-      ReqIn.at(port).pop();
+      stage_.at(port).erase(stage_.at(port).begin());
     }
   }
   if (!held) {
@@ -505,7 +521,15 @@ void Mmu::on_tick() {
     }
   }
 
-  // 5) Each client's idle level, as this cycle leaves it.
+  // 5) Each client's output buffer moves its head into the input stage when
+  // the stage had room as the cycle started.
+  for (uint32_t p = 0; p < num_ports_; ++p) {
+    if (stage_ready_.at(p) && !ReqIn.at(p).empty()) {
+      stage_.at(p).push_back({ReqIn.at(p).pop(), now});
+    }
+  }
+
+  // 6) Each client's idle level, as this cycle leaves it.
   for (uint32_t c = 0; c < ClientIdleOut.size(); ++c) {
     bool idle = this->client_idle(c);
     if (idle != client_idle_sent_.at(c)) {

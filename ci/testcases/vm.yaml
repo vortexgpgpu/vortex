@@ -207,6 +207,33 @@ tests:
   target: run-{driver}
   env:
     VORTEX_VM_MEGAPAGE_HEAP: 1
+# The same heap with 2 MB entries also in the cluster TLB's set array
+# (L2_TLB_MEGA_IN_SET) and a 2-entry superpage array, so most 2 MB hits come
+# from the set array's second read port.
+- id: vm-megapage-heap-in-set
+  via: make-run
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  dir: tests/regression/sgemm
+  target: run-{driver}
+  configs+: -DVX_CFG_L2_TLB_MEGA_IN_SET=1 -DVX_CFG_L2_TLB_MEGA_SIZE=2
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1
+# The cluster TLB with 4 lookup ports under randomized VAs (4 KB pages, every
+# port's own set-array copy and the shared miss station).
+- id: vm-tlb-l2-ports4
+  via: blackbox
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  app: vm_test
+  args: -t0 -n16 -p32
+  configs+: -DVX_CFG_L2_TLB_NUM_PORTS=4 -DVX_CFG_L2_TLB_MEGA_IN_SET=1
+  env:
+    VORTEX_RANDOMIZE_VA: 1
 # A relocatable image placed away from its link address under VM: at a minted
 # VA once buffer VAs take the link range, and in the superpage-mapped heap.
 - id: module-reloc

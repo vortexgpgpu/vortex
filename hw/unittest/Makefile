@@ -11,6 +11,7 @@ all:
 	$(MAKE) -C mem_to_axi
 	$(MAKE) -C core
 	$(MAKE) -C issue
+	$(MAKE) -C scoreboard
 	$(MAKE) -C lmem_unit
 	$(MAKE) -C mem_unit
 	$(MAKE) -C tcu_fedp
@@ -77,6 +78,7 @@ run:
 	$(MAKE) -C mem_to_axi run
 	$(MAKE) -C core run
 	$(MAKE) -C issue run
+	$(MAKE) -C scoreboard run
 	$(MAKE) -C lmem_unit run
 	$(MAKE) -C mem_unit run
 	$(MAKE) -C tcu_fedp run
@@ -150,6 +152,11 @@ run-cp:
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
 	$(MAKE) -C fma_unit run
+	$(MAKE) -C fma_unit clean
+	$(MAKE) -C fma_unit run FLEN=64 LATENCY=8
+	$(MAKE) -C fma_unit clean
+	$(MAKE) -C fma_unit run FLEN=64 LATENCY=12
+	$(MAKE) -C fma_unit clean
 	$(MAKE) -C fdiv_unit run
 	$(MAKE) -C fsqrt_unit run
 	$(MAKE) -C fdiv_unit clean
@@ -165,6 +172,21 @@ run-fpu:
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C fdivsqrt_unit run FLEN=64 LATENCY=32
 	$(MAKE) -C fdivsqrt_unit clean
+
+# The scoreboard's in-use table (VX_scoreboard_table) against a reference
+# model: operand readiness of the staged instruction every cycle, with the FP
+# registers and without, with register groups (wide loads), and at a wider
+# warp and thread shape.
+SB_CONFIGS := \
+	"" \
+	"-DVX_CFG_EXT_F_DISABLE" \
+	"-DVX_CFG_EXT_LDST_WIDE_ENABLE" \
+	"-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=32"
+run-scoreboard:
+	@for c in $(SB_CONFIGS); do \
+		$(MAKE) -C scoreboard clean && $(MAKE) -C scoreboard run CONFIGS="$$c" || exit 1; \
+	done
+	$(MAKE) -C scoreboard clean
 
 # CTA dispatch, its warp lane records checked: compute launches, then compute
 # and lane-payload launches interleaved and back to back at 16 threads (a
@@ -453,6 +475,7 @@ clean:
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
 	$(MAKE) -C issue clean
+	$(MAKE) -C scoreboard clean
 	$(MAKE) -C lmem_unit clean
 	$(MAKE) -C mem_unit clean
 	$(MAKE) -C tcu_fedp clean

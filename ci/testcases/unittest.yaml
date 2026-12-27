@@ -158,6 +158,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_record_runtimes.py"
     touches: [ci/record_runtimes.py, ci/test_record_runtimes.py]
+  # ci/fsim_cache_prune.py: which fsim class cache entries a default-branch run
+  # deletes; the newest entry of each cell stays.
+  - id: ci-fsim-cache-prune
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_fsim_cache_prune.py"
+    touches: [ci/fsim_cache_prune.py, ci/test_fsim_cache_prune.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
@@ -182,6 +189,8 @@ tests:
   # that an L1 TLB lane forwards one hit a cycle into a two-entry registered
   # input, as the RTL's does: a system run shows a lane at two in three only
   # where one lane streams (DXA reads under VM), at a cost of about 1.8%.
+  # Both TLBs keep their translations across a launch, as the RTL's do, and
+  # a satp commit of any root, the same one included, flushes them.
   - id: simx-tlb-issue-order
     via: script
     run: "make -C tests/unittest/tlb_issue_order run"
@@ -389,6 +398,14 @@ tests:
     run: "make -C hw/unittest/tlb_l2 run OPTS=--fair"
     xlen: [64]
     touches: [hw/rtl/vm, hw/unittest/tlb_l2]
+  # The same bench on a 4-port cluster TLB with 2 MB entries in the set array:
+  # every port's lookup, response arbiter and set-array copy, and the shared
+  # miss station's one allocation per cycle.
+  - id: hw-tlb-l2-ports4
+    via: script
+    run: "make -C hw/unittest/tlb_l2 clean; CONFIGS='-DVX_CFG_L2_TLB_NUM_PORTS=4 -DVX_CFG_L2_TLB_MEGA_IN_SET=1' make -C hw/unittest/tlb_l2 run OPTS=--fair"
+    xlen: [64]
+    touches: [hw/rtl/vm, hw/unittest/tlb_l2]
   # The dMMU under one hot page: once the page's walk lands and the requests
   # parked on it drain, every lane's access must take the hit path. A hit that
   # joined the page's live miss-station entry whether or not its lane had
@@ -419,7 +436,8 @@ tests:
   # Stream arbiters over more than 1.5x MAX_FANOUT requests become trees of
   # slices; a last slice narrower than the arbiter's other side must keep every
   # request on its own output and select. The system shapes reach only a few of
-  # these slice shapes.
+  # these slice shapes. Eight more harnesses hold a row-granted output ready in
+  # some cycles only and check FAIR_EPOCH's bound on an input's wait.
   - id: hw-stream-arb
     via: script
     run: "make -C hw/unittest/stream_arb run"
@@ -548,6 +566,14 @@ tests:
   # plane (~7 min), the folded ports at the image's 32 ports (~15 min, nightly),
   # the virtual-memory controller over its row widths, cache sizes and instance
   # counts (~28 min), and its grouped instances (~5 min).
+  # The scoreboard's in-use table (VX_scoreboard_table) against a reference
+  # model under random issue and writeback: the staged instruction's operand
+  # readiness every cycle, with and without the FP registers, with register
+  # groups (wide loads), and at 32 warps x 32 threads.
+  - id: hw-scoreboard
+    via: script
+    run: "make -C hw/unittest run-scoreboard"
+    touches: [hw/rtl/core/VX_scoreboard_table.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_define.vh, hw/unittest/scoreboard]
   # CTA dispatch, every warp's lane record checked: compute launches, then
   # compute and lane-payload launches (header and payload beat) interleaved back
   # to back at 16 threads, so a record written 15 cycles after its warp fires

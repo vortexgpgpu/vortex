@@ -101,6 +101,22 @@ extern "C" {
 // HW_DESC only with an index). Routing only: the software sampler ignores it.
 #define GFX_SW_TEX_FILTER_HW_LAYOUT_SHIFT 28
 #define GFX_SW_TEX_FILTER_HW_LAYOUT_MASK (3u << GFX_SW_TEX_FILTER_HW_LAYOUT_SHIFT)
+// Descriptor-mode depth compare (VX_CFG_TEX_DESC_CMP_ENABLE): with HW_DESC on a depth format,
+// the sampler's compare function (VX_OM_DEPTH_FUNC_*, 3 bits) as the unit loads
+// it into the slot's FILTER compare field: bits [1:0] at bits 31:30, bit 2 at
+// bit 15 -- the filter word's free bits (16..27 carry a resolved word's texel
+// offset, which the software sampler may decode from the texstate word itself).
+// Routing only: the software sampler reads compare_func.
+#define GFX_SW_TEX_FILTER_HW_CMP_LO_SHIFT 30
+#define GFX_SW_TEX_FILTER_HW_CMP_HI_SHIFT 15
+static inline uint32_t gfx_sw_tex_filter_hw_cmp_pack(uint32_t func) {
+  return ((func & 3u) << GFX_SW_TEX_FILTER_HW_CMP_LO_SHIFT) |
+         (((func >> 2) & 1u) << GFX_SW_TEX_FILTER_HW_CMP_HI_SHIFT);
+}
+static inline uint32_t gfx_sw_tex_filter_hw_cmp_unpack(uint32_t filter) {
+  return ((filter >> GFX_SW_TEX_FILTER_HW_CMP_LO_SHIFT) & 3u) |
+         (((filter >> GFX_SW_TEX_FILTER_HW_CMP_HI_SHIFT) & 1u) << 2);
+}
 
 // Either axis wraps with CLAMP_TO_BORDER, which the FF unit decodes as REPEAT.
 // Routing only: the software sampler keys off the wrap value itself.

@@ -9,6 +9,17 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Descriptor-mode depth compare (`VX_CFG_TEX_DESC_CMP_ENABLE`, default on).** A `vx_tex_cmp` may name the warp's descriptor;
+  the compare function rides in three free texstate filter bits. No added state.
+  *Why:* shadow samples of any shader stage stay on the TEX unit (texbench `o_cmp`); ≈0 LUT (Beacon tex).
+- **`VORTEX_PROFILING=all` (`blackbox.sh --perf=all`).** One run reports every MPM class the device has, core first.
+  *Why:* Each class needed its own run; every class counts during the run, so one read-out suffices.
+- **[Cluster TLB lookup ports](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2) (`VX_CFG_L2_TLB_NUM_PORTS`,
+  1; rtx5080: 4, with uTLB 16 and 2 MB set entries).** *Why:* one lookup a clock capped random texture fetch at 16 SMs;
+  4096² random fetch 7.9× → 2.55× of the RTX 5080 (SimX, 2026-12-26), +7.2K LUT per cluster TLB (Beacon `vm`).
+- **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2)
+  (`VX_CFG_L2_TLB_MEGA_IN_SET`, off).** *Why:* Past the 8-entry superpage array every 2 MB miss walked. A 4096² random
+  texture fetch at 16 SMs (rtx5080, SimX, 2026-12-25) ran 19.7× faster, for +1.0K LUT (Beacon `vm`).
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.
@@ -425,9 +436,41 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
+  *Why:* An app that made any `vx_*` legacy call (e.g. `vx_dcr_write` from `dxa.h`) never destroyed its device or SimX model.
+- **A SimX MMU lane's client buffer and input stage are two registered 2-entry stages, as in the RTL.** *Why:* one
+  4-entry queue returned a freed slot a cycle early, so lanes reached the D-cache more aligned than in the RTL;
+  `sim_tensor:wmma-sparse` SimX-RTL gap -5.73% to -1.91%.
+- **[Trap CSR reads ahead of a trap](docs/designs/trap_and_exception_foundation.md#32--issue).** A `csrr mcause` or `mepc`
+  reads the value from before a younger trap or MRET; without C, misaligned jumps wait too. *Why:* the trap's ALU write
+  overtook a read queued in the SFU (`trap_war`), on SimX and rtlsim.
+- **SimX: closing a device ends its running launch.** *Why:* A host that released its handles after a hung kernel
+  (CP poll timeout) hung forever in `vx_device_release`, waiting for the kernel.
+- **SimX DCR cache flush.** As in the RTL, each core's flush injector sends a token into its dcache, which forwards it to
+  the L2, L3 and memory; only the caches that forward nothing are walked. *Why:* SimX walked every level on each core's
+  read and memory missed the tokens' reads: `cache_ways`, 2 cores: 126 to 154 reads (RTL 154).
+- **CI jobs that miss the third_party cache build it.** Only the prepare job still saves it. *Why:* master's matrix jobs
+  started six hours after `setup` saved the entry, GitHub had evicted it under the 10 GB budget, and 44 jobs ran on the
+  bare checkout: no `softfloat_types.h` for SimX, no cvfpu sources for lint.
+- **SimX uncached requests at a cache with one bank per memory port.** The memory arbiter's bypass input holds 2 requests,
+  the output buffer `VX_cache_bypass` passes them to. *Why:* SimX gave it the 16-entry bank request FIFO, so OM exports
+  queued past the D-cache and the core retired its last stores early; `sim_graphics:om` SimX-RTL gap -4.03% to -1.39%.
+- **`VX_CSR_FRAG_MASK` is the sample coverage again; early-Z survivors are `VX_CSR_FRAG_ZMASK` (0xCE5, `vx_frag_zmask()`).**
+  *Why:* as bits [7:4] of `FRAG_MASK` they made a covered 4x pixel read 0xff, which vortexpipe takes as its coverage, so
+  centroid inputs, `gl_SampleMaskIn` and sample-rate shading went wrong under MSAA (`isa-1-s7`, `isa-1-s11`).
+- **SimX state across launches.** As in the RTL, TLBs and walk cache survive a launch, each satp commit flushes them, and
+  CTA round-robin carries over. *Why:* SimX flushed them and restarted dispatch at core 0 every launch. `cache_ways`, 2 cores,
+  VM: walks 44 to 34 (RTL 34), cycles gap 30% to 0.6%.
+- **CI shards and the cache budget.** A sharded cell downloads the runtimes table its plan split on from the run's artifacts,
+  not the cache, and only the default branch saves fsim class stores; the `fsim-cache` job keeps the newest store of each
+  cell within 4 GB. *Why:* pull requests saved about 200 MB per cell per push, so the repository's caches passed GitHub's
+  10 GB budget and an evicted runtimes entry failed all 34 sharded cells of a master run after a 3-hour queue.
 - **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
+- **RTU restore starvation.** While a spilled trace is asked back, its core launches no fresh trace (RTL and SimX).
+  *Why:* fresh traces took every freed slot first, so a held CONTINUE stalled its SFU block past the issue watchdog
+  (`rt_evict_race -c -t2`, fullgpu64, two slots; new case `rt_evict_race_two_slots_fullgpu64`).
 - **SimX RTU walk timing.** As in the RTL: passes after a PE park run once its result wakes the context, a result waits for
   the four-entry commit queue and a node for the 16-entry box collector, the spill walk paces its rows, and each SFU block has its
   own CONTINUE. *Why:* SimX ran every pass before the park, delaying commits under contention. `rt_evict` gap +4.13% to -1.60%.
@@ -458,6 +501,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* A load on another port could read an old value while the store was still waiting in the input arbiter.
 - **[Barrier ordering past a D-cache port's request stage](docs/designs/barrier_unit.md).**
   *Why:* With more than four ports, a load on another port could read an old value while the store waited in a port's stage.
+- **[A barrier without VM waits only for its warp's LSU blocks at a link or a shared D-cache](docs/designs/barrier_unit.md).**
+  *Why:* Another workgroup reading without a pause on other blocks held the barrier for as long as it read
+  (case: `regression:bar-vis-block-stream`).
 - **Regression test selection (`amo`, `dogfood`).** A `-t`/`-x` name the build does not run exits nonzero and lists the tests.
   *Why:* An unknown name was skipped silently; `sim_simt:amo64` asked for `amo64_misaligned`, which exists only at XLEN 32.
 - **RVC fetch in `--debug` RTL builds.** The decompressor takes its halfword bit and PC steps from the PC encoding.
@@ -595,6 +641,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   [cache_subsystem.md](docs/designs/cache_subsystem.md) §7.
 - **`CACHE_LAZY_FAIR` states the progress bound it gives.** At 0 (the default) a data-less fill of a lazy-fetch cache
   waits as long as memory responses arrive back to back. Case: `unittest:cache-lazy-fair` (stream mode).
+- **A core's wait for its L1 cache is bounded where a socket has two or more caches; it could stop a program on the RTL.**
+  Every 1,024 cycles a cache first serves the cores that waited through all of them (up to 12 cores per cache). SimX places
+  cores as the RTL, so its cycles move on every build with two caches or more. Case: `regression:bar-vis-shared-two-dcaches-fair`.
 - **Unknown custom-opcode encodings trap as illegal instructions.** A custom-0..3 encoding its extension does not define (a
   TFU function past tanh, a misaligned `vx_flw.q` register) ran in the RTL and aborted SimX; both now raise mcause 2. Cases:
   `trap-illegal{,-tfu,-ext}`. See [trap_and_exception_foundation.md](docs/designs/trap_and_exception_foundation.md) §3.1.
