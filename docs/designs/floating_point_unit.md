@@ -279,7 +279,7 @@ the result is selected on `dst_fmt`. Every operation is `a × b + c`: `ADD` is
 | stage | cycles | work |
 |---|---|---|
 | INI | 1 | unpack, classify, remap; flush subnormals when disabled |
-| MUL | `LATENCY` − the rest | significand product; exponent, addend and flags on a side pipe |
+| MUL | `LATENCY` − the rest | significand product (F64 without DSP: registered in carry-save form after the first cycle, then added; at one MUL cycle the add opens ALN); exponent, addend and flags on a side pipe |
 | ALN | 2 (F64), else 2 if MUL has a cycle to spare, else 1 | align the addend; at 2, coarse shift, register, fine shift (exact) |
 | ACC | 2 if MUL has a cycle to spare, else 1 | add or subtract; leading-zero count; at 2, the sum is registered between them |
 | NRM | 1 | normalize |
@@ -289,7 +289,7 @@ MUL has a cycle to spare when it keeps the multiplier's own depth
 (`LATENCY_IMUL`, 3) after giving it up; ALN takes it first, then ACC, so
 `LATENCY` is unchanged. The minimum latency is 7 (F32) and 8 (F64). Subnormal operands enter the
 multiplier raw; the normalizer's count absorbs the leading zeros. The
-multiplier style follows `USE_DSP`, the width and the MUL depth (§4.7).
+multiplier style follows `USE_DSP`, the width and the MUL depth (§4.7, §4.15).
 `SUBNORM_ENABLE` (0 = flush to zero) and `EXCEPT_ENABLE` (0
 = finite operands, no flags) are 1 in the FPU; the RTU uses
 `SUBNORM_ENABLE = 0`.
@@ -624,6 +624,32 @@ the Beacon all-features configuration.
   operator is added (the merged unit already holds both).
 - **Cost:** the split divide and square-root paths share one arbiter input in
   the RTL's priority order.
+
+### 4.15 A carry-save F64 product (ASIC timing)
+
+- **Problem:** without DSP blocks, an inferred 53 × 53 F64 multiply sits in
+  front of the MUL registers, which the ASIC flow does not retime: one cycle
+  holds the whole partial-product tree and the 106-bit carry-propagate add,
+  the worst path of the ASIC `fpu_block`.
+- **Mechanism:** in the FMA (④), a significand wider than 24 bits without
+  `USE_DSP` (`g_mul_csa` in
+  [`VX_fma_unit_rtl.sv`](../../hw/rtl/fpu/VX_fma_unit_rtl.sv)) reduces the
+  partial products with `VX_csa_tree` and registers the sum and carry once.
+  The carry-propagate add follows: with one MUL cycle (the F64 minimum
+  latency) it starts the first of the two F64 align stages, in parallel with
+  the exponent compare and ahead of the operand selects and the coarse shift;
+  otherwise it takes the second MUL cycle, and the rest of MUL delays the
+  binary product.
+- **Gain:** Beacon asic `fpu` (default latency): the F64 product register
+  28 → 19 stages, the add 11 stages in the next MUL cycle, the unit's deepest
+  path 28 → 26 stages. With the add in the first align stage, as at one MUL
+  cycle, that stage measured 19 → 21 on the same build.
+  asic_gate `fpu_block` (ASAP7 RVT TT): 950.5 → 1059.3 MHz, past the 1 GHz
+  target.
+- **Cost:** the first product register holds sum and carry (2 × 106 bits
+  instead of 106 per F64 FMA): Beacon asic `fpu` FF +0.8%. Cell area on
+  asic_gate `fpu_block` 442,814 → 443,664 µm² (+0.2%); Beacon, which prices
+  an inferred multiply per bit, reads +9.0% cells. No added latency.
 
 ## 5. What are its limits
 
