@@ -974,6 +974,35 @@ tests:
   timeout: 300
   expect_fail: true
   fail_match: 'CP poll timed out[\s\S]*run-simx\] Error 255'
+# A host that stops waiting on a kernel that never ends, releases every handle
+# and carries on: closing the device must end the running launch instead of
+# waiting for it, and a device opened afterwards must run a kernel (spin -r).
+- id: spin-close-1
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  args: -r
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 600
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
+# The same with SimX's worker threads: the close stops and joins them.
+- id: spin-close-mt
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  args: -r
+  configs: -DSIMX_MT=4
+  shape:
+    cores: 4
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 300
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
 # Command-processor indirect launch through the RTL command processor (the
 # xrt path runs VX_cp_core; simx/rtlsim run its C++ model, covered by isa-*).
 - id: indirect-xrt
