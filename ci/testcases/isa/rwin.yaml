@@ -1,8 +1,10 @@
 # Register windows: 256 registers per thread named through per-operand windows
 # (vx_rwin) and the one-shot vx_rpfx prefix. The `rwin` app checks the window
 # rules by hand-written asm (x0 is zero only in window 0, x32/x64/... are real,
-# FP operands in windowed registers, fused and unfused vx_rwin); rp_softmax is
-# compiled with windows on, so the window pass's code runs on both drivers.
+# FP operands in windowed registers, fused and unfused vx_rwin, window writes
+# in divergent code, traps under a window and under a lone vx_rpfx, and an
+# mret that carries a vx_rpfx), at both XLENs; rp_softmax is compiled with
+# windows on, so the window pass's code runs on both drivers.
 category: isa
 defaults:
   xlen: [32]
@@ -13,6 +15,7 @@ tests:
   via: blackbox
   drivers: [simx, rtlsim]
   app: rwin
+  xlen: [32, 64]
 # Compiled code with C and windows. With C the fetch word is 4 bytes, so
 # every window write is taken alone. The compiler must not compress an
 # instruction that names a register above x31: a compressed form can move a

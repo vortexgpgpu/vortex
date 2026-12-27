@@ -13,6 +13,8 @@
 // field, rs3's into funct3. Every asm block but RWIN_LEAVE leaves the windows
 // at zero.
 #define RWIN(d, s1, s2, s3) ".insn r 0x5B, " #s3 ", 1, x" #d ", x" #s1 ", x" #s2 "\n\t"
+// vx_rpfx: funct7 2, the same fields, for the next instruction only.
+#define RPFX(d, s1, s2, s3) ".insn r 0x5B, " #s3 ", 2, x" #d ", x" #s1 ", x" #s2 "\n\t"
 
 // Windowed asm is assembled without C: the window applies to the fields of
 // the expanded instruction, and a compressed form can move a register to
@@ -36,6 +38,24 @@ __asm__(".section .text.rwin_trap_handler,\"ax\",@progbits\n"
         ".previous\n");
 extern "C" void rwin_trap_handler();
 
+// The same handler with a vx_rpfx before its mret: the prefix's windows are
+// the mret's, and the word mret returns to runs in the windows the trap saved.
+__asm__(".section .text.rwin_trap_handler_pfx,\"ax\",@progbits\n"
+        ".balign 4\n"
+        ".globl rwin_trap_handler_pfx\n"
+        "rwin_trap_handler_pfx:\n"
+        ".option push\n"
+        ".option norvc\n"
+        "  csrr t1, mepc\n"
+        "  addi t1, t1, 4\n"
+        "  csrw mepc, t1\n"
+        "  addi t0, t0, 1\n"
+        "  .insn r 0x5B, 2, 2, x2, x2, x2\n"
+        "  mret\n"
+        ".option pop\n"
+        ".previous\n");
+extern "C" void rwin_trap_handler_pfx();
+
 // Takes an illegal-instruction trap with every field in window 1: x5 (t0) = a
 // and x37 = b before it. The handler, which must run in window 0, adds 1 to t0
 // and returns past the trap; back in window 1, x5 names x37 again and gets 2
@@ -53,7 +73,7 @@ extern "C" void rwin_trap_handler();
 #endif
 
 // clang-format off
-#define RWIN_TRAP(pad, hv, rv)                                             \
+#define RWIN_TRAP_H(handler, pad, hv, rv)                                  \
   __asm__ volatile(                                                     \
     NORVC_BEGIN                                                         \
     "csrw mtvec, %[tv]\n\t"                                             \
@@ -66,6 +86,31 @@ extern "C" void rwin_trap_handler();
     ".word 0\n\t"                                                       \
     "addi x5, x5, 2\n\t"                                                \
     RWIN(0, 0, 0, 0)                                                    \
+    "mv %[h], t0\n\t"                                                   \
+    RWIN(0, 1, 0, 0) "addi %[r], x5, 0\n\t"                             \
+    RWIN(0, 0, 0, 0)                                                    \
+    ".option pop"                                                       \
+    : [h] "=&r"(hv), [r] "=&r"(rv)                                      \
+    : [a] "r"(a), [b] "r"(b), [tv] "r"(handler)                         \
+    : "t0", "t1", "memory")
+#define RWIN_TRAP(pad, hv, rv) RWIN_TRAP_H(rwin_trap_handler, pad, hv, rv)
+
+// A lone vx_rpfx before a trapping word: x5 (t0) = a and x37 = b. The
+// prefix's windows are the trapping word's only, so the handler adds 1 to t0
+// in window 0, and the word after the trap, back in the windows of before
+// (window 0), adds 2 to t0 as well: hv = a + 3, and x37 keeps b (rv).
+#define RPFX_TRAP(pad, hv, rv)                                          \
+  __asm__ volatile(                                                     \
+    NORVC_BEGIN                                                         \
+    "csrw mtvec, %[tv]\n\t"                                             \
+    "mv t0, %[a]\n\t"                                                   \
+    RWIN(1, 0, 0, 0) "addi x5, %[b], 0\n\t"                             \
+    RWIN(0, 0, 0, 0)                                                    \
+    RWIN_ALIGN8                                                         \
+    pad                                                                 \
+    RPFX(1, 1, 1, 1)                                                    \
+    ".word 0\n\t"                                                       \
+    "addi x5, x5, 2\n\t"                                                \
     "mv %[h], t0\n\t"                                                   \
     RWIN(0, 1, 0, 0) "addi %[r], x5, 0\n\t"                             \
     RWIN(0, 0, 0, 0)                                                    \
@@ -164,6 +209,26 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   RWIN_TRAP("", h5, r5);
   RWIN_TRAP("nop\n\t", h6, r6);
 
+  // Window writes in divergent code: odd lanes write x42 (window 1), even
+  // lanes x74 (window 2), each path setting and clearing the warp's windows
+  // under its own thread mask; after the paths join, each lane reads its own.
+  uint32_t odd, even;
+  // clang-format off
+  if (gid & 1) {
+    __asm__ volatile (NORVC_BEGIN RWIN(1, 0, 0, 0) "addi x10, %[a], 7\n\t" RWIN(0, 0, 0, 0) NORVC_END :: [a] "r"(a) : "memory");
+  } else {
+    __asm__ volatile (NORVC_BEGIN RWIN(2, 0, 0, 0) "addi x10, %[a], 9\n\t" RWIN(0, 0, 0, 0) NORVC_END :: [a] "r"(a) : "memory");
+  }
+  __asm__ volatile (NORVC_BEGIN RWIN(0, 1, 0, 0) "addi %[o], x10, 0\n\t" RWIN(0, 2, 0, 0) "addi %[e], x10, 0\n\t" RWIN(0, 0, 0, 0) NORVC_END
+                    : [o] "=&r"(odd), [e] "=&r"(even) :: "memory");
+  // clang-format on
+  uint32_t r7 = (gid & 1) ? odd : even;
+
+  uint32_t h8, r8, h9, r9, h10, r10;
+  RPFX_TRAP("", h8, r8);
+  RPFX_TRAP("nop\n\t", h9, r9);
+  RWIN_TRAP_H(rwin_trap_handler_pfx, "", h10, r10);
+
   out[CHK_TRAP_HANDLER]    = h5;
   out[CHK_TRAP_RESUME]     = r5;
   out[CHK_TRAP_HANDLER_HI] = h6;
@@ -174,5 +239,12 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   out[CHK_FP]       = r3;
   out[CHK_ISOLATED] = r4;
   out[CHK_LIFE]     = life;
+  out[CHK_DIVERGE]  = r7;
+  out[CHK_PFX_TRAP_HANDLER]    = h8;
+  out[CHK_PFX_TRAP_KEEP]       = r8;
+  out[CHK_PFX_TRAP_HANDLER_HI] = h9;
+  out[CHK_PFX_TRAP_KEEP_HI]    = r9;
+  out[CHK_MRET_PFX_HANDLER]    = h10;
+  out[CHK_MRET_PFX_RESUME]     = r10;
   RWIN_LEAVE();
 }

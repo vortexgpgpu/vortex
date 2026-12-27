@@ -8,7 +8,8 @@ CONFIGS := $(if $(findstring -DVX_CFG_NUM_RV_REGS=,$(CONFIGS)),$(CONFIGS),$(CONF
 # A register file given fewer rows than one 256-register set
 # (-DVX_CFG_GPR_ROWS below 256, as in a dynamic-warp configuration sized for
 # fewer registers) cannot hold a warp of this test, and the simulators reject
-# that configuration: the test is skipped there.
+# that configuration: the test does not run there, and says so with a failing
+# status (a test that did not run is not a pass).
 GPR_ROWS_CFG := $(patsubst -DVX_CFG_GPR_ROWS=%,%,$(filter -DVX_CFG_GPR_ROWS=%,$(CONFIGS)))
 RWIN_SKIP := $(if $(GPR_ROWS_CFG),$(shell test $(lastword $(GPR_ROWS_CFG)) -lt 256 && echo 1))
 
@@ -29,7 +30,7 @@ KERNEL_LIB := vortex2
 ifeq ($(RWIN_SKIP),1)
 .PHONY: all clean run-simx run-rtlsim run-opae run-xrt run-firesim run-foldsim run-aved run-kria
 all run-simx run-rtlsim run-opae run-xrt run-firesim run-foldsim run-aved run-kria:
-	@echo "SKIP: $(PROJECT): VX_CFG_GPR_ROWS=$(lastword $(GPR_ROWS_CFG)) holds no 256-register set"
+	@echo "NOT RUN: $(PROJECT): VX_CFG_GPR_ROWS=$(lastword $(GPR_ROWS_CFG)) holds no 256-register set"; exit 1
 clean:
 	rm -rf $(PROJECT) *.o *.elf *.vxbin *.dump .depend
 else

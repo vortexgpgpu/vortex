@@ -14,6 +14,13 @@ enum {
   CHK_TRAP_HANDLER_HI, // the same with the window write at the fetch word's upper half
   CHK_TRAP_RESUME_HI,
   CHK_LIFE,            // 2.5f: each warp life (CTA launch) starts in window 0
+  CHK_DIVERGE,         // a + 7 (odd lanes, x42) or a + 9 (even lanes, x74), written in divergent paths
+  CHK_PFX_TRAP_HANDLER,    // a + 3: a vx_rpfx's windows end at the word it prefixes, a trap included
+  CHK_PFX_TRAP_KEEP,       // b: so the handler and the word after the trap run in window 0
+  CHK_PFX_TRAP_HANDLER_HI, // the same with the prefix at the fetch word's upper half
+  CHK_PFX_TRAP_KEEP_HI,
+  CHK_MRET_PFX_HANDLER,    // a + 1: a handler whose mret carries a vx_rpfx
+  CHK_MRET_PFX_RESUME,     // b + 2: mret still restores the trap's windows
   CHK_COUNT
 };
 

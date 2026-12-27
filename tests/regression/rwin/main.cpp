@@ -102,12 +102,15 @@ int main(int argc, char *argv[]) {
 
   static const char* names[CHK_COUNT] = {"fields", "sticky", "field0", "fp", "isolated",
                                           "trap-handler", "trap-resume", "trap-handler-hi", "trap-resume-hi",
-                                          "life"};
+                                          "life", "diverge", "pfx-trap-handler", "pfx-trap-keep",
+                                          "pfx-trap-handler-hi", "pfx-trap-keep-hi", "mret-pfx-handler",
+                                          "mret-pfx-resume"};
   int errors = 0;
   for (uint32_t i = 0; i < num_points; ++i) {
     uint32_t a = h_src[i], b = a * 3 + 1;
     uint32_t ref[CHK_COUNT] = {a + b, (a + 1) + b * b, (a + 2) + (a + 1), a, a ^ 0x55,
-                               a + 1, b + 2, a + 1, b + 2, 0x40200000 /* 2.5f */};
+                               a + 1, b + 2, a + 1, b + 2, 0x40200000 /* 2.5f */,
+                               a + ((i & 1) ? 7u : 9u), a + 3, b, a + 3, b, a + 1, b + 2};
     for (uint32_t k = 0; k < CHK_COUNT; ++k) {
       uint32_t cur = h_dst[i * CHK_COUNT + k];
       if (cur != ref[k]) {
