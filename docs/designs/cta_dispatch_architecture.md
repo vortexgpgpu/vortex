@@ -570,7 +570,8 @@ section gives the dispatcher's part). Each of the core's NC =
 `ISSUE_WIDTH × NUM_OPCS` operand collectors holds `VX_CFG_GPR_ROWS`
 warp-registers; warp `w` takes register set `w / NC` of collector `w mod NC`
 and fits iff `(w / NC + 1) · R ≤ GPR_ROWS`, where R is the launch's register
-count (`VX_DCR_KMU_NUM_REGS`; 0 is every register). The fitting slots are a
+count (`VX_DCR_KMU_NUM_REGS`; 0 is every register) rounded up to a multiple
+of `GPR_ALIGN` (register_file.md §3.8). The fitting slots are a
 prefix, the first `min(NUM_WARPS, (GPR_ROWS / R) · NC)`. On the `h100` and
 `a100` profiles (512 rows per collector) that is 8, 16, 32 or 64 warps at
 256, 128, 64 or 32 registers per thread, the parts' own occupancy.
