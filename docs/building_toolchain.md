@@ -161,11 +161,18 @@ make -j$(nproc) build-qemu
 > **enable `lld`** so the host link step has a working `ld.lld`.
 
 > **v3.0 pin:** branch `vortex_3.x` (LLVM 20.1.8, commit
-> `16fe15343965` or later). The Vortex-specific `+xvortex` / `+zicond`
-> target-feature flags require this branch — upstream LLVM does
-> not recognize them — and so does `+xvortextfu`, the TFU extension
-> the kernel makefiles add with `VX_CFG_EXT_TFU_ENABLE` (prebuilt
-> v3.0.10 and later).
+> `b1010a7d1b22` or later, which prebuilt v3.0.14 builds). The
+> Vortex-specific `+xvortex` / `+zicond` target-feature flags require this
+> branch — upstream LLVM does not recognize them — and so do `+xvortextfu`,
+> the TFU extension the kernel makefiles add with `VX_CFG_EXT_TFU_ENABLE`,
+> and `+xvortextcu`, the tensor core's register-named `vx_wmma`/`vx_wgmma`.
+> Since v3.0.14 the branch also allocates up to 256 registers through
+> register windows (`-mllvm -riscv-vortex-max-regs=64|128|256`, which every
+> kernel flow passes from the device's `VX_CFG_NUM_RV_REGS`), allocates the
+> TCU fragments and the wide and matrix load/store groups, and writes the
+> `.note.vortex` register count that `vxbin.py` and the loader read
+> ([register_windows.md](designs/register_windows.md) §2.5–2.8). A
+> compiler without them cannot build kernels for this tree.
 
 ```bash
 git clone --recursive --branch vortex_3.x https://github.com/vortexgpgpu/llvm.git llvm_vortex
@@ -400,6 +407,15 @@ kernels are statically linked.
 FP is Zfinx (Zdinx on RV64), so the ABIs are `ilp32` and `lp64`: musl's
 `setjmp`/`longjmp` save no FP registers and need no local change.
 
+**One build for every register count.** musl, compiler-rt and the
+`libvortex` kernel libraries are built without `-riscv-vortex-max-regs`
+(32 registers, window 0, no register note). Registers `x32` and up are
+caller-saved and never carry arguments or return values, and calls and
+returns run in window 0, so these libraries link into kernels built for 64,
+128 or 256 registers alike
+([register_windows.md §2.5](designs/register_windows.md)). Do not add the
+option to the library builds.
+
 Use llvm-vortex `a0df07abbec2` or later. `a81a5957f406` crashes on
 `src/misc/wordexp.c`, `src/network/lookup_serv.c` and
 `src/network/resolvconf.c`, and never finishes `src/passwd/getgr_a.c`.
@@ -423,7 +439,10 @@ target. POCL ingests OpenCL-C (and, with SPIR-V enabled,
 SPIR-V via `clCreateProgramWithIL`) and dispatches to the
 Vortex runtime.
 
-> **Branch:** `vortex_3.1`, which the prebuilt bundles build (v3.0.4 (updated 2026-11-28): `6b98cc8d4f5c`). Since
+> **Branch:** `vortex-zfinx-max-regs` (`026544de8`), which prebuilt v3.0.14 builds: `vortex_3.1` (`ce09dd5b0`)
+> plus the Zfinx kernel library (`rv32ima_zfinx`/`ilp32`, `rv64ima_zdinx`/`lp64`) and the device's register count
+> (`VX_CAPS_NUM_RV_REGS` → `-mllvm -riscv-vortex-max-regs`, ahead of `POCL_VORTEX_CFLAGS`, and part of the program
+> build hash). A PoCL without it builds F-extension kernels, whose FP loads, stores and moves trap on the device. Since
 > `e6df1d510` it programs the TEX unit in texels (`VX_DCR_TEX_DIM`, DCR `0x042`), as Vortex has
 > read that DCR since `f2d4c7edc`. It also carries `vortex_3.x`'s atomics, fence and
 > TEX-descriptor commits (`49593dcdc`, `7fac914a7`, `471f88096`, forward-ported), so it holds
@@ -446,7 +465,7 @@ POCL consumes Vortex through its install tree (`$VORTEX_PATH`) via
 `vortex-kernel.pc` exist under `$VORTEX_PATH/lib/pkgconfig/`.
 
 ```bash
-git clone --branch vortex_3.1 --recursive https://github.com/vortexgpgpu/pocl
+git clone --branch vortex-zfinx-max-regs --recursive https://github.com/vortexgpgpu/pocl
 cd pocl
 mkdir build && cd build
 
@@ -677,10 +696,10 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > `ci/toolchain_prebuilt.sh --mesa`. This section documents the
 > manual build for maintainers.
 
-> **Branch:** `vortex_3.1` of `github.com/vortexgpgpu/mesa`, which the prebuilt bundles build
-> (v3.0.4 (updated 2026-11-28): `d6393456d15`, not yet published on vortexgpgpu/mesa (vortex_3.1 is
-> `f14e52d6aaf`)). It contains every `vortex_3.x` commit, so it holds everything
-> `vortex_3.x` has.
+> **Branch:** `vortexpipe-zfinx-max-regs-v3013` of `github.com/vortexgpgpu/mesa` (`e05f9e7`), which
+> prebuilt v3.0.14 builds: the v3.0.13 Mesa (`530f10e`) plus Zfhmin, the Zfinx ABI and the device's
+> register count (`-march=rv32ima_zfinx`/`rv64ima_zdinx`, `ilp32`/`lp64`, `-riscv-vortex-max-regs` from
+> `VX_CAPS_NUM_RV_REGS`, the count in the shader cache key), and the RTU ray operands in `a0`–`a7`.
 >
 > **v3.0 baseline:** `github.com/vortexgpgpu/mesa` — a fork of upstream Mesa at tag
 > `mesa-25.1.0`, carrying the `vortexpipe` Gallium driver. Built
@@ -717,7 +736,7 @@ the Vortex build dir first so `vortex-runtime.pc` is on
 `PKG_CONFIG_PATH`.
 
 ```bash
-git clone --branch vortex_3.1 https://github.com/vortexgpgpu/mesa.git mesa_vortex
+git clone --branch vortexpipe-zfinx-max-regs-v3013 https://github.com/vortexgpgpu/mesa.git mesa_vortex
 cd mesa_vortex
 
 # Put the Vortex LLVM's llvm-config first so meson selects it.
