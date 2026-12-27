@@ -760,6 +760,8 @@ public:
 
     // Allocate, rebase and upload a parsed image (with its harts' TLS blocks)
     // into a new buffer; *out_base is the address the image runs at.
+    // VX_ERR_KERNEL_REGS, before anything is allocated, for an image that
+    // names more x registers per thread than the device has.
     static vx_result_t place_image(Device* dev, const vortex::VxImage& img,
                                    Buffer** out_image, uint64_t* out_base);
 

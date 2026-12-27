@@ -87,6 +87,30 @@ tests:
   - rtlsim
   app: trap_war
   configs: "-DVX_CFG_EXT_C_ENABLE"
+# A kernel that names x255 (256 registers per thread): it runs on a 256-register
+# device, and on a smaller one the load fails with VX_ERR_KERNEL_REGS. Built by
+# a compiler without the register note, the image loads anywhere and the test
+# stops before the launch on the smaller devices.
+- id: kernel-regs
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+- id: kernel-regs-rwin64
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=64"
+- id: kernel-regs-rwin256
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256"
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own

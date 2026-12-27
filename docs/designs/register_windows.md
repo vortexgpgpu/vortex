@@ -162,6 +162,30 @@ Hand-written assembly that sets windows must restore window 0 before
 compiled code runs (`tests/regression/rwin/kernel.cpp` ends every asm block
 with `vx_rwin 0, 0, 0, 0`).
 
+### 2.6 Loading a kernel on a device with fewer registers
+
+The compiler records in every object that names a register above `x31`, or
+was built with `-riscv-vortex-max-regs` above 32, an ELF note: section
+`.note.vortex`, owner `Vortex`, type 1, desc `[version 1][named][built_for]`.
+`named` is 32 × (the highest window any register operand, window write or
+literal window in inline asm names + 1), `built_for` the
+`-riscv-vortex-max-regs` value. No note means 32.
+[`vxbin.py`](../../sw/kernel/scripts/vxbin.py) takes the maxima over the
+notes of the linked objects into a `VXREGS` trailer of the `.vxbin`
+([`vxbin.h`](../../sw/common/vxbin.h)), whose header then reads version 2,
+which a loader that predates the trailer refuses.
+
+The device reports its register count as `VX_CAPS_NUM_RV_REGS` (ISA caps
+bits 32+30..31, log2 of the count over 32; §6.3). `Module::place_image`
+([`module.cpp`](../../sw/runtime/common/module.cpp)), which
+`vx_module_load_*` and the legacy `vx_upload_kernel_*` both reach, fails
+with `VX_ERR_KERNEL_REGS` before allocating anything when `named` exceeds
+it, and prints `kernel needs N registers per thread, device has M`. A kernel
+built for more registers than the device has that names no more loads, with
+a warning. The bare simulators (`simx`/`rtlsim` given a `.vxbin`) abort on
+the same check. An image without the trailer, from a compiler without the
+note or with no window code, loads as before.
+
 ## 3. How does it work?
 
 The figure at the top follows a window write and the instruction after it
@@ -307,10 +331,10 @@ no gate entry records their cycles yet.
   handler cannot switch contexts or emulate an instruction's windowed
   operands, and a nested trap overwrites the saved windows as it does `mepc`.
   A trapping instruction under `vx_rpfx` loses its prefix if re-executed.
-- **No capability bit.** The device reports neither windows nor the register
-  count in its `VX_ISA_EXT_*` bits. A kernel built for more registers than the
-  device has loses the window bits above `RWIN_BITS` (§2.2) and aliases
-  registers silently.
+- **Images without the register note load anywhere.** A kernel built with
+  windows by a compiler that predates the note (§2.6), including the prebuilt
+  LLVM in CI, carries no record; on a device with fewer registers it loses the
+  window bits above `RWIN_BITS` (§2.2) and aliases registers silently.
 - **Toolchain.** Compiled window code needs vortexgpgpu/llvm#6. The prebuilt
   LLVM in CI does not have it yet, so the cases in
   [`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml) are marked known issues.
@@ -332,6 +356,8 @@ no gate entry records their cycles yet.
 | `rwin-icache-miss` (`rp_sortnet`, 256 registers, 2 warps, 64 keys) | code larger than the I-cache |
 | `rwin-bigmul`, `rwin-fft`, `rwin-epilogue` | IMUL carry chains, FP butterflies, an FP-to-int8 epilogue in windowed registers |
 | the TCU, wide-load and matrix-load cases | fixed blocks at `x32` up under `vx_rpfx` (§2.4), as those extensions build with windows |
+| `kernel-regs`, `kernel-regs-rwin64`, `kernel-regs-rwin256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 32 and 64 registers and run on 256 (§2.6); with a compiler without the note the image loads and the test stops before the launch on the smaller devices |
+| `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`) | `vxbin.py` takes the maxima over several objects' notes, skips other owners' notes, writes no record without one |
 
 These cases check results on both drivers. The catalog's SimX-against-rtlsim
 check (`check: sim_gate`) runs only in the profile-image suites, which build no
@@ -381,3 +407,8 @@ simulation ends, if it decoded any window write.
 
 `VX_decode` asserts `RWIN_BITS` is 1 to 3 at elaboration, and SimX's
 `constants.h` asserts the same register counts.
+
+The device reports `VX_CFG_NUM_RV_REGS` in `VX_CFG_MISA_EXT` bits 30-31 (ISA
+caps bits 32+30..31, `clog2(VX_CFG_NUM_RV_REGS / 32)`), which the runtime
+decodes as `VX_CAPS_NUM_RV_REGS`; a device built before the field reads 0,
+that is 32 registers.

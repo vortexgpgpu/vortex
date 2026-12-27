@@ -644,6 +644,11 @@ void RAM::loadVxImage(const char* filename) {
     std::cerr << "Error: " << filename << " is not a valid .vxbin image" << std::endl;
     std::abort();
   }
+  if (img.regs_named > VX_CFG_NUM_RV_REGS) {
+    std::cerr << "Error: " << filename << " needs " << img.regs_named
+              << " registers per thread, the device has " << VX_CFG_NUM_RV_REGS << std::endl;
+    std::abort();
+  }
 
   // A bare simulator runs the image at its link address, where a
   // relocatable image needs no rebasing either.

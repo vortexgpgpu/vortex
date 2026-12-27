@@ -61,6 +61,14 @@ tests:
     needs: [beacon]
     run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ram_fold.py"
     touches: [hw/scripts/ram_fold.py, ci/test_ram_fold.py]
+  # sw/kernel/scripts/vxbin.py: the register record from the compiler's
+  # .note.vortex notes (maxima over the linked objects, no note no record), on
+  # ELF files built in memory.
+  - id: vxbin-regs
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_vxbin_regs.py"
+    touches: [sw/kernel/scripts/vxbin.py, ci/test_vxbin_regs.py]
   - id: hw-mmu-park
     via: script
     run: "make -C hw/unittest/mmu_park run"

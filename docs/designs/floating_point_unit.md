@@ -56,7 +56,8 @@ half) result is sign-extended into its x register (`fp_sext_s` in
 single-precision operand is the register's low 32 bits, its upper bits
 ignored. `misa.F` and `misa.D` are clear; the device reports the FPU as
 `VX_ISA_EXT_ZFINX` (caps bit 32 + 27,
-[`vortex2.h`](../../sw/runtime/include/vortex2.h)). `mstatus.FS` reads 0 and
+[`vortex2.h`](../../sw/runtime/include/vortex2.h)), and D on the x registers
+as `VX_ISA_EXT_ZDINX` (bit 32 + 28, set with `VX_CFG_EXT_D_ENABLE`). `mstatus.FS` reads 0 and
 gates nothing. Kernels build with `-march=rv32ima_zfinx -mabi=ilp32` or
 `-march=rv64ima_zdinx -mabi=lp64` (`_zhinxmin` appended with Zfhmin).
 

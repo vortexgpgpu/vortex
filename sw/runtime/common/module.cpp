@@ -21,6 +21,7 @@
 #include "common.h"    // CACHE_BLOCK_SIZE
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -38,6 +39,32 @@ bool force_relocation() {
         return s != nullptr && std::atoi(s) != 0;
     }();
     return force;
+}
+
+// An image that names more x registers per thread than the device has would
+// reach registers the device does not decode. One built for more than the
+// device has but naming no more loads: its code fits, though its build flags
+// do not match the device.
+vx_result_t check_kernel_regs(Device *dev, const vortex::VxImage &img) {
+  if (img.regs_named <= 32 && img.regs_built_for <= 32) {
+    return VX_SUCCESS;
+  }
+  uint64_t dev_regs = 0;
+  auto r = dev->query_caps(VX_CAPS_NUM_RV_REGS, &dev_regs);
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  if (img.regs_named > dev_regs) {
+    fprintf(stderr, "vortex: kernel needs %u registers per thread, device has %llu\n",
+            img.regs_named, (unsigned long long)dev_regs);
+    return VX_ERR_KERNEL_REGS;
+  }
+  if (img.regs_built_for > dev_regs) {
+    fprintf(stderr, "vortex: warning: kernel built for %u registers per thread, device has %llu"
+                    " (it names %u, so it runs)\n",
+            img.regs_built_for, (unsigned long long)dev_regs, img.regs_named);
+  }
+  return VX_SUCCESS;
 }
 } // namespace
 
@@ -75,6 +102,10 @@ vx_result_t Module::load_file(Device* dev, const char* path, Module** out) {
 
 vx_result_t Module::place_image(Device* dev, const vortex::VxImage& img,
                                 Buffer** out_image, uint64_t* out_base) {
+  auto rc = check_kernel_regs(dev, img);
+  if (rc != VX_SUCCESS) {
+    return rc;
+  }
     // Each hart's TLS block follows the image's end, so the image owns them.
     uint64_t tls_bytes = 0;
     if (img.tls_block_size != 0) {

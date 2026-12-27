@@ -47,6 +47,10 @@ backend that only moves bytes and registers.
 Every handle has `_retain` and `_release`. Every enqueue takes a wait list
 and may return an event.
 
+`vx_module_load_file/bytes` returns `VX_ERR_KERNEL_REGS` for an image that
+names more x registers per thread than the device has (`VX_CAPS_NUM_RV_REGS`;
+[register_windows.md §2.6](register_windows.md)).
+
 `vx_buffer_import(dev, host_ptr, size, flags, out)` makes a buffer whose
 storage is the caller's page-aligned host range, so the device reads and
 writes it in place. The older form, `vx_buffer_create` with

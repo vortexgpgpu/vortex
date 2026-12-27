@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""sw/kernel/scripts/vxbin.py: the register record from the compiler's ELF notes.
+
+Builds small ELF files in memory (no toolchain): the notes of several linked
+objects, which the link concatenates into one .note.vortex section, give the
+maxima; other owners' notes are skipped; no note gives no record.
+"""
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sw', 'kernel', 'scripts'))
+import vxbin  # noqa: E402
+
+
+def note(owner, ntype, desc):
+    name = owner + b'\0'
+    pad = lambda b: b + b'\0' * (-len(b) % 4)
+    return struct.pack('<III', len(name), len(desc), ntype) + pad(name) + pad(desc)
+
+
+def regs_note(named, built_for, version=1):
+    return note(b'Vortex', 1, struct.pack('<III', version, named, built_for))
+
+
+def make_elf(sections, elf64):
+    # sections: [(name, sh_type, data)]; returns the bytes of an ELF with a
+    # section header table and a .shstrtab.
+    names = b'\0'
+    offs = []
+    for name, _, _ in sections + [('.shstrtab', 3, b'')]:
+        offs.append(len(names))
+        names += name.encode() + b'\0'
+    ehsize, shentsize = (64, 64) if elf64 else (52, 40)
+    body = b''
+    placed = []
+    for (name, sh_type, data), name_off in zip(sections + [('.shstrtab', 3, names)], offs):
+        placed.append((name_off, sh_type, ehsize + len(body), len(data)))
+        body += data + b'\0' * (-len(data) % 8)
+    shoff = ehsize + len(body)
+    shnum = len(placed) + 1
+    ident = b'\x7fELF' + bytes([2 if elf64 else 1, 1, 1]) + b'\0' * 9
+    if elf64:
+        hdr = ident + struct.pack('<HHIQQQIHHHHHH', 2, 243, 1, 0, 0, shoff, 0, ehsize, 0, 0,
+                                  shentsize, shnum, shnum - 1)
+        sh_fmt = '<IIQQQQIIQQ'
+    else:
+        hdr = ident + struct.pack('<HHIIIIIHHHHHH', 2, 243, 1, 0, 0, shoff, 0, ehsize, 0, 0,
+                                  shentsize, shnum, shnum - 1)
+        sh_fmt = '<IIIIIIIIII'
+    shdrs = struct.pack(sh_fmt, *([0] * 10))
+    for name_off, sh_type, off, size in placed:
+        shdrs += struct.pack(sh_fmt, name_off, sh_type, 0, 0, off, size, 0, 0, 4, 0)
+    return hdr + body + shdrs
+
+
+def regs_of(tmp_path, sections, elf64=False):
+    path = tmp_path / 'kernel.elf'
+    path.write_bytes(make_elf(sections, elf64))
+    return vxbin.read_vortex_regs(str(path))
+
+
+def test_two_objects_take_the_maxima(tmp_path):
+    notes = regs_note(64, 256) + regs_note(256, 128)
+    assert regs_of(tmp_path, [('.note.vortex', 7, notes)]) == (256, 256)
+    assert regs_of(tmp_path, [('.note.vortex', 7, notes)], elf64=True) == (256, 256)
+
+
+def test_other_owners_are_skipped(tmp_path):
+    notes = note(b'GNU', 1, b'\1\2\3\4') + regs_note(64, 64) + note(b'Vortex', 2, b'\0' * 12)
+    assert regs_of(tmp_path, [('.note.vortex', 7, notes)]) == (64, 64)
+
+
+def test_no_note_means_no_record(tmp_path):
+    assert regs_of(tmp_path, [('.text', 1, b'\x13\0\0\0')]) is None
+    assert regs_of(tmp_path, [('.note.gnu', 7, note(b'GNU', 1, b'\0' * 4))]) is None
+
+
+def test_trailer_layout():
+    t = vxbin.build_regs_trailer(224, 256)
+    assert len(t) == 20 and t.endswith(b'VXREGS\0\0')
+    assert struct.unpack('<III', t[:12]) == (224, 256, 1)

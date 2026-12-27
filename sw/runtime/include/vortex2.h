@@ -79,6 +79,7 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_DISPLAY             0x14  // 1 if the device has a display engine, else 0
 #define VX_CAPS_TMEM_COLS           0x15  // tensor memory columns per core, or 0
 #define VX_CAPS_TCU_BLOCKS          0x16  // tensor blocks per core, or 0
+#define VX_CAPS_NUM_RV_REGS 0x17          // x registers per thread: 32, or 64-256 with register windows
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
@@ -160,9 +161,15 @@ typedef struct vx_kernel* vx_kernel_h;
 // The FPU computes on the x registers (Zfinx; Zdinx on RV64): there are no f
 // registers, FP loads/stores or FP<->integer moves, and misa.F/D stay clear.
 #define VX_ISA_EXT_ZFINX (1ull << (32 + 27))
+// With VX_ISA_EXT_ZFINX on RV64: D computes on the x registers too (Zdinx).
+#define VX_ISA_EXT_ZDINX (1ull << (32 + 28))
 // Descriptor-mode depth compare (VX_CFG_TEX_DESC_CMP_ENABLE, with TEX): a
 // vx_tex_cmp may name the warp's VX_CSR_TEX_DESC descriptor.
 #define VX_ISA_EXT_TEX_DESC_CMP (1ull << (32 + 29))
+// Bits 32+30..31: log2 of the x registers per thread over 32 (0 = 32 on a
+// device without register windows, and on devices built before the field
+// existed); VX_CAPS_NUM_RV_REGS decodes it.
+#define VX_ISA_RV_REGS(flags) (32ull << (((flags) >> (32 + 30)) & 0x3))
 
 // ============================================================================
 // Device memory access flags  (vx_buffer_create / vx_buffer_access)
@@ -199,17 +206,20 @@ typedef struct vx_kernel* vx_kernel_h;
 // ============================================================================
 
 typedef enum {
-    VX_SUCCESS                  = 0,
-    VX_ERR_INVALID_HANDLE       = 1,
-    VX_ERR_INVALID_INFO         = 2,
-    VX_ERR_INVALID_VALUE        = 3,
-    VX_ERR_OUT_OF_HOST_MEMORY   = 4,
-    VX_ERR_OUT_OF_DEVICE_MEMORY = 5,
-    VX_ERR_DEVICE_LOST          = 6,
-    VX_ERR_TIMEOUT              = 7,
-    VX_ERR_EVENT_FAILED         = 8,
-    VX_ERR_NOT_SUPPORTED        = 9,
-    VX_ERR_INTERNAL             = 10
+  VX_SUCCESS = 0,
+  VX_ERR_INVALID_HANDLE = 1,
+  VX_ERR_INVALID_INFO = 2,
+  VX_ERR_INVALID_VALUE = 3,
+  VX_ERR_OUT_OF_HOST_MEMORY = 4,
+  VX_ERR_OUT_OF_DEVICE_MEMORY = 5,
+  VX_ERR_DEVICE_LOST = 6,
+  VX_ERR_TIMEOUT = 7,
+  VX_ERR_EVENT_FAILED = 8,
+  VX_ERR_NOT_SUPPORTED = 9,
+  VX_ERR_INTERNAL = 10,
+  // The kernel names more x registers per thread than the device has
+  // (VX_CAPS_NUM_RV_REGS): it was built for a larger register file.
+  VX_ERR_KERNEL_REGS = 11
 } vx_result_t;
 
 const char* vx_result_string(vx_result_t r);

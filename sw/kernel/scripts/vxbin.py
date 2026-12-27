@@ -32,6 +32,20 @@ UNSUPPORTED_RELOC_SECTIONS = ('.rela.plt', '.rel.dyn', '.rel.plt', '.relr.dyn')
 # min_vma above any max_vma, so a loader that predates it refuses the image.
 VXBIN_MAGIC = b'VXBIN\0'
 VXBIN_VERSION = 1
+# An image with a VXREGS trailer is version 2. A version-1 loader takes the
+# outermost trailer it does not know for payload, which would load the trailers
+# into the kernel's bss; reading version 2, it refuses the image instead.
+VXBIN_VERSION_REGS = 2
+
+# The registers a kernel needs, from the compiler's ELF note: owner "Vortex",
+# type NT_VORTEX_REGS, desc [version : u32][named : u32][built_for : u32]. named
+# is 32 x (highest register window the code names + 1), built_for the
+# -riscv-vortex-max-regs the code was compiled for. Each object carries its own
+# note and the link concatenates them; no note means 32.
+VORTEX_NOTE_OWNER = b'Vortex'
+NT_VORTEX_REGS = 1
+VORTEX_NOTE_VERSION = 1
+SHT_NOTE = 7
 
 def run_readelf(args, elf_file):
     return subprocess.check_output(['readelf'] + args + ['-W', elf_file], universal_newlines=True)
@@ -151,6 +165,63 @@ def get_kernel_entries(elf_file):
         entries.append((name, value))
     return entries
 
+def read_vortex_regs(elf_file):
+    # (named, built_for), the maxima over every NT_VORTEX_REGS note of the ELF,
+    # or None when it has none.
+    with open(elf_file, 'rb') as f:
+        elf = f.read()
+    if elf[:4] != b'\x7fELF':
+        print("Error: {} is not an ELF file".format(elf_file))
+        sys.exit(-1)
+    elf64 = elf[4] == 2
+    end = '<' if elf[5] == 1 else '>'
+    if elf64:
+        shoff, = struct.unpack_from(end + 'Q', elf, 0x28)
+        shentsize, shnum = struct.unpack_from(end + 'HH', elf, 0x3a)
+        sh_fmt = end + 'IIQQQQIIQQ'
+    else:
+        shoff, = struct.unpack_from(end + 'I', elf, 0x20)
+        shentsize, shnum = struct.unpack_from(end + 'HH', elf, 0x2e)
+        sh_fmt = end + 'IIIIIIIIII'
+    named = None
+    built_for = None
+    for i in range(shnum):
+        sh = struct.unpack_from(sh_fmt, elf, shoff + i * shentsize)
+        sh_type, sh_offset, sh_size, sh_addralign = sh[1], sh[4], sh[5], sh[8]
+        if sh_type != SHT_NOTE:
+            continue
+        align = 8 if sh_addralign == 8 else 4
+        pad = lambda n: (n + align - 1) & ~(align - 1)
+        pos, stop = sh_offset, sh_offset + sh_size
+        while pos + 12 <= stop:
+            namesz, descsz, ntype = struct.unpack_from(end + 'III', elf, pos)
+            name = elf[pos + 12:pos + 12 + namesz].rstrip(b'\0')
+            desc = pos + 12 + pad(namesz)
+            pos = desc + pad(descsz)
+            if name != VORTEX_NOTE_OWNER or ntype != NT_VORTEX_REGS:
+                continue
+            if descsz < 12:
+                print("Error: {} has a truncated Vortex register note".format(elf_file))
+                sys.exit(-1)
+            version, n, b = struct.unpack_from(end + 'III', elf, desc)
+            if version != VORTEX_NOTE_VERSION:
+                print("Error: {} has a Vortex register note of version {}, expected {}"
+                      .format(elf_file, version, VORTEX_NOTE_VERSION))
+                sys.exit(-1)
+            named = n if named is None else max(named, n)
+            built_for = b if built_for is None else max(built_for, b)
+    if named is None:
+        return None
+    return named, built_for
+
+def build_regs_trailer(named, built_for):
+    # VXREGS trailer consumed by sw/common/vxbin.h:
+    #   [named     : u32  registers per thread the code names]
+    #   [built_for : u32  registers per thread it was compiled for]
+    #   [version   : u32  1]
+    #   [magic     : 8 bytes 'VXREGS\0\0']
+    return struct.pack('<III', named, built_for, VORTEX_NOTE_VERSION) + b'VXREGS\0\0'
+
 def build_symtab_footer(entries):
     # VXSYMTAB footer layout, parsed by sw/common/vxbin.h:
     #   [string blob: names back-to-back]
@@ -244,7 +315,9 @@ def create_vxbin_binary(input_elf, output_bin, objcopy_path):
                 sys.exit(-1)
             reloc_offsets.append(off)
 
-    header = VXBIN_MAGIC + struct.pack('<HQQ', VXBIN_VERSION, min_vma, max_vma)
+    regs = read_vortex_regs(input_elf)
+    version = VXBIN_VERSION if regs is None else VXBIN_VERSION_REGS
+    header = VXBIN_MAGIC + struct.pack('<HQQ', version, min_vma, max_vma)
 
     layout = build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets)
 
@@ -259,6 +332,8 @@ def create_vxbin_binary(input_elf, output_bin, objcopy_path):
         bin_file.write(binary_data)
         bin_file.write(layout)
         bin_file.write(footer)
+        if regs is not None:
+            bin_file.write(build_regs_trailer(*regs))
 
     os.remove(temp_bin_path)
 

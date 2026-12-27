@@ -91,6 +91,9 @@ inline bool decode_caps(uint64_t dev_caps, uint32_t dev_caps_ext, uint64_t isa_c
   case VX_CAPS_ISA_FLAGS:
     *out = isa_caps;
     return true;
+  case VX_CAPS_NUM_RV_REGS:
+    *out = VX_ISA_RV_REGS(isa_caps);
+    return true;
   case VX_CAPS_NUM_MEM_BANKS:
     *out = 1ull << ((dev_caps >> 34) & 0x7);
     return true;

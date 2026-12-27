@@ -23,9 +23,14 @@
 //   [VXSYMTAB trailer]                                         optional
 //     [names][N x {name_off : u32, name_len : u16, pad : u16, pc : u64}]
 //     [N : u32]['VXSYMTAB']
+//   [VXREGS trailer]                                           optional
+//     [named : u32][built_for : u32][version : u32]['VXREGS\0\0']
 //
 // An image without a VXLAYOUT trailer, or whose flags do not mark it
-// relocatable, runs only at min_vma. An image without the magic carries the
+// relocatable, runs only at min_vma. The VXREGS trailer, from the compiler's
+// .note.vortex, gives the x registers per thread the code names and the count
+// it was built for; an image without it names x0-x31 only. An image with it
+// is version 2, which a loader that predates the trailer refuses. An image without the magic carries the
 // earlier 16-byte header, [min_vma][max_vma]; the magic reads as a min_vma
 // above any max_vma there, so a loader of that format refuses this one.
 
@@ -55,6 +60,9 @@ struct VxImage {
   // Image offsets of the reloc_word-sized words that hold link-time addresses.
   std::vector<uint32_t> relocs;
   std::vector<Symbol> symbols;
+  // x registers per thread the code names, and the count it was built for.
+  uint32_t regs_named = 32;
+  uint32_t regs_built_for = 32;
 };
 
 namespace vxbin_detail {
@@ -71,13 +79,18 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   static const char kImageMagic[6]  = {'V','X','B','I','N','\0'};
   static const char kSymtabMagic[8] = {'V','X','S','Y','M','T','A','B'};
   static const char kLayoutMagic[8] = {'V','X','L','A','Y','O','U','T'};
+  static const char kRegsMagic[8] = {'V', 'X', 'R', 'E', 'G', 'S', '\0', '\0'};
   constexpr uint16_t kVersion         = 1;
+  constexpr uint16_t kVersionRegs = 2;
+  constexpr uint32_t kRegsVersion = 1;
   constexpr uint32_t kFlagRelocatable = 1u << 0;
   constexpr uint32_t kFlagReloc64     = 1u << 1;
 
   size_t header_size = 16;
+  uint16_t version = 0;
   if (size >= 8 && std::memcmp(bytes, kImageMagic, 6) == 0) {
-    if (load<uint16_t>(bytes + 6) != kVersion) {
+    version = load<uint16_t>(bytes + 6);
+    if (version != kVersion && version != kVersionRegs) {
       return false;
     }
     header_size = 24;
@@ -95,6 +108,18 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   img->mem_size  = max_vma - min_vma;
 
   size_t end = size;
+
+  if (version == kVersionRegs) {
+    if (end < header_size + 20 || std::memcmp(bytes + end - 8, kRegsMagic, 8) != 0 || load<uint32_t>(bytes + end - 12) != kRegsVersion) {
+      return false;
+    }
+    img->regs_named = load<uint32_t>(bytes + end - 20);
+    img->regs_built_for = load<uint32_t>(bytes + end - 16);
+    if (img->regs_named < 32 || img->regs_built_for < 32) {
+      return false;
+    }
+    end -= 20;
+  }
 
   if (end >= header_size + 12 && std::memcmp(bytes + end - 8, kSymtabMagic, 8) == 0) {
     const uint32_t n_syms = load<uint32_t>(bytes + end - 12);

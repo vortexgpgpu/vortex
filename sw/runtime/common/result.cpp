@@ -20,6 +20,8 @@ extern "C" const char* vx_result_string(vx_result_t r) {
     case VX_ERR_EVENT_FAILED:         return "VX_ERR_EVENT_FAILED";
     case VX_ERR_NOT_SUPPORTED:        return "VX_ERR_NOT_SUPPORTED";
     case VX_ERR_INTERNAL:             return "VX_ERR_INTERNAL";
+    case VX_ERR_KERNEL_REGS:
+      return "VX_ERR_KERNEL_REGS";
     default:                          return "VX_ERR_UNKNOWN";
     }
 }
