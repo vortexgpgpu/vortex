@@ -3672,7 +3672,6 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
       // MMA phase
       uint32_t mma_idx = uop_index - needs_setup;
-      uint32_t ra_base = FP_IMPLICIT_BASE + (is_a_smem ? 10 : 24);
 
       // Loop order: m (inner) -> n (middle) -> k (outer). K-outer maximizes
       // per-block A-buffer reuse: each A_w[m,k] is consumed across the entire
@@ -3694,6 +3693,8 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
                                       fmt_s, fmt_d, m, n, k, first ? 1u : 0u, last ? 1u : 0u, 0, 0, 0, 0});
       uop_instr->set_dest_reg(r, FpRegType);
       if (!is_a_smem) {
+        // A in registers: its fragments sit at the implicit FP base + 24
+        const uint32_t ra_base = FP_IMPLICIT_BASE + 24;
         uint32_t rs1_off = is_sparse ? m : (m * a_reg_k_steps + k);
         uop_instr->set_src_reg(0, ra_base + rs1_off, FpRegType);
         if (needs_setup)
