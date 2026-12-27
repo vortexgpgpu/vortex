@@ -1,9 +1,9 @@
 {
   "sim_graphics:draw3d-evilskull:rtlsim": {
     "64": {
-      "config_hash": "1b508f0c9c6073b3",
-      "cycles": 158974,
-      "instrs": 167912
+      "config_hash": "d6dd00d6b638b86d",
+      "cycles": 158992,
+      "instrs": 163337
     },
     "app": "gfx_draw3d",
     "args": "-w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png",
@@ -12,9 +12,9 @@
   },
   "sim_graphics:om:rtlsim": {
     "64": {
-      "config_hash": "8b91ad12c526cce8",
-      "cycles": 34084,
-      "instrs": 36832
+      "config_hash": "8ead0c6019b37b23",
+      "cycles": 33576,
+      "instrs": 34784
     },
     "app": "gfx_om",
     "args": "-w 128 -h 128 -r whitebox_128.png",
@@ -23,8 +23,8 @@
   },
   "sim_graphics:raster:rtlsim": {
     "64": {
-      "config_hash": "1e8aa17268483e3a",
-      "cycles": 5156,
+      "config_hash": "1124c2adbd4aef1f",
+      "cycles": 5122,
       "instrs": 2514
     },
     "app": "gfx_raster",
@@ -34,9 +34,9 @@
   },
   "sim_graphics:rt_evict:rtlsim": {
     "64": {
-      "config_hash": "cc0e58fc5e010fa1",
-      "cycles": 44974,
-      "instrs": 3616
+      "config_hash": "4c77e7bba08c5ea8",
+      "cycles": 43691,
+      "instrs": 3648
     },
     "app": "rt_evict",
     "args": "",
@@ -45,9 +45,9 @@
   },
   "sim_graphics:rt_nested:rtlsim": {
     "64": {
-      "config_hash": "ed3c859af1de134a",
-      "cycles": 308672,
-      "instrs": 232704
+      "config_hash": "e0aa9c46955db172",
+      "cycles": 306699,
+      "instrs": 232512
     },
     "app": "rt_nested",
     "args": "",
@@ -56,9 +56,9 @@
   },
   "sim_graphics:rt_raycast:rtlsim": {
     "64": {
-      "config_hash": "da231296ce01fd6a",
-      "cycles": 39293,
-      "instrs": 7152
+      "config_hash": "228c4ba79ef34ca8",
+      "cycles": 38753,
+      "instrs": 6544
     },
     "app": "rt_raycast",
     "args": "",
@@ -67,8 +67,8 @@
   },
   "sim_graphics:tex:rtlsim": {
     "64": {
-      "config_hash": "81b05289496d821e",
-      "cycles": 11887,
+      "config_hash": "4b547e033e7c24dc",
+      "cycles": 11788,
       "instrs": 6624
     },
     "app": "gfx_tex",

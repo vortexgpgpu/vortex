@@ -1,9 +1,9 @@
 {
   "sim_variants:bar-vis-scoped:rtlsim": {
     "64": {
-      "config_hash": "e43022e9bb4035b8",
-      "cycles": 31836,
-      "instrs": 16664
+      "config_hash": "8e81b7e6da14441a",
+      "cycles": 32495,
+      "instrs": 16608
     },
     "app": "bar_vis",
     "args": "-m3 -w4",
@@ -12,9 +12,9 @@
   },
   "sim_variants:umma-dsp:rtlsim": {
     "64": {
-      "config_hash": "d4ce4f7471c1ec13",
-      "cycles": 8790,
-      "instrs": 1603
+      "config_hash": "792af97398a97c7d",
+      "cycles": 9066,
+      "instrs": 1687
     },
     "app": "sgemm_tcu_umma",
     "args": "-m64 -n64 -k256",
@@ -23,9 +23,9 @@
   },
   "sim_variants:umma-fp16:rtlsim": {
     "64": {
-      "config_hash": "f87dfc2811def419",
-      "cycles": 8095,
-      "instrs": 1603
+      "config_hash": "71244fe3fb2475a0",
+      "cycles": 8393,
+      "instrs": 1687
     },
     "app": "sgemm_tcu_umma",
     "args": "-m64 -n64 -k256",
@@ -34,9 +34,9 @@
   },
   "sim_variants:umma-sparse:rtlsim": {
     "64": {
-      "config_hash": "fc98e6e14cc33b57",
-      "cycles": 9731,
-      "instrs": 2432
+      "config_hash": "73637e9d8f13446f",
+      "cycles": 8839,
+      "instrs": 2333
     },
     "app": "sgemm_tcu_umma",
     "args": "-m64 -n64 -k256",
