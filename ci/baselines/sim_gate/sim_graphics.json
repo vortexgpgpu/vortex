@@ -34,8 +34,8 @@
   },
   "sim_graphics:rt_evict:rtlsim": {
     "64": {
-      "config_hash": "69508fc2caa96001",
-      "cycles": 62217,
+      "config_hash": "cc0e58fc5e010fa1",
+      "cycles": 44974,
       "instrs": 3616
     },
     "app": "rt_evict",
@@ -45,8 +45,8 @@
   },
   "sim_graphics:rt_nested:rtlsim": {
     "64": {
-      "config_hash": "c053ed2af0a5b750",
-      "cycles": 318267,
+      "config_hash": "ed3c859af1de134a",
+      "cycles": 308672,
       "instrs": 232704
     },
     "app": "rt_nested",

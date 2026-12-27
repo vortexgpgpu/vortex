@@ -1,7 +1,8 @@
 ROOT_DIR := $(realpath ../../..)
 include $(ROOT_DIR)/config.mk
 
-LATENCY ?= 7
+FLEN    ?= 32
+LATENCY ?= $(if $(filter 64,$(FLEN)),8,7)
 
 PROJECT := fma_unit
 
@@ -14,7 +15,12 @@ CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR)
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/softfloat/source/include
 CXXFLAGS += -DLATENCY=$(LATENCY)
 
+ifeq ($(FLEN),64)
+PARAMS := -GLATENCY=$(LATENCY) -GMAN_BITS=52 -GEXP_BITS=11
+CXXFLAGS += -DFMA_F64
+else
 PARAMS := -GLATENCY=$(LATENCY) -GMAN_BITS=23 -GEXP_BITS=8
+endif
 
 CONFIGS += -DSIMULATION
 
