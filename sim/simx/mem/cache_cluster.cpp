@@ -197,7 +197,9 @@ public:
       sink->pop_callback([this]() {
         const uint32_t owner = owners_.front();
         owners_.pop_front();
-        this->release(owner);
+        if (owner != UINT32_MAX) {
+          this->leave(owner, POP_RELEASE_DELAY);
+        }
       });
     }
   }
@@ -210,8 +212,10 @@ public:
   }
 
 private:
-  // A store stops counting when the cache pops it from the port, or this many
-  // cycles after it leaves the port's stage.
+  // A store stops counting a cycle after the cache pops it from the port, as
+  // the RTL's count registers its empty, or two cycles after it leaves the
+  // port's stage.
+  static constexpr uint64_t POP_RELEASE_DELAY = 1;
   static constexpr uint64_t LEFT_RELEASE_DELAY = 2;
 
   void leave(uint32_t owner, uint64_t delay) {

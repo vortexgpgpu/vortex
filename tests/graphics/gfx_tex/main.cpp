@@ -104,8 +104,12 @@ uint32_t    reduction      = VX_TEX_REDUCTION_AVG;
 // D32F) built in place of the image, each pixel taking its own layer, tap filter
 // and reference, checked against the software shadow sampler.
 int         cmp_func       = -1;
-// -Z: with -z, the compare is issued with funct2 = 2 (stage 0, bit 1 set),
-// which a compare does not read.
+// -Z: with -z, the compare is issued with funct2 = 2 (stage 0, bit 1 set). On a
+// device with descriptor-mode compare (VX_ISA_EXT_TEX_DESC_CMP) it names the
+// warp's descriptor: the depth texture's gfx_sw_texstate_t, canonical layout,
+// carrying the compare function, while stage 0 holds the complementary function
+// (7 - func), so a compare that samples the stage fails every pixel but an exact
+// half. Without it bit 1 is not read and the compare samples stage 0.
 bool        cmp_f2         = false;
 // -c WxH: sample the top-left WxH texels of the image, any size.
 // -X fmt: the TEX-bound benchmark (kernel_main_bench) on a synthetic 64x64,
@@ -148,6 +152,7 @@ vx_module_h module_     = nullptr;
 vx_kernel_h kernel      = nullptr;
 vx_buffer_h dst_buffer  = nullptr;
 vx_buffer_h src_buffer  = nullptr;
+vx_buffer_h desc_buffer = nullptr;
 
 static void show_usage() {
    std::cout << "Vortex Texture Test (v2 KMU)." << std::endl;
@@ -237,6 +242,7 @@ void cleanup() {
   if (device) {
     if (src_buffer) vx_buffer_release(src_buffer);
     if (dst_buffer) vx_buffer_release(dst_buffer);
+    if (desc_buffer) vx_buffer_release(desc_buffer);
     if (kernel)  vx_kernel_release(kernel);
     if (module_) vx_module_release(module_);
     if (queue)   vx_queue_release(queue);
@@ -363,6 +369,18 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
+  // -Z: the compare names a descriptor only where the device reads one
+  const bool cmp_desc = cmp_f2 && (isa_flags & VX_ISA_EXT_TEX_DESC_CMP) != 0;
+  if (cmp_f2) {
+    std::cout << "compare: funct2 bit 1 "
+              << (cmp_desc ? "names the descriptor (misa ext bit 29)" : "not read, stage 0") << std::endl;
+  }
+  if (cmp_desc && (isa_flags & VX_ISA_EXT_TEX_FMT) == 0) {
+    std::cout << "FAILED: -Z descriptor needs the canonical layout (VX_CFG_EXT_TEX_FMT_ENABLE)" << std::endl;
+    cleanup();
+    return 1;
+  }
+
   uint64_t num_threads, num_warps;
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &num_threads));
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_WARPS,   &num_warps));
@@ -457,7 +475,9 @@ int main(int argc, char *argv[]) {
     filter_dcr |= VX_TEX_FILTER_BILINEAR;
   }
   if (cmp_func >= 0) {
-    filter_dcr |= (uint32_t)cmp_func << VX_TEX_FILTER_COMPARE_SHIFT;
+    // a descriptor compare must not take the stage's function: the stage gets
+    // the complement
+    filter_dcr |= (uint32_t)(cmp_desc ? 7 - cmp_func : cmp_func) << VX_TEX_FILTER_COMPARE_SHIFT;
   }
   RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_TEX_FILTER, filter_dcr, 0, nullptr, nullptr));
   RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_TEX_ADDR,   src_addr / 64, 0, nullptr, nullptr));
@@ -501,6 +521,34 @@ int main(int argc, char *argv[]) {
   kernel_arg.uv_bias  = (kernel_arg.uv_delta >> 1) - (kOne / 2);
   kernel_arg.gather_comp = gather_comp >= 0 ? (uint32_t)gather_comp : 0u;
   kernel_arg.fmt_mix = fmt_mix ? 1u : 0u;
+  if (cmp_desc) {
+    // the depth texture as a descriptor: one level, two layers in the
+    // canonical layout (HW_LAYOUT index 3: rows w * bpp bytes apart, layers
+    // h rows apart), which is how -z packed them
+    const uint32_t bpp = gfx_tex::FormatStride(format);
+    if (layer_stride != src_width * src_height * bpp) {
+      std::cout << "FAILED: -Z descriptor: layer stride " << layer_stride << " is not canonical" << std::endl;
+      cleanup();
+      return 1;
+    }
+    gfx_sw_texstate_t ts;
+    memset(&ts, 0, sizeof ts);
+    ts.base = src_addr;
+    ts.logdim = (src_logheight << 16) | src_logwidth;
+    ts.format = (uint32_t)format;
+    ts.filter = GFX_SW_TEX_FILTER_HW_DESC | (3u << GFX_SW_TEX_FILTER_HW_LAYOUT_SHIFT)
+              | (reduction << VX_TEX_FILTER_REDUCTION_SHIFT) | gfx_sw_tex_filter_hw_cmp_pack((uint32_t)cmp_func);
+    ts.wrap = (wrap << 16) | wrap;
+    ts.width = src_width;
+    ts.height = src_height;
+    ts.border = kBorderDepth;
+    ts.compare_func = (uint32_t)cmp_func;
+    ts.depth = 2;
+    ts.levels = 1;
+    RT_CHECK(vx_buffer_create(device, sizeof ts, VX_MEM_READ, &desc_buffer));
+    RT_CHECK(vx_buffer_address(desc_buffer, &kernel_arg.cmp_desc));
+    RT_CHECK(vx_enqueue_write(queue, desc_buffer, 0, &ts, sizeof ts, 0, nullptr, nullptr));
+  }
   if (bench_format >= 0) {
     // trilinear between levels 0 and 1, half and half; a sixteenth of a level-1
     // texel between samples

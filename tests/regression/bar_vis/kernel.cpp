@@ -111,6 +111,43 @@ static void check_stress(kernel_arg_t* __UNIFORM__ arg) {
     return;
   }
 
+  if (arg->mode == 7) {
+    // Warp w issues on slice w % ISSUE_WIDTH. With four slices, the warps on
+    // slices 0 and 1 exchange words across a barrier of their own, partner
+    // warp on the other LSU block, while the warps on slices 2 and 3 read cold
+    // lines without a pause until the exchange is done. The two halves share
+    // no LSU block, so only a barrier that waits for other blocks' requests at
+    // the D-cache ports can be held by the reads.
+    auto buf = reinterpret_cast<volatile uint32_t *>(arg->buf_addr) + blockIdx.x * T;
+    auto done = buf + 2 * lanes;  // a word of warp 2, which does not exchange
+    uint32_t stale = 0;
+    if (warp & 2) {
+      auto src = reinterpret_cast<const volatile uint32_t *>(arg->junk_addr);
+      uint32_t i = gid * BAR_TEST_LINE_WORDS;
+      uint32_t acc = 0;
+      while (*done == 0) {
+        for (uint32_t u = 0; u < 8; ++u) {
+          acc += src[i % arg->noise_words];
+          i += (T + 1) * BAR_TEST_LINE_WORDS;
+        }
+      }
+      stale = (acc == 0xffffffffu) ? 1u : 0u;  // keeps the reads; never true
+    } else {
+      const uint32_t nw = W / 2;
+      for (uint32_t r = 1; r <= arg->rounds; ++r) {
+        buf[t] = r;
+        vx_barrier(get_local_group_id(), nw);
+        stale += (buf[t ^ lanes] != r) ? 1u : 0u;
+        vx_barrier(get_local_group_id(), nw);
+      }
+      if (t == 0) {
+        *done = 1;
+      }
+    }
+    reinterpret_cast<uint32_t *>(arg->err_addr)[gid] = stale;
+    return;
+  }
+
   if (arg->mode == 5 && !(blockIdx.x & 1)) {
     // Put a second store behind the first on one port. The reader uses
     // the other LSU block and has no stores of its own to drain.

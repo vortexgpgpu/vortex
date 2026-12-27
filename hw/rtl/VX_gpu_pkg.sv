@@ -1942,8 +1942,9 @@ package VX_gpu_pkg;
     localparam TEX_HANDLE_BITS = `VX_CFG_MEM_ADDR_WIDTH;
     // `cmp` is vx_tex_cmp (funct3=1): rs3 carries an f32 depth reference
     // instead of the lod operand, whose fields ride above u and v.
-    // `desc` (descriptor mode, funct2[1] of vx_tex): the texture is the warp's
-    // VX_CSR_TEX_DESC descriptor, not DCR stage `stage`.
+    // `desc` (descriptor mode, funct2[1] of vx_tex, and of vx_tex_cmp with
+    // TEX_DESC_CMP): the texture is the warp's VX_CSR_TEX_DESC descriptor, not
+    // DCR stage `stage`.
     typedef struct packed {
         logic [INST_ARGS_BITS-TEX_STAGE_BITS-3:0] __padding;
         logic                                     desc;
@@ -2946,7 +2947,11 @@ package VX_gpu_pkg;
 `else
     localparam CLUSTER_NUM_TLB_PORTS = NUM_SOCKETS;
 `endif
-    localparam TLB_CLUSTER_ID_WIDTH  = TLB_SOCKET_ID_WIDTH + arb_sel_bits(CLUSTER_NUM_TLB_PORTS, 1);
+    // Socket s (the cluster unit MMU at s = NUM_SOCKETS) feeds cluster TLB
+    // lookup port s % L2_TLB_NUM_PORTS, through that port's arbiter.
+    localparam L2_TLB_NUM_PORTS      = `VX_CFG_L2_TLB_NUM_PORTS;
+    localparam L2_TLB_PORT_INPUTS    = `CDIV(CLUSTER_NUM_TLB_PORTS, L2_TLB_NUM_PORTS);
+    localparam TLB_CLUSTER_ID_WIDTH  = TLB_SOCKET_ID_WIDTH + arb_sel_bits(L2_TLB_PORT_INPUTS, 1);
     localparam L2_TLB_SLOT_WIDTH     = `CLOG2(`VX_CFG_L2_TLB_MSHR_SIZE);
     // Device-level walker: cluster L2-TLB miss buses arb into one walker.
     localparam TLB_DEV_ID_WIDTH      = L2_TLB_SLOT_WIDTH + arb_sel_bits(`VX_CFG_NUM_CLUSTERS, 1);

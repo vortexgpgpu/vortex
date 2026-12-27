@@ -34,8 +34,8 @@ namespace vortex {
 // (hit-under-miss). Parked requests replay in arrival order per port.
 //
 // Architecture (per port p):
-//   ReqIn[p]  --> [bypass | TLB lookup | miss station] --> ReqOut[p]
-//   RspOut[p] <-- (passthrough)                        <-- RspIn[p]
+//   ReqIn[p]  --> [input stage] --> [bypass | TLB lookup | miss station] --> ReqOut[p]
+//   RspOut[p] <-- (passthrough)                                         <-- RspIn[p]
 class Mmu : public SimObject<Mmu> {
 public:
   using Ptr = std::shared_ptr<Mmu>;
@@ -148,6 +148,14 @@ private:
   uint32_t                        rr_miss_ = 0; // first MSHR entry the next miss issue tries
   uint32_t rr_drain_ = 0;                       // first MSHR entry the next drain tries
   std::vector<std::queue<MemReq>> replay_;   // per-port, drains before new input
+  // Per-port input stage, fed from ReqIn, oldest first: a request and the
+  // cycle it entered. Reserved to its depth, so it never allocates.
+  struct StagedReq {
+    MemReq req;
+    uint64_t cycle;
+  };
+  std::vector<std::vector<StagedReq>> stage_;
+  std::vector<uint8_t> stage_ready_;         // per-port stage ready as the cycle started
   std::vector<std::queue<MemRsp>> fault_rsp_;// per-port, kills faulted accesses
   // Per-port single slot answering a permission fault on a hit; a lane whose
   // slot is still full stalls its next such fault.
@@ -162,10 +170,14 @@ private:
   // lookup a cycle later.
   static constexpr uint64_t INPUT_STAGE_LATENCY = 1;
 
-  // A port holds its client's two-entry output buffer plus the RTL input
-  // stage's two entries. The stage's ready is a register, so the client sees
-  // the occupancy as of the previous cycle.
-  static constexpr uint32_t REQ_IN_SIZE = 4;
+  // The input stage holds two entries. Its ready is a register: a slot its
+  // lookup frees takes a new request from the next cycle.
+  static constexpr uint32_t STAGE_SIZE = 2;
+
+  // A port is its client's two-entry output buffer, ahead of the input stage.
+  // Its ready is a register too, so a slot freed at the stage reaches the
+  // client two cycles later.
+  static constexpr uint32_t REQ_IN_SIZE = 2;
 
   friend class SimObject<Mmu>;
 };
