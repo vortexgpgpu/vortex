@@ -412,6 +412,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A SimX MMU lane's client buffer and input stage are two registered 2-entry stages, as in the RTL.** *Why:* one
+  4-entry queue returned a freed slot a cycle early, so lanes reached the D-cache more aligned than in the RTL;
+  `sim_tensor:wmma-sparse` SimX-RTL gap -5.73% to -1.91%.
 - **SimX DCR cache flush.** As in the RTL, each core's flush injector sends a token into its dcache, which forwards it to
   the L2, L3 and memory; only the caches that forward nothing are walked. *Why:* SimX walked every level on each core's
   read and memory missed the tokens' reads: `cache_ways`, 2 cores: 126 to 154 reads (RTL 154).
