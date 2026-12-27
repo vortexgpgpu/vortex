@@ -56,13 +56,14 @@ int main(int argc, char** argv) {
     default: return -1;
     }
   }
-  if (mode > 6 || optind != argc || (block && warps)) {
+  if (mode > 7 || optind != argc || (block && warps)) {
     printf("Usage: bar_vis [-g grid] [-b block] [-r rounds] [-s] [-j junk] [-m mode]\n"
            "  modes 0-2: exchange, bank backlog, shared gather\n"
            "  mode 3: stress [-w warps] [-x sweep] [-d delay] [-l loads] [-n words]\n"
            "  mode 4: split load [-w warps] [-n words]\n"
            "  mode 5: shared D-cache exchange [-w warps] [-l loads] [-n words]\n"
-           "  mode 6: exchange past a stalled D-cache bank, one CTA [-w warps] [-x sweep] [-d delay]\n");
+           "  mode 6: exchange past a stalled D-cache bank, one CTA [-w warps] [-x sweep] [-d delay]\n"
+           "  mode 7: exchange on two LSU blocks beside reads on the other two [-w warps] [-n words]\n");
     return 1;
   }
   const bool stress = mode >= 3;
@@ -99,7 +100,8 @@ int main(int argc, char** argv) {
     if (warps < 2 || warps > nw || !rounds || !sweep || !words
         || uint64_t(grid) * block > UINT32_MAX / 8
         || (mode == 4 && uint64_t(grid) * block > cold_lines / rounds)
-        || (mode == 6 && (warps < 3 || grid != 1))) {
+        || (mode == 6 && (warps < 3 || grid != 1))
+        || (mode == 7 && warps % 4)) {
       printf("Invalid CTA size, delay sweep, round count or read buffer size\n");
       vx_device_release(dev);
       return 1;
@@ -178,7 +180,7 @@ int main(int argc, char** argv) {
       if ((mode == 3 || mode == 5) && ((i / block) & 1)) {
         continue;
       }
-      if (mode == 5 || mode == 6) {
+      if (mode >= 5) {
         stale += h[i];
         continue;
       }
