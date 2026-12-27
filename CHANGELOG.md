@@ -232,6 +232,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default
+  there); same grants. *Why:* two carry chains put ~8 levels before the grant: issue scoreboard 16 → 10, CP crossbar arbiters
+  17 → 12 levels (Beacon `core`, `cp`); the CP completion's shove address is now a register, off the AXI write address.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.
