@@ -420,6 +420,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
+  (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
   *Why:* An app that made any `vx_*` legacy call (e.g. `vx_dcr_write` from `dxa.h`) never destroyed its device or SimX model.
 - **A SimX MMU lane's client buffer and input stage are two registered 2-entry stages, as in the RTL.** *Why:* one

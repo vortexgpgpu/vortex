@@ -1016,6 +1016,40 @@ tests:
   timeout: 300
   expect_fail: true
   fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
+# The exit and close cases on rtlsim: its run loop stops the same way, and
+# its driver has the same exit hook and close path.
+- id: spin-exit-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: spin
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 900
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*run-rtlsim\] Error 255'
+- id: spin-close-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: spin
+  args: -r
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 900
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-rtlsim\] Error 255'
+- id: spin-close-legacy-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: spin
+  args: -r -l
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 900
+  expect_fail: true
+  fail_match: 'made a legacy call[\s\S]*CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-rtlsim\] Error 255'
 # Command-processor indirect launch through the RTL command processor (the
 # xrt path runs VX_cp_core; simx/rtlsim run its C++ model, covered by isa-*).
 - id: indirect-xrt
