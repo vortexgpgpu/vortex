@@ -145,6 +145,19 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
             assign gpr_rd_row_st1[b] = rd_base_st1 + ROW_W'(gpr_rd_reg_st1[b]);
         end
         assign gpr_wr_row = slot_base_r[wr_slot] + ROW_W'(wr_rem);
+        // A register past the running kernel's set is in the next warp's
+        // rows: the kernel names more registers than its image declares.
+        // (A register group starts aligned inside the set, which is whole
+        // groups, so its first register bounds it.) SimX stops the same way.
+        wire [31:0] set_regs = 32'(gpr_layout.size4) * 4;
+        for (genvar i = 0; i < NUM_SRC_OPDS; ++i) begin : g_set_bound
+            `RUNTIME_ASSERT(~req_valid_in[i] || (32'(src_regs[i]) < set_regs),
+                ("%t: *** %s x%0d read past the warp's %0d-register set, wis=%0d", $time, INSTANCE_ID,
+                    src_regs[i], set_regs, scoreboard_if.data.wis))
+        end
+        `RUNTIME_ASSERT(~writeback_if.valid || (32'(writeback_if.data.rd) < set_regs),
+            ("%t: *** %s x%0d written past the warp's %0d-register set, wis=%0d", $time, INSTANCE_ID,
+                writeback_if.data.rd, set_regs, writeback_if.data.wis))
     end
 
     for (genvar i = 0; i < NUM_SRC_OPDS; ++i) begin : g_req_bank_idx

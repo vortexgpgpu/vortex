@@ -90,6 +90,10 @@ public:
   // units of GPR_ALIGN registers.
   static uint32_t set_regs(uint32_t num_regs);
 
+  // The running kernel's set: with fewer rows than a full set per warp, the
+  // registers a warp may name.
+  uint32_t cur_set_regs() const { return set_regs(cur_num_regs_); }
+
   // Warp slots whose register sets fit the running kernel: the first this many.
   // wspawn activates none past them, and VX_CSR_RESIDENT_WARPS reads it.
   uint32_t resident_warps() const { return usable_warps_; }
