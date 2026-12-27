@@ -1942,8 +1942,9 @@ package VX_gpu_pkg;
     localparam TEX_HANDLE_BITS = `VX_CFG_MEM_ADDR_WIDTH;
     // `cmp` is vx_tex_cmp (funct3=1): rs3 carries an f32 depth reference
     // instead of the lod operand, whose fields ride above u and v.
-    // `desc` (descriptor mode, funct2[1] of vx_tex): the texture is the warp's
-    // VX_CSR_TEX_DESC descriptor, not DCR stage `stage`.
+    // `desc` (descriptor mode, funct2[1] of vx_tex, and of vx_tex_cmp with
+    // TEX_DESC_CMP): the texture is the warp's VX_CSR_TEX_DESC descriptor, not
+    // DCR stage `stage`.
     typedef struct packed {
         logic [INST_ARGS_BITS-TEX_STAGE_BITS-3:0] __padding;
         logic                                     desc;

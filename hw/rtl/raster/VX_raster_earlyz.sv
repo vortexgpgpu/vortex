@@ -189,7 +189,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     reg [2:0][`RASTER_DATA_BITS-1:0]  wave_zplane;
     reg [NUM_PIX-1:0][23:0]           wave_cand;      // candidates of sample cand_k
     reg [SAMPLE_BITS-1:0]             cand_k;
-    reg [W_ADDR_BITS-1:0]             sample_off;     // issue_k's image past sample 0's
+    reg [W_ADDR_BITS-1:0]             sample_base;    // issue_k's depth image (word address)
     reg [NUM_PIX-1:0][RASTER_SAMPLES-1:0] wave_mask;  // each pixel's sample coverage
     reg [RASTER_SAMPLES-1:0][31:0]    wave_zoff;      // the plane's move to each sample
 
@@ -204,6 +204,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     reg [OUTPUT_QUADS-1:0][31:0]      quad_zbase;   // za*2qx
     reg [OUTPUT_QUADS-1:0][31:0]      quad_zy;      // zb*2qy
     reg [OUTPUT_QUADS-1:0][31:0]      quad_ypitch;  // 2qy * zbuf_pitch
+    reg [OUTPUT_QUADS-1:0][29:0]      quad_ypitch1; // ((2qy+1) * zbuf_pitch)[31:2]
 
     wire signed [31:0] za = wave_zplane[0];   // A' (Q7.24)
     wire signed [31:0] zb = wave_zplane[1];   // B'
@@ -218,6 +219,14 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
         assign quad_zx_n[q] = 32'(za * $signed({{(32-`VX_RASTER_DIM_BITS){1'b0}}, qx2}));
         assign quad_zy_n[q] = 32'(zb * $signed({{(32-`VX_RASTER_DIM_BITS){1'b0}}, qy2}));
         assign quad_ypitch_n[q] = 32'(qy2) * dcrs.zbuf_pitch;
+    end
+
+    // Each quad's odd row, from the registered row product (EVAL1B).
+    wire [OUTPUT_QUADS-1:0][29:0] quad_ypitch1_n;
+    for (genvar q = 0; q < OUTPUT_QUADS; ++q) begin : g_quad_row
+        wire [31:0] y_pitch1 = quad_ypitch[q] + 32'(dcrs.zbuf_pitch);
+        assign quad_ypitch1_n[q] = y_pitch1[31:2];
+        `UNUSED_VAR (y_pitch1)
     end
 
     wire [RASTER_SAMPLES-1:0][31:0] wave_zoff_n;
@@ -269,10 +278,12 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     // for the sample k being read.
     // The [31:2] shift is applied after the full 32-bit row product, so the
     // odd row adds the pitch before shifting (carries out of bits [1:0]).
+    // A request's address sums registered terms only: sample_base holds
+    // {zbuf_addr,4'b0} + k * sample stride, and EVAL1B registers the odd row's
+    // ((2qy + 1) * pitch)[31:2] beside the even row's product.
     wire [NUM_PIX-1:0][23:0]           pix_cand_n;
     wire [NUM_PIX-1:0][W_ADDR_BITS-1:0] pix_waddr_n;
     wire signed [31:0] zoff = msaa ? $signed(wave_zoff[cand_k_n]) : 32'sd0;
-    wire [W_ADDR_BITS-1:0] zbase = {dcrs.zbuf_addr, 4'b0} + sample_off;
     // each pixel's plane value without a sample offset, summed once in EVAL1B:
     // a sample's candidate then only adds its offset
     wire [NUM_PIX-1:0][31:0] pix_zbase_n;
@@ -286,16 +297,15 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     for (genvar q = 0; q < OUTPUT_QUADS; ++q) begin : g_pix_eval
         for (genvar i = 0; i < 4; ++i) begin : g_pix
             localparam p = q * 4 + i;
-            wire [`VX_RASTER_DIM_BITS-1:0] px = {wave_stamps[q].pos_x, 1'b0} | `VX_RASTER_DIM_BITS'(i[0]);
             assign pix_zbase_n[p] = 32'($signed(quad_zbase[q]) + $signed(quad_zy[q]) + $signed(pix_zc[i]));
             wire signed [31:0] zbits = $signed(pix_zbase[p]) + zoff;
             assign pix_cand_n[p] = zbits[31] ? 24'd0
                                  : (|zbits[30:24]) ? 24'(OM_DEPTH_MASK)
                                  : zbits[23:0];
-            wire [31:0] y_pitch = quad_ypitch[q] + (i[1] ? 32'(dcrs.zbuf_pitch) : 32'd0);
-            wire [W_ADDR_BITS-1:0] baddr = zbase + W_ADDR_BITS'(px);
-            assign pix_waddr_n[p] = baddr + W_ADDR_BITS'(y_pitch[31:2]);
-            `UNUSED_VAR (y_pitch)
+            wire [`VX_RASTER_DIM_BITS-1:0] px = {wave_stamps[q].pos_x, 1'b0} | `VX_RASTER_DIM_BITS'(i[0]);
+            wire [29:0] y_words = i[1] ? quad_ypitch1[q] : quad_ypitch[q][31:2];
+            assign pix_waddr_n[p] = sample_base + W_ADDR_BITS'(px) + W_ADDR_BITS'(y_words);
+            `UNUSED_VAR (y_words)   // its top bits on a narrow address
         end
     end
 
@@ -365,6 +375,16 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     assign mreq_valid = (run || write) && ~issue_done && (| issue_cov) && ~issue_hold;
     assign mrsp_ready = run && rsp_hit;
 
+    // sample_base follows issue_k: sample 0's image when a wave's reads or
+    // writes start, one sample stride further per step. The select comes
+    // before the add, so the stride add is the last operation into the register.
+    wire sample_rewind = (state == STATE_EVAL1) || (run && issue_done_n && (pending_n == '0));
+    wire sample_step   = issue_step && ~issue_last && ~sample_rewind;
+    always @(posedge clk) begin
+        sample_base <= (sample_rewind ? {dcrs.zbuf_addr, 4'b0} : sample_base)
+                     + (sample_step ? W_ADDR_BITS'(dcrs.zbuf_sample_stride) : W_ADDR_BITS'(0));
+    end
+
     always @(posedge clk) begin
         if (reset) begin
             state     <= STATE_IDLE;
@@ -386,12 +406,12 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
                 quad_ypitch <= quad_ypitch_n;
                 wave_zoff   <= wave_zoff_n;
                 issue_k     <= '0;
-                sample_off  <= '0;
                 state       <= STATE_EVAL1B;
             end
             STATE_EVAL1B: begin
-                pix_zbase <= pix_zbase_n;
-                state <= STATE_EVAL2;
+                pix_zbase    <= pix_zbase_n;
+                quad_ypitch1 <= quad_ypitch1_n;
+                state        <= STATE_EVAL2;
             end
             STATE_EVAL2: begin
                 wave_cand  <= pix_cand_n;
@@ -405,7 +425,6 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
                 pending_r <= pending_n;
                 if (issue_step && ~issue_last) begin
                     issue_k    <= issue_k + SAMPLE_BITS'(1);
-                    sample_off <= sample_off + W_ADDR_BITS'(dcrs.zbuf_sample_stride);
                 end
                 issue_done <= issue_done_n;
                 if (mrsp_fire) begin
@@ -415,7 +434,6 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
                 end
                 if (issue_done_n && (pending_n == '0)) begin
                     issue_k    <= '0;
-                    sample_off <= '0;
                     issue_done <= 1'b0;
                     state      <= ez_write ? STATE_WRITE : STATE_SEND;
                 end
@@ -423,7 +441,6 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
             STATE_WRITE: begin
                 if (issue_step && ~issue_last) begin
                     issue_k    <= issue_k + SAMPLE_BITS'(1);
-                    sample_off <= sample_off + W_ADDR_BITS'(dcrs.zbuf_sample_stride);
                 end
                 issue_done <= issue_done_n;
                 if (issue_done_n) begin

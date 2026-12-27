@@ -782,9 +782,11 @@ public:
     }
   }
 
-  bool dcache_flush_done() const {
+  bool dcache_flush_done(uint32_t core_id) const {
     for (auto& socket : sockets_) {
-      if (!socket->dcache_flush_done()) return false;
+      if (!socket->dcache_flush_done(core_id)) {
+        return false;
+      }
     }
     return true;
   }
@@ -840,20 +842,12 @@ public:
   }
 #endif
 
-  void l2_flush_begin(uint32_t fence_op) {
-    l2cache_->flush_begin(fence_op);
-  }
-
   SimPortIn<MemReq>& cp_mem_req_in() {
     return *l2cache_->core_req_in.at(L2_CP_IDX);
   }
 
   SimPortOut<MemRsp>& cp_mem_rsp_out() {
     return *l2cache_->core_rsp_out.at(L2_CP_IDX);
-  }
-
-  bool l2_flush_done() const {
-    return l2cache_->flush_done();
   }
 
   Core* get_core(uint32_t idx) const {
@@ -994,8 +988,8 @@ void Cluster::dcache_flush_begin(uint32_t fence_op) {
   impl_->dcache_flush_begin(fence_op);
 }
 
-bool Cluster::dcache_flush_done() const {
-  return impl_->dcache_flush_done();
+bool Cluster::dcache_flush_done(uint32_t core_id) const {
+  return impl_->dcache_flush_done(core_id);
 }
 
 void Cluster::icache_flush_begin() {
@@ -1026,20 +1020,12 @@ void Cluster::rtcache_flush_begin() { impl_->rtcache_flush_begin(); }
 bool Cluster::rtcache_flush_done() const { return impl_->rtcache_flush_done(); }
 #endif
 
-void Cluster::l2_flush_begin(uint32_t fence_op) {
-  impl_->l2_flush_begin(fence_op);
-}
-
 SimPortIn<MemReq>& Cluster::cp_mem_req_in() {
   return impl_->cp_mem_req_in();
 }
 
 SimPortOut<MemRsp>& Cluster::cp_mem_rsp_out() {
   return impl_->cp_mem_rsp_out();
-}
-
-bool Cluster::l2_flush_done() const {
-  return impl_->l2_flush_done();
 }
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE

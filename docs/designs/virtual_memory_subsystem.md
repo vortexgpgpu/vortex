@@ -817,8 +817,9 @@ units bound through ports:
   registered reply (the unit MMU) each response leaves a cycle late;
   otherwise responses pass through. The DXA's gmem
   output carries its own request register under VM, as in the RTL.
-  The dcache flush needs no MMU wait: SimX flushes the caches from the host
-  after the run has drained, when every MMU is already empty. The socket's
+  A core's dcache flush token waits, as its barrier does, for the core's dMMU
+  lanes and links ([cache_subsystem.md §7](cache_subsystem.md#7-the-simx-model)).
+  The socket's
   dMMU and iMMU serve all its cores, core `c` on ports `c × N` to
   `c × N + N − 1`; the dMMU sends each core's SFU the level of its own lanes
   (`ClientIdleOut`: nothing in their input stages, in their output registers
