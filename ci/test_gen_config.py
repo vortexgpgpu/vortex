@@ -393,3 +393,37 @@ def test_merge_configs_cli_drops_an_off_boolean():
                           "--merge-configs", "--cflags=-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_NUM_CORES=2"],
                          check=True, capture_output=True, text=True).stdout.split()
     assert out == ["-DVX_CFG_NUM_CORES=2"]
+
+
+# A knob a profile turns on is on by default for the flags merged under it.
+# Dropping -DVX_CFG_TCU_FEDP2K=0 there would not turn it off: config.mk merges
+# the profile, tests/regression/common.mk and every sub-make merge it again,
+# and the second merge restores the profile's -DVX_CFG_TCU_FEDP2K=1. The flag
+# is refused, as for a knob on in the TOML with no _DISABLE form.
+@pytest.mark.parametrize("profile", ["fullgpu64", "h100", "h200s"])
+def test_an_off_boolean_a_profile_turns_on_is_refused(profile):
+    c = gc._load_config(VX_CONFIG)
+    prof = gc._load_checked_profile(c, VX_CONFIG, profile, None)
+    assert gc.bool_knobs(c, prof)["VX_CFG_TCU_FEDP2K"] and not gc.bool_knobs(c)["VX_CFG_TCU_FEDP2K"]
+    with pytest.raises(ValueError, match="VX_CFG_TCU_FEDP2K"):
+        gc.merge_configs(prof, "-DVX_CFG_TCU_FEDP2K=0", c.enums, gc.bool_knobs(c, prof))
+    cli = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), "--config=" + VX_CONFIG,
+                          "--profile=" + profile, "--merge-configs", "--cflags=-DVX_CFG_TCU_FEDP2K=0"],
+                         capture_output=True, text=True)
+    assert cli.returncode != 0 and "VX_CFG_TCU_FEDP2K" in cli.stderr
+
+
+# Under a profile, an off boolean keeps its off form through the second merge.
+def test_an_off_boolean_survives_merging_the_profile_again():
+    def merge(cflags, profile):
+        return subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), "--config=" + VX_CONFIG,
+                               "--profile=" + profile, "--merge-configs", "--cflags=" + cflags],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    once = merge("-DVX_CFG_EXT_DXA_ENABLE=0", "h100")
+    twice = merge(once, "h100")
+    for flags in (once, twice):
+        toks = flags.split()
+        assert "-DVX_CFG_EXT_DXA_DISABLE" in toks and "-DVX_CFG_EXT_DXA_ENABLE" not in toks, flags
+    # A profile that leaves FEDP2K off: the dropped flag stays dropped.
+    once = merge("-DVX_CFG_TCU_FEDP2K=0", "tinygpu")
+    assert "VX_CFG_TCU_FEDP2K" not in merge(once, "tinygpu")

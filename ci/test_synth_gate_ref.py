@@ -179,3 +179,30 @@ def test_computed_top_resolves_in_each_tree(tmp_path):
 def test_an_off_boolean_in_configs_reaches_the_flow_as_off():
     assert synth_gate.merge(str(ROOT), None, "-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_NUM_THREADS=8") == "-DVX_CFG_NUM_THREADS=8"
     assert synth_gate.merge(str(ROOT), None, "-DVX_CFG_EXT_TCU_ENABLE=0") == "-DVX_CFG_EXT_TCU_DISABLE"
+
+
+# A build whose profile turns FEDP2K on: the build's own layers are merged
+# before the profile, so a dropped -DVX_CFG_TCU_FEDP2K=0 came back as the
+# profile's =1 (logic_gate.py -b core --configs=-DVX_CFG_TCU_FEDP2K=0 built
+# FEDP2K). The flag is refused instead.
+def test_an_off_boolean_the_build_profile_turns_on_is_refused():
+    prof = synth_gate.load_profile(str(ROOT), "fullgpu64", 64)
+    with pytest.raises(ValueError, match="VX_CFG_TCU_FEDP2K"):
+        synth_gate.merge(str(ROOT), None, "-DVX_CFG_TCU_FEDP2K=0", under=prof)
+    with pytest.raises(ValueError, match="VX_CFG_TCU_FEDP2K"):
+        synth_gate.merge(str(ROOT), prof, "-DVX_CFG_TCU_FEDP2K=0")
+    assert synth_gate.merge(str(ROOT), None, "-DVX_CFG_EXT_TCU_ENABLE=0", under=prof) == "-DVX_CFG_EXT_TCU_DISABLE"
+
+
+# --configs is laid over every catalog build: one whose profile turns FEDP2K
+# on cannot take -DVX_CFG_TCU_FEDP2K=0 and stops the run only when selected,
+# so the gate still builds tcu_fedp (no profile) with FEDP2K off.
+def test_configs_an_unselected_build_cannot_take_do_not_stop_the_run():
+    def show(build):
+        return subprocess.run([sys.executable, str(ROOT / "ci" / "logic_gate.py"), "--show-config", build,
+                               "--configs=-DVX_CFG_TCU_FEDP2K=0"], capture_output=True, text=True, cwd=ROOT)
+    fedp = show("tcu_fedp")
+    assert fedp.returncode == 0, fedp.stderr
+    assert "VX_CFG_TCU_FEDP2K" not in fedp.stdout.split("resolved:")[1]
+    core = show("core")
+    assert core.returncode != 0 and "build core" in core.stderr and "VX_CFG_TCU_FEDP2K" in core.stderr

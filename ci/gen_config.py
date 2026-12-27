@@ -747,9 +747,12 @@ def _define_knob(d: Define, enums: Dict[str, EnumSpec]) -> str:
   return d.name
 
 
-def bool_knobs(c: "_Config") -> Dict[str, bool]:
-  """Every boolean knob and whether it defaults to on: the X_ENABLE knobs
-  (literal or derived) and the knobs whose default is a literal boolean."""
+def bool_knobs(c: "_Config", prof: Optional[Profile] = None) -> Dict[str, bool]:
+  """Every boolean knob and whether it is on before any flag: the X_ENABLE knobs
+  (literal or derived) and the knobs whose default is a literal boolean, with
+  the profile's settings over the TOML defaults. A knob the profile turns on is
+  on by default for the flags merged under it: a flow that merges the profile
+  again would restore it after a dropped flag."""
   out: Dict[str, bool] = {}
   for k, raw in c.toml_defs.items():
     if not _has_public_scope(k):
@@ -758,6 +761,10 @@ def bool_knobs(c: "_Config") -> Dict[str, bool]:
       out[k] = raw
     elif k.endswith("_ENABLE"):
       out[k] = _truthy(_scalar(raw)) if not _is_expr_string(raw) else False
+  if prof is not None:
+    for k, v in prof.values.items():
+      if k in out:
+        out[k] = _truthy(v)
   return out
 
 
@@ -778,8 +785,8 @@ def _bool_define(tok: str, bools: Dict[str, bool]) -> Optional[str]:
   if d.name.endswith("_ENABLE"):
     return f"-D{d.name[:-len('_ENABLE')]}_DISABLE"
   if bools[d.name]:
-    raise ValueError(f"-D{d.name}={d.value}: {d.name} is on by default and has no _DISABLE form, "
-                     f"so a flag cannot turn it off for `ifdef {d.name}`")
+    raise ValueError(f"-D{d.name}={d.value}: {d.name} is on by default or in the profile and has no "
+                     f"_DISABLE form, so a flag cannot turn it off for `ifdef {d.name}`")
   return ""
 
 
@@ -2026,7 +2033,7 @@ def resolve_config(config_path: str, cflags: str = "", xlen: Optional[int] = Non
   c = _load_config(config_path)
   prof = _load_checked_profile(c, config_path, profile, None)
   if prof is not None:
-    cflags = merge_configs(prof, cflags, c.enums, bool_knobs(c))
+    cflags = merge_configs(prof, cflags, c.enums, bool_knobs(c, prof))
   if xlen is not None:
     cflags = f"{cflags} -DVX_CFG_XLEN={xlen} -DVX_CFG_XLEN_{xlen}"
   r, cfg, _deferred = _resolve_all(c, _checked_overrides(c, _parse_defines_from_cflags(cflags)))
@@ -2076,7 +2083,7 @@ def main(argv: List[str]) -> int:
                      f"use a build{prof.xlen} tree (configure --xlen={prof.xlen})")
 
   if args.merge_configs:
-    out = merge_configs(prof, args.cflags, enums, bool_knobs(c))
+    out = merge_configs(prof, args.cflags, enums, bool_knobs(c, prof))
     sys.stdout.write(out.strip() + "\n")
     return 0
 
