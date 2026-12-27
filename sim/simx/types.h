@@ -164,15 +164,19 @@ struct op_string_t {
 enum class RegType {
   None,
   Integer,
-  Float,
   Count
 };
+
+// Zfinx: FP operands name x registers; the TCU fragments, which macro-ops
+// address implicitly, sit in block 1 (x32 up), and the RTU ray window in a0..a7.
+inline constexpr RegType  FpRegType        = RegType::Integer;
+inline constexpr uint32_t FP_IMPLICIT_BASE = 32;
+inline constexpr uint32_t RTU_RAY_REG      = 10;
 
 inline std::ostream &operator<<(std::ostream &os, const RegType& type) {
   switch (type) {
   case RegType::None: break;
   case RegType::Integer: os << "x"; break;
-  case RegType::Float:   os << "f"; break;
   default: assert(false);
   }
   return os;
@@ -608,8 +612,6 @@ enum class FpuType {
   FCMP,
   FSGNJ,
   FCLASS,
-  FMVXW,
-  FMVWX,
   FMINMAX,
 };
 
@@ -637,8 +639,6 @@ inline std::ostream &operator<<(std::ostream &os, const FpuType& type) {
   case FpuType::FCMP:   os << "FCMP"; break;
   case FpuType::FSGNJ:  os << "FSGNJ"; break;
   case FpuType::FCLASS: os << "FCLASS"; break;
-  case FpuType::FMVXW:  os << "FMVXW"; break;
-  case FpuType::FMVWX:  os << "FMVWX"; break;
   case FpuType::FMINMAX: os << "FMIN_MAX"; break;
   default:
     assert(false);

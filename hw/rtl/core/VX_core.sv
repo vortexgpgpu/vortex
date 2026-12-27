@@ -170,6 +170,33 @@ import VX_tcu_pkg::*;
         .TAG_WIDTH (ICACHE_L1_TAG_WIDTH)
     ) fetch_icache_if[ICACHE_NUM_REQS]();
 
+    if (ICACHE_NUM_REQS == `VX_CFG_FETCH_WIDTH) begin : g_icache_slices
+        for (genvar i = 0; i < ICACHE_NUM_REQS; ++i) begin : g_ports
+            VX_mem_bus_connect icache_slice_connect (
+                .bus_in_if  (slice_icache_if[i]),
+                .bus_out_if (fetch_icache_if[i])
+            );
+        end
+    end else begin : g_icache_arb
+        // The slices' L0 fills share one port, round-robin; the slice's index
+        // goes in the tag above the flush select bit.
+        VX_mem_bus_arb #(
+            .NUM_INPUTS  (`VX_CFG_FETCH_WIDTH),
+            .NUM_OUTPUTS (ICACHE_NUM_REQS),
+            .DATA_SIZE   (ICACHE_WORD_SIZE),
+            .TAG_WIDTH   (ICACHE_SLICE_TAG_WIDTH),
+            .TAG_SEL_IDX (1),
+            .ARBITER     ("R"),
+            .REQ_OUT_BUF (0),
+            .RSP_OUT_BUF (0)
+        ) icache_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .bus_in_if  (slice_icache_if),
+            .bus_out_if (fetch_icache_if)
+        );
+    end
+
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     localparam TCU_LMEM_BANK_ADDR_W = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_WORD_SIZE) - `CLOG2(`VX_CFG_LMEM_NUM_BANKS);
     VX_mem_bus_if #(

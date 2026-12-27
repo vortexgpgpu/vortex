@@ -207,7 +207,7 @@ all:
 """
 
 KERNEL_MK = """export TOOLDIR ?= $(HOME)/tools
-CFLAGS += -march=rv32imaf -mabi=ilp32f
+CFLAGS += -march=rv32ima_zfinx -mabi=ilp32
 CFLAGS += -O3 -Wall
 
 all: libvortex2.a

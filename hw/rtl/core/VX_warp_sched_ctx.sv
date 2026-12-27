@@ -57,6 +57,14 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
 `ifdef VX_CFG_EXT_C_ENABLE
     input wire              dec_is_rvc,
 `endif
+    // a fused vx_rwin pair (8 bytes)
+    input wire              dec_fused,
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    // the decoded instruction continued an L0 run, which was never scheduled
+    input wire              dec_cont,
+`endif
+    // decode consumed the warp's instruction (vx_rwin): its ibuffer slot is free
+    input wire              dec_drop,
 
     // the warp's ALU port
     input sched_branch_t    branch,
@@ -82,6 +90,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     input wire              sched_fire,
     input wire              sched_sel,
     input wire              ibuf_pop,
+    input wire              run_take,
+    input wire              run_refund,
     input wire              issued,
     input wire              committed,
 
@@ -91,6 +101,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     output wire [`VX_CFG_NUM_THREADS-1:0] tmask,
     output wire [PC_BITS-1:0] pc,
     output wire             ibuf_full,
+    output wire             ibuf_free,
     output wire             pending_empty,
     output wire             pending_alm_empty,
 
@@ -212,8 +223,11 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // Every redirect source stalls its warp from schedule until it resolves, so
     // no redirect writes a warp's PC on the cycle that warp decode-advances.
     wire pc_from_inc  = dec_hit;
+    `UNUSED_VAR (dec_fused)
 `else
-    wire pc_from_inc  = (sched_fire && sched_sel) || group_adv;
+    // a fused window write and its instruction are 8 bytes: decode adds the
+    // second 4, as it does for the second instruction of a fetch group
+    wire pc_from_inc  = (sched_fire && sched_sel) || group_adv || (dec_hit && dec_fused);
 `endif
     // a trap enters at mtvec, MRET/SRET/URET restores the saved PC from mepc
     wire [PC_BITS-1:0] br_pc = branch.is_trap ? from_fullPC(mtvec)
@@ -400,13 +414,29 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // The next size and full are chosen by the late push/pop: the size from
     // the registered size and its two neighbours, the full from compares of
     // the registered size (equal, one below, one above the capacity).
+    // A window write that decode consumes alone gives its slot back. Its warp
+    // is stalled from its schedule until that decode, so it never takes a slot
+    // in the same cycle; the pop of an older instruction may come with it.
+    // The drop is early (registered at decode), so it picks the candidates
+    // ahead of the late push and pop, which select among four, as without it.
+    wire ibuf_drop = dec_hit && dec_drop;
+    `RUNTIME_ASSERT(~(ibuf_incr && ibuf_drop), ("%t: *** %s warp %0d scheduled while decode dropped its window write", $time, INSTANCE_ID, wfs_to_wid(lid, slice_id)))
     wire [IBUF_CW-1:0] ibuf_size_p1 = ibuf_size_r + IBUF_CW'(1);
     wire [IBUF_CW-1:0] ibuf_size_m1 = ibuf_size_r - IBUF_CW'(1);
-    assign ibuf_size_n = (ibuf_incr == ibuf_pop) ? ibuf_size_r : (ibuf_incr ? ibuf_size_p1 : ibuf_size_m1);
+    wire [IBUF_CW-1:0] ibuf_size_m2 = ibuf_size_r - IBUF_CW'(2);
     wire size_eq  = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE));
     wire size_eqm = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE - 1));
     wire size_eqp = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE + 1));
-    wire ibuf_full_n = (ibuf_incr == ibuf_pop) ? size_eq : (ibuf_incr ? size_eqm : size_eqp);
+    // no push: the size after the drop, with and without a pop (two slots
+    // freed leave at most the capacity less two)
+    wire [IBUF_CW-1:0] size_keep = ibuf_drop ? ibuf_size_m1 : ibuf_size_r;
+    wire [IBUF_CW-1:0] size_pop  = ibuf_drop ? ibuf_size_m2 : ibuf_size_m1;
+    wire full_keep = ibuf_drop ? size_eqp : size_eq;
+    wire full_pop  = ~ibuf_drop && size_eqp;
+    assign ibuf_size_n = ibuf_incr ? (ibuf_pop ? ibuf_size_r : ibuf_size_p1)
+                                   : (ibuf_pop ? size_pop : size_keep);
+    wire ibuf_full_n   = ibuf_incr ? (ibuf_pop ? size_eq : size_eqm)
+                                   : (ibuf_pop ? full_pop : full_keep);
     always @(posedge clk) begin
         if (reset) begin
             ibuf_size_r <= '0;
@@ -417,6 +447,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         end
     end
     assign ibuf_full = ibuf_full_r;
+    assign ibuf_free = (ICACHE_L0_LINES != 0) && ~ibuf_full_r;
 
     VX_pending_size #(
         .SIZE      (256),

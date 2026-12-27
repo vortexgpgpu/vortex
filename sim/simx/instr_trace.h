@@ -34,6 +34,9 @@ public:
   Word        PC;
   uint32_t    code;
   uint32_t    group_code; // the next instruction of its fetch group
+  // the upper word of its 8-byte fetch word, when it is the lower (register
+  // windows); 0 otherwise
+  uint32_t    code2;
   bool        wb;
 
   RegOpd      dst_reg;
@@ -82,6 +85,10 @@ public:
 
   bool fetch_stall;
 
+  // The fetch L0 delivers the warp's next instruction behind this one (a run):
+  // decode keeps the warp locked.
+  bool run_more = false;
+
   // Set by a func-unit when a fetch_stall instruction has resolved; the warp
   // is released when the trace drains from the FU output (commit fan-in).
   // Branches and warp-control ops release their warp as they resolve instead
@@ -100,6 +107,7 @@ public:
       , PC(0)
       , code(0)
       , group_code(0)
+      , code2(0)
       , wb(false)
       , dst_reg({RegType::None, 0})
       , src_regs(NUM_SRC_REGS, {RegType::None, 0})
@@ -134,6 +142,7 @@ public:
       , PC(rhs.PC)
       , code(rhs.code)
       , group_code(rhs.group_code)
+      , code2(rhs.code2)
       , wb(rhs.wb)
       , dst_reg(rhs.dst_reg)
       , src_regs(rhs.src_regs)

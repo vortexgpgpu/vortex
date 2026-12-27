@@ -157,6 +157,9 @@ typedef struct vx_kernel* vx_kernel_h;
 // TFU rsqrt keeps pace with the FP square root: lower fast-math inverse sqrt to
 // rsqrt. sqrt itself stays on the FPU.
 #define VX_ISA_TFU_RSQRT_FAST (1ull << (32 + 26))
+// The FPU computes on the x registers (Zfinx; Zdinx on RV64): there are no f
+// registers, FP loads/stores or FP<->integer moves, and misa.F/D stay clear.
+#define VX_ISA_EXT_ZFINX (1ull << (32 + 27))
 // Descriptor-mode depth compare (VX_CFG_TEX_DESC_CMP_ENABLE, with TEX): a
 // vx_tex_cmp may name the warp's VX_CSR_TEX_DESC descriptor.
 #define VX_ISA_EXT_TEX_DESC_CMP (1ull << (32 + 29))

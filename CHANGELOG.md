@@ -229,6 +229,39 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Tests for the drivers' TFU use (`tests/opencl/fpmath`, `tests/hip/fpmath`, `tests/vulkan/{transc,trig}`).** They check the
   f32 math of PoCL, chipStar and Mesa against the API's error limits, and the instructions it compiles to. *Why:* a driver that
   drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
+- **Register windows: up to 256 registers per thread in 32-bit instructions (`VX_CFG_EXT_RWIN_ENABLE`).** Each warp holds a
+  window for each register field (rd, rs1, rs2, rs3); a field value `f` under window `w` names `x(32w + f)`, so x0 is zero only in
+  window 0 and x32, x64, ... are ordinary registers. `vx_rwin` (custom-2, funct7 1) sets the warp's windows; `vx_rpfx` (funct7 2)
+  gives windows to the next instruction only. Decode consumes both, without an issue slot, and fuses them with the next instruction
+  of the line (with the fetch L0, when the L0 holds it; in an 8-byte fetch word without it). `VX_CFG_NUM_RV_REGS` (64, 128 or 256; 256 by default with windows) sizes the register file and the
+  per-warp window state: log2(R) - 5 bits per field. Windows are zero at function entry, calls, returns and trapping instructions,
+  and equal at `vx_split` and `vx_join`. The compiler allocates up to `-riscv-vortex-max-regs` and places the windows; window code is
+  built without linker relaxation. `-riscv-vortex-rwin-prefix` (on by default) uses `vx_rpfx` where it is cheaper than a switch;
+  `-riscv-vortex-rwin-reorder` (off by default), which groups instructions by window, saves little once switches fuse and lengthens
+  dependency chains.
+  See [docs/proposals/register_windows_proposal.md](docs/proposals/register_windows_proposal.md).
+  *Why:* windows match 64-bit encodings within 1% on softmax, epilogue and FFT at 64 and 128 registers, with 5% to 74% less code.
+  *Cost:* 128 registers against 32 at the same warps, without the fetch L0: +5.7% LUTs and +1.9% flip-flops on a 4-warp core, +6.0%
+  and +2.2% on 16 warps over 4 slices, same block RAM; most of it is the scoreboard's busy bit per register row. Logic depth is
+  unchanged with the L0; without it a 4-slice core goes from 14 to 17 levels.
+  *Limits:* the compiler is the LLVM fork's `feature/register-windows`; CI's prebuilt LLVM cannot build window kernels yet, so the
+  `isa` window cases are marked known issues.
+- **Fetch L0 with register windows.** With windows the fetch L0 is on by default with 64 lines, and a `vx_rwin` or `vx_rpfx`
+  fuses with the next word of its line when that word's beat is in the L0 (a small RAM of beat heads covers a beat's last word);
+  the ibuffer keeps four entries per warp. A warp fetches again only after decode has seen its instruction, so with few warps per
+  slice the icache latency bounded issue. *Why:* window kernels run few warps per slice; fusion within the beat alone left about
+  23% of window writes unfused.
+- **Fixed-function register operands moved off x0-x31's low end.** Under Zfinx the units that read or write a fixed register
+  block took f-register numbers as x registers, so the RTL used x0-x7 while SimX used x32 up. The tensor unit's fragments
+  (WMMA and WGMMA: C at x32, A at x42, B at x56 or x60, WGMMA RS-mode A at x56) and the wide and matrix load/store register
+  groups (x32 + fd) now sit at x32 up, so they need register windows with at least 64 registers; the intrinsics name each
+  group's field under a one-shot `vx_rpfx`. The RTU's ray is in a0..a7 (x10..x17) and needs no windows. WGMMA's descriptor
+  registers x10/x11 are widened to the register-number width. *Why:* the RTL and SimX disagreed, and x0-x7 hold zero, ra,
+  sp, gp, tp and temporaries. *Limits:* clang names x32 up in inline asm only from the LLVM fork's `feature/register-windows`.
+- **Zfinx is the only FP model.** FP operands live in the x registers: there are no f registers and no FP loads, stores or
+  moves, and Zfhmin is Zhinxmin (conversions only). There is no F-register option. Combined with windows, integer and FP
+  values share up to 256 registers. Kernels build with `-march=rv32ima_zfinx -mabi=ilp32`, so they need ilp32 C and
+  compiler-rt libraries. The device reports the FPU as `VX_ISA_EXT_ZFINX`; `misa.F` is clear. *Limits:* the upstream F/D ISA suites do not apply.
 
 ### Changed
 
@@ -423,6 +456,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Regression apps rebuild when only compiler flags change.** An app's config stamp now includes `LLVM_CFLAGS`, so a change such
+  as a different `-mllvm` option no longer reuses a kernel built with the old flags.
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.

@@ -97,7 +97,7 @@ struct cta_csrs_t {
 };
 
 struct warp_t {
-  // Register files (ireg_file/freg_file) live in OpcUnit —
+  // The register file (ireg_file) lives in OpcUnit —
   // see operands.h / opc_unit.h for routing.
   std::stack<ipdom_entry_t>         ipdom_stack;
   ThreadMask                        tmask;
@@ -117,6 +117,11 @@ struct warp_t {
 
   // CTA CSR values set at dispatch time
   cta_csrs_t                        cta_csrs;
+
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+  // register windows, RWIN_BITS per operand field (rd, rs1, rs2, rs3)
+  uint32_t                          rwin = 0;
+#endif
 
   // Per-lane launch words of a launch that supplied them (in place of thread
   // indices); a unit's CSRs read them back.
@@ -156,6 +161,10 @@ public:
   // Advance the warp's PC by `inc` bytes (called at decode with 2 or 4
   // depending on is_rvc; mirrors the hardware warp-PC update at decode).
   void advance_pc(const instr_trace_t* trace, uint32_t inc);
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+  uint32_t reg_window(uint32_t wid) const;
+  void set_reg_window(uint32_t wid, uint32_t win);
+#endif
   bool running() const;
   // Apply a resolved branch to its warp and release it (see BranchCtl).
   void branch_ctl(const BranchCtl &ctl);

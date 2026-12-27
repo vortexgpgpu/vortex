@@ -1,6 +1,45 @@
 #include <vx_spawn2.h>
 #include "common.h"
 
+// FR(n) names the test's register n. Under Zfinx the groups live in x
+// registers, so each aligned group of four maps onto one the kernel may
+// clobber (never x0-x4); a test block never uses two groups that collide.
+#define FR(n) FR_##n
+#define FR_0  "x20"
+#define FR_1  "x21"
+#define FR_2  "x22"
+#define FR_3  "x23"
+#define FR_4  "x24"
+#define FR_5  "x25"
+#define FR_6  "x26"
+#define FR_7  "x27"
+#define FR_8  "x12"
+#define FR_9  "x13"
+#define FR_10 "x14"
+#define FR_11 "x15"
+#define FR_12 "x16"
+#define FR_13 "x17"
+#define FR_14 "x18"
+#define FR_15 "x19"
+#define FR_16 "x20"
+#define FR_17 "x21"
+#define FR_18 "x22"
+#define FR_19 "x23"
+#define FR_20 "x24"
+#define FR_21 "x25"
+#define FR_22 "x26"
+#define FR_23 "x27"
+#define FR_24 "x28"
+#define FR_25 "x29"
+#define FR_26 "x30"
+#define FR_27 "x31"
+#define FR_28 "x28"
+#define FR_29 "x29"
+#define FR_30 "x30"
+#define FR_31 "x31"
+#define MV_X_F "mv"
+#define MV_F_X "mv"
+
 // vx_flw.d/.q (custom-3 funct3 3/4, I-type like fld/flq) and vx_fsw.d/.q
 // (funct3 5/6, S-type like fsd/fsq), written as .insn so the encodings are
 // tested independently of the compiler. fd/fs2 is an aligned pair or quad and
@@ -36,18 +75,18 @@
 // compiler cannot reuse them in between. The last uop's register is read first.
 #define VX_FLW_Q(r0, r1, r2, r3, off, p, w) \
   asm volatile (".insn i 0x7b, 4, " r0 ", %4, %5\n\t" \
-                "fmv.x.w %3, " r3 "\n\t" \
-                "fmv.x.w %0, " r0 "\n\t" \
-                "fmv.x.w %1, " r1 "\n\t" \
-                "fmv.x.w %2, " r2 \
+                MV_X_F " %3, " r3 "\n\t" \
+                MV_X_F " %0, " r0 "\n\t" \
+                MV_X_F " %1, " r1 "\n\t" \
+                MV_X_F " %2, " r2 \
                 : "=&r"((w)[0]), "=&r"((w)[1]), "=&r"((w)[2]), "=&r"((w)[3]) \
                 : "r"(p), "i"(off) \
                 : r0, r1, r2, r3, "memory")
 
 #define VX_FLW_D(r0, r1, off, p, w) \
   asm volatile (".insn i 0x7b, 3, " r0 ", %2, %3\n\t" \
-                "fmv.x.w %1, " r1 "\n\t" \
-                "fmv.x.w %0, " r0 \
+                MV_X_F " %1, " r1 "\n\t" \
+                MV_X_F " %0, " r0 \
                 : "=&r"((w)[0]), "=&r"((w)[1]) \
                 : "r"(p), "i"(off) \
                 : r0, r1, "memory")
@@ -55,10 +94,10 @@
 #ifdef VX_CFG_FLEN_64
 // The registers' upper halves hold junk, not a NaN box: a wide store takes
 // the low word of each.
-#define VX_FMV_ST(r, x) "fmv.d.x " r ", " x "\n\t"
+#define VX_FMV_ST(r, x) MV_F_X " " r ", " x "\n\t"
 #define VX_ST_WORD(x) "r"(0xDEADBEEF00000000ull | (uint64_t)(x))
 #else
-#define VX_FMV_ST(r, x) "fmv.w.x " r ", " x "\n\t"
+#define VX_FMV_ST(r, x) MV_F_X " " r ", " x "\n\t"
 #define VX_ST_WORD(x) "r"(x)
 #endif
 
@@ -112,7 +151,7 @@ static inline uint32_t ro_misses(const uint32_t* w, uint32_t n, uint32_t first, 
 //     packet's leading, middle or trailing passes empty, a .q 8- but not
 //     16-byte aligned, and (XLEN 32) addresses 4-
 //     but not 8- or 16-byte aligned
-//   - fd = f0 and f28; two wide loads back to back
+//   - fd = FR(0) and FR(28); two wide loads back to back
 //   - scalar writes to fd + 2 just before and just after a wide load
 //   - a wide load, an FP op on fd + 2 that waits for it, and a wide load of
 //     the same group again
@@ -128,27 +167,27 @@ static inline uint32_t check_loads(uintptr_t ro, uint32_t salt, uint32_t lid) {
   uint32_t errors = 0;
   uint32_t w[8];
 
-  VX_FLW_Q("f8", "f9", "f10", "f11", 0, ro + gu * 4, w);
+  VX_FLW_Q(FR(8), FR(9), FR(10), FR(11), 0, ro + gu * 4, w);
   errors += ro_misses(w, 4, gu, salt);
-  VX_FLW_D("f8", "f9", 8, ro + gu * 4, w);
+  VX_FLW_D(FR(8), FR(9), 8, ro + gu * 4, w);
   errors += ro_misses(w, 2, gu + 2, salt);
 
-  VX_FLW_Q("f12", "f13", "f14", "f15", 0, ro + gs * 4, w);
+  VX_FLW_Q(FR(12), FR(13), FR(14), FR(15), 0, ro + gs * 4, w);
   errors += ro_misses(w, 4, gs, salt);
-  VX_FLW_D("f14", "f15", 0, ro + gs * 4, w);
+  VX_FLW_D(FR(14), FR(15), 0, ro + gs * 4, w);
   errors += ro_misses(w, 2, gs, salt);
-  VX_FLW_Q("f12", "f13", "f14", "f15", 16, ro + gs * 4, w);
+  VX_FLW_Q(FR(12), FR(13), FR(14), FR(15), 16, ro + gs * 4, w);
   errors += ro_misses(w, 4, gs + 4, salt);
 
-  VX_FLW_Q("f16", "f17", "f18", "f19", 0, ro + gp * 4, w);
+  VX_FLW_Q(FR(16), FR(17), FR(18), FR(19), 0, ro + gp * 4, w);
   errors += ro_misses(w, 4, gp, salt);
-  VX_FLW_D("f16", "f17", 8, ro + gp * 4, w);
+  VX_FLW_D(FR(16), FR(17), 8, ro + gp * 4, w);
   errors += ro_misses(w, 2, gp + 2, salt);
 
   if (lid & 1) {
-    VX_FLW_Q("f20", "f21", "f22", "f23", 0, ro + gs * 4, w);
+    VX_FLW_Q(FR(20), FR(21), FR(22), FR(23), 0, ro + gs * 4, w);
     errors += ro_misses(w, 4, gs, salt);
-    VX_FLW_D("f22", "f23", 8, ro + gp * 4, w);
+    VX_FLW_D(FR(22), FR(23), 8, ro + gp * 4, w);
     errors += ro_misses(w, 2, gp + 2, salt);
   }
   // with 4 LSU lanes a .q's pass j holds thread j of its packet at XLEN 32
@@ -169,86 +208,86 @@ static inline uint32_t check_loads(uintptr_t ro, uint32_t salt, uint32_t lid) {
     errors += ro_misses(w, 4, gp + 4, salt);
   }
 
-  VX_FLW_Q("f20", "f21", "f22", "f23", 0, ro + (gs + 2) * 4, w);
+  VX_FLW_Q(FR(20), FR(21), FR(22), FR(23), 0, ro + (gs + 2) * 4, w);
   errors += ro_misses(w, 4, gs + 2, salt);
-  VX_FLW_Q_A4("f20", "f21", "f22", "f23", 16, ro + (gs + 1) * 4, w);
+  VX_FLW_Q_A4(FR(20), FR(21), FR(22), FR(23), 16, ro + (gs + 1) * 4, w);
   errors += ro_misses(w, 4, gs + 5, salt);
-  VX_FLW_Q_A4("f24", "f25", "f26", "f27", 0, ro + (gp + 2) * 4, w);
+  VX_FLW_Q_A4(FR(24), FR(25), FR(26), FR(27), 0, ro + (gp + 2) * 4, w);
   errors += ro_misses(w, 4, gp + 2, salt);
-  VX_FLW_D_A4("f26", "f27", 8, ro + (gq - 1) * 4, w);
+  VX_FLW_D_A4(FR(26), FR(27), 8, ro + (gq - 1) * 4, w);
   errors += ro_misses(w, 2, gq + 1, salt);
 
-  VX_FLW_Q("f0", "f1", "f2", "f3", 0, ro + gp * 4, w);
+  VX_FLW_Q(FR(0), FR(1), FR(2), FR(3), 0, ro + gp * 4, w);
   errors += ro_misses(w, 4, gp, salt);
-  VX_FLW_Q("f28", "f29", "f30", "f31", 0, ro + gs * 4, w);
+  VX_FLW_Q(FR(28), FR(29), FR(30), FR(31), 0, ro + gs * 4, w);
   errors += ro_misses(w, 4, gs, salt);
-  VX_FLW_D("f30", "f31", 0, ro + gu * 4, w);
+  VX_FLW_D(FR(30), FR(31), 0, ro + gu * 4, w);
   errors += ro_misses(w, 2, gu, salt);
 
-  VX_FLW_Q("f4", "f5", "f6", "f7", -2048, ro + go * 4 + 2048, w);
+  VX_FLW_Q(FR(4), FR(5), FR(6), FR(7), -2048, ro + go * 4 + 2048, w);
   errors += ro_misses(w, 4, go, salt);
-  VX_FLW_Q("f4", "f5", "f6", "f7", 2032, ro + go * 4 - 2032, w);
+  VX_FLW_Q(FR(4), FR(5), FR(6), FR(7), 2032, ro + go * 4 - 2032, w);
   errors += ro_misses(w, 4, go, salt);
-  VX_FLW_Q_A4("f24", "f25", "f26", "f27", -2048, ro + (gs + 1) * 4 + 2048, w);
+  VX_FLW_Q_A4(FR(24), FR(25), FR(26), FR(27), -2048, ro + (gs + 1) * 4 + 2048, w);
   errors += ro_misses(w, 4, gs + 1, salt);
-  VX_FLW_Q("f24", "f25", "f26", "f27", 2032, ro + gq * 4 - 2032, w);
+  VX_FLW_Q(FR(24), FR(25), FR(26), FR(27), 2032, ro + gq * 4 - 2032, w);
   errors += ro_misses(w, 4, gq, salt);
-  VX_FLW_D("f26", "f27", -2048, ro + gp * 4 + 2048, w);
+  VX_FLW_D(FR(26), FR(27), -2048, ro + gp * 4 + 2048, w);
   errors += ro_misses(w, 2, gp, salt);
-  VX_FLW_D_A4("f26", "f27", 2040, ro + (gq + 1) * 4 - 2040, w);
+  VX_FLW_D_A4(FR(26), FR(27), 2040, ro + (gq + 1) * 4 - 2040, w);
   errors += ro_misses(w, 2, gq + 1, salt);
   // the last read-only words, at the end of a group of rows
-  VX_FLW_Q("f8", "f9", "f10", "f11", 0, ro + (RO_WORDS - 4) * 4, w);
+  VX_FLW_Q(FR(8), FR(9), FR(10), FR(11), 0, ro + (RO_WORDS - 4) * 4, w);
   errors += ro_misses(w, 4, RO_WORDS - 4, salt);
-  VX_FLW_D("f30", "f31", 8, ro + (RO_WORDS - 4) * 4, w);
+  VX_FLW_D(FR(30), FR(31), 8, ro + (RO_WORDS - 4) * 4, w);
   errors += ro_misses(w, 2, RO_WORDS - 2, salt);
 
 #ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
-  asm volatile (".insn i 0x7b, 4, f8, %8, 0\n\t"
-                ".insn i 0x7b, 4, f12, %8, 16\n\t"
-                "fmv.x.w %0, f8\n\t"
-                "fmv.x.w %1, f9\n\t"
-                "fmv.x.w %2, f10\n\t"
-                "fmv.x.w %3, f11\n\t"
-                "fmv.x.w %4, f12\n\t"
-                "fmv.x.w %5, f13\n\t"
-                "fmv.x.w %6, f14\n\t"
-                "fmv.x.w %7, f15"
+  asm volatile (".insn i 0x7b, 4, " FR(8) ", %8, 0\n\t"
+                ".insn i 0x7b, 4, " FR(12) ", %8, 16\n\t"
+                MV_X_F " %0, " FR(8) "\n\t"
+                MV_X_F " %1, " FR(9) "\n\t"
+                MV_X_F " %2, " FR(10) "\n\t"
+                MV_X_F " %3, " FR(11) "\n\t"
+                MV_X_F " %4, " FR(12) "\n\t"
+                MV_X_F " %5, " FR(13) "\n\t"
+                MV_X_F " %6, " FR(14) "\n\t"
+                MV_X_F " %7, " FR(15)
                 : "=&r"(w[0]), "=&r"(w[1]), "=&r"(w[2]), "=&r"(w[3]),
                   "=&r"(w[4]), "=&r"(w[5]), "=&r"(w[6]), "=&r"(w[7])
                 : "r"(ro + gs * 4)
-                : "f8", "f9", "f10", "f11", "f12", "f13", "f14", "f15", "memory");
+                : FR(8), FR(9), FR(10), FR(11), FR(12), FR(13), FR(14), FR(15), "memory");
   errors += ro_misses(w, 8, gs, salt);
 
   const uint32_t marker = 0x7F00D000u | lid;
-  asm volatile ("fmv.w.x f10, %1\n\t"
-                ".insn i 0x7b, 4, f8, %2, 0\n\t"
-                "fmv.x.w %0, f10"
+  asm volatile (MV_F_X " " FR(10) ", %1\n\t"
+                ".insn i 0x7b, 4, " FR(8) ", %2, 0\n\t"
+                MV_X_F " %0, " FR(10)
                 : "=&r"(w[2])
                 : "r"(marker), "r"(ro + gp * 4)
-                : "f8", "f9", "f10", "f11", "memory");
+                : FR(8), FR(9), FR(10), FR(11), "memory");
   errors += (w[2] != (ro_word(gp + 2) ^ salt));
-  asm volatile (".insn i 0x7b, 4, f8, %4, 0\n\t"
-                "fmv.w.x f10, %5\n\t"
-                "fmv.x.w %0, f8\n\t"
-                "fmv.x.w %1, f9\n\t"
-                "fmv.x.w %2, f10\n\t"
-                "fmv.x.w %3, f11"
+  asm volatile (".insn i 0x7b, 4, " FR(8) ", %4, 0\n\t"
+                MV_F_X " " FR(10) ", %5\n\t"
+                MV_X_F " %0, " FR(8) "\n\t"
+                MV_X_F " %1, " FR(9) "\n\t"
+                MV_X_F " %2, " FR(10) "\n\t"
+                MV_X_F " %3, " FR(11)
                 : "=&r"(w[0]), "=&r"(w[1]), "=&r"(w[2]), "=&r"(w[3])
                 : "r"(ro + gp * 4), "r"(marker)
-                : "f8", "f9", "f10", "f11", "memory");
+                : FR(8), FR(9), FR(10), FR(11), "memory");
   errors += (w[0] != (ro_word(gp) ^ salt)) + (w[1] != (ro_word(gp + 1) ^ salt))
           + (w[2] != marker) + (w[3] != (ro_word(gp + 3) ^ salt));
-  asm volatile (".insn i 0x7b, 4, f8, %4, 0\n\t"
-                "fadd.s f10, f10, f10\n\t"
-                ".insn i 0x7b, 4, f8, %4, 16\n\t"
-                "fmv.x.w %0, f8\n\t"
-                "fmv.x.w %1, f9\n\t"
-                "fmv.x.w %2, f10\n\t"
-                "fmv.x.w %3, f11"
+  asm volatile (".insn i 0x7b, 4, " FR(8) ", %4, 0\n\t"
+                "fadd.s " FR(10) ", " FR(10) ", " FR(10) "\n\t"
+                ".insn i 0x7b, 4, " FR(8) ", %4, 16\n\t"
+                MV_X_F " %0, " FR(8) "\n\t"
+                MV_X_F " %1, " FR(9) "\n\t"
+                MV_X_F " %2, " FR(10) "\n\t"
+                MV_X_F " %3, " FR(11)
                 : "=&r"(w[0]), "=&r"(w[1]), "=&r"(w[2]), "=&r"(w[3])
                 : "r"(ro + gs * 4)
-                : "f8", "f9", "f10", "f11", "memory");
+                : FR(8), FR(9), FR(10), FR(11), "memory");
   errors += ro_misses(w, 4, gs + 4, salt);
 #endif
 #if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && defined(VX_CFG_FLEN_64)
@@ -306,38 +345,38 @@ static inline uint32_t check_stores(uintptr_t slot, uint32_t tid, uint32_t lid) 
     a[k] = alt_word(tid, k);
   }
 
-  VX_FSW_Q("f8", "f9", "f10", "f11", 0, slot, v);
+  VX_FSW_Q(FR(8), FR(9), FR(10), FR(11), 0, slot, v);
   if (lid & 1) {
-    VX_FSW_Q("f12", "f13", "f14", "f15", -2048, slot + 2048, a);
+    VX_FSW_Q(FR(12), FR(13), FR(14), FR(15), -2048, slot + 2048, a);
   }
   s[4] = v[4];
-  VX_FSW_Q("f16", "f17", "f18", "f19", 16, slot + 4, v + 5);
+  VX_FSW_Q(FR(16), FR(17), FR(18), FR(19), 16, slot + 4, v + 5);
   s[7] = alt_word(tid, 7);
   s[9] = v[9];
-  VX_FSW_D("f20", "f21", 2040, slot + 40 - 2040, v + 10);
+  VX_FSW_D(FR(20), FR(21), 2040, slot + 40 - 2040, v + 10);
   s[12] = v[12];
-  VX_FSW_D("f22", "f23", 0, slot + 52, v + 13);
+  VX_FSW_D(FR(22), FR(23), 0, slot + 52, v + 13);
   s[15] = v[15];
 
   uint32_t errors = 0;
   uint32_t w[4];
-  VX_FLW_Q("f24", "f25", "f26", "f27", 0, slot, w);
+  VX_FLW_Q(FR(24), FR(25), FR(26), FR(27), 0, slot, w);
   for (uint32_t k = 0; k < 4; ++k) {
     errors += (w[k] != slot_word(tid, lid, k));
   }
-  VX_FLW_Q_A4("f0", "f1", "f2", "f3", 0, slot + 20, w);
+  VX_FLW_Q_A4(FR(0), FR(1), FR(2), FR(3), 0, slot + 20, w);
   for (uint32_t k = 0; k < 4; ++k) {
     errors += (w[k] != slot_word(tid, lid, 5 + k));
   }
-  VX_FLW_D("f4", "f5", 8, slot + 32, w);
+  VX_FLW_D(FR(4), FR(5), 8, slot + 32, w);
   for (uint32_t k = 0; k < 2; ++k) {
     errors += (w[k] != slot_word(tid, lid, 10 + k));
   }
-  VX_FLW_D_A4("f6", "f7", 0, slot + 52, w);
+  VX_FLW_D_A4(FR(6), FR(7), 0, slot + 52, w);
   for (uint32_t k = 0; k < 2; ++k) {
     errors += (w[k] != slot_word(tid, lid, 13 + k));
   }
-  VX_FLW_Q("f28", "f29", "f30", "f31", 32, slot + 16, w);
+  VX_FLW_Q(FR(28), FR(29), FR(30), FR(31), 32, slot + 16, w);
   for (uint32_t k = 0; k < 4; ++k) {
     errors += (w[k] != slot_word(tid, lid, 12 + k));
   }

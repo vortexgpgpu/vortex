@@ -19,7 +19,6 @@
 #include <assert.h>
 #include <util.h>
 #include <rvfloats.h>
-#include <nan_box.h>
 #include "debug.h"
 #include "core.h"
 #include "csr_unit.h"
@@ -28,17 +27,19 @@
 using namespace vortex;
 
 namespace {
+// Zfinx (and Zhinxmin): single- and half-precision values sit unboxed in the
+// x registers, sign-extended to XLEN; inputs ignore the upper bits.
 inline uint64_t nan_box(uint32_t value) {
-  return nanbox::box32(value);
+  return uint64_t(int64_t(int32_t(value)));
 }
 inline int64_t check_boxing(int64_t a) {
-  return nanbox::box32(nanbox::unbox32(a, 0x7fc00000));
+  return uint32_t(a);
 }
 inline uint64_t nan_box16(uint16_t value) {
-  return nanbox::box16(value);
+  return uint64_t(int64_t(int16_t(value)));
 }
 inline uint16_t check_boxing16(uint64_t a) {
-  return nanbox::unbox16(a, 0x7e00);
+  return uint16_t(a);
 }
 }
 
@@ -100,8 +101,6 @@ uint32_t FpuUnit::latency_of(const instr_trace_t *trace, uint32_t lanes) const {
   case FpuType::FCMP:
   case FpuType::FSGNJ:
   case FpuType::FCLASS:
-  case FpuType::FMVXW:
-  case FpuType::FMVWX:
   case FpuType::FMINMAX:
     return VX_CFG_FNCP_LATENCY;
   case FpuType::FADD:
@@ -156,8 +155,6 @@ uint32_t FpuUnit::pipe_of(const instr_trace_t* trace) const {
   case FpuType::FCMP:
   case FpuType::FSGNJ:
   case FpuType::FCLASS:
-  case FpuType::FMVXW:
-  case FpuType::FMVWX:
   case FpuType::FMINMAX:
     return kPipeNcp;
   default:
@@ -171,8 +168,6 @@ uint32_t FpuUnit::batches_of(const instr_trace_t *trace, uint32_t lanes) const {
   case FpuType::FCMP:
   case FpuType::FSGNJ:
   case FpuType::FCLASS:
-  case FpuType::FMVXW:
-  case FpuType::FMVWX:
   case FpuType::FMINMAX:
     return pe_batches(lanes, VX_CFG_FNCP_PE_RATIO);
   case FpuType::FADD:
@@ -421,35 +416,6 @@ uint32_t FpuUnit::execute(instr_trace_t *trace) {
 				rd_data[t].i = rv_fclss_d(rs1_data[t].u64);
 			} else {
 				rd_data[t].i = rv_fclss_s(check_boxing(rs1_data[t].u64));
-			}
-      result_fflags |= fflags;
-    }
-	} break;
-	case FpuType::FMVXW: {
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			if (!tmask.test(t)) continue;
-			uint32_t fflags = 0;
-			if (fpuArgs.is_f16) {
-				rd_data[t].i = sext((uint64_t)uint16_t(rs1_data[t].u64), 16);
-			} else if (fpuArgs.is_f64) {
-				rd_data[t].u64 = rs1_data[t].u64;
-			} else {
-				uint32_t result = (uint32_t)rs1_data[t].u64;
-				rd_data[t].i = sext((uint64_t)result, 32);
-			}
-      result_fflags |= fflags;
-    }
-	} break;
-	case FpuType::FMVWX: {
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			if (!tmask.test(t)) continue;
-			uint32_t fflags = 0;
-			if (fpuArgs.is_f16) {
-				rd_data[t].u64 = nan_box16(uint16_t(rs1_data[t].i));
-			} else if (fpuArgs.is_f64) {
-				rd_data[t].u64 = rs1_data[t].i;
-			} else {
-				rd_data[t].u64 = nan_box((uint32_t)rs1_data[t].i);
 			}
       result_fflags |= fflags;
     }

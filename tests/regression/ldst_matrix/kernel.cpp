@@ -97,29 +97,64 @@ constexpr uint32_t pow2ceil(uint32_t x) {
 }
 
 // One asm block: vx_ldm from the source group, read every register of the
-// fragment, vx_stm the same registers to the destination group.
-#define FRAG_MOVE8(imm, r0, r1, r2, r3, r4, r5, r6, r7) \
-  asm volatile (".insn i 0x7b, 0, " r0 ", %[gs], %[im]\n\t" \
-                "fmv.x.w %0, " r0 "\n\t" "fmv.x.w %1, " r1 "\n\t" \
-                "fmv.x.w %2, " r2 "\n\t" "fmv.x.w %3, " r3 "\n\t" \
-                "fmv.x.w %4, " r4 "\n\t" "fmv.x.w %5, " r5 "\n\t" \
-                "fmv.x.w %6, " r6 "\n\t" "fmv.x.w %7, " r7 "\n\t" \
-                ".insn s 0x7b, 2, " r0 ", %[im](%[gd])" \
+// fragment, vx_stm the same registers to the destination group. Group fd is
+// x(32 + fd) up, so each instruction names x(fd + i) under a one-shot vx_rpfx
+// that sets that field's window to 1.
+#define HI_0 "x32"
+#define HI_1 "x33"
+#define HI_2 "x34"
+#define HI_3 "x35"
+#define HI_4 "x36"
+#define HI_5 "x37"
+#define HI_6 "x38"
+#define HI_7 "x39"
+#define HI_8 "x40"
+#define HI_9 "x41"
+#define HI_10 "x42"
+#define HI_11 "x43"
+#define HI_12 "x44"
+#define HI_13 "x45"
+#define HI_14 "x46"
+#define HI_15 "x47"
+#define HI_16 "x48"
+#define HI_17 "x49"
+#define HI_18 "x50"
+#define HI_19 "x51"
+#define HI_20 "x52"
+#define HI_21 "x53"
+#define HI_22 "x54"
+#define HI_23 "x55"
+#define HI_24 "x56"
+#define HI_25 "x57"
+#define HI_26 "x58"
+#define HI_27 "x59"
+#define HI_28 "x60"
+#define HI_29 "x61"
+#define HI_30 "x62"
+#define HI_31 "x63"
+#define HI(n) HI_##n
+#define LDM(lo)   "vx_rpfx 1, 0, 0, 0\n\t.insn i 0x7b, 0, x" #lo ", %[gs], %[im]\n\t"
+#define STM(lo)   "vx_rpfx 0, 0, 1, 0\n\t.insn s 0x7b, 2, x" #lo ", %[im](%[gd])"
+#define RD(d, lo) "vx_rpfx 0, 1, 0, 0\n\taddi " d ", x" #lo ", 0\n\t"
+#define FRAG_MOVE8(imm, a, b, c, d, e, f, g, h) \
+  asm volatile (LDM(a) \
+                RD("%0", a) RD("%1", b) RD("%2", c) RD("%3", d) \
+                RD("%4", e) RD("%5", f) RD("%6", g) RD("%7", h) \
+                STM(a) \
                 : "=&r"(w[0]), "=&r"(w[1]), "=&r"(w[2]), "=&r"(w[3]), \
                   "=&r"(w[4]), "=&r"(w[5]), "=&r"(w[6]), "=&r"(w[7]) \
                 : [gs]"r"(s0), "r"(s1), "r"(s2), "r"(s3), \
                   [gd]"r"(d0), "r"(d1), "r"(d2), "r"(d3), [im]"i"(imm) \
-                : r0, r1, r2, r3, r4, r5, r6, r7, "memory")
+                : HI(a), HI(b), HI(c), HI(d), HI(e), HI(f), HI(g), HI(h), "memory")
 
-#define FRAG_MOVE4(imm, r0, r1, r2, r3) \
-  asm volatile (".insn i 0x7b, 0, " r0 ", %[gs], %[im]\n\t" \
-                "fmv.x.w %0, " r0 "\n\t" "fmv.x.w %1, " r1 "\n\t" \
-                "fmv.x.w %2, " r2 "\n\t" "fmv.x.w %3, " r3 "\n\t" \
-                ".insn s 0x7b, 2, " r0 ", %[im](%[gd])" \
+#define FRAG_MOVE4(imm, a, b, c, d) \
+  asm volatile (LDM(a) \
+                RD("%0", a) RD("%1", b) RD("%2", c) RD("%3", d) \
+                STM(a) \
                 : "=&r"(w[0]), "=&r"(w[1]), "=&r"(w[2]), "=&r"(w[3]) \
                 : [gs]"r"(s0), "r"(s1), "r"(s2), "r"(s3), \
                   [gd]"r"(d0), "r"(d1), "r"(d2), "r"(d3), [im]"i"(imm) \
-                : r0, r1, r2, r3, "memory")
+                : HI(a), HI(b), HI(c), HI(d), "memory")
 
 // Moves the fragment of SHAPE at byte offset OFF, with fd = FD, between the
 // thread's source and destination regions, whose row groups are row bytes
@@ -150,18 +185,18 @@ uint32_t check(volatile uint32_t* src, volatile uint32_t* dst, uint32_t region_w
   constexpr int32_t imm = OFF | int32_t(SHAPE);
   uint32_t w[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   if constexpr (NR == 8 && FD == 0) {
-    FRAG_MOVE8(imm, "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7");
+    FRAG_MOVE8(imm, 0, 1, 2, 3, 4, 5, 6, 7);
   } else if constexpr (NR == 8 && FD == 10) {
-    FRAG_MOVE8(imm, "f10", "f11", "f12", "f13", "f14", "f15", "f16", "f17");
+    FRAG_MOVE8(imm, 10, 11, 12, 13, 14, 15, 16, 17);
   } else if constexpr (NR == 8 && FD == 13) {
-    FRAG_MOVE8(imm, "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20");
+    FRAG_MOVE8(imm, 13, 14, 15, 16, 17, 18, 19, 20);
   } else if constexpr (NR == 8 && FD == 24) {
-    FRAG_MOVE8(imm, "f24", "f25", "f26", "f27", "f28", "f29", "f30", "f31");
+    FRAG_MOVE8(imm, 24, 25, 26, 27, 28, 29, 30, 31);
   } else if constexpr (NR == 4 && FD == 10) {
-    FRAG_MOVE4(imm, "f10", "f11", "f12", "f13");
+    FRAG_MOVE4(imm, 10, 11, 12, 13);
   } else {
     static_assert(NR == 4 && FD == 28, "unsupported fragment registers");
-    FRAG_MOVE4(imm, "f28", "f29", "f30", "f31");
+    FRAG_MOVE4(imm, 28, 29, 30, 31);
   }
 
   // the footprint, as word indices into the regions

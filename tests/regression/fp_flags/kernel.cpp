@@ -2,29 +2,27 @@
 #include <vx_intrinsics.h>
 #include "common.h"
 
-#define FOP_S(insn, r, a, b) __asm__ volatile(insn " %0, %1, %2" : "=f"(r) : "f"(a), "f"(b))
-#define FCMP(insn, r, a, b)  __asm__ volatile(insn " %0, %1, %2" : "=r"(r) : "f"(a), "f"(b))
+// Zfinx: FP operands live in x registers, so the moves are plain bit copies.
+#define FOP_S(insn, r, a, b) __asm__ volatile(insn " %0, %1, %2" : "=r"(r) : "r"(a), "r"(b))
+#define FCMP(insn, r, a, b)  __asm__ volatile(insn " %0, %1, %2" : "=r"(r) : "r"(a), "r"(b))
 
 static inline __attribute__((always_inline)) float mv_w_x(uint64_t x) {
+  uint32_t u = (uint32_t)x;
   float f;
-  __asm__ volatile("fmv.w.x %0, %1" : "=f"(f) : "r"((long)x));
+  __builtin_memcpy(&f, &u, sizeof(f));
   return f;
 }
 
 static inline __attribute__((always_inline)) uint64_t mv_x_w(float f) {
-  long r;
-  __asm__ volatile("fmv.x.w %0, %1" : "=r"(r) : "f"(f));
-  return (uint32_t)r;
+  uint32_t r;
+  __builtin_memcpy(&r, &f, sizeof(r));
+  return r;
 }
 
 #if __riscv_xlen == 64
 // A single-precision op on raw 64-bit register values, result read in full.
-#define FOP_S_RAW(insn, r, a, b) __asm__ volatile( \
-    "fmv.d.x ft0, %1\n\tfmv.d.x ft1, %2\n\t" insn " ft2, ft0, ft1\n\tfmv.x.d %0, ft2" \
-    : "=r"(r) : "r"(a), "r"(b) : "ft0", "ft1", "ft2")
-#define FCMP_S_RAW(insn, r, a, b) __asm__ volatile( \
-    "fmv.d.x ft0, %1\n\tfmv.d.x ft1, %2\n\t" insn " %0, ft0, ft1" \
-    : "=r"(r) : "r"(a), "r"(b) : "ft0", "ft1")
+#define FOP_S_RAW(insn, r, a, b) __asm__ volatile(insn " %0, %1, %2" : "=r"(r) : "r"(a), "r"(b))
+#define FCMP_S_RAW(insn, r, a, b) __asm__ volatile(insn " %0, %1, %2" : "=r"(r) : "r"(a), "r"(b))
 
 static uint64_t run_raw(uint32_t op, uint64_t a, uint64_t b) {
   uint64_t r = 0;
@@ -44,13 +42,13 @@ static uint64_t run_raw(uint32_t op, uint64_t a, uint64_t b) {
 
 static inline __attribute__((always_inline)) double mv_d_x(uint64_t x) {
   double d;
-  __asm__ volatile("fmv.d.x %0, %1" : "=f"(d) : "r"(x));
+  __builtin_memcpy(&d, &x, sizeof(d));
   return d;
 }
 
 static inline __attribute__((always_inline)) uint64_t mv_x_d(double d) {
   uint64_t r;
-  __asm__ volatile("fmv.x.d %0, %1" : "=r"(r) : "f"(d));
+  __builtin_memcpy(&r, &d, sizeof(r));
   return r;
 }
 #endif

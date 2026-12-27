@@ -17,7 +17,6 @@
 #include <string.h>
 #include <assert.h>
 #include <util.h>
-#include <nan_box.h>
 #include "debug.h"
 #include "core.h"
 #include "local_mem_switch.h"
@@ -32,6 +31,12 @@
 
 using namespace vortex;
 
+#ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+// A fragment register offset wraps inside the base register's 32-register window.
+static uint32_t frag_reg(uint32_t base, uint32_t off) {
+  return (base & ~0x1fu) | ((base + off) & 0x1fu);
+}
+#endif
 // An atomic: check [release fence] atomic [acquire fence]. The fences order a
 // .aq/.rl atomic with the hart's other accesses, unless the dcache is itself
 // the point of coherence. On a 32-bit hart a 64-bit atomic is a three-uop
@@ -198,9 +203,9 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     uop_instr->set_op_type(macro_instr.get_op_type());
     uop_instr->set_src_reg(0, macro_instr.get_src_reg(0).idx | u.grp, RegType::Integer);
     if (is_load) {
-      uop_instr->set_dest_reg((macro_instr.get_dest_reg().idx + u.reg_off) & 0x1f, RegType::Float);
+      uop_instr->set_dest_reg(frag_reg(macro_instr.get_dest_reg().idx, u.reg_off), FpRegType);
     } else {
-      uop_instr->set_src_reg(1, (macro_instr.get_src_reg(1).idx + u.reg_off) & 0x1f, RegType::Float);
+      uop_instr->set_src_reg(1, frag_reg(macro_instr.get_src_reg(1).idx, u.reg_off), FpRegType);
     }
     uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, int32_t((args.offset & ~int32_t(frag::kLdmMask)) | u.col)});
     // every uop but the last continues the sequence unlocked, so several
@@ -218,7 +223,7 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     uop_instr->set_parent_uuid(parent_uuid);
     uop_instr->set_op_type(macro_instr.get_op_type());
     uop_instr->set_src_reg(0, macro_instr.get_src_reg(0).idx, RegType::Integer);
-    uop_instr->set_src_reg(1, macro_instr.get_src_reg(1).idx + uop_index, RegType::Float);
+    uop_instr->set_src_reg(1, macro_instr.get_src_reg(1).idx + uop_index, FpRegType);
     uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, args.offset + int32_t(4 * uop_index)});
     // every uop but the last continues the sequence unlocked, so several
     // warps' wide stores interleave at issue as their scalar stores would
@@ -235,12 +240,10 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   uint32_t elem_bytes = 1u << args.width;
   uint32_t uop_width  = args.width + 4;          // LBU=4, LHU=5
   uint32_t byte_off   = uop_index * elem_bytes;  // byte offset in dst register
-  // Bytesel: data bytes for this uop's elem + NaN-box bytes (4..7) for Float
-  // dest. The LSU is generic — it reads bytesel and shifts the loaded data
-  // into place; OpcUnit::writeback OR-merges by mask.
-  uint8_t  data_mask  = uint8_t(((1u << elem_bytes) - 1u) << byte_off);
-  bool     dst_float  = (macro_instr.get_dest_reg().type == RegType::Float);
-  uint8_t  bytesel    = data_mask | (dst_float ? 0xF0 : 0);
+  // Bytesel: data bytes for this uop's elem. The LSU is generic — it reads
+  // bytesel and shifts the loaded data into place; OpcUnit::writeback
+  // OR-merges by mask.
+  uint8_t  bytesel    = uint8_t(((1u << elem_bytes) - 1u) << byte_off);
 
   auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::LSU);
   uop_instr->set_parent_uuid(parent_uuid);
@@ -639,7 +642,7 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 			}
 			if (is_write || is_amo) {
 				// Stores carry rs2 as data; AMOs carry rs2 as the RMW operand
-				// (LR encodes rs2 = x0, so the captured value is 0).
+				// (LR has no rs2 operand, so the captured value is 0).
 				e.data = rs2_data[t].u64;
 			}
 			if (is_cas) {
@@ -766,7 +769,7 @@ void LsuUnit::process_response_step(uint32_t b) {
   assert(entry.count != 0);
 
 #ifdef LSU_WIDE_ENABLE
-  // a wide load's slots are placed raw; writeback NaN-boxes each word
+  // a wide load's slots are placed raw; writeback splits them into words
   const bool is_load = entry.is_load && !entry.is_wide;
   if (entry.is_wide) {
     // each lane's slot, raw, into the thread's words: 0-1 in dst_data,
@@ -792,14 +795,11 @@ void LsuUnit::process_response_step(uint32_t b) {
   const bool is_load = entry.is_load;
 #endif
   if (is_load) {
-		bool dst_float = (trace->dst_reg.type == RegType::Float);
 		uint32_t data_bytes = 1u << (entry.lsu_args.width & 0x3);
 		uint32_t data_width = 8 * data_bytes;
 		uint8_t  data_bs    = trace->dst_bytesel & 0x0F;
 		uint32_t byte_off   = (data_bs == 0 || data_bs == 0x0F) ? 0
 		                    : (uint32_t)__builtin_ctz(data_bs);
-		bool nan_box = dst_float && (data_bytes < 8);
-		bool half_float = VX_CFG_EXT_ZFHMIN_ENABLED && dst_float && (entry.lsu_args.width == 1);
 
 		for (uint32_t lane = 0; lane < lsu_rsp.mask.size(); ++lane) {
 			if (!lsu_rsp.mask.test(lane))
@@ -815,13 +815,9 @@ void LsuUnit::process_response_step(uint32_t b) {
 			case 0: // LB
 				formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
 				break;
-			case 1: // LH (raw bits for a Zfhmin Float dest, NaN-boxed below)
-				formatted = half_float ? read_data
-				                       : (uint64_t)(int64_t)sext((Word)read_data, data_width);
-				break;
-			case 2: // LW (sign-ext for Integer dest; raw bits for Float dest, NaN-boxed below)
-				formatted = dst_float ? read_data
-				                       : (uint64_t)(int64_t)sext((Word)read_data, data_width);
+			case 1: // LH
+			case 2: // LW
+				formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
 				break;
 			case 3: // LD
 			case 4: // LBU
@@ -832,11 +828,9 @@ void LsuUnit::process_response_step(uint32_t b) {
 			default:
 				std::abort();
 			}
-			// Place at bytesel-specified position; OR-in NaN-box for Float dest.
+			// Place at the bytesel-specified position.
 			auto& dst = entry.trace->dst_data.at(lane_info.tid);
-			uint32_t box_bits = half_float ? 16 : 32;
-			dst.u64 = (formatted << (8 * byte_off))
-			        | (nan_box ? nanbox::box(0, box_bits) : 0);
+			dst.u64 = formatted << (8 * byte_off);
 		}
 	}
 	entry.count -= lsu_rsp.mask.count(); // track remaining

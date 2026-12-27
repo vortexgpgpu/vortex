@@ -133,18 +133,21 @@ package VX_gpu_pkg;
     endfunction
 `endif
 
-    localparam RV_REGS = 32;
-    localparam RV_REGS_BITS = 5;
+    // Registers per thread; above 32 they are reached through register windows.
+    localparam RV_REGS = `VX_CFG_NUM_RV_REGS;
+    localparam RV_REGS_BITS = `CLOG2(RV_REGS);
+    // window bits per operand field: the high register-number bits above the 5-bit field
+    localparam RWIN_BITS = RV_REGS_BITS - 5;
 
     localparam RV_RD  = 0;
     localparam RV_RS1 = 1;
     localparam RV_RS2 = 2;
     localparam RV_RS3 = 3;
 
+    // Zfinx: FP operands are x registers, so there is one register type.
     localparam REG_TYPE_I = 0;
-    localparam REG_TYPE_F = 1;
 
-    localparam REG_TYPES = 1 + `VX_CFG_EXT_F_ENABLED;
+    localparam REG_TYPES = 1;
 
     localparam NUM_REGS = (REG_TYPES * RV_REGS);
 
@@ -951,6 +954,7 @@ package VX_gpu_pkg;
     localparam DISPATCH_FPU_CREDITS = `VX_CFG_DISPATCH_FPU_CREDITS;
     `PACKAGE_ASSERT(DISPATCH_ALU_CREDITS >= DISPATCH_QSIZE)
     `PACKAGE_ASSERT(!`VX_CFG_EXT_F_ENABLED || (DISPATCH_FPU_CREDITS >= DISPATCH_QSIZE))
+    localparam DISPATCH_CREDITS = `VX_CFG_DISPATCH_CREDITS;
 
     localparam PER_OPC_WARPS = `CDIV(PER_ISSUE_WARPS, `VX_CFG_NUM_OPCS);
     localparam PER_OPC_NW_BITS = `CLOG2(PER_OPC_WARPS);
@@ -2032,6 +2036,12 @@ package VX_gpu_pkg;
         logic [31:0]            instr;
     `ifdef VX_CFG_EXT_C_ENABLE
         logic                   is_rvc;
+    `elsif VX_CFG_EXT_RWIN_ENABLE
+        logic [31:0]            instr2; // the next word when it shares the fetch word (else 0)
+    `endif
+    `ifdef VX_CFG_ICACHE_L0_ENABLE
+        logic                   run_more; // the L0 delivers the next instruction of the run behind it
+        logic                   run_cont; // this instruction continues an L0 run
     `endif
     } fetch_t;
 
@@ -2515,7 +2525,11 @@ package VX_gpu_pkg;
 
     // The fetch side: VX_fetch's word, its fetch group, in bytes, and its word
     // address
-    localparam ICACHE_WORD_SIZE     = 4 * FETCH_GROUP;
+    // With register windows (and no C) the word is 8 bytes, so a vx_rwin or
+    // vx_rpfx and the instruction after it in the same aligned pair reach decode
+    // together.
+    localparam RWIN_FUSED_FETCH     = `VX_CFG_EXT_RWIN_ENABLED && !`VX_CFG_EXT_C_ENABLED;
+    localparam ICACHE_WORD_SIZE     = RWIN_FUSED_FETCH ? 8 : (4 * FETCH_GROUP);
     localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
     // Block size in bytes
@@ -2539,8 +2553,16 @@ package VX_gpu_pkg;
     // warp id local to the requesting frontend slice
     localparam ICACHE_TAG_ID_BITS = `CLOG2(FETCH_GROUP) + FETCH_WFS_W;
 
-    // Core request tag bits as VX_fetch writes them (UUID + warp id).
-    localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_TAG_ID_BITS);
+    // An L0 fill beat that no fetch waits for is marked in its request tag,
+    // with the set and the beat it fills.
+    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? (1 + `CLOG2(ICACHE_L0_LINES) + `CLOG2(ICACHE_L0_BEATS)) : 0;
+
+    // Core request tag bits as VX_fetch writes them (UUID + [L0 prefetch] + warp id).
+    localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_FETCH_PF_BITS + ICACHE_TAG_ID_BITS);
+
+    // A slice's tag with the flush arbiter's select bit; the arbiter that shares
+    // the icache port among the slices adds their index above it.
+    localparam ICACHE_SLICE_TAG_WIDTH = (ICACHE_FETCH_TAG_WIDTH + 1);
 
     // A frontend slice's request tag: VX_fetch's, and below it the select bit
     // of the core's flush arbiter.

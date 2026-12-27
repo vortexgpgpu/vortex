@@ -232,6 +232,45 @@ Paths behind the L0 response get deeper at 2: in `core`, response to decode to i
 
 **Tests.** The `parity-l0-fg2-*` cases in [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) hold SimX to rtlsim within 3% (at most 2.0% on 2026-12-17) at two warps, at two fetch slices with four lines, and at one warp with a two-entry buffer; the `l0-fg2-*` cases in [`ci/testcases/regression.yaml`](../../ci/testcases/regression.yaml) run traps, branches, splits and joins at XLEN 32 and 64.
 
+### Fetch L0
+
+**Problem.** A warp fetches again only after its instruction is decoded, so each warp waits out the icache round trip (request buffer, icache, response) between two instructions. With few warps per fetch slice nothing hides it, and the round trip, not the operands, bounds issue. Kernels that use many registers per thread leave few warps resident, so they are hit hardest. With many warps the round trip is hidden, but each fetch slice then needs its own icache bank, with its tags, MSHRs and data SRAM, and each warp a four-entry ibuffer to ride out the round trip.
+
+**How it works:**
+- Each fetch slice keeps `VX_CFG_ICACHE_L0_LINES` (32; 64 with register windows) icache lines, direct-mapped, in an SRAM with a tag register per set. A line fills one icache word (beat) at a time, `VX_CFG_ICACHE_L0_FILL_BEATS` (4) of them, the missing fetch's own beat first, so the icache word is a quarter line.
+- Decode reads only a two-entry registered output buffer, so every handshake into it is registered.
+- Once an instruction is delivered, the L0 delivers the warp's next instruction behind it (a run), into the next line too when the L0 holds it, up to 16. The warp stays locked until the run's last instruction is decoded. Decode drops the instruction behind a stalling one, and the run gives its ibuffer slot back.
+- Each slice's sequencer requests the other beats of a missed line and, in cycles no fetch misses, the beats of the next line. A set whose beats are in flight is not replaced.
+- The slices share one icache port, round-robin. With the L0 the icache has one bank (`VX_CFG_ICACHE_NUM_BANKS`) and the ibuffer two entries per warp (`VX_CFG_IBUF_SIZE`; four with register windows): an L0 hit refills a warp's ibuffer in about two cycles instead of the icache round trip.
+- The icache flush invalidates the L0.
+- SimX models the same structure in `fetch_l0()`.
+
+**With register windows** the L0 is on by default with 64 lines, and two things serve window code, which writes a window every two or three instructions and runs few warps per slice:
+- A `vx_rwin` or `vx_rpfx` fuses with the next word of its line when that word's beat is in the L0, not only within its own beat. A beat's last word takes the next beat's first word from a small RAM of beat heads. Fusion within the beat alone left about 23% of window writes unfused, each taking a fetch slot and a decode cycle.
+- The ibuffer keeps four entries per warp: a run stops when its warp's ibuffer is full, and with two warps per slice a two-entry ibuffer stopped it often.
+
+**Gain** (SimX, 1 core, 32 threads; L0 with its one icache bank and two-entry ibuffer against the default; geomean cycle change over mixfu -n256, softmax -n64, stencil3d -n32, conv3 -n256, raycast, sgemv -m512 -n512 and vecadd -n262144, then without softmax, which at -n64 keeps about two warps busy at every shape and so gains as a low-occupancy kernel does):
+
+| warps | issue width 1 | issue width 2 | issue width 4 |
+|---|---|---|---|
+| 4 | −27.1% / −24.6% | −33.5% / −31.7% | −36.6% / −34.4% |
+| 8 | −12.5% / −6.9% | −26.7% / −23.5% | −36.6% / −34.4% |
+| 16 | −7.3% / −0.3% | −11.2% / −4.4% | −28.5% / −24.6% |
+| 32 | −7.3% / −0.4% | −10.0% / −2.8% | −12.9% / −5.0% |
+| 64 | −8.6% / −1.9% | −7.9% / −0.2% | −9.5% / −0.8% |
+
+At 16 warps and issue width 1 the L0 with a two-entry ibuffer roughly matches the default's four (softmax aside); with a four-entry ibuffer it would gain 3%. rtlsim agrees: sgemm -n32 at 4 warps × 4 threads, 113,789 → 75,012 cycles (SimX 113,777 → 75,150).
+
+**Cost** (Beacon ASIC, ASAP7, 2 cores × 4 threads; SRAM macro area from `hw/syn/yosys/sram_cost.py` over the netlist's RAMs):
+
+| warps / issue width | cells | flip-flops | SRAM macros | macro area |
+|---|---|---|---|---|
+| 16 / 1 | 1,562,946 → 1,567,930 (+0.32%) | 292,752 → 291,216 (−0.5%) | 90 → 68 | 73,850 → 75,512 µm² (+2.3%) |
+| 16 / 4 | 4,734,320 → 4,473,804 (−5.5%) | 848,282 → 764,300 (−9.9%) | 300 → 190 | 215,854 → 188,452 µm² (−12.7%) |
+| 64 / 4 | 5,613,188 → 5,260,100 (−6.3%) | 1,008,732 → 886,070 (−12.2%) | 302 → 192 | 226,203 → 198,802 µm² (−12.1%) |
+
+At issue width 4 the three icache banks the L0 removes outweigh it; at issue width 1 the halved ibuffer nearly pays for it.
+
 ---
 
 ## Cache organization

@@ -5,7 +5,7 @@
 typedef void (*PFN_Kernel)(kernel_arg_t* __UNIFORM__ arg);
 
 inline float __ieee754_sqrtf (float x) {
-  asm ("fsqrt.s %0, %1" : "=f" (x) : "f" (x));
+  asm ("fsqrt.s %0, %1" : "=r" (x) : "r" (x));
   return x;
 }
 
@@ -327,14 +327,14 @@ void kernel_fflags_lanes(kernel_arg_t* __UNIFORM__ arg) {
 		auto a = src0_ptr[offset+i];
 		auto b = src1_ptr[offset+i];
 		// keep the operands live in the lanes the branch below masks off
-		asm volatile ("" : "+f"(a), "+f"(b));
+		asm volatile ("" : "+r"(a), "+r"(b));
 		if (!fflags_lane_masked(lane, i, num_threads)) {
 			float c;
 			uint32_t flags;
 			if ((i + wid) & 1) {
-				asm volatile ("csrwi fflags, 0\n fadd.s %0, %2, %3\n frflags %1" : "=&f"(c), "=&r"(flags) : "f"(a), "f"(b));
+				asm volatile ("csrwi fflags, 0\n fadd.s %0, %2, %3\n frflags %1" : "=&r"(c), "=&r"(flags) : "r"(a), "r"(b));
 			} else {
-				asm volatile ("csrwi fflags, 0\n fdiv.s %0, %2, %3\n frflags %1" : "=&f"(c), "=&r"(flags) : "f"(a), "f"(b));
+				asm volatile ("csrwi fflags, 0\n fdiv.s %0, %2, %3\n frflags %1" : "=&r"(c), "=&r"(flags) : "r"(a), "r"(b));
 			}
 			dst_ptr[offset+i] = flags;
 		}

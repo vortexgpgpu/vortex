@@ -19,8 +19,18 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     wire                unlock;
     // the second instruction of the warp's fetch group, which no schedule counted
     wire                group_next;
+    // decode consumed a window write (vx_rwin, vx_rpfx) alone: it never enters
+    // the instruction buffer
+    wire                drop;
+    // decode took a window write and the instruction after it together: PC + 4 more
+    wire                fused;
 `ifdef VX_CFG_EXT_C_ENABLE
     wire                is_rvc;
+`endif
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    // the instruction continued an L0 run: the schedule did not count it or
+    // advance the PC past it
+    wire                cont;
 `endif
     wire [NW_WIDTH-1:0] wid;
     // the decoded instruction may write FP state: mstatus.FS becomes Dirty
@@ -35,8 +45,13 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         output valid,
         output unlock,
         output group_next,
+        output drop,
+        output fused,
     `ifdef VX_CFG_EXT_C_ENABLE
         output is_rvc,
+    `endif
+    `ifdef VX_CFG_ICACHE_L0_ENABLE
+        output cont,
     `endif
         output wid,
         output fs_dirty,
@@ -48,8 +63,13 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         input valid,
         input unlock,
         input group_next,
+        input drop,
+        input fused,
     `ifdef VX_CFG_EXT_C_ENABLE
         input is_rvc,
+    `endif
+    `ifdef VX_CFG_ICACHE_L0_ENABLE
+        input cont,
     `endif
         input wid,
         input fs_dirty,

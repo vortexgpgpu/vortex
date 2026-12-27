@@ -1,9 +1,9 @@
 ROOT_DIR := $(realpath ../../..)
 
 ifeq ($(XLEN),64)
-CFLAGS += -march=rv64imafd -mabi=lp64d
+CFLAGS += -march=rv64ima_zdinx -mabi=lp64
 else
-CFLAGS += -march=rv32imaf -mabi=ilp32f
+CFLAGS += -march=rv32ima_zfinx -mabi=ilp32
 endif
 STARTUP_ADDR ?= 0x80000000
 

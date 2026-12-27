@@ -37,7 +37,7 @@
     ".option pop"                                                       \
     : "=&r"(cause), "=&r"(epc_offset)                                   \
     :                                                                   \
-    : "t0", "t1", "t2", "t3", "t4", "t5", "t6", "ft0", "memory")
+    : "t0", "t1", "t2", "t3", "t4", "t5", "t6", "memory")
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto out = reinterpret_cast<trap_out_t*>(arg->dst_addr);
@@ -47,10 +47,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     cause[i] = epc_offset[i] = -1;
   }
 #define FS_OFF "li t2, 0x6000\n\tcsrc mstatus, t2\n"
-  TRAP_PROBE(FS_OFF, "fadd.s ft0, ft0, ft0", cause[PROBE_FS_OFF_FADD], epc_offset[PROBE_FS_OFF_FADD]);
-  TRAP_PROBE(FS_OFF, "flw ft0, 0(sp)", cause[PROBE_FS_OFF_FLW], epc_offset[PROBE_FS_OFF_FLW]);
+  TRAP_PROBE(FS_OFF, "fadd.s t5, t5, t5", cause[PROBE_FS_OFF_FADD], epc_offset[PROBE_FS_OFF_FADD]);
+  // flw ft0, 0(sp) and fmv.x.w t0, ft0: no F registers under Zfinx, so encoded by hand
+  TRAP_PROBE(FS_OFF, ".word 0x00012007", cause[PROBE_FS_OFF_FLW], epc_offset[PROBE_FS_OFF_FLW]);
   TRAP_PROBE(FS_OFF, "csrr t0, fflags", cause[PROBE_FS_OFF_FFLAGS], epc_offset[PROBE_FS_OFF_FFLAGS]);
-  TRAP_PROBE(FS_OFF, "fmv.x.w t0, ft0", cause[PROBE_FS_OFF_FMV], epc_offset[PROBE_FS_OFF_FMV]);
+  TRAP_PROBE(FS_OFF, ".word 0xe00002d3", cause[PROBE_FS_OFF_FMV], epc_offset[PROBE_FS_OFF_FMV]);
   // beq-form x0, x0, +8 with funct3 2 and 3
   TRAP_PROBE("", ".word 0x00002463", cause[PROBE_BRANCH_FUNCT3_2], epc_offset[PROBE_BRANCH_FUNCT3_2]);
   TRAP_PROBE("", ".word 0x00003463", cause[PROBE_BRANCH_FUNCT3_3], epc_offset[PROBE_BRANCH_FUNCT3_3]);
@@ -132,11 +133,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     "li t0, 0x2000\n\t"
     "csrs mstatus, t0\n\t"
     "csrr %0, mstatus\n\t"
-    "fadd.s ft0, ft0, ft0\n\t"
+    "fadd.s t5, t5, t5\n\t"
     "csrr %1, mstatus"
     : "=&r"(ms_initial), "=&r"(ms_dirty)
     :
-    : "t0", "ft0");
+    : "t0", "t5");
   out->mstatus_initial = (unsigned long)ms_initial;
   out->mstatus_dirty   = (unsigned long)ms_dirty;
 }

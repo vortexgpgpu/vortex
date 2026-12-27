@@ -568,9 +568,9 @@ Instr::Ptr RtuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     // No source operands — the data comes from the RTU regfile. GETWF -> FP
     // (NaN-boxed), GETW -> GP (raw).
     uop->set_dest_reg(rd_idx + uop_index,
-                      rtu_type == GfxwType::GETWF ? RegType::Float : RegType::Integer);
+                      rtu_type == GfxwType::GETWF ? FpRegType : RegType::Integer);
   } else if (rtu_type == GfxwType::TRACE) {
-    // f0..f7 ray window streamed three regs per uop.
+    // the a0..a7 ray window (RTU_RAY_REG up) streamed three regs per uop.
     switch (uop_index) {
     case 0: // GP config: read rs1 lanes (and the per-lane config), write handle.
       uop->set_dest_reg(rd_idx, RegType::Integer);
@@ -580,19 +580,19 @@ Instr::Ptr RtuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
         uop->set_src_reg(2, macro_instr.get_src_reg(2).idx, RegType::Integer);
       }
       break;
-    case 1: // origin.xyz <- f0,f1,f2
-      uop->set_src_reg(0, 0, RegType::Float);
-      uop->set_src_reg(1, 1, RegType::Float);
-      uop->set_src_reg(2, 2, RegType::Float);
+    case 1: // origin.xyz <- a0,a1,a2
+      uop->set_src_reg(0, RTU_RAY_REG + 0, FpRegType);
+      uop->set_src_reg(1, RTU_RAY_REG + 1, FpRegType);
+      uop->set_src_reg(2, RTU_RAY_REG + 2, FpRegType);
       break;
-    case 2: // dir.xyz <- f3,f4,f5
-      uop->set_src_reg(0, 3, RegType::Float);
-      uop->set_src_reg(1, 4, RegType::Float);
-      uop->set_src_reg(2, 5, RegType::Float);
+    case 2: // dir.xyz <- a3,a4,a5
+      uop->set_src_reg(0, RTU_RAY_REG + 3, FpRegType);
+      uop->set_src_reg(1, RTU_RAY_REG + 4, FpRegType);
+      uop->set_src_reg(2, RTU_RAY_REG + 5, FpRegType);
       break;
-    case 3: // tmin,tmax <- f6,f7 (then arm)
-      uop->set_src_reg(0, 6, RegType::Float);
-      uop->set_src_reg(1, 7, RegType::Float);
+    case 3: // tmin,tmax <- a6,a7 (then arm)
+      uop->set_src_reg(0, RTU_RAY_REG + 6, FpRegType);
+      uop->set_src_reg(1, RTU_RAY_REG + 7, FpRegType);
       break;
     default:
       std::abort();
@@ -683,7 +683,7 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
     }
     return trace;
   }
-  case 1:  // origin.xyz <- f0,f1,f2
+  case 1:  // origin.xyz <- a0,a1,a2
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       if (!trace->tmask.test(t)) continue;
       auto& ray = trace_ray_.at(wid)[t];
@@ -692,7 +692,7 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
       ray.origin[2] = fp_src_bits(trace, 2, t);
     }
     return trace;
-  case 2:  // dir.xyz <- f3,f4,f5
+  case 2:  // dir.xyz <- a3,a4,a5
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       if (!trace->tmask.test(t)) continue;
       auto& ray = trace_ray_.at(wid)[t];

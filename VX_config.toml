@@ -43,7 +43,8 @@ VX_CFG_FLEN = "expr: 64 if $VX_CFG_EXT_D_ENABLE else 32"
 
 # Enables the RISC-V M extension: integer multiply and divide instructions.
 VX_CFG_EXT_M_ENABLE = true
-# Enables the RISC-V F extension: single-precision floating-point instructions, the FP register file and the FPU.
+# The FPU, as Zfinx: FP instructions read and write the x registers; there are
+# no f registers, FP loads/stores or FP<->integer moves (misa.F stays clear).
 VX_CFG_EXT_F_ENABLE = true
 # Enables the RISC-V C extension: 16-bit compressed instructions, expanded by a decompressor in the fetch stage.
 VX_CFG_EXT_C_ENABLE = false
@@ -62,9 +63,13 @@ VX_CFG_EXT_AMO64_ENABLE = false
 
 # Enables the Zicond extension: the czero.eqz and czero.nez integer conditional-zero instructions in the ALU.
 VX_CFG_EXT_ZICOND_ENABLE = true
-# Zfhmin: half-precision load/store, move and fp16<->fp32/fp64 conversion (no
-# half arithmetic). Requires F.
+# Zfhmin as Zhinxmin: fp16<->fp32 conversions on x registers, half results
+# sign-extended (no half arithmetic, loads, stores or moves). Requires F.
 VX_CFG_EXT_ZFHMIN_ENABLE = false
+# Register windows: up to 256 registers per class with 32-bit instructions, via
+# per-operand window bits (docs/proposals/register_windows_proposal.md).
+VX_CFG_EXT_RWIN_ENABLE = false
+VX_CFG_NUM_RV_REGS = "expr: 256 if $VX_CFG_EXT_RWIN_ENABLE else 32"
 # Builds the tensor core unit, which executes warp matrix multiply-accumulate (WMMA) instructions on an FEDP array.
 VX_CFG_EXT_TCU_ENABLE = false
 # Reserved for a DMA extension: no RTL, SimX or software source reads it yet.
@@ -301,6 +306,13 @@ VX_CFG_IBUF_SIZE = 4
 # Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch
 # credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS).
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
+# Dispatch credits per execution unit and issue slice: ops in flight from issue
+# until the unit takes them. They cover the operand read as well as the queue,
+# so more credits than queue entries keep a unit fed through that latency; an op
+# that finds its queue full waits at the operand collector's output. The LSU and
+# TCU keep one credit per queue entry: their queues really fill, and an op
+# waiting at the shared output would hold up the other units.
+VX_CFG_DISPATCH_CREDITS = "expr: 2 * $VX_CFG_DISPATCH_QUEUE_SIZE"
 # A power of two: a warp's issue slice is the low bits of its id.
 VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
 # Fetch slices, each scheduling and fetching its own warps through its own
@@ -676,6 +688,9 @@ VX_CFG_ICACHE_MEM_PORTS = 1
 VX_CFG_ICACHE_L0_ENABLE = true
 # Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4.
 VX_CFG_ICACHE_L0_LINES = 32
+# Fetch L0 line fill beats: a line fills one icache word at a time, so the
+# icache word is the line over the beats.
+VX_CFG_ICACHE_L0_FILL_BEATS = 4
 # Instructions a fetch L0 hit returns, the aligned group around the fetched one:
 # 1, or 2 (one 8-byte row of the L0) with the L0 and without the C extension.
 # Decode takes the warp's next instruction of the group the cycle after the
@@ -1216,11 +1231,12 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 
 [isa_signatures]
 
-# Derived: the misa CSR standard-extension bits, encoded from the VX_CFG_EXT_*_ENABLE knobs.
-VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | ($VX_CFG_EXT_F_ENABLED << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
+# Derived: the misa CSR standard-extension bits, encoded from the VX_CFG_EXT_*_ENABLE knobs. F and D stay clear:
+# the FPU is Zfinx (Zdinx at FLEN 64), which the custom signature reports.
+VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | (0 << 3) | (0 << 4) | (0 << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
-# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs, from bit 23 where the FPU departs from IEEE 754, and from bit 25 where the TFU outruns the FP divider and square root, and bit 29 for the descriptor-mode depth compare.
-VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22) | ($VX_CFG_FPU_FTZ << 23) | ($VX_CFG_FPU_RNE_ONLY << 24) | ($VX_CFG_TFU_RCP_FAST << 25) | ($VX_CFG_TFU_RSQRT_FAST << 26) | (($VX_CFG_EXT_TEX_ENABLED & $VX_CFG_TEX_DESC_CMP_ENABLED) << 29)"
+# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs, from bit 23 where the FPU departs from IEEE 754, from bit 25 where the TFU outruns the FP divider and square root, at bit 27 the Zfinx FPU, and at bit 29 the descriptor-mode depth compare.
+VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22) | ($VX_CFG_FPU_FTZ << 23) | ($VX_CFG_FPU_RNE_ONLY << 24) | ($VX_CFG_TFU_RCP_FAST << 25) | ($VX_CFG_TFU_RSQRT_FAST << 26) | ($VX_CFG_EXT_F_ENABLED << 27) | (($VX_CFG_EXT_TEX_ENABLED & $VX_CFG_TEX_DESC_CMP_ENABLED) << 29)"
 
 [toolchain]
 ASIC = false

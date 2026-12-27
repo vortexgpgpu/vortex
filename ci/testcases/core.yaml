@@ -56,6 +56,24 @@ tests:
   args: -n64
   configs: -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_WORD_SIZE=64 -DVX_CFG_L2_LINE_SIZE=128
   shape: {l2cache: true}
+# Dispatch credits beyond the queue depth: at 16 warps sgemmx fills the FPU's
+# dispatch queue, so ops wait at the operand collector's output and hold up
+# other units' ops behind them.
+- id: parity-dispatch-credits-fpu
+  check: model_parity
+  via: blackbox
+  app: sgemmx
+  args: -n64
+  configs: -DVX_CFG_NUM_WARPS=16
+  shape: {warps: 16}
+# One credit per queue entry, the scheme before VX_CFG_DISPATCH_CREDITS: no op
+# ever waits at the collector's output.
+- id: parity-dispatch-credits-eq-queue
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_DISPATCH_CREDITS=4
 # FPU + LSU locality, multi-warp reuse (~1.29M cycles on the default shape).
 - id: parity-sgemm
   driver: rtlsim
