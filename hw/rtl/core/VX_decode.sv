@@ -128,10 +128,22 @@ module VX_decode import
     wire is_csr_frm    = (u_12 == `VX_CSR_FRM);
     wire is_csr_fcsr   = (u_12 == `VX_CSR_FCSR);
     // Trap CSRs that a trap or MRET reads or writes when it executes in the
-    // ALU, while the CSR unit writes them: XREG_2 orders the two, so an older
-    // csrw mcause cannot land after a trap's cause.
+    // ALU, while the CSR unit reads and writes them: XREG_2 orders the two.
+    // Every access claims it, a read too, so an older csrw mcause cannot land
+    // after a trap's cause (RAW), and an older csrr mcause, waiting behind the
+    // SFU's queue, cannot read the cause of a trap that ran ahead of it in the
+    // ALU (WAR).
     wire is_csr_trap   = (u_12 == `VX_CSR_MSTATUS) || (u_12 == `VX_CSR_MTVEC) || (u_12 == `VX_CSR_MEPC)
                       || (u_12 == `VX_CSR_MCAUSE);
+    // Without C, a jump or taken branch to a target with bit 1 set traps in
+    // the ALU, so it is ordered against the trap CSRs like ECALL. The PC is
+    // 4-byte aligned then, so a JAL or branch can trap only when its offset
+    // has bit 1 set (jal_imm[0], b_imm[0]); a JALR's target is a register.
+`ifdef VX_CFG_EXT_C_ENABLE
+    localparam BR_MAY_TRAP = 1'b0;
+`else
+    localparam BR_MAY_TRAP = 1'b1;
+`endif
     wire frm_is_dyn    = (funct3 == 3'b111);
     wire is_rd_zero    = (rd == 0);
     `UNUSED_VAR (frm_is_dyn)
@@ -565,6 +577,7 @@ module VX_decode import
                 op_args.br.imm20  = jal_imm;
                 op_args.br.is_rvc = decode_is_rvc;
                 is_wstall = 1;
+                rd_xregs[XREG_2] = BR_MAY_TRAP && jal_imm[0];
                 `USED_IREG (rd);
             end
             INST_JALR: begin
@@ -576,6 +589,7 @@ module VX_decode import
                 op_args.br.imm20  = `SEXT(20, u_12);
                 op_args.br.is_rvc = decode_is_rvc;
                 is_wstall = 1;
+                rd_xregs[XREG_2] = BR_MAY_TRAP;
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
             end
@@ -589,6 +603,7 @@ module VX_decode import
                 op_args.br.imm20  = `SEXT(20, b_imm);
                 op_args.br.is_rvc = decode_is_rvc;
                 is_wstall = 1;
+                rd_xregs[XREG_2] = BR_MAY_TRAP && b_imm[0];
                 `USED_IREG (rs1);
                 `USED_IREG (rs2);
             end
@@ -671,7 +686,7 @@ module VX_decode import
                     wr_xregs[XREG_0] = csr_write && (is_csr_fcsr || is_csr_fflags);
                     wr_xregs[XREG_1]    = csr_write && (is_csr_fcsr || is_csr_frm);
                     rd_xregs[XREG_2] = is_csr_trap;
-                    wr_xregs[XREG_2] = csr_write && is_csr_trap;
+                    wr_xregs[XREG_2] = is_csr_trap;
                     // mstatus gates the decode of the warp's next instructions
                     is_wstall = (u_12 == `VX_CSR_MSTATUS);
                     // CSR addresses 0xC00-0xFFF are read-only
