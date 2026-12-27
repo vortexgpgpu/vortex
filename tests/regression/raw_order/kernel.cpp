@@ -28,7 +28,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t group_words = 4 * W;
   uint32_t acc = 0;
   // Iteration k's delay, (k % delay_sweep) * delay_step, kept as a wrapping
-  // count: a division per iteration would queue every warp on the core's
+  // count: a division per iteration would queue every warp on the ALU block's
   // iterative divider and time the test by that queue.
   uint32_t phase = 0;
   uint32_t delay = 0;
