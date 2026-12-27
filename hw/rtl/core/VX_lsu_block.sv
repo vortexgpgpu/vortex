@@ -704,16 +704,20 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire [NUM_LANES-1:0] req_lane_mis;
 `ifdef LSU_PAIR_STACK_FAULT
     assign req_lane_mis = execute_if.data.header.tmask & in_fault;
+    wire req_io = 1'b0;
 `else
     wire req_is_d = (inst_lsu_wsize(execute_if.data.op_type) == 2'd3);
-    // in_io: an atomic other than LR in the I/O window, staged with the address
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_req_lane_mis
         assign req_lane_mis[i] = execute_if.data.header.tmask[i]
-                              && ((lin_addr[i][1:0] != 2'b00) || (req_is_d && lin_addr[i][2]) || in_io);
+                              && ((lin_addr[i][1:0] != 2'b00) || (req_is_d && lin_addr[i][2]));
     end
+    // in_io: an atomic other than LR with an active lane in the I/O window,
+    // staged with the address; it joins the fault beside the lanes' reduction
+    // rather than through it
+    wire req_io = in_io;
 `endif
     reg fault_open_r;
-    assign req_fault = execute_if.data.op_args.lsu.amo_valid && (fault_open_r || (| req_lane_mis));
+    assign req_fault = execute_if.data.op_args.lsu.amo_valid && (fault_open_r || req_io || (| req_lane_mis));
     always @(posedge clk) begin
         if (reset) begin
             fault_open_r <= 1'b0;
