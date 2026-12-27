@@ -426,6 +426,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Trap CSR reads ahead of a trap](docs/designs/trap_and_exception_foundation.md#32--issue).** A `csrr mcause` or `mepc`
   reads the value from before a younger trap or MRET; without C, misaligned jumps wait too. *Why:* the trap's ALU write
   overtook a read queued in the SFU (`trap_war`), on SimX and rtlsim.
+- **SimX: closing a device ends its running launch.** *Why:* A host that released its handles after a hung kernel
+  (CP poll timeout) hung forever in `vx_device_release`, waiting for the kernel.
 - **SimX DCR cache flush.** As in the RTL, each core's flush injector sends a token into its dcache, which forwards it to
   the L2, L3 and memory; only the caches that forward nothing are walked. *Why:* SimX walked every level on each core's
   read and memory missed the tokens' reads: `cache_ways`, 2 cores: 126 to 154 reads (RTL 154).
