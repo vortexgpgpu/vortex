@@ -988,6 +988,19 @@ tests:
   timeout: 600
   expect_fail: true
   fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
+# The same after a legacy call (vortex.h), which gives the device its legacy
+# default queue: releasing the handles must still destroy the device.
+- id: spin-close-legacy
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  args: -r -l
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 600
+  expect_fail: true
+  fail_match: 'made a legacy call[\s\S]*CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
 # The same with SimX's worker threads: the close stops and joins them.
 - id: spin-close-mt
   via: blackbox
