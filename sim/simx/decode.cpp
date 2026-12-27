@@ -567,6 +567,16 @@ Decoder::Decoder(const SimContext& ctx, const char* name, PoolAllocator<Instr, 6
 
 Decoder::~Decoder() {}
 
+// Without C, a jump or taken branch to a target with bit 1 set traps in the
+// ALU, so it is ordered against the trap CSRs like ECALL. The PC is 4-byte
+// aligned then, so a JAL or branch can trap only when its offset has bit 1
+// set; a JALR's target is a register.
+#ifdef VX_CFG_EXT_C_ENABLE
+static constexpr uint8_t kBranchTrapCsrs = 0;
+#else
+static constexpr uint8_t kBranchTrapCsrs = Instr::TRAP_CSRS;
+#endif
+
 Instr::Ptr Decoder::illegal(uint64_t uuid, bool is_rvc) {
   auto instr = std::allocate_shared<Instr>(instr_pool_, uuid, FUType::ALU);
   instr->set_op_type(BrType::ILLEGAL);
@@ -781,6 +791,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     instr->set_src_reg(0, rs1, RegType::Integer);
     instr->set_src_reg(1, rs2, RegType::Integer);
     instr->set_wstall(true);
+    instr->set_fcsr_use((imm12 & 0x2) ? kBranchTrapCsrs : 0, 0);
   } break;
   case Opcode::JAL: {
     auto unordered  = code >> shift_funct3;
@@ -794,6 +805,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     instr->set_args(IntrBrArgs{0, is_rvc, addr});
     instr->set_dest_reg(rd, RegType::Integer);
     instr->set_wstall(true);
+    instr->set_fcsr_use((imm20 & 0x2) ? kBranchTrapCsrs : 0, 0);
   } break;
   case Opcode::JALR: {
     auto imm12 = code >> shift_rs2;
@@ -803,6 +815,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     instr->set_dest_reg(rd, RegType::Integer);
     instr->set_src_reg(0, rs1, RegType::Integer);
     instr->set_wstall(true);
+    instr->set_fcsr_use(kBranchTrapCsrs, 0);
   } break;
   case Opcode::L:
   case Opcode::FL:
@@ -954,7 +967,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
           fcsr_rd |= Instr::TRAP_CSRS;
           fcsr_wr |= Instr::TRAP_CSRS;
         }
-        instr->set_fcsr_use(fcsr_rd, csr_write ? fcsr_wr : 0);
+        // A trap CSR read claims TRAP_CSRS too: a younger trap or MRET, which
+        // writes them from the branch port, waits until the read has been made.
+        instr->set_fcsr_use(fcsr_rd, csr_write ? fcsr_wr : (fcsr_wr & Instr::TRAP_CSRS));
       }
       if (funct3 < 5) {
         instr->set_src_reg(0, rs1, RegType::Integer);
@@ -1444,9 +1459,15 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       texArgs.stage = funct2 & 0x1;
 #ifdef VX_CFG_EXT_TEX_ENABLE
       // Descriptor-mode TEX: funct2 bit 1 names the warp's VX_CSR_TEX_DESC
-      // descriptor instead of DCR stage funct2[0]; vx_tex only, a depth
-      // compare always samples its stage.
+      // descriptor instead of DCR stage funct2[0].
+#ifdef VX_CFG_TEX_DESC_CMP_ENABLE
+      // a vx_tex_cmp names the descriptor too (its compare
+      // function then comes from the descriptor, gfx_tex_desc_decode).
+      texArgs.desc = (funct2 & VX_TEX_FUNCT2_DESC) ? 1 : 0;
+#else
+      // vx_tex only: a depth compare always samples its stage.
       texArgs.desc = (funct3 == 5 && (funct2 & VX_TEX_FUNCT2_DESC)) ? 1 : 0;
+#endif
 #endif
       instr->set_args(texArgs);
     } break;

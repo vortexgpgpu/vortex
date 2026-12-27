@@ -59,6 +59,34 @@ tests:
   configs: "-DVX_CFG_SIMD_WIDTH=4"
   shape:
     threads: 8
+# An older read or write of mcause, mepc or mstatus against a younger trap or
+# MRET of the same warp, and (without C) a misaligned jump: the read must see
+# the value from before the trap, under SFU queueing from many warps.
+- id: trap-war
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_war
+  configs: "-DVX_CFG_SIMD_WIDTH=4"
+  shape:
+    threads: 8
+- id: trap-war-warps16
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_war
+  configs: "-DVX_CFG_NUM_WARPS=16"
+  shape:
+    warps: 16
+- id: trap-war-rvc
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_war
+  configs: "-DVX_CFG_EXT_C_ENABLE"
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own
@@ -946,6 +974,48 @@ tests:
   timeout: 300
   expect_fail: true
   fail_match: 'CP poll timed out[\s\S]*run-simx\] Error 255'
+# A host that stops waiting on a kernel that never ends, releases every handle
+# and carries on: closing the device must end the running launch instead of
+# waiting for it, and a device opened afterwards must run a kernel (spin -r).
+- id: spin-close-1
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  args: -r
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 600
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
+# The same after a legacy call (vortex.h), which gives the device its legacy
+# default queue: releasing the handles must still destroy the device.
+- id: spin-close-legacy
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  args: -r -l
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 600
+  expect_fail: true
+  fail_match: 'made a legacy call[\s\S]*CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
+# The same with SimX's worker threads: the close stops and joins them.
+- id: spin-close-mt
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  args: -r
+  configs: -DSIMX_MT=4
+  shape:
+    cores: 4
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 300
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
 # Command-processor indirect launch through the RTL command processor (the
 # xrt path runs VX_cp_core; simx/rtlsim run its C++ model, covered by isa-*).
 - id: indirect-xrt
@@ -1419,6 +1489,32 @@ tests:
   configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
     -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
   args: -m3 -w4 -r64 -x1 -d0
+# Eight cores share a socket with two D-caches: core j uses cache j % 2, and a
+# barrier waits for the stores of its own core at that cache. Each core holds
+# two CTAs (eight warps of which a CTA takes four), and the grid runs in four waves.
+- id: bar-vis-warp-scope-shared-two-dcaches
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=8 -DVX_CFG_SOCKET_SIZE=8
+    -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=4
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=4 -DVX_CFG_L1_LINK_LATENCY=0
+    -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g32 -r64 -l256
+# Eight cores share two D-caches. The cluster's arbiter grants one row of cores
+# per cycle; without FAIR_EPOCH a core whose cache is busy at each of its turns
+# was passed over until the issue watchdog stopped the run, at this memory
+# latency and its neighbours, with -r32, at RV32.
+- id: bar-vis-shared-two-dcaches-fair
+  via: blackbox
+  drivers: [simx, rtlsim]
+  xlen: [32]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=8 -DVX_CFG_SOCKET_SIZE=8
+    -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=4
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=4 -DVX_CFG_L1_LINK_LATENCY=0
+    -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=180
+  args: -m5 -w4 -g32 -r32 -l256
 # Two warps per workgroup let a later load reach a different link lane while a store stalls.
 - id: bar-vis-control-link-order
   via: blackbox
@@ -1479,3 +1575,16 @@ tests:
     -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
     -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
   args: -m5 -w4 -g2 -r8 -l32
+# Four cores share one D-cache. On each core the warps on LSU blocks 0 and 1
+# exchange words across a barrier of their own, while those on blocks 2 and 3
+# read cold lines without a pause. A barrier that waits for any request of its
+# core at the D-cache ports is held for as long as they read: an issue timeout
+# at RV32. One that waits for the stores of its warp's blocks ends.
+- id: bar-vis-block-stream
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_NUM_DCACHES=1 -DVX_CFG_ISSUE_WIDTH=4
+    -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+    -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m7 -w8 -g4 -r64

@@ -12,7 +12,9 @@
  * channels), R16G16_SFLOAT (wide, two), BC1_RGB_UNORM (a block format) -- in
  * three shapes, 16x16, 24x12 and 32x8 (NPOT), three levels each, REPEAT on the
  * square ones and CLAMP_TO_EDGE on the others; and two 2D-array views (binding
- * 1: RGBA8 and RGBA16F, 8x8, two levels, three layers). Every texture holds
+ * 1: RGBA8 and RGBA16F, 8x8, two levels, three layers); and four D32_SFLOAT
+ * sampler2DShadow (binding 4, 16x16, one level, CLAMP_TO_EDGE, linear), each
+ * with its own compare op (LESS, GREATER, NEVER, ALWAYS). Every texture holds
  * its own texels, so a sample of the wrong texture -- a descriptor-cache hit on
  * another handle, a stale or evicted slot, a trip that samples another trip's
  * handle -- lands far outside the bounds below.
@@ -42,6 +44,10 @@
  *   lvl    views that start at level 1 or 2 (and two 20x12 textures at level
  *          2), so descriptor bases sit at 0, 16, 32 and 48 bytes past a
  *          64-byte boundary: the sub-line part of the base reaches every tap
+ *   shadow depth compare: four handles per warp (lane & 3), each a depth
+ *          texture with a different compare op, so a slot that loses its
+ *          own op -- or takes another slot's -- fails; 4-tap PCF at LOD 0
+ *          against the bilinear weights of the per-tap compare results
  *
  * LODs sit on quarter steps (exact level weights) and coordinates at k/1024,
  * which is on the 8-bit subtexel grid of the square textures' levels but not of
@@ -77,6 +83,8 @@
 #define N 2048u
 #define NX 2u            /* the lvl case's 20x12 textures */
 #define NALL (NTEX + NARR + NX)
+#define NSH 4u           /* the shadow case's depth textures */
+#define SHW 16u
 
 enum { F_RGBA8, F_SRGB, F_RGBA16F, F_RG16F, F_BC1, F_COUNT };
 static const VkFormat vkfmt[F_COUNT] = {
@@ -228,6 +236,34 @@ static void sample_ref(const Tex *t, uint32_t z, float u, float v, float lod, do
    }
 }
 
+/* shadow: D32_SFLOAT texels (multiples of 2^-12, never equal to a reference)
+ * and each texture's compare op */
+static float shtx[NSH][SHW * SHW];
+static const VkCompareOp shop[NSH] = { VK_COMPARE_OP_LESS, VK_COMPARE_OP_GREATER,
+                                       VK_COMPARE_OP_NEVER, VK_COMPARE_OP_ALWAYS };
+static double cmp_pass(VkCompareOp op, double ref, double d) {
+   switch (op) {
+   case VK_COMPARE_OP_LESS:    return ref < d;
+   case VK_COMPARE_OP_GREATER: return ref > d;
+   case VK_COMPARE_OP_ALWAYS:  return 1;
+   default:                    return 0;
+   }
+}
+/* textureLod(sampler2DShadow, (u, v, ref), 0): the bilinear weights (qfrac)
+ * of the four taps' compare results, CLAMP_TO_EDGE */
+static double shadow_ref(uint32_t t, float u, float v, float ref) {
+   const double x = (double)u * SHW - 0.5, y = (double)v * SHW - 0.5;
+   const double fx = floor(x), fy = floor(y), a = qfrac(x - fx), b = qfrac(y - fy);
+   double r = 0;
+   for (int j = 0; j < 4; j++) {
+      long xi = (long)fx + (j & 1), yi = (long)fy + (j >> 1);
+      xi = xi < 0 ? 0 : xi >= (long)SHW ? (long)SHW - 1 : xi;
+      yi = yi < 0 ? 0 : yi >= (long)SHW ? (long)SHW - 1 : yi;
+      r += ((j & 1) ? a : 1 - a) * ((j >> 1) ? b : 1 - b) * cmp_pass(shop[t], ref, shtx[t][yi * SHW + xi]);
+   }
+   return r;
+}
+
 static VkPhysicalDeviceMemoryProperties mp;
 static uint32_t find_mem(uint32_t bits, VkMemoryPropertyFlags want) {
    for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
@@ -280,8 +316,14 @@ int main(int argc, char **argv) {
    make_tex(&tx[NTEX + NARR], F_RGBA8, 20, 12, 3, 1, false, 200);
    make_tex(&tx[NTEX + NARR + 1], F_RG16F, 20, 12, 3, 1, true, 201);
 
+   rs = 0x5eed5eedu;
+   for (uint32_t t = 0; t < NSH; t++)
+      for (uint32_t k = 0; k < SHW * SHW; k++) shtx[t][k] = (float)(rnd() % 4096u) / 4096.0f;
+
    size_t stg_bytes = 0, stg_off[NALL];
    for (uint32_t t = 0; t < NALL; t++) { stg_off[t] = stg_bytes; stg_bytes += tx[t].raw_layer_bytes * tx[t].layers; }
+   const size_t stg_sh = stg_bytes;
+   stg_bytes += sizeof shtx;
    const VkMemoryPropertyFlags hv = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
    VkBufferCreateInfo bci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = stg_bytes, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT };
    VkBuffer stg; CHECK(vkCreateBuffer(dev, &bci, NULL, &stg));
@@ -290,6 +332,7 @@ int main(int argc, char **argv) {
    VkDeviceMemory stgm; CHECK(vkAllocateMemory(dev, &mai, NULL, &stgm)); CHECK(vkBindBufferMemory(dev, stg, stgm, 0));
    uint8_t *sp; CHECK(vkMapMemory(dev, stgm, 0, VK_WHOLE_SIZE, 0, (void **)&sp));
    for (uint32_t t = 0; t < NALL; t++) memcpy(sp + stg_off[t], tx[t].raw, tx[t].raw_layer_bytes * tx[t].layers);
+   memcpy(sp + stg_sh, shtx, sizeof shtx);
    vkUnmapMemory(dev, stgm);
 
    GpuTex gt[NALL];
@@ -310,6 +353,19 @@ int main(int argc, char **argv) {
          vci.subresourceRange.baseMipLevel = b; vci.subresourceRange.levelCount = tx[t].levels - b;
          CHECK(vkCreateImageView(dev, &vci, NULL, &gt[t].lv[b]));
       }
+   }
+   GpuTex gs[NSH];
+   for (uint32_t t = 0; t < NSH; t++) {
+      VkImageCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_D32_SFLOAT,
+         .extent = { SHW, SHW, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+         .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT };
+      CHECK(vkCreateImage(dev, &ci, NULL, &gs[t].img));
+      vkGetImageMemoryRequirements(dev, gs[t].img, &mr);
+      VkMemoryAllocateInfo ia = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = find_mem(mr.memoryTypeBits, 0) };
+      CHECK(vkAllocateMemory(dev, &ia, NULL, &gs[t].mem)); CHECK(vkBindImageMemory(dev, gs[t].img, gs[t].mem, 0));
+      VkImageViewCreateInfo vci = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = gs[t].img,
+         .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_D32_SFLOAT, .subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 } };
+      CHECK(vkCreateImageView(dev, &vci, NULL, &gs[t].view));
    }
    /* lvl: binding slot k samples texture lvt(k) from level lvb(k); tlv[k] is
     * that view's reference (its level 0 = the texture's level lvb(k)) */
@@ -344,6 +400,19 @@ int main(int argc, char **argv) {
       b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
       vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
    }
+   for (uint32_t t = 0; t < NSH; t++) {
+      VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+         .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .image = gs[t].img,
+         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+         .subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 } };
+      vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+      VkBufferImageCopy reg = { .bufferOffset = stg_sh + t * sizeof shtx[0],
+         .imageSubresource = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1 }, .imageExtent = { SHW, SHW, 1 } };
+      vkCmdCopyBufferToImage(cb, stg, gs[t].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+      b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+      vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+   }
    CHECK(vkEndCommandBuffer(cb));
    CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE)); CHECK(vkQueueWaitIdle(q));
 
@@ -369,16 +438,17 @@ int main(int argc, char **argv) {
    fclose(f);
    VkShaderModuleCreateInfo smci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sz, .pCode = code };
    VkShaderModule sm; CHECK(vkCreateShaderModule(dev, &smci, NULL, &sm));
-   VkDescriptorSetLayoutBinding lb[4] = {
+   VkDescriptorSetLayoutBinding lb[5] = {
       { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NTEX, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
       { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NARR, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
       { 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
-      { 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL } };
-   const VkDescriptorBindingFlags bfl[4] = { uab ? VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT : 0, 0, 0, 0 };
+      { 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+      { 4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NSH, VK_SHADER_STAGE_COMPUTE_BIT, NULL } };
+   const VkDescriptorBindingFlags bfl[5] = { uab ? VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT : 0, 0, 0, 0, 0 };
    VkDescriptorSetLayoutBindingFlagsCreateInfo bfci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
-      .bindingCount = 4, .pBindingFlags = bfl };
+      .bindingCount = 5, .pBindingFlags = bfl };
    VkDescriptorSetLayoutCreateInfo dlci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .pNext = &bfci,
-      .flags = uab ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT : 0, .bindingCount = 4, .pBindings = lb };
+      .flags = uab ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT : 0, .bindingCount = 5, .pBindings = lb };
    VkDescriptorSetLayout dsl; CHECK(vkCreateDescriptorSetLayout(dev, &dlci, NULL, &dsl));
    VkPushConstantRange pcr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 12 };
    VkPipelineLayoutCreateInfo plci = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &dsl,
@@ -394,7 +464,10 @@ int main(int argc, char **argv) {
    VkSampler smp_rep, smp_clamp; CHECK(vkCreateSampler(dev, &sci, NULL, &smp_rep));
    sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
    CHECK(vkCreateSampler(dev, &sci, NULL, &smp_clamp));
-   VkDescriptorPoolSize ps[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NTEX + NARR }, { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 } };
+   VkSampler smp_sh[NSH];
+   sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST; sci.maxLod = 0; sci.compareEnable = VK_TRUE;
+   for (uint32_t t = 0; t < NSH; t++) { sci.compareOp = shop[t]; CHECK(vkCreateSampler(dev, &sci, NULL, &smp_sh[t])); }
+   VkDescriptorPoolSize ps[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NTEX + NARR + NSH }, { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 } };
    VkDescriptorPoolCreateInfo dpci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
       .flags = uab ? VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT : 0, .maxSets = 1, .poolSizeCount = 2, .pPoolSizes = ps };
    VkDescriptorPool dp; CHECK(vkCreateDescriptorPool(dev, &dpci, NULL, &dp));
@@ -403,7 +476,7 @@ int main(int argc, char **argv) {
 
    /* binding 0 slot k holds texture perm[k] */
    uint32_t perm[NTEX];
-   VkDescriptorImageInfo dii[NTEX + NARR];
+   VkDescriptorImageInfo dii[NTEX + NARR + NSH];
    VkDescriptorBufferInfo dbo = { ob, 0, VK_WHOLE_SIZE }, dbp = { pb, 0, VK_WHOLE_SIZE };
 #define WRITE_TEX() do { \
       for (uint32_t k = 0; k < NTEX; k++) \
@@ -415,22 +488,26 @@ int main(int argc, char **argv) {
    WRITE_TEX();
    for (uint32_t k = 0; k < NARR; k++)
       dii[NTEX + k] = (VkDescriptorImageInfo){ tx[NTEX + k].repeat ? smp_rep : smp_clamp, gt[NTEX + k].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-   VkWriteDescriptorSet wd[3] = {
+   for (uint32_t t = 0; t < NSH; t++)
+      dii[NTEX + NARR + t] = (VkDescriptorImageInfo){ smp_sh[t], gs[t].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+   VkWriteDescriptorSet wd[4] = {
       { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 1, .descriptorCount = NARR,
         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = dii + NTEX },
       { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 2, .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &dbo },
       { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 3, .descriptorCount = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &dbp } };
-   vkUpdateDescriptorSets(dev, 3, wd, 0, NULL);
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &dbp },
+      { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 4, .descriptorCount = NSH,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = dii + NTEX + NARR } };
+   vkUpdateDescriptorSets(dev, 4, wd, 0, NULL);
 
-   static const char *names[] = { "h1", "h2", "h4", "h32", "nest", "array", "uni", "rewrite", "rewrite4", "alias", "lvl" };
+   static const char *names[] = { "h1", "h2", "h4", "h32", "nest", "array", "uni", "rewrite", "rewrite4", "alias", "lvl", "shadow" };
    const uint32_t ncase = sizeof names / sizeof names[0];
    uint32_t failed = 0, ran = 0;
    for (uint32_t cs = 0; cs < ncase; cs++) {
       if (only && strcmp(only, names[cs])) continue;
       ran++;
-      const uint32_t mode = cs <= 3 || cs >= 7 ? 0u : cs == 4 ? 1u : cs == 5 ? 2u : 3u;
+      const uint32_t mode = cs == 11 ? 4u : cs <= 3 || cs >= 7 ? 0u : cs == 4 ? 1u : cs == 5 ? 2u : 3u;
       const uint32_t base = 7u;
       rs = 0xabcdu + cs * 7919u;
       for (uint32_t i = 0; i < N; i++) {
@@ -446,12 +523,14 @@ int main(int argc, char **argv) {
          case 8:  idx = ((i & 3u) * 9u) % NTEX; break;
          case 9:  idx = (g * 5u + (i & 1u) * 16u) % NTEX; break;
          case 10: idx = (g * 7u + (i & 3u) * 8u) % NTEX; break;
+         case 11: idx = (g + (i & 3u)) % NSH; break;
          default: idx = rnd() % NTEX; break;
          }
          pp[i * 4 + 0] = idx;
          pp[i * 4 + 1] = rnd() % 1024u;
          pp[i * 4 + 2] = rnd() % 1024u;
-         pp[i * 4 + 3] = rnd() % 11u;   /* LOD 0 .. 2.5 in quarter steps */
+         pp[i * 4 + 3] = cs == 11 ? rnd() % 1024u   /* shadow: the reference */
+                                  : rnd() % 11u;   /* LOD 0 .. 2.5 in quarter steps */
       }
       const bool rw = cs == 7 || cs == 8;
       const uint32_t subs = rw ? 3u : 1u;
@@ -503,6 +582,10 @@ int main(int argc, char **argv) {
                   }
                } else if (mode == 2) {
                   sample_ref(&tx[NTEX + ((idx & 1u) ^ sh)], idx >> 1, u, v, lod, 1, ref, t4);
+               } else if (mode == 4) {
+                  /* one channel; 8-bit weights, as the narrow class */
+                  ref[0] = shadow_ref((idx + sh) % NSH, u, v, (float)pp[i * 4 + 3] / 1024.0f + 1.0f / 8192.0f);
+                  t4[0] = 2.0 / 255.0; t4[1] = t4[2] = t4[3] = 1e-30;   /* exact 0 */
                } else {
                   sample_ref(&tx[perm[(base + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
                }
