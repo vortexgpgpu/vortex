@@ -1151,7 +1151,7 @@ def test_install_rule_added_is_r3(scratch):
 
 
 def test_abi_flag_change_is_r3(scratch):
-    r = run(scratch, {"sw/kernel/Makefile": KERNEL_MK.replace("rv32imaf", "rv32imafc")})
+    r = run(scratch, {"sw/kernel/Makefile": KERNEL_MK.replace("rv32ima_zfinx", "rv32imac_zfinx")})
     assert "abi lines changed" in r["contracts"][0]["detail"]
 
 
@@ -1171,7 +1171,7 @@ def test_other_makefile_edit_is_r2(scratch):
 
 
 def test_test_makefile_flag_is_not_r3(scratch):
-    r = run(scratch, {"tests/demo/Makefile": KERNEL_MK.replace("rv32imaf", "rv32imafc")})
+    r = run(scratch, {"tests/demo/Makefile": KERNEL_MK.replace("rv32ima_zfinx", "rv32imac_zfinx")})
     assert r["class"] in ("R1", "R2")
 
 

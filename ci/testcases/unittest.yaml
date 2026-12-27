@@ -140,6 +140,14 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_perf_fingerprint.py"
     touches: [ci/sim_baseline.py, ci/gen_config.py, ci/test_runner.py, ci/test_perf_fingerprint.py]
+  # ci/change_impact.py: the change-impact classes (R0-R3) a diff gets, the
+  # contracts it touches (ABI and toolchain lines of the kernel Makefile,
+  # install lists, workflows), and a diff it cannot classify, on scratch repos.
+  - id: ci-change-impact
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_change_impact.py"
+    touches: [ci/change_impact.py, ci/test_change_impact.py, docs/review/change-impact.yaml]
   # gen_config.py's [[check]] rules: a broken rule, an ill-formed one or one
   # that reaches an [[extern]] stops the configuration with its message.
   - id: ci-gen-config
