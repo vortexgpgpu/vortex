@@ -34,8 +34,8 @@
   },
   "sim_graphics:rt_evict:rtlsim": {
     "64": {
-      "config_hash": "cc0e58fc5e010fa1",
-      "cycles": 44974,
+      "config_hash": "e91bfbf368d87abb",
+      "cycles": 44009,
       "instrs": 3616
     },
     "app": "rt_evict",
@@ -45,8 +45,8 @@
   },
   "sim_graphics:rt_nested:rtlsim": {
     "64": {
-      "config_hash": "ed3c859af1de134a",
-      "cycles": 308672,
+      "config_hash": "61f3c2480b726ef5",
+      "cycles": 301537,
       "instrs": 232704
     },
     "app": "rt_nested",
@@ -56,8 +56,8 @@
   },
   "sim_graphics:rt_raycast:rtlsim": {
     "64": {
-      "config_hash": "da231296ce01fd6a",
-      "cycles": 39293,
+      "config_hash": "e09d23813f0a8d8b",
+      "cycles": 37750,
       "instrs": 7152
     },
     "app": "rt_raycast",
