@@ -126,6 +126,22 @@ private:
     uint32_t fflags;
   };
   std::array<std::array<std::deque<Result>, kNumPipes>, VX_CFG_NUM_FPU_BLOCKS> results_;
+
+  // Each class's pipeline (STD, DSP and DPI cores) advances on one enable,
+  // ready || ~valid at its last stage, into a one-entry bypass buffer before
+  // the response arbiter. A result that loses arbitration waits in the
+  // buffer; while it does, a result reaching the last stage holds the whole
+  // pipeline, and the class takes no new operation. One pipeline per class
+  // only without the narrow FP64 datapath; FPNEW has its own handshake.
+#ifdef VX_CFG_FPU_TYPE_FPNEW
+  static constexpr bool kPipeStall = false;
+#else
+  static constexpr bool kPipeStall = !kFp64Split;
+#endif
+  // the class's head result is held in its bypass buffer
+  std::array<std::array<bool, kNumPipes>, VX_CFG_NUM_FPU_BLOCKS> held_{};
+  // the class's pipeline is held this cycle
+  std::array<std::array<bool, kNumPipes>, VX_CFG_NUM_FPU_BLOCKS> stalled_{};
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> num_results_{};
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> rsp_grant_{};
   const CsrUnit *csr_unit_ = nullptr;
