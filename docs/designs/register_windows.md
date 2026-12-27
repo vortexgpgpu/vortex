@@ -325,11 +325,18 @@ Decode keeps, per warp of its fetch slice (`PER_FETCH_WARPS`):
 | state | bits | written by |
 |---|---|---|
 | `rwin_r` | 4 × `RWIN_BITS` | a `vx_rwin`, fused or alone |
-| `pfx_r` | 4 × `RWIN_BITS` | a `vx_rpfx` |
+| `cur_r` | 4 × `RWIN_BITS` | the windows the warp's next instruction takes: a `vx_rwin`'s, a `vx_rpfx` alone's, else `rwin_r` |
 | `pfx_valid_r` | 1 | set by a `vx_rpfx` alone, cleared by the warp's next decode |
 
 The instruction decodes under the fused write's windows if it is half of a
-pair, else under the pending prefix, else under `rwin_r`. Each register id is
+pair, else under `cur_r`. `cur_r` is the pending prefix while there is one
+and `rwin_r` otherwise, kept as a register of its own and updated as the
+window writes decode (and at a trap, mret or new life), so that applying the
+windows is one read by the warp id ahead of the field decode rather than a
+select between the prefix and `rwin_r` after it: the window bits feed the
+instruction's legality (an MMA's register groups may not hold x0), which
+selects every decoded field. `pfx_valid_r` only tells mret to leave a
+pending prefix in `cur_r`. Each register id is
 `{window, field}`, formed as the field is extracted, beside the opcode decode
 (`rd_i`, `rs1_i`, `rs2_i`, `rs3_i`). The write-enable test `reg_ids[rd] != 0`
 on the full number gives the x0 rule.

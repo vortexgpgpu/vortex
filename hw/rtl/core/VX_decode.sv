@@ -371,11 +371,15 @@ module VX_decode import
     // per warp of the slice, by its slice-local id
     wire [FETCH_WFS_W-1:0] rwin_wid = fetch_if.data.wid[FETCH_WFS_W-1:0];
     reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] rwin_r;
+    // The windows each warp's next instruction takes: a pending vx_rpfx's,
+    // else the warp's own. Kept as a register of their own, updated as the
+    // window writes decode, so that applying them is one read by the warp id
+    // in series with the field decode, not a select between the prefix and
+    // the warp's windows after it.
+    reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] cur_r;
     // an unfused prefix waits for its warp's next instruction
-    reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] pfx_r;
     reg [PER_FETCH_WARPS-1:0] pfx_valid_r;
-    wire [RWIN_W-1:0] rwin_cur = rwin_fused ? rwin_new
-                               : (pfx_valid_r[rwin_wid] ? pfx_r[rwin_wid] : rwin_r[rwin_wid]);
+    wire [RWIN_W-1:0] rwin_cur = rwin_fused ? rwin_new : cur_r[rwin_wid];
     // A warp's new life (CTA launch, wspawn) starts in window 0. A trap entry
     // saves the warp's windows and runs the handler in window 0; mret restores
     // them (a pending vx_rpfx is dropped at the trap: the trapping instruction
@@ -387,12 +391,14 @@ module VX_decode import
     always @(posedge clk) begin
         if (reset) begin
             rwin_r      <= '0;
+            cur_r       <= '0;
             rwin_save_r <= '0;
             pfx_valid_r <= '0;
         end else begin
             for (integer w = 0; w < PER_FETCH_WARPS; ++w) begin
                 if (rwin_clr[w] || rwin_trap[w]) begin
                     rwin_r[w]      <= '0;
+                    cur_r[w]       <= '0;
                     pfx_valid_r[w] <= 1'b0;
                 end
                 if (rwin_clr[w]) begin
@@ -403,6 +409,10 @@ module VX_decode import
                 end
                 if (rwin_mret[w]) begin
                     rwin_r[w] <= rwin_save_r[w];
+                    // a pending prefix still applies to the next instruction
+                    if (~pfx_valid_r[w] || rwin_clr[w] || rwin_trap[w]) begin
+                        cur_r[w] <= rwin_save_r[w];
+                    end
                 end
             end
             if (fetch_if.valid && fetch_if.ready) begin
@@ -410,16 +420,15 @@ module VX_decode import
                     rwin_r[rwin_wid] <= rwin_new;
                 end
                 pfx_valid_r[rwin_wid] <= is_pfx0 && ~rwin_fused;
+                // a vx_rwin, or a prefix left for the next instruction, sets
+                // the windows; anything else (a fused prefix included) leaves
+                // the warp's own
+                cur_r[rwin_wid] <= (is_rwin0 && ~(is_pfx0 && rwin_fused)) ? rwin_new : rwin_r[rwin_wid];
             end
         end
     end
     `RUNTIME_ASSERT(~(fetch_if.valid && (rwin_clr[rwin_wid] || rwin_trap[rwin_wid] || rwin_mret[rwin_wid])),
         ("%t: *** %s window event while decoding the warp, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
-    always @(posedge clk) begin
-        if (fetch_if.valid && fetch_if.ready && is_pfx0) begin
-            pfx_r[rwin_wid] <= rwin_new;
-        end
-    end
     // each field's window is applied as the field is extracted, beside the
     // opcode decode; field 0 names x0 only in window 0
     wire [RV_REGS_BITS-1:0] rd_i  = {rwin_cur[0 * RWIN_BITS +: RWIN_BITS], rd};
