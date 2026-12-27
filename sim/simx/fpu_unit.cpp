@@ -524,16 +524,35 @@ void FpuUnit::on_reset() {
     }
   }
   num_results_.fill(0);
+  for (auto &held : held_) {
+    held.fill(false);
+  }
+  for (auto &stalled : stalled_) {
+    stalled.fill(false);
+  }
   // the arbiter's reset seed gives its first input the first grant
   rsp_grant_.fill(kRspInputs - 1);
 }
 
 void FpuUnit::respond(uint32_t b) {
   auto& pipes = results_.at(b);
+  auto &held = held_.at(b);
+  auto &stalled = stalled_.at(b);
   uint64_t now = SimPlatform::instance().cycles();
+  // whether a result is at the class's last stage, behind its held one if any
+  std::array<bool, kNumPipes> at_last{};
+  std::array<bool, kNumPipes> was_held{};
+  for (uint32_t p = 0; p < kNumPipes; ++p) {
+    auto &q = pipes.at(p);
+    size_t i = held.at(p) ? 1 : 0;
+    at_last.at(p) = (q.size() > i) && (q.at(i).ready <= now);
+    was_held.at(p) = held.at(p);
+    stalled.at(p) = false;
+  }
   auto ready = [&](uint32_t p) {
-    return !pipes.at(p).empty() && pipes.at(p).front().ready <= now;
+    return was_held.at(p) || at_last.at(p);
   };
+  uint32_t granted = kNumPipes;
   for (uint32_t i = 1; i <= kRspInputs; ++i) {
     uint32_t input = (rsp_grant_.at(b) + i) % kRspInputs;
     uint32_t p = input;
@@ -559,8 +578,29 @@ void FpuUnit::respond(uint32_t b) {
       pipes.at(p).pop_front();
       --num_results_.at(b);
       rsp_grant_.at(b) = input;
+      granted = p;
     }
+    break;
+  }
+  if (!kPipeStall) {
     return;
+  }
+  for (uint32_t p = 0; p < kNumPipes; ++p) {
+    if (was_held.at(p)) {
+      // The full bypass buffer takes nothing: a result at the last stage
+      // holds the pipeline, every operation in it one cycle later.
+      if (at_last.at(p)) {
+        stalled.at(p) = true;
+        auto &q = pipes.at(p);
+        for (size_t i = (granted == p) ? 0 : 1; i < q.size(); ++i) {
+          ++q.at(i).ready;
+        }
+      }
+      held.at(p) = (granted != p);
+    } else if (at_last.at(p) && granted != p) {
+      // the result that lost arbitration moves into the bypass buffer
+      held.at(p) = true;
+    }
   }
 }
 
@@ -634,8 +674,8 @@ void FpuUnit::on_tick() {
       auto& output = Outputs.at(b);
       auto trace = input.peek();
       // A full response port (every tag in use) stalls admission even though
-      // the arithmetic pipelines are deeper.
-      if (!output.full() && output.size() + num_results_.at(b) < output.capacity()) {
+      // the arithmetic pipelines are deeper; a held pipeline takes nothing.
+      if (!output.full() && output.size() + num_results_.at(b) < output.capacity() && !stalled_.at(b).at(this->pipe_of(trace))) {
         // The operation holds the block's input, whatever its class, until its
         // last batch of lanes enters the pipeline.
         if (batch_idx_.at(b) + 1 < this->batches_of(trace, VX_CFG_NUM_FPU_LANES)) {

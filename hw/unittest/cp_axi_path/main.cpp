@@ -20,7 +20,8 @@
 //      to cmd_out in order, with cmd_out_ready handshake; head advances
 //      by 64 after the second one.
 //   3. Completion converts a retire_evt into an AXI W of the right
-//      seqnum to cmpl_addr.
+//      seqnum to cmpl_addr, then the shove write to cmpl_addr + 64; a
+//      second retire to another slot writes its own two lines.
 //   4. Concurrent: fetch is mid-line and completion fires — both
 //      complete; the xbar interleaves them on the upstream master.
 // ============================================================================
@@ -425,6 +426,33 @@ int main(int argc, char** argv) {
             if (slave.mem_read64(AxiSlave::MEM_BASE + 0x200) == 42) wrote = true;
         }
         EXPECT(wrote, "T3: completion did not write seqnum to cmpl_addr");
+
+        // The shove write: the same seqnum on the next line.
+        bool shoved = false;
+        for (int c = 0; c < 30 && !shoved; ++c) {
+          cycle(sim, slave, tick);
+          if (slave.mem_read64(AxiSlave::MEM_BASE + 0x240) == 42)
+            shoved = true;
+        }
+        EXPECT(shoved, "T3: shove did not write seqnum to cmpl_addr + 64");
+
+        // A second completion to another slot: its own line, then its own
+        // shove line, untouched by the first one's address.
+        sim->retire_seqnum = 43;
+        sim->cmpl_addr = AxiSlave::MEM_BASE + 0x300;
+        sim->retire_evt = 1;
+        cycle(sim, slave, tick);
+        sim->retire_evt = 0;
+        bool wrote2 = false, shoved2 = false;
+        for (int c = 0; c < 60 && !(wrote2 && shoved2); ++c) {
+          cycle(sim, slave, tick);
+          wrote2 = (slave.mem_read64(AxiSlave::MEM_BASE + 0x300) == 43);
+          shoved2 = (slave.mem_read64(AxiSlave::MEM_BASE + 0x340) == 43);
+        }
+        EXPECT(wrote2, "T3: second completion did not write cmpl_addr");
+        EXPECT(shoved2, "T3: second shove did not write cmpl_addr + 64");
+        EXPECT(slave.mem_read64(AxiSlave::MEM_BASE + 0x280) == 0,
+               "T3: a shove went past the next line");
     }
 
     std::printf("PASSED — 3 scenarios\n");
