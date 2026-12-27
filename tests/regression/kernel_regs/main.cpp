@@ -12,8 +12,8 @@
 // the image. On a device with at least that many (VX_CAPS_NUM_RV_REGS) it
 // loads and runs, each thread returning its input plus one. On a smaller
 // device loading it must fail with VX_ERR_KERNEL_REGS, before anything runs.
-// An image without the register record (a compiler that predates it) loads
-// anywhere; on a smaller device the test then stops before the launch.
+// The image must carry that record (the VXREGS trailer) naming KERNEL_REGS:
+// without it the device could not refuse the kernel, so the test fails.
 //
 // Where it runs, the kernel also reports the warps the CTA dispatcher keeps
 // resident for its register count (VX_CSR_RESIDENT_WARPS), which must equal
@@ -83,12 +83,17 @@ std::vector<size_t> symtab_regs_fields(const std::vector<uint8_t> &b) {
   return out;
 }
 
-// Whether the image carries the register record: a version-2 header and a
-// VXREGS trailer (sw/common/vxbin.h).
-bool image_has_regs(const char *path) {
+// The registers the image's record names: a version-2 header and a VXREGS
+// trailer (sw/common/vxbin.h), 0 if it has none.
+uint32_t image_regs_named(const char *path) {
   std::ifstream ifs(path, std::ios::binary);
   std::vector<char> b((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-  return b.size() >= 28 && std::memcmp(b.data(), "VXBIN\0\2\0", 8) == 0 && std::memcmp(b.data() + b.size() - 8, "VXREGS\0\0", 8) == 0;
+  if (b.size() < 28 || std::memcmp(b.data(), "VXBIN\0\2\0", 8) != 0 ||
+      std::memcmp(b.data() + b.size() - 8, "VXREGS\0\0", 8) != 0)
+    return 0;
+  uint32_t named = 0;
+  std::memcpy(&named, b.data() + b.size() - 20, 4);
+  return named;
 }
 } // namespace
 
@@ -100,10 +105,17 @@ int main(int argc, char **argv) {
 
   uint64_t dev_regs = 0;
   CHECK(vx_device_query(dev, VX_CAPS_NUM_RV_REGS, &dev_regs));
-  const bool has_regs = image_has_regs(kernel_file);
-  std::printf("kernel names %u registers per thread (%s), device has %llu\n",
-              KERNEL_REGS, has_regs ? "recorded" : "not recorded",
-              (unsigned long long)dev_regs);
+  const uint32_t named = image_regs_named(kernel_file);
+  std::printf("kernel names %u registers per thread (image records %u), device has %llu\n",
+              KERNEL_REGS, named, (unsigned long long)dev_regs);
+  if (named != KERNEL_REGS) {
+    if (named == 0)
+      std::printf("*** the image has no register record (VXREGS trailer)\nFAILED!\n");
+    else
+      std::printf("*** the image records %u registers, expected %u\nFAILED!\n", named, KERNEL_REGS);
+    vx_device_release(dev);
+    return 1;
+  }
 
   vx_module_h mod = nullptr;
   auto lr = vx_module_load_file(dev, kernel_file, &mod);
@@ -111,9 +123,6 @@ int main(int argc, char **argv) {
     int rc = 1;
     if (lr == VX_ERR_KERNEL_REGS) {
       std::printf("load refused: %s\nPASSED!\n", vx_result_string(lr));
-      rc = 0;
-    } else if (lr == VX_SUCCESS && !has_regs) {
-      std::printf("image has no register record, so it loads; not launched\nPASSED!\n");
       rc = 0;
     } else {
       std::printf("load returned %s, expected VX_ERR_KERNEL_REGS\nFAILED!\n", vx_result_string(lr));
