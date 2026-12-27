@@ -161,7 +161,7 @@ make -j$(nproc) build-qemu
 > **enable `lld`** so the host link step has a working `ld.lld`.
 
 > **v3.0 pin:** branch `vortex_3.x` (LLVM 20.1.8, commit
-> `b1010a7d1b22` or later, which prebuilt v3.0.14 builds). The
+> `9dbf6a2cbab4` or later, which prebuilt v3.0.15 builds). The
 > Vortex-specific `+xvortex` / `+zicond` target-feature flags require this
 > branch — upstream LLVM does not recognize them — and so do `+xvortextfu`,
 > the TFU extension the kernel makefiles add with `VX_CFG_EXT_TFU_ENABLE`,

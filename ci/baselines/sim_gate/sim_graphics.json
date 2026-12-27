@@ -1,9 +1,9 @@
 {
   "sim_graphics:draw3d-evilskull:rtlsim": {
     "64": {
-      "config_hash": "d6dd00d6b638b86d",
-      "cycles": 158992,
-      "instrs": 163337
+      "config_hash": "06e08b13fc045728",
+      "cycles": 157273,
+      "instrs": 163262
     },
     "app": "gfx_draw3d",
     "args": "-w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png",
@@ -12,8 +12,8 @@
   },
   "sim_graphics:om:rtlsim": {
     "64": {
-      "config_hash": "8ead0c6019b37b23",
-      "cycles": 33576,
+      "config_hash": "dcc1d8ad6fde5868",
+      "cycles": 33816,
       "instrs": 34784
     },
     "app": "gfx_om",
@@ -23,9 +23,9 @@
   },
   "sim_graphics:raster:rtlsim": {
     "64": {
-      "config_hash": "1124c2adbd4aef1f",
-      "cycles": 5122,
-      "instrs": 2514
+      "config_hash": "d651ffee8ebe4ff2",
+      "cycles": 5128,
+      "instrs": 2529
     },
     "app": "gfx_raster",
     "args": "-w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png",
@@ -34,8 +34,8 @@
   },
   "sim_graphics:rt_evict:rtlsim": {
     "64": {
-      "config_hash": "4c77e7bba08c5ea8",
-      "cycles": 43691,
+      "config_hash": "1af060d121c2f896",
+      "cycles": 43672,
       "instrs": 3648
     },
     "app": "rt_evict",
@@ -45,8 +45,8 @@
   },
   "sim_graphics:rt_nested:rtlsim": {
     "64": {
-      "config_hash": "e0aa9c46955db172",
-      "cycles": 306699,
+      "config_hash": "64e5c1d4369dd7b3",
+      "cycles": 305982,
       "instrs": 232512
     },
     "app": "rt_nested",
@@ -56,9 +56,9 @@
   },
   "sim_graphics:rt_raycast:rtlsim": {
     "64": {
-      "config_hash": "228c4ba79ef34ca8",
-      "cycles": 38753,
-      "instrs": 6544
+      "config_hash": "fdcf8ca7d86543a2",
+      "cycles": 38718,
+      "instrs": 6528
     },
     "app": "rt_raycast",
     "args": "",
@@ -67,8 +67,8 @@
   },
   "sim_graphics:tex:rtlsim": {
     "64": {
-      "config_hash": "4b547e033e7c24dc",
-      "cycles": 11788,
+      "config_hash": "5697a1d8f706b9fa",
+      "cycles": 11831,
       "instrs": 6624
     },
     "app": "gfx_tex",
