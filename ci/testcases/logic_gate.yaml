@@ -303,6 +303,18 @@ builds:
   configs: ""
   interfaces: VX_core
 
+# The core at 256 registers per thread in a packed register file: the widest
+# windowed decode, the sectored scoreboard table, and the operand collectors'
+# packed set bases (GPR_ROWS below a full set for every warp).
+- id: core_r256
+  platforms: [fpga]
+  group: core
+  dut: core
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512
+  interfaces: VX_core
+
 # Warp-wide local memory: the one pass engine's block arbitration, the
 # single-ported banks, and the atomic logic, with the row engines, the tensor
 # read port and word-granular store merging the sim_gate image leaves off.
