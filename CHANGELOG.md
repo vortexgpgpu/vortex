@@ -19,6 +19,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[RTU front-end lanes](docs/designs/ray_tracing_architecture.md#411-front-end-lanes-vx_cfg_rtu_fe_width).** Width 2
   (`VX_CFG_RTU_FE_WIDTH`, with the pool and a BVH scene) runs two banked walker pipelines, each with its own box PE. *Why:* one
   walk step per cycle bounds fused walks; RTL at 1 SM runs 1.70–1.94× fewer cycles per ray for +24.5% LUT and +41 BRAM.
+- **Descriptor-mode depth compare (`VX_CFG_TEX_DESC_CMP_ENABLE`, default on).** A `vx_tex_cmp` may name the warp's descriptor;
+  the compare function rides in three free texstate filter bits. No added state.
+  *Why:* shadow samples of any shader stage stay on the TEX unit (texbench `o_cmp`); ≈0 LUT (Beacon tex).
+- **`VORTEX_PROFILING=all` (`blackbox.sh --perf=all`).** One run reports every MPM class the device has, core first.
+  *Why:* Each class needed its own run; every class counts during the run, so one read-out suffices.
 - **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2)
   (`VX_CFG_L2_TLB_MEGA_IN_SET`, off).** *Why:* Past the 8-entry superpage array every 2 MB miss walked. A 4096² random
   texture fetch at 16 SMs (rtx5080, SimX, 2026-12-25) ran 19.7× faster, for +1.0K LUT (Beacon `vm`).

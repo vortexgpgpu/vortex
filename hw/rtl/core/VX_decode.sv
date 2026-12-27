@@ -1253,8 +1253,14 @@ module VX_decode import
                     op_type = INST_OP_BITS'(INST_SFU_TEX);
                     op_args.tex.stage = funct2[0 +: TEX_STAGE_BITS];
                     op_args.tex.cmp = (funct3 == 3'h1);
+                `ifdef VX_CFG_TEX_DESC_CMP_ENABLE
+                    // descriptor mode: vx_tex and vx_tex_cmp (a vx_tex_cmp's
+                    // compare function then comes from the descriptor, VX_tex_desc)
+                    op_args.tex.desc = funct2[1];
+                `else
                     // descriptor mode: vx_tex only (vx_tex_cmp ignores funct2[1])
                     op_args.tex.desc = (funct3 == 3'h5) && funct2[1];
+                `endif
                     `USED_IREG (rd);    // texel
                     `USED_IREG (rs1);   // u
                     `USED_IREG (rs2);   // v

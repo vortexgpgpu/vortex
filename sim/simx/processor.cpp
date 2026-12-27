@@ -729,6 +729,10 @@ void Processor::reset() {
   impl_->reset();
 }
 
+void Processor::shutdown() {
+  SimPlatform::instance().shutdown();
+}
+
 void Processor::cp_mem_write(uint64_t addr, const void* src, uint64_t size, bool noalloc) {
   impl_->cp_mem_write(addr, src, size, noalloc);
 }

@@ -46,8 +46,13 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   __syncthreads();
 
   if (lwid == 0) {
+    // A block can hold more warps than a warp has lanes (64 warps of 8 threads):
+    // each lane first sums every warp_size-th partial.
     uint32_t num_warps = (blockDim.x + VX_CFG_NUM_THREADS - 1) / VX_CFG_NUM_THREADS;
-    float v = (lane < num_warps) ? tbuf[lane] : 0.0f;
+    float v = 0.0f;
+    for (uint32_t w = lane; w < num_warps; w += VX_CFG_NUM_THREADS) {
+      v += tbuf[w];
+    }
     v = warp_reduce_sum(v, VX_CFG_NUM_THREADS);
     if (lane == 0) {
       dst[blockIdx.x] = v;
