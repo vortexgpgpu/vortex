@@ -673,7 +673,8 @@ public:
 
   // On a 64-bit core the kernel zeroes the upper word of one input of five
   // elements in six; Zfinx operations ignore it, so every case computes the
-  // plain result.
+  // plain result. A result not sign-extended in its x register comes back as
+  // a NaN and fails.
   int verify(uint32_t n, void* dst, const void* src1, const void* src2) override {
     int errors = 0;
     auto a = (float*)src1;

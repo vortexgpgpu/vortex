@@ -279,11 +279,22 @@ inline float unbox_f32(float x) {
 	asm volatile ("slli %0, %1, 32\n srli %0, %0, 32" : "=r"(r) : "r"(x));
 	return r;
 }
+
+// A single-precision result as its x register holds it: Zfinx sign-extends
+// it from bit 31. Any other upper word turns the result into a NaN, which
+// the host's check then reports.
+inline float check_sext_f32(float x) {
+	int64_t raw, ext;
+	asm volatile ("mv %0, %2\n addiw %1, %2, 0" : "=&r"(raw), "=&r"(ext) : "r"(x));
+	return (raw == ext) ? x : __builtin_nanf("");
+}
 #endif
 
-// Six cases per element: sqrt, div and each FMA operand (a, b, c) take an
-// input with a zeroed upper word once, plus one case with every input
-// sign-extended.
+// The Zfinx register contract of singles at XLEN 64. Six cases per element:
+// sqrt, div and each FMA operand (a, b, c) take an input with a zeroed upper
+// word once (the operation must ignore it), plus one case with every input
+// sign-extended; every result must come back sign-extended. At XLEN 32 the
+// cases are plain arithmetic.
 void kernel_fp_nanbox(kernel_arg_t* __UNIFORM__ arg) {
 	size_t count  = arg->task_size;
 	auto src0_ptr = (float*)arg->src0_addr;
@@ -309,6 +320,9 @@ void kernel_fp_nanbox(kernel_arg_t* __UNIFORM__ arg) {
 		case 4:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=r"(c) : "r"(a), "r"(b), "r"(ub)); break;
 		default: c = __ieee754_sqrtf(a) / b; break;
 		}
+	#if __riscv_xlen == 64
+		c = check_sext_f32(c);
+	#endif
 		dst_ptr[offset+i] = c;
 	}
 }
