@@ -348,8 +348,8 @@ constexpr uint32_t kRtuCtxPool = VX_CFG_RTU_NUM_CTX;
 static_assert(kRtuCtxPool >= VX_CFG_NUM_THREADS && (kRtuCtxPool % VX_CFG_NUM_THREADS) == 0,
               "the context pool must take a whole warp, in whole warps");
 #else
-constexpr bool kRtuPooled = false;
-constexpr uint32_t kRtuCtxPool = VX_CFG_RTU_NUM_CTX;
+  constexpr bool kRtuPooled = false;
+  constexpr uint32_t kRtuCtxPool = VX_CFG_RTU_NUM_CTX;
 #endif
 // Under the pool one reserve of kRtuSlotReserve slots serves the whole core in
 // place of the per-warp claim: a trace whose warp holds none of its core's
@@ -389,7 +389,7 @@ constexpr bool kRtuFuse = kRtuPooled && (VX_CFG_RTU_BVH_WIDTH != 0);
 #ifdef VX_CFG_RTU_PASS_DIET_ENABLE
 constexpr bool kRtuDiet = kRtuFuse;
 #else
-constexpr bool kRtuDiet = false;
+  constexpr bool kRtuDiet = false;
 #endif
 // Cycles a fused dispatch's feed lane adds to the box park ahead of a child's
 // PE entry: the queue write, the lane's take, then one per earlier child.
@@ -420,7 +420,7 @@ constexpr uint32_t kRtuSetupPasses = kRtuDiet ? 2 : 4;
 // (VX_CFG_FMA_LATENCY, 12 with D against 8, is the FP64-capable core's), and at
 // least 6 + LATENCY_IMUL, where the RTL's soft FMA keeps an inferred multiply
 // (VX_rtu_pkg RTU_LATENCY_FMA).
-constexpr uint32_t kRtuImulLatency = 3; // LATENCY_IMUL, VX_platform.vh, every target
+constexpr uint32_t kRtuImulLatency = 3;            // LATENCY_IMUL, VX_platform.vh, every target
 constexpr uint32_t kRtuRcpLat = VX_FP_RCP_LATENCY; // table reciprocal pipe depth
 // the per-ray reciprocal, one axis per issue
 constexpr uint32_t kRtuSetupLatency = kRtuRcpLat;
@@ -429,7 +429,8 @@ constexpr uint32_t kRtuSetupLatency = kRtuRcpLat;
 // takes the issue and the take: two passes.
 constexpr uint32_t kRtuRecipParkLatency = kRtuSetupLatency - 1 + (kRtuDiet ? 2 : 0);
 constexpr uint32_t kRtuLatencyFma = (VX_CFG_FMA_F32_LATENCY > 6 + kRtuImulLatency)
-                                  ? VX_CFG_FMA_F32_LATENCY : (6 + kRtuImulLatency);
+                                        ? VX_CFG_FMA_F32_LATENCY
+                                        : (6 + kRtuImulLatency);
 // Per-instance transform latency: three dependent FMAs.
 constexpr uint32_t kRtuXformLatency = 3 * kRtuLatencyFma;
 

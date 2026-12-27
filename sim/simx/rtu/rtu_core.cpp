@@ -187,7 +187,8 @@ public:
     fe_slot_ = 0;
     box_free_at_.fill(0);
     commit_last_ = 0;
-    for (auto &q : commit_done_) q.fill(0);
+    for (auto &q : commit_done_)
+      q.fill(0);
     commit_head_.fill(0);
     coll_used_.fill(0);
     fill_busy_until_ = 0;
@@ -1846,7 +1847,7 @@ private:
   // engine leaves its lane's queue (its last row), oldest at commit_head_.
   std::array<std::array<uint64_t, kRtuCommitQueueDepth>, kRtuFeWidth> commit_done_{};
   std::array<uint32_t, kRtuFeWidth> commit_head_{};
-  std::array<uint32_t, kRtuFeWidth> coll_used_{};    // box collector entries taken, per bank
+  std::array<uint32_t, kRtuFeWidth> coll_used_{}; // box collector entries taken, per bank
   std::vector<WalkEvent> walk_events_; // a probe's replayed walk
   uint64_t fill_busy_until_ = 0; // the fill engine streams one trace at a time
   int32_t fill_pick_ = -1;       // the registered entry pick

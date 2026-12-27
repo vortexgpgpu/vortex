@@ -9,12 +9,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
-- **[RTU pass diet](docs/designs/ray_tracing_architecture.md#pass-diet-vx_cfg_rtu_pass_diet_enable-off) (`VX_CFG_RTU_PASS_DIET_ENABLE`, off).**
-  With the pool over a BVH scene, the pass that ends a leaf also pops the stack and issues the next fetch, and one pass
-  issues all three reciprocal axes. *Why:* fewer EXEC passes per ray; at width 1, SimX at 16 SMs (rtx5080) runs 1.11–1.30×
-  fewer cycles per ray at 64 and 1K triangles, for −189 LUT and the same ASIC Fmax.
-- **[RTU context pool](docs/designs/ray_tracing_architecture.md#33--slot-pool-and-fill-engine) (`VX_CFG_RTU_CTX_POOL_ENABLE`, off).** The
-  slots share the contexts; a core keeps one slot reserve for all its warps and BVH scenes walk in fused steps (2 passes a node).
+- **[RTU pass diet](docs/designs/ray_tracing_architecture.md#pass-diet-vx_cfg_rtu_pass_diet_enable-off)
+  (`VX_CFG_RTU_PASS_DIET_ENABLE`, off).** With the pool, a leaf's last pass also pops and fetches; one pass issues the
+  reciprocal. *Why:* SimX at 16 SMs (rtx5080): 1.11–1.30× fewer cycles per ray at 64/1K triangles, −189 LUT, same Fmax.
+- **[RTU context pool](docs/designs/ray_tracing_architecture.md#33--slot-pool-and-fill-engine) (`VX_CFG_RTU_CTX_POOL_ENABLE`,
+  off).** Slots share the contexts, a core keeps one slot reserve, and BVH scenes walk in fused steps (2 passes a node).
   *Why:* RTL at 1 SM, 5 slots: 2.37–2.76× fewer cycles per ray than without the pool, for +5.8% LUT; same Fmax.
 - **[RTU front-end lanes](docs/designs/ray_tracing_architecture.md#411-front-end-lanes-vx_cfg_rtu_fe_width).** Width 2
   (`VX_CFG_RTU_FE_WIDTH`, with the pool and a BVH scene) runs two banked walker pipelines, each with its own box PE. *Why:* one
@@ -244,8 +243,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **[RTU geometry-PE FMA depth](docs/designs/ray_tracing_architecture.md) follows the FP32 datapath (`FMA_F32_LATENCY`, at least
   6 + `LATENCY_IMUL` = 9), not `FMA_LATENCY`.** The PEs hold no FP64, so the D extension no longer deepens them (12 → 9 in
-  simulation and ASIC, 26 → 16 on Vivado). *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency, −1 to −3% at 1K/16K; Beacon −16.8K
-  LUT (−8%), ASIC −3.7% cells and −17% FF at the same Fmax. Depth 8 would make the soft FMA a hand Wallace tree, +6% cells.
+  simulation and ASIC, 26 → 16 on Vivado). *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency; −16.8K LUT, −17% ASIC FF.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.

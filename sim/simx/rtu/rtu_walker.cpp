@@ -289,10 +289,10 @@ struct ShortStack {
     uint32_t lvl;
     uint32_t rank;
     uint32_t off;
-    bool     row_end;   // the last of its node's row to pop (kRtuFuse)
+    bool row_end; // the last of its node's row to pop (kRtuFuse)
   };
   std::vector<Entry> entries;
-  uint32_t rows = 0;    // kRtuFuse: rows held, one per node's siblings
+  uint32_t rows = 0;                      // kRtuFuse: rows held, one per node's siblings
   std::array<uint32_t, kLevels> path{};   // rank taken at each level
   bool     ovf      = false;   // a child was dropped since the walk (re)started
   uint32_t nd_lvl   = 0;       // the nearest dropped child
@@ -690,13 +690,13 @@ void walk_bvh4_subtree(SceneView& sv,
         // the siblings as one row, or the row dropped whole
         if (hit_count > dsc + 1) {
           if (ss.rows < VX_CFG_RTU_STACK_DEPTH) {
-            for (uint32_t i = hit_count; i-- > dsc + 1; ) {
+            for (uint32_t i = hit_count; i-- > dsc + 1;) {
               ss.entries.push_back({lvl + 1, i, hits[i].offset, i == hit_count - 1});
             }
             ++ss.rows;
           } else {
-            ss.ovf     = true;
-            ss.nd_lvl  = lvl + 1;
+            ss.ovf = true;
+            ss.nd_lvl = lvl + 1;
             ss.nd_rank = dsc + 1;
           }
         }
@@ -736,7 +736,8 @@ void walk_bvh4_subtree(SceneView& sv,
     ss.follow = false;
     const ShortStack::Entry e = ss.entries.back();
     ss.entries.pop_back();
-    if (kRtuFuse && e.row_end) --ss.rows;
+    if (kRtuFuse && e.row_end)
+      --ss.rows;
     current = e.off;
     lvl     = e.lvl;
     ss.set_path(e.lvl, e.rank);
@@ -1075,7 +1076,7 @@ WalkResult Bvh4Walker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
     if (sv.miss) return {true, false};
     if (!ss.restart) break;
     ss.entries.clear();
-    ss.rows     = 0;
+    ss.rows = 0;
     ss.restart  = false;
     ss.ovf      = false;
     ss.follow   = true;
