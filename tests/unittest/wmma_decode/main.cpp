@@ -107,7 +107,7 @@ int main() {
   uint32_t rwin111 = win_of(window_op(1, 1, 1, 1, 0));
   uint32_t pfx212 = win_of(window_op(2, 2, 1, 2, 0));
 
-  // The former fixed-register map, named: C/D x32, A x42, B x56.
+  // Groups in window 1: C/D at x32, A at x42, B at x56.
   expect(*dec, "fixed map, vx_rpfx", pfx111, {0, 10, 24}, 32, 42, 56);
   expect(*dec, "fixed map, vx_rwin", rwin111, {0, 10, 24}, 32, 42, 56);
   expect(*dec, "windows 2/1/2", pfx212, {8, 22, 16}, 72, 54, 80);

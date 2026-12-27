@@ -132,8 +132,8 @@ VX_CFG_EXT_LDST_MATRIX_ENABLE = false
 # next instruction only. The compiler allocates the TCU fragments and the wide
 # and matrix load/store register groups in the windows like any other value.
 # The default register file (VX_CFG_GPR_ROWS) holds this many rows for every
-# warp, so the default is 64, the rows of the former 32 x plus 32 f registers;
-# kernels that keep more state live, and the tensor profiles, set 128 or 256.
+# warp. The default is 64, two windows; kernels that keep more state live, and
+# the tensor profiles, set 128 or 256.
 # Kernels are compiled for this count (-riscv-vortex-max-regs), and the loader
 # refuses a kernel that names more registers than the device has.
 VX_CFG_NUM_RV_REGS = 64
@@ -1101,9 +1101,8 @@ VX_CFG_RTU_NUM_SLOTS       = "expr: $VX_CFG_SOCKET_SIZE / $VX_CFG_NUM_RTU_CORES"
 # Open traces a warp may hold at once, each in a staging entry of the warp's own.
 VX_CFG_RTU_TRACE_DEPTH     = 4
 # Derived: in-flight ray contexts, not a free knob: a SLOT OWNS ITS CONTEXTS (one per
-# thread of the warp it is tracing), so the two cannot be set independently. They used to
-# be, and the "extra contexts idle" configuration that allowed was a machine in which
-# slots bought residency but never traversal parallelism.
+# thread of the warp it is tracing), so the two cannot be set independently: contexts
+# beyond the slots' would buy residency but never traversal parallelism.
 # Raising slots past 1 MEASURES WORSE (rt_raycast, rtlsim: 1 slot 197,404 cy; 2 slots
 # +3.7%; 4 slots +28.5%) — more contexts spread a saturated front end across more
 # claimants and lengthen every ray's serial chain. Widen the front end before revisiting.

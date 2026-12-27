@@ -895,8 +895,8 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             done_slot_r_dly <= done_slot_r;
 
             // ---- wid → cta-slot map: latch on warp dispatch ----------------
-            // (Used internally by the retirement path to recover the slot
-            // index of a finishing warp; no longer exposed externally.)
+            // (Read by the retirement path to recover the slot index of a
+            // finishing warp.)
             for (integer l = 0; l < NUM_LANES; ++l) begin
                 if (lane_sel[l]) begin
                     cta_slot_per_warp_r[lane_wid[l]] <= cur_slot_r;
