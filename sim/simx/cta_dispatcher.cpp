@@ -37,6 +37,8 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     , lmem_base_(VX_MEM_LMEM_BASE_ADDR)
     , lmem_capacity_(VX_CFG_LMEM_SIZE)
     , lmem_overrun_reported_(false)
+    , regs_overrun_reported_(false)
+    , usable_warps_(num_warps_)
     , slot_rem_warps_(num_warps_, 0)
     , wid_to_slot_(num_warps_, num_warps_) // num_warps_ = invalid/unassigned
     , tail_slot_(0)
@@ -128,6 +130,43 @@ uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
   return fit;
 }
 
+// rows of a warp that runs with every register
+static constexpr uint32_t GPR_SET_REGS = MAX_NUM_REGS;
+
+static_assert(VX_CFG_GPR_ROWS >= GPR_SET_REGS && VX_CFG_GPR_ROWS % 4 == 0,
+              "invalid VX_CFG_GPR_ROWS");
+#ifdef VX_CFG_EXT_U_ENABLE
+static_assert(VX_CFG_UREG_ROWS >= UREG_REGS && VX_CFG_UREG_ROWS % 4 == 0, "invalid VX_CFG_UREG_ROWS");
+#endif
+
+uint32_t CtaDispatcher::fitting_warps(uint32_t num_regs, uint32_t cta_warps) const {
+  uint32_t regs = (num_regs == 0) ? GPR_SET_REGS : (num_regs & 0xff);
+  uint32_t fit = (VX_CFG_GPR_ROWS / regs) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS);
+#ifdef VX_CFG_EXT_U_ENABLE
+  uint32_t uregs = (num_regs == 0) ? UREG_REGS : ((num_regs >> 8) & 0xff);
+  if (uregs != 0) {
+    fit = std::min<uint32_t>(fit, (VX_CFG_UREG_ROWS / uregs) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS));
+  }
+#endif
+  if (fit > num_warps_) {
+    fit = num_warps_;
+  }
+  if (fit < cta_warps) {
+    // A CTA whose warps do not all fit could never finish launching. It is
+    // given its warps so the launch makes progress, and the warps beyond the
+    // fit overlap others' registers.
+    if (!regs_overrun_reported_) {
+      regs_overrun_reported_ = true;
+      std::cerr << "Warning: a CTA of " << cta_warps << " warps using " << regs
+                << " registers each exceeds the " << fit
+                << " warps the register file holds; its registers overlap."
+                << std::endl;
+    }
+    fit = cta_warps;
+  }
+  return fit;
+}
+
 uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_warp_record_t* recs) {
   admitted_ = false;
   uint32_t count = this->launch(active_warps, wids, recs);
@@ -208,6 +247,8 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     if (next.slot_limit != 0) {
       max_slots = std::min(max_slots, next.slot_limit);
     }
+    usable_warps_ = fitting_warps(next.num_regs,
+                                  (next.block_size + num_threads_ - 1) / num_threads_);
 
     uint32_t k = next.cluster_dim[0]
                * next.cluster_dim[1]
@@ -344,7 +385,7 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
   // last cycle, so none is offered twice, and a slot freed by an earlier warp
   // of this CTA is free for its later ranks.
   auto slice_free_wid = [&](uint32_t slice) -> int {
-    for (uint32_t wid = slice; wid < num_warps_; wid += VX_CFG_ISSUE_WIDTH) {
+    for (uint32_t wid = slice; wid < usable_warps_; wid += VX_CFG_ISSUE_WIDTH) {
       if (!active_warps.test(wid)) {
         return int(wid);
       }

@@ -589,6 +589,131 @@ Instr::Ptr Decoder::illegal(uint64_t uuid, bool is_rvc) {
 }
 
 Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
+  Instr::Ptr instr;
+#ifdef VX_CFG_EXT_U_ENABLE
+  static_assert(!VX_CFG_EXT_C_ENABLED, "uniform registers take the compressed encodings");
+  if ((code & 0x3u) != Instr::UMODE_STD) {
+    instr = decode_uniform(code | 0x3u, uuid, rwin, code & 0x3u);
+  } else
+#endif
+  {
+    instr = decode_code(code, uuid, rwin);
+  }
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+  // after the uniform conversion: a u register is never windowed
+  if (rwin != 0) {
+    instr->apply_reg_window(rwin);
+  }
+#else
+  __unused(rwin);
+#endif
+  return instr;
+}
+
+#ifdef VX_CFG_EXT_U_ENABLE
+Instr::Ptr Decoder::decode_uniform(uint32_t code, uint64_t uuid, uint32_t rwin, uint8_t umode) {
+  auto op     = Opcode((code >> shift_opcode) & mask_opcode);
+  auto funct3 = (code >> shift_funct3) & mask_funct3;
+  auto funct7 = (code >> shift_funct7) & mask_funct7;
+  auto rd  = (code >> shift_rd)  & mask_reg;
+  auto rs1 = (code >> shift_rs1) & mask_reg;
+  auto rs2 = (code >> shift_rs2) & mask_reg;
+  const bool uniform = (umode == Instr::UMODE_UNIFORM);
+
+  // Moves between the files, on the fmv.d.x / fmv.x.d encodings: a per-thread
+  // add of zero whose uniform destination takes the first active lane
+  // (u.mvx), or whose uniform source is broadcast (x.mvu).
+  if (uniform && op == Opcode::FCI && funct3 == 0 && rs2 == 0
+   && (funct7 == 0x79 || funct7 == 0x71)) {
+    auto instr = std::allocate_shared<Instr>(instr_pool_, uuid, FUType::ALU);
+    bool to_u = (funct7 == 0x79);
+    instr->set_op_type(AluType::ADD);
+    instr->set_args(IntrAluArgs{1, 0, 0});
+    instr->set_dest_reg(rd, to_u ? RegType::Uniform : RegType::Integer);
+    instr->set_src_reg(0, rs1, to_u ? RegType::Integer : RegType::Uniform);
+    instr->set_umode(Instr::UMODE_OPERAND);
+    return instr;
+  }
+
+  const bool first = (umode == Instr::UMODE_FIRST);
+  bool legal;
+  switch (op) {
+  case Opcode::R:
+  case Opcode::B:
+    legal = true;
+    break;
+  case Opcode::I:
+    legal = !first;
+    break;
+  case Opcode::S:
+    legal = (VX_CFG_XLEN == 64 || funct3 != 3);
+    break;
+  case Opcode::R_W:
+    legal = (VX_CFG_XLEN == 64);
+    break;
+  case Opcode::I_W:
+    legal = !first && (VX_CFG_XLEN == 64);
+    break;
+  case Opcode::LUI:
+  case Opcode::AUIPC:
+  case Opcode::JALR:
+    legal = uniform;
+    break;
+  case Opcode::L:
+    // ld and lwu are RV64 only, as in the base ISA
+    legal = !first && (VX_CFG_XLEN == 64 || (funct3 != 3 && funct3 != 6));
+    break;
+  case Opcode::SYS:
+    legal = uniform && (funct3 != 0);
+    break;
+  case Opcode::EXT1:
+    // custom instructions whose integer operands are all warp-invariant
+    switch (funct7) {
+    case 0: legal = uniform && (funct3 == 0 || funct3 == 1 || funct3 == 4 || funct3 == 6); break; // tmc, wspawn, bar, arrive/wait
+    case 2: legal = uniform && (funct3 == 2); break; // tcu_ld
+    case 5: // tmem
+    case 6: legal = uniform; break; // tensor jobs
+    default: legal = false; break;
+    }
+    break;
+  default:
+    legal = false;
+    break;
+  }
+  if (!legal) {
+    std::cout << "Error: reserved uniform-mode encoding 0x" << std::hex << (code ^ 0x3u ^ umode)
+              << std::dec << std::endl;
+    std::abort();
+  }
+
+  auto instr = decode_code(code, uuid, rwin);
+  if (uniform) {
+    auto rd_reg = instr->get_dest_reg();
+    if (rd_reg.type == RegType::Integer) {
+      instr->set_dest_reg(rd_reg.idx, RegType::Uniform);
+    }
+    for (uint32_t i = 0; i < Instr::MAX_REG_SOURCES; ++i) {
+      auto rs = instr->get_src_reg(i);
+      if (rs.type == RegType::Integer) {
+        instr->set_src_reg(i, rs.idx, RegType::Uniform);
+      }
+    }
+  } else {
+    // the uniform operand: the first source in mode 00; otherwise the second,
+    // or the only one of an immediate form or a load
+    bool only = (op == Opcode::I || op == Opcode::I_W || op == Opcode::L);
+    uint32_t i = (first || only) ? 0 : 1;
+    instr->set_src_reg(i, instr->get_src_reg(i).idx, RegType::Uniform);
+  }
+  instr->set_umode(umode);
+  return instr;
+}
+#endif
+
+// The windows name x0 per field (rwin); the caller applies them after the
+// uniform conversion.
+Instr::Ptr Decoder::decode_code(uint32_t code, uint64_t uuid, uint32_t rwin) {
+  __unused(rwin); // read only with register windows
   // Detect RVC from the raw bits and expand to a 32-bit instruction.
   const bool is_rvc = (code & 0x3u) != 0x3u;
   if (is_rvc) {
@@ -1682,13 +1807,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
     return this->illegal(uuid, is_rvc);
   }
 
-#ifdef VX_CFG_EXT_RWIN_ENABLE
-  if (rwin != 0) {
-    instr->apply_reg_window(rwin);
-  }
-#else
-  __unused(rwin);
-#endif
 
   return instr;
 }

@@ -76,6 +76,23 @@ endif
 ifneq (,$(filter -DVX_CFG_EXT_RWIN_ENABLE, $(XCONFIGS)))
 	RWIN_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS=%, $(XCONFIGS)))
 	LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(RWIN_REGS)
+# Dynamic warps: the compiler sizes a kernel's registers per thread to keep
+# its __launch_bounds__ blocks resident, or else half of each partition's
+# warps; REG_BUDGET (a multiple of 4) replaces the latter. Those options are
+# passed only when the register file holds fewer than every warp's full set
+# (VX_CFG_GPR_ROWS below the default) or a REG_BUDGET is given: they need a
+# compiler with the dynamic-warp register budget.
+cfg_val = $(patsubst -DVX_CFG_$(1)=%,%,$(filter -DVX_CFG_$(1)=%, $(XCONFIGS)))
+GPR_ROWS_FULL := $(shell expr $(RWIN_REGS) \* \( \( $(call cfg_val,NUM_WARPS) / $(call cfg_val,ISSUE_WIDTH) + $(call cfg_val,NUM_OPCS) - 1 \) / $(call cfg_val,NUM_OPCS) \))
+ifneq ($(call cfg_val,GPR_ROWS)$(REG_BUDGET),$(GPR_ROWS_FULL))
+	LLVM_CFLAGS += -mllvm -riscv-vortex-gpr-rows=$(call cfg_val,GPR_ROWS)
+	LLVM_CFLAGS += -mllvm -riscv-vortex-reg-parts=$(shell expr $(call cfg_val,ISSUE_WIDTH) \* $(call cfg_val,NUM_OPCS))
+	LLVM_CFLAGS += -mllvm -riscv-vortex-num-warps=$(call cfg_val,NUM_WARPS)
+	LLVM_CFLAGS += -mllvm -riscv-vortex-warp-size=$(call cfg_val,NUM_THREADS)
+endif
+ifneq ($(REG_BUDGET),)
+	LLVM_CFLAGS += -mllvm -riscv-vortex-reg-budget=$(REG_BUDGET)
+endif
 endif
 
 LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
@@ -90,6 +107,13 @@ LLVM_CFLAGS += $(LDST_WIDE_FEATURES)
 # No errno from libm on the device: fmaf, sqrtf and the like compile inline
 LLVM_CFLAGS += -fno-math-errno
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond
+# Uniform registers: the compiler keeps warp-uniform values in them.
+XVORTEXU_CODEGEN ?= 1
+ifneq (,$(filter -DVX_CFG_EXT_U_ENABLE, $(XCONFIGS)))
+ifeq ($(XVORTEXU_CODEGEN),1)
+LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortexu
+endif
+endif
 LLVM_CFLAGS += -mllvm -disable-loop-idiom-all # disable memset/memcpy loop idiom
 LLVM_CFLAGS += -Wno-unused-command-line-argument
 #LLVM_CFLAGS += -mllvm -vortex-branch-divergence=0
@@ -111,6 +135,14 @@ VX_CP  = $(LLVM_PATH)/bin/llvm-objcopy
 
 VX_CFLAGS += -Wall -Wextra -Wfatal-errors -Werror -Wno-unused-command-line-argument
 VX_CFLAGS += -O3 -mcmodel=medany -fno-rtti -fno-exceptions -nostartfiles -nostdlib -fdata-sections -ffunction-sections
+
+# Compact registers: allocate the lowest free register first and rename the
+# linked image densely, so a kernel's register count (and thus the warps that
+# fit in a register file) reflects the registers it really uses.
+VX_REG_COMPACT ?= 0
+ifeq ($(VX_REG_COMPACT),1)
+VX_CFLAGS += -mllvm -riscv-vortex-compact-regs
+endif
 VX_CFLAGS += -I$(VORTEX_HOME)/sw/kernel/include -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(SW_COMMON_DIR)
 VX_CFLAGS += -DNDEBUG -D__VORTEX__
 VX_CFLAGS += $(CONFIGS)
@@ -214,6 +246,9 @@ kernel.dump: kernel.elf
 	$(VX_DP) -D $< > $@
 
 kernel.vxbin: kernel.elf
+ifeq ($(VX_REG_COMPACT),1)
+	python3 $(VORTEX_HOME)/sw/kernel/scripts/vx_regpack.py $<
+endif
 	OBJCOPY=$(VX_CP) $(VORTEX_HOME)/sw/kernel/scripts/vxbin.py $< $@
 
 # FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its

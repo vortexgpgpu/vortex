@@ -33,6 +33,7 @@ Kmu::Kmu(const SimContext &ctx, const char *name, uint32_t num_cores, uint32_t n
     , param_(0)
     , lmem_size_(0)
     , tmem_cols_(0)
+    , num_regs_(0)
     , block_size_(0)
     , running_(false)
     , cta_id_(0)
@@ -98,6 +99,9 @@ void Kmu::dcr_write(uint32_t addr, uint32_t value) {
   case VX_DCR_KMU_LMEM_SIZE:     lmem_size_    = value; break;
   case VX_DCR_KMU_TMEM_COLS:
     tmem_cols_ = value;
+    break;
+  case VX_DCR_KMU_NUM_REGS:
+    num_regs_ = value;
     break;
   case VX_DCR_KMU_BLOCK_SIZE:    block_size_   = value; break;
   case VX_DCR_KMU_WARP_STEP_X:   warp_step_[0] = value; break;
@@ -275,6 +279,7 @@ bool Kmu::next_cta(kmu_req_t* req, uint32_t core_id) {
     req->slot_limit = VX_CFG_TCU_TMEM_COLS / budget;
   }
 #endif
+  req->num_regs = num_regs_;
   req->block_size   = block_size_;
   req->warp_step[0] = warp_step_[0];
   req->warp_step[1] = warp_step_[1];

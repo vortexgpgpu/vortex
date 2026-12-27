@@ -84,7 +84,16 @@ module VX_decode import
 `else
     wire [31:0] instr = fetch_if.data.instr;
 `endif
+`ifdef VX_CFG_EXT_U_ENABLE
+    `STATIC_ASSERT (!`VX_CFG_EXT_C_ENABLED, ("uniform registers take the compressed encodings"))
+    // Bits [1:0] select the register file of an otherwise standard encoding:
+    // 2'b10 every operand uniform, 2'b01 a uniform second operand, 2'b00 a
+    // uniform first operand.
+    wire [1:0] umode = instr[1:0];
+    wire [6:0] opcode = {instr[6:2], 2'b11};
+`else
     wire [6:0] opcode = instr[6:0];
+`endif
     wire [1:0] funct2 = instr[26:25];
     wire [2:0] funct3 = instr[14:12];
     wire [4:0] funct5 = instr[31:27];
@@ -437,6 +446,11 @@ module VX_decode import
     wire [RV_REGS_BITS-1:0] rs1_i = RV_REGS_BITS'(rs1);
     wire [RV_REGS_BITS-1:0] rs2_i = RV_REGS_BITS'(rs2);
     wire [RV_REGS_BITS-1:0] rs3_i = RV_REGS_BITS'(rs3);
+`endif
+
+`ifdef VX_CFG_EXT_U_ENABLE
+    // the encoded fields, indexed like reg_ids: a u register is never windowed
+    wire [NUM_SRC_OPDS:0][4:0] raw_fields = {rs3, rs2, rs1, rd};
 `endif
 
 `ifdef VX_CFG_EXT_TCU_ENABLE
@@ -1463,6 +1477,48 @@ module VX_decode import
             default: illegal = 1;
         endcase
 
+    `ifdef VX_CFG_EXT_U_ENABLE
+        if (umode == 2'b10) begin
+            if (opcode == INST_FCI && funct3 == 3'h0 && rs2 == 5'h0
+             && (funct7 == 7'h79 || funct7 == 7'h71)) begin
+                // u.mvx / x.mvu on the fmv.d.x / fmv.x.d encodings: a per-thread
+                // add of zero; a uniform destination takes the first active lane
+                ex_type = EX_ALU;
+                op_type = INST_OP_BITS'(INST_ALU_ADD);
+                op_args = '0;
+                op_args.alu.xtype = ALU_TYPE_ARITH;
+                op_args.alu.use_imm = 1;
+                use_regs = '0;
+                rd_xregs = '0;
+                wr_xregs = '0;
+                // windows apply to the x side only; a u register is its raw field
+                reg_ids[RV_RD]  = (funct7 == 7'h79) ? make_reg_num(REG_TYPE_U, RV_REGS_BITS'(rd))
+                                                    : make_reg_num(REG_TYPE_I, rd_i);
+                reg_ids[RV_RS1] = (funct7 == 7'h79) ? make_reg_num(REG_TYPE_I, rs1_i)
+                                                    : make_reg_num(REG_TYPE_U, RV_REGS_BITS'(rs1));
+                use_regs[RV_RD]  = 1'b1;
+                use_regs[RV_RS1] = 1'b1;
+            end else begin
+                for (integer i = 0; i <= NUM_SRC_OPDS; ++i) begin
+                    if (use_regs[i] && get_reg_type(reg_ids[i]) == REG_TYPE_I) begin
+                        reg_ids[i] = make_reg_num(REG_TYPE_U, RV_REGS_BITS'(raw_fields[i]));
+                    end
+                end
+            end
+        end else if (umode == 2'b01) begin
+            // the uniform operand: the second source, or the only one of an
+            // immediate form or a load
+            if (opcode == INST_I || opcode == INST_I_W || opcode == INST_L) begin
+                reg_ids[RV_RS1] = make_reg_num(REG_TYPE_U, RV_REGS_BITS'(rs1));
+            end else begin
+                reg_ids[RV_RS2] = make_reg_num(REG_TYPE_U, RV_REGS_BITS'(rs2));
+            end
+        end else if (umode == 2'b00) begin
+            // the uniform operand: the first source
+            reg_ids[RV_RS1] = make_reg_num(REG_TYPE_U, RV_REGS_BITS'(rs1));
+        end
+    `endif
+
         // An illegal instruction becomes a trap uop: no operands, no
         // writeback. A load, store or AMO the decoder refuses, and a
         // custom-opcode encoding its arm does not decode, already is one (its
@@ -1520,8 +1576,17 @@ module VX_decode import
 `endif
 `endif
 
-    // disable writes to x0
+    // disable writes to x0 (and u0)
+`ifdef VX_CFG_EXT_U_ENABLE
+    wire wb = use_regs[RV_RD] && (reg_ids[RV_RD] != 0) && (reg_ids[RV_RD] != make_reg_num(REG_TYPE_U, '0));
+    // A uniform load or store is made once per warp, by its first active lane.
+    wire uniform_mem = (umode == 2'b10) && (opcode == INST_L || opcode == INST_S);
+    wire [`VX_CFG_NUM_THREADS-1:0] dec_tmask = uniform_mem ? (fetch_if.data.tmask & -fetch_if.data.tmask)
+                                                           : fetch_if.data.tmask;
+`else
     wire wb = use_regs[RV_RD] && (reg_ids[RV_RD] != 0);
+    wire [`VX_CFG_NUM_THREADS-1:0] dec_tmask = fetch_if.data.tmask;
+`endif
 
     wire req_ready;
     assign fetch_if.ready = req_ready || is_rwin;
@@ -1547,7 +1612,7 @@ module VX_decode import
         .reset     (reset),
         .valid_in  (fetch_if.valid && ~is_rwin),
         .ready_in  (req_ready),
-        .data_in   ({fetch_if.data.uuid,  fetch_if.data.wid,  fetch_if.data.cta_id,  fetch_if.data.tmask,  dec_PC,  ex_type,                op_type,                op_args,                wb,                rd_xregs,                wr_xregs,                use_regs[3:1],          reg_ids[RV_RD],    bytesel,                  reg_ids[RV_RS1],    reg_ids[RV_RS2],    reg_ids[RV_RS3]}),
+        .data_in   ({fetch_if.data.uuid,  fetch_if.data.wid,  fetch_if.data.cta_id,  dec_tmask,  dec_PC,  ex_type,                op_type,                op_args,                wb,                rd_xregs,                wr_xregs,                use_regs[3:1],          reg_ids[RV_RD],    bytesel,                  reg_ids[RV_RS1],    reg_ids[RV_RS2],    reg_ids[RV_RS3]}),
         .data_out  ({decode_if.data.uuid, decode_if.data.wid, decode_if.data.cta_id, decode_if.data.tmask, decode_if.data.PC, decode_if.data.ex_type, decode_if.data.op_type, decode_if.data.op_args, decode_if.data.wb, decode_if.data.rd_xregs, decode_if.data.wr_xregs, decode_if.data.used_rs, decode_if.data.rd, decode_if.data.bytesel,   decode_if.data.rs1, decode_if.data.rs2, decode_if.data.rs3}),
         .valid_out (decode_if.valid),
         .ready_out (decode_if.ready)

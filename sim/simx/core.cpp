@@ -122,7 +122,7 @@ public:
       , lmem_switch_(VX_CFG_NUM_LSU_BLOCKS)
       , mem_coalescers_(VX_CFG_NUM_LSU_BLOCKS)
       // As the scoreboard's out_arb: a matrix arbiter past 8 warps per slot.
-      , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
+      , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 16) ? ArbiterType::GreedyMatrix2 : (PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
       , issue_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
       , tcu_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
@@ -1132,7 +1132,17 @@ public:
     // reserve a scoreboard slot — the unit's writeback skips x0 too.
     auto dst = instr->get_dest_reg();
     trace->wb = (dst.type != RegType::None)
-             && !(dst.type == RegType::Integer && dst.idx == 0);
+             && !((dst.type == RegType::Integer || dst.type == RegType::Uniform) && dst.idx == 0);
+    // A uniform load or store is made once per warp, by its first active lane.
+    if (instr->get_umode() == Instr::UMODE_UNIFORM && instr->get_fu_type() == FUType::LSU) {
+      for (uint32_t t = 0; t < trace->tmask.size(); ++t) {
+        if (trace->tmask.test(t)) {
+          trace->tmask.reset();
+          trace->tmask.set(t);
+          break;
+        }
+      }
+    }
     trace->fetch_stall = instr->is_wstall();
     // A warp blocked on a stalling instruction is released when that
     // instruction commits. Default to releasing every stalling instruction;
@@ -1144,7 +1154,8 @@ public:
     // 4 bytes otherwise). Branch/JAL/JALR commit later overrides warp.PC
     // with the resolved target.
     {
-      bool is_rvc = (trace->code & 0x3u) != 0x3u;
+      // Without C, every instruction is 4 bytes, uniform ones included.
+      bool is_rvc = VX_CFG_EXT_C_ENABLED && ((trace->code & 0x3u) != 0x3u);
       scheduler_->advance_pc(trace, is_rvc ? 2 : 4);
     }
 
@@ -1229,6 +1240,8 @@ public:
 
         // check scoreboard against sequencer micro-op (handles uop WAW/RAW)
         auto trace = ibuffer->peek();
+        if (!ISSUE_LOOKAHEAD && SimPlatform::instance().cycles() < last_issue_.at(wid) + 2)
+          continue;
 
         auto seq = sequencers_.at(wid);
         auto uop_trace = seq->get(trace);  // returns cached uop or generates next

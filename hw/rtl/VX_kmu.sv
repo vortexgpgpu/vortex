@@ -49,6 +49,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
 `ifdef VX_CFG_TCU_UMMA_ENABLE
     reg [31:0] dcr_tmem_cols;
 `endif
+    reg [15:0] dcr_num_regs;
     reg [2:0][CTA_TID_WIDTH-1:0] dcr_warp_step;
     // Cluster shape: CTAs in the same cluster are guaranteed
     // co-resident on the same core. Default (1,1,1) reproduces the
@@ -182,6 +183,8 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             // a launch that never programs it reserves no TMEM
             dcr_tmem_cols   <= '0;
         `endif
+            // a launch that never programs it takes a full register set
+            dcr_num_regs    <= '0;
         end else if (dcr_req_valid && dcr_req_rw) begin
             case(dcr_req_addr)
                 // Program startup PC
@@ -211,6 +214,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
                 // TMEM columns a CTA may allocate
                 `VX_DCR_KMU_TMEM_COLS:   dcr_tmem_cols  <= dcr_req_data;
             `endif
+                `VX_DCR_KMU_NUM_REGS:    dcr_num_regs   <= dcr_req_data[15:0];
                 // Block size (total threads per CTA)
                 `VX_DCR_KMU_BLOCK_SIZE:  dcr_block_size <= dcr_req_data[CTA_TID_WIDTH:0];
                 // Warp steps
@@ -506,6 +510,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     assign kmu_req.param     = `VX_CFG_MEM_ADDR_WIDTH'(dcr_param);
     assign kmu_req.ctx_id    = ctx_id_r;
     assign kmu_req.aligned_lmem_size = aligned_lmem_size_r;
+    assign kmu_req.num_regs  = dcr_num_regs;
     assign kmu_req.lmem_slots = lmem_slots_r;
     assign kmu_req.args      = kmu_comp;
 `ifdef KMU_LANE_PAYLOAD_ENABLE

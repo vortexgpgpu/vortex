@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <functional>
 
 #include "simobject.h"
@@ -48,7 +49,8 @@ enum class ArbiterType : uint8_t {
   RoundRobin,
   Matrix,
   GreedyRR,
-  GreedyMatrix
+  GreedyMatrix,
+  GreedyMatrix2
 };
 
 /// An arbiter over up to 64 requesters, requests as a mask. select() names
@@ -61,9 +63,12 @@ enum class ArbiterType : uint8_t {
 /// first. A greedy arbiter keeps granting its owner while it requests
 /// without a break; the hold ends in the first cycle the owner does not
 /// request (observe(), called every cycle), as the RTL sticky arbiters do.
+/// GreedyMatrix2 is two-level: least-recently-granted over groups of
+/// kGroup requesters, and within each group.
 class Arbiter {
 public:
   static constexpr uint32_t kNone = ~uint32_t(0);
+  static constexpr uint32_t kGroup = 8;
 
   Arbiter(ArbiterType type = ArbiterType::Priority, uint32_t size = 0)
     : type_(type)
@@ -77,6 +82,15 @@ public:
     held_ = false;
     for (uint32_t k = 0; k < size_; ++k) {
       order_[k] = uint8_t(size_ - 1 - k);
+    }
+    for (uint32_t k = 0; k < num_groups(); ++k) {
+      group_order_[k] = uint8_t(num_groups() - 1 - k);
+    }
+    for (uint32_t g = 0; g < num_groups(); ++g) {
+      uint32_t n = group_size(g);
+      for (uint32_t k = 0; k < n; ++k) {
+        member_order_[g][k] = uint8_t(n - 1 - k);
+      }
     }
   }
 
@@ -100,6 +114,20 @@ public:
       for (uint32_t k = 0; k < size_; ++k) {
         if ((requests >> order_[k]) & 1) {
           return order_[k];
+        }
+      }
+      return kNone;
+    case ArbiterType::GreedyMatrix2:
+      if (held_ && ((requests >> last_) & 1)) {
+        return last_;
+      }
+      for (uint32_t k = 0; k < num_groups(); ++k) {
+        uint32_t g = group_order_[k];
+        for (uint32_t j = 0; j < group_size(g); ++j) {
+          uint32_t idx = g * kGroup + member_order_[g][j];
+          if ((requests >> idx) & 1) {
+            return idx;
+          }
         }
       }
       return kNone;
@@ -148,6 +176,17 @@ public:
       held_ = (type_ == ArbiterType::GreedyMatrix);
       break;
     }
+    case ArbiterType::GreedyMatrix2: {
+      if (held_ && idx == last_) {
+        break;
+      }
+      uint32_t g = idx / kGroup;
+      move_last(group_order_, num_groups(), uint8_t(g));
+      move_last(member_order_[g], group_size(g), uint8_t(idx % kGroup));
+      last_ = idx;
+      held_ = true;
+      break;
+    }
     }
   }
 
@@ -174,11 +213,28 @@ private:
     return uint32_t(__builtin_ctzll(high != 0 ? high : requests));
   }
 
+  uint32_t num_groups() const { return (size_ + kGroup - 1) / kGroup; }
+  uint32_t group_size(uint32_t g) const { return std::min(kGroup, size_ - g * kGroup); }
+
+  // Move `v` to the end (lowest priority) of order[0..n).
+  static void move_last(uint8_t* order, uint32_t n, uint8_t v) {
+    uint32_t k = 0;
+    while (order[k] != v) {
+      ++k;
+    }
+    for (; k + 1 < n; ++k) {
+      order[k] = order[k + 1];
+    }
+    order[n - 1] = v;
+  }
+
   ArbiterType type_;
   uint32_t size_;
   uint32_t last_ = 0;
   bool held_ = false;
   uint8_t order_[64] = {};
+  uint8_t group_order_[64 / kGroup] = {};
+  uint8_t member_order_[64 / kGroup][kGroup] = {};
 };
 
 /// The default delay of the library units: a register when either side is

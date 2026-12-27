@@ -62,6 +62,47 @@ tests:
   via: blackbox
   app: sgemm
   args: -n64
+# Uniform registers: the per-warp file, its single-lane accesses, and uniform
+# operands and addresses of per-thread instructions.
+- id: parity-uniform-regs
+  check: model_parity
+  via: blackbox
+  app: uniform_regs
+  args: -n256
+  configs: -DVX_CFG_EXT_U_ENABLE
+# A uniform register file holding 2 warps' 20 uniform registers per collector:
+# warps beyond it wait, and the resident ones' registers sit at their slots'
+# bases.
+- id: parity-ureg-rows
+  check: model_parity
+  via: blackbox
+  app: uniform_regs
+  args: -n256
+  configs: -DVX_CFG_EXT_U_ENABLE -DVX_CFG_UREG_ROWS=40
+# A register file holding 4 of 16 full register sets: conv3 (one warp per CTA)
+# keeps as many warps resident as its register count fits, and its warps'
+# registers sit at non-power-of-two set bases.
+- id: parity-gpr-rows
+  check: model_parity
+  via: blackbox
+  app: conv3
+  args: -n64
+  configs: -DVX_CFG_GPR_ROWS=64
+  shape:
+    warps: 16
+    threads: 8
+# A register file holding 4 of 8 warps of the occupancy kernel: the runtime
+# reports that fit from the command processor's register-file caps, sizes the
+# active CTAs by it, and rejects a CTA one warp larger.
+- id: parity-gpr-fit
+  check: model_parity
+  via: blackbox
+  app: occupancy
+  configs: -DVX_CFG_GPR_ROWS=64
+  shape:
+    warps: 8
+    threads: 4
+# Softmax: elementwise exp + reduction (FPU + reduction traffic).
 # D-cache bank stalls on a 32-lane warp: SimX counts them as the RTL crossbar
 # does (a request is a collision when a higher port wants its bank and one of
 # the two is granted), from device reset.

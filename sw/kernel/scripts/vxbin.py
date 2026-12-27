@@ -20,6 +20,9 @@ import struct
 import sys
 import re
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vx_regpack
+
 # Sections a position-independent link emits for its dynamic relocations. The
 # linker scripts place them after _end; they never load onto the device.
 DYNAMIC_SECTIONS = ('.rela.dyn', '.dynamic', '.dynsym', '.dynstr', '.hash', '.gnu.hash')
@@ -222,10 +225,28 @@ def build_regs_trailer(named, built_for):
     #   [magic     : 8 bytes 'VXREGS\0\0']
     return struct.pack('<III', named, built_for, VORTEX_NOTE_VERSION) + b'VXREGS\0\0'
 
-def build_symtab_footer(entries):
+def get_reg_counts(elf_file, pcs):
+    # Each entry's {Ru:4, Rx:6} in units of 4 registers for its pad field,
+    # 0 when the kernel runs with every register (vx_regpack.py), as it does
+    # when a count does not fit (256 registers through register windows).
+    with open(elf_file, 'rb') as f:
+        data = f.read()
+    try:
+        counts = vx_regpack.kernel_counts(data, pcs)
+    except vx_regpack.DecodeError as e:
+        print("vxbin: warning: {}: {}; the kernel runs with every register".format(elf_file, e),
+              file=sys.stderr)
+        return [0] * len(pcs)
+    def field(r):
+        if r is None or r[0] > 252 or r[1] > 60:
+            return 0
+        return (r[1] // 4) << 6 | (r[0] // 4)
+    return [field(r) for r in counts]
+
+def build_symtab_footer(entries, reg_counts):
     # VXSYMTAB footer layout, parsed by sw/common/vxbin.h:
     #   [string blob: names back-to-back]
-    #   [entries: N x { name_off:u32, name_len:u16, _pad:u16, pc:u64 }]
+    #   [entries: N x { name_off:u32, name_len:u16, regs:u16, pc:u64 }]
     #   [n_symbols : u32]
     #   [magic     : 8 bytes 'VXSYMTAB']
     string_blob = b''
@@ -234,8 +255,8 @@ def build_symtab_footer(entries):
         offsets.append(len(string_blob))
         string_blob += name.encode('utf-8')
     footer = bytearray(string_blob)
-    for (name, pc), off in zip(entries, offsets):
-        footer += struct.pack('<IHHQ', off, len(name.encode('utf-8')), 0, pc)
+    for (name, pc), off, regs in zip(entries, offsets, reg_counts):
+        footer += struct.pack('<IHHQ', off, len(name.encode('utf-8')), regs, pc)
     footer += struct.pack('<I', len(entries))
     footer += b'VXSYMTAB'
     return bytes(footer)
@@ -325,7 +346,7 @@ def create_vxbin_binary(input_elf, output_bin, objcopy_path):
     footer = b''
     entries = get_kernel_entries(input_elf)
     if entries:
-        footer = build_symtab_footer(entries)
+        footer = build_symtab_footer(entries, get_reg_counts(input_elf, [pc for _, pc in entries]))
 
     with open(output_bin, 'wb') as bin_file:
         bin_file.write(header)

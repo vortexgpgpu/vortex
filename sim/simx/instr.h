@@ -148,8 +148,19 @@ public:
       , is_wstall_(false)
       , has_tmask_(false)
       , fu_lock_(true)
-      , fu_unlock_(true) {
+      , fu_unlock_(true)
+      , umode_(UMODE_STD) {
   }
+
+  // Instruction bits [1:0] with XVortexU: which operands are uniform.
+  enum : uint8_t {
+    UMODE_FIRST   = 0b00,  // a uniform first operand of a per-thread instruction
+    UMODE_OPERAND = 0b01,  // a uniform second operand of a per-thread instruction
+    UMODE_UNIFORM = 0b10,  // every operand uniform: one value per warp
+    UMODE_STD     = 0b11,
+  };
+  void set_umode(uint8_t value) { umode_ = value; }
+  uint8_t get_umode() const { return umode_; }
 
   void set_fu_type(FUType fu_type) {
     fu_type_ = fu_type;
@@ -185,9 +196,13 @@ public:
   // Widens each register operand by the window of its encoding field; field 0
   // names x0 only in window 0.
   void apply_reg_window(uint32_t win) {
-    auto widen = [win](RegOpd &r, uint32_t field) {
+    auto widen = [win](RegOpd& r, uint32_t field) {
       if (r.type == RegType::None)
         return;
+    #ifdef VX_CFG_EXT_U_ENABLE
+      if (r.type == RegType::Uniform)
+        return; // u registers are never windowed
+    #endif
       r.idx |= ((win >> (RWIN_BITS * field)) & RWIN_MASK) << 5;
     };
     widen(rdest_, 0);
@@ -308,6 +323,7 @@ private:
   bool     has_tmask_;
   bool     fu_lock_;
   bool fu_unlock_;
+  uint8_t umode_;
 
   friend std::ostream &operator<<(std::ostream &, const Instr &);
 };

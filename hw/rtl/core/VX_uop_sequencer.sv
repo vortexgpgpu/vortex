@@ -27,7 +27,9 @@ module VX_uop_sequencer import
     input reset,
 
     VX_ibuffer_if.slave  input_if,
-    VX_ibuffer_if.master output_if
+    VX_ibuffer_if.master output_if,
+    // the output is the last (or only) entry of its instruction
+    output wire          output_last
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -45,6 +47,9 @@ module VX_uop_sequencer import
     reg [UOP_SEL_W-1:0] sel_idx_r;
     reg [UOP_CTR_W-1:0] last_ctr_r;
     ibuffer_t           uop_data;
+    // The macro-op is taken from the input when its burst starts, so decode
+    // moves on while the burst drains.
+    ibuffer_t           macro_r;
 
     logic [UOP_SEL_W-1:0] sel_idx_n;
     wire is_uop_input;
@@ -59,10 +64,12 @@ module VX_uop_sequencer import
     );
 
     // prepare the input data for the uop expanders
+    ibuffer_t uop_src;
     ibuffer_t uop_in_data;
     always_comb begin
-        uop_in_data = input_if.data;
-        uop_in_data.uuid = get_uop_uuid(input_if.data.uuid, uop_ctr);
+        uop_src = uop_active ? macro_r : input_if.data;
+        uop_in_data = uop_src;
+        uop_in_data.uuid = get_uop_uuid(uop_src.uuid, uop_ctr);
     end
 
     // uop_start fires for exactly one cycle at the beginning of a new burst.
@@ -71,8 +78,14 @@ module VX_uop_sequencer import
     // downstream accepted a uop this cycle.
     wire uop_next = uop_active && output_if.ready;
 
+`ifdef ASIC
+    // The burst state loads only on a start or an accepted uop.
+    wire seq_clk;
+    VX_clockgate seq_cg (.clk_in (clk), .en (reset || uop_start || uop_next), .clk_out (seq_clk));
+`endif
+
     // Sequential state machine: track the active burst and uop index.
-    always_ff @(posedge clk) begin
+    always_ff @(posedge `GATED_CLK(clk, seq_clk)) begin
         if (reset) begin
             uop_ctr    <= '0;
             sel_idx_r  <= '0;
@@ -81,6 +94,7 @@ module VX_uop_sequencer import
             uop_done   <= 1'b0;
         end else begin
             if (uop_start) begin
+                macro_r    <= input_if.data;
                 uop_active <= 1'b1;
                 uop_ctr    <= UOP_CTR_W'(1);
                 sel_idx_r  <= sel_idx_n;
@@ -214,9 +228,7 @@ module VX_uop_sequencer import
     );
 `endif
 
-    wire uop_hold = is_uop_input && ~uop_active;
-
-    assign output_if.valid = uop_active || (input_if.valid && ~uop_hold);
+    assign output_if.valid = uop_active || (input_if.valid && ~is_uop_input);
     always_comb begin
         if (uop_active) begin
             output_if.data     = uop_data;
@@ -225,7 +237,8 @@ module VX_uop_sequencer import
             output_if.data = input_if.data;
         end
     end
-    assign input_if.ready  = output_if.ready && (uop_active ? uop_done : ~uop_hold);
+    assign input_if.ready = ~uop_active && (is_uop_input || output_if.ready);
+    assign output_last    = ~uop_active || uop_done;
 
 `ifdef DBG_TRACE_PIPELINE
     always @(posedge clk) begin
@@ -243,7 +256,7 @@ module VX_uop_sequencer import
             `TRACE(1, (", rs3="))
             VX_trace_pkg::trace_reg_idx(1, output_if.data.rs3);
             VX_trace_pkg::trace_op_args(1, output_if.data.ex_type, output_if.data.op_type, output_if.data.op_args);
-            `TRACE(1, (", parent=#%0d", input_if.data.uuid))
+            `TRACE(1, (", parent=#%0d", macro_r.uuid))
             `TRACE(1, (" (#%0d)\n", output_if.data.uuid))
         end
     end

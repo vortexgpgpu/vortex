@@ -80,6 +80,11 @@ public:
   // leave every piece of state as it is and send nothing.
   bool settled() const;
 
+  // Warp slots whose register sets fit: num_regs is VX_DCR_KMU_NUM_REGS
+  // ({Ru, Rx}, 0 for every register); warps interleave across the operand
+  // collectors, so each collector holds GPR_ROWS / R and UREG_ROWS / Ru of them.
+  uint32_t fitting_warps(uint32_t num_regs, uint32_t cta_warps) const;
+
 protected:
   void on_reset();
 
@@ -108,6 +113,8 @@ private:
   uint32_t  lmem_capacity_;
   // One-shot latch so an over-capacity kernel reports once instead of per CTA.
   mutable bool lmem_overrun_reported_;
+  mutable bool regs_overrun_reported_;
+  uint32_t  usable_warps_;
 
   // Fixed-stride slot allocation. Every resident CTA gets LMEM base
   // slot × stride, where stride = lmem_slot_pitch(lmem_size) is uniform

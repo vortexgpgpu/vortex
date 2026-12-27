@@ -75,6 +75,8 @@ static_assert(MAX_NUM_REGS >= 32 && MAX_NUM_REGS <= 256 && (MAX_NUM_REGS & (MAX_
 static_assert(MAX_NUM_REGS == 32 || VX_CFG_EXT_RWIN_ENABLED,
               "registers above x31/f31 are reachable only through register windows");
 inline constexpr uint32_t NUM_SRC_REGS    = 3;
+// u registers are never windowed: 32 whatever the per-thread count
+inline constexpr uint32_t UREG_REGS       = 32;
 
 // Register windows: high register bits per encoding field (rd, rs1, rs2, rs3).
 static_assert(!VX_CFG_EXT_TCU_ENABLED || MAX_NUM_REGS >= 64,
@@ -248,6 +250,9 @@ static_assert(VX_CFG_L1_SECTOR_SIZE <= VX_CFG_L2_WORD_SIZE && VX_CFG_L2_WORD_SIZ
               "cache geometry: need L1_SECTOR <= L2_WORD <= L2_SECTOR <= MEM_BLOCK and L3_SECTOR <= MEM_BLOCK");
 
 inline constexpr uint32_t PER_ISSUE_WARPS = VX_CFG_NUM_WARPS / VX_CFG_ISSUE_WIDTH;
+// As the RTL's ISSUE_LOOKAHEAD: past 32 warps per slice a warp issues at most
+// every other cycle.
+inline constexpr bool ISSUE_LOOKAHEAD = (PER_ISSUE_WARPS < 32);
 inline constexpr uint32_t ISSUE_WIS_BITS  = log2ceil(PER_ISSUE_WARPS);
 
 // Frontend slice f owns the warps with wid % VX_CFG_FETCH_WIDTH == f; each has its

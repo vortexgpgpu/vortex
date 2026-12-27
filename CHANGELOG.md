@@ -239,6 +239,45 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   or moves; RV64 singles sign-extend; `mstatus.FS` reads 0; ilp32/lp64. *Why:* one file of up to 256 registers. F/D ISA tests run
   on x registers; OpenCL/HIP/Vulkan await Zfinx pocl/Mesa. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
 
+- **Register windows: up to 256 registers per thread in 32-bit instructions (`VX_CFG_EXT_RWIN_ENABLE`).** Each warp holds a
+  window for each register field (rd, rs1, rs2, rs3); a field value `f` under window `w` names `x(32w + f)`, so x0 is zero only in
+  window 0 and x32, x64, ... are ordinary registers. `vx_rwin` (custom-2, funct7 1) sets the warp's windows; `vx_rpfx` (funct7 2)
+  gives windows to the next instruction only. Decode consumes both, without an issue slot, and fuses them with the next instruction
+  of the fetched line (with the fetch L0; in an 8-byte fetch word without it). `VX_CFG_NUM_RV_REGS` (64, 128 or 256; 256 by default with windows) sizes the register file and the
+  per-warp window state: log2(R) - 5 bits per field. Windows are zero at function entry, calls, returns and trapping instructions,
+  and equal at `vx_split` and `vx_join`. The compiler allocates up to `-riscv-vortex-max-regs` and places the windows; window code is
+  built without linker relaxation. `-riscv-vortex-rwin-prefix` (on by default) uses `vx_rpfx` where it is cheaper than a switch;
+  `-riscv-vortex-rwin-reorder` (off by default), which groups instructions by window, saves little once switches fuse and lengthens
+  dependency chains.
+  See [docs/proposals/register_windows_proposal.md](docs/proposals/register_windows_proposal.md).
+  *Why:* windows match 64-bit encodings within 1% on softmax, epilogue and FFT at 64 and 128 registers, with 5% to 74% less code.
+  *Cost:* 128 registers against 32 at the same warps, without the fetch L0: +5.7% LUTs and +1.9% flip-flops on a 4-warp core, +6.0%
+  and +2.2% on 16 warps over 4 slices, same block RAM; most of it is the scoreboard's busy bit per register row. Logic depth is
+  unchanged with the L0; without it a 4-slice core goes from 14 to 17 levels.
+  *Limits:* the compiler is the LLVM fork's `feature/uniform-register-windows`; CI's prebuilt LLVM cannot build window kernels yet, so the
+  `isa` window cases are marked known issues.
+- **Fetch L0 (`VX_CFG_ICACHE_L0_LINES`, 4 with register windows).** Each fetch slice keeps 4 whole icache lines in a small fully
+  associative buffer; a fetch that hits reaches decode the next cycle instead of after the icache's ~6, delivers up to 16 instructions,
+  into the next line too when the L0 holds it, each taking a free slot of the warp's instruction buffer as it is delivered, and
+  prefetches the next line. While its prefetches miss the icache, it also prefetches 4 lines ahead into the icache, so straight-line
+  code larger than the icache streams in. A
+  `vx_rwin` or `vx_rpfx` fuses with the next word of the line. The slices share one icache port and bank. A warp fetches again only
+  after decode has seen its instruction, so with few warps per slice the icache latency bounded issue.
+  *Why:* with windows and 512 register rows per slice, SimX on compute-bound kernels: -58% to -69% cycles at 2 warps x 256
+  registers, -20% to -41% at 4 x 128 (-29% to -42% with 4 slices); windows then run within 0.9% of ideal 64-bit fetch. The longer
+  runs and the icache prefetch then take a further 10.8% (geomean) off at 2 x 256 and 0.8-0.9% at 4 x 128 and 8 x 64, at 8 dispatch
+  credits; the 64-key sort at 2 x 256 runs 26.7% faster, and the worst point, bigmul at 2 x 256, is +0.9% (warp phase). They cost 224 LUTs and 111 flip-flops per fetch slice (+0.7% of the core)
+  and leave the deepest path at 14 levels.
+  *Cost:* +5.4% LUTs and +3.8% flip-flops on a 1-slice core, no added logic depth. Off without windows, so other configurations do
+  not change.
+- **Zfinx is the only FP model.** FP operands live in the x registers: there are no f registers and no FP loads, stores or
+  moves, and Zfhmin is Zhinxmin (conversions only). There is no F-register option. Combined with windows, integer and FP
+  values share up to 256 registers. Kernels build with `-march=rv32ima_zfinx -mabi=ilp32`, so they need ilp32 C and
+  compiler-rt libraries. The device reports the FPU as `VX_ISA_EXT_ZFINX`; `misa.F` is clear. *Limits:* the TCU,
+  `ldst_matrix` and the RTU intrinsics still name f registers and do not build; the upstream F/D ISA suites do not apply.
+  Per-kernel register counts are `{Ru, Rx}` (`VX_DCR_KMU_NUM_REGS` and the image footer); a warp's register set is its x
+  registers only.
+
 ### Changed
 
 - **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default

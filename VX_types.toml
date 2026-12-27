@@ -152,7 +152,8 @@ VX_DCR_KMU_CLUSTER_DIM_Y= 0x022
 VX_DCR_KMU_CLUSTER_DIM_Z= 0x023
 # TMEM columns a CTA may allocate (tensor-memory builds; 0 = none)
 VX_DCR_KMU_TMEM_COLS    = 0x024
-VX_DCR_KMU_STATE_END    = 0x025
+VX_DCR_KMU_NUM_REGS     = 0x025
+VX_DCR_KMU_STATE_END    = 0x026
 
 # DXA descriptor DCR mapping
 # access pattern:

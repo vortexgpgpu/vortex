@@ -228,6 +228,9 @@ vx_result_t Queue::enqueue_write(Buffer* dst, uint64_t off, const void* host,
             *s = now_ns();
             std::lock_guard<std::mutex> g(enqueue_mu_);
             // Host->device through the CP's DMA engine (CMD_MEM_WRITE).
+            // (FireSim replay capture happens inside cp_submit_mem_write
+            // itself now, so it also covers dev_write's callers -- the
+            // args blob and the module image.)
             r = device_->cp_submit_mem_write(dst->dev_address() + off,
                                              host, sz);
             *e = now_ns();
@@ -399,6 +402,19 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
             if (kernel) kernel->release();
             return VX_ERR_INVALID_VALUE;
         }
+        // Every warp of a CTA holds its registers at once, so a CTA with more
+        // warps than the kernel's register fit can never be admitted whole.
+        if (kernel) {
+            uint32_t fit = 0;
+            r = kernel->max_resident_warps(&fit);
+            if (r == VX_SUCCESS && (block_size + nt - 1) / nt > fit) {
+                r = VX_ERR_INVALID_VALUE;
+            }
+            if (r != VX_SUCCESS) {
+                kernel->release();
+                return r;
+            }
+        }
     }
 
     Command cmd;
@@ -415,6 +431,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
         // paired *_ADDR0/1 / *_ENTRY0/1 DCRs below.
         const bool     has_kernel = (kernel != nullptr);
         const uint64_t kernel_pc  = has_kernel ? kernel->pc() : 0;
+        const uint32_t kernel_regs = has_kernel ? kernel->num_regs() : 0;
         const uint64_t program_pc = has_kernel ? kernel->module()->base_address() : 0;
         // ---- Compute the full KMU descriptor (block_size, warp_step).
         uint64_t num_threads = 0, num_warps = 0;
@@ -488,6 +505,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                 WR(VX_DCR_KMU_STARTUP_ADDR1, program_pc >> 32);
                 WR(VX_DCR_KMU_KERNEL_ENTRY0, kernel_pc & 0xffffffffu);
                 WR(VX_DCR_KMU_KERNEL_ENTRY1, kernel_pc >> 32);
+                WR(VX_DCR_KMU_NUM_REGS,      kernel_regs);
             }
             if (args_staged) {
                 WR(VX_DCR_KMU_STARTUP_ARG0, args_addr & 0xffffffffu);
@@ -830,6 +848,7 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
         // 2) KMU descriptor values (same derivation as vx_enqueue_launch).
         const bool     has_kernel = (rec.kernel != nullptr);
         const uint64_t kernel_pc  = has_kernel ? rec.kernel->pc() : 0;
+        const uint32_t kernel_regs = has_kernel ? rec.kernel->num_regs() : 0;
         const uint64_t program_pc = has_kernel
                                   ? rec.kernel->module()->base_address() : 0;
         uint32_t eff_block[3] = {1, 1, 1};
@@ -856,6 +875,7 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
             put(VX_DCR_KMU_STARTUP_ADDR1, uint32_t(program_pc >> 32));
             put(VX_DCR_KMU_KERNEL_ENTRY0, uint32_t(kernel_pc & 0xffffffffu));
             put(VX_DCR_KMU_KERNEL_ENTRY1, uint32_t(kernel_pc >> 32));
+            put(VX_DCR_KMU_NUM_REGS,      kernel_regs);
         }
         if (st.args_active) {
             put(VX_DCR_KMU_STARTUP_ARG0, uint32_t(st.args_addr & 0xffffffffu));

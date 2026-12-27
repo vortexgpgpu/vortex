@@ -45,6 +45,9 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     output cta_bcast_t              cta_bcast,
     output cta_lane_bcast_t [NUM_LANES-1:0] cta_lane_bcast,
 
+    // register-file layout of the running kernel, to the operand collectors
+    output gpr_layout_t             gpr_layout,
+
     output wire                     busy
 );
     `UNUSED_SPARAM (INSTANCE_ID)
@@ -171,7 +174,8 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // bit drops once the warp is active, so a CTA can reuse a slot its own
     // earlier warp has exited.
     reg  [`VX_CFG_NUM_WARPS-1:0] dispatched_warps;
-    wire [`VX_CFG_NUM_WARPS-1:0] free_warps = ~(active_warps | dispatched_warps);
+    reg  [`VX_CFG_NUM_WARPS-1:0] warp_fits_r;
+    wire [`VX_CFG_NUM_WARPS-1:0] free_warps = ~(active_warps | dispatched_warps) & warp_fits_r;
     wire [NUM_SLICES-1:0]                  slice_ready;
     wire [NUM_SLICES-1:0][NW_WIDTH-1:0]    slice_wid;
     wire [NUM_SLICES-1:0][SLICE_WARPS-1:0] slice_oh;
@@ -280,6 +284,59 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         assign partial_tmask = `VX_CFG_NUM_THREADS'(0);
         assign part_warp_r = 1'b0;
     end
+
+    // -------------------------------------------------------------------------
+    // Register-file occupancy. Warps interleave across the GPR_NC operand
+    // collectors, so warp w takes register set w / GPR_NC of its collector and
+    // fits iff (w / GPR_NC + 1) * R <= GPR_ROWS, tested against a constant per w.
+    // A CTA's own warps are always granted, as a CTA that cannot launch all of
+    // them would never finish. Latched at accept: it holds while the CTA's warps
+    // launch, whatever the bus carries then.
+    // -------------------------------------------------------------------------
+    localparam GPR_NC   = `VX_CFG_ISSUE_WIDTH * `VX_CFG_NUM_OPCS;
+    localparam GPR_ROWS = `VX_CFG_GPR_ROWS;
+    `STATIC_ASSERT ((GPR_ROWS >= GPR_SET_REGS) && ((GPR_ROWS % 4) == 0), ("invalid VX_CFG_GPR_ROWS"))
+    // wide enough for a full set: with windows, 256 registers
+    localparam KREQ_W = `CLOG2(GPR_SET_REGS + 1);
+    wire       kreq_all_regs = (kmu_req.num_regs == '0);
+    wire [KREQ_W-1:0] kreq_r = kreq_all_regs ? KREQ_W'(GPR_SET_REGS) : KREQ_W'(kmu_req.num_regs[7:0]);
+`ifdef VX_CFG_EXT_U_ENABLE
+    // Its uniform registers fit iff (w / GPR_NC + 1) * Ru <= UREG_ROWS.
+    localparam UREG_ROWS = `VX_CFG_UREG_ROWS;
+    `STATIC_ASSERT ((UREG_ROWS >= UREG_REGS) && ((UREG_ROWS % 4) == 0), ("invalid VX_CFG_UREG_ROWS"))
+    wire [8:0] kreq_ru = kreq_all_regs ? 9'(UREG_REGS) : 9'(kmu_req.num_regs[15:8]);
+`else
+    `UNUSED_VAR (kmu_req.num_regs[15:8])
+`endif
+    wire [`VX_CFG_NUM_WARPS-1:0] warp_fits;
+    for (genvar w = 0; w < `VX_CFG_NUM_WARPS; ++w) begin : g_warp_fits
+        wire gpr_fits = (32'(kreq_r) <= 32'(GPR_ROWS / (w / GPR_NC + 1)));
+    `ifdef VX_CFG_EXT_U_ENABLE
+        wire ureg_fits = (32'(kreq_ru) <= 32'(UREG_ROWS / (w / GPR_NC + 1)));
+    `else
+        wire ureg_fits = 1'b1;
+    `endif
+        assign warp_fits[w] = (gpr_fits && ureg_fits) || ((NW_WIDTH+1)'(w) < kmu_num_warps);
+    end
+
+    gpr_layout_t gpr_layout_r;
+    wire layout_load = (state == IDLE) && hdr_fire;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            warp_fits_r          <= '1;
+            gpr_layout_r.size4   <= GPR_SET_W'(GPR_SET_REGS / 4);
+        `ifdef VX_CFG_EXT_U_ENABLE
+            gpr_layout_r.usize4  <= UREG_SET_W'(UREG_REGS / 4);
+        `endif
+        end else if (layout_load) begin
+            warp_fits_r          <= warp_fits;
+            gpr_layout_r.size4   <= GPR_SET_W'(kreq_r >> 2);
+        `ifdef VX_CFG_EXT_U_ENABLE
+            gpr_layout_r.usize4  <= UREG_SET_W'(kreq_ru >> 2);
+        `endif
+        end
+    end
+    assign gpr_layout = gpr_layout_r;
 
     // Warps still to launch, after those latched last cycle, compared with each
     // launch position k as thermometers: block_size_r retires the warps latched

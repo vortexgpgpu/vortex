@@ -63,7 +63,9 @@ Vortex has a 6-stage pipeline:
   - With register windows, apply the warp's windows to the register fields and consume window writes, which never reach the IBuffer
 - **Issue**
   - IBuffer
-    - Store decoded instructions in separate per-warp queues
+    - Store decoded instructions, `IBUF_SIZE` per warp in order, in one RAM per
+      issue slice; per warp only the fields the scoreboard checks are registers
+    - Expand macro-ops into micro-ops, one sequencer per issue slice
   - Scoreboard
     - Track in-use registers
     - Check register use for decoded instructions

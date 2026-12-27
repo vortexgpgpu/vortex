@@ -164,6 +164,7 @@ struct op_string_t {
 enum class RegType {
   None,
   Integer,
+  Uniform,
   Count
 };
 
@@ -179,6 +180,9 @@ inline std::ostream &operator<<(std::ostream &os, const RegType& type) {
   case RegType::None: break;
   case RegType::Integer:
     os << "x";
+    break;
+  case RegType::Uniform:
+    os << "u";
     break;
   default: assert(false);
   }
@@ -1036,6 +1040,7 @@ inline std::ostream &operator<<(std::ostream &os, const ArbiterType& type) {
   case ArbiterType::Matrix:     os << "Matrix"; break;
   case ArbiterType::GreedyRR:   os << "GreedyRR"; break;
   case ArbiterType::GreedyMatrix: os << "GreedyMatrix"; break;
+  case ArbiterType::GreedyMatrix2: os << "GreedyMatrix2"; break;
   default: assert(false);
   }
   return os;

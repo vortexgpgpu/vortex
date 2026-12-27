@@ -265,6 +265,12 @@ void BarrierUnit::on_release_reg(const uint32_t &raw_bar_id) {
   this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
 }
 
+#ifdef VX_CFG_TCU_TMEM_ENABLE
+void BarrierUnit::on_tcu_arrive(const BarReq& req) {
+  this->arrive(req.bar_id, req.arg, req.wid, false);
+}
+#endif
+
 void BarrierUnit::event_release(uint32_t bar_id) {
   bool is_global = (bar_id >> 31);
   auto bar_index = bar_id & 0x7fffffff;

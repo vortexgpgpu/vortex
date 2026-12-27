@@ -31,6 +31,7 @@ import VX_tcu_pkg::*;
 
     input wire              clk,
     input wire              reset,
+    input gpr_layout_t     gpr_layout,
 
     input wire [CORE_ID_WIDTH-1:0] core_id,
     input wire [ISSUE_ISW_W-1:0]   slice_id,
@@ -100,6 +101,9 @@ import VX_tcu_pkg::*;
 `ifdef VX_CFG_TCU_UMMA_ENABLE
     VX_tcu_job_if.block     tcu_job_if,
 `endif
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+    VX_tcu_job_if.block     tcu_job_if,
+`endif
 
     // core-wide warp control and CTA contexts
     VX_warp_shared_if.master warp_shared_if,
@@ -124,6 +128,7 @@ import VX_tcu_pkg::*;
         `SCOPE_IO_BIND  (0)
         .clk             (clk),
         .reset           (reset),
+        .gpr_layout (gpr_layout),
         .slice_id        (slice_id),
     `ifdef PERF_ENABLE
         .issue_perf      (issue_perf),
@@ -193,6 +198,9 @@ import VX_tcu_pkg::*;
     `endif
     `endif
     `ifdef VX_CFG_TCU_UMMA_ENABLE
+        .tcu_job_if           (tcu_job_if),
+    `endif
+    `ifdef VX_CFG_TCU_TMEM_ENABLE
         .tcu_job_if           (tcu_job_if),
     `endif
         .warp_shared_if       (warp_shared_if),

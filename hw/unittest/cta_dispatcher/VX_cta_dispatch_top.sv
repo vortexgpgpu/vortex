@@ -133,10 +133,12 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     // warp record is checked.
     cta_bcast_t                       cta_bcast;
     cta_lane_bcast_t [NUM_LANES-1:0]  cta_lane_bcast;
+    gpr_layout_t                      gpr_layout;
 
     `UNUSED_VAR (cta_PC)
     `UNUSED_VAR (cta_param)
     `UNUSED_VAR (cta_bcast)
+    `UNUSED_VAR (gpr_layout)
 
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_rec
         assign rec_write[l] = cta_lane_bcast[l].warp_write;
@@ -163,6 +165,7 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
         .cta_init      (cta_init),
         .cta_bcast     (cta_bcast),
         .cta_lane_bcast(cta_lane_bcast),
+        .gpr_layout    (gpr_layout),
         .busy          (busy)
     );
 

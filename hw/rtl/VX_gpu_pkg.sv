@@ -149,13 +149,32 @@ package VX_gpu_pkg;
     // Zdinx needs a 64-bit x register: the RV32 register pairs are not built.
     `PACKAGE_ASSERT(`VX_CFG_FLEN <= `VX_CFG_XLEN)
 
-    localparam REG_TYPES = 1;
+    // A warp's set in the GPR banks holds its x registers.
+    localparam GPR_SET_REGS = RV_REGS;
+
+    // Register ids: the x registers, and the uniform registers with U, which
+    // live in the operand collectors outside the GPR banks.
+    localparam REG_TYPE_U = 1;
+    localparam REG_TYPES = 1 + `VX_CFG_EXT_U_ENABLED;
 
     localparam NUM_REGS = (REG_TYPES * RV_REGS);
 
     localparam REG_TYPE_BITS = `LOG2UP(REG_TYPES);
 
     localparam NUM_REGS_BITS = `CLOG2(NUM_REGS);
+
+    // Register-file layout of the running kernel: a warp's set is size4 * 4
+    // rows of x registers, and usize4 * 4 uniform registers (VX_DCR_KMU_NUM_REGS).
+    localparam GPR_SET_W = `CLOG2(GPR_SET_REGS / 4 + 1);
+    // u registers are never windowed: 32 whatever the per-thread count
+    localparam UREG_REGS = 32;
+    localparam UREG_SET_W = `CLOG2(UREG_REGS / 4 + 1);
+    typedef struct packed {
+        logic [GPR_SET_W-1:0] size4;
+    `ifdef VX_CFG_EXT_U_ENABLE
+        logic [UREG_SET_W-1:0] usize4;
+    `endif
+    } gpr_layout_t;
 
     // Generic shadow-register namespace. Each bit is a slot that any
     // instruction class may claim for RAW/WAR hazard tracking via the
@@ -935,6 +954,10 @@ package VX_gpu_pkg;
     localparam ISSUE_ISW_SIZEW = `CLOG2(`VX_CFG_ISSUE_WIDTH + 1);
     localparam ISSUE_ISW_W = `UP(ISSUE_ISW_BITS);
     localparam PER_ISSUE_WARPS = `VX_CFG_NUM_WARPS / `VX_CFG_ISSUE_WIDTH;
+    // With this many warps per issue slice another warp fills the cycle after a
+    // warp issues, so the scoreboard does not check the entry behind the head
+    // ahead of time: a warp issues at most every other cycle.
+    localparam ISSUE_LOOKAHEAD = (PER_ISSUE_WARPS < 32);
     localparam ISSUE_WIS_BITS = `CLOG2(PER_ISSUE_WARPS);
     localparam ISSUE_WIS_W = `UP(ISSUE_WIS_BITS);
 
@@ -1464,6 +1487,14 @@ package VX_gpu_pkg;
         logic [BAR_SIZE_W-1:0] size_m1;   // arrival: participants - 1
     } txbar_t;
 
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+    // tc.commit arrival.
+    typedef struct packed {
+        logic [BAR_ADDR_W-1:0] addr;
+        logic [BAR_SIZE_W-1:0] size_m1;  // arrival count - 1
+    } tcu_bar_t;
+`endif
+
     typedef struct packed {
         logic                         rw;
         logic [VX_DCR_ADDR_WIDTH-1:0] addr;
@@ -1638,6 +1669,7 @@ package VX_gpu_pkg;
     `ifdef VX_CFG_TCU_UMMA_ENABLE
         logic                              tmem;   // TMEM can further restrict CTA admission
     `endif
+        logic [15:0]                       num_regs;  // VX_DCR_KMU_NUM_REGS: {Ru, Rx}, 0 = every register
         kmu_compute_args_t                 args;
     `ifdef KMU_LANE_PAYLOAD_ENABLE
         logic                              has_lane_payload;
@@ -2094,6 +2126,57 @@ package VX_gpu_pkg;
         logic                       fu_lock;
         logic                       fu_unlock;
     } ibuffer_t;
+
+    // What the scoreboard checks for a buffered instruction, kept per warp
+    // beside each buffer entry; the instruction itself sits in the issue
+    // slice's shared buffer storage.
+    typedef struct packed {
+        logic [EX_BITS-1:0]         ex_type;
+        logic                       wb;
+        logic [NUM_XREGS-1:0]       rd_xregs;
+        logic [NUM_XREGS-1:0]       wr_xregs;
+        logic [NUM_SRC_OPDS-1:0]    used_rs;
+        logic [NUM_REGS_BITS-1:0]   rd;
+        logic [NUM_REGS_BITS-1:0]   rs1;
+        logic [NUM_REGS_BITS-1:0]   rs2;
+        logic [NUM_REGS_BITS-1:0]   rs3;
+        logic                       fu_lock;
+        logic                       fu_unlock;
+    `ifdef TCU_ISSUE_LOCK_ENABLE
+        // the TCU issue lock tells a WG_COMMIT from a WGMMA uop
+        logic [INST_OP_BITS-1:0]    op_type;
+    `endif
+    `ifdef SIMULATION
+        // names a stalled head in the scoreboard's trace and timeout
+        logic [UUID_WIDTH-1:0]      uuid;
+        logic [PC_BITS-1:0]         PC;
+        logic [`VX_CFG_NUM_THREADS-1:0] tmask;
+    `endif
+    } ibuf_hz_t;
+
+    function automatic ibuf_hz_t to_ibuf_hz(input ibuffer_t ibf);
+        ibuf_hz_t hz;
+        hz.ex_type   = ibf.ex_type;
+        hz.wb        = ibf.wb;
+        hz.rd_xregs  = ibf.rd_xregs;
+        hz.wr_xregs  = ibf.wr_xregs;
+        hz.used_rs   = ibf.used_rs;
+        hz.rd        = ibf.rd;
+        hz.rs1       = ibf.rs1;
+        hz.rs2       = ibf.rs2;
+        hz.rs3       = ibf.rs3;
+        hz.fu_lock   = ibf.fu_lock;
+        hz.fu_unlock = ibf.fu_unlock;
+    `ifdef TCU_ISSUE_LOCK_ENABLE
+        hz.op_type   = ibf.op_type;
+    `endif
+    `ifdef SIMULATION
+        hz.uuid  = ibf.uuid;
+        hz.PC    = ibf.PC;
+        hz.tmask = ibf.tmask;
+    `endif
+        return hz;
+    endfunction
 
     // The uop sequencer's issue hint: fu_lock on a sequence's first uop,
     // fu_unlock on its last, both on a lone instruction. A uop with neither

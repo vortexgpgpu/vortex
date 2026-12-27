@@ -12,7 +12,9 @@
 #include <vector>
 #include <vortex2.h>
 
+#ifndef FLOAT_ULP
 #define FLOAT_ULP 10
+#endif
 #define MAX_ERRORS 100
 
 // fp32 output from fp16, bf16 or tf32 inputs: the error against the reference

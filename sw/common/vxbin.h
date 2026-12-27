@@ -21,7 +21,8 @@
 //     [relocs : N x u32 image offset][N : u32][tls_size : u32]
 //     [align : u32][flags : u32]['VXLAYOUT']
 //   [VXSYMTAB trailer]                                         optional
-//     [names][N x {name_off : u32, name_len : u16, pad : u16, pc : u64}]
+//     [names][N x {name_off : u32, name_len : u16, regs : u16, pc : u64}]
+//     regs: {Ru:4, Rx:6} in units of 4 registers; 0 = every register
 //     [N : u32]['VXSYMTAB']
 //   [VXREGS trailer]                                           optional
 //     [named : u32][built_for : u32][version : u32]['VXREGS\0\0']
@@ -46,6 +47,7 @@ struct VxImage {
   struct Symbol {
     std::string name;
     uint64_t    pc;
+    uint16_t    regs;
   };
 
   uint64_t link_base = 0;
@@ -147,7 +149,8 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
       img->symbols.push_back({
         std::string(reinterpret_cast<const char*>(names + load<uint32_t>(e + 0)),
                     load<uint16_t>(e + 4)),
-        load<uint64_t>(e + 8)
+        load<uint64_t>(e + 8),
+        load<uint16_t>(e + 6)
       });
     }
   }
