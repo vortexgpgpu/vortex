@@ -142,11 +142,15 @@ static constexpr uint32_t GPR_ALIGN = (VX_CFG_NUM_GPR_BANKS > 4) ? VX_CFG_NUM_GP
 
 static_assert(VX_CFG_GPR_ROWS >= GPR_SET_REGS && VX_CFG_GPR_ROWS % GPR_ALIGN == 0 && GPR_SET_REGS % GPR_ALIGN == 0, "invalid VX_CFG_GPR_ROWS");
 
+uint32_t CtaDispatcher::set_regs(uint32_t num_regs) {
+  if (num_regs == 0 || num_regs > GPR_SET_REGS) {
+    return GPR_SET_REGS;
+  }
+  return (num_regs + GPR_ALIGN - 1) / GPR_ALIGN * GPR_ALIGN;
+}
+
 uint32_t CtaDispatcher::fitting_warps(uint32_t num_regs) const {
-  // 0 is every register (the KMU refuses a count above the set); a warp
-  // takes whole units of GPR_ALIGN registers
-  uint32_t regs = (num_regs == 0) ? GPR_SET_REGS : (num_regs + GPR_ALIGN - 1) / GPR_ALIGN * GPR_ALIGN;
-  uint32_t fit = (VX_CFG_GPR_ROWS / regs) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS);
+  uint32_t fit = (VX_CFG_GPR_ROWS / set_regs(num_regs)) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS);
   if (fit > num_warps_) {
     fit = num_warps_;
   }
@@ -241,12 +245,13 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     // they must fit the register file: the runtime refuses a larger launch, and
     // the dispatcher never places a warp past the fit, where its registers
     // would overlap another warp's (the RTL asserts the same).
-    // A new register count takes effect only on a drained core (the command
-    // processor drains the GPU between launches): a warp of the previous
-    // kernel still running would keep registers the new layout gives away.
-    VX_ASSERT(next.num_regs == cur_num_regs_ || (active_warps.none() && !core_->instrs_pending()),
-              "the register count changed from " << cur_num_regs_ << " to " << next.num_regs
-                                                 << " on a core that had not drained");
+    // A new register layout (the set, and with it the fit) takes effect only
+    // on a drained core (the command processor drains the GPU between
+    // launches): a warp of the previous kernel still running would keep
+    // registers the new layout gives away.
+    VX_ASSERT(set_regs(next.num_regs) == set_regs(cur_num_regs_) || (active_warps.none() && !core_->instrs_pending()),
+              "the register set changed from " << set_regs(cur_num_regs_) << " to " << set_regs(next.num_regs)
+                                               << " registers on a core that had not drained");
     cur_num_regs_ = next.num_regs;
     usable_warps_ = fitting_warps(next.num_regs);
     {
@@ -255,7 +260,7 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
       if (launch_warps > usable_warps_) {
         std::cerr << "Error: a launch of " << launch_warps << " warps (CTA of "
                   << cta_warps << ", cluster of " << k << ") at "
-                  << ((next.num_regs == 0) ? GPR_SET_REGS : next.num_regs)
+                  << set_regs(next.num_regs)
                   << " registers exceeds the " << usable_warps_
                   << " warps the register file holds" << std::endl;
         std::abort();

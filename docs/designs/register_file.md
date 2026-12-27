@@ -146,7 +146,8 @@ CTAs, and `VX_raster_launch` takes the image's count from the same DCR.
 The KMU latches `VX_DCR_KMU_NUM_REGS` into the launch request
 (`kmu_req.num_regs`). A value of 0, or above `NUM_RV_REGS` (which the
 runtime refuses), becomes the whole set, so a warp never gets fewer rows
-than its kernel names; a simulation assertion flags the second case.
+than its kernel names. SimX saturates it the same way, so a DCR write never
+stops either simulator.
 
 ### 3.5 ⑤ CTA dispatcher: fit and layout
 

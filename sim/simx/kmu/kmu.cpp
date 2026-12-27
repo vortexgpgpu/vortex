@@ -102,14 +102,10 @@ void Kmu::dcr_write(uint32_t addr, uint32_t value) {
     break;
   case VX_DCR_KMU_NUM_REGS:
     // The x registers per thread of the launch's kernel, 0 for every register.
-    // A count above the device's has no rows to run in: the runtime refuses
-    // one, and the RTL asserts (and saturates it to every register).
-    if (value > MAX_NUM_REGS) {
-      std::cerr << "Error: VX_DCR_KMU_NUM_REGS " << value << " exceeds the "
-                << MAX_NUM_REGS << " registers per thread" << std::endl;
-      std::abort();
-    }
-    num_regs_ = value;
+    // A count above the device's saturates to every register, never fewer
+    // rows than the kernel names (VX_gpu_pkg's kmu_num_regs); the runtime
+    // refuses such a kernel before it is launched.
+    num_regs_ = (value == 0 || value > MAX_NUM_REGS) ? MAX_NUM_REGS : value;
     break;
   case VX_DCR_KMU_BLOCK_SIZE:    block_size_   = value; break;
   case VX_DCR_KMU_WARP_STEP_X:   warp_step_[0] = value; break;

@@ -173,12 +173,6 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
         ("%t: %s: a CTA TMEM budget of %0d columns exceeds the %0d of a core", $time, INSTANCE_ID, dcr_tmem_cols, `VX_CFG_TCU_TMEM_COLS))
 `endif
 
-    // A register count above the device's has no rows to run in: the runtime
-    // refuses one, and the KMU saturates it to every register (kmu_num_regs).
-    `RUNTIME_ASSERT (~(dcr_req_valid && dcr_req_rw && (dcr_req_addr == `VX_DCR_KMU_NUM_REGS))
-                     || (32'(dcr_req_data) <= 32'(GPR_SET_REGS)),
-        ("%t: %s: VX_DCR_KMU_NUM_REGS %0d exceeds the %0d registers per thread", $time, INSTANCE_ID, dcr_req_data, GPR_SET_REGS))
-
     // DCR write logic
     always_ff @(posedge clk) begin
         if (reset) begin
