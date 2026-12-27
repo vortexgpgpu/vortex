@@ -485,14 +485,12 @@ void kernel_bar(kernel_arg_t* __UNIFORM__ arg) {
 	uint32_t count = arg->task_size;
 	uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
 	uint32_t num_threads = vx_num_threads();
-	uint32_t num_warps = vx_num_warps();
 
 	auto src0_ptr = (uint32_t*)arg->src0_addr;
 	auto dst_ptr  = (uint32_t*)arg->dst_addr;
 
 	// the block's first warp fills every word of the block while the other
-	// warps go straight to the barrier (a block fills a core, so the block's
-	// warps are the core's warps)
+	// warps go straight to the barrier
 	if (threadIdx.x < num_threads) {
 		uint32_t offset = blockIdx.x * blockDim.x * count;
 		for (uint32_t i = threadIdx.x, n = blockDim.x * count; i < n; i += num_threads) {
@@ -503,8 +501,10 @@ void kernel_bar(kernel_arg_t* __UNIFORM__ arg) {
 	// memory fence
 	vx_fence();
 
-	// local barrier
-	vx_barrier(0, num_warps);
+	// the block's barrier: its own id and warp count. The block holds the
+	// warps the kernel's registers fit, which on a smaller register file are
+	// fewer than the core's, and another block may share the core.
+	__syncthreads();
 
 	// update this task's words
 	for (uint32_t i = 0; i < count; ++i) {
