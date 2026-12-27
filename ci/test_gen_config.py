@@ -395,3 +395,40 @@ def test_the_zero_gate_requires_the_tfr_fedp(engine):
     with pytest.raises(ValueError, match="VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_FEDP_TYPE=TFR"):
         gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_{engine}", xlen=32)
     gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_TFR", xlen=32)
+
+
+
+def _csr_config(tmp_path, body):
+    path = tmp_path / "VX_types.toml"
+    path.write_text(body)
+    return str(path)
+
+
+def test_a_csr_address_is_rejected_when_reused(tmp_path):
+    same = _csr_config(tmp_path, "[csr_cta]\nVX_CSR_A = 0xCE5\nVX_CSR_B = 0xCE5\n")
+    with pytest.raises(ValueError, match=r"\[csr_cta\] VX_CSR_B = 0xce5 is the address of \[csr_cta\] VX_CSR_A"):
+        gc._load_config(same)
+    across = _csr_config(tmp_path, "[csr_gpgpu]\nVX_CSR_A = 0xCE5\n[csr_cta]\nVX_CSR_B = 0xCE5\n")
+    with pytest.raises(ValueError, match=r"\[csr_cta\] VX_CSR_B = 0xce5 is the address of \[csr_gpgpu\] VX_CSR_A"):
+        gc._load_config(across)
+    gc._load_config(_csr_config(tmp_path, "[csr_gpgpu]\nVX_CSR_A = 0xCE5\n[csr_cta]\nVX_CSR_B = 0xCE6\n"))
+
+
+def test_only_the_mpm_classes_alias_each_other(tmp_path):
+    gc._load_config(_csr_config(tmp_path, "[csr_mpm_core]\nVX_CSR_A = 0xB03\n[csr_mpm_tex]\nVX_CSR_B = 0xB03\n"))
+    clash = _csr_config(tmp_path, "[csr_mpm_core]\nVX_CSR_A = 0xB03\n[csr_cta]\nVX_CSR_B = 0xB03\n")
+    with pytest.raises(ValueError, match=r"\[csr_cta\] VX_CSR_B = 0xb03 is the address of \[csr_mpm_core\] VX_CSR_A"):
+        gc._load_config(clash)
+    reverse = _csr_config(tmp_path, "[csr_cta]\nVX_CSR_A = 0xB03\n[csr_mpm_core]\nVX_CSR_B = 0xB03\n")
+    with pytest.raises(ValueError, match=r"\[csr_mpm_core\] VX_CSR_B = 0xb03 is the address of \[csr_cta\] VX_CSR_A"):
+        gc._load_config(reverse)
+
+
+def test_an_mpm_class_does_not_reuse_its_own_address(tmp_path):
+    same = _csr_config(tmp_path, "[csr_mpm_core]\nVX_CSR_A = 0xB03\nVX_CSR_B = 0xB03\n")
+    with pytest.raises(ValueError, match=r"\[csr_mpm_core\] VX_CSR_B = 0xb03 is the address of \[csr_mpm_core\] VX_CSR_A"):
+        gc._load_config(same)
+
+
+def test_the_repository_csr_addresses_are_unique():
+    gc._load_config(os.path.join(REPO, "VX_types.toml"))
