@@ -3931,7 +3931,10 @@ private:
 // VX_stream_omega. Their order determines which DXA beats can share a row.
 class CacheRspOmega {
 public:
-  CacheRspOmega(Cache *owner, uint32_t banks, uint32_t ports, uint32_t crsq)
+  // `stream_bufs`: the cache has no non-cacheable layer, so VX_cache gets
+  // CORE_OUT_BUF 3 (2 behind a shared cluster) instead of the 1 VX_cache_wrap
+  // gives it in front of the bypass.
+  CacheRspOmega(Cache *owner, uint32_t banks, uint32_t ports, uint32_t crsq, bool stream_bufs)
       : flush_(owner, 2)
       , port_bits_(log2ceil(ports))
       , stages_(omega_stages(banks, ports))
@@ -3939,9 +3942,11 @@ public:
       , last_(stages_ * width_, 1) {
     flush_.set_registered_ready(true);
     links_.emplace_back(owner, banks, crsq);
-    // VX_cache_wrap uses a pipe register before the bypass. With three
-    // or more stages VX_stream_omega registers ready on the inner links.
-    const bool skid = stages_ >= 3;
+    // Before the bypass VX_cache_wrap asks for a pipe register (OUT_BUF 1),
+    // and with three or more stages VX_stream_omega registers ready on the
+    // inner links. Without the bypass every switch has a two-entry stream
+    // buffer with a registered ready (OUT_BUF 3 or 2).
+    const bool skid = stream_bufs || stages_ >= 3;
     for (uint32_t s = 1; s < stages_; ++s) {
       links_.emplace_back(owner, width_, skid ? 2 : 1);
       for (auto &q : links_.back()) {
@@ -4167,7 +4172,7 @@ public:
     } else if (num_banks > 2 || config_.num_inputs > 2) {
       // a staged network past two ports on either side, as every cache that
       // does not merge reads builds it; its switches register their outputs
-      omega_.emplace(simobject, num_banks, config_.num_inputs, crsq);
+      omega_.emplace(simobject, num_banks, config_.num_inputs, crsq, !use_nc_arb());
       bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 1);
     } else if (config_.core_out_buf) {
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel, 0,
