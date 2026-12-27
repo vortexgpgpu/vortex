@@ -26,6 +26,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Warp occupancy](docs/designs/register_file.md) (`VX_CFG_GPR_ROWS`, `VX_DCR_KMU_NUM_REGS`, `VX_CSR_RESIDENT_WARPS`).**
   A smaller file keeps resident the warps whose registers fit at the kernel's count; `VX_ERR_OUT_OF_RESOURCES`, occupancy APIs.
   *Why:* Occupancy follows registers per thread, as on a GPU: `h100`/`a100` hold 8 to 64 warps in the parts' 64K registers.
+- **Register-file caps (`VX_CAPS_REG_FILE_ROWS`, `VX_CAPS_REG_FILE_PARTS`, `VX_CAPS_REG_FILE_ALIGN`; `GPU_RF_CAPS` 0x038).**
+  Rows per partition, partitions per core and the allocation unit: a set takes whole rows of every bank, `max(4, banks)`.
+  *Why:* The runtime sizes occupancy as the dispatcher does; 8-bank files (`h200s`, 256 registers, 512 rows) elaborate again.
+- **SimX register hazard check (`VX_CFG_SB_HAZARD_CHECK_ENABLE`, off).** SimX aborts when an instruction issues while a
+  register it names has a write in flight. *Why:* A check on the sectored scoreboard and the register-group paths; no RTL.
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.
@@ -450,6 +455,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
   illegal instruction; Zfinx and Zdinx replace them: `LW`/`SW` move FP values. *Why:* One register file for integer and FP
   values, so register windows extend a single file; the F/D ISA tests run on x registers.
+- **Double precision at XLEN 32 (`VX_CFG_EXT_D_ENABLE`).** Zdinx keeps a double in one x register, so D needs XLEN 64; a config
+  check rejects it at XLEN 32. *Why:* Neither model builds the RV32 register pairs: D at XLEN 32 computed in 32-bit registers.
 - **Fetch groups (`VX_CFG_ICACHE_L0_FETCH_GROUP=2`).** The knob must be 1: register windows fetch an aligned 8-byte word that
   hands decode a window write and its instruction together. *Why:* Every build has windows, and the two paths share the word.
 
