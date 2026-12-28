@@ -28,14 +28,15 @@ import subprocess
 import sys
 
 SLASH = ("sv", "vh", "v", "cpp", "cc", "c", "h", "hpp", "cl")
-HASH = ("py", "sh", "mk")
+HASH = ("py", "sh", "mk", "yaml", "yml")
 PATHS = ["hw", "sim", "sw", "tests", "kernel", "runtime", "ci", "Makefile", "*.mk"]
 EXCLUDE = ("third_party/",)
 VENDORED = ("nlohmann_json.hpp", "stb_image.h")
 
 CHECKS = [
     ("a PR, issue or bug number",
-     re.compile(r"\b(?:PR|pull request|issue|bug|ticket)\s*#?\s*\d+|(?<![\w&])#\d{3,}\b", re.I)),
+     re.compile(r"\b(?:PR|pull request|issue|bug|ticket)\s*#?\s*\d+|(?<![\w&])#\d{3,}\b"
+                r"|\b[\w.-]+/[\w.-]+#\d+\b", re.I)),
     ("the fix it was",
      re.compile(r"\b(?:before|after|since|with) (?:the|this) fix\b|\bfix(?:es|ed)? for (?:PR|issue|bug)\b", re.I)),
     ("change history",
