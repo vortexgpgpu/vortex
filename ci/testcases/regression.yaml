@@ -264,6 +264,22 @@ tests:
   - 64
   shape:
     threads: 4
+# Same-thread order around a wide load: a thread's store, then its wide load of
+# the same stack word, with the D-cache's ports unevenly backed up (32 threads,
+# 16 warps, two issue slots, a link ahead of the L1). A layout that puts a
+# thread's slots on another channel's port reads the old value.
+- id: ldst-wide-order
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: ldst_wide
+  configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_L1_LINK_LATENCY=2
+  xlen:
+  - 64
+  shape:
+    threads: 32
+    warps: 16
 # Half-width ALU, FPU and LSU: each lane gather commits an instruction's two
 # passes in one beat, and the last block of each row runs half masked.
 - id: mixfu-lanes
