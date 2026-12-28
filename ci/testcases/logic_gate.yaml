@@ -315,6 +315,18 @@ builds:
   configs: -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512
   interfaces: VX_core
 
+# The core with the default front end: C off, so fetch builds the 8-byte word
+# that fuses a window write with the next instruction, the L0's second
+# predecode bit and the decode's second-word select.
+- id: core_noc
+  platforms: [fpga]
+  group: core
+  dut: core
+  profile: fullgpu64
+  xlen: 64
+  configs: -DVX_CFG_EXT_C_DISABLE
+  interfaces: VX_core
+
 # Warp-wide local memory: the one pass engine's block arbitration, the
 # single-ported banks, and the atomic logic, with the row engines, the tensor
 # read port and word-granular store merging the sim_gate image leaves off.
