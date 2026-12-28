@@ -25,10 +25,16 @@ tests:
 - {id: wmma-fp16, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DITYPE=fp16 -DOTYPE=fp32}
 - {id: wmma-mxfp8, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DITYPE=mxfp8 -DOTYPE=fp32}
 - {id: wmma-sparse, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DSPARSE=1}
+# SimX and rtlsim agree on this kernel's instructions, but its cycle gap swings
+# with K and code layout in both models (on master: -4.3 % at K 64, -0.2 % at
+# 128, -12.3 % at 192), so the cycle parity is reported, not gated, until
+# vortexgpgpu/vortex#967 is resolved. Instructions and rtlsim cycles against
+# the baseline stay gated.
 - id: wgmma-fp16
   app: sgemm_tcu_wg
   args: -m 128 -n 128 -k 128
   configs+: -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32
+  parity_cycles: report
 - id: wgmma-int8
   app: sgemm_tcu_wg
   args: -m 64 -n 64 -k 64
