@@ -1,7 +1,7 @@
 {
   "sim_variants:bar-vis-scoped:rtlsim": {
     "64": {
-      "config_hash": "1b12fb08b9dab367",
+      "config_hash": "7ea6813f90d1936a",
       "cycles": 30859,
       "instrs": 16616
     },
@@ -34,7 +34,7 @@
   },
   "sim_variants:umma-dsp:rtlsim": {
     "64": {
-      "config_hash": "9113759806a9a46f",
+      "config_hash": "109e515cb4975366",
       "cycles": 8655,
       "instrs": 1617
     },
@@ -45,7 +45,7 @@
   },
   "sim_variants:umma-fp16:rtlsim": {
     "64": {
-      "config_hash": "899520b14a4cbbf7",
+      "config_hash": "b88afd590cd56537",
       "cycles": 7980,
       "instrs": 1617
     },
@@ -56,7 +56,7 @@
   },
   "sim_variants:umma-sparse:rtlsim": {
     "64": {
-      "config_hash": "2e21ec8bab64c370",
+      "config_hash": "dbe30f4d2c6f1849",
       "cycles": 8476,
       "instrs": 2247
     },

@@ -1,7 +1,7 @@
 {
   "sim_tensor:dxa_copy:rtlsim": {
     "64": {
-      "config_hash": "62a5ae71a1d5c19a",
+      "config_hash": "9ad275c6f148ee8c",
       "cycles": 6264,
       "instrs": 1553
     },
@@ -12,7 +12,7 @@
   },
   "sim_tensor:wgmma-dxa-mcast:rtlsim": {
     "64": {
-      "config_hash": "b442842a86ef8418",
+      "config_hash": "78530b94677c344b",
       "cycles": 23211,
       "instrs": 9104
     },
@@ -23,7 +23,7 @@
   },
   "sim_tensor:wgmma-dxa:rtlsim": {
     "64": {
-      "config_hash": "e92e6945feb7c961",
+      "config_hash": "79485bae2174d317",
       "cycles": 22322,
       "instrs": 9586
     },
@@ -34,7 +34,7 @@
   },
   "sim_tensor:wgmma-fp16:rtlsim": {
     "64": {
-      "config_hash": "99aac709a2322207",
+      "config_hash": "6bea8154ac1ce19a",
       "cycles": 30547,
       "instrs": 18868
     },
@@ -45,7 +45,7 @@
   },
   "sim_tensor:wgmma-int8:rtlsim": {
     "64": {
-      "config_hash": "500ecfddb5550ab0",
+      "config_hash": "4c5e9104a9302576",
       "cycles": 6622,
       "instrs": 4944
     },
@@ -56,7 +56,7 @@
   },
   "sim_tensor:wgmma-sparse-dxa:rtlsim": {
     "64": {
-      "config_hash": "b0123191c0b2e15b",
+      "config_hash": "89abc9875b7fb7b8",
       "cycles": 45982,
       "instrs": 12854
     },
@@ -67,7 +67,7 @@
   },
   "sim_tensor:wmma-fp16:rtlsim": {
     "64": {
-      "config_hash": "da9cab54d8b9583e",
+      "config_hash": "8589fe72b3878f2a",
       "cycles": 13446,
       "instrs": 24736
     },
@@ -78,7 +78,7 @@
   },
   "sim_tensor:wmma-mxfp8:rtlsim": {
     "64": {
-      "config_hash": "2a6288b171546265",
+      "config_hash": "178a516306022400",
       "cycles": 12203,
       "instrs": 16416
     },
@@ -89,7 +89,7 @@
   },
   "sim_tensor:wmma-sparse:rtlsim": {
     "64": {
-      "config_hash": "d05fac1d68b85241",
+      "config_hash": "83cbe6023598665b",
       "cycles": 12931,
       "instrs": 19744
     },
