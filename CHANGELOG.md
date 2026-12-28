@@ -252,7 +252,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   on both drivers. It covers `rwin-icache-miss` (code larger than the I-cache at 256 registers), now removed.
 - **32 registers (`VX_CFG_NUM_RV_REGS=32`), without register windows.** 4-byte fetch, no window state; `vx_rwin`/`vx_rpfx`
   trap as illegal. TCU, wide and matrix loads/stores need 64 or more. *Why:* -583 LUT, -331 FF vs 64 registers (Beacon `core`);
-  SimX regression vs master, Σ cycles -2.0% (XLEN 32), -0.3% (XLEN 64); int and FP share registers (`intfp_mix` 2.7x).
+  SimX regression vs master, Σ cycles -2.0% (XLEN 32), -0.3% (XLEN 64); int and FP share registers (`intfp_mix` 2.7x the cycles).
 
 ### Changed
 
@@ -271,11 +271,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Sectored scoreboard](docs/designs/register_file.md#37--scoreboard).** At 256 registers a warp tracks writes in flight in
   12 entries of 8 registers; up to 128, busy bits. The table is sized from the register count, with no knob. *Why:* 241 um^2
   per warp against 337 for 256 busy bits (ASAP7), same rtlsim cycles; the bits were about 90% of the 256-register area.
-- **[Toolchain v3.0.15](docs/building_toolchain.md) (`TOOLCHAIN_REV`).** LLVM with register windows, groups and the register
-  note, and a scheduling model in issue slots with the structured-CFG and fetch-parity fixes; Zfinx musl and compiler-rt;
-  PoCL, chipStar and Mesa for ilp32/lp64 and the device's count. *Why:* This tree's kernels need it; the known-issue marks
-  of the OpenCL, HIP, Vulkan and TFU cases it fixes are gone; against master at 64 registers, SimX geomean cycles drop
-  4.6 % (x32) and 3.1 % (x64) on the regression suite and 8.7 % and 5.5 % on OpenCL.
+- **[Toolchain v3.0.15](docs/building_toolchain.md#toolchain-v3015) (`TOOLCHAIN_REV`).** LLVM with register windows,
+  register groups, the register note and an issue-slot scheduling model; frontends for Zfinx. *Why:* SimX geomean cycles vs
+  master at 64 registers: -4.6 % (x32) and -3.1 % (x64) on the regression suite, -8.7 % and -5.5 % on OpenCL.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.
@@ -469,16 +467,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   values, so register windows extend a single file; the F/D ISA tests run on x registers.
 - **Double precision at XLEN 32 (`VX_CFG_EXT_D_ENABLE`).** Zdinx keeps a double in one x register, so D needs XLEN 64; a config
   check rejects it at XLEN 32. *Why:* Neither model builds the RV32 register pairs: D at XLEN 32 computed in 32-bit registers.
-- **Fetch groups (`VX_CFG_ICACHE_L0_FETCH_GROUP`, added earlier in this release).** The knob and its fetch, decode, scheduler
-  and SimX paths are gone; `--perf` still prints `ifetches`. *Why:* Register windows fetch an 8-byte word of their own and fuse
-  a window write with the instruction after it; the group's pair delivery cannot share that word, and no profile enabled it.
+- **Fetch groups (`VX_CFG_ICACHE_L0_FETCH_GROUP`, added earlier in this release)** and their paths are gone. *Why:* Windows
+  fetch an 8-byte word that fuses a window write with the next instruction; group pairs cannot share it; no profile used it.
 
 ### Fixed
 
-- **SimX: a write-back cache admits core requests as the RTL does (`g_mreq_resv`, lazy queue).** A chain that may park keeps
-  its fill's writeback reservation, the push bound counts what the RTL's registers hold, and a root the pipe queues this
-  cycle holds admission off from the next. *Why:* SimX admitted requests the RTL holds; demo at 16 warps ran 4.6 % fast
-  (24098 vs 25260 cycles), now 25257.
+- **SimX: a write-back cache admits core requests as the RTL does.** A parked chain keeps its fill's writeback reservation, and
+  the push bound and the queue's almost-full flag see the RTL's register delays. *Why:* SimX admitted requests the RTL holds:
+  demo at 256 registers in a packed file ran 4.6 % fast (24,098 vs 25,260 rtlsim cycles), now 25,257.
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.

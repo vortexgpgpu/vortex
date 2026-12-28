@@ -29,6 +29,18 @@ The components covered here are:
 15. [Foldsim](#15-foldsim) — FAME-5 simulator compiler of `hw/syn/foldsim`, built on CIRCT (optional)
 16. [Beacon](#16-beacon) — logic-level and area screen of `ci/logic_gate.py` and the `<dut>-beacon` targets, built on CIRCT (optional)
 
+## Toolchain v3.0.15
+
+`TOOLCHAIN_REV=v3.0.15` (see [VERSION](../VERSION)) is the toolchain this tree's kernels need:
+
+| component | what it carries |
+|---|---|
+| LLVM (`vortex_3.x`, [§3](#3-llvm-for-vortex)) | register windows up to 256 registers, the TCU and wide/matrix register groups, the `.note.vortex` register count, and a scheduling model in issue slots with the structured-CFG TailDuplicator and fetch-parity fixes |
+| musl, compiler-rt ([§4](#4-compiler-rt-for-vortex), [§5](#5-musl-libc-for-vortex)) | Zfinx (ilp32) and Zdinx (lp64) builds, without a register count, so they serve every count |
+| PoCL, chipStar, Mesa ([§6](#6-pocl-for-vortex), [§7](#7-chipstar-hip-host-runtime), [§9](#9-mesa-for-vortex-vulkan)) | the Zfinx ABI (ilp32/lp64) and the device's register count, passed to the compiler and kept in the kernel cache key |
+
+With it the OpenCL, HIP, Vulkan and TFU cases need no known-issue mark.
+
 ---
 
 ## Prerequisites
