@@ -70,7 +70,7 @@ The regression, kernel, graphics and MPI makefiles compile kernels with `-mllvm 
 
 `tests/regression/kernel_regs` prints the resident warps the runtime computes and the count the hardware reports (`VX_CSR_RESIDENT_WARPS`); `KERNEL_WIN=<w>` builds its kernel to name the registers of windows 0 to `w` (the CI cases `kernel-regs-fit`, `kernel-regs-256-fit`, `kernel-regs-256-b2b`). A launch whose CTA, or cluster of CTAs, does not fit returns `VX_ERR_OUT_OF_RESOURCES`.
 
-To check that no instruction issues while a register it names has a write in flight, run SimX with `CONFIGS="-DVX_CFG_SB_HAZARD_CHECK_ENABLE"`: it aborts at the first such issue.
+A debug build of SimX (`./ci/blackbox.sh --debug=<level>`, or `DEBUG=<level>` to its make) checks that no instruction issues while a register it names has a write in flight: it aborts at the first such issue. A release build does not check.
 
 Keep smoke and regression runs lean: enable debug or perf collection only for a debug or measurement run.
 

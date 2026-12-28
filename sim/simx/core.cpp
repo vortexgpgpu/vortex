@@ -1688,12 +1688,10 @@ public:
     this->print_rwin_stats();
   }
 
-  // With the scoreboard hazard check (VX_CFG_SB_HAZARD_CHECK_ENABLE, debug):
-  // stall cycles by cause, summed over warps, and the table peak.
+  // In a debug build, which checks the scoreboard for missed hazards: stall
+  // cycles by cause, summed over warps, and the table peak.
   void print_sb_stats() const {
-    if (!VX_CFG_SB_HAZARD_CHECK_ENABLED) {
-      return;
-    }
+#ifndef NDEBUG
     const auto &s = scoreboard_->stats();
     std::ostringstream line;
     line << "sb-stats: " << simobject_->name()
@@ -1702,6 +1700,7 @@ public:
          << " table_peak=" << s.table_peak
          << " instrs=" << perf_stats_.instrs << " cycles=" << perf_stats_.cycles;
     std::cout << line.str() << std::endl;
+#endif
   }
 
   void print_rwin_stats() const {

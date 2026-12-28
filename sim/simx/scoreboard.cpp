@@ -302,7 +302,7 @@ std::vector<Scoreboard::reg_use_t> Scoreboard::get_uses(instr_trace_t* trace) co
 }
 
 void Scoreboard::check_hazards(const instr_trace_t *trace) const {
-  if (!VX_CFG_SB_HAZARD_CHECK_ENABLED || !this->bits_busy(trace)) {
+  if (!this->bits_busy(trace)) {
     return;
   }
   // The owners' traces may have retired: name the registers only.
@@ -331,7 +331,9 @@ void Scoreboard::check_hazards(const instr_trace_t *trace) const {
 }
 
 void Scoreboard::reserve(instr_trace_t* trace) {
+#ifndef NDEBUG
   this->check_hazards(trace);
+#endif
   if (!trace->wb) {
     return;
   }

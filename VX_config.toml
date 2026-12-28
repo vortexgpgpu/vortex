@@ -339,8 +339,6 @@ VX_CFG_BAR_ARRIVE_TX_ENABLE = false
 VX_CFG_SB_TABLE_SIZE = "expr: ($VX_CFG_NUM_RV_REGS <= 128) * ($VX_CFG_NUM_RV_REGS // 8) + ($VX_CFG_NUM_RV_REGS > 128) * 12"
 # Registers per table entry: an aligned sector of this many registers.
 VX_CFG_SB_TABLE_SECTOR = 8
-# SimX debug check (no RTL): abort when an instruction issues while a register it names has a write in flight.
-VX_CFG_SB_HAZARD_CHECK_ENABLE = false
 
 # Instruction buffer entries per warp between decode and issue.
 VX_CFG_IBUF_SIZE = 4

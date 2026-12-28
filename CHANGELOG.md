@@ -29,8 +29,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Register-file caps (`VX_CAPS_REG_FILE_ROWS`, `VX_CAPS_REG_FILE_PARTS`, `VX_CAPS_REG_FILE_ALIGN`; `GPU_RF_CAPS` 0x038).**
   Rows per partition, partitions per core and the allocation unit: a set takes whole rows of every bank, `max(4, banks)`.
   *Why:* The runtime sizes occupancy as the dispatcher does; 8-bank files (`h200s`, 256 registers, 512 rows) elaborate again.
-- **SimX register hazard check (`VX_CFG_SB_HAZARD_CHECK_ENABLE`, off).** SimX aborts when an instruction issues while a
-  register it names has a write in flight. *Why:* A check on the sectored scoreboard and the register-group paths; no RTL.
+- **SimX register hazard check (debug builds).** A debug SimX aborts when an instruction issues while a register it names
+  has a write in flight; release builds skip it, with no knob. *Why:* A check on the sectored scoreboard and the register-group
+  paths; no RTL.
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.

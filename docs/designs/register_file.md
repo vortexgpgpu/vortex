@@ -319,9 +319,9 @@ default configurations have full files, so occupancy never drops there.
 | drained-core layout change | `VX_scheduler` assertion (simulation) | `VX_ASSERT` in the dispatcher (active warps and `Core::instrs_pending`) |
 | scoreboard forms | `VX_scoreboard_table` | `Scoreboard` (`sector_entry`) |
 
-`VX_CFG_SB_HAZARD_CHECK_ENABLE` (SimX only, off) keeps a
-shadow busy bit per register and aborts when an instruction issues while a
-register it names has a write in flight.
+A debug build of SimX (no `NDEBUG`) checks the scoreboard against a shadow
+busy bit per register and aborts when an instruction issues while a register
+it names has a write in flight.
 
 ### 6.3 Configuration
 

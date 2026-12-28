@@ -33,8 +33,8 @@ namespace vortex {
 // with a pending bit per register, so writes in flight to one sector (a
 // fragment, a wide load, neighbouring results) share an entry.
 // The per-register bits are kept in every mode as the reference: they are the
-// scoreboard without a table, and with VX_CFG_SB_HAZARD_CHECK_ENABLED they
-// check that the scheme in use never lets a RAW or WAW through.
+// scoreboard without a table, and in a debug build (no NDEBUG) they check
+// that the scheme in use never lets a RAW or WAW through.
 class Scoreboard : public SimObject<Scoreboard> {
 public:
   struct reg_use_t {
@@ -162,8 +162,8 @@ private:
   // Whether the instruction's write needs a table entry it cannot get.
   bool table_full(const instr_trace_t *trace) const;
 
-  // Aborts when the instruction issues with a hazard on a register
-  // (VX_CFG_SB_HAZARD_CHECK_ENABLED).
+  // Aborts when the instruction issues with a hazard on a register; reserve()
+  // calls it in a debug build only.
   void check_hazards(const instr_trace_t *trace) const;
 
   // Adds an issued write to a table, and removes a written-back register.
