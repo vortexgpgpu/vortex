@@ -939,6 +939,7 @@ protected:
     bnd_base_dirty_ = 0;
     bnd_k_ = 0;
     bnd_wrel_ = 0;
+    bnd_k_due_.clear();
     prefer_lazy_ = false;
     rand_ctr_ = 0;
     adm_seq_ctr_ = 0;
@@ -1438,6 +1439,12 @@ private:
               mshr_.defer_to_replay(id);
             }
             DT(3, this->name() << " mshr-coalesce@admission: " << coalesced);
+            // A write joins its chain here rather than at its pipe exit, but
+            // its first commit counts in the bound from the cycle that exit
+            // would be, as the RTL's (its stC); its replay releases it.
+            if (coalesced.write && config_.write_back) {
+              bnd_k_due_.push_back(SimPlatform::instance().cycles() + config_.latency);
+            }
             // Chain joiners count as misses, matching the pipe-exit chaining
             // they replace.
             if (core_req.is_write()) {
@@ -1921,6 +1928,10 @@ private:
     if (c == 0) {
       return;
     }
+    while (!bnd_k_due_.empty() && bnd_k_due_.front() <= c - 1) {
+      ++bnd_k_;
+      bnd_k_due_.pop_front();
+    }
     bnd_hist_.push_back({c - 1, bnd_k_, pops, bnd_wrel_, dirty_sectors_});
     bnd_k_ = 0;
     bnd_wrel_ = 0;
@@ -1930,6 +1941,8 @@ private:
       bnd_base_dirty_ = e.dirty;
       bnd_hist_.pop_front();
     }
+    // every write released was counted, and every pop was pushed
+    VX_ASSERT(bnd_base_ >= 0, this->name() << ": write-back bound count below zero: " << bnd_base_);
   }
 
   // A write counts in the bound from its first commit until the commit that
@@ -2827,6 +2840,7 @@ private:
   int64_t bnd_base_dirty_ = 0;
   int32_t bnd_k_ = 0;
   int32_t bnd_wrel_ = 0;
+  std::deque<uint64_t> bnd_k_due_; // cycles of admission-joined writes' first commits
   uint32_t rand_ctr_;
   uint64_t adm_seq_ctr_;  // bank admission-order stamp (see bank_req_t::adm_seq)
 
