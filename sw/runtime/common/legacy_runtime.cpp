@@ -14,6 +14,8 @@
 #include "vortex2_internal.h"
 #include "common.h"
 
+#include <cstdlib>
+
 #include <VX_types.h>
 
 using namespace vx;
@@ -59,6 +61,14 @@ extern "C" int vx_dev_close(vx_device_h hdevice) {
     if (Event* last = dev->legacy_take_last_event()) {
         last->wait(VX_TIMEOUT_INFINITE);
         last->release();
+    }
+    // Restore the automatic counter dump that 2.3's stub performed here
+    // (runtime/stub/vortex.cpp:100). Gated on VORTEX_PROFILING so the default
+    // output is unchanged. Reads the MPM counters after the kernel has
+    // completed and the pending event has been waited on, so it cannot
+    // perturb the measurement it reports.
+    if (getenv("VORTEX_PROFILING")) {
+        vx_device_dump_perf(hdevice, stdout);
     }
     return to_int(vx_device_release(hdevice));
 }
