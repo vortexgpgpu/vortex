@@ -430,7 +430,12 @@ that decode alone needs.
   writes, +1.1 % in geomean.
 - **Cost:** `fetch_t` carries 32 more bits (`instr2`); decode selects between
   two instruction words ahead of the opcode decode; the I-cache word is
-  8 bytes. A write in the upper half of its word is not fused.
+  8 bytes. A write in the upper half of its word is not fused. On the Beacon
+  screen (`core_noc`: the `fullgpu64` core, XLEN 64, C off), the fused fetch
+  against the same RTL with `RWIN_FUSED_FETCH` forced to 0 costs 136 LUTs
+  and 136 flip-flops of 10.5 million and 4.7 million, and no logic level:
+  the deepest path stays 30 levels, and no front-end unit is deeper with
+  fusion than without it (decode 7, ibuffer 10 with it), 2026-12-28.
 
 ### 4.2 No issue slot for a window write
 
