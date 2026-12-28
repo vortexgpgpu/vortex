@@ -69,11 +69,12 @@ model_obj = $(MODEL_OBJ_DIR)/$(basename $(notdir $(1))).o
 MODEL_OBJS := $(foreach s,$(MODEL_SRCS),$(call model_obj,$(s)))
 
 # The harness's objects compile while the engine builds the model, by a
-# parallel make of the driver's Makefile (THREADS jobs); the objects of
-# MODEL_HEADER_SRCS wait for the model.
+# parallel make of the driver's Makefile (THREADS jobs, or the jobs of a
+# parallel make that runs this one); the objects of MODEL_HEADER_SRCS wait for
+# the model.
 ifndef MODEL_INNER
 $(MODEL_TARGETS): force
-	@$(MAKE) -j$(THREADS) MODEL_INNER=1 $@
+	@$(MAKE) $(if $(findstring jobserver,$(MAKEFLAGS)),,-j$(THREADS)) MODEL_INNER=1 $@
 else
 $(MODEL_LIB): $(CONFIG_FILE) $(RTL_SRCS) $(MODEL_TOOLS)
 	$(MODEL_BUILD)
