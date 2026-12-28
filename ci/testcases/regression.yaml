@@ -314,6 +314,17 @@ tests:
   shape:
     threads: 32
     warps: 16
+# The same order on one fullgpu64 core: eight D-cache channels of four lanes,
+# 32 warps. Without the channel layout ldst_wide reads old words here on both
+# SimX and the RTL.
+- id: ldst-wide-order-fullgpu64
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [64]
+  env: {PROFILE: fullgpu64}
+  app: ldst_wide
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
 # Half-width ALU, FPU and LSU: each lane gather commits an instruction's two
 # passes in one beat, and the last block of each row runs half masked.
 - id: mixfu-lanes
