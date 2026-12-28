@@ -26,6 +26,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Register count check at kernel load](docs/designs/register_windows.md#26-loading-a-kernel-on-a-device-with-fewer-registers)
   (`VX_CAPS_NUM_RV_REGS`, `VX_ERR_KERNEL_REGS`).** `ld.lld` counts the linked code's registers into `.note.vortex`, `vxbin.py`
   keeps it, the runtime refuses a kernel naming more than the device has. *Why:* Such a kernel aliased registers silently.
+- **[FP register model check at kernel load](docs/designs/floating_point_unit.md) (`VX_ERR_KERNEL_ISA`).** `vxbin.py`
+  records Zfinx, F/D or no FP from `Tag_RISCV_arch` in the `VXLAYOUT` flags; the runtime refuses an image of the other
+  model than the device's. *Why:* the two share encodings, so a Zfinx image on an F/D bitstream computed wrong results.
 - **[Warp occupancy](docs/designs/register_file.md) (`VX_CFG_GPR_ROWS`, `VX_DCR_KMU_NUM_REGS`, `VX_CSR_RESIDENT_WARPS`).**
   A smaller file keeps resident the warps whose registers fit at the kernel's count; `VX_ERR_OUT_OF_RESOURCES`, occupancy APIs.
   *Why:* Occupancy follows registers per thread, as on a GPU: `h100`/`a100` hold 8 to 64 warps in the parts' 64K registers.

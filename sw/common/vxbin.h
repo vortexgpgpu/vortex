@@ -20,6 +20,9 @@
 //   [VXLAYOUT trailer]                                         optional
 //     [relocs : N x u32 image offset][N : u32][tls_size : u32]
 //     [align : u32][flags : u32]['VXLAYOUT']
+//     flags: bit 0 relocatable, bit 1 relocated words are 8 bytes, bits 2-3
+//     the registers the FP code computes on (VxFpRegs, from the ELF's
+//     Tag_RISCV_arch); 0 in an image written before the field.
 //   [VXSYMTAB trailer]                                         optional
 //     [names][N x {name_off : u32, name_len : u16, regs : u16, pc : u64}]
 //     regs: the kernel's x registers per thread in units of 4 ({Rx:6},
@@ -44,6 +47,16 @@
 
 namespace vortex {
 
+// The registers an image's FP code computes on. Zfinx shares its encodings
+// with F/D, so an image of one model on a device of the other decodes and
+// computes wrong results; the loader refuses the pair.
+enum class VxFpRegs : uint8_t {
+  Unknown = 0, // an image written before the field
+  None = 1,    // no FP extension: runs on any device
+  F = 2,       // F/D/Q: the f registers
+  X = 3,       // Zfinx/Zdinx: the x registers
+};
+
 struct VxImage {
   struct Symbol {
     std::string name;
@@ -66,6 +79,7 @@ struct VxImage {
   // x registers per thread the code names, and the count it was built for.
   uint32_t regs_named = 32;
   uint32_t regs_built_for = 32;
+  VxFpRegs fp_regs = VxFpRegs::Unknown;
 };
 
 namespace vxbin_detail {
@@ -88,6 +102,7 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   constexpr uint32_t kRegsVersion = 1;
   constexpr uint32_t kFlagRelocatable = 1u << 0;
   constexpr uint32_t kFlagReloc64     = 1u << 1;
+  constexpr uint32_t kFpRegsShift = 2;
 
   size_t header_size = 16;
   uint16_t version = 0;
@@ -172,6 +187,7 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
     img->reloc_word     = (flags & kFlagReloc64) ? 8 : 4;
     img->align          = align;
     img->tls_block_size = tls_size;
+    img->fp_regs = VxFpRegs((flags >> kFpRegsShift) & 3);
     img->relocs.resize(n_relocs);
     if (n_relocs != 0) {
       std::memcpy(img->relocs.data(), bytes + end, size_t(n_relocs) * 4);

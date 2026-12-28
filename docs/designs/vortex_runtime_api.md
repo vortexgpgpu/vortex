@@ -49,7 +49,10 @@ and may return an event.
 
 `vx_module_load_file/bytes` returns `VX_ERR_KERNEL_REGS` for an image that
 names more x registers per thread than the device has (`VX_CAPS_NUM_RV_REGS`;
-[register_windows.md §2.6](register_windows.md)). A launch whose CTA, or whose
+[register_windows.md §2.6](register_windows.md)), and `VX_ERR_KERNEL_ISA` for one
+whose FP code computes on other registers than the device's FPU (a Zfinx image
+on an F/D device or the reverse,
+[floating_point_unit.md](floating_point_unit.md)). A launch whose CTA, or whose
 cluster's CTAs together, need more warps than the register file holds at the
 kernel's register count returns `VX_ERR_OUT_OF_RESOURCES`
 ([register_file.md](register_file.md)). `vx_kernel_get_max_block_size`,

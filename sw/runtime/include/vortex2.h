@@ -226,7 +226,11 @@ typedef enum {
   // A launch whose CTA, or whose cluster's CTAs together, need more warps than
   // the register file holds at the kernel's register count: they can never be
   // resident at once (like CUDA's cudaErrorLaunchOutOfResources).
-  VX_ERR_OUT_OF_RESOURCES = 12
+  VX_ERR_OUT_OF_RESOURCES = 12,
+  // The kernel's FP code computes on other registers than the device's FPU:
+  // a Zfinx image on an F/D device or the reverse (VX_ISA_EXT_ZFINX). The two
+  // share encodings, so it would compute wrong results instead of trapping.
+  VX_ERR_KERNEL_ISA = 13
 } vx_result_t;
 
 const char* vx_result_string(vx_result_t r);
@@ -480,7 +484,8 @@ vx_result_t vx_buffer_unmap   (vx_buffer_h buf, void* host_ptr);
 // Loading checks the image against the device before it allocates anything:
 // VX_ERR_KERNEL_REGS when it names more x registers per thread than the device
 // has (VX_CAPS_NUM_RV_REGS; one built for more but naming no more loads, with
-// a warning), VX_ERR_INVALID_VALUE for a malformed image.
+// a warning), VX_ERR_KERNEL_ISA when its FP register model is not the
+// device's, VX_ERR_INVALID_VALUE for a malformed image.
 vx_result_t vx_module_load_file  (vx_device_h dev, const char* path,
                                   vx_module_h* out);
 vx_result_t vx_module_load_bytes (vx_device_h dev, const void* bytes,

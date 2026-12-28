@@ -24,6 +24,8 @@ extern "C" const char* vx_result_string(vx_result_t r) {
       return "VX_ERR_KERNEL_REGS";
     case VX_ERR_OUT_OF_RESOURCES:
       return "VX_ERR_OUT_OF_RESOURCES";
+    case VX_ERR_KERNEL_ISA:
+      return "VX_ERR_KERNEL_ISA";
     default:                          return "VX_ERR_UNKNOWN";
     }
 }

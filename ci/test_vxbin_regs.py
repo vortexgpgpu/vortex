@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""sw/kernel/scripts/vxbin.py: the register record from the compiler's ELF notes.
+"""sw/kernel/scripts/vxbin.py: the register record from the compiler's ELF notes,
+and the FP register model from the ELF's RISC-V attributes.
 
 Builds small ELF files in memory (no toolchain): the notes of several linked
 objects, which the link concatenates into one .note.vortex section, give the
-maxima; other owners' notes are skipped; no note gives no record.
+maxima; other owners' notes are skipped; no note gives no record. Tag_RISCV_arch
+gives Zfinx (x registers), F/D (f registers) or no FP; without it a hard-float
+ABI in e_flags means F/D, and a soft-float one no record.
 """
 import os
 import re
@@ -43,7 +46,7 @@ def regs_note(named, built_for, version=1):
     return note(b'Vortex', 1, struct.pack('<III', version, named, built_for))
 
 
-def make_elf(sections, elf64):
+def make_elf(sections, elf64, e_flags=0):
     # sections: [(name, sh_type, data)]; returns the bytes of an ELF with a
     # section header table and a .shstrtab.
     names = b'\0'
@@ -61,11 +64,11 @@ def make_elf(sections, elf64):
     shnum = len(placed) + 1
     ident = b'\x7fELF' + bytes([2 if elf64 else 1, 1, 1]) + b'\0' * 9
     if elf64:
-        hdr = ident + struct.pack('<HHIQQQIHHHHHH', 2, 243, 1, 0, 0, shoff, 0, ehsize, 0, 0,
+        hdr = ident + struct.pack('<HHIQQQIHHHHHH', 2, 243, 1, 0, 0, shoff, e_flags, ehsize, 0, 0,
                                   shentsize, shnum, shnum - 1)
         sh_fmt = '<IIQQQQIIQQ'
     else:
-        hdr = ident + struct.pack('<HHIIIIIHHHHHH', 2, 243, 1, 0, 0, shoff, 0, ehsize, 0, 0,
+        hdr = ident + struct.pack('<HHIIIIIHHHHHH', 2, 243, 1, 0, 0, shoff, e_flags, ehsize, 0, 0,
                                   shentsize, shnum, shnum - 1)
         sh_fmt = '<IIIIIIIIII'
     shdrs = struct.pack(sh_fmt, *([0] * 10))
@@ -119,3 +122,53 @@ def test_symtab_footer_carries_regs():
     assert struct.unpack('<I', f[-12:-8]) == (2,)
     recs = f[len('main') + len('k2'):-12]
     assert [struct.unpack('<IHHQ', recs[i:i + 16])[2] for i in (0, 16)] == [8, 0]
+
+
+def riscv_attributes(arch):
+    # .riscv.attributes as the linker writes it: 'A', one "riscv" subsection
+    # with a Tag_File block of Tag_RISCV_stack_align (4, uleb128) and
+    # Tag_RISCV_arch (5, NTBS).
+    attrs = bytes([4, 16, 5]) + arch.encode() + b'\0'
+    block = bytes([1]) + struct.pack('<I', 5 + len(attrs)) + attrs
+    sub = b'riscv\0' + block
+    return b'A' + struct.pack('<I', 4 + len(sub)) + sub
+
+
+def model_of(tmp_path, sections, elf64=False, e_flags=0):
+    path = tmp_path / 'kernel.elf'
+    path.write_bytes(make_elf(sections, elf64, e_flags))
+    return vxbin.read_fp_regs_model(str(path))
+
+
+def test_arch_attribute_gives_the_fp_model(tmp_path):
+    def model(arch, **kw):
+        return model_of(tmp_path, [('.riscv.attributes', 0x70000003, riscv_attributes(arch))], **kw)
+    assert model('rv32i2p1_m2p0_a2p1_zicsr2p0_zfinx1p0_xvortex1p0') == vxbin.FP_REGS_X
+    assert model('rv64i2p1_m2p0_zdinx1p0_zfinx1p0', elf64=True) == vxbin.FP_REGS_X
+    assert model('rv32i2p1_m2p0_a2p1_f2p2_zicsr2p0_xvortex1p0') == vxbin.FP_REGS_F
+    assert model('rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0', elf64=True) == vxbin.FP_REGS_F
+    assert model('rv32imafc') == vxbin.FP_REGS_F
+    assert model('rv32i2p1_m2p0_zicsr2p0_zfinx1p0', e_flags=0x2) == vxbin.FP_REGS_X
+    assert model('rv32i2p1_m2p0_a2p1_zicsr2p0') == vxbin.FP_REGS_NONE
+
+
+def test_no_attribute_falls_back_to_the_float_abi(tmp_path):
+    text = [('.text', 1, b'\x13\0\0\0')]
+    assert model_of(tmp_path, text, e_flags=0x2) == vxbin.FP_REGS_F   # single-float ABI
+    assert model_of(tmp_path, text, e_flags=0x4) == vxbin.FP_REGS_F   # double-float ABI
+    assert model_of(tmp_path, text, e_flags=0x1) == vxbin.FP_REGS_UNKNOWN  # soft-float, RVC
+
+
+def test_both_models_are_an_error(tmp_path):
+    import pytest
+    with pytest.raises(SystemExit):
+        model_of(tmp_path, [('.riscv.attributes', 0x70000003,
+                             riscv_attributes('rv32i2p1_f2p2_zfinx1p0'))])
+
+
+def test_layout_flags_carry_the_model():
+    for model in (vxbin.FP_REGS_UNKNOWN, vxbin.FP_REGS_NONE, vxbin.FP_REGS_F, vxbin.FP_REGS_X):
+        t = vxbin.build_layout_trailer(True, False, 64, 0, [], model)
+        assert t.endswith(b'VXLAYOUT')
+        flags, = struct.unpack('<I', t[-12:-8])
+        assert flags & 3 == 1 and (flags >> 2) & 3 == model

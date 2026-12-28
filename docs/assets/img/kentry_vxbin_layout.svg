@@ -65,5 +65,5 @@
 <text x="762" y="327" class="ts">tp = _end + mhartid × tls_size</text>
 <text x="224" y="362" class="lbl">↑ base: every warp starts here (STARTUP_ADDR); the prologue __vx_cta_entry is linked first</text>
 <text x="24" y="398" class="ts">The runtime keeps VXSYMTAB on the host: vx_module_get_kernel returns pc + (base − min_vma) for the KERNEL_ENTRY DCRs.</text>
-<text x="24" y="418" class="ts">An image without VXLAYOUT, or with flags bit 0 clear, loads only at min_vma; flags bit 1 marks 8-byte address words.</text>
+<text x="24" y="418" class="ts">An image without VXLAYOUT, or with flags bit 0 clear, loads only at min_vma; flags bit 1 marks 8-byte address words, bits 2-3 the FP register model.</text>
 </svg>

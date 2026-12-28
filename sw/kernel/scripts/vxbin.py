@@ -48,6 +48,19 @@ VORTEX_NOTE_OWNER = b'Vortex'
 NT_VORTEX_REGS = 1
 VORTEX_NOTE_VERSION = 1
 SHT_NOTE = 7
+SHT_RISCV_ATTRIBUTES = 0x70000003
+TAG_RISCV_ARCH = 5
+
+# The registers the image's FP code computes on, in bits 2-3 of the VXLAYOUT
+# flags; the loader refuses an image whose model the device does not have
+# (sw/common/vxbin.h). Zfinx (and Zdinx, Zhinx) computes on the x registers and
+# shares its encodings with F/D, so an image of one model on a device of the
+# other would decode and compute wrong results instead of trapping.
+FP_REGS_UNKNOWN = 0  # no arch attribute and the soft-float ABI: not known
+FP_REGS_NONE = 1     # neither F/D/Q nor Zfinx
+FP_REGS_F = 2        # F, D or Q: the f registers
+FP_REGS_X = 3        # Zfinx: the x registers
+FP_REGS_SHIFT = 2
 
 def run_readelf(args, elf_file):
     return subprocess.check_output(['readelf'] + args + ['-W', elf_file], universal_newlines=True)
@@ -167,9 +180,9 @@ def get_kernel_entries(elf_file):
         entries.append((name, value))
     return entries
 
-def read_vortex_regs(elf_file):
-    # (named, built_for), the maxima over every NT_VORTEX_REGS note of the ELF,
-    # or None when it has none.
+def read_elf(elf_file):
+    # (bytes, struct byte order, e_flags, [(sh_type, sh_offset, sh_size,
+    # sh_addralign)]) of an ELF file.
     with open(elf_file, 'rb') as f:
         elf = f.read()
     if elf[:4] != b'\x7fELF':
@@ -179,17 +192,114 @@ def read_vortex_regs(elf_file):
     end = '<' if elf[5] == 1 else '>'
     if elf64:
         shoff, = struct.unpack_from(end + 'Q', elf, 0x28)
+        e_flags, = struct.unpack_from(end + 'I', elf, 0x30)
         shentsize, shnum = struct.unpack_from(end + 'HH', elf, 0x3a)
         sh_fmt = end + 'IIQQQQIIQQ'
     else:
         shoff, = struct.unpack_from(end + 'I', elf, 0x20)
+        e_flags, = struct.unpack_from(end + 'I', elf, 0x24)
         shentsize, shnum = struct.unpack_from(end + 'HH', elf, 0x2e)
         sh_fmt = end + 'IIIIIIIIII'
-    named = None
-    built_for = None
+    sections = []
     for i in range(shnum):
         sh = struct.unpack_from(sh_fmt, elf, shoff + i * shentsize)
-        sh_type, sh_offset, sh_size, sh_addralign = sh[1], sh[4], sh[5], sh[8]
+        sections.append((sh[1], sh[4], sh[5], sh[8]))
+    return elf, end, e_flags, sections
+
+def read_uleb128(data, pos):
+    value = shift = 0
+    while True:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7f) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, pos
+
+def read_riscv_arch(elf_file):
+    # Tag_RISCV_arch of the file's .riscv.attributes (the linker's merge of
+    # every object's), e.g. "rv32i2p1_m2p0_zfinx1p0", or None without one.
+    # Layout: 'A', then subsections [length : u32][vendor NTBS] of
+    # sub-subsections [tag : uleb128][length : u32] holding [tag : uleb128]
+    # [value] pairs, the value an NTBS for an odd tag, a uleb128 for an even one.
+    elf, end, _, sections = read_elf(elf_file)
+    for sh_type, off, size, _ in sections:
+        if sh_type != SHT_RISCV_ATTRIBUTES or size < 1 or elf[off] != ord('A'):
+            continue
+        pos, stop = off + 1, off + size
+        while pos + 4 <= stop:
+            sub_len, = struct.unpack_from(end + 'I', elf, pos)
+            sub_end = pos + sub_len
+            vendor_end = elf.index(b'\0', pos + 4)
+            vendor = elf[pos + 4:vendor_end]
+            pos = vendor_end + 1
+            while vendor == b'riscv' and pos < sub_end:
+                tag, p = read_uleb128(elf, pos)
+                blk_len, = struct.unpack_from(end + 'I', elf, p)
+                blk_end = pos + blk_len
+                p += 4
+                while tag == 1 and p < blk_end:  # Tag_File
+                    attr, p = read_uleb128(elf, p)
+                    if attr % 2:
+                        value_end = elf.index(b'\0', p)
+                        value = elf[p:value_end].decode('ascii')
+                        p = value_end + 1
+                        if attr == TAG_RISCV_ARCH:
+                            return value
+                    else:
+                        _, p = read_uleb128(elf, p)
+                pos = blk_end
+            pos = sub_end
+    return None
+
+def arch_extensions(arch):
+    # The extension names of an arch string: "rv32imafc" or
+    # "rv32i2p1_m2p0_zfinx1p0" give {'i', 'm', ...} and {'i', 'm', 'zfinx'}.
+    match = re.match(r'rv(32|64)(.*)$', arch.lower())
+    if not match:
+        return set()
+    exts = set()
+    for i, token in enumerate(match.group(2).split('_')):
+        name = re.sub(r'\d+(p\d+)?$', '', token)
+        if i == 0 or (len(name) == 1 and name.isalpha()):
+            # the base and the single-letter extensions after it
+            exts.update(c for c in re.sub(r'\d+(p\d+)?', '', name))
+        elif name:
+            exts.add(name)
+    return exts
+
+def fp_regs_model(arch, e_flags):
+    # The FP_REGS_* model of an image from its arch attribute, else from the
+    # float ABI of its ELF header (EF_RISCV_FLOAT_ABI, bits 1-2): a hard-float
+    # ABI passes FP values in f registers; a soft-float one says nothing about
+    # the code.
+    if arch is None:
+        return FP_REGS_F if (e_flags >> 1) & 3 else FP_REGS_UNKNOWN
+    exts = arch_extensions(arch)
+    x_model = exts & {'zfinx', 'zdinx', 'zhinx', 'zhinxmin'}
+    f_model = exts & {'f', 'd', 'q', 'zfh', 'zfhmin', 'zfa'}
+    if x_model and f_model:
+        return None
+    if x_model:
+        return FP_REGS_X
+    return FP_REGS_F if f_model else FP_REGS_NONE
+
+def read_fp_regs_model(elf_file):
+    _, _, e_flags, _ = read_elf(elf_file)
+    arch = read_riscv_arch(elf_file)
+    model = fp_regs_model(arch, e_flags)
+    if model is None:
+        print("Error: {} has both F/D and Zfinx extensions ({})".format(elf_file, arch))
+        sys.exit(-1)
+    return model
+
+def read_vortex_regs(elf_file):
+    # (named, built_for), the maxima over every NT_VORTEX_REGS note of the ELF,
+    # or None when it has none.
+    elf, end, _, sections = read_elf(elf_file)
+    named = None
+    built_for = None
+    for sh_type, sh_offset, sh_size, sh_addralign in sections:
         if sh_type != SHT_NOTE:
             continue
         align = 8 if sh_addralign == 8 else 4
@@ -255,15 +365,16 @@ def build_symtab_footer(entries, reg_counts):
     footer += b'VXSYMTAB'
     return bytes(footer)
 
-def build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets):
+def build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets, fp_regs):
     # VXLAYOUT trailer consumed by sw/common/vxbin.h:
     #   [relocs   : N x u32 image offset of an address-sized word to rebase]
     #   [n_relocs : u32]
     #   [tls_size : u32  per-hart TLS block, placed from the image's end]
     #   [align    : u32  base alignment the image needs]
-    #   [flags    : u32  bit0 relocatable, bit1 relocated words are 8 bytes]
+    #   [flags    : u32  bit0 relocatable, bit1 relocated words are 8 bytes,
+    #                    bits 2-3 the FP register model (FP_REGS_*)]
     #   [magic    : 8 bytes 'VXLAYOUT']
-    flags = (1 if relocatable else 0) | (2 if elf64 else 0)
+    flags = (1 if relocatable else 0) | (2 if elf64 else 0) | (fp_regs << FP_REGS_SHIFT)
     trailer = b''.join(struct.pack('<I', off) for off in reloc_offsets)
     trailer += struct.pack('<IIII', len(reloc_offsets), tls_block_size, align, flags)
     trailer += b'VXLAYOUT'
@@ -334,7 +445,8 @@ def create_vxbin_binary(input_elf, output_bin, objcopy_path):
     version = VXBIN_VERSION if regs is None else VXBIN_VERSION_REGS
     header = VXBIN_MAGIC + struct.pack('<HQQ', version, min_vma, max_vma)
 
-    layout = build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets)
+    layout = build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets,
+                                  read_fp_regs_model(input_elf))
 
     # Symbol-table footer mapping each kernel name to its entry address.
     footer = b''

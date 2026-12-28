@@ -20,6 +20,9 @@
 //     register note): the image's own count loads, a count above the
 //     device's is refused, one built for more but naming no more loads, and
 //     a truncated or malformed trailer is invalid
+//   - The FP register model in the VXLAYOUT flags (Zfinx or F/D): an image
+//     of the device's model, of no FP or of no record loads; one of the
+//     other model is refused with VX_ERR_KERNEL_ISA
 //   - End-to-end launch via vx_enqueue_launch with launch_info.kernel
 //     pointing at a vx_kernel_h
 //
@@ -456,6 +459,64 @@ int test_regs_trailer(vx_device_h dev, const std::string& vxbin) {
     return 0;
 }
 
+// The FP register model, bits 2-3 of the VXLAYOUT flags (vxbin.py, from the
+// ELF's Tag_RISCV_arch): 0 not recorded, 1 no FP, 2 F/D, 3 Zfinx. Zfinx shares
+// its encodings with F/D, so an image of the other model than the device's
+// (VX_ISA_EXT_ZFINX, else misa F) is refused with VX_ERR_KERNEL_ISA; the
+// device's own, no FP and no record load.
+int test_fp_regs(vx_device_h dev, const std::string &vxbin) {
+  if (vxbin.empty()) {
+    printf("       (skipped — no .vxbin available)\n");
+    return 0;
+  }
+  std::vector<uint8_t> body = read_file(vxbin);
+  const std::vector<uint8_t> trailer = take_regs_trailer(&body);
+  drop_symtab(&body);
+  static const char kLayoutMagic[8] = {'V', 'X', 'L', 'A', 'Y', 'O', 'U', 'T'};
+  EXPECT(body.size() >= 24 + 24 && std::memcmp(body.data() + body.size() - 8, kLayoutMagic, 8) == 0,
+         "the test image ends in a VXLAYOUT trailer");
+  const size_t flags_off = body.size() - 12;
+  uint32_t flags = 0;
+  std::memcpy(&flags, body.data() + flags_off, 4);
+  vortex::VxImage img;
+  EXPECT(vortex::parse_vx_image(body.data(), body.size(), &img), "the image parses");
+  EXPECT(uint32_t(img.fp_regs) == ((flags >> 2) & 3), "the parser reads the model from flags bits 2-3");
+
+  uint64_t isa = 0;
+  CHECK_VX(vx_device_query(dev, VX_CAPS_ISA_FLAGS, &isa));
+  uint32_t dev_model = 1; // no FP
+  if (isa & VX_ISA_EXT_ZFINX) {
+    dev_model = 3;
+  } else if (isa & VX_ISA_STD_F) {
+    dev_model = 2;
+  }
+  printf("       image model %u, device model %u\n", (flags >> 2) & 3, dev_model);
+
+  auto load = [&](uint32_t model) {
+    std::vector<uint8_t> buf = body;
+    const uint32_t f = (flags & ~(3u << 2)) | (model << 2);
+    std::memcpy(buf.data() + flags_off, &f, 4);
+    buf.insert(buf.end(), trailer.begin(), trailer.end());
+    vx_module_h m = nullptr;
+    auto r = vx_module_load_bytes(dev, buf.data(), buf.size(), &m);
+    if (m)
+      vx_module_release(m);
+    printf("       model %u: %s\n", model, vx_result_string(r));
+    return r;
+  };
+  EXPECT(load(0) == VX_SUCCESS, "an image without a model record loads");
+  EXPECT(load(1) == VX_SUCCESS, "an image without FP code loads");
+  if (dev_model != 1) {
+    EXPECT(load(dev_model) == VX_SUCCESS, "an image of the device's model loads");
+  }
+  for (uint32_t model = 2; model <= 3; ++model) {
+    if (model != dev_model) {
+      EXPECT(load(model) == VX_ERR_KERNEL_ISA, "an image of another FP model is refused");
+    }
+  }
+  return 0;
+}
+
 // End-to-end launch via vx_kernel_h.
 // vx_enqueue_launch reads the entry PC from vx_launch_info_t.kernel.
 // Verifies launch completes without error.
@@ -529,6 +590,7 @@ int main(int argc, char** argv) {
     RUN(test_multi_symbol_footer);
     RUN(test_footer_regs_range);
     RUN(test_regs_trailer);
+    RUN(test_fp_regs);
     RUN(test_launch_via_kernel_handle);
 
     CHECK_VX(vx_device_release(dev));
