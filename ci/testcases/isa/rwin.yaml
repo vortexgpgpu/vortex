@@ -1,5 +1,7 @@
-# Register windows: 256 registers per thread named through per-operand windows
-# (vx_rwin) and the one-shot vx_rpfx prefix. The `rwin` app checks the window
+# Register windows: registers above x31 named through per-operand windows
+# (vx_rwin) and the one-shot vx_rpfx prefix. A case runs at the default 64
+# registers unless its configs name a count; a case of the `rwin` app runs
+# at 256, its Makefile's default, unless they do. The `rwin` app checks the window
 # rules by hand-written asm (x0 is zero only in window 0, x32/x64/... are real,
 # FP operands in windowed registers, fused and unfused vx_rwin, window writes
 # in divergent code, traps under a window and under a lone vx_rpfx, and an
