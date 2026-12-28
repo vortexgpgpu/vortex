@@ -25,11 +25,11 @@ namespace vortex {
 // Tracks per-warp register reservations between issue and writeback.
 //
 // The registers with a write in flight are held as the RTL holds them
-// (VX_scoreboard_table): an in-flight destination table (VX_CFG_SB_TABLE_SIZE
-// entries of VX_CFG_SB_TABLE_SECTOR registers, sized from the register count
-// by default), or one busy bit per register per warp when the table covers
-// every register (direct-mapped) or is off.
-// A table entry holds an aligned sector of VX_CFG_SB_TABLE_SECTOR registers
+// (VX_scoreboard_table): an in-flight destination table (SB_TABLE_SIZE entries
+// of SB_TABLE_SECTOR registers, sized from the register count), or one busy
+// bit per register per warp when the table covers every register
+// (direct-mapped).
+// A table entry holds an aligned sector of SB_TABLE_SECTOR registers
 // with a pending bit per register, so writes in flight to one sector (a
 // fragment, a wide load, neighbouring results) share an entry.
 // The per-register bits are kept in every mode as the reference: they are the
@@ -128,9 +128,9 @@ private:
   // A destination table entry: registers idx .. idx+cnt-1 of one type. A
   // write never issues over a register its table holds (WAW stalls), so the
   // destination is unique in its table and its writeback frees it by rd.
-  // A sectored entry covers an aligned block of VX_CFG_SB_TABLE_SECTOR
-  // registers; bit k of `pending` is register idx + k's write in flight, and
-  // the entry frees when no bit is left.
+  // A sectored entry covers an aligned block of SB_TABLE_SECTOR registers;
+  // bit k of `pending` is register idx + k's write in flight, and the entry
+  // frees when no bit is left.
   struct entry_t {
     RegOpd reg;
     uint32_t cnt;
@@ -170,7 +170,7 @@ private:
   static void table_add(table_t &table, const instr_trace_t *trace);
   static void table_remove(table_t &table, const RegOpd &reg);
 
-  // Sectored tables (VX_CFG_SB_TABLE_SECTOR > 1): the entry of a register's
+  // Sectored tables (SB_TABLE_SECTOR > 1): the entry of a register's
   // block, and whether its block has an entry.
   static table_t::iterator sector_entry(table_t &table, const RegOpd &reg);
   static bool sector_live(const table_t &table, const RegOpd &reg);

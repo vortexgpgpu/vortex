@@ -61,8 +61,6 @@ the warps whose register sets fit at the running kernel's count.
 |---|---|---|
 | `VX_CFG_NUM_RV_REGS` | 64 | registers per thread: 64, 128 or 256 |
 | `VX_CFG_GPR_ROWS` | `NUM_RV_REGS × ⌈warps per issue slice / NUM_OPCS⌉` | warp-register rows per collector; a multiple of `GPR_ALIGN = max(4, NUM_GPR_BANKS)` and at least `NUM_RV_REGS` (a `VX_config.toml` rule; the dispatcher also asserts both at elaboration) |
-| `VX_CFG_SB_TABLE_SIZE` | `NUM_RV_REGS / 8` up to 128 registers, else 12 | scoreboard entries per warp (§3.7) |
-| `VX_CFG_SB_TABLE_SECTOR` | 8 | registers per scoreboard entry |
 
 The `h100` and `a100` profiles (and `h200`, `h200s`, `h200g2`, which extend
 `h100`) model the part's 64K-register file: `NUM_WARPS` 64, `ISSUE_WIDTH` 4,
@@ -186,11 +184,13 @@ Each warp has a table of its registers with a write in flight: a register is
 reserved when the instruction that writes it issues and released at its
 writeback; an instruction issues only when none of its operands is reserved.
 The table takes one of two forms, by `SB_TABLE_SIZE` (K) and
-`SB_TABLE_SECTOR` (S):
+`SB_TABLE_SECTOR` (S), which `VX_gpu_pkg.sv` (and SimX's `constants.h`)
+derives from the register count, with no knob: K = `NUM_RV_REGS / 8` up to
+128 registers, else 12, and S = 8.
 
 | form | when | entry | an operand waits while | a write |
 |---|---|---|---|---|
-| busy bits | K · S ≥ `NUM_RV_REGS`, or K = 0 (64 and 128 registers) | one bit per register | its bit is set | sets its bit |
+| busy bits | K · S ≥ `NUM_RV_REGS` (64 and 128 registers) | one bit per register | its bit is set | sets its bit |
 | sectored table | K · S < `NUM_RV_REGS` (256 registers: 12 × 8) | {valid, tag = register / S, S pending bits} | its sector's entry has its bit set | sets its bit in its sector's entry, or takes a free entry; with none free, waits |
 
 A writeback clears its bits; an entry frees with its last bit. The pending

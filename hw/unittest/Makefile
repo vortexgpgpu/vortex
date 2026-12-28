@@ -173,21 +173,25 @@ run-fpu:
 
 # The scoreboard's pending-write table (VX_scoreboard_table) against its
 # reference model, in each form: the in-use bits (direct-mapped), and the
-# sectored table at the sizes the register count gives it and small enough to
-# fill, with and without wide loads, and at a wider warp and thread shape.
+# sectored table at the sizes the register count gives it and, as testbench
+# parameters, small enough to fill, with and without wide loads, and at a
+# wider warp and thread shape.
 SB_TABLE_CONFIGS := \
 	"-DVX_CFG_NUM_RV_REGS=64" \
 	"-DVX_CFG_EXT_LDST_WIDE_ENABLE" \
 	"-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=32" \
 	"-DVX_CFG_NUM_RV_REGS=128" \
-	"-DVX_CFG_NUM_RV_REGS=256" \
-	"-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_SB_TABLE_SIZE=4" \
-	"-DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_SB_TABLE_SIZE=4 -DVX_CFG_SB_TABLE_SECTOR=4" \
-	"-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_SB_TABLE_SIZE=4"
+	"-DVX_CFG_NUM_RV_REGS=256"
 run-scoreboard:
 	@for c in $(SB_TABLE_CONFIGS); do \
 		$(MAKE) -C scoreboard clean && $(MAKE) -C scoreboard run CONFIGS="$$c" || exit 1; \
 	done
+	$(MAKE) -C scoreboard clean
+	$(MAKE) -C scoreboard run CONFIGS="-DVX_CFG_NUM_RV_REGS=256" SB_ENTRIES=4
+	$(MAKE) -C scoreboard clean
+	$(MAKE) -C scoreboard run CONFIGS="-DVX_CFG_NUM_RV_REGS=128" SB_ENTRIES=4 SB_SECTOR=4
+	$(MAKE) -C scoreboard clean
+	$(MAKE) -C scoreboard run CONFIGS="-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_RV_REGS=256" SB_ENTRIES=4
 	$(MAKE) -C scoreboard clean
 
 # CTA dispatch, its warp lane records checked: compute launches, then compute

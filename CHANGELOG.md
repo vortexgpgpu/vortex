@@ -256,9 +256,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`h100` and `a100` model the 64K-register file** (`VX_CFG_NUM_RV_REGS=256`, `VX_CFG_GPR_ROWS=512`; the `h200` profiles too).
   8, 16, 32 or 64 warps are resident at 256, 128, 64 or 32 registers. *Why:* The parts' occupancy; 1-SM `sgemm` at 64
   registers keeps 32 warps and takes 8% to 16% more cycles, as on the parts.
-- **[Sectored scoreboard](docs/designs/register_file.md#37--scoreboard) (`VX_CFG_SB_TABLE_SIZE`, `VX_CFG_SB_TABLE_SECTOR`).**
-  At 256 registers a warp tracks writes in flight in 12 entries of 8 registers; up to 128, busy bits. *Why:* 241 um^2 per warp
-  against 337 for 256 busy bits (ASAP7), same rtlsim cycles; the bits were about 90% of the 256-register area.
+- **[Sectored scoreboard](docs/designs/register_file.md#37--scoreboard).** At 256 registers a warp tracks writes in flight in
+  12 entries of 8 registers; up to 128, busy bits. The table is sized from the register count, with no knob. *Why:* 241 um^2
+  per warp against 337 for 256 busy bits (ASAP7), same rtlsim cycles; the bits were about 90% of the 256-register area.
 - **[Toolchain v3.0.15](docs/building_toolchain.md) (`TOOLCHAIN_REV`).** LLVM with register windows, groups and the register
   note, and a scheduling model in issue slots with the structured-CFG and fetch-parity fixes; Zfinx musl and compiler-rt;
   PoCL, chipStar and Mesa for ilp32/lp64 and the device's count. *Why:* This tree's kernels need it; the known-issue marks

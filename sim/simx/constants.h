@@ -72,6 +72,11 @@ inline constexpr uint32_t MAX_NUM_REGS = VX_CFG_NUM_RV_REGS;
 inline constexpr uint32_t LOG_NUM_REGS = log2ceil(MAX_NUM_REGS);
 static_assert(MAX_NUM_REGS >= 64 && MAX_NUM_REGS <= 256 && (MAX_NUM_REGS & (MAX_NUM_REGS - 1)) == 0,
               "VX_CFG_NUM_RV_REGS must be 64, 128 or 256");
+// The scoreboard's in-flight table, as the RTL sizes it (SB_TABLE_SIZE and
+// SB_TABLE_SECTOR in VX_gpu_pkg.sv): entries per warp and registers per entry.
+// Up to 128 registers the entries cover every register (direct-mapped).
+inline constexpr uint32_t SB_TABLE_SIZE   = (MAX_NUM_REGS <= 128) ? (MAX_NUM_REGS / 8) : 12;
+inline constexpr uint32_t SB_TABLE_SECTOR = 8;
 inline constexpr uint32_t NUM_SRC_REGS    = 3;
 
 // Register windows: high register bits per encoding field (rd, rs1, rs2, rs3).

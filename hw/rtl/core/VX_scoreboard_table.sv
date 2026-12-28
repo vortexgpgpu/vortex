@@ -17,8 +17,8 @@
 // instruction issues and released at writeback; operands_ready tells whether
 // the staged instruction can issue next cycle.
 //
-// The registers in use are held one of two ways, by VX_CFG_SB_TABLE_SIZE (K)
-// and VX_CFG_SB_TABLE_SECTOR (S):
+// The registers in use are held one of two ways, by SB_ENTRIES (K) and
+// SB_SECTOR (S):
 //  - in-use bits, one per register, when K * S covers every register (or K
 //    is 0): the table is direct-mapped and each sector's entry is its bits;
 //  - otherwise an in-flight table of K entries, each an aligned sector of S
@@ -26,10 +26,14 @@
 //    sector share its entry, which frees when its last write is back. The
 //    pending bits are exact per register, so the table stalls only when a
 //    write to a sector without an entry finds every entry in use.
-// K is derived from the register count (VX_config.toml): direct-mapped up to
-// 128 registers, a table sized to never fill on the regression suite above.
+// K and S come from the register count (SB_TABLE_SIZE and SB_TABLE_SECTOR in
+// VX_gpu_pkg.sv): direct-mapped up to 128 registers, a table sized to never
+// fill on the regression suite above.
 module VX_scoreboard_table import VX_gpu_pkg::*; #(
-    parameter `STRING INSTANCE_ID = ""
+    parameter `STRING INSTANCE_ID = "",
+    // the in-flight table's entries and registers per entry
+    parameter SB_ENTRIES = SB_TABLE_SIZE,
+    parameter SB_SECTOR  = SB_TABLE_SECTOR
 ) (
     input wire              clk,
     input wire              reset,
@@ -81,9 +85,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     localparam FFLAGS_CNT_W = 6;
     `STATIC_ASSERT (XREG_FFLAGS_ACC == XREG_ACC, ("invalid parameter: XREG_FFLAGS_ACC must be the last xreg"))
 
-    // the in-flight table's entries and registers per entry
-    localparam SB_ENTRIES   = `VX_CFG_SB_TABLE_SIZE;
-    localparam SB_SECTOR    = `VX_CFG_SB_TABLE_SECTOR;
+    // an in-flight table, or the in-use bits when its entries cover every register
     localparam SB_TABLE     = (SB_ENTRIES != 0) && (SB_ENTRIES * SB_SECTOR < NUM_REGS);
 
     reg [XREG_ACC-1:0]     inuse_xregs, inuse_xregs_n;

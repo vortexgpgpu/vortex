@@ -156,6 +156,16 @@ package VX_gpu_pkg;
 
     localparam NUM_REGS = (REG_TYPES * RV_REGS);
 
+    // The scoreboard's in-flight table (VX_scoreboard_table): entries per warp
+    // and registers per entry, an aligned sector. Up to 128 registers the
+    // entries cover every register, so the table is the direct-mapped in-use
+    // bits. Above, 12 entries: the regression suite holds at most 10 sectors
+    // of a warp in flight at 256 registers and 12 at 128 (4 to 64 warps, 8 and
+    // 32 threads), so the table never fills; at 128 registers a 12-entry table
+    // costs more than the bits.
+    localparam SB_TABLE_SIZE   = (RV_REGS <= 128) ? (RV_REGS / 8) : 12;
+    localparam SB_TABLE_SECTOR = 8;
+
     localparam REG_TYPE_BITS = `LOG2UP(REG_TYPES);
 
     localparam NUM_REGS_BITS = `CLOG2(NUM_REGS);

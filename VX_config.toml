@@ -179,10 +179,6 @@ rule = "expr: $VX_CFG_NUM_GPR_BANKS >= 1 and (1 << clog2($VX_CFG_NUM_GPR_BANKS))
 error = "VX_CFG_NUM_GPR_BANKS must be a power of two dividing VX_CFG_NUM_RV_REGS, and VX_CFG_GPR_ROWS a multiple of max(4, VX_CFG_NUM_GPR_BANKS) holding at least VX_CFG_NUM_RV_REGS"
 
 [[check]]
-rule = "expr: $VX_CFG_SB_TABLE_SECTOR in (1, 2, 4, 8, 16, 32, 64)"
-error = "VX_CFG_SB_TABLE_SECTOR must be a power of two up to 64"
-
-[[check]]
 rule = "expr: $VX_CFG_BAR_DRAIN_SCOPE == 0 or $VX_CFG_BAR_DRAIN_SCOPE == 1"
 error = "VX_CFG_BAR_DRAIN_SCOPE must be 0 or 1"
 
@@ -323,22 +319,6 @@ VX_CFG_BAR_DRAIN_SCOPE = 0
 # A local barrier's expect_tx with rs2[30] set also arrives on it, after adding its transactions: arrive.expect_tx in one
 # instruction (operand fields: docs/designs/barrier_unit.md §2). Part of DXA, which completes transactions.
 VX_CFG_BAR_ARRIVE_TX_ENABLE = false
-
-# Dependency tracking. The scoreboard holds each warp's registers with a write
-# in flight in an in-flight table of VX_CFG_SB_TABLE_SIZE entries, each an
-# aligned sector of VX_CFG_SB_TABLE_SECTOR registers with a pending bit per
-# register: writes in flight to one sector share its entry, which frees when
-# its last write is back, and a write to a sector without an entry waits for a
-# free one. A table that covers every register (SIZE * SECTOR registers or
-# more) is direct-mapped, the per-register busy bits; so is SIZE 0. RTL and
-# SimX; the RTL builds sectors of 4 registers or more.
-# Entries per warp: direct-mapped up to 128 registers, 12 entries above. The
-# regression suite holds at most 12 sectors of a warp in flight at 128
-# registers and 10 at 256 (4 to 64 warps, 8 and 32 threads), so the table
-# never fills; at 128 registers a 12-entry table costs more than the bits.
-VX_CFG_SB_TABLE_SIZE = "expr: ($VX_CFG_NUM_RV_REGS <= 128) * ($VX_CFG_NUM_RV_REGS // 8) + ($VX_CFG_NUM_RV_REGS > 128) * 12"
-# Registers per table entry: an aligned sector of this many registers.
-VX_CFG_SB_TABLE_SECTOR = 8
 
 # Instruction buffer entries per warp between decode and issue.
 VX_CFG_IBUF_SIZE = 4

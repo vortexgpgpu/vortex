@@ -16,8 +16,8 @@
 //
 // The reference holds the registers with a write in flight. The staged
 // instruction is ready when none of the registers it reads or writes is in
-// flight and, with an in-flight table (VX_CFG_SB_TABLE_SIZE entries of
-// VX_CFG_SB_TABLE_SECTOR registers that do not cover every register), its
+// flight and, with an in-flight table (entries of an aligned sector of
+// registers that do not cover every register), its
 // write finds an entry: its sector already has one (a register of the sector
 // in flight), or fewer sectors than entries have one. The test checks the
 // table's operands_ready against that every cycle an instruction is staged,
@@ -49,9 +49,10 @@ bool sim_trace_enabled() { return trace_en; }
 void sim_trace_enable(bool e) { trace_en = e; }
 
 static constexpr uint32_t kRegs = VX_CFG_NUM_RV_REGS;
-static constexpr uint32_t kEntries = VX_CFG_SB_TABLE_SIZE;
-static constexpr uint32_t kSector = VX_CFG_SB_TABLE_SECTOR;
-static constexpr bool kTable = (kEntries != 0) && (kEntries * kSector < kRegs);
+// the table's shape, read from the testbench (its SB_ENTRIES and SB_SECTOR)
+static uint32_t sb_entries = 0;
+static uint32_t sb_sector = 1;
+static bool sb_table = false;
 #if VX_CFG_EXT_LDST_WIDE_ENABLED
 static constexpr bool kWide = true;
 #else
@@ -83,9 +84,9 @@ static uint32_t rnd(uint32_t n) { return std::uniform_int_distribution<uint32_t>
 
 static uint32_t live_sectors() {
   uint32_t n = 0;
-  for (uint32_t s = 0; s < kRegs / kSector; ++s) {
-    for (uint32_t k = 0; k < kSector; ++k) {
-      if (pend[s * kSector + k]) {
+  for (uint32_t s = 0; s < kRegs / sb_sector; ++s) {
+    for (uint32_t k = 0; k < sb_sector; ++k) {
+      if (pend[s * sb_sector + k]) {
         ++n;
         break;
       }
@@ -95,8 +96,8 @@ static uint32_t live_sectors() {
 }
 
 static bool sector_live(uint32_t r) {
-  uint32_t b = r & ~(kSector - 1);
-  for (uint32_t k = 0; k < kSector; ++k) {
+  uint32_t b = r & ~(sb_sector - 1);
+  for (uint32_t k = 0; k < sb_sector; ++k) {
     if (pend[b + k]) {
       return true;
     }
@@ -120,7 +121,7 @@ static bool model_ready(const instr_t &in, bool *full) {
       return false;
     }
   }
-  if (kTable && in.wb && !sector_live(in.rd) && live_sectors() >= kEntries) {
+  if (sb_table && in.wb && !sector_live(in.rd) && live_sectors() >= sb_entries) {
     *full = true;
     return false;
   }
@@ -357,10 +358,14 @@ static int run_wide_groups() {
 
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
+  tick = sim.reset(tick);
+  sb_entries = sim->sb_entries;
+  sb_sector = sim->sb_sector;
+  sb_table = (sb_entries != 0) && (sb_entries * sb_sector < kRegs);
   std::printf("scoreboard table: %u registers, %s\n", kRegs,
-              kTable ? "in-flight table" : "in-use bits");
-  if (kTable) {
-    std::printf("  %u entries of %u registers\n", kEntries, kSector);
+              sb_table ? "in-flight table" : "in-use bits");
+  if (sb_table) {
+    std::printf("  %u entries of %u registers\n", sb_entries, sb_sector);
   }
   int errors = 0;
   // spread: the registers the writes go to; latency: the writeback delay
@@ -381,7 +386,7 @@ int main(int argc, char **argv) {
   }
   std::printf("  %lu instructions issued, %lu ready and %lu table-full staged cycles\n",
               (unsigned long)issued, (unsigned long)ready_cycles, (unsigned long)full_cycles);
-  if (kTable && full_cycles == 0) {
+  if (sb_table && full_cycles == 0) {
     std::printf("the table never filled: the test does not reach its full path\n");
     ++errors;
   }
