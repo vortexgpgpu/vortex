@@ -76,16 +76,6 @@ tests:
   args: -n64 -p1
   configs: -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4
   shape: {warps: 16}
-# Two warps run a 64-key sorting network whose code (about 35 KB) is larger
-# than the icache, at 256 registers.
-- id: rwin-icache-miss
-  drivers: [simx, rtlsim]
-  via: blackbox
-  app: rp_sortnet
-  args: -n256
-  configs: -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=2
-  env: {KEYS: 64}
-  shape: {warps: 2}
 # Window code the cases above do not reach: long integer multiply-accumulate
 # carry chains (IMUL results and their carries in windowed registers).
 - id: rwin-bigmul

@@ -132,6 +132,7 @@ tests:
 |---|---|
 | `drivers` | the entry expands to one case per driver |
 | `configs` / `configs+` | replace, or append to, the category default |
+| `sweep` | a map of `VX_CFG_` knobs to value lists: one case per point of their cartesian product, in map order; each point adds its `-D` flags to the configs, sets the shape of a shape knob (`NUM_WARPS`, …) and suffixes the id with each knob's last-word letter and value (`rp_sortnet-r64-w16`) |
 | `via` | how the case executes (below) |
 | `check` | a cross-driver or baseline assertion (§3.3, §3.4) |
 | `known_issue` | a reason string; the case becomes a tracked expected failure |
