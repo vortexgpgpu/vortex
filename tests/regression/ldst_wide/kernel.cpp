@@ -400,6 +400,44 @@ static inline uint32_t check_stores(uintptr_t slot, uint32_t tid, uint32_t lid) 
   return errors;
 }
 
+// A register group at x0 names x0 for each of its registers, as a register
+// pair at x0 does: a wide load into it writes nothing, so x1-x3 keep their
+// values (the asm puts them back should the load write them), and a wide
+// store of it stores zeros. Runs before check_stores, which writes every word
+// of the slot.
+static inline uint32_t check_x0_group(uintptr_t slot, uintptr_t ro) {
+  uint32_t errors = 0;
+#ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+  auto s = reinterpret_cast<volatile uint32_t*>(slot);
+  for (uint32_t k = 0; k < 8; ++k) {
+    s[k] = ~0u;
+  }
+  uintptr_t t[3], diff;
+  // x1 is listed as clobbered so that no operand is placed in it: the
+  // compiler may allocate ra
+  // clang-format off
+  asm volatile ("mv %0, x1\n\t" "mv %1, x2\n\t" "mv %2, x3\n\t"
+                ".insn i 0x7b, 4, x0, %4, 0\n\t"
+                "xor %0, %0, x1\n\t" "xor x1, x1, %0\n\t" "xor %1, %1, x2\n\t" "xor x2, x2, %1\n\t"
+                "xor %2, %2, x3\n\t" "xor x3, x3, %2\n\t"
+                "or %3, %0, %1\n\t" "or %3, %3, %2\n\t"
+                ".insn s 0x7b, 6, x0, 0(%5)\n\t"
+                ".insn s 0x7b, 5, x0, 24(%5)"
+                : "=&r"(t[0]), "=&r"(t[1]), "=&r"(t[2]), "=&r"(diff)
+                : "r"(ro), "r"(slot)
+                : "x1", "memory");
+  // clang-format on
+  errors += (diff != 0);
+  for (uint32_t k = 0; k < 8; ++k) {
+    errors += (s[k] != ((k == 4 || k == 5) ? ~0u : 0u));
+  }
+#else
+  (void)slot;
+  (void)ro;
+#endif
+  return errors;
+}
+
 // Wide loads from the thread's own stack. With the stack interleave a
 // stack word's address is not its memory address: the LSU maps each XLEN-bit
 // slot of a wide load on its own, so a pair or quad that is contiguous in the
@@ -463,6 +501,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint32_t errors = 0;
   errors += check_loads(lmem_ro, 0, lid);
   errors += check_loads(static_cast<uintptr_t>(arg->src_addr), GLOBAL_SALT, lid);
+  errors += check_x0_group(lmem_slot, lmem_ro);
+  errors += check_x0_group(glob_slot, lmem_ro);
   errors += check_stores(lmem_slot, tid, lid);
   errors += check_stores(glob_slot, tid, lid);
   errors += check_stack(tid, lid);

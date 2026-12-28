@@ -465,6 +465,12 @@ module VX_decode import
     // x0 is the register the windowed field names, so a field of 0 in
     // window 1 is x32: a destination, and a CSRRS/CSRRC source that writes
     wire is_rd_zero = (rd_i == '0);
+    // A register group at x0 names x0 for each of its registers, as a register
+    // pair at x0 does (the pair atomics): a load into it writes nothing (no
+    // write-back, as for any x0 destination) and a store of it reads no
+    // register, so every word it writes is zero.
+    wire is_rs2_zero = (rs2_i == '0);
+    `UNUSED_VAR (is_rs2_zero) // the group stores are optional extensions
 
     reg csr_write;
     always @(*) begin
@@ -850,7 +856,7 @@ module VX_decode import
                             op_args.lsu.offset   = s_imm;
                             bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(rd[2:0])})});
                             `USED_IREG (rs1);
-                            `USED_IREG (rs2);
+                            `USED_REG (REG_TYPE_I, rs2, ~is_rs2_zero); // a group at x0 stores zeros
                         end else begin
                             `DECODE_TRAP_UOP;
                         end
@@ -891,7 +897,7 @@ module VX_decode import
                         op_args.lsu.offset   = s_imm;
                         bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])});
                         `USED_IREG (rs1);
-                        `USED_IREG (rs2);
+                        `USED_REG (REG_TYPE_I, rs2, ~is_rs2_zero); // a group at x0 stores zeros
                         if (~wide_st_ok) begin
                             `DECODE_TRAP_UOP;
                         end

@@ -295,6 +295,52 @@ uint32_t check_intrinsics(volatile uint32_t* src, volatile uint32_t* dst, uint32
   return errors;
 }
 
+// A fragment at x0 names x0 for each of its registers, as a register pair at
+// x0 does: vx_ldm into it writes nothing, so x1-x7 keep their values (the asm
+// puts them back should the load write them), and vx_stm of it stores zeros.
+template <uint32_t SHAPE>
+uint32_t check_x0(volatile uint32_t* src, volatile uint32_t* dst, uint32_t row) {
+  constexpr geom_t g = geom(SHAPE);
+  constexpr uint32_t S = pow2ceil((g.C * g.CS > 32) ? (g.C * g.CS) : 32);
+  static_assert(g.J == 2, "check_x0 takes a fragment of two row groups");
+  register uintptr_t s0 __asm__("x28") = reinterpret_cast<uintptr_t>(src) + S;
+  register uintptr_t s1 __asm__("x29") = reinterpret_cast<uintptr_t>(src) + S + row;
+  register uintptr_t d0 __asm__("x30") = reinterpret_cast<uintptr_t>(dst) + S;
+  register uintptr_t d1 __asm__("x31") = reinterpret_cast<uintptr_t>(dst) + S + row;
+  uint32_t foot[8];
+  for (uint32_t j = 0, e = 0; j < g.J; ++j) {
+    for (uint32_t c = 0; c < g.C; ++c, ++e) {
+      foot[e] = (S + j * row + c * g.CS) / 4;
+      dst[foot[e]] = ~0u;
+    }
+  }
+  uintptr_t t[7], diff;
+  // x1 is listed as clobbered so that no operand is placed in it: the
+  // compiler may allocate ra
+  // clang-format off
+  asm volatile ("mv %0, x1\n\t" "mv %1, x2\n\t" "mv %2, x3\n\t" "mv %3, x4\n\t"
+                "mv %4, x5\n\t" "mv %5, x6\n\t" "mv %6, x7\n\t"
+                ".insn i 0x7b, 0, x0, %[gs], %[im]\n\t"
+                "xor %0, %0, x1\n\t" "xor x1, x1, %0\n\t" "xor %1, %1, x2\n\t" "xor x2, x2, %1\n\t"
+                "xor %2, %2, x3\n\t" "xor x3, x3, %2\n\t" "xor %3, %3, x4\n\t" "xor x4, x4, %3\n\t"
+                "xor %4, %4, x5\n\t" "xor x5, x5, %4\n\t" "xor %5, %5, x6\n\t" "xor x6, x6, %5\n\t"
+                "xor %6, %6, x7\n\t" "xor x7, x7, %6\n\t"
+                "or %7, %0, %1\n\t" "or %7, %7, %2\n\t" "or %7, %7, %3\n\t" "or %7, %7, %4\n\t"
+                "or %7, %7, %5\n\t" "or %7, %7, %6\n\t"
+                ".insn s 0x7b, 2, x0, %[im](%[gd])"
+                : "=&r"(t[0]), "=&r"(t[1]), "=&r"(t[2]), "=&r"(t[3]), "=&r"(t[4]), "=&r"(t[5]), "=&r"(t[6]),
+                  "=&r"(diff)
+                : [gs]"r"(s0), "r"(s1), [gd]"r"(d0), "r"(d1), [im]"i"(int32_t(SHAPE))
+                : "x1", "x5", "x6", "x7", "memory");
+  // clang-format on
+  uint32_t errors = (diff != 0);
+  for (uint32_t e = 0; e < g.J * g.C; ++e) {
+    errors += (dst[foot[e]] != 0);
+    dst[foot[e]] = 0;
+  }
+  return errors;
+}
+
 uint32_t check_shapes(volatile uint32_t* src, volatile uint32_t* dst, uint32_t region_words, uint32_t row) {
   uint32_t errors = 0;
   errors += check_offsets<SHAPE_A, 10>(src, dst, region_words, row);
@@ -307,6 +353,7 @@ uint32_t check_shapes(volatile uint32_t* src, volatile uint32_t* dst, uint32_t r
   }
   errors += check_offsets<SHAPE_WG_C, 0>(src, dst, region_words, row);
   errors += check_offsets<SHAPE_WG_C, 24>(src, dst, region_words, row);
+  errors += check_x0<SHAPE_WG_C>(src, dst, row);
   errors += check_intrinsics<SHAPE_A, 3, 16, 20>(src, dst, region_words, row);
   errors += check_intrinsics<SHAPE_A_SP, 21, 24, 16>(src, dst, region_words, row);
   errors += check_intrinsics<SHAPE_B, 17, 20, 24>(src, dst, region_words, row);

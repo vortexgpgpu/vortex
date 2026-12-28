@@ -31,10 +31,18 @@
 
 using namespace vortex;
 
+#if defined(VX_CFG_EXT_LDST_MATRIX_ENABLE) || defined(VX_CFG_EXT_LDST_WIDE_ENABLE)
+// A register group at x0 names x0 for each of its registers, as a register
+// pair at x0 does (amo_pair_uop): a load into it writes nothing and a store
+// of it stores zeros.
+static uint32_t group_reg(uint32_t base, uint32_t reg) {
+  return (base == 0) ? 0 : reg;
+}
+#endif
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
 // A fragment register offset wraps inside the base register's 32-register window.
 static uint32_t frag_reg(uint32_t base, uint32_t off) {
-  return (base & ~0x1fu) | ((base + off) & 0x1fu);
+  return group_reg(base, (base & ~0x1fu) | ((base + off) & 0x1fu));
 }
 #endif
 // An atomic: check [release fence] atomic [acquire fence]. The fences order a
@@ -223,7 +231,8 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     uop_instr->set_parent_uuid(parent_uuid);
     uop_instr->set_op_type(macro_instr.get_op_type());
     uop_instr->set_src_reg(0, macro_instr.get_src_reg(0).idx, RegType::Integer);
-    uop_instr->set_src_reg(1, macro_instr.get_src_reg(1).idx + uop_index, FpRegType);
+    uint32_t fs2 = macro_instr.get_src_reg(1).idx;
+    uop_instr->set_src_reg(1, group_reg(fs2, fs2 + uop_index), FpRegType);
     uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, args.offset + int32_t(4 * uop_index)});
     // every uop but the last continues the sequence unlocked, so several
     // warps' wide stores interleave at issue as their scalar stores would
