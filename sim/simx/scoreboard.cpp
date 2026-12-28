@@ -22,11 +22,10 @@ namespace {
 // A table that covers every register is direct-mapped: the per-register bits,
 // as the RTL builds it (VX_scoreboard_table).
 constexpr bool kTableCovers = (uint64_t(SB_TABLE_SIZE) * SB_TABLE_SECTOR >= MAX_NUM_REGS);
-constexpr bool kTableMode = (SB_TABLE_SIZE != 0) && !kTableCovers;
-// Sectored table entries: an aligned block of kSector registers, a pending
-// bit each.
+constexpr bool kTableMode = !kTableCovers;
+// Table entries are sectored: an aligned block of kSector registers, a
+// pending bit each.
 constexpr uint32_t kSector = SB_TABLE_SECTOR;
-constexpr bool kSectored = (kSector > 1);
 
 // Registers an instruction writes: its destination, or its register group.
 uint32_t dst_count(const instr_trace_t *trace) {
@@ -36,13 +35,6 @@ uint32_t dst_count(const instr_trace_t *trace) {
   __unused(trace);
   return 1;
 #endif
-}
-
-// Whether a table holds `capacity` entries (a parameter, so that a zero-sized
-// table's comparison is not folded into a warning).
-template <typename Table>
-bool at_capacity(const Table &table, size_t capacity) {
-  return table.size() >= capacity;
 }
 
 } // namespace
@@ -79,27 +71,16 @@ void Scoreboard::on_reset() {
 }
 
 void Scoreboard::table_remove(table_t &table, const RegOpd &reg) {
-  if (kSectored) {
-    auto it = sector_entry(table, reg);
-    uint64_t bit = uint64_t(1) << (reg.idx & (kSector - 1));
-    if (it == table.end() || (it->pending & bit) == 0) {
-      std::cerr << "*** table write without a pending bit: " << reg << std::endl;
-      std::abort();
-    }
-    it->pending &= ~bit;
-    if (it->pending == 0) {
-      table.erase(it);
-    }
-    return;
-  }
-  auto it = std::find_if(table.begin(), table.end(), [&reg](const entry_t &e) {
-    return e.reg.type == reg.type && e.reg.idx == reg.idx;
-  });
-  if (it == table.end()) {
-    std::cerr << "*** table write without an entry: " << reg << std::endl;
+  auto it = sector_entry(table, reg);
+  uint64_t bit = uint64_t(1) << (reg.idx & (kSector - 1));
+  if (it == table.end() || (it->pending & bit) == 0) {
+    std::cerr << "*** table write without a pending bit: " << reg << std::endl;
     std::abort();
   }
-  table.erase(it);
+  it->pending &= ~bit;
+  if (it->pending == 0) {
+    table.erase(it);
+  }
 }
 
 Scoreboard::table_t::iterator Scoreboard::sector_entry(table_t &table, const RegOpd &reg) {
@@ -111,13 +92,9 @@ Scoreboard::table_t::iterator Scoreboard::sector_entry(table_t &table, const Reg
 
 void Scoreboard::table_add(table_t &table, const instr_trace_t *trace) {
   uint32_t n = dst_count(trace);
-  if (!kSectored) {
-    table.push_back({trace->dst_reg, n});
-    return;
-  }
   auto it = sector_entry(table, trace->dst_reg);
   if (it == table.end()) {
-    table.push_back({{trace->dst_reg.type, trace->dst_reg.idx & ~(kSector - 1)}, kSector});
+    table.push_back({{trace->dst_reg.type, trace->dst_reg.idx & ~(kSector - 1)}});
     it = table.end() - 1;
   }
   uint32_t off = trace->dst_reg.idx - it->reg.idx;
@@ -137,9 +114,9 @@ void Scoreboard::table_add(table_t &table, const instr_trace_t *trace) {
 
 bool Scoreboard::sector_live(const table_t &table, const RegOpd &reg) {
   uint32_t base = reg.idx & ~(kSector - 1);
-  return kSectored && std::any_of(table.begin(), table.end(), [&](const entry_t &e) {
-           return e.reg.type == reg.type && e.reg.idx == base;
-         });
+  return std::any_of(table.begin(), table.end(), [&](const entry_t &e) {
+    return e.reg.type == reg.type && e.reg.idx == base;
+  });
 }
 
 void Scoreboard::on_tick() {
@@ -196,11 +173,11 @@ bool Scoreboard::bits_busy(const instr_trace_t *trace) const {
 bool Scoreboard::entry_hit(const entry_t &e, const instr_trace_t *trace) {
   // covers: register r lies in the entry's range
   auto in_range = [&](const RegOpd &r) {
-    return e.reg.type == r.type && r.idx >= e.reg.idx && r.idx < e.reg.idx + e.cnt;
+    return e.reg.type == r.type && r.idx >= e.reg.idx && r.idx < e.reg.idx + kSector;
   };
-  // a sectored entry: the register's own write in flight
+  // the register's own write in flight
   auto covers = [&](const RegOpd &r) {
-    return in_range(r) && (!kSectored || ((e.pending >> (r.idx - e.reg.idx)) & 1) != 0);
+    return in_range(r) && ((e.pending >> (r.idx - e.reg.idx)) & 1) != 0;
   };
   if (trace->wb) {
     for (uint32_t k = 0, n = dst_count(trace); k < n; ++k) {
@@ -232,7 +209,7 @@ bool Scoreboard::table_full(const instr_trace_t *trace) const {
   }
   switch (track_of()) {
   case Track::Table:
-    return !sector_live(tables_.at(trace->wid), trace->dst_reg) && at_capacity(tables_.at(trace->wid), SB_TABLE_SIZE);
+    return !sector_live(tables_.at(trace->wid), trace->dst_reg) && tables_.at(trace->wid).size() >= SB_TABLE_SIZE;
   default:
     return false;
   }
@@ -365,10 +342,10 @@ void Scoreboard::release(instr_trace_t* trace) {
   commit_counts_.erase(reg_id);
   uint64_t due = SimPlatform::instance().cycles() + kReleaseDelay;
   // The first register frees the instruction's entry; a wide load's other
-  // registers clear their reference bits (and, sectored, their pending bits).
+  // registers clear their reference bits and their pending bits.
   pending_releases_.push_back({trace->wid, trace->dst_reg, 0, due, track_of()});
   for (uint32_t k = 1, n = dst_count(trace); k < n; ++k) {
-    pending_releases_.push_back({trace->wid, {trace->dst_reg.type, trace->dst_reg.idx + k}, 0, due, kSectored ? track_of() : Track::Bits});
+    pending_releases_.push_back({trace->wid, {trace->dst_reg.type, trace->dst_reg.idx + k}, 0, due, track_of()});
   }
   this->tick_wake();
 }
@@ -414,10 +391,7 @@ void Scoreboard::dump_tables(std::ostream &os, uint32_t wid) const {
   auto dump = [&](const char *name, const table_t &table) {
     os << name << "={";
     for (auto &e : table) {
-      os << " " << e.reg << "+" << e.cnt;
-      if (kSectored) {
-        os << " pending=0x" << std::hex << e.pending << std::dec;
-      }
+      os << " " << e.reg << "+" << kSector << " pending=0x" << std::hex << e.pending << std::dec;
     }
     os << " }" << std::endl;
   };

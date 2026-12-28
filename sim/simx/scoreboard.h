@@ -125,15 +125,13 @@ private:
     Table, // an entry of the in-flight destination table
   };
 
-  // A destination table entry: registers idx .. idx+cnt-1 of one type. A
-  // write never issues over a register its table holds (WAW stalls), so the
-  // destination is unique in its table and its writeback frees it by rd.
-  // A sectored entry covers an aligned block of SB_TABLE_SECTOR registers;
-  // bit k of `pending` is register idx + k's write in flight, and the entry
-  // frees when no bit is left.
+  // A destination table entry: the aligned block of SB_TABLE_SECTOR registers
+  // of one type from idx. A write never issues over a register its table
+  // holds (WAW stalls), so the destination is unique in its table and its
+  // writeback frees it by rd. Bit k of `pending` is register idx + k's write
+  // in flight, and the entry frees when no bit is left.
   struct entry_t {
     RegOpd reg;
-    uint32_t cnt;
     uint64_t pending = 0;
   };
   using table_t = std::vector<entry_t>;

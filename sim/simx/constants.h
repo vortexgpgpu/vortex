@@ -77,6 +77,10 @@ static_assert(MAX_NUM_REGS >= 32 && MAX_NUM_REGS <= 256 && (MAX_NUM_REGS & (MAX_
 // Up to 128 registers the entries cover every register (direct-mapped).
 inline constexpr uint32_t SB_TABLE_SIZE = (MAX_NUM_REGS <= 128) ? (MAX_NUM_REGS / 8) : 12;
 inline constexpr uint32_t SB_TABLE_SECTOR = 8;
+// Entries are sectored, as VX_scoreboard_table asserts: a pending bit per
+// register of the sector, held in a 64-bit word.
+static_assert(SB_TABLE_SIZE != 0 && SB_TABLE_SECTOR >= 4 && SB_TABLE_SECTOR <= 64 && (SB_TABLE_SECTOR & (SB_TABLE_SECTOR - 1)) == 0,
+              "the scoreboard table has entries of 4 to 64 registers, a power of two");
 inline constexpr uint32_t NUM_SRC_REGS    = 3;
 
 // Register windows: high register bits per encoding field (rd, rs1, rs2, rs3).
