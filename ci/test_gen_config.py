@@ -216,6 +216,20 @@ def test_dram_scheduler_window_fits_ramulator(window, ok):
             gc.resolve_config(VX_CONFIG, flags, xlen=32)
 
 
+@pytest.mark.parametrize("flags, ok", [
+    ("-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1", False),  # 8192 rows
+    ("-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=1", True),   # 4096 rows
+    ("-DVX_CFG_ISSUE_WIDTH=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_OPCS=8", False),      # 128 collectors
+    ("-DVX_CFG_ISSUE_WIDTH=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_OPCS=8", True),        # 64 collectors
+])
+def test_register_file_fits_its_caps_word(flags, ok):
+    if ok:
+        gc.resolve_config(VX_CONFIG, flags, xlen=64)
+    else:
+        with pytest.raises(ValueError, match="the register file's caps word"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=64)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],

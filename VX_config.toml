@@ -182,6 +182,12 @@ rule = "expr: $VX_CFG_NUM_GPR_BANKS >= 1 and (1 << clog2($VX_CFG_NUM_GPR_BANKS))
 error = "VX_CFG_NUM_GPR_BANKS must be a power of two dividing VX_CFG_NUM_RV_REGS, and VX_CFG_GPR_ROWS a multiple of max(4, VX_CFG_NUM_GPR_BANKS) holding at least VX_CFG_NUM_RV_REGS"
 
 [[check]]
+# The register file's caps word (GPU_RF_CAPS, read by the runtime) has 11 bits
+# for VX_CFG_GPR_ROWS / 4 and 7 for the collector count.
+rule = "expr: $VX_CFG_GPR_ROWS // 4 < 2048 and $VX_CFG_ISSUE_WIDTH * $VX_CFG_NUM_OPCS < 128"
+error = "VX_CFG_GPR_ROWS must be below 8192 and VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS below 128: the register file's caps word has no room for more"
+
+[[check]]
 rule = "expr: $VX_CFG_BAR_DRAIN_SCOPE == 0 or $VX_CFG_BAR_DRAIN_SCOPE == 1"
 error = "VX_CFG_BAR_DRAIN_SCOPE must be 0 or 1"
 
