@@ -1233,6 +1233,10 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
 #endif
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
       case 1: { // vx_wgmma: rd names the C/D group; rs2 = {0, A in shared memory, size, 0}
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+        // a UMMA build has no warp WGMMA (its MMA is tc.mma): the encoding traps
+        return this->illegal(uuid, is_rvc);
+#endif
         uint32_t cd_nregs = (rs2 >> 1) & 0x3;
         bool is_a_smem = (rs2 >> 3) & 1;
         uint32_t nrc = 8u << cd_nregs;
@@ -1242,10 +1246,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
         if (bad_fields || (rd % nrc) != 0 || names_x0(rd, 0)) {
           return this->illegal(uuid, is_rvc);
         }
-#ifdef VX_CFG_TCU_UMMA_ENABLE
-        std::cout << "Error: WGMMA in a UMMA build" << std::endl;
-        std::abort();
-#endif
         instr->set_fu_type(FUType::TCU);
         instr->set_op_type(is_sparse ? TcuType::WGMMA_SP : TcuType::WGMMA);
         instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 0, 0, 0});
@@ -1325,6 +1325,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       switch (funct3) {
       case 0: // TMEM_LD rd, (rs1), n: rd = first destination, rs2 = n-1
       case 4: // TMEM_LD.F: fragment shape
+        if (rd + rs2 >= 32) {
+          return this->illegal(uuid, is_rvc); // the registers leave rd's window
+        }
         args.tmem_row = (funct3 == 4);
         args.tmem_n = rs2 + 1;
         instr->set_op_type(TcuType::TMEM_LD);
@@ -1335,6 +1338,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
         break;
       case 1: // TMEM_ST rs, (rs1), n: rd field = first source, rs2 = n-1
       case 5: // TMEM_ST.F: fragment shape
+        if (rd + rs2 >= 32) {
+          return this->illegal(uuid, is_rvc); // the registers leave rd's window
+        }
         args.tmem_row = (funct3 == 5);
         args.tmem_n = rs2 + 1;
         instr->set_op_type(TcuType::TMEM_ST);

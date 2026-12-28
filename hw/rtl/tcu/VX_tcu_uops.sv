@@ -244,7 +244,8 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     wire is_tmem = (ibuf_in.op_type == INST_TCU_TMEM_LD)
                 || (ibuf_in.op_type == INST_TCU_TMEM_ST);
     wire [4:0] tmem_idx = 5'(uop_idx);
-    // a transfer's registers stay within the operand's 32-register window
+    // a transfer's registers stay within the operand's 32-register window:
+    // decode traps one that would leave it
     wire [4:0] tmem_reg0 = (ibuf_in.op_type == INST_TCU_TMEM_LD) ? ibuf_in.rd[4:0] : ibuf_in.rs2[4:0];
     `RUNTIME_ASSERT (~(start && is_tmem) || (6'(tmem_reg0) + 6'(ibuf_in.op_args.tcu.fmt_s) + 6'd1 <= 6'd32),
         ("%t: TMEM transfer of %0d registers from window register %0d", $time, 32'(ibuf_in.op_args.tcu.fmt_s) + 1, tmem_reg0))

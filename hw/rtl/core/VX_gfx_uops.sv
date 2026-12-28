@@ -129,6 +129,7 @@ module VX_gfx_uops import VX_gpu_pkg::*; (
     // registers, so this is scoped to that build.
     wire [REG_TYPE_BITS-1:0] rd_type = get_reg_type(ibuf_in.rd);
     wire [RV_REGS_BITS-1:0]  rd_base = get_reg_idx(ibuf_in.rd);
+    wire [RV_REGS_BITS-1:0]  rd_uop  = rd_base + RV_REGS_BITS'(uop_idx[4:0]);
 `endif
 
     ibuffer_t ibuf_r;
@@ -203,8 +204,9 @@ module VX_gfx_uops import VX_gpu_pkg::*; (
         end else begin // GETWF / GETW: one uop per window element
             ibuf_r.op_args.rtuw.uop  = uop_idx[2:0];
             ibuf_r.op_args.rtuw.slot = ibuf_in.op_args.rtuw.slot + 5'(uop_idx[4:0]);
-            ibuf_r.rd = make_reg_num(rd_type, rd_base + RV_REGS_BITS'(uop_idx[4:0]));
-            ibuf_r.wb = 1'b1;
+            // The register number wraps; the uop that lands on x0 writes nothing.
+            ibuf_r.rd = make_reg_num(rd_type, rd_uop);
+            ibuf_r.wb = (rd_uop != '0);
             // rs1 = status word: only the first uop chains the scoreboard dep
             // (subsequent uops follow it in-order through the sequencer).
             ibuf_r.used_rs[0] = (uop_idx == '0);

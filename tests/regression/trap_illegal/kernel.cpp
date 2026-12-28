@@ -74,8 +74,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // the extension the space belongs to.
   // custom-0 funct7 4 (packed loads) with funct3 0
   TRAP_PROBE("", ".word 0x0800000b", cause[PROBE_CUSTOM0_PACK], epc_offset[PROBE_CUSTOM0_PACK]);
-  // custom-0 funct7 5
-  TRAP_PROBE("", ".word 0x0a00000b", cause[PROBE_CUSTOM0_FUNCT7], epc_offset[PROBE_CUSTOM0_FUNCT7]);
+  // custom-0 funct7 7, which no build has (a UMMA build has 5 and 6)
+  TRAP_PROBE("", ".word 0x0e00000b", cause[PROBE_CUSTOM0_FUNCT7], epc_offset[PROBE_CUSTOM0_FUNCT7]);
   // custom-1 funct3 2
   TRAP_PROBE("", ".word 0x0000202b", cause[PROBE_CUSTOM1_FUNCT3], epc_offset[PROBE_CUSTOM1_FUNCT3]);
   // custom-1 funct3 4 (fragment order) with funct2 2
@@ -123,13 +123,20 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   TRAP_PROBE("", ".word 0x84070a0b", cause[PROBE_WMMA_B_X0], epc_offset[PROBE_WMMA_B_X0]);
   // funct3 2, no MMA
   TRAP_PROBE("", ".word 0x85872a0b", cause[PROBE_MMA_FUNCT3_2], epc_offset[PROBE_MMA_FUNCT3_2]);
-#ifndef VX_CFG_TCU_UMMA_ENABLE
   // vx_wgmma (an illegal instruction where it is not built): rs1 1; C/D of
   // 16 registers at x8; cd_nregs 3
   TRAP_PROBE("", ".word 0x84809c0b", cause[PROBE_WGMMA_RS1], epc_offset[PROBE_WGMMA_RS1]);
   TRAP_PROBE("", ".word 0x84a0140b", cause[PROBE_WGMMA_C_ALIGN], epc_offset[PROBE_WGMMA_C_ALIGN]);
   TRAP_PROBE("", ".word 0x84e0180b", cause[PROBE_WGMMA_CD_NREGS], epc_offset[PROBE_WGMMA_CD_NREGS]);
 #endif
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  // a vx_wgmma that breaks no rule (fp16, C/D of 8 registers at x8, A in
+  // shared memory): a UMMA build has none
+  TRAP_PROBE("", ".word 0x84801c0b", cause[PROBE_WGMMA_UMMA], epc_offset[PROBE_WGMMA_UMMA]);
+  // vx_tmem_ld x28, (x0), 8 and vx_tmem_st x25, (x0), 8: the 8 registers
+  // leave the window (the field plus the count passes 32)
+  TRAP_PROBE("", ".word 0x0a700e0b", cause[PROBE_TMEM_LD_WINDOW], epc_offset[PROBE_TMEM_LD_WINDOW]);
+  TRAP_PROBE("", ".word 0x0a701c8b", cause[PROBE_TMEM_ST_WINDOW], epc_offset[PROBE_TMEM_ST_WINDOW]);
 #endif
 #endif
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE

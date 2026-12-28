@@ -30,7 +30,7 @@ constexpr uint64_t MSTATUS_FS_SHIFT = 13;
 const char* probe_names[] = {
   "fadd.s with FS cleared", "csrr fflags with FS cleared", "flw", "fmv.x.w",
   "branch funct3=2", "branch funct3=3", "reserved SYSTEM", "SYSTEM funct3=4", "wfi",
-  "ecall after csrw mcause", "custom-0 funct7=4 funct3=0", "custom-0 funct7=5",
+  "ecall after csrw mcause", "custom-0 funct7=4 funct3=0", "custom-0 funct7=7",
   "custom-1 funct3=2", "custom-1 funct3=4 funct2=2", "custom-2 function 7", "custom-2 funct3=1",
   "custom-3 funct3=1",
   "custom-1 funct3=6 funct2=1", "custom-1 funct3=7 funct2=3",
@@ -38,7 +38,7 @@ const char* probe_names[] = {
   "fixed-register vx_wmma", "fixed-register vx_wgmma", "vx_wmma format 6",
   "vx_wmma C/D at x21", "vx_wmma A at x12", "vx_wmma C/D at x28", "vx_wmma C/D at x0",
   "vx_wmma B at x0", "MMA funct3=2", "vx_wgmma rs1=1", "vx_wgmma 16-register C/D at x8",
-  "vx_wgmma cd_nregs=3",
+  "vx_wgmma cd_nregs=3", "vx_wgmma in a UMMA build", "vx_tmem_ld of 8 at x28", "vx_tmem_st of 8 at x25",
   "vx_ldm shape 6", "vx_stm shape 7", "vx_flw.d f1", "vx_flw.q f2",
   "vx_fsw.d f1", "vx_fsw.q f2", "vx_flw.d offset 4", "vx_flw.q offset 8",
   "vx_fsw.d offset 4", "vx_fsw.q offset 8",
@@ -47,7 +47,7 @@ const char* probe_names[] = {
 
 // Whether the kernel runs probe i: some need the extension that owns the encoding,
 // a sparse WMMA is legal where sparse is built, the MMA probes need the warp
-// MMAs, and a vx_wgmma stops a UMMA build's simulators instead of trapping.
+// MMAs, and a well-formed vx_wgmma and the TMEM transfers need a UMMA build.
 // The window writes trap only on a device without register windows.
 bool probe_runs(int i, uint64_t isa) {
 #if defined(VX_CFG_TCU_WGMMA_ENABLE) && !defined(VX_CFG_TCU_UMMA_ENABLE)
@@ -66,12 +66,12 @@ bool probe_runs(int i, uint64_t isa) {
     return false;
   }
 #endif
-#ifdef VX_CFG_TCU_UMMA_ENABLE
-  if (i >= PROBE_WGMMA_RS1 && i <= PROBE_WGMMA_CD_NREGS) {
+#ifndef VX_CFG_TCU_UMMA_ENABLE
+  if (i >= PROBE_WGMMA_UMMA && i <= PROBE_TMEM_ST_WINDOW) {
     return false;
   }
 #endif
-  if (i >= PROBE_TCU_FUNCT3_3 && i <= PROBE_WGMMA_CD_NREGS) {
+  if (i >= PROBE_TCU_FUNCT3_3 && i <= PROBE_TMEM_ST_WINDOW) {
     return (isa & VX_ISA_EXT_TCU) != 0;
   }
   if (i >= PROBE_LDM_SHAPE && i <= PROBE_STM_SHAPE) {

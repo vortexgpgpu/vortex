@@ -197,6 +197,18 @@ tests:
   configs+: >-
     -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE
     -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE
+# The same probes on a UMMA tensor core: a vx_wgmma, which the build does not
+# have, and TMEM transfers whose registers leave their window trap in decode.
+- id: trap-illegal-umma
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_illegal
+  configs+: >-
+    -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4
+    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP2K
+    -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI
 # ECALL and EBREAK traps with C on: EBREAK assembles to the 2-byte C.EBREAK,
 # whose mepc the handler must step past by 2.
 - id: trap-rvc

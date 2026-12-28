@@ -40,6 +40,9 @@ enum {
   PROBE_WGMMA_RS1,
   PROBE_WGMMA_C_ALIGN,
   PROBE_WGMMA_CD_NREGS,
+  PROBE_WGMMA_UMMA,       // a well-formed vx_wgmma, which a UMMA build does not have
+  PROBE_TMEM_LD_WINDOW,   // TMEM transfers whose registers leave their window
+  PROBE_TMEM_ST_WINDOW,
   PROBE_LDM_SHAPE,
   PROBE_STM_SHAPE,
   PROBE_FLW_D_REG,

@@ -3546,24 +3546,22 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
 #ifdef VX_CFG_TCU_UMMA_ENABLE
   if (tcu_is_tmem(tcu_type)) {
-    // Uop i moves register (r + i) to or from its TMEM columns; the
-    // transfer stays within the base register's window.
+    // Uop i moves register (r + i) to or from its TMEM columns; decode traps
+    // a transfer that would leave the base register's window. A group at x0
+    // names x0 for each register: a load writes none, a store stores zeros.
     uint32_t freg = (tcu_type == TcuType::TMEM_LD) ? macro_instr.get_dest_reg().idx
                                                    : macro_instr.get_src_reg(1).idx;
-    if ((freg % 32) + args.tmem_n > 32) {
-      std::cout << "Error: TMEM transfer of " << args.tmem_n << " registers from x"
-                << freg << " crosses its register window" << std::endl;
-      std::abort();
-    }
+    assert((freg % 32) + args.tmem_n <= 32);
+    uint32_t ureg = (freg == 0) ? 0 : (freg + uop_index);
     IntrTcuArgs uop_args = args;
     uop_args.tmem_idx = uop_index;
     uop_instr->set_op_type(tcu_type);
     uop_instr->set_args(uop_args);
     uop_instr->set_src_reg(0, macro_instr.get_src_reg(0).idx, RegType::Integer);
     if (tcu_type == TcuType::TMEM_LD) {
-      uop_instr->set_dest_reg(freg + uop_index, FpRegType);
+      uop_instr->set_dest_reg(ureg, FpRegType);
     } else {
-      uop_instr->set_src_reg(1, freg + uop_index, FpRegType);
+      uop_instr->set_src_reg(1, ureg, FpRegType);
     }
     return uop_instr;
   }

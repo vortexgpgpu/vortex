@@ -564,10 +564,11 @@ Instr::Ptr RtuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   uint32_t rs1_idx = macro_instr.get_src_reg(0).idx;   // config / handle
 
   if (rtu_type == GfxwType::GETWF || rtu_type == GfxwType::GETW) {
-    // Windowed read: uop i writes window slot (start+i) into reg (rd_base + i).
-    // No source operands — the data comes from the RTU regfile. GETWF -> a
-    // single (sign-extended), GETW -> raw.
-    uop->set_dest_reg(rd_idx + uop_index,
+    // Windowed read: uop i writes window slot (start+i) into reg (rd_base + i),
+    // the register number wrapping as the hardware's does; the uop that lands
+    // on x0 writes nothing. No source operands — the data comes from the RTU
+    // regfile. GETWF -> a single (sign-extended), GETW -> raw.
+    uop->set_dest_reg((rd_idx + uop_index) % MAX_NUM_REGS,
                       rtu_type == GfxwType::GETWF ? FpRegType : RegType::Integer);
   } else if (rtu_type == GfxwType::TRACE) {
     // the a0..a7 ray window (RTU_RAY_REG up) streamed three regs per uop.

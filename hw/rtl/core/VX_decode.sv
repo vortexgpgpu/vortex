@@ -526,6 +526,13 @@ module VX_decode import
 `endif
 `endif
 
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    // A TMEM transfer moves registers rd .. rd + n - 1 (the rs2 field is
+    // n - 1), which stay inside rd's 32-register window: one that would leave
+    // it traps as illegal.
+    wire tmem_cross = ({1'b0, rd} + {1'b0, rs2}) >= 6'd32;
+`endif
+
     always @(*) begin
 
         ex_type   = 'x;
@@ -1179,6 +1186,9 @@ module VX_decode import
                                 op_args.tcu.a_from_smem = funct3[2];
                                 `USED_IREG (rd);
                                 `USED_IREG (rs1);
+                                if (tmem_cross) begin
+                                    `DECODE_TRAP_UOP;
+                                end
                             end
                             3'h1, 3'h5: begin // TMEM_ST fs, (rs1), n: rd field = first source
                                 op_type = INST_OP_BITS'(INST_TCU_TMEM_ST);
@@ -1186,7 +1196,10 @@ module VX_decode import
                                 op_args.tcu.a_from_smem = funct3[2];
                                 `USED_IREG (rs1);
                                 reg_ids[RV_RS2]  = make_reg_num(REG_TYPE_I, rd_i);
-                                use_regs[RV_RS2] = 1'b1;
+                                use_regs[RV_RS2] = ~is_rd_zero; // a group at x0 stores zeros
+                                if (tmem_cross) begin
+                                    `DECODE_TRAP_UOP;
+                                end
                             end
                             3'h6: begin // TMEM_ALLOC rd, rs1: rs1 columns
                                 op_type = INST_OP_BITS'(INST_TCU_TMEM_ALLOC);
@@ -1531,12 +1544,6 @@ module VX_decode import
         end
     end
 `undef DECODE_TRAP_UOP
-
-`ifdef VX_CFG_TCU_UMMA_ENABLE
-    // A UMMA build has no warp WGMMA: the TCU's MMAs are tc.mma.
-    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && funct7[6] && (funct3 == 3'h1)),
-        ("%t: %s WGMMA in a UMMA build, wid=%0d, PC=0x%0h (#%0d)", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
-`endif
 
     // Without its extension a TCU, DXA, wide or matrix load/store instruction
     // traps as illegal; in simulation these assertions stop the run at it
