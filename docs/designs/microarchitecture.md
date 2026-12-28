@@ -8,7 +8,7 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
   - Smallest unit of computation
   - Each thread has its own register file: 32 x registers, which hold integer
     and FP values (the FPU is Zfinx: there are no f registers); 64, 128 or 256
-    with [register windows](register_windows.md)
+    with [register windows](register_windows.md) (`VX_CFG_NUM_RV_REGS`)
   - Threads execute in parallel
 - **Warps**
   - A logical cluster of threads
@@ -27,7 +27,7 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
   moves, and those encodings raise an illegal-instruction exception
   ([floating_point_unit.md](floating_point_unit.md)). Kernels build for
   `rv32ima_zfinx`/`ilp32` or `rv64ima_zdinx`/`lp64`.
-- 64, 128 or 256 x registers per thread through register windows (below)
+- 32 x registers per thread, or 64, 128 or 256 through register windows (below)
 
 ### Vortex RISC-V ISA Extension
 
@@ -44,7 +44,7 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
     - `PRED` *predicate, restore_mask*: thread predicate instruction
 - **Warp Synchronization**
   - `BAR` *id, count*: stall warps entering barrier *id* until count is reached ([Barrier Unit](barrier_unit.md))
-- **Register Windows** (every build; `VX_CFG_NUM_RV_REGS` 64, 128 or 256, [register_windows.md](register_windows.md))
+- **Register Windows** (every build with `VX_CFG_NUM_RV_REGS` 64, 128 or 256; none at 32, [register_windows.md](register_windows.md))
   - `vx_rwin` *wd, ws1, ws2, ws3*: set the warp's window per register field; a field `f` under window `w` names `x(32w + f)`
   - `vx_rpfx` *wd, ws1, ws2, ws3*: the same for the warp's next instruction only
 - **Tensor core** (`VX_CFG_EXT_TCU_ENABLE`, [tensor_core_wgmma_engine.md](tensor_core_wgmma_engine.md))

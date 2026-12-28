@@ -31,7 +31,8 @@ module VX_fetch import VX_gpu_pkg::*; #(
     // Icache interface
     VX_mem_bus_if.master    icache_bus_if,
     // the response word's predecode, a bit per 32-bit slot: a window write
-    input  wire [ICACHE_PD_WIDTH-1:0] icache_rsp_pd,
+    // (none without register windows)
+    input  wire [`UP(ICACHE_PD_WIDTH)-1:0] icache_rsp_pd,
 
     // inputs
     VX_schedule_if.slave    schedule_if,
@@ -45,6 +46,16 @@ module VX_fetch import VX_gpu_pkg::*; #(
     localparam WID_W = `LOG2UP(NUM_WARPS);
     localparam WORD_W = `CLOG2(ICACHE_WORD_SIZE / 4);
     `STATIC_ASSERT ((WORD_W + WID_W) == ICACHE_TAG_ID_BITS, ("invalid parameter"))
+
+    // the response's first 32-bit slot is a window write (predecoded): never
+    // without register windows
+    wire rsp_rwin;
+    if (ICACHE_PD_WIDTH != 0) begin : g_rsp_rwin
+        assign rsp_rwin = icache_rsp_pd[0];
+    end else begin : g_rsp_no_rwin
+        assign rsp_rwin = 1'b0;
+        `UNUSED_VAR (icache_rsp_pd)
+    end
 
     wire [WID_W-1:0] sched_wid = schedule_if.data.wid[WID_W-1:0];
     if (NW_WIDTH > WID_W) begin : g_sched_wid_unused
@@ -184,7 +195,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         .inflight             (inflight),
         .rsp_valid            (icache_bus_if.rsp_valid),
         .rsp_word             (icache_bus_if.rsp_data.data),
-        .rsp_rwin             (icache_rsp_pd[0]),
+        .rsp_rwin             (rsp_rwin),
         .rsp_PC               (rsp_PC),
         .rsp_tmask            (rsp_tmask),
         .rsp_cta_id           (rsp_cta_id),
@@ -237,6 +248,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         assign fetch_if.data.instr2 = rsp_words[1];
         assign fetch_if.data.rwin   = icache_rsp_pd[rsp_hi];
         assign fetch_if.data.rwin2  = icache_rsp_pd[1];
+        `UNUSED_VAR (rsp_rwin)
     end else begin : g_word_fetch
         assign icache_req_tag      = {icache_req_uuid, icache_req_wid};
         assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
@@ -244,7 +256,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         assign fetch_if.data.instr = icache_bus_if.rsp_data.data;
         assign fetch_if.data.instr2 = 32'd0;
         assign fetch_if.data.rwin2  = 1'b0;
-        assign fetch_if.data.rwin   = icache_rsp_pd[0];
+        assign fetch_if.data.rwin   = rsp_rwin;
     end
     assign icache_bus_if.rsp_ready = fetch_if.ready;
 

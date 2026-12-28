@@ -53,33 +53,20 @@ module VX_decode import
     reg is_wstall;
     reg illegal;
 
-    // A vx_rwin or vx_rpfx fetched with the instruction after it is applied
-    // and that instruction decoded in the same step (fused fetch).
+    // The instruction decoded and its register fields, each with its window
+    // applied (g_rwin below). A vx_rwin or vx_rpfx fetched with the
+    // instruction after it is applied and that instruction decoded in the same
+    // step (fused fetch).
     wire [31:0] instr0 = fetch_if.data.instr;
-    // The window write comes predecoded with the fetch word (the L0 keeps the
-    // bit with the line), so the drop below, which gates the instruction-buffer
-    // push, is a short function of early bits. funct7 2 (vx_rpfx) has bit 26
-    // set, 1 (vx_rwin) not.
-    wire is_rwin0 = fetch_if.data.rwin;
-    wire is_pfx0  = is_rwin0 && instr0[26];
-    `RUNTIME_ASSERT(~fetch_if.valid || (is_rwin0 == is_rwin_instr(instr0)),
-        ("%t: *** %s window-write predecode mismatch, wid=%0d, PC=0x%0h, instr=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), instr0))
+    wire [31:0] instr;
+    // decode takes a window write and the instruction after it together
+    wire rwin_fused;
+    // decode consumes a window write alone: it never enters the ibuffer
+    wire is_rwin;
+    wire [RV_REGS_BITS-1:0] rd_i, rs1_i, rs2_i, rs3_i;
     // the 8-byte fetch word's upper half, by the PC's word bit
     localparam RWIN_WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
-    `ifndef VX_CFG_EXT_C_ENABLE
-    wire [31:0] instr2 = fetch_if.data.instr2;
-    // The pair fuses unless the window write is the word's upper half or the
-    // word after it is another window write. The PC bit, not the data, says
-    // whether the second word is there, and fetch takes it from the L0's
-    // response tag register, which keeps the drop decision short.
-    wire rwin_fused = is_rwin0 && ~fetch_if.data.PC[RWIN_WORD_LSB] && ~fetch_if.data.rwin2;
-    `RUNTIME_ASSERT(~fetch_if.valid || (fetch_if.data.rwin2 == is_rwin_instr(instr2)),
-        ("%t: *** %s window-write predecode mismatch (upper word), wid=%0d, PC=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC)))
-    wire [31:0] instr = rwin_fused ? instr2 : instr0;
-    `else
-    wire rwin_fused = 1'b0;
-    wire [31:0] instr = instr0;
-    `endif
+
     wire [6:0] opcode = instr[6:0];
     wire [1:0] funct2 = instr[26:25];
     wire [2:0] funct3 = instr[14:12];
@@ -93,6 +80,129 @@ module VX_decode import
     wire [4:0] rs3 = instr[31:27];
 
     `UNUSED_VAR (funct2)
+
+    if (RWIN_EN) begin : g_rwin
+        // The window write comes predecoded with the fetch word (the L0 keeps
+        // the bit with the line), so the drop below, which gates the
+        // instruction-buffer push, is a short function of early bits. funct7 2
+        // (vx_rpfx) has bit 26 set, 1 (vx_rwin) not.
+        wire is_rwin0 = fetch_if.data.rwin;
+        wire is_pfx0  = is_rwin0 && instr0[26];
+        `RUNTIME_ASSERT(~fetch_if.valid || (is_rwin0 == is_rwin_instr(instr0)),
+            ("%t: *** %s window-write predecode mismatch, wid=%0d, PC=0x%0h, instr=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), instr0))
+    `ifndef VX_CFG_EXT_C_ENABLE
+        wire [31:0] instr2 = fetch_if.data.instr2;
+        // The pair fuses unless the window write is the word's upper half or
+        // the word after it is another window write. The PC bit, not the
+        // data, says whether the second word is there, and fetch takes it
+        // from the L0's response tag register, which keeps the drop decision
+        // short.
+        assign rwin_fused = is_rwin0 && ~fetch_if.data.PC[RWIN_WORD_LSB] && ~fetch_if.data.rwin2;
+        `RUNTIME_ASSERT(~fetch_if.valid || (fetch_if.data.rwin2 == is_rwin_instr(instr2)),
+            ("%t: *** %s window-write predecode mismatch (upper word), wid=%0d, PC=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC)))
+        assign instr = rwin_fused ? instr2 : instr0;
+    `else
+        assign rwin_fused = 1'b0;
+        assign instr = instr0;
+    `endif
+
+        // vx_rwin (custom-2, funct7 1) sets the warp's windows for the rd, rs1,
+        // rs2 and rs3 fields; vx_rpfx (funct7 2) gives them to the next instruction
+        // only. Decode consumes both, so neither reaches the ibuffer.
+        // vx_rwin encodes 3 bits per field; a window above the configured
+        // registers drops its high bits
+        `STATIC_ASSERT (RWIN_BITS <= 3, ("register windows need 64, 128 or 256 registers"))
+        localparam RWIN_W = 4 * RWIN_BITS;
+        // a fused write yields the instruction after it; an unfused one is dropped
+        assign is_rwin = is_rwin0 && ~rwin_fused;
+        wire [RWIN_W-1:0] rwin_new = {instr0[12 +: RWIN_BITS], instr0[20 +: RWIN_BITS], instr0[15 +: RWIN_BITS], instr0[7 +: RWIN_BITS]};
+        // per warp of the slice, by its slice-local id
+        wire [FETCH_WFS_W-1:0] rwin_wid = fetch_if.data.wid[FETCH_WFS_W-1:0];
+        reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] rwin_r;
+        // The windows each warp's next instruction takes: a pending vx_rpfx's,
+        // else the warp's own. Kept as a register of their own, updated as the
+        // window writes decode, so that applying them is one read by the warp id
+        // in series with the field decode, not a select between the prefix and
+        // the warp's windows after it.
+        reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] cur_r;
+        // an unfused prefix waits for its warp's next instruction
+        reg [PER_FETCH_WARPS-1:0] pfx_valid_r;
+        wire [RWIN_W-1:0] rwin_cur = rwin_fused ? rwin_new : cur_r[rwin_wid];
+        // A warp's new life (CTA launch, wspawn) starts in window 0. A trap entry
+        // saves the warp's windows and runs the handler in window 0; mret restores
+        // them (a pending vx_rpfx is dropped at the trap: the trapping instruction
+        // consumed it). No instruction of the warp is in decode at these events.
+        wire [PER_FETCH_WARPS-1:0] rwin_clr  = decode_sched_if.rwin_clr;
+        wire [PER_FETCH_WARPS-1:0] rwin_trap = decode_sched_if.rwin_trap;
+        wire [PER_FETCH_WARPS-1:0] rwin_mret = decode_sched_if.rwin_mret;
+        reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] rwin_save_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                rwin_r      <= '0;
+                cur_r       <= '0;
+                rwin_save_r <= '0;
+                pfx_valid_r <= '0;
+            end else begin
+                for (integer w = 0; w < PER_FETCH_WARPS; ++w) begin
+                    if (rwin_clr[w] || rwin_trap[w]) begin
+                        rwin_r[w]      <= '0;
+                        cur_r[w]       <= '0;
+                        pfx_valid_r[w] <= 1'b0;
+                    end
+                    if (rwin_clr[w]) begin
+                        rwin_save_r[w] <= '0;
+                    end
+                    if (rwin_trap[w]) begin
+                        rwin_save_r[w] <= rwin_r[w];
+                    end
+                    if (rwin_mret[w]) begin
+                        rwin_r[w] <= rwin_save_r[w];
+                        // a pending prefix still applies to the next instruction
+                        if (~pfx_valid_r[w] || rwin_clr[w] || rwin_trap[w]) begin
+                            cur_r[w] <= rwin_save_r[w];
+                        end
+                    end
+                end
+                if (fetch_if.valid && fetch_if.ready) begin
+                    if (is_rwin0 && ~is_pfx0) begin
+                        rwin_r[rwin_wid] <= rwin_new;
+                    end
+                    pfx_valid_r[rwin_wid] <= is_pfx0 && ~rwin_fused;
+                    // a vx_rwin, or a prefix left for the next instruction, sets
+                    // the windows; anything else (a fused prefix included) leaves
+                    // the warp's own
+                    cur_r[rwin_wid] <= (is_rwin0 && ~(is_pfx0 && rwin_fused)) ? rwin_new : rwin_r[rwin_wid];
+                end
+            end
+        end
+        `RUNTIME_ASSERT(~(fetch_if.valid && (rwin_clr[rwin_wid] || rwin_trap[rwin_wid] || rwin_mret[rwin_wid])),
+            ("%t: *** %s window event while decoding the warp, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
+        // each field's window is applied as the field is extracted, beside the
+        // opcode decode; field 0 names x0 only in window 0
+        assign rd_i  = {rwin_cur[0 * RWIN_BITS +: RWIN_BITS], rd};
+        assign rs1_i = {rwin_cur[1 * RWIN_BITS +: RWIN_BITS], rs1};
+        assign rs2_i = {rwin_cur[2 * RWIN_BITS +: RWIN_BITS], rs2};
+        assign rs3_i = {rwin_cur[3 * RWIN_BITS +: RWIN_BITS], rs3};
+    end else begin : g_no_rwin
+        // 32 registers: no windows, and the 4-byte fetch word holds one
+        // instruction. vx_rwin and vx_rpfx are custom-2 encodings no arm
+        // decodes, so they trap as illegal instructions.
+        assign rwin_fused = 1'b0;
+        assign is_rwin    = 1'b0;
+        assign instr      = instr0;
+        assign rd_i       = rd;
+        assign rs1_i      = rs1;
+        assign rs2_i      = rs2;
+        assign rs3_i      = rs3;
+        `UNUSED_VAR (fetch_if.data.rwin)
+    `ifndef VX_CFG_EXT_C_ENABLE
+        `UNUSED_VAR (fetch_if.data.instr2)
+        `UNUSED_VAR (fetch_if.data.rwin2)
+    `endif
+        `UNUSED_VAR (decode_sched_if.rwin_clr)
+        `UNUSED_VAR (decode_sched_if.rwin_trap)
+        `UNUSED_VAR (decode_sched_if.rwin_mret)
+    end
 
 `ifdef VX_CFG_EXT_F_ENABLE
     // FCVT between float formats: rs2[1:0] is the source format, funct2 the destination.
@@ -303,10 +413,15 @@ module VX_decode import
 `endif
 
 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+    `STATIC_ASSERT (RWIN_EN, ("wide loads and stores name their register groups at x32 up: they need register windows (at least 64 registers)"))
     // A wide access names a register group and a byte offset aligned to its
     // width: .d (funct3 3, 5) two words, .q (funct3 4, 6) four.
     wire wide_ld_ok = ~rd[0]  && ~(| u_12[2:0])  && (funct3[0] || ~(rd[1]  || u_12[3]));
     wire wide_st_ok = ~rs2[0] && ~(| s_imm[2:0]) && (funct3[0] || ~(rs2[1] || s_imm[3]));
+`endif
+
+`ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+    `STATIC_ASSERT (RWIN_EN, ("matrix loads and stores build with register windows: they need at least 64 registers"))
 `endif
 
 `ifdef VX_CFG_EXT_TFU_ENABLE
@@ -339,84 +454,6 @@ module VX_decode import
     is_wstall = 1
 
     fence_op_t fence_op;
-
-    // vx_rwin (custom-2, funct7 1) sets the warp's windows for the rd, rs1,
-    // rs2 and rs3 fields; vx_rpfx (funct7 2) gives them to the next instruction
-    // only. Decode consumes both, so neither reaches the ibuffer.
-    // vx_rwin encodes 3 bits per field; a window above the configured
-    // registers drops its high bits
-    `STATIC_ASSERT (RWIN_BITS >= 1 && RWIN_BITS <= 3, ("register windows need 64, 128 or 256 registers"))
-    localparam RWIN_W = 4 * RWIN_BITS;
-    // a fused write yields the instruction after it; an unfused one is dropped
-    wire is_rwin = is_rwin0 && ~rwin_fused;
-    wire [RWIN_W-1:0] rwin_new = {instr0[12 +: RWIN_BITS], instr0[20 +: RWIN_BITS], instr0[15 +: RWIN_BITS], instr0[7 +: RWIN_BITS]};
-    // per warp of the slice, by its slice-local id
-    wire [FETCH_WFS_W-1:0] rwin_wid = fetch_if.data.wid[FETCH_WFS_W-1:0];
-    reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] rwin_r;
-    // The windows each warp's next instruction takes: a pending vx_rpfx's,
-    // else the warp's own. Kept as a register of their own, updated as the
-    // window writes decode, so that applying them is one read by the warp id
-    // in series with the field decode, not a select between the prefix and
-    // the warp's windows after it.
-    reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] cur_r;
-    // an unfused prefix waits for its warp's next instruction
-    reg [PER_FETCH_WARPS-1:0] pfx_valid_r;
-    wire [RWIN_W-1:0] rwin_cur = rwin_fused ? rwin_new : cur_r[rwin_wid];
-    // A warp's new life (CTA launch, wspawn) starts in window 0. A trap entry
-    // saves the warp's windows and runs the handler in window 0; mret restores
-    // them (a pending vx_rpfx is dropped at the trap: the trapping instruction
-    // consumed it). No instruction of the warp is in decode at these events.
-    wire [PER_FETCH_WARPS-1:0] rwin_clr  = decode_sched_if.rwin_clr;
-    wire [PER_FETCH_WARPS-1:0] rwin_trap = decode_sched_if.rwin_trap;
-    wire [PER_FETCH_WARPS-1:0] rwin_mret = decode_sched_if.rwin_mret;
-    reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] rwin_save_r;
-    always @(posedge clk) begin
-        if (reset) begin
-            rwin_r      <= '0;
-            cur_r       <= '0;
-            rwin_save_r <= '0;
-            pfx_valid_r <= '0;
-        end else begin
-            for (integer w = 0; w < PER_FETCH_WARPS; ++w) begin
-                if (rwin_clr[w] || rwin_trap[w]) begin
-                    rwin_r[w]      <= '0;
-                    cur_r[w]       <= '0;
-                    pfx_valid_r[w] <= 1'b0;
-                end
-                if (rwin_clr[w]) begin
-                    rwin_save_r[w] <= '0;
-                end
-                if (rwin_trap[w]) begin
-                    rwin_save_r[w] <= rwin_r[w];
-                end
-                if (rwin_mret[w]) begin
-                    rwin_r[w] <= rwin_save_r[w];
-                    // a pending prefix still applies to the next instruction
-                    if (~pfx_valid_r[w] || rwin_clr[w] || rwin_trap[w]) begin
-                        cur_r[w] <= rwin_save_r[w];
-                    end
-                end
-            end
-            if (fetch_if.valid && fetch_if.ready) begin
-                if (is_rwin0 && ~is_pfx0) begin
-                    rwin_r[rwin_wid] <= rwin_new;
-                end
-                pfx_valid_r[rwin_wid] <= is_pfx0 && ~rwin_fused;
-                // a vx_rwin, or a prefix left for the next instruction, sets
-                // the windows; anything else (a fused prefix included) leaves
-                // the warp's own
-                cur_r[rwin_wid] <= (is_rwin0 && ~(is_pfx0 && rwin_fused)) ? rwin_new : rwin_r[rwin_wid];
-            end
-        end
-    end
-    `RUNTIME_ASSERT(~(fetch_if.valid && (rwin_clr[rwin_wid] || rwin_trap[rwin_wid] || rwin_mret[rwin_wid])),
-        ("%t: *** %s window event while decoding the warp, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
-    // each field's window is applied as the field is extracted, beside the
-    // opcode decode; field 0 names x0 only in window 0
-    wire [RV_REGS_BITS-1:0] rd_i  = {rwin_cur[0 * RWIN_BITS +: RWIN_BITS], rd};
-    wire [RV_REGS_BITS-1:0] rs1_i = {rwin_cur[1 * RWIN_BITS +: RWIN_BITS], rs1};
-    wire [RV_REGS_BITS-1:0] rs2_i = {rwin_cur[2 * RWIN_BITS +: RWIN_BITS], rs2};
-    wire [RV_REGS_BITS-1:0] rs3_i = {rwin_cur[3 * RWIN_BITS +: RWIN_BITS], rs3};
 
     // x0 is the register the windowed field names, so a field of 0 in
     // window 1 is x32: a destination, and a CSRRS/CSRRC source that writes
@@ -1557,8 +1594,6 @@ module VX_decode import
     // Register decode_sched_if to break the long combinational path.
     reg                  decode_sched_valid_r;
     reg                  decode_sched_unlock_r;
-    reg                  decode_sched_drop_r;
-    reg                  decode_sched_fused_r;
     reg [NW_WIDTH-1:0]   decode_sched_wid_r;
 `ifdef VX_CFG_EXT_C_ENABLE
     reg                  decode_sched_is_rvc_r;
@@ -1570,8 +1605,6 @@ module VX_decode import
         end else begin
             decode_sched_valid_r  <= fetch_fire;
             decode_sched_unlock_r <= ~is_wstall || is_rwin;
-            decode_sched_drop_r   <= is_rwin;
-            decode_sched_fused_r  <= rwin_fused;
             decode_sched_wid_r    <= fetch_if.data.wid;
         `ifdef VX_CFG_EXT_C_ENABLE
             decode_sched_is_rvc_r <= fetch_if.data.is_rvc;
@@ -1582,8 +1615,22 @@ module VX_decode import
     assign decode_sched_if.valid  = decode_sched_valid_r;
     assign decode_sched_if.wid    = decode_sched_wid_r;
     assign decode_sched_if.unlock = decode_sched_unlock_r;
-    assign decode_sched_if.drop   = decode_sched_drop_r;
-    assign decode_sched_if.fused  = decode_sched_fused_r;
+    // the window writes decode consumed, alone or fused: none without windows
+    if (RWIN_EN) begin : g_sched_rwin
+        reg decode_sched_drop_r;
+        reg decode_sched_fused_r;
+        always @(posedge clk) begin
+            if (~reset) begin
+                decode_sched_drop_r  <= is_rwin;
+                decode_sched_fused_r <= rwin_fused;
+            end
+        end
+        assign decode_sched_if.drop  = decode_sched_drop_r;
+        assign decode_sched_if.fused = decode_sched_fused_r;
+    end else begin : g_sched_no_rwin
+        assign decode_sched_if.drop  = 1'b0;
+        assign decode_sched_if.fused = 1'b0;
+    end
 `ifdef VX_CFG_EXT_C_ENABLE
     assign decode_sched_if.is_rvc = decode_sched_is_rvc_r;
 `endif

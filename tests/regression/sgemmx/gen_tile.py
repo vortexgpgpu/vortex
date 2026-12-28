@@ -112,7 +112,10 @@ if WARPS > NW or WARPS % WARPS_M:
 
 # FP32 main loop: fragments by vx_flw.q (16 B, so a lane's 4 rows or columns are
 # adjacent), else by flw, a lane's rows LM apart so a warp's lanes read adjacent words
-FAST_TYPE = TYPE == 'float' and knob('GEN', 1) != 0
+# The generated loop keeps its FP values in window 1 (x32-x63): without register
+# windows (32 registers) the build takes the C++ pipeline.
+RWIN = knob('VX_CFG_NUM_RV_REGS', 64) > 32
+FAST_TYPE = TYPE == 'float' and knob('GEN', 1) != 0 and RWIN
 LDSQ = WIDE and FAST_TYPE
 AL, AE = (4, 1) if LDSQ else (1, LM)   # A row of (lane row r, element e) = r * AL + e * AE
 BL, BE = (4, 1) if LDSQ else (1, LN)

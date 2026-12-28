@@ -216,31 +216,38 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     // its PC to mtvec or mepc. Each of these stalls the warp, so registering
     // the events is safe: the warp's next instruction reaches decode at least
     // a schedule and an icache access later.
-    reg [SW-1:0] rwin_clr_r, rwin_trap_r, rwin_mret_r;
-    wire [SW-1:0] rwin_clr, rwin_trap, rwin_mret;
-    for (genvar l = 0; l < SW; ++l) begin : g_rwin_ev
-        localparam QA = l % NPA;
-        wire br_hit = branch[QA].valid && (br_lid[QA] == LW'(l));
-        assign rwin_clr[l]  = (sched_if.cta_fire && (sched_if.cta_lid == LW'(l)))
-                           || (sched_if.wspawn_apply && sched_if.wspawn_wmask[l]
-                            && ~(sched_if.wspawn_src && (sched_if.wspawn_src_lid == LW'(l))));
-        assign rwin_trap[l] = br_hit && branch[QA].is_trap;
-        assign rwin_mret[l] = br_hit && branch[QA].is_mret;
-    end
-    always @(posedge clk) begin
-        if (reset) begin
-            rwin_clr_r  <= '0;
-            rwin_trap_r <= '0;
-            rwin_mret_r <= '0;
-        end else begin
-            rwin_clr_r  <= rwin_clr;
-            rwin_trap_r <= rwin_trap;
-            rwin_mret_r <= rwin_mret;
+    // Without register windows (32 registers) there are no window events.
+    if (RWIN_EN) begin : g_rwin_events
+        reg [SW-1:0] rwin_clr_r, rwin_trap_r, rwin_mret_r;
+        wire [SW-1:0] rwin_clr, rwin_trap, rwin_mret;
+        for (genvar l = 0; l < SW; ++l) begin : g_rwin_ev
+            localparam QA = l % NPA;
+            wire br_hit = branch[QA].valid && (br_lid[QA] == LW'(l));
+            assign rwin_clr[l]  = (sched_if.cta_fire && (sched_if.cta_lid == LW'(l)))
+                               || (sched_if.wspawn_apply && sched_if.wspawn_wmask[l]
+                                && ~(sched_if.wspawn_src && (sched_if.wspawn_src_lid == LW'(l))));
+            assign rwin_trap[l] = br_hit && branch[QA].is_trap;
+            assign rwin_mret[l] = br_hit && branch[QA].is_mret;
         end
+        always @(posedge clk) begin
+            if (reset) begin
+                rwin_clr_r  <= '0;
+                rwin_trap_r <= '0;
+                rwin_mret_r <= '0;
+            end else begin
+                rwin_clr_r  <= rwin_clr;
+                rwin_trap_r <= rwin_trap;
+                rwin_mret_r <= rwin_mret;
+            end
+        end
+        assign decode_sched_if.rwin_clr  = rwin_clr_r;
+        assign decode_sched_if.rwin_trap = rwin_trap_r;
+        assign decode_sched_if.rwin_mret = rwin_mret_r;
+    end else begin : g_no_rwin_events
+        assign decode_sched_if.rwin_clr  = '0;
+        assign decode_sched_if.rwin_trap = '0;
+        assign decode_sched_if.rwin_mret = '0;
     end
-    assign decode_sched_if.rwin_clr  = rwin_clr_r;
-    assign decode_sched_if.rwin_trap = rwin_trap_r;
-    assign decode_sched_if.rwin_mret = rwin_mret_r;
 
     // the slice's lowest ready warp
     wire [SW-1:0] ready_warps     = active_warps & ~stalled_warps;

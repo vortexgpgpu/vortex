@@ -1,6 +1,7 @@
 // Illegal-instruction traps raised at decode: F-register loads and moves (FP is
-// Zfinx), reserved branch and SYSTEM encodings, and custom-opcode encodings no
-// extension decodes or that their extension reserves, each at the faulting pc.
+// Zfinx), reserved branch and SYSTEM encodings, custom-opcode encodings no
+// extension decodes or that their extension reserves, and the window writes on
+// a device without register windows, each at the faulting pc.
 // WFI, and FP instructions and FP CSR accesses with mstatus.FS cleared, run
 // without trapping: under Zfinx mstatus.FS reads zero and gates nothing.
 #include <vortex2.h>
@@ -41,11 +42,13 @@ const char* probe_names[] = {
   "vx_ldm shape 6", "vx_stm shape 7", "vx_flw.d f1", "vx_flw.q f2",
   "vx_fsw.d f1", "vx_fsw.q f2", "vx_flw.d offset 4", "vx_flw.q offset 8",
   "vx_fsw.d offset 4", "vx_fsw.q offset 8",
+  "vx_rwin without windows", "vx_rpfx without windows",
 };
 
 // Whether the kernel runs probe i: some need the extension that owns the encoding,
 // a sparse WMMA is legal where sparse is built, the MMA probes need the warp
 // MMAs, and a vx_wgmma stops a UMMA build's simulators instead of trapping.
+// The window writes trap only on a device without register windows.
 bool probe_runs(int i, uint64_t isa) {
 #if defined(VX_CFG_TCU_WGMMA_ENABLE) && !defined(VX_CFG_TCU_UMMA_ENABLE)
   // WG_COMMIT and WG_WAIT
@@ -76,6 +79,9 @@ bool probe_runs(int i, uint64_t isa) {
   }
   if (i >= PROBE_FLW_D_REG && i <= PROBE_FSW_Q_OFFSET) {
     return (isa & VX_ISA_EXT_LDST_WIDE) != 0;
+  }
+  if (i == PROBE_RWIN || i == PROBE_RPFX) {
+    return VX_ISA_RV_REGS(isa) == 32;
   }
   return true;
 }

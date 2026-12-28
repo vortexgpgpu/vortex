@@ -53,7 +53,7 @@ You can execute the default opncl suite by running the following commands at the
 
 ### Registers per thread
 
-`VX_CFG_NUM_RV_REGS` sets the x registers per thread: 64 (the default), 128 or 256, reached through register windows ([register_windows.md](designs/register_windows.md)). The `h100` and `a100` profiles use 256 (and the H200 profiles, which extend `h100`). Change it like any other knob; nothing needs a `clean`:
+`VX_CFG_NUM_RV_REGS` sets the x registers per thread: 64 (the default), 128 or 256, reached through register windows ([register_windows.md](designs/register_windows.md)), or 32, without windows (no TCU or wide and matrix loads and stores then). The `h100` and `a100` profiles use 256 (and the H200 profiles, which extend `h100`). Change it like any other knob; nothing needs a `clean`:
 
     $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=sgemm
     $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=opencl/sgemm

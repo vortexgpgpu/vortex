@@ -1,7 +1,7 @@
 # Register File: Allocation, Occupancy and the Scoreboard
 
 **Scope:** how a core's register file is shared among its warps when a thread
-has 64, 128 or 256 x registers ([register_windows.md](register_windows.md)):
+has 32, 64, 128 or 256 x registers ([register_windows.md](register_windows.md)):
 the register count a kernel carries from the compiler to the launch, the
 warps a register file of `VX_CFG_GPR_ROWS` rows keeps resident for that count
 (occupancy), how the operand collector addresses a warp's register set, and
@@ -59,7 +59,7 @@ the warps whose register sets fit at the running kernel's count.
 
 | knob | default | meaning |
 |---|---|---|
-| `VX_CFG_NUM_RV_REGS` | 64 | registers per thread: 64, 128 or 256 |
+| `VX_CFG_NUM_RV_REGS` | 64 | registers per thread: 32, 64, 128 or 256 |
 | `VX_CFG_GPR_ROWS` | `NUM_RV_REGS × ⌈warps per issue slice / NUM_OPCS⌉` | warp-register rows per collector; a multiple of `GPR_ALIGN = max(4, NUM_GPR_BANKS)` and at least `NUM_RV_REGS` (a `VX_config.toml` rule; the dispatcher also asserts both at elaboration) |
 
 The `h100` and `a100` profiles (and `h200`, `h200s`, `h200g2`, which extend
@@ -190,7 +190,7 @@ derives from the register count, with no knob: K = `NUM_RV_REGS / 8` up to
 
 | form | when | entry | an operand waits while | a write |
 |---|---|---|---|---|
-| busy bits | K · S ≥ `NUM_RV_REGS` (64 and 128 registers) | one bit per register | its bit is set | sets its bit |
+| busy bits | K · S ≥ `NUM_RV_REGS` (32, 64 and 128 registers) | one bit per register | its bit is set | sets its bit |
 | sectored table | K · S < `NUM_RV_REGS` (256 registers: 12 × 8) | {valid, tag = register / S, S pending bits} | its sector's entry has its bit set | sets its bit in its sector's entry, or takes a free entry; with none free, waits |
 
 A writeback clears its bits; an entry frees with its last bit. The pending

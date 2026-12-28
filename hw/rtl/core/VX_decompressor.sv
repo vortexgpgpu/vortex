@@ -488,10 +488,11 @@ module VX_decompressor import VX_gpu_pkg::*; #(
     wire [31:0] stash_payload = rsp_high_c ? decompress16(rsp_high)
                                            : {16'b0, rsp_high};
     // a straddle low half (rsp_high, not compressed) with the custom-2 opcode
-    wire        stash_ext3    = ~rsp_high_c && (rsp_high[6:0] == INST_EXT3);
+    // (without register windows nothing is predecoded)
+    wire        stash_ext3    = RWIN_EN && ~rsp_high_c && (rsp_high[6:0] == INST_EXT3);
     // a straddle high half's funct7 (instr[31:25], the half's [15:9]) of a window write
     function automatic logic rwin_funct7 (input logic [6:0] funct7);
-        return (funct7 == 7'h01) || (funct7 == 7'h02);
+        return RWIN_EN && ((funct7 == 7'h01) || (funct7 == 7'h02));
     endfunction
 
     // ------------------------------------------------------------------

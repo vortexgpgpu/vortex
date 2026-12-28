@@ -50,6 +50,8 @@ enum {
   PROBE_FLW_Q_OFFSET,
   PROBE_FSW_D_OFFSET,
   PROBE_FSW_Q_OFFSET,
+  PROBE_RWIN,             // the window writes, illegal without register windows
+  PROBE_RPFX,             // (32 registers)
   NUM_PROBES,
 };
 

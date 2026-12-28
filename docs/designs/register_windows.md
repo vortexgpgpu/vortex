@@ -1,8 +1,9 @@
 # Register Windows
 
-**Scope:** the register-window ISA extension, present in every build, which
-gives a thread 64, 128 or 256 x registers (`VX_CFG_NUM_RV_REGS`) in 32-bit
-instructions: the
+**Scope:** the register-window ISA extension, present in every build with
+more than 32 registers, which gives a thread 64, 128 or 256 x registers
+(`VX_CFG_NUM_RV_REGS`) in 32-bit instructions (a build with 32 registers has
+none, §6.3): the
 `vx_rwin` and `vx_rpfx` instructions, the per-warp window state, the 8-byte
 fetch word that lets decode take a window write and the instruction after it
 together, and the compiler contract. RTL:
@@ -11,7 +12,7 @@ together, and the compiler contract. RTL:
 [`VX_warp_sched.sv`](../../hw/rtl/core/VX_warp_sched.sv),
 [`VX_warp_sched_ctx.sv`](../../hw/rtl/core/VX_warp_sched_ctx.sv),
 [`VX_decode_sched_if.sv`](../../hw/rtl/interfaces/VX_decode_sched_if.sv),
-[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv) (`RWIN_BITS`,
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv) (`RWIN_BITS`, `RWIN_EN`,
 `RWIN_FUSED_FETCH`, `ICACHE_WORD_SIZE`). SimX:
 [`core.cpp`](../../sim/simx/core.cpp) (`fetch_slice`, `decode_instr`),
 [`decode.cpp`](../../sim/simx/decode.cpp) (`Decoder::decode_rwin`),
@@ -46,7 +47,7 @@ value `f` under window `w` names register `x(32w + f)`. The instruction stays
 | term | meaning |
 |---|---|
 | window | the high bits of a register number, one per register field (`rd`, `rs1`, `rs2`, `rs3`) and per warp |
-| `RWIN_BITS` | bits per window, `log2(VX_CFG_NUM_RV_REGS) − 5`: 1, 2 or 3 for 64, 128 or 256 registers |
+| `RWIN_BITS` | bits per window, `log2(VX_CFG_NUM_RV_REGS) − 5`: 1, 2 or 3 for 64, 128 or 256 registers (0 at 32: no windows) |
 | window write | `vx_rwin` (sets the warp's windows) or `vx_rpfx` (windows for the next instruction only) |
 | fused pair | a window write in the lower half of an 8-byte fetch word and the instruction in its upper half, decoded in one step |
 | alone | a window write that is not fused: decode consumes it by itself |
@@ -463,6 +464,7 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
 | `rwin-bigmul`, `rwin-fft`, `rwin-epilogue` | IMUL carry chains, FP butterflies, an FP-to-int8 epilogue in windowed registers |
 | the TCU, wide-load and matrix-load cases | compiler-allocated register groups in windowed registers, and the XLEN 64 load/store blocks at `x32` up under `vx_rpfx` (§2.4) |
 | `kernel-regs`, `kernel-regs-256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 64 registers and run on 256 (§2.6); the occupancy cases `kernel-regs-fit`, `kernel-regs-256-fit` and `kernel-regs-256-b2b` are in [register_file.md](register_file.md) |
+| `trap-illegal-32` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml), `tests/regression/trap_illegal`), SimX and rtlsim, 32 registers | without windows `vx_rwin` and `vx_rpfx` trap as illegal instructions (§6.3) |
 | `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`) | `vxbin.py` takes the maxima over the notes it finds, skips other owners' notes, writes no record without one |
 
 These cases check results on both drivers. The catalog's SimX-against-rtlsim
@@ -503,21 +505,37 @@ includes window writes (decode consumes them).
 
 | knob | default | meaning |
 |---|---|---|
-| `VX_CFG_NUM_RV_REGS` | 64 (256 in the H100, H200 and A100 profiles) | registers per thread: 64, 128 or 256 |
+| `VX_CFG_NUM_RV_REGS` | 64 (256 in the H100, H200 and A100 profiles) | registers per thread: 32, 64, 128 or 256 |
 
-Windows have no knob: every build has them. The default, 64, gives the
-default register file the rows of the former 32 x and 32 f registers per
-warp; the tensor core needs at least 64 (§2.4). Kernels that keep more state
+Windows have no knob of their own: every build with more than 32 registers
+has them. The default, 64, gives the default register file the rows of the
+former 32 x and 32 f registers per warp; the tensor core needs at least 64
+(§2.4).
+
+At 32 registers there are no windows (`RWIN_EN` 0 in `VX_gpu_pkg.sv` and
+SimX's `constants.h`): decode has no window state and the scheduler sends it
+no window events, the fetch word is 4 bytes, as with C, and the front end
+predecodes nothing (`ICACHE_PD_WIDTH` 0: the fetch L0 keeps no predecode bits).
+`vx_rwin` and `vx_rpfx` are then custom-2 encodings no unit decodes: they
+raise an illegal-instruction exception (the `trap_illegal` test probes both).
+The compiler at `-riscv-vortex-max-regs=32` emits neither. Integer and FP
+values share the 32 x registers (Zfinx), so a kernel with many live FP
+values spills where the same kernel at 64 registers does not. The tensor core
+and the wide and matrix loads and stores, whose register groups sit above
+`x31`, are not built. Kernels that keep more state
 live, and the `h100` and `a100` profiles, set 128 or 256 (§2.8); how many
 warps a smaller register file then keeps resident is in
 [register_file.md](register_file.md).
 
 [`VX_config.toml`](../../VX_config.toml) enforces:
 
-- `VX_CFG_NUM_RV_REGS` is 64, 128 or 256.
+- `VX_CFG_NUM_RV_REGS` is 32, 64, 128 or 256.
+- `VX_CFG_EXT_TCU_ENABLE`, `VX_CFG_EXT_LDST_WIDE_ENABLE` and
+  `VX_CFG_EXT_LDST_MATRIX_ENABLE` need 64 registers or more.
 
-`VX_decode` asserts `RWIN_BITS` is 1 to 3 at elaboration, and SimX's
-`constants.h` asserts the same register counts.
+`VX_decode` asserts `RWIN_BITS` is at most 3 at elaboration, and that the wide
+and matrix loads and stores have windows; `VX_tcu_uops` asserts the tensor
+core has them. SimX's `constants.h` asserts the same rules.
 
 The device reports `VX_CFG_NUM_RV_REGS` in `VX_CFG_MISA_EXT` bits 30-31 (ISA
 caps bits 32+30..31, `clog2(VX_CFG_NUM_RV_REGS / 32)`), which the runtime

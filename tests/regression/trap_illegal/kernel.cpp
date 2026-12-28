@@ -149,6 +149,12 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   TRAP_PROBE("", ".word 0x0000527b", cause[PROBE_FSW_D_OFFSET], epc_offset[PROBE_FSW_D_OFFSET]);
   TRAP_PROBE("", ".word 0x0000647b", cause[PROBE_FSW_Q_OFFSET], epc_offset[PROBE_FSW_Q_OFFSET]);
 #endif
+#if VX_CFG_NUM_RV_REGS == 32
+  // vx_rwin and vx_rpfx (custom-2 funct7 1 and 2), all windows 0: a device
+  // without register windows does not decode them
+  TRAP_PROBE("", ".word 0x0200005b", cause[PROBE_RWIN], epc_offset[PROBE_RWIN]);
+  TRAP_PROBE("", ".word 0x0400005b", cause[PROBE_RPFX], epc_offset[PROBE_RPFX]);
+#endif
   for (int i = 0; i < NUM_PROBES; ++i) {
     out->probes[i].cause = cause[i];
     out->probes[i].epc_offset = epc_offset[i];

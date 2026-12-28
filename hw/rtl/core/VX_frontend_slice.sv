@@ -114,13 +114,19 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     // The predecode of the L1's response, a bit per 32-bit slot: a window
     // write. With the L0, it keeps the bits with the line and fetch's word's
     // come from a register; without it they come from the response's bits.
+    // Without register windows there is no predecode.
     localparam L1_SLOTS = ICACHE_L1_WORD_SIZE / 4;
-    wire [L1_SLOTS-1:0][31:0] l1_rsp_slots = icache_bus_if.rsp_data.data;
-    wire [L1_SLOTS-1:0] l1_rsp_pd;
-    for (genvar i = 0; i < L1_SLOTS; ++i) begin : g_l1_rsp_pd
-        assign l1_rsp_pd[i] = is_rwin_instr(l1_rsp_slots[i]);
+    localparam L1_PD_WIDTH = (ICACHE_PD_WIDTH != 0) ? L1_SLOTS : 0;
+    wire [`UP(L1_PD_WIDTH)-1:0] l1_rsp_pd;
+    if (ICACHE_PD_WIDTH != 0) begin : g_l1_rsp_pd
+        wire [L1_SLOTS-1:0][31:0] l1_rsp_slots = icache_bus_if.rsp_data.data;
+        for (genvar i = 0; i < L1_SLOTS; ++i) begin : g_slots
+            assign l1_rsp_pd[i] = is_rwin_instr(l1_rsp_slots[i]);
+        end
+    end else begin : g_l1_rsp_no_pd
+        assign l1_rsp_pd = '0;
     end
-    wire [ICACHE_PD_WIDTH-1:0] fetch_rsp_pd;
+    wire [`UP(ICACHE_PD_WIDTH)-1:0] fetch_rsp_pd;
 
 `ifdef VX_CFG_ICACHE_L0_ENABLE
     VX_icache_l0 #(

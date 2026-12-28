@@ -547,7 +547,8 @@ Decoder::RwinOp Decoder::decode_rwin(uint32_t code) {
   RwinOp op{false, false, 0};
   auto opcode = Opcode((code >> shift_opcode) & mask_opcode);
   auto funct7 = (code >> shift_funct7) & mask_funct7;
-  if (opcode != Opcode::EXT3 || (funct7 != 1 && funct7 != 2))
+  // Without register windows the encodings are illegal: decode() traps them.
+  if (!RWIN_EN || opcode != Opcode::EXT3 || (funct7 != 1 && funct7 != 2))
     return op;
   uint32_t w[RWIN_FIELDS] = {
       (code >> shift_rd) & mask_reg,

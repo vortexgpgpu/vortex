@@ -158,6 +158,15 @@ tests:
   - simx
   - rtlsim
   app: trap_illegal
+# The same probes at 32 registers, which have no register windows: vx_rwin and
+# vx_rpfx (custom-2 funct7 1 and 2) trap as illegal instructions.
+- id: trap-illegal-32
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_illegal
+  configs+: "-DVX_CFG_NUM_RV_REGS=32"
 # The same probes with the TFU built in: a custom-2 encoding that names no TFU
 # function traps in the TFU's own decode.
 - id: trap-illegal-tfu
