@@ -102,8 +102,12 @@ the TFU ([floating_point_unit.md](floating_point_unit.md)).
   x86 instruction restarts at its prefixes: a trap on it sets `mepc` to the
   prefix's PC, the word before it, so a handler that returns re-executes the
   prefix and the instruction in the same windows. A handler that returns past
-  the instruction skips both words. One level is saved, as for `mepc`: a trap
-  inside a handler overwrites it. No CSR reads the saved windows.
+  the instruction skips both words: it reads the word at `mepc`, and when that
+  is a `vx_rpfx` (opcode `0x5B`, `funct7` 2) it steps `mepc` over the prefix's
+  4 bytes and then over the instruction after it, 4 bytes or, with C, 2 if
+  that instruction is compressed (`mepc + 8` without C). One level is saved,
+  as for `mepc`: a trap inside a handler overwrites it. No CSR reads the saved
+  windows.
 - **Micro-ops.** A macro-op (a wide store, a matrix load or store, a TMEM
   transfer) expands from the windowed register number its field gives. The
   tensor core's fragment micro-ops and the RTU's ray micro-ops name absolute

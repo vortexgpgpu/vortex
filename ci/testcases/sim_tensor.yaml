@@ -26,8 +26,10 @@ tests:
 - {id: wmma-mxfp8, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DITYPE=mxfp8 -DOTYPE=fp32}
 - {id: wmma-sparse, app: sgemm_tcu, args: -m 128 -n 128 -k 128, configs+: -DSPARSE=1}
 # SimX and rtlsim agree on this kernel's instructions, but their cycle gap
-# swings with K and code layout (-4.3 % at K 64, -0.2 % at 128, -12.3 % at
-# 192), so the SimX/rtlsim cycle gap is reported, not gated. Instructions and
+# swings with K and code layout: SimX against rtlsim, -5.8 % at this case's
+# K 128 (28,770 against 30,547 cycles), where master's build before register
+# windows gave -4.3 % at K 64, -0.2 % at 128 and -12.3 % at 192. So the
+# SimX/rtlsim cycle gap is reported, not gated. Instructions and
 # the rtlsim cycles against the baseline are gated.
 - id: wgmma-fp16
   app: sgemm_tcu_wg
