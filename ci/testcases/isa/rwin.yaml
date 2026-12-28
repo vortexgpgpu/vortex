@@ -5,7 +5,9 @@
 # rules by hand-written asm (x0 is zero only in window 0, x32/x64/... are real,
 # FP operands in windowed registers, fused and unfused vx_rwin, window writes
 # in divergent code, traps under a window and under a lone vx_rpfx, and an
-# mret that carries a vx_rpfx), at both XLENs; rp_softmax is compiled with
+# mret that carries a vx_rpfx), at both XLENs, and times its fusion probe: the
+# same vx_rpfx + add pairs fused and alone, where alone must cost cycles
+# unless C makes the fetch word 4 bytes; rp_softmax is compiled with
 # windows on, so the window pass's code runs on both drivers.
 category: isa
 defaults:

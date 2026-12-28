@@ -400,8 +400,34 @@ that decode alone needs.
   above `x31` would double their schedule, fetch and decode steps.
 - **Mechanism:** ③ fetches 8 bytes and ④ decodes the pair in one step.
 - **Gain:** a fused window write costs no schedule, fetch, decode or issue
-  step of its own. No gate entry measures the effect on whole kernels; SimX
-  prints a per-core count of fused and alone window writes (§6.2).
+  step of its own. The `rwin` case measures it on both drivers: its fusion
+  probe runs the same `vx_rpfx` + `add` pairs with every write at the lower
+  half of its fetch word (fused) and at the upper half (alone), and fails if
+  alone costs no cycles. In the default configuration at 256 registers a
+  write taken alone costs a warp 2.99 cycles (XLEN 32) and 3.33 (XLEN 64),
+  the same on SimX and rtlsim. SimX counts the fused and alone writes of a
+  run (§6.2).
+- **Measured on whole kernels:** each kernel built without C, run on a build
+  without C and on one with C, whose 4-byte fetch word takes every window
+  write alone (no knob: a kernel without window writes, `vecadd`, `sgemm`,
+  runs the same cycles on both). The table gives the cycles that taking the
+  writes alone adds; no kernel's instructions change:
+
+  | kernel | 64 regs, XLEN 32 | 64 regs, XLEN 64 | 256 regs, XLEN 32 | 256 regs, XLEN 64 |
+  |---|---:|---:|---:|---:|
+  | `rp_softmax` | +18.7 % | +31.0 % (rtlsim +30.8 %) | +20.8 % (rtlsim +16.8 %) | +15.2 % |
+  | `rp_sortnet` | +30.1 % | +28.0 % | +25.4 % | +15.4 % |
+  | `rp_fft` | +7.4 % | +15.0 % | +7.4 % | +15.7 % |
+  | `rp_epilogue` | +8.3 % | +6.4 % (rtlsim +6.5 %) | +12.4 % (rtlsim +12.4 %) | +11.9 % |
+  | `rp_keccak` | +7.8 % | +0.3 % | +0.3 % | -0.1 % |
+  | `rp_bigmul` | +1.0 % | +1.9 % | +4.7 % | +0.2 % |
+  | `rwin` | | | +7.9 % (rtlsim +7.8 %) | +9.3 % |
+
+  SimX unless marked, `OPTS` of each app's Makefile, toolchain v3.0.15
+  (2026-12-28). Over the regression suite, the same A/B on SimX (every
+  write alone) adds 2.7 % (XLEN 32) and 2.3 % (XLEN 64) in geomean at 64
+  and at 256 registers, 30 % at most; 9 of 30 OpenCL kernels have window
+  writes, +1.1 % in geomean.
 - **Cost:** `fetch_t` carries 32 more bits (`instr2`); decode selects between
   two instruction words ahead of the opcode decode; the I-cache word is
   8 bytes. A write in the upper half of its word is not fused.
@@ -463,7 +489,7 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
 
 | test | covers |
 |---|---|
-| `rwin` ([`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml), `tests/regression/rwin`), SimX and rtlsim, 256 registers | hand-written asm: `rs1` and `rs2` in different windows, windows that persist across instructions, field 0 as `x96` in window 3 and as `x0` in window 0, FP operands (`fsgnj.s`) in `x225`, a value in `x200` that compiled code (built with `-riscv-vortex-max-regs=32`) does not touch; fused and alone window writes; an illegal-instruction trap in window 1 whose handler must run in window 0 and whose `MRET` must restore window 1, with the window write fused with the trapping word and alone; a trap under `vx_rpfx` whose `mepc` is the prefix's PC, and a handler that returns to re-execute it under its prefix, fused and alone |
+| `rwin` ([`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml), `tests/regression/rwin`), SimX and rtlsim, 256 registers | hand-written asm: `rs1` and `rs2` in different windows, windows that persist across instructions, field 0 as `x96` in window 3 and as `x0` in window 0, FP operands (`fsgnj.s`) in `x225`, a value in `x200` that compiled code (built with `-riscv-vortex-max-regs=32`) does not touch; fused and alone window writes; an illegal-instruction trap in window 1 whose handler must run in window 0 and whose `MRET` must restore window 1, with the window write fused with the trapping word and alone; a trap under `vx_rpfx` whose `mepc` is the prefix's PC, and a handler that returns to re-execute it under its prefix, fused and alone; the fusion probe (§4.1), which fails if window writes taken alone cost no cycles over fused ones (not checked with C, where none fuses) |
 | `rwin-softmax` (`rp_softmax`) | compiled window code on both drivers |
 | `rwin-rvc`, `rwin-rvc-sgemmx`, `rwin-rvc-probes` (`rp_softmax`, `sgemmx -n64`, `rwin`; C on; XLEN 32 and 64) | compiled code with C and windows: no windowed instruction compressed (§2.3), window writes all taken alone (4-byte fetch word), the hand-written probes and trap handler between compressed compiled code |
 | `rwin-l0` (`rp_keccak`, 128 registers, 4 warps) | the fetch L0 serving most fetches: writes fused in their word and alone at its upper half |

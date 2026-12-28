@@ -70,7 +70,7 @@ int main(int argc, char *argv[]) {
   std::cout << "number of points: " << num_points << std::endl;
 
   std::vector<uint32_t> h_src(SB_BASE(num_points) + SB_WORDS * SB_STRIDE, 0);
-  std::vector<uint32_t> h_dst(num_points * CHK_COUNT, 0);
+  std::vector<uint32_t> h_dst(num_points * OUT_COUNT, 0);
   for (uint32_t i = 0; i < num_points; ++i) {
     h_src[i] = std::rand();
   }
@@ -117,7 +117,7 @@ int main(int argc, char *argv[]) {
                                a + ((i & 1) ? 7u : 9u), a + 3, b, a + 3, b, a + 1, b + 2,
                                0, 0, 1, 1, SB_SUM};
     for (uint32_t k = 0; k < CHK_COUNT; ++k) {
-      uint32_t cur = h_dst[i * CHK_COUNT + k];
+      uint32_t cur = h_dst[i * OUT_COUNT + k];
       if (cur != ref[k]) {
         if (errors < 20) {
           printf("*** error: [%u] %s expected=0x%x, actual=0x%x\n", i, names[k], ref[k], cur);
@@ -126,6 +126,26 @@ int main(int argc, char *argv[]) {
       }
     }
   }
+
+  // The fusion probe: the same window writes fused with their add and alone,
+  // summed over every point (warps contend for the front end, so a point's
+  // own pair of loops may overlap other warps' loops of either kind). Where
+  // the fetch word is 8 bytes, taking every write alone must cost cycles.
+  uint64_t fused = 0, alone = 0;
+  for (uint32_t i = 0; i < num_points; ++i) {
+    fused += h_dst[i * OUT_COUNT + OUT_FUSED_CYCLES];
+    alone += h_dst[i * OUT_COUNT + OUT_ALONE_CYCLES];
+  }
+  uint64_t writes = uint64_t(num_points) * FUSION_ITERS * FUSION_PAIRS;
+  printf("rwin fusion probe: %u points x %u window writes, cycles fused=%lu alone=%lu "
+         "(%+.2f a write)\n", num_points, FUSION_ITERS * FUSION_PAIRS, (unsigned long)fused,
+         (unsigned long)alone, double(int64_t(alone - fused)) / double(writes));
+#ifndef VX_CFG_EXT_C_ENABLE
+  if (alone <= fused) {
+    printf("*** error: window writes taken alone cost no cycles over fused ones\n");
+    ++errors;
+  }
+#endif
 
   cleanup();
   if (errors != 0) {

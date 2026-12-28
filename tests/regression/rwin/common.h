@@ -26,8 +26,17 @@ enum {
   CHK_PFX_RESTART,         // 1: returning to mepc runs the prefix and its instruction again
   CHK_PFX_RESTART_HI,      // the same with the prefix at the fetch word's upper half
   CHK_SB_FULL,             // SB_SUM: 21 writes to 21 register sectors, more than the scoreboard table holds
-  CHK_COUNT
+  CHK_COUNT,
+  // Measured, not checked against a value: the cycles of the fusion probe's
+  // two loops, the same window writes fused with their instruction and alone.
+  OUT_FUSED_CYCLES = CHK_COUNT,
+  OUT_ALONE_CYCLES,
+  OUT_COUNT
 };
+
+// The fusion probe: iterations of 8 vx_rpfx + add pairs.
+#define FUSION_ITERS 16
+#define FUSION_PAIRS 8
 
 // The scoreboard-table probe runs SB_PASSES passes; each multiplies 1.0f by
 // itself SB_MULS times and loads SB_LOADS words, each from its own 128-byte

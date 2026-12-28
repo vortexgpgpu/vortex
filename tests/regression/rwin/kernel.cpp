@@ -202,6 +202,48 @@ extern "C" void rwin_trap_handler();
     ::: "t1", "memory")
 // clang-format on
 
+// Fusion probe: two loops of the same instructions, FUSION_PAIRS vx_rpfx + add
+// pairs, a counter decrement and a branch an iteration, timed with mcycle.
+// In the first, every vx_rpfx is the lower half of its 8-byte fetch word, so
+// decode takes it with its add in one step (fused). The second starts with the
+// decrement, which puts every vx_rpfx at the upper half: decode takes it alone,
+// in a schedule, fetch and decode step of its own. With C the fetch word is
+// 4 bytes and both loops take every window write alone.
+// clang-format off
+#define FUSION_PAIR(r) RPFX(0, 1, 0, 0) "add " r ", x5, x0\n\t"
+#define FUSION_BODY                                                     \
+  FUSION_PAIR("t1") FUSION_PAIR("t2") FUSION_PAIR("t3") FUSION_PAIR("t4") \
+  FUSION_PAIR("t1") FUSION_PAIR("t2") FUSION_PAIR("t3") FUSION_PAIR("t4")
+#define FUSION_PROBE(fused, alone)                                      \
+  __asm__ volatile(                                                     \
+    NORVC_BEGIN                                                         \
+    RWIN(1, 0, 0, 0) "addi x5, %[a], 0\n\t"                             \
+    RWIN(0, 0, 0, 0)                                                    \
+    "li t0, %[n]\n\t"                                                   \
+    "csrr %[c0], %[cyc]\n\t"                                            \
+    RWIN_ALIGN8                                                         \
+    "1:\n\t"                                                            \
+    FUSION_BODY                                                         \
+    "addi t0, t0, -1\n\t"                                               \
+    "bnez t0, 1b\n\t"                                                   \
+    "csrr %[c1], %[cyc]\n\t"                                            \
+    "li t0, %[n]\n\t"                                                   \
+    RWIN_ALIGN8                                                         \
+    "2:\n\t"                                                            \
+    "addi t0, t0, -1\n\t"                                               \
+    FUSION_BODY                                                         \
+    "bnez t0, 2b\n\t"                                                   \
+    "csrr %[c2], %[cyc]\n\t"                                            \
+    "sub %[f], %[c1], %[c0]\n\t"                                        \
+    "sub %[l], %[c2], %[c1]\n\t"                                        \
+    ".option pop"                                                       \
+    : [f] "=&r"(fused), [l] "=&r"(alone),                               \
+      [c0] "=&r"(c0), [c1] "=&r"(c1), [c2] "=&r"(c2)                    \
+    : [a] "r"(a), [n] "i"(FUSION_ITERS), [cyc] "i"(VX_CSR_MCYCLE)       \
+    : "t0", "t1", "t2", "t3", "t4", "memory")
+// clang-format on
+static_assert(FUSION_PAIRS == 8, "FUSION_BODY holds 8 pairs");
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint32_t life;
   RWIN_LIFE(life);
@@ -212,7 +254,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     return;
   uint32_t a = src[gid];
   uint32_t b = a * 3 + 1;
-  uint32_t* out = dst + gid * CHK_COUNT;
+  uint32_t* out = dst + gid * OUT_COUNT;
   uint32_t r0, r1, r2, r3, r4, h5, r5, h6, r6;
 
   // clang-format off
@@ -320,6 +362,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   RPFX_RESTART("", x11);
   RPFX_RESTART("nop\n\t", x12);
 
+  uint32_t fused, alone, c0, c1, c2;
+  FUSION_PROBE(fused, alone);
+
   out[CHK_TRAP_HANDLER]    = h5;
   out[CHK_TRAP_RESUME]     = r5;
   out[CHK_TRAP_HANDLER_HI] = h6;
@@ -342,5 +387,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   out[CHK_PFX_RESTART]         = x11;
   out[CHK_PFX_RESTART_HI]      = x12;
   out[CHK_SB_FULL]             = sb;
+  out[OUT_FUSED_CYCLES] = fused;
+  out[OUT_ALONE_CYCLES] = alone;
   RWIN_LEAVE();
 }
