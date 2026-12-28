@@ -56,6 +56,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     input wire              dec_fused,
     // decode consumed a window write alone: its ibuffer slot is free
     input wire              dec_drop,
+    // the instruction decoded runs under a vx_rpfx
+    input wire              dec_pfx,
 `ifdef VX_CFG_EXT_C_ENABLE
     input wire              dec_is_rvc,
 `endif
@@ -63,6 +65,10 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // the warp's ALU port
     input sched_branch_t    branch,
     input wire              br_hit,
+    // the port's trap restart PC: the trap's own, or its prefix's when the
+    // trapping warp's last decoded instruction ran under a vx_rpfx (dec_pfx_o)
+    input wire [PC_BITS-1:0] trap_epc,
+    output wire             dec_pfx_o,
 
     // the warp's SFU port
     input sched_wctl_t      wctl,
@@ -135,6 +141,13 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     reg mstatus_mie_r, mstatus_mpie_r;
     reg [`VX_CFG_XLEN-1:MEPC_LSB] mepc_r;
     reg [TRAP_CAUSE_BITS-1:0] mcause_r;
+    // The warp's last decoded instruction ran under a vx_rpfx. A trap restarts
+    // such an instruction at its prefix, the word before it, so that mret
+    // re-executes it in the prefix's windows; a handler that skips it skips
+    // both words. Every instruction that can trap stalls its warp at decode
+    // until it resolves, so the trapping one is the warp's last decoded. The
+    // scheduler forms the restart PC once per ALU port (trap_epc).
+    reg dec_pfx_r;
 
     reg active_r, active_n;
     reg stalled_r, stalled_n;
@@ -303,6 +316,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             mstatus_mpie_r <= 1'b0;
             mepc_r         <= '0;
             mcause_r       <= '0;
+            dec_pfx_r      <= 1'b0;
         end else begin
             active_r  <= active_n;
             stalled_r <= stalled_n;
@@ -316,6 +330,9 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             // CTA dispatch: latch this warp's mscratch (param)
             if (cta_hit) begin
                 mscratch_r <= cta_param;
+            end
+            if (dec_hit) begin
+                dec_pfx_r <= dec_pfx;
             end
             if (csr_wr.valid && csr_wr_hit) begin
                 mscratch_r <= csr_wr.data;
@@ -338,7 +355,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             if (br_hit && branch.is_trap) begin
                 mstatus_mie_r  <= 1'b0;
                 mstatus_mpie_r <= mstatus_mie_r;
-                mepc_r   <= (`VX_CFG_XLEN-MEPC_LSB)'(to_fullPC(branch.dest) >> MEPC_LSB);
+                mepc_r   <= (`VX_CFG_XLEN-MEPC_LSB)'(to_fullPC(trap_epc) >> MEPC_LSB);
                 mcause_r <= branch.trap_cause;
             end
             if (br_hit && branch.is_mret) begin
@@ -354,6 +371,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     assign pc       = pc_r;
     assign mscratch = mscratch_r;
     assign mcause   = mcause_r;
+    assign dec_pfx_o = dec_pfx_r;
 
     `RUNTIME_ASSERT(~(cta_hit && active_r), ("%t: *** %s CTA launch into active warp %0d", $time, INSTANCE_ID, wfs_to_wid(lid, slice_id)))
 

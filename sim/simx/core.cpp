@@ -1025,7 +1025,8 @@ public:
     auto rwin_op = Decoder::decode_rwin(trace->code);
     uint32_t win = scheduler_->reg_window(trace->wid);
     auto &pfx = scheduler_->reg_prefix(trace->wid);
-    if (pfx >= 0) {
+    bool under_pfx = (pfx >= 0);
+    if (under_pfx) {
       win = pfx;
       pfx = -1;
     }
@@ -1037,9 +1038,11 @@ public:
       if (trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid) {
         ++(rwin_op.prefix ? rwin_stats_.rpfx_fused : rwin_stats_.rwin_fused);
         win = rwin_op.win;
+        under_pfx = rwin_op.prefix;
         trace->PC += 4;
         trace->code = trace->code2;
       } else {
+        scheduler_->set_dec_prefix(trace->wid, false);
         ++(rwin_op.prefix ? rwin_stats_.rpfx_alone : rwin_stats_.rwin_alone);
         if (rwin_op.prefix) {
           pfx = rwin_op.win;
@@ -1053,6 +1056,7 @@ public:
         return;
       }
     }
+    scheduler_->set_dec_prefix(trace->wid, under_pfx);
     auto instr = decoder_->decode(trace->code, trace->uuid, win);
     // the icache response took the buffer slot this instruction lands in
     assert(!ibuffer->full());

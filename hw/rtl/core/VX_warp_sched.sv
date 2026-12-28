@@ -83,6 +83,29 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         `UNUSED_VAR (wid_to_fsw(branch[q].wid))
     end
 
+    // A trap restarts an instruction that ran under a vx_rpfx at its prefix,
+    // the word before, so that mret re-executes it in the prefix's windows.
+    // One restart PC per ALU port, shared by the port's warps; each warp
+    // reports whether its last decoded instruction, the trapping one, ran
+    // under a prefix (carry-select, as the warps' PC increments).
+    localparam PC_LO = (PC_BITS > 32) ? 32 : PC_BITS;
+    localparam PC_HI = PC_BITS - PC_LO;
+    wire [SW-1:0] warp_pfx;
+    wire [NPA-1:0][PC_BITS-1:0] trap_epc;
+    for (genvar q = 0; q < NPA; ++q) begin : g_trap_epc
+        wire br_pfx = warp_pfx[br_lid[q]];
+        wire [PC_LO:0] epc_lo = {1'b0, branch[q].dest[PC_LO-1:0]}
+                              - (PC_LO+1)'(br_pfx ? from_fullPC(`VX_CFG_XLEN'(4)) : '0);
+        if (PC_HI != 0) begin : g_hi
+            wire [PC_HI-1:0] br_hi = branch[q].dest[PC_BITS-1:PC_LO];
+            wire [PC_HI-1:0] br_hi_m1 = br_hi - PC_HI'(1);
+            assign trap_epc[q] = {(epc_lo[PC_LO] ? br_hi_m1 : br_hi), epc_lo[PC_LO-1:0]};
+        end else begin : g_lo
+            `UNUSED_VAR (epc_lo[PC_LO])
+            assign trap_epc[q] = epc_lo[PC_LO-1:0];
+        end
+    end
+
     wire [NPS-1:0][LW-1:0] ctl_lid, csr_rd_lid, csr_wr_lid;
 `ifdef VX_SCHED_UNLOCK_ENABLE
     wire [NPS-1:0][LW-1:0] unlock_lid;
@@ -174,11 +197,14 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .dec_unlock        (decode_sched_if.unlock),
             .dec_fused         (decode_sched_if.fused),
             .dec_drop          (decode_sched_if.drop),
+            .dec_pfx           (decode_sched_if.pfx),
         `ifdef VX_CFG_EXT_C_ENABLE
             .dec_is_rvc        (decode_sched_if.is_rvc),
         `endif
             .branch            (branch[QA]),
             .br_hit            (branch[QA].valid && (br_lid[QA] == LID)),
+            .trap_epc          (trap_epc[QA]),
+            .dec_pfx_o         (warp_pfx[l]),
             .wctl              (wctl[QS]),
             .ctl_hit           (ctl_lid[QS] == LID),
             .csr_wr            (csr_wr[QS]),

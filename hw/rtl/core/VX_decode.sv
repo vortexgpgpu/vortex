@@ -63,6 +63,8 @@ module VX_decode import
     wire rwin_fused;
     // decode consumes a window write alone: it never enters the ibuffer
     wire is_rwin;
+    // the instruction decoded runs under a vx_rpfx
+    wire instr_pfx;
     wire [RV_REGS_BITS-1:0] rd_i, rs1_i, rs2_i, rs3_i;
     // the 8-byte fetch word's upper half, by the PC's word bit
     localparam RWIN_WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
@@ -128,10 +130,14 @@ module VX_decode import
         // an unfused prefix waits for its warp's next instruction
         reg [PER_FETCH_WARPS-1:0] pfx_valid_r;
         wire [RWIN_W-1:0] rwin_cur = rwin_fused ? rwin_new : cur_r[rwin_wid];
+        // the instruction decoded takes a prefix's windows: its own word's
+        // (fused) or a pending one; a window write alone is not decoded
+        assign instr_pfx = rwin_fused ? is_pfx0 : (pfx_valid_r[rwin_wid] && ~is_rwin0);
         // A warp's new life (CTA launch, wspawn) starts in window 0. A trap entry
         // saves the warp's windows and runs the handler in window 0; mret restores
-        // them (a pending vx_rpfx is dropped at the trap: the trapping instruction
-        // consumed it). No instruction of the warp is in decode at these events.
+        // them. A pending vx_rpfx is dropped at the trap: the trapping instruction
+        // consumed it, and its restart PC is the prefix's (instr_pfx). No
+        // instruction of the warp is in decode at these events.
         wire [PER_FETCH_WARPS-1:0] rwin_clr  = decode_sched_if.rwin_clr;
         wire [PER_FETCH_WARPS-1:0] rwin_trap = decode_sched_if.rwin_trap;
         wire [PER_FETCH_WARPS-1:0] rwin_mret = decode_sched_if.rwin_mret;
@@ -189,6 +195,7 @@ module VX_decode import
         // decodes, so they trap as illegal instructions.
         assign rwin_fused = 1'b0;
         assign is_rwin    = 1'b0;
+        assign instr_pfx  = 1'b0;
         assign instr      = instr0;
         assign rd_i       = rd;
         assign rs1_i      = rs1;
@@ -1619,17 +1626,22 @@ module VX_decode import
     if (RWIN_EN) begin : g_sched_rwin
         reg decode_sched_drop_r;
         reg decode_sched_fused_r;
+        reg decode_sched_pfx_r;
         always @(posedge clk) begin
             if (~reset) begin
                 decode_sched_drop_r  <= is_rwin;
                 decode_sched_fused_r <= rwin_fused;
+                decode_sched_pfx_r   <= instr_pfx;
             end
         end
         assign decode_sched_if.drop  = decode_sched_drop_r;
         assign decode_sched_if.fused = decode_sched_fused_r;
+        assign decode_sched_if.pfx   = decode_sched_pfx_r;
     end else begin : g_sched_no_rwin
+        `UNUSED_VAR (instr_pfx)
         assign decode_sched_if.drop  = 1'b0;
         assign decode_sched_if.fused = 1'b0;
+        assign decode_sched_if.pfx   = 1'b0;
     end
 `ifdef VX_CFG_EXT_C_ENABLE
     assign decode_sched_if.is_rvc = decode_sched_is_rvc_r;

@@ -22,6 +22,9 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     wire                drop;
     // decode took a window write and the instruction after it together: PC + 4 more
     wire                fused;
+    // the instruction decoded under a vx_rpfx, fused or alone: a trap on it
+    // restarts at the prefix, the word before it
+    wire                pfx;
 `ifdef VX_CFG_EXT_C_ENABLE
     wire                is_rvc;
 `endif
@@ -39,6 +42,7 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         output unlock,
         output drop,
         output fused,
+        output pfx,
     `ifdef VX_CFG_EXT_C_ENABLE
         output is_rvc,
     `endif
@@ -53,6 +57,7 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         input unlock,
         input drop,
         input fused,
+        input pfx,
     `ifdef VX_CFG_EXT_C_ENABLE
         input is_rvc,
     `endif

@@ -97,11 +97,13 @@ the TFU ([floating_point_unit.md](floating_point_unit.md)).
   CTA launch, and `wspawn` for every warp it starts except the spawning warp.
 - **Traps.** Trap entry saves the warp's windows and sets them to 0, so the
   handler runs in window 0 whatever the trapping code had; `MRET` restores the
-  saved windows, as `mstatus.MPIE` carries `MIE` across a trap. A pending
-  `vx_rpfx` is dropped at the trap (the trapping instruction consumed it), so
-  an instruction under a prefix does not get it back if the handler returns to
-  re-execute it; returning past it is safe. One level is saved, as for `mepc`:
-  a trap inside a handler overwrites it. No CSR reads the saved windows.
+  saved windows, as `mstatus.MPIE` carries `MIE` across a trap. An
+  instruction under a `vx_rpfx`, fused or alone, restarts at its prefix, as an
+  x86 instruction restarts at its prefixes: a trap on it sets `mepc` to the
+  prefix's PC, the word before it, so a handler that returns re-executes the
+  prefix and the instruction in the same windows. A handler that returns past
+  the instruction skips both words. One level is saved, as for `mepc`: a trap
+  inside a handler overwrites it. No CSR reads the saved windows.
 - **Micro-ops.** A macro-op (a wide store, a matrix load or store, a TMEM
   transfer) expands from the windowed register number its field gives. The
   tensor core's fragment micro-ops and the RTU's ray micro-ops name absolute
@@ -285,7 +287,12 @@ illegal instruction, ECALL/EBREAK, a misaligned jump target, an atomic's
 check uop) and `MRET` stall their warp at decode, so no younger instruction of
 the warp is in decode at the event. On `rwin_trap` decode copies the windows
 to a per-warp save register, sets them to 0 and drops the prefix; on
-`rwin_mret` it copies the save register back.
+`rwin_mret` it copies the save register back. Decode also reports, with each
+instruction, whether it ran under a prefix (`decode_sched_if.pfx`);
+`VX_warp_sched_ctx` keeps the bit of the warp's last decoded instruction,
+which is the trapping one since a trap source stalls its warp.
+`VX_warp_sched` forms the restart PC once per ALU port, the trap PC less 4
+when the trapping warp's bit is set, and the warp writes it to `mepc`.
 
 ### 3.2 ② Schedule
 
@@ -360,8 +367,9 @@ instruction.
 ### 3.6 ⑥a Fused pair
 
 The pair's instruction enters the instruction buffer with its own PC, the
-word's upper half (`dec_PC`), so a trap's `mepc` and a jump's link address are
-the instruction's. Decode reports `decode_sched_if.fused`, and
+word's upper half (`dec_PC`), so a jump's link address is the instruction's;
+a trap's `mepc` is too, except after a `vx_rpfx`, where it is the word's
+lower half, the prefix (§2.2). Decode reports `decode_sched_if.fused`, and
 `VX_warp_sched_ctx` adds 4 more to the warp's PC: the pair advanced it by 8.
 The pair took one schedule, one fetch and one decode step, and one
 instruction-buffer slot.
@@ -437,7 +445,6 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
   restores them (§2.2), but no CSR reads or writes the saved value, so a
   handler cannot switch contexts or emulate an instruction's windowed
   operands, and a nested trap overwrites the saved windows as it does `mepc`.
-  A trapping instruction under `vx_rpfx` loses its prefix if re-executed.
 - **Images without the register note load anywhere.** A kernel built with
   windows by a toolchain that predates the note (§2.6, before v3.0.14)
   carries no record; on a device with fewer registers it loses the window

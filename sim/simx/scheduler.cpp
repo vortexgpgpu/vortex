@@ -344,6 +344,10 @@ int32_t &Scheduler::reg_prefix(uint32_t wid) {
   return warps_.at(wid).rpfx;
 }
 
+void Scheduler::set_dec_prefix(uint32_t wid, bool pfx) {
+  warps_.at(wid).dec_pfx = pfx;
+}
+
 void Scheduler::set_tmask(uint32_t wid, const ThreadMask &tmask) {
   auto& warp = warps_.at(wid);
   if (warp.tmask != tmask) {
@@ -466,11 +470,17 @@ void Scheduler::raise_trap(uint32_t wid, Word cause, Word trap_pc) {
   auto& warp = warps_.at(wid);
   warp.mstatus = (warp.mstatus & ~(MSTATUS_MIE | MSTATUS_MPIE))
                | ((warp.mstatus & MSTATUS_MIE) ? MSTATUS_MPIE : 0);
+  // an instruction under a vx_rpfx restarts at the prefix, so that mret
+  // re-executes it in the prefix's windows
+  if (warp.dec_pfx) {
+    trap_pc -= 4;
+  }
   warp.mepc   = trap_pc & MEPC_WMASK;
   warp.mcause = cause & TRAP_CAUSE_MASK;
   warp.PC = csr_unit_->mtvec();
   // The handler runs in window 0; mret restores the windows. A pending
-  // vx_rpfx is dropped: the trapping instruction consumed it.
+  // vx_rpfx is dropped: the trapping instruction consumed it, and mepc
+  // restarts at that prefix.
   warp.rwin_save = warp.rwin;
   warp.rwin = 0;
   warp.rpfx = -1;

@@ -116,6 +116,10 @@ struct warp_t {
   int32_t rpfx = -1;
   // the windows a trap entry saved, which mret restores
   uint32_t rwin_save = 0;
+  // The warp's last decoded instruction ran under a vx_rpfx: a trap restarts
+  // it at the prefix, the word before it. Every instruction that can trap
+  // stalls its warp at decode, so the trapping one is the last decoded.
+  bool dec_pfx = false;
 
   // Per-lane launch words of a launch that supplied them (in place of thread
   // indices); a unit's CSRs read them back.
@@ -159,6 +163,8 @@ public:
   void set_reg_window(uint32_t wid, uint32_t win);
   // the warp's pending vx_rpfx windows (-1: none)
   int32_t &reg_prefix(uint32_t wid);
+  // whether the instruction decode just took runs under a vx_rpfx
+  void set_dec_prefix(uint32_t wid, bool pfx);
   bool running() const;
   // Apply a resolved branch to its warp and release it (see BranchCtl).
   void branch_ctl(const BranchCtl &ctl);
@@ -182,7 +188,8 @@ public:
   static constexpr Word TRAP_CAUSE_MASK = 0xF;
   // Synchronous trap entry: stack mstatus.MIE, snapshot the faulting PC into
   // mepc, set mcause, and redirect the warp PC to mtvec. trap_pc is the PC
-  // of the faulting instruction (trace->PC), not the decode-advanced warp.PC.
+  // of the faulting instruction (trace->PC), not the decode-advanced warp.PC;
+  // mepc is its prefix's PC when it ran under a vx_rpfx.
   void raise_trap(uint32_t wid, Word cause, Word trap_pc);
   // Trap return: restore the warp PC from mepc (MRET/SRET/URET).
   void mret(uint32_t wid);
