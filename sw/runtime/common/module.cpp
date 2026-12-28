@@ -199,7 +199,7 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
     }
 
     // Symbol table from the footer when present; otherwise a single "main"
-    // entry at the image base, which runs with every register.
+    // entry at the image base, which runs with the registers the image names.
     const uint64_t delta = base - img.link_base;
     Module* m = new Module(dev, image, base);
     for (const auto& s : img.symbols) {
@@ -214,7 +214,7 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
     // entry name resolve it whether or not the compiler emitted a per-kernel
     // entry stub. Multi-kernel images keep their explicit names.
     if (m->symbols_.empty()) {
-      m->symbols_.push_back({"main", base, 0});
+      m->symbols_.push_back({"main", base, img.regs_named});
     } else if (m->symbols_.size() == 1 && m->symbols_[0].name != "main") {
       m->symbols_.push_back({"main", base, m->symbols_[0].num_regs});
     }

@@ -18,7 +18,8 @@
 //   - Register counts out of range in that footer are refused
 //   - The VXREGS trailer of a version-2 image (vxbin.py, from the linker's
 //     register note): the image's own count loads, a count above the
-//     device's is refused, and a truncated or malformed trailer is invalid
+//     device's is refused, one built for more but naming no more loads, and
+//     a truncated or malformed trailer is invalid
 //   - End-to-end launch via vx_enqueue_launch with launch_info.kernel
 //     pointing at a vx_kernel_h
 //
@@ -355,7 +356,8 @@ int test_footer_regs_range(vx_device_h dev, const std::string& vxbin) {
 // The VXREGS trailer of a version-2 image: [named : u32][built_for : u32]
 // [version : u32]['VXREGS\0\0']. The image as vxbin.py wrote it loads, with
 // the count it names; a named count above the device's registers is refused
-// with VX_ERR_KERNEL_REGS; a trailer cut short, of an unknown version, or
+// with VX_ERR_KERNEL_REGS, while one built for more but naming no more loads
+// (the loader warns); a trailer cut short, of an unknown version, or
 // naming fewer than x0-x31 makes the image invalid.
 int test_regs_trailer(vx_device_h dev, const std::string& vxbin) {
     if (vxbin.empty()) {
@@ -423,6 +425,14 @@ int test_regs_trailer(vx_device_h dev, const std::string& vxbin) {
         auto r = load(buf);
         printf("       named %u: %s\n", over, vx_result_string(r));
         EXPECT(r == VX_ERR_KERNEL_REGS, "an image naming more registers than the device has is refused");
+    }
+    // built for more registers than the device has, naming no more: it loads
+    // (the loader only warns)
+    {
+      const uint32_t over = (uint32_t)dev_regs + 32;
+      auto r = load(with_word(4, over));
+      printf("       named %u, built for %u: %s\n", named, over, vx_result_string(r));
+      EXPECT(r == VX_SUCCESS, "an image built for more registers than the device has, naming no more, loads");
     }
     // fewer than x0-x31
     auto r = load(with_word(0, 16));

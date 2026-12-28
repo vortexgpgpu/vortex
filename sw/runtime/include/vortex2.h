@@ -477,6 +477,10 @@ vx_result_t vx_buffer_unmap   (vx_buffer_h buf, void* host_ptr);
 // A vx_kernel_h is the only handle accepted by vx_launch_info_t.kernel.
 // ============================================================================
 
+// Loading checks the image against the device before it allocates anything:
+// VX_ERR_KERNEL_REGS when it names more x registers per thread than the device
+// has (VX_CAPS_NUM_RV_REGS; one built for more but naming no more loads, with
+// a warning), VX_ERR_INVALID_VALUE for a malformed image.
 vx_result_t vx_module_load_file  (vx_device_h dev, const char* path,
                                   vx_module_h* out);
 vx_result_t vx_module_load_bytes (vx_device_h dev, const void* bytes,
@@ -534,6 +538,9 @@ vx_result_t vx_queue_finish   (vx_queue_h q, uint64_t timeout_ns);
 // completion of this particular command.
 // ============================================================================
 
+// Returns VX_ERR_OUT_OF_RESOURCES, before anything is enqueued, when a CTA,
+// or a cluster's CTAs together, need more warps than the register file holds
+// at the kernel's register count (vx_kernel_get_max_block_size).
 vx_result_t vx_enqueue_launch    (vx_queue_h q,
                                   const vx_launch_info_t* info,
                                   uint32_t          n_wait_events,
@@ -573,6 +580,8 @@ typedef struct {
 
 // Submit `count` commands as one CP ring batch (single doorbell, single
 // completion poll). Returns a single completion event for the whole batch.
+// A launch the register file cannot hold makes the whole batch return
+// VX_ERR_OUT_OF_RESOURCES, as vx_enqueue_launch does, with nothing submitted.
 vx_result_t vx_enqueue_commands  (vx_queue_h q,
                                   const vx_command_t* commands,
                                   uint32_t          count,
@@ -586,7 +595,8 @@ vx_result_t vx_enqueue_commands  (vx_queue_h q,
 // CMD_DRAW; the Command Processor expands it on-device, draining each launch
 // (the inter-stage barrier) with no host involvement between stages — the
 // "true GPU" draw invocation. Effect is identical to vx_enqueue_commands; the
-// difference is one ring command per draw and a reusable resident descriptor.
+// difference is one ring command per draw and a reusable resident descriptor;
+// VX_ERR_OUT_OF_RESOURCES as vx_enqueue_commands.
 vx_result_t vx_enqueue_draw      (vx_queue_h q,
                                   const vx_command_t* commands,
                                   uint32_t          count,

@@ -18,11 +18,14 @@
 // Where it runs, the kernel also reports the warps the CTA dispatcher keeps
 // resident for its register count (VX_CSR_RESIDENT_WARPS), which must equal
 // the runtime's occupancy query (vx_kernel_get_max_block_size): what the
-// runtime sizes launches by is what the hardware holds.
+// runtime sizes launches by is what the hardware holds. The same image without
+// its symbol table, whose "main" the loader makes at the count the image
+// names, must fit as many warps.
 
 #include "common.h"
 #include <vortex2.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -80,6 +83,31 @@ std::vector<size_t> symtab_regs_fields(const std::vector<uint8_t> &b) {
   const size_t entries = end - 12 - size_t(n) * 16;
   for (uint32_t i = 0; i < n; ++i)
     out.push_back(entries + size_t(i) * 16 + 6);
+  return out;
+}
+
+// The image without its VXSYMTAB footer (sw/common/vxbin.h): the loader's
+// fallback "main" at the image base. Empty if it has no symbol table.
+std::vector<uint8_t> without_symtab(const std::vector<uint8_t> &b) {
+  if (b.size() < 28 || std::memcmp(b.data(), "VXBIN\0", 6) != 0)
+    return {};
+  const size_t trailer = (b[6] == 2) ? 20 : 0; // the VXREGS trailer
+  size_t end = b.size() - trailer;
+  if (end < 12 || std::memcmp(b.data() + end - 8, "VXSYMTAB", 8) != 0)
+    return {};
+  uint32_t n = 0;
+  std::memcpy(&n, b.data() + end - 12, 4);
+  size_t names = 0;
+  const size_t entries = end - 12 - size_t(n) * 16;
+  for (uint32_t i = 0; i < n; ++i) {
+    uint32_t off = 0;
+    uint16_t len = 0;
+    std::memcpy(&off, b.data() + entries + size_t(i) * 16, 4);
+    std::memcpy(&len, b.data() + entries + size_t(i) * 16 + 4, 2);
+    names = std::max(names, size_t(off) + len);
+  }
+  std::vector<uint8_t> out(b.begin(), b.begin() + (entries - names));
+  out.insert(out.end(), b.end() - trailer, b.end());
   return out;
 }
 
@@ -196,6 +224,31 @@ int main(int argc, char **argv) {
   if (resident != fit) {
     std::printf("*** the runtime reports %u resident warps, the dispatcher holds %u\n", fit, resident);
     ++errors;
+  }
+
+  // The same image without its symbol table: the loader's fallback "main"
+  // runs at the count the image names, so it keeps as many warps resident.
+  {
+    std::ifstream ifs(kernel_file, std::ios::binary);
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    const auto bare = without_symtab(bytes);
+    if (bare.empty()) {
+      std::printf("no symbol table: the image has none, skipped\n");
+    } else {
+      vx_module_h bmod = nullptr;
+      vx_kernel_h bkern = nullptr;
+      CHECK(vx_module_load_bytes(dev, bare.data(), bare.size(), &bmod));
+      CHECK(vx_module_get_kernel(bmod, "main", &bkern));
+      uint32_t x = 0, bfit = 0, z = 0;
+      CHECK(vx_kernel_get_max_block_size(bkern, &x, &bfit, &z));
+      std::printf("no symbol table: %u resident warps\n", bfit);
+      if (bfit != fit) {
+        std::printf("*** without a symbol table %u warps fit, with it %u\n", bfit, fit);
+        ++errors;
+      }
+      CHECK(vx_kernel_release(bkern));
+      CHECK(vx_module_release(bmod));
+    }
   }
 
   // Admission: a CTA, or the CTAs of a cluster together, with more warps than

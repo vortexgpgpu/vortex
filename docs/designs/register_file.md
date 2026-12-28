@@ -125,7 +125,8 @@ per image.
 `Module::place_image` refuses an image whose `named` exceeds
 `VX_CAPS_NUM_RV_REGS` (`VX_ERR_KERNEL_REGS`) and a `regs` field above 63
 (`VX_ERR_INVALID_VALUE`), before it allocates anything. Each kernel keeps
-`num_regs = regs × 4`.
+`num_regs = regs × 4`; the `main` it makes for an image without VXSYMTAB
+keeps the image's `named` (32 without a `VXREGS` trailer).
 
 ### 3.3 ③ Admit the launch
 
