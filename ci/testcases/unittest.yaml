@@ -208,6 +208,12 @@ tests:
     via: script
     run: "make -C tests/unittest/tlb_issue_order run"
     touches: [sim/simx/mem, tests/unittest/tlb_issue_order]
+  # A device reset returns the KMU's register count, TMEM columns and cluster
+  # shape to their defaults, as VX_kmu's reset does; a launch reset keeps them.
+  - id: simx-kmu-reset
+    via: script
+    run: "make -C tests/unittest/kmu_reset run"
+    touches: [sim/simx/kmu, tests/unittest/kmu_reset]
   # A device reset drops the DRAM reads in flight; the SimX memory model frees
   # the request it kept for each callback, so nothing from before the reset
   # stays alive.
