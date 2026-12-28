@@ -597,6 +597,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
   directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
   and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
+- **A device open no longer finds the registers of the session before it.** After reset each operand collector zeroes its GPR
+  banks, 64 cycles in the default configuration, before it takes an instruction. *Why:* reset does not clear a RAM, so on a
+  powered device the next session's kernels could read the last one's registers (`reopen_regs`).
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
