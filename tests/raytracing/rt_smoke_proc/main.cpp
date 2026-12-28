@@ -179,6 +179,12 @@ int main(int /*argc*/, char* /*argv*/[]) {
     ++errors;
   }
 
+  if (result.wrap_err != 0) {
+    std::cout << "wrapped GETWF: elements in the wrong register 0x" << std::hex
+              << result.wrap_err << std::dec << " (bit i: element i)" << std::endl;
+    ++errors;
+  }
+
   cleanup();
 
   if (errors != 0) {
