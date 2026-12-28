@@ -262,7 +262,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Toolchain v3.0.15](docs/building_toolchain.md) (`TOOLCHAIN_REV`).** LLVM with register windows, groups and the register
   note, and a scheduling model in issue slots with the structured-CFG and fetch-parity fixes; Zfinx musl and compiler-rt;
   PoCL, chipStar and Mesa for ilp32/lp64 and the device's count. *Why:* This tree's kernels need it; the known-issue marks
-  of the OpenCL, HIP, Vulkan and TFU cases it fixes are gone; against master, SimX geomean cycles drop 4.1 % (x32) and 2.3 % (x64) on the regression suite and 8.6 % and 5.4 % on OpenCL.
+  of the OpenCL, HIP, Vulkan and TFU cases it fixes are gone; against master at 64 registers, SimX geomean cycles drop
+  4.6 % (x32) and 3.1 % (x64) on the regression suite and 8.7 % and 5.5 % on OpenCL.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.

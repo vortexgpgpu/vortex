@@ -2,7 +2,7 @@
   "sim_tensor:dxa_copy:rtlsim": {
     "64": {
       "config_hash": "62a5ae71a1d5c19a",
-      "cycles": 6258,
+      "cycles": 6264,
       "instrs": 1553
     },
     "app": "dxa_copy",
@@ -24,7 +24,7 @@
   "sim_tensor:wgmma-dxa:rtlsim": {
     "64": {
       "config_hash": "e92e6945feb7c961",
-      "cycles": 21602,
+      "cycles": 22322,
       "instrs": 9586
     },
     "app": "sgemm_tcu_wg",
@@ -35,7 +35,7 @@
   "sim_tensor:wgmma-fp16:rtlsim": {
     "64": {
       "config_hash": "99aac709a2322207",
-      "cycles": 29807,
+      "cycles": 30547,
       "instrs": 18868
     },
     "app": "sgemm_tcu_wg",

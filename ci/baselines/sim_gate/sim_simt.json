@@ -2,7 +2,7 @@
   "sim_simt:amo64:rtlsim": {
     "64": {
       "config_hash": "519372dd88dc543e",
-      "cycles": 4333743,
+      "cycles": 4333826,
       "instrs": 313690
     },
     "app": "amo",
@@ -13,7 +13,7 @@
   "sim_simt:amo:rtlsim": {
     "64": {
       "config_hash": "20eccfccd95c8f5d",
-      "cycles": 1834608,
+      "cycles": 1834318,
       "instrs": 70688
     },
     "app": "amo",
@@ -57,7 +57,7 @@
   "sim_simt:mixfu:rtlsim": {
     "64": {
       "config_hash": "d55787b99f76eb38",
-      "cycles": 48825,
+      "cycles": 48682,
       "instrs": 125920
     },
     "app": "mixfu",
@@ -68,7 +68,7 @@
   "sim_simt:raycast:rtlsim": {
     "64": {
       "config_hash": "bf8f0b7c4645f46d",
-      "cycles": 487429,
+      "cycles": 488583,
       "instrs": 1053440
     },
     "app": "raycast",
@@ -90,7 +90,7 @@
   "sim_simt:sgemm:rtlsim": {
     "64": {
       "config_hash": "1902d4ca1ad6a960",
-      "cycles": 114703,
+      "cycles": 119198,
       "instrs": 282080
     },
     "app": "sgemm",
@@ -101,7 +101,7 @@
   "sim_simt:sgemmx:rtlsim": {
     "64": {
       "config_hash": "84f81956a013b14c",
-      "cycles": 31555,
+      "cycles": 31539,
       "instrs": 84416
     },
     "app": "sgemmx",

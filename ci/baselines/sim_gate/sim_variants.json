@@ -13,7 +13,7 @@
   "sim_variants:umma-dsp:rtlsim": {
     "64": {
       "config_hash": "9113759806a9a46f",
-      "cycles": 8610,
+      "cycles": 8655,
       "instrs": 1617
     },
     "app": "sgemm_tcu_umma",
@@ -24,7 +24,7 @@
   "sim_variants:umma-fp16:rtlsim": {
     "64": {
       "config_hash": "899520b14a4cbbf7",
-      "cycles": 7935,
+      "cycles": 7980,
       "instrs": 1617
     },
     "app": "sgemm_tcu_umma",
@@ -35,7 +35,7 @@
   "sim_variants:umma-sparse:rtlsim": {
     "64": {
       "config_hash": "2e21ec8bab64c370",
-      "cycles": 8513,
+      "cycles": 8476,
       "instrs": 2247
     },
     "app": "sgemm_tcu_umma",
