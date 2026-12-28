@@ -32,7 +32,7 @@ public:
   uint32_t    cta_id;
   ThreadMask  tmask;
   Word        PC;
-  uint32_t    code;
+  uint32_t code;
   // the upper word of its 8-byte fetch word, when it is the lower (register
   // windows without C); code2_valid tells it apart from the upper half
   uint32_t code2;
@@ -166,6 +166,16 @@ public:
   }
 
   ~instr_trace_t() {}
+
+  // The registers the result writes from dst_reg up: a register group's
+  // count, otherwise one
+  uint32_t dst_reg_count() const {
+#ifdef WB_GROUP_ENABLE
+    return std::max<uint32_t>(dst_cnt, 1);
+#else
+    return 1;
+#endif
+  }
 
   bool log_once(bool enable) {
     bool old = log_once_;

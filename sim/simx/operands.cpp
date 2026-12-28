@@ -216,11 +216,7 @@ void Operands::fetch_operands(instr_trace_t* trace) {
 void Operands::writeback(instr_trace_t* trace) {
   assert(trace != nullptr);
   if (!trace->dst_data.empty()) {
-#ifdef WB_GROUP_ENABLE
-    check_set(trace, trace->dst_reg, std::max<uint32_t>(trace->dst_cnt, 1), "written");
-#else
-    check_set(trace, trace->dst_reg, 1, "written");
-#endif
+    check_set(trace, trace->dst_reg, trace->dst_reg_count(), "written");
   }
   auto* opc = opc_units_.at(wid_to_opc_idx(trace->wid)).get();
   opc->writeback(trace, trace->wid);
