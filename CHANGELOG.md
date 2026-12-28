@@ -469,6 +469,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX: a write-back cache admits core requests as the RTL does (`g_mreq_resv`, lazy queue).** A chain that may park keeps
+  its fill's writeback reservation, the push bound counts what the RTL's registers hold, and a root the pipe queues this
+  cycle holds admission off from the next. *Why:* SimX admitted requests the RTL holds; demo at 16 warps ran 4.6 % fast
+  (24098 vs 25260 cycles), now 25257.
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
