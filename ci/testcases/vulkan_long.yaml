@@ -17,11 +17,9 @@ defaults:
   xlen:
   - 32
   tier: long
-  known_issue: "not yet run on the v3.0.14 toolchain, whose Mesa vortexpipe compiles shaders for Zfinx (ilp32/lp64): each case takes about ten hours"
 tests:
-# Run on v3.0.14 (Zfinx vortexpipe): passed in 16,260 s (4 h 31 min), 2026-12-27.
 - {id: long-noraster-tess, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, vars: {NO_RASTER: 1}, timeout: 57600,
-   known_issue: "", touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_tess.h, tests/vulkan/tess]}
+   touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_tess.h, tests/vulkan/tess]}
 - {id: ctl-long-noraster-tess, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, vars: {NO_RASTER: 1}, timeout: 1800,
    env: {VORTEXPIPE_CAPS_FORCE: raster}, expect_fail: true}
 - {id: long-noff-tess, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1}, timeout: 54000,
