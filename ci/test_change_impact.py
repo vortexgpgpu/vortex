@@ -941,6 +941,13 @@ def test_tolerance_widened_warns(scratch):
     assert "tolerance widened 0.03 -> 0.08" in details(r, "test-silencing")
 
 
+@pytest.mark.parametrize("line", ["parity_cycles: report", "parity_known_issue: \"gap swings with K\""])
+def test_parity_relaxed_warns(scratch, line):
+    r = run(scratch, {"ci/testcases/demo.yaml": TESTCASES.replace(
+        "    tolerance: 0.03", "    tolerance: 0.03\n    " + line)})
+    assert "parity relaxed (0 -> 1" in details(r, "test-silencing")
+
+
 def test_tolerance_tightened_is_r3_without_silencing(scratch):
     r = run(scratch, {"ci/testcases/demo.yaml": TESTCASES.replace("tolerance: 0.03", "tolerance: 0.02")})
     assert "test-silencing" not in checks(r)

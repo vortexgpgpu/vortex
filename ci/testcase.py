@@ -225,10 +225,11 @@ class Spec:
         # A measured, triaged parity failure is named here: the parity checks
         # still run and are reported, but do not fail CI.
         self.parity_known_issue = entry.get("parity_known_issue", "")
-        # `report`: a parity case's cycles are printed, not checked -- legs whose
-        # host paces the device by wall-clock time (xrtsim's free-running ticker)
-        # differ in cycles from run to run on any engine; instructions and the
-        # result stay exact.
+        # `report`: the SimX/RTL cycle gap of a parity case is printed, not
+        # checked -- legs whose host paces the device by wall-clock time
+        # (xrtsim's free-running ticker) differ in cycles from run to run on any
+        # engine. Instructions and the result stay exact, and an rtlsim
+        # reference leg is still checked against its baseline (gates_perf).
         self.parity_cycles = entry.get("parity_cycles", defaults.get("parity_cycles", "gate"))
         # `perf_varies: <reason>`: the run's PERF totals (instructions, cycles)
         # differ from run to run on any engine, so they cannot be gated or
@@ -259,10 +260,11 @@ class Spec:
         reference leg is the rtlsim run, the cycle truth the baseline records,
         its cycles are gated, and it is not a negative control (whose legs must
         disagree, so its numbers are no reference) or a check of one simulator
-        against another (SIM_TOOL_PARITY), which measures the tool."""
+        against another (SIM_TOOL_PARITY), which measures the tool.
+        `parity_cycles: report` relaxes only the SimX/RTL cycle gap, never this."""
         return (self.check == "sim_gate" and not self.expect_fail
                 and self.category not in SIM_TOOL_PARITY
-                and split_leg(self.legs[-1])[0] == "rtlsim" and self.parity_cycles == "gate")
+                and split_leg(self.legs[-1])[0] == "rtlsim")
 
     @property
     def marker_driver(self):
