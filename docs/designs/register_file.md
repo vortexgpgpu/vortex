@@ -242,6 +242,13 @@ boundary and a register's bank is its number's low bits whatever the base (a
   (default core) or 6 (16 warps × 8 threads), Beacon, XLEN 32; no cycle
   changes.
 - **Cost:** two address paths in `VX_opc_unit`, selected at elaboration.
+- **Cost of the packed bases** (a smaller file): at 256 registers on
+  `fullgpu64`, 512 rows per collector against the full 2048 cost 88 LUTs
+  and 204 flip-flops in the core, and put the bank address at 3 logic
+  levels (read) and 5 (write) instead of 1; the operand collector's deepest
+  path stays 11 (Beacon `core_r256`, XLEN 64, 2026-12-28). On that FPGA the
+  two files map to the same block RAMs, since a bank's 2048-bit row, not its
+  depth, sets their count.
 
 ### 4.2 Sectored scoreboard entries
 
