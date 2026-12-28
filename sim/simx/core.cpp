@@ -545,6 +545,7 @@ public:
     std::fill(pending_instrs_.begin(), pending_instrs_.end(), 0);
     std::fill(pending_alm_empty_sent_.begin(), pending_alm_empty_sent_.end(), true);
     pending_total_ = 0;
+    set_regs_r_ = CtaDispatcher::set_regs(0);
     pending_ifetches_ = 0;
     ifetches_sent_ = 0;
 
@@ -715,6 +716,14 @@ public:
     perf_stats_.stalled_warps += scheduler_->stalled_warps().count();
 
     scheduler_->schedule_begin();
+    // The CTA dispatcher changes the register layout only on a drained core:
+    // a warp of the previous kernel still in flight would keep registers the
+    // new layout gives away.
+    uint32_t set_regs = scheduler_->cta_dispatcher()->cur_set_regs();
+    VX_ASSERT(set_regs == set_regs_r_ || pending_total_ == 0,
+              "the register set changed from " << set_regs_r_ << " to " << set_regs
+                                               << " registers with instructions in flight");
+    set_regs_r_ = set_regs;
 
     // Each frontend slice picks among its own warps whose ibuffer is not full; a
     // buffer is full at exactly IBUF_SIZE entries, a flag registered at the end
@@ -1729,10 +1738,6 @@ public:
 #endif
   }
 
-  bool instrs_pending() const {
-    return pending_total_ != 0;
-  }
-
   bool running() const {
     // committed stores wait in the LSU request queue until sent to memory
     return scheduler_->running() || pending_total_ != 0 || !this->lsu_drained();
@@ -1979,6 +1984,8 @@ private:
   std::vector<uint32_t> pending_instrs_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
   std::vector<bool> pending_alm_empty_sent_ = std::vector<bool>(VX_CFG_NUM_WARPS, true);
   uint32_t pending_total_ = 0;
+  // The CTA dispatcher's register set as of the last schedule.
+  uint32_t set_regs_r_ = 0;
 
   uint64_t pending_ifetches_;
   uint32_t ifetches_sent_ = 0; // sent by the last fetch, still in the request register
@@ -2119,10 +2126,6 @@ void Core::on_tick() {
 
 bool Core::running() const {
   return impl_->running();
-}
-
-bool Core::instrs_pending() const {
-  return impl_->instrs_pending();
 }
 
 bool Core::mem_req_drained(uint32_t blocks) const {

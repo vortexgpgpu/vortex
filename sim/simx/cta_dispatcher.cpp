@@ -31,7 +31,6 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     : SimObject<CtaDispatcher>(ctx, name)
     , bus_in(core, 1)
     , credit_out(core)
-    , core_(core)
     , num_threads_(VX_CFG_NUM_THREADS)
     , num_warps_(VX_CFG_NUM_WARPS)
     , lmem_base_(VX_MEM_LMEM_BASE_ADDR)
@@ -248,10 +247,11 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     // A new register layout (the set, and with it the fit) takes effect only
     // on a drained core (the command processor drains the GPU between
     // launches): a warp of the previous kernel still running would keep
-    // registers the new layout gives away.
-    VX_ASSERT(set_regs(next.num_regs) == set_regs(cur_num_regs_) || (active_warps.none() && !core_->instrs_pending()),
+    // registers the new layout gives away. The core checks that no
+    // instruction is in flight when the set changes.
+    VX_ASSERT(set_regs(next.num_regs) == set_regs(cur_num_regs_) || active_warps.none(),
               "the register set changed from " << set_regs(cur_num_regs_) << " to " << set_regs(next.num_regs)
-                                               << " registers on a core that had not drained");
+                                               << " registers with a warp active");
     cur_num_regs_ = next.num_regs;
     usable_warps_ = fitting_warps(next.num_regs);
     {

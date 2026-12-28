@@ -107,9 +107,6 @@ public:
 
   bool running() const;
 
-  // An issued instruction of some warp is not yet committed.
-  bool instrs_pending() const;
-
   void resume(uint32_t wid);
 
 #ifdef VX_CFG_ICACHE_L0_ENABLE

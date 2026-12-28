@@ -119,7 +119,6 @@ private:
   // replaces the byte ring's free_size — slots at index >= this never fit.
   uint32_t usable_slots(uint32_t stride) const;
 
-  Core*     core_;
   uint32_t  num_threads_;
   uint32_t  num_warps_;
   uint64_t  lmem_base_;
