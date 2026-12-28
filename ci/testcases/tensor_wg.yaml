@@ -861,7 +861,9 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=bf16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 # The engine by itself: back-to-back tc.mma on operands staged once, A from
-# shared memory and (-m2) copied into TMEM by tc.cp.
+# shared memory and (-m2) copied into TMEM by tc.cp. Every run also checks a
+# TMEM register group at x0: tmem.ld into it writes nothing, tmem.st of it
+# stores zeros.
 - id: umma_ops
   tier: full
   via: blackbox
